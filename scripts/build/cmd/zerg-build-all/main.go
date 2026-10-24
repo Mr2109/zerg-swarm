@@ -390,7 +390,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		cmd.Env = baseEnv
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 		if rc := runRC(cmd); rc != 0 {
-			return rc
+			// ★ 降级重试（缺口 GAP-20261025-01 · 2026-10-25）：ui 的 default 特性里挂着一个**跨仓可选依赖**
+			//   `zerg-roundtable`（兄弟仓 ../zerg-cocoon/示例虫茧）。那个仓一旦在途改动 / 编不过，整仓
+			//   `make build` 就被拖死，而 `--only-cli` 又被 build-info 校验挡住 ⇒ 自举路全堵。
+			//   处置：默认特性编不过就**降级到 --no-default-features 重试**（示例虫茧等可选模块不进本次制品），
+			//   并把「为什么降级」逐字打在 stderr —— 不静默、不假装成功。
+			if public {
+				return rc // public 档本来就是 --no-default-features ⇒ 再降没有意义
+			}
+			fmt.Fprintf(stderr, "⚠️ UI 默认特性构建失败（rc=%d）—— 多半是跨仓可选依赖（zerg-cocoon/*）当前编不过；\n"+
+				"   降级为 --no-default-features 重试（示例虫茧等可选模块不会进本次制品）。缺口 GAP-20261025-01\n", rc)
+			retryArgs := append(append([]string{}, uiArgs...), "--no-default-features")
+			cmd2 := exec.Command("cargo", retryArgs...)
+			cmd2.Dir = filepath.Join(root, "ui")
+			cmd2.Env = baseEnv
+			cmd2.Stdin, cmd2.Stdout, cmd2.Stderr = os.Stdin, stdout, stderr
+			if rc2 := runRC(cmd2); rc2 != 0 {
+				fmt.Fprintf(stderr, "❌ UI 降级重建仍然失败（rc=%d）—— 不是跨仓依赖的问题，见上面编译器输出\n", rc2)
+				return rc2
+			}
+			fmt.Fprintln(stderr, "⚠️ UI 已用 --no-default-features 建成（示例虫茧模块缺席，属已知降级）")
 		}
 		if err := zgb.CopyPreserve(filepath.Join(root, "ui", "target", "release", "zerg-ui"), coreOut("zerg-ui")); err != nil {
 			fmt.Fprintf(stderr, "❌ 拷贝 UI 失败：%v\n", err)

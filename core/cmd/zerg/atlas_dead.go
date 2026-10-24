@@ -192,8 +192,8 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	if stage == "" {
 		stage = "sources"
 	}
-	if stage != "sources" && stage != "join" && stage != "cover" {
-		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover；api/level 见 B2 后续任务）\n", stage)
+	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" {
+		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level；api 见后续任务）\n", stage)
 		return 2
 	}
 
@@ -207,6 +207,9 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if stage == "cover" {
 		return atlasDeadCoverStage(root, strings.TrimSpace(inv.flagVal("--profile")), stdout, stderr)
+	}
+	if stage == "level" {
+		return atlasDeadLevelStage(root, stdout, stderr)
 	}
 	dcBin, ok := atlasToolPath("deadcode")
 	if !ok {
@@ -616,5 +619,245 @@ func atlasDeadCoverStage(root, profile string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "候选 %d 条 · HIT %d · ZERO %d · ABSENT %d\n", len(out), counts["HIT"], counts["ZERO"], counts["ABSENT"])
 	fmt.Fprintf(stdout, "中间件：%s\n", outPath)
+	return 0
+}
+
+// ── T15 · A/B/C 分级（设计稿 5.3 ＋ 反误杀清单 K1–K8）──────────────────────
+//
+// A = 三源全死（deadcode ∩ U1000，且**字面量未命中**）× 两配置皆死 × 无 K1–K8 牵连 × 有覆盖证据
+// B = 只命中一到两源 ⇒ 只报告，附缺哪条证据（missing[]）
+// C = 只有模型认为可删 ⇒ 不进清单（本实现不产生 C；模型不给判决权）
+//
+// ★ 防护性代码（recover/defer/鉴权/超时/限额/审计/限流/锁）一律降级为 guarded，即使三源全中也**不进 A**
+//
+//	—— 实证：STOP 把 `use_sandbox=True` 改成 False、DGM 的某后代直接破坏幻觉检测函数拿满分。
+type atlasLevelRow struct {
+	Key     string   `json:"key"`
+	Pkg     string   `json:"pkg"`
+	Name    string   `json:"name"`
+	File    string   `json:"file"`
+	Line    int      `json:"line"`
+	Level   string   `json:"level"` // A | B | guarded
+	Guarded bool     `json:"guarded"`
+	Cover   string   `json:"cover"`   // HIT | ZERO | ABSENT | ""
+	Missing []string `json:"missing"` // 缺哪条证据
+	KRules  []string `json:"k_rules"` // 命中的反误杀条目
+}
+
+// atlasFileFacts — 一件只读一次，缓存 K1/K3/K4/K7/K8 与 guarded 的形态事实。
+type atlasFileFacts struct {
+	Reflect  bool
+	Embed    bool
+	Linkname bool
+	Cgo      bool
+	Init     bool
+	BuildTag bool // 带 //go:build 且含否定式（!linux / !darwin 一类）
+	Guard    bool // 出现防护性动词
+}
+
+func atlasFileFactsOf(path string) atlasFileFacts {
+	var f atlasFileFacts
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return f
+	}
+	s := string(b)
+	f.Reflect = strings.Contains(s, "reflect.")
+	f.Embed = strings.Contains(s, "//go:embed")
+	f.Linkname = strings.Contains(s, "//go:linkname")
+	f.Cgo = strings.Contains(s, "\"C\"") && strings.Contains(s, "import")
+	f.Init = strings.Contains(s, "func init(")
+	if strings.Contains(s, "//go:build") {
+		for _, line := range strings.Split(s, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "//go:build") &&
+				(strings.Contains(line, "!linux") || strings.Contains(line, "!darwin") ||
+					strings.Contains(line, "!amd64") || strings.Contains(line, "!arm64")) {
+				f.BuildTag = true
+				break
+			}
+		}
+	}
+	for _, kw := range []string{"recover(", "defer ", "timeout", "retry", "ratelimit", "限流", "熔断", "auth", "鉴权", "audit", "审计", "sync.Mutex", "sync.RWMutex"} {
+		if strings.Contains(s, kw) {
+			f.Guard = true
+			break
+		}
+	}
+	return f
+}
+
+// atlasGuardInFunc — 只看**该符号自己的函数体**（整件扫描会把同件的兄弟函数误标成防护代码：
+// 实测 96 条候选里 76 条被整件关键字误判成 guarded）。
+func atlasGuardInFunc(path string, line int) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(string(b), "\n")
+	if line < 1 || line > len(lines) {
+		return false
+	}
+	start := -1
+	for i := line - 1; i >= 0; i-- {
+		if strings.HasPrefix(lines[i], "func ") {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	end := len(lines)
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "func ") {
+			end = i
+			break
+		}
+	}
+	body := strings.Join(lines[start:end], "\n")
+	for _, kw := range []string{"recover(", "defer ", "timeout", "retry", "ratelimit", "限流", "熔断", "auth", "鉴权", "audit", "审计", "sync.Mutex", "sync.RWMutex"} {
+		if strings.Contains(body, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// atlasGuardByName — **名字级**防护判据。函数体只有一行转调时（如 `bashExpandDangerScan` 转调
+// `bashExpandDangerScanCoded`），体扫描抓不到关键字 ⇒ 必须看名字。实测这条规则拦下了一个假 A。
+func atlasGuardByName(name string) bool {
+	n := strings.ToLower(name)
+	for _, kw := range []string{"danger", "guard", "check", "validate", "verify", "sanitize", "escape", "limit", "safe", "reject", "deny", "allow"} {
+		if strings.Contains(n, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// atlasDeadLevelStage — `--stage level`：把 join（＋可选 cover）折成 A/B/guarded 分级。
+func atlasDeadLevelStage(root string, stdout, stderr io.Writer) int {
+	jraw, err := os.ReadFile(filepath.Join(atlasStateDir(), "dead-join.json"))
+	if err != nil {
+		fmt.Fprintln(stderr, "zerg atlas dead：读不到 join 中间件 ⇒ 先跑 `--stage join`")
+		return 2
+	}
+	var join struct {
+		Candidates []atlasDeadCandidate `json:"candidates"`
+	}
+	if err := json.Unmarshal(jraw, &join); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：join 中间件解不动：%v\n", err)
+		return 2
+	}
+	cover := map[string]string{}
+	if craw, cerr := os.ReadFile(filepath.Join(atlasStateDir(), "dead-cover.json")); cerr == nil {
+		var c struct {
+			Hits []atlasCoverHit `json:"hits"`
+		}
+		if json.Unmarshal(craw, &c) == nil {
+			for _, h := range c.Hits {
+				cover[h.Key] = h.Status
+			}
+		}
+	}
+	facts := map[string]atlasFileFacts{}
+	var rows []atlasLevelRow
+	for _, c := range join.Candidates {
+		f, ok := facts[c.File]
+		if !ok {
+			f = atlasFileFactsOf(filepath.Join(root, c.File))
+			facts[c.File] = f
+		}
+		row := atlasLevelRow{Key: c.Key, Pkg: c.Pkg, Name: c.Name, File: c.File, Line: c.Line}
+		if v, ok := cover[c.Key]; ok {
+			row.Cover = v
+		}
+		// K 规则
+		if f.Reflect {
+			row.KRules = append(row.KRules, "K1 反射")
+		}
+		if f.BuildTag {
+			row.KRules = append(row.KRules, "K3 build tag")
+		}
+		if f.Embed {
+			row.KRules = append(row.KRules, "K4 embed")
+		}
+		if f.Linkname || f.Cgo {
+			row.KRules = append(row.KRules, "K8 linkname/cgo")
+		}
+		if f.Init {
+			row.KRules = append(row.KRules, "K7 init 副作用")
+		}
+		if c.Literal {
+			row.KRules = append(row.KRules, "K5 登记面字面量")
+		}
+		row.Guarded = atlasGuardByName(c.Name) || atlasGuardInFunc(filepath.Join(root, c.File), c.Line)
+		// 分级
+		switch {
+		case row.Guarded:
+			row.Level = "guarded"
+			row.Missing = append(row.Missing, "防护性代码：须人工批准（即使三源全中也不进 A）")
+		case len(row.KRules) > 0:
+			row.Level = "B"
+			row.Missing = append(row.Missing, "反误杀规则命中，须人工判")
+		case row.Cover == "" || row.Cover == "ABSENT":
+			row.Level = "B"
+			row.Missing = append(row.Missing, "coverage（该包无覆盖证据）")
+		default:
+			row.Level = "A"
+		}
+		rows = append(rows, row)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Level != rows[j].Level {
+			return rows[i].Level < rows[j].Level
+		}
+		if rows[i].File != rows[j].File {
+			return rows[i].File < rows[j].File
+		}
+		return rows[i].Line < rows[j].Line
+	})
+	nA, nB, nG := 0, 0, 0
+	for _, r := range rows {
+		switch r.Level {
+		case "A":
+			nA++
+		case "guarded":
+			nG++
+		default:
+			nB++
+		}
+	}
+	if err := atlasEnsureDir(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：%v\n", err)
+		return 2
+	}
+	blob, _ := json.MarshalIndent(map[string]any{
+		"schema": "zerg/atlas-dead-level/v1",
+		"items":  rows,
+		"stats":  map[string]int{"A": nA, "B": nB, "guarded": nG, "total": len(rows)},
+	}, "", "  ")
+	outPath := filepath.Join(atlasStateDir(), "dead-level.json")
+	if wErr := atlasAtomicWrite(outPath, blob); wErr != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：写入失败：%v\n", wErr)
+		return 2
+	}
+	// 人面首行必须给结论（设计稿 §判据面）
+	switch {
+	case nA == 0:
+		fmt.Fprintf(stdout, "⇒ 零 A 级候选（B %d · guarded %d）\n", nB, nG)
+	default:
+		fmt.Fprintf(stdout, "⇒ %d 条 A 级候选（B %d · guarded %d）\n", nA, nB, nG)
+	}
+	for _, r := range rows {
+		if r.Level != "A" {
+			continue
+		}
+		fmt.Fprintf(stdout, "  A  %s:%d  %s\n", r.File, r.Line, r.Name)
+	}
+	fmt.Fprintf(stdout, "中间件：%s\n", outPath)
+	if nA > 0 {
+		return 1 // 判了且红：有 A 级候选
+	}
 	return 0
 }
