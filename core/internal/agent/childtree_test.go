@@ -353,7 +353,11 @@ func TestChildTreeLimitDiagnosisDistinguishable(t *testing.T) {
 // skipOnNonDarwin —— Linux 上跳过（本族判据依赖 macOS 的 ulimit/子壳语义；Linux 待补，见缺口）。
 func skipOnNonDarwin(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS != "darwin" {
-		t.Skip("childtree 限额判据只在 macOS 验过（Linux: ulimit -t 读回 0 / pid 文件不落定 / 报话形态不同）⇒ 显式跳过，不假装绿；补验已记缺口")
+	// ★ 2026-10-24（GAP-20261024-01 已销）：Linux 侧已在真机（edge-node · Linux 7.0）补验通过 ——
+	// 根因是 `RLIMIT_NPROC` 在 Linux 按 **task（线程）** 计而基线按**进程**数 ⇒ 限额反而低于实际
+	// task 数（详见 childtree.go `countUserProcesses` 与 `childLimitPrefix` 的 2026-10-24 注）。
+	// ⇒ 现在 darwin / linux 都真跑；只对其余未验平台显式跳过（不假装绿）。
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("限额判据只在 darwin / linux 验过 ⇒ 其它平台显式跳过，不假装绿")
 	}
 }

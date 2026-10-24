@@ -614,6 +614,13 @@ func (ec *ExecContext) executeBashV101(ctx context.Context, command string, cwd 
 		if len(body) > 0 {
 			sb.WriteString(body)
 		}
+		// ★ 2026-10-24（GAP-20261024-01 · edge-node 实测）：Linux 的 bash 撞 `RLIMIT_NPROC` 时会
+		// **重试到成功**（stderr 留一串「fork: retry: 资源暂时不可用」，退码仍 0）⇒ 旧实现只在
+		// `exitCode != 0` 那一支报限额，于是「真撞了限额但命令最后跑完」完全不可见。
+		// ⇒ 退码 0 也判一次：有 fork 限额痕迹就照实点名（✗ 不因为成功就当作没发生）。
+		if limitHit := childLimitDiagnosis(rawExit, 0, stderrText); limitHit != "" {
+			sb.WriteString("\n" + limitHit)
+		}
 		// stderr 非空但 exit=0 → note 提示（忽略失败信号补偿）
 		if stderrText != "" {
 			sb.WriteString("\n\n[stderr]\n" + truncate(stderrText, 2000))

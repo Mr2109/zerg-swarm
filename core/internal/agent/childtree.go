@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -66,7 +67,17 @@ func childProcLimitValue() (base, limit int) {
 
 // countUserProcesses —— 该 uid 当下有多少个进程（读不到进程表 ⇒ 1，等价于「只加额度」）。
 func countUserProcesses() int {
-	out, err := exec.Command("ps", "-Ao", "uid=").Output()
+	// ★ 2026-10-24（GAP-20261024-01 · edge-node 实测）：Linux 的 `RLIMIT_NPROC` 认的是该 uid 的
+	// **task（线程）总数**（内核 `user->processes` 对**每个线程** +1），而 `ps -Ao uid=` 只列**进程**
+	// ⇒ 基线被算小（实测 edge-node：进程 21 个、线程数百个）⇒ `limit = 21+64 = 85` 低于真实 task 数，
+	// 连子 shell 自己都 fork 不出来（逐字「RLIMIT_NPROC=85 = 本 uid 现有 21 ＋ 本次额度 64 …
+	// 子进程 fork 被内核拒绝」），CPU 限额也跟着读回 0（读回的那条子 shell 根本没起来）。
+	// ⇒ Linux 用 `ps -eLo uid=`（`-L` 列线程）；Darwin 的 RLIMIT_NPROC 按**进程**计，仍用 `-Ao`。
+	args := []string{"-Ao", "uid="}
+	if runtime.GOOS == "linux" {
+		args = []string{"-eLo", "uid="}
+	}
+	out, err := exec.Command("ps", args...).Output()
 	if err != nil {
 		return 1
 	}
@@ -88,6 +99,14 @@ func countUserProcesses() int {
 // CPU 那一枚是**绝对**的（`RLIMIT_CPU` 本来就是每进程）。
 func childLimitPrefix() string {
 	_, limit := childProcLimitValue()
+	if runtime.GOOS == "linux" {
+		// ★ 2026-10-24（GAP-20261024-01 · edge-node 实测）：`ulimit -t N` 在 Linux 把**软硬限都**设成 N
+		// ⇒ 内核先发 SIGXCPU、到达硬限再发 SIGKILL，实测拿到的退码是 **137（SIGKILL）**，
+		// 与「被杀 / OOM」不可分辨（逐字：「⚠️ exit -1 — 命令失败」，没有 CPU 限额报话）。
+		// ⇒ Linux 拆开设：**软 = N、硬 = N+5** ⇒ 进程按 **SIGXCPU（退码 152）**终止，可识别。
+		return fmt.Sprintf("ulimit -u %d 2>/dev/null || :; ulimit -S -t %d 2>/dev/null || :; "+
+			"ulimit -H -t %d 2>/dev/null || :; ", limit, childCPUSeconds, childCPUSeconds+5)
+	}
 	return fmt.Sprintf("ulimit -u %d 2>/dev/null || :; ulimit -t %d 2>/dev/null || :; ",
 		limit, childCPUSeconds)
 }
