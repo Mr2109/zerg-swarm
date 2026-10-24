@@ -192,8 +192,8 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	if stage == "" {
 		stage = "sources"
 	}
-	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" && stage != "baseline" {
-		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level / baseline；api 见后续任务）\n", stage)
+	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" && stage != "baseline" && stage != "api" {
+		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level / baseline / api）\n", stage)
 		return 2
 	}
 
@@ -217,6 +217,9 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if stage == "baseline" {
 		return atlasDeadBaselineStage(root, inv, stdout, stderr)
+	}
+	if stage == "api" {
+		return atlasDeadAPIStage(root, strings.TrimSpace(inv.flagVal("--base")), stdout, stderr)
 	}
 	dcBin, ok := atlasToolPath("deadcode")
 	if !ok {
@@ -969,4 +972,138 @@ func atlasDeadLevelStage(root string, inv *invocation, stdout, stderr io.Writer)
 		return 1 // 判了且红：有新增 A 级候选
 	}
 	return 0
+}
+
+// ── T13 · 导出符号面快照与差分 ──────────────────────────────────────────────
+//
+// 基线走 `git show <rev>:<件>`（✗ 不建 worktree、✗ 不依赖 export 件）：
+// 只比**导出符号名**的面，不比签名细节 —— 签名级差异交给人判，机器只负责「这件事变了没有」。
+//
+// ★ 为什么要它：删死码最怕「删了导出符号，外部（虫茧/插件/公开面）还在用」。
+//
+//	本仓的导出面本来就不该随便缩，缩了必须有这一行读数兜底。
+type atlasAPIDiff struct {
+	File    string   `json:"file"`
+	Added   []string `json:"added"`
+	Removed []string `json:"removed"`
+}
+
+// atlasExportedIdents — 从 Go 源码抽导出符号名（顶格 func/type + 方法）。
+func atlasExportedIdents(src string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(src, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, "func ("):
+			// func (r *Recv) Name(...) ⇒ Name
+			if i := strings.Index(t, ") "); i > 0 {
+				rest := t[i+2:]
+				name := rest
+				if j := strings.IndexAny(name, "(<["); j > 0 {
+					name = name[:j]
+				}
+				if name != "" && name[0] >= 'A' && name[0] <= 'Z' {
+					out["method:"+name] = true
+				}
+			}
+		case strings.HasPrefix(t, "func "):
+			name := t[5:]
+			if j := strings.IndexAny(name, "(<["); j > 0 {
+				name = name[:j]
+			}
+			if name != "" && name[0] >= 'A' && name[0] <= 'Z' {
+				out["func:"+name] = true
+			}
+		case strings.HasPrefix(t, "type "):
+			name := t[5:]
+			if j := strings.IndexAny(name, " \t[{("); j > 0 {
+				name = name[:j]
+			}
+			if name != "" && name[0] >= 'A' && name[0] <= 'Z' {
+				out["type:"+name] = true
+			}
+		}
+	}
+	return out
+}
+
+// atlasDeadAPIStage — `--stage api --base <rev>`：导出面差分（只报告，不影响退码）。
+func atlasDeadAPIStage(root, base string, stdout, stderr io.Writer) int {
+	if base == "" {
+		fmt.Fprintln(stderr, "zerg atlas dead：缺 `--base <git 修订>`（如 v2.5.15）")
+		return 2
+	}
+	if _, err := exec.Command("git", "-C", root, "rev-parse", "--verify", base).Output(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：基线修订取不到（%s）\n", base)
+		return 2
+	}
+	lsOut, err := exec.Command("git", "-C", root, "ls-files", "*.go").Output()
+	if err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：列件失败：%v\n", err)
+		return 2
+	}
+	var diffs []atlasAPIDiff
+	for _, f := range strings.Split(strings.TrimSpace(string(lsOut)), "\n") {
+		if f == "" || strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		cur, rerr := os.ReadFile(filepath.Join(root, f))
+		if rerr != nil {
+			continue
+		}
+		oldOut, oerr := exec.Command("git", "-C", root, "show", base+":"+f).Output()
+		oldSet := map[string]bool{}
+		if oerr == nil {
+			oldSet = atlasExportedIdents(string(oldOut))
+		}
+		curSet := atlasExportedIdents(string(cur))
+		var added, removed []string
+		for k := range curSet {
+			if !oldSet[k] {
+				added = append(added, k)
+			}
+		}
+		for k := range oldSet {
+			if !curSet[k] {
+				removed = append(removed, k)
+			}
+		}
+		if len(added) == 0 && len(removed) == 0 {
+			continue
+		}
+		sort.Strings(added)
+		sort.Strings(removed)
+		diffs = append(diffs, atlasAPIDiff{File: f, Added: added, Removed: removed})
+	}
+	sort.Slice(diffs, func(i, j int) bool { return diffs[i].File < diffs[j].File })
+	nAdd, nRem := 0, 0
+	for _, d := range diffs {
+		nAdd += len(d.Added)
+		nRem += len(d.Removed)
+	}
+	if err := atlasEnsureDir(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：%v\n", err)
+		return 2
+	}
+	blob, _ := json.MarshalIndent(map[string]any{
+		"schema":  "zerg/atlas-api-diff/v1",
+		"base":    base,
+		"files":   diffs,
+		"removed": nRem,
+		"added":   nAdd,
+	}, "", "  ")
+	outPath := filepath.Join(atlasStateDir(), "api-diff.json")
+	if wErr := atlasAtomicWrite(outPath, blob); wErr != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：写入失败：%v\n", wErr)
+		return 2
+	}
+	fmt.Fprintf(stdout, "导出面差分（基线 %s）：缩 %d 个符号 · 增 %d 个符号（%d 件）\n", base, nRem, nAdd, len(diffs))
+	for _, d := range diffs {
+		if len(d.Removed) == 0 {
+			continue
+		}
+		fmt.Fprintf(stdout, "  缩 %s：%s\n", d.File, strings.Join(d.Removed, " · "))
+	}
+	fmt.Fprintf(stdout, "中间件：%s\n", outPath)
+	return 0 // 只报告（设计稿：死码 v1 只报告不阻断）
 }
