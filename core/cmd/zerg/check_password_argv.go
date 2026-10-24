@@ -1112,7 +1112,7 @@ type cpwPosCase struct {
 func cpwNegCases() []cpwNegCase {
 	return []cpwNegCase{
 		{"①", "明文口令进 argv（单引号实值）", "neg1-literal-password", "probe.sh",
-			"#!/usr/bin/env bash\ngateway/deploy_x3.sh --host g01@<cluster-ip> --" +
+			"#!/usr/bin/env bash\ngateway/deploy_x3.sh --host g01@10.0.0.7 --" +
 				"pass" + "word 'S3cr3t-Pw!'\n", "PW-LITERAL-ARGV"},
 		{"①", "--" + "pass" + "word=<变量>（命令行上照样展开进 argv）", "neg2-var-password", "probe.sh",
 			"#!/usr/bin/env bash\ndeploy_mini.sh --" +

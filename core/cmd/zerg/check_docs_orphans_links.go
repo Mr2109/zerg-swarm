@@ -1306,7 +1306,7 @@ const coanHelp = coanUsage + "\n" +
 	"  -h, --help            show this help message and exit\n" +
 	"  --repo-root REPO_ROOT\n" +
 	"  --docs-root DOCS_ROOT\n" +
-	"                        第二棵树（默认 = 同级目录 Zerg-内部文档；不在盘 ⇒ 判不了 ⇒ 本门不给结论 rc=2）\n" +
+	"                        第二棵树（默认 = 同级目录 Zerg-docs；不在盘 ⇒ 判不了 ⇒ 本门不给结论 rc=2）\n" +
 	"  --tree TREE           导出树（默认 $ZERG_PUB_TREE · 兼容别名 $ZERG_PUBLIC_TREE；都没有 ⇒\n" +
 	"                        不给结论）\n" +
 	"  --max-examples MAX_EXAMPLES\n" +

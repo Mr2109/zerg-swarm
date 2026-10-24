@@ -763,7 +763,7 @@ func ci18DocsOutRoot(root string) (string, string) {
 	r := ci18PyAbspath(root)
 	alt := os.Getenv("ZERG_DOCS_ALT")
 	if ci18PyStrip(alt) == "" {
-		alt = ci18PyJoin(ci18PyDirname(r), "Zerg-内部文档")
+		alt = ci18PyJoin(ci18PyDirname(r), "Zerg-docs")
 	}
 	c0 := ci18PyJoin(r, "docs", "项目文档")
 	c1 := ci18PyJoin(alt, "项目文档")

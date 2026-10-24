@@ -202,7 +202,7 @@ func TestDs4Adapter_Execute_NotInitialized(t *testing.T) {
 // ─── 测试 ExampleAdapter 和 Ds4Adapter 并存 ────────────────────────────────────
 
 func TestOrnithAndDs4_Parallel(t *testing.T) {
-	o := NewExampleAdapter()
+	o := NewOrnithAdapter()
 	d := NewDs4Adapter()
 
 	if o.Name() == d.Name() {

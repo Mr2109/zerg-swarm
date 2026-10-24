@@ -1652,7 +1652,7 @@ func apmSelfTest(stdout io.Writer, fixdir string) int {
 		}
 	}
 
-	fmt.Fprint(stdout, "── 自检 ③ 变异（设计件 A5 末句：对它做变异——写死 Mr2109 ⇒ 期望红）\n")
+	fmt.Fprint(stdout, "── 自检 ③ 变异（设计件 A5 末句：对它做变异——写死 ms01 ⇒ 期望红）\n")
 	type apmMut struct {
 		name  string
 		pol   apmPolicy
@@ -1663,9 +1663,9 @@ func apmSelfTest(stdout io.Writer, fixdir string) int {
 		{"写死 `本机`", apmPolicy{fillMissing: "本机", hasFillMissing: true}, "anon", ""},
 		{"写死 `localhost`", apmPolicy{fillMissing: "localhost", hasFillMissing: true}, "anon", ""},
 		{"拿 `default_node` 兜底（值恰在册 ⇒ 更毒 · 只有依据格露馅）",
-			apmPolicy{fillMissing: "Mr2109", hasFillMissing: true, srcBasis: "default_node", hasSrcBasis: true}, "anon", ""},
+			apmPolicy{fillMissing: "ms01", hasFillMissing: true, srcBasis: "default_node", hasSrcBasis: true}, "anon", ""},
 		{"写死 `Mr2109`（无视载体 ⇒ §三.4 负控②「别机那一行必须红」）",
-			apmPolicy{hardcode: "Mr2109", hasHardcode: true}, "prefixed", "x" + "3"},
+			apmPolicy{hardcode: "ms01", hasHardcode: true}, "prefixed", "x" + "3"},
 	}
 	for _, mu := range muts {
 		var d string
@@ -1676,13 +1676,13 @@ func apmSelfTest(stdout io.Writer, fixdir string) int {
 		}
 		srcs := []apmSource{{arg: d, prefix: mu.pre, path: d}}
 		pol := mu.pol
-		rows, why := apmBuildRows(srcs, []string{"Mr2109", "x" + "3"}, "", "<host>", &pol)
+		rows, why := apmBuildRows(srcs, []string{"ms01", "x" + "3"}, "", "ms01deMac-Studio.local", &pol)
 		if rows == nil {
 			fmt.Fprintf(stdout, "   ✗ 变异 %s：取数失败（%s）\n", mu.name, why)
 			bad++
 			continue
 		}
-		red, _ := apmAuditView(apmBuildView(rows, srcs, apmNowISO("")), []string{"Mr2109", "x" + "3"})
+		red, _ := apmAuditView(apmBuildView(rows, srcs, apmNowISO("")), []string{"ms01", "x" + "3"})
 		if len(red) > 0 {
 			fmt.Fprintf(stdout, "   ✓ 变异 %s ⇒ 自己的 A5 检索面判红：%s\n", mu.name, apmRuneSlice(red[0], 72))
 			ok++
@@ -1693,8 +1693,8 @@ func apmSelfTest(stdout io.Writer, fixdir string) int {
 	}
 
 	d0 := apmPyJoin(fixdir, "A5-neg-not-machine", "sources", "anon-edit_audit.jsonl")
-	rows0, _ := apmBuildRows([]apmSource{{arg: d0, prefix: "", path: d0}}, []string{"Mr2109", "x" + "3"}, "", "<host>", &apmPolicy{hardcode: "Mr2109", hasHardcode: true})
-	red0, _ := apmAuditView(apmBuildView(rows0, nil, apmNowISO("")), []string{"Mr2109", "x" + "3"})
+	rows0, _ := apmBuildRows([]apmSource{{arg: d0, prefix: "", path: d0}}, []string{"ms01", "x" + "3"}, "", "ms01deMac-Studio.local", &apmPolicy{hardcode: "ms01", hasHardcode: true})
+	red0, _ := apmAuditView(apmBuildView(rows0, nil, apmNowISO("")), []string{"ms01", "x" + "3"})
 	fmt.Fprint(stdout, "── 自检 ③ 明标缺口（**不计数** · 这一格今天没牙，不许读成已封）：\n")
 	verdict := "**判不出来**（如实标出）"
 	if len(red0) > 0 {
@@ -1713,7 +1713,7 @@ func apmSelfTest(stdout io.Writer, fixdir string) int {
 		fmt.Fprintf(stdout, "   ✗ 未知旗标 ⇒ rc=%d（期望 2 + 字样「用法错」）\n", rc1)
 		bad++
 	}
-	rc2, out2, err2 := apmRunCLI([]string{"--no-self-test", "--source", "/no/such/source.jsonl", "--roster-nodes", "Mr2109,x" + "3"})
+	rc2, out2, err2 := apmRunCLI([]string{"--no-self-test", "--source", "/no/such/source.jsonl", "--roster-nodes", "ms01,x" + "3"})
 	out2 = out2 + err2
 	if rc2 == 2 && !strings.Contains(out2, "用法错") && (strings.Contains(out2, "未取数") || strings.Contains(out2, "缺证据")) {
 		fmt.Fprint(stdout, "   ✓ 来源件不在 ⇒ rc=2 且字样 ≠「用法错」（未取数那一档）\n")

@@ -996,7 +996,7 @@ func glvRun(root, docsRoot, source string, jsonOut bool, exportCmd []string, def
 	}
 	docs := docsRoot
 	if docs == "" {
-		docs = glvPyJoin(glvPyDirname(root), "Zerg-内部文档")
+		docs = glvPyJoin(glvPyDirname(root), "Zerg-docs")
 	}
 	docs = glvPyAbspath(docs)
 	if st, err := os.Stat(docs); err != nil || !st.IsDir() {
@@ -1656,7 +1656,7 @@ func (t *glvSelfTest) mk(srcRecs []glvFixtureRec, expMd string, hasExp bool, led
 	if hasExp {
 		_ = os.WriteFile(glvPyJoin(state, "export-fixture.md"), []byte(expMd), 0o644)
 	}
-	docs := glvPyJoin(base, "Zerg-内部文档")
+	docs := glvPyJoin(base, "Zerg-docs")
 	vdir := glvPyJoin(docs, glvLedgerDir, "vX")
 	_ = os.MkdirAll(vdir, 0o755)
 	if hasLed {
@@ -1770,7 +1770,7 @@ func glvMkFamily(t *glvSelfTest, srcRecs []glvFixtureRec, expMd string, indexLin
 	_ = os.WriteFile(glvPyJoin(state, glvSourceName), []byte(strings.Join(srcLines, "\n")+"\n"), 0o644)
 	_ = os.WriteFile(glvPyJoin(state, "export-rc"), []byte(strconv.Itoa(exportRC)), 0o644)
 	_ = os.WriteFile(glvPyJoin(state, "export-fixture.md"), []byte(expMd), 0o644)
-	docs := glvPyJoin(base, "Zerg-内部文档")
+	docs := glvPyJoin(base, "Zerg-docs")
 	vdir := glvPyJoin(docs, glvLedgerDir, "vX")
 	_ = os.MkdirAll(vdir, 0o755)
 	_ = os.WriteFile(glvPyJoin(vdir, "缺口总账-2026-09-27.md"), []byte(strings.Join(indexLines, "\n")+"\n"), 0o644)
@@ -1977,9 +1977,9 @@ func glvHelp() string {
 		"\n" +
 		"optional arguments:\n" +
 		"  -h, --help            show this help message and exit\n" +
-		"  --root ROOT           主仓仓根（默认真源：本脚本所在仓 · 只用来定位兄弟目录 Zerg-内部文档/）\n" +
+		"  --root ROOT           主仓仓根（默认真源：本脚本所在仓 · 只用来定位兄弟目录 Zerg-docs/）\n" +
 		"  --docs-root DOCS_ROOT\n" +
-		"                        文档仓根（默认：主仓的兄弟目录 Zerg-内部文档/）\n" +
+		"                        文档仓根（默认：主仓的兄弟目录 Zerg-docs/）\n" +
 		"  --source SOURCE       真源 jsonl（缺省 = <状态目录>/zerg-cli-gaps.jsonl）\n" +
 		"  --json                机读输出（zerg/v1 形状）\n" +
 		"  --list-rules\n" +

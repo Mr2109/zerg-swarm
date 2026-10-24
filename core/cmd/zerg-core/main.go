@@ -216,8 +216,8 @@ func main() {
 	// 加载插件管理器 + 注册 6 个模型适配器（example-35b-v2/ds4/nemotron/qwen38/qwable/gemma）
 	// 无适配器的模型 → 回退旧路由（fleet.yaml + 打分）——兼容
 	adapterRegistry := map[string]plugin.Plugin{
-		"example-35b":             adapters.NewExampleAdapter(),
-		"example-35b-v2":             adapters.NewExampleAdapter(), // 2026-08-20 接入——新版——不替换1.0
+		"example-35b":             adapters.NewOrnithAdapter(),
+		"example-35b-v2":             adapters.NewOrnithAdapter(), // 2026-08-20 接入——新版——不替换1.0
 		"deepseek-v4-flash":          adapters.NewDs4Adapter(),
 		"Nemotron-3.5-Lightning":     adapters.NewNemotronAdapter(),
 		"Qwen3.8-27B":                adapters.NewQwen38Adapter(),

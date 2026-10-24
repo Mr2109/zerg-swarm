@@ -218,8 +218,8 @@ func cpfwM_A3(s string, i int) int {
 
 // A4 `Zerg-内部文档`
 func cpfwM_A4(s string, i int) int {
-	if strings.HasPrefix(s[i:], "Zerg-内部文档") {
-		return len("Zerg-内部文档")
+	if strings.HasPrefix(s[i:], "Zerg-docs") {
+		return len("Zerg-docs")
 	}
 	return 0
 }
@@ -269,7 +269,7 @@ var cpfwA6bLits1 = []string{
 	"\u8001\u53e8",
 	"\u8111\uff08Hermes\uff09",
 	"\u8111(Hermes)",
-	"<host>",
+	"ms01deMac-Studio.local",
 }
 
 var cpfwA6bLits2 = []string{
@@ -286,7 +286,7 @@ func cpfwM_A6b(s string, i int) int {
 			return len(n)
 		}
 	}
-	if strings.HasPrefix(s[i:], "Mr2109") {
+	if strings.HasPrefix(s[i:], "ms01") {
 		j := i + 4
 		prevOK := i == 0 || !cpfwIsASCIIWordBs(s[i-1])
 		nextOK := j >= len(s) || !cpfwIsASCIIWordBs(s[j])
@@ -346,7 +346,7 @@ func cpfwM_A9(s string, i int) int {
 }
 
 // A10 `example-8b-quant\.IQ4_XS|example-30b|example-moe-36b|(?i:example-35b-v2-1\.[05]-35b)|example-26b-review`
-var cpfwA10Lits1 = []string{"example-8b-quant", "example-30b", "example-moe-36b"}
+var cpfwA10Lits1 = []string{"Qwable-v1.IQ4_XS", "Muse-Glimmer-30B", "K2-Horizon-MoVA-36B"}
 
 func cpfwM_A10(s string, i int) int {
 	for _, n := range cpfwA10Lits1 {
@@ -354,23 +354,23 @@ func cpfwM_A10(s string, i int) int {
 			return len(n)
 		}
 	}
-	if len(s)-i >= 14 && strings.EqualFold(s[i:i+9], "example-35b-v2-1.") &&
+	if len(s)-i >= 14 && strings.EqualFold(s[i:i+9], "ornith-1.") &&
 		(s[i+9] == '0' || s[i+9] == '5') && strings.EqualFold(s[i+10:i+14], "-35b") {
 		return 14
 	}
-	if strings.HasPrefix(s[i:], "example-26b-review") {
-		return len("example-26b-review")
+	if strings.HasPrefix(s[i:], "gemma-4-26B-review") {
+		return len("gemma-4-26B-review")
 	}
 	return 0
 }
 
 // A11 `(?i:example-moe-36b)|example-35b-v2-`
 func cpfwM_A11(s string, i int) int {
-	if len(s)-i >= 10 && strings.EqualFold(s[i:i+10], "example-moe-36b") {
+	if len(s)-i >= 10 && strings.EqualFold(s[i:i+10], "K2-Horizon") {
 		return 10
 	}
-	if strings.HasPrefix(s[i:], "example-35b-v2-") {
-		return len("example-35b-v2-")
+	if strings.HasPrefix(s[i:], "Ornith-") {
+		return len("Ornith-")
 	}
 	return 0
 }

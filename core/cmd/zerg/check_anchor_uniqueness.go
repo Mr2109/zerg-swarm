@@ -494,7 +494,7 @@ func auWriteRegister(w io.Writer, reg, body string) {
 
 func auMkFixture(tmp string) (string, string, string, error) {
 	repo := filepath.Join(tmp, "repo")
-	docs := filepath.Join(tmp, "Zerg-内部文档")
+	docs := filepath.Join(tmp, "Zerg-docs")
 	if err := os.MkdirAll(filepath.Join(repo, "scripts", "gates"), 0o755); err != nil {
 		return "", "", "", err
 	}
@@ -671,7 +671,7 @@ func anchorUniquenessGateMain(stdout, stderr io.Writer, argv []string) int {
 	if register == "" {
 		base := docsRoot
 		if base == "" {
-			base = filepath.Join(filepath.Dir(auAbs(root)), "Zerg-内部文档")
+			base = filepath.Join(filepath.Dir(auAbs(root)), "Zerg-docs")
 		}
 		register = filepath.Join(base, auRegisterRel)
 	}

@@ -560,7 +560,7 @@ func cpmBuildPatterns() []cpmPat {
 		{"内网地址 10.x", cpmReFind(reIP10, cpmBadDotDigit, nil)},
 		{"内网地址 172.16–31.x", cpmReFind(reIP172, cpmBadDotDigit, nil)},
 		{"账户：Gitee 镜像账号", cpmLitFinder([]string{"A72" + "109"}, cpmIsWord, cpmIsWord)},
-		{"机群机型名 Mr2109", cpmLitFinder([]string{"ms" + "01"}, cpmIsWord, cpmIsWord)},
+		{"机群机型名 ms01", cpmLitFinder([]string{"ms" + "01"}, cpmIsWord, cpmIsWord)},
 		{"机群机型名 小端机型", cpmLitFinder([]string{"x" + "3"}, cpmBadHostChar, cpmBadHostChar)},
 		{"机群机型名 小端机型（大写）", cpmLitFinder([]string{"X" + "3"}, cpmBadHostChar, cpmBadHostChar)},
 		{"机群机型名 小端机型-（后接连字符的 host 形态）", cpmLitFinder([]string{"x" + "3-", "X" + "3-"}, cpmBadHostChar, nil)},
@@ -1359,7 +1359,7 @@ func cpmSelftest(out io.Writer) int {
 		"scripts/build/good.sh\tyes\tA 类：构建/启动链（合成夹具）\n" +
 		"scripts/gates/gate.sh\tno\tB 类：门禁（合成夹具）\n"
 	dirtyNo := "#!/bin/sh\n# 私有面样例（public=no 面 —— 本门**不判**）\n" +
-		"# <worker-ip> /Users/" + "Mr2109/x ghp_" + "AAAAAAAAAAAAAAAAAAAAAAAA" + "\n"
+		"# 192.168.1.10 /Users/" + "ms01/x ghp_" + "AAAAAAAAAAAAAAAAAAAAAAAA" + "\n"
 
 	tmp, err := os.MkdirTemp("", "pubmarks-selftest-")
 	if err != nil {

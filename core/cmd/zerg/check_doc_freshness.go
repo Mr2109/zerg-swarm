@@ -2556,7 +2556,7 @@ func cdfCmdListRules(w io.Writer, cfg map[string]any, t *cdfTree, args *cdfArgs)
 		repo = t.repo
 	}
 	fmt.Fprintf(w, "仓根：%s\n", repo)
-	fmt.Fprintf(w, "规格：Zerg-内部文档/01-设计/设计-文档体系-v1.0.md §6.3 §9.1 §5.6① §16 · Zerg-内部文档/调研/调研-文档分块落地-门禁与迁移.md §1 §2.3\n")
+	fmt.Fprintf(w, "规格：Zerg-docs/01-设计/设计-文档体系-v1.0.md §6.3 §9.1 §5.6① §16 · Zerg-docs/调研/调研-文档分块落地-门禁与迁移.md §1 §2.3\n")
 	fmt.Fprintf(w, "\n【三档退码】0 全绿 · 1 有失败项 · 2 不给结论（缺件/空转/用法错/判据不可判）\n")
 	fmt.Fprintf(w, "依据：scripts/gates/precommit-gates.sh:29（仓内既有语义；本脚本不改它，只对齐语义）\n")
 	for _, gid := range []string{"d1", "d2", "d3", "d4"} {
@@ -2611,7 +2611,7 @@ func cdfCmdListRules(w io.Writer, cfg map[string]any, t *cdfTree, args *cdfArgs)
 	if t != nil {
 		sib = cdfSiblingDocsRoot(t)
 	} else {
-		sib = dcmdJoin(dcmdDir(dcmdAbs(dcmdDefaultRepo())), "Zerg-内部文档")
+		sib = dcmdJoin(dcmdDir(dcmdAbs(dcmdDefaultRepo())), "Zerg-docs")
 	}
 	onDisk := "**不在盘** ⇒ 外根形态的引用判不了 = rc=2 BLOCKED、逐字打印缺件路径"
 	if fi, err := os.Stat(sib); err == nil && fi.IsDir() {
@@ -2889,7 +2889,7 @@ func cdfCmdSelfTest(w io.Writer, args *cdfArgs) int {
 	}
 	check("缺语料·**仓内**引用不跟着进 BLOCKED（`core/nope.py:1` 仍判红·文件不存在）", innerOK,
 		fmt.Sprintf("%v", cdfKindTargets(rs)))
-	cdfMkroot(map[string]string{"项目文档/" + cdfFixtureVerDir + "/x.md": "l1\nl2\nl3\nl4\n"}, filepath.Join(tmp2, "Zerg-内部文档"))
+	cdfMkroot(map[string]string{"项目文档/" + cdfFixtureVerDir + "/x.md": "l1\nl2\nl3\nl4\n"}, filepath.Join(tmp2, "Zerg-docs"))
 	res2 := cdfGateD2(cdfNewTree(sx, cdfBaseCfg(sx), "main", false, false, ""), args)
 	rrs := res2.reds()
 	pairOK := res2.counts["不给结论·仓外根不在盘"] == 0 && len(rrs) == 1 && strings.HasPrefix(rrs[0].target, "core/nope.py")

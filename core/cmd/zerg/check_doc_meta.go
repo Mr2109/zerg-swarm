@@ -1646,7 +1646,7 @@ func cdmDefaultTypeFor(rel string) string {
 			return p.typ
 		}
 	}
-	for _, pref := range []string{"docs/项目文档/", "../Zerg-内部文档/项目文档/"} {
+	for _, pref := range []string{"docs/项目文档/", "../Zerg-docs/项目文档/"} {
 		if !strings.HasPrefix(rel, pref) {
 			continue
 		}

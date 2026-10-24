@@ -616,7 +616,7 @@ func scriptInvDocsRoot(inv *invocation, root string) (string, string) {
 		return v, "ZERG_DOCS"
 	}
 	if root != "" {
-		return filepath.Join(filepath.Dir(root), "Zerg-内部文档"), "主仓上一级/Zerg-内部文档"
+		return filepath.Join(filepath.Dir(root), "Zerg-docs"), "主仓上一级/Zerg-docs"
 	}
 	return "", "取不到"
 }

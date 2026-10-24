@@ -912,7 +912,7 @@ func checkHelpSnapshotGateMain(stdout, stderr io.Writer, argv []string) int {
 	binz := hsPyJoin(hsPyJoin(repoRoot, "bin"), "zerg")
 	docsRoot := a.docsRoot
 	if !a.docsSet {
-		docsRoot = hsPyJoin(hsPyDirname(repoRoot), "Zerg-内部文档")
+		docsRoot = hsPyJoin(hsPyDirname(repoRoot), "Zerg-docs")
 	}
 	fmt.Fprintf(stdout, "帮助成文快照 ↔ 运行期逐行对拍（波6 序70）· v%s\n", hsVersion)
 	fmt.Fprint(stdout, "  判据见 `--list-rules`：① items 逐条含命令名 · ② 快照 ⟷ 现跑 逐行\n")

@@ -483,7 +483,7 @@ func glfRun(stdout io.Writer, root, docsRoot, register string, jsonOut bool) int
 	}
 	docs := docsRoot
 	if docs == "" {
-		docs = filepath.Join(filepath.Dir(rootAbs), "Zerg-内部文档")
+		docs = filepath.Join(filepath.Dir(rootAbs), "Zerg-docs")
 	}
 	if abs, e := filepath.Abs(docs); e == nil {
 		docs = abs
@@ -612,7 +612,7 @@ func glfJSONDoc(reports []glfReport, badAll []glfBad, problems []glfProblem, roo
 			`, "state": ` + glfJSONStr(r.state) + `}`)
 	}
 	b.WriteString(`], "meta": {"faces": ` + strconv.Itoa(len(glfFaces)) + `, "register": ` + glfJSONStr(register) +
-		`, "docs_root": ` + glfJSONStr(filepath.Join(rootAbs, "Zerg-内部文档")) + `}, "out_of_domain": [`)
+		`, "docs_root": ` + glfJSONStr(filepath.Join(rootAbs, "Zerg-docs")) + `}, "out_of_domain": [`)
 	for i, bd := range badAll {
 		if i > 0 {
 			b.WriteString(", ")
@@ -695,7 +695,7 @@ func glfSelfTest(stdout io.Writer) int {
 	glfFaces = []glfFace{glfFixtureFace}
 	defer func() { glfFaces = realFaces }()
 
-	// mk —— `<case>/repo`（仓根）+ `<case>/Zerg-内部文档/项目文档/vX/账.md`（**兄弟布局**）+ 登记件。
+	// mk —— `<case>/repo`（仓根）+ `<case>/Zerg-docs/项目文档/vX/账.md`（**兄弟布局**）+ 登记件。
 	mk := func(rows []string, header string) (repo, docs, ledger, reg string) {
 		base := filepath.Join(tmp, fmt.Sprintf("case-%d", len(rows)))
 		docs = filepath.Join(base, "Zerg-内部文档")
