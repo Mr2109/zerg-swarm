@@ -116,7 +116,7 @@ echo "@@VER"
 [ -r "$R/VERSION" ] && echo "VERSION $(cat "$R/VERSION" 2>/dev/null)"
 [ -s "$R/bin/build-info.json" ] && echo "BUILDINFO $(tr -d '\n' < "$R/bin/build-info.json" 2>/dev/null)"
 echo "HEAD $(git -C "$R" rev-parse --short=12 HEAD 2>/dev/null)"
-echo "DIRTY $(GIT_OPTIONAL_LOCKS=0 git -C "$R" --no-optional-locks status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+echo "DIRTY $(GIT_OPTIONAL_LOCKS=0 git -C "$R" --no-optional-locks status --porcelain -z 2>/dev/null | tr -cd '\0' | wc -c | tr -d ' ')"
 echo "AGENTD_SHA $(sha256sum "$R/bin/zerg-agentd" 2>/dev/null | cut -c1-12)"
 echo "@@UNITS"
 for u in $U; do
