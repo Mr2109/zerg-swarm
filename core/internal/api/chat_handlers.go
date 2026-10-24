@@ -997,11 +997,13 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		msgs = fixed
 	}
-	// 压缩耗时 10-30s——用户在 UI 看到"正在压缩历史…"而非静默卡住
-	writeSSE("compacting", `{}`)
+	// 压缩耗时 10-30s——用户在 UI 看到"正在压缩历史…"而非静默卡住。
+	// ★ 2026-10-24（对话面缺陷修复）：事件改由 WithOnStart 在**真的开始压**时发 —— 旧实现无条件发，
+	// 于是每轮都打「正在压缩历史」而压缩一次没发生（阈值不足/冷却内/无可压段三条早退）。
+	onStart := func() { writeSSE("compacting", `{}`) }
 	compacted, cerr := h.store.MaybeCompact(r.Context(), id, se.Model, history, chat.LinguaFn(), chat.SummarizeWithInfer(h.infer, id, se.Model), false,
 		// GAP-20261018-03：阈值扣固定开销——两个来源都在本处（sysPrompt 上一行现成，工具面取真发出的那份）
-		chat.WithFixedOverhead(sysPrompt, chat.CompactFixedOverheadToolsJSON()))
+		chat.WithFixedOverhead(sysPrompt, chat.CompactFixedOverheadToolsJSON()), chat.WithOnStart(onStart))
 	if cerr != nil {
 		log.Printf("⚠️ session %s compaction failed (cooldown recorded): %v", id, cerr)
 	}

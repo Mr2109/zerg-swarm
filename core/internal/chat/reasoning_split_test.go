@@ -36,3 +36,26 @@ func TestSplitReasoningForHistoryKeepsThemSeparate(t *testing.T) {
 		t.Fatalf("脏数据前缀未剥净：（%q, %q）", r2, c2)
 	}
 }
+
+// TestSplitReasoningChannelMarkers —— 2026-10-24（对话面缺陷）：Nemotron 在带 tools 的路径下
+// 把思考写进正文，用的是全角 channel 标记 `<｜thinking｜>…<｜end▁of▁thinking｜>`（U+FF5C / U+2581）。
+// 旧实现只认 ASCII `<think>` ⇒ 思考原样留在 content、reasoning 恒空（实测 `chat show` 可见）。
+func TestSplitReasoningChannelMarkers(t *testing.T) {
+	cases := []struct {
+		name        string
+		content     string
+		wantReason  string
+		wantContent string
+	}{
+		{"全角 thinking", "<\uff5cthinking\uff5c>我在想<\uff5cend\u2581of\u2581thinking\uff5c>这是正文", "我在想", "这是正文"},
+		{"全角 think", "<\uff5cthink\uff5c>在想<\uff5cend\u2581of\u2581think\uff5c>正文", "在想", "正文"},
+		{"半角 channel", "<|thinking|>在想<|/thinking|>正文", "在想", "正文"},
+		{"全角斜杠闭合", "<\uff5cthinking\uff5c>在想<\uff5c/thinking\uff5c>正文", "在想", "正文"},
+	}
+	for _, c := range cases {
+		gotR, gotC := splitReasoning(c.content)
+		if gotR != c.wantReason || gotC != c.wantContent {
+			t.Errorf("[%s] 得到（%q, %q）期望（%q, %q）", c.name, gotR, gotC, c.wantReason, c.wantContent)
+		}
+	}
+}

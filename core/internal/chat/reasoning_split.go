@@ -19,13 +19,33 @@ import "strings"
 // reasoningTags — 与 Hermes 保持一致的标签表（少即是多：只认业界在用的这几个）
 var reasoningTags = []string{"think", "reasoning", "thinking", "thought", "REASONING_SCRATCHPAD"}
 
+// reasoningPairs —— 每枚标签的「开/闭」标记对（2026-10-24 扩：ASCII / 半角 channel / 全角 channel）。
+//
+// 为什么加后两种：Nemotron 系模型在**带 tools 的请求路径**下把思考写进正文，用的是
+// `<｜thinking｜>…<｜end▁of▁thinking｜>`（全角竖线 U+FF5C、`▁` U+2581）；旧实现只认 ASCII `<think>`
+// ⇒ 思考原样留在 content、reasoning 恒空（实测 `chat show --json content,reasoning` 可见）。
+func reasoningPairs() [][2]string {
+	var out [][2]string
+	for _, tag := range reasoningTags {
+		out = append(out,
+			[2]string{"<" + tag + ">", "</" + tag + ">"},
+			[2]string{"<|" + tag + "|>", "<|/" + tag + "|>"},
+			[2]string{"<\uff5c" + tag + "\uff5c>", "<\uff5cend\u2581of\u2581" + tag + "\uff5c>"},
+			[2]string{"<\uff5c" + tag + "\uff5c>", "<\uff5c/" + tag + "\uff5c>"},
+		)
+	}
+	return out
+}
+
 // splitReasoning — 把一段文本切成（思考, 正文）。
 // 先按成对标签切，再按"开头的未闭合标签"切；都没有则思考为空、正文原样返回。
 func splitReasoning(content string) (string, string) {
 	text := content
 	var parts []string
-	for _, tag := range reasoningTags {
-		open, close := "<"+tag+">", "</"+tag+">"
+	pairs := reasoningPairs()
+	// ① 先把所有**成对**片段剥掉（逐形态；某种形态找不到闭合不影响别的形态）
+	for _, pr := range pairs {
+		open, close := pr[0], pr[1]
 		for {
 			i := strings.Index(text, open)
 			if i < 0 {
@@ -33,22 +53,24 @@ func splitReasoning(content string) (string, string) {
 			}
 			j := strings.Index(text[i:], close)
 			if j < 0 {
-				break // 未闭合交给下面"只认开头"那条规则处理
+				break
 			}
-			inner := strings.TrimSpace(text[i+len(open) : i+j])
-			if inner != "" {
+			if inner := strings.TrimSpace(text[i+len(open) : i+j]); inner != "" {
 				parts = append(parts, inner)
 			}
 			text = text[:i] + text[i+j+len(close):]
 		}
-		// 未闭合：**只从开头锚定**（防误伤正文中段的字面标签）
-		t := strings.TrimLeft(text, " \t\r\n")
-		if strings.HasPrefix(t, open) {
-			inner := strings.TrimSpace(t[len(open):])
-			if inner != "" {
+	}
+	// ② 未闭合：**只从开头锚定**（防误伤正文中段的字面标签）—— 放在所有形态试完之后统一判，
+	//    否则「全角 end▁of▁」形态找不到闭合时会把 `<｜/thinking｜>` 那一形态要吃的正文整段吞掉。
+	t := strings.TrimLeft(text, " \t\r\n")
+	for _, pr := range pairs {
+		if strings.HasPrefix(t, pr[0]) {
+			if inner := strings.TrimSpace(t[len(pr[0]):]); inner != "" {
 				parts = append(parts, inner)
 			}
 			text = ""
+			break
 		}
 	}
 	return strings.Join(parts, "\n\n"), strings.TrimSpace(text)

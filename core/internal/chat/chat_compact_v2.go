@@ -167,6 +167,7 @@ type compactOptions struct {
 	trigger    string // T3.1：本次压缩的触发原因（闭集；空=未指定 ⇒ 按 force 推导）
 	fixedSys   string // GAP-20261018-03：固定开销之一——会话 system prompt（调用方给）
 	fixedTools string // GAP-20261018-03：固定开销之二——工具定义 JSON（调用方给）
+	onStart    func() // 2026-10-24：**确定要压之后**才回调（传输层据此发 compacting 事件，✗ 不再无条件发）
 }
 
 // CompactOption — MaybeCompact 新增的「可选入参」：不改签名形态的扩展点（变参）。
@@ -182,6 +183,29 @@ func WithFixedOverhead(sysPrompt, toolsJSON string) CompactOption {
 		o.fixedSys = sysPrompt
 		o.fixedTools = toolsJSON
 	}
+}
+
+// WithOnStart — 2026-10-24（对话面缺陷修复）：**确定要压之后**才回调一次。
+//
+// 为什么需要它：`chat_handlers` 原先在调用 MaybeCompact **之前**就无条件 `writeSSE("compacting")`，
+// 而 MaybeCompact 自己有三条早退路径（阈值不足 / 冷却内 / 无可压段）⇒ 每一轮对话 CLI 都打
+// 「… 正在压缩历史」，压缩其实一次没发生。那条早退口径在本文件 T3.1 已写死（"确定要压之后才落
+// compaction_started"），传输层却违背了它 ⇒ 这里给一个正式回调点，让事件与真实动作对齐。
+func WithOnStart(fn func()) CompactOption {
+	return func(o *compactOptions) {
+		o.onStart = fn
+	}
+}
+
+// resolveCompactOnStart — 取 onStart 回调（未传 ⇒ nil）。
+func resolveCompactOnStart(opts []CompactOption) func() {
+	o := compactOptions{}
+	for _, fn := range opts {
+		if fn != nil {
+			fn(&o)
+		}
+	}
+	return o.onStart
 }
 
 // resolveCompactOverhead — 取本次调用的固定开销（未传 ⇒ 空串 ⇒ 判据回落旧口径）
@@ -614,6 +638,9 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	// T3.1：**确定要压**之后才落 compaction_started —— 阈值不足/冷却内/无可压段三条早退路径
 	// 都在上面返回了 ⇒ 一条 compaction 事件都不会落（这是本族事件的防误报底线，用例 ③ 钉住）。
 	// 事实块在起点算（终态时库里已被改过：软归档 + 插入摘要 ⇒ 只有此刻的布局才是"压缩前"）。
+	if fn := resolveCompactOnStart(opts); fn != nil {
+		fn() // ★ 只有走到这里才是「真的开始压」——所有早退路径都已返回
+	}
 	h := obsCompactionStart(compactObsFactsOf(sessionID, model, compactTriggerReasonOf(force, opts), msgs, src, ids))
 	// T3.2：**即将被压掉的那段里的硬约束先入册** —— 否则"压缩吃掉一条 must_survive"这件事在
 	// 首次提示检查之前发生（首轮即超阈值的会话）时，我们连它存在都不知道（关键用例的前提）。
