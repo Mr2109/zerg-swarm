@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // atlas 死码判据 · 三源驱动（B2 · T10）
@@ -192,8 +194,8 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	if stage == "" {
 		stage = "sources"
 	}
-	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" && stage != "baseline" && stage != "api" {
-		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level / baseline / api）\n", stage)
+	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" && stage != "baseline" && stage != "api" && stage != "report" && stage != "secret" && stage != "behavior" {
+		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level / baseline / api / report / secret / behavior）\n", stage)
 		return 2
 	}
 
@@ -220,6 +222,15 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if stage == "api" {
 		return atlasDeadAPIStage(root, strings.TrimSpace(inv.flagVal("--base")), stdout, stderr)
+	}
+	if stage == "report" {
+		return atlasDeadReportStage(root, stdout, stderr)
+	}
+	if stage == "secret" {
+		return atlasDeadSecretStage(root, stdout, stderr)
+	}
+	if stage == "behavior" {
+		return atlasDeadBehaviorStage(root, strings.TrimSpace(inv.flagVal("--base")), strings.TrimSpace(inv.flagVal("--cmd")), stdout, stderr)
 	}
 	dcBin, ok := atlasToolPath("deadcode")
 	if !ok {
@@ -1106,4 +1117,278 @@ func atlasDeadAPIStage(root, base string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "中间件：%s\n", outPath)
 	return 0 // 只报告（设计稿：死码 v1 只报告不阻断）
+}
+
+// ── T18 · 度量报表 ─────────────────────────────────────────────────────────
+//
+// 一份人能直接看的 markdown：候选、分级、覆盖分布、缺口清单、导出面收缩。
+// ★ 报表只吃中间件，不重跑任何外部工具 —— 快、可复现、与判据同源（不会两份数打架）。
+func atlasDeadReportStage(root string, stdout, stderr io.Writer) int {
+	dir := atlasStateDir()
+	readJSON := func(name string) map[string]any {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return nil
+		}
+		var m map[string]any
+		if json.Unmarshal(b, &m) != nil {
+			return nil
+		}
+		return m
+	}
+	src := readJSON("dead-sources.json")
+	join := readJSON("dead-join.json")
+	cover := readJSON("dead-cover.json")
+	level := readJSON("dead-level.json")
+	api := readJSON("api-diff.json")
+	if join == nil || level == nil {
+		fmt.Fprintln(stderr, "zerg atlas dead：缺 join/level 中间件 ⇒ 先跑 `--stage join` 与 `--stage level`")
+		return 2
+	}
+	head := ""
+	if out, err := exec.Command("git", "-C", root, "rev-parse", "--short", "HEAD").Output(); err == nil {
+		head = strings.TrimSpace(string(out))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# 死码巡检报表（%s）\n\n", time.Now().Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(&b, "- 库：%s\n- 提交：%s\n\n", root, head)
+	if s, ok := src["stats"].(map[string]any); ok {
+		fmt.Fprintf(&b, "## 一 · 三源\n\n| 源 | 读数 |\n|---|---|\n")
+		fmt.Fprintf(&b, "| deadcode（两配置） | %v |\n| staticcheck U1000 | %v |\n| 登记面字面量词 | %v |\n\n",
+			s["deadcode"], s["u1000"], s["literal"])
+	}
+	if s, ok := join["stats"].(map[string]any); ok {
+		fmt.Fprintf(&b, "## 二 · 交集\n\n- 键：%v\n- 两源交集：%v\n- 其中字面量命中：%v\n\n", s["keys"], s["candidates"], s["literal_hit"])
+	}
+	if cover != nil {
+		if s, ok := cover["stats"].(map[string]any); ok {
+			fmt.Fprintf(&b, "## 三 · 覆盖三态\n\n| 态 | 条数 |\n|---|---|\n| HIT | %v |\n| ZERO | %v |\n| ABSENT | %v |\n\n",
+				s["HIT"], s["ZERO"], s["ABSENT"])
+		}
+	} else {
+		fmt.Fprintf(&b, "## 三 · 覆盖三态\n\n- **未跑**（候选只能到 B 级）\n\n")
+	}
+	if s, ok := level["stats"].(map[string]any); ok {
+		fmt.Fprintf(&b, "## 四 · 分级\n\n| 级 | 条数 | 处置 |\n|---|---|---|\n")
+		fmt.Fprintf(&b, "| A | %v | 进「建议删除」 |\n| B | %v | 只报告，补证再说 |\n| guarded | %v | 防护性代码，须人工批准 |\n\n",
+			s["A"], s["B"], s["guarded"])
+	}
+	if items, ok := level["items"].([]any); ok {
+		fmt.Fprintf(&b, "## 五 · A 级清单\n\n")
+		n := 0
+		for _, it := range items {
+			m, ok := it.(map[string]any)
+			if !ok || m["level"] != "A" {
+				continue
+			}
+			n++
+			fmt.Fprintf(&b, "%d. `%v:%v` — `%v`（覆盖 %v）\n", n, m["file"], m["line"], m["name"], m["cover"])
+		}
+		if n == 0 {
+			fmt.Fprintf(&b, "（无）\n")
+		}
+		fmt.Fprintf(&b, "\n")
+	}
+	if api != nil {
+		fmt.Fprintf(&b, "## 六 · 导出面（基线 %v）\n\n- 缩 %v 个符号 · 增 %v 个符号\n\n", api["base"], api["removed"], api["added"])
+	}
+	fmt.Fprintf(&b, "---\n\n★ 判据只报告、不自动删任何东西；A 级进「建议删除」仍须人点头。\n")
+	if err := atlasEnsureDir(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：%v\n", err)
+		return 2
+	}
+	outPath := filepath.Join(dir, "report.md")
+	if wErr := atlasAtomicWrite(outPath, []byte(b.String())); wErr != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：写入失败：%v\n", wErr)
+		return 2
+	}
+	fmt.Fprintf(stdout, "报表已写：%s（%d 字节）\n", outPath, len(b.String()))
+	return 0
+}
+
+// ── T19 · 凭据扫描（删码前的安全检查）─────────────────────────────────────
+//
+// 候选件要进「建议删除」之前先扫一遍：**凡是带凭据的件，一律降级为人工处理**。
+// ★ 只报「件:行 · 类型」，✗ 绝不回显命中的值（令牌五不进：永不进日志/聊天）。
+type atlasSecretHit struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
+	Kind string `json:"kind"`
+}
+
+func atlasDeadSecretStage(root string, stdout, stderr io.Writer) int {
+	jraw, err := os.ReadFile(filepath.Join(atlasStateDir(), "dead-join.json"))
+	if err != nil {
+		fmt.Fprintln(stderr, "zerg atlas dead：读不到 join 中间件 ⇒ 先跑 `--stage join`")
+		return 2
+	}
+	var join struct {
+		Candidates []atlasDeadCandidate `json:"candidates"`
+	}
+	if json.Unmarshal(jraw, &join) != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：join 中间件解不动\n")
+		return 2
+	}
+	patterns := []struct {
+		kind string
+		re   *regexp.Regexp
+	}{
+		{"aws-akid", regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
+		{"github-token", regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36,}`)},
+		{"private-key", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+		{"openai-key", regexp.MustCompile(`sk-[A-Za-z0-9]{32,}`)},
+		{"slack-token", regexp.MustCompile(`xox[baprs]-[A-Za-z0-9-]{10,}`)},
+		{"google-key", regexp.MustCompile(`AIza[0-9A-Za-z_-]{35}`)},
+	}
+	seen := map[string]bool{}
+	var hits []atlasSecretHit
+	files := 0
+	for _, c := range join.Candidates {
+		if seen[c.File] {
+			continue
+		}
+		seen[c.File] = true
+		files++
+		b, rerr := os.ReadFile(filepath.Join(root, c.File))
+		if rerr != nil {
+			continue
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			for _, p := range patterns {
+				if p.re.MatchString(line) {
+					hits = append(hits, atlasSecretHit{File: c.File, Line: i + 1, Kind: p.kind})
+					break
+				}
+			}
+		}
+	}
+	if err := atlasEnsureDir(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：%v\n", err)
+		return 2
+	}
+	blob, _ := json.MarshalIndent(map[string]any{
+		"schema": "zerg/atlas-dead-secret/v1",
+		"files":  files,
+		"hits":   hits,
+		"count":  len(hits),
+	}, "", "  ")
+	outPath := filepath.Join(atlasStateDir(), "dead-secret.json")
+	if wErr := atlasAtomicWrite(outPath, blob); wErr != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：写入失败：%v\n", wErr)
+		return 2
+	}
+	if len(hits) == 0 {
+		fmt.Fprintf(stdout, "凭据扫描：候选件 %d 个 · 命中 0（可进「建议删除」）\n", files)
+	} else {
+		fmt.Fprintf(stdout, "凭据扫描：候选件 %d 个 · **命中 %d**（这些件一律降级人工处理）\n", files, len(hits))
+		for _, h := range hits {
+			fmt.Fprintf(stdout, "  %s:%d  %s\n", h.File, h.Line, h.Kind)
+		}
+	}
+	fmt.Fprintf(stdout, "中间件：%s\n", outPath)
+	return 0 // 只报告；凭据是「不许自动动」的标记，不是退码
+}
+
+// ── T14 · 行为差分（同一条命令跑两棵树）──────────────────────────────────
+//
+// 做法：`git worktree add --detach <临时目录> <修订>` 检出基线，然后同一条命令
+// 在**基线树**与**现读树**各跑一次，比 stdout 与退码。
+//
+// ★ 为什么不用 `git stash`／切分支：那会动用户的工作树。worktree 是**并列只读**的，
+//
+//	跑完 `git worktree remove --force` 清掉；失败也必清（defer）。
+//
+// ★ 只报告不阻断：行为差分是**证据**，不是判据；同命令结果不同要人判是不是预期。
+type atlasBehaviorResult struct {
+	Base    string `json:"base"`
+	Cmd     string `json:"cmd"`
+	RCBase  int    `json:"rc_base"`
+	RCCur   int    `json:"rc_cur"`
+	Same    bool   `json:"same"`
+	DiffAt  int    `json:"diff_at"` // 首个不同字节位置（-1 = 长度相同且逐字节相同）
+	BaseLen int    `json:"base_len"`
+	CurLen  int    `json:"cur_len"`
+}
+
+func atlasDeadBehaviorStage(root, base, cmdline string, stdout, stderr io.Writer) int {
+	if base == "" || strings.TrimSpace(cmdline) == "" {
+		fmt.Fprintln(stderr, "zerg atlas dead：`--stage behavior` 需要 `--base <修订>` 与 `--cmd \"<命令>\"`")
+		return 2
+	}
+	if _, err := exec.Command("git", "-C", root, "rev-parse", "--verify", base).Output(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：基线修订取不到（%s）\n", base)
+		return 2
+	}
+	// 临时树放系统临时目录下的独立子目录（✗ 不落仓内）
+	wt, err := os.MkdirTemp("", "zerg-atlas-base-")
+	if err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：建临时目录失败：%v\n", err)
+		return 2
+	}
+	os.RemoveAll(wt) // git worktree add 要求目标不存在
+	addCmd := exec.Command("git", "-C", root, "worktree", "add", "--detach", wt, base)
+	if out, aerr := addCmd.CombinedOutput(); aerr != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：检出基线失败：%v\n%s\n", aerr, strings.TrimSpace(string(out)))
+		return 2
+	}
+	defer func() {
+		exec.Command("git", "-C", root, "worktree", "remove", "--force", wt).Run()
+		os.RemoveAll(wt)
+	}()
+	run := func(dir string) (string, int) {
+		c := exec.Command("bash", "-lc", cmdline)
+		c.Dir = dir
+		out, rerr := c.CombinedOutput()
+		rc := 0
+		if rerr != nil {
+			if ee, ok := rerr.(*exec.ExitError); ok {
+				rc = ee.ExitCode()
+			} else {
+				rc = -1
+			}
+		}
+		return string(out), rc
+	}
+	baseOut, baseRC := run(wt)
+	curOut, curRC := run(root)
+	diffAt := -1
+	if baseOut != curOut {
+		n := len(baseOut)
+		if len(curOut) < n {
+			n = len(curOut)
+		}
+		for i := 0; i < n; i++ {
+			if baseOut[i] != curOut[i] {
+				diffAt = i
+				break
+			}
+		}
+		if diffAt < 0 {
+			diffAt = n // 前缀相同、长度不同
+		}
+	}
+	res := atlasBehaviorResult{
+		Base: base, Cmd: cmdline,
+		RCBase: baseRC, RCCur: curRC,
+		Same:   baseRC == curRC && diffAt < 0,
+		DiffAt: diffAt, BaseLen: len(baseOut), CurLen: len(curOut),
+	}
+	if err := atlasEnsureDir(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：%v\n", err)
+		return 2
+	}
+	blob, _ := json.MarshalIndent(map[string]any{"schema": "zerg/atlas-behavior-diff/v1", "result": res}, "", "  ")
+	outPath := filepath.Join(atlasStateDir(), "behavior-diff.json")
+	if wErr := atlasAtomicWrite(outPath, blob); wErr != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：写入失败：%v\n", wErr)
+		return 2
+	}
+	if res.Same {
+		fmt.Fprintf(stdout, "行为一致：基线 rc=%d · 现读 rc=%d · 输出逐字节相同（%d 字节）\n", baseRC, curRC, len(curOut))
+	} else {
+		fmt.Fprintf(stdout, "**行为不同**：基线 rc=%d · 现读 rc=%d · 首差字节 %d（基线 %d 字节 / 现读 %d 字节）\n",
+			baseRC, curRC, diffAt, len(baseOut), len(curOut))
+	}
+	fmt.Fprintf(stdout, "中间件：%s\n", outPath)
+	return 0 // 只报告
 }
