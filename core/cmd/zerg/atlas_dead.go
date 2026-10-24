@@ -638,6 +638,47 @@ func atlasDeadCoverStage(root, profile string, stdout, stderr io.Writer) int {
 // ★ 防护性代码（recover/defer/鉴权/超时/限额/审计/限流/锁）一律降级为 guarded，即使三源全中也**不进 A**
 //
 //	—— 实证：STOP 把 `use_sandbox=True` 改成 False、DGM 的某后代直接破坏幻觉检测函数拿满分。
+//
+// atlasClassifyRow — 单候选分级（纯函数：不碰盘、不跑外部工具 ⇒ 可被夹具直接钉住）。
+// 分级口径见设计稿 5.3：A = 三源全死 × 两配置 × 无 K 牵连 × **有覆盖证据**。
+// ★ guardBody 由调用方按「该符号自己的函数体」算好传入 —— 整件扫描会把兄弟函数误标（实测 76 条）。
+func atlasClassifyRow(c atlasDeadCandidate, f atlasFileFacts, cover string, guardBody bool) atlasLevelRow {
+	row := atlasLevelRow{Key: c.Key, Pkg: c.Pkg, Name: c.Name, File: c.File, Line: c.Line, Cover: cover}
+	if f.Reflect {
+		row.KRules = append(row.KRules, "K1 反射")
+	}
+	if f.BuildTag {
+		row.KRules = append(row.KRules, "K3 build tag")
+	}
+	if f.Embed {
+		row.KRules = append(row.KRules, "K4 embed")
+	}
+	if f.Linkname || f.Cgo {
+		row.KRules = append(row.KRules, "K8 linkname/cgo")
+	}
+	if f.Init {
+		row.KRules = append(row.KRules, "K7 init 副作用")
+	}
+	if c.Literal {
+		row.KRules = append(row.KRules, "K5 登记面字面量")
+	}
+	row.Guarded = atlasGuardByName(c.Name) || guardBody
+	switch {
+	case row.Guarded:
+		row.Level = "guarded"
+		row.Missing = append(row.Missing, "防护性代码：须人工批准（即使三源全中也不进 A）")
+	case len(row.KRules) > 0:
+		row.Level = "B"
+		row.Missing = append(row.Missing, "反误杀规则命中，须人工判")
+	case row.Cover == "" || row.Cover == "ABSENT":
+		row.Level = "B"
+		row.Missing = append(row.Missing, "coverage（该包无覆盖证据）")
+	default:
+		row.Level = "A"
+	}
+	return row
+}
+
 type atlasLevelRow struct {
 	Key     string   `json:"key"`
 	Pkg     string   `json:"pkg"`
@@ -834,44 +875,7 @@ func atlasDeadLevelRows(root string, stderr io.Writer) ([]atlasLevelRow, int) {
 			f = atlasFileFactsOf(filepath.Join(root, c.File))
 			facts[c.File] = f
 		}
-		row := atlasLevelRow{Key: c.Key, Pkg: c.Pkg, Name: c.Name, File: c.File, Line: c.Line}
-		if v, ok := cover[c.Key]; ok {
-			row.Cover = v
-		}
-		// K 规则
-		if f.Reflect {
-			row.KRules = append(row.KRules, "K1 反射")
-		}
-		if f.BuildTag {
-			row.KRules = append(row.KRules, "K3 build tag")
-		}
-		if f.Embed {
-			row.KRules = append(row.KRules, "K4 embed")
-		}
-		if f.Linkname || f.Cgo {
-			row.KRules = append(row.KRules, "K8 linkname/cgo")
-		}
-		if f.Init {
-			row.KRules = append(row.KRules, "K7 init 副作用")
-		}
-		if c.Literal {
-			row.KRules = append(row.KRules, "K5 登记面字面量")
-		}
-		row.Guarded = atlasGuardByName(c.Name) || atlasGuardInFunc(filepath.Join(root, c.File), c.Line)
-		// 分级
-		switch {
-		case row.Guarded:
-			row.Level = "guarded"
-			row.Missing = append(row.Missing, "防护性代码：须人工批准（即使三源全中也不进 A）")
-		case len(row.KRules) > 0:
-			row.Level = "B"
-			row.Missing = append(row.Missing, "反误杀规则命中，须人工判")
-		case row.Cover == "" || row.Cover == "ABSENT":
-			row.Level = "B"
-			row.Missing = append(row.Missing, "coverage（该包无覆盖证据）")
-		default:
-			row.Level = "A"
-		}
+		row := atlasClassifyRow(c, f, cover[c.Key], atlasGuardInFunc(filepath.Join(root, c.File), c.Line))
 		rows = append(rows, row)
 	}
 	sort.Slice(rows, func(i, j int) bool {
