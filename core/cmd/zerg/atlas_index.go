@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/types"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -240,4 +241,48 @@ func atlasEmitJSON(w io.Writer, m map[string]any, fields []string) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(picked)
+}
+
+// ── 索引缓存（设计稿 §十八：`atlas map`/`show` 写 `~/.zerg/state/atlas/**`，write_kind=cache）──
+//
+// 为什么要有：一次全量索引实测 7.9 秒（59 包 / 21,418 节点）⇒ 每条命令都重算太贵。
+// 失效键 = 仓根 ＋ HEAD（换分支/新提交即重建）；不拿 mtime 判（时钟不可靠）。
+const atlasCacheSchema = "zerg/atlas-index-cache/v1"
+
+func atlasCachePath() string { return filepath.Join(atlasStateDir(), "atlas-index-cache.json") }
+
+type atlasCacheFile struct {
+	Schema string      `json:"schema"`
+	Root   string      `json:"root"`
+	Commit string      `json:"commit"`
+	Nodes  []AtlasNode `json:"nodes"`
+	Edges  []AtlasEdge `json:"edges"`
+}
+
+// atlasLoadCache — 命中（同根同提交）返回索引；任何不符或读不了都当未命中（✗ 不报错、不降级成空图）。
+func atlasLoadCache(root, head string) (*AtlasIndex, bool) {
+	b, err := os.ReadFile(atlasCachePath())
+	if err != nil {
+		return nil, false
+	}
+	var c atlasCacheFile
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, false
+	}
+	if c.Schema != atlasCacheSchema || c.Root != root || c.Commit != head || head == "" {
+		return nil, false
+	}
+	return &AtlasIndex{Nodes: c.Nodes, Edges: c.Edges}, true
+}
+
+// atlasSaveCache — 原子写缓存（同目录临时件 → Sync → Rename）。
+func atlasSaveCache(root, head string, idx *AtlasIndex) error {
+	if err := atlasEnsureDir(); err != nil {
+		return err
+	}
+	b, err := json.Marshal(atlasCacheFile{Schema: atlasCacheSchema, Root: root, Commit: head, Nodes: idx.Nodes, Edges: idx.Edges})
+	if err != nil {
+		return err
+	}
+	return atlasAtomicWrite(atlasCachePath(), b)
 }

@@ -485,6 +485,11 @@ func wviEvaluate(doc *wviDoc, cmds []wviCmd, facts map[string]wviSrcFact, opts w
 			switch e.WriteKind {
 			case "lock":
 				v.note("%s：默认档写盘（`write_kind=lock` · 落 %v）却**不在危险档** —— 已登记为锁件例外，%s", e.Path, e.WritesWhere, wviWaiverText(e))
+			case "cache":
+				// 缓存例外（2026-10-25 · 设计稿《代码脉络与瘦身》§十八）：`atlas map/show` 把索引写到
+				// `~/.zerg/state/atlas/**`，键 = 仓根 + HEAD ⇒ 随时可重建、不产耐久产物、删了只影响速度。
+				// 与 lock 同类：**必须登记**（不静默），但不因此把只读命令抬进危险档。
+				v.note("%s：默认档写缓存（`write_kind=cache` · 落 %v）却**不在危险档** —— 已登记为缓存例外（可重建，非耐久产物），%s", e.Path, e.WritesWhere, wviWaiverText(e))
 			default:
 				v.breachf("%s：**默认档真写盘**（落 %v）却**不在任何危险档**（danger 空）⇒ 裸跑就落件、且零授权", e.Path, e.WritesWhere)
 			}

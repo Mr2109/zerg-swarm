@@ -93,10 +93,18 @@ func cmdAtlasShow(inv *invocation, stdout, stderr io.Writer) int {
 	if _, statErr := os.Stat(filepath.Join(coreDir, "go.mod")); statErr != nil {
 		coreDir = root
 	}
-	idx, idxErr := BuildAtlasIndex(coreDir, []string{"./..."})
-	if idxErr != nil {
-		fmt.Fprintf(stderr, "zerg atlas show：%v\n", idxErr)
-		return 2
+	head := atlasGitHead(root)
+	idx, hit := atlasLoadCache(coreDir, head)
+	if !hit {
+		var idxErr error
+		idx, idxErr = BuildAtlasIndex(coreDir, []string{"./..."})
+		if idxErr != nil {
+			fmt.Fprintf(stderr, "zerg atlas show：%v\n", idxErr)
+			return 2
+		}
+		if saveErr := atlasSaveCache(coreDir, head, idx); saveErr != nil {
+			fmt.Fprintf(stderr, "zerg atlas show：缓存写入失败（不影响本次输出）：%v\n", saveErr)
+		}
 	}
 	def, ferr := atlasFindNode(idx, inv.args[0])
 	if ferr != nil {

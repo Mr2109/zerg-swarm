@@ -24,10 +24,19 @@ func cmdAtlasMap(inv *invocation, stdout, stderr io.Writer) int {
 		// 允许在 core/ 里直接跑
 		coreDir = root
 	}
-	idx, idxErr := BuildAtlasIndex(coreDir, []string{"./..."})
-	if idxErr != nil {
-		fmt.Fprintf(stderr, "zerg atlas map：%v\n", idxErr)
-		return 2
+	head := atlasGitHead(root)
+	idx, hit := atlasLoadCache(coreDir, head)
+	if !hit {
+		var idxErr error
+		idx, idxErr = BuildAtlasIndex(coreDir, []string{"./..."})
+		if idxErr != nil {
+			fmt.Fprintf(stderr, "zerg atlas map：%v\n", idxErr)
+			return 2
+		}
+		// 缓存写失败只告警、不改退码：图谱本身已经算出来了，别让写盘问题把只读命令判红。
+		if saveErr := atlasSaveCache(coreDir, head, idx); saveErr != nil {
+			fmt.Fprintf(stderr, "zerg atlas map：缓存写入失败（不影响本次输出）：%v\n", saveErr)
+		}
 	}
 	fields := []string{"schema", "root", "commit", "generated_at", "nodes", "edges", "stats"}
 	picked, msg := atlasJSONPick(inv, fields)
@@ -44,7 +53,7 @@ func cmdAtlasMap(inv *invocation, stdout, stderr io.Writer) int {
 	payload := map[string]any{
 		"schema":       "zerg/atlas-map/v1",
 		"root":         coreDir,
-		"commit":       atlasGitHead(root),
+		"commit":       head,
 		"generated_at": time.Now().UTC().Format(time.RFC3339),
 		"nodes":        idx.Nodes,
 		"edges":        idx.Edges,

@@ -595,6 +595,36 @@
       "waiver": ""
     },
     {
+      "path": "atlas map",
+      "danger": "",
+      "opened": false,
+      "default_writes": true,
+      "writes_where": [
+        "state"
+      ],
+      "write_kind": "cache",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "写索引缓存 ~/.zerg/state/atlas/atlas-index-cache.json（键=仓根+HEAD，可重建 · 非耐久产物；写失败只告警不改退码）",
+      "waiver": "缓存写 ~/.zerg/state/atlas/atlas-index-cache.json：键=仓根+HEAD ⇒ 可随时重建、删了只影响速度、非耐久产物；裸跑探针看不到是因为需要一个位置参数（curated 补）"
+    },
+    {
+      "path": "atlas show",
+      "danger": "",
+      "opened": false,
+      "default_writes": true,
+      "writes_where": [
+        "state"
+      ],
+      "write_kind": "cache",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "写索引缓存 ~/.zerg/state/atlas/atlas-index-cache.json（键=仓根+HEAD，可重建 · 非耐久产物；写失败只告警不改退码）",
+      "waiver": "缓存写 ~/.zerg/state/atlas/atlas-index-cache.json：键=仓根+HEAD ⇒ 可随时重建、删了只影响速度、非耐久产物；裸跑探针看不到是因为需要一个位置参数（curated 补）"
+    },
+    {
       "path": "audit cover",
       "danger": "",
       "opened": false,
