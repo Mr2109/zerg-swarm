@@ -1980,7 +1980,8 @@ func valueFlagName(a string) string {
 	case "--title", "--target", "--goal", "--evidence", "--rollback", "--by",
 		"--criterion", "--criterion-new", "--candidate", "--state",
 		// ★ 本枚（atlas B2 · T10）：「--stage」—— `atlas dead` 的阶段选择（sources 起）
-		"--stage",
+		// ★ 本枚（T12）：「--profile」—— 覆盖件路径（`atlas dead --stage cover` 消费它）
+		"--stage", "--profile",
 		"--dir", "--expect",
 		// ★ 本枚（缺口账 `GAP-20260927-249`）：`--solved-kind` —— `gap set-state` 的**销案分栏**
 		//   （`实现` / `销案` / `前提不成立` / `部分` · 第四值由缺口 `GAP-20260927-244` 方案乙加）。
