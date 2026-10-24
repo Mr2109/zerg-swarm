@@ -236,7 +236,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"route", 3},
 	{"swap", 3},
 	{"ui", 3},
-	{"atlas", 2},
+	{"atlas", 3},
 	{"audit", 2},
 	{"doctor", 3},
 	{"gateway", 2},
