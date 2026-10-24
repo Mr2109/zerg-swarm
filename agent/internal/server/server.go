@@ -144,8 +144,12 @@ func (s *Server) Start(host string, port int) error {
 	// P7 批 2：SSE 只读事件流（状态迁移 + 排队深度 + ETA）
 	s.mux.HandleFunc("/events", s.handleEvents)
 
-	// 启动推理队列 worker
-	go s.inferLoop()
+	// 启动推理队列 worker（多路：单 worker 时一个孤儿请求会把后面全部堵住 —— 2026-10-25 实测排队 3.7 分钟）
+	workers := inferWorkers()
+	for i := 0; i < workers; i++ {
+		go s.inferLoop()
+	}
+	log.Printf("[server] 推理队列 worker: %d 路", workers)
 	// P7 批 2：事件巡检（1s 低频、只读采样——不在热路径上）
 	go s.eventLoop(time.Second)
 
@@ -351,6 +355,21 @@ func markStarted(payload any) {
 	}
 }
 
+// inferWorkers — 队列 worker 路数（ZERG_INFER_WORKERS 覆盖 · 默认 2）。
+//
+// ★ 2026-10-25 并发实测结论：这块 120B 是**内存带宽受限**的，两个请求并发时每路解码从
+// 17.6 t/s 掉到 1.16–1.43 t/s（edge-node slot 2/3 同刻 is_processing）⇒ **多 worker 换不来吞吐**，
+// 只是把"排队等待"变成"大家一起慢"。所以默认仍为 1 路（保住吞吐），孤儿问题从源头治：
+// 控制器侧 forward 改为跟随客户端 ctx（客户端一断就取消上游）。本 knobs 只留给离线实验。
+func inferWorkers() int {
+	if v := strings.TrimSpace(os.Getenv("ZERG_INFER_WORKERS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 8 {
+			return n
+		}
+	}
+	return 1
+}
+
 // inferLoop 推理队列 worker：从 p2Queue 取队头，**出队须重校验当前卵**（§7.7 修补 4）。
 // （P7 批 3 起，原 20 槽 channel 队列已被 backend 等待队列取代；Mr2109 2026-09-15 拍：
 // 停用的旧队列字段直接删除，需要时由 git 还原。）
@@ -385,6 +404,16 @@ func (s *Server) inferLoop() {
 		markStarted(payload)
 		mismatchStreak = 0
 		if req, isReq := payload.(inferReq); isReq {
+			// 出队先看客户端还在不在：CLI 墙钟放弃 / 浏览器关闭后，控制器仍会按独立 10 分钟
+			// 超时替它等（forwardCtx 不跟客户端走，为的是不打断冷加载）⇒ 这些孤儿项会一路排到
+			// 队头、白占 worker 与模型 slot。已取消的直接回 499 让位，不转发。
+			if req.ctx != nil && req.ctx.Err() != nil {
+				select {
+				case req.resultCh <- inferResult{status: 499, body: []byte(`{"error":"client gone"}`)}:
+				default:
+				}
+				continue
+			}
 			s.handleInferRequest(req)
 		}
 	}

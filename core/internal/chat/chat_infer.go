@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,6 +141,22 @@ func SessionIDFromCtx(ctx context.Context) string {
 // 返回: 思考 + 正文（reasoning 分离——适配器铁律: 思考不能关——effort low 控深度）
 // 2026-08-30 修正: 统一走 /v1/chat/completions——llama-server 流式 responses 对历史
 // assistant 消息有 bug（output 空）——chat 格式字符串 content 历史完全兼容（实测）
+// chatMaxOutputTokens 单轮输出上限（2026-10-25 定 · 只防跑飞）。
+//
+// 为什么要有：edge-node 实测解码 17.4 token/s（服务端 `eval time = 39,610 ms / 690 tokens`），
+// 而 chat ask 出现过「要 25 行、把同一段重复吐 8 遍」的跑飞（atlas-t2v4 日志 4,622 B 里 7 个重复块）
+// ⇒ 无上限时生成量可远超所需，撞 CLI 墙钟（420s）后整轮作废、零产物。
+// 上限只截断**异常长尾**：正常回答仍是模型自己 finish_reason=stop。
+// 可用 ZERG_CHAT_MAX_TOKENS 覆盖（本机调参与离线实验用）。
+func chatMaxOutputTokens() int {
+	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_MAX_TOKENS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 4096
+}
+
 func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, msgs []map[string]any,
 	tools ...[]map[string]any) (*InferResult, error) {
 	// 组装 messages：system + 历史消息（chat 格式——字符串 content）
@@ -153,6 +170,7 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 		"stream":    false,                                         // C3 流式走 InferStream——这里保持非流式（C2 兼容）
 		"reasoning": map[string]any{"effort": reasoningEffortChat}, // 思考不能关——low 控深度（Mr2109）
 	}
+	body["max_tokens"] = chatMaxOutputTokens() // 只防跑飞（见 chatMaxOutputTokens 注释）
 	// 批次B(2026-09-10): 带 session_id → 网关 LLMLingua 压缩 + 粘性前缀缓存对对话生效
 	if sid := SessionIDFromCtx(ctx); sid != "" {
 		body["session_id"] = sid
@@ -264,6 +282,7 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 		"stream":    true,
 		"reasoning": map[string]any{"effort": reasoningEffortChat},
 	}
+	body["max_tokens"] = chatMaxOutputTokens() // 只防跑飞（同 Infer）
 	// 批次B(2026-09-10): 带 session_id（同 Infer——粘性缓存/LLMLingua 对对话生效）
 	if sid := SessionIDFromCtx(ctx); sid != "" {
 		body["session_id"] = sid

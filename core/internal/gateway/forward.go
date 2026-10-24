@@ -76,7 +76,12 @@ func (g *Gateway) forwardToBackend(
 	// 根因：defer cancel() 在函数返回时取消 forwardCtx → resp.Body 的 context 被取消
 	// → 网关 io.Copy 读响应中途 context canceled（EOF 根因——读到 ~3902 截断）
 	// 修复：cancel 延迟到响应体读完才调用（用 Once + 响应体包装）
-	forwardCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	// ★ 2026-10-25 改：原先固定用 context.Background()（"不跟客户端走"），实测代价是**孤儿请求**——
+	//   CLI 墙钟放弃后控制器仍替它等满 10 分钟，子端队列里这一项还活着，后续请求排队 3.7 分钟才开工
+	//   （edge-node /slots 现读：slot3 长时间 is_processing=True；agent 侧单 worker 被堵死）。
+	//   改为跟随入参 ctx：客户端一断，上游立刻取消，孤儿不再产生。冷加载被打断的代价有界（最多白装一次），
+	//   而排队堵死的代价是**所有会话**一起等 —— 权衡后取前者。
+	forwardCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	forwardReq, err := http.NewRequestWithContext(forwardCtx, "POST", forwardURL, bytes.NewBuffer(forwardBody))
 	if err != nil {
 		// v2.5.6 修复（2026-08-29 q2 go vet）: 提前 return 必须 cancel——防 context 泄漏（10min 定时器挂着）
