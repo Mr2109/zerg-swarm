@@ -20,7 +20,7 @@ func cmdtable_atlas() []*command {
 			usage:   "zerg atlas show <符号|件:行> [--json <字段>]",
 			fields:  []string{"def", "refs", "callers", "callees"},
 			args:    []string{"<符号|件:行> 指定要查询的代码符号或位置。"},
-			arity:   "exact(1)",
+			arity:   "any",
 			kind:    "AtlasShow",
 			run:     cmdAtlasShow,
 		},
