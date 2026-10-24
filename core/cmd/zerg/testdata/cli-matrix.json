@@ -12848,6 +12848,31 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判 · stdout 零字节"
+  },
+  {
+   "argv": [
+    "atlas",
+    "dead",
+    "--nosuchflag-zz"
+   ],
+   "command": "atlas dead",
+   "id": "atlas/dead#未知旗标",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（只读面解析期拒，不跑三源工具）"
+  },
+  {
+   "argv": [
+    "atlas",
+    "dead",
+    "--schema",
+    "zerg/v9"
+   ],
+   "command": "atlas dead",
+   "id": "atlas/dead#不认的契约主号",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判 · stdout 零字节"
   }
  ],
  "tiers": {

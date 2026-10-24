@@ -15,6 +15,15 @@ func cmdtable_atlas() []*command {
 			run:     cmdAtlasMap,
 		},
 		{
+			path:    []string{"atlas", "dead"},
+			kind:    "AtlasDead",
+			summary: "只读：三源驱动找死码候选（deadcode 可达性 · staticcheck U1000 · 登记面字面量），中间件落状态目录；本版只到 sources 阶段",
+			usage:   "zerg atlas dead [--stage <阶段>]",
+			arity:   "none",
+			args:    []string{"（不收位置参数：阶段走 --stage，默认 sources）"},
+			run:     cmdAtlasDead,
+		},
+		{
 			path:    []string{"atlas", "show"},
 			summary: "只读：按符号或 件:行 输出定义、引用、调用方与被调用方。",
 			usage:   "zerg atlas show <符号|件:行> [--json <字段>]",
