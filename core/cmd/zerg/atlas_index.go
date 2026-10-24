@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/types"
+	"io"
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -190,4 +193,51 @@ func BuildAtlasIndex(dir string, patterns []string) (*AtlasIndex, error) {
 		return idx.Edges[i].Kind < idx.Edges[j].Kind
 	})
 	return idx, nil
+}
+
+// atlasJSONPick — 按命令树 `fields` 的闭集过滤 `--json`。
+//
+// 契约（§4.1 K2 甲档）：给了 `--json` 不给字段 ⇒ 用法错 2（由框架统一拦，不到这里）；
+// 这里处理"给了字段"：逐字段按给定顺序输出；**表外字段 ⇒ 2 并逐字点名**（✗ 不静默忽略）。
+// 返回 (字段序列, nil) 或 (nil, 错误文案)。
+func atlasJSONPick(inv *invocation, allowed []string) ([]string, string) {
+	// ★ 字段由框架解析后落在 inv.fields（`--json a,b` 两形都归到这里）；`flagVal` 在派发层已不可靠。
+	if len(inv.fields) == 0 {
+		return nil, ""
+	}
+	allow := map[string]bool{}
+	for _, a := range allowed {
+		allow[a] = true
+	}
+	var out []string
+	for _, raw := range inv.fields {
+		f := strings.TrimSpace(raw)
+		if f == "" {
+			continue
+		}
+		if !allow[f] {
+			return nil, fmt.Sprintf("字段 %q 不在闭集内（可用：%s）", f, strings.Join(allowed, " · "))
+		}
+		out = append(out, f)
+	}
+	return out, ""
+}
+
+// atlasEmitJSON — 按字段序列输出一个 map 面（字段序 = 调用方给定序，两跑逐字节同）。
+func atlasEmitJSON(w io.Writer, m map[string]any, fields []string) error {
+	picked := map[string]any{}
+	order := fields
+	if len(order) == 0 {
+		// 全量：键按字典序（map 迭代无序 ⇒ 必须显式排序）
+		for k := range m {
+			order = append(order, k)
+		}
+		sort.Strings(order)
+	}
+	for _, k := range order {
+		picked[k] = m[k]
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(picked)
 }

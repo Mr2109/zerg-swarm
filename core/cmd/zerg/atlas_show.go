@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -120,9 +119,17 @@ func cmdAtlasShow(inv *invocation, stdout, stderr io.Writer) int {
 			out.Refs[j], out.Refs[j-1] = out.Refs[j-1], out.Refs[j]
 		}
 	}
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	if encErr := enc.Encode(out); encErr != nil {
+	fields := []string{"def", "refs", "callers", "callees"}
+	picked, msg := atlasJSONPick(inv, fields)
+	if msg != "" {
+		fmt.Fprintf(stderr, "zerg atlas show：%s\n", msg)
+		return 2
+	}
+	payload := map[string]any{"def": out.Def, "refs": out.Refs, "callers": out.Callers, "callees": out.Callees}
+	if len(picked) == 0 {
+		picked = fields
+	}
+	if encErr := atlasEmitJSON(stdout, payload, picked); encErr != nil {
 		fmt.Fprintf(stderr, "zerg atlas show：写出失败：%v\n", encErr)
 		return 2
 	}
