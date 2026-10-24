@@ -294,9 +294,9 @@ func TestCheckAiDirectEditsGatePort(t *testing.T) {
 		t.Fatalf("-h 失败：得 rc=%d out=%q", rcH, outH)
 	}
 
-	// ── --self-test 三档 3 正控 + 13 负控 + 2 空转自身必须全过（防恒绿/恒红） ─
+	// ── --self-test 三档 4 正控 + 14 负控 + 2 空转自身必须全过（防恒绿/恒红） ─
 	rcST, outST, _ := adeRun(t, "--self-test")
-	if rcST != 0 || !strings.Contains(outST, "门⑬ 自检全过：3 正控 + 13 负控 + 2 空转（成对负控）") {
+	if rcST != 0 || !strings.Contains(outST, "门⑬ 自检全过：4 正控 + 14 负控 + 2 空转（成对负控）") {
 		t.Fatalf("--self-test 失败：得 rc=%d out=%q", rcST, outST)
 	}
 }

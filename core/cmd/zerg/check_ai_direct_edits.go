@@ -251,6 +251,72 @@ type adePageLedger struct {
 	root string              // 件面判定用：`git -C root ls-files`
 }
 
+// ── 存量基线（2026-10-24 · 用户拍板 A · 门⑬ 的「判据引入前的直改存量」）──────────────
+//
+//	为什么有这一层：本门自 2026-10-05 起，把「回执说动过仓、件级账里却没有 `dev edit` 行」逐页判红。
+//	而判据引入之前的工作方式是「直改（编辑器 / patch 工具）＋ `repo commit`」—— 结构上不产
+//	`dev edit` 行 ⇒ 同一条判据把「历史存量」与「今天的新违规」判成同一种红，红项只增不减
+//	（2026-10-24 现读 165 条 · 跨度 10-05 → 10-24）。
+//
+//	口径（用户拍板 A）：基线件列出的页 **且 `created_at ≤ cutover`** ⇒ 只报告 · 不进 rc；其余照旧判红。
+//	⇒ 三条硬约束（缺一条就是放宽，✗ 不许）：
+//	  ① 晚于 cutover 的页**永不豁免**（即使 id 误入基线）—— fail-closed；
+//	  ② 无 `created_at` 的页**永不豁免**（没有时间基准可比）；
+//	  ③ 基线件读不到 / 解析不了 ⇒ 退化为旧行为（全红），✗ 不静默放行。
+//	★ 基线只许减不许加：新增页一律进判红面；`--self-test` ⑲⑳ 立了成对负控。
+type adeBaseline struct {
+	Cutover  string   `json:"cutover"`
+	Reason   string   `json:"reason"`
+	Receipts []string `json:"receipts"`
+}
+
+// adeBaselinePathForTest —— 仅自检注入用（生产路径不设）。
+var adeBaselinePathForTest = ""
+
+func adeBaselinePath(root string) string {
+	if adeBaselinePathForTest != "" {
+		return adeBaselinePathForTest
+	}
+	return filepath.Join(root, "core", "internal", "contract", "ai-direct-edits-baseline.json")
+}
+
+func adeLoadBaseline(root string) *adeBaseline {
+	b, err := os.ReadFile(adeBaselinePath(root))
+	if err != nil {
+		return nil
+	}
+	var x adeBaseline
+	if json.Unmarshal(b, &x) != nil || x.Cutover == "" || len(x.Receipts) == 0 {
+		return nil
+	}
+	return &x
+}
+
+// adeApplyBaseline —— 把「基线内且 ≤ cutover」的红行摘成只报告行（kept 进 rc · frozen 不进）。
+func adeApplyBaseline(errs []string, caOf map[string]string, b *adeBaseline) (kept, frozen []string) {
+	if b == nil {
+		return errs, nil
+	}
+	for _, e := range errs {
+		hit := ""
+		for _, id := range b.Receipts {
+			if !strings.Contains(e, id) {
+				continue
+			}
+			if ca := caOf[id]; ca != "" && ca <= b.Cutover {
+				hit = id
+				break
+			}
+		}
+		if hit == "" {
+			kept = append(kept, e)
+			continue
+		}
+		frozen = append(frozen, fmt.Sprintf("R5·存量基线（%s 之前登记 · ✗ 不进 rc）：%s", b.Cutover, e))
+	}
+	return kept, frozen
+}
+
 // adeGenFaceRE —— **生成面**判据（见上三条「为什么」）。
 var adeGenFaceRE = regexp.MustCompile(
 	`^(docs|publish/docs|项目文档)/` +
@@ -630,6 +696,20 @@ func adeCheckDir(d string, tree map[string]bool, lg *adePageLedger) (int, []stri
 				}
 			}
 		}
+	}
+	// ★ 存量基线过滤（2026-10-24 · 用户拍板 A）：见 adeBaseline 头注。
+	if len(errs) > 0 {
+		caOf := map[string]string{}
+		for _, pg := range pages {
+			caOf[pg.name] = pg.ca
+		}
+		root := adeDefaultRoot()
+		if lg != nil && lg.root != "" {
+			root = lg.root
+		}
+		kept, frozen := adeApplyBaseline(errs, caOf, adeLoadBaseline(root))
+		errs = kept
+		report = append(frozen, report...)
 	}
 	if len(errs) > 0 {
 		return 1, append(errs, report...)
@@ -1055,6 +1135,56 @@ func adeSelfTest(stdout io.Writer) int {
 	if rc, _ := adeCheckDir(n15, map[string]bool{"gate": true}, ledAt(led15)); rc != 2 {
 		fails = append(fails, fmt.Sprintf("自检⑱ 空件级账 + 无戳页应 rc=2（判不了），实测 %d", rc))
 	}
+	// ⑲ 存量基线正控（2026-10-24 · 拍板 A）：基线列出且 ≤ cutover 的页 ⇒ 只报告不进 rc；未列出者照旧判红。
+	base := func(p, cutover string, ids ...string) {
+		b, _ := json.Marshal(map[string]any{"cutover": cutover, "reason": "自检夹具", "receipts": ids})
+		_ = os.WriteFile(p, b, 0o644)
+	}
+	n16 := mkdir("n16")
+	mk(n16, "R-20260920T100000.json", good("R-20260920T100000", map[string]any{
+		"created_at": "2026-09-20T10:00:00+08:00", "evidence": []any{"zerg dev edit --proposal DEV-1"}}))
+	mk(n16, "R-20260920T110000.json", good("R-20260920T110000", map[string]any{
+		"created_at": "2026-09-20T11:00:00+08:00", "evidence": []any{"zerg dev edit --proposal DEV-2"}}))
+	mk(n16, "R-20260920T120000.json", good("R-20260920T120000", map[string]any{
+		"created_at": "2026-09-20T12:00:00+08:00", "evidence": []any{"zerg dev edit --proposal DEV-3"}}))
+	led16 := led(filepath.Join(tmp, "n16-ledger.jsonl"), []string{"2026-09-20T09:00:00+08:00"}, "")
+	bl16 := filepath.Join(tmp, "baseline16.json")
+	base(bl16, "2026-09-20T11:30:00+08:00", "R-20260920T110000.json")
+	adeBaselinePathForTest = bl16
+	rc16, out16 := adeCheckDir(n16, map[string]bool{"gate": true, "dev": true}, ledAt(led16))
+	adeBaselinePathForTest = ""
+	fz16, kd16 := 0, 0
+	for _, l := range out16 {
+		if strings.Contains(l, "存量基线") {
+			fz16++
+			continue
+		}
+		if strings.Contains(l, "假绿绕行") {
+			kd16++
+		}
+	}
+	if rc16 != 1 || fz16 != 1 || kd16 != 1 {
+		fails = append(fails, fmt.Sprintf("自检⑲ 存量基线应「豁免 1 · 判红 1 · rc=1」，实测 rc=%d 豁免=%d 判红=%d", rc16, fz16, kd16))
+	}
+	// ⑳ 负控（fail-closed）：基线列了页，但 cutover 早于该页 ⇒ **永不豁免**（两页都判红）。
+	bl17 := filepath.Join(tmp, "baseline17.json")
+	base(bl17, "2026-09-20T10:30:00+08:00", "R-20260920T110000.json")
+	adeBaselinePathForTest = bl17
+	rc17, out17 := adeCheckDir(n16, map[string]bool{"gate": true, "dev": true}, ledAt(led16))
+	adeBaselinePathForTest = ""
+	fz17, kd17 := 0, 0
+	for _, l := range out17 {
+		if strings.Contains(l, "存量基线") {
+			fz17++
+			continue
+		}
+		if strings.Contains(l, "假绿绕行") {
+			kd17++
+		}
+	}
+	if rc17 != 1 || fz17 != 0 || kd17 != 2 {
+		fails = append(fails, fmt.Sprintf("自检⑳ 晚于 cutover 的页不得豁免，实测 rc=%d 豁免=%d 判红=%d", rc17, fz17, kd17))
+	}
 	if len(fails) > 0 {
 		fmt.Fprintf(stdout, "门⑬ 自检失败 %d 条：\n", len(fails))
 		for _, f := range fails {
@@ -1062,7 +1192,7 @@ func adeSelfTest(stdout io.Writer) int {
 		}
 		return 1
 	}
-	fmt.Fprintln(stdout, "门⑬ 自检全过：3 正控 + 13 负控 + 2 空转（成对负控）")
+	fmt.Fprintln(stdout, "门⑬ 自检全过：4 正控 + 14 负控 + 2 空转（成对负控）")
 	return 0
 }
 
