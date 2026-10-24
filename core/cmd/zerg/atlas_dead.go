@@ -202,6 +202,10 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "zerg atlas dead：取当前目录失败：%v\n", err)
 		return 2
 	}
+	if len(inv.fields) > 0 && stage != "level" {
+		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %s 暂无机读面（本版只有 level 支持 --json）\n", stage)
+		return 2
+	}
 	if stage == "join" {
 		return atlasDeadJoinStage(root, stdout, stderr)
 	}
@@ -209,7 +213,7 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 		return atlasDeadCoverStage(root, strings.TrimSpace(inv.flagVal("--profile")), stdout, stderr)
 	}
 	if stage == "level" {
-		return atlasDeadLevelStage(root, stdout, stderr)
+		return atlasDeadLevelStage(root, inv, stdout, stderr)
 	}
 	dcBin, ok := atlasToolPath("deadcode")
 	if !ok {
@@ -736,7 +740,7 @@ func atlasGuardByName(name string) bool {
 }
 
 // atlasDeadLevelStage — `--stage level`：把 join（＋可选 cover）折成 A/B/guarded 分级。
-func atlasDeadLevelStage(root string, stdout, stderr io.Writer) int {
+func atlasDeadLevelStage(root string, inv *invocation, stdout, stderr io.Writer) int {
 	jraw, err := os.ReadFile(filepath.Join(atlasStateDir(), "dead-join.json"))
 	if err != nil {
 		fmt.Fprintln(stderr, "zerg atlas dead：读不到 join 中间件 ⇒ 先跑 `--stage join`")
@@ -841,6 +845,30 @@ func atlasDeadLevelStage(root string, stdout, stderr io.Writer) int {
 	if wErr := atlasAtomicWrite(outPath, blob); wErr != nil {
 		fmt.Fprintf(stderr, "zerg atlas dead：写入失败：%v\n", wErr)
 		return 2
+	}
+	if len(inv.fields) > 0 {
+		picked, msg := atlasJSONPick(inv, []string{"schema", "stage", "stats", "items"})
+		if msg != "" {
+			fmt.Fprintf(stderr, "zerg atlas dead：%s\n", msg)
+			return 2
+		}
+		payload := map[string]any{
+			"schema": "zerg/atlas-dead-level/v1",
+			"stage":  "level",
+			"stats":  map[string]int{"A": nA, "B": nB, "guarded": nG, "total": len(rows)},
+			"items":  rows,
+		}
+		if len(picked) == 0 {
+			picked = []string{"schema", "stage", "stats", "items"}
+		}
+		if encErr := atlasEmitJSON(stdout, payload, picked); encErr != nil {
+			fmt.Fprintf(stderr, "zerg atlas dead：写出失败：%v\n", encErr)
+			return 2
+		}
+		if nA > 0 {
+			return 1
+		}
+		return 0
 	}
 	// 人面首行必须给结论（设计稿 §判据面）
 	switch {

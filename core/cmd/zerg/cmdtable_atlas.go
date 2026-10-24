@@ -18,9 +18,10 @@ func cmdtable_atlas() []*command {
 			path:    []string{"atlas", "dead"},
 			kind:    "AtlasDead",
 			summary: "只读：三源驱动找死码候选（deadcode 可达性 · staticcheck U1000 · 登记面字面量），中间件落状态目录；本版只到 sources 阶段",
-			usage:   "zerg atlas dead [--stage <阶段>] [--profile <覆盖件>]",
+			usage:   "zerg atlas dead [--stage <阶段>] [--profile <覆盖件>] [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（不收位置参数：阶段走 --stage，默认 sources）"},
+			fields:  []string{"schema", "stage", "stats", "items"},
 			run:     cmdAtlasDead,
 		},
 		{
