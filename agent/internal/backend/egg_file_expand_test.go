@@ -123,6 +123,11 @@ func buildExpandFixture(t *testing.T) (src, engBin, engLib, libsBin string) {
 	mk(engLib)
 	write(filepath.Join(engLib, "ld-linux-x86-64.so.2"), []byte("stub-loader"), 0o644)
 	write(filepath.Join(engLib, "libc.so.6"), []byte("stub-libc"), 0o644)
+	// ★ 2026-10-24（C2 收口 · 真机取证）：闭包判据要求「动态件恒必带三件」——loader / libc / **libm**。
+	// Linux 上蛋内 `sysroot/bin/sh` 是**真 sh 的字节**（动态 ELF）⇒ 三件全要；本夹具原先只给了两件，
+	// 于是打蛋在 Linux 上必报「引擎闭包自检失败（缺 1 件）：缺 `libm.so.6`」（macOS 侧因为 sh 落的是
+	// stub、无动态件才不报）。补一枚 stub 即齐（判据只按基名命中，不校验字节）。
+	write(filepath.Join(engLib, "libm.so.6"), []byte("stub-libm"), 0o644)
 
 	// 库目录（基名 = bin ⇒ 蛋内 libs/bin/…）：三级名链两跳
 	libsBin = filepath.Join(sep, "libs", "bin")
@@ -156,13 +161,11 @@ func TestEggFile_ExpandThenBwrapArgv(t *testing.T) {
 		"--engine-dir", engBin, "--engine-dir", engLib, "--libs-dir", libsBin)
 	pack.Env = os.Environ()
 	if out, err := pack.CombinedOutput(); err != nil {
-		// ★ 2026-10-24（公开 CI 实测）：`--libs-dir` 尚未接线 ⇒ 引擎闭包自检必报「缺 1 件」，
-		//   这条在公开面因此必红。按既有先例（DEV-2582）**只对这一条已知缺件形态**显式跳过，
-		//   ✗ 不把「任何打蛋失败」都吞掉（其它失败照旧判红）。接线后本分支自然失效。
-		if strings.Contains(string(out), "引擎闭包自检失败") {
-			t.Skipf("已知缺件：--libs-dir 未接线 ⇒ 引擎闭包缺 1 件（本用例接通线后自然转绿）\n%s", out)
-		}
-		t.Fatalf("真写端打蛋失败（--libs-dir 接线前这条必红）：%v\n%s", err, out)
+		// ★ 2026-10-24（C2 收口）：原先这里对「引擎闭包自检失败」显式跳过（当时判成 `--libs-dir`
+		//   没接线）。真机取证后确认**不是接线问题** —— `--libs-dir` 一直在收（蛋内 `libs/<基名>/…`），
+		//   真因是夹具少了闭包三件之一的 `libm.so.6`（见 buildExpandFixture）。补齐后本用例在
+		//   Linux / macOS 两侧都真判：✗ 不再对任何失败形态放行。
+		t.Fatalf("真写端打蛋失败：%v\n%s", err, out)
 	}
 	if st, err := os.Stat(eggPath); err != nil || st.Size() > 5<<20 {
 		t.Fatalf("夹具蛋不在 / 超过 5 MB 上限（%v / %v）", st, err)
