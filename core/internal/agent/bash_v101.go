@@ -226,14 +226,17 @@ func bashPokaYokeCheck(command string) error {
 
 // bashClassifyError — 失败错误分类引导（确定性分类——系统做，非模板建议）
 // exit≠0 时按 stderr 模式分类——给 1-2 行"下一步选项"
+//
+// ★ 2026-10-24（edge-node 真机 · zh_CN locale）：bash 的中文报话是「未找到命令」「权限不够」「没有那个文件或目录」，
+// 只认英文的 needle 会让分类器在中文机器上整面失灵（实测 TestBashV101CommandNotFoundGuide 红）⇒ 三种形态各补中文。
 func bashClassifyError(stderrText string, cmd string) string {
 	s := strings.ToLower(stderrText)
 	switch {
-	case strings.Contains(s, "command not found"):
+	case strings.Contains(s, "command not found") || strings.Contains(s, "未找到命令") || strings.Contains(s, "找不到命令"):
 		return "[guide] 命令不存在——可能拼错或未安装。可 which <命令名> 查证，或检查是否需要专用工具"
-	case strings.Contains(s, "permission denied"):
+	case strings.Contains(s, "permission denied") || strings.Contains(s, "权限不够") || strings.Contains(s, "权限不足"):
 		return "[guide] 权限不足——检查文件执行权限/目录所有权"
-	case strings.Contains(s, "no such file or directory"):
+	case strings.Contains(s, "no such file or directory") || strings.Contains(s, "没有那个文件或目录"):
 		return "[guide] 路径不存在——若涉及之前 cd 的目录，下条命令请用 cwd 参数显式指定工作目录"
 	case strings.Contains(s, "syntax error") || strings.Contains(s, "unexpected token"):
 		return "[guide] 语法错误——检查引号/转义/管道——复杂命令可拆成多条执行"

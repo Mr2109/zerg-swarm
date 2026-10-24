@@ -56,7 +56,9 @@ func TestBashV101FailureAssertion(t *testing.T) {
 // 3. command not found → 错误分类引导
 func TestBashV101CommandNotFoundGuide(t *testing.T) {
 	out := runBash101(t, "nonexistent-cmd-xyz-2026")
-	if !strings.Contains(out, "command not found") {
+	// ★ 2026-10-24（edge-node 真机）：中文 locale 下 bash 报「未找到命令」而不是 "command not found"
+	// ⇒ 判据只认英文字面会在中文机器上必红（与实现无关）。两形态都收。
+	if !strings.Contains(out, "command not found") && !strings.Contains(out, "未找到命令") {
 		t.Fatalf("分类未命中: %s", out)
 	}
 	if !strings.Contains(out, "[guide]") {
