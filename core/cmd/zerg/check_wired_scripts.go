@@ -1611,6 +1611,10 @@ var cwsWhitelist = []cwsWLEntry{
 	{"fleet-relay.sh", "零命令位引用（登记 · 非死件 · 新口径）：机群镜像中继；被 `scripts/sandbox/test-relay-sandbox.sh` 以变量 `RELAY` 调用（变量间接），其余点名在注释／文案里 ⇒ 非命令位字面 ⇒ 零引用。活件保留。", "2026-10-08"},
 	{"zerg-core-daemon.sh", "零命令位引用（登记 · 非死件 · 新口径）：launchd 托管的启动包装；由 `deploy/服务声明.tsv` 的 `/bin/bash …`（绝对解释器 · TSV 声明列）与 plist 引用（绝对解释器不在本门启动器表＋非命令位文件面）⇒ 零引用。活件保留（com.zerg.core 的被调入口）。", "2026-10-08"},
 	{"zerg-dbbackup\u002Esh", "零命令位引用（登记 · 非死件 · 新口径）：A 类 launchd 托管的**库备份调度包装**（T4①）；由 `deploy/服务声明.tsv` 的一行（绝对解释器 `/bin/bash` ＋ 本件路径 · TSV 声明列）与仓外 plist（`~/Library/LaunchAgents/com.zerg.dbbackup.plist` 的 `ProgramArguments`）引用 —— 绝对解释器不在本门启动器表 ＋ 非命令位文件面 ⇒ 零引用。活件保留（com.zerg.dbbackup 的被调入口；与同目录 launchd 包装一类）。★ 同批依门① 先例（`scripts/gates/gate-coverage.config.json` 2026-10-14 同件登记）。", "2026-10-15"},
+	{"run_smoke.py", "零命令位引用（登记 · 非死件 · 新口径）：虫族对话夜间冒烟件，真模型冒烟，由人工/夜间以 `python3 scripts/chat-eval/run_smoke.py` 命令位触发，调用方在仓外；仓内点名仅为 EXCLUDES 清单、判据索引与 lang-freeze 基线路径，不计接线。活件保留。", "2026-10-24"},
+	{"core-watchdog.sh", "零命令位引用（登记 · 非死件 · 新口径）：主控冻死探测与自愈，被 `com.zerg.watchdog` launchd（StartInterval 30s，WorkingDirectory=仓根）以 `/bin/bash scripts/ops/core-watchdog.sh` 命令位调用，plist 在仓外（~/Library/LaunchAgents），不在仓内引用面；仓内点名均为清单/合同/索引，不计接线。活件保留。", "2026-10-24"},
+	{"volume-ready-exec.sh", "零命令位引用（登记 · 非死件 · 新口径）：卷就绪等待器（缺口 GAP-20261013-16 B 案），等 AHZ 卷就绪后同 PID exec 真件；仓内零命中，无闸/脚本以命令位调用；LaunchAgents 内无 plist 指向它，未找到具体 plist / 调用方在仓外（调用方为 ops 手工或仓外编排）。活件保留，不得删除（硬禁：不许为变绿删脚本）。", "2026-10-24"},
+	{"volume-ready-exec.test.sh", "零命令位引用（登记 · 非死件 · 新口径）：volume-ready-exec.sh 的三条自测（测试面伴生件，非判据），由 ops/CI 手工以 `bash scripts/ops/volume-ready-exec.test.sh` 命令位触发，仓内无闸/脚本以命令位调用；非 go build 输入，无 add_step 收它。活件保留。", "2026-10-24"},
 }
 
 var cwsSuggest = map[string]cwsSuggestT{
