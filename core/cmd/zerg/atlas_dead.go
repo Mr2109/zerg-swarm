@@ -192,8 +192,8 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	if stage == "" {
 		stage = "sources"
 	}
-	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" {
-		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level；api 见后续任务）\n", stage)
+	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" && stage != "baseline" {
+		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level / baseline；api 见后续任务）\n", stage)
 		return 2
 	}
 
@@ -214,6 +214,9 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if stage == "level" {
 		return atlasDeadLevelStage(root, inv, stdout, stderr)
+	}
+	if stage == "baseline" {
+		return atlasDeadBaselineStage(root, inv, stdout, stderr)
 	}
 	dcBin, ok := atlasToolPath("deadcode")
 	if !ok {
@@ -739,19 +742,78 @@ func atlasGuardByName(name string) bool {
 	return false
 }
 
+// atlasDeadBaselinePath — 死码基线件（**放 state 不入仓**：设计稿拍板「基线件不进公开面/不入仓」）。
+func atlasDeadBaselinePath() string {
+	return filepath.Join(atlasStateDir(), "dead-baseline.json")
+}
+
+// atlasDeadBaselineKeys — 读基线（不存在 ⇒ ok=false，调用方按「无基线」处理）。
+func atlasDeadBaselineKeys() (map[string]bool, bool) {
+	b, err := os.ReadFile(atlasDeadBaselinePath())
+	if err != nil {
+		return nil, false
+	}
+	var f struct {
+		Keys []string `json:"keys"`
+	}
+	if json.Unmarshal(b, &f) != nil {
+		return nil, false
+	}
+	out := map[string]bool{}
+	for _, k := range f.Keys {
+		out[k] = true
+	}
+	return out, true
+}
+
+// atlasDeadBaselineStage — `--stage baseline`：把当前 A 级写成基线（棘轮起点）。
+func atlasDeadBaselineStage(root string, inv *invocation, stdout, stderr io.Writer) int {
+	rows, code := atlasDeadLevelRows(root, stderr)
+	if code != 0 {
+		return code
+	}
+	var keys []string
+	for _, r := range rows {
+		if r.Level == "A" {
+			keys = append(keys, r.Key)
+		}
+	}
+	sort.Strings(keys)
+	head := ""
+	if out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output(); err == nil {
+		head = strings.TrimSpace(string(out))
+	}
+	if err := atlasEnsureDir(); err != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：%v\n", err)
+		return 2
+	}
+	blob, _ := json.MarshalIndent(map[string]any{
+		"schema": "zerg/atlas-dead-baseline/v1",
+		"commit": head,
+		"keys":   keys,
+	}, "", "  ")
+	if wErr := atlasAtomicWrite(atlasDeadBaselinePath(), blob); wErr != nil {
+		fmt.Fprintf(stderr, "zerg atlas dead：写入失败：%v\n", wErr)
+		return 2
+	}
+	fmt.Fprintf(stdout, "基线已写：A 级 %d 条（commit %s）\n", len(keys), head)
+	fmt.Fprintf(stdout, "路径：%s\n", atlasDeadBaselinePath())
+	return 0
+}
+
 // atlasDeadLevelStage — `--stage level`：把 join（＋可选 cover）折成 A/B/guarded 分级。
-func atlasDeadLevelStage(root string, inv *invocation, stdout, stderr io.Writer) int {
+func atlasDeadLevelRows(root string, stderr io.Writer) ([]atlasLevelRow, int) {
 	jraw, err := os.ReadFile(filepath.Join(atlasStateDir(), "dead-join.json"))
 	if err != nil {
 		fmt.Fprintln(stderr, "zerg atlas dead：读不到 join 中间件 ⇒ 先跑 `--stage join`")
-		return 2
+		return nil, 2
 	}
 	var join struct {
 		Candidates []atlasDeadCandidate `json:"candidates"`
 	}
 	if err := json.Unmarshal(jraw, &join); err != nil {
 		fmt.Fprintf(stderr, "zerg atlas dead：join 中间件解不动：%v\n", err)
-		return 2
+		return nil, 2
 	}
 	cover := map[string]string{}
 	if craw, cerr := os.ReadFile(filepath.Join(atlasStateDir(), "dead-cover.json")); cerr == nil {
@@ -821,6 +883,14 @@ func atlasDeadLevelStage(root string, inv *invocation, stdout, stderr io.Writer)
 		}
 		return rows[i].Line < rows[j].Line
 	})
+	return rows, 0
+}
+
+func atlasDeadLevelStage(root string, inv *invocation, stdout, stderr io.Writer) int {
+	rows, code := atlasDeadLevelRows(root, stderr)
+	if code != 0 {
+		return code
+	}
 	nA, nB, nG := 0, 0, 0
 	for _, r := range rows {
 		switch r.Level {
@@ -870,22 +940,29 @@ func atlasDeadLevelStage(root string, inv *invocation, stdout, stderr io.Writer)
 		}
 		return 0
 	}
+	// 基线棘轮：有基线 ⇒ 只对**新增** A 判红（存量只报告，否则历史存量会把判据卡死）
+	base, hasBase := atlasDeadBaselineKeys()
+	var fresh []atlasLevelRow
+	for _, r := range rows {
+		if r.Level == "A" && (!hasBase || !base[r.Key]) {
+			fresh = append(fresh, r)
+		}
+	}
 	// 人面首行必须给结论（设计稿 §判据面）
 	switch {
 	case nA == 0:
 		fmt.Fprintf(stdout, "⇒ 零 A 级候选（B %d · guarded %d）\n", nB, nG)
+	case hasBase:
+		fmt.Fprintf(stdout, "⇒ 新增 A %d 条 · 存量 A %d 条（B %d · guarded %d）\n", len(fresh), nA-len(fresh), nB, nG)
 	default:
-		fmt.Fprintf(stdout, "⇒ %d 条 A 级候选（B %d · guarded %d）\n", nA, nB, nG)
+		fmt.Fprintf(stdout, "⇒ %d 条 A 级候选（B %d · guarded %d；无基线 ⇒ 全部计入）\n", nA, nB, nG)
 	}
-	for _, r := range rows {
-		if r.Level != "A" {
-			continue
-		}
-		fmt.Fprintf(stdout, "  A  %s:%d  %s\n", r.File, r.Line, r.Name)
+	for _, r := range fresh {
+		fmt.Fprintf(stdout, "  新 A  %s:%d  %s\n", r.File, r.Line, r.Name)
 	}
 	fmt.Fprintf(stdout, "中间件：%s\n", outPath)
-	if nA > 0 {
-		return 1 // 判了且红：有 A 级候选
+	if len(fresh) > 0 {
+		return 1 // 判了且红：有新增 A 级候选
 	}
 	return 0
 }
