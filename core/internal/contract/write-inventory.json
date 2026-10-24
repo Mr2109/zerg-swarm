@@ -595,6 +595,21 @@
       "waiver": ""
     },
     {
+      "path": "atlas dead",
+      "danger": "",
+      "opened": false,
+      "default_writes": true,
+      "writes_where": [
+        "state"
+      ],
+      "write_kind": "cache",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "中间件与报表写 ~/.zerg/state/atlas/（均由仓内源码+外部工具重算可得 · 可重建 · 非耐久产物；写失败不改退码）",
+      "waiver": "缓存写 ~/.zerg/state/atlas/{dead-sources,dead-join,dead-cover,dead-level,dead-baseline,report}.json：一律可由 sources→join→cover→level 重算，删了只影响一次耗时，不进仓、不进公开面；裸跑探针只覆盖默认档 sources"
+    },
+    {
       "path": "atlas map",
       "danger": "",
       "opened": false,
@@ -954,12 +969,12 @@
     {
       "path": "cocoon broker",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": "unprobed",
       "writes_where": [],
       "write_kind": "",
       "gated_by": [],
-      "readonly_flag": "",
+      "readonly_flag": "--dry-run",
       "probe": "exempt",
       "reason": "长驻服务面（真起 broker 监听）⇒ 沙箱探针不适用；写面由茧内落点决定",
       "waiver": ""
@@ -1266,7 +1281,7 @@
     {
       "path": "context show",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
@@ -1279,7 +1294,7 @@
     {
       "path": "context stats",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
@@ -1320,7 +1335,7 @@
     {
       "path": "core load",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
@@ -1679,14 +1694,15 @@
     {
       "path": "doctor daemons",
       "danger": "",
-      "opened": false,
+      "opened": true,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
       "gated_by": [],
       "readonly_flag": "",
       "probe": "exempt",
-      "reason": "裸跑只读（ps/launchctl 现读 · 不写任何盘）⇒ 沙箱探针无意义"
+      "reason": "裸跑只读（ps/launchctl 现读 · 不写任何盘）⇒ 沙箱探针无意义",
+      "waiver": ""
     },
     {
       "path": "doctor node",
@@ -1968,7 +1984,7 @@
     {
       "path": "fleet topology",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
@@ -2464,7 +2480,7 @@
     {
       "path": "gate baseline show",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
@@ -2653,7 +2669,8 @@
       "gated_by": [],
       "readonly_flag": "",
       "probe": "exempt",
-      "reason": "裸跑 = 跑全部判据自检（实测 >25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘"
+      "reason": "裸跑 = 跑全部判据自检（实测 >25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘",
+      "waiver": ""
     },
     {
       "path": "gate self-test-summary",
@@ -2665,7 +2682,8 @@
       "gated_by": [],
       "readonly_flag": "",
       "probe": "exempt",
-      "reason": "裸跑 = 跑全部判据自检（实测 >25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘"
+      "reason": "裸跑 = 跑全部判据自检（实测 >25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘",
+      "waiver": ""
     },
     {
       "path": "gate selfreport diff",
@@ -3285,7 +3303,7 @@
     {
       "path": "publish verify",
       "danger": "",
-      "opened": false,
+      "opened": true,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
@@ -3298,7 +3316,7 @@
     {
       "path": "registry sync",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": "unprobed",
       "writes_where": [
         "repo"
@@ -3352,7 +3370,7 @@
     {
       "path": "repo uncommitted",
       "danger": "",
-      "opened": true,
+      "opened": false,
       "default_writes": false,
       "writes_where": [],
       "write_kind": "",
