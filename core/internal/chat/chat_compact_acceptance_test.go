@@ -35,7 +35,7 @@ func TestBatchC_Acceptance2_CompactRecallPointer(t *testing.T) {
 	stateDir := t.TempDir()
 	t.Setenv("ZERG_STATE_DIR", stateDir)
 	st := newTestStore(t)
-	se, err := st.CreateSession("example-35b-v2", "desktop", "", "丙2召回指针验收")
+	se, err := st.CreateSession("gemma-12B", "desktop", "", "丙2召回指针验收")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestBatchC_Acceptance2_CompactRecallPointer(t *testing.T) {
 	sum := func(ctx context.Context, m []map[string]any) (string, error) {
 		return "【历史摘要】丙批验收②：中间段已压缩为摘要", nil
 	}
-	did, cerr := st.MaybeCompact(context.Background(), se.ID, "example-35b-v2", msgs, nil, sum, false)
+	did, cerr := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs, nil, sum, false)
 	if cerr != nil {
 		t.Fatalf("压缩不应失败: %v", cerr)
 	}
@@ -104,7 +104,7 @@ func TestBatchC_Acceptance3_CooldownBlocksThenForce(t *testing.T) {
 	stateDir := t.TempDir()
 	t.Setenv("ZERG_STATE_DIR", stateDir)
 	st := newTestStore(t)
-	se, err := st.CreateSession("example-35b-v2", "desktop", "", "丙2冷却验收")
+	se, err := st.CreateSession("gemma-12B", "desktop", "", "丙2冷却验收")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,17 +115,17 @@ func TestBatchC_Acceptance3_CooldownBlocksThenForce(t *testing.T) {
 		return "", context.DeadlineExceeded
 	}
 	// 第一次：尝试 → 失败（返回 err）
-	did, cerr := st.MaybeCompact(context.Background(), se.ID, "example-35b-v2", msgs, nil, failing, false)
+	did, cerr := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs, nil, failing, false)
 	if did || cerr == nil {
 		t.Fatalf("首次失败应返回 err 且 did=false，实际 did=%v err=%v", did, cerr)
 	}
 	// 冷却内：直接跳过（不重试、无 err）
-	did2, cerr2 := st.MaybeCompact(context.Background(), se.ID, "example-35b-v2", msgs, nil, failing, false)
+	did2, cerr2 := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs, nil, failing, false)
 	if did2 || cerr2 != nil {
 		t.Fatalf("冷却内应静默跳过（did=false, err=nil），实际 did=%v err=%v", did2, cerr2)
 	}
 	// force：无视冷却再试一次（仍失败——但证明"能恢复尝试"）
-	_, cerr3 := st.MaybeCompact(context.Background(), se.ID, "example-35b-v2", msgs, nil, failing, true)
+	_, cerr3 := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs, nil, failing, true)
 	if cerr3 == nil {
 		t.Fatal("force 旁路后应再次尝试（摘要函数仍失败 → 应有 err）")
 	}

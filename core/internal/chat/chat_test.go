@@ -10,15 +10,15 @@ import (
 	"time"
 )
 
-// TestChatCompact — 压缩布局与阈值（C4a）
+// TestChatCompact — 压缩布局与阈值（C4a · 2026-10-25 触发口径改 ctx×50%）
 func TestChatCompact(t *testing.T) {
-	// 构造 40 条长消息（每条 ~500 token——超 8000 阈值）
+	// 构造 40 条长消息（每条 ~500 token——超 gemma-12B 的 4096 触发阈值）
 	msgs := make([]Message, 40)
 	longContent := strings.Repeat("这是一段比较长的对话内容用于触发上下文压缩阈值测试。", 20)
 	for i := range msgs {
 		msgs[i] = Message{ID: int64(i + 1), Role: "user", Content: longContent, Active: true}
 	}
-	if !ShouldCompact(msgs, "example-35b-v2") {
+	if !ShouldCompact(msgs, "gemma-12B") {
 		t.Fatal("40 条消息应触发压缩")
 	}
 	sumSrc, ids := CompactMessages(msgs)
@@ -33,7 +33,7 @@ func TestChatCompact(t *testing.T) {
 	for i := range small {
 		small[i] = Message{ID: int64(i + 1), Content: "x"}
 	}
-	if ShouldCompact(small, "example-35b-v2") {
+	if ShouldCompact(small, "gemma-12B") {
 		t.Fatal("10 条消息不应触发压缩")
 	}
 }
@@ -44,10 +44,10 @@ func TestCompactTriggerTokens(t *testing.T) {
 		model string
 		want  int
 	}{
-		{"example-35b-v2", 8000}, // min(131K, 8000) = 8000 活跃窗口优先
-		{"Qwen3.8-27B", 8000},    // min(16K, 8000) = 8000
-		{"gemma-12B", 4096},      // min(4096, 8000) = 4096——小窗口提前压
-		{"unknown-model", 8000},  // 未注册默认 262K → 8000
+		{"example-35b-v2", 131072}, // 262144 × 50%
+		{"Qwen3.8-27B", 16384},     // 32768 × 50%
+		{"gemma-12B", 4096},        // 8192 × 50%
+		{"unknown-model", 131072},  // 未注册默认 262144 × 50%
 	}
 	for _, c := range cases {
 		got := CompactTriggerTokens(c.model)

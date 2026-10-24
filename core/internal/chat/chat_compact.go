@@ -19,18 +19,18 @@ import (
 )
 
 // 压缩参数（Hermes config.yaml 实测——2026-08-29——threshold 0.5/protect_last_n 20/protect_first_n 3）
-// 对话场景: example-35b-v2 ctx 262144 太大——0.5=131K token 对话永远达不到——用活跃窗口目标值 8000 token
-// （≈20 条长消息——超过即压缩中间段——响应速度优先）
-// P4-39 升级: 比例阈值 + per-model——触发 = max(min(ctx×ThresholdRatio, ActiveWindow), MinWindow)
+// 触发口径（Mr2109 2026-10-25 定）：**任何模型，触发 = 该模型设置的最大上下文 × 50%**。
+// 不设活跃窗口上限、不按模型另开口径；扣固定开销的路径同理（有效预算 × 50%）。
 //
-//	example-35b-v2 262K  → min(131K, 8000) = 8000（活跃窗口优先——现状不变）
-//	8K 小模型    → min(4K, 8000)   = 4000（窗口小提前压——本地小模型关键）
+// \t1M 模型   → 524288
+// \t262K 模型 → 131072
+// \t32K 模型  → 16384
+// \t8K 小模型 → 4096（扣掉固定开销后低于下限 2000 才回落下限）
 const (
 	CompactThresholdRatio = 0.5  // 阈值比例（模型上下文窗口 × 0.5）
 	CompactProtectLastN   = 20   // 保护最近 N 条
 	CompactProtectFirstN  = 3    // 保护最早 N 条
 	CompactMinMessages    = 30   // 常规消息数门槛（**辅助条件**，✗ 不再是一票否决——见 ShouldCompact）
-	CompactActiveWindow   = 8000 // 对话活跃窗口目标 token（超此压缩——对话实用阈值）
 	CompactMinWindow      = 2000 // 触发下限（窗口再小也不低于此）
 	// CompactHardMinMessages — 极低拦截线（GAP-20261018-02）：少于 6 条一律不压（防首轮就压）。
 	// 条数只用来「防频繁压」，✗ 不当「token 已超也不压」的否决票：20 条 20K token 的会话
@@ -94,9 +94,6 @@ func compactTriggerTokensFor(model string, sysPrompt, toolsJSON string) int {
 	}
 	if sysPrompt == "" && toolsJSON == "" {
 		t := int(float64(ctx) * CompactThresholdRatio)
-		if t > CompactActiveWindow {
-			t = CompactActiveWindow
-		}
 		if t < CompactMinWindow {
 			t = CompactMinWindow
 		}
@@ -104,9 +101,6 @@ func compactTriggerTokensFor(model string, sysPrompt, toolsJSON string) int {
 	}
 	_, budget, _ := compactBudgetReadout(ctx, sysPrompt, toolsJSON)
 	t := int(float64(budget) * CompactThresholdRatio)
-	if t > CompactActiveWindow {
-		t = CompactActiveWindow
-	}
 	if t < CompactMinWindow {
 		t = CompactMinWindow
 	}

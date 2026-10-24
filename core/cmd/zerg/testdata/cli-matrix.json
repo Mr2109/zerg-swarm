@@ -12798,6 +12798,56 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "未知旗标 = 用法错（只读守护面同样在解析期拒，不碰 launchctl）"
+  },
+  {
+   "argv": [
+    "atlas",
+    "map",
+    "--nosuchflag-zz"
+   ],
+   "command": "atlas map",
+   "id": "atlas/map#未知旗标",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（只读面也在解析期拒，不触任何加载）"
+  },
+  {
+   "argv": [
+    "atlas",
+    "map",
+    "--schema",
+    "zerg/v9"
+   ],
+   "command": "atlas map",
+   "id": "atlas/map#不认的契约主号",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判 · stdout 零字节"
+  },
+  {
+   "argv": [
+    "atlas",
+    "show",
+    "--nosuchflag-zz"
+   ],
+   "command": "atlas show",
+   "id": "atlas/show#未知旗标",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（只读面也在解析期拒，不触任何加载）"
+  },
+  {
+   "argv": [
+    "atlas",
+    "show",
+    "--schema",
+    "zerg/v9"
+   ],
+   "command": "atlas show",
+   "id": "atlas/show#不认的契约主号",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判 · stdout 零字节"
   }
  ],
  "tiers": {

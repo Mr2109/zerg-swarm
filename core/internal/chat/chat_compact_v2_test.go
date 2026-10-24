@@ -669,13 +669,13 @@ func TestCompactTriggerTokensOverhead(t *testing.T) {
 	if got := CompactTriggerTokensWithOverhead("gemma-12B", "", overheadASCII(6000)); got != CompactMinWindow {
 		t.Fatalf("只有工具定义 6000 ⇒ 阈值也应落到 %d，实得 %d", CompactMinWindow, got)
 	}
-	// ④ 32K 模型：固定开销 16000 ⇒ 8384，但活跃窗口上限 8000 仍收口（对话口径不变）
+	// ④ 32K 模型：固定开销 16000 ⇒ 预算 16768 ⇒ 阈值 = 预算 × 50% = 8384（不再被 8000 收口）
 	ctx, fixed, budget, threshold := CompactBudgetReadout("Qwen3.8-27B", overheadASCII(16000), "")
 	if ctx != 32768 || fixed != 16000 || budget != 16768 {
 		t.Fatalf("读数不符：ctx=%d fixed=%d budget=%d", ctx, fixed, budget)
 	}
-	if threshold != CompactActiveWindow {
-		t.Fatalf("32K 模型阈值应被活跃窗口 %d 收口，实得 %d", CompactActiveWindow, threshold)
+	if threshold != 8384 {
+		t.Fatalf("32K 模型阈值应为预算一半 8384（不再被 8000 收口），实得 %d", threshold)
 	}
 	t.Logf("✓ 动态：gemma 4096 → 2000；Qwen 32K：ctx=%d 固定开销=%d 有效预算=%d 阈值=%d（未扣开销=%d）",
 		ctx, fixed, budget, threshold, CompactTriggerTokens("Qwen3.8-27B"))

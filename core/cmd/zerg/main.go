@@ -959,6 +959,7 @@ func init() {
 	commands = append(commands, cmdtable_fleet()...)
 	commands = append(commands, cmdtable_mcp()...)
 	commands = append(commands, cmdtable_fs()...)
+	commands = append(commands, cmdtable_atlas()...)
 	commands = append(commands, cmdtable_skill()...)
 	// 群级只读（§十二 `P-066`）：这些命令「无目标 = 读全群」是**定义**，不是遗漏。
 	for _, c := range commands {
