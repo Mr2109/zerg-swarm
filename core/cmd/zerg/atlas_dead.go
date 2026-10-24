@@ -1152,18 +1152,41 @@ func atlasDeadReportStage(root string, stdout, stderr io.Writer) int {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# 死码巡检报表（%s）\n\n", time.Now().Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "- 库：%s\n- 提交：%s\n\n", root, head)
-	if s, ok := src["stats"].(map[string]any); ok {
+	// ★ sources 的面是**标量计数**（modules/deadcode/staticcheck/literals），不是 stats 子图 ——
+	//   早先按 stats["deadcode"] 读 ⇒ 整节不出现（报表现读抓到的）。
+	if src != nil {
+		// ★ 四个键在 JSON 里都是**数组**（modules/deadcode/staticcheck/literals）⇒ 取长度，✗ 直接 %v。
+		// ★ 两态：modules/deadcode/staticcheck 是数组（取长度），literals 是整数（直接取）——
+		//   早先只认数组 ⇒ 字面量词印成 0。
+		count := func(k string) int {
+			switch v := src[k].(type) {
+			case []any:
+				return len(v)
+			case float64:
+				return int(v)
+			}
+			return 0
+		}
 		fmt.Fprintf(&b, "## 一 · 三源\n\n| 源 | 读数 |\n|---|---|\n")
-		fmt.Fprintf(&b, "| deadcode（两配置） | %v |\n| staticcheck U1000 | %v |\n| 登记面字面量词 | %v |\n\n",
-			s["deadcode"], s["u1000"], s["literal"])
+		fmt.Fprintf(&b, "| module 数 | %d |\n| deadcode（两配置） | %d |\n| staticcheck U1000 | %d |\n| 登记面字面量词 | %d |\n\n",
+			count("modules"), count("deadcode"), count("staticcheck"), count("literals"))
 	}
 	if s, ok := join["stats"].(map[string]any); ok {
-		fmt.Fprintf(&b, "## 二 · 交集\n\n- 键：%v\n- 两源交集：%v\n- 其中字面量命中：%v\n\n", s["keys"], s["candidates"], s["literal_hit"])
+		// ★ join 的交集键名是 `intersection`（早先读 `candidates` ⇒ 印出 <nil>）。
+		fmt.Fprintf(&b, "## 二 · 交集\n\n- 键：%v\n- 两源交集：%v\n- 其中字面量命中：%v\n- U1000 解不出：%v\n\n",
+			s["keys"], s["intersection"], s["literal_hit"], s["unparsed_u1k"])
 	}
 	if cover != nil {
 		if s, ok := cover["stats"].(map[string]any); ok {
+			// 三态键由 cover 阶段保证恒在（0 也写）；这里再兜一层，旧中间件也能读。
+			get := func(k string) any {
+				if v, ok := s[k]; ok {
+					return v
+				}
+				return 0
+			}
 			fmt.Fprintf(&b, "## 三 · 覆盖三态\n\n| 态 | 条数 |\n|---|---|\n| HIT | %v |\n| ZERO | %v |\n| ABSENT | %v |\n\n",
-				s["HIT"], s["ZERO"], s["ABSENT"])
+				get("HIT"), get("ZERO"), get("ABSENT"))
 		}
 	} else {
 		fmt.Fprintf(&b, "## 三 · 覆盖三态\n\n- **未跑**（候选只能到 B 级）\n\n")
