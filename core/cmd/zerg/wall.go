@@ -33,9 +33,6 @@ const (
 	layerSpace = "space" // T2 茧壁之内（**本版空集**）
 )
 
-// layerClosedSet 闭集（门禁与帮助共用一处）。
-func layerClosedSet() []string { return []string{layerHost, layerNode, layerSpace} }
-
 // layerOf 按族派生层级（照 `X2` 分区表的推荐默认值；逐条要改就在命令上显式写 `layer`）。
 func layerOf(c *command) string {
 	if c.layer != "" {

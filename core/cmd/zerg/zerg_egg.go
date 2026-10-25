@@ -259,32 +259,6 @@ func zegBuildPrefix(align int, indexLen int) []byte {
 	return b
 }
 
-// zegPyBytesRepr —— py `%r` 的 bytes 形（`b'…'`）；只覆盖可打印 ASCII ＋ 常用转义。
-func zegPyBytesRepr(b []byte) string {
-	var sb strings.Builder
-	sb.WriteString("b'")
-	for _, c := range b {
-		switch {
-		case c == '\\':
-			sb.WriteString("\\\\")
-		case c == '\'':
-			sb.WriteString("\\'")
-		case c == '\n':
-			sb.WriteString("\\n")
-		case c == '\t':
-			sb.WriteString("\\t")
-		case c == '\r':
-			sb.WriteString("\\r")
-		case c >= 0x20 && c < 0x7f:
-			sb.WriteByte(c)
-		default:
-			sb.WriteString(fmt.Sprintf("\\x%02x", c))
-		}
-	}
-	sb.WriteString("'")
-	return sb.String()
-}
-
 // ---- ★ 卵1①：段语义对齐 OCI `mediaType`（**纯声明** · §9.11② / §16.1 · §十九 #11）----------------
 //
 // ★ **纯声明** ✗ 别读成实现：本段只加「**段 → `mediaType` 字符串**」这一层**声明 ＋ 判读**，

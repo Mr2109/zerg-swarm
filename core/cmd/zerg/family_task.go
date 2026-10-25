@@ -27,7 +27,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -494,19 +493,6 @@ func idOf(body string) string {
 		}
 	}
 	return ""
-}
-
-// taskFamilyNames —— 本族的 12 个动作名（**判据面**：门⑪ 的矩阵与帮助都从命令树出，
-// 这里只是把「12 条齐不齐」写出来给复核用）。
-func taskFamilyNames() []string {
-	names := []string{}
-	for _, c := range catalog() {
-		if len(c.path) == 2 && c.path[0] == "task" {
-			names = append(names, c.path[1])
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 // ---- 写面：`task cancel`（D2 ＋ `--confirm=<任务 id>` ＋ `--yes` · 本版**已开放**）----

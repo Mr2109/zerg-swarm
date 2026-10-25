@@ -870,35 +870,6 @@ func gglRunExportOut(repoRoot, dir string) (string, map[string]string) {
 	return "ok", map[string]string{"cmd": full}
 }
 
-// gglWriteAtomic —— 固定后缀 tmp + fsync + 原子 rename；写后读回逐字节比。
-//
-// ★ 本版**无调用点**（照实）：A 案（`GAP-20261017-16`）起 `--emit` 的写面**委托唯一拆件写者**
-// `bin/zerg gap export --out <目录> --yes`（先页件、后索引件）—— 本件不再自己写单件直出，也不再
-// 自己落索引件。原语保留：将来若本件真接管写面，原子写 + 写后读回是既有口径（✗ 别改成裸 WriteFile）。
-func gglWriteAtomic(path string, data []byte) bool {
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
-	if err != nil {
-		return false
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return false
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return false
-	}
-	if err := f.Close(); err != nil {
-		return false
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return false
-	}
-	got, ok := gglReadBytes(path)
-	return ok && bytes.Equal(got, data)
-}
-
 // ── qid 读面 ───────────────────────────────────────────────────────────
 
 func gglStateDirDefault() string {
@@ -1142,7 +1113,6 @@ func gglJBool(b bool) string {
 	}
 	return "false"
 }
-func gglJNull() string { return "null" }
 
 // gglQidJSON —— qid 的 meta 形状（enabled/with_qid/total/rc/probe）。
 func gglQidJSON(q gglQid) string {

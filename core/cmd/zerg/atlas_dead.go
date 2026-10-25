@@ -182,7 +182,9 @@ func atlasLiteralNames(rg, root string) (map[string]bool, error) {
 	if err := run("-o", "--no-filename", "-I", "-g", "!*.go", "[A-Za-z_][A-Za-z0-9_]{2,}"); err != nil {
 		return nil, err
 	}
-	if err := run("-o", "--no-filename", "-I", "-g", "*.go", `"[A-Za-z_][A-Za-z0-9_]{2,}"`); err != nil {
+	// ★ 排除 `_test.go`：测试件里出现某名字（含字符串）**不是运行时引用** ——
+	//   实测栽过一次：我自己的夹具写了 「atlasLock」这个名字，就把它从 A 级里挤掉了。
+	if err := run("-o", "--no-filename", "-I", "-g", "*.go", "-g", "!*_test.go", `"[A-Za-z_][A-Za-z0-9_]{2,}"`); err != nil {
 		return nil, err
 	}
 	return set, nil

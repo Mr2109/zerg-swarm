@@ -460,16 +460,6 @@ func gcrContains(list []string, v string) bool {
 	return false
 }
 
-func gcrUniq(list []string) []string {
-	var out []string
-	for _, x := range list {
-		if !gcrContains(out, x) {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
 func gcrCoalesce(a, b string) string {
 	if a != "" {
 		return a

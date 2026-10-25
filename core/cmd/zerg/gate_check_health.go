@@ -642,22 +642,6 @@ func gchPySplitLines(s string) string {
 	return strings.ReplaceAll(s, "\r", "\n")
 }
 
-// gchPySplitExt —— py `os.path.splitext` 对**文件名**的语义（前导点不算扩展名分隔符）。
-func gchPySplitExt(name string) (string, string) {
-	dot := strings.LastIndex(name, ".")
-	if dot <= 0 {
-		return name, ""
-	}
-	i := 0
-	for i < len(name) && name[i] == '.' {
-		i++
-	}
-	if dot < i {
-		return name, ""
-	}
-	return name[:dot], name[dot:]
-}
-
 // gchSortedKeys —— py `sorted(keys)`（码点序 ⇒ ASCII/UTF-8 下与 Go 字节序同）。
 func gchSortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))

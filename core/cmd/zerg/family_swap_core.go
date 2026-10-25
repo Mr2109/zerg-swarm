@@ -310,16 +310,6 @@ func (c *swcCtx) swcSignThreeCells(bin string) (string, int) {
 	return cells, 0
 }
 
-// swcHistoryDropOK 逐字保留脚本 `history_drop_ok`（★ 脚本内**无调用点** · 只为逐条对得上）：留档落点
-// 一律 `<仓根>/bin/_history/…`；落在 `bin/` 根里平铺一份 `*.bak-*` 判红（0 合规 · 1 判红）。
-func swcHistoryDropOK(rel string) int {
-	if strings.HasPrefix(rel, "bin/_history/") {
-		return 0
-	}
-	fmt.Printf("留档落点 %s 不在 bin/_history/ 之下（产出面根里平铺 *.bak-* ⇒ 判红）\n", rel)
-	return 1
-}
-
 // ── 端点探针 / 身份（薄壳 curl ＋ python3）──────────────────────────────────────────────────────
 
 // curlTok 逐字复刻脚本 `curl_tok`：令牌经 **stdin** 交给 curl（`-H @-`）· ✗ 不落 argv；缺件 ⇒ 退不带该头的形态。

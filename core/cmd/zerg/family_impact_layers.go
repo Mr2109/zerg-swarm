@@ -970,14 +970,6 @@ func impactAstGrepBin() string {
 	return ""
 }
 
-func impactSplitGrepLine(ln string) (string, string, string) {
-	parts := strings.SplitN(ln, ":", 3)
-	if len(parts) < 3 {
-		return ln, "", ""
-	}
-	return parts[0], parts[1], strings.TrimSpace(parts[2])
-}
-
 func impactCountLines(s string) int {
 	n := 0
 	for _, ln := range strings.Split(s, "\n") {

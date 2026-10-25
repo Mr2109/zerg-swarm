@@ -218,18 +218,6 @@ func doctorMCPItems() []map[string]string {
 
 // ---- 小工具（给两处调用共用：把一组命中打成一行判词）----
 
-func joinViolations(vs []modelSideViolation, max int) string {
-	parts := []string{}
-	for i, v := range vs {
-		if i >= max {
-			parts = append(parts, fmt.Sprintf("…（共 %d 条）", len(vs)))
-			break
-		}
-		parts = append(parts, fmt.Sprintf("%s:%d %s", v.File, v.Line, v.Text))
-	}
-	return strings.Join(parts, " | ")
-}
-
 // writeSudoRefusal —— 拒收的**唯一**输出口（命令面与测试共用，不两处各写一份文案）。
 func writeSudoRefusal(inv *invocation, hit string, stdout, stderr io.Writer) int {
 	spec, err := contract.AIBoundary()

@@ -762,20 +762,6 @@ func rucVerdict(rec rucAuditRec, since time.Time, me string) string {
 	return "存量"
 }
 
-// rucHumanGap —— 时长摊成人读的一格（天/小时/分钟三档；判据用真时长，这里只做显示）。
-func rucHumanGap(d time.Duration) string {
-	if d < 0 {
-		d = -d
-	}
-	switch {
-	case d >= 24*time.Hour:
-		return fmt.Sprintf("%.1f 天", d.Hours()/24)
-	case d >= time.Hour:
-		return fmt.Sprintf("%.1f 小时", d.Hours())
-	}
-	return fmt.Sprintf("%d 分钟", int(d.Minutes()))
-}
-
 // rucMatchMe —— `--me` 的匹配口径：末行 `proposal` 或 `by` **含**该串（大小写不敏感）。
 //
 // 用「含」不用「等」：`--me DEV-3162` 要能命中 `DEV-3162`，`--me Hermes` 要能命中 `Hermes (AI)`。

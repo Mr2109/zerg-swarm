@@ -84,12 +84,6 @@ func ledgerFamilyKey(name string) (string, bool) {
 	return p.Key, ok
 }
 
-// ledgerFamilyIsIndex —— 该件是否族里的索引件（后缀=空 ⇒ 旧读法的「单件名」）。
-func ledgerFamilyIsIndex(name string) bool {
-	p, ok := ledgerFamilySplit(name)
-	return ok && p.Kind == "index"
-}
-
 // ledgerFamilyDateKey —— 族键里的日期归一成「只留数字」（`20261018` / `2026-10-18` ⇒ 同值）。
 // 门与生成器挑「最新族」时同一把尺子（✗ 各自按字符串比）。
 func ledgerFamilyDateKey(key string) string {

@@ -1602,20 +1602,6 @@ func runFastGateCapture(root, matRoot, logDir string, fast bool) (int, string, e
 	return exitOK, string(out), nil
 }
 
-// gitRunWrite —— 跑一条**会写索引**的 git 命令（唯一用途：新件的意图登记 `git add -N`）。
-// ★ 与 `gitRun`（只读契约）分开命名：写面**一处一命名**，免得「只读」这个词被悄悄放宽。
-func gitRunWrite(root string, args ...string) (string, error) {
-	// ★ `-c core.quotepath=false` 必落**子命令之前**（`-C` 前后均可；放子命令之后：ls-files 的 `-c` 被当 `--cached` ⇒ rc=0 但 0 行）。
-	cmd := exec.Command("git", append([]string{"-C", root, "-c", "core.quotepath=false"}, args...)...)
-	var out, errb strings.Builder
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s：%v（%s）", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
-	}
-	return out.String(), nil
-}
-
 // runGitCommitOnly —— `git commit --only -F <件> -- <路径…>`（**不加 `--no-verify`**）。
 // 路径走 argv 数组直传（`fork/exec`、**不经 `sh -c`**）⇒ 空格 / 中文 / `$` / 引号天然不被解释。
 func runGitCommitOnly(root, msgPath string, paths []string, stdout, stderr io.Writer) int {

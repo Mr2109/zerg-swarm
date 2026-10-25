@@ -214,7 +214,6 @@ func slgIsPySpace(r rune) bool {
 
 // slgIsFile / slgIsDir —— 跟随符号链接（与 py `os.path.isfile` / `isdir` 同为 stat 语义）。
 func slgIsFile(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Mode().IsRegular() }
-func slgIsDir(p string) bool  { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
 
 // slgReadText —— py 文本模式读（universal newlines：`\r\n` / 裸 `\r` 折成 `\n`）。
 func slgReadText(path string) (string, bool) {

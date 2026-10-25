@@ -674,24 +674,6 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// toolNames — 当前 tools 列表工具名（tool_search 无结果时展示）
-func toolNames(tools []map[string]any) string {
-	return strings.Join(toolNameList(tools), ", ")
-}
-
-// toolNameList — 工具名列表（LoopGuard 引导用）
-func toolNameList(tools []map[string]any) []string {
-	var names []string
-	for _, t := range tools {
-		if fn, ok := t["function"].(map[string]any); ok {
-			if nm, ok := fn["name"].(string); ok {
-				names = append(names, nm)
-			}
-		}
-	}
-	return names
-}
-
 // truncateStr — 截断（工具结果展示）
 // （复用 api 包 zerg_controlled_loop.go 的 truncateStr——此处删除防重名）
 

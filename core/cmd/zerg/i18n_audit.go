@@ -475,15 +475,6 @@ func iaudKeysAudit(root string) (defs map[string]map[string]bool, usedOrder []st
 
 // ── 集合 / 排序 / repr 小件 ──────────────────────────────────────────────
 
-func iaudSortedKeys(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
 // iaudDiffSorted —— `sorted(a - b)`。
 func iaudDiffSorted(a, b map[string]bool) []string {
 	out := []string{}
