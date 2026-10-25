@@ -280,6 +280,14 @@ func atlasSaveCache(root, head string, idx *AtlasIndex) error {
 	if err := atlasEnsureDir(); err != nil {
 		return err
 	}
+	// ★ 并发写保护：两个 `zerg atlas map` 同时跑时，缓存件只能有一个写者。
+	//   拿不到锁 ⇒ **只告警不判红**（缓存是可重建产物，读命令不该因抢不到锁失败）。
+	if release, lerr := atlasLock(); lerr == nil {
+		defer release()
+	} else {
+		fmt.Fprintf(os.Stderr, "zerg atlas：缓存锁未取到（%v）⇒ 本次跳过写缓存\n", lerr)
+		return nil
+	}
 	b, err := json.Marshal(atlasCacheFile{Schema: atlasCacheSchema, Root: root, Commit: head, Nodes: idx.Nodes, Edges: idx.Edges})
 	if err != nil {
 		return err

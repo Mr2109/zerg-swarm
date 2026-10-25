@@ -1741,19 +1741,6 @@ func copyReportToTaskDir(taskID, wtDir string) {
 	}
 }
 
-// nextModelForRetry 失败重跑换模型（找原模型在池里的下一个——跨模型重试）
-// v2.5.5 修复（2026-08-21 Mr2109）: 失败=模型可能有问题——重跑不固定原模型
-func nextModelForRetry(current string) string {
-	// 执行模型池（与 main.go internalModelPool 一致——8 模型）
-	pool := []string{"Qwen3.8-27B", "example-35b-v2", "gemma-4-26B", "GLM-4.7-Flash", "example-8b-quant", "deepseek-v4-flash", "example-30b", "Nemotron-3.5-Lightning"}
-	for i, m := range pool {
-		if m == current {
-			return pool[(i+1)%len(pool)] // 下一个
-		}
-	}
-	return pool[0] // 不在池——用第一个
-}
-
 // tail 取输出末尾（日志用）
 func tail(s string, n int) string {
 	if len(s) <= n {

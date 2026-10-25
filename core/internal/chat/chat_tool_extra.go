@@ -1449,22 +1449,6 @@ func imageResize(args map[string]any, workDir string) (string, error) {
 
 // ═══════════════ 音乐下载（网络 API——尽力） ═══════════════
 
-func musicSearch(args map[string]any) (string, error) {
-	kw, _ := args["keyword"].(string)
-	if kw == "" {
-		return "", fmt.Errorf("参数 keyword 不能为空")
-	}
-	return "", fmt.Errorf("音乐搜索/下载依赖音乐 API 脚本链（QQ vkey 直连/网易云 3s 防 406）——请参考音乐下载 skill（musicdl 经验）——本工具 v2.6 接入")
-}
-
-func musicDownload(args map[string]any, src string) (string, error) {
-	return "", fmt.Errorf("音乐下载（%s）依赖音乐 API 脚本——请参考音乐下载 skill——本工具 v2.6 接入", src)
-}
-
-func musicCover(args map[string]any) (string, error) {
-	return "", fmt.Errorf("封面获取依赖音乐 API——v2.6 接入")
-}
-
 // ═══════════════ 工具辅助 ═══════════════
 
 // resolvePath — 相对路径拼工作区 + 校验（对齐 agent validatePath）

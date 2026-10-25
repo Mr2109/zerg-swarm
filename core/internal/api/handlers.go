@@ -1107,20 +1107,6 @@ func (h *Handlers) DocsHandler(w http.ResponseWriter, r *http.Request) {
 
 // tailFile 读文件尾部 N 行（日志 tail）——已定义于 control.go（复用）
 
-// filterDocs 按关键词过滤文件（文档分组——书目录）
-func filterDocs(files []string, keywords ...string) []string {
-	out := []string{}
-	for _, f := range files {
-		for _, kw := range keywords {
-			if strings.Contains(f, kw) {
-				out = append(out, f)
-				break
-			}
-		}
-	}
-	return out
-}
-
 // HeartbeatHandler 处理 POST /api/fleet/heartbeat
 // 接收子端心跳，更新集群状态。
 func (h *Handlers) HeartbeatHandler(w http.ResponseWriter, r *http.Request) {

@@ -314,11 +314,6 @@ func (s *ChatStore) DeleteOldSessions(cutoff float64) (int, error) {
 	return len(ids), nil
 }
 
-// timeNowMillis — 毫秒时间戳（会话 id 用）
-func timeNowMillis() int64 {
-	return int64(now() * 1000)
-}
-
 // boolToInt — bool → int
 func boolToInt(b bool) int {
 	if b {

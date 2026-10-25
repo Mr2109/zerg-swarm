@@ -102,12 +102,6 @@ func DropRoundBudgetWarnHints(msgs []map[string]any) ([]map[string]any, int) {
 	return out, dropped
 }
 
-// withoutRoundBudgetWarnHints — 只要剥干净后的消息（「只需结果」的位点用）。
-func withoutRoundBudgetWarnHints(msgs []map[string]any) []map[string]any {
-	out, _ := DropRoundBudgetWarnHints(msgs)
-	return out
-}
-
 // withoutTransientHints — 剥净**全部**「只服务一发请求」的注入提示（快照 / 入口位点用）。
 // 两类提示各自判定、各自剥，合并只是省一次遍历 —— 不改任何一条既有判据的语义。
 func withoutTransientHints(msgs []map[string]any) []map[string]any {

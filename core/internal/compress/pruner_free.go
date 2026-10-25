@@ -3,7 +3,6 @@ package compress
 import (
 	"context"
 	"fmt"
-	"strings"
 )
 
 // PrunerFree —— 缺省引擎：零算力、可逆（原文靠 RawPtr 软隐藏）。
@@ -168,12 +167,4 @@ func foldedText(r []rune) string {
 	return string(r[:unloadHeadN]) +
 		fmt.Sprintf("\n…〔中段 %d 字已折叠〕…\n", len(r)-unloadHeadN-unloadTailN) +
 		string(r[len(r)-unloadTailN:])
-}
-
-// joinAnchors 便于适配器复用：把锚点集合并成一行。
-func joinAnchors(a []string) string {
-	if len(a) == 0 {
-		return ""
-	}
-	return strings.Join(a, " · ")
 }

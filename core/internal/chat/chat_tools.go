@@ -126,26 +126,6 @@ func BuildToolSearchParam() map[string]any {
 	}
 }
 
-// extractToolCalls — 从 chat 格式响应提取 tool_calls（JSON 字符串）
-func extractToolCalls(raw []byte) []chatToolCall {
-	var obj struct {
-		Choices []struct {
-			Message struct {
-				ToolCalls []chatToolCall `json:"tool_calls"`
-			} `json:"message"`
-		} `json:"choices"`
-	}
-	if err := json.Unmarshal(raw, &obj); err != nil || len(obj.Choices) == 0 {
-		return nil
-	}
-	return obj.Choices[0].Message.ToolCalls
-}
-
-// hasToolCalls — 判断 chat 响应是否有工具调用（字符串快速判断）
-func hasToolCalls(raw []byte) bool {
-	return strings.Contains(string(raw), `"tool_calls"`)
-}
-
 // BuildHermesToolPrompt — P4-46/47 Hermes 工具指令（治本: 不带 tools 字段——模板 XML 分支不渲染）
 // Hermes Function Calling 官方标准（NousResearch）: 工具定义 <tools> + OpenAI JSON schema——模型输出 <tool_call> JSON
 // Qwen 官方: Hermes-style tool use 最大化函数调用性能（模型训练过该变体）

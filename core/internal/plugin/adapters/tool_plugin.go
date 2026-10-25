@@ -137,6 +137,3 @@ func (p *ToolPlugin) Execute(input plugin.PluginInput) (plugin.PluginOutput, err
 		Meta:   map[string]interface{}{"task_id": input.TaskID},
 	}, nil
 }
-
-// durationSeconds 简单转换秒数为 time.Duration。
-func durationSeconds(s int) (sec int64) { return int64(s) }

@@ -377,9 +377,3 @@ func compactionCoverageOf(summary string) *CompactionFieldCoverage {
 	}
 	return cov
 }
-
-// compactSummaryFingerprint — summary_sha256 的独立入口（供读侧/用例按同一口径复算）
-func compactSummaryFingerprint(inserted string) string {
-	s := sha256.Sum256([]byte(inserted))
-	return hex.EncodeToString(s[:])
-}

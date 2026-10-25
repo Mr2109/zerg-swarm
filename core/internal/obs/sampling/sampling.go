@@ -93,16 +93,6 @@ const (
 // 让"缺席"在账里也有位置（C1 的序尾就是它）。
 var PolicyPrecedence = []PolicyKind{KindMustKeep, KindDrop, KindProbabilistic, KindDefaultDeny}
 
-// precedenceOf — 在写死序里的位次；未登记的类别给尾位（等价于默认拒绝那一档：绝不因为"不认识"而放行样本）。
-func precedenceOf(k PolicyKind) int {
-	for i, p := range PolicyPrecedence {
-		if p == k {
-			return i
-		}
-	}
-	return len(PolicyPrecedence)
-}
-
 // ── 事件与策略 ───────────────────────────────────────────────────────────
 
 // Event — 采样器看到的一条事件（**只带判据，不带正文**：正文留在调用方，采样不做脱敏、不碰内容）。

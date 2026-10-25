@@ -565,13 +565,6 @@ func bearerValues(s string) []string {
 	return out
 }
 
-// keywordRuleValues 是两份取值的合并（两个消费者共用一份策略的口径，D18）。
-// 生产路径走上面的门控分支；这里保留给「一次拿全」的调用方与用例。
-func keywordRuleValues(s string) []string {
-	out := urlQueryValues(s)
-	return append(out, bearerValues(s)...)
-}
-
 // maskValuesEverywhere 把已判定的秘密值在同一字符串里的所有出现逐字遮蔽。
 // 用 strings.ReplaceAll（字面替换，不经正则）⇒ 同样不会踩 $ 展开那一坑（D14）。
 func maskValuesEverywhere(s string, vals []string) string {
