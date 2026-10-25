@@ -54,7 +54,9 @@ type apiInternalEndpoint struct {
 	Path   string // 路径（`{id}` 一类占位符照注册行逐字写）
 	Class  string // 归属（闭集取值见上）
 	Why    string // 一句理由（设计稿 §5.1 该条理由的缩写）
-	Origin string // 注册出处（件:行 —— 与注册面核对的锚）
+	// File —— 注册所在的件（相对仓根）。★ 2026-10-26：原先存「件:行」，行号随注册件增删一行
+	// 就集体错位（一晚两次）；现只存件，**行号由判据运行时按 (方法,路径) 反查**。
+	File string
 }
 
 // apiInternalEndpoints —— ② 端点 **30 条**（**28 条路径**：对话 17 ＋ 机群内部协议 2 ＋
@@ -66,68 +68,68 @@ type apiInternalEndpoint struct {
 var apiInternalEndpoints = []apiInternalEndpoint{
 	// ── 对话面（17 条路径 · 19 次注册 · 决议①）────────────────────────────────────
 	{Name: "chat_sessions_list", Method: "GET", Path: "/api/chat/sessions", Class: apiInternalClassChat,
-		Why: "会话列表（对话面主力只读面）", Origin: "core/internal/api/chat_handlers.go:185"},
+		Why: "会话列表（对话面主力只读面）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_resolve", Method: "GET", Path: "/api/chat/session-resolve", Class: apiInternalClassChat,
-		Why: "会话解析（resume 预留 · 独立路径避开 {id} 通配冲突）", Origin: "core/internal/api/chat_handlers.go:186"},
+		Why: "会话解析（resume 预留 · 独立路径避开 {id} 通配冲突）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_create", Method: "POST", Path: "/api/chat/sessions", Class: apiInternalClassChat,
-		Why: "建会话（写入口 · 走 HTTP 不在命令面）", Origin: "core/internal/api/chat_handlers.go:187"},
+		Why: "建会话（写入口 · 走 HTTP 不在命令面）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_show", Method: "GET", Path: "/api/chat/sessions/{id}", Class: apiInternalClassChat,
-		Why: "会话详情", Origin: "core/internal/api/chat_handlers.go:188"},
+		Why: "会话详情", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_delete", Method: "DELETE", Path: "/api/chat/sessions/{id}", Class: apiInternalClassChat,
-		Why: "删会话", Origin: "core/internal/api/chat_handlers.go:189"},
+		Why: "删会话", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_title", Method: "POST", Path: "/api/chat/sessions/{id}/title", Class: apiInternalClassChat,
-		Why: "改标题", Origin: "core/internal/api/chat_handlers.go:190"},
+		Why: "改标题", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_model", Method: "POST", Path: "/api/chat/sessions/{id}/model", Class: apiInternalClassChat,
-		Why: "换会话模型", Origin: "core/internal/api/chat_handlers.go:191"},
+		Why: "换会话模型", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_pinned", Method: "POST", Path: "/api/chat/sessions/{id}/pinned", Class: apiInternalClassChat,
-		Why: "置顶/取消置顶", Origin: "core/internal/api/chat_handlers.go:192"},
+		Why: "置顶/取消置顶", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_archive", Method: "POST", Path: "/api/chat/sessions/{id}/archive", Class: apiInternalClassChat,
-		Why: "归档（archived=1 列表隐藏）", Origin: "core/internal/api/chat_handlers.go:193"},
+		Why: "归档（archived=1 列表隐藏）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_messages_list", Method: "GET", Path: "/api/chat/sessions/{id}/messages", Class: apiInternalClassChat,
-		Why: "消息列表", Origin: "core/internal/api/chat_handlers.go:195"},
+		Why: "消息列表", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_window", Method: "GET", Path: "/api/chat/sessions/{id}/window", Class: apiInternalClassChat,
-		Why: "召回指针回到原文（窗口）", Origin: "core/internal/api/chat_handlers.go:196"},
+		Why: "召回指针回到原文（窗口）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_compact_reset", Method: "POST", Path: "/api/chat/sessions/{id}/compact-reset", Class: apiInternalClassChat,
-		Why: "重置压缩冷却/硬熔断", Origin: "core/internal/api/chat_handlers.go:197"},
+		Why: "重置压缩冷却/硬熔断", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_send", Method: "POST", Path: "/api/chat/sessions/{id}/send", Class: apiInternalClassChat,
-		Why: "发消息（对话主写面）", Origin: "core/internal/api/chat_handlers.go:198"},
+		Why: "发消息（对话主写面）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_send_tool", Method: "POST", Path: "/api/chat/sessions/{id}/send-tool", Class: apiInternalClassChat,
-		Why: "工具循环对话", Origin: "core/internal/api/chat_handlers.go:199"},
+		Why: "工具循环对话", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_abort", Method: "POST", Path: "/api/chat/sessions/{id}/abort", Class: apiInternalClassChat,
-		Why: "服务端中断（部分结果落库）", Origin: "core/internal/api/chat_handlers.go:200"},
+		Why: "服务端中断（部分结果落库）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_regenerate", Method: "POST", Path: "/api/chat/sessions/{id}/regenerate", Class: apiInternalClassChat,
-		Why: "重生成（软删其后消息 · 重跑末条 user）", Origin: "core/internal/api/chat_handlers.go:201"},
+		Why: "重生成（软删其后消息 · 重跑末条 user）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_steer", Method: "POST", Path: "/api/chat/sessions/{id}/steer", Class: apiInternalClassChat,
-		Why: "生成中插话（挂下一次工具结果）", Origin: "core/internal/api/chat_handlers.go:202"},
+		Why: "生成中插话（挂下一次工具结果）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_message_edit", Method: "PATCH", Path: "/api/chat/messages/{mid}", Class: apiInternalClassChat,
-		Why: "消息编辑（user-edit 借鉴）", Origin: "core/internal/api/chat_handlers.go:203"},
+		Why: "消息编辑（user-edit 借鉴）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_search", Method: "GET", Path: "/api/chat/search", Class: apiInternalClassChat,
-		Why: "会话检索", Origin: "core/internal/api/chat_handlers.go:205"},
+		Why: "会话检索", File: "core/internal/api/chat_handlers.go"},
 	// ── 机群内部协议（2 条 · 设计稿 §5.1 #32/#33）────────────────────────────────
 	{Name: "fleet_heartbeat", Method: "POST", Path: "/api/fleet/heartbeat", Class: apiInternalClassFleet,
-		Why: "守护进程间心跳（子端→主控）｜设计稿 §5.1 #32", Origin: "core/cmd/zerg-core/main.go:163"},
+		Why: "守护进程间心跳（子端→主控）｜设计稿 §5.1 #32", File: "core/cmd/zerg-core/main.go"},
 	{Name: "fleet_logs_report", Method: "POST", Path: "/api/fleet/logs", Class: apiInternalClassFleet,
-		Why: "子端日志上报（写入口 · 与心跳同类内部协议）｜设计稿 §5.1 #33", Origin: "core/cmd/zerg-core/main.go:185"},
+		Why: "子端日志上报（写入口 · 与心跳同类内部协议）｜设计稿 §5.1 #33", File: "core/cmd/zerg-core/main.go"},
 	// ── 宿主文件浏览器（3 条 · 决议③ 迁往虫茧）─────────────────────────────────────
 	{Name: "list_fileroots", Method: "GET", Path: "/api/fileroots", Class: apiInternalClassFileroot,
-		Why: "五根白名单＋可配置项（只读：不探目录不建目录）｜设计稿 §5.1 #28", Origin: "core/cmd/zerg-core/main.go:406"},
+		Why: "五根白名单＋可配置项（只读：不探目录不建目录）｜设计稿 §5.1 #28", File: "core/cmd/zerg-core/main.go"},
 	{Name: "open_file", Method: "POST", Path: "/api/fileroots/open", Class: apiInternalClassFileroot,
-		Why: "用默认应用打开（目录／text_exts 内类型）｜设计稿 §5.1 #29", Origin: "core/cmd/zerg-core/main.go:407"},
+		Why: "用默认应用打开（目录／text_exts 内类型）｜设计稿 §5.1 #29", File: "core/cmd/zerg-core/main.go"},
 	{Name: "reveal_file", Method: "POST", Path: "/api/fileroots/reveal", Class: apiInternalClassFileroot,
-		Why: "在访达中显示（只高亮不执行）｜设计稿 §5.1 #30", Origin: "core/cmd/zerg-core/main.go:408"},
+		Why: "在访达中显示（只高亮不执行）｜设计稿 §5.1 #30", File: "core/cmd/zerg-core/main.go"},
 	// ── 网关协议面（6 条 · 设计稿 §5.1 #51/#71–#74/#76）─────────────────────────────
 	{Name: "gateway_chat_completions", Method: "POST", Path: "/v1/chat/completions", Class: apiInternalClassGateway,
-		Why: "OpenAI 兼容面（对外客户端）｜设计稿 §5.1 #71", Origin: "core/internal/gateway/gateway.go:400"},
+		Why: "OpenAI 兼容面（对外客户端）｜设计稿 §5.1 #71", File: "core/internal/gateway/gateway.go"},
 	{Name: "gateway_messages", Method: "POST", Path: "/v1/messages", Class: apiInternalClassGateway,
-		Why: "Anthropic 兼容面｜设计稿 §5.1 #74", Origin: "core/internal/gateway/gateway.go:403"},
+		Why: "Anthropic 兼容面｜设计稿 §5.1 #74", File: "core/internal/gateway/gateway.go"},
 	{Name: "gateway_responses", Method: "POST", Path: "/v1/responses", Class: apiInternalClassGateway,
-		Why: "OpenAI 兼容面（responses）｜设计稿 §5.1 #76", Origin: "core/internal/gateway/gateway.go:406"},
+		Why: "OpenAI 兼容面（responses）｜设计稿 §5.1 #76", File: "core/internal/gateway/gateway.go"},
 	{Name: "gateway_context_compact", Method: "POST", Path: "/v1/context/compact", Class: apiInternalClassGateway,
-		Why: "上下文压缩面｜设计稿 §5.1 #72", Origin: "core/internal/gateway/gateway.go:412"},
+		Why: "上下文压缩面｜设计稿 §5.1 #72", File: "core/internal/gateway/gateway.go"},
 	{Name: "gateway_context_query", Method: "GET", Path: "/v1/context/{session_id}", Class: apiInternalClassGateway,
-		Why: "上下文查询面｜设计稿 §5.1 #73", Origin: "core/internal/gateway/gateway.go:415"},
+		Why: "上下文查询面｜设计稿 §5.1 #73", File: "core/internal/gateway/gateway.go"},
 	{Name: "prefix_cache_metrics", Method: "GET", Path: "/api/metrics/prefix_cache", Class: apiInternalClassMetrics,
-		Why: "前缀命中率指标（供监控刮取）｜设计稿 §5.1 #51", Origin: "core/internal/gateway/gateway.go:419"},
+		Why: "前缀命中率指标（供监控刮取）｜设计稿 §5.1 #51", File: "core/internal/gateway/gateway.go"},
 }
 
 // apiEndpointKey —— 去重键：方法与路径一起（同一路径允许多个方法，故不能只按路径）。
@@ -142,7 +144,7 @@ func (e apiInternalEndpoint) endpointCell() string { return strings.ToUpper(e.Me
 
 // descCell —— `api ls` 的 desc 列取值：归属 ＋ 理由 ＋ 出处（三样都要能一眼看见）。
 func (e apiInternalEndpoint) descCell() string {
-	return e.Class + "；" + e.Why + "（出处 " + e.Origin + "）"
+	return e.Class + "；" + e.Why + "（出处 " + e.File + "）"
 }
 
 // liveEndpointKey —— 把现读载荷里的一个端点格子（形如 `GET /api/fileroots`）折成去重键。

@@ -15,7 +15,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -132,7 +131,7 @@ func TestAPIInternalEndpointsCoverageAndCounts(t *testing.T) {
 			t.Fatalf("② 端点表里 (方法,路径) 重复：%s", e.key())
 		}
 		keys[e.key()] = true
-		if e.Class == "" || e.Why == "" || e.Origin == "" || e.Name == "" {
+		if e.Class == "" || e.Why == "" || e.File == "" || e.Name == "" {
 			t.Fatalf("② 端点表条目四栏不许留空：%s", e.key())
 		}
 	}
@@ -189,22 +188,24 @@ func apiMethodCamel(m string) string {
 	return m[:1] + strings.ToLower(m[1:])
 }
 
-// ---- ③ 出处锚（`Origin` 的 件:行 逐字就是该条注册行）--------------------------------
+// ---- ③ 出处锚（`File` 里按 (方法,路径) **反查到的那一行**就是该条注册行）---------------
+//
+// ★ 2026-10-26（task-1792944361719870000）：锚从「件:行」降为「件」，行号运行时反查。
+//   病根：注册件增删一行，整表行号集体错位、判据必红（一晚两次：加 import / 改守卫）。
+//   反查口径：`.Get("/api/x")` 形态；路径里的 `{占位符}` 两边一律当通配 ⇒ `{id}` 改名成
+//   `{sessionID}` 不失配；同件重复注册同一端点**不算歧义**（锚的语义是「该端点注册在该件里」，
+//   不是「全件只有一行」）—— 虫族对话复核提的两种坑都用这两条口径消化。
 
 func TestAPIInternalEndpointOriginsPointAtTheRegistrationLine(t *testing.T) {
 	root := apiRepoRoot(t)
 	cache := map[string][]string{}
 	for _, e := range apiInternalEndpoints {
-		rel, line, ok := strings.Cut(strings.TrimSpace(e.Origin), ":")
-		if !ok {
-			t.Fatalf("出处锚形状不对（要 件:行）：%q", e.Origin)
-		}
-		n, err := strconv.Atoi(line)
-		if err != nil {
-			t.Fatalf("出处锚行号不是数：%q", e.Origin)
+		rel := strings.TrimSpace(e.File)
+		if rel == "" {
+			t.Fatalf("端点 %s 缺注册件（File）", e.Name)
 		}
 		if !apiRosterSourceKnown(rel) {
-			t.Fatalf("出处锚落在三个注册件之外：%q", e.Origin)
+			t.Fatalf("出处锚落在三个注册件之外：%q", rel)
 		}
 		lines, ok := cache[rel]
 		if !ok {
@@ -215,15 +216,25 @@ func TestAPIInternalEndpointOriginsPointAtTheRegistrationLine(t *testing.T) {
 			lines = strings.Split(string(b), "\n")
 			cache[rel] = lines
 		}
-		if n < 1 || n > len(lines) {
-			t.Fatalf("出处锚越界：%s（该件 %d 行）", e.Origin, len(lines))
+		rx := apiCallPattern(e.Method, e.Path)
+		hit := -1
+		for i, row := range lines {
+			if rx.MatchString(row) {
+				hit = i + 1
+				break
+			}
 		}
-		row := lines[n-1]
-		want := `r.` + apiMethodCamel(e.Method) + `("` + e.Path + `"`
-		if !strings.Contains(row, want) {
-			t.Fatalf("出处锚指错行：%s 第 %d 行不含 %s\n  实际该行：%s", rel, n, want, strings.TrimSpace(row))
+		if hit < 0 {
+			t.Fatalf("出处锚失配：%s 里找不到 .%s(\"%s\") 的注册行", rel, apiMethodCamel(e.Method), e.Path)
 		}
 	}
+}
+
+// apiCallPattern —— (方法, 路径) → 注册行正则；路径里的 {占位符} 一律当通配（只放开命名，不放段数）。
+func apiCallPattern(method, path string) *regexp.Regexp {
+	quoted := regexp.QuoteMeta(path)
+	quoted = regexp.MustCompile(`\\\{[^}]*\\\}`).ReplaceAllString(quoted, `[^/"]+`)
+	return regexp.MustCompile(`\.` + regexp.QuoteMeta(apiMethodCamel(method)) + `\("` + quoted + `"`)
 }
 
 // ---- ④ 投影面：去重 + 不开执行面 ----------------------------------------------------
