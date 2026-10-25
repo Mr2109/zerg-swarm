@@ -282,19 +282,3 @@ func findPrintTotal(stdout io.Writer, inv *invocation, hits, page int) {
 	}
 	fmt.Fprintf(stdout, "合计 %d 件\n", hits)
 }
-
-// findHumanSize —— `find` 人面用的体积（只展示，判据一律用字节数）。
-func findHumanSize(n int64) string {
-	const unit = 1024
-	if n < unit {
-		return fmt.Sprintf("%d B", n)
-	}
-	units := []string{"KiB", "MiB", "GiB", "TiB"}
-	f := float64(n)
-	i := -1
-	for f >= unit && i < len(units)-1 {
-		f /= unit
-		i++
-	}
-	return fmt.Sprintf("%.1f %s", f, units[i])
-}

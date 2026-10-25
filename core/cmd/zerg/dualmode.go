@@ -18,7 +18,6 @@
 package main
 
 import (
-	"io"
 	"os"
 	"strings"
 )
@@ -63,6 +62,3 @@ func helpHumanMachine() string {
 	b.WriteString("  · 分页器 = **无**（本命令面不调任何分页器、不设 `PAGER`）\n")
 	return b.String()
 }
-
-// isTTYStdout 供文档与判据共用（`isatty` 只看 stdout —— 不看 stderr）。
-func isTTYStdout(w io.Writer) bool { return ttyOf(w) }

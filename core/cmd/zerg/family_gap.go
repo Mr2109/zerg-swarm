@@ -6606,17 +6606,6 @@ func gapIdeaNotPendingNext(c gapCandidate) string {
 	}
 }
 
-// gapPoolRewriteRow —— 池内**点名那一行**改写（其余行逐字节不动 · 池行**不删** · 行序不变）。
-func gapPoolRewriteRow(pb gapPool, idx int, c gapCandidate) error {
-	b, err := json.Marshal(c)
-	if err != nil {
-		return err
-	}
-	lines := append([]string{}, pb.Lines...)
-	lines[idx] = string(b)
-	return gapPoolWriteLines(pb.Path, lines)
-}
-
 // gapPoolSweepRewrite —— **非 add 侧 sweep**（★ 缺口 `GAP-20260928-176` · 本枚）。
 //
 // 病根：七日归档此前**只在 `gap idea add` 跑** ⇒ 一个只被读、从不被 add 的池，超期条**永不归档**
@@ -6655,42 +6644,6 @@ func gapPoolSweepCompute(pb gapPool, now time.Time, pin int, c gapCandidate) (ke
 		keep = append(keep, l)
 	}
 	return keep, arch, nil
-}
-
-func gapPoolSweepRewrite(pb gapPool, now time.Time, pin int, c gapCandidate) (nArch int, err error) {
-	cut := now.Add(-time.Duration(gapPoolTTLDays) * 24 * time.Hour)
-	keep := make([]string, 0, len(pb.Lines))
-	arch := []string{}
-	for i, l := range pb.Lines {
-		if i == pin {
-			b, merr := json.Marshal(c)
-			if merr != nil {
-				return 0, merr
-			}
-			keep = append(keep, string(b))
-			continue
-		}
-		var rc gapCandidate
-		if uerr := json.Unmarshal([]byte(l), &rc); uerr == nil {
-			if t, ok := gapParseTS(rc.CreatedAt); ok && t.Before(cut) {
-				rc.Status = "expired"
-				if b, merr := json.Marshal(rc); merr == nil {
-					arch = append(arch, string(b))
-					continue
-				}
-			}
-		}
-		keep = append(keep, l)
-	}
-	if len(arch) > 0 {
-		if aerr := gapPoolAppendLines(gapPoolArchivePath(now.Format("20060102")), arch); aerr != nil {
-			return 0, aerr
-		}
-	}
-	if werr := gapPoolWriteLines(pb.Path, keep); werr != nil {
-		return 0, werr
-	}
-	return len(arch), nil
 }
 
 // cmdGapIdeaShow —— `zerg gap idea show <cid>`：池内一条**完整正文不截断**（只读面）。

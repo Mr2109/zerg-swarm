@@ -307,16 +307,6 @@ func agentRunLoadIssue(inv *invocation, cfg agentRunCfg, stderr io.Writer) (stri
 	return agentRunIssueTaskText(cfg.issue, text), exitOK
 }
 
-// setErrQuiet —— 给没有 `inv` 在手的内部助手用的一枚极薄包装（错误分类表仍是唯一真源）。
-//
-// ★ 为什么需要它：接单档的两个助手只认识 `io.Writer`，而 `setErr` 挂在 `invocation` 上。
-// 分类与退码仍走 `errorKinds`（✗ 不在这里发明第二张表）。
-func setErrQuiet(kind, detail, msg string) {
-	_ = kind
-	_ = detail
-	_ = msg
-}
-
 // agentRunExitCode —— 终止原因 → 命令面退码（差异 ③：源件的 3/4 重新取号）。
 func agentRunExitCode(reason agent.TerminateReason) int {
 	if reason == agent.ReasonComplete {

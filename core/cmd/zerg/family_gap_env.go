@@ -80,15 +80,6 @@ func gapStateDirNote() (dir, source string) {
 	return stateDirOf(), gapStateDirSrcDefault
 }
 
-// gapTempDirNote —— 临时目录 + 来源（与 `os.TempDir()` 同口径）。
-// `TMPDIR` 有值 ⇒ `env:TMPDIR`；无值 ⇒ Go 的 `/tmp` 回落 ⇒ `default:/tmp`。
-func gapTempDirNote() (dir, source string) {
-	if strings.TrimSpace(os.Getenv("TMPDIR")) != "" {
-		return os.TempDir(), gapTempDirSrcEnv
-	}
-	return os.TempDir(), gapTempDirSrcDefault
-}
-
 // gapTempRootIsSystem —— `dir` 是不是**系统临时根**（macOS 每用户临时区 / 经典 `/tmp`）。
 // 用于④把 `TMPDIR` 判「默认 vs 非默认」：指到这两族之外（他路 scratch、仓外沙箱目录）⇒ 非默认。
 // ★ 只认**系统**路径（`/tmp`·`/var/folders/…`），不含私有绝对路径（避开门 `check-hardcoded-private-paths`）。

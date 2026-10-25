@@ -206,11 +206,6 @@ func twIsDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-func twIsFile(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
-}
-
 func twExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil

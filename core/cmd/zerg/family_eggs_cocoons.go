@@ -1776,17 +1776,6 @@ func eggWaitLoadReady(inv *invocation, c *client, respBody string, eggID, model,
 // `family_cocoon_lifecycle.go` —— 那两条旧实现是「主控面无茧投影 ⇒ 不给结论」的占位面，
 // 本版换成真生命周期（meta 真源 + FakeBackend）。本件只剩 `pack|info|verify|xfer` 四条转发。
 
-// eggCocoonNames —— 两族的族名（`N4` 硬占位表的落点面）。
-func eggCocoonNames() []string {
-	names := []string{}
-	for _, c := range catalog() {
-		if len(c.path) == 2 && (c.path[0] == "egg" || c.path[0] == "cocoon") {
-			names = append(names, strings.Join(c.path, " "))
-		}
-	}
-	return names
-}
-
 // ---- A12 归名（决-13）：`cocoon pack|info|verify|xfer` —— 卵的单文件封装（`*.egg`）工具 ----------------
 //
 // 真搬体 = `zerg_egg.go`（`scripts/node-a/zerg-egg.py` 的 Go 真搬 · DEV-1798）；本函数只做**入口 ＋ 转发**：

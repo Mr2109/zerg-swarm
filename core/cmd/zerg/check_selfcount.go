@@ -388,11 +388,6 @@ func cscPyStrip(s string) string {
 	return strings.TrimFunc(s, cscIsPySpace)
 }
 
-// cscPyLStrip —— py `str.lstrip()`。
-func cscPyLStrip(s string) string {
-	return strings.TrimLeftFunc(s, cscIsPySpace)
-}
-
 // cscRuneCut —— py 串切片 `s[:n]`（按**码点**，✗ 不是字节）。
 func cscRuneCut(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {
@@ -435,10 +430,6 @@ func cscPySplitFields(s string) []string {
 }
 
 // ── py 数字原语（R4：`\d` ⇒ `\p{Nd}` + 自写 `int()`）────────────────────────
-
-func cscIsNd(r rune) bool {
-	return unicode.Is(unicode.Nd, r)
-}
 
 // cscDigitVal —— 求 Unicode 十进制数字 r 的位值（各 Nd 块零位起，按 `(r-Lo)%10`）。
 func cscDigitVal(r rune) (int, bool) {

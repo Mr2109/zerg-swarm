@@ -26,10 +26,6 @@ import (
 
 // ---- 族名闭合（P-038）----
 
-// agentFamilyAliases —— `agent` 族的**唯一名字**（命令树里第 2 段是它的那些）。
-// 判据（开工单 T-43 ①）：命令树里**没有** `node` 族；全仓 `zerg node <动作>` 写法归零。
-func agentFamilyName() string { return "agent" }
-
 // ---- 只读：单机投影（同一份载荷，不另打一枪）----
 
 // fleetMachine 取一台机的条目：**同一份** `/api/fleet/status` 载荷（与 `agent ls` 同源）。

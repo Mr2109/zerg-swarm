@@ -555,19 +555,6 @@ func dxxGrow(worst, v string) string {
 	return worst
 }
 
-// dxxPortName —— 端口在**该机**上的身份（只在**已知**端口上给名字；✗ 不猜）。
-func dxxPortName(port, agentdPort, modelPort int) string {
-	switch port {
-	case 22:
-		return "sshd"
-	case agentdPort:
-		return "zerg-agentd"
-	case modelPort:
-		return "llama-server"
-	}
-	return ""
-}
-
 // dxxModelNames —— 从 llama-server 命令行里取 `-m` 那一枚的基名（读不到 ⇒ 空串）。
 func dxxModelNames(lines []string) []string {
 	out := []string{}

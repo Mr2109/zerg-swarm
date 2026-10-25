@@ -180,11 +180,6 @@ func helpVersionTopic() string {
 	return b.String()
 }
 
-// fieldStabilityNote 给导出物与帮助共用的一句承诺（防两处写法漂）。
-func fieldStabilityNote() string {
-	return "字段只增不改 · 破坏性变更走大版本（" + contractID + " → 下一个主号）"
-}
-
 // schemaMajorSet 排序后的主号清单文本（错误信息里列出来）。
 func schemaMajorSet() string {
 	ms := recognizedMajors()

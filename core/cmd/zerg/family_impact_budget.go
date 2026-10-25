@@ -31,7 +31,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
@@ -504,26 +503,6 @@ func sameSeconds(a, b float64) bool {
 		d = -d
 	}
 	return d < 1e-9
-}
-
-// impactBudgetNoRunNote —— 降级留下的一句人话（层表那一行与留痕共用同一份口径）。
-func impactBudgetNoRunNote(run impactBudgetRun) string {
-	if !run.Degraded {
-		return ""
-	}
-	return fmt.Sprintf("（本跑已降级：降级档层名单 %v 照跑 · 其余逐条进 `meta.layers_not_run[]`)", run.Plan.Allow)
-}
-
-// impactBudgetSortedUniq 排序去重（留痕名单稳序 ⇒ 同一判据跑两遍逐字一致）。
-func impactBudgetSortedUniq(in []string) []string {
-	sort.Strings(in)
-	out := in[:0]
-	for i, s := range in {
-		if i == 0 || s != in[i-1] {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 func ternary(cond bool, a, b string) string {
