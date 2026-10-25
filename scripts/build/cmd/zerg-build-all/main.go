@@ -391,14 +391,35 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "   ⇒ 或显式跳过 UI：make build ARGS='--no-ui'")
 			return 2
 		}
+		// ★ 2026-10-26（P0-4）：仓外兄弟仓（`zerg-cocoon/示例虫茧` / `文档`）是 **path 依赖** ⇒
+		//   **即便 optional 且 feature 没启用，Cargo 也要求路径存在**（实测：最小探针 cargo metadata
+		//   报 `no matching package named ...`）。所以「改 default」与「--no-default-features 重试」都救不了。
+		//   治法：兄弟仓不在盘时，把 ui/ **复制**到临时目录、在副本里删掉这两条依赖与 default feature 再编；
+		//   工作树零改动（改仓内 manifest 会让制品身份变 +dirty）。兄弟仓都在盘时**原路一字不变**。
+		uiSrcDir := filepath.Join(root, "ui")
+		uiBuildDir := uiSrcDir
+		uiEnv := baseEnv
+		if !public && !cocoonSiblingsPresent(root) {
+			bd, err := stageUISlimCopy(uiSrcDir)
+			if err != nil {
+				fmt.Fprintf(stderr, "❌ 缺仓外兄弟仓时准备 UI 构建副本失败：%v\n", err)
+				return 1
+			}
+			defer os.RemoveAll(bd)
+			uiBuildDir = bd
+			// 复用原 target ⇒ 依赖不重编、产物仍落在 <root>/ui/target/release（下面的拷贝与重签逻辑不动）
+			uiEnv = append(append([]string{}, baseEnv...), "CARGO_TARGET_DIR="+filepath.Join(uiSrcDir, "target"))
+			fmt.Fprintln(stderr, "⚠️ 仓外兄弟仓缺失（zerg-cocoon/示例虫茧｜文档）⇒ 本次**面板未编入**（虫茧平台显示未装载形态）")
+			fmt.Fprintln(stderr, "   做法：复制 ui/ 到构建副本并在副本 manifest 删去两条 path 依赖（**工作树零改动**）")
+		}
 		fmt.Fprintln(stdout, "→ UI zerg-ui（cargo release）")
 		uiArgs := []string{"build", "--release", "-p", "zerg-ui"}
 		if public {
 			uiArgs = append(uiArgs, "--no-default-features")
 		}
 		cmd := exec.Command("cargo", uiArgs...)
-		cmd.Dir = filepath.Join(root, "ui")
-		cmd.Env = baseEnv
+		cmd.Dir = uiBuildDir
+		cmd.Env = uiEnv
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 		if rc := runRC(cmd); rc != 0 {
 			// ★ 降级重试（缺口 GAP-20261025-01 · 2026-10-25）：ui 的 default 特性里挂着一个**跨仓可选依赖**
@@ -413,8 +434,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 				"   降级为 --no-default-features 重试（示例虫茧等可选模块不会进本次制品）。缺口 GAP-20261025-01\n", rc)
 			retryArgs := append(append([]string{}, uiArgs...), "--no-default-features")
 			cmd2 := exec.Command("cargo", retryArgs...)
-			cmd2.Dir = filepath.Join(root, "ui")
-			cmd2.Env = baseEnv
+			cmd2.Dir = uiBuildDir
+			cmd2.Env = uiEnv
 			cmd2.Stdin, cmd2.Stdout, cmd2.Stderr = os.Stdin, stdout, stderr
 			if rc2 := runRC(cmd2); rc2 != 0 {
 				fmt.Fprintf(stderr, "❌ UI 降级重建仍然失败（rc=%d）—— cargo 在 PATH 里（不是「找不到 cargo」），"+
@@ -731,6 +752,91 @@ func sizeOf(p string) int64 {
 		return 0
 	}
 	return fi.Size()
+}
+
+// cocoonSiblingsPresent —— 两个仓外兄弟仓（示例虫茧 / 文档）是否都在盘（各要有 Cargo.toml）。
+func cocoonSiblingsPresent(root string) bool {
+	parent := filepath.Dir(root)
+	for _, rel := range []string{"示例虫茧", "文档"} {
+		if _, err := os.Stat(filepath.Join(parent, "zerg-cocoon", rel, "Cargo.toml")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// stageUISlimCopy —— 把 ui/ 复制到临时目录，并在副本 manifest 里删去两条仓外 path 依赖与其 feature。
+// ★ 只复制源码面（跳过 target/ 与 .git/）：target 由 CARGO_TARGET_DIR 复用原目录，避免依赖重编。
+func stageUISlimCopy(uiDir string) (string, error) {
+	dst, err := os.MkdirTemp("", "zerg-ui-slim-")
+	if err != nil {
+		return "", err
+	}
+	err = filepath.Walk(uiDir, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(uiDir, p)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if info.IsDir() {
+			if info.Name() == "target" || info.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(dst, rel), 0o755)
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, rel), b, info.Mode())
+	})
+	if err != nil {
+		os.RemoveAll(dst)
+		return "", err
+	}
+	mt := filepath.Join(dst, "Cargo.toml")
+	b, err := os.ReadFile(mt)
+	if err != nil {
+		os.RemoveAll(dst)
+		return "", err
+	}
+	if werr := os.WriteFile(mt, []byte(uiSlimManifest(string(b))), 0o644); werr != nil {
+		os.RemoveAll(dst)
+		return "", werr
+	}
+	return dst, nil
+}
+
+// uiSlimManifest —— 删去两条仓外 path 依赖、它们的 feature 定义，并把 default 收成空。
+func uiSlimManifest(s string) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(t, "zerg-roundtable") && strings.Contains(t, "path ="):
+			continue
+		case strings.HasPrefix(t, "zerg-cocoon-docs") && strings.Contains(t, "path ="):
+			continue
+		case strings.HasPrefix(t, "zerg-roundtable") && strings.Contains(t, "dep:zerg-roundtable"):
+			continue
+		case strings.HasPrefix(t, "zerg-cocoon-docs") && strings.Contains(t, "dep:zerg-cocoon-docs"):
+			continue
+		case strings.HasPrefix(t, "default =") && strings.Contains(t, "zerg-roundtable"):
+			out = append(out, "default = []")
+			continue
+		}
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
 }
 
 func lookPath(name string) bool {
