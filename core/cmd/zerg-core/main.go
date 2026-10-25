@@ -22,7 +22,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -683,22 +682,6 @@ func resolveFleetYAML() string {
 // 避免 Dup2 与轮转文件冲突——轮转后旧 fd 写不到新文件）。
 
 // 监看面板（B4）——goroutine 启动，8581 端口
-
-// loadToCpuPct 从 load 换算 CPU 使用率近似（load/核数——macOS load 1 分钟平均）
-func loadToCpuPct(load float64) float64 {
-	cores := runtime.NumCPU()
-	if cores == 0 {
-		cores = 1
-	}
-	pct := load / float64(cores) * 100
-	if pct > 100 {
-		pct = 100
-	}
-	if pct < 0 {
-		pct = 0
-	}
-	return pct
-}
 
 // collectGpuPct 本机 GPU 使用率（macOS Apple Silicon：ioreg gpu-perf-tgt-utilization——无需root）
 func collectGpuPct() float64 {

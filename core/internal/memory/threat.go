@@ -117,20 +117,6 @@ func ThreatCategories() []string {
 	return out
 }
 
-// scanAll — 返回全部命中类别 id(测试/审计用;写入路径只用首个)。
-func scanAll(content string) []string {
-	var out []string
-	for _, c := range threatCategories {
-		if content != "" && c.RE.MatchString(content) {
-			out = append(out, c.ID)
-		}
-	}
-	if out == nil {
-		out = []string{}
-	}
-	return out
-}
-
 // threatLabelOf — 类别 id → 中文标签(测试断言用)。
 func threatLabelOf(id string) string {
 	for _, c := range threatCategories {

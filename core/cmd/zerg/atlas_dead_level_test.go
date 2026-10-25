@@ -70,7 +70,7 @@ func TestAtlasGuardByName(t *testing.T) {
 			t.Fatalf("%s 应判为防护性代码", n)
 		}
 	}
-	plain := []string{"atlasLock", "joinViolations", "loadToCpuPct", "cecPrintReport"}
+	plain := []string{"atlasLock", "joinViolations", "adeRunForTest", "cecPrintReport"}
 	for _, n := range plain {
 		if atlasGuardByName(n) {
 			t.Fatalf("%s 不应当判为防护性代码（会被过度降级）", n)

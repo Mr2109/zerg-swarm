@@ -104,7 +104,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -1308,12 +1307,4 @@ func aidirecteditsGateMain(stdout, stderr io.Writer, argv []string) int {
 		fmt.Fprint(stdout, "⇒ 不给结论（rc=2）\n")
 	}
 	return rc
-}
-
-// adeRunForTest —— 进程内跑入口取 (rc, stdout+stderr)（`--self-test` 复刻 py 的 subprocess 汇总口径）。
-// 仅供同批测试件复用；py 侧合流 = `(p.stdout or "") + (p.stderr or "")`。
-func adeRunForTest(argv []string) (int, string) {
-	var o, e bytes.Buffer
-	rc := aidirecteditsGateMain(&o, &e, argv)
-	return rc, o.String() + e.String()
 }
