@@ -971,7 +971,10 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 	buildEpoch := float64(ident.buildSec)
 	var lagging []aspFileMT
 	for _, fm := range face {
-		if fm.mt > buildEpoch {
+		// ★ GAP-20261025-02：建构时刻只有**秒精度**，而文件 mtime 带亚秒 ⇒ 同一秒内改的件
+		//   会被判「落后」，逼人白白重编一次（实测连红两次：18:19:50 / 19:07:32 均同秒）。
+		//   口径改成「至少新 1 秒才算落后」—— 同秒是无法分辨的，判不了就不判红。
+		if fm.mt >= buildEpoch+1 {
 			lagging = append(lagging, fm)
 		}
 	}

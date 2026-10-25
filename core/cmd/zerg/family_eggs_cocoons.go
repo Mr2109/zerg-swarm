@@ -448,9 +448,16 @@ func projectEggs(c *client, inv *invocation, stderr io.Writer, only string) ([]m
 		}
 		host, status := cell(detail["host"]), cell(detail["status"])
 		truth[id] = [2]string{host, status}
-		// 值域机检（判据②：**同一格不许两套词**）：主控给的 `status` 必须还在那两个词里。
-		// 它一旦扩词 ⇒ 卵面**不许跟着漂**，也不许把它原样打出去假装没事 ⇒ 判红，交人定夺。
-		if status != eggStateLoaded && status != eggStateIdle {
+		// 值域机检（判据②：**同一格不许两套词**）：主控给的 `status` 必须落在卵面闭集里。
+		//
+		// ★ 2026-10-25（本笔 · 实测假红）：主控对「该机没有快照」回 `status="unknown"`
+		//   （`GAP-20261004-11` 的第三态 `modelLoadUnknown`），而这里只认两个词 ⇒ **天天判红**。
+		//   语义上「主控没数据」就是卵面的「取不到」——拿不到读数，不能编成已加载/未加载。
+		//   所以第三态并进来（✗ 不是放宽：闭集本来就含这一格）。
+		if status == "unknown" {
+			status = eggStateUnknown
+		}
+		if status != eggStateLoaded && status != eggStateIdle && status != eggStateUnknown {
 			problems = append(problems,
 				fmt.Sprintf("%s：主控 `GET /api/models/%s` 的 `status`=%q **不在卵面 `state` 闭集**（%s / %s）",
 					id, id, status, eggStateLoaded, eggStateIdle))
