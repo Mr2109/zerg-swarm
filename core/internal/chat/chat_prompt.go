@@ -29,6 +29,18 @@ func PromptHash(p string) string {
 
 // BuildTieredSystemPrompt — 组装三档（纯函数——便于单测）
 func BuildTieredSystemPrompt(base, model, sessionID string, rt *ToolRuntime) string {
+	return buildTiered(base, model, sessionID, rt, true)
+}
+
+// BuildTieredSystemPromptNoTools — B0：同三档，但**不写工具清单**（一次性机器调用用）。
+// ★ 为什么不是「当次请求剥掉」：提示是**按会话冻结**的，剥一次会让前缀缓存失效一次；
+//
+//	反过来，按无工具构建并冻结 ⇒ 该会话从头到尾都无工具面，语义单一、可缓存。
+func BuildTieredSystemPromptNoTools(base, model, sessionID string) string {
+	return buildTiered(base, model, sessionID, nil, false)
+}
+
+func buildTiered(base, model, sessionID string, rt *ToolRuntime, withTools bool) string {
 	// stable：基础指令常量（调用方传入）+ 身份
 	// 多语言 D2：执行接口约定进系统提示（常量 → 字节稳定，仅新会话生效）
 	stable := base + "\n\n# 你的身份\n- 你当前运行在虫族本地模型集群——Mr2109的对话助手——不要调查或质疑自己的身份。" + "\n\n" + ffp.Conventions
@@ -39,7 +51,9 @@ func BuildTieredSystemPrompt(base, model, sessionID string, rt *ToolRuntime) str
 	if mem := MemoryBlock(sessionID); mem != "" {
 		vol += "\n\n" + mem
 	}
-	vol += BuildHermesToolPrompt(rt)
+	if withTools {
+		vol += BuildHermesToolPrompt(rt)
+	}
 	return stable + ctx + vol
 }
 
@@ -52,6 +66,20 @@ func (s *ChatStore) SessionSystemPrompt(sessionID, base, model string, rt *ToolR
 		}
 	}
 	p := BuildTieredSystemPrompt(base, model, sessionID, rt)
+	if sessionID != "" {
+		if err := s.saveFrozenPrompt(sessionID, p, model); err != nil {
+			log.Printf("⚠️ failed to persist frozen system prompt (session %s): %v", sessionID, err)
+		}
+	}
+	return p
+}
+
+// SessionSystemPromptNoTools — 无工具面的会话系统提示（B0）：首次构建即落库，后续原样复用。
+func (s *ChatStore) SessionSystemPromptNoTools(sessionID, base, model string) string {
+	// ★ 这里**不能复用**已冻结的提示：会话在建会话那一刻就冻结过（带工具面），
+	//   直接复用等于什么都没改（实测：无工具会话的提示里 <tools> 仍在，长度与带工具会话逐字节相同）。
+	//   只在「零 assistant 轮次」时被调用（见 chat_handlers），所以覆盖冻结是安全的。
+	p := BuildTieredSystemPromptNoTools(base, model, sessionID)
 	if sessionID != "" {
 		if err := s.saveFrozenPrompt(sessionID, p, model); err != nil {
 			log.Printf("⚠️ failed to persist frozen system prompt (session %s): %v", sessionID, err)

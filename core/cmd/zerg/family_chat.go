@@ -1580,7 +1580,12 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 					sid, name, chatAliasPath(), err), exitCodeOf("blocked"))
 		}
 	}
-	bb, _ := json.Marshal(map[string]any{"content": prompt})
+	body := map[string]any{"content": prompt}
+	// B0：`--no-tools` ⇒ 服务端按**无工具面**构建该会话的系统提示（只允许新会话）。
+	if inv.hasFlag("--no-tools") {
+		body["no_tools"] = true
+	}
+	bb, _ := json.Marshal(body)
 	// 流式**必须显式要**（默认只出成稿；`--json`/非 TTY ⇒ 恒非流式，同 §7.5 口径）。
 	streaming := inv.hasFlag("--stream") && !inv.jsonGiven && inv.tty
 	turn, rc := chatPostTurn(inv, newClient(), sid, string(bb), streaming, false, stdout, stderr)

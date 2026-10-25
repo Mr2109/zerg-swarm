@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -874,6 +875,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		Image       string   `json:"image"`         // D3 多模态: data URL base64（单图——兼容）
 		Images      []string `json:"images"`        // P2 多图: data URL base64 数组（优先）
 		ReuseUserID int64    `json:"reuse_user_id"` // 批次C3: 重跑既有 user 消息（不新增——重生成用）
+		NoTools     bool     `json:"no_tools"`      // B0：无工具面会话（仅新会话首轮可用）
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Content) == "" {
 		writeChatError(w, http.StatusBadRequest, errOrMsg(err, "消息内容为空"))
@@ -947,6 +949,28 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// 乙批（2026-09-10）：记忆块参与系统提示 volatile 层——取自会话冻结快照（会话内字节稳定，写盘不改已发出请求）
 	// 丙批 §4.1（2026-09-10）：三档组装 + 会话内冻结——首次构建落库，后续轮原样复用（模型切换自动重建）
 	sysPrompt := h.store.SessionSystemPrompt(id, chatSystemPromptResolved(), se.Model, progRT)
+	// B0 · 无工具面：**只允许新会话**（已冻结过提示的会话再给 ⇒ 明确拒，不静默混用）。
+	if req.NoTools {
+		// ★ 判「新旧」看**有没有消息**，不看提示是否已冻结 —— 会话在建会话那一刻就把提示冻结了
+		//   （所以按 frozen 判会把所有新会话都拦掉：实测 http_400「该会话已带工具面」）。
+		//   零消息 ⇒ 还没有任何一轮用过带工具面的提示 ⇒ 可以安全改面无缓存损失。
+		// ★ 只数 assistant 轮次：新建会话会预置消息（实测让「零消息」判据把新会话也拦了），
+		//   「已聊过」的真实语义是**至少有一轮模型回复**。
+		hadReply := false
+		if msgs, merr := h.store.ListMessages(id); merr == nil {
+			for _, mm := range msgs {
+				if mm.Role == "assistant" {
+					hadReply = true
+					break
+				}
+			}
+		}
+		if hadReply {
+			writeChatError(w, http.StatusBadRequest, errors.New("该会话已有对话轮次（带工具面）⇒ 不能用 --no-tools；换一个别名开新会话"))
+			return
+		}
+		sysPrompt = h.store.SessionSystemPromptNoTools(id, chatSystemPromptResolved(), se.Model)
+	}
 	gate := &chat.ChatGate{}
 	// P4-46 Hermes 模式: 不带 tools 字段（内核 Deps.Tools=nil——模板 XML 分支不渲染——模型输出 <tool_call>JSON</tool_call>）
 
