@@ -781,11 +781,6 @@ func coanIsDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-func coanIsFile(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
-}
-
 // coanDocsDefault —— py `os.path.join(os.path.dirname(repo_root), "Zerg-内部文档")` 逐字同构（串拼 · 不规范化）。
 func coanDocsDefault(root string) string {
 	d := filepath.Dir(root)

@@ -523,7 +523,6 @@ type cfpgKP struct {
 }
 
 func cfpgObj(pairs ...cfpgKP) cfpgJV { return cfpgJV{kind: 'o', obj: pairs} }
-func cfpgArr(xs ...cfpgJV) cfpgJV    { return cfpgJV{kind: 'a', arr: xs} }
 func cfpgStr(s string) cfpgJV        { return cfpgJV{kind: 's', s: s} }
 func cfpgInt(n int) cfpgJV           { return cfpgJV{kind: 'n', num: strconv.Itoa(n)} }
 

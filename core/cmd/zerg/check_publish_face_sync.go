@@ -149,8 +149,6 @@ func cpfsPyAbspath(p string) string {
 
 // ── 基础判定（照 py 逐字）────────────────────────────────────────────────────────────
 
-func cpfsIsFile(p string) bool { return mkcpIsFile(p) }
-
 // cpfsExists = `os.path.exists`（跟随符号链接；断链 ⇒ false）。
 func cpfsExists(p string) bool {
 	st, err := os.Stat(p)

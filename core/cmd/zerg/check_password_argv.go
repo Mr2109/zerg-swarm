@@ -410,11 +410,6 @@ func cpwBoundaryAfter(s string, i int) bool {
 	return !(r == '-' || cpwIsWord(r))
 }
 
-// cpwLineOf —— py `_line_of`（本件用 `text.count("\n", 0, pos) + 1`）。
-func cpwLineOf(text string, pos int) int {
-	return strings.Count(text[:pos], "\n") + 1
-}
-
 // cpwXMLCommentLines —— py `_xml_comment_lines`：落在 `<!-- … -->`（可跨行）内的行号集合。
 func cpwXMLCommentLines(text string) map[int]bool {
 	out := map[int]bool{}

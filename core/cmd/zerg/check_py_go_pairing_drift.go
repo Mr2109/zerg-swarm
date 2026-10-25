@@ -225,19 +225,6 @@ func pgpdPyReprList(items []string) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-// pgpdPyReprAny —— py repr() 对 None / list[str] / str（本门只用这三型）。
-func pgpdPyReprAny(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return "None"
-	case []string:
-		return pgpdPyReprList(x)
-	case string:
-		return pgpdPyReprStr(x)
-	}
-	return fmt.Sprintf("%v", v)
-}
-
 // pgpdUTF8Replace —— py `decode("utf-8","replace")` 的近似（Go 按非法字节各替换一个 U+FFFD）。
 func pgpdUTF8Replace(s string) string {
 	return strings.ToValidUTF8(s, "\uFFFD")

@@ -523,15 +523,6 @@ func cgcExtractSteps(root, tmpdir string) ([]cgcStep, string) {
 // D. 1. config
 // ══════════════════════════════════════════════════════════════════
 
-func cgcSortedKeys(m map[string]any) []string {
-	var ks []string
-	for k := range m {
-		ks = append(ks, k)
-	}
-	sort.Strings(ks)
-	return ks
-}
-
 func cgcLoadConfig(path string) (*cgcConfig, error) {
 	if !cgcIsFile(path) {
 		return nil, fmt.Errorf("config 不在：%s（缺件 ⇒ 不给结论；本门没有内建默认值，"+
@@ -729,22 +720,6 @@ func cgcStrSliceOr(v any, def []string) []string {
 		}
 	}
 	return out
-}
-
-// cgcPyStr 近似 py 的 %r 输入侧（用于「现 %r」文案）。
-func cgcPyStr(v any) string {
-	if v == nil {
-		return "None"
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return fmt.Sprintf("%v", v)
-}
-
-func cgcPyRepr(s string) string {
-	// 近似 py repr 的小串形态（够用：py repr('') = "''"）。
-	return "'" + strings.ReplaceAll(s, "'", "\\'") + "'"
 }
 
 // ══════════════════════════════════════════════════════════════════

@@ -216,14 +216,6 @@ func cecPyIntList(xs []int) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-func cecPyStrList(xs []string) string {
-	parts := make([]string, len(xs))
-	for i, x := range xs {
-		parts[i] = "'" + x + "'"
-	}
-	return "[" + strings.Join(parts, ", ") + "]"
-}
-
 // ── 根定位（照 py find_root：abspath 后上溯最多 8 层找 core/cmd/zerg）─────────
 
 func cecFindRoot(start string) (string, bool) {
@@ -925,26 +917,6 @@ func cecCLICode(d map[string]any) string {
 		return cecRawNum(v)
 	}
 	return "?"
-}
-
-func cecPrintReport(rc int, problems, notes []string) int {
-	fmt.Fprint(os.Stdout, "── 门⑨ 退码表：一张表 + 同数字不再两义（§二十一 已红第 4 条 · T-26 · §九 M3 C6 · §十二 P-129）──\n")
-	fmt.Fprint(os.Stdout, "  真源: core/cmd/zerg/exitcodes.go · 登记表: "+cecSitesRel+"\n")
-	for _, n := range notes {
-		fmt.Fprint(os.Stdout, "  · "+n+"\n")
-	}
-	for _, p := range problems {
-		fmt.Fprint(os.Stdout, "  · "+p+"\n")
-	}
-	switch rc {
-	case 0:
-		fmt.Fprint(os.Stdout, "⇒ 全绿（rc=0）：七处声明面指向同一张表 · 主表内数字唯一 · 回滚成功只有一个说法 · 用码逐条有落点 · 跨表差异逐条签字\n")
-	case 1:
-		fmt.Fprint(os.Stdout, "⇒ 门禁红（rc=1）：退码说法/编号面出现第二个口径\n")
-	default:
-		fmt.Fprint(os.Stdout, "⇒ 不给结论（rc=2）\n")
-	}
-	return rc
 }
 
 func cecPrintReportTo(w io.Writer, rc int, problems, notes []string) int {

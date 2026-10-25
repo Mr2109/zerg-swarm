@@ -240,21 +240,6 @@ func cnfSplitlines(s string) []string {
 	return out
 }
 
-// cnfRuneHead = py s[:n]（按**码点**切；n<0 照 py 切片语义）
-func cnfRuneHead(s string, n int) string {
-	rs := []rune(s)
-	if n < 0 {
-		n = len(rs) + n
-		if n < 0 {
-			n = 0
-		}
-	}
-	if n > len(rs) {
-		n = len(rs)
-	}
-	return string(rs[:n])
-}
-
 // cnfHead = py s[:n] 对切片（★ n<0 照 py：len+n）
 func cnfHead[T any](s []T, n int) []T {
 	if n < 0 {

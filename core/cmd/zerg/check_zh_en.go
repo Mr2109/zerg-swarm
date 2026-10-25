@@ -944,11 +944,6 @@ func chzeIsDir(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-func chzeIsFile(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
-}
-
 // ── 默认根（旋钮）────────────────────────────────────────────────────────────────────────
 
 // chzeRootKnob —— 外部树显式入参旋钮：`--root <目录>` 优先，其次 `ZERG_ZHEN_ROOT`，缺省 ""（= py 推导）。

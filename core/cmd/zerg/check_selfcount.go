@@ -185,12 +185,6 @@ func cscPySplit(p string) (string, string) {
 	return head, tail
 }
 
-// cscPyBase —— `os.path.basename`。
-func cscPyBase(p string) string {
-	_, tail := cscPySplit(p)
-	return tail
-}
-
 // cscNormPath —— `os.path.normpath` 纯词法版（★ 保留恰两个前导斜杠）。
 func cscNormPath(p string) string {
 	if p == "" {
@@ -392,11 +386,6 @@ func cscIsPySpace(r rune) bool {
 // cscPyStrip —— py `str.strip()`（Unicode 空白）。
 func cscPyStrip(s string) string {
 	return strings.TrimFunc(s, cscIsPySpace)
-}
-
-// cscPyRStrip —— py `str.rstrip()`。
-func cscPyRStrip(s string) string {
-	return strings.TrimRightFunc(s, cscIsPySpace)
 }
 
 // cscPyLStrip —— py `str.lstrip()`。

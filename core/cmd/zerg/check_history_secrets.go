@@ -191,11 +191,6 @@ func chsecPySpace(r rune) bool {
 // chsecPyStrip：py str.strip() 同构（✗ 不用 strings.TrimSpace）。
 func chsecPyStrip(s string) string { return strings.TrimFunc(s, chsecPySpace) }
 
-// chsecPyStripChars：py str.strip(chars)。
-func chsecPyStripChars(s, chars string) string {
-	return strings.TrimFunc(s, func(r rune) bool { return strings.ContainsRune(chars, r) })
-}
-
 // chsecTruncRunes：py 切片 s[:n] 按**码点**。
 func chsecTruncRunes(s string, n int) string {
 	r := []rune(s)
