@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"github.com/Mr2109/zerg-swarm/core/internal/ffp"
 	"log"
+	"strings"
 )
 
 // PromptHash — 提示哈希（验收①"10 轮不变"与命中率版本基线的共同口径）
@@ -76,9 +77,14 @@ func (s *ChatStore) SessionSystemPrompt(sessionID, base, model string, rt *ToolR
 
 // SessionSystemPromptNoTools — 无工具面的会话系统提示（B0）：首次构建即落库，后续原样复用。
 func (s *ChatStore) SessionSystemPromptNoTools(sessionID, base, model string) string {
-	// ★ 这里**不能复用**已冻结的提示：会话在建会话那一刻就冻结过（带工具面），
-	//   直接复用等于什么都没改（实测：无工具会话的提示里 <tools> 仍在，长度与带工具会话逐字节相同）。
-	//   只在「零 assistant 轮次」时被调用（见 chat_handlers），所以覆盖冻结是安全的。
+	// ★ 复用条件：已冻结且**本来就没有工具面**（同一枚无工具面会话的后续轮次）。
+	//   若冻结的是带工具面的提示（建会话时冻的），必须**重建覆盖** —— 直接复用等于什么都没改
+	//   （实测：无工具会话的提示里 <tools> 仍在，长度与带工具会话逐字节相同）。
+	if sessionID != "" {
+		if p, _, m := s.frozenPrompt(sessionID); p != "" && m == model && !strings.Contains(p, "<tools>") {
+			return p
+		}
+	}
 	p := BuildTieredSystemPromptNoTools(base, model, sessionID)
 	if sessionID != "" {
 		if err := s.saveFrozenPrompt(sessionID, p, model); err != nil {

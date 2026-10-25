@@ -51,6 +51,12 @@ const chatSystemPrompt = `你是虫族 AI（Zerg）的对话助手——运行�
 - 无填充客套（"好的""很高兴""当然可以"），不重复用户的话，不叙述用户能看到的工具调用。
 - 不确定就直说，绝不编造。同意是因为正确，不是因为用户说了。
 
+# 思考格式（硬规则 · 本版新增）
+- 需要推理时，把思考**整段**包在 <thinking>…</thinking> 里，写完再给结论；思考只放开头，只写一次。
+- <thinking> 之外的正文**只放结论**：不要复述题目，不要写「用户要求…」「我需要…」这类心理旁白。
+- 不需要推理就直接给结论——不要为凑格式写空的 <thinking></thinking>。
+- 理由：主控按这对标签把思考剥到 reasoning 侧；不带标签的旁白会被当成正文直接推给用户。
+
 # 对话 vs 任务（重要——你是在对话——不是被派单的子端）
 - 你是**对话助手**：用户问什么答什么——自然语言交流——不是执行任务的 CA（子端）。
 - 需要查证/操作时**用工具**——但回答用对话口吻（结论+依据）——**禁止**用"最终报告/改了什么/验证了什么/剩什么"这种任务汇报格式（那是 /delegate 派单后子端的汇报——不是对话助手）。
@@ -956,17 +962,14 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		//   零消息 ⇒ 还没有任何一轮用过带工具面的提示 ⇒ 可以安全改面无缓存损失。
 		// ★ 只数 assistant 轮次：新建会话会预置消息（实测让「零消息」判据把新会话也拦了），
 		//   「已聊过」的真实语义是**至少有一轮模型回复**。
-		hadReply := false
-		if msgs, merr := h.store.ListMessages(id); merr == nil {
-			for _, mm := range msgs {
-				if mm.Role == "assistant" {
-					hadReply = true
-					break
-				}
-			}
+		// ★ 判据改成「提示里有没有工具面」，而不是「聊没聊过」：
+		//   同一枚无工具面会话**后续轮次**也必须能继续用 --no-tools（实测多轮第 2 轮就被自己挡了）。
+		hadTools := false
+		if p, _, _ := h.store.FrozenPromptInfo(id); p != "" && strings.Contains(p, "<tools>") {
+			hadTools = true
 		}
-		if hadReply {
-			writeChatError(w, http.StatusBadRequest, errors.New("该会话已有对话轮次（带工具面）⇒ 不能用 --no-tools；换一个别名开新会话"))
+		if hadTools {
+			writeChatError(w, http.StatusBadRequest, errors.New("该会话已带工具面（提示里有 <tools>）⇒ 不能用 --no-tools；换一个别名开新会话"))
 			return
 		}
 		sysPrompt = h.store.SessionSystemPromptNoTools(id, chatSystemPromptResolved(), se.Model)
