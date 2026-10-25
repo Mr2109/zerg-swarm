@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 798,
-    "literal_sites": 1654,
+    "literals": 801,
+    "literal_sites": 1658,
     "non_literals": 15,
     "non_literal_sites": 97,
-    "sites_total": 1751
+    "sites_total": 1755
   },
   "literals": [
     {
@@ -42,13 +42,13 @@
     {
       "value": "ai_inject_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:836"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:866"
       ]
     },
     {
       "value": "ai_token_file_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:826"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:856"
       ]
     },
     {
@@ -231,12 +231,12 @@
     {
       "value": "backend_unavailable",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:163",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1329",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1342",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:747",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:753",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:806"
+        "core/cmd/zerg/family_cocoon_exec.go:247",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1359",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1372",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:777",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:783",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:836"
       ]
     },
     {
@@ -336,10 +336,10 @@
     {
       "value": "bad_cocoon_id",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:119",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1249",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1590",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1745"
+        "core/cmd/zerg/family_cocoon_exec.go:197",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1279",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1620",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1779"
       ]
     },
     {
@@ -386,7 +386,7 @@
     {
       "value": "bad_egg_name",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1750"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1784"
       ]
     },
     {
@@ -872,7 +872,7 @@
     {
       "value": "bind_needs_two_args",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1737"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1771"
       ]
     },
     {
@@ -1116,7 +1116,7 @@
     {
       "value": "close_needs_id",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1242"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1272"
       ]
     },
     {
@@ -1128,40 +1128,46 @@
     {
       "value": "cocoon_already_gone",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1260"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1290"
       ]
     },
     {
       "value": "cocoon_closed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1768"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1802"
       ]
     },
     {
       "value": "cocoon_dir_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:799"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:829"
       ]
     },
     {
       "value": "cocoon_not_found",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:143",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1264",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1598",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1759"
+        "core/cmd/zerg/family_cocoon_exec.go:221",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1294",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1628",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1793"
       ]
     },
     {
       "value": "cocoon_not_running",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:152"
+        "core/cmd/zerg/family_cocoon_exec.go:230"
       ]
     },
     {
       "value": "command_not_allowed",
       "sites": [
         "core/cmd/zerg/family_fs_tools.go:883"
+      ]
+    },
+    {
+      "value": "command_not_whitelisted",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_exec.go:84"
       ]
     },
     {
@@ -1242,7 +1248,7 @@
         "core/cmd/zerg/family_agent_deploy.go:632",
         "core/cmd/zerg/family_agent_ops.go:1806",
         "core/cmd/zerg/family_build.go:365",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1308",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1338",
         "core/cmd/zerg/family_config.go:1227",
         "core/cmd/zerg/family_config.go:1409",
         "core/cmd/zerg/family_config.go:1628",
@@ -1491,7 +1497,7 @@
     {
       "value": "destroy_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1369"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1399"
       ]
     },
     {
@@ -1774,7 +1780,7 @@
       "value": "exec_failed",
       "sites": [
         "core/cmd/zerg/family_calib.go:260",
-        "core/cmd/zerg/family_cocoon_exec.go:175",
+        "core/cmd/zerg/family_cocoon_exec.go:259",
         "core/cmd/zerg/family_eval.go:354",
         "core/cmd/zerg/family_fs_tools.go:1021"
       ]
@@ -1794,7 +1800,7 @@
     {
       "value": "expose_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:890"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:920"
       ]
     },
     {
@@ -2232,7 +2238,7 @@
     {
       "value": "id_alloc_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:768"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:798"
       ]
     },
     {
@@ -2304,7 +2310,7 @@
     {
       "value": "inspect_needs_id",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1583"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1613"
       ]
     },
     {
@@ -2604,25 +2610,25 @@
     {
       "value": "meta_read_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:147",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1268",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1448",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1602",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1763",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:935"
+        "core/cmd/zerg/family_cocoon_exec.go:225",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1298",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1478",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1632",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1797",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:965"
       ]
     },
     {
       "value": "meta_write_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1316",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1424",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1441",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1775",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:785",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:790",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:950",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:955"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1346",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1454",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1471",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1809",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:815",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:820",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:980",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:985"
       ]
     },
     {
@@ -3036,7 +3042,7 @@
     {
       "value": "need_yes",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:134"
+        "core/cmd/zerg/family_cocoon_exec.go:212"
       ]
     },
     {
@@ -3346,7 +3352,7 @@
     {
       "value": "open_needs_dir",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:569"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:599"
       ]
     },
     {
@@ -3359,7 +3365,7 @@
     {
       "value": "orchestrate_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:874"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:904"
       ]
     },
     {
@@ -3636,7 +3642,7 @@
     {
       "value": "port_still_open",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1392"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1422"
       ]
     },
     {
@@ -3799,13 +3805,13 @@
     {
       "value": "purge_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1487"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1517"
       ]
     },
     {
       "value": "purge_needs_confirm",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1302"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1332"
       ]
     },
     {
@@ -4449,14 +4455,14 @@
     {
       "value": "root_stat_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1472",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1502",
         "core/cmd/zerg/family_find.go:76"
       ]
     },
     {
       "value": "root_unreadable",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1528"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1558"
       ]
     },
     {
@@ -4693,7 +4699,7 @@
     {
       "value": "service_not_alive",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:923"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:953"
       ]
     },
     {
@@ -4849,23 +4855,36 @@
       ]
     },
     {
+      "value": "spec_dir_absent",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_exec.go:42"
+      ]
+    },
+    {
       "value": "spec_drift",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:731"
+        "core/cmd/zerg/family_cocoon_exec.go:54",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:761"
       ]
     },
     {
       "value": "spec_invalid",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:719",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:738"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:749",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:768"
       ]
     },
     {
       "value": "spec_missing",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:711",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:723"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:741",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:753"
+      ]
+    },
+    {
+      "value": "spec_unreadable",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_exec.go:49"
       ]
     },
     {
@@ -5205,9 +5224,9 @@
     {
       "value": "tombstone_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1459",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1483",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1495"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1489",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1513",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1525"
       ]
     },
     {
@@ -5752,7 +5771,7 @@
       "sites": [
         "core/cmd/zerg/family_agent_run.go:154",
         "core/cmd/zerg/family_chat.go:239",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:701",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:731",
         "core/cmd/zerg/family_config.go:1125",
         "core/cmd/zerg/family_config.go:1270",
         "core/cmd/zerg/family_config.go:1501",

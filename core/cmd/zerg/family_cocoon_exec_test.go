@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -50,7 +51,17 @@ func cceFixture(t *testing.T) (*cocoon.FakeBackend, string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// 契约：白名单三件（/bin/echo · /bin/sh · /bin/sleep）—— exec 只放行这里列出的 entry。
+	specDir := filepath.Join(root, "spec")
+	if err := os.MkdirAll(specDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specBody := "[茧]\nname = \"c1\"\nimage = \"x\"\n\n[资源]\ncpu = 1\nmem_gb = 1\ndisk_gb = 1\n\n[[服务]]\nname = \"api\"\nentry = [\"sleep\", \"300\"]\n\n[[命令]]\nname = \"echo\"\nentry = [\"/bin/echo\"]\n\n[[命令]]\nname = \"sh\"\nentry = [\"/bin/sh\"]\n\n[[命令]]\nname = \"sleep\"\nentry = [\"/bin/sleep\"]\n"
+	if err := os.WriteFile(filepath.Join(specDir, cocoon.SpecFileName), []byte(specBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	m := cocoon.New(id, "", "")
+	m.SpecDir = specDir
 	m.Phase = cocoon.PhaseRunning
 	m.Backend = cocoonBackendFake
 	m.BackendInstance = inst.ID
@@ -97,6 +108,11 @@ func TestCocoonExec(t *testing.T) {
 	// ④ 不存在的茧 ⇒ 虫族自己的错（rc=1，且 stdout 不吐业务行）
 	if rc, _, errs := cceRun(t, "cocoon", "exec", "zz-nope", "--yes", "--", "/bin/echo", "x"); rc != exitFail || !strings.Contains(errs, "不存在") {
 		t.Fatalf("④ 不存在的茧应 rc=1 且点名不存在，得 rc=%d err=%q", rc, errs)
+	}
+
+	// ⑥ 不在白名单的命令 ⇒ 拒执（rc=2 + 点名白名单）
+	if rc, _, errs := cceRun(t, "cocoon", "exec", id, "--yes", "--", "/bin/cat", "/etc/hosts"); rc != exitUsage || !strings.Contains(errs, "白名单") {
+		t.Fatalf("⑥ 未声明命令应 rc=2 且点名白名单，得 rc=%d err=%q", rc, errs)
 	}
 
 	// ⑤ 缺 --yes ⇒ 危险档拒执（rc=2）

@@ -128,8 +128,10 @@ type Spec struct {
 	// File — 契约来源（路径；ParseSpec 时为 SpecFileName），只用于报错文案。
 	File string
 
-	Cocoon    CocoonSpec
-	Services  []ServiceSpec
+	Cocoon   CocoonSpec
+	Services []ServiceSpec
+	// Commands —— [[命令]]：茧内**可被 exec 调用**的一次性命令白名单（可选段；不写 = 空白名单 ⇒ exec 拒执）。
+	Commands  []CommandSpec
 	Ports     []PortSpec
 	Build     BuildSpec
 	Network   NetworkSpec
@@ -242,6 +244,19 @@ type Readiness struct {
 }
 
 // ServiceSpec — [[服务]]。
+// CommandSpec — [[命令]]：茧内一条**可执行命令**的声明（白名单 + 自描述）。
+//
+// 为什么要有它：`exec` 能跑任意 argv 的话，agent 只能靠提示词硬编码路径；而且没有白名单就是
+// 「茧内任意命令」全开放。声明后：① `inspect --json commands` 让 agent 发现能力；② `exec` 只放行
+// 命中白名单的 argv[0]（口径：Clean/EvalSymlinks 后**逐字相等**，✗ 不按 basename 比 —— 同名不同路径会串）。
+type CommandSpec struct {
+	Name    string   // 命令名（稳定标识，供 agent 引用）
+	Entry   []string // 入口 argv（如 ["/app/roundtable"]；可含固定子命令）
+	Summary string   // 一句话说明
+	Usage   string   // 用法串（人读/agent 读）
+	Line    int
+}
+
 type ServiceSpec struct {
 	Name      string
 	Entry     []string
@@ -455,7 +470,7 @@ func (d *specDecoder) decode(root *tval) (*Spec, error) {
 
 	// 顶层只认这七段：拼错的段名（[服务] 写成 [服务s]）必须报错，否则会得到一份
 	// 「看着解析成功、其实一个服务都没起」的契约。
-	allowed := []string{"茧", "服务", "端口", "构建", "网络", "资源", "环境"}
+	allowed := []string{"茧", "服务", "命令", "端口", "构建", "网络", "资源", "环境"}
 	allowSet := map[string]bool{}
 	for _, k := range allowed {
 		allowSet[k] = true
@@ -481,6 +496,12 @@ func (d *specDecoder) decode(root *tval) (*Spec, error) {
 	}
 	if err := d.decodeServices(svcTab); err != nil {
 		return nil, err
+	}
+	// [[命令]] 可选：不写 = 空白名单（老茧）⇒ exec 对它们一律拒执，不默认放行。
+	if cmdTab, ok := root.tab["命令"]; ok {
+		if err := d.decodeCommands(cmdTab); err != nil {
+			return nil, err
+		}
 	}
 
 	if portTab, ok := root.tab["端口"]; ok {
@@ -791,6 +812,62 @@ func resolveContractPath(contractFile, p string) (string, error) {
 		return "", fmt.Errorf("取绝对路径 %q 失败: %w", joined, err)
 	}
 	return abs, nil
+}
+
+// ── [[命令]] ──────────────────────────────────────────────────────────
+
+// decodeCommands —— [[命令]] 数组表：name 必填且唯一；entry 必填且非空；summary/usage 可选。
+// ★ 这一段的严格程度与 [[服务]] 同档：段名/键名写错一律报错（否则会得到「看着有命令面、其实一条都没有」的契约）。
+func (d *specDecoder) decodeCommands(t *tval) error {
+	if t.kind != tvArray {
+		return d.errf(t.line, "命令", "必须写成数组表 [[命令]]")
+	}
+	seen := map[string]int{}
+	out := make([]CommandSpec, 0, len(t.arr))
+	for i, el := range t.arr {
+		field := fmt.Sprintf("命令[%d]", i)
+		if el.kind != tvTable {
+			return d.errf(el.line, field, "必须是表")
+		}
+		if err := d.checkKeys(el, field, "name", "entry", "summary", "usage"); err != nil {
+			return err
+		}
+		var c CommandSpec
+		c.Line = el.line
+		name, _, err := d.strField(el, field, "name")
+		if err != nil {
+			return err
+		}
+		if name == "" {
+			return d.errf(el.line, field+".name", "必填")
+		}
+		if !specNameRe.MatchString(name) {
+			return d.errf(el.tab["name"].line, field+".name", "命令名非法 %q", name)
+		}
+		if prev, dup := seen[name]; dup {
+			return d.errf(el.tab["name"].line, field+".name", "命令名重复 %q（首次出现在第 %d 行的 命令[%d]）", name, prev, prev)
+		}
+		seen[name] = el.tab["name"].line
+		c.Name = name
+
+		entry, _, err := d.strArrField(el, field, "entry")
+		if err != nil {
+			return err
+		}
+		if len(entry) == 0 || entry[0] == "" {
+			return d.errf(el.line, field+".entry", "必填且首项不能为空（白名单要拿它比 argv[0]）")
+		}
+		c.Entry = entry
+		if c.Summary, _, err = d.strField(el, field, "summary"); err != nil {
+			return err
+		}
+		if c.Usage, _, err = d.strField(el, field, "usage"); err != nil {
+			return err
+		}
+		out = append(out, c)
+	}
+	d.spec.Commands = out
+	return nil
 }
 
 // ── [[服务]] ──────────────────────────────────────────────────────────

@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,6 +27,83 @@ import (
 )
 
 var cocoonExecFields = []string{"rc", "signal", "stdout", "stderr", "duration_ms", "timed_out"}
+
+// cocoonExecWhitelist —— exec 的准入闸（P1 · 示例虫茧报告）。
+//
+// 口径（与虫族对话复核一致）：
+//
+//	① 读**现读**契约（`<meta.SpecDir>/cocoon.toml`）；读不到 ⇒ 不给结论（rc=8，读不到不当没有）。
+//	② `meta.spec_sha` 非空且与现读不一致 ⇒ 拒执（契约已漂移，白名单不再作数）。
+//	③ 匹配 `argv[0]` 与 `[[命令]].entry[0]`：两边都 `filepath.Clean`、能解析符号链接就解析，然后**逐字相等**；
+//	   ★ 不比 basename（同名不同路径会串）。entry 若带固定子命令（len>1），要求 argv 前几项逐字相同。
+//	④ 空白名单（老茧没写 [[命令]]）⇒ 一律拒执，错误信息里给补法，**不默认放行**。
+func cocoonExecWhitelist(m *cocoon.Meta, id string, argv []string, inv *invocation, stderr io.Writer) int {
+	if m == nil || strings.TrimSpace(m.SpecDir) == "" {
+		inv.setErr("blocked", "spec_dir_absent", "meta 没有 schema_dir，判不了白名单")
+		fmt.Fprintf(stderr, "%s: 茧 %s 的 meta 没有 SpecDir ⇒ 判不了 [[命令]] 白名单 ⇒ 退码 8（不给结论）\n", progName, id)
+		return exitBlocked
+	}
+	specPath := filepath.Join(m.SpecDir, cocoon.SpecFileName)
+	spec, err := cocoon.LoadSpec(specPath)
+	if err != nil {
+		inv.setErr("blocked", "spec_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不到茧契约（%s）：%v ⇒ 判不了白名单 ⇒ 退码 8（不给结论）\n", progName, specPath, err)
+		return exitBlocked
+	}
+	if lock := cocoonSpecLockOf(m); lock.State == "drift" {
+		inv.setErr("blocked", "spec_drift", "契约已漂移（spec_sha 与现读不一致）")
+		fmt.Fprintf(stderr, "%s: 茧 %s 的契约**已漂移**（锁 %s ⟷ 现读 %s）⇒ 白名单不再作数 ⇒ 退码 8；"+
+			"先 `cocoon close` 再按新契约 `cocoon open`\n", progName, id, cocoonOrDash(lock.Locked), cocoonOrDash(lock.Current))
+		return exitBlocked
+	}
+	want := execAbsPath(argv[0])
+	for _, c := range spec.Commands {
+		if len(c.Entry) == 0 {
+			continue
+		}
+		if execAbsPath(c.Entry[0]) != want {
+			continue
+		}
+		if len(c.Entry) > 1 {
+			if len(argv) < len(c.Entry) {
+				continue
+			}
+			match := true
+			for i := 1; i < len(c.Entry); i++ {
+				if argv[i] != c.Entry[i] {
+					match = false
+					break
+				}
+			}
+			if !match {
+				continue
+			}
+		}
+		return exitOK
+	}
+	inv.setErr("blocked", "command_not_whitelisted", "argv[0] 不在 [[命令]] 白名单")
+	fmt.Fprintf(stderr, "%s: 命令 %q 不在茧 %s 的 [[命令]] 白名单里。\n", progName, argv[0], id)
+	if len(spec.Commands) == 0 {
+		fmt.Fprintf(stderr, "   该茧契约**没有 [[命令]] 段**（老茧）⇒ 一律拒执、不默认放行。\n"+
+			"   补法：在 cocoon.toml 里加 [[命令]] name/entry，再 `cocoon close` + `cocoon open`。\n")
+	} else {
+		names := make([]string, 0, len(spec.Commands))
+		for _, c := range spec.Commands {
+			names = append(names, fmt.Sprintf("%s=%v", c.Name, c.Entry))
+		}
+		fmt.Fprintf(stderr, "   已声明：%s\n", strings.Join(names, " · "))
+	}
+	return exitUsage
+}
+
+// execAbsPath —— 锚定口径：Clean 后若能解析符号链接就解析（两边同一算法才能逐字比）。
+func execAbsPath(p string) string {
+	clean := filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(clean); err == nil {
+		return r
+	}
+	return clean
+}
 
 // cmdCocoonExec —— `zerg cocoon exec <id> [--timeout <dur>] [--dir <茧内路径>] [--stdin-json <串>]
 //
@@ -152,6 +230,12 @@ func cmdCocoonExec(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("failed", "cocoon_not_running", "茧不在 running")
 		fmt.Fprintf(stderr, "%s: 茧 %s 现读 phase=%q（不是 running）⇒ 退码 1\n", progName, id, m.Phase)
 		return exitFail
+	}
+
+	// [[命令]] 白名单（P1）：在**命令层**现读契约判定 —— 后端手里只有 Provision 那刻的 spec 快照，
+	// 同样过时；要「当前 spec」只能从 meta.SpecDir 现读。先判漂移（spec_sha），再过白名单。
+	if rc := cocoonExecWhitelist(m, id, argv, inv, stderr); rc != exitOK {
+		return rc
 	}
 
 	backendName := m.Backend

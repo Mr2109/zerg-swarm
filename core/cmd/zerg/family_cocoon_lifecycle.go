@@ -146,7 +146,9 @@ var (
 		"expose", "expose_mechanism", "caps_error",
 		"ai_base", "ai_model", "ai_env", "token", "token_source",
 		// 判据 9（v2 §E）契约哈希锁三格：判定（ok|drift|unlocked|unreadable）· 锁定值 · 现值。
-		"spec_lock", "spec_sha", "spec_now", "dir"}
+		"spec_lock", "spec_sha", "spec_now", "dir",
+		// P1（示例虫茧报告）：茧内**可执行命令面** —— agent 的发现路径（exec 只放行这里列出的 entry）。
+		"commands"}
 
 	cocoonBindFields = []string{"id", "egg", "phase", "dir"}
 )
@@ -399,6 +401,34 @@ func cocoonStamp(t time.Time) string {
 }
 
 // cocoonMetaRow —— meta 的公共机器面行（ls / inspect / close 共用同一份取值口径）。
+
+// cocoonCommandsCell —— 茧内可执行命令清单（一行 JSON：name/entry/summary/usage）。
+// ★ 空清单 = 契约没写 [[命令]]（老茧）或契约读不到 ⇒ `exec` 对它们一律拒执（不默认放行）。
+func cocoonCommandsCell(m *cocoon.Meta) string {
+	if m == nil || strings.TrimSpace(m.SpecDir) == "" {
+		return "[]"
+	}
+	spec, err := cocoon.LoadSpec(filepath.Join(m.SpecDir, cocoon.SpecFileName))
+	if err != nil || spec == nil {
+		return "[]"
+	}
+	type cmdCell struct {
+		Name    string   `json:"name"`
+		Entry   []string `json:"entry"`
+		Summary string   `json:"summary,omitempty"`
+		Usage   string   `json:"usage,omitempty"`
+	}
+	out := make([]cmdCell, 0, len(spec.Commands))
+	for _, c := range spec.Commands {
+		out = append(out, cmdCell{Name: c.Name, Entry: c.Entry, Summary: c.Summary, Usage: c.Usage})
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
 func cocoonMetaRow(m *cocoon.Meta, dir string) map[string]string {
 	row := map[string]string{
 		"id":         m.ID,
@@ -1677,6 +1707,10 @@ func cmdCocoonInspect(inv *invocation, stdout, stderr io.Writer) int {
 	row["spec_lock"] = lock.State
 	row["spec_sha"] = cocoonOrDash(lock.Locked)
 	row["spec_now"] = cocoonOrDash(lock.Current)
+
+	// [[命令]] 白名单（P1 · 示例虫茧报告）：读**现读**契约（与 spec_lock 同一份取数，不读 meta）。
+	// 读不到 / 老茧没写该段 ⇒ 空清单（`[]`）—— 那是「没有可执行面」，不是 inspect 的错。
+	row["commands"] = cocoonCommandsCell(m)
 
 	if inv.jsonGiven {
 		return listCmd(inv, stdout, stderr, cocoonLsDisplay, []map[string]string{row})
