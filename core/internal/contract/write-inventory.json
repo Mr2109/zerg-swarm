@@ -2621,6 +2621,21 @@
       "waiver": ""
     },
     {
+      "path": "gate refresh",
+      "danger": "",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "live",
+      "reason": "默认档无 --yes 即拒执（零写）；--yes 时**经各判据自己的 --emit** 写派生件（结转账 / 判据注册表 / 受影响面 / 写盘点），不新增写面",
+      "waiver": ""
+    },
+    {
       "path": "gate results",
       "danger": "",
       "opened": false,

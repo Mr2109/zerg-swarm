@@ -218,6 +218,17 @@ func cmdtable_gate() []*command {
 			run:      cmdGatePS,
 		},
 		{
+			path:     []string{"gate", "refresh"},
+			kind:     "GateRefresh",
+			summary:  "一条命令刷**全部派生判据件**（结转账 → 判据注册表 → 受影响面 → 写盘点），并按依赖序自证（任一步非 0 ⇒ 本条非 0）",
+			usage:    "zerg gate refresh [--dry-run | --yes] [--only <判据名>] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（不收位置参数：`--dry-run` 只列计划、`--yes` 才真刷）"},
+			fields:   gateRefreshFields,
+			endpoint: "",
+			run:      cmdGateRefresh,
+		},
+		{
 			path:     []string{"gate", "progress"},
 			kind:     "GateProgress",
 			summary:  "**只读快照**：看正在跑那一趟门禁的活进度（八格：趟号步数/正跑哪步/已耗时/静默秒/四数/是否在跑/趟归属/advancing）· 纯只读 · 立即返回 · 绝不阻塞（设计-门进度可查-v0.3 §三/§十） · 判活**只判第 3 层**（当前步日志 mtime 推进 ＋ 谱系 pcpu>0）：快照不做长采样，**完整三层取或**只在有时间窗口的 `gate wait` 落（缺口 `GAP-20261002-16`）",
