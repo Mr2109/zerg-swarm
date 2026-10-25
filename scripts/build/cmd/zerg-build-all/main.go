@@ -380,6 +380,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	// ── UI zerg-ui（cargo release）────────────────────────────────────────────────
 	if buildUI {
+		// ★ 2026-10-26（P0-5）：cargo 不在 PATH 时原先照样 exec.Command("cargo", ...) ⇒
+		//   失败后走降级重试又失败，最后打出「不是跨仓依赖的问题，见上面编译器输出」，
+		//   而上面根本没有编译输出（只有 exec 的 file not found）⇒ 查了很久才定位。
+		//   现在先判在不在，直说缺什么、怎么补。
+		if !hasCargo {
+			fmt.Fprintln(stderr, "❌ UI 需要 cargo，但 PATH 里找不到（构建器自检 hasCargo=false）")
+			fmt.Fprintf(stderr, "   当前 PATH=%s\n", os.Getenv("PATH"))
+			fmt.Fprintln(stderr, "   ⇒ 装了 rust：export PATH=\"$HOME/.cargo/bin:$PATH\" 后重跑")
+			fmt.Fprintln(stderr, "   ⇒ 或显式跳过 UI：make build ARGS='--no-ui'")
+			return 2
+		}
 		fmt.Fprintln(stdout, "→ UI zerg-ui（cargo release）")
 		uiArgs := []string{"build", "--release", "-p", "zerg-ui"}
 		if public {
@@ -406,7 +417,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			cmd2.Env = baseEnv
 			cmd2.Stdin, cmd2.Stdout, cmd2.Stderr = os.Stdin, stdout, stderr
 			if rc2 := runRC(cmd2); rc2 != 0 {
-				fmt.Fprintf(stderr, "❌ UI 降级重建仍然失败（rc=%d）—— 不是跨仓依赖的问题，见上面编译器输出\n", rc2)
+				fmt.Fprintf(stderr, "❌ UI 降级重建仍然失败（rc=%d）—— cargo 在 PATH 里（不是「找不到 cargo」），"+
+					"也不是跨仓可选依赖的问题；见上方 cargo 的报错\n", rc2)
 				return rc2
 			}
 			fmt.Fprintln(stderr, "⚠️ UI 已用 --no-default-features 建成（示例虫茧模块缺席，属已知降级）")
