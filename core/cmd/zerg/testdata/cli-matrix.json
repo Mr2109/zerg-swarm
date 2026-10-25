@@ -12910,6 +12910,81 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "`arity: none` ⇒ 位置参数即用法错（执行前判，零写盘）"
+    },
+    {
+      "id": "cocoon/exec#缺 argv",
+      "command": "cocoon exec",
+      "argv": [
+        "cocoon",
+        "exec"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "茧 id 与 `--` 之后的命令缺一不可 ⇒ 用法错（执行前判 · 零副作用）"
+    },
+    {
+      "id": "cocoon/exec#缺 --yes（D3）",
+      "command": "cocoon exec",
+      "argv": [
+        "cocoon",
+        "exec",
+        "c1",
+        "--",
+        "/bin/echo",
+        "hi"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "危险档（茧内任意命令）⇒ 缺 --yes 拒执（一个命令都不 exec）"
+    },
+    {
+      "id": "cocoon/exec#茧 id 非法",
+      "command": "cocoon exec",
+      "argv": [
+        "cocoon",
+        "exec",
+        "../x",
+        "--yes",
+        "--",
+        "/bin/echo",
+        "hi"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "茧 id 不许 . / .. / 路径分隔符 ⇒ 用法错（路径入参先判）"
+    },
+    {
+      "id": "cocoon/exec#未知旗标",
+      "command": "cocoon exec",
+      "argv": [
+        "cocoon",
+        "exec",
+        "c1",
+        "--yes",
+        "--nosuchflag-zz",
+        "--",
+        "/bin/echo",
+        "hi"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--` 之前只认本命令旗标 ⇒ 未知旗标即用法错（执行前判）"
+    },
+    {
+      "id": "cocoon/exec#茧不存在",
+      "command": "cocoon exec",
+      "argv": [
+        "cocoon",
+        "exec",
+        "zz-nope",
+        "--yes",
+        "--",
+        "/bin/echo",
+        "hi"
+      ],
+      "want_rc": 1,
+      "want_stdout_bytes": 0,
+      "why": "meta 读不到 ⇒ 不给业务行（stdout 0 字节）· 这是**虫族自己的错**（与子进程 rc 分家）"
     }
   ],
   "tiers": {

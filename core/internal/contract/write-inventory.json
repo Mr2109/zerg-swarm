@@ -993,6 +993,21 @@
       "waiver": ""
     },
     {
+      "path": "cocoon exec",
+      "danger": "D3",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "",
+      "probe": "exempt",
+      "reason": "危险档（茧内任意命令）⇒ 缺 --yes 拒执；即便 --yes 也只**在茧内**执行，不写宿主文件（宿主的写面仍归各后端自己的 Provision/Destroy）",
+      "waiver": ""
+    },
+    {
       "path": "cocoon info",
       "danger": "",
       "opened": false,

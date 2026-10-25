@@ -978,6 +978,13 @@
       "备注": "T4c 新增（宿主 broker 命令面 · 缺省 127.0.0.1:8092 · 单旋钮 ZERG_BROKER_ADDR）"
     },
     {
+      "file": "core/cmd/zerg/family_cocoon_exec.go",
+      "类": "实现站点：`cocoon exec` 的 `--dry-run` 明拒（exec 无「计划件」可出）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`zerg cocoon exec <id> --dry-run -- /bin/echo hi` ⇒ 退 2 且 stderr 逐字「不支持 --dry-run（要么真跑，要么不跑）」· **一个命令都不 exec**（连 --yes 都不需要判）；`--dry-run` 与 `--yes` 同给 ⇒ `writeGuardYes` 共享判定退 2。",
+      "备注": "登记依据 = 门⑩ `R1 未登记件`（现跑命中即红）：本件读 `inv.dryRun`（明拒），沿用 dryrun.v1，不另立第五套。"
+    },
+    {
       "file": "core/cmd/zerg/family_cocoon_lifecycle.go",
       "类": "命令面三态（`cocoon open --dry-run` 的计划件 · `cocoon close --dry-run` 的停/删计划件 · 与 guard.go 同一套语义）",
       "语义": "dryrun.v1",
