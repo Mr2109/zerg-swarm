@@ -21,7 +21,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -192,6 +194,35 @@ func (g *Gateway) forwardToBackend(
 		return nil, fmt.Errorf("forward request failed: %w", err)
 	}
 
+	// ★ 诊断（2026-10-25 · K2b）：`ZERG_DUMP_UPSTREAM=<前缀>` ⇒ 把上游**原文**落盘，
+	//   用来判断 reasoning_content 是在上游就没有、还是我们这层丢的。默认关闭、零行为改变。
+	dumpPrefix := os.Getenv("ZERG_DUMP_UPSTREAM")
+	if dumpPrefix == "" {
+		if _, statErr := os.Stat("/tmp/zerg_sse_dump_on"); statErr == nil {
+			dumpPrefix = "/tmp/zerg_sse"
+		}
+	}
+	if dumpPrefix != "" && resp != nil && resp.Body != nil {
+		digest := fmt.Sprintf("%s-%d", dumpPrefix, time.Now().UnixNano())
+		if f, ferr := os.Create(digest + ".req.json"); ferr == nil {
+			f.Write(forwardBody)
+			f.Close()
+		}
+		if strings.Contains(resp.Header.Get("Content-Type"), "event-stream") {
+			if f, ferr := os.Create(digest + ".sse"); ferr == nil {
+				resp.Body = &dumpReadCloser{Reader: io.TeeReader(resp.Body, f), Closer: resp.Body, file: f}
+				log.Printf("🧪 upstream dump: %s.sse", digest)
+			}
+		} else {
+			b, rerr := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if rerr == nil {
+				os.WriteFile(digest+".json", b, 0o600)
+				resp.Body = io.NopCloser(bytes.NewReader(b))
+				log.Printf("🧪 upstream dump: %s.json", digest)
+			}
+		}
+	}
 	// v2.5.4.9 reasoning 兜底：思考模型（Nemotron/Qwen3.8）content 空时拼 reasoning_content
 	// 读 body → content 空 → 用 reasoning_content 填充 → 重新构造 resp
 	resp = g.applyReasoningFallback(resp)
@@ -231,5 +262,20 @@ type cancelOnCloseBody struct {
 func (b *cancelOnCloseBody) Close() error {
 	err := b.ReadCloser.Close()
 	b.once.Do(b.cancel)
+	return err
+}
+
+// dumpReadCloser —— 诊断用：读上游流的同时把原文写盘（ZERG_DUMP_UPSTREAM 才启用）。
+type dumpReadCloser struct {
+	io.Reader
+	Closer io.Closer
+	file   *os.File
+}
+
+func (d *dumpReadCloser) Close() error {
+	err := d.Closer.Close()
+	if d.file != nil {
+		d.file.Close()
+	}
 	return err
 }

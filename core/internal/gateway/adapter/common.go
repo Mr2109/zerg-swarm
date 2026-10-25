@@ -112,12 +112,24 @@ func CopySSE(w http.ResponseWriter, resp *http.Response) {
 	w.Header().Set("Connection", "keep-alive")
 
 	reader := bufio.NewReader(resp.Body)
+	// ★ K2b（2026-10-25 · 实测定位）：下面这段「思考→正文」的改写只对**整段输出都是思考**的模型
+	//   （DS4 / example-35b-v2 那类）成立。此前无条件生效 ⇒ 像 Nemotron 这种**既吐 reasoning 又吐 content**
+	//   的模型，思考被整段搬进正文（`chat ask` 里用户看到的心理旁白就是这么来的），
+	//   且库里的 reasoning 列恒空（history 回灌也脏）。
+	//   现按**流里自报的 model** 放行：不在名单里的模型一律原样透传。
+	reasoningOnly := false
+	modelSeen := false
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
+			if !modelSeen {
+				if m := sseFrameModel(line); m != "" {
+					modelSeen = true
+					reasoningOnly = reasoningOnlyModel(m)
+				}
+			}
 			toSend := line
-			// 思考模型兼容：DS4/example-35b-v2 流式只输出 reasoning（chat: reasoning_content / responses: reasoning_text.delta）
-			if bytes.Contains(line, []byte("reasoning_content")) && !bytes.Contains(line, []byte(`"content":`)) {
+			if reasoningOnly && bytes.Contains(line, []byte("reasoning_content")) && !bytes.Contains(line, []byte(`"content":`)) {
 				if rewritten := RewriteReasoningToContent(line); rewritten != nil {
 					toSend = rewritten
 				}
@@ -223,4 +235,27 @@ func RewriteReasoningItemToMessage(line []byte) []byte {
 		s = strings.Replace(s, `"summary":[]`, `"role":"assistant","summary":[]`, 1)
 	}
 	return []byte(s)
+}
+
+// sseFrameModel —— 从一条 SSE data 行里取 `"model"` 字段（取不到 ⇒ 空串）。
+func sseFrameModel(line []byte) string {
+	i := bytes.Index(line, []byte(`"model":"`))
+	if i < 0 {
+		return ""
+	}
+	rest := line[i+len(`"model":"`):]
+	j := bytes.IndexByte(rest, '"')
+	if j < 0 {
+		return ""
+	}
+	return string(rest[:j])
+}
+
+// reasoningOnlyModel —— 该模型是否「整段输出都是思考」（需要把 reasoning 改写成 content 才能被看见）。
+// ★ 名单从代码里原有的注释来（DS4 / example-35b-v2）；**新模型默认不改写** —— 改错了是「思考混进正文」，
+//
+//	不改错的代价只是「某些客户端看不到纯思考模型的输出」，后者可局部修，前者污染历史。
+func reasoningOnlyModel(model string) bool {
+	m := strings.ToLower(model)
+	return strings.Contains(m, "ds4") || strings.Contains(m, "ornith")
 }
