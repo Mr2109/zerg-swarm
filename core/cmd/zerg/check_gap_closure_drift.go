@@ -97,6 +97,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"os/user"
 	"regexp"
 	"strconv"
@@ -322,6 +323,15 @@ func cgcdIDStr(row map[string]any) string {
 }
 
 // cgcdDriftRows —— py `drift_rows`：回「仍缺且点名件在盘（不在 allow 里）」的命中（切片保序）。
+// cgcdTracked —— 该路径是否已被 git 索引收录（⇒ 它是「问题定位件」，不是缺口闭合后才出现的新交付件）。
+// git 不可用 / 非仓 / 任何报错一律返回 false ⇒ 维持原判法（fail-closed：不因环境缺 git 而静默放行）。
+func cgcdTracked(root, rel string) bool {
+	cmd := exec.Command("git", "-C", root, "ls-files", "--error-unmatch", "--", rel)
+	cmd.Stdout = io.Discard
+	cmd.Stderr = io.Discard
+	return cmd.Run() == nil
+}
+
 func cgcdDriftRows(rows []map[string]any, root string, allow map[string]bool) []cgcdHit {
 	hits := []cgcdHit{}
 	for _, r := range rows {
@@ -344,6 +354,11 @@ func cgcdDriftRows(rows []map[string]any, root string, allow map[string]bool) []
 			p := cgcdPyJoin(root, u)
 			// py `os.path.isfile(p) or os.path.isdir(p)`：跟随符号链接（os.Stat，✗ 非 Lstat）。
 			if st, err := os.Stat(p); err == nil && (st.Mode().IsRegular() || st.IsDir()) {
+				// ★ 定位件 vs 交付件（2026-10-26）：unit 常是「问题出在哪」的源码件，本就在库里；
+				// 只有缺口闭合后才新出现、且未进 git 索引的件才算「已落件」。
+				if cgcdTracked(root, u) {
+					continue
+				}
 				hits = append(hits, cgcdHit{id: rid, unit: u})
 			}
 		}

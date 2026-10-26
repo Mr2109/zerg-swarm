@@ -248,6 +248,14 @@ func cmdCocoonExec(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 取后端 %q 失败：%v ⇒ 退码 1\n", progName, backendName, err)
 		return exitFail
 	}
+	// ★ 茧目录也交给后端（与 open / close 两处对称）：假后端的实例表落在茧目录里，
+	//   不接线 ⇒ 它只会在**本进程内存**里查，而这条命令的每一次调用都是独立进程。
+	//   这里读到的是**已存在**的茧目录（上面刚读过 meta），不会因「目录不在」而误红。
+	if werr := cocoonWireCocoonDir(be, cdir); werr != nil {
+		inv.setErr("failed", "backend_unavailable", werr.Error())
+		fmt.Fprintf(stderr, "%s: 后端不接受茧目录 %s：%v ⇒ 退码 1（未执行）\n", progName, cdir, werr)
+		return exitFail
+	}
 	inst := cocoon.Instance{ID: id, Backend: backendName, Root: cdir, PID: m.PID}
 	if m.BackendInstance != "" {
 		inst.ID = m.BackendInstance

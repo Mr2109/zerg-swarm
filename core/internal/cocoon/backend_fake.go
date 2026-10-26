@@ -12,8 +12,13 @@ package cocoon
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -45,6 +50,11 @@ type FakeBackend struct {
 	usedPorts map[int]bool
 	// freePorts — 回收来的端口（升序；分配时优先复用最小的，模拟「端口随实例归还」）。
 	freePorts []int
+	// cocoonDir — 「茧目录」接线口（`CocoonDirSetter`）：非空时实例表落盘到
+	// <cocoonDir>/fake-instances.json，**别的进程**（exec / close）才查得到 open 签发的那一号。
+	// ★ 空串 = 纯内存：单测与编排测试换掉了工厂、从不接线 ⇒ 零盘面，行为与接线前逐字相同。
+	// ★ 落点必须是**每座茧自己的目录**（见 SetCocoonDir 的注释）：`fake-1` 是 per-dir 命名空间。
+	cocoonDir string
 }
 
 type fakeInstance struct {
@@ -74,6 +84,101 @@ type FakeExec struct {
 	Opts     ExecOpts
 }
 
+// ── 实例表落盘（跨进程）────────────────────────────────────────────────
+//
+// 为什么要有这一段：`cocoon open` / `exec` / `close` 是**三个进程**，而上面那张
+// `insts map[string]*fakeInstance` 是**进程内内存**。不落盘时 exec 在新进程里查
+// `fake-1` 必然 miss ⇒ ErrInstanceNotFound ⇒ 退 1（这是病根，不是 exec 的 bug）。
+//
+// 三条边界（改这段前先读一遍）：
+//
+//	① 落的是**实例表**（谁被签发过、谁已销毁、占了哪些端口），不是「茧活着」的证据 ——
+//	   假后端不起进程、PID 恒 0；`status` 的 alive 仍为 false 是设计后果，不是没修干净。
+//	② exec **只读不写**：回放本身不改盘（诊断计数 execs/last/calls 也不落盘 —— 它们
+//	   不是契约面，落盘只会引入无谓的 RMW 竞争）。写盘只在 Provision / Expose / Destroy。
+//	③ 件在**每座茧自己的目录**里（`close --purge` 随目录删，无额外清账），且 `fake-1` 是
+//	   per-dir 命名空间 ⇒ ✗ 别把这个件挪到「全局状态根」：那样两座茧会串号。
+
+// fakeStateName — 实例表在茧目录里的件名。
+const fakeStateName = "fake-instances.json"
+
+// fakeStateSchema — 件头版本。读不懂就报错，✗ 不猜（猜错等于把别人的表当自己的用）。
+const fakeStateSchema = 1
+
+// fakeState — 盘上那份实例表。
+type fakeState struct {
+	Schema    int            `json:"schema"`
+	NextID    int            `json:"next_id"`
+	Instances []fakeStateRec `json:"instances"`
+}
+
+// fakeStateRec — 一条实例记录（只有这三样是跨进程有意义的）。
+type fakeStateRec struct {
+	ID    string         `json:"id"`
+	Gone  bool           `json:"gone"`
+	Ports map[string]int `json:"ports,omitempty"`
+}
+
+// loadFakeState — 读盘上的实例表。
+//
+// ★ 件不存在 ⇒ (nil, nil)：旧茧（接线前开的）与首次 open 都走这一支，调用方按
+// 「没有这张表」处理 ⇒ 与接线前的行为逐字相同（exec 照旧报实例不存在）。
+func loadFakeState(p string) (*fakeState, error) {
+	data, err := os.ReadFile(p)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("cocoon: 读假后端实例表 %s 失败: %w", p, err)
+	}
+	var st fakeState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, fmt.Errorf("cocoon: 解析假后端实例表 %s 失败: %w", p, err)
+	}
+	if st.Schema != fakeStateSchema {
+		return nil, fmt.Errorf("cocoon: 假后端实例表 %s 的 schema=%d（本版只认 %d）",
+			p, st.Schema, fakeStateSchema)
+	}
+	return &st, nil
+}
+
+// saveFakeState — 原子落盘：同目录临时件 → chmod → rename。
+//
+// ★ 为什么必须 tmp+rename：两个 CLI 同时 open 时各写一次，读到的必须是**整件**旧态
+// 或**整件**新态，✗ 不能是半截 JSON（截断的表会被 loadFakeState 读成解析错，等于把
+// 一座好茧判死）。
+func saveFakeState(p string, st *fakeState) error {
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return fmt.Errorf("cocoon: 序列化假后端实例表失败: %w", err)
+	}
+	data = append(data, '\n')
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("cocoon: 建假后端实例表父目录 %s 失败: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".fake-instances-*.tmp")
+	if err != nil {
+		return fmt.Errorf("cocoon: 造假后端实例表临时件失败: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // rename 成功后本条是空操作；失败时把残留收掉
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("cocoon: 写假后端实例表临时件失败: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("cocoon: 关假后端实例表临时件失败: %w", err)
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return fmt.Errorf("cocoon: 假后端实例表改权限失败: %w", err)
+	}
+	if err := os.Rename(tmpName, p); err != nil {
+		return fmt.Errorf("cocoon: 假后端实例表落位失败（%s）: %w", p, err)
+	}
+	return nil
+}
+
 // NewFakeBackend — 造一个空的假后端（端口从 FakeFirstHostPort 起）。
 func NewFakeBackend() *FakeBackend {
 	return &FakeBackend{
@@ -88,6 +193,9 @@ func NewFakeBackend() *FakeBackend {
 var (
 	_ Backend            = (*FakeBackend)(nil)
 	_ CapabilityReporter = (*FakeBackend)(nil)
+	// ★ 接线后假后端也吃茧目录（实例表要落在茧目录里才跨得过进程）；
+	//   不接线（cocoonDir 空串）时它仍是纯内存 —— 单测与编排测试走的就是那一支。
+	_ CocoonDirSetter = (*FakeBackend)(nil)
 )
 
 // Name — 后端名（Instance.Backend 同字面量；与 NsjailBackend.Name 对称）。
@@ -247,6 +355,19 @@ func (b *FakeBackend) Provision(ctx context.Context, spec *Spec) (Instance, erro
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	// ★ 跨进程：新进程的 nextID 从 0 起 —— 不看盘就会把 fake-1 再签发一遍，把上一个进程
+	//   那号覆盖掉（同一座茧里两代实例同 id ⇒ exec 打到错的那本账）。
+	statePath := b.fakeStatePathLocked()
+	if statePath != "" {
+		st, lerr := loadFakeState(statePath)
+		if lerr != nil {
+			return Instance{}, lerr
+		}
+		if st != nil && st.NextID > b.nextID {
+			b.nextID = st.NextID
+		}
+	}
+
 	b.nextID++
 	id := fmt.Sprintf("%s-%d", fakeBackendName, b.nextID)
 	fi := &fakeInstance{
@@ -259,6 +380,16 @@ func (b *FakeBackend) Provision(ctx context.Context, spec *Spec) (Instance, erro
 	b.insts[id] = fi
 	b.provisioned = append(b.provisioned, id)
 	b.calls = append(b.calls, "provision "+id)
+
+	// ★ 签发即落盘：exec / close 是**另两个进程**，不落盘就等于「签了个只有我自己知道的号」。
+	//   写不进盘 ⇒ 撤回内存条目并报错（宁红不假绿：留着它会让本进程 exec 通、下一个进程
+	//   查不到 —— 那种「像成了」最难查）。
+	if perr := b.mergePersistLocked(fakeStateRecOf(fi)); perr != nil {
+		delete(b.insts, id)
+		b.provisioned = b.provisioned[:len(b.provisioned)-1]
+		b.calls = b.calls[:len(b.calls)-1]
+		return Instance{}, perr
+	}
 
 	return Instance{ID: id, Backend: fakeBackendName, Root: fi.root}, nil
 }
@@ -283,10 +414,32 @@ func (b *FakeBackend) Exec(ctx context.Context, inst Instance, argv []string, op
 
 	fi, err := b.lookupLocked(inst)
 	if err != nil {
-		return ExecResult{}, err
+		// ★ 跨进程（本方案要拔的病根就在这一支）：open 签发的号在**上一个进程**的内存表里，
+		//   本进程必然 miss ⇒ 从本茧目录的盘上表按 id 查。
+		//   盘上也没有 ⇒ 原样报（旧茧 / 真没这号：与接线前逐字相同）。
+		if !errors.Is(err, ErrInstanceNotFound) {
+			return ExecResult{}, err
+		}
+		dfi, derr := b.loadInstanceLocked(inst)
+		if derr != nil {
+			return ExecResult{}, derr
+		}
+		if dfi == nil {
+			return ExecResult{}, err
+		}
+		fi = dfi
 	}
 
 	key := ExecKey(argv)
+	// ★ 严格档（可选补丁）：跨进程查到的实例 spec 恒 nil（内存路径里 spec 由 Provision 给），
+	//   据此判「这一号是从盘上查来的」。假后端只会**回放**预设，而跨进程没有任何预设来源
+	//   ⇒ 与其回 0 空跑（上层会当成功 —— 静默假绿），不如明报「这一档回放不了」。
+	//   要真跑请换真后端（nsjail / 本机 seatbelt 那一类）。
+	if fi.spec == nil && len(b.script[key]) == 0 {
+		return ExecResult{}, fmt.Errorf("%s: 跨进程查到了 %s，但没有可回放的预设（fake 只回放，"+
+			"跨进程没有预设来源）—— 要真跑请换真后端", fakeBackendName, inst.ID)
+	}
+
 	res := b.fallback
 	if q := b.script[key]; len(q) > 0 {
 		res = q[0]
@@ -371,6 +524,15 @@ func (b *FakeBackend) Expose(ctx context.Context, inst Instance, innerPort int, 
 		return 0, err
 	}
 	fi.ports[key] = host
+	// ★ 端口也落盘：否则下一个进程看到的这张表缺一格（`HostPorts` 与端口回收都按它算）。
+	//   写不进 ⇒ 端口也不认（回滚本进程的记账，别让盘上与本进程说法不一）。
+	if perr := b.mergePersistLocked(fakeStateRecOf(fi)); perr != nil {
+		delete(fi.ports, key)
+		delete(b.usedPorts, host)
+		b.freePorts = append(b.freePorts, host)
+		sort.Ints(b.freePorts)
+		return 0, perr
+	}
 	b.calls = append(b.calls, fmt.Sprintf("expose %s %d->%d on %s", inst.ID, innerPort, host, bind))
 	return host, nil
 }
@@ -393,7 +555,10 @@ func (b *FakeBackend) Destroy(ctx context.Context, inst Instance) error {
 	}
 	fi, ok := b.insts[inst.ID]
 	if !ok {
-		return fmt.Errorf("%w: %s", ErrInstanceNotFound, inst.ID)
+		// ★ 跨进程：`close` 在另一个进程里，内存表必然 miss ⇒ 盘上那一号置 gone 并落盘。
+		//   盘上也没有 ⇒ 仍报 ErrInstanceNotFound（语义一字不动：`close` 那边本来就有一条
+		//   「已经不在了不算失败」的收尾支，见 family_cocoon_lifecycle.go）。
+		return b.destroyOnDiskLocked(inst)
 	}
 	if fi.gone {
 		b.calls = append(b.calls, "destroy "+inst.ID+" (noop)")
@@ -405,6 +570,11 @@ func (b *FakeBackend) Destroy(ctx context.Context, inst Instance) error {
 		b.freePorts = append(b.freePorts, host)
 	}
 	sort.Ints(b.freePorts)
+	// ★ 「已收过」也要落盘：否则这条只活在本进程里，下一个进程的 exec 还会把这一号当活的
+	//   —— 「已销毁」那条判据就永远测不到。
+	if perr := b.mergePersistLocked(fakeStateRecOf(fi)); perr != nil {
+		return perr
+	}
 	b.calls = append(b.calls, "destroy "+inst.ID)
 	return nil
 }
@@ -426,6 +596,175 @@ func (b *FakeBackend) lookupLocked(inst Instance) (*fakeInstance, error) {
 		return nil, fmt.Errorf("%w: %s", ErrInstanceGone, inst.ID)
 	}
 	return fi, nil
+}
+
+// destroyOnDiskLocked — Destroy 的内存 miss 支：盘上表里有这一号就置 gone + 落盘。
+//
+// ★ 两个 ErrInstanceNotFound 出口与内存路径同码同义（没有这张表 / 没这一号），✗ 别在这里
+// 改成「成功」—— 「收了个不存在的号」必须与「真收掉了」在退码上分得开。
+func (b *FakeBackend) destroyOnDiskLocked(inst Instance) error {
+	p := b.fakeStatePathLocked()
+	if p == "" {
+		return fmt.Errorf("%w: %s", ErrInstanceNotFound, inst.ID)
+	}
+	st, err := loadFakeState(p)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		return fmt.Errorf("%w: %s", ErrInstanceNotFound, inst.ID)
+	}
+	for i := range st.Instances {
+		if st.Instances[i].ID != inst.ID {
+			continue
+		}
+		if st.Instances[i].Gone {
+			b.calls = append(b.calls, "destroy "+inst.ID+" (noop)")
+			return nil
+		}
+		// 端口回收只在**本进程**有意义（usedPorts/freePorts 都是进程内记账）。
+		for _, host := range st.Instances[i].Ports {
+			delete(b.usedPorts, host)
+			b.freePorts = append(b.freePorts, host)
+		}
+		sort.Ints(b.freePorts)
+		st.Instances[i].Gone = true
+		if serr := saveFakeState(p, st); serr != nil {
+			return serr
+		}
+		b.calls = append(b.calls, "destroy "+inst.ID)
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrInstanceNotFound, inst.ID)
+}
+
+// fakeStatePathLocked — 盘上实例表路径（没接线 ⇒ 空串 = 不走盘）。
+func (b *FakeBackend) fakeStatePathLocked() string {
+	if b.cocoonDir == "" {
+		return ""
+	}
+	return filepath.Join(b.cocoonDir, fakeStateName)
+}
+
+// fakeStateRecOf — 内存实例 → 盘上一条记录。
+func fakeStateRecOf(fi *fakeInstance) fakeStateRec {
+	rec := fakeStateRec{ID: fi.id, Gone: fi.gone}
+	if len(fi.ports) > 0 {
+		rec.Ports = make(map[string]int, len(fi.ports))
+		for k, v := range fi.ports {
+			rec.Ports[k] = v
+		}
+	}
+	return rec
+}
+
+// mergePersistLocked — 把若干条记录并进盘上那张表（read-modify-write；调用方持 b.mu）。
+//
+// ★ 必须**合并**而不是整表覆盖：盘上表里可能有别的进程签发的号（本进程内存里没有），
+// 整表覆盖会把它们抹掉 —— 那正是「两个 CLI 交错」时最安静的一种坏法。
+func (b *FakeBackend) mergePersistLocked(recs ...fakeStateRec) error {
+	p := b.fakeStatePathLocked()
+	if p == "" {
+		return nil // 没接线（单测 / 编排测试）：不落盘，行为与接线前逐字相同
+	}
+	st, err := loadFakeState(p)
+	if err != nil {
+		return err
+	}
+	if st == nil {
+		st = &fakeState{Schema: fakeStateSchema}
+	}
+	for _, rec := range recs {
+		replaced := false
+		for i := range st.Instances {
+			if st.Instances[i].ID == rec.ID {
+				st.Instances[i] = rec
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			st.Instances = append(st.Instances, rec)
+		}
+	}
+	if b.nextID > st.NextID {
+		st.NextID = b.nextID
+	}
+	sort.Slice(st.Instances, func(i, j int) bool { return st.Instances[i].ID < st.Instances[j].ID })
+	return saveFakeState(p, st)
+}
+
+// loadInstanceLocked — 内存 miss 时按 id 读盘上表，造一个**不登记**的 fakeInstance。
+//
+// ★ 返回 (nil, nil) = 盘上也没有这一号（调用方原样报 ErrInstanceNotFound）；
+// gone 的那一号报 ErrInstanceGone（与内存路径同码，✗ 别在这里改成 not-found）。
+// ★ spec 为 nil 是照实说「跨进程拿不到契约」：exec 只用 argv 键与端口，用不到 spec。
+func (b *FakeBackend) loadInstanceLocked(inst Instance) (*fakeInstance, error) {
+	p := b.fakeStatePathLocked()
+	if p == "" {
+		return nil, nil
+	}
+	st, err := loadFakeState(p)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil {
+		return nil, nil
+	}
+	for _, rec := range st.Instances {
+		if rec.ID != inst.ID {
+			continue
+		}
+		if rec.Gone {
+			return nil, fmt.Errorf("%w: %s", ErrInstanceGone, inst.ID)
+		}
+		fi := &fakeInstance{
+			id:     rec.ID,
+			root:   path.Join("/"+fakeBackendName, rec.ID),
+			mounts: make(map[string]FakeMount),
+			ports:  make(map[string]int, len(rec.Ports)),
+		}
+		for k, v := range rec.Ports {
+			fi.ports[k] = v
+		}
+		return fi, nil
+	}
+	return nil, nil
+}
+
+// SetCocoonDir — 实现 CocoonDirSetter：把这个目录当实例表的落点父目录。
+//
+// 口径与 NsjailBackend.SetCocoonDir 同源（① 目录必须已存在：命令面先建目录再交过来；
+// ② 绝对化 + Clean；③ 拒非目录 / 拒读不到），只差一条：**空串在这里是合法缺省**
+// （= 纯内存，接线前的现状）。
+//
+// ★★ 落点必须留在**每座茧自己的目录**里：`fake-1` 是 per-dir 命名空间（每个进程、每座茧
+// 都从 fake-1 起）。把这个件挪到「全局状态根」⇒ 两座茧同号串账。✗ 别当成优化去改。
+// ★ 一个后端实例只有**一个**落点：本版命令面一次进程只动一座茧（open/exec/close 各一次
+// 进程调用），所以不按 id 建映射；要支持「一进程多茧落盘」得先把它改成 map[id]dir。
+func (b *FakeBackend) SetCocoonDir(dir string) error {
+	d := strings.TrimSpace(dir)
+	if d == "" {
+		b.mu.Lock()
+		b.cocoonDir = ""
+		b.mu.Unlock()
+		return nil
+	}
+	if !filepath.IsAbs(d) {
+		return fmt.Errorf("cocoon: 茧目录 %q 不是绝对路径（相对路径会让实例表落点跟着 cwd 漂）", dir)
+	}
+	d = filepath.Clean(d)
+	st, err := os.Stat(d)
+	if err != nil {
+		return fmt.Errorf("cocoon: 茧目录 %s 读不到: %w —— 先建目录再把目录交给后端（本方法只校验不建盘）", d, err)
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("cocoon: 茧目录 %s 不是目录", d)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.cocoonDir = d
+	return nil
 }
 
 func (b *FakeBackend) allocPortLocked() (int, error) {

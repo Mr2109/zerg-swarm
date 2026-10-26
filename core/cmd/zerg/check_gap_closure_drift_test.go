@@ -18,6 +18,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -86,6 +87,26 @@ func TestCheckGapClosureDriftGateMain_SelfTestReclaimsTemp(t *testing.T) {
 	}
 	if len(ents) != 0 {
 		t.Fatalf("自检临时目录未回收：残留 %d 个（行号：cgcdSelfTest 的 defer）", len(ents))
+	}
+}
+
+// TestCheckGapClosureDriftGateMain_TrackedUnitIsLocator —— unit 已被 git 索引收录 ⇒ 它是「问题定位件」，
+// 不算缺口闭合后新出现的交付件；★ 反例：同一个件在 git add 之前仍判漂移（新旧判法的分界必须可测）。
+func TestCheckGapClosureDriftGateMain_TrackedUnitIsLocator(t *testing.T) {
+	root, ledger := cgcdFixture(t, `{"id": "GAP-T-3", "state": "仍缺", "unit": "core/cmd/zerg/locator.go"}`)
+	cgcdTouch(t, root, "core/cmd/zerg/locator.go")
+	if rc, out, _ := cgcdRunMain(t, "--ledger", ledger, "--root", root); rc != 1 {
+		t.Fatalf("未进索引的件：rc=%d（期望 1）stdout=%q", rc, out)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "core/cmd/zerg/locator.go"}} {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("环境无 git / 初始化失败：%v %s", err, b)
+		}
+	}
+	rc, out, _ := cgcdRunMain(t, "--ledger", ledger, "--root", root)
+	if rc != 0 {
+		t.Fatalf("已进索引的件：rc=%d（期望 0 —— 定位件不算新落件）stdout=%q", rc, out)
 	}
 }
 

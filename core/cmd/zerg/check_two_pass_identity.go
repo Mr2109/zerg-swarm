@@ -93,7 +93,7 @@ import (
 // ── 常量 / 登记表（与 py 逐字对齐）─────────────────────────────────────────────
 const (
 	ctpiVersion    = "check-two-pass-identity.py v1.0.0"
-	ctpiDefaultCmd = "python3 scripts/gates/check-zero-side-effect.py --json"
+	ctpiDefaultCmd = "zerg gate check check-zero-side-effect --json"
 
 	// ctpiProgName / ctpiUsageText / ctpiHelpText —— argparse 面正文（逐字复刻 py · 见未覆盖面①）。
 	ctpiProgName  = "check-two-pass-identity.py"
