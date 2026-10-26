@@ -76,7 +76,7 @@ func cmdtable_sched() []*command {
 		{
 			path:     []string{"sched", "run"},
 			kind:     "SchedRun",
-			summary:  "在本机起一个调度器（**常驻档**：轮询任务单目录 → 按优先级派单 → 每 10s 报状态 → SIGINT/SIGTERM 优雅停；容器/开发两档照源件 `zerg-scheduler`）",
+			summary:  "在本机起一个调度器（**常驻档**：轮询任务单目录 → 按优先级派单 → 每 10s 报状态 → SIGINT/SIGTERM 优雅停；虫卵两档照源件 `zerg sched run`）",
 			usage:    "zerg sched run [--workdir <目录>] [--container] [--agent-bin <路径>] [--dev] [--repo <路径>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：工作目录走 `--workdir`）"},

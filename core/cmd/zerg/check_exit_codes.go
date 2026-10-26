@@ -120,7 +120,7 @@ const cecScanMaxBytes = 2 * 1024 * 1024
 var cecReadFails []string
 
 var cecScanSkipDirs = map[string]bool{
-	".git": true, "vendor": true, "dist": true, "node_modules": true,
+	".git": true, "vendor": true, "dist": true, "node_modules": true, "target": true,
 	"bin": true, "__pycache__": true, ".venv": true, "venv": true,
 }
 

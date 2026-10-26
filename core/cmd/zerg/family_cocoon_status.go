@@ -21,7 +21,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
 )
 
-var cocoonStatusFields = []string{"id", "phase", "pid", "pid_alive", "ports", "alive", "reason"}
+var cocoonStatusFields = []string{"id", "phase", "pid", "pid_alive", "ports", "alive", "alive_state", "reason"}
 
 // cocoonPortProbe —— 探宿主端口是否可连（200ms 上限；连不上就是连不上，不重试）。
 func cocoonPortProbe(hostPort int) bool {
@@ -31,6 +31,46 @@ func cocoonPortProbe(hostPort int) bool {
 	}
 	_ = c.Close()
 	return true
+}
+
+// 三态常量 —— pid=0 不等于起茧失败：fake 后端本就不供进程（B3 报告 P2 追问）。
+const (
+	aliveStateAlive   = "alive"
+	aliveStateNA      = "n/a"
+	aliveStateDead    = "dead"
+	aliveStateUnknown = "unknown"
+)
+
+// cocoonStatusState —— 活判三态。依据是 meta.backend（open 必写）+ 该后端是否供 pid；
+// 不读环境变量、不拿端口可达当死证（fake 的 Expose 只记账、不转发）。
+func cocoonStatusState(m *cocoon.Meta, pidAlive bool) string {
+	if m.Phase == cocoon.PhaseFailed || m.Phase == cocoon.PhaseGone {
+		return aliveStateDead
+	}
+	if m.PID > 0 {
+		if pidAlive {
+			return aliveStateAlive
+		}
+		return aliveStateDead
+	}
+	if m.Backend == "fake" && len(m.BackendPIDs) == 0 {
+		return aliveStateNA
+	}
+	return aliveStateUnknown
+}
+
+// cocoonStatusPidCell —— 人读行的 pid 格：不适用时不写「不在」，免得被读成起茧失败。
+func cocoonStatusPidCell(m *cocoon.Meta, state string) string {
+	switch state {
+	case aliveStateNA:
+		return "—（本后端不供进程）"
+	case aliveStateAlive:
+		return strconv.Itoa(m.PID) + "（在）"
+	case aliveStateDead:
+		return strconv.Itoa(m.PID) + "（不在）"
+	default:
+		return strconv.Itoa(m.PID) + "（未登记）"
+	}
 }
 
 // cmdCocoonStatus —— `zerg cocoon status <id> [--json <字段>]`。
@@ -97,29 +137,37 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 		portCells = append(portCells, fmt.Sprintf("%d→%d%s", in, host, mark))
 	}
 
+	state := cocoonStatusState(m, pidAlive)
 	reason := ""
-	switch {
-	case m.Phase != cocoon.PhaseRunning:
-		reason = "phase=" + string(m.Phase) + "（进程不会因为 phase 而活）"
-	case m.PID <= 0:
-		reason = "meta 没有 pid（open 没写成 / 已清理）"
-	case !pidAlive:
-		reason = "pid " + strconv.Itoa(m.PID) + " 已不在"
-	case len(inners) > 0 && !anyReach:
-		reason = "进程在，但声明的端口一个都连不上（服务没起来 / 还在启动）"
+	switch state {
+	case aliveStateNA:
+		reason = "本后端 " + m.Backend + " 不提供进程（无 pid 可判）⇒ 不是起茧失败；端口仅记账、不转发"
+	case aliveStateUnknown:
+		reason = "meta 未登记可判后端且无 pid ⇒ 判不了（不算死）"
+	case aliveStateDead:
+		if m.Phase != cocoon.PhaseRunning {
+			reason = "phase=" + string(m.Phase) + "（进程不会因为 phase 而活）"
+		} else {
+			reason = "pid " + strconv.Itoa(m.PID) + " 已不在"
+		}
 	default:
-		reason = "进程在" + map[bool]string{true: "，端口可达", false: ""}[anyReach]
+		if len(inners) > 0 && !anyReach {
+			reason = "进程在，但声明的端口一个都连不上（服务没起来 / 还在启动）"
+		} else {
+			reason = "进程在" + map[bool]string{true: "，端口可达", false: ""}[anyReach]
+		}
 	}
-	alive := m.Phase == cocoon.PhaseRunning && pidAlive
+	alive := m.Phase == cocoon.PhaseRunning && state == aliveStateAlive
 
 	row := map[string]string{
-		"id":        id,
-		"phase":     string(m.Phase),
-		"pid":       strconv.Itoa(m.PID),
-		"pid_alive": strconv.FormatBool(pidAlive),
-		"ports":     dashIfEmpty(strings.Join(portCells, " ")),
-		"alive":     strconv.FormatBool(alive),
-		"reason":    reason,
+		"id":          id,
+		"phase":       string(m.Phase),
+		"pid":         strconv.Itoa(m.PID),
+		"pid_alive":   strconv.FormatBool(pidAlive),
+		"ports":       dashIfEmpty(strings.Join(portCells, " ")),
+		"alive":       strconv.FormatBool(alive),
+		"alive_state": state,
+		"reason":      reason,
 	}
 	if inv.jsonGiven {
 		fs := inv.fields
@@ -136,8 +184,8 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, string(b))
 		return exitOK
 	}
-	fmt.Fprintf(stdout, "%s: 茧 %s · phase=%s · pid=%d（%s）· alive=%v\n", progName, id, m.Phase, m.PID,
-		map[bool]string{true: "在", false: "不在"}[pidAlive], alive)
+	fmt.Fprintf(stdout, "%s: 茧 %s · phase=%s · pid=%s · alive=%v · alive_state=%s\n", progName, id, m.Phase,
+		cocoonStatusPidCell(m, state), alive, state)
 	if len(portCells) > 0 {
 		fmt.Fprintf(stdout, "  端口：%s\n", strings.Join(portCells, "  "))
 	}

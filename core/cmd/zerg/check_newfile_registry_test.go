@@ -1047,8 +1047,9 @@ func gnrHelpParityOrRetired(t *testing.T, pyExe, pyFile string) {
 	}
 	if _, err := os.Stat(pyFile); err != nil {
 		// ★ 退役态：同族 py 退役（不在盘）⇒ py 侧逐字对拍不适用；Go 侧 sha256/字节数已由调用方钉住 ⇒ ✗ 不 fail。
-		t.Logf("同族 py 退役（不在盘）⇒ py 侧帮助面逐字对拍跳过：%s", pyFile)
-		return
+		// ★ 空绿治理（2026-10-26）：退役态若只 Logf+return，用例会打 PASS 而断言从未执行。
+		// 改 Skipf ⇒ 读数诚实（Go 侧 sha256/字节数仍由调用方钉住，未放松）。
+		t.Skipf("同族 py 退役（不在盘）⇒ py 侧帮助面逐字对拍不适用：%s", pyFile)
 	}
 	for _, flag := range []string{"-h", "--help"} {
 		prc, pout, perr := gnrTRunPyHelp(t, pyExe, pyFile, flag)
