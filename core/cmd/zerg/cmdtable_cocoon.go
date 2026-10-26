@@ -15,7 +15,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "ls"},
 			kind:     "Cocoon",
-			summary:  "虫茧清单（只读 meta 真源：id / phase / 端口 / 绑定的卵 · 目录里有而 meta 没有的孤儿不进清单）",
+			summary:  "列虫茧清单（只读 meta：id、阶段、端口、绑定的卵；目录里有而 meta 没有的孤儿不算）",
 			usage:    "zerg cocoon ls [--json <字段>]",
 			fields:   cocoonLsFields,
 			endpoint: "本机状态根 <ZERG_COCOON_ROOT|cocoons>/<id>/meta.json（不扫目录当真源）",

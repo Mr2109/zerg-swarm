@@ -13,7 +13,7 @@ func cmdtable_resource() []*command {
 		{
 			path:     []string{"resource", "ls"},
 			kind:     "Resource",
-			summary:  "资源面（投影 /api/resources/ledger 或 /api/resources/{类型}）",
+			summary:  "看资源面（来源 /api/resources/ledger 或 /api/resources/{类型}）",
 			usage:    "zerg resource ls [<类型>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"类型（可省）"},
@@ -24,7 +24,7 @@ func cmdtable_resource() []*command {
 		{
 			path:     []string{"resource", "ledger"},
 			kind:     "Resource",
-			summary:  "资源账本（投影 /api/resources/ledger）",
+			summary:  "看资源账本（来源 /api/resources/ledger）",
 			usage:    "zerg resource ledger [--json <字段>]",
 			fields:   []string{"machine", "mem_known", "mem_total_gb", "mem_available_gb", "vram_known", "vram_total_gb", "vram_used_gb", "vram_free_gb", "gpu_pct", "backend_state", "fit"},
 			endpoint: "GET /api/resources/ledger",

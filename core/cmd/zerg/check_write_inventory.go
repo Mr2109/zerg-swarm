@@ -68,6 +68,12 @@ const (
 	wviInventoryRel = "core/internal/contract/write-inventory.json"
 	wviPeerDirRel   = pathCmdZergDir
 	wviProbeTimeout = 60 * time.Second
+	// wviProbeRetryTimeout —— 首次超时后的**第二次**机会。
+	// ★ 为什么要有它：探针里跑整仓扫描类命令（`fs unprotected`「盘上有 / 版本面无」覆盖全仓），
+	// 冷页缓存下实测 >60s、热缓存 5s ⇒ 超一次就判「判不了」会让门偶发抖红
+	// （实测 4 次 refresh 中 2 次 rc=8，点名 `fs unprotected：裸跑探针超时`）。
+	// 语义不变：两次都超时仍回 timedOut ⇒ 上层照旧判「判不了」。
+	wviProbeRetryTimeout = 180 * time.Second
 	// wviRCLand / wviRCBreach / wviRCUnjudge —— 三档退码（与本仓判据同口径：0 绿 · 1 红 · 8 不给结论）。
 	wviRCLand    = 0
 	wviRCBreach  = 1
@@ -322,6 +328,16 @@ func wviSnapshot(root string) (map[string]string, error) {
 // 沙箱三旋钮（HOME / ZERG_STATE_DIR / TMPDIR）全指沙箱；`ZERG_REPO` / `ZERG_GATE_LOCK_DIR` /
 // `GIT_INDEX_FILE` 一律剔掉（否则探针会把真仓当真源 ⇒ 读到真状态、还可能写进真仓）。
 func wviProbeRun(bin, tmpRoot, seedState string, argv []string) (changed []string, runErr error, timedOut bool) {
+	changed, runErr, timedOut = wviProbeRunTimeout(bin, tmpRoot, seedState, argv, wviProbeTimeout)
+	if !timedOut || runErr != nil {
+		return changed, runErr, timedOut
+	}
+	// 每次 attempt 自带新沙箱（wviProbeRunTimeout 里 MkdirTemp + defer RemoveAll），
+	// 所以重跑不会读到上一轮的残写。
+	return wviProbeRunTimeout(bin, tmpRoot, seedState, argv, wviProbeRetryTimeout)
+}
+
+func wviProbeRunTimeout(bin, tmpRoot, seedState string, argv []string, d time.Duration) (changed []string, runErr error, timedOut bool) {
 	sb, err := os.MkdirTemp(tmpRoot, "wvi-probe-")
 	if err != nil {
 		return nil, err, false
@@ -345,7 +361,7 @@ func wviProbeRun(bin, tmpRoot, seedState string, argv []string) (changed []strin
 	for _, a := range argv {
 		args = append(args, strings.ReplaceAll(a, "$SB", sb))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wviProbeTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = filepath.Join(sb, "work")

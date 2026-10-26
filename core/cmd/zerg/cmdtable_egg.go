@@ -13,7 +13,7 @@ func cmdtable_egg() []*command {
 		{
 			path:     []string{"egg", "ls"},
 			kind:     "Egg",
-			summary:  "卵 × 设备矩阵（只读投影：host / model / state 三格 · 照现成端点包装）",
+			summary:  "列卵与设备矩阵（只读：host、model、state 三格）",
 			usage:    "zerg egg ls [--json <字段>]",
 			fields:   eggFields,
 			endpoint: "GET /api/fleet/models + GET /api/fleet/status + GET /api/models/{name}（现成端点包装 · 不新开一条路）",
@@ -26,7 +26,7 @@ func cmdtable_egg() []*command {
 		{
 			path:     []string{"egg", "show"},
 			kind:     "Egg",
-			summary:  "单枚卵的现状（只读投影：host / model / state 三格 · 同一份真源）",
+			summary:  "看单枚卵的现状（只读：host、model、state 三格，与 egg ls 同一来源）",
 			usage:    "zerg egg show <卵 id> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"卵 id（<模型 id>@<主机>，照 `egg ls` 的 egg_id 那一格）"},
@@ -106,7 +106,7 @@ func cmdtable_egg() []*command {
 		{
 			path:    []string{"egg", "verify"},
 			kind:    "EggVerify",
-			summary: "校验一枚卵包（逐段并行 sha256 ＋ 内容寻址校验缓存 —— 转发 `zerg_egg_verify.go` 的 `zegvVerifyEntry` · ✗ 命令层不重写判据）",
+			summary: "校验一枚卵包：逐段并行 sha256 并复用内容寻址缓存（转发 zerg_egg_verify.go，命令层不重写判据）",
 			usage:   "zerg egg verify <卵包.egg> [--json <字段>]",
 			arity:   "any",
 			args:    []string{"卵包 .egg 件"},

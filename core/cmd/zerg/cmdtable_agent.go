@@ -12,7 +12,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "ls"},
 			kind:     "Machine",
-			summary:  "子端（机器）清单（投影 /api/fleet/status）",
+			summary:  "列子端机器清单（来源 /api/fleet/status）",
 			usage:    "zerg agent ls [--json <字段>]",
 			fields:   []string{"machine", "healthy", "code_version", "code_sha", "origin_sha", "same_origin", "cpu_pct", "gpu_pct", "mem_available_gb", "mem_total_gb", "models", "model", "backend_state", "active_requests", "gpu_used_gb", "backend_rss_gb", "gpu_temp_c", "last_seen"},
 			endpoint: "GET /api/fleet/status",
@@ -36,7 +36,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "show"},
 			kind:     "Machine",
-			summary:  "看一台子端（投影 /api/fleet/status 的单机条目 —— 与 `agent ls` 同一份载荷）",
+			summary:  "看一台子端机器的详情（来源 /api/fleet/status 的单机条目，与 agent ls 同一份载荷）",
 			usage:    "zerg agent show <机器名> [--window-min <分钟>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名"},
@@ -53,7 +53,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "models"},
 			kind:     "Model",
-			summary:  "该机上可用的模型（投影 /api/fleet/models 里 host 命中的那些）",
+			summary:  "列某台机器上可用的模型（来源 /api/fleet/models 里 host 命中的那些）",
 			usage:    "zerg agent models <机器名> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名"},
@@ -102,7 +102,7 @@ func cmdtable_agent() []*command {
 			path:    []string{"agent", "deploy"},
 			machine: machineNodeName,
 			kind:    "AgentDeploy",
-			summary: "子端换件正门（D3 · 先落 `.new` → 远端 sha256 对拍 → `mv -f` 换 inode → 只重启 unit；✗ scp 直覆盖（ETXTBSY）· ✗ systemctl stop（要交互认证）· ✗ 提权）＋ 换完直读子端自报身份，`code_sha`/`code_digest` 对不上 ⇒ 退 1",
+			summary: "换一台子端上的程序：先落 .new、对拍 sha256、再换 inode 并只重启该服务（D3；禁 scp 直覆盖 ETXTBSY、禁 systemctl stop、禁提权）；换完读回自报身份",
 			usage:   "zerg agent deploy <机器名> --file <本地件> [--dry-run | --confirm=<机器名> --yes] [--by <谁>] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"机器名", "--file <本地件>"},
@@ -183,7 +183,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "bench"},
 			kind:     "AgentBench",
-			summary:  "推理测速：**按名字/端口从子端回据里认准**在跑的引擎（`--model` 点名；多枚在跑而没点名 ⇒ 退 2，**不许抓碰巧第一个**），对 `/v1/chat/completions` 发一次定形请求（出 predicted_per_second / prompt_per_second / predicted_n）+ **三态判据** `verdict`：**可读正文 / 只有思考（推理预算不够，未到正文）/ 真乱码** —— 三态各自成立、**都退 0**（引擎输出差 ≠ 命令错，写进 warnings[]）",
+			summary:  "给一台机器上的引擎测速：发一次定形请求，报每秒出词与首字延迟（--model 点名；多枚在跑不点名退 2，不许抓碰巧第一个）",
 			usage:    "zerg agent bench <机器名> [--model <名>] [--n-predict <N>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名"},
@@ -197,7 +197,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "engines"},
 			kind:     "AgentEngines",
-			summary:  "一步看该机在跑哪些引擎（投影子端 /eggs：model · state · pid · port · managed · argv；`/status` 兜底）—— 含**引擎真命令行 argv**（GAP-20260926-01）；多机时不必来回 `egg ls` 或手搓 curl",
+			summary:  "看一台机器上正在跑哪些模型引擎：型号、状态、进程号、端口、是否本工具托管、启动命令行（投影子端 /eggs，/status 兜底）",
 			usage:    "zerg agent engines <机器名> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名"},
@@ -239,7 +239,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "workers", "show"},
 			kind:     "AgentWorkersShow",
-			summary:  "读子端并发上限（投影本机 `<仓根>/config/workers.yaml` 的 devices 段：每机 hostname · max_workers · state · 是否本机；只读 · 一个字节不写）",
+			summary:  "读某台机器允许的并发上限：每机 hostname、max_workers、状态、是否本机（只读，一个字节不写）",
 			usage:    "zerg agent workers show [--json <字段>]",
 			arity:    "none",
 			fields:   []string{"hostname", "max_workers", "state", "local"},

@@ -13,7 +13,7 @@ func cmdtable_build() []*command {
 		{
 			path:    []string{"build", "ls"},
 			kind:    "BuildArtifact",
-			summary: "制品现状（现读 bin/ 逐件 sha256 + 身份件）—— 清单真源仍是构建脚本",
+			summary: "看制品现状（现读 bin/ 逐件 sha256 与身份件；清单真源仍是构建脚本）",
 			usage:   "zerg build ls [--json <字段>]",
 			fields:  []string{"name", "sha256", "bytes", "mtime", "version", "code", "built"},
 			// ★ 缺口 GAP-20260927-311（批⑤ · 2026-10-13）：`identity`（逐件**身份串**）走**可选字段层**——

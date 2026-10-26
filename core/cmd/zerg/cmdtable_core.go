@@ -12,7 +12,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "status"},
 			kind:     "CoreStatus",
-			summary:  "主控现状（投影 /api/core/status）",
+			summary:  "看主控现状（来源 /api/core/status）",
 			usage:    "zerg core status [--json <字段>]",
 			fields:   []string{"ok", "pid", "started_at", "version"},
 			endpoint: "GET /api/core/status",
@@ -59,7 +59,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "load"},
 			kind:     "CoreLoad",
-			summary:  "主控当前负载（只读投影 ＋ 本机两帧差分测 CPU）：判读 满载/忙/空闲 · `cpu_pct`/`cpu_cores`/`rss_mb`/`uptime` · 逐枚在装任务给 `model`/`machine`/`phase`/`elapsed_s`/`eta_s` · 采样窗口 500ms（非生命期均值）",
+			summary:  "看主控当前负载：满载/忙/空闲、CPU 百分比与核数、内存、运行时长、逐枚在装任务的模型与机器",
 			usage:    "zerg core load [--json <字段>]",
 			arity:    "none",
 			fields:   coreLoadFields,
@@ -74,7 +74,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "db"},
 			kind:     "CoreDb",
-			summary:  "虫族库五动作（`stamp`：**只打标不迁移** —— 只补 `PRAGMA application_id` 身份标（三态：==本标 空动作 / ==0 写一次＋回读自证 / 其它非 0 拒执），✗ 不跑迁移 ⇒ `user_version` 一字不动）（薄壳 · 转发 `core/internal/store/zdb`）：`check` **只读**体检（integrity_check ＋ foreign_key_check ＋ application_id ＋ user_version/page_count/journal_mode —— 真库上跑也一字节不写）· `backup` GFS 快照（checkpoint(TRUNCATE) → VACUUM INTO → 侧车八格 → prune 日14/周8/月12 · 保底 ≥3）· `restore` 从快照就位（VACUUM INTO → 体检 → 逐表行数对拍 → rename · 自证以侧车为准）· `prune` 逐代轮转（**只删匹配命名件**）",
+			summary:  "虫族库维护五动作（stamp 只补身份标不迁移：已是本标则空动作，为 0 则写一次并回读自证，其它非 0 拒执）",
 			usage:    "zerg core db <check|backup|prune|stamp> [--db <库路径>] [--dry-run | --yes] [--json <字段>] · zerg core db restore --from <快照> --to <库路径> --confirm=<库路径> --yes [--dry-run] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"动作：check | backup | restore | prune | stamp"},
@@ -97,7 +97,7 @@ func cmdtable_core() []*command {
 		{
 			path:    []string{"core", "restart"},
 			machine: machineHostName,
-			summary: "重启主控（危险 D3 · 已开放：确认档齐就真执行 `launchctl kickstart -k`）· 审计留痕 + 就绪判据绑自己的 pid",
+			summary: "重启主控（危险 D3；确认档齐才真执行 launchctl kickstart -k；审计留痕，就绪判据绑自己的 pid）",
 			usage:   "zerg core restart [--node <机>] --confirm=<主机名> --yes [--dry-run]",
 			arity:   "any",
 			args:    []string{"主机名"},

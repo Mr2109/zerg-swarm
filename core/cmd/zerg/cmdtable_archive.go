@@ -49,7 +49,7 @@ func cmdtable_archive() []*command {
 		{
 			path:     []string{"archive", "verify"},
 			kind:     "ArchiveVerify",
-			summary:  "校验一只袋（**重算载荷** ↔ 清单逐件对拍：清单被抹一条 / 载荷改一字节 / 多出未登记件 ⇒ 判红）",
+			summary:  "校验一个归档包：重算载荷与清单逐件比对（清单少一条、载荷改一字节、多出未登记件都判红）",
 			usage:    "zerg archive verify <袋目录> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"袋目录"},

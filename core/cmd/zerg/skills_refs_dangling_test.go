@@ -14,6 +14,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,6 +85,31 @@ func loadSkillsBaseline(t *testing.T, path string) map[string]bool {
 	return out
 }
 
+// skillsRepoBasenameIndex —— 仓内 basename ⇒ 相对路径（跳过产物目录）。
+// 用途：死指针报红时给出「同名唯一候选 + 可直接粘的修正命令」，而不是只说"去改"。
+func skillsRepoBasenameIndex(repoRoot string) map[string][]string {
+	idx := map[string][]string{}
+	skip := map[string]bool{".git": true, "bin": true, "dist": true, "target": true, "node_modules": true, ".zerg": true}
+	_ = filepath.Walk(repoRoot, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info == nil {
+			return nil
+		}
+		if info.IsDir() {
+			if p != repoRoot && skip[info.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, e := filepath.Rel(repoRoot, p)
+		if e != nil {
+			return nil
+		}
+		idx[info.Name()] = append(idx[info.Name()], filepath.ToSlash(rel))
+		return nil
+	})
+	return idx
+}
+
 func TestSkillsRefsNoNewDangling(t *testing.T) {
 	root := skillsRootForTest()
 	if root == "" {
@@ -118,9 +144,30 @@ func TestSkillsRefsNoNewDangling(t *testing.T) {
 		t.Logf("↓ 已修掉 %d 条（基线可下调）：%v", len(fixed), fixed[:min(len(fixed), 5)])
 	}
 	if len(added) > 0 {
-		t.Fatalf("技能库新增死指针 %d 条（基线 %d → 现读 %d）——\n  %s\n"+
-			"改法二选一：① 把技能里的引用指回现存件；② 确属示例/占位 ⇒ 从技能正文去掉反引号或写全限定名。",
-			len(added), len(base), len(now), strings.Join(added[:min(len(added), 20)], "\n  "))
+		idx := skillsRepoBasenameIndex(repoRoot)
+		var lines []string
+		for _, k := range added[:min(len(added), 20)] {
+			parts := strings.SplitN(k, "|", 2)
+			if len(parts) != 2 {
+				lines = append(lines, k)
+				continue
+			}
+			skillRel, ref := parts[0], parts[1]
+			abs := filepath.Join(root, skillRel)
+			cands := idx[filepath.Base(ref)]
+			switch len(cands) {
+			case 1:
+				lines = append(lines, fmt.Sprintf("%s ⇒ %s 不存在\n    候选（同名唯一）：%s\n    修法（可直接粘）：perl -0pi -e 's#\\Q%s\\E#%s#g' %q",
+					skillRel, ref, cands[0], ref, cands[0], abs))
+			case 0:
+				lines = append(lines, fmt.Sprintf("%s ⇒ %s 不存在\n    无同名候选 ⇒ 占位/示例：去掉反引号，或写全限定名", skillRel, ref))
+			default:
+				lines = append(lines, fmt.Sprintf("%s ⇒ %s 不存在\n    同名候选 %d 个（需人判）：%s",
+					skillRel, ref, len(cands), strings.Join(cands[:min(len(cands), 5)], " · ")))
+			}
+		}
+		t.Fatalf("技能库新增死指针 %d 条（基线 %d → 现读 %d）——\n  %s\n",
+			len(added), len(base), len(now), strings.Join(lines, "\n  "))
 	}
 	t.Logf("技能库引用面：现读死指针 %d 条 · 基线 %d 条 · 新增 0", len(now), len(base))
 }

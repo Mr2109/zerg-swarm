@@ -12,7 +12,7 @@ func cmdtable_api() []*command {
 		{
 			path:     []string{"api", "ls"},
 			kind:     "Capability",
-			summary:  "HTTP 能力面（投影 /api/capabilities）",
+			summary:  "列 HTTP 能力面（来源 /api/capabilities）",
 			usage:    "zerg api ls [--json <字段>]",
 			fields:   []string{"name", "endpoint", "desc", "example"},
 			endpoint: "GET /api/capabilities",
@@ -21,7 +21,7 @@ func cmdtable_api() []*command {
 		{
 			path:     []string{"api", "openapi"},
 			kind:     "ApiPath",
-			summary:  "HTTP 路径表（投影 /api/openapi.json 的 paths）",
+			summary:  "列 HTTP 路径表（来源 /api/openapi.json 的 paths）",
 			usage:    "zerg api openapi [--json <字段>]",
 			fields:   []string{"path", "method", "summary"},
 			endpoint: "GET /api/openapi.json",

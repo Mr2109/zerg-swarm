@@ -38,7 +38,7 @@ func cmdtable_sandbox() []*command {
 		{
 			path:        []string{"sandbox", "verify"},
 			layer:       "host",
-			summary:     "两态可验门禁（判据7 · 断言A空间内通信可用 ＋ 断言B出网被拦 · 底层只调 scripts/sandbox-probes/verify-two-states.py —— 命令面不重写逻辑）",
+			summary:     "验沙箱两态：空间内能通信、出网被拦（底层只调 scripts/sandbox-probes/verify-two-states.py，命令层不重写逻辑）",
 			usage:       "zerg sandbox verify [--wall <茧壁二进制> | --self-test]",
 			arity:       "any",
 			args:        []string{"旗标与退码逐字来自 scripts/sandbox-probes/verify-two-states.py（原样透传 · 含 --wall / --self-test）"},

@@ -30,7 +30,7 @@ func cmdtable_dev() []*command {
 		{
 			path:    []string{"dev", "proposal"},
 			kind:    "Proposal",
-			summary: "提案件通道：只产可审查物（new|list|show|check|revise）· 目标必须回指既有编号 · **判据必须可机检** · `check --deep` 真跑每件判据（报 rc 与命中数）· 「提 ≠ 批」两对字段（subject/approver）· 作废档 `--retract/--void <提案 id>`（打作废标记 · 号不复用 · 落审计一行）",
+			summary: "提案件通道：只产出可审查物（new/list/show/check/revise），目标须回指既有编号，判据须可机检，check --deep 真跑每条判据；提出不等于批准",
 			usage:   "zerg dev proposal new --title <题（必填）> --target <待办编号（必填 · 只收 D/E/F/G 族编号 · 逐条闭集真源 core/internal/contract/dev-targets.json）> --goal <目标（必填）> --evidence <出处（必填 · 至少一条）—— 两类：① **id 形状**（首部 `GAP-…` / `DEV-…`，如 `GAP-YYYYMMDD-NN`）须**在册**（缺口账 / 在册提案件里查得到）—— 查不到 ⇒ 退码 2「出处 … 在缺口账 / 在册件里查不到 ⇒ 不给结论」；② **描述性证据**（无前缀自由文本）直接收，不要求在册> --rollback <退点件（必填 · 仓外整件路径 —— 退建议照它核 sha256 取改前态；路径形的退点（绝对 / 带目录分隔符）在提案这一步就要求**现读可得**（读不到 / 是目录 ⇒ 当场退 2），非路径形的「方式」文本才留到退建议那一步判）> --criterion <判据（必填 · 一条首词是 zerg、本版真跑得动的命令）> [--criterion-new <前瞻判据（可选 · 一条首词是 zerg、本版**还跑不动**的命令形态 ⇒ 显式标前瞻；本版已能真跑的命令写 --criterion）>] [--by <提出者>] [--file <要改的件（仓内相对路径 —— 与 --rollback 收的**仓外**整件路径是两套口径 · 别混）>]… [--subject <提出者>] [--subject-kind human|ai|egg|ci] [--egg-id <卵 id>] [--approver <批准者>] [--approver-kind human] [--batch <件.json（可机读批量档 · 一次建多枚 · 逐格走单片档同一条闸 · 与单片旗标互斥）>] [--from-file <件.json（单片档 · 读一枚 JSON 对象 = 一片提案的字段 · 与单片旗标互斥）>] [--add-file <路径（仓内相对 · 可重复 · 补进既有提案的 files[]）>…（revise 补件） [--retract <提案 id> | --void <提案 id> --reason <理由>（作废档：打作废标记 · 号不复用 · 落审计一行）] [--json <字段>] [--dry-run | --yes] —— ★ 自由文本字段（题/目标/出处/判据/退点）含反引号或 `$` 时：请用**单引号**包裹、或改走 --from-file <件>；**双引号会被 shell 先展开**（丢字符/误执行）",
 			arity:   "any",
 			args:    []string{"动作：new | list | show | check | revise", "提案 id（show/check/revise 才要 · `--retract`/`--void` 也点名它）"},
@@ -82,7 +82,7 @@ func cmdtable_dev() []*command {
 		{
 			path:    []string{"dev", "check"},
 			kind:    "DevCheck",
-			summary: "类型面只读正门：真跑一次编译/go vet（制品丢 /dev/null · 零制品）—— 施工卵禁跑 go build|vet 时的编译器背书（GAP-20260927-377）",
+			summary: "只做类型检查：真跑一次编译或 go vet，制品丢 /dev/null 不产出（施工卵禁跑 go build 或 vet）",
 			usage:   "zerg dev check --syntax [--file <仓内相对 .go 件>]… | [--pkg <包>]… [--vet] [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（不收位置参数 —— 目标一律走 `--file` / `--pkg`）"},
@@ -93,7 +93,7 @@ func cmdtable_dev() []*command {
 		// 次序（§17.7 逐字「先有判据、再有自动化」）落成机检：build / test 找不到该候选的验收证据单 ⇒ 退码 2。
 		{
 			path:    []string{"dev", "build"},
-			summary: "在**候选区**构建全套件（危险 D2 · 本版未开放；**判据先于自动化**）",
+			summary: "在候选区构建全套件（危险 D2，本版未开放；判据先于自动化）",
 			usage:   "zerg dev build --candidate <候选 id> [--scope go|rust|ui|all] [--dist] [--yes] [--dry-run]",
 			arity:   "any",
 			args:    []string{"候选 id"},
@@ -102,7 +102,7 @@ func cmdtable_dev() []*command {
 		},
 		{
 			path:    []string{"dev", "test"},
-			summary: "跑候选件的测试集（危险 D2 · 本版未开放；**判据先于自动化**）",
+			summary: "跑候选件的测试集（危险 D2，本版未开放）",
 			usage:   "zerg dev test [--candidate <候选 id> | --pkg <包> [--run <正则>]] [--scope go|rust|ui|all] [--outdir D] [--yes] [--dry-run]",
 			arity:   "any",
 			args:    []string{"候选 id"},

@@ -12,7 +12,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "ls"},
 			kind:     "Model",
-			summary:  "可用模型（投影 /api/fleet/models）",
+			summary:  "列可用模型（来源 /api/fleet/models）",
 			usage:    "zerg model ls [--json <字段>]",
 			fields:   []string{"id", "host", "backend", "modality", "mem_gb", "file"},
 			endpoint: "GET /api/fleet/models",
@@ -22,7 +22,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "show"},
 			kind:     "Model",
-			summary:  "看一个模型（投影 /api/fleet/models 的单条；对象是**模型 id**，不是机器名）",
+			summary:  "看一个模型的详情（对象是模型 id，不是机器名）",
 			usage:    "zerg model show <模型 id> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"模型 id"},
@@ -111,7 +111,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "put"},
 			kind:     "ModelPut",
-			summary:  "把模型的本地件搬到目标机的**显式落点**（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）：传输复用 `dplSSH` ＋ rsync · 落点必须显式给 `--to <路径>`（✗ 不猜默认）· 发前本机 sha256 ⟷ 对端回读**双侧对拍**，不一致 ⇒ 判红（退 1）",
+			summary:  "把本机模型文件推到目标机指定位置（写面；--dry-run 只看计划；缺 --yes 退 2；发前发后双侧 sha256 对拍）",
 			usage:    "zerg model put <模型@机> --to <路径> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"对象（模型@机 · 例 example-35b-v2@Mr2109）", "落点（--to：目标机上的**显式**路径）"},
@@ -124,7 +124,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "pull"},
 			kind:     "ModelPull",
-			summary:  "把模型件从**源机**拉到**本机的显式落点**（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）：`@机` = **对端机（= 源机）**（方向由动词给：put 本机→对端、pull 对端→本机）· 传输复用 `dplSSH` ＋ rsync · 落点必须显式给 `--to <本地路径>`（✗ 不猜默认）· 源机件回读 sha256 ⟷ 本机落点 sha256**双侧对拍**，不一致 ⇒ 判红（退 1）· `@本机` ⇒ 拒执（退 2）",
+			summary:  "把模型文件从对端机拉到本机指定位置（写面；--dry-run 只看计划；缺 --yes 退 2；落点必须显式给）",
 			usage:    "zerg model pull <模型@机> --to <本地路径> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"对象（模型@机 · @机 = **源机** · 例 example-35b-v2@ms02）", "落点（--to：**本机**上的**显式**路径）"},

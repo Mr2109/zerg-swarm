@@ -45,7 +45,7 @@ func cmdtable_gate() []*command {
 		{
 			path:    []string{"gate", "show"},
 			kind:    "GateShow",
-			summary: "看某一步要跑的命令串（脚本 --emit-cmd）；`--json` 另给四格（scope/mode/判据/日志路径）",
+			summary: "看某一步要执行什么命令（加 --json 另给范围、模式、判据、日志路径四格）",
 			usage:   "zerg gate show <步名> [--json <字段>]",
 			arity:   "any",
 			args:    []string{"步名（与 --list 里逐字相同；`--json` 面是**精确匹配**，子串不给结论）"},
@@ -125,7 +125,7 @@ func cmdtable_gate() []*command {
 		{
 			path:     []string{"gate", "self-test-summary"},
 			kind:     "GateSelfTestSummary",
-			summary:  "**判据自检的统一机器面**（缺口 `GAP-20260926-183` · 路 B）：一个入口跑齐进程内判据的自检、**集中解析末行** ⇒ 三态（通过/失败/判不了）＋ 两读数（格数/失败数）",
+			summary:  "一条命令跑齐所有检查的自检并汇总：三态结论（通过/失败/判不了）加两个读数（格数/失败数）",
 			usage:    "zerg gate self-test-summary [--json <字段>] [--self-test]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：名录 = 进程内判据臂 `gateCheckGoEntry` · 逐件跑 `--self-test` 并解析末行；解析不出 ⇒ 判不了）"},
@@ -142,7 +142,7 @@ func cmdtable_gate() []*command {
 		{
 			path:     []string{"gate", "check"},
 			kind:     "GateCheck",
-			summary:  "跑**一件判据件**（判据名 ⇒ scripts/gates/*.py|*.sh 的保守解析 · 逐字透传退码与输出；不在册 ⇒ 拒并给可用名；件自身崩 ⇒ 8 不给结论；**写工具**件强制危险档 · 缺 --yes ⇒ 2）",
+			summary:  "跑一条检查规则，原样透传它的退码和输出（规则不在册则拒执并给可用名；规则自身崩退 8；写操作类缺 --yes 退 2）",
 			usage:    "zerg gate check <判据名> [--list-selfcases] [--dry-run | --yes] [子件参数…]",
 			arity:    "any",
 			args:     []string{"判据名（＝ scripts/gates/ 下件名去扩展名 · 逐字相同；✗ 不模糊匹配）"},
@@ -174,7 +174,7 @@ func cmdtable_gate() []*command {
 		{
 			path:     []string{"gate", "selfreport", "diff"},
 			kind:     "GateSelfreportDiff",
-			summary:  "自报件 × 独立对拍件**六格逐格**对拍（query_ts/computed_at/source/digest/verifier/verdict）· 只读 · 判不了不给结论",
+			summary:  "把自报件与独立核对件六格逐格比对（只读；缺一格判不了就不给结论）",
 			usage:    "zerg gate selfreport diff --source <件> --against <件> [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：自报方与对拍方分别由 `--source` / `--against` 指 —— 两枚同名即用法错，禁自报面自打分）"},
@@ -220,7 +220,7 @@ func cmdtable_gate() []*command {
 		{
 			path:     []string{"gate", "refresh"},
 			kind:     "GateRefresh",
-			summary:  "一条命令刷**全部派生判据件**（结转账 → 判据注册表 → 受影响面 → 写盘点），并按依赖序自证（任一步非 0 ⇒ 本条非 0）",
+			summary:  "一条命令重生成全部派生检查件（结转账→判据注册表→受影响面→写盘点），按依赖序自证，任一步非 0 则本条非 0",
 			usage:    "zerg gate refresh [--dry-run | --yes] [--only <判据名>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：`--dry-run` 只列计划、`--yes` 才真刷）"},
@@ -242,7 +242,7 @@ func cmdtable_gate() []*command {
 		{
 			path:     []string{"gate", "wait"},
 			kind:     "GateWait",
-			summary:  "**有界阻塞**等门跑收工（与 progress 共享同一引擎）；`--timeout` **默认有限**（不学 kubectl 的 0=无穷）；`--exit-status` 把门禁的红透成退码（设计-门进度可查-v0.3 §十.6） · 判活**自第二帧起判完整三层取或**（活动计数 / 最深层 PID 换过 / 当前步日志 mtime 推进 · §十.1）：与 `gate progress` 的快照口径（只判第 3 层 ＋ 谱系 pcpu>0）不同（缺口 `GAP-20261002-16`）",
+			summary:  "有界等待门禁跑完（--timeout 默认有限；--exit-status 把红转成退码；判活自第二帧起三层取或）",
 			usage:    "zerg gate wait [--dir <目录> | --last] [--interval <秒>] [--timeout <秒>] [--exit-status] [--json <字段>]（`--last` **按最新写入挑**：`results.tsv` 的 mtime 最新 · 与 `zerg gate results --last` 同口径；点名那一趟用 `--dir`）",
 			arity:    "none",
 			args:     []string{"（不收位置参数：那一趟由 `--dir` / `--last` 指）"},
@@ -264,7 +264,7 @@ func cmdtable_gate() []*command {
 		{
 			path:    []string{"gate", "explain"},
 			kind:    "GateExplain",
-			summary: "读懂某一步到底在判什么（scope/模式/判据/退码口径/日志路径/出处文件:行 —— **精确匹配**步名）",
+			summary: "看懂某一步检查到底在判断什么：范围、判据、退码、日志路径、出处（按步名精确匹配）",
 			usage:   "zerg gate explain <步名> [--json <字段>]",
 			arity:   "any",
 			args:    []string{"步名（与 `zerg gate ls` 逐字相同）"},

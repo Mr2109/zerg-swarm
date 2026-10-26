@@ -93,7 +93,7 @@ func cmdtable_code() []*command {
 		{
 			path:     []string{"code", "audit-readings"},
 			kind:     "CodeAuditReadings",
-			summary:  "列出注释里的**绝对读数** + 真源取法（只读 · **只列候选不下判断** · 缺口 GAP-20260928-30）",
+			summary:  "列出注释里的绝对读数与取法（只读；只列候选、不下判断）",
 			usage:    "zerg code audit-readings --path <件或目录> [--glob <模式>] [--limit <N>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：件/目录由 --path 给）"},

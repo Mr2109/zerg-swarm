@@ -24,7 +24,7 @@ func cmdtable_fs() []*command {
 		{
 			path:    []string{"fs", "unprotected"},
 			kind:    "FsUnprotected",
-			summary: "列**未保护件**（盘上有 / 版本面无 / 未被忽略 —— 真源全走 git 自己那一面）· 只读 · 体量降序取前 50（覆盖全仓 · 排除 `bin`/`dist`/`.git`）· 退码 0 无件 / 1 有件（逐件点名）/ 2 不给结论",
+			summary: "列出未受版本管理的文件：盘上有、版本面没有、也没被忽略（只读；走 git 自己那一面；按体量降序取前 50，覆盖全仓但排除 bin/dist/.git；退 0 无件／1 有件逐件点名／2 不给结论）",
 			usage:   "zerg fs unprotected [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（不收位置参数 —— 仓根取现读工作树：「盘 ⟷ 版本面的差」是**本仓**的读数 · ✗ 不开 `--root`）"},
@@ -42,7 +42,7 @@ func cmdtable_fs() []*command {
 		{
 			path:    []string{"fs", "read"},
 			kind:    "FsRead",
-			summary: "只读一件（仓根相对 · 人面出**带行号文本**）· `--json` 闭集五格（path/content/total_lines/offset/limit）· 零写盘 · 件不存在 ⇒ 2（不给结论 · ✗ 不冒充空件）· `--allow-sibling-repo <名>` 显式开闸读兄弟仓（闭集只认登记过的兄弟仓名 · 缺省仍 fail-closed）",
+			summary: "读一个文件（仓根相对；默认出带行号文本；--json 五格 path/content/total_lines/offset/limit；只读；件不存在退 2）",
 			usage:   "zerg fs read <件> [--offset N] [--limit N] [--allow-sibling-repo <名>] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"件（仓根相对路径；绝对路径只收**仓内**的 —— 出仓 ⇒ 2；给 `--allow-sibling-repo <名>` 时改按**兄弟仓根**解析 · 闭集只认登记过的兄弟仓名）", "窗口：`--offset N` 起始行（1 起 · 缺省 1）· `--limit N` 取几行（缺省 0 = 到件尾）"},
@@ -52,7 +52,7 @@ func cmdtable_fs() []*command {
 		{
 			path:    []string{"fs", "write"},
 			kind:    "FsWrite",
-			summary: "写/追加本仓一件（**D2**：`--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 写面先落审计 `edit_audit.jsonl`）· 禁绝对路径出仓 · 禁符号链接 · 父目录不存在 ⇒ 2（✗ 不自建）· `--replace <补丁件>` 定点替换（每格 `old` 恰好命中 1 次才改 · **不必先读全文**）· `--allow-sibling-repo <名>` 显式开闸写兄弟仓（闭集只认登记过的兄弟仓名 · 审计行带 `sibling_repo`/`sibling_root` · 缺省仍 fail-closed）",
+			summary: "写或追加本仓一个文件（D2；--dry-run 零副作用；缺 --yes 退 2；写前先落审计 edit_audit.jsonl；禁绝对路径出仓、禁符号链接、父目录不存在退 2 不自建）",
 			usage:   "zerg fs write <件> [--content <文本> | --content-stdin | --replace <补丁件>] [--append] [--by <谁>] [--allow-sibling-repo <名>] [--json <字段>] [--dry-run | --yes]",
 			arity:   "any",
 			args:    []string{"件（仓根相对路径 · 父目录必须**已存在**；给 `--allow-sibling-repo <名>` 时改按**兄弟仓根**解析 · 闭集只认登记过的兄弟仓名）", "内容来源：`--content <文本>` / `--content-stdin` / `--replace <补丁件>`（**三选一**；补丁件 = `[{\"old\":…,\"new\":…}]` · 每格 `old` 恰好命中 1 次 · 与 `dev edit --replace` 同形 · 走它**不必先读全文**）"},

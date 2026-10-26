@@ -13,7 +13,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "ls"},
 			kind:     "InternalTask",
-			summary:  "内部任务清单（16 类 · 含冷却与最近执行 · 投影 /api/internal-tasks）",
+			summary:  "列内部任务（16 类，含冷却与最近执行；来源 /api/internal-tasks）",
 			usage:    "zerg itask ls [--json <字段>]",
 			fields:   []string{"id", "description", "cooldown", "default_hours", "auto_run", "last_run", "state"},
 			endpoint: "GET /api/internal-tasks",
@@ -22,7 +22,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "state"},
 			kind:     "InternalTaskState",
-			summary:  "引擎状态（投影 /api/internal-tasks/state）",
+			summary:  "看内部任务引擎状态（来源 /api/internal-tasks/state）",
 			usage:    "zerg itask state [--json <字段>]",
 			fields:   []string{"note", "state"},
 			endpoint: "GET /api/internal-tasks/state",

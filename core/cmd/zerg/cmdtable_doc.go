@@ -34,7 +34,7 @@ func cmdtable_doc() []*command {
 		{
 			path:    []string{"doc", "consumers"},
 			kind:    "DocConsumers",
-			summary: "四个消费判据各自解析出的「定格版本目录」现读读数（**只读**：不写盘、不起子进程、不联网 · 逐消费者可比出定格是否分叉 · 判据 `check-doc-consumers` 共用同一读数）",
+			summary: "看四个消费判据各自解析出的定格版本目录（只读；可比出定格是否分叉）",
 			usage:   "zerg doc consumers [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（无位置参数）"},

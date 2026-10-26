@@ -17,7 +17,7 @@ func cmdtable_publish() []*command {
 			kind: "PublishTreeHas",
 			// ★ 字段表必须写成 `[]string{…}` **字面量** —— 与上面 `net probe` 那条**同一条纪律**
 			//   （契约脚本的 `FIELDS_RE` 只认字面量；抽成变量 = 那一条被读成「没有字段表」）。
-			summary:  "产出树「在 / 不在」**只读**读数（一树一行 · 每行带**口径 + 树 `head_sha`** · 树身份取不成 ⇒ 8 · **不给结论**）",
+			summary:  "看产出树里某个东西在不在（只读；一树一行，带口径与树 head_sha；树身份取不到退 8）",
 			usage:    "zerg publish tree has <件> --tree <树>… [--json <字段>]",
 			arity:    "any",
 			args:     []string{"件名（相对树根的相对路径 —— 形状不合口径 ⇒ 2）"},
@@ -36,7 +36,7 @@ func cmdtable_publish() []*command {
 			kind: "PublishSet",
 			// ★ 字段表必须写成 `[]string{…}` **字面量** —— 与上面 `net probe` / `publish tree has`
 			//   两条**同一条纪律**（契约脚本的 `FIELDS_RE` 只认字面量；抽成变量 = 该条被读成「没有字段表」）。
-			summary:  "「这件会不会发 + 哪一层拦的」**只读**读数（**免树** · 逐层现读判定链真源件复算 · 链真源读不到 ⇒ 8 · **不给结论**）· ★ **身份格 `caliber`（口径）不是可选投影格**：`--json` 里**必须点名**它，缺 ⇒ 2 `identity_cells_required`（缺口 `GAP-20260927-415`）",
+			summary:  "看某个件会不会发布、卡在哪一层（只读；逐层现读复算，读不到退 8 不给结论；--json 必须点名 caliber，缺退 2）",
 			usage:    "zerg publish set <仓内路径>… [--json <字段>]",
 			arity:    "any",
 			args:     []string{"仓内路径（相对仓根 —— 形状不合口径 ⇒ 2）"},
@@ -94,7 +94,7 @@ func cmdtable_publish() []*command {
 			//   三态门 + 原子落件；落**调用方给的路径** · 命令面不预设入仓）。
 			path:     []string{"publish", "accept"},
 			kind:     "PublishAccept",
-			summary:  "8 条收口验收逐条 rc AND（任一红 ⇒ 不收口 · 缺件/跑不动 ⇒ 2 不给结论）；真身 `family_publish_accept_native.go`（判据单一真源 = 任务单 ㈤v2）",
+			summary:  "收口前跑齐 8 条验收，全绿才收口（任一红则不收口；缺件或跑不动退 2）",
 			usage:    "zerg publish accept [--out <件>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			fields:   []string{"id", "title", "rc", "criteria"},
@@ -142,7 +142,7 @@ func cmdtable_publish() []*command {
 			// 只认字面量 · 同 `net probe`/`publish tree has` 那条纪律）。
 			path:        []string{"publish", "snapshot-self-test"},
 			kind:        "PublishSnapshotSelfTest",
-			summary:     "公开快照自测（**本地** · 把 `publish/ci/*.yml` 的 `run:` 步骤在公开快照目录上原样跑一遍 · 判据真源 = 那两件 yml · 真身 `family_publish_snapshot_native.go`；入口只转发）",
+			summary:     "在本机公开快照上原样跑 CI 两份 yml 里的步骤（判据真源就是那两份 yml）",
 			usage:       "zerg publish snapshot-self-test <快照目录> [--job <作业>] [--json <字段>]",
 			arity:       "any",
 			args:        []string{"快照目录（公开快照的根 —— 不是目录/不存在 ⇒ 2）"},
