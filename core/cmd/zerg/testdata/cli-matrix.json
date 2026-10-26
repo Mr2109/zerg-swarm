@@ -12985,6 +12985,55 @@
       "want_rc": 1,
       "want_stdout_bytes": 0,
       "why": "meta 读不到 ⇒ 不给业务行（stdout 0 字节）· 这是**虫族自己的错**（与子进程 rc 分家）"
+    },
+    {
+      "id": "cocoon/logs#缺茧 id",
+      "command": "cocoon logs",
+      "argv": [
+        "cocoon",
+        "logs"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "缺茧 id ⇒ 用法错（执行前判 · 零读盘）"
+    },
+    {
+      "id": "cocoon/logs#茧 id 非法",
+      "command": "cocoon logs",
+      "argv": [
+        "cocoon",
+        "logs",
+        "../x"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "茧 id 不许 . / .. / 路径分隔符 ⇒ 用法错"
+    },
+    {
+      "id": "cocoon/logs#茧不存在",
+      "command": "cocoon logs",
+      "argv": [
+        "cocoon",
+        "logs",
+        "zz-nope"
+      ],
+      "want_rc": 1,
+      "want_stdout_bytes": 0,
+      "why": "meta 读不到 ⇒ rc=1 且 stdouts 0 字节（不假绿）"
+    },
+    {
+      "id": "cocoon/logs#--tail 认不出",
+      "command": "cocoon logs",
+      "argv": [
+        "cocoon",
+        "logs",
+        "--tail",
+        "abc",
+        "zz-nope"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--tail` 只要正整数 ⇒ 认不出即用法错（执行前判）"
     }
   ],
   "tiers": {

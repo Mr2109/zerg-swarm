@@ -57,6 +57,17 @@ func cmdtable_cocoon() []*command {
 			run:      cmdCocoonClose,
 		},
 		{
+			path:     []string{"cocoon", "logs"},
+			kind:     "CocoonLogs",
+			summary:  "读一个茧的服务日志（只读：<茧目录>/logs/<服务>.log · `--tail N` 尾部 · `--follow` 持续跟）",
+			usage:    "zerg cocoon logs <id> [--tail <N>] [--follow] [--service <名>] [--json <字段>]",
+			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},
+			arity:    "any",
+			fields:   cocoonLogsFields,
+			endpoint: "本机：<状态根>/<id>/logs/<服务名>.log（只读 · 零写盘）",
+			run:      cmdCocoonLogs,
+		},
+		{
 			path:     []string{"cocoon", "inspect"},
 			kind:     "CocoonInspect",
 			summary:  "单个茧的现状（只读：meta + 后端能力面 + AI 注入面形状 · 令牌只出脱敏形）",

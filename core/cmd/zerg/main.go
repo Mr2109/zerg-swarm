@@ -1981,7 +1981,7 @@ func valueFlagName(a string) string {
 	//   `--producer` 三枚**幽灵死条目**从本表除去 —— 全包零引用 + 全部用法串零提及
 	//   = 给不存在的旗标发户口（门73 判据乙「多一处」）。同日门73 存量豁免表同步除名。
 	switch a {
-	case "--title", "--target", "--goal", "--evidence", "--rollback", "--by", "--stdin-json",
+	case "--title", "--target", "--goal", "--evidence", "--rollback", "--by", "--stdin-json", "--tail", "--service",
 		"--criterion", "--criterion-new", "--candidate", "--state",
 		// ★ 本枚（atlas B2 · T10）：「--stage」—— `atlas dead` 的阶段选择（sources 起）
 		// ★ 本枚（T12）：「--profile」—— 覆盖件路径（`atlas dead --stage cover` 消费它）

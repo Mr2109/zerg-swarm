@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 801,
-    "literal_sites": 1658,
+    "literals": 803,
+    "literal_sites": 1662,
     "non_literals": 15,
     "non_literal_sites": 97,
-    "sites_total": 1755
+    "sites_total": 1759
   },
   "literals": [
     {
@@ -339,7 +339,8 @@
         "core/cmd/zerg/family_cocoon_exec.go:197",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1279",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1620",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1779"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1779",
+        "core/cmd/zerg/family_cocoon_logs.go:122"
       ]
     },
     {
@@ -1149,7 +1150,8 @@
         "core/cmd/zerg/family_cocoon_exec.go:221",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1294",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1628",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1793"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1793",
+        "core/cmd/zerg/family_cocoon_logs.go:128"
       ]
     },
     {
@@ -3112,6 +3114,12 @@
       ]
     },
     {
+      "value": "no_logs",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_logs.go:135"
+      ]
+    },
+    {
       "value": "no_match",
       "sites": [
         "core/cmd/zerg/family_code.go:1515",
@@ -4700,6 +4708,12 @@
       "value": "service_not_alive",
       "sites": [
         "core/cmd/zerg/family_cocoon_lifecycle.go:953"
+      ]
+    },
+    {
+      "value": "service_not_found",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_logs.go:147"
       ]
     },
     {

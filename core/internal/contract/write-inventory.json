@@ -1034,6 +1034,19 @@
       "waiver": ""
     },
     {
+      "path": "cocoon logs",
+      "danger": "",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "只读面：读 <状态根>/<id>/logs/*.log，零写盘、不动进程（`--follow` 也只在内存里跟 offset）",
+      "waiver": ""
+    },
+    {
       "path": "cocoon ls",
       "danger": "",
       "opened": false,
