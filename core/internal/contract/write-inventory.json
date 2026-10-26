@@ -1086,6 +1086,19 @@
       "waiver": ""
     },
     {
+      "path": "cocoon status",
+      "danger": "",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "只读：读 meta ＋ kill(pid,0) ＋ 127.0.0.1:<宿主端口> dial（零写盘、不动进程）",
+      "waiver": ""
+    },
+    {
       "path": "cocoon verify",
       "danger": "",
       "opened": false,

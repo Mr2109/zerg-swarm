@@ -13034,6 +13034,41 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "`--tail` 只要正整数 ⇒ 认不出即用法错（执行前判）"
+    },
+    {
+      "id": "cocoon/status#缺茧 id",
+      "command": "cocoon status",
+      "argv": [
+        "cocoon",
+        "status"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "缺茧 id ⇒ 用法错（执行前判）"
+    },
+    {
+      "id": "cocoon/status#茧 id 非法",
+      "command": "cocoon status",
+      "argv": [
+        "cocoon",
+        "status",
+        "../x"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "茧 id 不许路径分隔符 ⇒ 用法错"
+    },
+    {
+      "id": "cocoon/status#茧不存在",
+      "command": "cocoon status",
+      "argv": [
+        "cocoon",
+        "status",
+        "zz-nope"
+      ],
+      "want_rc": 1,
+      "want_stdout_bytes": 0,
+      "why": "meta 读不到 ⇒ rc=1（判不了不当死）"
     }
   ],
   "tiers": {

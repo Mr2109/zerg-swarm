@@ -9,10 +9,10 @@
   },
   "counts": {
     "literals": 803,
-    "literal_sites": 1662,
+    "literal_sites": 1664,
     "non_literals": 15,
     "non_literal_sites": 97,
-    "sites_total": 1759
+    "sites_total": 1761
   },
   "literals": [
     {
@@ -340,7 +340,8 @@
         "core/cmd/zerg/family_cocoon_lifecycle.go:1279",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1620",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1779",
-        "core/cmd/zerg/family_cocoon_logs.go:122"
+        "core/cmd/zerg/family_cocoon_logs.go:122",
+        "core/cmd/zerg/family_cocoon_status.go:66"
       ]
     },
     {
@@ -1151,7 +1152,8 @@
         "core/cmd/zerg/family_cocoon_lifecycle.go:1294",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1628",
         "core/cmd/zerg/family_cocoon_lifecycle.go:1793",
-        "core/cmd/zerg/family_cocoon_logs.go:128"
+        "core/cmd/zerg/family_cocoon_logs.go:128",
+        "core/cmd/zerg/family_cocoon_status.go:73"
       ]
     },
     {

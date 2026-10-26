@@ -68,6 +68,17 @@ func cmdtable_cocoon() []*command {
 			run:      cmdCocoonLogs,
 		},
 		{
+			path:     []string{"cocoon", "status"},
+			kind:     "CocoonStatus",
+			summary:  "判服务**是否真活着**（phase 只作背景：pid 真在才算活，端口逐个 dial 作佐证）· 只读",
+			usage:    "zerg cocoon status <id> [--json <字段>]",
+			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},
+			arity:    "any",
+			fields:   cocoonStatusFields,
+			endpoint: "本机：<id>/meta.json ＋ kill(pid,0) ＋ 127.0.0.1:<宿主端口> dial（零写盘）",
+			run:      cmdCocoonStatus,
+		},
+		{
 			path:     []string{"cocoon", "inspect"},
 			kind:     "CocoonInspect",
 			summary:  "单个茧的现状（只读：meta + 后端能力面 + AI 注入面形状 · 令牌只出脱敏形）",
