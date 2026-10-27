@@ -103,6 +103,36 @@ type HandleReaper interface {
 	ReapPersisted(ctx context.Context, inst Instance, pids []int) error
 }
 
+// HandleReaperVerified — `HandleReaper` 的**防复用**加强面（幂等：收过再收返回 nil）。
+//
+// ★ 与 `HandleReaper` 的唯一差别是多一维 `starts`（= `meta.backend_pid_starts`：pid → 起时刻）。
+// 后端必须逐 pid 比对本进程**现读**的起时刻与 `starts` 里那一格，四种情形分开答：
+//
+//	① 两值都对上            ⇒ 这才是当初签出去的那个进程，可下刀；
+//	② 对不上（pid 被复用）   ⇒ **不杀**，返回 ErrReapIdentityUnverified；
+//	③ `starts` 里没有这个 pid（老 meta / 没记成）⇒ **不杀**，返回 ErrReapIdentityUnverified；
+//	④ 进程已经不在           ⇒ 幂等成功（无刀可下，不算拒收）。
+//
+// ✗ 不许在 ①②③ 任一情形「默认杀」：一句 `close` 不该能杀掉一个无关进程。
+// ★ 这个接口证明的是**身份同一**（还是那个进程），不是**父子归属**（谁起的它）。
+//
+//	归属的信任锚在「pid 由后端自己签发、并写进 meta」这条链上，本面只堵复用这一个洞。
+type HandleReaperVerified interface {
+	// ReapPersistedVerified — 按 meta 的「pid + 起时刻」收掉 inst 的进程（+ 茧根，若后端管）。
+	ReapPersistedVerified(ctx context.Context, inst Instance, pids []int, starts map[int]string) error
+}
+
+// PIDStartReporter — 可选面：后端签发 pid 时**同时**给出那个进程的起时刻（防 pid 复用那一维）。
+//
+// ★ 为什么必须由后端给：起时刻只有「刚把进程拉起来的那一方」能在 pid 还没被复用前读到。
+//
+//	控制面自己 `ps` 一次拿到的时刻与 pid 之间没有原子性，号若是复用的旧号，两边会一起错。
+type PIDStartReporter interface {
+	// InstancePIDStarts — pid → 起时刻（`ps -o lstart=` 原文，空白归一）。
+	// 只报此刻还活着、且本后端确实记过的 pid（没记成的不许瞎填）。
+	InstancePIDStarts(inst Instance) map[int]string
+}
+
 // CocoonDirSetter — 可选面：「茧目录」接线口（命令面把一个宿主目录交给后端当落点父目录）。
 //
 // ★ 为什么单开门：落点（NsjailBackend.BaseDir）是**部署参数**，不是后端的身份，所以
@@ -572,4 +602,10 @@ var (
 	// （茧与调用方同栈，没有端口映射这回事）。★ 不许拿它当「降级成功」用：
 	// 返回它就等于告诉调用方「这条链路不存在，别指望我」。
 	ErrBackendUnsupported = errors.New("cocoon: 后端不支持该操作")
+	// ErrReapIdentityUnverified — 跨进程收尾的**拒收**码：pid 对上了、起时刻没对上
+	// （或压根没记起时刻）⇒ 拒绝下刀。
+	//
+	// ★ 这是「拒绝」不是「失败」：**一个进程都没杀**。调用方必须把话说明白（哪个 pid、
+	//   为什么拒），✗ 不许在这里退回「那就按 pid 杀吧」—— 那正是本码存在的原因。
+	ErrReapIdentityUnverified = errors.New("cocoon: 进程身份未核实，拒绝下刀")
 )

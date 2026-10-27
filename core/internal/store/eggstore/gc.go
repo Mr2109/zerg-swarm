@@ -103,7 +103,8 @@ func (s *Store) GC(dryRun bool) (GCReport, error) {
 	}
 	for _, e := range deletable {
 		if strings.TrimSpace(e.Path) != "" {
-			if err := os.Remove(e.Path); err != nil && !os.IsNotExist(err) {
+			// ★ #93：fd 相对 unlinkat（同 `ReleaseExpansion`）。
+			if err := removeNoFollow(e.Path); err != nil && !os.IsNotExist(err) {
 				return rep, fmt.Errorf("真删卵 %s 失败（%s）：%w", e.Name, e.Path, err)
 			}
 		}

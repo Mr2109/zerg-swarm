@@ -299,6 +299,11 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		return gtRC
 	}
 	fmt.Fprintf(stderr, "%s: 快速档 rc=0 ✓（**索引面** · 日志 %s）⇒ 放行本次提交\n", progName, logDir)
+	if p, perr := issuePrecommitPass(logDir); perr == nil {
+		precommitPassPath = p
+		defer os.Remove(p)
+		fmt.Fprintf(stderr, "%s: 已发钩子通行证（单次 · 600s）⇒ 钩子不再重复跑快速档\n", progName)
+	}
 
 	// ⑥ 提交（信息走临时件 ⇒ 不经过 shell 转义；**不加 `--no-verify`**）
 	msgPath := filepath.Join(logDir, "commit-message.txt")
@@ -620,6 +625,7 @@ func runFastGate(root, matRoot, logDir string, fast bool, stderr io.Writer) (int
 // runGitCommit —— `git commit -F <件>`（**不加 `--no-verify`**）：输出原样打印、退码原样返回。
 func runGitCommit(root, msgPath string, stdout, stderr io.Writer) int {
 	cmd := exec.Command("git", "-C", root, "-c", "core.quotepath=false", "commit", "-F", msgPath)
+	cmd.Env = withPrecommitPassEnv(os.Environ())
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -1129,6 +1135,11 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	} else {
 		fmt.Fprintf(stderr, "%s: 快速档 rc=0 ✓（**索引面** · 日志 %s）⇒ 放行本次提交\n", progName, logDir)
 	}
+	if p, perr := issuePrecommitPass(logDir); perr == nil {
+		precommitPassPath = p
+		defer os.Remove(p)
+		fmt.Fprintf(stderr, "%s: 已发钩子通行证（单次 · 600s）⇒ 钩子不再重复跑快速档\n", progName)
+	}
 
 	// ⑤ 提交：点名件已在 ④ **暂存**（缺口 `GAP-20260927-79` 调序 —— 物化索引须先含内容；不再需要
 	// `git add -N` 意图登记）；pathspec 走 argv（`exec.Command` 经 fork/exec、不经 `sh -c`）。
@@ -1410,6 +1421,16 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 		return gtRC
 	}
 	fmt.Fprintf(stderr, "%s: 快速档 rc=0 ✓（临时索引面 · 日志 %s）⇒ 放行本次提交\n", progName, logDir)
+	// ★ 破环口（GAP-20261027-05 · 2026-10-27）：命令面这一趟已经把**同一索引面**的快速档跑过并通过，
+	// 钩子再跑一趟不但重复（每笔 +10 分钟），更致命的是**它不认 `--waive`** ⇒ 人签例外在钩子面前失效。
+	// 处置：发一枚**单次、短时**通行证（内容 = 本次日志目录），由后续 `git commit` 的子进程环境带给钩子；
+	// 钩子核到「文件在 + 内容非空 + 不超过 600 秒 + 与本次 OUT 同一目录」才跳过，核不到照旧自己跑。
+	// 通行证用完即删（钩子负责），命令面退出前也会兜底删。
+	if p, perr := issuePrecommitPass(logDir); perr == nil {
+		precommitPassPath = p
+		defer os.Remove(p)
+		fmt.Fprintf(stderr, "%s: 已发钩子通行证（单次 · 600s · 内容=日志目录）⇒ 钩子不再重复跑快速档\n", progName)
+	}
 
 	// ⑧ 提交：用**临时索引** commit（★ 真索引一字不动 ⇒ 别人的暂存原样保留）
 	msgPath := filepath.Join(logDir, "commit-message.txt")
@@ -1551,10 +1572,44 @@ func materializeTempIndex(root, indexFile string) (string, error) {
 	return dir, nil
 }
 
+// precommitPassPath —— 本进程刚跑过快速档并通过时，给钩子的**单次通行证**路径（空 = 没跑过）。
+var precommitPassPath string
+
+// withPrecommitPassEnv —— 把「命令面刚验过的通行证」带给 git 子进程（钩子据此跳过重复跑）。
+// 没有通行证 ⇒ 原样返回（钩子照旧自己跑，fail-closed）。
+func withPrecommitPassEnv(env []string) []string {
+	if precommitPassPath == "" {
+		return env
+	}
+	return append(env, "ZERG_PRECOMMIT_PASS="+precommitPassPath)
+}
+
+// issuePrecommitPass 发一枚单次通行证：内容 = 本次门禁日志目录。
+// 钩子核验「文件存在 ∧ 内容非空 ∧ 距写入 ≤600s ∧ 与它自己的 OUT 同一目录」才跳过；
+// 任何一条不满足 ⇒ 钩子照旧自己跑门（fail-closed：宁可多跑一趟，不可漏跑）。
+func issuePrecommitPass(logDir string) (string, error) {
+	f, err := os.CreateTemp("", "zerg-precommit-pass-*")
+	if err != nil {
+		return "", err
+	}
+	name := f.Name()
+	if _, werr := f.WriteString(logDir); werr != nil {
+		f.Close()
+		os.Remove(name)
+		return "", werr
+	}
+	if cerr := f.Close(); cerr != nil {
+		os.Remove(name)
+		return "", cerr
+	}
+	return name, nil
+}
+
 // runGitCommitIndex —— 用**临时索引**提交（`GIT_INDEX_FILE`）⇒ 真索引一字不动（**不加 `--no-verify`**）。
 func runGitCommitIndex(root, indexFile, msgPath string, stdout, stderr io.Writer) int {
 	cmd := exec.Command("git", "-C", root, "-c", "core.quotepath=false", "commit", "-F", msgPath)
-	cmd.Env = append(stripGitIndexFace(os.Environ()), "GIT_INDEX_FILE="+indexFile)
+	env := append(stripGitIndexFace(os.Environ()), "GIT_INDEX_FILE="+indexFile)
+	cmd.Env = withPrecommitPassEnv(env)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -1608,6 +1663,7 @@ func runGitCommitOnly(root, msgPath string, paths []string, stdout, stderr io.Wr
 	args := append([]string{"-C", root, "commit", "--only", "-F", msgPath, "--"}, paths...)
 	// ★ 同上：`-c core.quotepath=false` 补在 `args`（首项 `-C`）**之前** ⇒ 仍在子命令之前。
 	cmd := exec.Command("git", append([]string{"-c", "core.quotepath=false"}, args...)...)
+	cmd.Env = withPrecommitPassEnv(os.Environ())
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {

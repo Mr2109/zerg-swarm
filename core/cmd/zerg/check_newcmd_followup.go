@@ -461,10 +461,21 @@ type cnfEntry struct {
 	run  string
 }
 
+// cnfReadWhy —— 命令树取数面自证不过时的具体理由（进 rc=2 判词 ⇒ 负控看得见「为什么看不到命令」）。
+// 只在 `cnfParseTree` / `cnfParseUsages` 里由共用件的 `ctwVerifyReadFace` 写。
+var cnfReadWhy string
+
 func cnfParseTree(root string) ([]cnfEntry, int, bool) {
+	// ★ 取数面**自证**（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：读面为空 / 装配面残缺 /
+	//   自树时静态条数 ≠ 运行时 `len(commands)` ⇒ 不给结论（rc=2 且点名理由）。✗ 本门不自己判取数面。
+	if why := ctwVerifyReadFace(root); why != "" {
+		cnfReadWhy = why
+		return nil, 0, false
+	}
 	// ★ 拆件后（GAP-20261011-03）：表在 cmdtable_*.go，读合成真源。
 	src, err := readCmdTreeSynth(root)
 	if err != nil {
+		cnfReadWhy = err.Error()
 		return nil, 0, false
 	}
 	start := strings.Index(src, "commands = []*command{")
@@ -680,6 +691,11 @@ func cnfValueForm(usage string, pos int) bool {
 }
 
 func cnfParseUsages(root string) (map[string]cnfUsage, bool) {
+	// ★ 取数面自证（共用件 `cmdtree_sources.go`）：读面为空 / 残缺 / 自树条数不等 ⇒ 不给结论。
+	if why := ctwVerifyReadFace(root); why != "" {
+		cnfReadWhy = why
+		return nil, false
+	}
 	// ★ 拆件后（GAP-20261011-03）：表在 cmdtable_*.go，读合成真源（形状与拆件前同构）。
 	src, err := readCmdTreeSynth(root)
 	if err != nil {
@@ -999,7 +1015,11 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 
 	tree, mForms, got := cnfParseTree(root)
 	if !got {
-		return 2, []string{"[不给结论] 取不到命令树块 `commands = []*command{`（前置缺件）⇒ rc=2（不许当绿）"}
+		why := "[不给结论] 取不到命令树块 `commands = []*command{`（前置缺件）⇒ rc=2（不许当绿）"
+		if cnfReadWhy != "" {
+			why += "：命令树取数面自证不过 —— " + cnfReadWhy // 空装配 / 装配面残缺 / 自树条数不等
+		}
+		return 2, []string{why}
 	}
 	if tree == nil {
 		return 2, []string{"[不给结论] 命令树块解析失败 ⇒ rc=2"}

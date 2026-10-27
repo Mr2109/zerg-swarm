@@ -96,6 +96,12 @@ const (
 	CodeBadRequest = "bad_request"
 	// CodeInternal — handler 报错（原因不回给对端，只进 ErrorHook）。
 	CodeInternal = "internal"
+	// CodeAuditBlocked — 审计写不进 ⇒ **这次没执行**（#87 的拒执面）。
+	//
+	// ★ 它必须是一个**独立的码**而不是 internal：对端要能分清「执行了但内部出错」
+	//   与「压根没执行」，否则一次审计面故障会被读成一次业务失败，重试语义全错。
+	// ★ 它只说这一件事（审计不可用 ⇒ 未执行），不带任何审计细节（路径、errno、err 文本）。
+	CodeAuditBlocked = "audit_blocked"
 )
 
 var (
@@ -127,6 +133,11 @@ var (
 	// ErrSocketPathTooLong — socket 路径超过内核 sun_path 容量（超了只会得到
 	// 一句 `bind: invalid argument`，看不出真因）。
 	ErrSocketPathTooLong = errors.New("cocoon: broker socket 路径过长")
+	// ErrAuditUnwritable — 审计这一行没落下去（#87：写操作的**拒执**依据）。
+	//
+	// ★ 它是「拒执」而不是「记一笔就算了」的原因：审计是写操作的**唯一事后凭据**。
+	//   一行丢失 = 一次动了状态的调用在盘上不存在 —— 那比拒绝一次请求贵得多。
+	ErrAuditUnwritable = errors.New("cocoon: 审计不可写")
 )
 
 // ── 帧 ────────────────────────────────────────────────────────────────
@@ -176,6 +187,13 @@ type OpSpec struct {
 	Name string
 	// Privileged — 高权操作：除令牌外**还**要求对端身份 strong（weak ⇒ 拒）。
 	Privileged bool
+	// ReadOnly — 这次操作**不动状态**（只读面）：审计写不进时仍放行。
+	//
+	// ★ 缺省 false = 按「写」判 —— fail-closed：忘了标的 op 会被**当成写**（要求审计先落盘），
+	//   而不是被当成只读（放行一次无凭据的写）。标错方向的代价只有「多拒一次读」。
+	// ★ 只读面为什么可以放行：它不改任何状态，丢了记录等于丢了一条"看过什么"，
+	//   而不是丢了一次"改了什么"。把这些请求也一并拒掉，会让审计故障升级成"整个茧失联"。
+	ReadOnly bool
 	// Validate — 参数 schema 校验（nil = 只要求是合法 JSON 对象）。
 	// ★ 它跑在**授权之后**：授权不看参数内容，参数只是"这次授权要执行的那个具体形状"。
 	Validate func(args json.RawMessage) error
@@ -279,7 +297,24 @@ type AuditLine struct {
 	MS int64 `json:"ms"`
 	// PeerConfidence — 对端身份强度（strong|weak|none）。
 	PeerConfidence string `json:"peer_confidence"`
+	// Phase — 行相位（#87）：空 = 一行一结论（只读面 / 结果行 / 老口径，键表仍是六个）；
+	// `begin` = **写操作的意图行**，在 handler 动手之前落盘。
+	//
+	// ★ 为什么必须有一行"意图"：审计只能在**动手之前**证「写不进去」——
+	//   等 handler 跑完再写就晚了（那时拒绝已经没有意义）。所以写操作是两行：
+	//   `phase=begin`（ok=false，结果未定）→ 执行 → 结果行（无 phase）。
+	// ★ 反过来，盘上只有 begin 没有结果行 ⇒ 那次调用**执行了但结局未记录**，
+	//   这正是要让人一眼看见的形态（比一行都没有强）。
+	Phase string `json:"phase,omitempty"`
 }
+
+// 审计行相位（#87）。
+const (
+	// auditPhaseBegin — 写操作的意图行（动手之前）。
+	auditPhaseBegin = "begin"
+	// auditPhaseEnd — 结果行（老口径：省略 phase 键，键表不变）。
+	auditPhaseEnd = ""
+)
 
 // ── Broker ────────────────────────────────────────────────────────────
 
@@ -305,6 +340,12 @@ type Broker struct {
 	// ErrorHook — handler 报错的服务端出口（**细节只走这里**，不进 wire）。
 	ErrorHook func(inst, op string, err error)
 
+	// AIWarn — 模型/端点解析的**降级明告**落点（P2；nil ⇒ os.Stderr）。
+	//
+	// ★ 与 `Audit` 分开：审计是"发生了什么"，明告是"我在用什么缺省、为什么"。
+	//   同一条流会让审计行形被警告污染（审计件按行 JSON 解）。
+	AIWarn io.Writer
+
 	// HTTPOptions — 茧内 AI 回环面的配置（Addr / Upstream / Model…，见 broker_http.go）。
 	//
 	// ★ 它和 Tokens / Ops 同档：是**配置**，不是行为开关。没调 `ListenHTTP` 的调用方
@@ -322,6 +363,9 @@ type Broker struct {
 	// ★ 与 unix 面共用一把 mu：两条面的启停必须原子地「一起有、一起没有」。
 	http    *httpFace
 	httpErr error
+	// aiUnix — 茧内 AI 的 **unix socket 面**（`ListenAIUnix` 建 · `Close` 收 · nil = 没开）。
+	// ★ 与 http 面同一个 handler、同一份解析配置；只是传输不同（见 broker_ai_unix.go）。
+	aiUnix *aiUnixFace
 
 	auditMu sync.Mutex
 }
@@ -528,6 +572,9 @@ func (b *Broker) Close() error {
 	// ★ 先收 HTTP 面：它的在飞请求可能正卡在上游，别让 unix 面的收工等它（两条面各自收，
 	// 合起来的语义仍是「Close 之后这个 broker 一条面都不通」）。
 	b.closeHTTP()
+	// AI 的 unix socket 面同理，且要**删件**：留一个 0600 的孤儿 socket 在盘上，
+	// 下一次启动的 `clearStaleSocket` 会拨一次再清 —— 那是可以省掉的一轮。
+	b.closeAIUnix()
 
 	if ln != nil {
 		if cerr := ln.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
@@ -549,25 +596,47 @@ func (b *Broker) isClosed() bool {
 
 // ── 单请求处理 ────────────────────────────────────────────────────────
 
-// serveConn — 读一行 → 授权 → 校验参数 → 执行 → 写一行。
+// serveConn — 读一行 → 授权 → 校验参数 → **审计闸** → 执行 → 写一行。
 //
 // ★ 次序是**审计先写、响应后写**：客户端拿到响应的那一刻，这一行的审计一定已经在盘上。
 // 反过来（先回响应、后写审计）会留一个窗口 —— 响应到了、审计丢了，事后查不出这次调用。
+// ★ #87 补上的是这条次序的**另一半**：写操作的审计行不是"跑完再记"，而是**动手前先落盘**
+// （见 dispatch 的审计闸）。落不下去 ⇒ 这次调用根本不该发生 ⇒ 拒执。
 func (b *Broker) serveConn(ctx context.Context, conn *net.UnixConn) {
 	defer conn.Close()
 
 	peer := b.peerOf(conn)
 	start := b.now()
-	resp, inst, op, ok := b.dispatch(ctx, conn, peer)
-	b.audit(start, inst, op, ok, peer)
-	b.respond(conn, resp)
+	out := b.dispatch(ctx, conn, peer, start)
+	if !out.skipAudit {
+		// ★ 结果行写失败在这一步之后**无法挽回**（handler 已经跑过了）。写操作的可写性
+		//   已经由意图行先证过；这里能做的是把失败喊出来（明告），而不是静默吞掉。
+		if err := b.auditWrite(start, out.inst, out.op, out.ok, peer, auditPhaseEnd); err != nil {
+			b.reportAuditFailure(out.inst, out.op, err)
+		}
+	}
+	b.respond(conn, out.resp)
 }
 
-// dispatch — 一次请求的全部判定，返回（响应, 审计用的 inst/op, 是否成功）。
+// opOutcome — dispatch 的单一出口：响应 + 审计要素 + 「结果行还该不该写」。
+//
+// ★ 用结构体而不是五元组返回值：`skipAudit` 的零值是「写」（与拒执路径这唯一的例外同形），
+//
+//	调用方不必去记一个布尔的方向。
+type opOutcome struct {
+	resp brokerResponse
+	inst string
+	op   string
+	ok   bool
+	// skipAudit — 只给拒执路径：审计面已经明确报过「写不进」，不必再补一条注定也写不进的记录。
+	skipAudit bool
+}
+
+// dispatch — 一次请求的全部判定，返回（响应, 审计要素）。
 // 拆出来是为了让"审计先于响应"这条次序在代码形状上就成立（单一出口）。
-func (b *Broker) dispatch(ctx context.Context, conn *net.UnixConn, peer PeerIdentityRecord) (brokerResponse, string, string, bool) {
-	fail := func(code string) (brokerResponse, string, string, bool) {
-		return brokerResponse{OK: false, Code: code}, "", "", false
+func (b *Broker) dispatch(ctx context.Context, conn *net.UnixConn, peer PeerIdentityRecord, start time.Time) opOutcome {
+	fail := func(code string) opOutcome {
+		return opOutcome{resp: brokerResponse{OK: false, Code: code}}
 	}
 
 	_ = conn.SetReadDeadline(b.now().Add(connReadTimeout))
@@ -581,7 +650,7 @@ func (b *Broker) dispatch(ctx context.Context, conn *net.UnixConn, peer PeerIden
 	}
 	inst, op := req.Inst, req.Op
 	if strings.TrimSpace(inst) == "" || strings.TrimSpace(op) == "" {
-		return brokerResponse{OK: false, Code: CodeBadRequest}, inst, op, false
+		return opOutcome{resp: brokerResponse{OK: false, Code: CodeBadRequest}, inst: inst, op: op}
 	}
 
 	spec, known := b.lookupOp(op)
@@ -602,37 +671,55 @@ func (b *Broker) dispatch(ctx context.Context, conn *net.UnixConn, peer PeerIden
 		if errors.Is(aerr, ErrUnauthorized) || errors.Is(aerr, ErrTokenManagerNil) || errors.Is(aerr, ErrEmptyInstanceID) {
 			code = CodeUnauthorized
 		}
-		return brokerResponse{OK: false, Code: code}, inst, op, false
+		return opOutcome{resp: brokerResponse{OK: false, Code: code}, inst: inst, op: op}
 	}
 
 	// ② 授权过了才谈"这个 op 存不存在"。
 	if !known {
-		return brokerResponse{OK: false, Code: CodeUnknownOp}, inst, op, false
+		return opOutcome{resp: brokerResponse{OK: false, Code: CodeUnknownOp}, inst: inst, op: op}
 	}
 
 	// ③ 参数按**该操作自己的** schema 校验（未知字段拒 ⇒ 偷加 flag 进不来）。
 	if spec.Validate != nil {
 		if verr := spec.Validate(req.Args); verr != nil {
-			return brokerResponse{OK: false, Code: CodeBadRequest}, inst, op, false
+			return opOutcome{resp: brokerResponse{OK: false, Code: CodeBadRequest}, inst: inst, op: op}
 		}
 	}
 
-	// ④ 执行。
+	// ④ 审计闸（#87）：**写操作**在动手之前把意图行落盘；落不下去 ⇒ 拒执。
+	//
+	// ★ 为什么闸口在授权/校验之后：授权不过的请求本来就不执行，替它写意图行只是把审计
+	//   撑大；而"要执行但没凭据"才是这一闸要挡的那一格。
+	// ★ 为什么是 begin 行而不是"先试写一行再删"：审计是 append-only 的流水，
+	//   写进去就是事实；一行 begin 加一次执行，比"试探 + 回滚"更接近盘上真发生的事。
+	if !spec.ReadOnly {
+		if aerr := b.auditWrite(start, inst, op, false, peer, auditPhaseBegin); aerr != nil {
+			b.reportAuditFailure(inst, op, aerr)
+			return opOutcome{
+				resp:      brokerResponse{OK: false, Code: CodeAuditBlocked},
+				inst:      inst,
+				op:        op,
+				skipAudit: true,
+			}
+		}
+	}
+
+	// ⑤ 执行。
 	res, herr := spec.Handle(ctx, b, OpRequest{Inst: inst, Args: req.Args})
 	if herr != nil {
 		if b.ErrorHook != nil {
 			b.ErrorHook(inst, op, herr)
 		}
-		return brokerResponse{OK: false, Code: CodeInternal}, inst, op, false
+		return opOutcome{resp: brokerResponse{OK: false, Code: CodeInternal}, inst: inst, op: op}
 	}
 	raw, merr := json.Marshal(res)
 	if merr != nil {
 		if b.ErrorHook != nil {
 			b.ErrorHook(inst, op, merr)
 		}
-		return brokerResponse{OK: false, Code: CodeInternal}, inst, op, false
+		return opOutcome{resp: brokerResponse{OK: false, Code: CodeInternal}, inst: inst, op: op}
 	}
-	return brokerResponse{OK: true, Result: raw}, inst, op, true
+	return opOutcome{resp: brokerResponse{OK: true, Result: raw}, inst: inst, op: op, ok: true}
 }
 
 // respond — 写一行响应。★ 结果先过 `ScrubResponse`（T5 的回显擦除）：
@@ -656,8 +743,21 @@ func (b *Broker) respond(conn *net.UnixConn, resp brokerResponse) {
 	_, _ = conn.Write(out)
 }
 
-// audit — 写一行审计（无令牌、无 args、无真值）。
+// audit — 写一行审计（无令牌、无 args、无真值）。失败只喊不拒（HTTP 面与老调用点用这一条）。
 func (b *Broker) audit(start time.Time, inst, op string, ok bool, peer PeerIdentityRecord) {
+	if err := b.auditWrite(start, inst, op, ok, peer, auditPhaseEnd); err != nil {
+		b.reportAuditFailure(inst, op, err)
+	}
+}
+
+// auditWrite — 写一行审计，**把写失败交回调用方**（#87 的拒执依据就在这里）。
+//
+// ★ 为什么返回值不能吞：本行是「这次调用发生过」的唯一凭据。吞掉它等于让一次写操作
+//
+//	在盘上不存在 —— 而调用方（dispatch 的审计闸）正是唯一还来得及拦下这次执行的地方。
+//
+// ★ 仍然只在 auditMu 内写：并发请求的行不许互相穿插（一行一条 JSON 的前提）。
+func (b *Broker) auditWrite(start time.Time, inst, op string, ok bool, peer PeerIdentityRecord, phase string) error {
 	line := AuditLine{
 		TS:             start.UTC().Format(time.RFC3339Nano),
 		Inst:           auditField(inst),
@@ -665,10 +765,11 @@ func (b *Broker) audit(start time.Time, inst, op string, ok bool, peer PeerIdent
 		OK:             ok,
 		MS:             b.now().Sub(start).Milliseconds(),
 		PeerConfidence: string(peer.ConfidenceOrNone()),
+		Phase:          phase,
 	}
 	body, err := json.Marshal(line)
 	if err != nil {
-		return
+		return fmt.Errorf("%w（序列化失败: %v）", ErrAuditUnwritable, err)
 	}
 	body = append(body, '\n')
 
@@ -678,7 +779,24 @@ func (b *Broker) audit(start time.Time, inst, op string, ok bool, peer PeerIdent
 	}
 	b.auditMu.Lock()
 	defer b.auditMu.Unlock()
-	_, _ = w.Write(body)
+	if _, werr := w.Write(body); werr != nil {
+		return fmt.Errorf("%w（%v）", ErrAuditUnwritable, werr)
+	}
+	return nil
+}
+
+// reportAuditFailure — 「审计写不进」的明告（#87）。
+//
+// ★ 两条出口的分工：ErrorHook 在（服务自己装了出口）⇒ 交它；否则落 stderr（**不静默丢**，
+//
+//	与 Audit 缺省落 stderr 同一口径）。细节只走这里，wire 上只有 audit_blocked 这个码。
+func (b *Broker) reportAuditFailure(inst, op string, err error) {
+	if b.ErrorHook != nil {
+		b.ErrorHook(inst, op, err)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "cocoon: broker 审计不可写（inst=%q op=%q）⇒ %v\n",
+		auditField(inst), auditField(op), err)
 }
 
 // lookupOp — 注册表查询（nil 注册表 ⇒ 什么都不在册）。
@@ -783,8 +901,10 @@ func DefaultOps() *OpRegistry {
 	_ = r.Register(OpSpec{
 		Name:       "code.show",
 		Privileged: false,
-		Validate:   validateCodeShow,
-		Handle:     handleCodeShow,
+		// 只读面：本桩不读盘、不改任何状态 ⇒ 审计不可写时仍放行（见 OpSpec.ReadOnly）。
+		ReadOnly: true,
+		Validate: validateCodeShow,
+		Handle:   handleCodeShow,
 	})
 	_ = r.Register(OpSpec{
 		Name:       "ai.request",

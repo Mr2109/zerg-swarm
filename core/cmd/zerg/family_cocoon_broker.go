@@ -87,14 +87,25 @@ const (
 
 // cocoonBrokerFields —— `--json` 可取的全部字段（`status` 至少含 addr/pid/upstream/model）。
 var cocoonBrokerFields = []string{"state", "addr", "addr_source", "pid", "upstream", "model",
+	// ★ P2：`model_source` 回答的是"这个模型名是谁给的"（option / env:… / live:… / builtin）。
+	// 没有它，`builtin` 与 `live` 两档在机器面上长得一模一样 —— 而这一格正是"换模型只改
+	// 配置"这条路唯一的验收证据。
+	"model_source", "ai_socket",
 	"health", "pid_file", "log"}
 
 // ── 落点 ────────────────────────────────────────────────────────────────
 
-func cocoonBrokerDir() string       { return filepath.Join(statepath.Dir(), "broker") }
-func cocoonBrokerPIDFile() string   { return filepath.Join(cocoonBrokerDir(), "broker.pid") }
-func cocoonBrokerStateFile() string { return filepath.Join(cocoonBrokerDir(), "broker.json") }
-func cocoonBrokerLogFile() string   { return filepath.Join(cocoonBrokerDir(), "broker.log") }
+func cocoonBrokerDir() string { return filepath.Join(statepath.Dir(), "broker") }
+
+// cocoonAISocketHostPath — AI 面 unix socket 的**宿主**落点（`<状态目录>/broker/ai.sock`）。
+//
+// ★ 一处算：broker 的 bind 与茧内的 `ZERG_AI_SOCKET` 必须指同一个文件 —— 两处各拼一次，
+//
+//	就会出现"broker 绑 A、茧连 B"（T4 的 ECONNREFUSED 就是这么来的，这次换成了 socket）。
+func cocoonAISocketHostPath() (string, error) { return cocoon.AISocketPath(statepath.Dir()) }
+func cocoonBrokerPIDFile() string             { return filepath.Join(cocoonBrokerDir(), "broker.pid") }
+func cocoonBrokerStateFile() string           { return filepath.Join(cocoonBrokerDir(), "broker.json") }
+func cocoonBrokerLogFile() string             { return filepath.Join(cocoonBrokerDir(), "broker.log") }
 
 // cocoonBrokerState —— 落盘的运行态（由**子进程**在 `ListenHTTP` 成功之后写，`stop`/`status` 只读）。
 type cocoonBrokerState struct {
@@ -103,8 +114,14 @@ type cocoonBrokerState struct {
 	AddrSource string `json:"addr_source"`
 	Upstream   string `json:"upstream"`
 	Model      string `json:"model"`
-	StartedAt  string `json:"started_at"`
-	Exe        string `json:"exe"`
+	// ModelSource — 模型 id 的**真来源**（option / env:… / live:… / builtin）。
+	// ★ 由 `start`（现读档）写进状态件：子进程的 `/health` 只会说"启动者告诉我的"，
+	// 那一条链的源头在这里。
+	ModelSource string `json:"model_source,omitempty"`
+	// Socket — AI unix socket 面（P2；空 = 本档没开）。
+	Socket    string `json:"ai_socket,omitempty"`
+	StartedAt string `json:"started_at"`
+	Exe       string `json:"exe"`
 }
 
 // ── 运行态读写 ──────────────────────────────────────────────────────────
@@ -253,10 +270,11 @@ func cocoonBrokerOwnerText(addr string) string {
 
 // cocoonBrokerHealthRow —— `/health` 的一行读数（`ok` 为真才算「这一面真在服务」）。
 type cocoonBrokerHealthRow struct {
-	OK       bool
-	Backend  string
-	Model    string
-	Upstream string
+	OK          bool
+	Backend     string
+	Model       string
+	ModelSource string
+	Upstream    string
 }
 
 // cocoonBrokerHealth —— 现拨 `/health`；`ok=false` 且 err 非 nil 才表示「拨不到」。
@@ -274,10 +292,11 @@ func cocoonBrokerHealth(addr string) (cocoonBrokerHealthRow, error) {
 	}
 	defer resp.Body.Close()
 	var body struct {
-		OK       bool   `json:"ok"`
-		Backend  string `json:"backend"`
-		Model    string `json:"model"`
-		Upstream string `json:"upstream"`
+		OK          bool   `json:"ok"`
+		Backend     string `json:"backend"`
+		Model       string `json:"model"`
+		ModelSource string `json:"model_source"`
+		Upstream    string `json:"upstream"`
 	}
 	dec := json.NewDecoder(io.LimitReader(resp.Body, 64<<10))
 	if derr := dec.Decode(&body); derr != nil {
@@ -286,7 +305,8 @@ func cocoonBrokerHealth(addr string) (cocoonBrokerHealthRow, error) {
 	if resp.StatusCode != http.StatusOK {
 		return cocoonBrokerHealthRow{}, fmt.Errorf("/health 回了 %d（要 200）", resp.StatusCode)
 	}
-	return cocoonBrokerHealthRow{OK: body.OK, Backend: body.Backend, Model: body.Model, Upstream: body.Upstream}, nil
+	return cocoonBrokerHealthRow{OK: body.OK, Backend: body.Backend, Model: body.Model,
+		ModelSource: body.ModelSource, Upstream: body.Upstream}, nil
 }
 
 // ── 配置解析（与 broker 面同一个真源）────────────────────────────────────
@@ -296,27 +316,51 @@ type cocoonBrokerConfig struct {
 	Addr       string
 	AddrSource string
 	Upstream   string
-	Model      string
+	// UpstreamSource — 上游是谁给的（option / env:ZERG_AI_UPSTREAM / builtin）。
+	UpstreamSource string
+	Model          string
+	ModelSource    string
+	// Advisories — 解析期降级明告（已带「警告：」前缀；调用方逐条打 stderr）。
+	Advisories []string
 	Token      string // 真值：只在 serve 档用，✗ 不进任何输出/落盘
 }
 
 // cocoonBrokerResolve — 一处算全（addr 走 `cocoon.ResolveBrokerAddr`、上游走 `cocoon.ResolveAIUpstream`）。
-func cocoonBrokerResolve() (cocoonBrokerConfig, error) {
+func cocoonBrokerResolve(probeLive bool) (cocoonBrokerConfig, error) {
 	var cfg cocoonBrokerConfig
 	addr, source, aerr := cocoon.ResolveBrokerAddr()
 	if aerr != nil {
 		return cfg, aerr
 	}
-	up, uerr := cocoon.ResolveAIUpstream("")
-	if uerr != nil {
-		return cfg, uerr
+	// ★ 模型/上游**不再直读静态表**（P2）：`ResolveAI` 现读 env，`probeLive` 时再现读上游
+	// `/v1/models`；读不到 ⇒ 回落内置**并产出明告**（`cfg.Advisories`）。
+	// `probeLive=false` 的档（`--dry-run` / `stop`）：干跑零副作用，不许拨号。
+	res, rerr := cocoon.ResolveAI(context.Background(), cocoon.AIResolveRequest{
+		SkipLive: !probeLive,
+	}, nil)
+	if rerr != nil {
+		return cfg, rerr
 	}
 	cfg.Addr = addr
 	cfg.AddrSource = source
-	cfg.Upstream = up
-	cfg.Model = cocoon.DefaultCocoonAIModel
+	cfg.Upstream = res.Upstream
+	cfg.UpstreamSource = res.UpstreamSource
+	cfg.Model = res.Model
+	cfg.ModelSource = res.ModelSource
+	cfg.Advisories = res.AdvisoryLines()
 	cfg.Token = strings.TrimSpace(os.Getenv(cocoonBrokerTokenEnv))
 	return cfg, nil
+}
+
+// cocoonBrokerAdvise — 把解析期降级明告逐条打到 stderr（**每条一行**，便于判据数行）。
+//
+// ★ 为什么每条命令面都要调：降级是"这台机上现在用的东西与配置不一致"，
+//
+//	只在 start 里喊、status 里不喊，运维看 status 就永远看不出这件事。
+func cocoonBrokerAdvise(stderr io.Writer, cfg cocoonBrokerConfig) {
+	for _, a := range cfg.Advisories {
+		fmt.Fprintf(stderr, "%s: %s\n", progName, a)
+	}
 }
 
 // ── 入口 ────────────────────────────────────────────────────────────────
@@ -354,7 +398,9 @@ func cmdCocoonBroker(inv *invocation, stdout, stderr io.Writer) int {
 
 func cocoonBrokerStartCmd(inv *invocation, stdout, stderr io.Writer) int {
 	var human strings.Builder
-	cfg, cerr := cocoonBrokerResolve()
+	// ★ `--dry-run` ⇒ 不探上游（干跑零副作用）；真起 ⇒ 现读上游模型表。
+	cfg, cerr := cocoonBrokerResolve(!inv.dryRun)
+	cocoonBrokerAdvise(stderr, cfg)
 	if cerr != nil {
 		inv.setErr("usage", "broker_config_invalid", cerr.Error())
 		fmt.Fprintf(stderr, "%s: broker 配置算不出来（地址旋钮 %s／%s 或上游 %s 非法）：%v ⇒ 退码 2\n",
@@ -508,7 +554,9 @@ func cocoonBrokerStartCmd(inv *invocation, stdout, stderr io.Writer) int {
 // → `ServeHTTPFace` 直到 SIGTERM/SIGINT。★ 状态件在 bind **之后**写 ⇒ 「有 pid 件」意味着
 // 「这一面真绑上了」，不是「进程起来了」。
 func cocoonBrokerServe(inv *invocation, stdout, stderr io.Writer) int {
-	cfg, cerr := cocoonBrokerResolve()
+	// ★ 真服务进程**现读**上游模型表（`probeLive=true`）：它才是 `/health` 被问的那一端，
+	// 报一个"启动者猜的"模型没有意义。读不到 ⇒ 明告 + 内置（不静默）。
+	cfg, cerr := cocoonBrokerResolve(true)
 	if cerr != nil {
 		fmt.Fprintf(stderr, "%s: broker 配置算不出来：%v\n", progName, cerr)
 		return exitUsage
@@ -526,13 +574,27 @@ func cocoonBrokerServe(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: broker 绑不上 %s：%v\n", progName, cfg.Addr, lerr)
 		return exitFail
 	}
+	// ── AI 面第二条传输：unix socket（P2 · bridge-offline）──────────────────
+	// ★ 必须在 `ListenHTTP` 之后（两面共用同一份解析配置）；绑不上**不**让 broker 起不来
+	//   —— 回环 TCP 面照旧服务（本机 / `net=host` 档仍可用），但要在 stderr 说清
+	//   "断网茧这一档没了"，并且状态件里 socket 记空（`status` 因此不会谎报有 socket）。
+	sockPath, serr := cocoonAISocketHostPath()
+	socketBound := ""
+	if serr != nil {
+		fmt.Fprintf(stderr, "%s: AI socket 路径算不出来（断网茧将只能走 net=host）：%v\n", progName, serr)
+	} else if bound, berr := b.ListenAIUnix(sockPath); berr != nil {
+		fmt.Fprintf(stderr, "%s: AI socket 面没开（%s）：%v ⇒ 断网茧（net=none）内连不上模型面\n", progName, sockPath, berr)
+	} else {
+		socketBound = bound
+	}
 	defer func() { _ = b.Close() }()
 
 	pid := os.Getpid()
 	exe, _ := os.Executable()
 	st := &cocoonBrokerState{
 		PID: pid, Addr: actual, AddrSource: cfg.AddrSource, Upstream: cfg.Upstream,
-		Model: cfg.Model, StartedAt: time.Now().UTC().Format(time.RFC3339), Exe: exe,
+		Model: cfg.Model, ModelSource: cfg.ModelSource, Socket: socketBound,
+		StartedAt: time.Now().UTC().Format(time.RFC3339), Exe: exe,
 	}
 	if werr := cocoonBrokerWriteState(st); werr != nil {
 		fmt.Fprintf(stderr, "%s: 写 broker 状态件失败（%s）：%v\n", progName, cocoonBrokerStateFile(), werr)
@@ -545,8 +607,12 @@ func cocoonBrokerServe(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}()
 
-	fmt.Fprintf(stderr, "%s: broker 前台服务 pid=%d addr=%s upstream=%s model=%s\n",
-		progName, pid, actual, cfg.Upstream, cfg.Model)
+	sockText := socketBound
+	if sockText == "" {
+		sockText = "（未开）"
+	}
+	fmt.Fprintf(stderr, "%s: broker 前台服务 pid=%d addr=%s upstream=%s model=%s（来源 %s）· ai_socket=%s\n",
+		progName, pid, actual, cfg.Upstream, cfg.Model, cfg.ModelSource, sockText)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -561,8 +627,8 @@ func cocoonBrokerServe(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}()
 
-	if serr := b.ServeHTTPFace(ctx); serr != nil {
-		fmt.Fprintf(stderr, "%s: broker HTTP 面停了：%v\n", progName, serr)
+	if serr := b.ServeAIFaces(ctx); serr != nil {
+		fmt.Fprintf(stderr, "%s: broker AI 面停了：%v\n", progName, serr)
 		return exitFail
 	}
 	fmt.Fprintf(stderr, "%s: broker 收工（pid=%d）\n", progName, pid)
@@ -573,7 +639,7 @@ func cocoonBrokerServe(inv *invocation, stdout, stderr io.Writer) int {
 
 func cocoonBrokerStopCmd(inv *invocation, stdout, stderr io.Writer) int {
 	var human strings.Builder
-	cfg, cerr := cocoonBrokerResolve()
+	cfg, cerr := cocoonBrokerResolve(false)
 	if cerr != nil {
 		inv.setErr("usage", "broker_config_invalid", cerr.Error())
 		fmt.Fprintf(stderr, "%s: broker 配置算不出来（地址旋钮非法）：%v ⇒ 退码 2\n", progName, cerr)
@@ -669,7 +735,8 @@ func cocoonBrokerStatusCmd(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: `cocoon broker status` 是只读面，`--dry-run` 不适用（它本来零副作用）⇒ 退码 2\n", progName)
 		return exitUsage
 	}
-	cfg, cerr := cocoonBrokerResolve()
+	cfg, cerr := cocoonBrokerResolve(true)
+	cocoonBrokerAdvise(stderr, cfg)
 	if cerr != nil {
 		inv.setErr("usage", "broker_config_invalid", cerr.Error())
 		fmt.Fprintf(stderr, "%s: broker 配置算不出来（地址旋钮非法）：%v ⇒ 退码 2\n", progName, cerr)
@@ -745,9 +812,26 @@ func cocoonBrokerRow(state string, cfg cocoonBrokerConfig, pid int, health strin
 	if h != nil && h.OK {
 		row["upstream"] = h.Upstream
 		row["model"] = h.Model
+		row["model_source"] = h.ModelSource
 	} else {
 		row["upstream"] = cfg.Upstream
 		row["model"] = cfg.Model
+		row["model_source"] = cfg.ModelSource
+	}
+	// ★ 在跑时用**状态件里记的真来源**覆盖：子进程的 `/health` 只会说"启动者告诉我的"
+	// （`option`），而启动者那一跳究竟是 env 还是 live，只有状态件知道。
+	if pid > 0 {
+		if st, ok := cocoonBrokerReadState(); ok && st.PID == pid {
+			if st.ModelSource != "" {
+				row["model_source"] = st.ModelSource
+			}
+			row["ai_socket"] = st.Socket
+		}
+	}
+	if _, has := row["ai_socket"]; !has {
+		if p, err := cocoonAISocketHostPath(); err == nil {
+			row["ai_socket"] = p + "（未开）"
+		}
 	}
 	return row
 }

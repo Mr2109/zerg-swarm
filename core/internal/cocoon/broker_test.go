@@ -552,14 +552,22 @@ func TestBrokerAuditHasNoSecrets(t *testing.T) {
 		t.Fatalf("该请求应当成功: %#v", resp)
 	}
 
-	// ② 审计行：字段表恰好是这六个，一个不多一个不少。
+	// ② 审计行：写操作是**两行**（#87 的意图行 + 结果行）；字段表恰好是这六个，一个不多一个不少。
+	//   ★ test.echo 没标 ReadOnly ⇒ 按写判 ⇒ 动手前有 `phase=begin` 意图行
+	//   （它在 gate 上就是为了"写不进就拒执"）；结果行仍是老口径的六键。
 	lines := r.auditLines()
-	if len(lines) != 1 {
-		t.Fatalf("审计应有 1 行，实得 %d: %#v", len(lines), lines)
+	if len(lines) != 2 {
+		t.Fatalf("写操作的审计应为 2 行（begin + 结果），实得 %d: %#v", len(lines), lines)
+	}
+	if lines[0].Phase != auditPhaseBegin || lines[0].OK {
+		t.Fatalf("第一行该是意图行（phase=begin · ok=false）：%#v", lines[0])
+	}
+	if lines[1].Phase != auditPhaseEnd || !lines[1].OK {
+		t.Fatalf("第二行该是结果行（无 phase · ok=true）：%#v", lines[1])
 	}
 	// 用原始行取键（结构体反序列化会丢掉"多出来的键"，必须从字节上看）。
 	var rawMap map[string]any
-	if err := json.Unmarshal([]byte(r.audit.Lines()[0]), &rawMap); err != nil {
+	if err := json.Unmarshal([]byte(r.audit.Lines()[1]), &rawMap); err != nil {
 		t.Fatalf("审计行不是合法 JSON: %v", err)
 	}
 	var keys []string

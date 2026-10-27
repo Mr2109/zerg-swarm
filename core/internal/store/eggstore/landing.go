@@ -67,7 +67,9 @@ func LandFile(dstPath string, src io.Reader, opts LandOptions) (res LandResult, 
 		opts.ChunkSize = 1 << 20
 	}
 	dir := filepath.Dir(dstPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// ★ #93：建目录与后面每一次开件都**不跟随符号链接** —— `os.MkdirAll` / `os.OpenFile`
+	// 都会顺着预置的链把东西写到卵库外（`<dst>.part` 预置成链 ⇒ 写穿 + 后手 rename 把链搬成终名）。
+	if err := mkdirAllNoFollow(dir, 0o755); err != nil {
 		return res, err
 	}
 	tmpName := TmpNameFor(dstPath)
@@ -83,20 +85,20 @@ func LandFile(dstPath string, src io.Reader, opts LandOptions) (res LandResult, 
 		return res, ErrCrossVolume
 	}
 
-	f, err := os.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := openWriteNoFollow(tmpName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return res, err
 	}
 	keep := false
 	defer func() {
 		if !keep {
-			_ = os.Remove(tmpName) // 半成品一律不留（终名下更不会有）
+			_ = removeNoFollow(tmpName) // 半成品一律不留（终名下更不会有）；同名链接只删链接本身
 		}
 	}()
 
 	var ro *os.File
 	if !opts.NoReadBack {
-		ro, err = os.Open(tmpName)
+		ro, err = openReadNoFollow(tmpName)
 		if err != nil {
 			_ = f.Close()
 			return res, err
@@ -175,16 +177,14 @@ func LandFile(dstPath string, src io.Reader, opts LandOptions) (res LandResult, 
 	res.ReadBack = !opts.NoReadBack
 
 	// ★ 逐块校验全过 ⇒ 才换名（同卷同目录 ⇒ 原子）。
-	if err := os.Rename(tmpName, dstPath); err != nil {
+	// ★ #93：fd 相对 renameat（两端单分量）—— 父目录是链也穿不出去；末段是链则换掉链本身。
+	if err := renameNoFollow(tmpName, dstPath); err != nil {
 		return res, fmt.Errorf("原子 rename 失败（%w）—— 临时件已弃，可重试", err)
 	}
 	keep = true
 	// 父目录 fsync：让 rename 本身落盘（抗掉电）。
-	if d, derr := os.Open(dir); derr == nil {
-		if serr := d.Sync(); serr == nil {
-			res.DirSynced = true
-		}
-		_ = d.Close()
+	if fsyncDirNoFollow(dir) {
+		res.DirSynced = true
 	}
 	return res, nil
 }

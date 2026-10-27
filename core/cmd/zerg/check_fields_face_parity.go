@@ -610,12 +610,23 @@ func ffpSortedUniq(names []string) []string {
 // ffpDeclaredFaces —— py `declared_faces(root)`。
 // none=true ⇒ py 返回 None（读不到 / 块找不到）；fatal=true ⇒ py 抛未捕异常（解码失败 ⇒ rc=1）。
 func ffpDeclaredFaces(root string) (faces []ffpFace, none, fatal bool) {
-	src, kind := ffpReadTextMode(ffpPyJoin(root, ffpMainRel))
-	if kind == 1 {
+	// ★ 取数面**自证**（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：读面为空 / 装配面残缺 /
+	//   自树时静态条数 ≠ 运行时 `len(commands)` ⇒ 一律「判不了」（none=true ⇒ rc=2 且点名理由）。
+	//   本门改前自己扫 main.go 字面量 ⇒ 拆件后读 **0 条**（靠棘轮兜成「判不了」，不静默绿但也永远判不了）。
+	if why := ctwVerifyReadFace(root); why != "" {
+		ffpReadWhy = why
 		return nil, true, false
 	}
-	if kind == 2 {
+	// 非 UTF-8 仍按 py 口径走致命档（rc=1）—— 这一格与取数面无关，保留原判。
+	if _, kind := ffpReadTextMode(ffpPyJoin(root, ffpMainRel)); kind == 2 {
 		return nil, false, true
+	}
+	// ★ 拆件后（GAP-20261011-03）：表在 `cmdtable_<族>.go` ⇒ 读**合成真源**（形状与拆件前逐字同构，
+	//   下面的 marker 切法与 py 半的判法一字未动）。✗ 本门不许自己 glob 族件 / 自己切 marker。
+	src, serr := readCmdTreeSynth(root)
+	if serr != nil {
+		ffpReadWhy = serr.Error()
+		return nil, true, false
 	}
 	pkgSrc := ffpPkgSources(root)
 	identLit, identRefs := ffpIdentDefs(pkgSrc)
@@ -881,7 +892,11 @@ type ffpResult struct {
 	selNotProbed []ffpSelNotProbe
 }
 
-// ffpRun —— py `run(root, binpath, min_covered, timeout, min_selectable)`。
+// ffpReadWhy —— 取数面自证不过时的具体理由（进 rc=2 判词 ⇒ 负控看得见「为什么判不了」）。
+// 只在 `ffpDeclaredFaces` 里由共用件的 `ctwVerifyReadFace` 写。
+var ffpReadWhy string
+
+// ffpRun —— py `run(root, binpath, min_covered, timeout, min_selectable)`.
 func ffpRun(root, binpath string, minCovered int, timeout time.Duration, timeoutRepr string,
 	minSelectable int) (int, ffpResult) {
 	decl, none, fatal := ffpDeclaredFaces(root)
@@ -889,8 +904,11 @@ func ffpRun(root, binpath string, minCovered int, timeout time.Duration, timeout
 		return 1, ffpResult{fatal: true, minCovered: minCovered, minSelectable: minSelectable}
 	}
 	if none {
-		return 2, ffpResult{errorMsg: "读不到命令树（" + ffpMainRel + "）⇒ 判不了",
-			minCovered: minCovered, minSelectable: minSelectable}
+		why := "读不到命令树（" + ffpMainRel + "）⇒ 判不了"
+		if ffpReadWhy != "" {
+			why += "：" + ffpReadWhy // 共用件自证给出的**具体**理由（空装配 / 装配面残缺 / 自树条数不等）
+		}
+		return 2, ffpResult{errorMsg: why, minCovered: minCovered, minSelectable: minSelectable}
 	}
 	if _, err := os.Stat(binpath); err != nil { // py os.path.exists：跟随符号链接 ⇒ os.Stat
 		return 2, ffpResult{errorMsg: "缺制品 " + binpath + " ⇒ 判不了（不许拿声明自己跟自己比）",

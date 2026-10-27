@@ -152,6 +152,11 @@ type AIPlan struct {
 	Model string
 	// TokenFile — 茧内只读占位符件的路径（空 = 本档不注入令牌件面）。
 	TokenFile string
+	// Socket — 茧内**首选** AI 面：unix socket 的**茧内**路径（空 = 本档没有 socket 面，
+	// 客户端只能用 Base 的回环 TCP —— 而那在 `net=none` 下拨不通）。
+	//
+	// ★ P2 新增：它是"默认断网"与"默认可用模型"能同时成立的唯一一条路（见 broker_ai_unix.go）。
+	Socket string
 	// Env — 交给茧内的环境变量（EnvAIBase / EnvAIModel，给了 TokenFile 时再加 EnvAITokenFile）。
 	Env map[string]string
 }
@@ -161,7 +166,7 @@ func (p AIPlan) Valid() bool { return p.Base != "" && p.Model != "" }
 
 // String — 日志面。只有非敏感字段，故不设脱敏形。
 func (p AIPlan) String() string {
-	return fmt.Sprintf("AIPlan{base=%q model=%q token_file=%q}", p.Base, p.Model, p.TokenFile)
+	return fmt.Sprintf("AIPlan{base=%q model=%q token_file=%q socket=%q}", p.Base, p.Model, p.TokenFile, p.Socket)
 }
 
 // GoString — `%#v` 也走日志面。
@@ -185,7 +190,28 @@ func (p AIPlan) WithTokenFile(inCocoonPath string) (AIPlan, error) {
 		env[k] = v
 	}
 	env[EnvAITokenFile] = s
-	return AIPlan{Base: p.Base, Model: p.Model, TokenFile: s, Env: env}, nil
+	return AIPlan{Base: p.Base, Model: p.Model, TokenFile: s, Socket: p.Socket, Env: env}, nil
+}
+
+// WithSocket — 补上「茧内首选的 unix socket 面」这一格（返回副本，与 WithTokenFile 同口径）。
+//
+// 校验同令牌件：只收茧内**绝对路径**、不含空白/控制字符（会打断 envp）。
+// 传入空串 ⇒ **报错**而不是"清掉这一格"：一个"给了但空的 socket 格"在茧内就是一条
+// 永远连不上的首选路径 —— 掉回 TCP 是隐式降级，而这一档要求显式（要么给，要么不给）。
+func (p AIPlan) WithSocket(inCocoonPath string) (AIPlan, error) {
+	if !p.Valid() {
+		return AIPlan{}, ErrAIPlanEmptyInstance
+	}
+	s := strings.TrimSpace(inCocoonPath)
+	if s == "" || !path.IsAbs(s) || hasEnvBreak(s) {
+		return AIPlan{}, fmt.Errorf("%w: %q", ErrAISocketBadPath, inCocoonPath)
+	}
+	env := make(map[string]string, len(p.Env)+1)
+	for k, v := range p.Env {
+		env[k] = v
+	}
+	env[EnvAISocket] = s
+	return AIPlan{Base: p.Base, Model: p.Model, TokenFile: p.TokenFile, Socket: s, Env: env}, nil
 }
 
 // Environ — 按 key 排序的 `K=V` 列表（exec 的 envp 要稳定顺序，否则两次启动的 env 哈希不同）。

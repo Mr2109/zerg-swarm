@@ -54,6 +54,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 )
 
 // SpecFileName — 契约文件名（宿主侧保管的那一份；茧内只有只读副本，v2 §B）。
@@ -77,6 +79,42 @@ const DefaultCocoonAIModel = "Nemotron-3.5-Super-VL-120B-A12B"
 // ★ 这里是 spec 层，只认「宿主根目录」这一件事，**不引后端常量**（nsjail 的缺省 chroot
 // 是后端的事；契约层引后端常量会让两份语义永远绑死）。
 const specRootfsHostRoot = "/"
+
+// cocoonPathIsHostRoot — 这个路径是否指向**宿主根**（任何形态），返回 (是, 形态说明)。
+//
+// ★ 为什么要有这一条（2026-10-27 容器实测查出的第二条缺陷）：`nsjailChroots` 只看
+// 「清理后 ≠ "/"」，于是契约写 `rootfs = "/"` ⇒ 它返回 false ⇒ 方案静默变成
+// `chroot=/ overlay=false isJail=false`，也就是**既有档**，且**不报错**。那条路径与
+// 「给了 rootfs 之后任何一步做不成都报错，不许退回它」的红线直接相冲 —— 区别只在
+// 「值是退化」还是「步骤失败」，后果一样是静默退回宿主根（茧内跑宿主二进制）。
+//
+// ⇒ 判据按**形态**判，✗ 不按字面比：
+//
+//	"/" · "//" · "/." · "/x/.."        ⇒ filepath.Clean 之后是 "/"
+//	任何指向 "/" 的符号链接（含多级）    ⇒ EvalSymlinks 之后是 "/"
+//
+// ★ 符号链接那一格是必需的：只比字面的话 `rootfs = /srv/rootfs`（一个 → / 的链接）会整条
+// 穿过去，拿到的 chroot 就是宿主根 —— 与写 "/" 一字不差的后果，却没有任何报错。
+// EvalSymlinks 解不开（不存在/断链）**不算**宿主根：那种情形由 nsjailCheckRootfs 报「读不到」，
+// 报错面才不会互相遮住。
+//
+// ★ 放 spec 层而不是后端件：它判的是路径形态，与 nsjail 无关；契约解析与后端要**同一份**判据。
+func cocoonPathIsHostRoot(p string) (bool, string) {
+	r := strings.TrimSpace(p)
+	if r == "" || !filepath.IsAbs(r) {
+		return false, ""
+	}
+	clean := filepath.Clean(r)
+	if clean == specRootfsHostRoot {
+		return true, "清理后就是 /（原值 " + r + "）"
+	}
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		if filepath.Clean(real) == specRootfsHostRoot {
+			return true, "符号链接解析到 /（" + clean + " → " + real + "）"
+		}
+	}
+	return false, ""
+}
 
 // 合法枚举值。
 const (
@@ -203,6 +241,13 @@ type AISpec struct {
 	Base string
 	// Model — 模型 id。空 = DefaultCocoonAIModel。
 	Model string
+	// Class — 优先权档位（interactive / cocoon / batch）。空 = cocoon（Q-F）。
+	//
+	// ★ 这是 **`cocoon open` 时定档**的入口：open 把它抄进 meta.ai_class 后冻结，
+	// 运行期不可自升（见 class.go 的 AuthorizeClassRequest）。
+	// ★ 它挂在 [茧.ai] 下而不是新开一段：class 只对「有 AI 面」的茧有意义——
+	// 没有 AI 面的茧根本不会进 AI 队列，给它一个档位只会多一格没人读的配置。
+	Class string
 	// Line — `ai` 这一段在文件里的起始行（报错定位用）。
 	Line int
 }
@@ -647,12 +692,16 @@ func (d *specDecoder) decodeCocoon(t *tval) error {
 		if aerr != nil {
 			return d.errf(t.tab["rootfs"].line, f+".rootfs", "解析成绝对路径失败：%v", aerr)
 		}
-		c.Rootfs = abs
-		if abs == specRootfsHostRoot {
-			// 显式写 `/` 与不写这个键等价：不阻断（这是用户的明确选择），但必须说出来。
-			d.warnf(t.tab["rootfs"].line, f+".rootfs",
-				"rootfs = \"/\" 等于不换根（隔离只剩 namespace + cgroup + rlimit，茧内跑的是宿主二进制）")
+		// ★ 2026-10-27 定：指向宿主根**一律拒执**（原来只 warn「等于不换根」，运行期静默降级成
+		//   既有档 —— 与「不许退回宿主根」的红线相冲：契约要的是换根，拿到的却是宿主根，
+		//   且没有任何错误，症状上等于「已换根」）。
+		if hostRoot, why := cocoonPathIsHostRoot(abs); hostRoot {
+			return d.errf(t.tab["rootfs"].line, f+".rootfs",
+				"指向宿主根（%s）—— 拒执：rootfs 只接受**镜像根目录**。写 / 等于「不换根」却带着换根的"+
+					"名义（茧内跑宿主二进制、系统面没有只读面，且运行期不会报错）。不想换根就别写这个键",
+				why)
 		}
+		c.Rootfs = abs
 	}
 
 	upper, hasUpper, err := d.strField(t, f, "overlay_upper")
@@ -669,6 +718,9 @@ func (d *specDecoder) decodeCocoon(t *tval) error {
 				"要先给 .rootfs：overlay 的上层（可写层）没有下层（镜像根）就无处叠加")
 		}
 		if c.Rootfs == specRootfsHostRoot {
+			// ★ 防御位（通常不可达）：rootfs 的宿主根形态已在上面那条判据里拒掉了。
+			//   留着是因为「overlay 叠在宿主根上」这件事本身没有意义，任何人从别的路径把
+			//   Rootfs 塞成 "/" 都不该静默叠一层 —— 但**别把它当成主判据**（主判据在上面的 errf）。
 			return d.errf(t.tab["overlay_upper"].line, f+".overlay_upper",
 				"rootfs = \"/\" 时不给 overlay（下层是宿主根，叠出来的可写层等于把宿主根复制一遍）")
 		}
@@ -735,7 +787,7 @@ func (d *specDecoder) decodeCocoonAI(t *tval) (AISpec, error) {
 	if t.kind != tvTable {
 		return AISpec{}, d.errf(t.line, f, "必须是表（写成 [茧.ai] 或 ai = { enabled = true }）")
 	}
-	if err := d.checkKeys(t, f, "enabled", "base", "model"); err != nil {
+	if err := d.checkKeys(t, f, "enabled", "base", "model", "class"); err != nil {
 		return AISpec{}, err
 	}
 	ai := AISpec{Line: t.line}
@@ -780,9 +832,22 @@ func (d *specDecoder) decodeCocoonAI(t *tval) (AISpec, error) {
 		ai.Model = model
 	}
 
-	if !ai.Enabled && (hasBase || hasModel) {
+	// ★ class：严格校验（写错在**解契约这一刻**就拒，✗ 拖到 open 才拒——那时人已经以为配好了）。
+	class, hasClass, err := d.strField(t, f, "class")
+	if err != nil {
+		return AISpec{}, err
+	}
+	if hasClass {
+		cls, cerr := prioqueue.ParseClass(class)
+		if cerr != nil {
+			return AISpec{}, d.errf(t.tab["class"].line, f+".class", "%v", cerr)
+		}
+		ai.Class = cls.String() // 归一化（大小写/空白都收掉，落盘只留三个字面量之一）
+	}
+
+	if !ai.Enabled && (hasBase || hasModel || hasClass) {
 		return AISpec{}, d.errf(t.line, f,
-			"enabled 不是 true 时不给 base / model（关了却还在配地址 = 笔误；要配就先写 enabled = true）")
+			"enabled 不是 true 时不给 base / model / class（关了却还在配 = 笔误；要配就先写 enabled = true）")
 	}
 	return ai, nil
 }

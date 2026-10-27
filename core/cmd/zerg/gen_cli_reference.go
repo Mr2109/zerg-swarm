@@ -529,12 +529,23 @@ func gcrConstUsages(root string) map[string]string {
 	return out
 }
 
+// gcrTreeWhy —— 取数面自证不过时的具体理由（进「判据不可判」判词）。
+var gcrTreeWhy string
+
 // gcrTreeFromSource —— 命令树源码 → [(命令名, 用法串)]（第二份真源）。
 //
 // ★ 拆件后（GAP-20261011-03）：表搬进 cmdtable_*.go ⇒ 读**合成真源**（形状与拆件前逐字同构）。
 func gcrTreeFromSource(root string) [][2]string {
+	// ★ 取数面自证（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：本件是**生成器**（不判红），
+	//   但取数面读空会让它照旧吐出「少了命令」的参考页（假绿最贵的一形态：文档被静默截短）⇒
+	//   同样 fail-closed（返回 nil + 理由，上层转「判据不可判」）。
+	if why := ctwVerifyReadFace(root); why != "" {
+		gcrTreeWhy = why
+		return nil
+	}
 	src, err := readCmdTreeSynth(root)
 	if err != nil {
+		gcrTreeWhy = err.Error()
 		return nil
 	}
 	start := strings.Index(src, "commands = []*command{")
@@ -893,7 +904,11 @@ func gcrLiveData(root string) (*gcrData, string) {
 	}
 	paths := gcrTreeFromSource(root)
 	if paths == nil {
-		return nil, fmt.Sprintf("命令树读不出来（%s 空/形状变了）—— 判据不可判", gcrMainRel)
+		why := fmt.Sprintf("命令树读不出来（%s 空/形状变了）—— 判据不可判", gcrMainRel)
+		if gcrTreeWhy != "" {
+			why += "：" + gcrTreeWhy
+		}
+		return nil, why
 	}
 	umapAll := map[string]string{}
 	var pathKeys []string

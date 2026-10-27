@@ -842,10 +842,35 @@ func TestNsjailRootfsPlan(t *testing.T) {
 		t.Fatalf("显式 overlay_upper 没被采用：%q", p.Upper)
 	}
 
-	// ④ rootfs="/" ⇒ 与不写等价（下层是宿主根，没得叠）。
-	p, err = nsjailRootfsPlanFor(&Spec{Cocoon: CocoonSpec{Rootfs: "/"}}, "/", rootDir)
-	if err != nil || p.Overlay || p.IsJail() || p.Chroot != "/" {
-		t.Fatalf("rootfs=/ 应当等价于不换根：p=%+v err=%v", p, err)
+	// ④ rootfs 指向宿主根 ⇒ **拒执**。
+	//    ★ 2026-10-27 改：原来这里断言的是「rootfs=/ 等价于不换根（p.Overlay=false, Chroot=/）」，
+	//    那正是一条**静默降级** —— 契约写了 rootfs 就是要换根，拿到的却是宿主根且不报错，
+	//    与「不许退回宿主根」的红线相冲（容器实测原状：nsjailChroots 返回 false ⇒ 方案变成
+	//    既有档，全程零错误）。判据从「等于什么」改成「必须报错」。
+	if _, err := nsjailRootfsPlanFor(&Spec{Cocoon: CocoonSpec{Rootfs: "/"}}, "/", rootDir); err == nil {
+		t.Fatal("rootfs=\"/\" 必须报错（不许静默降级成既有档 —— 那等于退回宿主根）")
+	} else if !strings.Contains(err.Error(), "宿主根") {
+		t.Fatalf("报话该点名「宿主根」：%v", err)
+	}
+	//    同族形态一起拒：多斜杠 / 带 . / 带 .. 的写法，清理后都是宿主根。
+	for _, form := range []string{"//", "/.", "/x/..", "/usr/..", "/../"} {
+		if _, err := nsjailRootfsPlanFor(&Spec{Cocoon: CocoonSpec{Rootfs: form}}, "/", rootDir); err == nil {
+			t.Fatalf("rootfs=%q 清理后就是宿主根，必须拒（✗ 只比字面 \"/\"）", form)
+		}
+	}
+	//    符号链接形态（最容易漏的一格）：一个 → / 的链接，字面上完全不像宿主根。
+	link := filepath.Join(t.TempDir(), "rootfs-link")
+	must(t, os.Symlink("/", link))
+	if _, err := nsjailRootfsPlanFor(&Spec{Cocoon: CocoonSpec{Rootfs: link}}, "/", rootDir); err == nil {
+		t.Fatalf("rootfs=%q 是指向 / 的符号链接，必须拒（否则 chroot 就是宿主根）", link)
+	}
+	//    同一个判据必须在**另一个入口**（nsjailCheckRootfs，Provision 走这条）也生效：
+	//    只堵一条等于没堵。
+	if _, err := nsjailCheckRootfs(&Spec{Cocoon: CocoonSpec{Rootfs: "/"}}); err == nil {
+		t.Fatal("nsjailCheckRootfs 也必须拒 rootfs=\"/\"")
+	}
+	if _, err := nsjailCheckRootfs(&Spec{Cocoon: CocoonSpec{Rootfs: link}}); err == nil {
+		t.Fatal("nsjailCheckRootfs 也必须拒「指向 / 的符号链接」")
 	}
 
 	// ⑤ 没有茧目录 ⇒ **报错**（这条是本单的判据：不许算不出就退回宿主根）。
@@ -983,6 +1008,98 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// ── ①h 只读面是**总集**（/etc 与一切真实顶层目录都在里面）──────────────────
+//
+// ★ 背景（2026-10-27 容器实测）：原实现按 7 项枚举挂只读面，/etc 不在名单里 ⇒ 茧内
+// `echo pwn > /etc/x` **成功**、copy-up 进 upper 并持久化（宿主侧 upper/etc/x 可读回）。
+// 这一格钉两件事：
+//
+//	① 判据是「chroot 下**每个**真实顶层目录都进只读面」（✗ 逐一念旧名单）；
+//	② 可写面冻结成只有 /tmp 一项 —— 谁往那张表里加项，这一格当场红。
+func TestNsjailJailReadOnlyFaceIsTotal(t *testing.T) {
+	base := t.TempDir()
+	img := filepath.Join(base, "rootfs")
+	// 一个「像 debian 且有 /etc」的镜像根：真实目录 + 顶层符号链接 + 顶层普通文件各一枚。
+	for _, d := range []string{"usr/bin", "usr/lib", "etc", "var/log", "opt", "boot", "srv",
+		"home", "run", "root", "media", "mnt", "sys", "proc", "dev", "tmp"} {
+		must(t, os.MkdirAll(filepath.Join(img, d), 0o755))
+	}
+	must(t, os.Symlink("usr/bin", filepath.Join(img, "bin")))
+	must(t, os.WriteFile(filepath.Join(img, "VERSION"), []byte("x"), 0o644))
+
+	ro, links, err := nsjailJailROTopDirs(img)
+	if err != nil {
+		t.Fatalf("只读面归类失败：%v", err)
+	}
+	// ① /etc 必须在里面（本单的回归点）。
+	if !slices.Contains(ro, "etc") {
+		t.Fatalf("/etc 必须在只读面里（容器实测它原来可写）：ro=%v", ro)
+	}
+	// ② 其余真实顶层目录一个不许漏（含镜像自带、契约没提过的 var/opt/root 这类）。
+	for _, want := range []string{"usr", "var", "opt", "boot", "srv", "home", "run", "root", "media", "mnt", "sys", "etc", "dev"} {
+		if !slices.Contains(ro, want) {
+			t.Fatalf("顶层目录 %q 没进只读面（漏一个 = 一个可写洞）：ro=%v", want, ro)
+		}
+	}
+	// ③ 显式可写 / 本层自挂的不许进只读面；符号链接与普通文件也不算只读项。
+	for _, notRO := range []string{"tmp", "proc", "bin", "VERSION"} {
+		if slices.Contains(ro, notRO) {
+			t.Fatalf("%q 不该进只读面：ro=%v", notRO, ro)
+		}
+	}
+	if !slices.Equal(links, []string{"bin"}) {
+		t.Fatalf("符号链接顶层的记账不对（应为 [bin]）：%v", links)
+	}
+	// ④ 可写面冻结为「只有 tmp」：加项必须是一笔有意为之的改动（这一格就是那道闸）。
+	if !slices.Equal(nsjailJailWritableTopDirs, []string{"tmp"}) {
+		t.Fatalf("可写顶层被改了（当前 %v）：每个新项都是一个系统面写洞，要走 [[挂载]] 而不是改这张表",
+			nsjailJailWritableTopDirs)
+	}
+
+	// ⑤ 挂载面：每个只读项都要真拼出 --bindmount_ro，且目标在 / 下（不是整根）。
+	p := nsjailRootfsPlan{
+		Rootfs: img, Merged: img, Chroot: img,
+		Upper: filepath.Join(base, "upper"), Work: filepath.Join(base, "work"),
+		TmpDir: filepath.Join(base, "tmp"), Overlay: true,
+	}
+	if err := nsjailCheckJailFace(p); err != nil {
+		t.Fatalf("只读面算得出来，闸不该拒：%v", err)
+	}
+	m := nsjailPlanMounts(p)
+	for _, name := range ro {
+		got, ok := m["/"+name]
+		if !ok || !got.RO || got.Host != filepath.Join(img, name) {
+			t.Fatalf("只读项 %q 没挂成 ro bind（got=%+v ok=%v）", name, got, ok)
+		}
+	}
+	if tmpM, ok := m["/tmp"]; !ok || tmpM.RO || tmpM.Host != p.TmpDir {
+		t.Fatalf("/tmp 必须可写、且源是茧目录里的 tmp：%+v ok=%v", tmpM, ok)
+	}
+	// ⑥ argv 层也要看见它（判据不能只在 map 上成立）。
+	argv := nsjailExecArgvForPlan(&Spec{Cocoon: CocoonSpec{Rootfs: img}}, nil, p, "", []string{"/bin/sh"})
+	sep := slices.Index(argv, "--")
+	if sep < 0 {
+		t.Fatalf("argv 里没有 `--`：%v", argv)
+	}
+	if !slices.Contains(argv[:sep], filepath.Join(img, "etc")+":/etc") {
+		t.Fatalf("argv 里没有 /etc 的只读挂载：%v", argv[:sep])
+	}
+
+	// ⑦ 闸有牙：chroot 读不到 / 零个顶层 ⇒ 拒执（✗ 静默当成「没有系统面」）。
+	bad := p
+	bad.Chroot = filepath.Join(base, "does-not-exist")
+	if err := nsjailCheckJailFace(bad); err == nil {
+		t.Fatal("chroot 读不到时 nsjailCheckJailFace 必须报错（只读面为零 = 系统面全可写）")
+	}
+	empty := filepath.Join(base, "empty")
+	must(t, os.MkdirAll(empty, 0o755))
+	bad2 := p
+	bad2.Chroot = empty
+	if err := nsjailCheckJailFace(bad2); err == nil {
+		t.Fatal("chroot 下零个顶层目录时必须报错")
 	}
 }
 

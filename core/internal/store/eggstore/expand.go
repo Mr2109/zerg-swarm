@@ -121,7 +121,8 @@ func (s *Store) ReleaseExpansion(egg, refID, path string) (ReleaseReport, error)
 		return rep, fmt.Errorf("解引用前取 df 失败（✗ 取不到就不报「已释放」）：%w", err)
 	}
 	if strings.TrimSpace(path) != "" {
-		if rerr := os.Remove(path); rerr != nil && !os.IsNotExist(rerr) {
+		// ★ #93：fd 相对 unlinkat —— 父目录是链时不许删到库外去；末段是链只删链本身。
+		if rerr := removeNoFollow(path); rerr != nil && !os.IsNotExist(rerr) {
 			return rep, fmt.Errorf("删副本件失败（%s）：%w", path, rerr)
 		}
 	}

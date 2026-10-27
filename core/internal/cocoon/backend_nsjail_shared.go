@@ -30,6 +30,7 @@ package cocoon
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path"
@@ -97,6 +98,13 @@ type NsjailBackend struct {
 	//   那正是「茧默认断网」要消灭的东西。拼旗标时问 `Spec.HostNet()`（见 Exec）。
 	//   语义照旧：none（缺省）= nsjail 建新 netns（茧内只有 lo、出不了网）；
 	//   host = 共享宿主 netns（茧内端口即宿主端口，代价是能出网；两边都要得接 DNAT/代理，未接）。
+	//
+	// NetWarn — host 网络档警告的落点（#99；nil ⇒ os.Stderr）。
+	//
+	// ★ 它**不是**网络开关：改它只改「这一行警告写到哪」，改不了任何一份契约的档位
+	//   （档位只有一个来源 `Spec.HostNet()`，见 nsjailApplyNetNoticing）。把它读成
+	//   「HostNetwork 又回来了」是误读 —— 它连一个 bool 都不是。
+	NetWarn io.Writer
 
 	mu     sync.Mutex
 	nextID int
@@ -559,14 +567,110 @@ func nsjailPPID(pid int) (int, bool) {
 // （`//go:build linux`），因为 mount syscall 只在 linux 上有。分开的好处是
 // 「方案算得对不对」（宿主机与跨平台都能判）与「挂没挂上」（只有真机能判）能分别验证。
 
-// nsjailJailReadOnlyTopDirs — 茧内**系统面**顶层目录：真 rootfs 模式下逐个 bind 成只读。
+// ── 茧内系统面：只读归类（**总集**，不是逐点枚举）──────────────────────
 //
 // ★ 为什么非做不可（实测）：overlay 的语义是「下层只读、写时复制到上层」——若只挂 overlay，
 // 茧内写 /usr/bin/x 会**成功**（copy-up 到 upper），「系统面只读」这条承诺就是空的。
 // 所以系统面必须显式再 bind 一次 ro（茧内真出现 EROFS），可写面留给 upper 与 /tmp。
-// 不存在/是符号链接的（debian 的 /bin /lib → usr/*）跳过：对符号链接做 bind 会把链接
-// 解析成目标，挂出来的东西跟名字对不上。
-var nsjailJailReadOnlyTopDirs = []string{"usr", "bin", "sbin", "lib", "lib64", "lib32", "libx32"}
+//
+// ★★ 2026-10-27 容器实测查出的缺口（本条是本节的病根，别再退回枚举）：原来的名单是
+// **逐点枚举** `{usr bin sbin lib lib64 lib32 libx32}`，而枚举总有漏项 —— `/etc` 不在里面，
+// 于是茧内 `echo pwn > /etc/c75_b` **成功**、copy-up 进 upper 并持久化（宿主侧
+// `<茧目录>/upper/etc/c75_b` 可读回），与本节第一段的承诺直接相冲。
+// 根因不是「名单少了一项」，而是「按名单挂」这个形状：**镜像多一个顶层目录就多一个静默
+// 可写面，且没有任何信号**。⇒ 改成总集归类（一条规则）：
+//
+//	只读面 = chroot 合并视图下的**全部真实顶层目录**
+//	         − nsjailJailWritableTopDirs（显式可写：只有 /tmp）
+//	         − nsjailJailReservedTopDirs（本层自己挂的：只有 /proc）
+//
+// 新镜像多出一个顶层目录 ⇒ 它**自动**落进只读面（失败方向是安全的那一侧：多一个只读面
+// 不会静默开一个可写洞；反过来「漏一个」在本类里就是一条写穿系统面的洞）。
+//
+// 要真可写就**显式**给一条 `[[挂载]]` 可写 bind（用户挂载优先，见 nsjailMergeMounts）——
+// 「默认关、要开自己声明」与 `[茧].net` 同一口径，✗ 不靠往只读名单外漏。
+//
+// 符号链接形态（debian 的 /bin /sbin /lib /lib64 → usr/*）**跳过**：对符号链接做 bind 会把
+// 链接解析成目标，挂出来的东西跟名字对不上。它们没有因此变成可写面 —— 写 /bin/x 经链接落到
+// /usr/bin/x，而 /usr 已被只读挂住 ⇒ 同样 EROFS（实测见 c75 报告 ③ 的 usr/sbin/lib 三格）。
+
+// nsjailJailWritableTopDirs — 茧内**允许可写**的顶层目录：只有 /tmp（源是茧目录里的 tmp）。
+// ★ 这张表就是「可写面」的全部；往这里加一项等于给茧开一个新的可写顶层 —— 加之前先问
+// 「这一项是不是系统面」，是就✗加（该走 [[挂载]] 的路子）。
+var nsjailJailWritableTopDirs = []string{nsjailTmpDirName}
+
+// nsjailJailReservedTopDirs — 本层**自己挂**的顶层目录（不参与只读归类）。
+//
+// ★ 只有 /proc：它由 nsjailPlanMounts 换成宿主的 procfs，目录面本身不归镜像管。
+// /dev **不在**这张表里（2026-10-27 容器实测后改的）：它跟别的系统面一样 bind 成只读，
+// 四个设备（null/zero/urandom/random）**再 bind 在它上面** —— 实测可行（茧内
+// `> /dev/null` 正常、`> /dev/zz_fix` 得 EROFS），于是「往 /dev 里塞文件」这条也一起堵上。
+var nsjailJailReservedTopDirs = []string{"proc"}
+
+// nsjailJailROTopDirs — 茧内只读面的实际清单（按名字升序 ⇒ 输出稳定，日志/argv 可逐字比）。
+//
+// 返回 (只读项, 因符号链接跳过的项, error)。error 只在「chroot 读不到」时给：
+// 那是**判不了**，✗ 不许静默当成「这个镜像没有系统面」（那正是本节的病根形态）。
+func nsjailJailROTopDirs(chroot string) ([]string, []string, error) {
+	if strings.TrimSpace(chroot) == "" {
+		return nil, nil, fmt.Errorf("cocoon: 只读面归类需要 chroot 路径，得到空串")
+	}
+	ents, err := os.ReadDir(chroot)
+	if err != nil {
+		return nil, nil, fmt.Errorf(
+			"cocoon: 读不到 chroot %s（只读面归类判不了，✗ 不静默当成「没有系统面」）: %w", chroot, err)
+	}
+	skip := make(map[string]struct{}, len(nsjailJailWritableTopDirs)+len(nsjailJailReservedTopDirs))
+	for _, n := range nsjailJailWritableTopDirs {
+		skip[n] = struct{}{}
+	}
+	for _, n := range nsjailJailReservedTopDirs {
+		skip[n] = struct{}{}
+	}
+	var ro, links []string
+	for _, e := range ents {
+		name := e.Name()
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		if _, ok := skip[name]; ok {
+			continue
+		}
+		host := filepath.Join(chroot, name)
+		if nsjailRealDir(host) {
+			ro = append(ro, name)
+			continue
+		}
+		// 不是「真实目录」：符号链接单独记账（跳过是有意的），普通文件/已消失的条目没有目录面可锁。
+		if fi, lerr := os.Lstat(host); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			links = append(links, name)
+		}
+	}
+	sort.Strings(ro)
+	sort.Strings(links)
+	return ro, links, nil
+}
+
+// nsjailCheckJailFace — 起进程前的兜底闸：真 rootfs 档必须**算得出**只读面。
+//
+// ★ 为什么单开一道闸，而不是在 nsjailPlanMounts 里忍着：那个函数返回 map、没有错误通道，
+// 「读不到 chroot」在它那里只能静默变成「零个只读项」＝整座茧的系统面全可写，且**没有任何
+// 信号**（与本单要治的病同形）。⇒ 判定放在能返回 error 的这一处，Exec 在拼 argv 之前调它。
+func nsjailCheckJailFace(p nsjailRootfsPlan) error {
+	if !p.IsJail() {
+		return nil
+	}
+	ro, _, err := nsjailJailROTopDirs(p.Chroot)
+	if err != nil {
+		return err
+	}
+	if len(ro) == 0 {
+		// 一个真实顶层目录都锁不住 ⇒ 这不是一个能跑起来的镜像根（或是个空壳），宁红不假绿。
+		return fmt.Errorf("cocoon: %s 下没有任何可锁的顶层目录（只读面为零 ⇒ 系统面全可写）：镜像根形态不对",
+			p.Chroot)
+	}
+	return nil
+}
 
 // nsjailRootfsPlan — 一次 exec 的根文件系统方案（都是宿主路径；chroot 的值也在里面）。
 type nsjailRootfsPlan struct {
@@ -591,11 +695,31 @@ func (p nsjailRootfsPlan) IsJail() bool {
 	return p.Rootfs != "" && p.Chroot != "" && p.Chroot != nsjailDefaultChroot
 }
 
+// nsjailRejectHostRoot — 宿主根形态的**唯一**拒执点（plan / provision / 契约解析三处共用这一句报话）。
+//
+// ★ 判据本身在契约层（`cocoonPathIsHostRoot`，spec.go）：它判的是「这个路径是不是宿主根」，
+// 与 nsjail 无关，spec.go 也要用同一份 —— 两份判据必然分家，分家的那一边就是下一个静默降级。
+func nsjailRejectHostRoot(rootfs string) error {
+	hostRoot, why := cocoonPathIsHostRoot(rootfs)
+	if !hostRoot {
+		return nil
+	}
+	return fmt.Errorf(
+		"cocoon: [茧].rootfs=%q 指向宿主根（%s）—— 拒执：rootfs 要的是**镜像根目录**，"+
+			"写下它就等于宣称「茧内跑镜像里的二进制」；把宿主根当镜像根只会静默退回既有档"+
+			"（茧内跑宿主二进制 + 系统面没有只读面），与「不许退回宿主根」的红线相冲。"+
+			"不想换根就别写这个键（缺省即既有档，那条路是显式的）", rootfs, why)
+}
+
 // nsjailChroots — **契约是否要求换根**（只看契约，不依赖茧目录：这是"要不要"，不是"落在哪"）。
 //
 // ★ 单一口径：`nsjailRootfsPlanFor` 的早退分支与外部（命令面判"令牌件要不要挂进茧"）
 // 都问它 —— 复制出第二份「rootfs 非空且 ≠ /」的判断迟早会分家，而分家的代价是给茧内
 // 一个读不到的路径（看着有、其实读不到）。
+//
+// ★ 本函数**不再是宿主根的容身之处**：宿主根形态（含指向 / 的符号链接）由
+// nsjailRejectHostRoot 在 plan / provision / 契约解析三处一律拒掉，走不到这里；
+// 这里只剩「契约要不要换根」这一个布尔语义，✗ 别拿它当「值合法」的判据。
 func nsjailChroots(spec *Spec) bool {
 	if spec == nil {
 		return false
@@ -615,7 +739,9 @@ func nsjailChroots(spec *Spec) bool {
 //	   不是降级：契约没要求换根。
 //	② 给了 rootfs 但算不出落点（没有茧目录）⇒ **报错**。宁可在 Provision 就红，也不许
 //	   「算不出就退回宿主根」——那正是本单要消灭的那件事。
-//	③ rootfs="/" ⇒ 与不写等价（不 overlay）：下层是宿主根，叠出来的可写层没有意义。
+//	③ rootfs 指向宿主根（"/" 及一切等价形态，含指向 / 的符号链接）⇒ **拒执**（见
+//	   nsjailRejectHostRoot）。原来这里写的是「与不写等价（不 overlay）」，那正是一条
+//	   静默降级：契约要求换根、拿到的却是宿主根且不报错。想走既有档就**别写这个键**。
 func nsjailRootfsPlanFor(spec *Spec, chroot, rootDir string) (nsjailRootfsPlan, error) {
 	if chroot == "" {
 		chroot = nsjailDefaultChroot
@@ -623,10 +749,14 @@ func nsjailRootfsPlanFor(spec *Spec, chroot, rootDir string) (nsjailRootfsPlan, 
 	if spec == nil {
 		return nsjailRootfsPlan{Chroot: chroot}, nil
 	}
+	// ★ 第一条就是拒执（在「要不要换根」之前）：宿主根形态不许走到任何分支里被解释成
+	//   「不加 overlay 的既有档」—— 那是同一个后果（茧内跑宿主二进制）套了一个好听的解释。
+	if err := nsjailRejectHostRoot(spec.Cocoon.Rootfs); err != nil {
+		return nsjailRootfsPlan{}, err
+	}
 	if !nsjailChroots(spec) {
-		if strings.TrimSpace(spec.Cocoon.Rootfs) != "" {
-			return nsjailRootfsPlan{Chroot: nsjailDefaultChroot}, nil
-		}
+		// 走到这里只剩「键没写 / 键是空串」：空串是契约解析期就拒的（spec.go），
+		// 所以这里是**既有档**——契约根本没要求换根，chroot 用后端缺省。
 		return nsjailRootfsPlan{Chroot: chroot}, nil
 	}
 	rootfs := filepath.Clean(strings.TrimSpace(spec.Cocoon.Rootfs))
@@ -674,13 +804,19 @@ func nsjailRootfsPlanFor(spec *Spec, chroot, rootDir string) (nsjailRootfsPlan, 
 //
 // ★ 只查「在不在」：镜像从哪来（OCI 拉取/解包）不在本件 —— 报了「读不到」就是在说
 // 「先把它解包到目录」，而不是假装我们替你拉了镜像。
+//
+// ★ 宿主根形态（"/" 与指向 / 的符号链接）在这里也**一律拒**，✗ 不再有「是 / 就放过」的早退：
+// 那是同一件事的第二个入口（Provision 走这条、Exec 走 plan 那条），只堵一条等于没堵。
 func nsjailCheckRootfs(spec *Spec) (string, error) {
 	if spec == nil {
 		return "", nil
 	}
 	rootfs := strings.TrimSpace(spec.Cocoon.Rootfs)
-	if rootfs == "" || rootfs == nsjailDefaultChroot {
+	if rootfs == "" {
 		return rootfs, nil
+	}
+	if err := nsjailRejectHostRoot(rootfs); err != nil {
+		return rootfs, err
 	}
 	rootfs = filepath.Clean(rootfs)
 	fi, err := os.Stat(rootfs)
@@ -700,7 +836,8 @@ func nsjailCheckRootfs(spec *Spec) (string, error) {
 //   - /proc、/dev/{null,zero,urandom,random} 只读；
 //   - /tmp 来自茧目录里那个 rw 目录（**不用 tmpfs**：tmpfs 的内容在壳外看不见，
 //     「茧里写了什么」就查不到，验收要能在宿主上直接看见）；
-//   - 系统面顶层目录（nsjailJailReadOnlyTopDirs 里真实存在、非符号链接的）逐个 bind ro。
+//   - 系统面 = chroot 下**全部真实顶层目录**减去「显式可写 / 本层自挂」两表，逐个 bind ro
+//     （见 nsjailJailROTopDirs；✗ 退回逐点枚举 —— 那就是 /etc 被漏掉的形状）。
 func nsjailPlanMounts(p nsjailRootfsPlan) map[string]nsjailMount {
 	if !p.IsJail() {
 		return nil
@@ -713,13 +850,14 @@ func nsjailPlanMounts(p nsjailRootfsPlan) map[string]nsjailMount {
 		"/dev/random":  {Host: "/dev/random", Inner: "/dev/random", RO: true},
 		"/tmp":         {Host: p.TmpDir, Inner: "/tmp", RO: false},
 	}
-	for _, name := range nsjailJailReadOnlyTopDirs {
-		host := filepath.Join(p.Chroot, name)
-		if !nsjailRealDir(host) {
-			continue
+	// ★ 本函数没有错误通道 ⇒ 读不到 chroot 时拿到的就是「零个只读项」。那一路**不许**当成
+	//   「这镜像没有系统面」悄悄放过去：判定在 nsjailCheckJailFace（Exec 起进程前调），
+	//   Provision/Exec 都会先撞上它，这里的空清单只是不可达的兜底。
+	if ro, _, err := nsjailJailROTopDirs(p.Chroot); err == nil {
+		for _, name := range ro {
+			inner := "/" + name
+			m[inner] = nsjailMount{Host: filepath.Join(p.Chroot, name), Inner: inner, RO: true}
 		}
-		inner := "/" + name
-		m[inner] = nsjailMount{Host: host, Inner: inner, RO: true}
 	}
 	return m
 }
@@ -794,6 +932,16 @@ func nsjailApplyNet(args []string, spec *Spec) []string {
 		return nsjailWithHostNet(args)
 	}
 	return args
+}
+
+// netWarnWriter — host 网络档警告的落点（#99；nil 后端 / nil 字段 ⇒ os.Stderr）。
+//
+// ★ 兜到 os.Stderr 而不是「没有就不喊」：静默的 host 正是 #99 要堵的那一格。
+func (b *NsjailBackend) netWarnWriter() io.Writer {
+	if b != nil && b.NetWarn != nil {
+		return b.NetWarn
+	}
+	return os.Stderr
 }
 
 // nsjailInsertFlag — 把一个无值旗标插到 `--` 之前（`--` 之前是本层生成的旗标区）。

@@ -199,7 +199,14 @@ func cmdRepoUncommitted(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// ③ 窗口起点：`--since` 收「时长」（24h / 90m / 7d / 1h30m）或 RFC3339 绝对时刻；缺省 24h。
+	// ★ 测试钩子：`ZERG_NOW`（RFC3339）可把「现在」钉死 ⇒ 相对 `--since` 算出的绝对起点、
+	//   以及 bucket/age 这些依赖时钟的读数才会**两跑逐字相同**。生产不设 ⇒ 走真时钟。
 	now := time.Now()
+	if v := strings.TrimSpace(os.Getenv("ZERG_NOW")); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			now = t
+		}
+	}
 	since := now.Add(-rucSinceDefault)
 	sinceRaw := rucSinceDefaultS
 	if v := strings.TrimSpace(inv.flagVal("--since")); v != "" {

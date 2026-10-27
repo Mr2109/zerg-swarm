@@ -549,6 +549,11 @@ func frpParseFaces(root string) ([]string, map[string]bool, []frpRow, map[string
 	}
 
 	// 面① 用法串（命令树逐条）★ 拆件后读合成真源（表在 cmdtable_*.go）
+	// ★ 取数面**自证**（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：读面为空 / 装配面残缺 /
+	//   自树时静态条数 ≠ 运行时 `len(commands)` ⇒ 不给结论（rc=2 且点名理由）。✗ 本门不自己判取数面。
+	if why := ctwVerifyReadFace(root); why != "" {
+		return nil, nil, nil, nil, fmt.Errorf("命令树取数面自证不过：%s", why)
+	}
 	treeSrc, treeErr := readCmdTreeSynth(root)
 	if treeErr != nil {
 		return nil, nil, nil, nil, fmt.Errorf("命令树合成真源拿不到（表在 cmdtable_*.go）：%v", treeErr)

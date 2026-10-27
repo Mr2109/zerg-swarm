@@ -1116,23 +1116,28 @@ disk_gb = 10
 	// ④ overlay_upper 单独出现 ⇒ 拒。
 	wantSpecErr(t, tmpl("overlay_upper = \"/srv/u\""), "茧.overlay_upper", "要先给 .rootfs", 4)
 
-	// ④b rootfs="/" 时不给 overlay（下层是宿主根，叠出来只是把宿主根复制一遍）。
+	// ④b rootfs="/" + overlay_upper ⇒ 现在**先撞 rootfs 的拒执**（rootfs 那条判据在 overlay 之前）。
+	//    ★ 2026-10-27 改：原来这一格期望「茧.overlay_upper: 不给 overlay」—— 那条分支留着当防御位，
+	//    但字面 "/" 在 rootfs 那一步就被拒了，所以这一格期望的错误**字段是 茧.rootfs**。
 	hostRootOverlay := tmpl("rootfs = \"/\"\noverlay_upper = \"/srv/u\"")
-	wantSpecErr(t, hostRootOverlay, "茧.overlay_upper", "不给 overlay", lineOf(hostRootOverlay, "overlay_upper"))
+	wantSpecErr(t, hostRootOverlay, "茧.rootfs", "拒执", lineOf(hostRootOverlay, "rootfs"))
 
-	// ⑤ rootfs="/" 本身不阻断（用户的明确选择），但要有一条警告说明「等于不换根」。
-	hostRoot := mustParseSpec(t, tmpl("rootfs = \"/\""))
-	var found bool
-	for _, w := range hostRoot.Warnings {
-		if w.Field == "茧.rootfs" {
-			found = true
-			if !strings.Contains(w.Msg, "等于不换根") {
-				t.Fatalf("rootfs=/ 的警告该说清「等于不换根」：%q", w.Msg)
-			}
-		}
+	// ⑤ rootfs 指向宿主根 ⇒ **拒执**（原来是「只 warn、不阻断」，运行期静默降级成既有档）。
+	//    四格：字面 / · 清理后是 / 的写法 · 指向 / 的符号链接 ⇒ 都拒；
+	//    **不写这个键** ⇒ 照旧是合法的既有档（这一格必须绿，否则等于把「不换根」也禁了）。
+	wantSpecErr(t, tmpl("rootfs = \"/\""), "茧.rootfs", "拒执", lineOf(tmpl("rootfs = \"/\""), "rootfs"))
+	wantSpecErr(t, tmpl("rootfs = \"//\""), "茧.rootfs", "拒执", lineOf(tmpl("rootfs = \"//\""), "rootfs"))
+	linkToRoot := filepath.Join(t.TempDir(), "rootfs-link")
+	must(t, os.Symlink("/", linkToRoot))
+	wantSpecErr(t, tmpl("rootfs = \""+linkToRoot+"\""), "茧.rootfs", "拒执", lineOf(tmpl("rootfs = \"x\""), "rootfs"))
+	legacy := mustParseSpec(t, tmpl(""))
+	if legacy.Cocoon.Rootfs != "" {
+		t.Fatalf("不写 rootfs 的契约必须还是既有档（Rootfs 空），得到 %q", legacy.Cocoon.Rootfs)
 	}
-	if !found {
-		t.Fatalf("rootfs=/ 应当留一条警告（不许静默当成「已换根」），Warnings=%v", hostRoot.Warnings)
+	for _, w := range legacy.Warnings {
+		if w.Field == "茧.rootfs" {
+			t.Fatalf("不写 rootfs 时不该有 rootfs 警告：%q", w.Msg)
+		}
 	}
 
 	// ⑥ 拼错键名照旧报错，且允许清单里现在含这两个新键。

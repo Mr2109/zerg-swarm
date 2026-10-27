@@ -40,13 +40,17 @@ func HardlinkShare(dst, src string) error {
 	if !same {
 		return ErrHardlinkCrossVolume
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := mkdirAllNoFollow(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	// ★ #93：父目录链先判掉（`link(2)` 会在链指向的目录里落一个新名字 = 库外出现件）。
+	if err := guardWriteTarget(dst); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(dst); err == nil {
 		return fmt.Errorf("硬链目标已在盘（✗ 不静默覆盖）：%s", dst)
 	}
-	if err := os.Link(src, dst); err != nil {
+	if err := linkNoFollow(src, dst); err != nil {
 		return fmt.Errorf("硬链失败：%w", err)
 	}
 	return nil
@@ -92,13 +96,24 @@ type ImmutabilityProbe struct {
 // ProbeHardlinkImmutability 真造一对硬链、真写一次、真读回 —— **现读**回答
 // 「硬链是否破不可变」（✗ 不靠背口径）。
 func ProbeHardlinkImmutability(dir string, payload []byte) (ImmutabilityProbe, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := mkdirAllNoFollow(dir, 0o755); err != nil {
 		return ImmutabilityProbe{}, err
 	}
-	src := filepath.Join(dir, "immut-src.bin")
-	dst := filepath.Join(dir, "immut-link.bin")
-	if err := os.WriteFile(src, payload, 0o644); err != nil {
+	src := filepath.Join(dir, "src.bin")
+	dst := filepath.Join(dir, "dst.bin")
+	if err := guardWriteTarget(src); err != nil {
 		return ImmutabilityProbe{}, err
+	}
+	w, err := openWriteNoFollow(src, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return ImmutabilityProbe{}, err
+	}
+	_, werr := w.Write(payload)
+	if cerr := w.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		return ImmutabilityProbe{}, werr
 	}
 	if err := HardlinkShare(dst, src); err != nil {
 		return ImmutabilityProbe{}, err

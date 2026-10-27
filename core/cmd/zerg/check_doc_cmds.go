@@ -573,6 +573,12 @@ func dcmdKey(parts []string) string {
 
 // dcmdParseTree —— 命令树 → {key: 是不是一条完整命令}（L1/L2 也登记，值 False）。
 func dcmdParseTree(root string) map[string]bool {
+	// ★ 取数面**自证**（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：读面为空 / 装配面残缺 /
+	//   自树时静态条数 ≠ 运行时 `len(commands)` ⇒ 不给结论（rc=2 且点名理由）。✗ 本门不自己判取数面。
+	if why := ctwVerifyReadFace(root); why != "" {
+		dcmdReadFails = append(dcmdReadFails, why)
+		return nil
+	}
 	// ★ 拆件后（GAP-20261011-03）：表不在 main.go，读**合成真源**（形状与拆件前同构）。
 	src, err := readCmdTreeSynth(root)
 	if err != nil {

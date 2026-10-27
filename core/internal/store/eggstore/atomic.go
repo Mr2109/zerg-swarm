@@ -12,10 +12,12 @@ import (
 // 原子的（✗ 不会退化成 copy）。
 func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// ★ #93：全程不跟随符号链接（建目录 / 建临时件 / 换名 / fsync 目录）——
+	// 这四条原来都吃**路径**，预置一条链就能把名册 / 引用格 / 完工标记写到卵库外。
+	if err := mkdirAllNoFollow(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	tmp, _, err := createTempNoFollow(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return err
 	}
@@ -33,14 +35,11 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := renameNoFollow(tmpName, path); err != nil {
 		return err
 	}
 	// 父目录 fsync：保证 rename 本身落盘（打不开目录不算失败 —— rename 已成功）。
-	if d, err := os.Open(dir); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
-	}
+	_ = fsyncDirNoFollow(dir)
 	return nil
 }
 

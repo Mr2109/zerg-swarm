@@ -8,6 +8,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/contract"
 	"github.com/Mr2109/zerg-swarm/core/internal/gateway"
+	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"github.com/Mr2109/zerg-swarm/core/internal/store"
 	"github.com/Mr2109/zerg-swarm/core/internal/subtask"
@@ -120,6 +121,12 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// 单卵时限（GAP-20260926-201 全通路）：CLI `--timeout` ⇒ 本字段 ⇒ 落进任务（下方透传）。
 		// 单位 = **秒**（与子端 env `ZERG_EGG_MAX_S` 同口径）。
 		EggMaxS string `json:"egg_max_s"`
+		// ============ P1 优先权（queue-class）============
+		// Class 只能**由茧下发**（= meta.ai_class 的冻结值），且只许持平或自降。
+		// ★ 不写 = 落 cocoon（Q-F）；写了但没有 cocoon_id ⇒ 拒（否则任何人自称 interactive
+		//   就等于自己给自己发优先权）。
+		Class    string `json:"class"`
+		CocoonID string `json:"cocoon_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "INVALID_BODY", "请求体解析失败: "+err.Error())
@@ -153,6 +160,13 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 			priority = PriorityInternal
 		}
 	}
+	// P1 优先权：档位入口（fail-closed —— 没装配查询函数时，带 class 的提交一律拒，
+	// ✗ 不许"装配没接上就随便给"）。
+	taskClass, cerr := resolveTaskClass(req.Class, req.CocoonID)
+	if cerr != nil {
+		writeErrorCode(w, http.StatusBadRequest, cerr.code, cerr.msg)
+		return
+	}
 	id := req.ID
 	if id == "" {
 		id = fmt.Sprintf("task-%d", time.Now().UnixNano())
@@ -168,7 +182,9 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Flow:            req.Flow, // v2.5.6: "zerg"=程序定量驱动新流程
 		ParentSessionID: req.ParentSessionID,
 		ParentMessageID: req.ParentMessageID,
-		EggMaxS:         req.EggMaxS, // GAP-20260926-201：透传（✗ 不丢）
+		EggMaxS:         req.EggMaxS,  // GAP-20260926-201：透传（✗ 不丢）
+		Class:           taskClass,    // P1 优先权（空 = cocoon，由队列侧兜）
+		CocoonID:        req.CocoonID, // 设备粘性键（空 = 不是茧发的任务）
 		CreatedAt:       time.Now(),
 	}
 	// B 项③ 片（单子）: 片字段落进任务（未声明片字段 ⇒ 全是零值，等价于没这一行）
@@ -1660,4 +1676,64 @@ func (h *Handlers) TaskRequeueHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "message": "任务已重回队列"})
+}
+
+// ============ P1 优先权 · 档位入口（queue-class）============
+//
+// 口径（设计 §7.1 / Q-E）：应用**不可自升**，只能请求更低档；档位的真源是茧的
+// `meta.ai_class`（`cocoon open` 时冻结）。所以：
+//
+//	① 不带 class ⇒ 落 cocoon（Q-F），不查任何东西（存量调用方零感知）；
+//	② 带 class 但没有 cocoon_id ⇒ 拒（没有茧就没有冻结值可比，"自称高优"必须堵死）；
+//	③ 查询函数没装配 ⇒ 拒（fail-closed：装配没接上时宁可拒，也不许静默放行）；
+//	④ 有 cocoon_id ⇒ 查冻结值，按 prioqueue.AuthorizeRequest 判：持平/自降放行，升档拒。
+//
+// ★ 为什么判定不在 MasterScheduler.Submit 里：Submit 没有错误返回（void），
+//   在那里拒只能"静默不入队"，违反本仓"不许静默"的纪律。HTTP 层是唯一能回 400 的地方。
+
+// cocoonClassLookup —— 茧 id → 冻结档（`meta.ai_class`）。
+//
+// 由装配方注册（`cmd` 侧用茧状态根 + meta 读出来；见 README §五 的一行接法）。
+// nil = 未装配 ⇒ 带 class 的提交一律拒（fail-closed）。
+var cocoonClassLookup func(cocoonID string) (frozenClass string, ok bool)
+
+// RegisterCocoonClassLookup —— 装配茧档位查询（进程启动时调一次；重复调以后者为准）。
+func RegisterCocoonClassLookup(fn func(cocoonID string) (string, bool)) { cocoonClassLookup = fn }
+
+// classEntryErr —— 机器面错因（code）+ 人面判词（msg）。
+// （名字避开测试助手里既有的 apiErr。）
+type classEntryErr struct {
+	code string
+	msg  string
+}
+
+func (e *classEntryErr) Error() string { return e.code + ": " + e.msg }
+
+// resolveTaskClass —— 请求里的 (class, cocoon_id) → 任务档位（归一化字面量；空 = 未指定）。
+func resolveTaskClass(class, cocoonID string) (string, *classEntryErr) {
+	class = strings.TrimSpace(class)
+	cocoonID = strings.TrimSpace(cocoonID)
+	if class == "" && cocoonID == "" {
+		return "", nil // ① 存量调用方：由队列侧落 cocoon
+	}
+	if class == "" {
+		return "", nil // 只报茧不报档：同样按缺省走
+	}
+	if cocoonID == "" {
+		return "", &classEntryErr{"CLASS_REQUIRES_COCOON",
+			"class 只能由茧下发：请带 cocoon_id（档位真源是茧的 meta.ai_class，✗ 不接受调用方自定）"}
+	}
+	if cocoonClassLookup == nil {
+		return "", &classEntryErr{"CLASS_LOOKUP_UNWIRED",
+			"档位入口未装配（RegisterCocoonClassLookup 未调用）：带 class 的提交一律拒（fail-closed）"}
+	}
+	frozen, ok := cocoonClassLookup(cocoonID)
+	if !ok {
+		return "", &classEntryErr{"COCOON_NOT_FOUND", "查不到茧 " + cocoonID + " 的档位（meta 缺失 ⇒ 无从比对）"}
+	}
+	cls, err := prioqueue.AuthorizeRequest(frozen, class)
+	if err != nil {
+		return "", &classEntryErr{"CLASS_UPGRADE_REJECTED", err.Error()}
+	}
+	return cls.String(), nil
 }

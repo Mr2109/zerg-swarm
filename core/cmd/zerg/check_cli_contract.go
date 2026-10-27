@@ -323,6 +323,8 @@ var clicScanExcludeDirs = map[string]bool{
 var clicScanExts = []string{".go", ".sh", ".py", ".rs", ".md", ".json", ".yaml", ".yml", ".ts", ".tsx", ".js", ".toml"}
 
 var (
+	// ★ 条目正则只此一条；**装配面**（append / 族件切法）已全部搬进共用件 `cmdtree_sources.go`
+	//   （`ctwAsmFamilyRE` / `ctwFamilySeg`）—— 本件不再保留第二份，✗ 别再长回来。
 	clicCmdRE         = regexp.MustCompile(`path:\s*\[\]string\{([^}]*)\}`)
 	clicPathSegRE     = regexp.MustCompile(`"([^"]+)"`)
 	clicDangerRE      = regexp.MustCompile(`danger:\s*&dangerSpec\{(dangerD[23])`)
@@ -501,27 +503,61 @@ func clicFindRoot(start string) string {
 	return ""
 }
 
+// ── 命令树取数面：**已提共用件**（`cmdtree_sources.go` · 2026-10-27 统一） ──────────────────
+//
+// 病根（2026-10-27 现读）：本门的取数面曾是「main.go 里那块 `commands = []*command{…}` 字面量」。
+// 缺口 `GAP-20261011-03` 把命令表按族拆件之后，main.go 里**只剩空装配**（`commands = []*command{}`
+// + 逐族 `append`），于是本门读到 0 条 ⇒ 每条命令面判据**整体空转**（T1 假覆盖）：
+// 门在册、在跑、退 2，但**一条命令都没看**（空转一整月，rc=2 被当成「缺件」放过）。
+//
+// 本门当时自己写了一份「两种装配形态」的取数（`clicTreeWalk`）。2026-10-27 把它**提成共用件**：
+// 取数面只留一处（`ctwWalk` / `ctwLoad` / `ctwVerifyReadFace`，含 append 序真源与两种形态的判法）
+// —— ✗ 不许在本件里再长回一份：六个消费者各写一份，正是「一处病六次犯」的来源。
+//
+// 本门保留的两个薄包装只做**判词口径**，判定一律委托：
+//   · `clicTreeReadDiag` → `ctwDiag`（读面为空/残缺时的一句话）
+//   · `clicAssemblyDiag` → `ctwSelfCountDiag`（自树对拍：静态条数 == 运行时 `len(commands)`）
+
+// clicTreeReadDiag —— 读面为空/残缺时的一句话诊断（进 rc=2 判词 ⇒ 负控看得见「为什么看不到命令」）。
+func clicTreeReadDiag(root string) string {
+	return ctwDiag(root)
+}
+
+// clicAssemblyDiag —— 装配面**自证**：判的就是本进程自己那棵树时，静态读面必须与运行时命令树**逐条对齐**。
+//
+// 为什么要这一条：静态解析器与装配实现是两份东西，只靠「人记得同步」必然再漂一次 —— 本轮漂的后果是
+// 门**空转整整个把月**而没人发现（rc=2 被当成「缺件」放过）。判据只用来**否认结论**（rc=2）：
+// 读面跟不上装配形态是门件自己的病，不是被检树的病 ⇒ ✗ 不判红、✗ 不静默少几条。
+func clicAssemblyDiag(root string, tree []clicCmd) string {
+	return ctwSelfCountDiag(root, len(tree))
+}
+
 func clicParseTree(root string) []clicCmd {
 	src, ok := clicReadFile(clicPyJoin(root, clicMainRel))
 	if !ok {
 		return nil
 	}
-	start := strings.Index(src, "commands = []*command{")
-	if start < 0 {
+	// ★ 取数面一律走共用件（`cmdtree_sources.go`）：本门只负责把条目块解成 clicCmd。
+	r := ctwWalk(root, src)
+	if len(r.Unresolved) > 0 {
+		// 读面残缺 ⇒ 整棵树判「读不出来」（✗ 不拿剩下的族凑数：少读一族 = 假红 + 假绿都在）。
 		return nil
 	}
-	rel := strings.Index(src[start:], "\n\t}\n")
-	end := len(src)
-	if rel >= 0 {
-		end = start + rel
-	}
-	seg := src[start:end]
 	// ★ 缺口 GAP-20260928-159（「两片拼接治法」**同源**）：字段表**不只认 `[]string{…}` 字面量** ——
 	//   `fields: devEditFields,` 一类**拼接变量 / 裸标识符**也要读成「有字段表」。解析**直接复用**
 	//   字段面对拍门（`check_fields_face_parity.go`）的标识符解析（`ffpIdentDefs`/`ffpResolveIdentNames`）
 	//   ⇒ 契约矩阵侧与字段面对拍侧**同一取数面**，不再把同一张字段表在契约那侧读成「没有字段表」。
 	fldLit, fldRefs := ffpIdentDefs(ffpPkgSources(root))
 	fldMemo := map[string]map[string]bool{}
+	var out []clicCmd
+	for _, seg := range r.Segs {
+		out = append(out, clicParseSeg(seg, fldLit, fldRefs, fldMemo)...)
+	}
+	return out
+}
+
+// clicParseSeg —— 一块装配面（一族 / 整块字面量）逐条读成 `clicCmd`。
+func clicParseSeg(seg string, fldLit, fldRefs map[string][][]string, fldMemo map[string]map[string]bool) []clicCmd {
 	locs := clicCmdRE.FindAllStringSubmatchIndex(seg, -1)
 	var out []clicCmd
 	for i, m := range locs {
@@ -2042,7 +2078,14 @@ func clicCheckBin(root string, noRuntime bool, binPath string) (int, []string) {
 	baseline := clicLoadBaseline(root)
 
 	if len(tree) == 0 {
-		return 2, []string{"⛔ 不给结论：命令树一条命令都没读到（T1 空转 = 假覆盖）"}
+		msg := "⛔ 不给结论：命令树一条命令都没读到（T1 空转 = 假覆盖）"
+		if d := clicTreeReadDiag(root); d != "" {
+			msg += " —— " + d
+		}
+		return 2, []string{msg}
+	}
+	if d := clicAssemblyDiag(root, tree); d != "" {
+		return 2, []string{d}
 	}
 	if matrix == nil || len(clicCasesOf(matrix)) == 0 {
 		return 2, []string{fmt.Sprintf("⛔ 不给结论：must-fail 矩阵缺失或为空（%s）（T2 空转 = 假覆盖）", clicMatrixRel)}
@@ -2444,6 +2487,31 @@ func init() {
 }
 `
 
+// clicAsmMain / clicAsmFamily —— 缺口 GAP-20261011-03 之后的**现形态**装配面夹具：
+// main.go 只剩空 init + 逐族 `append`，条目住在族件里。旧读面（只认 main.go 字面量）在这对夹具上读到 0 条。
+const clicAsmMain = `package main
+
+var commands []*command
+
+func init() {
+	commands = []*command{}
+	commands = append(commands, cmdtable_version()...)
+}
+`
+
+const clicAsmFamily = `package main
+
+func cmdtable_version() []*command {
+	return []*command{
+		{
+			path:   []string{"version"},
+			fields: []string{"name"},
+			run:    cmdVersion,
+		},
+	}
+}
+`
+
 const clicGoodExitcodes = `package main
 
 type exitcodeRow struct {
@@ -2835,6 +2903,34 @@ func clicSelfTest(w io.Writer) int {
 	}
 	if !hasIdent {
 		bad = append(bad, "㉑ 字段表标识符/拼接解析：`fields: zzFields,`（append 两片拼接变量）应读成有字段表，实得 false（契约矩阵侧读成了「没有字段表」）")
+	}
+
+	// ㉒–㉔ 装配面（缺口 GAP-20261011-03 把命令表按族拆件之后的**唯一真源**：`init()` 的 append 序）。
+	//   旧读面只认 main.go 里那块字面量 ⇒ 现树是空装配 ⇒ 读到 0 条、整门空转（2026-10-27 现读病灶）。
+	//   ㉒ 正控：空 init + 逐族 append + 族件字面量 ⇒ 必须读到那一条（旧读面这一格必 0）。
+	//   ㉓ 负控：族件在、append 删掉 ⇒ 读到 0（「文件里有表」不许被兜成命令）。rc 必须 2。
+	//   ㉔ 负控：append 在、族件函数删掉 ⇒ 读到 0 且 rc=2、判词点名「装配面残缺」（不许静默少几条）。
+	rAsm := clicPyJoin(tmp, "asm")
+	clicFixture(rAsm, clicAsmMain, clicGoodExitcodes, clicGoodMatrix(), clicGoodBaseline(), clicGoodRegistry(), "")
+	_ = os.WriteFile(clicPyJoin(rAsm, clicPyJoin("core", "cmd", "zerg", "cmdtable_version.go")), []byte(clicAsmFamily), 0o644)
+	asmTree := clicParseTree(rAsm)
+	if len(asmTree) != 1 || asmTree[0].path != "version" {
+		bad = append(bad, fmt.Sprintf("㉒ 装配面正控：空 init + `append(commands, cmdtable_version()...)` + 族件字面量应读到 1 条 `version`，实得 %d 条 %v（旧读面在这里必读 0 ⇒ 整门空转）", len(asmTree), asmTree))
+	}
+	rAsmNoAppend := clicPyJoin(tmp, "asmnoappend")
+	clicFixture(rAsmNoAppend, strings.Replace(clicAsmMain, "	commands = append(commands, cmdtable_version()...)\n", "", 1), clicGoodExitcodes, clicGoodMatrix(), clicGoodBaseline(), clicGoodRegistry(), "")
+	_ = os.WriteFile(clicPyJoin(rAsmNoAppend, clicPyJoin("core", "cmd", "zerg", "cmdtable_version.go")), []byte(clicAsmFamily), 0o644)
+	rc, lines = clicCheck(rAsmNoAppend, true)
+	caseFn("㉓ 装配面负控（族件在、append 删掉 ⇒ 2 不给结论）", 2, rc, "")
+	if n := len(clicParseTree(rAsmNoAppend)); n != 0 {
+		bad = append(bad, fmt.Sprintf("㉓ 装配面负控：append 删掉之后仍从**文件面**读出 %d 条命令（没装配的表不算命令 ⇒ 这条会静默绿）", n))
+	}
+	rAsmNoFunc := clicPyJoin(tmp, "asmnofunc")
+	clicFixture(rAsmNoFunc, clicAsmMain, clicGoodExitcodes, clicGoodMatrix(), clicGoodBaseline(), clicGoodRegistry(), "")
+	rc, lines = clicCheck(rAsmNoFunc, true)
+	caseFn("㉔ 装配面残缺（append 在、族件函数缺 ⇒ 2 不给结论）", 2, rc, "")
+	if !clicAnyLine(lines, "装配面残缺") {
+		bad = append(bad, fmt.Sprintf("㉔ 装配面残缺负控：判词没有点名「装配面残缺」—— %s", clicPyStr(lines)))
 	}
 
 	verdict := "全过"

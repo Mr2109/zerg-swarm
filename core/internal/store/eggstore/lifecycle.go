@@ -192,12 +192,14 @@ func (l *AuditLog) Append(rec ChangeRecord) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(l.path), 0o755); err != nil {
+	// ★ #93：审计流水是 `O_APPEND` —— 会**顺着链把行追加到任意件尾**（`authorized_keys` 那类），
+	// 故建目录与开件都必须不跟随。
+	if err := mkdirAllNoFollow(filepath.Dir(l.path), 0o755); err != nil {
 		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := openWriteNoFollow(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return err
 	}

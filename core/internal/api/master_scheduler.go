@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"log"
 	"net/http"
@@ -147,14 +148,38 @@ type Task struct {
 	// ★ 不许拿 CompletedAt 顶替: 修后 CompletedAt 只在终态写、回队/挂起即清零，
 	//   拿它计时就会「一清零 ⇒ 立刻判超 30 分钟 ⇒ 整批弃件」。旧件无本字段 ⇒ 回退读 CompletedAt（见 sinceWaiting）。
 	WaitingSince *time.Time `json:"waiting_since,omitempty"`
-	cmd          *exec.Cmd  // 运行中的 CA 进程（打断发信号用——非导出）
+	// ============ P1 优先权（queue-class / queue-device-affinity）============
+	// Class —— 交互档（interactive / cocoon / batch）。空 = cocoon（Q-F：默认 batch 会让老茧
+	// 被当成"变慢了"的 bug，中间档才可理解）。★ 运行时**不可自升**：只有 `cocoon open` 能定档
+	// （meta.ai_class 冻结），任务侧这一格是**宿主抄下来的**，不是调用方随口给的。
+	Class string `json:"class,omitempty"`
+	// CocoonID —— 出这个任务的茧（设备粘性的键：同茧粘同一设备，保住 per-device 前缀缓存）。
+	// 空 = 不是茧发的（普通任务，不参与粘性；不意味着惩罚）。
+	CocoonID string `json:"cocoon_id,omitempty"`
+
+	cmd *exec.Cmd // 运行中的 CA 进程（打断发信号用——非导出）
 }
 
 // TaskQueue 优先级队列（container/heap）
 type TaskQueue []*Task
 
-func (q TaskQueue) Len() int            { return len(q) }
-func (q TaskQueue) Less(i, j int) bool  { return q[i].Priority > q[j].Priority } // 高优先先出
+func (q TaskQueue) Len() int { return len(q) }
+func (q TaskQueue) Less(i, j int) bool {
+	// 高优先先出；同 priority 按**入队先后**（FIFO）——旧实现只比 Priority，
+	// 同档件的相对顺序由堆的内部结构决定（等价于随机），而这正是"同档 starvation"
+	// 与"读数不可复现"的来源之一。★ 这里只放**与时间无关**的比较式，
+	// 因为 Less 必须给出稳定全序（heap.Remove 依赖它）；带 now 的老化在 prioqueue.Pick 里算。
+	if q[i].Priority != q[j].Priority {
+		return q[i].Priority > q[j].Priority
+	}
+	if !q[i].CreatedAt.Equal(q[j].CreatedAt) {
+		if q[i].CreatedAt.IsZero() != q[j].CreatedAt.IsZero() {
+			return q[i].CreatedAt.IsZero() // 零值=无从判定 ⇒ 当最老，老件不吃亏
+		}
+		return q[i].CreatedAt.Before(q[j].CreatedAt)
+	}
+	return q[i].ID < q[j].ID
+}
 func (q TaskQueue) Swap(i, j int)       { q[i], q[j] = q[j], q[i] }
 func (q *TaskQueue) Push(x interface{}) { *q = append(*q, x.(*Task)) }
 func (q *TaskQueue) Pop() interface{} {
@@ -182,6 +207,10 @@ type MasterScheduler struct {
 	pingCache      map[string]pingResult // v2.5.6 模型探活结果缓存（10s——排队任务不重复 ping）
 	store          StoreReader           // v2.5.6 ping 三级漏斗: 快照读取（第1级——快照优先——0ms）
 	started        bool                  // 2026-09-13 并发修复: 是否已显式 Start（构造期不执行任务——防重复启动后台循环）
+	// ============ P1 优先权（queue-class / queue-aging / queue-device-affinity）============
+	picker   *prioqueue.Picker // class 三档 + 老化 30s + 保留位 4 的决策器（判据全在 prioqueue 包）
+	sticky   prioqueue.Sticky  // 茧 id → 设备（设备粘性；单设备时为空表，零开销）
+	deviceID string            // 本队列服务的设备 id（ZERG_SCHED_DEVICE）；空 = 单设备 ⇒ 粘性不生效
 }
 
 // StoreReader 快照读取接口（注入——解耦——测试可 mock）
@@ -209,9 +238,18 @@ func NewMasterScheduler(agentCmd string, maxConcurrent int, store ...StoreReader
 		maxConcurrent: maxConcurrent,
 		configuredMax: maxConcurrent,
 		agentCmd:      agentCmd,
+		picker:        prioqueue.New(prioqueue.DefaultConfig()),
+		sticky:        prioqueue.Sticky{},
 	}
 	if len(store) > 0 {
 		s.store = store[0]
+	}
+	// P1 优先权：设备 id 由 env 给（多硬件部署才有意义）；单设备缺省为空 ⇒ 粘性恒不生效。
+	s.deviceID = strings.TrimSpace(os.Getenv("ZERG_SCHED_DEVICE"))
+	// 配置不变量自检：老化封顶+粘性加分 < 最小档差（判据①的算术地基）。
+	// 这里只**播报**不打闸——闸在 prioqueue 的单测里（改坏数值会红）。
+	if err := s.picker.Config().Check(); err != nil {
+		log.Printf("⚠️ [prioqueue] 配置不变量不成立：%v", err)
 	}
 	heap.Init(&s.queue)
 	// v2.5.5 P1-5 补: 恢复历史任务（重启后保留——UI 显示所有任务）
@@ -502,9 +540,28 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 	var pending []*Task
 	now := time.Now()
 	for len(s.queue) > 0 && len(s.running) < s.maxConcurrent {
-		task := heap.Pop(&s.queue).(*Task)
+		task, reason := s.prioPickLocked(now)
+		if task == nil {
+			break
+		}
 		if task.Status == StatusCancelled {
 			continue
+		}
+		// P1 优先权：把这次派发记入容量账（保留位的两本债靠它）。
+		cls := prioqueue.ClassOrDefault(task.Class)
+		s.picker.NoteDispatched(cls, 0)
+		if reason != prioqueue.ReasonScore {
+			// 保留位放行要留痕：不然"为什么它先走了"只能靠猜。
+			// ★ 三个份额 + 三本债都印：只印 low/batch 时，"cocoon 那本账不存在"在看板上是隐形的
+			//   ——复核就是靠这处盲区漏掉了"batch 把 cocoon 挤到 0 件"（400 轮实测）。
+			low, cocoon, batch := s.picker.Shares3()
+			dLow, dCocoon, dBatch := s.picker.Debts3()
+			log.Printf("⏳ scheduler: task %s 走保留位放行（reason=%s · class=%s · 份额 low=%.2f cocoon=%.2f batch=%.2f · 债 low=%v cocoon=%v batch=%v · %s）",
+				task.ID, reason, cls, low, cocoon, batch, dLow, dCocoon, dBatch, s.picker.CapLine())
+		}
+		// 设备粘性回写：粘性键 = 茧 id（同茧后续任务优先落回同一设备）。
+		if s.deviceID != "" && task.CocoonID != "" {
+			s.sticky.Bind(task.CocoonID, s.deviceID, now)
 		}
 		task.Status = StatusRunning
 		// R7 GAP-20260929-26 ①: 领取面 —— 派发即盖「谁/何时取走 + 心跳起算」。
@@ -517,6 +574,80 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		pending = append(pending, task)
 	}
 	return pending
+}
+
+// prioPickLocked —— 从队列里挑下一件（**调用方持锁**）。返回 (任务, 决策原因)。
+//
+// 为什么不再用 heap.Pop：class/老化/保留位都不是"静态键"（老化随 now 变，保留位随账变），
+// 塞进 Less 就会让堆的不变量随时间失效。这里保留堆做**容器**（push/remove 仍是 O(log n)），
+// 每次派发按当前时刻把队列投影成候选清单交给 prioqueue.Pick 决策，再 heap.Remove 拿走它。
+//
+// 复杂度：O(n) 选 + O(log n) 删。队列规模是几十到几百（不是百万级），这个代价换
+// 「判据可单测、读数可复现」是划算的；真要上万件再换成调度树。
+func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
+	if len(s.queue) == 0 {
+		return nil, ""
+	}
+	if s.picker == nil {
+		// 兜底（手工构造的 MasterScheduler）：退回旧口径，绝不让派发停摆。
+		return heap.Pop(&s.queue).(*Task), prioqueue.ReasonScore
+	}
+	items := make([]prioqueue.Item, len(s.queue))
+	for i, t := range s.queue { // ★ items[i] 与 s.queue[i] 同序 —— 下标可直接回指
+		items[i] = prioqueue.Item{
+			Key:      t.ID,
+			Class:    prioqueue.ClassOrDefault(t.Class),
+			Enqueued: t.CreatedAt,
+			Sticky:   t.CocoonID,
+		}
+	}
+	idx, reason, ok := s.picker.Pick(items, s.deviceID, now, s.sticky)
+	if !ok {
+		return nil, ""
+	}
+	task := s.queue[idx]
+	heap.Remove(&s.queue, idx)
+	return task, reason
+}
+
+// PriorityShares —— 优先权读数（低档占全部容量的份额 / batch 占低档池的份额）。
+// 给 status/排查面用：份额掉到 1/N 以下说明保留位正在持续放行（可能负载形态就是那样）。
+func (s *MasterScheduler) PriorityShares() (low, batch float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.picker == nil {
+		return 0, 0
+	}
+	return s.picker.Shares()
+}
+
+// PriorityShares3 —— 三档份额读数（low / cocoon / batch）。
+//
+// ★ 为什么要多一列：只有两列时 "cocoon 0 件" 在读数面上完全不可见（复核实测：
+// batch 每派一件把两本债同步打满，cocoon 400 轮一件未派，而 shares 仍显示健康）。
+func (s *MasterScheduler) PriorityShares3() (low, cocoon, batch float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.picker == nil {
+		return 0, 0, 0
+	}
+	low, batch = s.picker.Shares()
+	return low, s.picker.ShareCocoon(), batch
+}
+
+// PriorityDebtCaps —— 正债上限 + 累计截断量 + 最近一次截断记录（读数面）。
+//
+// ★ 为什么要露出"截断"：上限生效时债被剪掉，账面上债务会突然变小。只看 Debts3 的人
+// 会以为"欠账消失了"；真正发生的是"历史透支被剪掉"。这一处是那句"债没被静默丢"的外部证据。
+func (s *MasterScheduler) PriorityDebtCaps() (capLow, capCocoon, capBatch, clipLow, clipCocoon, clipBatch time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.picker == nil {
+		return 0, 0, 0, 0, 0, 0
+	}
+	capLow, capCocoon, capBatch = s.picker.DebtCaps3()
+	clipLow, clipCocoon, clipBatch = s.picker.Truncated()
+	return
 }
 
 // caLogEnv — 派发 CA 任务时注入的日志根 env（v2.5.5 P1-2 修复: 日志写固定位置防 worktree merge 后丢失）。

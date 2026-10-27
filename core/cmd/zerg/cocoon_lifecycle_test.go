@@ -31,6 +31,7 @@ import (
 	"testing"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // ccLifeSpec — 最小可过契约（无 readiness ⇒ 起完即就绪；假后端不起监听，故不能声明 readiness 端口探测）。
@@ -1058,15 +1059,32 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		if got := last.Opts.Env["ZERG_AI_TOKEN_FILE"]; got != cocoon.AITokenInJailPath {
 			t.Fatalf("换根后茧内路径 = %q，want %q", got, cocoon.AITokenInJailPath)
 		}
+		// ★ P2 起换根档是**两条** ro 绑定：令牌占位符件 ＋ AI unix socket（断网档的首选传输）。
+		// 判据从"恰好一条"改为"恰好这两条、且各就各位"——是**写严了**，不是放松：
+		// 多一条没人认领的挂载、少一条 socket 挂载、或任一条不是 ro，本格都会红。
 		mounts := be.Mounts(inst)
-		if len(mounts) != 1 {
-			t.Fatalf("换根后应当恰好一条挂载，得到 %+v", mounts)
+		if len(mounts) != 2 {
+			t.Fatalf("换根后应当恰好两条挂载（令牌件 ＋ AI socket），得到 %+v", mounts)
 		}
-		if mounts[0].Inner != cocoon.AITokenInJailPath || !mounts[0].RO {
-			t.Fatalf("挂载项不符（必须是 ro 绑定）：%+v", mounts[0])
+		tokenWant := filepath.Join(cdir, cocoon.AITokenHostFileName)
+		sockWant, serr := cocoon.AISocketPath(statepath.Dir())
+		if serr != nil {
+			t.Fatalf("AI socket 路径算不出来（判据无从比对）：%v", serr)
 		}
-		if want := filepath.Join(cdir, cocoon.AITokenHostFileName); mounts[0].Host != want {
-			t.Fatalf("挂载源 = %q，want %q", mounts[0].Host, want)
+		byInner := map[string]cocoon.FakeMount{}
+		for _, m := range mounts {
+			byInner[m.Inner] = m
+		}
+		tok, ok := byInner[cocoon.AITokenInJailPath]
+		if !ok || !tok.RO || tok.Host != tokenWant {
+			t.Fatalf("令牌件挂载不符（要 ro 绑定 %q）：%+v", tokenWant, tok)
+		}
+		sock, ok := byInner[cocoon.AISocketInJailPath]
+		if !ok || !sock.RO || sock.Host != sockWant {
+			t.Fatalf("AI socket 挂载不符（要 ro 绑定 %q）：%+v", sockWant, sock)
+		}
+		if got := last.Opts.Env[cocoon.EnvAISocket]; got != cocoon.AISocketInJailPath {
+			t.Fatalf("换根后茧内 socket=%q，want %q", got, cocoon.AISocketInJailPath)
 		}
 	})
 }
@@ -1225,6 +1243,10 @@ func TestCocoonOpenNetHostWarns(t *testing.T) {
 	// ★ 判据：stderr 上**必须**有一行说清代价（茧可出网 ∧ 端口与宿主共用）。
 	if !strings.Contains(errs, "警告：net=host ⇒ 茧可出网且端口与宿主共用") {
 		t.Fatalf("net=host 没在 stderr 上留警告行：%q", errs)
+	}
+	// ★ #99：同一行还必须回答「为何默认不用 host」（不然只有一个"警告"，没有那个"为什么"）。
+	if !strings.Contains(errs, "为何默认不用 host") {
+		t.Fatalf("net=host 的警告没回答「为何默认不用 host」：%q", errs)
 	}
 	if !strings.Contains(out, "网络       : host") {
 		t.Fatalf("open 的 human 面没印出网络档 host：\n%s", out)

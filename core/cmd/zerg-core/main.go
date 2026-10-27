@@ -334,6 +334,31 @@ func main() {
 	}
 	masterSched := api.NewMasterScheduler(agentBin, maxConcurrent, &api.StoreSnapshotReader{Store: fleetStore})
 	handlers.Scheduler = masterSched
+	// P1 优先权（queue-class）：装配"茧 id → 冻结档"的查询。
+	// ★ 档位真源 = `<茧状态根>/<id>/meta.json` 的 `ai_class`（`cocoon open` 时冻结）。
+	//   茧状态根的规则**以 CLI 的 cocoonRoot 为准**（ZERG_COCOON_ROOT ＞ 状态目录/cocoons）——
+	//   这里按同一条规则取根（两处若改其一，另一处必须同步；长线收进 internal/cocoon）。
+	// ★ 不装配的后果是 fail-closed：带 class 的提交一律 400（不会静默自升）。
+	api.RegisterCocoonClassLookup(func(cocoonID string) (string, bool) {
+		if cocoonID == "" {
+			return "", false
+		}
+		root := strings.TrimSpace(os.Getenv("ZERG_COCOON_ROOT"))
+		if root == "" {
+			root = filepath.Join(statepath.Dir(), "cocoons")
+		}
+		var meta struct {
+			AIClass string `json:"ai_class"`
+		}
+		raw, err := os.ReadFile(filepath.Join(root, cocoonID, "meta.json"))
+		if err != nil {
+			return "", false
+		}
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return "", false
+		}
+		return meta.AIClass, true // 空串 ⇒ 老 meta ⇒ 调用侧按 cocoon 落（Q-F）
+	})
 	// 2026-09-13: 显式启动（派发恢复的排队任务 + 启动故障自愈扫描）——构造期不再自动执行任务
 	masterSched.Start()
 	fmt.Printf("🔄 Master scheduler started (two-level scheduling)\n")

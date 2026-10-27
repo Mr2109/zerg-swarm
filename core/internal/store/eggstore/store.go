@@ -1,13 +1,22 @@
 package eggstore
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 // Store 卵库（名册 ＋ 引用图 ＋ 审计流水 ＋ df 采样器）—— 本包唯一的入口对象。
 type Store struct {
 	// Root 卵库根目录（df 读数的取证卷）。
+	//
+	// ★ #93 修：`Open` 落进来的恒是**已解析的真路径**（`/var/folders/…` → `/private/var/folders/…`）——
+	// 根是**调用方声明的边界**，把根这一截的链解析掉，之后所有由 `s.Root` 拼出来的路径都在
+	// 「根边界之下不含链」的干净面上（见 safefs.go 的「根边界」）。✗ 这不是防护本身：
+	// 防护是逐分量 `openat(O_NOFOLLOW)`，解析根只是让**库根落在用户自己的链下**时也不误拒。
 	Root   string
 	Roster *Roster
 	Refs   *RefGraph
@@ -24,20 +33,56 @@ type Store struct {
 // Open 打开卵库：<root>/egg-roster.json · <root>/egg-refs.json ·
 // <root>/egg-lifecycle-audit.jsonl（件都不存在 ⇒ 空库，✗ 不报错）。
 func Open(root string) (*Store, error) {
-	roster, err := OpenRoster(filepath.Join(root, RosterFileName))
+	real, err := canonicalRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	refs := NewRefGraph(filepath.Join(root, RefGraphName))
+	roster, err := OpenRoster(filepath.Join(real, RosterFileName))
+	if err != nil {
+		return nil, err
+	}
+	refs := NewRefGraph(filepath.Join(real, RefGraphName))
 	if err := refs.Load(); err != nil {
 		return nil, err
 	}
 	return &Store{
-		Root:   root,
+		Root:   real,
 		Roster: roster,
 		Refs:   refs,
-		Log:    NewAuditLog(filepath.Join(root, AuditFileName)),
+		Log:    NewAuditLog(filepath.Join(real, AuditFileName)),
 	}, nil
+}
+
+// canonicalRoot 把卵库根解析成**真路径**（根是调用方声明的边界 ⇒ 这一截的链可以解析）。
+//
+// 根还不存在时（空库/首次落地），解析**最近的已存在祖先**再把未建的剩余段拼回去 ——
+// ★ 这只在「根」这一截上做，**绝不会**在根之内做（错路②正是在根之内解析，才把
+// `root/eggs → 库外` 放跑了）。
+func canonicalRoot(root string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", fmt.Errorf("eggstore: 卵库根是空串 ⇒ 拒（✗ 不许拿 cwd 当库根）")
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("eggstore: 解析卵库根失败（%s）：%w", abs, err)
+	}
+	dir, rest := abs, ""
+	for {
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return abs, nil
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest), nil
+		}
+	}
 }
 
 // SetState 改态 ＋ 落审计（**两件事必须一起成功**：审计写不进 ⇒ 这次变更不算数）。

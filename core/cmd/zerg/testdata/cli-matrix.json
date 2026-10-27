@@ -4,6 +4,30 @@
   "exemptions": [],
   "cases": [
     {
+      "id": "ai/chat#输入三选一都不给",
+      "command": "ai chat",
+      "argv": [
+        "ai",
+        "chat"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "输入必须三选一（提示 / --stdin-json / --batch）· **执行前判**：不碰端点、不碰网络、不碰令牌面（P2 起用法错先于环境判 ⇒ 无茧环境里也是同一条退码与同一句话）"
+    },
+    {
+      "id": "ai/chat#未知旗标",
+      "command": "ai chat",
+      "argv": [
+        "ai",
+        "chat",
+        "x",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不发任何请求"
+    },
+    {
       "argv": [
         "agent",
         "bench",
@@ -13069,6 +13093,42 @@
       "want_rc": 1,
       "want_stdout_bytes": 0,
       "why": "meta 读不到 ⇒ rc=1（判不了不当死）"
+    },
+    {
+      "argv": [
+        "help",
+        "--index",
+        "--json",
+        "family"
+      ],
+      "command": "help",
+      "id": "help/index#--index 与 --json 互斥",
+      "want_rc": 2,
+      "want_stdout_bytes": 414,
+      "why": "`--index`（族级索引 · 人面一行一族）与 `--json`（`family`/`actions` 机器面的族清单）**不是一张表** ⇒ 同给一律退 2，✗ 不许把族清单冒充索引面（判在取数之前 · 现跑两遍 414 字节 = 一个 `__error__` 包封）。★ 包 A 补丁（2026-10-27）：包封 `error.message` 与 stderr 首行**同一句**、且**点名两枚旗标**（`` `--index` 与 `--json` 互斥 ``）—— 修前机器面落的是「（命令未报出 kind，按退码兜底）」，调用方读不出撞的是谁（302 字节 ⇒ 414 字节即这一笔）。包 A（本版只发 `help --index`）的用法闸。"
+    },
+    {
+      "argv": [
+        "help",
+        "--index",
+        "chat"
+      ],
+      "command": "help",
+      "id": "help/index#--index 带位置参数",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--index` 只出族级索引，**不收**位置参数（`chat` 是族名 ⇒ 要逐条看法应是 `zerg help chat`）⇒ 用法错 2、stdout 零字节；✗ 不许静默忽略参数后照印 62 族（那会让「给错了」读成「给对了」）。包 A 的用法闸。"
+    },
+    {
+      "argv": [
+        "version",
+        "--index"
+      ],
+      "command": "version",
+      "id": "version#外族 --index 不认",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--index` 是 `help` 的旗标（usage 已列）⇒ dispatch 收口按 usage 判归属：`version` 的 usage 不列它 ⇒ 未知旗标 2（✗ 静默吞）。钉住「旗标上户口 ≠ 全族可用」这条收口，防包 A 把这枚旗标做成全局布尔。"
     }
   ],
   "tiers": {

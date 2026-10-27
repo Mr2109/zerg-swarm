@@ -171,7 +171,12 @@ func CloneWholeFile(dst, src string, opt CowOptions) (res CowResult, err error) 
 	t0 := now()
 	defer func() { res.DurMS = float64(now().Sub(t0).Microseconds()) / 1000.0 }()
 
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := mkdirAllNoFollow(filepath.Dir(dst), 0o755); err != nil {
+		return res, err
+	}
+	// ★ #93：写前闸 —— `clonefile(2)` / `FICLONE` / `link(2)` 各有各的目标语义，
+	// `openat` 的 `O_NOFOLLOW` 管不住它们 ⇒ 先在路径面把「父目录链 / 末段链」判掉。
+	if err := guardWriteTarget(dst); err != nil {
 		return res, err
 	}
 	same, verr := SameVolume(src, dst)
@@ -246,7 +251,11 @@ func CloneSegment(dst, src string, r ByteRange, opt CowOptions) (res CowResult, 
 	if !r.Valid() {
 		return res, fmt.Errorf("段范围不合法（offset=%d length=%d）⇒ 拒", r.Offset, r.Length)
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := mkdirAllNoFollow(filepath.Dir(dst), 0o755); err != nil {
+		return res, err
+	}
+	// ★ #93：写前闸（同 `CloneWholeFile`：段档也一样会落到真拷贝的 `openat`）。
+	if err := guardWriteTarget(dst); err != nil {
 		return res, err
 	}
 	same, verr := SameVolume(src, dst)
@@ -304,12 +313,12 @@ func byteCopyFile(dst, src string, chunk int) (int64, error) {
 	if chunk <= 0 {
 		chunk = 4 << 20
 	}
-	in, err := os.Open(src)
+	in, err := openReadNoFollow(src)
 	if err != nil {
 		return 0, fmt.Errorf("末档拷贝打开源失败：%w", err)
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := openWriteNoFollow(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return 0, fmt.Errorf("末档拷贝建目标失败：%w", err)
 	}
@@ -340,7 +349,7 @@ func byteCopySegment(dst, src string, r ByteRange, chunk int) (int64, error) {
 	if chunk <= 0 {
 		chunk = 4 << 20
 	}
-	in, err := os.Open(src)
+	in, err := openReadNoFollow(src)
 	if err != nil {
 		return 0, fmt.Errorf("段拷贝打开源失败：%w", err)
 	}
@@ -348,7 +357,7 @@ func byteCopySegment(dst, src string, r ByteRange, chunk int) (int64, error) {
 	if _, err := in.Seek(r.Offset, io.SeekStart); err != nil {
 		return 0, fmt.Errorf("段拷贝定位失败（offset=%d）：%w", r.Offset, err)
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := openWriteNoFollow(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return 0, fmt.Errorf("段拷贝建目标失败：%w", err)
 	}

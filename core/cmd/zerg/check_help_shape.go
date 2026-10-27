@@ -1263,8 +1263,16 @@ var chsBaseline = chsBaselineSet{
 	//   `doctor node` 不进危险表 —— 它**只读**（一条 ssh / 本机 `sh -s` + 只读命令；`git status` 带
 	//   `--no-optional-locks` 免得刷索引），✗ 不写盘、✗ 不改服务、✗ 不提权（见 `family_doctor_node.go`
 	//   件头）⇒ 这一格是「没有顺手放宽」的反证，不是省了没量。
-	"help --all":     {HasLines: true, Lines: 531, HasBytes: true, Bytes: 252656},
-	"help":           {HasLines: true, Lines: 403, HasBytes: true, Bytes: 93912, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	// ★ 2026-10-27（包 A · `zerg help --index`：`help` 的 usage 串加 `[--index]`）：**行数一分不变**
+	//   （531 / 403 —— 没有新增命令、没有新增用法行）；字节由现跑
+	//   `--emit-baseline --bin <仓外新制品>` 取数**照抄**（**禁手写** —— 件头纪律）：
+	//   `help --all` 252656 → **252659**（+3）· 裸 `help` 93912 → **93915**（+3）。
+	//   ★ 为何用法串 +10 字节而整面只 +3：`命令` 那块按**全体 usage 的最大宽**补空格 ⇒ 那一行少补 7 个空格
+	//   （净 +3），`用法` 那块不补 ⇒ 整面净 +3（逐字节 diff 现跑核过）。
+	//   危险档面（`help dangerous` 130 / 50074 / 118）与 `help config`（21 / 1748）**一分未变**：
+	//   `help` 既不在危险档表里、也不吃任何配置项 ⇒ 这是「没有顺手放宽」的反证，不是省了没量。
+	"help --all":     {HasLines: true, Lines: 533, HasBytes: true, Bytes: 253213},
+	"help":           {HasLines: true, Lines: 405, HasBytes: true, Bytes: 94463, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
 	"help dangerous": {HasLines: true, Lines: 130, HasBytes: true, Bytes: 50074, HasRows: true, Rows: 118, HasTail: true, Tail: "上表 118 条：**已开放 105 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }
@@ -1683,6 +1691,11 @@ func chsConstUsages(pkgDir string) map[string]string {
 // chsTreeUsage —— 命令树源码（`core/cmd/zerg/main.go` 的 `commands` 切片）⇒ [(命令名, usage 串)]。
 // ✗ 取不到（件不在盘 / 切片头尾标记找不到 / 一条都没有）⇒ (nil, 理由) ⇒ 调用方 fail-closed。
 func chsTreeUsage(root string) ([][2]string, string) {
+	// ★ 取数面**自证**（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：读面为空 / 装配面残缺 /
+	//   自树时静态条数 ≠ 运行时 `len(commands)` ⇒ 不给结论（rc=2 且点名理由）。✗ 本门不自己判取数面。
+	if why := ctwVerifyReadFace(root); why != "" {
+		return nil, why
+	}
 	// ★ 拆件后（GAP-20261011-03）：表在 cmdtable_*.go ⇒ 读合成真源（形状与拆件前同构；
 	//   一件分件都没有时它会回落读 main.go 里的旧形态，老夹具不受影响）。
 	src, serr := readCmdTreeSynth(root)

@@ -42,6 +42,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -69,8 +70,7 @@ const (
 	EnvBrokerHTTPAddr = "ZERG_BROKER_HTTP_ADDR"
 	// EnvAIUpstream — 真上游地址（宿主机 env；茧内看到的是 `ZERG_AI_BASE` = broker 自己）。
 	EnvAIUpstream = "ZERG_AI_UPSTREAM"
-	// DefaultAIUpstream — 缺省真上游（本机模型服务）。
-	DefaultAIUpstream = "http://127.0.0.1:9400"
+	// ★ `DefaultAIUpstream` 已迁到 ai_resolve.go（P2：静态表只许一个读者）。
 	// DefaultAIUpstreamSecret — 从 `SecretResolver` 取真令牌用的键（`secret://` 同一套名字）。
 	DefaultAIUpstreamSecret = "ai.upstream"
 	// DefaultAIProxyTimeout — 单次透传的上限（推理可能慢，但必须有上限）。
@@ -125,18 +125,27 @@ type BrokerHTTPOptions struct {
 
 // brokerHTTPState — 已解析的会话面（`ListenHTTP` 一次算好，之后只读）。
 type brokerHTTPState struct {
-	addr       string
-	upstream   string
-	backend    string
-	model      string
-	secretName string
-	authHeader string
-	authScheme string
-	client     *http.Client
+	addr     string
+	upstream string
+	backend  string
+	model    string
+	// modelSource — 这个 model 是谁给的（option/env:/live:/builtin；见 ai_resolve.go）。
+	// ★ 只进 `/health` 与自检，不进转发语义。
+	modelSource string
+	// modelAdvisories — 解析期产生的降级明告（`/health` 不报，由启动方打印；见 resolved 的注释）。
+	modelAdvisories []string
+	secretName      string
+	authHeader      string
+	authScheme      string
+	client          *http.Client
 }
 
 // resolved — 把零值选项补成一份可执行的配置（env 与内置常量在这里收口）。
-func (o BrokerHTTPOptions) resolved() (brokerHTTPState, error) {
+//
+// ★ 模型 id 这一格**不再直读静态表**（P2）：走 `ResolveAI`（env ＞ 现读 `<upstream>/v1/models`
+// ＞ 明告降级），`/health` 报的 `model` 因此永远带得出"它是谁给的"。`warn` 收到的是降级明告
+// （nil ⇒ 明告只进 state，由调用方从 `state.modelAdvisories` 转出 —— ✗ 不吞）。
+func (o BrokerHTTPOptions) resolved(warn io.Writer) (brokerHTTPState, error) {
 	addr, err := resolveBrokerHTTPAddr(o.Addr)
 	if err != nil {
 		return brokerHTTPState{}, err
@@ -157,9 +166,25 @@ func (o BrokerHTTPOptions) resolved() (brokerHTTPState, error) {
 	if st.backend == "" {
 		st.backend = aiDefaultBackend
 	}
-	if st.model == "" {
-		st.model = DefaultCocoonAIModel
+	// 显式给了 model ⇒ 用它；没给 ⇒ env ＞ **明告**降级。
+	//
+	// ★ 这里 **SkipLive=true**：`ListenHTTP` 是"把面挂上去"，不是"诊断上游"。
+	//   本文件已有的判据（`/health` 不许拨号："一个健康探针顺手把上游打一顿，会在上游慢的
+	//   时候把 broker 一起拖死"）同样管这一格，而且更硬：起 broker 时打上游 /v1/models，
+	//   会让 `TestBrokerHTTPProxyRequiresPlaceholder` 那类"上游一次都不该被碰"的判据当场红
+	//   —— 那不是测试太严，是这一层不该有拨号。现读上游模型表放在**命令面**
+	//   （`zerg ai chat --model-from-live` / `cocoon broker status`），那里本来就要拨。
+	res, rerr := ResolveAI(context.Background(), AIResolveRequest{
+		Model:    st.model,
+		Upstream: upstream,
+		SkipLive: true,
+	}, warn)
+	if rerr != nil {
+		return brokerHTTPState{}, rerr
 	}
+	st.model, st.modelSource = res.Model, res.ModelSource
+	st.modelAdvisories = res.Advisories
+
 	if st.secretName == "" {
 		st.secretName = DefaultAIUpstreamSecret
 	}
@@ -277,7 +302,9 @@ func resolveAIUpstream(raw string) (string, error) {
 		s = strings.TrimSpace(os.Getenv(EnvAIUpstream))
 	}
 	if s == "" {
-		s = DefaultAIUpstream
+		// ★ 走 `BuiltinAIUpstream()`（同一个值，但读者只有 ai_resolve.go 一个）——
+		// 静态守卫件 `TestAISourceIsSingleReader` 钉这一条。
+		s = BuiltinAIUpstream()
 	}
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -302,6 +329,14 @@ func resolveAIUpstream(raw string) (string, error) {
 // 让命令面自己再读一遍 `ZERG_AI_UPSTREAM` ＋ 再拼一次缺省，就是 T4 那条「两处各写一份」的老病。
 func ResolveAIUpstream(raw string) (string, error) { return resolveAIUpstream(raw) }
 
+// aiWarnWriter — 解析降级明告的落点（nil Broker / 没接 ⇒ os.Stderr：**没有"不喊"这一档**）。
+func (b *Broker) aiWarnWriter() io.Writer {
+	if b == nil || b.AIWarn == nil {
+		return os.Stderr
+	}
+	return b.AIWarn
+}
+
 // ListenHTTP — 开茧内 AI 的 HTTP 回环面，返回**实际**监听地址（`127.0.0.1:0` 时是内核挑的端口）。
 //
 // ★ 三步都 fail-closed：配置算不出来 ⇒ 不 bind；bind 之后现读内核实际绑的 IP 再判一次；
@@ -311,7 +346,7 @@ func (b *Broker) ListenHTTP(opts BrokerHTTPOptions) (string, error) {
 	if b == nil {
 		return "", ErrHTTPNilBroker
 	}
-	st, err := opts.resolved()
+	st, err := opts.resolved(b.aiWarnWriter())
 	if err != nil {
 		return "", err
 	}
@@ -387,7 +422,8 @@ func (b *Broker) HTTPAddr() string {
 func (b *Broker) aiHandler(st brokerHTTPState) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(aiHealthPath, func(w http.ResponseWriter, r *http.Request) {
-		if !aiLoopbackPeer(r) {
+		// ★ P2：unix 对端也放行（`aiPeerAllowed`）—— 断网茧只能靠 socket 进来。
+		if !aiPeerAllowed(r) {
 			writeAIJSON(w, http.StatusForbidden, aiErrBody("forbidden"))
 			return
 		}
@@ -398,20 +434,27 @@ func (b *Broker) aiHandler(st brokerHTTPState) http.Handler {
 		// ★ 一行 JSON，**没有真值**：后端名 / 模型名 / 上游是否接着 / 令牌面在哪。
 		//   「是否接上游」= 配置里有没有可拨的上游（不是探测结果）：/health 不许拨号
 		//   —— 一个健康探针顺手把上游打一顿，会在上游慢的时候把 broker 一起拖死。
+		// ★ `model_source` 是 P2 新增的一格（`option` / `env:ZERG_AI_MODEL` /
+		// `live:<url>/v1/models` / `builtin`）：没有它，"模型名对不对"这件事在 /health 上
+		// 无法判 —— 一个 builtin 名字和一个 live 名字此前长得一模一样。
 		writeAIJSON(w, http.StatusOK, struct {
-			OK                 bool   `json:"ok"`
-			Backend            string `json:"backend"`
-			Model              string `json:"model"`
-			Upstream           string `json:"upstream"`
-			UpstreamConfigured bool   `json:"upstream_configured"`
-			TokenMode          string `json:"token_mode"`
+			OK                 bool     `json:"ok"`
+			Backend            string   `json:"backend"`
+			Model              string   `json:"model"`
+			ModelSource        string   `json:"model_source"`
+			Upstream           string   `json:"upstream"`
+			UpstreamConfigured bool     `json:"upstream_configured"`
+			TokenMode          string   `json:"token_mode"`
+			Advisories         []string `json:"advisories,omitempty"`
 		}{
 			OK:                 true,
 			Backend:            st.backend,
 			Model:              st.model,
+			ModelSource:        st.modelSource,
 			Upstream:           st.upstream,
 			UpstreamConfigured: st.upstream != "",
 			TokenMode:          b.aiTokenMode(st),
+			Advisories:         st.modelAdvisories,
 		})
 	})
 	mux.HandleFunc(aiChatPath, b.aiChatHandler(st))
@@ -434,7 +477,7 @@ func (b *Broker) aiChatHandler(st brokerHTTPState) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := b.now()
 		inst := aiInst(r)
-		if !aiLoopbackPeer(r) {
+		if !aiPeerAllowed(r) {
 			writeAIJSON(w, http.StatusForbidden, aiErrBody("forbidden"))
 			b.auditHTTP(start, inst, false)
 			return
@@ -507,6 +550,11 @@ func (b *Broker) aiChatHandler(st brokerHTTPState) http.HandlerFunc {
 		}
 
 		// ③ 拨上游。不可达 ⇒ 502 ＋ 说清是「broker 到不了上游」。
+		//
+		// ★ P2（bridge-latency）：从这一行到响应头回写完的**三段耗时**随响应头回传
+		//   （`X-Zerg-Hop-*`）。茧内客户端因此能分开"我 → broker"与"broker → 上游"，
+		//   而不是只有一个总数（v3 §3.1 的 2.2% 结论就是靠这种拆分才站得住）。
+		upStart := b.now()
 		resp, derr := st.client.Do(req)
 		if derr != nil {
 			if b.ErrorHook != nil {
@@ -529,6 +577,7 @@ func (b *Broker) aiChatHandler(st brokerHTTPState) http.HandlerFunc {
 			return
 		}
 		defer resp.Body.Close()
+		upHeaders := b.now()
 
 		out, rerr := io.ReadAll(io.LimitReader(resp.Body, maxAIBodyBytes+1))
 		if rerr != nil {
@@ -542,6 +591,12 @@ func (b *Broker) aiChatHandler(st brokerHTTPState) http.HandlerFunc {
 		if ct := resp.Header.Get("Content-Type"); ct != "" {
 			w.Header().Set("Content-Type", ct)
 		}
+		// ── 逐跳耗时（毫秒，一位小数；缺项**不写头** ⇒ 客户端报「—」，✗ 不补 0）──
+		readDone := b.now()
+		w.Header().Set("X-Zerg-Hop-Upstream-Ms", msText(upStart, upHeaders))
+		w.Header().Set("X-Zerg-Hop-Read-Ms", msText(upHeaders, readDone))
+		w.Header().Set("X-Zerg-Hop-Total-Ms", msText(start, readDone))
+		w.Header().Set("X-Zerg-Hop-Model-Source", st.modelSource)
 		w.WriteHeader(resp.StatusCode)
 		_, _ = w.Write(out)
 		b.auditHTTP(start, inst, resp.StatusCode < 400)
@@ -641,6 +696,19 @@ func (b *Broker) auditHTTP(start time.Time, inst string, ok bool) {
 	b.audit(start, inst, aiAuditOp, ok, PeerIdentityRecord{Kind: "tcp-loopback", Confidence: PeerIdentityNone})
 }
 
+// msText — 两时刻之间的毫秒数（一位小数）。**任一时刻为零 ⇒ 空串**（= 不写这个头）。
+//
+// ★ 为什么不是 "0"：客户端把"没报"与"0 ms"分开处置（后者会让人以为这一跳免费）。
+func msText(a, b time.Time) string {
+	if a.IsZero() || b.IsZero() || b.Before(a) {
+		return ""
+	}
+	// ★ 三位小数（µs 分辨率）：小回包读回只要几十 µs，一位小数会把它写成 "0.0"
+	//   —— 于是"量到了"与"没量"在客户端看起来一模一样。
+	ms := float64(b.Sub(a).Microseconds()) / 1000.0
+	return strconv.FormatFloat(ms, 'f', 3, 64)
+}
+
 // aiErrBody — 错误体的统一形状（`{ok:false, code}`，与 unix 帧的码表同一套字串）。
 func aiErrBody(code string) map[string]any {
 	return map[string]any{"ok": false, "code": code}
@@ -665,6 +733,13 @@ type httpFace struct {
 	state brokerHTTPState
 	ln    net.Listener
 	srv   *http.Server
+}
+
+// aiUnixFace — 同一个 handler 的 unix socket 传输（P2 · bridge-offline，见 broker_ai_unix.go）。
+type aiUnixFace struct {
+	path string
+	ln   net.Listener
+	srv  *http.Server
 }
 
 // ServeHTTPFace — **只跑茧内 AI 的 HTTP 回环面**（✗ 不开 unix 面），ctx 取消即停；返回 nil = 正常收工。

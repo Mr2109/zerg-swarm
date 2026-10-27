@@ -34,8 +34,10 @@ var cocoonExecFields = []string{"rc", "signal", "stdout", "stderr", "duration_ms
 //
 //	① 读**现读**契约（`<meta.SpecDir>/cocoon.toml`）；读不到 ⇒ 不给结论（rc=8，读不到不当没有）。
 //	② `meta.spec_sha` 非空且与现读不一致 ⇒ 拒执（契约已漂移，白名单不再作数）。
-//	③ 匹配 `argv[0]` 与 `[[命令]].entry[0]`：两边都 `filepath.Clean`、能解析符号链接就解析，然后**逐字相等**；
+//	③ 匹配 `argv[0]` 与 `[[命令]].entry[0]`：两边都 `filepath.Clean`（**只做词法**，不解析符号链接——
+//	   宿主解析会跨过沙箱边界，见 execAbsPath 的注释），然后**逐字相等**；
 //	   ★ 不比 basename（同名不同路径会串）。entry 若带固定子命令（len>1），要求 argv 前几项逐字相同。
+//	③′ 两边都必须是**绝对路径**：相对名由茧内 PATH 决定，白名单判不了 ⇒ 一律拒（fail-closed）。
 //	④ 空白名单（老茧没写 [[命令]]）⇒ 一律拒执，错误信息里给补法，**不默认放行**。
 func cocoonExecWhitelist(m *cocoon.Meta, id string, argv []string, inv *invocation, stderr io.Writer) int {
 	if m == nil || strings.TrimSpace(m.SpecDir) == "" {
@@ -57,8 +59,21 @@ func cocoonExecWhitelist(m *cocoon.Meta, id string, argv []string, inv *invocati
 		return exitBlocked
 	}
 	want := execAbsPath(argv[0])
+	if !filepath.IsAbs(argv[0]) {
+		// ★ 相对 argv[0] 由茧内 PATH 决定 —— 白名单按「茧内绝对路径」写的，比不了也不该比：
+		//   `echo` 在茧里可能解析到任何一处，放行等于把「哪条命令」交给 PATH。
+		inv.setErr("blocked", "command_not_absolute", "argv[0] 必须是茧内绝对路径")
+		fmt.Fprintf(stderr, "%s: 命令 %q 不是绝对路径 ⇒ 白名单按**茧内绝对路径**写，比不了 ⇒ 退码 2\n", progName, argv[0])
+		fmt.Fprintf(stderr, "   写成契约里的那条绝对路径，例如 /bin/echo。\n")
+		return exitUsage
+	}
+	nonAbs := 0
 	for _, c := range spec.Commands {
 		if len(c.Entry) == 0 {
+			continue
+		}
+		if !filepath.IsAbs(c.Entry[0]) {
+			nonAbs++
 			continue
 		}
 		if execAbsPath(c.Entry[0]) != want {
@@ -83,6 +98,10 @@ func cocoonExecWhitelist(m *cocoon.Meta, id string, argv []string, inv *invocati
 	}
 	inv.setErr("blocked", "command_not_whitelisted", "argv[0] 不在 [[命令]] 白名单")
 	fmt.Fprintf(stderr, "%s: 命令 %q 不在茧 %s 的 [[命令]] 白名单里。\n", progName, argv[0], id)
+	if nonAbs > 0 {
+		fmt.Fprintf(stderr, "   ★ 有 %d 条 [[命令]] 的 entry[0] 不是**茧内绝对路径**（如 %q）⇒ 按口径一律不匹配；\n"+
+			"   白名单要写成 /bin/echo 这种绝对路径（相对名由茧内 PATH 决定，语义不可判）。\n", nonAbs, spec.Commands[0].Entry[0])
+	}
 	if len(spec.Commands) == 0 {
 		fmt.Fprintf(stderr, "   该茧契约**没有 [[命令]] 段**（老茧）⇒ 一律拒执、不默认放行。\n"+
 			"   补法：在 cocoon.toml 里加 [[命令]] name/entry，再 `cocoon close` + `cocoon open`。\n")
@@ -96,13 +115,16 @@ func cocoonExecWhitelist(m *cocoon.Meta, id string, argv []string, inv *invocati
 	return exitUsage
 }
 
-// execAbsPath —— 锚定口径：Clean 后若能解析符号链接就解析（两边同一算法才能逐字比）。
+// execAbsPath —— 锚定口径：**只做词法**（Clean），**不解析符号链接**。
+//
+//	★ 为什么删掉 EvalSymlinks（P3 · 3e 现读发现的真绕过）：白名单比的是**茧内**路径，
+//	  而 `EvalSymlinks` 解析的是**宿主**文件系统 —— 两者不是一棵树。宿主 /tmp/x → /bin/echo
+//	  时，`argv[0] = /tmp/x` 会被洗成白名单里的 /bin/echo 而放行；茧内 /tmp/x 完全可以是
+//	  另一个程序。解析一次就跨过了沙箱边界，白名单随之失效。
+//	  词法比较是 fail-closed：`/bin/./echo` 仍等于 `/bin/echo`，而「同一个文件的另一条路径」
+//	  必须由契约自己列出（宁可拒，不可猜）。
 func execAbsPath(p string) string {
-	clean := filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(clean); err == nil {
-		return r
-	}
-	return clean
+	return filepath.Clean(p)
 }
 
 // cmdCocoonExec —— `zerg cocoon exec <id> [--timeout <dur>] [--dir <茧内路径>] [--stdin-json <串>]

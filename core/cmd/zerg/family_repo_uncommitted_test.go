@@ -418,6 +418,9 @@ func TestRepoUncommitted_DeterministicSelection(t *testing.T) {
 	//   而 `repo uncommitted` 的来源判定会读**审计账**（ZERG_STATE_DIR 下）。提交闸跑时那个旋钮
 	//   指向真状态目录，两跑之间账会变（闸自身在写）⇒ 读数必然不同。⇒ 本用例把状态目录也隔离掉。
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
+	// ★ 时钟钉死：`--since 2h` 是相对量，真时钟下两跑必然差 1 秒（meta.since）。
+	//   `ZERG_NOW` 把「现在」固定在本次用例开头 ⇒ 相对起点、bucket、age 全部可对拍。
+	t.Setenv("ZERG_NOW", time.Now().Format(time.RFC3339))
 	root, _ := rucFixture(t)
 	fields := []string{"path", "status", "kind", "artifact", "bucket", "source", "proposal", "evidence"}
 	_, out1, _, _, _ := rucRun(t, root, true, fields, "--root", root, "--since", "2h", "--me", "DEV-9001")

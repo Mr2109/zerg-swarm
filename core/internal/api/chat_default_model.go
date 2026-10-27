@@ -1,8 +1,15 @@
 package api
 
 import (
+	"context"
+	"log"
 	"os"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // defaultChatModel 对话默认模型。
@@ -10,11 +17,76 @@ import (
 // Mr2109 2026-10-19 定：默认改用 Nemotron-3.5-Super-VL-120B-A12B（1M 上下文，
 // 实测 17.77 t/s · GTT 峰值 77.96 GiB · 装载 22–30 s）；此前写死 Qwen3.8-Flash-Next。
 //
-// 为什么改成读环境变量：换默认模型不该再动代码——写死一处就要重编一次、还得
-// 同批过门74（制品↔源码）。这里给 ZERG_CHAT_DEFAULT_MODEL 一个口子，空值回落内置名。
+// ★ 2026-10-27（P2 · 模型通道）：**不再从静态表读名字**。此前只有
+// `ZERG_CHAT_DEFAULT_MODEL` 一枚 env，没有就是那句写死的名字 —— 换模型不改代码时，
+// 对话面会用一个"上次有人手打过、现在没人知道对不对"的名字发请求，而**没有任何人看见**。
+// 现在三级：env ＞ 现读网关 `/v1/models`（live）＞ **明告**降级内置缺省。
+//
+// 三级各自的可验口径：
+//
+//	① `ZERG_CHAT_DEFAULT_MODEL` / `ZERG_AI_MODEL` 有值 ⇒ 原样用（来源如实记，见
+//	   `defaultChatModelSource`）。
+//	② 都没有 ⇒ 现读网关模型表：恰好一个 ⇒ 用它（来源 `live:<url>/v1/models`）。
+//	③ 读不到 / 报了多个（**不猜**）⇒ 回落内置缺省，**必打一条 log** 说清原因与可用旋钮。
+//
+// 为什么"报了多个不猜"：网关会把整个集群的模型都列出来，挑一个等于替运维拍板，
+// 而拍错的表现是"对话回的话与加载的模型不符"—— 比报错难查十倍。
 func defaultChatModel() string {
+	model, _ := defaultChatModelResolved()
+	return model
+}
+
+// defaultChatModelSource —— 这一格名字是谁给的（`env:…` / `live:…` / `builtin`）。
+//
+// ★ 必须能跟着名字一起报出去：否则"这个模型名对不对"在外部永远判不了
+// （静态表时代最典型的误读就是"它写着 Nemotron，所以跑的一定是 Nemotron"）。
+func defaultChatModelSource() string {
+	_, source := defaultChatModelResolved()
+	return source
+}
+
+// chatModelCache —— 一次进程内解析一次（`/v1/models` 不该被每条对话请求打一遍）。
+type chatModelCache struct {
+	once   sync.Once
+	model  string
+	source string
+}
+
+var defaultChatModelCache chatModelCache
+
+// resetDefaultChatModelCache — 判据件用（env / 上游在同一个进程里换档 ⇒ 必须能重算）。
+func resetDefaultChatModelCache() {
+	defaultChatModelCache = chatModelCache{}
+}
+
+func defaultChatModelResolved() (model, source string) {
 	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_DEFAULT_MODEL")); v != "" {
-		return v
+		return v, "env:ZERG_CHAT_DEFAULT_MODEL"
 	}
-	return "Nemotron-3.5-Super-VL-120B-A12B"
+	// 与虫茧/agent 侧同一口径（茧内 `ZERG_AI_MODEL` 就是它）—— 一台机上只该有一个"默认模型"。
+	if v := strings.TrimSpace(os.Getenv(cocoon.EnvAIModel)); v != "" {
+		return v, cocoon.AISourceEnvModel
+	}
+	defaultChatModelCache.once.Do(func() {
+		gw := statepath.GatewayBaseURL()
+		res, err := cocoon.ResolveAI(context.Background(), cocoon.AIResolveRequest{
+			Upstream: gw,
+			Timeout:  2 * time.Second,
+		}, nil)
+		if err != nil {
+			// 多个模型（`ErrAIModelAmbiguous`）或形态问题 ⇒ **不猜**；明告后走内置缺省。
+			log.Printf("⚠️ 对话缺省模型：上游 %s 解析不出唯一模型（%v）⇒ 回落内置 %s；"+
+				"要固定请设 ZERG_CHAT_DEFAULT_MODEL 或 ZERG_AI_MODEL",
+				gw, err, cocoon.BuiltinAIModel())
+			defaultChatModelCache.model = cocoon.BuiltinAIModel()
+			defaultChatModelCache.source = cocoon.AISourceBuiltin
+			return
+		}
+		for _, line := range res.AdvisoryLines() {
+			log.Printf("%s", line)
+		}
+		defaultChatModelCache.model = res.Model
+		defaultChatModelCache.source = res.ModelSource
+	})
+	return defaultChatModelCache.model, defaultChatModelCache.source
 }

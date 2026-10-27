@@ -600,7 +600,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 			inv.unknown = append(inv.unknown, f)
 		}
 	}
+	// ★ 同一条数据驱动收口（2026-10-27 · 包 A · `zerg help --index`）：`--index` 在解析面刚上户口
+	//   （布尔 case ＋ `kv`）⇒ **全族共用**；不在此收口，别族（usage 未列它的命令）真给它
+	//   会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的退码与输出一字不动）。
+	//   形状逐字照拄上面 `--state-dir` 那条；`help` 的 usage 已列它 ⇒ 归它。
+	if inv.hasFlag("--index") && !usageDeclaresFlag(cmd, "--index") {
+		inv.unknown = append(inv.unknown, "--index")
+	}
 	if len(inv.unknown) > 0 && !cmd.passthrough {
+		// ★ 包 A 补丁（2026-10-27）：`help --index` 与**本版未上户口**的 `--find`/`--depth` 同给 ——
+		//   判词必须点名冲突的**两枚**旗标。修前逐字只报 `未知旗标 "--find"`（一句不点 `--index`），
+		//   读起来像「`--index` 没生效」⇒ 与 `--json` 那一格（包封 message 点名两者）口径不齐。
+		//   只管这两枚：别的未知旗标（如 `--session`）不属于本版 `--index` 的口径，照旧走下面那条判词。
+		if len(cmd.path) == 1 && cmd.path[0] == "help" && inv.hasFlag("--index") &&
+			(inv.unknown[0] == "--find" || inv.unknown[0] == "--depth") {
+			return hfIndexConflictOut(stderr, hfIndexConflictMsg("`"+inv.unknown[0]+"`",
+				"本版 `--index` 只出族级索引，`"+inv.unknown[0]+"` 尚未上户口（随包 B 发）"))
+		}
 		fmt.Fprintf(stderr, "%s: 未知旗标 %q\n", progName, inv.unknown[0])
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		return exitUsage
@@ -781,7 +797,14 @@ func emitErrIfJSON(inv *invocation, stdout io.Writer, cmd *command, rc int) {
 		//   报出过 kind 的那条路一字不动（谁先报谁为准 —— 与「不打第二枪」同一条纪律）。
 		//   同族先例：`family_script_inventory.go:452–461` 那一格的注释说的就是这个病（它靠**不报 kind**
 		//   绕开 ⇒ 兜底路那一格的退码是 `1`，与本改法同值、行为不变）。
-		e = &cliError{Kind: kindForExitCode(rc), Message: "（命令未报出 kind，按退码兜底）"}
+		//   ★ 包 A 补丁（2026-10-27）：命令面**给了专属判词**（`inv.errMessage`）就用它 —— 兜底文案
+		//   「（命令未报出 kind，按退码兜底）」是给「什么也没说」的命令用的；互斥闸明明知道冲突的是
+		//   哪两枚旗标，机器面却把这句话吞掉换成通用文案 ⇒ 调用方只能退到读 stderr。
+		msg := "（命令未报出 kind，按退码兜底）"
+		if inv.errMessage != "" {
+			msg = inv.errMessage
+		}
+		e = &cliError{Kind: kindForExitCode(rc), Message: msg}
 	}
 	emitErrEnvelope(stdout, cmd, e, inv.envMeta)
 }
@@ -929,6 +952,8 @@ func init() {
 	commands = append(commands, cmdtable_route()...)
 	commands = append(commands, cmdtable_egg()...)
 	commands = append(commands, cmdtable_cocoon()...)
+	// P2 · 模型通道：`zerg ai chat`（茧内唯一模型面；紧跟 cocoon 族 —— 它服务的对象就是茧）
+	commands = append(commands, cmdtable_ai()...)
 	commands = append(commands, cmdtable_itask()...)
 	commands = append(commands, cmdtable_build()...)
 	commands = append(commands, cmdtable_sched()...)
@@ -1241,6 +1266,20 @@ type invocation struct {
 	// 非交互凭据（§九 M2 C2）：令牌从 stdin 读，**不进 argv**
 	tokenStdin bool
 
+	// `--index`（`zerg help --index` 族级索引 · 2026-10-27 · 包 A）：布尔档。
+	// ★ 与 `--all`/`--wide` 同一种形态：同时写进 `kv`（`kvSet`）⇒ dispatch 收口看得见
+	//   （usage 未列它的命令 ⇒ 真给即退 2「未知旗标」）。专用字段只给实现件读。
+	// ★ 本版**没有** `--find`/`--depth`：它们不解析、不进 `kv`、不进用法串 ⇒ 真给一律
+	//   「未知旗标 2」（下版随包 B 一起上户口）。**
+	indexGiven bool
+
+	// 包 A 补丁（2026-10-27）：`--json` 失败包封的**专属判词**。命令面自己写一句、`inv.err` 仍留 nil 时，
+	// 兜底包封（`emitErrIfJSON`）用这句当 `error.message`，✗ 不再印「（命令未报出 kind，按退码兜底）」那张
+	// 机器读不懂的脸。为什么不用 `setErr`：`kind=usage` 的失败**不吐包封**（`GAP-20260929-41`）⇒ 一旦
+	// `setErr("usage", …)`，这一格就从「2 ＋ 一个包封」退化成「2 ＋ 零字节」，与既有矩阵格（现跑 302 B）打架。
+	// 空串 = 没有专属判词 ⇒ 兜底路一字不动（其余命令的行为零变化）。
+	errMessage string
+
 	// 包封三真值（**只在有真事时**才写；它们**不是** JSON 键 —— 顶层仍是那六键）：
 	//   · envWarn → `warnings[]` 逐条（空 ⇒ 逐字 `[]`；**拿不到真值就不许写**）
 	//   · envCut  → `truncated`（只有**真裁了条目**才置 true；没判定过 ⇒ false）
@@ -1461,11 +1500,20 @@ func parseInvocation(args []string) (*invocation, error) {
 		// 布尔旗标**不进** `valueFlagName`（门73 判据丙：布尔按取值收会判形态不一致）⇒ 这里单列一条。
 		case a == "--purge":
 			inv.kvSet(a, "true")
+		// `--stats`（P2 · `ai chat`）：打逐跳 p50/p95 表。布尔 ⇒ **不进** `valueFlagName`
+		// （门73 判据丙：布尔按取值收会判形态不一致）⇒ 与 `--purge` 同一条路。
+		case a == "--stats":
+			inv.kvSet(a, "true")
 		case a == "--yes":
 			inv.yes = true
 		// 缺口面 P0 两枚布尔旗标（2026-09-21）：`--all`（`build show` 列全部件）与
 		// `--fast`（`gate bench` 的档位）。与 `--force`/`--dry-run` 同一种形态：
 		// 全局布尔、谁用谁读 —— 不用的命令静默忽略（解析器不许给两条命令各开一个分叉）。
+		case a == "--index":
+			// `zerg help --index`（2026-10-27 · 包 A · 族级索引）：**布尔**档。与 `--all` 同一种
+			// 形态 —— 写进 `kv` 让 dispatch 收口看得见（别族真给 `--index` ⇒ 未知旗标 2）。
+			inv.indexGiven = true
+			inv.kvSet("--index", "true")
 		case a == "--all":
 			inv.all = true
 		case a == "--fast":
@@ -2005,6 +2053,12 @@ func valueFlagName(a string) string {
 	//   ★ 本排是名字表「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 新旗标等于不可用。
 	switch a {
 	case "--qid", "--qid-source":
+		return a
+	}
+	// ★ P2（`zerg ai chat`）：`--batch <req.jsonl|->` —— 批量档的输入件（`-` = stdin）。
+	// 值原样收下，语义在 `cmdAIChat` 里判（本排是名字表"唯一真源"⇒ 不登记就一律退 2「未知旗标」）。
+	switch a {
+	case "--batch":
 		return a
 	}
 	// ★ 2026-10-23（缺口 `GAP-20260926-78` · `repo uncommitted`）：三枚取值旗标上户口 ——
@@ -3255,6 +3309,13 @@ func appendFamilyActions(family string, stdout io.Writer) {
 }
 
 func cmdHelp(inv *invocation, stdout, stderr io.Writer) int {
+	// ★★ `--index` 分支**前置**（2026-10-27 · 包 A · `zerg help --index` 族级索引）：
+	//   **旗标优先，位置参数 `index` 仍是族/topic** —— `zerg help index` 走「族/topic 面」，
+	//   本分支只管旗标。放在所有 `--json` 分支之前：`help --index --json family` 若先落进
+	//   `--json` 分支，用户会拿到「族清单」却以为那是「索引面」—— 两枚不同给，`cmdHelpIndex` 退 2。
+	if inv.hasFlag("--index") {
+		return cmdHelpIndex(inv, stdout, stderr)
+	}
 	// ★ 缺口 `GAP-20260927-290` / `GAP-20260927-403`：`help` 的 `--json` 机器面（族名清单 + 每族动作数）。
 	//   此前 `zerg help --all --json` ⇒ rc=2「没有 --json 字段表（它是说明面）」⇒ 机器/UI 无法枚举族名清单。
 	//   产出面**现算自命令树**（`catalog()` · 名字序稳定）⇒ 命令树长一族这条跟着长（一个数都不写死）。

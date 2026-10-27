@@ -32,8 +32,26 @@
 //	      代价是**茧能出网**。
 //	   `[[端口]]` 只在 ② 下合法（解析期就把 ①+[[端口]] 拒掉）；「既断外网又能被宿主访问」
 //	   需要 DNAT/代理，本件未接，照实登记。
-//	Ⅱ. 运行时未实测：开发机是 macOS，nsjail 起不来；本件只保证「参数拼装 + 结果契约
-//	   + 交叉编译」三格，真机跑通要等 Linux 主机。
+//	Ⅱ. 运行时**已实测**（2026-10-27 · linux/arm64 容器 `zerg-cocoon-it:latest`：Debian 13 trixie +
+//	   自带 /usr/local/bin/nsjail，`--privileged --cgroupns=host`；rootfs = 该镜像 docker export
+//	   解出的 945M 目录当 overlay lower；测试二进制由 `GOOS=linux GOARCH=arm64 go test -overlay`
+//	   把判据件注入本包编出，跑的是**真代码**，✗ 不是手抄命令行）。读数：
+//	     · 退出码透传 `sh -c 'exit 7'` ⇒ **RC=7**
+//	     · 超时 `sh -c 'sleep 30 & sleep 30'` Timeout=2s ⇒ **RC=124**（TimedOut=true，2004–2008 ms）
+//	     · 整树回收 ⇒ 超时即时与 +2s 各扫一次宿主 `/proc/*/cmdline`，命中的 sleep **0**（基线 0）
+//	     · 挂载面 ⇒ `/usr` `/sbin` `/etc` `var` 等系统面写入 EROFS、`/tmp` 可写、茧内新写落在
+//	       `<茧目录>/upper` 而 lower 一字未动（/etc 这条正是本轮补上的，见 nsjailJailROTopDirs）
+//	     · cgroup 限额真生效：宿主侧 `NSJAIL.<pid>/memory.max=268435456`、`cpu.max=1000000 1000000`，
+//	       茧内超额分配 ⇒ `out of memory`
+//	   **仍未实测**（照实登记，✗ 不当已验）：
+//	     ① edge-node 上 cgroup 委派的真实布局（本机是 privileged + --cgroupns=host 直接拿到 VM 的
+//	        host cgroup 根；edge-node 的 /sys/fs/cgroup 归 systemd，普通用户能否写、要不要用户 slice 委托）
+//	     ② `cgroup.kill` 那条腿单独立案（本轮整树回收起决定作用的是 pidns 拆除）
+//	     ③ 茧目录所在盘型（本机 upper 在 tmpfs；overlay-on-overlay / NFS / APFS 一律挂不上）
+//	     ④ nsjail 版本 / 内核语义差异（镜像里那份未打版本号）
+//	     ⑤ 长驻（Detach = setsid + 日志落盘）与多茧并发
+//	Ⅱb. macOS 上仍然只有「参数拼装 + 方案算术 + 结果契约」三格（nsjail 起不来）；上面那些读数的
+//	   平台是 linux/arm64，✗ 不要当成「开发机也验过了」。
 //	Ⅲ. 整树回收靠三条腿（killpg + pidns 拆除 + cgroup.kill），实测起决定作用的是 pidns
 //	   拆除；cgroup.kill 要 CgroupMount 可写、且 nsjail 建得起 cgroup 才生效。能力表写的是
 //	   「平台能给什么」，不是「每次配置都拿到」。
@@ -183,6 +201,11 @@ func (b *NsjailBackend) Exec(ctx context.Context, inst Instance, argv []string, 
 		if err := nsjailEnsureJailDirs(plan); err != nil {
 			return ExecResult{}, err
 		}
+		// 只读面必须**算得出来**：读不到合并视图 ⇒ 拒执（✗ 静默当成「这镜像没有系统面」，
+		// 那种静默的后果就是整座茧的系统面全可写，与 /etc 那条洞同形）。
+		if err := nsjailCheckJailFace(plan); err != nil {
+			return ExecResult{}, err
+		}
 	}
 	// 快照一次挂载点：Exec 期间不再读可变字段（配置类字段本应在使用前定型）。
 	cgroupMount := b.CgroupMount
@@ -200,7 +223,9 @@ func (b *NsjailBackend) Exec(ctx context.Context, inst Instance, argv []string, 
 	// 宿主那一个端口）；none（缺省）⇒ 不传这条，nsjail 自己建新 netns ⇒ 茧内只有回环、出不了网。
 	// ★ 这里曾经是 `b.HostNetwork`（命令面硬编码 true）：那是「为了让端口直通而默认把茧放上网」，
 	//   与「默认断网」正相反。现在没有后端级的开关 —— 一个后端实例服务多个茧，开关只能是**每份契约**的。
-	args = nsjailApplyNet(args, spec)
+	// ★ #99：host 档在这一步**必打一行警告**（走 nsjailApplyNetNoticing，而不是直接 nsjailApplyNet）——
+	//   这一行是「误开 host」唯一的拦点；绕过它去拼旗标就等于把警告丢了。
+	args = nsjailApplyNetNoticing(b.netWarnWriter(), inst.ID, args, spec)
 
 	cmd := exec.Command(path, args...)
 	// 进程组：两条档的共同目标是「组号 == 子进程 pid」，这样 kill(-pid) 就是杀整棵树。

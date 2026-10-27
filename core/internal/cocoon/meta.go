@@ -186,10 +186,26 @@ type Meta struct {
 	// ★ 跨进程 `close` 的唯一依据：起服务的进程（`cocoon open`）退出后，后端的内存记账
 	// 就没了；pid 不落盘，close 只能「什么都没收」却报成功（那是最糟的一种谎）。
 	BackendPIDs []int `json:"backend_pids,omitempty"`
+	// BackendPIDStarts — `BackendPIDs` 的**防复用伴随格**：pid → 该进程的启动时刻
+	// （`ps -o lstart= -p <pid>` 的原文，空白已归一；见 seatbeltNormStart）。
+	//
+	// ★ 为什么要多这一格：pid 号会被系统复用。只凭 `backend_pids` 里的数字下刀，等于允许
+	//   「这个号被发给另一个进程之后，一句 close 把那个无关进程杀掉」。两值（pid + 起时刻）
+	//   都对上，才说明「这还是当初签出去的那个进程」。
+	// ★ 缺格 = 没记（老 meta / 后端没有这个面）⇒ 收尾端**拒收并明告**，✗ 不默认杀
+	//   （见 cocoon.HandleReaperVerified）。
+	// ★ 只对**还活着**的 pid 有意义：进程已退 ⇒ 收尾端按幂等成功处理，不看这一格。
+	BackendPIDStarts map[int]string `json:"backend_pid_starts,omitempty"`
 	// CreatedAt — 登记时刻（UTC）。
 	CreatedAt time.Time `json:"created_at"`
 	// Owner — 归属者（派单方/会话 id，用于回收与审计）。
 	Owner string `json:"owner"`
+	// AIClass — 优先权档位（interactive / cocoon / batch），**`open` 时冻结**。
+	//
+	// ★ 空 = 老 meta（没有这一格）⇒ 读侧一律当 cocoon（Q-F），✗ 不当成"没设过所以随便改"：
+	//   冻结的语义是"由 open 决定"，老茧的 open 早就发生了，重开才重新定档。
+	// ★ 与 SpecSHA 同进退：它是契约 `[茧.ai].class` 的抄本，契约漂移检查会连带复核。
+	AIClass string `json:"ai_class,omitempty"`
 }
 
 // Now — 仓内口径的墙钟时间：UTC 且剥掉单调钟读数（Round(0)）。
@@ -237,6 +253,17 @@ func (m *Meta) validateLocked() error {
 	for _, pid := range m.BackendPIDs {
 		if pid <= 0 {
 			return fmt.Errorf("%w: backend_pids 里出现非正 pid（%d）", ErrInvalidMeta, pid)
+		}
+	}
+	for pid, start := range m.BackendPIDStarts {
+		if pid <= 0 {
+			return fmt.Errorf("%w: backend_pid_starts 里出现非正 pid（%d）", ErrInvalidMeta, pid)
+		}
+		if strings.TrimSpace(start) == "" {
+			// 空值 = 假装记了：落盘之后收尾端会看到「这一格在、但没内容」，
+			// 比缺格更难判。⇒ 写端就拒，让缺陷停在产生它的那一层。
+			return fmt.Errorf("%w: backend_pid_starts[%d] 是空串（要记就记起时刻原文，没记就别写这一格）",
+				ErrInvalidMeta, pid)
 		}
 	}
 	for inner, host := range m.Ports {

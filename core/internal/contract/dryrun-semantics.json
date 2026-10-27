@@ -1841,6 +1841,27 @@
       "语义": "dryrun.v1",
       "零副作用判据": "`--dry-run` ⇒ 只打印计划：不 clone、不写 plist/unit、不调 launchctl",
       "备注": "与 sandbox 夹具同一口径"
+    },
+    {
+      "file": "core/internal/cocoon/ai_resolve.go",
+      "类": "只读解析面（**非**站点）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件无 dry-run 站点：唯一的字样是 `SkipLive` 那一行注释；解析面只读 env / 配置文件 / `/health`，不写盘、不起进程 ⇒ 登记为「只引用、不判语义」的件（门⑩ R1 覆盖）。",
+      "备注": "P2 随动面：门⑩ 扫描面命中本件注释 ⇒ R1 点名；只增登记一行，不改注释字面（改注释＝为凑绿动生产件）。"
+    },
+    {
+      "file": "core/internal/cocoon/class.go",
+      "类": "注释引用（非语义站点）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件不实现任何 dry-run 分支；只在 `cocoon open --dry-run` 的**同值幂等**注释里提到该旗标。真 dry-run 语义落在 cocoon 生命周期件（已在册），本件零写盘、零 exec。",
+      "备注": "2026-10-27 门⑩ 现原点名后补登记；若将来真加 dry-run 分支，须改 类 为实际语义并补判据"
+    },
+    {
+      "file": "core/internal/cocoon/class_test.go",
+      "类": "测试注释引用（非语义站点）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "断言「同值幂等」这一性质；不驱动任何 dry-run 流程、不起进程、不写仓外件。",
+      "备注": "随 class.go 同批登记"
     }
   ]
 }

@@ -12,7 +12,7 @@ func cmdtable_help() []*command {
 		{
 			path:    []string{"help"},
 			summary: "帮助（主题见 `zerg help <主题>`；表在 topics.go）· `--json` 给族名清单机器面（族名 + 每族动作数）",
-			usage:   "zerg help [<主题>] [--all] [--json <字段>]",
+			usage:   "zerg help [<主题>] [--all] [--index] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"主题（可省）"},
 			// ★ 缺口 `GAP-20260927-290` / `GAP-20260927-403`：`help` 此前**无 `--json` 面**

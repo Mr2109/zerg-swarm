@@ -121,9 +121,10 @@ const (
 	//   `ZERG_BROKER_ADDR`，旧名 `ZERG_BROKER_HTTP_ADDR` 当同义回退。）
 	cocoonAIBaseEnv = "ZERG_AI_BASE"
 
-	cocoonBackendFake   = "fake"
-	cocoonBackendNsjail = "nsjail"
-	cocoonBackendAuto   = "auto"
+	cocoonBackendFake     = "fake"
+	cocoonBackendNsjail   = "nsjail"
+	cocoonBackendSeatbelt = "seatbelt"
+	cocoonBackendAuto     = "auto"
 	// cocoonIDHexBytes —— 茧 id 的随机尾巴字节数（4 字节 ⇒ 8 位十六进制）。
 	cocoonIDHexBytes = 4
 	// cocoonDash —— 人面「没有」的那一格（✗ 不印空串冒充值）。
@@ -138,10 +139,10 @@ var (
 	cocoonOpenFields = []string{"id", "phase", "pid", "ports", "egg", "backend", "token", "dir", "logs"}
 
 	cocoonCloseFields = []string{"id", "phase", "purged", "deleted_files", "deleted_dirs",
-		"tombstone", "verified", "dir", "reaped", "port_verified"}
+		"tombstone", "verified", "dir", "reaped", "pid_starts", "port_verified"}
 
 	cocoonInspectFields = []string{"id", "phase", "pid", "ports", "egg", "owner", "created_at",
-		"start_time", "backend", "backend_instance", "platform", "isolation", "peer_identity", "peer_mechanism",
+		"start_time", "backend", "backend_instance", "pid_starts", "platform", "isolation", "peer_identity", "peer_mechanism",
 		"process_tree_kill", "kill_mechanism", "symlink_nofollow", "cross_mount_guard",
 		"expose", "expose_mechanism", "caps_error",
 		"ai_base", "ai_model", "ai_env", "token", "token_source",
@@ -265,6 +266,10 @@ var (
 	cocoonNsjailOnce sync.Once
 	cocoonNsjail     cocoon.Backend
 
+	// seatbelt：darwin 上唯一能给**真 rc** 的后端（fake 跨进程回放不了，netns 在 macOS 不存在）。
+	cocoonSeatbeltOnce sync.Once
+	cocoonSeatbelt     cocoon.Backend
+
 	cocoonTokensOnce sync.Once
 	cocoonTokens     *cocoon.TokenManager
 )
@@ -313,9 +318,19 @@ func cocoonBackendByName(name string) (cocoon.Backend, error) {
 			cocoonNsjail = cocoon.NewNsjailBackend()
 		})
 		return cocoonNsjail, nil
+	case cocoonBackendSeatbelt:
+		// ★ 与 nsjail 同一条红线：显式要真隔离却拿到假后端 = 把「没有隔离」冒充成「有隔离」。
+		if cocoon.HostPlatform() != cocoon.PlatformDarwin {
+			return nil, fmt.Errorf("%w: 后端 %q 只在 %s 上可用（本平台 %s）；"+
+				"要脚手架请显式写 %s=%s",
+				cocoon.ErrBackendUnsupported, cocoonBackendSeatbelt, cocoon.PlatformDarwin,
+				cocoon.HostPlatform(), cocoonBackendEnv, cocoonBackendFake)
+		}
+		cocoonSeatbeltOnce.Do(func() { cocoonSeatbelt = cocoon.NewSeatbeltBackend() })
+		return cocoonSeatbelt, nil
 	}
-	return nil, fmt.Errorf("未知后端 %q（%s 只接受 %s / %s / %s）",
-		name, cocoonBackendEnv, cocoonBackendFake, cocoonBackendNsjail, cocoonBackendAuto)
+	return nil, fmt.Errorf("未知后端 %q（%s 只接受 %s / %s / %s / %s）",
+		name, cocoonBackendEnv, cocoonBackendFake, cocoonBackendNsjail, cocoonBackendSeatbelt, cocoonBackendAuto)
 }
 
 // cocoonBackendFactory —— 造后端的唯一出口（**测试要能换掉它**：演「不映射端口」这类后端；
@@ -439,6 +454,8 @@ func cocoonMetaRow(m *cocoon.Meta, dir string) map[string]string {
 		"owner":      cocoonOrDash(m.Owner),
 		"created_at": cocoonStamp(m.CreatedAt),
 		"dir":        dir,
+		// pid → 起时刻（防复用那一维）：close/inspect 的机器面靠它判「凭什么敢杀」。
+		"pid_starts": cocoonPIDStartsText(m.BackendPIDStarts),
 	}
 	if m.StartTime != nil {
 		row["start_time"] = cocoonStamp(*m.StartTime)
@@ -639,30 +656,64 @@ func cocoonAIUpstream(ai cocoon.AISpec) (string, error) {
 // ★ 本函数**不写盘、不碰网**：`--dry-run` 也要能算同一份形状，而干跑必须零副作用。
 //
 //	写占位符件那一步由调用方（真跑档）单独做 —— 两件事分开，干跑就不可能偷偷落了件。
-func cocoonAIInject(instID, tokenHost string, spec *cocoon.Spec) (cocoon.AIPlan, []cocoon.OrchestrateMount, error) {
+func cocoonAIInject(instID, tokenHost string, spec *cocoon.Spec, probeLive bool) (cocoon.AIPlan, []cocoon.OrchestrateMount, []string, error) {
 	if spec == nil || !spec.Cocoon.AI.Enabled {
-		return cocoon.AIPlan{}, nil, nil
+		return cocoon.AIPlan{}, nil, nil, nil
 	}
 	base, berr := cocoonAIUpstream(spec.Cocoon.AI)
 	if berr != nil {
-		return cocoon.AIPlan{}, nil, berr
+		return cocoon.AIPlan{}, nil, nil, berr
 	}
-	plan, err := cocoon.BuildAIEnvChecked(instID, spec.Cocoon.AI.ModelOrDefault(), base)
+	// ★ 模型 id **不再直读静态表**（P2）：契约没写 model ⇒ 现读 `ZERG_AI_MODEL`，
+	// 再不行现读上游 `/v1/models`（`probeLive` 档），读不到才回落内置**并明告**。
+	// 干跑（`probeLive=false`）不拨号 —— 干跑零副作用是硬约束，比"多读一格"更重要；
+	// 它的明告里会写明"本次不探上游"，所以人不会把干跑的读数当成真跑的结果。
+	res, rerr := cocoon.ResolveAI(context.Background(), cocoon.AIResolveRequest{
+		Model:    spec.Cocoon.AI.Model,
+		Upstream: base,
+		SkipLive: !probeLive,
+	}, nil)
+	if rerr != nil {
+		return cocoon.AIPlan{}, nil, nil, rerr
+	}
+	plan, err := cocoon.BuildAIEnvChecked(instID, res.Model, base)
 	if err != nil {
-		return cocoon.AIPlan{}, nil, err
+		return cocoon.AIPlan{}, nil, nil, err
 	}
 	// ★「换不换根」只问一个口（cocoon.CocoonChroots），✗ 不在这里自己看 rootfs 串：
-	//   两处各判一次，迟早会有一处把 `rootfs = "/"`（等价于不换根）当成换根。
+	//   两处各判一次，迟早会有一处把 `rootfs = "/"` 当成换根。
+	//   ★ 2026-10-27：`rootfs` 指向宿主根（含 → / 的符号链接）现在**在契约解析期就拒执**
+	//   （`cocoon.nsjailRejectHostRoot`），所以「/ 算不算换根」这个问题在这里已经不会再出现 ——
+	//   留这一句是提醒：别为了省一个函数调用，把判据抄成第二份。
 	chrooted := cocoon.CocoonChroots(spec)
 	plan, err = plan.WithTokenFile(cocoon.AITokenInCocoonPath(chrooted, tokenHost))
 	if err != nil {
-		return cocoon.AIPlan{}, nil, err
+		return cocoon.AIPlan{}, nil, nil, err
 	}
 	var mounts []cocoon.OrchestrateMount
 	if mnt, ok := cocoon.AITokenMount(chrooted, tokenHost); ok {
 		mounts = append(mounts, mnt)
 	}
-	return plan, mounts, nil
+	// ── 首选传输：unix socket（P2 · bridge-offline）────────────────────────
+	// ★ 为什么非有不可：茧缺省 `net=none`（断 netns）⇒ 茧内 `127.0.0.1` 是**它自己的**回环，
+	//   `ZERG_AI_BASE` 那一条（回环 TCP）在缺省档必然拨不通。socket 走 VFS、不经网络栈。
+	// ★ 路径算不出来 / 没有 broker 在跑时**不拒执**：TCP 面仍可用（`net=host` 档），
+	//   但要在明告里说清"断网档没有 socket 面" —— 静默少一条路是本件要消灭的那一格。
+	if sockHost, serr := cocoonAISocketHostPath(); serr != nil {
+		advisories := append([]string{}, res.AdvisoryLines()...)
+		advisories = append(advisories, fmt.Sprintf("AI socket 路径算不出来（%v）⇒ 茧内只有回环 TCP 面，"+
+			"`net=none` 档连不上模型面", serr))
+		return plan, mounts, advisories, nil
+	} else {
+		plan, err = plan.WithSocket(cocoon.AISocketInCocoonPath(chrooted, sockHost))
+		if err != nil {
+			return cocoon.AIPlan{}, nil, nil, err
+		}
+		if mnt, ok := cocoon.AISocketMount(chrooted, sockHost); ok {
+			mounts = append(mounts, mnt)
+		}
+	}
+	return plan, mounts, res.AdvisoryLines(), nil
 }
 
 // cocoonAIText — 人面那一行（真跑/干跑共用同一句话，✗ 不许两处各说一套）。
@@ -694,8 +745,8 @@ func cocoonNetNotice(stderr io.Writer, spec *cocoon.Spec) {
 		return
 	}
 	if spec.Cocoon.HostNet() {
-		fmt.Fprintf(stderr, "%s: 警告：net=host ⇒ 茧可出网且端口与宿主共用（[茧].net 显式写了 host；缺省是 none/断网）\n",
-			progName)
+		fmt.Fprintf(stderr, "%s: 警告：net=host ⇒ 茧可出网且端口与宿主共用（[茧].net 显式写了 host；缺省是 none/断网）。%s\n",
+			progName, cocoon.NetHostReason)
 		return
 	}
 	// net=none（默认断网）⇒ 茧有自己的 netns。readiness 探测是从**宿主回环**打过去的，
@@ -811,6 +862,17 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 	m.SpecDir = dir
 	// 后端名先落盘：崩在中途时，盘上至少知道「这是哪个后端的茧」，close 不必按平台猜。
 	m.Backend = backendName
+	// ★ P1 优先权 · queue-open-class：档位在 **open 这一刻**定，落 meta.ai_class 后冻结
+	// （运行期不可自升，见 cocoon.AuthorizeClassRequest）。缺省 cocoon（Q-F）。
+	if cerr := m.FreezeAIClass(spec.Cocoon.AI.ClassOrDefault().String()); cerr != nil {
+		// ★ 这里复用既有 detail `meta_write_failed`（不新开 `ai_class_failed`）：
+		//   本行的失败就是"档位没能写进 meta"，语义与既有点位同类；新开一个取值要进
+		//   contract/error-detail-baseline.json 的登记式棘轮，为一个不可能发生的分支
+		//   去扩命令面的 detail 词表，不划算（词表越细，判据越难维护）。
+		inv.setErr("failed", "meta_write_failed", cerr.Error())
+		fmt.Fprintf(stderr, "%s: 定档失败：%v ⇒ 退码 1（未 Provision / 未起服务）\n", progName, cerr)
+		return exitFail
+	}
 	if err := cocoon.Save(metaPath, m); err != nil {
 		inv.setErr("failed", "meta_write_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 写 meta 失败（%s）：%v ⇒ 退码 1\n", progName, metaPath, err)
@@ -858,7 +920,10 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 				progName, werr)
 			return exitFail
 		}
-		p, ms, perr := cocoonAIInject(id, tokenHost, spec)
+		p, ms, aiAdv, perr := cocoonAIInject(id, tokenHost, spec, true)
+		for _, a := range aiAdv {
+			fmt.Fprintf(stderr, "%s: %s\n", progName, a)
+		}
 		if perr != nil {
 			if _, uerr := cocoon.UpdatePhase(metaPath, cocoon.PhaseFailed); uerr != nil {
 				fmt.Fprintf(stderr, "%s: 另：meta 落 failed 也失败：%v\n", progName, uerr)
@@ -940,6 +1005,19 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 		pids = cocoonAwaitPids(pr, inst)
 	}
 
+	// ★★ [X]-7：pid 与它的**起时刻**一起落盘。少了起时刻，`close` 只能拒收（防 pid 复用），
+	//   那等于把「收得干净」换成「收得安全但收不动」—— 两样都要，所以这里必须记全。
+	//   起时刻由**后端**在拉起进程那一刻读（见 cocoon.PIDStartReporter），控制面只搬运。
+	var pidStarts map[int]string
+	if psr, ok := be.(cocoon.PIDStartReporter); ok && len(pids) > 0 {
+		pidStarts = cocoonAwaitPidStarts(psr, inst, pids)
+		if missing := cocoonPidsWithoutStart(pids, pidStarts); len(missing) > 0 {
+			// 说清楚后果：这几个 pid 的 close 会拒收（不默认杀）。✗ 不静默少写一格。
+			fmt.Fprintf(stderr, "%s: 注意：pid %v 的起时刻没读到 ⇒ meta.backend_pid_starts 里没有它们；"+
+				"`close` 会按「身份未核实」拒收这几个 pid（不默认杀），需人工收。\n", progName, missing)
+		}
+	}
+
 	// ★★ 后台档**验活**（本单的核心判据）：Start 返回只代表「进程签出了」，不代表「服务在跑」。
 	//   T3b 的假绿正是死在这里：open 报成功、盘上 pid:0、茧里其实什么都没有。
 	//   判据只有一条：后端自报的 pid，此刻**真在**（连续一窗活着）。退出即失败。
@@ -976,6 +1054,8 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 	m2.Backend = backendName
 	m2.BackendInstance = inst.ID
 	m2.BackendPIDs = pids
+	// ★ [X]-7：起时刻与 pid 表同批落盘（两值都在，close 才敢下刀）。
+	m2.BackendPIDStarts = pidStarts
 	if err := m2.SetPhase(cocoon.PhaseRunning); err != nil {
 		inv.setErr("failed", "meta_write_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: meta 落 running 失败：%v ⇒ 退码 1\n", progName, err)
@@ -1026,6 +1106,7 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "端口       : %s\n", cocoonPortsText(ports))
 	}
 	fmt.Fprintf(stdout, "服务       : %s\n", strings.Join(spec.Order, " → "))
+	fmt.Fprintf(stdout, "优先权档   : %s（open 定档 · 运行期不可自升 · 留痕在 meta.ai_class）\n", m2.AIClassOrDefault())
 	if aiPlan.Valid() {
 		fmt.Fprintf(stdout, "AI         : %s\n", cocoonAIText(aiPlan))
 	} else {
@@ -1073,6 +1154,9 @@ func cocoonOpenPlan(inv *invocation, stdout, stderr io.Writer, dir string, spec 
 		strconv.FormatFloat(spec.Resources.DiskGB, 'f', -1, 64))
 	fmt.Fprintf(stdout, "  后端    : %s · %s · 平台 %s\n", backendName, cocoonOrDash(caps.Isolation), caps.Platform)
 	fmt.Fprintf(stdout, "  网络    : %s\n", cocoonNetText(spec))
+	// 优先权档：干跑与真跑必须说同一件事（否则计划件在骗人 —— 与 spec 漂移检查同一条纪律）。
+	fmt.Fprintf(stdout, "  优先权  : class=%s（真跑时写进 meta.ai_class 并冻结 · 运行期不可自升）\n",
+		spec.Cocoon.AI.ClassOrDefault())
 	if !caps.Expose {
 		fmt.Fprintf(stdout, "  端口面  : 后端不映射端口（%s）⇒ 上面这些 [[端口]] 会被**跳过**，readiness 探测直连 %s:<茧内端口>\n",
 			cocoonOrDash(caps.ExposeMechanism), cocoon.DefaultBind)
@@ -1080,8 +1164,11 @@ func cocoonOpenPlan(inv *invocation, stdout, stderr io.Writer, dir string, spec 
 	// AI 注入面：干跑**只算形状**（✗ 不写占位符件 —— 干跑必须零副作用）。
 	if spec.Cocoon.AI.Enabled {
 		tokenHost := filepath.Join(cocoonRoot(), "<分配于真跑>", cocoon.AITokenHostFileName)
-		if p, _, perr := cocoonAIInject("<分配于真跑>", tokenHost, spec); perr == nil {
+		if p, _, adv, perr := cocoonAIInject("<分配于真跑>", tokenHost, spec, false); perr == nil {
 			fmt.Fprintf(stdout, "  AI      : enabled · %s（干跑不落件）\n", cocoonAIText(p))
+			for _, a := range adv {
+				fmt.Fprintf(stderr, "%s: %s\n", progName, a)
+			}
 		} else {
 			fmt.Fprintf(stdout, "  AI      : enabled · 算不出注入形状：%v（真跑会在起服务之前拒执）\n", perr)
 		}
@@ -1137,6 +1224,56 @@ func cocoonAwaitPids(pr cocoon.PIDReporter, inst cocoon.Instance) []int {
 		}
 		time.Sleep(cocoonDetachedStep)
 	}
+}
+
+// cocoonAwaitPidStarts — 等「起时刻」落账（pid 与它同源，但 pid 先可见、起时刻晚几微秒：
+// Exec 是 `addPID` 之后立刻读 ps）。
+//
+// ★ 窗口过后仍缺 ⇒ 原样返回缺的那份：缺格是**要说出去的事实**（close 会拒收），
+//
+//	✗ 不许在这里补一个猜的时刻（补了就等于「核过了然后杀错」）。
+func cocoonAwaitPidStarts(r cocoon.PIDStartReporter, inst cocoon.Instance, pids []int) map[int]string {
+	deadline := time.Now().Add(cocoonPidWaitBudget)
+	for {
+		starts := r.InstancePIDStarts(inst)
+		if len(cocoonPidsWithoutStart(pids, starts)) == 0 {
+			return starts
+		}
+		if time.Now().After(deadline) {
+			return starts
+		}
+		time.Sleep(cocoonDetachedStep)
+	}
+}
+
+// cocoonPidsWithoutStart — pids 里哪些没有（非空的）起时刻（升序）。
+func cocoonPidsWithoutStart(pids []int, starts map[int]string) []int {
+	var out []int
+	for _, pid := range pids {
+		if strings.TrimSpace(starts[pid]) == "" {
+			out = append(out, pid)
+		}
+	}
+	sort.Ints(out)
+	return out
+}
+
+// cocoonPIDStartsText — 机器面/人面的一格：`pid@Tue Oct 27 01:23:45 2026`（多 pid 用 `; ` 连）。
+// 没有一格 ⇒ cocoonDash（✗ 不印空串冒充「核过了」）。
+func cocoonPIDStartsText(starts map[int]string) string {
+	if len(starts) == 0 {
+		return cocoonDash
+	}
+	pids := make([]int, 0, len(starts))
+	for pid := range starts {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	parts := make([]string, 0, len(pids))
+	for _, pid := range pids {
+		parts = append(parts, fmt.Sprintf("%d@%s", pid, starts[pid]))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // cocoonVerifyDetachedAlive — 「后台档的进程真在吗」的判据（open 报成功之前必须过）。
@@ -1383,22 +1520,53 @@ func cmdCocoonClose(inv *invocation, stdout, stderr io.Writer) int {
 		inst.ID = m.BackendInstance
 	}
 
-	reaped := false
+	reaped, reapedVia := false, ""
+	// ★★ [X]-7：先把**进程面**按 meta 的「pid + 起时刻」收掉，再让后端收目录。
+	//
+	//   顺序不能反：Destroy 会把盘上实例置 gone、删茧根，进程却还活着（旧行为即此，
+	//   实测 `close` 之后 `sleep 300` 仍在）。
+	//   核不上（pid 被复用 / meta 没记起时刻）⇒ **在这里停住**：一个进程都不杀、
+	//   茧目录不动、meta 停在 stopping、退 1 并说明白。
+	//   ✗ 绝不退回「那就按 pid 杀吧」—— 那正是 [X]-7 拒绝做的事。
+	if len(m.BackendPIDs) > 0 {
+		if rv, ok := be.(cocoon.HandleReaperVerified); ok {
+			if rerr := rv.ReapPersistedVerified(ctx, inst, m.BackendPIDs, m.BackendPIDStarts); rerr != nil {
+				inv.setErr("failed", "reap_refused", rerr.Error())
+				fmt.Fprintf(stderr, "%s: 进程面**拒收**（一个进程都没杀 · 茧目录未动 · meta 停在 stopping）：%v ⇒ 退码 1\n",
+					progName, rerr)
+				if len(m.BackendPIDStarts) == 0 {
+					fmt.Fprintf(stderr, "%s: 这台茧的 meta 没有 backend_pid_starts（老 meta）⇒ 无从核身份；"+
+						"人工确认进程后可用 kill -TERM -<pid> 逐条收\n", progName)
+				}
+				return exitFail
+			}
+			reaped, reapedVia = true, "persisted-verified"
+		}
+	}
+
 	derr := be.Destroy(ctx, inst)
-	if errors.Is(derr, cocoon.ErrInstanceNotFound) {
+	if errors.Is(derr, cocoon.ErrInstanceNotFound) && !reaped {
 		// 跨进程：内存记账里没有这一号（open 早退场了）⇒ 按盘上句柄真收一遍。
 		if r, ok := be.(cocoon.HandleReaper); ok {
 			derr = r.ReapPersisted(ctx, inst, m.BackendPIDs)
-			reaped = true
+			reaped, reapedVia = true, "persisted"
 		}
 	}
 	if derr != nil {
 		// 假后端（无 HandleReaper）跨进程时没有实例账 ⇒「已经不在了」不算失败；
 		// 真后端一律不许用这一条兜底（它必须真的收干净，收不干净就得报）。
-		if !errors.Is(derr, cocoon.ErrInstanceNotFound) || reaped {
+		// ★ 唯一放宽的一条：进程面已经按「pid + 起时刻」验过并收干净（reaped-via=verified）时，
+		//   「实例表里没有这一号」只说明没有目录/实例要收，不代表还有东西没收。
+		//   ✗ 老入口（ReapPersisted）不放宽 —— 它没有防复用那一维，报错就该留着。
+		relaxed := reapedVia == "persisted-verified"
+		if !errors.Is(derr, cocoon.ErrInstanceNotFound) || (reaped && !relaxed) {
 			inv.setErr("failed", "destroy_failed", derr.Error())
 			fmt.Fprintf(stderr, "%s: 停/收茧实例失败：%v ⇒ 退码 1（meta 停在 stopping）\n", progName, derr)
 			return exitFail
+		}
+		if relaxed {
+			fmt.Fprintf(stderr, "%s: 实例表里没有 %q（没有目录/实例可收）；进程面已按 pid+起时刻收干净\n",
+				progName, inst.ID)
 		}
 	}
 	cocoonTokenMgr().RevokeToken(id)
@@ -1440,12 +1608,22 @@ func cmdCocoonClose(inv *invocation, stdout, stderr io.Writer) int {
 		row["port_verified"] = "closed"
 	}
 	if reaped {
-		// 收尾方式也进机器面：让人看得出这一次是「按盘上句柄真收」还是「内存记账收」。
-		row["reaped"] = "persisted"
+		// 收尾方式也进机器面：让人看得出这一次是「按盘上句柄 + 起时刻真收」（persisted-verified）
+		// 还是「老入口按句柄收」（persisted，无防复用那一维）。
+		row["reaped"] = reapedVia
 	}
 	if len(m.BackendPIDs) > 0 {
-		fmt.Fprintf(stderr, "%s: 收尾面：后端 %s · 句柄 %s · pid 表 %v（已按盘上句柄收干净）\n",
-			progName, backendName, cocoonOrDash(m.BackendInstance), m.BackendPIDs)
+		via := "已按盘上句柄收干净"
+		switch reapedVia {
+		case "persisted-verified":
+			via = "已按 pid+起时刻核过身份后收干净"
+		case "persisted":
+			via = "按老入口（无起时刻可核）收干净"
+		case "":
+			via = "内存记账收干净（没走盘上句柄）"
+		}
+		fmt.Fprintf(stderr, "%s: 收尾面：后端 %s · 句柄 %s · pid 表 %v · %s\n",
+			progName, backendName, cocoonOrDash(m.BackendInstance), m.BackendPIDs, via)
 	}
 
 	if !purge {
@@ -1683,7 +1861,12 @@ func cmdCocoonInspect(inv *invocation, stdout, stderr io.Writer) int {
 	// inspect 从"只读 meta+契约"变成"还要摸茧目录里的件"，白白多一条会失败的路径。
 	aiSpec, _ := cocoonSpecOfMeta(m)
 	if aiSpec != nil && aiSpec.Cocoon.AI.Enabled {
-		if plan, _, perr := cocoonAIInject(m.ID, cocoon.AITokenHostPath(cdir), aiSpec); perr == nil {
+		// ★ inspect 不探上游（它是观察面：一个"看现状"的命令顺手把上游打一顿，
+		// 会在上游慢的时候把 inspect 一起拖住）。降级明告照打。
+		if plan, _, adv, perr := cocoonAIInject(m.ID, cocoon.AITokenHostPath(cdir), aiSpec, false); perr == nil {
+			for _, a := range adv {
+				fmt.Fprintf(stderr, "%s: %s\n", progName, a)
+			}
 			row["ai_base"] = plan.Base
 			row["ai_model"] = plan.Model
 			row["ai_env"] = strings.Join(plan.Environ(), ";")
