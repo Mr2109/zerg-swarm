@@ -132,6 +132,8 @@ func cenkKnobTable() map[string]cenkKnob {
 			Poison: "显式关锁 ⇒ 并发跑门"},
 		"ZERG_GATE_NO_LOCK_REASON": {Readers: "precommit-gates.sh", Swap: "关锁的理由申报",
 			Poison: "空理由也放行 ⇒ 关锁不留痕"},
+		"ZERG_GATE_STRICT_PS": {Readers: "precommit-gates.sh", Swap: "并发判据口径（回旧 ps 启发式）",
+			Poison: "置 1 ⇒ 并发判据退回 ps 启发式：门步命令行里带本脚本路径就把自己算成「第二个根」、或 ps 认不出命令行时把并发放过去 ⇒ 只许对照/应急（走旧口径时会自报一行）"},
 		"ZERG_PUBLIC_TREE": {Readers: "precommit-gates.sh", Swap: "公开产物树根",
 			Poison: "指到别处 ⇒ 公开面判据判错树"},
 		"ZERG_RELEASE_DIR": {Readers: "precommit-gates.sh", Swap: "发布产物目录",

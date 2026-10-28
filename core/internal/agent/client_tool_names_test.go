@@ -174,7 +174,12 @@ func TestClientToolNames_ManifestMatchesRules(t *testing.T) {
 	rulesPath := rulesYamlPath(t)
 	root := moduleRoot(t)
 	rules := rulesDeclaredNames(t, rulesPath)
-	client := clientNamespace(t, rules, caCheckNames(t, root))
+	// ★ 一次算、两处用：caCheckNames 是 core/ 级全树扫描（2026-10-27 现读 2,392 项目录项 / 887 份读，
+	// 暖态 ~28ms；阵列排队档 74ms/stat ⇒ 单次 ~2.9 分钟）。原先这里问了它两遍 —— 第二遍（旧 :201）
+	// 的结果**只喂了下面那行 t.Logf 的一个整数**，与第一遍同一棵树、同一份正则 ⇒ 纯白扫。
+	// 口径：只是不在同一棵树上走两遍；断言一字不动，日志里的数字同源同值。
+	caNames := caCheckNames(t, root)
+	client := clientNamespace(t, rules, caNames)
 	if len(client) == 0 {
 		t.Fatalf("空转：从 %s 切不出任何客户端工具名（判据不可判）", rulesPath)
 	}
@@ -198,7 +203,7 @@ func TestClientToolNames_ManifestMatchesRules(t *testing.T) {
 			n, n, n)
 	}
 	t.Logf("客户端工具名面 %d 个：清单 ⟷ rules.yaml 双向一致（CA 面另有 %d 个 gate.Check 真名，不在本判据）",
-		len(client), len(caCheckNames(t, root)))
+		len(client), len(caNames))
 }
 
 // TestClientToolNames_LiveHermesToolsAreRegistered —— 判据①：**权威面**。

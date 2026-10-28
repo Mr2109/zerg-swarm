@@ -132,6 +132,32 @@ func TestMkcpNegativeControlR1a(t *testing.T) {
 	}
 }
 
+// 顶层域（域 key = 空串）**成对**：`scripts/*.sh` 实测有件、表里逐件登记着顶层件 ⇒
+// 恒报「门扫这个域、表里一件都没登记」是**域推导 bug**（空域名 `scripts//*.sh` 就是它的相）；
+// 修法 = 表侧顶层件按同一把 key 折进 aDoms。顶层**真**缺口仍须红（见下一条负控）。
+func TestMkcpTopDomainRegisteredGreen(t *testing.T) {
+	files := append(append([]string{}, mkcpFxFiles...), "scripts/top-tool.sh")
+	excl := append(append([]string{}, mkcpFxExcl...), "scripts/top-tool.sh")
+	root := mkcpMakeFx(t, mkcpFxTSV+"scripts/top-tool.sh\tno\tB 类：合成夹具（顶层件）\n",
+		mkcpFxGlobs, files, excl, excl)
+	code, so, se := mkcpRunFx(t, root)
+	if code != 0 {
+		t.Fatalf("顶层件已登记应 rc=0，实得 rc=%d（域推导仍不对称？）\nstdout=%s\nstderr=%s", code, so, se)
+	}
+	if strings.Contains(so, "scripts//") {
+		t.Fatalf("顶层域被印成空域（`scripts//…`）—— 域 key 又不对称了\nstdout=%s", so)
+	}
+	if !strings.Contains(so, "顶层") {
+		t.Fatalf("顶层域必须印成「顶层」\nstdout=%s", so)
+	}
+	// 负控：同一棵树让顶层件一件都不登记 ⇒ 仍 rc=1 且点名「顶层」（没被静音）。
+	root2 := mkcpMakeFx(t, mkcpFxTSV, mkcpFxGlobs, files, excl, excl)
+	code2, so2, _ := mkcpRunFx(t, root2)
+	if code2 != 1 || !strings.Contains(so2, "顶层  ← `script_globs` 有 `scripts/*.sh|*.py`（实测 1 件），`公开标记.tsv` 里 0 行") {
+		t.Fatalf("顶层真缺口应 rc=1 且点名「顶层」，实得 rc=%d\nstdout=%s", code2, so2)
+	}
+}
+
 // 负控②（R2-a）：已跟踪的 no 件两器都缺 ⇒ rc=1 且点名「缺侧甲 + 侧乙」。
 func TestMkcpNegativeControlR2a(t *testing.T) {
 	root := mkcpMakeFx(t, mkcpFxTSV, mkcpFxGlobs, mkcpFxFiles,
@@ -188,7 +214,7 @@ func TestMkcpUnknownFlag(t *testing.T) {
 	}
 }
 
-// 自检：`--self-test` 必须**真跑**四档 18 格（✗ 不是 no-op、✗ 不是跑真目标）。
+// 自检：`--self-test` 必须**真跑**四档 20 格（✗ 不是 no-op、✗ 不是跑真目标）。
 // 接线后 `gate check … --self-test` 走 inproc ⇒ argv 只含 `--self-test`（无程序名）⇒ 本用例
 // 正是「旧版吃掉 argv[0] ⇒ 真目标照跑」那个 no-op 的回归牙。
 func TestMkcpSelfTestGreen(t *testing.T) {
@@ -204,7 +230,9 @@ func TestMkcpSelfTestGreen(t *testing.T) {
 		"✓ 正控① 两侧域对齐（豁免域 exportnames 单侧出现）⇒ 绿",
 		"✓ R1-a 门侧多一个域（dev）而表里 0 行 ⇒ 红且点名 `dev` + 两侧现值",
 		"✓ 钳⑦ · 豁免条目缺 date ⇒ rc=2 且点名（判不了 ≠ 绿）· rc=2",
-		"  自证用例：18 条 · 通过 18 条（断言用例条数 18，少跑即失效）",
+		"✓ 成对③·顶层 表里登记了顶层件 + 顶层 glob 有件 ⇒ 绿（域名为「顶层」，不得印 `scripts//`）",
+		"✓ 负控·顶层真空域 顶层件一件都没登记 ⇒ 仍 rc=1 且点名「顶层」（顶层域没被静音）",
+		"  自证用例：20 条 · 通过 20 条（断言用例条数 20，少跑即失效）",
 		"⇒ 自检 全过（rc=0）",
 	} {
 		if !strings.Contains(out, want) {

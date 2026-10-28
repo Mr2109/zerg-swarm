@@ -174,7 +174,9 @@ func TestImpactTimeface_LiveCalibrationAndPrediction(t *testing.T) {
 	t.Setenv("ZERG_STATE_DIR", state)
 
 	// ① 默认档。
-	rc, out, errb := runCapture("impact", "S-g")
+	// `--yes` 不可省（本件三跑都给）：`impact` 是 D2 档、默认档真写缓存件 ⇒ 缺它 rc=2、六层一层都不跑；
+	// 本件判的是时间面块的**真跑读数**与两跑逐字相同 —— 少了 `--yes` 读到的是闸的拒因。
+	rc, out, errb := runCapture("impact", "S-g", "--yes")
 	if rc != 0 {
 		t.Fatalf("`impact S-g`（默认档）该退 0，实得 %d · stderr=%s", rc, errb)
 	}
@@ -195,7 +197,7 @@ func TestImpactTimeface_LiveCalibrationAndPrediction(t *testing.T) {
 	}
 
 	// ② 按需档。
-	rc, out, errb = runCapture("impact", "S-g", "--all")
+	rc, out, errb = runCapture("impact", "S-g", "--all", "--yes")
 	if rc != 0 {
 		t.Fatalf("`impact S-g --all` 该退 0，实得 %d · stderr=%s", rc, errb)
 	}
@@ -217,7 +219,7 @@ func TestImpactTimeface_LiveCalibrationAndPrediction(t *testing.T) {
 	}
 
 	// ③ 两跑：机读那一行逐字相同（定序 · 无时钟无耗时）。
-	_, _, errb2 := runCapture("impact", "S-g", "--all")
+	_, _, errb2 := runCapture("impact", "S-g", "--all", "--yes")
 	j1, j2 := predictJSONLine(errb), predictJSONLine(errb2)
 	if j1 == "" || j2 == "" {
 		t.Fatalf("stderr 里该有机读那一行（`\"signal\":\"impact.predict\"`）：%q", errb2)

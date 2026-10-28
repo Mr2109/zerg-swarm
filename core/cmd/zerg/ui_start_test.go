@@ -19,11 +19,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -43,6 +45,99 @@ func uisSkeletonRepo(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// ── 包级单例：三种 bin 形状各一条固定仓根（进程内只造一次）────────────────────────
+//
+// 为什么（冷启税 · 分诊件 §1.2 实测复现 0.35/0.36 s 首 exec · 0.00 s 二次）：旧写法每个场景
+// `uisSkeletonRepo(t)` = 新的 `t.TempDir()` ⇒ 新的 `bin/zerg-ui` 路径 ⇒ 首 exec 白付一笔冷启；
+// 同一用例里 3 档 × 2 态 = 6 条新路径。
+//
+// 现在：三种形状各**一条**固定根（`sync.Once` 的 map），bin **建根时写一次**、之后一次不碰
+// （同路径**重写内容**仍要付 0.23–0.32 s，故不重写）；场景之间只复位**数据面**
+// （退役壳 stub ＋ ui.log，见 `uisRootReset`）。
+//
+// ★ 三根分开的理由：`uiStartBinRel` = `bin/zerg-ui` 是**固定相对路径** ⇒ 同一根里换 bin 形状
+// 必然「同路径换内容」，那正是冷启税 + `os.Symlink` EEXIST 的来源。分开后每根的内容是**常量**。
+// ★ 这些根**不**在 `t.Cleanup` 里删（删了下一档就没有 warm 路径了）；由 OS 的临时目录策略回收。
+const (
+	uisRootNoBin = "nobin" // 无 `bin/zerg-ui` ⇒「不可执行」档
+	uisRootSleep = "sleep" // `bin/zerg-ui` = `/bin/sleep` 符号链接 ⇒「已在运行」档
+	uisRootExit1 = "exit1" // `bin/zerg-ui` = 立刻退的 bash 脚本 ⇒「起来又退」档
+)
+
+var uisRoots = struct {
+	sync.Mutex
+	m   map[string]string
+	err error
+}{m: map[string]string{}}
+
+// uisSingletonRoot —— 取（首次则造）指定形状的包级单例仓根。
+func uisSingletonRoot(t *testing.T, key string) string {
+	t.Helper()
+	uisRoots.Lock()
+	defer uisRoots.Unlock()
+	if r, ok := uisRoots.m[key]; ok {
+		return r
+	}
+	if uisRoots.err != nil {
+		t.Fatalf("包级单例仓根（%s）建不起来：%v", key, uisRoots.err)
+	}
+	fail := func(err error) string {
+		uisRoots.err = err
+		t.Fatalf("包级单例仓根（%s）建不起来：%v", key, err)
+		return ""
+	}
+	root, err := os.MkdirTemp("", "zerg-uis-"+key+"-")
+	if err != nil {
+		return fail(err)
+	}
+	if r, e := filepath.EvalSymlinks(root); e == nil {
+		root = r
+	}
+	// 仓根判据件（与 uisSkeletonRepo 逐字同形）。
+	if err := os.MkdirAll(filepath.Join(root, "core", "internal", "version"), 0o755); err != nil {
+		return fail(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "core", "internal", "version", "version.go"),
+		[]byte("package version\n"), 0o644); err != nil {
+		return fail(err)
+	}
+	bin := filepath.Join(root, uiStartBinRel)
+	switch key {
+	case uisRootNoBin:
+		// 什么都不放：`uiStartExecutable` 判假。
+	case uisRootSleep:
+		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+			return fail(err)
+		}
+		// 拷贝二进制在 macOS 上会被签名策略杀掉 ⇒ 用符号链接（同 uisPrepAlreadyRunning 的注记）。
+		if err := os.Symlink("/bin/sleep", bin); err != nil {
+			return fail(err)
+		}
+	case uisRootExit1:
+		if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+			return fail(err)
+		}
+		if err := os.WriteFile(bin, []byte(uisLaunchFailureBody), 0o755); err != nil {
+			return fail(err)
+		}
+	default:
+		return fail(errors.New("未知仓根形状：" + key))
+	}
+	uisRoots.m[key] = root
+	return root
+}
+
+// uisLaunchFailureBody ——「起得来又立刻退」的那枚脚本（ps 名 ≠ `$BIN` ⇒ 回读必落空 ⇒ 失败支）。
+const uisLaunchFailureBody = "#!/usr/bin/env bash\nexit 1\n"
+
+// uisRootReset —— 场景之间只复位**数据面**：退役壳 stub（B 态会落回来）＋ ui.log。
+// ★ 绝不动 `bin/zerg-ui`（动它 = 同路径换内容 ⇒ 冷启税回来）。
+func uisRootReset(t *testing.T, root string) {
+	t.Helper()
+	_ = os.Remove(filepath.Join(root, filepath.FromSlash(uisShellRel)))
+	_ = os.Remove(filepath.Join(root, "ui.log"))
 }
 
 // uisInstallShell —— 把 body 当 `scripts/build/start-zerg-ui.sh` 落进合成仓根（0755）。
@@ -124,7 +219,9 @@ func uisPrepAlreadyRunning(t *testing.T, root string) func() {
 	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("/bin/sleep", bin); err != nil {
+	// 包级单例根上这条符号链接**已在位**（`uisSingletonRoot` 建根时落的）⇒ 只认 EEXIST，
+	// 不重建（重建 = 同一路径换 inode，无谓动作）。独立 `t.TempDir()` 档仍照旧造。
+	if err := os.Symlink("/bin/sleep", bin); err != nil && !os.IsExist(err) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "60")
@@ -146,7 +243,12 @@ func uisPrepLaunchFailure(t *testing.T, root string) func() {
 	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bin, []byte("#!/usr/bin/env bash\nexit 1\n"), 0o755); err != nil {
+	// ★ 内容已在位 ⇒ **不重写**（同路径重写内容仍要付 0.23–0.32 s 冷启税，见件头单例注记）；
+	// 不在位（独立 `t.TempDir()` 档）才写。两路落盘的字节完全相同。
+	if b, err := os.ReadFile(bin); err == nil && string(b) == uisLaunchFailureBody {
+		return func() {}
+	}
+	if err := os.WriteFile(bin, []byte(uisLaunchFailureBody), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return func() {}
@@ -214,6 +316,7 @@ func uisNormGolden(s, fx string) string {
 
 type uisGoldenCase struct {
 	name    string
+	rootKey string // 包级单例仓根的形状（nobin / sleep / exit1）—— ★ 每档自己的根，不共享内容
 	prep    func(t *testing.T, root string) func()
 	wantRC  int
 	wantOut string // 现算自证（由 cmdUIStart 现跑捕获）· ✗ 手写猜
@@ -224,12 +327,12 @@ type uisGoldenCase struct {
 // （见段头金标计算式）。
 func uisGoldenScens() []uisGoldenCase {
 	return []uisGoldenCase{
-		{name: "not-executable", prep: func(t *testing.T, root string) func() { return func() {} },
+		{name: "not-executable", rootKey: uisRootNoBin, prep: func(t *testing.T, root string) func() { return func() {} },
 			wantRC: exitFail, wantOut: "",
 			wantErr: "❌ UI 二进制不可执行: <FX>/bin/zerg-ui（先 cargo build --release -p zerg-ui → 拷到 bin/ → codesign -s - --force）\n"},
-		{name: "already-running", prep: uisPrepAlreadyRunning,
+		{name: "already-running", rootKey: uisRootSleep, prep: uisPrepAlreadyRunning,
 			wantRC: exitOK, wantOut: "ℹ️ UI 已在运行（PID <PID>）——不重复启动\n", wantErr: ""},
-		{name: "launch-failure", prep: uisPrepLaunchFailure,
+		{name: "launch-failure", rootKey: uisRootExit1, prep: uisPrepLaunchFailure,
 			wantRC: exitFail, wantOut: "", wantErr: "❌ UI 启动失败——日志尾部:\n"},
 	}
 }
@@ -240,8 +343,19 @@ func uisRunGolden(t *testing.T, tag string, plant func(root string)) int {
 	t.Helper()
 	mism := 0
 	for _, c := range uisGoldenScens() {
-		root := uisSkeletonRepo(t)
+		// ★ 每档自己的**包级单例根**（形状由 c.rootKey 定）：路径只造一次 ⇒ bin 首 exec 的冷启税
+		// 只付一次；档间只复位数据面（退役壳 stub / ui.log），断言仍逐档各比各的冻值。
+		root := uisSingletonRoot(t, c.rootKey)
+		uisRootReset(t, root)
 		t.Setenv("ZERG_UI_LOG", filepath.Join(root, "ui.log"))
+		// ★ ④ 的等待（脚本 `sleep 4`）对金标三面**无贡献**（launch-failure 档 ps 名 = `bash <path>`
+		// ⇒ 永不命中 `zergUIPids` 的整路径口径，见 `uisLaunchFailureBody` 注记）⇒ 夹具内把测试旋钮
+		// 按到 0（省 3×4 s）。**外部显式给了 `ZERG_UI_START_WAIT` 就不覆盖** ⇒ 负控（如 `60s`）照旧可跑：
+		// `ZERG_UI_START_WAIT=60s go test -run TestUiStartGoldenInternalized` 当慢。
+		// 缺省 4 s 一字未动（生产不设 env 即旧行为）· 旋钮本体由 `TestUiStartWaitKnob*` 守。
+		if os.Getenv(uiStartWaitEnv) == "" {
+			t.Setenv(uiStartWaitEnv, "0")
+		}
 		if plant != nil {
 			plant(root)
 		}
@@ -305,5 +419,74 @@ func TestUiStartGateMainForwardsCmdUIStart(t *testing.T) {
 	if rcC != rcW || outC != outW || errC != errW {
 		t.Fatalf("包装入口与 cmdUIStart 三面不同：\ncmd  rc=%d out=%q err=%q\ngate rc=%d out=%q err=%q",
 			rcC, outC, errC, rcW, outW, errW)
+	}
+}
+
+// ── ④ 等待（脚本 `sleep 4`）的**测试旋钮** `ZERG_UI_START_WAIT` ──────────────────────────────
+//
+// 为什么（实测）：④ 在两支金标用例里共吃 12.0 s（`Internalized` 4.38 s ＋ `TwoStates` 8.77 s），
+// 而它对**金标三面无贡献**（launch-failure 档 ps 名 = `bash <path>` ⇒ 永不命中 `zergUIPids` 的整路径
+// 口径）。旋钮只调「等多久」这一**非结论量**：缺省 4 s **一字未动**（生产不设 env 即旧行为）；
+// 畸形值静默退回缺省（✗ 不报错、✗ 不改退码 —— 只此一个非结论量，不值得为它长出生产面没有的失败臂）。
+
+// TestUiStartWaitKnobParsesEnv —— 旋钮的**解析面**：缺省 / 显式 / 零 / 毫秒 / 三种畸形值。
+func TestUiStartWaitKnobParsesEnv(t *testing.T) {
+	if uiStartWaitDefault != 4*time.Second {
+		t.Fatalf("缺省值被改动：%v（必须与脚本 `sleep 4` 逐字同）", uiStartWaitDefault)
+	}
+	cases := []struct {
+		name, val string
+		want      time.Duration
+	}{
+		{"未设⇒缺省 4s", "", 4 * time.Second},
+		{"显式 4s", "4s", 4 * time.Second},
+		{"零", "0", 0},
+		{"毫秒", "1500ms", 1500 * time.Millisecond},
+		{"畸形 4sec⇒缺省", "4sec", 4 * time.Second},
+		{"负数⇒缺省", "-1s", 4 * time.Second},
+		{"纯空白⇒缺省", "   ", 4 * time.Second},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// 空串与「未设」对 `os.Getenv` 同义（`t.Setenv` 不提供 unset）。
+			t.Setenv(uiStartWaitEnv, c.val)
+			if got := uiStartWait(); got != c.want {
+				t.Fatalf("%s=%q ⇒ %v（期望 %v）", uiStartWaitEnv, c.val, got, c.want)
+			}
+		})
+	}
+}
+
+// TestUiStartWaitKnobWiredToSleep —— 旋钮必须**真接在** ④ 的 `time.Sleep` 上（不是摆设）：同一档
+// （launch-failure）只改旋钮跑两遍 ⇒ 墙钟差 ≈ 旋钮差，且三面输出**逐字不变**。
+func TestUiStartWaitKnobWiredToSleep(t *testing.T) {
+	root := uisSingletonRoot(t, uisRootExit1)
+	run := func(wait string) (time.Duration, int, string, string) {
+		t.Helper()
+		uisRootReset(t, root)
+		t.Setenv("ZERG_UI_LOG", filepath.Join(root, "ui.log"))
+		t.Setenv(uiStartWaitEnv, wait)
+		uisPrepLaunchFailure(t, root)
+		t0 := time.Now()
+		rc, out, errb := uisRunCmd(t, root)
+		return time.Since(t0), rc, out, errb
+	}
+	d0, rc0, out0, err0 := run("0")
+	d300, rc300, out300, err300 := run("300ms")
+
+	if rc0 != exitFail || rc300 != exitFail || out0 != out300 || err0 != err300 {
+		t.Fatalf("旋钮改到了三面（只许改等待）：\n0     rc=%d out=%q err=%q\n300ms rc=%d out=%q err=%q",
+			rc0, out0, err0, rc300, out300, err300)
+	}
+	if out0 != "" {
+		t.Fatalf("失败档 stdout 应为空，实得 %q", out0)
+	}
+	// `time.Sleep` 保证「不短于」；差 250ms（<300ms 留 50ms 余量）即证等待真的由旋钮给。
+	if d300-d0 < 250*time.Millisecond {
+		t.Fatalf("旋钮没接在等待上：0 ⇒ %v，300ms ⇒ %v（差 %v < 250ms）", d0, d300, d300-d0)
+	}
+	// 上界给足余量（抗负载抖动），只拦「等待被当成 4s / 成了 0」这两档明确错误。
+	if d0 > 2*time.Second || d300 > 5*time.Second {
+		t.Fatalf("耗时离谱：0 ⇒ %v，300ms ⇒ %v（等待未被旋钮接管？）", d0, d300)
 	}
 }

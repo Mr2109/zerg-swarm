@@ -34,6 +34,23 @@ import (
 // repoCommitFields —— `--json` 面的全部字段（K1：机器面先定）。
 var repoCommitFields = []string{"head", "files", "staged", "gate_rc", "commit", "message_path", "log_dir"}
 
+// repoCommitOptFields —— `repo commit --json` 的**可选字段层**（`optFields` 体例：登在出口白名单、
+// `--json gate_stage` 点得出来，但**不进**上面那份冻结 `fields:` 表 ⇒ 帮助面 / 命令页一行不动）。
+// ★ 2026-10-28（两档制）：两格口径 —— `gate_stage`（本笔按哪一档放行：恒 `commit`）＋
+// `gate_stage_note`（逐字「本笔只过提交档（快速档 N 步），未过全量档」）。
+var repoCommitOptFields = []string{"gate_stage", "gate_stage_note"}
+
+// repoCommitEmitFields —— `--json` 要投影的字段：**用户点名了就按点名的**（可选字段层
+// `gate_stage`/`gate_stage_note` 才点得出来），没点名 = 命令的冻结字段表（与改前逐字同）。
+// ★ 为什么必须走这一支：`emitSelected` 是按传进去的那张表渲染的 ⇒ 传死表会让
+// `--json gate_stage` 被收下却渲染出别的七格（收下 ≠ 给得出来）。
+func repoCommitEmitFields(inv *invocation) []string {
+	if len(inv.fields) > 0 {
+		return inv.fields
+	}
+	return repoCommitFields
+}
+
 // gitForbiddenStaging —— 暂存面的禁词（**一个都不许出现在 `--file` 里**）：
 // 它们都是「一次把**不止一件**东西带进去」的写法，而本命令的纪律就是**逐件点名**。
 var gitForbiddenStaging = []string{"-A", "--all", "-a", ".", "./", ":/", "*"}
@@ -162,6 +179,10 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  件清单   : %s\n", strings.Join(files, " · "))
 		fmt.Fprintf(stdout, "  暂存方式 : git add -- <逐件>（**禁 `git add -A`**）· 暂存后复核 `git diff --cached --name-only` 与清单逐件相同\n")
 		fmt.Fprintf(stdout, "  门禁     : bash scripts/gates/precommit-gates.sh%s --outdir %s（**退码直通**：0 才继续）\n", gateFastFlag(fast), logDirPattern)
+		// ★ 2026-10-28（两档制 · Mr2109 拍板）：干跑也把**这一笔按哪一档放行**如实打出来 ——
+		//   只读判定（不跑门、不写盘）；干跑的退码**不动**（`--dry-run` 仍是唯一返回 0 的那一态）。
+		fin := gateFreshnessDryRun(root, stdout)
+		tierStage, tierNote := commitTierCells(fin)
 		fmt.Fprintf(stdout, "  提交信息 :\n")
 		for _, ln := range strings.Split(strings.TrimRight(msg, "\n"), "\n") {
 			fmt.Fprintf(stdout, "    | %s\n", ln)
@@ -174,9 +195,10 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 			if rc := requireFields(inv, stderr); rc != exitOK {
 				return rc
 			}
-			_ = selectJSON(stdout, stderr, inv, inv.path, repoCommitFields, map[string]string{
+			_ = selectJSON(stdout, stderr, inv, inv.path, repoCommitEmitFields(inv), map[string]string{
 				"head": "", "files": strings.Join(files, ","), "staged": "", "gate_rc": "",
 				"commit": "", "message_path": "", "log_dir": logDirPattern,
+				"gate_stage": tierStage, "gate_stage_note": tierNote,
 			})
 		}
 		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未跑门禁、未暂存、未提交）")
@@ -213,8 +235,9 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	//   差任何一条 ⇒ 拒（退码 2）并逐条点名 + 给出该跑的完整真命令。**留痕跳道** = `--allow-stale-gates <理由>`
 	//   （缺理由 ⇒ 拒 2；理由非空 ⇒ 真写一笔审计行，落不下痕也不许跳）。
 	//   ★ 位置在**快速档之前**：闸判的是**别处那一趟**的产物，与本次要不要再跑快速档无关（快速档照旧跑）。
-	if rc := gateFreshnessGate(root, "files", inv, stderr); rc != exitOK {
-		return rc
+	fresRC, fresInfo := gateFreshnessGate(root, "files", inv, stderr)
+	if fresRC != exitOK {
+		return fresRC
 	}
 
 	// ④ **逐件暂存 + 复核暂存清单**（缺口 `GAP-20260927-79`：闸取**索引面** ⇒ 物化索引前索引必须
@@ -323,15 +346,30 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	head = strings.TrimSpace(head)
 	// ★ 「轮 = 一笔提交」：一笔提交落一页回执（缺口 `GAP-20261005-16`）—— 只出声，不改判决。
 	writeCommitReceipt(message, head, "file", files, by, stderr)
+
+	// ⑦ 审计（两档制 · Mr2109 2026-10-28 拍板）：每笔提交都要在审计里留下「本笔按哪一档放行」这一格。
+	// ★ 本模式（按文件名暂存）过去**不写** commit 审计行（`--only`/`--removed` 两模式写）⇒ 就地补上：
+	//   两档制的口径若只在只两处留痕，第三处就成了「口径不可核的那条路」（append-only · 只记账 · 不改判决）。
+	{
+		auditPath := commitAuditPath()
+		line := commitAuditLine{At: time.Now().Format(time.RFC3339), Event: "commit", By: by, Mode: "file",
+			Only: staged, GateRC: 0, Head: head, Commit: head, AuditPath: auditPath}
+		line.GateStage, line.GateStageNote = commitTierCells(fresInfo)
+		if aerr := appendCommitAudit(auditPath, line); aerr != nil {
+			fmt.Fprintf(stderr, "%s: ⚠ 审计落不下（%s）：%v —— 判决照旧（本行只记账）\n", progName, auditPath, aerr)
+		}
+	}
+	tierStage, tierNote := commitTierCells(fresInfo)
 	row := map[string]string{
 		"head": head, "files": strings.Join(files, ","), "staged": strings.Join(staged, ","),
 		"gate_rc": "0", "commit": head, "message_path": msgPath, "log_dir": logDir,
+		"gate_stage": tierStage, "gate_stage_note": tierNote,
 	}
 	if inv.jsonGiven {
 		if rc := requireFields(inv, stderr); rc != exitOK {
 			return rc
 		}
-		return selectJSON(stdout, stderr, inv, inv.path, repoCommitFields, row)
+		return selectJSON(stdout, stderr, inv, inv.path, repoCommitEmitFields(inv), row)
 	}
 	for _, f := range staged {
 		fmt.Fprintln(stdout, f)
@@ -506,12 +544,38 @@ func removeActiveMaterialized() {
 //
 //	`ZERG_STATE_DIR` 不再被采信（指沙箱 ⇒ 状态目录门 rc=2 假红）。与 `scripts/gates/precommit-gates.sh`
 //	的封口（`gate_seal_env`）**同规同批**。
+//
+// ★ 2026-10-27（实测血证 · 快速档判的是工作树）：`ZERG_GATE_REPO_ROOT` 只有门脚本读（`REPO_ROOT`），
+// 而**步骤命令串里的裸 `zerg`**（223 条真链步里 176 条 · 快速档 46 步里 25 条）读的是 CLI 侧仓根旋钮
+// `ZERG_REPO` → 可执行件上溯 → cwd 上溯（`root.go:26-43`），**从不读** `ZERG_GATE_REPO_ROOT`。
+// 门脚本 `gate_seal_env` 只钉 `ZERG_REPO_ROOT`、**不动** `ZERG_REPO` ⇒ 步骤子壳里的 `zerg` 按
+// 「可执行件上溯」认回**真仓工作树**（步骤 cwd 虽是物化树，但上溯路排在 cwd 之前）⇒ 物化索引面被绕过。
+//
+// 修法：给闸子进程**同时**钉 `ZERG_REPO=<物化树>`（先剔继承值，免外部带毒/免重复键）。这样裸 `zerg`
+// 与脚本侧 `REPO_ROOT` 落到**同一棵树** = 本次要提交的索引面。`matRoot` 为空（无物化面）⇒ 只剔继承值，
+// 让 CLI 走自己的推导（= 调用方所在树），仍不采信外部继承的仓根旋钮。
 func gateEnv(matRoot string) []string {
-	env := os.Environ()
+	env := stripEnvName(os.Environ(), "ZERG_REPO")
 	if matRoot != "" {
-		env = append(env, "ZERG_GATE_REPO_ROOT="+matRoot)
+		env = append(env, "ZERG_GATE_REPO_ROOT="+matRoot, "ZERG_REPO="+matRoot)
 	}
 	return pinGateStateDir(stripGitIndexFace(env))
+}
+
+// stripEnvName —— 逐条剔掉某**一名**环境变量（名字**全等**匹配；形照 `stripGitIndexFace`）。
+func stripEnvName(env []string, name string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		n := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			n = kv[:i]
+		}
+		if n == name {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 // stripGitIndexFace —— 从环境里逐条剔掉泄漏的 git 索引面三键（`GIT_INDEX_FILE` / `GIT_DIR` /
@@ -700,19 +764,23 @@ func splitLines(s string) []string {
 
 // commitAuditLine —— `commit_audit.jsonl` 的一行（一行一事件 · 追加只写 · **失败即拒**；形状照 `editAuditLine`）。
 type commitAuditLine struct {
-	At        string   `json:"at"`
-	Event     string   `json:"event"`
-	By        string   `json:"by"`
-	Mode      string   `json:"mode"`
-	Only      []string `json:"only"`
-	Excluded  []string `json:"excluded"`
-	GateRC    int      `json:"gate_rc"`
-	Head      string   `json:"head,omitempty"`
-	Waive     []string `json:"waive,omitempty"`
-	Reason    string   `json:"reason,omitempty"`
-	Commit    string   `json:"commit,omitempty"`
-	AuditPath string   `json:"audit_path"`
-	Note      string   `json:"note,omitempty"`
+	At       string   `json:"at"`
+	Event    string   `json:"event"`
+	By       string   `json:"by"`
+	Mode     string   `json:"mode"`
+	Only     []string `json:"only"`
+	Excluded []string `json:"excluded"`
+	GateRC   int      `json:"gate_rc"`
+	// ★ 2026-10-28（两档制 · Mr2109 拍板）：本笔**只过提交档**这一格的留痕（文案唯一一处 = `commitTierCells`）。
+	//   逐字：`本笔只过提交档（快速档 N 步），未过全量档` —— 审计里没有这一句，这笔提交按哪一档放行就不可核。
+	GateStage     string   `json:"gate_stage"`
+	GateStageNote string   `json:"gate_stage_note"`
+	Head          string   `json:"head,omitempty"`
+	Waive         []string `json:"waive,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+	Commit        string   `json:"commit,omitempty"`
+	AuditPath     string   `json:"audit_path"`
+	Note          string   `json:"note,omitempty"`
 }
 
 // commitAuditPath —— 审计落点（与 `edit_audit.jsonl` 同目录：`<状态目录>/commit_audit.jsonl`）。
@@ -969,6 +1037,10 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 		}
 		fmt.Fprintf(stdout, "  别人的暂存: %s\n", commitExcludedNote(excluded))
 		fmt.Fprintf(stdout, "  门禁     : bash scripts/gates/precommit-gates.sh%s --outdir %s（**退码直通**）\n", gateFastFlag(!inv.noFast), logDirPattern)
+		// ★ 2026-10-28（两档制）：干跑也把**提交档判决**如实打出来（只读；退码不动）。
+		tierInfo := gateFreshnessDryRun(root, stdout)
+		tierStage, tierNote := commitTierCells(tierInfo)
+		onlyRow["gate_stage"], onlyRow["gate_stage_note"] = tierStage, tierNote
 		if len(waive) > 0 {
 			fmt.Fprintf(stdout, "  例外旗标 : --waive %s --reason %s（**进审计**；需要 --yes）\n", strings.Join(waive, " · "), reason)
 		}
@@ -984,7 +1056,7 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 			if rc := requireFields(inv, stderr); rc != exitOK {
 				return rc
 			}
-			_ = selectJSON(stdout, stderr, inv, inv.path, repoCommitFields, onlyRow)
+			_ = selectJSON(stdout, stderr, inv, inv.path, repoCommitEmitFields(inv), onlyRow)
 		}
 		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未跑门禁、未暂存、未提交）")
 		if !inv.yes && !inv.dryRun {
@@ -995,8 +1067,9 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	}
 
 	// ③′ **门新鲜度闸**（缺口 `GAP-20260928-194`）：同默认模式那一处 —— 本闸只管「提交」这一个落地动作。
-	if rc := gateFreshnessGate(root, "only", inv, stderr); rc != exitOK {
-		return rc
+	fresRC, fresInfo := gateFreshnessGate(root, "only", inv, stderr)
+	if fresRC != exitOK {
+		return fresRC
 	}
 
 	// ④ **先暂存点名件**（缺口 `GAP-20260927-79`：闸取**索引面** ⇒ 物化索引前索引须含点名件）。
@@ -1184,6 +1257,7 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	// ⑦ 审计（先落盘再报判决；落不下 ⇒ 报面照实点名，不改判决）
 	line := commitAuditLine{At: time.Now().Format(time.RFC3339), Event: "commit", By: by, Mode: "only",
 		Only: paths, Excluded: excluded, GateRC: gtRC, Head: head, Commit: head, AuditPath: auditPath}
+	line.GateStage, line.GateStageNote = commitTierCells(fresInfo)
 	if len(waive) > 0 {
 		line.Waive, line.Reason = waive, reason
 	}
@@ -1245,7 +1319,8 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 		onlyRow["head"], onlyRow["staged"] = head, strings.Join(postStaged, ",")
 		onlyRow["gate_rc"], onlyRow["commit"] = fmt.Sprintf("%d", gtRC), head
 		onlyRow["message_path"], onlyRow["log_dir"] = msgPath, logDir
-		return selectJSON(stdout, stderr, inv, inv.path, repoCommitFields, onlyRow)
+		onlyRow["gate_stage"], onlyRow["gate_stage_note"] = commitTierCells(fresInfo)
+		return selectJSON(stdout, stderr, inv, inv.path, repoCommitEmitFields(inv), onlyRow)
 	}
 	return exitOK
 }
@@ -1343,6 +1418,10 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 		fmt.Fprintf(stdout, "  进提交的路: 临时索引 = HEAD ＋ 点名件删除态 ⇒ git commit -F <临时件>（**不动真索引** ⇒ 别人的暂存原样保留）\n")
 		fmt.Fprintf(stdout, "  别人的暂存: %s\n", commitExcludedNote(excluded))
 		fmt.Fprintf(stdout, "  门禁     : bash scripts/gates/precommit-gates.sh%s --outdir %s（**退码直通**）\n", gateFastFlag(!inv.noFast), logDirPattern)
+		// ★ 2026-10-28（两档制）：干跑也把**提交档判决**如实打出来（只读；退码不动）。
+		tierInfo := gateFreshnessDryRun(root, stdout)
+		tierStage, tierNote := commitTierCells(tierInfo)
+		removedRow["gate_stage"], removedRow["gate_stage_note"] = tierStage, tierNote
 		fmt.Fprintf(stdout, "  提交信息 :\n")
 		for _, ln := range strings.Split(strings.TrimRight(msg, "\n"), "\n") {
 			fmt.Fprintf(stdout, "    | %s\n", ln)
@@ -1355,7 +1434,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 			if rc := requireFields(inv, stderr); rc != exitOK {
 				return rc
 			}
-			_ = selectJSON(stdout, stderr, inv, inv.path, repoCommitFields, removedRow)
+			_ = selectJSON(stdout, stderr, inv, inv.path, repoCommitEmitFields(inv), removedRow)
 		}
 		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未跑门禁、未暂存、未提交）")
 		if !inv.yes && !inv.dryRun {
@@ -1366,8 +1445,9 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	}
 
 	// ⑤′ **门新鲜度闸**（缺口 `GAP-20260928-194`）：同另两模式同一处 —— 本闸只管「提交」这一个落地动作。
-	if rc := gateFreshnessGate(root, "removed", inv, stderr); rc != exitOK {
-		return rc
+	fresRC, fresInfo := gateFreshnessGate(root, "removed", inv, stderr)
+	if fresRC != exitOK {
+		return fresRC
 	}
 
 	// ⑥ **造临时索引 = HEAD ＋ 点名件的删除态**（★ 只动临时索引 · 真索引一字不动）
@@ -1463,6 +1543,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	same, extra, missingF := compareFileSets(paths, committed)
 	line := commitAuditLine{At: time.Now().Format(time.RFC3339), Event: "commit", By: by, Mode: "removed",
 		Only: paths, Excluded: excluded, GateRC: gtRC, Head: head, Commit: head, AuditPath: auditPath}
+	line.GateStage, line.GateStageNote = commitTierCells(fresInfo)
 	if rc != exitOK {
 		line.Event, line.Note = "commit_rejected", "提交被拦（rc="+fmt.Sprintf("%d", rc)+"）"
 	}
@@ -1515,7 +1596,8 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 		removedRow["head"], removedRow["staged"] = head, strings.Join(postStaged, ",")
 		removedRow["gate_rc"], removedRow["commit"] = fmt.Sprintf("%d", gtRC), head
 		removedRow["message_path"], removedRow["log_dir"] = msgPath, logDir
-		return selectJSON(stdout, stderr, inv, inv.path, repoCommitFields, removedRow)
+		removedRow["gate_stage"], removedRow["gate_stage_note"] = commitTierCells(fresInfo)
+		return selectJSON(stdout, stderr, inv, inv.path, repoCommitEmitFields(inv), removedRow)
 	}
 	return exitOK
 }

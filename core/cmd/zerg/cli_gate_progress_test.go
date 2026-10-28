@@ -19,7 +19,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -235,7 +237,7 @@ func TestGateProgressJSONHasSchemaFirstLine(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &head); err != nil {
 		t.Fatalf("首行不是 JSON：%v · %q", err, lines[0])
 	}
-	if head.Type != "schema" || head.Schema != "zerg.gate.progress" || head.Version != "1.1" {
+	if head.Type != "schema" || head.Schema != "zerg.gate.progress" || head.Version != "1.2" {
 		t.Errorf("首行版本对象不对：type=%q schema=%q version=%q", head.Type, head.Schema, head.Version)
 	}
 	var rec map[string]json.RawMessage
@@ -341,6 +343,11 @@ func TestGateProgressLastScansAllRunRoots(t *testing.T) {
 	base, other := t.TempDir(), t.TempDir()
 	t.Setenv("TMPDIR", base)
 	t.Setenv("ZERG_GATE_RUN_ROOTS", other)
+	// ★ 必须清掉继承来的 `$ZERG_GATE_LOCK_DIR`（2026-10-27）：本用例只测「趟根扫描」，与锁无关；
+	//   但它漏下来的 env 会让读侧去读**宿主/别的 lane** 的那把锁 —— 实测本条在本机被
+	//   `…/scratch/alive-audit/…/locks/gate-run.lock`（别的用例残留、且是个**目录**）顶成
+	//   `lock_state=unknown` ⇒ P1 后「判不出 ⇒ 退 8」⇒ 本用例红。清掉 ⇒ 锁件按趟根解算（本用例里不存在）⇒ 确定 free。
+	t.Setenv("ZERG_GATE_LOCK_DIR", "")
 	repo := syntheticRepo(t, "sleep 60\n")
 	d := filepath.Join(other, "zerg-gates-20260303-000000")
 	if err := os.MkdirAll(d, 0o755); err != nil {
@@ -364,45 +371,127 @@ func TestGateProgressLastScansAllRunRoots(t *testing.T) {
 // ＋ 活体样本：门进程命令行**不带 `--outdir`**（脚本默认命名档）时，`--dir <活趟>` 不许误判
 // 「已收工 · 根 pid 0」（GAP-20261004-05 · 追加症状）。判活靠**根级持锁者**：
 // 趟目录的根里有活的单实例持锁者、且这一趟是该根下最新候选 ⇒ 这一趟「还在跑」，root_pid = 持锁者 pid。
+//
+// ★★ 夹具为什么长这样（2026-10-27 重写 · 读侧「P1 真读数」之后）—— 旧夹具的两条假设都已不成立：
+//
+//	① **锁件落点**：旧夹具把锁写在 `<趟根>/zerg-gate-instance/gate-run.lock`，同时又
+//	  `t.Setenv("ZERG_GATE_LOCK_DIR", <base>/lock)` —— 两处**自相矛盾**。它能过只因为修前的
+//	  `gateRootLiveHolder` 把「趟根/zerg-gate-instance/」**写死在代码里、无视这个 env**。
+//	  P1 把读侧统一到 `gateLockPathForRunRoot()`（env 置位 ⇒ 那把 env 锁是**唯一**锁件，与写手
+//	  `gate_instance_lock()` 同一解算）⇒ 写在一处、读在另一处，认不出必然。⇒ 本用例**不设**该 env，
+//	  让锁件落回真门默认落点；env 那条解算由 `gate_wait_unknown_test.go` 的四档夹具覆盖。
+//	② **持锁凭据**：旧夹具只**手写**一个 `pid: N` 的锁件 —— **没有任何进程真持 flock**，也没有
+//	  `start:` 行。修前读侧只验「件读得动 ∧ pid 在门表」⇒ 认活；P1 后是三合一（flock 现读 held ∧
+//	  pid 活 ∧ `start:` 对得上 lstart）⇒ 这种手写件**正是残件**，按新口径**必须**判不活（把残件
+//	  当活锁才是要治的病）。⇒ 夹具换成**跨进程真持锁**（`F_GETLK` 按 POSIX 语义忽略本进程自己的
+//	  锁，故必须另一个进程持），并照写手方言写 `pid:` ＋ `start:`（UTC · `scalar(gmtime)` 口径）。
 func TestGateProgressDirLiveViaRootLock(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("TMPDIR", base) // 私有根：别去读真机持锁者
 	t.Setenv("ZERG_GATE_RUN_ROOTS", "")
-	t.Setenv("ZERG_GATE_LOCK_DIR", filepath.Join(base, "lock"))
+	// ★ 清掉继承来的 `$ZERG_GATE_LOCK_DIR`：本用例要的正是「锁在**趟根**里」这条默认落点
+	//   （置位时它是唯一锁件 ⇒ 见上一个注释 ①）。
+	t.Setenv("ZERG_GATE_LOCK_DIR", "")
 	repo := syntheticRepo(t, "sleep 60\n") // 假门脚本
-	root := t.TempDir()
+	root := base                           // 与真机同形：趟目录就在 `$TMPDIR` 下
 	dir := filepath.Join(root, "zerg-gates-20261004-172712")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	gpWriteTSV(t, dir, [][5]string{{"PASS", "a", "0", "1s", ""}, {"PASS", "b", "0", "2s", ""}})
-	// 起假门：命令行**不带 --outdir**（复刻脚本默认命名档的形态）。
-	script := filepath.Join(repo, "scripts", "gates", "precommit-gates.sh")
-	cmd := exec.Command("bash", script)
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("起假门进程失败：%v", err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
-	// 写「这一趟所在的根」里的单实例持锁者（门脚本的默认落点）。
+	// 锁件 = 真门默认落点 `<趟根>/zerg-gate-instance/gate-run.lock`（`gateInstanceLockPath()` 同源）。
 	lockDir := filepath.Join(root, "zerg-gate-instance")
 	if err := os.MkdirAll(lockDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(lockDir, "gate-run.lock"),
-		[]byte("pid: "+gpItoa(cmd.Process.Pid)+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// 起假门：命令行**不带 --outdir**（复刻脚本默认命名档的形态）＋ 真持根级单实例锁。
+	script := filepath.Join(repo, "scripts", "gates", "precommit-gates.sh")
+	pid := gpStartGateRootLockHolder(t, lockDir, script)
 	rc, out, errb := runZergRepo(t, repo, "gate", "progress", "--dir", dir)
 	if rc != 0 {
 		t.Fatalf("活趟读成功 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
 	}
+	t.Logf("根级持锁者 pid=%d（锁件 %s）· 实读：\n%s", pid, filepath.Join(lockDir, "gate-run.lock"), out)
 	if !strings.Contains(out, "还在跑") {
 		t.Errorf("命令行不带 --outdir 的活趟要判「还在跑」（根里有活持锁者）—— 不许误判「已收工」：\n%s", out)
 	}
-	if !strings.Contains(out, "根 pid "+gpItoa(cmd.Process.Pid)) {
-		t.Errorf("root_pid 要指出活门进程（%d）：\n%s", cmd.Process.Pid, out)
+	if !strings.Contains(out, "根 pid "+gpItoa(pid)) {
+		t.Errorf("root_pid 要指出活门进程（%d）：\n%s", pid, out)
 	}
+}
+
+// ── 根级持锁者夹具（跨进程真 flock · 免宿主依赖）──────────────────────────────────────────
+
+const gpLockHolderEnv = "ZERG_TEST_GP_GATE_LOCK" // 值为锁件路径
+
+// TestGPLockHolderHelper —— 假门的**持锁子进程**（跨进程持有 `LOCK_EX` 的唯一真夹具）。
+// 正常跑测试时（无该 env）直接 Skip。
+//
+// ★ argv 里由父用例多挂一条 `…/precommit-gates.sh`：让这**一个 pid** 同时是「锁件里的持锁者」
+// 与「`gateReapScan` 认得的门进程」。真门正是如此 —— `gate_instance_lock()` 的 perl 段 flock 后
+// `exec bash precommit-gates.sh`，**pid 不换** ⇒ 一把锁 = 一个 pid = 一个门。
+//
+// ★ 正文照写手方言落盘（`scripts/gates/precommit-gates.sh:gate_instance_lock`）：**先** flock 再写，
+// `start:` 是 UTC 的 `scalar(gmtime)` 形态；就绪件最后写，故「就绪件在」⇒「锁已在手」。
+func TestGPLockHolderHelper(t *testing.T) {
+	lockPath := os.Getenv(gpLockHolderEnv)
+	if lockPath == "" {
+		t.Skip("不是持锁子进程（无 " + gpLockHolderEnv + "）⇒ 跳过")
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatalf("持锁子进程打不开锁件：%v", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("持锁子进程拿不到 LOCK_EX：%v", err)
+	}
+	body := "pid: " + strconv.Itoa(os.Getpid()) +
+		"\nstart: " + time.Now().UTC().Format("Mon Jan _2 15:04:05 2006") + "\n"
+	if len(os.Args) > 2 { // argv 里那条门脚本（见上方注释）：写手也会落 `cmd:` 行
+		body += "cmd: bash " + os.Args[2] + "\n"
+	}
+	if err := f.Truncate(0); err != nil {
+		t.Fatalf("持锁子进程清锁件失败：%v", err)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		t.Fatalf("持锁子进程回卷失败：%v", err)
+	}
+	if _, err := f.WriteString(body); err != nil {
+		t.Fatalf("持锁子进程写锁件失败：%v", err)
+	}
+	_ = f.Sync()
+	if err := os.WriteFile(lockPath+".ready", []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+		t.Fatalf("持锁子进程写就绪件失败：%v", err)
+	}
+	time.Sleep(10 * time.Minute) // 一直持着，直到父用例杀掉
+}
+
+// gpStartGateRootLockHolder —— 起「根级持锁者」并返回它的 pid（就绪件里读出来）。
+func gpStartGateRootLockHolder(t *testing.T, lockDir, gateScript string) int {
+	t.Helper()
+	lockPath := filepath.Join(lockDir, "gate-run.lock")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGPLockHolderHelper$", gateScript)
+	cmd.Env = append(os.Environ(), gpLockHolderEnv+"="+lockPath)
+	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("起持锁子进程失败：%v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() })
+	ready := lockPath + ".ready"
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(ready); err == nil {
+			if pid, e := strconv.Atoi(strings.TrimSpace(string(b))); e == nil && pid > 0 {
+				// 就绪件是「先 flock、后写件」⇒ 件在即锁在手；再确认 pid 还在进程表里（`ps` 与读侧同源）。
+				if out, _ := exec.Command("ps", "-o", "pid=", "-p", strconv.Itoa(pid)).Output(); strings.TrimSpace(string(out)) != "" {
+					return pid
+				}
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("根级持锁者未就绪（%s 没出现 / pid 已不在）", ready)
+	return 0
 }
 
 // ★ 缺口 `GAP-20261004-07`：进度分母要数**本趟真会跑的步**（＝脚本 `--list` 的真步数）——

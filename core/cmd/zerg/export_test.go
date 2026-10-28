@@ -1010,6 +1010,44 @@ func ImpactStepProbeForTest(root, arg string) (string, int) {
 // ImpactStepNegativeProbeForTest 判据② 用的那个负控名字（与实现**同一份**常量 —— 不另抄一个）。
 func ImpactStepNegativeProbeForTest() string { return impactStepNegativeProbe }
 
+// ImpactJoinKeyForTest 一条 join 键（`Kind` = `path` 脚本路径 / `cli` 门名 · `Value` 取值）。
+// 判据「门名按**整名相等**、路径按出现」的那两枚探针都从这里取键（不另抄一份解析）。
+type ImpactJoinKeyForTest struct{ Kind, Value string }
+
+// ImpactStepJoinKeysForTest 从 `gate` 字段里取 join 键（与实现**同一个口**）。
+func ImpactStepJoinKeysForTest(gate string) []ImpactJoinKeyForTest {
+	ks := impactStepJoinKeys(gate)
+	out := make([]ImpactJoinKeyForTest, 0, len(ks))
+	for _, k := range ks {
+		out = append(out, ImpactJoinKeyForTest{k.Kind, k.Value})
+	}
+	return out
+}
+
+// ImpactStepMatchesKeyForTest 一步是否调用一个 join 键（实现里那一条判定 · 形态跟着键走）。
+func ImpactStepMatchesKeyForTest(cmd, kind, value string) bool {
+	return impactStepMatchesKey(cmd, impactJoinKey{Kind: kind, Value: value})
+}
+
+// ImpactStepCmdGateNameForTest 结构解析步命令串里的门名（`zerg gate check <门名>`）。
+func ImpactStepCmdGateNameForTest(cmd string) string { return impactStepCmdGateName(cmd) }
+
+// ImpactStepContainsCaliberForTest **负控专用**：把 join 改回「子串口径」（= 本片改前那一版）
+// 重算同一批行 —— 它必须比整名口径多连（前缀相撞即错连）⇒ 证明探针有牙。
+// 它**只活在测试面**（`export_test.go`）：实现里没有这个开关，不许拿它当第二套口径。
+// ImpactStepRowForTest 负控用的一行（步名 + 命令串）。
+type ImpactStepRowForTest struct{ Name, Cmd string }
+
+func ImpactStepContainsCaliberForTest(rows []ImpactStepRowForTest, value string) []string {
+	out := []string{}
+	for _, r := range rows {
+		if strings.Contains(r.Cmd, value) {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
+
 // ImpactStepViewForTest 投影的只读视图（含**人面那一格的渲染文本** ⇒ 测试判措辞不用另拼一份）。
 type ImpactStepViewForTest struct {
 	Status   string
@@ -1023,6 +1061,12 @@ type ImpactStepViewForTest struct {
 	Cands    int
 	Probes   int
 	NegRC    int
+	// 测试面（`covered_by_test` 机验）那几格 —— 判据「查得到才叫已接 · 查不到即红并点名」。
+	TestCovered map[string][]string
+	TestRed     []string
+	TestGap     map[string]string
+	TestCands   int
+	TestRan     int
 }
 
 // ImpactStepProjectionForTest 把给定的契约 id 投影到步名（与 `zerg impact` 走的是同一个口）；
@@ -1033,6 +1077,8 @@ func ImpactStepProjectionForTest(root string, pull bool, ids ...string) ImpactSt
 		Status: p.Status, Reason: p.Reason, Line: impactStepLineText(p),
 		Total: p.Total, Steps: p.Steps, ByID: p.ByID, Unjoined: p.Unjoined,
 		Uncheck: p.Uncheck, Cands: p.Cands, Probes: p.Probes, NegRC: p.NegRC,
+		TestCovered: p.TestCovered, TestRed: p.TestRed, TestGap: p.TestGap,
+		TestCands: p.TestCands, TestRan: p.TestRan,
 	}
 }
 

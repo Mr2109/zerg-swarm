@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -53,33 +54,87 @@ func amWrite(t *testing.T, p, body string) {
 	}
 }
 
+// ── 包级单例：夹具树 ＋ 两枚 stub 脚本（进程内只造一次）──────────────────────────
+//
+// 为什么（冷启税 · 分诊件 §1.2 实测复现）：**新路径上**的 shebang 脚本第一次被 exec 要
+// 0.33–0.76 s（`#!/usr/bin/env bash` 档 0.66–0.76 · 本机刚测 0.35/0.36），同路径第二次
+// **0.00 s**；税按「路径首次被执行」收，与 inode/内容无关。旧写法每档 `t.TempDir()` ⇒
+// 每档两条**新路径** ⇒ 每档白付两笔冷启（实测 0.86–1.17 s/档，与分诊件「同夹具二次 31 ms」吻合）。
+//
+// 现在：夹具目录 ＋ 两枚 stub 各**一条固定路径**（`sync.Once`），脚本内容**只读 env**：
+//
+//	AM_STUB_TABLE  本档挂载表件路径（`amSetEnv` 逐档指过来）
+//	AM_STUB_MNT    本档挂载点路径
+//
+// ⇒ 每档只 `f.reset()` 复位**数据面**（挂载点目录/件 ＋ 挂载表件内容），脚本一次也不重写
+// （同路径重写内容仍要付 0.23–0.32 s，故脚本**不**重写）。
+//
+// ★ 单例复用**路径**，不复用**内容**：tableBody / mountDir / mountFileN 逐档由用例给；
+// 断言仍逐档各比各的冻值（覆盖度见交付件 §5；负控把 stub 改成「跨内容复用」⇒ 必红）。
+// ★ 这个目录**不**在 `t.Cleanup` 里删（删了下一档就没有 warm 路径了）；由 OS 的临时目录策略回收。
+var amStubTreeOnce = struct {
+	sync.Once
+	dir string
+	err error
+}{}
+
+// amStubTree —— 造（或取）包级单例夹具树：dmg 件 ＋ 原路径符号链接 ＋ 两枚 env 驱动的 stub。
+func amStubTree(t *testing.T) string {
+	t.Helper()
+	amStubTreeOnce.Do(func() {
+		d, err := os.MkdirTemp("", "zerg-am-singleton-")
+		if err != nil {
+			amStubTreeOnce.err = err
+			return
+		}
+		amStubTreeOnce.dir = d
+		// stub 挂载表命令：只认 env 指的挂载表件（对应 `mount`）。
+		if err := os.WriteFile(filepath.Join(d, "stub-mountlist.sh"),
+			[]byte("#!/usr/bin/env bash\nexec cat \"${AM_STUB_TABLE:?}\"\n"), 0o755); err != nil {
+			amStubTreeOnce.err = err
+			return
+		}
+		// stub hdiutil：info 读表 · attach 往表里追一行 · detach 清表（与旧夹具逐字同形，路径改读 env）。
+		if err := os.WriteFile(filepath.Join(d, "stub-hdiutil.sh"),
+			[]byte("#!/usr/bin/env bash\n"+
+				"case \"$1\" in\n"+
+				"  info)   exec cat \"${AM_STUB_TABLE:?}\" ;;\n"+
+				"  attach) printf 'stubfs on %s (apfs, local, read-only)\\n' \"${AM_STUB_MNT:?}\" >> \"${AM_STUB_TABLE:?}\" ;;\n"+
+				"  detach) : > \"${AM_STUB_TABLE:?}\" ;;\n"+
+				"esac\n"), 0o755); err != nil {
+			amStubTreeOnce.err = err
+			return
+		}
+	})
+	if amStubTreeOnce.err != nil {
+		t.Fatalf("包级单例夹具树建不起来：%v", amStubTreeOnce.err)
+	}
+	return amStubTreeOnce.dir
+}
+
 // amMakeFixture 造一棵夹具树：dmg 件 + 挂载点目录（可缺）+ 原路径符号链接 + stub hdiutil + stub 挂载表。
 //
 //	mountDir=false ⇒ 挂载点目录不建（原路径 = 悬空符号链接）。
 //	mountFileN    ⇒ 挂载点目录里放几个件（给 status 的「抽验读」面）。
+//
+// ★ 目录与两枚 stub 走包级单例（`amStubTree`）⇒ 每档只复位数据面；本档的 tableBody 由
+// `f.reset()` 写进同一枚挂载表件（内容逐档不同 ⇒ 断言不共享）。
 func amMakeFixture(t *testing.T, mountDir bool, mountFileN int, tableTpl string) *amFixture {
 	t.Helper()
-	d := t.TempDir()
+	d := amStubTree(t)
 	f := &amFixture{dir: d, mountDir: mountDir, mountFileN: mountFileN}
 	f.dmg = filepath.Join(d, "arch.dmg")
 	amWrite(t, f.dmg, "x\n")
 	f.mount = filepath.Join(d, "mnt")
 	f.link = filepath.Join(d, "Zerg-归档")
+	_ = os.Remove(f.link) // 同一路径复用：旧的符号链接先清（否则 os.Symlink 报 EEXIST）
 	if err := os.Symlink(f.mount, f.link); err != nil {
 		t.Fatal(err)
 	}
 	f.tablePath = filepath.Join(d, "mount.table")
 	f.tableBody = strings.ReplaceAll(tableTpl, "@@MOUNT@@", f.mount)
 	f.mountlist = filepath.Join(d, "stub-mountlist.sh")
-	amWrite(t, f.mountlist, "#!/usr/bin/env bash\nexec cat '"+f.tablePath+"'\n")
 	f.hdiutil = filepath.Join(d, "stub-hdiutil.sh")
-	amWrite(t, f.hdiutil,
-		"#!/usr/bin/env bash\n"+
-			"case \"$1\" in\n"+
-			"  info)   exec cat '"+f.tablePath+"' ;;\n"+
-			"  attach) printf 'stubfs on %s (apfs, local, read-only)\\n' '"+f.mount+"' >> '"+f.tablePath+"' ;;\n"+
-			"  detach) : > '"+f.tablePath+"' ;;\n"+
-			"esac\n")
 	f.reset(t)
 	return f
 }
@@ -106,6 +161,10 @@ func amSetEnv(t *testing.T, f *amFixture) {
 	t.Setenv("ZERG_ARCHIVE_LINK", f.link)
 	t.Setenv("ZERG_HDIUTIL", f.hdiutil)
 	t.Setenv("ZERG_MOUNT_LIST", f.mountlist)
+	// 两枚 stub 走包级单例（路径固定）⇒「本档是哪个表件/哪个挂载点」由 env 逐档告诉它们
+	// （内容仍逐档不同：reset() 刚把本档 tableBody 写进 AM_STUB_TABLE）。
+	t.Setenv("AM_STUB_TABLE", f.tablePath)
+	t.Setenv("AM_STUB_MNT", f.mount)
 }
 
 // amFace 走命令面（进程内直调 `cmdArchiveMount`）。

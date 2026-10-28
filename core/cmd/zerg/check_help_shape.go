@@ -1269,10 +1269,15 @@ var chsBaseline = chsBaselineSet{
 	//   `help --all` 252656 → **252659**（+3）· 裸 `help` 93912 → **93915**（+3）。
 	//   ★ 为何用法串 +10 字节而整面只 +3：`命令` 那块按**全体 usage 的最大宽**补空格 ⇒ 那一行少补 7 个空格
 	//   （净 +3），`用法` 那块不补 ⇒ 整面净 +3（逐字节 diff 现跑核过）。
+	// ★ 2026-10-27（收口批 · `gate ps` 说明列加长一行：「锁段 = flock 现读 ∧ 持锁 pid 活性 ∧ lstart 对拍
+	//   三合一；锁件记载见 lock_pid/…」）：**行数一分不变**（533 / 405）；字节 `help --all` **253213 → 253306**
+	//   （+93）· 裸 `help` **94463 → 94556**（+93）—— 两面同增，因为那句话在 `命令` 块内被两处共用。
+	//   另：本件 2026-10-27 早一批还发生过 531/403 → 533/405 的行数刷新，当时**未留 ★ 归因**（pre-existing），
+	//   本条一并声明，免后人误以为行数是本次变的。
 	//   危险档面（`help dangerous` 130 / 50074 / 118）与 `help config`（21 / 1748）**一分未变**：
 	//   `help` 既不在危险档表里、也不吃任何配置项 ⇒ 这是「没有顺手放宽」的反证，不是省了没量。
-	"help --all":     {HasLines: true, Lines: 533, HasBytes: true, Bytes: 253213},
-	"help":           {HasLines: true, Lines: 405, HasBytes: true, Bytes: 94463, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help --all":     {HasLines: true, Lines: 533, HasBytes: true, Bytes: 253306},
+	"help":           {HasLines: true, Lines: 405, HasBytes: true, Bytes: 94556, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
 	"help dangerous": {HasLines: true, Lines: 130, HasBytes: true, Bytes: 50074, HasRows: true, Rows: 118, HasTail: true, Tail: "上表 118 条：**已开放 105 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }

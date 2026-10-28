@@ -77,7 +77,9 @@ func TestImpactCard_RealRunFitsCapsAndFourFields(t *testing.T) {
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
 	itemsMax, _, _, _ := zerg.ImpactCardCapsForTest()
 
-	rc, out, errb := runCapture("impact", "core/cmd/zerg/main.go", "--json", "what,why,how,red")
+	// `--yes` 不可省：`impact` 是 D2 档（默认档真写缓存件 · `GAP-20260927-140` ①），闸在 `writeGuardYes`
+	// ⇒ 不给就 rc=2、六层一层都不跑，本件读到的会是「缺 --yes」而不是卡片（`--dry-run` 不能替代：它提前 return）。
+	rc, out, errb := runCapture("impact", "core/cmd/zerg/main.go", "--json", "what,why,how,red", "--yes")
 	if rc != 0 {
 		t.Fatalf("有影响面的件 ⇒ 期望 rc=0，得到 %d · stderr=%s", rc, errb)
 	}
@@ -386,7 +388,10 @@ func TestImpactCard_HumanFaceStaysThreeLinesAndCarriesReversibility(t *testing.T
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
 	tgt := "core/cmd/zerg/main.go"
 
-	rc, out, errb := runCapture("impact", tgt)
+	// `--yes` 不可省（四条真跑面都给）：`impact` 是 D2 档、默认档真写缓存件 ⇒ 缺 `--yes` 一律 rc=2、
+	// 六层一层都不跑。下面四条断言读的都是**真跑读数**（人面三行 / 人档全文 / `--for-model` 那句 /
+	// 叠加包封）⇒ 少了它读到的是闸的拒因，不是产品行为。
+	rc, out, errb := runCapture("impact", tgt, "--yes")
 	if rc != 0 {
 		t.Fatalf("期望 rc=0，得到 %d · stderr=%s", rc, errb)
 	}
@@ -408,19 +413,19 @@ func TestImpactCard_HumanFaceStaysThreeLinesAndCarriesReversibility(t *testing.T
 		}
 	}
 	// 两档：`--for-human` ⇒ 人档全文；`--for-model` ⇒ 与默认同效（照实明说）。
-	_, outH, errH := runCapture("impact", tgt, "--for-human")
+	_, outH, errH := runCapture("impact", tgt, "--for-human", "--yes")
 	if !strings.Contains(errH, "人档全文") || !strings.Contains(errH, "不限长") {
 		t.Errorf("`--for-human` 没给人档全文（§4.1）：%s", lineOf(errH, "卡片（"))
 	}
 	if n := countNonEmpty(outH); n != 3 {
 		t.Errorf("人档仍是人面恒三行（stdout 不许因为开档多出行）：实得 %d 行", n)
 	}
-	_, _, errM := runCapture("impact", tgt, "--for-model")
+	_, _, errM := runCapture("impact", tgt, "--for-model", "--yes")
 	if !strings.Contains(errM, "同效") {
 		t.Error("`--for-model` 没明说「与默认档同效」（照实明说，不静默）")
 	}
 	// `R38`：两档与 `--json` **不是同一条**、**可叠加**，且都不改六键包封。
-	rc3, outJ, errJ := runCapture("impact", tgt, "--for-human", "--json", "what,why")
+	rc3, outJ, errJ := runCapture("impact", tgt, "--for-human", "--json", "what,why", "--yes")
 	if rc3 != 0 {
 		t.Fatalf("`--for-human` + `--json` 可叠加（§4.1/R38）⇒ 期望 rc=0，得到 %d · stderr=%s", rc3, errJ)
 	}
@@ -433,7 +438,9 @@ func TestImpactCard_HumanFaceStaysThreeLinesAndCarriesReversibility(t *testing.T
 	}
 	// K2 仍在两档上生效：`--for-human --json` 不给字段 ⇒ 退码取自退码表（`usage` · 归一后 = 2）+ stdout 0 字节。
 	wantK2 := usageCodeFromTable(t)
-	rc4, out4, _ := runCapture("impact", tgt, "--for-human", "--json")
+	// `--yes` 也给：这一格判的是 K2（缺字段 ⇒ 2），`--yes` 闸也是 2 —— 不给的话这一格只证「有个东西退 2」，
+	// 判不出「K2 在执行前判」这一条。给了 `--yes` ⇒ 退 2 只能来自 K2（这一格才有牙）。
+	rc4, out4, _ := runCapture("impact", tgt, "--for-human", "--json", "--yes")
 	if rc4 != wantK2 || len(out4) != 0 {
 		t.Errorf("K2 在两档上仍生效（§4.1：两档与 --json 是两条）：rc=%d（要 %d）· %d 字节", rc4, wantK2, len(out4))
 	}

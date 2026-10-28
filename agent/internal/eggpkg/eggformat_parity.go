@@ -48,6 +48,11 @@ type EggParityCell struct {
 // 逐段落点 = 前段 +27 / 其后 +30 / +31 / +32）：8 个 B 锚按现读整体下移；另一面本单**同批补**了
 // A 侧同形键（`Index` / `eggTableJSON` 各加 `WallMinVersion json.RawMessage`）⇒ A 侧 5 处偏移的锚亦随之下移。
 // 判据仍是 `anchorLive`（该行仍含这句 code），语义词与格数**一格未动**，✗ 未放宽成「含关键词即可」。
+// ★ 2026-10-28 七次重锚（`2a43e0620`「死码清理第 3 批（删 18 条 helper）」⇒ `zerg_egg.go` 净减 26 行）：
+// 本表**指向该件的全部 8 个 B 锚**（格 1/2/3/4/7/8/13/14）整体上移 26 行；另 6 格的 B 锚落在
+// `zerg_egg_verify.go` / `zerg_egg_version.go`，未受该笔影响、一格未动；A 侧锚全部仍活、亦未动。
+// 逐条按**现读**重算（不是放宽：`anchorLive` 一字未改，判据仍是「该文件第 N 行仍含这句 code」）；
+// 格 7 与格 8 同处一个循环体，两锚相对间距（+10 行）重锚后逐字保持。
 type parityAnchor struct {
 	file string
 	line int
@@ -76,23 +81,23 @@ func eggParityEntries() []parityEntry {
 			a:   "核对：索引里 align 必须等于前缀 align，不符 ⇒ 拒",
 			b:   "不核对：前缀与索引体各自取值、各自验，无交叉比对",
 			aAn: parityAnchor{"agent/internal/eggpkg/eggpkg.go", 111, "idx.Align != align"},
-			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 1934, "raw.Align < zegMinAlign"}},
+			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 1908, "raw.Align < zegMinAlign"}},
 		{no: 2, field: "读端 path 规则集",
 			a:    "拒 {空 / 绝对 / 非 Clean / 含 .. / 重复}（五类）",
 			b:    "拒 zegPathRules 十二类（另含 Windows 保留名 / 尾随点 / 反斜杠 / NUL / 非 NFC 等）",
 			aAn:  parityAnchor{"agent/internal/eggpkg/eggpkg.go", 126, `e.Path == ""`},
-			bAn:  parityAnchor{"core/cmd/zerg/zerg_egg.go", 493, "func zegRefusePath(rel string) error {"},
+			bAn:  parityAnchor{"core/cmd/zerg/zerg_egg.go", 467, "func zegRefusePath(rel string) error {"},
 			note: "★ 与 F21 差：F21 读得当年 B「不校验 path」；现读 B 已接卵1② 路径规则表 ⇒ 方向反转（现 B 更严）"},
 		{no: 3, field: "段 off 对齐（读端期）",
 			a:   "读端拒：off%align != 0 ⇒ 拒",
 			b:   "读端不判：仅 zegVerify 的 problems 面报",
 			aAn: parityAnchor{"agent/internal/eggpkg/eggpkg.go", 139, "e.Off%ix.Align != 0"},
-			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 2045, "e.Off%align != 0"}},
+			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 2019, "e.Off%align != 0"}},
 		{no: 4, field: "段 size 越界（读端期）",
 			a:   "读端拒：off+size > 文件长 ⇒ 拒",
 			b:   "读端不判：仅 zegVerify 的 problems 面报",
 			aAn: parityAnchor{"agent/internal/eggpkg/eggpkg.go", 142, "e.Off+e.Size > fileSize"},
-			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 2048, "e.Off+e.Size > sizeFile"}},
+			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 2022, "e.Off+e.Size > sizeFile"}},
 		{no: 5, field: "段 sha256 长度 = 64（读端期）",
 			a:   "读端拒：len(sha256) != 64 ⇒ 拒",
 			b:   "读端不判长度：verify 比内容，长度不符落 problems 面 sha 不符",
@@ -107,13 +112,13 @@ func eggParityEntries() []parityEntry {
 			a:    "不判值：mode 原样收（无值域判据）",
 			b:    "拒：mode 须 ∈ {0644,0755,0700} 安全子集，禁 setuid/setgid/sticky",
 			aAn:  parityAnchor{"agent/internal/eggpkg/eggpkg.go", 38, "Mode   uint32"},
-			bAn:  parityAnchor{"core/cmd/zerg/zerg_egg.go", 735, "if !zegModeSafeSet[e.Mode] {"},
+			bAn:  parityAnchor{"core/cmd/zerg/zerg_egg.go", 709, "if !zegModeSafeSet[e.Mode] {"},
 			note: "★ 与 F21 差：F21 读得当年「两份都未实现」（⚠A⚠B 两格）；现读 B 已接安全子集 ⇒ 收敛成 A 侧一格"},
 		{no: 8, field: "entries 非空",
 			a:   "读端拒：len(entries) == 0 ⇒ 拒",
 			b:   "读端不拒：空表审计 0 迭代 ⇒ 收",
 			aAn: parityAnchor{"agent/internal/eggpkg/eggpkg.go", 121, "if len(ix.Entries) == 0 {"},
-			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 725, "for _, e := range idx.Entries {"}},
+			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 699, "for _, e := range idx.Entries {"}},
 		{no: 9, field: "不可变面必需键缺项",
 			a:   "只对 entries 缺项泛化拒（\"索引里没有段\"）；缺 magic/version/align 不判",
 			b:   "具名 D5 逐键拒：zegAuditIndexSurface 点出缺哪个不可变面键",
@@ -138,12 +143,12 @@ func eggParityEntries() []parityEntry {
 			a:   "单句泛化：ver != 1 ⇒ 「格式版本不支持：%d」（无前向/过旧之分）",
 			b:   "具名 D2 前向 / D3 过旧：zegCompatGateMainVersion（读端两处挂点）",
 			aAn: parityAnchor{"agent/internal/eggpkg/eggpkg.go", 92, `fmt.Errorf("格式版本不支持：%d", ver)`},
-			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 1889, "zegCompatGateMainVersion(ver, zegVersionSitePrefix)"}},
+			bAn: parityAnchor{"core/cmd/zerg/zerg_egg.go", 1863, "zegCompatGateMainVersion(ver, zegVersionSitePrefix)"}},
 		{no: 14, field: "索引体 magic 取值 / 存在",
 			a:    "解出但不校验：ReadIndex 无 idx.Magic 判据 ⇒ 索引 magic=XXXX 也收",
 			b:    "校验：raw.Magic != zegMagic ⇒ 拒（且面审计先判「缺 magic 键 ⇒ D5」）",
 			aAn:  parityAnchor{"agent/internal/eggpkg/eggpkg.go", 117, "return idx, nil"},
-			bAn:  parityAnchor{"core/cmd/zerg/zerg_egg.go", 1926, "if raw.Magic != zegMagic {"},
+			bAn:  parityAnchor{"core/cmd/zerg/zerg_egg.go", 1900, "if raw.Magic != zegMagic {"},
 			note: "★ 与 F21 差：F21 未列此格（其 14 格含「行 17」两格）；本单现读把「索引 magic 不校」补入、把行 17 收敛成一格 ⇒ 净仍 14 格"},
 	}
 }

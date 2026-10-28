@@ -58,6 +58,7 @@ var gateCheckGoEntry = map[string]func(stdout, stderr io.Writer, argv []string) 
 	"check-docs-orphans-links":              checkDocsOrphansLinksGateMain,
 	"check-dryrun-semantics":                checkDryrunSemanticsGateMain,
 	"check-dryrun-yes-conflict-coverage":    checkDryrunYesConflictCoverageGateMain,
+	"check-freshness-full":                  checkFreshnessFullGateMain, // 收版门：只认全量档（stage=full）
 	"check-empty-domain-guards":             checkEmptyDomainGuardsGateMain,
 	"check-env-knobs":                       checkEnvKnobsGateMain,
 	"check-error-kinds":                     errorKindsGateMain,

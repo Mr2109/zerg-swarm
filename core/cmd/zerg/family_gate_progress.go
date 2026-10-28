@@ -39,7 +39,7 @@ import (
 
 const (
 	gateProgressSchemaName  = "zerg.gate.progress"
-	gateProgressVersion     = "1.1" // §十.5：向后兼容的**增补**只涨 minor（加 elapsed_secs / slowest_steps · GAP-20261002-19）
+	gateProgressVersion     = "1.2" // §十.5：向后兼容的**增补**只涨 minor（1.0→1.1 加 elapsed_secs / slowest_steps · GAP-20261002-19；1.1→1.2 加恒在三态字段 alive_state · 2026-10-27）
 	gateProgressDepthLimit  = 8     // §十.3 铁律三
 	gateProgressSilentDef   = 120   // §十.2：silent_secs 报成 `x/120`
 	gateProgressListLimit   = 20    // §十.9：历史趟懒加载默认只取最新 20
@@ -47,12 +47,14 @@ const (
 	gateProgressSlowCap     = 20    // GAP-20261002-19：`--limit` 覆盖**带上限**（与 §十.9 的 `--limit` 同天花板）
 	gateWaitDefaultTimeout  = 300   // §十.6：`--timeout` **默认有限**（不许 0=无穷）
 	gateWaitDefaultInterval = 2     // §十.2：可见刷新 2~3s
+	// gateWaitUnknownGuard —— 判不出档给**共用 `--timeout` 墙钟**留的抢答余量（见 cmdGateWait 内注释）。
+	gateWaitUnknownGuard = 150 * time.Millisecond
 )
 
 // gateProgressFields —— `zerg gate progress --json` 的字段表（snake_case · §十.5）。
 // ★ 必须写成 `[]string{…}` **字面量**（契约脚本的 `FIELDS_RE` 只认字面量）。
 var gateProgressFields = []string{
-	"run_dir", "finished", "alive", "root_pid", "origin_kind", "origin",
+	"run_dir", "finished", "alive", "alive_state", "root_pid", "origin_kind", "origin",
 	"steps_done", "steps_total", "steps_source_sha",
 	"current_step", "current_step_name", "current_secs", "elapsed_secs",
 	"last_activity_ts", "silent_secs", "silent_threshold",
@@ -178,45 +180,12 @@ func gateProgressProcForDir(gate map[int]gateProc, dir string) (int, bool) {
 	return 0, false
 }
 
-// ── holder 记录（§十.7 · 读侧宽容缺 outdir —— outdir 由 `-11` 补写）────────────────────────
-
-type gateProgressHolder struct {
-	pid     int
-	start   string
-	step    string
-	cmd     string
-	outdir  string
-	present bool
-}
-
-func gateProgressReadHolder() gateProgressHolder {
-	var h gateProgressHolder
-	b, err := os.ReadFile(gateInstanceLockPath())
-	if err != nil {
-		return h
-	}
-	h.present = true
-	for _, ln := range strings.Split(string(b), "\n") {
-		k, v, ok := strings.Cut(ln, ":")
-		if !ok {
-			continue
-		}
-		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
-		switch k {
-		case "pid":
-			h.pid, _ = strconv.Atoi(v)
-		case "start":
-			h.start = v
-		case "step":
-			h.step = v
-		case "cmd":
-			h.cmd = v
-		case "outdir":
-			h.outdir = v
-		}
-	}
-	return h
-}
+// ── holder 记录 —— ★ P1（2026-10-27 真读数）：**不再自读锁件** ─────────────────────────────
+//
+// 修前这里自己 `os.ReadFile` 一次、把「读得动」当 `present`，再在采信处只用「pid 在进程表里」
+// ⇒ 不验 flock（残件也报活 · 实测 alive=true 而 flock FREE）、不验 lstart（吃 PID 重用）。
+// 现在一律走 `family_gate_lock_read.go` 的 `gateLockRead()`（与 `gate ps` **同一探针 · 同一份实现**），
+// 采信条件 = 三合一（`trusted()`）。`outdir` 仍由本侧读（那只是归趟信号，不是活性判据）。
 
 // ── 趟目录发现（§十.9：优先 holder/当前趟指针，退而 readdir 按名倒序 —— 名含时间戳 ⇒ 倒序=最新）──
 
@@ -422,6 +391,9 @@ type gateProgressInfo struct {
 	advKnown  bool
 	advBasis  string
 
+	// lockWhy —— P1：锁读数与持锁者信息互斥时，`aliveKnown=false` 的成因（人面「判不出」后缀）。
+	lockWhy string
+
 	// pickReason —— GAP-17：这一趟按什么依据挑中（在「趟：」行明示）。
 	pickReason string
 
@@ -532,16 +504,21 @@ func gateProgressCollect(dir, root string, silentN, slowN int) (*gateProgressInf
 			}
 		}
 	}
-	if h := gateProgressReadHolder(); h.present && h.pid > 0 && (h.outdir == "" || h.outdir == dir) {
-		if _, live := procs[h.pid]; live {
-			info.alive = true
-			if info.rootPid == 0 {
-				info.rootPid = h.pid
-			}
-			info.originKind = "machine"
-			if h.cmd != "" {
-				info.origin = h.cmd
-			}
+	// ② 锁件记载的持锁者 —— ★ P1：**三合一成立才采信**（flock 现读 held ∧ pid 活 ∧ lstart 对）。
+	//   修前只判「件在 ∧ pid>0 ∧ pid 在进程表里」⇒ 不验 flock（残件/上一趟残留也报活，
+	//   实测 alive=true 而 flock FREE）、不验 lstart（吃 PID 重用）。
+	//   `outdir` 是**归趟**信号（现行写手都不写它，恒空）：空 ⇒ 沿用旧口径「任何趟都认」（三合一
+	//   已把 PID 复用挡住，但「多趟共用一把锁」仍判不出 —— 属未决点，已登记在报告里）。
+	lkPath := gateLockPathForRunRoot(filepath.Dir(dir))
+	lk := gateLockReadPath(lkPath)
+	if lk.trusted() && (lk.Outdir == "" || lk.Outdir == dir) {
+		info.alive = true
+		if info.rootPid == 0 {
+			info.rootPid = lk.Pid
+		}
+		info.originKind = "machine"
+		if lk.Cmd != "" {
+			info.origin = lk.Cmd
 		}
 	}
 	// ★ 缺口 `GAP-20261004-05`：门进程命令行没带 `--outdir`（脚本默认命名档）、且它的持锁者不在
@@ -557,6 +534,15 @@ func gateProgressCollect(dir, root string, silentN, slowN int) (*gateProgressInf
 	}
 	if !info.alive {
 		info.finished = true // 趟目录在、产物读到、无活进程 ⇒ 已收工（§3.9 退化为 results 视图）
+	}
+	// ★ P1（2026-10-27）：**证据互斥 ⇒ 判不出**。两条真信号（命令行点名该趟 / 三合一锁读数）都
+	//   没认活，而锁件说「有进程持着」却「说不清是谁」（pid 已死 / lstart 对不上 / 探针失败）⇒
+	//   既不许当「在跑」，也不许当「已收工」（后者会把在跑的趟报成「已收工」并可能按红退 1）。
+	//   `free`（含残件常态）是**确定**结论 ⇒ 不降档（否则负控 N2 会被误判成「判不出」）。
+	if !info.alive && lk.conflict() {
+		info.aliveKnown = false
+		info.finished = false
+		info.lockWhy = lk.Why
 	}
 
 	// ⑥ 最深进程（整趟进程组内最长的叶子 · §十.3）。
@@ -599,6 +585,12 @@ func gateProgressCollect(dir, root string, silentN, slowN int) (*gateProgressInf
 	}
 	// ⑧ 退码（§3.6 · 缺口 `GAP-20261002-20`）：读到 ⇒ 0；**已收工且那一趟有红** ⇒ 1。
 	//    ★ 在跑的趟即使表里已有 FAIL 也退 0 —— 「读成功」≠「门禁绿」，两者必须分开（gh 的 watch 陷阱反面）。
+	//    ★★ 判不出（`aliveKnown=false` · 证据互斥）⇒ **8**（2026-10-27 拍）：本屏 legend 早写着「8=判不出」，
+	//    兄弟命令 `gate ps` 的 unknown 档也退 8 ⇒ 修前这里退 0 等于让「只看 rc 的脚本」把判不出读成健康。
+	//    ✗ 也不许退 1：红是「读到且那一趟有红」，判不出根本没读到活性。
+	if !info.aliveKnown {
+		return info, exitBlocked
+	}
 	if info.finished && info.fail > 0 {
 		return info, exitFail
 	}
@@ -686,7 +678,7 @@ func cmdGateProgress(inv *invocation, stdout, stderr io.Writer) int {
 	gateProgressEmitHuman(stdout, info, code)
 	if code == exitBlocked {
 		inv.setErr("blocked", "gate_progress_unreadable", "判不出")
-		fmt.Fprintf(stderr, "%s: 判不出（读不到那一趟 / 空趟 / 进程树取不到）⇒ 不给结论（退码 8）· 不写「已收工」\n", progName)
+		fmt.Fprintf(stderr, "%s: 判不出（读不到那一趟 / 空趟 / 进程树取不到 / 锁凭据与持锁者互斥）⇒ 不给结论（退码 8）· 不写「已收工」\n", progName)
 	}
 	return code
 }
@@ -695,6 +687,18 @@ func cmdGateProgress(inv *invocation, stdout, stderr io.Writer) int {
 
 // cmdGateWait —— `zerg gate wait [--interval <秒>] [--timeout <秒>] [--exit-status]`。
 // **有界阻塞**（§十.6）：`--timeout` **默认有限**；把 interval/timeout 打印出来。
+//
+// ★★ 收工判据与退码表（2026-10-27 拍 · 修「把判不出当收工」）——三档各自独立：
+//
+//	alive_state=dead（读到 ∧ 确定没活） ⇒ **立即 break**；不带 `--exit-status` 退 0，
+//	                                     带则透那趟的码（1=有红 · 8=只 BLOCKED · 0=全绿）
+//	alive_state=alive（还在跑）          ⇒ 等满 `--timeout` 仍活着 ⇒ 退 11（exitTimeout · 不判死）
+//	alive_state=unknown（判不出）        ⇒ **继续等**（✗ 不许当收工 break）；等满 `--timeout`
+//	                                      ⇒ 退 8（`--exit-status` 下也**是 8**，绝不假红成 1）
+//
+// ★ 唯一「不等着就退 8」的情形：那一趟**读不到**（`found=false` · 点错 `--dir` / 空趟）——
+//
+//	等也等不出来，与修前同一条出口。
 func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 	interval := gateProgressIntFlag(inv, "--interval", gateWaitDefaultInterval)
 	timeout := gateProgressIntFlag(inv, "--timeout", gateWaitDefaultTimeout)
@@ -729,12 +733,20 @@ func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 
 	started := time.Now()
 	deadline := started.Add(time.Duration(timeout) * time.Second)
+	// ★★ 判不出档的内部 deadline = `deadline` − 余量。为什么不是同一个点：
+	//   `--timeout` **同时是全局墙钟旗标**（`wallclock.go:33` `wallclockFlag = "--timeout"`）⇒
+	//   `gate wait --timeout 3` 会顺带把「3s 墙钟守卫」拉起来，而它在 `cmd.run` **之前**就开始计时、
+	//   到点直接返 11（exitTimeout）。两个钟撞在同一毫秒时墙钟必胜 ⇒ 判不出会被报成 11（超时），
+	//   与「判不出 ⇒ 8」的拍板相反。留 150ms 余量把 8 抢回来（人只看得见「等满了」）。
+	unknownDeadline := deadline.Add(-gateWaitUnknownGuard)
+
 	var last *gateProgressInfo
 	// ★★ 缺口 `GAP-20261002-16`：`gate wait` **有时间窗口** ⇒ 在**这里**落**完整三层**判活（§十.1）；
 	//   与 `gate progress` 的快照口径（只判第 3 层＋pcpu · 注释见 gateProgressCollect ⑦）**不同**，
 	//   两边口径差见 gateWaitAdvancing 头注与各自人读面的「推进判据」行。
 	var prevFrame gateWaitFrame
 	prevHave := false
+	unknownTold := false // 「判不出，仍在等」只印一次（每帧都印会把 stderr 刷满）
 	for {
 		resolved := dir
 		pick := ""
@@ -755,7 +767,7 @@ func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 		} else {
 			pick = "由 `--dir` 点名"
 		}
-		info, code := gateProgressCollect(resolved, root, silent, gateProgressSlowDef)
+		info, _ := gateProgressCollect(resolved, root, silent, gateProgressSlowDef)
 		if info != nil {
 			info.pickReason = pick
 		}
@@ -771,18 +783,41 @@ func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		last = info
 		waited := int(time.Since(started).Seconds())
-		if code == exitBlocked {
+		state := gateProgressAliveState(info)
+		// ★★ 判不出 ⇒ **不许当收工**（2026-10-27 拍 · 设计-门进度可查 §3.8 同口径）：
+		//   修前本处只判 `!info.alive` ⇒ 证据互斥档（alive=false 但 aliveKnown=false）当场 break「收工」，
+		//   `--timeout 6` 的等待 0.1s 就返回、`--exit-status` 还把整趟的 FAIL 透成退 1（假红）。
+		//   现在：判不出 = 既不在跑也不收工 ⇒ **继续等**到 deadline，并把人面理由印出来（只印一次）。
+		//   ★ 唯一的「不等着」：趟目录根本读不到（`found=false`，点错 `--dir` / 空趟）⇒ 等也等不出来，
+		//   仍是原来那条「判不出 ⇒ 立刻 8」。
+		if state == gateAliveStateUnknown && info != nil && info.found {
+			if !unknownTold {
+				unknownTold = true
+				fmt.Fprintf(stderr, "%s: 判不出，仍在等（%s）—— 判不出不当收工，等到 timeout=%ds（退码 8）\n",
+					progName, gateProgressUnknownWhy(info), timeout)
+			}
+		} else if state == gateAliveStateUnknown {
 			if inv.jsonGiven {
 				return gateProgressEmitJSONWait(inv, stdout, info, exitBlocked, interval, timeout, waited, false)
 			}
-			gateProgressEmitHuman(stdout, info, code)
+			gateProgressEmitHuman(stdout, info, exitBlocked)
 			fmt.Fprintf(stderr, "%s: 判不出 ⇒ 不给结论（退码 8 · 读不到不当健康）\n", progName)
 			return exitBlocked
 		}
-		if info != nil && !info.alive {
-			break // 收工
+		if state == gateAliveStateDead {
+			break // 收工（已判出「没活」：aliveKnown ∧ ¬alive）
 		}
-		if time.Now().After(deadline) {
+		if time.Now().After(deadline) || (state == gateAliveStateUnknown && time.Now().After(unknownDeadline)) {
+			if state == gateAliveStateUnknown {
+				// 等满 timeout 仍判不出 ⇒ 8（✗ 不落进「在跑但超时」的 11：那一档是「知道还在跑」）。
+				if inv.jsonGiven {
+					return gateProgressEmitJSONWait(inv, stdout, info, exitBlocked, interval, timeout, waited, true)
+				}
+				gateProgressEmitHuman(stdout, info, exitBlocked)
+				fmt.Fprintf(stderr, "%s: 等满 %ds 仍判不出（%s）⇒ 不给结论（退码 8 · 不判死、不判收工）\n",
+					progName, timeout, gateProgressUnknownWhy(info))
+				return exitBlocked
+			}
 			if inv.jsonGiven {
 				return gateProgressEmitJSONWait(inv, stdout, info, exitTimeout, interval, timeout, waited, true)
 			}
@@ -790,7 +825,17 @@ func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: 等超时（%ds）⇒ 不给结论（不判死、不处置 · §十.2 / Q4）· 退码 %d\n", progName, timeout, exitTimeout)
 			return exitTimeout
 		}
-		time.Sleep(time.Duration(interval) * time.Second)
+		// 睡到下一个检查点：常规按 `--interval`；判不出档**不许睡过** unknownDeadline（否则墙钟先到 ⇒ 11）。
+		sleep := time.Duration(interval) * time.Second
+		if state == gateAliveStateUnknown {
+			if rem := time.Until(unknownDeadline); rem < sleep {
+				sleep = rem
+			}
+			if sleep < 20*time.Millisecond {
+				sleep = 20 * time.Millisecond // 收尾别空转（余量本来就只有 150ms）
+			}
+		}
+		time.Sleep(sleep)
 	}
 	// 收工：默认 0（读成功）；`--exit-status` 把门禁的红透成退码（§十.6）。
 	code := exitOK
@@ -805,6 +850,11 @@ func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 			code = exitBlocked
 		default:
 			code = exitOK
+		}
+		// ★ 防线（2026-10-27）：走到这里只可能是 `state==dead`，但**绝不**允许「判不出」从
+		//   `--exit-status` 漏成 1（假红）。判不出 ⇒ 8，与上面两条出口同号。
+		if gateProgressAliveState(last) == gateAliveStateUnknown {
+			code = exitBlocked
 		}
 	} else {
 		code = exitOK
@@ -960,8 +1010,8 @@ func gateProgressResolveDir(inv *invocation, dir string, stderr io.Writer) (stri
 		}
 	}
 	sort.Strings(multi) // map 遍历无序 ⇒ 排序，让候选清单稳定（只影响打印次序）
-	if h := gateProgressReadHolder(); h.outdir != "" && !seen[h.outdir] {
-		multi = append(multi, h.outdir)
+	if lk := gateLockRead(); lk.Outdir != "" && !seen[lk.Outdir] {
+		multi = append(multi, lk.Outdir)
 	}
 	if len(multi) == 1 {
 		return multi[0], multi, exitOK
@@ -1024,16 +1074,50 @@ func gateProgressList(inv *invocation, stdout, stderr io.Writer) int {
 
 // ── 输出面：人读（§3.2）──────────────────────────────────────────────────────────────────
 
+// ★★ 恒在三态（2026-10-27 拍 · schema 1.1 → 1.2）：活性只有三档，**不省略、不二值化**。
+// 与 `alive` 的关系：`alive` 保留原语义（已知才出、未知省键 ＋ `alive_known:false`），
+// `alive_state` 是**恒在**的机器可判形态 ⇒ 消费方只认它一个字段就能分「在跑 / 已收工 / 判不出」，
+// 不必再去读「键在不在」那种隐式契约。
+const (
+	gateAliveStateAlive   = "alive"   // aliveKnown ∧ alive
+	gateAliveStateDead    = "dead"    // aliveKnown ∧ ¬alive（读到且确定没活 = 已收工）
+	gateAliveStateUnknown = "unknown" // ¬aliveKnown（证据互斥 / 进程面取不到 / 读不到那一趟）
+)
+
+// gateProgressAliveState —— **唯一**的三态判定口（人面与机器面**同源**，✗ 各判一套）。
+func gateProgressAliveState(info *gateProgressInfo) string {
+	if info == nil || !info.found || !info.aliveKnown {
+		return gateAliveStateUnknown
+	}
+	if info.alive {
+		return gateAliveStateAlive
+	}
+	return gateAliveStateDead
+}
+
+// gateProgressUnknownWhy —— 「判不出」的具体成因（人面后缀 / stderr 等待说明共用一句）。
+func gateProgressUnknownWhy(info *gateProgressInfo) string {
+	switch {
+	case info == nil || !info.found:
+		return "读不到那一趟 / 空趟"
+	case info.lockWhy != "":
+		return "锁读数与持锁者信息互斥：" + info.lockWhy
+	default:
+		return "进程面取不到"
+	}
+}
+
 // gateProgressRunState —— GAP-20261005-14：全屏**唯一**的活性判定。
 // 「趟：」行与下面的「正在跑：」行**必须同用它**，✗ 不许各自判 info.alive
 // （否则一屏之内「已收工」与「正在跑」自相矛盾 —— 正是本缺口）。
 // ★ aliveKnown=false ⇒ 「判不出」：既不当「在跑」也不当「已收工」
 // （与 §3.8「进程树取不到 ⇒ 不给结论」、GAP-20261004-05「取不到 pid 不默认已收工」同口径）。
 func gateProgressRunState(info *gateProgressInfo) (string, bool) {
-	if info == nil || !info.aliveKnown {
-		return "**判不出**（进程面取不到）", false
-	}
-	if info.alive {
+	// ★ 2026-10-27：判据收到 `gateProgressAliveState` 一个口（与 JSON 的 `alive_state` 逐格同源）。
+	switch gateProgressAliveState(info) {
+	case gateAliveStateUnknown:
+		return "**判不出**（" + gateProgressUnknownWhy(info) + "）", false
+	case gateAliveStateAlive:
 		return "**还在跑**", true
 	}
 	return "已收工", false
@@ -1137,10 +1221,14 @@ func gateProgressJSONHeader(w io.Writer) {
 func gateProgressValues(info *gateProgressInfo) map[string]string {
 	v := map[string]string{}
 	if info == nil || !info.found {
+		// ★ 恒在三态：读不到那一趟也是 unknown（✗ 省略键 —— 省略会退化成 `alive_state_known:false`，
+		//   与「三态恒在」的契约相反，也让消费方又回到「靠键在不在判」的老路）。
+		v["alive_state"] = gpJSONStr(gateAliveStateUnknown)
 		return v
 	}
 	v["run_dir"] = gpJSONStr(info.runDir)
 	v["finished"] = strconv.FormatBool(info.finished)
+	v["alive_state"] = gpJSONStr(gateProgressAliveState(info))
 	v["root_pid"] = strconv.Itoa(info.rootPid)
 	v["origin_kind"] = gpJSONStr(info.originKind)
 	v["origin"] = gpJSONStr(info.origin)

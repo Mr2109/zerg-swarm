@@ -6,6 +6,7 @@ package main
 //       冻结面键集不等 / 门件未登记 / 仓根取不到 ⇒ 各成一格。
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -145,7 +146,10 @@ func TestCsfHelpRc0(t *testing.T) {
 	}
 }
 
-// --json：报告档 payload 形状（mode=report-only · rc=0 · faces 在场）。
+// --json：A 档 payload 形状（mode=blocked · rc=2 · faces 在场 · 逐面「档」列 · 顶层 6 键闭集）。
+// ★ 本夹具是结构性 A 档样本（②③④ 取数面不在合成仓）⇒ 拍板后的退码必须是 2；
+//
+//	旧断言（mode=report-only · rc=0）钉的是「空转记绿」，已随 A 档长牙作废。
 func TestCsfJSONShape(t *testing.T) {
 	root, err := csfSelftestFixture("")
 	if err != nil {
@@ -153,8 +157,8 @@ func TestCsfJSONShape(t *testing.T) {
 	}
 	defer os.RemoveAll(root)
 	var ob, eb bytes.Buffer
-	if rc := csfGateMain(&ob, &eb, []string{"--root", root, "--json"}); rc != 0 {
-		t.Fatalf("--json：期望 rc=0 实得 rc=%d", rc)
+	if rc := csfGateMain(&ob, &eb, []string{"--root", root, "--json"}); rc != 2 {
+		t.Fatalf("--json：A 档期望 rc=2 实得 rc=%d", rc)
 	}
 	line := ""
 	for _, l := range csfSplitLines(ob.String()) {
@@ -165,10 +169,56 @@ func TestCsfJSONShape(t *testing.T) {
 	if line == "" {
 		t.Fatalf("--json：无 JSON 行：%q", ob.String())
 	}
-	for _, want := range []string{"\"mode\": \"report-only\"", "\"rc\": 0", "\"faces\": [", "\"明细\": []"} {
+	for _, want := range []string{"\"mode\": \"blocked\"", "\"rc\": 2", "\"faces\": [", "\"明细\": []", "\"档\": \"A\""} {
 		if !strings.Contains(line, want) {
-			t.Fatalf("--json：payload 缺 %s", want)
+			t.Fatalf("--json：payload 缺 %s：%s", want, line)
 		}
+	}
+	// 顶层字段闭集：A 档不许靠「多塞一个键」表达退码（Q-176 字段表不动）。
+	var payload map[string]any
+	dec := json.NewDecoder(strings.NewReader(line))
+	dec.UseNumber()
+	if err := dec.Decode(&payload); err != nil {
+		t.Fatalf("--json：payload 解析失败：%v", err)
+	}
+	want := []string{"root", "faces", "stale_points", "stale_faces", "rc", "mode"}
+	if len(payload) != len(want) {
+		t.Fatalf("--json：顶层字段数期望 %d 实得 %d：%v", len(want), len(payload), payload)
+	}
+	for _, k := range want {
+		if _, ok := payload[k]; !ok {
+			t.Fatalf("--json：payload 缺顶层键 %s", k)
+		}
+	}
+}
+
+// 退码分档（唯一出口 csfVerdict）：A ⇒ 2；C／R／一致 ⇒ 0（C 档不加码）。
+// ★ 哑化负控：把 csfVerdict 的 `if a > 0 { return 2 }` 写回 `return 0` ⇒ 本用例第 ①②格 FAIL。
+func TestCsfVerdictTiers(t *testing.T) {
+	mk := func(jian, status string, stale int) *csfFace {
+		return &csfFace{jian: jian, status: status, stale: stale}
+	}
+	cases := []struct {
+		label string
+		faces []*csfFace
+		want  int
+	}{
+		{"A 档", []*csfFace{mk("scripts/gates/affected-map.json", "取不到", 0)}, 2},
+		{"A+C 并存", []*csfFace{mk("x", "过期", 1), mk("scripts/gates/cli-contract-baseline.json", "取不到", 0)}, 2},
+		{"C 档", []*csfFace{mk("scripts/gates/judge-registry.json", "过期", 3)}, 0},
+		{"R 档（证据侧）", []*csfFace{mk(csfA证据侧, "取不到", 0)}, 0},
+		{"全一致", []*csfFace{mk("scripts/gates/real-gates.sh", "一致", 0)}, 0},
+	}
+	for _, c := range cases {
+		if got := csfVerdict(c.faces); got != c.want {
+			t.Fatalf("退码分档·%s：期望 rc=%d 实得 rc=%d", c.label, c.want, got)
+		}
+	}
+	if got := csfMode(2); got != "blocked" {
+		t.Fatalf("csfMode(2) 期望 blocked 实得 %q", got)
+	}
+	if got := csfMode(0); got != "report-only" {
+		t.Fatalf("csfMode(0) 期望 report-only 实得 %q", got)
 	}
 }
 

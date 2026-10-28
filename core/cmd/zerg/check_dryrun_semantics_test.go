@@ -72,7 +72,7 @@ func TestCheckDryrunSemanticsGatePort(t *testing.T) {
 		t.Fatalf("⑥ --json 拒收：rc=%d（要 2）· stdout=%q · stderr=%q", rc, out, errt)
 	}
 
-	// ⑦ 自检面：三码齐（1 正控 + 6 负控 + 4 分道）⇒ rc=0。
+	// ⑦ 自检面：三码齐（1 正控 + 6 负控 + 4 分道 + 3 R5 + 1 点名面 + 6 R6 = 21 格）⇒ rc=0。
 	if rc, out, _ := drsRunCapture("--self-test"); rc != 0 || !strings.Contains(out, "自检结论: 全过") {
 		t.Fatalf("⑦ --self-test：rc=%d（要 0）· out=%q", rc, out)
 	}

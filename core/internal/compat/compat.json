@@ -291,6 +291,10 @@
     {
       "file": "compress-audit.jsonl",
       "reason": "压缩审计事件**追加式日志**（每次真卸载一行，O_APPEND 只增不改，字段来自 compress.Event）。无对象信封、整体重写会破坏追加语义 ⇒ 版本化不适用；旧行新版照读。"
+    },
+    {
+      "file": "commit_audit.jsonl",
+      "reason": "提交审计账的**追加式日志**（每笔提交一行：event/mode/gate_rc/gate_stage/gate_stage_note/commit…；O_APPEND 只增不改）。落点 = `<状态目录>/commit_audit.jsonl`（`core/cmd/zerg/family_repo_commit.go` 的 `commitAuditPath`）。无对象信封、整体重写会打断追加语义 ⇒ 版本化不适用；旧行新版照读，新版多写行不影响旧版解析（与 `compress-audit.jsonl` 同档）。"
     }
   ]
 }

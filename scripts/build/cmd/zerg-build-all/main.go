@@ -71,6 +71,13 @@ type buildInfo struct {
 	// `omitempty`：判不了（不是 git 仓）时**不写假值也不写空串**，老键一字不动，旧消费者零影响。
 	Origin      string `json:"origin,omitempty"`
 	BuilderHost string `json:"builder_host"`
+	// SrcFP / SrcFPFiles —— 制品输入面的**内容指纹**（P4 · 2026-10-28 · 口径见 `src_fp.go`）。
+	// 门74 面B 拿它与现算值**逐字比**：相等即「制品已包含现读输入面」，**不看 mtime**
+	// （mtime 跨树不成立：索引物化树 `.zerg-gate-idx-*` 里每件 mtime 都是物化时刻 ⇒ 旧面B 恒判落后）。
+	// `omitempty`：算不出（不是 git 仓 / git 不可用）时**不写假值**，门74 据此回退 mtime 并在输出
+	// 明写「回退：制品无 src_fp」（✗ 不许静默 —— 静默 = 让人以为内容面已判过）。老键一字不动。
+	SrcFP      string `json:"src_fp,omitempty"`
+	SrcFPFiles int    `json:"src_fp_files,omitempty"`
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -475,11 +482,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 	//	  在本行之前 `return`（逐字「其余制品与 build-info.json 一个字节未动」）⇒ 那四档不碰它。
 	//	- ✗ **勿手改**（下次全量档会被覆写）；✗ **勿当身份真源** —— 身份真源 = **制品自身嵌入段**
 	//	  （`-tags commit=…,build_time=…`；读法 `zerg version --build-info`）。
-	if err := writeBuildInfo(coreOut("build-info.json"), version, sha, buildTime, origin); err != nil {
+	// ★ `src_fp`（P4 · 2026-10-28）：全量档在写记录之前**现读制品输入面**逐件取 blob sha 作内容摘要。
+	//   算不出 ⇒ **不写该键 + 明写告警**（门74 面B 据此回退 mtime，且输出必带「回退：制品无 src_fp」）。
+	srcFP, srcFPN, srcFPErr := computeSrcFingerprint(root)
+	if srcFPErr != nil {
+		fmt.Fprintf(stderr, "⚠️ src_fp 算不出（%v）⇒ build-info.json **不写** src_fp；门74 面B 将回退 mtime 并明写「回退：制品无 src_fp」\n", srcFPErr)
+		srcFP, srcFPN = "", 0
+	}
+	if err := writeBuildInfo(coreOut("build-info.json"), version, sha, buildTime, origin, srcFP, srcFPN); err != nil {
 		fmt.Fprintf(stderr, "❌ 写 build-info.json 失败：%v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "   📝 build-info.json: version=%s commit=%s origin=%s\n", version, sha, originOrUnknownWord(origin))
+	if srcFP != "" {
+		fmt.Fprintf(stdout, "   📝 build-info.json: src_fp=%s（输入面 %d 件 · 内容指纹 · 门74 面B 比它不比 mtime）\n", srcFP, srcFPN)
+	}
 
 	// ── GAP-20260927-311：全量收口四件互检（fail-closed）────────────────────────
 	// 四件制品内嵌身份（`-tags` 嵌入段，`go version -m` 可读）逐件 == 本次 sha —— 不齐 ⇒ 非零退：
@@ -707,10 +724,11 @@ func originOrUnknownWord(origin string) string {
 	return origin
 }
 
-func writeBuildInfo(path, version, sha, buildTime, origin string) error {
+func writeBuildInfo(path, version, sha, buildTime, origin, srcFP string, srcFPFiles int) error {
 	b, err := json.MarshalIndent(buildInfo{
 		Version: version, Commit: sha, BuildTime: buildTime, Origin: origin,
 		BuilderHost: zgb.UnameOS() + "/" + zgb.UnameArch(),
+		SrcFP:       srcFP, SrcFPFiles: srcFPFiles,
 	}, "", "  ")
 	if err != nil {
 		return err

@@ -184,6 +184,54 @@ func TestGateFingerprintExcludesLastGreen(t *testing.T) {
 	}
 }
 
+// 2026-10-28：门跑台账（`scripts/gates/judge-run-ledger.jsonl` · append-only）必须被
+// `worktreeFingerprint` **精确排除** —— 每一趟门跑都在追加 → 若进指纹，那一趟记下的
+// 指纹永远 ≠ 跑完之后的树（跑门 = 改树）⇒ 新鲜度闸结构上不可达（实测：追加 1 字节
+// 即 `4d043902→2d418e5e`，`repo commit` 被拒「指纹不符」）。
+func TestGateFingerprintExcludesGateRunLedger(t *testing.T) {
+	if gateRunLedgerRel != "scripts/gates/judge-run-ledger.jsonl" {
+		t.Fatalf("台账落点常量不对：%s", gateRunLedgerRel)
+	}
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("git 不可用/失败（跳过）：%v · %s", err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "user.email", "t@example.invalid")
+	run("config", "user.name", "t")
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "a.txt")
+	run("commit", "-qm", "init")
+	fp0, _, err := worktreeFingerprint(root)
+	if err != nil {
+		t.Skipf("指纹算不出（跳过）：%v", err)
+	}
+	lp := filepath.Join(root, filepath.FromSlash(gateRunLedgerRel))
+	if err := os.MkdirAll(filepath.Dir(lp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lp, []byte("{\"raw_rc\":0}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fp1, _, _ := worktreeFingerprint(root)
+	if fp1 != fp0 {
+		t.Fatal("门跑台账进了指纹（跑门即改树 ⇒ 新鲜度闸结构上不可达）")
+	}
+	// 负控①：同一目录下的**别**一件没被连带豁免 ⇒ 指纹必变。
+	if err := os.WriteFile(filepath.Join(root, "scripts/gates/other.jsonl"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if fp2, _, _ := worktreeFingerprint(root); fp2 == fp1 {
+		t.Fatal("负控失效：同目录别的件也被连带豁免了（排除面变成了通配）")
+	}
+}
+
 // D19：同一基线内取 results-partial.tsv mtime 最新的一趟；跨基线不取。
 func TestGatePartialNewestSnapshot(t *testing.T) {
 	tmp := t.TempDir()

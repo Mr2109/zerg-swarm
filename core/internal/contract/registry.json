@@ -25,7 +25,12 @@
       "version_field": "ContractSchemaVersion",
       "gate": "（由 agent: go test 覆盖）",
       "change_class": "B",
-      "change_note": "改字段语义必须 +1（旧档案可读是硬要求）"
+      "change_note": "改字段语义必须 +1（旧档案可读是硬要求）",
+      "covered_by_test": [
+        "agent/internal/enclosure#TestContract_BadValuesRejected",
+        "agent/internal/enclosure#TestContract_MissingDimensionRejected"
+      ],
+      "covered_by_test_gap": "「旧档案可读是硬要求」这一条**未找到**测试（enclosure 包内 0 处读旧档案）⇒ 留空并标未覆盖"
     },
     {
       "id": "S-c",
@@ -35,7 +40,12 @@
       "version_field": "schema_version",
       "gate": "（由 agent: go test 覆盖）",
       "change_class": "B",
-      "change_note": "加字段 + 旧版仍可读；新版字段缺即拒"
+      "change_note": "加字段 + 旧版仍可读；新版字段缺即拒",
+      "covered_by_test": [
+        "agent/internal/monitor#TestEggProfileEnclosure_V1ArchiveReadable_LevelUnverified",
+        "agent/internal/monitor#TestEggProfileEnclosure_V2MissingBlockRefused",
+        "agent/internal/monitor#TestEggProfileValidate_FailClosed"
+      ]
     },
     {
       "id": "S-d",
@@ -45,7 +55,13 @@
       "version_field": "schema_version（0 = 未声明，不编造）",
       "gate": "（由 agent: go test 覆盖）",
       "change_class": "B",
-      "change_note": "0 = 未声明的缺席纪律不许改"
+      "change_note": "0 = 未声明的缺席纪律不许改",
+      "covered_by_test": [
+        "agent/internal/server#TestEggs_EmptyShape",
+        "agent/internal/server#TestEggEntries_AttribAndProfileHonesty",
+        "agent/internal/server#TestEggEntries_EnclosureFieldsVisible"
+      ],
+      "covered_by_test_gap": "`egg_id` / `engine_impl` 的 **JSON 键名**逐字未钉（只钉了 Go 字段透传；JSON 键只钉了 `enclosure_verified` / `enclosure_note` / `cmd`）⇒ 照实标"
     },
     {
       "id": "S-e",
@@ -145,7 +161,15 @@
       "version_field": "（无独立版本字段：键集由**主控适配器侧**定；命令面**不替主控编键名**，认不认由主控判、错误码逐字透传）",
       "gate": "（由 core: go test 覆盖 —— 判据面在 core/cmd/zerg/cli_model_adapter_test.go：读面恰好一条 GET 且状态目录一件不多 · 写面恰好一条 PUT 且请求体标量认型 · 干跑零请求 · 缺 `--yes` 不打主控 · 空体不打主控 · 404 `MODEL_NO_ADAPTER` 码逐字透传）",
       "change_class": "B",
-      "change_note": "加/改适配器动作 ⇒ 同批改本表 + 命令面（读面只读、写面 D2 要 `--yes`）+ 矩阵格；今天它是**唯一**模型面写口（借道只能 `curl` 绕命令面 —— 本表把它收进契约）"
+      "change_note": "加/改适配器动作 ⇒ 同批改本表 + 命令面（读面只读、写面 D2 要 `--yes`）+ 矩阵格；今天它是**唯一**模型面写口（借道只能 `curl` 绕命令面 —— 本表把它收进契约）",
+      "covered_by_test": [
+        "TestModelAdapterOptsGetIsReadOnly",
+        "TestModelAdapterOptsGetPassesCodeThrough",
+        "TestModelAdapterOptsSetIsTheSingleWritePort",
+        "TestModelAdapterOptsSetDryRunSendsNoRequest",
+        "TestModelAdapterOptsSetRequiresYes",
+        "TestModelAdapterOptsSetNoParams"
+      ]
     },
     {
       "id": "S-o",
@@ -155,7 +179,13 @@
       "version_field": "`schema` = `zerg/authority-map/v1`（加一枚枚举值 ⇒ 主号动 + 同批改本表与命令面）",
       "gate": "（由 core: go test 覆盖 —— core/cmd/zerg/cli_authority_map_test.go：两侧闭集非空且各三枚 · 映射只用闭集值 · 三枚控制层值都有人用 · **干跑与真跑逐条点名同一个词** · **成对负控**三份改坏的表必须判红）",
       "change_class": "B",
-      "change_note": "加/改命令面三态或控制层三态 ⇒ 同批改本表的两个闭集 + 映射 + `同判据例`；**干跑不放宽任何一格**（干跑只决定「本次不执行」，真跑判据照报）"
+      "change_note": "加/改命令面三态或控制层三态 ⇒ 同批改本表的两个闭集 + 映射 + `同判据例`；**干跑不放宽任何一格**（干跑只决定「本次不执行」，真跑判据照报）",
+      "covered_by_test": [
+        "TestAuthorityMapClosedSetsAndTeeth",
+        "TestAuthorityMapDryRunAndRealShareOneVerdict",
+        "TestAuthorityMapGridCompleteness",
+        "TestAuthorityMapWitness"
+      ]
     }
   ],
   "change_flow": {

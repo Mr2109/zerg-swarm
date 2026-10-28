@@ -524,7 +524,11 @@ func TestImpactBackfill_EndToEnd(t *testing.T) {
 	allPass := writeGateTable(t, tableText(rows))
 
 	// ---- A 干跑 ----
-	rc, _, errb := runCapture("impact", backfillTarget, "--gate-results", allPass)
+	// `--yes` 不可省：本跑是**回填面的干跑**（不给 `--confirm` ⇒ 不写回填件），但 `impact` 本身是 D2 档、
+	// 默认档真写**缓存件**（`GAP-20260927-140` ①）⇒ 缺 `--yes` 一律 rc=2、六层一层都不跑，本件读到的
+	// 是闸的拒因而不是 `impact.backfill` 那四数。`--dry-run` 不能替代（它提前 return，只出计划件、
+	// 也没有回填信号块）。
+	rc, _, errb := runCapture("impact", backfillTarget, "--gate-results", allPass, "--yes")
 	if rc != 0 {
 		t.Fatalf("A 干跑：要退 0（对拍跑通），实得 %d · stderr=%s", rc, tailOf(errb, 8))
 	}
@@ -613,7 +617,7 @@ func TestImpactBackfill_EndToEnd(t *testing.T) {
 		rows2 = append(rows2, gateRow{"PASS", nm})
 	}
 	oddTable := writeGateTable(t, tableText(rows2))
-	rcD, _, errbD := runCapture("impact", backfillTarget, "--gate-results", oddTable)
+	rcD, _, errbD := runCapture("impact", backfillTarget, "--gate-results", oddTable, "--yes")
 	if rcD != 0 {
 		t.Fatalf("D：要退 0，实得 %d · %s", rcD, tailOf(errbD, 8))
 	}
@@ -686,7 +690,15 @@ func TestImpactBackfill_NotAnInput(t *testing.T) {
 	_ = backfillState(t)
 	bf := backfillFilePath(t, root)
 
-	rc1, out1, _ := runCapture("impact", backfillTarget, "--json", "what,why,how,red")
+	// ★ 预热一跑（结果丢弃）：`impact` 默认档**现算并落缓存**，第一跑 `meta.changed=true`、第二跑命中
+	// `meta.changed=false`（`GAP-20260927-140` ① 的 by-design 写面）⇒ 冷跑 ⟷ 热跑的 stdout **必然**不同。
+	// 那不是「回填值变成了输入」，是缓存写面状态。判据一格不放宽（仍**逐字节**比 stdout）：只把「冷/热」
+	// 这一格从比较里摘掉 —— 先预热，让下面两跑都是同一种热跑。
+	_, _, _ = runCapture("impact", backfillTarget, "--json", "what,why,how,red", "--yes")
+
+	// `--yes` 不可省（本件四跑都给）：`impact` 是 D2 档、默认档真写缓存件 ⇒ 缺它 rc=2、六层一层都不跑，
+	// 本件读到的会是「两条拒因逐字相同」（假绿），而不是「回填值不是输入」。
+	rc1, out1, _ := runCapture("impact", backfillTarget, "--json", "what,why,how,red", "--yes")
 	if rc1 != 0 && rc1 != 1 {
 		t.Fatalf("正控准备失败：`impact --json` 退码 %d（要 0/1）", rc1)
 	}
@@ -695,7 +707,7 @@ func TestImpactBackfill_NotAnInput(t *testing.T) {
 	if err := os.WriteFile(bf, []byte(poison), 0o644); err != nil {
 		t.Fatalf("塞毒行失败：%v", err)
 	}
-	rc2, out2, _ := runCapture("impact", backfillTarget, "--json", "what,why,how,red")
+	rc2, out2, _ := runCapture("impact", backfillTarget, "--json", "what,why,how,red", "--yes")
 	if rc1 != rc2 || out1 != out2 {
 		t.Errorf("★ 冲突⑧ 破：改了回填值之后**预测面/退码变了**（rc %d→%d · stdout 逐字相同=%v）—— "+
 			"回填件只许被读、不许当输入", rc1, rc2, out1 == out2)
@@ -711,12 +723,12 @@ func TestImpactBackfill_NotAnInput(t *testing.T) {
 		rows = append(rows, gateRow{"PASS", nm})
 	}
 	tbl := writeGateTable(t, tableText(rows))
-	_, _, errbP := runCapture("impact", backfillTarget, "--gate-results", tbl)
+	_, _, errbP := runCapture("impact", backfillTarget, "--gate-results", tbl, "--yes")
 	sigPoison := backfillSignalOf(t, errbP)
 	if err := os.WriteFile(bf, []byte(""), 0o644); err != nil {
 		t.Fatalf("清毒行失败：%v", err)
 	}
-	_, _, errbC := runCapture("impact", backfillTarget, "--gate-results", tbl)
+	_, _, errbC := runCapture("impact", backfillTarget, "--gate-results", tbl, "--yes")
 	sigClean := backfillSignalOf(t, errbC)
 	for _, k := range []string{"hit", "miss", "false_alarm", "predict_red", "actual_fail", "actual_blocked"} {
 		if !sameJSON(sigPoison[k], sigClean[k]) {
@@ -778,7 +790,7 @@ func TestImpactBackfill_UsageFaces(t *testing.T) {
 	}
 
 	// ③ 负控：不给这一族旗标 ⇒ 行为一字不变（`--json` 面照常出包封）。
-	rc, out, _ = runCapture("impact", backfillTarget, "--json", "what")
+	rc, out, _ = runCapture("impact", backfillTarget, "--json", "what", "--yes")
 	if rc != 0 || !strings.HasPrefix(strings.TrimSpace(out), "{") {
 		t.Errorf("③ 负控：没给 `--gate-results` 时 `impact --json` 应照常（rc=0 + 包封），实得 rc=%d · out=%q", rc, out)
 	}

@@ -278,7 +278,10 @@ func cwsRun(stdout io.Writer, opts cwsOpts) int {
 	for _, c := range cands {
 		candNames[c.name] = true
 	}
-	errs, wlNames := cwsValidateWhitelist(candNames, wl)
+	// ★ 缺口 `GAP-20260927-79`：matRoot（物化索引树）⇒ 白名单「存在性」回**真仓**核（空串 = 不是
+	//   matRoot ⇒ 全链逐字不变）。见 `cwsMatRootRealRepo` 的注释。
+	realRoot := cwsMatRootRealRepo(root)
+	errs, wlNames := cwsValidateWhitelist(candNames, wl, realRoot)
 	// ★ --wired-only：只判断言 A/C，**跳过**零引用普查（断言 B 的贵腿 cwsJudgeB）—— B 面在本档**未判**：
 	//   报告里明写「未判」，✗ 不把空表印成「零引用 0 · 未登记 0」（那是假绿）。
 	var zero, unreg, reg, stale, docOnly, rows []cwsRow
@@ -294,6 +297,9 @@ func cwsRun(stdout io.Writer, opts cwsOpts) int {
 	}
 	hitsC, cRows, cCounts := cwsJudgeC(root, aCands, wiredNames)
 
+	if realRoot != "" {
+		fmt.Fprintf(stdout, "★ matRoot 面（物化索引树）：白名单「存在性」已改核真仓 %s —— 白名单是**仓级配置**（「这件为什么该在仓里」），不是这一笔要提交的面；判据强度不变（真仓里也没有 ⇒ 仍 rc=2 并点名）\n\n", realRoot)
+	}
 	fmt.Fprintln(stdout, cwsReport(root, opts, files, mode, aCands, cands, hitsA, nWired, nGatePresent,
 		missingGates, zero, unreg, reg, stale, docOnly, rows, wl, errs,
 		hitsC, cRows, cCounts))
@@ -774,6 +780,105 @@ func cwsExcludedByPrefix(rel string) bool {
 	return false
 }
 
+// ── matRoot（物化索引树）识别 ＋ 真仓定位（缺口 `GAP-20260927-79`）────────────────
+//
+// 病（快速档实测 · 2026-10-28）：`repo commit` 跑闸取**索引面**（`materializeIndex` ⇒ 与真仓同级
+// 的 `.zerg-gate-idx-*` 临时树，只含**本次暂存的件**）。而 `cwsWhitelist` 的语义是「这只件为什么
+// 还该留在**仓里**」—— 它是一份**仓级配置**，不是「这一笔要提交的面里有没有它」。点名件里凡是
+// 「已在盘、还没入库」的（`scripts/nightly-gate.sh` / `scripts/checks/determinism-lint.sh` 这一批
+// 就是这样登记的），在索引面里天然不存在 ⇒ 断言 ⑧d 判「悬空」rc=2，而真仓里它们好好地在盘上。
+//
+// 判据：**只把「存在性」这一格改核真仓**，强度一字不放 ——
+//
+//	① 真仓里有 ⇒ 不报（它就是「仓里在、这一笔没动」）；
+//	② 真仓里也没有 ⇒ **照旧 rc=2 并点名**（悬空仍然是悬空，报话另补一句「真仓也没有」）；
+//	③ 不是 matRoot（普通门跑 / 自检夹具）⇒ `cwsMatRootRealRepo` 返回空串 ⇒ 全链**逐字不变**。
+//
+// 识别面两条（任一成立即可 · 都要能自己证明这棵树是「切片」）：
+//
+//	· 仓根名匹配 `.zerg-gate-idx-*`（`materializeIndex` 的 `os.MkdirTemp` 前缀，逐字）；
+//	· `ZERG_GATE_REPO_ROOT` 与 `ZERG_REPO` 两枚旋钮**不一致**（门脚本读前者、CLI 读后者 ⇒ 两面分叉
+//	  就是「一面是切片」）。
+//
+// 真仓定位（先环境旋钮、再物化树的 `.git` 链接；两处都取不到 ⇒ 返回空串 = 回落到旧行为，**不猜**）：
+// `materializeIndex` 会给物化树补一枚指向**真仓 `.git`** 的符号链接（同件 materializeIndex 的 os.Symlink 支）⇒ 落点的父目录就是
+// 真仓根。★ 判「真仓」要求 `.git` 是**目录本身**（`Lstat` 不是符号链接）：物化树那枚恰好是链接
+// ⇒ 这样环境旋钮指错成另一棵物化树时不会被当成真仓。
+func cwsMatRootRealRepo(root string) string {
+	abs := cwsPyAbspath(cwsCwd(), root)
+	gateRoot := os.Getenv("ZERG_GATE_REPO_ROOT")
+	cliRoot := os.Getenv("ZERG_REPO")
+	isSlice := strings.HasPrefix(cwsBase(abs), ".zerg-gate-idx-")
+	diverged := gateRoot != "" && cliRoot != "" && cwsPyAbspath(cwsCwd(), gateRoot) != cwsPyAbspath(cwsCwd(), cliRoot)
+	if !isSlice && !diverged {
+		return ""
+	}
+	// cwsRealRepoRoot —— 这棵是不是「真仓」：`.git` 是**目录本身**（不是符号链接）且 `scripts/` 在。
+	cwsRealRepoRoot := func(p string) bool {
+		if p == "" || !cwsIsDir(cwsPyJoin(p, "scripts")) {
+			return false
+		}
+		st, err := os.Lstat(cwsPyJoin(p, ".git"))
+		if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+			return false
+		}
+		return true
+	}
+	// ① 环境旋钮：取**不是 root 的那一枚**（两枚都指同一棵 ⇒ 无切片可言，落到 ②）
+	for _, cand := range []string{cliRoot, gateRoot} {
+		if cand == "" {
+			continue
+		}
+		ca := cwsPyAbspath(cwsCwd(), cand)
+		if ca == abs {
+			continue
+		}
+		if cwsRealRepoRoot(ca) {
+			return ca
+		}
+	}
+	// ② 物化树 `.git` 链接的落点 ⇒ 父目录 = 真仓根
+	if t, err := os.Readlink(cwsPyJoin(abs, ".git")); err == nil {
+		if !strings.HasPrefix(t, "/") {
+			t = cwsPyJoin(cwsDirname(abs), t)
+		}
+		real := cwsDirname(cwsPyNormpath(t))
+		if cwsRealRepoRoot(real) {
+			return real
+		}
+	}
+	return ""
+}
+
+// cwsRealRepoHasScript —— 真仓里「这只脚本在不在」：与候选面**同口径**（`scripts/<件>` 与
+// `scripts/<域>/<件>` 这一层；域排除表 `cwsExclSubdirs` 与闭集排除 `cwsExcludedByPrefix` 一字不动）。
+// ★ 只问「在不在」，不问「入没入库」—— 「未入库但已在盘」正是这一格要放行的那类（见上条注释）。
+func cwsRealRepoHasScript(realRoot, name string) bool {
+	if realRoot == "" || name == "" {
+		return false
+	}
+	if cwsIsFile(cwsPyJoin(realRoot, "scripts", name)) {
+		return true
+	}
+	ents, err := os.ReadDir(cwsPyJoin(realRoot, "scripts"))
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if !e.IsDir() || cwsIn(e.Name(), cwsExclSubdirs) {
+			continue
+		}
+		rel := "scripts/" + e.Name() + "/" + name
+		if cwsExcludedByPrefix(rel) {
+			continue
+		}
+		if cwsIsFile(cwsPyJoin(realRoot, rel)) {
+			return true
+		}
+	}
+	return false
+}
+
 func cwsCandidatePaths(files []string) []string {
 	var out []string
 	for _, p := range files {
@@ -1134,7 +1239,7 @@ func cwsRefCounts(root string, files []string, name, selfRel string) (int, int, 
 	return total, code, doc, samples
 }
 
-func cwsValidateWhitelist(candNames map[string]bool, wl []cwsWLEntry) ([]string, map[string]int) {
+func cwsValidateWhitelist(candNames map[string]bool, wl []cwsWLEntry, realRoot string) ([]string, map[string]int) {
 	var errs []string
 	seen := map[string]int{}
 	for i, e := range wl {
@@ -1157,7 +1262,20 @@ func cwsValidateWhitelist(candNames map[string]bool, wl []cwsWLEntry) ([]string,
 			errs = append(errs, fmt.Sprintf("白名单重名「%s」（第 %d 项与第 %d 项）", n, prev, i+1))
 		}
 		seen[n] = i + 1
-		if !candNames[n] {
+		if candNames[n] {
+			continue
+		}
+		// ★ 缺口 `GAP-20260927-79`：matRoot（物化索引树）下「存在性」改核**真仓** —— 白名单是
+		//   **仓级配置**（「这件为什么该在仓里」），不是「这一笔要提交的面」；「已在盘、未入库」的
+		//   登记件在索引面里天然缺席，判它悬空＝拿错的树回答对的问题。
+		//   ★ 强度不放：真仓里也没有 ⇒ 照旧 rc=2 并点名（只在报话里补「真仓也没有」这一句）。
+		//   ★ 非 matRoot（realRoot == ""）⇒ 命中 `candNames` 才放过，其余照旧 —— 逐字不变。
+		if cwsRealRepoHasScript(realRoot, n) {
+			continue
+		}
+		if realRoot != "" {
+			errs = append(errs, fmt.Sprintf("白名单**悬空**「%s」：scripts/ 顶层此刻没有这只脚本，真仓（%s）里也没有（删件后必须同步下架）", n, realRoot))
+		} else {
 			errs = append(errs, fmt.Sprintf("白名单**悬空**「%s」：scripts/ 顶层此刻没有这只脚本（删件后必须同步下架）", n))
 		}
 	}
@@ -1615,6 +1733,8 @@ var cwsWhitelist = []cwsWLEntry{
 	{"core-watchdog.sh", "零命令位引用（登记 · 非死件 · 新口径）：主控冻死探测与自愈，被 `com.zerg.watchdog` launchd（StartInterval 30s，WorkingDirectory=仓根）以 `/bin/bash scripts/ops/core-watchdog.sh` 命令位调用，plist 在仓外（~/Library/LaunchAgents），不在仓内引用面；仓内点名均为清单/合同/索引，不计接线。活件保留。", "2026-10-24"},
 	{"volume-ready-exec.sh", "零命令位引用（登记 · 非死件 · 新口径）：卷就绪等待器（缺口 GAP-20261013-16 B 案），等 AHZ 卷就绪后同 PID exec 真件；仓内零命中，无闸/脚本以命令位调用；LaunchAgents 内无 plist 指向它，未找到具体 plist / 调用方在仓外（调用方为 ops 手工或仓外编排）。活件保留，不得删除（硬禁：不许为变绿删脚本）。", "2026-10-24"},
 	{"volume-ready-exec.test.sh", "零命令位引用（登记 · 非死件 · 新口径）：volume-ready-exec.sh 的三条自测（测试面伴生件，非判据），由 ops/CI 手工以 `bash scripts/ops/volume-ready-exec.test.sh` 命令位触发，仓内无闸/脚本以命令位调用；非 go build 输入，无 add_step 收它。活件保留。", "2026-10-24"},
+	{"nightly-gate.sh", "零命令位引用（登记 · 非死件 · 新口径）：夜间全量门调度件（`T-05`）。**真调度方在仓外** —— 每夜 03:00 由 launchd/LaunchAgent 触发（启动面不在仓内：`deploy/` 无 plist、仓内零命令位调用；声明面 = `scripts/公开标记.tsv` 本件行），故引用面（`git ls-files`）恒为 0。**结构上也不该**成为同步门步：① 本件 = 全量 `precommit-gates.sh` ＋ core/agent 两棵 module 各一遍 `go test ./... -count=1`（真仓小时级）⇒ 挂 `add_step` ＝ 每次提交都真跑全量；② 它与父门探**同一把门实例锁**（`${ZERG_GATE_LOCK_DIR:-$TMPDIR}/zerg-gate-instance/gate-run.lock`）⇒ 父门锁内调用 = 自锁（等满 `ZERG_NIGHTLY_WAIT_MAX` 记 rc=75 ⇒ 恒红）。★ 同批依门①/门76 先例登记（`scripts/gates/gate-coverage.config.json` 2026-10-27 同件已登记 · 本表是第二处）。件本身未入库（未跟踪），入库后引用面仍为 0。", "2026-10-27"},
+	{"determinism-lint.sh", "零命令位引用（登记 · 非死件 · 新口径）：确定性体检工装（`T-09` · 静态盘点尺）；扫 `core/**/*_test.go` 的裸墙钟（`time.Now(` / `time.Sleep(` · 剥注释与字符串 · `determinism-lint:allow` 记 WAIVED），只读、零子进程、无红/绿判据 ⇒ **不是门**，`add_step` 收它属语义错位（每次提交全树扫一遍存量债）。判据绑本仓测试件与基线件，公开树无此面。★ 同批依门①/门76 先例登记（`scripts/gates/gate-coverage.config.json` 2026-10-27 同件已登记）；件未入库（未跟踪），入库后引用面仍为 0。", "2026-10-27"},
 }
 
 var cwsSuggest = map[string]cwsSuggestT{
@@ -1827,6 +1947,24 @@ func cwsSelftest(stdout io.Writer) int {
 		return 2
 	}
 	defer os.RemoveAll(base)
+	// ★ 缺口 `GAP-20260927-79`：自检夹具与「真仓旋钮」无关 —— 进门先把两枚旋钮摘掉（退出前原样放回），
+	//   否则 ⑧g（普通档报话逐字不放宽）会被外部环境的 `ZERG_REPO` / `ZERG_GATE_REPO_ROOT` 分叉带红。
+	savedRepo, hadRepo := os.LookupEnv("ZERG_REPO")
+	savedGate, hadGate := os.LookupEnv("ZERG_GATE_REPO_ROOT")
+	os.Unsetenv("ZERG_REPO")
+	os.Unsetenv("ZERG_GATE_REPO_ROOT")
+	defer func() {
+		if hadRepo {
+			os.Setenv("ZERG_REPO", savedRepo)
+		} else {
+			os.Unsetenv("ZERG_REPO")
+		}
+		if hadGate {
+			os.Setenv("ZERG_GATE_REPO_ROOT", savedGate)
+		} else {
+			os.Unsetenv("ZERG_GATE_REPO_ROOT")
+		}
+	}()
 	var results []cwsCaseRes
 	wlOK := []map[string]string{{"name": "helper.py", "reason": "夹具：一次性", "date": "2026-09-18"}}
 
@@ -1885,6 +2023,31 @@ func cwsSelftest(stdout io.Writer) int {
 		append(append([]map[string]string{}, wlOK...),
 			map[string]string{"name": "ghost.py", "reason": "夹具", "date": "2026-09-18"}), nil, 2,
 		[]string{"悬空"}, nil, &results)
+
+	// ⑧e–⑧g（缺口 `GAP-20260927-79`）：matRoot（物化索引树）下白名单「存在性」改核**真仓**。
+	//   · 切片树（`.zerg-gate-idx-*`）= 只有这一笔的件（`scripts/helper.py` 缺席 —— 「在盘、未入库」）
+	//   · 真仓 = 切片 ∪ `scripts/helper.py` ⇒ 存在性成立 ⇒ **不报**悬空（⑧e 正控）
+	//   · 真仓里也没有 `ghost.py` ⇒ **照旧 rc=2 并点名**（⑧f · 负控㈠：强度一格没放）
+	//   · 同一份白名单、非 matRoot ⇒ 报话**逐字不含**「真仓」（⑧g · 负控㈡：普通档行为不变）
+	fReal := cwsFixture(base, "matroot-real", okFiles)
+	os.MkdirAll(cwsPyJoin(fReal, ".git"), 0o755)
+	sliceFiles := cwsCloneFiles(okFiles, nil)
+	delete(sliceFiles, "scripts/helper.py")
+	fSlice := cwsFixture(base, ".zerg-gate-idx-selftest", sliceFiles)
+	if err := os.Symlink(cwsPyJoin(fReal, ".git"), cwsPyJoin(fSlice, ".git")); err != nil {
+		fmt.Fprintf(stdout, "  ✗ ⑧e 夹具建不出物化树的 `.git` 链接：%s ⇒ rc=2\n", err)
+		return 2
+	}
+	cwsRunCase("⑧e 正控（matRoot）：白名单件在**真仓**在盘、这一笔没入库 ⇒ 不报悬空（rc=0）",
+		fSlice, wlOK, nil, 0, []string{"配置错 0"}, []string{"悬空"}, &results)
+	cwsRunCase("⑧f 负控㈠（matRoot）：真仓里也没有这只脚本 ⇒ 仍 rc=2 并点名（强度没放）",
+		fSlice, append(append([]map[string]string{}, wlOK...),
+			map[string]string{"name": "ghost.py", "reason": "夹具：真仓也没有", "date": "2026-09-18"}), nil, 2,
+		[]string{"悬空", "ghost.py", "真仓"}, nil, &results)
+	cwsRunCase("⑧g 负控㈡（普通档）：同一份白名单、非 matRoot ⇒ 报话逐字不含「真仓」（行为不变）",
+		fOK, append(append([]map[string]string{}, wlOK...),
+			map[string]string{"name": "ghost.py", "reason": "夹具", "date": "2026-09-18"}), nil, 2,
+		[]string{"悬空"}, []string{"真仓"}, &results)
 
 	fEmpty := cwsFixture(base, "empty", map[string]string{
 		"publish/mirror-public.sh": "#!/usr/bin/env bash\n",

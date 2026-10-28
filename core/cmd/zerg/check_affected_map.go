@@ -18,6 +18,10 @@
 //	     ⇒ 本件**逐字沿用 py 的 0/1/2 语义**，✗ **不**把「取不到」抬成 rc=2 —— 抬档＝改本门契约，
 //	     属「**原件真口子 / 口径差**」，按纪律**交回父代理入账**（见件尾「py 真口子」节），✗ 不自行修。
 //	  ③ **✗ 不静默绿**：所有「取不到」路径都非 0（rc=1）· `--check` 空表/坏件/缺键全 rc=1 ⇒ 无静默绿面；**③ 步面格**（拍乙 · D9）另立一格：声明表 `faces` 命名步 ⟷ 步骤表（`add_step` 现读）「`D==N` ＋ 命名集合逐字相等」缺一即 **rc=3**（单列 · ✗ 不与悬空声明的 rc=1 混同）。
+//	  ③′ **④ 指纹格 / ④′ 全文对拍**（A-2 / A-3）：`--check` 再添两格 —— ④ 比 `input_fingerprint`
+//	     （现算 ⟷ 盘上 · 全串）· ④′ 逐字段比其余正文（语义比 · 豁免 `source_head`〔自指〕与
+//	     `input_fingerprint`〔归 ④〕）。两格同码 **rc=4**（修法同为 `--emit`），阶梯优先级
+//	     **2 > 4(指纹) > 3 > 1 > 4(全文)**：4(全文) 只在 ② 也绿时说话 ⇒ **不改**任何既有格的 rc。
 //	  ④ **写面**（照实申报）：`--emit` 是**生成器**档，默认落 `<root>/scripts/gates/affected-map.json`
 //	     （也支持 `--out -` 落 stdout）。**判据档 `--check` 与默认档（无参）零写盘** —— 本件按原样搬
 //	     `--emit` 的写面，✗ 不偷偷去掉（去掉＝语义不全）；落仓/对拍一律用 `--out <仓外件>`。
@@ -102,11 +106,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -657,7 +663,257 @@ func afmGitHead(root string) (string, bool) {
 	return s, true
 }
 
-func afmFingerprint(root string, steps []afmStep, cov, newcmd afmJV) string {
+// ── 现读 D：go.mod `replace` 反向边（模块级依赖 ⇒ 面闭包的真源）─────────────
+// 为什么需要它（C-1 · 2026-10-27 实测坐实）：受影响图的边原来只有**一条** ——「步表工作目录」。
+// `shared/**` 因此恒等于「工作目录 = shared」的那 4 步；而 `core: build/vet/test` 与
+// `agent: build/vet/test` 真编译 `../shared` 的源码（`go -overlay` 把 shared 一处改坏 ⇒
+// core/agent 两棵 module 同时编不过）⇒ 改 `shared/` 下一件时这 14 步被「引用绿」掉 = 假绿。
+// 修法只能落在生成器：声明表是 `--emit` 现读生成的（手改 ⇒ 门84 双向差集红）。
+//
+// 边 = 「被替换目录 → 消费者目录集合」，**从仓内 go.mod 现读**，✗ 硬编模块名 / ✗ 硬编边表
+// （本仓实测只有 `{shared: {core, agent}}`，但断言不许写死这两个名字）。
+// ★ AFM-EDGES-PERF（C 案 · 剪枝）：`target` / `venv` / `.venv` 与既有 `dist`/`vendor` 同一口径
+//
+//	—— 构建产物树（Rust `target` · Python venv）。本仓实测 `ui/target` 16.6 万条 ＋
+//	`wall/target` 5.6 万条 ＋ `tools/ocr/venv` 2.1 万条 = 全树 24.6 万条的 **98%**，而它们
+//	既不含 `go.mod`、也不可能被 `replace` 指到（`replace` 只指源码目录）。
+//	这三个名字在本仓声明表 `scripts/gates/gate-coverage.config.json` 的 `exclude.path_components`
+//	（`target`/`venv`）与 `exclude.prefixes`（`tools/ocr/venv`）里也已被列为「非仓面」⇒ 不是新口径。
+//	★ 剪枝只解决**回落走**（A 案不可用时）的代价：有 git 时清单由索引直出，根本不走树。
+var afmModEdgeSkipDirs = map[string]bool{
+	".git": true, "vendor": true, "dist": true, "node_modules": true,
+	".hermes": true, ".stage": true, ".runtime": true,
+	"target": true, "venv": true, ".venv": true,
+}
+
+// afmModEdgePathSkipped —— 相对路径里只要有**任一分量**落在剪枝表 ⇒ 不是候选
+// （与全树走同一口径：走到那个目录就 SkipDir）。
+func afmModEdgePathSkipped(rel string) bool {
+	for _, c := range strings.Split(filepath.ToSlash(rel), "/") {
+		if afmModEdgeSkipDirs[c] {
+			return true
+		}
+	}
+	return false
+}
+
+// afmGitGoModList —— A 案：从 **git 索引 ＋ 未跟踪件（尊重 .gitignore）** 取 `go.mod` 清单，
+// 返回仓内相对路径（`/` 分隔 · 已排序去重 · 只留盘上真在的普通件）。
+// 口径 = 「只扫**含 go.mod 的目录**」，✗ 不全树走：本仓实测全树 24.6 万条 ⇒ 边表 390 ms，
+// `git ls-files` 只读索引（2 526 已跟踪 ＋ 7 未跟踪）⇒ 10 ms（同机同盘 · 见 state 件）。
+// ★ ok=false ⇒ 调用方回落 `afmWalkGoModList`（全树走）：**仓外夹具**（自检 ⑪–⑬ 的
+//
+//	`repo2`）不是 git 仓、无 git 的机器、`root` 不是仓顶（子目录 / 非仓）一律走这条路
+//	—— 判据面不因「本机有没有 git」而变，判决不许依赖 git 输出。
+func afmGitGoModList(root string) ([]string, bool) {
+	// 只认「root 自己就是仓顶」（`root/.git` 在）：`git ls-files` 的路径是**相对 cwd**，
+	// 这条守卫保证「清单里的 rel 拼回 root 就是真件」。root 是子目录 / 非仓（自检 ⑪–⑬ 的
+	// 仓外夹具就是非仓）⇒ 一律回落全树走：宁可慢，也不拿**别的仓**的索引顶账（那样会
+	// 把父仓的 go.mod 当成本树的边 = 冒假边）。
+	if _, e := os.Stat(filepath.Join(root, ".git")); e != nil {
+		return nil, false
+	}
+	out, err := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	if err != nil {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	list := []string{}
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p == "" || filepath.Base(filepath.FromSlash(p)) != "go.mod" {
+			continue
+		}
+		if afmModEdgePathSkipped(p) {
+			continue
+		}
+		// 索引里记着、盘上已删的件 ⇒ 与全树走同结论（那种走法根本看不见它）。
+		if fi, e := os.Stat(filepath.Join(root, filepath.FromSlash(p))); e != nil || fi.IsDir() {
+			continue
+		}
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		list = append(list, p)
+	}
+	sort.Strings(list)
+	return list, true
+}
+
+// afmWalkGoModList —— A 案不可用时的回落：全树走（**语义与优化前逐条同**：同一张剪枝表、
+// 同一「只看名叫 `go.mod` 的普通件」口径），只是多了 C 案的 `target` 剪枝。
+func afmWalkGoModList(root string) []string {
+	list := []string{}
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if p != root && afmModEdgeSkipDirs[d.Name()] {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != "go.mod" {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return nil
+		}
+		list = append(list, filepath.ToSlash(rel))
+		return nil
+	})
+	sort.Strings(list)
+	return list
+}
+
+// afmGoModReplaceTargets —— 从一份 go.mod 文本取 `replace` 的**文件系统路径**目标。
+// 支持单行式与块式（`replace (` … `)`）；`=> other/mod vX.Y.Z`（模块版本替换）**不算边**
+// （目标不是目录 ⇒ 与仓内源码无关）。
+func afmGoModReplaceTargets(text string) []string {
+	out := []string{}
+	inBlock := false
+	for _, raw := range strings.Split(text, "\n") {
+		line := raw
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if inBlock {
+			if line == ")" {
+				inBlock = false
+				continue
+			}
+			if t, ok := afmGoModReplaceTarget(line); ok {
+				out = append(out, t)
+			}
+			continue
+		}
+		if !strings.HasPrefix(line, "replace") {
+			continue
+		}
+		rest := strings.TrimSpace(line[len("replace"):])
+		if rest == "(" {
+			inBlock = true
+			continue
+		}
+		if t, ok := afmGoModReplaceTarget(rest); ok {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// afmGoModReplaceTarget —— `[模块 [版本]] => <目标>` 取目标；只认 `./` `../` `/` 开头的路径
+// （go.mod 语法对目录目标就这么要求）⇒ 模块版本替换自然排除。
+func afmGoModReplaceTarget(spec string) (string, bool) {
+	idx := strings.Index(spec, "=>")
+	if idx < 0 {
+		return "", false
+	}
+	f := strings.Fields(strings.TrimSpace(spec[idx+2:]))
+	if len(f) != 1 {
+		return "", false
+	}
+	t := f[0]
+	if strings.HasPrefix(t, "./") || strings.HasPrefix(t, "../") || strings.HasPrefix(t, "/") {
+		return t, true
+	}
+	return "", false
+}
+
+// afmModEdges —— 仓内 `go.mod` 现读 ⇒ `被替换的仓内相对目录 → {消费者仓内相对目录}`。
+// 只读、不改任何状态；目标目录在盘上不存在 / 落在仓外 ⇒ 不算边（不冒假边）。
+// 取清单走 `afmGitGoModList`（A 案 · 只扫含 go.mod 的目录），不可用 ⇒ `afmWalkGoModList`（全树走）。
+func afmModEdges(root string) map[string]map[string]bool {
+	edges := map[string]map[string]bool{}
+	mods, okGit := afmGitGoModList(root)
+	if !okGit {
+		mods = afmWalkGoModList(root)
+	}
+	for _, rel := range mods {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			continue
+		}
+		// consumer = go.mod **所在目录**的仓内相对路径（`/` 分隔 · 仓根即 "."）——
+		// 与全树走时的 `ToSlash(Rel(root, Dir(p)))` 同值。
+		consumer := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
+		for _, t := range afmGoModReplaceTargets(string(b)) {
+			tp := t
+			if !filepath.IsAbs(tp) {
+				tp = filepath.Join(filepath.Dir(p), tp)
+			}
+			tp = filepath.Clean(tp)
+			if fi, e := os.Stat(tp); e != nil || !fi.IsDir() {
+				continue
+			}
+			rt, e := filepath.Rel(root, tp)
+			if e != nil {
+				continue
+			}
+			rt = filepath.ToSlash(rt)
+			if rt == "." || rt == ".." || strings.HasPrefix(rt, "../") {
+				continue // 仓外/自身 ⇒ 不是「本仓面」的边
+			}
+			if edges[rt] == nil {
+				edges[rt] = map[string]bool{}
+			}
+			edges[rt][consumer] = true
+		}
+	}
+	return edges
+}
+
+// afmConsumerFaces —— 反向边的**传递**闭包（`A → B → C` ⇒ A 的消费者含 B、C）；带环保护。
+func afmConsumerFaces(edges map[string]map[string]bool, f string) []string {
+	seen := map[string]bool{}
+	queue := []string{f}
+	out := []string{}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for c := range edges[cur] {
+			if seen[c] {
+				continue
+			}
+			seen[c] = true
+			out = append(out, c)
+			queue = append(queue, c)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// afmEdgeLines —— 边表的确定性文本形（指纹用）。只取**语义**（被替换目录 + 消费者目录）：
+// go.mod 注释 / 空行 / 版本行变动不炸，`replace` 语义真变才炸。
+func afmEdgeLines(edges map[string]map[string]bool) []string {
+	lines := []string{}
+	for tgt, cons := range edges {
+		for c := range cons {
+			lines = append(lines, tgt+" <= "+c)
+		}
+	}
+	sort.Strings(lines)
+	return lines
+}
+
+// afmModEdgeLines —— 现读算一遍边表再取文本形（自检/独立调用的入口）。
+// ★ `afmBuildMap` 内部**不走它**：那边已经有 `edges`，直接 `afmEdgeLines(edges)`
+// （B 案：一次 `afmBuildMap` 只算一遍边表 —— 原来 `afmFingerprint` 各自再算一遍 ⇒ 两遍）。
+func afmModEdgeLines(root string) []string {
+	return afmEdgeLines(afmModEdges(root))
+}
+
+// afmFingerprint —— 入键。`edgeLines` 由**调用方传入**（同一次 `afmModEdges` 的产物）：
+// 边表是本表的一项输入，但**每份入键只需算一次**（旧形态在函数内再走一遍全树 ⇒ `--check` 白烧一倍）。
+func afmFingerprint(root string, steps []afmStep, cov, newcmd afmJV, edgeLines []string) string {
 	var buf []byte
 	for _, st := range steps {
 		buf = append(buf, []byte(fmt.Sprintf("%s|%s|%s|%s|%s\n", st.scope, st.name, st.mode, st.dir, st.cmd))...)
@@ -670,6 +926,12 @@ func afmFingerprint(root string, steps []afmStep, cov, newcmd afmJV) string {
 	}
 	buf = append(buf, []byte(afmDump(cov, 0, true, 0))...)
 	buf = append(buf, []byte(afmDump(newcmd, 0, true, 0))...)
+	// ★ C-1：go.mod replace **边表**并入入键 —— 否则「边变了、指纹不变」⇒ 声明表过期不自知
+	//   （边表直接决定 shared/** 的步集，是本表的一项输入）。
+	buf = append(buf, []byte("go.mod-replace-edges\n")...)
+	for _, ln := range edgeLines {
+		buf = append(buf, []byte(ln+"\n")...)
+	}
 	// ★ GAP-20261005-51 甲案：入键**不含 git HEAD** —— 否则「emit 时压 HEAD、emit 后一提交 HEAD 即变」
 	//   ⇒ 冻结点自指、任一提交必过期、无不动点（与 py check-affected-map.py:340-353 同步）。
 	return afmHex(afmSHA256(buf))
@@ -727,15 +989,30 @@ func afmBuildMap(root string) (afmJV, bool) {
 		order = append(order, e.pattern)
 	}
 
-	// 面型（非 repo）：目录前缀 ⇒ 该面全部步。
+	// 面型（非 repo）：目录前缀 ⇒ 该面全部步 ＋ go.mod replace **反向闭包**的消费者面步。
+	// ★ C-1：改本面一件 ⇒ 消费者模块真编译本面源码 ⇒ 消费者的 build/vet/test 必须进本面步集，
+	//   否则 `--since` 部分趟会把它们当「不受影响」引用掉（假绿）。
+	modEdges := afmModEdges(root)
 	for _, f := range faceKeys {
 		if f == "repo" {
 			continue
 		}
+		ownSteps := afmSortedCopy(faces[f])
+		ev := fmt.Sprintf("步表工作目录 = ${REPO_ROOT}/%s（%d 步）", f, len(ownSteps))
+		if cons := afmConsumerFaces(modEdges, f); len(cons) > 0 {
+			add := []string{}
+			for _, c := range cons {
+				add = append(add, faces[c]...)
+			}
+			all := afmUnionSorted(ownSteps, add)
+			ev += fmt.Sprintf(" ／ ＋ go.mod replace 反向闭包：消费者 %s（%d 步）⇒ 本面 %d 步 ＋ 闭包 %d 步 = %d 步",
+				strings.Join(cons, " "), len(cons), len(ownSteps), len(all)-len(ownSteps), len(all))
+			ownSteps = all
+		}
 		put(afmEntry{
 			pattern: f + "/**", kind: "prefix", face: f,
-			steps:    afmSortedCopy(faces[f]),
-			evidence: fmt.Sprintf("步表工作目录 = ${REPO_ROOT}/%s（%d 步）", f, len(faces[f])),
+			steps:    ownSteps,
+			evidence: ev,
 		})
 	}
 
@@ -904,9 +1181,11 @@ func afmBuildMap(root string) (afmJV, bool) {
 			"**现读生成**（A 步表 ＋ B gate-coverage.config.json ＋ C newcmd-paths-baseline.json）· " +
 			"✗ 手敲。未声明件按已拍「默认每轮都跑」处置（本表 files 未覆盖者即未声明）。")},
 		afmKP{afmK("source_head"), head},
-		afmKP{afmK("input_fingerprint"), afmStr(afmFingerprint(root, steps, cov, newcmd))},
+		afmKP{afmK("input_fingerprint"), afmStr(afmFingerprint(root, steps, cov, newcmd, afmEdgeLines(modEdges)))},
 		afmKP{afmK("_fingerprint_note"), afmStr("入键 = 步表文本 ＋ 每个按名点到脚本件的 sha256 ＋ gate-coverage.config.json " +
-			"＋ newcmd-paths-baseline.json（内容相对 · ✗ 不含 git HEAD ⇒ 无冻结点自指 · 只有被管辖输入变才过期）。" +
+			"＋ newcmd-paths-baseline.json ＋ go.mod `replace` 反向边表（被替换目录 ⇐ 消费者目录 · 只取语义不取原文 · " +
+			"C-1：边直接决定面型条目的步集，边变了指纹必须跟着变）" +
+			"（内容相对 · ✗ 不含 git HEAD ⇒ 无冻结点自指 · 只有被管辖输入变才过期）。" +
 			"取不到 ⇒ 下游 affected-steps 报「不给结论」rc=2。")},
 		afmKP{afmK("faces"), afmObj(faceOut...)},
 		afmKP{afmK("files"), afmArr(entries...)},
@@ -1160,6 +1439,354 @@ func afmCheckMap(mp afmJV, filesOnDisk []string) (int, afmRep) {
 	return rc, rep
 }
 
+// ── ④ 指纹格（A-2 落件）：重算 `input_fingerprint` ⟷ 盘上同名字段 ──────────────────
+// 判据一句话：`afmBuildMap`（= `--emit` 的生产函数）现读算出的 `input_fingerprint`
+// 与盘上件里的同名值**逐字（64 位十六进制全串）相等**；不等 ⇒ 红 rc=4 并点名盘上那一行。
+// 语义精确等于「现在重跑 `--emit` 会不会得到同一枚指纹」。
+//
+// 三条硬规（见设计稿 §2.1）：
+//	· ✗ 不截断：打印面可截 16 位，判据面必须比全串；
+//	· ✗ 不比 `source_head`：入键本身不含 HEAD（`afmFingerprint` 840-841 · 冻结点自指）；
+//	· ✗ 不在 `--check` 里写盘：④ 全内存重算 ⇒ `--check` 仍是零写面。
+//
+// 覆盖边界（照实申报 · ✗ 不声称全覆盖）：入键不含 `source_head`，也不含**派生面**
+// （`undeclared` / `dropped_ghosts` / `files[].evidence` / `faces` 正文）⇒ ④ 是
+// 「这张表是这份输入的产物」的**必要条件，不是充分条件**。
+// ★ 充分版已落 = ④′ 全文对拍（A-3 · 见下节：同一取数面逐字段比 · 两格**分工**：
+//   ④ 管契约字段 `input_fingerprint`（快 · O(1)）· ④′ 管其余正文（全 · O(表大小)））。
+
+// afmLineOfKey —— 盘上件里首个含 `"<key>"` 的行号（1 起）；找不到 ⇒ 0（缺键档已在上游返回 1）。
+// 键名与引号一律运行时拼（afmK / afmEncStr）⇒ 件内零带引号的键字面（自指纪律 · 件头 53-64）。
+func afmLineOfKey(raw []byte, key string) int {
+	needle := afmEncStr(key)
+	for i, ln := range strings.Split(string(raw), "\n") {
+		if strings.Contains(ln, needle) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// afmCheckFingerprint —— 返回 (rc, 盘上值, 现算值, 盘上行号)。
+// rc：0 逐字相同 · 4 不等（红）· 1 缺读数（缺键/空串/null）· 2 判不了（现算失败）。
+//
+// ★ 现算表由**调用方**传入（`afmCmdCheck` 只调一次 `afmBuildMap`，④ 与 ④′ 共用）——
+//
+//	否则 ④ 与 ④′ 各现读一遍，`--check` 的墙钟直接翻倍（实测 0.74s ⇒ 1.4s+）。
+func afmCheckFingerprint(mp afmJV, raw []byte, live afmJV, okLive bool) (int, string, string, int) {
+	key := afmK("input_fingerprint")
+	fv, okf := mp.get(key)
+	if !okf || !fv.truthy() {
+		// ★ fail-closed：删掉字段不许绕过 ④（缺读数 ≠ 绿）。
+		return 1, "", "", 0
+	}
+	diskFP := fv.pyStr()
+	if !okLive {
+		// 判不了（取不到输入）⇒ 2，✗ 不许写成 4（否则一次「配置件不在」被诊成「指纹过期」）。
+		return 2, diskFP, "", 0
+	}
+	lv, okl := live.get(key)
+	if !okl || !lv.truthy() {
+		return 2, diskFP, "", 0
+	}
+	liveFP := lv.pyStr()
+	ln := afmLineOfKey(raw, key)
+	if diskFP != liveFP {
+		return 4, diskFP, liveFP, ln
+	}
+	return 0, diskFP, liveFP, ln
+}
+
+// ── ④′ 全文对拍（A-3 · 补 ④ 的覆盖面缺口）───────────────────────────────
+//
+// 为什么还要一格：④ 只比 `input_fingerprint`，而指纹**入键只有「生成表的输入」**
+// （步表文本 ＋ 按名点到脚本的 sha256 ＋ cov 全份 ＋ newcmd 全份 ＋ go.mod replace 边表）。
+// 下面三类字段**不在入键** ⇒ 它们陈旧时指纹纹丝不动、④ 恒绿：
+//
+//  1. `undeclared.count` / `undeclared.sample_first20` / `dropped_ghosts` —— 派生自**盘上现扫**
+//     （`afmPyGlob` 展开 `scan.script_globs`），不是输入件 ⇒ 多落一个未声明脚本，指纹不变。
+//  2. `files[].evidence` / `faces` 的**分组**（哪一步归哪个面）—— 派生自**生成器代码**；
+//     改了 `afmBuildMap` 的写法而输入不变 ⇒ 指纹不变、正文已变。
+//  3. `_口径` / `_fingerprint_note` / `_dropped_ghosts_note` 注记 —— 同上（代码里的常量）。
+//
+// 与 ④ 的关系（**④ 快 / ④′ 全**，✗ 不互替）：
+//
+//	· ④ = 一次哈希比一枚 64 位串，O(1)；管的是**下游契约字段**（`affected-steps` 靠它判
+//	  「不给结论」）—— 它失真比正文失真更致命，必须留一格最便宜、最先说话的。
+//	· ④′ = 结构 diff，O(表大小)；管的是**正文**（含 ④ 结构性看不见的派生面）。
+//	· 两者**同一取数面**：一次 `afmBuildMap` 调用喂两格 ⇒ ④′ 的增量代价只有一次内存 diff。
+//
+// 豁免两键（各有理由 · ✗ 不是漏比）：
+//
+//	· `source_head` —— **自指**：emit 时压的是**当时**的 HEAD，任一提交它就变 ⇒ 拿它做判据
+//	  = 要求「每次提交都重生成」，冻结点无不动点（同 `GAP-20261005-51` 甲案）。
+//	· `input_fingerprint` —— **分工**：归 ④ 判（且它单独有「缺键 ⇒ rc=1 缺读数」一支）；
+//	  ④′ 再比一次 = 同一处病报两次，还会把 ④ 的缺读数语义抬成「正文差」。
+//
+// 语义比（✗ 文本 diff）：对象按**键集合**、`files` 按 `pattern` 为键、字符串数组按**集合**
+// （元素顺序不算差异）、标量按字面。⇒ 重排 `faces` 的键序或步名顺序**不该**红（那是
+// 生成器的排版细节，不是表的内容）——「字节是否与 emit 逐字一致」**只打印、不判**：
+// 给人一条「要不要顺手重排」的提示，但判据不吃它。
+type afmFTDiff struct {
+	path, disk, live string // path = 语义路径（files[<pattern>].evidence / undeclared.count / faces.core）
+}
+
+const afmFTMiss = "（缺）"
+
+func afmFTClip(s string) string {
+	const n = 160
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + fmt.Sprintf("…（共 %d 字节）", len(s))
+}
+
+// afmFTVal —— 单值的可读形（串取原文；其余取紧凑 JSON）。
+func afmFTVal(v afmJV) string {
+	if v.kind == 's' {
+		return afmFTClip(v.s)
+	}
+	return afmFTClip(afmDump(v, 0, true, 0))
+}
+
+// afmFTExempt —— ④′ 不比的两键（见上「豁免两键」）。
+func afmFTExempt() map[string]bool {
+	return map[string]bool{afmK("source_head"): true, afmK("input_fingerprint"): true}
+}
+
+// afmFTStrip —— 去掉豁免键的对象视图（浅拷贝 · 不 mutate 入参）。
+func afmFTStrip(v afmJV) afmJV {
+	if v.kind != 'o' {
+		return v
+	}
+	ex := afmFTExempt()
+	out := make([]afmKP, 0, len(v.obj))
+	for _, p := range v.obj {
+		if ex[p.k] {
+			continue
+		}
+		out = append(out, p)
+	}
+	return afmJV{kind: 'o', obj: out}
+}
+
+// afmEmitText —— 「`--emit` 会写出的字节」（生成器写面**唯一表达式** · `--emit` 分支与 ④′ 的
+// 「字节一致」附注、自检夹具都调它 ⇒ ✗ 三处各拼一遍、✗ 版式漂移各说各话）。
+func afmEmitText(mp afmJV) string { return afmDump(mp, 1, false, 0) + "\n" }
+
+// afmFTScalars —— 数组元素全为标量 ⇒ 取排序后字面表（**集合**语义）；非纯标量 ⇒ ok=false。
+func afmFTScalars(v afmJV) ([]string, bool) {
+	if v.kind != 'a' {
+		return nil, false
+	}
+	out := make([]string, 0, len(v.arr))
+	for _, x := range v.arr {
+		if x.kind != 's' && x.kind != 'n' && x.kind != 'b' && x.kind != 'z' {
+			return nil, false
+		}
+		out = append(out, afmFTVal(x))
+	}
+	sort.Strings(out)
+	return out, true
+}
+
+// afmFTByPattern —— 数组元素全为带 `pattern` 的对象 ⇒ 以 pattern 为键（`files` 同形）。
+func afmFTByPattern(v afmJV) (map[string]afmJV, bool) {
+	if v.kind != 'a' {
+		return nil, false
+	}
+	out := map[string]afmJV{}
+	for _, x := range v.arr {
+		pv, okp := x.get(afmK("pattern"))
+		if x.kind != 'o' || !okp {
+			return nil, false
+		}
+		out[pv.pyStr()] = x
+	}
+	return out, true
+}
+
+// afmFTDiffTree —— 逐字段 diff（返回**全部**差异 · 排序稳定 ⇒ 前 3 条可复现）。
+func afmFTDiffTree(path string, disk, live afmJV) []afmFTDiff {
+	if disk.kind != live.kind {
+		return []afmFTDiff{{path: path, disk: afmFTVal(disk), live: afmFTVal(live)}}
+	}
+	switch disk.kind {
+	case 'o':
+		keys := map[string]bool{}
+		for _, p := range disk.obj {
+			keys[p.k] = true
+		}
+		for _, p := range live.obj {
+			keys[p.k] = true
+		}
+		ks := make([]string, 0, len(keys))
+		for k := range keys {
+			ks = append(ks, k)
+		}
+		sort.Strings(ks)
+		out := []afmFTDiff{}
+		for _, k := range ks {
+			dv, dok := disk.get(k)
+			lv, lok := live.get(k)
+			np := k
+			if path != "" {
+				np = path + "." + k
+			}
+			switch {
+			case !dok:
+				out = append(out, afmFTDiff{np, afmFTMiss, afmFTVal(lv)})
+			case !lok:
+				out = append(out, afmFTDiff{np, afmFTVal(dv), afmFTMiss})
+			default:
+				out = append(out, afmFTDiffTree(np, dv, lv)...)
+			}
+		}
+		return out
+	case 'a':
+		// ① `files` 形：按 pattern 对齐（✗ 按序 —— 条目顺序是排版细节）。
+		if dm, dok := afmFTByPattern(disk); dok {
+			if lm, lok := afmFTByPattern(live); lok {
+				keys := map[string]bool{}
+				for k := range dm {
+					keys[k] = true
+				}
+				for k := range lm {
+					keys[k] = true
+				}
+				ks := make([]string, 0, len(keys))
+				for k := range keys {
+					ks = append(ks, k)
+				}
+				sort.Strings(ks)
+				out := []afmFTDiff{}
+				for _, k := range ks {
+					np := path + "[" + k + "]"
+					dv, dok := dm[k]
+					lv, lok := lm[k]
+					switch {
+					case !dok:
+						out = append(out, afmFTDiff{np, afmFTMiss, afmFTVal(lv)})
+					case !lok:
+						out = append(out, afmFTDiff{np, afmFTVal(dv), afmFTMiss})
+					default:
+						out = append(out, afmFTDiffTree(np, dv, lv)...)
+					}
+				}
+				return out
+			}
+		}
+		// ② 标量数组：集合比（顺序不算差异）。
+		if ds, dok := afmFTScalars(disk); dok {
+			if ls, lok := afmFTScalars(live); lok {
+				if strings.Join(ds, "\n") == strings.Join(ls, "\n") {
+					return nil
+				}
+				return []afmFTDiff{{path, afmFTClip(strings.Join(ds, ", ")), afmFTClip(strings.Join(ls, ", "))}}
+			}
+		}
+		// ③ 兜底：按下标逐项（无 pattern 的对象数组 —— 现读表里零此形态）。
+		if len(disk.arr) != len(live.arr) {
+			return []afmFTDiff{{path, afmFTVal(disk), afmFTVal(live)}}
+		}
+		out := []afmFTDiff{}
+		for i := range disk.arr {
+			out = append(out, afmFTDiffTree(fmt.Sprintf("%s[%d]", path, i), disk.arr[i], live.arr[i])...)
+		}
+		return out
+	default:
+		if afmDump(disk, 0, true, 0) == afmDump(live, 0, true, 0) {
+			return nil
+		}
+		return []afmFTDiff{{path, afmFTVal(disk), afmFTVal(live)}}
+	}
+}
+
+// afmFTLineFrom —— 从 from 行（1 起）起找含 `"<key>":` 的行。`bounded` 时**遇下一个 `"pattern":`
+// 即停**（同条目边界 ⇒ `evidence` 不会点到下一条目的行上；顶层键搜索必须 unbounded，否则
+// `files` 数组里的 `"pattern":` 会把游标卡死、`undeclared` 之类永远定位不到）。找不到 ⇒ 0。
+func afmFTLineFrom(raw []byte, key string, from int, bounded bool) int {
+	if from < 1 {
+		from = 1
+	}
+	needle := afmEncStr(key) + ":"
+	bound := afmEncStr(afmK("pattern")) + ":"
+	for i, ln := range strings.Split(string(raw), "\n") {
+		n := i + 1
+		if n < from {
+			continue
+		}
+		if bounded && n > from && strings.Contains(ln, bound) {
+			return 0
+		}
+		if strings.Contains(ln, needle) {
+			return n
+		}
+	}
+	return 0
+}
+
+// afmFTLineOfPattern —— 盘上 `"pattern": "<pat>"` 的行号（1 起 · 找不到 ⇒ 0）。
+func afmFTLineOfPattern(raw []byte, pat string) int {
+	needle := afmEncStr(afmK("pattern")) + ": " + afmEncStr(pat)
+	for i, ln := range strings.Split(string(raw), "\n") {
+		if strings.Contains(ln, needle) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// afmFTDiskLine —— 一处差异在**盘上**的行号：`files[<pat>].<field>` 先定位 pattern 再定位字段；
+// 嵌套/顶层键按路径**逐段下钻**（`undeclared.count` ⇒ `"undeclared":` 行 → `"count":` 行）。
+// 找不到 ⇒ 0（打印面写「未定位」，✗ 不假装是第 0 行）。
+func afmFTDiskLine(raw []byte, d afmFTDiff) int {
+	filesKey := afmK("files")
+	if strings.HasPrefix(d.path, filesKey+"[") {
+		rest := d.path[len(filesKey)+1:]
+		field := ""
+		if i := strings.LastIndex(rest, "]"); i >= 0 {
+			field = strings.TrimPrefix(rest[i+1:], ".")
+			rest = rest[:i]
+		}
+		from := afmFTLineOfPattern(raw, rest)
+		if from > 0 && field != "" {
+			if ln := afmFTLineFrom(raw, field, from, true); ln > 0 {
+				return ln
+			}
+		}
+		return from
+	}
+	segs := strings.Split(d.path, ".")
+	from, last := 1, 0
+	for i, s := range segs {
+		ln := afmFTLineFrom(raw, s, from, false)
+		if ln <= 0 {
+			if i == 0 {
+				return 0
+			}
+			return last
+		}
+		from, last = ln, ln
+	}
+	return last
+}
+
+// afmCheckFulltext —— ④′：现算表 ⟷ 盘上表**逐字段**（语义比 · 豁免两键）。
+// rc：0 逐字段同（绿）· 4 有差异（红 · 修法同 ④：`--emit`）· 2 判不了（现算失败）。
+// byteSame 只作附注（✗ 不进 rc）。
+func afmCheckFulltext(mp afmJV, raw []byte, live afmJV, okLive bool) (int, []afmFTDiff, bool) {
+	if !okLive {
+		return 2, nil, false
+	}
+	diffs := afmFTDiffTree("", afmFTStrip(mp), afmFTStrip(live))
+	byteSame := string(raw) == afmEmitText(live)
+	if len(diffs) > 0 {
+		return 4, diffs, byteSame
+	}
+	return 0, nil, byteSame
+}
+
 // ── 步面格（拍乙 · D9 步面接线）：**复甲① C0 唯一实现** ──────────────────────
 // ★ py 经 importlib 现载邻件 `affected-steps.py` 的 `c0_step_face()`（C0 唯一真源）；
 //   Go 无「运行时载入 .py」这条路 ⇒ 本件逐字复刻为 `afmC0StepFace`，并复用包级助手
@@ -1306,6 +1933,13 @@ func afmCmdCheck(stdout io.Writer, root, mapPath string) int {
 		fmt.Fprintf(stdout, "  [缺读数] %s ⇒ rc=1\n", rep.reason)
 		return rc
 	}
+	// ★ ④ 指纹格（A-2）：**必须**排在上面这道结构性早退之后 —— 空表 / 坏件 / 缺 `files` 时
+	//   ④ 不跑（与 ③ 步面同规）；排在早退之前会把「空表 rc=1」改写成 4/2 ⇒ 击穿既有 3 条负控。
+	//   取数面 = `afmBuildMap`（`--emit` 的同一个生产函数 · ✗ 不另写第二份入键算法）。
+	//   ★ A-3：现算表**只取一次**（④ 与 ④′ 共用）—— 各取一次会把 `--check` 墙钟翻倍。
+	liveMap, okLive := afmBuildMap(root)
+	fpRC, fpDisk, fpLive, fpLine := afmCheckFingerprint(mp, raw, liveMap, okLive)
+	ftRC, ftDiffs, ftByteSame := afmCheckFulltext(mp, raw, liveMap, okLive)
 	fmt.Fprintf(stdout, "  ① 盘上有件但表里没声（未声明 ⇒ 默认每轮都跑）：%d 条\n", len(rep.class1))
 	for _, x := range afmHead(rep.class1, 10) {
 		fmt.Fprintf(stdout, "      - %s\n", x)
@@ -1321,15 +1955,100 @@ func afmCmdCheck(stdout io.Writer, root, mapPath string) int {
 		sfWord = "红"
 	}
 	fmt.Fprintf(stdout, "  ③ 步面（件面＋步面 · D==N ＋ 逐字相等 · 复甲① C0 唯一实现）：%s · %s\n", sfWord, sfDetail)
-	// ★ 两格**分列各算**（✗ 不混同一 rc）：步面漂移 rc=3 · 悬空声明 rc=1 · 步面判不了 rc=2。
-	outRC := rc
-	if sfRC == 2 {
-		outRC = 2
-	} else if sfRC == 3 {
-		outRC = 3
+	// ★ ④ 指纹格（A-2 · 门84 第四格）：先 ③ 后 ④，两格都印（✗ 不因一格红就吞另一格）。
+	fpWord := "判不了"
+	switch fpRC {
+	case 0:
+		fpWord = "绿"
+	case 4:
+		fpWord = "红"
+	case 1:
+		fpWord = "缺读数"
 	}
-	fmt.Fprintf(stdout, "  rc=%d（0 读回成功 · 1 悬空声明/缺读数 · 3 步面漂移 · 2 判不了）\n", outRC)
+	fpNote := ""
+	switch fpRC {
+	case 4:
+		fpNote = " ⇒ 表不是现读输入的产物（修法：zerg gate check check-affected-map --emit 重生成 · ✗ 手改指纹 = 伪造 provenance）"
+	case 1:
+		fpNote = " ⇒ 缺指纹 = 缺读数（补 --emit · ✗ 不许落 0）"
+	case 2:
+		fpNote = " ⇒ 现算取不到（步表/覆盖配置/newcmd 基线取不到 · 修输入或环境）"
+	}
+	fmt.Fprintf(stdout, "  ④ 指纹（afmBuildMap 现读现算 ⟷ 盘上 input_fingerprint 逐字全串相等 · ✗ 不比 source_head）：%s · 盘上=%s · 现算=%s%s\n",
+		fpWord, afmOrDash(fpDisk), afmOrDash(fpLive), fpNote)
+	if fpLine > 0 {
+		fmt.Fprintf(stdout, "      盘上位置：%s:%d %s\n", filepath.Base(mapPath), fpLine, afmEncStr(afmK("input_fingerprint")))
+	}
+	// ★ ④′ 全文对拍（A-3 · 补 ④ 的覆盖面缺口）：现算表 ⟷ 盘上表**逐字段**（语义比）。
+	//   与 ④ 同一取数面（上面那次 `afmBuildMap`）⇒ 增量只有一次内存 diff。
+	//   打印面**恒定前 3 处差异**（✗ 全量倾倒：一张真陈旧表能差上千处），每处带盘上行号。
+	ftWord := "判不了"
+	switch ftRC {
+	case 0:
+		ftWord = "绿"
+	case 4:
+		ftWord = "红"
+	}
+	byteNote := "字节逐字一致"
+	if !ftByteSame {
+		byteNote = "字节不同（仅排版/顺序/自指字段 —— 语义等价 · ✗ 不是判据）"
+	}
+	ftDetail := ""
+	switch {
+	case ftRC == 2:
+		ftDetail = "现算取不到（步表/覆盖配置/newcmd 取不到 ⇒ 与 ④ 同因 · 修输入或环境）"
+	case ftRC == 0:
+		ftDetail = "0 处差异 · " + byteNote
+	case len(ftDiffs) > 0:
+		ftDetail = fmt.Sprintf("%d 处差异（示前 %d）", len(ftDiffs), len(afmHeadDiff(ftDiffs, 3)))
+	}
+	fmt.Fprintf(stdout, "  ④′ 全文（现算 afmBuildMap ⟷ 盘上逐字段 · 语义比：键序/集合序不计 · "+
+		"豁免 source_head〔自指〕＋ input_fingerprint〔归 ④〕）：%s · %s\n", ftWord, ftDetail)
+	for _, d := range afmHeadDiff(ftDiffs, 3) {
+		fmt.Fprintf(stdout, "      - %s\n          盘上=%s\n          现算=%s\n", d.path, afmFTClip(d.disk), afmFTClip(d.live))
+		if ln := afmFTDiskLine(raw, d); ln > 0 {
+			fmt.Fprintf(stdout, "          盘上位置：%s:%d\n", filepath.Base(mapPath), ln)
+		} else {
+			fmt.Fprintf(stdout, "          盘上位置：（未定位 —— 该键/条目盘上缺）\n")
+		}
+	}
+	if len(ftDiffs) > 3 {
+		fmt.Fprintf(stdout, "      …（另有 %d 处差异未展示）\n", len(ftDiffs)-3)
+	}
+	if ftRC == 4 {
+		fmt.Fprintf(stdout, "      ⇒ 修法同 ④：`check-affected-map --emit` 重生成（✗ 手改正文 = 伪造 provenance）\n")
+	}
+	// ★ 五格**分列各算**（✗ 不混同一 rc）：优先级 2 > 4(指纹) > 3 > 1 > 4(全文)（见设计稿 §2.4 / A-3 §三）：
+	//   2 = 判不了（no conclusion）不许被红盖成「有结论」；4(指纹) = 表整体不是这份输入的产物（根因，
+	//   先顶出来，人才会去重跑 emit 而不是手改 faces）；3 = 表内容与步表漂移（既有语义不变）；
+	//   1 = 悬空声明 / 缺读数（沿用 rc）；
+	//   ★ 4(全文) **排最后且只在 ② 也绿时说话**：它的红几乎总伴随 ②/③ 之一（表不是现读产物 ⇒
+	//     悬空/漂移多已成立），那两格的点名比「整体重生成」更可执行 ⇒ **不改**任何既有格的 rc，
+	//     只填 ②③④ 都看不见的空档（`evidence` 手改 / `undeclared`·`dropped_ghosts` 陈旧）。
+	outRC := rc
+	switch {
+	case sfRC == 2 || fpRC == 2 || ftRC == 2:
+		outRC = 2
+	case fpRC == 4:
+		outRC = 4
+	case sfRC == 3:
+		outRC = 3
+	case fpRC == 1:
+		outRC = 1
+	case ftRC == 4 && rc == 0:
+		outRC = 4
+	}
+	fmt.Fprintf(stdout, "  rc=%d（0 读回成功 · 1 悬空声明/缺读数 · 3 步面漂移 · "+
+		"4 表不是现读输入的产物（指纹 ④ / 正文 ④′ 任一 · 同码同修法）· 2 判不了）\n", outRC)
 	return outRC
+}
+
+// afmOrDash —— 缺读数的打印形态（✗ 打空串 ⇒ 人读不出「盘上没有」与「值恰好为空」）。
+func afmOrDash(s string) string {
+	if s == "" {
+		return "（取不到）"
+	}
+	return s
 }
 
 func afmHead(xs []string, n int) []string {
@@ -1339,7 +2058,15 @@ func afmHead(xs []string, n int) []string {
 	return xs
 }
 
-// ── 成对负控（py `self_test` · 10 控）──────────────────────────────────
+// afmHeadDiff —— `afmHead` 的差异表版（打印面恒定示前 3 处）。
+func afmHeadDiff(xs []afmFTDiff, n int) []afmFTDiff {
+	if len(xs) > n {
+		return xs[:n]
+	}
+	return xs
+}
+
+// ── 成对负控（py `self_test` · 10 控 ＋ C-1 `go.mod replace` 闭包 3 控）──────
 func afmSelfTest(stdout io.Writer) int {
 	fails := []string{}
 	tmp, err := os.MkdirTemp("", "affected-map-selftest-")
@@ -1412,47 +2139,408 @@ func afmSelfTest(stdout io.Writer) int {
 	covTxt := "{\"scan\":{\"script_globs\":[\"scripts/gates/*.py\"]}," +
 		"\"exclude\":{\"path_components\":[\".git\"],\"prefixes\":[]},\"whitelist\":{\"scripts\":[]}}"
 	_ = os.WriteFile(filepath.Join(root, "scripts", "gates", "gate-coverage.config.json"), []byte(covTxt), 0o644)
+	// ★ ④ 指纹格的取数面 = `afmBuildMap` ⇒ 它要读的第三件（newcmd 基线）也必须在夹具里，
+	//   否则 ④ 恒落「判不了（rc=2）」而不是判指纹（本夹具原先缺此件 ⇒ 落 ④ 后 ⑦–⑩ 全被 2 争走）。
+	_ = os.WriteFile(filepath.Join(root, "scripts", "gates", "newcmd-paths-baseline.json"),
+		[]byte(`{"count":0,"paths":[]}`), 0o644)
 
-	diskOK := afmArr(afmObj(afmKP{afmK("pattern"), afmStr("core/**")}, afmKP{afmK("kind"), afmStr("prefix")}))
-	facesOK := afmObj(
-		afmKP{afmK("core"), afmStrArr([]string{"a-step"})},
-		afmKP{afmK("repo"), afmStrArr([]string{"b-step", "c-step"})})
-	wmap := func(name string, files, faces afmJV) string {
-		mp := afmObj(
-			afmKP{afmK("schema"), afmStr("affected-map/1")},
-			afmKP{afmK("input_fingerprint"), afmStr(strings.Repeat("f", 64))},
-			afmKP{afmK("source_head"), afmStr("deadbeef")},
-			afmKP{afmK("files"), files},
-			afmKP{afmK("faces"), faces},
-		)
+	// ★ 夹具指纹 = 现算真值（✗ 再用 `ffff…` 假值）：④ 落地后假指纹必然红，红的是**夹具不诚实**，
+	//   不是判据太严（设计稿 §4.6 同一口径）。
+	// ★★ ④′ 夹具口径（A-3）：盘上表 = **`--emit` 会写出的字节**（`afmEmitText(mpLive)`）。
+	//   手搓「schema＋files＋faces」三键的表天然**不是** emit 产物（缺 undeclared / dropped_ghosts /
+	//   注记）⇒ ④′ 判红是对的，红的是夹具不诚实。要测别的格，就从这份真表里**改一处**再落盘。
+	mpLive, okLive := afmBuildMap(root)
+	liveFP := ""
+	if okLive {
+		if v, okv := mpLive.get(afmK("input_fingerprint")); okv {
+			liveFP = v.pyStr()
+		}
+	}
+	if liveFP == "" {
+		fails = append(fails, "⑦ 夹具：afmBuildMap 取不到真指纹（④ / ④′ 的取数面在夹具上建不出来）")
+	}
+
+	// 小改刀（只造夹具 · ✗ 不进判据）：改/删顶层键、改某条目的某字段。
+	setKey := func(m afmJV, k string, v afmJV) afmJV {
+		out := make([]afmKP, 0, len(m.obj)+1)
+		hit := false
+		for _, p := range m.obj {
+			if p.k == k {
+				out = append(out, afmKP{k, v})
+				hit = true
+				continue
+			}
+			out = append(out, p)
+		}
+		if !hit {
+			out = append(out, afmKP{k, v})
+		}
+		return afmJV{kind: 'o', obj: out}
+	}
+	delKey := func(m afmJV, k string) afmJV {
+		out := make([]afmKP, 0, len(m.obj))
+		for _, p := range m.obj {
+			if p.k == k {
+				continue
+			}
+			out = append(out, p)
+		}
+		return afmJV{kind: 'o', obj: out}
+	}
+	setInFiles := func(m afmJV, pat, field string, v afmJV) afmJV {
+		fv, okf := m.get(afmK("files"))
+		if !okf || fv.kind != 'a' {
+			return m
+		}
+		arr := make([]afmJV, len(fv.arr))
+		copy(arr, fv.arr)
+		for i, e := range arr {
+			pv, okp := e.get(afmK("pattern"))
+			if okp && pv.pyStr() == pat {
+				arr[i] = setKey(e, field, v)
+			}
+		}
+		return setKey(m, afmK("files"), afmJV{kind: 'a', arr: arr})
+	}
+	reverseFiles := func(m afmJV) afmJV {
+		fv, okf := m.get(afmK("files"))
+		if !okf || fv.kind != 'a' {
+			return m
+		}
+		arr := make([]afmJV, 0, len(fv.arr))
+		for i := len(fv.arr) - 1; i >= 0; i-- {
+			arr = append(arr, fv.arr[i])
+		}
+		return setKey(m, afmK("files"), afmJV{kind: 'a', arr: arr})
+	}
+	mut := func(name string, edit func(afmJV) afmJV) string {
+		m := mpLive
+		if edit != nil {
+			m = edit(mpLive)
+		}
 		p := filepath.Join(tmp, name)
-		_ = os.WriteFile(p, []byte(afmDump(mp, 0, false, 0)), 0o644)
+		_ = os.WriteFile(p, []byte(afmEmitText(m)), 0o644)
 		return p
 	}
 	q := func(mapPath string) int { return afmCmdCheck(io.Discard, root, mapPath) }
-	// ⑦ 正控：步面齐（D==N 且逐字相等）⇒ rc=0（③ 绿）。
-	if rc := q(wmap("m7.json", diskOK, facesOK)); rc != 0 {
+	// ⑦ 正控：emit 出来的表 ⇒ rc=0（③ 绿 ＋ ④ 绿 ＋ ④′ 绿）。
+	if rc := q(mut("m7.json", nil)); rc != 0 {
 		fails = append(fails, fmt.Sprintf("⑦ 步面齐正控期望 rc=0，实得 %d", rc))
 	}
 	// ⑧ 负控：删 faces 一步（D≠N）⇒ rc=3（**步面格 · ≠ 悬空声明的 1**）。
-	if rc := q(wmap("m8.json", diskOK, afmObj(
-		afmKP{afmK("core"), afmStrArr([]string{"a-step"})},
-		afmKP{afmK("repo"), afmStrArr([]string{"b-step"})}))); rc != 3 {
+	if rc := q(mut("m8.json", func(m afmJV) afmJV {
+		return setKey(m, afmK("faces"), afmObj(
+			afmKP{afmK("core"), afmStrArr([]string{"a-step"})},
+			afmKP{afmK("repo"), afmStrArr([]string{"b-step"})}))
+	})); rc != 3 {
 		fails = append(fails, fmt.Sprintf("⑧ 步面漂移(D≠N)期望 rc=3，实得 %d", rc))
 	}
 	// ⑨ 负控：D==N 但集合不等（换名）⇒ rc=3。
-	if rc := q(wmap("m9.json", diskOK, afmObj(
-		afmKP{afmK("core"), afmStrArr([]string{"a-step"})},
-		afmKP{afmK("repo"), afmStrArr([]string{"b-step", "zzz"})}))); rc != 3 {
+	if rc := q(mut("m9.json", func(m afmJV) afmJV {
+		return setKey(m, afmK("faces"), afmObj(
+			afmKP{afmK("core"), afmStrArr([]string{"a-step"})},
+			afmKP{afmK("repo"), afmStrArr([]string{"b-step", "zzz"})}))
+	})); rc != 3 {
 		fails = append(fails, fmt.Sprintf("⑨ 步面集合不等期望 rc=3，实得 %d", rc))
 	}
 	// ⑩ 负控：悬空声明 ⇒ rc=1（**≠ 步面漂移的 3** · 两格 rc 分列不混同 · 有牙）。
 	ghostLit := "scripts/gates/" + "ghost.py"
-	diskGhost := afmArr(
-		afmObj(afmKP{afmK("pattern"), afmStr("core/**")}, afmKP{afmK("kind"), afmStr("prefix")}),
-		afmObj(afmKP{afmK("pattern"), afmStr(ghostLit)}, afmKP{afmK("kind"), afmStr("literal")}))
-	if rc := q(wmap("m10.json", diskGhost, facesOK)); rc != 1 {
+	if rc := q(mut("m10.json", func(m afmJV) afmJV {
+		fv, _ := m.get(afmK("files"))
+		arr := append(append([]afmJV{}, fv.arr...),
+			afmObj(afmKP{afmK("pattern"), afmStr(ghostLit)}, afmKP{afmK("kind"), afmStr("literal")}))
+		return setKey(m, afmK("files"), afmJV{kind: 'a', arr: arr})
+	})); rc != 1 {
 		fails = append(fails, fmt.Sprintf("⑩ 悬空声明期望 rc=1（✗ 不与步面 3 混同），实得 %d", rc))
+	}
+	// ⑪–⑬ go.mod replace 反向闭包（C-1 · 正控 1 ＋ 负控 2）。夹具全在仓外合成：
+	//   core/agent 两棵 module `replace` 到 ../shared（shared 是叶子）· tools 也 replace 但没有步
+	//   ⇒ 只有「有步的面」能进闭包（无关面 ✗ 膨胀）。
+	r2 := filepath.Join(tmp, "repo2")
+	mk := func(rel, txt string) {
+		p := filepath.Join(r2, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			fails = append(fails, "⑪ 夹具目录建不出 "+rel+"："+err.Error())
+			return
+		}
+		if err := os.WriteFile(p, []byte(txt), 0o644); err != nil {
+			fails = append(fails, "⑪ 夹具件写不出 "+rel+"："+err.Error())
+		}
+	}
+	mk("scripts/gates/precommit-gates.sh", "DEFAULT_SCOPES=(\"go\")\n"+
+		"add_step go \"core-build\" rc \"${REPO_ROOT}/core\" \"go build ./...\"\n"+
+		"add_step go \"shared-build\" rc \"${REPO_ROOT}/shared\" \"go build ./...\"\n"+
+		"add_step go \"shared-test\" rc \"${REPO_ROOT}/shared\" \"go test ./...\"\n"+
+		"add_step go \"agent-build\" rc \"${REPO_ROOT}/agent\" \"go build ./...\"\n"+
+		"add_step gates \"repo-step\" tri \"${REPO_ROOT}\" \"bash scripts/gates/"+`x.sh`+"\"\n")
+	mk("scripts/gates/gate-coverage.config.json",
+		`{"scan":{"script_globs":[]},"exclude":{"path_components":[],"prefixes":[]},"whitelist":{"scripts":[]}}`)
+	mk("scripts/gates/newcmd-paths-baseline.json", `{"count":0,"paths":[]}`)
+	modCore := "module example.com/core\n\ngo 1.21\n\nrequire example.com/shared v0.0.0\n\nreplace example.com/shared => ../shared\n"
+	modAgent := "module example.com/agent\n\ngo 1.21\n\nrequire example.com/shared v0.0.0\n\nreplace example.com/shared => ../shared\n"
+	mk("core/go.mod", modCore)
+	mk("agent/go.mod", modAgent)
+	mk("shared/go.mod", "module example.com/shared\n\ngo 1.21\n")
+	mk("tools/go.mod", "module example.com/tools\n\ngo 1.21\n\nrequire example.com/shared v0.0.0\n\nreplace example.com/shared => ../shared\n")
+
+	getSteps := func(mp afmJV, pat string) ([]string, bool) {
+		fv, okf := mp.get("files")
+		if !okf || fv.kind != 'a' {
+			return nil, false
+		}
+		for _, e := range fv.arr {
+			pv, okp := e.get("pattern")
+			if !okp || pv.pyStr() != pat {
+				continue
+			}
+			sv, oks := e.get("steps")
+			if !oks || sv.kind != 'a' {
+				return nil, false
+			}
+			out := []string{}
+			for _, s := range sv.arr {
+				out = append(out, s.pyStr())
+			}
+			sort.Strings(out)
+			return out, true
+		}
+		return nil, false
+	}
+	sameSet := func(a, b []string) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+	var fpWith, fpWithout string
+	// ⑪ 正控：改 shared 一件 ⇒ shared/** 必须含 core 与 agent 的步（本仓实测 4→18）。
+	if mp1, ok1 := afmBuildMap(r2); !ok1 {
+		fails = append(fails, "⑪ afmBuildMap 在夹具上取不到（生成器读面坏了）")
+	} else {
+		want := []string{"agent-build", "core-build", "shared-build", "shared-test"}
+		if got, okg := getSteps(mp1, "shared/**"); !okg || !sameSet(got, want) {
+			fails = append(fails, fmt.Sprintf("⑪ 正控：shared/** 应并上 core/agent 步 %v，实得 %v", want, got))
+		}
+		if got, okg := getSteps(mp1, "core/**"); !okg || !sameSet(got, []string{"core-build"}) {
+			fails = append(fails, fmt.Sprintf("⑬ 负控：core/** 被反向污染（期望 [core-build]），实得 %v", got))
+		}
+		if v, okv := mp1.get("input_fingerprint"); okv {
+			fpWith = v.pyStr()
+		}
+	}
+	// ⑫ 负控：删掉 core/agent 的 `replace` 行 ⇒ 闭包塌回本面 2 步（步集真从 go.mod 现读，✗ 硬编）；
+	//    同时 tools 那条「无步消费者」的边仍在 ⇒ ✗ 给它添任何步（无关面不多选）。指纹必须跟着变。
+	mk("core/go.mod", "module example.com/core\n\ngo 1.21\n")
+	mk("agent/go.mod", "module example.com/agent\n\ngo 1.21\n")
+	if lines := afmModEdgeLines(r2); !sameSet(lines, []string{"shared <= tools"}) {
+		fails = append(fails, fmt.Sprintf("⑫ 负控：删 core/agent replace 后边表应只剩 tools 一条，实得 %v", lines))
+	}
+	if mp2, ok2 := afmBuildMap(r2); !ok2 {
+		fails = append(fails, "⑫ afmBuildMap 在无 replace 夹具上取不到")
+	} else {
+		if got, okg := getSteps(mp2, "shared/**"); !okg || !sameSet(got, []string{"shared-build", "shared-test"}) {
+			fails = append(fails, fmt.Sprintf("⑫ 负控：无 replace ⇒ shared/** 应只有本面 2 步，实得 %v", got))
+		}
+		if v, okv := mp2.get("input_fingerprint"); okv {
+			fpWithout = v.pyStr()
+		}
+	}
+	if fpWith == "" || fpWithout == "" || fpWith == fpWithout {
+		fails = append(fails, fmt.Sprintf("⑫ 负控：边表变了指纹必须变（有 %q / 无 %q）", fpWith, fpWithout))
+	}
+	// ⑭–⑮ ④ 指纹格（A-2）：成对 —— 正控「手改盘上一行必红且点名行号」· 负控「真指纹必绿 ＋ 缺键必 1」。
+	//   两控都真起 `afmCmdCheck`（读 stdout 判打印面），✗ 不走纯函数自证。
+	// ⑭ 正控：把盘上指纹改一位（等价「手改一行」）⇒ rc=4 ＋ 点名 `<件>:<行>` ＋ 两枚值都印出。
+	tamper := liveFP
+	if strings.HasPrefix(tamper, "0") {
+		tamper = "1" + tamper[1:]
+	} else {
+		tamper = "0" + tamper[1:]
+	}
+	p14 := mut("m14.json", func(m afmJV) afmJV {
+		return setKey(m, afmK("input_fingerprint"), afmStr(tamper))
+	})
+	var b14 bytes.Buffer
+	if rc := afmCmdCheck(&b14, root, p14); rc != 4 {
+		fails = append(fails, fmt.Sprintf("⑭ 正控：手改指纹期望 rc=4（指纹过期），实得 %d", rc))
+	}
+	o14 := b14.String()
+	if !strings.Contains(o14, "④ 指纹") || !strings.Contains(o14, "：红") {
+		fails = append(fails, "⑭ 正控：④ 未判红（输出缺「④ 指纹…：红」）")
+	}
+	// ★ ④ 与 ④′ 的**分工**取证：指纹被改而正文未动 ⇒ ④ 红、④′ 必须**绿**
+	//   （`input_fingerprint` 归 ④ 判，④′ 不比它 ⇒ ✗ 同一处病报两遍）。
+	if !strings.Contains(o14, "④′ 全文") || !strings.Contains(o14, "：绿") {
+		fails = append(fails, "⑭ 正控：④′ 应判绿（指纹归 ④ 判 · ④′ 不比该字段），输出不符")
+	}
+	raw14, _ := os.ReadFile(p14)
+	ln14 := afmLineOfKey(raw14, afmK("input_fingerprint"))
+	if ln14 <= 0 {
+		fails = append(fails, "⑭ 正控：afmLineOfKey 未定位到盘上指纹行（==0）")
+	} else if want := fmt.Sprintf("%s:%d %s", filepath.Base(p14), ln14, afmEncStr(afmK("input_fingerprint"))); !strings.Contains(o14, want) {
+		fails = append(fails, fmt.Sprintf("⑭ 正控：未点名盘上行号（缺 %q）", want))
+	}
+	if !strings.Contains(o14, tamper) || !strings.Contains(o14, liveFP) {
+		fails = append(fails, "⑭ 正控：打印面未并出「盘上值 ＋ 现算值」两枚")
+	}
+	// ⑮ 负控：真指纹（= 刚 emit 出来该有的值）⇒ rc=0 且 ④ 绿；删掉该键 ⇒ 1（fail-closed，删字段不许绕过 ④）。
+	var b15 bytes.Buffer
+	if rc := afmCmdCheck(&b15, root, mut("m15.json", nil)); rc != 0 {
+		fails = append(fails, fmt.Sprintf("⑮ 负控：真指纹期望 rc=0，实得 %d", rc))
+	} else if o15 := b15.String(); !strings.Contains(o15, "④ 指纹") || !strings.Contains(o15, "：绿") {
+		fails = append(fails, "⑮ 负控：④ 未判绿（输出缺「④ 指纹…：绿」）")
+	}
+	if rc := q(mut("m15b.json", func(m afmJV) afmJV { return delKey(m, afmK("input_fingerprint")) })); rc != 1 {
+		fails = append(fails, fmt.Sprintf("⑮ 负控：缺指纹键期望 rc=1（缺读数 · ✗ 不许静默绿），实得 %d", rc))
+	}
+
+	// ⑯–⑳ ④′ 全文对拍（A-3）：成对 —— 正控「改一条 evidence 必红且点名 字段＋盘上行号」·
+	//   负控 3「顺序反排 / 只改 source_head / 集合内重排 ⇒ 必绿」＋ 负控「④ 的盲区（undeclared /
+	//   dropped_ghosts）改了就必红」。五控全真起 `afmCmdCheck`（读打印面 · ✗ 纯函数自证）。
+	pat0, ev0 := "", ""
+	if fv, okf := mpLive.get(afmK("files")); okf && len(fv.arr) > 0 {
+		if pv, okp := fv.arr[0].get(afmK("pattern")); okp {
+			pat0 = pv.pyStr()
+		}
+		if ev, okv := fv.arr[0].get(afmK("evidence")); okv {
+			ev0 = ev.pyStr()
+		}
+	}
+	if pat0 == "" || ev0 == "" {
+		fails = append(fails, "⑯ 夹具：afmBuildMap 产物首条缺 pattern/evidence（④′ 的比对面在夹具上建不出来）")
+	}
+	evTag := "（篡改：④′ 正控标记）"
+	p16 := mut("m16.json", func(m afmJV) afmJV {
+		return setInFiles(m, pat0, afmK("evidence"), afmStr(ev0+evTag))
+	})
+	var b16 bytes.Buffer
+	if rc := afmCmdCheck(&b16, root, p16); rc != 4 {
+		fails = append(fails, fmt.Sprintf("⑯ 正控：改一条 evidence 期望 rc=4（正文不是现读产物），实得 %d", rc))
+	}
+	o16 := b16.String()
+	if !strings.Contains(o16, "④′ 全文") || !strings.Contains(o16, "：红") {
+		fails = append(fails, "⑯ 正控：④′ 未判红（输出缺「④′ 全文…：红」）")
+	}
+	if want := "files[" + pat0 + "]." + afmK("evidence"); !strings.Contains(o16, want) {
+		fails = append(fails, fmt.Sprintf("⑯ 正控：未点名差异路径（缺 %q）", want))
+	}
+	// ④ 必须仍绿（evidence 不在指纹入键里）—— 这正是 ④′ 存在的理由：④ 结构性看不见正文。
+	if !strings.Contains(o16, "④ 指纹（") || !strings.Contains(o16, "：绿") {
+		fails = append(fails, "⑯ 正控：④ 应仍绿（evidence 不在指纹入键）—— 否则本控证不到 ④′ 的独立价值")
+	}
+	// 盘上行号：**独立锚**（扫 raw 找被篡改的 evidence 串所在行），✗ 不复用 afmFTDiskLine 自证。
+	raw16, _ := os.ReadFile(p16)
+	wantLn16 := 0
+	for i, ln := range strings.Split(string(raw16), "\n") {
+		if strings.Contains(ln, evTag) {
+			wantLn16 = i + 1
+			break
+		}
+	}
+	if wantLn16 <= 0 {
+		fails = append(fails, "⑯ 正控：夹具里找不到被篡改的 evidence 行（就地定位失败）")
+	} else if want := fmt.Sprintf("%s:%d", filepath.Base(p16), wantLn16); !strings.Contains(o16, want) {
+		fails = append(fails, fmt.Sprintf("⑯ 正控：未点名盘上行号（缺 %q）", want))
+	}
+	// ⑰ 负控：**只改顺序**（files 条目序 ± faces 各面的步名序反排）⇒ 必绿。
+	//   这一控钉的是「④′ 是语义比，✗ 不是文本 diff」：文本一定不同（字节附注会照实打「字节不同」）。
+	//   ⚠ 只用**元素 ≥2** 的集合造序变（单元素组反排 = 原样 ⇒ 控会空转）。
+	reverseStrs := func(xs []afmJV) []afmJV {
+		out := make([]afmJV, 0, len(xs))
+		for i := len(xs) - 1; i >= 0; i-- {
+			out = append(out, xs[i])
+		}
+		return out
+	}
+	p17 := mut("m17.json", func(m afmJV) afmJV {
+		m = reverseFiles(m)
+		if fv, okf := m.get(afmK("faces")); okf && fv.kind == 'o' {
+			pairs := make([]afmKP, len(fv.obj))
+			for i, p := range fv.obj {
+				if p.v.kind == 'a' && len(p.v.arr) > 1 {
+					pairs[i] = afmKP{p.k, afmJV{kind: 'a', arr: reverseStrs(p.v.arr)}}
+					continue
+				}
+				pairs[i] = p
+			}
+			m = setKey(m, afmK("faces"), afmJV{kind: 'o', obj: pairs})
+		}
+		return m
+	})
+	if raw17, _ := os.ReadFile(p17); string(raw17) == afmEmitText(mpLive) {
+		fails = append(fails, "⑰ 负控：夹具与 emit 字节逐字相同 ⇒ 本控没造出「顺序变」的场景（控失效）")
+	}
+	var b17 bytes.Buffer
+	if rc := afmCmdCheck(&b17, root, p17); rc != 0 {
+		fails = append(fails, fmt.Sprintf("⑰ 负控：只改顺序期望 rc=0（语义未变），实得 %d（%q）", rc, b17.String()))
+	}
+	if o17 := b17.String(); !strings.Contains(o17, "④′ 全文") || !strings.Contains(o17, "：绿") {
+		fails = append(fails, "⑰ 负控：④′ 未判绿（顺序不算差异）")
+	} else if !strings.Contains(o17, "字节不同（仅排版/顺序/自指字段") {
+		fails = append(fails, "⑰ 负控：字节附注未照实报「字节不同（仅排版/顺序/自指字段」")
+	}
+	// ⑱ 负控：**只**改 `source_head`（自指）⇒ 必绿。
+	var b18 bytes.Buffer
+	if rc := afmCmdCheck(&b18, root, mut("m18.json", func(m afmJV) afmJV {
+		return setKey(m, afmK("source_head"), afmStr("0000000000000000"))
+	})); rc != 0 {
+		fails = append(fails, fmt.Sprintf("⑱ 负控：只改 source_head 期望 rc=0（自指豁免），实得 %d（%q）", rc, b18.String()))
+	}
+	if o18 := b18.String(); !strings.Contains(o18, "④′ 全文") || !strings.Contains(o18, "：绿") {
+		fails = append(fails, "⑱ 负控：④′ 未判绿（source_head 应豁免）")
+	}
+	// ⑲ 负控（**④ 的盲区**）：`undeclared.count` ＋1 ⇒ 必红且点名该路径。
+	//   指纹入键里没有它（它派生自盘上现扫）⇒ ④ 绿、④′ 红，正是本格存在的实证。
+	uv0, _ := mpLive.get(afmK("undeclared"))
+	cnt0 := 0
+	if cv, okc := uv0.get(afmK("count")); okc {
+		fmt.Sscanf(cv.num, "%d", &cnt0)
+	}
+	p19 := mut("m19.json", func(m afmJV) afmJV {
+		uv, _ := m.get(afmK("undeclared"))
+		return setKey(m, afmK("undeclared"), setKey(uv, afmK("count"), afmInt(cnt0+1)))
+	})
+	var b19 bytes.Buffer
+	if rc := afmCmdCheck(&b19, root, p19); rc != 4 {
+		fails = append(fails, fmt.Sprintf("⑲ 负控：undeclared.count 改了期望 rc=4，实得 %d", rc))
+	}
+	if o19 := b19.String(); !strings.Contains(o19, "undeclared."+afmK("count")) {
+		fails = append(fails, "⑲ 负控：未点名 undeclared.count")
+	} else if !strings.Contains(o19, "④ 指纹（") || !strings.Contains(o19, "：绿") {
+		fails = append(fails, "⑲ 负控：④ 应仍绿（undeclared 不在指纹入键）—— 否则本控证不到 ④ 的盲区")
+	}
+	// 顶层键的**盘上行号**也必须点到：`files` 数组里的 `"pattern":` 不许把行游标卡死
+	// （该坑实测踩过：bounded 作用到顶层键 ⇒ `undeclared` 恒「未定位」，本控是它的负控）。
+	raw19, _ := os.ReadFile(p19)
+	wantLn19 := 0
+	for i, ln := range strings.Split(string(raw19), "\n") {
+		if strings.Contains(ln, afmEncStr(afmK("count"))+": "+afmInt(cnt0+1).num) {
+			wantLn19 = i + 1
+			break
+		}
+	}
+	if wantLn19 <= 0 {
+		fails = append(fails, "⑲ 负控：夹具里定位不到被改的 count 行")
+	} else if want := fmt.Sprintf("%s:%d", filepath.Base(p19), wantLn19); !strings.Contains(b19.String(), want) {
+		fails = append(fails, fmt.Sprintf("⑲ 负控：顶层键未点名盘上行号（缺 %q）", want))
+	}
+	// ⑳ 负控：`dropped_ghosts` 增一条 ⇒ 必红且点名（同 ④ 盲区 · 另一条派生面）。
+	p20 := mut("m20.json", func(m afmJV) afmJV {
+		dv, _ := m.get(afmK("dropped_ghosts"))
+		arr := append(append([]afmJV{}, dv.arr...), afmStr(ghostLit))
+		return setKey(m, afmK("dropped_ghosts"), afmJV{kind: 'a', arr: arr})
+	})
+	var b20 bytes.Buffer
+	if rc := afmCmdCheck(&b20, root, p20); rc != 4 {
+		fails = append(fails, fmt.Sprintf("⑳ 负控：dropped_ghosts 改了期望 rc=4，实得 %d", rc))
+	}
+	if o20 := b20.String(); !strings.Contains(o20, afmK("dropped_ghosts")) {
+		fails = append(fails, "⑳ 负控：未点名 dropped_ghosts")
 	}
 	if len(fails) > 0 {
 		fmt.Fprintln(stdout, "自检不过：")
@@ -1462,6 +2550,10 @@ func afmSelfTest(stdout io.Writer) int {
 		return 2
 	}
 	fmt.Fprintln(stdout, "自检通过：10 控（正控 2 ＋ 负控 8）逐条对拍 ✓")
+	fmt.Fprintln(stdout, "自检通过：3 控（go.mod replace 反向闭包 · 正控 1 ＋ 负控 2）逐条对拍 ✓")
+	fmt.Fprintln(stdout, "自检通过：2 控（④ 指纹格 · 正控 1：手改盘上指纹必红 rc=4 且点名行号 · 负控 1：真指纹必绿 ＋ 缺键必 1）逐条对拍 ✓")
+	fmt.Fprintln(stdout, "自检通过：5 控（④′ 全文对拍 · 正控 1：改一条 evidence 必红且点名 路径＋盘上行号 · "+
+		"负控 4：只改顺序必绿／只改 source_head 必绿／undeclared.count 改了必红／dropped_ghosts 改了必红）逐条对拍 ✓")
 	return 0
 }
 
@@ -1604,7 +2696,7 @@ func checkAffectedMapGateMain(stdout, stderr io.Writer, argv []string) int {
 		if out == "" {
 			out = filepath.Join(root, afmMapDefault)
 		}
-		text := afmDump(mp, 1, false, 0) + "\n"
+		text := afmEmitText(mp) // 生成器写面唯一表达式（④′ 的「字节一致」附注取的也是它）
 		if a.out == "-" {
 			fmt.Fprint(stdout, text)
 			return 0

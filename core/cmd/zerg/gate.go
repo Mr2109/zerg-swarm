@@ -189,6 +189,9 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 	//   落笔在跑完之后（写不下去**不改**本命令的任何退码 —— 只转发不翻译不下岗）。
 	freshFP, freshHead := "", ""
 	runOutdirArg := ""
+	// ★ 2026-10-28（两档制）：这一趟记哪一档（`commit` = 显式 `--fast`；其余 `full`）——
+	//   随件 `freshness.json` 的 `stage` 格由它落盘（口径唯一一处 = `gateStageOfRunTail`）。
+	freshStage := gateStageFull
 	var runSince time.Time
 	// ★ 缺口 `GAP-20261005-46`：默认面零命中的**追加指路**开关（命中 / 非 show 档 ⇒ 空 ⇒ 零副作用）。
 	showZeroHit := false
@@ -329,6 +332,7 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 		args = append(args, tail...)
 		// 指纹**在执行前**取：它就是这一趟门跑**看到**的那棵树。
 		runOutdirArg, runSince = gateRunOutdirArg(tail), time.Now()
+		freshStage = gateStageOfRunTail(tail)
 		freshFP, freshHead, _ = worktreeFingerprint(root)
 	case "show":
 		if len(tail) == 0 {
@@ -410,7 +414,7 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			// 门新鲜度闸：跑完了（哪怕红/不给结论）也照样把**当时**的指纹落进那一趟的产物。
-			recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, stderr)
+			recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, freshStage, stderr)
 			// ★ 缺口 `GAP-20261005-46`：零命中 ⇒ 脚本那一行已印，这里**追加**候选与指路。
 			if showZeroHit {
 				gateShowZeroHitHint(stderr, showZeroDecls, showZeroName)
@@ -442,7 +446,7 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
 		return exitFail
 	}
-	recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, stderr)
+	recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, freshStage, stderr)
 	if showZeroHit {
 		gateShowZeroHitHint(stderr, showZeroDecls, showZeroName)
 	}
@@ -480,7 +484,7 @@ func gateScriptRC(code int, stderr io.Writer) int {
 //
 // 认「这一趟」的办法两条：`--outdir` 显式给的 ⇒ 就用它；否则取 `<TMPDIR>` 下带 `results.tsv`
 // 且 mtime 落在本次执行窗口内的最新一份（防把**更旧**的一趟当这一趟 —— 同 `gateResultsFindLast` 那条口径）。
-func recordRunFreshness(root, outdirArg string, since time.Time, fp, head string, stderr io.Writer) {
+func recordRunFreshness(root, outdirArg string, since time.Time, fp, head, stage string, stderr io.Writer) {
 	if fp == "" {
 		return
 	}
@@ -505,7 +509,7 @@ func recordRunFreshness(root, outdirArg string, since time.Time, fp, head string
 		}
 		return
 	}
-	if err := writeGateFreshness(dir, root, fp, head); err != nil {
+	if err := writeGateFreshness(dir, root, fp, head, stage); err != nil {
 		fmt.Fprintf(stderr, "%s: ⚠ 门新鲜度闸：指纹随件落不下去（%v）⇒ 这一趟没记指纹（退码不变）\n", progName, err)
 	}
 	// ★ D12（T-PR-17）：全量趟**全绿才**覆盖写 `last-green.json` —— **红不覆盖**；

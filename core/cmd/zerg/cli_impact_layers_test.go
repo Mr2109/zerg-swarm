@@ -16,6 +16,10 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -104,15 +108,52 @@ func itoaSafe(n int) string {
 //	负控：三枚坏行（摘 `口径=` / 摘 `head_sha=` / ② 层摘 `algo=`）喂进判定口 ⇒ **必须报错**。
 func TestImpactLayers_LayerTableAndTier(t *testing.T) {
 	requireDeep(t) // 贵档闸 · 现读见本件头：ZERG_DEEP=1 才跑
-	t.Setenv("ZERG_REPO", repoRootFromCLI(t))
+	// ★ 「③④⑤⑥ 在前层没跑时**也取值**」这一格**不许**挂在「此刻机器快不快」上（2026-10-27 实测）：
+	//   原先这里跑的是**真仓默认上限**（`repoRootFromCLI` ⇒ 契约件已定值 9.992s）。整机负载一高，
+	//   `charged`（② 判档 + ③④）就越线 ⇒ ④⑤⑥ 被**超预算降级**成 `状态=未跑（超预算降级）`，
+	//   而 `:127` 那圈断言的语义是「前层（②）没跑不拖累别层」⇒ 降级被读成「前层依赖后层」= **假红**。
+	//   不是偶发：满载时必红 / 空载时全绿（同一天两跑两个结论）—— 这把尺量的是机器忙闲，不是产品。
+	// ⇒ 改跑**降级不可能发生**的根：`impactNoDegradeRootCompilable`（真仓可编译镜像 + 定值 3600s）。
+	//   判的还是同一棵真语料、同一个件、同一批断言；变的只是「机器忙闲」从判据里被摘出去了。
+	// ★ 判据一格**不放宽**：另加**硬判**「本跑未降级」，并把两道**前提闸**先立住（钉值真生效 /
+	//   树可编译）—— 任何一道不立住就**先红**，不许在默认上限（或编译不了的镜像）下继续判。
+	const pinSec = 3600.0
+	root := impactNoDegradeRootCompilable(t, pinSec)
+	t.Setenv("ZERG_REPO", root)
 	// `A5`：`zerg impact` 自本批起**会落盘缓存**（落点在状态目录）⇒ 测试一律把状态目录改到合成目录，
 	// **不碰真状态目录**（本件判据一个字不动；不这么做就是「测试有副作用」）。
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
 	tgt := "core/cmd/zerg/main.go"
 
+	// `--yes` 不可省：`impact` 是 D2 档、默认档真写缓存件（`GAP-20260927-140` ①），闸在
+	// `writeGuardYes` —— 不给就 rc=2、六层一层都不跑（读到的是「缺 --yes」而不是层表）。
 	rc, out, errb := runCapture("impact", tgt, "--yes")
 	if rc != 0 {
 		t.Fatalf("有影响面的件 ⇒ 期望 rc=0，得到 %d · stderr=%s", rc, errb)
+	}
+	// ---- 两道前提闸（先立住，再判判据）------------------------------------------------------
+	// 闸①：钉值**真生效** —— 预算块里读到的本跑上限必须是 3600s。读到 9.992s（或读不到）⇒ 镜像根的
+	//   契约件替换没生效 ⇒ 这一格又回到「看机器快不快」上，必须先红。
+	pinText := fmt.Sprintf("%.3f s", pinSec)      // 已定值行：`**3600.000 s**`
+	acctText := fmt.Sprintf("上限 = %.3fs", pinSec) // 本跑账行：`上限 = 3600.000s`
+	pinLine := lineOf(errb, "  已定值（契约件 `cap.上限定值`")
+	// ★ 锚要挑**预算块**那一行（`本跑账：已计时层 = …`）：缓存块里也有一行「本跑账：命中 N 层」，
+	//   先命中它就会把「上限」那一格读成空 ⇒ 闸① 假红。
+	acctLine := lineOf(errb, "  本跑账：已计时层 = ")
+	if !strings.Contains(pinLine, pinText) || !strings.Contains(acctLine, acctText) {
+		t.Fatalf("闸① 不立：本跑上限没钉在 %.0fs（已定值行=%q · 本跑账行=%q）—— "+
+			"`impactNoDegradeRootCompilable` 的契约件替换没生效，本件会退化成「看机器忙闲」", pinSec, pinLine, acctLine)
+	}
+	// 闸②：树**可编译** —— ① 编译层必须是「取值」。镜像树编译不了时 ① 静默退成空读数、
+	//   charged 掉到 1s 以下 ⇒ 上限再低也不越线 ⇒「不降级」变成恒真（**换个地方的假绿**）。
+	if l1 := lineOf(errb, "  层① layer="); !strings.Contains(l1, "状态=取值") {
+		t.Fatalf("闸② 不立：① 编译层不是「取值」（%q）—— 镜像树编译不了，「不降级」会变成恒真", l1)
+	}
+	// ★ 硬判（**不再有「判不了」这一档**）：上限钉在 3600s ⇒ 本跑不可能越线 ⇒ 降级只能来自产品退化。
+	//   降级会让下面那圈断言判的变成「超预算」，而不再是「前层不依赖后层」。
+	if strings.Contains(acctLine, "已降级") || strings.Contains(errb, "未跑（超预算降级）") {
+		t.Fatalf("上限已钉 %.0fs（本跑账=%q）却**降级**了 ⇒ 下面「前层不跑也不拖累别层」会被降级遮住；先查产品，不许当偶发",
+			pinSec, acctLine)
 	}
 	if err := judgeImpactLayerLines(errb); err != nil {
 		t.Fatalf("判据① 破：%v", err)
@@ -185,9 +226,44 @@ func TestImpactLayers_SemanticGateThreeClauses(t *testing.T) {
 		t.Error("负控④失败：解不开的响应竟判「在位」")
 	}
 	// 现跑（真端点 · 只读）：层表 ⑤ 行**三子句**都要打出来（判不了就照实说不在位）。
-	rc, _, errb := runCapture("impact", "core/cmd/zerg/main.go")
-	if rc != 0 {
-		t.Fatalf("准备态不对：rc=%d", rc)
+	// ★ 端点**自己起**（仓外 · 随机端口 · 用完即关）：原先这一格读的是**本机默认 ollama**
+	//   （`127.0.0.1:11434`）。本机没起 ollama 时产品照实打「三子句**一条都没过**：连不上」——
+	//   于是这一格读到的是「环境不在场」，不是「三子句没逐条打」= 假红（2026-10-27 实测：本机
+	//   ollama 未起，rc=0 但 ⑤ 行没有子句①）。
+	//   产品侧有正当的读数接口（`ZERG_OLLAMA`）⇒ 用合成端点上位，判据一字不改：要判的是
+	//   「在位判据三子句**逐条**打出来」，不是「本机装没装模型」。
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"models":[{"name":"all-minilm:latest","capabilities":["embedding"],`+
+			`"details":{"embedding_length":384}}]}`)
+	}))
+	defer srv.Close()
+	t.Setenv("ZERG_OLLAMA", srv.URL)
+	// `--yes` 不可省：`impact` 是 D2 档、默认档真写缓存件 ⇒ 缺它 rc=2、六层一层都不跑，
+	// 本件读到的是闸的拒因（不是层表 ⑤ 行）。
+	// ★ ⑤ 的 ollama 现读带 **1.5s 硬超时**（`impactOllamaTags` · 产品口径，本件不改它）。合成端点本身
+	//   <1ms，但整机满载（16 路满载 / 并发跑同一包的门）时一次往返会被调度延迟打穿 ⇒ 那一跑 ⑤ 只写
+	//   「连不上」而不打三子句。**那不是产品不打三子句，是这一格又被「机器忙闲」咬了**（2026-10-27 实测：
+	//   满载跑三次红一次）。
+	//   ⇒ 最多取三轮（每轮都**真跑**、都判）；三轮都拿不到三子句 ⇒ 红。**判据一格不放宽**，只是把
+	//   「一次的调度抖动」与「产品不打三子句」分开；重取过就 `t.Logf` 照实记（不静默吞）。
+	var rc int
+	var errb string
+	for attempt := 1; attempt <= 3; attempt++ {
+		rc, _, errb = runCapture("impact", "core/cmd/zerg/main.go", "--yes")
+		if rc != 0 {
+			t.Fatalf("准备态不对：rc=%d", rc)
+		}
+		if strings.Contains(errb, "子句①") && strings.Contains(errb, "子句②") && strings.Contains(errb, "子句③") {
+			if attempt > 1 {
+				t.Logf("⑤ 现读第 %d 轮才拿到三子句（前 %d 轮被 1.5s 硬超时/调度抖动打穿 · 照实记，不放过判据）",
+					attempt, attempt-1)
+			}
+			break
+		}
 	}
 	if !strings.Contains(errb, "子句①") || !strings.Contains(errb, "子句②") || !strings.Contains(errb, "子句③") {
 		t.Errorf("层表 ⑤ 行的在位判据三子句没逐条打：%s", lineOf(errb, "    读数：在位判据"))
@@ -202,13 +278,33 @@ func TestImpactLayers_SemanticGateThreeClauses(t *testing.T) {
 //	负控：不在生效面上的件 ⇒ **必须不打**（在另一件里已判，这里再判一次「打没打」的成对）。
 func TestImpactLayers_PublicFacePositiveAndNegative(t *testing.T) {
 	requireDeep(t) // 贵档闸 · 现读见本件头：ZERG_DEEP=1 才跑
-	t.Setenv("ZERG_REPO", repoRootFromCLI(t))
+	// 与 `TestImpactLayers_PublicLineThreePieces` 同一条纪律：⑥ 归挂钟预算管 ⇒ 正控**不许**跑在
+	// 「此刻机器快不快」上；上限钉高的镜像根（真仓镜像 + 已定值 3600s）让降级不可能发生。
+	t.Setenv("ZERG_REPO", impactNoDegradeRoot(t))
 	// `A5`：`zerg impact` 自本批起**会落盘缓存**（落点在状态目录）⇒ 测试一律把状态目录改到合成目录，
 	// **不碰真状态目录**（本件判据一个字不动；不这么做就是「测试有副作用」）。
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
+	// ★ 产出树**自己造**（与 `TestImpactLayers_PublicLineThreePieces` 同一条纪律）：这一格原先是靠
+	//   环境变量 `ZERG_PUB_TREE` 从外面喂进来的 ⇒ 没导这一格时正控拿到的是「未取数」，判据报的是
+	//   「环境不在场」，**不是**产品行为（同一类假红）。夹具在仓外 · `t.TempDir`。
+	pubTree := t.TempDir()
+	for _, rel := range []string{"README.md", "docs/index.md"} {
+		abs := filepath.Join(pubTree, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatalf("铺夹具产出树失败：%v", err)
+		}
+		if err := os.WriteFile(abs, []byte("laneB317 fixture\n"), 0o644); err != nil {
+			t.Fatalf("铺夹具产出树失败：%v", err)
+		}
+	}
+	t.Setenv("ZERG_PUB_TREE", pubTree)
 	rc, out, errb := runCapture("impact", "scripts/公开标记.tsv", "--yes")
 	if rc != 0 {
 		t.Fatalf("生效面上的件 ⇒ 期望 rc=0，得到 %d · stderr=%s", rc, errb)
+	}
+	// 正控前提：本跑未降级（读机读行 · 「读不到」不许当「没降级」）。
+	if sig, why := impactBudgetSignalOf(errb); why != "" || sig.Degraded {
+		t.Fatalf("正控前提破了：%s（cap=%.3fs · charged=%.3fs · %s）", why, sig.CapSec, sig.ChargedSec, sig.Trigger)
 	}
 	line := lineOf(out, "公开面：")
 	if line == "" {
@@ -227,10 +323,131 @@ func TestImpactLayers_PublicFacePositiveAndNegative(t *testing.T) {
 		t.Errorf("公开面行不止一行：%s", line)
 	}
 	// 负控（成对 · 真跑）：普通件 ⇒ 一行都不许有。
-	_, out2, _ := runCapture("impact", "core/cmd/zerg/main.go")
+	// `--yes` 必给（不给 ⇒ rc=2 用法错，`out2` 天然没有那一行 ⇒ 负控会因为**错的理由**变绿）。
+	rcN, out2, errN := runCapture("impact", "core/cmd/zerg/main.go", "--yes")
+	if rcN != 0 {
+		t.Fatalf("负控前提破了：普通件这一跑该 rc=0，得到 %d · stderr=%s", rcN, tail(errN, 300))
+	}
 	if strings.Contains(out2, "公开面：") {
 		t.Errorf("负控破：普通件也打了公开面行：%s", out2)
 	}
+}
+
+// ---- 层⑥「该不该在这跑」的确定性判据（挂钟预算面）------------------------------------------
+
+// impactBudgetSignalView —— `zerg impact` stderr 上那枚**预算机读行**（`{"signal":"impact.budget"…}`）
+// 的结构投影。
+//
+// 为什么用它、不对人话做正则：降级的人话散在预算块三处（`本跑账 ⇒ 已降级` / 层行状态 / `warnings[]`），
+// 正则一歪就同时能造成**假红**（把降级读成正控破）与**假绿**（把「没读到」读成「没降级」）。机读行是
+// 同一份取值的定序投影（`family_impact_budget.go` 的 `impactBudgetSignal`）⇒ 读一格就够。
+type impactBudgetSignalView struct {
+	Signal     string   `json:"signal"`
+	Armed      bool     `json:"armed"`
+	Degraded   bool     `json:"degraded"`
+	CapSec     float64  `json:"cap_sec"`
+	ChargedSec float64  `json:"charged_sec"`
+	Allow      []string `json:"allow"`
+	Trigger    string   `json:"trigger"`
+	NotRunSeqs []string `json:"not_run_seqs"`
+	NotRun     []string `json:"not_run"`
+}
+
+// impactBudgetSignalOf 从 stderr 摘机读行并解开；摘不到 / 解不开 ⇒ 第二值给原因
+// （**不许**把「读不到」当「没降级」—— 那正是这次假红的来路）。
+func impactBudgetSignalOf(stderr string) (impactBudgetSignalView, string) {
+	var v impactBudgetSignalView
+	raw := ""
+	for _, ln := range strings.Split(stderr, "\n") {
+		if i := strings.Index(ln, `{"signal":"impact.budget"`); i >= 0 {
+			raw = strings.TrimSpace(ln[i:])
+			break
+		}
+	}
+	if raw == "" {
+		return v, "stderr 里没有预算机读行（`{\"signal\":\"impact.budget\"…}`）⇒ 降级有没有发生**读不到**"
+	}
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return v, "预算机读行解不开：" + err.Error()
+	}
+	return v, ""
+}
+
+// judgeBudgetDegradePairing —— 降级留痕的**成对判据**（判据② 「不许悄悄少给」的机检口）。
+//
+// 判三处**同声**：机读行（`degraded` / `not_run_seqs`）· 层表逐行（`状态=未跑（超预算降级）`）·
+// `warnings[]` 那一行。任一处说「跳过」而另一处没跟上 ⇒ 报错（**跳过而不报就是悄悄少给**）。
+func judgeBudgetDegradePairing(stderr string, sig impactBudgetSignalView) error {
+	rows := map[string]string{} // 层序 → 层表那一行
+	warnLine := ""
+	rowRe := regexp.MustCompile(`(?m)^\s*层(.) layer=`)
+	for _, ln := range strings.Split(stderr, "\n") {
+		if m := rowRe.FindStringSubmatch(ln); m != nil {
+			rows[m[1]] = ln
+		}
+		if strings.Contains(ln, "`warnings[]`（判据②") {
+			warnLine = ln
+		}
+	}
+	if sig.Degraded && strings.TrimSpace(sig.Trigger) == "" {
+		return errStr("机读行说**已降级**却没给触发点（`trigger` 空）")
+	}
+	if len(sig.NotRunSeqs) > 0 && !sig.Degraded {
+		return errStr("机读行 `not_run_seqs` 非空却写 `degraded=false`（两格互相打架）")
+	}
+	// 正向：机读行点名「降级跳过」的层 ⇒ 层表那一行必须是那一档状态、`warnings[]` 必须逐条写上。
+	for _, seq := range sig.NotRunSeqs {
+		row, ok := rows[seq]
+		if !ok {
+			return errStr("机读行点名层" + seq + " 被降级跳过，层表里却没有这一行（形状该恒六行）")
+		}
+		if !strings.Contains(row, "状态="+zerg.ImpactBudgetDegradedStatusForTest()) {
+			return errStr("层" + seq + " 在机读行里是「降级跳过」，层表却写：" + tail(row, 200))
+		}
+		if warnLine == "" || !strings.Contains(warnLine, seq+" ") {
+			return errStr("层" + seq + " 没在 `warnings[]` 那一行里点名（判据②：写明**哪几层**没跑）")
+		}
+	}
+	// 反向（**「跳过而不报」的牙**）：层表说某层因降级没跑 ⇒ 机读行必须点名它。
+	for seq, row := range rows {
+		if !strings.Contains(row, "状态="+zerg.ImpactBudgetDegradedStatusForTest()) {
+			continue
+		}
+		named := false
+		for _, s := range sig.NotRunSeqs {
+			if s == seq {
+				named = true
+			}
+		}
+		if !sig.Degraded {
+			return errStr("层" + seq + " 因降级没跑，机读行却写 `degraded=false` —— **跳过而不报**")
+		}
+		if !named {
+			return errStr("层" + seq + " 层表标「未跑（超预算降级）」，机读行 `not_run_seqs` 里却没有它 —— **跳过而不报**")
+		}
+	}
+	return nil
+}
+
+// impactPinCapHigh —— 镜像根上的契约件：把**已定值**（上限的第一来路）抬到 3600s。
+//
+// 只动这一格：两式与实测输入一个字不动 ⇒ 预算块里「对拍」照旧成立，只是上限高到本跑不可能触到。
+func impactPinCapHigh(m map[string]any) {
+	if fx, ok := m["cap"].(map[string]any)["上限定值"].(map[string]any); ok {
+		fx["值秒"] = 3600.0
+	}
+}
+
+// impactNoDegradeRoot —— 「降级**不可能**发生」的根（真仓镜像 + 上限钉 3600s）。
+//
+// 为什么判据要用它：层⑥ 归 §4.4 的**挂钟预算**管（到点即停；降级档名单 = ①④，⑥ 不在名单里 ⇒
+// 降级时它不跑、也就不出公开面行）。正控若跑在真仓默认上限上，判的其实是「此刻机器快不快」：
+// 整包并行满载时 charged 越过 9.992s 就把 ⑥ 降级掉 ⇒ 正控假红（2026-10-27 实测）。钉高上限后，
+// 正控只判「命中生效面 ⇒ 必出这一行」，与机器快慢无关；降级面另由 `budgetPushCap` 那条**确定性**
+// 分支去判（必定降级 ⇒ 必跳过 ⑥ ⇒ 跳过必须被看见）。
+func impactNoDegradeRoot(t *testing.T) string {
+	t.Helper()
+	return budgetMirror(t, impactPinCapHigh)
 }
 
 // TestImpactLayers_PublicLineThreePieces —— `C5` 判据①②③（公开面产出树行）：
@@ -243,7 +460,17 @@ func TestImpactLayers_PublicFacePositiveAndNegative(t *testing.T) {
 //	④ 负控丙（真跑 · 端到端）：产出树读不到（`ZERG_PUB_TREE` 指一个不存在的目录）⇒ 人面那一行
 //	   必须是「未取数」，**不是**去打一个 0 或拿旧数顶上。
 func TestImpactLayers_PublicLineThreePieces(t *testing.T) {
-	t.Setenv("ZERG_REPO", repoRootFromCLI(t))
+	// ★ 正控是「命中生效面 ⇒ **必出**公开面行」，而层⑥ 归 §4.4 的**挂钟预算**管（到点即停；
+	//   降级档名单 = ①④，⑥ **不在**名单里 ⇒ 降级时它**不跑**、也就不出行）。拿真仓默认上限现跑
+	//   当正控 = 拿「此刻机器快不快」当判据：整包并行（16 核满载 · `GOMAXPROCS=1`）时 `charged`
+	//   越过 9.992s 就把 ⑥ 降级掉 ⇒ 正控假红（2026-10-27 实测：满载必红 / 空载 6/6 全绿）。
+	//   修法两半（**都不放宽判据**）：
+	//     · **正控**跑在「上限钉高的镜像根」上（`impactNoDegradeRoot`：真仓镜像 + 已定值 3600s）
+	//       ⇒ 降级不可能发生，判据回到确定性；判的还是同一棵真语料、同一个件；
+	//     · **降级面**另立一条**确定性**分支（下方 ⑤：上限压到 0.0005s ⇒ 必降级），判「跳过必须
+	//       被看见」三处同声 —— 降级不许静默，但**也不许**被读成「正控破」。
+	root := impactNoDegradeRoot(t)
+	t.Setenv("ZERG_REPO", root)
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
 	// ★ 自造夹具产出树（本判据 ✗ 不许依赖仓外写死的固定路径 —— 形如 `/tmp/zerg-pub-final-20260921`
 	//   那种**临时目录**早已不在；依赖它 ⇒ 「环境不在场」被误报成 `C5` 正控破 = **判据缺陷** ✗）。
@@ -266,9 +493,18 @@ func TestImpactLayers_PublicLineThreePieces(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("生效面上的件 ⇒ 期望 rc=0，得到 %d · stderr=%s", rc, tail(errb, 300))
 	}
+	// 正控的**前提**先立住：这一跑确实没降级（读机读行 · 不许拿「读不到」当「没降级」）。
+	sig, sigWhy := impactBudgetSignalOf(errb)
+	if sigWhy != "" {
+		t.Fatalf("正控：%s", sigWhy)
+	}
+	if sig.Degraded {
+		t.Fatalf("正控前提破了：上限钉到 3600s 仍降级（cap=%.3fs · charged=%.3fs · %s）—— 判据要重看",
+			sig.CapSec, sig.ChargedSec, sig.Trigger)
+	}
 	line := lineOf(out, "公开面：")
 	if line == "" {
-		t.Fatalf("正控破：命中生效面却没打公开面行 · out=%s", out)
+		t.Fatalf("正控破：命中生效面却没打公开面行（本跑**未降级** ⇒ ⑥ 该跑且该出行）· sig=%+v · out=%s", sig, out)
 	}
 	for _, want := range []string{"此改动会改变公开产出树", "-type f", "排 .git/vendor", "扫的时刻", "head_sha",
 		"复算（第三方 · 同一口径）", "find ", "-not -path '*/.git/*'", "test -e ", "不合并"} {
@@ -314,6 +550,49 @@ func TestImpactLayers_PublicLineThreePieces(t *testing.T) {
 		}
 		if strings.Contains(line2, "此改动会改变公开产出树") {
 			t.Errorf("负控丙：三件不齐却打出了数字那一句：%s", line2)
+		}
+	}
+
+	// ⑤ **降级面（确定性 · 与机器快慢无关）**：上限压到 0.0005s ⇒ 起第三层之前必降级 ⇒ ⑥（不在
+	//   降级档名单 ①④ 里）**必被跳过**。这里判的不是「⑥ 出不出行」（契约件 `degrade.降级后`：
+	//   不在名单里的层一律不跑），而是**跳过必须被看见**：机读行 / 层表 / `warnings[]` 三处同声，
+	//   且「行没出」这件事不许**两头都不占**（既没出行、也没被点名跳过 = 静默少给 ⇒ 必红）。
+	shortRoot := budgetMirror(t, budgetPushCap(0.0005))
+	t.Setenv("ZERG_REPO", shortRoot)
+	t.Setenv("ZERG_STATE_DIR", t.TempDir())
+	t.Setenv("ZERG_PUB_TREE", pubTree)
+	rc3, out3, errb3 := runCapture("impact", "scripts/公开标记.tsv", "--yes")
+	if rc3 != 0 {
+		t.Fatalf("降级不改退码（§7.5 一字不动）：期望 rc=0，得到 %d · stderr=%s", rc3, tail(errb3, 300))
+	}
+	sig3, why3 := impactBudgetSignalOf(errb3)
+	if why3 != "" {
+		t.Fatalf("降级面：%s", why3)
+	}
+	if !sig3.Degraded {
+		t.Fatalf("压上限那一跑**必须降级**（cap=%.3fs）：没降级 ⇒ 这条分支没测到降级面", sig3.CapSec)
+	}
+	if err := judgeBudgetDegradePairing(errb3, sig3); err != nil {
+		t.Fatalf("降级留痕不成对（跳过而不报）：%v\nstderr=%s", err, tail(errb3, 1200))
+	}
+	skipped := false
+	for _, s := range sig3.NotRunSeqs {
+		if s == "⑥" {
+			skipped = true
+		}
+	}
+	line3 := lineOf(out3, "公开面：")
+	switch {
+	case line3 == "" && !skipped:
+		t.Fatalf("静默少给：公开面行没出，⑥ 也没被点名跳过（机读行=%+v）· out=%s", sig3, out3)
+	case line3 != "" && skipped:
+		t.Fatalf("⑥ 被点名「未跑（超预算降级）」，却仍出了公开面行 —— 两处打架：%s", line3)
+	case line3 != "":
+		// 降级但 ⑥ 照跑（例如将来把 ⑥ 移出预算控制）⇒ 行必须在，且三件照旧齐。
+		for _, want := range []string{"此改动会改变公开产出树", "扫的时刻", "head_sha"} {
+			if !strings.Contains(line3, want) {
+				t.Errorf("降级但 ⑥ 照跑 ⇒ 这一行该是全的，缺 %q：%s", want, line3)
+			}
 		}
 	}
 }
@@ -368,8 +647,32 @@ func TestImpactLayers_MachineFaceItemsCarryLayerWhy(t *testing.T) {
 //	① 主名在场：本跑用它（真在的夹具树 ⇒ 出「公开面：…改变公开产出树…」那一行）；
 //	② 主名缺席、兼容别名在场：本跑**必须**读别名（旧码不读别名 ⇒ 会误判「未取数」· 本用例判红）；
 //	③ 两名都缺席：默认=空 ⇒ 照「读不到 ⇒ 未取数」走（**不打数字那一句** · 不拿 0 / 旧数顶上）。
+//
+// ★ 2026-10-28 定性（本用例在分片 / 高负载下偶发红：① 格读到**空串**，退码却是 0）：
+//
+//	层⑥ 归 §4.4 的**挂钟预算**管（到点即停；`档位.降级档.层名单` = ①④，⑥ **不在**名单里）⇒
+//	`charged` 越过契约件 `cap.上限定值` 的 9.992s 时，⑥ 被判成 `状态=未跑（超预算降级）`
+//	⇒ `impactLayerPublic` 那一支 `PublicHit` 恒 `false` ⇒ `impactPublicLine` 返回空串
+//	⇒ **公开面那一行一行都不出**，而退码仍是 0（契约件 `degrade.不改退码`）。
+//	⇒ 本用例读到的是「此刻机器忙不忙」，不是「取树次序对不对」= 假红。这不是唯一嫌疑：
+//	「rc=0 + 一行不出」在本命令里**只有**这一条路径（目标解析失败 / `--yes` 缺 / 树读不到 都改退码
+//	或改内容，只有降级会把整行吞掉且不改退码）。同文件另两格（`PublicLineThreePieces` /
+//	`PublicFacePositiveAndNegative`）2026-10-27 已同病同治 —— 都跑在镜像根上，本格当时漏了。
+//
+// 修法（**判据一格不放宽**，只把「机器忙闲」这个变量从判据里摘出去）：
+//
+//	· 跑 `impactNoDegradeRoot`（真仓镜像 + 已定值钉 3600s ⇒ 降级不可能发生）：判的还是同一棵树、
+//	  同一个件（`scripts/公开标记.tsv` 仍是那七件生效面之一），断言字面一字不改；
+//	  降级面另由 `cli_impact_budget_test.go` 的**确定性**分支（`budgetPushCap(0.0005)` ⇒ 必降级）
+//	  判「跳过必须被看见」三处同声 —— 降级不许静默，但也不许被读成「主名没生效」；
+//	· 每跑**先立两道前提闸**（`requireImpactPubTreeLive`）：上限必须真被钉在 3600s（镜像根的
+//	  契约件替换没生效 ⇒ 先红，否则本格又退化成「看机器忙闲」）· 本跑必须没降级（读产品自己的
+//	  预算机读行；「读不到」也红，不许当「没降级」）；
+//	· ①② 再加一句**硬判**：层表 ⑥ 行必须是 `状态=命中`（证明它真取到数 —— 免得将来用
+//	  「未命中 / 三件不齐」冒充「主名没生效」）。
 func TestImpactLayers_PubTreeEnvOrder(t *testing.T) {
-	t.Setenv("ZERG_REPO", repoRootFromCLI(t))
+	const pubPinSec = 3600.0
+	t.Setenv("ZERG_REPO", impactNoDegradeRoot(t))
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
 	// 自造夹具产出树（仓外 · 不依赖任何写死的固定路径）。
 	pubTree := t.TempDir()
@@ -385,6 +688,10 @@ func TestImpactLayers_PubTreeEnvOrder(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("① 期望 rc=0，得到 %d · stderr=%s", rc, tail(errb, 300))
 	}
+	requireImpactPubTreeLive(t, "①", pubPinSec, errb)
+	if lay := lineOf(errb, "  层⑥ layer="); !strings.Contains(lay, "状态=命中") {
+		t.Fatalf("① 主名在场 + 命中生效面 ⇒ 层⑥ 必须是「命中」（层表那一行说它没真取到数）：%s", tail(lay, 240))
+	}
 	if line := lineOf(out, "公开面："); !strings.Contains(line, "此改动会改变公开产出树") {
 		t.Errorf("① 主名 ZERG_PUB_TREE 在场却没出数字那一行：%q", line)
 	}
@@ -395,6 +702,10 @@ func TestImpactLayers_PubTreeEnvOrder(t *testing.T) {
 	rc2, out2, errb2 := runCapture("impact", tgt, "--yes")
 	if rc2 != 0 {
 		t.Fatalf("② 期望 rc=0，得到 %d · stderr=%s", rc2, tail(errb2, 300))
+	}
+	requireImpactPubTreeLive(t, "②", pubPinSec, errb2)
+	if lay := lineOf(errb2, "  层⑥ layer="); !strings.Contains(lay, "状态=命中") {
+		t.Fatalf("② 别名在场 + 命中生效面 ⇒ 层⑥ 必须是「命中」（层表那一行说它没真取到数）：%s", tail(lay, 240))
 	}
 	line2 := lineOf(out2, "公开面：")
 	if !strings.Contains(line2, "此改动会改变公开产出树") {
@@ -408,6 +719,7 @@ func TestImpactLayers_PubTreeEnvOrder(t *testing.T) {
 	if rc3 != 0 {
 		t.Fatalf("③ 期望 rc=0（这一行不是闸），得到 %d · stderr=%s", rc3, tail(errb3, 300))
 	}
+	requireImpactPubTreeLive(t, "③", pubPinSec, errb3)
 	line3 := lineOf(out3, "公开面：")
 	if line3 == "" {
 		t.Errorf("③ 命中生效面时这一行必须在（三件不齐 ⇒ 写未取数，而不是不打）")
@@ -418,6 +730,31 @@ func TestImpactLayers_PubTreeEnvOrder(t *testing.T) {
 		if strings.Contains(line3, "此改动会改变公开产出树") {
 			t.Errorf("③ 三件不齐却打出了数字那一句：%q", line3)
 		}
+	}
+}
+
+// requireImpactPubTreeLive —— `TestImpactLayers_PubTreeEnvOrder` 的**前提闸**：
+// 这一跑的上限真被钉在 `pinSec`（镜像根的契约件替换生效了），且本跑**没被降级**（⑥ 真跑过）。
+//
+// 为什么这是前提、不是放宽：本用例判「主名 → 别名 → 无」的取树次序；而层⑥ 归 §4.4 的**挂钟预算**
+// 管（`档位.降级档.层名单` = ①④，⑥ 不在名单里）⇒ 机器忙时 ⑥ 被「到点即停」跳过 ⇒ `PublicHit`
+// 恒 false ⇒ 公开面那一行**整个不出**、退码仍 0（`degrade.不改退码`）⇒ 判据读到空串（2026-10-28
+// 定性：这是「rc=0 且一行不出」在本命令里的唯一路径）。前提不立住就**先红**并把预算三格（cap /
+// charged / 没跑的层）打出来 —— 不许静默当成「主名没生效」，也不许拿「读不到机读行」当「没降级」。
+func requireImpactPubTreeLive(t *testing.T, label string, pinSec float64, stderr string) {
+	t.Helper()
+	sig, why := impactBudgetSignalOf(stderr)
+	if why != "" {
+		t.Fatalf("%s 预算机读行读不到 ⇒ 「⑥ 有没有被降级」判不了：%s", label, why)
+	}
+	if sig.CapSec+0.001 < pinSec {
+		t.Fatalf("%s 本跑上限没钉在 %.0fs（读到 cap=%.3fs）⇒ `impactNoDegradeRoot` 的契约件替换"+
+			"没生效，这一格会退化成「看机器忙闲」（2026-10-28 那条偶发红的机理）", label, pinSec, sig.CapSec)
+	}
+	if sig.Degraded {
+		t.Fatalf("%s 上限已钉 %.0fs 却仍被 §4.4 预算**降级**（charged=%.3fs · 没跑=%v · %s）⇒ ⑥ 没跑"+
+			"就没有公开面行；这不是取树次序的结论（降级面另由 `cli_impact_budget_test.go` 的确定性分支判）",
+			label, pinSec, sig.ChargedSec, sig.NotRunSeqs, sig.Trigger)
 	}
 }
 

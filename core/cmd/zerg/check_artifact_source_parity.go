@@ -8,7 +8,13 @@
 //
 // 三个面（与 py 逐字同构）：
 //   面A 提交面：制品自报 commit ⟷ `git rev-parse HEAD`（真源 `scripts/build/cmd/zerg-build-all/main.go` · `gitSha()`）。
-//   面B 时点面：制品自报 build_time ⟷ 制品输入面最后一次改动 mtime。
+//   面B 内容面（2026-10-28 起 · P4 `src_fp`）：`bin/build-info.json` 记的 `src_fp`（建构那一刻输入面的
+//     逐件 `git hash-object` blob sha 摘要）⟷ 现算 `src_fp`；**逐字相等即「制品已包含现读输入面」，不看 mtime**。
+//     记录**无** `src_fp`（旧制品）⇒ 回退「build_time ⟷ 输入面最后一次改动 mtime」，且**输出必带
+//     「回退：制品无 src_fp」**（✗ 不许静默）。
+//     ★ 为什么换信号：mtime 只是「输入面变没变」的近似，**跨树不成立** —— 34 号把索引物化到
+//     `.zerg-gate-idx-*` 后每件 mtime 都是物化时刻 ⇒ 旧时点面在物化树下**恒判落后**（实测假红）。
+//     取数面见 `check_artifact_source_parity_srcfp.go`（本文件只留判据落点）。
 //   面C 脏标记：只登记不判红（dirty 是建构常态）。
 //   ★ 面A 的「sha 落后」本身不判红 —— 只有面B（建构之后输入面又改过）才是真分离。
 //
@@ -100,7 +106,11 @@ const aspHelpText = aspUsageText + "\n" +
 const aspRulesText = "门74 制品↔源码两代分离 · 规则表（check-artifact-source-parity.py v1.0.0）\n" +
 	"判据面A 提交面：制品 `--version` 自报 commit ⟷ `git rev-parse HEAD`\n" +
 	"  · 真源 scripts/build/cmd/zerg-build-all/main.go（Go 构建器真身 · gitSha() ⇒ git rev-parse --short HEAD[+dirty]）\n" +
-	"判据面B 时点面：制品自报 build_time ⟷ 制品输入面最后一次改动 mtime\n" +
+	"判据面B 内容面（2026-10-28 起 · P4 内容指纹 src_fp）：bin/build-info.json 的 src_fp ⟷ 现算 src_fp\n" +
+	"  src_fp = sha256(排序后的「相对路径\\0git-blob-sha」条目，以 \\n 连接) · 逐字相等即「制品已包含现读输入面」\n" +
+	"  ★ 不比 mtime：mtime 跨树不成立（索引物化树 .zerg-gate-idx-* 每件 mtime 都是物化时刻 ⇒ 旧时点面恒判落后）\n" +
+	"  记录无 src_fp（旧制品）⇒ 回退 mtime（build_time ⟷ 输入面末改），且输出必带「回退：制品无 src_fp」\n" +
+	"  记录与制品非同代（记录 build_time ≠ 制品自报）⇒ 同回退时点面并明写原因（件/记录同代归面D）\n" +
 	"  输入面 = core/shared 下非测试 *.go + go.mod/go.sum + 源码 //go:embed 点到的资产（现读，不写死）\n" +
 	"判据面C 脏标记：只登记不判红（dirty 是常态）\n" +
 	"退码：0 同源 · 1 分离（逐条点名）· 2 不给结论（制品不在盘/跑不起来/自报面认不出/HEAD 取不到/输入面空转）\n" +
@@ -991,7 +1001,40 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 		})
 	}
 	add("lagging", lagList)
-	faceBLag := len(lagging) > 0
+
+	// ── 面B 输入面面：**内容指纹优先**（P4 · `src_fp` · 2026-10-28）──
+	// 判据：`bin/build-info.json` 记的 `src_fp`（建构那一刻输入面的逐件 blob sha 摘要）⟷ 现算 `src_fp`。
+	//   逐字相等 ⇒ 制品已包含现读输入面（**不看 mtime**）。只有「记录无 src_fp」（旧制品）才回退 mtime，
+	//   且**必须在输出里明写「回退：制品无 src_fp」**（✗ 不许静默 —— 静默回退 = 让人以为内容面已判过）。
+	fpNow, fpFiles, fpErr := aspSrcFingerprint(root, face)
+	recFP, recFiles, recPath, recBuild, recErr := aspRecordSrcFP(root)
+	fpMode, fpNote := "mtime", aspNoFPFallback
+	switch {
+	case fpErr != nil:
+		fpNote = fmt.Sprintf("回退：src_fp 算不出（%v）", fpErr)
+	case recFP == "":
+		if recErr != nil {
+			fpNote = fmt.Sprintf("%s（%s 读不出：%v）", aspNoFPFallback, aspPyRelpath("", recPath, root), recErr)
+		} else {
+			fpNote = fmt.Sprintf("%s（%s 无该键）", aspNoFPFallback, aspPyRelpath("", recPath, root))
+		}
+	case recBuild != "" && ident.buildTime != "" && recBuild != ident.buildTime:
+		// 记录不是**这件制品**那一趟写的 ⇒ 那份 src_fp 不是它的指纹（比了就是拿别人的指纹判这件 = 假红）。
+		// 件/记录是否同代归面D（混代判据）管；面B 这里只回退时点面并**明写原因**。
+		fpNote = fmt.Sprintf("回退：记录与制品非同代（记录 build_time %s ≠ 制品自报 %s ⇒ 那份 src_fp 不是这件制品的）", recBuild, ident.buildTime)
+	default:
+		fpMode = "content"
+	}
+	faceBLag := len(lagging) > 0 // mtime 面（内容模式下 lagging 只是「点名提示」，不是判据）
+	if fpMode == "content" {
+		faceBLag = fpNow != recFP
+	}
+	add("fp_mode", fpMode)
+	add("source_fp", fpNow)
+	add("record_src_fp", recFP)
+	add("fp_files", fpFiles)
+	add("record_src_fp_files", recFiles)
+	add("fp_note", fpNote)
 
 	lines = append(lines, fmt.Sprintf("  面A 提交面：%s", faceA))
 	early := "不早于"
@@ -1000,8 +1043,26 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 		early = "早于"
 		concl = "**落后**"
 	}
-	lines = append(lines, fmt.Sprintf("  面B 时点面：制品建构 %s（%s）%s 输入面最后一次改动 %s  ⇒ %s",
-		ident.buildTime, aspLocal(ident.buildSec), early, aspISO(newest.mt), concl))
+	if fpMode == "content" {
+		cmp := "逐字相等 ⇒ 制品已包含现读输入面（**判内容 · 不看 mtime**）"
+		if faceBLag {
+			cmp = "**不符 ⇒ 落后**（现读输入面的内容与建构那一刻不一样）"
+		}
+		lines = append(lines, fmt.Sprintf("  面B 输入面面（内容指纹 · src_fp）：现算 %d 件 %s ⟷ 制品记录 %d 件 %s ⇒ %s",
+			fpFiles, fpNow, recFiles, recFP, cmp))
+	} else {
+		lines = append(lines, fmt.Sprintf("  面B 时点面：%s ⇒ 制品建构 %s（%s）%s 输入面最后一次改动 %s  ⇒ %s",
+			fpNote, ident.buildTime, aspLocal(ident.buildSec), early, aspISO(newest.mt), concl))
+	}
+
+	// 落后档的措辞随判据面走（内容面：mtime 只作点名提示；时点面：mtime 就是判据）。
+	sepHead := "  ✗ 1 **分离（落后）**：制品建构之后，下列制品输入面又改过 —— 这些改动没进制品："
+	sepFileFmt := "    · %s（源码侧 %s ＞ 制品侧 %s）"
+	if fpMode == "content" {
+		sepHead = "  ✗ 1 **分离（内容面不符）**：现读输入面的内容指纹 ⟷ 制品记录不一致 ⇒ 这些改动没进制品" +
+			"（**mtime 只作点名提示 · 不作判据**）："
+		sepFileFmt = "    · %s（mtime 提示 %s ＞ 制品建构 %s）"
+	}
 	lines = append(lines, fmt.Sprintf("  面C 脏标记：制品自报 %s —— dirty 是常态（建构时工作树有未提交改动），"+
 		"**本件不因 dirty 判红**", func() string {
 		if ident.dirty {
@@ -1013,13 +1074,23 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 	rc := aspRCOK
 	if faceBLag {
 		rc = aspRCFail
-		lines = append(lines, "  ✗ 1 **分离（落后）**：制品建构之后，下列制品输入面又改过 —— 这些改动没进制品：")
+		lines = append(lines, sepHead)
 		for i, fm := range lagging {
 			if i >= 10 {
 				break
 			}
-			lines = append(lines, fmt.Sprintf("    · %s（源码侧 %s ＞ 制品侧 %s）",
+			lines = append(lines, fmt.Sprintf(sepFileFmt,
 				aspPyRelpath("", fm.path, root), aspISO(fm.mt), ident.buildTime))
+		}
+		// 内容模式下 mtime 只是提示 ⇒ 提示为空 / 件数变了，都要如实说清（✗ 让「不符」变成无解释的红）。
+		if fpMode == "content" {
+			if len(lagging) == 0 {
+				lines = append(lines, "    · 逐件 mtime 提示为空 —— 改动件的磁盘 mtime 不晚于建构时刻（旧时点面**看不见**这种改动；"+
+					"内容指纹看得见）⇒ 点名靠不住时以「内容不符」为准，按治法整批重编")
+			}
+			if recFiles > 0 && recFiles != fpFiles {
+				lines = append(lines, fmt.Sprintf("    · 件数 %d ≠ 记录 %d：输入面有件增/删（mtime 面同样看不见删件）", fpFiles, recFiles))
+			}
 		}
 		if len(lagging) > 10 {
 			lines = append(lines, fmt.Sprintf("    · …另 %d 件（同一判据，此处只列前 10）", len(lagging)-10))
@@ -1263,6 +1334,64 @@ func aspSelfTest(stdout, stderr io.Writer) int {
 	chk("⑩ go:embed 资产被现读认了出来（1 件）", aspDictGetInt(d10, "embed_files"), 1)
 	chk("⑩ 资产改了（建构之后）⇒ rc=1", rc10, 1)
 	chk("⑩ 点名的是 core/asset.json", aspCountContains(lines10, "· core/asset.json（源码侧"), 1)
+
+	// ⑩a-⑩d 面B **内容指纹**（P4 · `src_fp` · 2026-10-28）——四格成对：正控 / 负控一 / 负控二 / matRoot 探针。
+	// ★ 编号避让：⑫-⑱ 已被「面D 批次面」那一笔占用（本件只占 ⑩a-⑩d，不改既有编号）。
+	// ⑩a 正控：记录里的 `src_fp` == 同树现算值 ⇒ rc=0，且走的是**内容面**（不是回退）。
+	r10a := aspMkRepo(tmp, "srcfp-ok", "// v1")
+	h10a, _ := aspGit(r10a, "rev-parse", "HEAD")
+	a10a := aspFakeArtifact(r10a, "art10a", aspFirst16(h10a), "2026-09-28T10:00:00Z", false)
+	aspSetMtime(aspPyJoin(r10a, "core", "a.go"), "2026-09-28T09:00:00Z")
+	_, fp10a := aspWriteSrcFPRecord(r10a, "2026-09-28T10:00:00Z", true)
+	rc10a, lines10a, _ := aspJudge(r10a, a10a)
+	chk("⑩a 正控：记录 src_fp ⟷ 同树现算 逐字相等 ⇒ rc=0", rc10a, 0)
+	chk("⑩a 走内容面（印「内容指纹」且**不**印回退）",
+		aspCountContains(lines10a, "面B 输入面面（内容指纹 · src_fp）")+aspCountContains(lines10a, aspNoFPFallback), 1)
+	chk("⑩a 印出的记录值就是现算值（逐字）", fp10a != "" && aspCountContains(lines10a, fp10a) == 1, true)
+
+	// ⑩b 负控一：改输入面**一个字节**（不重建）⇒ rc=1 且点名那一件（内容面看得见 mtime 面看不见的改法）。
+	_ = os.WriteFile(aspPyJoin(r10a, "core", "a.go"), []byte("package main\n// v1!\n"), 0o644)
+	rc10b, lines10b, _ := aspJudge(r10a, a10a)
+	chk("⑩b 负控一：改输入面一个字节（不重建）⇒ rc=1", rc10b, 1)
+	chk("⑩b 负控一点名改过的那一件（core/a.go）", aspCountContains(lines10b, "· core/a.go（mtime 提示"), 1)
+	chk("⑩b 判据写的是「内容面不符」（不是时点面）", aspCountContains(lines10b, "分离（内容面不符）"), 1)
+
+	// ⑩c 负控二：记录里**没有** `src_fp`（旧制品）⇒ 回退 mtime，且输出**必须**出现「回退：制品无 src_fp」。
+	aspWriteSrcFPRecord(r10a, "2026-09-28T10:00:00Z", false)
+	rc10c, lines10c, _ := aspJudge(r10a, a10a)
+	chk("⑩c 负控二：记录无 src_fp ⇒ 输出明写「回退：制品无 src_fp」", aspCountContains(lines10c, aspNoFPFallback), 1)
+	chk("⑩c 回退后真按 mtime 判（刚改过的件 mtime 新 ⇒ rc=1，✗ 不是静默放行）", rc10c, 1)
+	chk("⑩c 回退档印的是「时点面」（✗ 不冒充内容面）", aspCountContains(lines10c, "面B 时点面"), 1)
+
+	// ⑩d ★ matRoot 探针（本修要治的病）：**同内容、mtime 全新**的树 ⇒ 必须 rc=0。
+	// 形状 = 34 号物化索引树（`.zerg-gate-idx-*`）：`git checkout-index --prefix` 把整棵索引重写一遍
+	// ⇒ 每件 mtime 都是物化时刻 ⇒ 旧时点面**恒**判「落后」（实测假红：shared/resources / core/monitor.go）；
+	// 内容面据 `src_fp` 判 ⇒ 同源。★ 这一格若红，说明修法没治到病。
+	r10d := aspMkRepo(tmp, "srcfp-matroot", "// v1")
+	h10d, _ := aspGit(r10d, "rev-parse", "HEAD")
+	a10d := aspFakeArtifact(r10d, "art10d", aspFirst16(h10d), "2026-09-28T10:00:00Z", false)
+	_, fp10d := aspWriteSrcFPRecord(r10d, "2026-09-28T10:00:00Z", true)
+	if face10d, _, _, _ := aspCollectInputFace(r10d); len(face10d) > 0 {
+		for _, fm := range face10d { // 「物化」：内容一字不动，只把 mtime 推到建构之后
+			aspSetMtime(fm.path, "2026-09-28T12:00:00Z")
+		}
+	}
+	rc10d, lines10d, d10d := aspJudge(r10d, a10d)
+	chk("⑩d matRoot 探针：同内容 · mtime 全新 ⇒ rc=0（旧时点面在这一格必判红）", rc10d, 0)
+	chk("⑩d 夹具真造出了「mtime 面判落后」（lagging_count>0 ⇒ 旧判据确会红）", aspDictGetInt(d10d, "lagging_count") > 0, true)
+	chk("⑩d 指纹未变（记录值仍逐字相等 ⇒ 判的是内容，不是 mtime）", fp10d != "" && aspCountContains(lines10d, fp10d) == 1, true)
+
+	// ⑩e 分格：记录与制品**不同代**（记录 build_time ≠ 制品自报）⇒ 那份 src_fp 不是这件制品的
+	// ⇒ **不用**内容面：回退时点面并明写原因（拿别人的指纹判这件 = 又造一枚假红；件/记录同代与否归面D）。
+	r10e := aspMkRepo(tmp, "srcfp-foreign", "// v1")
+	h10e, _ := aspGit(r10e, "rev-parse", "HEAD")
+	a10e := aspFakeArtifact(r10e, "art10e", aspFirst16(h10e), "2026-09-28T10:00:00Z", false)
+	aspWriteSrcFPRecord(r10e, "2026-09-28T09:00:00Z", true)              // 记录那一趟 ≠ 这件制品那一趟
+	aspSetMtime(aspPyJoin(r10e, "core", "a.go"), "2026-09-28T11:00:00Z") // 时点面会说「落后」
+	rc10e, lines10e, _ := aspJudge(r10e, a10e)
+	chk("⑩e 记录与制品非同代 ⇒ 输出明写「回退：记录与制品非同代」", aspCountContains(lines10e, "回退：记录与制品非同代"), 1)
+	chk("⑩e 回退后按 mtime 判（mtime 新 ⇒ rc=1；若误比内容指纹会得 0）", rc10e, 1)
+	chk("⑩e 印的是「时点面」（✗ 不冒充内容面）", aspCountContains(lines10e, "面B 时点面"), 1)
 
 	// ⑪ --json 面可解析且字段齐
 	_, _, dj := aspJudge(r1, a1)

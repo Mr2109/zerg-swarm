@@ -9,7 +9,8 @@
 //	· 判据②（负控）：塞一个不存在的名字 ⇒ `--emit-cmd` **必须 `rc=2`**（真门禁 + 合成门禁各一枚）；
 //	· 判据③（步数**不许写常量**）：合成门禁自报 **4** 步 ⇒ 报出来的就是 **4**（不是真门禁那个 N）；
 //	· 判据④（join 不到 ⇒ 「未接步」）：合成里 `S-y` 的 gate 只有「由 `X`: go test 覆盖」⇒ 必须未接步；
-//	  真仓里 `S-a` 的脚本在盘上但**没有一步调用它** ⇒ 必须未接步（**有牙的那种**：本跑命令串里真没有）；
+//	  真仓里 `S-a` 的 gate 写 `（CLI 门 check-compat-manifest）`⇒ 必须 join 上**那一步**（M2 后门件是
+//	  `.go`，步命令串里只有门名、没有 `.go` 路径 ⇒ join 键 = 门名，见 `impactStepScriptTokens`）；
 //	· 「不许把估计写成必红」：那一格必须出现「预测」，且**不许**出现「必红」。
 package main_test
 
@@ -171,10 +172,12 @@ func TestImpactSteps_SyntheticFixtureJudgesAllFour(t *testing.T) {
 // 三跑（目标各不相同，判的是不同一格）：
 //
 //	① `S-g`（契约态 · 4 条 gate 路径全接得上）⇒ 人面「会红」那一行里出现**现跑的 N**；
-//	② `agent/internal/enclosure/contract.go`（③ 命中 `S-b`：gate 里只有粗步表述）⇒ **不用拉真源**
-//	  就写「未接步」（没有候选就不跑 —— 也不编步数）；
-//	③ `scripts/gates/check-compat-manifest.py`（③ 命中 `S-a`：脚本在盘上但**没有一步调用它**）
-//	   ⇒ 必须写「未接步」，且理由是**有牙的那种**（本跑命令串里真没有它）。
+//	② `agent/internal/enclosure/contract.go`（③ 命中 `S-b`＋`S-g`：`S-b` 只有粗步表述、
+//	   `S-g` 带 `（CLI 门 …）` 门名）⇒ 同一跑里**既有候选也有粗步** ⇒ 默认档该写「未机检」
+//	   （**不是**「未接步」：有候选而贵项没拉是两件事），且仍**不编**步数；
+//	③ `core/cmd/zerg/check_compat_manifest.go`（③ 命中 `S-a`：gate 里写 `（CLI 门 check-compat-manifest）`）
+//	   ⇒ 按需档必须 **join 上那一步**（`scripts/gates/check-compat-manifest.py` 已随 M2 退役：
+//	   join 键 = `（CLI 门 …）` 的门名，`.go` 件路径不进步命令串）。
 func TestImpactSteps_LiveTruthSourceAndRedLine(t *testing.T) {
 	requireDeep(t) // 贵档闸 · 现读见本件头：ZERG_DEEP=1 才跑
 	root := repoRootFromCLI(t)
@@ -206,7 +209,10 @@ func TestImpactSteps_LiveTruthSourceAndRedLine(t *testing.T) {
 
 	// ⓪ 默认档（吃紧档）那一格：有候选但**不拉贵项** ⇒ 必须写「未机检」并给出 `--all`
 	//   （同一目标换档 ⇒ 两个不同的态；这一跑**不拉真源**，所以它也是「档位纪律」的现跑证据）。
-	rc, out, errb := runCapture("impact", "core/cmd/zerg/main.go")
+	// `--yes` 不可省（本件四跑都给）：`impact` 是 D2 档、默认档真写缓存件（`GAP-20260927-140` ①），
+	// 闸在 `writeGuardYes` ⇒ 缺它一律 rc=2、六层一层都不跑；本件读的是「会红」行 / 步名真源块，
+	// 少了 `--yes` 读到的是闸的拒因（`--dry-run` 不能替代：它提前 return，只出计划件）。
+	rc, out, errb := runCapture("impact", "core/cmd/zerg/main.go", "--yes")
 	if rc != 0 {
 		t.Fatalf("`impact core/cmd/zerg/main.go`（默认档）该退 0，实得 %d · stderr=%s", rc, errb)
 	}
@@ -219,7 +225,7 @@ func TestImpactSteps_LiveTruthSourceAndRedLine(t *testing.T) {
 	}
 
 	// ① 契约目标（**按需档 `--all`**）：人面「会红」那一行必须带**现跑的 N** + 门步（预测）。
-	rc, out, errb = runCapture("impact", "S-g", "--all")
+	rc, out, errb = runCapture("impact", "S-g", "--all", "--yes")
 	if rc != 0 {
 		t.Fatalf("`impact S-g` 该退 0，实得 %d · stderr=%s", rc, errb)
 	}
@@ -243,30 +249,36 @@ func TestImpactSteps_LiveTruthSourceAndRedLine(t *testing.T) {
 		}
 	}
 
-	// ② 粗步表述那一条（`S-b`）：没有可 join 的脚本路径 ⇒ 未接步，且**不拉真源**（默认档即可判）。
-	rc, out, errb = runCapture("impact", "agent/internal/enclosure/contract.go")
+	// ② 同一跑里既有候选（`S-g` 的 `（CLI 门 …）` 门名）也有粗步（`S-b`）：默认档该写「未机检」。
+	rc, out, errb = runCapture("impact", "agent/internal/enclosure/contract.go", "--yes")
 	if rc != 0 {
 		t.Fatalf("`impact agent/internal/enclosure/contract.go` 该退 0，实得 %d · stderr=%s", rc, errb)
 	}
 	red = lineOf(out, "预测会红：")
-	if !strings.Contains(red, "未接步") || !strings.Contains(red, "S-b") {
-		t.Errorf("粗步表述那一条该写「未接步 S-b」，实得 %q", red)
+	if !strings.Contains(red, "未机检") || !strings.Contains(red, "--all") {
+		t.Errorf("同跑里既有候选也有粗步 ⇒ 该写「未机检 + 按需档 --all」（`S-g` 有门名 ⇒ 不是「未接步」），实得 %q", red)
+	}
+	if strings.Contains(red, "门步：**未接步**") {
+		t.Errorf("那一跑有可 join 的候选（`S-g`）⇒ 不许写成「未接步」，实得 %q", red)
 	}
 	if stepCountRe.MatchString(red) {
-		t.Errorf("没有候选就不许编「本跑 N 步」（那一格该只写「未接步」的理由），实得 %q", red)
+		t.Errorf("没有候选就不许编「本跑 N 步」（那一格该只写「未机检」的理由），实得 %q", red)
 	}
 
-	// ③ 脚本在盘上但没一步调用它（`S-a` · 按需档）：未接步的理由必须是**有牙的那种**。
-	rc, out, errb = runCapture("impact", "scripts/gates/check-compat-manifest.py", "--all")
+	// ③ `（CLI 门 …）` 门名那一格（`S-a` · 按需档）：join 键 = 门名（`.go` 件路径不进步命令串）。
+	rc, out, errb = runCapture("impact", "core/cmd/zerg/check_compat_manifest.go", "--all", "--yes")
 	if rc != 0 {
-		t.Fatalf("`impact scripts/gates/check-compat-manifest.py` 该退 0，实得 %d · stderr=%s", rc, errb)
+		t.Fatalf("`impact core/cmd/zerg/check_compat_manifest.go` 该退 0，实得 %d · stderr=%s", rc, errb)
 	}
 	red = lineOf(out, "预测会红：")
-	if !strings.Contains(red, "未接步") || !strings.Contains(red, "S-a") {
-		t.Errorf("`S-a` 该写「未接步」，实得 %q", red)
+	if !strings.Contains(red, "兼容清单") {
+		t.Errorf("`S-a` 该 join 上「门㊺ 兼容清单…」（键 = `（CLI 门 check-compat-manifest）` 的门名），实得 %q", red)
 	}
-	if !strings.Contains(errb, "没有一步调用它") {
-		t.Errorf("未接步的理由该是「本跑 %d 步的命令串里没有出现它」（有牙的那种），stderr=%s", snap.Total, errb)
+	if strings.Contains(red, "门步：**未接步**") {
+		t.Errorf("`S-a` 已 join ⇒ 那一格不许再写「未接步」，实得 %q", red)
+	}
+	if !strings.Contains(errb, "check-compat-manifest ⇒ ") {
+		t.Errorf("stderr 的 join 块里该有 `S-a · check-compat-manifest ⇒ <那一步>` 那一行，stderr=%s", tailOf(errb, 12))
 	}
 	if !strings.Contains(red, fmt.Sprintf("本跑 %d 步", snap.Total)) {
 		t.Errorf("这一跑拉过真源 ⇒ 那一格该带本跑 %d 步，实得 %q", snap.Total, red)
@@ -284,8 +296,9 @@ func TestImpactSteps_SameOutputAndNoSideEffects(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("ZERG_STATE_DIR", state)
 
-	rc1, out1, _ := runCapture("impact", "S-g", "--all")
-	rc2, out2, errb2 := runCapture("impact", "S-g", "--all")
+	// 四跑都给 `--yes`：缺它一律 rc=2（D2 档闸），两跑「逐字相同」就成了「两条拒因相同」= 假绿。
+	rc1, out1, _ := runCapture("impact", "S-g", "--all", "--yes")
+	rc2, out2, errb2 := runCapture("impact", "S-g", "--all", "--yes")
 	if rc1 != rc2 {
 		t.Fatalf("同一口令两跑退码不同：%d vs %d", rc1, rc2)
 	}
@@ -295,8 +308,8 @@ func TestImpactSteps_SameOutputAndNoSideEffects(t *testing.T) {
 	if !strings.Contains(errb2, "步名真源与探针") {
 		t.Errorf("第二跑没有步名真源块 ⇒ 两跑不是同一条路：%s", errb2)
 	}
-	rc3, out3, _ := runCapture("impact", "S-g", "--json", "what,why,how,red")
-	rc4, out4, _ := runCapture("impact", "S-g", "--json", "what,why,how,red")
+	rc3, out3, _ := runCapture("impact", "S-g", "--json", "what,why,how,red", "--yes")
+	rc4, out4, _ := runCapture("impact", "S-g", "--json", "what,why,how,red", "--yes")
 	if rc3 != rc4 || out3 != out4 {
 		t.Errorf("机器面两跑不逐字相同（`M8`）：rc %d/%d", rc3, rc4)
 	}
@@ -319,5 +332,263 @@ func assertNoAuditWrites(t *testing.T, state string) {
 		if strings.Contains(name, "audit") || strings.Contains(name, "backfill") {
 			t.Errorf("只读面落了审计/回填件：%s（`impact` 不落审计 · 回填属 `B3`）", name)
 		}
+	}
+}
+
+// ── 本片 A：join 的门名键改成**整名相等**（前缀相撞不许错连）──────────────────────────
+
+// stepPrefixScript —— 合成门禁：两步，命令串分别是 `zerg gate check 门1` / `zerg gate check 门135`
+// （`门1` ⊂ `门135`：**子串口径必然错连**，整名口径必须互不连通）。
+const stepPrefixScript = `#!/usr/bin/env bash
+# 合成门禁（前缀相撞夹具）：2 步 · 只读两入口。
+names=("门P 前缀一（阻断）" "门P 前缀二（阻断）")
+cmds=("zerg gate check 门1" "zerg gate check 门135")
+case "${1:-}" in
+  --list)
+    echo "── 步骤清单（scope 模式 名称）──"
+    echo "   gates tri    门P 前缀一（阻断）"
+    echo "   gates tri    门P 前缀二（阻断）"
+    echo "共 2 步"
+    ;;
+  --emit-cmd)
+    hit=0
+    for i in "${!names[@]}"; do
+      case "${names[$i]}" in *"$2"*) echo "${cmds[$i]}"; hit=$((hit + 1)) ;; esac
+    done
+    if [ "${hit}" -eq 0 ]; then echo "✗ 步骤名里没有匹配 $2 的" >&2; exit 2; fi
+    ;;
+  *) echo "✗ 合成夹具只认 --list / --emit-cmd" >&2; exit 2 ;;
+esac
+`
+
+// stepPrefixRegistry —— 两条契约的 gate 各写一道门名（`门1` / `门135`）。
+const stepPrefixRegistry = `{
+  "schema": "zerg-contract-registry/1",
+  "entries": [
+    {"id": "S-p1", "name": "前缀相撞一", "truth": "core/p1.go", "gate": "core/p1.go（CLI 门 门1）",
+     "change_class": "B", "change_note": "合成"},
+    {"id": "S-p2", "name": "前缀相撞二", "truth": "core/p2.go", "gate": "core/p2.go（CLI 门 门135）",
+     "change_class": "B", "change_note": "合成"}
+  ]
+}`
+
+// stepPrefixRoot 合成仓（门禁脚本 + 登记表）。
+func stepPrefixRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, d := range []string{"scripts/gates", "core/internal/contract"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o755); err != nil {
+			t.Fatalf("合成目录造不出来：%v", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts", "gates", "precommit-gates.sh"), []byte(stepPrefixScript), 0o755); err != nil {
+		t.Fatalf("合成门禁脚本写不出来：%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "core", "internal", "contract", "registry.json"), []byte(stepPrefixRegistry), 0o644); err != nil {
+		t.Fatalf("合成契约登记表写不出来：%v", err)
+	}
+	return root
+}
+
+// TestImpactSteps_GateNameExactMatchNotPrefix —— **门名键按整名相等**：`门1` 只接连 `门1` 那一步，
+// 不许把 `门135` 连上（子串口径就会静默错连）。
+//
+// 负控（同一条断言的反面 · 有牙）：用**子串口径**（= 改前那一版，见
+// `zerg.ImpactStepContainsCaliberForTest`）重算同一批行 ⇒ 必须**多连一条** ⇒ 上面那条断言在
+// 旧口径下必红。若负控不多连（= 夹具没有前缀相撞），本测试同样判红（探针失去意义）。
+func TestImpactSteps_GateNameExactMatchNotPrefix(t *testing.T) {
+	root := stepPrefixRoot(t)
+
+	// 结构解析：门名取 `gate check` 后面那**一个** token（不是子串命中）。
+	if nm := zerg.ImpactStepCmdGateNameForTest("zerg gate check 门135"); nm != "门135" {
+		t.Fatalf("结构解析该取出 `门135`，实得 %q", nm)
+	}
+	if nm := zerg.ImpactStepCmdGateNameForTest("gofmt -l core"); nm != "" {
+		t.Fatalf("不是 `gate check` 的命令串该给空名，实得 %q", nm)
+	}
+	keys := zerg.ImpactStepJoinKeysForTest(stepPrefixRegistrySpec)
+	if len(keys) != 1 || keys[0].Kind != "cli" || keys[0].Value != "门1" {
+		t.Fatalf("`（CLI 门 门1）` 该解析出 1 条 cli 键（门1），实得 %+v", keys)
+	}
+
+	p := zerg.ImpactStepProjectionForTest(root, true, "S-p1", "S-p2")
+	if p.Status != "取值" {
+		t.Fatalf("合成件上该取到数，实得 status=%s · reason=%s", p.Status, p.Reason)
+	}
+	if got := strings.Join(p.ByID["S-p1"], ","); got != "门P 前缀一（阻断）" {
+		t.Errorf("`门1` 该只连上「门P 前缀一（阻断）」那一步，实得 %q（连上别的就是**前缀错连**）", got)
+	}
+	if got := strings.Join(p.ByID["S-p2"], ","); got != "门P 前缀二（阻断）" {
+		t.Errorf("`门135` 该只连上「门P 前缀二（阻断）」那一步，实得 %q", got)
+	}
+	if len(p.Steps) != 2 {
+		t.Errorf("两条契约各连一步 ⇒ 投影该 2 步（去重后），实得 %d：%v", len(p.Steps), p.Steps)
+	}
+	if strings.Contains(p.Line, "未接步") {
+		t.Errorf("两条都接上了 ⇒ 那一格不许写「未接步」，实得 %q", p.Line)
+	}
+
+	// 负控：子串口径（改前那一版）在**同一批行**上必须把 `门1` 连到两条 ⇒ 旧口径下上面那条断言必红。
+	rows := []zerg.ImpactStepRowForTest{
+		{Name: "门P 前缀一（阻断）", Cmd: "zerg gate check 门1"},
+		{Name: "门P 前缀二（阻断）", Cmd: "zerg gate check 门135"},
+	}
+	old := zerg.ImpactStepContainsCaliberForTest(rows, "门1")
+	if len(old) != 2 {
+		t.Fatalf("负控失效：子串口径该把 `门1` 错连到 **2** 步（`门1` ⊂ `门135`），实得 %d 条 %v —— "+
+			"夹具没有前缀相撞 ⇒ 这条探针没有牙", len(old), old)
+	}
+	if old[0] != "门P 前缀一（阻断）" || old[1] != "门P 前缀二（阻断）" {
+		t.Fatalf("负控名单不对：%v", old)
+	}
+	// 同一批行上整名口径必须只给 1 条（这就是实现里那一条判定）。
+	n := 0
+	for _, r := range rows {
+		if zerg.ImpactStepMatchesKeyForTest(r.Cmd, "cli", "门1") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("整名口径在 `门1` 上该只命中 1 步，实得 %d", n)
+	}
+}
+
+// stepPrefixRegistrySpec 上面夹具里 `S-p1` 的 gate 原文（取键那一格用自己的真源形态）。
+const stepPrefixRegistrySpec = "core/p1.go（CLI 门 门1）"
+
+// ── 本片 B：`covered_by_test`（五条 B 档契约）——接测试面，函数名机验 ─────────────────
+
+// stepTestModGoMod 合成 Go 模块（`go test -list` 的最小可跑面：没有外部依赖 ⇒ 不起网）。
+const stepTestModGoMod = "module zergfixture\n\ngo 1.22\n"
+
+// stepTestModMain 合成包（`package main` + 空 main：只为了让 `go test -list` 编得过）。
+const stepTestModMain = "package main\n\nfunc main() {}\n"
+
+// stepTestModTest 合成测试件：`TestAlpha` / `TestBeta` 真存在（`TestNotExist` **故意不存在**）。
+const stepTestModTest = `package main
+
+import "testing"
+
+func TestAlpha(t *testing.T) {}
+func TestBeta(t *testing.T)  {}
+`
+
+// stepTestRegistry `covered_by_test` 的四种形态（真名 / 带包前缀 / 假名 / 没写）。
+const stepTestRegistry = `{
+  "schema": "zerg-contract-registry/1",
+  "entries": [
+    {"id": "S-t1", "name": "测试面一", "truth": "core/t1.go", "gate": "（由 core: go test 覆盖）",
+     "change_class": "B", "change_note": "合成", "covered_by_test": ["TestAlpha"]},
+    {"id": "S-t2", "name": "测试面二", "truth": "core/t2.go", "gate": "（由 core: go test 覆盖）",
+     "change_class": "B", "change_note": "合成",
+     "covered_by_test": ["core/cmd/zerg#TestBeta", "TestAlpha"]},
+    {"id": "S-t3", "name": "假名", "truth": "core/t3.go", "gate": "（由 core: go test 覆盖）",
+     "change_class": "B", "change_note": "合成", "covered_by_test": ["core/cmd/zerg#TestNotExist"]},
+    {"id": "S-t4", "name": "没写测试", "truth": "core/t4.go", "gate": "（由 core: go test 覆盖）",
+     "change_class": "B", "change_note": "合成"},
+    {"id": "S-t5", "name": "部分未覆盖", "truth": "core/t5.go", "gate": "（由 core: go test 覆盖）",
+     "change_class": "B", "change_note": "合成", "covered_by_test": ["TestAlpha"],
+     "covered_by_test_gap": "合成：某一条判据没找到测试"}
+  ]
+}`
+
+// stepTestRoot 合成仓：门禁脚本（本档不该被拉）+ 登记表 + 一个真能跑 `go test -list` 的模块。
+func stepTestRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	dirs := []string{"scripts/gates", "core/internal/contract", "core/cmd/zerg"}
+	for _, d := range dirs {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o755); err != nil {
+			t.Fatalf("合成目录造不出来：%v", err)
+		}
+	}
+	write := func(rel, body string, mode os.FileMode) {
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(body), mode); err != nil {
+			t.Fatalf("%s 写不出来：%v", rel, err)
+		}
+	}
+	write("scripts/gates/precommit-gates.sh", stepPrefixScript, 0o755)
+	write("core/internal/contract/registry.json", stepTestRegistry, 0o644)
+	write("core/go.mod", stepTestModGoMod, 0o644)
+	write("core/cmd/zerg/main.go", stepTestModMain, 0o644)
+	write("core/cmd/zerg/x_test.go", stepTestModTest, 0o644)
+	return root
+}
+
+// TestImpactSteps_CoveredByTestMachineCheck —— `covered_by_test` 的机验（本片 B 的判据）：
+//
+//	① 函数名在 `go test -list '.*' <包>` 里查得到 ⇒ 那一格是 **已接（测试面）**（`Gate` 里没有 join 键
+//	  也能接上 —— 不是「未接步」，也不是假绿：机验面就是真跑那一条 `-list`）；
+//	② 函数名查不到 ⇒ **判红并点名**（`Status=不可机检` + 名字逐字进理由）；
+//	③ 没写 `covered_by_test` ⇒ 照旧「未接步」（不许拿粗步冒充）；
+//	④ 默认档（不带 `--all`）⇒ **未机检**（`go test -list` 也是贵项 ⇒ 与真源探针同一条预算纪律）；
+//	⑤ `covered_by_test_gap` 照实带出来（找到一半 ≠ 全覆盖）。
+func TestImpactSteps_CoveredByTestMachineCheck(t *testing.T) {
+	root := stepTestRoot(t)
+
+	// ① 查得到 ⇒ 已接（测试面）· 不带包前缀的那条走默认包 `core/cmd/zerg`。
+	p := zerg.ImpactStepProjectionForTest(root, true, "S-t1", "S-t2")
+	if p.Status != "测试面" {
+		t.Fatalf("两条都只有测试面接线 ⇒ status 该是「测试面」，实得 %s · reason=%s", p.Status, p.Reason)
+	}
+	if len(p.TestRed) != 0 {
+		t.Fatalf("真函数名不该判红：%v", p.TestRed)
+	}
+	if got := strings.Join(p.TestCovered["S-t1"], ","); got != "TestAlpha" {
+		t.Errorf("S-t1 该接上 `TestAlpha`，实得 %q", got)
+	}
+	if got := strings.Join(p.TestCovered["S-t2"], ","); got != "core/cmd/zerg#TestBeta,TestAlpha" {
+		t.Errorf("S-t2 该接上两条（带包前缀 + 默认包），实得 %q", got)
+	}
+	if p.TestRan <= 0 {
+		t.Errorf("机验必须真跑 `go test -list`（本跑包数该 > 0），实得 %d", p.TestRan)
+	}
+	if !strings.Contains(p.Line, "已接（测试面）") {
+		t.Errorf("人面那一格该写「已接（测试面）」，实得 %q", p.Line)
+	}
+	if !strings.Contains(p.Line, "TestAlpha") {
+		t.Errorf("人面那一格该点名函数（证据面），实得 %q", p.Line)
+	}
+	if stepCountRe.MatchString(p.Line) {
+		t.Errorf("没拉步表 ⇒ 不许编「本跑 N 步」，实得 %q", p.Line)
+	}
+	if strings.Contains(p.Line, "门步：**未接步**") {
+		t.Errorf("已接（测试面）的那几条不许再写「未接步」，实得 %q", p.Line)
+	}
+
+	// ② 假函数名 ⇒ 判红 + 点名（**不许**当覆盖到）。
+	pRed := zerg.ImpactStepProjectionForTest(root, true, "S-t3")
+	if pRed.Status != "不可机检" {
+		t.Fatalf("`covered_by_test` 写了查不到的函数名 ⇒ 必须判红（不可机检），实得 %s", pRed.Status)
+	}
+	if len(pRed.TestRed) == 0 || !strings.Contains(strings.Join(pRed.TestRed, " "), "TestNotExist") {
+		t.Errorf("判红必须**点名**那个查不到的函数（TestNotExist），实得 %v", pRed.TestRed)
+	}
+	if !strings.Contains(pRed.Line, "TestNotExist") || !strings.Contains(pRed.Line, "不可机检") {
+		t.Errorf("人面那一格也该点名 + 标不可机检，实得 %q", pRed.Line)
+	}
+	if strings.Contains(pRed.Line, "已接（测试面）") {
+		t.Errorf("判红的那一跑不许出现「已接（测试面）」，实得 %q", pRed.Line)
+	}
+
+	// ③ 没写 `covered_by_test` ⇒ 未接步（口径没被放宽）。
+	pNone := zerg.ImpactStepProjectionForTest(root, true, "S-t4")
+	if pNone.Status != "未拉" || !strings.Contains(pNone.Line, "未接步") {
+		t.Errorf("没写 `covered_by_test` 的条目该照旧「未接步」，实得 status=%s · %q", pNone.Status, pNone.Line)
+	}
+
+	// ④ 默认档：有测试面候选也**不拉**（贵项纪律不变）。
+	pCheap := zerg.ImpactStepProjectionForTest(root, false, "S-t1")
+	if pCheap.Status != "未机检" || !strings.Contains(pCheap.Line, "--all") {
+		t.Errorf("默认档遇上测试面候选该写「未机检 + --all」，实得 status=%s · %q", pCheap.Status, pCheap.Line)
+	}
+	if pCheap.TestRan != 0 {
+		t.Errorf("默认档一次 `go test -list` 都不许起，实得 %d 个包", pCheap.TestRan)
+	}
+
+	// ⑤ 未覆盖面照实带出（找到一半 ≠ 全覆盖）。
+	pGap := zerg.ImpactStepProjectionForTest(root, true, "S-t5")
+	if got := pGap.TestGap["S-t5"]; !strings.Contains(got, "没找到测试") {
+		t.Errorf("`covered_by_test_gap` 该照实带出来，实得 %q", got)
 	}
 }

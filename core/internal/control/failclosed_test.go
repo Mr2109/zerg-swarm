@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/agent"
@@ -174,6 +176,73 @@ func scanGateCheckCallSites(t *testing.T, root string) []gateCheckCallSite {
 	return out
 }
 
+// ── 全仓 gate.Check 调用点扫描：进程内单例（key = abs(root)）────────────────────
+//
+// 只治**取数据的方式**：两个用例（TestEveryGateCheckCallSiteIsRegistered /
+// TestDangerousChatToolsAreGated）读的是同一棵树、同一份正则、同一套排除表 ⇒
+// 一次 `go test` 里只该真走一遍（2026-10-27 现读：每次 3,285 项目录项 / 972 份读，
+// 暖态 ~25ms；阵列排队档 74ms/stat ⇒ 单次 ~4 分钟、两遍 ~8 分钟）。
+//
+// 规矩（照 check_exit_codes_scan_singleton_test.go 已落的样板）：
+//
+//	· 键 = **abs(root)**：换根必重算（树是只读的，所以没有 TTL/失效问题）；
+//	· 命中缓存给的是**同一份** sites 切片（不是重扫一遍再比），断言一字不动；
+//	· `calc` 记「真走树几次」，只给负控读 —— 免得缓存退化成「跨输入串味」而无人发现。
+type gateScanEntry struct {
+	once  sync.Once
+	sites []gateCheckCallSite
+	calc  int
+}
+
+var (
+	gateScanMu     sync.Mutex
+	gateScanByRoot = map[string]*gateScanEntry{}
+)
+
+// gateScanKey —— abs(root)；取不到绝对路径就退回原串（宁可少命中，不许多复用）。
+func gateScanKey(root string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		return abs
+	}
+	return root
+}
+
+// scanGateCheckCallSitesOnce 与 scanGateCheckCallSites 同签名、同结果，只在
+// 「同 abs(root) 只真走一遍」上有别。
+func scanGateCheckCallSitesOnce(t *testing.T, root string) []gateCheckCallSite {
+	t.Helper()
+	key := gateScanKey(root)
+	gateScanMu.Lock()
+	e := gateScanByRoot[key]
+	if e == nil {
+		e = &gateScanEntry{}
+		gateScanByRoot[key] = e
+	}
+	gateScanMu.Unlock()
+	e.once.Do(func() {
+		e.sites = scanGateCheckCallSites(t, root)
+		e.calc++
+	})
+	return e.sites
+}
+
+// gateScanCalcs —— 该 root 真走树几次（0 = 命中缓存）。负控读它。
+func gateScanCalcs(root string) int {
+	gateScanMu.Lock()
+	defer gateScanMu.Unlock()
+	if e := gateScanByRoot[gateScanKey(root)]; e != nil {
+		return e.calc
+	}
+	return 0
+}
+
+// gateScanForget —— 丢一个 root 的缓存（夹具被改写后要重扫时用）。
+func gateScanForget(root string) {
+	gateScanMu.Lock()
+	defer gateScanMu.Unlock()
+	delete(gateScanByRoot, gateScanKey(root))
+}
+
 // TestEveryGateCheckCallSiteIsRegistered —— **判据：凡有 `gate.Check("<名>"` 调用点的名字，
 // 必须在 rules.yaml 在册**（在册 = 判定命中某条规则，不是落到默认档）。
 //
@@ -189,7 +258,7 @@ func TestEveryGateCheckCallSiteIsRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("装载真规则表：%v", err)
 	}
-	sites := scanGateCheckCallSites(t, root)
+	sites := scanGateCheckCallSitesOnce(t, root)
 	if len(sites) == 0 {
 		t.Fatalf("空转：全仓扫不到任何 `gate.Check(\"…\"` 调用点（判据不可判）")
 	}
@@ -232,7 +301,7 @@ func TestDangerousChatToolsAreGated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("装载真规则表：%v", err)
 	}
-	sites := scanGateCheckCallSites(t, root)
+	sites := scanGateCheckCallSitesOnce(t, root)
 	for _, tool := range []string{"delete_file", "download"} {
 		var at []string
 		for _, s := range sites {
@@ -404,4 +473,72 @@ rules:
 	}
 	// 接口断言：它真的实现了 agent.ToolGater
 	var _ agent.ToolGater = (*AgentGate)(nil)
+}
+
+// TestGateCheckScanSingletonContract —— 单例的**负控**：键少一项 / 不失效 ⇒ 本件当场红。
+//
+// 为什么必须有它：把两次真扫换成一次缓存，是**唯一**一种「断言没改却判得更少」的风险 ——
+// 缓存串味（跨 root 复用）会让判据拿上一棵树的 sites 去断言下一棵树，恰好还是绿的。
+//
+// 三条牙口（每条都是「缓存失效」的替代事实，夹具**只建在 t.TempDir()**，不扫真仓）：
+//
+//	① 同 root 两次 ⇒ 真走树 **1** 次，且两次拿到的 sites **逐字相同**（命中不是重算）；
+//	② 换 root（另一棵夹具）⇒ 必须重算，且内容跟着变 ⇒ 证明 abs(root) 在键里；
+//	③ 回到原 root ⇒ 仍是**原来那份**（没被上个 root 串味），真走树次数仍 1。
+//
+// 哑化取证：把 gateScanKey 改成 `return "one"` ⇒ ② 第一条 `calc==1` 成立但 sites 仍是 alpha
+// ⇒ ③ 的 DeepEqual 当场红（「原 root 的缓存被上一个 root 串味」）。
+func TestGateCheckScanSingletonContract(t *testing.T) {
+	mk := func(name string) string {
+		// 夹具件**不参与编译**（只被静态扫描），所以 `gate.Check` 不必真有 gate 这个标识符 ——
+		// 但必须写成 `gate.Check(` 的字面形状：被扫的是**源码文本**，不是编译后的 AST。
+		dir := filepath.Join(t.TempDir(), "core", "fakepkg")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("造夹具 %s：%v", name, err)
+		}
+		src := "package fakepkg\n\nfunc f() {\n	gate.Check(\"" + name + "\", \"\", \"zerg\")\n}\n"
+		if err := os.WriteFile(filepath.Join(dir, "call.go"), []byte(src), 0o644); err != nil {
+			t.Fatalf("写夹具 %s：%v", name, err)
+		}
+		return filepath.Dir(filepath.Dir(dir)) // ⇒ 夹具根（其下有 core/）
+	}
+	rootA := mk("zz_alpha")
+	rootB := mk("zz_beta")
+	gateScanForget(rootA)
+	gateScanForget(rootB)
+	t.Cleanup(func() { gateScanForget(rootA); gateScanForget(rootB) })
+
+	// ① 同输入只走一遍，且给的是同一份内容
+	s1 := scanGateCheckCallSitesOnce(t, rootA)
+	if n := gateScanCalcs(rootA); n != 1 {
+		t.Fatalf("首扫后真走树次数=%d 应 1", n)
+	}
+	if len(s1) != 1 || s1[0].Name != "zz_alpha" {
+		t.Fatalf("夹具 A 应含 1 处 zz_alpha 调用点，得到 %#v", s1)
+	}
+	s1b := scanGateCheckCallSitesOnce(t, rootA)
+	if n := gateScanCalcs(rootA); n != 1 {
+		t.Fatalf("同 root 第二次仍真走了（次数=%d 应 1）：单例没生效", n)
+	}
+	if !reflect.DeepEqual(s1b, s1) {
+		t.Fatalf("命中给的不是同一份 sites：%#v ≠ %#v", s1b, s1)
+	}
+
+	// ② root 进键：换 root 必须重算，内容跟着变
+	s2 := scanGateCheckCallSitesOnce(t, rootB)
+	if n := gateScanCalcs(rootB); n != 1 {
+		t.Fatalf("换 root 后真走树次数=%d 应 1", n)
+	}
+	if len(s2) != 1 || s2[0].Name != "zz_beta" {
+		t.Fatalf("夹具 B 应含 1 处 zz_beta 调用点，得到 %#v（拿到上个 root 的结论？）", s2)
+	}
+
+	// ③ 回到原 root：不被上个 root 串味
+	s3 := scanGateCheckCallSitesOnce(t, rootA)
+	if n := gateScanCalcs(rootA); n != 1 {
+		t.Fatalf("回到原 root 又真走了（次数=%d 应仍 1）", n)
+	}
+	if !reflect.DeepEqual(s3, s1) {
+		t.Fatalf("原 root 的缓存被上个 root 串味：%#v ≠ %#v", s3, s1)
+	}
 }

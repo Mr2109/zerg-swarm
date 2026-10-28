@@ -500,7 +500,7 @@ func mkcpCheckExempt(entries []mkcpExempt) ([]string, map[string]int) {
 //   · 夹具全落**仓外**临时目录（`os.MkdirTemp`），跑完 `defer os.RemoveAll` 自回收（A 类：不泄漏）。
 // ══════════════════════════════════════════════════════════════════════════════
 
-const mkcpSelfWantCases = 18
+const mkcpSelfWantCases = 20
 
 const mkcpSelfTableHead = "文件	public	理由\n"
 
@@ -601,7 +601,7 @@ func mkcpSelfTest(stdout, stderr io.Writer) int {
 	}()
 
 	bad, total := 0, 0
-	caseF := func(tag, desc string, wantRC int, wantText []string, root string) (int, string) {
+	caseFN := func(tag, desc string, wantRC int, wantText, forbid []string, root string) (int, string) {
 		total++
 		rc, text := mkcpSelfRun(root)
 		var miss []string
@@ -610,7 +610,13 @@ func mkcpSelfTest(stdout, stderr io.Writer) int {
 				miss = append(miss, s)
 			}
 		}
-		ok := rc == wantRC && len(miss) == 0
+		var forbidden []string
+		for _, s := range forbid {
+			if strings.Contains(text, s) {
+				forbidden = append(forbidden, s)
+			}
+		}
+		ok := rc == wantRC && len(miss) == 0 && len(forbidden) == 0
 		if !ok {
 			bad++
 		}
@@ -622,8 +628,14 @@ func mkcpSelfTest(stdout, stderr io.Writer) int {
 		if len(miss) > 0 {
 			ms = mkcpPyListRepr(miss)
 		}
+		if len(forbidden) > 0 {
+			ms = ms + " · 命中禁出现字样 " + mkcpPyListRepr(forbidden)
+		}
 		fmt.Fprintf(stdout, "  %s %s %s\n       rc=%d（期望 %d）· 缺字样 %s\n", mark, tag, desc, rc, wantRC, ms)
 		return rc, text
+	}
+	caseF := func(tag, desc string, wantRC int, wantText []string, root string) (int, string) {
+		return caseFN(tag, desc, wantRC, wantText, nil, root)
 	}
 
 	fmt.Fprintln(stdout, "── 自检（合成夹具 · 仓外临时目录 · 不碰真目标）──")
@@ -700,6 +712,25 @@ func mkcpSelfTest(stdout, stderr io.Writer) int {
 		fx("r2a", fxo{exc: []string{"scripts/exportnames/plug.py"}, drop: []string{"scripts/exportnames/plug.py"}}))
 	caseF("成对②", "同一棵树把该件收进侧甲 ⇒ 回绿（与 R2-a 成对）", 0,
 		[]string{"R2-a 已跟踪且缺侧甲（= 判据⑥ 会红的那批的预演）：0 件", "全绿（rc=0）"}, fx("r2a-fixed", fxo{}))
+
+	// 顶层域（域 key = 空串）**成对两格**：`scripts/*.sh` 实测有件时，
+	//   ① 表里逐件登记着顶层件 ⇒ 必须绿，且域名印「顶层」、**不得**出现 `scripts//`（空域假红的相）；
+	//   ② 表里一件顶层件都没登记 ⇒ 仍 rc=1 且点名「顶层」（证明 R1-a 在顶层域上没被弄哑）。
+	topRow := "scripts/top-tool.sh	no	B 类：合成夹具（顶层件）\n"
+	caseFN("成对③·顶层", "表里登记了顶层件 + 顶层 glob 有件 ⇒ 绿（域名为「顶层」，不得印 `scripts//`）", 0,
+		[]string{"R1-a 门扫的域、表里一件都没登记：0 个", "R1-b 表登记的多余域（未登记豁免）：0 个",
+			"顶层", "全绿（rc=0）"},
+		[]string{"scripts//"},
+		fx("top-registered", fxo{tsv: []string{baseTSV + topRow},
+			files: cat(baseFiles, []string{"scripts/top-tool.sh"}),
+			exc:   cat(baseExcludes, []string{"scripts/top-tool.sh"}),
+			drop:  cat(baseExcludes, []string{"scripts/top-tool.sh"})}))
+	caseFN("负控·顶层真空域", "顶层件一件都没登记 ⇒ 仍 rc=1 且点名「顶层」（顶层域没被静音）", 1,
+		[]string{"R1-a 门扫的域、表里一件都没登记：1 个",
+			"顶层  ← `script_globs` 有 `scripts/*.sh|*.py`（实测 1 件），`公开标记.tsv` 里 0 行",
+			"违规 1 处（rc=1）"},
+		[]string{"scripts//"},
+		fx("top-gap", fxo{files: cat(baseFiles, []string{"scripts/top-tool.sh"})}))
 
 	fmt.Fprintln(stdout, "[防空绿档] 必须「构造就能复现」，且改正后必须退回绿（证明判据有牙齿、不是恒红/恒绿）")
 	caseF("防空绿①", "未跟踪件 + 两器都缺 ⇒ 点名预警（入库那一刻判据⑥ 才红的那一格）", 0,
@@ -895,6 +926,14 @@ func mkcpRunInner(out io.Writer, root, table, config, publishSh, mirrorLib, whit
 
 	// ── R1 域对拍 ────────────────────────────────────────────────────────────
 	aDoms, topFiles := mkcpTableDomains(rows)
+	// ★ 顶层件也是「域」，域 key = mkcpTop（空串）—— 与门侧 `scripts/*.sh|*.py` 同一把 key。
+	//   表侧原先把 `scripts/<件名>` 收进单独的 topFiles、**不**入 aDoms，门侧却把顶层 glob 折进
+	//   bDoms[mkcpTop] ⇒ 两侧 key 不对称：任何「实测有件的顶层 glob」都恒报 R1-a 空域假红
+	//   （即使表里逐件登记着；空域名的 `scripts//*.sh` 就是这把不对称露出来的相）。
+	//   修法：顶层件非空 ⇒ 按同一把 key 折进 aDoms。**顶层真缺口仍照报**（topFiles 空 ⇒ 无此 key）。
+	if len(topFiles) > 0 {
+		aDoms[mkcpTop] = topFiles
+	}
 	bDoms, emptyGlobs, bCounts, err := mkcpGlobDomains(root, globs)
 	if err != nil {
 		return err
@@ -1040,25 +1079,18 @@ func mkcpRunInner(out io.Writer, root, table, config, publishSh, mirrorLib, whit
 	fmt.Fprintf(out, "门覆盖面：%s（script_globs %d 条 · 域 %d 个 · 空指 glob %d 条）\n",
 		config, len(globs), len(bDoms), len(emptyGlobs))
 	fmt.Fprintf(out, "\n══ R1 域对拍（域 = `scripts/<域>/` 的第二段）══\n")
-	fmt.Fprintf(out, "  表侧域（%d）：%s\n", len(aDoms), mkcpJoinOr(aSorted, " · ", "（空）"))
+	fmt.Fprintf(out, "  表侧域（%d）：%s\n", len(aDoms), mkcpJoinOr(mkcpDomLabels(aSorted), " · ", "（空）"))
 	bsorted := []string{}
 	for d := range bDoms {
 		bsorted = append(bsorted, d)
 	}
 	sort.Strings(bsorted)
-	bshow := make([]string, len(bsorted))
-	for i, d := range bsorted {
-		if d == mkcpTop {
-			bshow[i] = "顶层"
-		} else {
-			bshow[i] = d
-		}
-	}
+	bshow := mkcpDomLabels(bsorted)
 	fmt.Fprintf(out, "  门侧域（%d）：%s\n", len(bDoms), strings.Join(bshow, " · "))
 	fmt.Fprintf(out, "  %s R1-a 门扫的域、表里一件都没登记：%d 个%s\n",
-		mkcpMark(len(r1a) > 0), len(r1a), mkcpSuffixList(r1a))
+		mkcpMark(len(r1a) > 0), len(r1a), mkcpSuffixList(mkcpDomLabels(r1a)))
 	fmt.Fprintf(out, "  %s R1-b 表登记的多余域（未登记豁免）：%d 个%s\n",
-		mkcpMark(len(r1b) > 0), len(r1b), mkcpSuffixList(r1b))
+		mkcpMark(len(r1b) > 0), len(r1b), mkcpSuffixList(mkcpDomLabels(r1b)))
 	fmt.Fprintf(out, "  · 登记豁免域（不入退码 · 逐条写在 EXEMPT_DOMAINS）：%d 个%s\n",
 		len(exemptMap), mkcpSuffixListKeys(exemptMap))
 	if len(exemptDangle) > 0 {
@@ -1070,20 +1102,21 @@ func mkcpRunInner(out io.Writer, root, table, config, publishSh, mirrorLib, whit
 	}
 	if len(gap) > 0 {
 		fmt.Fprintf(out, "  · 覆盖缺口（**只报数 · 不入退码**）：门侧 %d 个域不在 `check-public-marks.py` 的 9 域面（DOMAINS）"+
-			"内 ⇒ 该域件的「漏登记」今天无人管：%s\n", len(gap), strings.Join(gap, " · "))
+			"内 ⇒ 该域件的「漏登记」今天无人管：%s\n", len(gap), strings.Join(mkcpDomLabels(gap), " · "))
 	}
 	if len(r1a) > 0 {
 		items := []string{}
 		for _, d := range r1a {
-			items = append(items, fmt.Sprintf("%s  ← `script_globs` 有 `scripts/%s/*.sh|*.py`（实测 %d 件），`公开标记.tsv` 里 0 行",
-				d, d, bCounts[d]))
+			items = append(items, fmt.Sprintf("%s  ← `script_globs` 有 %s（实测 %d 件），`公开标记.tsv` 里 0 行",
+				mkcpDomLabel(d), mkcpDomGlobDesc(d), bCounts[d]))
 		}
 		dump("R1-a 点名（门扫这个域、表里一件都没登记 ⇒ 补表 或 从 globs 撤掉该域 · 不许放宽本判据 ✗）", items, "")
 	}
 	if len(r1b) > 0 {
 		items := []string{}
 		for _, d := range r1b {
-			items = append(items, fmt.Sprintf("%s  ← 表里 %d 行 `scripts/%s/…`，`script_globs` 里 0 条", d, len(aDoms[d]), d))
+			items = append(items, fmt.Sprintf("%s  ← 表里 %d 行 %s，`script_globs` 里 0 条",
+				mkcpDomLabel(d), len(aDoms[d]), mkcpDomTableDesc(d)))
 		}
 		dump("R1-b 点名（表登记了这个域、门不扫它 ⇒ 补 `script_globs` 或按域豁免登记表写明为什么）", items, "")
 	}
@@ -1424,6 +1457,38 @@ func mkcpSuffixList(list []string) string {
 		return ""
 	}
 	return "　" + strings.Join(list, " · ")
+}
+
+// ── 域 key → 显示名（顶层域的 key 是**空串** · 直接印会变成空名字或 `scripts//…`）──────────
+func mkcpDomLabel(d string) string {
+	if d == mkcpTop {
+		return "顶层"
+	}
+	return d
+}
+
+func mkcpDomLabels(list []string) []string {
+	out := make([]string, len(list))
+	for i, d := range list {
+		out[i] = mkcpDomLabel(d)
+	}
+	return out
+}
+
+// mkcpDomGlobDesc：门侧 glob 的显示口径（顶层无第二段 ⇒ **不能**拼成 `scripts//*.sh`）。
+func mkcpDomGlobDesc(d string) string {
+	if d == mkcpTop {
+		return "`scripts/*.sh|*.py`"
+	}
+	return "`scripts/" + d + "/*.sh|*.py`"
+}
+
+// mkcpDomTableDesc：表侧行口径（同一条理由）。
+func mkcpDomTableDesc(d string) string {
+	if d == mkcpTop {
+		return "`scripts/*.sh|*.py`（顶层件）"
+	}
+	return "`scripts/" + d + "/…`"
 }
 
 func mkcpSuffixListKeys(m map[string]int) string {

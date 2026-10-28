@@ -368,8 +368,8 @@ func cmdUIStart(inv *invocation, stdout, stderr io.Writer) int {
 	// ③ 脱离会话启动（起不来也照脚本继续 —— 睡 4 秒回读，无 PID 即走失败支）。
 	_ = uiStartLaunch(bin, root, logPath, env)
 
-	// ④ 睡 4 秒回读（脚本 `sleep 4`）。
-	time.Sleep(4 * time.Second)
+	// ④ 睡 4 秒回读（脚本 `sleep 4`）。时长由 `uiStartWait` 给（缺省 4s 一字不变）。
+	time.Sleep(uiStartWait())
 	if pids := zergUIPids(bin); len(pids) > 0 {
 		pid := pids[0]
 		ppid, _ := uiStartPsRaw(pid, "-o", "ppid=")
@@ -383,6 +383,34 @@ func cmdUIStart(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "❌ UI 启动失败——日志尾部:\n")
 	uiStartTailTo(logPath, 8, stderr)
 	return exitFail
+}
+
+// uiStartWaitDefault —— ④ 回读前的等待缺省值：脚本 `sleep 4` 的**逐字等价**（4s，一字不变）。
+const uiStartWaitDefault = 4 * time.Second
+
+// uiStartWaitEnv —— **测试旋钮**（非命令面 · ✗ 不进 `zerg help`）：把 ④ 的等待调小，免测试白付 12s。
+const uiStartWaitEnv = "ZERG_UI_START_WAIT"
+
+// uiStartWait —— ④ 的等待时长 = `ZERG_UI_START_WAIT`（`time.ParseDuration` 语法：`0`／`5ms`／`4s`），
+// **未设 ⇒ 4s**。
+//
+// ★ 只在**这一处读取**（cmdUIStart 的 ④ 行）；缺省路径与脚本 `sleep 4` 逐字节同（该 env 不设时
+// 行为、耗时、三面输出全部不变 —— 生产不设 env 即旧行为）。
+// ★ 非法值（解析不了 / 负数）⇒ **静默退回缺省**，不报错、不改退码、不动 stdout/stderr：
+//   - 旋钮只作用于「等多久」这一个非结论量 ⇒ 给它新开一条报错／退码臂，等于给 `zerg ui start` 长
+//     出**生产面**没有的第三个失败模式，还得让金标三面为它加档（本案铁律 = 三面逐字不变）；
+//   - 打错值（如 `4sec`）退回 4s 是**保守**方向（等更久，不是提前回读）⇒ 不会让「UI 已起」被判成失败。
+//     ⇒ 定 `rc=2` 反而**破坏**「不设 env 与改前逐字节同」的更强约束（错值也走 command 面 ⇒ 新文案）。
+func uiStartWait() time.Duration {
+	v := strings.TrimSpace(os.Getenv(uiStartWaitEnv))
+	if v == "" {
+		return uiStartWaitDefault
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return uiStartWaitDefault
+	}
+	return d
 }
 
 // uiStartGateMain —— `cmdUIStart` 的 **inproc 同签名包装入口**（与 `gateCheckGoEntry` 表值

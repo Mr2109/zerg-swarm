@@ -22,6 +22,7 @@ package main_test
 import (
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -164,19 +165,128 @@ func budgetPushCap(sec float64) func(m map[string]any) {
 	}
 }
 
-// ---- ① 降级必须留痕（正控：真仓现跑）-------------------------------------------------------
+// impactLayerOf 在层表里按层序取那一行（取不到 ⇒ ok=false —— 「没有这一行」不当「状态合格」看）。
+func impactLayerOf(rows []zerg.ImpactLayerViewForTest, seq string) (zerg.ImpactLayerViewForTest, bool) {
+	for _, r := range rows {
+		if r.Seq == seq {
+			return r, true
+		}
+	}
+	return zerg.ImpactLayerViewForTest{}, false
+}
 
-// TestImpactBudget_TraceAlwaysNamesRuntime —— 判据① 的**正控**：真仓两档各跑一次，
-// `meta.layers_not_run[]` 恒在 `runtime`，层表恒六行，没跑的层逐条点名；两档都**不降级**。
+// ---- ① 降级必须留痕（正控：真仓镜像根 · 上限钉 3600s）-----------------------------------------
+
+// impactNoDegradeRootCompilable —— 「降级**不可能**发生」的根：真仓**可编译**镜像 + 上限钉 `pinSec`。
+//
+// 为什么不直接用 `impactNoDegradeRoot`（`cli_impact_layers_test.go:372` ⇒ `budgetMirror`）：那是
+// **整目录软链**镜像。`cmd/go` 的 `./...` 展开**不穿软链目录**、`go:embed` 也**不收软链件**
+// （`cannot embed irregular file`）⇒ 镜像上 ① `go list ./...` rc=1、② `no main packages`，
+// charged 只剩 ④ 的 0.3–0.9s。后果是「不降级」在那棵树上**恒真**：把钉值改回 9.992、
+// load1 压到 20，本件仍 PASS（2026-10-27 实测）—— 那不是判据，是**换了个地方的假绿**。
+// ⇒ 这里把 `core/**` 铺成**真目录 + 文件级软链**（`./...` 走得到、`.go` 照读），`go:embed` 目标
+// 用**真拷贝**（软链 = irregular file ⇒ 编译面读不到），只把契约件换成钉值那一份 ⇒ ①② 回到
+// 真取数（① `go build ./...` 5–14s、② `callgraph -algo rta ./...` 全图 82 万行），
+// charged 回到真量级（② 6–8s + ④ 真检索），「不降级」才是有内容的判定。
+// 只有 `core/**` 与读侧目录在镜像里；写侧一律走 `ZERG_STATE_DIR`（调用方给 `t.TempDir()`）。
+func impactNoDegradeRootCompilable(t *testing.T, pinSec float64) string {
+	t.Helper()
+	real := repoRootFromCLI(t)
+	root := t.TempDir()
+	for _, d := range []string{".git", "agent", "config", "data", "deploy", "docs", "gateway", "mcp",
+		"publish", "scripts", "shared", "styles", "tools", "ui", "vendor", "wall"} {
+		src := filepath.Join(real, d)
+		if _, err := os.Stat(src); err != nil {
+			continue
+		}
+		if err := os.Symlink(src, filepath.Join(root, d)); err != nil {
+			t.Fatalf("镜像根的 %s 软链造不出来：%v", d, err)
+		}
+	}
+	err := filepath.WalkDir(filepath.Join(real, "core"), func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil // 读不到的分支不铺（不是「没有」，是这一层不管）
+		}
+		rel, rerr := filepath.Rel(real, p)
+		if rerr != nil {
+			return nil
+		}
+		dst := filepath.Join(root, rel)
+		if d.IsDir() {
+			return os.MkdirAll(dst, 0o755)
+		}
+		return os.Symlink(p, dst)
+	})
+	if err != nil {
+		t.Fatalf("镜像根的 core/ 铺不出来：%v", err)
+	}
+	// `go:embed` 点到的资产必须是**真件**（软链 ⇒ irregular file ⇒ 整包编译面读不到）。
+	for _, dir := range []string{"core/internal/contract", "core/internal/compat", "core/internal/store/zdb/migrations"} {
+		srcDir := filepath.Join(real, filepath.FromSlash(dir))
+		ents, rerr := os.ReadDir(srcDir)
+		if rerr != nil {
+			continue
+		}
+		for _, e := range ents {
+			if e.IsDir() {
+				continue
+			}
+			b, rerr := os.ReadFile(filepath.Join(srcDir, e.Name()))
+			if rerr != nil {
+				continue
+			}
+			dst := filepath.Join(root, filepath.FromSlash(dir), e.Name())
+			_ = os.Remove(dst) // 先断软链：写在软链上会**改真仓那一件**
+			if err := os.WriteFile(dst, b, 0o644); err != nil {
+				t.Fatalf("镜像根写 %s 失败：%v", dst, err)
+			}
+		}
+	}
+	// 只换这一件：契约件换成「上限钉 high」的那一份（其余键一字不动 ⇒ 与契约件对拍照旧成立）。
+	raw := budgetContractFix(t, func(m map[string]any) {
+		capm, ok := m["cap"].(map[string]any)
+		if !ok {
+			t.Fatalf("真契约件里没有 `cap` 那一格")
+		}
+		fxm, ok := capm["上限定值"].(map[string]any)
+		if !ok {
+			t.Fatalf("真契约件里没有 `cap.上限定值` 那一格（钉值无处落）")
+		}
+		fxm["值秒"] = pinSec
+	})
+	budgetPath := filepath.Join(root, "core", "internal", "contract", "impact-budget.json")
+	_ = os.Remove(budgetPath)
+	if err := os.WriteFile(budgetPath, raw, 0o644); err != nil {
+		t.Fatalf("镜像根写契约件失败：%v", err)
+	}
+	return root
+}
+
+// TestImpactBudget_TraceAlwaysNamesRuntime —— 判据① 的**正控**：真仓镜像根（**上限钉 3600s**）上两档各跑一次，
+// `meta.layers_not_run[]` 恒在 `runtime`，层表恒六行，没跑的层逐条点名；两档都**不降级**（硬判 · 不许「判不了」）。
 func TestImpactBudget_TraceAlwaysNamesRuntime(t *testing.T) {
 	requireDeep(t) // 贵档闸 · 现读见本件头：ZERG_DEEP=1 才跑
-	root := repoRootFromCLI(t)
+	// ★ 「两档都不该降级」这一格**不许**挂在「此刻机器快不快」上（2026-10-27 实测）：
+	//   原先这里跑的是**真仓默认上限**（`repoRootFromCLI` ⇒ 契约件已定值 9.992s）。整机负载一高，
+	//   `charged`（② 6.5s + ③④）就越线 ⇒ 降级照实发生，而下面那条断言原先遇到「层② 已越上限之半」
+	//   只 `t.Logf` 一行读数就放过 ⇒ 这一格**退化成「判不了」**，绿 = 没判（**假绿**），比红更危险。
+	//   这不是偶发：② 现在中位 6.5s（> 契约件在册 4.996s）⇒ 「越上限之半」是**每次**，不是例外。
+	// ⇒ 改跑**降级不可能发生**的根：`impactNoDegradeRootCompilable`（真仓可编译镜像 + 定值 3600s）。
+	//   判的还是同一棵真语料、同一个件、同一批断言；变的是「机器忙闲」从判据里被摘出去了。
+	// ★ 判据一格**不放宽**：`Degraded` 那一格由「记一行读数后放过」改成**硬判红**（见下方）。
+	// ★ 降级面**不在这里重复**：由 `TestImpactBudget_DegradeUnderPressedCap`（压上限 0.0005s ⇒ 必降级）
+	//   与 `TestImpactLayers_PublicLineThreePieces` 的 ⑤ 分支**确定性**覆盖「跳过必须被看见」。
+	const pinSec = 3600.0
+	root := impactNoDegradeRootCompilable(t, pinSec)
 	t.Setenv("ZERG_REPO", root)
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
 	tgt := "core/cmd/zerg/main.go"
 
 	// CLI 通路（证明这一块真的挂在 `zerg impact` 的 stderr 上 · 只跑一次省时）。
-	rc, _, errb := runCapture("impact", tgt)
+	// ★ `--yes` 不可省：`impact` 是 D2 档、默认档真写缓存件（`GAP-20260927-140` ①），
+	// 闸在 `writeGuardYes`（2026-10-09 `eeb8f9dc1` 加）—— 不给就 rc=2、六层一层都不跑，
+	// 本件读到的是「缺 --yes」而不是预算块。（`--dry-run` 不能替代：它提前 return，只出计划件。）
+	rc, _, errb := runCapture("impact", tgt, "--yes")
 	if rc != 0 {
 		t.Fatalf("默认档 ⇒ 期望 rc=0，得到 %d · stderr=%s", rc, tail(errb, 400))
 	}
@@ -199,9 +309,25 @@ func TestImpactBudget_TraceAlwaysNamesRuntime(t *testing.T) {
 		if err := judgeImpactBudgetTrace(view.Block, view.Layers); err != nil {
 			t.Fatalf("%s ⇒ 判据① 破：%v", tc.name, err)
 		}
+		// ★ 上限钉是否**真生效**先立住：钉值没读到（镜像根没把契约件换掉 / 定值那一格写坏）⇒
+		//   这一格又回到「看机器快不快」上 ⇒ 必须先红，而不是在默认上限下继续判。
+		if !view.Run.Armed || view.Run.CapSec < pinSec/2 {
+			t.Fatalf("%s ⇒ 上限没钉住（armed=%v · cap=%.3fs，期望 ≈%.0fs）—— "+
+				"`impactNoDegradeRootCompilable` 的契约件替换没生效，本件会退化成「看机器忙闲」",
+				tc.name, view.Run.Armed, view.Run.CapSec, pinSec)
+		}
+		// ★ 树**可编译**先立住（这一格防的是「换了个地方的假绿」）：① 必须是「取值」。
+		//   镜像树编译不了时 ①② 会静默退成空读数（① 反向包 0 个 / ② `no main packages`），
+		//   charged 掉到 1s 以下 ⇒ 上限再低也不越线 ⇒ 下面「不降级」那一格就恒真了。
+		if lay, ok := impactLayerOf(view.Layers, "①"); !ok || lay.Status != "取值" {
+			t.Fatalf("%s ⇒ ① 编译层不是「取值」（实得 %+v）—— 镜像树编译不了，「不降级」会变成恒真", tc.name, lay)
+		}
+		// ★ 硬判（**不再有「判不了」这一档**）：上限钉在 3600s ⇒ 本跑不可能越线 ⇒ 降级只能来自
+		//   产品退化或钉值失效。原先这里遇到「层② 已越上限之半」只记一行读数就放过 —— 那是假绿。
 		if view.Run.Degraded {
-			t.Errorf("%s ⇒ 真仓两档都**不该降级**（上限来自实测分布 · 本跑实得上限 %.3fs）：%s",
-				tc.name, view.Run.CapSec, view.Run.Trigger)
+			t.Errorf("%s ⇒ 上限已钉 %.0fs（本跑 %.3fs），「两档都**不该降级**」是确定性断言，本跑却降级了："+
+				"已计时 %.3fs ≥ 上限 %.3fs · 触发点：%s",
+				tc.name, pinSec, view.Run.CapSec, view.Run.Charged, view.Run.CapSec, view.Run.Trigger)
 		}
 		if !strings.Contains(view.Block, "式①") || !strings.Contains(view.Block, "式②") {
 			t.Errorf("%s ⇒ 预算块里该把**两式**都打出来（判据④「只落两式」）：%s", tc.name, tail(view.Block, 600))
@@ -260,7 +386,9 @@ func TestImpactBudget_DegradeUnderPressedCap(t *testing.T) {
 		t.Helper()
 		t.Setenv("ZERG_REPO", root)
 		t.Setenv("ZERG_STATE_DIR", t.TempDir())
-		rc, out, errb := runCapture("impact", tgt, "--all")
+		// ★ `--yes` 不可省（同件头 ① 处）：这是**真跑**而不是干跑 —— 缺了就 rc=2，
+		// 「降级改不改退码」这一格会退化成「2 与 2 相等」的假绿，判据② 整条失去落点。
+		rc, out, errb := runCapture("impact", tgt, "--all", "--yes")
 		v, err := zerg.ImpactLayersForTest(root, tgt, true)
 		if err != nil {
 			t.Fatalf("跑链失败（%s）：%v", root, err)
@@ -746,7 +874,9 @@ func TestImpactBudget_LayerRowsKeepShape(t *testing.T) {
 		}
 	}
 	// 结论面：人面三行（stdout）与层表结论行在两跑里都要在（形状不变的另一半）。
-	rc, out, errOut := runCapture("impact", rel)
+	// ★ `--yes` 不可省：此处 `ZERG_REPO` 已切到**压上限的镜像根**（上面 `t.Setenv`），
+	// 缺 `--yes` ⇒ rc=2，「降级之后人面三行还在不在」这一格根本没被执行到 —— 红因是闸，不是形状。
+	rc, out, errOut := runCapture("impact", rel, "--yes")
 	if rc != 0 {
 		t.Fatalf("真仓默认档该 rc=0，实得 %d · %s", rc, tail(errOut, 300))
 	}

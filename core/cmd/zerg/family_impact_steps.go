@@ -9,8 +9,10 @@
 //	· 探针 = `bash scripts/gates/precommit-gates.sh --emit-cmd '<全名>'`（`R45` 已拍：
 //	  **全名 + 恰好命中 1 条**；子串口径会一次打 **4** 条：`gofmt`；负控 = 塞一个不存在的名字
 //	  ⇒ **必须 `rc=2`**）；
-//	· join 的**真同源键 = 脚本路径**（`registry.json` 的 `gate` 字段 ↔ 步**命令串**里的同名脚本）；
-//	  join 不到的契约条目**必须明写「未接步」**（不许拿 `go test` 一类粗步冒充 ✗）。
+//	· join 的**真同源键**（两种令牌形态）：脚本**路径**（存量 `.py` / `.sh` 门）或
+//	  `（CLI 门 <门名>）` 的**门名**（M2 后门件全是 `.go`，步命令串写的是 `zerg gate check <门名>`）——
+//	  `registry.json` 的 `gate` 字段 ↔ 步**命令串**；join 不到的契约条目**必须明写「未接步」**
+//	  （不许拿 `go test` 一类粗步冒充 ✗）。
 //
 // 三条口径（照任务单逐字）：
 //
@@ -71,6 +73,56 @@ var impactStepListLineRe = regexp.MustCompile(`^(\S+)\s+(\S+)\s+(.+?)\s*$`)
 // impactGateScriptTokenRe —— 从 `gate` 字段里**机械**取「脚本路径」（后缀 `.py` / `.sh`）。
 // 只取带 `/` 的 token（`check-x.py` 这种裸名**不算**路径 —— 与设计 v1.5 的「真同源键 = 脚本路径」同一口径）。
 var impactGateScriptTokenRe = regexp.MustCompile(`[A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:py|sh)`)
+
+// impactGateCLINameRe —— **新令牌形态**：`（CLI 门 check-compat-manifest）` 里那道门的**名字**。
+// M2 后门件全是 `.go`，而步命令串是 `zerg gate check <门名>`（**不出现 `.go` 路径**）⇒
+// join 的键只能是门名：拿 `.go` 件路径去 join 恒 0 命中（本跑 15 条契约 0 条可 join 的真因）。
+//
+// ★ 结构解析（本片）：**左右括号都必须在**，名字取到右括号/空白为止。改前那一版只认
+// `CLI 门\s+<名字>`（不要求右括号）⇒ 门名后面跟什么都算名字的一部分。
+var impactGateCLINameRe = regexp.MustCompile(`（\s*CLI 门\s+([^\s（）()]+)\s*）`)
+
+// impactStepGateCheckRe —— 步**命令串**里 `zerg gate check <门名>` 的**结构解析**（取门名那一格）。
+//
+// ★ 本片把 join 从 `Contains` 改成**整名相等**：子串口径下 `门1` 会把 `门135` 那一步也连上
+// （`门1` ⊂ `门135`）⇒ 静默错连。这里只认「`gate check` 后面紧接的那**一个** token」，
+// 与 `（CLI 门 …）` 取出的名字做**整名**比（不是子串）。
+var impactStepGateCheckRe = regexp.MustCompile(`(?:^|[\s;&|(])gate\s+check\s+([^\s;&|()]+)`)
+
+// join 键的两种形态（`path` = 存量 `.py`/`.sh` 门脚本路径 · `cli` = M2 后 `（CLI 门 …）` 门名）。
+const (
+	impactJoinKindPath = "path"
+	impactJoinKindCLI  = "cli"
+)
+
+// impactJoinKey 一条 join 键。**形态必须跟着走**：路径键按「命令串里出现该路径」匹配（原口径不动），
+// 门名键按**整名相等**匹配（子串会静默错连）。
+type impactJoinKey struct {
+	Kind  string
+	Value string
+}
+
+// impactStepCmdGateName 从步命令串里**结构**取门名（`zerg gate check <门名>`）；不是那条命令 ⇒ 空串。
+func impactStepCmdGateName(cmd string) string {
+	if m := impactStepGateCheckRe.FindStringSubmatch(cmd); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// impactStepMatchesKey 一步是否调用一个 join 键（**两条口径**，逐键按形态走）：
+//
+//	· `path`：命令串里**出现**该路径（存量 `.py`/`.sh` 门件 —— 原口径一字未改）；
+//	· `cli` ：命令串里 `gate check` 的门名与键**整名相等**（不是子串 —— 前缀相撞必须互不连通）。
+func impactStepMatchesKey(cmd string, k impactJoinKey) bool {
+	switch k.Kind {
+	case impactJoinKindCLI:
+		nm := impactStepCmdGateName(cmd)
+		return nm != "" && nm == k.Value
+	default:
+		return strings.Contains(cmd, k.Value)
+	}
+}
 
 // impactStepRow —— 一步（名字**逐字**取自 `--list` 现跑那一列）。
 type impactStepRow struct {
@@ -283,21 +335,205 @@ func impactStepTableProbe(root string, t *impactStepTable) {
 	t.ProbeCost = time.Since(beg)
 }
 
-// impactStepScriptTokens 从 `gate` 字段里**机械**取脚本路径（后缀 `.py` / `.sh` 且带 `/`）。
-// 这是 `S-*` 一族的 gate 字段形态决定的：门脚本一族写路径（`scripts/gates/check-x.py`），
-// 而 `S-b`/`S-c`/`S-d`/`S-h` 写的是「由 `X`: go test 覆盖」一类**粗步表述** ⇒ 取不到路径
-// ⇒ 那几条**只能**写「未接步」（不许拿粗步冒充 ✗）。
-func impactStepScriptTokens(gate string) []string {
-	out := []string{}
+// impactStepJoinKeys 从 `gate` 字段里**机械**取 join 键（**两种令牌形态**，形态跟着键走）：
+//
+//	· 旧形态 = 脚本**路径**（后缀 `.py` / `.sh` 且带 `/`）：门脚本一族写路径
+//	  （`scripts/gates/check-x.py`）—— 合成夹具与存量脚本门走这条；
+//	· 新形态 = `（CLI 门 <门名>）` 里的**门名**：M2 之后门件全是 `.go`，而步的命令串写的是
+//	  `zerg gate check <门名>`（**不出现 `.go` 路径**）⇒ 拿 `.go` 件路径去 join **恒 0 命中**
+//	  （本跑 15 条契约 0 条可 join 的真因）⇒ 键取门名。
+//
+// 而 `S-b`/`S-h`..`S-o` 写的是「由 `X`: go test 覆盖」一类**粗步表述**：两种形态都没有
+// ⇒ 仍**只能**写「未接步」（不许拿粗步冒充 ✗）；那五条（`S-b`/`S-c`/`S-d`/`S-n`/`S-o`）
+// 本片改为按登记表的 `covered_by_test` **接到测试面**（见 `impactTestCoveredOf`）。
+func impactStepJoinKeys(gate string) []impactJoinKey {
+	out := []impactJoinKey{}
 	seen := map[string]bool{}
 	for _, tok := range impactGateScriptTokenRe.FindAllString(gate, -1) {
-		if !strings.Contains(tok, "/") || seen[tok] {
+		if !strings.Contains(tok, "/") || seen[impactJoinKindPath+"\x00"+tok] {
 			continue
 		}
-		seen[tok] = true
-		out = append(out, tok)
+		seen[impactJoinKindPath+"\x00"+tok] = true
+		out = append(out, impactJoinKey{Kind: impactJoinKindPath, Value: tok})
+	}
+	for _, m := range impactGateCLINameRe.FindAllStringSubmatch(gate, -1) {
+		if m[1] == "" || seen[impactJoinKindCLI+"\x00"+m[1]] {
+			continue
+		}
+		seen[impactJoinKindCLI+"\x00"+m[1]] = true
+		out = append(out, impactJoinKey{Kind: impactJoinKindCLI, Value: m[1]})
 	}
 	return out
+}
+
+// impactRegistryCoveredOf 现读契约登记表的 `id ⇒ covered_by_test[]`（**同一份真源** `registry.json`）。
+// 本格是**测试面**接线：gate 字段只有「由 `X`: go test 覆盖」一类粗步表述的条目，用它点名
+// **具体的测试函数**（`pkg#Func`；省略 `pkg` ⇒ 默认 `core/cmd/zerg`）。
+// 同时取 `covered_by_test_gap`（**照实标的未覆盖面**：写清楚「哪一条判据没找到测试」）——
+// 它不参与机验，只跟着块打出来（不许把「找到一半」当「全覆盖」）。
+// 读不到 ⇒ 报错（「读不到」不当「没有」）。
+func impactRegistryCoveredOf(root string) (map[string][]string, map[string]string, error) {
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(impactRegistryRel)))
+	if err != nil {
+		return nil, nil, err
+	}
+	var doc struct {
+		Entries []struct {
+			ID               string   `json:"id"`
+			CoveredByTest    []string `json:"covered_by_test"`
+			CoveredByTestGap string   `json:"covered_by_test_gap"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, nil, fmt.Errorf("%s 解不开：%v", impactRegistryRel, err)
+	}
+	out := map[string][]string{}
+	gaps := map[string]string{}
+	for _, e := range doc.Entries {
+		if strings.TrimSpace(e.ID) == "" {
+			continue
+		}
+		if len(e.CoveredByTest) > 0 {
+			out[e.ID] = append([]string{}, e.CoveredByTest...)
+		}
+		if g := strings.TrimSpace(e.CoveredByTestGap); g != "" {
+			gaps[e.ID] = g
+		}
+	}
+	return out, gaps, nil
+}
+
+// impactTestPkgRef —— 一条 `covered_by_test` 的解析结果（包目录 / `go test` 的包参数 / 函数名）。
+type impactTestPkgRef struct {
+	Dir  string // 模块目录（含 go.mod）
+	Arg  string // `go test -list` 的包参数（`./cmd/zerg` 这种）
+	Func string // 测试函数名（**整名**比 —— 不许子串）
+}
+
+// impactTestPkgOf 把 `core/cmd/zerg#TestX` 拆成（模块目录, 包参数, 函数名）。
+// 省略 `#` 之后的包前缀 ⇒ 默认 `core/cmd/zerg`（本仓 `go test` 判据面最集中的那一个包）。
+// 模块目录 = 仓根下**含 `go.mod`** 的那一段（`core` / `agent` / `shared`）—— 不另抄一张表：
+// 盘上没有 `go.mod` 就不是模块，取不到就报「取不到」（不许猜）。
+func impactTestPkgOf(root, spec string) (impactTestPkgRef, error) {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return impactTestPkgRef{}, fmt.Errorf("空值")
+	}
+	pkgRel, fn := "core/cmd/zerg", spec
+	if i := strings.Index(spec, "#"); i >= 0 {
+		pkgRel, fn = strings.TrimSpace(spec[:i]), strings.TrimSpace(spec[i+1:])
+	}
+	if fn == "" {
+		return impactTestPkgRef{}, fmt.Errorf("`%s` 里没有函数名", spec)
+	}
+	if strings.ContainsAny(fn, " 	/\\()[]{}") {
+		return impactTestPkgRef{}, fmt.Errorf("`%s` 的函数名不是单个标识符", fn)
+	}
+	pkgRel = strings.Trim(strings.ReplaceAll(pkgRel, "\\", "/"), "/")
+	seg := strings.SplitN(pkgRel, "/", 2)[0]
+	if seg == "" {
+		return impactTestPkgRef{}, fmt.Errorf("`%s` 的包路径是空的", spec)
+	}
+	dir := filepath.Join(root, seg)
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err != nil {
+		return impactTestPkgRef{}, fmt.Errorf("`%s` 的模块目录 `%s` 没有 go.mod", spec, seg)
+	}
+	rest := strings.TrimPrefix(pkgRel, seg)
+	if rest == "" {
+		rest = "/."
+	}
+	return impactTestPkgRef{Dir: dir, Arg: "." + rest, Func: fn}, nil
+}
+
+// impactGoTestListFuncs 现跑 `go test -list '.*' <包>` ⇒ 该包里**真实存在**的测试函数名集合。
+// 这就是本片「`covered_by_test` 里的函数名必须查得到」的那一条判据的**唯一取值面**：
+// 不读文件、不做静态推断（`_test.go` 里写了个 `func TestX` 但编译不过的件也必须红）。
+// 取不到（编译不过 / go 起不来）⇒ 返回原因 ⇒ 判「不可机检」（**不当「没有」**）。
+func impactGoTestListFuncs(dir, arg string) (map[string]bool, string, error) {
+	out, errb, code, err := impactRunIn(dir, "go", "test", "-list", ".*", arg)
+	if err != nil {
+		return nil, "", fmt.Errorf("`go test -list '.*' %s` 起不来（%v）", arg, err)
+	}
+	if code != 0 {
+		return nil, "", fmt.Errorf("`go test -list '.*' %s` 退码 %d（%s）", arg, code, impactFirstLine(strings.TrimSpace(out+"\n"+errb)))
+	}
+	set := map[string]bool{}
+	for _, ln := range strings.Split(out, "\n") {
+		t := strings.TrimSpace(ln)
+		if t == "" || !strings.HasPrefix(t, "Test") {
+			continue
+		}
+		if i := strings.IndexAny(t, " 	"); i >= 0 {
+			t = t[:i]
+		}
+		set[t] = true
+	}
+	return set, "", nil
+}
+
+// impactTestCovered —— 一段 `covered_by_test` 的机验结果（**三态不许混**）。
+type impactTestCovered struct {
+	ByID map[string][]string // id ⇒ 查得到的函数（原名 `pkg#Func` · 保序；整条 id 全查得到才进）
+	Red  []string            // 判红点名（函数查不到 / 包取不到 —— 带原因）
+	Ran  int                 // 真跑了几个包的 `go test -list`（同一包只跑一次）
+}
+
+// impactTestListEntry 一个包的 `go test -list` 结果（`Err` 非空 ⇒ 取不到 ⇒ 那一格不许当「没有」）。
+type impactTestListEntry struct {
+	Funcs map[string]bool
+	Err   string
+}
+
+// impactTestCoveredOf 把登记表里的 `covered_by_test` 逐条**现查**：函数名必须在
+// `go test -list '.*' <包>` 的输出里**逐字出现**（整名，不是子串）。查不到 ⇒ 进 `Red`
+// 并**点名**（本片判据：不许把「名字对不上」当「覆盖到了」）。
+//
+// 成本纪律：同一包**只跑一次** `go test -list`（`cache` 由调用方给 ⇒ 一次投影一份缓存）。
+func impactTestCoveredOf(root string, ids []string, declared map[string][]string, cache map[string]impactTestListEntry) impactTestCovered {
+	c := impactTestCovered{ByID: map[string][]string{}}
+	for _, id := range ids {
+		specs := declared[id]
+		if len(specs) == 0 {
+			continue
+		}
+		ok := []string{}
+		clean := true
+		for _, spec := range specs {
+			ref, err := impactTestPkgOf(root, spec)
+			if err != nil {
+				c.Red = append(c.Red, fmt.Sprintf("%s · `%s` 解析不了（%v）", id, spec, err))
+				clean = false
+				continue
+			}
+			key := ref.Dir + "\x00" + ref.Arg
+			e, hit := cache[key]
+			if !hit {
+				set, _, lerr := impactGoTestListFuncs(ref.Dir, ref.Arg)
+				e = impactTestListEntry{Funcs: set}
+				if lerr != nil {
+					e = impactTestListEntry{Err: lerr.Error()}
+				}
+				cache[key] = e
+				c.Ran++
+			}
+			if e.Err != "" {
+				c.Red = append(c.Red, fmt.Sprintf("%s · `%s` 取不到（%s）", id, spec, e.Err))
+				clean = false
+				continue
+			}
+			if !e.Funcs[ref.Func] {
+				c.Red = append(c.Red, fmt.Sprintf("%s · `%s` 在 `go test -list '.*' %s`（%d 个测试函数）里**查不到**",
+					id, spec, ref.Arg, len(e.Funcs)))
+				clean = false
+				continue
+			}
+			ok = append(ok, spec)
+		}
+		if clean && len(ok) == len(specs) {
+			c.ByID[id] = ok
+		}
+	}
+	return c
 }
 
 // impactRegistryGatesOf 现读契约登记表的 `id ⇒ gate`（**同一份真源** `registry.json` ——
@@ -339,7 +575,7 @@ type impactStepJoinRow struct {
 
 // impactStepProjection —— 「会红」那一行里**门步**那一格的取值（**三态不许混**）。
 type impactStepProjection struct {
-	Status    string // 取值 / 未拉 / 不可机检 / 空
+	Status    string // 取值 / 测试面 / 未拉 / 不可机检 / 空
 	Reason    string // 为什么是这一态（人面直接打）
 	Total     int    // 本跑 N 步（`--list` 自报 · **不是常量**）
 	HeadSHA   string
@@ -361,6 +597,13 @@ type impactStepProjection struct {
 	NegRC     int
 	NegRan    bool
 	Cands     int
+	// ── 测试面（本片）：`registry.json` 的 `covered_by_test` 机验结果 ──────────────
+	TestCovered map[string][]string // 契约 id ⇒ 机验通过的函数（`pkg#Func` · 保序）
+	TestRed     []string            // 机验**判红**并点名的条目（函数查不到 / 包取不到）
+	TestCands   int                 // 声明了 `covered_by_test`、且**没有**可 join 键的条数（默认档「有候选」）
+	TestRan     int                 // 本跑 `go test -list` 跑过的包数（同一包只跑一次）
+	TestCost    time.Duration
+	TestGap     map[string]string // id ⇒ 登记表自陈的**未覆盖面**（照实标 · 不参与机验）
 }
 
 // impactStepProjectionNotRun 干跑那一档用的投影（**未机检** —— 不拉真源，照实说为什么）。
@@ -383,15 +626,18 @@ func impactStepProjectionNotRun() impactStepProjection {
 // 「把最贵的那一块**无条件**塞进每一次取数」⇒ 真源探针走**按需档 `--all`**（既有全局布尔，
 // 不新造旗标名）。这一格的三态：有候选 + 默认档 = **未机检**（不是「没有」）· `--all` = 取值 ·
 // 没有候选 = **未接步**（那个判定不用拉真源 ⇒ 默认档就能给）。
-func impactStepProjectionCostly(cands int) impactStepProjection {
+func impactStepProjectionCostly(cands, testCands int) impactStepProjection {
 	return impactStepProjection{
 		Status: "未机检",
 		Reason: fmt.Sprintf("真源探针是**贵项**（`--list` 现跑会先跑整套门禁自检 · 本机 8.3–9.5s —— "+
 			"比最贵的层 `callgraph -algo rta` 3.5–3.8s 还贵一档）⇒ 按 §4.4 **走按需档**："+
-			"`zerg impact <目标> --all`（本跑有 %d 条可 join 的脚本路径 ⇒ 本档**故意不编步名**：宁少报不猜报）", cands),
-		ByID:     map[string][]string{},
-		Unjoined: map[string]string{},
-		Cands:    cands,
+			"`zerg impact <目标> --all`（本跑有 %d 条可 join 的键（脚本路径 / `（CLI 门 …）` 门名）"+
+			"+ %d 条 `covered_by_test` 测试面接线 ⇒ 本档**故意不编步名**、也不跑 `go test -list`：宁少报不猜报）",
+			cands, testCands),
+		ByID:      map[string][]string{},
+		Unjoined:  map[string]string{},
+		Cands:     cands,
+		TestCands: testCands,
 	}
 }
 
@@ -399,15 +645,19 @@ func impactStepProjectionCostly(cands int) impactStepProjection {
 //
 // 五步，逐条对应判据：
 //
-//	① 候选 = 各条 `gate` 里的**脚本路径**（机械取 · **不用拉真源** ⇒ 默认档就能判「没有门脚本路径」）；
-//	② 没有候选 ⇒ **未接步**（那些条目的 gate 只有粗步表述 —— 判据④ 的这一格在默认档就给）；
+//	① 候选 = 各条 `gate` 里的 **join 键**（脚本路径 / `（CLI 门 <门名>）` · 机械取 · **不用拉真源**
+//	   ⇒ 默认档就能判「没有可 join 的键」）；没有键但有 `covered_by_test` ⇒ 另一条候选（测试面）；
+//	② 两种候选都没有 ⇒ **未接步**（那些条目的 gate 只有粗步表述、登记表也没写测试 —— 判据④ 的这一格在默认档就给）；
 //	③ 有候选而档位是**默认档**（`pull=false`）⇒ **未机检**：真源探针是贵项，走 §4.4 按需档 `--all`
 //	  （**不许**把「没跑」写成「没有」—— 那是两件事）；
 //	④ 按需档：拉真源（`--list` 现跑 ⇒ 本跑步数 + `head_sha` + 工作树是否脏）+ 逐名探针；
-//	⑤ join：某条候选路径出现在**哪些步的命令串**里 ⇒ 那些步名就是投影（真同源键 = 脚本路径）；
-//	  接不上 ⇒ 「未接步」（**有牙的那种**：本跑命令串里真没有它）。
+//	⑤ join：某条候选键出现在**哪些步的命令串**里 ⇒ 那些步名就是投影（路径键按出现、门名键按**整名相等**）；
+//	  接不上 ⇒ 「未接步」（**有牙的那种**：本跑命令串里真没有它）；接不上但有 `covered_by_test`
+//	  ⇒ 现跑 `go test -list '.*' <包>` **机验函数名**：查得到 ⇒ **已接（测试面）**（诚实信号，不是假绿）·
+//	  查不到 ⇒ **判红并点名**（`p.TestRed`）。
 func impactStepProjectionOf(root string, ids []string, pull bool) impactStepProjection {
-	p := impactStepProjection{ByID: map[string][]string{}, Unjoined: map[string]string{}}
+	p := impactStepProjection{ByID: map[string][]string{}, Unjoined: map[string]string{},
+		TestCovered: map[string][]string{}}
 	ids = impactStepSortedUniq(ids)
 	if len(ids) == 0 {
 		p.Status = "空"
@@ -420,43 +670,72 @@ func impactStepProjectionOf(root string, ids []string, pull bool) impactStepProj
 		p.Reason = fmt.Sprintf("契约登记表读不到（%v）⇒ 判不了「哪些步会红」", err)
 		return p
 	}
-	type candPath struct{ id, path string }
-	cands := []candPath{}
+	declared, testGaps, cerr := impactRegistryCoveredOf(root)
+	if cerr != nil {
+		p.Status = "不可机检"
+		p.Reason = fmt.Sprintf("契约登记表的 `covered_by_test` 读不到（%v）⇒ 判不了「哪些条目接到了测试面」", cerr)
+		return p
+	}
+	if p.TestGap == nil {
+		p.TestGap = map[string]string{}
+	}
+	for id, g := range testGaps {
+		for _, want := range ids {
+			if want == id {
+				p.TestGap[id] = g
+			}
+		}
+	}
+	type candKey struct {
+		id  string
+		key impactJoinKey
+	}
+	cands := []candKey{}
+	testOnly := 0
 	for _, id := range ids {
 		g, ok := gates[id]
 		if !ok {
 			p.Unjoined[id] = "不在册（登记表里没有这条 id）"
 			continue
 		}
-		toks := impactStepScriptTokens(g)
-		if len(toks) == 0 {
-			p.Unjoined[id] = "gate 字段里**没有门脚本路径**（只有「由 `X`: go test 覆盖」一类粗步表述 —— " +
-				"不许拿粗步冒充具体步名 ✗）"
+		keys := impactStepJoinKeys(g)
+		if len(keys) == 0 {
+			if len(declared[id]) > 0 {
+				testOnly++ // 有 `covered_by_test` ⇒ 测试面候选（默认档也算「有候选」）
+				continue
+			}
+			p.Unjoined[id] = "gate 字段里**没有门脚本路径**、也没有 `（CLI 门 …）` 门名，登记表也**没有 `covered_by_test`**" +
+				"（只有「由 `X`: go test 覆盖」一类粗步表述 —— 不许拿粗步冒充具体步名 ✗，也不许把「没写测试」当「有测试」）"
 			p.Joins = append(p.Joins, impactStepJoinRow{ID: id, Unwhy: p.Unjoined[id]})
 			continue
 		}
-		for _, tk := range toks {
-			cands = append(cands, candPath{id: id, path: tk})
+		for _, k := range keys {
+			cands = append(cands, candKey{id: id, key: k})
 		}
 	}
-	p.Cands = len(cands)
-	if len(cands) == 0 {
+	p.Cands, p.TestCands = len(cands), testOnly
+	if len(cands) == 0 && testOnly == 0 {
 		idsLeft := []string{}
 		for id := range p.Unjoined {
 			idsLeft = append(idsLeft, id)
 		}
 		sort.Strings(idsLeft)
 		p.Status = "未拉"
-		p.Reason = "**未接步** —— " + strings.Join(idsLeft, ",") + "（`gate` 里**没有门脚本路径**：不许拿 `go test` " +
-			"一类粗步冒充 ✗）· 真源探针**不拉**（没有可 join 的候选就不编「本跑 N 步」这个数）"
+		p.Reason = "**未接步** —— " + strings.Join(idsLeft, ",") + "（`gate` 里**没有门脚本路径**、也没有 `（CLI 门 …）` 门名，" +
+			"登记表也**没有 `covered_by_test`**：不许拿 `go test` 一类粗步冒充 ✗）· 真源探针**不拉**（没有可 join 的候选就不编「本跑 N 步」这个数）"
 		return p
 	}
 	beg := time.Now()
 	if !pull {
 		// 默认档：候选有了，但真源探针是贵项 ⇒ 不拉、不编（**不许**把「没跑」写成「没有」）。
-		c := impactStepProjectionCostly(p.Cands)
+		c := impactStepProjectionCostly(p.Cands, p.TestCands)
 		c.Joins = p.Joins
 		return c
+	}
+	// 只有测试面候选（没有任何可 join 的键）⇒ **不拉步表**（`--list` 那 8.3–9.5s 省掉）：
+	// 这一跑要判的是「函数名查不查得到」，不是步名。
+	if len(cands) == 0 {
+		return impactStepProjectionTestOnly(root, p, ids, declared, beg)
 	}
 	t := impactStepTablePull(root)
 	p.Table, p.ListCost = t, t.ListCost
@@ -471,12 +750,12 @@ func impactStepProjectionOf(root string, ids []string, pull bool) impactStepProj
 	p.ProbeCost, p.Probed, p.Resolved, p.Ambiguous = t.ProbeCost, t.Probed, t.Resolved, t.Ambiguous
 	p.NegRC, p.NegRan = t.NegRC, t.NegRan
 	for _, c := range cands {
-		row := impactStepJoinRow{ID: c.id, Path: c.path}
+		row := impactStepJoinRow{ID: c.id, Path: c.key.Value}
 		for _, r := range t.Rows {
 			if r.Cmd == "" {
 				continue
 			}
-			if strings.Contains(r.Cmd, c.path) {
+			if impactStepMatchesKey(r.Cmd, c.key) {
 				row.Steps = append(row.Steps, r.Name)
 				if row.CmdHead == "" {
 					row.CmdHead = impactFirstLine(r.Cmd)
@@ -485,7 +764,7 @@ func impactStepProjectionOf(root string, ids []string, pull bool) impactStepProj
 		}
 		if len(row.Steps) == 0 {
 			row.Unwhy = fmt.Sprintf("gate 里的 `%s` 在**本跑 %d 步的命令串**里没有出现（没有一步调用它）%s",
-				c.path, t.Total, impactStepAmbNote(t))
+				c.key.Value, t.Total, impactStepAmbNote(t))
 			if _, ok := p.Unjoined[c.id]; !ok {
 				p.Unjoined[c.id] = row.Unwhy
 			}
@@ -493,6 +772,31 @@ func impactStepProjectionOf(root string, ids []string, pull bool) impactStepProj
 			p.ByID[c.id] = impactStepAppendUniq(p.ByID[c.id], row.Steps...)
 		}
 		p.Joins = append(p.Joins, row)
+	}
+	// 测试面那一档：`covered_by_test` 的条目**现查函数名**（只在按需档 ⇒ 与真源探针同一条预算纪律）。
+	// 判红的条目先落 `p.TestRed`，收尾时整跑判「不可机检」（**不许**在红的同时给「已接」）。
+	needTest := []string{}
+	for _, id := range ids {
+		if len(declared[id]) > 0 && len(p.ByID[id]) == 0 {
+			needTest = append(needTest, id)
+		}
+	}
+	if len(needTest) > 0 {
+		tbeg := time.Now()
+		cov := impactTestCoveredOf(root, needTest, declared, map[string]impactTestListEntry{})
+		p.TestRan, p.TestCost = cov.Ran, time.Since(tbeg)
+		p.TestRed = cov.Red
+		for id, fns := range cov.ByID {
+			p.TestCovered[id] = fns
+			delete(p.Unjoined, id) // 已接（测试面）⇒ 不再算「未接步」
+		}
+	}
+	if len(p.TestRed) > 0 {
+		p.Status = "不可机检"
+		p.Reason = "`covered_by_test` **机验判红**：" + strings.Join(p.TestRed, " · ") +
+			"（函数名必须在 `go test -list '.*' <包>` 里查得到 —— 查不到即红，不许当覆盖到）"
+		p.Cost = time.Since(beg)
+		return p
 	}
 	// 投影集合：按**排序后的契约 id** 走（定序 ⇒ 两跑逐字相同），逐名去重。
 	stepSeen := map[string]bool{}
@@ -511,6 +815,35 @@ func impactStepProjectionOf(root string, ids []string, pull bool) impactStepProj
 	}
 	p.Probes = t.Probed
 	p.Status = "取值"
+	p.Cost = time.Since(beg)
+	return p
+}
+
+// impactStepProjectionTestOnly 只有测试面候选（`gate` 里没有可 join 的键）的那一档：
+// 不拉步表（省掉 `--list` 那 8.3–9.5s），只现查 `covered_by_test` 的函数名。
+// 查得到 ⇒ `Status = 测试面`（**已接（测试面）**）；查不到 ⇒ `不可机检` + 点名（红）。
+func impactStepProjectionTestOnly(root string, p impactStepProjection, ids []string,
+	declared map[string][]string, beg time.Time) impactStepProjection {
+	needTest := []string{}
+	for _, id := range ids {
+		if len(declared[id]) > 0 {
+			needTest = append(needTest, id)
+		}
+	}
+	cov := impactTestCoveredOf(root, needTest, declared, map[string]impactTestListEntry{})
+	p.TestRan, p.TestCost = cov.Ran, time.Since(beg)
+	p.TestRed = cov.Red
+	p.TestCovered = cov.ByID
+	if len(cov.Red) > 0 {
+		p.Status = "不可机检"
+		p.Reason = "`covered_by_test` **机验判红**：" + strings.Join(cov.Red, " · ") +
+			"（函数名必须在 `go test -list '.*' <包>` 里查得到 —— 查不到即红，不许当覆盖到）"
+		return p
+	}
+	p.Status = "测试面"
+	p.Reason = fmt.Sprintf("`gate` 里没有可 join 的键 ⇒ **不拉步表**（不编「本跑 N 步」）；"+
+		"%d 条按 `covered_by_test` **已接（测试面）**（%d 个包的 `go test -list '.*'` 现查得到 · 耗时 %s）",
+		len(p.TestCovered), p.TestRan, p.TestCost.Round(time.Millisecond).String())
 	p.Cost = time.Since(beg)
 	return p
 }
@@ -556,20 +889,33 @@ func impactStepAppendUniq(dst []string, in ...string) []string {
 	return dst
 }
 
-// impactStepLineText 「会红」那一行里**门步**那一格的文本（三态：取值 / 未接步 / 不可机检）。
+// impactStepLineText 「会红」那一行里**门步**那一格的文本（三态：取值 / 测试面 / 未接步 / 不可机检）。
 // 措辞纪律：这一格是**预测**（§7.8 只预测不真跑）⇒ 明写「预测」，**不许写成「必红」** ✗。
 func impactStepLineText(p impactStepProjection) string {
 	switch p.Status {
-	case "取值":
+	case "取值", "测试面":
 		head := "门步（**预测** · §7.8 只预测不真跑 · 逐名 `--emit-cmd '<全名>'` 恰好 1 条 ✓）"
-		body := ""
-		if len(p.Steps) > 0 {
+		var body string
+		switch {
+		case len(p.Steps) > 0:
 			body = strings.Join(p.Steps, " · ")
-		} else {
+		case len(p.TestCovered) > 0:
+			body = "**已接（测试面）** —— " + impactStepTestCoveredText(p)
+		default:
 			body = "**没接上任何一步**（原因逐条在 stderr 的步名真源块）"
 		}
-		tail := fmt.Sprintf(" · 真源 `--list` 现跑 · 本跑 %d 步 · head_sha=%s · 工作树=%s",
-			p.Total, dashIfEmpty(p.HeadSHA), p.Dirty)
+		tail := ""
+		if p.Status == "测试面" {
+			// 测试面那一档**没拉步表** ⇒ 一个步数都不编（「本跑 N 步」这一格照实缺席）。
+			tail = " · 真源 `--list` **未拉**（`gate` 里没有可 join 的键 ⇒ 不编「本跑 N 步」）" +
+				" · 测试面机验 = `go test -list '.*' <包>` 现跑"
+		} else {
+			tail = fmt.Sprintf(" · 真源 `--list` 现跑 · 本跑 %d 步 · head_sha=%s · 工作树=%s",
+				p.Total, dashIfEmpty(p.HeadSHA), p.Dirty)
+			if len(p.TestCovered) > 0 {
+				tail += " · **已接（测试面）**：" + impactStepTestCoveredText(p)
+			}
+		}
 		if len(p.Unjoined) > 0 {
 			ids := []string{}
 			for id := range p.Unjoined {
@@ -579,11 +925,25 @@ func impactStepLineText(p impactStepProjection) string {
 			tail += " · **未接步**：" + strings.Join(ids, ",") + "（原因逐条在 stderr 的步名真源块 —— 不许拿粗步冒充）"
 		}
 		return head + "：" + body + tail
-	case "未拉": // 没有可 join 的候选（`gate` 里全是粗步表述）⇒ 明写「未接步」，步数一个不编
+	case "未拉": // 没有可 join 的候选（`gate` 里全是粗步表述、登记表也没写测试）⇒ 明写「未接步」，步数一个不编
 		return "门步：" + p.Reason
 	default: // 未机检 / 不可机检 / 空
 		return "门步：**" + impactStepStatusLabel(p.Status) + "**（" + p.Reason + "）"
 	}
+}
+
+// impactStepTestCoveredText 测试面接线的可读一句（id ⇒ 函数名 · 定序 ⇒ 两跑逐字相同）。
+func impactStepTestCoveredText(p impactStepProjection) string {
+	ids := []string{}
+	for id := range p.TestCovered {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, id+" ← `"+strings.Join(p.TestCovered[id], "` · `")+"`")
+	}
+	return strings.Join(parts, " · ")
 }
 
 // impactStepStatusLabel 三态的措辞（**不许把「没跑」写成「没有」**）。
@@ -591,6 +951,8 @@ func impactStepStatusLabel(status string) string {
 	switch status {
 	case "未机检":
 		return "未机检"
+	case "测试面":
+		return "已接（测试面）"
 	case "空":
 		return "不适用（本条没有可 join 的契约条目）"
 	default:
@@ -610,7 +972,7 @@ func emitImpactStepBlock(w io.Writer, p impactStepProjection) {
 	case "取值":
 		fmt.Fprintf(w, "  本跑：%s · 解析 %d 条 · 工作树=%s · `--list` 耗时 %s\n",
 			p.Table.Detail, len(p.Table.Rows), p.Dirty, p.ListCost.Round(time.Millisecond).String())
-		fmt.Fprintf(w, "  层规（本件口径）：head_sha=%s · 取数时刻=%s · 档位=默认档（真源探针只在**有可 join 的脚本路径**时才拉）\n",
+		fmt.Fprintf(w, "  层规（本件口径）：head_sha=%s · 取数时刻=%s · 档位=默认档（真源探针只在**有可 join 的键**（脚本路径 / 门名）时才拉）\n",
 			dashIfEmpty(p.HeadSHA), p.At)
 		fmt.Fprintf(w, "  探针：逐名 `--emit-cmd '<全名>'` 本跑 %d 条（恰好 1 条 %d · 名字不唯一 %d · 取不到 %d）· "+
 			"耗时 %s（并行池 %d · **只读**：`--emit-cmd` 在整套自检之前就 `exit 0`，不跑任何步骤）\n",
@@ -625,7 +987,7 @@ func emitImpactStepBlock(w io.Writer, p impactStepProjection) {
 			fmt.Fprintf(w, "  判据②（负控）：**未跑**（连负控都没跑 ⇒ 上面那几条也别当结论）\n")
 		}
 		fmt.Fprintf(w, "  判据①（正控）：投影出的每个步名都过「恰好命中 1 条」—— 本跑投影 %d 步\n", len(p.Steps))
-		fmt.Fprintf(w, "  join（真同源键 = **脚本路径**：`%s` 的 `gate` ↔ 步**命令串**里的同名脚本）：\n", impactRegistryRel)
+		fmt.Fprintf(w, "  join（真同源键 = **脚本路径**（存量 `.py`/`.sh` 门）或 **`（CLI 门 …）` 门名**（M2 后门件全是 `.go` ⇒ 步命令串里只有门名）：`%s` 的 `gate` ↔ 步**命令串**）：\n", impactRegistryRel)
 		for _, j := range p.Joins {
 			if len(j.Steps) == 0 {
 				fmt.Fprintf(w, "    %s · %s ⇒ **未接步**：%s\n", j.ID, j.Path, j.Unwhy)
@@ -649,12 +1011,17 @@ func emitImpactStepBlock(w io.Writer, p impactStepProjection) {
 		} else {
 			fmt.Fprintf(w, "  不可机检（照实标）：0 条（本跑每个步名都过了判据①）\n")
 		}
+		emitImpactStepTestBlock(w, p)
+	case "测试面":
+		fmt.Fprintf(w, "  本跑：**已接（测试面）** —— gate 里没有可 join 的键 ⇒ 步表**不拉**（不编「本跑 N 步」）\n")
+		emitImpactStepTestBlock(w, p)
 	case "未拉":
-		fmt.Fprintf(w, "  本跑：**未接步**（没有可 join 的脚本路径）—— %s\n", p.Reason)
+		fmt.Fprintf(w, "  本跑：**未接步**（没有可 join 的脚本路径 / 门名，登记表也没有 `covered_by_test`）—— %s\n", p.Reason)
 	case "未机检":
 		fmt.Fprintf(w, "  本跑：**未机检** —— %s\n", p.Reason)
 	default:
 		fmt.Fprintf(w, "  本跑：**不可机检** —— %s\n", p.Reason)
+		emitImpactStepTestBlock(w, p)
 	}
 	fmt.Fprintf(w, "  退路（§九 批2）：投影取不到 ⇒ **只报数量不报步名**（宁少报不猜报）· join 不到的契约条目**明写「未接步」**"+
 		"（不许拿 `go test` 一类粗步冒充）\n")
@@ -662,6 +1029,36 @@ func emitImpactStepBlock(w io.Writer, p impactStepProjection) {
 		"（`emitEnvelopeWith` 的 `warnings` 不再写死；`truncated` 同理，只有**真裁条**才 true）⇒ 本块与包封**同一份取值**（不各算一遍）\n")
 	fmt.Fprintf(w, "  零副作用：两个入口都只读（`--list` 只列不跑 · `--emit-cmd` 在自检**之前** `exit 0`）⇒ "+
 		"不写缓存 / 不落审计 / 不改件 · 不改门禁脚本\n")
+}
+
+// emitImpactStepTestBlock stderr 的**测试面接线块**（`covered_by_test` 机验的可读落点）：
+// 逐条给「契约 id ⇒ 函数名（`go test -list` 现查得到）」；判红的条目**点名**。
+func emitImpactStepTestBlock(w io.Writer, p impactStepProjection) {
+	if len(p.TestCovered) == 0 && len(p.TestRed) == 0 && len(p.TestGap) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "  测试面（`%s` 的 `covered_by_test` · 机验面 = `go test -list '.*' <包>` 现跑 · 本跑 %d 个包 · 耗时 %s）：\n",
+		impactRegistryRel, p.TestRan, p.TestCost.Round(time.Millisecond).String())
+	ids := []string{}
+	for id := range p.TestCovered {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		fmt.Fprintf(w, "    %s ⇒ **已接（测试面）**：%s（`go test -list` 现查得到 ✓）\n",
+			id, strings.Join(p.TestCovered[id], " · "))
+	}
+	for _, red := range p.TestRed {
+		fmt.Fprintf(w, "    **判红**：%s\n", red)
+	}
+	gids := []string{}
+	for id := range p.TestGap {
+		gids = append(gids, id)
+	}
+	sort.Strings(gids)
+	for _, id := range gids {
+		fmt.Fprintf(w, "    %s · **未覆盖（照实标）**：%s\n", id, p.TestGap[id])
+	}
 }
 
 // impactStepIDsToJoin 「会红」那一行里要 join 的契约 id（③ 命中条的 id + 契约态目标自身的 id）。

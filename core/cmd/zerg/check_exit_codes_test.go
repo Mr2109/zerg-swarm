@@ -206,22 +206,23 @@ func TestCheckExitCodesGatePort(t *testing.T) {
 	})
 
 	t.Run("自检_自跑全过_rc0", func(t *testing.T) {
-		rc, out, _ := cecTRun(t, ".")
-		_ = rc
+		// ★ 原样先跑了一遍 `cecTRun(t, ".")` 且 rc/out **全部丢弃**（`_ = rc` / `_ = out`）：
+		//   那是唯一一次真仓全树扫描，断言却只读 cecSelfTestTo ⇒ 扫描纯赔。
+		//   判据（自检结论 + rc）一字未动，只把「白扫一次」删掉。
 		var b bytes.Buffer
 		rc2 := cecSelfTestTo(&b)
 		if rc2 != 0 || !strings.Contains(b.String(), "自检结论: 全过") {
 			t.Fatalf("自检 rc=%d\n%s", rc2, b.String())
 		}
-		_ = out
 	})
 
 	t.Run("--json_无机器读面_rc2_且stderr有正文", func(t *testing.T) {
-		rc, out, errb := cecTRun(t, ".")
-		_ = rc
-		_ = out
-		_ = errb
-		rc2, o2, e2 := cecTRun(t, ".", "--json")
+		// ★ 原样头两行是 `cecTRun(t, ".")` 的 rc/out/errb **全丢弃**（`_ = rc/_ = out/_ = errb`）
+		//   ⇒ 同上一格：赔一次真仓全树扫描，断言不看。删掉不扫。
+		//   `--json` 那一次仍在，且 gate main 在 cecRefuseJSON 处先行拒收（cecRefuseJSON 早于
+		//   cecFindRoot/cecCheck ⇒ 本格本就不读盘）：改走进程内单例，语义不变。
+		rc2, o2, e2 := cecTRunOnce(t, ".", "--json")
+
 		if rc2 != 2 {
 			t.Fatalf("--json rc=%d 应 2", rc2)
 		}

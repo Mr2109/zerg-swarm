@@ -494,6 +494,10 @@ func emitImpactBudgetBlock(w io.Writer, run impactBudgetRun, layers []impactLaye
 	fmt.Fprintf(w, "  **不接**的动作（契约件 `degrade.不许接的动作` 原样）：%s\n", strings.Join(p.NoAction, " · "))
 	fmt.Fprintf(w, "  ★ 同一份取值现在**两处同形**（`G-08` 已解 · 顶层键一个没加）：§7.4 的 `meta.layers_not_run[]` 与 `warnings[]` 自本批起"+
 		"也进**六键包封**（`emitEnvelopeWith` 的 `warnings` 不再写死 ⇒ 按需子键与真值由命令传）⇒ 本块与包封**同一份取值**（不各算一遍）\n")
+	// ⑥ 机读行（**降级可观测的机读口** · 与 `impact.contract` / `impact.predict` 同形约定）：
+	//   上面五件都是人话；人话不可机读 ⇒ 「降级必须可观测」只能靠正则全文去猜（猜歪了就是假红）。
+	//   这一行把**同一份取值**定序成 JSON（`not_run` 与 `warnings[]` 是同一个函数），一行读一格。
+	fmt.Fprintf(w, "%s: 预算机读行：%s\n", progName, impactBudgetSignal(run, layers))
 }
 
 // sameSeconds 两枚秒值是不是同一枚（对拍用 · 容差只为浮点表示，不为凑绿）。

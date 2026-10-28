@@ -242,6 +242,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"gateway", 2},
 	{"help", 2},
 	{"wall", 2},
+	{"ai", 1},
 	{"apply", 1},
 	{"ask", 1},
 	{"ci", 1},

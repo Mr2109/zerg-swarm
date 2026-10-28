@@ -40,7 +40,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -451,40 +450,33 @@ func gateRootNewestCandidate(root string) (string, bool) {
 	return best, best != ""
 }
 
-// gateHolderPid —— 从实例锁正文取 `pid:`（无 ⇒ 0）。
-func gateHolderPid(body string) int {
-	for _, ln := range strings.Split(body, "\n") {
-		k, v, ok := strings.Cut(ln, ":")
-		if ok && strings.TrimSpace(k) == "pid" {
-			n, _ := strconv.Atoi(strings.TrimSpace(v))
-			return n
-		}
-	}
-	return 0
-}
-
 // gateRootLiveHolder —— 这一趟所在的根里有没有**活的**单实例持锁者（门进程）。
 //
-// 门脚本把持锁者落在 `${TMPDIR}/zerg-gate-instance/gate-run.lock`，趟目录也在**同一个** `$TMPDIR` 下
-// ⇒ 由趟目录反推根、读它的锁：锁里的 pid 是活门进程，且**这一趟是该根下最新候选** ⇒ 这一趟就是活的。
-// （门进程命令行没带 `--outdir` 时 —— 脚本默认命名档 —— 这是**唯一**能把活门跑对上趟目录的信号。）
+// 门脚本把持锁者落在 `${TMPDIR}/zerg-gate-instance/gate-run.lock`（`$ZERG_GATE_LOCK_DIR` 置位时
+// 落在那里），趟目录也在**同一个**根下 ⇒ 由趟目录反推根、读它的锁。
+//
+// ★ P1（2026-10-27）两处修正：
+//
+//	① **路径**：修前硬编码 `filepath.Join(root, "zerg-gate-instance", gateInstanceLockFile)`
+//	   ⇒ 设了 `ZERG_GATE_LOCK_DIR` 时读的**不是那把锁**（沙箱/多仓共用同一个 `TMPDIR` 时等于读
+//	   **别人**那把 · 实测 E5(2)：env 里写的是死 pid 99999，却从 `<TMPDIR>` 读出别人的 66268）。
+//	   现在统一走 `gateLockPathForRunRoot(root)`（与 `gateInstanceLockPath()` 同源，**不另造解算**）。
+//	② **判据**：修前只验「锁件里的 pid 在**门表**里」⇒ 不验 flock、不验 lstart、不验是不是**这一趟**
+//	   （吃 PID 重用）。现在验三合一（`gateLockReadPath().trusted()`）＋ 门表点名校验
+//	   （「pid 活」不足以说「它是**门**进程」）。
 func gateRootLiveHolder(dir string, gate map[int]gateProc) (int, bool) {
 	root := filepath.Dir(dir)
 	if newest, ok := gateRootNewestCandidate(root); !ok || newest != dir {
 		return 0, false
 	}
-	b, err := os.ReadFile(filepath.Join(root, "zerg-gate-instance", gateInstanceLockFile))
-	if err != nil {
+	lk := gateLockReadPath(gateLockPathForRunRoot(root))
+	if !lk.trusted() { // flock 现读 held ∧ 持锁 pid 活 ∧ lstart 对（挡残件与 PID 重用）
 		return 0, false
 	}
-	pid := gateHolderPid(string(b))
-	if pid <= 0 {
+	if _, isGate := gate[lk.Pid]; !isGate { // 持锁者还得是**门**进程（pid 活 ≠ 它在跑门）
 		return 0, false
 	}
-	if _, live := gate[pid]; !live {
-		return 0, false
-	}
-	return pid, true
+	return lk.Pid, true
 }
 
 // gateRunDirIsLive —— 这一趟是不是「活」的：门进程命令行点名它（`--outdir` / 目录串），

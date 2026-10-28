@@ -205,6 +205,17 @@ func cmdAuditHardcodedAddr(inv *invocation, stdout, stderr io.Writer) int {
 			progName, auditAddrUsage)
 		return exitUsage
 	}
+	// ★ 用法错先于读面（同仓 `gap verify` 口径：判在读真源之前）：`--json` 不给字段是**纯用法错**，
+	//   它的回答与「扫了哪些件、命中多少」无关 ⇒ 在全树扫描（`auditAddrSweep`）之前就判掉。
+	//   旧序是「扫完整仓 → `listCmd` → 里面才 `requireFields`」⇒ 一枚用法错要付一次 1.1 s 的走树。
+	//   不变量：退码仍取退码表 `usage`（=2）、stdout 仍 0 字节、包封 `error.kind` 仍是 `json_fields_required`
+	//   —— 与旧序逐字同（旧序也是在写任何 stdout 之前就返回）。旗标**名不在册**那条仍走
+	//   `emitSelected`（它要知道该条的字段表与行集），✗ 不提前，也提前不了。
+	if inv.jsonGiven {
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+	}
 	root := ""
 	for _, r := range inv.flagVals("--root") {
 		if s := strings.TrimSpace(r); s != "" {

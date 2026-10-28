@@ -3,12 +3,15 @@
 //
 // 用例面（逐条）：
 //
-//	· TestAsp_SelfTest          —— 入口自检档 19 断言 0 失败（= py 自检逐字同）。
-//	· TestAsp_Flags             —— 全部声明旗标各跑一格（--list-rules / -h / --self-test / 未知旗标 / 缺值）。
+//	· TestAsp_SelfTest          —— 入口自检档 34 断言 0 失败（py 19 条 + 面B 内容指纹 src_fp 五格 15 条）。
+//	· TestAsp_Flags             —— 旗标面各跑一格（--list-rules / -h / 未知旗标 / 缺值）；`--self-test` 不在此
+//	                               重复（由上面 TestAsp_SelfTest 独家覆盖 —— 同入口同 argv，且断言严格更强）。
 //	· TestAsp_Fixtures          —— 正控 0 · 负控（真落后）1 · 反误报（dirty+落后）0 · 空转 2 · 缺制品 2。
 //	· TestAsp_JSON              —— --json 面：键序 / `behind: null` / `lagging: []` 三形态（✗ 禁 omitempty 吞键）。
 //	· TestAsp_PyPathSemantics   —— py join/normpath/abspath/relpath/fnmatch/glob 的已知语义差各钉一格。
 //	· TestAsp_BClassSilentSkip  —— B 类真口子：读不了的件/目录**静默**少判（现状钉死，修了口子立刻红）。
+//	· TestAsp_SrcFP             —— 面B 内容指纹（src_fp）四格：同树相等 ⇒ 0 · 改一个字节 ⇒ 1 并点名 ·
+//	                               记录无 src_fp ⇒ 回退 mtime 且输出含「回退：制品无 src_fp」· matRoot 形状 ⇒ 0。
 //	· TestAsp_SelfRefNoEmbedHit —— 自指：本件＋测试件**零物理行**匹配自门嵌入口径（命中数 0）。
 package main
 
@@ -62,8 +65,8 @@ func TestAsp_SelfTest(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("自检 rc=%d（期望 0）\n%s", rc, out)
 	}
-	if !strings.Contains(out, "断言 19 条 · 失败 0 条") {
-		t.Fatalf("自检结论行不符（py 为 19/0）：\n%s", out)
+	if !strings.Contains(out, "断言 34 条 · 失败 0 条") {
+		t.Fatalf("自检结论行不符（应为 34/0：py 19 + src_fp 五格 15）：\n%s", out)
 	}
 }
 
@@ -76,10 +79,10 @@ func TestAsp_Flags(t *testing.T) {
 	if rc != 0 || !strings.HasPrefix(out, "usage: check-artifact-source-parity.py") {
 		t.Fatalf("-h rc=%d：\n%q", rc, out)
 	}
-	rc, _, _ = aspRunEntry("--self-test")
-	if rc != 0 {
-		t.Fatalf("--self-test rc=%d（期望 0）", rc)
-	}
+	// ★ 此处原有一次 `aspRunEntry("--self-test")`（`rc != 0` 判红）—— 与 `TestAsp_SelfTest`（本件 `:61`）
+	//   **同一入口 · 同一 argv · 同一默认根**，而那边断言的是 `rc == 0` **加**「断言 19 条 · 失败 0 条」，
+	//   严格更强 ⇒ 这一次是纯重复，跑一次要十几秒（30+ 个合成仓 + 制品 stub 冷启）。
+	//   本用例的价值是**旗标面四格**（`--list-rules` / `-h` / 未知旗标 / `--root` 缺值），四格一条未动。
 	rc, _, se := aspRunEntry("--no-such-flag")
 	if rc != 2 || !strings.Contains(se, "unrecognized arguments: --no-such-flag") {
 		t.Fatalf("未知旗标 rc=%d stderr=%q（期望 rc=2）", rc, se)
@@ -194,6 +197,79 @@ func TestAsp_JSON(t *testing.T) {
 	// 键序（py 插入序 · 头两键固定为 root / artifact）。
 	if !strings.HasPrefix(out, "{\n  \"root\": ") {
 		t.Fatalf("--json 键序不符（首键应为 root）：\n%s", out[:min(len(out), 80)])
+	}
+}
+
+// TestAsp_SrcFP —— 面B **内容指纹**（P4 · src_fp · 2026-10-28）的入口级成对负控。
+//
+// 四格（与 `--self-test` 的 ⑩a-⑩d 同判据、走**入口** `--root/--artifact` 而非只调 aspJudge）：
+//
+//	① 记录 src_fp == 同树现算 ⇒ rc=0（且走内容面、不印回退）；
+//	② 改输入面一个字节（不重建）⇒ rc=1 且点名该件（内容面看得见、mtime 面看不见的改法）；
+//	③ 记录无 src_fp（旧制品）⇒ 回退 mtime，输出**必带**「回退：制品无 src_fp」；
+//	④ matRoot 形状（同内容 · 每个输入件 mtime 都推到建构之后）⇒ rc=0，且 lagging_count>0
+//	   （证明旧时点面在这一格确会判红 —— 这正是 34 号物化索引树上的假红）。
+func TestAsp_SrcFP(t *testing.T) {
+	r, h := aspNewRepo(t, "srcfp")
+	a := aspFakeArtifact(r, "bin-art", aspFirst16(h), "2026-09-28T10:00:00Z", false)
+	aspSetMtime(aspPyJoin(r, "core", "a.go"), "2026-09-28T09:00:00Z")
+	if _, fp := aspWriteSrcFPRecord(r, "2026-09-28T10:00:00Z", true); fp == "" {
+		t.Fatal("夹具失灵：造不出 src_fp 记录")
+	}
+	rc, out, _ := aspRunEntry("--root", r, "--artifact", a)
+	if rc != 0 {
+		t.Fatalf("① 正控 rc=%d（期望 0）\n%s", rc, out)
+	}
+	if strings.Contains(out, aspNoFPFallback) || !strings.Contains(out, "内容指纹 · src_fp") {
+		t.Fatalf("① 应走内容面而不是回退：\n%s", out)
+	}
+
+	// ② 负控一：改一个字节（不重建）⇒ 1 并点名
+	if err := os.WriteFile(aspPyJoin(r, "core", "a.go"), []byte("package main\n// v1!\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc, out, _ = aspRunEntry("--root", r, "--artifact", a)
+	if rc != 1 {
+		t.Fatalf("② 改一个字节 rc=%d（期望 1 · 若 0 说明比的是 mtime 或判据哑了）\n%s", rc, out)
+	}
+	if n := aspCountContains(aspSplitLines(out), "· core/a.go（mtime 提示"); n != 1 {
+		t.Fatalf("② 未点名 core/a.go（命中 %d）\n%s", n, out)
+	}
+
+	// ③ 负控二：记录无 src_fp ⇒ 回退 + 明写字样
+	aspWriteSrcFPRecord(r, "2026-09-28T10:00:00Z", false)
+	rc, out, _ = aspRunEntry("--root", r, "--artifact", a)
+	if !strings.Contains(out, aspNoFPFallback) {
+		t.Fatalf("③ 回退未明写「%s」：\n%s", aspNoFPFallback, out)
+	}
+	if rc != 1 { // 回退后按 mtime 判：a.go 刚改过 ⇒ 落后
+		t.Fatalf("③ 回退后应按 mtime 判红（rc=1），得到 %d：\n%s", rc, out)
+	}
+
+	// ④ matRoot 形状：同内容、mtime 全新 ⇒ 0（旧时点面在这一格必红）
+	r2, h2 := aspNewRepo(t, "srcfp-matroot")
+	a2 := aspFakeArtifact(r2, "bin-art", aspFirst16(h2), "2026-09-28T10:00:00Z", false)
+	aspWriteSrcFPRecord(r2, "2026-09-28T10:00:00Z", true)
+	face, _, _, _ := aspCollectInputFace(r2)
+	if len(face) == 0 {
+		t.Fatal("夹具失灵：输入面空")
+	}
+	for _, fm := range face {
+		aspSetMtime(fm.path, "2026-09-28T12:00:00Z")
+	}
+	rc, out, _ = aspRunEntry("--json", "--root", r2, "--artifact", a2)
+	if rc != 0 {
+		t.Fatalf("④ matRoot 形状 rc=%d（期望 0 · 旧判据在这一格必判 1）\n%s", rc, out)
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(out), &m); err != nil {
+		t.Fatalf("④ --json 不可解析：%v\n%s", err, out)
+	}
+	if n, _ := m["lagging_count"].(float64); n <= 0 {
+		t.Fatalf("④ 夹具没造出「mtime 面判落后」（lagging_count=%v）⇒ 这一格证明不了「比内容不比 mtime」", m["lagging_count"])
+	}
+	if mode, _ := m["fp_mode"].(string); mode != "content" {
+		t.Fatalf("④ fp_mode=%v（期望 content）", m["fp_mode"])
 	}
 }
 

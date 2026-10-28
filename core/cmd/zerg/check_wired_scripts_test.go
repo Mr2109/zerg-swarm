@@ -81,8 +81,8 @@ func TestCheckWiredScriptsSelftestAllPass(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("自检 rc=%d 期望 0\n输出：%s", rc, out)
 	}
-	if !strings.Contains(out, "34/34 通过") {
-		t.Fatalf("自检未 34/34 全过：\n%s", out)
+	if !strings.Contains(out, "37/37 通过") {
+		t.Fatalf("自检未 37/37 全过：\n%s", out)
 	}
 	// ★ 回归牙（py⟷Go 两态对拍面）：case 名必须逐字跟 py 现件（落后 = 防波门 check-py-go-pairing-drift 点红）。
 	for _, want := range []string{

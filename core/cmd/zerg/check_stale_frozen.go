@@ -74,8 +74,29 @@ type csfFace struct {
 	dong   string // 冻结点
 	xian   string // 现读
 	stale  int    // 过期数
+	dang   string // 档：A=量具/件取不到（拦 · rc=2）· C=真过期（报告）· R=证据侧未取数（提示）
 	detail []csfDetail
 	zheng  string // 刷新正门
+}
+
+// csfA证据侧 —— 唯一「证据侧」面：⑤ 的现读件在 `~/.zerg/state/approvals/`（本机人签件），
+// 缺它 ≠ 本门量具坏（新机理所当然没有）⇒ 不进 A 档，只按未取数提示（门⑰ 另判）。
+const csfA证据侧 = "core/cmd/zerg/check_approve_backfill.go"
+
+// csfDang 定档：**只有「判据侧件/量具取不到」才拦**（A），真过期只报告（C）。
+// 判据的口径 = 与件头 ④ 自检格「根取不到 scripts/gates ⇒ rc=2（不静默绿）」同一条：
+// 没有读数 ⇒ 没有结论 ⇒ 不许落成 PASS（tri-report 档下 rc=2 ⇒ BLOCKED ⇒ 提交闸 exit 2）。
+func csfDang(f *csfFace) string {
+	if f.status == "取不到" {
+		if f.jian == csfA证据侧 {
+			return "R"
+		}
+		return "A"
+	}
+	if f.stale > 0 {
+		return "C"
+	}
+	return ""
 }
 
 func csfNewFace(jian, xtai, zheng string) *csfFace {
@@ -659,7 +680,7 @@ func csfRender(faces []*csfFace, out io.Writer) (int, int) {
 		fmt.Fprintf(out, "── %s ──  冻结形态：%s\n", f.jian, f.xtai)
 		fmt.Fprintf(out, "   冻结点：%s\n", f.dong)
 		fmt.Fprintf(out, "   现读  ：%s\n", f.xian)
-		fmt.Fprintf(out, "   %s 状态：%s（过期 %d 处）\n", mark, f.status, f.stale)
+		fmt.Fprintf(out, "   %s 状态：%s（过期 %d 处）· 档：%s\n", mark, f.status, f.stale, csfDangLabel(csfDang(f)))
 		for _, d := range f.detail {
 			fmt.Fprintf(out, "       · %s\n", d.label)
 			fmt.Fprintf(out, "           冻结 %s  ⟶  现读 %s   [%s]\n", csfPctS(d.frozen), csfPctS(d.live), d.note)
@@ -667,14 +688,78 @@ func csfRender(faces []*csfFace, out io.Writer) (int, int) {
 		fmt.Fprintf(out, "   刷新正门：%s\n", f.zheng)
 	}
 	fmt.Fprint(out, "\n")
-	fmt.Fprintf(out, "合计：冻结面 %d 个 · 其中过期 %d 个 · 过期点 %d 处（rc=0 只报告）\n", len(faces), nFaceStale, nStale)
+	nA, _, nR := csfDangCounts(faces)
+	fmt.Fprintf(out, "合计：冻结面 %d 个 · 其中过期 %d 个 · 过期点 %d 处（C 档：只报告 · rc 不加码）\n", len(faces), nFaceStale, nStale)
+	if nR > 0 {
+		fmt.Fprintf(out, "证据侧未取数 %d 面（R 档：本机人签件缺失等 ⇒ 提示 · 不拦 · 由门⑰ 另判）\n", nR)
+	}
+	if nA > 0 {
+		fmt.Fprintf(out, "⛔ A 档 %d 面：判据侧件/量具取不到 ⇒ **没有读数就没有结论** ⇒ rc=2（不给结论 · 不静默绿）：%s\n",
+			nA, strings.Join(csfDangNames(faces, "A"), ", "))
+	}
 	return nStale, nFaceStale
+}
+
+// csfDangLabel 档名（人面用）。
+func csfDangLabel(d string) string {
+	switch d {
+	case "A":
+		return "A（拦 · 取不到 ⇒ rc=2）"
+	case "C":
+		return "C（报 · 真过期 ⇒ rc 不加码）"
+	case "R":
+		return "R（提示 · 证据侧未取数）"
+	}
+	return "—（一致）"
+}
+
+func csfDangCounts(faces []*csfFace) (a, c, r int) {
+	for _, f := range faces {
+		switch csfDang(f) {
+		case "A":
+			a++
+		case "C":
+			c++
+		case "R":
+			r++
+		}
+	}
+	return
+}
+
+func csfDangNames(faces []*csfFace, want string) []string {
+	out := []string{}
+	for _, f := range faces {
+		if csfDang(f) == want {
+			out = append(out, f.jian)
+		}
+	}
+	return out
+}
+
+// csfVerdict —— 全门唯一退码出口：**A 档任一命中 ⇒ 2（不给结论）**，其余 0（C 档只报告）。
+// ★ 为什么 A 用 2 而不用 1：tri-report 档下 1 会被降成 REPORT（不影响提交闸），
+//
+//	2 落 BLOCKED（= 判不了 ⇒ 提交闸 exit 2）。「量具坏了」正是**判不了**，不是「判出了红」。
+func csfVerdict(faces []*csfFace) int {
+	if a, _, _ := csfDangCounts(faces); a > 0 {
+		return 2
+	}
+	return 0
+}
+
+// csfMode —— 机器面档名：0 ⇒ report-only（C 档只报告）· 2 ⇒ blocked（A 档没有结论）。
+func csfMode(rc int) string {
+	if rc == 0 {
+		return "report-only"
+	}
+	return "blocked"
 }
 
 // csfKV —— 机器面一格的键/值（值已是 JSON 字面），用于按字段表装包。
 type csfKV struct{ k, v string }
 
-func csfJSONPayload(root string, faces []*csfFace, nStale, nFaceStale int, fields string) string {
+func csfJSONPayload(root string, faces []*csfFace, nStale, nFaceStale, rc int, fields string) string {
 	// faces 数组现值渲染（键序与 py 逐字同）。
 	var fb strings.Builder
 	fb.WriteString("[")
@@ -689,6 +774,7 @@ func csfJSONPayload(root string, faces []*csfFace, nStale, nFaceStale int, field
 		fb.WriteString(", \"冻结点\": " + csfPyJSONStr(f.dong))
 		fb.WriteString(", \"现读\": " + csfPyJSONStr(f.xian))
 		fb.WriteString(", \"过期数\": " + strconv.Itoa(f.stale))
+		fb.WriteString(", \"档\": " + csfPyJSONStr(csfDang(f)))
 		fb.WriteString(", \"明细\": [")
 		for j, d := range f.detail {
 			if j > 0 {
@@ -707,8 +793,8 @@ func csfJSONPayload(root string, faces []*csfFace, nStale, nFaceStale int, field
 		{"faces", fb.String()},
 		{"stale_points", strconv.Itoa(nStale)},
 		{"stale_faces", strconv.Itoa(nFaceStale)},
-		{"rc", "0"},
-		{"mode", csfPyJSONStr("report-only")},
+		{"rc", strconv.Itoa(rc)},
+		{"mode", csfPyJSONStr(csfMode(rc))},
 	}
 	sel := all
 	if fields != "" {
@@ -1148,10 +1234,11 @@ func csfRun(argv []string, stdout, stderr io.Writer) int {
 	}
 	faces := csfCollect(root, stderr)
 	nStale, nFaceStale := csfRender(faces, stdout)
+	rc := csfVerdict(faces)
 	if a.jsonSet {
-		fmt.Fprintln(stdout, csfJSONPayload(root, faces, nStale, nFaceStale, a.jsonVal))
+		fmt.Fprintln(stdout, csfJSONPayload(root, faces, nStale, nFaceStale, rc, a.jsonVal))
 	}
-	return 0
+	return rc
 }
 
 // ── 自检（合成夹具 · 不碰真目标）───────────────────────────────────────
@@ -1230,17 +1317,53 @@ func csfSelfTest(stdout, stderr io.Writer) int {
 		expect("正控", root, "scripts/gates/judge-registry.json", "一致", 0)
 		expect("正控", root, "scripts/gates/real-gates.sh", "一致", 0)
 		expect("正控", root, "scripts/公开标记.tsv", "一致", 0)
-		// ② 形状：人面／--json 两态
+		// ② 形状：人面／--json 两态。
+		// ★ 本夹具是**结构性 A 档**样本：② affected-map / ③ cli-contract-baseline / ④ help-shape 的取数面
+		//   在合成仓里**不存在** ⇒ 这 3 面「取不到」⇒ 按拍板必须 rc=2 并点名。
+		//   旧断言（rc=0 · mode=report-only）钉的正是「空转记绿」本身，随 A 档长牙一并作废；
+		//   新断言**只加不减**：仍钉合计行，另钉「C 档只报告」文案、A 档点名、逐面档列、顶层字段闭集。
 		rcH, outH := capture([]string{"--root", root})
-		if rcH != 0 {
-			fails = append(fails, fmt.Sprintf("形状·人面：期望 rc=0 实得 rc=%d", rcH))
+		if rcH != 2 {
+			fails = append(fails, fmt.Sprintf("形状·人面：A 档（3 面取不到）期望 rc=2 实得 rc=%d", rcH))
 		}
 		if !strings.Contains(outH, "合计：冻结面") {
 			fails = append(fails, "形状·人面：输出缺「合计：冻结面」行")
 		}
+		if !strings.Contains(outH, "C 档：只报告 · rc 不加码") {
+			fails = append(fails, "形状·人面：合计行缺「C 档：只报告 · rc 不加码」（C 档不加码须落在人面）")
+		}
+		if !strings.Contains(outH, "取不到（过期 0 处）· 档：A（拦") {
+			fails = append(fails, "形状·人面：逐面行缺「取不到 … · 档：A（拦」（档列须逐面印）")
+		}
+		aLine := ""
+		for _, l := range csfSplitLines(outH) {
+			if strings.Contains(l, "⛔ A 档") {
+				aLine = l
+			}
+		}
+		if aLine == "" {
+			fails = append(fails, "形状·人面：页脚缺「⛔ A 档 N 面」行（A 档必须点名，不许静默）")
+		} else {
+			if !strings.Contains(aLine, "⛔ A 档 3 面") {
+				fails = append(fails, "形状·人面：⛔ 行该点名「A 档 3 面」实得 "+aLine)
+			}
+			for _, want := range []string{
+				"scripts/gates/affected-map.json",
+				"scripts/gates/cli-contract-baseline.json",
+				"scripts/gates/check-help-shape.py",
+			} {
+				if !strings.Contains(aLine, want) {
+					fails = append(fails, "形状·人面：⛔ 行漏点名 "+want)
+				}
+			}
+			// ⑤ 是**证据侧**（人签件在 ~/.zerg/state，合成仓里当然没有）⇒ 不进 A 档点名。
+			if strings.Contains(aLine, csfA证据侧) {
+				fails = append(fails, "形状·人面：⛔ 行把证据侧（⑤）误算进 A 档：拒绝")
+			}
+		}
 		rcJ, outJ := capture([]string{"--root", root, "--json"})
-		if rcJ != 0 {
-			fails = append(fails, fmt.Sprintf("形状·--json：期望 rc=0 实得 rc=%d", rcJ))
+		if rcJ != 2 {
+			fails = append(fails, fmt.Sprintf("形状·--json：A 档期望 rc=2 实得 rc=%d", rcJ))
 		} else {
 			var payload map[string]any
 			for _, line := range csfSplitLines(outJ) {
@@ -1261,8 +1384,54 @@ func csfSelfTest(stdout, stderr io.Writer) int {
 				mode := csfPctS(payload["mode"])
 				rc := csfPctS(payload["rc"])
 				_, hasFaces := payload["faces"]
-				if mode != "report-only" || rc != "0" || !hasFaces {
-					fails = append(fails, "形状·--json：payload 形状不对（缺 mode=report-only / rc=0 / faces）")
+				// 机器面 rc/mode 必须与退码同源（A ⇒ blocked）；顶层字段表仍 6 键闭集（Q-176 不动）。
+				if mode != "blocked" || rc != "2" || !hasFaces {
+					fails = append(fails, "形状·--json：A 档 payload 形状不对（缺 mode=blocked / rc=2 / faces）")
+				}
+				wantKeys := []string{"root", "faces", "stale_points", "stale_faces", "rc", "mode"}
+				if len(payload) != len(wantKeys) {
+					fails = append(fails, fmt.Sprintf("形状·--json：顶层字段数期望 %d 实得 %d（字段表闭集不许漂）", len(wantKeys), len(payload)))
+				}
+				for _, k := range wantKeys {
+					if _, ok := payload[k]; !ok {
+						fails = append(fails, "形状·--json：payload 缺顶层键 "+k)
+					}
+				}
+				// 逐面档列：取不到 ⇒ A（证据侧 ⑤ 除外 ⇒ R）· 真过期 ⇒ C · 其余 ⇒ 空（—）。
+				nA := 0
+				faceRows, _ := payload["faces"].([]any)
+				for _, ra := range faceRows {
+					row, _ := ra.(map[string]any)
+					if row == nil {
+						fails = append(fails, "形状·--json：faces 里有非对象格")
+						continue
+					}
+					jian := csfPctS(row["件"])
+					status := csfPctS(row["状态"])
+					dang, has := row["档"]
+					if !has {
+						fails = append(fails, "形状·--json：面 "+jian+" 缺「档」列")
+						continue
+					}
+					got := csfPctS(dang)
+					want := ""
+					switch {
+					case status == "取不到" && jian == csfA证据侧:
+						want = "R"
+					case status == "取不到":
+						want = "A"
+					case csfPctS(row["过期数"]) != "0":
+						want = "C"
+					}
+					if got != want {
+						fails = append(fails, fmt.Sprintf("形状·--json：面 %s（%s）档期望 %q 实得 %q", jian, status, want, got))
+					}
+					if got == "A" {
+						nA++
+					}
+				}
+				if nA != 3 {
+					fails = append(fails, fmt.Sprintf("形状·--json：A 档面数期望 3 实得 %d（与 ⛔ 行须同源）", nA))
 				}
 			}
 		}
@@ -1306,6 +1475,9 @@ func csfSelfTest(stdout, stderr io.Writer) int {
 	}
 
 	// ⑤ 字段面：`--json <字段>` 真收字段（只出所选键）＋ 不认字段名 ⇒ rc=2（Q-176）。
+	// ★ 旧断言「--json root ⇒ rc=0」不再成立：夹具是 A 档样本 ⇒ 退码 2。**这不是放宽** ——
+	//   字段面钉的是「按字段表装包」，与新加的「退码按档出」互不覆盖：本格同时钉「只出 root 键」
+	//   ∧「rc 仍为 2（字段选择不许把 A 档洗回 0）」∧「rc/mode 两键与退码同源」。
 	captureE := func(argv []string) (int, string, string) {
 		var ob, eb bytes.Buffer
 		rc := csfRun(argv, &ob, &eb)
@@ -1313,8 +1485,8 @@ func csfSelfTest(stdout, stderr io.Writer) int {
 	}
 	if r5, err := csfSelftestFixture(""); err == nil {
 		rcF, outF, _ := captureE([]string{"--root", r5, "--json", "root"})
-		if rcF != 0 {
-			fails = append(fails, fmt.Sprintf("字段面：--json root 期望 rc=0 实得 rc=%d", rcF))
+		if rcF != 2 {
+			fails = append(fails, fmt.Sprintf("字段面：--json root（A 档夹具）期望 rc=2 实得 rc=%d", rcF))
 		} else {
 			got := ""
 			for _, line := range csfSplitLines(outF) {
@@ -1325,6 +1497,23 @@ func csfSelfTest(stdout, stderr io.Writer) int {
 			if !strings.Contains(got, "\"root\":") || strings.Contains(got, "\"faces\":") {
 				fails = append(fails, "字段面：--json root 该只出 root 键（真收字段）实得 "+got)
 			}
+		}
+		// 机器面 rc/mode 两键：A 档 ⇒ 2/blocked（与退码同源，✗ 不许恒 0/report-only）。
+		rcM, outM, _ := captureE([]string{"--root", r5, "--json", "rc,mode"})
+		gotM := ""
+		for _, line := range csfSplitLines(outM) {
+			if strings.HasPrefix(line, "{") {
+				gotM = line
+			}
+		}
+		if rcM != 2 {
+			fails = append(fails, fmt.Sprintf("字段面：--json rc,mode 期望 rc=2 实得 rc=%d", rcM))
+		}
+		if !strings.Contains(gotM, "\"rc\": 2") || !strings.Contains(gotM, "\"mode\": \"blocked\"") {
+			fails = append(fails, "字段面：--json rc,mode 该出 rc=2/mode=blocked 实得 "+gotM)
+		}
+		if strings.Contains(gotM, "\"faces\"") {
+			fails = append(fails, "字段面：--json rc,mode 不该带 faces："+gotM)
 		}
 		rcB, _, errB := captureE([]string{"--root", r5, "--json", "nope,root"})
 		if rcB != 2 {
@@ -1338,6 +1527,47 @@ func csfSelfTest(stdout, stderr io.Writer) int {
 		fails = append(fails, "字段面夹具造不出："+err.Error())
 	}
 
+	// ⑥ 退码分档（纯函数 · 三档口径逐档钉死）：A ⇒ 2；C／R／一致 ⇒ 0（C 档不加码 = 拍板）。
+	// ★ 这一格是「A 档判定被写回 rc=0」的**负控支点**：哑化 csfVerdict ⇒ 本格第 ①②格必红。
+	// ★ 它替代了旧「完整夹具跑 rc=0」那条隐式覆盖（合成仓里 ②③④ 的取数面造不出来 ⇒
+	//   端到端永远落在 A 档），把「哪一档出哪个码」直接钉在唯一出口上。
+	mkFace := func(jian, status string, stale int) *csfFace {
+		return &csfFace{jian: jian, status: status, stale: stale}
+	}
+	for _, c := range []struct {
+		label string
+		faces []*csfFace
+		want  int
+	}{
+		{"A 档 1 面（取不到）", []*csfFace{mkFace("scripts/gates/affected-map.json", "取不到", 0)}, 2},
+		{"C 档（真过期 3 处）", []*csfFace{mkFace("scripts/gates/judge-registry.json", "过期", 3)}, 0},
+		{"R 档（证据侧未取数）", []*csfFace{mkFace(csfA证据侧, "取不到", 0)}, 0},
+		{"全一致", []*csfFace{mkFace("scripts/公开标记.tsv", "一致", 0)}, 0},
+		{"A+C 并存（C 不许洗绿 A）", []*csfFace{
+			mkFace("scripts/gates/judge-registry.json", "过期", 1),
+			mkFace("scripts/gates/affected-map.json", "取不到", 0),
+		}, 2},
+	} {
+		if got := csfVerdict(c.faces); got != c.want {
+			fails = append(fails, fmt.Sprintf("退码分档·%s：期望 rc=%d 实得 rc=%d", c.label, c.want, got))
+		}
+	}
+	// 定档函数逐档：证据侧 ⇒ R（✗ A）· 过期 ⇒ C · 取不到 ⇒ A · 一致 ⇒ 空。
+	for _, c := range []struct {
+		label string
+		f     *csfFace
+		want  string
+	}{
+		{"取不到·判据侧", mkFace("scripts/gates/affected-map.json", "取不到", 0), "A"},
+		{"取不到·证据侧", mkFace(csfA证据侧, "取不到", 0), "R"},
+		{"真过期", mkFace("scripts/gates/judge-registry.json", "过期", 2), "C"},
+		{"一致", mkFace("scripts/gates/real-gates.sh", "一致", 0), ""},
+	} {
+		if got := csfDang(c.f); got != c.want {
+			fails = append(fails, fmt.Sprintf("定档·%s：期望 %q 实得 %q", c.label, c.want, got))
+		}
+	}
+
 	if len(fails) > 0 {
 		fmt.Fprintf(stdout, "✗ check-stale-frozen 自检不过（%d 条）：\n", len(fails))
 		for _, f := range fails {
@@ -1345,7 +1575,7 @@ func csfSelfTest(stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	fmt.Fprint(stdout, "✓ check-stale-frozen 自检全过（正控 3 面 · 负控成对 · 空转 2 格 · 形状 2 态 · 字段 2 格）\n")
+	fmt.Fprint(stdout, "✓ check-stale-frozen 自检全过（正控 3 面 · 负控成对 · 空转 2 格 · 形状 2 态 · 字段 3 格 · 退码分档 5 格 ＋ 定档 4 格 · A 档点名 3 面）\n")
 	return 0
 }
 

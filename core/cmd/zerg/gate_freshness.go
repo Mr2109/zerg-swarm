@@ -37,11 +37,148 @@ import (
 // gateFreshnessFile —— 门跑那一趟产物里的**指纹随件**（与 `results.tsv` 同目录）。
 const gateFreshnessFile = "freshness.json"
 
-// gateFreshnessRecord —— 随件的一行（只两格真源：当时指纹 / 当时 HEAD）。
+// gateRunLedgerRel —— 门跑台账（append-only · 每跑一门追加一行）。
+// 它**不进工作树指纹**：每一趟门跑都在改它 ⇒ 若进指纹，那一趟记下的指纹
+// 永远 ≠ 跑完之后的树（跑门 = 改树）⇒ 新鲜度闸结构上不可达。
+// 与 seal/ledger.jsonl · last-green.json 同一治法（精确排除单件 · 不是通配）。
+const gateRunLedgerRel = "scripts/gates/judge-run-ledger.jsonl"
+
+// gateFreshnessRecord —— 随件的一行（三格真源：当时指纹 / 当时 HEAD / **这一趟是哪一档**）。
+//
+// ★ 2026-10-28（Mr2109 拍板 · 两档制）：新增 `stage` 格（`commit` | `full`）。
+// 缺格（旧记录）⇒ **按 `full` 读** —— 旧 131 趟全是全链条跑出来的，按全量档读它们**不会**因此变绿
+// （全量档要求全链步集在场 + 单测步全 PASS）；写错档名（未知值）⇒ 同样按 `full` 读（取严）。
 type gateFreshnessRecord struct {
 	Head        string `json:"head"`
 	Fingerprint string `json:"worktree_fp"`
 	At          string `json:"at"`
+	Stage       string `json:"stage"`
+}
+
+// ── 两档制（2026-10-28 · Mr2109 拍板：「开发过程中肯定会有很多 bug，**全量只有结束版本时才跑**，
+// 而**提交，则尽量节约时间**」· 拍板细节：**单测步不进提交档**）────────────────────────────
+//
+// 档位口径（**唯一真源**，别处不许再写一份）：
+//
+//	stage=commit —— **提交档**：必需集 = 快速档（`precommit-gates.sh --fast`）里**阻断档**的那批步名
+//	               （现读，不写死；单测步**不进**）⇒ 全部在场且 PASS ＋ 指纹逐字相符 ⇒ 放行**一笔提交**；
+//	stage=full   —— **全量档**：全链步集全部在场 ＋ 单测步全 PASS ＋ 指纹逐字相符
+//	               （**收版口径，一字不改** —— 收版门 `zerg gate check check-freshness-full` 只认它）。
+//
+// ★ 三道护栏两档都在（不许因为「变快」把判据弄哑）：指纹不符 ⇒ 拒；必需集里 BLOCKED ⇒ 拒（不给结论 ≠ 绿）；
+// 必需集缺步 ⇒ 拒并逐条点名。
+const (
+	gateStageCommit = "commit"
+	gateStageFull   = "full"
+)
+
+// gateStageNormalize —— 档名归一的**唯一一处**：空（旧记录）/未知值 ⇒ `full`（取严，绝不因写错而放宽）。
+func gateStageNormalize(s string) (string, bool) {
+	switch strings.TrimSpace(s) {
+	case gateStageCommit:
+		return gateStageCommit, true
+	case gateStageFull, "":
+		return gateStageFull, true
+	}
+	return gateStageFull, false
+}
+
+// gateStageLabel —— 人面档名（打印/点名用）。
+func gateStageLabel(stage string) string {
+	if stage == gateStageCommit {
+		return "提交档"
+	}
+	return "全量档"
+}
+
+// gateStageOfRunTail —— 这一趟 `gate run` 属于哪一档（**唯一一处**）：只有**显式 `--fast`** 才算提交档；
+// 其余（默认全档 / `--no-fast` / `--scope` / `--step`）一律记全量档 —— 缩窄跑的趟凑不齐全链步集
+// ⇒ 结构性凑不出全量档；它们也不会被当成提交档（提交档必需集是快速档那 46 步里的一批）。
+func gateStageOfRunTail(tail []string) string {
+	for _, a := range tail {
+		if a == "--" {
+			break
+		}
+		if a == "--fast" || strings.HasPrefix(a, "--fast=") {
+			return gateStageCommit
+		}
+	}
+	return gateStageFull
+}
+
+// gateStepModeBlocking —— 步的**档位模式**是不是阻断（口径逐字照脚本 `STEP_MODE` 的注释）：
+//
+//	rc / empty / tri ⇒ 阻断（非 0 即失败 / 不给结论 ⇒ 都不许当绿）；
+//	tri-report      ⇒ 只报告（rc=1 只入清单、不计失败项 ⇒ **不进**提交档必需集）；
+//	表外模式        ⇒ (false,false)：交调用方**响亮失败**（✗ 不许静默按 rc 处理）。
+func gateStepModeBlocking(mode string) (blocking, known bool) {
+	switch mode {
+	case "rc", "empty", "tri":
+		return true, true
+	case "tri-report":
+		return false, true
+	}
+	return false, false
+}
+
+// gateStepNamesOf —— 步表机读面 ⇒ 步名序列（保序；空名跳过）。
+func gateStepNamesOf(steps []pgsStep) []string {
+	out := []string{}
+	for _, s := range steps {
+		if s.Name != "" {
+			out = append(out, s.Name)
+		}
+	}
+	return out
+}
+
+// gateFastBlockingSteps —— **提交档必需集**（不写死步名、不写死数字）：现读
+// `precommit-gates.sh --list --json --fast`，取其中**阻断档**那批；单测步（步名含 `go test ./...`）**不进**。
+// 机读面不在 / 形状坏 / 一条都读不出 / 模式名表外 ⇒ err（调用方 rc=8：不给结论，✗ 不猜）。
+func gateFastBlockingSteps(root string) ([]string, error) {
+	script := filepath.Join(root, gateScriptRel)
+	if _, err := os.Stat(script); err != nil {
+		return nil, fmt.Errorf("门禁最小入口不在（%s）", gateScriptRel)
+	}
+	cmd := armChildGroup(exec.Command("bash", script, "--list", "--json", "--fast"))
+	runningChild = cmd
+	defer func() { runningChild = nil }()
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("`%s --list --json --fast` 跑不动：%v", gateScriptRel, err)
+	}
+	steps, _, isM, perr := pgsParseListJSON(string(out))
+	if !isM {
+		return nil, fmt.Errorf("`%s --list --json --fast` 没有机读面 ⇒ 读不回提交档必需集（✗ 不退回人面猜）", gateScriptRel)
+	}
+	if perr != "" {
+		return nil, fmt.Errorf("快速档步表机读面形状坏：%s ⇒ 不给结论", perr)
+	}
+	unit := map[string]bool{}
+	for _, n := range gateUnitTestSteps(gateStepNamesOf(steps)) {
+		unit[n] = true
+	}
+	names := []string{}
+	for _, s := range steps {
+		if !s.fast {
+			continue // 机读面已按 `--fast` 滤过一轮；这一格是二次保险（不认「没标 fast 的」）
+		}
+		blocking, known := gateStepModeBlocking(s.Mode)
+		if !known {
+			return nil, fmt.Errorf("快速档步 %q 的档位模式 %q 不在 {rc,empty,tri,tri-report} 内 ⇒ 不给结论", s.Name, s.Mode)
+		}
+		if !blocking {
+			continue // 只报告档：不入必需集（它们本来就不参与放行判定）
+		}
+		if unit[s.Name] {
+			continue // 单测步：**不进提交档**（拍板细节）
+		}
+		names = append(names, s.Name)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("`--list --json --fast` 里一步阻断档都没读出来 ⇒ 不给结论")
+	}
+	return names, nil
 }
 
 // gateGitReadOnly —— 只读 git（**只此一处**：指纹口径的两个命令都走它）。
@@ -91,6 +228,19 @@ func worktreeFingerprint(root string) (string, string, error) {
 		if n == lastGreenRel {
 			continue
 		}
+		// ★ 2026-10-28（固定点治法③ · 血证在案）：**门跑台账自身**与上面两件同坑同治。
+		//   现读实测：往 `scripts/gates/judge-run-ledger.jsonl` 追加 **1 个字节** ⇒
+		//   整树指纹 `4d043902→2d418e5e` 立刻变。而全链每一趟都在往这份台账追加行
+		//   （`family_gate_results.go` 的逐门记账）⇒ 一趟跑完，它记下的指纹**永远
+		//   ≠ 跑完之后的树**：`repo commit` 实测拒执「指纹不符：这一趟 c3e8a511… ≠
+		//   当前 4d043902…」。这不是某一笔写晚了，是**结构上不可达**（跑门=改树）。
+		//   治法与 `sealLedgerDefaultRel` / `lastGreenRel` 完全一致：**精确排除这一件**
+		//   （路径常量 · 不是通配 · 不动别的件、不把指纹改粗）。
+		//   代价与边界：只有「单独改这份台账」的提交不会被指纹变化拦下 —— 它是门自己的
+		//   append-only 记账件、不含任何被判内容，与章账同类。
+		if n == gateRunLedgerRel {
+			continue
+		}
 		names = append(names, n)
 	}
 	// ★ 口径②（2026-09-29 修 · 血证）：`ls-files --cached --others` 是**两段拼接**（先 tracked 段、
@@ -130,16 +280,17 @@ func worktreeFingerprint(root string) (string, string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), head, nil
 }
 
-// writeGateFreshness —— 把**门跑当时**的指纹与 HEAD 写进那一趟的产物目录。
+// writeGateFreshness —— 把**门跑当时**的指纹、HEAD 与**档位**写进那一趟的产物目录。
 // ★ 只写这一枚随件；写不下去**不改**本命令的任何退码（`gate.go` 那条「只转发、不翻译」不下岗）。
-func writeGateFreshness(dir, root, fp, head string) error {
+func writeGateFreshness(dir, root, fp, head, stage string) error {
 	if dir == "" || fp == "" {
 		return fmt.Errorf("没有可写的趟目录或指纹为空")
 	}
 	if _, err := os.Stat(filepath.Join(dir, gateResultsTSV)); err != nil {
 		return fmt.Errorf("目录里没有 %s ⇒ 不是一趟", gateResultsTSV)
 	}
-	rec := gateFreshnessRecord{Head: head, Fingerprint: fp, At: time.Now().Format(time.RFC3339)}
+	st, _ := gateStageNormalize(stage)
+	rec := gateFreshnessRecord{Head: head, Fingerprint: fp, At: time.Now().Format(time.RFC3339), Stage: st}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		return err
@@ -341,13 +492,50 @@ func gateFreshnessStatusOf(c gateFreshnessCandidate, name string) string {
 	return ""
 }
 
-// gateFreshnessVerdict —— 一趟是否满足放行三条件；返回（满不满足 · 逐条差在哪）。
-func gateFreshnessVerdict(c gateFreshnessCandidate, full, unit []string, curFP string) (bool, []string) {
+// stage —— 这一趟属于哪一档（无随件 ⇒ 全量档：它本来就不合格，且不许因「没档」被认成提交档）。
+func (c gateFreshnessCandidate) stage() string {
+	if !c.HasFP {
+		return gateStageFull
+	}
+	st, _ := gateStageNormalize(c.Rec.Stage)
+	return st
+}
+
+// gateFreshnessVerdict —— 一趟是否满足**该档**的放行条件；返回（满不满足 · 逐条差在哪）。
+//
+//	required = 该档必需集（提交档 = 快速档阻断步；全量档 = 全链步集）—— 必须**全部在场**且**全部 PASS**；
+//	unit     = 单测步（只有全量档非空）—— 必须全部 PASS；
+//	curFP    = 当前工作树指纹 —— 随件里的那一枚必须**逐字相符**。
+//
+// ★ 三道护栏一格都没放宽：缺步 ⇒ 拒并点名；BLOCKED ⇒ 拒（**不给结论 ≠ 绿**）；指纹不符 ⇒ 拒。
+func gateFreshnessVerdict(c gateFreshnessCandidate, stage string, required, unit []string, curFP string) (bool, []string) {
 	diffs := []string{}
-	missing := gateFreshnessMissing(c, full)
+	missing := gateFreshnessMissing(c, required)
 	if len(missing) > 0 {
-		diffs = append(diffs, fmt.Sprintf("缺步 %d/%d（这一趟只有 %d 步）：%s",
-			len(missing), len(full), len(c.Rows), strings.Join(clipList(missing, 4), " · ")))
+		diffs = append(diffs, fmt.Sprintf("%s缺步 %d/%d（这一趟只有 %d 步）：%s",
+			gateStageLabel(stage), len(missing), len(required), len(c.Rows), strings.Join(clipList(missing, 4), " · ")))
+	}
+	inUnit := map[string]bool{}
+	for _, u := range unit {
+		inUnit[u] = true
+	}
+	notPass := []string{}
+	for _, n := range required {
+		if inUnit[n] {
+			continue // 单测步另有一格（"单测步未全通过"），不重复点名
+		}
+		switch st := gateFreshnessStatusOf(c, n); st {
+		case "":
+			// 缺步：上面那一格已逐条点名，这里不重复
+		case "PASS":
+		case "BLOCKED":
+			notPass = append(notPass, n+"（**BLOCKED** —— 不给结论 ≠ 绿）")
+		default:
+			notPass = append(notPass, fmt.Sprintf("%s（状态 %s）", n, st))
+		}
+	}
+	if len(notPass) > 0 {
+		diffs = append(diffs, gateStageLabel(stage)+"必需集未全 PASS："+strings.Join(notPass, " · "))
 	}
 	badUnit := []string{}
 	for _, u := range unit {
@@ -368,6 +556,79 @@ func gateFreshnessVerdict(c gateFreshnessCandidate, full, unit []string, curFP s
 		diffs = append(diffs, fmt.Sprintf("指纹不符：这一趟 %s ≠ 当前 %s", short16(c.Rec.Fingerprint), short16(curFP)))
 	}
 	return len(diffs) == 0, diffs
+}
+
+// gateFreshnessInfo —— 一次判定的**全部读数**（打印用；也让 `repo commit` 把口径写进审计）。
+type gateFreshnessInfo struct {
+	Stage     string   // 判的是哪一档
+	Required  int      // 该档必需集步数（现读）
+	Unit      int      // 单测步数（只有全量档非零）
+	OK        bool     // 过没过
+	Diffs     []string // 没过时逐条差在哪
+	Cand      string   // 命中的那一趟
+	Best      string   // 最接近的那一趟
+	Scanned   int      // 扫到几趟（不分档）
+	StageHits int      // 其中档位相符的有几趟
+	CurFP     string
+	CurHead   string
+}
+
+// gateFreshnessEvaluate —— 按**档位**判：那一档有没有一趟合格。
+//
+// 返回 err 只表示**判不了**（指纹算不出 / 清单读不回 / 趟目录读不动 ⇒ 调用方 rc=8）；
+// 「没有合格的一趟」不是 err，是 OK=false + Diffs。
+func gateFreshnessEvaluate(root, stage, curFP, curHead string) (gateFreshnessInfo, error) {
+	st, _ := gateStageNormalize(stage)
+	info := gateFreshnessInfo{Stage: st, CurFP: curFP, CurHead: curHead}
+	var required, unit []string
+	switch st {
+	case gateStageCommit:
+		// 提交档：必需集 = 快速档里**阻断档**那批（单测步不进）。
+		fastBlocking, err := gateFastBlockingSteps(root)
+		if err != nil {
+			return info, err
+		}
+		required = fastBlocking
+	default:
+		// 全量档：**收版口径一字不改** —— 全链步集 + 单测步全 PASS。
+		full, err := gateFullStepNames(root)
+		if err != nil {
+			return info, err
+		}
+		required = full
+		unit = gateUnitTestSteps(full)
+	}
+	info.Required, info.Unit = len(required), len(unit)
+	cands, err := gateFreshnessCandidates()
+	if err != nil {
+		return info, err
+	}
+	info.Scanned = len(cands)
+	nDiff := -1
+	for i := range cands {
+		if cands[i].stage() != st {
+			continue
+		}
+		info.StageHits++
+		ok, ds := gateFreshnessVerdict(cands[i], st, required, unit, curFP)
+		if ok {
+			info.OK, info.Cand, info.Diffs = true, cands[i].Dir, nil
+			return info, nil
+		}
+		if nDiff < 0 || len(ds) < nDiff {
+			info.Best, info.Diffs, nDiff = cands[i].Dir, ds, len(ds)
+		}
+	}
+	if info.StageHits == 0 {
+		if info.Scanned == 0 {
+			info.Diffs = []string{fmt.Sprintf("没有可用的一趟：`%s` 下一份带 `%s` 的门跑产物都没有", os.TempDir(), gateResultsTSV)}
+		} else if st == gateStageCommit {
+			info.Diffs = []string{fmt.Sprintf("没有提交档记录：扫到 %d 趟门跑结果，其中**提交档 0 趟**（全量档的趟不算提交档 —— 两档各认各的）", info.Scanned)}
+		} else {
+			info.Diffs = []string{fmt.Sprintf("没有全量档记录：扫到 %d 趟门跑结果，其中**全量档 0 趟**（提交档 ≠ 全量档；旧记录没有 `stage` 格 ⇒ 按全量档读，但仍须全链在场）", info.Scanned)}
+		}
+	}
+	return info, nil
 }
 
 func clipList(xs []string, n int) []string {
@@ -411,10 +672,16 @@ func gateStaleWaiver(root, mode, reason string, diffs []string, stderr io.Writer
 	return exitOK
 }
 
-// gateFreshnessGate —— 提交正门的新闸（`repo commit` / `repo commit --only` 共用这一处）。
+// gateFreshnessGate —— **提交正门**的新闸（`repo commit` 三模式共用这一处；只认 `stage=commit`）。
+//
+// 口径：提交档 = 快速档**阻断档**那批步全在场且 PASS ＋ 指纹逐字相符（**不再要求 223 步全链**）。
 // 三条件全中 ⇒ 0（放行）；差任何一条 ⇒ 2（逐条点名 + 给出该跑的真命令）；判不了 ⇒ 8。
 // 留痕跳道：`--allow-stale-gates <理由>` 给了理由 ⇒ 拒的那一态改成「留一笔痕后放行」（落不下痕 ⇒ 仍拒）。
-func gateFreshnessGate(root, mode string, inv *invocation, stderr io.Writer) int {
+//
+// ★ 返回值第二格是**本次判定的读数**：`repo commit` 拿它把「本笔只过提交档（快速档 N 步），未过全量档」
+// 写进审计（口径不许只活在屏幕输出里）。
+func gateFreshnessGate(root, mode string, inv *invocation, stderr io.Writer) (int, gateFreshnessInfo) {
+	empty := gateFreshnessInfo{Stage: gateStageCommit}
 	// ⓪ 裸跳一律先拒（不传理由的跳道不存在）—— 判在**任何**门跑产物之前：理由这一格与「有没有那一趟」无关。
 	waiveGiven := inv.hasFlag("--allow-stale-gates")
 	reason := strings.TrimSpace(inv.flagVal("--allow-stale-gates"))
@@ -422,60 +689,139 @@ func gateFreshnessGate(root, mode string, inv *invocation, stderr io.Writer) int
 		inv.setErr("usage", "stale_waiver_requires_reason", "`--allow-stale-gates` 必须同时给一句话理由")
 		fmt.Fprintf(stderr, "%s: `--allow-stale-gates` 不带理由（裸跳）⇒ 拒执（退码 2）—— 跳道必须留一句人话理由\n", progName)
 		fmt.Fprintf(stderr, "  形态：--allow-stale-gates <为什么这一趟可以跳过门新鲜度闸>\n")
-		return exitUsage
+		return exitUsage, empty
 	}
 	curFP, curHead, err := worktreeFingerprint(root)
 	if err != nil {
 		inv.setErr("blocked", "worktree_fingerprint_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 算不出当前工作树指纹 ⇒ 不给结论（退码 8）：%v\n", progName, err)
-		return exitBlocked
+		return exitBlocked, empty
 	}
-	full, err := gateFullStepNames(root)
+	info, err := gateFreshnessEvaluate(root, gateStageCommit, curFP, curHead)
 	if err != nil {
-		inv.setErr("blocked", "gate_step_list_unreadable", err.Error())
-		fmt.Fprintf(stderr, "%s: 读不回门件自己的步骤清单 ⇒ 不给结论（退码 8）：%v\n", progName, err)
-		return exitBlocked
-	}
-	unit := gateUnitTestSteps(full)
-	cands, err := gateFreshnessCandidates()
-	if err != nil {
-		inv.setErr("blocked", "gate_runs_unreadable", err.Error())
-		fmt.Fprintf(stderr, "%s: 读不动门跑产物目录 ⇒ 不给结论（退码 8）：%v\n", progName, err)
-		return exitBlocked
-	}
-	// 拒的那一态：先收集「差在哪里」，再统一出口（跳道也挂在这一处 —— 它跳的是**闸**，与有没有那一趟无关）。
-	diffs := []string{}
-	best := ""
-	if len(cands) == 0 {
-		diffs = append(diffs, fmt.Sprintf("没有可用的一趟：`%s` 下一份带 `%s` 的门跑产物都没有", os.TempDir(), gateResultsTSV))
-	} else {
-		nDiff := -1
-		for i := range cands {
-			ok, ds := gateFreshnessVerdict(cands[i], full, unit, curFP)
-			if ok {
-				fmt.Fprintf(stderr, "%s: 门新鲜度闸 ✓ 全链 %d 步 · 单测步 %d 个全 PASS · 指纹 %s 逐字相符（那一趟 %s）\n",
-					progName, len(full), len(unit), short16(curFP), cands[i].Dir)
-				return exitOK
-			}
-			if nDiff < 0 || len(ds) < nDiff {
-				best, diffs, nDiff = cands[i].Dir, ds, len(ds)
-			}
+		// ★ 判不了 + **跳道带理由** ⇒ 走跳道（不是静默放行：跳道本身会留一笔痕，并把这句判不了写进 note）。
+		//   为什么这样排：`--allow-stale-gates <理由>` 的语义就是「这一趟不判这道闸」——
+		//   若「判不了」比「跳道」更硬，那么在读不回清单的树里跳道**永远用不了**（自相矛盾）。
+		//   ✗ 没有理由的跳道照旧在 ⓪ 就拒（裸跳不存在）⇒ 这条路不会变成静默放行。
+		if waiveGiven {
+			fmt.Fprintf(stderr, "%s: ⚠ 读不回「提交档必需集」（%v）—— 已带 `--allow-stale-gates` 理由 ⇒ 按跳道走（留痕）\n", progName, err)
+			info.Diffs = []string{"判不了（读不回必需集/趟目录）：" + err.Error()}
+			return gateStaleWaiver(root, mode, reason, info.Diffs, stderr), info
 		}
+		inv.setErr("blocked", "gate_step_list_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不回「提交档必需集」（快速档阻断步）或趟目录 ⇒ 不给结论（退码 8）：%v\n", progName, err)
+		return exitBlocked, info
 	}
-	inv.setErr("usage", "stale_gate_run", "没有一趟「全链 + 单测通过 + 指纹相符」的门跑结果")
-	fmt.Fprintf(stderr, "%s: **门新鲜度闸不过 ⇒ 拒提交**（退码 2）—— 当前工作树指纹 %s · HEAD %s\n",
+	if info.OK {
+		fmt.Fprintf(stderr, "%s: 门新鲜度闸 ✓ **提交档**：快速档阻断步 %d 步全 PASS（单测步不进提交档）· 指纹 %s 逐字相符（那一趟 %s）\n",
+			progName, info.Required, short16(curFP), info.Cand)
+		return exitOK, info
+	}
+	inv.setErr("usage", "stale_gate_run", "没有一趟「提交档必需集全 PASS + 指纹相符」的门跑结果")
+	fmt.Fprintf(stderr, "%s: **门新鲜度闸不过 ⇒ 拒提交**（退码 2）—— 档位 **提交档** · 当前工作树指纹 %s · HEAD %s\n",
 		progName, short16(curFP), curHead)
-	fmt.Fprintf(stderr, "  现读全链步数 %d · 单测步 %d 个 · 扫过 %d 趟门跑结果%s\n",
-		len(full), len(unit), len(cands), bestNote(best))
-	for _, d := range diffs {
+	fmt.Fprintf(stderr, "  提交档必需集 %d 步（快速档里的阻断步 · 单测步不进）· 扫过 %d 趟门跑结果（档位相符 %d 趟）%s\n",
+		info.Required, info.Scanned, info.StageHits, bestNote(info.Best))
+	for _, d := range info.Diffs {
 		fmt.Fprintf(stderr, "    ✗ %s\n", d)
 	}
-	fmt.Fprintf(stderr, "  该跑的完整命令：%s gate run\n", progName)
-	fmt.Fprintf(stderr, "  （口径：只认「整套全链 + 含单测步且通过 + 指纹逐字相符」；要显式跳过必须带理由 `--allow-stale-gates <一句话理由>`）\n")
+	fmt.Fprintf(stderr, "  该跑的完整命令：%s gate run --fast\n", progName)
+	fmt.Fprintf(stderr, "  （口径：提交只认「快速档阻断步全 PASS + 指纹逐字相符」这一档；**全量档（全链 + 单测）只在收版时跑**\n")
+	fmt.Fprintf(stderr, "     —— 收版档：`%s gate check check-freshness-full`；要显式跳过本闸必须带理由 `--allow-stale-gates <一句话理由>`）\n", progName)
 	if waiveGiven {
-		return gateStaleWaiver(root, mode, reason, diffs, stderr)
+		return gateStaleWaiver(root, mode, reason, info.Diffs, stderr), info
 	}
-	return exitUsage
+	return exitUsage, info
+}
+
+// gateFreshnessDryRun —— `--dry-run` 档的**只读**判决（提交档）：不跑门、不写盘、**不改干跑的退码**。
+// 只为一件事：让「提交档过没过」在零副作用那一态就能看见（不必真提交一次才知道）。
+// ★ 输出刻意做成**确定值**（档 / 必需集步数 / 指纹短形 / 差几条）—— 不含趟目录名与趟计数，
+//
+//	免得「同一判据跑两遍逐字对拍」被时间戳或新趟搅红。
+func gateFreshnessDryRun(root string, stdout io.Writer) gateFreshnessInfo {
+	info := gateFreshnessInfo{Stage: gateStageCommit}
+	curFP, curHead, err := worktreeFingerprint(root)
+	if err != nil {
+		fmt.Fprintf(stdout, "  门新鲜度 : 提交档 判不了（算不出工作树指纹）⇒ 真跑会退 8（不给结论）\n")
+		return info
+	}
+	info, err = gateFreshnessEvaluate(root, gateStageCommit, curFP, curHead)
+	if err != nil {
+		fmt.Fprintf(stdout, "  门新鲜度 : 提交档 判不了（%v）⇒ 真跑会退 8（不给结论）\n", err)
+		return info
+	}
+	info.CurHead = curHead
+	if info.OK {
+		fmt.Fprintf(stdout, "  门新鲜度 : **提交档 ✓ 过** —— 快速档阻断步 %d 步全 PASS · 指纹 %s 逐字相符\n",
+			info.Required, short16(curFP))
+		fmt.Fprintf(stdout, "             全量档 : 本笔**不要求**（收版门另判：`%s gate check check-freshness-full`）\n", progName)
+		return info
+	}
+	fmt.Fprintf(stdout, "  门新鲜度 : **提交档 ✗ 不过 ⇒ 真跑会拒（退码 2）** —— 必需集 %d 步 · 差 %d 条 · 指纹 %s\n",
+		info.Required, len(info.Diffs), short16(curFP))
+	fmt.Fprintf(stdout, "             该跑    : %s gate run --fast（先跑一趟快速档）\n", progName)
+	return info
+}
+
+// commitTierCells —— 提交**审计/JSON** 两处的口径格（文案唯一一处）：本笔只过提交档。
+//
+// 逐字要求（Mr2109 2026-10-28 两档制）：「本笔只过提交档（快速档 N 步），未过全量档」——
+// 审计里没有这一句 ⇒ 这笔提交按哪一档放行的就**不可核**（收版档是另一道门：`check-freshness-full`）。
+func commitTierCells(info gateFreshnessInfo) (stage, note string) {
+	stage = info.Stage
+	if stage == "" {
+		stage = gateStageCommit
+	}
+	if info.Required > 0 {
+		note = fmt.Sprintf("本笔只过提交档（快速档 %d 步），未过全量档", info.Required)
+	} else {
+		note = "本笔只过提交档（快速档步数未读到 ⇒ 见屏幕输出/`gate run --fast`），未过全量档"
+	}
+	return stage, note
+}
+
+// gateFreshnessFullGate —— **收版门**（`zerg gate check check-freshness-full` 的判据体；只认 `stage=full`）。
+//
+// 「收版档：未过不得标版本」—— 全量档的判据**一个字没改**：全链步集全部在场 ＋ 单测步全 PASS ＋ 指纹逐字相符。
+// 退码：
+//
+//	0 有一趟全量档**合格** ⇒ 放行收版；
+//	1 有全量档记录但**不合格**（红 / 指纹不符 / 缺步）⇒ 收版档**红**；
+//	2 **没有**全量档记录（或判不了 / 旧记录按全量档读后发现凑不齐）⇒ 收版档**不给结论**（不得标版本）。
+func gateFreshnessFullGate(stdout, stderr io.Writer) int {
+	root := repoRoot()
+	if root == "" {
+		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 收版档不给结论（不会返回 0）\n", progName)
+		return 2
+	}
+	curFP, curHead, err := worktreeFingerprint(root)
+	if err != nil {
+		fmt.Fprintf(stderr, "收版档 **不给结论**：算不出当前工作树指纹（%v）⇒ 不得标版本\n", err)
+		return 2
+	}
+	info, err := gateFreshnessEvaluate(root, gateStageFull, curFP, curHead)
+	if err != nil {
+		fmt.Fprintf(stderr, "收版档 **不给结论**：读不回全链步集 / 趟目录（%v）⇒ 不得标版本\n", err)
+		return 2
+	}
+	if info.OK {
+		fmt.Fprintf(stdout, "收版档 ✓ **全量档合格**：全链 %d 步全在场 · 单测步 %d 个全 PASS · 指纹 %s 逐字相符（那一趟 %s）\n",
+			info.Required, info.Unit, short16(curFP), info.Cand)
+		fmt.Fprintf(stdout, "收版档：此趟可标版本（真源：`%s` · stage=full）\n", info.Cand)
+		return 0
+	}
+	fmt.Fprintf(stderr, "收版档 ✗ **不过** —— 当前工作树指纹 %s · HEAD %s\n", short16(curFP), curHead)
+	fmt.Fprintf(stderr, "  全量档必需集 %d 步（全链）· 单测步 %d 个 · 扫过 %d 趟门跑结果（档位相符 %d 趟）%s\n",
+		info.Required, info.Unit, info.Scanned, info.StageHits, bestNote(info.Best))
+	for _, d := range info.Diffs {
+		fmt.Fprintf(stderr, "    ✗ %s\n", d)
+	}
+	fmt.Fprintf(stderr, "  **收版档：未过全量档，不得标版本**（要标版本先跑全链：`%s gate run`）\n", progName)
+	if info.StageHits == 0 {
+		return 2 // 没有全量档记录 ⇒ 不给结论（不是「红」，是「没跑」）
+	}
+	return 1
 }
 
 // bestNote —— 「最接近的一趟」那一格的尾巴（没有候选时不留）。

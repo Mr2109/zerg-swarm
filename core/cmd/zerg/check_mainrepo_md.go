@@ -109,6 +109,7 @@ var cmrmRegistry = map[string]string{
 	"docs/zh/用法-命令行入门.md":                        "文档面·zh：用法-命令行入门",
 	"docs/zh/用法-安装与启动.md":                        "文档面·zh：用法-安装与启动",
 	"docs/zh/用法-对话链路.md":                         "文档面·zh：用法-对话链路",
+	"docs/zh/规范-确定性测试.md":                        "文档面·zh：规范-确定性测试（五条确定性守则 · 静态尺）",
 	"docs/en/README.md":                          "文档面·en：英文入口",
 	"docs/en/参考-命令行.md":                          "文档面·en：参考-命令行（生成区）",
 	"docs/en/用法-命令行入门.md":                        "文档面·en：用法-命令行入门",

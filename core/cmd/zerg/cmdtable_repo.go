@@ -64,7 +64,10 @@ func cmdtable_repo() []*command {
 			arity:   "any",
 			args:    []string{"提交主题（--message）", "逐件点名（--file · 可重复）或点名单路径（--only · 可重复 · 可 `--only=<路径>`）"},
 			fields:  repoCommitFields,
-			danger:  &dangerSpec{dangerD2, "提交主题", "把点名的件提交（可逆：`git reset --soft HEAD~1`）；**先跑快速档**，rc≠0 不提交（要带账放行得 `--waive <步名> --reason <…>`）", "缺口-命令面 §九 I4 · §九 M3 C5 · D3b 第三步 · 缺口 Q-104", false, dangerScopeRepo},
+			// ★ 2026-10-28（两档制）：两格口径走**可选字段层**（`--json gate_stage` 点得出来，
+			//   不进冻结 `fields:` ⇒ 帮助面/命令页/CLI 参考生成区一行不动）。
+			optFields: repoCommitOptFields,
+			danger:    &dangerSpec{dangerD2, "提交主题", "把点名的件提交（可逆：`git reset --soft HEAD~1`）；**先跑快速档**，rc≠0 不提交（要带账放行得 `--waive <步名> --reason <…>`）", "缺口-命令面 §九 I4 · §九 M3 C5 · D3b 第三步 · 缺口 Q-104", false, dangerScopeRepo},
 			// `opened`: 真跑已开放（`--yes` 就执行 —— 默认模式逐件暂存 / `--only` 模式点名单路径；D2 可逆）。
 			opened:   true,
 			endpoint: "",
