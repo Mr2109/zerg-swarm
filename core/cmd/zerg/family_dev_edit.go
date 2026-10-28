@@ -76,6 +76,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -127,7 +128,9 @@ var devEditFieldsShared = []string{"proposal", "file", "mode", "result", "before
 // 人面那一行**同源**（同一趟 `Layers` · 同一个抽取函数 `impactRedContractIDs` —— 禁二次算 ✗）。
 var devEditDryRunOnlyFields = []string{"approver", "rollback_verdict", "rollback_tier",
 	"rollback_cmd", "rollback_why", "diff_body", "diff_body_truncated",
-	"red_contracts", "contract_hits", "approval_scope_hit"}
+	"red_contracts", "contract_hits", "approval_scope_hit",
+	// ★ GAP-20261029-14（2026-10-29 本枚）：**编译预检**两格（只干跑档产 —— 真写档给出这两名 ⇒ 写前拒）。
+	"check", "check_detail"}
 
 // devEditFields —— `--json` 面的全部字段（K1：机器面先定 · 两片拼接 = **唯一**定义处）。
 var devEditFields = append(append([]string{}, devEditFieldsShared...), devEditDryRunOnlyFields...)
@@ -823,6 +826,13 @@ func cmdDevEdit(inv *invocation, stdout, stderr io.Writer) int {
 		if hook.Tier == impactHookTierBlock {
 			inv.warnf("钩子判决**必拦**（类=%s）：%s", hook.Class, hook.Why)
 		}
+		// ★ `GAP-20261029-14`（2026-10-29 本枚）：**编译预检**（`go build -overlay` · 只报不拒）。
+		//   差口：干跑此前只判「`old` 恰好命中 1 次」，**不判新件能不能编译** —— 改了签名而调用点
+		//   没跟上时，干跑绿、真写绿、回读也对，整包却编不过（树断到有人手工 `go build` 才发现）；
+		//   而对话（卵）没有 bash 工具、**永远无法自验编译** ⇒ 这道读数只能由干跑给出。
+		//   ★ **只报不拒**：两格只进 `--json` 与人面一行，**真写档的放行条件一个字未动** ✗。
+		//   ★ 两格只在干跑档填（真写档给出这两名 ⇒ 写前拒 · 见 `devEditDryRunOnlyFields`）。
+		row["check"], row["check_detail"] = devEditCompileCheck(root, fileRel, after)
 		if !inv.dryRun {
 			// 三态：**没带干跑旗标但确认档不齐** ⇒ 出计划件（fail-closed：从不提问、也从不偷偷写）
 			row["result"] = "planned"
@@ -1171,6 +1181,158 @@ func editSyntaxCheck(fileRel string, content []byte) (judg, why string) {
 	return "过", ""
 }
 
+// ── GAP-20261029-14（2026-10-29 · 本枚）：干跑档的**编译预检**（`go build -overlay` · 只报不拒）──
+//
+// 病灶（缺口正文逐字）：干跑只判「`old` 恰好命中 1 次」，**不判新件能不能编译** —— 给一个函数加了
+// 参数（`ListSessionsArchived` 加 `offset`），干跑绿、真写绿、回读也对，但第三个调用点没跟上 ⇒
+// **整包编不过**，树断到有人手工 `go build` 才发现。而对话（卵）**没有 bash 工具、永远无法自验编译**
+// ⇒ 这道预检只能长在 `dev edit` 里。
+//
+// 口径（**只报不拒**）：把算出来的**新件全文**落到 `$TMPDIR` 下的独立目录，用 Go 官方 `-overlay`
+// 把它映到目标件的**仓内路径**上，在该件所在**模块根**对**该件所在包**跑一次编译。判决只进
+// `--json` 的 `check` / `check_detail` 两格（＋计划件一行），**不改真写档的放行条件、不新增旗标**。
+//
+// 五档闭集：
+//
+//	`ok`                 —— 编译过（明细给跑了什么 · 用时 · 模块根）
+//	`fail`               —— 编不过（`check_detail` **逐字转出编译器原文**，首行错误在最前）
+//	`skip(非 go 件)`      —— 不是 `.go` / 不在任何 Go 模块内 ⇒ **不是失败**
+//	`skip(无 go 工具链)`  —— PATH 里没有 `go`、或临时件/overlay 落不下 ⇒ **不是失败**（明细说为什么）
+//	`timeout`            —— 超过 90s ⇒ **fail-closed**（没跑完就是没检过，✗ 当 ok）
+//
+// 硬约束：① **零写入** —— 目标件一个字节不碰；临时新件、overlay JSON、编译产物全在
+// `$TMPDIR/zerg-devedit-check-*` 下并 `defer os.RemoveAll`；② `-o` 指**临时目录**（✗ 不落仓内：
+// `go build ./cmd/zerg` 会把可执行件写进模块根 ＝ 改工作树）；③ `go build` **不编 `_test.go`**
+// （实测：测试件里写 `var x int = "s"` 时 `go build` rc=0）⇒ 测试件那一档换 `go test -c`（只编不跑）。
+const (
+	devEditCheckOK       = "ok"
+	devEditCheckFail     = "fail"
+	devEditCheckSkipGo   = "skip(非 go 件)"
+	devEditCheckSkipTool = "skip(无 go 工具链)"
+	devEditCheckTimeout  = "timeout"
+	// devEditCheckBudget —— 编译预检的超时（90s · 超时 **fail-closed**）。
+	devEditCheckBudget = 90 * time.Second
+	// devEditCheckDetailMax —— `check_detail` 的字节上限（截断时**自报**未给全，✗ 不默默丢）。
+	devEditCheckDetailMax = 2000
+)
+
+// devEditCheckTrim —— `check_detail` 的截断：只截正文、**切在字符边界**、截了就自报（原文字节数照实）。
+func devEditCheckTrim(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= devEditCheckDetailMax {
+		return s
+	}
+	b := []byte(s)
+	cut := devEditCheckDetailMax
+	for cut > 0 && cut < len(b) && b[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return string(b[:cut]) + fmt.Sprintf(" …（**截断**：编译器原文 %d 字节，只给前 %d 字节）", len(b), cut)
+}
+
+// devEditGoModuleOf —— 目标件所在**模块根** ＋ 该包相对模块根的路径（`ok=false` ⇒ 不在任何 Go 模块里）。
+// ★ 上溯找 `go.mod`（锚是稳定件，不是 `.git` —— 包目录下常有游离的嵌套 `.git`），到文件系统根为止。
+func devEditGoModuleOf(dir string) (modRoot, pkgRel string, ok bool) {
+	d, err := filepath.Abs(dir)
+	if err != nil {
+		return "", "", false
+	}
+	for {
+		if fi, serr := os.Stat(filepath.Join(d, "go.mod")); serr == nil && !fi.IsDir() {
+			rel, rerr := filepath.Rel(d, dir)
+			if rerr != nil {
+				return "", "", false
+			}
+			return d, filepath.ToSlash(rel), true
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return "", "", false
+		}
+		d = parent
+	}
+}
+
+// devEditCompileCheck —— 干跑档的**编译预检**（`GAP-20261029-14` · 只读 · 只报不拒）。
+// 返回 (判决, 明细)：判决属上面那五档闭集；明细是给人也够给脚本的原文（`ok` 那一档也给一行，
+// 说明跑了哪条编译命令 —— 不给明细 = 读者无法区分「真编过」与「什么都没跑」）。
+func devEditCompileCheck(root, fileRel string, content []byte) (string, string) {
+	if !strings.HasSuffix(strings.ToLower(fileRel), ".go") {
+		return devEditCheckSkipGo, "目标件不是 `.go` 件（本档只对 Go 源件做编译预检）"
+	}
+	absTarget := filepath.Join(root, filepath.FromSlash(fileRel))
+	modRoot, pkgRel, ok := devEditGoModuleOf(filepath.Dir(absTarget))
+	if !ok {
+		return devEditCheckSkipGo, "目标件不在任何 Go 模块内（上溯找不到 `go.mod`）⇒ 本档不做编译预检"
+	}
+	goExe, lerr := exec.LookPath("go")
+	if lerr != nil {
+		return devEditCheckSkipTool, "PATH 里找不到 `go`（" + strings.TrimSpace(lerr.Error()) + "）⇒ 跳过编译预检（**不当失败** · 这一档只报不拒）"
+	}
+	tmpDir, terr := os.MkdirTemp("", "zerg-devedit-check-")
+	if terr != nil {
+		return devEditCheckSkipTool, "落不了临时目录（" + terr.Error() + "）⇒ 跳过编译预检（一个仓内件都没碰）"
+	}
+	// 收尾删除：临时新件 / overlay JSON / 编译产物都在这一棵下。
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+	// ① 新件落到临时目录（✗ 不落仓内）—— 文件名取**目标件基名**，编译器报错的行号与件名即可对上。
+	newPath := filepath.Join(tmpDir, filepath.Base(absTarget))
+	if werr := os.WriteFile(newPath, content, 0o600); werr != nil {
+		return devEditCheckSkipTool, "写不进临时新件（" + werr.Error() + "）⇒ 跳过编译预检"
+	}
+	// ② overlay JSON（Go 官方机制）：键 = 目标件的**仓内绝对路径**，值 = 临时新件。
+	ovBody, merr := json.Marshal(map[string]map[string]string{"Replace": {absTarget: newPath}})
+	if merr != nil {
+		return devEditCheckSkipTool, "造不出 overlay JSON（" + merr.Error() + "）⇒ 跳过编译预检"
+	}
+	ovPath := filepath.Join(tmpDir, "overlay.json")
+	if werr := os.WriteFile(ovPath, ovBody, 0o600); werr != nil {
+		return devEditCheckSkipTool, "写不进 overlay JSON（" + werr.Error() + "）⇒ 跳过编译预检"
+	}
+	// ③ 编译该件所在包（`-o` 一律落临时目录）。
+	pkgArg := "."
+	if pkgRel != "" && pkgRel != "." {
+		pkgArg = "./" + pkgRel
+	}
+	args := []string{"build", "-overlay", ovPath, "-o", filepath.Join(tmpDir, "out"), pkgArg}
+	how := "go build -overlay <该件> " + pkgArg
+	if strings.HasSuffix(strings.ToLower(fileRel), "_test.go") {
+		// 测试件不在 `go build` 的编译面（只被 `go test` 编）⇒ 换 `go test -c`（只编不跑）。
+		args = []string{"test", "-c", "-overlay", ovPath, "-o", filepath.Join(tmpDir, "x.test"), pkgArg}
+		how = "go test -c -overlay <该件> " + pkgArg
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), devEditCheckBudget)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, goExe, args...)
+	cmd.Dir = modRoot
+	var combo bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &combo, &combo
+	started := time.Now()
+	runErr := cmd.Run()
+	spent := time.Since(started)
+	if ctx.Err() == context.DeadlineExceeded {
+		return devEditCheckTimeout, fmt.Sprintf("超时 %s（%s · 模块根 %s）⇒ **不给结论**（fail-closed：没跑完就是没检过）；已收到的输出：\n%s",
+			devEditCheckBudget, how, modRoot, devEditCheckTrim(combo.String()))
+	}
+	if runErr != nil {
+		if _, isExit := runErr.(*exec.ExitError); !isExit {
+			return devEditCheckSkipTool, "`go` 起不来（" + runErr.Error() + "）⇒ 跳过编译预检（**不当失败**）"
+		}
+		out := devEditCheckTrim(combo.String())
+		if out == "" {
+			out = strings.TrimSpace(runErr.Error())
+		}
+		// 两档「没编到这件」不算失败：`go test -c` 的「no test files」与构建约束排除（该件没进编译面）。
+		if strings.Contains(out, "no test files") || strings.Contains(out, "build constraints exclude all Go files") {
+			return devEditCheckOK, fmt.Sprintf("%s rc=%v —— 该件**没进这一包的编译面**（构建约束排除 / 该包无测试件）⇒ 没有可编的东西，不判失败：\n%s",
+				how, runErr, out)
+		}
+		return devEditCheckFail, out
+	}
+	return devEditCheckOK, fmt.Sprintf("%s rc=0（%s · 模块根 %s · 临时件与 overlay 已删）",
+		how, spent.Round(time.Millisecond), modRoot)
+}
+
 // emitDevEditPlan —— 计划件（干跑与「确认档不齐」两条路共用；零副作用）。
 // blocked=true 时，最后一行点明为什么没执行（三态里 fail-closed 的那一格）。
 // `A4` 起多一行**钩子判决**（`hook`）：它是**计划的一部分**（这一步的钩子是哪一档），
@@ -1215,6 +1377,18 @@ func emitDevEditPlan(stdout, stderr io.Writer, row map[string]string, prop *prop
 		fmt.Fprintf(stdout, "  %s\n", ln)
 	}
 	fmt.Fprintf(stdout, "  语法自检 : %s%s\n", row["syntax"], ifStr(row["syntax"] == "不过", " —— **真写会被拒**（`.py`=ast.parse / `.sh`=bash -n / `.json`·`.yaml`=Go 侧解析；先改内容）", ""))
+	// ★ `GAP-20261029-14`（2026-10-29 本枚）：**编译预检**那一行 —— 与人面「语法自检」并排（都在
+	//   「改完之后长什么样」这一档）。★ **只报不拒**：`fail` 时这一行明说「真写仍会放行」（判据在
+	//   真写档一个字未动），人按它自己决定要不要落 —— 并把编译器原文接在后面（首行错误最前）。
+	if row["check"] != "" {
+		fmt.Fprintf(stdout, "  编译预检 : %s%s\n", row["check"], ifStr(row["check"] == devEditCheckFail,
+			" —— **改后这一包编不过** ⇒ 落了就是一棵编不过的树（**只报不拒**：真写档不放行条件未动，但**别落**）", ""))
+		if row["check_detail"] != "" {
+			for _, ln := range strings.Split(row["check_detail"], "\n") {
+				fmt.Fprintf(stdout, "             %s\n", ln)
+			}
+		}
+	}
 	fmt.Fprintf(stdout, "  影响面钩子: %s（类=%s · §4.3 分档 —— 判据见 stderr 的 `impact_hook` 那两行）\n", hook.Tier, hook.Class)
 	// ★ GAP-20261009-01 残余：干跑人面这一行此前**不带可用性标记**（真写档那一行带）⇒ 两态不一致 ——
 	//   取值与机器面**同源**（同一枚 `row` 的 `rollback_verdict/tier/why`，见上方 `rp` 那三格 · ✗ 不另算）；
