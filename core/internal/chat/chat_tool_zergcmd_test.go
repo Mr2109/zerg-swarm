@@ -537,3 +537,51 @@ func tailOf(s string, n int) string {
 	}
 	return string(r[len(r)-n:])
 }
+
+// GAP-20261029-13：**载荷豁免**的牙。
+//
+// 执行面是 `exec.CommandContext(ctx, bin, argv…)`、**不经 shell** ⇒ 参数里的 `; | & < >` 只是普通字符。
+// 但 `dev edit --replace-inline` 的 JSON 载荷里 Go 代码符号遍地都是（`a; b` / `x > 0` / `a && b`）
+// ⇒ 一刀切会把「卵自己备补丁件」这条路彻底堵死。本用例钉的是**豁免面只开一格**：
+//
+//	① 合法补丁载荷（`[{old,new}]`）⇒ `; | & < >` 全免；
+//	② 反引号 / `$(` / 字面换行 ⇒ **恒禁**（JSON 编码用不到，留着就是给出路）；
+//	③ 载荷非法 / 元字符出现在非载荷参数里 ⇒ **照旧拒**（退回全扫，✗ 不许"非法就不管"）。
+func TestChatZergToolPayloadExemption(t *testing.T) {
+	okPayload := `--replace-inline '[{"old":"if a > b {","new":"if a >= b { ; _ = a }"}]'`
+	eqPayload := `--replace-inline='[{"old":"x","new":"y > 0"}]'`
+
+	// ① 正控：合法载荷 ⇒ 放行
+	for _, cmd := range []string{
+		"zerg dev edit --proposal DEV-1 --file a.go " + okPayload + " --dry-run",
+		"zerg dev edit --proposal DEV-1 --file a.go " + eqPayload + " --dry-run",
+	} {
+		if why := zergCmdVerdict(cmd); why != "" {
+			t.Errorf("合法载荷该放行，实拒：%q ⇒ %s", cmd, why)
+		}
+	}
+
+	// ② 负控：载荷里恒禁的三样 ⇒ 仍拒
+	for _, cmd := range []string{
+		`zerg dev edit --replace-inline [{"old":"a` + "`" + `b","new":"c"}]`,
+		"zerg dev edit --replace-inline [{\"old\":\"a\",\"new\":\"$(whoami)\"}]",
+		"zerg dev edit --replace-inline [{\"old\":\"a\",\"new\":\"b\nc\"}]",
+	} {
+		if why := zergCmdVerdict(cmd); why == "" {
+			t.Errorf("载荷里的恒禁字符该拒，实放行：%q", cmd)
+		}
+	}
+
+	// ③ 负控：载荷非法 / 元字符在非载荷参数里 ⇒ 仍拒
+	for _, cmd := range []string{
+		"zerg dev edit --replace-inline not-json --file a.go ; rm -rf /tmp/x",
+		"zerg dev edit --replace-inline 'not-json;x' --file a.go",
+		"zerg chat ls --title x;y",
+		"zerg chat ls | wc -l",
+		"zerg version > /tmp/out.txt",
+	} {
+		if why := zergCmdVerdict(cmd); why == "" {
+			t.Errorf("非载荷位的元字符该拒，实放行：%q", cmd)
+		}
+	}
+}

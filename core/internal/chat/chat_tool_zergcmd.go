@@ -29,6 +29,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -361,11 +362,6 @@ func zergCmdVerdict(cmd string) string {
 	if s == "" {
 		return zergCmdRefusalHead + "（参数 command 不能为空——给一条虫族命令，如 {\"command\":\"zerg version\"}）"
 	}
-	for _, bad := range zergCmdBannedSeqs {
-		if strings.Contains(s, bad) {
-			return zergCmdRefusalHead + fmt.Sprintf("（命中禁用字符 %q——不许管道/重定向/串联/命令替换/多行）", bad)
-		}
-	}
 	argv, err := splitZergArgv(s)
 	if err != nil {
 		return zergCmdRefusalHead + "（" + err.Error() + "）"
@@ -376,6 +372,90 @@ func zergCmdVerdict(cmd string) string {
 			got = argv[0]
 		}
 		return zergCmdRefusalHead + fmt.Sprintf("（首词必须逐字 %q——实得 %q）", ZergCmdWord, got)
+	}
+	if bad, hint := zergCmdBannedOnRaw(s); bad != "" {
+		return zergCmdRefusalHead + fmt.Sprintf("（命中禁用字符 %q——不许管道/重定向/串联/命令替换/多行%s）", bad, hint)
+	}
+	return ""
+}
+
+// ── 载荷豁免（GAP-20261029-13）────────────────────────────────────────────────
+//
+// 病灶：`zergCmdBannedSeqs` 原先扫**整条命令串**，而执行面是 `exec.CommandContext(ctx, bin, argv…)`
+// **不经 shell** ⇒ 参数里的 `;` `|` `&` `<` `>` 只是普通字符、没有注入语义。一刀切的真实代价是
+// **挡住代码载荷**：`dev edit --replace-inline` 的 JSON 里 `a; b`、`x > 0`、`a && b` 遍地都是
+// ⇒ 卵（对话）只能靠父代先备补丁件，自己备不了。
+//
+// 豁免面**只开一格**：紧跟 `--replace-inline`（含 `--replace-inline=`）且能解析成非空 `[{old,new}]`
+// 的那一段。反引号 / `$(` / 字面换行 **任何位置恒禁**（JSON 编码用不到它们）；载荷非法 ⇒ 退回全扫。
+const zergCmdPayloadFlag = "--replace-inline"
+
+// zergCmdAlwaysBanned —— 载荷里也恒禁（不是「shell 元字符」问题，是「JSON 里根本用不到」）。
+var zergCmdAlwaysBanned = []string{"$(", "`"}
+
+// zergCmdPayloadAt —— 定位待豁免载荷：返回 (argv 下标, 载荷串, 是否有)。
+func zergCmdPayloadAt(argv []string) (int, string, bool) {
+	for i, a := range argv {
+		if a == zergCmdPayloadFlag && i+1 < len(argv) {
+			return i + 1, argv[i+1], true
+		}
+		if strings.HasPrefix(a, zergCmdPayloadFlag+"=") {
+			return i, strings.TrimPrefix(a, zergCmdPayloadFlag+"="), true
+		}
+	}
+	return -1, "", false
+}
+
+// zergCmdPayloadLooksPatch —— 载荷是不是合法补丁 JSON（非空数组 · 每格 old 非空）。
+func zergCmdPayloadLooksPatch(p string) bool {
+	var ops []struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	if err := json.Unmarshal([]byte(p), &ops); err != nil || len(ops) == 0 {
+		return false
+	}
+	for _, op := range ops {
+		if strings.TrimSpace(op.Old) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// zergCmdBannedInArgv —— 逐 arg 判禁用字符（✗ 不再扫整条串）。
+//
+//	① 任何 arg 命中 `zergCmdAlwaysBanned`（`$(` / 反引号）或字面换行 ⇒ 拒（载荷也一样）；
+//	② 非载荷 arg 命中 `zergCmdBannedSeqs` ⇒ 拒；
+//	③ 载荷 arg：合法补丁 JSON ⇒ 免扫 `; | & < >`；非法 ⇒ **退回全扫**（不许"非法就不管"）。
+func zergCmdBannedInArgv(argv []string) (string, string) {
+	idx, payload, has := zergCmdPayloadAt(argv)
+	payloadOK := has && zergCmdPayloadLooksPatch(payload)
+	for i, a := range argv {
+		for _, bad := range zergCmdAlwaysBanned {
+			if strings.Contains(a, bad) {
+				return bad, ""
+			}
+		}
+		if strings.ContainsAny(a, "\n\r") {
+			return "\n", ""
+		}
+		if has && i == idx && payloadOK {
+			continue // 合法载荷 ⇒ `; | & < >` 全免
+		}
+		for _, bad := range zergCmdBannedSeqs {
+			if strings.Contains(a, bad) {
+				return bad, zergCmdPayloadHint(has, payloadOK)
+			}
+		}
+	}
+	return "", ""
+}
+
+// zergCmdPayloadHint —— 拒执时补一句：本发里那枚载荷到底算不算合法（人面看得见为什么没豁免）。
+func zergCmdPayloadHint(has, ok bool) string {
+	if has && !ok {
+		return "（`--replace-inline` 载荷不是合法补丁 JSON ⇒ 不豁免）"
 	}
 	return ""
 }
@@ -552,4 +632,120 @@ func zergCmdClipNote(bytesN, runesN int) string {
 		"`[{\"old\":…,\"new\":…}]` · 每格 `old` 在件里**恰好命中 1 次** ⇒ 定点改，其余字节一个不动）"+
 		"—— ✗ 别为了改一行去按 --offset 一窗窗把全文拼回来。"+
 		"✗ 别拿 ls 一遍遍刷屏，✗ 也别放弃）", bytesN, runesN, zergCmdOutLimit)
+}
+
+// ── 载荷豁免 v2（GAP-20261029-13 · 只增不删）────────────────────────────────────
+//
+// ★ 为什么有 v2：v1 从 **argv** 取载荷，而 `splitZergArgv` 把 `"`/`'` 当**引号字符并吃掉**
+// ⇒ JSON 里的 `"old"` 到 argv 里已成 `old`，载荷必然解析失败（判据当场红）。豁免面只能落在**原始串**上。
+// ★ 为什么另起名字而不改 v1：`dev edit` 的影响钩子把「符号级删」判**必拦**（R28 分档表第 1 行）
+// ⇒ 想改口径就只能**加**新符号，旧的那两个（zergCmdPayloadAt / zergCmdBannedInArgv）留原地不动。
+
+// zergCmdPayloadSpan —— 在原始命令串里定位待豁免载荷的区间 [start,end)。
+// 认 `--replace-inline=<载荷>` / `--replace-inline <载荷>`，载荷可有 `'…'` / `"…"` 包裹（取引号内部，可含空格），
+// 也可裸串（取到下一个空白）。左侧要求前面是空白或串首（防 `--replace-inline-x` 误命中）。
+func zergCmdPayloadSpan(s string) (int, int, bool) {
+	flag := zergCmdPayloadFlag
+	for i := 0; i+len(flag) <= len(s); i++ {
+		if !strings.HasPrefix(s[i:], flag) {
+			continue
+		}
+		if i > 0 {
+			if c := s[i-1]; c != ' ' && c != '\t' {
+				continue
+			}
+		}
+		j := i + len(flag)
+		if j < len(s) && s[j] != '=' && s[j] != ' ' && s[j] != '\t' {
+			continue
+		}
+		if j < len(s) && s[j] == '=' {
+			j++
+		} else {
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+		}
+		if j >= len(s) {
+			return 0, 0, false
+		}
+		start := j
+		var quote byte
+		if c := s[j]; c == '\'' || c == '"' {
+			quote, start = c, j+1
+			j++
+		}
+		for ; j < len(s); j++ {
+			c := s[j]
+			if quote != 0 {
+				if c == quote {
+					return start, j, true
+				}
+				continue
+			}
+			if c == ' ' || c == '\t' {
+				break
+			}
+		}
+		return start, j, true
+	}
+	return 0, 0, false
+}
+
+// zergCmdBannedOnRaw —— 在**原始命令串**上判禁用字符，只豁免「合法补丁载荷」那一段。
+//
+//	① `$(` / 反引号 / 字面换行 ⇒ **任何位置恒禁**（载荷里也一样）；
+//	② 载荷之外任一片段命中 `zergCmdBannedSeqs` ⇒ 拒；
+//	③ 载荷是合法补丁 JSON（非空 `[{old,new}]`）⇒ 免扫 `; | & < >`；非法 ⇒ **退回全扫**。
+//
+// 返回（命中的字符 · 人面补一句为什么没豁免）。
+func zergCmdBannedOnRaw(s string) (string, string) {
+	segVerdict := func(seg string) string {
+		for _, bad := range zergCmdAlwaysBanned {
+			if strings.Contains(seg, bad) {
+				return bad
+			}
+		}
+		if strings.ContainsAny(seg, "\n\r") {
+			return "\\n"
+		}
+		for _, bad := range zergCmdBannedSeqs {
+			if strings.Contains(seg, bad) {
+				return bad
+			}
+		}
+		return ""
+	}
+	start, end, has := zergCmdPayloadSpan(s)
+	if !has {
+		return segVerdict(s), ""
+	}
+	payload := s[start:end]
+	payloadOK := zergCmdPayloadLooksPatch(payload)
+	hint := ""
+	if !payloadOK {
+		hint = "（`--replace-inline` 载荷不是合法补丁 JSON ⇒ 不豁免）"
+	} else {
+		hint = "（载荷已豁免，但反引号 / $( / 换行恒禁）"
+	}
+	if bad := segVerdict(s[:start]); bad != "" {
+		return bad, hint
+	}
+	for _, bad := range zergCmdAlwaysBanned {
+		if strings.Contains(payload, bad) {
+			return bad, ""
+		}
+	}
+	if strings.ContainsAny(payload, "\n\r") {
+		return "\\n", ""
+	}
+	if !payloadOK {
+		if bad := segVerdict(payload); bad != "" {
+			return bad, hint
+		}
+	}
+	if bad := segVerdict(s[end:]); bad != "" {
+		return bad, hint
+	}
+	return "", ""
 }
