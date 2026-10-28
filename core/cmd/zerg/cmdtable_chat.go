@@ -49,7 +49,7 @@ func cmdtable_chat() []*command {
 			path:     []string{"chat", "ls"},
 			kind:     "ChatLs",
 			summary:  "列会话（`GET /api/chat/sessions`；归档默认隐藏 · `--archived` 含 · §5.1 第 2 行）",
-			usage:    "zerg chat ls [--archived] [--source 名] [--limit N] [--json <字段>]",
+			usage:    "zerg chat ls [--archived] [--source 名] [--limit N] [--offset N] [--json <字段>]",
 			arity:    "none",
 			fields:   chatLsFields,
 			endpoint: "GET /api/chat/sessions",

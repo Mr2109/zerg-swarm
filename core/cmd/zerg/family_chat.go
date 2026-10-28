@@ -543,10 +543,20 @@ func cmdChatLs(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		limit = n
 	}
+	offset := 0
+	if inv.hasFlag("--offset") {
+		n, err := strconv.Atoi(strings.TrimSpace(inv.flagVal("--offset")))
+		if err != nil || n < 0 {
+			return chatReportErr(inv, stderr, "usage", "bad_limit",
+				fmt.Sprintf("`--offset %s` 不是非负整数", inv.flagVal("--offset")), exitCodeOf("usage"))
+		}
+		offset = n
+	}
 	src := strings.TrimSpace(inv.flagVal("--source"))
 	c := newClient()
 	var resp jsonObj
-	if rc := chatCall(inv, c, http.MethodGet, "/api/chat/sessions", "", &resp, stderr); rc != exitOK {
+	path := fmt.Sprintf("/api/chat/sessions?limit=%d&offset=%d", limit, offset)
+	if rc := chatCall(inv, c, http.MethodGet, path, "", &resp, stderr); rc != exitOK {
 		return rc
 	}
 	rows := []map[string]string{}
@@ -592,8 +602,8 @@ func cmdChatLs(inv *invocation, stdout, stderr io.Writer) int {
 	if src != "" {
 		srcWord = src
 	}
-	fmt.Fprintf(stderr, "%s: 会话 %d 条（服务端现读上限 100 · 本地 `--limit %d` · 归档%s · 来源=%s）\n",
-		progName, len(rows), limit, chatOnOff(inv.hasFlag("--archived")), srcWord)
+	fmt.Fprintf(stderr, "%s: 会话 %d 条（服务端分页 limit=%d offset=%d · 归档%s · 来源=%s）\n",
+		progName, len(rows), limit, offset, chatOnOff(inv.hasFlag("--archived")), srcWord)
 	if inv.jsonGiven {
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
 	}

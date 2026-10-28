@@ -228,12 +228,24 @@ func (h *ChatHandlers) ResolveSession(w http.ResponseWriter, r *http.Request) {
 
 // ListSessions — 会话列表
 func (h *ChatHandlers) ListSessions(w http.ResponseWriter, r *http.Request) {
-	sessions, err := h.store.ListSessions(100)
+	q := r.URL.Query()
+	limit, offset := 100, 0
+	if v := q.Get("limit"); v != "" {
+		if n, e := strconv.Atoi(v); e == nil && n > 0 && n <= 1000 {
+			limit = n
+		}
+	}
+	if v := q.Get("offset"); v != "" {
+		if n, e := strconv.Atoi(v); e == nil && n >= 0 {
+			offset = n
+		}
+	}
+	sessions, err := h.store.ListSessionsArchived(limit, offset, false)
 	if err != nil {
 		writeChatError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeChatJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+	writeChatJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "limit": limit, "offset": offset, "returned": len(sessions)})
 }
 
 // CreateSession — 新建会话（P4-32: 新格式 ID + source/parent_session_id/title 参数）

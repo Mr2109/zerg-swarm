@@ -186,7 +186,7 @@ func ssBrowse(store *ChatStore, limit int, includeArchived bool) (string, error)
 	if limit > 0 {
 		n = limit
 	}
-	ses, err := store.ListSessionsArchived(n, includeArchived)
+	ses, err := store.ListSessionsArchived(n, 0, includeArchived)
 	if err != nil {
 		return "", fmt.Errorf("session_search 浏览失败: %w", err)
 	}
