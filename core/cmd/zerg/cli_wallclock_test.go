@@ -280,3 +280,59 @@ func TestWallclockUsageErrorBeforeAnyAction(t *testing.T) {
 		t.Errorf("合法时长下 `version` 该照出身分行，实到：%s", out.String())
 	}
 }
+
+// ── GAP-20261029-15 的确定性判据（2026-10-29 立）────────────────────────────────────────────
+//
+// 病灶：`--timeout` 同时是全局墙钟旗标 ⇒ `gate wait --timeout N` 有两枚钟（命令内 deadline 与墙钟
+// 守卫）**赛跑**。命令侧原只靠**常量余量 150ms** 去抢「判不出 ⇒ 8」；高负载下单帧读数超调一旦超过
+// 余量，墙钟先到 ⇒ 判不出被覆盖成「超时 11」（实测 load≈17 时 `-count=1` 三轮 1 过 2 挂）。
+//
+// 修法：命令把**已判出的结论**钉住（`wallclockPinVerdict`），墙钟到点读到钉了结论 ⇒ 交回那枚码。
+//
+// 本组钉的是这条机制**本身**，且**不靠压机器造负载**（那是用户的生产机，禁）：
+//
+//	① 钉了 8 ⇒ 墙钟到点必须退 8（不许 11）；
+//	② 没钉 ⇒ 墙钟照旧退 11（**判据强度不降**：真·还在跑仍是超时）；
+//	③ 一趟一清：下一趟 `wallclockGuard` 开跑会清掉上一趟的钉（防跨趟串结论）。
+//
+// 变色条件：把 `wallclockGuard` 里「定论优先」那段删掉 ⇒ ① 立刻红（回到 11）。
+func TestWallclockPinnedVerdictWins(t *testing.T) {
+	var errb bytes.Buffer
+	rc := wallclockGuard(30*time.Millisecond, func() int {
+		wallclockPinVerdict(exitBlocked, "判不出：夹具")
+		time.Sleep(200 * time.Millisecond) // 故意跑过墙钟
+		return exitOK
+	}, &errb)
+	if rc != exitBlocked {
+		t.Fatalf("钉了「判不出(8)」⇒ 墙钟到点必须退 8，实得 %d（=11 说明又被超时覆盖）\nstderr=%s", rc, errb.String())
+	}
+	if !bytes.Contains(errb.Bytes(), []byte("本命令已自行判出结论")) {
+		t.Errorf("人面该点名「本命令已自行判出结论」，实得：%s", errb.String())
+	}
+}
+
+func TestWallclockNoPinStillTimesOut(t *testing.T) {
+	var errb bytes.Buffer
+	rc := wallclockGuard(30*time.Millisecond, func() int {
+		time.Sleep(200 * time.Millisecond) // 真·还在跑，且没钉任何结论
+		return exitOK
+	}, &errb)
+	if rc != exitTimeout {
+		t.Fatalf("没钉结论 ⇒ 墙钟到点必须退 11（超时），实得 %d", rc)
+	}
+}
+
+func TestWallclockPinIsPerRun(t *testing.T) {
+	wallclockPinVerdict(exitBlocked, "上一趟的结论")
+	var errb bytes.Buffer
+	rc := wallclockGuard(30*time.Millisecond, func() int {
+		time.Sleep(200 * time.Millisecond) // 本趟没钉
+		return exitOK
+	}, &errb)
+	if rc != exitTimeout {
+		t.Fatalf("上一趟的钉串过来了 ⇒ 本趟没钉却退了 %d（应 11）；说明 wallclockGuard 开跑没清钉", rc)
+	}
+	if code, _ := wallclockPinnedVerdict(); code != 0 {
+		t.Errorf("跑完应已清钉（读到 %d）", code)
+	}
+}
