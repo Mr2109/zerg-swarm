@@ -151,6 +151,7 @@ type Scheduler struct {
 	lastDispatch map[string]time.Time // 上次派单时间（issue path → 时间）
 	wg           sync.WaitGroup       // 等待所有 worker 退出
 	doneCh       chan struct{}        // 停止信号
+	stopOnce     sync.Once            // Stop 幂等闸（并发/重复 Stop 只生效一次 —— 旧实现二次 Stop 会 panic）
 	runner       WorkerRunner         // v2.5.2 可注入 runner（测试 mock——生产默认 exec）
 	logger       *Logger              // v2.5.4.9 结构化日志（可选——nil 不记录）
 	// P0 #232（2026-10-08）：运行期旋钮（落点 config/workers.yaml 的 `scheduler:` 段；未给值时 =
@@ -724,12 +725,33 @@ func (s *Scheduler) Start(ctx context.Context) {
 	}
 }
 
-// Stop — 停止调度器
+// Stop — 停止调度器（幂等 · 并发安全 · 不阻塞）
+//
+// 数据竞争修（2026-10-29）：`cancelPoll` 由 `Start` 在 `s.mu` 内写（`scheduler.go:689`），
+// 而本函数此前**无锁**直读（原 `:730`）—— `schedRunServe` 是 `go func(){ sched.Start(...) }()`，
+// 该 goroutine 与调 `Stop()` 的主 goroutine 之间**没有任何 happens-before 边**，
+// `go test -race ./cmd/zerg -run TestSchedRun` 报 `WARNING: DATA RACE`（写:689 / 读:730）。
+// 现改为**在锁内取局部副本 · 锁外调用**：既不与非原子的写撞，也不持锁跑 cancel
+// （为将来 cancel 链上再加锁留活路 —— 不见死锁面）。
+//
+// 语义/时序（与修前逐条对，唯一变化是幂等）：
+//   - 幂等：`stopOnce` 保证生效一次。修前第二次 `Stop()` 直接 `panic: close of closed channel`，
+//     现为 no-op（生产两个入口 `cmd/zerg` 与 `cmd/zerg-scheduler` 都只调一次，本项不改变既有调用面）。
+//   - 不阻塞：本函数只 close `doneCh` + 调 `cancel()`（仅是 close 内部 channel），**不等** worker；
+//     `wg.Wait()` 仍在 `Start` 的 goroutine 里跑 ⇒ 调用方语义仍是「发信号即返回」。
+//   - 可重入/并发：多 goroutine 同时 `Stop()` 只有一个真跑，其余立即返回。
+//   - `cancelPoll` 仍可能为 nil（Stop 先于 Start 落地，或从未 Start）⇒ 与修前一致：不 cancel，
+//     由 ctx 侧兜底（两个生产入口在 Stop 后都紧跟 `cancel()`）。
 func (s *Scheduler) Stop() {
-	close(s.doneCh)
-	if s.cancelPoll != nil {
-		s.cancelPoll()
-	}
+	s.stopOnce.Do(func() {
+		close(s.doneCh)
+		s.mu.Lock()
+		cancel := s.cancelPoll // ★ 锁内取副本（Start 的写在同一把锁内）
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+	})
 }
 
 // poll — 单次轮询：扫描 → 排序 → 派单

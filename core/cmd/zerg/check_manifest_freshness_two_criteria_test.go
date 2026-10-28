@@ -10,11 +10,13 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // cmfTestRepoRoot —— 由 cwd 上溯找同族标记所在仓根（与入口缺省推导同一枚标记）。
@@ -132,7 +134,7 @@ func TestCheckManifestFreshnessTwoCriteriaGatePort(t *testing.T) {
 		t.Fatalf("--json 子集失败：rc=%d out=%q", rcJ, outJ)
 	}
 	rcJA, outJA, _ := cmfTestRun(t, "--root", root, "--json", "rc,criteria,source_lines")
-	if rcJA != 0 || !strings.Contains(outJA, `{"rc": 0, "criteria": {"source_sha_ne_head": true, "commit_ne_source_sha": true}, "source_lines": {"a": [185, 345], "b": [199, 204, 332]}}`) {
+	if rcJA != 0 || !strings.Contains(outJA, `{"rc": 0, "criteria": {"source_sha_ne_head": true, "commit_ne_source_sha": true}, "source_lines": {"a": [261, 431], "b": [285, 290, 418]}}`) {
 		t.Fatalf("--json 全集失败：rc=%d out=%q", rcJA, outJA)
 	}
 
@@ -145,7 +147,7 @@ func TestCheckManifestFreshnessTwoCriteriaGatePort(t *testing.T) {
 
 	// ── --self-test 成对负控自身必须全过（防恒绿/恒红）─────────────────────
 	rcST, outST, _ := cmfTestRun(t, "--root", root, "--self-test")
-	if rcST != 0 || !strings.Contains(outST, "自检结论: 全过（断言 10 条 · 失败 0 条）") {
+	if rcST != 0 || !strings.Contains(outST, "自检结论: 全过（断言 14 条 · 失败 0 条）") {
 		t.Fatalf("--self-test 失败：rc=%d out=%q", rcST, outST)
 	}
 	// 成对（✗ 禁恒绿）：真仓夹具 ⇒ 绿；下面「取不到」夹具 ⇒ 红 —— 两码必须不同。
@@ -382,8 +384,8 @@ func TestCheckManifestFreshnessTwoCriteriaGoldenInternalized(t *testing.T) {
 	want := []string{
 		"真源：core/cmd/zerg/check_manifest_freshness.go（在场）",
 		"   结论：green —— 两条判据分列（①1 行 · ②1 行 · 合并 0 行）",
-		"   判据①「另一棵树」源码行：[185, 345]",
-		"   判据②「声明身份与真实来源不一致」源码行：[199, 204, 332]",
+		"   判据①「另一棵树」源码行：[261, 431]",
+		"   判据②「声明身份与真实来源不一致」源码行：[285, 290, 418]",
 		"   ✓ 两条在**不同源码行**（源头就是两条 statement）",
 		"⇒ 两条判据分列=green · 源级分列=✓ · 真源自检=0 · rc=0",
 	}
@@ -410,5 +412,121 @@ func TestCheckManifestFreshnessTwoCriteriaGoldenTwoStates(t *testing.T) {
 	}
 	if !strings.Contains(outB, tail) {
 		t.Fatalf("B 态判决尾行不符（py 在盘不得改判据结论）：\n%s", outB)
+	}
+}
+
+// ── 身份格对拍（门㉕ ⟷ 闸⑥）：同一组输入 ⇒ 两处**同结果**，且各自与期望同 ─────────────
+//
+// 背景：门㉕ 自带过一份「前缀/包含」形态的身份比较（`cmfDiagnose` 旧 :371），与闸⑥ 的
+// 「剥 `+<后缀>` ⇒ 基串全串相等 ⇒ 否则 rev-parse 唯一化再全串比 ⇒ 解析不出即不同笔」两套实现。
+// 2026-10-29 起门㉕ **直接调**闸⑥ 的 `mfCommitBase` ＋ `mfSameCommit`（同包 · 一份实现）；
+// 本对拍钉住「两处的对外判决仍逐字同」—— 任一处分叉（谁回去比原文/比前缀）当场红。
+//
+// 组数 8（≥6）：全串相等 / 只差后缀 / 短 sha / 歧义 sha / 不存在 sha / 大小写归一 / 基串换一位 / 非十六进制。
+
+// cmfGitOut —— 在**仓外夹具**里跑 git 取 stdout。
+func cmfGitOut(t *testing.T, dir string, args ...string) (string, error) {
+	t.Helper()
+	c := exec.Command("git", args...)
+	c.Dir = dir
+	var out, errb bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errb
+	err := c.Run()
+	return strings.TrimSpace(out.String()), err
+}
+
+// cmfAmbiguousPrefix —— 造两枚共享同一 4 位前缀的提交（`commit-tree` 只写对象库 · ✗ 不动工作树），
+// 返回该 4 位前缀：`git rev-parse --verify <p>^{commit}` 必报歧义 ⇒ 唯一化失败 ⇒ fail-closed。
+func cmfAmbiguousPrefix(t *testing.T, repo, head string) string {
+	t.Helper()
+	tree := head + "^{tree}"
+	seen := map[string]string{}
+	for i := 0; i < 1500; i++ {
+		sha, err := cmfGitOut(t, repo, "-c", "user.email=t@t", "-c", "user.name=t",
+			"commit-tree", tree, "-p", head, "-m", fmt.Sprintf("amb%d", i))
+		if err != nil || len(sha) < 40 {
+			t.Fatalf("commit-tree 失败：%q %v", sha, err)
+		}
+		p := sha[:4]
+		if other, ok := seen[p]; ok && other != sha {
+			// 确认 git 自己判歧义（不是我们猜的）：拿得到 ⇒ 极罕见，接着找。
+			if out, err2 := cmfGitOut(t, repo, "rev-parse", "--verify", "--quiet", p+"^{commit}"); err2 == nil && out != "" {
+				continue
+			}
+			return p
+		}
+		seen[p] = sha
+	}
+	t.Fatalf("1500 枚提交内未造出 4 位前缀歧义（碰撞未命中）⇒ 对拍缺「歧义」一格，断言不许伪造")
+	return ""
+}
+
+// cmfFlipHex —— 把第 i 位十六进制换个字符（基串换一位的负控）。
+func cmfFlipHex(s string, i int) string {
+	b := []byte(s)
+	if b[i] == '0' {
+		b[i] = '1'
+	} else {
+		b[i] = '0'
+	}
+	return string(b)
+}
+
+// cmfIdentityLine —— 从告警行里取「判据② 身份」那一行（无 ⇒ ""）。
+func cmfIdentityLine(warns []string) string {
+	for _, w := range warns {
+		if strings.Contains(w, cmfMarkB) {
+			return w
+		}
+	}
+	return ""
+}
+
+func TestManifestFreshnessSameIdentityParity(t *testing.T) {
+	root := cmfTestFixture(t, true)
+	cmfTestGitInit(t, root)
+	head, err := cmfGitOut(t, root, "rev-parse", "HEAD")
+	if err != nil || len(head) != 40 {
+		t.Fatalf("取夹具 HEAD 失败：%q %v", head, err)
+	}
+	amb := cmfAmbiguousPrefix(t, root, head)
+	now := time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)
+	const genAt = "2026-09-15T00:00:00Z"
+
+	cases := []struct {
+		name     string
+		commit   string
+		src      string
+		wantSame bool
+	}{
+		{"① 全串相等", head, head, true},
+		{"② 只差 `+dirty+extra` 后缀（剥后缀后同笔）", head + "+dirty+extra", head, true},
+		{"③ 短 sha（7 位 +dirty）经 rev-parse 唯一化", head[:7] + "+dirty", head, true},
+		{"④ 歧义短 sha ⇒ 解析不出 ⇒ 不同笔", amb, head, false},
+		{"⑤ 仓里不存在的 sha ⇒ 不同笔", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", head, false},
+		{"⑥ 大写串由 rev-parse 归一", strings.ToUpper(head[:10]), head, true},
+		{"⑦ 基串换一位 ⇒ 不同笔", cmfFlipHex(head, 9) + "+dirty", head, false},
+		{"⑧ 非十六进制 ⇒ 不交给 git ⇒ 不同笔", "zzzzzzzzzzzz", head, false},
+	}
+
+	for _, c := range cases {
+		w6, err6 := mfDiagnose(map[string]any{"commit": c.commit, "source_sha": c.src,
+			"dirty": false, "generated_at": genAt}, root, 720, now)
+		if err6 != nil {
+			t.Fatalf("%s：闸⑥ 判不了：%v", c.name, err6)
+		}
+		w25, ok25 := cmfDiagnose(cmfManifest{Commit: c.commit, SourceSHA: c.src, Dirty: false,
+			GeneratedAt: genAt}, root, 720, now)
+		if !ok25 {
+			t.Fatalf("%s：门㉕ 判不了（git 面取不到）", c.name)
+		}
+		l6, l25 := cmfIdentityLine(w6), cmfIdentityLine(w25)
+		if l6 != l25 {
+			t.Fatalf("%s：**两处不同结果**（同一语义两套实现分叉）\n闸⑥=%q\n门㉕=%q", c.name, l6, l25)
+		}
+		if present := l25 != ""; present == c.wantSame {
+			t.Fatalf("%s：判决不符（wantSame=%v · 实得 present=%v）\n身份行=%q\n全部告警=%v",
+				c.name, c.wantSame, present, l25, w25)
+		}
 	}
 }

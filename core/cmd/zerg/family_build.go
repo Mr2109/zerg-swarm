@@ -207,6 +207,72 @@ const buildOnlyOpen = "cli"
 //	正是本条病根。档数（下面文案里的「四」）与闭集**同处一处**改，别只改一半。
 var buildOnlyLevels = []string{"cli", "core", "compat", "agentd"}
 
+// buildSyncBILevelGuard —— `--sync-build-info` 的**档位口径**（唯一实现 · 两个调用点同一份）：
+//
+//	· 派发层（`main.go` · `enforceNodeRules` **之前**）—— 不先收口的话，`zerg build all --sync-build-info`
+//	  （缺 `--only cli`）会被 `P-066`「对象是某台机 · 本轮没有目标」先拦下，报的话**一个字不提**这枚
+//	  旗标（负控要的是「usage 退码 ＋ 点名旗标」）；
+//	· 命令实现（`cmdBuildPassthrough`）—— 进程内直调（`go test` / 别处 in-proc 调用）那条路上没有派发层。
+//
+// 三条边界（✗ 别放宽）：
+//
+//	① **只认 `build all`**：别的命令的 usage 不列这枚旗标 ⇒ 由派发层的「全族共用收口」报
+//	   `未知旗标 "--sync-build-info"`（2）；本函数不抢那条判词（不猜「它想干什么」）。
+//	② **只认自举档**（`--only cli`）：全量档 / `--only core|compat|agentd` 给了 ⇒ 拒跑
+//	   （理由见 `cmdBuildPassthrough` 件内注释：全量档本就整份重写记录、其余三档不写记录）。
+//	   ★ `only` 由**调用方**给（本函数自己**不读**旗标值）：派发层传 `buildOnlySlug(inv)`、
+//	   命令实现传它已经算好的那一枚 —— 否则门73 面⑤ 的「可达闭包」会把派发层这颗读点算到
+//	   **每一条能走到 `run()` 的命令**头上（实测 12 条别族命令当场判红）。
+//	③ 退码取 `exitUsage`（2）：与全树用法错**同一个码**，✗ 不新造码（构建器壳层的 64 是它自己的
+//	   外部口径，搬进命令树就等于加一个没人认得的码）。
+//	   ✗ 不调 `setErr`：本命令无字段表（`--json` 早在派发层拒收 ⇒ 不存在等 `inv.err` 的包封），
+//	   且新增 `setErr` 落点要登记 `error-detail` 基线 —— 本单只上户口、不扩那条账。
+//
+// 返回 (rc, done)：done=true ⇒ 调用方直接返回 rc（已经报过话了）。
+func buildSyncBILevelGuard(inv *invocation, path []string, only string, stderr io.Writer) (int, bool) {
+	if !inv.hasFlag("--sync-build-info") {
+		return exitOK, false
+	}
+	if len(path) != 2 || path[0] != "build" || path[1] != "all" {
+		return exitOK, false // ① 不归本函数判 —— 派发层的「未知旗标」收口接手
+	}
+	if strings.TrimSpace(only) == buildOnlyOpen {
+		return exitOK, false
+	}
+	fmt.Fprintf(stderr, "%s: `--sync-build-info` 只配自举档 `build all --only %s`（这里给的是 `build all%s`）⇒ 用法错（退码 %d）\n",
+		progName, buildOnlyOpen, onlyNote(strings.TrimSpace(only)), exitUsage)
+	fmt.Fprintf(stderr, "口径（与构建器同处判定）：只前移 `bin/build-info.json` 的 `build_time` ＋ 同批重算 `src_fp` 全套；全量档本就整份重写记录、其余三档不写记录 ⇒ 给了也跑不了\n")
+	fmt.Fprintf(stderr, "要同步就写：%s build all --only %s --sync-build-info --confirm=<主机名> --yes\n", progName, buildOnlyOpen)
+	return exitUsage, true
+}
+
+// buildOnlySlug —— `--only` 的现值（**取 `kv` 的末值** · 与 `flagVal` 逐字同义：`flagVal` 的实现
+// 就是「`kv` 取末值」）。
+//
+// 为什么派发层不写 `inv.flagVal("--only")`：门73 面⑤（「实现按取值读了某旗标 ⇒ 该命令 usage 必列它」）
+// 取数走**函数可达闭包** —— 派发层 `run()` 里出现一颗 `inv.flagVal("--only")`，凡名字上能走到
+// `run()` 的命令都会被算成「读了 `--only`」（实测：12 条别族命令当场判红、全是假红）。
+//
+// 为什么不是 `inv.flagGiven("--only")`（门73/given 判据的唯一实现 · 门 `TestFlagGivenSingleImplementation`）：
+// 它只答「给没给」(`bool`)，**答不出值** —— 在它眼里 `--only core` / `--only compat` / `--only agentd` /
+// 裸形 `--only` / `--only=` 全是 `true`（只有「没给」是 `false`），而这些形态**要的值各不相同**
+// （`core` / `compat` / `agentd` / "" / ""）⇒ 换成它就等于把「给了哪一档」压成「给了」。
+// 本函数的调用方要的是**档名**（`buildSyncBILevelGuard` 拿它比 `buildOnlyOpen`，还要原样回显给用户），
+// 故取值这一路仍走**取值读器** `flagVals`（`main.go:1384` 的体就是「`kv` 取这枚键的切片」那一行 —— 同一份
+// `kv`，不是第二份口径）；同时 `flagVals`/`hasFlag` 在门73 面⑤ 被归为「存在性读 ⇒ 不计」，不会像
+// `flagVal` 那样把 12 条别族命令拖成假红。✗ 别为此在命令面另造一个「given 且带值」的判据。
+//
+// ★ 2026-10-29（`--sync-build-info` 接进命令树 · 本单）：原先直读 `kv` 的 `--only` 键 —— 那正是被收敛掉的
+// 口径 ②（`TestFlagGivenSingleImplementation` ③ 非测试件零处直读 `kv`）。改调取值读器后行为**逐字不变**
+// （`flagVals` 与 `kv` 是同一个 map 的同一份切片）。
+func buildOnlySlug(inv *invocation) string {
+	vs := inv.flagVals("--only")
+	if len(vs) == 0 {
+		return ""
+	}
+	return vs[len(vs)-1]
+}
+
 // cmdBuildPassthrough —— `zerg build all` / `zerg build release`：登记形状 + **窄执行面**。
 //
 // 口径（与 D3b 前的唯一差别就是那一个窄口子）：
@@ -216,6 +282,18 @@ var buildOnlyLevels = []string{"cli", "core", "compat", "agentd"}
 //	   D3 档确认（`--confirm=<主机名>` 与 `--yes` **同时到**），退码**直通脚本**（不翻译）；
 //	③ 其余形态（`build all`（默认全套）· `--only core` · `--only compat` · `build release`）
 //	   仍是换件/发布档 ⇒ **未开放**（rc=2 · 不给结论）。
+//
+// ★ 2026-10-29（`--sync-build-info` **接进命令树** · 本单）：自举档多一枚**显式**旗标
+// `--sync-build-info` —— 重编 `bin/zerg` 之后**同批**把记录 `bin/build-info.json` 的 `build_time`
+// 前移到本趟、重算 `src_fp` 全套、写 `synced` 留痕（语义真源 = 构建器
+// `scripts/build/cmd/zerg-build-all/sync_build_info.go`，本面**只转发**、一个字节的语义都不在这里判）。
+//
+//	· **只配自举档**：非 `--only cli` 的形态真给了这枚 ⇒ **用法错**（`exitUsage` = 2 · 与全树用法错
+//	  同一个码；判定与构建器「`syncBuildInfo && !onlyCLI` ⇒ 用法错」**同一条口径**，只是提前到派发前
+//	  收口 —— 先说明白，不让它白跑一趟）；
+//	· **✗ 不改制品来历**：sync 只动 `build_time` + `src_fp` 全套 + `synced`，`commit`/`origin`/
+//	  `version`/`builder_host` 一字不动；提交路径（`family_repo_commit.go`）**不加调用点**
+//	  （否则一次提交就静默改写「这批制品是谁产的」）。
 func cmdBuildPassthrough(inv *invocation, stdout, stderr io.Writer) int {
 	action := ""
 	if len(inv.path) > 1 {
@@ -228,16 +306,38 @@ func cmdBuildPassthrough(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "档名逐字对齐构建脚本：--only-cli / --only-core / --only-compat / --only-agentd\n")
 		return exitUsage
 	}
+	// ★ 2026-10-29（本单）：`--sync-build-info` **只配自举档**（`build all --only cli`）。
+	//   判定与构建器**同一条口径**（`scripts/build/cmd/zerg-build-all/main.go`：
+	//   「`syncBuildInfo && !onlyCLI` ⇒ 用法错」），本面只是把它提到**派发前**收口。
+	//   为什么只配自举档：全量档本来就**整份重写**记录（`build_time` + `src_fp` 全套都是本趟现算）
+	//   ⇒ 再给是同义反复，还会把「全量档写的记录」冒充成「被前移过」（`synced` 留痕骗人）；
+	//   `--only core|compat|agentd` 按设计**不写记录**（各档自印「其余制品与 build-info.json 一个
+	//   字节未动」）⇒ 给这枚等于「想改记录却没那个档的口子」。猜谁优先一定会让人以为「给了 A 档、
+	//   它按 B 档写了」⇒ 一律拒跑。
+	//   ★ 判定只有**一份实现**（`buildSyncBILevelGuard`）：派发层在对象级作用域判定**之前**调它
+	//   （否则 `zerg build all --sync-build-info` 会先被 `P-066`「没有目标」拦下、报的话不点名旗标），
+	//   本函数在进程内直调时也调它（那条路上没有派发层）。
+	syncBI := inv.hasFlag("--sync-build-info")
+	if rc, done := buildSyncBILevelGuard(inv, inv.path, only, stderr); done {
+		return rc
+	}
 	script, effect := "scripts/build/build-all.sh", "重编**全部制品**（含正在跑的 zerg-core / zerg-agentd）并重签"
 	if action == "release" {
 		script, effect = prScriptRel, "打包发布件（布局三件：dist 目录 + 校验 + 清单）"
 	}
 	scriptArgs := []string{}
 	openForExec := false
+	// ★ 2026-10-29（本单 · `--sync-build-info` 接进命令树）：自举档真给了这枚 ⇒ **同批**把它交给构建器
+	//   （`--only-cli --sync-build-info`）—— 计划件与真跑**同一条 `scriptArgs`**（展示串 `buildCallShow`
+	//   也读它 ⇒ 「计划件说的」与「真跑跑的」不会分家）。✗ 语义不在本面转写一份：构建器才是真源。
 	if action == "all" && only == buildOnlyOpen {
 		scriptArgs = []string{"--only-" + buildOnlyOpen}
 		openForExec = true
 		effect = "只写 `bin/zerg` 一件（命令面自举档）—— 其余制品与 `build-info.json` 一个字节不动"
+		if syncBI {
+			scriptArgs = append(scriptArgs, "--sync-build-info")
+			effect = "只写 `bin/zerg` 一件（命令面自举档）＋ **同批**把记录 `bin/build-info.json` 的 `build_time` 前移到本趟、重算 `src_fp` 全套、写 `synced` 留痕（`--sync-build-info`）—— 其余制品一个字节不动，`version`/`commit`/`origin` 一字不动"
+		}
 	}
 	// ★ 2026-09-24（待拍清单终版 条 8）：`agentd` 收进闭集后，**执行面同批随动** —— 计划件给**逐字脚本档**
 	//   `--only-agentd`（子端换件专用档 · 批六①），档说明也按该档写。
@@ -280,7 +380,7 @@ func cmdBuildPassthrough(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if inv.dryRun {
 		fmt.Fprintln(stdout, "计划件（--dry-run · 零副作用 —— 未执行、未改任何状态）")
-		fmt.Fprintf(stdout, "  动作     : %s build %s%s\n", progName, action, onlyNote(only))
+		fmt.Fprintf(stdout, "  动作     : %s build %s%s%s\n", progName, action, onlyNote(only), syncBINote(syncBI))
 		// 缺口 `Q-226`：清单档的计划件**逐条明写**「会跑哪几步 / 会写哪些件」——
 		//   本档会写 `publish/` 外的落点（`dist/<版本>/release/` 三处）⇒ 必须在计划件里点名 ✗ 不许静默重打包。
 		if action == "release" && inv.manifestOnly {
@@ -307,6 +407,12 @@ func cmdBuildPassthrough(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  危险档   : D3（换件档：会覆盖 `bin/` 里的在跑制品）\n")
 		fmt.Fprintf(stdout, "  它会调   : %s\n", buildCallShow(script, scriptArgs))
 		fmt.Fprintf(stdout, "  它会动   : %s\n", effect)
+		// ★ 2026-10-29（本单）：`--sync-build-info` 的计划件要把**记录面**单列 —— 那正是这枚旗标的
+		//   全部效果面（计划件不许只说「只写 bin/zerg 一件」而漏掉记录那一半）。
+		if syncBI && action == "all" && only == buildOnlyOpen {
+			fmt.Fprintf(stdout, "  记录面   : 只前移 `bin/build-info.json` 的 `build_time`（只许往前）＋ 同批重算 `src_fp` / `src_fp_files` / `src_fp_names_sha256` / `src_fp_names_files` 与清单件 `build-info.src-fp-names.txt` ＋ 写 `synced{at,reason,from}` 留痕\n")
+			fmt.Fprintf(stdout, "  语义边界 : `version`/`commit`/`origin`/`builder_host` 一字不动（不改制品来历）· ✗ 不重建其它制品 · ✗ 不动 `bin/` 另外四件 · 提交路径**不加调用点**\n")
+		}
 		fmt.Fprintf(stdout, "  执行要   : --confirm=<主机名> 与 --yes 同时到\n")
 		if openForExec && action == "release" {
 			fmt.Fprintf(stdout, "  本版状态 : **已开放**（Mr2109 2026-10-10 拍板「开 build release 换件档」—— 发布链唯一出口）\n")
@@ -351,6 +457,13 @@ func cmdBuildPassthrough(inv *invocation, stdout, stderr io.Writer) int {
 		gateLevel = "D3"
 		gateSubject = "`build all --only agentd` 子端换件档会**只覆盖 `bin/zerg-agentd` 一件**（其余制品与 `build-info.json` 不动）"
 		gateHint = fmt.Sprintf("%s build all --only agentd --dry-run", progName)
+	}
+	// ★ 2026-10-29（本单）：自举档 + `--sync-build-info` ⇒ 确认档的**受事面**多一条记录写面
+	//   （`bin/build-info.json`）—— 确认话不许只说「会写 bin/」而漏掉它（那正是这枚旗标要人拍的半）。
+	if action == "all" && only == buildOnlyOpen && syncBI {
+		gateLevel = "D3"
+		gateSubject = "`build all --only cli --sync-build-info` 会写 `bin/zerg`，并把记录 `bin/build-info.json` 的 `build_time` 前移、重算 `src_fp` 全套、写 `synced` 留痕"
+		gateHint = fmt.Sprintf("%s build all --only %s --sync-build-info --dry-run", progName, buildOnlyOpen)
 	}
 	if !inv.confirmGiven {
 		msg := fmt.Sprintf("%s ⇒ 按 %s 档：**缺确认 ⇒ 不执行**", gateSubject, gateLevel)
@@ -433,6 +546,15 @@ func onlyNote(only string) string {
 		return ""
 	}
 	return " --only " + only
+}
+
+// syncBINote —— 把 `--sync-build-info` 写成可读后缀（没给 ⇒ 空串）。与 `onlyNote` 同形：
+// 计划件的「动作」行与真跑的 `scriptArgs` 都由同一处 `syncBI` 派生（✗ 两处各判一次）。
+func syncBINote(given bool) string {
+	if !given {
+		return ""
+	}
+	return " --sync-build-info"
 }
 
 // buildCallShow —— 「正门 ↔ 构建器」接线（批-6 第三步）的**展示串**：与 cmdBuildPassthrough 真正

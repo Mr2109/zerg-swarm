@@ -52,7 +52,17 @@ const (
 	cpaccDateLayout    = "20060102"
 )
 
-var cpaccDanglingRe = regexp.MustCompile(`(?m)^(dangling|unreachable|missing|broken|error)`)
+// cpaccDanglingRe —— fsck 病态行的**行首**判据（dangling/unreachable/missing/broken/error）。
+//
+// ★ 语言面（本条红的真因）：git 会按宿主 locale 翻译这些行 —— zh_CN 下 `dangling blob <sha>` 出
+// 成「悬空 blob <sha>」。只认英文前缀 ⇒ 有悬空对象也数到 0 ⇒ 验-3 在中文宿主上**失明判绿**。
+// 主保障是给 fsck 子进程钉 `LC_ALL=C`（见 `cpaccGitOutFull`）；中英双列是第二道保险（不依赖
+// gettext 是否听 `LC_ALL`）。中文词表按 git.mo(`zh_CN`) 的 fsck 条逐条核过。
+var cpaccDanglingRe = regexp.MustCompile(`(?m)^(dangling|unreachable|missing|broken|error|悬空|不可达|缺失|损坏)`)
+
+// cpaccFsckErrRe —— 中文面 `error in <type> <sha>: …` 译成「<type> <sha> 错误：…」（「错误」不在
+// 行首）⇒ 行首正则抓不到，单列子串判据。
+var cpaccFsckErrRe = regexp.MustCompile(`错误：`)
 
 // ── 实参面（三条门共用 · 各自忽略无关位）────────────────────────────────────
 
@@ -241,10 +251,10 @@ func cpaccRunFsck(root string, o cpaccOpts, out io.Writer) int {
 		cpaccTail(out, log, 4, "   ")
 		return cpaccRCFail
 	}
-	n := len(cpaccDanglingRe.FindAllString(log, -1))
-	if n != 0 {
-		fmt.Fprintf(out, "   ✗ 验-3 红：有 dangling/悬空/缺失对象 %d 行\n", n)
-		cpaccTail(out, cpaccDanglingMatching(log), 4, "   ")
+	bad := cpaccFsckBadLines(log)
+	if len(bad) != 0 {
+		fmt.Fprintf(out, "   ✗ 验-3 红：有 dangling/悬空/缺失对象 %d 行\n", len(bad))
+		cpaccTail(out, strings.Join(bad, "\n"), 4, "   ")
 		return cpaccRCFail
 	}
 	fmt.Fprintln(out, "   ✅ 验-3 fsck rc=0 ∧ 悬空/缺失计数 0")
@@ -289,10 +299,27 @@ func cpaccGitOut(dir string, args ...string) (int, string) {
 	return cpaccRunCmd("", "git", a...)
 }
 
+// cpaccCLocaleEnv —— 取数子进程的语言面：**钉 C**（去掉宿主的 LC_ALL/LANG，末尾补 C）。
+//
+// ★ 为什么必须钉：macOS 上 locale 会由 `AppleLocale`（如 zh_CN）兜底 ⇒ `git fsck` 吐中文
+// 「悬空 blob …」，而验-3 按英文行首词数 dangling ⇒ 数到 0 ⇒ 有悬空对象却判绿（失明）。
+// 语言面在子进程边界钉死，判据就不吃宿主环境（换机器/换账号语言面读数一致）。
+func cpaccCLocaleEnv() []string {
+	env := make([]string, 0, len(os.Environ())+2)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "LC_ALL=") || strings.HasPrefix(kv, "LANG=") {
+			continue // 先摘掉宿主值：重复键在 execve 后取值次序不可靠，不能靠「后写覆盖」。
+		}
+		env = append(env, kv)
+	}
+	return append(env, "LC_ALL=C", "LANG=C")
+}
+
 // cpaccGitOutFull —— 同 cpaccGitOut，但**保留 stderr + stdout 合并**（fsck 的悬空行走 stderr）。
 func cpaccGitOutFull(dir string, args ...string) (int, string) {
 	a := append([]string{"-C", dir}, args...)
 	cmd := armChildGroup(exec.Command("git", a...))
+	cmd.Env = cpaccCLocaleEnv()
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
@@ -442,13 +469,20 @@ func cpaccTail(w io.Writer, s string, n int, prefix string) {
 	}
 }
 
-func cpaccDanglingMatching(log string) string {
-	var b strings.Builder
-	for _, m := range cpaccDanglingRe.FindAllString(log, -1) {
-		b.WriteString(m)
-		b.WriteString("\n")
+// cpaccFsckBadLines —— 从 fsck 日志里挑出病态行（两道判据：行首词 · 中文「错误：」子串）。
+//
+// ★ 返回**整行**（不是词干）：报红时把原行贴出来，红在哪一行可核 —— 旧版只回词干，诊断面丢信息。
+func cpaccFsckBadLines(log string) []string {
+	var got []string
+	for _, ln := range strings.Split(log, "\n") {
+		if ln == "" {
+			continue
+		}
+		if cpaccDanglingRe.MatchString(ln) || cpaccFsckErrRe.MatchString(ln) {
+			got = append(got, ln)
+		}
 	}
-	return b.String()
+	return got
 }
 
 // ── 自检（各三/四格 · 成对负控 · 只在仓外临时目录造件并自回收）──────────────────

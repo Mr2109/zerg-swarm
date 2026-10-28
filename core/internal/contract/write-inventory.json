@@ -394,6 +394,19 @@
       "waiver": ""
     },
     {
+      "path": "ai chat",
+      "danger": "",
+      "opened": false,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "只读面：读 env 与令牌占位符件（只读 `os.ReadFile`）＋ 往端点 dial，结果只走 stdout/stderr ⇒ 默认档零写盘（`--batch <件>` 也只读入；裸跑无输入即用法错 rc=2，先于端点判定）。实现面 `family_ai.go` / `cocoon/ai_client.go` 零写盘调用；沙箱探针文件级零变化",
+      "waiver": ""
+    },
+    {
       "path": "api help",
       "danger": "",
       "opened": false,

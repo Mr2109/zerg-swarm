@@ -1,6 +1,7 @@
 package selfupdate
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -387,11 +388,30 @@ func TestCheck_MirrorTipMapsBackToLocalUpToDate(t *testing.T) {
 // ── GAP-20261013-05：已装件自报 commit 的判定（检出持平之后的第二比）─────────────
 
 // fakeBin —— 造一枚假的已装制品：`<name> --version` 回一行 <line>；置为可执行。
+//
+// ★ 预热门（2026-10-28 · `core: go test -race` 分片红）：病 = 本夹具每次都在
+// `t.TempDir()` 里**新写**一枚可执行件，macOS 首次 exec 新件要过系统代码签名评估；
+// 实测同一台机上「首跑 real 8.76s · 再跑 real 0.00s」（负载越高越慢）。
+// 而被测 `installedCommitOf` 的预算是 `installedVersionTimeout = 5s`
+// ⇒ 冷启动必被截断 ⇒ `("", false)` ⇒ 判词变成「读不到任何已装制品的自报 commit」，
+// 把**宿主机首跑延迟**误报成产品判据红（实测：`-race` 全链里 4 格红、单跑非 race 同名 3 格红，
+// 都是 5.00s / 10.00s 这种**整秒**到点 ⇒ 是超时，不是解析错）。
+// 治法 = 只动夹具：**先预热一次**（预算给足），把评估做实；并且**显式**要求夹具自己
+// 跑得起来、输出逐字等于 <line> —— 跑不起来就红在这一行（不静默、不省略任何断言）。
 func fakeBin(t *testing.T, dir, name, line string) {
 	t.Helper()
 	p := filepath.Join(dir, name)
 	if err := os.WriteFile(p, []byte("#!/bin/sh\necho \""+line+"\"\n"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	warmCtx, warmCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer warmCancel()
+	out, err := exec.CommandContext(warmCtx, p, "--version").Output()
+	if err != nil {
+		t.Fatalf("夹具 %s 预热 exec 失败（宿主机首跑评估异常 ⇒ 不是产品判据红）：%v", p, err)
+	}
+	if got := strings.TrimSpace(string(out)); got != line {
+		t.Fatalf("夹具 %s 预热输出 %q ≠ %q", p, got, line)
 	}
 }
 

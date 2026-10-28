@@ -205,11 +205,11 @@ type zergCmdFamily struct {
 var zergCmdFamilies = []zergCmdFamily{
 	{"gap", 33},
 	{"agent", 22},
+	{"chat", 20},
 	{"gate", 20},
 	{"model", 14},
 	{"egg", 13},
 	{"task", 13},
-	{"chat", 12},
 	{"core", 11},
 	{"cocoon", 13},
 	{"dev", 10},
@@ -284,9 +284,23 @@ func zergCmdFamilySummary() string {
 const zergCmdDescHead = "跑一条虫族命令（虫族 CLI —— 对话唯一可用的工具）。" +
 	"【硬约束】command 的首词必须逐字 zerg（如 \"zerg version\"、\"zerg gap ls\"、" +
 	"\"zerg code show core/internal/chat/chat_tools.go:69\"）；不许管道/重定向/串联/命令替换" +
-	"（; | & < > $( 反引号 与多行 一律 rc=2 拒执）；没有 bash/read/write/edit/glob/grep/ls，" +
-	"也没有 web_search/web_fetch/skill_load/zerg_overview（本对话没有搜网能力——要联网就如实说做不到）。" +
+	"（; | & < > $( 反引号 与多行 一律 rc=2 拒执）；宿主工具 bash/read/write/edit/glob/grep/ls 与" +
+	"web_search/web_fetch/skill_load/zerg_overview 都已撤下（本对话没有搜网能力——要联网就如实说做不到）——" +
+	"**但「读文件、改仓库内的件」照样做得到**：读走 zerg code show，改走 zerg dev edit（见下条）。" +
 	"【要看技能】先 \"zerg skill ls\"（清单）再 \"zerg skill show <名>\"（正文）——技能只走这两条。"
+
+// zergCmdDescWrite — ① 写盘正门（C-7 实测缺陷的提示词面）：
+//
+// 实测（2026-10-29）：派「改一行代码」，模型答「本对话仅有 zerg 查询工具，没有文件编辑与 shell
+// 执行工具，无法修改 readonly.go」——**假**。宿主 write/edit 撤下 ≠ 不能写盘：受控写入的正门是
+// `zerg dev edit`（D3 危险档，人签批准件即可真写）。描述不点名 ⇒ 模型把能干的事说成干不了，
+// 用户拿到「做不到」而不是交付物。这段只写**形态与自检命令**，✗ 不写死具体提案 id（会过期）。
+const zergCmdDescWrite = "【能写盘——改文件的正门是 zerg dev edit（✗ 别说「没有写工具」）】" +
+	"改仓库内的件走 \"zerg dev edit\"（受控写入：只改提案声明过的件、默认干跑、一行一事件审计）。" +
+	"真写三样前置，缺一即退 2：① --proposal <提案 id>（件须在该提案 files[] 里；还没有提案 ⇒ 先看 \"zerg dev proposal new --help\"）；" +
+	"② 人签批准件（现值查 \"zerg approve show dev_edit\"：判决=验过 · scope 含不含目标件）；" +
+	"③ --confirm=<本机名> --yes（确认档）。只验不写 ⇒ 加 --dry-run（干跑档不需要批准件）。" +
+	"★ 本版是危险档 D3：用前先跑 \"zerg dev edit --help\" 看**现读**用法串（旗标不许凭记忆拼）。"
 
 // zergCmdDescHelpFirst — ② 强迫先看 help ＋「输出太大别拿 ls 刷屏」
 const zergCmdDescHelpFirst = "【不确定子命令 ⇒ 先跑 zerg help <族>】子命令名不许猜：" +
@@ -318,9 +332,9 @@ const zergCmdDescFinish = "【任务完成 ⇒ 直接交答案·✗ 不要再调
 // 摘要（手抄一份必然与表脱钩，而脱钩了没有任何判据看得见）。
 var zergCmdToolDesc = zergCmdDescBuild()
 
-// zergCmdDescBuild — 拼描述（族数 ＋ 摘要 ＋ 四段）
+// zergCmdDescBuild — 拼描述（族数 ＋ 摘要 ＋ 五段：写盘正门 / 先 help / 起手式 / 交答案）
 func zergCmdDescBuild() string {
-	return zergCmdDescHead +
+	return zergCmdDescHead + zergCmdDescWrite +
 		"【命令树·族清单（" + fmt.Sprintf("%d", len(zergCmdFamilies)) + " 族 · 括号内＝该族动作数）】" +
 		zergCmdFamilySummary() + "。" +
 		"（真源 = \"zerg help --json family,actions\"；此表仅供导览，命令树一变就要同步——有单测对拍）" +
@@ -332,8 +346,9 @@ func zergCmdDescBuild() string {
 func zergCmdToolProps() map[string]any {
 	return map[string]any{
 		"command": map[string]any{
-			"type":        "string",
-			"description": "一条虫族命令，首词逐字 zerg（例：zerg version / zerg gap ls --state 仍缺）",
+			"type": "string",
+			"description": "一条虫族命令，首词逐字 zerg（例：zerg version / zerg gap ls --state 仍缺 / " +
+				"改仓库内的件 = zerg dev edit（真写三样前置：--proposal ＋ dev_edit 人签批准件 ＋ --confirm=<本机名> --yes））",
 		},
 	}
 }

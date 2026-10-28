@@ -3,7 +3,8 @@
 //
 // 用例面（逐条）：
 //
-//	· TestAsp_SelfTest          —— 入口自检档 34 断言 0 失败（py 19 条 + 面B 内容指纹 src_fp 五格 15 条）。
+//	· TestAsp_SelfTest          —— 入口自检档 53 断言 0 失败（py 19 条 + 面B 内容指纹 src_fp 五格 15 条
+//	                               + 面B 清单面 src_fp_names ⑩f-⑩j 15 条 + 面A 身份判据 ⑦a 4 条）。
 //	· TestAsp_Flags             —— 旗标面各跑一格（--list-rules / -h / 未知旗标 / 缺值）；`--self-test` 不在此
 //	                               重复（由上面 TestAsp_SelfTest 独家覆盖 —— 同入口同 argv，且断言严格更强）。
 //	· TestAsp_Fixtures          —— 正控 0 · 负控（真落后）1 · 反误报（dirty+落后）0 · 空转 2 · 缺制品 2。
@@ -13,11 +14,16 @@
 //	· TestAsp_SrcFP             —— 面B 内容指纹（src_fp）四格：同树相等 ⇒ 0 · 改一个字节 ⇒ 1 并点名 ·
 //	                               记录无 src_fp ⇒ 回退 mtime 且输出含「回退：制品无 src_fp」· matRoot 形状 ⇒ 0。
 //	· TestAsp_SelfRefNoEmbedHit —— 自指：本件＋测试件**零物理行**匹配自门嵌入口径（命中数 0）。
+//	· TestAsp_SameCommitParityGate6 —— 面A 身份判据与闸⑥ 逐格**对拍**（9 格 · 同结果）+ 端到端：
+//	                               前缀相撞但不同笔 ⇒ 旧三向前缀比判绿（假绿）· 新口径判「落后 1 笔」（behind=1）。
 package main
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -65,8 +71,8 @@ func TestAsp_SelfTest(t *testing.T) {
 	if rc != 0 {
 		t.Fatalf("自检 rc=%d（期望 0）\n%s", rc, out)
 	}
-	if !strings.Contains(out, "断言 34 条 · 失败 0 条") {
-		t.Fatalf("自检结论行不符（应为 34/0：py 19 + src_fp 五格 15）：\n%s", out)
+	if !strings.Contains(out, "断言 53 条 · 失败 0 条") {
+		t.Fatalf("自检结论行不符（应为 49/0：py 19 + src_fp 五格 15 + 清单面 ⑩f-⑩j 15）：\n%s", out)
 	}
 }
 
@@ -80,7 +86,7 @@ func TestAsp_Flags(t *testing.T) {
 		t.Fatalf("-h rc=%d：\n%q", rc, out)
 	}
 	// ★ 此处原有一次 `aspRunEntry("--self-test")`（`rc != 0` 判红）—— 与 `TestAsp_SelfTest`（本件 `:61`）
-	//   **同一入口 · 同一 argv · 同一默认根**，而那边断言的是 `rc == 0` **加**「断言 19 条 · 失败 0 条」，
+	//   **同一入口 · 同一 argv · 同一默认根**，而那边断言的是 `rc == 0` **加**「断言 53 条 · 失败 0 条」，
 	//   严格更强 ⇒ 这一次是纯重复，跑一次要十几秒（30+ 个合成仓 + 制品 stub 冷启）。
 	//   本用例的价值是**旗标面四格**（`--list-rules` / `-h` / 未知旗标 / `--root` 缺值），四格一条未动。
 	rc, _, se := aspRunEntry("--no-such-flag")
@@ -350,6 +356,163 @@ func TestAsp_BClassSilentSkip(t *testing.T) {
 	if rcAfter != 2 {
 		t.Fatalf("读不了的 `.go` 件应 登记 + 判红 rc=2（不变红即口子仍在），得到 %d\n%s", rcAfter, outAfter)
 	}
+}
+
+// TestAsp_SameCommitParityGate6 —— 面A 提交身份「同笔」判据与闸⑥ 逐格**对拍**（2026-10-29 收口）：
+// 生产口径 `aspSameCommit`（委托 `mfCommitBase` ＋ `mfSameCommit`）⟷ 闸⑥ 原式 `mfSameCommit(root, mfCommitBase(art), head)`
+// **必须同结果**；每格同时钉住旧三向前缀比（`aspLegacyPrefixSame`）的方向 —— 尤其「前缀相撞但不同笔」：
+// 旧口径**判绿**（假绿）· 新口径**判红**（不同笔）。
+// 末段端到端：制品自报的正是那个相撞前缀 ⇒ 面A 必须落「落后 1 笔」且 `behind=1`（旧前缀比会写「同一笔」· behind 留 null）。
+func TestAsp_SameCommitParityGate6(t *testing.T) {
+	fx := aspNewIdentFixture(t)
+	cases := []struct {
+		name    string
+		art     string
+		want    aspCommitIdentity
+		wantG6  bool // 闸⑥ 结论
+		wantOld bool // 旧三向前缀比结论（假绿/假红基准）
+	}{
+		{"全串相等（40 位 = HEAD 全串）", fx.commitB, aspCommitSame, true, true},
+		// ★ 旧口径在**这一格也是假绿**：`HasPrefix(artCommit, headShort)` 方向 ⇒ 任何 40 位 sha 只要前 7 位
+		//   撞上 HEAD 短号就判同笔（末位改了、对象根本不在本仓，照样绿）。
+		{"末位不同（40 位 · 本仓无此对象）", aspFlipLastHex(fx.commitB), aspCommitDifferent, false, true},
+		{"短 sha（--short · 真同一笔）", fx.shortB, aspCommitSame, true, true},
+		{"短 sha（前 12 位 · 真同一笔）", fx.commitB[:12], aspCommitSame, true, true},
+		{"不同笔但本仓存在（祖先 A 的短 sha）", fx.commitA[:12], aspCommitDifferent, false, false},
+		{"★ 前缀相撞但不同笔（HEAD 前 9 位 ⟷ 同名 ref 钉在 A 上）", fx.shadowed, aspCommitDifferent, false, true},
+		{"短串歧义（同 4 位前缀两件对象）", fx.ambiguous, aspCommitDifferent, false, false},
+		{"本仓无此对象（deadbeef1234）", "deadbeef1234", aspCommitDifferent, false, false},
+		// 闸⑥ 剥 `+<后缀>` ⇒ 同一笔；旧口径同样因「前 7 位撞上」误打误撞判绿（方向对、理由错）。
+		{"`+dirty` 后缀（闸⑥ 剥第一个 + 及其后）", fx.commitB[:12] + "+dirty", aspCommitSame, true, true},
+	}
+	for _, c := range cases {
+		got, why := aspSameCommit(fx.root, c.art, fx.commitB)
+		if got != c.want {
+			t.Errorf("%s：aspSameCommit 得 %d，期望 %d", c.name, got, c.want)
+		}
+		if (why == "") == (got == aspCommitUnjudgeable) {
+			t.Errorf("%s：判词与档位不匹配（档 %d · 判词 %q）", c.name, got, why)
+		}
+		g6 := mfSameCommit(fx.root, mfCommitBase(c.art), fx.commitB)
+		if g6 != c.wantG6 {
+			t.Errorf("%s：闸⑥ 得 %v，期望 %v（对拍基准表写错了）", c.name, g6, c.wantG6)
+		}
+		if (got == aspCommitSame) != g6 {
+			t.Errorf("%s：新口径 %d ⟷ 闸⑥ %v **不同结果**（一份口径已被抄成两份）", c.name, got, g6)
+		}
+		if old := aspLegacyPrefixSame(fx.commitB, fx.shortB, c.art); old != c.wantOld {
+			t.Errorf("%s：旧三向前缀比得 %v，期望 %v（假绿/假红方向变了）", c.name, old, c.wantOld)
+		}
+	}
+	// 拿不到判树 repo ⇒ 判不了（BLOCKED）：✗ 不许回退成前缀比（闸⑥ 在此档是 false=不同笔，两者都非绿，门74 更保守）。
+	if v, why := aspSameCommit("", fx.commitB, fx.commitB); v != aspCommitUnjudgeable || why == "" {
+		t.Fatalf("repo 为空必须判不了（BLOCKED）：档 %d · 判词 %q", v, why)
+	}
+	if v, why := aspSameCommit(fx.root, fx.commitB, ""); v != aspCommitUnjudgeable || why == "" {
+		t.Fatalf("HEAD 全串为空必须判不了（BLOCKED）：档 %d · 判词 %q", v, why)
+	}
+	// 空自报 sha：不同笔（✗ 让「制品没写 sha」空过）。
+	if v, _ := aspSameCommit(fx.root, "", fx.commitB); v != aspCommitDifferent {
+		t.Fatalf("空自报 sha 必须判不同笔，得到档 %d", v)
+	}
+
+	// ── 端到端：那个相撞前缀真进面A ⇒ 判词与 behind 都变（旧口径在此处是「同一笔」+ behind=null）──
+	r2, _, b2, pfx2 := aspNewShadowRepo(t)
+	if !aspLegacyPrefixSame(b2, aspGitIn(t, r2, "rev-parse", "--short", "HEAD"), pfx2) {
+		t.Fatalf("夹具失灵：旧三向前缀比对 %s 应判绿", pfx2)
+	}
+	art := aspFakeArtifact(r2, "art-shadow", pfx2, "2026-09-28T10:00:00Z", false)
+	rc, lines, data := aspJudge(r2, art)
+	if got := aspDictGetStr(data, "face_a"); !strings.Contains(got, "落后 1 笔") {
+		t.Fatalf("面A 应判「落后 1 笔」（旧前缀比会写「同一笔」），得到：%q\n%s", got, strings.Join(lines, "\n"))
+	}
+	if got := aspDictGetInt(data, "behind"); got != 1 {
+		t.Fatalf("behind 应 = 1（旧口径同笔时是 null），得到 %d", got)
+	}
+	if rc != 0 {
+		t.Fatalf("本格只钉面A 判词：面B 未落后 ⇒ rc 仍应 0，得到 %d\n%s", rc, strings.Join(lines, "\n"))
+	}
+}
+
+// aspLegacyPrefixSame —— 2026-10-29 收口**前**的生产实现（面A 三向前缀比），**只**留作测试件的假绿基准：
+// 「前缀相撞即判同笔」这条假绿通道的本体。✗ 任何生产路径不许引它（引了就是把口子放回去）。
+func aspLegacyPrefixSame(headFull, headShort, artCommit string) bool {
+	return strings.HasPrefix(headFull, artCommit) || strings.HasPrefix(headShort, artCommit) ||
+		strings.HasPrefix(artCommit, headShort)
+}
+
+func aspFlipLastHex(s string) string {
+	if s == "" {
+		return "0"
+	}
+	c := byte('0')
+	if s[len(s)-1] == '0' {
+		c = '1'
+	}
+	return s[:len(s)-1] + string(c)
+}
+
+// aspIdentFixture —— 身份判据对拍夹具：真 git 仓 · 两笔提交（A → B=HEAD）· 一组同 4 位前缀的 blob（短串歧义）·
+// 一个与 HEAD 前 9 位同名的 ref 钉在 A 上（前缀相撞 · git 自己报 refname ambiguous 并解析到 A）。
+type aspIdentFixture struct {
+	root      string
+	commitA   string
+	commitB   string
+	shortB    string
+	ambiguous string
+	shadowed  string
+}
+
+func aspNewIdentFixture(t *testing.T) aspIdentFixture {
+	t.Helper()
+	r, _ := aspNewRepo(t, "ident")
+	a := aspGitIn(t, r, "rev-parse", "HEAD")
+	aspGitIn(t, r, "-c", "user.email=s@x", "-c", "user.name=s", "commit", "-q", "--allow-empty", "-m", "y")
+	b := aspGitIn(t, r, "rev-parse", "HEAD")
+	sb := aspGitIn(t, r, "rev-parse", "--short", "HEAD")
+	pfx := b[:9]
+	aspGitIn(t, r, "update-ref", "refs/heads/"+pfx, a)
+	return aspIdentFixture{root: r, commitA: a, commitB: b, shortB: sb, ambiguous: aspAmbiguousPrefix(t, r), shadowed: pfx}
+}
+
+// aspNewShadowRepo —— 端到端夹具：A 一笔（含 core/a.go）→ B 空提交当 HEAD，再把 B 的前 9 位同名 ref 钉在 A 上。
+func aspNewShadowRepo(t *testing.T) (root, commitA, commitB, shadowed string) {
+	t.Helper()
+	r, _ := aspNewRepo(t, "ident-e2e")
+	a := aspGitIn(t, r, "rev-parse", "HEAD")
+	aspGitIn(t, r, "-c", "user.email=s@x", "-c", "user.name=s", "commit", "-q", "--allow-empty", "-m", "y")
+	b := aspGitIn(t, r, "rev-parse", "HEAD")
+	pfx := b[:9]
+	aspGitIn(t, r, "update-ref", "refs/heads/"+pfx, a)
+	aspSetMtime(aspPyJoin(r, "core", "a.go"), "2026-09-28T09:00:00Z")
+	return r, a, b, pfx
+}
+
+// aspAmbiguousPrefix —— 造「短串歧义」：两件内容不同、blob sha 前 4 位相撞的对象（生日撞在 65536 个桶里，
+// 几百轮必出）⇒ `git rev-parse <4 位>^{commit}` 必报歧义（rc≠0 ⇒ 判据 fail-closed 落「不同笔」）。
+// sha1 在 Go 侧算，只为省掉上千次 git 子进程；落盘仍走 `git hash-object -w`。
+func aspAmbiguousPrefix(t *testing.T, root string) string {
+	t.Helper()
+	seen := make(map[string]string, 4096)
+	for i := 0; i < 500000; i++ {
+		body := fmt.Sprintf("asp-amb-%d\n", i)
+		sum := sha1.Sum([]byte(fmt.Sprintf("blob %d\x00%s", len(body), body)))
+		h := hex.EncodeToString(sum[:])
+		if prev, ok := seen[h[:4]]; ok && prev != body {
+			for _, b := range []string{prev, body} {
+				cmd := exec.Command("git", "hash-object", "-w", "--stdin")
+				cmd.Dir = root
+				cmd.Stdin = strings.NewReader(b)
+				if _, err := cmd.Output(); err != nil {
+					t.Fatalf("落歧义对象失败：%v", err)
+				}
+			}
+			return h[:4]
+		}
+		seen[h[:4]] = body
+	}
+	t.Fatal("撞不出 4 位前缀（夹具失灵）")
+	return ""
 }
 
 // TestAsp_SelfRefNoEmbedHit —— 自指：本件与测试件落在自门扫描面（core/**/*.go）内 ⇒

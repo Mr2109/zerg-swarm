@@ -13,6 +13,11 @@
 // ★ 本件**不**验「真起一个 broker 子进程」那一段：`os.Executable()` 在 `go test` 里是测试二进制，
 // 重入跑不到 `run()`。那一段的验收在**真制品**上做（`bin/zerg cocoon broker start` ＋ 宿主
 // `curl 127.0.0.1:8092/health` = 200），见本单回执的「五态验收」。
+//
+// ★ 上游探针（`/v1/models`）一律指向**本进程自建的桩** `ccAIStubStart`（随机端口 · 固定响应），
+// 或由 `ccBrokerPinnedModel` 把「拨号」整个关掉；✗ 一次都不许拨宿主机 9400 ——
+// 那台机上开着 llama-server 时，`model` 那一格会变成上游报回来的 id，判据就跟着宿主机变红了
+// （判据奖励错东西：它测的是本机开没开模型服务，不是被测代码）。
 package main
 
 import (
@@ -27,16 +32,30 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
 )
 
-// ccBrokerSetup —— 隔离沙箱：状态目录换到临时根、四个旋钮显式清空。
+// ccBrokerPinnedModel —— 沙箱里钉死的模型 id。
+//
+// ★ 为什么非钉不可：`status` 走 `cocoonBrokerResolve(true)`，而它内部的 `cocoon.ResolveAI`
+// 在「模型未配置」时会**现读** `<上游>/v1/models`；上游缺省指向宿主机 `127.0.0.1:9400`。
+// 那台机上正好跑着 llama-server 时（实测 `data[0].id` = gguf 文件路径），`model` 那一格
+// 就从内置缺省变成上游报回来的 id ⇒ 用例红；换台机（或 9400 上跑了多个模型 ⇒
+// `ResolveAI` 直接拒）又变成别的样子 ⇒ **判据绿/红取决于宿主机，而不是被测代码**。
+// 钉住模型 id ⇒ `ResolveAI` 的 env 档在探针之前就返回，连一个请求都不拨 ⇒ 零网络。
+// 需要验「现读分支」的用例自己把这一格清空并改用 `ccAIStubStart`（见 down 那一格）。
+const ccBrokerPinnedModel = "cc-broker-pinned-model"
+
+// ccBrokerSetup —— 隔离沙箱：状态目录换到临时根、旋钮显式清空、模型 id 钉死。
 //
 // ★ 必须清 `ZERG_BROKER_ADDR` / `ZERG_BROKER_HTTP_ADDR`：宿主机上留着一个，
 // 缺省那一格就永远测不到（而且 `start` 会去 bind 别人的端口）。
+// ★ 必须钉 `ZERG_AI_MODEL`（理由见 `ccBrokerPinnedModel`）：不钉的话 `status` 会去现读
+// 宿主机 9400，绿/红跟着那台机上开没开模型服务走。
 func ccBrokerSetup(t *testing.T) string {
 	t.Helper()
 	state := t.TempDir()
@@ -44,6 +63,7 @@ func ccBrokerSetup(t *testing.T) string {
 	t.Setenv(cocoon.EnvBrokerAddr, "")
 	t.Setenv(cocoon.EnvBrokerHTTPAddr, "")
 	t.Setenv(cocoon.EnvAIUpstream, "")
+	t.Setenv(cocoon.EnvAIModel, ccBrokerPinnedModel)
 	t.Setenv(cocoonBrokerTokenEnv, "")
 	t.Setenv(cocoonBrokerServeEnv, "")
 	return state
@@ -61,6 +81,58 @@ func ccBrokerFreeAddr(t *testing.T) string {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 	return addr
+}
+
+// ── 自建上游桩（让判据与宿主机彻底解耦）───────────────────────────────────
+
+// ccAIStub —— 测试**自己拉起**的最小上游：本进程内随机端口 + 固定响应。
+//
+// ★ 为什么非要有它：`status` 会现读 `<上游>/v1/models`，而上游缺省指向宿主机
+// `127.0.0.1:9400`。那台机上正好跑着 llama-server 时，`model`/`upstream` 两格就报到
+// 上游头上（实测 `data[0].id` = gguf 路径），宿主机换一个模型服务、多开一个模型、
+// 或干脆没开，判据的结果全变 —— 这就是「判据奖励错东西」：它测的是宿主机，不是被测代码。
+// ⇒ 探针的**地址/端口/状态码/响应体**一律由本桩给，用例只许看桩。
+type ccAIStub struct {
+	// URL — `http://127.0.0.1:<内核挑的端口>`（直接写进 `ZERG_AI_UPSTREAM`）。
+	URL string
+	// code / body — `/v1/models` 的固定响应（负控 B 靠它切「500」那一支）。
+	code int
+	body string
+	// hits — `/v1/models` 被拨了几次：证明用例真的走/没走现读分支（✗ 只看结果反推）。
+	hits atomic.Int32
+}
+
+// ccAIStubStart —— 起一个桩并挂到 t.Cleanup（用例退干净，不漏监听）。
+func ccAIStubStart(t *testing.T, code int, body string) *ccAIStub {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("自建上游桩：监听随机端口失败：%v", err)
+	}
+	s := &ccAIStub{URL: "http://" + ln.Addr().String(), code: code, body: body}
+	mux := http.NewServeMux()
+	// 路径与 `cocoon.ProbeAIModels` 拨的那一格逐字相同（`aiModelsPath` 未导出 ⇒ 此处硬写）。
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		s.hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(s.code)
+		_, _ = io.WriteString(w, s.body)
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return s
+}
+
+// HitCount —— 桩被拨了几次（断言「走没走现读分支」的唯一证据）。
+func (s *ccAIStub) HitCount() int { return int(s.hits.Load()) }
+
+// ccAIDeadUpstream —— 一个**没人听**的上游 base（负控 B 的「连接拒绝」那一支）。
+//
+// 做法：先 bind 再立刻放开 ⇒ 这个端口上没有任何进程在听 ⇒ dial 直接 ECONNREFUSED。
+func ccAIDeadUpstream(t *testing.T) string {
+	t.Helper()
+	return "http://" + ccBrokerFreeAddr(t)
 }
 
 // ccBrokerRun —— 造 invocation 直接跑（不走进程）。
@@ -208,38 +280,146 @@ func TestCocoonBrokerStartPortBusyNamesOwner(t *testing.T) {
 
 func TestCocoonBrokerStatusStates(t *testing.T) {
 	t.Run("down（无状态件 · 端口不通）", func(t *testing.T) {
-		ccBrokerSetup(t)
-		addr := ccBrokerFreeAddr(t)
-		t.Setenv(cocoon.EnvBrokerAddr, addr)
+		const liveModel = "cc-stub-live-model"
 
-		rc, out, _ := ccBrokerRun(t, []string{"status"}, nil, false)
-		if rc != exitFail {
-			t.Fatalf("down 档 rc = %d，want %d（状态「不在跑」不是成功）", rc, exitFail)
+		// ★ 每一格的上游都是**用例自建的桩**（或明文「不给」）：探针的地址/端口/状态码/
+		// 响应体全在这里给定，宿主机 9400 上开没开 llama-server、开了几个模型，与这一格无关。
+		// 五格合起来把 `down` 档的机器面钉成一张表：不论上游怎么答，**状态是 down 就必须报 down**，
+		// 而 upstream/model/model_source 三格必须如实说出「它会拨哪一格、那个模型名是谁给的」。
+		type upCase struct {
+			name string
+			// prepare 交出（写进 ZERG_AI_UPSTREAM 的值, --json upstream 该报的值, 桩被拨了几次）。
+			prepare   func(t *testing.T) (envUpstream, wantUpstream string, hits func() int)
+			envModel  string // 写进 ZERG_AI_MODEL（空 ⇒ 不配置 ⇒ 走现读 / 拒连 / 500 那几支）
+			wantModel string
+			wantSrc   string // builtin / live / env —— `model_source` 该报哪一档
+			// wantHits — 桩该被拨几次。这一格跑**两条** status（人面一条、`--json` 一条）
+			// ⇒ 每条各拨一次 /v1/models，所以是 2；-1 ⇒ 这一格没有桩可数。
+			wantHits int
 		}
-		if !strings.Contains(out, "broker: down") {
-			t.Fatalf("人面一行不对：%q", out)
+		cases := []upCase{
+			{
+				name: "上游桩：空表（0 个模型）⇒ 回落内置缺省",
+				prepare: func(t *testing.T) (string, string, func() int) {
+					s := ccAIStubStart(t, http.StatusOK, `{"object":"list","data":[],"models":[]}`)
+					return s.URL, s.URL, s.HitCount
+				},
+				wantModel: cocoon.DefaultCocoonAIModel,
+				wantSrc:   "builtin",
+				wantHits:  2,
+			},
+			{
+				// ★ 负控 A 的常驻档：这一格就是「本机 9400 上真有一台模型服务」的形态
+				// （上游报恰好 1 个模型）。它必须**走现读分支**（model = 桩报的那个 id、
+				// model_source = live:…）而**状态仍然是 down** —— 上游能不能读，与 broker 起没起
+				// 是两件事。改前这一格会红在「model 不是内置缺省」，而红的原因是本机开着服务。
+				name: "上游桩：正好 1 个模型 ⇒ 走现读分支（状态仍是 down）",
+				prepare: func(t *testing.T) (string, string, func() int) {
+					s := ccAIStubStart(t, http.StatusOK,
+						`{"object":"list","data":[{"id":"`+liveModel+`"}]}`)
+					return s.URL, s.URL, s.HitCount
+				},
+				wantModel: liveModel,
+				wantSrc:   "live",
+				wantHits:  2,
+			},
+			{
+				// 负控 B（500）：非 2xx ⇒ 当「读不到」⇒ 回落内置，且**照样报 down**。
+				name: "上游桩：500 ⇒ 当读不到，回落内置",
+				prepare: func(t *testing.T) (string, string, func() int) {
+					s := ccAIStubStart(t, http.StatusInternalServerError, `{"error":"boom"}`)
+					return s.URL, s.URL, s.HitCount
+				},
+				wantModel: cocoon.DefaultCocoonAIModel,
+				wantSrc:   "builtin",
+				wantHits:  2,
+			},
+			{
+				// 负控 B（拒连）：连不上 ⇒ 当「读不到」⇒ 回落内置，且**照样报 down**。
+				name: "上游：连接拒绝 ⇒ 当读不到，回落内置",
+				prepare: func(t *testing.T) (string, string, func() int) {
+					dead := ccAIDeadUpstream(t)
+					return dead, dead, func() int { return 0 }
+				},
+				wantModel: cocoon.DefaultCocoonAIModel,
+				wantSrc:   "builtin",
+				wantHits:  -1,
+			},
+			{
+				// ★ 上游一格都不配置时：down 档仍要答出「它会拨哪一格」（内置缺省，且能看出不是 env）。
+				// 模型钉住 ⇒ 一个请求都不拨 ⇒ 这一格零网络，宿主机 9400 上有事也碰不到它。
+				name: "上游未配置 ⇒ 报内置缺省（模型已配置 ⇒ 一个请求都不拨）",
+				prepare: func(t *testing.T) (string, string, func() int) {
+					return "", cocoon.DefaultAIUpstream, func() int { return 0 }
+				},
+				envModel:  ccBrokerPinnedModel,
+				wantModel: ccBrokerPinnedModel,
+				wantSrc:   "env",
+				wantHits:  0,
+			},
 		}
-		if strings.Count(strings.TrimSpace(out), "\n") != 0 {
-			t.Fatalf("人面要**一行**：%q", out)
-		}
-		// 机器面：addr/upstream/model 必须可答（down 档也要说清「它会用哪一格」），pid 必须缺键。
-		_, jout, jerr := ccBrokerRun(t, []string{"status"},
-			[]string{"addr", "pid", "upstream", "model"}, false)
-		if strings.TrimSpace(jout) == "" {
-			t.Fatalf("--json 没出机器面（stderr=%s）", jerr)
-		}
-		row := ccBrokerRowOf(t, jout)
-		if got := ccBrokerCell(row, "addr"); got != addr {
-			t.Fatalf("addr = %q，want %q", got, addr)
-		}
-		if got := ccBrokerCell(row, "upstream"); got != cocoon.DefaultAIUpstream {
-			t.Fatalf("upstream = %q，want %q", got, cocoon.DefaultAIUpstream)
-		}
-		if got := ccBrokerCell(row, "model"); got != cocoon.DefaultCocoonAIModel {
-			t.Fatalf("model = %q，want %q", got, cocoon.DefaultCocoonAIModel)
-		}
-		if _, ok := row["pid"]; ok {
-			t.Fatalf("down 档不该有 pid 键（✗ 落 0 冒充）：%v", row["pid"])
+
+		for _, c := range cases {
+			c := c
+			t.Run(c.name, func(t *testing.T) {
+				ccBrokerSetup(t)
+				envUp, wantUp, hits := c.prepare(t)
+				t.Setenv(cocoon.EnvAIUpstream, envUp)
+				t.Setenv(cocoon.EnvAIModel, c.envModel)
+				addr := ccBrokerFreeAddr(t)
+				t.Setenv(cocoon.EnvBrokerAddr, addr)
+
+				rc, out, errs := ccBrokerRun(t, []string{"status"}, nil, false)
+				if rc != exitFail {
+					t.Fatalf("down 档 rc = %d，want %d（状态「不在跑」不是成功）\nstdout=%s\nstderr=%s",
+						rc, exitFail, out, errs)
+				}
+				if !strings.Contains(out, "broker: down") {
+					t.Fatalf("人面一行不对：%q（stderr=%s）", out, errs)
+				}
+				if strings.Count(strings.TrimSpace(out), "\n") != 0 {
+					t.Fatalf("人面要**一行**：%q", out)
+				}
+				// 机器面：addr/upstream/model 必须可答（down 档也要说清「它会用哪一格」），pid 必须缺键。
+				_, jout, jerr := ccBrokerRun(t, []string{"status"},
+					[]string{"addr", "pid", "upstream", "model", "model_source"}, false)
+				if strings.TrimSpace(jout) == "" {
+					t.Fatalf("--json 没出机器面（stderr=%s）", jerr)
+				}
+				row := ccBrokerRowOf(t, jout)
+				if got := ccBrokerCell(row, "addr"); got != addr {
+					t.Fatalf("addr = %q，want %q", got, addr)
+				}
+				if got := ccBrokerCell(row, "upstream"); got != wantUp {
+					t.Fatalf("upstream = %q，want %q（这一格的上游由用例给定）", got, wantUp)
+				}
+				if got := ccBrokerCell(row, "model"); got != c.wantModel {
+					t.Fatalf("model = %q，want %q（上游桩：%s）", got, c.wantModel, c.name)
+				}
+				wantSrc := c.wantSrc
+				switch c.wantSrc {
+				case "live":
+					// `live:` 后面必须是**这一格的上游** —— 证明它读的是桩，不是宿主机。
+					wantSrc = cocoon.AISourceLivePrefix + wantUp + "/v1/models"
+				case "env":
+					wantSrc = cocoon.AISourceEnvModel
+				case "builtin":
+					wantSrc = cocoon.AISourceBuiltin
+				}
+				if got := ccBrokerCell(row, "model_source"); got != wantSrc {
+					t.Fatalf("model_source = %q，want %q（模型名是谁给的必须可分辨）", got, wantSrc)
+				}
+				if _, ok := row["pid"]; ok {
+					t.Fatalf("down 档不该有 pid 键（✗ 落 0 冒充）：%v", row["pid"])
+				}
+				// ★ 分支证据：桩被拨了几次。写死次数，就是为了钉住「走没走现读分支」
+				// （0 ≠ 1）—— 只看 model 值反推的话，内置换成任何非空值时这条会静默失效。
+				if c.wantHits >= 0 {
+					if got := hits(); got != c.wantHits {
+						t.Fatalf("上游 /v1/models 被拨 %d 次，want %d（上游 %q）", got, c.wantHits, wantUp)
+					}
+				}
+			})
 		}
 	})
 

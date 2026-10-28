@@ -368,15 +368,25 @@ func cmfDiagnose(mf cmfManifest, repo string, maxAgeHours float64, now time.Time
 		warns = append(warns, "清单生成时工作树**有未提交改动**（dirty=true）⇒ 该批资产无法从提交复现")
 	}
 	commitClaim := cmfPyStrip(mf.Commit)
-	if commitClaim != "" && src != "" && commitClaim != src {
-		if strings.HasPrefix(src, commitClaim) || strings.HasPrefix(commitClaim, src) {
-			a, b := cmfPair(commitClaim, src)
+	// ★ 身份格口径（2026-10-29 · 与闸⑥ `check_manifest_freshness.go:272` **同一份实现**）：
+	//   决策一律走闸⑥ 的 `mfCommitBase` ＋ `mfSameCommit`（同包，✗ 不复制第二份）：
+	//   剥掉第一个 `+` 及其后缀得基串 ⇒ 基串与 source_sha **逐字全串相等**；短 sha 经
+	//   `git rev-parse --verify <rev>^{commit}` 在**判树**里唯一化成 40 位再比；解析不出/歧义 ⇒
+	//   **不同笔（fail-closed）**。✗ 前缀/包含匹配只用于**告警文案**（同一语义两套实现迟早分叉）。
+	commitBase := mfCommitBase(commitClaim)
+	if commitBase != "" && src != "" && !mfSameCommit(repo, commitBase, src) {
+		note := ""
+		if commitClaim != commitBase {
+			note = fmt.Sprintf("（`commit` 原文=%s · 已剥 `+<后缀>` 后比基串）", commitClaim)
+		}
+		if strings.HasPrefix(src, commitBase) || strings.HasPrefix(commitBase, src) {
+			a, b := cmfPair(commitBase, src)
 			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s —— 只是**前缀弱匹配**"+
-				"（前 %d 位同），不是相等（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「一致」判）",
-				a, b, cmfMinRunes(commitClaim, src)))
+				"（前 %d 位同），不是相等（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「一致」判）%s",
+				a, b, cmfMinRunes(commitBase, src), note))
 		} else {
-			a, b := cmfPair(commitClaim, src)
-			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s", a, b))
+			a, b := cmfPair(commitBase, src)
+			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s%s", a, b, note))
 		}
 	}
 	gen := cmfPyStrip(mf.GeneratedAt)
@@ -569,6 +579,24 @@ func cmfSelfTest(stdout io.Writer, repoRoot, truthSrc string, truthPresent bool)
 	check("负控 · 零告警行 ⇒ 空转不给结论", v5, "vacuous")
 	check("区分度 · 分列=green 且 合并=hit", cmfPyTuple2(v1, v2), "('green', 'hit')")
 	check("两条判据的标记互不包含", cmfPyBool(strings.Contains(cmfMarkB, cmfMarkA) || strings.Contains(cmfMarkA, cmfMarkB)), "False")
+
+	// ── 身份格（判据②）：与闸⑥ `check_manifest_freshness.go` **同一份实现**（`mfCommitBase` ＋
+	// `mfSameCommit`）⇒ 剥 `+<后缀>` 后基串全串相等才算同笔 · ✗ 比原文 · ✗ 拿前缀当一致 · 解析不出即不同笔。
+	// 本组不依赖 git（`repo=""` ⇒ 只做全串相等这一支），git 唯一化那几支见对拍单测。
+	idWarns := func(commit, src string) []string {
+		w, _ := cmfDiagnose(cmfManifest{Commit: commit, SourceSHA: src, GeneratedAt: "2026-09-15T00:00:00Z"},
+			"", 1e9, time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC))
+		return w
+	}
+	check("身份格 · `+dirty+extra` 剥后缀后同笔 ⇒ 不报②",
+		cmfPyBool(cmfAnyContains(idWarns("abc1234567+dirty+extra", "abc1234567"), cmfMarkB)), "False")
+	check("身份格 · 基串换一位 ⇒ 必报②（带「已剥」注）",
+		cmfPyBool(cmfAnyContains(idWarns("abc1234568+dirty", "abc1234567"), cmfMarkB) &&
+			cmfAnyContains(idWarns("abc1234568+dirty", "abc1234567"), "已剥")), "True")
+	check("身份格 · 前缀弱匹配不当「一致」⇒ 仍报②",
+		cmfPyBool(cmfAnyContains(idWarns("AAAAAAAAAAAA", "AAAAAAAAAAAABBBB"), "前缀弱匹配")), "True")
+	check("身份格 · 非十六进制串不交给 git ⇒ fail-closed 报②",
+		cmfPyBool(cmfAnyContains(idWarns("zzzzzzzz", "0000000000000000000000000000000000000000"), cmfMarkB)), "True")
 
 	if !truthPresent {
 		bad = append(bad, "真源不在场")

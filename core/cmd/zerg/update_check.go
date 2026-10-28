@@ -64,6 +64,26 @@ func cmdUpdateOrGuarded(inv *invocation, stdout, stderr io.Writer) int {
 // cmdUpdateCheck —— 只读检查。**零构建、零换件、零写仓**；唯一落盘是 6 小时结论缓存
 // （`selfupdate.CachePath` · 与 `zerg-core update --check` 共用同一份 ⇒ 两条命令不会各说一个结论）。
 func cmdUpdateCheck(inv *invocation, stdout, stderr io.Writer) int {
+	// ⓪ 两档同给（`--dry-run` ＋ `--yes`）⇒ 走**共享判定**（`guard.go` 唯一那一处函数 · 与写面闸那几处
+	//    助手同一条口径）⇒ 机器面 detail 统一为 `dry_run_yes_conflict`，✗ 不再是本件自己那份
+	//    `check_dryrun_conflict`。
+	//
+	// ★ 为什么必须在**命令首句**、而不是靠下面 ①/② 两条互斥：门98「调用点粒度」的判据是「共享判定
+	//   必须排在该命令**自己的**干跑早退之前」—— 下面 ① 的 `if inv.dryRun` 在门的判面里就是那一支早退，
+	//   共享判定排在它之后 ⇒ 门报 `update_check.go:cmdUpdateCheck`（GAP-20261014-66 粒度面真红）。
+	//   本件此前只靠**自己手写**的互斥（`check_dryrun_conflict`）达到同样的 rc=2，但那是**另一条**判据：
+	//   件粒度 token 判看不见它（件里那条写面闸助手长在相邻的分岔函数里 ⇒ 件绿块红）。
+	//
+	// ★ 运行时不变量（行为面，逐档照实）：只给 `--dry-run`、只给 `--yes`、只给 `--confirm`、两样都不给
+	//   ⇒ 本判定都返回 `exitOK`（它只认 dryRun ∧ yes 同时在场）⇒ 下面 ①/②/③ 的判词与退码**一字不动**；
+	//   唯一变的格 = 两档同给那一格：rc 仍 2，判词由「两件事」换成共享判定的「两道确认档自相矛盾」。
+	//
+	// ★ 本条注释**故意不写**共享判定的函数名（只写「共享判定」）：门98 的调用点判面按 token 判、且
+	//   **注释里的字面同样算可达**（该门自陈的已知边界）⇒ 注释一旦带上函数名，把下面这行调用摘掉也
+	//   照样绿（负控失效）。保持「块内唯一命中 = 真调用」⇒ 摘掉调用立刻回红（已实测）。
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
 	// ① 只读档与「动」的那条路的旗标**互斥**：同时给 ⇒ 用法错 2（不静默取其一 —— §4.1 K14）。
 	if inv.dryRun {
 		usageMsg := "`update --check` 与 `--dry-run` 是两件事：前者只查版本（不碰任何件），后者是换件计划件（危险 D3 路径）—— 只给一个"

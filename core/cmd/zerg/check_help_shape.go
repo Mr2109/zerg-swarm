@@ -1136,6 +1136,11 @@ type chsFaceBl struct {
 type chsBaselineSet map[string]chsFaceBl
 
 var chsBaseline = chsBaselineSet{
+	// ★ 2026-10-29 · `zerg chat` 八条会话/消息管理子命令（`search`/`rename`/`model`/`pin`/`archive`/
+	//   `regenerate`/`compact-reset`/`edit` · 提案 DEV-3270）：`help --all` 533→549 行 / 253467→257222 字节 ·
+	//   裸 `help` 405→421 行 / 94556→98311 字节 —— 两个数由现跑
+	//   `zerg gate check check-help-shape --emit-baseline --bin <仓外新制品>` 取数**照抄**（禁手写）。
+	//   危险档面（130 / 50074 · 118 条 · 已开放 105）与 `help config`（21 / 1748）**一分未变**：八条零危险档。
 	// ★ 2026-10-21 · `GAP-20261020-03` 下半（`zerg registry sync` 一条新 path · 新族 `registry`）：
 	//   `help --all` 497→499 行 / 260597→261366 字节 · 裸 `help` 371→373 行 / 95066→95823 字节 —— 两个数由
 	//   现跑 `zerg gate check check-help-shape --emit-baseline --bin <仓外新制品>` 取数**照抄**（禁手写）。
@@ -1276,8 +1281,15 @@ var chsBaseline = chsBaselineSet{
 	//   本条一并声明，免后人误以为行数是本次变的。
 	//   危险档面（`help dangerous` 130 / 50074 / 118）与 `help config`（21 / 1748）**一分未变**：
 	//   `help` 既不在危险档表里、也不吃任何配置项 ⇒ 这是「没有顺手放宽」的反证，不是省了没量。
-	"help --all":     {HasLines: true, Lines: 533, HasBytes: true, Bytes: 253306},
-	"help":           {HasLines: true, Lines: 405, HasBytes: true, Bytes: 94556, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	// ★ 2026-10-29（本枚 · `build all --only cli --sync-build-info` 接进命令树）：`build all` 的 usage 串加
+	//   `[--sync-build-info]`、summary 加一句「自举档另可 `--sync-build-info`…」⇒ **行数不变**（533 / 405 —
+	//   没有新增命令/用法行），只有 `help --all` 的字节随那一条用法行 +161。字节由现跑
+	//   `zerg gate check check-help-shape --bin <新制品> --emit-baseline` 取数**照抄**（**禁手写** —— 件头纪律）：
+	//   `help --all` 253306 → 253467 · 裸 `help` 94556（**一分未变** —— `build all` 是危险档、不进裸 `help` 的「命令」块）。
+	//   危险档面（130 行 / 50074 字节 / 118 条 / 表尾逐字）与 `help config`（21 / 1748）**一分未变**：该面逐条只印
+	//   「路径 ＋ D 档 ＋ 三态」，不印 usage 串 ⇒ 用法串变长不影响它（这是「没有顺手放宽」的反证，不是省了没量）。
+	"help --all":     {HasLines: true, Lines: 549, HasBytes: true, Bytes: 257222},
+	"help":           {HasLines: true, Lines: 421, HasBytes: true, Bytes: 98311, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
 	"help dangerous": {HasLines: true, Lines: 130, HasBytes: true, Bytes: 50074, HasRows: true, Rows: 118, HasTail: true, Tail: "上表 118 条：**已开放 105 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }

@@ -10,6 +10,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha1"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -434,4 +436,253 @@ func TestCheckManifestFreshnessProfileGoldenTwoStates(t *testing.T) {
 // 治：取「当前时刻 - 1h」，永远在 720h 之内；判据本身（新鲜/过旧）一字未改。
 func mfpFreshStamp() string {
 	return time.Now().UTC().Add(-time.Hour).Format(time.RFC3339)
+}
+
+// ── 身份格对拍（2026-10-29 · 本件两处身份比较 ⟷ 闸⑥ `mfCommitBase` ＋ `mfSameCommit` 同一口径）──
+//
+// 改前两处：① J1（原 `:310`）前缀已判红，但**无剥 `+<后缀>` · 无唯一化** ⇒ 短 sha 撞前缀即假红；
+// ② `diagnose`（原 `:467`）与门㉕ 改前**逐字同形**（纯串相等）⇒ `short+dirty` 与本笔 40 位全串
+// 结构上永不等 ⇒ 假红。
+// 现口径 = 同包复用闸⑥（✗ 不写第二份）：`mfCommitBase` 剥第一个 `+` 及其后 ⇒ `mfSameCommit` 在
+// **被测清单对应的那个仓**（`--repo`；✗ cwd）里把两侧唯一化成 40 位全串 ⇒ 逐字全等；
+// 仓面取不到 ⇒ 「不可判」（fail-closed · ✗ 回退成串相等 · ✗ 前缀当相等）。
+//
+// 本用例逐组对拍：`mfpSameCommitVerdict`（本件入口）与 `mfSameCommit`（闸⑥ 本体）**必须同结果**，
+// 并把两个落点钉住 —— J1 ∈ {成立 · 命中 · 不给结论}，`diagnose` ∈ {不告警 · 不一致 · 不可判}。
+// 夹具全在 t.TempDir()（仓外真 `git init` ＋ 真提交）；歧义／前缀相撞由两笔**真提交**现造
+// （40 位全串前 4 位相同 ⇒ git 自己报「短对象 ID 存在歧义」）。✗ 不 git add/commit 到真仓。
+func TestCheckManifestFreshnessProfileSameCommitParity(t *testing.T) {
+	root := t.TempDir()
+	mfpTestGit(t, root, "init", "-q")
+	for i, body := range []string{"one\n", "two\n"} {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("f%d.txt", i)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mfpTestGit(t, root, "add", "-A")
+		mfpTestGit(t, root, "commit", "-q", "-m", fmt.Sprintf("c%d", i+1))
+	}
+	c1 := mfpGitTolerant(root, []string{"rev-parse", "HEAD~1"})
+	c2 := mfpGitTolerant(root, []string{"rev-parse", "HEAD"})
+	if len(c1) != 40 || len(c2) != 40 || c1 == c2 {
+		t.Fatalf("夹具提交取不到：c1=%q c2=%q", c1, c2)
+	}
+	x1, x2, amb := mfpTestCommitsSharingPrefix(t, root, c1)
+
+	// flip —— 基串换一位（负控：必须红且点名）。换末位 ⇒ 仍是 hex 形，但已不是那一笔。
+	flip := func(s string) string {
+		b := []byte(s)
+		if b[len(b)-1] == 'a' {
+			b[len(b)-1] = 'b'
+		} else {
+			b[len(b)-1] = 'a'
+		}
+		return string(b)
+	}
+
+	cases := []struct {
+		name   string
+		commit string // 清单 `commit` 字段原文（可带 `+<后缀>`）
+		src    string // `source_sha`（J1 的另一侧 = 发布提交 HEAD；diagnose 的另一侧 = 真实来源）
+		want   string // "same" / "diff"
+	}{
+		{"① 全串相同", c1, c1, "same"},
+		{"② 后缀不同（+dirty）", mfpCut(c1, 12) + "+dirty", c1, "same"},
+		{"③ 后缀不同（+dirty+extra）", mfpCut(c1, 12) + "+dirty+extra", c1, "same"},
+		{"④ 短 sha（唯一前缀）⟷ 40 位全串", mfpCut(c1, 12), c1, "same"},
+		{"⑤ 歧义短 sha（前 4 位撞两笔 ⇒ 是本笔前缀却不唯一）", amb, x1, "diff"},
+		{"⑥ 不存在（仓里查无此笔）", "deadbeefdeadbeef", c1, "diff"},
+		{"⑦ 前缀相撞但不同笔（两笔前 4 位同）", x1, x2, "diff"},
+		{"⑧ 负控 · 基串换一位", flip(mfpCut(c1, 12)), c1, "diff"},
+	}
+	for _, c := range cases {
+		base := mfCommitBase(c.commit)
+		gotSame, decidable := mfpSameCommitVerdict(root, base, c.src)
+		refSame := mfSameCommit(root, base, c.src)
+		if gotSame != refSame {
+			t.Errorf("%s：与闸⑥ `mfSameCommit` **结论不同**（本件=%v 闸⑥=%v · base=%s src=%s）",
+				c.name, gotSame, refSame, base, c.src)
+		}
+		if !decidable {
+			t.Errorf("%s：本仓 git 面可判，却给出「判不了」", c.name)
+		}
+		wantSame := c.want == "same"
+		if gotSame != wantSame {
+			t.Errorf("%s：期望 same=%v，实得 same=%v（base=%s src=%s）", c.name, wantSame, gotSame, base, c.src)
+		}
+
+		// J1 落点：same ⇒ hit=false（成立）· diff ⇒ hit=true（命中）；本轮全部可判 ⇒ 不许 nil。
+		hits, err := mfpJudge(map[string]any{"source_sha": c.src, "dirty": false}, root, c.commit)
+		if err != nil {
+			t.Fatalf("%s：J1 入口报错：%v", c.name, err)
+		}
+		if len(hits) != 2 || hits[0].id != mfpJ1 {
+			t.Fatalf("%s：J1 判据条数/顺序不对：%+v", c.name, hits)
+		}
+		j1 := hits[0]
+		if j1.hit == nil {
+			t.Fatalf("%s：本仓可判，J1 却「不给结论」：%s", c.name, j1.note)
+		}
+		if *j1.hit == wantSame {
+			t.Errorf("%s：J1 落点错 —— same=%v 时应 hit=%v，实得 hit=%v（note=%s）",
+				c.name, wantSame, !wantSame, *j1.hit, j1.note)
+		}
+		if wantSame && !strings.Contains(j1.note, "==") && !strings.Contains(j1.note, "同一笔") {
+			t.Errorf("%s：J1 成立文案没交代判据（逐字全串 == ／唯一化后同一笔）：%s", c.name, j1.note)
+		}
+		if !wantSame && !strings.Contains(j1.note, "≠") {
+			t.Errorf("%s：J1 命中未点名两侧差异：%s", c.name, j1.note)
+		}
+
+		// diagnose 落点：same ⇒ 无身份告警 · diff ⇒ 告警且明说「不一致」（✗ 不许是「不可判」蒙混）。
+		warns, derr := mfpDiagnose(map[string]any{"commit": c.commit, "source_sha": c.src,
+			"dirty": false, "generated_at": mfpFreshStamp()}, root, 720, time.Now().UTC())
+		if derr != nil {
+			t.Fatalf("%s：diagnose 报错：%v", c.name, derr)
+		}
+		identityWarn := ""
+		for _, w := range warns {
+			if strings.Contains(w, "声明身份") {
+				identityWarn = w
+			}
+		}
+		if wantSame && identityWarn != "" {
+			t.Errorf("%s：同笔却落了身份告警（假红）：%s", c.name, identityWarn)
+		}
+		if !wantSame && identityWarn == "" {
+			t.Errorf("%s：不同笔却没落身份告警（假绿）：warns=%v", c.name, warns)
+		}
+		if !wantSame && !strings.Contains(identityWarn, "不一致") {
+			t.Errorf("%s：告警没点名「不一致」：%s", c.name, identityWarn)
+		}
+	}
+
+	// ── 端到端（真入口 · `--repo` = 夹具仓）：同笔绿 ／ 基串换一位必红点名 ／ 仓面取不到 ⇒ rc=2 ──
+	mfDir := filepath.Join(root, "mf")
+	if err := os.MkdirAll(mfDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeMf := func(name, commit, src string) string {
+		p := filepath.Join(mfDir, name)
+		mfpTestWrite(t, p, fmt.Sprintf(`{"commit":%q,"source_sha":%q,"dirty":false,"generated_at":%q}`,
+			commit, src, mfpFreshStamp()))
+		return p
+	}
+	good := writeMf("good.json", mfpCut(c1, 12)+"+dirty+extra", c1)
+	rc, out, _ := mfpTestRun([]string{"--profile", "public", "--manifest", good, "--repo", root, "--release-head", c1})
+	if rc != 0 {
+		t.Fatalf("端到端 · 短 sha ＋ `+dirty+extra` ⟷ 本笔全串 应绿（rc=0），实得 rc=%d\n%s", rc, out)
+	}
+	if strings.Contains(out, "不一致") || strings.Contains(out, "不可判") {
+		t.Fatalf("端到端 · 同笔却落身份告警（假红）：\n%s", out)
+	}
+
+	// 负控（J1 面）：`source_sha` 基串换一位 ⇒ J1 必红且**点名**换位后的串（✗ 前缀/近似放过）
+	badSrc := flip(c1)
+	bad := writeMf("bad.json", mfpCut(c1, 12)+"+dirty", badSrc)
+	rc, out, _ = mfpTestRun([]string{"--profile", "public", "--manifest", bad, "--repo", root, "--release-head", c1})
+	if rc != 1 || !strings.Contains(out, "≠ 发布提交 HEAD=") {
+		t.Fatalf("端到端 · 基串换一位必须红且点名，实得 rc=%d\n%s", rc, out)
+	}
+	if !strings.Contains(out, badSrc) {
+		t.Fatalf("端到端 · 红判词没点名换位后的基串 %s：\n%s", badSrc, out)
+	}
+
+	// 精度面：`commit` 换一位**不动** J1（J1 只比 `source_sha ⟷ 发布提交 HEAD`）；身份面另由
+	// `diagnose`（= 三条 stale 判据）判 —— 见上表 ⑧ 的 diagnose 断言。这里只钉 J1 不被带红。
+	commitFlip := writeMf("commitflip.json", flip(mfpCut(c1, 12))+"+dirty", c1)
+	rc, out, _ = mfpTestRun([]string{"--profile", "public", "--manifest", commitFlip, "--repo", root, "--release-head", c1})
+	if rc != 0 || !strings.Contains(out, "[J1] 成立") {
+		t.Fatalf("端到端 · `commit` 换一位不该把 J1 带红（字段语义不同），实得 rc=%d\n%s", rc, out)
+	}
+
+	// 仓面取不到（`--repo ""`）＋ 短 sha 撞前缀 ⇒ J1「不给结论」（rc=2）· ✗ 回退成串相等（✗ 也不许假绿）
+	ambMf := writeMf("amb.json", mfpCut(c1, 12)+"+dirty", mfpCut(c1, 12))
+	rc, out, _ = mfpTestRun([]string{"--profile", "public", "--manifest", ambMf, "--repo", "", "--release-head", c1})
+	if rc != 2 || !strings.Contains(out, "判不了同笔") {
+		t.Fatalf("端到端 · 仓面取不到 ＋ 短前缀 应 rc=2 且点名「判不了同笔」，实得 rc=%d\n%s", rc, out)
+	}
+	if strings.Contains(out, "== 发布提交 HEAD=") {
+		t.Fatalf("端到端 · 仓面取不到时不许拿串/前缀当「相等」：\n%s", out)
+	}
+}
+
+// mfpTestGit —— 夹具里跑 git（带固定作者/提交者，✗ 不依赖本机 identity）。
+func mfpTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("夹具 git %v 失败：%v\n%s", args, err, errb.String())
+	}
+	return strings.TrimSpace(out.String())
+}
+
+// mfpTestGitIn —— 同上，但把 stdin 喂给 git（造提交对象用）。
+func mfpTestGitIn(t *testing.T, dir, stdin string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("夹具 git %v 失败：%v\n%s", args, err, errb.String())
+	}
+	return strings.TrimSpace(out.String())
+}
+
+// mfpTestCommitsSharingPrefix —— 造两笔**真提交**，其 40 位全串前 4 位相同 ⇒ 返回 (x1, x2, 该 4 位前缀)。
+//
+// 为什么这么造：`git rev-parse --verify <4 位>^{commit}` 在仓里有两笔同前缀提交时**报歧义**
+// （rc≠0）⇒ 闸⑥ `mfResolveCommit` 解析不出 ⇒ `mfSameCommit` 判「不同笔」= fail-closed。这正是
+// 「歧义」与「前缀相撞但不同笔」两格要钉的真相：前缀撞了**不等于**同一笔。
+// 做法：在 Go 里按 git 的 commit 对象字节（`commit <len>\0…`）直接算 sha1 找碰撞（✗ 起几百次子进程），
+// 只有撞到的那两枚才落盘（`git hash-object -t commit -w --stdin`）⇒ 两笔都是仓里的真提交。
+func mfpTestCommitsSharingPrefix(t *testing.T, root, parent string) (string, string, string) {
+	t.Helper()
+	tree := mfpGitTolerant(root, []string{"rev-parse", parent + "^{tree}"})
+	if tree == "" {
+		t.Fatalf("夹具 %s 的 tree 取不到", parent)
+	}
+	type cand struct{ sha, body string }
+	seen := map[string]cand{}
+	var pair [2]cand
+	found := false
+	for i := 0; i < 200000 && !found; i++ {
+		body := fmt.Sprintf("tree %s\nparent %s\nauthor mfp <mfp@t> 1700000000 +0000\n"+
+			"committer mfp <mfp@t> 1700000000 +0000\n\nmfp-ambig-%d\n", tree, parent, i)
+		sum := sha1.Sum([]byte(fmt.Sprintf("commit %d\x00%s", len(body), body)))
+		sha := fmt.Sprintf("%x", sum)
+		key := sha[:4]
+		if prev, ok := seen[key]; ok && prev.sha != sha {
+			pair = [2]cand{prev, {sha, body}}
+			found = true
+			break
+		}
+		seen[key] = cand{sha, body}
+	}
+	if !found {
+		t.Fatal("造不出「同 4 位前缀的两笔提交」⇒ 夹具失败（fail-closed，✗ 跳过）")
+	}
+	for _, c := range pair {
+		got := mfpTestGitIn(t, root, c.body, "hash-object", "-t", "commit", "-w", "--stdin")
+		if got != c.sha {
+			t.Fatalf("落盘提交 sha 与本地算的不同（%s ≠ %s）⇒ 对象字节口径变了", got, c.sha)
+		}
+	}
+	if typ := mfpGitTolerant(root, []string{"cat-file", "-t", pair[0].sha}); typ != "commit" {
+		t.Fatalf("碰撞件不是提交：%q", typ)
+	}
+	if _, ok := mfResolveCommit(root, pair[0].sha[:4]); ok {
+		t.Fatalf("4 位前缀 %q 竟唯一化成功（没造出歧义 ⇒ 该格失去鉴别力）", pair[0].sha[:4])
+	}
+	return pair[0].sha, pair[1].sha, pair[0].sha[:4]
 }

@@ -18,14 +18,18 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/gitpaths"
@@ -155,6 +159,13 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: `.git/index.lock` 在 ⇒ **被占**（另有 git 进程在写这个仓）—— 退码 14（可等可重来）\n", progName)
 		return exitConflict
 	}
+	// ⑤ **SIGKILL 兜底**：真跑那一趟（`--yes` 且非 `--dry-run`）**开局**先清「过窗 ∧ 无活 pid」的陈旧
+	//   物化树。位置两条都卡死：① 在**物化之前**（本轮自己那棵还没建 ⇒ 绝不误删）② 在三种模式的
+	//   **任何早退之前** —— 上一趟被 `kill -9` 打死的现场会留下「半截暂存面」，下一趟到「暂存面已经不是
+	//   空的」那一档就早退（实测），把扫描放到那之后 ⇒ 孤儿树永远扫不到（那就等于没修）。
+	if inv.yes && !inv.dryRun {
+		reapStaleMatTrees(root, stderr)
+	}
 	proposalID := strings.TrimSpace(inv.flagVal("--proposal"))
 	by := strings.TrimSpace(inv.flagVal("--by"))
 	trace := strings.TrimSpace(inv.flagVal("--trace"))
@@ -183,6 +194,9 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		//   只读判定（不跑门、不写盘）；干跑的退码**不动**（`--dry-run` 仍是唯一返回 0 的那一态）。
 		fin := gateFreshnessDryRun(root, stdout)
 		tierStage, tierNote := commitTierCells(fin)
+		// ⑤ 的**只读**面：计划件如实列出「真跑那一趟会清掉哪些陈旧物化树」（`--dry-run` 零删）。
+		//   与 `reapStaleMatTrees` 同源同判据 ⇒ 这里说「将删」的，真跑开局就删那些。
+		printMatTreePlan(root, stdout)
 		fmt.Fprintf(stdout, "  提交信息 :\n")
 		for _, ln := range strings.Split(strings.TrimRight(msg, "\n"), "\n") {
 			fmt.Fprintf(stdout, "    | %s\n", ln)
@@ -287,8 +301,16 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		return exitFail
 	}
 	pruneRepoCommitLogDirs(osTempRoot(), logDir) // ★ 有界回收（缺口 `GAP-20261001-58`：清掉过窗口的旧日志目录；本轮目录 keep 不动 · 见件内 helper）
+	// ① 收口：登记已挪进 `materializeInto`（建目录**立刻**登记，覆盖 checkout-index 全程）；
+	//   这里只装**回收**，与改前同一条 `defer removeActiveMaterialized()`（信号面另有一份）。
+	defer removeActiveMaterialized()
 	matRoot, mErr := materializeIndex(root)
 	if mErr != nil {
+		// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
+		//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。
+		if errors.Is(mErr, errMatFillStopped) {
+			return exitInterrupted
+		}
 		inv.setErr("blocked", "index_materialize_failed", mErr.Error())
 		fmt.Fprintf(stderr, "%s: **物化索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
 		if rc := resetStagedPaths(root, files, stderr); rc != exitOK {
@@ -296,9 +318,7 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		return exitBlocked
 	}
-	setActiveMatRoot(matRoot)
 	gtRC, err := runFastGate(root, matRoot, logDir, fast, stderr)
-	defer removeActiveMaterialized()
 	if err != nil {
 		inv.setErr("failed", "gate_run_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
@@ -467,67 +487,488 @@ func pruneRepoCommitLogDirs(root, keep string) {
 //	**依赖已建制品**的步（矩阵两档档位判据 / `check-gap-ledger-view` 导出器守卫）⇒ 缺它假红；
 //	同 `.git` 那条（依赖非索引件就补链）。
 func materializeIndex(root string) (string, error) {
-	dir, err := os.MkdirTemp(filepath.Dir(root), ".zerg-gate-idx-*")
-	if err != nil {
-		return "", err
-	}
-	prefix := dir + string(os.PathSeparator)
-	if _, err := gitRun(root, "checkout-index", "-a", "-f", "--prefix="+prefix); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", err
-	}
-	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(dir, ".git")); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", err
-	}
-	// ★ 再补一枚 `bin` 链接（→ 真仓 `bin/`）—— 与 `.git` 同一条理由，且**必须**补：
-	//   `bin/` **未被 git 跟踪** ⇒ 物化树（只含索引里的件）里**没有它** ⇒ 门跑面里**依赖已建制品**的步
-	//   会假红：`core: 受影响包 go test` 的两档矩阵判据（`cli_matrix_test.go` 以「仓根有没有 `bin/`」
-	//   定 local/public 档 —— 物化树缺 `bin/` ⇒ 被判成公开面档 ⇒ 7 条两档格全判不过）与
-	//   `check-gap-ledger-view --self-test`（导出器在盘守卫拿 `<root>/bin/zerg` ⇒ 缺它整片 rc=2）。
-	//   实测：物化树给 `bin` 链接后，两层 go 测试面全绿；`bin/` 本就没建（真仓没建过）= 缺件，照旧由门跑
-	//   按缺件处置 ⇒ 不建链接。
-	if st, err := os.Stat(filepath.Join(root, "bin")); err == nil && st.IsDir() {
-		if err := os.Symlink(filepath.Join(root, "bin"), filepath.Join(dir, "bin")); err != nil {
-			_ = os.RemoveAll(dir)
-			return "", err
+	return materializeInto(root, func(dir string) error {
+		prefix := dir + string(os.PathSeparator)
+		// ★ 这一支走 `gitRunTracked`（同 argv 同输出）：子进程要登记进 `matFillCmd`，信号面
+		//   才能「先停子进程、再摘树」（否则 `RemoveAll` 与它赛跑 ⇒ 树被填回来，实测）。
+		if _, err := gitRunTracked(root, "checkout-index", "-a", "-f", "--prefix="+prefix); err != nil {
+			return err
 		}
-	}
-	return dir, nil
+		if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(dir, ".git")); err != nil {
+			return err
+		}
+		// ★ 再补一枚 `bin` 链接（→ 真仓 `bin/`）—— 与 `.git` 同一条理由，且**必须**补：
+		//   `bin/` **未被 git 跟踪** ⇒ 物化树（只含索引里的件）里**没有它** ⇒ 门跑面里**依赖已建制品**的步
+		//   会假红：`core: 受影响包 go test` 的两档矩阵判据（`cli_matrix_test.go` 以「仓根有没有 `bin/`」
+		//   定 local/public 档 —— 物化树缺 `bin/` ⇒ 被判成公开面档 ⇒ 7 条两档格全判不过）与
+		//   `check-gap-ledger-view --self-test`（导出器在盘守卫拿 `<root>/bin/zerg` ⇒ 缺它整片 rc=2）。
+		//   实测：物化树给 `bin` 链接后，两层 go 测试面全绿；`bin/` 本就没建（真仓没建过）= 缺件，照旧由门跑
+		//   按缺件处置 ⇒ 不建链接。
+		if st, err := os.Stat(filepath.Join(root, "bin")); err == nil && st.IsDir() {
+			if err := os.Symlink(filepath.Join(root, "bin"), filepath.Join(dir, "bin")); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
+// matCleanupBusy —— **正在跑的 `removeMaterialized` 计数**。
+// ★ 为什么需要它（实测 · 2026-10-29，本单最后一次修）：信号面与主 goroutine 会**并发**收尾 ——
+// 主 goroutine 那边 `materializeInto` 的失败支先 `discardMaterialized`（它一 `unregister`，登记位就空了），
+// 信号面这一轮于是「无树可删」直接返回 ⇒ `os.Exit(130)` 把主 goroutine **删到一半的 `RemoveAll`
+// 打断**（实测：4 万件里残留 85 件）。所以信号面必须等到「没有正在跑的删除」才许退出。
+var matCleanupBusy int32
+
 // removeMaterialized —— 自回收物化树（先摘 `.git` / `bin` 两枚链接再删目录）。
+//
+// ★ 三次小退避（实测 · 2026-10-29）：信号面先停子进程再删，但 `rmdir` 仍可能撞上「子进程刚建的
+// 末一截条目 / 仍有打开的句柄」⇒ 内容删净、**只留一只空目录**（macOS 实测）。退 50ms 再删一次
+// 能收口；三次还不行 ⇒ 放弃（下一趟开局 `reapStaleMatTrees` 按窗口兜底，绝不在收尾里死等）。
 func removeMaterialized(dir string) {
 	if dir == "" {
 		return
 	}
-	_ = os.Remove(filepath.Join(dir, ".git"))
-	_ = os.Remove(filepath.Join(dir, "bin"))
-	_ = os.RemoveAll(dir)
+	atomic.AddInt32(&matCleanupBusy, 1)
+	defer atomic.AddInt32(&matCleanupBusy, -1)
+	for i := 0; i < 3; i++ {
+		_ = os.Remove(filepath.Join(dir, ".git"))
+		_ = os.Remove(filepath.Join(dir, "bin"))
+		_ = os.RemoveAll(dir)
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
-// ── 物化树在飞登记（缺口 `GAP-20261012-07`）──────────────────────────
-// 信号打断走 `os.Exit`（**不跑 defer**）⇒ 物化树会漏；主 goroutine 与信号处理器 goroutine
-// 并发读写同一枚登记位 ⇒ 用互斥守住。正常收口与信号面两路共用 `removeActiveMaterialized`。
+// ── 物化树的**登记 / 有界回收**（2026-10-29 · 物化树泄漏单）──────────────────────────────
+//
+// 病灶（实测清单 · 仓同级残留 12 棵 `.zerg-gate-idx-*` ≈ 2.26 GB · 无一条硬链）：五个独立成因，
+// 本块逐条对位（每个都足以单独造成一棵漏树）：
+//
+//	① **登记窗口**（本块 `materializeInto`）：旧形态在 `materializeIndex` **返回之后**才
+//	   `setActiveMatRoot` ⇒ 整个 `checkout-index`（实测 3s–6m58s）**未登记** ⇒ 那一段里被打断
+//	   （`SIGTERM` 走 `os.Exit`、**不跑 defer**）就地漏一棵 —— 那 5 棵「物化耗时恒 6m55s–6m58s、
+//	   缺 `.git` 链接」就是死在这个窗口里，正是 `fill` 跑到一半的形态。修法只有一句：
+//	   **建目录之后立刻登记**，登记覆盖 `fill` 全程。
+//	② **落点**（本块注释 + `scanMatTrees` 的两处扫描面）：树落在**持久卷**（`filepath.Dir(root)` =
+//	   仓同级），而同趟日志走 `osTempRoot()` ⇒ 日志有回收、树没有。
+//	   ★ **不把落点改成 `osTempRoot()`** —— 实测依赖面（改前逐件 grep 过）：`check_dangling_refs` /
+//	   `check_lineref_limit` / `check_pending_decisions` / `check_anchor_uniqueness` / `who_references` /
+//	   `family_script_inventory` 六处都按 `filepath.Join(filepath.Dir(root), "Zerg-内部文档")` 解**文档树**
+//	   ⇒ 树一挪进 TMPDIR，这些步就去找 `<TMPDIR>/Zerg-内部文档`（不存在）⇒ 七道假红；`superseded` 的
+//	   `.zerg-gate-idx-*` 判定面（`check_wired_scripts` / `skills_refs_dangling` / 门74）则是按**名字
+//	   前缀**认树，与落点无关。故落点**一字不动**，改在三条路径上都回收：
+//	   正常收口（调用方 `defer removeActiveMaterialized`）· 出错（`materializeInto` 就地 `discard`）·
+//	   信号（`main.go` 的信号处理器 → `removeActiveMaterialized`，与改前同一条）。
+//	③ **reaper 认前缀**（本块 `scanMatTrees` / `reapMatTrees`）：`pruneRepoCommitLogDirs` 只认
+//	   `osTempRoot()` 下的 `zerg-repo-commit-`；树的前缀从来没人认 ⇒ 本块新增一枚认
+//	   `.zerg-gate-idx-` 的扫描面，**只删「超过窗 ∧ 无活 pid」**。
+//	⑤ **SIGKILL 兜底**（本块 `reapStaleMatTrees`）：`kill -9` 捕不到 ⇒ 下一趟提交**开局**先扫一遍。
+//
+// 活 pid 从哪儿来：树里**不能**放标记件（会替提交者造出一枚「未跟踪件」⇒ 门假红），故登记时在
+// `osTempRoot()/zerg-matroot-claims/<树名>.pid` 落一枚**旁挂**声明件（内容 = pid），摘树时同删。
+// 旁挂件落不下 / 跨 session 看不见 ⇒ 只少一层保护，**窗口判据仍兜**（见 `matTreeTTL`）。
 var activeMatRootMu sync.Mutex
 
-// activeMatRoot —— 当前**在飞**的物化索引树（空串 = 无）。
-var activeMatRoot string
+// activeMatRoots —— 当前**在飞**的物化树集合（`setActiveMatRoot` 登记 / `removeActiveMaterialized` 全摘）。
+// ★ 旧形态是**单槽**（`activeMatRoot string`）：两条路径同时物化时后登记的会把先登记的挤掉 ⇒
+//
+//	先那棵**永不被摘**（这也是泄漏的一个独立成因）。集合化后取消这个上限。
+var activeMatRoots = map[string]struct{}{}
 
-// setActiveMatRoot —— 登记在飞的物化树（摘完由 `removeActiveMaterialized` 置空）。
-func setActiveMatRoot(dir string) {
-	activeMatRootMu.Lock()
-	activeMatRoot = dir
-	activeMatRootMu.Unlock()
+// matRootPrefix —— 物化树名字前缀（`os.MkdirTemp` 的模式串逐字同源 ⇒ 扫描面与之同源）。
+const matRootPrefix = ".zerg-gate-idx-"
+
+// matRootClaimsDir —— 旁挂 pid 声明件的目录（走 `osTempRoot()`：与日志同盘、随临时根一起被清）。
+func matRootClaimsDir() string { return filepath.Join(osTempRoot(), "zerg-matroot-claims") }
+
+// matRootClaimPath —— 某棵树的旁挂声明件路径（树名当文件名，`.pid` 后缀）。
+func matRootClaimPath(tree string) string {
+	return filepath.Join(matRootClaimsDir(), filepath.Base(tree)+".pid")
 }
 
-// removeActiveMaterialized —— 回收当前在飞的物化树（正常收口与信号处理器两路共用 · 幂等）。
-func removeActiveMaterialized() {
+// setActiveMatRoot —— 登记在飞的物化树（摘完由 `removeActiveMaterialized` 置空）。
+// ★ `materializeInto` 在**建目录之后立刻**调它（①的修法）；既有调用点照旧可用（同义）。
+func setActiveMatRoot(dir string) {
+	if dir == "" {
+		return
+	}
 	activeMatRootMu.Lock()
-	dir := activeMatRoot
-	activeMatRoot = ""
+	activeMatRoots[dir] = struct{}{}
 	activeMatRootMu.Unlock()
+	// 旁挂声明件（best-effort：落不下只少一层保护 —— 窗口判据仍兜）。
+	// ★ 只给物化树建声明件：本函数也被 publish verify 的工作区复用，别把无关目录写进这一面。
+	if !strings.HasPrefix(filepath.Base(dir), matRootPrefix) {
+		return
+	}
+	if err := os.MkdirAll(matRootClaimsDir(), 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(matRootClaimPath(dir), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+}
+
+// unregisterActiveMatRoot —— 摘掉**单棵**登记（连同旁挂声明件）。
+func unregisterActiveMatRoot(dir string) {
+	if dir == "" {
+		return
+	}
+	activeMatRootMu.Lock()
+	delete(activeMatRoots, dir)
+	activeMatRootMu.Unlock()
+	_ = os.Remove(matRootClaimPath(dir))
+}
+
+// matRootRegistered —— 这棵是否**本进程**登记在飞。
+func matRootRegistered(dir string) bool {
+	activeMatRootMu.Lock()
+	_, ok := activeMatRoots[dir]
+	activeMatRootMu.Unlock()
+	return ok
+}
+
+// ── 物化**子进程**的在飞登记（信号面收尾的顺序问题）─────────────────────────────
+//
+// 病灶（实测 · 2026-10-29 · 本单）：`git checkout-index` 是**子进程**。zerg 收到 `SIGTERM` 时，
+// `main.go` 的信号处理器 `os.Exit(130)` 之前先调 `removeActiveMaterialized()` ⇒ `RemoveAll` 与
+// **还在往树里写的子进程**赛跑 ⇒ 子进程把刚删掉的树**又填回来**（实测：删完 40001 件全回来了，
+// 只剩一棵"完整"的孤儿树 —— 正是清单里那 5 棵的形态）。
+//
+// 故收尾顺序必须改为 **先停子进程、再摘树**：`SIGTERM` → 宽限（`childKillGrace`）→ `SIGKILL`，
+// 与 `main.go::cancelRunningChild` 同一段先例（GNU `timeout -k` / lefthook `Cancel`）。
+var (
+	matFillMu   sync.Mutex
+	matFillCmd  *exec.Cmd
+	matFillDone chan struct{}
+)
+
+// matFillStopGrace —— 停物化子进程的宽限（变量：判据件可压短）。
+var matFillStopGrace = 2 * time.Second
+
+// matFillStopReq —— 信号面**已要求停**物化子进程（`stopMatFillChild` 置位）。
+// 它把「子进程被杀」翻成一句确定的判词：`errMatFillStopped`。
+var matFillStopReq int32
+
+// errMatFillStopped —— 物化子进程**被人为停掉**（信号面收尾）⇒ 调用方按 §九 M8 退 `130`，
+// **不按**「物化失败 · 退码 8」报（那不是失败，是有人在打断这一趟）。改前这一格是信号处理器
+// 独占的 `130`；现在主 goroutine 也会看到子进程的死，不翻成这句就会退成 8（实测竞态）。
+var errMatFillStopped = errors.New("物化子进程被停（信号面收尾）")
+
+// gitRunTracked —— 与 `gitRun`（`family_repo.go:622`）**同 argv 同输出形态**，唯一差别是把
+// 子进程登记进 `matFillCmd`（信号面据此先停它）。只给 `checkout-index` 这一支用。
+func gitRunTracked(root string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", root, "-c", "core.quotepath=false"}, args...)...)
+	var out, errb strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	done := make(chan struct{})
+	matFillMu.Lock()
+	matFillCmd, matFillDone = cmd, done
+	matFillMu.Unlock()
+	err := cmd.Run()
+	matFillMu.Lock()
+	matFillCmd, matFillDone = nil, nil
+	matFillMu.Unlock()
+	if err != nil {
+		if atomic.LoadInt32(&matFillStopReq) != 0 {
+			return "", errMatFillStopped // 信号面收尾杀的 ⇒ 不按「物化失败」处置（见 errMatFillStopped 注释）
+		}
+		return "", fmt.Errorf("git %s：%v（%s）", strings.Join(args, " "), err, strings.TrimSpace(errb.String()))
+	}
+	return out.String(), nil
+}
+
+// stopMatFillChild —— 停掉在跑的物化子进程（**摘树之前**必须调；没在跑 ⇒ 立即返回）。
+func stopMatFillChild() {
+	matFillMu.Lock()
+	cmd, done := matFillCmd, matFillDone
+	matFillMu.Unlock()
+	if cmd == nil || cmd.Process == nil || done == nil {
+		return
+	}
+	atomic.StoreInt32(&matFillStopReq, 1) // 先立旗，再发信号（子进程的死因此有确定判词）
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-done:
+		return
+	case <-time.After(matFillStopGrace):
+	}
+	_ = cmd.Process.Kill()
+	select {
+	case <-done:
+	case <-time.After(matFillStopGrace):
+	}
+}
+
+// removeActiveMaterialized —— 回收**全部**在飞物化树（正常收口与信号处理器两路共用 · 幂等）。
+//
+// ★ 收尾是**多轮**的（实测 · 2026-10-29）：单跑一轮「停子进程 → 摘树」仍会漏，因为存在两处
+// 时序缝 —— ⓐ 树刚 `MkdirTemp` 出来、`git checkout-index` **还没起**（`matFillCmd` 仍空）⇒ 这一轮
+// 停不到任何东西、树被删掉之后子进程才开始往同一路径写；ⓑ 子进程刚写完末一截、`RemoveAll` 刚好
+// 落在它前面。⇒ 每轮都「先停子进程，再摘全部登记树」，只要**还有在飞的子进程或新登记**就再来一轮；
+// 上限 `2 × matFillStopGrace`（4s）→ 到点即放手（剩下的交给下一趟开局的 `reapStaleMatTrees`，
+// 绝不在收尾里死等 —— 退订语义仍是「只退订、不取消」）。
+func removeActiveMaterialized() {
+	deadline := time.Now().Add(2 * matFillStopGrace)
+	touched := []string{} // 本轮真动过的树（末一截兜底再扫一遍用）
+	for {
+		stopMatFillChild()
+		activeMatRootMu.Lock()
+		dirs := make([]string, 0, len(activeMatRoots))
+		for d := range activeMatRoots {
+			dirs = append(dirs, d)
+		}
+		activeMatRoots = map[string]struct{}{}
+		activeMatRootMu.Unlock()
+		sort.Strings(dirs) // 定序：两路（收口 / 信号）落日志、落判据时顺序不再随机
+		for _, d := range dirs {
+			touched = append(touched, d)
+			removeMaterialized(d)
+			_ = os.Remove(matRootClaimPath(d))
+		}
+		matFillMu.Lock()
+		filling := matFillCmd != nil
+		matFillMu.Unlock()
+		activeMatRootMu.Lock()
+		more := len(activeMatRoots) > 0
+		activeMatRootMu.Unlock()
+		if !filling && !more && atomic.LoadInt32(&matCleanupBusy) == 0 {
+			// 末一截兜底：子进程咽气那一瞬可能又建回一只**空目录**（实测偶发，`files=0` 的残骸）
+			// ⇒ 静 100ms 再把本轮动过的路径扫一遍（只扫自己删过的，绝不扩大面）。
+			if len(touched) > 0 {
+				time.Sleep(100 * time.Millisecond)
+				for _, d := range touched {
+					removeMaterialized(d)
+				}
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// discardMaterialized —— 出错面就地回收（**先摘树、再摘登记**）；`materializeInto` 的失败支专用。
+// ★ 顺序为什么反过来（实测 · 2026-10-29）：先 `unregister` 再删会留一道缝 —— 登记位已空、`RemoveAll`
+// 还没开始跑，此刻信号面的收尾条件（无在飞子进程 ∧ 无登记 ∧ 无在跑的删除）**全部成立** ⇒
+// `os.Exit(130)` 把主 goroutine 的删除打断 ⇒ 树残留。先删后摘 ⇒ 登记位一直撑着那道门。
+func discardMaterialized(dir string) {
 	removeMaterialized(dir)
+	unregisterActiveMatRoot(dir)
+}
+
+// materializeInto —— 建物化树 **且立刻登记**，再用 `fill` 往里填。
+//
+// ★ ①（登记窗口）的修法就在这三行的**顺序**上：`MkdirTemp` → `setActiveMatRoot` → `fill`。
+// 旧形态是 `fill` 全程跑完、**返回之后**调用方才登记 ⇒ 中间那最长 6m58s 是**裸窗口**。
+// ★ 失败面两条都收：`fill` 出错 ⇒ `discardMaterialized`（摘登记 + 摘树，绝不留半棵树）。
+func materializeInto(root string, fill func(dir string) error) (string, error) {
+	dir, err := os.MkdirTemp(filepath.Dir(root), ".zerg-gate-idx-*")
+	if err != nil {
+		return "", err
+	}
+	setActiveMatRoot(dir)
+	if err := fill(dir); err != nil {
+		discardMaterialized(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+// matTreeTTL —— 陈旧物化树的窗口（默认与日志目录同一口径 = 24h）。
+// ★ 判据件要压短窗口（否则一条用例得等一天）⇒ 走 env `ZERG_MAT_TREE_TTL`（与 `ZERG_TMP_ROOT`
+// 同一体例的**注入缝**）；生产不设 ⇒ 逐字 24h（与 `repoCommitLogTTL` 同值同源）。
+func matTreeTTL() time.Duration {
+	if s := strings.TrimSpace(os.Getenv("ZERG_MAT_TREE_TTL")); s != "" {
+		if d, err := time.ParseDuration(s); err == nil && d > 0 {
+			return d
+		}
+	}
+	return repoCommitLogTTL
+}
+
+// matTreeState —— 一棵候选树的现读态（`KeepWhy` 空 = 可删）。
+type matTreeState struct {
+	Path    string
+	Size    int64         // 只在 `wantSize` 时算（真删那一趟不需要它）
+	Age     time.Duration // 距 mtime 多久
+	LivePID int           // 旁挂声明件里的活 pid（0 = 无活 pid）
+	KeepWhy string        // "在飞（本进程登记）" / "活 pid N" / "未过窗（还剩 X）"
+}
+
+// deletable —— 三档判据全否才可删（①在飞 ②活 pid ③未过窗）。
+func (s matTreeState) deletable() bool { return s.KeepWhy == "" }
+
+// matRootClaimLivePID —— 读旁挂声明件里的 pid，**活着**返回 pid（死 pid / 无件 / 坏件 ⇒ 0）。
+// 判活口径：`kill(pid, 0)` 不报错，或报 `EPERM`（进程在、只是不归我）⇒ 活着。
+func matRootClaimLivePID(tree string) int {
+	b, err := os.ReadFile(matRootClaimPath(tree))
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	if pid == os.Getpid() {
+		return pid // 本进程自己的声明（信号面 / 夹具）⇒ 算活
+	}
+	if err := syscall.Kill(pid, 0); err == nil || errors.Is(err, syscall.EPERM) {
+		return pid
+	}
+	return 0
+}
+
+// scanMatTrees —— 扫**两处落点**的物化树，逐棵定「可删 / 为什么留」。
+//
+// 落点（同源两处）：① `filepath.Dir(root)` = 仓同级（现行落点）② `osTempRoot()`（历史/夹具落点）。
+// 只认「真目录 + 名字前缀 `matRootPrefix`」：`DirEntry.IsDir()` 是 **lstat 语义** ⇒ 符号链接天然跳过。
+// 判据按**优先级**：本进程登记 > 旁挂活 pid > 窗口未过 ⇒ 留；三者皆否 ⇒ 可删。
+func scanMatTrees(root string, now time.Time, ttl time.Duration, wantSize bool) []matTreeState {
+	bases := []string{filepath.Dir(root), osTempRoot()}
+	seenBase := map[string]bool{}
+	seenTree := map[string]bool{}
+	out := []matTreeState{}
+	for _, base := range bases {
+		if base == "" || seenBase[base] {
+			continue
+		}
+		seenBase[base] = true
+		ents, err := os.ReadDir(base)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			if !e.IsDir() || !strings.HasPrefix(e.Name(), matRootPrefix) {
+				continue
+			}
+			p := filepath.Join(base, e.Name())
+			if seenTree[p] {
+				continue
+			}
+			seenTree[p] = true
+			fi, err := e.Info()
+			if err != nil {
+				continue // 读不到 ⇒ 不判（宁可留）
+			}
+			st := matTreeState{Path: p, Age: now.Sub(fi.ModTime())}
+			if wantSize {
+				st.Size = matTreeDirSize(p)
+			}
+			switch {
+			case matRootRegistered(p):
+				st.KeepWhy = "在飞（本进程登记）"
+			default:
+				if pid := matRootClaimLivePID(p); pid > 0 {
+					st.LivePID = pid
+					st.KeepWhy = fmt.Sprintf("活 pid %d", pid)
+				} else if st.Age < ttl {
+					st.KeepWhy = "未过窗（还剩 " + humanDurationShort(ttl-st.Age) + "）"
+				}
+			}
+			out = append(out, st)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// matTreeDirSize —— 一棵树的字节数（只做展示；读不到的子项按 0 计）。
+func matTreeDirSize(dir string) int64 {
+	var n int64
+	_ = filepath.Walk(dir, func(_ string, fi os.FileInfo, err error) error {
+		if err != nil || fi == nil {
+			return nil
+		}
+		if !fi.IsDir() {
+			n += fi.Size()
+		}
+		return nil
+	})
+	return n
+}
+
+// humanDurationShort —— 「2d3h」「40m」「12s」这种人面短时长（只做展示）。
+func humanDurationShort(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d >= 24*time.Hour:
+		return fmt.Sprintf("%dd%dh", int(d.Hours())/24, int(d.Hours())%24)
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+	case d >= time.Minute:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	default:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+}
+
+// reapMatTrees —— 真删「可删」的树；`out != nil` 时**逐棵**出声（清理日志行）。
+//
+// ★ 硬边界：**只删**「超过窗 ∧ 无活 pid ∧ 不在飞」—— 活 pid 的树**必须留**（另有一条路正拿它跑闸）；
+// 未过窗的也留（可能是别的 session 刚建的）。删不掉只忽略：本函数**不改判决、不改退码**。
+func reapMatTrees(root string, now time.Time, ttl time.Duration, out io.Writer) []matTreeState {
+	deleted := []matTreeState{}
+	for _, st := range scanMatTrees(root, now, ttl, false) {
+		if !st.deletable() {
+			continue
+		}
+		st.Size = matTreeDirSize(st.Path) // 先量再删（删完就量不着了 ⇒ 汇总行会写 0）
+		if out != nil {
+			fmt.Fprintf(out, "%s: ⚠ 清掉陈旧物化树（无活 pid · 过窗 %s · %s 前的旧树）：%s\n",
+				progName, ttl, humanDurationShort(st.Age), st.Path)
+		}
+		removeMaterialized(st.Path)
+		_ = os.Remove(matRootClaimPath(st.Path))
+		deleted = append(deleted, st)
+	}
+	return deleted
+}
+
+// reapStaleMatTrees —— ⑤ **SIGKILL 兜底**：每趟提交**开局**（物化之前）扫一遍，把上一趟被
+// `kill -9` 掉的孤儿树清掉（窗口判据 = `matTreeTTL`）。位置在 `materializeIndex` 之前 ⇒ 本轮
+// 自己那棵还没建，绝不误删；删不掉不影响判决（best-effort）。
+func reapStaleMatTrees(root string, stderr io.Writer) {
+	deleted := reapMatTrees(root, time.Now(), matTreeTTL(), stderr)
+	if len(deleted) == 0 {
+		return
+	}
+	var total int64
+	for _, st := range deleted {
+		total += st.Size
+	}
+	fmt.Fprintf(stderr, "%s: 已回收 %d 棵陈旧物化树（合计约 %s · 口径：仓同级 + `osTempRoot()` 的 `%s*` · 过窗且无活 pid）\n",
+		progName, len(deleted), humanBytes(total), matRootPrefix)
+}
+
+// printMatTreePlan —— `--dry-run` 面的**只读**清单（零删：真跑那一趟才删 —— ⑤那条路）。
+// 与 `reapMatTrees` **同源**（同一枚 `scanMatTrees` + 同一套判据）⇒ 计划件说「将删」的那些，
+// 真跑开局就删那些；说「保留」的（活 pid / 未过窗）真跑也不碰。
+func printMatTreePlan(root string, stdout io.Writer) {
+	ttl := matTreeTTL()
+	states := scanMatTrees(root, time.Now(), ttl, true)
+	var nDel int
+	var delBytes int64
+	for _, st := range states {
+		if st.deletable() {
+			nDel++
+			delBytes += st.Size
+		}
+	}
+	fmt.Fprintf(stdout, "  物化树   : %s* 共 %d 棵 · **将删 %d 棵**（%s · 过窗 %s 且无活 pid）· 保留 %d 棵\n",
+		matRootPrefix, len(states), nDel, humanBytes(delBytes), ttl, len(states)-nDel)
+	for _, st := range states {
+		why := "将删"
+		if !st.deletable() {
+			why = "保留 · " + st.KeepWhy
+		}
+		fmt.Fprintf(stdout, "    · %s  %s  (%s · %s 前)\n", why, st.Path, humanBytes(st.Size), humanDurationShort(st.Age))
+	}
 }
 
 // gateEnv —— 在现环境上叠加 `ZERG_GATE_REPO_ROOT`（物化树）：闸脚本据此**自动改面**（REPO_ROOT）。
@@ -1041,6 +1482,7 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 		tierInfo := gateFreshnessDryRun(root, stdout)
 		tierStage, tierNote := commitTierCells(tierInfo)
 		onlyRow["gate_stage"], onlyRow["gate_stage_note"] = tierStage, tierNote
+		printMatTreePlan(root, stdout) // ⑤ 只读面（零删 · 与 `reapStaleMatTrees` 同源同判据）
 		if len(waive) > 0 {
 			fmt.Fprintf(stdout, "  例外旗标 : --waive %s --reason %s（**进审计**；需要 --yes）\n", strings.Join(waive, " · "), reason)
 		}
@@ -1096,8 +1538,14 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 		return exitFail
 	}
 	pruneRepoCommitLogDirs(osTempRoot(), logDir) // ★ 有界回收（缺口 `GAP-20261001-58`：清掉过窗口的旧日志目录；本轮目录 keep 不动 · 见件内 helper）
+	defer removeActiveMaterialized()             // ① 收口（登记已在 `materializeInto` 里，覆盖 checkout-index 全程）
 	matRoot, mErr := materializeIndex(root)
 	if mErr != nil {
+		// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
+		//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。
+		if errors.Is(mErr, errMatFillStopped) {
+			return exitInterrupted
+		}
 		inv.setErr("blocked", "index_materialize_failed", mErr.Error())
 		fmt.Fprintf(stderr, "%s: **物化索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
 		if rc := resetStagedPaths(root, matched, stderr); rc != exitOK {
@@ -1105,9 +1553,7 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 		}
 		return exitBlocked
 	}
-	setActiveMatRoot(matRoot)
 	gtRC, gtOut, err := runFastGateCapture(root, matRoot, logDir, !inv.noFast)
-	defer removeActiveMaterialized()
 	if err != nil {
 		inv.setErr("failed", "gate_run_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
@@ -1422,6 +1868,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 		tierInfo := gateFreshnessDryRun(root, stdout)
 		tierStage, tierNote := commitTierCells(tierInfo)
 		removedRow["gate_stage"], removedRow["gate_stage_note"] = tierStage, tierNote
+		printMatTreePlan(root, stdout) // ⑤ 只读面（零删 · 与 `reapStaleMatTrees` 同源同判据）
 		fmt.Fprintf(stdout, "  提交信息 :\n")
 		for _, ln := range strings.Split(strings.TrimRight(msg, "\n"), "\n") {
 			fmt.Fprintf(stdout, "    | %s\n", ln)
@@ -1458,6 +1905,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 		return exitFail
 	}
 	pruneRepoCommitLogDirs(osTempRoot(), logDir) // ★ 有界回收（缺口 `GAP-20261001-58`）
+	defer removeActiveMaterialized()             // ① 收口（登记已在 `materializeInto` 里，覆盖 checkout-index 全程）
 	tmpIndex := filepath.Join(root, ".git", fmt.Sprintf("zerg-removed-index-%d", os.Getpid()))
 	defer os.Remove(tmpIndex)
 	if _, err := gitRunIndex(root, tmpIndex, "read-tree", "HEAD"); err != nil {
@@ -1473,13 +1921,16 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	// ⑦ 物化**临时索引** + 跑快速档（闸取**本次要落的内容面** = 临时索引；与缺省/`--only` 两模式同源）
 	matRoot, mErr := materializeTempIndex(root, tmpIndex)
 	if mErr != nil {
+		// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
+		//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。
+		if errors.Is(mErr, errMatFillStopped) {
+			return exitInterrupted
+		}
 		inv.setErr("blocked", "index_materialize_failed", mErr.Error())
 		fmt.Fprintf(stderr, "%s: **物化临时索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
 		return exitBlocked
 	}
-	setActiveMatRoot(matRoot)
 	gtRC, err := runFastGate(root, matRoot, logDir, !inv.noFast, stderr)
-	defer removeActiveMaterialized()
 	if err != nil {
 		inv.setErr("failed", "gate_run_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
@@ -1632,26 +2083,21 @@ func gitRunIndex(root, indexFile string, args ...string) (string, error) {
 // materializeTempIndex —— 物化**临时索引**（`git checkout-index` 走 `GIT_INDEX_FILE`）⇒ 闸取本次要落的内容面。
 // 与 `materializeIndex` 同形（补 `.git`/`bin` 两枚链接的理由逐字同上），差别只在索引面指到临时索引。
 func materializeTempIndex(root, indexFile string) (string, error) {
-	dir, err := os.MkdirTemp(filepath.Dir(root), ".zerg-gate-idx-*")
-	if err != nil {
-		return "", err
-	}
-	prefix := dir + string(os.PathSeparator)
-	if _, err := gitRunIndex(root, indexFile, "checkout-index", "-a", "-f", "--prefix="+prefix); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", err
-	}
-	if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(dir, ".git")); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", err
-	}
-	if st, err := os.Stat(filepath.Join(root, "bin")); err == nil && st.IsDir() {
-		if err := os.Symlink(filepath.Join(root, "bin"), filepath.Join(dir, "bin")); err != nil {
-			_ = os.RemoveAll(dir)
-			return "", err
+	return materializeInto(root, func(dir string) error {
+		prefix := dir + string(os.PathSeparator)
+		if _, err := gitRunIndex(root, indexFile, "checkout-index", "-a", "-f", "--prefix="+prefix); err != nil {
+			return err
 		}
-	}
-	return dir, nil
+		if err := os.Symlink(filepath.Join(root, ".git"), filepath.Join(dir, ".git")); err != nil {
+			return err
+		}
+		if st, err := os.Stat(filepath.Join(root, "bin")); err == nil && st.IsDir() {
+			if err := os.Symlink(filepath.Join(root, "bin"), filepath.Join(dir, "bin")); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // precommitPassPath —— 本进程刚跑过快速档并通过时，给钩子的**单次通行证**路径（空 = 没跑过）。

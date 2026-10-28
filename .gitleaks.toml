@@ -16,3 +16,26 @@ paths = [
 regexes = [
   '8f3a9c2b7d1e4f6a8b2c4d6e8f0a1b3c',
 ]
+
+# ── 2026-10-29 · 发布正门两处 generic-api-key 误报的逐处豁免 ────────────────────────────────
+# 两处都不是凭据（逐处定性见 2026-10-29 处置报告）:
+#   ① core/cmd/zerg/main.go · valueFlagTakesNext 的 case 标签串，`--idempotency-key=` 是**等号后无值**的旗标字面量
+#   ② core/internal/cocoon/inject_test.go · `const testSecret` 是合成夹具（`sk-live-` + 数字/小写字母严格交替 12 位 + 4 位数字，
+#      只喂给 fakeSecrets/secretVariants，从不出网；同文件注释自述「假真值」）
+#
+# ★ 为什么锚在 **secret 本身**而不是 paths：
+#   实测本机 gitleaks 8.30.1 **不认** `condition = "AND"` —— 写了 `paths` + `regexes` 仍按 **OR** 生效
+#   ⇒ 等价于「整个文件豁免」，同文件的另一枚真泄露会被吞掉（已用负控验证，见报告 §负控四反事实）。
+#   故此处只用 `regexes`（默认 regexTarget=secret），每条都**首尾锚定 + 定长 + 定字符集/定形态**：
+#   ✗ 目录级/仓库级豁免 · ✗ 整文件豁免 · ✗ 通配子串（如裸 `idempotency-key`）· ✗ 动 `--no-git` 整层开关。
+[[allowlists]]
+description = "main.go · CLI 旗标字面量 `--idempotency-key=`（等号后无值，不是键值对）"
+regexes = [
+  '^--idempotency-key=$',
+]
+
+[[allowlists]]
+description = "inject_test.go · 注入测试夹具 testSecret（合成假值：sk-live- + 数字/字母交替 12 位 + 4 位数字）"
+regexes = [
+  '^sk-live-(?:[0-9][a-z]){6}[0-9]{4}$',
+]

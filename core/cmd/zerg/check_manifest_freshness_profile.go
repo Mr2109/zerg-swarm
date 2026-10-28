@@ -282,8 +282,61 @@ func mfpPair(x, y string) (string, string) {
 	return sx, sy
 }
 
+// ── 身份格：与闸⑥ **同一份实现**（同包复用 · ✗ 不写第二份）─────────────────────
+//
+// 2026-10-29 起本件两处身份比较（J1 `source_sha ⟷ 发布提交 HEAD` · `diagnose` 的
+// `commit ⟷ source_sha`）**直接调** `check_manifest_freshness.go` 的 `mfCommitBase` ＋ `mfSameCommit`：
+//
+//	· 剥后缀：`1ffaafec0+dirty`／`1ffaafec0+dirty+extra` ⇒ `1ffaafec0`（第一个 `+` 及其后一律剥）；
+//	· 判同笔：基串与对侧**逐字全串相等**，或两侧在**被测清单对应的那个仓**（`--repo` · 缺省仓根；
+//	  ✗ cwd）里经 `git rev-parse --verify <rev>^{commit}` 唯一化成同一个 40 位全串；
+//	· ✗ 前缀/包含当「一致」（短串无鉴别力）；✗ 取不到仓面时回退成串相等（改判「不可判」）。
+
+// mfpRepoDesc —— 仓的一句话指代（不可判文案用；✗ 把空串印成 `仓 ""`）。
+func mfpRepoDesc(repo string) string {
+	if repo == "" {
+		return "`--repo` 缺省且推导不到仓根"
+	}
+	return "仓 " + repo
+}
+
+// mfpGitUsable —— 该仓的 git 面取不取得到：判「不可判」与「不同笔」的分界。
+// repo 缺 / 不是目录 / `git rev-parse --git-dir` 取不到或为空 ⇒ false。
+func mfpGitUsable(repo string) bool {
+	if repo == "" || !mfpIsDir(repo) {
+		return false
+	}
+	out, ok := mfGitStrict(repo, []string{"rev-parse", "--git-dir"})
+	return ok && out != ""
+}
+
+// mfpSameCommitVerdict —— 身份格「同笔」判决（same=同笔 · decidable=判得了）：
+//
+//	同笔 ⇒ (true, true) · 不同笔 ⇒ (false, true) · 判不了 ⇒ (false, false)
+//
+// 判不了的那一格由调用方落「不给结论」／「不可判」——**fail-closed**，✗ 回退成逐字串相等。
+// 仓面可判 ⇒ 一切结论交由闸⑥ `mfSameCommit`（唯一化到 40 位全串后逐字相等）；
+// 仓面取不到时只认**可证**的那一种：两串互不为前缀 ⇒ 不可能指同一笔（不同提交名要指同一笔，
+// 必有一串是另一串的前缀）；前缀相交就只能问 git ⇒ **不判**（✗ 猜「相等」也 ✗ 猜「不等」）。
+func mfpSameCommitVerdict(repo, a, b string) (same, decidable bool) {
+	if a == "" || b == "" {
+		return false, false
+	}
+	if a == b {
+		return true, true
+	}
+	if mfpGitUsable(repo) {
+		return mfSameCommit(repo, a, b), true
+	}
+	if !strings.HasPrefix(a, b) && !strings.HasPrefix(b, a) {
+		return false, true
+	}
+	return false, false
+}
+
 // mfpJudge —— py `judge()`：返回两条判据（J1/J2 独立成行）。
-func mfpJudge(mf any, releaseHead string) ([]mfpHit, error) {
+// `repo` = 被测清单对应的那个仓（J1 身份格唯一化用 · ✗ cwd）：取不到 ⇒ J1「不给结论」。
+func mfpJudge(mf any, repo, releaseHead string) ([]mfpHit, error) {
 	out := []mfpHit{}
 	var src string
 	var dirty any
@@ -296,6 +349,12 @@ func mfpJudge(mf any, releaseHead string) ([]mfpHit, error) {
 		dirty = m["dirty"]
 	}
 	// J1：manifest.source_sha == 发布提交 HEAD
+	// ★ 身份格（2026-10-29 收口）：与闸⑥ **同一份实现** —— `mfCommitBase` 剥 `+<后缀>` 得基串，
+	//   `mfSameCommit` 在**被测清单对应的那个仓**（`repo`）里把两侧唯一化成 40 位全串后逐字相等。
+	//   ✗ 前缀/包含当「一致」（`:310` 原形：短 sha 撞前缀即判红，是假红）；✗ 取不到仓面时回退成串相等
+	//   （改判「不给结论」＝ fail-closed，不假装绿也不假装红）。
+	srcBase := mfCommitBase(src)
+	headBase := mfCommitBase(releaseHead)
 	switch {
 	case src == "":
 		out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(true),
@@ -303,19 +362,36 @@ func mfpJudge(mf any, releaseHead string) ([]mfpHit, error) {
 	case releaseHead == "":
 		out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", nil,
 			"取不到发布提交 HEAD ⇒ 这一条**不给结论**"})
-	case src == releaseHead:
-		a, b := mfpPair(src, releaseHead)
-		out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(false),
-			fmt.Sprintf("source_sha=%s == 发布提交 HEAD=%s", a, b)})
-	case strings.HasPrefix(releaseHead, src) || strings.HasPrefix(src, releaseHead):
-		a, b := mfpPair(src, releaseHead)
-		out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(true),
-			fmt.Sprintf("source_sha=%s ≠ 发布提交 HEAD=%s —— 只是**前缀弱匹配**（前 %d 位同），不是相等"+
-				"（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「相等」判）", a, b, mfpMinRunes(src, releaseHead))})
 	default:
-		a, b := mfpPair(src, releaseHead)
-		out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(true),
-			fmt.Sprintf("source_sha=%s ≠ 发布提交 HEAD=%s（**用 A 打包、声称是 B**）", a, b)})
+		same, decidable := mfpSameCommitVerdict(repo, srcBase, headBase)
+		a, b := mfpPair(srcBase, headBase)
+		note := ""
+		if src != srcBase || releaseHead != headBase {
+			note = fmt.Sprintf("（两侧已剥 `+<后缀>` 比基串：source_sha 原文=%s · 发布提交 HEAD 原文=%s）",
+				src, releaseHead)
+		}
+		switch {
+		case same && srcBase == headBase:
+			out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(false),
+				fmt.Sprintf("source_sha=%s == 发布提交 HEAD=%s%s", a, b, note)})
+		case same:
+			out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(false),
+				fmt.Sprintf("source_sha=%s ⟷ 发布提交 HEAD=%s —— 短 sha 经 git 唯一化成**同一笔**"+
+					"（判据是 40 位全串 ==；✗ 不是前缀当相等）%s", a, b, note)})
+		case !decidable:
+			out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", nil,
+				fmt.Sprintf("source_sha=%s ⟷ 发布提交 HEAD=%s —— 取不到该仓的 git 面（%s）⇒ **判不了同笔**"+
+					"（不给结论 · fail-closed；✗ 回退成逐字串相等、✗ 前缀当一致）%s",
+					a, b, mfpRepoDesc(repo), note)})
+		case strings.HasPrefix(headBase, srcBase) || strings.HasPrefix(srcBase, headBase):
+			out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(true),
+				fmt.Sprintf("source_sha=%s ≠ 发布提交 HEAD=%s —— 只是**前缀弱匹配**（前 %d 位同），不是相等"+
+					"（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「相等」判）%s",
+					a, b, mfpMinRunes(srcBase, headBase), note)})
+		default:
+			out = append(out, mfpHit{mfpJ1, "source_sha 等于发布提交 HEAD", mfpBool(true),
+				fmt.Sprintf("source_sha=%s ≠ 发布提交 HEAD=%s（**用 A 打包、声称是 B**）%s", a, b, note)})
+		}
 	}
 	// J2：dirty == false
 	switch {
@@ -362,7 +438,7 @@ func mfpCountHard(hits []mfpHit) int {
 
 // mfpEvaluate —— py `evaluate()`：两条判据 + 现调真源的 stale。
 func mfpEvaluate(mf any, repo, releaseHead string, maxAge float64, now time.Time, neiPresent bool) (mfpEvalResult, error) {
-	hits, err := mfpJudge(mf, releaseHead)
+	hits, err := mfpJudge(mf, repo, releaseHead)
 	if err != nil {
 		return mfpEvalResult{}, err
 	}
@@ -463,15 +539,35 @@ func mfpDiagnose(mf any, repo string, maxAgeHours float64, now time.Time) ([]str
 		return nil, err
 	}
 	commitClaim = mfpPyStrip(commitClaim)
-	if commitClaim != "" && src != "" && commitClaim != src {
-		if strings.HasPrefix(src, commitClaim) || strings.HasPrefix(commitClaim, src) {
-			a, b := mfpPair(commitClaim, src)
-			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s —— 只是**前缀弱匹配**"+
-				"（前 %d 位同），不是相等（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「一致」判）",
-				a, b, mfpMinRunes(commitClaim, src)))
-		} else {
-			a, b := mfpPair(commitClaim, src)
-			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s", a, b))
+	// ★ 身份格（2026-10-29 收口）：这一格改前与门㉕ 改前**逐字同形**（纯串相等 `commitClaim != src`），
+	//   毛病一样：`commit` 是 `git rev-parse --short HEAD` ＋ 可选 `+dirty`（门74 面C：dirty 是建构常态）
+	//   ⇒ 与 40 位全串 `source_sha` **结构上永不相等** = 假红；短 sha ⟷ 全串同理。现口径与闸⑥ **一份**：
+	//   `mfCommitBase` 剥 `+<后缀>` 得基串 ⇒ `mfSameCommit` 在**被测清单对应的那个仓**（`repo`）
+	//   里唯一化成 40 位全串后逐字相等。取不到仓面 ⇒ 只说「不可判」（fail-closed · ✗ 回退成串相等）。
+	commitBase := mfCommitBase(commitClaim)
+	if commitClaim != "" && src != "" {
+		same, decidable := mfpSameCommitVerdict(repo, commitBase, src)
+		note := ""
+		if commitClaim != commitBase {
+			note = fmt.Sprintf("（`commit` 原文=%s · 已剥 `+<后缀>` 后比基串）", commitClaim)
+		}
+		switch {
+		case same: // 同笔 ⇒ 不告警（基串全串相等 / 唯一化后同 40 位全串）
+		case !decidable:
+			a, b := mfpPair(commitBase, src)
+			warns = append(warns, fmt.Sprintf("声明身份**不可判**：commit=%s 而 source_sha=%s —— 取不到该仓的 git 面（%s）"+
+				"⇒ 判不了同笔（fail-closed；✗ 回退成逐字串相等、✗ 前缀当一致）%s",
+				a, b, mfpRepoDesc(repo), note))
+		default:
+			if strings.HasPrefix(src, commitBase) || strings.HasPrefix(commitBase, src) {
+				a, b := mfpPair(commitBase, src)
+				warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s —— 只是**前缀弱匹配**"+
+					"（前 %d 位同），不是相等（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「一致」判）%s",
+					a, b, mfpMinRunes(commitBase, src), note))
+			} else {
+				a, b := mfpPair(commitBase, src)
+				warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s%s", a, b, note))
+			}
 		}
 	}
 	gen, err := mfpPyOrEmptyStr(m["generated_at"])
@@ -566,6 +662,18 @@ func mfpSelfTest(stdout io.Writer, selfRoot string, neiPresent bool, now time.Ti
 	// ⑥ 取不到发布提交 HEAD ⇒ 那一条**不给结论**（rc=2）
 	ev = evalNoGit(mfpFreshManifest(), "")
 	check("负控 · 取不到 HEAD ⇒ 不给结论（rc=2）", strconv.Itoa(mfpRcOf("dev", ev)), "2")
+
+	// ⑥′ 身份格 fail-closed：短 sha 撞前缀、但**仓面取不到**（repo="") ⇒ J1「不给结论」，
+	// ✗ 回退成逐字串相等、✗ 拿前缀当相等（本格与闸⑥ 同一实现：`mfCommitBase` ＋ `mfSameCommit`）。
+	ev = evalNoGit(mfpWith(mfpFreshManifest(), "source_sha", mfpCut(head, 12)), head)
+	check("负控 · 短 sha 前缀 + 仓面取不到 ⇒ J1 不给结论", hitsFlags(ev), "[None, False]")
+	check("负控 · 短 sha 前缀 + 仓面取不到 ⇒ dev 档 rc", strconv.Itoa(mfpRcOf("dev", ev)), "2")
+
+	// ⑥″ 正控：`commit` 带 `+dirty+extra`（构建面附注）⟷ 同一笔的基串 ⇒ diagnose **不**告警。
+	w2, _ := mfpDiagnose(map[string]any{
+		"commit": "abc1234567890+dirty+extra", "source_sha": "abc1234567890",
+		"dirty": false, "generated_at": now.Add(-1 * time.Hour).Format("2006-01-02T15:04:05Z")}, "", 720, now)
+	check("正控 · commit 带 +dirty+extra ⟷ 同笔 ⇒ diagnose 无身份告警", strconv.Itoa(len(w2)), "0")
 
 	// ⑦ 三条 stale 判据**现调真源**（不是自己抄一份）
 	if neiPresent {

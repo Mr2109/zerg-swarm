@@ -120,12 +120,34 @@ func helpWall() string {
 
 // cmdAgentPing —— `zerg agent ping <机>`（§十五.4 丙案：默认经主控；`--direct` 才直连且回显 `via`）。
 func cmdAgentPing(inv *invocation, stdout, stderr io.Writer) int {
-	if len(inv.args) == 0 {
+	// ★ 2026-10-29（本枚 · 「usage 写取值、解析面按布尔收」的静默吞值）：直连地址的**第一真源** =
+	//   `--direct <host:port>` 的**值**（解析面 `main.go` 已按取值收进 `inv.kv`：`--direct X` 与
+	//   `--direct=X` 同一条路）。位置槽只作**历史形态**兜底两档：
+	//   ① `ping <机> <地址>`（两枚位置参数 + 裸 `--direct`）② `ping <地址>` —— 后者在直连档按
+	//   「少了端口」判，✗ 不再「正好」被当成机器名去查名册（改前它是唯一能走到拨号的形态）。
+	directAddr := strings.TrimSpace(inv.flagVal("--direct"))
+	if directAddr == "" && len(inv.args) > 1 {
+		directAddr = strings.TrimSpace(inv.args[1])
+	}
+	if len(inv.args) == 0 && directAddr == "" && !inv.hasFlag("--direct") {
 		fmt.Fprintf(stderr, "%s: `agent ping` 要一台机器名（`zerg agent ls` 看名册）\n", progName)
 		inv.setErr("usage", "missing_target", "缺机器名")
 		return exitUsage
 	}
-	machine := inv.args[0]
+	// ★ 缺值负控（✗ 静默当 true）：`--direct` **给过**但没拿到值 ⇒ 用法错 2 并**点名**。用法串逐字是
+	//   `[--direct <host:port>]` ⇒「给过旗标、没给地址」是用法错，不是「打不到」，也不许拿位置参数顶替。
+	//   ★ 本判**先于**「缺机器名」那一档：`zerg agent ping --direct`（什么位置参数都没给）要报的是**这枚
+	//   旗标缺值**，不是「缺机器名」—— 否则用户看不出「旗标收不下值」这件事（改前正是「静默当 true」）。
+	if inv.hasFlag("--direct") && directAddr == "" {
+		fmt.Fprintf(stderr, "%s: `--direct` 缺值 —— 它要 `host:port`（写法 `%s agent ping <机器名> --direct <host:port>`；这一发里给过旗标、没给地址）\n",
+			progName, progName)
+		inv.setErr("usage", "missing_value", "`--direct` 缺 host:port")
+		return exitUsage
+	}
+	machine := ""
+	if len(inv.args) > 0 {
+		machine = inv.args[0]
+	}
 	if !inv.direct {
 		// 默认档：经主控（与其余 agent 命令同一条路 —— 一份凭据、一处审计）
 		c := newClient()
@@ -163,9 +185,9 @@ func cmdAgentPing(inv *invocation, stdout, stderr io.Writer) int {
 		return exitBlocked
 	}
 	_ = r
-	hostPort := strings.TrimSpace(inv.args[0])
-	if len(inv.args) > 1 {
-		hostPort = inv.args[1]
+	hostPort := directAddr
+	if hostPort == "" {
+		hostPort = strings.TrimSpace(inv.args[0])
 	}
 	// 直连要一个**地址**（host:port）—— 给不出端口就是用法错（2），不是「打不到」（12）：
 	// 码要区分「你没给对地址」与「地址给了、打不通」（§九 M7 `E1`）。
@@ -190,8 +212,11 @@ func cmdAgentPing(inv *invocation, stdout, stderr io.Writer) int {
 	//      不符 ⇒ 当场标出「声称 A · 实答 B」（`identity=mismatch`）。
 	//   ✗ 铁律：任何一档都**不**拿入参（地址 / 声称名）顶替自报值（改前正是「回显随输入变、不随对端变」）。
 	claimed := ""
-	if len(inv.args) > 1 {
-		claimed = strings.TrimSpace(inv.args[0]) // 位置 1 = 声称的机器名；位置 2 = 直连地址
+	// ★ 2026-10-29：地址来自 `--direct <addr>` 时，**唯一**的位置参数就是「声称的机器名」
+	//   （改前只认「两枚位置参数」⇒ 用法串写的那种形态里声称名根本不参与对账）。
+	//   历史的 `ping <机> <地址>`（两枚位置参数）照旧。
+	if len(inv.args) > 0 && (inv.hasFlag("--direct") || len(inv.args) > 1) {
+		claimed = strings.TrimSpace(inv.args[0])
 	}
 	reported, selfReported, selfDetail := peerSelfReport(hostPort, 2*time.Second)
 	answeredBy, identity := answeredByOf(claimed, reported, selfReported)

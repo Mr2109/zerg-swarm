@@ -224,7 +224,7 @@ func mfGoldenCases(head string) []mfGoldenCase {
 		{name: "用法错_件不存在", mf: nil, args: func(mfPath, root string) []string { return []string{mfPath, "--repo", root} }, wantRC: 64, wantOut: mfGoldenUsage},
 		{name: "无机器读面_json", mf: nil, args: func(mfPath, root string) []string { return []string{"--json"} }, wantRC: 2, wantOut: "",
 			wantErr: "⛔ 本门无机器读面：`--json` 在本门**未实现**（缺口 Q-176）\n   字段表：无（本门只出人读面）\n⇒ 用法错（rc=2）：**机器面缺 ≠ 零命中** —— 两态不许同形\n"},
-		{name: "自检_self_test", mf: nil, args: func(mfPath, root string) []string { return []string{"--self-test"} }, wantRC: 0, wantOut: "self-test 通过（6 条正/负用例）\n"},
+		{name: "自检_self_test", mf: nil, args: func(mfPath, root string) []string { return []string{"--self-test"} }, wantRC: 0, wantOut: "self-test 通过（10 条正/负用例）\n"},
 	}
 }
 

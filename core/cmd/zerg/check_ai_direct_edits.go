@@ -61,6 +61,26 @@
 //	· **不**删 `scripts/gates/check-ai-direct-edits.py` 原件（退场规则 4.3：**对拍通过后才**退场，且逐件显式点名）；
 //	· **已接线**：入口 `aidirecteditsGateMain` 由 `gateCheckGoEntry["check-ai-direct-edits"]` 分派（`zerg gate check check-ai-direct-edits`）· 原文此处断言与现读相反（只改文案 · 未改行为）。
 //
+// ── ★ 2026-10-29 · 三处改动（门⑬ 全量档红线的收口 · 每处只动「取证面」，不动「必须走命令面」这条判据）──
+//
+//	① **件清单三形态**（`adePageFiles`）：`repo commit` 有三条点名路径 —— `--file` / `--only` /
+//	   `--removed`（真源 `family_repo_commit.go:76,77,1803`），旧实现只认 `--file` ⇒ 用 `--only`
+//	   的页**件清单永远是空** ⇒ 一律落「件面判不了 ⇒ 按旧口径落红」，**件级腿一次都没跑过**就被判红。
+//	   现读：全量 375 页里 115 页 `--only` ＋ 1 页 `--removed` 属此形态；修后同一批页各自按件面判
+//	   （件级腿覆盖的转绿、全落生成/删除面的落只报告、源码面缺 `dev edit` 行的仍红）。
+//	   ★ 判据「执行只能走命令面」一字未改 —— 变的只是「有没有把页自己写的件清单读进来」。
+//
+//	② **R5c 回执 ⟷ 仓史**（新牙）：旧实现把 `commits` 当纯文本计数用，**从不回仓验证** ⇒ 「声称提交了、
+//	   sha 却是编的」这种页在件有所覆盖时能拿绿。现按页逐 sha 回仓解析（`git cat-file -e <sha>^{commit}`），
+//	   解析不到 ⇒ 红并点名 sha（amend/改写后未回写同样是这一形态）。只在「根是 git 仓」时上判。
+//
+//	③ **历史遗留豁免表**（`waivers` · 与存量基线同件同入口 · 每条形如 {receipt, faces, reason,
+//	   evidence, expires}）：只吞**声明过的判定族**、**到期即回红**、**坏一条即整表作废**、每次跑门
+//	   逐条印出（id + 到期日 + 理由 + 取证）。✗ 整类豁免、✗ 静默过滤、✗ 拿它替代补链。
+//
+//	自检：由 20 格增至 **28 格**（7 正控 + 19 负控 + 2 空转），新增格全部成对（读得到/读不到 · 真提交/
+//	假提交 · 在期/到期 · 表内/表外 · 表好/表坏），并用变异（撤取证修复 / 哑化 R5c / 撤到期判）逐格验过「会红」。
+//
 // 入口签名（与 py 的 `main()` 逐字对齐）：
 //
 //	func aidirecteditsGateMain(stdout, stderr io.Writer, argv []string) int
@@ -117,6 +137,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ── 与 py 逐条对齐的常量 / 正则（名字前缀 `ade` 防包内同名）────────────────────────
@@ -263,11 +284,39 @@ type adePageLedger struct {
 //	  ② 无 `created_at` 的页**永不豁免**（没有时间基准可比）；
 //	  ③ 基线件读不到 / 解析不了 ⇒ 退化为旧行为（全红），✗ 不静默放行。
 //	★ 基线只许减不许加：新增页一律进判红面；`--self-test` ⑲⑳ 立了成对负控。
+//
+// adeBaseline —— 存量基线 ＋ **历史遗留豁免表**（同一件 · 同一入口，不新造入口）。
+//
+// `receipts` = 2026-10-24 拍板 A 的 spread-cutover 冻结（页且 `created_at ≤ cutover` ⇒ 不进退码）。
+// `waivers`  = ★ 2026-10-29 新增的**逐条**豁免（每条必须带 `reason` ＋ `expires` ＋ `evidence`）：
+//
+//	· 与 `receipts` 的差别：cutover 冻结是「一整个时间窗」的批量判词；`waivers` 是**一笔一登**，
+//	  且**只管 R5a 那一族判定行**（✗ 不吞 R1/R2/R3/R4/R5c —— 一条登记不许把别的红一起抹掉）。
+//	· **到期即回红**：`expires` 过了 ⇒ 该条**不再豁免**，且会印一行「已到期」⇒ fail-closed。
+//	· **只许逐条精确点名**：`receipt` 含 `*` / `/` 或为空 ⇒ 整张豁免面按「读不出来」处理（退化旧行为）。
+//	· 装配位/条数不许自己声明：条数现读 `len(Waivers)`，✗ 不写死。
+//
+// ★ 豁免不是「洗白」：每条都要求给理由与到期日，且每次跑门都逐条印出来（含 id 与到期日）⇒
+//
+//	人面能随时看见「还剩几条历史遗留」。✗ 静默过滤、✗ 整类豁免。
 type adeBaseline struct {
-	Cutover  string   `json:"cutover"`
-	Reason   string   `json:"reason"`
-	Receipts []string `json:"receipts"`
+	Cutover  string      `json:"cutover"`
+	Reason   string      `json:"reason"`
+	Receipts []string    `json:"receipts"`
+	Waivers  []adeWaiver `json:"waivers"`
 }
+
+// adeWaiver —— 一条历史遗留豁免（件级 · 逐条 · 带理由与到期日）。
+type adeWaiver struct {
+	Receipt  string   `json:"receipt"`  // 回执件名（精确 · 不许通配）
+	Faces    []string `json:"faces"`    // 只豁免这几族判定行（闭集 R1/R2/R3/R4/R5a/R5b/R5c · ✗ 空不许）
+	Reason   string   `json:"reason"`   // 为什么它逃不掉又不能修（必填 · 空 ⇒ 该条无效）
+	Evidence string   `json:"evidence"` // 取证（commit sha 等 · 必填）
+	Expires  string   `json:"expires"`  // 到期日 `YYYY-MM-DD`（必填 · 过了就回红）
+}
+
+// adeWaiverFaces —— 豁免可覆盖的判定族闭集（`R5b` 是「判不了」那一档，留位但**不鼓励**登记）。
+var adeWaiverFaces = map[string]bool{"R1": true, "R2": true, "R3": true, "R4": true, "R5a": true, "R5b": true, "R5c": true}
 
 // adeBaselinePathForTest —— 仅自检注入用（生产路径不设）。
 var adeBaselinePathForTest = ""
@@ -316,6 +365,109 @@ func adeApplyBaseline(errs []string, caOf map[string]string, b *adeBaseline) (ke
 	return kept, frozen
 }
 
+// adeTodayOverride —— 仅自检注入用（生产路径空串 ⇒ 取当日）。
+var adeTodayOverride = ""
+
+// adeToday —— 「今天」（`YYYY-MM-DD` · 本地时区）。到期判据只比到日。
+func adeToday() string {
+	if adeTodayOverride != "" {
+		return adeTodayOverride
+	}
+	return time.Now().Format("2006-01-02")
+}
+
+// adeWaiversValid —— 豁免表**整张**必须可判：任一条缺 `reason` / 缺 `evidence` / `expires` 不成
+// `YYYY-MM-DD` / `receipt` 为空或含通配 ⇒ **整张按读不出来处理**（退化旧行为：全红），✗ 不许只跳过坏的那条
+// （只跳坏条 = 剩下的静默生效，等于把「表本身坏了」藏起来）。
+func adeWaiversValid(ws []adeWaiver) bool {
+	for _, w := range ws {
+		if strings.TrimSpace(w.Receipt) == "" || strings.ContainsAny(w.Receipt, "*/\\") {
+			return false
+		}
+		if len(w.Faces) == 0 {
+			return false
+		}
+		for _, f := range w.Faces {
+			if !adeWaiverFaces[f] {
+				return false
+			}
+		}
+		if strings.TrimSpace(w.Reason) == "" || strings.TrimSpace(w.Evidence) == "" {
+			return false
+		}
+		if _, err := time.Parse("2006-01-02", strings.TrimSpace(w.Expires)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// adeApplyWaivers —— 把「豁免表内 ∧ 未到期」的 **R5a** 判定行摘成只报告行。
+//
+//	· 只管 `R5a` 那一族：`R1/R2/R3/R4/R5c` 一条都不吞（一条登记不许把别的红一起抹掉）。
+//	· 到期（`today > expires`）⇒ **不豁免**，另出一行「已到期 ⇒ 回红」（fail-closed · 到期即红）。
+func adeApplyWaivers(errs []string, b *adeBaseline, today string) (kept, waived []string) {
+	if b == nil || len(b.Waivers) == 0 || !adeWaiversValid(b.Waivers) {
+		return errs, nil
+	}
+	byID := map[string]adeWaiver{}
+	for _, w := range b.Waivers {
+		byID[strings.TrimSpace(w.Receipt)] = w
+	}
+	for _, e := range errs {
+		w, hit := adeWaiver{}, false
+		for id, cand := range byID {
+			if !strings.Contains(e, id) {
+				continue
+			}
+			// 只认该条**声明过**的那几族（✗ 一条登记不许把别的红一起抹掉）。
+			// 判定行一律以族名开头（`R1 **AI 直改**：` / `R5a **假绿绕行**：` / `R5c **回执说谎**：`）
+			// ⇒ 用**行首前缀**判族，✗ 用行内任意子串（`R5` 会顺带命中 `R5b`/`R5c`）。
+			for _, f := range cand.Faces {
+				if strings.HasPrefix(e, f+" ") {
+					w, hit = cand, true
+					break
+				}
+			}
+			if hit {
+				break
+			}
+		}
+		if !hit {
+			kept = append(kept, e)
+			continue
+		}
+		if today > strings.TrimSpace(w.Expires) {
+			kept = append(kept, e)
+			waived = append(waived, fmt.Sprintf(
+				"R5·历史遗留豁免**已到期**（%s · 到期 %s ⇒ 回红 · ✗ 该条不再豁免）：%s",
+				w.Receipt, w.Expires, e))
+			continue
+		}
+		waived = append(waived, fmt.Sprintf(
+			"R5·历史遗留豁免（%s · 到期 %s · ✗ 不进 rc）：%s —— 理由：%s · 取证：%s",
+			w.Receipt, w.Expires, e, w.Reason, w.Evidence))
+	}
+	return kept, waived
+}
+
+// adeWaivedCount —— 只报告行里「历史遗留豁免（未到期）」命中的**不同回执**条数（现读 · 到期那一档不算）。
+// ★ 按**回执**去重：一张页可能同时命中多行（如两枚 sha 都不在），报数要报「几条历史遗留」而不是「几行」。
+func adeWaivedCount(report []string) int {
+	seen := map[string]bool{}
+	for _, l := range report {
+		const sfx = ".json · 到期 "
+		if !strings.HasPrefix(l, "R5·历史遗留豁免（") {
+			continue
+		}
+		rest := l[len("R5·历史遗留豁免（"):]
+		if i := strings.Index(rest, sfx); i > 0 {
+			seen[rest[:i]+".json"] = true
+		}
+	}
+	return len(seen)
+}
+
 // adeGenFaceRE —— **生成面**判据（见上三条「为什么」）。
 var adeGenFaceRE = regexp.MustCompile(
 	`^(docs|publish/docs|项目文档)/` +
@@ -345,6 +497,33 @@ func adeTrackedSet(root string) (map[string]bool, bool) {
 		}
 	}
 	return s, true
+}
+
+// ── R5c 回执 ⟷ 仓史（★ 2026-10-29 新增 · 缺口「回执说谎」）────────────────────────
+//
+// 为什么要有这一腿：本门原先把「页的 `commits`」当**纯文本计数**用（`len(commits)>0` ⇒ 说动过仓），
+// **从不回仓验证**那几笔到底存不存在。⇒ 一张「声称提交了、sha 却是编的」的回执，只要它的件在件级账里
+// 有所覆盖，就能拿绿（现读反查：全量 375 页里 **1 页**如此 —— `R-20260921T134933.json` 声称 9 笔，
+// `1083b85` / `246aca5` 两枚在仓里解析不到 · 其余 7 笔真在；那是 amend/改写后未回写的残留）。
+// 判据：页里每一条 `commits` 都必须在**本仓**解析得到一个 commit 对象；解析不到 ⇒ 红（点名 sha）。
+//
+// ★ 边界（照实）：只在「根是 git 仓」时上判 —— 夹具树 / 非 git 面（仓外临时目录）**不上判**
+// （没有可比的仓史，硬判会把全部夹具格判红 ⇒ 那是假红）。根是仓而 sha 解析不到 ⇒ **fail-closed 判红**。
+
+// adeIsGitRepo —— 该根是不是 git 仓（`git -C root rev-parse --git-dir` 能跑通）。
+func adeIsGitRepo(root string) bool {
+	if root == "" {
+		return false
+	}
+	return exec.Command("git", "-C", root, "rev-parse", "--git-dir").Run() == nil
+}
+
+// adeCommitExists —— 声称的 sha 能否解析成一枚 commit（`git cat-file -e <sha>^{commit}`）。
+func adeCommitExists(root, sha string) bool {
+	if root == "" || sha == "" {
+		return false
+	}
+	return exec.Command("git", "-C", root, "cat-file", "-e", sha+"^{commit}").Run() == nil
 }
 
 // adeFileFace —— 单件分面：`del`（已不在仓）· `gen`（生成面）· `src`（源码面 · 只有它进 R5a 判决）。
@@ -412,12 +591,19 @@ func adeRoundSig(root string, shas []string) (string, bool) {
 	return "", false
 }
 
-// adePageFiles —— 页证据里的 `--file` 件清单（`zerg repo commit --file a b c …`）。
+// adePageFiles —— 页证据里的**件清单**（`zerg repo commit` 的三种点名形态）。
 //
-// 取 `--file` 之后、下一个 `--旗标` 之前的词；词须是路径形（Unicode 字母/数字/`_./-` 且含 `/` 或 `.`）
+// ★ 2026-10-29 修（取证口径 · GAP-门⑬-件清单）：本函数原先**只认 `--file`**，而 `repo commit`
+// 实际有三条点名路径 —— `--file`（整树清单）· `--only`（点名单路径模式 · `Q-104` 甲案）·
+// `--removed`（删件点名 · D2）—— 真源 `family_repo_commit.go:76/77/1803-1808`（三者互斥择一）。
+// 只认 `--file` 的后果：用 `--only` 的页**从来读不到件清单** ⇒ 一律落进「件面判不了 ⇒ 按旧口径落红」
+// 那一支，**件级腿一次都没跑过**就被判红（现读 115 页 `--only` ＋ 1 页 `--removed`）——
+// 这是**取证面漏读**，不是「不是走命令面写的」。⇒ 判据（必须走命令面）一字不动，只把三形态都读进来。
+//
+// 取旗标之后、下一个 `--旗标` 之前的词；词须是路径形（Unicode 字母/数字/`_./-` 且含 `/` 或 `.`）
 // —— 中文路径照收（`docs/zh/参考-命令行.md`），中文夹注（含全角括号一类）自然落选。★ ✗ 不做前缀/通配匹配。
 var (
-	adeFileFlagRE = regexp.MustCompile(`--file\s+`)
+	adeFileFlagRE = regexp.MustCompile(`--(?:file|only|removed)\s+`)
 	adePathTokRE  = regexp.MustCompile(`^[\p{L}\p{N}_./\\-]+$`)
 )
 
@@ -592,6 +778,25 @@ func adeCheckDir(d string, tree map[string]bool, lg *adePageLedger) (int, []stri
 		pages = append(pages, adePage{name: name, ca: strings.TrimSpace(adeGetStr(r, "created_at")), ncom: commits, ev: evtext, shas: adeListStrings(r, "commits")})
 	}
 	// ── R5：回执账（轮级）⟷ 件级账（件级）双向对账（GAP-20260927-81 的两半）────────────
+	// ★ R5c 的仓史面：只在「根是 git 仓」时上判（夹具 / 非 git 面不上判 —— 见 adeIsGitRepo 注）。
+	repoForGit := ""
+	if lg != nil {
+		repoForGit = lg.root
+	}
+	gitRepo := adeIsGitRepo(repoForGit)
+	for _, pg := range pages {
+		if len(pg.shas) == 0 || !gitRepo {
+			continue
+		}
+		for _, s := range pg.shas {
+			if adeCommitExists(repoForGit, s) {
+				continue
+			}
+			errs = append(errs, fmt.Sprintf("R5c **回执说谎**：%s 声称的提交 `%s` 在 git 里**不存在**"+
+				"（`git cat-file -e %s^{commit}` 解析不到；amend / 改写后未回写也是这一形态）"+
+				"⇒ 回执与仓史不符（§20.3：回执是账，账要与仓对得上）", pg.name, s, s))
+		}
+	}
 	if lg != nil && len(lg.ats) > 0 {
 		firstAt := lg.ats[0]
 		stampSet := map[string]bool{}
@@ -706,9 +911,16 @@ func adeCheckDir(d string, tree map[string]bool, lg *adePageLedger) (int, []stri
 		if lg != nil && lg.root != "" {
 			root = lg.root
 		}
-		kept, frozen := adeApplyBaseline(errs, caOf, adeLoadBaseline(root))
+		bl := adeLoadBaseline(root)
+		kept, frozen := adeApplyBaseline(errs, caOf, bl)
 		errs = kept
 		report = append(frozen, report...)
+		// ★ 历史遗留豁免表（2026-10-29 新增 · 逐条 · 带理由+到期日 · 到期即回红）：见 adeWaiver 头注。
+		if bl != nil {
+			var waived []string
+			errs, waived = adeApplyWaivers(errs, bl, adeToday())
+			report = append(waived, report...)
+		}
 	}
 	if len(errs) > 0 {
 		return 1, append(errs, report...)
@@ -775,6 +987,10 @@ func adeCheckDir(d string, tree map[string]bool, lg *adePageLedger) (int, []stri
 		}
 	}
 	lines := []string{fmt.Sprintf("回执 %d 页逐页过：H1 零直改 ✓ · H3 五格 ✓ · 件名 ✓ · 命令面调用可解析 ✓", len(ents))}
+	// ★ 报数面：历史遗留豁免条数**现读**（✗ 不写死），且要求逐条已在上面印出（id + 到期日 + 理由）。
+	if n := adeWaivedCount(report); n > 0 {
+		lines = append(lines, fmt.Sprintf("R5·历史遗留豁免 %d 条（逐条见下 · 均带**理由 + 到期日** · 到期即回红 · ✗ 不是「无直改」）", n))
+	}
 	lines = append(lines, report...)
 	if lg != nil && len(lg.ats) > 0 {
 		lines = append(lines, fmt.Sprintf("R5 轮级账 ⟷ 件级账双向对账 ✓（主仓写轮 %d 行 · 最新 %s ≤ 最新回执）",
@@ -1184,6 +1400,224 @@ func adeSelfTest(stdout io.Writer) int {
 	if rc17 != 1 || fz17 != 0 || kd17 != 2 {
 		fails = append(fails, fmt.Sprintf("自检⑳ 晚于 cutover 的页不得豁免，实测 rc=%d 豁免=%d 判红=%d", rc17, fz17, kd17))
 	}
+
+	// ══ ㉑–㉘（2026-10-29 · 门⑬ 的两处取证修复 ＋ 历史遗留豁免表 · 每族成对）══════════════
+	//
+	// ㉑㉒ —— **件清单三形态**：`repo commit` 有 `--file` / `--only` / `--removed` 三条点名路径
+	//   （`family_repo_commit.go:76,77,1803`），旧 `adePageFiles` 只认 `--file` ⇒ `--only` 页**件级腿
+	//   一次都没跑过**就被判红。两格成对：同形夹具，只差「该件在件级账里有没有 ≤ 页时刻的 edit 行」。
+	//   ★ ㉒ 是**承重那一格**：修取证**不许**把红判没了 —— 没有 edit 行仍必红且点名该件。
+	//
+	// 轮窗打成空窗的办法（与⑪同形）：两页 ＋ 件级账只有 09:00 一行 ⇒ 后页（12:00）的窗
+	//   `(10:00, 12:00]` 内零写轮行 ⇒ 必然落到件级腿（而不是被轮窗腿放行）。
+	mkWin := func(sub, evLast string, ledgerRows []string) (string, *adePageLedger) {
+		// 件要**真在盘上**：root 非 git 仓时件面按 stat 判，缺件 ⇒ 落「删除面」只报告（那会让格子空转）。
+		_ = os.MkdirAll(filepath.Join(tmp, "core"), 0o755)
+		for _, f := range []string{"x.go", "y.go"} {
+			_ = os.WriteFile(filepath.Join(tmp, "core", f), []byte("package core\n"), 0o644)
+		}
+		d := mkdir(sub)
+		mk(d, "R-20260920T100000.json", good("R-20260920T100000", map[string]any{
+			"created_at": "2026-09-20T10:00:00+08:00", "evidence": []any{"zerg gate ls"}}))
+		mk(d, "R-20260920T120000.json", good("R-20260920T120000", map[string]any{
+			"created_at": "2026-09-20T12:00:00+08:00", "evidence": []any{evLast}}))
+		p := led(filepath.Join(tmp, sub+"-ledger.jsonl"), ledgerRows, "")
+		return d, ledAt(p)
+	}
+	srcLed := []string{"2026-09-20T09:00:00+08:00"} // 该行落在 `core/x.go`（见 led 夹具）
+	// ㉑ 正控：`--only` 页 + 该件**有** ≤ 页时刻的 `dev edit` 行 ⇒ 件级腿覆盖 ⇒ 0
+	{
+		d, l := mkWin("n17", "zerg repo commit --only core/x.go --message \"改\" --yes", srcLed)
+		if rc, out := adeCheckDir(d, map[string]bool{"gate": true, "dev": true, "repo": true}, l); rc != 0 {
+			_ = out
+			fails = append(fails, fmt.Sprintf("自检㉑ `--only` 件清单应被读到（件级腿覆盖 ⇒ rc=0），实测 %d", rc))
+		}
+	}
+	// ㉒ 负控（承重）：`--only` 页 + 该件**没有** ≤ 页时刻的 `dev edit` 行 ⇒ 仍必红且点名该件
+	{
+		d, l := mkWin("n18", "zerg repo commit --only core/x.go --message \"改\" --yes",
+			[]string{"2026-09-20T09:00:00+08:00"}) // 同一行但按 `core/y.go` 记（件不同）
+		// 把件名换成别的件，令 `core/x.go` 在件级账里无覆盖。
+		p := filepath.Join(tmp, "n18-ledger.jsonl")
+		_ = os.WriteFile(p, []byte(fmt.Sprintf("{\"at\":%q,\"event\":\"edit\",\"file\":\"core/y.go\",\"mode\":\"replace\"}\n",
+			"2026-09-20T09:00:00+08:00")), 0o644)
+		l = ledAt(p)
+		rc, out := adeCheckDir(d, map[string]bool{"gate": true, "dev": true, "repo": true}, l)
+		named := false
+		for _, s := range out {
+			if strings.Contains(s, "R5a") && strings.Contains(s, "core/x.go") {
+				named = true
+			}
+		}
+		if rc != 1 || !named {
+			fails = append(fails, fmt.Sprintf("自检㉒ `--only` 页无 `dev edit` 行 ⇒ 仍应 rc=1 且点名件，实测 rc=%d 点名=%v", rc, named))
+		}
+	}
+	// ㉓ 负控：`--removed` 页全落删除面 ⇒ 件清单被读到、只报告、不进 rc（✗ 不许判红，也 ✗ 不许当无清单）
+	{
+		d, l := mkWin("n19", "zerg repo commit --removed core/gone.go --message \"删\" --yes", srcLed)
+		rc, out := adeCheckDir(d, map[string]bool{"gate": true, "repo": true}, l)
+		reported := false
+		for _, s := range out {
+			if strings.Contains(s, "只报告") && strings.Contains(s, "删除面") {
+				reported = true
+			}
+		}
+		if rc != 0 || !reported {
+			fails = append(fails, fmt.Sprintf("自检㉓ `--removed` 应读到件清单并落只报告，实测 rc=%d 报告=%v", rc, reported))
+		}
+	}
+	// ㉔㉕ —— **R5c 回执 ⟷ 仓史**（★ 新牙）。造一棵真 git 仓当夹具（`git init` + 一笔真提交）。
+	gitRepo := filepath.Join(tmp, "gitrepo")
+	gitSHA := ""
+	{
+		_ = os.MkdirAll(filepath.Join(gitRepo, "core"), 0o755)
+		_ = os.WriteFile(filepath.Join(gitRepo, "core", "x.go"), []byte("package x\n"), 0o644)
+		run := func(args ...string) error {
+			c := exec.Command("git", append([]string{"-C", gitRepo, "-c", "user.name=fixture", "-c", "user.email=f@x"}, args...)...)
+			return c.Run()
+		}
+		if err := run("init", "-q"); err != nil {
+			fails = append(fails, "自检㉔ 造不出 git 夹具：git init 失败")
+		} else if err := run("add", "-A"); err != nil {
+			fails = append(fails, "自检㉔ 造不出 git 夹具：git add 失败")
+		} else if err := run("commit", "-qm", "seed"); err != nil {
+			fails = append(fails, "自检㉔ 造不出 git 夹具：git commit 失败")
+		} else if b, err := exec.Command("git", "-C", gitRepo, "rev-parse", "HEAD").Output(); err == nil {
+			gitSHA = strings.TrimSpace(string(b))
+		}
+	}
+	if gitSHA != "" {
+		mkSha := func(sub, sha string) (string, *adePageLedger) {
+			d := mkdir(sub)
+			mk(d, "R-20260920T100500.json", good("R-20260920T100500", map[string]any{
+				"created_at": "2026-09-20T10:05:00+08:00",
+				"commits":    []any{sha},
+				"evidence":   []any{"zerg repo commit --only core/x.go --message \"x\" --yes"}}))
+			return d, &adePageLedger{ats: nil, file: nil, root: gitRepo} // 空件级账 ⇒ 只由 R5c 判
+		}
+		// ㉔ 负控：声称的提交在 git 里不存在 ⇒ rc=1 且点名那枚 sha
+		{
+			d, l := mkSha("n20", "deadbee0000")
+			rc, out := adeCheckDir(d, map[string]bool{"gate": true, "repo": true}, l)
+			named := false
+			for _, s := range out {
+				if strings.Contains(s, "R5c") && strings.Contains(s, "deadbee0000") {
+					named = true
+				}
+			}
+			if rc != 1 || !named {
+				fails = append(fails, fmt.Sprintf("自检㉔ 声称的提交不存在 ⇒ 应 rc=1 且点名 sha，实测 rc=%d 点名=%v", rc, named))
+			}
+		}
+		// ㉕ 正控：同形夹具，只把 sha 换成真存在的那一枚 ⇒ 不因 R5c 判红
+		{
+			d, l := mkSha("n21", gitSHA)
+			if rc, _ := adeCheckDir(d, map[string]bool{"gate": true, "repo": true}, l); rc != 0 {
+				fails = append(fails, fmt.Sprintf("自检㉕ 真存在的提交不得因 R5c 判红，实测 %d", rc))
+			}
+		}
+	}
+	// ㉖–㉘ —— **历史遗留豁免表**（逐条 · 带理由+到期日 · 到期即回红）。
+	// 三格共用同一张红夹具（同 ㉒ 的形态：`--only` ＋ 件级账无该件行 ⇒ R5a 红）。
+	baseW := func(p string, wv []map[string]any) {
+		obj := map[string]any{"cutover": "2026-01-01T00:00:00+08:00", "reason": "自检夹具",
+			"receipts": []any{"R-19700101T000000.json"}, "waivers": wv}
+		b, _ := json.Marshal(obj)
+		_ = os.WriteFile(p, b, 0o644)
+	}
+	waivePages := func() (string, *adePageLedger) {
+		_ = os.MkdirAll(filepath.Join(tmp, "core"), 0o755)
+		for _, f := range []string{"x.go", "y.go"} {
+			_ = os.WriteFile(filepath.Join(tmp, "core", f), []byte("package core\n"), 0o644)
+		}
+		d := mkdir("n22")
+		mk(d, "R-20260920T100000.json", good("R-20260920T100000", map[string]any{
+			"created_at": "2026-09-20T10:00:00+08:00", "evidence": []any{"zerg gate ls"}}))
+		mk(d, "R-20260920T120000.json", good("R-20260920T120000", map[string]any{
+			"created_at": "2026-09-20T12:00:00+08:00",
+			"evidence":   []any{"zerg repo commit --only core/x.go --message \"改\" --yes"}}))
+		mk(d, "R-20260920T130000.json", good("R-20260920T130000", map[string]any{
+			"created_at": "2026-09-20T13:00:00+08:00",
+			"evidence":   []any{"zerg repo commit --only core/x.go --message \"改\" --yes"}}))
+		p := filepath.Join(tmp, "n22-ledger.jsonl")
+		_ = os.WriteFile(p, []byte(fmt.Sprintf("{\"at\":%q,\"event\":\"edit\",\"file\":\"core/y.go\",\"mode\":\"replace\"}\n",
+			"2026-09-20T09:00:00+08:00")), 0o644)
+		return d, ledAt(p)
+	}
+	// ㉖ 正控：豁免表内且未到期 ⇒ 该条不进 rc ＋ **逐条印出 id 与到期日**
+	{
+		d, l := waivePages()
+		bl := filepath.Join(tmp, "baseline-w1.json")
+		baseW(bl, []map[string]any{{"receipt": "R-20260920T120000.json", "faces": []any{"R5a"},
+			"reason": "自检夹具：真直改但不可回溯", "evidence": "deadbee", "expires": "2999-12-31"}})
+		adeBaselinePathForTest = bl
+		adeTodayOverride = "2026-09-21"
+		rc, out := adeCheckDir(d, map[string]bool{"gate": true, "repo": true}, l)
+		adeBaselinePathForTest = ""
+		adeTodayOverride = ""
+		printed := false
+		for _, s := range out {
+			if strings.Contains(s, "历史遗留豁免") && strings.Contains(s, "2999-12-31") &&
+				strings.Contains(s, "R-20260920T120000.json") {
+				printed = true
+			}
+		}
+		// 130000 那页**不在**豁免表内 ⇒ 仍红（豁免是逐条，不是整类）
+		if rc != 1 || !printed {
+			fails = append(fails, fmt.Sprintf("自检㉖ 豁免在期 ⇒ 该条不进 rc 且须印出 id+到期日；表外页仍红 ⇒ 期望 rc=1，实测 rc=%d 印出=%v", rc, printed))
+		}
+	}
+	// ㉗ 负控：同一条豁免但**已到期** ⇒ 该条回红（fail-closed · 到期即红）
+	{
+		d, l := waivePages()
+		bl := filepath.Join(tmp, "baseline-w2.json")
+		baseW(bl, []map[string]any{{"receipt": "R-20260920T120000.json", "faces": []any{"R5a"},
+			"reason": "自检夹具：已到期", "evidence": "deadbee", "expires": "2026-09-20"}})
+		adeBaselinePathForTest = bl
+		adeTodayOverride = "2026-09-21" // 晚于到期日
+		rc, out := adeCheckDir(d, map[string]bool{"gate": true, "repo": true}, l)
+		adeBaselinePathForTest = ""
+		adeTodayOverride = ""
+		expired := false
+		red := false
+		for _, s := range out {
+			if strings.Contains(s, "已到期") {
+				expired = true
+			}
+			if strings.HasPrefix(s, "R5a") && strings.Contains(s, "R-20260920T120000.json") {
+				red = true
+			}
+		}
+		if rc != 1 || !expired || !red {
+			fails = append(fails, fmt.Sprintf("自检㉗ 豁免已到期 ⇒ 该条必须回红且印「已到期」，实测 rc=%d 到期行=%v 回红=%v", rc, expired, red))
+		}
+	}
+	// ㉘ 负控：豁免表**坏一条**（缺 reason / faces 空 / 到期日不成日期）⇒ 整张按读不出来处理 ⇒ 红（✗ 只跳坏条）
+	{
+		d, l := waivePages()
+		bl := filepath.Join(tmp, "baseline-w3.json")
+		baseW(bl, []map[string]any{
+			{"receipt": "R-20260920T120000.json", "faces": []any{"R5a"},
+				"reason": "自检夹具：这条是好的", "evidence": "deadbee", "expires": "2999-12-31"},
+			{"receipt": "R-20260920T130000.json", "faces": []any{"R5a"},
+				"reason": "", "evidence": "deadbee", "expires": "2999-12-31"}, // 缺理由 ⇒ 整表作废
+		})
+		adeBaselinePathForTest = bl
+		adeTodayOverride = "2026-09-21"
+		rc, out := adeCheckDir(d, map[string]bool{"gate": true, "repo": true}, l)
+		adeBaselinePathForTest = ""
+		adeTodayOverride = ""
+		anyWaived := false
+		for _, s := range out {
+			if strings.HasPrefix(s, "R5·历史遗留豁免（") {
+				anyWaived = true
+			}
+		}
+		if rc != 1 || anyWaived {
+			fails = append(fails, fmt.Sprintf("自检㉘ 豁免表坏一条 ⇒ 整表作废（不得只跳坏条），实测 rc=%d 仍生效=%v", rc, anyWaived))
+		}
+	}
 	if len(fails) > 0 {
 		fmt.Fprintf(stdout, "门⑬ 自检失败 %d 条：\n", len(fails))
 		for _, f := range fails {
@@ -1191,7 +1625,7 @@ func adeSelfTest(stdout io.Writer) int {
 		}
 		return 1
 	}
-	fmt.Fprintln(stdout, "门⑬ 自检全过：4 正控 + 14 负控 + 2 空转（成对负控）")
+	fmt.Fprintln(stdout, "门⑬ 自检全过：7 正控 + 19 负控 + 2 空转 = 28 格（成对负控 · 含件清单三形态 / R5c 回执⟷仓史 / 豁免表到期与坏表）")
 	return 0
 }
 

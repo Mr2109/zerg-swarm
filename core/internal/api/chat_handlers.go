@@ -458,6 +458,13 @@ func isValidAnswerBody(s string) bool {
 // 返回: (正文, 思考)
 func stripReasoningFromContent(result *chat.InferResult) (string, string) {
 	msgContent := normalizeChatContent(result.Content)
+	// 上游 finish_reason=length（输出上限截断）⇒ 正文必须带「已截断」标（2026-10-29）。
+	// 为什么在这里：这是**所有**落库正文的共同入口（工具循环路 / 非工具单发路都过它），
+	// 而「半句话」在改前是隐形的（实测 557 字符、断在半个词上、无任何标记）。
+	// 幂等：loopcore 已经打过标（工具循环路）时这里不会再打第二遍。
+	if loopcore.IsTruncatedFinish(result.Finish) {
+		msgContent = loopcore.AppendTruncationNote(msgContent)
+	}
 	msgReasoning := result.Reasoning
 	if msgReasoning != "" {
 		return msgContent, msgReasoning

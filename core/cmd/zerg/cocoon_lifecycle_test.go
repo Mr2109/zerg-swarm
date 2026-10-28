@@ -25,6 +25,7 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -866,16 +867,47 @@ func TestCocoonLsDoesNotListOrphans(t *testing.T) {
 //	③ ★ 反向：把一枚"真令牌"放进进程环境（ZERG_COCOON_TOKEN），整座茧目录 ＋ open 的
 //	   stdout/stderr 里**一处都不许出现它** —— 这是"真值不进茧"唯一能机检的形态；
 //	④ 契约没开这一段 ⇒ 一个 AI env 都不注入、茧目录里也没有 ai.token（安全侧）。
+//
+// ★★ 与宿主机彻底解耦（本件治的就是这个病）：`open` 的 AI 上游缺省指宿主 broker 的
+// `127.0.0.1:8092`，而模型未配置时 `cocoon.ResolveAI` 会**现读** `<上游>/v1/models`
+// ⇒ 那台机上 8092 有没有服务、开了几个模型、有没有 export `ZERG_AI_MODEL`，都能把这族
+// 判据翻红或翻绿（实测：1 个模型 ⇒ 注入面变红；≥2 个 ⇒ `open rc=1`「上游报了多个模型」；
+// export 了 ⇒ 红；8092 空着 ⇒ 绿）。⇒ 本件一律：env 先清（见 `ccLifeAISandbox`）＋
+// 上游换成**用例自建的桩**（随机端口 · 逐格给定响应 · 命中计数进断言）＋ 缺省地址那一格
+// 靠「模型由 env 钉住 ⇒ 探针之前就返回」做到零拨号。
 func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
-	const sentinel = "sk-REAL-TOKEN-MUST-NOT-LEAK-9f3a2b"
+	const sentinel = "sk-REA...3a2b"
 
 	// 把 [茧.ai] 插进最小契约（放在 [茧] 与 [[服务]] 之间）。
 	withAI := func(spec, ai string) string {
 		return strings.Replace(spec, "\n[[服务]]", "\n"+ai+"\n\n[[服务]]", 1)
 	}
+	// 假后端（本包内是**同一个**实例）——`Calls()` 是累加的，比对前先取长度快照。
+	fakeBackend := func(t *testing.T) *cocoon.FakeBackend {
+		t.Helper()
+		beI, err := cocoonBackendByName(cocoonBackendFake)
+		if err != nil {
+			t.Fatalf("取假后端: %v", err)
+		}
+		be, ok := beI.(*cocoon.FakeBackend)
+		if !ok {
+			t.Fatalf("假后端类型不符：%T", beI)
+		}
+		return be
+	}
 
 	t.Run("开了 AI：三个 env ＋ 占位符件 ＋ 真令牌 0 命中", func(t *testing.T) {
 		proj, root := ccLifeSetup(t)
+		ccLifeAISandbox(t)
+		// ★ 上游桩：恰好 1 个模型，名字**就是内置缺省** ⇒ open 的现读档与 inspect 的
+		//   跳过探测档落到同一个 id 上（两侧形状必须逐字相同）；桩的命中计数证明 open
+		//   真拨了它、而干跑与 inspect 一次都没拨。
+		stub := ccAIStubStart(t, http.StatusOK,
+			`{"object":"list","data":[{"id":"`+cocoon.DefaultCocoonAIModel+`"}]}`)
+		knob := strings.TrimPrefix(stub.URL, "http://")
+		t.Setenv(cocoon.EnvBrokerAddr, knob)
+		stubBase := "http://" + knob
+
 		aiSpec := withAI(ccLifeSpec, "[茧.ai]\nenabled = true")
 		// 契约 [环境] 里塞一个同名的 base：注入面必须盖掉它（否则契约能把茧指向任意 URL）。
 		aiSpec = strings.Replace(aiSpec, "[资源]", "[环境]\nZERG_AI_BASE = \"http://<cluster-ip>:9999\"\n\n[资源]", 1)
@@ -901,11 +933,19 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		if _, serr := os.Stat(root); !os.IsNotExist(serr) {
 			t.Fatalf("干跑必须零副作用（状态根 %s 都不该建），却存在（err=%v）", root, serr)
 		}
+		// ★ 干跑也不许拨上游（零副作用含网络面）：桩必须一次都没被拨。
+		if got := stub.HitCount(); got != 0 {
+			t.Fatalf("干跑拨了上游桩 %d 次（%s/v1/models）—— 干跑必须零副作用", got, stub.URL)
+		}
 
 		rc, out, errs := ccLifeRun(t, cmdCocoonOpen, []string{"cocoon", "open"}, []string{proj},
 			[]string{"id", "phase", "backend"}, nil)
 		if rc != exitOK {
 			t.Fatalf("open rc=%d（stdout=%q stderr=%s）", rc, out, errs)
+		}
+		// ★ 分支证据：open 的现读档**拨的就是本格的桩**（恰好一次），不是宿主机 8092。
+		if got := stub.HitCount(); got != 1 {
+			t.Fatalf("open 拨上游桩 %d 次，want 1（地址 %s）—— 现读档必须只拨本格的桩", got, knob)
 		}
 		rows := ccLifeRows(t, out)
 		if len(rows) != 1 {
@@ -915,14 +955,7 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		cdir := filepath.Join(root, id)
 
 		// ① 三个 env，值来自宿主真源（不是契约里那句 <cluster-ip>）
-		beI, err := cocoonBackendByName(cocoonBackendFake)
-		if err != nil {
-			t.Fatalf("取假后端: %v", err)
-		}
-		be, ok := beI.(*cocoon.FakeBackend)
-		if !ok {
-			t.Fatalf("假后端类型不符：%T", beI)
-		}
+		be := fakeBackend(t)
 		m, err := cocoon.Load(cocoon.MetaPath(cdir))
 		if err != nil {
 			t.Fatalf("读 meta: %v", err)
@@ -931,10 +964,14 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		if !ok {
 			t.Fatal("假后端没记下这次 Exec（判据无从落地）")
 		}
-		if got := last.Opts.Env["ZERG_AI_BASE"]; got != "http://"+cocoon.DefaultBrokerHTTPAddr {
-			t.Fatalf("ZERG_AI_BASE = %q，want 宿主缺省真源 http://%s（契约 [环境] 那句必须被盖掉）",
-				got, cocoon.DefaultBrokerHTTPAddr)
+		if got := last.Opts.Env["ZERG_AI_BASE"]; got != stubBase {
+			t.Fatalf("ZERG_AI_BASE = %q，want %q（宿主 broker 地址旋钮的真源；"+
+				"契约 [环境] 那句 <cluster-ip> 必须被盖掉）", got, stubBase)
 		}
+		if strings.Contains(last.Opts.Env["ZERG_AI_BASE"], "<cluster-ip>") {
+			t.Fatalf("契约 [环境] 的 base 盖过了注入面：%q", last.Opts.Env["ZERG_AI_BASE"])
+		}
+		// ★ 模型一格：桩报的就是内置缺省名 ⇒ 与 inspect 的跳过探测档逐字相同。
 		if got := last.Opts.Env["ZERG_AI_MODEL"]; got != cocoon.DefaultCocoonAIModel {
 			t.Fatalf("ZERG_AI_MODEL = %q，want %q", got, cocoon.DefaultCocoonAIModel)
 		}
@@ -976,8 +1013,8 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		if len(irows) != 1 {
 			t.Fatalf("inspect 该回一行：%s", out3)
 		}
-		if got := ccLifeCell(irows[0], "ai_base"); got != "http://"+cocoon.DefaultBrokerHTTPAddr {
-			t.Fatalf("inspect ai_base = %q，want http://%s（与 open 同一份形状）", got, cocoon.DefaultBrokerHTTPAddr)
+		if got := ccLifeCell(irows[0], "ai_base"); got != stubBase {
+			t.Fatalf("inspect ai_base = %q，want %q（与 open 同一份形状）", got, stubBase)
 		}
 		if got := ccLifeCell(irows[0], "ai_model"); got != cocoon.DefaultCocoonAIModel {
 			t.Fatalf("inspect ai_model = %q", got)
@@ -985,10 +1022,250 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		if env := ccLifeCell(irows[0], "ai_env"); !strings.Contains(env, "ZERG_AI_TOKEN_FILE=") {
 			t.Fatalf("inspect ai_env 少了令牌件那一项：%q", env)
 		}
+		// ★ inspect 是观察面：不探上游（桩的命中次数不许因为一次 inspect 又加一）。
+		if got := stub.HitCount(); got != 1 {
+			t.Fatalf("inspect 拨了上游桩（累计 %d 次，want 1）—— 观察面不该打上游", got)
+		}
+	})
+
+	// ★ 上游四格：open 的「现读 / 拒 / 回落」三支 ＋ inspect 的「永不拨上游」一支。
+	//   每一格的上游都由**本进程的桩**给定（或明文给一个没人听的端口），宿主机 8092 上
+	//   开着什么与本族判据无关。
+	t.Run("上游四格：一个模型 / 多个 / 500 / 拒连 ＋ 缺省地址档", func(t *testing.T) {
+		const liveModel = "cc-life-live-model"
+		// 缺省地址档钉的模型名：与内置缺省**不同**，这样「注入的是 env 那个名字」可分辨。
+		const pinnedModel = "cc-life-pinned-model"
+
+		type upCase struct {
+			name string
+			// prepare — 交出（写进 broker 地址旋钮的值、本格的桩；旋钮空串 ⇒ 走缺省 8092）。
+			prepare func(t *testing.T) (knob string, stub *ccAIStub)
+			// envModel — 写进 ZERG_AI_MODEL（空 = 不配置 ⇒ 走现读/回落那几支）。
+			envModel string
+			// wantRC — open 的退码。
+			wantRC int
+			// wantModel — 打开成功后注入的 ZERG_AI_MODEL（失败档不用）。
+			wantModel string
+			// wantInspectModel — inspect 的 ai_model（空 ⇒ 同 wantModel）。inspect 跳过探测
+			// ⇒ 模型未配置时它一律报内置缺省，这正是「两面对同一份契约各说各的真话」。
+			wantInspectModel string
+			// wantErrs — stderr 必含的子串（每条都是「这一支走对了」的证据）。
+			wantErrs []string
+			// wantHits — open＋inspect 跑完后桩被拨的次数（-1 ⇒ 本格没有桩）。
+			wantHits int
+		}
+		cases := []upCase{
+			{
+				// 负控 A（现读档的正控）：上游恰好一个模型 ⇒ 注入的就是**上游报回来的 id**。
+				// ★ 这一格是「注入面跟着现读走」的唯一证据：名字与内置缺省不同，读错就一定红。
+				name: "上游桩：正好 1 个模型 ⇒ 现读它（注入上游报的 id）",
+				prepare: func(t *testing.T) (string, *ccAIStub) {
+					s := ccAIStubStart(t, http.StatusOK,
+						`{"object":"list","data":[{"id":"`+liveModel+`"}]}`)
+					return strings.TrimPrefix(s.URL, "http://"), s
+				},
+				wantRC:           exitOK,
+				wantModel:        liveModel,
+				wantInspectModel: cocoon.DefaultCocoonAIModel,
+				wantHits:         1,
+			},
+			{
+				// 负控 B（多模型）：上游报 ≥2 个 ⇒ `ResolveAI` 拒（不猜），open 退 1 并点名候选。
+				// ★ 宿主机 8092 上开两个模型时现网就是这个形态 —— 本格把它钉成**可控的**判据。
+				name: "上游桩：≥2 个模型 ⇒ open 拒（点名候选 · 失败点在起服务之前）",
+				prepare: func(t *testing.T) (string, *ccAIStub) {
+					s := ccAIStubStart(t, http.StatusOK,
+						`{"object":"list","data":[{"id":"cc-life-a"},{"id":"cc-life-b"}]}`)
+					return strings.TrimPrefix(s.URL, "http://"), s
+				},
+				wantRC: exitFail,
+				wantErrs: []string{
+					// ★ 现读事实：上游回多个模型时 `ResolveAI` 走**错误**路径，降级明告
+					//   （含「请设 ZERG_AI_MODEL 指定其一」）留在 Advisories 里、没进 stderr —
+					//   错误串只说到「未配置指定」。这里按**实际形态**判，✗ 不替产品编话。
+					"多个模型", "cc-life-a", "cc-life-b", "未配置指定",
+					"未起服务", // 失败点必须在起服务之前（✗ 半成品落盘）
+				},
+				wantInspectModel: cocoon.DefaultCocoonAIModel,
+				wantHits:         1, // inspect 不许再加一次
+			},
+			{
+				// 负控 C（500）：非 2xx ⇒ 当「读不到」⇒ 回落内置并**明告**（静默回落是本件要消灭的格）。
+				name: "上游桩：500 ⇒ 当读不到，回落内置并明告",
+				prepare: func(t *testing.T) (string, *ccAIStub) {
+					s := ccAIStubStart(t, http.StatusInternalServerError, `{"error":"boom"}`)
+					return strings.TrimPrefix(s.URL, "http://"), s
+				},
+				wantRC:           exitOK,
+				wantModel:        cocoon.DefaultCocoonAIModel,
+				wantInspectModel: cocoon.DefaultCocoonAIModel,
+				wantErrs:         []string{"读不到", "500", cocoon.DefaultCocoonAIModel},
+				wantHits:         1,
+			},
+			{
+				// 负控 D（拒连）：连不上同样当「读不到」⇒ 回落内置并明告（明告里要点名拨的那个地址）。
+				name: "上游：连不上 ⇒ 当读不到，回落内置并明告",
+				prepare: func(t *testing.T) (string, *ccAIStub) {
+					return strings.TrimPrefix(ccAIDeadUpstream(t), "http://"), nil
+				},
+				wantRC:           exitOK,
+				wantModel:        cocoon.DefaultCocoonAIModel,
+				wantInspectModel: cocoon.DefaultCocoonAIModel,
+				wantHits:         -1,
+			},
+			{
+				// ★ 缺省地址档：旋钮清空 ⇒ base 必须是 broker 的缺省地址（同一个真源）；
+				//   模型由 env 钉住 ⇒ `ResolveAI` 在探针之前就返回 ⇒ **一个请求都不拨**。
+				//   这一格是「宿主 8092 上有没有服务都改变不了本判据」的结构性保证。
+				name:             "缺省地址档：旋钮清空 + 模型由 env 钉住 ⇒ base 回 8092，零拨号",
+				prepare:          func(t *testing.T) (string, *ccAIStub) { return "", nil },
+				envModel:         pinnedModel,
+				wantRC:           exitOK,
+				wantModel:        pinnedModel,
+				wantInspectModel: pinnedModel,
+				wantHits:         -1,
+			},
+		}
+
+		for _, c := range cases {
+			c := c
+			t.Run(c.name, func(t *testing.T) {
+				proj, root := ccLifeSetup(t)
+				ccLifeAISandbox(t)
+				knob, stub := c.prepare(t)
+				if knob != "" {
+					t.Setenv(cocoon.EnvBrokerAddr, knob)
+				}
+				if c.envModel != "" {
+					t.Setenv(cocoon.EnvAIModel, c.envModel)
+				}
+				wantBase := "http://" + cocoon.DefaultBrokerHTTPAddr
+				if knob != "" {
+					wantBase = "http://" + knob
+				}
+				aiSpec := withAI(ccLifeSpec, "[茧.ai]\nenabled = true")
+				if err := os.WriteFile(filepath.Join(proj, cocoon.SpecFileName), []byte(aiSpec), 0o644); err != nil {
+					t.Fatalf("写契约: %v", err)
+				}
+				t.Setenv(cocoonTokenEnv, sentinel)
+
+				be := fakeBackend(t)
+				before := len(be.Calls())
+
+				rc, out, errs := ccLifeRun(t, cmdCocoonOpen, []string{"cocoon", "open"}, []string{proj},
+					[]string{"id"}, nil)
+				if rc != c.wantRC {
+					t.Fatalf("open rc = %d，want %d\nstdout=%s\nstderr=%s", rc, c.wantRC, out, errs)
+				}
+				for _, sub := range c.wantErrs {
+					if !strings.Contains(errs, sub) {
+						t.Fatalf("stderr 少了这一支的证据 %q：%s", sub, errs)
+					}
+				}
+
+				var cdir string
+				var last cocoon.FakeExec
+				haveExec := false
+				if rc == exitOK {
+					if got := stub; got != nil && got.HitCount() != c.wantHits {
+						t.Fatalf("open 拨上游桩 %d 次，want %d", got.HitCount(), c.wantHits)
+					}
+					rows := ccLifeRows(t, out)
+					if len(rows) != 1 {
+						t.Fatalf("open --json 该回恰一行：%s", out)
+					}
+					cdir = filepath.Join(root, ccLifeCell(rows[0], "id"))
+					m, err := cocoon.Load(cocoon.MetaPath(cdir))
+					if err != nil {
+						t.Fatalf("读 meta: %v", err)
+					}
+					last, haveExec = be.LastExec(cocoon.Instance{ID: m.BackendInstance, Backend: cocoonBackendFake})
+					if !haveExec {
+						t.Fatal("假后端没记下这次 Exec（判据无从落地）")
+					}
+					// ① base 只认宿主真源；② 模型按本格的上游形态落地（逐字相同）。
+					if got := last.Opts.Env["ZERG_AI_BASE"]; got != wantBase {
+						t.Fatalf("ZERG_AI_BASE = %q，want %q", got, wantBase)
+					}
+					if got := last.Opts.Env["ZERG_AI_MODEL"]; got != c.wantModel {
+						t.Fatalf("ZERG_AI_MODEL = %q，want %q（上游形态：%s）", got, c.wantModel, c.name)
+					}
+				} else {
+					// ★ 失败档的三条：meta 落 failed（✗ 留在 starting）· 后端一步没动（未 Provision/
+					//   未起服务）· 占位符件已落但内容仍只有占位符（真令牌 0 命中）。
+					ents, derr := os.ReadDir(root)
+					if derr != nil || len(ents) != 1 {
+						t.Fatalf("失败档该恰好留一座茧目录（占位符件在算形状之前就落了）：ents=%v err=%v",
+							ents, derr)
+					}
+					cdir = filepath.Join(root, ents[0].Name())
+					m, lerr := cocoon.Load(cocoon.MetaPath(cdir))
+					if lerr != nil {
+						t.Fatalf("读 meta: %v", lerr)
+					}
+					if m.Phase != cocoon.PhaseFailed {
+						t.Fatalf("AI 形状算不出来时 meta.phase = %q，want %q", m.Phase, cocoon.PhaseFailed)
+					}
+					for _, call := range be.Calls()[before:] {
+						if strings.HasPrefix(call, "provision") || strings.HasPrefix(call, "exec ") {
+							t.Fatalf("AI 形状算不出来却动了后端：%s", call)
+						}
+					}
+				}
+
+				// 占位符件：内容恒为 `zerg-broker\n`（失败档也一样 —— 它先落、后算形状）。
+				tokFile := filepath.Join(cdir, cocoon.AITokenHostFileName)
+				if raw, rerr := os.ReadFile(tokFile); rerr != nil {
+					t.Fatalf("读令牌件: %v", rerr)
+				} else if string(raw) != "zerg-broker\n" {
+					t.Fatalf("令牌件内容 = %q，want %q", string(raw), "zerg-broker\n")
+				}
+				// 真令牌：整座茧目录与 open 的输出里 0 命中（每一格都带着 sentinel 跑）。
+				if leaks := ccLifeGrepTree(t, cdir, sentinel); len(leaks) > 0 {
+					t.Fatalf("真令牌出现在茧目录里：%v", leaks)
+				}
+				if strings.Contains(out, sentinel) || strings.Contains(errs, sentinel) {
+					t.Fatalf("真令牌出现在 open 的输出里：stdout=%q stderr=%q", out, errs)
+				}
+
+				// inspect：与 open 同一份形状；且**不探上游**（桩的命中次数不许因它增加）。
+				wantInspect := c.wantInspectModel
+				if wantInspect == "" {
+					wantInspect = c.wantModel
+				}
+				id := filepath.Base(cdir)
+				rc2, out2, errs2 := ccLifeRun(t, cmdCocoonInspect, []string{"cocoon", "inspect"}, []string{id},
+					[]string{"ai_base", "ai_model", "ai_env"}, nil)
+				if rc2 != exitOK {
+					t.Fatalf("inspect rc=%d（stderr=%s）", rc2, errs2)
+				}
+				irows := ccLifeRows(t, out2)
+				if len(irows) != 1 {
+					t.Fatalf("inspect 该回一行：%s", out2)
+				}
+				if got := ccLifeCell(irows[0], "ai_base"); got != wantBase {
+					t.Fatalf("inspect ai_base = %q，want %q（与 open 同一份形状）", got, wantBase)
+				}
+				if got := ccLifeCell(irows[0], "ai_model"); got != wantInspect {
+					t.Fatalf("inspect ai_model = %q，want %q（观察面跳过探测 ⇒ 未配置时恒内置）",
+						got, wantInspect)
+				}
+				if env := ccLifeCell(irows[0], "ai_env"); !strings.Contains(env, "ZERG_AI_TOKEN_FILE=") {
+					t.Fatalf("inspect ai_env 少了令牌件那一项：%q", env)
+				}
+				if stub != nil {
+					if got := stub.HitCount(); got != c.wantHits {
+						t.Fatalf("open＋inspect 共拨上游桩 %d 次，want %d（观察面不许拨上游）",
+							got, c.wantHits)
+					}
+				}
+			})
+		}
 	})
 
 	t.Run("没开 AI：一个 env 都不注入、不留令牌件", func(t *testing.T) {
 		proj, root := ccLifeSetup(t)
+		ccLifeAISandbox(t)
 		rc, out, errs := ccLifeRun(t, cmdCocoonOpen, []string{"cocoon", "open"}, []string{proj},
 			[]string{"id"}, nil)
 		if rc != exitOK {
@@ -1000,14 +1277,7 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		if _, serr := os.Stat(filepath.Join(cdir, cocoon.AITokenHostFileName)); !os.IsNotExist(serr) {
 			t.Fatalf("没开 [茧.ai] 却落了令牌件（err=%v）", serr)
 		}
-		beI, err := cocoonBackendByName(cocoonBackendFake)
-		if err != nil {
-			t.Fatalf("取假后端: %v", err)
-		}
-		be, ok := beI.(*cocoon.FakeBackend)
-		if !ok {
-			t.Fatalf("假后端类型不符：%T", beI)
-		}
+		be := fakeBackend(t)
 		m, err := cocoon.Load(cocoon.MetaPath(cdir))
 		if err != nil {
 			t.Fatalf("读 meta: %v", err)
@@ -1025,6 +1295,11 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 
 	t.Run("换了根：令牌件改走 ro 绑定 + 茧内固定落点", func(t *testing.T) {
 		proj, root := ccLifeSetup(t)
+		ccLifeAISandbox(t)
+		// ★ 上游桩：本格只看状态根里的形状，注入面照样由桩给（否则它会去拨宿主机 8092）。
+		stub := ccAIStubStart(t, http.StatusOK,
+			`{"object":"list","data":[{"id":"`+cocoon.DefaultCocoonAIModel+`"}]}`)
+		t.Setenv(cocoon.EnvBrokerAddr, strings.TrimPrefix(stub.URL, "http://"))
 		// rootfs 指一个真存在的目录（假后端不对它做任何事，只用来看命令面算出来的形状）。
 		img := filepath.Join(filepath.Dir(proj), "image-root")
 		if err := os.MkdirAll(img, 0o755); err != nil {
@@ -1045,8 +1320,7 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 		id := ccLifeCell(ccLifeRows(t, out)[0], "id")
 		cdir := filepath.Join(root, id)
 
-		beI, _ := cocoonBackendByName(cocoonBackendFake)
-		be := beI.(*cocoon.FakeBackend)
+		be := fakeBackend(t)
 		m, err := cocoon.Load(cocoon.MetaPath(cdir))
 		if err != nil {
 			t.Fatalf("读 meta: %v", err)
@@ -1087,6 +1361,25 @@ func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 			t.Fatalf("换根后茧内 socket=%q，want %q", got, cocoon.AISocketInJailPath)
 		}
 	})
+}
+
+// ccLifeAISandbox — 把 AI 注入面这一族用例与宿主机的 env 彻底解耦。
+//
+// ★ 为什么非钉不可（血的教训，见 `TestCocoonOpenInjectsAIPlaceholder` 的文件头）：
+//
+//	`open` 的 AI 上游缺省指宿主 `127.0.0.1:8092`，模型未配置时 `cocoon.ResolveAI` 会
+//	**现读** `<上游>/v1/models`；而 `ZERG_AI_MODEL` 一旦在宿主上 export，它就在探针之前
+//	直接返回那个名字。⇒ 绿/红取决于那台机上开没开服务，判据测的是宿主机而不是被测代码。
+//
+// 逐条：清掉 ① broker 的真上游（9400）② 茧内 base 的 env 级 ③ **模型 id（最关键）**
+// ④⑤ broker 地址的两个名字（新名优先、旧名兼容）—— 缺一个就等于给宿主机留一条级联真源。
+func ccLifeAISandbox(t *testing.T) {
+	t.Helper()
+	t.Setenv(cocoon.EnvAIUpstream, "")
+	t.Setenv(cocoonAIBaseEnv, "")
+	t.Setenv(cocoon.EnvAIModel, "")
+	t.Setenv(cocoon.EnvBrokerAddr, "")
+	t.Setenv(cocoon.EnvBrokerHTTPAddr, "")
 }
 
 // ccLifeGrepTree — 在一棵目录里逐件找 needle（二进制件也找）；返回命中件的相对路径。

@@ -511,6 +511,16 @@ func cmdAgentProbe(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("usage", "missing_target", "缺机器名")
 		return exitUsage
 	}
+	// ★ 2026-10-29：`--direct` 在本命令的用法串里是**裸形**（`[--direct]` = 布尔开关 · 地址取真源 = 名册，
+	//   见下面的 `dial_addr`）。解析面已改按**取值**收（只为 `agent ping` 那种 `<host:port>` 形态）⇒
+	//   本命令若给了值就必须**当场拒**：否则那个值会**静默落进 `inv.kv` 而无人读**（与 `--direct` 修掉的
+	//   那类「给的值被吞」逐字同型）。点名 + 用法错 2，✗ 不猜也不吞。
+	if v := strings.TrimSpace(inv.flagVal("--direct")); v != "" {
+		fmt.Fprintf(stderr, "%s: `agent probe --direct` 是**裸形开关**（不收地址：本命令的直达地址取自名册）；给的值 %q 无处落地 ⇒ 要用地址就 `%s agent ping <机器名> --direct <host:port>`\n",
+			progName, v, progName)
+		inv.setErr("usage", "value_not_accepted", "`agent probe --direct` 不收值")
+		return exitUsage
+	}
 	machine := inv.args[0]
 	o, rc := fleetMachine(inv, machine, stderr)
 	if rc != exitOK {

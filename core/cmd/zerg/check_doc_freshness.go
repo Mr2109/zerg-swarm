@@ -65,6 +65,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha1"
 	"encoding/json"
 	"fmt"
@@ -198,9 +199,9 @@ var cdfGates = map[string]cdfGate{
 		judge: "抽 [..](target) 与 ![..](target)；scheme:// / mailto: 分流外链；#x 归 D3；" +
 			"相对路径在 {引用文件目录, 仓根, 各模块根} 任一命中即过；目标是目录也必须存在；先 unquote 再判；" +
 			"判据用「树上真实路径字符串集合」比对，不用 os.path.exists（APFS 大小写不敏感会造假绿）",
-		rc0: "全部相对引用可解析",
+		rc0: "全部相对引用可解析（★ 空语料 / 全文 0 处 inline 链接语法的语料另落 **REPORT**：只报告、不进 rc —— 没有东西可判 ≠ 判过了没问题）",
 		rc1: "有断链（逐条 文件:行 → 目标）",
-		rc2: "语料清单为空（空转 ⇒ 不给结论，不绿）",
+		rc2: "缺件（声明的语料根不在盘 ⇒ 判据前提不成立）· 语料里**有** `](` 链接语法却一条都抽不出（解析器问题，✗ 不许脱）",
 		fix: "改引用或改文件名；**不改判据来消红**",
 	},
 	"d2": {
@@ -1207,7 +1208,16 @@ type cdfResult struct {
 	order    []string
 	findings []cdfFinding
 	notes    []string
-	errors   []string
+	// yields —— **scope 档位让权**的逐条说明（人面必须明写一行 · ✗ 静默变绿）。
+	// 只由 D4 的 devdocs 档「主仓文档树产物格」写入（见 cdfD4DevdocsYield）；与 notes 分列：
+	// notes 语义是「判不了 ⇒ 单列计数」，而让权语义是「本档不设该要求」⇒ 不可混进同一条前缀。
+	yields []string
+	// reports —— **REPORT（只报告 · 不进 rc）**的逐条说明：三态里的第四种落点「**没有东西可判**」。
+	// 与三者都不同：errors=判不了（rc=2）· 红=判过了有问题（rc=1）· 无红无错=判过了没问题；
+	// 「语料可证实为空 / 语料里根本没有可判材料」既不是「判过了没问题」也不是「判不了」⇒ 单列此面。
+	// 首用 = D1 的空语料 / 无 inline 链接语料（2026-10-29 devdocs 收口：没有东西可判 ≠ 判过了没问题）。
+	reports []string
+	errors  []string
 }
 
 func cdfNewResult(gate string, t *cdfTree) *cdfResult {
@@ -1319,17 +1329,90 @@ func cdfCorpusEmptyMsg(t *cdfTree) string {
 		"（公开树侧无 docs/ ⇒ 本 scope 为 BLOCKED、不适用；私有树正常判）", joined)
 }
 
+// ── D1 · 「没有东西可判」三态收口（2026-10-29 · devdocs 收口第 2 步）──────────────
+//
+// 病灶（实测）：devdocs 档的语料是 `Zerg-内部文档/项目文档/<版>` 整棵（3 篇 md），这 3 篇
+// **全文 0 处 inline 链接语法**（`](`）⇒ D1 走到「0 条相对引用」那一支、按「空转 ⇒ rc=2」
+// 报 BLOCKED ⇒ 整条 devdocs 链恒 rc=1。而这是**判据适用、但没有可判材料**，既不是
+// 「判过了没问题」（那要真判过），也不是「判不了」（缺件/配置缺失）。三态原则要求单列。
+//
+// 收口（只动 D1 · D2/D3/D4 一字未动）：
+//
+//	① 缺件：声明的语料根**不在盘** ⇒ rc=2（判据前提不成立 · 与 D2 的缺语料铁律同口径）
+//	② 语料可证实为空（根在盘 · 0 篇 md）            ⇒ **REPORT**（只报告 · 不进 rc）
+//	③ 语料非空但**全文 0 处** `](` 语法             ⇒ **REPORT**（没有可判材料）
+//	④ 语料里**有** `](` 却一条都抽不出相对引用      ⇒ rc=2（解析器问题 ⇒ ✗ 不许脱）
+//	⑤ 抽得出链接、但全落在不判类（外链/页内锚/绝对路径/占位符…）⇒ rc=2（照旧「空转」口径，本单不放宽）
+//
+// ★ 为什么②③不是放宽：它们都由**独立探针**证实（盘上 md 篇数 / 原文 `](` 处数），
+//
+//	不依赖被检验的那个解析器；而④正是「解析器坏了」的形态 —— 原文有材料、抽出来是 0
+//	⇒ 仍 BLOCKED。所以「一律脱掉这条判据」在这里不成立（见自检负控）。
+//
+// cdfD1CorpusRoots —— D1 语料面的根（与 cdfTree.walk 同口径：devdocs 档整棵根、其余按 config.corpus）。
+func cdfD1CorpusRoots(t *cdfTree) []string {
+	if t.scope == "devdocs" {
+		return []string{""}
+	}
+	return cdfStrList(t.cfg, "corpus")
+}
+
+// cdfD1CorpusMissingDirs —— 声明的语料根里**不在盘**的那些（只算「目录不存在 / 不是目录」；
+// 「在盘但 0 篇 md」不算缺件 —— 那是可证实的空语料，走 REPORT 支）。
+func cdfD1CorpusMissingDirs(t *cdfTree) []string {
+	out := []string{}
+	for _, c := range cdfD1CorpusRoots(t) {
+		if strings.TrimSpace(c) == "" {
+			// devdocs 档：根就是判据根本身（调用方已 stat 过 ⇒ 在盘）；空串也不能 Join 出「什么都没扫」
+			continue
+		}
+		d := filepath.Join(t.repo, filepath.FromSlash(c))
+		fi, err := os.Stat(d)
+		if err != nil || !fi.IsDir() {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// cdfD1RawLinkSyntax —— **原文**里 inline 链接语法（`](`）的处数与命中篇数。
+// ★ 独立探针：不经 cdfIterLinks（否则「解析器坏了」会被解析器自己判成「没有材料」）。
+func cdfD1RawLinkSyntax(t *cdfTree) (int, int) {
+	occ, files := 0, 0
+	for _, rel := range t.corpus {
+		n := strings.Count(t.text(rel), "](")
+		if n > 0 {
+			files++
+			occ += n
+		}
+	}
+	return occ, files
+}
+
 func cdfGateD1(t *cdfTree, args *cdfArgs) *cdfResult {
 	r := cdfNewResult("d1", t)
+	if miss := cdfD1CorpusMissingDirs(t); len(miss) > 0 {
+		r.errors = append(r.errors, fmt.Sprintf("语料根不在盘（缺件 · 判据前提不成立）⇒ 不给结论：%s",
+			strings.Join(miss, " · ")))
+		return r
+	}
 	if len(t.corpus) == 0 {
-		r.errors = append(r.errors, cdfCorpusEmptyMsg(t))
+		roots := "本档根（整棵）"
+		if rr := cdfD1CorpusRoots(t); len(rr) > 0 && rr[0] != "" {
+			roots = strings.Join(rr, " · ")
+		}
+		r.reports = append(r.reports, fmt.Sprintf("语料可证实为空（语料根 `%s` 在盘 · 扫到 0 篇 md）⇒ 没有可判材料", roots))
+		r.counted("REPORT·语料为空（篇数=0）", 1)
 		return r
 	}
 	r.counted("语料篇数", len(t.corpus))
+	parsedLinks := 0
 	for _, rel := range t.corpus {
 		dom := t.domain(rel)
 		text := t.text(rel)
-		for _, lk := range cdfIterLinks(text) {
+		links := cdfIterLinks(text)
+		parsedLinks += len(links)
+		for _, lk := range links {
 			cls, f, _ := cdfClassifyTarget(lk.tgt)
 			if cls == "外链" {
 				r.counted("外链（不判）", 1)
@@ -1419,7 +1502,25 @@ func cdfGateD1(t *cdfTree, args *cdfArgs) *cdfResult {
 		}
 	}
 	if r.counts["相对引用条目"] == 0 {
-		r.errors = append(r.errors, "该 scope 的语料里 0 条相对引用（空转 ⇒ 不给结论，沿用「缺件不许静默降级」纪律）")
+		raw, rawFiles := cdfD1RawLinkSyntax(t)
+		switch {
+		case raw > 0 && parsedLinks == 0:
+			// ④ 解析器问题：原文有链接语法、抽出来 0 条 ⇒ ✗ 不许脱（这是「判不了」，不是「没有材料」）
+			r.errors = append(r.errors, fmt.Sprintf(
+				"语料里 %d 处 `](` 链接语法（%d 篇 md），解析器却一条都抽不出来（解析器问题 ⇒ 不给结论；✗ 不按「没有可判材料」脱钩）",
+				raw, rawFiles))
+		case raw == 0:
+			// ③ 可证实没有可判材料：全文 0 处 inline 链接语法 ⇒ REPORT（只报告 · 不进 rc）
+			r.reports = append(r.reports, fmt.Sprintf(
+				"语料 %d 篇 md 全文 0 处 inline 链接语法（`](`）⇒ 没有可判材料（本 scope 的 %d 条 `文件:行` 引用归 D2）",
+				len(t.corpus), parsedLinks))
+			r.counted("REPORT·语料里 0 处链接语法（无可判材料）", 1)
+		default:
+			// ⑤ 抽得出链接、但全是外链/页内锚/绝对路径一类 ⇒ 照旧空转口径（本单不放宽）
+			r.errors = append(r.errors, fmt.Sprintf(
+				"该 scope 的语料里 0 条相对引用（抽出 %d 条链接、全部落在不判类 ⇒ 空转，沿用「缺件不许静默降级」纪律）",
+				parsedLinks))
+		}
 	}
 	return r
 }
@@ -2164,6 +2265,45 @@ func cdfGeneratorCliFace(key string) (func(io.Writer, io.Writer, []string) int, 
 	return fn, ok
 }
 
+// ── D4 · devdocs 档让权（scope 接线修正 · 2026-10-29 拍板 A）──────────────────────────
+//
+// 背景（跨门互斥 · 实测）：`doc-index` 的 `targets_glob: docs/项目文档/*/INDEX.md` 与
+// `targets_glob_alt: 项目文档/*/INDEX.md`（`alt_root: ../Zerg-内部文档`）都是按**主仓已发布文档树**
+// 写的；devdocs 档把判据根换成 `Zerg-内部文档/项目文档/<版本>`（checkDocFreshnessGateMain 的 devdocs
+// 分支）之后**继承了同一条 glob** ⇒ 主 glob 在开发文档树里 0 命中、alt 分支又拿**版本目录**当基准
+// 算 `../Zerg-内部文档` ⇒ 同样 0 命中 ⇒ 该格永远落到「未声明产物 ⇒ 缺件」= D4 恒 BLOCKED。
+// 而「在版本目录放一个 INDEX.md」又与门① N1（词干全大写）冲突 ⇒ 两道门互斥。
+//
+// 修法（A）：**按 scope 让权** —— 既不给 INDEX.md 开白名单，也不把 `judged==0` 一律当绿：
+//
+//	判据 = ① 本档确为 devdocs；② 该生成器**每一条** `targets_glob` 都以 `docs/项目文档/` 起头
+//	      （即「只说主仓文档树里的事」）；③ 调用方已保证主 glob 与 alt glob 都 0 命中。
+//
+// ⇒ 主仓档（main/wide/mirror）里 `scope != "devdocs"` 直接不成立：要求一字未动、产物照旧必须有。
+func cdfD4MainTreeDocGlob(pat string) bool {
+	p := strings.TrimPrefix(strings.TrimSpace(pat), "./")
+	return strings.HasPrefix(p, "docs/项目文档/")
+}
+
+// cdfD4DevdocsYield —— 该格是否**按 scope 让权**（调用方须已试过主 glob 与 alt glob 且 len(targets)==0）。
+// 返回 (是否让权, 人面那一行)；让权行**逐字含**「devdocs 档不设 <id> 产物要求（该 glob 属主仓文档树）」。
+func cdfD4DevdocsYield(scope string, g map[string]any) (bool, string) {
+	if scope != "devdocs" {
+		return false, ""
+	}
+	globs := cdfStrList(g, "targets_glob")
+	if len(globs) == 0 {
+		// 只声明 output 的格不走这条：它的产物路径是**显式件**，与文档树归属无关 ⇒ 照旧判缺件
+		return false, ""
+	}
+	for _, pat := range globs {
+		if !cdfD4MainTreeDocGlob(pat) {
+			return false, ""
+		}
+	}
+	return true, fmt.Sprintf("devdocs 档不设 %s 产物要求（该 glob 属主仓文档树）", cdfAnyStr(g, "id", "?"))
+}
+
 func cdfGateD4(t *cdfTree, args *cdfArgs) *cdfResult {
 	r := cdfNewResult("d4", t)
 	cfg := cdfSub(t.cfg, "d4")
@@ -2180,6 +2320,10 @@ func cdfGateD4(t *cdfTree, args *cdfArgs) *cdfResult {
 	defer os.RemoveAll(tmp)
 	r.counted("生成器条目", len(gens))
 	judged := 0
+	// nOptional —— 本档「该格已显式声明 optional:true」的格数（缺脚本 / 未声明产物 / 产物不在盘且 optional）。
+	// ★ 只服务下方 `judged==0` 的收口：让它**只**在「每一格要么是 devdocs 让权格、要么是显式可选格」时放行；
+	//   ✗ 不是「没判就绿」的通道（非可选格缺产物 / 非本地域 一律不给结论）。
+	nOptional := 0
 	for _, g := range gens {
 		gid := cdfAnyStr(g, "id", "?")
 		mode := cdfAnyStr(g, "mode", "stdout")
@@ -2216,19 +2360,34 @@ func cdfGateD4(t *cdfTree, args *cdfArgs) *cdfResult {
 		if (script != "" || cliKey != "") && !inprocOK && !scriptOnDisk {
 			if optional {
 				r.counted(fmt.Sprintf("[%s] 可选生成器缺脚本（单列）", gid), 1)
+				nOptional++
 				continue
 			}
 			r.errors = append(r.errors, fmt.Sprintf("[%s] 缺生成器脚本 %s（CLI 面 %s 亦未登记）⇒ 不给结论", gid, script, cliKey))
 			continue
 		}
 		if len(targets) == 0 {
+			// ★ devdocs 档让权（2026-10-29 拍板 A · scope 接线修正）：
+			//   `targets_glob: docs/项目文档/*/INDEX.md`（+ `targets_glob_alt`）描述的是**主仓已发布文档树**的产物；
+			//   devdocs 档把判据根换成 `Zerg-内部文档/项目文档/<版本>` 之后**继承了这条 glob** ⇒ 两支都必然 0 命中
+			//   ⇒ 该格永远落到下一行「未声明产物 ⇒ 缺件」= 把 D4 钉成 BLOCKED（跨门互斥：D4 要绿得在版本目录
+			//   放 INDEX.md，而门① N1 判死全大写词干）。⇒ **只这一格**按 scope 让权：devdocs 档不判它，
+			//   且在人面**明写一行**；主仓档（main/wide/mirror）一字未动、产物照样必须有。
+			//   ✗ 不开 INDEX.md 白名单；✗ 不把 judged==0 一律当绿（让权判据见 cdfD4DevdocsYield）。
+			if ok, line := cdfD4DevdocsYield(t.scope, g); ok {
+				r.yields = append(r.yields, line)
+				r.counted(fmt.Sprintf("[%s] devdocs 档让权（单列·不进退码）", gid), 1)
+				continue
+			}
 			if optional {
 				r.counted(fmt.Sprintf("[%s] 可选生成器未声明产物（单列）", gid), 1)
+				nOptional++
 				continue
 			}
 			r.errors = append(r.errors, fmt.Sprintf("[%s] 未声明产物，也没有 targets_glob ⇒ 缺件，不给结论", gid))
 			continue
 		}
+		judgedAtEntry := judged
 		for _, tg := range targets {
 			if _, err := os.Stat(filepath.Join(t.repo, filepath.FromSlash(tg))); err != nil {
 				r.counted(fmt.Sprintf("[%s] 产物不存在（单列）", gid), 1)
@@ -2332,9 +2491,21 @@ func cdfGateD4(t *cdfTree, args *cdfArgs) *cdfResult {
 					strings.Count(committed, "\n"), strings.Count(rebuilt, "\n"), first,
 					cdfClip(cdfLineAt(committed, first), 70), cdfClip(cdfLineAt(rebuilt, first), 70), cdfAnyStr(g, "fix", "重跑生成器")), dom)
 		}
+		if judged == judgedAtEntry && optional {
+			// 该格声明了产物，却一个也没判成（产物不在盘 / 全在非本地域）—— 只有**显式 optional:true** 才计入
+			nOptional++
+		}
 	}
 	if judged == 0 && len(r.errors) == 0 {
-		r.errors = append(r.errors, "0 个可比对产物（缺件/全在非本地域）⇒ 不给结论")
+		// ★ 收紧后的收口（2026-10-29）：`judged==0` **不一律当绿**（那是把闸弄哑）。放行只有一种形态 ——
+		//   「每一格要么是 **devdocs 让权格**、要么是 **显式 optional 格**」，且确有让权格；
+		//   让权原因早前已逐条写进 r.yields（人面明写一行）⇒ 不是静默变绿。
+		//   其余任何形态（main 档 / devdocs 档但有一格非可选却缺产物或全在非本地域）照旧「不给结论」。
+		if t.scope == "devdocs" && len(r.yields) > 0 && len(r.yields)+nOptional == len(gens) {
+			r.counted("devdocs 档·可比对产物 0（全部格为让权/显式可选·见让权行）", 1)
+		} else {
+			r.errors = append(r.errors, "0 个可比对产物（缺件/全在非本地域）⇒ 不给结论")
+		}
 	}
 	r.counted("可比对产物数", judged)
 	return r
@@ -2403,9 +2574,23 @@ func cdfPrintResult(w io.Writer, r *cdfResult, args *cdfArgs, elapsed float64) i
 			fmt.Fprintf(w, "  ⛔ 不给结论：%s\n", e)
 		}
 	}
+	if len(r.yields) > 0 {
+		// ★ 让权行：**明写一行**（✗ 静默变绿）—— 语义是「本档不设该要求 · 属 scope 接线」，
+		//   不是「判不了」（因此不复用 notes 的前缀，见 cdfResult.yields 的注释）。
+		for _, y := range r.yields {
+			fmt.Fprintf(w, "  · %s\n", y)
+		}
+	}
 	if len(r.notes) > 0 {
 		for _, n := range r.notes {
 			fmt.Fprintf(w, "  · 判不了（单列计数，不当结论）：%s\n", n)
+		}
+	}
+	// ★ REPORT 面（只报告 · 不进 rc）：与「让权（本档不设该要求）」/「判不了」都不同 ——
+	//   这里是「判据适用、但没有可判材料」⇒ 必须**明写一行**（✗ 静默变绿、✗ 折成 BLOCKED）。
+	if len(r.reports) > 0 {
+		for _, rp := range r.reports {
+			fmt.Fprintf(w, "  · 只报告（REPORT · 不进 rc）：%s\n", rp)
 		}
 	}
 	keys := make([]string, 0, len(r.counts))
@@ -2744,7 +2929,46 @@ func cdfCmdSelfTest(w io.Writer, args *cdfArgs) int {
 	_ = os.MkdirAll(filepath.Join(r3, "docs"), 0o755)
 	t = cdfNewTree(r3, cdfBaseCfg(r3), "main", false, false, "")
 	res = cdfGateD1(t, args)
-	check("缺件（空语料）rc=2", res.rc() == 2, strconv.Itoa(res.rc()))
+	// ★ 2026-10-29 三态收口：语料根在盘、0 篇 md ⇒ **可证实的空语料** ⇒ REPORT（只报告 · 不进 rc），
+	//   ✗ 不再是 rc=2（那是把「没有东西可判」当「判不了」）。人面必须明写一行，✗ 静默变绿。
+	hasEmptyReport := false
+	for _, rp := range res.reports {
+		if strings.Contains(rp, "语料可证实为空") {
+			hasEmptyReport = true
+		}
+	}
+	check("空语料（docs/ 在盘 · 0 篇 md）⇒ REPORT rc=0 且人面明写一行", res.rc() == 0 && hasEmptyReport,
+		fmt.Sprintf("(%d, %v, %v)", res.rc(), res.reports, res.errors))
+	r3c := filepath.Join(tmp, "d1nolinks")
+	cdfMkroot(map[string]string{"docs/a.md": "纯文字，没有链接。\n", "docs/b.md": "# b\n"}, r3c)
+	t = cdfNewTree(r3c, cdfBaseCfg(r3c), "main", false, false, "")
+	res = cdfGateD1(t, args)
+	hasNoMatReport := false
+	for _, rp := range res.reports {
+		if strings.Contains(rp, "0 处 inline 链接语法") {
+			hasNoMatReport = true
+		}
+	}
+	check("语料非空但全文 0 处 `](` ⇒ REPORT rc=0（没有可判材料 ≠ 判过了没问题）",
+		res.rc() == 0 && hasNoMatReport, fmt.Sprintf("(%d, %v, %v)", res.rc(), res.reports, res.errors))
+	r3d := filepath.Join(tmp, "d1unparsable")
+	// 目标里带空格 ⇒ 正则抽不出（cdfReInlineLink 的目标不许含空白）⇒ 原文有 `](`、解析 0 条
+	cdfMkroot(map[string]string{"docs/a.md": "[坏](有 空格.md)\n"}, r3d)
+	t = cdfNewTree(r3d, cdfBaseCfg(r3d), "main", false, false, "")
+	res = cdfGateD1(t, args)
+	hasParserErr := false
+	for _, e := range res.errors {
+		if strings.Contains(e, "解析器") && strings.Contains(e, "抽不出来") {
+			hasParserErr = true
+		}
+	}
+	check("负控·语料里有 `](` 却抽不出（解析器问题）⇒ rc=2（✗ 不许按「没有材料」脱钩）",
+		res.rc() == 2 && hasParserErr, fmt.Sprintf("(%d, %v)", res.rc(), res.errors))
+	r3e := filepath.Join(tmp, "d1onlyext")
+	cdfMkroot(map[string]string{"docs/a.md": "[外](https://example.com/x.md)\n"}, r3e)
+	t = cdfNewTree(r3e, cdfBaseCfg(r3e), "main", false, false, "")
+	res = cdfGateD1(t, args)
+	check("抽得出链接但全落不判类（只有外链）⇒ 仍 rc=2（本单不放宽）", res.rc() == 2, fmt.Sprintf("(%d, %v)", res.rc(), res.errors))
 	r3b := filepath.Join(tmp, "d1nodocs")
 	_ = os.MkdirAll(r3b, 0o755)
 	t = cdfNewTree(r3b, cdfBaseCfg(r3b), "main", false, false, "")
@@ -2889,7 +3113,7 @@ func cdfCmdSelfTest(w io.Writer, args *cdfArgs) int {
 	}
 	check("缺语料·**仓内**引用不跟着进 BLOCKED（`core/nope.py:1` 仍判红·文件不存在）", innerOK,
 		fmt.Sprintf("%v", cdfKindTargets(rs)))
-	cdfMkroot(map[string]string{"项目文档/" + cdfFixtureVerDir + "/x.md": "l1\nl2\nl3\nl4\n"}, filepath.Join(tmp2, "Zerg-docs"))
+	cdfMkroot(map[string]string{"项目文档/" + cdfFixtureVerDir + "/x.md": "l1\nl2\nl3\nl4\n"}, filepath.Join(tmp2, "Zerg-内部文档"))
 	res2 := cdfGateD2(cdfNewTree(sx, cdfBaseCfg(sx), "main", false, false, ""), args)
 	rrs := res2.reds()
 	pairOK := res2.counts["不给结论·仓外根不在盘"] == 0 && len(rrs) == 1 && strings.HasPrefix(rrs[0].target, "core/nope.py")
@@ -3085,6 +3309,73 @@ func cdfCmdSelfTest(w io.Writer, args *cdfArgs) int {
 		}
 	}
 	check("负控：两个根都找不到的脚本 ⇒ 仍报「缺脚本」", hasMissScript, fmt.Sprintf("%v", res2b.counts))
+
+	// ---------- D4 · devdocs 档让权（scope 接线修正 · 2026-10-29 拍板 A）----------
+	// 三件事一起判：① devdocs 档让权且**人面明写一行** ② 同一夹具改 main 档**仍必红点名**
+	// ③ 让权**只认**「主仓文档树 glob」，别的 0 命中照样不给结论。
+	fmt.Fprintf(w, "[D4] devdocs 档让权（主仓文档树产物格）· 与 main 档成对\n")
+	dev := filepath.Join(tmp, "d4yield")
+	cdfMkroot(map[string]string{"总览.md": "# 总览\n"}, dev)
+	genDocIdx := func() map[string]any {
+		return map[string]any{"id": "doc-index", "mode": "out-flag", "cli": "doc-index-gen",
+			"targets_glob":     []any{"docs/项目文档/*/INDEX.md"},
+			"targets_glob_alt": []any{"项目文档/*/INDEX.md"}, "alt_root": "../Zerg-内部文档"}
+	}
+	cy := cdfBaseCfg(dev)
+	cy["d4"] = map[string]any{"generators": []any{genDocIdx()}}
+	ry := cdfGateD4(cdfNewTree(dev, cy, "devdocs", false, false, main), args)
+	noMissProd := true
+	for _, e := range ry.errors {
+		if strings.Contains(e, "未声明产物") {
+			noMissProd = false
+		}
+	}
+	check("D4 devdocs 档：主仓文档树产物格 ⇒ 让权（rc=0 · 不再「未声明产物」）",
+		ry.rc() == 0 && noMissProd, fmt.Sprintf("(%d, %v, %v)", ry.rc(), ry.errors, ry.counts))
+	check("D4 devdocs 档：让权在**人面那一行**逐字（该 glob 属主仓文档树）",
+		len(ry.yields) == 1 && ry.yields[0] == "devdocs 档不设 doc-index 产物要求（该 glob 属主仓文档树）",
+		fmt.Sprintf("%v", ry.yields))
+	var yb bytes.Buffer
+	cdfPrintResult(&yb, ry, args, 0)
+	check("D4 devdocs 档：让权行真出现在人读面（走 cdfPrintResult ⇒ 非静默变绿）",
+		strings.Contains(yb.String(), "\n  · devdocs 档不设 doc-index 产物要求（该 glob 属主仓文档树）\n"),
+		fmt.Sprintf("%q", yb.String()))
+	// 成对负控①：**同一夹具 · 同一生成器 · 只改判仓档位（main）** ⇒ 要求照旧，必红且点名
+	rmy := cdfGateD4(cdfNewTree(dev, cy, "main", false, false, ""), args)
+	rmyHit := false
+	for _, e := range rmy.errors {
+		if strings.Contains(e, "[doc-index] 未声明产物") {
+			rmyHit = true
+		}
+	}
+	check("D4 main 档：同一缺产物夹具**仍必红并点名 [doc-index]**（让权只属 devdocs 档）",
+		rmy.rc() == 2 && rmyHit && len(rmy.yields) == 0, fmt.Sprintf("(%d, %v)", rmy.rc(), rmy.errors))
+	// 负控②：devdocs 档但 glob **不是**主仓文档树 ⇒ 不让权（照旧缺件不给结论）
+	cn := cdfBaseCfg(dev)
+	cn["d4"] = map[string]any{"generators": []any{map[string]any{"id": "docsx", "mode": "out-flag",
+		"cli": "doc-index-gen", "targets_glob": []any{"docs/其他/*.md"}}}}
+	rn := cdfGateD4(cdfNewTree(dev, cn, "devdocs", false, false, main), args)
+	rnHit := false
+	for _, e := range rn.errors {
+		if strings.Contains(e, "[docsx] 未声明产物") {
+			rnHit = true
+		}
+	}
+	check("D4 devdocs 档负控：非主仓文档树 glob 0 命中 ⇒ **不让权**（仍「未声明产物」rc=2）",
+		rn.rc() == 2 && len(rn.yields) == 0 && rnHit, fmt.Sprintf("(%d, %v, %v)", rn.rc(), rn.errors, rn.yields))
+	// 负控③：devdocs 档「有让权格」+「一格非可选却一个也判不成」⇒ **仍不给结论**（judged==0 不一律当绿）
+	cm := cdfBaseCfg(dev)
+	cm["d4"] = map[string]any{"generators": []any{genDocIdx(), map[string]any{"id": "hard", "mode": "out-flag",
+		"cli": "doc-index-gen", "output": "publish/docs/NOPE.md"}}}
+	rm2 := cdfGateD4(cdfNewTree(dev, cm, "devdocs", false, false, main), args)
+	rm2Hit := false
+	for _, e := range rm2.errors {
+		if strings.Contains(e, "0 个可比对产物") {
+			rm2Hit = true
+		}
+	}
+	check("D4 devdocs 档负控：非可选格无产物 ⇒ 即便有让权格也**照旧不给结论**（不是「没判就绿」）",
+		rm2.rc() == 2 && rm2Hit, fmt.Sprintf("(%d, %v)", rm2.rc(), rm2.errors))
 
 	// ---------- 豁免表「登记过期」（缺口 GAP-20260926-136）----------
 	fmt.Fprintf(w, "[豁免表] 登记过期（dead entry）自检\n")

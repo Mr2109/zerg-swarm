@@ -14,8 +14,12 @@ func cmdtable_chat() []*command {
 		// 形态 = **薄壳**（打请求 + 渲染）：语义全在服务端（`core/internal/api/chat_handlers.go` ·
 		// `core/internal/chat/**`），壳里**一个字都不重写**（§0 第一原则 · §9.1 第 3 条）；
 		// 实现件 = `core/cmd/zerg/family_chat.go`（本族的 HTTP 出口 / 事件读法 / 错误分档全在它里）。
-		// ★ ✗ **不登记**（`O-5`/`O-6` 已给理由）：`send-tool` / `regenerate` / `message_edit` / `search`
-		//   —— 真敲它们是「未知命令」（退码 2），✗ 不是「有登记无实现」。
+		// ★ ✗ **不登记**（`O-5`/`O-6` 已给理由）：`send-tool`
+		//   —— 真敲它是「未知命令」（退码 2），✗ 不是「有登记无实现」。
+		// ★ **2026-10-28 订正**（`GAP-20261028-01…08`）：`O-5` 当初不接的 `regenerate` / `message_edit` /
+		//   `search` 三枚**已补登**（同批再补 `model` / `rename` / `pin` / `archive` / `compact-reset` 五枚
+		//   —— UI 早就打得着、CLI 没有 ⇒ 缺口账 8 项一次性补齐）。`send-tool` **仍不登记**（`O-6` 未翻）。
+		//   ⇒ 本族 path 数 16 → **24**（= 上面 16 条 ＋ 本节 8 条）。
 		// ★ 裸 `zerg chat`（交互 REPL 入口 · §5.5 ①）—— **2026-10-17 Mr2109 拍定：登记裸条 · 按 TTY 分流**
 		//   （本条**订正**同批早先那句「裸条归 T9 ⇒ 不登记 ⇒ 否则 +8 ≠ 255」）：
 		//   **有 TTY ⇒ 进 REPL**（骨架归 T9）· **无 TTY ⇒ 退 2 ＋ 提示走 stderr** · **`--help` ⇒ rc=0**；
@@ -25,7 +29,7 @@ func cmdtable_chat() []*command {
 		{
 			path:    []string{"chat"},
 			kind:    "Chat",
-			summary: "对话正门：**裸跑按 TTY 分流**（有 TTY ⇒ 进交互 REPL · 无 TTY ⇒ 退 2 ＋ 提示）· 7 条子命令见下行（§5.5 ①）",
+			summary: "对话正门：**裸跑按 TTY 分流**（有 TTY ⇒ 进交互 REPL · 无 TTY ⇒ 退 2 ＋ 提示）· 19 条子命令见下行（§5.5 ①）",
 			usage:   "zerg chat [--session <会话id> | --new] [<子命令>]",
 			arity:   "any",
 			args:    []string{"子命令（裸跑 = 交互 REPL · 无 TTY ⇒ 退 2）"},
@@ -154,6 +158,105 @@ func cmdtable_chat() []*command {
 			args:    []string{"别名"},
 			fields:  chatAliasRmFields,
 			run:     cmdChatAliasRm,
+		},
+		// ---- `zerg chat` 会话/消息管理面（**八条** · 2026-10-28 · `GAP-20261028-01…08`）----
+		// ★ 为什么这八条现在才补：UI（`ui/src/api.rs` 的 16 个 `chat_*_async`）早就能打 `/api/chat/*` 的
+		//   这批能力，而 CLI `chat` 族只有 11 条子命令 ⇒ **UI 有、CLI 没有 = 8 项**（缺口账 GAP-20261028-01…08
+		//   逐条对应：model / regenerate / rename / pin / archive / search / compact-reset / edit）。
+		//   本节把**已注册**的端点补成同形的 CLI 正门 —— ✗ 不新造端点、✗ 不直连 SQLite、✗ 不另开后端
+		//   （端点清单见 `core/internal/api/chat_handlers.go:190-205` 的 `RegisterChatRoutes`）。
+		// ★ 形状与上面 11 条**逐字同款**：`path/kind/summary/usage/arity/args/fields/endpoint/run` 九格齐、
+		//   `--json <字段>` 走同一处 `selectJSON`/`selectJSONList` 出口、退码取既有表（`exitCodeOf`）。
+		// ★ 写面（model/regenerate/rename/pin/archive/compact-reset/edit）都**回读确认**：服务端多数端点
+		//   只回 `{"ok":true}`（`UpdateTitle`/`UpdateModel`/`SetPinned` 现读实据）⇒ 回执成功不等于生效，
+		//   故落一次 `GET /sessions/{id}` 或比对响应里的回显，**不符即 8（不给结论）**，✗ 不假绿。
+		{
+			path:     []string{"chat", "model"},
+			kind:     "ChatModel",
+			summary:  "看/切会话的模型（`POST /{id}/model` · 不给 `--model` 就只报当前值 · 同值不写 · 写后回读确认）",
+			usage:    "zerg chat model [<id>] [--session <id>] [--model <模型名>] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"会话 id（完整 id · 可省 —— 与 `--session`/`--last` 二选一）"},
+			fields:   chatModelFields,
+			endpoint: "POST /api/chat/sessions/{id}/model（读回 GET /api/chat/sessions/{id}）",
+			run:      cmdChatModel,
+		},
+		{
+			path:     []string{"chat", "regenerate"},
+			kind:     "ChatRegenerate",
+			summary:  "回卷到末条用户消息（`POST /{id}/regenerate` 软删其后消息 —— 端点**不重跑**，重跑接着 `chat send`）",
+			usage:    "zerg chat regenerate [<id>] [--session <id>] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"会话 id（完整 id · 可省 —— 与 `--session`/`--last` 二选一）"},
+			fields:   chatRegenerateFields,
+			endpoint: "POST /api/chat/sessions/{id}/regenerate",
+			run:      cmdChatRegenerate,
+		},
+		{
+			path:     []string{"chat", "rename"},
+			kind:     "ChatRename",
+			summary:  "改会话标题（`POST /{id}/title` · `--title` 必给 · 写后回读确认标题逐字落地）",
+			usage:    "zerg chat rename [<id>] [--session <id>] --title <新标题> [--json <字段>]",
+			arity:    "any",
+			args:     []string{"会话 id（完整 id · 可省 —— 与 `--session`/`--last` 二选一）"},
+			fields:   chatRenameFields,
+			endpoint: "POST /api/chat/sessions/{id}/title（读回 GET /api/chat/sessions/{id}）",
+			run:      cmdChatRename,
+		},
+		{
+			path:     []string{"chat", "pin"},
+			kind:     "ChatPin",
+			summary:  "固定/取固会话（`POST /{id}/pinned` · `--off` 取固 · 写后回读确认 pinned 真值）",
+			usage:    "zerg chat pin [<id>] [--session <id>] [--off] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"会话 id（完整 id · 可省 —— 与 `--session`/`--last` 二选一）"},
+			fields:   chatPinFields,
+			endpoint: "POST /api/chat/sessions/{id}/pinned（读回 GET /api/chat/sessions/{id}）",
+			run:      cmdChatPin,
+		},
+		{
+			path:     []string{"chat", "archive"},
+			kind:     "ChatArchive",
+			summary:  "归档/取消归档会话（`POST /{id}/archive` · `--off` 取消 · 归档后 `chat ls` 默认隐藏 · 写后回读确认）",
+			usage:    "zerg chat archive [<id>] [--session <id>] [--off] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"会话 id（完整 id · 可省 —— 与 `--session`/`--last` 二选一）"},
+			fields:   chatArchiveFields,
+			endpoint: "POST /api/chat/sessions/{id}/archive（读回 GET /api/chat/sessions/{id}）",
+			run:      cmdChatArchive,
+		},
+		{
+			path:     []string{"chat", "search"},
+			kind:     "ChatSearch",
+			summary:  "全文搜会话消息（`GET /api/chat/search?q=` · FTS5 · 服务端固定 50 条上限 ⇒ `--limit` 是**本地**截尾）",
+			usage:    "zerg chat search <关键字> [--limit N] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"关键字（FTS5 查询串 · 少于 3 字的 CJK 走服务端 LIKE 降级）"},
+			fields:   chatSearchFields,
+			endpoint: "GET /api/chat/search",
+			run:      cmdChatSearch,
+		},
+		{
+			path:     []string{"chat", "compact-reset"},
+			kind:     "ChatCompactReset",
+			summary:  "重置会话的压缩冷却/硬熔断（`POST /{id}/compact-reset` · 手动恢复入口 · 回执带冷却/熔断现状）",
+			usage:    "zerg chat compact-reset [<id>] [--session <id>] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"会话 id（完整 id · 可省 —— 与 `--session`/`--last` 二选一）"},
+			fields:   chatCompactResetFields,
+			endpoint: "POST /api/chat/sessions/{id}/compact-reset",
+			run:      cmdChatCompactReset,
+		},
+		{
+			path:     []string{"chat", "edit"},
+			kind:     "ChatEdit",
+			summary:  "改一条消息的正文（`PATCH /api/chat/messages/{mid}` · 服务端同步 FTS · 本版**不**截断其后消息）",
+			usage:    "zerg chat edit <mid> --text <新内容> [--json <字段>]",
+			arity:    "any",
+			args:     []string{"消息 id（**数字** id，见 `chat show` 的 message_id 列）"},
+			fields:   chatEditFields,
+			endpoint: "PATCH /api/chat/messages/{mid}",
+			run:      cmdChatEdit,
 		},
 	}
 }

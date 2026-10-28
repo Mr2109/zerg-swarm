@@ -53,8 +53,8 @@ func cmdtable_build() []*command {
 			machine: machineHostName,
 			danger:  &dangerSpec{dangerD3, "主机名", "重编制品（自举档 `--only cli` 只写 bin/zerg 一件；**换件档会覆盖 bin/ 里的在跑制品** · 底层 Go 真身 scripts/build/cmd/zerg-build-all/main.go）", "GAP-20261005-39 · family_build.go:279 自印「危险档：D3」· §17.2 ③ 建环", true, dangerScopeSystem},
 			opened:  true,
-			summary: "重编制品（**自举档已开放**：`--only cli` 只写 bin/zerg 一件；换件档/发布档仍未开放）",
-			usage:   "zerg build all [--node <机>] [--only cli] [--dry-run | --confirm=<主机名> --yes]",
+			summary: "重编制品（**自举档已开放**：`--only cli` 只写 bin/zerg 一件；换件档/发布档仍未开放）。自举档另可 `--sync-build-info`：重编后同批把记录 `bin/build-info.json` 的 `build_time` 前移、重算 `src_fp` 全套（只配 `--only cli`）",
+			usage:   "zerg build all [--node <机>] [--only cli [--sync-build-info]] [--dry-run | --confirm=<主机名> --yes]",
 			run:     cmdBuildPassthrough,
 		},
 		{

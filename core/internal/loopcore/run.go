@@ -32,6 +32,22 @@ func appendReasoning(acc, round string) string {
 
 func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[string]any, d Deps) *Result {
 	res := &Result{}
+	// C-1/C-2（2026-10-29）：交付正文的两枚事实位 ＋ 唯一写入口。
+	// deliver —— 只有**模型真写出正文**的出口才调它（覆盖 = 新交付，草稿标与截断标随之重算）：
+	//   · draftPending=false：这一发写出了正文 ⇒ 先前被闸下的草稿已被它替换（不再是草稿）；
+	//   · truncated=本发是否 length：交付判定**跟着最后一发**，不是「曾经截断过就永远标」。
+	// 为什么要有这个唯一入口：改前正文有 6 处 `res.Content = …` 直写，每处都得自己记得
+	// 「上游是 length 吗 / 草稿还算不算数」⇒ 漏一处就是一次丢稿或一次静默截断（见 truncation.go 文件头）。
+	var (
+		draftPending bool
+		truncated    bool
+	)
+	deliver := func(content, finish string) {
+		res.Content = content
+		res.Finish = finish
+		draftPending = false
+		truncated = IsTruncatedFinish(finish)
+	}
 	// T1.3 观测（会话级结论）：用 defer 在**全部**返回路径上收口 —— 一处接线覆盖所有终局
 	// （自然收尾/轮数用尽/墙钟/超时/坏格式/守卫升级/推理失败），且不改任何一条既有 return 的语义：
 	// 只**读** res 上报事实，不抛错、不阻塞、不参与判定（叶包 best-effort，见 internal/behaviorobs）。
@@ -115,6 +131,25 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// GAP-20261018-23：预算唯一解析点（Config.MaxRounds 是默认值，ZERG_MAX_ROUNDS 可覆盖；
 	// 不设那一格 ⇒ 与改前「≤0 ⇒ 10」逐字同）。
 	maxRounds := roundBudget(cfg.MaxRounds)
+
+	// ── C-1/C-2（2026-10-29）：收尾两枚标注 —— 一处覆盖**全部**返回路径（含 `res.Err` 早退）──
+	// 为什么用 defer（与上面 T1.3 观测 / B6 引用校验同一纪律）：本函数有 9 个 `return res`，
+	// 逐出口改必漏；旧版「草稿只在循环尾巴补回」正是漏在**中途出口**上（实测 DB 留过 content=""）。
+	// LIFO：本 defer 注册**晚于**上面那条引用校验 defer ⇒ 先跑，于是这两枚标落在终局说明**之前**。
+	defer func() {
+		if truncated {
+			if strings.TrimSpace(res.Content) == "" {
+				// 零正文 + 截断（额度被思考吃光）：没有正文可标，但**必须**让「截断」可见 ——
+				// 否则它与「模型没查到」在库里同形（实测 content="" 的会话就是这么白掉的）。
+				res.Content = TruncationOnlyNote()
+			} else {
+				res.Content = AppendTruncationNote(res.Content)
+			}
+		}
+		if draftPending {
+			res.Content = AppendDraftKeptNote(res.Content)
+		}
+	}()
 	nowFn := d.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -239,7 +274,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 实测（chat_20261017_152630_13f8d2）：工具方向全对、exit_kind=natural，正文却是「下一步打算」。
 	// forcedOnce 是「已经补过一轮」的事实位 —— 补过之后**一律照旧收尾**，绝不在收尾处造死循环。
 	forcedOnce := false
-	planFallback := "" // 被闸下的那份「打算」（补轮空产出时退回它，不丢已有内容）
+	// C-2（2026-10-29）：**被闸下的稿**不再寄存在这里等尾巴补回（旧 planFallback）。
+	// 现在草稿一直留在 res.Content 里，下面两个事实位只记「它成没成稿 / 是不是被截断」。
+	// draftPending —— res.Content 目前是「被 forced_answer 判为打算」的草稿（未成稿）；
+	// truncated   —— res.Content 来自 finish_reason=length 的那一发（上游输出上限截断）。
 	// GAP-20261018-06：这条提示只服务**一发请求** —— 记下它该在哪一轮被送出，
 	// 那一发推理一回来就立刻从 msgs 里剥掉（0 = 当前没有待送出的提示）。
 	forcedHintRound := 0
@@ -332,8 +370,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				mid = mid[:i]
 			}
 			res.Reasoning = appendReasoning(res.Reasoning, appendReasoning(result.Reasoning, mid))
+		} else if strings.TrimSpace(result.Content) != "" {
+			deliver(result.Content, result.Finish)
+			res.Reasoning = appendReasoning(res.Reasoning, result.Reasoning)
 		} else {
-			res.Content = result.Content
+			// 空正文**不覆盖**已有稿：旧版这里无条件 `res.Content = result.Content`，把被
+			// forced_answer 闸下的草稿抹成 ""，只剩「走到循环尾巴」那条路能补回来（实测丢稿）。
 			res.Reasoning = appendReasoning(res.Reasoning, result.Reasoning)
 		}
 		res.Usage.TotalTokens += result.TotalTokens
@@ -373,17 +415,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			// （该提示的来源标注与跨轮清理见 GAP-20261018-06：正文首句声明「系统提示 · 不是用户的新要求」，
 			// 且只服务注入它的那一发请求。）
 			if forcedOnce {
-				if strings.TrimSpace(res.Content) == "" && planFallback != "" {
-					res.Content = planFallback // 补轮空产出 ⇒ 退回上一轮正文（宁可给「打算」也不给空）
-				}
-				// GAP-20261017-15（P0）：补轮之后**仍然零正文** ⇒ 不得记 natural。
-				// natural 的语义是「已交付终答」（顶部 FinalAnswer 判据同此口径：ExitKind=="natural" && 正文非空）；
-				// 实测 chat_20261017_161924_71a510 就落过「零调用 + 空正文 + natural」——CLI 侧一切正常，
-				// 用户拿到的却什么都没有（连"我没查到"都没有）。这里改记 no_conclusion：非自然终局 ⇒
-				// 下面第⑤段的四终局说明会把「退出原因」写进产出（报白），观测面也据此不判 FinalAnswer。
-				if strings.TrimSpace(res.Content) == "" {
-					// 只改 ExitKind（观测面/CLI 侧据此报白）；**不**给空产出加料——
-					// 既有契约「空产出 ⇒ 原样返回（不崩不加料）」由 output_claims_test 钉着。
+				// 判据换成**本发自己的正文**（result.Content）：res.Content 在补轮空产出时
+				// 仍是上一步留下的草稿 —— 旧版拿它判「有没有结论」，于是把草稿当成终答记 natural。
+				if strings.TrimSpace(result.Content) == "" {
+					// GAP-20261017-15（P0）：补轮之后**仍然零正文** ⇒ 不得记 natural。
+					// natural 的语义是「已交付终答」；这里交付的是被闸下的草稿（带 draft_not_final 标，
+					// 见 truncation.go）或什么都没有（那就照旧空产出原样返回、只改 ExitKind 报白）。
 					res.ExitKind = "no_conclusion"
 					return res
 				}
@@ -392,9 +429,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			if need, why := NeedsForcedAnswer(result.Content); need {
 				forcedOnce = true
-				planFallback = result.Content
-				// 这一轮正文**不算交付**：从 Content 挪进 Reasoning（过程不丢，但不当结果给用户）
-				res.Content = ""
+				// C-2（2026-10-29）：草稿**留在 res.Content**（旧版抹成 "" 寄存在 planFallback 里等尾巴补，
+				// 中途出口就丢了）。这里只打两个事实位：未成稿 + 这一发是不是被截断。
+				draftPending = strings.TrimSpace(result.Content) != ""
+				truncated = IsTruncatedFinish(result.Finish)
+				res.Finish = result.Finish // 观测面如实带出（这一发的收尾原因就是当前交付的口径）
+				// 这一轮正文**不算交付**：过程同样进 Reasoning（过程不丢，但不当结果给用户）
 				res.Reasoning = appendReasoning(res.Reasoning, result.Content)
 				emit("loop_hint", mustJSON(map[string]any{"kind": "forced_answer", "why": why}))
 				// GAP-20261018-06：注入**下一发**才看得见的提示，并记下它只服务那一轮 ——
@@ -514,7 +554,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					// 收尾轮——不带工具让它总结
 					final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil)
 					if ferr == nil {
-						res.Content = final.Content
+						deliver(final.Content, final.Finish)
 						res.Reasoning = appendReasoning(res.Reasoning, final.Reasoning)
 						res.Usage.TotalTokens += final.TotalTokens
 					}
@@ -530,7 +570,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				msgs = append(msgs, map[string]any{"role": "user", "content": "（连续多次空参数调用。请把到目前为止获得的信息整理成最终回答——信息不足就说明没找到——绝不编造。）"})
 				final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil)
 				if ferr == nil {
-					res.Content = final.Content
+					deliver(final.Content, final.Finish)
 					res.Usage.TotalTokens += final.TotalTokens
 				}
 				res.ExitKind = "empty_args"
@@ -584,18 +624,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			res.Usage.TotalTokens += final.TotalTokens
 			res.Reasoning = appendReasoning(res.Reasoning, final.Reasoning)
-			res.Content = final.Content
+			deliver(final.Content, final.Finish)
 			if len(final.ToolCalls) > 0 {
 				// 补轮仍请求工具 ⇒ **不执行、不再补**（否则就是死循环）⇒ 正文退回已有内容并标明原因
 				res.Content = AppendTerminalNote(forcedTextOnlyContent(final.Content, carry), ForcedTextOnlyNote())
 			}
 			break
 		}
-	}
-	// GAP-20261017-12：补轮之后若因别的终局（轮数用尽等）落在这里而 Content 是空的，
-	// 退回被闸下的那份正文 —— 补轮不该让用户拿到的比补之前更少。
-	if strings.TrimSpace(res.Content) == "" && planFallback != "" {
-		res.Content = planFallback
 	}
 	if res.ExitKind == "" {
 		res.ExitKind = "max_rounds"

@@ -55,6 +55,11 @@ const usage = `用法: go run ./cmd/zerg-build-all [旗标]（与 scripts/build/
   --public      UI 用 --no-default-features（对齐公开快照形态）
   --no-sign     跳过 codesign（非 macOS / 调试）
   --only-cli    只出命令面 bin/zerg（薄壳开发用）
+  --sync-build-info  只配 --only-cli：把 bin/build-info.json 的 build_time 前移到本趟时刻
+                ＋ 同批重算 src_fp 全套（src_fp / src_fp_files / src_fp_names_sha256 /
+                src_fp_names_files ＋ 清单件 build-info.src-fp-names.txt）
+                ＋ 写 synced{at,reason,from} 留痕；version/commit/origin 与未知键一字不动。
+                不给这枚旗标 ⇒ --only-cli 行为逐字节不变（记录一个字节未动）
   --only-core   只出主控 bin/zerg-core（换件专用）
   --only-compat 只出兼容层 bin/zerg-compat（回滚前置校验用）
   --only-agentd 只出子端 bin/zerg-agentd（子端换件专用）
@@ -78,6 +83,15 @@ type buildInfo struct {
 	// 明写「回退：制品无 src_fp」（✗ 不许静默 —— 静默 = 让人以为内容面已判过）。老键一字不动。
 	SrcFP      string `json:"src_fp,omitempty"`
 	SrcFPFiles int    `json:"src_fp_files,omitempty"`
+	// SrcFPNamesSHA256 / SrcFPNamesFiles —— 输入面**清单**（P4b · 2026-10-29 · 口径见 `src_fp.go`）：
+	// `src_fp` 只记摘要与件数，**记不下「该是哪 915 件」** ⇒ 门74 在索引物化树
+	// （`repo commit --only` 的 `.zerg-gate-idx-*`，只带索引里的件）少一件时无法分辨
+	// 「物化器没带」与「输入面真删」，只能报假红（件数 914 ≠ 记录 915）。
+	// ⇒ 清单单独落一件 `bin/build-info.src-fp-names.txt`（`<blob sha>	<路径>`，按路径升序），
+	// 这里只记**它的 sha256** 与件数（`build-info.json` 被 shell / 升级器整读，不塞 900+ 行数组）。
+	// `omitempty`：清单算不出 ⇒ 不写假值，门74 明写「回退：记录无清单」。老键一字不动。
+	SrcFPNamesSHA256 string `json:"src_fp_names_sha256,omitempty"`
+	SrcFPNamesFiles  int    `json:"src_fp_names_files,omitempty"`
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -110,7 +124,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var (
 		dist, noUI, public, noSign                bool
 		onlyCLI, onlyCore, onlyCompat, onlyAgentd bool
-		repoRootOverride                          string
+		// syncBuildInfo —— `--sync-build-info`：只配 `--only-cli`（见 sync_build_info.go 文件头）。
+		// ★ 缺省 false ⇒ 旗标不给时本件行为**逐字节不变**（`--only-cli` 仍不写记录）。
+		syncBuildInfo    bool
+		repoRootOverride string
 	)
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -124,6 +141,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			noSign = true
 		case "--only-cli":
 			onlyCLI = true
+		case "--sync-build-info":
+			syncBuildInfo = true
 		case "--only-core":
 			onlyCore = true
 		case "--only-compat":
@@ -159,6 +178,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// `--dist` 与 `--only-agentd` 靶子自相矛盾（--dist 的边界逐字是「只落 bin/ 的那三件一个都不产」）。
 	if dist && onlyAgentd {
 		fmt.Fprintln(stderr, "✗ --dist 与 --only-agentd 互斥（--dist 只写 dist/<版本>/、不产也不签 bin/ 的部署件）⇒ 用法错")
+		return 64
+	}
+	// `--sync-build-info` 只配 `--only-cli`（它不是「顺手也同步一下」的万能开关）：
+	//
+	//	· 全量档本来就会**整份重写**记录（build_time + src_fp 全套 + commit/origin 都是本趟现算）
+	//	  ⇒ 再给这枚旗标是同义反复，且会把「记录是本趟全量档写的」冒充成「被前移过」（`synced` 留痕骗人）；
+	//	· `--only-core` / `--only-compat` / `--only-agentd` 按设计**不写记录**（各档自印「其余制品与
+	//	  build-info.json 一个字节未动」）⇒ 给这枚旗标等于「想改记录却没那个档的口子」；
+	//	· 猜谁优先就一定会有人以为「我给的是 A 档、它偷偷按 B 档写了」⇒ 一律**拒跑**（用法错 64）。
+	if syncBuildInfo && !onlyCLI {
+		fmt.Fprintln(stderr, "✗ --sync-build-info 只配 --only-cli 档（它只前移 bin/build-info.json 的 build_time ＋ 同批重算 src_fp 全套；其它档不写记录 / 全量档本就整份重写）⇒ 用法错")
 		return 64
 	}
 	buildUI := !noUI
@@ -316,6 +346,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if onlyCLI {
 		sign.One(sign.Resolve(signOn, tmpdir, logf), coreOut("zerg"), logf)
+		// ── `--sync-build-info`（只配本档 · 2026-10-29）─────────────────────────────
+		// ★ 位置：**构建之后**（本趟 `bin/zerg` 已按本趟 `build_time/src` 编出）、**成功收尾之前**。
+		//   记录必须与本趟制品的 `build_time` 对齐（门74 面B 的「同代」前提），所以只能在这里。
+		// ★ 不给旗标 ⇒ 这一段整个跳过 ⇒ `--only-cli` 行为与改前**逐字节相同**（记录一个字节未动）：
+		//   `--only-cli` 的原设计就是「只写 bin/zerg 一件」，本旗标是**显式开启的第二件事**。
+		if syncBuildInfo {
+			if rc := syncBuildInfoRecord(root, out, buildTime, stdout, stderr); rc != 0 {
+				fmt.Fprintln(stderr, "!! --sync-build-info 未完成 ⇒ 本次**不宣告成功**（bin/zerg 已重编，但记录没对齐：照旧那一枚 build_time ⇒ 门74 面B 会回退时点面）")
+				return rc
+			}
+			fmt.Fprintf(stdout, "✅ 构建完成（--only-cli --sync-build-info：只写 bin/zerg ＋ 就地前移 %s 的 build_time、同批重算 src_fp 全套；其余制品一个字节未动）\n",
+				zgb.RelTo(root, filepath.Join(out, "build-info.json")))
+			fmt.Fprintf(stdout, "   %-14s %d 字节\n", "zerg", sizeOf(coreOut("zerg")))
+			return 0
+		}
 		fmt.Fprintln(stdout, "✅ 构建完成（--only-cli：只写 bin/zerg；其余制品与 build-info.json 一个字节未动）")
 		fmt.Fprintf(stdout, "   %-14s %d 字节\n", "zerg", sizeOf(coreOut("zerg")))
 		return 0
@@ -484,18 +529,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 	//	  （`-tags commit=…,build_time=…`；读法 `zerg version --build-info`）。
 	// ★ `src_fp`（P4 · 2026-10-28）：全量档在写记录之前**现读制品输入面**逐件取 blob sha 作内容摘要。
 	//   算不出 ⇒ **不写该键 + 明写告警**（门74 面B 据此回退 mtime，且输出必带「回退：制品无 src_fp」）。
-	srcFP, srcFPN, srcFPErr := computeSrcFingerprint(root)
+	// ★ `src_fp_names_*`（P4b · 2026-10-29）：同一趟再落**清单件**（`build-info.src-fp-names.txt`）。
+	//   算不出 / 写不出 ⇒ 只丢这两枚指针（`src_fp` 照写），告警明写「门74 将回退：记录无清单」。
+	//   ★ 顺序：**先写清单、再写记录** —— 反序会出现「指针在、件不在」的悬空记录。
+	fpDetail, srcFPErr := computeSrcFPDetail(root)
+	srcFP, srcFPN := "", 0
+	namesSHA, namesN := "", 0
 	if srcFPErr != nil {
 		fmt.Fprintf(stderr, "⚠️ src_fp 算不出（%v）⇒ build-info.json **不写** src_fp；门74 面B 将回退 mtime 并明写「回退：制品无 src_fp」\n", srcFPErr)
-		srcFP, srcFPN = "", 0
+	} else {
+		srcFP, srcFPN = fpDetail.FP, fpDetail.Files
+		nsha, n, werr := writeSrcFPNames(filepath.Dir(coreOut("build-info.json")), fpDetail)
+		if werr != nil {
+			fmt.Fprintf(stderr, "⚠️ 输入面清单写不出（%v）⇒ build-info.json **不写** src_fp_names_*；门74 面B 将明写「回退：记录无清单」（只能比整串摘要 · 判树缺件与内容变化分不开）\n", werr)
+		} else {
+			namesSHA, namesN = nsha, n
+		}
 	}
-	if err := writeBuildInfo(coreOut("build-info.json"), version, sha, buildTime, origin, srcFP, srcFPN); err != nil {
+	if err := writeBuildInfo(coreOut("build-info.json"), version, sha, buildTime, origin, srcFP, srcFPN, namesSHA, namesN); err != nil {
 		fmt.Fprintf(stderr, "❌ 写 build-info.json 失败：%v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "   📝 build-info.json: version=%s commit=%s origin=%s\n", version, sha, originOrUnknownWord(origin))
 	if srcFP != "" {
 		fmt.Fprintf(stdout, "   📝 build-info.json: src_fp=%s（输入面 %d 件 · 内容指纹 · 门74 面B 比它不比 mtime）\n", srcFP, srcFPN)
+	}
+	if namesSHA != "" {
+		fmt.Fprintf(stdout, "   📝 build-info.json: src_fp_names_sha256=%s（清单 %d 件 ⇒ %s · 门74 面B 按它逐件取判树的内容）\n",
+			namesSHA, namesN, srcFPNamesFileName)
 	}
 
 	// ── GAP-20260927-311：全量收口四件互检（fail-closed）────────────────────────
@@ -724,11 +785,12 @@ func originOrUnknownWord(origin string) string {
 	return origin
 }
 
-func writeBuildInfo(path, version, sha, buildTime, origin, srcFP string, srcFPFiles int) error {
+func writeBuildInfo(path, version, sha, buildTime, origin, srcFP string, srcFPFiles int, namesSHA string, namesFiles int) error {
 	b, err := json.MarshalIndent(buildInfo{
 		Version: version, Commit: sha, BuildTime: buildTime, Origin: origin,
 		BuilderHost: zgb.UnameOS() + "/" + zgb.UnameArch(),
 		SrcFP:       srcFP, SrcFPFiles: srcFPFiles,
+		SrcFPNamesSHA256: namesSHA, SrcFPNamesFiles: namesFiles,
 	}, "", "  ")
 	if err != nil {
 		return err

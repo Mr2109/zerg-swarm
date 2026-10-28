@@ -26,7 +26,22 @@
 // `O-12` 只认**完整**会话 id（✗ 不调 `session-resolve` 解析）· `O-16` `--last` ✗ 不默认按 cwd，
 // 加 `--last-in-cwd` 收紧 · `O-14` 生成中回车默认 `queue`（**REPL 键位面 · 归 T9**，本件不落）·
 // `O-7` Go × 非全屏行式（**REPL/TUI 骨架归 T9** —— 本件 = 命令壳，7 条子命令逐条可脚本化）。
+
+// ★ **2026-10-28 订正（`GAP-20261028-01…08` · 本件第二批）：`O-5` 那三条 + 五条 UI 有 CLI 没有的**
 //
+//	UI（`ui/src/api.rs` 的 16 个 `chat_*_async`）能打的 `/api/chat/*` 面比 CLI 宽 **8 项**
+//	⇒ 本件补登 `model` / `regenerate` / `rename` / `pin` / `archive` / `search` / `compact-reset` /
+//	`edit` 八条子命令（实现见本文件中段「会话/消息管理面」那一节）。三条不变：
+//
+//	· **端点不新造**（`chat_handlers.go:190-205` 现读清单，逐条对得上）；
+//	· **不直连 SQLite**（`chat.db` 只有服务端写）；
+//	· **写面回读确认**（`POST /model|/title|/pinned|/archive` 只回 `{"ok":true}` ⇒ 一律再 GET 一次比对，
+//	  不符 ⇒ 8 · 见 `chatWriteNotEffective`）。
+//
+//	`send-tool`（`O-6`）**仍未接**；`chat edit --truncate`（服务端有、要动 `main.go` 名字表）**未开**，
+//	⇒ 截断其后消息这一档由 `chat regenerate` 承担；`chat regenerate` **不替用户打第二轮**
+//	（`--send` 这类组合旗标未开：它要动 `main.go` 名字表，而那是共享热件）。
+
 // ★ **2026-10-17 新拍定（Mr2109）· 裸 `zerg chat` 按 TTY 分流**（它**作废**了「裸条归 T9 ⇒ 不登记」）：
 //
 //	· **有 TTY** ⇒ 裸跑**进 REPL**（骨架归 T9 · 入口落点 = 本件的 `chatEnterREPL`）；
@@ -64,6 +79,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -176,7 +192,7 @@ func chatNormalizeSessionRef(s string) (string, bool) {
 func cmdChatRoot(inv *invocation, stdout, stderr io.Writer) int {
 	if len(inv.args) > 0 {
 		return chatReportErr(inv, stderr, "usage", "not_a_chat_action",
-			fmt.Sprintf("`zerg chat %s` 不是本族的动作 —— 子命令：new · ls · send · show · abort · steer · rm · ask · alias set|ls|rm（族级帮助：`%s help chat`）",
+			fmt.Sprintf("`zerg chat %s` 不是本族的动作 —— 子命令：new · ls · send · show · abort · steer · rm · ask · alias set|ls|rm · model · regenerate · rename · pin · archive · search · compact-reset · edit（族级帮助：`%s help chat`）",
 				inv.args[0], progName),
 			exitCodeOf("usage"))
 	}
@@ -184,7 +200,7 @@ func cmdChatRoot(inv *invocation, stdout, stderr io.Writer) int {
 	// 进 REPL 只会立刻读到 EOF ⇒ 与「无 TTY」同一档收口（同 rc 2 · 同一句提示）。
 	if !inv.tty || !isTTYFile(os.Stdin) {
 		return chatReportErr(inv, stderr, "usage", "subcommand_required",
-			"非交互（无 TTY）下裸跑 `zerg chat` 没有意义：请加子命令（`zerg chat new|ls|send|show|abort|steer|rm|ask|alias`），或进 TTY 使用交互模式",
+			"非交互（无 TTY）下裸跑 `zerg chat` 没有意义：请加子命令（`zerg chat new|ls|send|show|abort|steer|rm|ask|alias|model|regenerate|rename|pin|archive|search|compact-reset|edit`），或进 TTY 使用交互模式",
 			exitCodeOf("usage"))
 	}
 	return chatEnterREPL(inv, stdout, stderr)
@@ -949,6 +965,20 @@ func chatToolCallJSON(o jsonObj) string {
 // ---- `chat show` -------------------------------------------------------------------------
 
 // chatShowFields —— `--json` 可取字段（§5.4 扁平化：逐条消息一行 + 会话面重复列）。
+//
+// ★★ **字段名以本表为准**（`GAP-20261029-03`）：本表 ＋ 下面两处 `row := map[string]string{…}`
+// 的**键名**是全命令唯一真源，两处必须逐字一致 —— `marshalObjectRegistered` 对「在册但本行
+// **缺键**」是**整键略去**（不报错、不补空串）⇒ 表里有、row 里没填，`--json` 就**静默消失**
+// （这正是本缺口的形态：「说有却没有」，人面/行式面照旧出正文，机器面那一整格不见）。
+//
+//	· 正文一律叫 `content`（✗ 不叫 `body` / `reply` / `answer` / `message`）—— 与主控
+//	  `chat.Message` 的 `json:"content"`（`core/internal/chat/chat_message.go:18`）**同源同名**；
+//	· 思考叫 `reasoning`（同上那条 struct 的 `json:"reasoning"`）；
+//	· 窗口面（`--window`）的历史名 `text` **保留**，但它恒等于 `content`（同一局部量，见下）；
+//	· 会话面重复列（`session_id`/`title`/`source`/`message_count`）只在**有该格**的那一档出现。
+//
+// ⇒ 今后加/改字段的定式：① 先改本表 ② 再改 row 构造处的键 ③ 补一格
+// `TestChatShowJSONContentMatchesPlainView` 的断言（人面 ⟷ 机器面**逐字节**比）。
 var chatShowFields = []string{"session_id", "title", "model", "source", "message_count",
 	"message_id", "role", "content", "reasoning", "active", "timestamp", "tool_calls",
 	"text", "around_id", "limit"}
@@ -987,16 +1017,25 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		if rc := chatCall(inv, newClient(), http.MethodGet, path, "", &resp, stderr); rc != exitOK {
 			return rc
 		}
+		// ★★ `GAP-20261029-03`：窗口端点回的是**一整块已渲染的窗口正文**（`text` 一格），
+		//   ✗ 不是逐条消息数组 ⇒ 本档只有**一条** row。正文必须同时落进 `content`：
+		//   ① `content` 是 `--json` 面取正文的**唯一权威名**（与逐条消息档同名同义）；
+		//   ② 两个键取**同一个局部量** `blk`（✗ 各取一次 `resp[...]`）⇒ `--json content`
+		//     与人面/行式面（打的就是 `blk`）**逐字节同源**；
+		//   ③ 缺了 `content` 会**静默消失**（`marshalObjectRegistered` 对缺键是整键略去）——
+		//      修前 `--json role,content` 在本档只出 `items:[{}]`，正是这一格没填。
+		blk := cell(resp["text"])
 		row := map[string]string{
 			"session_id": sid,
-			"text":       cell(resp["text"]),
+			"text":       blk, // 窗口面历史名 —— 恒等于 content（同一局部量）
+			"content":    blk, // 权威名（GAP-20261029-03）
 			"around_id":  cell(resp["around_id"]),
 			"limit":      cell(resp["limit"]),
 		}
 		if inv.jsonGiven {
 			return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
 		}
-		fmt.Fprintln(stdout, row["text"])
+		fmt.Fprintln(stdout, blk)
 		return exitOK
 	}
 	var resp jsonObj
@@ -1208,6 +1247,450 @@ func cmdChatRm(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%s\n", sid)
 	fmt.Fprintf(stderr, "%s: 会话 %s 已删（deleted=%s）—— 硬删，不可逆\n", progName, sid, orDash(row["deleted"]))
+	return exitOK
+}
+
+// ---- `chat model` · `chat regenerate` · `chat rename` · `chat pin` · `chat archive` ----
+// ---- `chat search` · `chat compact-reset` · `chat edit`（2026-10-28 · GAP-20261028-01…08）----
+//
+// ★ 这一批的由来（照缺口账写，✗ 不自由发挥）：UI（`ui/src/api.rs`）的 16 个 `chat_*_async`
+// 早就打得着 `/api/chat/*` 的这一面，而 CLI `chat` 族只有 11 条子命令 ⇒ **UI 有、CLI 没有 = 8 项**
+// （`GAP-20261028-01` model · `-02` regenerate · `-03` rename · `-04` pin · `-05` archive ·
+// `-06` search · `-07` compact-reset · `-08` edit）。本节把它们补成**同形**的 CLI 正门。
+//
+// ★ 三条硬边界（与上面 11 条**逐字同一条**，✗ 不因「新面」放宽）：
+//
+//	① **只走既有端点**（`chat_handlers.go:190-205` 的 `RegisterChatRoutes` 现读清单）——
+//	   ✗ 不新造端点、✗ 不直连 SQLite（`chat.db` 只有服务端能写）、✗ 不另开一个后端；
+//	② **只经 `chatCall`**（本族唯一 HTTP 出口）⇒ 退码分档 / 解析失败算 8 / 原样回显**一处一制**；
+//	③ **写面回读确认**：`UpdateTitle` / `UpdateModel` / `SetPinned` 现读只回 `{"ok":true}`
+//	   ⇒ 「回执 200」不等于「真落地」。凡写面一律落一次 `GET /sessions/{id}` 取真值比对，
+//	   不符 ⇒ **8（blocked · 不给结论）** —— ✗ 不把「打到了」当「改成了」（假绿的典型形状）。
+//
+// ★ 退码分档（逐档都在 `chatErrToCode`，本批**一个码都不新增**）：
+// 404 ⇒ 2（`session_not_found` / 消息不存在同理走 404 那一档）· 409 ⇒ 14（会话租约）·
+// 401 ⇒ 4（未认证）· 400 ⇒ 2（请求体）· 连不上 ⇒ 12 · 响应解析不了 ⇒ 8。
+
+// chatArgAt —— 取第 i 枚位置参数（越界给空串 —— ✗ 不 panic：`chat model` 可省 id）。
+func chatArgAt(inv *invocation, i int) string {
+	if inv == nil || i < 0 || i >= len(inv.args) {
+		return ""
+	}
+	return strings.TrimSpace(inv.args[i])
+}
+
+// chatReadSession —— 读回会话对象（**写面确认**与 `chat model` 显示当前值的**唯一**取数口）。
+//
+// 为什么要它：`POST /{id}/model|title|pinned|archive` 的响应体里**没有**改后的值
+// （现读实据：`writeChatJSON(w, 200, map[string]any{"ok": true})`），只认回执就会把
+// 「服务端没真写」读成「成功」。⇒ 一律再读一次 `GET /api/chat/sessions/{id}` 拿 `session`。
+func chatReadSession(inv *invocation, c *client, sid string, stderr io.Writer) (jsonObj, int) {
+	var resp jsonObj
+	if rc := chatCall(inv, c, http.MethodGet, "/api/chat/sessions/"+sid, "", &resp, stderr); rc != exitOK {
+		return nil, rc
+	}
+	se := asObj(resp["session"])
+	if se == nil {
+		return nil, chatReportErr(inv, stderr, "blocked", "response_shape_unexpected",
+			"主控读会话的响应里没有 session 对象 ⇒ 不给结论（退码 8）", exitCodeOf("blocked"))
+	}
+	return se, exitOK
+}
+
+// chatWriteNotEffective —— 写面「回执成功但读回不符」的**唯一**出口（✗ 各命令不许各写一句判词）。
+//
+// 退码 8 = 「打到了主控、但拿不到可信真值」这一档（§5.3）；✗ **不是** 0（假绿）、
+// ✗ 不是 1（那会被读成「命令自己错了」）—— 真相是「服务端承诺的写没生效」。
+func chatWriteNotEffective(inv *invocation, stderr io.Writer, what, sid, want, got string) int {
+	return chatReportErr(inv, stderr, "blocked", "write_not_effective",
+		fmt.Sprintf("%s 回执成功，但读回不符（会话 %s · 要的是 %q · 读回 %q）⇒ 不给结论（退码 8）", what, sid, want, got),
+		exitCodeOf("blocked"))
+}
+
+// ---- `chat model` -------------------------------------------------------------------
+
+// chatModelFields —— `--json` 可取字段（字段名逐字取服务端会话载荷键 ＋ 本壳的两个比对格）。
+var chatModelFields = []string{"session_id", "model", "previous_model", "changed"}
+
+func cmdChatModel(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
+	if rc != exitOK {
+		return rc
+	}
+	want := strings.TrimSpace(inv.modelWant)
+	c := newClient()
+	se, rc := chatReadSession(inv, c, sid, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	cur := cell(se["model"])
+	row := map[string]string{
+		"session_id":     sid,
+		"model":          cur,
+		"previous_model": cur,
+		"changed":        "false",
+	}
+	// 不给 `--model` ⇒ 只报当前值（**只读**：一个写请求都不发）。
+	// 给了但**与当前同值** ⇒ 也不写（状态幂等：重跑语义 = 200 复用 · `changed:false`）。
+	if want != "" && want != cur {
+		body, _ := json.Marshal(map[string]any{"model": want})
+		var resp jsonObj
+		if rc := chatCall(inv, c, http.MethodPost, "/api/chat/sessions/"+sid+"/model", string(body), &resp, stderr); rc != exitOK {
+			return rc
+		}
+		se2, rc := chatReadSession(inv, c, sid, stderr)
+		if rc != exitOK {
+			return rc
+		}
+		got := cell(se2["model"])
+		if got != want {
+			return chatWriteNotEffective(inv, stderr, "`chat model`（POST /model）", sid, want, got)
+		}
+		row["model"] = got
+		row["changed"] = "true"
+	}
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	fmt.Fprintf(stdout, "%s\n", row["model"])
+	if row["changed"] == "true" {
+		fmt.Fprintf(stderr, "%s: 会话 %s 的模型已切：%s → %s（读回确认）\n",
+			progName, sid, orDash(row["previous_model"]), orDash(row["model"]))
+	} else if want != "" {
+		fmt.Fprintf(stderr, "%s: 会话 %s 的模型本来就是 %s（同值不写 · changed=false）\n",
+			progName, sid, orDash(row["model"]))
+	} else {
+		fmt.Fprintf(stderr, "%s: 会话 %s 当前模型 = %s（要看别的会话：`chat model --session <id>`）\n",
+			progName, sid, orDash(row["model"]))
+	}
+	return exitOK
+}
+
+// ---- `chat regenerate` --------------------------------------------------------------
+
+// chatRegenerateFields —— `--json` 可取字段（逐字取服务端 `Regenerate` 回执的四键）。
+// ★ `content` = **末条用户消息**的正文（服务端交回来供客户端重跑的那一份），✗ 不是助手回答。
+var chatRegenerateFields = []string{"session_id", "user_message_id", "content", "truncated"}
+
+func cmdChatRegenerate(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	if inv.jsonGiven {
+		// 字段名非法在**动手之前**判掉（零副作用 —— 与 `chat send` 同口径 · GAP-20261020-01）。
+		if rc := validateSelected(inv, stderr, inv.path, inv.fields); rc != exitOK {
+			return rc
+		}
+	}
+	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
+	if rc != exitOK {
+		return rc
+	}
+	c := newClient()
+	var resp jsonObj
+	if rc := chatCall(inv, c, http.MethodPost, "/api/chat/sessions/"+sid+"/regenerate", "{}", &resp, stderr); rc != exitOK {
+		return rc
+	}
+	row := map[string]string{
+		"session_id":      sid,
+		"user_message_id": cell(resp["user_message_id"]),
+		"content":         cell(resp["content"]),
+		"truncated":       cell(resp["truncated"]),
+	}
+	if row["user_message_id"] == "" {
+		return chatReportErr(inv, stderr, "blocked", "response_shape_unexpected",
+			"主控 regenerate 的响应里没有 user_message_id ⇒ 不给结论（退码 8）", exitCodeOf("blocked"))
+	}
+	// ★ 端点语义逐字照服务端：**它只回卷（软删其后消息）并把末条用户消息交回来，自己不重跑**
+	//   （`chat_handlers.go` 的 `Regenerate` 注释原话「返回 (user_message_id, content) 供客户端重跑」）。
+	//   ⇒ 本壳**不替用户打第二轮**（一次命令里藏两个写请求，脚本侧无法预见），只把**下一条命令**
+	//   逐字印出来（人面那一行）—— 重跑 = 再一条 `chat send`，两件事各自可判成败。
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	fmt.Fprintf(stdout, "%s\n", sid)
+	fmt.Fprintf(stderr, "%s: 会话 %s 已回卷到用户消息 %s（软删其后 %s 条）—— 端点**不重跑**；要重跑就接着 `chat send --session %s`\n",
+		progName, sid, row["user_message_id"], orDash(row["truncated"]), sid)
+	return exitOK
+}
+
+// ---- `chat rename` ------------------------------------------------------------------
+
+// chatRenameFields —— `--json` 可取字段（`title` = 读回的**真值**，不是本壳的入参）。
+var chatRenameFields = []string{"session_id", "title", "previous_title", "changed"}
+
+func cmdChatRename(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
+	if rc != exitOK {
+		return rc
+	}
+	title := strings.TrimSpace(inv.flagVal("--title"))
+	if title == "" {
+		return chatReportErr(inv, stderr, "usage", "missing_title",
+			"`zerg chat rename` 要 `--title <新标题>`（空标题服务端照样收 ⇒ 本壳在**动手之前**拦住 · 零副作用）",
+			exitCodeOf("usage"))
+	}
+	c := newClient()
+	// ★ 先读一次拿 **原** 标题（`POST /title` 只回 `{"ok":true}` ⇒ 原值写后取不回来）。
+	before, rc := chatReadSession(inv, c, sid, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	prev := strings.TrimSpace(cell(before["title"]))
+	body, _ := json.Marshal(map[string]any{"title": title})
+	var resp jsonObj
+	if rc := chatCall(inv, c, http.MethodPost, "/api/chat/sessions/"+sid+"/title", string(body), &resp, stderr); rc != exitOK {
+		return rc
+	}
+	se, rc := chatReadSession(inv, c, sid, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	got := strings.TrimSpace(cell(se["title"]))
+	row := map[string]string{"session_id": sid, "title": got, "previous_title": prev, "changed": "false"}
+	if got != title {
+		return chatWriteNotEffective(inv, stderr, "`chat rename`（POST /title）", sid, title, got)
+	}
+	row["changed"] = "true"
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	fmt.Fprintf(stdout, "%s\n", got)
+	fmt.Fprintf(stderr, "%s: 会话 %s 的标题已改为 %q（读回确认）\n", progName, sid, got)
+	return exitOK
+}
+
+// ---- `chat pin` / `chat archive`（两枚同形 ⇒ 一处实现 · ✗ 不抄第二份）------------------
+
+// chatPinFields / chatArchiveFields —— `--json` 可取字段（值 = 读回的**真值**）。
+var chatPinFields = []string{"session_id", "pinned"}
+var chatArchiveFields = []string{"session_id", "archived"}
+
+// chatSetToggle —— `pin` / `archive` 共用的一处实现（差异只在「端点尾 / 载荷键 / 字段名 / 人面词」）。
+//
+// `--off` ⇒ 置 false（`--on` 是名字表里的**另一枚**布尔、本族不用：默认即「置真」，✗ 不发明三态）。
+func chatSetToggle(inv *invocation, stdout, stderr io.Writer, label, onWord, offWord, tail, bodyKey, field string, fields []string) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
+	if rc != exitOK {
+		return rc
+	}
+	on := !inv.hasFlag("--off")
+	c := newClient()
+	body, _ := json.Marshal(map[string]any{bodyKey: on})
+	var resp jsonObj
+	if rc := chatCall(inv, c, http.MethodPost, "/api/chat/sessions/"+sid+tail, string(body), &resp, stderr); rc != exitOK {
+		return rc
+	}
+	se, rc := chatReadSession(inv, c, sid, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	got := chatTruthy(cell(se[field]))
+	if got != on {
+		return chatWriteNotEffective(inv, stderr, fmt.Sprintf("`chat %s`（POST /%s）", label, tail[1:]),
+			sid, strconv.FormatBool(on), strconv.FormatBool(got))
+	}
+	row := map[string]string{"session_id": sid, field: strconv.FormatBool(got)}
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	fmt.Fprintf(stdout, "%s\n", sid)
+	word := onWord
+	if !got {
+		word = offWord
+	}
+	fmt.Fprintf(stderr, "%s: 会话 %s %s（读回确认 %s=%t）\n", progName, sid, word, field, got)
+	return exitOK
+}
+
+func cmdChatPin(inv *invocation, stdout, stderr io.Writer) int {
+	return chatSetToggle(inv, stdout, stderr, "pin", "已固定", "已取消固定", "/pinned", "pinned", "pinned", chatPinFields)
+}
+
+func cmdChatArchive(inv *invocation, stdout, stderr io.Writer) int {
+	return chatSetToggle(inv, stdout, stderr, "archive", "已归档 —— `chat ls` 默认不再列出", "已取消归档", "/archive", "archived", "archived", chatArchiveFields)
+}
+
+// ---- `chat search` ------------------------------------------------------------------
+
+// chatSearchFields —— `--json` 可取字段（逐字取服务端 `SearchResult` 的 JSON 键）。
+var chatSearchFields = []string{"session_id", "message_id", "role", "content", "session_title", "timestamp"}
+
+func cmdChatSearch(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	q := strings.TrimSpace(strings.Join(inv.args, " "))
+	if q == "" {
+		return chatReportErr(inv, stderr, "usage", "missing_query",
+			"`zerg chat search <关键字>` 缺关键字（服务端空 `q` 恒回零条 —— 本壳在**动手之前**拦住，✗ 不静默给「零命中」）",
+			exitCodeOf("usage"))
+	}
+	// ★ 上限的两层（照实说，✗ 不假装 `--limit` 是服务端参数）：服务端 `Search` 现读写死
+	//   `SearchMessages(q, 50)`（`chat_handlers.go`）⇒ 50 是**硬顶**；`--limit` 只能**本地**截尾。
+	limit := chatListLimitDefault
+	if inv.hasFlag("--limit") {
+		n, err := strconv.Atoi(strings.TrimSpace(inv.flagVal("--limit")))
+		if err != nil || n <= 0 {
+			return chatReportErr(inv, stderr, "usage", "bad_limit",
+				fmt.Sprintf("`--limit %s` 不是正整数", inv.flagVal("--limit")), exitCodeOf("usage"))
+		}
+		limit = n
+	}
+	var resp jsonObj
+	if rc := chatCall(inv, newClient(), http.MethodGet, "/api/chat/search?q="+url.QueryEscape(q), "", &resp, stderr); rc != exitOK {
+		return rc
+	}
+	rows := []map[string]string{}
+	for _, it := range asList(resp["results"]) {
+		o := asObj(it)
+		if o == nil {
+			continue
+		}
+		rows = append(rows, map[string]string{
+			"session_id":    cell(o["session_id"]),
+			"message_id":    cell(o["message_id"]),
+			"role":          cell(o["role"]),
+			"content":       cell(o["content"]),
+			"session_title": cell(o["session_title"]),
+			"timestamp":     chatTimeCell(o["timestamp"]),
+		})
+	}
+	// 列表类机器面：`meta.total` = **截尾前**条数（与 `chat ls` 同口径）。
+	inv.metaAddJSON("total", strconv.Itoa(len(rows)))
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	fmt.Fprintf(stderr, "%s: 命中 %d 条（服务端硬顶 50 · 本地 `--limit %d` · 归档会话默认不搜 —— 服务端 `SearchMessages` 口径）\n",
+		progName, len(rows), limit)
+	if inv.jsonGiven {
+		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
+	}
+	table := make([][]string, 0, len(rows))
+	for _, r := range rows {
+		table = append(table, []string{r["session_id"], r["message_id"], r["role"], chatClip(r["content"], 60), r["session_title"]})
+	}
+	renderRows(stdout, stderr, inv.tty && !inv.plain, []string{"session_id", "message_id", "role", "content", "session_title"}, table)
+	return exitOK
+}
+
+// chatClip —— 人面表格里的一格截断（按**字符**不按字节 —— 中文不许被切半个）。
+// ✗ 不用于机器面：`--json` 出的永远是全文（截断只发生在给人看的表格里）。
+func chatClip(s string, n int) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r", " "), "\n", " ")
+	r := []rune(s)
+	if n <= 0 || len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// ---- `chat compact-reset` -----------------------------------------------------------
+
+// chatCompactResetFields —— `--json` 可取字段（逐字取服务端回执键）。
+var chatCompactResetFields = []string{"session_id", "in_cooldown", "disabled", "until", "streak"}
+
+func cmdChatCompactReset(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
+	if rc != exitOK {
+		return rc
+	}
+	// ★ 先证明会话存在（GET 404 ⇒ 2）。理由：服务端 `ChatCompactResetHandler` 只清**进程内**
+	//   的压缩状态表（`chat.ResetCompactState(id)`）⇒ 它对**不存在的 id 也回 ok**（现读实测：
+	//   随便一个形状合法的假 id 都 rc=0）。不先读一次，本命令就会把「压根没有这个会话」读成
+	//   「已重置」= 假绿；同族另外七条都靠端点的 404 收口，这一条只能自己补一次存在性证明。
+	c := newClient()
+	if _, rc := chatReadSession(inv, c, sid, stderr); rc != exitOK {
+		return rc
+	}
+	var resp jsonObj
+	if rc := chatCall(inv, c, http.MethodPost, "/api/chat/sessions/"+sid+"/compact-reset", "{}", &resp, stderr); rc != exitOK {
+		return rc
+	}
+	row := map[string]string{
+		"session_id":  sid,
+		"in_cooldown": cell(resp["in_cooldown"]),
+		"disabled":    cell(resp["disabled"]),
+		"until":       cell(resp["until"]),
+		"streak":      cell(resp["streak"]),
+	}
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	fmt.Fprintf(stdout, "%s\n", sid)
+	fmt.Fprintf(stderr, "%s: 会话 %s 的压缩冷却/硬熔断已重置（in_cooldown=%s · disabled=%s · streak=%s）—— 下一次超阈值即重试\n",
+		progName, sid, orDash(row["in_cooldown"]), orDash(row["disabled"]), orDash(row["streak"]))
+	return exitOK
+}
+
+// ---- `chat edit` --------------------------------------------------------------------
+
+// chatEditFields —— `--json` 可取字段（`message_id` 是服务端回执里的 `id`，逐字对齐 `chat show` 的列名）。
+var chatEditFields = []string{"message_id", "session_id", "content", "truncated", "edited"}
+
+func cmdChatEdit(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	midRaw := chatArgAt(inv, 0)
+	if midRaw == "" {
+		return chatReportErr(inv, stderr, "usage", "missing_id",
+			"`zerg chat edit <mid> --text <新内容>` 缺消息 id（**数字** id · 见 `chat show`）", exitCodeOf("usage"))
+	}
+	mid, err := strconv.ParseInt(midRaw, 10, 64)
+	if err != nil || mid <= 0 {
+		return chatReportErr(inv, stderr, "usage", "bad_message_id",
+			fmt.Sprintf("消息 id %q 不是正整数（服务端 `EditMessage` 按 `strconv.ParseInt` 收 ⇒ 非数字一律 400）", midRaw),
+			exitCodeOf("usage"))
+	}
+	text := strings.TrimSpace(inv.flagVal("--text"))
+	if text == "" {
+		return chatReportErr(inv, stderr, "usage", "missing_text",
+			"`zerg chat edit` 要 `--text <新内容>`（服务端拒空正文 ⇒ 本壳在**动手之前**拦住 · 零副作用）",
+			exitCodeOf("usage"))
+	}
+	// ★ `truncate` 本版**恒 false**：服务端支持「编辑即截断其后消息」，但那一档是**第二件写事**
+	//   （软删后续），且 `--truncate` 这枚布尔旗标**不在解析面名字表**里（要改 `main.go`）。
+	//   ⇒ 本版只做「原地改正文」，把截断留给 `chat regenerate`（它天生就是这一步）。
+	body, _ := json.Marshal(map[string]any{"content": text, "truncate": false})
+	var resp jsonObj
+	if rc := chatCall(inv, newClient(), http.MethodPatch, "/api/chat/messages/"+strconv.FormatInt(mid, 10), string(body), &resp, stderr); rc != exitOK {
+		return rc
+	}
+	row := map[string]string{
+		"message_id": cell(resp["id"]),
+		"session_id": cell(resp["session_id"]),
+		"content":    cell(resp["content"]),
+		"truncated":  cell(resp["truncated"]),
+		"edited":     cell(resp["edited"]),
+	}
+	if row["message_id"] == "" || row["session_id"] == "" {
+		return chatReportErr(inv, stderr, "blocked", "response_shape_unexpected",
+			"主控 edit 的响应里没有 id/session_id ⇒ 不给结论（退码 8）", exitCodeOf("blocked"))
+	}
+	// 服务端把 trim 过的正文**原样回显**（现读实据：`"content": strings.TrimSpace(req.Content)`）
+	// ⇒ 回显即真值，无需第二次 GET；但仍**逐字比对**（✗ 不因为「回来了」就当「对上了」）。
+	if strings.TrimSpace(row["content"]) != text {
+		return chatWriteNotEffective(inv, stderr, "`chat edit`（PATCH /messages/{mid}）", row["session_id"], text, row["content"])
+	}
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	fmt.Fprintf(stdout, "%s\n", row["message_id"])
+	fmt.Fprintf(stderr, "%s: 消息 %s（会话 %s）的正文已改 · %d 字 · 服务端 FTS 已同步（其后消息**未**截断）\n",
+		progName, row["message_id"], row["session_id"], len([]rune(text)))
 	return exitOK
 }
 

@@ -37,6 +37,59 @@
 //	★ 它是**零豁免**的（✗ 不借豁免表转绿）⇒ 真树上有漂就是 rc=1（照任务单「如实报 · 不放宽」）。
 //	自检成对负控在 `frpSelfTest` 末尾六格（机器面 / 字段面 / 危险档面各一负控一正控）。
 //
+// ★ v1.3.0 增补（**非** py 真搬面 · 照实声明）：**面⑧ 裸形态登记面**（甲 的镜像）
+//
+//	盲区（本单实测）：甲 只判**取值形态**（`--k v` / `--k=v`）的旗标是否上户口 ⇒ 布尔旗标
+//	（`--flag` 无值位、`main.go` 里 `inv.kvSet(a,"true")` 那一档）usage 里写着、解析面没登记，
+//	门**看不见**（rc=0）。实测三态（v1.2.0）：
+//	  布尔旗标漏登记 ⇒ rc=0（盲区）· 错登记成取值档 ⇒ rc=1「形态」· usage 取值形态无登记 ⇒ rc=1「缺一处」。
+//	面⑧ 判据：usage 里**只以裸形态**出现的每一枚 `--flag`（frpValueForm 为假）必须在解析面
+//	（名字表 valueFlagName ∪ parseInvocation 专用 case）里；否则真给就退 2「未知旗标」= usage 撒谎。
+//	★ 与甲互补（不重叠、不改甲）：甲=取值形态、⑧=裸形态 ⇒ 两面合起来 = 「usage 里出现的
+//	  **每一个** `--flag` 都必须在登记真源里」。✗ 不做前缀/正则宽松匹配 · ✗ 不设布尔白名单
+//	  （宁可多报）· 透传型命令不计（与甲同口径：旗标逐字交被包脚本，本树本就不登记）。
+//
+// ★ v1.4.0 增补（**非** py 真搬面 · 照实声明）：**面⑨ 取值收值面**（甲/⑧ 之外的第三处盲区）
+//
+//	盲区（本单实测 · 已入缺口账）：甲 只判「旗标**是否登记**」（面③ D 集合 = 见没见这枚名字），
+//	**不判那枚 `case` 收不收值** ⇒ `--direct` 在用法串里是取值形态（`<host:port>`），而 `main.go`
+//	的 case 只 `kvSet("true")`、值落进位置槽 ⇒ 用户给的值被当成机器名、`--direct=X` 整枚被拒，
+//	而门73 **rc=0 照绿**。取数面为什么读不到：面③ 的实现是
+//
+//	  · 解析面取数 = `frpParseFaces`（本件 `frpParseFaces` 的 D 集合那段）—— 正则只捞**旗标名**
+//	    （`frpCaseRE` / `frpCaseLitRE` / `frpPrefixRE` / `frpEqLitRE`，本件 var 块），产出的是
+//	    `map[string]bool`（名字 → 出现过没有）⇒ **分支体一个字都不进 D**；
+//	  · case 面在 `main.go` 侧 = `parseInvocation` 的 `switch` 分支体（`main.go:1425` 起；
+//	    取值型共用臂在 `main.go:1475`；`--direct` 的专用 case 在 `main.go:1521`）—— 「收不收值」
+//	    只写在**分支体**里（`inv.setValueFlag(a, args[i])` / `inv.<field> = args[i]` vs
+//	    `inv.kvSet(a,"true")`），D 只看 case 行 ⇒ 结构上读不到。
+//	面⑨ 判据（两向 · **进退码** · **零豁免** · 不复用面③ 的 `map[string]bool`）：
+//	  甲 取值未收 = usage 里**带值位**的旗标 ⇒ 解析面那枚 case **必须真收值**（把值写进
+//	     `inv.kv` / 该旗标的字段；只置布尔 = 静默吞值 ⇒ 判红点名）。「值位」判定用
+//	     `frpValueSlot`（`<…>` / `=` / `:` / 占位 token），**单独一份**，✗ 不改 `frpValueForm`
+//	     （那个面还供给 甲/⑧/丙，改它 = 改既有判据强度）。
+//	  乙 裸形收值 = usage 里**只按裸形**出现的旗标 ⇒ 解析面**只能**置布尔（收值 = 把后面的
+//	     位置参数当值吞掉 ⇒ 判红）。裸形判定用 `frpValueForm`（宽的一侧：散文句不误判成裸形）。
+//	  ★ 旗标名**逐字精确**（✗ 子串/前缀匹配：`--direct` / `--directx` 必分 —— 取数走
+//	    `frpFlagRE` 的整枚 token，落表按**全等**查）。
+//	  ★ 名字表 `valueFlagName` 的成员由 `parseInvocation` 的**共用收值臂**统一收值 ⇒ 本面只核
+//	    「共用臂在、且它真收值」（臂体不碰 `inv.` 的合成桩不判 —— 否则自检夹具被误伤）。
+//	  ★ 未登记的取值旗标**归面甲**（同一条 `case` 缺失），本面 ✗ 不重复点名。
+//	★★ 顺带修「已知假阳源」：`frpBareSep` 原来不认 `[` / `（` / 反引号 当裸形分界 ⇒
+//	  `--all [--json …]`、``（`--last` …）``、`--stale [--dry-run …]` 被读成取值形态 ⇒
+//	  六枚已知假阳（`--all --gate --last --stale --syntax --uncertain`，面⑨ 甲 会多报）。
+//	  本版**只**补这三个分界字符（`frpBareSep` 一处），✗ 不动其它口径。
+//
+// ★ 面⑤ 扩散坑（护栏 · 本版只写进说明、不改判据）：
+//
+//	派发层（`main.go` `run()` 或族共用助手）里写 `inv.flagVal("--x")` 会被面⑤ 的**可达闭包**
+//	（`frpRevReach`：从某命令 `run:` 出发的包内调用闭包）摊给**整族**命令 ⇒ 每条都要求 usage
+//	列 `--x` ⇒ 一片假红（判据是「实现读 ⇒ 用法必列」，而派发层读的旗标不是该命令的用法面）。
+//	正确写法：**值由调用方给** —— 命令处理函数自己 `kv` 直读（`inv.kv["--x"]` / `inv.flagVal`
+//	落在该命令自己的实现件里）再当参数传给共用助手；助手只收 `string`，✗ 不自己 `flagVal`。
+//	核验口径：`zerg gate check check-flag-registry-parity` 的「反读面」逐条看「读者函数」是不是
+//	派发层助手；或 `go doc`/`grep -n 'inv.flagVal' main.go` 复查派发层零 `flagVal`。
+//
 // ★ v1.2.0 增补（**非** py 真搬面 · 照实声明）：
 //
 //	**面④/⑤ 存量棘轮**（人拍 R2「一次到位」· 抬基线 0→66）—— 面④/⑤ 原为**报告档**（不进退码），
@@ -110,7 +163,7 @@ import (
 
 // ── 常量（与 py 逐条对齐 · 名字前缀 `frp` 防包内同名）──────────────────────────────
 const (
-	frpVersion = "1.2.0"
+	frpVersion = "1.4.0"
 	frpPKGRel  = pathCmdZergDir
 	frpMainRel = pathCmdMainGo
 )
@@ -142,7 +195,17 @@ const frpRules = "面① 用法串 = 命令树 usage:（非字面量按包内常
 	"而用法串未列」这一类）；`fields:` 非空 ⇒ 必列 `--json`（`main.go` 收 `--json` 的真条件）；" +
 	"`danger:` 非空 ⇒ 必列 `--dry-run` 或 `--yes`（危险档三态：`--dry-run` 出计划件 / 真跑要 " +
 	"`--yes`＋`--confirm`）；乙 **用法未注册** = 面甲的同一向（用法串取值形态的旗标 ∉ 解析面）。" +
-	"★ 零豁免表（✗ 不放宽）：真漂就逐条报红、**不许**借豁免转绿 ⇒ rc=1。"
+	"★ 零豁免表（✗ 不放宽）：真漂就逐条报红、**不许**借豁免转绿 ⇒ rc=1。" +
+	"面⑧ 裸形态登记面（进退码 · 甲 的镜像 · 布尔旗标）= 用法串里**只以裸形态**出现（`--flag` 无值位 ⇒ " +
+	"frpValueForm 为假）的旗标 ⇒ 必在解析面（名字表 ∪ 专用 case）：否则 `--flag` 真给就退 2「未知旗标」" +
+	"= usage 撒谎（甲 只判取值形态 ⇒ 布尔漏登记曾是盲区：rc=0）；透传型命令不计（同甲）· " +
+	"✗ 不做前缀/宽松匹配 · ✗ 不设布尔白名单（宁可多报）。" +
+	"面⑨ 取值收值面（进退码 · **零豁免** · v1.4.0 · 甲/⑧ 之外的第三处盲区）= 甲/⑧ 只判「旗标**是否登记**」、" +
+	"✗ 不判「那枚 `case` 收不收值」。甲 取值未收 = usage 里**带值位**（`<x>` / `host:port` / `=` / `:` 形态）的旗标 ⇒ " +
+	"解析面那枚 `case` **必须真收值**（值写进 `inv.kv` / 该旗标字段；只 `kvSet(a,\"true\")`、只置布尔 = **静默吞值**" +
+	" ⇒ 判红点名）；乙 裸形收值 = usage 里**只按裸形**出现的旗标 ⇒ 解析面**只能**置布尔（收值 = 把后面位置参数" +
+	"当值吞掉 ⇒ 判红）。名字表 valueFlagName 成员走共用收值臂（核「共用臂在且真收值」）· 未登记的归面甲（不重复点名）· " +
+	"★ 旗标名逐字精确（`--direct` / `--directx` 必分 · ✗ 子串/前缀）· ✗ 白名单。"
 
 // ★ 取数标记字面 —— 按「自指检查 = 是 ⇒ 禁用反引号原串」，一律写成**解释型字符串**（双引号 + 转义）。
 const (
@@ -153,7 +216,13 @@ const (
 )
 
 // frpBareSep —— py `BARE_SEP`（裸形分隔符）。
-const frpBareSep = "|｜],、"
+//
+// ★ v1.4.0：补 `[` / `（` / 反引号三个**分界字符**（本单已实测的假阳源）——
+// 这三枚后面跟的从来不是值位：`… | --all [--json <字段>]`（下一个分组开始）、
+// “（`--last` **按最新写入挑**）“（散文里的反引号）、`--stale [--dry-run | --yes]`。
+// 原来不认 ⇒ 六枚（`--all --gate --last --stale --syntax --uncertain`）被读成取值形态。
+// ✗ 只补这三枚，其它分界口径（`|`/`]`/`,`/`、`/`｜`）一字不动。
+const frpBareSep = "|｜],、[`（"
 
 var (
 	// FLAG_RE = (--[A-Za-z0-9-]+)
@@ -164,6 +233,9 @@ var (
 	frpCaseLitRE = regexp.MustCompile(`case "(--[A-Za-z0-9-]+)"`)
 	// PREFIX_RE = strings\.HasPrefix\(a, "(--[A-Za-z0-9-]+)=
 	frpPrefixRE = regexp.MustCompile(`strings\.HasPrefix\(a, "(--[A-Za-z0-9-]+)=`)
+	// EQ_LIT_RE —— 面③ 补漏（v1.3.0）：`case` 行内**并列**写法 `a == "--x" || a == "--y"` 的
+	// 每一枚字面。仍逐字精确（`a == "…"` 全等比较），✗ 不做前缀/模糊。
+	frpEqLitRE = regexp.MustCompile(`a == "(--[A-Za-z0-9-]+)"`)
 	// PATH_RE = path:\s*\[\]string\{([^}]*)\}
 	frpPathRE = regexp.MustCompile(`path:\s*\[\]string\{([^}]*)\}`)
 	// RUN_RE = run:\s*([A-Za-z0-9_]+)（面④ 读者面：命令 → 处理函数）
@@ -294,6 +366,15 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceNoUsage, Flag: "--target", Where: "plan"}:                       "真 usage 缺列（✗ 非误报）：cmdPlan（family_fusion.go）按取值读了 --target、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--limit", Where: "repo/status"}:                 "真 usage 缺列（✗ 非误报）：repoStatusOne（family_repo.go）按取值读了 --limit、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--docs-root", Where: "script/inventory/verify"}: "真 usage 缺列（✗ 非误报）：scriptInvDocsRoot（family_script_inventory.go）按取值读了 --docs-root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
+
+	// ── 面⑧ 裸形态登记面（v1.3.0 · 布尔旗标漏登记）──
+	//   ★ 这一条是**真缺陷**（✗ 不是判据口径误报）：`code diff` 的用法串（命令树 `cmdtable_*.go`
+	//     ＋ 运行期用法行）都写着 `[--stat]`，而 `main.go` 的解析面既没有 `case a == "--stat"`
+	//     也不在 valueFlagName 里 ⇒ 实跑 `zerg code diff core/go.mod --stat` = rc=2「未知旗标」，
+	//     `family_code_diff.go:69` 的 `inv.hasFlag("--stat")` 是**不可达死路**。
+	//     修点在 `main.go`（本单禁区：六路在改）⇒ 冻结待修。★ 修好后本行会自动进「已不再分家」
+	//     名单（只许下调）⇒ 届时删掉本行即绿。
+	{Face: frpFaceBare, Flag: "--stat"}: "真缺陷（✗ 非误报 · 实跑取证）：`zerg code diff <件> --stat` = rc=2「未知旗标」（bin/zerg 2026-10-29 亲跑）；usage（命令树 ＋ 运行期用法行）却写着 `[--stat]`、family_code_diff.go:69 也在读 ⇒ 解析面缺登记。修点 = main.go（本单禁区）⇒ 冻结待修，修好即 stale",
 }
 
 // ── 面④/⑤ 存量棘轮（v1.2.0 · 人拍 R2）────────────────────────────────────────
@@ -314,11 +395,20 @@ var frpEXEMPT = map[frpKey]string{
 const (
 	frpFaceReader  = "④读者面"
 	frpFaceNoUsage = "⑤反读面"
+	// frpFaceBare —— 面⑧ 裸形态登记面（甲 的镜像 · 布尔旗标漏登记 · v1.3.0）。
+	frpFaceBare = "⑧裸形态"
+	// frpFaceValue —— 面⑨ 甲（usage 带值位 ⇒ 那枚 case 必须真收值 · v1.4.0）。
+	frpFaceValue = "⑨取值未收"
+	// frpFaceBareVal —— 面⑨ 乙（usage 只写裸形 ⇒ 那枚 case 不许收值 · v1.4.0）。
+	frpFaceBareVal = "⑨裸形收值"
 )
 
-// frpIsRatchetFace —— 该面是否面④/⑤（棘轮面）。
+// frpIsRatchetFace —— 该面是否棘轮面（面④/⑤ 逐命令项 ＋ 面⑧ 布尔面全局项）。
+//
+//	★ 面⑧ 也走棘轮：它的冻结行（`--stat`）同样是「存量带 reason 冻表 · 只许下调」，
+//	  且**合成夹具 / 别的根**里那枚旗标根本不存在 ⇒ 不该打成「可删该行」（噪声）。
 func frpIsRatchetFace(face string) bool {
-	return face == frpFaceReader || face == frpFaceNoUsage
+	return face == frpFaceReader || face == frpFaceNoUsage || face == frpFaceBare
 }
 
 // frpRatchetFrozen —— 冻结表里面④/⑤ 的键（按 面·旗标·命令 排序）。
@@ -547,6 +637,21 @@ func frpParseFaces(root string) ([]string, map[string]bool, []frpRow, map[string
 	for _, m := range frpPrefixRE.FindAllStringSubmatch(seg, -1) {
 		D[m[1]] = true
 	}
+	// ★ v1.3.0：`case a == "--x" || a == "--y":` 这类**并列 case** 上面三枚正则都读不到
+	//   （第一条要求 case 子句只有一枚、且锚 `case a == "…"`；后两条不认 `||`）⇒ 解析面少记
+	//   `--tracked`/`--others`/`--staged`/`--diff`/`--utf8`/`--pick`/`--exit-status`/
+	//   `--count`/`--files-only`/`--ignore-case`（main.go:1607/1612/1633/1794 实读）——
+	//   这些旗标派发层**真收**（实跑 rc=0），门却说没上户口 ⇒ 面⑧ 会假红。按 case 行补全。
+	//   ★ 口径不变：仍只认 `case` 子句里的 `a == "…"` 全等比较（✗ 不扫 if / ✗ 前缀匹配）。
+	for _, line := range strings.Split(seg, "\n") {
+		t := strings.TrimLeft(line, " 	")
+		if !strings.HasPrefix(t, "case ") {
+			continue
+		}
+		for _, m := range frpEqLitRE.FindAllStringSubmatch(t, -1) {
+			D[m[1]] = true
+		}
+	}
 
 	// 面① 用法串（命令树逐条）★ 拆件后读合成真源（表在 cmdtable_*.go）
 	// ★ 取数面**自证**（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：读面为空 / 装配面残缺 /
@@ -679,6 +784,298 @@ func frpValueForm(usage string, pos int) bool {
 		return false
 	}
 	return true
+}
+
+// ── 面⑨ 取值收值面（usage 带值位 ⇒ 解析面必须真收值 · v1.4.0）──────────────────────────
+//
+// 见件头 v1.4.0 段。取数面与面③ **不同**：面③ 只捞旗标名（`map[string]bool`），
+// 本面还要捞**那枚 case 的分支体**（「收不收值」只写在体里）。
+var (
+	// KEY_WRITE_RE —— 分支体里**按字面键**写值：`kvSet("--x", …)` / `setValueFlag("--x", …)`。
+	// 这是「键 ≠ 旗标名」的取值臂（`-A`/`-B`/`-C` 写 `--after`/`--before`）的落表路径。
+	frpKeyWriteRE = regexp.MustCompile(`(?:kvSet|setValueFlag)\(\s*"(--[A-Za-z0-9-]+)"`)
+	// INV_WRITE_RE —— 分支体里往 `inv` 槽位写（赋值 / append）。
+	frpInvWriteRE = regexp.MustCompile(`inv\.[A-Za-z][A-Za-z0-9_]*\s*[-+*/]?=|append\(inv\.`)
+	// TAKE_VAL_RE —— 分支体里「真从 argv 掏值」的证据：下一个 token（`args[i]`）· `--k=v` 取尾
+	// （`strings.TrimPrefix` / `strings.Cut(a, "=")`）· 字段切分（`splitFields`）。
+	frpTakeValRE = regexp.MustCompile(`args\[i\]|strings\.Cut\(a, "="\)|strings\.TrimPrefix\(|splitFields\(`)
+)
+
+// frpValueSlot —— 面⑨ 的「值位」判定（★ 与 `frpValueForm` **分开**：那个面还供给 甲/⑧/丙，
+// 动它 = 动既有判据强度）。
+//
+// 只认「后面真跟一个值位」的形态：
+//
+//	`=` / `:` 紧贴        —— `--k=v`
+//	`<…>`                 —— `--direct <host:port>` / `--node <机>`（本单主病的形态）
+//	占位 token            —— ASCII 起头（`N` / `host:port` / `go|rust`）
+//	单枚 CJK 占位         —— `[--model 名]`
+//
+// **✗ 不认**：`[` / `（` / 反引号 / `|` / `]` 等分界之后的内容，以及**连写 CJK**（usage 里的
+// 散文句，如 `--dry-run 那一态不需要它`）——后者不是值位，是本判定要挡的假阳。
+func frpValueSlot(usage string, pos int) bool {
+	if pos >= len(usage) {
+		return false
+	}
+	if c := usage[pos]; c == '=' || c == ':' {
+		return true
+	}
+	t := strings.TrimLeft(usage[pos:], " 	\n\v\f\r\u00a0")
+	if t == "" || strings.HasPrefix(t, "--") {
+		return false
+	}
+	if strings.HasPrefix(t, "<") {
+		return true
+	}
+	r := []rune(t)
+	if frpIsCJK(r[0]) {
+		// 单枚 CJK 占位（`名`）才算值位；连写 CJK（≥2）= 散文句 ⇒ 不是值位。
+		return len(r) > 1 && !frpIsCJK(r[1])
+	}
+	c := r[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+}
+
+// frpIsCJK —— CJK 统一表意字（面⑨ 用来分「占位」与「散文」）。
+func frpIsCJK(r rune) bool {
+	return (r >= 0x3400 && r <= 0x4DBF) || (r >= 0x4E00 && r <= 0x9FFF) || (r >= 0xF900 && r <= 0xFAFF)
+}
+
+// frpCaseLineFlags —— 一枚 `case` 行登记的旗标（逐字精确：`a == "--x"` 全等 / `case "--x", "…"` /
+// `strings.HasPrefix(a, "--x="`）。★ 与面③ 同一批正则（口径一致），但**只喂 case 行**。
+func frpCaseLineFlags(t string) []string {
+	var out []string
+	for _, m := range frpEqLitRE.FindAllStringSubmatch(t, -1) {
+		out = append(out, m[1])
+	}
+	for _, m := range frpCaseLitRE.FindAllStringSubmatch(t, -1) {
+		out = append(out, m[1])
+	}
+	for _, m := range frpPrefixRE.FindAllStringSubmatch(t, -1) {
+		out = append(out, m[1])
+	}
+	return frpUniq(out)
+}
+
+// frpParseArms —— 解析面「case 分支面」：旗标 → 该 case 的**分支体**（可多枚：裸形臂 ＋ `=` 臂）。
+//
+//	byFlag —— case 行**点名**的旗标 ⇒ 分支体（`case a == "--x"` / `case "--x", …` /
+//	          `strings.HasPrefix(a, "--x=")`）；
+//	byKey  —— 分支体里**按字面键写值**的旗标 ⇒ 分支体（`-A/-B/-C` 写 `--after`/`--before` 那一类，
+//	          case 行上没有它们的名字）；
+//	shared —— `case valueFlagName(a) != "":` 共用收值臂的体（名字表成员统一走它）。
+//
+// ★ 分支体的切法：外层 `case` / `default:` 在本件里一律**两枚制表符**缩进（内层 `switch` 的
+// case 是三枚 ⇒ 不会被当成分支起点）；分支体 = 其后所有空行 / 三枚以上缩进的行。
+func frpParseArms(seg string) (byFlag map[string][]string, byKey map[string][]string, shared string) {
+	byFlag = map[string][]string{}
+	byKey = map[string][]string{}
+	var cur []string
+	var body []string
+	inArm, sharedArm := false, false
+	flush := func() {
+		if inArm {
+			t := strings.Join(body, "\n")
+			if sharedArm && shared == "" {
+				shared = t
+			}
+			for _, f := range cur {
+				byFlag[f] = append(byFlag[f], t)
+			}
+			for _, m := range frpKeyWriteRE.FindAllStringSubmatch(t, -1) {
+				byKey[m[1]] = append(byKey[m[1]], t)
+			}
+		}
+		cur, body, inArm, sharedArm = nil, nil, false, false
+	}
+	for _, ln := range strings.Split(seg, "\n") {
+		t := strings.TrimLeft(ln, " 	")
+		ind := ln[:len(ln)-len(t)]
+		if ind == "		" && (strings.HasPrefix(t, "case ") || strings.HasPrefix(t, "default:")) {
+			flush()
+			if strings.HasPrefix(t, "case ") {
+				inArm = true
+				cur = frpCaseLineFlags(t)
+				sharedArm = strings.Contains(t, `valueFlagName(a) != ""`)
+			}
+			continue
+		}
+		if inArm {
+			if strings.TrimSpace(ln) == "" || strings.HasPrefix(ind, "			") {
+				body = append(body, ln)
+				continue
+			}
+			flush()
+		}
+	}
+	flush()
+	return byFlag, byKey, shared
+}
+
+// frpArmTakesValue —— 这枚分支体**真收值**吗（两件同时成立才算）：
+//
+//	① 从 argv 真掏值（`args[i]` / `--k=v` 取尾 / `splitFields`）；
+//	② 把值落进某个槽（`kvSet` / `setValueFlag` / `inv.<field> =` / `append(inv.…)`）。
+//
+// ★ 只置布尔的两档（`inv.kvSet(a, "true")` / `inv.direct = true`）⇒ ① 不成立 ⇒ **不算收值**
+// —— 这正是本面要抓的「静默吞值」。★ 反向（只有 ① 没有 ②）也不算：读了不用等于没收。
+func frpArmTakesValue(body string) bool {
+	if !frpTakeValRE.MatchString(body) {
+		return false
+	}
+	return strings.Contains(body, "kvSet(") || strings.Contains(body, "setValueFlag(") || frpInvWriteRE.MatchString(body)
+}
+
+// frpFlagConsumes —— 该旗标的解析面**收值**吗（按 case 行点名 ∪ 按字面键写值，**全等**查表）。
+// ★ ✗ 子串/前缀匹配：`--direct` 与 `--directx` 是两个键。
+func frpFlagConsumes(byFlag, byKey map[string][]string, f string) bool {
+	for _, b := range byFlag[f] {
+		if frpArmTakesValue(b) {
+			return true
+		}
+	}
+	for _, b := range byKey[f] {
+		if frpArmTakesValue(b) {
+			return true
+		}
+	}
+	return false
+}
+
+// frpValueFace —— 面⑨ 取值收值面（进退码 · 零豁免）。
+//
+// 甲：usage 带值位（`frpValueSlot`）的旗标 ⇒ 解析面必须真收值，否则判红点名
+//
+//	（「给的值没人读」＝ 静默吞值：`--direct <host:port>` 就是这一档）。
+//
+// 乙：usage 只按裸形出现的旗标 ⇒ 解析面只能置布尔，否则判红（「收值」会把后面的位置参数吞掉）。
+func frpValueFace(root string) ([]frpViol, error) {
+	V, D, rows, _, err := frpParseFaces(root)
+	if err != nil {
+		return nil, err
+	}
+	srcs, err := frpPkgSources(root)
+	if err != nil {
+		return nil, err
+	}
+	mainSrc := ""
+	for _, s := range srcs {
+		if s.Name == "main.go" {
+			mainSrc = s.Body
+		}
+	}
+	if mainSrc == "" {
+		return nil, fmt.Errorf("命令树真源不在盘：%s", frpMainRel)
+	}
+	p := strings.Index(mainSrc, frpParseSign)
+	if p < 0 {
+		return nil, fmt.Errorf("`%s` 找不到（解析面取数面变了 ⇒ 不给结论）", frpParseSign)
+	}
+	end := len(mainSrc)
+	if j := strings.Index(mainSrc, frpVFSig); j > p {
+		end = j
+	}
+	byFlag, byKey, sharedBody := frpParseArms(mainSrc[p:end])
+	// ★ 取数面自证（✗ 不许回 0 项假绿）：一枚 case 分支体都没解析出来 ⇒ 判不了（rc=2）。
+	if len(byFlag) == 0 {
+		return nil, fmt.Errorf("解析面 `case` 分支体取数面为空（%s 里一枚分支体都没解析出来 —— 缩进/形状变了？）⇒ 判不了、不给结论", frpParseSign)
+	}
+
+	knownV := map[string]bool{}
+	for _, f := range V {
+		knownV[f] = true
+	}
+	anyUse := map[string]map[string]bool{}
+	valUse := map[string]map[string]bool{}
+	slotUse := map[string]map[string]bool{}
+	for _, r := range rows {
+		if r.Passthrough {
+			continue // 与甲/⑧ 同口径：旗标逐字交被包脚本
+		}
+		for _, loc := range frpFlagRE.FindAllStringSubmatchIndex(r.Usage, -1) {
+			f := r.Usage[loc[2]:loc[3]]
+			if anyUse[f] == nil {
+				anyUse[f] = map[string]bool{}
+			}
+			anyUse[f][r.Path] = true
+			if frpValueForm(r.Usage, loc[3]) {
+				if valUse[f] == nil {
+					valUse[f] = map[string]bool{}
+				}
+				valUse[f][r.Path] = true
+			}
+			if frpValueSlot(r.Usage, loc[3]) {
+				if slotUse[f] == nil {
+					slotUse[f] = map[string]bool{}
+				}
+				slotUse[f][r.Path] = true
+			}
+		}
+	}
+
+	flags := make([]string, 0, len(anyUse))
+	for f := range anyUse {
+		flags = append(flags, f)
+	}
+	sort.Strings(flags)
+
+	var out []frpViol
+	for _, f := range flags {
+		paths := make([]string, 0, len(anyUse[f]))
+		for p := range anyUse[f] {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		where := "zerg " + strings.ReplaceAll(paths[0], "/", " ")
+
+		if len(slotUse[f]) > 0 {
+			// 甲 取值未收
+			if knownV[f] {
+				// 名字表成员：由共用收值臂统一收值 ⇒ 核「臂在」＋「臂若真写 inv 槽则必须真收值」。
+				// （合成桩夹具的共用臂体不碰 `inv.` ⇒ 不判，免得自检夹具被这一面误伤。）
+				if sharedBody == "" {
+					out = append(out, frpViol{frpFaceValue, "（valueFlagName 共用收值臂）", "（全表）",
+						"名字表成员恒按取值收，而解析面**没有** `case valueFlagName(a) != \"\"` 共用收值臂 ⇒ 全部名字表旗标都给不出值"})
+				} else if strings.Contains(sharedBody, "inv.") && !frpArmTakesValue(sharedBody) {
+					out = append(out, frpViol{frpFaceValue, "（valueFlagName 共用收值臂）", "（全表）",
+						"共用收值臂在、但体里**没从 argv 取真值**（只置布尔 / 只写常量）⇒ 名字表旗标全部静默收空"})
+				}
+				continue
+			}
+			if !D[f] {
+				continue // 连 case 都没有 ⇒ 归面甲「缺一处」点名（本面不重复）
+			}
+			if frpFlagConsumes(byFlag, byKey, f) {
+				continue
+			}
+			out = append(out, frpViol{frpFaceValue, f, where,
+				"用法串写着**取值形态**（值位 `<…>` / `=` / `:` / 占位），而解析面的那枚 case **不收值**（只置布尔 / 只写 \"true\"）⇒ 用户给的值没人读（落进位置槽或被整枚拒收）＝ **静默吞值**（甲 只判登记不判收值 ⇒ 这是第三处盲区）"})
+			continue
+		}
+		if len(valUse[f]) > 0 {
+			continue // 有取值形态但值位判定不认（散文句 / 括号分组）⇒ 本面不判（宁缺不误报，见 frpValueSlot）
+		}
+		if knownV[f] {
+			continue // 名字表成员恒按取值收 ⇒ 裸形那一档归面⑧/丙
+		}
+		if !D[f] {
+			continue // 未登记 ⇒ 面⑧ 点名
+		}
+		if frpFlagConsumes(byFlag, byKey, f) {
+			out = append(out, frpViol{frpFaceBareVal, f, where,
+				"用法串**只按裸形**写着它（布尔档），而解析面的那枚 case **按取值收** ⇒ 真给 `--x <值>` 时后面的 token 会被当成它的值吞掉（位置参数静默丢失）"})
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].Face != out[b].Face {
+			return out[a].Face < out[b].Face
+		}
+		if out[a].Flag != out[b].Flag {
+			return out[a].Flag < out[b].Flag
+		}
+		return out[a].Where < out[b].Where
+	})
+	return out, nil
 }
 
 // ── 面④ 读者面（按命令 · 缺口账 `GAP-20260927-325`）──────────────────────────────────
@@ -1137,6 +1534,47 @@ func frpCompute(root string) ([]frpViol, []frpKey, []frpKey, []frpKey, frpCounts
 			"用法串写着取值形态，解析面（名字表 ∪ 专用 case）不认 ⇒ 真给就退 2「未知旗标」"})
 	}
 
+	// ── 面⑧ 裸形态登记面（甲 的镜像 · 布尔旗标漏登记 · v1.3.0）──
+	//   甲 只判**取值形态**（`--k v` / `--k=v`）⇒ 布尔旗标（裸 `--flag` · `inv.kvSet(a,"true")` 那一档）
+	//   漏登记时门看不见（实测 v1.2.0：rc=0 盲区）。本条把镜像补齐：
+	//   usage 里**只以裸形态**出现、且不在解析面（名字表 ∪ 专用 case）的旗标 ⇒ 判红点名。
+	//   ★ 与甲互补、不重叠（有任一处取值形态 ⇒ 归甲判）· 透传型命令不计（与甲同口径）·
+	//     ✗ 不设布尔白名单、✗ 不做前缀/宽松匹配（宁可多报，不许漏报）。
+	bareKeys := make([]string, 0, len(anyUse))
+	for f := range anyUse {
+		if known[f] || len(valUse[f]) > 0 {
+			continue
+		}
+		bareKeys = append(bareKeys, f)
+	}
+	sort.Strings(bareKeys)
+	for _, f := range bareKeys {
+		var live []string
+		for p := range anyUse[f] {
+			pass := false
+			for _, r := range rows {
+				if r.Path == p && r.Passthrough {
+					pass = true
+					break
+				}
+			}
+			if !pass {
+				live = append(live, p)
+			}
+		}
+		if len(live) == 0 {
+			continue // 只在透传型命令的用法串里 ⇒ 与甲同口径：设计如此（逐字交被包脚本）
+		}
+		sort.Strings(live)
+		key := frpKey{Face: frpFaceBare, Flag: f}
+		if _, ok := frpEXEMPT[key]; ok {
+			exemptUsed = append(exemptUsed, key)
+			continue
+		}
+		viol = append(viol, frpViol{frpFaceBare, f, "zerg " + strings.ReplaceAll(live[0], "/", " "),
+			"用法串只按**裸形态**（布尔：`--flag` 无值位）写着它，解析面（名字表 ∪ 专用 case）不认 ⇒ 真给就退 2「未知旗标」= usage 撒谎（甲 只判取值形态 ⇒ 这是甲 的镜像面）"})
+	}
+
 	vKeys := append([]string(nil), V...)
 	sort.Strings(vKeys)
 	for _, f := range vKeys {
@@ -1177,6 +1615,15 @@ func frpCompute(root string) ([]frpViol, []frpKey, []frpKey, []frpKey, frpCounts
 			fmt.Errorf("面⑦ 声明面取数面拿不到（%s）", err.Error())
 	}
 	viol = append(viol, declViols...)
+
+	// ── 面⑨ 取值收值面（usage 带值位 ⇒ 解析面必须真收值 · **进退码** · 零豁免 · v1.4.0）──
+	//   ★ 与面⑦ 同档：**不读**存量豁免表 ⇒ 每一条都直接进 `viol` ⇒ rc=1。
+	valViols, err := frpValueFace(root)
+	if err != nil {
+		return nil, nil, nil, nil, frpCounts{}, nil, nil, nil, nil,
+			fmt.Errorf("面⑨ 取值收值面取数面拿不到（%s）", err.Error())
+	}
+	viol = append(viol, valViols...)
 
 	var pass []string
 	for _, r := range rows {
@@ -1323,6 +1770,25 @@ func frpReport(viol []frpViol, exemptUsed []frpKey, stale []frpKey, noReason []f
 	} else {
 		lines = append(lines, "新分家项 0 项：两面（除存量豁免）对齐。")
 	}
+	// ── 面⑧ 裸形态登记面（进退码 · 甲 的镜像 · v1.3.0）—— 判红已在上表逐条点名，此行给读数 ──
+	nBare := 0
+	for _, v := range viol {
+		if v.Face == frpFaceBare {
+			nBare++
+		}
+	}
+	lines = append(lines, fmt.Sprintf("面⑧ 裸形态登记面（进退码 · 甲 的镜像 · 布尔旗标）：usage 只以裸形态写着、解析面不认的 %d 项（零 = 布尔旗标全部上了户口；透传命令不计）", nBare))
+	// ── 面⑨ 取值收值面（进退码 · 零豁免 · v1.4.0）—— 判红已在上表逐条点名，此行给读数 ──
+	nValMiss, nBareVal := 0, 0
+	for _, v := range viol {
+		switch v.Face {
+		case frpFaceValue:
+			nValMiss++
+		case frpFaceBareVal:
+			nBareVal++
+		}
+	}
+	lines = append(lines, fmt.Sprintf("面⑨ 取值收值面（进退码 · 零豁免 · 甲/⑧ 的第三处盲区）：usage 带值位而解析面**不收值**的 %d 项 · usage 只写裸形而解析面**收值**的 %d 项（零 = 「值位 ⇔ 真收值」两面一致；透传命令不计 · 未登记归面甲）", nValMiss, nBareVal))
 	// ── 面④ 读者面（按命令 · 报告档 · 缺口账 `GAP-20260927-325`）──
 	lines = append(lines, fmt.Sprintf("读者面（按命令 · 棘轮 · 进退码 · 缺口账 `GAP-20260927-325`）：「某命令 usage 串里的旗标 ⇒ 该命令的实现件必读」——本命令实现件不读的 %d 项：", len(noReader)))
 	for _, nr := range noReader {
@@ -1806,6 +2272,95 @@ func frpSelfTest(stdout io.Writer) int {
 	}
 	add("⑦声明面（正控 · 危险档面）：用法串写了 `--dry-run` ⇒ 不再列", !dangRed, "")
 
+	// ── 面⑧ 裸形态登记面（甲 的镜像 · 布尔旗标漏登记 · v1.3.0）· 成对负控 ──
+	//   负控：用法串加一枚**裸形态**旗标、解析面不上户口 ⇒ 必红且点名（v1.2.0 此态 rc=0 = 盲区）。
+	//   正控：同一枚在 `case a == "…"` 上户口 ⇒ 不再列（证「不是一律红」）。
+	bareFixture := func(sub string, register bool) []frpViol {
+		d := frpMkFixture(filepath.Join(base, sub))
+		pm := filepath.Join(d, frpPKGRel, "main.go")
+		s := strings.Replace(frpRead(pm), "[--all]", "[--all] [--zz-bool]", 1)
+		if register {
+			s = strings.Replace(s, "case a == \"--all\":",
+				"case a == \"--all\":\n		case a == \"--zz-bool\":", 1)
+		}
+		_ = os.WriteFile(pm, []byte(s), 0o644)
+		v8, _, _, _, _, _, _, _, _, _ := frpCompute(d)
+		return v8
+	}
+	add("⑧裸形态（负控 · 布尔旗标漏登记）：usage 写着 `--zz-bool`、解析面没上户口 ⇒ 判红且**点名 --zz-bool**",
+		hasViol(bareFixture("bare_unreg", false), frpFaceBare, "--zz-bool"), "")
+	add("⑧裸形态（正控 · 同一枚上户口）：`case a == \"--zz-bool\"` 在位 ⇒ 不再列（✗ 不是一律红）",
+		!hasViol(bareFixture("bare_reg", true), frpFaceBare, "--zz-bool"), "")
+
+	// ── 面⑨ 取值收值面（usage 带值位 ⇒ 解析面必须真收值 · v1.4.0）· 成对负控 ──
+	//   负控甲：usage 写取值形态（`<值>`）、case 只置布尔（= `--direct` 旧形态）⇒ 必红且点名。
+	//   正控甲：同一枚改成真收值 ⇒ 不再列（证「不是一律红」）。
+	//   负控乙：usage 写裸形、case 却按取值收（会吞后面的位置参数）⇒ 必红且点名。
+	//   正控乙：同一枚只置布尔 ⇒ 不再列。
+	valFixture := func(sub, flag, usageTail, armBody string) []frpViol {
+		d := frpMkFixture(filepath.Join(base, sub))
+		pm := filepath.Join(d, frpPKGRel, "main.go")
+		s := strings.Replace(frpRead(pm), "[--all]", "[--all] ["+flag+usageTail+"]", 1)
+		s = strings.Replace(s, "case valueFlagName(a) != \"\":",
+			"case a == \""+flag+"\":\n"+armBody+"\n		case valueFlagName(a) != \"\":", 1)
+		_ = os.WriteFile(pm, []byte(s), 0o644)
+		v9, _, _, _, _, _, _, _, _, _ := frpCompute(d)
+		return v9
+	}
+	// 负控①：取值形态 × 只置布尔（静默吞值）⇒ 必红点名 --zz-val
+	add("⑨取值收值面（负控 · 取值形态只置布尔）：usage 写 `--zz-val <值>`、case 只 `kvSet(…,\"true\")` ⇒ 判红且**点名 --zz-val**",
+		hasViol(valFixture("val_bool", "--zz-val", " <值>", "			inv.kvSet(\"--zz-val\", \"true\")"), frpFaceValue, "--zz-val"), "")
+	// 正控①：同一枚真收值（写进 kv）⇒ 不再列
+	add("⑨取值收值面（正控 · 同一枚真收值）：case 改成 `setValueFlag(\"--zz-val\", args[i])` ⇒ 不再列（✗ 不是一律红）",
+		!hasViol(valFixture("val_real", "--zz-val", " <值>", "			inv.setValueFlag(\"--zz-val\", args[i])"), frpFaceValue, "--zz-val"), "")
+	// 负控②：裸形态 × 按取值收（吞位置参数）⇒ 必红点名 --zz-raw
+	add("⑨取值收值面（负控 · 裸形态却收值）：usage 只写 `--zz-raw`、case 却 `kvSet(\"--zz-raw\", args[i])` ⇒ 判红且**点名 --zz-raw**",
+		hasViol(valFixture("bare_takes", "--zz-raw", "", "			inv.kvSet(\"--zz-raw\", args[i])"), frpFaceBareVal, "--zz-raw"), "")
+	// 正控②：同一枚只置布尔 ⇒ 不再列
+	add("⑨取值收值面（正控 · 裸形态只置布尔）：case 是 `kvSet(\"--zz-raw\", \"true\")` ⇒ 不再列",
+		!hasViol(valFixture("bare_bool", "--zz-raw", "", "			inv.kvSet(\"--zz-raw\", \"true\")"), frpFaceBareVal, "--zz-raw"), "")
+	// ⑨ 分隔符面：`[` / `（` / 反引号 必须算裸形分界（六枚**已知假阳**不再被判成取值形态）；
+	//   反面：真值位（`<…>` / `=`）仍必须判成取值形态（证「不是把判据整面掰断」）。
+	type sepCase struct {
+		usage, flag string
+		wantForm    bool // 该串里**每一处**该旗标都应得的 frpValueForm 结论
+	}
+	sepCases := []sepCase{
+		{`zerg build show <件> | --all [--json <字段>]`, "--all", false},
+		{`zerg dev check --syntax [--file <仓内相对 .go 件>]… | [--pkg <包>]…`, "--syntax", false},
+		{`zerg gate reap --stale [--dry-run | --yes] [--json <字段>]`, "--stale", false},
+		{`zerg gate find <片段> [--json <字段>] | zerg gate find --uncertain [--json <字段>]`, "--uncertain", false},
+		{"zerg gate progress [--dir <目录> | --last] [--list]（`--last` **按最新写入挑**）", "--last", false},
+		{`zerg dev verify [--gate [--human-approval <名>]] [--dry-run | --yes]`, "--gate", false},
+		{`zerg agent ping <机器名> [--direct <host:port>]`, "--direct", true},
+		{`zerg gate results --dir=<目录>`, "--dir", true},
+	}
+	sepOK, sepMiss := true, ""
+	for _, sc := range sepCases {
+		seen := false
+		for _, loc := range frpFlagRE.FindAllStringSubmatchIndex(sc.usage, -1) {
+			if sc.usage[loc[2]:loc[3]] != sc.flag {
+				continue
+			}
+			seen = true
+			if frpValueForm(sc.usage, loc[3]) != sc.wantForm {
+				sepOK = false
+				sepMiss += sc.flag + " "
+			}
+		}
+		if !seen {
+			sepOK = false
+			sepMiss += sc.flag + "(未命中) "
+		}
+	}
+	add("⑨分隔符面（`[` / `（` / 反引号 算裸形分界）：六枚已知假阳（--all --gate --last --stale --syntax --uncertain）不再判成取值形态 · 真值位（--direct <host:port> / --dir=…）仍判成取值",
+		sepOK, "失配："+sepMiss)
+	// ⑨ 判法精确（✗ 子串匹配）：臂是 `--zz-px` 的收值臂 ⇒ `--zz-p` 不得借它过判。
+	byF := map[string][]string{"--zz-px": {`inv.setValueFlag("--zz-px", args[i])`}}
+	byK := map[string][]string{"--zz-px": {`inv.kvSet("--zz-px", args[i])`}}
+	add("⑨取值收值面（判法精确 · ✗ 子串）：`--zz-px` 的收值臂 ⇒ `--zz-p` 判不收值、`--zz-px` 判收值（`--direct` / `--directx` 必分）",
+		!frpFlagConsumes(byF, byK, "--zz-p") && frpFlagConsumes(byF, byK, "--zz-px"), "")
+
 	// ── 面④/⑤ 存量棘轮（只许下调）· 成对负控（合成夹具 + 临时冻结表 · 跑完**还原**）──
 	//   正控：该命令的读者面项**全在冻结表里** ⇒ 不判红（且计入存量豁免）。
 	//   负控：冻结表**漏收一项** ⇒ 判红并**点名**该旗标（棘轮：新出现即红）。
@@ -1931,6 +2486,13 @@ func flagRegistryParityGateMain(stdout, stderr io.Writer, argv []string) int {
 			"「某命令实现按取值读了某旗标 ⇒ 该命令的 usage 串必列它」（面④ 的另一向）")
 		fmt.Fprintln(stdout, "面⑥ 运行期用法行面（按命令 · 报告档 · 不进退码 · 缺口账 `GAP-20260928-183`）："+
 			"件内运行期 stderr 用法行的旗标集 ⟷ 面① 命令树同命令用法串旗标集（双向对拍）")
+		fmt.Fprintln(stdout, "面⑧ 裸形态登记面（进退码 · 甲 的镜像 · 布尔旗标 · v1.3.0）："+
+			"usage 里只以裸形态出现的 `--flag` 必在解析面（名字表 ∪ 专用 case）—— 治「布尔旗标 usage 写着、"+
+			"解析面没上户口 ⇒ 真给就退 2『未知旗标』」（透传命令不计 · ✗ 白名单 · ✗ 宽松匹配）")
+		fmt.Fprintln(stdout, "面⑨ 取值收值面（进退码 · 零豁免 · v1.4.0 · 甲/⑧ 的第三处盲区）："+
+			"usage 带值位（`<x>` / `host:port` / `=`）的旗标 ⇒ 解析面那枚 case **必须真收值**（只置布尔 = 静默吞值）；"+
+			"usage 只写裸形的旗标 ⇒ 解析面**只能**置布尔（收值 = 吞位置参数）。"+
+			"治「`--direct <host:port>` 只 `kvSet(\"true\")` 而门 rc=0 照绿」那一类（名字表成员走共用收值臂 · ✗ 白名单 · ✗ 子串匹配）")
 		return 0
 	}
 	root := "."

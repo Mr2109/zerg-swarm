@@ -6,6 +6,24 @@
 //	读一份 manifest.json，按三条 stale 判据 + 一条身份线索出告警；缺省**只告警不拒绝**（rc 恒 0），
 //	`--strict` 才把告警升成 rc=1；取不到那棵树的 git 面 ⇒ **不给结论**（rc=2 · `TRACKED_UNKNOWN` 口径）。
 //
+// ── 身份格口径（2026-10-29 · B14 闸⑥ · 结构性修正）────────────────────────────────
+//
+// `commit` 与 `source_sha` **不是同一个东西**：前者 = **构建身份**（`git rev-parse --short HEAD`，脏树加
+// `+dirty`；门74 面C 逐字「dirty 是建构常态」），后者 = **源提交**（40 位全串）。两个生成器
+// （`pack-release.sh` / `make-manifest.py`）写的 `commit` 都是短 sha ⇒ 拿**原文**与 `source_sha` 比全串
+// **结构上永远不等**（`1ffaafec0+dirty` ⟷ `1ffaafec0b32…`）⇒ 那不是判据，是拿错字段语义的自造假红。
+//
+// 现判据（两层都不放宽「相等」本身）：
+//
+//	① **剥后缀**：`commit` 去掉第一个 `+` 及其后（`+dirty` / `+dirty+extra` 一律剥）⇒ 得**基串**；
+//	② **全串相等**：基串 ⟷ `source_sha` 逐字 `==`（短 sha 先经 `git rev-parse --verify <rev>^{commit}`
+//	   **唯一化成 40 位全串**再比；解析不出 / 短串歧义 ⇒ 不同笔 · fail-closed）。
+//
+// ★ **为何不是放宽**：原来判的是「`commit` 原文 == `source_sha`」——一个字段是构建身份、另一个是源提交，
+//   这条式子对**任何**合规清单都恒假（连 40 位干净清单也要靠「恰好写全串」侥幸成立）⇒ 它筛的是格式，
+//   不是同笔。现在筛的仍是**同笔**：不同提交在唯一化后仍不等（照红），前缀匹配仍判「弱匹配」照红。
+// ✗ 前缀/包含匹配（那才是真放宽）；✗ 跳过 `dirty`（`dirty` 仍是**独立一格**：`dirty:true` 照旧告警）。
+
 // ── 被邻件复用的导出面（后续收口批接线用 · 名字 ↔ py 函数 · 语义）──────────────
 //
 //	· `mfGit`       ← py `_git(repo, args) -> str`        吞异常与退码 ⇒ 取不到一律 ""（**报警用**）。
@@ -158,6 +176,64 @@ func mfPair(x, y string) (string, string) {
 	return sx, sy
 }
 
+// mfCommitBase —— `commit` 剥掉 `+<后缀>` 后的**基串**：`1ffaafec0+dirty` ⇒ `1ffaafec0`，
+// `1ffaafec0+dirty+extra` ⇒ `1ffaafec0`（第一个 `+` 之后一律剥：门74 只登记 `+dirty`，
+// 其它后缀是同一族的「构建面附注」，都不属于提交身份）。无 `+` ⇒ 原文（strip 后）。
+func mfCommitBase(s string) string {
+	if i := strings.IndexByte(s, '+'); i >= 0 {
+		return mfPyStrip(s[:i])
+	}
+	return mfPyStrip(s)
+}
+
+// mfIsHexRev —— 形如提交的串（4–40 位十六进制）：只有这种串才拿去 `git rev-parse`
+// （✗ 不把任意串交给 git：旗标注入面；分支名/标签名也不该当「提交身份」）。
+func mfIsHexRev(s string) bool {
+	if len(s) < 4 || len(s) > 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// mfResolveCommit —— 把（可能是短 sha 的）提交串在 `repo` 里**唯一化成 40 位全串**；解析不了
+// （不是本仓的提交 / 短串歧义 / git 面取不到）⇒ ("", false) —— **fail-closed**：解析不出
+// **不当作相等**，由调用方落告警。判据仍是「全串 == 全串」；这里只借 git 自己的唯一化
+// （`rev-parse --verify`，歧义即报错），**✗ 不是**前缀/包含匹配。
+func mfResolveCommit(repo, rev string) (string, bool) {
+	if repo == "" || !mfIsHexRev(rev) {
+		return "", false
+	}
+	out, ok := mfGitStrict(repo, []string{"rev-parse", "--verify", "--quiet", rev + "^{commit}"})
+	if !ok || out == "" {
+		return "", false
+	}
+	return out, true
+}
+
+// mfSameCommit —— 判「同笔」：基串与 `source_sha` **逐字全串相等**，或两侧都能在判树里
+// 规范化成同一个 40 位全串后**逐字全串相等**。后者只为消掉「短 sha ⟷ 全串」这一**格式差**
+// （两个生成器写的 `commit` 是 `git rev-parse --short HEAD` ＋ 可选 `+dirty`，`source_sha` 是 40 位全串），
+// **不是**放宽成前缀/包含匹配：
+//
+//	· `1ffaafec0`（短）⟷ `1ffaafec0b32…`（全串）⇒ git 唯一化后相等 ⇒ 同笔；
+//	· 基串**改一位** ⟷ 原全串 ⇒ 唯一化后不是同一笔（或解析不出）⇒ **不同笔（红）**；
+//	· 解析不出（基串不是本仓提交 / 短串歧义 / git 面取不到）⇒ **不同笔（红 · fail-closed）**。
+func mfSameCommit(repo, base, src string) bool {
+	if base == src {
+		return true
+	}
+	cb, okb := mfResolveCommit(repo, base)
+	cs, oks := mfResolveCommit(repo, src)
+	return okb && oks && cb == cs
+}
+
 // ── 三条 stale 判据 + 一条身份线索 ─────────────────────────────────────────────
 
 // mfDiagnose —— py `diagnose(mf, repo, max_age_hours, now=None) -> list`：返回 (告警列表, 异常)。
@@ -193,15 +269,25 @@ func mfDiagnose(mf any, repo string, maxAgeHours float64, now time.Time) ([]stri
 		return nil, fmt.Errorf("'%s' object has no attribute 'strip'", mfPyTypeName(m["commit"]))
 	}
 	commitClaim = mfPyStrip(commitClaim)
-	if commitClaim != "" && src != "" && commitClaim != src {
-		if strings.HasPrefix(src, commitClaim) || strings.HasPrefix(commitClaim, src) {
-			a, b := mfPair(commitClaim, src)
+	// ★ 身份格口径（2026-10-29 · B14 闸⑥ 结构性修正）：`commit` 是**构建身份**（`git rev-parse --short HEAD`
+	//   ＋ 可选 `+dirty`；门74 面C 明写「dirty 是建构常态」），`source_sha` 是**源提交**（40 位全串）。
+	//   判据 = **剥掉 `+<后缀>` 得基串，再把基串与 source_sha 按 40 位全串逐字相等**（短 sha 先经 git 唯一化）。
+	//   ✗ 不比原文：`1ffaafec0+dirty` ⟷ `1ffaafec0b32…` 结构上永不相等 ⇒ 那是拿错字段语义的自造假红；
+	//   ✗ 不比前缀：前缀只是弱匹配（短串无鉴别力）⇒ 仍照旧落告警。
+	commitBase := mfCommitBase(commitClaim)
+	if commitBase != "" && src != "" && !mfSameCommit(repo, commitBase, src) {
+		note := ""
+		if commitClaim != commitBase {
+			note = fmt.Sprintf("（`commit` 原文=%s · 已剥 `+<后缀>` 后比基串）", commitClaim)
+		}
+		if strings.HasPrefix(src, commitBase) || strings.HasPrefix(commitBase, src) {
+			a, b := mfPair(commitBase, src)
 			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s —— 只是**前缀弱匹配**"+
-				"（前 %d 位同），不是相等（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「一致」判）",
-				a, b, mfMinRunes(commitClaim, src)))
+				"（前 %d 位同），不是相等（明文判据是逐字全串 ==；短串无鉴别力 ⇒ 不当「一致」判）%s",
+				a, b, mfMinRunes(commitBase, src), note))
 		} else {
-			a, b := mfPair(commitClaim, src)
-			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s", a, b))
+			a, b := mfPair(commitBase, src)
+			warns = append(warns, fmt.Sprintf("声明身份与真实来源不一致：commit=%s 而 source_sha=%s%s", a, b, note))
 		}
 	}
 	gen, ok := mfPyOrEmptyStr(m["generated_at"])
@@ -303,7 +389,7 @@ func mfRepoFrom(start string) string {
 	return ""
 }
 
-// ── --self-test：6 条正/负用例（照 py `main()` 的自检逐条搬）────────────────────
+// ── --self-test：10 条正/负用例（照 py `main()` 的自检逐条搬 ＋ ⑦–⑩ 身份格新口径）────────
 
 func mfSelfTest(stdout io.Writer, stderr io.Writer) int {
 	now := time.Date(2026, 9, 16, 0, 0, 0, 0, time.UTC)
@@ -356,7 +442,38 @@ func mfSelfTest(stdout io.Writer, stderr io.Writer) int {
 			return fail("真 git 仓 ⇒ 照旧给结论（与 ⑥′ 成对）")
 		}
 	}
-	fmt.Fprintln(stdout, "self-test 通过（6 条正/负用例）")
+	// 正用例⑦⑧⑨⑩：**身份格口径**（2026-10-29 · B14 闸⑥）—— 剥 `+<后缀>` 后比基串，判据仍是全串相等。
+	if repoHead != "" {
+		full := repoHead
+		short := mfCut(full, 9)
+		bm := map[string]any{"commit": short, "source_sha": full, "dirty": true, "generated_at": "2026-09-15T00:00:00Z"}
+		// ⑦ 短 sha ＋ `+dirty` ⟷ 全串 ⇒ 判同笔（身份格不得报「不一致」）——真清单的形态。
+		if w, _ := mfDiagnose(bm, root, 720, now); mfAnyContains(w, "不一致") {
+			return fail("短 sha＋`+dirty` 与全串同笔，不得报身份不一致")
+		}
+		// ⑧ 多段后缀 `+dirty+extra` 照样剥 ⇒ 仍同笔（后缀既不能洗白，也不该造红）。
+		if w, _ := mfDiagnose(mfWith(bm, "commit", short+"+dirty+extra"), root, 720, now); mfAnyContains(w, "不一致") {
+			return fail("多段后缀剥后仍应同笔")
+		}
+		// ⑨ 基串改一个字符 ⇒ **必报**（剥后缀不是放宽：不同提交照红）。
+		fl := []byte(short)
+		if fl[len(fl)-1] == 'f' {
+			fl[len(fl)-1] = 'e'
+		} else {
+			fl[len(fl)-1] = 'f'
+		}
+		if w, _ := mfDiagnose(mfWith(bm, "commit", string(fl)+"+dirty"), root, 720, now); !mfAnyContains(w, "不一致") {
+			return fail("基串改一位必须报身份不一致")
+		}
+		// ⑩ 同基串但 source_sha 换成另一笔真提交 ⇒ **必报**（同笔判据不是「有 sha 就过」）。
+		other := mfGit(root, []string{"rev-parse", "HEAD~1"})
+		if other != "" && other != full {
+			if w, _ := mfDiagnose(mfWith(bm, "source_sha", other), root, 720, now); !mfAnyContains(w, "不一致") {
+				return fail("换一笔真提交当 source_sha 必须报身份不一致")
+			}
+		}
+	}
+	fmt.Fprintln(stdout, "self-test 通过（10 条正/负用例）")
 	return mfExitOK
 }
 

@@ -26,6 +26,23 @@
 // ★ 算不出（不是 git 仓 / git 不可用 / 件读不了）⇒ **不写该键**并打一行告警（✗ 静默省略：
 //
 //	门74 会据此回退 mtime，而回退会明写「回退：制品无 src_fp」——两边都不许让人以为内容面已判过）。
+//
+// ── 清单面（P4b · 2026-10-29）：`src_fp` 只记「摘要 + 件数」，**记不下「该是哪 915 件」** ──
+// 病（实测）：`repo commit --only` 把索引物化到 `<仓外同级>/.zerg-gate-idx-*`（`materializeIndex`
+// 跑 `git checkout-index -a` ⇒ **只带索引里的件**）。物化树少带 1 件（在盘未入库的那件）时，
+// 门74 拿「判树自己的名单」现算 ⇒ 件数 914 ≠ 记录 915 ⇒ 判「分离（内容面不符）」= **假红**
+// （同一棵树在工作树上 rc=0）。根因：门侧无法知道「该是哪 915 件」⇒ 少一件就无从分辨
+// 「物化器没带」还是「输入面真删了」。
+//
+// ⇒ 构建侧除 `src_fp`/`src_fp_files` 外**再落清单**：`bin/build-info.src-fp-names.txt`
+// （每行 `<blob sha>	<posix 相对路径>`，按路径升序，LF 结尾）+ `build-info.json` 里两枚指针
+// `src_fp_names_sha256`（该文件的 sha256）与 `src_fp_names_files`（件数）。
+//
+//	· 为什么落**件**而不是塞进 `build-info.json`：那个 json 被 shell / 升级器整读（`tr -d '\n'` 一类），
+//	  900+ 件名的数组会把 269B 的记录撑到 100KB ⇒ 单独一件、按摘要钉住，谁都能回放（`git hash-object --stdin-paths`）。
+//	· 为什么每行带 blob sha：门侧要能**逐件点名**「哪一件内容变了」（只给名单只能看出「不符」、点不出名）。
+//	· 落点 = 记录所在目录（`bin/`，`--dist` 档为 `dist/<version>/`）⇒ 记录与清单永远同进同出。
+//	· ✗ 算不出就不写（与 `src_fp` 同一条规矩）：门74 会明写「回退：记录无清单」。
 package main
 
 import (
@@ -48,7 +65,22 @@ const (
 	srcFPFilesKey = "src_fp_files"
 	srcFPPrefix   = "sha256:"
 	srcFPToolWait = 60 // 秒（批量 hash-object 的墙钟上限）
+
+	// 清单面的两枚指针键 + 清单件文件名（与门74 侧 `check_artifact_source_parity_srcfp.go` 逐字同）。
+	srcFPNamesSHAKey   = "src_fp_names_sha256"
+	srcFPNamesFilesKey = "src_fp_names_files"
+	srcFPNamesFileName = "build-info.src-fp-names.txt"
 )
+
+// srcFPDetail 一趟算清三样：内容指纹 + 件数 + **清单本体**（排序后的相对路径与逐位对应的 blob sha）。
+// ★ 三者必须同出一趟：分两趟算（先算 fp 再算名单）在「边算边改」的树上会自相矛盾，
+// 而门侧拿清单重算 fp 时必须逐字等于记录里的 `src_fp`（不一致 ⇒ 门侧判「清单不可回放」并回退）。
+type srcFPDetail struct {
+	FP    string
+	Files int
+	Names []string
+	Blobs []string
+}
 
 var srcFPInputRoots = []string{"core", "shared"}
 
@@ -59,26 +91,66 @@ var srcFPSkipDirNames = map[string]bool{
 // srcFPEmbedRE —— 源码嵌入口径（与门74 侧同名正则在**语义**上逐字同）。
 var srcFPEmbedRE = regexp.MustCompile(`^\s*//go:embed\s+(.+?)\s*$`)
 
-// computeSrcFingerprint 返回 (指纹, 件数, 错误)。root = 仓根（绝对路径）。
-func computeSrcFingerprint(root string) (string, int, error) {
+// computeSrcFPDetail 同一次取数产出「指纹 + 件数 + 清单」—— 门侧要用清单重算这枚指纹，
+// 所以三者必须来自**同一趟**（见 srcFPDetail 的注释）。
+func computeSrcFPDetail(root string) (srcFPDetail, error) {
 	rels, _, err := srcFPFaceRel(root)
 	if err != nil {
-		return "", 0, err
+		return srcFPDetail{}, err
 	}
 	if len(rels) == 0 {
-		return "", 0, fmt.Errorf("输入面空转（core/shared 下 0 件）")
+		return srcFPDetail{}, fmt.Errorf("输入面空转（core/shared 下 0 件）")
 	}
 	blobs, err := srcFPBlobSHAs(root, rels)
 	if err != nil {
-		return "", 0, err
+		return srcFPDetail{}, err
 	}
+	return srcFPDetail{FP: srcFPFingerprint(rels, blobs), Files: len(rels), Names: rels, Blobs: blobs}, nil
+}
+
+// srcFPFingerprint 把「路径 + blob sha」序列折成摘要串（口径见文件头：路径 0 字节 sha，
+// 按条目字节序排序、`\n` 连接、无尾换行；`sha256:` 前缀）。
+// ★ 门74 侧 `aspSrcFingerprint` 是同一算法的另一份实现（两侧逐字同构，由正控自证）。
+func srcFPFingerprint(rels, blobs []string) string {
 	items := make([]string, len(rels))
 	for i := range rels {
 		items[i] = rels[i] + "\x00" + blobs[i]
 	}
 	sort.Strings(items)
 	sum := sha256.Sum256([]byte(strings.Join(items, "\n")))
-	return srcFPPrefix + hex.EncodeToString(sum[:]), len(items), nil
+	return srcFPPrefix + hex.EncodeToString(sum[:])
+}
+
+// srcFPNamesBody 清单件正文：每行 `<blob sha>	<posix 相对路径>`，**按路径升序**，LF 结尾（末行也带）。
+// ★ 用 TAB 分隔（路径里可以有空格，不能按空白切）；拒绝含 TAB/换行的路径（会错位 ⇒ 宁可不写）。
+func srcFPNamesBody(d srcFPDetail) ([]byte, error) {
+	var b bytes.Buffer
+	for i, n := range d.Names {
+		if strings.ContainsAny(n, "	\r\n") {
+			return nil, fmt.Errorf("输入面路径含 TAB/换行（%q）⇒ 清单件会错位，✗ 不写可疑清单", n)
+		}
+		b.WriteString(d.Blobs[i])
+		b.WriteByte('	')
+		b.WriteString(n)
+		b.WriteByte('\n')
+	}
+	return b.Bytes(), nil
+}
+
+// writeSrcFPNames 把清单落成 `<dir>/build-info.src-fp-names.txt` ⇒ (该文件的 sha256, 件数, 错误)。
+// 落点 = 记录所在目录（`bin/`，`--dist` 档 `dist/<version>/`）⇒ 记录与清单同进同出；
+// 先写清单再写记录 ⇒ 记录里出现指针时清单**一定已在盘**（反序会出现「指针在、件不在」的悬空记录）。
+func writeSrcFPNames(dir string, d srcFPDetail) (string, int, error) {
+	body, err := srcFPNamesBody(d)
+	if err != nil {
+		return "", 0, err
+	}
+	sum := sha256.Sum256(body)
+	p := filepath.Join(dir, srcFPNamesFileName)
+	if err := os.WriteFile(p, body, 0o644); err != nil {
+		return "", 0, fmt.Errorf("写 %s 失败：%v", srcFPNamesFileName, err)
+	}
+	return srcFPPrefix + hex.EncodeToString(sum[:]), len(d.Names), nil
 }
 
 // srcFPFaceRel 现读输入面 ⇒ 排好序的 posix 相对路径（+ 其中的资产件数，仅用于日志）。

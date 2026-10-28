@@ -181,8 +181,60 @@ func TestCheckDocFreshnessGatePort(t *testing.T) {
 
 	// ── ⑬ --self-test 自身必须全过（防恒绿/恒红）⇒ rc=0 + 末行自印组数 ───────
 	rcST, outST, _ := cdfRunIn(t, good, "--self-test")
-	if rcST != 0 || !strings.Contains(outST, "self-test：48 条通过 / 0 条失败") {
+	// ★ 2026-10-29 D1「没有东西可判」三态收口：自检断言 54 → 57（空语料 REPORT / 无链接语料 REPORT /
+	//   有 `](` 却抽不出 ⇒ rc=2 三格）。断言数只增不减。
+	if rcST != 0 || !strings.Contains(outST, "self-test：57 条通过 / 0 条失败") {
 		t.Fatalf("--self-test 失败：得 rc=%d out=%q", rcST, outST)
+	}
+}
+
+// ── D4 · devdocs 档让权（scope 接线修正 · 2026-10-29 拍板 A）──────────────────────────
+// 成对：**同一夹具 · 同一 doc-index 生成器** ——
+//
+//	devdocs 档（版本目录里没有 INDEX.md）⇒ rc=0 且人面**明写一行**让权说明；
+//	main 档（同一夹具）⇒ **仍 rc=2 并点名 [doc-index]**（要求一字未动）。
+//
+// 有牙：把 `cdfD4DevdocsYield` 的 scope 判据去掉 ⇒ 第一格变 rc=2；把让权行不打印 ⇒ 第二格文案断言失败。
+func TestCheckDocFreshnessD4DevdocsScopeYield(t *testing.T) {
+	root := cdfBuild(t, map[string]string{"a.md": "# a\n"}, nil)
+	cfgBody := `{"corpus":["docs"],"base_roots":["","core","docs"],"hard_exclude":[".git"],
+"mirror_paths":[],"frozen_paths":[],"third_party_paths":[],"engine_data_paths":[],
+"fixture_paths":[],"external_domain_paths":[],"d2":{"resolve_package_relative":true},
+"d3":{"slug_profile":"github","spec_doc":"docs/设计.md","include_wiki_links":false},
+"d4":{"generators":[{"id":"doc-index","mode":"out-flag","cli":"doc-index-gen",
+"targets_glob":["docs/项目文档/*/INDEX.md"],"alt_root":"../Zerg-内部文档",
+"targets_glob_alt":["项目文档/*/INDEX.md"]}]},"allowlist":[],"refuse_domain":[]}`
+	if err := os.WriteFile(filepath.Join(root, "scripts", "docs", "doc-freshness.config.json"), []byte(cfgBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ver := filepath.Join(root, "Zerg-内部文档", "项目文档", "v9.9.9")
+	if err := os.MkdirAll(ver, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ver, "总览.md"), []byte("# 总览\n"+strings.Repeat("- x\n", 3)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZERG_DEVDOCS_ROOT", ver)
+	defer os.Unsetenv("ZERG_DEVDOCS_ROOT")
+
+	// ① devdocs 档：让权 ⇒ rc=0，且让权行逐字在人读面上（✗ 静默变绿）
+	rcD, outD, errD := cdfRunIn(t, root, "d4", "--scope", "devdocs")
+	if rcD != 0 {
+		t.Fatalf("devdocs 档应让权 rc=0，得 rc=%d out=%q err=%q", rcD, outD, errD)
+	}
+	if !strings.Contains(outD, "\n  · devdocs 档不设 doc-index 产物要求（该 glob 属主仓文档树）\n") {
+		t.Fatalf("devdocs 档必须明写让权那一行，得 out=%q", outD)
+	}
+	if strings.Contains(outD, "未声明产物") {
+		t.Fatalf("devdocs 档不应再报「未声明产物」，得 out=%q", outD)
+	}
+	// ② main 档：同一夹具 ⇒ 要求照旧（rc=2 BLOCKED + 点名 [doc-index]）
+	rcM, outM, _ := cdfRunIn(t, root, "d4")
+	if rcM != 2 || !strings.Contains(outM, "[doc-index] 未声明产物") {
+		t.Fatalf("main 档必须仍红并点名 [doc-index]，得 rc=%d out=%q", rcM, outM)
+	}
+	if strings.Contains(outM, "devdocs 档不设") {
+		t.Fatalf("main 档不得出现任何让权行，得 out=%q", outM)
 	}
 }
 

@@ -281,7 +281,7 @@ pub const ROUNDTABLE: CocoonMeta = CocoonMeta {
     name_key: "cocoon.roundtable.name",
     desc_key: "cocoon.roundtable.desc",
     icon: "📖",
-    version: "1.0.1",
+    version: "1.0.2",
     kind: CocoonKind::Ui,
     repo: "https://github.com/Mr2109/zerg-cocoon-roundtable",
     needs_service: false,

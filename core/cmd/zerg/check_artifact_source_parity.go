@@ -8,6 +8,8 @@
 //
 // 三个面（与 py 逐字同构）：
 //   面A 提交面：制品自报 commit ⟷ `git rev-parse HEAD`（真源 `scripts/build/cmd/zerg-build-all/main.go` · `gitSha()`）。
+//     ★ 同笔判据自 2026-10-29 起 = 闸⑥ 同一口径（`mfCommitBase` ＋ `mfSameCommit` · 唯一化 40 位全串后逐字相等 ·
+//       前缀比已废 ⇒ 见 `aspSameCommit` 与文末未覆盖面 ⑫）。
 //   面B 内容面（2026-10-28 起 · P4 `src_fp`）：`bin/build-info.json` 记的 `src_fp`（建构那一刻输入面的
 //     逐件 `git hash-object` blob sha 摘要）⟷ 现算 `src_fp`；**逐字相等即「制品已包含现读输入面」，不看 mtime**。
 //     记录**无** `src_fp`（旧制品）⇒ 回退「build_time ⟷ 输入面最后一次改动 mtime」，且**输出必带
@@ -105,6 +107,7 @@ const aspHelpText = aspUsageText + "\n" +
 
 const aspRulesText = "门74 制品↔源码两代分离 · 规则表（check-artifact-source-parity.py v1.0.0）\n" +
 	"判据面A 提交面：制品 `--version` 自报 commit ⟷ `git rev-parse HEAD`\n" +
+	"  · 同笔判据 = 闸⑥ 同一口径（mfCommitBase 剥 `+<后缀>` ⇒ mfSameCommit 在**判树**里各自 rev-parse 唯一化成 40 位全串 ⇒ 逐字全串相等）；✗ 前缀/包含比 · 歧义或解析不出 ⇒ 不同笔（fail-closed）· 拿不到判树 ⇒ 不给结论\n" +
 	"  · 真源 scripts/build/cmd/zerg-build-all/main.go（Go 构建器真身 · gitSha() ⇒ git rev-parse --short HEAD[+dirty]）\n" +
 	"判据面B 内容面（2026-10-28 起 · P4 内容指纹 src_fp）：bin/build-info.json 的 src_fp ⟷ 现算 src_fp\n" +
 	"  src_fp = sha256(排序后的「相对路径\\0git-blob-sha」条目，以 \\n 连接) · 逐字相等即「制品已包含现读输入面」\n" +
@@ -112,6 +115,11 @@ const aspRulesText = "门74 制品↔源码两代分离 · 规则表（check-art
 	"  记录无 src_fp（旧制品）⇒ 回退 mtime（build_time ⟷ 输入面末改），且输出必带「回退：制品无 src_fp」\n" +
 	"  记录与制品非同代（记录 build_time ≠ 制品自报）⇒ 同回退时点面并明写原因（件/记录同代归面D）\n" +
 	"  输入面 = core/shared 下非测试 *.go + go.mod/go.sum + 源码 //go:embed 点到的资产（现读，不写死）\n" +
+	"判据面B 清单面（2026-10-29 起 · P4b src_fp_names）：按**记录的清单**在判树逐件取数（不再按判树自己的名单）\n" +
+	"  记录 = bin/build-info.src-fp-names.txt（每行 `<blob sha>` + TAB + `<路径>`，按路径升序）+ json 里 src_fp_names_sha256/src_fp_names_files\n" +
+	"  逐件内容变了 / 判树多出件 ⇒ 仍判分离并点名（强度不降）· 清单件在判树读不到 ⇒ 「判树缺件」单列、不算分离\n" +
+	"  「判树缺件」豁免只给**物化索引树形态**（<判树>/.git 是符号链接）；工作树形态少件 = 件已删 ⇒ 判分离\n" +
+	"  记录无清单 ⇒ 回退（按整串摘要 + 件数判）且输出必带「回退：记录无清单」· 清单与 src_fp 不自洽 ⇒ 「回退：清单不可回放」\n" +
 	"判据面C 脏标记：只登记不判红（dirty 是常态）\n" +
 	"退码：0 同源 · 1 分离（逐条点名）· 2 不给结论（制品不在盘/跑不起来/自报面认不出/HEAD 取不到/输入面空转）\n" +
 	"只读：不写任何件 · 不重编 · 不跑 go build / go test · 不读状态目录\n"
@@ -845,6 +853,52 @@ func aspLocal(epoch int64) string {
 	return time.Unix(epoch, 0).Local().Format("2006-01-02 15:04:05")
 }
 
+// ═══════════════════════ 面A 提交身份判据 ═══════════════════════
+
+// ★ 判据定义处**只有一处**：同包闸⑥ `check_manifest_freshness.go` 的 `mfCommitBase` ＋ `mfSameCommit`
+//   （门㉕ `check_manifest_freshness_two_criteria.go` 也直接调这两个函数 ⇒ 三闸一份口径）。
+//   本件**不许**再写第二份字符串比。2026-10-29 收口前这里写的就是反例 —— 三向前缀比：
+//
+//	HasPrefix(headFull, art) || HasPrefix(headShort, art) || HasPrefix(art, headShort)
+//
+//   ⇒ 只要**串前缀**撞上就判「同一笔」：形态上分不出「制品自报的就是这笔」还是「一笔同位前缀的别笔」。
+//   实测可造：仓里存在与 HEAD 前 9 位同名的 ref（`git update-ref refs/heads/4ed9c02ba <A>`）时，
+//   `git rev-parse 4ed9c02ba^{commit}` **解析到别笔**（git 自己报 `refname '…' is ambiguous`），
+//   前缀比却仍判绿 ⇒ 面A 落「同一笔」、跳过祖先/分叉判定 = **假绿通道**。
+//   正确口径（= 闸⑥，fail-closed）：两侧各自在**判树 `root`**（门74 判的是被测树/私有仓，✗ 不是 cwd）
+//   里唯一化成 40 位全串后**逐字全串相等**才算同笔；歧义 / 解析不出 ⇒ **不同笔**，由面A 后续格落红或 BLOCKED。
+//   拿不到判树 repo 上下文 ⇒ **判不了（BLOCKED）**，✗ 不许回退成前缀/包含比。
+
+// aspCommitIdentity —— 面A 身份判据的三档结论（`aspCommitUnjudgeable` ⇒ 调用方必须 BLOCKED）。
+type aspCommitIdentity int
+
+const (
+	aspCommitDifferent   aspCommitIdentity = iota // 不同笔（含「解析不出」· fail-closed）
+	aspCommitSame                                 // 同一笔（唯一化后 40 位全串逐字相等）
+	aspCommitUnjudgeable                          // 判不了：拿不到判树 repo 上下文 / HEAD 全串空
+)
+
+// aspSameCommit —— 面A「制品自报 commit ⟷ 现读 HEAD 是否同一笔」。判据**全权委托**闸⑥：
+// `mfCommitBase`（剥第一个 `+` 及其后：`1ffaafec0+dirty` ⇒ `1ffaafec0`）⇒ `mfSameCommit`。
+// 第二返回值非空 = 判不了的判词（`aspCommitUnjudgeable`），此时调用方落 BLOCKED。
+func aspSameCommit(repo, artCommit, headFull string) (aspCommitIdentity, string) {
+	if repo == "" {
+		return aspCommitUnjudgeable, "拿不到判树（repo）上下文 ⇒ 起不了 git 面，身份判据无从落"
+	}
+	if headFull == "" {
+		return aspCommitUnjudgeable, "现读 HEAD 全串为空"
+	}
+	base := mfCommitBase(artCommit)
+	if base == "" {
+		// 空串对不上任何提交：✗ 不许让「制品没写 sha」空过（与闸⑥ 同：空侧即不同笔）。
+		return aspCommitDifferent, ""
+	}
+	if mfSameCommit(repo, base, headFull) {
+		return aspCommitSame, ""
+	}
+	return aspCommitDifferent, ""
+}
+
 // ═══════════════════════ 主判据 ═══════════════════════
 
 // aspJudge 对应 py `judge`（不打印；⇒ rc / lines / data）。data 保 py 的插入序。
@@ -942,9 +996,17 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 		len(face), embedN, aspISO(newest.mt), aspPyRelpath("", newest.path, root)))
 
 	// ── 面A 提交面 ──
+	// ★ 身份判据 = `aspSameCommit`（委托闸⑥ `mfCommitBase` ＋ `mfSameCommit` · 判树 = root · fail-closed）。
+	//   ✗ 前缀比（2026-10-29 前那三向 `HasPrefix` 是假绿通道，见 `aspSameCommit` 上方注释）。
 	artCommit := ident.commit
-	same := strings.HasPrefix(headFull, artCommit) || strings.HasPrefix(headShort, artCommit) ||
-		strings.HasPrefix(artCommit, headShort)
+	identVerdict, identWhy := aspSameCommit(root, artCommit, headFull)
+	if identVerdict == aspCommitUnjudgeable {
+		lines = append(lines, fmt.Sprintf("  ✗ 2 不给结论：面A 提交身份判不了 —— %s（✗ 不回退成前缀/包含比）", identWhy))
+		add("face_a", "**判不了**："+identWhy)
+		add("reason", "commit identity unjudgeable")
+		return aspRCBlocked, lines, data
+	}
+	same := identVerdict == aspCommitSame
 	_, known := aspGit(root, "cat-file", "-e", artCommit)
 	var behind *int
 	var faceA string
@@ -1024,6 +1086,7 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 		fpNote = fmt.Sprintf("回退：记录与制品非同代（记录 build_time %s ≠ 制品自报 %s ⇒ 那份 src_fp 不是这件制品的）", recBuild, ident.buildTime)
 	default:
 		fpMode = "content"
+		fpNote = "" // 内容面**没有回退**（2026-10-29 · P4b）：--json 里也不许留一枚「回退：制品无 src_fp」误导人
 	}
 	faceBLag := len(lagging) > 0 // mtime 面（内容模式下 lagging 只是「点名提示」，不是判据）
 	if fpMode == "content" {
@@ -1053,6 +1116,18 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 	} else {
 		lines = append(lines, fmt.Sprintf("  面B 时点面：%s ⇒ 制品建构 %s（%s）%s 输入面最后一次改动 %s  ⇒ %s",
 			fpNote, ident.buildTime, aspLocal(ident.buildSec), early, aspISO(newest.mt), concl))
+	}
+	// ★ 清单面三格（P4b · 2026-10-29）：`内容面` / `回退` / `判树缺件` 分开写 ——
+	//   本修只换**枚举口径**（按记录清单取数，不再按判树自己的名单取），判据强度一格未降：
+	//   内容变了仍红并点名，判树缺件单列且只有物化树形态才豁免。实现见 check_artifact_source_parity_srcfp.go。
+	if fpMode == "content" {
+		a := aspFPNamesLast(root, face, recFP, recFiles)
+		lines = append(lines, aspFaceBListGrid(root, face, recFP, recFiles, recPath)...)
+		// 机器面（--json）同三格：清单口径 / 判树缺件件数 / 内容变了件数（人面看上面那几行）。
+		add("fp_names_mode", a.List.Status)
+		add("judge_missing_count", len(a.Missing))
+		add("judge_changed_count", len(a.Changed))
+		add("judge_extra_count", len(a.Extras))
 	}
 
 	// 落后档的措辞随判据面走（内容面：mtime 只作点名提示；时点面：mtime 就是判据）。
@@ -1102,11 +1177,13 @@ func aspJudge(root, art string) (int, []string, aspDict) {
 	} else if behind != nil && *behind > 0 {
 		lines = append(lines, fmt.Sprintf("  ✓ 0 同源（提交面落后 %d 笔是**常态**：先改 → 重编 → 再提交，制品已含 HEAD 的内容；"+
 			"判据落在面B）", *behind))
-	} else {
+	} else if same {
 		lines = append(lines, "  ✓ 0 同源：面A 同笔 · 面B 未落后")
-	}
-	if rc == aspRCOK && behind == nil && !same {
-		lines = append(lines, "  ✓ 0 同源：面B 未落后（判据落在面B）")
+	} else {
+		// 面A 不是同笔、behind 也取不到（= 制品那一代不是 HEAD 的祖先 ⇒ 分叉）：✗ 不许冒「面A 同笔」
+		// —— 前缀比时代这一格正是这么写出假绿的（实测：相撞前缀 + 分叉 ⇒ 旧件打「同一笔」）。
+		lines = append(lines, "  ✓ 0 同源（面A ≠ 同笔：制品那一代不是现读 HEAD 的祖先 ⇒ **分叉** · 退码归面B："+
+			"面B 未落后 ⇒ 同源）")
 	}
 	add("rc", rc)
 	add("rc_name", aspRCName[rc])
@@ -1172,6 +1249,18 @@ func aspFirst16(s string) string {
 		return s[:16]
 	}
 	return s
+}
+
+// aspDictGetStr —— data 面取字符串（缺键 / 非字符串 ⇒ ""）。测试件用。
+func aspDictGetStr(d aspDict, k string) string {
+	for _, kv := range d {
+		if kv.K == k {
+			if s, ok := kv.V.(string); ok {
+				return s
+			}
+		}
+	}
+	return ""
 }
 
 func aspDictGetInt(d aspDict, k string) int {
@@ -1300,6 +1389,25 @@ func aspSelfTest(stdout, stderr io.Writer) int {
 	rc7, _, _ := aspJudge(r3, a7)
 	chk("⑦ 制品 sha 不是本仓对象 ⇒ rc=2（判不了）", rc7, 2)
 
+	// ⑦a ★ 面A 身份判据（2026-10-29 收口）：委托闸⑥ `mfCommitBase` ＋ `mfSameCommit`（一份口径）。
+	// 三格钉方向：真同一笔（短 sha）⇒ 同一笔 · 前缀相撞但 git 解析到别笔 ⇒ 不同笔 · 拿不到判树 ⇒ 判不了。
+	r7a := aspMkRepo(tmp, "ident", "// v1")
+	h7a, _ := aspGit(r7a, "rev-parse", "HEAD")
+	aspRunGitIn(r7a, "-c", "user.email=s@x", "-c", "user.name=s", "commit", "-q", "--allow-empty", "-m", "y")
+	h7b, _ := aspGit(r7a, "rev-parse", "HEAD")
+	s7b, _ := aspGit(r7a, "rev-parse", "--short", "HEAD")
+	v7a, _ := aspSameCommit(r7a, s7b, h7b)
+	chk("⑦a 短 sha（真同一笔）⇒ 同一笔", int(v7a), int(aspCommitSame))
+	// 造「前缀相撞」：HEAD 前 9 位同名 ref 钉在**前一笔**上 ⇒ git 自己报 refname ambiguous 并解析到前一笔。
+	pfx7 := h7b[:9]
+	aspRunGitIn(r7a, "update-ref", "refs/heads/"+pfx7, h7a)
+	got7, _ := aspGit(r7a, "rev-parse", "--verify", "--quiet", pfx7+"^{commit}")
+	chk("⑦a 该前缀在 git 面确实解析到**前一笔**（相撞不是靠猜）", got7, h7a)
+	v7b, _ := aspSameCommit(r7a, pfx7, h7b)
+	chk("⑦a 前缀相撞但不同笔 ⇒ 不同笔（旧三向前缀比在此格判绿 = 假绿通道）", int(v7b), int(aspCommitDifferent))
+	v7c, _ := aspSameCommit("", pfx7, h7b)
+	chk("⑦a 拿不到判树 repo（空）⇒ 判不了（BLOCKED 档 · ✗ 回退成前缀比）", int(v7c), int(aspCommitUnjudgeable))
+
 	// ⑧ 输入面空转 ⇒ rc=2
 	r8 := aspPyJoin(tmp, "empty")
 	_ = os.MkdirAll(aspPyJoin(r8, "core"), 0o755)
@@ -1397,6 +1505,11 @@ func aspSelfTest(stdout, stderr io.Writer) int {
 	_, _, dj := aspJudge(r1, a1)
 	chk("⑪ --json 面字段齐（rc / 制品侧 / 源码侧三格）",
 		aspDictHas(dj, "rc") && aspDictHas(dj, "artifact_commit") && aspDictHas(dj, "head_full"), true)
+
+	// ⑩f-⑩j 清单面（P4b · `src_fp_names_*` · 2026-10-29）—— 实现在 srcfp.go（判据件同包）。
+	tNames, bNames := aspSrcFPNamesSelfTest(stdout, tmp)
+	total += tNames
+	bad += bNames
 
 	fmt.Fprintf(stdout, "── 自检结论：断言 %d 条 · 失败 %d 条 ──\n", total, bad)
 	if bad == 0 {
@@ -1528,3 +1641,11 @@ func checkArtifactSourceParityGateMain(stdout, stderr io.Writer, argv []string) 
 //    自门现读本件**新增 embed 资产 0**；但**新增 1 个输入面件**（这是件存在的必然，非缺陷）⇒ input_files +1。
 // ⑪ 只读面：本件不写仓内仓外任何件（自检夹具落 `os.MkdirTemp` 临时树并 `defer os.RemoveAll` 回收，
 //    与 py 的 `shutil.rmtree` 对应）· 不重编 · 不跑 go build/go test · 不读状态目录。
+// ⑫ **面A 同笔判据的口径差（2026-10-29 收口 · 有意为之，✗ 不算复刻缺陷）**：本件 2026-10-29 前的实现
+//    （与 py 逐字同构的那段）是三向**前缀**比 —— `HasPrefix(headFull,c) || HasPrefix(headShort,c) ||
+//    HasPrefix(c,headShort)` ⇒ 串前缀一撞就判「同一笔」（实测：40 位 sha 只改末位、或 HEAD 前 9 位同名
+//    ref 钉在别笔上，旧口径全判绿 = 假绿通道）。本件改成与闸⑥/门㉕ **同一份实现**（`mfCommitBase` ＋
+//    `mfSameCommit`：各侧 `git rev-parse --verify <rev>^{commit}` 唯一化成 40 位全串后**逐字全串相等**）
+//    ⇒ 歧义 / 解析不出即「不同笔」· 拿不到判树即 BLOCKED。
+//    后果：旧前缀比的假绿格在现口径转红（判词落「落后 N 笔」/「分叉」/BLOCKED）；真同笔（短 sha
+//    ⟷ 全串）仍判绿（git 唯一化后相等）⇒ 真仓读数不变（实测逐字相同，见回执 asp-same-commit-20261029.md）。

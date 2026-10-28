@@ -237,19 +237,30 @@ func TestPublishAcceptFsckFixture(t *testing.T) {
 	runGit("add", "a.txt")
 	runGit("commit", "-qm", "init")
 
-	var buf bytes.Buffer
-	if rc, _ := paccCallGate("", "check-publish-accept-fsck", []string{"--mirror", repo}); rc != 0 {
-		t.Fatalf("干净仓 ⇒ 验-3 要 0，得 %d（输出：%s）", rc, buf.String())
+	if rc, log := paccCallGate("", "check-publish-accept-fsck", []string{"--mirror", repo}); rc != 0 {
+		t.Fatalf("干净仓 ⇒ 验-3 要 0，得 %d（输出：%s）", rc, log)
 	}
 	// 造 1 个 dangling blob（hash-object -w 不引用它）。
 	cmd := gitCmd(repo, "hash-object", "-w", "--stdin")
 	cmd.Stdin = bytes.NewBufferString("dangling\n")
-	if _, err := cmd.CombinedOutput(); err != nil {
+	shaOut, err := cmd.Output()
+	if err != nil {
 		t.Fatalf("hash-object: %v", err)
 	}
-	buf.Reset()
-	if rc, _ := paccCallGate("", "check-publish-accept-fsck", []string{"--mirror", repo}); rc != 1 {
-		t.Fatalf("有 dangling ⇒ 验-3 要红（1），得 %d（输出：%s）", rc, buf.String())
+	sha := strings.TrimSpace(string(shaOut))
+	rc, log := paccCallGate("", "check-publish-accept-fsck", []string{"--mirror", repo})
+	if rc != 1 {
+		// ★ 旧版把从不被写入的 `buf` 贴进报错（输出去恒空）⇒ 红了也看不出判据到底看见什么。
+		t.Fatalf("有 dangling ⇒ 验-3 要红（1），得 %d（输出：%s）", rc, log)
+	}
+	// 方向钉（本条红修的正是这里）：红必须**认出那个对象**，不是被旁的理由带红。
+	// ① 点名该 sha —— 证判据读到的是夹具造的那颗悬空 blob；
+	// ② 行首词是 dangling 或其中文译名「悬空」—— 证悬空词表两条路（C 语言面 / 中文保险）都认得。
+	if !strings.Contains(log, sha) {
+		t.Fatalf("验-3 红得没点名 %s ⇒ 判据没读到夹具造的悬空 blob\n输出：%s", sha[:7], log)
+	}
+	if !strings.Contains(log, "dangling") && !strings.Contains(log, "悬空") {
+		t.Fatalf("验-3 红得不认「悬空/dangling」⇒ 悬空词表没命中（locale 面失明）\n输出：%s", log)
 	}
 }
 

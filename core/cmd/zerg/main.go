@@ -339,6 +339,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if inv.hasFlag("--top") && !usageDeclaresFlag(cmd, "--top") {
 		inv.unknown = append(inv.unknown, "--top")
 	}
+	// ★ 2026-10-29（本枚 · `--direct` 收归取值面）：`--direct` 现在**写进 `inv.kv`** ⇒ 派发层看得见该旗标
+	//   被给过（改前它是裸布尔字段，`kv` 里没有它 ⇒ 对**全部**其余命令都是「静默接受、一个字不读」）。
+	//   不在此收口的话，`zerg agent ls --direct 1.2.3.4:1` 这类会从「值被吞」变成「值被吞且进了 kv」——
+	//   同样是**无信号**。形状逐字照拄上面 `--top` 那条：把不归本命令的那一枚补回 `inv.unknown` ⇒
+	//   由下面**同一条**判词 + 同一个退码 2 收口（不另写判词 · 不另取码）。
+	//   归它的只有两条（usage 已列）：`agent ping`（取值形态）· `agent probe`（裸形态）。
+	//   ★ 必须用**精确**判（`usageDeclaresExactFlag`）而不是 `usageDeclaresFlag`（后者是子串判，
+	//   与上面 `--stat` 那条同一血证）：`--direct` 是 `--directx`/`--director`/`--directory` 的**前缀**
+	//   ⇒ 子串判会把「用法串里只写了 `--directory`」的命令当成已声明 `--direct`，那枚值就又被静默吞。
+	if inv.hasFlag("--direct") && !usageDeclaresExactFlag(cmd, "--direct") {
+		inv.unknown = append(inv.unknown, "--direct")
+	}
 	// ★ 同一条数据驱动收口（缺口账 `GAP-20261005-60` 剩面 · 2026-10-05）：`--include-open` 在解析面
 	//   刚上户口（`parseInvocation` 专用 case）⇒ **全族共用**；若不在此收口，别族（usage 未列它的命令）
 	//   真给 `--include-open` 会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的退码与输出一字不动）。
@@ -460,6 +472,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if inv.hasFlag("--check") && !usageDeclaresExactFlag(cmd, "--check") {
 		inv.unknown = append(inv.unknown, "--check")
 	}
+	// ★ 同一条数据驱动收口（2026-10-29 · `zerg code diff <件> --stat` 不可达分支的真修）：`--stat`
+	//   在解析面刚上户口（布尔 case）⇒ **全族共用**；不在此收口，别族（usage 未列它的命令）真给它
+	//   会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的退码与输出一字不动）。
+	//   ★ 必须用**精确**判（`usageDeclaresExactFlag`）而不是 `usageDeclaresFlag` —— 理由与上面
+	//   `--check` 那条**逐字同族**：`--stat` 是 `--stats` 的**前缀**（`ai chat` 的用法串写着
+	//   `[--stats]`），子串判会让 `ai chat --stat`（修前 rc=2「未知旗标」）被「证明」已登记、
+	//   随后落进实现被静默吞。归 `code diff`（用法串 `[--stat]`）。
+	if inv.hasFlag("--stat") && !usageDeclaresExactFlag(cmd, "--stat") {
+		inv.unknown = append(inv.unknown, "--stat")
+	}
 	// ★ 同一条数据驱动收口（本单 · 缺口 `GAP-20260929-28` 剩面）：`--uncertain` 在解析面刚上户口
 	//   （布尔 case）⇒ 全族共用；若不在此收口，别族（usage 未列它的命令）真给它会从「未知旗标 2」
 	//   退化成**静默吞**（硬约束⑤：既有命令的退码与输出一字不动）。形状逐字照拄上面
@@ -543,6 +565,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	//   `cocoon close` 的 usage 已列它 ⇒ 归它。
 	if inv.hasFlag("--purge") && !usageDeclaresFlag(cmd, "--purge") {
 		inv.unknown = append(inv.unknown, "--purge")
+	}
+	// ★ 本单（2026-10-29 · `zerg build all --only cli --sync-build-info` 接进命令树）：`--sync-build-info`
+	//   在解析面刚上户口（布尔 case ＋ `kv`）⇒ **全族共用**；若不在此收口，别族（usage 未列它的命令）
+	//   真给它会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的退码与输出一字不动）。
+	//   形状逐字照拄上面 `--purge` 那条：把不归本命令的那一枚补回 `inv.unknown` ⇒ 由下面**同一条**
+	//   判词 + 同一个退码 2 收口。`build all` 的 usage 已列它 ⇒ 归它。
+	if inv.hasFlag("--sync-build-info") && !usageDeclaresFlag(cmd, "--sync-build-info") {
+		inv.unknown = append(inv.unknown, "--sync-build-info")
 	}
 	// ★ 同一条数据驱动收口（本单 · 缺口 GAP-20260927-240）：`--list-selfcases` 在解析面刚上户口（布尔 case）⇒ **全族共用**；
 	//   若不在此收口，别族（usage 未列它的命令）真给它会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的退码与输出一字不动）。
@@ -663,6 +693,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 			emitErrIfJSON(inv, stdout, cmd, exitUsage)
 			return exitUsage
 		}
+	}
+	// ★ 2026-10-29（本单 · `build all --only cli --sync-build-info` 接进命令树）：`--sync-build-info` 的
+	//   **档位口径**先于对象级作用域判定收口 —— 否则 `zerg build all --sync-build-info`（缺 `--only cli`）
+	//   会被 `P-066`「对象是某台机 · 本轮没有目标」先拦下，报的话**一个字不提**这枚旗标
+	//   （负控要的是「usage 退码 ＋ 点名旗标」）。判定实现只有一份：`family_build.go:buildSyncBILevelGuard`
+	//   （命令实现在进程内直调时也调它 —— 那条路上没有派发层）。
+	if rc, done := buildSyncBILevelGuard(inv, cmd.path, buildOnlySlug(inv), stderr); done {
+		return rc
 	}
 	// 对象级作用域（§九 M13）：`Z1`/`Z3`/`P-066`/`P-067` 三条在**执行之前**判。
 	if rc, done := enforceNodeRules(inv, cmd, stderr); done {
@@ -1464,8 +1502,34 @@ func parseInvocation(args []string) (*invocation, error) {
 			}
 		case strings.HasPrefix(a, "--accept="):
 			inv.acceptWant = strings.TrimPrefix(a, "--accept=")
-		case a == "--direct":
+		// ★ 2026-10-29（本枚 · 「usage 写取值、解析面按布尔收」的静默吞值）：`--direct` 改回**取值**形态。
+		//   用法串逐字是 `[--direct <host:port>]`（`cmdtable_agent.go:26`），而解析面原来只置
+		//   `inv.direct = true`、值**不落任何字段** ⇒ ①`--direct <addr>` 里的地址只能靠**位置槽**
+		//   **碰巧**接住（`zerg agent ping --direct 127.0.0.1:9999` 实读：那个地址被当成**机器名**，
+		//   命令拿到的「地址」是位置参数不是旗标值）②`--direct=<addr>` 整枚落下面「未知旗标」兜底 ⇒
+		//   退 2 且用户给的值**一个字都没被读** —— 静默吞值，不报错、不点名。
+		//   现值按本 switch 的既有裸形语义收进 `inv.kv`（`setValueFlag`：「给过、值空」与「给对了」可分辨）：
+		//   `--direct <addr>` / `--direct=<addr>` / 裸 `--direct`（值空 ⇒ 命令面按**用法错 2 点名缺值**，
+		//   ✗ 不再静默当 true）三态同一条路。
+		//   `inv.direct` 仍置真 —— `agent probe` 的用法串是**裸形** `[--direct]`（`cmdtable_agent.go:145`），
+		//   它读的就是这个布尔。
+		// ★ **精确匹配**（✗ 前缀宽匹配）：裸形只认**全等** `--direct`，等号只认 `--direct=` 这一条前缀 ⇒
+		//   `--directx` / `--director` / `--directx=…` 一律不吃（照旧落「未知旗标」兜底、退 2 点名）。
+		// ★ **✗ 不进 `valueFlagName`**：那张名字表是全族共用的**取值**名表，而 `agent probe` 把
+		//   `--direct` 写成**裸形** ⇒ 名字表收了它会让门73 判据丙「形态」判红（值/无值两态不一致）。
+		//   归属靠本专用 case（与 `--json`/`--node`/`--context` 同一形态）。
+		case a == "--direct" || a == "--direct=":
 			inv.direct = true
+			// 单枚 `-` 是**真值**（stdin 惯例）—— 与上面 `valueFlagName` 那条 `args[i+1] == "-"` 同口径。
+			if i+1 < len(args) && (!strings.HasPrefix(args[i+1], "-") || args[i+1] == "-") {
+				i++
+				inv.setValueFlag("--direct", args[i])
+			} else {
+				inv.setValueFlag("--direct", "")
+			}
+		case strings.HasPrefix(a, "--direct="):
+			inv.direct = true
+			inv.setValueFlag("--direct", strings.TrimPrefix(a, "--direct="))
 		case a == "--quick":
 			inv.quick = true
 		case a == "--gate":
@@ -1503,6 +1567,14 @@ func parseInvocation(args []string) (*invocation, error) {
 		// `--stats`（P2 · `ai chat`）：打逐跳 p50/p95 表。布尔 ⇒ **不进** `valueFlagName`
 		// （门73 判据丙：布尔按取值收会判形态不一致）⇒ 与 `--purge` 同一条路。
 		case a == "--stats":
+			inv.kvSet(a, "true")
+		// `--sync-build-info`（2026-10-29 · 自举档的记录同步档）：`zerg build all --only cli` 重编命令面之后，
+		// 把记录 `bin/build-info.json` 的 `build_time` **前移**到本趟、并**同批**重算 `src_fp` 全套
+		// （语义真源 = 构建器 `scripts/build/cmd/zerg-build-all/sync_build_info.go` —— 本面**只上户口**，
+		// 「只配 `--only cli`」那条判定在 `family_build.go` 与本面同码收口，语义一个字不在这里判）。
+		// 布尔 ⇒ **不进** `valueFlagName`（门73 判据丙：布尔按取值收会判形态不一致）⇒ 与 `--purge`/`--stats`
+		// 同一条路：写进 `kv` 让派发层收口看得见（usage 未列它的命令真给 ⇒ 未知旗标 2）。
+		case a == "--sync-build-info":
 			inv.kvSet(a, "true")
 		case a == "--yes":
 			inv.yes = true
@@ -1619,6 +1691,21 @@ func parseInvocation(args []string) (*invocation, error) {
 		case a == "--hidden":
 			inv.kvSet(a, "true")
 		case a == "--include-runtime":
+			inv.kvSet(a, "true")
+		// ★ 本枚（`--stat` · `zerg code diff <件> --stat` · 2026-10-29）：**布尔**档 ——
+		//   另附 `git diff --stat` 的整段（语义真身在 `family_code_diff.go:69` 的
+		//   `inv.hasFlag("--stat")` 支，本面**只上户口**）。
+		//   病（实跑取证）：用法串两面（命令树 `cmdtable_code.go` 的 `[--stat]` ＋ 运行期用法行）
+		//   都写着它、实现件也在读，而解析面**没有这条 case** ⇒ 落下面「未知旗标」兜底退 2
+		//   ⇒ 那个分支**不可达**、旗标形同不存在（门73 把它挂在冻表档 `⑧裸形态/--stat`）。
+		//   ★ **✗ 不进 `valueFlagName`**（那张表是**取值**旗标名表 · 门73 判据丙：布尔名登进去
+		//   ⇒ 值/无值两态不一致 ⇒ 判红）；★ 单列一条 `case`（✗ 不许与兄弟合并成一串 `||`：
+		//   门73 取数面按 `case a == "--x"` 逐条现读，合并只读得到前者）。
+		//   ★ 必须在下面「未知旗标」兜底**之前**上户口。
+		//   ★ dispatch 侧的收口必须用 **精确** 判（见 `run` 里 `--stat` 那条）：
+		//   `--stat` 是 `--stats` 的**前缀**（`ai chat` 的用法串写着 `[--stats]`）⇒ 子串判会把
+		//   `ai chat --stat`「证明」成已登记、随后落进实现被**静默吞**（修前它退 2）。
+		case a == "--stat":
 			inv.kvSet(a, "true")
 
 		// ★ 本枚（缺口 `GAP-20261001-69` 的前置工具 `code const-dup`）：`--fail-on-hit` 是**布尔**旗标

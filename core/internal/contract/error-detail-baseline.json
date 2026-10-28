@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 814,
-    "literal_sites": 1679,
+    "literals": 816,
+    "literal_sites": 1681,
     "non_literals": 15,
     "non_literal_sites": 97,
-    "sites_total": 1776
+    "sites_total": 1778
   },
   "literals": [
     {
@@ -2994,6 +2994,12 @@
       ]
     },
     {
+      "value": "missing_value",
+      "sites": [
+        "core/cmd/zerg/wall.go:144"
+      ]
+    },
+    {
       "value": "missing_yes",
       "sites": [
         "core/cmd/zerg/export.go:104",
@@ -5528,6 +5534,12 @@
       "value": "utf8_json_conflict",
       "sites": [
         "core/cmd/zerg/family_lsface.go:140"
+      ]
+    },
+    {
+      "value": "value_not_accepted",
+      "sites": [
+        "core/cmd/zerg/family_agent.go:521"
       ]
     },
     {

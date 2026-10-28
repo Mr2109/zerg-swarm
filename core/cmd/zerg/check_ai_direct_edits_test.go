@@ -294,9 +294,10 @@ func TestCheckAiDirectEditsGatePort(t *testing.T) {
 		t.Fatalf("-h 失败：得 rc=%d out=%q", rcH, outH)
 	}
 
-	// ── --self-test 三档 4 正控 + 14 负控 + 2 空转自身必须全过（防恒绿/恒红） ─
+	// ── --self-test 七正控 + 十九负控 + 二空转 = 28 格自身必须全过（防恒绿/恒红） ─
+	// ★ 格数只许增不许减（2026-10-29 由 20 格增至 28 格：件清单三形态 3 格 · R5c 2 格 · 豁免表 3 格）。
 	rcST, outST, _ := adeRun(t, "--self-test")
-	if rcST != 0 || !strings.Contains(outST, "门⑬ 自检全过：4 正控 + 14 负控 + 2 空转（成对负控）") {
+	if rcST != 0 || !strings.Contains(outST, "门⑬ 自检全过：7 正控 + 19 负控 + 2 空转 = 28 格") {
 		t.Fatalf("--self-test 失败：得 rc=%d out=%q", rcST, outST)
 	}
 }
@@ -485,8 +486,10 @@ func TestF6R5aSignature(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// ★ 2026-10-29：`commits` 必须给**真存在**的 sha —— 新增的 R5c（回执⟷仓史）对编的 sha 会正当判红，
+		//   而本用例判的是**署名面**（L1），不是仓史面 ⇒ 夹具改用真 sha，判据面不受影响。
 		pg("R-20261002T000000.json", "2026-10-02T00:00:00+08:00",
-			"zerg repo commit --file src/live.go --message m --yes", []any{"deadbee"})
+			"zerg repo commit --file src/live.go --message m --yes", []any{sha})
 		pg("R-20261002T010000.json", "2026-10-02T01:00:00+08:00", p2ev, []any{sha})
 		return root, rd, filepath.Join(root, "ledger.jsonl"), sha
 	}
@@ -661,4 +664,134 @@ func TestF41NoStampPageFailsClosed(t *testing.T) {
 	if rcS != 0 {
 		t.Fatalf("空件级账 + 全带戳页应仍 rc=0（既有口径不误伤），得 rc=%d out=%q", rcS, outS)
 	}
+}
+
+// ══ 2026-10-29 · 门⑬ 两处取证修复 ＋ 历史遗留豁免表的定向单测（成对：必红 + 必不红）══════════
+//
+// 定向跑：`go test ./cmd/zerg -run 'TestADE2026|TestADER5c'`
+
+// TestADE2026FileListForms —— 件清单**三形态**（`--file` / `--only` / `--removed`）都要读到。
+//
+// 为什么：`repo commit` 有三条点名路径（`family_repo_commit.go:76,77,1803`），旧实现只认 `--file`
+// ⇒ `--only` / `--removed` 页的件清单**永远是空** ⇒ 被当成「件面判不了」直接落红（现读 116 页）。
+func TestADE2026FileListForms(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   string
+		want []string
+	}{
+		{"--file 整树清单", "zerg repo commit --file a.go b/c.md --message \"x\" --yes", []string{"a.go", "b/c.md"}},
+		{"--only 点名单路径", "zerg repo commit --only core/a.go docs/b.md --message \"x\" --yes", []string{"core/a.go", "docs/b.md"}},
+		{"--removed 删件点名", "zerg repo commit --removed core/gone.go --message \"x\" --yes", []string{"core/gone.go"}},
+		{"中文路径照收", "zerg repo commit --only docs/zh/参考-命令行.md --message \"x\" --yes", []string{"docs/zh/参考-命令行.md"}},
+		{"停在下一条旗标", "zerg repo commit --only a.go --waive 门1 --reason \"r\" --yes", []string{"a.go"}},
+		{"无件清单", "zerg repo commit --message \"x\" --yes", nil},
+		// 全角括号夹注的词**整枚落选**（`adePathTokRE` 只收字母/数字/`_./-`）⇒ 该 token 不进清单，
+		// 而不是「把夹注剥掉留下 core/a.go」——✗ 别改成剥括号（那会把夹注里的路径词也收进来）。
+		{"中文夹注整枚落选", "zerg repo commit --only core/a.go（本轮只这一件） --yes", nil},
+	}
+	for _, c := range cases {
+		got := adePageFiles(c.ev)
+		if len(got) != len(c.want) {
+			t.Fatalf("%s：件清单 %v，期望 %v", c.name, got, c.want)
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Fatalf("%s：件清单 %v，期望 %v", c.name, got, c.want)
+			}
+		}
+	}
+}
+
+// TestADE2026WaiverRules —— 豁免表的四条硬规矩：必带理由/取证/到期日 · 到期即回红 · 只吞声明过的族 · 坏一条即整表作废。
+func TestADE2026WaiverRules(t *testing.T) {
+	ok := adeWaiver{Receipt: "R-1.json", Faces: []string{"R5a"}, Reason: "r", Evidence: "e", Expires: "2999-01-01"}
+	// ① 四格齐 ⇒ 有效
+	if !adeWaiversValid([]adeWaiver{ok}) {
+		t.Fatal("四格齐的豁免应判有效")
+	}
+	// ② 任一格缺 ⇒ 整表作废（✗ 只跳坏条）
+	bad := []adeWaiver{
+		{Receipt: "R-1.json", Faces: []string{"R5a"}, Evidence: "e", Expires: "2999-01-01"},              // 缺 reason
+		{Receipt: "R-1.json", Faces: []string{"R5a"}, Reason: "r", Expires: "2999-01-01"},                // 缺 evidence
+		{Receipt: "R-1.json", Faces: []string{"R5a"}, Reason: "r", Evidence: "e", Expires: "明天"},         // 到期日不成日期
+		{Receipt: "R-*.json", Faces: []string{"R5a"}, Reason: "r", Evidence: "e", Expires: "2999-01-01"}, // 通配
+		{Receipt: "R-1.json", Faces: []string{}, Reason: "r", Evidence: "e", Expires: "2999-01-01"},      // faces 空
+		{Receipt: "R-1.json", Faces: []string{"R9"}, Reason: "r", Evidence: "e", Expires: "2999-01-01"},  // 族名不在闭集
+	}
+	for i, w := range bad {
+		if adeWaiversValid([]adeWaiver{ok, w}) {
+			t.Fatalf("坏豁免第 %d 条应使整表作废", i)
+		}
+	}
+	// ③ 只吞**声明过**的族：faces=R5a 不得吞 R5c（一条登记不许把别的红一起抹掉）
+	b := &adeBaseline{Waivers: []adeWaiver{ok}}
+	errs := []string{
+		"R5a **假绿绕行**：R-1.json 说动过仓…",
+		"R5c **回执说谎**：R-1.json 声称的提交 `dead` 不存在…",
+	}
+	kept, waived := adeApplyWaivers(errs, b, "2026-10-29")
+	if len(waived) != 1 || len(kept) != 1 || !strings.HasPrefix(kept[0], "R5c") {
+		t.Fatalf("faces 收窄失效：kept=%v waived=%v", kept, waived)
+	}
+	// ④ 到期即回红（fail-closed）＋ 报数按**回执**去重
+	kept2, waived2 := adeApplyWaivers(errs[:1], b, "2999-01-02")
+	if len(kept2) != 1 || len(waived2) != 1 || !strings.Contains(waived2[0], "已到期") {
+		t.Fatalf("到期未回红：kept=%v waived=%v", kept2, waived2)
+	}
+	if n := adeWaivedCount(waived2); n != 0 {
+		t.Fatalf("到期那一档不该计入豁免条数，得 %d", n)
+	}
+	if n := adeWaivedCount([]string{waived[0], waived[0]}); n != 1 {
+		t.Fatalf("同页多行应只算 1 条，得 %d", n)
+	}
+}
+
+// TestADER5cCommitMustExist —— 回执声称的提交必须在仓里解析得到（新牙 · 成对）。
+func TestADER5cCommitMustExist(t *testing.T) {
+	root, rd := adeFix(t, map[string]map[string]any{
+		"R-20260920T100000.json": adeGood("R-20260920T100000", map[string]any{
+			"created_at": "2026-09-20T10:00:00+08:00", "commits": []any{"deadbee0000"}}),
+	})
+	adeWriteLedger(t, root, nil) // 空件级账 ⇒ R5a/R5b 不上判，只剩 R5c
+	// 造 git 仓（真提交一枚）
+	run := func(args ...string) error {
+		c := exec.Command("git", append([]string{"-C", root, "-c", "user.name=fixture", "-c", "user.email=f@x"}, args...)...)
+		return c.Run()
+	}
+	if err := run("init", "-q"); err != nil {
+		t.Fatalf("git init 失败：%v", err)
+	}
+	if err := run("add", "-A"); err != nil {
+		t.Fatalf("git add 失败：%v", err)
+	}
+	if err := run("commit", "-qm", "seed"); err != nil {
+		t.Fatalf("git commit 失败：%v", err)
+	}
+	// ① 负控：不存在的 sha ⇒ rc=1 且点名
+	rc, out, _ := adeRun(t, "--root", root, "--dir", rd)
+	if rc != 1 || !strings.Contains(out, "R5c **回执说谎**") || !strings.Contains(out, "deadbee0000") {
+		t.Fatalf("声称不存在的提交应 rc=1 且点名：rc=%d out=%q", rc, out)
+	}
+	// ② 正控：换成真存在的那一枚 ⇒ rc=0（同一夹具，只差 sha）
+	head := strings.TrimSpace(string(mustOut(t, "git", "-C", root, "rev-parse", "HEAD")))
+	b, _ := json.Marshal(adeGood("R-20260920T100000", map[string]any{
+		"created_at": "2026-09-20T10:00:00+08:00", "commits": []any{head}}))
+	if err := os.WriteFile(filepath.Join(rd, "R-20260920T100000.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rc2, out2, _ := adeRun(t, "--root", root, "--dir", rd)
+	// ★ 判词匹配（✗ 裸 "R5c"：临时目录名里就含用例名 `TestADE…R5c…`，会自己撞自己）
+	if rc2 != 0 || strings.Contains(out2, "R5c **回执说谎**") {
+		t.Fatalf("真存在的提交不得因 R5c 判红：rc=%d out=%q", rc2, out2)
+	}
+}
+
+func mustOut(t *testing.T, name string, args ...string) []byte {
+	t.Helper()
+	out, err := exec.Command(name, args...).Output()
+	if err != nil {
+		t.Fatalf("%s %v 失败：%v", name, args, err)
+	}
+	return out
 }

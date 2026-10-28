@@ -141,20 +141,36 @@ func SessionIDFromCtx(ctx context.Context) string {
 // 返回: 思考 + 正文（reasoning 分离——适配器铁律: 思考不能关——effort low 控深度）
 // 2026-08-30 修正: 统一走 /v1/chat/completions——llama-server 流式 responses 对历史
 // assistant 消息有 bug（output 空）——chat 格式字符串 content 历史完全兼容（实测）
+// chatMaxOutputTokensDefault — 单轮输出上限**默认值**（2026-10-29 从 4096 抬到 8192）。
+//
+// 为什么必须是 8192（实测 · 2026-10-29 会话 chat_20261029_004117_163ab0）：
+//   - 那一发网关日志逐字 `predicted_n=4096`（== 本默认值）、`predicted_ms=234338`（17.47 token/s），
+//     上游 `finish_reason=length`；DB 里落下的正文只有 **557 字符**，断在半个词上。
+//   - 同一台卵的对照实测（2026-10-29 本单）：一条「写 800 字散文」的请求用掉 2672 token
+//     （其中 **reasoning 1828** + 正文 844）⇒ 思考与正文**共用**这一个额度。
+//     4096 里思考一占就是它的 2/3，留给正文的常常只有几百 token ⇒ 长答必被截。
+//
+// 时延代价（同一台卵 · 17.5 token/s）：上限吃满 ⇒ 4096 约 234s、8192 约 468s，
+// 均 < GateSec/RoundTimeout 的思考型下限 600s（见 gate.go 的 thinkingFloorSec）⇒ 不会把
+// 「截断」换成「单轮超时」。正常回答仍是模型自己 finish_reason=stop（不吃满就跑完）。
+// 可用 ZERG_CHAT_MAX_TOKENS 覆盖（本机调参与离线实验用；负控就靠把它调到很小）。
+const chatMaxOutputTokensDefault = 8192
+
 // chatMaxOutputTokens 单轮输出上限（2026-10-25 定 · 只防跑飞）。
 //
 // 为什么要有：edge-node 实测解码 17.4 token/s（服务端 `eval time = 39,610 ms / 690 tokens`），
 // 而 chat ask 出现过「要 25 行、把同一段重复吐 8 遍」的跑飞（atlas-t2v4 日志 4,622 B 里 7 个重复块）
 // ⇒ 无上限时生成量可远超所需，撞 CLI 墙钟（420s）后整轮作废、零产物。
 // 上限只截断**异常长尾**：正常回答仍是模型自己 finish_reason=stop。
-// 可用 ZERG_CHAT_MAX_TOKENS 覆盖（本机调参与离线实验用）。
+// ★ 截断一旦发生，loopcore 侧会把它写进正文（truncation.go 的「已截断」标）—— 额度不是唯一的
+// 可见性手段，两者必须成对：只有额度 ⇒ 截断还是隐形的。
 func chatMaxOutputTokens() int {
 	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_MAX_TOKENS")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			return n
 		}
 	}
-	return 4096
+	return chatMaxOutputTokensDefault
 }
 
 func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, msgs []map[string]any,

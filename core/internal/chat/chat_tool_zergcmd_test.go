@@ -426,7 +426,49 @@ func TestZergCmdToolDescGuidesCommandTree(t *testing.T) {
 	}
 }
 
-// TestZergClipPointsToExactReadFace — 截断时尾部必须点名「换精确读面」＋ 原样字节数。
+// TestZergCmdToolDescStatesWritePath — C-7「写盘正门」的提示词面判据（2026-10-29 实测）。
+//
+// 实测缺陷：派「改一行代码」，模型答「本对话仅有 zerg 查询工具，没有文件编辑与 shell 执行工具，
+// 无法直接修改 readonly.go」——假（宿主 write/edit 撤下 ≠ 不能写盘：真写正门是 `zerg dev edit`）。
+// 本判据钉住三件事：① 描述里肉眼可见「能写 / 正门 / 三样前置 / 先问 help」；
+// ② ✗ 写死具体提案 id（会过期 —— 只写形态 <提案 id> 与自检命令）；
+// ③ ✗ 让描述长度翻倍（改前 1638 字符 ⇒ 上限 2400；模型提示预算有限）。
+func TestZergCmdToolDescStatesWritePath(t *testing.T) {
+	desc := zergCmdToolDesc
+	for _, want := range []string{
+		"zerg dev edit",              // 能写：写盘正门点名
+		"--proposal",                 // 前置①：提案 id
+		"zerg approve show dev_edit", // 前置②：人签批准件（现值可查）
+		"--confirm=<本机名>",            // 前置③：确认档
+		"--yes",
+		"--dry-run",            // 只验不写
+		"zerg dev edit --help", // D3：用前先看现读用法
+		"没有写工具",                // 反面话术被显式否掉（模型常这么答）
+	} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("工具描述缺写盘正门要素 %q（模型会照旧答「没有写工具」）", want)
+		}
+	}
+	// ② ✗ 写死具体提案 id：DEV- 后跟编号一律不许出现（会过期 ⇒ 换成形态 <提案 id>）
+	if strings.Contains(desc, "DEV-") {
+		t.Errorf("工具描述里写死了具体提案 id（DEV-…）——会过期，只写形态 <提案 id> 与自检命令")
+	}
+	// ③ 字数预算：不得翻倍
+	if n := len([]rune(desc)); n > 2400 {
+		t.Errorf("工具描述 %d 字符 —— 超过上限 2400（改前 1638；不许翻倍）", n)
+	} else {
+		t.Logf("工具描述 %d 字符（改前 1638 · 增幅 %.0f%%）", n, float64(n-1638)/1638*100)
+	}
+	// ④ 参数 schema 也要点名正门（模型先读 schema 再读正文的两个面不许分家）
+	props := zergCmdToolProps()
+	cmdProp, _ := props["command"].(map[string]any)
+	pd, _ := cmdProp["description"].(string)
+	if !strings.Contains(pd, "zerg dev edit") {
+		t.Errorf("参数 schema 的 command.description 没点明「改仓库内的件 = zerg dev edit」：%q", pd)
+	}
+}
+
+// TestZergClipPointsToExactReadFace — 截断时尾部必须点名「换精确读面」＋原样字节数。
 //
 // 两态：① 未超限 ⇒ 输出逐字不改（✗ 别给正常输出也挂一句提示）；
 //
