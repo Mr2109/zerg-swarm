@@ -139,9 +139,42 @@ func wallclockRestoreAll() []string {
 // 生产路径恒 = `wallclockRestoreAll`；只有判据件会替它。
 var wallclockRestoreFn = wallclockRestoreAll
 
+// ── 「本命令自带结论」的那枚钉（`GAP-20261029-15`）─────────────────────────────────────────
+//
+// 病灶：`--timeout` **同时**是全局墙钟旗标 ⇒ `gate wait --timeout 3` 有两枚钟（命令内的 deadline
+// 与墙钟守卫）**赛跑**。命令侧原先只靠**常量余量 150ms** 去抢「判不出 ⇒ 8」；单帧读数一旦超调
+// （高负载下一帧 `ps` 就吃掉几百毫秒）超过余量，墙钟先到 ⇒ 判不出的 8 被「超时 11」覆盖。
+//
+// 修法（不再靠赛跑定胜负）：命令把**已判出的结论**钉在这里；墙钟到点读到钉了结论 ⇒ **交回那枚
+// 码**（不覆盖）。没钉（真·还在跑 / 还没定论）⇒ 照旧 `11`。
+// ★ 一趟一钉：`wallclockGuard` 开跑先清（不跨趟）；命令每帧按**最后一次定论**改写（改判即撤）。
+var (
+	wallclockVerdictMu   sync.Mutex
+	wallclockVerdictCode int    // 0 = 没钉（墙钟独占这一趟）
+	wallclockVerdictWhy  string // 人面一句：钉的是什么结论
+)
+
+// wallclockPinVerdict —— 命令侧钉一枚「本条命令自己判出的结论」（code 必须是**非 0** 的退码）。
+func wallclockPinVerdict(code int, why string) {
+	wallclockVerdictMu.Lock()
+	wallclockVerdictCode, wallclockVerdictWhy = code, why
+	wallclockVerdictMu.Unlock()
+}
+
+// wallclockClearVerdict —— 撤掉上一枚钉（最后一帧改判 / 已收工 / 根本没结论 ⇒ 结论作废，墙钟独占）。
+func wallclockClearVerdict() { wallclockPinVerdict(0, "") }
+
+// wallclockPinnedVerdict —— 读那枚钉（0 = 没钉）。
+func wallclockPinnedVerdict() (int, string) {
+	wallclockVerdictMu.Lock()
+	defer wallclockVerdictMu.Unlock()
+	return wallclockVerdictCode, wallclockVerdictWhy
+}
+
 // wallclockGuard 给「一条命令」加上墙钟上界：到点 ⇒ **先复原再报** ⇒ 退 `11`。
 // 命令在自己的 goroutine 里跑；到点这一档**不等它**（等不起就是等不起 —— 与「等到了坏结果」异码）。
 func wallclockGuard(d time.Duration, run func() int, stderr io.Writer) int {
+	wallclockClearVerdict() // 一趟一钉：上一趟的结论不跨过来（GAP-20261029-15）
 	done := make(chan int, 1)
 	go func() { done <- run() }()
 	timer := time.NewTimer(d)
@@ -158,6 +191,14 @@ func wallclockGuard(d time.Duration, run func() int, stderr io.Writer) int {
 			progName, d, len(notes))
 		for _, n := range notes {
 			fmt.Fprintf(stderr, "  · %s\n", n)
+		}
+		// ★★ 定论优先（`GAP-20261029-15`）：命令**已自己判出结论** ⇒ 墙钟**不覆盖**。
+		//   否则「判不出（8）」会被同一枚 `--timeout` 拉起的墙钟抢成「超时（11）」—— 与拍板相反；
+		//   反向也没松：没钉（真·还在跑）⇒ 仍是下面的 11，判据强度不降。
+		if code, why := wallclockPinnedVerdict(); code != 0 {
+			fmt.Fprintf(stderr, "  ⇒ 本命令已自行判出结论（%s）⇒ 退码 %d（**不覆盖成超时 %d** · 「判不出」≠「等不起」· `GAP-20261029-15`）\n",
+				why, code, exitTimeout)
+			return code
 		}
 		fmt.Fprintf(stderr, "  ⇒ 退码 %d（**超时** · 「等不起」与「等到了坏结果」异码 —— `%s help long-tasks`）\n",
 			exitTimeout, progName)

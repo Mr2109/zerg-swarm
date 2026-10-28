@@ -107,3 +107,33 @@ func TestRoundBudgetOrdering(t *testing.T) {
 		}
 	}
 }
+
+// GAP-20261029-12：**预算与单轮墙钟必须成对**。
+//
+// 事故形状（2026-10-29 实测）：`chatMaxOutputTokensDefault` 4096→8192 后正文从 557 涨到 2323 字符
+// （4.2×），但那轮仍 `finish_reason=length`、`predicted_n` 恰打满 8192、单轮跑了 482s。
+// 只抬预算不抬墙钟 ⇒ 长轮在半路被 `RoundTimeout` 掐断（预算白抬）；只抬墙钟不抬预算 ⇒ 白等。
+// 本用例钉的是**两者之比**：按实测解码速率 17.5 token/s 把预算换算成秒、再加 60s 余量，
+// 必须装得进该模型的单轮墙钟。
+func TestOutputBudgetFitsRoundTimeout(t *testing.T) {
+	t.Setenv("ZERG_EGG_PROFILE_DIR", t.TempDir()) // 隔离：不读本机真实卵档案
+	const decodeRate = 17.5                       // token/s（edge-node 实测 17.4–17.5）
+	need := func(budgetTokens int) time.Duration {
+		return time.Duration(float64(budgetTokens)/decodeRate*float64(time.Second)) + 60*time.Second
+	}
+	fits := func(budgetTokens int, rt time.Duration) bool { return need(budgetTokens) <= rt }
+	for _, m := range []string{"Nemotron-3.5-Super-VL-120B-A12B", "Qwen3.8-27B"} {
+		rt := RoundTimeoutFor(m)
+		if !fits(chatMaxOutputTokens(), rt) {
+			t.Errorf("%s：预算 %d token（≈%s @%.1ft/s，含 60s 余量）装不进单轮墙钟 %s ⇒ 长轮会在半路被掐，预算等于白抬；要么调预算，要么同步抬 thinkingFloorSec",
+				m, chatMaxOutputTokens(), need(chatMaxOutputTokens())-60*time.Second, decodeRate, rt)
+		}
+	}
+	// 反向格：按实际墙钟反推一个**必然装不下**的预算（墙钟秒数 × 速率 + 1000 token）
+	//   ⇒ 它必须被判「装不进」。这一格钉的是**判据本身有牙**（不是恒真），与具体常量无关。
+	rt := RoundTimeoutFor("Nemotron-3.5-Super-VL-120B-A12B")
+	tooMany := int(rt.Seconds()*decodeRate) + 1000
+	if fits(tooMany, rt) {
+		t.Errorf("反向格失效：%d token（单轮墙钟 %s × %.1ft/s + 1000）竟被判定装得进 ⇒ 本判据恒真、没有牙", tooMany, rt, decodeRate)
+	}
+}

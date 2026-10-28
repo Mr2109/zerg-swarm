@@ -739,6 +739,9 @@ func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 	//   到点直接返 11（exitTimeout）。两个钟撞在同一毫秒时墙钟必胜 ⇒ 判不出会被报成 11（超时），
 	//   与「判不出 ⇒ 8」的拍板相反。留 150ms 余量把 8 抢回来（人只看得见「等满了」）。
 	unknownDeadline := deadline.Add(-gateWaitUnknownGuard)
+	// ★★ 余量**不再是判据**（`GAP-20261029-15`）：谁先到点不再靠这 150ms 抢答 —— 判不出档每帧都把
+	//   「判不出」这枚定论钉给墙钟（下面循环里 `wallclockPinVerdict`），墙钟到点读到钉了就交回 8。
+	//   余量只剩一个作用：让 8 通常从这里**自己**那条路口返回（人面 / 机器面完整）。
 
 	var last *gateProgressInfo
 	// ★★ 缺口 `GAP-20261002-16`：`gate wait` **有时间窗口** ⇒ 在**这里**落**完整三层**判活（§十.1）；
@@ -784,6 +787,15 @@ func cmdGateWait(inv *invocation, stdout, stderr io.Writer) int {
 		last = info
 		waited := int(time.Since(started).Seconds())
 		state := gateProgressAliveState(info)
+		// ★★ 定论钉住（`GAP-20261029-15`）：`--timeout` 同时拉起**全局墙钟** ⇒ 两枚钟赛跑。
+		//   判不出**不是超时**：本帧判出「判不出（unknown ∧ found）」就把这枚定论钉给墙钟
+		//   ⇒ 墙钟到点读到钉了结论就交回 8（✗ 不许覆盖成 11）。
+		//   最后一帧改判成「还在跑 / 已收工 / 连趟都读不到」⇒ 撤钉（真·在跑到点仍必须 11，强度不降）。
+		if state == gateAliveStateUnknown && info != nil && info.found {
+			wallclockPinVerdict(exitBlocked, "判不出："+gateProgressUnknownWhy(info))
+		} else {
+			wallclockClearVerdict()
+		}
 		// ★★ 判不出 ⇒ **不许当收工**（2026-10-27 拍 · 设计-门进度可查 §3.8 同口径）：
 		//   修前本处只判 `!info.alive` ⇒ 证据互斥档（alive=false 但 aliveKnown=false）当场 break「收工」，
 		//   `--timeout 6` 的等待 0.1s 就返回、`--exit-status` 还把整趟的 FAIL 透成退 1（假红）。

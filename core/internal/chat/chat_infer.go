@@ -141,7 +141,11 @@ func SessionIDFromCtx(ctx context.Context) string {
 // 返回: 思考 + 正文（reasoning 分离——适配器铁律: 思考不能关——effort low 控深度）
 // 2026-08-30 修正: 统一走 /v1/chat/completions——llama-server 流式 responses 对历史
 // assistant 消息有 bug（output 空）——chat 格式字符串 content 历史完全兼容（实测）
-// chatMaxOutputTokensDefault — 单轮输出上限**默认值**（2026-10-29 从 4096 抬到 8192）。
+// chatMaxOutputTokensDefault — 单轮输出上限**默认值**（2026-10-29：4096 → 8192 → **16384**）。
+// ★ 16384 必须与 `gate.go` 的 `thinkingFloorSec` **成对**：16384 token @17.5t/s ≈ 936s，
+//
+//	单轮墙钟若还是 600s，长轮会在半路被掐（预算白抬）⇒ 思考型下限同步抬到 1200s。
+//	两处任何一处单独改都会退回「预算装不下」或「墙钟装不下」。
 //
 // 为什么必须是 8192（实测 · 2026-10-29 会话 chat_20261029_004117_163ab0）：
 //   - 那一发网关日志逐字 `predicted_n=4096`（== 本默认值）、`predicted_ms=234338`（17.47 token/s），
@@ -154,7 +158,7 @@ func SessionIDFromCtx(ctx context.Context) string {
 // 均 < GateSec/RoundTimeout 的思考型下限 600s（见 gate.go 的 thinkingFloorSec）⇒ 不会把
 // 「截断」换成「单轮超时」。正常回答仍是模型自己 finish_reason=stop（不吃满就跑完）。
 // 可用 ZERG_CHAT_MAX_TOKENS 覆盖（本机调参与离线实验用；负控就靠把它调到很小）。
-const chatMaxOutputTokensDefault = 8192
+const chatMaxOutputTokensDefault = 16384
 
 // chatMaxOutputTokens 单轮输出上限（2026-10-25 定 · 只防跑飞）。
 //
