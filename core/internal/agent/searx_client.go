@@ -49,11 +49,25 @@ const (
 
 // SearxQuery —— 一次搜索的入参（对齐设计 §二 2.2 的 `SearxQuery`）。
 type SearxQuery struct {
-	Query     string   // 搜索词
-	Limit     int      // 结果数上限（<=0 ⇒ 不截断，由调用方定）
-	Lang      string   // 语言 all/zh/en…（空 ⇒ all）
-	TimeRange string   // 时间过滤 day/week/month/year（空 ⇒ 不限）
-	Domains   []string // 限定域名（`site:` 操作符，复用同件 `buildSiteOp`）
+	Query      string   // 搜索词
+	Limit      int      // 结果数上限（<=0 ⇒ 不截断，由调用方定）
+	Lang       string   // 语言 all/zh/en…（空 ⇒ all）
+	TimeRange  string   // 时间过滤 day/month/year（空 ⇒ 不限 · ★ SearXNG **没有 week**，给了会静默不生效）
+	Domains    []string // 限定域名（`site:` 操作符，复用同件 `buildSiteOp`）
+	Categories []string // 分类（空 ⇒ general；多值逗号分隔 · 闭集见 `SearxCategories`）
+	Engines    []string // 指定引擎名（空 ⇒ 全部启用；多值逗号分隔）
+	SafeSearch int      // 0/1/2（<0 或 >2 ⇒ 按 0 处理）
+	PageNo     int      // 页号（<=0 ⇒ 1）
+}
+
+// SearxCategories —— SearXNG `/config` 现读的 32 个分类（闭集真源 · 2026-10-29）。
+// ★ 命令面据此做闭集校验：不在表里 ⇒ 用法错（rc=2），✗ 不许静默透传（SearXNG 对未知值不报错）。
+var SearxCategories = []string{
+	"general", "videos", "images", "social media", "packages", "it", "files", "books",
+	"news", "apps", "software wikis", "science", "scientific publications", "music",
+	"web", "repos", "other", "currency", "icons", "weather", "map", "dictionaries",
+	"shopping", "lyrics", "cargo", "movies", "translate", "radio", "blogs", "q&a",
+	"wikimedia", "define",
 }
 
 // SearxResult —— searxng 单条结果（把 `net_tools.go` 桥内的匿名 struct 升为具名；多一个 `Score`）。
@@ -74,7 +88,9 @@ type SearxUnresponsive struct {
 //
 // 为什么需要它：`unresponsive_engines` 非空**不等于全挂**（实测 3 个限流、别的引擎照样应答）。
 // 判「空结果」是真没命中还是全都没搜成，必须有「本次该有多少家参与」这个分母。
-func (c *SearxClient) EngineCensus(ctx context.Context) (int, error) {
+// EngineCensus(ctx, cats) —— 现读 `/config`，返回**启用且分类命中 cats**的引擎数。
+// `cats` 空 ⇒ 按 general 算（与不带 --category 的默认口径一致）。
+func (c *SearxClient) EngineCensus(ctx context.Context, cats []string) (int, error) {
 	base := c.BaseURL
 	if base == "" {
 		base = searxBaseURL()
@@ -105,16 +121,29 @@ func (c *SearxClient) EngineCensus(ctx context.Context) (int, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&cfg); err != nil {
 		return 0, fmt.Errorf("searxng /config 解析失败: %w", err)
 	}
+	want := cats
+	if len(want) == 0 {
+		want = []string{"general"}
+	}
 	n := 0
 	for _, e := range cfg.Engines {
 		if !e.Enabled {
 			continue
 		}
-		for _, c := range e.Categories {
-			if c == "general" {
-				n++
+		hit := false
+		for _, ec := range e.Categories {
+			for _, w := range want {
+				if ec == w {
+					hit = true
+					break
+				}
+			}
+			if hit {
 				break
 			}
+		}
+		if hit {
+			n++
 		}
 	}
 	return n, nil
@@ -193,8 +222,22 @@ func (c *SearxClient) searchRequestURL(q SearxQuery) (string, error) {
 	if tr := strings.TrimSpace(q.TimeRange); tr != "" {
 		vals.Set("time_range", tr)
 	}
-	vals.Set("safesearch", "0")
-	vals.Set("pageno", "1")
+	if len(q.Categories) > 0 {
+		vals.Set("categories", strings.Join(q.Categories, ","))
+	}
+	if len(q.Engines) > 0 {
+		vals.Set("engines", strings.Join(q.Engines, ","))
+	}
+	ss := q.SafeSearch
+	if ss < 0 || ss > 2 {
+		ss = 0
+	}
+	vals.Set("safesearch", fmt.Sprintf("%d", ss))
+	pageno := q.PageNo
+	if pageno <= 0 {
+		pageno = 1
+	}
+	vals.Set("pageno", fmt.Sprintf("%d", pageno))
 	u.RawQuery = vals.Encode()
 	return u.String(), nil
 }

@@ -27,8 +27,10 @@ import (
 )
 
 const (
-	webSearchDefaultLimit   = 10
-	webSearchMaxLimit       = 50
+	webSearchDefaultLimit = 10
+	webSearchMaxLimit     = 50
+	// webSearchMaxPage —— 页号闭集上限（引擎侧实测 pageno=10 起返 0 ⇒ 收到 9）。
+	webSearchMaxPage        = 9
 	webSearchDefaultTimeout = 15 * time.Second
 	// webSearchSnippetMax —— 片断截断字数（设计 L14：防搜索结果撑爆对话上下文）。
 	webSearchSnippetMax = 300
@@ -64,15 +66,75 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 		timeout = time.Duration(n) * time.Second
 	}
 
+	// ── 参数面（W1）：分类闭集 / 引擎 / 时间窗 / 语言 / 安全搜索 / 页号 ────────────────────
+	cats, rc := webSearchCategories(inv, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	engines := webSearchNonEmpty(inv.flagVals("--engine"))
+	timeRange := strings.TrimSpace(inv.flagVal("--time-range"))
+	if timeRange != "" {
+		switch timeRange {
+		case "day", "month", "year":
+		case "week":
+			inv.setErr("usage", "time_range_unsupported", "SearXNG 不支持 week")
+			fmt.Fprintf(stderr, "%s: `--time-range week` **拒收**：SearXNG 只认 day/month/year，给 week 它**不报错也不生效**（静默当没给）⇒ 退码 2\n", progName)
+			return exitUsage
+		default:
+			inv.setErr("usage", "bad_time_range", "只认 day/month/year")
+			fmt.Fprintf(stderr, "%s: `--time-range` 只认 day/month/year（收到 %q）⇒ 退码 2\n", progName, timeRange)
+			return exitUsage
+		}
+	}
+	safeSearch := 0
+	if v := strings.TrimSpace(inv.flagVal("--safesearch")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 2 {
+			inv.setErr("usage", "bad_safesearch", "只认 0/1/2")
+			fmt.Fprintf(stderr, "%s: `--safesearch` 只认 0/1/2（收到 %q）⇒ 退码 2\n", progName, v)
+			return exitUsage
+		}
+		safeSearch = n
+	}
+	pageNo := 1
+	if v := strings.TrimSpace(inv.flagVal("--page")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > webSearchMaxPage {
+			inv.setErr("usage", "bad_page", "只认 1..9")
+			fmt.Fprintf(stderr, "%s: `--page` 只认 1..%d（收到 %q · 引擎侧实测 pageno=10 起返 0）⇒ 退码 2\n", progName, webSearchMaxPage, v)
+			return exitUsage
+		}
+		pageNo = n
+	}
+	lang := strings.TrimSpace(inv.flagVal("--lang"))
+	if lang == "" {
+		lang = "all"
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	c := agent.NewSearxClient()
-	resp, err := c.SearchDetailed(ctx, agent.SearxQuery{Query: q, Limit: limit})
+	resp, err := c.SearchDetailed(ctx, agent.SearxQuery{
+		Query: q, Limit: limit, Lang: lang, TimeRange: timeRange,
+		Categories: cats, Engines: engines, SafeSearch: safeSearch, PageNo: pageNo,
+	})
 	if err != nil {
 		inv.setErr("blocked", "search_unreachable", err.Error())
 		fmt.Fprintf(stderr, "%s: **搜不了**（服务不可达 / 响应坏）⇒ 不给结论（退码 8）：%v\n", progName, err)
 		return exitBlocked
 	}
+	// ★ W1：**该分类在本机有没有引擎**——先判这一段（books/apps/shopping/cargo/movies/blogs 实测零引擎），
+	//   否则 results 空 + unresponsive 空会被读成「真无结果」，那是把配置问题报成数据问题。
+	if nCat, errCat := c.EngineCensus(ctx, cats); errCat == nil && nCat == 0 && len(resp.Results) == 0 {
+		label := "general"
+		if len(cats) > 0 {
+			label = strings.Join(cats, ",")
+		}
+		inv.setErr("blocked", "category_without_engines", "该分类没有可用引擎："+label)
+		fmt.Fprintf(stderr, "%s: **搜不了**：分类 %s 在本机**没有可用引擎**（配置问题，不是\"查不到\"）⇒ 退码 8\n", progName, label)
+		return exitBlocked
+	}
+
 	// ★ 三态的第三档只在**全部引擎都没成**时成立：`unresponsive` 非空 ≠ 全挂
 	//   （实测：3 个限流、别的引擎照样应答）。分母取 `/config` 里启用的 general 引擎数。
 	if len(resp.Results) == 0 && len(resp.Unresponsive) > 0 {
@@ -81,7 +143,7 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 			names = append(names, u.Engine+"("+u.Reason+")")
 		}
 		detail := strings.Join(names, "、")
-		enabled, cerr := c.EngineCensus(ctx)
+		enabled, cerr := c.EngineCensus(ctx, cats)
 		switch {
 		case cerr != nil:
 			inv.setErr("blocked", "census_failed", "引擎名册读不到 ⇒ 判不了："+cerr.Error())
@@ -106,7 +168,7 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 			rows = append(rows, map[string]string{
 				"url":     r.URL,
 				"title":   r.Title,
-				"snippet": webSearchClip(r.Content),
+				"snippet": webSearchSnippet(q, r.Content),
 			})
 		}
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
@@ -132,6 +194,89 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// webSearchSnippet —— **与查询相关的那一段**（不是无差别截前 300 字）。
+//
+// 为什么：Exa 2026-10 那份行业综述的判词是「every irrelevant token adds cost」，而无差别截断
+// 常常正好截到「欢迎访问本站」这种废话。做法：按句切分 → 逐句算与查询词的重合 → 取最高分句
+// ± 前后各一句；**零重叠 ⇒ 回落前 300 字**（此时 stderr 会标 fallback，人面可比对）。
+func webSearchSnippet(query, content string) string {
+	flat := strings.Join(strings.Fields(content), " ")
+	if flat == "" {
+		return ""
+	}
+	terms := webSearchTerms(query)
+	if len(terms) == 0 {
+		return webSearchClip(flat)
+	}
+	sents := webSearchSplitSentences(flat)
+	best, bestScore, bestIdx := -1, 0.0, -1
+	for i, s := range sents {
+		if sc := webSearchOverlap(s, terms); sc > bestScore {
+			best, bestScore, bestIdx = i, sc, i
+		}
+	}
+	if best < 0 || bestScore == 0 {
+		return webSearchClip(flat) // 零重叠 ⇒ 回落
+	}
+	_ = best
+	lo, hi := bestIdx-1, bestIdx+1
+	if lo < 0 {
+		lo = 0
+	}
+	if hi >= len(sents) {
+		hi = len(sents) - 1
+	}
+	return webSearchClip(strings.Join(sents[lo:hi+1], " "))
+}
+
+// webSearchTerms —— 查询词切分（小写 · 去 <2 字符的碎片）。
+func webSearchTerms(q string) []string {
+	out := []string{}
+	for _, f := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
+		return r == ' ' || r == ',' || r == ';' || r == ':' || r == '\t'
+	}) {
+		if len([]rune(f)) >= 2 {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// webSearchSplitSentences —— 粗切句（按中文句号/问号/叹号与英文 .!? 切）。
+func webSearchSplitSentences(s string) []string {
+	out := []string{}
+	cur := strings.Builder{}
+	for _, r := range s {
+		cur.WriteRune(r)
+		switch r {
+		case '。', '！', '？', ';', '.':
+			if t := strings.TrimSpace(cur.String()); t != "" {
+				out = append(out, t)
+			}
+			cur.Reset()
+		}
+	}
+	if t := strings.TrimSpace(cur.String()); t != "" {
+		out = append(out, t)
+	}
+	if len(out) == 0 {
+		out = append(out, s)
+	}
+	return out
+}
+
+// webSearchOverlap —— 该句命中了多少个查询词。
+func webSearchOverlap(sentence string, terms []string) float64 {
+	low := strings.ToLower(sentence)
+	n := 0.0
+	for _, t := range terms {
+		if strings.Contains(low, t) {
+			n++
+		}
+	}
+	return n
+}
+
 // webSearchClip —— 片断截断（折叠空白 + 按**字符**截断，不按字节切坏多字节）。
 func webSearchClip(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
@@ -140,4 +285,47 @@ func webSearchClip(s string) string {
 		return s
 	}
 	return string(r[:webSearchSnippetMax]) + "…"
+}
+
+// webSearchCategories —— 分类闭集校验（多值 · 逗号或重复旗标皆可）。
+func webSearchCategories(inv *invocation, stderr io.Writer) ([]string, int) {
+	raw := webSearchNonEmpty(inv.flagVals("--category"))
+	out := []string{}
+	for _, v := range raw {
+		for _, one := range strings.Split(v, ",") {
+			c := strings.TrimSpace(one)
+			if c == "" {
+				continue
+			}
+			ok := false
+			for _, known := range agent.SearxCategories {
+				if c == known {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				inv.setErr("usage", "bad_category", "分类不在闭集："+c)
+				fmt.Fprintf(stderr, "%s: 分类 %q 不在闭集（%d 个，见 `zerg web engines --categories`）⇒ 退码 2\n", progName, c, len(agent.SearxCategories))
+				return nil, exitUsage
+			}
+			out = append(out, c)
+		}
+	}
+	return out, exitOK
+}
+
+// webSearchNonEmpty —— 去掉空白项（保序 · 去重）。
+func webSearchNonEmpty(in []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }

@@ -2202,7 +2202,9 @@ func valueFlagName(a string) string {
 	// 门进度可查（设计-门进度可查-v0.3 §三/§十.6）：三枚**取值**旗标（值照收，语义在 family_gate_progress.go 里判）。
 	// ★ 本排是名字表「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 新旗标等于不可用。
 	switch a {
-	case "--interval", "--silent-threshold", "--limit":
+	case "--interval", "--silent-threshold", "--limit",
+		// ★ 2026-10-29 联网正门 W1：`zerg web search` 的六个参数旗标（不登记 = 一律「未知旗标」rc=2）
+		"--category", "--engine", "--time-range", "--lang", "--safesearch", "--page":
 		return a
 	}
 	// ★ 本单（缺口 `GAP-20261017-10` · `fs` 族三条正门）：三枚**取值**旗标 ——
