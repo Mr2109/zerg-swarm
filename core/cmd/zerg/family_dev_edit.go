@@ -715,6 +715,10 @@ func cmdDevEdit(inv *invocation, stdout, stderr io.Writer) int {
 
 	// ⑤ 干跑（默认那一态）：计划件 + 零副作用 + **`A4` 影响面摘要与钩子判决**
 	//    判据（任务单 §二 `A4`）：① 干跑零副作用（前后件字节不变 · 无审计件产生）；
+	// ★ 写面角色闸（2026-10-29）：真写只许虫族对话（干跑一律放行）。
+	if rc := writeActorGuard(inv, stderr); rc != exitOK {
+		return rc
+	}
 	//    ② 三行**只在受影响项 ≥1 时**打；④ 批准件判据逐字未变（下面那条闸与 ③-a 一字未动）。
 	if inv.dryRun || !(inv.confirmGiven && inv.yes) {
 		// `A4`：钩子分档（纯判据 + 只读取数 —— 不写任何东西）。判据与取数在 `family_impact_hook.go`。

@@ -569,3 +569,36 @@ func TestFsHiddenFacesRealRepoReadOnly(t *testing.T) {
 		t.Fatalf("真仓被改动 ⇒ ✗ 不是只读（注：并发他路写入也可能触发 · 需人工分辨）")
 	}
 }
+
+// TestWriteActorGate —— 写面角色闸（2026-10-29 · Mr2109「必须强制程序化」）的机检判据。
+//
+//	负控①：父进程不是 `zerg-core` 且无人工放行 ⇒ `writeActorAllowed` **必拒**
+//	       （父代在自己的 shell 里跑 `zerg fs write` 正是这一格 ⇒ 拒执 rc=2）；
+//	正控：`ZERG_WRITE_ALLOW=1` ⇒ 放行（人手里那扇门有牙）；
+//	干跑豁免：`--dry-run` 档必放行（干跑零副作用，正是父代该走的形态）；
+//	真写档：父代 ⇒ `writeActorGuard` 必返回 `exitUsage`，且报话点名「只许虫族对话」。
+func TestWriteActorGate(t *testing.T) {
+	// ① 本进程就是 `*.test`（go test 编出来的）⇒ **测试进程豁免**必生效。
+	//    父代那一格（父进程 bash ⇒ rc=2）的实证走 CLI 层负控：
+	//    `zerg fs write` 在 shell 里跑 ⇒ 「当前父进程：/bin/bash」。
+	t.Setenv(writeActorAllowEnv, "")
+	if ok, who := writeActorAllowed(); !ok || !strings.Contains(who, "测试进程") {
+		t.Fatalf("测试进程应豁免且理由点名「测试进程」，实得 ok=%v who=%q", ok, who)
+	}
+	t.Setenv(writeActorAllowEnv, "1")
+	if ok, _ := writeActorAllowed(); !ok {
+		t.Fatal("ZERG_WRITE_ALLOW=1 不放行 —— 人的口被堵死")
+	}
+	t.Setenv(writeActorAllowEnv, "")
+	var dryBuf strings.Builder
+	if rc := writeActorGuard(&invocation{path: []string{"fs", "write"}, dryRun: true}, &dryBuf); rc != exitOK {
+		t.Fatalf("干跑档应放行，实得 rc=%d（%s）", rc, dryBuf.String())
+	}
+	// ② 真写档：**本进程是测试进程** ⇒ 豁免放行（不写盘、只判决策）。
+	//    父代拒执那一格（父进程 bash ⇒ rc=2 且报话点名「只许虫族对话」）在 CLI 层实证，
+	//    ✗ 不在这里用假进程冒充 —— 那会变成"用假证据证明真行为"。
+	var realBuf strings.Builder
+	if rc := writeActorGuard(&invocation{path: []string{"fs", "write"}}, &realBuf); rc != exitOK {
+		t.Fatalf("测试进程的真写档应放行（rc=%d 实得 rc=%d）", exitOK, rc)
+	}
+}

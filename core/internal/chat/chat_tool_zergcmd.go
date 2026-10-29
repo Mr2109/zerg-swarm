@@ -211,7 +211,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"chat", 20},
 	{"gate", 20},
 	{"model", 14},
-	{"egg", 13},
+	{"egg", 15},
 	{"task", 13},
 	{"core", 11},
 	{"cocoon", 13},
@@ -269,7 +269,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"update", 1},
 	{"version", 1},
 	{"watch", 1},
-	{"web", 1},
+	{"web", 3},
 }
 
 // zergCmdFamilySummary — 族清单摘要（形如 "gap(32) agent(20) gate(18) …"）
@@ -304,7 +304,11 @@ const zergCmdDescWrite = "【能写盘——改文件的正门是 zerg dev edit�
 	"真写三样前置，缺一即退 2：① --proposal <提案 id>（件须在该提案 files[] 里；还没有提案 ⇒ 先看 \"zerg dev proposal new --help\"）；" +
 	"② 人签批准件（现值查 \"zerg approve show dev_edit\"：判决=验过 · scope 含不含目标件）；" +
 	"③ --confirm=<本机名> --yes（确认档）。只验不写 ⇒ 加 --dry-run（干跑档不需要批准件）。" +
-	"★ 本版是危险档 D3：用前先跑 \"zerg dev edit --help\" 看**现读**用法串（旗标不许凭记忆拼）。"
+	"★ 本版是危险档 D3：用前先跑 \"zerg dev edit --help\" 看**现读**用法串（旗标不许凭记忆拼）。" +
+	// ★ 2026-10-30 补：第二扇写面正门（✗ 缺它会拒执合法规程 —— 实测卡死）。
+	"★ **第二扇正门 zerg fs write**（无需提案/target）：\"zerg fs write <仓内件> --replace <补丁件> [--dry-run|--yes]\"；" +
+	"补丁件可放**仓外**绝对路径（[{\"old\":…,\"new\":…}]，每格 old 恰 1 命中）；自带 edit_audit.jsonl 审计。" +
+	"**真写只要 --yes**（提案/批准件/--confirm 是 dev edit 的前置）。真写只许对话执行，--dry-run 一律放行。"
 
 // zergCmdDescHelpFirst — ② 强迫先看 help ＋「输出太大别拿 ls 刷屏」
 const zergCmdDescHelpFirst = "【不确定子命令 ⇒ 先跑 zerg help <族>】子命令名不许猜：" +

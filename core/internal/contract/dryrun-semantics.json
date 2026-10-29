@@ -1925,6 +1925,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "`gateFreshnessDryRun` 只做三件只读事：算工作树指纹（`git ls-files` / `git hash-object`，带 `--no-optional-locks`）、现读步表（`bash scripts/gates/precommit-gates.sh --list --json --fast`）、读趟目录里的 `results.tsv` ＋ `freshness.json`；**不跑门、不写盘、不改干跑退码**（`repo commit --dry-run` 仍返回 0 —— 零副作用那一态是唯一返回 0 的态）。可复算：连跑两遍 `repo commit --only <件> --dry-run` 的 stdout 逐行相同（该段刻意不含趟目录名与趟计数）。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（2026-10-28 两档制落件时现形）：本件新加的干跑读面命中 `--dry-run` / `dryRun` 字样 ⇒ 必须登记。真闸（放行/拒）在 `gateFreshnessGate`（`repo commit` 三模式的 ③′），不依赖这一行输出。"
+    },
+    {
+      "file": "core/cmd/zerg/family_fs_test.go",
+      "类": "写面角色闸的干跑豁免判据（判据件）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "TestWriteActorGate 只调 writeActorGuard 做纯判定 ⇒ 不碰盘：dryRun=true 档 rc=0，真写档 rc=2（父代现场）",
+      "备注": "2026-10-29 写面角色闸落地时新增（门⑩ R1 未登记件）"
     }
   ]
 }

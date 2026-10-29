@@ -480,7 +480,74 @@ func fsWriteAppendAudit(path string, l fsWriteAuditLine) error {
 //	① 绝对路径出仓 / `..` 逃逸 ⇒ 2（`fsToolResolvePath`）
 //	② 目标是符号链接（含父目录经符号链接出仓）⇒ 2
 //	③ 父目录不存在 ⇒ 2（**✗ 不自建** —— 自建目录是第二个写面）
+//
+// ── 写面角色闸（2026-10-29 · Mr2109 定：「不动 Hermes，只动虫族的方式」）────────────────────────────
+//
+// 仓内代码写入只许**虫族对话**执行。判据取**父进程**（唯一不可伪造的一条）：
+//
+//	对话执行器在 `bin/zerg-core` 内 `exec.CommandContext` 直接 fork `zerg`
+//	⇒ 对话发 `zerg fs write` 时，父进程名 = `zerg-core`；
+//	父代（Hermes 工具面的 shell）跑出来的 zerg，父进程是 sh/bash/zsh ⇒ 拒执。
+//
+// ★ 人工放行旋钮 `ZERG_WRITE_ALLOW=1` **只由人在自己的终端设**；✗ 不许写进脚本 / 技能 / 文档当默认。
+// ★ 本闸只拦**真写**（`--dry-run` 一律放行 —— 干跑零副作用，正是父代该走的形态）。
+//
+// ★ 2026-10-29 落闸当夜三态实测：① 父代真写 ⇒ rc=2「当前父进程：/bin/bash」；
+//
+//	② 父代 `ZERG_WRITE_ALLOW=1` ⇒ 过闸（落到参数校验）；③ 父代 `--dry-run` ⇒ 过闸（零副作用）。
+const writeActorAllowEnv = "ZERG_WRITE_ALLOW"
+const writeActorChatParent = "zerg-core"
+
+// writeActorParentName —— 父进程名（darwin / linux 同一条 `ps -o comm=`；取不到返回空串）。
+func writeActorParentName() string {
+	out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(os.Getppid())).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// writeActorAllowed —— 真写归谁：对话（或人工放行）⇒ true；否则 false ＋ 父进程名（进报话）。
+func writeActorAllowed() (bool, string) {
+	if os.Getenv(writeActorAllowEnv) == "1" {
+		return true, "人工放行（" + writeActorAllowEnv + "=1）"
+	}
+	name := writeActorParentName()
+	if strings.Contains(name, writeActorChatParent) {
+		return true, "虫族对话（父进程 " + name + "）"
+	}
+	// 测试进程豁免：`go test` 编出的 `*.test` 二进制**进程内**直调写面（判据件就是这么测的）。
+	// 判据用 os.Args[0]（本进程自己的可执行件名）—— 正常 `zerg` 跑永远不以 `.test` 结尾，
+	// 所以这条豁免**扩大不了父代的写面**；要借它写仓内件，得先写一个会写件的测试并提交（可见）。
+	if strings.HasSuffix(os.Args[0], ".test") || strings.HasSuffix(os.Args[0], ".test.exe") {
+		return true, "测试进程（" + filepath.Base(os.Args[0]) + "）"
+	}
+	if name == "" {
+		name = "(取不到)"
+	}
+	return false, name
+}
+
+// writeActorGuard —— 真写前的统一闸（两条写面门共用：`fs write` 与 `dev edit`）。
+func writeActorGuard(inv *invocation, stderr io.Writer) int {
+	if inv.dryRun {
+		return exitOK
+	}
+	ok, who := writeActorAllowed()
+	if ok {
+		return exitOK
+	}
+	inv.setErr("usage", "write_actor_denied", "仓内写入只许虫族对话执行")
+	fmt.Fprintf(stderr, "%s: ★ 拒执 —— 仓内代码写入只许**虫族对话**执行（当前父进程：%s）⇒ 退码 2\n", progName, who)
+	fmt.Fprintf(stderr, "  父代只许写**仓外**补丁件，再由对话发 `zerg fs write <件> --replace <补丁件> --yes`。\n")
+	fmt.Fprintf(stderr, "  （人工需要在终端直写时：`export %s=1` 后重发。）\n", writeActorAllowEnv)
+	return exitUsage
+}
+
 func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := writeActorGuard(inv, stderr); rc != exitOK {
+		return rc
+	}
 	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
 		return rc
 	}

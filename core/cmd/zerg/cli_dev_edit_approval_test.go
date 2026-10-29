@@ -93,6 +93,7 @@ func runDevEdit(t *testing.T, repo, prop, state string, argv ...string) (int, st
 	t.Setenv("ZERG_REPO", repo)
 	t.Setenv("ZERG_PROPOSAL_DIR", prop)
 	t.Setenv("ZERG_STATE_DIR", state)
+	t.Setenv("ZERG_WRITE_ALLOW", "1") // 写面角色闸：测试进程直调写面 ⇒ 显式放行（本件是外部测试包 zerg_test，用字面量）
 	var out, errb bytes.Buffer
 	rc := zerg.RunForTest(append([]string{"dev", "edit"}, argv...), &out, &errb)
 	return rc, out.String(), errb.String()
