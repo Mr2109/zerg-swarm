@@ -61,6 +61,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
@@ -1599,6 +1600,19 @@ func gateCheckLedgerMarkerPath() string {
 func gateCheckLedgerRotateIfNewMonth(led string, stderr io.Writer) {
 	month := time.Now().Format("200601")
 	marker := gateCheckLedgerMarkerPath()
+	// ★ 并发闸（D3 T2）：两路门同时追加时**只许一路转**。
+	// 口径照抄门跑那把锁：内核 `flock(LOCK_EX|LOCK_NB)` · 无 TTL · 锁件紧挨标记件。
+	// 拿不到 ⇒ **本趟不转、门照跑**（轮转不是门的必要条件）；✗ 不许等锁把门拖慢，✗ 不许两路各转一次。
+	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err == nil {
+		if lf, err := os.OpenFile(marker+".lock", os.O_CREATE|os.O_RDWR, 0o644); err == nil {
+			if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+				_ = lf.Close()
+				fmt.Fprintf(stderr, "%s: ⚠ 台账轮转：另一路正在转（拿不到锁）⇒ **本趟不转**、门照跑\n", progName)
+				return
+			}
+			defer func() { _ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN); _ = lf.Close() }()
+		}
+	}
 	prev := ""
 	if b, err := os.ReadFile(marker); err == nil {
 		prev = strings.TrimSpace(string(b))

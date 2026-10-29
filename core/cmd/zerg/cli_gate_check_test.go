@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -1236,5 +1237,49 @@ func TestLedgerRotateIfNewMonth(t *testing.T) {
 	}
 	if got := readAll(marker); got != time.Now().Format("200601")+"\n" {
 		t.Fatalf("空件时标记没推到当月：%q", got)
+	}
+}
+
+// T2：并发闸 —— 另一路持锁时**本趟不转**（门照跑），放锁后才转。
+func TestLedgerRotateSkipsWhenLocked(t *testing.T) {
+	dir := t.TempDir()
+	led := filepath.Join(dir, "judge-run-ledger.jsonl")
+	marker := filepath.Join(dir, "judge-run-ledger.rotated")
+	t.Setenv(gateCheckLedgerRotatedEnv, marker)
+	arch := filepath.Join(dir, "ledger-archive", "judge-run-ledger-202001.jsonl")
+	mustWrite := func(p, c string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
+			t.Fatalf("夹具写不进 %s：%v", p, err)
+		}
+	}
+	mustWrite(marker, "202001\n")
+	mustWrite(led, "keep\n")
+
+	lf, err := os.OpenFile(marker+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatalf("锁件开不出：%v", err)
+	}
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("测试侧拿不到锁：%v", err)
+	}
+	var buf bytes.Buffer
+	gateCheckLedgerRotateIfNewMonth(led, &buf)
+	if b, _ := os.ReadFile(led); string(b) != "keep\n" {
+		t.Fatalf("持锁期间不许转，当前件却被改：%q", b)
+	}
+	if _, err := os.Stat(arch); err == nil {
+		t.Fatalf("持锁期间竟然转了（存档已出现）")
+	}
+	if !strings.Contains(buf.String(), "不转") {
+		t.Errorf("该点名「本趟不转」，实得 stderr=%q", buf.String())
+	}
+
+	_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+	_ = lf.Close()
+	buf.Reset()
+	gateCheckLedgerRotateIfNewMonth(led, &buf)
+	if _, err := os.Stat(arch); err != nil {
+		t.Fatalf("放锁后应当转：%v", err)
 	}
 }
