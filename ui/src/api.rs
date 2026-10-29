@@ -1005,11 +1005,13 @@ pub fn fetch_resources_async(res_type: String) -> SharedResult<Value> {
 // ═══════════ v2.5.7 对话模块客户端（/api/chat/*——Mr2109借鉴 Hermes）═══════════
 
 /// 会话列表（异步）
-pub fn fetch_chat_sessions_async() -> SharedResult<Vec<Value>> {
+pub fn fetch_chat_sessions_async(limit: u32, offset: u32) -> SharedResult<Vec<Value>> {
     let out: SharedResult<Vec<Value>> = Arc::new(Mutex::new(None));
     let out2 = out.clone();
     runtime().spawn(async move {
-        let res = sync_get_public("/api/chat/sessions").await;
+        // GAP-20261029-07 另一半：UI 侧分页（后端已支持 limit/offset，CLI 已接）
+        let path = format!("/api/chat/sessions?limit={}&offset={}", limit, offset);
+        let res = sync_get_public(&path).await;
         let v = match res {
             Ok(v) => v.get("sessions").cloned().unwrap_or(Value::Array(vec![])),
             Err(e) => {

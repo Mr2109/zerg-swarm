@@ -288,6 +288,8 @@ pub struct ChatView {
     pub send_error: Option<String>,
     // 异步句柄
     sessions_pending: Option<api::SharedResult<Vec<Value>>>,
+    /// 下一页是**追加**还是**替换**（GAP-20261029-07：UI 分页）
+    sessions_append: bool,
     session_pending: Option<api::SharedResult<Value>>,
     abort_pending: Option<api::SharedResult<Value>>, // 批次B: 服务端中断请求（结果忽略——轮询消费）
     regen_pending: Option<api::SharedResult<Value>>, // C3: 重生成请求（返回 uid+content → 重跑）
@@ -423,6 +425,7 @@ impl ChatView {
             sending: false,
             send_error: None,
             sessions_pending: None,
+            sessions_append: false,
             session_pending: None,
             abort_pending: None,
             regen_pending: None,
@@ -490,10 +493,31 @@ impl ChatView {
         v
     }
 
-    /// 刷新会话列表（异步）
+    /// 一页会话条数（与后端 default 同口径）
+    const SESSIONS_PAGE: u32 = 100;
+
+    /// 刷新会话列表（异步）——从第 0 条重取（替换，不追加）
     pub fn refresh_sessions(&mut self) {
         self.sessions_loading = true;
-        self.sessions_pending = Some(api::fetch_chat_sessions_async());
+        self.sessions_append = false;
+        self.sessions_pending = Some(api::fetch_chat_sessions_async(Self::SESSIONS_PAGE, 0));
+    }
+
+    /// 加载更多（GAP-20261029-07 另一半：UI 侧分页）
+    ///
+    /// `offset` 由调用方传入 —— ✗ 不要在这里读 `self.sessions.len()`：
+    /// 侧栏渲染时列表已被 `mem::take` 出去（归还点在 render_sidebar 末尾），
+    /// 此刻 `self.sessions` 是空的，就地取长度会**重复拉第一页**。
+    pub fn load_more_sessions(&mut self, offset: usize) {
+        if self.sessions_loading {
+            return;
+        }
+        self.sessions_loading = true;
+        self.sessions_append = true;
+        self.sessions_pending = Some(api::fetch_chat_sessions_async(
+            Self::SESSIONS_PAGE,
+            offset as u32,
+        ));
     }
 
     /// 新建会话
@@ -861,7 +885,13 @@ impl ChatView {
                 self.sessions_loading = false;
                 match res {
                     Ok(list) => {
-                        self.sessions = list;
+                        // 追加页只拼到尾部；替换页才整体换掉（✗ 混用会把已载入的丢掉）
+                        if self.sessions_append {
+                            self.sessions.extend(list);
+                        } else {
+                            self.sessions = list;
+                        }
+                        self.sessions_append = false;
                         // P4-1 初次加载自动打开最近一次对话（列表倒序——第一个=最近）
                         if self.active_session.is_none() {
                             if let Some(first) = self.sessions.first() {
@@ -1688,6 +1718,13 @@ impl ChatView {
             let model = self.current_model.clone();
             let desc = t!("chat.delegate_desc", label = label).to_string();
             self.delegate_pending = Some(api::chat_delegate_task_async(desc, model, Some(sid)));
+        }
+        // ★ UI 会话分页（GAP-20261029-07 另一半）：本页取满 ⇒ 给「加载更多」
+        if sessions.len() >= Self::SESSIONS_PAGE as usize && !self.sessions_loading {
+            ui.add_space(4.0);
+            if ui.button(t!("chat.load_more")).clicked() {
+                self.load_more_sessions(sessions.len());
+            }
         }
         // M20: 归还会话列表（本帧借用结束）
         self.sessions = sessions;
