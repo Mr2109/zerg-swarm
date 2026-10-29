@@ -106,6 +106,10 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		pageNo = n
 	}
+	faces, rcFaces := webSearchFaces(inv, stderr)
+	if rcFaces != exitOK {
+		return rcFaces
+	}
 	lang := strings.TrimSpace(inv.flagVal("--lang"))
 	if lang == "" {
 		lang = "all"
@@ -173,6 +177,28 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 				"sources": webSearchSources(r),
 			})
 		}
+		if len(faces) > 0 {
+			for _, f := range faces {
+				switch f {
+				case "answers":
+					for _, v := range resp.Answers {
+						rows = append(rows, map[string]string{"answer": v})
+					}
+				case "infoboxes":
+					for _, v := range resp.Infoboxes {
+						rows = append(rows, map[string]string{"infobox": v.Infobox + "：" + webSearchClip(v.Content)})
+					}
+				case "suggestions":
+					for _, v := range resp.Suggestions {
+						rows = append(rows, map[string]string{"suggestion": v})
+					}
+				case "corrections":
+					for _, v := range resp.Corrections {
+						rows = append(rows, map[string]string{"correction": v})
+					}
+				}
+			}
+		}
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
 	}
 
@@ -186,6 +212,9 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 		table = append(table, []string{strconv.Itoa(i + 1), r.Title, r.URL})
 	}
 	renderRows(stdout, stderr, inv.tty && !inv.plain, []string{"#", "title", "url"}, table)
+	if len(faces) > 0 {
+		webSearchPrintFaces(stdout, stderr, faces, resp)
+	}
 	if len(resp.Unresponsive) > 0 {
 		names := make([]string, 0, len(resp.Unresponsive))
 		for _, u := range resp.Unresponsive {
@@ -338,4 +367,62 @@ func webSearchSources(r agent.SearxResult) string {
 		return strings.Join(r.Engines, "|")
 	}
 	return r.Engine
+}
+
+// webSearchFaces —— `--faces` 闭集解析（answers/infoboxes/suggestions/corrections · 或 all）。
+func webSearchFaces(inv *invocation, stderr io.Writer) ([]string, int) {
+	raw := webSearchNonEmpty(inv.flagVals("--faces"))
+	if len(raw) == 0 {
+		return nil, exitOK
+	}
+	allowed := map[string]bool{"answers": true, "infoboxes": true, "suggestions": true, "corrections": true}
+	out := []string{}
+	for _, v := range raw {
+		for _, one := range strings.Split(v, ",") {
+			f := strings.TrimSpace(one)
+			if f == "" {
+				continue
+			}
+			if f == "all" {
+				for _, a := range []string{"answers", "infoboxes", "suggestions", "corrections"} {
+					out = append(out, a)
+				}
+				continue
+			}
+			if !allowed[f] {
+				inv.setErr("usage", "bad_faces", "聚合面不在闭集："+f)
+				fmt.Fprintf(stderr, "%s: `--faces` 只认 answers/infoboxes/suggestions/corrections/all（收到 %q）⇒ 退码 2\n", progName, f)
+				return nil, exitUsage
+			}
+			out = append(out, f)
+		}
+	}
+	return webSearchNonEmpty(out), exitOK
+}
+
+// webSearchPrintFaces —— 聚合面人面块（**单列**，✗ 不混进结果表）。
+func webSearchPrintFaces(stdout, stderr io.Writer, faces []string, resp agent.SearxResponse) {
+	for _, f := range faces {
+		var items []string
+		switch f {
+		case "answers":
+			items = resp.Answers
+		case "suggestions":
+			items = resp.Suggestions
+		case "corrections":
+			items = resp.Corrections
+		case "infoboxes":
+			for _, v := range resp.Infoboxes {
+				items = append(items, v.Infobox+"："+webSearchClip(v.Content))
+			}
+		}
+		if len(items) == 0 {
+			fmt.Fprintf(stderr, "%s: 聚合面 %s：无\n", progName, f)
+			continue
+		}
+		fmt.Fprintf(stdout, "\n[%s] %d 条\n", f, len(items))
+		for i, v := range items {
+			fmt.Fprintf(stdout, "  %d. %s\n", i+1, v)
+		}
+	}
 }

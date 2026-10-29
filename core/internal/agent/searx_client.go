@@ -161,6 +161,18 @@ func (c *SearxClient) EngineCensus(ctx context.Context, cats []string) (int, err
 type SearxResponse struct {
 	Results      []SearxResult
 	Unresponsive []SearxUnresponsive
+	// 聚合面（W3 · `--faces` 点名才出）：answers 是一句话答案，infoboxes 是知识卡，
+	// suggestions/corrections 是改写与拼写纠正。**不参与排序**，与 results 分块输出。
+	Answers     []string
+	Infoboxes   []SearxInfobox
+	Suggestions []string
+	Corrections []string
+}
+
+// SearxInfobox —— 知识卡（SearXNG `infoboxes[]`）。
+type SearxInfobox struct {
+	Infobox string `json:"infobox"` // 标题
+	Content string `json:"content"` // 正文片段
 }
 
 // SearxClient —— searxng HTTP 客户端（对齐设计 §二 2.2）。
@@ -319,8 +331,12 @@ func (c *SearxClient) searchOnce(ctx context.Context, client *http.Client, reqUR
 		return SearxResponse{}, true, fmt.Errorf("读 searxng 响应失败: %w", err)
 	}
 	var sr struct {
-		Results []SearxResult `json:"results"`
-		Error   string        `json:"error"`
+		Results     []SearxResult  `json:"results"`
+		Answers     []string       `json:"answers"`
+		Suggestions []string       `json:"suggestions"`
+		Corrections []string       `json:"corrections"`
+		Infoboxes   []SearxInfobox `json:"infoboxes"`
+		Error       string         `json:"error"`
 		// ★ 三态判据的尺子：SearXNG 用它解释「为什么空」（全挂 / 限流 / 验证码）。
 		UnresponsiveEngines [][]string `json:"unresponsive_engines"`
 	}
@@ -344,5 +360,9 @@ func (c *SearxClient) searchOnce(ctx context.Context, client *http.Client, reqUR
 		}
 		unresp = append(unresp, SearxUnresponsive{Engine: row[0], Reason: reason})
 	}
-	return SearxResponse{Results: sr.Results, Unresponsive: unresp}, false, nil
+	return SearxResponse{
+		Results: sr.Results, Unresponsive: unresp,
+		Answers: sr.Answers, Infoboxes: sr.Infoboxes,
+		Suggestions: sr.Suggestions, Corrections: sr.Corrections,
+	}, false, nil
 }

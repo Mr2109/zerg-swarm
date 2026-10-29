@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 826,
-    "literal_sites": 1692,
+    "literals": 827,
+    "literal_sites": 1693,
     "non_literals": 15,
     "non_literal_sites": 97,
-    "sites_total": 1789
+    "sites_total": 1790
   },
   "literals": [
     {
@@ -386,7 +386,7 @@
     {
       "value": "bad_category",
       "sites": [
-        "core/cmd/zerg/family_web.go:308"
+        "core/cmd/zerg/family_web.go:339"
       ]
     },
     {
@@ -445,6 +445,12 @@
       "value": "bad_egg_name",
       "sites": [
         "core/cmd/zerg/family_cocoon_lifecycle.go:1967"
+      ]
+    },
+    {
+      "value": "bad_faces",
+      "sites": [
+        "core/cmd/zerg/family_web.go:393"
       ]
     },
     {
@@ -1169,13 +1175,13 @@
     {
       "value": "category_without_engines",
       "sites": [
-        "core/cmd/zerg/family_web.go:133"
+        "core/cmd/zerg/family_web.go:137"
       ]
     },
     {
       "value": "census_failed",
       "sites": [
-        "core/cmd/zerg/family_web.go:149"
+        "core/cmd/zerg/family_web.go:153"
       ]
     },
     {
@@ -1833,7 +1839,7 @@
     {
       "value": "engines_unavailable",
       "sites": [
-        "core/cmd/zerg/family_web.go:153"
+        "core/cmd/zerg/family_web.go:157"
       ]
     },
     {
@@ -4816,7 +4822,7 @@
     {
       "value": "search_unreachable",
       "sites": [
-        "core/cmd/zerg/family_web.go:122"
+        "core/cmd/zerg/family_web.go:126"
       ]
     },
     {

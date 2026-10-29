@@ -2204,7 +2204,7 @@ func valueFlagName(a string) string {
 	switch a {
 	case "--interval", "--silent-threshold", "--limit",
 		// ★ 2026-10-29 联网正门 W1：`zerg web search` 的六个参数旗标（不登记 = 一律「未知旗标」rc=2）
-		"--category", "--engine", "--time-range", "--lang", "--safesearch", "--page":
+		"--category", "--engine", "--time-range", "--lang", "--safesearch", "--page", "--faces":
 		return a
 	}
 	// ★ 本单（缺口 `GAP-20261017-10` · `fs` 族三条正门）：三枚**取值**旗标 ——

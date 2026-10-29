@@ -118,3 +118,45 @@ func TestWebSearchBadLimitIsUsage(t *testing.T) {
 		}
 	}
 }
+
+// W3 聚合面：点名才出、不点一字不多（本机真机 answers/infoboxes 全空 ⇒ 判据必须用桩 · 设计 §2.7 R3）
+func TestWebSearchFacesOnlyWhenNamed(t *testing.T) {
+	body := `{"results":[{"url":"https://e.com/a","title":"标题","content":"片断"}],
+	          "answers":["四十二"],"suggestions":["换个说法"],"corrections":["拼写"],
+	          "infoboxes":[{"infobox":"条目","content":"知识卡正文"}]}`
+	srv := webSearchStub(t, body, `{"engines":[]}`)
+
+	// 不点名 ⇒ 聚合面一个字都不许出现
+	rc, out, errb := webSearchRun(t, srv.URL)
+	if rc != exitOK {
+		t.Fatalf("应退 0，实得 %d · %q", rc, errb)
+	}
+	for _, bad := range []string{"四十二", "换个说法", "拼写", "知识卡正文"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("没点名 %q 却出现在输出里：%q", bad, out)
+		}
+	}
+
+	// 点名 answers ⇒ 只出 answers
+	t.Setenv("ZERG_SEARXNG_URL", srv.URL)
+	inv := &invocation{path: []string{"web", "search"}, args: []string{"q"}}
+	inv.setValueFlag("--faces", "answers")
+	var out2, errb2 bytes.Buffer
+	if rc := cmdWebSearch(inv, &out2, &errb2); rc != exitOK {
+		t.Fatalf("--faces answers 应退 0，实得 %d · %q", rc, errb2.String())
+	}
+	if !strings.Contains(out2.String(), "四十二") {
+		t.Fatalf("点名 answers 却没出答案：%q", out2.String())
+	}
+	if strings.Contains(out2.String(), "知识卡正文") {
+		t.Fatalf("只点名 answers，却把 infobox 也带出来了：%q", out2.String())
+	}
+
+	// 闭集外 ⇒ 2
+	inv2 := &invocation{path: []string{"web", "search"}, args: []string{"q"}}
+	inv2.setValueFlag("--faces", "nosuch")
+	var out3, errb3 bytes.Buffer
+	if rc := cmdWebSearch(inv2, &out3, &errb3); rc != exitUsage {
+		t.Fatalf("--faces nosuch 应退 %d，实得 %d", exitUsage, rc)
+	}
+}
