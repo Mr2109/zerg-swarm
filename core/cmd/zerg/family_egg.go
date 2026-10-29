@@ -310,6 +310,11 @@ func cmdEggVerify(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "✓ 校验通过（%s 段 · align=%s · 数据 %s 字节）%s\n",
 		row["segments"], row["align"], row["data_bytes"], mark)
+	// ★ 卵1④：签名槽位行（未签名卵 rc 仍 0，但**逐字印「未签名」** ⇒ ✗ 不许静默当已签）。
+	// 只对**盘上真件**印（store 名不是路径 ⇒ 不印，✗ 不编一行出来）。
+	if fi, serr := os.Stat(p); serr == nil && !fi.IsDir() {
+		fmt.Fprintf(stdout, "  %s\n", eggSigSlotLine(p))
+	}
 	return exitOK
 }
 

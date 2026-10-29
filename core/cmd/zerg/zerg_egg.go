@@ -2155,6 +2155,8 @@ func zegCmdInfo(stdout io.Writer, path string) int {
 	fmt.Fprintf(stdout, "  magic=%s version=%d align=%d（%d KiB）\n", idx.Magic, idx.Version, idx.Align, idx.Align/1024)
 	fmt.Fprintf(stdout, "  产出工具=%s %s  产出时间=%s\n", idx.Tool.Name, idx.Tool.Version, idx.CreatedAt)
 	fmt.Fprintf(stdout, "  段数=%d  文件大小=%.1f KiB\n", len(idx.Entries), float64(fi.Size())/1024)
+	// ★ 卵1④：签名槽位（改前无此行 · 改后恒打一行 · 未签名逐字印「未签名」）。
+	fmt.Fprintf(stdout, "  %s\n", eggSigSlotLine(path))
 	// ★ v2 面（设计稿 Q3）：版本/代际/卵唯一号/尾表落点/引擎段是否在尾 —— 逐条能读出才算数。
 	if idx.Layout == zegV2LayoutVer {
 		last := ""
@@ -3393,6 +3395,8 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 			mark = " " + zegvCacheMark
 		}
 		fmt.Fprintf(stdout, "✓ 校验通过（%d 段，align=%d）%s%s\n", len(res.Index.Entries), res.Index.Align, mark, suffix)
+		// ★ 卵1④：签名槽位行（未签名卵 rc 仍 0，但**逐字印「未签名」** ⇒ ✗ 不许静默当已签）。
+		fmt.Fprintf(stdout, "  %s\n", eggSigSlotLine(a.a))
 		// ★ 卵1① 的**登记面**印出（✗ 不静默当已标）：未标 / 闭集外的 `mediaType` 照 OCI **放行**
 		// 但必须逐字点名。★ 命中缓存档是**空壳索引**（无 entries）⇒ 本段不印（口径见 `zegvShellIndex`）。
 		if res.Index != nil {

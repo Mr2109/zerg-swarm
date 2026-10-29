@@ -114,6 +114,29 @@ func cmdtable_egg() []*command {
 			run:     cmdEggVerify,
 		},
 		{
+			// ★ 2026-10-29（Mr2109 拍「卵不改名，改归属」）：卵的单文件封装工具从 `cocoon` 族**归位**到 `egg` 族
+			// —— 卵 = egg、虫茧 = cocoon，一对一。底层唯一实现仍是 `core/cmd/zerg/zerg_egg.go`
+			// （命令面只转发不翻译，连退码也不改写）；`cocoon pack` / `cocoon xfer` 留作别名（两个版本后下线）。
+			path:        []string{"egg", "pack"},
+			summary:     "把一棵源目录打成单文件卵包（`*.egg` · 底层 = `zerg_egg.go` 真搬体 · 命令面只转发不翻译）",
+			usage:       "zerg egg pack <源目录> <输出.egg> [--align <n>] [--chunk-size <n>] [--engine-dir <目录>] [--libs-dir <目录>] [--self-test]",
+			arity:       "any",
+			args:        []string{"源目录", "输出 .egg 件（旗标逐字来自真搬体 · 原样透传）"},
+			endpoint:    "",
+			passthrough: true,
+			run:         cmdCocoonEgg,
+		},
+		{
+			path:        []string{"egg", "xfer"},
+			summary:     "按块可续传地把一枚卵包拷到目标（中断可续 · 坏块自愈 · 底层 = `zerg_egg.go` 真搬体）",
+			usage:       "zerg egg xfer <源.egg> <目标.egg> [--chunk-size <n>]",
+			arity:       "any",
+			args:        []string{"源 .egg 件", "目标 .egg 件（旗标逐字来自真搬体 · 原样透传）"},
+			endpoint:    "",
+			passthrough: true,
+			run:         cmdCocoonEgg,
+		},
+		{
 			path:    []string{"egg", "gc"},
 			danger:  &dangerSpec{dangerD3, "卵库根", "真删卵件（**只在引用计数归零且态可回收时**）—— 删前 `--dry-run` 出计划件；件被删即不可逆（须重取）", "设计 §16.2 · §13.1 · §14.4 M1 · 任务单 卵2② / 卵7① · 同族先例 `core db`（D3 ＋ `--confirm`）", true, dangerScopeOutRepo},
 			opened:  true,

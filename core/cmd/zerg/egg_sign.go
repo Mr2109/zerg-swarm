@@ -69,7 +69,12 @@ const (
 	// eggSignRCSpawnFail —— 已过 LookPath 但子进程起不来（shell 惯例 127）。
 	eggSignRCSpawnFail = 127
 	// eggSignExpectVerMajor —— 本仓验收的 cosign 主版本前缀（不符 ⇒ rc=2 不给结论）。
+	// 2026-10-29 实测：cosign v3.1.4 的 sign-blob / verify-blob argv 形态与 v2 逐字相同
+	// （`sign-blob --key K --bundle B --yes <blob>`），故主版本 2 与 3 一并接受；
+	// 更早（v1）或未验证的更晚主版本仍一律拒（✗ 不假绿）。
 	eggSignExpectVerMajor = "v2."
+	// eggSignExpectVerMajor3 —— 同时接受的主版本前缀（见上）。
+	eggSignExpectVerMajor3 = "v3."
 	// eggSignVerLinePrefix —— `cosign version` stdout 里版本行的前缀。
 	eggSignVerLinePrefix = "GitVersion:"
 	// eggSignArgvLinePrefix —— 桩件回显 argv 的行前缀（只用于自检对拍）。
@@ -142,7 +147,7 @@ func eggSignRunCosign(stdin []byte, args ...string) eggSignResult {
 	if v, ok := eggSignProbeVersion(); !ok {
 		res.RC = eggSignRCNoConclusion
 		res.Conclusion = false
-		res.Why = "cosign 版本不符（读到 " + v + "，期望主版本 " + eggSignExpectVerMajor + "）⇒ 不给结论（rc=" + strconv.Itoa(eggSignRCNoConclusion) + "）"
+		res.Why = "cosign 版本不符（读到 " + v + "，期望主版本 " + eggSignExpectVerMajor + " / " + eggSignExpectVerMajor3 + "）⇒ 不给结论（rc=" + strconv.Itoa(eggSignRCNoConclusion) + "）"
 		res.Stderr = []byte(res.Why + "\n")
 		return res
 	}
@@ -186,7 +191,7 @@ func eggSignParseVersion(out string) (string, bool) {
 		ln = strings.TrimSpace(ln)
 		if strings.HasPrefix(ln, eggSignVerLinePrefix) {
 			v := strings.TrimSpace(strings.TrimPrefix(ln, eggSignVerLinePrefix))
-			return v, strings.HasPrefix(v, eggSignExpectVerMajor)
+			return v, strings.HasPrefix(v, eggSignExpectVerMajor) || strings.HasPrefix(v, eggSignExpectVerMajor3)
 		}
 	}
 	return "", false
@@ -684,9 +689,28 @@ func cmdEggSign(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "See '%s egg sign --help'。\n", progName)
 		return exitUsage
 	}
-	// ⑥ 组装（① 段 · 逐字不改）＋ 真跑（① 段 · 逐字不改）：判决只看退码。
-	argv := eggSignBlobArgv(key, bundle, egg)
+	// ⑥ 组装 ＋ 真跑：**签的是「索引 ＋ 全部段」的覆盖字节**，不是整文件 ——
+	// 尾块要装签名本身；整文件签 ⇒ 一嵌尾块就自破（卵1④ · 覆盖范围口径）。
+	cov, _, cerr := eggSigCoverageFile(egg)
+	if cerr != nil {
+		fmt.Fprintf(stderr, "%s: 覆盖字节取不出（%v）⇒ 不给结论（rc=%d）\n", progName, cerr, eggSignRCNoConclusion)
+		return eggSignRCNoConclusion
+	}
+	defer os.Remove(cov)
+	argv := eggSignBlobArgv(key, bundle, cov)
 	res := eggSignRunCosign(nil, argv...)
+	// ⑥-b 签成 ⇒ 把 bundle 落进尾块（幂等：先抹旧块）；落块失败 ⇒ 整发 rc=1（✗ 不许"签了但卵里没有"）
+	if res.Conclusion && res.RC == exitOK {
+		bb, rerr := os.ReadFile(bundle)
+		if rerr != nil {
+			fmt.Fprintf(stderr, "%s: bundle 读不出（%v）⇒ 落不进尾块（rc=%d）\n", progName, rerr, exitFail)
+			return exitFail
+		}
+		if aerr := eggSigAppendBlock(egg, bb); aerr != nil {
+			fmt.Fprintf(stderr, "%s: 尾块写入失败（%v）⇒ rc=%d\n", progName, aerr, exitFail)
+			return exitFail
+		}
+	}
 	rc := exitFail
 	verdict := eggSignVerdictFailed
 	switch {

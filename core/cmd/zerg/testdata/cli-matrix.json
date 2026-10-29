@@ -13440,6 +13440,32 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "给了 --json 不给字段 ⇒ 2 + stdout 0 字节（§4.1 K2 甲档 · 码**取自退码表** `usage`）"
+  },
+  {
+   "id": "egg/pack#不认的契约主号",
+   "command": "egg pack",
+   "argv": [
+    "egg",
+    "pack",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "egg/xfer#不认的契约主号",
+   "command": "egg xfer",
+   "argv": [
+    "egg",
+    "xfer",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
   }
  ],
  "tiers": {
