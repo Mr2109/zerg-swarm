@@ -61,6 +61,9 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // gateCheckRosterDirRel —— 判据件名录的**目录真源**（相对仓根）。只此一处拼它，别处不许再拼。
@@ -475,6 +478,9 @@ func gateCheckLedgerAppend(root, judgePath string, rawRC int, detail string, res
 		fmt.Fprintf(stderr, "%s: ⚠ 台账目录建不出（%s）：%v ⇒ 本轮留痕缺（如实报）\n", progName, filepath.Dir(led), err)
 		return
 	}
+	// ★ 轮转（D3 窄乙）：换月且当前件非空 ⇒ 归档 + 建空件；**必须在追加之前**
+	//   （`check-judge-ledger` 对空台账判 rc=2，开局转会让整档门红一次）。
+	gateCheckLedgerRotateIfNewMonth(led, stderr)
 	f, err := os.OpenFile(led, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: ⚠ 台账写不进（%s）：%v ⇒ 本轮留痕缺（如实报）\n", progName, led, err)
@@ -1570,4 +1576,73 @@ func gateCheckRunSelfChild(root, childCwd string, inv *invocation, stdout, stder
 		return exitBlocked, true
 	}
 	return exitOK, true
+}
+
+// ── 台账轮转（D3 窄乙 · 2026-10-29）───────────────────────────────────────────────────────
+//
+// 轮转点 = **本月第一次追加之前**（不是"跑门开局"）：`check-judge-ledger` 对**空台账**判
+// rc=2「台账空件/无有效行 ⇒ 不给结论」(2026-10-29 实测) ⇒ 开局转会让当前件变 0 行、整档门必红一次，
+// 且与本趟无关。落在追加前可保证**当前件永不为空**（转完立刻追加这一条）。
+//
+// 幂等：标记件的月份 == 当月 ⇒ 直接返回（同月不二次转）。
+// 失败**不改退码**（台账是留痕面、不是判定面），但一律如实报 stderr（✗ 静默丢件）。
+const gateCheckLedgerRotatedEnv = "ZERG_LEDGER_ROTATED_MARKER"
+
+// gateCheckLedgerMarkerPath —— 标记件落**仓外**状态目录（认 `ZERG_STATE_DIR`）；测试可用 env 覆盖。
+func gateCheckLedgerMarkerPath() string {
+	if v := strings.TrimSpace(os.Getenv(gateCheckLedgerRotatedEnv)); v != "" {
+		return v
+	}
+	return filepath.Join(statepath.Dir(), "judge-run-ledger.rotated")
+}
+
+func gateCheckLedgerRotateIfNewMonth(led string, stderr io.Writer) {
+	month := time.Now().Format("200601")
+	marker := gateCheckLedgerMarkerPath()
+	prev := ""
+	if b, err := os.ReadFile(marker); err == nil {
+		prev = strings.TrimSpace(string(b))
+	}
+	if prev == month {
+		return // 同月 ⇒ 不转
+	}
+	st, err := os.Stat(led)
+	if err != nil || st.Size() == 0 {
+		// 当前件还没有/是空的 ⇒ 无需归档，只把标记推到当月
+		if e := os.MkdirAll(filepath.Dir(marker), 0o755); e == nil {
+			if e2 := os.WriteFile(marker, []byte(month+"\n"), 0o644); e2 != nil {
+				fmt.Fprintf(stderr, "%s: ⚠ 台账轮转标记写不进（%s）：%v\n", progName, marker, e2)
+			}
+		}
+		return
+	}
+	if prev == "" {
+		prev = month // 首次见到标记：按当月归档，不造无意义的老月份名
+	}
+	// ★ 归档**出仓**：落标记件同目录的 ledger-archive/（与标记件同源、认 ZERG_STATE_DIR）。
+	//   为什么不在仓内：`scripts/gates/` 下放 `<名>-YYYYMM.jsonl` 会同时撞两道既有门 ——
+	//   ① `docs: name` 的 N3（词干含日期后缀不合规）② `public` 的 B2（盘上有、公开面标记表没有）。
+	//   且它是**运行面**（每月新增、单件数十 MB），与"当前件入库供 append-only 对拍"不同。
+	archDir := filepath.Join(filepath.Dir(marker), "ledger-archive")
+	if err := os.MkdirAll(archDir, 0o755); err != nil {
+		fmt.Fprintf(stderr, "%s: ⚠ 台账轮转停手：归档目录建不出（%s）：%v ⇒ 本轮照常追加\n", progName, archDir, err)
+		return
+	}
+	arch := filepath.Join(archDir, strings.TrimSuffix(filepath.Base(led), ".jsonl")+"-"+prev+".jsonl")
+	if _, err := os.Stat(arch); err == nil {
+		fmt.Fprintf(stderr, "%s: ⚠ 台账轮转**停手**：存档已存在 %s（✗ 不覆盖）\n", progName, arch)
+		return
+	}
+	if err := os.Rename(led, arch); err != nil {
+		fmt.Fprintf(stderr, "%s: ⚠ 台账轮转改名失败（%s → %s）：%v ⇒ 本轮照常追加\n", progName, led, arch, err)
+		return
+	}
+	if err := os.WriteFile(led, nil, 0o644); err != nil {
+		fmt.Fprintf(stderr, "%s: ⚠ 台账轮转后建空件失败（%s）：%v\n", progName, led, err)
+		return
+	}
+	if e := os.WriteFile(marker, []byte(month+"\n"), 0o644); e != nil {
+		fmt.Fprintf(stderr, "%s: ⚠ 台账轮转标记写不进（%s）：%v\n", progName, marker, e)
+	}
+	fmt.Fprintf(stderr, "%s: ⚠ 台账已轮转：%s → %s（新当前件从这一行起）\n", progName, led, filepath.Base(arch))
 }

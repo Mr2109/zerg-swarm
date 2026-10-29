@@ -96,3 +96,9 @@ scripts/gates/seal/.runtime/
 #   `<仓>/.runtime/zerg.db`（同目录另有 `-wal` / `-shm`，一并忽略）。
 #   备份落**另一卷**（内盘）`~/.zerg/backup/` —— 同卷掉盘 = 库与备份一起没。
 /.runtime/
+
+# ★ 2026-10-29 追加（D3 窄乙 T3 · 台账按月轮转）：
+#   轮转**存档**形态（judge-run-ledger-<YYYYMM>.jsonl / .gz）是运行台账的历史分卷：
+#   单件可达数十 MB、每月新增 ⇒ **不入 git**（**当前件**仍入库，供 append-only 对拍）。
+scripts/gates/judge-run-ledger-*.jsonl
+scripts/gates/judge-run-ledger-*.jsonl.gz

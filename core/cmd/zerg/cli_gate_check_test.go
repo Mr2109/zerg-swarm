@@ -1150,3 +1150,91 @@ func TestGateCheckUnregisteredBuildDirStillShields(t *testing.T) {
 		t.Fatalf("未登件离盘：仍应退 %d「不在册」（兜底两路皆不中 · 与今日同），得到 rc=%d stderr=%q", exitUsage, rc2, errb2)
 	}
 }
+
+// ── D3 窄乙 T1：台账换月轮转的判据（2026-10-29）──────────────────────────────────────────
+//
+// 轮转是「按月触发」的隐式行为，不写判据就只能靠人眼。本组钉四格：
+//
+//	① 换月 + 当前件非空 ⇒ 归档 `<名>-<旧月>.jsonl`、当前件清空、标记推到当月；
+//	② **幂等**：同月再调 ⇒ 不转（无新存档、当前件不被碰）；
+//	③ **负控**：目标存档名已存在 ⇒ **停手报错**，当前件一个字节不动（✗ 不许覆盖）；
+//	④ **负控**：当前件为空/不存在 ⇒ 不造存档，只把标记推到当月。
+func TestLedgerRotateIfNewMonth(t *testing.T) {
+	dir := t.TempDir()
+	led := filepath.Join(dir, "judge-run-ledger.jsonl")
+	marker := filepath.Join(dir, "judge-run-ledger.rotated")
+	t.Setenv(gateCheckLedgerRotatedEnv, marker)
+
+	writeFile := func(p, c string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(c), 0o644); err != nil {
+			t.Fatalf("夹具写不进 %s：%v", p, err)
+		}
+	}
+	readAll := func(p string) string {
+		t.Helper()
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatalf("读不到 %s：%v", p, err)
+		}
+		return string(b)
+	}
+
+	// ① 换月 ⇒ 归档 + 清空 + 标记推到当月
+	writeFile(marker, "202001\n")
+	writeFile(led, "line1\nline2\n")
+	var buf bytes.Buffer
+	gateCheckLedgerRotateIfNewMonth(led, &buf)
+	archOf := func(m string) string {
+		return filepath.Join(dir, "ledger-archive", "judge-run-ledger-"+m+".jsonl")
+	}
+	arch := archOf("202001")
+	if got := readAll(arch); got != "line1\nline2\n" {
+		t.Fatalf("归档内容不对：%q", got)
+	}
+	if got := readAll(led); got != "" {
+		t.Fatalf("当前件该被清空，实得 %q", got)
+	}
+	if got := readAll(marker); got != time.Now().Format("200601")+"\n" {
+		t.Fatalf("标记没推到当月：%q", got)
+	}
+
+	// ② 幂等：同月再调 ⇒ 当前件不被碰（更不会有第二个存档）
+	writeFile(led, "line3\n")
+	buf.Reset()
+	gateCheckLedgerRotateIfNewMonth(led, &buf)
+	if got := readAll(led); got != "line3\n" {
+		t.Fatalf("同月不该转，当前件却被改：%q", got)
+	}
+	if _, err := os.Stat(archOf("202002")); err == nil {
+		t.Fatalf("同月竟然造出新存档")
+	}
+
+	// ③ 负控：目标存档名已存在 ⇒ 停手，当前件零改动
+	writeFile(marker, "202003\n")
+	writeFile(led, "keep-me\n")
+	writeFile(archOf("202003"), "OLD\n")
+	buf.Reset()
+	gateCheckLedgerRotateIfNewMonth(led, &buf)
+	if got := readAll(led); got != "keep-me\n" {
+		t.Fatalf("存档已存在时必须停手，当前件却被改：%q", got)
+	}
+	if got := readAll(archOf("202003")); got != "OLD\n" {
+		t.Fatalf("存档被覆盖了：%q", got)
+	}
+	if !strings.Contains(buf.String(), "停手") {
+		t.Errorf("停手时该点名，实得 stderr=%q", buf.String())
+	}
+
+	// ④ 负控：当前件为空 ⇒ 不造存档，只推标记
+	writeFile(marker, "202004\n")
+	writeFile(led, "")
+	buf.Reset()
+	gateCheckLedgerRotateIfNewMonth(led, &buf)
+	if _, err := os.Stat(archOf("202004")); err == nil {
+		t.Fatalf("空件不该造存档")
+	}
+	if got := readAll(marker); got != time.Now().Format("200601")+"\n" {
+		t.Fatalf("空件时标记没推到当月：%q", got)
+	}
+}
