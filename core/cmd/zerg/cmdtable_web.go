@@ -13,7 +13,7 @@ func cmdtable_web() []*command {
 			usage:   "zerg web search <查询> [--category <分类>] [--engine <名>] [--time-range <day|month|year>] [--lang <代号>] [--safesearch <0|1|2>] [--page <N>] [--limit <N>] [--timeout <秒>] [--json <字段>]",
 			arity:   "any", // ★ 只有 any/none 两档（写 "one" 会被当"不收位置参数"）⇒ 收几个在 cmdWebSearch 里判
 			args:    []string{"查询串（含空格的词用引号包住 · 只收一个位置参数）", "筛选面：`--category`（32 个闭集 · 可重复/逗号分隔）· `--engine`（可重复）· `--time-range`（day|month|year · **无 week**）· `--lang` · `--safesearch`（0/1/2）· `--page`（1..9）", "条数与超时：`--limit N`（1..50 · 缺省 10）· `--timeout 秒`（缺省 15）"},
-			fields:  []string{"url", "title", "snippet"},
+			fields:  []string{"url", "title", "snippet", "engine", "sources"},
 			run:     cmdWebSearch,
 		},
 	}

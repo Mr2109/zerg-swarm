@@ -169,6 +169,8 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 				"url":     r.URL,
 				"title":   r.Title,
 				"snippet": webSearchSnippet(q, r.Content),
+				"engine":  r.Engine,
+				"sources": webSearchSources(r),
 			})
 		}
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
@@ -328,4 +330,12 @@ func webSearchNonEmpty(in []string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+// webSearchSources —— 这条结果来自哪几家（`engines` 为空时回落 `engine`；都空 ⇒ 空串）。
+func webSearchSources(r agent.SearxResult) string {
+	if len(r.Engines) > 0 {
+		return strings.Join(r.Engines, "|")
+	}
+	return r.Engine
 }

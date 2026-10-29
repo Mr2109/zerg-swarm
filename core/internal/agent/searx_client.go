@@ -76,6 +76,10 @@ type SearxResult struct {
 	URL     string  `json:"url"`
 	Content string  `json:"content"`
 	Score   float64 `json:"score"`
+	// Engine / Engines —— 这条结果由**哪几家**引擎给出（SearXNG 已做跨引擎合并：
+	// `engines` 是合并后的全集，`engine` 是其中代表）。W2b 的 `sources` 字段直接透出它们。
+	Engine  string   `json:"engine"`
+	Engines []string `json:"engines"`
 }
 
 // SearxUnresponsive —— 一个**不可用**的引擎（SearXNG `unresponsive_engines` 的元素：`[name, reason]`）。
