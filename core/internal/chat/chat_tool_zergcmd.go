@@ -107,8 +107,9 @@ var zergCmdBannedSeqs = []string{";", "|", "&", "<", ">", "$(", "`", "\n", "\r"}
 // web_search / web_fetch / skill_load / zerg_overview 这四条**也不是虫族命令** ⇒ 一并撤下。
 //
 //	skill_load    ⇒ 替代已是虫族命令：`zerg skill ls`（清单）→ `zerg skill show <名>`（正文，与 CA 侧同字节）
-//	web_search / web_fetch ⇒ **无替代**：虫族 CLI 本版没有搜网正门（已知缺口 GAP-20261017-10 邻近面）
-//	                          ⇒ 对话**暂时失去搜网能力**——如实说，✗ 不造替代、✗ 不许编搜索结果
+//	web_search / web_fetch ⇒ **正门是 `zerg web search <查询>`**（2026-10-29 联网正门落地 ·
+//	                          `unresponsive_engines` 三态：有结果 0 / 真无结果 0 / 搜不了 8）
+//	                          ⇒ 对话**有搜网能力**，但只能走这条虫族命令 —— ✗ 不编搜索结果
 //	zerg_overview ⇒ 它不是虫族命令（是 chat 层聚合器）⇒ 撤；要看系统用 `zerg help` / `zerg version`
 var chatForbiddenTools = map[string]bool{
 	"bash":  true, // 旧 shell 面（实测那条会话就是从这里绕出去的）
@@ -164,7 +165,8 @@ func chatZergOnlyRefusal(name string) string {
 	return fmt.Sprintf("%s（工具 %q 已从对话工具面撤下）。要看文件/查系统/跑脚本，一律用 %s 工具发虫族命令"+
 		"（如 {\"command\":\"zerg help\"}、{\"command\":\"zerg code show <件>:<行>\"}、{\"command\":\"zerg gap ls\"}）；"+
 		"要看技能先 {\"command\":\"zerg skill ls\"} 再 {\"command\":\"zerg skill show <名>\"}；"+
-		"搜网本对话没有这个能力（web_search/web_fetch 已撤、虫族 CLI 也没有搜网命令）——如实说做不到",
+		"搜网走 {\"command\":\"zerg web search <查询>\"}（web_search/web_fetch 仍撤，正门是虫族命令）"+
+		"；它退 8 表示**搜不了**（引擎全挂/服务不可达）——那是「没搜成」，✗ 不许说成「网上没有」",
 		zergCmdRefusalHead, name, ZergCmdToolName)
 }
 
@@ -267,6 +269,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"update", 1},
 	{"version", 1},
 	{"watch", 1},
+	{"web", 1},
 }
 
 // zergCmdFamilySummary — 族清单摘要（形如 "gap(32) agent(20) gate(18) …"）
