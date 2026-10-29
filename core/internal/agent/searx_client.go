@@ -64,6 +64,72 @@ type SearxResult struct {
 	Score   float64 `json:"score"`
 }
 
+// SearxUnresponsive —— 一个**不可用**的引擎（SearXNG `unresponsive_engines` 的元素：`[name, reason]`）。
+type SearxUnresponsive struct {
+	Engine string
+	Reason string
+}
+
+// EngineCensus —— 现读 `/config`，返回**启用且属 general 类**的引擎数。
+//
+// 为什么需要它：`unresponsive_engines` 非空**不等于全挂**（实测 3 个限流、别的引擎照样应答）。
+// 判「空结果」是真没命中还是全都没搜成，必须有「本次该有多少家参与」这个分母。
+func (c *SearxClient) EngineCensus(ctx context.Context) (int, error) {
+	base := c.BaseURL
+	if base == "" {
+		base = searxBaseURL()
+	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: searxDefaultTimeout}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/config", nil)
+	if err != nil {
+		return 0, fmt.Errorf("构造 /config 请求失败: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("读 searxng /config 失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("searxng /config 返回 HTTP %d", resp.StatusCode)
+	}
+	var cfg struct {
+		Engines []struct {
+			Enabled    bool     `json:"enabled"`
+			Categories []string `json:"categories"`
+		} `json:"engines"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&cfg); err != nil {
+		return 0, fmt.Errorf("searxng /config 解析失败: %w", err)
+	}
+	n := 0
+	for _, e := range cfg.Engines {
+		if !e.Enabled {
+			continue
+		}
+		for _, c := range e.Categories {
+			if c == "general" {
+				n++
+				break
+			}
+		}
+	}
+	return n, nil
+}
+
+// SearxResponse —— 一次查询的**完整**应答。
+//
+// 为什么要有它：`Search` 只回结果面，而「空结果」到底是「真没命中」还是「一个引擎都没搜成」
+// （三态原则「没有东西可判 ≠ 判过了没问题」）只能从 `Unresponsive` 判 —— 拿不到它就会把
+// 「搜不了」报成「无结果」。零值语义：`Results` 空 + `Unresponsive` 空 ⇒ 服务可达但真无结果。
+type SearxResponse struct {
+	Results      []SearxResult
+	Unresponsive []SearxUnresponsive
+}
+
 // SearxClient —— searxng HTTP 客户端（对齐设计 §二 2.2）。
 //
 // 零值语义（明写，防「未给」与「给 0」同形被误读）：
@@ -138,10 +204,19 @@ func (c *SearxClient) searchRequestURL(q SearxQuery) (string, error) {
 // 错误面（设计 §二 2.2）：连接失败 / 非 200 / JSON 解析失败 ⇒ 返回 `error`；
 // **200 且空结果 ⇒ 返回空 + `nil` error**（真无结果，与「服务不可达」**可分** —— 本件治 fail-open 的落点）。
 func (c *SearxClient) Search(ctx context.Context, q SearxQuery) ([]SearxResult, error) {
+	resp, err := c.SearchDetailed(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return resp.Results, nil
+}
+
+// SearchDetailed —— 与 `Search` 同一条重试链，但**连引擎面一起回**（三态判据要用它）。
+func (c *SearxClient) SearchDetailed(ctx context.Context, q SearxQuery) (SearxResponse, error) {
 	q = normalizeSearxQuery(q)
 	reqURL, err := c.searchRequestURL(q)
 	if err != nil {
-		return nil, err
+		return SearxResponse{}, err
 	}
 	client := c.HTTP
 	if client == nil {
@@ -155,7 +230,7 @@ func (c *SearxClient) Search(ctx context.Context, q SearxQuery) ([]SearxResult, 
 	var lastErr error
 	for attempt := 0; attempt <= retries; attempt++ {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("searxng 查询取消: %w", ctxErr)
+			return SearxResponse{}, fmt.Errorf("searxng 查询取消: %w", ctxErr)
 		}
 		res, retryable, err := c.searchOnce(ctx, client, reqURL, q.Limit)
 		if err == nil {
@@ -166,48 +241,61 @@ func (c *SearxClient) Search(ctx context.Context, q SearxQuery) ([]SearxResult, 
 			break // 语义错（坏地址 / 坏 JSON / 4xx）重试无意义
 		}
 	}
-	return nil, fmt.Errorf("searxng 查询失败(%s): %w", reqURL, lastErr)
+	return SearxResponse{}, fmt.Errorf("searxng 查询失败(%s): %w", reqURL, lastErr)
 }
 
 // searchOnce —— 单次查询。`retryable == false` 表示这是重试无意义的语义错。
 // 5xx / 连接类 / 读身体失败 ⇒ retryable=true；4xx / 坏 JSON / 服务内 error 字段 ⇒ false。
-func (c *SearxClient) searchOnce(ctx context.Context, client *http.Client, reqURL string, limit int) ([]SearxResult, bool, error) {
+func (c *SearxClient) searchOnce(ctx context.Context, client *http.Client, reqURL string, limit int) (SearxResponse, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, false, fmt.Errorf("构造请求失败: %w", err)
+		return SearxResponse{}, false, fmt.Errorf("构造请求失败: %w", err)
 	}
 	req.Header.Set("User-Agent", "ZergAgent/2.5")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, true, fmt.Errorf("连接 searxng 服务失败: %w", err) // 连接类 ⇒ 可重试
+		return SearxResponse{}, true, fmt.Errorf("连接 searxng 服务失败: %w", err) // 连接类 ⇒ 可重试
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		// 5xx 可重试（服务瞬时），4xx 不重试（请求本身错）。
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, resp.StatusCode >= 500,
+		return SearxResponse{}, resp.StatusCode >= 500,
 			fmt.Errorf("searxng 服务返回 HTTP %d: %s (body: %s)", resp.StatusCode, resp.Status, strings.TrimSpace(string(body)))
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return nil, true, fmt.Errorf("读 searxng 响应失败: %w", err)
+		return SearxResponse{}, true, fmt.Errorf("读 searxng 响应失败: %w", err)
 	}
 	var sr struct {
 		Results []SearxResult `json:"results"`
 		Error   string        `json:"error"`
+		// ★ 三态判据的尺子：SearXNG 用它解释「为什么空」（全挂 / 限流 / 验证码）。
+		UnresponsiveEngines [][]string `json:"unresponsive_engines"`
 	}
 	if err := json.Unmarshal(body, &sr); err != nil {
-		return nil, false, fmt.Errorf("searxng 响应解析失败: %w", err)
+		return SearxResponse{}, false, fmt.Errorf("searxng 响应解析失败: %w", err)
 	}
 	if sr.Error != "" {
-		return nil, false, fmt.Errorf("searxng 服务错误: %s", sr.Error)
+		return SearxResponse{}, false, fmt.Errorf("searxng 服务错误: %s", sr.Error)
 	}
 	if limit > 0 && len(sr.Results) > limit {
 		sr.Results = sr.Results[:limit]
 	}
-	return sr.Results, false, nil // 空结果 ⇒ (空, nil)：真无结果，非 error
+	unresp := make([]SearxUnresponsive, 0, len(sr.UnresponsiveEngines))
+	for _, row := range sr.UnresponsiveEngines {
+		if len(row) == 0 {
+			continue
+		}
+		reason := ""
+		if len(row) > 1 {
+			reason = row[1]
+		}
+		unresp = append(unresp, SearxUnresponsive{Engine: row[0], Reason: reason})
+	}
+	return SearxResponse{Results: sr.Results, Unresponsive: unresp}, false, nil
 }

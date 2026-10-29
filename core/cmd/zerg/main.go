@@ -978,6 +978,7 @@ func init() {
 	commands = append(commands, cmdtable_find()...)
 	commands = append(commands, cmdtable_ls_face()...)
 	commands = append(commands, cmdtable_code()...)
+	commands = append(commands, cmdtable_web()...)
 	commands = append(commands, cmdtable_registry()...)
 	commands = append(commands, cmdtable_repo()...)
 	commands = append(commands, cmdtable_audit()...)

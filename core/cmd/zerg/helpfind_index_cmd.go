@@ -96,7 +96,8 @@ var hfIndexFamDesc = map[string]string{
 	"update":     "源码自更新（本版未开放），check 只读查有没有新版",
 	"version":    "看版本身份：组件 版本 代码 sha 构建时间",
 	"wall":       "茧壁：生成两态活体回执、做变异验证（真改仓内件要确认）",
-	"watch":      "订阅事件流，实时跟事件"}
+	"watch":      "订阅事件流，实时跟事件",
+	"web":        "搜网：走本机 SearXNG 查网页、按分类/引擎/时间窗筛、抓正文（联网正门）"}
 
 // hfIndexDescFallback —— 本表没有的族的占位说明（新加族的第一天会看到它）。
 const hfIndexDescFallback = "（本族缺一行说明 —— 加一行到 helpfind_index_cmd.go 的 hfIndexFamDesc）"
