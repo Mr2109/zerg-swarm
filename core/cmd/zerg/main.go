@@ -2015,6 +2015,10 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.kvSet(a, "true")
 		case a == "--append":
 			inv.kvSet(a, "true")
+		case a == "--raw":
+			inv.kvSet(a, "true")
+		case a == "--categories":
+			inv.kvSet(a, "true")
 		case strings.HasPrefix(a, "-") && a != "-":
 			// 未知旗标：**先记下**（透传型命令要把它逐字交给脚本）；非透传命令在 dispatch 里硬判。
 			inv.unknown = append(inv.unknown, a)
@@ -2204,7 +2208,10 @@ func valueFlagName(a string) string {
 	switch a {
 	case "--interval", "--silent-threshold", "--limit",
 		// ★ 2026-10-29 联网正门 W1：`zerg web search` 的六个参数旗标（不登记 = 一律「未知旗标」rc=2）
-		"--category", "--engine", "--time-range", "--lang", "--safesearch", "--page", "--faces":
+		"--category", "--engine", "--time-range", "--lang", "--safesearch", "--page", "--faces",
+		// ★ 2026-10-29 联网正门 W4：fetch 的字节上限（取值）
+		// ★ `--categories` 是**布尔**（engines 的「只列闭集」开关）⇒ 不进本表，走下面专用 case
+		"--max-bytes":
 		return a
 	}
 	// ★ 本单（缺口 `GAP-20261017-10` · `fs` 族三条正门）：三枚**取值**旗标 ——

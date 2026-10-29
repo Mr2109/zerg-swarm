@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 827,
-    "literal_sites": 1693,
+    "literals": 835,
+    "literal_sites": 1704,
     "non_literals": 15,
     "non_literal_sites": 97,
-    "sites_total": 1790
+    "sites_total": 1801
   },
   "literals": [
     {
@@ -347,7 +347,8 @@
         "core/cmd/zerg/family_fs_tools.go:289",
         "core/cmd/zerg/family_fs_tools.go:488",
         "core/cmd/zerg/family_fs_tools.go:875",
-        "core/cmd/zerg/family_web.go:41"
+        "core/cmd/zerg/family_web.go:41",
+        "core/cmd/zerg/family_web_fetch.go:40"
       ]
     },
     {
@@ -544,6 +545,12 @@
       ]
     },
     {
+      "value": "bad_max_bytes",
+      "sites": [
+        "core/cmd/zerg/family_web_fetch.go:66"
+      ]
+    },
+    {
       "value": "bad_mem_gb",
       "sites": [
         "core/cmd/zerg/family_agent_ops.go:640"
@@ -664,6 +671,12 @@
       ]
     },
     {
+      "value": "bad_request",
+      "sites": [
+        "core/cmd/zerg/family_web_fetch.go:89"
+      ]
+    },
+    {
       "value": "bad_root",
       "sites": [
         "core/cmd/zerg/family_doc.go:118"
@@ -691,6 +704,12 @@
       "value": "bad_schema_major",
       "sites": [
         "core/cmd/zerg/main.go:689"
+      ]
+    },
+    {
+      "value": "bad_scheme",
+      "sites": [
+        "core/cmd/zerg/family_web_fetch.go:53"
       ]
     },
     {
@@ -775,7 +794,8 @@
     {
       "value": "bad_timeout",
       "sites": [
-        "core/cmd/zerg/family_web.go:62"
+        "core/cmd/zerg/family_web.go:62",
+        "core/cmd/zerg/family_web_fetch.go:76"
       ]
     },
     {
@@ -815,6 +835,12 @@
       "value": "bad_unit_source",
       "sites": [
         "core/cmd/zerg/family_gap_state.go:3621"
+      ]
+    },
+    {
+      "value": "bad_url",
+      "sites": [
+        "core/cmd/zerg/family_web_fetch.go:48"
       ]
     },
     {
@@ -1843,6 +1869,12 @@
       ]
     },
     {
+      "value": "engines_unreadable",
+      "sites": [
+        "core/cmd/zerg/family_web_engines.go:47"
+      ]
+    },
+    {
       "value": "escaped_name",
       "sites": [
         "core/cmd/zerg/family_lsface.go:191"
@@ -1966,6 +1998,18 @@
       "value": "fast_scope_conflict",
       "sites": [
         "core/cmd/zerg/family_gate_run_dry.go:76"
+      ]
+    },
+    {
+      "value": "fetch_read_failed",
+      "sites": [
+        "core/cmd/zerg/family_web_fetch.go:112"
+      ]
+    },
+    {
+      "value": "fetch_unreachable",
+      "sites": [
+        "core/cmd/zerg/family_web_fetch.go:104"
       ]
     },
     {
@@ -2478,7 +2522,7 @@
         "core/cmd/zerg/family_gap_state.go:3595",
         "core/cmd/zerg/family_gap_state.go:3857",
         "core/cmd/zerg/family_repo_uncommitted.go:787",
-        "core/cmd/zerg/main.go:2618"
+        "core/cmd/zerg/main.go:2622"
       ]
     },
     {
@@ -5041,6 +5085,13 @@
       ]
     },
     {
+      "value": "ssrf_refused",
+      "sites": [
+        "core/cmd/zerg/family_web_fetch.go:100",
+        "core/cmd/zerg/family_web_fetch.go:183"
+      ]
+    },
+    {
       "value": "staged_mismatch",
       "sites": [
         "core/cmd/zerg/family_repo_commit.go:274"
@@ -5900,8 +5951,8 @@
         "core/cmd/zerg/family_route.go:85",
         "core/cmd/zerg/family_trace.go:189",
         "core/cmd/zerg/gate.go:668",
-        "core/cmd/zerg/main.go:2992",
-        "core/cmd/zerg/main.go:3030"
+        "core/cmd/zerg/main.go:2996",
+        "core/cmd/zerg/main.go:3034"
       ]
     },
     {

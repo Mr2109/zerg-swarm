@@ -16,5 +16,25 @@ func cmdtable_web() []*command {
 			fields:  []string{"url", "title", "snippet", "engine", "sources", "answer", "infobox", "suggestion", "correction"},
 			run:     cmdWebSearch,
 		},
+		{
+			path:    []string{"web", "fetch"},
+			kind:    "WebFetch",
+			summary: "抓网页正文（**SSRF 防护**：解析后判 IP · 只 http/https · 重定向每跳复判 · 不引依赖 · 正文上限 512KB）",
+			usage:   "zerg web fetch <url> [--max-bytes <N>] [--raw] [--timeout <秒>] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"url（只收 http/https；指向内网/回环/链路本地 ⇒ rc=2 拒执）", "取多少：`--max-bytes`（缺省 512KB）· `--raw` 出原始 HTML（缺省出可读正文）· `--timeout`（缺省 20 秒）"},
+			fields:  []string{"url", "title", "text", "bytes"},
+			run:     cmdWebFetch,
+		},
+		{
+			path:    []string{"web", "engines"},
+			kind:    "WebEngines",
+			summary: "看搜索引擎名册与健康（真源 `/config` · `--categories` 列 32 个分类闭集）",
+			usage:   "zerg web engines [--category <分类>] [--categories] [--json <字段>]",
+			arity:   "none",
+			args:    []string{"筛选：`--category C` 只看该分类 · `--categories` 只列 32 个分类闭集（不碰网络）"},
+			fields:  []string{"name", "categories", "enabled"},
+			run:     cmdWebEngines,
+		},
 	}
 }

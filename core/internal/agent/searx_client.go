@@ -92,6 +92,53 @@ type SearxUnresponsive struct {
 //
 // 为什么需要它：`unresponsive_engines` 非空**不等于全挂**（实测 3 个限流、别的引擎照样应答）。
 // 判「空结果」是真没命中还是全都没搜成，必须有「本次该有多少家参与」这个分母。
+// SearxEngineInfo —— 名册里的一条引擎（`/config` 现读）。
+type SearxEngineInfo struct {
+	Name       string
+	Categories []string
+	Enabled    bool
+}
+
+// EngineList —— 现读 `/config` 的**全量**引擎名册（诊断面 `zerg web engines` 的真源）。
+func (c *SearxClient) EngineList(ctx context.Context) ([]SearxEngineInfo, error) {
+	base := c.BaseURL
+	if base == "" {
+		base = searxBaseURL()
+	}
+	client := c.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: searxDefaultTimeout}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/config", nil)
+	if err != nil {
+		return nil, fmt.Errorf("构造 /config 请求失败: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("读 searxng /config 失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("searxng /config 返回 HTTP %d", resp.StatusCode)
+	}
+	var cfg struct {
+		Engines []struct {
+			Name       string   `json:"name"`
+			Enabled    bool     `json:"enabled"`
+			Categories []string `json:"categories"`
+		} `json:"engines"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("searxng /config 解析失败: %w", err)
+	}
+	out := make([]SearxEngineInfo, 0, len(cfg.Engines))
+	for _, e := range cfg.Engines {
+		out = append(out, SearxEngineInfo{Name: e.Name, Categories: e.Categories, Enabled: e.Enabled})
+	}
+	return out, nil
+}
+
 // EngineCensus(ctx, cats) —— 现读 `/config`，返回**启用且分类命中 cats**的引擎数。
 // `cats` 空 ⇒ 按 general 算（与不带 --category 的默认口径一致）。
 func (c *SearxClient) EngineCensus(ctx context.Context, cats []string) (int, error) {

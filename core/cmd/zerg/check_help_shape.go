@@ -1288,8 +1288,8 @@ var chsBaseline = chsBaselineSet{
 	//   `help --all` 253306 → 253467 · 裸 `help` 94556（**一分未变** —— `build all` 是危险档、不进裸 `help` 的「命令」块）。
 	//   危险档面（130 行 / 50074 字节 / 118 条 / 表尾逐字）与 `help config`（21 / 1748）**一分未变**：该面逐条只印
 	//   「路径 ＋ D 档 ＋ 三态」，不印 usage 串 ⇒ 用法串变长不影响它（这是「没有顺手放宽」的反证，不是省了没量）。
-	"help --all":     {HasLines: true, Lines: 551, HasBytes: true, Bytes: 257730}, // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
-	"help":           {HasLines: true, Lines: 423, HasBytes: true, Bytes: 98812, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help --all":     {HasLines: true, Lines: 555, HasBytes: true, Bytes: 258834}, // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
+	"help":           {HasLines: true, Lines: 427, HasBytes: true, Bytes: 99916, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
 	"help dangerous": {HasLines: true, Lines: 130, HasBytes: true, Bytes: 50074, HasRows: true, Rows: 118, HasTail: true, Tail: "上表 118 条：**已开放 105 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }
