@@ -1115,6 +1115,64 @@ func argAfter(args []string, flag string) string {
 	return ""
 }
 
+// TestReplaceArgvPlaceholdersEgg —— `{egg}` 占位符（2026-10-31 · 蛋自包含的引擎段）：
+//
+//	① 给了展开根 ⇒ `{egg}` 替换成展开根，`{file}`/`{port}` 照旧；
+//	② **没给**展开根 ⇒ `{egg}` **原样保留**（✗ 不许静默替换成空串 —— 那会拼出 `/engine/...`
+//	   这种看着像绝对路径、其实指向宿主的错路径）。
+func TestReplaceArgvPlaceholdersEgg(t *testing.T) {
+	args := []string{"--manifest", "{egg}/manifest.json", "-m", "{file}", "--port", "{port}"}
+	replaceArgvPlaceholders(args, "/w/model.gguf", 9001, "/expanded/root")
+	want := []string{"--manifest", "/expanded/root/manifest.json", "-m", "/w/model.gguf", "--port", "9001"}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("① 占位符替换不对：%v", args)
+	}
+	keep := []string{"{egg}/engine/rec"}
+	replaceArgvPlaceholders(keep, "/w", 1)
+	if keep[0] != "{egg}/engine/rec" {
+		t.Fatalf("② 未给展开根时应原样保留，实得 %q", keep[0])
+	}
+}
+
+// TestWiredEggFailClosed —— 装配③-c 的**接线判据**（2026-10-31）：声明了 `entry.egg` 的模型，
+// 起引擎前必须走「取蛋 → 展开 → 选主权重」这条路，且**任何一环不成就拒起** ——
+// ✗ 绝不回落到 `entry.file`（那正是「裸权重旁路」）。
+//
+// 夹具说明：`eggpkg/testdata/demo.egg` 是 **v1 老布局**（索引在 32 字节处），v2 展开器会以
+// 「双槽 crc32c 不对」拒收它 ⇒ 本用例因此覆盖的是**展开失败这一档**的 fail-closed。
+// 正控（v2 蛋展开后选到 model.gguf）由 `TestPickMainWeight` 的夹具树覆盖（选权重那一段是纯函数）。
+func TestWiredEggFailClosed(t *testing.T) {
+	fixture := filepath.Join("..", "eggpkg", "testdata", "demo.egg")
+	if _, err := os.Stat(fixture); err != nil {
+		t.Skipf("夹具蛋不在：%v", err)
+	}
+	eggRoot := t.TempDir()
+	src, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatalf("读夹具蛋：%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(eggRoot, "demo.egg"), src, 0o644); err != nil {
+		t.Fatalf("铺夹具蛋：%v", err)
+	}
+	t.Setenv(EnvEggRoot, eggRoot)
+
+	entry := &registry.ModelEntry{Egg: "demo.egg"}
+	res, xerr := ensureEggExpanded("demo-model", entry)
+	if xerr != nil {
+		// ① 展开失败 ⇒ 必须**带卵名报错**（上层据此拒起；✗ 不许返回零值让调用方继续）
+		if !strings.Contains(xerr.Error(), "demo-model") {
+			t.Fatalf("① 展开失败的报错应点名模型，实得：%v", xerr)
+		}
+		return
+	}
+	// ② 展开成功 ⇒ 选权重必须给出确定结论：要么选到唯一主权重，要么**拒**并点名「没有可用权重」
+	if _, werr := pickMainWeight(res.Dst); werr != nil {
+		if !strings.Contains(werr.Error(), "没有可用权重") && !strings.Contains(werr.Error(), "候选主权重") {
+			t.Fatalf("② 选权重拒绝的理由不合口径，实得：%v", werr)
+		}
+	}
+}
+
 // TestPickMainWeight —— 装配③-c 的选权重规则（四格 · 确定性 · 不许猜）。
 //
 //	① 唯一 gguf（mmproj 被排除）⇒ 选它

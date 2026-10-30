@@ -553,6 +553,8 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	// ★ 2026-10-30「只认 egg」· 装配③-c：声明了蛋的模型 ⇒ **展开 + 选主权重**，✗ 不走裸权重。
 	//   选权重规则是确定性的（见 pickMainWeight）：排除 mmproj/mtp ⇒ 分片取首个 ⇒ 唯一取之 ⇒ 否则拒。
 	//   ✗ 不许"挑最大的 gguf"这种猜法；✗ 不许静默回落到 entry.File。
+	// 蛋展开根（声明了蛋才有值；命令构造面用它替换 `{egg}`）
+	eggDirNow := ""
 	if entry != nil && strings.TrimSpace(entry.Egg) != "" {
 		res, xerr := ensureEggExpanded(modelName, entry)
 		if xerr != nil {
@@ -568,8 +570,10 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 		entryCopy := *entry
 		entryCopy.File = w
 		entry = &entryCopy
+		// ★ 2026-10-31：把展开根交给命令构造 —— `cmd:` 里可用 `{egg}` 指到蛋里的引擎/清单。
+		eggDirNow = res.Dst
 	}
-	cmdPath, execArgs := buildEngineArgv(modelName, entry, port)
+	cmdPath, execArgs := buildEngineArgv(modelName, entry, port, eggDirNow)
 	// GAP-20260926-01：把这一份真 argv 记到卵上 ⇒ 观测面 /eggs 的 argv 由此机读（不再靠扒 stderr.log）。
 	sp.engineArgv = engineArgvOf(cmdPath, execArgs)
 

@@ -1547,7 +1547,7 @@ func expandTilde(p string) string {
 //
 // 这段逻辑从 doStart 原样抽出，**只为「两处不漂移」**：孵化路径要把宿主权重路径改写成空间内路径，
 // 必须拿到与裸 exec 路径逐字相同的参数序列（§6.7：参数由卵声明/适配器产出，孵化器只照单执行）。
-func buildEngineArgv(modelName string, entry *registry.ModelEntry, port int) (string, []string) {
+func buildEngineArgv(modelName string, entry *registry.ModelEntry, port int, eggDir ...string) (string, []string) {
 	// 构建启动命令（模型适配层：按模型名选适配器，管理启动参数/工具风格/重提示）
 	// （P1 的「非主线引擎必须带 cmd:」守卫在 doStart 最前面，见 doStart 开头。）
 	adp := modeladapter.Dispatch(modelName)
@@ -1559,7 +1559,7 @@ func buildEngineArgv(modelName string, entry *registry.ModelEntry, port int) (st
 		cmdPath = detectLlamaServerPath()
 	}
 	// 替换 {file}/{port} 占位符（适配器可返回占位符）
-	replaceArgvPlaceholders(cmdArgs, entry.File, port)
+	replaceArgvPlaceholders(cmdArgs, entry.File, port, eggDir...)
 
 	// 有自定义 cmd（字符串，空格分隔）⇒ 与适配器参数**合并**（Q-218 · 2026-09-26 拍板「合并而非覆盖」）。
 	// 改前这里是 `cmdArgs = strings.Fields(entry.Cmd)`（**整段覆盖**）⇒ 适配器整套族级参数对写了
@@ -1571,7 +1571,7 @@ func buildEngineArgv(modelName string, entry *registry.ModelEntry, port int) (st
 			// 空/空白 cmd: = 没声明（与 engineHostPath 的 TrimSpace 口径一致）⇒ 走适配器参数。
 			// （旧行为：产出**空 argv**（起不来的卵）✗ —— 那不是任何一处声明的意图。）
 		} else {
-			replaceArgvPlaceholders(eggArgs, entry.File, port)
+			replaceArgvPlaceholders(eggArgs, entry.File, port, eggDir...)
 			// 首词 = 可执行文件/wrapper（非主线引擎的 run-k2.sh 就在这里，**只能由卵清单定** ✗）
 			cmdPath = eggArgs[0]
 			cmdArgs = append([]string{cmdPath}, mergeEngineArgs(cmdArgs, eggArgs[1:])...)
@@ -1601,10 +1601,22 @@ func engineArgvOf(cmdPath string, execArgs []string) []string {
 }
 
 // replaceArgvPlaceholders 就地替换参数里的 {file}/{port} 占位符（适配器与卵清单**两侧同一口径**）。
-func replaceArgvPlaceholders(args []string, file string, port int) {
+func replaceArgvPlaceholders(args []string, file string, port int, eggDir ...string) {
+	// ★ 2026-10-31（蛋自包含 · 装配③-c 的引擎段）：新增 `{egg}` = **展开根**。
+	//   为什么要它：像 rec 这种运行时，命令行要同时指到「蛋里的模型清单」和「蛋里的引擎目录」——
+	//   只给 `{file}`（权重那一格）不够。没给展开根 ⇒ `{egg}` 原样保留（✗ 不静默替换成空串，
+	//   那会把路径拼成 `/engine/...` 這種绝对路径，错得很隐蔽）。
+	egg := ""
+	if len(eggDir) > 0 {
+		egg = strings.TrimSpace(eggDir[0])
+	}
 	for i, arg := range args {
 		cur := strings.ReplaceAll(arg, "{port}", fmt.Sprintf("%d", port))
-		args[i] = strings.ReplaceAll(cur, "{file}", file)
+		cur = strings.ReplaceAll(cur, "{file}", file)
+		if egg != "" {
+			cur = strings.ReplaceAll(cur, "{egg}", egg)
+		}
+		args[i] = cur
 	}
 }
 

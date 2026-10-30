@@ -48,6 +48,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/store/eggstore"
 )
@@ -726,6 +727,102 @@ func eggMaybeList(xs []string) string {
 	return "：" + strings.Join(xs, " · ")
 }
 
+// cmdEggLand —— `zerg egg land <源.egg>`：把一枚**打好的蛋**落地并登记进卵库名册（GAP-20261030-04）。
+//
+// 为什么必须有这条：`egg hatch` 的验收口是 `Roster.Get(卵名)`，而名册只有 `Store.Register`
+// 能写、`Register` 又要求"完工标记 true ＋ 块数 > 0"，唯一的合法来源是 `LandFile`
+// （临时名 → 逐块校验 → 原子 rename）。此前 **CLI 里零调用点** ⇒ 蛋打得出来却永远孵不了。
+//
+// 口径（照 LandFile 的语义，✗ 不另造一套）：
+//   - 先**校验**源蛋（`zegvVerifyEntry`）—— 有问题不落地并逐条点名；
+//   - 再 `LandFile` 落进 `<卵库根>/<卵名>.egg`（半成品一律不留）；
+//   - 最后 `Register(state=verified)` —— 只有 verified 才可孵（`CheckHatchable`）。
+func cmdEggLand(inv *invocation, stdout, stderr io.Writer) int {
+	src := ""
+	for _, a := range inv.args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		src = strings.TrimSpace(a)
+		break
+	}
+	if src == "" {
+		fmt.Fprintf(stderr, "%s: `egg land` 要一个源卵件路径（一枚打好但未入册的 .egg）\n", progName)
+		fmt.Fprintf(stderr, "用法：zerg egg land <源.egg> [--root <卵库根>] [--dry-run | --yes]\n")
+		inv.setErr("usage", "missing_egg", "缺源卵件路径")
+		return exitUsage
+	}
+	base := filepath.Base(src)
+	name := strings.TrimSuffix(base, ".egg")
+	if name == base || strings.TrimSpace(name) == "" {
+		inv.setErr("usage", "bad_egg_name", "源卵件必须带 .egg 后缀且名字非空")
+		fmt.Fprintf(stderr, "%s: 源卵件 %q 必须带 `.egg` 后缀（卵名 = 去后缀的件名）\n", progName, src)
+		return exitUsage
+	}
+	root, _, rc := eggStoreRoot(inv, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	dst := filepath.Join(root, name+".egg")
+	if inv.dryRun {
+		fmt.Fprintf(stdout, "计划：落地 %s ⇒ %s（胶囊库根 %s）\n", src, dst, root)
+		fmt.Fprintln(stdout, "干跑：未校验、未落地、未登记（真跑要 --yes；落地点不产生半成品）")
+		return exitOK
+	}
+	// ① 校验源蛋 —— 有问题一律不落地（✗ 先落地再发现坏）
+	vr, verr := zegvVerifyEntry(io.Discard, src, "", 0)
+	if verr != nil {
+		msg := fmt.Sprintf("校验跑不起来（%s）：%v ⇒ 拒落地", src, verr)
+		inv.setErr("failed", "verify_failed", msg)
+		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+		return exitFail
+	}
+	if len(vr.Problems) > 0 {
+		inv.setErr("failed", "egg_broken", fmt.Sprintf("卵件不合格（%d 处）：%s", len(vr.Problems), strings.Join(vr.Problems, " ; ")))
+		fmt.Fprintf(stderr, "%s: 卵件不合格（%d 处）⇒ 拒落地：\n", progName, len(vr.Problems))
+		for _, q := range vr.Problems {
+			fmt.Fprintf(stderr, "  · %s\n", q)
+		}
+		return exitFail
+	}
+	// ② 落地 —— **一律走 LandFile**（临时名 → 逐块校验 → 原子 rename）。
+	//   ★ 不许"源已在库内就跳过"：跳过会让 Blocks/Bytes/sha 全为 0 ⇒ Register 按半成品拒。
+	//   （源＝终名时 LandFile 自己也是安全的：先写 `<dst>.part` 再 rename 覆盖，源件全程只读打开。）
+	f, oerr := os.Open(src)
+	if oerr != nil {
+		inv.setErr("failed", "land_open_failed", fmt.Sprintf("源卵件打不开：%v", oerr))
+		fmt.Fprintf(stderr, "%s: 源卵件打不开（%s）：%v\n", progName, src, oerr)
+		return exitFail
+	}
+	defer func() { _ = f.Close() }()
+	lr, verr := eggstore.LandFile(dst, f, eggstore.LandOptions{})
+	if verr != nil {
+		inv.setErr("failed", "land_failed", fmt.Sprintf("落地失败：%v（半成品已清）", verr))
+		fmt.Fprintf(stderr, "%s: 落地失败（半成品已清）：%v\n", progName, verr)
+		return exitFail
+	}
+	// ③ 登记：只有 verified 才可孵
+	st, rc := eggStoreOpen(inv, stderr, root)
+	if rc != exitOK {
+		return rc
+	}
+	e := eggstore.Egg{
+		Name: name, SHA256: lr.SHA256, Path: dst, State: eggstore.StateVerified,
+		Bytes: lr.Bytes, Complete: true, Blocks: lr.Blocks, AddedAt: time.Now(),
+	}
+	if rerr := st.Register(e); rerr != nil {
+		inv.setErr("failed", "register_refused", fmt.Sprintf("登记被拒：%v", rerr))
+		fmt.Fprintf(stderr, "%s: 登记被拒：%v\n", progName, rerr)
+		return exitFail
+	}
+	fmt.Fprintf(stdout, "已落地并入册 %s\n", name)
+	fmt.Fprintf(stdout, "  落点   %s\n", dst)
+	fmt.Fprintf(stdout, "  字节   %d（%d 块 · 逐块校验通过）\n", lr.Bytes, lr.Blocks)
+	fmt.Fprintf(stdout, "  sha256 %s\n", lr.SHA256)
+	fmt.Fprintf(stdout, "  状态   verified（可孵：zerg egg hatch %s）\n", dst)
+	return exitOK
+}
+
 // cmdEggHatch —— `zerg egg hatch <卵件路径>`：**从一枚蛋孵化**的正门（装配①，2026-10-30）。
 //
 // ★ 本函数是**薄壳**：孵化闸六道前置（卵库 → 名册 → 完工标记 → CheckHatchable → 水线/硬线 →
@@ -767,7 +864,9 @@ func cmdEggHatch(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	// 蛋名：从件名派生（`x.egg` ⇒ `x`）—— 只影响判词点名与在册核对，✗ 不改变闸的判法。
 	eggName := strings.TrimSuffix(filepath.Base(eggPath), ".egg")
-	h, err := hatchFromEgg(hfeOptions{EggPath: eggPath, EggName: eggName, Dst: dst, Store: st, Stdout: stdout})
+	// 引用者 id：展开要登记"谁在用这份展开物" ⇒ 命令行没人给就记 `hatch:<卵名>`
+	// （与 `egg expand <卵名> <引用者 id> <落点>` 同一个参数，缺省值是本命令自己的身份）。
+	h, err := hatchFromEgg(hfeOptions{EggPath: eggPath, EggName: eggName, RefID: "hatch:" + eggName, Dst: dst, Store: st, Stdout: stdout})
 	if err != nil {
 		code, known := hfeExitCode(err)
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
@@ -780,5 +879,8 @@ func cmdEggHatch(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  落点    %s\n", h.Expanded)
 	fmt.Fprintf(stdout, "  只读    %v（mode=%o）\n", h.ReadOnly, h.ExpandedMode)
 	fmt.Fprintf(stdout, "  档位    %s · CoW=%v\n", h.Tier, h.CoW)
+	// ★ 2026-10-31：落点是**只读蛋件克隆**（`eggstore.Expand` 的语义），不是解包目录 ——
+	//   解包（取权重/引擎文件）在装载面（`eggpkg.Expand`），别把这一格当成能直接喂 -m 的路径。
+	fmt.Fprintln(stdout, "  说明    落点是**只读的蛋件克隆**（CoW）；解包取权重由装载面做（✗ 别直接当 -m 用）")
 	return exitOK
 }

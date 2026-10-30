@@ -37,6 +37,20 @@ func cmdtable_egg() []*command {
 			//   （`optFields`：登在出口白名单、`--json` 点得出来，但不进冻结帮助 / 文档导出面字段表）。
 			optFields: eggOptionalFields,
 		},
+		// ★ GAP-20261030-04（2026-10-30 · Mr2109 拍「按甲」）：入册正门 —— 此前 CLI 零调用点
+		//   直达 `LandFile`/`Register`，蛋打得出来却永远进不了名册 ⇒ 孵化面是死的。
+		{
+			path:     []string{"egg", "land"},
+			danger:   &dangerSpec{dangerD2, "卵名", "把一枚蛋落地进卵库名册（临时名 → 逐块校验 → 原子 rename → 登记 verified）", "GAP-20261030-04 · 2026-10-30", false, dangerScopeOutRepo},
+			opened:   true,
+			kind:     "EggLand",
+			summary:  "把打好的蛋落地并登记进卵库名册（校验全过才入册 · 半成品不入册 · 入册即可孵）",
+			usage:    "zerg egg land <源.egg> [--root <卵库根>] [--dry-run | --yes]",
+			arity:    "any",
+			args:     []string{"源卵件路径（.egg）", "卵库根（`--root`，可省：缺省 ~/.zerg/eggs）"},
+			endpoint: "本地（不联网）· eggstore.LandFile ＋ Store.Register（语义照搬 · ✗ 不另造）",
+			run:      cmdEggLand,
+		},
 		// ★ 装配①（2026-10-30）：从一枚 `.egg` 孵化的**正门** —— 此前 `hatchFromEgg` 只有测试在调
 		//   （「卵单文件封装」设计里的孵化入口一直是空的）。孵化闸六道前置与退码分档都在 hatchFromEgg
 		//   内部，本命令只做**薄壳**：解析位置参数 ⇒ 组 hfeOptions ⇒ 调它 ⇒ 按 hfeExitCode 退码。

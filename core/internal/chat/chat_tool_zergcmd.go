@@ -238,7 +238,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"chat", 20},
 	{"gate", 20},
 	{"model", 14},
-	{"egg", 16},
+	{"egg", 17},
 	{"task", 13},
 	{"core", 11},
 	{"cocoon", 13},
