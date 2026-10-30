@@ -10,7 +10,9 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -388,4 +390,103 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 	// ★ 缺口 `GAP-20261018-13`：与 `/eggs` 同一份**纯追加**子键（既有键一格不动）。
 	snap["residency"] = s.residencyRecords()
 	writeJSON(w, http.StatusOK, snap)
+}
+
+// ---- 装配②（2026-10-30）：POST /hatch —— **从蛋起引擎**（蛋优先口径）-----------------------------
+//
+// 为什么另开一个动词：`/load` 的口径是「给我模型名」，蛋只是模型的一个属性；
+// `/hatch` 的口径是「给我蛋」，模型名由声明面（`entry.egg`）反查。
+// ★ 两者**共用同一条装载路径**（backends.Start）—— 一条真源，✗ 不另写一份装载逻辑。
+//
+//	体：{"egg": "<裸名>.egg"}（可选 "egg_max_s"，语义与 /load 完全一致）
+//	规则：只接**已登记为卵模型**的蛋；未登记 ⇒ 404 明报（临时蛋孵化属另单）；
+//	      ✗ 不猜引擎、✗ 不猜参数。
+func (s *Server) handleHatch(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAuth(w, r) {
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{
+			"ok":    false,
+			"error": "method not allowed（写端点，仅支持 POST）",
+		})
+		return
+	}
+	body, rerr := io.ReadAll(r.Body)
+	if rerr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"ok": false, "error": "read body failed"})
+		return
+	}
+	defer r.Body.Close()
+	var req struct {
+		Egg     string `json:"egg"`
+		EggMaxS string `json:"egg_max_s"`
+	}
+	if jerr := json.Unmarshal(body, &req); jerr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"ok": false, "error": "invalid json"})
+		return
+	}
+	egg := strings.TrimSpace(req.Egg)
+	if egg == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]interface{}{"ok": false, "error": "missing egg"})
+		return
+	}
+	model, ok := s.modelForEgg(egg)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{
+			"ok":      false,
+			"error":   "unknown egg",
+			"message": fmt.Sprintf("蛋 %q 未登记为任何模型的权重来源（临时蛋孵化属另单）", egg),
+		})
+		return
+	}
+	// 单卵时限：与 /load 同一口径（给了但读不出 ⇒ 400 拒收，✗ 不静默回落默认）。
+	if strings.TrimSpace(req.EggMaxS) != "" {
+		d, perr := backend.ParseEggMaxS(req.EggMaxS)
+		if perr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+				"ok": false, "error": "bad egg_max_s: " + perr.Error(),
+			})
+			return
+		}
+		s.agent.backends.SetEggMaxOverride(model, d)
+	}
+	result, lerr := s.agent.backends.Start(model)
+	if lerr != nil {
+		log.Printf("[server] 从蛋孵化失败 egg=%s model=%s: %v", egg, model, lerr)
+		writeJSON(w, 500, map[string]interface{}{
+			"ok": false, "error": "hatch failed", "message": lerr.Error(), "model": model, "egg": egg,
+		})
+		return
+	}
+	if result == nil {
+		result = map[string]interface{}{}
+	}
+	// 回执里带上反查到的那一枚（调用方给的是蛋，得知道自己孵的是谁）
+	result["model"] = model
+	result["egg"] = egg
+	status := 200
+	if result["ok"] == false {
+		status = responseStatus(result, 500)
+	}
+	writeJSON(w, status, result)
+}
+
+// modelForEgg —— 该蛋是否为某个已登记模型的权重来源（声明面 `entry.egg`，装配③-a）。
+// 返回该模型名；未命中 ⇒ ("", false)。同名多命中不可能（eggs 名在各条目里应互斥，重了由校验面管）。
+func (s *Server) modelForEgg(egg string) (string, bool) {
+	want := strings.TrimSpace(egg)
+	if want == "" {
+		return "", false
+	}
+	for _, name := range s.agent.registry.Names() {
+		e, ok := s.agent.registry.Get(name)
+		if !ok || e == nil {
+			continue
+		}
+		if strings.TrimSpace(e.Egg) == want {
+			return name, true
+		}
+	}
+	return "", false
 }

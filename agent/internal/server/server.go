@@ -141,6 +141,8 @@ func (s *Server) Start(host string, port int) error {
 	s.mux.HandleFunc("/services", s.handleServices)
 	// P7 批 1：卵清单只读端点（设计 §5.4 端点名定案 (a)）
 	s.mux.HandleFunc("/eggs", s.handleEggs)
+	// 装配②（2026-10-30）：从蛋起引擎 —— 蛋优先的写端点（与 /load 共用同一条 Start 路径）
+	s.mux.HandleFunc("/hatch", s.handleHatch)
 	// P7 批 2：SSE 只读事件流（状态迁移 + 排队深度 + ETA）
 	s.mux.HandleFunc("/events", s.handleEvents)
 
