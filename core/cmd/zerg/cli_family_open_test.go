@@ -151,8 +151,8 @@ func TestFamilyOpenCounts_EggWriteFaceIsOpen(t *testing.T) {
 	// ★ 2026-10-18（`GAP-20261018-13` · 提案 DEV-3071）：`egg doctor` 入树（只读 · 零危险档）⇒ 12 → 13 条 · 已开放 5 → 6。
 	// ★ 2026-10-29（卵族归位 · Mr2109 拍「卵不改名，改归属」）：`egg pack` / `egg xfer` 从 `cocoon` 族迁入
 	//   （透传型 · 零危险档 · 底层同一份 `zerg_egg.go`）⇒ 13 → 15 条 · 已开放 6 → 8。
-	if open != 8 || refused != 0 || danger != 7 {
-		t.Errorf("`egg` 族现算「已开放 %d · 拒执 %d · 危险档 %d」（要 8 / 0 / 7：`ls`+`show`+`info`+`verify`+`sign`+`doctor`+`pack`+`xfer` 已开放 · `run`+`stop`+`pin`+`unpin`+`gc`+`expand`+`release` 危险档；★ 2026-10-12 下架 `retire` ⇒ 5 → 4；★ 2026-10-15 卵族入口 +5 ⇒ 6 → 11；★ 2026-10-15 收口 DEV-2990 `egg sign` 入树 ⇒ 11 → 12 · 已开放 4 → 5；★ 2026-10-18 `egg doctor`（只读体检）入树 ⇒ 12 → 13 · 已开放 5 → 6；★ 2026-10-29 卵族归位 `egg pack`/`egg xfer` 迁入（透传）⇒ 13 → 15 · 已开放 6 → 8）",
+	if open != 8 || refused != 0 || danger != 8 {
+		t.Errorf("`egg` 族现算「已开放 %d · 拒执 %d · 危险档 %d」（要 8 / 0 / 8：`ls`+`show`+`info`+`verify`+`sign`+`doctor`+`pack`+`xfer` 已开放 · `run`+`stop`+`pin`+`unpin`+`gc`+`expand`+`release` 危险档；★ 2026-10-12 下架 `retire` ⇒ 5 → 4；★ 2026-10-15 卵族入口 +5 ⇒ 6 → 11；★ 2026-10-15 收口 DEV-2990 `egg sign` 入树 ⇒ 11 → 12 · 已开放 4 → 5；★ 2026-10-18 `egg doctor`（只读体检）入树 ⇒ 12 → 13 · 已开放 5 → 6；★ 2026-10-29 卵族归位 `egg pack`/`egg xfer` 迁入（透传）⇒ 13 → 15 · 已开放 6 → 8）",
 			open, refused, danger)
 	}
 	line := helpFirstLineForTest(t, "egg")
@@ -160,8 +160,8 @@ func TestFamilyOpenCounts_EggWriteFaceIsOpen(t *testing.T) {
 	if m == nil {
 		t.Fatalf("`zerg help egg` 首行形状不认：%q", line)
 	}
-	if m[3] != "8" || m[4] != "0" || m[5] != "7" {
-		t.Errorf("`zerg help egg` 首行报「已开放 %s · 拒执 %s · 危险档 %s」（要 8 / 0 / 7 · 2026-10-18 `egg doctor` 入树 ⇒ 5 → 6；2026-10-29 卵族归位 pack/xfer ⇒ 6 → 8）—— 「报数走唯一真源 `openedForRun`」这一条现读不成立：%q",
+	if m[3] != "8" || m[4] != "0" || m[5] != "8" {
+		t.Errorf("`zerg help egg` 首行报「已开放 %s · 拒执 %s · 危险档 %s」（要 8 / 0 / 8 · 2026-10-18 `egg doctor` 入树 ⇒ 5 → 6；2026-10-29 卵族归位 pack/xfer ⇒ 6 → 8）—— 「报数走唯一真源 `openedForRun`」这一条现读不成立：%q",
 			m[3], m[4], m[5], line)
 	}
 }

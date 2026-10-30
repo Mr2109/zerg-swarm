@@ -4,6 +4,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 )
 
 // TestAnnotateUnverifiedClaim —— 「声称实测但本轮无工具调用」标注（A07）的四格触发面。
@@ -102,5 +104,38 @@ func TestDegenerateTextDoesNotSelfTrigger(t *testing.T) {
 	got := annotateDegenerateAnswer("pong! 🏓", 5)
 	if again := annotateUnverifiedClaim(got, 0); again != got {
 		t.Fatalf("退化标注文案自触发实测标注：%q", again)
+	}
+}
+
+// TestAnnotateUnbackedWrite —— 写入回执核对（GAP-20261030-01）的四格：
+//
+//	① 声称写入 + 本轮零写工具 ⇒ 标注
+//	② 声称写入 + 有成功的 fs write ⇒ 不标（不误报）
+//	③ 声称写入 + 写工具**失败** ⇒ 仍标（失败不算落）
+//	④ 没声称写入 ⇒ 一个字不动
+func TestAnnotateUnbackedWrite(t *testing.T) {
+	okTrace := []chat.ToolTrace{{
+		Name: "zerg", Args: `{"command":"zerg fs write a.go --replace p.json --by chat --yes"}`,
+	}}
+	failTrace := []chat.ToolTrace{{
+		Name: "zerg", Args: `{"command":"zerg fs write a.go --replace p.json --by chat --yes"}`, Error: "rc=2",
+	}}
+
+	// ①
+	if got := annotateUnbackedWrite("已写入 core/x.go（100 字节 · sha a→b）", nil); !strings.Contains(got, writeReceiptMarker) {
+		t.Fatalf("① 零写工具却声称写入，应标：%q", got)
+	}
+	// ②
+	if got := annotateUnbackedWrite("已写入 a.go", okTrace); strings.Contains(got, writeReceiptMarker) {
+		t.Fatalf("② 有成功写工具，不该标：%q", got)
+	}
+	// ③
+	if got := annotateUnbackedWrite("已写入 a.go", failTrace); !strings.Contains(got, writeReceiptMarker) {
+		t.Fatalf("③ 写工具失败，仍应标（失败不算落）：%q", got)
+	}
+	// ④
+	const plain = "看完了，没问题"
+	if got := annotateUnbackedWrite(plain, nil); got != plain {
+		t.Fatalf("④ 没声称写入不该动正文：%q", got)
 	}
 }

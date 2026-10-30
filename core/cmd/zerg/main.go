@@ -1151,6 +1151,20 @@ func usageDeclaresFlag(c *command, flag string) bool {
 // 现算自命令树（`catalog()` · 名字序稳定 ⇒ 一个数都不写死）；总族数进包封 `meta.count`
 // （缺口 `GAP-20260927-290` 的「条数可机读」）。字段投影走 `inv.fields`（`requireFields` 已确保非空）。
 func emitHelpFamilies(inv *invocation, stdout, stderr io.Writer) int {
+	// ★ 2026-10-30（导览面）：`--all --json` 此前**恒回族级行**（family/actions 两格），
+	//   `command`/`danger`/`opened` 三格只在单族面（`help <族> --json`）可用 ⇒
+	//   「全量动作名」取不到机器面（对话侧要这份清单，才能一上手就知道有哪些动作）。
+	//   本条：请求里带逐动作字段 ⇒ 按**逐动作**出全表，行形状与单族面一致（同一 `helpActionRow`）。
+	if wantsPerActionFields(inv.fields) {
+		rows := make([]map[string]string, 0, len(commands))
+		for _, c := range catalog() {
+			if len(c.path) == 0 {
+				continue
+			}
+			rows = append(rows, helpActionRow(c))
+		}
+		return selectJSONList(stdout, stderr, inv, []string{"help"}, inv.fields, rows)
+	}
 	var order []string
 	cnt := map[string]int{}
 	for _, c := range catalog() {
@@ -1194,16 +1208,37 @@ func emitHelpFamilyActions(inv *invocation, family string, stdout, stderr io.Wri
 	}
 	rows := make([]map[string]string, 0, len(members))
 	for _, c := range members {
-		row := map[string]string{
-			"command": "zerg " + strings.Join(c.path, " "),
-			"opened":  strconv.FormatBool(openedForRun(c)),
-		}
-		if c.danger != nil {
-			row["danger"] = strings.TrimSpace(c.danger.Level)
-		}
-		rows = append(rows, row)
+		rows = append(rows, helpActionRow(c))
 	}
 	return selectJSONList(stdout, stderr, inv, []string{"help"}, inv.fields, rows), true
+}
+
+// wantsPerActionFields —— 请求的字段里有没有「逐动作」那几格（`command` / `danger` / `opened`）。
+// 有 ⇒ `help --all --json` 走逐动作全表；没有 ⇒ 照旧族级两格（既有调用面一字不动）。
+func wantsPerActionFields(fields []string) bool {
+	for _, f := range fields {
+		switch strings.TrimSpace(f) {
+		case "command", "danger", "opened":
+			return true
+		}
+	}
+	return false
+}
+
+// helpActionRow —— 一条命令的逐动作行（★ 单一真源：单族面与 `--all` 全表面共用这一份形状）。
+// `danger` 只在危险档那行出格（安全档缺该键 = 非危险档，与 `emitSelected` 同一条铁律）。
+func helpActionRow(c *command) map[string]string {
+	row := map[string]string{
+		"command": "zerg " + strings.Join(c.path, " "),
+		"opened":  strconv.FormatBool(openedForRun(c)),
+	}
+	if len(c.path) > 0 {
+		row["family"] = c.path[0]
+	}
+	if c.danger != nil {
+		row["danger"] = strings.TrimSpace(c.danger.Level)
+	}
+	return row
 }
 
 func catalog() []*command {
@@ -2126,7 +2161,7 @@ func valueFlagName(a string) string {
 		// ★ 本枚（atlas B2 · T10）：「--stage」—— `atlas dead` 的阶段选择（sources 起）
 		// ★ 本枚（T12）：「--profile」—— 覆盖件路径（`atlas dead --stage cover` 消费它）
 		"--stage", "--profile", "--base", "--cmd",
-		"--dir", "--expect",
+		"--dir", "--dst", "--expect",
 		// ★ 本枚（缺口账 `GAP-20260927-249`）：`--solved-kind` —— `gap set-state` 的**销案分栏**
 		//   （`实现` / `销案` / `前提不成立` / `部分` · 第四值由缺口 `GAP-20260927-244` 方案乙加）。
 		//   与上面各排同一口径：值照收，语义在 `cmdGapSetState` / `cmdGapLs` 里判（★ 本排是名字表

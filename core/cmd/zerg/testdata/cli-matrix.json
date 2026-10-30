@@ -5120,6 +5120,17 @@
    "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标（也**不 ssh** —— 只读体检的入口一道门都不许先动）"
   },
   {
+   "id": "egg/hatch#缺卵件路径",
+   "command": "egg hatch",
+   "argv": [
+    "egg",
+    "hatch"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "孵化要一个卵件路径（一枚 .egg）· 执行前判：不碰卵库、不碰网络、不开子进程"
+  },
+  {
    "id": "egg/doctor#不认的契约主号",
    "command": "egg doctor",
    "argv": [

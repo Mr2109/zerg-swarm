@@ -1114,3 +1114,51 @@ func argAfter(args []string, flag string) string {
 	}
 	return ""
 }
+
+// TestPickMainWeight —— 装配③-c 的选权重规则（四格 · 确定性 · 不许猜）。
+//
+//	① 唯一 gguf（mmproj 被排除）⇒ 选它
+//	② 分片 -0000N-of-0000M ⇒ 取首片
+//	③ 多个无分片候选 ⇒ 拒（✗ 不许"挑最大的"）
+//	④ 零个 ⇒ 拒
+func TestPickMainWeight(t *testing.T) {
+	// ①
+	d1 := t.TempDir()
+	for _, n := range []string{"model-Q4_K_M.gguf", "mmproj-model.gguf"} {
+		if err := os.WriteFile(filepath.Join(d1, n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := pickMainWeight(d1)
+	if err != nil || filepath.Base(got) != "model-Q4_K_M.gguf" {
+		t.Fatalf("① 唯一主权重应被选中（mmproj 排除）：got=%q err=%v", got, err)
+	}
+
+	// ②
+	d2 := t.TempDir()
+	for _, n := range []string{"m-00001-of-00003.gguf", "m-00002-of-00003.gguf", "m-00003-of-00003.gguf"} {
+		if err := os.WriteFile(filepath.Join(d2, n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = pickMainWeight(d2)
+	if err != nil || filepath.Base(got) != "m-00001-of-00003.gguf" {
+		t.Fatalf("② 分片应取首片：got=%q err=%v", got, err)
+	}
+
+	// ③
+	d3 := t.TempDir()
+	for _, n := range []string{"a.gguf", "b.gguf"} {
+		if err := os.WriteFile(filepath.Join(d3, n), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pickMainWeight(d3); err == nil {
+		t.Fatal("③ 多个候选必须报错（不许猜）")
+	}
+
+	// ④
+	if _, err := pickMainWeight(t.TempDir()); err == nil {
+		t.Fatal("④ 没有权重必须报错")
+	}
+}

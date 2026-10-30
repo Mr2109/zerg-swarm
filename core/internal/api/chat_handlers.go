@@ -677,6 +677,8 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	// ★ A07：零工具却声称实测 ⇒ 标「无可核证据」（只标不拦）；两条标注都是追加、互不吞没。
 	msgContent := annotateUnverifiedClaim(normalizeChatContent(kres.Content), len(traces))
 	msgContent = annotateDegenerateAnswer(msgContent, len(traces))
+	// GAP-20261030-01（2026-10-30）：写入回执核对 —— 正文说「已写入」但本轮没有成功的写工具 ⇒ 标注（只标不拦）。
+	msgContent = annotateUnbackedWrite(msgContent, traces)
 	msgReasoning := kres.Reasoning
 	assistantMsg := &chat.Message{
 		SessionID: id, Role: "assistant", Content: msgContent,

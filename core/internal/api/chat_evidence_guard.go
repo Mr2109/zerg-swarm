@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 )
 
 const (
@@ -22,6 +24,9 @@ const (
 	evidenceClaimMarker = "⚠ **声称实测但本轮无任何工具调用**"
 	// degenerateGuardMarker — 退化标注的前缀（见 chat_degenerate_guard.go），用于剥离已追加的标注块。
 	degenerateGuardMarker = "⚠ **疑似退化输出**"
+
+	// writeReceiptMarker — 写入回执无工具支撑的标注前缀（GAP-20261030-01 · 2026-10-30）。
+	writeReceiptMarker = "⚠ **写入回执无工具支撑**"
 )
 
 // evidenceClaimTerms — 触发标注的实测类措辞。中文与英文都收；「实测过」是「实测」的超集，故只留「实测」。
@@ -40,7 +45,7 @@ var evidenceNegationRunes = map[rune]bool{'未': true, '没': true, '不': true,
 // 只认已知前缀，正文里模型自己写的「⚠ **…」不会被误剥。
 func stripGuardAnnotations(content string) string {
 	cut := -1
-	for _, marker := range []string{evidenceClaimMarker, degenerateGuardMarker} {
+	for _, marker := range []string{evidenceClaimMarker, degenerateGuardMarker, writeReceiptMarker} {
 		if i := strings.Index(content, "\n\n"+marker); i >= 0 && (cut < 0 || i < cut) {
 			cut = i
 		}
@@ -122,4 +127,62 @@ func indexFold(haystack, needle string) int {
 		return strings.Index(haystack, needle)
 	}
 	return strings.Index(lowerHay, lowerNeedle)
+}
+
+// writeReceiptTerms —— 写入类陈述的措辞（比实测类更窄：只认「往盘上写了什么」）。
+// ✗ 不收「修好了」「已完成」这类模糊说法 —— 那属别的标注面。
+var writeReceiptTerms = []string{
+	"已写入", "已落盘", "已保存", "已替换", "已改成",
+}
+
+// annotateUnbackedWrite —— 写入回执核对（GAP-20261030-01 · 2026-10-30）。
+//
+// 病（实测）：模型**一次工具都没调**，正文却整段虚构「已写入 core/...（16754 字节 · sha 0a9d9154 → 30a162ae）」，
+// 而盘上零变化、审计台账零条目。父代若不回读，就会把没落的件当已落。
+//
+// 口径（只标不拦 · ✗ 不改正文一个字）：
+//   - 正文里有写入类措辞；
+//   - 且本轮**没有一次成功的写工具**（`zerg fs write` / `zerg dev edit`，Error 为空）；
+//     ⇒ 追加一条标注，明确「回执无工具来源，不可当已落」。
+func annotateUnbackedWrite(content string, traces []chat.ToolTrace) string {
+	body := stripGuardAnnotations(content)
+	if strings.TrimSpace(body) == "" {
+		return content
+	}
+	term, ok := findWriteReceiptTerm(body)
+	if !ok {
+		return content
+	}
+	if hasSuccessfulWriteTrace(traces) {
+		return content
+	}
+	return content + fmt.Sprintf(
+		"\n\n%s：正文提到「%s」，但这一轮**没有一次成功的写工具调用**"+
+			"（`zerg fs write` / `zerg dev edit`）—— 回执里的 sha / 字节数没有工具来源，**不可当已落**。"+
+			"要认就回读盘上 sha 或 `~/.zerg/state/edit_audit.jsonl` 那一行。\n",
+		writeReceiptMarker, term)
+}
+
+// findWriteReceiptTerm —— 取正文里最早出现的写入类措辞。
+func findWriteReceiptTerm(body string) (string, bool) {
+	bestIdx, bestTerm := -1, ""
+	for _, term := range writeReceiptTerms {
+		if i := strings.Index(body, term); i >= 0 && (bestIdx < 0 || i < bestIdx) {
+			bestIdx, bestTerm = i, term
+		}
+	}
+	return bestTerm, bestIdx >= 0
+}
+
+// hasSuccessfulWriteTrace —— 本轮有没有一次**成功**的写工具调用（参数里出现 fs write / dev edit）。
+func hasSuccessfulWriteTrace(traces []chat.ToolTrace) bool {
+	for _, t := range traces {
+		if strings.TrimSpace(t.Error) != "" {
+			continue
+		}
+		if strings.Contains(t.Args, "fs write") || strings.Contains(t.Args, "dev edit") {
+			return true
+		}
+	}
+	return false
 }

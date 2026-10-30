@@ -299,6 +299,13 @@ func (a *Agent) callModel(ctx context.Context, sysPrompt string, tools []ToolDef
 			})
 		}
 		body["tools"] = chatTools
+		// ★ 2026-10-30（GAP-20261030-01 的调用面）：**显式关掉并行工具调用**。
+		//   依据：llama.cpp #14101 —— 同一条 assistant 响应里的**第二个** tool call 不被解析，
+		//   会被塞回 content 当普通文本；#27966 —— 流式并行调用还会复用同一个 tool-call id
+		//   （客户端把两次调用合并/串错）。两者都让「模型以为第二次已经执行了」，
+		//   接着它会照着想象编出回执。⇒ 一次只让模型发一个调用，解析面就不必赌。
+		//   （OpenAI 兼容字段：llama.cpp / OpenAI 都认；不认的服务端按未知字段忽略。）
+		body["parallel_tool_calls"] = false
 	}
 
 	data, err := json.Marshal(body)

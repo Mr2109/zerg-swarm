@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -549,13 +550,24 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	// （P1 的「非主线引擎必须带 cmd:」守卫在 doStart 最前面，见函数开头。
 	//  批 1：构造整段抽成 buildEngineArgv —— 孵化路径（hatch_spec.go）要用**同一份**参数，
 	//  两处各写一遍必然漂移；此处逐字保持原逻辑，行为不变。）
-	// ★ 2026-10-30「只认 egg」· 装配③-b：声明了蛋的模型**不许走裸权重直启**这条老路。
-	//   蛋展开后"哪个文件是权重"的选取规则属装配③-c；在它落地前这里一律拒起并点名 ——
-	//   ✗ 不许静默回落到 entry.File（那正是「裸权重旁路」）。
+	// ★ 2026-10-30「只认 egg」· 装配③-c：声明了蛋的模型 ⇒ **展开 + 选主权重**，✗ 不走裸权重。
+	//   选权重规则是确定性的（见 pickMainWeight）：排除 mmproj/mtp ⇒ 分片取首个 ⇒ 唯一取之 ⇒ 否则拒。
+	//   ✗ 不许"挑最大的 gguf"这种猜法；✗ 不许静默回落到 entry.File。
 	if entry != nil && strings.TrimSpace(entry.Egg) != "" {
-		return errResponse(500, "egg_load_path_not_wired",
-			fmt.Sprintf("模型 %s 声明了蛋 %q，但直启路径的蛋装载尚未接线（装配③-c）—— 拒起，✗ 不回落裸权重",
-				modelName, strings.TrimSpace(entry.Egg))), nil
+		res, xerr := ensureEggExpanded(modelName, entry)
+		if xerr != nil {
+			return errResponse(500, "egg_expand_failed",
+				fmt.Sprintf("模型 %s 的蛋 %q 展不开 —— 拒起，✗ 不回落裸权重：%v",
+					modelName, strings.TrimSpace(entry.Egg), xerr)), nil
+		}
+		w, werr := pickMainWeight(res.Dst)
+		if werr != nil {
+			return errResponse(500, "egg_weight_ambiguous",
+				fmt.Sprintf("模型 %s 的蛋展开后取不到唯一主权重 —— 拒起：%v", modelName, werr)), nil
+		}
+		entryCopy := *entry
+		entryCopy.File = w
+		entry = &entryCopy
 	}
 	cmdPath, execArgs := buildEngineArgv(modelName, entry, port)
 	// GAP-20260926-01：把这一份真 argv 记到卵上 ⇒ 观测面 /eggs 的 argv 由此机读（不再靠扒 stderr.log）。
@@ -1433,6 +1445,53 @@ func okResponse(model, backend string, port int) map[string]interface{} {
 		"model":   model,
 		"backend": backend,
 		"port":    port,
+	}
+}
+
+// pickMainWeight —— 从**蛋展开落点**里选出唯一的**主权重**文件（装配③-c 的确定性规则）。
+//
+//	① 收集 *.gguf（递归）
+//	② 排除附件：基名含 mmproj / mtp（视觉投影器与多 token 预测头 —— 它们不是主权重）
+//	③ 有分片（-0000N-of-0000M）⇒ 取 00001 那一片（llama-server 只认首片，其余它自己找）
+//	④ 剩余恰一个 ⇒ 就是它
+//	⑤ 零个 / 多个 ⇒ **报错**（✗ 不许"挑最大的"猜 —— 猜错就是静默加载了错的权重）
+//
+// ★ 为什么不用 mediaType：ZEGG 的 mediaType 只有 OCI 三档（manifest/config/layer），权重与引擎段同属 layer ⇒ 分不出来。要让蛋自述主权重，得改 pack 写 runtime 清单（另单）。
+func pickMainWeight(dir string) (string, error) {
+	var cands []string
+	werr := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name := strings.ToLower(d.Name())
+		if !strings.HasSuffix(name, ".gguf") {
+			return nil
+		}
+		if strings.Contains(name, "mmproj") || strings.Contains(name, "mtp") {
+			return nil
+		}
+		cands = append(cands, p)
+		return nil
+	})
+	if werr != nil {
+		return "", fmt.Errorf("遍历展开落点失败：%w", werr)
+	}
+	// ③ 分片：取首片
+	for _, p := range cands {
+		if strings.Contains(strings.ToLower(filepath.Base(p)), "-00001-of-") {
+			return p, nil
+		}
+	}
+	switch len(cands) {
+	case 1:
+		return cands[0], nil
+	case 0:
+		return "", fmt.Errorf("%s 下没有可用权重（*.gguf，已排除 mmproj/mtp）", dir)
+	default:
+		return "", fmt.Errorf("%s 下有 %d 个候选主权重（无分片命名、无法判定唯一）：%v", dir, len(cands), cands)
 	}
 }
 

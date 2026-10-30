@@ -37,6 +37,21 @@ func cmdtable_egg() []*command {
 			//   （`optFields`：登在出口白名单、`--json` 点得出来，但不进冻结帮助 / 文档导出面字段表）。
 			optFields: eggOptionalFields,
 		},
+		// ★ 装配①（2026-10-30）：从一枚 `.egg` 孵化的**正门** —— 此前 `hatchFromEgg` 只有测试在调
+		//   （「卵单文件封装」设计里的孵化入口一直是空的）。孵化闸六道前置与退码分档都在 hatchFromEgg
+		//   内部，本命令只做**薄壳**：解析位置参数 ⇒ 组 hfeOptions ⇒ 调它 ⇒ 按 hfeExitCode 退码。
+		{
+			path:     []string{"egg", "hatch"},
+			danger:   &dangerSpec{dangerD2, "卵件路径", "把该蛋展开到落点（写盘 · 展开物一律去掉写位）—— 可逆：删落点即回原态", "蛋化设计 §装配① · 2026-10-30", false, dangerScopeOutRepo},
+			opened:   true,
+			kind:     "EggHatch",
+			summary:  "从一枚 `.egg` 孵化（校验 → 门 → 展开 → 交接 · 展开物只读）",
+			usage:    "zerg egg hatch <卵件路径> [--dst <落点>] [--root <卵库根>] [--dry-run | --yes]",
+			arity:    "any",
+			args:     []string{"卵件路径（.egg 单件）", "落点（`--dst`，可省：缺省按蛋名派生）"},
+			endpoint: "本地（不联网）· hatchFromEgg（core/cmd/zerg/hatch_from_egg.go）",
+			run:      cmdEggHatch,
+		},
 		// ★ 缺口 `GAP-20261018-13`（第二层：体检正门）：卵的**三面对账**一条命令看全 ——
 		//   声明态（主控 `/api/models/{name}`）⟷ 进程态/端口态（子端 `/eggs`，含驻留账本的
 		//   `residency[]`）⟷ GTT 占用 ＋ 上次装载时刻，并**逐项点名**不一致。

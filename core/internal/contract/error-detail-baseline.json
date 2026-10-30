@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 837,
-    "literal_sites": 1706,
+    "literals": 838,
+    "literal_sites": 1707,
     "non_literals": 15,
     "non_literal_sites": 97,
-    "sites_total": 1803
+    "sites_total": 1804
   },
   "literals": [
     {
@@ -2528,7 +2528,7 @@
         "core/cmd/zerg/family_gap_state.go:3595",
         "core/cmd/zerg/family_gap_state.go:3857",
         "core/cmd/zerg/family_repo_uncommitted.go:787",
-        "core/cmd/zerg/main.go:2625"
+        "core/cmd/zerg/main.go:2660"
       ]
     },
     {
@@ -2834,6 +2834,12 @@
       "value": "missing_desc",
       "sites": [
         "core/cmd/zerg/family_task.go:340"
+      ]
+    },
+    {
+      "value": "missing_egg",
+      "sites": [
+        "core/cmd/zerg/family_eggs_cocoons.go:1825"
       ]
     },
     {
@@ -5963,8 +5969,8 @@
         "core/cmd/zerg/family_route.go:85",
         "core/cmd/zerg/family_trace.go:189",
         "core/cmd/zerg/gate.go:668",
-        "core/cmd/zerg/main.go:2999",
-        "core/cmd/zerg/main.go:3037"
+        "core/cmd/zerg/main.go:3034",
+        "core/cmd/zerg/main.go:3072"
       ]
     },
     {

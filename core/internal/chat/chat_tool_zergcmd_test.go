@@ -432,7 +432,12 @@ func TestZergCmdToolDescGuidesCommandTree(t *testing.T) {
 // 无法直接修改 readonly.go」——假（宿主 write/edit 撤下 ≠ 不能写盘：真写正门是 `zerg dev edit`）。
 // 本判据钉住三件事：① 描述里肉眼可见「能写 / 正门 / 三样前置 / 先问 help」；
 // ② ✗ 写死具体提案 id（会过期 —— 只写形态 <提案 id> 与自检命令）；
-// ③ ✗ 让描述长度翻倍（改前 1638 字符 ⇒ 上限 2400；模型提示预算有限）。
+// ③ 字数预算（模型提示每轮都要重发 ⇒ 必须有上界）。
+//
+//	★ 2026-10-30（Mr2109 拍板「放宽到 6000」）：导览面把「族 → 动作名」目录注进描述
+//	（320 条动作 ≈ +2.5k 字符 ≈ 1.4k tokens/轮），换掉「碰新族先 help 一次」的往返
+//	（实测常吃掉 3–5 轮）。⇒ 预算 2400 → 6000：**换的是往返次数，不是无上界**，
+//	再往上加东西必须重新拍板。
 func TestZergCmdToolDescStatesWritePath(t *testing.T) {
 	desc := zergCmdToolDesc
 	for _, want := range []string{
@@ -454,8 +459,8 @@ func TestZergCmdToolDescStatesWritePath(t *testing.T) {
 		t.Errorf("工具描述里写死了具体提案 id（DEV-…）——会过期，只写形态 <提案 id> 与自检命令")
 	}
 	// ③ 字数预算：不得翻倍
-	if n := len([]rune(desc)); n > 2400 {
-		t.Errorf("工具描述 %d 字符 —— 超过上限 2400（改前 1638；不许翻倍）", n)
+	if n := len([]rune(desc)); n > 6000 {
+		t.Errorf("工具描述 %d 字符 —— 超过上限 6000（2026-10-30 拍板：含动作目录 ≈ 4.2k；再涨要重拍）", n)
 	} else {
 		t.Logf("工具描述 %d 字符（改前 1638 · 增幅 %.0f%%）", n, float64(n-1638)/1638*100)
 	}
@@ -583,5 +588,66 @@ func TestChatZergToolPayloadExemption(t *testing.T) {
 		if why := zergCmdVerdict(cmd); why == "" {
 			t.Errorf("非载荷位的元字符该拒，实放行：%q", cmd)
 		}
+	}
+}
+
+// TestZergCmdFamilySummaryTwoModes —— 导览面两档（2026-10-30）：
+//
+//	① 有动作目录 ⇒ 摘要带**动作名**（不是条数）；
+//	② 目录为空 / 超天花板 ⇒ 空串交回静态档（✗ 半截拼接、✗ 无上界膨胀）；
+//	③ 静态档与改前同形 `族(条数)`。
+func TestZergCmdFamilySummaryTwoModes(t *testing.T) {
+	if len(zergCmdFamilies) == 0 {
+		t.Fatal("静态族表为空 —— 前置判据失效")
+	}
+	f0 := zergCmdFamilies[0]
+	// ①
+	got := zergCmdFamilySummaryWith(map[string][]string{f0.name: {"alpha", "beta"}})
+	if !strings.Contains(got, f0.name+"(alpha,beta)") {
+		t.Fatalf("① 生成档应带动作名，实得 %q", got)
+	}
+	// ② 空目录
+	if s := zergCmdFamilySummaryWith(map[string][]string{}); s != "" {
+		t.Fatalf("② 空目录应返回空串交回静态档，实得 %q", s)
+	}
+	// ② 超天花板
+	big := map[string][]string{f0.name: {strings.Repeat("x", 13000)}}
+	if s := zergCmdFamilySummaryWith(big); s != "" {
+		t.Fatalf("② 超天花板应返回空串，实得 %d 字节", len(s))
+	}
+	// ③ 静态档（只判前缀，✗ 不假设族名长度）
+	want := f0.name + "(" + strconv.Itoa(f0.actions) + ")"
+	if st := zergCmdFamilySummaryStatic(); !strings.HasPrefix(st, want) {
+		t.Fatalf("③ 静态档形状变了：want 前缀 %q，实得 %.40s…", want, st)
+	}
+}
+
+// TestZergCmdOutLimitNow —— 工具输出上限**双向可调**（Mr2109 2026-10-30：「上限可收窄 下限也能扩宽」）五格：
+//
+//	① 未设 ⇒ 缺省 8000
+//	② 收窄（2000）⇒ 2000
+//	③ 放宽（60000）⇒ 60000
+//	④ 非法值 ⇒ 缺省（✗ 静默按 0 ⇒ 会把输出全砍掉）
+//	⑤ 超硬天花板 ⇒ 天花板（✗ 无上界）
+func TestZergCmdOutLimitNow(t *testing.T) {
+	t.Setenv(zergCmdOutLimitEnv, "")
+	if got := zergCmdOutLimitNow(); got != zergCmdOutLimit {
+		t.Fatalf("① 未设应取缺省 %d，实得 %d", zergCmdOutLimit, got)
+	}
+	t.Setenv(zergCmdOutLimitEnv, "2000")
+	if got := zergCmdOutLimitNow(); got != 2000 {
+		t.Fatalf("② 收窄应生效，实得 %d", got)
+	}
+	t.Setenv(zergCmdOutLimitEnv, "60000")
+	if got := zergCmdOutLimitNow(); got != 60000 {
+		t.Fatalf("③ 放宽应生效，实得 %d", got)
+	}
+	t.Setenv(zergCmdOutLimitEnv, "abc")
+	if got := zergCmdOutLimitNow(); got != zergCmdOutLimit {
+		t.Fatalf("④ 非法值应退回缺省，实得 %d", got)
+	}
+	t.Setenv(zergCmdOutLimitEnv, "999999999")
+	if got := zergCmdOutLimitNow(); got != zergCmdOutLimitCeiling {
+		t.Fatalf("⑤ 超天花板应按天花板 %d，实得 %d", zergCmdOutLimitCeiling, got)
 	}
 }

@@ -35,6 +35,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -92,8 +93,34 @@ const zergCmdRefusalHead = "rc=2 拒执：对话只能用虫族命令"
 // zergCmdTimeout — 单条命令墙钟上限（对话是交流——不是长任务；超时即拒执报因）
 const zergCmdTimeout = 120 * time.Second
 
-// zergCmdOutLimit — 回给模型的输出上限（字符——防巨型输出吃掉上下文）
+// zergCmdOutLimit — 回给模型的输出**缺省**上限（字符——防巨型输出吃掉上下文）
 const zergCmdOutLimit = 8000
+
+// zergCmdOutLimitCeiling — 硬天花板（字符）：环境变量调到再大也按它（防一次把上下文烧穿）。
+const zergCmdOutLimitCeiling = 262144
+
+// zergCmdOutLimitEnv — 上限的环境旋钮（收窄、放宽都行）。
+const zergCmdOutLimitEnv = "ZERG_CHAT_TOOL_MAX_CHARS"
+
+// zergCmdOutLimitNow — 本次生效的输出上限（Mr2109 2026-10-30：「上限可收窄 下限也能扩宽」）。
+//
+// 病：`zerg help` 一次 82 KB，8 KB 硬上限 ⇒ 模型只看到残片就下结论。
+// 取值：未设 / 空 ⇒ 缺省 8000；解析不了或 ≤0 ⇒ 缺省（✗ 静默按 0 处理，那会把输出全砍掉）；
+// 大于硬天花板 ⇒ 天花板（到顶为止，✗ 无上界）。
+func zergCmdOutLimitNow() int {
+	v := strings.TrimSpace(os.Getenv(zergCmdOutLimitEnv))
+	if v == "" {
+		return zergCmdOutLimit
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return zergCmdOutLimit
+	}
+	if n > zergCmdOutLimitCeiling {
+		return zergCmdOutLimitCeiling
+	}
+	return n
+}
 
 // zergCmdBannedSeqs — 禁用元字符序列（不经 shell ⇒ 管道/重定向/串联/命令替换/多行一律拒执）
 var zergCmdBannedSeqs = []string{";", "|", "&", "<", ">", "$(", "`", "\n", "\r"}
@@ -211,7 +238,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"chat", 20},
 	{"gate", 20},
 	{"model", 14},
-	{"egg", 15},
+	{"egg", 16},
 	{"task", 13},
 	{"core", 11},
 	{"cocoon", 13},
@@ -272,8 +299,128 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"web", 3},
 }
 
-// zergCmdFamilySummary — 族清单摘要（形如 "gap(32) agent(20) gate(18) …"）
+// ---- ★ 导览面（2026-10-30）：族 → 动作名（**生成**，✗ 不手写）-------------------------------
+//
+// 病：静态表只有「族 + 条数」⇒ 模型每碰一个新族都得先 `zerg help <族>` 才知道它有哪些动作，
+// 每族一轮白烧（实测：20 轮上限里常被这一步吃掉 3–5 轮）。
+// 药：服务启动时跑一次 `zerg help --all --json family,command`（命令树唯一真源），
+// 把「族 → 动作名」拼进工具描述 ⇒ 一上手就知道有哪些动作；usage 细串（旗标/退码）仍按需现查。
+// 三态（✗ 不许假装成功）：生成了 ⇒ 用生成的；跑不起来 ⇒ 退回静态表（族 + 条数）；未尝试 ⇒ 同「跑不起来」。
+// zergCmdActsChildEnv —— 重入闸环境变量：子进程里置 1 ⇒ 不再生成动作目录（✗ 递归）。
+const zergCmdActsChildEnv = "ZERG_CHAT_CATALOG_CHILD"
+
+var (
+	zergCmdActsOnce sync.Once
+	zergCmdActs     map[string][]string
+	zergCmdActsErr  error
+)
+
+// zergCmdActionsCached —— 取（首次调用时加载）族 → 动作名清单。
+func zergCmdActionsCached() (map[string][]string, error) {
+	zergCmdActsOnce.Do(func() {
+		// ★★ 重入闸（2026-10-30 实测事故：无限自复制 · 峰值负载 899、数千进程）：
+		//   `zerg help --all --json` 自身也会走到「构造对话工具描述」这条路 ⇒ 又去起
+		//   同一条 `help --all --json` ⇒ 指数递归。子进程带本环境变量 ⇒ 它不再生成目录（退回静态档）。
+		if os.Getenv(zergCmdActsChildEnv) != "" {
+			zergCmdActsErr = errors.New("子进程内不递归生成动作目录（重入闸）")
+			return
+		}
+		bin := zergCmdBinaryPath()
+		if bin == "" {
+			zergCmdActsErr = errors.New("找不到 zerg 可执行件（同目录 zerg 与 PATH 都没有）")
+			return
+		}
+		// 再给硬超时：即便别的原因让它变慢，也不许把对话启动拖死。
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin, "help", "--all", "--json", "family,command")
+		cmd.Env = append(os.Environ(), zergCmdActsChildEnv+"=1")
+		out, err := cmd.Output()
+		if err != nil {
+			zergCmdActsErr = fmt.Errorf("跑 %s help --all --json 失败：%w", bin, err)
+			return
+		}
+		var doc struct {
+			Items []struct {
+				Family  string `json:"family"`
+				Command string `json:"command"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(out, &doc); err != nil {
+			zergCmdActsErr = fmt.Errorf("解析动作目录失败：%w", err)
+			return
+		}
+		m := make(map[string][]string, len(doc.Items))
+		for _, it := range doc.Items {
+			f := strings.TrimSpace(it.Family)
+			cmd := strings.TrimSpace(it.Command)
+			if f == "" || cmd == "" {
+				continue
+			}
+			act := strings.TrimSpace(strings.TrimPrefix(cmd, "zerg "+f))
+			if act == "" {
+				continue
+			}
+			m[f] = append(m[f], act)
+		}
+		if len(m) == 0 {
+			zergCmdActsErr = errors.New("动作目录为空")
+			return
+		}
+		zergCmdActs = m
+	})
+	return zergCmdActs, zergCmdActsErr
+}
+
+// zergCmdBinaryPath —— 找 zerg 可执行件：先看与本进程同目录的 `zerg`，再退回 PATH。
+func zergCmdBinaryPath() string {
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), "zerg")
+		if st, serr := os.Stat(p); serr == nil && !st.IsDir() {
+			return p
+		}
+	}
+	if p, err := exec.LookPath("zerg"); err == nil {
+		return p
+	}
+	return ""
+}
+
+// zergCmdFamilySummary — 族清单摘要。
+//
+//	有动作目录 ⇒ "gap(init import ls show …) agent(list load …)"（族级 + 动作名）
+//	没有目录   ⇒ "gap(32) agent(20) …"（族级 + 条数 —— 与改前一字不差）
 func zergCmdFamilySummary() string {
+	if acts, err := zergCmdActionsCached(); err == nil {
+		if s := zergCmdFamilySummaryWith(acts); s != "" {
+			return s
+		}
+	}
+	return zergCmdFamilySummaryStatic()
+}
+
+// zergCmdFamilySummaryWith —— 生成档摘要（纯函数，便于判据单测）：族 → 动作名。
+// 拿不到任何动作 ⇒ 返回空串（交回静态档）；拼出来超过天花板 ⇒ 也返回空串（✗ 让描述无上界膨胀）。
+func zergCmdFamilySummaryWith(acts map[string][]string) string {
+	var b strings.Builder
+	for _, f := range zergCmdFamilies {
+		a := acts[f.name]
+		if len(a) == 0 {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, "%s(%s)", f.name, strings.Join(a, ","))
+	}
+	if b.Len() == 0 || b.Len() > 12000 {
+		return ""
+	}
+	return b.String()
+}
+
+// zergCmdFamilySummaryStatic —— 静态档摘要（与改前一字不差）：族 + 条数。
+func zergCmdFamilySummaryStatic() string {
 	var b strings.Builder
 	for i, f := range zergCmdFamilies {
 		if i > 0 {
@@ -607,7 +754,8 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 func zergClip(s string) string {
 	s = strings.TrimRight(s, "\n")
 	r := []rune(s)
-	if len(r) <= zergCmdOutLimit {
+	limit := zergCmdOutLimitNow()
+	if len(r) <= limit {
 		return s
 	}
 	// ★ GAP-20261019-10：提示**前置**。实测（2026-10-19 17:31 · 门登记核对）模型拿到 25168 字节
@@ -616,8 +764,8 @@ func zergClip(s string) string {
 	// 尾部原文提示**保留**（GAP-20261017-11 / GAP-20261018-09 的读面指引一字不动）。
 	return fmt.Sprintf("【⚠ 输出**不完整**：只有前 %d 字符 / 共 %d 字符（%d 字节）——"+
 		"**不能**用这份残片做「计数」或「有没有」的结论，要么换能按 id 精确取的子命令，要么收窄条件重跑】\n",
-		zergCmdOutLimit, len(r), len(s)) +
-		string(r[:zergCmdOutLimit]) + "\n…" + zergCmdClipNote(len(s), len(r))
+		limit, len(r), len(s)) +
+		string(r[:limit]) + "\n…" + zergCmdClipNote(len(s), len(r), limit)
 }
 
 // zergCmdClipNote — 截断提示（原样字节数 / 字符数 ＋ 「改用能按 id 精确取的子命令」）。
@@ -631,14 +779,14 @@ func zergClip(s string) string {
 // `--dry-run` 也说可写，却拼不出「完整原文 + 只改一行」⇒ 停手不写、门禁仍红。
 // ⇒ 截断提示里必须点名 `fs write --replace <补丁件>`（定点替换：每格 `old` 恰好命中 1 次），
 // 让模型看见「这条路不用读全文」，而不是继续按 `--offset` 一窗窗拼。
-func zergCmdClipNote(bytesN, runesN int) string {
+func zergCmdClipNote(bytesN, runesN, limit int) string {
 	return fmt.Sprintf("（输出已截断，共 %d 字节 / %d 字符；只回了前 %d 字符。"+
 		"要找单条目请用能按 id 精确取的子命令：`zerg gap show <GAP id>`（单条全文、一字不截）、"+
 		"`zerg code show <件>:<行>`、`zerg gate find <词>`；不确定该族有哪些动作先 `zerg help <族>`。"+
 		"★ 要**改**件也**不必读全文**：`zerg fs write <件> --replace <补丁件> --yes`（补丁件 = "+
 		"`[{\"old\":…,\"new\":…}]` · 每格 `old` 在件里**恰好命中 1 次** ⇒ 定点改，其余字节一个不动）"+
 		"—— ✗ 别为了改一行去按 --offset 一窗窗把全文拼回来。"+
-		"✗ 别拿 ls 一遍遍刷屏，✗ 也别放弃）", bytesN, runesN, zergCmdOutLimit)
+		"✗ 别拿 ls 一遍遍刷屏，✗ 也别放弃）", bytesN, runesN, limit)
 }
 
 // ── 载荷豁免 v2（GAP-20261029-13 · 只增不删）────────────────────────────────────

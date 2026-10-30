@@ -725,3 +725,60 @@ func eggMaybeList(xs []string) string {
 	}
 	return "：" + strings.Join(xs, " · ")
 }
+
+// cmdEggHatch —— `zerg egg hatch <卵件路径>`：**从一枚蛋孵化**的正门（装配①，2026-10-30）。
+//
+// ★ 本函数是**薄壳**：孵化闸六道前置（卵库 → 名册 → 完工标记 → CheckHatchable → 水线/硬线 →
+// 硬盘闸）、展开、去写位、交接全在 hatchFromEgg 里 —— 这里只解析参数、组 hfeOptions、按
+// hfeExitCode 退码。✗ 不在这里补任何"顺手"的检查（那会造出第二份判据）。
+func cmdEggHatch(inv *invocation, stdout, stderr io.Writer) int {
+	eggPath := ""
+	for _, a := range inv.args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		eggPath = a
+		break
+	}
+	if strings.TrimSpace(eggPath) == "" {
+		fmt.Fprintf(stderr, "%s: `egg hatch` 要一个卵件路径（一枚 .egg）\n", progName)
+		fmt.Fprintf(stderr, "用法：zerg egg hatch <卵件路径> [--dst <落点>] [--dry-run | --yes]\n")
+		inv.setErr("usage", "missing_egg", "缺卵件路径")
+		return exitUsage
+	}
+	dst := strings.TrimSpace(inv.flagVal("--dst"))
+	if inv.dryRun {
+		where := dst
+		if where == "" {
+			where = "<缺省落点（按蛋名派生）>"
+		}
+		fmt.Fprintf(stdout, "计划：孵化 %s ⇒ 落点 %s\n", eggPath, where)
+		fmt.Fprintln(stdout, "干跑：未校验、未展开、未落盘（真跑要 --yes；落盘后展开物一律去掉写位）")
+		return exitOK
+	}
+	// 卵库：闸的「名册在册 / 完工标记」两道前置都读它 ⇒ 必须先把库交进去（✗ 无库不孵）。
+	root, _, rc := eggStoreRoot(inv, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	st, rc := eggStoreOpen(inv, stderr, root)
+	if rc != exitOK {
+		return rc
+	}
+	// 蛋名：从件名派生（`x.egg` ⇒ `x`）—— 只影响判词点名与在册核对，✗ 不改变闸的判法。
+	eggName := strings.TrimSuffix(filepath.Base(eggPath), ".egg")
+	h, err := hatchFromEgg(hfeOptions{EggPath: eggPath, EggName: eggName, Dst: dst, Store: st, Stdout: stdout})
+	if err != nil {
+		code, known := hfeExitCode(err)
+		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
+		if !known {
+			fmt.Fprintln(stderr, "（这一档不是孵化闸的分档判词 —— 按通用失败退码）")
+		}
+		return code
+	}
+	fmt.Fprintf(stdout, "已孵化 %s\n", h.Egg)
+	fmt.Fprintf(stdout, "  落点    %s\n", h.Expanded)
+	fmt.Fprintf(stdout, "  只读    %v（mode=%o）\n", h.ReadOnly, h.ExpandedMode)
+	fmt.Fprintf(stdout, "  档位    %s · CoW=%v\n", h.Tier, h.CoW)
+	return exitOK
+}
