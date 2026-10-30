@@ -1392,6 +1392,16 @@ func ensureEggExpanded(eggID string, entry *registry.ModelEntry) (*eggpkg.Expand
 // （GAP-20261018-15：展开期间的 `expanding` ＋ 字节数由它一路报到 `/eggs`）。
 func ensureEggExpandedWithProgress(eggID string, entry *registry.ModelEntry, onExpand func(eggpkg.ExpandProgress)) (*eggpkg.ExpandResult, error) {
 	raw := strings.TrimSpace(eggCustomString(entry, eggKeyEggFile))
+	// ★ 2026-10-30「只认 egg」· 装配③-b：新声明面 `entry.egg` 供蛋件路径。
+	//   裸名（带 .egg 后缀）⇒ 落点恒为 <卵库>/<名>；留空 ⇒ 退回旧口径（custom.egg_file），行为不变。
+	//   ✗ 不许在这里静默回落裸权重路径 —— 声明了蛋却展不开就是拒孵。
+	if raw == "" && entry != nil && strings.TrimSpace(entry.Egg) != "" {
+		root, rerr := eggRootDir()
+		if rerr != nil {
+			return nil, fmt.Errorf("卵 %s：%w", eggID, rerr)
+		}
+		raw = filepath.Join(root, strings.TrimSpace(entry.Egg))
+	}
 	if raw == "" {
 		return nil, fmt.Errorf("卵 %s：蛋件路径为空 —— 拒孵（调到这里就说明上面判过它非空）", eggID)
 	}

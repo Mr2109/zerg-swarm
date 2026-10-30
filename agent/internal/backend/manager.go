@@ -549,6 +549,14 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	// （P1 的「非主线引擎必须带 cmd:」守卫在 doStart 最前面，见函数开头。
 	//  批 1：构造整段抽成 buildEngineArgv —— 孵化路径（hatch_spec.go）要用**同一份**参数，
 	//  两处各写一遍必然漂移；此处逐字保持原逻辑，行为不变。）
+	// ★ 2026-10-30「只认 egg」· 装配③-b：声明了蛋的模型**不许走裸权重直启**这条老路。
+	//   蛋展开后"哪个文件是权重"的选取规则属装配③-c；在它落地前这里一律拒起并点名 ——
+	//   ✗ 不许静默回落到 entry.File（那正是「裸权重旁路」）。
+	if entry != nil && strings.TrimSpace(entry.Egg) != "" {
+		return errResponse(500, "egg_load_path_not_wired",
+			fmt.Sprintf("模型 %s 声明了蛋 %q，但直启路径的蛋装载尚未接线（装配③-c）—— 拒起，✗ 不回落裸权重",
+				modelName, strings.TrimSpace(entry.Egg))), nil
+	}
 	cmdPath, execArgs := buildEngineArgv(modelName, entry, port)
 	// GAP-20260926-01：把这一份真 argv 记到卵上 ⇒ 观测面 /eggs 的 argv 由此机读（不再靠扒 stderr.log）。
 	sp.engineArgv = engineArgvOf(cmdPath, execArgs)
