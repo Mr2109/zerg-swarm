@@ -39,6 +39,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -529,9 +530,40 @@ func writeActorAllowed() (bool, string) {
 }
 
 // writeActorGuard —— 真写前的统一闸（两条写面门共用：`fs write` 与 `dev edit`）。
+// gateLockHolder —— 门/提交是否正在跑（提交窗口只读的判据源）。
+//
+//	锁文件：${ZERG_GATE_LOCK_DIR:-${TMPDIR}/zerg-gate-instance}/gate-run.lock（门脚本自己落的 pid）
+//	判活：pid 存在且 syscall.Kill(pid,0) 不报错 ⇒ 在跑。
+//	★ 陈旧锁（进程已死）一律按「不在跑」处理 —— ✗ 不许因为一个残留文件把写面长期禁死。
+func gateLockHolder() (int, bool) {
+	dir := strings.TrimSpace(os.Getenv("ZERG_GATE_LOCK_DIR"))
+	if dir == "" {
+		dir = filepath.Join(os.Getenv("TMPDIR"), "zerg-gate-instance")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "gate-run.lock"))
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || pid <= 0 {
+		return 0, false
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		return 0, false // 陈旧锁
+	}
+	return pid, true
+}
+
 func writeActorGuard(inv *invocation, stderr io.Writer) int {
 	if inv.dryRun {
 		return exitOK
+	}
+	// ★ 提交窗口只读（Mr2109 2026-10-30）：门/提交在跑时，真写一律拒执 —— 窗口内写一件就作废指纹。
+	if pid, running := gateLockHolder(); running {
+		inv.setErr("usage", "gate_running_readonly", "门/提交在跑 ⇒ 本窗口只读")
+		fmt.Fprintf(stderr, "%s: ★ 拒执 —— 门/提交在跑（pid %d）⇒ 本窗口只读：任务排队，或用 --dry-run（零副作用）\n",
+			progName, pid)
+		return exitUsage
 	}
 	ok, who := writeActorAllowed()
 	if ok {
