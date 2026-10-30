@@ -175,6 +175,24 @@ func ValidateEggDeclaration(name string, entry *ModelEntry) EggDeclarationResult
 			displayName(name), EggSchemaVersionCurrent))
 	}
 
+	// ===== 1b) egg：权重来源（2026-10-30 · 「只认 egg」的声明面）=====
+	//   声明了 egg ⇒ 权重由该蛋展开供给；此时 file 必须留空（两个真源 ⇒ 拒）。
+	//   蛋名只收**裸名 + .egg 后缀**（禁路径分隔符 / ..）—— 落点恒为 <卵库>/<名>.egg。
+	if e := strings.TrimSpace(entry.Egg); e != "" {
+		switch {
+		case strings.ContainsAny(e, "/\\") || strings.Contains(e, ".."):
+			res.Fatal = append(res.Fatal, fmt.Sprintf(
+				"卵 %s：egg=%q 只能是**裸名**（禁路径分隔符与 ..）—— 落点恒为 <卵库>/<名>.egg",
+				displayName(name), e))
+		case !strings.HasSuffix(e, ".egg"):
+			res.Fatal = append(res.Fatal, fmt.Sprintf(
+				"卵 %s：egg=%q 必须带 .egg 后缀（只认蛋件）", displayName(name), e))
+		case strings.TrimSpace(entry.File) != "":
+			res.Fatal = append(res.Fatal, fmt.Sprintf(
+				"卵 %s：egg 与 file 同时声明 ⇒ 两个权重真源（只认 egg 口径下 file 必须留空）", displayName(name)))
+		}
+	}
+
 	// ===== 2) env_req：环境需求（§4.3 第七项 / §6.7）=====
 	if entry.EnvReq == nil {
 		if !entry.Declared() {

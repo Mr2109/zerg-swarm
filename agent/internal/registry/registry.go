@@ -46,6 +46,10 @@ type ModelEntry struct {
 	//   数组:   ["llama-server", "-m", "{file}", "--port", "{port}"]
 	// 可含 {file}/{port}/{dir} 占位符。不填则用默认命令。
 	Cmd CmdString `yaml:"cmd,omitempty"`
+	// Egg 权重来源的蛋（2026-10-30 · 「只认 egg」口径的**声明面**）：
+	//   **裸名**（必须带 .egg 后缀），落点恒为 <卵库>/<名>.egg。
+	//   声明了它 ⇒ file 必须留空（权重由蛋展开供给）——两个真源并存 ⇒ 拒（见 egg_decl.go）。
+	Egg string `yaml:"egg,omitempty"`
 	// ═══ 虫卵声明字段（P1，设计-子端沙箱化-20260914 §4.3 九项字段表）═══
 	// 校验与失败语义见 egg_decl.go（ValidateEggDeclaration）；本处只放字段。
 	//

@@ -345,3 +345,37 @@ func TestValidateEgg_RegistryLookup(t *testing.T) {
 		t.Fatal("空注册表不能孵")
 	}
 }
+
+// TestValidateEggDeclaration_EggSourceRules —— 2026-10-30「只认 egg」声明面的判据。
+//
+//	① 裸名 ＋ .egg 后缀 ＋ file 留空 ⇒ 可孵
+//	② 带路径分隔符 ⇒ 拒（只能裸名，落点恒为 <卵库>/<名>.egg）
+//	③ 缺 .egg 后缀 ⇒ 拒（只认蛋件）
+//	④ egg 与 file 同时声明 ⇒ 拒（两个权重真源）
+func TestValidateEggDeclaration_EggSourceRules(t *testing.T) {
+	base := func() *ModelEntry {
+		return &ModelEntry{SchemaVersion: EggSchemaVersionCurrent, IdleUnloadS: 600}
+	}
+	good := base()
+	good.Egg = "qwen2.5-3b-Q4_K_M-v1.egg"
+	if res := ValidateEggDeclaration("好蛋", good); !res.OK() {
+		t.Fatalf("裸名 ＋ .egg ＋ file 留空 应当过：%s", res.ErrorString())
+	}
+	for _, c := range []struct{ label, egg string }{
+		{"带路径分隔符", "sub/dir.egg"},
+		{"含上跳", "../x.egg"},
+		{"缺 .egg 后缀", "model"},
+	} {
+		e := base()
+		e.Egg = c.egg
+		if res := ValidateEggDeclaration(c.label, e); res.OK() {
+			t.Fatalf("%s：egg=%q 应当被拒", c.label, c.egg)
+		}
+	}
+	both := base()
+	both.Egg = "a.egg"
+	both.File = "/data/models/a.gguf"
+	if res := ValidateEggDeclaration("双真源", both); res.OK() {
+		t.Fatal("egg 与 file 同时声明应当被拒（两个权重真源）")
+	}
+}
