@@ -283,6 +283,14 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	forcedHintRound := 0
 
 	for round := startRound; round <= lastRound; round++ {
+		// executedIDs 本**轮**已执行过的 tool_call_id（★ 2026-10-31）。
+		// 为什么必须有它：同一发响应里模型偶尔会把**同一条工具调用**重复发出 2~4 份（实测），
+		// 而下面的执行循环对每一项都无条件 d.Exec —— 结果是同一条 `fs write` 真的写 4 遍
+		// （审计里四条同路径同 before/after sha 就是它）。seenCalls 只在执行**之后**追加提示，
+		// 拦不住已经发生的写。所以按 ID 在执行前守卫：同一轮同 ID 只执行一次。
+		// ✗ 作用域必须是**每轮**：模型跨轮复用同一个 id 是合法的（历史工具调用回放），
+		//   放到回合级会把正常的重复调用误杀（实测撞过 TestInferNeverReceivesNilDelta/守卫升级收尾轮）。
+		executedIDs := map[string]struct{}{}
 		obsRound = round // T1.3：本层真实轮次（会话级结论用它当 Rounds，不猜）
 		// 墙钟
 		if cfg.WallClock > 0 && time.Since(loopStart) > cfg.WallClock {
@@ -453,6 +461,16 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// T1.3 观测：本轮**成功**的写类工具计数（只数、不改行为；判据 = 判定层没挡 + 执行无错 + 名字在写类白名单）
 		writeOK := 0
 		for _, tc := range result.ToolCalls {
+			// ★ 2026-10-31：同一发响应里重复出现的 tool_call_id 只执行一次。
+			//   ✗ 不是「去重后就当成功」：跳过的那份**不产生任何执行结果**，只发一条观测事件，
+			//   让「模型重复发了」这件事在轨迹里看得见（否则它会静默消失，变成查不出的少执行）。
+			if tc.ID != "" {
+				if _, seen := executedIDs[tc.ID]; seen {
+					emit("tool_skip", mustJSON(map[string]any{"id": tc.ID, "name": tc.Name, "reason": "duplicate_tool_call_id"}))
+					continue
+				}
+				executedIDs[tc.ID] = struct{}{}
+			}
 			normalizeToolArgs(&tc)
 			argsJSON := mustJSON(tc.Args)
 			callKey := tc.Name + "|" + argsJSON
