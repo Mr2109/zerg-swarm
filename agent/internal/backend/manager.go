@@ -24,7 +24,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"encoding/json"
@@ -562,18 +561,40 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 				fmt.Sprintf("模型 %s 的蛋 %q 展不开 —— 拒起，✗ 不回落裸权重：%v",
 					modelName, strings.TrimSpace(entry.Egg), xerr)), nil
 		}
-		w, werr := pickMainWeight(res.Dst)
-		if werr != nil {
-			return errResponse(500, "egg_weight_ambiguous",
-				fmt.Sprintf("模型 %s 的蛋展开后取不到唯一主权重 —— 拒起：%v", modelName, werr)), nil
+		// ★ 2026-10-31：`cmd-only`（蛋内自带引擎）**不选主权重** —— 这类蛋里可能根本没有
+		//   `.gguf`（MLX 蛋是 safetensors + 清单），权重由引擎自己的 cmd 指过去（`{egg}`）。
+		//   ⇒ File 置成展开根（仅为非空），`{file}` 若被 cmd 用到就是蛋根。
+		//   其它后端（llama/ds4）照旧：必须选出**唯一**主权重，零/多一律拒起。
+		w := res.Dst
+		// ★ 2026-10-31：**引擎驱动**（entry.Engine 非空）与 cmd-only 同档 —— 权重由引擎定义里的
+		//   {egg}/{manifest} 指过去，不需要这里去挑一个 `.gguf`（MLX 蛋里根本没有 gguf）。
+		//   只有「走 llama 那套 -m {file}」的模型才必须选出唯一主权重。
+		if entry.Backend != "cmd-only" && strings.TrimSpace(entry.Engine) == "" {
+			var werr error
+			w, werr = pickMainWeight(res.Dst)
+			if werr != nil {
+				return errResponse(500, "egg_weight_ambiguous",
+					fmt.Sprintf("模型 %s 的蛋展开后取不到唯一主权重 —— 拒起：%v", modelName, werr)), nil
+			}
 		}
 		entryCopy := *entry
 		entryCopy.File = w
 		entry = &entryCopy
 		// ★ 2026-10-31：把展开根交给命令构造 —— `cmd:` 里可用 `{egg}` 指到蛋里的引擎/清单。
 		eggDirNow = res.Dst
+		// `cmd-only` 档必须写 cmd（没有 cmd 就没有引擎可起）—— fail-closed，✗ 不猜。
+		if entry.Backend == "cmd-only" && strings.TrimSpace(string(entry.Cmd)) == "" {
+			return errResponse(500, "cmd_only_without_cmd",
+				fmt.Sprintf("模型 %s 声明 backend=cmd-only 却没写 cmd —— 拒起（没有命令就没有引擎）", modelName)), nil
+		}
 	}
 	cmdPath, execArgs := buildEngineArgv(modelName, entry, port, eggDirNow)
+	// ★ 2026-10-31：引擎驱动层解析失败时会返回空入口 —— 这里必须明确报错，
+	//   而不是让 exec.Command("") 去撞一个 "exec: no command"（那条错误完全不指向真因）。
+	if strings.TrimSpace(cmdPath) == "" {
+		return errResponse(500, "engine_argv_empty",
+			fmt.Sprintf("模型 %s 的引擎声明解析不出可执行入口 —— 拒起（看主控日志的 [backend] 引擎 argv 解析失败行）", modelName)), nil
+	}
 	// GAP-20260926-01：把这一份真 argv 记到卵上 ⇒ 观测面 /eggs 的 argv 由此机读（不再靠扒 stderr.log）。
 	sp.engineArgv = engineArgvOf(cmdPath, execArgs)
 
@@ -615,7 +636,7 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	// M3：**功能预检** —— "加载成功 ≠ 可用"（今天 502 的直接成因）。
 	// 引擎自己还有守卫：`rocm prefill failed` 正是在"装好了"之后才发生。
 	// 判据必须是一次**真实生成**（max_tokens=1）：只看 /health 只能证明端口活。
-	if probeErr := probeInference(port, modelName, probeTimeout()); probeErr != nil {
+	if probeErr := probeReadyFor(entry, modelName, port, eggDirNow); probeErr != nil {
 		log.Printf("[backend] 功能预检未通过: model=%s port=%d: %v", modelName, port, probeErr)
 		// 设计 §11 M3 ③：明确报错 + **归还**（停掉本端起的进程），绝不对外声称已就绪。
 		m.stopSubproc(sp)
@@ -1278,8 +1299,16 @@ func (m *Manager) stopSubproc(sp *subproc) {
 		return
 	}
 
-	if err := sp.proc.Process.Signal(syscall.SIGTERM); err != nil {
-		log.Printf("[backend] SIGTERM 发送失败: %v", err)
+	// ★ 2026-10-31（T-7）：停机方式由**引擎定义**给 —— 信号名 / 优雅期 / 引擎自己的停机命令。
+	//   没声明引擎的模型拿到的是同一套缺省（TERM + 10s），与旧行为逐字一致。
+	plan := stopPlanFor(sp.entry)
+	if len(plan.Cmd) > 0 {
+		if out, cerr := exec.Command(plan.Cmd[0], plan.Cmd[1:]...).CombinedOutput(); cerr != nil {
+			log.Printf("[backend] 引擎停机命令失败（回落信号 %v）：%v（输出：%s）", plan.Signal, cerr, strings.TrimSpace(string(out)))
+		}
+	}
+	if err := sp.proc.Process.Signal(plan.Signal); err != nil {
+		log.Printf("[backend] 信号 %v 发送失败: %v", plan.Signal, err)
 	}
 
 	done := make(chan error, 1)
@@ -1294,8 +1323,8 @@ func (m *Manager) stopSubproc(sp *subproc) {
 		} else {
 			log.Printf("[backend] 进程已优雅退出")
 		}
-	case <-time.After(stopGraceFromEnv()):
-		log.Printf("[backend] 等待退出超时 (ZERG_STOP_GRACE_S=%s)，发送 SIGKILL", stopGraceFromEnv())
+	case <-time.After(plan.Grace):
+		log.Printf("[backend] 等待退出超时 (grace=%s)，发送 SIGKILL", plan.Grace)
 		sp.proc.Process.Kill()
 		sp.proc.Wait()
 	}

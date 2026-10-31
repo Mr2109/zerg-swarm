@@ -1116,6 +1116,9 @@ type agentRunningEgg struct {
 	Port  int
 	State string
 	Via   string
+	// SlotsKind 该引擎的槽位面（openai/llama/none）；空 = 子端没报（旧件）。
+	// none 的语义是「本引擎不提供 /slots」—— 与「打不到、判不了」是两件事。
+	SlotsKind string
 }
 
 // agentRunningEggs 问子端要**在跑（managed 且 port>0）**的每一枚卵：
@@ -1153,6 +1156,7 @@ func agentRunningEggs(inv *invocation, machine string, a agentAddr, stderr io.Wr
 				running = append(running, agentRunningEgg{
 					Host: a.Host, Model: cell(o["model"]), Port: port,
 					State: cell(o["state"]), Via: "/eggs",
+					SlotsKind: cell(o["slots_kind"]),
 				})
 			}
 		}

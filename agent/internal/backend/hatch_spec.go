@@ -49,6 +49,7 @@ package backend
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1548,10 +1549,27 @@ func expandTilde(p string) string {
 // 这段逻辑从 doStart 原样抽出，**只为「两处不漂移」**：孵化路径要把宿主权重路径改写成空间内路径，
 // 必须拿到与裸 exec 路径逐字相同的参数序列（§6.7：参数由卵声明/适配器产出，孵化器只照单执行）。
 func buildEngineArgv(modelName string, entry *registry.ModelEntry, port int, eggDir ...string) (string, []string) {
+	// ★ 2026-10-31 引擎驱动层（T-5）：声明了 `engine:` 的模型，入口与 argv **整份**由引擎定义给出
+	//   （走 engine 包，不再经 modeladapter + cmd 拼装）。未声明 engine 的模型照旧走下面的老路，
+	//   行为逐字不变 —— 「新增引擎不动主流程」与「老模型零回归」是同一条保证。
+	//   失败一律返回空入口（调用方见空串 ⇒ 报 engine_argv_empty 拒起），✗ 不回落默认引擎。
+	if enginePath, engineArgs, ok, eerr := engineArgv(entry, port, firstEggDir(eggDir)); ok {
+		if eerr != nil {
+			log.Printf("[backend] 模型 %s 的引擎 argv 解析失败：%v", modelName, eerr)
+			return "", nil
+		}
+		return enginePath, engineArgs
+	}
 	// 构建启动命令（模型适配层：按模型名选适配器，管理启动参数/工具风格/重提示）
 	// （P1 的「非主线引擎必须带 cmd:」守卫在 doStart 最前面，见 doStart 开头。）
-	adp := modeladapter.Dispatch(modelName)
-	cmdArgs := adp.BuildArgs(entry, port)
+	// ★ 2026-10-31：`backend: cmd-only` —— **完全不注入适配器参数**，命令行只认 `cmd:`。
+	//   用途：蛋里自带引擎（rec / 自研运行时）——llama 那套 `-m/-ngl/-ctk/--cache-prompt`
+	//   对它们**全是非法旗标**，合并进去等于起不来。✗ 这不是放宽 Q-218「合并而非覆盖」：
+	//   那条治的是「同一个 llama 模型的参数有两个真源」；这一档是「引擎根本不是 llama」。
+	cmdArgs := []string{}
+	if entry.Backend != "cmd-only" {
+		cmdArgs = modeladapter.Dispatch(modelName).BuildArgs(entry, port)
+	}
 	cmdPath := ""
 	if entry.Backend == "ds4-server" {
 		cmdPath = "ds4-server"

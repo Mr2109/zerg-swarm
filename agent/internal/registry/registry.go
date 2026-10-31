@@ -46,6 +46,21 @@ type ModelEntry struct {
 	//   数组:   ["llama-server", "-m", "{file}", "--port", "{port}"]
 	// 可含 {file}/{port}/{dir} 占位符。不填则用默认命令。
 	Cmd CmdString `yaml:"cmd,omitempty"`
+	// ServedModel 引擎**自报**的模型名（真源 = 引擎，不是名册名）。
+	// ★ 2026-10-31：rec 的 `/v1/chat/completions` 校验 model 字段，只认它自己的名字
+	//   （Flint 蛋自报 `flint`），而名册名是 `flint-int4-egg` ⇒ 预检被 400 打回。
+	//   留空 ⇒ 沿用名册名（llama.cpp 不校验，老模型行为不变）。
+	ServedModel string `yaml:"served_model,omitempty"`
+	// Engine 引擎定义 id（见 agent/internal/engine）：指向一份引擎定义，
+	// 由装载面据此决定 argv / 就绪判据 / 停机方式 / 计量口径。
+	// ★ 2026-10-31：引擎差异不再散在 backend 枚举 + 模型族适配器 + cmd 三处。
+	//   声明了 engine ⇒ 走驱动层；未声明 ⇒ 按 backend 兼容映射（见 EngineIDOf）。
+	Engine string `yaml:"engine,omitempty"`
+	// Ctx 上下文长度（引擎驱动层用 {ctx} 占位符）。0 = 用引擎定义的 caps.ctx_default。
+	Ctx int `yaml:"ctx,omitempty"`
+	// Manifest 权重清单文件（引擎驱动层用 {manifest} 占位符；相对路径按蛋展开根解析）。
+	// 例：「flint-int4.json」—— rec 的 --manifest 需要它。
+	Manifest string `yaml:"manifest,omitempty"`
 	// Egg 权重来源的蛋（2026-10-30 · 「只认 egg」口径的**声明面**）：
 	//   **裸名**（必须带 .egg 后缀），落点恒为 <卵库>/<名>.egg。
 	//   声明了它 ⇒ file 必须留空（权重由蛋展开供给）——两个真源并存 ⇒ 拒（见 egg_decl.go）。

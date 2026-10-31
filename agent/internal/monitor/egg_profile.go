@@ -35,6 +35,11 @@ import (
 const (
 	GpuMemKindGTT   = "gtt"   // Linux/Radeon：GTT（graphics translation table）
 	GpuMemKindWired = "wired" // macOS/Apple Silicon：GPU wired memory（钉住、不可压缩不可换出）
+	// GpuMemKindMmap 权重**按需分页**（mmap），不钉进任何一笔账（rec / MLX 运行时就是这样）。
+	// ★ 2026-10-31（T-11）：这一档的 peak_mem_gb 只记进程 RSS（实测 0.7 GB），
+	//   而二十多 GB 权重躺在**页缓存**里 ⇒ 按 RSS 判预算会严重低估它对磁盘的压力。
+	//   调度面见到 mmap 档，应当用「磁盘可用 + 页缓存命中」判，而不是拿 peak_mem_gb 当需求。
+	GpuMemKindMmap = "mmap"
 )
 
 type EggProfile struct {
@@ -133,9 +138,9 @@ func (p EggProfile) Validate() error {
 	}
 	// 「GPU 账」种类：空 = 未申报（v1 旧档案）⇒ 按平台惯例读、不判拒（兼容读，不制造新门槛）；
 	// 申报了就必须合法 —— 同一字段名装两种账，含糊了读档案的人就会误读（丙4）。
-	if p.GpuMemKind != "" && p.GpuMemKind != GpuMemKindGTT && p.GpuMemKind != GpuMemKindWired {
-		return fmt.Errorf("实测档案 gpu_mem_kind=%q 不是合法值（合法：%q / %q）",
-			p.GpuMemKind, GpuMemKindGTT, GpuMemKindWired)
+	if p.GpuMemKind != "" && p.GpuMemKind != GpuMemKindGTT && p.GpuMemKind != GpuMemKindWired && p.GpuMemKind != GpuMemKindMmap {
+		return fmt.Errorf("实测档案 gpu_mem_kind=%q 不是合法值（合法：%q / %q / %q）",
+			p.GpuMemKind, GpuMemKindGTT, GpuMemKindWired, GpuMemKindMmap)
 	}
 	// 缓存配额（缺口 GAP-20260926-19）：0 = 未申报（兼容老档案，不判拒）；申报了就必须非负。
 	if p.CacheGb < 0 {

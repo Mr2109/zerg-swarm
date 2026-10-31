@@ -100,11 +100,15 @@ type EggObservation struct {
 	EggID      string // 注册表卵名（=驻留键，真 egg_id）
 	Model      string
 	EngineImpl string // 实际会执行的引擎实现名（EngineImplOf）
-	Unit       string // 孵化器单元归属（P1 单元化落地前恒空）
-	State      string // ready / loading / idle_armed / draining / crashed / sleeping
-	Port       int
-	PID        int // 引擎进程 pid（0 = 无进程句柄）；逐进程 GTT 归因与排除的键
-	Inflight   int // P2 在飞引用计数（唯一真源）
+	// SlotsKind 该引擎的**槽位面**（openai / llama / none）：来自引擎定义的 caps.slots_kind。
+	// ★ 2026-10-31（T-9）：有的引擎根本不提供 /slots（rec 就是），
+	//   此时「判不了」与「不支持」是两件事 —— 前者是故障，后者是能力边界。
+	SlotsKind string
+	Unit      string // 孵化器单元归属（P1 单元化落地前恒空）
+	State     string // ready / loading / idle_armed / draining / crashed / sleeping
+	Port      int
+	PID       int // 引擎进程 pid（0 = 无进程句柄）；逐进程 GTT 归因与排除的键
+	Inflight  int // P2 在飞引用计数（唯一真源）
 	// Watchdog 最近一次活性看门狗判词（设计-活性看门狗 §6）；nil = 本卵还没被看过。
 	Watchdog *WatchdogObservation
 	// IdleArmedRemainS 空窗计时剩余秒数；nil = 不在空窗计时中。
@@ -214,6 +218,7 @@ func (m *Manager) EggObservations() []EggObservation {
 			EggID:             name,
 			Model:             name,
 			EngineImpl:        EngineImplOf(sp.entry),
+			SlotsKind:         slotsKindOf(sp.entry),
 			State:             sp.state,
 			Port:              sp.port,
 			Inflight:          sp.inflight,

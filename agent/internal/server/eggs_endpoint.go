@@ -38,8 +38,11 @@ type servicesEgg struct {
 	EggID      string `json:"egg_id"`                // 卵名（注册表键，真 egg_id）
 	Unit       string `json:"unit,omitempty"`        // 孵化器单元归属（孵化路径才有；裸 exec 如实缺席）
 	EngineImpl string `json:"engine_impl,omitempty"` // 实际会执行的引擎实现名
-	Model      string `json:"model,omitempty"`
-	State      string `json:"state,omitempty"`
+	// SlotsKind 该引擎的槽位面（openai / llama / none）。none ⇒ 本引擎不提供 /slots，
+	// 读的人据此把「不支持」与「判不了」分开（2026-10-31 T-9）。
+	SlotsKind string `json:"slots_kind,omitempty"`
+	Model     string `json:"model,omitempty"`
+	State     string `json:"state,omitempty"`
 	// UnitState 单元活性核验结论（2026-09-19 ②）：active/activating/reloading/deactivating/
 	// inactive/failed/missing。**只有孵化路径**（有 unit）才有这一格；裸 exec 路径如实缺席
 	// （没有单元可核，不编造一个 "active"）。
@@ -107,6 +110,7 @@ func eggEntries(obs []backend.EggObservation, attrib map[int]monitor.ProcAttrib,
 			// 裸 exec 路径如实空（那是本端进程，不属任何单元）。
 			Unit:              o.Unit,
 			EngineImpl:        o.EngineImpl,
+			SlotsKind:         o.SlotsKind,
 			Model:             o.Model,
 			State:             o.State,
 			Port:              o.Port,

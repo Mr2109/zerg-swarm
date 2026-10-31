@@ -881,6 +881,15 @@ func cmdAgentSlots(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error.kind=blocked · detail=engine_unreachable · retryable=true · remedy=fix_precondition\n")
 		return exitBlocked
 	}
+	// ★ 2026-10-31（T-9）：引擎自报 `slots_kind=none` ⇒ 它**根本不提供槽位面**。
+	//   这与「打不到 / 判不了」是两件事：前者是能力边界（如实说不支持，退 0），
+	//   后者才是故障（退 8）。不先判这一格，每台跑 rec 的机器都会报一条假故障。
+	if slotsStatus == http.StatusNotFound && strings.EqualFold(strings.TrimSpace(engine.SlotsKind), "none") {
+		fmt.Fprintf(stdout, "%s\t%s\t%s\t%s\n", "model", "host", "port", "slots")
+		fmt.Fprintf(stdout, "%s\t%s\t%d\t不支持（引擎 slots_kind=none —— 本引擎不提供 /slots）\n",
+			model, machine, engine.Port)
+		return exitOK
+	}
 	if slotsStatus != http.StatusOK {
 		inv.setErr("blocked", fmt.Sprintf("engine_slots_http_%d", slotsStatus), "引擎没回 200（/slots）")
 		fmt.Fprintf(stderr, "%s: GET %s/slots ⇒ HTTP %d\n", progName, agentChildBase(eng), slotsStatus)

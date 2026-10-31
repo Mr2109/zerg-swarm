@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/agent/internal/registry"
 )
 
 // EnvProbeTimeout 功能预检的超时（秒）。默认 120s：
@@ -160,4 +162,22 @@ func truncateForLog(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+// servedModelOf 取**探针该用的模型名**：引擎自报名优先，缺省回落到名册名。
+// ★ 2026-10-31：rec/Flint 的 OpenAI 端会校验 `model` 字段（服务 `flint`，名册叫
+// `flint-int4-egg`）⇒ 不声明 served_model 就被 400 `The served model is flint` 打回。
+// llama.cpp 不校验，故留空时行为与旧版一致。
+func servedModelOf(entry *registry.ModelEntry, rosterName string) string {
+	if entry != nil {
+		if v := strings.TrimSpace(entry.ServedModel); v != "" {
+			return v
+		}
+		// ★ 2026-10-31（T-6）：模型没写 served_model 时，用**引擎定义**里的 caps.served_model ——
+		//   「这个引擎把模型叫什么名字」是引擎的知识，不该每个模型各抄一遍。
+		if spec, ok := engineSpecOf(entry); ok && strings.TrimSpace(spec.Caps.ServedModel) != "" {
+			return strings.TrimSpace(spec.Caps.ServedModel)
+		}
+	}
+	return rosterName
 }

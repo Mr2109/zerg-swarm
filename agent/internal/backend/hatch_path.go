@@ -328,7 +328,7 @@ func (m *Manager) hatchStartLocked(modelName string, entry *registry.ModelEntry,
 		sp.state = StateCrashed
 		return errResponse(500, "health check failed", err.Error()), nil
 	}
-	if probeErr := probeInference(port, modelName, probeTimeout()); probeErr != nil {
+	if probeErr := probeReadyFor(entry, modelName, port, ""); probeErr != nil {
 		log.Printf("[backend] 功能预检未通过（孵化）: model=%s port=%d unit=%s: %v", modelName, port, unit, probeErr)
 		m.stopSubproc(sp)
 		sp.state = StateCrashed
