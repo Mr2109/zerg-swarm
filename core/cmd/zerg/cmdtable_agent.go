@@ -36,7 +36,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "show"},
 			kind:     "Machine",
-			summary:  "看一台子端机器的详情（来源 /api/fleet/status 的单机条目，与 agent ls 同一份载荷）",
+			summary:  "看这台机的机器详情（只读：`/api/fleet/status` 的单机条目，与 `agent ls` 同一份数据）",
 			usage:    "zerg agent show <机器名> [--window-min <分钟>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名"},
@@ -80,7 +80,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "forget"},
 			kind:     "AgentForget",
-			summary:  "把一台机从**主控运行态名册**里摘掉（`POST /api/fleet/forget` · D2 写面 · `--dry-run` 零副作用出计划件 · 缺 `--yes` fail-closed 2 · 幂等：不在册 ⇒ changed=false 仍退 0）",
+			summary:  "摘机器：从主控运行态名册里移除机器（`POST /api/fleet/forget` · D2 写面 · `--dry-run` 只出计划件 · 缺 `--yes` ⇒ 2 · 幂等：不在册 ⇒ `changed=false` 仍退 0）",
 			usage:    "zerg agent forget <机器名> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名（要摘掉的那台机 · 例 ms02）"},
@@ -249,7 +249,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "scheduler", "set"},
 			kind:     "AgentSchedulerSet",
-			summary:  "设调度器旋钮（D2 写面 · 写 `config/workers.yaml` 顶 `scheduler:` 段 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2）",
+			summary:  "设调度旋钮：改轮询间隔、重试次数（D2 写面 · 写 `config/workers.yaml` 顶 `scheduler:` 段 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2）",
 			usage:    "zerg agent scheduler set [--poll-interval <N>] [--max-retries <N>] [--cooldown <N>] [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
 			arity:    "none",
 			fields:   []string{"path", "poll_interval", "max_retries", "cooldown", "changed"},

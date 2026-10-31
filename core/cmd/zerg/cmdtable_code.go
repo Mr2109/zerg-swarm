@@ -12,7 +12,7 @@ func cmdtable_code() []*command {
 		{
 			path:    []string{"code", "find"},
 			kind:    "CodeFind",
-			summary: "在码里找一处东西在哪（只读取证 · 手搓 grep/git grep 的替身 · **扫工作树**：含未跟踪件与被忽略目录，比 `git grep` 的索引面多一片（两个面各扫多少件，命令每跑一次自己报一行「扫了 N 件」—— **不在这里写死**，写了就会烂；差值由运行时的数说话）；跳过 >2MB 的件）",
+			summary: "搜代码：找字符串，看代码里在哪（只读，替手搓 `grep`/`git grep`）· 扫工作树：含未跟踪件与被忽略目录，比 `git grep` 的索引面多一片（每跑一次自报扫了 N 件，不写死）· 跳过 >2MB 的件",
 			usage:   "zerg code find <正则> [--path <目录或单件·仓外根用绝对路径显式指（只读）>] [--glob <模式>] [--limit <N>] [-i|--ignore-case] [--after <N>|-A<N>] [--before <N>|-B<N>|-C<N>] [--kind <代码|注释>] [--timeout <秒>] [--count | --files-only] [--full] [--hidden] [--include-runtime] [--tracked] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"正则（**Go/RE2 语法** —— 不是 POSIX BRE；**交替**用**裸** `|`（例：a|b）；写 `\\|` 会被**拒**：本命令退 2 并给替身，因 RE2 里 `\\|` 是**字面竖线**不是交替）"},
@@ -35,7 +35,7 @@ func cmdtable_code() []*command {
 		{
 			path:     []string{"code", "show"},
 			kind:     "CodeShow",
-			summary:  "看源码里**某一行**长什么样（带 `件:行` · 只读取证 · 手搓 `sed -n` / `awk` 的替身）· 纯件名 = **整件读**（缺口 `GAP-20261001-59` · 手搓 `read_file` 的正门）",
+			summary:  "看某行源码长什么样（带 `件:行` · 只读；读这段代码不用手搓 `sed -n`/`awk`）· 只给件名 = 整件读",
 			usage:    "zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"件:行（件 = 仓相对路径 · 行 = 正整数）· 纯件名 = 整件读"},
@@ -71,7 +71,7 @@ func cmdtable_code() []*command {
 		{
 			path:     []string{"code", "denom-recount"},
 			kind:     "CodeDenomRecount",
-			summary:  "两份件清单的**对称差**（只读 · 「计数差 1」时定点名那 1 件 · 缺口 GAP-20260927-236）",
+			summary:  "比两份清单：找出两份清单差哪件（对称差 · 只读 · 计数差 1 时直接点名那一件）——对不上账、差一件都用它",
 			usage:    "zerg code denom-recount <左件> <右件> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"左清单件（一行一件）", "右清单件"},

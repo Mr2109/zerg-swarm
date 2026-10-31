@@ -22,7 +22,7 @@ func cmdtable_ci() []*command {
 			// ★ 字段表必须写成 `[]string{…}` **字面量** —— 与上面 `net probe` / `publish tree has`
 			//   两条**同一条纪律**（契约脚本的 `FIELDS_RE` 只认字面量；抽成变量 = 该条被读成
 			//   「没有字段表」）。
-			summary:  "看公开面 CI 是否全绿（必需集合逐名 success 且 skipped=0，带 head_sha；有一条判不出退 8 不给结论）",
+			summary:  "看 CI 绿没绿、流水线状态（只读：必需检查逐名 `success` 且集合内 `skipped`=0 · 带 `head_sha` · 必需集合未核 ⇒ 在结果行注明 · 有一条判不出 ⇒ 8 不给结论）",
 			usage:    "zerg ci green --run <记录件> [--decl <声明件>] [--json <字段>]",
 			fields:   []string{"head_sha", "caliber", "decl_source", "required", "skipped", "verdict"},
 			endpoint: "",

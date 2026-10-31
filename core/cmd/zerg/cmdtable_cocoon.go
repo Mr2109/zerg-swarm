@@ -24,7 +24,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "open"},
 			kind:     "CocoonOpen",
-			summary:  "按 cocoon.toml 起一个茧（分配 id → 写 meta → Provision → 起服务 → 回写 pid/ports；后端由 ZERG_COCOON_BACKEND 选：fake / nsjail / auto）",
+			summary:  "起茧：按 `cocoon.toml` 起一个茧、开沙箱（分配 id → 写 meta → Provision → 起服务 → 回写 pid/ports；后端由 `ZERG_COCOON_BACKEND` 选：fake / nsjail / auto）",
 			usage:    "zerg cocoon open <dir> [--dry-run] [--json <字段>]",
 			args:     []string{"茧目录（含 cocoon.toml）"},
 			arity:    "any",
@@ -48,7 +48,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "close"},
 			kind:     "CocoonClose",
-			summary:  "停一个茧（先落 stopping 再停 → 写 gone → 留盘）；`--purge` 额外删树（先留墓碑、失败即零删除 · 要 --confirm=<id>）",
+			summary:  "停茧：关掉茧（先落 stopping 再停 → 写 gone → 留盘）；`--purge` 额外删树（先留墓碑、失败即零删除 · 要 `--confirm=<id>`）",
 			usage:    "zerg cocoon close <id> [--purge --confirm=<id>] [--dry-run] [--json <字段>]",
 			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},
 			arity:    "any",
@@ -92,7 +92,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "bind"},
 			kind:     "CocoonBind",
-			summary:  "把茧绑到一颗虫卵（写 meta 的 egg 字段 · 终态的茧不许再绑）",
+			summary:  "绑定卵：把一个茧绑到一颗虫卵（茧配卵写 meta 的 `egg` 字段 · 已到终态的茧不许再绑）",
 			usage:    "zerg cocoon bind <id> <卵名> [--json <字段>]",
 			args:     []string{"茧 id", "卵名（模型 × 机 的那一枚）"},
 			arity:    "any",

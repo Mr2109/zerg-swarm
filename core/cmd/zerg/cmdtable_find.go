@@ -14,7 +14,7 @@ func cmdtable_find() []*command {
 		{
 			path:     []string{"find"},
 			kind:     "Find",
-			summary:  "按名字片段在仓内找件（受控遍历 · 输出相对路径/大小/修改时间）",
+			summary:  "找文件：按名字找件、问它在哪（受控遍历 · 输出相对路径/大小/修改时间）",
 			usage:    "zerg find <名字片段> [--type file|dir] [--root <根>] [--limit N] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"名字片段"},

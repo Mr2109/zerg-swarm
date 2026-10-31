@@ -52,7 +52,7 @@ func cmdtable_route() []*command {
 			path: []string{"route", "unpin"},
 			kind: "RouteUnpin",
 			// ★ 字段表同样必须是字面量（同上）。
-			summary: "撒掉一条钉（不给 `--model` ⇒ **撒全部** · 一行撤回 · 幂等：没撒到 ⇒ 0 + `changed=false`）",
+			summary: "撒钉：取消指定，撒掉一条路由钉（不给 `--model` ⇒ 撒全部 · 一行撤回 · 幂等：没撒到 ⇒ 0 + `changed=false`）",
 			usage:   "zerg route unpin [--model <模型>] [--dry-run | --yes] [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（无位置参数：点名走 `--model`）"},

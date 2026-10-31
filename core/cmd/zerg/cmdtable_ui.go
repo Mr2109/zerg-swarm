@@ -42,7 +42,7 @@ func cmdtable_ui() []*command {
 		//   ✗ 不再 exec 那个脚本；只 `ps`/`tail` 这类 OS 工具仍直调）。
 		{
 			path:        []string{"ui", "start"},
-			summary:     "UI 脱离会话启动（真搬 · 行为落 Go —— 不再 exec scripts/build/start-zerg-ui.sh）",
+			summary:     "起界面：打开 UI，脱离当前会话启动（不再 exec `scripts/build/start-zerg-ui.sh`）",
 			usage:       "zerg ui start",
 			arity:       "any",
 			args:        []string{"旗标与退码逐档照 scripts/build/start-zerg-ui.sh（真搬 · 原件退役后逐字同）"},

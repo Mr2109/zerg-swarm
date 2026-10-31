@@ -55,7 +55,7 @@ func cmdtable_swap() []*command {
 			path:        []string{"swap", "ui"},
 			danger:      &dangerSpec{dangerD3, "换件目标", "真换生产件（会动生产 `bin/` 并重启 launchd / UI 进程 —— 不可逆动作的邻居）—— 底层脚本当前**只报告档**（真换件 `--swap` 一律 rc=2 零副作用）", "GAP-20261005-39 · 同族先例 core restart / agent restart（D3）· A档批1 换件面（A2/A3 回执 §四 待 S6 补）", false, dangerScopeSystem},
 			opened:      true,
-			summary:     "桌面 UI 换件（真搬 · 行为落 Go —— 不再 exec scripts/build/zerg-swap-ui.sh；只报告档）",
+			summary:     "换界面：换掉桌面 UI 的件（换 UI · 只报告档，不再 exec `scripts/build/zerg-swap-ui.sh`）",
 			usage:       "zerg swap ui [--check | --help] [--dry-run | --yes]",
 			arity:       "any",
 			args:        []string{"旗标与退码逐档照 scripts/build/zerg-swap-ui.sh（真搬 · 原件退役后逐字同）"},

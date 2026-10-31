@@ -24,7 +24,7 @@ func cmdtable_mcp() []*command {
 			path:    []string{"mcp", "serve"},
 			kind:    "McpServe",
 			layer:   "host",
-			summary: "虫族控制面 MCP server（默认 stdio · 8 工具：zerg_help/fleet_status/list_models/get_model_info/fleet_topology/load_model/unload_model/switch_model）—— 真 Go 化（复用仓内 mark3labs/mcp-go · stdout 是 MCP 协议通道 ⇒ 无 --json）",
+			summary: "接 MCP：起虫族控制面的 MCP 服务（默认 stdio · 8 工具：zerg_help/fleet_status/list_models/get_model_info/fleet_topology/load_model/unload_model/switch_model）—— stdout 是协议通道 ⇒ 无 `--json`",
 			usage:   "zerg mcp serve",
 			run:     cmdMCPServeFamily,
 		},

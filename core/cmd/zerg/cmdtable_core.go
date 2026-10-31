@@ -59,7 +59,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "load"},
 			kind:     "CoreLoad",
-			summary:  "看主控当前负载：满载/忙/空闲、CPU 百分比与核数、内存、运行时长、逐枚在装任务的模型与机器",
+			summary:  "看主控负载、忙不忙、CPU 内存（只读：两帧差分测 CPU · 判读满载/忙/空闲 · `cpu_pct`/`cpu_cores`/`rss_mb`/`uptime` · 逐枚在装任务给 `model`/`machine`/`phase`/`elapsed_s`/`eta_s` · 采样窗口 500ms）",
 			usage:    "zerg core load [--json <字段>]",
 			arity:    "none",
 			fields:   coreLoadFields,
@@ -74,7 +74,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "db"},
 			kind:     "CoreDb",
-			summary:  "虫族库维护五动作（stamp 只补身份标不迁移：已是本标则空动作，为 0 则写一次并回读自证，其它非 0 拒执）",
+			summary:  "做库维护：`stamp` 只补 `PRAGMA application_id` 身份标（不迁移 · `user_version` 不动）· `check` 只读体检（integrity_check + foreign_key_check + user_version/page_count/journal_mode，真库上也一字节不写）· `backup` 数据库备份（checkpoint → VACUUM INTO → 侧车八格 → prune 日14/周8/月12，保底 ≥3）· `restore` 从快照就位（VACUUM INTO → 体检 → 逐表行数比对 → rename）· `prune` 清理库（逐代轮转，只删命名匹配的件）",
 			usage:    "zerg core db <check|backup|prune|stamp> [--db <库路径>] [--dry-run | --yes] [--json <字段>] · zerg core db restore --from <快照> --to <库路径> --confirm=<库路径> --yes [--dry-run] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"动作：check | backup | restore | prune | stamp"},

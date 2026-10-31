@@ -16,7 +16,7 @@ func cmdtable_archive() []*command {
 		{
 			path:     []string{"archive", "hash"},
 			kind:     "ArchiveHash",
-			summary:  "一批件算 sha256（**一进程吃 N 件**）—— 逐行 `sha256␣␣路径`，与 `shasum -a 256` 逐字相同（手搓 1072 次 shasum 的替身）",
+			summary:  "算哈希：给一批件算 sha256、出校验和（一条命令吃 N 件 · 逐行 `sha256␣␣路径`，与 `shasum -a 256` 逐字相同）",
 			usage:    "zerg archive hash <件|目录>… [--json <字段>]",
 			arity:    "any",
 			args:     []string{"件或目录（目录 ⇒ 顶层逐件 · 可给多个）"},
