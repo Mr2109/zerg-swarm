@@ -17,7 +17,7 @@ func cmdtable_publish() []*command {
 			kind: "PublishTreeHas",
 			// ★ 字段表必须写成 `[]string{…}` **字面量** —— 与上面 `net probe` 那条**同一条纪律**
 			//   （契约脚本的 `FIELDS_RE` 只认字面量；抽成变量 = 那一条被读成「没有字段表」）。
-			summary:  "看产出树里某个东西在不在（只读；一树一行，带口径与树 head_sha；树身份取不到退 8）",
+			summary:  "查产出树里有没有某个件（只读：一树一行 · 每行带说明 + 树 `head_sha` · 树身份取不成 ⇒ 8 不给结论）",
 			usage:    "zerg publish tree has <件> --tree <树>… [--json <字段>]",
 			arity:    "any",
 			args:     []string{"件名（相对树根的相对路径 —— 形状不合口径 ⇒ 2）"},
@@ -47,7 +47,7 @@ func cmdtable_publish() []*command {
 		{
 			path:    []string{"publish", "preflight"},
 			kind:    "PublishPreflight",
-			summary: "公开面预检（**只读** · 跑 scripts/build/publish-preflight.sh <产物目录> · 不改任何状态）",
+			summary: "做发布前检查、公开面预检（只读 · 跑 `scripts/build/publish-preflight.sh <产物目录>` · 不改任何状态）",
 			usage:   "zerg publish preflight <产物目录>",
 			arity:   "any",
 			args:    []string{"产物目录（`publish run` 出的镜像树）"},
@@ -59,7 +59,7 @@ func cmdtable_publish() []*command {
 			danger:  &dangerSpec{dangerD3, "主机名", "出公开镜像树（本地 dist/<版本>/release · 白名单+排除项+脱敏 · 不出网、不推送 · 底层 scripts/build/publish-public.sh）", "GAP-20261005-39 · family_publish_run.go:275 自印「危险档：D3」· §17.2", true, dangerScopeRepo},
 			opened:  true,
 			kind:    "PublishRun",
-			summary: "出公开镜像树（**本地** dist/<版本>/release · 白名单+排除项+脱敏 · 不出网、不推送）",
+			summary: "出公开镜像并发布（本地 `dist/<版本>/release` · 白名单+排除项+脱敏 · 不出网、不推送）",
 			usage:   "zerg publish run [--node <机>] [--legacy] [--check-excludes-parity] [--dry-run | --confirm=<主机名> --yes]",
 			// 本版已开放（Mr2109 2026-09-25「脱敏推」授权）：真跑只写**本地**产物目录。
 			// 「推远端」不在命令面 —— 不可逆动作按规矩等 Mr2109 发话后单独执行（不另开执行路径）。
@@ -94,7 +94,7 @@ func cmdtable_publish() []*command {
 			//   三态门 + 原子落件；落**调用方给的路径** · 命令面不预设入仓）。
 			path:     []string{"publish", "accept"},
 			kind:     "PublishAccept",
-			summary:  "收口前跑齐 8 条验收，全绿才收口（任一红则不收口；缺件或跑不动退 2）",
+			summary:  "做收口验收：看能不能收（8 条逐条 rc AND，任一红 ⇒ 不收口 · 缺件/跑不动 ⇒ 2 不给结论；内层 `family_publish_accept_native.go`，检查项以任务单 ㈤v2 为准）",
 			usage:    "zerg publish accept [--out <件>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			fields:   []string{"id", "title", "rc", "criteria"},

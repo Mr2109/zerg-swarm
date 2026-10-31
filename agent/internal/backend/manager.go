@@ -850,6 +850,21 @@ func (m *Manager) InferForward(ctx context.Context, model string, path string, b
 		m.mu.Unlock()
 	}
 
+	// ★ 2026-10-31：引擎**自报的服务名**可能与名册名不同（flint-int4-egg → flint）。
+	//   转发前把 body 里的 model 字段换成引擎认的那个名字 —— 不换，引擎回 400
+	//   「The served model is flint」，对话在蛋模型上根本跑不起来（今天实测卡在这里）。
+	//   只在真不同时改；body 解析不了就原样发（✗ 不吞请求、不另造一份）。
+	if served := servedModelOf(sp.entry, model); served != "" && served != model {
+		var m map[string]any
+		if json.Unmarshal(body, &m) == nil {
+			if cur, _ := m["model"].(string); cur != served {
+				m["model"] = served
+				if nb, merr := json.Marshal(m); merr == nil {
+					body = nb
+				}
+			}
+		}
+	}
 	url := fmt.Sprintf("http://127.0.0.1:%d%s", port, path)
 	// v2.5.6 治本: 用客户端 context 构造请求——断开自动取消（不再等 llama-server 生成完——释放单槽）
 	if ctx == nil {

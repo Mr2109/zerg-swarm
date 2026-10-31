@@ -22,7 +22,7 @@ func cmdtable_agent() []*command {
 		{
 			path:    []string{"agent", "ping"},
 			kind:    "AgentPing",
-			summary: "探活一台机（默认经主控；`--direct` 直连且回显 via）",
+			summary: "探活一台机：通不通、在线吗（默认经主控；`--direct` 直连且回显 via）",
 			usage:   "zerg agent ping <机器名> [--direct <host:port>] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"机器名"},
@@ -130,7 +130,7 @@ func cmdtable_agent() []*command {
 		{
 			path:    []string{"agent", "run"},
 			kind:    "AgentRun",
-			summary: "在本机**跑一个 Agent 任务**（调网关 → 执行工具 → 写工作区；`--issue` 接单档：读问题单→查因→回填结论→标 resolved/escalated；`--auto-issue` 失败自动挂单 · `--subtask` 子任务结晶 · `--mcp` 挂 MCP 工具 · `--state` 断连恢复；缺令牌即拒跑、工具门缺省恒拦）",
+			summary: "跑任务：跑一个 Agent 任务（在本机 · 派活给机器：调网关 → 执行工具 → 写工作区；`--issue` 接单档：读问题单→查因→回填结论→标 resolved/escalated；`--auto-issue` 失败自动挂单 · `--subtask` 子任务结晶 · `--mcp` 挂 MCP 工具 · `--state` 断连恢复；缺令牌即拒跑、工具门缺省恒拦）",
 			usage:   agentRunUsageLine,
 			arity:   "none",
 			args:    []string{"（不收位置参数：任务走 `--task`、问题单走 `--issue`）"},
@@ -141,7 +141,7 @@ func cmdtable_agent() []*command {
 		{
 			path:    []string{"agent", "probe"},
 			kind:    "AgentProbe",
-			summary: "探活诊断（默认经主控；直达属 F-2 例外、要显式 `--direct`）",
+			summary: "做探活诊断：连不上时看细节（默认经主控；直达属 F-2 例外、要显式 `--direct`）",
 			usage:   "zerg agent probe <机器名> [--direct] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"机器名"},
@@ -172,7 +172,7 @@ func cmdtable_agent() []*command {
 			danger:   &dangerSpec{dangerD3, "机器名", "改那台子端盘上的注册表件（`--add`：先校验 → `--dry-run` → `--yes` 才写 → 留 `.bak-registry-add-<日期>` → 写完读回再校，不过即回滚）；`--list` 只读", "GAP-20261005-37 · 同族先例 agent restart（D3）· agent load/unload 已挂危险档", false, dangerScopeRemote},
 			opened:   true,
 			kind:     "AgentRegistry",
-			summary:  "改/看那台子端的注册表（`--list` 只读；`--add` 先校验 → `--dry-run` 先行 → `--yes` 才写 → 留 `.bak-registry-add-<日期>` → 写完读回再校，不过即回滚）",
+			summary:  "改或看那台子端的注册表（子端注册表、机器模型表 · `--list` 只读；`--add` 先校验 → `--dry-run` 先行 → `--yes` 才写 → 留 `.bak-registry-add-<日期>` → 写完读回再校，不过即回滚）",
 			usage:    "zerg agent registry <机器名> [--list] [--add <模型名> --file <GGUF> --ctx <N> --mem-gb <N>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名", "（`--add` 的模型名 = 名册模型 id，**逐字相同**）"},
@@ -183,7 +183,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "bench"},
 			kind:     "AgentBench",
-			summary:  "给一台机器上的引擎测速：发一次定形请求，报每秒出词与首字延迟（--model 点名；多枚在跑不点名退 2，不许抓碰巧第一个）",
+			summary:  "做引擎测速、出词速度（按名字/端口认准在跑的引擎 · `--model` 点名；多枚在跑而没点名 ⇒ 退 2，不许抓碰巧第一个）· 对 `/v1/chat/completions` 发一次定形请求，出 predicted_per_second / prompt_per_second / predicted_n + 三态 `verdict`：可读正文 / 只有思考（推理预算不够，未到正文）/ 真乱码 —— 三态各自成立、都退 0（引擎输出差 ≠ 命令错，写进 warnings[]）",
 			usage:    "zerg agent bench <机器名> [--model <名>] [--n-predict <N>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名"},

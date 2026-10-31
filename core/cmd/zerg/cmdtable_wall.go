@@ -28,7 +28,7 @@ func cmdtable_wall() []*command {
 			path:        []string{"wall", "evidence"},
 			kind:        "WallEvidence",
 			layer:       "host",
-			summary:     "茧壁活体回执生成器（two-states / macos · 底层只调 scripts/wall/<名>.py —— 命令面不重写逻辑 · 真跑 cargo+verify）",
+			summary:     "出茧壁回执、两态证据（two-states / macos · 底层只调 `scripts/wall/<名>.py`，命令面不重写逻辑 · 真跑 cargo+verify）",
 			usage:       "zerg wall evidence <two-states|macos> [<透传旗标…>]",
 			arity:       "any",
 			args:        []string{"子动作名（逐字 · 见用法串的闭集）", "旗标与退码逐字来自 scripts/wall/<名>.py（原样透传 · 0 全绿 / 1 断言红 / 2 硬失败）"},

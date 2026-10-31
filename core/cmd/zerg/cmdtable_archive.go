@@ -49,7 +49,7 @@ func cmdtable_archive() []*command {
 		{
 			path:     []string{"archive", "verify"},
 			kind:     "ArchiveVerify",
-			summary:  "校验一个归档包：重算载荷与清单逐件比对（清单少一条、载荷改一字节、多出未登记件都判红）",
+			summary:  "验归档：校验归档包（重算载荷 ↔ 清单逐件比对：清单被抹一条 / 载荷改一字节 / 多出未登记件 ⇒ 判红）",
 			usage:    "zerg archive verify <袋目录> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"袋目录"},
@@ -67,7 +67,7 @@ func cmdtable_archive() []*command {
 		{
 			path:     []string{"archive", "mount"},
 			kind:     "ArchiveMount",
-			summary:  "归档区**按需挂/卸**（on|off|status · **真搬**：除 `hdiutil`/`mount` 两道系统工具薄壳外零 exec · 脚本移出仓读数逐字同 ⇒ 不退 8）；`status` 未挂 ⇒ 退 1（悬空符号链接不许当正常）· 不给结论 2 · 用法错 64",
+			summary:  "挂归档、卸归档：按需挂载或卸载归档区（`on|off|status` · 挂载状态走 `status` · 除 `hdiutil`/`mount` 两道系统薄壳外零 exec）；status 未挂 ⇒ 退 1（悬空符号链接不算正常）· 不给结论 2 · 用法错 64 · 脚本移出仓读数逐字同 ⇒ 不退 8",
 			usage:    "zerg archive mount <on|off|status>",
 			arity:    "any",
 			args:     []string{"动作（on 挂 / off 卸 / status 报挂载态）"},

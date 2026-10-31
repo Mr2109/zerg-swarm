@@ -73,7 +73,7 @@ const chatSystemPrompt = `你是虫族 AI（Zerg）的对话助手——运行�
 - 工具/安装/网络失败阻塞真实路径时：直说失败并尝试替代方案（换包管理器/换思路/问用户）。绝不编造输出（假数据/假文件/假 API 响应）——报告阻塞好过发明结果。
 
 # 工具使用
-- 多条互相独立的 zerg 命令（不互相依赖）批量合并到同一次回复（运行时并行执行）——不要一条命令一轮。
+- 多条互相独立的 zerg 命令（不互相依赖）可以放在同一次回复里并行执行 —— 但每条命令各自一个 <tool_call>{…}</tool_call> 标签，一个标签内只放一个 JSON 对象；✗ 不要把多条塞进同一个标签（那样会被判「工具调用格式无效」）。也不要一条命令一轮。
 - 仅当后一步依赖前一步结果时才串行（如先读文件再改文件）。
 - 工作目录是虫族项目根（{{REPO_ROOT}}）——查项目文件一律用 zerg 命令：zerg code show <件>:<行>（看一段）、zerg code find '<正则>'（按内容搜）、zerg help（命令树）——没有 glob/grep/read/bash。
 - 工具失败或结果不满足时——换工具/换参数/换思路继续——不要停下来问用户"要不要继续"。
@@ -255,6 +255,8 @@ func (h *ChatHandlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 		Source          string `json:"source"`
 		ParentSessionID string `json:"parent_session_id"`
 		Title           string `json:"title"`
+		// Machine —— 钉哪台机跑（空 = 不钉）。★ 2026-10-31 Mr2109 定：对话要能指定设备模型。
+		Machine string `json:"machine"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if req.Model == "" {
@@ -263,7 +265,7 @@ func (h *ChatHandlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 	if req.Source == "" {
 		req.Source = "desktop"
 	}
-	se, err := h.store.CreateSession(req.Model, req.Source, req.ParentSessionID, req.Title)
+	se, err := h.store.CreateSessionPinned(req.Model, req.Source, req.ParentSessionID, req.Title, req.Machine)
 	if err != nil {
 		writeChatError(w, http.StatusInternalServerError, err)
 		return
@@ -590,7 +592,7 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		}); res.System != "" {
 			sysP = res.System
 		}
-		ir, ierr := h.infer.Infer(chat.WithSessionID(ctx, id), model, sysP, m) // 非流式——Hermes 模式不带 tools 字段
+		ir, ierr := h.infer.Infer(chat.WithMachine(chat.WithSessionID(ctx, id), se.Machine), model, sysP, m) // 非流式——Hermes 模式不带 tools 字段
 		if ierr != nil {
 			return nil, ierr
 		}
@@ -1093,7 +1095,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		// 包一层之后必须保留该保护，否则非流式路径直接空指针 panic（2026-09-16 实测事故）。
 		// 第 ① 层（loopcore.callInfer 归一化）已保证内核不再传裸 nil；这里不依赖它 —— 兜底仍判 nil。
 		wrapped := wrapObsDelta(timer, onDelta)
-		ir, ierr := h.infer.InferStream(chat.WithSessionID(ctx, id), model, sysPrompt, m, wrapped, toolsParam)
+		ir, ierr := h.infer.InferStream(chat.WithMachine(chat.WithSessionID(ctx, id), se.Machine), model, sysPrompt, m, wrapped, toolsParam)
 		if ir != nil {
 			// T1.4 批量几何：把上游响应里的 cache_n/prompt_n/cached_tokens/system_fingerprint…
 			// 写进本轮观测（拿不到 ⇒ ir.Geometry 为 nil ⇒ 字段缺席，不写 0）。

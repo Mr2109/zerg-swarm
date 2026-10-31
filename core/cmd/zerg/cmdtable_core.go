@@ -12,7 +12,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "status"},
 			kind:     "CoreStatus",
-			summary:  "看主控现状（来源 /api/core/status）",
+			summary:  "看主控状态：活着吗（数据来自 `/api/core/status`）",
 			usage:    "zerg core status [--json <字段>]",
 			fields:   []string{"ok", "pid", "started_at", "version"},
 			endpoint: "GET /api/core/status",
@@ -30,7 +30,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "daemon"},
 			kind:     "CoreDaemon",
-			summary:  "`daemon ls`：本机服务脚本逐件可查（scripts/svc/ 5 件）+ `--declared` 并给声明面两列与幽灵段（与 `doctor` 同源同值）",
+			summary:  "列服务脚本、守护清单（本机 `scripts/svc/` 5 件逐件可查 + `--declared` 并给声明两列与幽灵段，与 `doctor` 同源同值）",
 			usage:    "zerg core daemon ls [--declared] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"动作（ls）"},
@@ -44,7 +44,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "ps"},
 			kind:     "CorePs",
-			summary:  "现值面逐条读（**三格**：pid / 起时 / 命令行）—— 行面 = 声明件点名的进程特征命中的进程（launchd 声明的 + ghost 幽灵都列）· 只读",
+			summary:  "看进程：在跑什么、pid 是多少（只读三格：pid / 起时 / 命令行 —— 行面 = 声明件点名的进程特征命中的进程，launchd 声明的 + 幽灵都列）",
 			usage:    "zerg core ps [--root <仓根> | --path <声明件>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无：现值面是「读全机」不是「要目标」）"},

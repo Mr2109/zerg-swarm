@@ -22,7 +22,7 @@ func cmdtable_impact() []*command {
 		{
 			path:    []string{"impact"},
 			kind:    "Impact",
-			summary: "改一处会牵动谁（判定只读；默认档写 impact 缓存件要 `--yes` ⇒人面三行 + 波纹卡片 ≤12 条/≤1.2k token + 六键包封）",
+			summary: "看会牵动谁、波及哪里、影响谁（判定只读；默认档写 impact 缓存件要 `--yes` ⇒ 人面三行 + 波纹卡片 ≤12 条/≤1.2k token + 六键包封）",
 			usage:   impactUsageLine,
 			arity:   "any",
 			args:    []string{"目标（仓内件路径 · 或在册契约 id，如 S-g）"},

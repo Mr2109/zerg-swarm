@@ -15,7 +15,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "ls"},
 			kind:     "Cocoon",
-			summary:  "列虫茧清单（只读 meta：id、阶段、端口、绑定的卵；目录里有而 meta 没有的孤儿不算）",
+			summary:  "列茧清单：看有哪些茧（只读：id / phase / 端口 / 绑定的卵 —— 数据来自 meta，目录里有而 meta 没有的孤儿不进清单）",
 			usage:    "zerg cocoon ls [--json <字段>]",
 			fields:   cocoonLsFields,
 			endpoint: "本机状态根 <ZERG_COCOON_ROOT|cocoons>/<id>/meta.json（不扫目录当真源）",
@@ -70,7 +70,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "status"},
 			kind:     "CocoonStatus",
-			summary:  "判服务**是否真活着**（phase 只作背景：pid 真在才算活，端口逐个 dial 作佐证）· 只读",
+			summary:  "看茧活着吗、沙箱状态（只读：pid 真在才算活、端口逐个 dial 作佐证，phase 只作背景）",
 			usage:    "zerg cocoon status <id> [--json <字段>]",
 			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},
 			arity:    "any",
@@ -81,7 +81,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "inspect"},
 			kind:     "CocoonInspect",
-			summary:  "单个茧的现状（只读：meta + 后端能力面 + AI 注入面形状 · 令牌只出脱敏形）",
+			summary:  "看这个茧的茧详情（只读：meta + 后端能力面 + AI 注入面形状 · 令牌只出脱敏形）",
 			usage:    "zerg cocoon inspect <id> [--json <字段>]",
 			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},
 			arity:    "any",
@@ -111,7 +111,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "broker"},
 			kind:     "CocoonBroker",
-			summary:  "宿主 broker 的起/收/看（start 后台脱钩起 · 等 /health 真 200 才回 0 · 端口被占点名占用进程；stop 按 pid 收并事后验端口；status 一行 + --json；地址旋钮 ZERG_BROKER_ADDR 同时定监听与茧内 ZERG_AI_BASE）",
+			summary:  "起、收、看宿主 broker 中转服务（start 后台脱钩起、等 `/health` 真 200 才回 0、端口被占点名占用进程；stop 按 pid 收并事后验端口；status 一行 + `--json`；地址旋钮 `ZERG_BROKER_ADDR` 同时定监听与茧内 `ZERG_AI_BASE`）",
 			usage:    "zerg cocoon broker <start|stop|status> [--dry-run] [--json <字段>]",
 			args:     []string{"动作（start | stop | status）"},
 			arity:    "any",
@@ -126,7 +126,7 @@ func cmdtable_cocoon() []*command {
 		// ★ 族名口径：`egg` 已被【虫卵（沙箱/容器）投影面】占用（`egg ls/show/run/stop`）⇒ 本工具归「虫茧」名下（✗ 不叫 `egg pack`）。
 		{
 			path:        []string{"cocoon", "pack"},
-			summary:     "把一棵源目录打成单文件卵包（`*.egg` · 底层 = `zerg_egg.go` 真搬体 · 命令面只转发不翻译）",
+			summary:     "打卵包：把一棵源目录打包成单文件卵包（`*.egg` · 底层 = `zerg_egg.go` 真搬体 · 命令面只转发不翻译）",
 			usage:       "zerg cocoon pack <源目录> <输出.egg> [--align <n>] [--chunk-size <n>] [--engine-dir <目录>] [--libs-dir <目录>] [--self-test]",
 			arity:       "any",
 			args:        []string{"源目录", "输出 .egg 件（旗标逐字来自 scripts/x" + "3/zerg-egg.py 的真搬体 · 原样透传）"},
@@ -156,7 +156,7 @@ func cmdtable_cocoon() []*command {
 		},
 		{
 			path:        []string{"cocoon", "xfer"},
-			summary:     "按块可续传地把一枚卵包拷到目标（中断可续 · 坏块自愈 · 底层 = `zerg_egg.go` 真搬体）",
+			summary:     "拷卵包、传 egg：按块可续传地把一枚卵包拷到目标（中断可续 · 坏块自愈 · 底层 = `zerg_egg.go` 真搬体）",
 			usage:       "zerg cocoon xfer <源.egg> <目标.egg> [--chunk-size <n>]",
 			arity:       "any",
 			args:        []string{"源 .egg 件", "目标 .egg 件（旗标逐字来自真搬体 · 原样透传）"},

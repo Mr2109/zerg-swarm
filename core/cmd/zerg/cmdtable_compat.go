@@ -40,7 +40,7 @@ func cmdtable_compat() []*command {
 		{
 			path:     []string{"compat", "check"},
 			kind:     "CompatCheck",
-			summary:  "只读体检：逐文件报现状（不迁移、不备份、不写盘）—— 全部就绪 ⇒ 0 · 有读不动的状态文件 ⇒ 1 · 有待迁移文件或高于本机认知的 schema ⇒ 8（`error.detail` 分家两档）",
+			summary:  "做兼容体检：看能不能升（只读，逐文件报现状，不迁移、不备份、不写盘）—— 全部就绪 ⇒ 0 · 有读不动的状态文件 ⇒ 1 · 有待迁移文件或高于本机认知的 schema ⇒ 8（`error.detail` 分家两档）",
 			usage:    compatCheckUsage,
 			arity:    arityNone,
 			args:     []string{"（不收位置参数：目录走 `--state-dir` / `--receipts-dir`）"},
@@ -52,7 +52,7 @@ func cmdtable_compat() []*command {
 		{
 			path:     []string{"compat", "migrate"},
 			kind:     "CompatMigrate",
-			summary:  "执行一次性迁移（幂等 · 可反复跑）：旧版/无 schema 先备份 `<file>.bak-<ts>` 再原地写回并回读校验，校验不过回滚；`--dry-run` 只报将要迁移的文件、不落盘；失败 ⇒ 1",
+			summary:  "做迁移：把旧状态迁到新 schema（一次性 · 幂等 · 可反复跑）：旧版/无 schema 先备份 `<file>.bak-<ts>` 再原地写回并回读校验，校验不过回滚；`--dry-run` 只报将要迁移的文件、不落盘；失败 ⇒ 1",
 			usage:    compatMigrateUsage,
 			arity:    arityNone,
 			args:     []string{"（不收位置参数：目录走 `--state-dir` / `--receipts-dir`）"},

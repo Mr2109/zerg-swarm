@@ -135,6 +135,24 @@ func SessionIDFromCtx(ctx context.Context) string {
 	return v
 }
 
+// machineKey — ★ 2026-10-31：会话钉机经 ctx 透传到转发层（与 sessionIDKey 同形态，
+// 不改 Infer 签名；ctx 是这条链上既有的传递面）。
+type machineKey struct{}
+
+// WithMachine — 注入「本会话钉哪台机」（空 = 不钉，行为与今天逐字一致）
+func WithMachine(ctx context.Context, machine string) context.Context {
+	if strings.TrimSpace(machine) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, machineKey{}, strings.TrimSpace(machine))
+}
+
+// MachineFromCtx — 读取钉机（转发时写成 X-Zerg-Machine 头）
+func MachineFromCtx(ctx context.Context) string {
+	v, _ := ctx.Value(machineKey{}).(string)
+	return v
+}
+
 // Infer — 单轮推理（历史 + 新用户消息 → 响应）
 // msgs: 已有消息（role/content 顺序——含工具链）
 // tools: 可选（chat 格式 tools 参数——C4b 工具循环用——缺省不带工具）
@@ -229,6 +247,11 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 		return nil, fmt.Errorf("chat: 构造请求失败: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// ★ 2026-10-31：会话钉机 —— 网关按 X-Zerg-Machine 头把本次请求钉到指定子端（route_pin.go
+	//   的「请求头」那一档：零落盘、只作用于本次请求）。空 ⇒ 不发头，行为与今天逐字一致。
+	if m := MachineFromCtx(ctx); m != "" {
+		req.Header.Set("X-Zerg-Machine", m)
+	}
 	if c.AuthToken != "" {
 		req.Header.Set("X-Auth-Token", c.AuthToken)
 	}
@@ -343,6 +366,11 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 		return nil, fmt.Errorf("chat: 构造请求失败: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	// ★ 2026-10-31：会话钉机 —— 网关按 X-Zerg-Machine 头把本次请求钉到指定子端（route_pin.go
+	//   的「请求头」那一档：零落盘、只作用于本次请求）。空 ⇒ 不发头，行为与今天逐字一致。
+	if m := MachineFromCtx(ctx); m != "" {
+		req.Header.Set("X-Zerg-Machine", m)
+	}
 	if c.AuthToken != "" {
 		req.Header.Set("X-Auth-Token", c.AuthToken)
 	}

@@ -65,7 +65,7 @@ func cmdtable_fs() []*command {
 			path:    []string{"fs", "run"},
 			kind:    "FsRun",
 			layer:   "host",
-			summary: "跑一条命令（**D3**：首词硬白名单 `zerg|go|git|make|npm|cargo` · 其余 **rc=2 拒执** · **argv 直投 ✗ 不经 shell** · `--cwd` 必须在仓内 · 超时缺省 120s · 输出超 64KB 截断并标截断）",
+			summary: "跑命令：执行一条命令（D3：首词硬白名单 `zerg|go|git|make|npm|cargo` · 其余 rc=2 拒执 · argv 直投、不经 shell · `--cwd` 必须在仓内 · 超时缺省 120s · 输出超 64KB 截断并标注）",
 			usage:   "zerg fs run <命令…> [--cwd <目录>] [--timeout <秒>] [--json <字段>] [--dry-run | --yes]",
 			arity:   "any",
 			args:    []string{"命令与实参（首词只许 zerg/go/git/make/npm/cargo；子命令另有闭集：go `build|test|vet|fmt` · git `status|log|diff|show|cat-file|ls-files`）", "子命令自己的旗标写在 `--` 之后（例：`zerg fs run git log -- --oneline -3 --yes`）—— CLI 解析器把 `-` 开头的词当本命令旗标，`--` 之后一律原样转给子命令"},

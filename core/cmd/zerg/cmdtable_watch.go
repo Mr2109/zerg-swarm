@@ -13,7 +13,7 @@ func cmdtable_watch() []*command {
 		{
 			path:          []string{"watch"},
 			kind:          "Watch",
-			summary:       "订阅事件流（单端点 + Accept 协商 · 唯一名字）",
+			summary:       "订阅事件流、跟着看实时事件（单端点 + Accept 协商 · 唯一名字）",
 			usage:         "zerg watch [<id>] [--accept <媒体类型>] [--follow]",
 			arity:         "any",
 			args:          []string{"对象 id（可省：跟全群）"},

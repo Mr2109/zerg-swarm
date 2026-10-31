@@ -477,7 +477,7 @@ func chatImagesToDataURLs(inv *invocation, mimes []string, stderr io.Writer) ([]
 // ---- `chat new` --------------------------------------------------------------------------
 
 // chatNewFields —— `--json` 可取字段（§5.4 · 字段名**逐字取服务端载荷键**）。
-var chatNewFields = []string{"session_id", "title", "model", "source", "created_at"}
+var chatNewFields = []string{"session_id", "title", "model", "source", "created_at", "machine"}
 
 func cmdChatNew(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven && len(inv.fields) == 0 {
@@ -492,6 +492,11 @@ func cmdChatNew(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if v := strings.TrimSpace(inv.flagVal("--source")); v != "" {
 		body["source"] = v // 显式覆盖缺省 `cli`（✗ 不静默：`--source` 是 §5.2 的取值旗标）
+	}
+	// ★ 2026-10-31 Mr2109 定：对话要能指定设备模型 —— `--machine <机>` 钉本会话跑哪台。
+	//   之后每一轮转发都带 `X-Zerg-Machine`，网关按它选机（不钉 ⇒ 不发头，走默认择优）。
+	if v := strings.TrimSpace(inv.flagVal("--machine")); v != "" {
+		body["machine"] = v
 	}
 	b, _ := json.Marshal(body)
 	var resp jsonObj
@@ -508,6 +513,7 @@ func cmdChatNew(inv *invocation, stdout, stderr io.Writer) int {
 		"model":      cell(se["model"]),
 		"source":     cell(se["source"]),
 		"created_at": chatTimeCell(se["created_at"]),
+		"machine":    cell(se["machine"]),
 	}
 	if row["session_id"] == "" {
 		return chatReportErr(inv, stderr, "blocked", "response_shape_unexpected",

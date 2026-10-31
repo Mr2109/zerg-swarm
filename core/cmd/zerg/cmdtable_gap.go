@@ -49,7 +49,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "status"},
 			kind:     "GapStatus",
-			summary:  "按件、模块、判据分级或入账日统计缺口（只读；--by 取 unit／module／tier／day）",
+			summary:  "看缺口统计：还剩多少、按模块统计（只读）· 按件（`--by unit` 缺省）/ 按模块（`--by module`）/ 按检查命令分级（`--by tier`）/ 按入账日（`--by day`）/ 按命令族（`--by family`）分桶 · 逐桶给 未闭/已解/净 + P0/P1/P2 计数 · 守恒式对不上 ⇒ 判红 1 并打印两数 · 读不到账本 ⇒ 8",
 			usage:    "zerg gap status [--by <unit|module|tier|day|family>] [--top <N>] [--bucket <桶名>…] [--state <仍缺|已派|已立项|已解|回归|不做>…] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--json <字段>]",
 			fields:   gapStatusFields,
 			endpoint: "",
@@ -112,7 +112,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "receipt", "apply"},
 			kind:     "GapReceiptApply",
-			summary:  "按卵的回执把缺口批量闭案（写面；缺 --yes 退 2；closed_ids 逐条改成 已解；缺 --evidence 拒执）",
+			summary:  "按回执闭案、批量关闭（写面 · 缺 `--yes` ⇒ 2）：把 `closed_ids` 逐条改 `已解`（走现有改态路径，不另开写路）· 缺 `--evidence` ⇒ 2 · 有冲突号（账里非 `已派`）⇒ 2 且不动账 · 成败后回显逐条改前→改后计数 · 审计进 `edit_audit.jsonl`",
 			usage:    "zerg gap receipt apply <回执件路径> --evidence <一句话> --yes [--by <谁>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"回执件路径（**恰好一条** JSON 件）"},
@@ -128,7 +128,7 @@ func cmdtable_gap() []*command {
 		{
 			path:    []string{"gap", "show"},
 			kind:    "GapShow",
-			summary: "看一条缺口的完整正文（只读；正文、手工复现、判据、已解证据、备注全量出，一字不截）",
+			summary: "看缺口：这条说什么，给完整正文（只读 · 一字不截）：正文 / 手搓记录 / 复现 / 检查命令 / 已解证据 / 备注全量出 —— `gap ls` 只印摘要前 40 显示宽，`--json` 也可能被读方截断 · 账内没有这个 id ⇒ 2 · 账读不到 ⇒ 8",
 			usage:   "zerg gap show <GAP id|件路径> [--json <字段>]（位置参数给一条件路径 = 按件反查：该件在账里被点到的条目逐条列出 · 件不在仓里 ⇒ 2 · 仓根取不到 ⇒ 8）",
 			arity:   "any",
 			args:    []string{"缺口 id（**恰好一条** —— 本面只取一条）"},
@@ -158,7 +158,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "add"},
 			kind:     "GapAdd",
-			summary:  "记一条缺口，必填「怎么手工复现」和「怎么验证」两栏（写面；重复记同一条退 0，同指纹不同内容退 14；审计落 edit_audit.jsonl）",
+			summary:  "记缺口：新增欠账、记一笔（写面 · 手搓记录 + 验证命令两件必填 · 同 fp 同内容 ⇒ 幂等 0 · 同 fp 内容不同 ⇒ `14` · 审计进 `edit_audit.jsonl`）",
 			usage:    "zerg gap add --symptom <一句> --handmade <命令原样> --impact <六值之一> --want-family <族> --want-action <动作> [--want-argv <段>…] [--prio P0|P1|P2] [--state <仍缺|已立项|不做>] --repro-cmd <命令> --verify-cmd <命令> [--verify-absent] [--depends-on <fp>…] [--qid <Q-NNN> [--qid-source <出处锚>]] [--note <注>|--notes <注>|--evidence <注>…] [--by <谁>] [--dry-run] [--yes] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：全部走旗标）"},
@@ -195,7 +195,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "verify-one"},
 			kind:     "GapVerifyOne",
-			summary:  "一条一次地跑某条缺口的判据，并把结果写回该条（写面；记最后验证时刻、真退码、判据分级）",
+			summary:  "验一条：单条验证一条缺口并把结果写回（写面 · 一条一次）：写 `last_verified_at` / `last_verify_rc` / `verify_tier`（真检查/占位/无）· 只重写目标那一行，审计进 `edit_audit.jsonl` · `--dry-run` 只出计划件、不跑检查、恒 0 · 缺 `--yes` ⇒ 2 · 无 `verify_cmd` ⇒ 2 点名 · 命令含 shell 元字符 ⇒ 拒跑点名",
 			usage:    "zerg gap verify-one <GAP id> [--by <谁>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"缺口 id（**恰好一条** —— 本面一条一次）"},
@@ -223,7 +223,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "regress"},
 			kind:     "GapRegress",
-			summary:  "巡检缺口账：对点名件名下的缺口重跑各自判据（只读；汇总六个数，不改任何状态）",
+			summary:  "做回归检查、巡检：看有没有坏（只读，一字不写账、不写审计、不改任何 `state`）：只跑被点名件（`unit` 精确等值）名下各条的 `verify_cmd` —— 汇总 件 → 条数/实跑/通过/失败/拒跑/未跑（`--limit` 截掉，缺省 20）· 按状态分栏（仍缺/已派/已立项/已解/回归/不做）· 表尾声明只覆盖「与被改件直接相关」这一层，不等于 safe · 某件零条 ⇒ 明写「零条（不是通过）」· 写面/无检查命令/占位 ⇒ 拒跑 · 命令含 shell 元字符 ⇒ 一律拒跑并点名 · 件不在仓 ⇒ 2 · 账读不到 ⇒ 8",
 			usage:    "zerg gap regress <件路径>… [--limit <N>] [--dry-run] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"件路径（仓内相对路径 · **一个或多个** —— 只这些件名下的账会被跑）"},
@@ -351,7 +351,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "judge", "set"},
 			kind:     "GapJudgeSet",
-			summary:  "改一条缺口的判据两键 verify_cmd 与 repro_cmd（写面；--dry-run 恒 0；缺 --yes 退 2；走族内唯一改写路径，只重写该行）",
+			summary:  "改验证：改一条缺口的验证命令与复现命令（`verify_cmd`/`repro_cmd` · 写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：只重写目标那一行，其余行逐字节不变 · `--verify-cmd` 必填（必须是命令树里真有的命令；通用内省型/解析不到/写面/自递归 ⇒ 拒 2）· `--repro-cmd` 缺省保留旧值 · `--evidence` 必填 · 同 id 同两键 ⇒ 0 · 审计进 `edit_audit.jsonl`",
 			usage:    "zerg gap judge set <GAP id> --verify-cmd <命令串> [--repro-cmd <命令串>] --evidence <一句话> [--by <谁>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"缺口 id（**恰好一条** —— 本动作不做批量）"},
@@ -404,7 +404,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "assign"},
 			kind:     "GapAssign",
-			summary:  "把一条缺口派给一枚卵：状态改成「已派」并登记卵号（写面；--dry-run 只看计划退 0，缺 --yes 拒执退 2）",
+			summary:  "派缺口、分给卵：派单登记（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：把该条 `state` 改成 `已派` 并在 `notes` 末尾追加一行机读登记（`派单登记 egg=… · receipt=… · allow=… · forbid=… · occupies=… · criterion=… · deadline=…`）· 作业单六栏缺栏拒发（允许面 / 禁碰面 / 占用件 / 出口检查 / 时限 / 该条全文，缺一栏 ⇒ 2 并点名）· 只有 `仍缺`/`已立项` 可派（否则 ⇒ 2 并点名当前 state）· 同件已被另一 `已派` 占住 ⇒ 2 · 同卵号登记已在位 ⇒ 0",
 			usage:    "zerg gap assign <GAP id> --egg <卵号> --allow <件清单> --forbid <面> --occupies <件|无> --criterion <出口判据> --deadline <绝对日期> [--receipt <回执绝对路径>] [--by <谁>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"缺口 id（**恰好一条** —— 一次只派一条 · 本动作不做批量）"},
@@ -417,7 +417,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "assign", "ls"},
 			kind:     "GapAssignLs",
-			summary:  "列已派出去的缺口：卵号、回执、登记时间（只读；--aging 按超时从久到近排）",
+			summary:  "列派出去的缺口、派单记录（只读，不写账、不写审计）：列 `已派` 条与它们的作业单登记（六栏 + 卵号 + 回执 + 登记时刻）· `--egg <卵号>` 收窄 · `--aging` 按登记时刻与时限算超时（降序，最久在前；时限算不出单列「时限不明」不当零）· `--stale` 只列超时未收（无一条 ⇒ rc 0 并明写「无超时派单」）· 表尾回显「已派 N 条 —— 请与平台在飞清单逐条比对」· 零命中 ⇒ 1 · 账读不到 ⇒ 8",
 			usage:    "zerg gap assign ls [--egg <卵号>] [--aging] [--stale] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：收窄走 `--egg`）"},
@@ -446,7 +446,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "unproject"},
 			kind:     "GapUnproject",
-			summary:  "撤销立项，把缺口退回待处理（写面；只接受 已立项，目标恒为 仍缺；--evidence 必填；其它状态按源闭集拒执退 2）",
+			summary:  "撤销立项：把它退回待处理（写面 · 源只能是 `已立项` → 目标恒 `仍缺`，不收 `--state`）· `--evidence` 必填 · 非 `已立项` ⇒ 拒执 2（印当前 state 与允许源）· 同 id 同态同证据 ⇒ 0 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2 · 审计进 `edit_audit.jsonl`",
 			usage:    "zerg gap unproject <GAP id> --evidence <一句话> [--by <谁>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"缺口 id（**恰好一条** —— 本动作不做批量）"},
@@ -465,7 +465,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "backfill-unit"},
 			kind:     "GapBackfillUnit",
-			summary:  "给存量缺口补齐「属于哪个件／模块」三栏，并报可抽出 N 条、落兜底 M 条（只读；--dry-run 退 0；N+M 必须等于总数）",
+			summary:  "补归属件：给存量缺口回填三键、说清缺口归哪个文件（`unit`/`module`/`unit_source` · `--dry-run` 恒 0 零副作用（干跑即只读））：印「可抽到 N + 落默认档 M」（N + M == 账内总条数）+ 前 5 条待改预览 · `--yes` 逐条只加三键（其余键名与值逐字节不变 · 行序不变）· 已带三键 ⇒ 跳过、再跑新增 0 行 · 写不进审计 ⇒ 账一个字节不改",
 			usage:    "zerg gap backfill-unit [--dry-run | --yes] [--force-recompute] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：范围 = **整本账** · 本片不收窄）"},
@@ -483,7 +483,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "idea", "ls"},
 			kind:     "GapIdeaLs",
-			summary:  "列候选池（只读；给出 cid、来源、状态、落池时刻、症状；--source 按四值闭集收窄）",
+			summary:  "列想法池、候选池（只读，不写池、不写账、不写审计）：列池内候选（`cid` / `source` / `status` / 落池时刻 / 症状）· `--source` 收窄（四值 `guard|gate|egg|human`，取值表外 ⇒ 2 并点名）· `--json` 走同族信封（`meta.total` / `meta.hits` / `query_ts` / `pool_sha16` + 截断自报）· 池件不在盘上 ⇒ 8 · 零命中 ⇒ 1",
 			usage:    "zerg gap idea ls [--source <guard|gate|egg|human>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：收窄走 `--source`）"},
@@ -494,7 +494,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "idea", "add"},
 			kind:     "GapIdeaAdd",
-			summary:  "随手记一条想法进候选池（写面；--dry-run 恒 0；缺 --yes 退 2；落 zerg-cli-gap-candidates.jsonl，带 cid 与来源）",
+			summary:  "记想法：随手记一条（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：落一行到 `<状态目录>/zerg-cli-gap-candidates.jsonl`（`cid`/`source`/`raw`/`created_at`/`ttl_days=7`/`status=pending`/`fp`）· 账一字不动（`gap add` 仍是唯一入账）· 同 source 同 fp ⇒ 幂等 0 · 顺带七日归档（超七天的搬入 `…archive-<日期>.jsonl`）· `--source` 缺省 `human`，取值表外 ⇒ 2 并点名",
 			usage:    "zerg gap idea add --symptom <一句> [--source <guard|gate|egg|human>] [--unit <件路径>] [--gate-step <步>] [--log-path <件>] [--rc <N>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：全部走旗标）"},
@@ -523,7 +523,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "idea", "promote"},
 			kind:     "GapIdeaPromote",
-			summary:  "把池里一条候选转成正式缺口（写面；--dry-run 恒 0；缺 --yes 退 2；复用 gap add 的既有校验与落账路径）",
+			summary:  "转正式账：把想法转缺口（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：复用 `gap add` 的校验与落账路径（六必填 / `impact` 六值 / 禁写 `state` / 检查命令树解析 / 同 fp 幂等与 `14` / 审计先落盘 / 读回比对，一条不绕）· 只有 `status=pending` 可提升（否则 ⇒ 2 并点名当前 status）· 提升后池行不删：`status=promoted` + 记 `gap_id`",
 			usage:    "zerg gap idea promote <cid> --handmade <命令原样> --impact <六值之一> --want-family <族> --want-action <动作> [--want-argv <段>…] [--prio P0|P1|P2] [--state <仍缺|已立项|不做>] --repro-cmd <命令> --verify-cmd <命令> [--note <注>|--notes <注>|--evidence <注>…] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"候选 id（**恰好一条**）；其余六必填与本族 `gap add` 逐字同款（症状取自池件那一格 `raw`）"},
@@ -564,7 +564,7 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "idea", "sweep"},
 			kind:     "GapIdeaSweep",
-			summary:  "把守卫拦截事件回收成候选池条目（写面；--dry-run 恒 0；缺 --yes 退 2；事件来自 zerg-cli-gap-guard-events.jsonl）",
+			summary:  "回收拦截事件、自动收想法：把守卫拦截事件（`<状态目录>/zerg-cli-gap-guard-events.jsonl`）收成候选池条目（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：逐事件造一行 `source=guard`/`status=pending`（幂等靠池内 `fp`，同 source 同 fp ⇒ 不新增）· `--source` 只认 `guard`（其他值 ⇒ 2 并点名）· 拦截点不内联写池 · 账一字不动 · 顺带七日归档 · 没事件 ⇒ 1 · 池件写不进 ⇒ 8",
 			usage:    "zerg gap idea sweep [--source <guard>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：全部走旗标）"},

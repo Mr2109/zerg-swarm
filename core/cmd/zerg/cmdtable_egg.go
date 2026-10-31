@@ -13,7 +13,7 @@ func cmdtable_egg() []*command {
 		{
 			path:     []string{"egg", "ls"},
 			kind:     "Egg",
-			summary:  "列卵与设备矩阵（只读：host、model、state 三格）",
+			summary:  "列卵列表、设备矩阵（只读：host / model / state 三格）",
 			usage:    "zerg egg ls [--json <字段>]",
 			fields:   eggFields,
 			endpoint: "GET /api/fleet/models + GET /api/fleet/status + GET /api/models/{name}（现成端点包装 · 不新开一条路）",
@@ -26,7 +26,7 @@ func cmdtable_egg() []*command {
 		{
 			path:     []string{"egg", "show"},
 			kind:     "Egg",
-			summary:  "看单枚卵的现状（只读：host、model、state 三格，与 egg ls 同一来源）",
+			summary:  "看这枚卵的单卵详情（只读：host / model / state 三格）",
 			usage:    "zerg egg show <卵 id> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"卵 id（<模型 id>@<主机>，照 `egg ls` 的 egg_id 那一格）"},
@@ -74,7 +74,7 @@ func cmdtable_egg() []*command {
 		{
 			path:    []string{"egg", "doctor"},
 			kind:    "EggDoctor",
-			summary: "卵体检（只读三面对账：声明态 / 进程态 / 端口态 / GTT / 上次装载时刻 ＋ 不一致项逐条点名 · 退码 0 一致 / 1 不一致 / 8 判不了）",
+			summary: "做卵体检：看模型装好了吗（只读三面核对：声明态 / 进程态 / 端口态 / GTT / 上次装载时刻 + 不一致项逐条点名 · 退码 0 一致 / 1 不一致 / 8 判不了）",
 			usage:   "zerg egg doctor [--machine <机>] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"机器（`--machine`，可省：缺省体检全机群）"},
@@ -88,7 +88,7 @@ func cmdtable_egg() []*command {
 			danger:   &dangerSpec{dangerD2, "卵 id", "把该卵的模型**装到**那台机上（控制面 `POST /api/control/load` · 占内存/显存槽 · 单槽机串行）—— 可逆：`egg stop` 即回原态", "GAP-20261005-38 · 同族先例 model start / agent load（D2）", false, dangerScopeRemote},
 			opened:   true,
 			kind:     "EggRun",
-			summary:  "把卵的模型**装到**那台机上（D2 写面：`--dry-run` 先行出计划件 · 真跑要 `--yes` · 内部 = 控制面 `POST /api/control/load`）",
+			summary:  "装卵：把卵的模型装到那台机上（D2 写面：`--dry-run` 先行出计划件 · 真跑要 `--yes` · 内部 = 控制面 `POST /api/control/load`）",
 			usage:    "zerg egg run <卵 id> [--machine <机>] [--timeout <时长>] [--wait | --no-wait] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"卵 id（`<模型 id>@<主机>`，照 `egg ls` 的 egg_id 那一格）", "机器（`--machine`，可省：缺省用卵档案里那台机）"},
@@ -125,7 +125,7 @@ func cmdtable_egg() []*command {
 		{
 			path:    []string{"egg", "info"},
 			kind:    "EggInfo",
-			summary: "卵库档案 / 名册态（只读：给卵名 ⇒ 名册行 ＋ 引用格；不给 ⇒ 全册清单 —— 转发 `eggstore` 的名册与引用图）",
+			summary: "看卵信息、卵库档案（只读：给卵名 ⇒ 名册行 + 引用格；不给 ⇒ 全册清单 —— 转发 `eggstore` 的名册与引用图）",
 			usage:   "zerg egg info [<卵名>] [--root <卵库根>] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"卵名（可省 ⇒ 报卵库名册态）"},
@@ -181,7 +181,7 @@ func cmdtable_egg() []*command {
 			danger:  &dangerSpec{dangerD2, "卵名", "展开一枚卵到落点（CoW 整文件 clone ＋ 登记同一条引用 ⇒ 卵的引用计数 ＋1）—— 可逆：`egg release` 删件并解引用即回原态", "设计 §13.1 · §16.2 · 任务单 卵2② · 同族先例 `core db backup`（D2 ＋ `--yes`）", false, dangerScopeOutRepo},
 			opened:  true,
 			kind:    "EggExpand",
-			summary: "展开一枚卵（先登记引用 → 再 CoW 整文件落件 · 展开物纳入**同一**引用计数；D2 写面：`--dry-run` 出计划件 · 真跑要 `--yes`）",
+			summary: "展开卵、复制卵（先登记引用 → 再 CoW 整文件落件 · 展开物纳入同一引用计数；D2 写面：`--dry-run` 出计划件 · 真跑要 `--yes`）",
 			usage:   "zerg egg expand <卵名> <引用者 id> <落点> [--kind expansion|clone] [--root <卵库根>] [--dry-run | --yes] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"卵名", "引用者 id", "落点（展开物 / 副本的落盘路径）"},
@@ -220,7 +220,7 @@ func cmdtable_egg() []*command {
 		},
 		{
 			path:    []string{"egg", "pin"},
-			summary: "钉住一枚卵（危险 D2 · 本版未开放）",
+			summary: "钉住卵（别删这个 · 危险 D2 · 本版未开放）",
 			usage:   "zerg egg pin <卵 id> --yes [--dry-run]",
 			arity:   "any",
 			args:    []string{"卵 id"},
@@ -229,7 +229,7 @@ func cmdtable_egg() []*command {
 		},
 		{
 			path:    []string{"egg", "unpin"},
-			summary: "解钉一枚卵（危险 D2 · 本版未开放）",
+			summary: "解钉卵、取消钉住（危险 D2 · 本版未开放）",
 			usage:   "zerg egg unpin <卵 id> --yes [--dry-run]",
 			arity:   "any",
 			args:    []string{"卵 id"},

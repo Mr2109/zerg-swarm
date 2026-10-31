@@ -20,7 +20,7 @@ func cmdtable_audit() []*command {
 		{
 			path:    []string{"audit", "cover"},
 			kind:    "AuditCover",
-			summary: "比对工作树改动与审计行：分母取 git status 里已跟踪的 M/A 行，逐件比 sha256（真源是 git 自己的面，不由审计定）",
+			summary: "查改动审计有没有漏审：拿工作树脏件与审计行比对（分母 = `git status --porcelain=v1` 的已跟踪 `M`/`A` 行）· 逐件比工作树 `sha256` ↔ 审计里该件最新 `edit` 行的 `after_sha256` · 四判词 有记录/无记录/记录过期/读不到 · 逐条点名 + 计数 · 只报告档：有未覆盖仍退 0 · 8 = 读不到或分母 0 判不了",
 			usage:   auditCoverUsage,
 			arity:   "none",
 			args:    []string{"（不收位置参数 —— 面由 `--file <件>` 收窄、仓根由 `--root <仓根>` 给）"},
@@ -39,7 +39,7 @@ func cmdtable_audit() []*command {
 		{
 			path:     []string{"audit", "hardcoded-addr"},
 			kind:     "AuditHardcodedAddr",
-			summary:  "扫出仓内硬编码的机器地址（只读；扫 core/agent/shared/scripts，不含 ui/依赖树/点目录，逐处点名 件:行:内容）",
+			summary:  "扫硬编码地址、写死 IP：出仓内逐处清单（只读 · 零写盘 · L0）：扫 `core/` `agent/` `shared/` `scripts/`（不含 `ui/`/依赖树/点目录），逐处点名 `件:行:内容` + 命中总数 + 按目录分组计（处·件）· 三族规则 `192.168.x` / `10.0.x` / `*.local`；回环与文档段不报、裸端口不判 · 排除测试夹具/注释/二进制 · 豁免件 `scripts/audit-addr-allow.txt`（写坏 ⇒ 2，不许静默失效）· 默认有命中仍退 0，`--fail-on-hit` ⇒ 命中 >0 退 1 · 8 = 仓根解析不到或扫描面 0 件",
 			usage:    auditAddrUsage,
 			arity:    "none",
 			args:     []string{"（不收位置参数 —— 仓根由 `--root <仓根>` 给）"},

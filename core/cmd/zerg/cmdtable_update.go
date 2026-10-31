@@ -14,7 +14,7 @@ func cmdtable_update() []*command {
 			machine: machineHostName,
 			// ★ Q-129：`--check` 是**只读**档（不下载、不构建、不换件 ⇒ 不入危险档），与换件那条
 			//   D3 路径**同一条命令两档**（先例：`dev proposal` 整条登 D2、`new` 才 fail-closed）。
-			summary: "源码式自更新（危险 D3 · 本版未开放）；`--check` 只读：查有无新版（不下载不换件）",
+			summary: "源码式自更新（本版未开放 · 危险 D3）；`--check` 只读：查有无新版（不下载不换件）",
 			usage:   "zerg update [--check | --node <机> --confirm=<主机名> --yes [--dry-run]] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"主机名"},

@@ -13,7 +13,7 @@ func cmdtable_doctor() []*command {
 		{
 			path:    []string{"doctor"},
 			kind:    "DoctorCheck",
-			summary: "环境自检（本机项 + 主控可达）· 逐项判定词",
+			summary: "做环境自检、体检：查本机项 + 主控可达（环境检查逐项给定判词）",
 			usage:   "zerg doctor [--json <字段>]",
 			fields:  []string{"name", "verdict", "detail", "advice", "artifact_commit", "source_head", "bin_perms", "signature", "digest_dialect"},
 			// ★ 缺口 GAP-20260927-200（批⑤ · 2026-10-13）：`credential_consistency`（凭据一致性判词）走**可选字段层**。
@@ -29,7 +29,7 @@ func cmdtable_doctor() []*command {
 			//   ✗ 不把任何具体机型名写进命令面（公开面不许有机型名字面量）。
 			path:     []string{"doctor", "node"},
 			kind:     "DoctorNode",
-			summary:  "目标机只读体检（版本/sha · 单元 · 端口 · 模型/卵 · 磁盘 —— 一条只读探针 · ✗ 不写盘/不改服务/不提权；读不到的格照实标「未接」· 机名缺省取本机）",
+			summary:  "做机器体检：看那台机正常吗（只读：版本/sha · 单元 · 端口 · 模型/卵 · 磁盘 —— 一条只读探针 · 不写盘/不改服务/不提权；读不到的格标「未接」· 机名缺省取本机）",
 			usage:    "zerg doctor node [--machine <机>]",
 			arity:    "none",
 			endpoint: "",

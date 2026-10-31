@@ -29,7 +29,7 @@ func cmdtable_chat() []*command {
 		{
 			path:    []string{"chat"},
 			kind:    "Chat",
-			summary: "对话正门：**裸跑按 TTY 分流**（有 TTY ⇒ 进交互 REPL · 无 TTY ⇒ 退 2 ＋ 提示）· 19 条子命令见下行（§5.5 ①）",
+			summary: "聊天、对话的入口（管会话也走这一族）：裸跑按 TTY 分流（有 TTY ⇒ 进交互 REPL · 无 TTY ⇒ 退 2 + 提示）· 7 条子命令见下行（§5.5 ①）",
 			usage:   "zerg chat [--session <会话id> | --new] [<子命令>]",
 			arity:   "any",
 			args:    []string{"子命令（裸跑 = 交互 REPL · 无 TTY ⇒ 退 2）"},
@@ -39,7 +39,7 @@ func cmdtable_chat() []*command {
 			path:     []string{"chat", "new"},
 			kind:     "ChatNew",
 			summary:  "新建一个对话会话（人类正门的起手式 · `POST /api/chat/sessions` · §5.1 第 1 行）",
-			usage:    "zerg chat new [--model 名] [--title 题] [--source 名] [--json <字段>]",
+			usage:    "zerg chat new [--model 名] [--title 题] [--source 名] [--machine <机>] [--json <字段>]",
 			arity:    "none",
 			fields:   chatNewFields,
 			endpoint: "POST /api/chat/sessions",
@@ -48,7 +48,7 @@ func cmdtable_chat() []*command {
 		{
 			path:     []string{"chat", "ls"},
 			kind:     "ChatLs",
-			summary:  "列会话（`GET /api/chat/sessions`；归档默认隐藏 · `--archived` 含 · §5.1 第 2 行）",
+			summary:  "列会话列表：聊过哪些会话（`GET /api/chat/sessions`；归档默认隐藏 · `--archived` 含 · §5.1 第 2 行）",
 			usage:    "zerg chat ls [--archived] [--source 名] [--limit N] [--offset N] [--json <字段>]",
 			arity:    "none",
 			fields:   chatLsFields,
@@ -69,7 +69,7 @@ func cmdtable_chat() []*command {
 		{
 			path:     []string{"chat", "show"},
 			kind:     "ChatShow",
-			summary:  "读回会话与消息（`GET /{id}` · `--window <mid>` 走 `GET /{id}/window` 召回窗口 · §5.1 第 4 行）",
+			summary:  "看聊天记录、读会话消息（`GET /{id}` · `--window <mid>` 走 `GET /{id}/window` 召回窗口 · §5.1 第 4 行）",
 			usage:    "zerg chat show [<id>] [--session <id>] [--last] [--last-in-cwd] [--limit N] [--window <mid>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"会话 id（完整 id · 可省 —— 与 `--session`/`--last` 三选一）"},
@@ -80,7 +80,7 @@ func cmdtable_chat() []*command {
 		{
 			path:     []string{"chat", "abort"},
 			kind:     "ChatAbort",
-			summary:  "中断运行中的轮次（`POST /{id}/abort`；已流出内容由服务端落库附「已中断」· §7.4）",
+			summary:  "中断运行中的轮次（打断它、停下这轮：`POST /{id}/abort`；已流出内容由服务端落库附「已中断」· §7.4）",
 			usage:    "zerg chat abort <id> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"会话 id（完整 id）"},
@@ -91,7 +91,7 @@ func cmdtable_chat() []*command {
 		{
 			path:     []string{"chat", "steer"},
 			kind:     "ChatSteer",
-			summary:  "生成中插话（`POST /{id}/steer` · 挂**下一次工具结果**；`turn_running=false` ⇒ 服务端不入库 · `O-4`）",
+			summary:  "插话：生成中补一句、纠偏（`POST /{id}/steer` · 挂下一次工具结果；`turn_running=false` ⇒ 服务端不入库 · `O-4`）",
 			usage:    "zerg chat steer <id> <文字> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"会话 id（完整 id）", "插话文字"},
@@ -102,7 +102,7 @@ func cmdtable_chat() []*command {
 		{
 			path:     []string{"chat", "rm"},
 			kind:     "ChatRm",
-			summary:  "删会话（**写面 fail-closed**：`--dry-run` 出计划件 · 缺 `--yes` ⇒ 2 · `DELETE /{id}` · §5.1 第 7 行）",
+			summary:  "删会话、删掉聊天（写面 fail-closed：`--dry-run` 出计划件 · 缺 `--yes` ⇒ 2 · `DELETE /{id}` · §5.1 第 7 行）",
 			usage:    "zerg chat rm <id> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"会话 id（完整 id）"},
@@ -133,7 +133,7 @@ func cmdtable_chat() []*command {
 		{
 			path:    []string{"chat", "alias", "set"},
 			kind:    "ChatAliasSet",
-			summary: "登记会话别名（名字 → 完整会话 id · 落 `<状态目录>/chat-aliases.json` · 写走**独占文件锁**）",
+			summary: "给会话起名：登记会话别名（起名后用别名代替完整会话 id · 落 `<状态目录>/chat-aliases.json` · 写走独占文件锁）",
 			usage:   "zerg chat alias set <名> --session <会话id> [--json <字段>]",
 			arity:   "any",
 			args:    []string{"别名（非空 · ≤64 字符 · ✗ 不含空白/控制字符）"},

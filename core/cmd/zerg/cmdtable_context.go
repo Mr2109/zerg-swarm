@@ -30,7 +30,7 @@ func cmdtable_context() []*command {
 		{
 			path:     []string{"context", "stats"},
 			kind:     "ContextStats",
-			summary:  "只读：卸载面与审计面的读数（件数 / 字节 / 事件数 · `--json` 闭集四字段）",
+			summary:  "看上下文占用：卸载了多少（只读：卸载面与审计面读数 件数 / 字节 / 事件数 · `--json` 四格固定）",
 			usage:    "zerg context stats [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数）"},
@@ -58,7 +58,7 @@ func cmdtable_context() []*command {
 			path:     []string{"context", "set-port"},
 			machine:  machineNodeName,
 			kind:     "ContextSetPort",
-			summary:  "改机器名册（`~/.zerg/contexts/<档>.yaml` 的 `nodes:`）里某台机**现成的** `port:`（先校验后写 · `--dry-run` 先行 · 真写要 `--confirm=<机器名>` + `--yes` · 写完读回再校 · 任一步不过 ⇒ 回滚）—— host/port/os/kind 的唯一写入口",
+			summary:  "改端口：改机器名册（`~/.zerg/contexts/<档>.yaml` 的 `nodes:`）里某台机现成的 `port:`（机器端口先校验后写 · `--dry-run` 先行 · 真写要 `--confirm=<机器名>` + `--yes` · 写完读回再校 · 任一步不过 ⇒ 回滚）—— host/port/os/kind 的唯一写入口",
 			usage:    "zerg context set-port --node <机器名> --port <端口> [--context <档名>] --confirm=<机器名> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名（--node：`nodes:` 段的一级键）", "端口（--port：1..65535）"},

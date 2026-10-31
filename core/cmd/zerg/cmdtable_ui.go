@@ -16,7 +16,7 @@ func cmdtable_ui() []*command {
 		{
 			path:     []string{"ui", "i18n"},
 			kind:     "I18n",
-			summary:  "i18n 门禁（四道门 G1..G4 · 脚本退多少命令面退多少）",
+			summary:  "做国际化检查、跑 i18n 门（四道门 G1..G4 · 脚本退多少命令面退多少）",
 			usage:    "zerg ui i18n [--json <字段>]",
 			fields:   []string{"rc", "verdict"},
 			endpoint: "",
@@ -28,7 +28,7 @@ func cmdtable_ui() []*command {
 		// （连退码也不改写）—— ✗ 不重写真搬体里任何一段。纯分析工具 · 无自动调用者 ⇒ 排末。
 		{
 			path:        []string{"ui", "i18n-audit"},
-			summary:     "i18n 中文字面量审计（纯分析工具 · 落点走 `ZERG_I18N_AUDIT_OUT` · 底层 = `i18n_audit.go` 真搬体 · 命令面只转发不翻译）",
+			summary:     "做 i18n 中文字面量审计、查漏翻（纯分析工具 · 落点走 `ZERG_I18N_AUDIT_OUT` · 底层 = `i18n_audit.go` 真搬体 · 命令面只转发不翻译）",
 			usage:       "zerg ui i18n-audit [classify|keys|all]",
 			arity:       "any",
 			args:        []string{"模式（classify/keys/all · 缺省 all · 旗标逐字来自真搬体 · 原样透传）"},

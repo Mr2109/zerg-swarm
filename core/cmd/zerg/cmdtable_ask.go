@@ -14,7 +14,7 @@ func cmdtable_ask() []*command {
 		{
 			path:     []string{"ask"},
 			kind:     "Ask",
-			summary:  "问一次推理、**不落任务队列**（`task submit` 的对偶）· 能力筛是硬筛",
+			summary:  "问一次推理、直接问模型（不落任务队列 · 与 `task submit` 对偶 · 能力筛是硬筛）",
 			usage:    "zerg ask <提示> [--capability 名]… [--prefer 名]… [--model 名] [--node 名]… [--min-ctx n] [--min-mem-gb n] [--dry-run] [--timeout 时长] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"提示（一句话）"},

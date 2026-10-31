@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -697,6 +698,11 @@ func zergBinaryPath() (string, error) {
 func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 	cmdStr, _ := args["command"].(string)
 	if why := zergCmdVerdict(cmdStr); why != "" {
+		// ★ 2026-10-31（诊断探针 · 不改判定）：拒执时留一行**原文**。
+		//   为什么需要它：小模型写坏的命令到底长什么样（尾巴漏引号 / 整体被引号包住 / 掉前缀），
+		//   三种形态对应完全不同的修法，只看「引号未闭合」这句结论无法定因。
+		//   ✗ 它只记不发：判定一条不改，拒执照旧。
+		log.Printf("[zergcmd] 拒执原文=%q 原因=%s", cmdStr, why)
 		return "", errors.New(why)
 	}
 	argv, err := splitZergArgv(strings.TrimSpace(cmdStr))

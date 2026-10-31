@@ -28,7 +28,7 @@ func cmdtable_sched() []*command {
 		{
 			path:     []string{"sched", "pause"},
 			kind:     "SchedPause",
-			summary:  "暂停派活（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · **在跑的不动** —— 要停在跑的走 task terminate）",
+			summary:  "暂停派活：别再派新活（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 在跑的不动 —— 要停在跑的走 `task terminate`）",
 			usage:    "zerg sched pause [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数）"},
@@ -41,7 +41,7 @@ func cmdtable_sched() []*command {
 		{
 			path:     []string{"sched", "resume"},
 			kind:     "SchedResume",
-			summary:  "恢复派活（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 回到设定并发并立即派发积压）",
+			summary:  "恢复派活：继续派（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 回到设定并发并立即派发积压）",
 			usage:    "zerg sched resume [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数）"},
@@ -54,7 +54,7 @@ func cmdtable_sched() []*command {
 		{
 			path:     []string{"sched", "set"},
 			kind:     "SchedSet",
-			summary:  "设并发上限（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 非负整数 N 走位置参数）",
+			summary:  "设并发上限：定几路（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 非负整数 N 走位置参数）",
 			usage:    "zerg sched set <N> [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"并发上限 N（非负整数）"},

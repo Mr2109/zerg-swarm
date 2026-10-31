@@ -75,7 +75,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "record", "verify"},
 			kind:     "ModelRecordVerify",
-			summary:  "校验一条模型登记记录（标准 §三）是否符合标准（只读）：`--integrity` 额外核对 files[] 与磁盘件（流式 sha256 + 大小）· `--in-place` 核「记录位置与身份是否自洽」（阶段 1 廉价篡改检出 · 不做签名 · 不代表权重可信）",
+			summary:  "验档案：看记录合规（校验一条模型登记记录是否符合标准 §三 · 只读）：`--integrity` 额外核对 files[] 与磁盘件（流式 sha256 + 大小）· `--in-place` 核记录位置与身份是否自洽（阶段 1 廉价篡改检出 · 不做签名 · 不代表权重可信）",
 			usage:    modelRecordVerifyUsage,
 			arity:    "any",
 			args:     []string{"记录件路径（`--in-place` 档可给记录目录）"},
@@ -111,7 +111,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "put"},
 			kind:     "ModelPut",
-			summary:  "把本机模型文件推到目标机指定位置（写面；--dry-run 只看计划；缺 --yes 退 2；发前发后双侧 sha256 对拍）",
+			summary:  "推模型：把模型的本地件拷到那台机的显式落点（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）：传输复用 `dplSSH` + rsync · 落点必须显式给 `--to <路径>`（不猜默认）· 发前本机 sha256 ⟷ 对端回读双侧比对，不一致 ⇒ 退 1",
 			usage:    "zerg model put <模型@机> --to <路径> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"对象（模型@机 · 例 example-35b-v2@Mr2109）", "落点（--to：目标机上的**显式**路径）"},
@@ -137,7 +137,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "stop"},
 			kind:     "ModelStop",
-			summary:  "停模型（D3 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<模型 id>`/`--yes` ⇒ 2 · 幂等优先：已停不报 500）",
+			summary:  "停模型：把模型卸下（D3 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<模型 id>`/`--yes` ⇒ 2 · 幂等优先：已停不报 500）",
 			usage:    "zerg model stop <模型 id> [--dry-run | --confirm=<模型 id> --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"模型 id"},
@@ -150,7 +150,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "start"},
 			kind:     "ModelStart",
-			summary:  "起模型（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）",
+			summary:  "起模型：把它加载起来（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）",
 			usage:    "zerg model start <模型 id> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"模型 id"},
@@ -213,7 +213,7 @@ func cmdtable_model() []*command {
 		{
 			path:     []string{"model", "set"},
 			kind:     "ModelSet",
-			summary:  "改名册件（`gateway/fleet.yaml`）里**点准的那一条**的字段（`--set k=v` · 保序原位改 · 其余字段逐字保留 · `--dry-run` 先行 · 真写要 `--yes` · 写完读回再校 · 任一步不过 ⇒ 回滚）——字段名闭集，无名键 / 列表值 / 值域不合 ⇒ 退 2（不猜）",
+			summary:  "改模型字段、改模型配置（`gateway/fleet.yaml` 里点准的那一条 · `--set k=v` · 保序原位改 · 其余字段逐字保留 · `--dry-run` 先行 · 真写要 `--yes` · 写完读回再校 · 任一步不过 ⇒ 回滚）—— 字段名固定取值表，无名键 / 列表值 / 值域不合 ⇒ 退 2（不猜）",
 			usage:    "zerg model set --model <模型名> --host <主机> [--file <GGUF 路径>] --set k=v [--set k=v …] --confirm <模型名> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"模型名（--model：`models:` 段的键/块名）", "主机（--host：要改那条的 `host:`）"},

@@ -11,7 +11,7 @@ func cmdtable_dev() []*command {
 	return []*command{
 		{
 			path:    []string{"dev", "release"},
-			summary: "发布候选件（危险 D3 · 本版未开放）",
+			summary: "出发布候选件、准备上线（危险 D3 · 本版未开放）",
 			usage:   "zerg dev release --candidate <候选 id> --confirm=<候选 id> --yes [--dry-run]",
 			arity:   "any",
 			args:    []string{"候选 id"},
@@ -20,7 +20,7 @@ func cmdtable_dev() []*command {
 		},
 		{
 			path:    []string{"dev", "rollback"},
-			summary: "回滚（危险 D3 · 本版未开放）",
+			summary: "回滚：退回上一版（危险 D3 · 本版未开放）",
 			usage:   "zerg dev rollback [--to <目标>] --confirm=<候选 id> --yes [--dry-run]",
 			arity:   "any",
 			args:    []string{"候选 id"},
@@ -30,7 +30,7 @@ func cmdtable_dev() []*command {
 		{
 			path:    []string{"dev", "proposal"},
 			kind:    "Proposal",
-			summary: "提案件通道：只产出可审查物（new/list/show/check/revise），目标须回指既有编号，判据须可机检，check --deep 真跑每条判据；提出不等于批准",
+			summary: "立提案、提个方案：只产可审查物（new|list|show|check|revise）· 目标必须回指既有编号 · 检查命令必须可机检 · `check --deep` 真跑每件检查（报 rc 与命中数）· 提 ≠ 批（subject/approver 两对字段）· 作废 `--retract/--void <提案 id>`（打作废标记 · 号不复用 · 写审计一行）",
 			usage:   "zerg dev proposal new --title <题（必填）> --target <待办编号（必填 · 只收 D/E/F/G 族编号 · 逐条闭集真源 core/internal/contract/dev-targets.json）> --goal <目标（必填）> --evidence <出处（必填 · 至少一条）—— 两类：① **id 形状**（首部 `GAP-…` / `DEV-…`，如 `GAP-YYYYMMDD-NN`）须**在册**（缺口账 / 在册提案件里查得到）—— 查不到 ⇒ 退码 2「出处 … 在缺口账 / 在册件里查不到 ⇒ 不给结论」；② **描述性证据**（无前缀自由文本）直接收，不要求在册> --rollback <退点件（必填 · 仓外整件路径 —— 退建议照它核 sha256 取改前态；路径形的退点（绝对 / 带目录分隔符）在提案这一步就要求**现读可得**（读不到 / 是目录 ⇒ 当场退 2），非路径形的「方式」文本才留到退建议那一步判）> --criterion <判据（必填 · 一条首词是 zerg、本版真跑得动的命令）> [--criterion-new <前瞻判据（可选 · 一条首词是 zerg、本版**还跑不动**的命令形态 ⇒ 显式标前瞻；本版已能真跑的命令写 --criterion）>] [--by <提出者>] [--file <要改的件（仓内相对路径 —— 与 --rollback 收的**仓外**整件路径是两套口径 · 别混）>]… [--subject <提出者>] [--subject-kind human|ai|egg|ci] [--egg-id <卵 id>] [--approver <批准者>] [--approver-kind human] [--batch <件.json（可机读批量档 · 一次建多枚 · 逐格走单片档同一条闸 · 与单片旗标互斥）>] [--from-file <件.json（单片档 · 读一枚 JSON 对象 = 一片提案的字段 · 与单片旗标互斥）>] [--add-file <路径（仓内相对 · 可重复 · 补进既有提案的 files[]）>…（revise 补件） [--retract <提案 id> | --void <提案 id> --reason <理由>（作废档：打作废标记 · 号不复用 · 落审计一行）] [--json <字段>] [--dry-run | --yes] —— ★ 自由文本字段（题/目标/出处/判据/退点）含反引号或 `$` 时：请用**单引号**包裹、或改走 --from-file <件>；**双引号会被 shell 先展开**（丢字符/误执行）",
 			arity:   "any",
 			args:    []string{"动作：new | list | show | check | revise", "提案 id（show/check/revise 才要 · `--retract`/`--void` 也点名它）"},
@@ -48,7 +48,7 @@ func cmdtable_dev() []*command {
 		{
 			path:    []string{"dev", "edit"},
 			kind:    "DevEdit",
-			summary: "受控写入：只改**提案声明过**的件（越界写 ⇒ 2）· 默认干跑 · 一行一事件的审计（写不进审计就不改件）",
+			summary: "改文件、落改动（受控写入：只改提案声明过的件，越界写 ⇒ 2 · 默认干跑 · 一行一事件的审计，写不进审计就不改件）",
 			usage:   "zerg dev edit --proposal <提案 id> --file <仓内相对路径> (--from <件> | --replace <件：补丁 JSON 数组 [{\"old\":…,\"new\":…}] —— 逐格精确替换 · 每格 old 必须在目标件里**恰好命中 1 次**（0 次或多次 ⇒ 拒执 2）> | --replace-inline <同一形态的内联 JSON 串 —— **直给，不必先落件**（缺口 GAP-20261018-22） | --replace-inline-b64 <同一 JSON 的 base64 形态 —— 绕开对话层字符扫描，缺口 GAP-20261018-24>) [--base <件路径|HEAD|sha>] [--by <谁>] [--allow-cross-root <理由>] [--allow-sibling-repo <名>] [--literal-text] [--json <字段>] [--dry-run | --confirm=<本机名> --yes] （真写前置：一枚**人签批准件** <状态目录>/approvals/dev_edit.json —— 由 `zerg approve new --tool dev_edit` 签出 · `zerg approve ls` 可查现状；无件 / 手写件 / 它的 scope 不含本件 ⇒ 一律拒（退 2）；--dry-run 那一态不需要它；`--base` 只与 `--replace` 合用：用**基线内容**当匹配基（`HEAD`=该件的已提交版 · `sha`=某提交版 · 其它=当作仓外前态件路径读），并把基线作为审计的 before ⇒ 已改盘的件可**回放**；回放结果必须与现盘件逐字节相同、否则拒执 2）" + devEditDryRunOnlyNote,
 			arity:   "any",
 			args:    []string{"提案 id（--proposal）", "要改的件（--file · 必须在提案的 files[] 里）"},
@@ -65,7 +65,7 @@ func cmdtable_dev() []*command {
 		{
 			path:     []string{"dev", "reclaim"},
 			kind:     "DevReclaim",
-			summary:  "**直写补正门**：给被非正门直写的件补审计链（真前态 = 审计末行 after 回盘 → 调既有 `dev edit --from` 净零重落 · 核 sha 逐字同 · 盘上内容逐字节不变）",
+			summary:  "补审计、补记录（直写补正入口）：给被非入口直写的件补审计链（真前态 = 审计末行 after 回盘 → 调既有 `dev edit --from` 净零重落 · 核 sha 逐字同 · 盘上内容逐字节不变）",
 			usage:    "zerg dev reclaim <仓内相对件>… --proposal <提案 id> [--pre <件>=<仓外前态件>]… [--by <谁>] [--json <字段>] [--dry-run | --confirm=<本机名> --yes]",
 			arity:    "any",
 			args:     []string{"要补正的件（仓内相对路径 · 可多给）"},

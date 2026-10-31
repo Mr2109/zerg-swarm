@@ -38,7 +38,7 @@ func cmdtable_sandbox() []*command {
 		{
 			path:        []string{"sandbox", "verify"},
 			layer:       "host",
-			summary:     "验沙箱两态：空间内能通信、出网被拦（底层只调 scripts/sandbox-probes/verify-two-states.py，命令层不重写逻辑）",
+			summary:     "验沙箱：验两态门禁（断言A 空间内通信可用 + 断言B 出网被拦 · 底层只调 `scripts/sandbox-probes/verify-two-states.py`，命令面不重写逻辑）",
 			usage:       "zerg sandbox verify [--wall <茧壁二进制> | --self-test]",
 			arity:       "any",
 			args:        []string{"旗标与退码逐字来自 scripts/sandbox-probes/verify-two-states.py（原样透传 · 含 --wall / --self-test）"},
@@ -49,7 +49,7 @@ func cmdtable_sandbox() []*command {
 		{
 			path:        []string{"sandbox", "negctl"},
 			layer:       "host",
-			summary:     "两态门禁的负例活体控制（四条必须 rc=2 · 底层只调 scripts/sandbox-probes/negctl-two-states.sh —— 命令面不重写逻辑）",
+			summary:     "做负例控制：跑该失败的那几条（两态门禁的负例活体控制 · 四条必须 rc=2 · 底层只调 `scripts/sandbox-probes/negctl-two-states.sh`，命令面不重写逻辑）",
 			usage:       "zerg sandbox negctl",
 			arity:       "any",
 			args:        []string{"旗标与退码逐字来自 scripts/sandbox-probes/negctl-two-states.sh（原样透传）"},

@@ -21,7 +21,7 @@ func cmdtable_route() []*command {
 			kind: "RoutePin",
 			// ★ 字段表必须写成 `[]string{…}` **字面量** —— 与 `net probe` / `publish tree has`
 			//   / `ci green` 三条**同一条纪律**（契约脚本的 `FIELDS_RE` 只认字面量）。
-			summary: "把**某个模型**钉到**某台机器**上（带 TTL 的覆盖表 · 命中即用 · 撤回一行 `route unpin`）",
+			summary: "钉模型到机器：指定走哪台（带 TTL 的覆盖表 · 命中即用 · 撤回一行 `route unpin`）",
 			usage:   "zerg route pin --model <模型> --machine <机器> --ttl <时长> [--by <谁>] [--note <…>] [--dry-run | --yes] [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（无位置参数：模型走 `--model`、机器走 `--machine`）"},
@@ -37,7 +37,7 @@ func cmdtable_route() []*command {
 		{
 			path:    []string{"route", "ls"},
 			kind:    "RouteLs",
-			summary: "看覆盖表现在钉着什么（**只读**：不碰盘、不探主控、零网络 · 过期行也显出来）",
+			summary: "看覆盖表、路由现在钉着什么（只读：不碰盘、不探主控、零网络 · 过期行也显出来）",
 			usage:   "zerg route ls [--model <模型>] [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（无位置参数：过滤走 `--model`）"},

@@ -23,7 +23,7 @@ func cmdtable_gateway() []*command {
 			danger:  &dangerSpec{dangerD2, "（网关开关）", "网关断路开关（`--reset` 重置熔断 ⇒ 重新放流量 · `POST /api/gateway/breakers/reset`）", "GAP-20261005-38 · 同族先例 core reload（D2）· §三 C 族", false, dangerScopeRemote},
 			opened:  true,
 			kind:    "GatewayBreakers",
-			summary: "网关断路开关（D2 写面 · `--reset` 要 `--yes`）",
+			summary: "看或复位断路开关、熔断（网关 · D2 写面 · `--reset` 要 `--yes`）",
 			usage:   "zerg gateway breakers [--reset] [--dry-run | --yes]",
 			run:     cmdHazardWrite,
 		},

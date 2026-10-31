@@ -175,7 +175,7 @@ func BuildHermesToolPrompt(rt *ToolRuntime) string {
 	b.WriteString("\n\n# 工具调用（Hermes Function Calling 标准）\n")
 	b.WriteString("你是函数调用 AI。以下是可用工具（<tools> 内 JSON schema 定义）:\n")
 	b.WriteString("<tools>\n" + string(schemaJSON) + "\n</tools>\n\n")
-	b.WriteString("每次函数调用输出一个 JSON 对象（函数名+参数）——包在 <tool_call></tool_call> XML 标签内:\n")
+	b.WriteString("每次函数调用输出一个 JSON 对象（函数名+参数）——包在 <tool_call></tool_call> XML 标签内；多条独立调用 = 写多个 <tool_call> 标签（每个标签内恰好一个 JSON 对象，✗ 不要把多条塞进同一个标签）:\n")
 	b.WriteString("{" + callSchema + "}\n")
 	b.WriteString("格式（name/arguments 必填，arguments 内参数按 schema 必填、不可为空）:\n")
 	// ★ GAP-20261017-09：示例改成 zerg（旧示例用 read 工具——那个工具已从对话工具面撤下，照抄必被 rc=2 拒执）。

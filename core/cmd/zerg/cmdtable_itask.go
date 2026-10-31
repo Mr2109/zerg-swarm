@@ -22,7 +22,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "state"},
 			kind:     "InternalTaskState",
-			summary:  "看内部任务引擎状态（来源 /api/internal-tasks/state）",
+			summary:  "看引擎状态：在跑吗（数据来自 `/api/internal-tasks/state`）",
 			usage:    "zerg itask state [--json <字段>]",
 			fields:   []string{"note", "state"},
 			endpoint: "GET /api/internal-tasks/state",
@@ -40,7 +40,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "interval"},
 			kind:     "InternalTaskInterval",
-			summary:  "周期现值（只读面；写面 `itask interval set` 已开放 · 见下条三格）",
+			summary:  "看周期现值：多久跑一次（只读；写面 `itask interval set` 已开放 · 见下条三格）",
 			usage:    "zerg itask interval [--json <字段>]",
 			fields:   []string{"intervals", "note", "state"},
 			endpoint: "GET /api/internal-tasks/intervals",
@@ -49,7 +49,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "interval", "set"},
 			kind:     "InternalTaskIntervalSet",
-			summary:  "设内部任务周期（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 给 `all` 则逐条设）",
+			summary:  "设周期、改频率：设内部任务多久跑一次（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 给 `all` 则逐条设）",
 			usage:    "zerg itask interval set <任务|all> --hours N [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"任务 id（照 `itask ls` 的 id 那一格，或 `all` 逐条设）"},
@@ -75,7 +75,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "start"},
 			kind:     "InternalTaskStart",
-			summary:  "起内部任务引擎（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）",
+			summary:  "起引擎：开后台上报（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）",
 			usage:    "zerg itask start [--dry-run | --yes] [--json <字段>]",
 			fields:   []string{"message", "state"},
 			danger:   &dangerSpec{dangerD2, "（群级：开关不分机）", "让内部任务引擎开始按周期跑（会自动占机器与模型槽）", "§7.1 P8 · §5.1 POST /api/internal-tasks/start · 开工单 T-49 · 同族写面先例 `itask stop`（D2）", true, dangerScopeRemote},
@@ -86,7 +86,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "stop"},
 			kind:     "InternalTaskStop",
-			summary:  "停内部任务引擎（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 写**持久化**的用户意图 `stopped=true`）",
+			summary:  "停引擎：关掉上报，停内部任务引擎（D2 写面 · `--dry-run` 零副作用 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · 写持久化的用户意图 `stopped=true`）",
 			usage:    "zerg itask stop [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
 			fields:   []string{"message", "state"},
 			danger:   &dangerSpec{dangerD2, "本机名", "让内部任务引擎停下（把**持久化**的用户意图 `stopped` 置 true —— 周期/空闲触发都**不再起新的**内部任务；**在跑的这一轮不动**）—— 可逆：再起引擎即回原态", "§7.1 P8 · §5.1 POST /api/internal-tasks/stop · 开工单 T-49 · 同族写面先例 `sched pause`（D2 + --confirm + --yes）", true, dangerScopeRemote},
@@ -97,7 +97,7 @@ func cmdtable_itask() []*command {
 		{
 			path:     []string{"itask", "run"},
 			kind:     "InternalTaskRun",
-			summary:  "手动跑一条内部任务（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 绕过它的冷却）",
+			summary:  "跑一次：手动跑一次内部任务、立刻跑（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 绕过它的冷却）",
 			usage:    "zerg itask run <任务 id> [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"任务 id"},

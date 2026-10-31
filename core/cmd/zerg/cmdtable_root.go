@@ -12,7 +12,7 @@ func cmdtable_root() []*command {
 		{
 			path:    []string{"root"},
 			kind:    "RepoRoot",
-			summary: "印仓根（人面一行）· `--json` 给 {root, via}（via = env / 可执行件上溯 / cwd 上溯）",
+			summary: "印仓根：告诉你仓库在哪（人面一行）· `--json` 给 {root, via}（via = env / 可执行件上溯 / cwd 上溯）",
 			usage:   "zerg root [--json <字段>]",
 			fields:  []string{"root", "via"},
 			run:     cmdRoot,

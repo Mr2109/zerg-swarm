@@ -47,7 +47,7 @@ func cmdtable_resource() []*command {
 			danger:  &dangerSpec{dangerD2, "资源 id", "解钉资源（去掉不可回收标记 · `POST /api/resources/unpin`）—— 可逆：再 `resource pin` 即回原态", "GAP-20261005-38 · 同族先例 task cancel（D2）· §三 H 族", false, dangerScopeRemote},
 			opened:  true,
 			kind:    "ResourceUnpin",
-			summary: "解钉资源（D2 写面 · --dry-run 零副作用 · 缺 --yes ⇒ 2）",
+			summary: "解钉资源、释放占用（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）",
 			usage:   "zerg resource unpin <资源 id> [--dry-run | --yes]",
 			arity:   "any",
 			args:    []string{"资源 id"},

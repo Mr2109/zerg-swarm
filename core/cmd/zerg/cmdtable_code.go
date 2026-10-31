@@ -46,7 +46,7 @@ func cmdtable_code() []*command {
 		{
 			path:     []string{"code", "diff"},
 			kind:     "CodeDiff",
-			summary:  "按件与 HEAD 的差（只读 · 手搓 `git diff` 的替身；`--stat` 另附整段差异统计）",
+			summary:  "看差异：看改了什么（按件与 HEAD 的差 · 只读 · 替手搓 `git diff`；`--stat` 另附整段差异统计）",
 			usage:    "zerg code diff <件> [--stat] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"件（仓相对路径）"},

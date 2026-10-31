@@ -213,6 +213,13 @@ func (s *ChatStore) init() error {
 		}
 	}
 	// 新列索引（迁移后创建——旧表先 ALTER 加列再建索引——P4-32）
+	// ★ 2026-10-31：会话钉机 —— sessions 加 machine（空 = 不钉）。幂等：已加过就跳过。
+	//   放在版本闸之外：老库 version 已等于 schemaVersion，那股分支不会进来。
+	if !s.hasColumn("sessions", "machine") {
+		if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN machine TEXT DEFAULT ''"); err != nil {
+			return fmt.Errorf("chat: 迁移 machine 失败: %w", err)
+		}
+	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {
 		return fmt.Errorf("chat: 建 source 索引失败: %w", err)
 	}

@@ -19,7 +19,7 @@ func cmdtable_swap() []*command {
 			path:        []string{"swap", "core"},
 			danger:      &dangerSpec{dangerD3, "换件目标", "真换生产件（会动生产 `bin/` 并重启 launchd / UI 进程 —— 不可逆动作的邻居）—— 底层脚本当前**只报告档**（真换件 `--swap` 一律 rc=2 零副作用）", "GAP-20261005-39 · 同族先例 core restart / agent restart（D3）· A档批1 换件面（A2/A3 回执 §四 待 S6 补）", false, dangerScopeSystem},
 			opened:      true,
-			summary:     "主控换件（★事故面 · 真搬 · 行为落 Go —— 不再 exec scripts/build/zerg-swap-core.sh）",
+			summary:     "换主控：换核心件（★事故面 · 真搬 · 行为落 Go —— 不再 exec `scripts/build/zerg-swap-core.sh`）",
 			usage:       "zerg swap core [--help | --self-test-rollback] [--dry-run | --yes]",
 			arity:       "any",
 			args:        []string{"旗标与退码逐档照 scripts/build/zerg-swap-core.sh（真搬 · 原件退役后逐字同）"},

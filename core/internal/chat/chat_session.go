@@ -39,21 +39,33 @@ type Session struct {
 	ParentTaskID    string  `json:"parent_task_id,omitempty"`
 	Source          string  `json:"source"`
 	ParentSessionID string  `json:"parent_session_id,omitempty"`
+	// Machine —— 本会话钉在哪台机器上跑（空 = 不钉，走默认择优）。
+	// ★ 2026-10-31 Mr2109 定：对话要能指定设备模型；全局 route pin 一个模型只能钉一台，
+	//   会话级这一层才能「A 会话跑 Mr2109、B 会话跑 edge-node」。
+	Machine string `json:"machine,omitempty"`
 }
 
 // CreateSession — 新建会话（P4-32: 新格式 ID chat_YYYYMMDD_HHMMSS_6hex——ULID 思想 + CSPRNG 随机后缀）
 // source: 会话来源（desktop/cron/agent/api……）; parentSessionID: 压缩分裂谱系/分支父会话
 func (s *ChatStore) CreateSession(model, source, parentSessionID, title string) (*Session, error) {
+	return s.CreateSessionPinned(model, source, parentSessionID, title, "")
+}
+
+// CreateSessionPinned — 与 CreateSession 同语义，外加「钉哪台机」。
+// ★ 2026-10-31：单独开一个方法而**不动 CreateSession 的签名** —— 后者有 55 处测试调用，
+//
+//	改签名会把一整批不相干的判据一起改红；这里只多一个参数、老调用点零改动。
+func (s *ChatStore) CreateSessionPinned(model, source, parentSessionID, title, machine string) (*Session, error) {
 	id := NewSessionID()
 	t := now()
 	_, err := s.db.Exec(
-		"INSERT INTO sessions(id, title, model, created_at, last_activity_at, source, parent_session_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		id, title, model, t, t, source, parentSessionID,
+		"INSERT INTO sessions(id, title, model, created_at, last_activity_at, source, parent_session_id, machine) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		id, title, model, t, t, source, parentSessionID, machine,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("chat: failed to create session: %w", err)
 	}
-	return &Session{ID: id, Title: title, Model: model, CreatedAt: t, LastActivityAt: t, Source: source, ParentSessionID: parentSessionID}, nil
+	return &Session{ID: id, Title: title, Model: model, CreatedAt: t, LastActivityAt: t, Source: source, ParentSessionID: parentSessionID, Machine: machine}, nil
 }
 
 // NewSessionID — 生成会话 ID（chat_YYYYMMDD_HHMMSS_6hex——CSPRNG 随机后缀防预测）
@@ -74,7 +86,8 @@ func (s *ChatStore) ListSessionsArchived(limit int, offset int, includeArchived 
 	rows, err := s.db.Query(
 		`SELECT id, title, model, created_at, last_activity_at, message_count,
 		        input_tokens, output_tokens, reasoning_tokens, pinned, archived,
-		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, '')
+		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, ''),
+		        COALESCE(machine, '')
 		 FROM sessions WHERE (archived = 0 OR ?) ORDER BY last_activity_at DESC LIMIT ? OFFSET ?`,
 		includeArchived, limit, offset,
 	)
@@ -88,7 +101,7 @@ func (s *ChatStore) ListSessionsArchived(limit int, offset int, includeArchived 
 		var pinned, archived int
 		if err := rows.Scan(&se.ID, &se.Title, &se.Model, &se.CreatedAt, &se.LastActivityAt,
 			&se.MessageCount, &se.InputTokens, &se.OutputTokens, &se.ReasoningTokens,
-			&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID); err != nil {
+			&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine); err != nil {
 			return nil, fmt.Errorf("chat: failed to scan sessions: %w", err)
 		}
 		se.Pinned = pinned == 1
@@ -105,12 +118,13 @@ func (s *ChatStore) GetSession(id string) (*Session, error) {
 	err := s.db.QueryRow(
 		`SELECT id, title, model, created_at, last_activity_at, message_count,
 		        input_tokens, output_tokens, reasoning_tokens, pinned, archived,
-		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, '')
+		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, ''),
+		        COALESCE(machine, '')
 		 FROM sessions WHERE id = ?`,
 		id,
 	).Scan(&se.ID, &se.Title, &se.Model, &se.CreatedAt, &se.LastActivityAt,
 		&se.MessageCount, &se.InputTokens, &se.OutputTokens, &se.ReasoningTokens,
-		&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID)
+		&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("chat: session not found: %s", id)
 	}

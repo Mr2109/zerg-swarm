@@ -12,7 +12,7 @@ func cmdtable_propose() []*command {
 		{
 			path:     []string{"propose", "ls"},
 			kind:     "Proposal",
-			summary:  "提案清单（§3.2 propose 那条 · 与 dev proposal list 同一份清单的第二个入口）",
+			summary:  "列提案清单：看提了什么（§3.2 propose 那条 · 与 `dev proposal list` 同一份清单的第二个入口）",
 			usage:    "zerg propose ls [--state 未决|已批准|已否决] [--json <字段>]",
 			fields:   proposalFields,
 			endpoint: "",

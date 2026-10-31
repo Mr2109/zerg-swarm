@@ -12,7 +12,7 @@ func cmdtable_apply() []*command {
 		{
 			path:     []string{"apply"},
 			kind:     "Apply",
-			summary:  "**做**：只吃那一份意图件（L1 schema → L2 引用 → L3 干跑 → L4 人在环）· **校验四层已开放**；写面（真做）本版未开放 · 拒执退码 2",
+			summary:  "照单执行意图件：只吃那一份（L1 schema → L2 引用 → L3 干跑 → L4 人在环）· 四层校验已开放；写面（真做）本版未开放 · 拒执退 2",
 			usage:    "zerg apply <件> [--confirm=<目标>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"意图件路径"},

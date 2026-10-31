@@ -14,7 +14,7 @@ func cmdtable_approve() []*command {
 		{
 			path:      []string{"approve", "ls"},
 			kind:      "Approval",
-			summary:   "列人签批准件（逐件带上**验签判决**：验过 / 无签名 / 签名坏 —— 后两者不算批准）",
+			summary:   "列人签批准件：看谁批过（逐件带验签判决：验过 / 无签名 / 签名坏 —— 后两者不算批准）",
 			usage:     "zerg approve ls [--json <字段>]",
 			fields:    approveFields,
 			optFields: approveOptionalFields,
@@ -36,7 +36,7 @@ func cmdtable_approve() []*command {
 		{
 			path:    []string{"approve", "new"},
 			kind:    "ApprovalSign",
-			summary: "**人签**一枚批准件（要人在终端上敲口令；非交互会话一律拒）· 写不进即拒 · 同名不覆盖",
+			summary: "签字批准一件：人签一枚批准件（要人在终端上敲口令；非交互会话一律拒）· 写不进即拒 · 同名不覆盖",
 			usage:   "zerg approve new --tool <工具名> --by <人名> --note <理由> [--scope <范围>] [--self-test] [--json <字段>] [--dry-run | --confirm=<工具名> --yes]",
 			arity:   "any",
 			args:    []string{"工具名（--tool）", "人名（--by）"},
@@ -65,7 +65,7 @@ func cmdtable_approve() []*command {
 		{
 			path:    []string{"approve", "rotate"},
 			kind:    "ApprovalRotate",
-			summary: "**撤销/覆盖**一枚批准件（给 `--scope` = 换范围（旧件**退位**（mv 不删）+ 人签新件）；不给 = 撤销（只退位））· 要人在终端上敲 · D3",
+			summary: "撤销批准、重签：撤销或覆盖一枚批准件（给 `--scope` = 换范围（旧件退位（mv 不删）+ 人签新件）；不给 = 撤销（只退位））· 要人在终端上敲 · D3",
 			usage:   "zerg approve rotate <工具名> --by <人名> [--scope <新范围>] [--note <理由>] [--dry-run | --confirm=<工具名> --yes]",
 			arity:   "any",
 			args:    []string{"工具名（位置参数）", "人名（--by）"},

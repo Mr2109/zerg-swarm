@@ -137,7 +137,14 @@ func BuiltinSpecs() map[string]*EngineSpec {
 			Entry:   "{egg}/engine/engine/rec-mlx",
 			Serve: ServeSpec{Argv: []string{
 				"--model-dir", "{egg}", "--manifest", "{manifest}",
-				"--context-limit", "{ctx}", "--port", "{port}", "serve", "{served_model}",
+				"--context-limit", "{ctx}", "--port", "{port}",
+				// ★ 2026-10-31：**必须开工具调用**。rec 默认 grammar=none ⇒ 模型收到工具定义也不发
+				//   tool_calls，只会用自然语言回「未查到」——对话在它上面跑真实任务时一次都调不动工具。
+				// ✗ 不能用 `--grammar flint`：实测它会把参数压成它自己的形状
+				//   （`{"command":"index"}`，把 `zerg help --` 前缀吃掉）⇒ 命令面按引号/前缀拒执。
+				//   只开 `--enforce-tool-schemas` 时参数是完整正确的（`{"command":"zerg agent ls"}`）。
+				"--enforce-tool-schemas",
+				"serve", "{served_model}",
 			}},
 			// rec 没有 /health；它的 /v1/models 在只服务单模型时可能 404 ⇒ 用 tcp 档。
 			Ready:   ReadySpec{Kind: ReadyTCP, URL: "127.0.0.1:{port}", TimeoutS: 180},

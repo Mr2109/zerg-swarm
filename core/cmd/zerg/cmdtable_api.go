@@ -12,7 +12,7 @@ func cmdtable_api() []*command {
 		{
 			path:     []string{"api", "ls"},
 			kind:     "Capability",
-			summary:  "列 HTTP 能力面（来源 /api/capabilities）",
+			summary:  "列 HTTP 能力面、接口清单（数据来自 `/api/capabilities`）",
 			usage:    "zerg api ls [--json <字段>]",
 			fields:   []string{"name", "endpoint", "desc", "example"},
 			endpoint: "GET /api/capabilities",
@@ -21,7 +21,7 @@ func cmdtable_api() []*command {
 		{
 			path:     []string{"api", "openapi"},
 			kind:     "ApiPath",
-			summary:  "列 HTTP 路径表（来源 /api/openapi.json 的 paths）",
+			summary:  "列 HTTP 路径表、接口表（`/api/openapi.json` 的 paths）",
 			usage:    "zerg api openapi [--json <字段>]",
 			fields:   []string{"path", "method", "summary"},
 			endpoint: "GET /api/openapi.json",
@@ -48,7 +48,7 @@ func cmdtable_api() []*command {
 		{
 			path:     []string{"api", "serve"},
 			kind:     "ApiServe",
-			summary:  "在本机起外部接入 REST API（**常驻档**：`POST /task` 提交任务进 git 自循环 · `GET /task/{id}` 查 · `GET /capabilities` 机器可读清单 · `GET /status` 统计 · `GET /panel` 面板；缺 `ZERG_API_TOKEN` 即拒启、`--insecure` 放行并打横幅）",
+			summary:  "起接口：在本机开服务、给外部接入开 REST API（常驻档：`POST /task` 提交任务进 git 自循环 · `GET /task/{id}` 查 · `GET /capabilities` 机器可读清单 · `GET /status` 统计 · `GET /panel` 面板；缺 `ZERG_API_TOKEN` 即拒启、`--insecure` 放行并打横幅）",
 			usage:    "zerg api serve [--port <端口>] [--workdir <目录>] [--insecure]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：端口走 `--port`、工作目录走 `--workdir`）"},

@@ -12,7 +12,7 @@ func cmdtable_repo() []*command {
 		{
 			path:     []string{"repo", "status"},
 			kind:     "RepoStatus",
-			summary:  "看仓脏没脏 / HEAD 在哪 / 有没有别人在写它（手敲 git status 的替身）· `--root` 给 ≥2 次 ⇒ **多仓汇总**（一条只读命令出两仓 HEAD + 脏件数；写旗标一律拒 2）· **三态面**：行面七栏 `head/branch/path/status/untracked/mtime/sha256`，其中 `untracked` 栏只答「**未被忽略的真未跟踪**」（**件数随仓变 · 不在这里写死任何数** —— 写了就会烂；要数就现跑一条，按行面 `path` 前缀数「`untracked`=是」的行）；**被忽略**（`.gitignore` 命中）态现读**无栏** ✗",
+			summary:  "看仓脏没脏、git 状态、HEAD 在哪（手敲 `git status` 的替身）· `--root` 给 ≥2 次 ⇒ 多仓汇总（一条只读命令出两仓 HEAD + 脏件数；写旗标一律拒 2）· 行面七栏 `head/branch/path/status/untracked/mtime/sha256`，`untracked` 只答未被忽略的真未跟踪（件数随仓变，不写死）· 被忽略（`.gitignore` 命中）态现读无栏",
 			usage:    "zerg repo status [--root <仓根>] [--json <字段>]",
 			fields:   []string{"head", "branch", "path", "status", "untracked", "mtime", "sha256", "head_files"},
 			endpoint: "",
@@ -46,7 +46,7 @@ func cmdtable_repo() []*command {
 		{
 			path:     []string{"repo", "diffstat"},
 			kind:     "RepoDiffstat",
-			summary:  "报数三格机检（`原始 diff` / `增` / `减`）：三格齐 ⇒ 退 0；**只给净数（或缺任一格）⇒ 未报 ⇒ 判不了（退 2）** · 件读不到 ⇒ 判不了（退 8）· 只读",
+			summary:  "报数：增删行数三格（`原始 diff` / `增` / `减`）：三格齐 ⇒ 退 0；只给净数（或缺任一格）⇒ 未报、判不了（退 2）· 件读不到 ⇒ 判不了（退 8）· 只读",
 			usage:    "zerg repo diffstat --report <报告件> [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：报告件由 `--report <件>` 指）"},
@@ -59,7 +59,7 @@ func cmdtable_repo() []*command {
 		{
 			path:    []string{"repo", "commit"},
 			kind:    "RepoCommit",
-			summary: "提交：**按文件名逐件暂存**（禁 `git add -A`）· 或**点名单路径**（`--only <路径…>`：索引面允许非空、别人的暂存只许多不许少）· **过快速档才放行** · 禁 `--no-verify`（例外走 `--waive <步名> --reason <…>` 并进审计）",
+			summary: "提交（commit）：按文件名逐件暂存（禁 `git add -A`）· 或点名单路径（`--only <路径…>`：索引面允许非空、别人的暂存只许多不许少）· 过快速档才放行 · 禁 `--no-verify`（例外走 `--waive <步名> --reason <…>` 并进审计）",
 			usage:   "zerg repo commit --message <题> (--file <件>… | --only <路径>[ --only <路径>]… | --removed <路径>…) [--proposal <提案 id>] [--by <谁>] [--trace <id>] [--criterion <判据>] [--waive <步名> --reason <理由>] [--allow-stale-gates <一句话理由>] [--no-fast] [--json <字段>] [--dry-run] [--yes]",
 			arity:   "any",
 			args:    []string{"提交主题（--message）", "逐件点名（--file · 可重复）或点名单路径（--only · 可重复 · 可 `--only=<路径>`）"},

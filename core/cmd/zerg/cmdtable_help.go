@@ -11,7 +11,7 @@ func cmdtable_help() []*command {
 	return []*command{
 		{
 			path:    []string{"help"},
-			summary: "帮助（主题见 `zerg help <主题>`；表在 topics.go）· `--json` 给族名清单机器面（族名 + 每族动作数）",
+			summary: "看帮助：怎么用、命令说明（主题见 `zerg help <主题>`；表在 topics.go）· `--json` 给族名清单机器面（族名 + 每族动作数）",
 			usage:   "zerg help [<主题>] [--all] [--index] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"主题（可省）"},

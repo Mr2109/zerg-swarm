@@ -46,14 +46,12 @@ func cmdtable_script() []*command {
 		// 退码：0 成功 · 1 拒绝（例外类 / 目标不在闭集）· 2 用法错／不给结论（缺 `--yes`／缺 `--evidence`／
 		//   目标不在盘／真源取不到）· 14 冲突（已有同 `object` 条目）。实现在 `family_script_retire.go`。
 		{
-			path: []string{"script", "retire"},
-			kind: "ScriptRetire",
-			summary: "退场正门（**只管登记面** · ✗ 不代管 `git rm`）：把一件自研面 py/sh 登记进 `retire_ledger`" +
-				"（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 写面进审计）；例外类件 / 目标不在闭集 ⇒ 1；" +
-				"目标不在盘 / 真源取不到 ⇒ 2；已有同 `object` 条目 ⇒ 14",
-			usage: "zerg script retire <件> [--dry-run | --yes] [--evidence <出处>]… [--by <谁>] [--json <字段>]",
-			arity: "any",
-			args:  []string{"件（仓内相对路径 · " + scriptRetireClosedSetDesc + "）"},
+			path:    []string{"script", "retire"},
+			kind:    "ScriptRetire",
+			summary: "下线脚本：把一件自研面 py/sh 登记进退场台账（脚本退场唯一入口 · 只管登记面、不代管 `git rm` · D2 写面 · `--dry-run` 只出计划件 · 缺 `--yes` ⇒ 2 · 写面进审计）；例外类件或目标不在闭集 ⇒ 1；目标不在盘或取不到出处 ⇒ 2；已有同 `object` 条目 ⇒ 14",
+			usage:   "zerg script retire <件> [--dry-run | --yes] [--evidence <出处>]… [--by <谁>] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"件（仓内相对路径 · " + scriptRetireClosedSetDesc + "）"},
 			fields: []string{"result", "object", "state", "closed_set", "in_exceptions",
 				"ledger_entries_before", "ledger_entries_after", "ledger_before_sha256", "ledger_after_sha256", "audit_path"},
 			danger: &dangerSpec{dangerD2, "登记面（`retire_ledger`）",
@@ -66,7 +64,7 @@ func cmdtable_script() []*command {
 		{
 			path:     []string{"script", "inventory", "verify"},
 			kind:     "ScriptInventoryVerify",
-			summary:  "只读核对仓外台账与现跑（新增/消失/格值变化任一非空或声明行不等 ⇒ 1 · 全一致 ⇒ 0 · 读不到 ⇒ 8/2 · ✗ 不写件、不收 `--dry-run`/`--yes` —— 要写用 `sync --yes`）",
+			summary:  "做台账核对：看清单对不对（只读核对仓外台账与现跑：新增/消失/格值变化任一非空或声明行不等 ⇒ 1 · 全一致 ⇒ 0 · 读不到 ⇒ 8/2 · 不写件、不收 `--dry-run`/`--yes` —— 要写用 `sync --yes`）",
 			usage:    "zerg script inventory verify [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数）"},

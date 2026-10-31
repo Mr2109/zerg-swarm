@@ -12,7 +12,7 @@ func cmdtable_version() []*command {
 		{
 			path:    []string{"version"},
 			kind:    "Version",
-			summary: "单行身份（组件 版本 代码 sha 构建时间）· --json 报三层版本",
+			summary: "看哪一版、报版本号：单行身份（组件 版本 代码 sha 构建时间）· `--json` 报三层版本",
 			usage:   "zerg version [--json <字段>] [--build-info]",
 			fields:  []string{"name", "version", "commit", "build_time", "contract", "object_schema", "core_version", "core_code_sha", "window"},
 			run:     cmdVersion,
