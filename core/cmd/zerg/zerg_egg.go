@@ -52,6 +52,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -62,6 +63,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/modelreg"
 )
 
 // ---- 常量（逐字照 py 顶部）------------------------------------------------------------------
@@ -153,6 +156,9 @@ type zegIndexJSON struct {
 	// ✗ 不许钉成 string（钉了 ⇒ 旧卵当场 D13 解析失败）。
 	// ★ `omitempty`：写端**不置**该键 ⇒ 索引字节逐字不变；读端只取值（✗ 不当不可变面判）。
 	WallMinVersion json.RawMessage `json:"wall_min_version,omitempty"`
+	// CtxMax —— ★ 2026-11-01：该模型的最大上下文（打包时从 GGUF 读）。
+	// `omitempty`：读不到元数据就不落键 ⇒ 旧形态索引字节逐字不变（向后兼容）。
+	CtxMax int `json:"ctx_max,omitempty"`
 }
 
 // zegWallMinOf —— 把 `wall_min_version` 的**任意声明形态**读成一个版本串：
@@ -184,6 +190,8 @@ type zegIndex struct {
 	Tool      zegToolJSON
 	CreatedAt string
 	Entries   []zegEntryJSON
+	// CtxMax —— ★ 2026-11-01：索引里的 `ctx_max`（模型最大上下文；旧蛋缺席 ⇒ 0）。
+	CtxMax int
 	// ★ 卵1① 的**登记面**（读端填；✗ 不是拒执）：未标 `mediaType` 的段 / 闭集外的 `mediaType`。
 	// 照 OCI「MUST NOT error on encountering a mediaType that is unknown」⇒ 两档都**放行**，
 	// 但必须**登记并印出**（✗ 不许静默当已标）。
@@ -1167,6 +1175,7 @@ func zegV2ParseIndex(f *os.File) (*zegIndex, error) {
 		Tool:      raw.Tool,
 		CreatedAt: raw.CreatedAt,
 		Entries:   raw.Entries,
+		CtxMax:    raw.CtxMax,
 		Layout:    zegV2LayoutVer,
 		Gen:       slot.Gen,
 		UUID:      hex.EncodeToString(slot.UUID[:]),
@@ -1450,7 +1459,7 @@ func zegPackV2Tree(src, egg string, align int, now string, engineDirs, libDirs [
 			fileLen = end
 		}
 	}
-	table, err := zegMarshalIndexVer(entries, align, now, zegV2LayoutVer)
+	table, err := zegMarshalIndexVer(entries, align, now, zegV2LayoutVer, zegProbeCtxMax(src))
 	if err != nil {
 		return fail(err)
 	}
@@ -1662,7 +1671,7 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 		}
 	}
 	rep.FileLenNew = fileLenNew
-	table, err := zegMarshalIndexVer(ordered, int(slot.Align), now, zegV2LayoutVer)
+	table, err := zegMarshalIndexVer(ordered, int(slot.Align), now, zegV2LayoutVer, zegProbeCtxMax(src))
 	if err != nil {
 		return nil, err
 	}
@@ -1710,14 +1719,14 @@ func zegShortSHA(s string) string {
 }
 
 // zegMarshalIndex —— 生成索引 JSON 字节（**与 py `json.dumps` 同源**：紧凑 + 不转义非 ASCII + 不转义 HTML）。
-func zegMarshalIndex(entries []*zegEntry, align int, now string) ([]byte, error) {
+func zegMarshalIndex(entries []*zegEntry, align int, now string, ctxMax int) ([]byte, error) {
 	// ★ v1 写端（历史契约 · golden 与向后兼容夹具都靠它）：主号恒 1，✗ 别改成 zegFormatVer。
-	return zegMarshalIndexVer(entries, align, now, zegFormatVerV1)
+	return zegMarshalIndexVer(entries, align, now, zegFormatVerV1, ctxMax)
 }
 
 // zegMarshalIndexVer —— 同一份索引 JSON 形状，主号由调用方给（v1 写端 = 1 / v2 写端 = 2）。
 // ★ 键集合与字段序**一字不动**（段表 v1/v2 共用同一份形状 ⇒ 旧读端的可加面判据不用改）。
-func zegMarshalIndexVer(entries []*zegEntry, align int, now string, ver int) ([]byte, error) {
+func zegMarshalIndexVer(entries []*zegEntry, align int, now string, ver int, ctxMax int) ([]byte, error) {
 	created := now
 	if created == "" {
 		created = time.Now().UTC().Format("2006-01-02T15:04:05") + "Z"
@@ -1733,6 +1742,7 @@ func zegMarshalIndexVer(entries []*zegEntry, align int, now string, ver int) ([]
 		Tool:      zegToolJSON{Name: zegToolName, Version: zegToolVersion},
 		CreatedAt: created,
 		Entries:   ej,
+		CtxMax:    ctxMax,
 	}
 	var buf strings.Builder
 	enc := json.NewEncoder(&buf)
@@ -1741,6 +1751,40 @@ func zegMarshalIndexVer(entries []*zegEntry, align int, now string, ver int) ([]
 		return nil, err
 	}
 	return []byte(strings.TrimRight(buf.String(), "\n")), nil
+}
+
+// zegProbeCtxMax —— 读源目录里**最大**的 .gguf 的 GGUF 元数据，取该模型的最大上下文。
+//
+// ★ 失败一律回 0（= 未声明）：打包**不因读不到元数据而失败** —— 这是元数据面，不是校验面；
+//
+//	0 走 `omitempty` 不落键 ⇒ 老行为逐字不变。
+//
+// ★ 为什么要它（Mr2109 2026-11-01 定）：做蛋时把「模型最大上下文」记进蛋里，起模型时名册
+//
+//	没声明 ctx 就默认用它，省掉每次人工去查 GGUF。
+func zegProbeCtxMax(src string) int {
+	var best string
+	var bestSize int64
+	_ = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d == nil || d.IsDir() {
+			return nil
+		}
+		if !strings.EqualFold(filepath.Ext(p), ".gguf") {
+			return nil
+		}
+		if st, e := d.Info(); e == nil && st.Size() > bestSize {
+			best, bestSize = p, st.Size()
+		}
+		return nil
+	})
+	if best == "" {
+		return 0
+	}
+	meta, _, err := modelreg.ProbeMetaGGUFFile(best)
+	if err != nil || meta == nil {
+		return 0
+	}
+	return meta.ContextWindow
 }
 
 // zegPack —— 打一枚卵（照 py `pack`）。align==0 ⇒ 取平台默认。
@@ -1806,7 +1850,7 @@ func zegPack(src, egg string, align int, now string) ([]*zegEntry, error) {
 		out.Close()
 		return nil, err
 	}
-	idxBytes, err := zegMarshalIndex(entries, align, now)
+	idxBytes, err := zegMarshalIndex(entries, align, now, zegProbeCtxMax(src))
 	if err != nil {
 		out.Close()
 		return nil, err
@@ -1915,6 +1959,7 @@ func zegParseIndexV1(f *os.File, hdr []byte) (*zegIndex, error) {
 		Tool:      raw.Tool,
 		CreatedAt: raw.CreatedAt,
 		Entries:   raw.Entries,
+		CtxMax:    raw.CtxMax,
 		Layout:    zegFormatVerV1,
 		WallMin:   zegWallMinOf(raw.WallMinVersion),
 	}

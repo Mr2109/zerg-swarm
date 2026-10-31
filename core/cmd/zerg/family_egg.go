@@ -190,6 +190,12 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "路径      : %s\n", orX(row["path"], "（空 —— 无源可展开）"))
 	fmt.Fprintf(stdout, "引用 / 块 : %s / %s\n", row["refs"], row["blocks"])
 	fmt.Fprintf(stdout, "名义字节  : %s（★ 只作登记：报「已释放」只认 df）\n", row["bytes"])
+	// ★ 2026-11-01：蛋里记的模型最大上下文（打包时从 GGUF 读）。旧蛋没有这一格 ⇒ 不印（✗ 不印 0 冒充）。
+	if p := row["path"]; p != "" {
+		if ix, ierr := zegParseIndex(p); ierr == nil && ix != nil && ix.CtxMax > 0 {
+			fmt.Fprintf(stdout, "ctx_max   : %d（该模型最大上下文 · 名册不声明 ctx 时起模型默认用它）\n", ix.CtxMax)
+		}
+	}
 	fmt.Fprintf(stdout, "判词      : ok\n")
 	fmt.Fprintf(stderr, "%s: 只读（名册 ＋ 引用图 —— 一个字节都没写）\n", progName)
 	return exitOK

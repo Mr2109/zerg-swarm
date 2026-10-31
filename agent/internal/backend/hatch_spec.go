@@ -1596,6 +1596,11 @@ func buildEngineArgv(modelName string, entry *registry.ModelEntry, port int, egg
 		}
 	}
 
+	// ★ 2026-11-01 Mr2109 定：做蛋时把「模型最大上下文」记进蛋（`ctx_max`）；名册**没写**任何
+	//   上下文旗标 ⇒ 这里用它兜底，不再让引擎走内置缺省。写了旗标就完全不动
+	//   （卵清单/适配器仍是现场真源 —— 与 Q-218「合并而非覆盖」同一条铁律）。
+	cmdArgs = injectCtxMaxIfAbsent(cmdArgs, eggCtxMaxOf(entry))
+
 	var execArgs []string
 	if len(cmdArgs) > 0 && cmdArgs[0] == cmdPath {
 		execArgs = cmdArgs[1:]
@@ -1748,6 +1753,49 @@ func dropFlagItems(args []string, key string) []string {
 // **这台机这个模型**的并发容量 —— 卵清单不写 `-np` 的意思是「沿用引擎缺省（实测 4 槽）」，**不是**
 // 「请适配器替我定成 1 槽」；让适配器补缺 = 静默把 4 槽压成 1 槽 ✗（= 改运行参数，与拍板理由相抵）。
 // 卵清单 `cmd:` 为空时走上面的早退分支、压根不经过这里 ⇒ 适配器仍是**唯一真源**，`-np 1` 照旧生效 ✓。
+// injectCtxMaxIfAbsent —— 名册没写任何上下文旗标时，用蛋里的 ctx_max 兜底补上 `-c`。
+// ★ 纯函数（无 IO）：判据在 `ctxmax_inject_test.go` 逐格钉住 —— 写了旗标就**一个字节不动**，
+//
+//	ctxMax<=0（旧蛋/读不到）也**一个字节不动**（旧行为逐字不变）。
+func injectCtxMaxIfAbsent(args []string, ctxMax int) []string {
+	if ctxMax <= 0 || hasCtxFlag(args) {
+		return args
+	}
+	return append(args, "-c", strconv.Itoa(ctxMax))
+}
+
+// hasCtxFlag —— argv 里有没有「上下文长度」那一档旗标。
+// 只登记**确知同义**的：llama-server 的 `-c/--ctx-size`、ds4 的 `--ctx`、rec 的 `--context-limit`。
+func hasCtxFlag(args []string) bool {
+	for _, a := range args {
+		switch argKey(a) {
+		case "-c", "--ctx-size", "--ctx", "--context-limit":
+			return true
+		}
+	}
+	return false
+}
+
+// eggCtxMaxOf —— 读蛋索引里的 `ctx_max`（读不到 ⇒ 0 = 未声明；绝不因此拒孵）。
+func eggCtxMaxOf(entry *registry.ModelEntry) int {
+	if entry == nil {
+		return 0
+	}
+	name := strings.TrimSpace(entry.Egg)
+	if name == "" {
+		return 0
+	}
+	root, err := eggRootDir()
+	if err != nil {
+		return 0
+	}
+	ix, err := eggpkg.ReadIndex(filepath.Clean(expandTilde(filepath.Join(root, name))))
+	if err != nil || ix == nil {
+		return 0
+	}
+	return ix.CtxMax
+}
+
 func mergeEngineArgs(adapterArgs, eggArgs []string) []string {
 	if len(eggArgs) == 0 {
 		return adapterArgs

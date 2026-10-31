@@ -49,6 +49,9 @@ type Index struct {
 	} `json:"tool"`
 	CreatedAt string  `json:"created_at"`
 	Entries   []Entry `json:"entries"`
+	// CtxMax —— ★ 2026-11-01：该模型的最大上下文（打包时从 GGUF 读；可加面键，旧蛋缺席 ⇒ 0）。
+	// 起模型时名册没写上下文旗标就用它兜底（见 `hatch_spec.go` 的 eggCtxMaxOf）。
+	CtxMax int `json:"ctx_max,omitempty"`
 	// WallMinVersion —— ★ `GAP-20261015-25` · D12 的**卵侧声明**（可加面键 `wall_min_version` ·
 	// `§16.5 V2`）：与 B 侧 `zegIndexJSON.WallMinVersion` **同形** —— `RawMessage` 收原样
 	// （历史夹具写数字 `1`、新写端写 `"1.4.0"` ⇒ ✗ 不许钉成 string），`omitempty` ⇒ 未声明时索引字节不变。

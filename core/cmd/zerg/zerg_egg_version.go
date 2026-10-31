@@ -127,6 +127,10 @@ var zegIndexKeySpecs = []zegKeySpec{
 		Why: "元数据（产出工具名/版本）：按 §16.5 R2 属「不影响结构的演进 ⇒ 不动主号、只进索引」"},
 	{Key: "created_at", Surface: zegSurfaceCompat, Kind: "string",
 		Why: "元数据（产出时刻）：同 R2（不影响结构）"},
+	// ★ 2026-11-01：`ctx_max` —— 该模型的最大上下文（打包时从 GGUF `*.context_length` 读出）。
+	//   可加面键：旧读端忽略；起模型时名册未声明 ctx ⇒ 默认取它（不再用内置缺省）。
+	{Key: "ctx_max", Surface: zegSurfaceCompat, Kind: "number",
+		Why: "元数据（模型最大上下文 · 取自 GGUF general.context_length）：同 R2（不影响结构）"},
 }
 
 // zegEntryKeySpecs —— `entries[]` 元素里的**已知键**（逐字段偏移与语义面 · §11.2 不变量 4）。
