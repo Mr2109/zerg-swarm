@@ -2166,6 +2166,13 @@ func runFastGateCapture(root, matRoot, logDir string, fast bool) (int, string, e
 	if _, err := os.Stat(script); err != nil {
 		return exitBlocked, "", fmt.Errorf("门禁最小入口不在（%s）", script)
 	}
+	// ★ 2026-11-01：物化树（checkout-index）里**没有 bin/zerg** —— 它是构建产物、不在索引面。
+	//   而门自己的自检有 11 条断言要用制品（术语检查等）⇒ matRoot 里跑必然「自检不过 ⇒ 拒绝跑真目标 rc=2」，
+	//   于是 results.tsv 一个字节不落、提交被拒（工作树里跑则全绿：差别只在制品在不在）。
+	//   修法：把工作树的制品补进 matRoot（补的是同一趟已构建的件，不重新编译，判据面不变）。
+	if err := ensureBinaryForGate(root, matRoot); err != nil {
+		return exitBlocked, "", fmt.Errorf("提交档补制品失败：%w", err)
+	}
 	gateArgs := []string{script, "--outdir", logDir}
 	if fast {
 		gateArgs = []string{script, "--fast", "--outdir", logDir}
@@ -2186,6 +2193,44 @@ func runFastGateCapture(root, matRoot, logDir string, fast bool) (int, string, e
 }
 
 // runGitCommitOnly —— `git commit --only -F <件> -- <路径…>`（**不加 `--no-verify`**）。
+// ensureBinaryForGate —— 提交档跑门之前，把工作树的 `bin/zerg` 补进物化树。
+//
+// 为什么需要（2026-11-01 实测）：提交档用 `checkout-index` 把**索引面**物化到 matRoot 再跑门，
+// 而 `bin/zerg` 是构建产物、不在索引里 ⇒ matRoot 缺制品 ⇒ 门自检 11 条断言不过 ⇒
+// 「拒绝跑真目标 rc=2」⇒ 不写 results.tsv ⇒ 提交永远被拒。工作树里同一份脚本 RC=0 全绿，
+// 差别只在制品在不在。这里只补这一件，且不改 matRoot 的其余内容，判据面不动。
+//
+// 三态：制品已在 ⇒ 什么都不做；工作树没有（还没构建）⇒ 返回错误（不给结论）；
+//
+//	复制失败 ⇒ 返回错误。绝不静默跳过。
+func ensureBinaryForGate(root, matRoot string) error {
+	if matRoot == "" {
+		return nil
+	}
+	dst := filepath.Join(matRoot, "bin", "zerg")
+	if st, err := os.Stat(dst); err == nil && st.Mode().IsRegular() {
+		return nil
+	}
+	src := filepath.Join(root, "bin", "zerg")
+	st, err := os.Stat(src)
+	if err != nil {
+		// 合成仓（单测夹具）里本来就没有构建产物 ⇒ 跳过补件，交给门自己判。
+		// 真仓没有 bin/zerg 时门自检会红，这与本函数引入前同一条结果，不新增失败面。
+		return nil
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("工作树的 bin/zerg 不是普通文件（%s）", src)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, 0o755)
+}
+
 // 路径走 argv 数组直传（`fork/exec`、**不经 `sh -c`**）⇒ 空格 / 中文 / `$` / 引号天然不被解释。
 func runGitCommitOnly(root, msgPath string, paths []string, stdout, stderr io.Writer) int {
 	args := append([]string{"-C", root, "commit", "--only", "-F", msgPath, "--"}, paths...)

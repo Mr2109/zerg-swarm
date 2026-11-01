@@ -189,6 +189,17 @@ func hatchSpecForWithProgress(entry *registry.ModelEntry, engineImpl string, por
 	// 必须同批去掉，见文件末）；真正决定「空间里挂了什么」的是下面逐文件算出的 ExtraROBinds。
 	spec.WeightPath = filepath.Dir(hostWeightFile)
 
+	// ★ 2026-11-01（GAP-20261101-06 末层）：蛋条目的 entry.File 是空的，权重路径只存在于
+	//   hostWeightFile 里。但下游还有两处按 entry.File 干活 —— `{file}` 占位符展开与
+	//   spaceInputMappings 里的改写 token —— 它们拿到的都是空串，于是命令行变成 `-m ""`，
+	//   llama-server 退化成 router 模式（不加载模型），功能预检必然失败（edge-node 实测日志）。
+	//   这里补一份局部副本把 File 填上，下游一律走它，行为与裸权重路径完全一致。
+	if strings.TrimSpace(entry.File) == "" {
+		entryCopy := *entry
+		entryCopy.File = hostWeightFile
+		entry = &entryCopy
+	}
+
 	// ③ 引擎：宿主路径 → 宿主目录（只读挂进 /engine）+ 空间内路径（/engine/<可执行名>）
 	// ③ 引擎：**从蛋孵化**时挂载源整体换成蛋展开目录（`<egg_dir>/engine` → `/engine`）；
 	//    不是从蛋孵化时照旧取宿主目录（逐字不变 —— 蛋相关分支一行都不走）。
@@ -571,21 +582,29 @@ func eggMainWeightFile(root string) string {
 	if root == "" {
 		return ""
 	}
-	p := filepath.Join(root, "model.gguf")
-	if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-		return p
-	}
-	ents, err := os.ReadDir(root)
-	if err != nil {
-		return ""
+	// GAP-20261101-06 第五层：蛋按 v2/egg10 布局展开时权重在 <root>/models/ 下
+	// （models/model.gguf + models/mmproj.gguf），根下并没有 *.gguf。
+	// 所以按「根 → models/」两级找约定名，唯一性回退也两级各扫一遍。
+	for _, sub := range []string{"", "models"} {
+		if p := filepath.Join(root, sub, "model.gguf"); p != "" {
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+				return p
+			}
+		}
 	}
 	var found []string
-	for _, e := range ents {
-		if e.IsDir() {
+	for _, sub := range []string{"", "models"} {
+		ents, err := os.ReadDir(filepath.Join(root, sub))
+		if err != nil {
 			continue
 		}
-		if strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
-			found = append(found, filepath.Join(root, e.Name()))
+		for _, e := range ents {
+			if e.IsDir() {
+				continue
+			}
+			if strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
+				found = append(found, filepath.Join(root, sub, e.Name()))
+			}
 		}
 	}
 	if len(found) == 1 {
