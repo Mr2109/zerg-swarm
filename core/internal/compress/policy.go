@@ -47,6 +47,12 @@ type Segment struct {
 	Source  string   // 会话 id / 任务 id / 件路径
 	RawPtr  string   // 原文落盘点（软隐藏，可回查）
 	Anchors []string // 文件路径 / 命令 / 标识符 —— 永不丢
+
+	// 工具调用结构（治本：压缩只该改 Text，不该把消息结构丢掉）。
+	// 为什么：#12k 之前 segmentsToMsgs 只产出 role+content，压缩后 role=tool 的消息
+	// 没有 tool_call_id ⇒ OpenAI 兼容端点整轮 400；assistant 的 tool_calls 同理。
+	ToolCallID   string // role=tool 时原消息的 tool_call_id
+	ToolCallsRaw string // role=assistant 时原消息 tool_calls 的 JSON 原文
 }
 
 // Policy —— 一个场景的全部参数；消费者只填它，不写压缩逻辑。

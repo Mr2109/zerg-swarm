@@ -120,6 +120,101 @@ func splitHeadByCap(head []map[string]any, capTokens int) (toSum, rest []map[str
 	return head[idx:], head[:idx]
 }
 
+// sanitizeToolPairing —— 照 Hermes 的两趟配对修复（agent_runtime_helpers.py 的
+// _drop_orphan_tool_results / _prune_unanswered_tool_calls）。
+//
+// Pass 1：role=tool 的 tool_call_id 匹配不到前面任何 assistant.tool_calls ⇒ 整条丢。
+// Pass 2：assistant 的 tool_calls 里没被「紧跟着的 tool 段」回答的 ⇒ 逐个剔除；
+//
+//	剔完既无 tool_calls 也无正文 ⇒ 整轮丢（空 assistant 同样会被端点拒）。
+//
+// 为什么常驻：压缩可能只压掉配对的一侧（摘要段丢 id、剪枝段保内容）。只修一次不够，
+// 这里是「发出去之前」的最后一道闸，任何来源的残缺历史都在此被修平。
+func sanitizeToolPairing(msgs []map[string]any) []map[string]any {
+	known := map[string]bool{}
+	kept := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		switch bridgeString(m["role"]) {
+		case "assistant":
+			known = map[string]bool{}
+			for _, tc := range bridgeToolCalls(m["tool_calls"]) {
+				if id := bridgeString(tc["id"]); id != "" {
+					known[id] = true
+				}
+			}
+			kept = append(kept, m)
+		case "tool":
+			id := bridgeString(m["tool_call_id"])
+			if id == "" || !known[id] {
+				continue
+			}
+			delete(known, id)
+			kept = append(kept, m)
+		default:
+			known = map[string]bool{}
+			kept = append(kept, m)
+		}
+	}
+	out := make([]map[string]any, 0, len(kept))
+	for i, m := range kept {
+		if bridgeString(m["role"]) != "assistant" {
+			out = append(out, m)
+			continue
+		}
+		tcs := bridgeToolCalls(m["tool_calls"])
+		if len(tcs) == 0 {
+			out = append(out, m)
+			continue
+		}
+		answered := map[string]bool{}
+		for _, f := range kept[i+1:] {
+			if bridgeString(f["role"]) != "tool" {
+				break
+			}
+			answered[bridgeString(f["tool_call_id"])] = true
+		}
+		var keep []any
+		for _, tc := range tcs {
+			if answered[bridgeString(tc["id"])] {
+				keep = append(keep, tc)
+			}
+		}
+		if len(keep) == len(tcs) {
+			out = append(out, m)
+			continue
+		}
+		if len(keep) == 0 && bridgeContentText(m["content"]) == "" {
+			continue
+		}
+		n := map[string]any{}
+		for k, v := range m {
+			if k != "tool_calls" {
+				n[k] = v
+			}
+		}
+		if len(keep) > 0 {
+			n["tool_calls"] = keep
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// bridgeToolCalls —— tool_calls 字段的容错读法（[]any 里挑 map）。
+func bridgeToolCalls(v any) []map[string]any {
+	list, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, it := range list {
+		if mm, ok := it.(map[string]any); ok {
+			out = append(out, mm)
+		}
+	}
+	return out
+}
+
 // compactMessagesViaCompress —— 一次压缩；返回新消息与「是否真的压了」。
 // 第二个返回值为 false ⇒ 调用方保持原样（不静默替换）。
 func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {
@@ -203,6 +298,7 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 		return msgs, false
 	}
 	out := append(segmentsToMsgs(res.Segments), rest...)
+	out = sanitizeToolPairing(out) // 发出去之前修平工具配对（常驻闸，照 Hermes 两趟）
 	out = append(out, tail...)
 	if len(out) == 0 {
 		return msgs, false

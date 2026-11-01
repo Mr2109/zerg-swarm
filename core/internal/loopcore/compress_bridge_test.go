@@ -12,7 +12,9 @@ import (
 func TestMsgsToSegmentsRoundTrip(t *testing.T) {
 	msgs := []map[string]any{
 		{"role": "system", "content": "约束：不许 sudo"},
-		{"role": "tool", "content": "读取 core/x.go 成功；下一步执行 zerg gate run --fast"},
+		// 真实的 tool 消息必带 tool_call_id（夹具此前缺 id，属不真实输入；
+		// 缺 id 的 tool 消息现在会按约定降级成 user 文本，故补上）。
+		{"role": "tool", "tool_call_id": "call_1", "content": "读取 core/x.go 成功；下一步执行 zerg gate run --fast"},
 		{"role": "user", "content": "把 core/internal/chat/chat_store.go 里的字段改掉"},
 	}
 

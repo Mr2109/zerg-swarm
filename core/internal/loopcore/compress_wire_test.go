@@ -211,3 +211,73 @@ func TestSplitHeadByCapAdvancesOnOversizedMessage(t *testing.T) {
 		t.Fatalf("单条超限应仍取一条，实得 toSum=%d rest=%d", len(toSum), len(rest))
 	}
 }
+
+// TestSegmentsToMsgsNoOrphanTool — 判据：压缩产出的消息里**不允许**出现 role=tool。
+// 压缩后的工具结果没有 tool_call_id，发 role=tool 会被 OpenAI 兼容端点判非法（整轮 400）。
+// 约定：降级成带「[工具结果]」标记的 user 文本。
+func TestSegmentsToMsgsNoOrphanTool(t *testing.T) {
+	out := segmentsToMsgs([]compress.Segment{
+		{Kind: compress.KindObservation, Text: "ls 输出若干"},
+		{Kind: compress.KindTrajectory, Text: "用户的话"},
+	})
+	for _, m := range out {
+		if m["role"] == "tool" {
+			t.Fatalf("压缩产出里出现孤立 tool 消息：%v", m)
+		}
+	}
+	if out[0]["role"] != "user" || !strings.Contains(out[0]["content"].(string), "[工具结果]") {
+		t.Fatalf("工具结果应降级为带标记的 user 文本，得到：%v", out[0])
+	}
+}
+
+// TestSanitizeToolPairing — 常驻配对闸的三条判据（照 Hermes 两趟修复的口径）：
+// 成对保留 · 孤儿 tool 结果丢弃 · 未被回答的 tool_calls 剔除。
+func TestSanitizeToolPairing(t *testing.T) {
+	asst := func(ids ...string) map[string]any {
+		var tcs []any
+		for _, id := range ids {
+			tcs = append(tcs, map[string]any{"id": id, "type": "function",
+				"function": map[string]any{"name": "fs_read", "arguments": "{}"}})
+		}
+		return map[string]any{"role": "assistant", "content": "", "tool_calls": tcs}
+	}
+	tool := func(id, txt string) map[string]any {
+		return map[string]any{"role": "tool", "tool_call_id": id, "content": txt}
+	}
+	user := func(txt string) map[string]any {
+		return map[string]any{"role": "user", "content": txt}
+	}
+
+	// ① 成对保留：一个 call 一个 result，原样都在
+	ok := sanitizeToolPairing([]map[string]any{user("查目录"), asst("c1"), tool("c1", "输出")})
+	if len(ok) != 3 {
+		t.Fatalf("成对的不该被改动，实得 %d 条", len(ok))
+	}
+
+	// ② 孤儿 tool 结果（id 没出现在前面任何 assistant.tool_calls）⇒ 丢
+	orphan := sanitizeToolPairing([]map[string]any{user("q"), tool("cX", "无主输出")})
+	for _, m := range orphan {
+		if m["role"] == "tool" {
+			t.Fatalf("孤儿 tool 结果应被丢弃，得到：%v", m)
+		}
+	}
+
+	// ③ 有 call 没 result ⇒ 该 call 被剔除
+	unanswered := sanitizeToolPairing([]map[string]any{user("q"), asst("c1", "c2"), tool("c1", "只有第一条回了")})
+	var kept map[string]any
+	for _, m := range unanswered {
+		if m["role"] == "assistant" {
+			kept = m
+		}
+	}
+	if kept == nil {
+		t.Fatalf("assistant 不该整条消失")
+	}
+	tcs, _ := kept["tool_calls"].([]any)
+	if len(tcs) != 1 {
+		t.Fatalf("未被回答的 tool_calls 应被剔除，剩 %d 条", len(tcs))
+	}
+	if id, _ := tcs[0].(map[string]any)["id"].(string); id != "c1" {
+		t.Fatalf("应保留被回答的 c1，实得 %q", id)
+	}
+}

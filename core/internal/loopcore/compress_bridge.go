@@ -39,12 +39,19 @@ func msgsToSegments(msgs []map[string]any) []compress.Segment {
 	for _, m := range msgs {
 		role := bridgeString(m["role"])
 		text := bridgeContentText(m["content"])
-		out = append(out, compress.Segment{
+		sg := compress.Segment{
 			Kind:    bridgeKindOfRole(role),
 			Text:    text,
 			Source:  "loopcore",
 			Anchors: bridgeExtractAnchors(text),
-		})
+		}
+		sg.ToolCallID = bridgeString(m["tool_call_id"])
+		if tc, ok := m["tool_calls"]; ok && tc != nil {
+			if bb, err := json.Marshal(tc); err == nil {
+				sg.ToolCallsRaw = string(bb)
+			}
+		}
+		out = append(out, sg)
 	}
 	return out
 }
@@ -56,7 +63,14 @@ func segmentsToMsgs(segs []compress.Segment) []map[string]any {
 		role := "assistant"
 		switch s.Kind {
 		case compress.KindObservation:
-			role = "tool"
+			// 带得回 id 就还原成真正的 tool 消息（结构与配对都保住）；
+			// 带不回（摘要段丢了 id）就降级成带标记的 user 文本——孤立 role=tool 会被端点整轮 400。
+			if s.ToolCallID != "" {
+				out = append(out, map[string]any{"role": "tool", "tool_call_id": s.ToolCallID, "content": s.Text})
+				continue
+			}
+			out = append(out, map[string]any{"role": "user", "content": "[工具结果] " + s.Text})
+			continue
 		case compress.KindMemory:
 			role = "system"
 		case compress.KindTrajectory:
@@ -64,7 +78,14 @@ func segmentsToMsgs(segs []compress.Segment) []map[string]any {
 		case compress.KindPlan, compress.KindRepresentation:
 			role = "assistant"
 		}
-		out = append(out, map[string]any{"role": role, "content": s.Text})
+		m := map[string]any{"role": role, "content": s.Text}
+		if role == "assistant" && s.ToolCallsRaw != "" {
+			var tcs any
+			if err := json.Unmarshal([]byte(s.ToolCallsRaw), &tcs); err == nil {
+				m["tool_calls"] = tcs
+			}
+		}
+		out = append(out, m)
 	}
 	return out
 }
