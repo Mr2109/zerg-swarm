@@ -68,6 +68,20 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 	if cfg.KeepRecent > 0 {
 		pol.KeepRecent = cfg.KeepRecent
 	}
+	// #12d：摘要引擎要**按用量启用**。DefaultPolicy 里 Engine 恒为 "free"（零算力剪枝），
+	// 而 free 只处理工具输出/旧思考块 —— 对「用户贴进来的长正文」(KindTrajectory) 什么都不做。
+	// 实测：143,162 token 的小说会话触发了压缩、result="prune"、但 tokens_out == tokens_in。
+	// 口径：用量过 CompactPct 线且摘要器可用 ⇒ 切 "summary"；否则仍走 free（零算力优先）。
+	segs := msgsToSegments(msgs)
+	if d.Infer != nil {
+		total := 0
+		for _, sg := range segs {
+			total += compress.EstimateTokens(sg.Text)
+		}
+		if pol.CompactPct > 0 && float64(total) >= float64(budget)*pol.CompactPct {
+			pol.Engine = "summary"
+		}
+	}
 	if d.Infer != nil {
 		infer := d.Infer
 		pol.Summarize = func(sctx context.Context, segs []compress.Segment) ([]compress.Segment, error) {
@@ -92,7 +106,7 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 		}
 	}
 
-	res, err := compress.Apply(ctx, msgsToSegments(msgs), pol)
+	res, err := compress.Apply(ctx, segs, pol)
 	if err != nil {
 		return msgs, false
 	}
