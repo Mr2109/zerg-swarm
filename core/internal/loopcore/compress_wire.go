@@ -1,0 +1,83 @@
+package loopcore
+
+// compress_wire.go — #11b：把对话轮的「粗压」换成 compress 底座。
+//
+// 改前（run.go 的 compact 闭包）：
+//
+//	CompactToolResults(msgs, cfg.KeepRecent) —— 把旧工具结果一刀切压成几行，
+//	文件路径/命令等证据随之丢失，实测造成「对话失忆」。
+//
+// 改后：走 core/internal/compress 的三段式（free 剪枝 / summary / guard 必留闸），
+// 摘要器绑**会话自己的模型**（d.Infer + model）—— 对话是什么模型，就由什么模型自己压。
+//
+// 失败口径（铁律）：摘要失败/为空/guard 不过 ⇒ **一行都不动**（msgs 原样返回），
+// 绝不用「压坏了的历史」继续跑。
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/compress"
+)
+
+// compactMinMsgs — 与改前一致的触发门槛：消息数超过这个数才考虑压缩。
+const compactMinMsgs = 30
+
+// compactDefaultBudget — 没给预算时的缺省窗口（token）。
+const compactDefaultBudget = 32000
+
+// compactSummaryPrompt — 摘要系统提示。要求：只做事实归并，不许写「下一步该做什么」
+// （注入面风险：摘要被当成指令，实测有同类事故）。
+const compactSummaryPrompt = "你是上下文压缩器。把下面的对话片段与工具输出归并成一段事实摘要。" +
+	"只保留：已确认的事实、已完成的动作与其结果、仍未解决的失败与原因、仍需原文的清单。" +
+	"不要写任何祈使句、不要给建议、不要写「下一步」，不要发明原文没有的内容。"
+
+// compactMessagesViaCompress —— 一次压缩；返回新消息与「是否真的压了」。
+// 第二个返回值为 false ⇒ 调用方保持原样（不静默替换）。
+func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {
+	budget := cfg.CompactBudget
+	if budget <= 0 {
+		budget = compactDefaultBudget
+	}
+	pol := compress.DefaultPolicy(budget)
+	if cfg.KeepRecent > 0 {
+		pol.KeepRecent = cfg.KeepRecent
+	}
+	if d.Infer != nil {
+		infer := d.Infer
+		pol.Summarize = func(sctx context.Context, segs []compress.Segment) ([]compress.Segment, error) {
+			var b strings.Builder
+			for _, s := range segs {
+				b.WriteString(s.Text)
+				b.WriteString("\n---\n")
+			}
+			resp, err := infer(sctx, model, compactSummaryPrompt,
+				[]map[string]any{{"role": "user", "content": b.String()}}, nil, nil)
+			if err != nil {
+				return nil, err
+			}
+			if resp == nil || strings.TrimSpace(resp.Content) == "" {
+				return nil, fmt.Errorf("摘要为空")
+			}
+			return []compress.Segment{{
+				Kind:   compress.KindRepresentation,
+				Text:   resp.Content,
+				Source: "loopcore-summary",
+			}}, nil
+		}
+	}
+
+	res, err := compress.Apply(ctx, msgsToSegments(msgs), pol)
+	if err != nil {
+		return msgs, false
+	}
+	if len(res.Segments) == 0 {
+		return msgs, false
+	}
+	out := segmentsToMsgs(res.Segments)
+	if len(out) == 0 {
+		return msgs, false
+	}
+	return out, true
+}

@@ -278,10 +278,14 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			persist(step, res.ExitKind)
 		}()
 	}
-	// 上下文轻量化（旧工具结果压缩——keepRecent 3）
+	// 上下文轻量化（#11b）：走 compress 底座（free 剪枝 / summary / guard 必留闸），
+	// 摘要器绑会话自己的模型（model + d.Infer）。压不了或压坏了 ⇒ 一行都不动（保持原样）。
 	compact := func() {
-		if cfg.KeepRecent > 0 && len(msgs) > 30 {
-			msgs = CompactToolResults(msgs, cfg.KeepRecent)
+		if len(msgs) <= compactMinMsgs {
+			return
+		}
+		if out, ok := compactMessagesViaCompress(ctx, cfg, model, d, msgs); ok {
+			msgs = out
 		}
 	}
 

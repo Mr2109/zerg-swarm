@@ -56,11 +56,12 @@ type EventSink func(event, payload string)
 
 // Config — 循环配置
 type Config struct {
-	MaxRounds    int           // 最大轮数（对话 10）
-	WallClock    time.Duration // 总墙钟（对话 600s——0=不限）
-	RoundTimeout time.Duration // 单轮推理限时（对话 120s——0=不限）
-	KeepRecent   int           // 上下文轻量化保留工具结果数（对话 3）
-	WorkDir      string        // 工具工作目录（ChatToolsWorkDir）
+	MaxRounds     int           // 最大轮数（对话 10）
+	WallClock     time.Duration // 总墙钟（对话 600s——0=不限）
+	RoundTimeout  time.Duration // 单轮推理限时（对话 120s——0=不限）
+	KeepRecent    int           // 上下文轻量化保留最近 N 条原文（不再一刀切压成 N 条）
+	CompactBudget int           // #11b：压缩目标窗口（token）；0 ⇒ 走 compress 缺省 32000
+	WorkDir       string        // 工具工作目录（ChatToolsWorkDir）
 }
 
 // Deps — 依赖注入
