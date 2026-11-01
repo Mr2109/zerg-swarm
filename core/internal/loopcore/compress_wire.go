@@ -87,6 +87,30 @@ func splitTail(msgs []map[string]any, budget int) (head, tail []map[string]any) 
 	return msgs[:idx], msgs[idx:]
 }
 
+// compactSumMaxTokens —— 摘要器输入的**硬上限**（#12f）。
+// 为什么必须有：只做尾部保护时 head 仍有 117K（143K − 26K），摘要器照样超时并回落 free。
+// 上限定 32K 的依据：本机 example-35b-v2 实测 prefill ≈1,180 tok/s ⇒ 32K 约 27 秒，
+// 加上 1.5K 输出约 15 秒，单轮 120s 超时内有余量。
+const compactSumMaxTokens = 32000
+
+// splitHeadByCap —— 把 head 切成「最老的一段（≤capTokens，去摘要）」与「其余（逐字留着）」。
+// 只啃最老的一段 ⇒ 每轮工作量有界；多轮下来历史逐轮收敛，而不是一轮硬啃全部。
+func splitHeadByCap(head []map[string]any, capTokens int) (toSum, rest []map[string]any) {
+	if capTokens <= 0 {
+		return head, nil
+	}
+	used, idx := 0, len(head)
+	for i := len(head) - 1; i >= 0; i-- {
+		t := compress.EstimateTokens(bridgeContentText(head[i]["content"]))
+		if used+t > capTokens {
+			break
+		}
+		used += t
+		idx = i
+	}
+	return head[idx:], head[:idx]
+}
+
 // compactMessagesViaCompress —— 一次压缩；返回新消息与「是否真的压了」。
 // 第二个返回值为 false ⇒ 调用方保持原样（不静默替换）。
 func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {
@@ -108,7 +132,12 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 	if len(head) == 0 {
 		return msgs, false
 	}
-	segs := msgsToSegments(head)
+	// #12f：再给摘要器一个硬上限 —— 只摘要最老的一段，其余逐字留着（多轮收敛）。
+	toSum, rest := splitHeadByCap(head, compactSumMaxTokens)
+	if len(toSum) == 0 {
+		return msgs, false
+	}
+	segs := msgsToSegments(toSum)
 	if d.Infer != nil {
 		total := 0
 		for _, sg := range segs {
@@ -149,7 +178,8 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 	if len(res.Segments) == 0 {
 		return msgs, false
 	}
-	out := append(segmentsToMsgs(res.Segments), tail...)
+	out := append(segmentsToMsgs(res.Segments), rest...)
+	out = append(out, tail...)
 	if len(out) == 0 {
 		return msgs, false
 	}
