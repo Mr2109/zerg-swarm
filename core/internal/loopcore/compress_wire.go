@@ -180,11 +180,26 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 		}
 	}
 
+	// 失败也要落观测面：此前 err != nil 与「空结果」两条路都 return 得干干净净，
+	// 用户侧看到的是「历史没被压，也不知道为什么压不动」——与「判据件带 fail_reason」的口径不一致。
+	emitFail := func(reason string) {
+		if d.Events == nil {
+			return
+		}
+		if payload, err := json.Marshal(map[string]any{
+			"result":      "error",
+			"fail_reason": reason,
+		}); err == nil {
+			d.Events("compact_result", string(payload))
+		}
+	}
 	res, err := compress.Apply(ctx, segs, pol)
 	if err != nil {
+		emitFail("apply_error: " + err.Error())
 		return msgs, false
 	}
 	if len(res.Segments) == 0 {
+		emitFail("empty_segments")
 		return msgs, false
 	}
 	out := append(segmentsToMsgs(res.Segments), rest...)
