@@ -1120,6 +1120,9 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		WallClock:    chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model),
 		KeepRecent:   3,
+		// 与非流式路径（:657）对齐：不设 ⇒ 回落常量 32000，比按模型算的 131072 早 4 倍触发，
+		// 同一条会话「流式压得勤、非流式压得懒」两套口径。
+		CompactBudget: chat.CompactTriggerTokens(se.Model),
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
 		// T1.2 观测：会话透给内核（内核侧"工具被隐藏 ⇒ 不执行"这类拒绝要能归因；allow 由工具执行路径记）
