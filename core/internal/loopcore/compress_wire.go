@@ -187,7 +187,7 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 			return
 		}
 		if payload, err := json.Marshal(map[string]any{
-			"result":      "error",
+			"result":      "fail",
 			"fail_reason": reason,
 		}); err == nil {
 			d.Events("compact_result", string(payload))

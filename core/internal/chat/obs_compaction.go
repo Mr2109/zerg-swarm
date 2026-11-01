@@ -407,8 +407,8 @@ func ObsCompactionResultJSON(session, payload string) {
 		TokensOut: m.After,
 		Result:    m.Mechanism,
 	}
-	if m.Result == "error" {
-		rec.Result = "error"
+	if m.Result == "fail" {
+		rec.Result = "fail"
 		rec.FailReason = m.FailReason
 	} else if m.Fallback {
 		rec.FailReason = "fallback_free"

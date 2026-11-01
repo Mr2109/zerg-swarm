@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -691,5 +692,25 @@ func TestCompactObsContractStrings(t *testing.T) {
 	}
 	if got := compactTriggerReasonOf(false, []CompactOption{WithTriggerReason("随便编的")}); got != CompactTriggerTokenBudget {
 		t.Errorf("非法取值应被忽略并退回推导，实得 %q", got)
+	}
+}
+
+// TestObsCompactionFailPayloadParses — #12h/#12i 判据：compress_wire 的失败载荷
+// {result:"fail", fail_reason:...} 必须落成 result=fail + fail_reason 透传的记录。
+func TestObsCompactionFailPayloadParses(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", dir)
+	obsPath := dir + "/chat_obs.jsonl"
+	ObsCompactionResultJSON("sess-fail", `{"result":"fail","fail_reason":"apply_error: boom"}`)
+	b, err := os.ReadFile(obsPath)
+	if err != nil {
+		t.Fatalf("观测件没写成：%v", err)
+	}
+	s := string(b)
+	if !strings.Contains(s, `"result":"fail"`) {
+		t.Fatalf("失败行 result 不是 fail：%s", s)
+	}
+	if !strings.Contains(s, "apply_error: boom") {
+		t.Fatalf("失败原因没透传：%s", s)
 	}
 }
