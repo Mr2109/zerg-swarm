@@ -391,6 +391,10 @@ func ObsCompactionResultJSON(session, payload string) {
 		Ratio     float64 `json:"ratio"`
 		Fallback  bool    `json:"fallback"`
 		Mechanism string  `json:"mechanism"`
+		// 失败载荷（compress_wire 的 emitFail）只带这两个字段。不解析它们，
+		// 失败事件会落成「tokens 0/0、result 空」的垃圾记录——看着像成功且压成 0。
+		Result     string `json:"result"`
+		FailReason string `json:"fail_reason"`
 	}
 	if err := json.Unmarshal([]byte(payload), &m); err != nil {
 		return
@@ -403,7 +407,10 @@ func ObsCompactionResultJSON(session, payload string) {
 		TokensOut: m.After,
 		Result:    m.Mechanism,
 	}
-	if m.Fallback {
+	if m.Result == "error" {
+		rec.Result = "error"
+		rec.FailReason = m.FailReason
+	} else if m.Fallback {
 		rec.FailReason = "fallback_free"
 	}
 	obsWrite(rec)
