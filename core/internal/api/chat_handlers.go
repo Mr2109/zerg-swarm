@@ -542,14 +542,10 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	history, _ := h.store.GetActiveMessages(id)
-	// 丙批 §4.2（2026-09-10）：压缩走单一入口 MaybeCompact（冷却/硬熔断/召回指针在内部）
-	// GAP-20261018-03：阈值扣固定开销。本路径的 sysPrompt 在压缩点之后才组装（见下方 525 行
-	// ≤ 依赖 progRT）⇒ 这里只交工具定义那一半；流式主路径两半都交（sysPrompt 已在手）。
-	if did, cerr := h.store.MaybeCompact(r.Context(), id, se.Model, history, chat.LinguaFn(), chat.SummarizeWithInfer(h.infer, id, se.Model), false, chat.WithFixedOverhead("", chat.CompactFixedOverheadToolsJSON())); did {
-		h.store.ClearSessionPrompt(id) // §4.1：压缩后系统提示需重建
-	} else if cerr != nil {
-		log.Printf("⚠️ session %s compaction failed (cooldown recorded): %v", id, cerr)
-	}
+	// ★ 2026-11-01（#10）：压缩所有权归对话。
+	//   对话轮的压缩已在 loopcore 里走 compress 底座（core/internal/loopcore/compress_wire.go，
+	//   摘要器由会话自己的 model + Infer 构造）⇒ 主控这条路径不再主动压缩。
+	//   旧路 chat.MaybeCompact 保留为 legacy（ZERG_CHAT_COMPACT_LEGACY=1 时可回来对照）。
 	history, _ = h.store.GetActiveMessages(id)
 	msgs := make([]map[string]any, 0, len(history))
 	for _, m := range history {
@@ -1032,22 +1028,9 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// 压缩耗时 10-30s——用户在 UI 看到"正在压缩历史…"而非静默卡住。
 	// ★ 2026-10-24（对话面缺陷修复）：事件改由 WithOnStart 在**真的开始压**时发 —— 旧实现无条件发，
 	// 于是每轮都打「正在压缩历史」而压缩一次没发生（阈值不足/冷却内/无可压段三条早退）。
-	onStart := func() { writeSSE("compacting", `{}`) }
-	compacted, cerr := h.store.MaybeCompact(r.Context(), id, se.Model, history, chat.LinguaFn(), chat.SummarizeWithInfer(h.infer, id, se.Model), false,
-		// GAP-20261018-03：阈值扣固定开销——两个来源都在本处（sysPrompt 上一行现成，工具面取真发出的那份）
-		chat.WithFixedOverhead(sysPrompt, chat.CompactFixedOverheadToolsJSON()), chat.WithOnStart(onStart))
-	if cerr != nil {
-		log.Printf("⚠️ session %s compaction failed (cooldown recorded): %v", id, cerr)
-	}
-	if compacted {
-		h.store.ClearSessionPrompt(id) // §4.1：压缩后系统提示需重建
-		writeSSE("compact_done", `{"done":true}`)
-		history, _ = h.store.GetActiveMessages(id)
-		msgs = msgs[:0]
-		for _, m := range history {
-			msgs = append(msgs, chatMessageToReq(m, false))
-		}
-	}
+	// ★ 2026-11-01（#10）：压缩归对话（loopcore → compress.Apply），主控这条路径不再主动压缩，
+	//   也不再发 compacting / compact_done 事件 —— 压缩不再发生就没有「正在压缩」可报。
+	//   旧路 chat.MaybeCompact 保留为 legacy（ZERG_CHAT_COMPACT_LEGACY=1 时可回来对照）。
 
 	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
 	ec.AgentName = "chat"
