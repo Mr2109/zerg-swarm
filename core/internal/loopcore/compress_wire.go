@@ -34,6 +34,29 @@ const compactSummaryPrompt = "你是上下文压缩器。把下面的对话片�
 	"只保留：已确认的事实、已完成的动作与其结果、仍未解决的失败与原因、仍需原文的清单。" +
 	"不要写任何祈使句、不要给建议、不要写「下一步」，不要发明原文没有的内容。"
 
+// shouldCompact —— 触发判据：**条数或 token，谁先到就压**（Mr2109 2026-11-02 定）。
+//
+// 为什么两者都要：真实场景里「用户贴一篇长文」= 条数不变但 token 暴涨；
+// 反过来「很多轮短问答」= token 不多但条数够多。任一边到线都该压，
+// 只用条数会漏掉长文（实测：7 轮 × 2.1 万字 ≈ 14.7 万 token，条数十几条 ⇒ 一次没压）。
+func shouldCompact(msgs []map[string]any, cfg Config) bool {
+	if len(msgs) > compactMinMsgs {
+		return true
+	}
+	budget := cfg.CompactBudget
+	if budget <= 0 {
+		budget = compactDefaultBudget
+	}
+	total := 0
+	for _, m := range msgs {
+		total += compress.EstimateTokens(bridgeContentText(m["content"]))
+		if total >= budget {
+			return true
+		}
+	}
+	return false
+}
+
 // compactMessagesViaCompress —— 一次压缩；返回新消息与「是否真的压了」。
 // 第二个返回值为 false ⇒ 调用方保持原样（不静默替换）。
 func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {

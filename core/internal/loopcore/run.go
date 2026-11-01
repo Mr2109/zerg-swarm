@@ -281,7 +281,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 上下文轻量化（#11b）：走 compress 底座（free 剪枝 / summary / guard 必留闸），
 	// 摘要器绑会话自己的模型（model + d.Infer）。压不了或压坏了 ⇒ 一行都不动（保持原样）。
 	compact := func() {
-		if len(msgs) <= compactMinMsgs {
+		// #12c：条数或 token，谁先到就压（只判条数会漏掉「少条长文」）
+		if !shouldCompact(msgs, cfg) {
 			return
 		}
 		if out, ok := compactMessagesViaCompress(ctx, cfg, model, d, msgs); ok {
