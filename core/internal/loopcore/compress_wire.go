@@ -57,6 +57,36 @@ func shouldCompact(msgs []map[string]any, cfg Config) bool {
 	return false
 }
 
+// compactTailFraction —— 逐字尾部的硬上限：占预算的 20%（照 Hermes 的
+// TAIL_MAX_CONTEXT_FRACTION）。为什么必须有：尾部不封顶 ⇒ 「受保护的尾部」就是整发请求，
+// 每次压缩总结几行、什么都没腾出来（Hermes 源码注释原话，本地 27B 实测踩过）。
+const compactTailFraction = 0.20
+
+// compactUserCharsBudget —— 用户消息逐字保留的字符预算（照 Hermes 的 24_000 字符 ≈ 6K token）。
+const compactUserCharsBudget = 24000
+
+// splitTail —— 把 msgs 切成「中段（要压）」与「尾部（逐字保留）」。
+// 尾部的判定：从最后一条往前累计 token，直到超过 budget×20% 为止。
+func splitTail(msgs []map[string]any, budget int) (head, tail []map[string]any) {
+	if budget <= 0 || len(msgs) == 0 {
+		return msgs, nil
+	}
+	capTokens := int(float64(budget) * compactTailFraction)
+	if capTokens <= 0 {
+		return msgs, nil
+	}
+	used, idx := 0, len(msgs)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		t := compress.EstimateTokens(bridgeContentText(msgs[i]["content"]))
+		if used+t > capTokens {
+			break
+		}
+		used += t
+		idx = i
+	}
+	return msgs[:idx], msgs[idx:]
+}
+
 // compactMessagesViaCompress —— 一次压缩；返回新消息与「是否真的压了」。
 // 第二个返回值为 false ⇒ 调用方保持原样（不静默替换）。
 func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {
@@ -72,7 +102,13 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 	// 而 free 只处理工具输出/旧思考块 —— 对「用户贴进来的长正文」(KindTrajectory) 什么都不做。
 	// 实测：143,162 token 的小说会话触发了压缩、result="prune"、但 tokens_out == tokens_in。
 	// 口径：用量过 CompactPct 线且摘要器可用 ⇒ 切 "summary"；否则仍走 free（零算力优先）。
-	segs := msgsToSegments(msgs)
+	// #12e（照 Hermes 形态）：**只压中段**，尾部逐字保留。
+	// 之前把整段历史（143K token）全塞进摘要器 ⇒ 超时 + 保留率塌到 3%。
+	head, tail := splitTail(msgs, budget)
+	if len(head) == 0 {
+		return msgs, false
+	}
+	segs := msgsToSegments(head)
 	if d.Infer != nil {
 		total := 0
 		for _, sg := range segs {
@@ -113,7 +149,7 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 	if len(res.Segments) == 0 {
 		return msgs, false
 	}
-	out := segmentsToMsgs(res.Segments)
+	out := append(segmentsToMsgs(res.Segments), tail...)
 	if len(out) == 0 {
 		return msgs, false
 	}
