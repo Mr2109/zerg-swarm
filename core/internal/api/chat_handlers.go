@@ -652,7 +652,12 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	kres := loopcore.Run(r.Context(), loopcore.Config{
 		MaxRounds: chat.MaxToolRounds, WallClock: chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model), KeepRecent: 3,
-	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, Exec: execFn, Hooks: progHooks, Session: id, CWD: loopcore.RepoRoot()}) // T1.2: Session 只供观测
+	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, Exec: execFn, Hooks: progHooks, Session: id, CWD: loopcore.RepoRoot(), Events: func(event, payload string) {
+		// #12：压缩读数落观测面（非流式路径原本没有 Events ⇒ 事件会凭空消失）
+		if event == "compact_result" {
+			chat.ObsCompactionResultJSON(id, payload)
+		}
+	}}) // T1.2: Session 只供观测
 	if kres.Err != "" {
 		_ = h.store.DeleteMessage(id, userMsg.ID)
 		writeChatError(w, http.StatusBadGateway, fmt.Errorf("%s", kres.Err))
@@ -1198,6 +1203,10 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 			if event == "delta" {
 				writeSSE("delta", payload)
 				return
+			}
+			// #12：压缩读数落观测面（流式路径原本只转 SSE，观测文件里看不到）
+			if event == "compact_result" {
+				chat.ObsCompactionResultJSON(id, payload)
 			}
 			writeSSE(event, payload)
 		},

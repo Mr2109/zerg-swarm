@@ -42,6 +42,7 @@ package chat
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"strings"
 	"sync"
@@ -376,4 +377,34 @@ func compactionCoverageOf(summary string) *CompactionFieldCoverage {
 		return nil // 解析不出来 ⇒ 缺席（不编造"六段全缺"）
 	}
 	return cov
+}
+
+// ObsCompactionResultJSON —— #12：把对话轮压缩的真实读数落到观测面（best-effort）。
+//
+// 调用方是 api 层的 Events 回调：loopcore 的 compress_wire 在每次压缩成功后发
+// `compact_result`，载荷是 compress.Apply 的原样读数。这里只负责解析 + 落盘，
+// 判据不在本函数里（记录写失败由 obsWrite 吞掉，绝不外抛/阻塞对话）。
+func ObsCompactionResultJSON(session, payload string) {
+	var m struct {
+		Before    int     `json:"before"`
+		After     int     `json:"after"`
+		Ratio     float64 `json:"ratio"`
+		Fallback  bool    `json:"fallback"`
+		Mechanism string  `json:"mechanism"`
+	}
+	if err := json.Unmarshal([]byte(payload), &m); err != nil {
+		return
+	}
+	rec := ObsRecord{
+		Kind:      "compact",
+		Session:   session,
+		Cause:     "loopcore_compress",
+		TokensIn:  m.Before,
+		TokensOut: m.After,
+		Result:    m.Mechanism,
+	}
+	if m.Fallback {
+		rec.FailReason = "fallback_free"
+	}
+	obsWrite(rec)
 }
