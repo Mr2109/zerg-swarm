@@ -30,6 +30,28 @@ func appendReasoning(acc, round string) string {
 	return acc + "\n\n" + round
 }
 
+// dropMsgsAt — 按下标一次性摘除消息（下标升序、互不重复；只重建一次）。
+//
+// 用途：坏格式轮的「格式无效」注入在下一轮成功后整段消失（用户拍板口径：
+// 坏格式轮等于没发生）。只摘 msg，不动 tool 执行记录与审计。
+func dropMsgsAt(msgs []map[string]any, idx []int) []map[string]any {
+	if len(idx) == 0 {
+		return msgs
+	}
+	drop := make(map[int]struct{}, len(idx))
+	for _, i := range idx {
+		drop[i] = struct{}{}
+	}
+	out := msgs[:0:0]
+	for i, m := range msgs {
+		if _, ok := drop[i]; ok {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[string]any, d Deps) *Result {
 	res := &Result{}
 	// C-1/C-2（2026-10-29）：交付正文的两枚事实位 ＋ 唯一写入口。
@@ -282,6 +304,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 那一发推理一回来就立刻从 msgs 里剥掉（0 = 当前没有待送出的提示）。
 	forcedHintRound := 0
 
+	// ★ 坏格式轮痕迹（2026-11-01 · 用户拍板）：模型吐坏格式（判「工具调用格式无效」）那一轮，
+	//   上下文里只会多出一条「格式无效」注入（坏输出本身从不入 msgs）。规则：下一轮一旦
+	//   真执行了工具调用，就把这些注入整段摘除，并把该轮 token 与轮次预算一并退还 ——
+	//   坏格式轮等于没发生（既不污染上下文，也不吃 token 账、不占轮数）。
+	var badNoteIdx []int
+	var badRoundTokens int64
+
 	for round := startRound; round <= lastRound; round++ {
 		// executedIDs 本**轮**已执行过的 tool_call_id（★ 2026-10-31）。
 		// 为什么必须有它：同一发响应里模型偶尔会把**同一条工具调用**重复发出 2~4 份（实测），
@@ -413,6 +442,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					res.ExitKind = "bad_format"
 					break
 				}
+				// 记下这条注入的下标与该轮 token：下一轮成功时整段摘除、token 退还。
+				badNoteIdx = append(badNoteIdx, len(msgs))
+				badRoundTokens += result.TotalTokens
+				// 坏格式轮不占轮次预算：上限顺延一轮（连续 3 次仍会收尾，故不会无限跑）。
+				lastRound++
 				msgs = append(msgs, map[string]any{"role": "user", "content": "工具调用格式无效（<tool_call> 内必须是一个 JSON 对象 {\"name\": \"工具名\", \"arguments\": {...}}）——请重新输出格式正确的工具调用"})
 				continue
 			}
@@ -617,6 +651,14 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// 位置是语义的一部分：只在这一步的边界上落，绝不在步内落（半个状态不可执行也不可解释）。
 		completedStep = round
 		persist(round, "")
+
+		// ★ 坏格式轮痕迹清理（2026-11-01）：本轮真发了工具调用且执行完 ⇒ 之前那些
+		//   「工具调用格式无效」注入一律作废：整段摘除 + token 退还 + 连坏计数清零。
+		if len(badNoteIdx) > 0 {
+			msgs = dropMsgsAt(msgs, badNoteIdx)
+			res.Usage.TotalTokens -= badRoundTokens
+			badNoteIdx, badRoundTokens, badFormatStreak = nil, 0, 0
+		}
 
 		// ── GAP-20261017-13（P0）：末轮带了工具调用 ⇒ **不能就此收工**，必须再给一次「只说结论」的机会 ──
 		// 症状（实测两次）：末轮 content 带 tool call ⇒ 工具执行完循环就到头了 ⇒ 模型**再无轮次**写结论，

@@ -219,6 +219,26 @@ func resolveCompactOverhead(opts []CompactOption) (sysPrompt, toolsJSON string) 
 	return o.fixedSys, o.fixedTools
 }
 
+// resolveCompactOverheadFor — 本次压缩真正要扣的固定开销。
+//
+// 调用方没给 sysPrompt 时（非流式路径在压缩点之后才组装系统提示，见 chat_handlers.go 的注释），
+// 回落**会话冻结的系统提示** —— 那就是上一发真正发出去的 sysPrompt 字节。
+//
+// 为什么必须有这一层（#02 实测依据）：阈值 = 0.5 × (ctx − 固定开销)，而 system 实测就占
+// 5,168 token（chat_obs prompt 分段，会话 chat_20261101_034952_230e4a round 9）——
+// 32K 窗口的 16%。少扣这一半会让阈值判晚一大截，等于压缩永远慢半拍。
+//
+// 调用方给了 sysPrompt 就完全不动（调用方口径优先）。
+func (s *ChatStore) resolveCompactOverheadFor(sessionID string, opts []CompactOption) (sysPrompt, toolsJSON string) {
+	sysPrompt, toolsJSON = resolveCompactOverhead(opts)
+	if strings.TrimSpace(sysPrompt) == "" && sessionID != "" {
+		if frozen, _, _ := s.frozenPrompt(sessionID); strings.TrimSpace(frozen) != "" {
+			sysPrompt = frozen
+		}
+	}
+	return sysPrompt, toolsJSON
+}
+
 // WithErrClass — 直接注入失败元信息（调用方已从 HTTP 响应得知状态码/Retry-After 时用）
 func WithErrClass(cls CompactErrClass) CompactOption {
 	return func(o *compactOptions) {
@@ -595,7 +615,8 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	// 阈值判断（不足不压）——沿用 max(min(ctx×0.5, 8000), 2000)
 	// GAP-20261018-03：调用方给了固定开销（WithFixedOverhead）⇒ 阈值先扣 sysPrompt + 工具定义；
 	// 没给 ⇒ ShouldCompactPtrWithOverhead 内部逐字回落 ShouldCompactPtr（零回归）。
-	fixedSys, fixedTools := resolveCompactOverhead(opts)
+	// #02：调用方没交 sysPrompt ⇒ 回落会话冻结的系统提示（实测 system 占 5,168 token，不能漏扣）
+	fixedSys, fixedTools := s.resolveCompactOverheadFor(sessionID, opts)
 	if !ShouldCompactPtrWithOverhead(msgs, model, fixedSys, fixedTools) {
 		return false, nil
 	}
@@ -713,10 +734,32 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	// 摘要插在被压缩段首条之前 + 尾部召回指针
 	pointer := fmt.Sprintf(compactRecallPointerFmt, sessionID, fromID)
 	inserted := summary + pointer
+	// ★ #08：摘要安检 —— 摘要是一条**指令通道**，祈使/授权/越权文本先剔掉再入库。
+	if g := SanitizeSummary(inserted); len(g.Dropped) > 0 {
+		log.Printf("🛡 session %s 摘要安检剔除 %d 类注入片段：%v", sessionID, len(g.Dropped), g.Dropped)
+		inserted = g.Clean
+	}
+	// ★ #07：摘要入库前脱敏 —— 工具输出里的真令牌不许跟着摘要进 chat.db（凭据五不进）。
+	if redacted, n := RedactSecrets(inserted); n > 0 {
+		log.Printf("🔒 session %s 摘要脱敏 %d 处（凭据未入库）", sessionID, n)
+		inserted = redacted
+	}
 	summaryID, ierr := s.InsertSummaryMid(sessionID, inserted, fromID)
 	if ierr != nil {
 		h.failed(ierr.Error())
 		return false, ierr
+	}
+	// ★ #06：只留最新一份摘要 —— 旧摘要（落在保护头部里、MarkCompacted 扫不到的那些）
+	//   在此统一软归档，否则它们会和新摘要一起占上下文并重复内容（滚雪球）。
+	if n, oerr := s.MarkOldSummariesCompacted(sessionID, summaryID); oerr != nil {
+		log.Printf("⚠️ session %s 旧摘要归档失败（不影响本次压缩）: %v", sessionID, oerr)
+	} else if n > 0 {
+		log.Printf("🧹 session %s 旧摘要归档 %d 条（只留最新一份 #%d）", sessionID, n, summaryID)
+	}
+	// ★ #09：压缩提交后立刻核对「必须活着」的约束 —— 缺失就告警（下一轮仍会重注入）。
+	if obs := s.CheckConstraintsAfterCompaction(sessionID); len(obs.MustSurviveMissingIDs) > 0 {
+		log.Printf("⚠️ session %s 压缩后 %d 条硬约束不在上下文（下一轮将重注入）：%v",
+			sessionID, len(obs.MustSurviveMissingIDs), obs.MustSurviveMissingIDs)
 	}
 	compactAppendJournal(compactJournalRecord{
 		SessionID: sessionID, FromID: fromID, ToID: toID, SummaryID: summaryID, At: now,

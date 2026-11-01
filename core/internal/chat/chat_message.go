@@ -16,6 +16,7 @@ type Message struct {
 	SessionID  string  `json:"session_id"`
 	Role       string  `json:"role"` // user / assistant / tool / system
 	Content    string  `json:"content"`
+	Pruned     string  `json:"pruned_content,omitempty"`
 	Reasoning  string  `json:"reasoning,omitempty"`  // 思考内容（独立显示——Hermes 式）
 	ToolCalls  string  `json:"tool_calls,omitempty"` // JSON 数组（工具调用）
 	ToolName   string  `json:"tool_name,omitempty"`  // 工具消息的工具名
@@ -52,7 +53,7 @@ func (s *ChatStore) AddMessage(m *Message) (int64, error) {
 // ListMessages — 会话消息（时间正序——完整历史）
 func (s *ChatStore) ListMessages(sessionID string) ([]*Message, error) {
 	rows, err := s.db.Query(
-		`SELECT id, session_id, role, content, COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
+		`SELECT id, session_id, role, content, COALESCE(pruned_content, ''), COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
 		        COALESCE(tool_name, ''), COALESCE(model, ''), token_count, active, compacted,
 		        COALESCE(image_path, ''), timestamp
 		 FROM messages WHERE session_id = ? ORDER BY timestamp, id`,
@@ -71,7 +72,7 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 	for rows.Next() {
 		var m Message
 		var active, compacted int
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.Reasoning, &m.ToolCalls,
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.Pruned, &m.Reasoning, &m.ToolCalls,
 			&m.ToolName, &m.Model, &m.TokenCount, &active, &compacted, &m.ImagePath, &m.Timestamp); err != nil {
 			return nil, fmt.Errorf("chat: 消息扫描失败: %w", err)
 		}
@@ -85,7 +86,7 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 // ListMessagesByID — 按消息 id 查（P0 编辑反查 session——单条）
 func (s *ChatStore) ListMessagesByID(id int64) ([]*Message, error) {
 	rows, err := s.db.Query(
-		`SELECT id, session_id, role, content, COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
+		`SELECT id, session_id, role, content, COALESCE(pruned_content, ''), COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
 		        COALESCE(tool_name, ''), COALESCE(model, ''), token_count, active, compacted,
 		        COALESCE(image_path, ''), timestamp
 		 FROM messages WHERE id = ? LIMIT 1`, id)
@@ -99,7 +100,7 @@ func (s *ChatStore) ListMessagesByID(id int64) ([]*Message, error) {
 // GetActiveMessages — 上下文窗口内消息（active=1——压缩后旧消息被标记 inactive）
 func (s *ChatStore) GetActiveMessages(sessionID string) ([]*Message, error) {
 	rows, err := s.db.Query(
-		`SELECT id, session_id, role, content, COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
+		`SELECT id, session_id, role, content, COALESCE(pruned_content, ''), COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
 		        COALESCE(tool_name, ''), COALESCE(model, ''), token_count, active, compacted,
 		        COALESCE(image_path, ''), timestamp
 		 FROM messages WHERE session_id = ? AND active = 1 ORDER BY timestamp, id`,
@@ -113,7 +114,7 @@ func (s *ChatStore) GetActiveMessages(sessionID string) ([]*Message, error) {
 	for rows.Next() {
 		var m Message
 		var active, compacted int
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.Reasoning, &m.ToolCalls,
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.Pruned, &m.Reasoning, &m.ToolCalls,
 			&m.ToolName, &m.Model, &m.TokenCount, &active, &compacted, &m.ImagePath, &m.Timestamp); err != nil {
 			return nil, fmt.Errorf("chat: 消息扫描失败: %w", err)
 		}
@@ -245,6 +246,26 @@ func (s *ChatStore) MarkCompacted(sessionID string, ids []int64) error {
 
 // InsertSummaryMid — 压缩摘要插入（role=user【历史摘要】——llama-server system 须唯一在开头）
 // 插在 beforeID（压缩段首条）之前——顺序: 首 N 条 → 摘要 → 尾 N 条
+// MarkOldSummariesCompacted — #06：一次压缩只留**最新一份**摘要。
+//
+// 为什么需要它：摘要消息带「【历史摘要】」前缀，插在被压段首条之前。下一轮压缩时，
+// 若这条旧摘要落在保护头部（CompactProtectFirstN）里，MarkCompacted 扫不到它 ⇒
+// 它会一直 active，和新摘要同时占上下文，而且新摘要还会重复旧内容（滚雪球）。
+//
+// 语义：把本会话**除 keepID 之外**、仍 active 的摘要消息统一标成 active=0/compacted=1。
+// 原文仍在库里（软归档），session_search 可取回。
+func (s *ChatStore) MarkOldSummariesCompacted(sessionID string, keepID int64) (int, error) {
+	res, err := s.db.Exec(
+		`UPDATE messages SET active = 0, compacted = 1
+		 WHERE session_id = ? AND active = 1 AND id <> ?
+		   AND content LIKE '【历史摘要】%'`, sessionID, keepID)
+	if err != nil {
+		return 0, fmt.Errorf("chat: 旧摘要归档失败: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
 func (s *ChatStore) InsertSummaryMid(sessionID, summary string, beforeID int64) (int64, error) {
 	if summary == "" {
 		return 0, nil
@@ -324,7 +345,8 @@ const compactPrunePlaceholder = "[旧工具输出已清空以节省上下文]"
 func (s *ChatStore) PruneOldToolResults(sessionID string, msgs []Message) error {
 	for _, m := range msgs {
 		if m.ToolName != "" && len([]rune(m.Content)) > 200 {
-			if _, err := s.db.Exec("UPDATE messages SET content = ? WHERE id = ? AND session_id = ?",
+			// #03：只写「发送版」，不动 content —— 原文留在库里，session_search 仍可取回
+			if _, err := s.db.Exec("UPDATE messages SET pruned_content = ? WHERE id = ? AND session_id = ?",
 				compactPrunePlaceholder, m.ID, sessionID); err != nil {
 				return fmt.Errorf("chat: 剪除工具结果失败: %w", err)
 			}

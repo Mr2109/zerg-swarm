@@ -160,8 +160,24 @@ func hatchSpecForWithProgress(entry *registry.ModelEntry, engineImpl string, por
 	spec.SchemaVersion = entry.SchemaVersion
 	spec.Profile = profile
 
-	// ② 权重：只挂该卵**点名的文件**（逐文件只读绑定；整目录不再挂）
+	// ② 蛋装配先行（GAP-20261101-06）：孵化模式下，声明了 `egg` 的条目本来就没有 `file`，
+	//   权重只存在于**蛋展开目录**里。所以必须先把蛋摊开拿到 root，再解析权重路径——
+	//   旧顺序是「先查 file 再展蛋」，于是蛋条目一律死在「权重文件未声明」上（edge-node 实测）。
+	egg, err := eggWiringForWithProgress(eggID, entry, engineImpl, onExpand)
+	if err != nil {
+		return spec, err
+	}
+
+	// ③ 权重：只挂该卵**点名的文件**（逐文件只读绑定；整目录不再挂）
 	hostWeightFile := expandTilde(entry.File)
+	if hostWeightFile == "" && egg != nil {
+		// 蛋条目：主权重按约定名从展开目录解析（model.gguf 优先；否则唯一 *.gguf）。
+		hostWeightFile = eggMainWeightFile(egg.Root)
+		if hostWeightFile == "" {
+			return spec, fmt.Errorf("卵 %s：蛋展开目录 %s 里找不到主权重（model.gguf 或唯一的 *.gguf）——拒孵（孵化器不替卵挑权重）",
+				eggID, egg.Root)
+		}
+	}
 	if hostWeightFile == "" {
 		return spec, fmt.Errorf("卵 %s：权重文件未声明（file 字段）——拒孵（孵化器不替卵挑权重）", eggID)
 	}
@@ -176,10 +192,6 @@ func hatchSpecForWithProgress(entry *registry.ModelEntry, engineImpl string, por
 	// ③ 引擎：宿主路径 → 宿主目录（只读挂进 /engine）+ 空间内路径（/engine/<可执行名>）
 	// ③ 引擎：**从蛋孵化**时挂载源整体换成蛋展开目录（`<egg_dir>/engine` → `/engine`）；
 	//    不是从蛋孵化时照旧取宿主目录（逐字不变 —— 蛋相关分支一行都不走）。
-	egg, err := eggWiringForWithProgress(eggID, entry, engineImpl, onExpand)
-	if err != nil {
-		return spec, err
-	}
 	if egg != nil {
 		spec.EggRoot = egg.Root
 		spec.EggLoaderDir = egg.LoaderDir
@@ -549,6 +561,39 @@ func eggWiringFor(eggID string, entry *registry.ModelEntry, engineImpl string) (
 	return eggWiringForWithProgress(eggID, entry, engineImpl, nil)
 }
 
+// eggMainWeightFile — 蛋展开目录里的**主权重**路径（GAP-20261101-06）。
+//
+// 约定：优先 <root>/model.gguf（打包侧标准名，Ornith/Nanbeige/Qwen 都是这个）；
+// 没有该名字时，若目录根下恰好**只有一个** *.gguf，就用它；否则返回 "" ⇒ 拒孵。
+// 为什么不做"猜"：挑错权重比不孵更糟 —— 拒孵至少会报出来。
+func eggMainWeightFile(root string) string {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return ""
+	}
+	p := filepath.Join(root, "model.gguf")
+	if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+		return p
+	}
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	var found []string
+	for _, e := range ents {
+		if e.IsDir() {
+			continue
+		}
+		if strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
+			found = append(found, filepath.Join(root, e.Name()))
+		}
+	}
+	if len(found) == 1 {
+		return found[0]
+	}
+	return ""
+}
+
 // eggWiringForWithProgress 同 eggWiringFor，额外把展开进度回调透给 `ensureEggExpandedWithProgress`
 // （GAP-20261018-15）。其余判定逐字不变。
 func eggWiringForWithProgress(eggID string, entry *registry.ModelEntry, engineImpl string, onExpand func(eggpkg.ExpandProgress)) (*eggWiring, error) {
@@ -557,6 +602,14 @@ func eggWiringForWithProgress(eggID string, entry *registry.ModelEntry, engineIm
 	}
 	// ⓪ 先展开蛋（若声明了 `egg`）：`egg_dir` 从此是**推导结果**而不是手写事实。
 	eggFile := strings.TrimSpace(eggCustomString(entry, eggKeyEggFile))
+	// ★ 2026-11-01（GAP-20261101-06 第二层）：`eggKeyEggFile` 常量值是 "egg"，与 `ModelEntry.Egg`
+	//   的一等 yaml 字段同键 ⇒ YAML 解析时它被结构体字段吃掉，custom 里**永远是空的**。
+	//   于是只写 `egg:` 的条目在这里被判成"不是从蛋孵化"，静默走回裸权重（edge-node 实测：
+	//   名册明明只声明了 egg，日志里一条摊蛋记录都没有）。
+	//   修法：一等字段有值就当作蛋声明，交给下面的 ensureEggExpanded 解析裸名。
+	if eggFile == "" && entry != nil && strings.TrimSpace(entry.Egg) != "" {
+		eggFile = strings.TrimSpace(entry.Egg)
+	}
 	root := strings.TrimSpace(eggCustomString(entry, eggKeyEggDir))
 	if eggFile == "" && root == "" {
 		return nil, nil

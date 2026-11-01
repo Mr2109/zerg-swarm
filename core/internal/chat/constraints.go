@@ -382,6 +382,29 @@ func indexConstraints(sessionID string, msgs []*Message) int {
 }
 
 // SessionConstraints — 取某会话的登记表（副本；按登记顺序返回 ⇒ 读侧可复算）。
+// CheckConstraintsAfterCompaction — #09：压缩提交后**立刻**核对「必须活着」的约束还在不在。
+//
+// 为什么要在压缩点自检，而不是等下一轮：约束登记表本身抗压缩（存的是原文，见 constraintsFromMessages
+// 与 constraint_registry.json），但**上下文里的那一句**可能被压进摘要或被归档掉。下一轮的
+// constraint_check 会发现缺失并重注入，可那是"下一轮"—— 若本轮到收尾就结束了，告警永远不会出现。
+// 所以在这里补一刀：发现 must_survive 缺失就告警（下一轮照旧重注入，是补救不是替代）。
+func (s *ChatStore) CheckConstraintsAfterCompaction(sessionID string) ConstraintCheckObs {
+	cs := SessionConstraints(sessionID)
+	if len(cs) == 0 {
+		return ConstraintCheckObs{MissingIDs: []string{}, MustSurviveMissingIDs: []string{}}
+	}
+	msgs, err := s.GetActiveMessages(sessionID)
+	if err != nil {
+		return ConstraintCheckObs{MissingIDs: []string{}, MustSurviveMissingIDs: []string{}}
+	}
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(m.Content)
+		b.WriteString("\n")
+	}
+	return checkConstraints(cs, b.String())
+}
+
 func SessionConstraints(sessionID string) []Constraint {
 	constraintRegMu.Lock()
 	defer constraintRegMu.Unlock()

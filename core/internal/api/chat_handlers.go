@@ -1492,7 +1492,12 @@ func wrapObsDelta(timer *chat.ObsTimer, onDelta func(deltaType, text string)) fu
 // "无 reasoning_content 且无标签"时会把整段思考当正文 ⇒ 模型照抄该口吻 ⇒ 正文污染、复读。
 // 证据：修复前实际请求体里历史 assistant 的键恒为 ['content','role']（27/27 条）。
 func historyMsg(m *chat.Message) map[string]any {
-	out := map[string]any{"role": m.Role, "content": m.Content}
+	content := m.Content
+	// #03：有剪枝版就发剪枝版；原文永远在库里（Content），不写回、不覆盖。
+	if m.Pruned != "" {
+		content = m.Pruned
+	}
+	out := map[string]any{"role": m.Role, "content": content}
 	if m.Role != "assistant" {
 		return out
 	}

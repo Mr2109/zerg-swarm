@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS messages (
     session_id TEXT NOT NULL REFERENCES sessions(id),
     role TEXT NOT NULL,
     content TEXT,
+    pruned_content TEXT,
     reasoning TEXT,
     tool_calls TEXT,
     tool_name TEXT,
@@ -218,6 +219,14 @@ func (s *ChatStore) init() error {
 	if !s.hasColumn("sessions", "machine") {
 		if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN machine TEXT DEFAULT ''"); err != nil {
 			return fmt.Errorf("chat: 迁移 machine 失败: %w", err)
+		}
+	}
+	// ★ 2026-11-01（#03 存储面/发送面分离）：messages 加 pruned_content。
+	//   剪枝只写这一列，content 永远保原文 —— 库是证据面，压缩只改「发给模型的那一份」。
+	//   幂等：老库 version 已等于 schemaVersion，所以放在版本闸之外。
+	if !s.hasColumn("messages", "pruned_content") {
+		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN pruned_content TEXT"); err != nil {
+			return fmt.Errorf("chat: 迁移 pruned_content 失败: %w", err)
 		}
 	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {
