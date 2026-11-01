@@ -652,6 +652,9 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	kres := loopcore.Run(r.Context(), loopcore.Config{
 		MaxRounds: chat.MaxToolRounds, WallClock: chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model), KeepRecent: 3,
+		// #12b：压缩预算按**会话模型自己的上下文**推算（✗ 不用常量 32000 ——
+		// 实测 32000 远高于真实会话 6034 token ⇒ 默认配置下压缩永不触发）。
+		CompactBudget: chat.CompactTriggerTokens(se.Model),
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, Exec: execFn, Hooks: progHooks, Session: id, CWD: loopcore.RepoRoot(), Events: func(event, payload string) {
 		// #12：压缩读数落观测面（非流式路径原本没有 Events ⇒ 事件会凭空消失）
 		if event == "compact_result" {
