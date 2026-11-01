@@ -15,6 +15,7 @@ package loopcore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -78,6 +79,19 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 	out := segmentsToMsgs(res.Segments)
 	if len(out) == 0 {
 		return msgs, false
+	}
+	// #12：压缩结果逐条落观测面（会话侧据此判「这次压了多少、是摘要还是纯剪枝、有没有回落」）。
+	// 只报真实读数，不猜：res 的五个字段全部来自 compress.Apply 的返回。
+	if d.Events != nil {
+		if payload, err := json.Marshal(map[string]any{
+			"before":    res.Before,
+			"after":     res.After,
+			"ratio":     res.Ratio,
+			"fallback":  res.Fallback,
+			"mechanism": res.Mechanism,
+		}); err == nil {
+			d.Events("compact_result", string(payload))
+		}
 	}
 	return out, true
 }

@@ -4,6 +4,7 @@ package loopcore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -95,6 +96,35 @@ func TestCompactViaCompressKeepsFileAnchors(t *testing.T) {
 	for _, want := range []string{"core/internal/pkg", ".go"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("压缩后锚点丢失：%q 在输出里找不到", want)
+		}
+	}
+}
+
+// #12：压缩结果必须落到观测面——事件名 compact_result，载荷含 before/after/ratio/fallback/mechanism。
+func TestCompactEmitsResultEvent(t *testing.T) {
+	msgs := buildLongSession()
+	cfg := Config{KeepRecent: 3, CompactBudget: 200}
+	var gotName, gotPayload string
+	d := fakeDeps(&Response{Content: "已确认：19 轮继续；20 份文件读取成功"}, nil)
+	d.Events = func(event, payload string) {
+		if event == "compact_result" {
+			gotName, gotPayload = event, payload
+		}
+	}
+
+	if _, ok := compactMessagesViaCompress(context.Background(), cfg, "test-model", d, msgs); !ok {
+		t.Fatalf("前置：本次应压缩成功")
+	}
+	if gotName == "" {
+		t.Fatalf("压缩成功却没发 compact_result 事件")
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(gotPayload), &m); err != nil {
+		t.Fatalf("事件载荷不是合法 JSON：%v（%s）", err, gotPayload)
+	}
+	for _, k := range []string{"before", "after", "ratio", "fallback", "mechanism"} {
+		if _, ok := m[k]; !ok {
+			t.Errorf("事件载荷缺字段 %q：%s", k, gotPayload)
 		}
 	}
 }
