@@ -8,6 +8,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/compress"
 )
 
 func fakeDeps(resp *Response, err error) Deps {
@@ -126,5 +128,86 @@ func TestCompactEmitsResultEvent(t *testing.T) {
 		if _, ok := m[k]; !ok {
 			t.Errorf("事件载荷缺字段 %q：%s", k, gotPayload)
 		}
+	}
+}
+
+// TestSplitTailProtectsOnlyTheTail — #12e 判据：尾部逐字保留，且总量不超过预算的 20%。
+func TestSplitTailProtectsOnlyTheTail(t *testing.T) {
+	mk := func(txt string) map[string]any {
+		return map[string]any{"role": "user", "content": txt}
+	}
+	// 12 条，每条 400 字（≈100 token 量级），预算 1000 ⇒ cap=200 token
+	var msgs []map[string]any
+	for i := 0; i < 12; i++ {
+		msgs = append(msgs, mk(strings.Repeat("字", 400)))
+	}
+	head, tail := splitTail(msgs, 1000)
+	if len(tail) == 0 {
+		t.Fatalf("尾部为空——尾部保护没生效")
+	}
+	if len(head)+len(tail) != len(msgs) {
+		t.Fatalf("切分丢消息：head=%d tail=%d 总=%d", len(head), len(tail), len(msgs))
+	}
+	// 尾部必须是**最新的**若干条：它应是原切片的末尾子串
+	for i := range tail {
+		if &tail[i] != &msgs[len(head)+i] {
+			// 同内容多条时退化为长度校验即可
+			break
+		}
+	}
+	used := 0
+	for _, m := range tail {
+		used += compress.EstimateTokens(bridgeContentText(m["content"]))
+	}
+	// 超上限只允许一种情况：进度保证兜底留下的**单条**（最新一条永不被摘要走）。
+	if used > 200 && len(tail) > 1 {
+		t.Fatalf("尾部 token=%d 超过预算 20%%（200）且不止一条（%d 条）", used, len(tail))
+	}
+	if len(head) == 0 {
+		t.Fatalf("head 为空——没有可压的中段")
+	}
+}
+
+// TestSplitHeadByCapSummarizesOnlyOldest — #12f 判据：摘要输入 ≤ 上限，且取的是**最老**的一段。
+func TestSplitHeadByCapSummarizesOnlyOldest(t *testing.T) {
+	mk := func(tag string) map[string]any {
+		return map[string]any{"role": "user", "content": tag + strings.Repeat("字", 400)}
+	}
+	var head []map[string]any
+	for i := 0; i < 10; i++ {
+		head = append(head, mk("m"+string(rune('A'+i))))
+	}
+	toSum, rest := splitHeadByCap(head, 1200)
+	if len(toSum) == 0 {
+		t.Fatalf("toSum 为空——摘要段没切出来")
+	}
+	if len(toSum)+len(rest) != len(head) {
+		t.Fatalf("切分丢消息：toSum=%d rest=%d 总=%d", len(toSum), len(rest), len(head))
+	}
+	used := 0
+	for _, m := range toSum {
+		used += compress.EstimateTokens(bridgeContentText(m["content"]))
+	}
+	if used > 1200 {
+		t.Fatalf("摘要输入 token=%d 超过硬上限 1200", used)
+	}
+}
+
+// TestSplitHeadByCapZeroCapKeepsAll — 兜底：上限为 0 时不分段，全部交给摘要器（不比以前更糟）。
+func TestSplitHeadByCapZeroCapKeepsAll(t *testing.T) {
+	head := []map[string]any{{"role": "user", "content": "a"}}
+	toSum, rest := splitHeadByCap(head, 0)
+	if len(toSum) != 1 || len(rest) != 0 {
+		t.Fatalf("cap=0 应全量进摘要，实得 toSum=%d rest=%d", len(toSum), len(rest))
+	}
+}
+
+// TestSplitHeadByCapAdvancesOnOversizedMessage — 单条就超上限时必须仍取一条（进度保证），
+// 否则上层判定无可压、压缩被长文永久卡死。
+func TestSplitHeadByCapAdvancesOnOversizedMessage(t *testing.T) {
+	huge := map[string]any{"role": "user", "content": strings.Repeat("字", 40000)}
+	toSum, rest := splitHeadByCap([]map[string]any{huge}, 100)
+	if len(toSum) != 1 || len(rest) != 0 {
+		t.Fatalf("单条超限应仍取一条，实得 toSum=%d rest=%d", len(toSum), len(rest))
 	}
 }

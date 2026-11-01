@@ -84,6 +84,10 @@ func splitTail(msgs []map[string]any, budget int) (head, tail []map[string]any) 
 		used += t
 		idx = i
 	}
+	// 进度保证：最新一条自己就超预算时不能返回空尾——否则「正在回答的那条」被摘要掉。
+	if idx == len(msgs) && len(msgs) > 0 {
+		idx = len(msgs) - 1
+	}
 	return msgs[:idx], msgs[idx:]
 }
 
@@ -107,6 +111,11 @@ func splitHeadByCap(head []map[string]any, capTokens int) (toSum, rest []map[str
 		}
 		used += t
 		idx = i
+	}
+	// 进度保证：单条就超上限时不能返回空——否则上层判定「没东西可压」直接跳过，
+	// 用户贴一大段长文（单条 3 万 token 的小说正文）时压缩会被永久卡死。
+	if idx == len(head) && len(head) > 0 {
+		idx = len(head) - 1
 	}
 	return head[idx:], head[:idx]
 }
