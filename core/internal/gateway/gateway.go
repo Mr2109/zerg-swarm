@@ -1903,6 +1903,13 @@ func (g *Gateway) applyReasoningFallback(resp *http.Response) *http.Response {
 	if resp == nil || resp.Body == nil {
 		return resp
 	}
+	// ★ SSE 直通（A 真流式的网关半边）：流式响应必须原样透传，**不能整段 ReadAll**。
+	// 病灶：这里无条件 ReadAll ⇒ 首字节 = 整段生成结束。实测经网关 TTFB 3.375s ≈ total 3.383s，
+	// 而同一条请求直连子端 TTFB 0.109s / total 3.407s（子端已真流式）。
+	// 后果：120s 的 RoundTimeout 沦为「整轮生成总预算」而非「首 token 闸」，长输出必被掐（且 first_byte=0）。
+	if strings.Contains(resp.Header.Get("Content-Type"), "event-stream") {
+		return resp
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return resp
