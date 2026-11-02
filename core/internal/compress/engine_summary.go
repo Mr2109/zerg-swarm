@@ -104,6 +104,7 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 	out := make([]Segment, 0, len(pruned))
 	var run []Segment
 	var runAnchors, runPtrs []string
+	var runToolID string // 本批封顶的 tool_call_id（"" = 本批没有带 id 的工具产出）
 
 	// flush —— 把一段连续可压片段交给摘要器，原地换成它交回的片段。
 	flush := func() error {
@@ -133,6 +134,26 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 				got[i].Source = run[0].Source
 			}
 		}
+		// ★ 一出一段（本缺陷的落点）：一批只覆盖一条工具产出 ⇒ 交回**恰好一段**，并把原段的
+		// ToolCallID 挂回、类别钉回 KindObservation。
+		//
+		// 此前这里只写 `out = append(out, got...)` —— 摘要器交回几段就收几段、且不问这些段属于谁：
+		// 一批 3 条工具产出被并成 1 段后，3 个 tool_call_id 一个都不剩，两条工具结果在发送面上
+		// 直接消失（配对闸把它们对应的 tool_calls 当「无人回答」剔掉），全程不报错。
+		// 两条纪律：
+		//   ① 多段必须折成一段：同一 id 挂两条 tool 消息时，后一条会被配对闸当孤儿丢掉（照样静默丢）；
+		//   ② Kind 必须钉回 KindObservation：segmentsToMsgs 只对 (KindObservation, ToolCallID≠"")
+		//      还原真 tool 消息，沿用摘要器自报的 representation ⇒ id 在重建消息那一刻蒸发。
+		if runToolID != "" {
+			got = []Segment{foldToolOutput(got, runToolID)}
+		} else {
+			// 批内一条带 id 的工具产出都没有 ⇒ 摘要器不得凭空造 id（造出的 id 配不上任何
+			// assistant.tool_calls，那一条 tool 消息必被配对闸当孤儿丢弃）。
+			for i := range got {
+				got[i].ToolCallID = ""
+				got[i].ToolCallsRaw = ""
+			}
+		}
 		// ★ 锚点与原文指针随摘要搬运：路径/命令/标识符永不丢（guard 逐条查），原文仍可回查（可逆）
 		if len(runAnchors) > 0 {
 			last := &got[len(got)-1]
@@ -145,7 +166,7 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 			}
 		}
 		out = append(out, got...)
-		run, runAnchors, runPtrs = nil, nil, nil
+		run, runAnchors, runPtrs, runToolID = nil, nil, nil, ""
 		return nil
 	}
 
@@ -159,6 +180,24 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 			}
 			out = append(out, s)
 			continue
+		}
+		// ★ 结构段（assistant 的 tool_calls）不过模型、逐字留：它承载「这一轮发出去过哪些
+		// tool_call_id」，压掉它只剩摘要正文 ⇒ 随后每条 tool 结果都成了孤儿（配对闸丢弃）。
+		// 正文就是调用参数，本来就压不得（压了 id 与参数对不上，端点直接判非法）。
+		if s.ToolCallsRaw != "" {
+			if err := flush(); err != nil {
+				return nil, "", err
+			}
+			out = append(out, s)
+			continue
+		}
+		// ★ 一出一段的第二道闸（切批）：带 tool_call_id 的观察段各自成批 —— 摘要器一次只看见
+		// 一条工具产出，「把两条不同 id 的结果并成一段」就无从发生（并了必丢一个 id）。
+		if id := segmentToolID(s); id != runToolID {
+			if err := flush(); err != nil {
+				return nil, "", err
+			}
+			runToolID = id
 		}
 		run = append(run, s)
 		runAnchors = append(runAnchors, s.Anchors...)
@@ -195,4 +234,41 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 	}
 
 	return out, "summarize", nil
+}
+
+// segmentToolID —— 这一段「挂着的工具调用 id」：只有观察段才认（别的类别没有配对责任）。
+// 判据必须与 segmentsToMsgs 的还原条件同形，否则会出现「引擎认为带了 id、重建时却用不上」。
+func segmentToolID(s Segment) string {
+	if s.Kind != KindObservation {
+		return ""
+	}
+	return s.ToolCallID
+}
+
+// foldToolOutput —— 把摘要器对「一条工具产出」交回的一到多段折成一段，并挂回原段的 tool_call_id。
+//
+// 为什么必须钉成 KindObservation：重建消息那一步只认 (KindObservation, ToolCallID≠"")，
+// 沿用摘要器自报的 Kind（representation）会把 id 在重建时丢掉 —— 那正是本条缺陷的形态。
+// 为什么多段要折：同一个 id 挂两段 ⇒ 第二条 tool 消息被配对闸当孤儿丢弃，静默再丢一次。
+func foldToolOutput(got []Segment, id string) Segment {
+	out := got[0]
+	out.Kind = KindObservation
+	out.ToolCallID = id
+	out.ToolCallsRaw = ""
+	out.Anchors = append([]string(nil), got[0].Anchors...)
+	if len(got) > 1 {
+		texts := make([]string, 0, len(got))
+		for i := range got {
+			texts = append(texts, got[i].Text)
+			if i > 0 {
+				out.Anchors = append(out.Anchors, got[i].Anchors...)
+			}
+			if out.RawPtr == "" && got[i].RawPtr != "" {
+				out.RawPtr = got[i].RawPtr
+			}
+		}
+		out.Text = strings.Join(texts, "\n")
+	}
+	out.Tokens = EstimateTokens(out.Text)
+	return out
 }

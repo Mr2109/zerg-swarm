@@ -74,7 +74,13 @@ func segmentsToMsgs(segs []compress.Segment) []map[string]any {
 		case compress.KindMemory:
 			role = "system"
 		case compress.KindTrajectory:
+			// ★ 结构优先于类别：带 tool_calls 的轨迹段其实是 assistant 的调用轮，必须回 assistant。
+			// 映射成 user 会让随后的每条 tool 消息都配对不上（配对闸当孤儿丢弃）—— 压缩压过工具轮
+			// 之后「工具结果静默消失」的第二个来源就是这里：段带来了 id，但父轮被压成了用户发言。
 			role = "user"
+			if s.ToolCallsRaw != "" {
+				role = "assistant"
+			}
 		case compress.KindPlan, compress.KindRepresentation:
 			role = "assistant"
 		}

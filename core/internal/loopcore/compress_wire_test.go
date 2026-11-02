@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -279,5 +280,92 @@ func TestSanitizeToolPairing(t *testing.T) {
 	}
 	if id, _ := tcs[0].(map[string]any)["id"].(string); id != "c1" {
 		t.Fatalf("应保留被回答的 c1，实得 %q", id)
+	}
+}
+
+// TestCompactKeepsEveryToolCallID — 一出一段（#12l 判据）：一轮多工具（并行两个 tool_call）被
+// 压缩压过之后，**两条**工具结果都必须还在、且各归其位，不许只剩一条。
+//
+// 缺陷形态：摘要引擎把整批片段（含两条 tool 产出）交回一段摘要，两个 tool_call_id 一起消失；
+// 发送前 sanitizeToolPairing 又把「无人回答」的 tool_calls 逐条剔掉 ⇒ 用户在下一轮里发现其中
+// 一条工具结果凭空不见了，日志里没有任何错误。
+//
+// 本用例判的是**发送面**（压缩出口 + 常驻配对闸），不是"变短了"：
+//
+//	① 每条 tool 消息都还在，id 各出现恰好一次，正文非空；
+//	② 它挂的父轮（assistant.tool_calls）也还在，且含这两个 id —— 否则它们下一秒就被配对闸丢掉。
+func TestCompactKeepsEveryToolCallID(t *testing.T) {
+	asst := map[string]any{
+		"role": "assistant", "content": "读两个文件",
+		"tool_calls": []any{
+			map[string]any{"id": "call_a", "type": "function",
+				"function": map[string]any{"name": "fs_read", "arguments": "{\"path\":\"core/a.go\"}"}},
+			map[string]any{"id": "call_b", "type": "function",
+				"function": map[string]any{"name": "fs_read", "arguments": "{\"path\":\"core/b.go\"}"}},
+		},
+	}
+	msgs := []map[string]any{{"role": "system", "content": "约束：不许 sudo"}}
+	msgs = append(msgs, asst,
+		map[string]any{"role": "tool", "tool_call_id": "call_a", "content": "读到 core/a.go 成功 " + strings.Repeat("甲", 800)},
+		map[string]any{"role": "tool", "tool_call_id": "call_b", "content": "读到 core/b.go 成功 " + strings.Repeat("乙", 800)},
+	)
+	// ★ 后续消息必须**互不相同**：PrunerFree 会去重完全重复的片段，同文十条会被压成一条，
+	// 于是「最近 N 条」保护面把工具段一起挡在摘要之外，用例就成了「没走到被测路径也绿」。
+	for i := 0; i < 10; i++ {
+		msgs = append(msgs, map[string]any{"role": "user",
+			"content": fmt.Sprintf("第%d轮继续", i) + strings.Repeat("字", 300)})
+	}
+	msgs = append(msgs, map[string]any{"role": "user", "content": "总结一下"})
+
+	cfg := Config{KeepRecent: 2, CompactBudget: 400}
+	d := fakeDeps(&Response{Content: "两份文件都读到了"}, nil)
+
+	out, ok := compactMessagesViaCompress(context.Background(), cfg, "test-model", d, msgs)
+	if !ok {
+		t.Fatalf("前置：本次应压缩成功")
+	}
+
+	got := map[string]int{}
+	for _, m := range out {
+		if bridgeString(m["role"]) != "tool" {
+			continue
+		}
+		id := bridgeString(m["tool_call_id"])
+		if id == "" {
+			t.Fatalf("压缩产出里出现无 id 的 tool 消息：%v", m)
+		}
+		if strings.TrimSpace(bridgeContentText(m["content"])) == "" {
+			t.Fatalf("tool 消息 %q 正文为空（工具结果被压没了）", id)
+		}
+		got[id]++
+	}
+	for _, id := range []string{"call_a", "call_b"} {
+		if got[id] != 1 {
+			t.Fatalf("tool_call_id %q 应恰好一条 tool 消息承接，实得 %d 条（压缩后共 %d 条消息）",
+				id, got[id], len(out))
+		}
+	}
+
+	// ② 父轮还在、且仍宣称这两个 id —— 否则配对闸下一趟就把上面两条当孤儿丢掉。
+	var parent map[string]any
+	for _, m := range out {
+		if bridgeString(m["role"]) != "assistant" {
+			continue
+		}
+		if len(bridgeToolCalls(m["tool_calls"])) > 0 {
+			parent = m
+		}
+	}
+	if parent == nil {
+		t.Fatalf("压缩后找不到「带 tool_calls 的 assistant 轮」—— tool 消息已无主，下一趟必被配对闸丢弃")
+	}
+	ids := map[string]bool{}
+	for _, tc := range bridgeToolCalls(parent["tool_calls"]) {
+		ids[bridgeString(tc["id"])] = true
+	}
+	for _, id := range []string{"call_a", "call_b"} {
+		if !ids[id] {
+			t.Fatalf("父轮的 tool_calls 里缺 %q（实有 %v）", id, ids)
+		}
 	}
 }
