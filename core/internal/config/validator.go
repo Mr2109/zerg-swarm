@@ -238,12 +238,13 @@ func Validate(name string, candidate ModelCandidate) ValidationResult {
 		})
 	}
 
-	// ===== V005: file 必填 =====
-	if candidate.File == "" {
+	// ===== V005: file 或 egg 必填（蛋形态没有裸权重路径）=====
+	// 2026-11-03：`egg:` 曾是结构体不认识的键（解析即丢），导致蛋形态条目一律被判「文件路径为空」。
+	if candidate.File == "" && candidate.Egg == "" {
 		errs = append(errs, ValidationError{
 			Field:   "file",
 			Level:   FatalLevel,
-			Message: "文件路径不能为空",
+			Message: "文件路径与蛋名不能同时为空",
 		})
 	}
 

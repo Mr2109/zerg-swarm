@@ -7,6 +7,7 @@ package gateway
 // 因此将来任何把阈值写死的改动都会在此暴露。
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -37,5 +38,85 @@ func TestBreakerFailLogLine_ThresholdIndependentOfCount(t *testing.T) {
 		if !strings.HasSuffix(line, suffix) {
 			t.Fatalf("count=%d 时日志必须以 /%d 收口：%q", cnt, circuitFailThreshold, line)
 		}
+	}
+}
+
+// TestClassifyProviderTraps 守设计稿 §10.1 逐家实证出来的坑。
+// 每条断言都对应一个「只按状态码就会判错」的真实场景。
+func TestClassifyProviderTraps(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider string
+		status   int
+		code     string
+		detail   string
+		want     Class
+	}{
+		// 智谱：429 里只有 1302 是真限流
+		{"GLM 1302 真限流", "glm", 429, "1302", "", UpstreamThrottled},
+		{"GLM 1113 欠费", "glm", 429, "1113", "", UpstreamUnavailable},
+		{"GLM 1309 套餐到期", "glm", 429, "1309", "", UpstreamUnavailable},
+		{"GLM 1317 五小时限额", "glm", 429, "1317", "", UpstreamUnavailable},
+		{"GLM 1261 超上下文", "glm", 400, "1261", "", ClientContextOverflow},
+
+		// 阿里云百炼：insufficient_quota 是 TPS/TPM 限流，不是欠费
+		{"百炼 insufficient_quota 是限流", "dashscope", 429, "insufficient_quota", "Allocated quota exceeded", UpstreamThrottled},
+		{"百炼 PrepaidBillOverdue 欠费", "dashscope", 429, "PrepaidBillOverdue", "", UpstreamUnavailable},
+		{"百炼 Arrearage 是 400", "dashscope", 400, "Arrearage", "", UpstreamUnavailable},
+
+		// OpenAI：429 覆盖五种，欠费类必须判停
+		{"OpenAI 余额耗尽", "openai", 429, "credit_balance_exhausted", "", UpstreamUnavailable},
+		{"OpenAI 项目额度", "openai", 429, "project_spend_limit_exceeded", "", UpstreamUnavailable},
+		{"OpenAI 真限流", "openai", 429, "rate_limit_exceeded", "", UpstreamThrottled},
+		{"OpenAI 超上下文", "openai", 400, "context_length_exceeded", "", ClientContextOverflow},
+
+		// DeepSeek：欠费走 402，且上下文超限没有码，只给文本
+		{"DeepSeek 402 欠费", "deepseek", 402, "", "", UpstreamUnavailable},
+		{"DeepSeek 文本兜底判超上下文", "deepseek", 400, "", "This model maximum context length is 65536 tokens", ClientContextOverflow},
+
+		// 通用
+		{"连不上", "openai", 0, "", "", UpstreamTimeout},
+		{"5xx 不可用", "openai", 503, "", "", UpstreamUnavailable},
+		{"参数错", "openai", 400, "invalid_request_error", "", GatewayError},
+	}
+	for _, tc := range cases {
+		got := Classify(tc.provider, tc.status, tc.code, "", tc.detail, nil, false, true)
+		if got.Class != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got.Class, tc.want)
+		}
+	}
+}
+
+// TestClassifyCancelNeverBillsProvider 守「客户端取消绝不能计成 provider 故障」。
+// 这是今天 B 修的那个坑的同型：取消 → 误计 → 连环熔断。
+func TestClassifyCancelNeverBillsProvider(t *testing.T) {
+	f := Classify("openai", 0, "", "", "", context.Canceled, false, false)
+	if f.Class != ClientCancelled {
+		t.Fatalf("取消应判 client_cancelled，实得 %q", f.Class)
+	}
+	if f.Class.CountsTowardHealth() {
+		t.Fatalf("取消绝不能计入 provider 故障率")
+	}
+	if f.Class.Retryable() {
+		t.Fatalf("取消不应重试")
+	}
+	// 反过来：真 5xx 必须计入
+	if !UpstreamUnavailable.CountsTowardHealth() {
+		t.Fatalf("5xx 必须计入故障率")
+	}
+	// 超上下文是客户端的事，不计
+	if ClientContextOverflow.CountsTowardHealth() {
+		t.Fatalf("超上下文是客户端侧问题，不该计入 provider 故障率")
+	}
+}
+
+// TestClassifyStreamTruncated 流已开但没正常收尾 ⇒ truncated（可重试，但要预扣对账）。
+func TestClassifyStreamTruncated(t *testing.T) {
+	f := Classify("openai", 200, "", "", "", nil, true, false)
+	if f.Class != UpstreamTruncated {
+		t.Fatalf("流断应判 upstream_truncated，实得 %q", f.Class)
+	}
+	if !f.Class.Retryable() {
+		t.Fatalf("流断应可重试")
 	}
 }

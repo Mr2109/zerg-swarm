@@ -170,3 +170,33 @@ models:
 		}
 	}
 }
+
+// TestResolveKeyRefFailClosed 守 key_ref 四条线（设计稿§3.1 密钥纪律）：
+// 合法 file:600 取值 · 权限过宽拒 · 空环境变量拒 · 未知形态拒 · 文件不存在拒。
+func TestResolveKeyRefFailClosed(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "k")
+	if err := os.WriteFile(good, []byte("sk-test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ResolveKeyRef("file:" + good); err != nil || got != "sk-test" {
+		t.Fatalf("600 文件应取值并去空白: got %q err %v", got, err)
+	}
+	wide := filepath.Join(dir, "w")
+	if err := os.WriteFile(wide, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveKeyRef("file:" + wide); err == nil {
+		t.Fatalf("权限 644 必须拒（权限过宽）")
+	}
+	t.Setenv("ZERG_TEST_EMPTY_KEY", "")
+	if _, err := ResolveKeyRef("env:ZERG_TEST_EMPTY_KEY"); err == nil {
+		t.Fatalf("空环境变量必须拒")
+	}
+	if _, err := ResolveKeyRef("https://example.com/k"); err == nil {
+		t.Fatalf("未知形态必须拒（只认 file: / env:）")
+	}
+	if _, err := ResolveKeyRef("file:" + filepath.Join(dir, "nope")); err == nil {
+		t.Fatalf("不存在的文件必须拒")
+	}
+}

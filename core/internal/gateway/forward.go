@@ -285,3 +285,189 @@ func (d *dumpReadCloser) Close() error {
 	}
 	return err
 }
+
+// Class 一次上游失败的归类。**只有前四类进 provider 故障率**。
+type Class string
+
+const (
+	// UpstreamThrottled 真限流 ⇒ 退避重试（Retry-After 是下界 + jitter）。
+	UpstreamThrottled Class = "upstream_throttled"
+	// UpstreamTimeout 上游读超时 ⇒ 可重试。
+	UpstreamTimeout Class = "upstream_timeout"
+	// UpstreamTruncated 流断 / 无 [DONE] ⇒ 可重试，且必须预扣对账。
+	UpstreamTruncated Class = "upstream_truncated"
+	// UpstreamUnavailable 5xx / 欠费 / 鉴权失效 / 套餐到期 ⇒ **不重试，报错停下**。
+	// 缺这一类的话，「欠费」会被当成超时而重试到天亮（调研 A1）。
+	UpstreamUnavailable Class = "upstream_unavailable"
+	// ClientContextOverflow 超上下文 ⇒ 绝不重试。
+	ClientContextOverflow Class = "client_context_overflow"
+	// ClientCancelled 客户端主动取消 ⇒ **不计故障、不熔断、不换机器**。
+	ClientCancelled Class = "client_cancelled"
+	// GatewayError 其余（参数错等）⇒ 不重试。
+	GatewayError Class = "gateway_error"
+)
+
+// Retryable 该类是否允许重试。
+func (c Class) Retryable() bool {
+	switch c {
+	case UpstreamThrottled, UpstreamTimeout, UpstreamTruncated:
+		return true
+	}
+	return false
+}
+
+// CountsTowardHealth 该类是否计入 provider 故障率（决定熔断）。
+// 取消与上下文超限是**客户端侧**的事，绝不能算到 provider 头上——
+// 否则就是「客户端取消 → 误计 → 连环熔断」。
+func (c Class) CountsTowardHealth() bool {
+	switch c {
+	case UpstreamThrottled, UpstreamTimeout, UpstreamTruncated, UpstreamUnavailable:
+		return true
+	}
+	return false
+}
+
+// Failure 一次失败的完整现场（供记账）。
+type Failure struct {
+	Class      Class
+	StatusCode int
+	Code       string // error.code
+	Type       string // error.type（OpenAI 官方从未发布完整枚举，只当提示）
+	Detail     string
+}
+
+// rule 一条厂商规则。
+type rule struct {
+	provider string   // "openai" / "glm" / "dashscope" / "deepseek" / "kimi" / "*"
+	codes    []string // 命中任一即可（小写比较）
+	class    Class
+}
+
+// rules 代码表。命中顺序：先厂商专属，再 * 通配。
+// 维护口径：新增厂商只加行，不改逻辑；每行都要有来源（见设计稿 §10.1）。
+var rules = []rule{
+	// ── OpenAI ─────────────────────────────────────────────
+	{"openai", []string{"credit_balance_exhausted", "organization_spend_limit_exceeded",
+		"project_spend_limit_exceeded", "organization_usage_limit_exceeded"}, UpstreamUnavailable},
+	{"openai", []string{"insufficient_quota"}, UpstreamUnavailable},
+	{"openai", []string{"context_length_exceeded"}, ClientContextOverflow},
+	{"openai", []string{"invalid_api_key", "account_deactivated"}, UpstreamUnavailable},
+
+	// ── 智谱 GLM：429 里只有 1302 是真限流 ────────────────────
+	{"glm", []string{"1302"}, UpstreamThrottled},
+	{"glm", []string{"1113", "1309", "1310", "1308", "1316", "1317", "1318", "1319", "1320", "1321"}, UpstreamUnavailable},
+	{"glm", []string{"1261"}, ClientContextOverflow},
+
+	// ── 阿里云百炼：★ 最大的坑 ───────────────────────────────
+	// 429 + insufficient_quota + "Allocated quota exceeded" 其实是 **TPS/TPM 限流**（官方原文），
+	// 有真实 issue 证明它被误判成 billing 并禁用 key 24h；而真欠费 Arrearage 反而是 400。
+	{"dashscope", []string{"insufficient_quota"}, UpstreamThrottled},
+	{"dashscope", []string{"prepaidbilloverdue", "postpaidbilloverdue", "budgetlimitexceeded", "commoditynotpurchased"}, UpstreamUnavailable},
+	{"dashscope", []string{"arrearage"}, UpstreamUnavailable},
+
+	// ── DeepSeek：欠费走 402（由状态码兜住），无上下文码 ──────
+	{"deepseek", []string{"insufficient_balance"}, UpstreamUnavailable},
+
+	// ── Kimi ───────────────────────────────────────────────
+	{"kimi", []string{"exceeded_current_quota_error"}, UpstreamUnavailable},
+
+	// ── 通配 ───────────────────────────────────────────────
+	{"*", []string{"rate_limit_exceeded", "rate_limit_error", "too_many_requests"}, UpstreamThrottled},
+	{"*", []string{"unauthorized", "invalid_authentication", "authentication_error"}, UpstreamUnavailable},
+}
+
+// 上下文超限的文本兜底（有些厂商不给码，只给 message）。
+var ctxOverflowMarkers = []string{
+	"context_length_exceeded",
+	"maximum context length is",
+	"range of input length",
+	"input token length too long",
+	"model_context_window_exceeded",
+}
+
+// Classify 按设计稿 §10.1 的 eval_order 判类。
+//   - ctxErr 传请求自身的 context 错误（用于识别客户端取消）
+//   - streamStarted && !streamClosed 表示流已开但没正常收尾
+func Classify(provider string, status int, code, typ, detail string, ctxErr error, streamStarted, streamClosed bool) Failure {
+	f := Failure{StatusCode: status, Code: code, Type: typ, Detail: detail}
+	low := strings.ToLower(code)
+
+	// ① 客户端取消（最优先：它绝不能算到 provider 头上）
+	if errors.Is(ctxErr, context.Canceled) {
+		f.Class = ClientCancelled
+		return f
+	}
+	// ② 连不上 / 读超时
+	if status == 0 {
+		f.Class = UpstreamTimeout
+		return f
+	}
+	// ③ 上下文超限：先看码表，再看文本兜底
+	if matched, c := matchRule(provider, low); matched {
+		if c == ClientContextOverflow {
+			f.Class = c
+			return f
+		}
+	}
+	dlow := strings.ToLower(detail)
+	for _, m := range ctxOverflowMarkers {
+		if strings.Contains(dlow, m) {
+			f.Class = ClientContextOverflow
+			return f
+		}
+	}
+	// ④ 厂商规则（欠费/鉴权/限流/套餐）
+	if matched, c := matchRule(provider, low); matched {
+		f.Class = c
+		return f
+	}
+	// ⑤ 状态码兜底
+	switch {
+	case status == 402: // DeepSeek 欠费
+		f.Class = UpstreamUnavailable
+	case status == 401 || status == 403:
+		f.Class = UpstreamUnavailable
+	case status == 429:
+		f.Class = UpstreamThrottled
+	case status >= 500:
+		f.Class = UpstreamUnavailable
+	case status >= 400:
+		f.Class = GatewayError
+	}
+	// ⑥ 流断
+	if f.Class == "" && streamStarted && !streamClosed {
+		f.Class = UpstreamTruncated
+	}
+	if f.Class == "" {
+		f.Class = GatewayError
+	}
+	return f
+}
+
+// matchRule 先厂商专属，再 '*'。返回 (是否命中, 类)。
+func matchRule(provider, lowCode string) (bool, Class) {
+	if lowCode == "" {
+		return false, ""
+	}
+	for _, r := range rules {
+		if r.provider != provider {
+			continue
+		}
+		for _, c := range r.codes {
+			if lowCode == c {
+				return true, r.class
+			}
+		}
+	}
+	for _, r := range rules {
+		if r.provider != "*" {
+			continue
+		}
+		for _, c := range r.codes {
+			if lowCode == c {
+				return true, r.class
+			}
+		}
+	}
+	return false, ""
+}

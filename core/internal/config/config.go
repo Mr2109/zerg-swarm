@@ -13,12 +13,15 @@ import (
 
 // ModelCandidate 一个模型在某个主机上的候选部署信息。
 type ModelCandidate struct {
-	Name    string  `yaml:"name,omitempty"`   // 模型名称（V001 必填）
-	Family  string  `yaml:"family,omitempty"` // 模型家族（V002/V014 必填/校验）
-	Host    string  `yaml:"host"`
-	Backend string  `yaml:"backend"`
-	File    string  `yaml:"file"`
-	MemGb   float64 `yaml:"mem_gb"`
+	Name    string `yaml:"name,omitempty"`   // 模型名称（V001 必填）
+	Family  string `yaml:"family,omitempty"` // 模型家族（V002/V014 必填/校验）
+	Host    string `yaml:"host"`
+	Backend string `yaml:"backend"`
+	File    string `yaml:"file"`
+	// Egg 蛋形态部署（与 File 二选一）：蛋自包含权重+运行时，fleet 里写 `egg: "X.egg"`。
+	// 此前该键不被结构体认识 ⇒ 解析时丢弃 ⇒ V005 误判「文件路径为空」（flint-int4-egg 实证）。
+	Egg   string  `yaml:"egg,omitempty"`
+	MemGb float64 `yaml:"mem_gb"`
 
 	// ═══ GAP-20261014-68：`mem_gb` 的口径必须能申报（加性键 · 旧条目一字不改 · ✗ 不翻红既有条）═══
 	// 同一个字段名 `mem_gb` 两侧装两种账：**本侧**（主控 `gateway/fleet.yaml`）= 占用/需求声明
@@ -122,6 +125,64 @@ type FleetConfig struct {
 	Models  map[string][]ModelCandidate `yaml:"models"`
 	Aliases map[string]string           `yaml:"aliases"` // 客户端别名 → 标准模型名（Hermes 发 zerg-example-35b-v2 等）
 	Fleet   map[string]FleetNode        `yaml:"fleet"`
+	// Providers 外部 OpenAI 兼容 provider（网络模型接入 · 一期）。
+	// 缺省为空 ⇒ 一切照旧走本地卵（向后兼容，不改今天的行为）。
+	Providers []ProviderConfig `yaml:"providers"`
+}
+
+// ProviderConfig 一条外部 provider 登记（设计稿 设计-网络模型接入-20261103 §3.1）。
+type ProviderConfig struct {
+	ID      string `yaml:"id"`       // 稳定标识，被 pin / slice 绑定引用
+	Kind    string `yaml:"kind"`     // 闭集：openai-compatible（一期只此一种）
+	BaseURL string `yaml:"base_url"` // 形如 https://api.deepseek.com/v1
+	Model   string `yaml:"model"`    // 上游模型名
+	KeyRef  string `yaml:"key_ref"`  // **只存引用，永不存明文**：file:<path> 或 env:<NAME>
+	CtxMax  int    `yaml:"ctx_max"`  // 上游上下文窗口（压缩触发线要用）
+	// 一期两个硬上限（设计稿 §6 决定 3）
+	MaxOutput  int              `yaml:"max_output"`  // 单次 max_tokens 上限，0 = 不额外限制
+	DailyCalls int              `yaml:"daily_calls"` // 每日调用次数上限，0 = 不限制
+	Pricing    *ProviderPricing `yaml:"pricing"`
+}
+
+// ProviderPricing 计量用单价（元/百万 token）。
+type ProviderPricing struct {
+	InPerMTok  float64 `yaml:"in_per_mtok"`
+	OutPerMTok float64 `yaml:"out_per_mtok"`
+}
+
+// ResolveKeyRef 把 key_ref 解析成真密钥值。**调用方不得打印返回值。**
+// 支持 file:<path>（须 600 权限）与 env:<NAME> 两种；其它形态一律拒（fail-closed）。
+func ResolveKeyRef(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	switch {
+	case strings.HasPrefix(ref, "file:"):
+		p := strings.TrimPrefix(ref, "file:")
+		fi, err := os.Stat(p)
+		if err != nil {
+			return "", fmt.Errorf("key_ref 文件不可读: %w", err)
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			return "", fmt.Errorf("key_ref 文件权限过宽 %04o（须 600）: %s", fi.Mode().Perm(), p)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", fmt.Errorf("key_ref 读取失败: %w", err)
+		}
+		v := strings.TrimSpace(string(b))
+		if v == "" {
+			return "", fmt.Errorf("key_ref 文件为空: %s", p)
+		}
+		return v, nil
+	case strings.HasPrefix(ref, "env:"):
+		name := strings.TrimPrefix(ref, "env:")
+		v := strings.TrimSpace(os.Getenv(name))
+		if v == "" {
+			return "", fmt.Errorf("key_ref 环境变量为空: %s", name)
+		}
+		return v, nil
+	default:
+		return "", fmt.Errorf("key_ref 形态不支持（只认 file: / env:）: %s", ref)
+	}
 }
 
 // LoadFleetConfig 从指定路径加载 fleet.yaml 配置文件。
