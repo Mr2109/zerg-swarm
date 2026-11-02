@@ -174,6 +174,12 @@ func (g *Gateway) forwardToBackend(
 		// 场景: node-a 单槽卡死——ResponseHeaderTimeout 60s 触发——换本机/其他候选
 		// reason 传真实错误原文：failover 会涨失败/熔断计数，计数必须带原因（快照 last_error 可见）
 		// required 透传（待修补 #38 ②）：换机是重新选路，新目标引擎必须重新过按引擎的能力门槛。
+		// ★ 客户端取消 / 上游 ctx 已死 ⇒ 不是机器故障：不记失败、不换机（换到哪台都一样，
+		//   调用方已经不在了），把「这是取消」如实上抛，交给上层按 499 收尾。
+		if isClientCancel(ctx, err) {
+			log.Printf("⏸ client canceled while forwarding to %s — no failure count, no failover (%v)", route.Host, err)
+			return nil, fmt.Errorf("client canceled: %w", err)
+		}
 		if failoverRoute, ferr := g.pickFallbackRoute(route, modelName(reqMap), fmt.Sprintf("backend %s forward failed: %v", route.Host, err), required); ferr == nil {
 			log.Printf("🔄 C failover: %s forward failed (%v) — switching to %s", route.Host, err, failoverRoute.Host)
 			// 丁：把「回落给谁、为什么」落进观测（不再只活在日志里；best-effort，不影响转发）
