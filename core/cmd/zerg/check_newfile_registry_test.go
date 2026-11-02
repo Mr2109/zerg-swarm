@@ -893,14 +893,18 @@ func TestGnrDefaultRootIndependentOfCwd(t *testing.T) {
 	// ── py 侧同格对照：py 默认根 = `__file__` 推导 ⇒ 异 cwd 同结果（并顺带与 Go 逐字比）──
 	pyExe := gnrTHelpPython()
 	if pyExe == "" {
-		t.Log("无 /usr/bin/python3 ⇒ py 侧同格对照跳过（Go 侧三档已证 · 见测件头退路声明）")
+		// ★ 空绿治理（2026-10-26）：无 python3 时若只 Logf+return，用例打 PASS 而断言从未执行。
+		// 改 Skipf ⇒ 读数诚实（Go 侧三档已证，未放松）。
+		t.Skipf("无 /usr/bin/python3 ⇒ py 侧同格对照跳过（Go 侧三档已证）")
 		return
 	}
 	pyFile := filepath.Join(wantRoot, gnrSelfRel)
 	if _, err := os.Stat(pyFile); err != nil {
 		// ★ 退役态（B轨 · 2026-10-07）：同族 py 退役（不在盘）⇒ py 侧同格对照不适用；Go 侧三档已证 ⇒
 		//   ✗ 不 fail（件退役后本件照常出结论，✗ 不得 fail-closed）。
-		t.Logf("同族 py 退役（不在盘）⇒ py 侧同格对照跳过：%s", pyFile)
+		// ★ 空绿治理（2026-10-26）：退役态若只 Logf+return，用例打 PASS 而断言从未执行。
+		// 改 Skipf ⇒ 读数诚实（Go 侧三档已证，未放松）。
+		t.Skipf("同族 py 退役（不在盘）⇒ py 侧同格对照跳过：%s", pyFile)
 		return
 	}
 	runPy := func(dir string) (int, string, string) {
@@ -1042,7 +1046,9 @@ func TestGnrHelpRetiredNoPy(t *testing.T) {
 func gnrHelpParityOrRetired(t *testing.T, pyExe, pyFile string) {
 	t.Helper()
 	if pyExe == "" {
-		t.Log("无 /usr/bin/python3 ⇒ 只走钉 sha256 的退路（py 正文漂移需靠重生成正门刷 gnrHelpPySha256 才可见）")
+		// ★ 空绿治理（2026-10-26）：无 python3 时若只 Logf+return，用例打 PASS 而断言从未执行。
+		// 改 Skipf ⇒ 读数诚实（Go 侧 sha256/字节数仍由调用方钉住，未放松）。
+		t.Skipf("无 /usr/bin/python3 ⇒ 只走钉 sha256 的退路（py 正文漂移需靠重生成正门刷 gnrHelpPySha256 才可见）")
 		return
 	}
 	if _, err := os.Stat(pyFile); err != nil {
