@@ -283,7 +283,11 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		}
 		// 乙-2：出队/开始执行之后、写响应之前，把排队时长回给上游
 		// （响应头写了就冻结 ⇒ 必须在这里设 ✗ 不能放 defer）。排队 ≠ 推理，是两笔账。
-		w.Header().Set("X-Zerg-Queued-Ms", strconv.FormatInt(time.Since(inferT0).Milliseconds(), 10))
+		// GAP-20261102-09：这里只是**兜底**（出队分支没赶上时）。已有值就不覆盖 ——
+		// 覆盖会把「排队时长」写成「排队+推理」，排队与生成两笔账从此分不开。
+		if w.Header().Get("X-Zerg-Queued-Ms") == "" {
+			w.Header().Set("X-Zerg-Queued-Ms", strconv.FormatInt(time.Since(inferT0).Milliseconds(), 10))
+		}
 		// ★ 缺口 GAP-20261019-01（可分辨面）：「谁在应答」的五格。
 		//   取值一律来自 `Manager.ServedInfo` = 本端**实际驻留的那一枚**（不由请求的 model 推断、
 		//   不由路由表推断）。✗ 不放正文、✗ 不改 stdout 的「正文即结果」契约。
