@@ -342,7 +342,7 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		return gtRC
 	}
 	fmt.Fprintf(stderr, "%s: 快速档 rc=0 ✓（**索引面** · 日志 %s）⇒ 放行本次提交\n", progName, logDir)
-	if p, perr := issuePrecommitPass(logDir); perr == nil {
+	if p, perr := issuePrecommitPass(root, "", logDir); perr == nil {
 		precommitPassPath = p
 		defer os.Remove(p)
 		fmt.Fprintf(stderr, "%s: 已发钩子通行证（单次 · 600s）⇒ 钩子不再重复跑快速档\n", progName)
@@ -1654,7 +1654,7 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	} else {
 		fmt.Fprintf(stderr, "%s: 快速档 rc=0 ✓（**索引面** · 日志 %s）⇒ 放行本次提交\n", progName, logDir)
 	}
-	if p, perr := issuePrecommitPass(logDir); perr == nil {
+	if p, perr := issuePrecommitPass(root, "", logDir); perr == nil {
 		precommitPassPath = p
 		defer os.Remove(p)
 		fmt.Fprintf(stderr, "%s: 已发钩子通行证（单次 · 600s）⇒ 钩子不再重复跑快速档\n", progName)
@@ -1957,7 +1957,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	// 处置：发一枚**单次、短时**通行证（内容 = 本次日志目录），由后续 `git commit` 的子进程环境带给钩子；
 	// 钩子核到「文件在 + 内容非空 + 不超过 600 秒 + 与本次 OUT 同一目录」才跳过，核不到照旧自己跑。
 	// 通行证用完即删（钩子负责），命令面退出前也会兜底删。
-	if p, perr := issuePrecommitPass(logDir); perr == nil {
+	if p, perr := issuePrecommitPass(root, tmpIndex, logDir); perr == nil {
 		precommitPassPath = p
 		defer os.Remove(p)
 		fmt.Fprintf(stderr, "%s: 已发钩子通行证（单次 · 600s · 内容=日志目录）⇒ 钩子不再重复跑快速档\n", progName)
@@ -2115,13 +2115,23 @@ func withPrecommitPassEnv(env []string) []string {
 // issuePrecommitPass 发一枚单次通行证：内容 = 本次门禁日志目录。
 // 钩子核验「文件存在 ∧ 内容非空 ∧ 距写入 ≤600s ∧ 与它自己的 OUT 同一目录」才跳过；
 // 任何一条不满足 ⇒ 钩子照旧自己跑门（fail-closed：宁可多跑一趟，不可漏跑）。
-func issuePrecommitPass(logDir string) (string, error) {
+func issuePrecommitPass(root, indexFile, logDir string) (string, error) {
+	// ★ 通行证内容 =「指纹<TAB>日志目录」两字段：指纹 = 本次门禁跑过的**索引面**（本次要落进提交的树）的
+	//   `git write-tree` 树 SHA（40 位，git 对象名）—— 与钩子在 `git commit` 那一刻读到的**同一棵树**逐字相同
+	//   （钩子 2026-11 那轮会用同一命令核「树 SHA 一致」再放行；现在它只核内容非空，前缀不破坏该判据）。
+	//   索引面 = 本次提交真正落的那枚：`--only`/默认走**真索引**（`gitRun(root, "write-tree")`）；`--removed` 走
+	//   **临时索引**（`runGitCommitIndex` 带 `GIT_INDEX_FILE`）⇒ 指纹须同索引面算（`gitRunIndex(root, indexFile, "write-tree")`）。
+	treeSHA, err := gitWriteTreeSHA(root, indexFile)
+	if err != nil || strings.TrimSpace(treeSHA) == "" {
+		// 算不出指纹 ⇒ 不拦钩子：仍写日志目录，钩子照旧自己跑（fail-open on 指纹失败，fail-closed 在钩子侧）。
+		treeSHA = logDir
+	}
 	f, err := os.CreateTemp("", "zerg-precommit-pass-*")
 	if err != nil {
 		return "", err
 	}
 	name := f.Name()
-	if _, werr := f.WriteString(logDir); werr != nil {
+	if _, werr := f.WriteString(treeSHA + "	" + logDir + "\n"); werr != nil {
 		f.Close()
 		os.Remove(name)
 		return "", werr
@@ -2131,6 +2141,19 @@ func issuePrecommitPass(logDir string) (string, error) {
 		return "", cerr
 	}
 	return name, nil
+}
+
+// gitWriteTreeSHA —— 取「本次门禁跑过的索引面」的 `git write-tree` 树 SHA（40 位，git 对象名）。
+//
+//	indexFile 空 ⇒ 真索引（`gitRun(root, "write-tree")`）；非空 ⇒ 临时索引（`gitRunIndex(root, indexFile, ...)`）。
+//	这正是 `git commit` 那一刻钩子会读到的同一棵树 ⇒ 通行证指纹与钩子核的树同一枚、同一面。
+func gitWriteTreeSHA(root, indexFile string) (string, error) {
+	if indexFile == "" {
+		out, err := gitRun(root, "write-tree")
+		return strings.TrimSpace(out), err
+	}
+	out, err := gitRunIndex(root, indexFile, "write-tree")
+	return strings.TrimSpace(out), err
 }
 
 // runGitCommitIndex —— 用**临时索引**提交（`GIT_INDEX_FILE`）⇒ 真索引一字不动（**不加 `--no-verify`**）。
