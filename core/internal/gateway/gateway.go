@@ -929,6 +929,12 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 			g.markModelFailure(route.Host, reason)
 		}
 		// 连接层失败——不 markFailure（重试成功就没事——偶发网络不熔断）
+		// ★ 客户端取消 ⇒ 继续重试毫无意义（调用方已经走了，重路由只是再打一次机器），
+		//   直接跳出重试环——别让「一次取消」被 3 次重试 + failover 放大成机器故障。
+		if isClientCancel(r.Context(), err) {
+			log.Printf("⏸ client canceled — stop retrying (%v)", err)
+			break
+		}
 	}
 	if err != nil {
 		// 待修补 #38 ②：换机（或重试重路由）被能力硬门槛拦下时，透出统一原因码
@@ -945,7 +951,12 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 		//   bad_request     (400) 参数错——不可重试
 		code := "upstream_fail"
 		status := http.StatusBadGateway
-		if strings.Contains(err.Error(), "熔断") || strings.Contains(err.Error(), "无可用候选") {
+		// ★ 客户端取消：既不是上游故障也不是参数错 ⇒ 499 client closed request，如实分开记。
+		//   绝不再落到 upstream_fail（那是「机器坏了」的语义，会被监控/复盘当故障读）。
+		if isClientCancel(r.Context(), err) {
+			code = "client_canceled"
+			status = 499
+		} else if strings.Contains(err.Error(), "熔断") || strings.Contains(err.Error(), "无可用候选") {
 			code = "circuit_open"
 			status = http.StatusServiceUnavailable
 		} else if strings.Contains(err.Error(), "bad request") || strings.Contains(err.Error(), "参数") {
@@ -1800,6 +1811,28 @@ func (g *Gateway) pickRouteExcluding(model, exclude string, reason string, requi
 	return route2, nil
 }
 
+// isClientCancel — 这次转发失败是不是「调用方自己走了」（客户端断开 / 上游 ctx 已死）。
+//
+// 取消与故障必须**分开记账**：只有机器真故障（连接拒绝/超时/引擎自报错）才涨 failure counts。
+// 客户端取消是**预期事件**（用户关窗、CLI 墙钟放弃、上游主动断开重试）；把它计成故障，
+// 健康机器会被逐台记失败直到撞上 circuitFailThreshold ⇒ 全部熔断 ⇒ 随后的 failover
+// 只是在一堆刚被自己拉黑的机器里空转（实测：一次取消 → edge-node/Mr2109 双双熔断 → 4 次 failover 全白跑）。
+//
+// 判别一律走 errors.Is：Go 会把取消包在 *url.Error 里，字符串前缀匹配不可靠。
+func isClientCancel(ctx context.Context, err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	return ctx != nil && errors.Is(ctx.Err(), context.Canceled)
+}
+
+// reasonIsClientCancel — 只有 reason 原文、拿不到 err/ctx 的调用点（如 tripMachine）的回落判定。
+func reasonIsClientCancel(reason string) bool {
+	r := strings.ToLower(reason)
+	return strings.Contains(r, "context canceled") || strings.Contains(r, "context cancelled") ||
+		strings.Contains(r, "client canceled") || strings.Contains(r, "client gone")
+}
+
 // tripMachine — 熔断一台机器（加 failCounts——isTripped 连续失败 >= circuitFailThreshold 熔断）
 // reason 必填：本函数同时涨 tripCounts 与 failCounts（两条计数），历史上不写 lastErr——
 // 于是计数涨了而快照原因空。现在与 markFailure 一样必须给出原因（空串会被自动补明确文本）。
@@ -1807,6 +1840,13 @@ func (g *Gateway) pickRouteExcluding(model, exclude string, reason string, requi
 // 使 30s 冷却计时从第 3 次失败就起跑——第 3→第 8 次失败跨越冷却期时，达阈值那一刻即被判「冷却已过」
 // 而清零放行，熔断从未生效）。
 func (g *Gateway) tripMachine(host string, reason string) {
+	// ★ 客户端取消 ⇒ 不是机器故障：不计 trip、不计 fail、不盖章冷却，直接返回。
+	//   （阈值语义一字不动：circuitFailThreshold=8 / healthyTripLimit=10 / circuitCooldown=30s
+	//     ——只是「取消」不再混进这三笔账。）
+	if reasonIsClientCancel(reason) {
+		log.Printf("⏸ machine %s not tripped — caller canceled, not a machine fault: %s", host, reason)
+		return
+	}
 	g.tripMu.Lock()
 	if g.tripCounts == nil {
 		g.tripCounts = map[string]int{}

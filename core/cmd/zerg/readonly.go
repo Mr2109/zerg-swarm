@@ -301,6 +301,39 @@ func cmdAgentLs(inv *invocation, stdout, stderr io.Writer) int {
 
 // ---- task 族（只读：ls）----
 
+// filterRowsByWhere —— 简单等值过滤：`k=v`，可重复给出按 **AND** 处理。
+// 不引入表达式解析器（够用即可）：值按字符串比，键取行里的同名列。
+func filterRowsByWhere(rows []map[string]string, wheres []string) []map[string]string {
+	if len(wheres) == 0 {
+		return rows
+	}
+	out := make([]map[string]string, 0, len(rows))
+outer:
+	for _, r := range rows {
+		for _, w := range wheres {
+			k, v, ok := strings.Cut(strings.TrimSpace(w), "=")
+			if !ok {
+				continue
+			}
+			if strings.TrimSpace(r[strings.TrimSpace(k)]) != strings.TrimSpace(v) {
+				continue outer
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// truncRunes —— 按**字符**（非字节）截断，超长补省略号。中文一字三字节，
+// 按字节切会切出半个字，故这里走 []rune。
+func truncRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
 func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 	c := newClient()
 	var resp jsonObj
@@ -314,6 +347,29 @@ func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 	for _, it := range asList(resp["tasks"]) {
 		if o := asObj(it); o != nil {
 			rows = append(rows, project(o, fields))
+		}
+	}
+	// GAP-20261102-07：等值过滤 + 分页（此前只登记了助手函数、漏了调用点）。
+	// 列宽保护：description 是长文本列，整列铺开会吃满对话面 8000 字符输出上限
+	// （实测 22 条 P10 在对话里只看到尾部 5 条）。默认截 60 字，全文走 `zerg task show <id>`。
+	for _, row := range rows {
+		if d := row["description"]; d != "" {
+			row["description"] = truncRunes(d, 40)
+		}
+	}
+	rows = filterRowsByWhere(rows, inv.flagVals("--where"))
+	if v := strings.TrimSpace(inv.flagVal("--offset")); v != "" {
+		if off, err := strconv.Atoi(v); err == nil && off > 0 {
+			if off >= len(rows) {
+				rows = nil
+			} else {
+				rows = rows[off:]
+			}
+		}
+	}
+	if inv.hasFlag("--limit") {
+		if lim, err := strconv.Atoi(strings.TrimSpace(inv.flagVal("--limit"))); err == nil && lim >= 0 && lim < len(rows) {
+			rows = rows[:lim]
 		}
 	}
 	return listCmd(inv, stdout, stderr, []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description"}, rows)

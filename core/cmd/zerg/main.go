@@ -2148,7 +2148,11 @@ func valueFlagTakesNext(a string) bool {
 func valueFlagName(a string) string {
 	switch a {
 	case "--desc", "--model", "--priority", "--slice-id", "--depends-on", "--acceptance", "--to", "--set",
-		"--port":
+		"--port",
+		// GAP-20261102-07：`task ls` 的等值过滤（可重复，AND）与分页。
+		// 名字表是唯一真源 —— 不登记就一律退 2「未知旗标」，
+		// 且门73 面④ 会把「只被实现件读、未登记」的新旗标判红（棘轮新增即红）。
+		"--where", "--offset":
 		return a
 	}
 	// 自开发面旗标（批 E · T-57 起）：一族共用一张名字表 —— 值照收，语义在各自命令里判。

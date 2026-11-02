@@ -13,7 +13,7 @@ func cmdtable_task() []*command {
 			path:     []string{"task", "ls"},
 			kind:     "Task",
 			summary:  "列任务队列（来源 /api/tasks）",
-			usage:    "zerg task ls [--json <字段>]",
+			usage:    "zerg task ls [--json <字段>] [--where <k=v>]… [--limit N] [--offset N]",
 			fields:   []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id"},
 			endpoint: "GET /api/tasks",
 			run:      cmdTaskLs,

@@ -138,3 +138,23 @@ func TestAffectedStepsGatePort(t *testing.T) {
 		t.Fatalf("⑨ --self-test 期望 rc=0 + 「自检通过」，实得 rc=%d out=%s", rc, out)
 	}
 }
+
+// TestFilterRowsByWhere — GAP-20261102-07 判据：等值过滤按 AND 组合，未命中键的行被剔除。
+func TestFilterRowsByWhere(t *testing.T) {
+	rows := []map[string]string{
+		{"id": "t1", "status": "queued", "priority": "10"},
+		{"id": "t2", "status": "queued", "priority": "8"},
+		{"id": "t3", "status": "done", "priority": "10"},
+		{"id": "t4", "status": "queued", "priority": "10"},
+	}
+	got := filterRowsByWhere(rows, []string{"status=queued", "priority=10"})
+	if len(got) != 2 || got[0]["id"] != "t1" || got[1]["id"] != "t4" {
+		t.Fatalf("AND 过滤结果不对：%v", got)
+	}
+	if n := len(filterRowsByWhere(rows, nil)); n != 4 {
+		t.Fatalf("无 --where 应原样返回 4 行，实得 %d", n)
+	}
+	if n := len(filterRowsByWhere(rows, []string{"nosuchkey=1"})); n != 0 {
+		t.Fatalf("未知键应零命中，实得 %d", n)
+	}
+}

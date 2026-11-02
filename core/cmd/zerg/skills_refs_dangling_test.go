@@ -29,11 +29,10 @@ func skillsRootForTest() string {
 	if v := os.Getenv("ZERG_SKILLS_ROOT"); v != "" {
 		return v
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".hermes", "skills")
+	// 默认**不扫**：`~/.hermes/skills` 是 Hermes 的技能库，不是虫族的制品。
+	// 虫族闸拿它当提交阻断条件属越界（GAP：Mr2109 2026-11-02 拍）。
+	// 要跑这条闸就显式给 ZERG_SKILLS_ROOT（人工巡检用），默认 t.Skip。
+	return ""
 }
 
 // skillsDeadRefs —— 现读死指针集（"<技能相对路径>|<引用>" ⇒ true）。

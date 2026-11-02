@@ -90,6 +90,11 @@ type inferResult struct {
 	headers http.Header
 	body    []byte
 	err     error
+	// stream 非 nil ⇒ 这份结果是**流式响应本体**（SSE 原文）：body 为空，调用方自己按块读、
+	// 读一块写一块 Flush 一块，读完 Close。
+	// ✗ 不许改回「先 ReadAll 塞进 body」——那正是「首字节 == 整段生成完成」的根因：
+	// 网关侧 120s 的「首 token 闸」于是被当成整轮生成预算，长回答必被误判卡死。
+	stream io.ReadCloser
 }
 
 // NewAgent 创建应用核心。
@@ -262,6 +267,13 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		// 排队上限到达：明确告知"可稍后重试"，并让客户端知道等多久合理（不静默、不硬截断）。
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfterSeconds(eta)))
 		http.Error(w, `{"error":"queued timeout","hint":"retry later"}`, http.StatusServiceUnavailable)
+		// 本请求已经回绝，但 worker 之后仍会把结果塞进 resultCh（defer 兜底保证必塞一次）。
+		// 若那份结果是**流式本体**，没人来读就得关掉，否则连接要挂到 GC（排队超时几次就攒几根）。
+		go func() {
+			if late := <-resultCh; late.stream != nil {
+				late.stream.Close()
+			}
+		}()
 		return
 	}
 	{
@@ -297,6 +309,21 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 				w.Header().Add(k, v)
 			}
 		}
+		// ★ 流式：头写好即开闸，正文按块转发、每块立刻 Flush。
+		//   首字节 = 预填充（prefill）完成的那一刻，而不是整段生成结束——「流式真的流式」的验收点。
+		//   这里**绝不设 Content-Length**（长度此刻未知；设了就等于宣告「整段已在手」）。
+		if res.stream != nil {
+			// 关在这里而不是 worker 里：所有权已随结果转过来，读完/出错都要还连接。
+			defer res.stream.Close()
+			w.Header().Set("Cache-Control", "no-cache")
+			w.WriteHeader(res.status)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			n, cerr := copyFlush(w, res.stream)
+			log.Printf("[server] infer 流式透传: status=%d bytes=%d err=%v", res.status, n, cerr)
+			return
+		}
 		// 治本（2026-08-12）：显式 Content-Length——避免 Go 自动 chunked 传输长响应
 		// 中断（网关读 IncompleteRead——chunked 无长度歧义，显式长度让客户端明确读完）
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(res.body)))
@@ -307,6 +334,35 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		// 治本（2026-08-12）：显式 Flush——确保完整写出（网关读截断 3902/4082——写缓冲未完整发出）
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
+		}
+	}
+}
+
+// copyFlush 边读边写边 Flush：每读到一块就立刻交给客户端，绝不等读完再发。
+//
+// 这是「流式真的流式」的执行件：上游每吐一个 SSE 事件，本端就 Flush 一次
+// ⇒ 客户端首字节约等于预填充（prefill）耗时，而不是整段生成的总时长。
+// 读出错（含客户端断开导致的写失败）如实返回，由调用方记日志——不静默吞掉。
+func copyFlush(w http.ResponseWriter, r io.Reader) (int64, error) {
+	f, _ := w.(http.Flusher)
+	buf := make([]byte, 32*1024)
+	var total int64
+	for {
+		n, rerr := r.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return total, werr
+			}
+			total += int64(n)
+			if f != nil {
+				f.Flush()
+			}
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				return total, nil
+			}
+			return total, rerr
 		}
 	}
 }
@@ -510,11 +566,15 @@ func (s *Server) handleInferRequest(req inferReq) {
 		}
 		return
 	}
-	defer resp.Body.Close()
+	// ★ 这里**不再** defer 关闭响应体：流式那条路要把 resp.Body 的所有权**交出去**
+	//   （随 inferResult.stream 交给 handleInfer 边读边发）。若在此 defer，
+	//   handleInferRequest 一返回就会关掉它 ⇒ 调用方读到已关闭的 body。
+	//   约定：谁读谁关——非流式读完即关；流式交出去，调用方读完/Copy 完负责关。
 
 	if !req.stream {
 		// 非流式：读取响应并原样返回
 		respBody, readErr := io.ReadAll(resp.Body)
+		resp.Body.Close()
 		if readErr != nil {
 			// 治本排查（2026-08-12）：暴露真实读取错误——长响应断根因定位
 			log.Printf("[server] ⚠️ 读后端响应失败 (model=%s): %v (已读 %d 字节)", req.model, readErr, len(respBody))
@@ -548,12 +608,14 @@ func (s *Server) handleInferRequest(req inferReq) {
 			body:    respBody,
 		}
 	} else {
-		// 流式：透传 SSE
-		respBody, _ := io.ReadAll(resp.Body)
+		// 流式：把响应本体**原样交出去**，由 handleInfer 边读边写边 Flush。
+		// ✗ 不再 `io.ReadAll` —— 那等于把整段生成攒完才回首字节（实测 first_byte_ms ≈ total_ms），
+		//   客户端/网关看到的是「一次性吐出全部」，120s 首 token 闸也被拖成整轮预算。
+		// 所有权随结果转移：本函数不再关它（见上面那段说明），调用方负责 Close。
 		req.resultCh <- inferResult{
 			status:  resp.StatusCode,
 			headers: http.Header{"Content-Type": []string{"text/event-stream"}, "Transfer-Encoding": []string{"chunked"}},
-			body:    respBody,
+			stream:  resp.Body,
 		}
 	}
 }
