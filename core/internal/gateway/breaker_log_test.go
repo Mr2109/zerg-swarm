@@ -8,7 +8,10 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -246,5 +249,45 @@ func TestProviderShimEgressAllowed(t *testing.T) {
 	// 在名单 ⇒ 放行
 	if err := ProviderShimEgressAllowed([]string{"a", "b"}, "b"); err != nil {
 		t.Fatalf("白名单内应放行，实得 %v", err)
+	}
+}
+
+// TestProviderShimAppendObs 一行一次调用 · 0600 · 可回读且字段齐。
+func TestProviderShimAppendObs(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "provider_obs.jsonl")
+	if err := ProviderShimAppendObs(p, ProviderShimObsRecord{Provider: "openai", Model: "m", PromptTokens: 11, CompletionTokens: 22, CostYuan: 0.5, LatencyMs: 120, Class: "upstream_throttled"}); err != nil {
+		t.Fatalf("第一行写入失败: %v", err)
+	}
+	if err := ProviderShimAppendObs(p, ProviderShimObsRecord{Provider: "deepseek", Model: "n", PromptTokens: 1, CompletionTokens: 2}); err != nil {
+		t.Fatalf("第二行写入失败: %v", err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("两次调用应落两行，实得 %d", len(lines))
+	}
+	var first ProviderShimObsRecord
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Provider != "openai" || first.PromptTokens != 11 || first.Class != "upstream_throttled" {
+		t.Fatalf("字段回读不对: %+v", first)
+	}
+	if first.TS == "" {
+		t.Fatalf("TS 必须自动填")
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("记账件权限应为 600，实得 %04o", fi.Mode().Perm())
+	}
+	if err := ProviderShimAppendObs("", ProviderShimObsRecord{}); err == nil {
+		t.Fatalf("空路径必须拒")
 	}
 }
