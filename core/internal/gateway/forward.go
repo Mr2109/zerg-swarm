@@ -611,3 +611,26 @@ func ProviderShimEstimateCost(pc config.ProviderConfig, promptTokens, completion
 	return float64(promptTokens)/1e6*pc.Pricing.InPerMTok +
 		float64(completionTokens)/1e6*pc.Pricing.OutPerMTok
 }
+
+// ── T5：provider 健康与熔断判定 ──────────────────────────────────────
+//
+// 一条硬规则：只有 CountsTowardHealth() 为真的失败才进熔断计数。
+// client_cancelled 与 client_context_overflow 是**客户端侧**的事 ——
+// 把它们算进 provider 健康度，就会「客户端一取消 → 误计 → 连环熔断」。
+// 公开同型案例：Istio #17556（客户端取消在 Prometheus 里被报成 500）、
+// Envoy 默认 split_external_local_origin_errors=false（本地错误与上游错误同桶）。
+
+// ProviderShimShouldTrip 判断这一笔失败是否应触发熔断。
+//   - consecutive 是**此前**已累计的连续失败数（不含本笔）
+//   - threshold 是熔断阈值，<=0 表示不启用熔断
+//
+// 返回 false 的两种情况都**绝不能**落地成故障：类不计健康度、或阈值未启用。
+func ProviderShimShouldTrip(f Class, consecutive, threshold int) bool {
+	if !f.CountsTowardHealth() {
+		return false
+	}
+	if threshold <= 0 {
+		return false
+	}
+	return consecutive+1 >= threshold
+}

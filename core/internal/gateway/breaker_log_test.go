@@ -203,3 +203,28 @@ func TestProviderShimEstimateCost(t *testing.T) {
 		t.Fatalf("未配单价应为 0，实得 %v", got)
 	}
 }
+
+// TestProviderShimShouldTrip 守「取消不计故障」这条硬线。
+func TestProviderShimShouldTrip(t *testing.T) {
+	// 取消：无论累计多少次都不熔断
+	for _, n := range []int{0, 1, 7, 99} {
+		if ProviderShimShouldTrip(ClientCancelled, n, 3) {
+			t.Fatalf("client_cancelled 累计 %d 次也不该熔断", n)
+		}
+	}
+	// 超上下文同理（客户端侧问题）
+	if ProviderShimShouldTrip(ClientContextOverflow, 99, 3) {
+		t.Fatalf("client_context_overflow 不该计入熔断")
+	}
+	// 真上游故障：到阈值就熔断
+	if !ProviderShimShouldTrip(UpstreamUnavailable, 2, 3) {
+		t.Fatalf("连续第 3 次 unavailable 应触发熔断")
+	}
+	if ProviderShimShouldTrip(UpstreamUnavailable, 1, 3) {
+		t.Fatalf("才第 2 次不该熔断")
+	}
+	// 阈值未启用（<=0）：永不熔断
+	if ProviderShimShouldTrip(UpstreamUnavailable, 99, 0) {
+		t.Fatalf("阈值 0 表示不启用熔断")
+	}
+}
