@@ -2044,6 +2044,12 @@ func (g *Gateway) pickRouteHost(model, host string) (*RouteResult, error) {
 func (g *Gateway) bindSession(sessionID, host, model string) {
 	g.sessionMu.Lock()
 	defer g.sessionMu.Unlock()
+	// ★ 2026-11-03：懒初始化。测试里构造的 Gateway 不一定跑过 New()，此时 sessions 为 nil ⇒
+	// 直接下标赋值会 panic。以前这条路径**走不到**（Hermes 不发会话号 ⇒ sessionID 恒空 ⇒
+	// 调用方在 839 行前就短路了）；粘性键改成「首条用户消息」后键能算出来了，才第一次撞上它。
+	if g.sessions == nil {
+		g.sessions = make(map[string]sessionBinding)
+	}
 	g.sessions[sessionID] = sessionBinding{
 		host:     host,
 		model:    model,

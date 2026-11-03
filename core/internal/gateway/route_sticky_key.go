@@ -42,20 +42,56 @@ func deriveSessionKey(h http.Header, body []byte) string {
 	return implicitSessionKey(body)
 }
 
-// implicitSessionKey 隐式键：hash(model + "\n" + 规范化 system 提示)。
-// 取不到 system（或 system 为空）⇒ ""（**不臆造** —— 无 system 的请求按今天的行为逐字不变 ✓）。
+// implicitSessionKey 隐式键：hash(model + "\n" + 会话种子)。
+//
+// ★ 2026-11-03 修「同一个子代理在 edge-node 与本机之间来回跳」：
+// 种子**优先取首条用户消息**（同一会话里任务原文恒定），取不到才退化到 system 提示。
+// 原因：Hermes 子代理的 system 每轮会拼上不同上下文 ⇒ 拿它当键会**每轮换一个新键**，
+// 粘性绑定随之每次重建 ⇒ 每次请求都可能落到另一台机器 ⇒ KV 缓存全丢、prefill 重算。
+// 首条用户消息在整个子代理生命周期里不变 ⇒ 键稳定 ⇒ 全程钉在同一台。
+//
+// 都取不到 ⇒ ""（**不臆造** —— 无种子请求按今天的行为逐字不变 ✓）。
 func implicitSessionKey(body []byte) string {
 	var obj map[string]interface{}
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return ""
 	}
 	model, _ := obj["model"].(string)
-	sys := extractSystemText(obj)
-	if sys == "" {
+	seed := extractFirstUserText(obj)
+	if seed == "" {
+		seed = extractSystemText(obj)
+	}
+	if seed == "" {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(model + "\n" + sys))
+	// 首条用户消息可能是长文：只取前 512 字节参与 hash（同前缀即同会话，够用且省 CPU）。
+	if len(seed) > 512 {
+		seed = seed[:512]
+	}
+	sum := sha256.Sum256([]byte(model + "\n" + seed))
 	return implicitKeyPrefix + hex.EncodeToString(sum[:])[:16]
+}
+
+// extractFirstUserText 取**第一条** user 消息的文本并规范化。
+// 这是会话里最稳定的锚：任务原文一旦发出就不变。
+func extractFirstUserText(obj map[string]interface{}) string {
+	msgs, ok := obj["messages"].([]interface{})
+	if !ok {
+		return ""
+	}
+	for _, m := range msgs {
+		mm, ok := m.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if role, _ := mm["role"].(string); role != "user" {
+			continue
+		}
+		if t := normalizeWhitespace(contentText(mm["content"])); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // extractSystemText 取 system 提示并**规范化**（去首尾空白 + 折叠连续空白为单空格）。
