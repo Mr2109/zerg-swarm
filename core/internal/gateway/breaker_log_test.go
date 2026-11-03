@@ -291,3 +291,20 @@ func TestProviderShimAppendObs(t *testing.T) {
 		t.Fatalf("空路径必须拒")
 	}
 }
+
+// TestProviderShimSelect 服务端路由：不钉走第一个 · 钉了按 ID 找 · 钉不到报错 · 空配置报错。
+func TestProviderShimSelect(t *testing.T) {
+	ps := []config.ProviderConfig{{ID: "a"}, {ID: "b"}}
+	if p, err := ProviderShimSelect(ps, ""); err != nil || p.ID != "a" {
+		t.Fatalf("不钉应取第一个，实得 %v %v", p.ID, err)
+	}
+	if p, err := ProviderShimSelect(ps, "b"); err != nil || p.ID != "b" {
+		t.Fatalf("钉 b 应得 b，实得 %v %v", p.ID, err)
+	}
+	if _, err := ProviderShimSelect(ps, "zzz"); err == nil {
+		t.Fatalf("钉不存在的 provider 必须报错（不静默回落）")
+	}
+	if _, err := ProviderShimSelect(nil, ""); err == nil {
+		t.Fatalf("没有 provider 时必须报错")
+	}
+}

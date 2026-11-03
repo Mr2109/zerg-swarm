@@ -712,3 +712,28 @@ func ProviderShimAppendObs(path string, rec ProviderShimObsRecord) error {
 	}
 	return f.Sync()
 }
+
+// ── T7：服务端路由（客户端只发别名 · provider 由服务端定）────────────────
+//
+// 调研推翻了「客户端用请求头指定上游」的设计：四家网关（LiteLLM / Higress / APISIX / one-api）
+// 一致做法是客户端只发 model alias，provider 与凭证全是服务端配置；越权由 key/team 的
+// models 白名单拦截。请求头指定上游有三个洞：客户端自选计费主体、头会被原样转发给上游、
+// 与「默认拒绝」的出境策略冲突。
+
+// ProviderShimSelect 按服务端配置挑一个 provider。
+//   - pinned 来自 route_pins.json 或任务片绑定；空表示不钉
+//   - 返回顺序即 fleet.yaml 里的声明顺序（不排序、不做隐式比价）
+func ProviderShimSelect(providers []config.ProviderConfig, pinned string) (config.ProviderConfig, error) {
+	if len(providers) == 0 {
+		return config.ProviderConfig{}, errors.New("未配置任何外部 provider（走本地卵）")
+	}
+	if pinned == "" {
+		return providers[0], nil
+	}
+	for _, p := range providers {
+		if p.ID == pinned {
+			return p, nil
+		}
+	}
+	return config.ProviderConfig{}, fmt.Errorf("钉住的 provider %q 不在配置里", pinned)
+}
