@@ -670,3 +670,45 @@ func ProviderShimEgressAllowed(allow []string, slice string) error {
 	}
 	return &ProviderShimEgressError{Slice: slice, Reason: "该任务片不在出境白名单内"}
 }
+
+// ── T4（下半）：每次调用落一行记账 ────────────────────────────────────
+//
+// 口径（设计稿 §3.3）：provider / model / 两档 token / 费用 / 耗时 / 归类 / slice。
+// 一行一次调用，append-only；**不写密钥、不写 prompt 正文**。
+
+// ProviderShimObsRecord 一次外部 provider 调用的记账行。
+type ProviderShimObsRecord struct {
+	TS               string  `json:"ts"`
+	Provider         string  `json:"provider"`
+	Model            string  `json:"model"`
+	Slice            string  `json:"slice,omitempty"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	CostYuan         float64 `json:"cost_yuan"`
+	LatencyMs        int64   `json:"latency_ms"`
+	Class            string  `json:"class,omitempty"`
+}
+
+// ProviderShimAppendObs 追加一行记账到 path（append-only · 0600 · 失败不掩盖调用结果）。
+// 调用方拿到 err 应**只记日志不抛出** —— 记账失败不该让一次成功的推理变成失败。
+func ProviderShimAppendObs(path string, rec ProviderShimObsRecord) error {
+	if path == "" {
+		return errors.New("provider obs 路径为空")
+	}
+	if rec.TS == "" {
+		rec.TS = time.Now().UTC().Format(time.RFC3339)
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	return f.Sync()
+}
