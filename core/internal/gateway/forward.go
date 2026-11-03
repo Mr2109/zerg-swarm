@@ -570,3 +570,44 @@ func ProviderShimDo(ctx context.Context, client *http.Client, pc config.Provider
 	}
 	return raw, Failure{Class: ""}, nil
 }
+
+// ── T4：两个硬上限（一期最便宜的烧钱闸）───────────────────────────────
+//
+// 设计稿 §6 决定 3：完整预算闸放三期，一期先要两个硬上限 —— 单次 max_output + 每日调用次数。
+// 两个都是 fail-closed：配了就必须守，超了拒跑并如实报，不静默截断。
+
+// ProviderShimCapError 超过硬上限。
+type ProviderShimCapError struct {
+	Reason string
+	Limit  int
+	Actual int
+}
+
+func (e *ProviderShimCapError) Error() string {
+	return fmt.Sprintf("provider 硬上限拦截：%s（上限 %d，实际 %d）", e.Reason, e.Limit, e.Actual)
+}
+
+// ProviderShimCheckCaps 请求前的硬上限检查。
+//   - maxTokens 是本轮要用的 max_tokens（0 表示不限制）
+//   - callsToday 是今天该 provider 已调用次数（调用方自己数，本函数不落盘）
+//
+// 两条规则都只在该字段非 0 时生效 —— 0 = 不额外限制（配置面明确约定）。
+func ProviderShimCheckCaps(pc config.ProviderConfig, maxTokens, callsToday int) error {
+	if pc.MaxOutput > 0 && maxTokens > pc.MaxOutput {
+		return &ProviderShimCapError{Reason: "单次 max_tokens 超上限", Limit: pc.MaxOutput, Actual: maxTokens}
+	}
+	if pc.DailyCalls > 0 && callsToday >= pc.DailyCalls {
+		return &ProviderShimCapError{Reason: "每日调用次数已达上限", Limit: pc.DailyCalls, Actual: callsToday}
+	}
+	return nil
+}
+
+// ProviderShimEstimateCost 按配置单价估算费用（元）。单价为 0 表示未配，返回 0。
+// 口径：分档计价在多期做，一期只做 in/out 两档线性（够用来兜「跑飞烧钱」）。
+func ProviderShimEstimateCost(pc config.ProviderConfig, promptTokens, completionTokens int) float64 {
+	if pc.Pricing == nil {
+		return 0
+	}
+	return float64(promptTokens)/1e6*pc.Pricing.InPerMTok +
+		float64(completionTokens)/1e6*pc.Pricing.OutPerMTok
+}

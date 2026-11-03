@@ -165,3 +165,41 @@ func TestProviderShimParseUsageTwoShapes(t *testing.T) {
 		t.Fatalf("无 usage 的 chunk 不该产出 usage")
 	}
 }
+
+// TestProviderShimCheckCaps 守一期两个硬上限（fail-closed）+ 零值=不限制。
+func TestProviderShimCheckCaps(t *testing.T) {
+	pc := config.ProviderConfig{ID: "p", MaxOutput: 100, DailyCalls: 5}
+
+	// 单次上限：超了必拒，等于上限可过
+	if err := ProviderShimCheckCaps(pc, 200, 0); err == nil {
+		t.Fatalf("max_tokens 200 > 上限 100，必须拒")
+	}
+	if err := ProviderShimCheckCaps(pc, 100, 0); err != nil {
+		t.Fatalf("等于上限应放行，实得 %v", err)
+	}
+
+	// 每日次数：达到上限必拒，差一个可过
+	if err := ProviderShimCheckCaps(pc, 10, 5); err == nil {
+		t.Fatalf("今日已 5 次 = 上限 5，必须拒")
+	}
+	if err := ProviderShimCheckCaps(pc, 10, 4); err != nil {
+		t.Fatalf("今日 4 次 < 上限 5，应放行，实得 %v", err)
+	}
+
+	// 零值 = 不限制（配置面约定），一条都不能拦
+	open := config.ProviderConfig{ID: "p"}
+	if err := ProviderShimCheckCaps(open, 1<<20, 1<<20); err != nil {
+		t.Fatalf("未配上限时不该拦，实得 %v", err)
+	}
+}
+
+// TestProviderShimEstimateCost 两档线性计价；未配单价返回 0。
+func TestProviderShimEstimateCost(t *testing.T) {
+	pc := config.ProviderConfig{ID: "p", Pricing: &config.ProviderPricing{InPerMTok: 1, OutPerMTok: 2}}
+	if got := ProviderShimEstimateCost(pc, 1_000_000, 1_000_000); got != 3 {
+		t.Fatalf("1M in + 1M out = 3 元，实得 %v", got)
+	}
+	if got := ProviderShimEstimateCost(config.ProviderConfig{ID: "p"}, 1<<20, 1<<20); got != 0 {
+		t.Fatalf("未配单价应为 0，实得 %v", got)
+	}
+}
