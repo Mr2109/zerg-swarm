@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/gateway/adapter"
 	"github.com/Mr2109/zerg-swarm/core/internal/tracectx"
 )
@@ -470,4 +471,102 @@ func matchRule(provider, lowCode string) (bool, Class) {
 		}
 	}
 	return false, ""
+}
+
+// ── 网络模型接入 T3：出站通道（openai-compatible · 一期）─────────────────
+//
+// 设计稿：~/.zerg/state/设计-网络模型接入-20261103.md §3.1 / §10.2
+//
+// 三件事：
+//  ① 按 ProviderConfig 组装出站请求（密钥经 ResolveKeyRef 取，**永不回显**）
+//  ② 流式 usage 双形态解析（独立 choices:[] 尾 chunk / 挂在最后内容 chunk）
+//  ③ 失败交 Classify 归类（单2 已落）
+
+// ProviderShimBuildRequest 组装一次出站 chat/completions 请求。
+// key 由调用方从 ResolveKeyRef 取后传入；本函数**不读盘、不落盘、不打印**密钥。
+func ProviderShimBuildRequest(pc config.ProviderConfig, key string, body []byte) (*http.Request, error) {
+	if pc.BaseURL == "" {
+		return nil, errors.New("provider base_url 为空")
+	}
+	if key == "" {
+		return nil, errors.New("provider 密钥为空（key_ref 解析失败？）")
+	}
+	u := strings.TrimRight(pc.BaseURL, "/") + "/chat/completions"
+	req, err := http.NewRequest(http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	return req, nil
+}
+
+// ProviderShimUsage 一次调用的 token 用量。
+type ProviderShimUsage struct {
+	PromptTokens     int
+	CompletionTokens int
+	Found            bool
+}
+
+// ProviderShimParseUsage 解析一行 SSE data。
+//
+// ★ 必须同时吃两种形态（调研实测）：
+//   - OpenAI / 百炼：需 stream_options.include_usage，**末尾独立 chunk**，choices 为 []，带 usage
+//   - DeepSeek：**没有独立 usage chunk**，usage 挂在最后一个**内容** chunk 上
+//
+// 只认「choices 为空」的解析器在 DeepSeek 上永久拿不到 usage —— 这就是本函数存在的理由。
+func ProviderShimParseUsage(line []byte) ProviderShimUsage {
+	line = bytes.TrimSpace(line)
+	if !bytes.HasPrefix(line, []byte("data:")) {
+		return ProviderShimUsage{}
+	}
+	payload := bytes.TrimSpace(bytes.TrimPrefix(line, []byte("data:")))
+	if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+		return ProviderShimUsage{}
+	}
+	var chunk struct {
+		Choices []json.RawMessage `json:"choices"`
+		Usage   *struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(payload, &chunk); err != nil {
+		return ProviderShimUsage{}
+	}
+	if chunk.Usage == nil {
+		return ProviderShimUsage{}
+	}
+	// 不区分「独立 chunk」与「挂在内容 chunk 上」—— 只要有 usage 就取。
+	return ProviderShimUsage{
+		PromptTokens:     chunk.Usage.PromptTokens,
+		CompletionTokens: chunk.Usage.CompletionTokens,
+		Found:            true,
+	}
+}
+
+// ProviderShimDo 发出一次非流式请求，返回原始响应体。
+// 调用方负责关闭 body。失败时返回的 Failure 已由 Classify 归类。
+func ProviderShimDo(ctx context.Context, client *http.Client, pc config.ProviderConfig, key string, body []byte) ([]byte, Failure, error) {
+	req, err := ProviderShimBuildRequest(pc, key, body)
+	if err != nil {
+		return nil, Failure{Class: GatewayError, Detail: err.Error()}, err
+	}
+	req = req.WithContext(ctx)
+	resp, err := client.Do(req)
+	if err != nil {
+		// 连不上 / 客户端取消：Classify 会区分（取消不计 provider 故障率）
+		return nil, Classify(pc.Vendor, 0, "", "", err.Error(), ctx.Err(), false, false), err
+	}
+	defer resp.Body.Close()
+	raw, rerr := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 400 {
+		f := Classify(pc.Vendor, resp.StatusCode, "", "", string(raw), ctx.Err(), false, true)
+		return raw, f, fmt.Errorf("provider %s 返回 %d（%s）", pc.ID, resp.StatusCode, f.Class)
+	}
+	if rerr != nil {
+		f := Classify(pc.Vendor, 0, "", "", rerr.Error(), ctx.Err(), true, false)
+		return raw, f, rerr
+	}
+	return raw, Failure{Class: ""}, nil
 }

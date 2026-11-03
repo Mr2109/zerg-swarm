@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/config"
 )
 
 // 日志阈值位必须由 circuitFailThreshold 决定（不是任何硬编码数字）。
@@ -118,5 +120,48 @@ func TestClassifyStreamTruncated(t *testing.T) {
 	}
 	if !f.Class.Retryable() {
 		t.Fatalf("流断应可重试")
+	}
+}
+
+// ── T3 判据：出站通道（假 provider 两态 + usage 双形态）──────────────────
+
+// TestProviderShimBuildRequest 请求真的打到外部 URL，且带 Authorization（密钥来自 key_ref）。
+func TestProviderShimBuildRequest(t *testing.T) {
+	pc := config.ProviderConfig{ID: "fake", BaseURL: "https://api.example.com/v1/", Model: "m"}
+	req, err := ProviderShimBuildRequest(pc, "sk-secret", []byte(`{"model":"m"}`))
+	if err != nil {
+		t.Fatalf("组装失败: %v", err)
+	}
+	if got := req.URL.String(); got != "https://api.example.com/v1/chat/completions" {
+		t.Fatalf("URL 不对: %s", got)
+	}
+	if got := req.Header.Get("Authorization"); got != "Bearer sk-secret" {
+		t.Fatalf("Authorization 不对: %q", got)
+	}
+	// 负控：空密钥必须拒
+	if _, err := ProviderShimBuildRequest(pc, "", nil); err == nil {
+		t.Fatalf("空密钥必须拒")
+	}
+}
+
+// TestProviderShimParseUsageTwoShapes 守 usage 的两种形态。
+// 只认「choices 为空」的解析器在 DeepSeek 上永久拿不到 usage —— 本测试即其反例。
+func TestProviderShimParseUsageTwoShapes(t *testing.T) {
+	// 形态一：OpenAI / 百炼 —— 末尾独立 chunk，choices 为 []
+	openai := []byte(`data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":22}}`)
+	if u := ProviderShimParseUsage(openai); !u.Found || u.PromptTokens != 11 || u.CompletionTokens != 22 {
+		t.Fatalf("独立 usage chunk 解析失败: %+v", u)
+	}
+	// 形态二：DeepSeek —— 没有独立 chunk，usage 挂在最后一个内容 chunk 上
+	deepseek := []byte(`data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}],"usage":{"prompt_tokens":33,"completion_tokens":44}}`)
+	if u := ProviderShimParseUsage(deepseek); !u.Found || u.PromptTokens != 33 || u.CompletionTokens != 44 {
+		t.Fatalf("挂在内容 chunk 上的 usage 解析失败（这正是要守的回归）: %+v", u)
+	}
+	// 负控：[DONE] 与无 usage 的普通 chunk 都不算
+	if u := ProviderShimParseUsage([]byte(`data: [DONE]`)); u.Found {
+		t.Fatalf("[DONE] 不该产出 usage")
+	}
+	if u := ProviderShimParseUsage([]byte(`data: {"choices":[{"delta":{"content":"x"}}]}`)); u.Found {
+		t.Fatalf("无 usage 的 chunk 不该产出 usage")
 	}
 }

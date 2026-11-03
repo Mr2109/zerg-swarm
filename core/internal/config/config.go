@@ -134,6 +134,7 @@ type FleetConfig struct {
 type ProviderConfig struct {
 	ID      string `yaml:"id"`       // 稳定标识，被 pin / slice 绑定引用
 	Kind    string `yaml:"kind"`     // 闭集：openai-compatible（一期只此一种）
+	Vendor  string `yaml:"vendor"`   // 厂商族（openai/glm/dashscope/deepseek/kimi）：决定错误码表用哪张
 	BaseURL string `yaml:"base_url"` // 形如 https://api.deepseek.com/v1
 	Model   string `yaml:"model"`    // 上游模型名
 	KeyRef  string `yaml:"key_ref"`  // **只存引用，永不存明文**：file:<path> 或 env:<NAME>
