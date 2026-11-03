@@ -634,3 +634,39 @@ func ProviderShimShouldTrip(f Class, consecutive, threshold int) bool {
 	}
 	return consecutive+1 >= threshold
 }
+
+// ── T6：数据出境白名单（按任务片 · 默认拒绝）──────────────────────────
+//
+// 为什么按 slice 不按目录：目录级管控在 agent 形态会失效 —— 子端会自己读文件拼进 prompt，
+// 目录白名单挡不住。GitHub Copilot 的 content exclusion 官方承认 CLI 与 Agent 模式不支持，
+// 同一类坑。可审计的边界是「哪一类任务被允许出境」，不是「哪个目录」。
+
+// ProviderShimEgressError 出境被拒。
+type ProviderShimEgressError struct {
+	Slice  string
+	Reason string
+}
+
+func (e *ProviderShimEgressError) Error() string {
+	if e.Slice == "" {
+		return "provider 出境被拒：" + e.Reason
+	}
+	return fmt.Sprintf("provider 出境被拒（slice=%s）：%s", e.Slice, e.Reason)
+}
+
+// ProviderShimEgressAllowed 判定某个任务片是否允许把数据发给外部 provider。
+// 默认拒绝：白名单为空 ⇒ 全拒；slice 不在名单 ⇒ 拒；空 slice ⇒ 拒（无法审计的请求不放行）。
+func ProviderShimEgressAllowed(allow []string, slice string) error {
+	if len(allow) == 0 {
+		return &ProviderShimEgressError{Slice: slice, Reason: "出境白名单为空（默认拒绝）"}
+	}
+	if slice == "" {
+		return &ProviderShimEgressError{Reason: "请求未带任务片，无法审计出境范围"}
+	}
+	for _, a := range allow {
+		if a == slice {
+			return nil
+		}
+	}
+	return &ProviderShimEgressError{Slice: slice, Reason: "该任务片不在出境白名单内"}
+}

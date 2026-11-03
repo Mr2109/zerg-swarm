@@ -228,3 +228,23 @@ func TestProviderShimShouldTrip(t *testing.T) {
 		t.Fatalf("阈值 0 表示不启用熔断")
 	}
 }
+
+// TestProviderShimEgressAllowed 守「默认拒绝 + 按 slice」。
+func TestProviderShimEgressAllowed(t *testing.T) {
+	// 白名单空 ⇒ 全拒（默认拒绝）
+	if err := ProviderShimEgressAllowed(nil, "net-provider-t6"); err == nil {
+		t.Fatalf("白名单为空必须全拒")
+	}
+	// 无 slice ⇒ 拒（无法审计）
+	if err := ProviderShimEgressAllowed([]string{"a"}, ""); err == nil {
+		t.Fatalf("空 slice 必须拒")
+	}
+	// 不在名单 ⇒ 拒
+	if err := ProviderShimEgressAllowed([]string{"a", "b"}, "c"); err == nil {
+		t.Fatalf("不在白名单必须拒")
+	}
+	// 在名单 ⇒ 放行
+	if err := ProviderShimEgressAllowed([]string{"a", "b"}, "b"); err != nil {
+		t.Fatalf("白名单内应放行，实得 %v", err)
+	}
+}
