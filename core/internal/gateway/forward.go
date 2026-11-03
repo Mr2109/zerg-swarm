@@ -770,3 +770,28 @@ func ProviderShimEstimateCostTiered(pc config.ProviderConfig, promptTokens, cach
 		float64(cacheWriteTokens)/1e6*write +
 		float64(completionTokens)/1e6*p.OutPerMTok
 }
+
+// ── T9：计量接到真实调用点 ────────────────────────────────────────────
+//
+// ProviderShimDoRecorded 是 ProviderShimDo 的记账版：调用后无论成败都落一行，
+// 但**记账失败不影响调用结果**（记账坏了不该让一次成功的推理变成失败）。
+
+// ProviderShimDoRecorded 出站 + 记账。obsPath 为空则只记日志不落盘（本地卵路径不记账）。
+func ProviderShimDoRecorded(ctx context.Context, client *http.Client, pc config.ProviderConfig, key string, body []byte, obsPath, slice string) ([]byte, Failure, error) {
+	t0 := time.Now()
+	raw, f, err := ProviderShimDo(ctx, client, pc, key, body)
+	if obsPath == "" {
+		return raw, f, err
+	}
+	rec := ProviderShimObsRecord{
+		Provider:  pc.ID,
+		Model:     pc.Model,
+		Slice:     slice,
+		LatencyMs: time.Since(t0).Milliseconds(),
+		Class:     string(f.Class),
+	}
+	if err2 := ProviderShimAppendObs(obsPath, rec); err2 != nil {
+		log.Printf("[provider] 记账失败（不影响本次调用）：%v", err2)
+	}
+	return raw, f, err
+}

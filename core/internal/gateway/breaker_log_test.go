@@ -10,6 +10,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -326,5 +328,47 @@ func TestProviderShimEstimateCostTiered(t *testing.T) {
 	// 三档混算：miss 500k×10 + hit 300k×1 + write 200k×12.5 + out 100k×20 = 5+0.3+2.5+2 = 9.8
 	if got := ProviderShimEstimateCostTiered(pc, 1_000_000, 300_000, 200_000, 100_000); got != 9.8 {
 		t.Fatalf("混算应为 9.8，实得 %v", got)
+	}
+}
+
+// TestProviderShimDoRecorded 无论成败都落一行；记账失败不影响调用结果。
+func TestProviderShimDoRecorded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	obs := filepath.Join(dir, "provider_obs.jsonl")
+	pc := config.ProviderConfig{ID: "fake", BaseURL: srv.URL, Model: "m"}
+	if _, _, err := ProviderShimDoRecorded(context.Background(), srv.Client(), pc, "k", []byte(`{}`), obs, "slice-a"); err != nil {
+		t.Fatalf("调用应成功: %v", err)
+	}
+	b, err := os.ReadFile(obs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("应落一行，实得 %d", len(lines))
+	}
+	var rec ProviderShimObsRecord
+	if err := json.Unmarshal([]byte(lines[0]), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Provider != "fake" || rec.Slice != "slice-a" {
+		t.Fatalf("字段不对: %+v", rec)
+	}
+	// 失败也要落一行（归类非空）
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(503) }))
+	defer bad.Close()
+	pc2 := config.ProviderConfig{ID: "bad", BaseURL: bad.URL, Model: "m"}
+	obs2 := filepath.Join(dir, "b.jsonl")
+	if _, f, err := ProviderShimDoRecorded(context.Background(), bad.Client(), pc2, "k", []byte(`{}`), obs2, "s"); err == nil {
+		t.Fatalf("503 应返回错误")
+	} else if f.Class != UpstreamUnavailable {
+		t.Fatalf("503 应判 unavailable，实得 %q", f.Class)
+	}
+	if bb, _ := os.ReadFile(obs2); len(bb) == 0 {
+		t.Fatalf("失败也必须有记账行")
 	}
 }
