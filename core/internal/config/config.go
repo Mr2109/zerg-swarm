@@ -147,8 +147,10 @@ type ProviderConfig struct {
 
 // ProviderPricing 计量用单价（元/百万 token）。
 type ProviderPricing struct {
-	InPerMTok  float64 `yaml:"in_per_mtok"`
-	OutPerMTok float64 `yaml:"out_per_mtok"`
+	InPerMTok           float64 `yaml:"in_per_mtok"`             // 未命中缓存的输入
+	OutPerMTok          float64 `yaml:"out_per_mtok"`            // 输出
+	CacheHitInPerMTok   float64 `yaml:"cache_hit_in_per_mtok"`   // 命中缓存的输入（通常打折）
+	CacheWriteInPerMTok float64 `yaml:"cache_write_in_per_mtok"` // 写入缓存（通常加价）
 }
 
 // ResolveKeyRef 把 key_ref 解析成真密钥值。**调用方不得打印返回值。**

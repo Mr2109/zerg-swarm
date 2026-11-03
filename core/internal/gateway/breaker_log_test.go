@@ -308,3 +308,23 @@ func TestProviderShimSelect(t *testing.T) {
 		t.Fatalf("没有 provider 时必须报错")
 	}
 }
+
+// TestProviderShimEstimateCostTiered 四档计价：命中打折、写入加价、缺失档按未命中回落。
+func TestProviderShimEstimateCostTiered(t *testing.T) {
+	pc := config.ProviderConfig{ID: "p", Pricing: &config.ProviderPricing{
+		InPerMTok: 10, OutPerMTok: 20, CacheHitInPerMTok: 1, CacheWriteInPerMTok: 12.5,
+	}}
+	// 1M 输入全命中 + 1M 输出 ⇒ 1 + 20 = 21
+	if got := ProviderShimEstimateCostTiered(pc, 1_000_000, 1_000_000, 0, 1_000_000); got != 21 {
+		t.Fatalf("全命中应为 21，实得 %v", got)
+	}
+	// 未配命中价 ⇒ 按未命中价回落（保守：不低估）
+	noHit := config.ProviderConfig{ID: "p", Pricing: &config.ProviderPricing{InPerMTok: 10, OutPerMTok: 20}}
+	if got := ProviderShimEstimateCostTiered(noHit, 1_000_000, 1_000_000, 0, 0); got != 10 {
+		t.Fatalf("未配命中价应按 10 算，实得 %v", got)
+	}
+	// 三档混算：miss 500k×10 + hit 300k×1 + write 200k×12.5 + out 100k×20 = 5+0.3+2.5+2 = 9.8
+	if got := ProviderShimEstimateCostTiered(pc, 1_000_000, 300_000, 200_000, 100_000); got != 9.8 {
+		t.Fatalf("混算应为 9.8，实得 %v", got)
+	}
+}

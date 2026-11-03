@@ -737,3 +737,36 @@ func ProviderShimSelect(providers []config.ProviderConfig, pinned string) (confi
 	}
 	return config.ProviderConfig{}, fmt.Errorf("钉住的 provider %q 不在配置里", pinned)
 }
+
+// ── T8：分档计价（四档）──────────────────────────────────────────────
+//
+// 调研口径：计费必须分四档 —— 未命中输入 / 命中缓存输入（通常打折）/ 写入缓存（通常加价）/ 输出。
+// 只按 in/out 两档算，命中缓存时会系统性高估（有的厂商命中价是 0.1 倍）。
+
+// ProviderShimEstimateCostTiered 四档计价（元）。
+//   - cacheHitTokens 是命中缓存的输入 token（含在 promptTokens 里）
+//   - cacheWriteTokens 是写入缓存的 token（含在 promptTokens 里）
+//
+// 缺失的档位按未命中价回落（fail-open 计费更保守：宁可高估不低估）。
+func ProviderShimEstimateCostTiered(pc config.ProviderConfig, promptTokens, cacheHitTokens, cacheWriteTokens, completionTokens int) float64 {
+	if pc.Pricing == nil {
+		return 0
+	}
+	p := pc.Pricing
+	hit := p.CacheHitInPerMTok
+	if hit == 0 {
+		hit = p.InPerMTok
+	}
+	write := p.CacheWriteInPerMTok
+	if write == 0 {
+		write = p.InPerMTok
+	}
+	miss := promptTokens - cacheHitTokens - cacheWriteTokens
+	if miss < 0 {
+		miss = 0
+	}
+	return float64(miss)/1e6*p.InPerMTok +
+		float64(cacheHitTokens)/1e6*hit +
+		float64(cacheWriteTokens)/1e6*write +
+		float64(completionTokens)/1e6*p.OutPerMTok
+}
