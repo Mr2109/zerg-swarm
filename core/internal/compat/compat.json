@@ -237,6 +237,22 @@
    "anchor_file": "core/internal/chat/constraints.go",
    "anchor": "func constraintRegistryFile()",
    "note": "对话面约束登记表（进程内缓存 + 落盘）。**登记在册 · 现状不盖章**——登记把「它会跨版本被读」写进清单；盖章/迁移接线属后续批次。"
+  },
+  {
+   "name": "egg_residency",
+   "file": "egg-residency.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 1,
+   "stamps_schema": "layer",
+   "anchor_file": "agent/internal/backend/residency_ledger.go",
+   "anchor": "func residencyLedgerPath()",
+   "note": "卵驻留账本：每枚真观察到进程在活的卵记一条（egg/model·pid·port·unit·state·loaded_at·last_seen·port_live）；进程没了记 vanished 并追一行事件件。读端只认 schema 主号，别的版本当读不到（不猜）。",
+   "migrate_func": "KeepPayload"
   }
  ],
  "excluded": [

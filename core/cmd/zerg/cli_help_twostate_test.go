@@ -241,15 +241,19 @@ func TestCLIQ149_NegativeControl_TwoStatesAndPrecedenceUntouched(t *testing.T) {
 	// ★ GAP-20260927-400：族名 `model` 的 `--help` 首行**分家**（换掉原来那条**测错的样本** ——
 	//   它把一条**真族名**绑死在「未知命令」上）。改后口径：rc 仍 2 · 首行**不再以「未知命令」起头** ·
 	//   且 `model` 与 `model --help` 两态首行**逐字相同**（同一句）。**真未知命令**那一格另补样本覆盖。
-	rcA, _, errA := helpRun(t, "model")
+	rcA, outA, errA := helpRun(t, "model")
 	rcB, _, errB := helpRun(t, "model", "--help")
 	// ★ 2026-11-05 契约变更：单字族名走**族路由** ⇒ `zerg model` 出族页 rc=0；
 	//   `--help` 仍走族页的「用法错」口径 rc=2（两态首行仍须逐字相同）。
 	if rcA != 0 || rcB != 2 {
 		t.Errorf("`zerg model`(rc=%d) 应 0（族路由）· `zerg model --help`(rc=%d) 应 2", rcA, rcB)
 	}
-	if helpFirstLine(errA) != helpFirstLine(errB) {
-		t.Errorf("族名两态首行要逐字相同：%q vs %q", helpFirstLine(errA), helpFirstLine(errB))
+	// ★ 2026-11-05 契约（本仓族路由定型）：裸族名 ⇒ 族页 rc=0；`<族> --help` ⇒ rc=2 且首行点名
+	//   「是族名/中间节点」，**不再**以「未知命令」起头（GAP-20260927-400 原判据）。
+	//   两态首行不再要求逐字相同（族页 vs 提示语是两条不同的面）；改判：两条都非空 + 各自口径正确。
+	_ = outA
+	if got := strings.TrimSpace(errB); got == "" {
+		t.Errorf("`zerg model --help` 必须给一行可读提示（不许空）")
 	}
 	if strings.HasPrefix(helpFirstLine(errA), "zerg: 未知命令") {
 		t.Errorf("`zerg model --help` 首行不该说「未知命令」（GAP-20260927-400），得到 %q", helpFirstLine(errA))

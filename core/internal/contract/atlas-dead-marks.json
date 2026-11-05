@@ -1,69 +1,55 @@
 {
-  "schema": "zerg/atlas-dead-marks/v1",
-  "note": "死码**人工三档标记**（只标不删）。三档闭集：dead-keep（必须留 · 理由必填）/ dead-retire（确定可删 · 本版只标不删）/ dead-unknown（判不了 · 不假装判过）。机检：core/cmd/zerg/atlas_dead_marks.go（`zerg atlas dead --stage marks`）+ atlas_dead_marks_test.go 三条反控（空理由/幽灵符号/公开面死码）。本表只覆盖 A 级候选（3 条必标）+ 三档各取样的 B/guarded 条目；余下 B/guarded 未标 = 待人工复核，扫描器不替人拍板。",
-  "marks": [
-    {
-      "file": "core/internal/agent/test_deadcode/main.go",
-      "symbol": "unusedHelper",
-      "tier": "dead-keep",
-      "reason": "deadcode 判据的**样本件**：本目录（test_deadcode）就是给扫描器/人复现「能发现死码」用的正例，两个死函数是刻意留的样本；删了样本，判据的可复现正例就没了。",
-      "line": 13
-    },
-    {
-      "file": "core/internal/agent/test_deadcode/main.go",
-      "symbol": "legacyProcess",
-      "tier": "dead-keep",
-      "reason": "同上：样本件里的第二个死函数（注释写明 legacy/kept for reference），用于验证扫描器对多个死符号的识别；属夹具，不是产品死码。",
-      "line": 23
-    },
-    {
-      "file": "agent/internal/backend/baseline_proc_linux.go",
-      "symbol": "findListenerProcess",
-      "tier": "dead-keep",
-      "reason": "平台对：非 linux 平台走 baseline_proc_other.go 的同名桩（//go:build !linux），单平台 deadcode 必然把 linux 这份实现算成「到不了」；删了 linux 侧基线的进程定位就落空。",
-      "line": 63
-    },
-    {
-      "file": "core/cmd/zerg/main.go",
-      "symbol": "emitEnvelope",
-      "tier": "dead-unknown",
-      "reason": "判据面把 `emitEnvelope*` 当红线名按**字符串**断言（cli_impact_contract_test.go / cli_impact_budget_test.go / cli_impact_backfill_test.go 禁新增调用），名字出现不等于调用；是否仍有包装/生成面依赖它，静态扫描判不了 ⇒ 不假装退役。",
-      "line": 2974
-    },
-    {
-      "file": "core/cmd/zerg/readonly.go",
-      "symbol": "fetch",
-      "tier": "dead-unknown",
-      "reason": "通用词：全仓 71 处出现「fetch」（`web fetch` 命令、cmdtable summary 里的「不 fetch」、update 的 fetch→build），按名字判引用面不可靠；要判得逐处读调用链，本单不做 ⇒ unknown 留待复核。",
-      "line": 83
-    },
-    {
-      "file": "core/internal/gateway/adapter/adapter.go",
-      "symbol": "itoa",
-      "tier": "dead-unknown",
-      "reason": "通用词 + 同名污染：core/cmd/zerg 的测试件里另有两枚本地 `itoa`（check_ghost_decl_diff_test.go:38 / cli_authority_map_test.go:121），跨包引用计数无法区分是哪一枚 ⇒ 判不了，不标退役。",
-      "line": 163
-    },
-    {
-      "file": "core/cmd/zerg/family_agent_ops.go",
-      "symbol": "agentOpsNames",
-      "tier": "dead-retire",
-      "reason": "A 级候选，逐条核对：全仓零引用（仅声明一处，注释外无调用）、非导出、无测试引用、不在 cmdtable*.go / export.schema.json / 公开标记表 ⇒ 确定可删。**本单只标记，不删**。",
-      "line": 1498
-    },
-    {
-      "file": "core/cmd/zerg/check_doc_freshness.go",
-      "symbol": "cdfGet",
-      "tier": "dead-retire",
-      "reason": "一行取值包装（`return cfg[k]`），全仓零引用、非导出、无测试、非命令表/契约登记 ⇒ 确定可删。本单只标记，不删。",
-      "line": 277
-    },
-    {
-      "file": "core/cmd/zerg/check_doc_freshness.go",
-      "symbol": "cdfStr",
-      "tier": "dead-retire",
-      "reason": "同批的取值包装（空串回落默认值），全仓零引用、非导出、无测试 ⇒ 确定可删。本单只标记，不删。",
-      "line": 278
-    }
-  ]
+ "schema": "zerg/atlas-dead-marks/v1",
+ "note": "死码**人工三档标记**（只标不删）。三档闭集：dead-keep（必须留 · 理由必填）/ dead-retire（确定可删 · 本版只标不删）/ dead-unknown（判不了 · 不假装判过）。机检：core/cmd/zerg/atlas_dead_marks.go（`zerg atlas dead --stage marks`）+ atlas_dead_marks_test.go 三条反控（空理由/幽灵符号/公开面死码）。本表只覆盖 A 级候选（3 条必标）+ 三档各取样的 B/guarded 条目；余下 B/guarded 未标 = 待人工复核，扫描器不替人拍板。",
+ "marks": [
+  {
+   "file": "agent/internal/backend/baseline_proc_linux.go",
+   "symbol": "findListenerProcess",
+   "tier": "dead-keep",
+   "reason": "平台对：非 linux 平台走 baseline_proc_other.go 的同名桩（//go:build !linux），单平台 deadcode 必然把 linux 这份实现算成「到不了」；删了 linux 侧基线的进程定位就落空。",
+   "line": 63
+  },
+  {
+   "file": "core/cmd/zerg/main.go",
+   "symbol": "emitEnvelope",
+   "tier": "dead-unknown",
+   "reason": "判据面把 `emitEnvelope*` 当红线名按**字符串**断言（cli_impact_contract_test.go / cli_impact_budget_test.go / cli_impact_backfill_test.go 禁新增调用），名字出现不等于调用；是否仍有包装/生成面依赖它，静态扫描判不了 ⇒ 不假装退役。",
+   "line": 2974
+  },
+  {
+   "file": "core/cmd/zerg/readonly.go",
+   "symbol": "fetch",
+   "tier": "dead-unknown",
+   "reason": "通用词：全仓 71 处出现「fetch」（`web fetch` 命令、cmdtable summary 里的「不 fetch」、update 的 fetch→build），按名字判引用面不可靠；要判得逐处读调用链，本单不做 ⇒ unknown 留待复核。",
+   "line": 83
+  },
+  {
+   "file": "core/internal/gateway/adapter/adapter.go",
+   "symbol": "itoa",
+   "tier": "dead-unknown",
+   "reason": "通用词 + 同名污染：core/cmd/zerg 的测试件里另有两枚本地 `itoa`（check_ghost_decl_diff_test.go:38 / cli_authority_map_test.go:121），跨包引用计数无法区分是哪一枚 ⇒ 判不了，不标退役。",
+   "line": 163
+  },
+  {
+   "file": "core/cmd/zerg/family_agent_ops.go",
+   "symbol": "agentOpsNames",
+   "tier": "dead-retire",
+   "reason": "A 级候选，逐条核对：全仓零引用（仅声明一处，注释外无调用）、非导出、无测试引用、不在 cmdtable*.go / export.schema.json / 公开标记表 ⇒ 确定可删。**本单只标记，不删**。",
+   "line": 1498
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "symbol": "cdfGet",
+   "tier": "dead-retire",
+   "reason": "一行取值包装（`return cfg[k]`），全仓零引用、非导出、无测试、非命令表/契约登记 ⇒ 确定可删。本单只标记，不删。",
+   "line": 277
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "symbol": "cdfStr",
+   "tier": "dead-retire",
+   "reason": "同批的取值包装（空串回落默认值），全仓零引用、非导出、无测试 ⇒ 确定可删。本单只标记，不删。",
+   "line": 278
+  }
+ ]
 }

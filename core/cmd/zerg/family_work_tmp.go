@@ -90,6 +90,25 @@ func workTmpAge(d time.Duration) string {
 	}
 }
 
+// workTmpReal —— 归一符号链接（macOS `/tmp` → `/private/tmp`）：扫描根与 git 现读同口径，
+// 否则 `filepath.Rel(top, path)` 会算出越界键 ⇒ 已跟踪件被误判成「可删」。
+func workTmpReal(p string) string {
+	if ev, err := filepath.EvalSymlinks(p); err == nil && ev != "" {
+		return ev
+	}
+	return p
+}
+
+// workTmpGitTop —— cwd 所在的 git 工作树根（不在树内 ⇒ 空串）。
+// 缺省扫描根以**用者当前所在仓**为准：测试/别的仓里跑 clean 时不该去扫本工具自己的仓。
+func workTmpGitTop(dir string) string {
+	out, err := exec.Command("git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // workTmpRoots —— 本次要扫的根：`--root`（可多次）／仓根 ＋ 状态目录。
 // 返回 rc != exitOK 时调用方直接透传（参数非法 = 2）。
 func workTmpRoots(inv *invocation, stderr io.Writer) ([]string, int) {
@@ -116,7 +135,23 @@ func workTmpRoots(inv *invocation, stderr io.Writer) ([]string, int) {
 		roots = append(roots, abs)
 	}
 	if !explicit {
-		r := repoRoot()
+		r := strings.TrimSpace(os.Getenv("ZERG_REPO"))
+		if r != "" {
+			if st, err := os.Stat(r); err != nil || !st.IsDir() {
+				r = ""
+			}
+		}
+		if r == "" {
+			if wd, err := os.Getwd(); err == nil {
+				r = workTmpGitTop(wd)
+				if r == "" {
+					r = wd
+				}
+			}
+		}
+		if r == "" {
+			r = repoRoot()
+		}
 		if r == "" {
 			if wd, err := os.Getwd(); err == nil {
 				r = wd
@@ -186,11 +221,19 @@ func workTmpTrackedSet(root string) (top string, set map[string]bool, ok bool) {
 	if err != nil {
 		return top, nil, false
 	}
+	// 键统一成「相对扫描根」：git 的 `--show-toplevel` 与用者给的根可能一个 `/private/var` 一个 `/var`
+	// （macOS 符号链接）⇒ 先各自归一，再按扫描根求相对键，免得已跟踪件被当成「可删」。
+	topReal, rootReal := workTmpReal(top), workTmpReal(root)
 	set = map[string]bool{}
-	for _, p := range strings.Split(ls, "\x00") {
-		if p != "" {
-			set[p] = true
+	for _, f := range strings.Split(ls, "\x00") {
+		if f == "" {
+			continue
 		}
+		rel, rerr := filepath.Rel(rootReal, filepath.Join(topReal, f))
+		if rerr != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+			continue
+		}
+		set[filepath.ToSlash(rel)] = true
 	}
 	return top, set, true
 }
@@ -289,15 +332,8 @@ func workTmpCollect(roots []string) ([]workTmpItem, []string) {
 				Bytes: info.Size(),
 				Age:   now.Sub(info.ModTime()),
 			}
-			if top != "" {
-				if rel, rerr := filepath.Rel(top, p); rerr == nil {
-					it.Rel = filepath.ToSlash(rel)
-				}
-			}
-			if it.Rel == "" {
-				if rel, rerr := filepath.Rel(root, p); rerr == nil {
-					it.Rel = filepath.ToSlash(rel)
-				}
+			if rel, rerr := filepath.Rel(root, p); rerr == nil {
+				it.Rel = filepath.ToSlash(rel)
 			}
 			if !trackedOK {
 				it.Unknown = "已跟踪面读不到"
