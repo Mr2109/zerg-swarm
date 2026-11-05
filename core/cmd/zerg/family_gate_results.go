@@ -168,8 +168,8 @@ func gateResults(inv *invocation, stdout, stderr io.Writer, root string) int {
 		}
 		if !ok {
 			inv.setErr("blocked", "no_gate_run", "本机没有现成的门禁产物")
-			fmt.Fprintf(stderr, "%s: **读不到那一趟** —— 找过 %s 下所有 `%s*` 目录，没有一份带 %s 的 ⇒ 不给结论（退码 8）\n",
-				progName, os.TempDir(), gateRunPrefix, gateResultsTSV)
+			fmt.Fprintf(stderr, "%s: **读不到那一趟** —— 找过 %d 个趟根（主根 %s ＋ 加宽面 `/tmp`、`/var/folders/**/T`、车道 `<家>/%s/*/tmp`）下所有 `%s*` 目录，没有一份带 %s 的 ⇒ 不给结论（退码 8）\n",
+				progName, len(gateTempRoots()), os.TempDir(), gateLaneParentDefaultRel, gateRunPrefix, gateResultsTSV)
 			fmt.Fprintf(stderr, "口径：「没回执」不是绿（与门⑬ 同一条）—— 要么先跑一趟（`zerg gate run`），要么用 `--dir <目录>` 点名\n")
 			return exitBlocked
 		}
@@ -304,12 +304,29 @@ func gateResults(inv *invocation, stdout, stderr io.Writer, root string) int {
 // 不设 ⇒ 用系统默认加宽面。★ 主根（本进程 `os.TempDir()`）**不受它影响** —— 那一条恒扫。
 const gateRunRootsEnv = "ZERG_GATE_RUN_ROOTS"
 
+// gateLaneRootsEnv —— **lane 临时根父目录**的注入缝（测试/夹具用 · 生产不设）。
+//
+// 缺省 `~/.hermes/cache/lanes`（即 `<家>/.hermes/cache/lanes`）；设了 ⇒ **替换**这个父目录
+// （口径与 `gateRunRootsEnv` 同一条：给了就按给的来，✗ 两套并扫 —— 否则「隔离」在测试里做不到）。
+// 父目录下**只认一层** `<lane>/tmp`（车道把 `$TMPDIR` 落在那里 · 见 `gateLaneTempRoots`）。
+const gateLaneRootsEnv = "ZERG_GATE_LANE_ROOTS"
+
+// gateLaneParentDefaultRel —— lane 父目录的缺省相对家路径（车道临时根 = `<它>/<lane>/tmp`）。
+const gateLaneParentDefaultRel = ".hermes/cache/lanes"
+
 // gateTempRoots —— 要扫的**全部趟根**（去重 · 稳定序）。
 //
 // 病（现读 2026-10-04 · `GAP-20261004-05`）：「趟」是**门进程**用它**自己的** `$TMPDIR` 建的
 // （脚本 `--outdir` 缺省式 = `${TMPDIR:-/tmp}/zerg-gates-$(date +%Y%m%d-%H%M%S)`）⇒ 查询进程的
 // `$TMPDIR` 与门进程的不一样时（实测：查询侧 `TMPDIR=~/.hermes/cache/laneB-tmp`、门侧 macOS 默认
 // `/var/folders/<x>/<y>/T`），只认一个根就**看不见**真在跑的那一趟 ⇒ 有活趟却判「无活趟」。
+//
+// ★ 盲区（2026-11-05 · 车道）：子代理/车道把 `$TMPDIR` 落在 `<家>/.hermes/cache/lanes/<lane>/tmp`
+// ⇒ 门在**别的车道**里跑出来的那一趟，既不在本进程 `$TMPDIR`、也不在 `/tmp` 或 `/var/folders/**/T`
+// ⇒ 只扫那三处就**看不见它**（实测：probe 车道里最新那趟 --last 读不到，却拿 /var/folders 里更旧
+// 一趟充数）。故默认面**再续 lane 面**：`lanes/*/tmp` 一层（✗ 不递归），按 results.tsv mtime 与
+// 其它根一起挑最新。lane 面**恒加**（它不属 `gateRunRootsEnv` 那两处系统临时根），自己的注入缝是
+// `gateLaneRootsEnv`。
 func gateTempRoots() []string {
 	out, seen := []string{}, map[string]bool{}
 	add := func(d string) {
@@ -331,6 +348,43 @@ func gateTempRoots() []string {
 			add(d)
 		}
 	}
+	// lane 面（2026-11-05）：`<家>/.hermes/cache/lanes/*/tmp` 一层 —— 子代理/车道把 `$TMPDIR`
+	// 落在那里 ⇒ 别的车道里跑的门趟次只有扫到这里才看得见。恒加（不随 `gateRunRootsEnv` 关掉）。
+	for _, d := range gateLaneTempRoots() {
+		add(d)
+	}
+	return out
+}
+
+// gateLaneTempRoots —— 车道临时根：`<父>/<lane>/tmp`（**只认一层** · 稳定序 · 读不动就静默跳）。
+//
+// 有界：只 `ReadDir` 父（拿车道名）＋ 每条车道 `Stat` 一个 `tmp`；✗ 不进车道内部递归、✗ 跟符号
+// 链接建面。父目录是加宽扫面、不是硬依赖 ⇒ 读不到（非本机 / 没装车道）返回空、**不报错**
+// （与 `gateVarFoldersTempRoots` 同一条口径：加宽面读不动不把主根升成整体判不出）。
+func gateLaneTempRoots() []string {
+	parent := strings.TrimSpace(os.Getenv(gateLaneRootsEnv))
+	if parent == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil
+		}
+		parent = filepath.Join(home, filepath.FromSlash(gateLaneParentDefaultRel))
+	}
+	lanes, err := os.ReadDir(parent)
+	if err != nil {
+		return nil
+	}
+	out := []string{}
+	for _, l := range lanes {
+		if !l.IsDir() {
+			continue
+		}
+		t := filepath.Join(parent, l.Name(), "tmp")
+		if st, err := os.Stat(t); err == nil && st.IsDir() {
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -450,6 +504,23 @@ func gateRootNewestCandidate(root string) (string, bool) {
 	return best, best != ""
 }
 
+// gateLockRecordedPid —— 锁件**正文**记的 pid（只读 · 只解析 · 不做 flock 探针、不做 lstart 校验）。
+//
+// 给 `gateRootLiveHolder` 的便宜预筛用：正文里没有 pid / 读不到 ⇒ 后面那套三合一探针
+// （flock ＋ pid 活 ＋ lstart 对）无论怎样都判不活（`Held=="yes"` 要求锁件正文可读且 pid 命中门表）。
+func gateLockRecordedPid(path string) (int, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	var l gateLockInfo
+	l.parseHolder(string(b)) // 与 `gateLockReadPath` 同一枚解析（✗ 不另写方言）
+	if l.Pid <= 0 {
+		return 0, false
+	}
+	return l.Pid, true
+}
+
 // gateRootLiveHolder —— 这一趟所在的根里有没有**活的**单实例持锁者（门进程）。
 //
 // 门脚本把持锁者落在 `${TMPDIR}/zerg-gate-instance/gate-run.lock`（`$ZERG_GATE_LOCK_DIR` 置位时
@@ -469,7 +540,20 @@ func gateRootLiveHolder(dir string, gate map[int]gateProc) (int, bool) {
 	if newest, ok := gateRootNewestCandidate(root); !ok || newest != dir {
 		return 0, false
 	}
-	lk := gateLockReadPath(gateLockPathForRunRoot(root))
+	path := gateLockPathForRunRoot(root)
+	// 便宜预筛（2026-11-05 · lane 面随动）：车道面把趟根从个位数推到上千（实测 1829 条车道 ·
+	// 406 个带结果的趟根），而**陈旧**锁件在每个根里都留着一份 ⇒ 逐根走三合一探针（flock ＋
+	// lstart 要 fork `ps`）会让 `--last` 随车道数线性变慢（实测 +0.55s / 406 根）。
+	// 正文记的 pid 不在门表里 ⇒ 后面的三合一**不可能**判活（原判据本来就要求 `gate[lk.Pid]` 命中），
+	// 故先读这一个小件筛掉；✗ 不放宽任何一条判活判据（结果与筛前逐字相同）。
+	pid, ok := gateLockRecordedPid(path)
+	if !ok {
+		return 0, false
+	}
+	if _, isGate := gate[pid]; !isGate {
+		return 0, false
+	}
+	lk := gateLockReadPath(path)
 	if !lk.trusted() { // flock 现读 held ∧ 持锁 pid 活 ∧ lstart 对（挡残件与 PID 重用）
 		return 0, false
 	}

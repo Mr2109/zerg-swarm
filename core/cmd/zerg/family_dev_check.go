@@ -663,45 +663,19 @@ func devCheckTestOne(dir, pkgArg, label, runRE string, timeout time.Duration, wa
 }
 
 func cmdDevDiff(inv *invocation, stdout, stderr io.Writer) int {
-	var files []string
-	var staged, stat bool
+	// ★ 2026-11-05（本单 · `work diff --file` 不过滤）：`--file` / `--staged` / `--stat` /
+	//   `--max-chars` 全在**名表**里 ⇒ 框架已把值收进 `inv.kv`，`inv.args` 里**根本不出现**。
+	//   旧实现扫 `inv.args` 找 `--file` ⇒ `files` 恒空 ⇒ 传了 `--file` 照样列全量；
+	//   `--staged` 同病（静默落回未暂存面）。取值只认 `inv.kv`：
+	//   `flagVals` = **可重复**旗标的全部值（先给先留），`hasFlag` = 「给过没有」。
 	maxChars := 30000
-
-	for i := 0; i < len(inv.args); i++ {
-		a := inv.args[i]
-		switch {
-		case a == "--file":
-			i++
-			if i >= len(inv.args) {
-				inv.setErr("usage", "bad_flag", "--file 需要参数")
-				return exitUsage
-			}
-			files = append(files, inv.args[i])
-		case a == "--staged":
-			staged = true
-		case a == "--stat":
-			stat = true
-		case a == "--max-chars":
-			i++
-			if i >= len(inv.args) {
-				inv.setErr("usage", "bad_flag", "--max-chars 需要参数")
-				return exitUsage
-			}
-			maxChars, _ = strconv.Atoi(inv.args[i])
-		case strings.HasPrefix(a, "--max-chars="):
-			maxChars, _ = strconv.Atoi(strings.TrimPrefix(a, "--max-chars="))
-		default:
-			inv.setErr("usage", "bad_flag", "未知参数: "+a)
-			return exitUsage
-		}
-	}
-	// ★ 2026-11-04：`--max-chars` 是**名表内的取值旗标** ⇒ 框架已把它收进 inv.flagVal，
-	//   inv.args 里根本不出现（实测：走 args 循环读到的是默认 30000）⇒ 必须按正门再取一次。
 	if v := strings.TrimSpace(inv.flagVal("--max-chars")); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			maxChars = n
 		}
 	}
+	files := trimAll(inv.flagVals("--file"))
+	staged := inv.hasFlag("--staged")
 	// ★ 2026-11-04：`--max-chars` 必须为正 —— 0/负数会让「超预算落盘」的分支永不触发、
 	//   却又不报错（悄悄把整份 diff 打满屏幕）⇒ 按用法错在**取数之前**判掉。
 	if maxChars <= 0 {
@@ -717,15 +691,23 @@ func cmdDevDiff(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	coreDir := filepath.Join(root, "core")
 
+	// ★ 本单：`--file` 必须**真过滤**。旧实现把每枚 `--` 单独 append、`--stat` 又落在 `--`
+	//   之后 ⇒ 即便读到件名，git 也把 `--stat` 当成 pathspec（形态本身是坏的）。
+	//   现在：件先归成「仓根相对 + 存在性点名」，pathspec 用 `:/<rel>`（**仓根相对**，
+	//   与 cwd=core/ 解耦，✗ 不会被解释成 core/core/…），旗标一律排在 `--` 之前。
+	specs, ok := devDiffPathspecs(root, files, inv, stderr)
+	if !ok {
+		return exitUsage
+	}
+
 	args := []string{"diff"}
 	if staged {
 		args = append(args, "--staged")
 	}
-	for _, f := range files {
-		args = append(args, "--", f)
-	}
-	if !stat {
-		args = append(args, "--stat")
+	args = append(args, "--stat")
+	if len(specs) > 0 {
+		args = append(args, "--")
+		args = append(args, specs...)
 	}
 
 	out, err := gitRun(coreDir, args...)
@@ -765,6 +747,74 @@ func cmdDevDiff(inv *invocation, stdout, stderr io.Writer) int {
 
 	fmt.Fprint(stdout, out)
 	return exitOK
+}
+
+// devDiffPathspecs 把 `--file` 的值归一成「仓根相对 pathspec」并对**不存在的件点名**。
+//
+// 为什么要有这一步（本单）：题面要求「--file 真过滤 · 可多次 · 不存在的件 ⇒ 点名 + rc=2
+// （✗ 静默返回空）」。三条口径：
+//
+//	① 仓内**相对**与仓内**绝对**都收；绝对落在仓根外 ⇒ 越界（用法错 2，不下探）。
+//	② 存在性 = 「git 已跟踪」（`ls-files --error-unmatch` 命中即算 —— 已删除但在 HEAD 里的件
+//	   也是**合法改动**，✗ 按不存在杀）**或** 盘上真有（未跟踪新件）。
+//	③ pathspec 一律 `:/<rel>`（git 的 `top` magic）—— 与 `cwd=core/` 解耦：裸相对路径在
+//	   core/ 下会被解成 `core/core/…`，静默零命中（那是「过滤了但永远空」的假绿）。
+func devDiffPathspecs(root string, files []string, inv *invocation, stderr io.Writer) ([]string, bool) {
+	specs := make([]string, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	var outside, missing []string
+	for _, raw := range files {
+		rel := raw
+		if filepath.IsAbs(raw) {
+			r, err := filepath.Rel(root, raw)
+			if err != nil {
+				outside = append(outside, raw)
+				continue
+			}
+			rel = r
+		}
+		rel = filepath.Clean(rel)
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			outside = append(outside, raw)
+			continue
+		}
+		if !devDiffFileKnown(root, rel) {
+			missing = append(missing, raw)
+			continue
+		}
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
+		specs = append(specs, ":/"+filepath.ToSlash(rel))
+	}
+	if len(outside) > 0 || len(missing) > 0 {
+		var detail []string
+		if len(outside) > 0 {
+			detail = append(detail, "越出仓根:"+strings.Join(outside, "·"))
+			fmt.Fprintf(stderr, "%s: `--file` 越出仓根 %s：%s ⇒ 用法错（退码 2 · 不猜、不改道）\n",
+				progName, root, strings.Join(outside, " · "))
+		}
+		if len(missing) > 0 {
+			detail = append(detail, "找不到:"+strings.Join(missing, "·"))
+			fmt.Fprintf(stderr, "%s: `--file` 找不到这些件：%s ⇒ 用法错（退码 2 · ✗ 静默返回空）\n",
+				progName, strings.Join(missing, " · "))
+		}
+		inv.setErr("usage", "bad_file_path", strings.Join(detail, " · "))
+		return nil, false
+	}
+	return specs, true
+}
+
+// devDiffFileKnown —— 一件在仓里「算不算存在」：已跟踪（含已删 / 已暂存的删除）或盘上真有。
+func devDiffFileKnown(root, rel string) bool {
+	if _, err := gitRun(root, "ls-files", "--error-unmatch", "--", rel); err == nil {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
+		return true
+	}
+	return false
 }
 
 // cmdDevRun —— `zerg work run`：跑 test / vet / build 并把判决结构化转出。

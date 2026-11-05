@@ -608,7 +608,17 @@ func pgsParseListJSON(text string) ([]pgsStep, int, bool, string) {
 				}
 				ft = fb
 			}
-			steps = append(steps, pgsStep{Scope: sc, Mode: md, Name: nm, fast: ft})
+			// ★ 二期减负（O7）：每步的**显式类别标记** `kind` 格（真源 = 门脚本步表 `STEP_KIND`）。
+			//   缺格 ⇒ 不判（向后兼容：旧机读面 / 合成夹具行为与改前逐字同）；有格而**非串** ⇒ 响亮失败。
+			kd, kOK := "", false
+			if rawK, okK := it["kind"]; okK {
+				ks, okS := pgsRawJSONStr(rawK)
+				if !okS {
+					return []pgsStep{}, 0, true, fmt.Sprintf("步表机读面第 %d 条 `kind` 格不是串 ⇒ 不给结论", i+1)
+				}
+				kd, kOK = ks, true
+			}
+			steps = append(steps, pgsStep{Scope: sc, Mode: md, Name: nm, fast: ft, kind: kd, kindOK: kOK})
 		}
 		if count != len(steps) {
 			return steps, count, true, fmt.Sprintf("步表机读面计数自证不过：`count`=%d 但 `steps` 解出 %d 条 ⇒ 不许当绿", count, len(steps))
@@ -903,6 +913,11 @@ type pgsStep struct {
 	// fast —— 该步是否在快速档（门脚本 `FAST_STEPS` 名单 · 缺口 `GAP-20260927-21`）。
 	// **小写且无 tag** ⇒ 本结构体的 JSON 面一字不改（只有 `gate ls --json fast` 手工读它）。
 	fast bool
+	// kind —— 该步的**显式类别标记**（门脚本步表 `STEP_KIND` ⇒ `--list --json` 的 `kind` 格 ·
+	// 二期减负 O7）。识别单测步只认它，✗ 不看步名。`kindOK` = 该条**有没有**这一格
+	// （缺格 ⇒ 旧机读面/合成夹具，向后兼容不判；`gateFullStepRows` 对缺格 fail-closed）。
+	kind   string
+	kindOK bool
 }
 
 type pgsChange struct {

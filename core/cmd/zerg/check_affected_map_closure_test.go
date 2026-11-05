@@ -226,3 +226,212 @@ func TestAFMDeriveClosureEdgesNoTable(t *testing.T) {
 		t.Fatalf("缺表该给一条「不猜」诊断：%v", amb)
 	}
 }
+
+// ── GAP-20261101-11：`zerg <子命令> <动作>` ⇒ 唯一实现件（`via=closure_cli:1`）──────────
+//
+// 这组判据守的是 A 类的**唯一性**：路由行 → run 函数 → `func <run>(` 定义件，三步都必须唯一。
+// 负控成对：缺路由 / 多件定义 / 条目缺 run（不许继承下一条的 run）/ gate 族（不属于这一档）。
+
+// afmCliFix —— 一份最小 CLI 命令表：atlas map / atlas dead 两条路由 + 两个入口件。
+func afmCliFix(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, pathCmdZergDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("cmdtable_atlas.go", `package main
+
+var atlasCmdTable = []cliCmd{
+	{path: []string{"atlas", "map"}, run: cmdAtlasMap, usage: "map"},
+	{path: []string{"atlas", "dead"}, run: cmdAtlasDead, usage: "dead"},
+}
+`)
+	write("atlas_dead.go", "package main\n\nfunc cmdAtlasDead(args []string) int { return 0 }\n")
+	write("atlas_map.go", "package main\n\nfunc cmdAtlasMap(args []string) int { return 0 }\n")
+	return root
+}
+
+func TestAFMCLIImplOfUnique(t *testing.T) {
+	root := afmCliFix(t)
+	impl, entry, table, why, ok := afmCLIImplOf(root, "zerg atlas dead --stage level")
+	if !ok {
+		t.Fatalf("唯一路由该抽到件，却判不了：%s", why)
+	}
+	if impl != filepath.ToSlash(filepath.Join(pathCmdZergDir, "atlas_dead.go")) {
+		t.Fatalf("impl = %q，期望 %s/atlas_dead.go", impl, pathCmdZergDir)
+	}
+	if entry != "cmdAtlasDead" {
+		t.Fatalf("entry = %q，期望 cmdAtlasDead", entry)
+	}
+	if !strings.Contains(table, "cmdtable_atlas.go") {
+		t.Fatalf("via_rule 该点到路由表件，实得 %q", table)
+	}
+}
+
+func TestAFMCLIImplOfNoGuess(t *testing.T) {
+	cases := []struct {
+		name string
+		mut  func(t *testing.T, root string)
+		cmd  string
+		want string // 失败理由里该点到的词
+	}{
+		{
+			name: "路由表里没有这两个词",
+			cmd:  "zerg atlas nope",
+			want: "取不到唯一一条",
+		},
+		{
+			name: "不是 zerg 子命令形（gate 族归 closure:1）",
+			cmd:  "zerg gate check check-affected-map",
+			want: "没有 `zerg <子命令> <动作>` 形",
+		},
+		{
+			name: "入口在**两件**里都有定义 ⇒ 多命中 ⇒ 不猜",
+			mut: func(t *testing.T, root string) {
+				t.Helper()
+				p := filepath.Join(root, pathCmdZergDir, "atlas_dead_copy.go")
+				if err := os.WriteFile(p, []byte("package main\n\nfunc cmdAtlasDead(args []string) int { return 1 }\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			cmd:  "zerg atlas dead",
+			want: "不是唯一命中",
+		},
+		{
+			name: "条目缺 run ⇒ 不许继承下一条的 run",
+			mut: func(t *testing.T, root string) {
+				t.Helper()
+				p := filepath.Join(root, pathCmdZergDir, "cmdtable_atlas.go")
+				body := `package main
+
+var atlasCmdTable = []cliCmd{
+	{path: []string{"atlas", "dead"}, usage: "缺 run"},
+	{path: []string{"atlas", "map"}, run: cmdAtlasMap, usage: "map"},
+}
+`
+				if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			cmd:  "zerg atlas dead",
+			want: "取不到唯一一条",
+		},
+		{
+			name: "词序在引号字面量里 ⇒ 不是执行位",
+			cmd:  "echo 'zerg atlas dead'",
+			want: "没有 `zerg <子命令> <动作>` 形",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := afmCliFix(t)
+			if c.mut != nil {
+				c.mut(t, root)
+			}
+			if _, _, _, why, ok := afmCLIImplOf(root, c.cmd); ok {
+				t.Fatalf("该判不了，却抽到了件（cmd=%q）", c.cmd)
+			} else if !strings.Contains(why, c.want) {
+				t.Fatalf("失败理由 = %q，期望点到 %q", why, c.want)
+			}
+		})
+	}
+}
+
+// TestAFMStepDeclsMatchRealStepTable —— 15 条声明对**真仓**步表逐字成立。
+// 这是「改名/删步 ⇒ 声明过期」的第一道牙：emit 里查无的声明只进 skipped_missing（夹具步表太短，
+// 硬失败会连 `--self-test` 一起打红），真正的漂移在这里 + 棘轮 U5 上红。
+func TestAFMStepDeclsMatchRealStepTable(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt, err := afmReadText(root, afmSrcStepTbl)
+	if err != nil {
+		t.Fatalf("真仓步表读不到（%s）：%v", afmSrcStepTbl, err)
+	}
+	steps, ok := afmParseStepTable(txt)
+	if !ok || len(steps) == 0 {
+		t.Fatalf("真仓步表解析取不到（%s）", afmSrcStepTbl)
+	}
+	byName := map[string]afmStep{}
+	for _, st := range steps {
+		byName[st.name] = st
+	}
+	if len(afmStepDecls) != 15 {
+		t.Fatalf("声明 %d 条，GAP-20261101-11 是 15 条（多/少都要说清去向）", len(afmStepDecls))
+	}
+	for _, d := range afmStepDecls {
+		if _, hit := byName[d.step]; !hit {
+			t.Errorf("声明步在真仓步表查无（已改名/已删）：%q", d.step)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	res, missing, failed := afmResolveStepDecls(root, afmStepDecls, steps, nil, map[string]bool{})
+	if len(missing) > 0 {
+		t.Fatalf("声明步查无：%v", missing)
+	}
+	if len(failed) > 0 {
+		t.Fatalf("声明失准（A 抽不到件 / B 被现读反驳）：%v", failed)
+	}
+	aN, bN := 0, 0
+	for _, d := range res {
+		if d.kind == 'A' {
+			aN++
+			if d.edge.impl != filepath.ToSlash(filepath.Join(pathCmdZergDir, "atlas_dead.go")) {
+				t.Errorf("A 类抽到的件 = %q，期望 %s/atlas_dead.go", d.edge.impl, pathCmdZergDir)
+			}
+			if d.edge.cli != "atlas dead" {
+				t.Errorf("A 类绑定的子命令 = %q，期望 `atlas dead`", d.edge.cli)
+			}
+			continue
+		}
+		bN++
+		if strings.TrimSpace(d.why) == "" {
+			t.Errorf("B 类缺理由：%q", d.step)
+		}
+	}
+	if aN != 1 || bN != 14 {
+		t.Fatalf("A/B = %d/%d，期望 1/14（门137 有唯一件 · 其余 14 步纯内联）", aN, bN)
+	}
+}
+
+// TestAFMResolveStepDeclsRejects —— 两类声明的**反面**都必须判失准（rc=2 的来源）：
+// A 抽不到件不猜、B 缺理由不收、B 被现读反驳（脚本/gate id/唯一 CLI 件）不收。
+func TestAFMResolveStepDeclsRejects(t *testing.T) {
+	root := afmCliFix(t)
+	steps := []afmStep{
+		{name: "步-cli", cmd: "zerg atlas dead", dir: ".", scope: "", mode: ""},
+		{name: "步-脚本", cmd: "bash scripts/gates/x.sh", dir: ".", scope: "", mode: ""},
+		{name: "步-gate", cmd: "zerg gate check some-gate", dir: ".", scope: "", mode: ""},
+		{name: "步-无件", cmd: "for f in a b; do bash -n \"$f\"; done", dir: ".", scope: "", mode: ""},
+	}
+	decls := []afmStepDecl{
+		{step: "步-脚本", kind: 'B', why: "说是内联"},
+		{step: "步-gate", kind: 'B', why: "说是内联"},
+		{step: "步-cli", kind: 'B', why: "说是内联"},
+		{step: "步-无件", kind: 'B', why: ""},
+		{step: "步-不存在", kind: 'A', cli: "atlas dead"},
+		{step: "步-无件", kind: 'Q'},
+	}
+	res, missing, failed := afmResolveStepDecls(root, decls, steps, nil, map[string]bool{})
+	if len(res) != 0 {
+		t.Fatalf("该全部判失准，却收了 %d 条", len(res))
+	}
+	if len(missing) != 1 || missing[0] != "步-不存在" {
+		t.Fatalf("missing = %v，期望 [步-不存在]", missing)
+	}
+	joined := strings.Join(failed, " ／ ")
+	for _, want := range []string{"命令执行位点到脚本", "有 gate id", "能解析出唯一实现件", "缺理由", "kind 不是 A/B"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("失准诊断缺 %q：%s", want, joined)
+		}
+	}
+}

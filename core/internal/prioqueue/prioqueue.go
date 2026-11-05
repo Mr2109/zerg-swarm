@@ -74,6 +74,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/shared/prio"
 )
 
 // Class —— 任务档位。
@@ -101,10 +103,14 @@ func (c Class) String() string {
 }
 
 // 三档权重（依据见文件头 §一）。
+//
+// ★ 数值真源在 shared/prio（子端等待队列读**同一份**）：两端各写一套数必然漂成两套
+//
+//	（与 shared/protocol 同一个理由）。这里只做别名，同口径由 shared_parity_test.go 钉住。
 const (
-	WeightInteractive = 200
-	WeightCocoon      = 120
-	WeightBatch       = 60
+	WeightInteractive = prio.WeightInteractive
+	WeightCocoon      = prio.WeightCocoon
+	WeightBatch       = prio.WeightBatch
 )
 
 // Weight —— 档位基础分。未知值走 default ⇒ cocoon（与零值口径一致）。
@@ -122,15 +128,18 @@ func (c Class) Weight() int {
 // ParseClass —— 严格解析（契约/CLI 入参用：写错必须拒，✗ 不许静默降档）。
 // 空串 ⇒ cocoon（无 class 的合法形态）。
 func ParseClass(s string) (Class, error) {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "", "cocoon":
-		return ClassCocoon, nil
-	case "batch":
-		return ClassBatch, nil
-	case "interactive":
+	// 解析真源 shared/prio（子端入站面读同一份）：本函数只把它的三档映射回本地类型。
+	c, err := prio.Parse(s)
+	if err != nil {
+		return ClassCocoon, err // 错误文案也同一句（32 bit 对比：见 shared_parity_test.go）
+	}
+	switch c {
+	case prio.Interactive:
 		return ClassInteractive, nil
+	case prio.Batch:
+		return ClassBatch, nil
 	default:
-		return ClassCocoon, fmt.Errorf("未知 class %q（只认 interactive / cocoon / batch）", s)
+		return ClassCocoon, nil
 	}
 }
 

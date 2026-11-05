@@ -102,3 +102,7 @@ scripts/gates/seal/.runtime/
 #   单件可达数十 MB、每月新增 ⇒ **不入 git**（**当前件**仍入库，供 append-only 对拍）。
 scripts/gates/judge-run-ledger-*.jsonl
 scripts/gates/judge-run-ledger-*.jsonl.gz
+
+# Go 测试二进制（`go test -c` 在包目录落 core/zerg.test，83 MB）
+# 2026-11-05 登记层忽略：编译产物不入库；只改 .gitignore，不删任何物理件
+*.test

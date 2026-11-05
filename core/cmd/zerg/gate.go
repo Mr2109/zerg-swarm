@@ -110,7 +110,7 @@ func gateLSRejectFlags(tail []string, stderr io.Writer) int {
 // 「最小入口」前置。其余动作（`ls`/`run`/`show`/`find`/`self-test` 等真要脚本的）行为**一字不改**。
 func gateActionNeedsScript(action string) bool {
 	switch action {
-	case "check", "results", "baseline":
+	case "check", "results", "baseline", "red":
 		return false
 	}
 	return true
@@ -379,6 +379,11 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 		// 不写不删任何日志）。本动作**不走脚本**（脚本没有这个动作）⇒ 是第四条命令面分支，
 		// 与 `run --step --json` / `show --json` 同规：只在命令面自己的旗标上生效。
 		return gateResults(inv, stdout, stderr, root)
+	case "red":
+		// 本枚：只列**最新一趟**里状态 ≠ PASS 的行（步名 · rc · 耗时 · 日志路径）。
+		// 发现器与解析器**复用** `family_gate_results.go`（`gateResultsFindLast` /
+		// `gateResultsReadTSV`）⇒ ✗ 不另写第二套；只读、不走脚本、不 exec 自举件。
+		return gateRed(inv, stdout, stderr)
 	case "baseline":
 		// ★ Q-125（本枚）：中间节点 `gate baseline` 下的只读呈现面 `gate baseline show`。
 		//   读路径 = 本包 `baseline_ratchet.go` 的 brConditions/brCollect/brLoadLedger/brLastEntryFor
@@ -393,7 +398,7 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 		return gateCheck(inv, stdout, stderr, root)
 	default:
 		fmt.Fprintf(stderr, "%s: 未知 `gate` 动作 %q\n", progName, action)
-		fmt.Fprintf(stderr, "可用：ls · run · show · find · self-test · results · check\n")
+		fmt.Fprintf(stderr, "可用：ls · run · show · find · self-test · results · red · check\n")
 		return exitUsage
 	}
 

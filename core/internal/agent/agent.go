@@ -17,9 +17,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/agentstate"
+	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/hermes"
 )
 
@@ -92,6 +94,7 @@ type Agent struct {
 	turnCount      int            // v2.5.5 冷启动检测：callModel 调用计数（首轮=冷启动）
 	rollingSummary rollingSummary // v2.5.4.9 滚动窗口压缩——累积摘要（压缩轮次保留）
 	summaryEngine  summaryEngine  // P3 摘要引擎装配（零值=未启用=free；见 summary_engine.go）
+	authLogged     uint32         // 认证报话只响一次（原子读改；✗ 不用 sync.Once——ca_loop 会按值拷 Agent，Once 带上 noCopy 会过不了 go vet）
 }
 
 // SetLogger 设置结构化日志（v2.5.4.9——callModel 事件写入）。
@@ -144,9 +147,11 @@ func NewAgent(cfg Config) *Agent {
 	if cfg.GatewayURL == "" {
 		cfg.GatewayURL = statepath.GatewayBaseURL()
 	}
-	if cfg.AuthToken == "" {
-		cfg.AuthToken = "example-35b"
-	}
+	// ✗ 空令牌不再填任何「默认值」：此前这里填的是模型名 `example-35b`
+	// ⇒ 「没凭据」被伪造成一个假凭据发出去——网关回的是「invalid token」而不是
+	// 「missing authentication」，排障全指错方向；若某一跳只判「头存在」，假值即通行。
+	// 空就是空：取真值的唯一入口是 TOKEN-CHAIN（config.ResolveAuthToken / cmd 侧 mustToken），
+	// 本层只负责「有就发、没有就不发头」。
 	a := &Agent{
 		cfg:         cfg,
 		client:      &http.Client{Timeout: cfg.Timeout},
@@ -159,6 +164,22 @@ func NewAgent(cfg Config) *Agent {
 	// v2.5.5 P2: 注入父 agent 引用（spawn_agent 子 agent 委托——2026-08-21 Mr2109）
 	a.execContext.Parent = a
 	return a
+}
+
+// setAuthHeader —— 唯一发头口：有令牌发真值，没有就**不发** X-Auth-Token。
+// 日志只报「发/不发」与长度，✗ 不回显令牌值（五不进：argv/URL/日志/聊天/入库）。
+// 真值来源见注释：TOKEN-CHAIN（config.TokenChain）。
+func (a *Agent) setAuthHeader(req *http.Request) {
+	if a.cfg.AuthToken == "" {
+		if atomic.CompareAndSwapUint32(&a.authLogged, 0, 1) {
+			log.Printf("🔐 auth: 未配置共享令牌 —— 不发 X-Auth-Token（TOKEN-CHAIN: %s）", config.TokenChain)
+		}
+		return
+	}
+	req.Header.Set("X-Auth-Token", a.cfg.AuthToken)
+	if atomic.CompareAndSwapUint32(&a.authLogged, 0, 1) {
+		log.Printf("🔐 auth: 已附加 X-Auth-Token（len=%d，值不回显）", len(a.cfg.AuthToken))
+	}
 }
 
 // SetGate - 注入 M3 gate（工具拦截）
@@ -362,9 +383,7 @@ func (a *Agent) callModel(ctx context.Context, sysPrompt string, tools []ToolDef
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if a.cfg.AuthToken != "" {
-		req.Header.Set("X-Auth-Token", a.cfg.AuthToken)
-	}
+	a.setAuthHeader(req)
 
 	start := time.Now()
 	resp, err := a.client.Do(req)
@@ -590,9 +609,7 @@ func (a *Agent) callModelHermes(ctx context.Context, sysPrompt string, tools []T
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if a.cfg.AuthToken != "" {
-		req.Header.Set("X-Auth-Token", a.cfg.AuthToken)
-	}
+	a.setAuthHeader(req)
 	start := time.Now()
 	resp, err := a.client.Do(req)
 	if err != nil {

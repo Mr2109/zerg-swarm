@@ -69,7 +69,7 @@ func cmdtable_build() []*command {
 		{
 			path:        []string{"build", "wall"},
 			kind:        "BuildWall",
-			summary:     "构建茧壁（沙箱程序）：真正干活的是 `scripts/build/cmd/zerg-build/main.go`，本命令只转发参数与输出、不改写（退码照原样传出 0/2；找不到那个程序 ⇒ 8 = 不给结论）",
+			summary:     "构建茧壁（沙盒程序）：真正干活的是 `scripts/build/cmd/zerg-build/main.go`，本命令只转发参数与输出、不改写（退码照原样传出 0/2；找不到那个程序 ⇒ 8 = 不给结论）",
 			usage:       "zerg build wall [--debug|--help]",
 			arity:       "any",
 			args:        []string{"旗标与退码逐字来自 scripts/build/cmd/zerg-build/main.go（原样透传 · 含 --debug / --help）"},

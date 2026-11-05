@@ -108,7 +108,12 @@ func (g *Gateway) forwardToBackend(
 	}
 
 	// 透传其他重要头（可选）
-	for _, header := range []string{"User-Agent", "Accept"} {
+	//
+	// X-Zerg-Class（queue-class）：档位必须原样到子端 —— 子端等待队列按它排序（引擎侧做不了
+	// 请求级优先）。★ 只在客户端**带了**时透传：网关**不补缺省**（缺省档是子端的权，Q-F；
+	// 网关一补就把「没说」变成「说了 cocoon」，两处口径从此分家）。闭集校验也在子端入站面
+	// （那里能回 400 点名），网关不做归一化、不做改写。
+	for _, header := range []string{"User-Agent", "Accept", "X-Zerg-Class"} {
 		if value := headers.Get(header); value != "" {
 			forwardReq.Header.Set(header, value)
 		}

@@ -500,23 +500,11 @@ func TestGateCheckRunInprocRestoresCwdAndEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 档一：两枚 env **原本不存在**。
-	oldRoot, hadRoot := os.LookupEnv("ZERG_REPO_ROOT")
-	oldRepo, hadRepo := os.LookupEnv("ZERG_REPO")
+	// 档一：两枚 env **原本不存在**（t.Setenv 登记原值 ＋ Cleanup 还原；os.Unsetenv 真删）。
+	t.Setenv("ZERG_REPO_ROOT", "")
 	_ = os.Unsetenv("ZERG_REPO_ROOT")
+	t.Setenv("ZERG_REPO", "")
 	_ = os.Unsetenv("ZERG_REPO")
-	defer func() {
-		if hadRoot {
-			_ = os.Setenv("ZERG_REPO_ROOT", oldRoot)
-		} else {
-			_ = os.Unsetenv("ZERG_REPO_ROOT")
-		}
-		if hadRepo {
-			_ = os.Setenv("ZERG_REPO", oldRepo)
-		} else {
-			_ = os.Unsetenv("ZERG_REPO")
-		}
-	}()
 
 	var inWd, inRoot, inRepo string
 	fn := func(stdout, stderr io.Writer, argv []string) int {
@@ -546,8 +534,8 @@ func TestGateCheckRunInprocRestoresCwdAndEnv(t *testing.T) {
 	}
 
 	// 档二：两枚 env **原本有值** ⇒ 调后回到原值。
-	_ = os.Setenv("ZERG_REPO_ROOT", "/sentinel/root")
-	_ = os.Setenv("ZERG_REPO", "/sentinel/repo")
+	t.Setenv("ZERG_REPO_ROOT", "/sentinel/root")
+	t.Setenv("ZERG_REPO", "/sentinel/repo")
 	if rc := gateCheckRunInproc(fn, root, io.Discard, io.Discard, nil); rc != 0 {
 		t.Fatalf("哑件退 0 应原样转出（档二），得到 %d", rc)
 	}

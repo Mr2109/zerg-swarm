@@ -215,7 +215,8 @@ func judgeCase(c matrixCase, rc, stdoutBytes int) error {
 }
 
 // runCase 跑一条口令（进程内 · 层①）。stdin 一律为空：**无 TTY 零提示词**（K6）。
-func runCase(c matrixCase) (int, int) {
+func runCase(t *testing.T, c matrixCase) (int, int) {
+	t.Helper()
 	var out, errb bytes.Buffer
 	// ★ 只增（舱外改件 · 2026-09-29）：钉住本格的**取法** —— 格 why 写明的取法是
 	// `env -u ZERG_STATE_DIR -u ZERG_REPO`，判定口必须照同法复算。跑者的 `ZERG_STATE_DIR`
@@ -224,10 +225,9 @@ func runCase(c matrixCase) (int, int) {
 	// （「缺件优先于参数校验」正是既有设计），于是这两格**不可复算**（读数 8 ≠ 格 2）。
 	// 只增：调完即还原，不动既有两列、不动命令实现。
 	for _, k := range []string{"ZERG_STATE_DIR", "ZERG_REPO"} {
-		if v, ok := os.LookupEnv(k); ok {
-			os.Unsetenv(k)
-			defer os.Setenv(k, v)
-		}
+		// ★ t.Setenv 登记原值（Cleanup 还原）＋ os.Unsetenv 真删：等价于 `env -u`。
+		t.Setenv(k, "")
+		os.Unsetenv(k)
 	}
 	rc := zerg.RunForTest(c.Argv, &out, &errb)
 	return rc, out.Len()
@@ -254,7 +254,7 @@ func TestCLIContractMustFailMatrix(t *testing.T) {
 			bad++
 			continue
 		}
-		rc, outBytes := runCase(c)
+		rc, outBytes := runCase(t, c)
 		if err := judgeCase(wantFor(c, tier), rc, outBytes); err != nil {
 			t.Errorf("case %s（档 %s · %v · %s）不红/形状变了：%v", c.ID, tier, c.Argv, c.Why, err)
 			bad++
@@ -338,7 +338,7 @@ func TestCLIContractMatrixNoBlank(t *testing.T) {
 func TestCLIContractHarnessNegativeControl(t *testing.T) {
 	m := loadMatrix(t)
 	c := m.Cases[0]
-	rc, outBytes := runCase(c)
+	rc, outBytes := runCase(t, c)
 	if err := judgeCase(c, rc, outBytes); err != nil {
 		t.Fatalf("负控第 0 步就不成立：真值都判不过（%v）", err)
 	}
@@ -403,7 +403,7 @@ func TestCLIContractMatrixTierNegativeControl(t *testing.T) {
 				c.ID, effRC(c, tierLocal), effBytes(c, tierLocal), effRC(c, tierPublic), effBytes(c, tierPublic))
 			bad++
 		}
-		rc, outBytes := runCase(c)
+		rc, outBytes := runCase(t, c)
 		if err := judgeCase(wantFor(c, tier), rc, outBytes); err != nil {
 			t.Errorf("负控第 0 步不成立：两档格 %s 在**本档**（%s）都判不过（%v）", c.ID, tier, err)
 			bad++

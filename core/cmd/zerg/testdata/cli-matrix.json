@@ -14140,8 +14140,7 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "给了 --json 不给字段 ⇒ 2 + stdout 0 字节（§4.1 K2 甲档 · 码取自退码表 `usage`）"
-    }
-,
+    },
     {
       "id": "repo/objects#不认识的位置词",
       "command": "repo objects",
@@ -14194,6 +14193,532 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "`--json` 字段面是闭集（`gapViewFields` 六键：view/path/rows/bytes/sha256/status）⇒ 表外字段退 2 并打印合法字段表（K2 口径 · 不悄悄忽略）；**执行前判**：不碰真源账、不落件（现跑两遍 rc=2 · stdout 0 字节）"
+    },
+    {
+      "id": "code/json#缺第二个位置参数",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "两个位置参数（件 / 路径表达式）缺一不可 ⇒ **执行前判**退 2、stdout 0 字节（现跑两遍同值）"
+    },
+    {
+      "id": "code/json#路径不存在",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "zzz_no_such_key"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "路径取不到 ⇒ 退 2 并在 stderr **列出该层可用键**（不拿空值冒充「没有」· 执行前判 · stdout 0 字节）"
+    },
+    {
+      "id": "code/json#路径表达式写坏",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "a..b"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "路径表达式语法错（点相连）⇒ 退 2、stdout 0 字节（给出可照抄的语法说明）"
+    },
+    {
+      "id": "code/json#数组下标越界",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "cases[999999]"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`[N]` 越界 ⇒ 退 2 并点名数组长度与可用下标范围（不给 null 冒充存在 · stdout 0 字节）"
+    },
+    {
+      "id": "code/json#--len 不是非负整数",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "id",
+        "--len",
+        "-3"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--len` 负数 ⇒ 用法错退 2（✗ 负数不许悄悄归零）· stdout 0 字节"
+    },
+    {
+      "id": "code/json#对标量 --list",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "id",
+        "--list"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "取到标量还要求列键 ⇒ 退 2 并点名类型（`--list` 只对对象/数组有意义）· stdout 0 字节"
+    },
+    {
+      "id": "code/json#件出仓",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "../outside.json",
+        "id"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "件出仓（`..` 逃逸）⇒ 退 2、stdout 0 字节（只读面也不许读到仓外）"
+    },
+    {
+      "id": "code/json#未知旗标",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "id",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "未知旗标 ⇒ 解析器退 2、stdout 0 字节（`--len` 是本命令自用旗标，其余一律不认）"
+    },
+    {
+      "id": "code/json#不认的契约主号",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "id",
+        "--schema",
+        "zerg/v9"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "不认的契约主号 ⇒ 执行前判退 2、stdout 0 字节"
+    },
+    {
+      "id": "code/json#--json 不给字段",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/cmd/zerg/testdata/cli-matrix.json",
+        "id",
+        "--json"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--json` 不给字段（K2 甲档）⇒ 退 2 并列出可选字段 · stdout 0 字节"
+    },
+    {
+      "id": "code/json#件不存在",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "core/no-such-file.json",
+        "id"
+      ],
+      "want_rc": 8,
+      "want_stdout_bytes": 0,
+      "why": "件不存在 ⇒ **不给结论**（退 8 · ✗ 不拿空输出冒充「没有这个键」）· stdout 0 字节"
+    },
+    {
+      "id": "code/json#件不是合法 JSON",
+      "command": "code json",
+      "argv": [
+        "code",
+        "json",
+        "README.md",
+        "id"
+      ],
+      "want_rc": 8,
+      "want_stdout_bytes": 0,
+      "why": "件不是合法 JSON ⇒ **不给结论**（退 8 · 点出解析错）· stdout 0 字节"
+    },
+    {
+      "argv": [
+        "repo",
+        "diff",
+        "--nosuchflag-zz"
+      ],
+      "command": "repo diff",
+      "id": "repo/diff#未知旗标（--nosuchflag-zz）",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "未知旗标在**执行前判**：`repo diff` 的旗标闭集只有 `--file/--staged/--stat/--max-lines/--no-renames/--root/--json` ⇒ 多一个 `--nosuchflag-zz` 一律 `zerg: 未知旗标` 退 2，绝不把没认的旗标透传给 `git diff`（透传 = 别人的写旗标也能混进来）。stdout 0 字节：报错只走 stderr ⇒ stdout 面「无结论」不是空地。"
+    },
+    {
+      "argv": [
+        "repo",
+        "diff",
+        "--max-lines",
+        "0"
+      ],
+      "command": "repo diff",
+      "id": "repo/diff#--max-lines 非正整数（0）",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--max-lines` 是**正**整数闸：0 或负数 = 「要原文却一行不给」的自相矛盾 ⇒ 判为用法错、退 2（不是照出空原文冒充「无差异」）。这条钉住「空结果 ≠ 读出结果」：**无差异**是读到的结论，**参数不成立**是没读 —— 两者不许混成同一档。"
+    },
+    {
+      "argv": [
+        "repo",
+        "diff",
+        "--file",
+        "../x"
+      ],
+      "command": "repo diff",
+      "id": "repo/diff#--file 出仓（../x）",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--file` 点名的件必须**落在仓根之内**（相对路径现解析后 `pathWithinDir` 判）⇒ `../x` 出仓即退 2：不然一句 `repo diff --file ../../.ssh/id_rsa` 就能把仓外文件的差异读出来。绝对路径同样拒 2，口径一条（含 `..` 穿越）。"
+    },
+    {
+      "argv": [
+        "repo",
+        "diff",
+        "--json"
+      ],
+      "command": "repo diff",
+      "id": "repo/diff#--json 不给字段",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "字段面**显式点名**：`--json` 后面不给字段名 = 调用者没说清要哪几栏 ⇒ `requireFields` 退 2（同 `repo uncommitted`/`repo doctor` 的口径），不默认「全给」—— 默认全给会让「漏写字段」看起来像成功。"
+    },
+    {
+      "argv": [
+        "repo",
+        "wip",
+        "ls",
+        "--nosuchflag-zz"
+      ],
+      "command": "repo wip ls",
+      "id": "repo/wip/ls#未知旗标（--nosuchflag-zz）",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "WIP 清单是**只读视图**：旗标闭集 `--root/--json/--no-renames` 之外一律执行前拒 2（`zerg: 未知旗标`）⇒ 任何写旗标（`--stash`/`--commit`/…）连解析都到不了，更不会变成 git 子命令。stdout 0 字节：拒执只写 stderr。"
+    },
+    {
+      "argv": [
+        "repo",
+        "wip",
+        "ls",
+        "--json"
+      ],
+      "command": "repo wip ls",
+      "id": "repo/wip/ls#--json 不给字段",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "四栏（件/XY/HEAD oid/工作树 oid）必须**点名要哪几栏**：`--json` 不带字段名 ⇒ 退 2 不给结论（不擅自按「全给」出 JSON，免得漏写字段被当成读成功）。"
+    },
+    {
+      "argv": [
+        "repo",
+        "wip",
+        "ls",
+        "--root",
+        ".",
+        "--root",
+        "."
+      ],
+      "command": "repo wip ls",
+      "id": "repo/wip/ls#--root 给两次",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "仓根**只收一处**：`--root` 给两次（哪怕值相同）= 调用者自己没说清看哪个仓 ⇒ 退 2 点名「给两次」，不静默取后者（静默取会把「看错了仓」变成看不出来的成功）。"
+    },
+    {
+      "id": "gate/red#未知旗标",
+      "command": "gate red",
+      "argv": [
+        "gate",
+        "red",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`gate red` 只认 `--last` / `--dir` / `--json`；未知旗标在**取数之前**判掉 ⇒ 退码 2、stdout 零字节（不许落到「读最近一趟」那一支再报 8）。"
+    },
+    {
+      "id": "gate/red#多余位置参数",
+      "command": "gate red",
+      "argv": [
+        "gate",
+        "red",
+        "extra"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "那一趟只由 `--last` / `--dir` 指；位置参数无意义 ⇒ 用法错、退码 2、stdout 零字节（不猜成步名）。"
+    },
+    {
+      "id": "gate/red#--json 字段表外",
+      "command": "gate red",
+      "argv": [
+        "gate",
+        "red",
+        "--json",
+        "status"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "字段面是闭集 name/rc/secs/log；`status` 不在表内 ⇒ 用法错、退码 2、stderr 列字段表（**执行前判**，不先读盘）。"
+    },
+    {
+      "id": "approve/signoff#未知旗标",
+      "command": "approve signoff",
+      "argv": [
+        "approve",
+        "signoff",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`approve signoff` 只认 `--by`/`--note`/`--scope`/`--json`/`--dry-run`/`--yes`；未知旗标在**读账之前**判掉 ⇒ 退码 2、stdout 零字节。"
+    },
+    {
+      "id": "approve/signoff#不认的契约主号",
+      "command": "approve signoff",
+      "argv": [
+        "approve",
+        "signoff",
+        "--schema",
+        "zerg/v9"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "契约主号闭集校验在执行前 ⇒ 不认的主号退 2、stdout 零字节（不读账、不写账）。"
+    },
+    {
+      "id": "approve/signoff#缺 --by",
+      "command": "approve signoff",
+      "argv": [
+        "approve",
+        "signoff",
+        "task-1",
+        "--note",
+        "验收通过"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "人签必须留名：缺 `--by` 在写面之前判用法错 2、stdout 零字节（不许匿名签核）。"
+    },
+    {
+      "id": "approve/signoff#缺 --note",
+      "command": "approve signoff",
+      "argv": [
+        "approve",
+        "signoff",
+        "task-1",
+        "--by",
+        "张三"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "人签必须留理由：缺 `--note` 判用法错 2、stdout 零字节。"
+    },
+    {
+      "id": "approve/signoff#任务ID 形态不对",
+      "command": "approve signoff",
+      "argv": [
+        "approve",
+        "signoff",
+        "zz-nosuch",
+        "--by",
+        "张三",
+        "--note",
+        "验收通过",
+        "--yes"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "队列 id 一律 `task-<数字>`；形态不对 ⇒ 2、零字节（不猜成文件名、不落账）。"
+    },
+    {
+      "id": "approve/signoff#缺 --yes（D2）",
+      "command": "approve signoff",
+      "argv": [
+        "approve",
+        "signoff",
+        "task-1",
+        "--by",
+        "张三",
+        "--note",
+        "验收通过"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "D2 写面 fail-closed：缺 `--yes` 只出计划、一个字节不落 ⇒ 退 2（stdout 零字节）。"
+    },
+    {
+      "id": "approve/signoff#--dry-run 与 --yes 同给",
+      "command": "approve signoff",
+      "argv": [
+        "approve",
+        "signoff",
+        "task-1",
+        "--by",
+        "张三",
+        "--note",
+        "验收通过",
+        "--dry-run",
+        "--yes"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "共享判定 `dryRunYesConflict`：两道确认档同给自相矛盾 ⇒ 2、零字节（不静默走干跑支）。"
+    },
+    {
+      "id": "approve/waiver#未知旗标",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`approve waiver` 只认 `--by`/`--reason`/`--ttl`/`--scope`/`--json`/`--dry-run`/`--yes`；未知旗标在读账之前判掉 ⇒ 2、零字节。"
+    },
+    {
+      "id": "approve/waiver#不认的契约主号",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "--schema",
+        "zerg/v9"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "契约主号闭集校验在执行前 ⇒ 不认的主号退 2、零字节。"
+    },
+    {
+      "id": "approve/waiver#缺 --reason",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "judge-x",
+        "--by",
+        "张三",
+        "--ttl",
+        "7d"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "豁免必须留理由：缺 `--reason` 判 2、零字节（无理由的豁免不可审）。"
+    },
+    {
+      "id": "approve/waiver#缺 --ttl",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "judge-x",
+        "--by",
+        "张三",
+        "--reason",
+        "历史包袱"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "豁免必须留到期：缺 `--ttl` 判 2、零字节（永久豁免不叫豁免）。"
+    },
+    {
+      "id": "approve/waiver#--ttl 0",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "judge-x",
+        "--by",
+        "张三",
+        "--reason",
+        "历史包袱",
+        "--ttl",
+        "0"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--ttl 0` 不是「不过期」：沿用同族 `parseApproveTTL` 口径 ⇒ 2、零字节。"
+    },
+    {
+      "id": "approve/waiver#--ttl 认不出",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "judge-x",
+        "--by",
+        "张三",
+        "--reason",
+        "历史包袱",
+        "--ttl",
+        "好久"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "时长认不出 ⇒ 2、零字节（不许猜成某个默认值）。"
+    },
+    {
+      "id": "approve/waiver#缺 --yes（D2）",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "judge-x",
+        "--by",
+        "张三",
+        "--reason",
+        "历史包袱",
+        "--ttl",
+        "7d"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "D2 写面 fail-closed：缺 `--yes` 只出计划、一个字节不落 ⇒ 退 2（stdout 零字节）。"
+    },
+    {
+      "id": "approve/waiver#--dry-run 与 --yes 同给",
+      "command": "approve waiver",
+      "argv": [
+        "approve",
+        "waiver",
+        "judge-x",
+        "--by",
+        "张三",
+        "--reason",
+        "历史包袱",
+        "--ttl",
+        "7d",
+        "--dry-run",
+        "--yes"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "共享判定 `dryRunYesConflict`：两道确认档同给 ⇒ 2、零字节。"
     }
   ],
   "tiers": {

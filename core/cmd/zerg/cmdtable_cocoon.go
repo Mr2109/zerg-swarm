@@ -24,7 +24,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "open"},
 			kind:     "CocoonOpen",
-			summary:  "起茧：按 `cocoon.toml` 起一个茧、开沙箱（分配 id → 写 meta → Provision → 起服务 → 回写 pid/ports；后端由 `ZERG_COCOON_BACKEND` 选：fake / nsjail / auto）",
+			summary:  "起茧：按 `cocoon.toml` 起一个茧、开沙盒（分配 id → 写 meta → Provision → 起服务 → 回写 pid/ports；后端由 `ZERG_COCOON_BACKEND` 选：fake / nsjail / auto）",
 			usage:    "zerg cocoon open <dir> [--dry-run] [--json <字段>]",
 			args:     []string{"茧目录（含 cocoon.toml）"},
 			arity:    "any",
@@ -63,8 +63,8 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "logs"},
 			kind:     "CocoonLogs",
-			summary:  "读一个茧的服务日志（只读：<茧目录>/logs/<服务>.log · `--tail N` 尾部 · `--follow` 持续跟）",
-			usage:    "zerg cocoon logs <id> [--tail <N>] [--follow] [--service <名>] [--json <字段>]",
+			summary:  "读一个茧的服务日志（只读：<茧目录>/logs/<服务>.log · `--tail N` 尾部 · `--max-bytes N` 字节预算（默认 256KiB，0=不限）· `--follow` 持续跟）",
+			usage:    "zerg cocoon logs <id> [--tail <N>] [--max-bytes <N>] [--follow] [--service <名>] [--json <字段>]",
 			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},
 			arity:    "any",
 			fields:   cocoonLogsFields,
@@ -74,7 +74,7 @@ func cmdtable_cocoon() []*command {
 		{
 			path:     []string{"cocoon", "status"},
 			kind:     "CocoonStatus",
-			summary:  "看茧活着吗、沙箱状态（只读：pid 真在才算活、端口逐个 dial 作佐证，phase 只作背景）",
+			summary:  "看茧活着吗、沙盒状态（只读：pid 真在才算活、端口逐个 dial 作佐证，phase 只作背景）",
 			usage:    "zerg cocoon status <id> [--json <字段>]",
 			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},
 			arity:    "any",

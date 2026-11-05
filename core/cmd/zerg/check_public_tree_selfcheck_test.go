@@ -27,18 +27,12 @@ import (
 
 const cptsTPy = "/usr/bin/python3"
 
-func cptsTRun(argv []string, env map[string]string) (int, string, string) {
+func cptsTRun(t *testing.T, argv []string, env map[string]string) (int, string, string) {
+	t.Helper()
 	var ob, eb bytes.Buffer
 	for k, v := range env {
-		old, had := os.LookupEnv(k)
-		_ = os.Setenv(k, v)
-		defer func(k, old string, had bool) {
-			if had {
-				_ = os.Setenv(k, old)
-			} else {
-				_ = os.Unsetenv(k)
-			}
-		}(k, old, had)
+		// ★ t.Setenv：Cleanup 精确还原「原值 / 原本不存在」。
+		t.Setenv(k, v)
 	}
 	rc := checkPublicTreeSelfcheckGateMain(&ob, &eb, argv)
 	return rc, ob.String(), eb.String()
@@ -155,7 +149,7 @@ func TestCptsReadHeadTrulyLive(t *testing.T) {
 
 // ⑤ 自检档整体：钉 /usr/bin/python3（GAP-61）⇒ rc=0 且两面（真执行面/取数面）都在。
 func TestCptsSelfTestEntryGreen(t *testing.T) {
-	rc, out, _ := cptsTRun([]string{"--self-test"}, map[string]string{"ZERG_PST_PYTHON": cptsTPy})
+	rc, out, _ := cptsTRun(t, []string{"--self-test"}, map[string]string{"ZERG_PST_PYTHON": cptsTPy})
 	if rc != 0 {
 		t.Fatalf("自检档 rc 期望 0，实得 %d\n%s", rc, out)
 	}
@@ -216,7 +210,7 @@ func TestCptsEntryCloneFailureNoTempLeak(t *testing.T) {
 		return n
 	}
 	before := count()
-	rc, out, _ := cptsTRun([]string{"--repo", "/nonexistent/xyz-zzz.git"},
+	rc, out, _ := cptsTRun(t, []string{"--repo", "/nonexistent/xyz-zzz.git"},
 		map[string]string{"ZERG_PST_FROZEN": "1"})
 	after := count()
 	if rc != 2 {

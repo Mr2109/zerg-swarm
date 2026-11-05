@@ -14,6 +14,11 @@
 //	② 制品名不足四段（`zerg-x`）：py 在 `parts[3]` 抛 IndexError（裸回溯 rc=1）；本件 rc=1 ＋ 具名一行
 //	   （stderr 面声明不同 —— 解释器帧不可逐字复刻）。
 //	③ `_cmd`/`_git` 起不来：两态一律「如实缺席空串」（同一口径）。
+//	④ **参数个数不对（argv ≠ 4 段）的退码**：py 打印 `__doc__` 后退 `64`（Python `EX_USAGE` 惯例）。
+//	   `64` 在命令面退码表**之外**，且越出占号纪律的自留区 `3–63` ⇒ 它一旦经 `pack_release.go` 的
+//	   `return rc` 冒到命令面，调用方拿到的是表里没有的号。本件为此**退 `exitUsage`（`2` · 主表
+//	   「用法错」）**，stdout（用法文档）与 stderr 逐字同 py —— **只有退码这一格不同**，且由
+//	   `TestMakeManifestArgcParity` 显式钉住（不许它悄悄漂回 64，也不许 py 那边悄悄改）。
 //
 // 入口：`makeManifestMain(stdout, stderr, argv)` · argv = **旗标段**（不含脚本名 · 与 inproc 口径一致）。
 // py 原件保留在盘（并行期 · ✗ 不删）。
@@ -130,7 +135,7 @@ func mmJSONBytes(v any) ([]byte, error) {
 func makeManifestRun(root string, stdout, stderr io.Writer, argv []string, localMode bool) int {
 	if len(argv) != 4 {
 		fmt.Fprint(stdout, makeManifestDoc+"\n")
-		return 64
+		return exitUsage // 口径差 ④：py 退 64（EX_USAGE 惯例 · 不在命令面退码表里）⇒ 归主表「用法错」2
 	}
 	d, version, commit, buildTime := argv[0], argv[1], argv[2], argv[3]
 	if fi, err := os.Stat(d); err != nil || !fi.IsDir() {

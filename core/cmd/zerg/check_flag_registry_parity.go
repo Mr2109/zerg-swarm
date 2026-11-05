@@ -392,6 +392,15 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceNoUsage, Flag: "--docs-root", Where: "script/inventory/verify"}: "真 usage 缺列（✗ 非误报）：scriptInvDocsRoot（family_script_inventory.go）按取值读了 --docs-root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--host", Where: "chat"}:                         "真 usage 缺列（✗ 非误报）：family_chat.go:712-713 cmdChatSend 按取值读 --host（GAP-20261026-01 本轮钉机）＋ :3140 chatNewSessionCall（--new 建会话即写机器），该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 2026-11-05 门73 现读新出现 ⇒ 棘轮显式收编）",
 	{Face: frpFaceNoUsage, Flag: "--host", Where: "chat/ask"}:                     "真 usage 缺列（✗ 非误报）：family_chat.go:3021 cmdChatAsk 经 chatNewSessionCall（:3140）按取值读 --host，该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 2026-11-05 门73 现读新出现 ⇒ 棘轮显式收编）",
+
+	// ── 面④ 读者面 · 2026-11-05 门73 现读新出现 ⇒ 显式收编 4 条（✗ 静默跳过 · 判据未放宽）──
+	// 共同口径：面④ 只读 `run:` 那一支**实现件**的正文（字面 "--旗标" / 字段映射表），
+	// 不跟调用图、不跟派发 switch 臂；下面四条的真读者都在「同包另一件」里 ⇒ 口径误报。
+	// 登记 ≠ 没实现：每条 behind 都指到真读点；并件/补映射后即可删（删即 stale ⇒ 会点名）。
+	{Face: frpFaceReader, Flag: "--ttl", Where: "approve/waiver"}:      "口径误报：--ttl 真读点 = family_approve.go approveTTLOf（读 inv.ttl · 族共用取值助手），run: 实现件 family_approve_signoff.go:258 cmdApproveWaiver 只是调用它；面④ 不跟调用（2026-11-05 门73 新出现 ⇒ 棘轮显式收编）",
+	{Face: frpFaceReader, Flag: "--with-evidence", Where: "chat/show"}: "口径误报：--with-evidence 真读点 = family_chat.go cmdChatShow 读 inv.withEvidence（布尔档 · 门73 改名消歧：原 --evidence 与值旗标 --evidence <证据> 同名两义）；面④ 的 --旗标→字段 映射表 frpFlagField 未列此名 ⇒ 不认字段别名（显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--dir", Where: "gate/red"}:            "口径误报：--dir 真读点 = family_gate_red.go:92 gateRed 按取值读 inv.flagVal(\"--dir\")（family_gate_results.go:131 同读），run: cmdGate 的实现件是派发件 gate.go:386 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--last", Where: "gate/red"}:           "口径误报：--last 真读点 = family_gate_red.go:94 gateRed 读 inv.last（--last→last 已在 frpFlagField），但 run: cmdGate 的实现件是派发件 gate.go:386 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
 }
 
 // ── 面⑤/⑪ 「只报告档」基线（v1.7.0 · GAP-20261029-02）────────────────────────────

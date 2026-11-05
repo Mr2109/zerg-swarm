@@ -552,3 +552,252 @@ func TestCheckAffectedMapGatePort(t *testing.T) {
 		}
 	})
 }
+
+// ── GAP-20261101-10：步 I/O 三面（outputs / runtime / env）现读 · 成对负控 ──────────────
+//
+// 口径（与件内同一条）：三面**只从步命令原文**现读（`afmStepIOOf`）——
+// 每格断言现读结果，✗ 不断言「跑起来了」；「没写」与「写了但抽不到」是两种事实，
+// 必须由计数分开（`afmStepIOCounts` 的四类互斥且穷尽）；env 面必须真进指纹
+// （用「同一份步集 · 换 envLines ⇒ 键必变」这一格当牙齿，✗ 靠「命令串变了键也变」蒙过去）。
+
+// afmIOLists —— 两个字符串切片逐字相等（分隔符用不可见控制符，避免中文/逗号歧义）。
+func afmIOLists(got, want []string) bool {
+	return strings.Join(got, "\x1f") == strings.Join(want, "\x1f")
+}
+
+// TestAffectedMapStepIOOutputs —— outputs 的识别面与「不算产物」的三种形态。
+func TestAffectedMapStepIOOutputs(t *testing.T) {
+	cases := []struct {
+		label    string
+		cmd      string
+		want     []string
+		writeFrm bool // 原文有无写形态
+		sink     bool // 是否只写到丢弃流
+	}{
+		{"裸重定向", "go test ./... > out.txt", []string{"out.txt"}, true, false},
+		{"追加重定向", "echo hi >> logs/a.log", []string{"logs/a.log"}, true, false},
+		{"outdir 空格形", "zerg gate check shard-go-test --outdir /tmp/zerg-shard-core",
+			[]string{"/tmp/zerg-shard-core"}, true, false},
+		{"--out 等号形", "zerg help export --dry-run --out=/tmp/help.txt", []string{"/tmp/help.txt"}, true, false},
+		{"仓根锚定落相对形", "zerg x -o ${REPO_ROOT}/docs/a.md", []string{"docs/a.md"}, true, false},
+		{"多产物", "zerg x --out /tmp/a > /tmp/b", []string{"/tmp/a", "/tmp/b"}, true, false},
+		{"-o /dev/null 不算产物", "go build -buildvcs=false -o /dev/null ./...", nil, true, true},
+		{"2>/dev/null 不算产物", "git config --local core.hooksPath 2>/dev/null", nil, true, true},
+		{"/dev/stdout 不算产物", "echo x > /dev/stdout", nil, true, true},
+		{"目标是变量 ⇒ 抽不到（不是没写）", `zerg gate check x --out "$o"`, nil, true, false},
+		{"命令替换目标 ⇒ 抽不到", `zerg gate check x --out "$(mktemp)"`, nil, true, false},
+		{"没写形态", "go vet ./...", nil, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			io := afmStepIOOf(c.cmd)
+			if !afmIOLists(io.outputs, c.want) {
+				t.Fatalf("outputs = %q 期望 %q（cmd=%q）", io.outputs, c.want, c.cmd)
+			}
+			if io.writeForm != c.writeFrm {
+				t.Fatalf("writeForm = %v 期望 %v（cmd=%q）", io.writeForm, c.writeFrm, c.cmd)
+			}
+			if io.devnull != c.sink {
+				t.Fatalf("devnull = %v 期望 %v（cmd=%q）", io.devnull, c.sink, c.cmd)
+			}
+		})
+	}
+}
+
+// TestAffectedMapStepIORuntime —— runtime 的执行体识别面（含环境前缀、命令替换、多体）。
+func TestAffectedMapStepIORuntime(t *testing.T) {
+	cases := []struct {
+		label, cmd string
+		want       []string
+	}{
+		{"go build 带环境前缀", "GOOS=darwin GOARCH=arm64 go build -buildvcs=false ./...", []string{"go build"}},
+		{"go test 带环境前缀", "TMPDIR=/tmp go test ./internal/statepath/ -count=1", []string{"go test"}},
+		{"go vet", "go vet ./...", []string{"go vet"}},
+		{"gofmt", "gofmt -l .", []string{"gofmt"}},
+		{"zerg 二级子命令", "zerg gate check shard-go-test --keep-cwd --outdir /tmp/a", []string{"zerg gate check"}},
+		{"zerg 重定向不吃进子命令", "zerg help --all > /tmp/help.txt", []string{"zerg help"}},
+		{"cargo 子命令", "cargo clippy -- -D warnings", []string{"cargo clippy"}},
+		{"bash 脚本", "bash scripts/gates/check-gate-bootstrap.sh --check", []string{"bash scripts/gates/check-gate-bootstrap.sh"}},
+		{"python3 脚本", "python3 scripts/chat-eval/run_p0.py", []string{"python3 scripts/chat-eval/run_p0.py"}},
+		{"node 脚本", "node scripts/gates/x.js", []string{"node scripts/gates/x.js"}},
+		{"env 启动器剥掉", "env bash scripts/gates/x.sh", []string{"bash scripts/gates/x.sh"}},
+		{"多体多值", `n=0; for f in a b; do bash -n "$f"; done; zerg gate check check-shell-unicode-vars --check $f`,
+			[]string{"bash -n", "zerg gate check"}},
+		{"内联码", `bash -c "exit 0"`, []string{"bash -c"}},
+		{"认不出执行体（负控）", "if [ -f x ]; then echo y; fi", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			io := afmStepIOOf(c.cmd)
+			if !afmIOLists(io.runtime, c.want) {
+				t.Fatalf("runtime = %q 期望 %q（cmd=%q）", io.runtime, c.want, c.cmd)
+			}
+		})
+	}
+}
+
+// TestAffectedMapStepIOEnv —— env 面的入面/出面（白名单、位置参数/自引用、赋值前缀）。
+func TestAffectedMapStepIOEnv(t *testing.T) {
+	cases := []struct {
+		label, cmd string
+		want       []string
+	}{
+		{"仓根白名单不算", "zerg gate check x --module $REPO_ROOT/core", nil},
+		{"仓根白名单花括号形", "python3 ${REPO_ROOT}/scripts/gates/x.py", nil},
+		{"普通变量入面", "echo $FOO", []string{"FOO"}},
+		{"花括号变量入面", "echo ${BAR}", []string{"BAR"}},
+		{"位置参数/自引用不算", "echo $0 $1 $@ $? $$ $# $!", nil},
+		{"命令位赋值前缀入面", "TMPDIR=/tmp go test ./...", []string{"TMPDIR=/tmp"}},
+		{"赋值前缀 + 变量引用", `ZERG_DEVDOCS_ROOT="$t/x" zerg gate check check-glossary`,
+			[]string{"ZERG_DEVDOCS_ROOT=$t/x", "t"}},
+		{"纯赋值段不算环境（负控）", "n=0; x=1; echo ok", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.label, func(t *testing.T) {
+			io := afmStepIOOf(c.cmd)
+			if !afmIOLists(io.env, c.want) {
+				t.Fatalf("env = %q 期望 %q（cmd=%q）", io.env, c.want, c.cmd)
+			}
+		})
+	}
+}
+
+// TestAffectedMapStepIOCountsSplit —— 四类计数互斥且穷尽（「没写」≠「写了抽不到」）。
+func TestAffectedMapStepIOCountsSplit(t *testing.T) {
+	steps := []afmStep{
+		{"go", "有产物", "rc", "${REPO_ROOT}", "zerg gate check x --outdir /tmp/afm-io"},
+		{"go", "只丢弃流", "rc", "${REPO_ROOT}", "go build -o /dev/null ./..."},
+		{"go", "写了抽不到", "rc", "${REPO_ROOT}", `zerg gate check x --out "$o"`},
+		{"go", "没写", "rc", "${REPO_ROOT}", "go vet ./..."},
+	}
+	_, c, _ := afmStepIOMap(steps)
+	if c.total != 4 || c.withOutputs != 1 || c.noWrite != 1 || c.devnullOnly != 1 || c.writeUnparsed != 1 {
+		t.Fatalf("计数不符：%+v", c)
+	}
+	if sum := c.withOutputs + c.noWrite + c.devnullOnly + c.writeUnparsed; sum != c.total {
+		t.Fatalf("四类之和 %d ≠ total %d（有步掉进缝里 ⇒ 「没写/抽不到」又混了）", sum, c.total)
+	}
+	if c.withRuntime != 4 || c.noRuntime != 0 {
+		t.Fatalf("runtime 计数不符：%+v", c)
+	}
+}
+
+// TestAffectedMapEnvEntersFingerprint —— env 面**真进键**：同一步集、只换 envLines ⇒ 键必变。
+//
+// 这一格是有牙的：把 afmFingerprint 里写 envLines 那三行掐掉 ⇒ withEnv == without ⇒ 本格 FAIL。
+func TestAffectedMapEnvEntersFingerprint(t *testing.T) {
+	root := t.TempDir()
+	cov, newcmd := afmObj(), afmObj()
+	steps := []afmStep{{"go", "env-步", "rc", "${REPO_ROOT}", "ZERG_MODE=fast go test ./..."}}
+	env := afmEnvFingerprintLines(steps)
+	if len(env) != 1 || !strings.Contains(env[0], "ZERG_MODE=fast") {
+		t.Fatalf("env 面行不符：%q", env)
+	}
+	withEnv := afmFingerprint(root, steps, cov, newcmd, nil, nil, nil, env)
+	without := afmFingerprint(root, steps, cov, newcmd, nil, nil, nil, nil)
+	if withEnv == without {
+		t.Fatalf("env 面没进键：withEnv == without == %s", withEnv)
+	}
+	if again := afmFingerprint(root, steps, cov, newcmd, nil, nil, nil, afmEnvFingerprintLines(steps)); again != withEnv {
+		t.Fatalf("同一份输入给出了不同的键（%s ⟷ %s）⇒ 不是内容相对", withEnv, again)
+	}
+	// 负控：白名单/位置参数一类**不产 env 行** ⇒ 不因它们而进面。
+	wl := []afmStep{{"go", "净步", "rc", "${REPO_ROOT}", "go test $REPO_ROOT/x ./... $0 $@"}}
+	if lines := afmEnvFingerprintLines(wl); len(lines) != 0 {
+		t.Fatalf("白名单/位置参数不该入 env 面：%q", lines)
+	}
+}
+
+// TestAffectedMapStepsCarryLiveIO —— 端到端：表里逐格 outputs/runtime 来自命令原文（✗ 空壳）。
+func TestAffectedMapStepsCarryLiveIO(t *testing.T) {
+	root := t.TempDir()
+	g := filepath.Join(root, "scripts", "gates")
+	if err := os.MkdirAll(g, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tbl := "DEFAULT_SCOPES=(\"go\")\n" +
+		"add_step go \"带产物\" rc \"${REPO_ROOT}\" \"bash scripts/gates/io.sh --outdir /tmp/afm-io\"\n" +
+		"add_step go \"只丢弃\" rc \"${REPO_ROOT}\" \"bash scripts/gates/io.sh -o /dev/null\"\n" +
+		"add_step go \"认不出\" rc \"${REPO_ROOT}\" \"if [ -f x ]; then echo y; fi\"\n"
+	if err := os.WriteFile(filepath.Join(g, "precommit-gates.sh"), []byte(tbl), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cov := `{"scan":{"script_globs":["scripts/gates/*.py"]},` +
+		`"exclude":{"path_components":[".git"],"prefixes":[]},"whitelist":{"scripts":[]}}`
+	if err := os.WriteFile(filepath.Join(g, "gate-coverage.config.json"), []byte(cov), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(g, "newcmd-paths-baseline.json"), []byte(`{"count":0}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 步命令按名点到的那件必须在盘上（否则 literal 被当悬空声明丢掉 ⇒ 夹具不诚实）。
+	if err := os.WriteFile(filepath.Join(g, "io.sh"), []byte("exit 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	live, ok := afmBuildMap(root)
+	if !ok {
+		t.Fatal("afmBuildMap 取不到（夹具坏了，不是判据绿）")
+	}
+	fv, okf := live.get(afmK("files"))
+	if !okf || fv.kind != 'a' {
+		t.Fatalf("files 结构不符：%+v", fv)
+	}
+	var sv afmJV
+	for _, e := range fv.arr {
+		if pv, okp := e.get(afmK("pattern")); okp && pv.pyStr() == "scripts/gates/io.sh" {
+			sv, _ = e.get(afmK("steps"))
+		}
+	}
+	if sv.kind != 'a' {
+		t.Fatalf("缺 scripts/gates/io.sh 条目（files=%s）", afmDump(fv, 0, true, 0))
+	}
+	want := map[string][2][]string{
+		"带产物": {[]string{"/tmp/afm-io"}, []string{"bash scripts/gates/io.sh"}},
+		"只丢弃": {nil, []string{"bash scripts/gates/io.sh"}},
+	}
+	if len(sv.arr) != len(want) {
+		t.Fatalf("steps 条数 %d ≠ %d", len(sv.arr), len(want))
+	}
+	for _, s := range sv.arr {
+		nm, _ := s.get(afmK("step"))
+		outs, _ := s.get(afmK("outputs"))
+		rts, _ := s.get(afmK("runtime"))
+		w, hit := want[nm.pyStr()]
+		if !hit {
+			t.Fatalf("意外的步：%q", nm.pyStr())
+		}
+		got := [2][]string{afmJTStrs(outs), afmJTStrs(rts)}
+		if !afmIOLists(got[0], w[0]) || !afmIOLists(got[1], w[1]) {
+			t.Fatalf("步 %q 的 I/O 面 = %q / %q 期望 %q / %q", nm.pyStr(), got[0], got[1], w[0], w[1])
+		}
+	}
+	// _step_io 的计数必须与逐格事实自洽（否则「没写/抽不到」的分类是编的）。
+	iv, oki := live.get(afmK("_step_io"))
+	if !oki || iv.kind != 'o' {
+		t.Fatal("缺 _step_io 诊断块")
+	}
+	gi := func(k string) string {
+		if v, okg := iv.get(afmK(k)); okg {
+			return afmDump(v, 0, true, 0)
+		}
+		return ""
+	}
+	if gi("steps_total") != "3" || gi("outputs_nonempty") != "1" || gi("outputs_devnull_only") != "1" ||
+		gi("outputs_no_write_form") != "1" || gi("runtime_unrecognized") != "1" {
+		t.Fatalf("_step_io 计数不符：total=%s io=%s sink=%s nowrite=%s rtbad=%s",
+			gi("steps_total"), gi("outputs_nonempty"), gi("outputs_devnull_only"),
+			gi("outputs_no_write_form"), gi("runtime_unrecognized"))
+	}
+}
+
+// afmJTStrs —— JSON 数组 → []string（只认串元素；非数组 ⇒ nil）。
+func afmJTStrs(v afmJV) []string {
+	if v.kind != 'a' {
+		return nil
+	}
+	out := make([]string, 0, len(v.arr))
+	for _, x := range v.arr {
+		out = append(out, x.pyStr())
+	}
+	return out
+}

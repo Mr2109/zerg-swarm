@@ -98,6 +98,9 @@ func gpIsolateEnv(t *testing.T) string {
 	base := t.TempDir()
 	t.Setenv("TMPDIR", base)
 	t.Setenv("ZERG_GATE_RUN_ROOTS", "") // 隔离：只扫本用例这一根，别去碰真机 /var/folders（GAP-20261004-05）
+	// ★ 2026-11-05：默认面新增车道面（`lanes/*/tmp`）⇒ 隔离要连它一起关，否则真机上千条车道的
+	//   残留趟次会漏进「私有根」的用例（实测：本夹具之外的 probe 趟把「无候选 ⇒ 8」顶成 0）。
+	t.Setenv("ZERG_GATE_LANE_ROOTS", t.TempDir())
 	t.Setenv("ZERG_GATE_LOCK_DIR", filepath.Join(base, "lock"))
 	return base
 }
@@ -343,6 +346,7 @@ func TestGateProgressLastScansAllRunRoots(t *testing.T) {
 	base, other := t.TempDir(), t.TempDir()
 	t.Setenv("TMPDIR", base)
 	t.Setenv("ZERG_GATE_RUN_ROOTS", other)
+	t.Setenv("ZERG_GATE_LANE_ROOTS", t.TempDir()) // 2026-11-05：车道面同样隔离（默认面已含 lanes/*/tmp）
 	// ★ 必须清掉继承来的 `$ZERG_GATE_LOCK_DIR`（2026-10-27）：本用例只测「趟根扫描」，与锁无关；
 	//   但它漏下来的 env 会让读侧去读**宿主/别的 lane** 的那把锁 —— 实测本条在本机被
 	//   `…/scratch/alive-audit/…/locks/gate-run.lock`（别的用例残留、且是个**目录**）顶成
@@ -389,6 +393,7 @@ func TestGateProgressDirLiveViaRootLock(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("TMPDIR", base) // 私有根：别去读真机持锁者
 	t.Setenv("ZERG_GATE_RUN_ROOTS", "")
+	t.Setenv("ZERG_GATE_LANE_ROOTS", t.TempDir()) // 2026-11-05：车道面同样隔离（默认面已含 lanes/*/tmp）
 	// ★ 清掉继承来的 `$ZERG_GATE_LOCK_DIR`：本用例要的正是「锁在**趟根**里」这条默认落点
 	//   （置位时它是唯一锁件 ⇒ 见上一个注释 ①）。
 	t.Setenv("ZERG_GATE_LOCK_DIR", "")

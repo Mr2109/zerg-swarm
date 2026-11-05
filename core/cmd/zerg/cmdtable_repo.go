@@ -108,5 +108,38 @@ func cmdtable_repo() []*command {
 			endpoint: "",
 			run:      cmdRepoObjects,
 		},
+		// ---- D1（2026-11-05 · 任务 `task-1793721994696909000`）：`repo diff` —— **只读差异原文面**
+		// 病：`repo diffstat` 只给增删行数、`repo uncommitted` 只给件名与分类 ⇒ 对话改完看不见
+		// 「哪一行改成哪一行」，只能手搓 `git diff`（口径各自不同、还可能顺手带上写旗标）。
+		// 口径写死：默认「工作树 ⟷ 索引」；`--staged` 改看「索引 ⟷ HEAD」；三面（件数 / 摘要 / 原文）
+		// 同一组 git 前缀 + `--no-renames`（改名算删+增）⇒ 两跑逐字同、彼此件数对得上。
+		{
+			path:     []string{"repo", "diff"},
+			kind:     "RepoDiff",
+			summary:  "**只读差异原文面**（任务 `task-1793721994696909000`）：默认出「工作树 ⟷ 索引」的 unified diff 原文（改前/改后那一行都在）；`--staged` 改看「索引 ⟷ HEAD」；`--stat` 只出逐件摘要（+N/-M）；`--file` 可重复只出点名件（必须仓内，绝对路径 / `..` 出仓 ⇒ 2）；`--max-lines` 截原文（默认 400 行 · 截断照实说、退码仍 0）· `--no-renames` ⇒ 改名算删+增（件数 / 摘要 / 原文同口径）· 不含量未跟踪件（走 `repo uncommitted`）· 只读：`--no-optional-locks` · 写旗标一律拒 2",
+			usage:    "zerg repo diff [--file <件>]… [--staged] [--stat] [--max-lines <N>] [--root <仓根>] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（不收位置参数：要看的件由 `--file` 点名；不点名 = 全仓）"},
+			fields:   repoDiffFields,
+			endpoint: "",
+			run:      cmdRepoDiff,
+		},
+		// ---- S1-a（2026-11-05 · 任务 `task-1793210400610113000`）：`repo wip ls` —— **只读 WIP 清单面**
+		// 为什么在 repo 族：`dev` 被钉成「只增改环 · 读环一条都不新增」（dev_proposal_test.go 的
+		// TestDevFamilyIsACHangedOnlyRingNoNewReadCommands ＋ stage_gate.go 的 devFamilyClosureForGate）
+		// ⇒ 只读 WIP 视图挂 `repo`（与 `repo status` / `repo uncommitted` 同族），两侧判据一条不放宽。
+		// 四栏逐字：件 / XY / HEAD oid / 工作树 oid（`git hash-object` 不带 `-w` ⇒ 只算不写对象库）。
+		// 本版**无 owner 列** —— owner 留到 S2 的派单登记。
+		{
+			path:     []string{"repo", "wip", "ls"},
+			kind:     "RepoWipLs",
+			summary:  "**只读 WIP 清单面**（任务 `task-1793210400610113000` · 清单体系 S1-a）：读 `git status --porcelain=v2` 逐件给四栏 —— 件 / XY 状态 / HEAD 里的 blob oid / 工作树现读 blob oid（`git hash-object` 不带 `-w`）· 本版**无 owner 列**（owner 留到 S2 派单登记）· `--no-renames` ⇒ 改名算删+增（与 `repo diff` 同口径）· 只读：`--no-optional-locks` · 不写仓内件 / 不建索引 / 不碰对象库 · 写旗标一律拒 2 · 干净也退 0",
+			usage:    "zerg repo wip ls [--root <仓根>] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（不收位置参数：一次体一仓，仓根由 `--root` 或 env `ZERG_REPO` / cwd 上溯定）"},
+			fields:   repoWipFields,
+			endpoint: "",
+			run:      cmdRepoWipLs,
+		},
 	}
 }

@@ -155,6 +155,30 @@ func MachineFromCtx(ctx context.Context) string {
 	return v
 }
 
+// PinMissingHeaderName —— 「钉住的机器没有该模型时怎么办」这一枚一次性意图（只作用于本次请求）。
+//
+// 为什么另立一枚头而不是复用 env：clap 的 `--on-missing fallback|fail` 是**本轮**的显式意图
+// （缺省 fail-closed），env 是**进程级**默认；两者同义时可叠加，但语义不能混（见 gateway/route_pin.go）。
+const PinMissingHeaderName = "X-Zerg-Pin-Missing"
+
+// pinMissingKey — 与 machineKey 同形态：ctx 透传，不改 Infer 签名。
+type pinMissingKey struct{}
+
+// WithPinMissing — 注入「本轮钉机缺模型时的处置」（只认 ""/"fail"/"fallback"；其它值原样透传给服务端再判）。
+func WithPinMissing(ctx context.Context, mode string) context.Context {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, pinMissingKey{}, m)
+}
+
+// PinMissingFromCtx — 读取本轮处置（空 = 未声明 ⇒ 网关按缺省 fail-closed）。
+func PinMissingFromCtx(ctx context.Context) string {
+	v, _ := ctx.Value(pinMissingKey{}).(string)
+	return v
+}
+
 // Infer — 单轮推理（历史 + 新用户消息 → 响应）
 // msgs: 已有消息（role/content 顺序——含工具链）
 // tools: 可选（chat 格式 tools 参数——C4b 工具循环用——缺省不带工具）
@@ -529,6 +553,11 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 	//   的「请求头」那一档：零落盘、只作用于本次请求）。空 ⇒ 不发头，行为与今天逐字一致。
 	if m := MachineFromCtx(ctx); m != "" {
 		req.Header.Set("X-Zerg-Machine", m)
+		// ★ `--on-missing fallback`（本轮显式意图）：只随钉机请求发这一枚；空 ⇒ 不发头，
+		//   网关按缺省 fail-closed（"钉住即钉住" 的旧行为逐字不变）。
+		if pm := PinMissingFromCtx(ctx); pm != "" {
+			req.Header.Set(PinMissingHeaderName, pm)
+		}
 	}
 	if c.AuthToken != "" {
 		req.Header.Set("X-Auth-Token", c.AuthToken)
@@ -661,6 +690,11 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 	//   的「请求头」那一档：零落盘、只作用于本次请求）。空 ⇒ 不发头，行为与今天逐字一致。
 	if m := MachineFromCtx(ctx); m != "" {
 		req.Header.Set("X-Zerg-Machine", m)
+		// ★ `--on-missing fallback`（本轮显式意图）：只随钉机请求发这一枚；空 ⇒ 不发头，
+		//   网关按缺省 fail-closed（"钉住即钉住" 的旧行为逐字不变）。
+		if pm := PinMissingFromCtx(ctx); pm != "" {
+			req.Header.Set(PinMissingHeaderName, pm)
+		}
 	}
 	if c.AuthToken != "" {
 		req.Header.Set("X-Auth-Token", c.AuthToken)

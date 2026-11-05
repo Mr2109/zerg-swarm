@@ -20,11 +20,13 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
+	"sort"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/agent/internal/registry"
+	"github.com/Mr2109/zerg-swarm/shared/prio"
 	"github.com/Mr2109/zerg-swarm/shared/resources"
 )
 
@@ -347,6 +349,11 @@ type qReq struct {
 	req   interface{}
 	// eta 预计等待（Q5：排队必须含 ETA；出队/入队时估算填充）
 	eta time.Duration
+	// class 优先档（queue-class）：interactive > cocoon > batch，真源 shared/prio。
+	// 空 ⇒ cocoon（Q-F：与主控 prioqueue 同一口径，老调用方零感知）。
+	class prio.Class
+	// seq 入队序号（push 内自增）：同档先来先服务；跨档也用它破平（判序是全序）。
+	seq uint64
 }
 
 // p2Queue 最小等待队列（§7.2：切换期到达的请求挂起；§13 Q5：限长 + ETA）。
@@ -357,6 +364,7 @@ type p2Queue struct {
 	maxLen  int
 	notify  chan struct{}
 	dropped int
+	nextSeq uint64 // 入队序号发号器（持 mu 自增；判序见 queue_class.go）
 }
 
 // newP2Queue 造一个限长队列（maxLen<=0 用默认 64）。
@@ -374,6 +382,8 @@ func (q *p2Queue) push(r qReq) bool {
 		q.mu.Unlock()
 		return false
 	}
+	q.nextSeq++
+	r.seq = q.nextSeq // 序号由队列发，调用方不必传：同档 FIFO 只认它
 	q.items = append(q.items, r)
 	q.mu.Unlock()
 	select {
@@ -383,7 +393,8 @@ func (q *p2Queue) push(r qReq) bool {
 	return true
 }
 
-// popDequeue 出队 + 重校验（§7.7 修补 4 核心）：取队头后，先问当前卵是不是它要的模型——
+// popDequeue 出队 + 重校验（§7.7 修补 4 核心）：取**服务序第 0 名**（queue-class：
+// 高档先、同档按入队序号）后，先问当前卵是不是它要的模型——
 //   - 一致 ⇒ 正常出队；
 //   - 不一致（卵已换/已被收）⇒ **不得直接转发**：把该项重新送回队首并返回 mismatch，
 //     让上层重走孵化流程（Start/doStart 那条）；重走时该项仍留在队首，避免饿死。
@@ -404,14 +415,16 @@ func (q *p2Queue) popDequeue(currentModel func() string, wait bool) (qReq, bool,
 			<-q.notify
 			continue
 		}
-		head := q.items[0]
+		// 服务序第 0 名（queue-class：高档先，同档按入队序号）—— 不是切片第 0 位。
+		idx := q.bestIndexLocked()
+		head := q.items[idx]
 		if head.model != currentModel() {
-			// 重校验不一致：卵已换 ⇒ 不出队、上报 mismatch（上层重走孵化；队列保持队头）
+			// 重校验不一致：卵已换 ⇒ 不出队、上报 mismatch（上层重走孵化；该项保持不动）
 			q.mu.Unlock()
 			return head, false, true
 		}
-		// 一致 ⇒ 同临界区内摘除（每项恰好被一个消费者取走）
-		q.items = q.items[1:]
+		// 一致 ⇒ 同临界区内摘除（每项恰好被一个消费者取走；保序删除，不打乱同档 FIFO）
+		q.items = append(q.items[:idx], q.items[idx+1:]...)
 		q.mu.Unlock()
 		return head, true, false
 	}
@@ -424,16 +437,19 @@ func (q *p2Queue) lenOf() int {
 	return len(q.items)
 }
 
-// dropHead 摘除并返回队头（队空 ⇒ ok=false）。供「重走孵化后仍不匹配」的兜底使用，
-// 避免队头卡死饿死后续项（见 waitqueue.go WaitQDropHead）。
+// dropHead 摘除并返回**服务序第 0 名**（队空 ⇒ ok=false）。供「重走孵化后仍不匹配」的
+// 兜底使用，避免该项卡死饿死后续项（见 waitqueue.go WaitQDropHead）。
+// ★ 必须与 popDequeue 选中**同一件**（同一个 bestIndexLocked）；
+// 否则兜底会摘错件：低档件被误杀，而真正装不起来的那件永远留在队首。
 func (q *p2Queue) dropHead() (qReq, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if len(q.items) == 0 {
 		return qReq{}, false
 	}
-	head := q.items[0]
-	q.items = q.items[1:]
+	idx := q.bestIndexLocked()
+	head := q.items[idx]
+	q.items = append(q.items[:idx], q.items[idx+1:]...)
 	return head, true
 }
 
@@ -443,6 +459,10 @@ func (q *p2Queue) peekAll() []qReq {
 	defer q.mu.Unlock()
 	out := make([]qReq, len(q.items))
 	copy(out, q.items)
+	// ★ 观测面按**服务序**返回（不按入队位）：否则 WaitQHeadETA / SSE 报的「队头」
+	//   会是个 batch 件，而真正下一件是刚到的交互件 —— 读数与派发对不上。
+	//   （排的是 out 副本，队列本体顺序不动；判序与出队共用同一份 outranks。）
+	sort.SliceStable(out, func(i, j int) bool { return outranks(out[i], out[j]) })
 	return out
 }
 

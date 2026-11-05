@@ -1782,6 +1782,40 @@ func gapLsGrepHit(r gapRecord, want string) bool {
 	return strings.Contains(hay, strings.ToLower(want))
 }
 
+// ── `--kind`：缺口**归类桶**（四值 · 映射账内 `solved_kind` · 2026-11-05 · 本枚）──────────────
+//
+// 病（修前 · 现读）：`--kind` 是 `main.go` 值旗标注册表里的**通用值旗标**（解析器照收），而本族
+// `cmdGapLs` 的实现件**一个字节都不读**它 ⇒ 四种取值现读返回**同一批**（缺省未闭那几条）——
+// 收窄旗标在位、收窄却静默不发生 = 假收窄（与 `GAP-20260928-171`「收窄值给了空值不许当不过滤」同族病）。
+//
+// 口径（本枚拍定 · 帮助面同步写死）：
+//
+//	① 真源 = 账内既有那一格 `solved_kind`（**不新开账格、不动存量行**）：`实现` / `销案` / `前提不成立`
+//	   三值原样取（取值口仍是 `gapSolvedKindOf` —— ✗ 不另造第二套映射）；
+//	② `未分类` = **兜底桶**：该格为空 / 行非 `已解` / 该格是 `部分`（四值之外的第五值）⇒ 一律归它
+//	   ⇒ 四桶**两两不交、并集 = 全集**（判据：四桶条数之和 == `gap ls --all` 的总条数）；
+//	③ 要单列 `部分` 走现成的 `--solved-kind 部分`：那条轴按**字段原值**筛，本轴按**桶**筛 ——
+//	   两轴的差别只在 ② 这一条上（✗ 不互相顶替：`--kind 部分` 是用法错 2，判词指路 `--solved-kind`）。
+const (
+	gapKindImpl    = "实现"
+	gapKindDismiss = "销案"
+	gapKindPremise = "前提不成立"
+)
+
+// gapKindBuckets —— 本轴的**四值闭集**（序 = `--kind` 帮助面与判词里的同一序）。
+var gapKindBuckets = []string{gapKindImpl, gapKindDismiss, gapKindPremise, gapSolvedKindUnclassified}
+
+// gapKindOf —— 一条账行的**归类桶**（四值之一 · 恒有值 ⇒ 四桶并集 = 全集）。
+// ★ 只做「三值原样 / 其余兜底」这一层，字段语义与 `未分类` 的既有口径**全部**留给 `gapSolvedKindOf`
+// （它已把「非 `已解`」「该格为空」归 `未分类`）⇒ 本函数不重判 state，✗ 不复制第二份口径。
+func gapKindOf(r gapRecord) string {
+	switch k := gapSolvedKindOf(r); k {
+	case gapKindImpl, gapKindDismiss, gapKindPremise:
+		return k
+	}
+	return gapSolvedKindUnclassified
+}
+
 // ── qid：缺口 ↔ 任务的机器可读对应（缺口 `GAP-20260926-70` · 2026-10-23）─────────────────────
 //
 // 单一判据口（写面与读面**同一把尺**，✗ 不另造第二套）：
@@ -1853,7 +1887,7 @@ var gapLsBetweenReads func()
 
 // gapLsQueryText —— `meta.query` 的回显（**现读收窄入参** · 序 = state / prio / impact / unit / module）。
 // 未给的旗标**不写那一格** ⇒ 无收窄时逐字 `{}`（缺席 ≠ 假值）。
-func gapLsQueryText(states []string, prio, impact, unit, module, grep string) string {
+func gapLsQueryText(states []string, prio, impact, unit, module, grep, kind string) string {
 	parts := []string{}
 	if len(states) > 0 {
 		q := make([]string, 0, len(states))
@@ -1878,6 +1912,10 @@ func gapLsQueryText(states []string, prio, impact, unit, module, grep string) st
 	if grep != "" {
 		parts = append(parts, `"grep":`+jstr(grep))
 	}
+	// ★ 本枚（`--kind`）：收窄值的回显 —— 「带 / 不带 kind」的两份读数必须在机器面可分。
+	if kind != "" {
+		parts = append(parts, `"kind":`+jstr(kind))
+	}
 	return "{" + strings.Join(parts, ",") + "}"
 }
 
@@ -1894,11 +1932,11 @@ func gapLsQueryText(states []string, prio, impact, unit, module, grep string) st
 // 机检可直接断言「两命令说的是同一口径」，而不是靠人读文案。
 const gapAxisScopeUnit = "unit 精确等值"
 
-func gapLsMetaAdd(inv *invocation, states []string, prio, impact, unit, module, grep string, total, hits int,
+func gapLsMetaAdd(inv *invocation, states []string, prio, impact, unit, module, grep, kind string, total, hits int,
 	snapSHA16 string, snapLines int, readbackSHA16 string, extWrite bool) {
 	inv.metaAddJSON("total", strconv.Itoa(total))
 	inv.metaAddJSON("hits", strconv.Itoa(hits))
-	inv.metaAddJSON("query", gapLsQueryText(states, prio, impact, unit, module, grep))
+	inv.metaAddJSON("query", gapLsQueryText(states, prio, impact, unit, module, grep, kind))
 	inv.metaAddStr("query_ts", gapNow())
 	inv.metaAddStr("ledger_sha16", readbackSHA16)
 	inv.metaAddStr("snapshot_sha16", snapSHA16)
@@ -2107,6 +2145,9 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	//   `--state 已解 --solved-kind 部分` 即单列「有残面的已解条」）。★ 它只是**读数侧收窄** —— 不进
 	//   `narrowed`/`meta` 那一套，也**不进**任何「未闭/已闭」判据（那是 `state` 那一维）。
 	wantSolvedKind := strings.TrimSpace(inv.flagVal("--solved-kind"))
+	// ★ 本枚（2026-11-05 · `--kind` 维度落地）：**归类桶**旗标 —— 取值口径见 `gapKindBuckets` /
+	//   `gapKindOf`（映射账内 `solved_kind` · 四桶并集 = 全集）。
+	wantKind := strings.TrimSpace(inv.flagVal("--kind"))
 	// ★ 缺口 `GAP-20260926-70`（本枚 · 2026-10-23）：`--qid <Q-NNN>` —— **反查轴**（号 → 缺口）。
 	//   病：真源没有 qid 格 ⇒ 「版账里的 Q-216 是哪一条缺口」只能人眼在两万行里翻。
 	//   口径：形态闸与写面同一条（`gapQIDShapeWhy`）· 裸给/空值 ⇒ 2（空值不是「不过滤」，与
@@ -2154,6 +2195,23 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("usage", "bad_solved_kind", "solved_kind 筛值不在闭集里")
 		fmt.Fprintf(stderr, "%s: `--solved-kind %s` 不在闭集里 —— 只认 %s\n",
 			progName, wantSolvedKind, gapClosedText(gapSolvedKindFilterClosed))
+		return exitUsage
+	}
+	// ★ 本枚：`--kind` 两道值闸（裸给 / 空值 · 闭集外）—— 与同族各收窄旗标**同款**，✗ 不静默。
+	if inv.hasFlag("--kind") && wantKind == "" {
+		inv.setErr("usage", "kind_empty", "--kind 给了空值")
+		fmt.Fprintf(stderr, "%s: `--kind` 要给一个值（只认 %s —— 裸给 / 空值不是「不过滤」）\n",
+			progName, gapClosedText(gapKindBuckets))
+		return exitUsage
+	}
+	if wantKind != "" && !gapIn(gapKindBuckets, wantKind) {
+		inv.setErr("usage", "bad_kind", "kind 值不在四值桶闭集里")
+		fmt.Fprintf(stderr, "%s: `--kind %s` 不在闭集里 —— 只认 %s（四桶两两不交、并集 = 全集）\n",
+			progName, wantKind, gapClosedText(gapKindBuckets))
+		if wantKind == gapSolvedKindPartial {
+			fmt.Fprintf(stderr, "  `部分` 是 `solved_kind` 的第五值、不在四桶里（读面归 `未分类`）"+
+				"⇒ 要单列它用 `%s gap ls --solved-kind 部分`\n", progName)
+		}
 		return exitUsage
 	}
 	// ★ 本枚（缺口 `GAP-20261013-19`）：`--limit <N>` 解析（0 / 不给 ⇒ 不分页）。
@@ -2207,6 +2265,10 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		// ★ 缺口 `GAP-20260927-244`：`--solved-kind` 收窄（`gapSolvedKindOf` 对非 `已解` 行恒回
 		//   `未分类` ⇒ 本轴天然只在 `已解` 那一批里筛 · 不动任何 `state` 分档）。
 		if wantSolvedKind != "" && gapSolvedKindOf(r) != wantSolvedKind {
+			continue
+		}
+		// ★ 本枚（`--kind`）：按**归类桶**筛（不是按字段原值 —— 差别见 `gapKindBuckets` ②）。
+		if wantKind != "" && gapKindOf(r) != wantKind {
 			continue
 		}
 		out = append(out, r)
@@ -2269,7 +2331,7 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	//   未给收窄旗标 ⇒ 一步不裁（既有三枚旗标那一档的输出与退码**一字不动**）。
 	// ★ 本笔：`--grep` 与 `--unit/--module` 同属**真收窄面**（参与筛选、会改 hits）⇒ 一并计入 narrowed，
 	//   否则「只给 --grep」这一档既不出 meta、也不出零命中回显（= 过滤生效了却读不出来）。
-	narrowed := wantUnit != "" || wantModule != "" || wantGrep != "" || wantQID != ""
+	narrowed := wantUnit != "" || wantModule != "" || wantGrep != "" || wantQID != "" || wantKind != ""
 	total, hits, cut := len(out), len(out), false
 	// ★ 本枚（缺口 `GAP-20261013-19`）：上限 = 收窄档的 `gapLsRowCap` ∪ `--limit` 的较小者
 	//   （不给 `--limit` 时 rowCap 与旧式**逐字同值** ⇒ 既有各档输出与退码一字不动）；
@@ -2330,11 +2392,14 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 				if wantGrep != "" {
 					echoParts = append(echoParts, fmt.Sprintf("--grep %q", wantGrep))
 				}
+				if wantKind != "" {
+					echoParts = append(echoParts, fmt.Sprintf("--kind %q", wantKind))
+				}
 				echo := strings.Join(echoParts, " · ")
 				fmt.Fprintf(stderr, "%s: 0 命中 —— 收窄值回显：%s（退码 1 · 「没有」不是绿）\n",
 					progName, echo)
 			}
-			gapLsMetaAdd(inv, wantStates, wantPrio, wantImpact, wantUnit, wantModule, wantGrep, 0, 0,
+			gapLsMetaAdd(inv, wantStates, wantPrio, wantImpact, wantUnit, wantModule, wantGrep, wantKind, 0, 0,
 				gapLsSnapSHA16, gapLsSnapLines, gapLsReadbackSHA16, gapLsExtWrite)
 			// ★ 机器面（规格②「机器面 `items` 空数组 + `total=0`」）：本面**自己出包封**。
 			//   为什么必须自己出：失败路径上的兜底包封（`main.go:250` 的 `emitErrEnvelope`）**不带
@@ -2350,7 +2415,7 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	inv.changed = boolPtr(false)
 	// 缺省未闭档也出 meta（理由同上：机器面要能读到「这次范围 = 未闭四态」）。
 	if narrowed || defaultOpen {
-		gapLsMetaAdd(inv, wantStates, wantPrio, wantImpact, wantUnit, wantModule, wantGrep, total, hits,
+		gapLsMetaAdd(inv, wantStates, wantPrio, wantImpact, wantUnit, wantModule, wantGrep, wantKind, total, hits,
 			gapLsSnapSHA16, gapLsSnapLines, gapLsReadbackSHA16, gapLsExtWrite)
 	}
 	// ★ `GAP-20260928-163`（2026-10-10 · 本枚）：**跑级截断自报**逐行落到 `--json` 字段面 ——
@@ -4988,7 +5053,7 @@ func (b gapStatusBucket) Net() int { return b.Open - b.Closed }
 // 前半段**逐字复用** `gapLsQueryText`（三枚闭集旗标的同一种序与同一种「缺席 ≠ 假值」语义），
 // 本面只续 `grep` / `bucket` / `by` / `top` 四格 —— 不另造第二套 query 拼装（同源才不会两处走岔）。
 func gapStatusQueryText(states []string, prio, impact, unit, module, grep string, buckets []string, by string, top int) string {
-	inner := strings.TrimSuffix(gapLsQueryText(states, prio, impact, unit, module, ""), "}")
+	inner := strings.TrimSuffix(gapLsQueryText(states, prio, impact, unit, module, "", ""), "}")
 	add := func(part string) {
 		if inner != "{" {
 			inner += ","

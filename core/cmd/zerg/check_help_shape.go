@@ -1301,9 +1301,20 @@ var chsBaseline = chsBaselineSet{
 	//   ★ 照实记一笔：+2 行是本条，另外 +4 行来自**同一棵树上别的未提交 path**（同一命令树现算，
 	//   无法拆开）—— 这不是本笔顺手放宽。危险档面（135 / 52413 / 123 条）与 `help config`（21 / 1748）
 	//   **一分未变**：`code py` 只读、不进危险表、不吃配置项 ⇒ 这是「没有顺手放宽」的反证。
-	"help --all":     {HasLines: true, Lines: 609, HasBytes: true, Bytes: 307394}, // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
-	"help":           {HasLines: true, Lines: 475, HasBytes: true, Bytes: 128871, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
-	"help dangerous": {HasLines: true, Lines: 135, HasBytes: true, Bytes: 52413, HasRows: true, Rows: 123, HasTail: true, Tail: "上表 123 条：**已开放 111 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 12 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"}, // 2026-11-05 GAP-20261024-03：`fs write` 危险档行补「允许根含状态目录 / 自动建父目录」⇒ 该面 +199 字节（lines/rows/表尾逐字不动 · --emit-baseline 现读照抄）
+	// ★ 2026-11-05（本枚 · `zerg code json` · task-1793291284324009000）：族内一条新命令 ⇒
+	//   `help --all` 与裸 `help` 各 **+2 行**（多一条用法行 ＋ 族级段随动）；两个数由现跑
+	//   `zerg gate check check-help-shape --emit-baseline --bin <新制品>` 取数照抄（**禁手写**）。
+	//   危险档面（135 / 52413 / 123 条）与 `help config`（21 / 1748）**一分未变**：本命令只读、零危险档。
+	// ★ 2026-11-05 · `repo diff` ＋ `repo wip ls`（两条**只读**新 path · 任务 `task-1793721994696909000` /
+	//   `task-1793210400610113000`）：族内各一条新命令 ⇒ `help --all` 与裸 `help` 各 **+4 行**
+	//   （2 条 × 用法段/命令段两处）。611/308052 → 615/310226 · 477/129529 → 481/131703 由现跑
+	//   `zerg gate check check-help-shape --emit-baseline --bin <新制品>` 取数**照抄**（禁手写 —— 件头纪律）。
+	//   ★ 照实记一笔：同一棵树上还压着 `gap ls --kind` 的未提交改动（旧 `bin/zerg` 的用法串已过期）
+	//   ⇒ 这两个数**含它**（同一命令树现算，无法拆开）。危险档面（135 / 52413 / 123 条）与
+	//   `help config`（21 / 1748）**一分未变**：两条只读、零危险档、零配置项 ⇒ 这是「没有顺手放宽」的反证。
+	"help --all":     {HasLines: true, Lines: 619, HasBytes: true, Bytes: 313854}, // 2026-11-05 `gate red`（+`work tmp list` 未冻那笔）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
+	"help":           {HasLines: true, Lines: 483, HasBytes: true, Bytes: 132519, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help dangerous": {HasLines: true, Lines: 137, HasBytes: true, Bytes: 52909, HasRows: true, Rows: 125, HasTail: true, Tail: "上表 125 条：**已开放 113 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 12 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"}, // 2026-11-05 `gate red` + 兄弟批两条危险档命令 ⇒ --emit-baseline 现读照抄（125 条 = 113 开 + 12 未开）, // 2026-11-05 GAP-20261024-03：`fs write` 危险档行补「允许根含状态目录 / 自动建父目录」⇒ 该面 +199 字节（lines/rows/表尾逐字不动 · --emit-baseline 现读照抄）
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }
 

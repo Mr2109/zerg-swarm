@@ -940,6 +940,7 @@ func markCodeFindCount(inv *invocation, rows []map[string]string, hits int) {
 // 口径（**照 `code find` 的形态与退码族，不自造**）：
 //
 //	形态 `zerg code show <件:行> [--ctx <N>] [--json <字段>]`
+//	     · 整件读 `zerg code show <件> [--offset <N> --limit <M>]`（行号窗口 · 硬上限 2000 行）
 //	输出 `path/line/text/target` 逐条（`target=yes` 标出被点的那一行 · 机器面六键包封）
 //	退码 `0` 出邻域 · `1` 件不在（**不是错**，是「没有」）· `2` 用法错
 //	     （缺参 / 没冒号 / 行号非正整数 / 行号越界 / 件出仓 / 点的是目录 / `--ctx` 坏）
@@ -968,9 +969,50 @@ func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
 		if len(inv.args) == 0 || strings.TrimSpace(inv.args[0]) == "" {
 			inv.setErr("usage", "missing_target", "缺 <件:行>")
 			fmt.Fprintf(stderr, "%s: `code show` 要给 <件:行>（例：zerg code show core/cmd/zerg/main.go:100）或纯件名整件读\n", progName)
-			fmt.Fprintf(stderr, "用法：zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--json <字段>]\n")
+			fmt.Fprintf(stderr, "用法：zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--json <字段>]\n")
 			return exitUsage
 		}
+	}
+	// ★ 行窗口（本枚 · `zerg code show <件> --offset N --limit M`）：**只对整件读那一档**有效。
+	// 口径照 `work read`（`--offset` 1 起 · `--limit` 正整数），但这里多一条**硬上限**
+	// `codeShowFileRowCap`：给超了不报错，**钳到上限**并在真裁时明报
+	// `truncated=true total_lines=N`（没裁一个字不多说）。不给旗标 ⇒ off=1/limit=cap
+	// ⇒ 与改前**逐字同一段窗口**（兼容）。
+	offGiven, limitGiven := inv.hasFlag("--offset"), inv.hasFlag("--limit")
+	off, limit := 1, codeShowFileRowCap
+	hitCap := false // 给了 `--limit` 且**超硬上限** ⇒ 真裁（只在这一档明报 truncated=true）
+	if offGiven {
+		v := strings.TrimSpace(inv.flagVal("--offset"))
+		n, oerr := strconv.Atoi(v)
+		if v == "" || oerr != nil || n < 1 {
+			inv.setErr("usage", "bad_offset", "--offset 不是正整数")
+			fmt.Fprintf(stderr, "%s: --offset 要从 1 起的正整数（窗口起点行）：%q ⇒ 退码 2\n", progName, v)
+			return exitUsage
+		}
+		off = n
+	}
+	if limitGiven {
+		v := strings.TrimSpace(inv.flagVal("--limit"))
+		n, lerr := strconv.Atoi(v)
+		if v == "" || lerr != nil || n < 1 {
+			inv.setErr("usage", "bad_limit", "--limit 不是正整数")
+			fmt.Fprintf(stderr, "%s: --limit 要从 1 起的正整数（窗口行数）：%q ⇒ 退码 2\n", progName, v)
+			return exitUsage
+		}
+		if n > codeShowFileRowCap {
+			n = codeShowFileRowCap // 硬上限：钳住（真裁由 codeShowWholeFile 明报）
+			hitCap = true
+		}
+		limit = n
+	}
+	// 窗口旗标只服务整件读：`<件:行>`/`件:起-止` 自带行号、`--batch` 各项目带行号
+	// ⇒ 同时给属**用法错**（两条入口各管一件事，不猜调用方想听谁的）。
+	windowGiven := offGiven || limitGiven
+	windowConflict := func(where string) int {
+		inv.setErr("usage", "window_with_line_target", "--offset/--limit 只对整件读有效")
+		fmt.Fprintf(stderr, "%s: `--offset`/`--limit` 只给**整件读**（纯件名）用；%s ⇒ 退码 2\n", progName, where)
+		fmt.Fprintf(stderr, "用法：zerg code show <件> --offset <N> --limit <M>（例：zerg code show core/go.mod --offset 100 --limit 11）\n")
+		return exitUsage
 	}
 	ctx := codeShowDefaultCtx
 	if s := strings.TrimSpace(inv.flagVal("--ctx")); s != "" {
@@ -991,13 +1033,19 @@ func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	// ★ `--batch`（缺口 `GAP-20260927-233` · 2026-10-04）：一发取**多处** `件:行`（逗号分隔）。
 	if inv.hasFlag("--batch") {
+		if windowGiven {
+			return windowConflict("--batch 的每一项自带行号")
+		}
 		return cmdCodeShowBatch(inv, stdout, stderr, root, ctx)
 	}
 	target := strings.TrimSpace(inv.args[0])
 	// ★ 缺口 `GAP-20261001-59`（本枚 · P1）：**纯件名 = 整件读**（Hermes 侧 `read_file` 在 CLI 的正门）。
 	// 判据：目标里**没有冒号** ⇒ 整件读；有冒号仍走 `<件:行 | 件:起-止>`（既有两档一字不动）。
 	if !strings.Contains(target, ":") {
-		return codeShowWholeFile(inv, stdout, stderr, root, target)
+		return codeShowWholeFile(inv, stdout, stderr, root, target, off, limit, windowGiven, hitCap)
+	}
+	if windowGiven {
+		return windowConflict("<件:行>/<件:起-止> 自带行号")
 	}
 	rows, header, rc := codeShowResolveOne(inv, stderr, root, target, ctx, inv.hasFlag("--ctx"))
 	if rc != exitOK {
@@ -1014,10 +1062,15 @@ func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
 // 落在 CLI 之外。此举照「能走 CLI 就走」给它一条正门（不加新命令、不新开族）。
 //
 // 口径（**照本命令既有退码族**，不自造）：`0` 出整件 · `1` 件不在（**不是错**）· `2` 用法错（出仓 /
-// 点的是目录）· `8` 读不动 / 不是文本（**不给结论**）。一页上限 `codeShowFileRowCap`（照 `read_file`
-// 的 2000 行口径）⇒ 超限截断并**自报**（`truncated` + `warnings[]` + `meta.truncated_detail`）。
+// 点的是目录 / `--offset` 越界）· `8` 读不动 / 不是文本（**不给结论**）。一页上限 `codeShowFileRowCap`
+// （照 `read_file` 的 2000 行口径）⇒ 超限截断并**自报**（`truncated` + `warnings[]` + `meta.truncated_detail`）。
 // `--ctx` 在整件档无意义（无被点的行）⇒ 忽略（不报错，避免与单行档两套判法）。
-func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel string) int {
+//
+// ★ 行窗口（本枚）：`--offset N --limit M` 取**行号窗口** `[N, N+M-1]`（1 起 · `limit` 已在调用侧
+// 钳到 `codeShowFileRowCap` 硬上限）。不给旗标 ⇒ `off=1/limit=cap` ⇒ 与改前**逐字同一段**（兼容）。
+// 真裁了（`--limit` 超硬上限、钳后仍未到件尾）⇒ `truncated=true` + 人面明报 `truncated=true total_lines=N`
+// （不静默截断；只取中间一段窗口不算裁，`total_lines` 已给足翻页信息）。
+func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel string, off, limit int, windowGiven, hitCap bool) int {
 	clean := filepath.Clean(filepath.FromSlash(rel))
 	// ★ 缺口 `GAP-20260928-103`（本枚 · 只读放行）：**绝对路径 = 显式指向仓外件**（与 `code find --path`
 	//   同一口径 `filepath.IsAbs`）⇒ **只读**放行（读该件 · 输出与仓内件同形）；相对路径一律按既有口径
@@ -1064,25 +1117,72 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel stri
 	}
 	nrel := filepath.ToSlash(clean)
 	total := len(lines)
-	cut := total > codeShowFileRowCap
-	if cut {
-		lines = lines[:codeShowFileRowCap]
+	// ★ 行窗口（本枚）：`start` 1 起；不给旗标 ⇒ start=1 / limit=cap ⇒ 与改前**同一段**。
+	start := 1
+	if windowGiven {
+		start = off
 	}
-	fmt.Fprintf(stderr, "%s: %s 整件读（共 %d 行）\n", progName, nrel, total)
+	if total > 0 && start > total {
+		if !windowGiven {
+			start = 1 // 兜底：不给旗标时改前是「0 行也照出」，本枚不新报错
+		} else {
+			inv.setErr("usage", "offset_out_of_range", "--offset 越界")
+			fmt.Fprintf(stderr, "%s: --offset 越界：%s 共 %d 行，--offset=%d ⇒ 退码 2\n", progName, nrel, total, off)
+			return exitUsage
+		}
+	}
+	end := 0
+	if total > 0 {
+		end = start + limit - 1
+		if end > total {
+			end = total
+		}
+	}
+	var shown []string
+	if total > 0 {
+		shown = lines[start-1 : end]
+	}
+	// 真裁 = **硬上限钳掉了调用方要的行**（`--limit > cap` 且钳后仍未到件尾）。
+	// 只取一段 `[offset, offset+limit)` 而件尾还有行**不是**裁：调用方要的就是这一段（`total_lines`
+	// 已给，翻页靠它自己算），这里不虚报 truncated。不给旗标 ⇒ 沿用改前口径 `total > cap`（逐字不变）。
+	cut := end < total
+	if windowGiven {
+		cut = hitCap && end < total
+	}
+	if !windowGiven {
+		fmt.Fprintf(stderr, "%s: %s 整件读（共 %d 行）\n", progName, nrel, total)
+	} else {
+		fmt.Fprintf(stderr, "%s: %s 第 %d-%d 行（共 %d 行 · 窗口 --offset %d --limit %d）\n",
+			progName, nrel, start, end, total, off, limit)
+	}
 	if cut {
 		inv.markTruncated()
-		inv.warnf("已裁 %d 行（code show 整件读一页 %d 行 / 全件 %d 行）", total-len(lines), len(lines), total)
-		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
-			`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d}`,
-			len(lines), total-len(lines), total))
+		if !windowGiven {
+			inv.warnf("已裁 %d 行（code show 整件读一页 %d 行 / 全件 %d 行）", total-len(shown), len(shown), total)
+			inv.metaAddJSON("truncated_detail", fmt.Sprintf(
+				`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d}`,
+				len(shown), total-len(shown), total))
+		} else {
+			inv.warnf("已裁 %d 行（窗口 %d-%d / 全件 %d 行）", total-end, start, end, total)
+			inv.metaAddJSON("truncated_detail", fmt.Sprintf(
+				`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d,"offset":%d,"limit":%d}`,
+				end-start+1, total-end, total, start, limit))
+			// ★ 真裁时**明报**（任务单逐字 `truncated=true total_lines=N`）：不许让调用方把一页当全件。
+			fmt.Fprintf(stderr, "%s: truncated=true total_lines=%d（窗口只到第 %d 行 · 下一步照抄 `--offset=%d --limit=%d`）\n",
+				progName, total, end, end+1, limit)
+		}
 	}
-	rows := make([]map[string]string, 0, len(lines))
-	for i, ln := range lines {
+	rows := make([]map[string]string, 0, len(shown))
+	for i, ln := range shown {
 		rows = append(rows, map[string]string{
-			"path":   nrel,
-			"line":   strconv.Itoa(i + 1),
-			"text":   codeTextCell(inv, ln),
-			"target": "no",
+			"path":        nrel,
+			"line":        strconv.Itoa(start + i),
+			"text":        codeTextCell(inv, ln),
+			"target":      "no",
+			"offset":      strconv.Itoa(start),
+			"limit":       strconv.Itoa(limit),
+			"total_lines": strconv.Itoa(total),
+			"truncated":   strconv.FormatBool(cut),
 		})
 	}
 	return listCmd(inv, stdout, stderr, []string{"line", "text"}, rows)
@@ -1245,6 +1345,12 @@ func codeShowResolveOne(inv *invocation, stderr io.Writer, root, target string, 
 			"line":   strconv.Itoa(i),
 			"text":   codeTextCell(inv, lines[i-1]),
 			"target": mark,
+			// ★ 四字段（本枚 · 与整件读的窗口面**同形**）：`<件:行>` 这一档 offset/limit 就是
+			// 吐出来的那段（含 `--ctx` 外扩），`truncated` 恒 false（点得到 = 没裁）。
+			"offset":      strconv.Itoa(lo),
+			"limit":       strconv.Itoa(hi - lo + 1),
+			"total_lines": strconv.Itoa(len(lines)),
+			"truncated":   "false",
 		})
 	}
 	var header string

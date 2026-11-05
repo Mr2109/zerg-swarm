@@ -275,31 +275,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		//   假 ⇒ 两族首行错成「未知命令」。直查命令树：存在一条命令首段 == 首词 ⇒ 就是族名/中间节点。
 		isNode := len(inv.path) > 0 && isFamilyNode(inv.path[0])
 		if isNode {
-			fmt.Fprintf(stderr, "%s: %q 是族名/中间节点 —— 不是一个可执行动作（这一态不吃 `--help` · 族级/该节点帮助见下行）\n",
-				progName, nodeName)
+			// ★ 本笔（2026-11-05 · 族页/动作清单）：改前这一态只回一句「是族名/中间节点」就走 ⇒
+			//   用户白敲（67 个族全有这类中间节点）。现读命令树，一次给全三件：原因（点名打错的动作）
+			//   + 该节点下的**直接动作**清单 + 三条**可照抄**命令。**rc 仍 = 2**（改文案不改退码）。
+			fmt.Fprint(stderr, familyNodeHintBlock(inv.path))
 		} else {
 			fmt.Fprintf(stderr, "%s: 未知命令 %q\n", progName, nodeName)
 		}
 		// 「不知道 …；你是不是要：」+ 最多 3 条真近候选 + 固定指引（形状由 `nearSuggestBlock` 一处渲染）。
 		fmt.Fprint(stderr, nearSuggestBlock(nodeName, nearCands))
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
-		// 2026-09-27（缺口 `-23` · Mr2109 拍板选项②）：族名不吃 `--help`（`zerg gate --help` 退 2）⇒
-		//   在块内补一行**族级帮助**正门指引（**只进 stderr** · 不动既有两态语义）。
-		// 2026-09-27（缺口 `GAP-20260927-40` · 修正）：**只有首词确实是真族名时才打** ——
-		//   判据 = `nearest` 给的最像命令首词与它相同（敲错字时 nearest 指向的是**别的族** ⇒ 不打，
-		//   免得把用户指到一条不存在的正门：`zerg eggs` 曾打出 `zerg help eggs`）。
-		if isNode {
-			fmt.Fprintf(stderr, "族级帮助: `%s help %s`\n", progName, inv.path[0])
-			// ★ 缺口 `GAP-20260926-138`（中间节点缺 help 面）：`zerg script inventory --help` 此前
-			//   只回一句 `未知命令 "script inventory"` ⇒ 这一层有哪些动作读不出来（只有全路径 `sync` 有）。
-			//   现读命令树**现算**该节点下的**直接动作**逐条列出（同源 · 命令树长一条这条跟着长）
-			//   （只进 stderr · rc 不变 —— 仍退 2）。★ 只在 `--help` 那一态加（无 `--help` 的面一字不动）。
-			if inv.wantHelp {
-				if kids := childActions(inv.path); len(kids) > 0 {
-					fmt.Fprintf(stderr, "该节点下的动作: %s\n", strings.Join(kids, " · "))
-				}
-			}
-		}
 		return exitUsage
 	}
 	// ★ 2026-09-24（缺口 `Q-137` / `Q-141` · 组A）：`--help` **分两态**的第一态 —— 走到这里说明
@@ -1157,6 +1142,64 @@ func childActions(prefix []string) []string {
 	return out
 }
 
+// nodePrefix —— 路径里**最长的那一段真节点前缀**（命令树下还有孩子 ⇒ 这一层是族名/中间节点）；没有 ⇒ nil。
+// 为什么要「最长」：`dev ls` 里 `dev` 是族（有孩子）、`dev ls` 不是 ⇒ 取 `dev`，好点名「`ls` 不是本族动作」；
+// `script inventory zzz` 里 `script inventory` 有孩子（`sync`）⇒ 取它，报错才点得准是哪一层。
+func nodePrefix(path []string) []string {
+	for i := len(path); i >= 1; i-- {
+		want := strings.Join(path[:i], " ")
+		for _, c := range commands {
+			if len(c.path) > i && strings.Join(c.path[:i], " ") == want {
+				return path[:i]
+			}
+		}
+	}
+	return nil
+}
+
+// familyNodeHintBlock —— 「族名/中间节点」这一态的**整块指路**（rc 由调用方照旧给 2，✗ 改码不改判据）。
+//
+// 修的是什么（现读：67 个族全有这类中间节点）：改前 `zerg dev ls` / `zerg repo ls` 只回一句
+// 「是族名/中间节点」就走 ⇒ 用户白敲：既不知道这一层有哪些动作，也不知道下一步该敲什么。
+// 一块里放三件事，全部**现读命令树**（✗ 不写死 —— 族里加动作这条跟着长）：
+//
+//	① 一句原因：点明「这一层不是一个可执行动作」，并**点名**打错的那一段（`dev ls` 的 `ls`）；
+//	② 该节点下的**直接动作**清单（`childActions` 现算，超过 12 条收口并给全表入口）；
+//	③ 三条**可照抄**命令：族页 / 单条动作用法 / 危险档清单 —— 复制即跑，不必再猜。
+func familyNodeHintBlock(path []string) string {
+	node := nodePrefix(path)
+	if len(node) == 0 {
+		return ""
+	}
+	nodeName := strings.Join(node, " ")
+	typed := strings.Join(path, " ")
+	kids := childActions(node)
+	var b strings.Builder
+	if len(path) == len(node) {
+		fmt.Fprintf(&b, "%s: %q 是族名/中间节点 —— 这一层不是一个可执行动作（这一态不吃 `--help` · 下列即它这一层能做什么）\n",
+			progName, typed)
+	} else {
+		fmt.Fprintf(&b, "%s: %q 是族名/中间节点 —— `%s` 下没有 `%s` 这个动作（不是一个可执行动作）\n",
+			progName, typed, nodeName, strings.Join(path[len(node):], " "))
+	}
+	if len(kids) > 0 {
+		shown, tail := kids, ""
+		if len(shown) > 12 {
+			shown, tail = shown[:12], fmt.Sprintf(" …（共 %d 条 · 全表 `%s help %s`）", len(kids), progName, nodeName)
+		}
+		fmt.Fprintf(&b, "%s 下可用动作（%d 条 · 现读命令树）: %s%s\n", nodeName, len(kids), strings.Join(shown, " · "), tail)
+	}
+	first := nodeName
+	if len(kids) > 0 {
+		first = nodeName + " " + kids[0]
+	}
+	b.WriteString("可照抄（三条 · 动作名与用法都现读命令树）:\n")
+	fmt.Fprintf(&b, "  · %s help %s\n", progName, nodeName)
+	fmt.Fprintf(&b, "  · %s %s --help\n", progName, first)
+	fmt.Fprintf(&b, "  · %s help dangerous\n", progName)
+	return b.String()
+}
+
 // usageDeclaresFlag —— 该命令的 usage 串里写没写这枚旗标（数据驱动旗标的**同源**声明面）。
 // 供 `--top` 收口用（缺口 `GAP-20260928-185`：把逐命令硬枚举改成按 usage 声明统一收 —— usage 是
 // 命令树里「这条命令认哪些旗标」的**同一个**声明面，与 `cmdUsageHelp` 渲染的面同源）。
@@ -1281,6 +1324,15 @@ type invocation struct {
 
 	plain    bool
 	wantHelp bool
+	// `--with-evidence`（`chat show` · task-1793888592970426000 · 门73 改名消歧）：默认读面
+	// **滤掉** `[EXEC …]` / `[SIG …]` 两种取证头行，给了这枚才逐字显示。
+	// ★ 只过滤**读面**：库里那份逐字不动（历史不可改）。形态与 `--plain` 同：全局布尔、
+	//   谁用谁读 —— 不用的命令静默忽略。
+	// ★ 原名是 `--evidence` —— 与值旗标 `--evidence <证据>`（`task done` / `gap *`）**同名两义**
+	//   ⇒ 门73「形态」面判红（一个名字在用法串里一处取值、一处裸形）。本版**改名消歧**：
+	//   `--evidence` 只留取值义（一字不动），布尔义独占 `--with-evidence`（✗ 不留别名 ·
+	//   不兼容优先 —— 旧写法 `chat show --evidence` 现在按取值旗标收下一枚位置参数，不会静默变义）。
+	withEvidence bool
 	// ★ 本笔：`-h` 与 `--help` **分开记**（修「`zerg gate check <判据名> -h` 被命令树截成族帮助」）。
 	//   解析面此前把两枚并成同一个 `wantHelp` ⇒ 透传型命令（`passthrough: true`）的**子件**永远
 	//   收不到 `-h`：`gate check` 壳逐字转发的是 `inv.orig[2:]`，可派发层在 `run` 里先被
@@ -1494,6 +1546,12 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.fields = splitFields(strings.TrimPrefix(a, "--json="))
 		case a == "--plain":
 			inv.plain = true
+		case a == "--with-evidence":
+			// 布尔档（见 `invocation.withEvidence` 的注释）：把 `[EXEC …]` / `[SIG …]` 两行
+			// 取证头原样显示出来（默认档滤掉 · 只过滤读面，库内原文一字不动）。
+			// ★ 名字**专属**这枚布尔义（门73 改名消歧）⇒ 不看位置参数、不给任何别的命令开口子；
+			//   `--evidence` 走下面 `valueFlagName` 那条通用取值分支（`task done` / `gap *` 一字不动）。
+			inv.withEvidence = true
 		case a == "--idempotency-key" || a == "--idempotency-key=":
 			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
@@ -2181,7 +2239,7 @@ func valueFlagName(a string) string {
 		// 且门73 面④ 会把「只被实现件读、未登记」的新旗标判红（棘轮新增即红）。
 		// GAP-20261103-01：`patch build` 的四个取值旗标（未登记 ⇒ 退 2「未知旗标」）。
 		"--file", "--anchor-file", "--new-file", "--out", "--anchor-text", "--new-text",
-		"--where", "--offset":
+		"--where", "--offset", "--max-lines":
 		return a
 	}
 	// 自开发面旗标（批 E · T-57 起）：一族共用一张名字表 —— 值照收，语义在各自命令里判。
@@ -2219,6 +2277,13 @@ func valueFlagName(a string) string {
 	// 值原样收下，语义在 `cmdAIChat` 里判（本排是名字表"唯一真源"⇒ 不登记就一律退 2「未知旗标」）。
 	switch a {
 	case "--batch":
+		return a
+	}
+	// ★ 2026-11-05（`zerg code json` · task-1793291284324009000）：`--len <N>` —— 结构取数的
+	//   真裁上限（0 / 不给 = 不限）。语义在 `cmdCodeJSON` 里判（本排是名字表「唯一真源」⇒
+	//   不登记就一律退 2「未知旗标」= 新旗标等于不可用）。
+	switch a {
+	case "--len":
 		return a
 	}
 	// ★ 2026-10-23（缺口 `GAP-20260926-78` · `repo uncommitted`）：三枚取值旗标上户口 ——
@@ -2336,7 +2401,7 @@ func valueFlagName(a string) string {
 	// 名册面旗标（波① `T1a` · `Q-099`：`model add` 往 `gateway/fleet.yaml` 写一条）。
 	// 与上面几排同一口径：值照收，语义在各自命令里判（`model add` 逐个校验）。
 	switch a {
-	case "--host", "--backend", "--ctx", "--mem-gb", "--size-bytes", "--arch", "--mmproj", "--added", "--cmd":
+	case "--host", "--on-missing", "--backend", "--ctx", "--mem-gb", "--size-bytes", "--arch", "--mmproj", "--added", "--cmd":
 		return a
 	}
 	// ★ 本单（缺失项 `GAP-20260927-172` 之正解 · E1 `fleet render`）：`--roster <名册件>` —— 真源名册
@@ -3419,8 +3484,77 @@ func cmdUsageHelp(cmd *command, stdout io.Writer) int {
 	if len(cmd.fields) > 0 {
 		fmt.Fprintf(stdout, "  --json <字段>: %s\n", strings.Join(cmd.fields, ","))
 	}
-	fmt.Fprintf(stdout, "见 '%s help' 看命令树。\n", progName)
+	for _, ln := range usageNextSteps(cmd) {
+		fmt.Fprintln(stdout, ln)
+	}
 	return exitOK
+}
+
+// usageNextSteps —— `zerg <命令> --help` 末尾的「下一步」（**模板层一处拼装**：加命令/改路径不必来这里改，
+// 三条全部从 `cmd.path` 现算 —— 一个名字都不写死，352 条命令因此不用逐条手写）。
+//
+// 行形状 = 两个空格 + 命令 + 对齐 + `#` 说明：`#` 在 shell 里是注释 ⇒ **整行照抄**也是可执行的一条
+// （不用手删说明）。这不是命令树条目 —— 它只是 `--help` 面的尾注，`catalog()` 的计数一格不动。
+//
+// 每一条**印之前先验证存在**（`usageNextStepLive`）：不存在的那条**静默剔除**、不印成「可照抄」。
+func usageNextSteps(cmd *command) []string {
+	if cmd == nil || len(cmd.path) == 0 {
+		return nil
+	}
+	cand := []struct {
+		argv []string
+		note string
+	}{
+		{[]string{progName, "help", cmd.path[0]}, "看本族全部动作"},
+		{append(append([]string{progName}, cmd.path...), "--help"), "看本动作完整用法"},
+		{[]string{progName, "help", "dangerous"}, "看危险档三态"},
+	}
+	width := 0
+	var cmds, notes []string
+	for _, c := range cand {
+		if !usageNextStepLive(c.argv) {
+			continue
+		}
+		s := strings.Join(c.argv, " ")
+		cmds = append(cmds, s)
+		notes = append(notes, c.note)
+		if len(s) > width {
+			width = len(s)
+		}
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	out := []string{fmt.Sprintf("下一步（%d 条都能直接照抄）：", len(cmds))}
+	for i, c := range cmds {
+		out = append(out, "  "+c+strings.Repeat(" ", width-len(c))+"  # "+notes[i])
+	}
+	return out
+}
+
+// usageNextStepLive —— 这条「下一步」**今天真的能执行**吗（`usageNextSteps` 的唯一存在性判据）。
+//
+// 两路都问唯一真源、不旁写名单：
+//
+//	① `zerg <路径…> --help` —— `find(path)` 逐段**全等**命中在册命令（`resolve` 允许前缀截断，这里不许：
+//	   `zerg chat --help` 对 `chat send` 也算前缀命中，但那不是「本条命令」的完整用法）；
+//	② `zerg help <名字>` —— `cmdHelp` 人面认的两种输入：主题表（`isHelpTopic`）或族名（`familyMembers` 非空）。
+//
+// ★ 顺序是判据的一部分：**先认 `--help` 形态**。`help` 自己也是命令树里的一族（`help` / `help export`），
+// `zerg help --help` 与 `zerg help export --help` 都是**真能跑**的（派发层先出该条用法）⇒ 若先判
+// `argv[1] == "help"` 就会把这两条真命令误当「帮助主题」而**误剔**（实测：`zerg help` / `zerg help export`
+// 两条动作的下一步只剩 2 条 —— 正是本顺序修掉的）。
+func usageNextStepLive(argv []string) bool {
+	if len(argv) < 3 || argv[0] != progName {
+		return false
+	}
+	if argv[len(argv)-1] == "--help" {
+		return find(argv[1:len(argv)-1]) != nil
+	}
+	if argv[1] == "help" {
+		return len(argv) == 3 && (isHelpTopic(argv[2]) || len(familyMembers(argv[2])) > 0)
+	}
+	return false
 }
 
 // isHelpTopic 判名字在不在主题表（`topics.go` 是**唯一真源** —— 这里只问它，不旁写第二份名单）。

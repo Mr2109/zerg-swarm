@@ -161,3 +161,142 @@ func TestAFMRatchetUncovered(t *testing.T) {
 		t.Fatalf("无条目步 = %v，期望 %v", got, want)
 	}
 }
+
+// ── GAP-20261101-11：U5 两类声明同时有牙 ─────────────────────────────────────────────
+//
+// 正控：A 真抽到件 + B inline 理由齐 ⇒ 两条都**扣掉 U4**（uncovered_max=0 也绿）。
+// 负控：A 空口声明（没边 / 件不在）/ B 缺 inline / B 缺理由 / B 被派生边反驳 /
+// 幽灵声明 / 声明步查无 / 同一步重复声明 ⇒ 全红，且原因行点到该条。
+// ★ 反恒绿：把 B 的 inline 置 false 这一格，就是「inline 不是免检章」的负控本身。
+
+const afmRatchetBaselineZero = `{"undeclared_max":3,"files_min":2,"steps_min":2,"steps_uncovered_max":0}`
+
+const afmRatchetMapDecls = `{
+ "undeclared": {"count": 3},
+ "faces": {"repo": ["步-甲", "步-A", "步-B"]},
+ "files": [
+  {"pattern": "a.go", "steps": [{"step": "步-甲"}]},
+  {"pattern": "impl.go", "steps": [{"step": "步-A", "via": "closure_cli:1"}]}
+ ],
+ "_unmapped_steps": {"steps": [
+  {"step": "步-A", "kind": "A", "impl": "impl.go"},
+  {"step": "步-B", "kind": "B", "inline": true, "reason": "纯内联命令链"}
+ ]}
+}`
+
+func afmRatchetDeclFix(t *testing.T, mapJSON string) string {
+	t.Helper()
+	root := afmRatchetFix(t, afmRatchetBaselineZero, mapJSON)
+	if err := os.WriteFile(filepath.Join(root, "impl.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestAFMRatchetDecls(t *testing.T) {
+	edgeRow := `{"pattern": "impl.go", "steps": [{"step": "步-A", "via": "closure_cli:1"}]}`
+	bRow := `{"step": "步-B", "kind": "B", "inline": true, "reason": "纯内联命令链"}`
+	cases := []struct {
+		name    string
+		mapJSON string
+		wantRC  int
+		wantMsg string
+	}{
+		{
+			name:    "A 真抽到件 + B inline 理由齐 ⇒ 无条目步归零",
+			mapJSON: afmRatchetMapDecls,
+			wantRC:  0,
+			wantMsg: "无条目步 0 ≤ 0 · 声明 A 1 / B 1",
+		},
+		{
+			name:    "A 声明但表里没有派生边 ⇒ 红",
+			mapJSON: strings.Replace(afmRatchetMapDecls, `"via": "closure_cli:1"`, `"via": "direct"`, 1),
+			wantRC:  1,
+			wantMsg: "A 类声明没抽到真边",
+		},
+		{
+			name:    "A 声明的件盘上查无 ⇒ 红（空口声明）",
+			mapJSON: strings.Replace(afmRatchetMapDecls, `"impl": "impl.go"`, `"impl": "gone.go"`, 1),
+			wantRC:  1,
+			wantMsg: "A 类声明的件盘上查无",
+		},
+		{
+			name:    "B 缺 inline ⇒ 红",
+			mapJSON: strings.Replace(afmRatchetMapDecls, `"inline": true`, `"inline": false`, 1),
+			wantRC:  1,
+			wantMsg: "B 类声明缺 inline: true",
+		},
+		{
+			name:    "B 理由为空 ⇒ 红",
+			mapJSON: strings.Replace(afmRatchetMapDecls, `"reason": "纯内联命令链"`, `"reason": "  "`, 1),
+			wantRC:  1,
+			wantMsg: "B 类声明理由为空",
+		},
+		{
+			name: "B 声明被派生边反驳（弱证据不许盖强证据）⇒ 红",
+			mapJSON: strings.Replace(afmRatchetMapDecls, edgeRow,
+				edgeRow+`,
+  {"pattern": "b.go", "steps": [{"step": "步-B", "via": "closure:1"}]}`, 1),
+			wantRC:  1,
+			wantMsg: "B 类声明被现读反驳",
+		},
+		{
+			name:    "幽灵声明（步名不在 faces）⇒ 红",
+			mapJSON: strings.Replace(afmRatchetMapDecls, `["步-甲", "步-A", "步-B"]`, `["步-甲", "步-A", "步-C"]`, 1),
+			wantRC:  1,
+			wantMsg: "幽灵声明",
+		},
+		{
+			name: "声明步在步表查无（skipped_missing）⇒ 红 · ✗ 静默漂移",
+			mapJSON: strings.Replace(afmRatchetMapDecls, `"_unmapped_steps": {"steps": [`,
+				`"_unmapped_steps": {"skipped_missing": ["步-旧"], "steps": [`, 1),
+			wantRC:  1,
+			wantMsg: "声明步在步表查无",
+		},
+		{
+			name:    "同一步重复声明 ⇒ 红",
+			mapJSON: strings.Replace(afmRatchetMapDecls, bRow, bRow+`,{"step": "步-B", "kind": "B", "inline": true, "reason": "再一遍"}`, 1),
+			wantRC:  1,
+			wantMsg: "同一步重复声明",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			root := afmRatchetDeclFix(t, c.mapJSON)
+			var out, errb bytes.Buffer
+			rc := afmRatchetCheck(&out, &errb, root, "")
+			if rc != c.wantRC {
+				t.Fatalf("rc = %d，期望 %d\nstdout: %s\nstderr: %s", rc, c.wantRC, out.String(), errb.String())
+			}
+			if msg := out.String() + errb.String(); !strings.Contains(msg, c.wantMsg) {
+				t.Fatalf("输出缺 %q\nstdout: %s\nstderr: %s", c.wantMsg, out.String(), errb.String())
+			}
+		})
+	}
+}
+
+// TestAFMRatchetUncoveredInline —— 扣减只认「自洽的 B 类声明」：A 类不扣（它靠真边），
+// B 类缺 inline / 缺理由也不扣（✗ 靠零值蒙过）。
+func TestAFMRatchetUncoveredInline(t *testing.T) {
+	var live afmRatchetLive
+	if err := json.Unmarshal([]byte(`{
+ "faces": {"repo": ["b", "c", "d", "e"]},
+ "files": [{"steps": []}],
+ "_unmapped_steps": {"steps": [
+  {"step": "b", "kind": "B", "inline": true, "reason": "纯内联"},
+  {"step": "c", "kind": "B", "inline": false, "reason": "没 inline"},
+  {"step": "d", "kind": "B", "inline": true, "reason": ""},
+  {"step": "e", "kind": "A", "impl": "x.go"}
+ ]}
+}`), &live); err != nil {
+		t.Fatal(err)
+	}
+	got, skipped := afmRatchetUncovered(live)
+	if skipped != 0 {
+		t.Fatalf("skipped = %d，期望 0", skipped)
+	}
+	want := []string{"c", "d", "e"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("无条目步 = %v，期望 %v（只有自洽的 B 类声明扣减）", got, want)
+	}
+}

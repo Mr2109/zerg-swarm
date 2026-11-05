@@ -62,6 +62,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（P0 #232 第三面 2026-10-08 · 本件新增 `itask interval set` 四态真跑 ⇒ 命中行带 `--dry-run` 字面进扫描面）。它走的是既有的 `dryrun.v1` 一套语义（`--dry-run` ⇒ 计划件 · 零副作用），**不是第五套语义** —— 命中是**调用 argv / 对拍夹具串**（同 `writer_lock_test.go` · `family_impact_matrix_test.go` 先例：测试面，非语义站点）。"
     },
     {
+      "file": "core/cmd/zerg/check_affected_map_test.go",
+      "类": "测试件（`check_affected_map.go` 的成对负控单测 · 测试面，非语义站点）：全件唯一命中行是 `afmStepIOOf` 命令解析格里的夹具串 `zerg help export --dry-run --out=/tmp/help.txt`（只当命令文本喂解析器，从不执行）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "测试件自身零副作用：夹具一律 `t.TempDir()` 的仓外合成树（`afmFix` / `afmWriteMap` / `afmEmitTable` 只落临时目录），进程内直调 `checkAffectedMapGateMain`，只读夹具、✗ 不碰真仓；不写盘 / 不删 / 不推 / 不造目录 / 不改 git 状态 / 不起子进程执行被解析的命令串。",
+      "备注": "登记依据 = 门⑩ `R1 未登记件`（本件随 `check_affected_map.go` 增补步 I/O 三面后，夹具串带上干跑字面进扫描面）。它是**同一套语义的断言侧**（命中是解析器的输入串，✗ 干跑分支），不另立语义 —— 同 `check_help_shape_test.go` / `check_flag_registry_parity_test.go` 先例。"
+    },
+    {
       "file": "core/cmd/zerg/check_cli_contract.go",
       "类": "命令面判据门（Go 真搬 · py 同源）：本件 `--emit-matrix` 的干跑档 —— 只报将要合并的增量 · **不写**矩阵件",
       "语义": "dryrun.v1",
@@ -2079,6 +2086,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
       "备注": "收口补登记（原登记面落后）"
+    },
+    {
+      "file": "core/cmd/zerg/family_approve_signoff.go",
+      "类": "`approve signoff` / `approve waiver` 的干跑那一态（D2 两张只增账）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`approve signoff task-x --by … --note … --dry-run` 与 `approve waiver judge-x --by … --reason … --ttl 7d --dry-run` ⇒ 退码 0 · stdout 只出计划件（动作/签核人/范围/理由/落点，豁免多起算与到期两行）· **判据账不建、不追加、一个字节不写**（跑前跑后 `ledger.jsonl` 不存在）；缺 `--yes` 裸跑 ⇒ 退 2 · 同样零字节；`--dry-run` 与 `--yes` 同给 ⇒ 2（`dryRunYesConflict`）",
+      "备注": "两条新命令同批落件：`--dry-run` 字样既在 usage 串也在实现体，按门⑩「出现即登记」进扫描面"
     }
   ]
 }

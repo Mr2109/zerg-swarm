@@ -75,5 +75,33 @@ func cmdtable_approve() []*command {
 			endpoint: "",
 			run:      cmdApproveRotate,
 		},
+		// ---- approve signoff / waiver：人签核账 与 判据豁免账（D2 写面 · add-only 两格）----
+		// 只读优先：不带目标 = 只读列账；带目标才走写面（`--dry-run` 出计划件 · 缺 `--yes` 一个字节不落）。
+		{
+			path:     []string{"approve", "signoff"},
+			kind:     "ApprovalSignoff",
+			summary:  "人签核：对一条任务/交付件签字留名（落状态目录的只增账；同任务+同签核人+同范围幂等复用；不带目标 = 只读列账）· D2",
+			usage:    "zerg approve signoff [<任务ID>] [--by <人名>] [--note <理由>] [--scope <范围>] [--json <字段>] [--dry-run | --yes]",
+			arity:    "any",
+			args:     []string{"任务ID"},
+			fields:   approveSignoffFields,
+			danger:   &dangerSpec{dangerD2, "任务ID", "向状态目录追加一行签核账（只增不改 · 不碰仓内件）", "approve signoff · D2 人签核账", false, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "",
+			run:      cmdApproveSignoff,
+		},
+		{
+			path:     []string{"approve", "waiver"},
+			kind:     "ApprovalWaiver",
+			summary:  "判据豁免：给一枚判据签豁免（须留人/理由/到期；同名未到期不覆盖 ⇒ 14；不带目标 = 只读列账含到期判定）· D2",
+			usage:    "zerg approve waiver [<判据名>] [--by <人名>] [--reason <理由>] [--ttl <时长>] [--scope <范围>] [--json <字段>] [--dry-run | --yes]",
+			arity:    "any",
+			args:     []string{"判据名"},
+			fields:   approveWaiverFields,
+			danger:   &dangerSpec{dangerD2, "判据名", "向状态目录追加一条带到期的豁免账（只增不改 · 不碰仓内件）", "approve waiver · D2 判据豁免账", false, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "",
+			run:      cmdApproveWaiver,
+		},
 	}
 }

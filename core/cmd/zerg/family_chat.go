@@ -669,6 +669,9 @@ type chatTurn struct {
 	FinalContent string
 	// FinalReasoning —— `done.reasoning`（同上：落库那一份思考列）；空 ⇒ 回落逐帧拼串。
 	FinalReasoning string
+	// ServedHost —— `done.served_host`：「这一轮到底是哪台机应答的」（GAP-20261019-01 五格之一）。
+	// ★ 它是 `--on-missing fallback` 的**唯一**回显凭据 —— 换没换机只认这个，✗ 不拿"我发过请求"当证据。
+	ServedHost string
 	// prog —— `--progress` 的进度面（GAP-20261026-02）；nil = 未开 ⇒ 旧输出逐字节一致。
 	prog *chatProgressSink
 }
@@ -710,9 +713,30 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	//   机名不认识 ⇒ 用法错 2 并点名已知机群；路由表读不到 ⇒ 8（不给结论）；两者都发生在**发请求之前**
 	//   （零副作用）。✗ 任何一态都不许静默回落到另一台 —— 那正是本条缺口要治的病。
 	hostPin := strings.TrimSpace(inv.flagVal("--host"))
+	sendModel := "" // 本轮钉住的模型（模型闸/换机回显共用；空 = 壳不知道，交给网关判）
 	if inv.hasFlag("--host") && hostPin == "" {
 		return chatReportErr(inv, stderr, "usage", "missing_flag_value",
 			"`--host` 给了旗标却没给机名（填路由表里声明的机名，如 `zerg agent ls` 里那些机名）", exitCodeOf("usage"))
+	}
+	// ★ 2026-11-05（GAP-20261026-01 退回项）：`--on-missing fail|fallback` —— 钉机「该机没有该模型」
+	//   时的**本轮**处置。缺省 fail：点名机器 + 装载它的机器，一个请求都不发（旧行为逐字不变）。
+	//   fallback：显式允许换机 —— 但仍只换到**实测驻留**的另一台，回执点名「因何换机」。
+	//   ✗ 不做隐式回落：不写这枚旗标就永远 fail-closed；坏值/脱离 `--host` 都是用法错（退 2，零请求）。
+	onMissing := strings.ToLower(strings.TrimSpace(inv.flagVal("--on-missing")))
+	if inv.hasFlag("--on-missing") && onMissing == "" {
+		return chatReportErr(inv, stderr, "usage", "missing_flag_value",
+			"`--on-missing` 给了旗标却没给值（只认 `fail`（缺省）或 `fallback`）", exitCodeOf("usage"))
+	}
+	switch onMissing {
+	case "", "fail", "fallback":
+	default:
+		return chatReportErr(inv, stderr, "usage", "bad_on_missing",
+			fmt.Sprintf("`--on-missing %s` 不认识：只认 `fail`（缺省 · 点名该机与装载它的机器，不换机）或 `fallback`（显式允许换到确有驻留的那台，并回显原因）", onMissing),
+			exitCodeOf("usage"))
+	}
+	if onMissing != "" && hostPin == "" {
+		return chatReportErr(inv, stderr, "usage", "on_missing_without_host",
+			"`--on-missing` 只与 `--host` 同用（没有钉机就没有「钉住那台缺模型」这回事；取值只认 fail|fallback）", exitCodeOf("usage"))
 	}
 	if hostPin != "" {
 		known, _, _, _, knownHosts, herr := chatSendHostCheck(hostPin, "")
@@ -729,7 +753,8 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 		if inv.hasFlag("--new") {
 			// `--new` 档的模型就是 `--model`（不给 ⇒ 主控默认，本壳核不了 ⇒ 交给网关 fail-closed）。
 			if m := strings.TrimSpace(inv.modelWant); m != "" {
-				if rc := chatSendHostModelGate(inv, stderr, hostPin, m); rc != exitOK {
+				sendModel = m
+				if rc := chatSendHostModelGate(inv, stderr, hostPin, m, onMissing); rc != exitOK {
 					return rc
 				}
 			}
@@ -763,7 +788,8 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 			return rc
 		}
 		if m := strings.TrimSpace(cell(se["model"])); m != "" {
-			if rc := chatSendHostModelGate(inv, stderr, hostPin, m); rc != exitOK {
+			sendModel = m
+			if rc := chatSendHostModelGate(inv, stderr, hostPin, m, onMissing); rc != exitOK {
 				return rc
 			}
 		}
@@ -784,10 +810,19 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 		body["images"] = imgs
 	}
 	// ★ GAP-20261026-01：`--host` ⇒ 本轮随包带 `machine`（服务端只作用于本轮，不写会话记录）。
+	//   `--on-missing` 同一包带过去（服务端再校验一次并随网关请求头透传）—— 不许壳里"替网关决定"。
 	if hostPin != "" {
 		body["machine"] = hostPin
-		fmt.Fprintf(stderr, "%s: 本轮钉机 %s（`--host`：只走该机；该机没装目标模型时网关 fail-closed 点名，不换机）\n",
-			progName, hostPin)
+		if onMissing != "" {
+			body["on_missing"] = onMissing
+		}
+		if onMissing == "fallback" {
+			fmt.Fprintf(stderr, "%s: 本轮钉机 %s（`--host`）；该机没装目标模型时按 `--on-missing fallback` 换到**确有驻留**的机器，回执点名原因\n",
+				progName, hostPin)
+		} else {
+			fmt.Fprintf(stderr, "%s: 本轮钉机 %s（`--host`：只走该机；该机没装目标模型时网关 fail-closed 点名，不换机）\n",
+				progName, hostPin)
+		}
 	}
 	bb, _ := json.Marshal(body)
 
@@ -798,6 +833,9 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK && turn == nil {
 		return rc
 	}
+	// ★ 2026-11-05：`--on-missing fallback` 的**回显** —— 换没换机只认 `done.served_host`（服务端事实），
+	//   ✗ 不拿"我们发过 fallback 意图"冒充"确实换了机"。三种读法各说各的（见 chatSendEchoPinFallback）。
+	chatSendEchoPinFallback(stderr, hostPin, sendModel, onMissing, turn)
 	chatLastWrite(sid, stderr)
 	row := map[string]string{
 		"session_id":       sid,
@@ -988,6 +1026,9 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 		turn.InputTokens = cell(o["input_tokens"])
 		turn.OutputTokens = cell(o["output_tokens"])
 		turn.ReasonTokens = cell(o["reasoning_tokens"])
+		if sh := strings.TrimSpace(cell(o["served_host"])); sh != "" {
+			turn.ServedHost = sh
+		}
 		// ★ GAP-20261017-17：`done.content` 有就收下（＝落库那一份）；✗ 别拿逐帧 `delta` 拼出来的串
 		//   当正文 —— 那串含 reasoning、且 `max_rounds` 时被截断（现读形态：send 4 772 B 半截 ↔ show 1 516 B 成稿）。
 		if c := cell(o["content"]); strings.TrimSpace(c) != "" {
@@ -1089,6 +1130,11 @@ var chatShowFields = []string{"session_id", "title", "model", "source", "message
 	"message_id", "role", "content", "reasoning", "active", "timestamp", "tool_calls",
 	"text", "around_id", "limit"}
 
+// chatShowBodyClipRunes — 人面每条正文的显示上限（字符）。`--json`（机器面）与 `--full` 不受限。
+// 取值 1200：中文约 3 字节/字 ≈ 3600 字节，落在下游 gateway 4000 字节窗口之内 ⇒ 人面残片与
+// 模型看到的残片同量级（✗ 出现「人面比模型还窄」的反向迷惑）。
+const chatShowBodyClipRunes = 1200
+
 func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven && len(inv.fields) == 0 {
 		return requireFields(inv, stderr)
@@ -1130,7 +1176,13 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		//     与人面/行式面（打的就是 `blk`）**逐字节同源**；
 		//   ③ 缺了 `content` 会**静默消失**（`marshalObjectRegistered` 对缺键是整键略去）——
 		//      修前 `--json role,content` 在本档只出 `items:[{}]`，正是这一格没填。
-		blk := cell(resp["text"])
+		// ★ task-1793888592970426000：默认档滤掉 `[EXEC …]` / `[SIG …]` 取证头（`--with-evidence` 才逐字显示 ·
+		//   只过滤**读面**，库里那份一字不动）。
+		blk, blkHidden := chatStripEvidenceHeaders(cell(resp["text"]), inv.withEvidence)
+		if blkHidden > 0 && !inv.jsonGiven {
+			fmt.Fprintf(stderr, "%s: 已隐去 %d 行取证头（`[EXEC …]` / `[SIG …]`）—— 要看原文加 `--with-evidence`（库内原文未改）\n",
+				progName, blkHidden)
+		}
 		row := map[string]string{
 			"session_id": sid,
 			"text":       blk, // 窗口面历史名 —— 恒等于 content（同一局部量）
@@ -1154,6 +1206,7 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	msgs := asList(resp["messages"])
 	rows := []map[string]string{}
+	hidden := 0 // 默认档滤掉的取证头行数（`--with-evidence` ⇒ 恒 0；只做一句 stderr 提示，不改正文/退码）
 	for _, it := range msgs {
 		o := asObj(it)
 		if o == nil {
@@ -1168,7 +1221,10 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		//   口径：`null` = 本条没有正文可取；`""` = 有正文、只是空 —— 两者不许混
 		//   （✗ 不写空串冒充「没正文」）。`content` 保持旧口径（空即空串）：
 		//   它是权威名、下游已按字符串读，改类型属破坏面。
-		body := cell(o["content"])
+		// ★ task-1793888592970426000：默认档滤掉两种取证头（`[EXEC …]` / `[SIG …]`）整行；
+		//   `--with-evidence` ⇒ 逐字原样（缺省档的正文其余字节一字不动）。
+		body, bodyHidden := chatStripEvidenceHeaders(cell(o["content"]), inv.withEvidence)
+		hidden += bodyHidden
 		row := map[string]string{
 			"session_id": cell(se["id"]),
 			"title":      cell(se["title"]),
@@ -1219,8 +1275,26 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: ⚠ 本页只列**最后** %d 条（会话共 %d 条 · 已裁头部 %d 条）—— **这不是全集**；续读：%s\n",
 			progName, len(rows), total, cut, chatShowResumeCmd(sid, total))
 	}
+	// ★ task-1793888592884714000：人面**每条正文**默认截断，且**截断处自带「看全」命令**
+	// （修前只有一句 `[省略 N 字符]` 的截断、没有任何取回入口 ⇒ 读面只能猜去哪补看）。
+	// 口径沿用本族既有分面：**人面可裁，但必须自报 + 给出口；机器面（`--json`）一字不裁**；
+	// `--full` ⇒ 人面也逐字全给。上限 1200 字符（中文约 3 字节/字 ≈ 3600 字节 < 下游 gateway
+	// 的 4000 字节窗口）⇒ 人面看到的残片不会比模型看到的更大，两面对同一段正文同量级。
+	if !inv.jsonGiven && !inv.full {
+		for _, r := range rows {
+			if rs := []rune(r["content"]); len(rs) > chatShowBodyClipRunes {
+				r["content"] = string(rs[:chatShowBodyClipRunes]) + fmt.Sprintf(
+					"…[已省略 %d 字符｜看全：%s chat show %s --limit %d --full]",
+					len(rs)-chatShowBodyClipRunes, progName, sid, total)
+			}
+		}
+	}
 	for _, r := range rows {
 		r["message_count"] = strconv.Itoa(total)
+	}
+	if hidden > 0 && !inv.jsonGiven {
+		fmt.Fprintf(stderr, "%s: 已隐去 %d 行取证头（`[EXEC …]` / `[SIG …]`）—— 要看原文加 `--with-evidence`（库内原文未改）\n",
+			progName, hidden)
 	}
 	if inv.jsonGiven {
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
@@ -1233,6 +1307,107 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	renderRows(stdout, stderr, inv.tty && !inv.plain, display, table)
 	fmt.Fprintf(stderr, "%s: 会话 %s · 消息 %d 条\n", progName, sid, total)
 	return exitOK
+}
+
+// ---- `chat show` 的**取证头读面过滤**（task-1793888592970426000）---------------------
+//
+// 病灶（edge-node 实测）：每条工具结果开头都挂着 `[EXEC x-…]`（引用 rc / sha256 / 字节数 / hunk 的凭据行）
+// 与紧跟的 `[SIG] …`（内核签名），读聊天记录时被逼着先处理取证信息，正文被挤到后面。
+//
+// 口径：
+//   · **只过滤读面**：库里那份逐字不动（历史不可改 · 验签面还要读它）⇒ 这里只改 `chat show` 的出口；
+//   · `--with-evidence` 才逐字显示（原样、不缺不少）；
+//   · **正文一字不动**：只整行剔除取证头，其余字节（`rc=0` / `--- stdout ---` 段 / 正文）原样保留；
+//     没有取证头时返回原串（`dropped==0` ⇒ 旧输出逐字节一致，零行为差）。
+
+// chatIsEvidenceHeaderLine —— 这一「行」是不是取证头（`[EXEC …]` / `[SIG …]`）？
+//
+// ★ 判法刻意**窄**：`[EXEC` / `[SIG` 之后必须紧跟空白、`]`、`:`、`=` 或整行结束 —— 正文里
+// `[EXECUTABLE] …` / `[SIGMA] …` 这一类**不是**取证头，一个字节都不许动。
+func chatIsEvidenceHeaderLine(seg string) bool {
+	t := strings.TrimSpace(seg)
+	for _, p := range []string{"[EXEC", "[SIG"} {
+		if !strings.HasPrefix(t, p) {
+			continue
+		}
+		rest := t[len(p):]
+		if rest == "" {
+			return true
+		}
+		switch rest[0] {
+		case ' ', ']', ':', '=':
+			return true
+		}
+	}
+	return false
+}
+
+// chatStripEvidenceHeaders —— 把 `[EXEC …]` / `[SIG …]` 两种取证头**整行**去掉（`keep=true` 原样返回）。
+//
+// ★ 「行」有**两种**分隔形态，必须都认（实测两种同时存在于同一会话）：
+//   - 真换行 —— 助手正文里转抄的回执段；
+//   - **字面两字符 `\n`** —— 工具回包落库的形态是
+//     `[成功·N字] <tool_response>\n{"name": "zerg", "content": "rc=0\n[EXEC …]\n[SIG] …\n--- stdout ---\n…"}`，
+//     内层换行是 **JSON 转义**（反斜杠 + n），整条消息里真换行只有 `<tool_response>` 前后两处
+//     ⇒ 只按真换行切，这些行根本切不出来 —— 那正是「默认档滤不掉」的成因。
+//
+// 返回（过滤后的串, 去掉的行数）。分隔符随**被保留**的那些行原样带走：中间行被剔掉不会留下空行。
+func chatStripEvidenceHeaders(s string, keep bool) (string, int) {
+	if keep || s == "" {
+		return s, 0
+	}
+	type segT struct{ text, sep string }
+	segs := make([]segT, 0, 16)
+	for i := 0; ; {
+		j := i
+		sep := ""
+		for j < len(s) {
+			if s[j] == '\n' {
+				sep = "\n"
+				break
+			}
+			if s[j] == '\\' && j+1 < len(s) && s[j+1] == 'n' {
+				sep = `\n`
+				break
+			}
+			j++
+		}
+		segs = append(segs, segT{text: s[i:j], sep: sep})
+		if sep == "" {
+			break
+		}
+		i = j + len(sep)
+	}
+	keepSeg := make([]bool, len(segs))
+	dropped := 0
+	for k, sg := range segs {
+		keepSeg[k] = !chatIsEvidenceHeaderLine(sg.text)
+		if !keepSeg[k] {
+			dropped++
+		}
+	}
+	if dropped == 0 {
+		return s, 0 // ★ 无取证头 ⇒ 原串返回（旧输出逐字节一致，✗ 不重排、✗ 不换行）
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for k, sg := range segs {
+		if !keepSeg[k] {
+			continue
+		}
+		b.WriteString(sg.text)
+		hasLater := false
+		for m := k + 1; m < len(segs); m++ {
+			if keepSeg[m] {
+				hasLater = true
+				break
+			}
+		}
+		if hasLater {
+			b.WriteString(sg.sep)
+		}
+	}
+	return b.String(), dropped
 }
 
 // chatShowResumeCmd —— 截断后**可复制的下一条命令**（`truncated_detail.resume` 的唯一真源）。
@@ -1734,9 +1909,11 @@ func chatSendHostCheck(host, model string) (known, ok bool, canon string, hostsW
 
 // chatSendHostModelGate —— `--host` ＋ 模型名的**唯一**判词出口（`--new` 与续话两条路共用）。
 //
-// 退码：表读不到 ⇒ 8（不给结论）· 该机没装 ⇒ 1（点名机器与模型，并列出确有它的机器）。
-// ★ 文案里逐字写「不静默换机」—— 让脚本也能一眼认出这不是路由噪音。
-func chatSendHostModelGate(inv *invocation, stderr io.Writer, host, model string) int {
+// 退码：表读不到 ⇒ 8（不给结论）· 该机没装且**没有显式 fallback** ⇒ 1（点名机器与模型，列出确有它的机器）。
+// ★ 缺省文案里逐字写「不静默换机」—— 让脚本也能一眼认出这不是路由噪音；`--on-missing fallback`
+// 档不是"放行不管"：仍在**发请求之前**把「该机没装、别处有谁」写到 stderr（换机原因的第二手证据），
+// 真正的换机决定交给网关（只有它能看见实测驻留）。
+func chatSendHostModelGate(inv *invocation, stderr io.Writer, host, model, onMissing string) int {
 	_, ok, canon, hostsWith, _, herr := chatSendHostCheck(host, model)
 	if herr != nil {
 		return chatReportErr(inv, stderr, "blocked", "fleet_unreadable",
@@ -1746,14 +1923,50 @@ func chatSendHostModelGate(inv *invocation, stderr io.Writer, host, model string
 	if ok {
 		return exitOK
 	}
+	with := "路由表里没有任何机器声明它（看 `zerg model ls`）"
+	if len(hostsWith) > 0 {
+		with = fmt.Sprintf("装载它的机器：%s", strings.Join(hostsWith, ", "))
+	}
+	if onMissing == "fallback" {
+		fmt.Fprintf(stderr, "%s: `--host %s` 上没有模型 %q（%s）⇒ 按 `--on-missing fallback` 交网关按**实测驻留**换机；别处也无驻留则仍 fail-closed 点名\n",
+			progName, host, canon, with)
+		return exitOK
+	}
 	msg := fmt.Sprintf("`--host %s`：模型 %q 在这台上**没有装载**（路由表 models: 里 %s 不是它的候选机）", host, canon, host)
 	if len(hostsWith) > 0 {
-		msg += fmt.Sprintf("；装载它的机器：%s（要换机请显式改 `--host`）", strings.Join(hostsWith, ", "))
+		msg += fmt.Sprintf("；装载它的机器：%s（要换机请显式改 `--host`，或加 `--on-missing fallback`）", strings.Join(hostsWith, ", "))
 	} else {
 		msg += "；路由表里没有任何机器声明它（看 `zerg model ls`）"
 	}
 	msg += " ⇒ ✗ 不静默换机（本轮一个请求都没发）"
 	return chatReportErr(inv, stderr, "failed", "host_model_unavailable", msg, exitCodeOf("failed"))
+}
+
+// chatSendEchoPinFallback —— `--on-missing fallback` 的**人面回执**：写明「因何换机」。
+//
+// 唯一凭据是 `done.served_host`（服务端回报的**实际**应答机），✗ 不拿推断凑：
+//
+//	· served_host 缺席（旧主控 / 中断档没给）⇒ 只说"意图已送达、换没换无法下结论"（不编一个"已换机"）
+//	· served_host == 钉的机         ⇒ 该机可用，未换机
+//	· served_host != 钉的机         ⇒ 换机，逐字点名「哪台缺、因何、改由谁答」
+func chatSendEchoPinFallback(stderr io.Writer, host, model, onMissing string, turn *chatTurn) {
+	if onMissing != "fallback" || host == "" || turn == nil {
+		return
+	}
+	what := "目标模型"
+	if m := strings.TrimSpace(model); m != "" {
+		what = fmt.Sprintf("「模型 %q」", m)
+	}
+	served := strings.TrimSpace(turn.ServedHost)
+	switch {
+	case served == "":
+		fmt.Fprintf(stderr, "%s: ⚠️ 本轮 `--on-missing fallback` 已随请求送达，但服务端没回 `served_host` ⇒ 换没换机本端不下结论（要查请看 `zerg core log` 的 route_pin 行）\n", progName)
+	case served == host:
+		fmt.Fprintf(stderr, "%s: ✅ 本轮未换机：%s 在 `--host %s` 上可用（served_host=%s）\n", progName, what, host, served)
+	default:
+		fmt.Fprintf(stderr, "%s: ↩️ 换机说明：`--host %s` 上%s没有可用驻留（未装载/未驻留）⇒ 按 `--on-missing fallback` 改由 %s 应答（served_host=%s）\n",
+			progName, host, what, served, served)
+	}
 }
 
 // chatModelTimeCell —— 会话时间戳 → RFC3339（服务端给的是 float 秒；✗ 只认 int 的旧格式化会原样吐小数）。

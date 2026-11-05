@@ -13,8 +13,10 @@
 //
 // 命中即用时**不豁免**的两条（照既有红线）：
 //
-//	· **目标机必须是该模型的候选**：不是 ⇒ fail-closed（`model X has no candidate on host Y`），
-//	  **绝不悄悄回默认择优** —— 那正好是「钉住等于没钉」的静默降级。
+//	· **目标机必须是该模型的候选**：不是 ⇒ 缺省 fail-closed（`model X has no candidate on host Y`），
+//	  **绝不悄悄回默认择优** —— 那正好是「钉住等于没钉」的静默降级。★ 唯一的例外是**显式**
+//	  `--on-missing fallback`（本轮请求头 `X-Zerg-Pin-Missing: fallback`）且别处确有 resident 证据：
+//	  那条路会换机并在日志/回执里点名「因何换机」；缺省仍是 fail-closed。
 //	· **能力硬门照走**（`gateRoute`）：与 DS4 让位那条强制本机路径**同一口径**
 //	  （「绝不因让位而静默降级」的原文见 `capability_gate.go` 文件头）。
 //
@@ -47,6 +49,12 @@ import (
 // 为什么用头而不是参数：头是**请求级**的（同一条连接上的下一次请求不会继承别人的意图），
 // 且**不碰任何配置文件、不落任何盘** ⇒ 「偶尔的要求」天然是「偶尔的」。
 const machineHeaderName = "X-Zerg-Machine"
+
+// pinMissingHeaderName —— 「钉住的机器没有该模型时怎么办」这一枚**本轮**意图（零落盘）。
+//
+// 取值闭集：空（= 缺省 fail-closed）/ `fail` / `fallback`。它只在与 `X-Zerg-Machine` 同时出现时
+// 有意义（没有钉机就无所谓"钉住那台缺模型"）。命令面写它的是 `chat send --on-missing fallback`。
+const pinMissingHeaderName = "X-Zerg-Pin-Missing"
 
 // routePinStore —— 覆盖表的**只读**视图，按 (`mtime`, `size`) **热读**。
 //
@@ -127,14 +135,34 @@ func machineHeaderOf(r *http.Request) string {
 	return strings.TrimSpace(r.Header.Get(machineHeaderName))
 }
 
+// pinMissingOf —— 本轮「钉机缺模型怎么办」的显式意图。只有逐字 `fallback` 才生效，
+// 其余（含空、`fail`、拼错的值）一律按缺省 fail-closed —— 服务端**不猜**调用方想不想换机。
+// 为什么不在这一层对坏值报错：坏值在命令面就退 2（`--on-missing` 只认 fail|fallback），
+// 走到网关的请求已经过那一关；这里再报错只会把「旧客户端/别的调用方」的请求打成 500。
+func pinMissingOf(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if v := strings.ToLower(strings.TrimSpace(r.Header.Get(pinMissingHeaderName))); v == "fallback" {
+		return "fallback"
+	}
+	return ""
+}
+
 // pickRouteForRequest —— 带**请求头**那一档的唯一入口。
 //
 // 头不给（99.9% 的请求）⇒ **逐字**走 `pickRoute`（于是「不钉时行为与今天逐字一致」这条铁律
 // 在这一层就已经成立：多出来的只是一次字符串为空判断）。
 // 头给了 ⇒ 命中即用（先于覆盖表 —— 「本次请求的意图」比「表里的长期意图」更具体）。
 func (g *Gateway) pickRouteForRequest(model, headerMachine, sessionID, prompt string, required ...string) (*RouteResult, error) {
+	return g.pickRouteForRequestMode(model, headerMachine, "", sessionID, prompt, required...)
+}
+
+// pickRouteForRequestMode —— 同上，外加**本轮**的「钉机缺模型怎么办」（空 = 缺省 fail-closed）。
+// 旧入口原样保留（签名一字未动）：不带这一枚意图的调用面行为逐字不变。
+func (g *Gateway) pickRouteForRequestMode(model, headerMachine, missingMode, sessionID, prompt string, required ...string) (*RouteResult, error) {
 	if m := strings.TrimSpace(headerMachine); m != "" {
-		return g.routeToPinned(model, m, "请求头 "+machineHeaderName, required)
+		return g.routeToPinned(model, m, "请求头 "+machineHeaderName, missingMode, required)
 	}
 	// 默认规则那一档：**补一行落点日志**（2026-09-25）。
 	//
@@ -163,7 +191,7 @@ func (g *Gateway) pickRouteForRequest(model, headerMachine, sessionID, prompt st
 //	③ 能力硬门照走 —— 拦下 ⇒ fail-closed（**不豁免**）；
 //	④ 组装 RouteResult（URL/端口取自 `fleetNode`，与既有的会话粘性那条同形）；
 //	⑤ 熔断/心跳两枚信号**只记不判**（命中即用的代价，写在日志里让它看得见）。
-func (g *Gateway) routeToPinned(model, machine, source string, required []string) (*RouteResult, error) {
+func (g *Gateway) routeToPinned(model, machine, source, missingMode string, required []string) (*RouteResult, error) {
 	canon := model
 	if g.currentConfig() != nil {
 		if _, ok := g.currentConfig().Models[canon]; !ok {
@@ -172,6 +200,9 @@ func (g *Gateway) routeToPinned(model, machine, source string, required []string
 			}
 		}
 	}
+	// 本轮「缺模型怎么办」：显式 `--on-missing fallback` 或进程级 env 任一成立即放行回落。
+	// 判定放在最前面 —— 「该机连候选都没有」与「声明有但没驻留」两条路走同一套口径。
+	fallbackOn, fallbackWhy := pinFallbackAllowed(missingMode)
 	candidates, ok := g.currentConfig().Models[canon]
 	if !ok {
 		return nil, fmt.Errorf("显式指定机器（%s）：模型 %s 不在路由表里 ⇒ 不给结论也不换机器", source, model)
@@ -184,6 +215,16 @@ func (g *Gateway) routeToPinned(model, machine, source string, required []string
 		}
 	}
 	if cand == nil {
+		// ★ 2026-11-05（任务「--host 缺模型时自动回落没做」）：`--host` 点名的那台**压根不是**
+		//   这个模型的候选时，旧行为是一律 fail-closed（连"别处有没有"都不看）。显式 fallback 档下
+		//   改成「只看实测驻留」：别处确有 resident 证据 ⇒ 落到那台并点名原因；没有 ⇒ 仍 fail-closed。
+		if fallbackOn {
+			if warmHost, warmWhy := g.warmCandidateFor(canon, machine); warmHost != "" {
+				log.Printf("↩️ route_pin: model=%s pin=%s 该机无此模型（不是候选）⇒ 按 %s 回落到 %s（%s）",
+					canon, machine, fallbackWhy, warmHost, warmWhy)
+				return g.routeToWarmCandidate(canon, warmHost, source, required)
+			}
+		}
 		return nil, fmt.Errorf("显式指定机器（%s）：模型 %s 在 %s 上没有候选 ⇒ **不悄悄回默认择优**（要么改指一台候选机，要么撒掉这条）",
 			source, canon, machine)
 	}
@@ -193,24 +234,29 @@ func (g *Gateway) routeToPinned(model, machine, source string, required []string
 	// 驻留全 vanished），命中即用不能再无条件直打。判据一律取**心跳里读得出的证据**：
 	//   evResident（resident[] 实测驻留）      ⇒ 放行（真值）
 	//   evDeclared 且机群里没有更热的候选      ⇒ 放行（允许冷启，与旧行为一致）
-	//   evDeclared 且别处有驻留                ⇒ 默认 fail-closed；开关 ZERG_ROUTE_PIN_UNAVAILABLE=fallback 才回落
-	//   evAbsent（心跳里根本没这个模型）        ⇒ 一律 fail-closed（冷启也起不来）
+	//   evDeclared 且别处有驻留                ⇒ 默认 fail-closed；显式 fallback（本轮头 / env）才回落
+	//   evAbsent（心跳里根本没这个模型）        ⇒ 默认 fail-closed；显式 fallback 且有驻留 ⇒ 回落
 	//   evUnknown（没心跳快照，判不了）         ⇒ 放行（不拿"不知道"当"没有"，旧行为）
 	ev, why := modelEvidenceOf(g.snapshotFor(machine), canon, cand.File)
 	warmHost, warmWhy := g.warmCandidateFor(canon, machine)
 	switch ev {
 	case evAbsent:
+		if fallbackOn && warmHost != "" {
+			log.Printf("↩️ route_pin: model=%s pin=%s evidence=absent（%s）⇒ 按 %s 回落到 %s（%s）",
+				canon, machine, why, fallbackWhy, warmHost, warmWhy)
+			return g.routeToWarmCandidate(canon, warmHost, source, required)
+		}
 		log.Printf("⛔ route_pin: model=%s pin=%s evidence=%s reason=%s ⇒ fail-closed（不直打）", canon, machine, ev, why)
 		return nil, &PinModelUnavailableError{Model: canon, Machine: machine, Source: source, Evidence: why, WarmHost: warmHost}
 	case evDeclared:
 		if warmHost != "" {
-			if !pinUnavailableFallbackEnabled() {
-				log.Printf("⛔ route_pin: model=%s pin=%s evidence=declared（%s）但 %s 有驻留（%s）⇒ fail-closed（%s=fail；要回落设 fallback）",
+			if !fallbackOn {
+				log.Printf("⛔ route_pin: model=%s pin=%s evidence=declared（%s）但 %s 有驻留（%s）⇒ fail-closed（缺省 fail；要回落给 `--on-missing fallback` 或设 %s=fallback）",
 					canon, machine, why, warmHost, warmWhy, pinUnavailableEnv)
 				return nil, &PinModelUnavailableError{Model: canon, Machine: machine, Source: source, Evidence: why, WarmHost: warmHost}
 			}
-			log.Printf("↩️ route_pin: model=%s pin=%s evidence=declared 未驻留，按开关 %s=fallback 回落到 %s（%s）",
-				canon, machine, pinUnavailableEnv, warmHost, warmWhy)
+			log.Printf("↩️ route_pin: model=%s pin=%s evidence=declared 未驻留，按 %s 回落到 %s（%s）",
+				canon, machine, fallbackWhy, warmHost, warmWhy)
 			return g.routeToWarmCandidate(canon, warmHost, source, required)
 		}
 		log.Printf("🔒 route_pin: model=%s pin=%s evidence=declared（%s）—— 机群内无更热候选 ⇒ 允许冷启（旧行为）",
@@ -279,12 +325,14 @@ func (e *PinModelUnavailableError) Error() string {
 // Code 给调度器/调用方一个稳定判据（与 classifyRouteError 返回的 code 一致）。
 func (e *PinModelUnavailableError) Code() string { return "route_pin_model_unavailable" }
 
-// pinUnavailableEnv —— pin 目标机没有模型时的处置开关。
+// pinUnavailableEnv —— pin 目标机没有模型时的**进程级**处置开关（命令行还有**本轮**那一枚
+// `chat send --on-missing fallback`，两者同义、同一判词 `pinFallbackAllowed`）。
 //
 //	缺省 / fail  ⇒ fail-closed：返回 route_pin_model_unavailable（503），绝不静默换机
-//	fallback     ⇒ 仅当目标机「声明有、未驻留」且**别处确有驻留**时回落到那台（并打日志）
+//	fallback     ⇒ 仅当目标机缺该模型、且**别处确有驻留**时回落到那台（并打日志点名原因）
 //
-// 硬拒绝（evAbsent：心跳里根本没这个模型）不受开关影响——冷启也起不来，换机也没有意义。
+// 硬拒绝（evAbsent：心跳里根本没这个模型）**也**受这一判词约束：只有显式 fallback 且别处确有
+// resident 时才回落；缺省仍 fail-closed（不拿"别处也许行"当理由）。
 const pinUnavailableEnv = "ZERG_ROUTE_PIN_UNAVAILABLE"
 
 func pinUnavailableFallbackEnabled() bool {
@@ -293,6 +341,20 @@ func pinUnavailableFallbackEnabled() bool {
 		return true
 	}
 	return false
+}
+
+// pinFallbackAllowed —— 两条来源合成的唯一判词：本轮头（`--on-missing fallback`）优先，
+// 其次进程级 env。返回「是否回落」与「凭什么回落」（回显/日志逐字用它，不写"开关"糊过去）。
+//
+// ★ 缺省（两者都没给）⇒ (false, "") ⇒ fail-closed —— 这是本条的负控面，测试钉死。
+func pinFallbackAllowed(missingMode string) (bool, string) {
+	if strings.EqualFold(strings.TrimSpace(missingMode), "fallback") {
+		return true, "`--on-missing fallback`"
+	}
+	if pinUnavailableFallbackEnabled() {
+		return true, pinUnavailableEnv + "=fallback"
+	}
+	return false, ""
 }
 
 // routeToWarmCandidate —— 开关打开时的回落：落到**确有驻留**的那台（能力硬门照走）。

@@ -4153,6 +4153,40 @@
       "probe": "live",
       "reason": "",
       "waiver": ""
+    },
+    {
+      "path": "approve signoff",
+      "danger": "D2",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [
+        "state"
+      ],
+      "write_kind": "artifact",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "exempt",
+      "reason": "只读面（不带目标）列账 ⇒ 沙箱探针代表不了默认档；写面缺 --yes fail-closed 2",
+      "waiver": ""
+    },
+    {
+      "path": "approve waiver",
+      "danger": "D2",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [
+        "state"
+      ],
+      "write_kind": "artifact",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "exempt",
+      "reason": "只读面（不带目标）列账 ⇒ 沙箱探针代表不了默认档；写面缺 --yes fail-closed 2",
+      "waiver": ""
     }
   ],
   "id": "write-inventory.v1",

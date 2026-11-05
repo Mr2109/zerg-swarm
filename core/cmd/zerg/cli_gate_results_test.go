@@ -260,7 +260,8 @@ func TestGateResultsStatesAndUnknownStatus(t *testing.T) {
 func TestGateResultsLastPicksNewest(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("TMPDIR", base)
-	t.Setenv("ZERG_GATE_RUN_ROOTS", "") // 隔离：只扫本用例这一根，别去碰真机 /var/folders（GAP-20261004-05）
+	t.Setenv("ZERG_GATE_RUN_ROOTS", "")           // 隔离：只扫本用例这一根，别去碰真机 /var/folders（GAP-20261004-05）
+	t.Setenv("ZERG_GATE_LANE_ROOTS", t.TempDir()) // 隔离车道面（2026-11-05：默认面已含 lanes/*/tmp）
 	old := filepath.Join(base, "zerg-gates-20260101-000000")
 	uns := filepath.Join(base, "zerg-gates-20260202-000000") // 没有 results.tsv ⇒ 不是「一趟」
 	newer := filepath.Join(base, "zerg-gates-20260303-000000")
@@ -328,8 +329,9 @@ func TestGateResultsIsReadOnly(t *testing.T) {
 // 负控有牙：把加宽根去掉（回落单根）⇒ 只会看见 base 那趟（本用例里 base 为空 ⇒ 退 8）；本用例断言取到 other 那趟。
 func TestGateResultsLastScansAllRunRoots(t *testing.T) {
 	base, other := t.TempDir(), t.TempDir()
-	t.Setenv("TMPDIR", base)               // 主根：本进程 `$TMPDIR`
-	t.Setenv("ZERG_GATE_RUN_ROOTS", other) // 加宽根：另一支 TMPDIR（模拟门进程的根）
+	t.Setenv("TMPDIR", base)                      // 主根：本进程 `$TMPDIR`
+	t.Setenv("ZERG_GATE_RUN_ROOTS", other)        // 加宽根：另一支 TMPDIR（模拟门进程的根）
+	t.Setenv("ZERG_GATE_LANE_ROOTS", t.TempDir()) // 隔离车道面（真机 1829 条车道不许漏进来）
 	mk := func(root, name string) string {
 		d := filepath.Join(root, name)
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -361,5 +363,101 @@ func TestGateResultsLastScansAllRunRoots(t *testing.T) {
 	}
 	if !strings.Contains(out, "FAIL 1") {
 		t.Errorf("取到的应当是那份 FAIL 的：\n%s", out)
+	}
+}
+
+// ⑨ 车道趟根（2026-11-05 · 盲区）：子代理/车道把 `$TMPDIR` 落在 `<家>/.hermes/cache/lanes/<lane>/tmp`
+// ⇒ 门在**别的车道**里跑出来的那一趟，默认面必须看得见。判据四件：
+//
+//	① 主根与车道根**各造一趟** ⇒ `--last` 取 results.tsv mtime 最新那份（不按根的顺序）；
+//	② 两趟对调 mtime ⇒ 取另一份（证明确实按 mtime，不是碰巧主根优先 / 车道优先）；
+//	③ **有界**：车道内再深一层（`<lane>/deep/tmp/zerg-gates-*`）与没有 `tmp` 的半截车道都不许算
+//	   —— 只认 `<lane>/tmp` 这一层，且扫不动的目录静默跳（不许把整趟判成「读不动」）；
+//	④ 一趟都没有 ⇒ 8 + 明说「读不到那一趟」，✗ 不许吐「全绿」。
+func TestGateResultsLastScansLaneRoots(t *testing.T) {
+	base, lanes := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", base)                // 主根（模拟查询进程自己的车道）
+	t.Setenv("ZERG_GATE_RUN_ROOTS", "")     // 关掉 /tmp ＋ /var/folders 那两面（真机残留不许漏进来）
+	t.Setenv("ZERG_GATE_LANE_ROOTS", lanes) // 车道父目录：`<lanes>/<lane>/tmp`
+
+	mkRun := func(dir, status string, mt time.Time) string {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		log := filepath.Join(dir, "00-step.log")
+		if err := os.WriteFile(log, []byte("合成日志\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		tsv := filepath.Join(dir, gateResultsTSVName)
+		if err := os.WriteFile(tsv, []byte(status+"	"+filepath.Base(dir)+"	0	0s	"+log+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(tsv, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	now := time.Now()
+	mainRun := mkRun(filepath.Join(base, "zerg-gates-20260101-000000"), "PASS", now.Add(-2*time.Hour))
+	laneRun := mkRun(filepath.Join(lanes, "laneA", "tmp", "zerg-gates-20260303-000000"), "FAIL", now.Add(-time.Hour))
+	// ③ 有界负控：车道内**再深一层**的趟（mtime 最新）不算 —— 只认 `<lane>/tmp`。
+	mkRun(filepath.Join(lanes, "laneC", "deep", "tmp", "zerg-gates-20260909-000000"), "FAIL", now)
+	// ③ 半截车道（没有 tmp）：扫不到就静默跳。
+	if err := os.MkdirAll(filepath.Join(lanes, "laneB"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// ① 车道那趟最新 ⇒ 取车道那趟（修前：只扫主根 ⇒ 只会看见 20260101 那趟）。
+	rc, out, errb := runZergRepo(t, resultsRepo(t), "gate", "results", "--last")
+	if rc != 0 {
+		t.Fatalf("`--last` ⇒ 0，得到 %d · stderr=%s", rc, errb)
+	}
+	if !strings.Contains(out, "zerg-gates-20260303-000000") || !strings.Contains(out, "FAIL 1") {
+		t.Fatalf("`--last` 要扫到**车道趟根**里那趟最新的（20260303 · FAIL）—— 漏了车道面就是修前那个盲区：\n%s", out)
+	}
+	if strings.Contains(out, "20260909") {
+		t.Errorf("车道内深一层的趟不许算（只扫 `<lane>/tmp` 一层）：\n%s", out)
+	}
+	_, jout, _ := runZergRepo(t, resultsRepo(t), "gate", "results", "--last", "--json", "source")
+	var jdoc struct {
+		Meta struct {
+			RunDir      string `json:"run_dir"`
+			RunsScanned int    `json:"runs_scanned"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal([]byte(jout), &jdoc); err != nil {
+		t.Fatalf("解不动：%v · %q", err, jout)
+	}
+	if jdoc.Meta.RunDir != laneRun {
+		t.Errorf("`meta.run_dir` = %q（要车道那趟 %q）", jdoc.Meta.RunDir, laneRun)
+	}
+	if jdoc.Meta.RunsScanned < 2 {
+		t.Errorf("`runs_scanned` = %d（主根与车道根两趟都该在扫面里）", jdoc.Meta.RunsScanned)
+	}
+
+	// ② 对调 mtime ⇒ 取另一份（按 mtime，不按根的顺序）。
+	if err := os.Chtimes(filepath.Join(laneRun, gateResultsTSVName), now.Add(-3*time.Hour), now.Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(mainRun, gateResultsTSVName), now, now); err != nil {
+		t.Fatal(err)
+	}
+	rc2, out2, errb2 := runZergRepo(t, resultsRepo(t), "gate", "results", "--last")
+	if rc2 != 0 || !strings.Contains(out2, "zerg-gates-20260101-000000") || !strings.Contains(out2, "PASS 1") {
+		t.Fatalf("两趟对调 mtime 后要取主根那趟（20260101 · PASS）：rc=%d stderr=%s\n%s", rc2, errb2, out2)
+	}
+
+	// ④ 一趟都没有 ⇒ 8 + 「读不到那一趟」＋ stdout 空白（✗ 不许吐半份四数当绿）。
+	for _, d := range []string{mainRun, laneRun, filepath.Join(lanes, "laneC")} {
+		if err := os.RemoveAll(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rc3, out3, errb3 := runZergRepo(t, resultsRepo(t), "gate", "results", "--last")
+	if rc3 != 8 || !strings.Contains(errb3, "读不到那一趟") {
+		t.Fatalf("无任何趟 ⇒ 8 + 明说读不到，得到 %d · stderr=%q", rc3, errb3)
+	}
+	if out3 != "" || strings.Contains(out3, "PASS 0") || strings.Contains(out3, "全绿") {
+		t.Errorf("没有那一趟时不许吐四数/「全绿」：%q", out3)
 	}
 }

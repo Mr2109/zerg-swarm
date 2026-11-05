@@ -661,6 +661,19 @@ func (h *ChatHandlers) ListMessages(w http.ResponseWriter, r *http.Request) {
 	writeChatJSON(w, http.StatusOK, map[string]any{"messages": msgs})
 }
 
+// chatOnMissingMode —— `on_missing` 的唯一归一/校验（命令面已退 2；这里是服务端兜底）。
+//
+// 闭集：""（= 缺省 fail-closed）/ "fail" / "fallback"。★ 坏值一律报错，**不降级成缺省** ——
+// 把拼错的值当 fallback 就成了未授权的换机；当 fail 又会悄悄改变调用方本意。
+func chatOnMissingMode(raw string) (string, error) {
+	m := strings.ToLower(strings.TrimSpace(raw))
+	switch m {
+	case "", "fail", "fallback":
+		return m, nil
+	}
+	return "", fmt.Errorf("on_missing 只认 fail|fallback（缺省 fail），实得 %q", raw)
+}
+
 // chatDonePayload — 收尾帧（`done`）载荷。
 //
 // ★ GAP-20261017-17：`content` / `reasoning` 取**落库同一份**（即 `stripReasoningFromContent` 的产物），
@@ -1232,6 +1245,10 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		// Machine —— GAP-20261026-01：本轮钉哪台机（`chat send --host`）。空 = 按会话记录 `se.Machine`。
 		// ★ 只作用于**本轮**（随包 `X-Zerg-Machine`），✗ 不写会话记录 —— 一次性的意图就该一次性。
 		Machine string `json:"machine"`
+		// OnMissing —— 钉机「该机没有这个模型」时的**本轮**处置（`chat send --on-missing`）。
+		// 闭集：""/"fail"（缺省 · fail-closed）/ "fallback"（换到确有驻留的那台，回执点名原因）。
+		// ★ 坏值在服务端也拒（400）：命令面已退 2，但别的调用方不该把网关切到未定义态。
+		OnMissing string `json:"on_missing"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Content) == "" {
 		writeChatError(w, http.StatusBadRequest, errOrMsg(err, "消息内容为空"))
@@ -1248,6 +1265,17 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	pinMachine := se.Machine
 	if m := strings.TrimSpace(req.Machine); m != "" {
 		pinMachine = m
+	}
+	// ★ 2026-11-05：`--on-missing fail|fallback` —— 只作用于**本轮**，与钉机同生共死：
+	//   没有钉机就没有「钉住那台缺模型」这回事 ⇒ 给处置而不给钉机 = 用法错（400，零副作用）。
+	onMissing, oerr := chatOnMissingMode(req.OnMissing)
+	if oerr != nil {
+		writeChatError(w, http.StatusBadRequest, oerr)
+		return
+	}
+	if onMissing != "" && pinMachine == "" {
+		writeChatError(w, http.StatusBadRequest, errors.New("on_missing 只与 machine 同用（没有钉机就无所谓「该机缺模型」）"))
+		return
 	}
 	// 批次D2(2026-09-10): 会话租约——最前置检查（不落库、不动历史；被拒请求零副作用）
 	if _, loaded := chatSessionBusy.LoadOrStore(id, struct{}{}); loaded {
@@ -1433,7 +1461,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		// 包一层之后必须保留该保护，否则非流式路径直接空指针 panic（2026-09-16 实测事故）。
 		// 第 ① 层（loopcore.callInfer 归一化）已保证内核不再传裸 nil；这里不依赖它 —— 兜底仍判 nil。
 		wrapped := wrapObsDelta(timer, onDelta)
-		ir, ierr := h.infer.InferStream(chat.WithMachine(chat.WithSessionID(ctx, id), pinMachine), model, sysPrompt, m, wrapped, toolsParam)
+		ir, ierr := h.infer.InferStream(chat.WithPinMissing(chat.WithMachine(chat.WithSessionID(ctx, id), pinMachine), onMissing), model, sysPrompt, m, wrapped, toolsParam)
 		if ir != nil {
 			// T1.4 批量几何：把上游响应里的 cache_n/prompt_n/cached_tokens/system_fingerprint…
 			// 写进本轮观测（拿不到 ⇒ ir.Geometry 为 nil ⇒ 字段缺席，不写 0）。

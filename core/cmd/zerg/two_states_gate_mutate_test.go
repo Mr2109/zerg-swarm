@@ -343,13 +343,9 @@ func TestTsmDriverSourcedNotFromJudgePy(t *testing.T) {
 	if tsmMutDriverRel != filepath.Join("scripts", "gates", "two-states-gate-mutate.py") {
 		t.Fatalf("驱动**落点**应是该 py 路径（落点≠源），实 %q", tsmMutDriverRel)
 	}
-	saved, had := os.LookupEnv("ZERG_ZTS_MUT_DRIVER")
+	// ★ t.Setenv 登记原值（Cleanup 还原）＋ os.Unsetenv 真删 —— 原本有值也会被还原。
+	t.Setenv("ZERG_ZTS_MUT_DRIVER", "")
 	os.Unsetenv("ZERG_ZTS_MUT_DRIVER")
-	defer func() {
-		if had {
-			os.Setenv("ZERG_ZTS_MUT_DRIVER", saved)
-		}
-	}()
 	drv := tsmDriverPath()
 	if drv == "" {
 		t.Fatal("驱动源（默认可执行自身）为空")

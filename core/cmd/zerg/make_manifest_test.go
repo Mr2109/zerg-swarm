@@ -172,10 +172,30 @@ func TestMakeManifestNotDirParity(t *testing.T) {
 	mmCheckParityErr(t, root, "", []string{filepath.Join(t.TempDir(), "nope"), "1", "c", "t"}, true)
 }
 
-// TestMakeManifestArgcParity —— 参数个数不对：`print(__doc__)` + rc=64 逐字同。
+// TestMakeManifestArgcParity —— 参数个数不对：`print(__doc__)` 的 stdout/stderr 逐字同；
+// 退码是**已签口径差 ④**：py = `64`（`EX_USAGE` 惯例 · 不在命令面退码表里 · 越出自留区 3–63），
+// Go = `exitUsage`（主表「用法错」`2`）。两半都钉：py 漂走 ⇒ 红（口径差的前提变了），Go 漂回
+// 裸数字 ⇒ 红（命令面契约门 T3 当场会红，这里先钉一次）。
 func TestMakeManifestArgcParity(t *testing.T) {
 	root := mmRepoRootForTest(t)
-	mmCheckParityErr(t, root, "", []string{"only-one"}, true)
+	pyPath := filepath.Join(root, "scripts", "evals", "make-manifest.py")
+	argv := []string{"only-one"}
+	pyOut, pyErr, pyRC := mmRunPy(t, pyPath, argv, true)
+	var goOut, goErr bytes.Buffer
+	goRC := makeManifestRun(root, &goOut, &goErr, argv, true)
+	if pyRC != 64 {
+		t.Fatalf("py 退码变了：%d（口径差 ④ 以 py=64 为前提）", pyRC)
+	}
+	if goRC != exitUsage {
+		t.Fatalf("Go 退码 %d ≠ exitUsage(%d) —— 64 不在命令面退码表里（口径差 ④）", goRC, exitUsage)
+	}
+	if goOut.String() != pyOut {
+		t.Errorf("stdout 不同（py %d 字节 / Go %d 字节）\n--- py ---\n%s\n--- Go ---\n%s",
+			len(pyOut), goOut.Len(), pyOut, goOut.String())
+	}
+	if goErr.String() != pyErr {
+		t.Errorf("stderr 不同\n--- py ---\n%s\n--- Go ---\n%s", pyErr, goErr.String())
+	}
 }
 
 // mmCheckParityErr —— 只对拍「不落 manifest」的那几档（三面逐字）。

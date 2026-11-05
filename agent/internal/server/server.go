@@ -118,6 +118,9 @@ func NewAgent(machine, token string, reg *registry.Registry, backends *backend.M
 
 // NewServer 创建 HTTP 服务器。
 func NewServer(agent *Agent) *Server {
+	// 启动期先把「令牌没配」喊出来（见 auth_token.go）：此后所有请求都会 401，
+	// ✗ 不让进程「看着正常、其实谁都进不来/或旧版谁都进得来」。
+	warnIfTokenUnconfigured(agent)
 	return &Server{agent: agent, events: newEventHub()}
 }
 
@@ -250,8 +253,17 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		// GAP-20261010-16：在飞来源（`/status` 的 request_source 取它，执行期才有）。
 		source: requestSourceOf(r),
 	}
+	// queue-class：档位由**令牌签发时冻结**、上游以 X-Zerg-Class 头带下来；本端队列按它排序
+	// （引擎侧做不了请求级优先 ⇒ 落点只能是这条队列）。缺头 ⇒ cocoon（Q-F）；
+	// 头在但不在三档闭集 ⇒ 400（✗ 静默降档：那会让「人在等」的件悄悄排到后台批量后面）。
+	cls, classErr := inferClassOf(r)
+	if classErr != "" {
+		logx.Warnf("infer", "未知 class⇒400", "class", strings.TrimSpace(r.Header.Get(inferClassHeader)), "from", r.RemoteAddr)
+		http.Error(w, `{"error":"`+classErr+`","hint":"class 只认 interactive / cocoon / batch"}`, http.StatusBadRequest)
+		return
+	}
 	eta := estimateWaitETA(model)
-	if !s.agent.backends.WaitQPush(model, req, eta) {
+	if !s.agent.backends.WaitQPushClass(model, req, eta, cls) {
 		// §5.3 / Q5：队列满 ⇒ **立即** 429（不挂起、不排队），并给出建议重试间隔。
 		logx.Warnf("infer", "队列满⇒429", "model", model, "eta", eta.String())
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfterSeconds(eta)))
@@ -259,7 +271,7 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	logx.Infof("infer", "入队", "model", model, "stream", stream, "from", r.RemoteAddr)
+	logx.Infof("infer", "入队", "model", model, "stream", stream, "class", cls.String(), "from", r.RemoteAddr)
 
 	// 等待结果：**秒数只用于排队期**（排队中没有可观察的推进 ⇒ 时间兜底）；
 	// 一旦 worker 出队开始执行（startedCh 收到信号），就不再计时，执行期活性交看门狗按证据判。
@@ -1125,6 +1137,12 @@ var protocolPaths = map[string]bool{
 
 // checkAuth 检查认证令牌，再对写端点做协议协商（401 先于 400：别把「没令牌」说成「版本不对」）。
 func (s *Server) checkAuth(w http.ResponseWriter, r *http.Request) bool {
+	// fail-closed 第一闸（auth_token.go）：未配置令牌 ⇒ 一律 401，**先于**比对与协议校验。
+	// ✗ 不许改回只比 `token == s.agent.token`：空 == 空 会让无头请求放行（配置面 fail-open）。
+	if s.tokenUnconfigured() {
+		s.denyMissingToken(w, r)
+		return false
+	}
 	token := r.Header.Get("X-Auth-Token")
 	if token != s.agent.token {
 		log.Printf("[server] 认证失败: token mismatch")

@@ -240,16 +240,11 @@ func TestTestFilesNoRawOsSetenv(t *testing.T) {
 }
 
 // cenkTestenvBaseline —— 裸 `os.Setenv` 存量冻结表（件 → 处数）。只许下调，不许新增件。
-// 存量件的共同点：要么在 **没有 `*testing.T` 的 TestMain/init/包级辅助**里（t.Setenv 用不了），
-// 要么要「删掉某个 env」的语义（t.Setenv 只能设不能撤）；改法见各自件里的注释。
+// 存量件的共同点：**全都在没有 `*testing.T` 的 TestMain/init 里**（t.Setenv 用不了；
+// 进程级/包级隔离正是这些件的用途，随进程退出即止）。凡有 `*testing.T` 的点一律 t.Setenv，
+// 「删掉某个 env」这态也用「t.Setenv 登记原值（Cleanup 还原）＋ os.Unsetenv 真删」表达。
 var cenkTestenvBaseline = map[string]int{
-	"cmd/zerg/cli_gate_check_test.go":                 4,
 	"cmd/zerg/cli_gate_run_step_test.go":              1,
-	"cmd/zerg/cli_matrix_test.go":                     1,
-	"cmd/zerg/check_public_tree_selfcheck_test.go":    2,
-	"cmd/zerg/check_wallclock_ratchet_test.go":        1,
-	"cmd/zerg/two_states_gate_mutate_test.go":         1,
-	"cmd/zerg/writeout_probe_test.go":                 4,
 	"internal/api/master_scheduler_test.go":           1,
 	"internal/loopcore/slice_state_isolation_test.go": 1,
 	"internal/policy/slice_state_isolation_test.go":   1,

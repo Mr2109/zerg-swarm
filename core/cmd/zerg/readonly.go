@@ -317,12 +317,22 @@ func cmdAgentLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	// 对齐结论**必须说出口**（✗ 静默补行 —— 否则读者分不清「名册 3 台都在」与「只读到 2 台」）：
 	//   名册读不到 ⇒ 对齐**判不了**（✗ 当 0 台）；名册读了但有台没心跳 ⇒ 点名是哪几台。
+	// ★ 本笔（2026-11-05 · 汇总提到首行）：台数汇总走**第一行 stderr**，且**无论有没有缺心跳都出**
+	//   （与 `gap ls` 的「账内 N 条（本次命中 M 条…）」同口径：计数先于表格字节）。
+	//   为什么：人面表 18 列、机群几十行 ⇒ `zerg agent ls | head -N`（或对话面输出上限）把表尾截掉之后，
+	//   读者只看到半个表，判不了「几台对几台」；汇总若跟在表后或是「有缺才打」，这一态就彻底没有总数。
 	if rosterWhy != "" {
 		fmt.Fprintf(stderr, "%s: 名册读不到（%s）· %s ⇒ 与名册的**逐台对齐判不了**（本面只有心跳 %d 台）\n",
 			progName, rosterPath, rosterWhy, len(ms))
-	} else if len(missing) > 0 {
-		fmt.Fprintf(stderr, "%s: 名册 %d 台 · 心跳 %d 台 · 名册有但无心跳 %d 台（%s）⇒ 已按名册补行（backend_state=%s · 其余格留空「不猜」）\n",
-			progName, len(rosterNames), len(ms), len(missing), strings.Join(missing, " · "), agentNoHeartbeat)
+	} else {
+		tally := fmt.Sprintf("%s: 名册 %d 台 · 心跳 %d 台", progName, len(rosterNames), len(ms))
+		if len(missing) > 0 {
+			tally += fmt.Sprintf(" · 名册有但无心跳 %d 台（%s）⇒ 已按名册补行（backend_state=%s · 其余格留空「不猜」）",
+				len(missing), strings.Join(missing, " · "), agentNoHeartbeat)
+		} else {
+			tally += " · 逐台对齐：全部有心跳"
+		}
+		fmt.Fprintln(stderr, tally)
 	}
 	// ★ 2026-10-10（缺口 `GAP-20261010-29` / `GAP-20261010-06`）：人面列 = **字段面同源**
 	//   （`fieldListOf` 单一真源）。改前这里另写一份硬编 8 格清单 ⇒ 人面看不到机读面（`--json`）

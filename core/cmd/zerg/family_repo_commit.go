@@ -249,6 +249,8 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	//   差任何一条 ⇒ 拒（退码 2）并逐条点名 + 给出该跑的完整真命令。**留痕跳道** = `--allow-stale-gates <理由>`
 	//   （缺理由 ⇒ 拒 2；理由非空 ⇒ 真写一笔审计行，落不下痕也不许跳）。
 	//   ★ 位置在**快速档之前**：闸判的是**别处那一趟**的产物，与本次要不要再跑快速档无关（快速档照旧跑）。
+	// ★ T-06：本笔的计时器（只记账 · 不改判决）—— t0 打在门新鲜度闸之前，gate 段另掐。
+	perf := newCommitPerf("file", len(files))
 	fresRC, fresInfo := gateFreshnessGate(root, "files", inv, stderr)
 	if fresRC != exitOK {
 		return fresRC
@@ -304,44 +306,54 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	// ① 收口：登记已挪进 `materializeInto`（建目录**立刻**登记，覆盖 checkout-index 全程）；
 	//   这里只装**回收**，与改前同一条 `defer removeActiveMaterialized()`（信号面另有一份）。
 	defer removeActiveMaterialized()
-	matRoot, mErr := materializeIndex(root)
-	if mErr != nil {
-		// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
-		//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。
-		if errors.Is(mErr, errMatFillStopped) {
-			return exitInterrupted
+	// ★ 改1（同指纹复用 · 2026-11-05）：fresInfo 已判「同指纹 + 阻断步全 PASS + 结果件在盘」⇒
+	//   本笔**直接引用**那一趟，不重跑快速档；审计写「复用 R-xxxx · 指纹」。复用不成立 ⇒ 现跑（下面这条老路）。
+	reuse := fresInfo.Reuse && fast
+	gtRC := exitOK
+	if reuse {
+		fmt.Fprintf(stderr, "%s: 门禁**复用** %s · 指纹 %s —— 同指纹最近一趟全绿（%s）⇒ 本笔不重跑快速档\n",
+			progName, fresInfo.ReuseID, short16(fresInfo.ReuseFP), fresInfo.ReuseDir)
+	} else {
+		perf.gateStart()
+		matRoot, mErr := materializeIndex(root)
+		if mErr != nil {
+			// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
+			//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。
+			if errors.Is(mErr, errMatFillStopped) {
+				return exitInterrupted
+			}
+			inv.setErr("blocked", "index_materialize_failed", mErr.Error())
+			fmt.Fprintf(stderr, "%s: **物化索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
+			if rc := resetStagedPaths(root, files, stderr); rc != exitOK {
+				fmt.Fprintf(stderr, "%s: ⚠ 索引面复原失败 ⇒ 逐件暂存仍在：%s\n", progName, strings.Join(staged, " · "))
+			}
+			return exitBlocked
 		}
-		inv.setErr("blocked", "index_materialize_failed", mErr.Error())
-		fmt.Fprintf(stderr, "%s: **物化索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
-		if rc := resetStagedPaths(root, files, stderr); rc != exitOK {
-			fmt.Fprintf(stderr, "%s: ⚠ 索引面复原失败 ⇒ 逐件暂存仍在：%s\n", progName, strings.Join(staged, " · "))
+		gtRC, err = runFastGate(root, matRoot, logDir, fast, stderr)
+		if err != nil {
+			inv.setErr("failed", "gate_run_failed", err.Error())
+			fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
+			return exitFail
 		}
-		return exitBlocked
-	}
-	gtRC, err := runFastGate(root, matRoot, logDir, fast, stderr)
-	if err != nil {
-		inv.setErr("failed", "gate_run_failed", err.Error())
-		fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
-		return exitFail
-	}
-	if gtRC != exitOK {
-		// **不给结论 ≠ 绿**：门禁 1（有失败项）/ 2（不给结论）都拦 ⇒ 退码直通；**被拦下 ⇒ 索引面复原**。
-		restored := resetStagedPaths(root, files, stderr) == exitOK
-		if gtRC == exitFail {
-			inv.setErr("failed", "gate_failed", "快速档有失败项")
-		} else {
-			inv.setErr("usage", "gate_blocked", "快速档不给结论")
-		}
-		if !restored {
-			inv.setErr("failed", "unstage_failed", "被拦下但索引面复原失败")
-			fmt.Fprintf(stderr, "%s: **快速档没过（rc=%d · 索引面）⇒ 不提交**（⚠ 索引面复原失败 ⇒ 逐件暂存仍在 · 日志 %s）\n", progName, gtRC, logDir)
+		if gtRC != exitOK {
+			// **不给结论 ≠ 绿**：门禁 1（有失败项）/ 2（不给结论）都拦 ⇒ 退码直通；**被拦下 ⇒ 索引面复原**。
+			restored := resetStagedPaths(root, files, stderr) == exitOK
+			if gtRC == exitFail {
+				inv.setErr("failed", "gate_failed", "快速档有失败项")
+			} else {
+				inv.setErr("usage", "gate_blocked", "快速档不给结论")
+			}
+			if !restored {
+				inv.setErr("failed", "unstage_failed", "被拦下但索引面复原失败")
+				fmt.Fprintf(stderr, "%s: **快速档没过（rc=%d · 索引面）⇒ 不提交**（⚠ 索引面复原失败 ⇒ 逐件暂存仍在 · 日志 %s）\n", progName, gtRC, logDir)
+				return gtRC
+			}
+			fmt.Fprintf(stderr, "%s: **快速档没过（rc=%d · 索引面）⇒ 不提交**（索引面与工作树逐字未动 · 日志 %s）\n", progName, gtRC, logDir)
+			fmt.Fprintf(stderr, "复核：%s gate run --fast --outdir %s\n", progName, logDir)
 			return gtRC
 		}
-		fmt.Fprintf(stderr, "%s: **快速档没过（rc=%d · 索引面）⇒ 不提交**（索引面与工作树逐字未动 · 日志 %s）\n", progName, gtRC, logDir)
-		fmt.Fprintf(stderr, "复核：%s gate run --fast --outdir %s\n", progName, logDir)
-		return gtRC
+		fmt.Fprintf(stderr, "%s: 快速档 rc=0 ✓（**索引面** · 日志 %s）⇒ 放行本次提交\n", progName, logDir)
 	}
-	fmt.Fprintf(stderr, "%s: 快速档 rc=0 ✓（**索引面** · 日志 %s）⇒ 放行本次提交\n", progName, logDir)
 	if p, perr := issuePrecommitPass(root, "", logDir); perr == nil {
 		precommitPassPath = p
 		defer os.Remove(p)
@@ -375,9 +387,19 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		line := commitAuditLine{At: time.Now().Format(time.RFC3339), Event: "commit", By: by, Mode: "file",
 			Only: staged, GateRC: 0, Head: head, Commit: head, AuditPath: auditPath}
 		line.GateStage, line.GateStageNote = commitTierCells(fresInfo)
+		// ★ 改1（只追加）：复用/现跑 · 路径 · 指纹 · （现跑时的）三态判词。
+		line.GateReuse, line.GateReuseRun, line.GateReuseFP, line.GateReuseWhy = commitReuseCells(fresInfo, reuse, logDir)
 		if aerr := appendCommitAudit(auditPath, line); aerr != nil {
 			fmt.Fprintf(stderr, "%s: ⚠ 审计落不下（%s）：%v —— 判决照旧（本行只记账）\n", progName, auditPath, aerr)
 		}
+	}
+	// ★ T-06：性能台账（追加一行 · 落不下只告警 —— 本笔判决/退码一字不动）
+	{
+		gm := "现跑"
+		if reuse {
+			gm = "复用"
+		}
+		writeCommitPerf(stderr, perf.done(head, gm, gtRC, logDir))
 	}
 	tierStage, tierNote := commitTierCells(fresInfo)
 	row := map[string]string{
@@ -1222,6 +1244,43 @@ type commitAuditLine struct {
 	Commit        string   `json:"commit,omitempty"`
 	AuditPath     string   `json:"audit_path"`
 	Note          string   `json:"note,omitempty"`
+
+	// ★ 改1（同指纹复用 · 2026-11-05）**只追加**四格 —— 旧字段一字未改。
+	//   `GateReuse` = `复用` | `现跑`；`GateReuseRun` = 被复用那趟的目录（现跑 ⇒ 本次新趟目录）；
+	//   `GateReuseFP` = 本笔的树指纹；`GateReuseWhy` = 现跑时的三态判词（复用不写）。
+	GateReuse    string `json:"gate_reuse,omitempty"`
+	GateReuseRun string `json:"gate_reuse_run,omitempty"`
+	GateReuseFP  string `json:"gate_reuse_fp,omitempty"`
+	GateReuseWhy string `json:"gate_reuse_why,omitempty"`
+}
+
+// commitReuseCells —— 审计里那四格的**唯一一处**取值（复用/现跑 · 路径 · 指纹 · 判词）。
+//
+//	used=true  ⇒ 复用：路径 = 被引用那一趟，判词留空（复用成立不是「原因」）；
+//	used=false ⇒ 现跑：路径 = 本次新趟目录，判词 = 三态之一（无候选 / 指纹不符 / 该趟有红）。
+func commitReuseCells(info gateFreshnessInfo, used bool, freshDir string) (mode, run, fp, why string) {
+	fp = info.CurFP
+	run = freshDir
+	if used {
+		if info.ReuseDir != "" {
+			run = info.ReuseDir
+		}
+		return "复用", run, fp, ""
+	}
+	if info.ReuseWhy != "" && info.ReuseWhy != gateReuseWhyOK {
+		why = info.ReuseReason()
+	}
+	return "现跑", run, fp, why
+}
+
+// ReuseReason —— 三态判词的一行人话（`ReuseNote` 已自带「无候选/指纹不符/该趟有红」前缀）；没判过 ⇒ 空。
+func (i gateFreshnessInfo) ReuseReason() string {
+	switch i.ReuseWhy {
+	case gateReuseWhyNone, gateReuseWhyFP, gateReuseWhyRed:
+		return i.ReuseNote
+	default:
+		return ""
+	}
 }
 
 // commitAuditPath —— 审计落点（与 `edit_audit.jsonl` 同目录：`<状态目录>/commit_audit.jsonl`）。
@@ -1509,6 +1568,8 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	}
 
 	// ③′ **门新鲜度闸**（缺口 `GAP-20260928-194`）：同默认模式那一处 —— 本闸只管「提交」这一个落地动作。
+	// ★ T-06：本笔的计时器（只记账 · 不改判决）。
+	perf := newCommitPerf("only", len(paths))
 	fresRC, fresInfo := gateFreshnessGate(root, "only", inv, stderr)
 	if fresRC != exitOK {
 		return fresRC
@@ -1539,27 +1600,37 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	}
 	pruneRepoCommitLogDirs(osTempRoot(), logDir) // ★ 有界回收（缺口 `GAP-20261001-58`：清掉过窗口的旧日志目录；本轮目录 keep 不动 · 见件内 helper）
 	defer removeActiveMaterialized()             // ① 收口（登记已在 `materializeInto` 里，覆盖 checkout-index 全程）
-	matRoot, mErr := materializeIndex(root)
-	if mErr != nil {
-		// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
-		//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。
-		if errors.Is(mErr, errMatFillStopped) {
-			return exitInterrupted
+	// ★ 改1（同指纹复用）：同指纹 + 阻断步全 PASS + 结果件在盘 ⇒ 直接引用那一趟，不重跑快速档。
+	reuse := fresInfo.Reuse && !inv.noFast
+	gtRC := exitOK
+	var gtOut string
+	if reuse {
+		fmt.Fprintf(stderr, "%s: 门禁**复用** %s · 指纹 %s —— 同指纹最近一趟全绿（%s）⇒ 本笔不重跑快速档\n",
+			progName, fresInfo.ReuseID, short16(fresInfo.ReuseFP), fresInfo.ReuseDir)
+	} else {
+		perf.gateStart()
+		matRoot, mErr := materializeIndex(root)
+		if mErr != nil {
+			// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
+			//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。
+			if errors.Is(mErr, errMatFillStopped) {
+				return exitInterrupted
+			}
+			inv.setErr("blocked", "index_materialize_failed", mErr.Error())
+			fmt.Fprintf(stderr, "%s: **物化索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
+			if rc := resetStagedPaths(root, matched, stderr); rc != exitOK {
+				fmt.Fprintf(stderr, "%s: ⚠ 索引面复原失败 ⇒ 逐件暂存仍在：%s\n", progName, strings.Join(matched, " · "))
+			}
+			return exitBlocked
 		}
-		inv.setErr("blocked", "index_materialize_failed", mErr.Error())
-		fmt.Fprintf(stderr, "%s: **物化索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
-		if rc := resetStagedPaths(root, matched, stderr); rc != exitOK {
-			fmt.Fprintf(stderr, "%s: ⚠ 索引面复原失败 ⇒ 逐件暂存仍在：%s\n", progName, strings.Join(matched, " · "))
+		gtRC, gtOut, err = runFastGateCapture(root, matRoot, logDir, !inv.noFast)
+		if err != nil {
+			inv.setErr("failed", "gate_run_failed", err.Error())
+			fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
+			return exitFail
 		}
-		return exitBlocked
+		fmt.Fprint(stderr, gtOut)
 	}
-	gtRC, gtOut, err := runFastGateCapture(root, matRoot, logDir, !inv.noFast)
-	if err != nil {
-		inv.setErr("failed", "gate_run_failed", err.Error())
-		fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
-		return exitFail
-	}
-	fmt.Fprint(stderr, gtOut)
 	if gtRC != exitOK {
 		// ★ `GAP-20260927-132` ④（2026-10-06）：豁免的**成立判据**改读 `<logDir>/results.tsv` 的**状态列**
 		//   —— 旧形态是对整段门禁输出做**子串包含**（点任一步名即可豁免整趟，且 FAIL / BLOCKED 一视同仁）。
@@ -1704,6 +1775,8 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	line := commitAuditLine{At: time.Now().Format(time.RFC3339), Event: "commit", By: by, Mode: "only",
 		Only: paths, Excluded: excluded, GateRC: gtRC, Head: head, Commit: head, AuditPath: auditPath}
 	line.GateStage, line.GateStageNote = commitTierCells(fresInfo)
+	// ★ 改1（只追加）：复用/现跑 · 路径 · 指纹 · （现跑时的）三态判词。
+	line.GateReuse, line.GateReuseRun, line.GateReuseFP, line.GateReuseWhy = commitReuseCells(fresInfo, reuse, logDir)
 	if len(waive) > 0 {
 		line.Waive, line.Reason = waive, reason
 	}
@@ -1724,6 +1797,12 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	// ★ 「轮 = 一笔提交」：一笔提交落一页回执（缺口 `GAP-20261005-16`）—— 只在本笔真落地时写。
 	if rc == exitOK {
 		writeCommitReceipt(message, head, "only", paths, by, stderr)
+		// ★ T-06：性能台账（只记真落地的这笔 · 落不下只告警 · 退码一字不动）
+		gm := "现跑"
+		if reuse {
+			gm = "复用"
+		}
+		writeCommitPerf(stderr, perf.done(head, gm, gtRC, logDir))
 	}
 
 	// ⑧ 被排除件那一片：**显式逐条**（不是「我们跳过了」；`N=0` 也写口径，不许沉默）
@@ -1892,6 +1971,8 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	}
 
 	// ⑤′ **门新鲜度闸**（缺口 `GAP-20260928-194`）：同另两模式同一处 —— 本闸只管「提交」这一个落地动作。
+	// ★ T-06：本笔的计时器（只记账 · 不改判决）。
+	perf := newCommitPerf("removed", len(paths))
 	fresRC, fresInfo := gateFreshnessGate(root, "removed", inv, stderr)
 	if fresRC != exitOK {
 		return fresRC
@@ -1919,6 +2000,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 		return exitFail
 	}
 	// ⑦ 物化**临时索引** + 跑快速档（闸取**本次要落的内容面** = 临时索引；与缺省/`--only` 两模式同源）
+	perf.gateStart()
 	matRoot, mErr := materializeTempIndex(root, tmpIndex)
 	if mErr != nil {
 		// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
@@ -1995,6 +2077,10 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	line := commitAuditLine{At: time.Now().Format(time.RFC3339), Event: "commit", By: by, Mode: "removed",
 		Only: paths, Excluded: excluded, GateRC: gtRC, Head: head, Commit: head, AuditPath: auditPath}
 	line.GateStage, line.GateStageNote = commitTierCells(fresInfo)
+	// ★ 改1（只追加）：本档**一律现跑** —— 判定面是临时索引（HEAD ＋ 删除态），与工作树指纹不同源，
+	//   用工作树上那趟绿结果复用会漏掉「删掉的文件还被谁引用」这一面 ⇒ 结构性不许复用。
+	line.GateReuse, line.GateReuseRun, line.GateReuseFP, _ = commitReuseCells(fresInfo, false, logDir)
+	line.GateReuseWhy = "撤跟踪档（--removed）：判定面 = 临时索引（HEAD ＋ 删除态），与工作树指纹不同源 ⇒ 一律现跑"
 	if rc != exitOK {
 		line.Event, line.Note = "commit_rejected", "提交被拦（rc="+fmt.Sprintf("%d", rc)+"）"
 	}
@@ -2003,6 +2089,8 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	}
 	if rc == exitOK {
 		writeCommitReceipt(message, head, "removed", paths, by, stderr) // 「轮 = 一笔提交」：缺口 `GAP-20261005-16`
+		// ★ T-06：性能台账（本档一律现跑 —— 判定面是临时索引，结构上不许复用 · 落不下只告警）
+		writeCommitPerf(stderr, perf.done(head, "现跑", gtRC, logDir))
 	}
 	fmt.Fprintf(stderr, "%s: %s\n", progName, commitExcludedNote(excluded))
 	for _, e := range excluded {

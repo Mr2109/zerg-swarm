@@ -34,7 +34,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -309,8 +312,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "!! 仓根不是 git 仓 ⇒ 无法核对 build-info.json 身份 ⇒ 拒换件（--only-agentd；在 git 仓内跑，或改用缺省全量档）")
 			return 1
 		}
-		if !archivePrevPiece(root, filepath.Join(root, "bin", "zerg-agentd"), stdout, stderr) {
-			fmt.Fprintln(stderr, "!! 留档失败 ⇒ 拒换件（bin/zerg-agentd 尚未被覆盖，一个字节未动）")
+		if err := archivePrevPiece(root, filepath.Join(root, "bin", "zerg-agentd"), stdout, stderr); err != nil {
+			reportArchiveFailure(root, filepath.Join(root, "bin", "zerg-agentd"), err, stderr)
 			return 1
 		}
 		if rc := goBuild(filepath.Join(root, "agent"),
@@ -351,8 +354,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// 留档只挂这一处（`--only-cli` 与全量档共用同一行 `go build … -o "$OUT/zerg"`）；
 	// --dist 档不挂：它写 dist/<版本>/，不是换生产件。
 	if !dist {
-		if !archivePrevPiece(root, filepath.Join(out, "zerg"), stdout, stderr) {
-			fmt.Fprintf(stderr, "!! 留档失败 ⇒ 拒换件（%s/zerg 尚未被覆盖，一个字节未动）\n", out)
+		if err := archivePrevPiece(root, filepath.Join(out, "zerg"), stdout, stderr); err != nil {
+			reportArchiveFailure(root, filepath.Join(out, "zerg"), err, stderr)
 			return 1
 		}
 	}
@@ -639,27 +642,144 @@ func historyDropOK(rel string, stderr io.Writer) bool {
 	return false
 }
 
-// archivePrevPiece 覆盖前留档旧件（**从不删任何留档**：只有 mkdir + cp，没有 rm/mv/truncate 口）。
-// 失败 ⇒ 返回 false（调用方拒换件）。
-func archivePrevPiece(root, b string, stdout, stderr io.Writer) bool {
+// errPrevConcurrent：留档窗口内旧件被**另一进程**改写（不是写坏）⇒ 稍后重试即可。
+// errPrevCorrupt：留档件落盘后回读与快照不符（真写坏）⇒ 必须拒换。
+var (
+	errPrevConcurrent = errors.New("留档窗口内旧件被另一进程改写")
+	errPrevCorrupt    = errors.New("留档件回读与快照不符（真写坏）")
+)
+
+// 测试缝（生产恒 nil）：分别插在「首次读定」之后、「归档件写完待回读」之前。
+var (
+	prevSnapAfterFirstRead  func(path string)
+	archiveBeforeReadbackFn func(path string)
+)
+
+// prevSnapshot：一次读定的旧件字节 + 读定那刻的元数据。留档回读的**唯一基准**。
+type prevSnapshot struct {
+	data []byte
+	sha  string
+	size int64
+	mode os.FileMode
+	mod  time.Time
+}
+
+func shaHex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// snapPrevPiece 把旧件读成一份**稳定快照**（连读两遍逐字节同 ⇒ 才认）。
+// 盘上件在窗口里被换 ⇒ errPrevConcurrent（并发写，非写坏）。
+func snapPrevPiece(p string) (*prevSnapshot, error) {
+	read := func() ([]byte, os.FileInfo, error) {
+		f, err := os.Open(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			return nil, nil, err
+		}
+		b, err := io.ReadAll(f)
+		if err != nil {
+			return nil, nil, err
+		}
+		fi2, err := f.Stat()
+		if err != nil {
+			return nil, nil, err
+		}
+		if fi2.Size() != fi.Size() || !fi2.ModTime().Equal(fi.ModTime()) || int64(len(b)) != fi.Size() {
+			return nil, nil, errPrevConcurrent // 读的窗口里盘上件在变 ⇒ 这遍字节不可当基准
+		}
+		return b, fi2, nil
+	}
+	b1, fi, err := read()
+	if err != nil {
+		return nil, err
+	}
+	if prevSnapAfterFirstRead != nil {
+		prevSnapAfterFirstRead(p)
+	}
+	b2, _, err := read()
+	if err != nil {
+		return nil, err
+	}
+	h1 := shaHex(b1)
+	if shaHex(b2) != h1 {
+		return nil, errPrevConcurrent // 两遍读定不同 ⇒ 有进程正在写这枚件
+	}
+	return &prevSnapshot{data: b1, sha: h1, size: int64(len(b1)), mode: fi.Mode().Perm(), mod: fi.ModTime()}, nil
+}
+
+// writeArchiveFromSnap 由**快照字节**写出留档件（cp -p 语义：留权限/时间戳），
+// 临时件 + 原子 rename ⇒ 绝不留半截留档。
+func writeArchiveFromSnap(dst string, snap *prevSnapshot) error {
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".tmp-zergbuild-")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp) // rename 成功后已不存在，Remove 无副作用
+	if _, err := f.Write(snap.data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, snap.mode); err != nil {
+		return err
+	}
+	if err := os.Chtimes(tmp, snap.mod, snap.mod); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// archivePrevPiece 覆盖前留档旧件（**从不删任何留档**：只有 mkdir + 写新留档，没有 rm/mv/truncate 口）。
+//
+// ★ 基准 = **快照**，不是「再读一次盘上件」（2026-11-05 夜间误伤定案）：
+// 旧口径先算 src sha、再 `cp -p` 盘上件、再拿两者比 ⇒ 中间窗口里另一路
+// `make build`/`--only-cli` 的 `go build -o bin/zerg` 把 bin/zerg 换掉，就报
+// 「留档回读 sha 与旧件不同」并拒换件 —— 合法重编被自己的防呆闸误伤（夜间多次重编必撞）。
+// 新口径：旧件只读**一次**成快照（连读两遍对拍）⇒ 快照 sha 是唯一基准；留档件由快照字节写、
+// 回读只与快照比 ⇒ 盘上件之后被谁换都不影响判据。真写坏（落盘 ≠ 快照）**照样拒换**。
+func archivePrevPiece(root, b string, stdout, stderr io.Writer) error {
 	if !zgb.FileExists(b) {
-		return true // 目标还没有件（首建）⇒ 无可留档
+		return nil // 目标还没有件（首建）⇒ 无可留档
 	}
 	base := filepath.Base(b)
 	hist := filepath.Join(root, "bin", "_history")
 	if err := os.MkdirAll(hist, 0o755); err != nil {
 		fmt.Fprintf(stderr, "   ✗ 留档目录建不起来：%s ⇒ 拒换件\n", hist)
-		return false
+		return fmt.Errorf("留档目录建不起来 %s：%w", hist, err)
 	}
-	_, src := zgb.SizeAndSHA(b)
+	snap, err := snapPrevPiece(b)
+	if err != nil {
+		if errors.Is(err, errPrevConcurrent) {
+			fmt.Fprintf(stderr, "   ✗ 留档快照读不稳：%s 在读取窗口里被改写（另一进程正在写 bin）⇒ 本次不换件\n", zgb.RelTo(root, b))
+		} else {
+			fmt.Fprintf(stderr, "   ✗ 留档前读不到旧件 %s：%v ⇒ 拒换件\n", zgb.RelTo(root, b), err)
+		}
+		return err
+	}
+	src := snap.sha
 	hits, _ := filepath.Glob(filepath.Join(hist, base+".bak-*"))
 	for _, hit := range hits {
-		if !zgb.FileExists(hit) {
+		// 尺寸不同 ⇒ 字节必不同（sha 相等的前提），先 stat 挡掉，免得把 800+ 枚历史留档整枚重算
+		// —— 这一步曾在 47MB×843 枚（≈34GB · 外置盘）上耗掉整分钟，把「留档」拖成构建的最慢一格。
+		if fi, err := os.Stat(hit); err != nil || fi.IsDir() || fi.Size() != snap.size {
 			continue
 		}
 		if _, hsha := zgb.SizeAndSHA(hit); hsha == src {
 			fmt.Fprintf(stdout, "   🗄  留档跳过：%s 与已有留档 %s 逐字节相同（sha256 %s）—— 不重复留、不覆盖\n", base, filepath.Base(hit), src)
-			return true
+			return nil
 		}
 	}
 	stamp := time.Now().Format("20060102-150405")
@@ -668,20 +788,32 @@ func archivePrevPiece(root, b string, stdout, stderr io.Writer) bool {
 		newp = newp + "." + strconv.Itoa(os.Getpid())
 	}
 	if !historyDropOK(zgb.RelTo(root, newp), stderr) {
-		return false
+		return fmt.Errorf("留档落点越界：%s", zgb.RelTo(root, newp))
 	}
-	if err := zgb.CopyPreserve(b, newp); err != nil {
-		fmt.Fprintf(stderr, "   ✗ 留档失败（cp -p %s → %s）：%v ⇒ 拒换件\n", b, newp, err)
-		return false
+	if err := writeArchiveFromSnap(newp, snap); err != nil {
+		fmt.Fprintf(stderr, "   ✗ 留档失败（写 %s）：%v ⇒ 拒换件\n", filepath.Base(newp), err)
+		return fmt.Errorf("写留档件 %s：%w", zgb.RelTo(root, newp), err)
 	}
-	_, sha := zgb.SizeAndSHA(newp) // 复制后回读 sha256（不拿 cp 的退出码当唯一判据）
-	if sha != src {
-		fmt.Fprintf(stderr, "   ✗ 留档回读 sha 与旧件不同（%s ≠ %s）：%s ⇒ 拒换件\n", sha, src, filepath.Base(newp))
-		return false
+	if archiveBeforeReadbackFn != nil {
+		archiveBeforeReadbackFn(newp)
 	}
-	sz, _ := zgb.SizeAndSHA(newp)
-	fmt.Fprintf(stdout, "   🗄  已留档旧件：bin/_history/%s（%d 字节 · sha256 %s）\n", filepath.Base(newp), sz, src)
-	return true
+	_, sha := zgb.SizeAndSHA(newp) // 回读判据只与**快照**比（不拿盘上旧件的现值比）
+	if sha != snap.sha {
+		fmt.Fprintf(stderr, "   ✗ 留档件回读 sha 与快照不同（%s ≠ 快照 %s）：%s ⇒ 拒换件（真写坏）\n", sha, snap.sha, filepath.Base(newp))
+		return fmt.Errorf("%w：%s（回读 %s ≠ 快照 %s）", errPrevCorrupt, filepath.Base(newp), sha, snap.sha)
+	}
+	fmt.Fprintf(stdout, "   🗄  已留档旧件：bin/_history/%s（%d 字节 · sha256 %s）\n", filepath.Base(newp), snap.size, src)
+	return nil
+}
+
+// reportArchiveFailure：两种留档失败**分开点名**（并发写 ≠ 写坏），都拒换件。
+func reportArchiveFailure(root, target string, err error, stderr io.Writer) {
+	rel := zgb.RelTo(root, target)
+	if errors.Is(err, errPrevConcurrent) {
+		fmt.Fprintf(stderr, "!! 另一进程正在写 %s（留档快照读不稳）⇒ 本次不换件，**稍后重试**即可（目标件一个字节未动 · 不是写坏）\n", rel)
+		return
+	}
+	fmt.Fprintf(stderr, "!! 留档失败 ⇒ 拒换件（%s 尚未被覆盖，一个字节未动）：%v\n", rel, err)
 }
 
 // ── 读版本 / 代码 / 构建时间 ─────────────────────────────────────────────────

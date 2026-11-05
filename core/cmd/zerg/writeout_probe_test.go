@@ -11,39 +11,15 @@ import (
 // ★ 不用 init()/TestMain：包级初始化会与同包他件相撞（`go vet` 才判得出来）。
 func wopRunEnv(t *testing.T, env map[string]string, unset []string) (int, string, string) {
 	t.Helper()
-	type saved struct {
-		v   string
-		had bool
-	}
-	old := map[string]saved{}
-	touch := func(k string) {
-		if _, done := old[k]; done {
-			return
-		}
-		v, ok := os.LookupEnv(k)
-		old[k] = saved{v, ok}
-	}
-	for k := range env {
-		touch(k)
-	}
+	// ★ t.Setenv 把「原值 / 原本不存在」记进 t.Cleanup 精确还原；「删掉某键」这态
+	// t.Setenv 表达不了 ⇒ 先用它登记原值、再 os.Unsetenv 真删（Cleanup 仍能还原）。
 	for _, k := range unset {
-		touch(k)
-	}
-	for k := range old {
-		os.Unsetenv(k)
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
 	}
 	for k, v := range env {
-		os.Setenv(k, v)
+		t.Setenv(k, v)
 	}
-	defer func() {
-		for k, s := range old {
-			if s.had {
-				os.Setenv(k, s.v)
-			} else {
-				os.Unsetenv(k)
-			}
-		}
-	}()
 	var out, errb bytes.Buffer
 	rc := writeoutProbeGateMain(&out, &errb, nil)
 	return rc, out.String(), errb.String()
@@ -52,39 +28,15 @@ func wopRunEnv(t *testing.T, env map[string]string, unset []string) (int, string
 // wopRunEnvArgv —— 同 wopRunEnv，但把 argv 显式喂给入口（钉「本件忽略 argv」= py 裸脚本口径）。
 func wopRunEnvArgv(t *testing.T, env map[string]string, unset []string, argv []string) (int, string, string) {
 	t.Helper()
-	type saved struct {
-		v   string
-		had bool
-	}
-	old := map[string]saved{}
-	touch := func(k string) {
-		if _, done := old[k]; done {
-			return
-		}
-		v, ok := os.LookupEnv(k)
-		old[k] = saved{v, ok}
-	}
-	for k := range env {
-		touch(k)
-	}
+	// ★ t.Setenv 把「原值 / 原本不存在」记进 t.Cleanup 精确还原；「删掉某键」这态
+	// t.Setenv 表达不了 ⇒ 先用它登记原值、再 os.Unsetenv 真删（Cleanup 仍能还原）。
 	for _, k := range unset {
-		touch(k)
-	}
-	for k := range old {
-		os.Unsetenv(k)
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
 	}
 	for k, v := range env {
-		os.Setenv(k, v)
+		t.Setenv(k, v)
 	}
-	defer func() {
-		for k, s := range old {
-			if s.had {
-				os.Setenv(k, s.v)
-			} else {
-				os.Unsetenv(k)
-			}
-		}
-	}()
 	var out, errb bytes.Buffer
 	rc := writeoutProbeGateMain(&out, &errb, argv)
 	return rc, out.String(), errb.String()

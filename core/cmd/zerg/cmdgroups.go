@@ -2,7 +2,7 @@ package main
 
 // cmdgroups.go —— 命令组表：**族 → 功能组**的两层映射（单一真源）。
 //
-// 病（本件要收的）：命令树只有一层「族」（`catalog()` 的 `path[0]`），一圈里 67 个族、342 条动作。
+// 病（本件要收的）：命令树只有一层「族」（`catalog()` 的 `path[0]`），一圈里 67 个族、352 条动作。
 // 帮助面按族平铺 ⇒ 大族（`gap` 35 条 · `chat` 23 条 · `agent` 22 条）在 `help <族>` 里是一长串，
 // 人找不到路；`help --find` 只给到命令、给不出「这条属于哪块功能」；权限档只能逐条给，
 // 同一块功能里档位本应一致却要抄 N 遍。
@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 67
 	cmdGroupsFrozenGroups   = 173
-	cmdGroupsFrozenCommands = 346
+	cmdGroupsFrozenCommands = 352
 )
 
 // cmdGroup —— 一条功能组。
@@ -69,7 +69,7 @@ type cmdGroup struct {
 	Member []string // 成员命令（空格分隔的全路径 · 每条命令在**全表**里只许出现一次）
 }
 
-// cmdGroupTable —— 唯一真源：67 族 → 173 组 → 342 条命令。
+// cmdGroupTable —— 唯一真源：67 族 → 173 组 → 352 条命令。
 var cmdGroupTable = []cmdGroup{
 	{ID: "agent.obs", Family: "agent", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"agent ls", "agent show", "agent models", "agent logs", "agent engines", "agent slots"}},
 	{ID: "agent.probe", Family: "agent", Title: "连通性探测", Tier: "ro", Member: []string{"agent ping", "agent probe"}},
@@ -85,7 +85,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "api.run", Family: "api", Title: "执行与启动", Tier: "ro", Member: []string{"api serve"}},
 	{ID: "apply.root", Family: "apply", Title: "执行意图件", Tier: "ro", Member: []string{"apply"}},
 	{ID: "approve.obs", Family: "approve", Title: "查看与列举", Tier: "ro", Member: []string{"approve ls", "approve show"}},
-	{ID: "approve.mut", Family: "approve", Title: "变更与维护", Tier: "D3", Member: []string{"approve new", "approve rotate"}},
+	{ID: "approve.mut", Family: "approve", Title: "变更与维护", Tier: "D3", Member: []string{"approve new", "approve rotate", "approve signoff", "approve waiver"}},
 	{ID: "approve.other", Family: "approve", Title: "操作员密钥", Tier: "D3", Member: []string{"approve keygen"}},
 	{ID: "archive.other", Family: "archive", Title: "归档件与挂载", Tier: "D2", Member: []string{"archive hash", "archive manifest", "archive mount"}},
 	{ID: "archive.ver", Family: "archive", Title: "校验与体检", Tier: "ro", Member: []string{"archive verify"}},
@@ -113,7 +113,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "cocoon.run", Family: "cocoon", Title: "执行与启动", Tier: "D3", Member: []string{"cocoon exec", "cocoon pack", "cocoon xfer"}},
 	{ID: "cocoon.log", Family: "cocoon", Title: "日志与观测", Tier: "ro", Member: []string{"cocoon logs"}},
 	{ID: "cocoon.ver", Family: "cocoon", Title: "校验与体检", Tier: "ro", Member: []string{"cocoon verify"}},
-	{ID: "code.other", Family: "code", Title: "找码与读数复核", Tier: "ro", Member: []string{"code find", "code callers", "code denom-recount", "code git-two-way", "code audit-readings", "code const-dup", "code py"}},
+	{ID: "code.other", Family: "code", Title: "找码与读数复核", Tier: "ro", Member: []string{"code find", "code callers", "code denom-recount", "code git-two-way", "code audit-readings", "code const-dup", "code py", "code json"}},
 	{ID: "code.obs", Family: "code", Title: "查看与列举", Tier: "ro", Member: []string{"code show", "code blame"}},
 	{ID: "code.ver", Family: "code", Title: "校验与体检", Tier: "ro", Member: []string{"code diff"}},
 	{ID: "compat.obs", Family: "compat", Title: "查看与列举", Tier: "ro", Member: []string{"compat list"}},
@@ -159,7 +159,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "gap.bulk", Family: "gap", Title: "批量改状态", Tier: "D2", Member: []string{"gap bulk set-state"}},
 	{ID: "gap.assign", Family: "gap", Title: "派单与归属", Tier: "ro", Member: []string{"gap assign ls"}},
 	{ID: "gap.idea", Family: "gap", Title: "想法池", Tier: "D2", Member: []string{"gap idea ls", "gap idea add", "gap idea show", "gap idea promote", "gap idea discard", "gap idea stats", "gap idea sweep"}},
-	{ID: "gate.obs", Family: "gate", Title: "查看与列举", Tier: "D2", Member: []string{"gate ls", "gate show", "gate results", "gate ps", "gate matrix"}},
+	{ID: "gate.obs", Family: "gate", Title: "查看与列举", Tier: "D2", Member: []string{"gate ls", "gate show", "gate results", "gate red", "gate ps", "gate matrix"}},
 	{ID: "gate.run", Family: "gate", Title: "执行与启动", Tier: "ro", Member: []string{"gate run", "gate bench"}},
 	{ID: "gate.other", Family: "gate", Title: "查找 · 摘要 · 回收", Tier: "D3", Member: []string{"gate find", "gate self-test-summary", "gate reap"}},
 	{ID: "gate.baseline", Family: "gate", Title: "基线", Tier: "ro", Member: []string{"gate baseline show"}},
@@ -203,7 +203,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "publish.run", Family: "publish", Title: "执行与启动", Tier: "D3", Member: []string{"publish run"}},
 	{ID: "publish.ver", Family: "publish", Title: "校验与体检", Tier: "ro", Member: []string{"publish verify"}},
 	{ID: "registry.mut", Family: "registry", Title: "变更与维护", Tier: "ro", Member: []string{"registry sync"}},
-	{ID: "repo.obs", Family: "repo", Title: "查看与列举", Tier: "ro", Member: []string{"repo status"}},
+	{ID: "repo.obs", Family: "repo", Title: "查看与列举", Tier: "ro", Member: []string{"repo status", "repo diff", "repo wip ls"}},
 	{ID: "repo.other", Family: "repo", Title: "脏树 · 差异 · 提交", Tier: "D2", Member: []string{"repo uncommitted", "repo diffstat", "repo commit"}},
 	{ID: "repo.ver", Family: "repo", Title: "校验与体检", Tier: "ro", Member: []string{"repo doctor", "repo objects"}},
 	{ID: "resource.obs", Family: "resource", Title: "查看与列举", Tier: "ro", Member: []string{"resource ls"}},

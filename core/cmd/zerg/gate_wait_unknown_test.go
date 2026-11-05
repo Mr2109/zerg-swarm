@@ -101,7 +101,8 @@ func gwNewFixture(t *testing.T, rows [][5]string) *gwFx {
 	t.Helper()
 	base := t.TempDir()
 	t.Setenv("TMPDIR", base)
-	t.Setenv("ZERG_GATE_RUN_ROOTS", "") // 隔离：只扫本用例这一根（GAP-20261004-05）
+	t.Setenv("ZERG_GATE_RUN_ROOTS", "")           // 隔离：只扫本用例这一根（GAP-20261004-05）
+	t.Setenv("ZERG_GATE_LANE_ROOTS", t.TempDir()) // 2026-11-05：车道面同样隔离（默认面已含 lanes/*/tmp）
 	lockDir := filepath.Join(base, "lock")
 	if err := os.MkdirAll(lockDir, 0o755); err != nil {
 		t.Fatal(err)

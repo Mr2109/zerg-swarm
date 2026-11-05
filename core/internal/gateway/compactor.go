@@ -97,7 +97,10 @@ func maskToolOutput(content string) string {
 		if t <= h {
 			return content
 		}
-		return content[:h] + "\n...[省略 " + itoa(t-h) + " 字符]...\n" + content[t:]
+		// ★ task-1793888592884714000：截断**必须自带可照抄的看全命令**（修前只有「省略 N 字符」，
+		// 读面无处补看 ⇒ 只能猜/放弃）。原文在会话库里一字没删，重读入口就写在省略记号里。
+		return content[:h] + "\n...[中间省略 " + itoa(t-h) + " 字符（原 " + itoa(len(content)) + " 字节）——" +
+			"要看全：用能按 id 精取的子命令重跑（`zerg chat show <会话id> --limit <条数> --full`：`--limit` 单位＝消息条数、`--full`＝正文逐字不裁）]...\n" + content[t:]
 	}
 
 	return content // 短输出不精简

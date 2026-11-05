@@ -33,15 +33,19 @@ func cmdtable_code() []*command {
 			run:       cmdCodeFind,
 		},
 		{
-			path:     []string{"code", "show"},
-			kind:     "CodeShow",
-			summary:  "看某行源码长什么样（带 `件:行` · 只读；读这段代码不用手搓 `sed -n`/`awk`）· 只给件名 = 整件读",
-			usage:    "zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--json <字段>]",
-			arity:    "any",
-			args:     []string{"件:行（件 = 仓相对路径 · 行 = 正整数）· 纯件名 = 整件读"},
-			fields:   []string{"path", "line", "text", "target"},
-			endpoint: "",
-			run:      cmdCodeShow,
+			path:    []string{"code", "show"},
+			kind:    "CodeShow",
+			summary: "看某行源码长什么样（带 `件:行` · 只读；读这段代码不用手搓 `sed -n`/`awk`）· 只给件名 = 整件读（`--offset`/`--limit` 取行号窗口 · 硬上限 2000 行 · 真裁明报 `truncated=true total_lines=N`）",
+			usage:   "zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"件:行（件 = 仓相对路径 · 行 = 正整数）· 纯件名 = 整件读"},
+			fields:  []string{"path", "line", "text", "target"},
+			// ★ 本枚：行窗口四字段走**可选字段层**（`optFields`，与 `code find` 的 `count` 同一体例）
+			// —— 登在出口白名单里、`--json offset` 点得出来，但**不进**上面那份文档/帮助导出面的
+			// 冻结表 ⇒ 不造「表列着、面不产出」的反例，也无需重生成命令页。
+			optFields: []string{"offset", "limit", "total_lines", "truncated"},
+			endpoint:  "",
+			run:       cmdCodeShow,
 		},
 		{
 			path:     []string{"code", "blame"},
@@ -133,13 +137,28 @@ func cmdtable_code() []*command {
 		{
 			path:     []string{"code", "py"},
 			kind:     "CodePy",
-			summary:  "数 Python 存量（只读）：还剩多少 `.py`、多少行、各归哪一批（发布链 / 评测面 / 墙测面 / 沙箱探针 / 门禁夹具 / 仓内·其他）· 默认按目录聚合、`--full` 逐件 · 与冻结基线报趋势",
+			summary:  "数 Python 存量（只读）：还剩多少 `.py`、多少行、各归哪一批（发布链 / 评测面 / 墙测面 / 沙盒探针 / 门禁夹具 / 仓内·其他）· 默认按目录聚合、`--full` 逐件 · 与冻结基线报趋势",
 			usage:    "zerg code py [--path <件或目录>] [--root <仓根>] [--full] [--limit <N>] [--json <字段>] [--fail-on-hit]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：扫描面由 --path 给 · 不给 = 整仓）"},
 			fields:   cpyFields,
 			endpoint: "",
 			run:      cmdCodePy,
+		},
+
+		// ---- 结构取数正门（`task-1793291284324009000` · 本枚）----
+		// ★ 只读（L0）：零写盘；按路径表达式取一个位置，`--len` 真裁时明说「已截断 + 总量」。
+		// ★ 新命令 ⇒ 同批随动：cli-matrix must-fail 格 ＋ cli-contract-baseline ＋ 公开标记.tsv ＋ 门69 两半。
+		{
+			path:     []string{"code", "json"},
+			kind:     "CodeJSON",
+			summary:  "按结构取数（只读）：给件与路径表达式，只取那一个位置（counts.literals / items[0].id）—— 大件不必整件读进上下文 · `--list` 列本层键 · `--len` 真裁时明说「已截断 + 总量」，不静默截断",
+			usage:    "zerg code json <件> <路径表达式> [--len <N>] [--list] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"件（仓相对路径）", "路径表达式（键用 `.` 连 · 数组下标 `[N]` · 键名含 `.`/`[` 用 [\"键名\"]）"},
+			fields:   codeJSONFields,
+			endpoint: "",
+			run:      cmdCodeJSON,
 		},
 	}
 }

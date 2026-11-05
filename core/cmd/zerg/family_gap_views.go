@@ -56,18 +56,11 @@ type gapViewArtifact struct {
 // gapViewFields —— `gap view --json` 的字段表（一件视图一条记录）。
 var gapViewFields = []string{"view", "path", "rows", "bytes", "sha256", "status"}
 
-// gapViewPrioRank —— 优先级排序秩（P0 最先；闭集外的值排最后 —— 脏账在更早一处就判红了）。
-func gapViewPrioRank(p string) int {
-	switch p {
-	case "P0":
-		return 0
-	case "P1":
-		return 1
-	case "P2":
-		return 2
-	}
-	return 9
-}
+// 排序秩**不在这里另造一把尺**：直接复用 `gapPrioRank`（`family_gap_export.go` · P0<P1<P2 ·
+// 未知排最后 · 未知档是具名常量 `gapPrioRankUnknown`）。本件原有一枚同形的 `gapViewPrioRank`
+// 已撤：它把「未知排最后」写成**裸数字** `9` ⇒ 命令面契约门 T3 把它读成「不在退码真源表里的
+// 退出码」（`return 9` 与 `return <rc>` 同形）。排序秩不是退码，故按 §「不另造第二把尺」并进
+// 既有那一枚 —— 闭集外的 prio 在更早一处就已判红（`gapViewLedger` 的脏账自查）。
 
 // gapViewDay —— RFC3339 / RFC3339Nano → `YYYY-MM-DD`；解不开 ⇒ ""（不猜日期）。
 func gapViewDay(s string) string {
@@ -161,7 +154,7 @@ func gapViewBacklogBuild(led gapLedger) ([]byte, int) {
 		return int(a.Sub(f).Hours() / 24)
 	}
 	sort.SliceStable(open, func(i, j int) bool {
-		pi, pj := gapViewPrioRank(open[i].Prio), gapViewPrioRank(open[j].Prio)
+		pi, pj := gapPrioRank(open[i].Prio), gapPrioRank(open[j].Prio)
 		if pi != pj {
 			return pi < pj
 		}

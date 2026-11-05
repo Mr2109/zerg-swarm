@@ -315,6 +315,13 @@
   {
    "file": "chat-progress.json",
    "reason": "对话进度注入的**只读**来源（E4 进度注入）——本仓只读不写；由上游进程写入，内容为条目数组，无对象信封 ⇒ 版本化不适用"
+  },
+  {
+   "file": "commit-perf.jsonl",
+   "reason": "提交性能台账的**追加式日志**（每笔提交一行：ts/sha/各段秒数；`core/cmd/zerg/commit_perf.go` 落 `<状态目录>/commit-perf.jsonl`，O_APPEND 只增不改）。无对象信封、整体重写会打断追加语义 ⇒ 版本化不适用；旧行新版照读（与 `commit_audit.jsonl` 同档）。"
+  },
+  {
+   "file": "readonly",
+   "reason": "**目录**：`commit_perf_test.go` 为造「台账写不下去」而建的 0o555 只读夹具目录（测完 cleanup 改回 755）。不是状态对象、不携带数据 ⇒ 版本化不适用。"
   }
- ]
-}
+ ]}

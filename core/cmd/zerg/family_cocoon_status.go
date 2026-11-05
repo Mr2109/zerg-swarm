@@ -10,9 +10,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +23,47 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
 )
 
-var cocoonStatusFields = []string{"id", "phase", "pid", "pid_alive", "ports", "alive", "alive_state", "reason"}
+var cocoonStatusFields = []string{"id", "phase", "pid", "pid_alive", "ports", "alive", "alive_state", "bridge_alive", "bridge_state", "reason"}
+
+// cocoonBridgeState —— AI 桥（broker 的 unix socket 面）此刻的判词。
+//
+// ★ 为什么与 `alive` **正交**：`alive` 判的是「茧的进程在不在」，判不出「茧拿模型的腿通不通」。
+// 断网茧（net=none）唯一的模型通路就是这条 socket —— 进程活得好好的、socket 面没绑或
+// broker 崩了，茧照样一句模型都拿不到，而旧 status 会报 alive=true 让人以为一切正常。
+const (
+	bridgeUp     = "up"     // 状态件有、socket 是 socket 件、dial 得通
+	bridgeStale  = "stale"  // socket 件还在但 dial 不通（broker 崩了，文件没来得及收）
+	bridgeAbsent = "absent" // 没有状态件 / 状态件没记 socket（broker 从没起，或这档没开 socket 面）
+	bridgeDown   = "down"   // 状态件记了 pid，但进程已不在
+)
+
+// cocoonBridgeProbe —— 真探一次 AI 桥：状态件 → pid 活 → socket 件是 socket → dial 200ms。
+//
+// ★ 四步缺一不可，任何一步「看着在」都不算通：只查 `os.Stat(socket)` 会把僵尸 socket 报成 up；
+// 只查 pid 活会把「socket 没绑」报成 up（broker 的 socket 面绑不上时**不**让 broker 起不来，
+// 这一档是常态而非异常，见 `cocoonBroker` 的 berr 分支）。
+func cocoonBridgeProbe() (bool, string) {
+	st, ok := cocoonBrokerReadState()
+	if !ok {
+		return false, bridgeAbsent
+	}
+	if st.PID <= 0 || !childTreeAlive(st.PID) {
+		return false, bridgeDown
+	}
+	if st.Socket == "" {
+		return false, bridgeAbsent
+	}
+	fi, err := os.Stat(st.Socket)
+	if err != nil || fi.Mode()&os.ModeSocket == 0 {
+		return false, bridgeStale
+	}
+	c, err := net.DialTimeout("unix", st.Socket, 200*time.Millisecond)
+	if err != nil {
+		return false, bridgeStale
+	}
+	_ = c.Close()
+	return true, bridgeUp
+}
 
 // cocoonPortProbe —— 探宿主端口是否可连（200ms 上限；连不上就是连不上，不重试）。
 func cocoonPortProbe(hostPort int) bool {
@@ -119,6 +161,13 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 	cdir := cocoonMetaDir(id)
 	m, err := cocoonReadMeta(cocoon.MetaPath(cdir))
 	if err != nil {
+		// ★ 信封版本不兼容 ≠ 茧不存在：把后者报成前者会让人去删一个还在跑的茧。
+		if errors.Is(err, cocoon.ErrSchemaUnsupported) {
+			inv.setErr("failed", "meta_read_failed", err.Error())
+			fmt.Fprintf(stderr, "%s: 茧 %s 的 meta 读得到，但信封版本不兼容（拒执，不降级）：%v\n", progName, id, err)
+			fmt.Fprintf(stderr, "  件：%s（本版只认 %s）⇒ 退码 1\n", cocoon.MetaPath(cdir), cocoon.MetaSchema)
+			return exitFail
+		}
 		inv.setErr("failed", "cocoon_not_found", "meta 不存在")
 		fmt.Fprintf(stderr, "%s: 茧 %s 不存在（%s 读不到）⇒ 退码 1\n", progName, id, cocoon.MetaPath(cdir))
 		return exitFail
@@ -170,17 +219,24 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 			reason = "进程在" + map[bool]string{true: "，端口可达", false: ""}[anyReach]
 		}
 	}
+	// 信封版本兼容读要**说出来**：不拒执 ≠ 静默当本版（v0 与 v1 的差别只有这一格标签）。
+	if m.Schema == "" {
+		reason += "（meta 未标 schema ⇒ 按 " + cocoon.MetaSchemaV0 + " 兼容读，写回时升 " + cocoon.MetaSchema + "）"
+	}
 	alive := m.Phase == cocoon.PhaseRunning && state == aliveStateAlive
+	bridgeAlive, bridgeState := cocoonBridgeProbe()
 
 	row := map[string]string{
-		"id":          id,
-		"phase":       string(m.Phase),
-		"pid":         strconv.Itoa(m.PID),
-		"pid_alive":   strconv.FormatBool(pidAlive),
-		"ports":       dashIfEmpty(strings.Join(portCells, " ")),
-		"alive":       strconv.FormatBool(alive),
-		"alive_state": state,
-		"reason":      reason,
+		"id":           id,
+		"phase":        string(m.Phase),
+		"pid":          strconv.Itoa(m.PID),
+		"pid_alive":    strconv.FormatBool(pidAlive),
+		"ports":        dashIfEmpty(strings.Join(portCells, " ")),
+		"alive":        strconv.FormatBool(alive),
+		"alive_state":  state,
+		"bridge_alive": strconv.FormatBool(bridgeAlive),
+		"bridge_state": bridgeState,
+		"reason":       reason,
 	}
 	if inv.jsonGiven {
 		fs := inv.fields
@@ -199,6 +255,8 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%s: 茧 %s · phase=%s · pid=%s · alive=%v · alive_state=%s\n", progName, id, m.Phase,
 		cocoonStatusPidCell(m, state), alive, state)
+	fmt.Fprintf(stdout, "  AI 桥：bridge_alive=%v · bridge_state=%s（与 alive 正交：alive 判茧的进程，bridge_alive 判茧拿模型的腿）\n",
+		bridgeAlive, bridgeState)
 	if len(portCells) > 0 {
 		fmt.Fprintf(stdout, "  端口：%s\n", strings.Join(portCells, "  "))
 	}

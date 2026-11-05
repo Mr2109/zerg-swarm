@@ -66,6 +66,16 @@ func TestMaskToolOutputCharWindowNeverPanics(t *testing.T) {
 	if got := maskToolOutput(strings.Repeat("x", 9000)); !strings.Contains(got, "省略 5000 字符") {
 		t.Errorf("省略标注的数不对（应 5000）：%q", got[:60])
 	}
+	// ★ task-1793888592884714000 的定源格：edge-node 实测看到的 `[省略 3155 字符]` 反解出的
+	// 输入长度**只能是 7155 字节**（3155 = 7155 − 2400 − 1600）。这一格把「那个数从哪来」钉死：
+	// 谁把窗口改宽/改窄 ⇒ 这里立刻红（记号里的数字是**真删掉的量**，不是估算）。
+	if got := maskToolOutput(strings.Repeat("x", 7155)); !strings.Contains(got, "[中间省略 3155 字符（原 7155 字节）") {
+		t.Errorf("7155 字节的省略数应为 3155（实见 edge-node 那个记号）：%q", got[:80])
+	}
+	// 截断处必须自带**可照抄的看全命令**（✗ 只报「省略 N 字符」让读面自己猜去哪补看）。
+	if got := maskToolOutput(strings.Repeat("x", 7155)); !strings.Contains(got, "zerg chat show <会话id> --limit <条数> --full") {
+		t.Errorf("截断处没有可照抄的看全命令：%q", got[:200])
+	}
 }
 
 // 中文单行输出：按字节切会把一个汉字切成半个 ⇒ 提示词里出现非法 UTF-8。

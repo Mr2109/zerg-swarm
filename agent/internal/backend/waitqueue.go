@@ -14,12 +14,19 @@
 //     （waitQueue() 内部只做惰性创建，创建过程不再取 q.mu，故不构成反向嵌套）。
 package backend
 
-import "time"
+import (
+	"time"
+
+	"github.com/Mr2109/zerg-swarm/shared/prio"
+)
 
 // WaitItem 等待队列项的只读视图（观测面用：不含请求体）。
 type WaitItem struct {
 	Model string        // 它要的模型（入队时快照）
 	ETA   time.Duration // 预计还要等多久（入队时估算；0 = 未知，不编造）
+	// Class 优先档（interactive / cocoon / batch）：观测面要看得见「谁被插队了」，
+	// 否则 P1 的档位序就是一个没人能读的黑盒。
+	Class string
 }
 
 // waitQueue 惰性创建并返回队列本体。只做创建，不取 q.mu（见文件头锁序不变式）。
@@ -34,8 +41,15 @@ func (m *Manager) waitQueue() *p2Queue {
 }
 
 // WaitQPush 入队（返回 false = 队列已满 ⇒ 调用方必须立即回 429，不挂起、不排队）。
+// 不带档位：等价于 cocoon（Q-F）。需要档位序的调用方用 WaitQPushClass。
 func (m *Manager) WaitQPush(model string, payload interface{}, eta time.Duration) bool {
-	return m.waitQueue().push(qReq{model: model, req: payload, eta: eta})
+	return m.WaitQPushClass(model, payload, eta, prio.Cocoon)
+}
+
+// WaitQPushClass 带档位入队（queue-class）：高档先出队，同档按入队序号（稳定 FIFO）。
+// class 的解析/归一化在入站面做（server.inferClassOf：闭集外一律 400），本源不猜。
+func (m *Manager) WaitQPushClass(model string, payload interface{}, eta time.Duration, class prio.Class) bool {
+	return m.waitQueue().push(qReq{model: model, req: payload, eta: eta, class: class})
 }
 
 // WaitQPop 出队 + 重校验（§7.7 修补 4）。
@@ -48,24 +62,30 @@ func (m *Manager) WaitQPush(model string, payload interface{}, eta time.Duration
 func (m *Manager) WaitQPop(current func() string, wait bool) (WaitItem, interface{}, bool, bool) {
 	item, ok, mismatch := m.waitQueue().popDequeue(current, wait)
 	if mismatch {
-		// 队伍头未摘除：仍把队头信息回报给上层（它据此知道"谁挡着"并重走孵化）。
-		return WaitItem{Model: item.model, ETA: item.eta}, item.req, false, true
+		// 该项未摘除：仍把它的信息回报给上层（它据此知道"谁挡着"并重走孵化）。
+		return waitItemOf(item), item.req, false, true
 	}
 	if !ok {
 		return WaitItem{}, nil, false, false
 	}
-	return WaitItem{Model: item.model, ETA: item.eta}, item.req, true, false
+	return waitItemOf(item), item.req, true, false
 }
 
 // WaitQLen 当前队列长度（观测面/背压指标）。
 func (m *Manager) WaitQLen() int { return m.waitQueue().lenOf() }
 
+// waitItemOf —— qReq → 只读视图（Class 走 String()：未知/空一律显 cocoon，与判序同口径）。
+func waitItemOf(it qReq) WaitItem {
+	return WaitItem{Model: it.model, ETA: it.eta, Class: it.class.String()}
+}
+
 // WaitQPeek 队列快照（不出队；观测面 SSE 的排队深度与 ETA 来源）。
+// ★ 顺序 = **服务序**（高档先、同档 FIFO），不是入队序 ⇒ 第 0 项就是下一件要跑的。
 func (m *Manager) WaitQPeek() []WaitItem {
 	items := m.waitQueue().peekAll()
 	out := make([]WaitItem, 0, len(items))
 	for _, it := range items {
-		out = append(out, WaitItem{Model: it.model, ETA: it.eta})
+		out = append(out, waitItemOf(it))
 	}
 	return out
 }
@@ -79,7 +99,7 @@ func (m *Manager) WaitQHeadETA() (float64, bool) {
 	return items[0].eta.Seconds(), true
 }
 
-// WaitQDropHead 摘除队头并返回它（ok=false = 队空）。
+// WaitQDropHead 摘除**服务序第 0 名**并返回它（ok=false = 队空）。
 // 用途（§7.7 修补 4 的兜底）：worker 重走孵化后仍不匹配 ⇒ 该模型装不起来，
 // 必须把这一项摘掉并回报失败，否则队头会永远卡住（饿死后面所有项）或热旋重试。
 func (m *Manager) WaitQDropHead() (WaitItem, interface{}, bool) {
@@ -87,7 +107,7 @@ func (m *Manager) WaitQDropHead() (WaitItem, interface{}, bool) {
 	if !ok {
 		return WaitItem{}, nil, false
 	}
-	return WaitItem{Model: item.model, ETA: item.eta}, item.req, true
+	return waitItemOf(item), item.req, true
 }
 
 // WaitQueueCapacityForTest 默认队列限长（供包外测试构造"队列满"场景；产品路径不读它）。

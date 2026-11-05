@@ -26,6 +26,57 @@ var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // ErrBadSHA —— 名字不是 64 位小写 hex：一律拒，不去猜大小写。
 var ErrBadSHA = errors.New("blob: sha256 名字非法（要 64 位小写 hex）")
 
+// ErrCASLink —— CAS 的目录链或对象名被换成了符号链接（投毒面）：一律拒收并点名。
+//
+// ★ 为什么单列一条哨兵：调用方（视图重建 / 数据面挂载）要能一眼分清「内容不在」
+// 与「有人把名字指到别处去了」——后者的处置是**停手报**，不是重试 Put。
+var ErrCASLink = errors.New("blob: CAS 路径是符号链接（拒收，防投毒）")
+
+// errNotRegular —— 路径上的东西不是普通文件（目录/设备/链接）。
+var errNotRegular = errors.New("blob: 不是普通文件（拒收）")
+
+// ensureObjectDir —— 逐段走到 `objects/sha256/<aa>`，每段 lstat 复核：存在就必须是**真目录**。
+//
+// ★ 不能只 `MkdirAll`：若 `<aa>` 是符号链接（或任一祖先段是），`MkdirAll` 会成功、`rename`
+// 会跟着写进链外目录 ⇒ 投毒者拿到了「往宿主任意目录落一件 0444 文件」的能力，而 CAS
+// 侧看起来一切正常。逐段 lstat 让「链接」在**动盘之前**就失败，并点名是哪一段。
+func (s *Store) ensureObjectDir(sha string) (string, error) {
+	cur := s.Root
+	for _, seg := range []string{"objects", "sha256", sha[:2]} {
+		cur = filepath.Join(cur, seg)
+		// ★ Lstat 与 Mkdir 之间有一个窗口：另一个进程/协程可能刚把这同一段建好，
+		// 于是 `Mkdir` 回 EEXIST。那不是失败，只说明「复核的前提过期了」——回到
+		// lstat 重做一次复核（链接/非目录照样拒）才算走完这一段。不许吞掉别的错，
+		// 也不许用 sleep/重试把真错误盖成偶发。
+	seg:
+		for attempt := 0; ; attempt++ {
+			fi, err := os.Lstat(cur)
+			switch {
+			case err == nil:
+				if fi.Mode()&os.ModeSymlink != 0 {
+					return "", fmt.Errorf("%w: %s", ErrCASLink, cur)
+				}
+				if !fi.IsDir() {
+					return "", fmt.Errorf("%w: %s 不是目录（mode=%s）", errNotRegular, cur, fi.Mode())
+				}
+				break seg
+			case errors.Is(err, os.ErrNotExist):
+				err = os.Mkdir(cur, 0o755)
+				if err == nil {
+					break seg
+				}
+				if errors.Is(err, os.ErrExist) && attempt < 2 {
+					continue // 别人先建好：回 lstat 复核（仍有链接检查），不当错
+				}
+				return "", fmt.Errorf("blob: 建 %s：%w", cur, err)
+			default:
+				return "", err
+			}
+		}
+	}
+	return cur, nil
+}
+
 // Store —— 一个 CAS 根。并发安全由文件系统原语（O_EXCL / rename）保证，不靠进程内锁：
 // 茧是**多进程**的，进程内 mutex 对另一个 `zerg` 进程不成立。
 type Store struct {
@@ -128,7 +179,7 @@ func (s *Store) Put(r io.Reader, limit int64) (PutResult, error) {
 		os.Remove(tmpName)
 		return PutResult{}, err
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if _, err := s.ensureObjectDir(sha); err != nil {
 		os.Remove(tmpName)
 		return PutResult{}, err
 	}
@@ -137,7 +188,7 @@ func (s *Store) Put(r io.Reader, limit int64) (PutResult, error) {
 			os.Remove(tmpName)
 			// 同名但不是普通文件（symlink/目录/设备）⇒ 拒收：CAS 里出现第二种东西，
 			// 后面每一次「按 sha 取字节」都要先猜它是什么。
-			return PutResult{}, fmt.Errorf("blob: 目标 %s 已在盘但不是普通文件（拒收）", sha)
+			return PutResult{}, fmt.Errorf("%w: %s（对象名 %s 被占）", errNotRegular, final, sha)
 		}
 		os.Remove(tmpName) // 同一内容已在盘 ⇒ 不新增 inode/块
 		return PutResult{SHA: sha, Bytes: n, Deduped: true}, nil
@@ -187,20 +238,28 @@ func (s *Store) Stat(sha string) (Stat, error) {
 }
 
 // Open —— 按 sha 打开（只读）。对象在 trash 里 ⇒ 先救回（GC 与服务并发时的兜底）。
+//
+// ★ 走 `openNoFollow`：`os.Open` 会跟随符号链接 ⇒ 一个被换成链接的对象名能把**宿主任意件**
+// 当成本对象的内容读出去（CAS 的名字=内容前提被彻底绕过）。放开前实测：投毒后读出
+// "HOST SECRET"（见 cas_symlink_test.go）。
 func (s *Store) Open(sha string) (*os.File, error) {
 	p, err := s.ObjectPath(sha)
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(p)
+	f, err := openNoFollow(p)
 	if err == nil {
 		return f, nil
+	}
+	// 链接 / 非普通文件：**不救回、不重试** —— 这不是「对象丢了」，是名字被人动了。
+	if errors.Is(err, ErrCASLink) || errors.Is(err, errNotRegular) || isLinkErr(err) {
+		return nil, fmt.Errorf("%w: %s（sha=%s）", ErrCASLink, p, sha)
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if ok, rerr := s.rescue(sha, "open"); rerr == nil && ok {
-		return os.Open(p)
+		return openNoFollow(p)
 	}
 	return nil, fmt.Errorf("blob: 没有 %s（且不在 trash 里）", sha)
 }

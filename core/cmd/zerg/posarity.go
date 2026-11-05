@@ -92,6 +92,7 @@ var posArityDecl = map[string]int{
 	"code denom-recount": 2,
 	"code diff":          1,
 	"code find":          1,
+	"code json":          2,
 	"code show":          1,
 	// —— context ——
 	"context show": 1,

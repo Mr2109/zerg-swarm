@@ -169,6 +169,12 @@ func (s *Server) eventLoop(interval time.Duration) {
 //	本项目的客户端是自研的（主控 / Rust 桌面端），自己读流不受浏览器 API 限制。
 //	将来若确需给浏览器用，应另开「一次性短票据」接口（用一次即废），**不得**把主令牌塞进 URL。
 func (s *Server) checkAuthSSE(w http.ResponseWriter, r *http.Request) bool {
+	// 与 checkAuth 同一口径（auth_token.go）：未配置 ⇒ 一律 401。
+	// ✗ 不许改回只比 `r.Header.Get(...) == s.agent.token`：空 == 空 会放行无头请求。
+	if s.tokenUnconfigured() {
+		s.denyMissingToken(w, r)
+		return false
+	}
 	if r.Header.Get("X-Auth-Token") == s.agent.token {
 		return true
 	}

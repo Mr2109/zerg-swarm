@@ -58,6 +58,16 @@ const (
 
 	dirPerm  = 0o755
 	filePerm = 0o644
+
+	// MetaSchema — `meta.json` 的**信封版本**（协议版本协商面）。
+	//
+	// ★ 与 `StubSchema`（stub.json）· `fakeStateSchema`（假后端实例表）同一条纪律：
+	// 读端先认版本、认不得就**拒执**，✗ 不许「本版没有的字段先当零值猜着用」——
+	// 猜错一次就是拿旧语义跑新数据，且事后无从分辨。
+	MetaSchema = "zerg/cocoon/v1"
+	// MetaSchemaV0 — schema 格发明之前的老 meta 的**隐式**版本（只在报话里用，✗ 不写盘）。
+	// 认它 = 兼容读（老茧还能看/能关），但**每一步都要把「这是 v0」说出来**，不静默当 v1。
+	MetaSchemaV0 = "zerg/cocoon/v0"
 )
 
 // Phase — 茧的生命周期阶段。单调前进，不允许倒退（SetPhase 校验）；
@@ -140,6 +150,12 @@ var (
 	ErrPhaseRegression = errors.New("cocoon: phase 不允许倒退")
 	// ErrNotRetryable — 当前 phase 不是 failed，不允许重试（ResetForRetry 唯一入口的错误）。
 	ErrNotRetryable = errors.New("cocoon: 仅 failed 可重试")
+	// ErrSchemaUnsupported — meta 信封声明的 schema 本版不认（**拒执，不降级**）。
+	//
+	// ★ 为什么必须是一条独立哨兵而不是「解析失败」：解析失败意味着文件坏了；本错意味着
+	// 文件是**另一版协议**写的。两者的处置完全不同（前者删/重建，后者要跨版本迁移），
+	// 混成一条就会让「静默按本版字段猜」重新变成默认路径。
+	ErrSchemaUnsupported = errors.New("cocoon: meta 信封版本不兼容（拒执，不降级）")
 )
 
 // Meta — 茧的元数据。
@@ -152,6 +168,13 @@ type Meta struct {
 
 	// ID — 茧 ID（全局唯一，也是目录名/寻址键）。
 	ID string `json:"id"`
+	// Schema — 这份记录的信封版本（`MetaSchema`）。空 = schema 格发明之前的老 meta（v0）。
+	//
+	// ★ 读侧纪律见 `validateLocked`：认不得的值 ⇒ `ErrSchemaUnsupported` 拒执；
+	// 空的 ⇒ 按 v0 兼容读并在报话里点明（`SchemaState`），✗ 不静默当本版。
+	// ★ 写侧：`New` 就带上；老 meta 经 `Save`（SetPhase/UpdatePhase 等）时**就地升到 v1**——
+	// v0→v1 的差别只有这一格标签本身，升格不改任何已有字段的语义。
+	Schema string `json:"schema,omitempty"`
 	// Phase — 生命周期阶段（单调，见 SetPhase）。
 	Phase Phase `json:"phase"`
 	// Epoch — 第几次起：每次 ResetForRetry（failed→starting）加一；缺省 0 = 从没重试过。
@@ -223,11 +246,26 @@ func Now() time.Time { return time.Now().UTC().Round(0) }
 // 落盘顺序见本文件抬头 ②：先 Save 它，再建茧目录。
 func New(id, egg, owner string) *Meta {
 	return &Meta{
+		Schema:    MetaSchema,
 		ID:        id,
 		Phase:     PhaseCreated,
 		Egg:       egg,
 		Owner:     owner,
 		CreatedAt: Now(),
+	}
+}
+
+// SchemaState — 读侧对「这份 meta 的信封版本」的判词：`v1`（本版）/`v0`（老 meta，未标注）/`?<其它>`。
+//
+// 只读、不判错：拦不拦由 `validateLocked` 决定，本函数只负责把话说出来（用在不拒执的报话里）。
+func (m *Meta) SchemaState() string {
+	switch m.Schema {
+	case MetaSchema:
+		return "v1"
+	case "":
+		return "v0（未标注，按兼容读）"
+	default:
+		return m.Schema
 	}
 }
 
@@ -247,6 +285,13 @@ func (m *Meta) Validate() error {
 func (m *Meta) validateLocked() error {
 	if m.ID == "" {
 		return fmt.Errorf("%w: id 为空", ErrInvalidMeta)
+	}
+	// 信封版本协商：认不得就**拒执**（✗ 不静默降级、✗ 不按本版字段猜）。
+	// ★ 空串放行：schema 格发明之前的老 meta（v0）——拒掉它等于本版让所有在跑的茧失联；
+	//   兼容读的前提是**说出来**（`SchemaState`），不是装作它本来就是 v1。
+	if m.Schema != MetaSchema && m.Schema != "" {
+		return fmt.Errorf("%w: 声明 schema=%q，本版只认 %q（未标注 = %q 兼容读）",
+			ErrSchemaUnsupported, m.Schema, MetaSchema, MetaSchemaV0)
 	}
 	if !m.Phase.Valid() {
 		return fmt.Errorf("%w: phase %q 不在链上（合法值 %v）", ErrInvalidMeta, string(m.Phase), Phases())
@@ -371,6 +416,11 @@ func saveLocked(path string, m *Meta) error {
 	}
 	// 取快照 = 校验 + 序列化（都在 m.mu 内，很快）；fsync 不放锁内，别让 IO 卡住别的读。
 	m.mu.Lock()
+	// 老 meta（v0，未标注）落盘时升到本版：v0→v1 只多这一格标签，不改任何已有字段语义。
+	// ★ 必须在 validateLocked 之前：校验面放行空串（兼容读），写面则一律写新版本。
+	if m.Schema == "" {
+		m.Schema = MetaSchema
+	}
 	err := m.validateLocked()
 	var data []byte
 	if err == nil {

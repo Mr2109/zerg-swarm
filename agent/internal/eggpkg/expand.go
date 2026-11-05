@@ -131,6 +131,9 @@ type EggIndex struct {
 	Entries  []EggSegment
 	// DataBytes —— 各段 `size` 之和（符号链接段为 0）。★ 展开后**逐件核字节总数**就看它。
 	DataBytes int64
+	// CtxMax —— ★ 2026-11-05：段表里的 `ctx_max`（模型最大上下文；旧蛋缺席 ⇒ 0）。v1 `Index.CtxMax` 同键，
+	// 先前 v2 读端只收 `WallMinVersion` 而漏收它 ⇒ 现读补齐（只收不判，判据仍是 v1 那套）。
+	CtxMax int
 }
 
 // eggSlot —— 一个头槽的内容（读端只认「crc 有效且 gen 最大」）。
@@ -376,6 +379,9 @@ type eggTableJSON struct {
 	// `wall_min_version`）—— 与 B 侧 `zegIndexJSON.WallMinVersion` 同形（`RawMessage` 收原样 ·
 	// `omitempty` ⇒ 未声明时段表字节不变）。★ 读端只**收键不判**（D12 墙版判定属 B 侧行为面）。
 	WallMinVersion json.RawMessage `json:"wall_min_version,omitempty"`
+	// CtxMax —— ★ 2026-11-05：与 v1 `Index.CtxMax` **同一键**（可加面键 `ctx_max` · `omitempty`
+	// ⇒ 未声明时段表字节不变）。★ 读端只**收键不判**（v1/v2 同形；空表审计那面不看它）。
+	CtxMax int `json:"ctx_max,omitempty"`
 }
 
 // ReadEggIndex —— 读一枚 v2 蛋的头与段表（**只读**：不落任何件、不改任何状态）。
@@ -453,6 +459,7 @@ func ReadEggIndex(eggPath string) (*EggIndex, error) {
 		TableLen: slot.TableLen,
 		TableSHA: hex.EncodeToString(slot.TableSHA[:]),
 		Entries:  raw.Entries,
+		CtxMax:   raw.CtxMax,
 	}
 	seen := make(map[string]bool, len(raw.Entries))
 	links := make(map[string]string, len(raw.Entries))

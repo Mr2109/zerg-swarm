@@ -144,7 +144,8 @@ func cwrTestFixture(t *testing.T, baseline, audit string) string {
 }
 
 // cwrTestApplyEnv —— 把同一 env 口径落到进程（供 in-process Go 入口读）；清掉会换真源的旋钮。
-func cwrTestApplyEnv(dir string) {
+func cwrTestApplyEnv(t *testing.T, dir string) {
+	t.Helper()
 	for _, kv := range os.Environ() {
 		eq := strings.IndexByte(kv, '=')
 		k := kv
@@ -153,10 +154,12 @@ func cwrTestApplyEnv(dir string) {
 		}
 		if k == "PYTHONPATH" || k == "ZERG_STATE_DIR" || k == "ZERG_DEVDOCS_ROOT" || k == "ZERG_NOW" ||
 			strings.HasPrefix(k, "ZERG_PST_") || strings.HasPrefix(k, "ZERG_DOCS") {
+			// ★ 先 t.Setenv 登记原值（Cleanup 还原），再真删 —— t.Setenv 只能设不能撤。
+			t.Setenv(k, "")
 			_ = os.Unsetenv(k)
 		}
 	}
-	_ = os.Setenv("ZERG_WALLCLOCK_HERE", dir)
+	t.Setenv("ZERG_WALLCLOCK_HERE", dir)
 }
 
 type cwrTestRun struct {
@@ -165,8 +168,9 @@ type cwrTestRun struct {
 	errb string
 }
 
-func cwrTestRunGo(dir string, argv []string) cwrTestRun {
-	cwrTestApplyEnv(dir)
+func cwrTestRunGo(t *testing.T, dir string, argv []string) cwrTestRun {
+	t.Helper()
+	cwrTestApplyEnv(t, dir)
 	var out, errb bytes.Buffer
 	rc := checkWallclockRatchetMain(&out, &errb, argv)
 	return cwrTestRun{rc, out.String(), errb.String()}
@@ -491,7 +495,7 @@ func cwrRunGold(t *testing.T, tag string, plant func(fx string)) int {
 		if c.write {
 			argv = append(argv, "--now", cwrGoldNow)
 		}
-		got := cwrTestRunGo(fx, argv)
+		got := cwrTestRunGo(t, fx, argv)
 		gotOut, gotErr := cwrNormGold(got.out, fx), cwrNormGold(got.errb, fx)
 		if got.rc != c.wantRC {
 			mism++
@@ -560,7 +564,7 @@ func TestWallclockRatchetGoldenTwoStates(t *testing.T) {
 func TestCheckWallclockRatchetHelpGolden(t *testing.T) {
 	_ = cwrTestAnchorGoHalf(t)
 	d := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
-	r := cwrTestRunGo(d, []string{"-h"})
+	r := cwrTestRunGo(t, d, []string{"-h"})
 	if r.rc != 0 || r.errb != "" {
 		t.Fatalf("帮助面 rc/err 不符：rc=%d err=%q", r.rc, r.errb)
 	}
@@ -576,7 +580,7 @@ func TestCheckWallclockRatchetNegativeControls(t *testing.T) {
 
 	t.Run("棘轮只许下降-rc1", func(t *testing.T) {
 		d := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
-		goRun := cwrTestRunGo(d, []string{"--measured", "24.764"})
+		goRun := cwrTestRunGo(t, d, []string{"--measured", "24.764"})
 		if goRun.rc != 1 {
 			t.Fatalf("超阈值须判红 rc=1：得 rc=%d out=%q", goRun.rc, goRun.out)
 		}
@@ -584,7 +588,7 @@ func TestCheckWallclockRatchetNegativeControls(t *testing.T) {
 
 	t.Run("上调需allow-raise-rc2", func(t *testing.T) {
 		d := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
-		goRun := cwrTestRunGo(d, []string{"--measured", "24.764", "--write"})
+		goRun := cwrTestRunGo(t, d, []string{"--measured", "24.764", "--write"})
 		if goRun.rc != 2 {
 			t.Fatalf("上调未给 --allow-raise 须 rc=2：得 rc=%d", goRun.rc)
 		}
@@ -593,7 +597,7 @@ func TestCheckWallclockRatchetNegativeControls(t *testing.T) {
 	t.Run("按档筛选-不取全台账末行", func(t *testing.T) {
 		// 台账末行是 medium，但 daily 现值与**daily 那条**相符 ⇒ --check daily 必须过（不是「有人手改」）。
 		d := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
-		goRun := cwrTestRunGo(d, []string{"--check"})
+		goRun := cwrTestRunGo(t, d, []string{"--check"})
 		if goRun.rc != 0 {
 			t.Fatalf("按档筛选失效（假红）：rc=%d err=%q", goRun.rc, goRun.errb)
 		}
@@ -601,7 +605,7 @@ func TestCheckWallclockRatchetNegativeControls(t *testing.T) {
 
 	t.Run("未标定不给结论-rc2", func(t *testing.T) {
 		d := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
-		goRun := cwrTestRunGo(d, []string{"--tier", "seal"})
+		goRun := cwrTestRunGo(t, d, []string{"--tier", "seal"})
 		if goRun.rc != 2 {
 			t.Fatalf("不计墙钟档须 rc=2：得 rc=%d", goRun.rc)
 		}
@@ -609,7 +613,7 @@ func TestCheckWallclockRatchetNegativeControls(t *testing.T) {
 
 	t.Run("未知旗标拒收-rc2", func(t *testing.T) {
 		d := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
-		goRun := cwrTestRunGo(d, []string{"--bogus"})
+		goRun := cwrTestRunGo(t, d, []string{"--bogus"})
 		if goRun.rc != 2 || !strings.Contains(goRun.errb, "unrecognized arguments: --bogus") {
 			t.Fatalf("未知旗标须 rc=2 且逐字点名：rc=%d err=%q", goRun.rc, goRun.errb)
 		}
@@ -619,8 +623,8 @@ func TestCheckWallclockRatchetNegativeControls(t *testing.T) {
 		d1 := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
 		d2 := cwrTestFixture(t, cwrTestBaseline, cwrTestAudit)
 		argv := []string{"--measured", "20.0", "--write", "--reason", "fx", "--now", "2026-10-01T00:00:00Z"}
-		cwrTestRunGo(d1, argv)
-		cwrTestRunGo(d2, argv)
+		cwrTestRunGo(t, d1, argv)
+		cwrTestRunGo(t, d2, argv)
 		a, _ := os.ReadFile(filepath.Join(d1, "wallclock-baseline.json"))
 		b, _ := os.ReadFile(filepath.Join(d2, "wallclock-baseline.json"))
 		if !bytes.Equal(a, b) {
