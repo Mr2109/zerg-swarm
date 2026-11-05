@@ -294,6 +294,7 @@ func cmdAgentBootstrap(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 读不了部署夹具（不给结论 · 退码 8）\n", progName)
 		fmt.Fprintf(stderr, "在仓内跑，或设 ZERG_REPO=<仓根>\n")
+		fmt.Fprintf(stderr, "下一步：在仓根里跑 `%s agent bootstrap %s --confirm=%s`，或 `ZERG_REPO=<仓根> %s agent bootstrap %s --confirm=%s`\n", progName, machine, machine, progName, machine, machine)
 		return exitBlocked
 	}
 	fact, ok := agentBootFindFixture(root, machine)
@@ -301,6 +302,7 @@ func cmdAgentBootstrap(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "no_deploy_fixture", fmt.Sprintf("仓内部署夹具里没有 %q 这一台", machine))
 		fmt.Fprintf(stderr, "%s: 仓内部署夹具（deploy/ · gateway/deploy/*.plist）里没有一台 --machine=%s\n", progName, machine)
 		fmt.Fprintf(stderr, "⇒ **取不到 ⇒ 不给结论**（退码 8）—— ✗ 不把「没有夹具」当「已就绪」\n")
+		fmt.Fprintf(stderr, "下一步：`ls deploy/ gateway/deploy/*.plist` 核夹具名；机名要逐字对 —— `%s agent ls` 看名册里的写法\n", progName)
 		return exitBlocked
 	}
 	agentBootPrintPlan(machine, fact, stdout)

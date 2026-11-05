@@ -110,7 +110,7 @@ func gateLSRejectFlags(tail []string, stderr io.Writer) int {
 // 「最小入口」前置。其余动作（`ls`/`run`/`show`/`find`/`self-test` 等真要脚本的）行为**一字不改**。
 func gateActionNeedsScript(action string) bool {
 	switch action {
-	case "check", "results", "baseline", "red":
+	case "check", "results", "baseline", "red", "stats":
 		return false
 	}
 	return true
@@ -216,6 +216,7 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 			fp, head, ferr := worktreeFingerprint(root)
 			if ferr != nil {
 				fmt.Fprintf(stderr, "%s: 算不出当前工作树指纹 ⇒ 不给结论（退码 8）：%v\n", progName, ferr)
+				fmt.Fprintf(stderr, "下一步：在仓根里跑 `%s gate ls --fingerprint`；仓外跑就 `ZERG_REPO=<仓根> %s gate ls --fingerprint`（仓根解析不到 = 算不出指纹最常见的那一因）\n", progName, progName)
 				return exitBlocked
 			}
 			fmt.Fprintf(stdout, "── 门禁指纹 · 工作树 %s · HEAD %s ──\n", fp, head)
@@ -384,6 +385,10 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 		// 发现器与解析器**复用** `family_gate_results.go`（`gateResultsFindLast` /
 		// `gateResultsReadTSV`）⇒ ✗ 不另写第二套；只读、不走脚本、不 exec 自举件。
 		return gateRed(inv, stdout, stderr)
+	case "stats":
+		// D10：最新一趟的**耗时与未完成面**（首行汇总 ＋ 最慢 3 步 ＋ 未完成/跳过与原因）。
+		// 只读：发现器/解析器复用 `family_gate_results.go`；不走脚本、不 exec 自举件。
+		return gateStats(inv, stdout, stderr)
 	case "baseline":
 		// ★ Q-125（本枚）：中间节点 `gate baseline` 下的只读呈现面 `gate baseline show`。
 		//   读路径 = 本包 `baseline_ratchet.go` 的 brConditions/brCollect/brLoadLedger/brLastEntryFor
@@ -481,6 +486,7 @@ func gateScriptRC(code int, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "%s: 门禁脚本**自身不给结论**（脚本退 %d）⇒ 命令面归 `%d`（blocked · 不给结论）；命令面的 `%d` 只给**用法错**（`GAP-20260928-152`）\n",
 		progName, exitUsage, exitBlocked, exitUsage)
+	fmt.Fprintf(stderr, "下一步：`%s gate run --step <步名> --show-log` 看那道门自己的报话；整趟原样输出 `%s gate results --last`\n", progName, progName)
 	return exitBlocked
 }
 
@@ -849,12 +855,14 @@ func gateLsJSON(inv *invocation, stdout, stderr io.Writer, root, script string) 
 		if ferr2 != nil || !ok2 {
 			inv.setErr("blocked", "gate_ls_reds_no_run", "本机没有现成的门禁产物")
 			fmt.Fprintf(stderr, "%s: `--json reds` 要**最近一趟**门禁产物（`zerg gate results --last` 同一真源）—— 现读没有 ⇒ 不给结论（退码 8 · ✗ 不把空当读数）\n", progName)
+			fmt.Fprintf(stderr, "下一步：先跑一趟 `%s gate run --fast`（或整趟 `%s gate run`），再 `%s gate ls --json reds`\n", progName, progName, progName)
 			return exitBlocked
 		}
 		rr2, _, rerr2 := gateResultsReadTSV(filepath.Join(dir2, gateResultsTSV))
 		if rerr2 != nil {
 			inv.setErr("blocked", "gate_ls_reds_unreadable", "最近一趟结果表读不到")
 			fmt.Fprintf(stderr, "%s: 最近一趟 %s 读不到（%v）⇒ 不给结论（退码 8）\n", progName, dir2, rerr2)
+			fmt.Fprintf(stderr, "下一步：`%s gate results --last`（同一真源）；仍读不到就 `ls -l %s` 核那一趟的结果件\n", progName, filepath.Join(dir2, gateResultsTSV))
 			return exitBlocked
 		}
 		for _, r2 := range rr2 {

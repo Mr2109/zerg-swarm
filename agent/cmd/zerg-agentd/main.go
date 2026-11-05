@@ -173,6 +173,10 @@ func main() {
 	startup.Mark("HTTP 已监听")
 	startup.Ready()
 
+	// 换件续驻②：上一代退出前记下的在跑引擎（engine-resume.json）⇒ 后台逐枚重新驻留。
+	// 装载是阻塞的（35B ≈ 分钟级），放 goroutine：HTTP 已就绪、不挡心跳/观测面。
+	go resumeEngines(backendMgr)
+
 	// 优雅退出：捕获 SIGTERM / SIGINT
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
@@ -184,6 +188,10 @@ func main() {
 
 	// 停止机群日志上报
 	fr.Stop()
+
+	// 换件续驻①：**先记**在跑引擎（model id ＋ 端口 ＋ 真 argv），**再停** —— 新进程据该件重新驻留。
+	//   ★ 不改「换件必须重启 agentd」：重启照样发生；本行只保证重启不静默丢引擎（今天 9400 200→000 的那条路）。
+	saveResumeSnapshot(backendMgr.ResidentEngines())
 
 	// 停止后端
 	backendMgr.Stop()

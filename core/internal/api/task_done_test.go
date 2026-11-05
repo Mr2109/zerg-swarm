@@ -42,6 +42,31 @@ func TestParseDoneEvidenceRejectsUnanchoredReading(t *testing.T) {
 	}
 }
 
+// f) 主控无从真跑客户端给的 cmd ⇒ **封顶 weak**（缺口 GAP-20261105-07）。
+//
+//	原先「reading 含 cmd 首词 ⇒ strong」是纯文本判定，`--help` 的用法串也能冒充「跑过」。
+func TestParseDoneEvidenceCapsAtWeakStrongNeedsRun(t *testing.T) {
+	ev, err := ParseDoneEvidence("cmd=zerg task ls --json · rc=0 · reading=zerg 一条都没有", "", "")
+	if err != nil {
+		t.Fatalf("只是封顶 weak，不该拒：%v", err)
+	}
+	if ev.Anchor != "weak" {
+		t.Fatalf("主控没真跑过 ⇒ 锚必须 weak，实得 %q", ev.Anchor)
+	}
+}
+
+// g) 弱证据源（`--help` 存在性 / `gap show` 自身状态）一律不收。
+func TestParseDoneEvidenceRejectsWeakSources(t *testing.T) {
+	for _, raw := range []string{
+		"cmd=zerg task done --help · rc=0 · reading=zerg 用法",
+		"cmd=zerg gap show GAP-20261105-07 · rc=0 · reading=GAP-20261105-07 open",
+	} {
+		if _, err := ParseDoneEvidence(raw, "t1", ""); err == nil {
+			t.Fatalf("弱证据源被收下了：%s", raw)
+		}
+	}
+}
+
 // d) 非 queued/paused 状态不许结 done（夹具，不碰真机状态）。
 func TestMarkTaskDoneRejectsNonQueuedStatus(t *testing.T) {
 	s := &MasterScheduler{

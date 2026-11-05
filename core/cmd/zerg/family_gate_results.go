@@ -29,9 +29,23 @@
 //
 //	且恒全有值 ⇒ 不给字段没有歧义；给了字段就是投影 —— 未知字段 ⇒ 2 + stderr 列字段表）。
 //
-// ★ 只读：`ReadDir` / `Stat` / `ReadFile` 三件，**不写不删不改**任何日志或结果表（跑完仓内件 sha
+// ★ 只读：`ReadDir` / `Stat` / `ReadFile`，以及**一发** `bash <脚本> --list --json`（只读步表：
+// 脚本在 `--list` 上直接 exit，不跑任何门）—— **不写不删不改**任何日志或结果表（跑完仓内件 sha
 //
 //	不变 —— 负控在 `cli_gate_results_test.go` 里）。
+//
+// ★ D05（2026-11-06）：本条命令的「步数」过去只说那一趟**记了几行** ⇒ 分不出「全跑完」与
+// 「只跑了 1 步就收工」（选步趟 `--step … --only-step`、`--since` 或中途崩掉的趟，人面看起来
+// 与全量趟一样）。现增：`已完成 M / 总 N 步`、`未完成 K 步`（**逐条列步名**），`--json` 增
+// `steps_total` / `steps_done` / `steps_missing_count` / `steps_missing`（步名数组 · 恒为数组，
+// 空 ⇒ `[]`）。
+//
+//	总 N 的真源 = **现读步表**（`gateFullStepNames` ⇒ `bash <脚本> --list --json` ⇒ 与 `gate ls`
+//	同一枚 `pgsParseListJSON`，✗ 不另抄一份步名表）；已完成 M = 那一趟结果表记到的行数；
+//	未完成 K = 步表里有、那一趟没记到的步名（保序 = 步表序）。
+//	★ 步表读不到（公开树没有 `scripts/gates/**` / 机读面坏 / 一条都读不出）⇒ **不给数**
+//	  （`steps_total = -1`、`steps_missing = []`、warnings 明写「判不了」），✗ 不印成「已完成 N / 总 N」
+//	  那种看起来全绿的假数。本命令的退码**不因这条附加读数而变**（它判的是「读」）。
 package main
 
 import (
@@ -216,6 +230,15 @@ func gateResults(inv *invocation, stdout, stderr io.Writer, root string) int {
 		warns = append(warns, fmt.Sprintf("结果表点名了 %d 个日志文件，其中 %d 个**不在了**（本命令只读，不删不改 —— 是别人挪走了）：%s",
 			len(rows), len(missing), strings.Join(missing, "、")))
 	}
+	// ★ D05：「已完成 / 总 / 未完成」拆分（口径见件头 + `gateResultsStepSplitOf`）。
+	split := gateResultsStepSplitOf(root, rows)
+	if split.Note != "" {
+		warns = append(warns, fmt.Sprintf("步表读不到（%s）⇒ 「已完成 / 总步数 / 未完成」**判不了**（✗ 不当全跑完；`steps_total=-1`）", split.Note))
+	}
+	if len(split.Extra) > 0 {
+		warns = append(warns, fmt.Sprintf("结果表里有 %d 步**不在现读步表里**（步名改过 / 该步已退役 ⇒ 仍算进总数）：%s",
+			len(split.Extra), strings.Join(split.Extra, "、")))
+	}
 	for _, w := range warns {
 		inv.warnf("%s", w)
 	}
@@ -232,6 +255,12 @@ func gateResults(inv *invocation, stdout, stderr io.Writer, root string) int {
 		inv.metaAddJSON("blocked", fmt.Sprintf("%d", counts["BLOCKED"]))
 		inv.metaAddJSON("report", fmt.Sprintf("%d", counts["REPORT"]))
 		inv.metaAddJSON("exit_code", fmt.Sprintf("%d", exit))
+		// ★ D05：「已完成 / 总 / 未完成」四格（判不了 ⇒ `steps_total=-1`；`steps_missing` 恒为数组）。
+		inv.metaAddJSON("steps_total", fmt.Sprintf("%d", split.Total))
+		inv.metaAddJSON("steps_done", fmt.Sprintf("%d", split.Done))
+		inv.metaAddJSON("steps_missing_count", fmt.Sprintf("%d", len(split.Missing)))
+		inv.metaAddJSON("steps_missing", gateResultsJSONArray(split.Missing))
+
 		if fpOut != "" || headOut != "" {
 			inv.metaAddJSON("worktree_fp", fpOut)
 			inv.metaAddJSON("head", headOut)
@@ -270,6 +299,20 @@ func gateResults(inv *invocation, stdout, stderr io.Writer, root string) int {
 		counts["PASS"], counts["FAIL"], counts["BLOCKED"], counts["REPORT"])
 	fmt.Fprintf(stdout, "步数 %d · 总退码 %d（脚本自己那条出口口径：有失败项 ⇒ 1；无失败项但有 BLOCKED ⇒ 2；全绿 ⇒ 0）\n",
 		len(rows), exit)
+	// ★ D05：已完成 / 总 / 未完成（总 = 现读步表；未完成**逐条列步名** —— 用户看得出哪几步没跑）。
+	if split.Note != "" {
+		fmt.Fprintf(stdout, "已完成 %d 步 · 总步数 / 未完成：**判不了**（步表读不到 ⇒ ✗ 不当全跑完；原因见 stderr 那条 warning）\n", split.Done)
+	} else {
+		fmt.Fprintf(stdout, "已完成 %d / 总 %d 步 · 未完成 %d 步（总 = 现读步表 %d 步 ∪ 结果表里不在步表的 %d 步；已完成 = 那一趟结果表记到的步数）\n",
+			split.Done, split.Total, len(split.Missing), split.Total-len(split.Extra), len(split.Extra))
+		if len(split.Missing) > 0 {
+			fmt.Fprintf(stdout, "未完成步名（现读步表里有、那一趟结果表没记到 ⇒ 那一步**没跑**）：\n")
+			for _, n := range split.Missing {
+				fmt.Fprintf(stdout, "  %s\n", n)
+			}
+		}
+	}
+
 	// ★ 门新鲜度闸（缺口 `GAP-20260928-194`）：这一趟**当时**的工作树指纹与 HEAD（只读随件）。
 	if fpOut == "" && headOut == "" {
 		fmt.Fprintf(stdout, "工作树指纹（当时）：未记（这一趟没有 `%s` 随件 —— 本命令只读，不补写）· HEAD（当时）：未记\n", gateFreshnessFile)
@@ -653,4 +696,78 @@ func gateResultsExitCode(counts map[string]int) int {
 		return 2
 	}
 	return 0
+}
+
+// ── 已完成 / 未完成拆分（D05 · 2026-11-06）──────────────────────────────────────────────────
+//
+// 口径见件头「★ D05」：总步数的真源 = **现读步表**（复用 `gateFullStepNames` ⇒ 与 `gate ls`
+// 同一枚机读面 · ✗ 不另抄一份步名表），已完成 = 那一趟结果表记到的行数，未完成 = 差集（保序）。
+//
+//	★ `Total = -1` = **判不了**（步表读不到）：✗ 不许折成 0、✗ 不许折成 `Done`（那会把
+//	  「没跑完」印成「全跑完」）。`Note` 带原因，调用方写进 warnings。
+//	★ 结果表里有、现读步表里没有的步名（步名改过 / 该步已退役 / 夹具步表对不上）记进 `Extra`：
+//	  它们**跑过**，故并进 `Total`（否则会印出「已完成 5 / 总 2」这种自相矛盾的数）。
+type gateResultsStepSplit struct {
+	Total   int      // 现读步表 ∪ 结果表步名（判不了 ⇒ -1）
+	Done    int      // 那一趟结果表记到的步数（一步一行 ⇒ 记到 = 那一步跑完过）
+	Missing []string // 步表里有、那一趟没记到（= 没跑 · 保序 = 步表序）
+	Extra   []string // 结果表里有、现读步表里没有（跑过但已不在步表）
+	Note    string   // 判不了的原因（空 = 判得出）
+}
+
+// gateResultsSelfTestSuffix —— 脚本在**单步自检档**给步名追的那截尾巴（`precommit-gates.sh`
+// 第 5946 行逐字；全表只此一处改 `STEP_NAME`）。不带它 ⇒ 自检趟会被判成「那一步没跑」，
+// 且尾巴本身被算成「不在步表里的第 N+1 步」—— 两头都错。故按「那一步**本人**」计入已完成。
+const gateResultsSelfTestSuffix = " —— 该门脚本自检（--self-test）"
+
+// gateResultsStepSplitOf —— 算一趟的「已完成 / 总 / 未完成」。只读：步表一发 `--list --json`，
+// 结果表已在调用方读好（✗ 不重读）。
+func gateResultsStepSplitOf(root string, rows []gateResultsRow) gateResultsStepSplit {
+	sp := gateResultsStepSplit{Total: -1, Done: len(rows), Missing: []string{}, Extra: []string{}}
+	declared, err := gateFullStepNames(root)
+	if err != nil {
+		sp.Note = err.Error()
+		return sp
+	}
+	ran := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		// 自检档的尾巴**归那一步本身**（✗ 另立一条「步表外的第 N+1 步」）。
+		if base, ok := strings.CutSuffix(r.Name, gateResultsSelfTestSuffix); ok && base != "" {
+			ran[base] = true
+			continue
+		}
+		ran[r.Name] = true
+	}
+	seen := make(map[string]bool, len(declared))
+	declaredN := 0
+	for _, n := range declared {
+		if n == "" || seen[n] { // 步表里同名重复 ⇒ 只算一步（✗ 让总数虚高）
+			continue
+		}
+		seen[n] = true
+		declaredN++
+		if !ran[n] {
+			sp.Missing = append(sp.Missing, n)
+			continue
+		}
+		delete(ran, n) // 已在步表里对上的 ⇒ 从「跑了但不在步表」里摘掉
+	}
+	extra := make([]string, 0, len(ran))
+	for n := range ran {
+		extra = append(extra, n)
+	}
+	sort.Strings(extra) // 稳定序（map 遍历无序 ⇒ 不许直接吐）
+	sp.Extra = extra
+	sp.Total = declaredN + len(extra)
+	return sp
+}
+
+// gateResultsJSONArray —— `steps_missing` 的机读形态：**恒为数组**（空 ⇒ `[]`，✗ `null`、
+// ✗ 字段缺席 —— 消费者不必先判这一格在不在；`metaAddStrings` 会吞空数组，故不走它）。
+func gateResultsJSONArray(names []string) string {
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		parts = append(parts, jstr(n))
+	}
+	return "[" + strings.Join(parts, ",") + "]"
 }

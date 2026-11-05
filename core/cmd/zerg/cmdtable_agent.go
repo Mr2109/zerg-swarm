@@ -186,15 +186,18 @@ func cmdtable_agent() []*command {
 			run:      cmdAgentRegistry,
 		},
 		{
-			path:     []string{"agent", "bench"},
-			kind:     "AgentBench",
-			summary:  "做引擎测速、出词速度（按名字/端口认准在跑的引擎 · `--model` 点名；多枚在跑而没点名 ⇒ 退 2，不许抓碰巧第一个）· 对 `/v1/chat/completions` 发一次定形请求，出 predicted_per_second / prompt_per_second / predicted_n + 三态 `verdict`：可读正文 / 只有思考（推理预算不够，未到正文）/ 真乱码 —— 三态各自成立、都退 0（引擎输出差 ≠ 命令错，写进 warnings[]）",
-			usage:    "zerg agent bench <机器名> [--model <名>] [--n-predict <N>] [--json <字段>]",
-			arity:    "any",
-			args:     []string{"机器名"},
-			fields:   agentBenchFields,
-			endpoint: "POST http://<host>:<engine_port>/v1/chat/completions（引擎由子端 `/eggs` 按**名字+端口**认准、`/status` 兜底；取不到 / 说不清是哪一枚 ⇒ blocked 或退 2）",
-			run:      cmdAgentBench,
+			path:    []string{"agent", "bench"},
+			kind:    "AgentBench",
+			summary: "做引擎测速、出词速度（按名字/端口认准在跑的引擎 · `--model` 点名；多枚在跑而没点名 ⇒ 退 2，不许抓碰巧第一个）· 对 `/v1/chat/completions` 发一次定形请求，出 predicted_per_second / prompt_per_second / predicted_n + 三态 `verdict`：可读正文 / 只有思考（推理预算不够，未到正文）/ 真乱码 —— 三态各自成立、都退 0（引擎输出差 ≠ 命令错，写进 warnings[]）",
+			usage:   "zerg agent bench <机器名> [--model <名>] [--n-predict <N>] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"机器名"},
+			fields:  agentBenchFields,
+			// ★ 读数时刻 `measured_at` 走**可选字段层**（`optFields`）：登在出口白名单、`--json` 点得出来，
+			//   但**不进**冻结 `agentBenchFields`（与 `agent engines` 的三格同一体例）。
+			optFields: agentBenchOptionalFields,
+			endpoint:  "POST http://<host>:<engine_port>/v1/chat/completions（引擎由子端 `/eggs` 按**名字+端口**认准、`/status` 兜底；取不到 / 说不清是哪一枚 ⇒ blocked 或退 2）",
+			run:       cmdAgentBench,
 		},
 		// ---- R6 · 缺口 `GAP-20260927-04` / `GAP-20260927-202`② · `agent` 族：`engines` / `slots` ----
 		// 实现件已落（`family_agent.go`：`cmdAgentEngines`/`cmdAgentSlots` + 两个字段表）⇒ 本处只做命令树登记。

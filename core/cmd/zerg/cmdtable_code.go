@@ -38,8 +38,16 @@ func cmdtable_code() []*command {
 			summary: "看某行源码长什么样（带 `件:行` · 只读；读这段代码不用手搓 `sed -n`/`awk`）· 只给件名 = 整件读（`--offset`/`--limit` 取行号窗口 · 硬上限 2000 行 · 真裁明报 `truncated=true total_lines=N`）",
 			usage:   "zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--json <字段>]",
 			arity:   "any",
-			args:    []string{"件:行（件 = 仓相对路径 · 行 = 正整数）· 纯件名 = 整件读"},
-			fields:  []string{"path", "line", "text", "target"},
+			// ★ D26：三形态**并列示例**（`--help` 里每一行都可原样照抄）——
+			//   实测使用者按「`--offset` ＋ `<件:行>`」连撞三遍才摸到合法形态 ⇒ 帮助面必须把三条
+			//   正解一次摆齐，而不是让人从 usage 串里的 `<件:行 | 件:起-止 | 件>` 自己反推。
+			args: []string{
+				"① 单行    zerg code show core/go.mod:12                      # 第 12 行 ±3 行（--ctx <N> 改半径 · 0 = 只看这一行）",
+				"② 区间    zerg code show core/go.mod:5-20                     # 5..20 行逐行（两端都含 · 不给 --ctx 就不外扩）",
+				"③ 整件    zerg code show core/cmd/zerg/family_code.go --offset 100 --limit 50   # 行窗口 100..149（件名**不带冒号** · 缺省上限 2000 行）",
+				"★ ①/② 自带行号 ⇒ 再给 --offset/--limit 一律退 2：报错会按你给的那枚目标现算等价的 ②／③ 形态（照抄即可）",
+			},
+			fields: []string{"path", "line", "text", "target"},
 			// ★ 本枚：行窗口四字段走**可选字段层**（`optFields`，与 `code find` 的 `count` 同一体例）
 			// —— 登在出口白名单里、`--json offset` 点得出来，但**不进**上面那份文档/帮助导出面的
 			// 冻结表 ⇒ 不造「表列着、面不产出」的反例，也无需重生成命令页。

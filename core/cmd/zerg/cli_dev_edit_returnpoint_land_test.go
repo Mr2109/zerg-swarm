@@ -176,3 +176,17 @@ func TestDevEdit_ReturnPointFailClosedRefusesWrite(t *testing.T) {
 		t.Errorf("退点前置拒写 ⇒ 连审计都不该落（没写就不记账）")
 	}
 }
+
+// TestDevEdit_HelpMentionsReturnPointAndRollback —— `dev edit --help` 必须自报退点/回退
+// （写盘前已自动落退点 + 有 `dev rollback`，帮助面漏印 ⇒ 使用者以为本命令无 undo）。
+func TestDevEdit_HelpMentionsReturnPointAndRollback(t *testing.T) {
+	rc, out, errb := helpRun(t, "dev", "edit", "--help")
+	if rc != 0 {
+		t.Fatalf("`dev edit --help` 应退 0，得到 %d · stderr=%q", rc, errb)
+	}
+	for _, want := range []string{"退点", "dev rollback"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("`dev edit --help` 缺 %q —— 使用者会以为无 undo", want)
+		}
+	}
+}

@@ -395,12 +395,14 @@ var frpEXEMPT = map[frpKey]string{
 
 	// ── 面④ 读者面 · 2026-11-05 门73 现读新出现 ⇒ 显式收编 4 条（✗ 静默跳过 · 判据未放宽）──
 	// 共同口径：面④ 只读 `run:` 那一支**实现件**的正文（字面 "--旗标" / 字段映射表），
-	// 不跟调用图、不跟派发 switch 臂；下面四条的真读者都在「同包另一件」里 ⇒ 口径误报。
+	// 不跟调用图、不跟派发 switch 臂；下面六条的真读者都在「同包另一件」里 ⇒ 口径误报。
 	// 登记 ≠ 没实现：每条 behind 都指到真读点；并件/补映射后即可删（删即 stale ⇒ 会点名）。
 	{Face: frpFaceReader, Flag: "--ttl", Where: "approve/waiver"}:      "口径误报：--ttl 真读点 = family_approve.go approveTTLOf（读 inv.ttl · 族共用取值助手），run: 实现件 family_approve_signoff.go:258 cmdApproveWaiver 只是调用它；面④ 不跟调用（2026-11-05 门73 新出现 ⇒ 棘轮显式收编）",
 	{Face: frpFaceReader, Flag: "--with-evidence", Where: "chat/show"}: "口径误报：--with-evidence 真读点 = family_chat.go cmdChatShow 读 inv.withEvidence（布尔档 · 门73 改名消歧：原 --evidence 与值旗标 --evidence <证据> 同名两义）；面④ 的 --旗标→字段 映射表 frpFlagField 未列此名 ⇒ 不认字段别名（显式收编 · 判据未放宽）",
 	{Face: frpFaceReader, Flag: "--dir", Where: "gate/red"}:            "口径误报：--dir 真读点 = family_gate_red.go:92 gateRed 按取值读 inv.flagVal(\"--dir\")（family_gate_results.go:131 同读），run: cmdGate 的实现件是派发件 gate.go:386 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
 	{Face: frpFaceReader, Flag: "--last", Where: "gate/red"}:           "口径误报：--last 真读点 = family_gate_red.go:94 gateRed 读 inv.last（--last→last 已在 frpFlagField），但 run: cmdGate 的实现件是派发件 gate.go:386 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--dir", Where: "gate/stats"}:          "口径误报：--dir 真读点 = family_gate_stats.go:172 gateStats 按取值读 inv.flagVal(\"--dir\")（2026-11-06 门73 本树新出现），run: cmdGate 的实现件是派发件 gate.go:390 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--last", Where: "gate/stats"}:         "口径误报：--last 真读点 = family_gate_stats.go:173 gateStats 读 inv.last（--last→last 已在 frpFlagField；与 --dir 二选一 · 同给 rc=2），run: cmdGate 的实现件是派发件 gate.go:390 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
 }
 
 // ── 面⑤/⑪ 「只报告档」基线（v1.7.0 · GAP-20261029-02）────────────────────────────

@@ -16,8 +16,8 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "ls"},
 			kind:     "GapList",
-			summary:  "列缺口清单（只读，不写账、不写审计）· **缺省只列未闭**（仍缺/已派/已立项/回归）；全量要显式 `--all` · 可按状态/优先级/影响面/**归类桶**（`--kind`：映射账内 `solved_kind`，`实现`/`销案`/`前提不成立` 原样取、其余一律 `未分类` ⇒ 四桶并集 = 全集；`部分` 请用 `--solved-kind`）收窄 · 账内出现取值表外的值 ⇒ 判红并点名到行",
-			usage:    "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--all] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--kind <实现|销案|前提不成立|未分类>] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--json <字段>]",
+			summary:  "列缺口清单（只读，不写账、不写审计）· **缺省只列未闭**（仍缺/已派/已立项/回归）；全量要显式 `--all` · 可按状态/优先级/影响面/**归类桶**（`--kind`：映射账内 `solved_kind`，`实现`/`销案`/`前提不成立` 原样取、其余一律 `未分类` ⇒ 四桶并集 = 全集；`部分` 请用 `--solved-kind`）收窄 · 账内出现取值表外的值 ⇒ 判红并点名到行 · **首行无条件给汇总**（`账内 N 条 · 命中 M 条（本次显示前 K 条）`）· `--count-only` 只回三枚数（`--json` ⇒ `{total,matched,shown}`）· `--summary` 按状态/归类桶给分布（不列条目）· 一页硬顶对 `--all` 同样生效",
+			usage:    "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--all] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--kind <实现|销案|前提不成立|未分类>] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--count-only] [--summary] [--json <字段>]",
 			fields:   gapListFields,
 			endpoint: "",
 			run:      cmdGapLs,

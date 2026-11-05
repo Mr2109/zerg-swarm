@@ -238,9 +238,9 @@ type zergCmdFamily struct {
 // 序：见 zergCmdFamilyLess；改表照它找位（渲染时不再排序）。
 var zergCmdFamilies = []zergCmdFamily{
 	{"gap", 36},  // 2026-11-05 现读对拍补齐（+2：新命令 gap view 等未登记）
-	{"chat", 23}, // 2026-11-04 +verify（回执验签 · GAP-20261030-03）· 2026-11-05 现读对拍补齐 +2
+	{"chat", 24}, // 2026-11-06 现读对拍补齐（+1：chat export 未登记 · 23→24）
 	{"agent", 22},
-	{"gate", 21}, // 2026-11-05 现读对拍补齐（20→21）
+	{"gate", 22}, // 2026-11-06 现读对拍补齐（+1：gate stats · 21→22）
 	{"egg", 19},  // 2026-11-05 现读对拍补齐（+2）
 	{"model", 14},
 	{"task", 14}, // 2026-11-04 现读对拍回落（别的族件加动作时漏登）
@@ -955,13 +955,22 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 	// （tool / argv_sha256 / rc / stdout_sha256 / exec_id / signed_at，固定顺序）。
 	// `stdout_sha256` 取**完整** stdout（截断前）—— 截断只影响模型看到的显示面，不影响凭据的口径。
 	stdoutSHA := sha256HexOf(stdout.String())
+	// ★ D01（2026-11-06）：**显式点名要全文**的命令真不裁（`chat show … --full` / `… --json …`）。
+	//   病灶：`--full` 只在 CLI 里放开了人面 1200 字符的截断，回包仍撞本层的 8000 字符窗
+	//   ⇒ 实测看到的是「只有前 8000 字符 / 共 10465 字符」，那句「看全：加 --full」等于撒谎。
+	//   口径：8000 窗保护的是「顺手捞一眼」；`--full`/`--json` 是**显式**要全文 ⇒ 必须真给全，
+	//   否则该旗标就是撒谎。要「不怕大」的路另有一条：`chat show … --out <件>` 落盘（回报路径 + 字节数）。
+	clipLimit := zergCmdOutLimitNow()
+	if zergCmdVerbatimRead(argv) {
+		clipLimit = 0 // 0 = 不裁
+	}
 	// 正文（`--- stdout ---` 之后的一切）先成串：签名行要插在它**之前**，而 sha 要覆盖到 stderr 段。
 	var body strings.Builder
 	body.WriteString("--- stdout ---\n")
-	body.WriteString(zergClip(stdout.String()))
+	body.WriteString(zergClipAt(stdout.String(), clipLimit))
 	if s := strings.TrimRight(stderr.String(), "\n"); s != "" {
 		body.WriteString("\n--- stderr ---\n")
-		body.WriteString(zergClip(s))
+		body.WriteString(zergClipAt(s, clipLimit))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "rc=%d\n", rc)
@@ -988,10 +997,18 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 // （推理原文「The output was truncated and didn't show the specific gap I'm looking for.
 // I need to filter the results.」），因为它不知道还有按 id 精确取的一字不截读面。
 // 提示文案见 zergCmdClipNote（含原样字节数——让模型自己判断该换读面还是收窄条件）。
-func zergClip(s string) string {
+func zergClip(s string) string { return zergClipAt(s, zergCmdOutLimitNow()) }
+
+// zergClipAt —— 按**给定**上限裁（`limit <= 0` ⇒ **不裁**：显式要全文的那一档，见 `zergCmdVerbatimRead`）。
+//
+// 为什么要把上限收成参数：`--full` 档先前只能改「人面 1200 字符」那一层，回包穿过本层时照样撞
+// 8000 窗 ⇒ 模型的 `--full` 是空话（D01）。裁与不裁是**调用方**的决定，函数只管照做。
+func zergClipAt(s string, limit int) string {
 	s = strings.TrimRight(s, "\n")
+	if limit <= 0 {
+		return s
+	}
 	r := []rune(s)
-	limit := zergCmdOutLimitNow()
 	if len(r) <= limit {
 		return s
 	}
@@ -1003,6 +1020,29 @@ func zergClip(s string) string {
 		"**不能**用这份残片做「计数」或「有没有」的结论，要么换能按 id 精确取的子命令，要么收窄条件重跑】\n",
 		limit, len(r), len(s)) +
 		string(r[:limit]) + "\n…" + zergCmdClipNote(len(s), len(r), limit)
+}
+
+// zergCmdVerbatimRead —— 这条命令是不是**显式点名要全文**（D01 的唯一判定口）。
+//
+// 只认两种形状，逐字（✗ 不看子串、✗ 不做前缀宽松匹配）：
+//
+//	`zerg chat show … --full`   —— 人面「逐字全给」档（CLI 侧 cmdChatShow 的同名旗标）；
+//	`zerg chat show … --json …` —— 机器面「恒不裁」档（`chatShowFields` 的口径早就这么写）。
+//
+// 为什么不给别的命令开口子：8000 窗是为「顺手捞一眼」设的（`zerg help` 一次 82KB）；
+// 只有这两枚旗标是**调用方明确说**「我要原文」。其余命令要全文走各自的精确读面
+// （`gap show` / `code show` / `fs read --out`），✗ 不靠放大窗。
+func zergCmdVerbatimRead(argv []string) bool {
+	// argv[0] 恒为 `zerg`（`zergCmdArgvFromArgs` 已钉死首词）。
+	if len(argv) < 3 || argv[1] != "chat" || argv[2] != "show" {
+		return false
+	}
+	for _, a := range argv[3:] {
+		if a == "--full" || a == "--json" || strings.HasPrefix(a, "--json=") {
+			return true
+		}
+	}
+	return false
 }
 
 // zergCmdClipNote — 截断提示（原样字节数 / 字符数 ＋ 「改用能按 id 精确取的子命令」）。
@@ -1021,6 +1061,8 @@ func zergCmdClipNote(bytesN, runesN, limit int) string {
 		"要找单条目请用能按 id 精确取的子命令：`zerg gap show <GAP id>`（单条全文、一字不截）、"+
 		"`zerg code show <件>:<行>`（单行）或 `zerg code show <件>:<起>-<止>`（区间 · **起止之间是连字符**，"+
 		"写成 `件:起:止` 会读不到）、`zerg gate find <词>`；不确定某条命令叫什么先 `zerg help --find <词>`（✗ 别整页读 help），已知族再 `zerg help <族>`。"+
+		"要读**会话全文**用 `zerg chat show <id> --limit <条数> --full`（本层**真不裁**）、"+
+		"再大的会话用 `zerg chat show <id> --out <件>`（落盘并回报路径 + 字节数，✗ 不占上下文）。"+
 		"★ 要**改**件也**不必读全文**：`zerg fs write <件> --replace <补丁件> --yes`（补丁件 = "+
 		"`[{\"old\":…,\"new\":…}]` · 每格 `old` 在件里**恰好命中 1 次** ⇒ 定点改，其余字节一个不动）"+
 		"—— ✗ 别为了改一行去按 --offset 一窗窗把全文拼回来。"+

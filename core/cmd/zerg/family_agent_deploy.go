@@ -663,7 +663,7 @@ func cmdAgentDeploy(inv *invocation, stdout, stderr io.Writer) int {
 	pre := base
 	pre.At, pre.Event, pre.RC, pre.Note = time.Now().Format(time.RFC3339), "executing", 0, "换件前一行（远端还没动）"
 	if err := appendAgentDeployAudit(auditPath, pre); err != nil {
-		msg := fmt.Sprintf("审计落不下（%s）：%v ⇒ **未动远端**（不给结论 · 退码 8）", auditPath, err)
+		msg := fmt.Sprintf("审计落不下（%s）：%v ⇒ **未动远端**（不给结论 · 退码 8）\n下一步：`ls -ld %s` 核目录可写；或设 `ZERG_STATE_DIR=<可写目录>` 再跑", auditPath, err, filepath.Dir(auditPath))
 		inv.setErr("blocked", "audit_unwritable", msg)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 		return exitBlocked

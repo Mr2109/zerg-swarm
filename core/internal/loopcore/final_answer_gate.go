@@ -19,6 +19,7 @@
 package loopcore
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 )
@@ -176,4 +177,82 @@ func NeedsForcedAnswer(content string) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+// ── GAP-20261105-01（P0）：闸响之前先看**本程证据** ────────────────────────────────
+//
+// 症状（实测 · 会话 chat_20261106_004055_7894da · 6219→6221 / 6230→6235 / 6252→6254 三连）：
+// 首轮模型只写了「让我先看看…」这类打算、**一次工具都没调** ⇒ 本闸判未交付、注入
+// 「本轮请不要再调工具」⇒ 模型照办。它随后那句自述「本轮未调工具（系统指示本轮不调）」
+// **是真的**（这条闸就是那么说的）；后面「历史所有调用均返回空 JSON {}」才是编的
+// （同会话 6214 号 tool 消息是 802 字节真回执，假回执被引用命中校验 retract）。
+//
+// 判据（只认本层可知的事实，不猜意图）：
+//   · 本程**零工具执行**（ToolCalls==0）⇒ 不许喊停手：先给一轮「必须调工具」（ToolsRequiredHint）；
+//   · 本程已有工具执行 ⇒ 闸照旧，但提示与交付正文都带**内核真实统计**（EvidenceStats），
+//     让「系统不让我干」这类自述当场站不住。
+// 两个事实位（toolsNudged / forcedOnce）各只置一次 ⇒ 最坏多跑两轮，绝不死循环。
+// 判据函数 NeedsForcedAnswer 一字未动（它只答「这算不算交付」，不答「该不该收尾」）。
+
+// EvidenceStats — 本程真实证据统计（内核口径，与模型自述无关；只由轮次循环写）。
+type EvidenceStats struct {
+	Rounds    int // 本程已经跑过的轮数
+	ToolCalls int // 本程执行过的工具调用条数（= len(Traces)，含失败/被拒的调用）
+	WriteOK   int // 本程**成功**的写类工具次数（口径见 behaviorobs.IsWriteTool）
+}
+
+// ZeroTools — 本程一次工具都没执行过（「未取证」的充分条件）。
+func (e EvidenceStats) ZeroTools() bool { return e.ToolCalls == 0 }
+
+// Note — 人面一句统计（逐字固定，单测钉着）。
+func (e EvidenceStats) Note() string {
+	return fmt.Sprintf("（内核统计：本程 %d 轮 / 工具调用 %d 次 / 写成功 %d 次 —— 此数为内核实测，非模型自述；"+
+		"「系统不让我调工具」这类说法一律以此数为准。）", e.Rounds, e.ToolCalls, e.WriteOK)
+}
+
+// runEvidence — 轮次循环里的取数口（唯一算法，避免两处各算一套）。
+func runEvidence(round, startRound, toolCalls, writeOK int) EvidenceStats {
+	r := round - startRound + 1
+	if r < 0 {
+		r = 0
+	}
+	return EvidenceStats{Rounds: r, ToolCalls: toolCalls, WriteOK: writeOK}
+}
+
+// ToolsRequiredMark — 「必须调工具」那一发的来源标注（与 ForcedAnswerHintSourceMark 不同：
+// 两条提示各自的生命周期判定，混用会把一条当另一条剥掉 / 误判）。
+const ToolsRequiredMark = "【系统提示 · 必须调工具】"
+
+// ToolsRequiredHint — 本程零工具证据时注入的那一发（逐字固定，单测钉着它）。
+// 为什么必须有它：旧形态在这一格直接说「不要再调工具」⇒ 模型手里一条事实都没有，
+// 只能交白卷，再把白卷解释成「系统不让我干」（实测原话）。
+func ToolsRequiredHint(ev EvidenceStats) string {
+	return "（" + ToolsRequiredMark + "系统**没有**禁止你调工具，也没有要求你本轮停手——" + ev.Note() +
+		"请先真的调用工具取证：把要跑的命令写进 <tool_call>（互不依赖的多条可同发），拿到真实回执再下结论。" +
+		"信息确实不足就直说没查到，绝不编造回执。✗ 不许用「系统让我别调工具」当理由，也不许把打算当结论。）"
+}
+
+// toolsRequiredMsg — 「必须调工具」消息的唯一出处（角色沿用 ForcedAnswerHintRole，依据见那条常量）。
+func toolsRequiredMsg(ev EvidenceStats) map[string]any {
+	return map[string]any{"role": ForcedAnswerHintRole, "content": ToolsRequiredHint(ev)}
+}
+
+// forcedAnswerHintMsgWithStats — 收尾闸那一发：原文案 + 内核真实统计（原常量一字不改 ⇒ 既有单测照旧钉它）。
+func forcedAnswerHintMsgWithStats(ev EvidenceStats) map[string]any {
+	return map[string]any{"role": ForcedAnswerHintRole, "content": ForcedAnswerHint + "\n" + ev.Note()}
+}
+
+// IsToolsRequiredHint — 一条消息是不是「必须调工具」（只按来源标注认）。
+func IsToolsRequiredHint(m map[string]any) bool {
+	role, _ := m["role"].(string)
+	if role != ForcedAnswerHintRole {
+		return false
+	}
+	c, _ := m["content"].(string)
+	return strings.Contains(c, ToolsRequiredMark)
+}
+
+// appendGateStats — 交付正文后缀内核真实统计（**只在收尾闸真响过时**调用 ⇒ 正常交付不受影响）。
+func appendGateStats(content string, ev EvidenceStats) string {
+	return AppendTerminalNote(content, ev.Note())
 }

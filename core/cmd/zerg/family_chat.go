@@ -1135,6 +1135,33 @@ var chatShowFields = []string{"session_id", "title", "model", "source", "message
 // 模型看到的残片同量级（✗ 出现「人面比模型还窄」的反向迷惑）。
 const chatShowBodyClipRunes = 1200
 
+// chatEvidenceHiddenNote —— 默认档「已隐去」那一句（两处出口共用一份文案 · ✗ 不各写一遍）。
+// 两格数：①整行取证头 ②正文行内嵌的片段（D02）—— 都只改读面，库内原文一字不动。
+const chatEvidenceHiddenNote = "%s: 已隐去 %d 行取证头、%d 处内嵌（`[EXEC …]` / `[SIG …]`）—— " +
+	"要看原文加 `--with-evidence`（库内原文未改）\n"
+
+// chatShowWriteOut —— `chat show --out <件>`：把**未裁**正文落盘并回报路径 + 字节数（D01 的第二条出口）。
+//
+// 为什么要有它：工具面单次回包有 8000 字符窗（`internal/chat` 的 `zergClip`），`chat show --full`
+// 已按「显式点名要全文 ⇒ 真不裁」放行（`zergCmdVerbatimRead`）；但会话本身可以远大于任何一次能塞进
+// 上下文的回包 ⇒ 再给一条**落盘**出口，让「取全」不再受上下文预算约束。
+//
+// 口径：写的是**读面正文**（默认档已按同一口径滤掉取证头、`--with-evidence` 则逐字），
+// ✗ 不套人面 1200 字符截断；每条前一行 `=== #<id> <role> <时间> ===` 便于按条定位。
+// stdout 只回**路径**（一行，可被脚本取用），字节/字符数走 stderr。
+func chatShowWriteOut(stdout, stderr io.Writer, inv *invocation, path string, parts []string, items int) int {
+	data := []byte(strings.TrimRight(strings.Join(parts, "\n\n"), "\n") + "\n")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		fmt.Fprintf(stderr, "%s: `--out %s` 写不了：%v\n", progName, path, err)
+		inv.setErr("failed", "out_write_failed", "chat show --out 落盘失败")
+		return exitFail
+	}
+	fmt.Fprintln(stdout, path)
+	fmt.Fprintf(stderr, "%s: 已落盘 %s（%d 字节 / %d 字符 / %d 条）—— 逐字未裁，按件读即可\n",
+		progName, path, len(data), len([]rune(string(data))), items)
+	return exitOK
+}
+
 func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven && len(inv.fields) == 0 {
 		return requireFields(inv, stderr)
@@ -1178,10 +1205,20 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		//      修前 `--json role,content` 在本档只出 `items:[{}]`，正是这一格没填。
 		// ★ task-1793888592970426000：默认档滤掉 `[EXEC …]` / `[SIG …]` 取证头（`--with-evidence` 才逐字显示 ·
 		//   只过滤**读面**，库里那份一字不动）。
-		blk, blkHidden := chatStripEvidenceHeaders(cell(resp["text"]), inv.withEvidence)
-		if blkHidden > 0 && !inv.jsonGiven {
-			fmt.Fprintf(stderr, "%s: 已隐去 %d 行取证头（`[EXEC …]` / `[SIG …]`）—— 要看原文加 `--with-evidence`（库内原文未改）\n",
-				progName, blkHidden)
+		blk, blkHidden, blkInline := chatStripEvidenceHeaders(cell(resp["text"]), inv.withEvidence)
+		if (blkHidden > 0 || blkInline > 0) && !inv.jsonGiven {
+			fmt.Fprintf(stderr, chatEvidenceHiddenNote, progName, blkHidden, blkInline)
+		}
+		if outPath := inv.flagVal("--out"); outPath != "" {
+			// D01 的第二条出口：整块窗口正文**不套 1200 字符截断**落盘，stdout 只回路径。
+			if rc := chatShowWriteOut(stdout, stderr, inv, outPath, []string{
+				fmt.Sprintf("=== #window around_id=%s limit=%s ===", cell(resp["around_id"]), cell(resp["limit"])),
+				blk}, 1); rc != exitOK {
+				return rc
+			}
+			if !inv.jsonGiven {
+				return exitOK
+			}
 		}
 		row := map[string]string{
 			"session_id": sid,
@@ -1206,7 +1243,7 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	msgs := asList(resp["messages"])
 	rows := []map[string]string{}
-	hidden := 0 // 默认档滤掉的取证头行数（`--with-evidence` ⇒ 恒 0；只做一句 stderr 提示，不改正文/退码）
+	hidden, inlineHidden := 0, 0 // 默认档滤掉的取证头整行数 / 行内片段数（`--with-evidence` ⇒ 恒 0；只做一句 stderr 提示，不改正文/退码）
 	for _, it := range msgs {
 		o := asObj(it)
 		if o == nil {
@@ -1223,8 +1260,9 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		//   它是权威名、下游已按字符串读，改类型属破坏面。
 		// ★ task-1793888592970426000：默认档滤掉两种取证头（`[EXEC …]` / `[SIG …]`）整行；
 		//   `--with-evidence` ⇒ 逐字原样（缺省档的正文其余字节一字不动）。
-		body, bodyHidden := chatStripEvidenceHeaders(cell(o["content"]), inv.withEvidence)
+		body, bodyHidden, bodyInline := chatStripEvidenceHeaders(cell(o["content"]), inv.withEvidence)
 		hidden += bodyHidden
+		inlineHidden += bodyInline
 		row := map[string]string{
 			"session_id": cell(se["id"]),
 			"title":      cell(se["title"]),
@@ -1280,11 +1318,27 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	// 口径沿用本族既有分面：**人面可裁，但必须自报 + 给出口；机器面（`--json`）一字不裁**；
 	// `--full` ⇒ 人面也逐字全给。上限 1200 字符（中文约 3 字节/字 ≈ 3600 字节 < 下游 gateway
 	// 的 4000 字节窗口）⇒ 人面看到的残片不会比模型看到的更大，两面对同一段正文同量级。
+	// ★ D01（2026-11-06）：`--out <件>` 落**未裁**全量正文 —— 必须做在下面那段人面截断**之前**
+	// （截断是就地改 `r["content"]`，之后再落盘就只能拿到残片）。`--json` 档照写文件、机器面照旧出 JSON。
+	if outPath := inv.flagVal("--out"); outPath != "" {
+		parts := make([]string, 0, len(rows)*2)
+		for _, r := range rows {
+			parts = append(parts,
+				fmt.Sprintf("=== #%s %s %s ===", orDash(r["message_id"]), r["role"], r["timestamp"]),
+				r["content"])
+		}
+		if rc := chatShowWriteOut(stdout, stderr, inv, outPath, parts, len(rows)); rc != exitOK {
+			return rc
+		}
+		if !inv.jsonGiven {
+			return exitOK
+		}
+	}
 	if !inv.jsonGiven && !inv.full {
 		for _, r := range rows {
 			if rs := []rune(r["content"]); len(rs) > chatShowBodyClipRunes {
 				r["content"] = string(rs[:chatShowBodyClipRunes]) + fmt.Sprintf(
-					"…[已省略 %d 字符｜看全：%s chat show %s --limit %d --full]",
+					"…[已省略 %d 字符｜看全：%s chat show %s --limit %d --full（真不裁） · 或 --out <件> 落盘（回报路径+字节数）]",
 					len(rs)-chatShowBodyClipRunes, progName, sid, total)
 			}
 		}
@@ -1292,9 +1346,8 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	for _, r := range rows {
 		r["message_count"] = strconv.Itoa(total)
 	}
-	if hidden > 0 && !inv.jsonGiven {
-		fmt.Fprintf(stderr, "%s: 已隐去 %d 行取证头（`[EXEC …]` / `[SIG …]`）—— 要看原文加 `--with-evidence`（库内原文未改）\n",
-			progName, hidden)
+	if (hidden > 0 || inlineHidden > 0) && !inv.jsonGiven {
+		fmt.Fprintf(stderr, chatEvidenceHiddenNote, progName, hidden, inlineHidden)
 	}
 	if inv.jsonGiven {
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
@@ -1351,10 +1404,15 @@ func chatIsEvidenceHeaderLine(seg string) bool {
 //     内层换行是 **JSON 转义**（反斜杠 + n），整条消息里真换行只有 `<tool_response>` 前后两处
 //     ⇒ 只按真换行切，这些行根本切不出来 —— 那正是「默认档滤不掉」的成因。
 //
-// 返回（过滤后的串, 去掉的行数）。分隔符随**被保留**的那些行原样带走：中间行被剔掉不会留下空行。
-func chatStripEvidenceHeaders(s string, keep bool) (string, int) {
+// 返回（过滤后的串, 去掉的**整行**数, 剔掉的**行内**片段数）。分隔符随**被保留**的那些行原样带走：
+// 中间行被剔掉不会留下空行。
+//
+// ★ D02（2026-11-06）：只滤整行不够 —— 工具回执被转抄进正文时，`[EXEC x-…]` / `[SIG] …` 常与
+// 本行文字同处一行（`已写 1 件 [EXEC x-a7f47b29]（凭据）`）⇒ 那一段仍露在默认档里。行内片段
+// 由 `chatStripEvidenceInline` 按**钉死的形状**剔除，见那里的注释（负控：`[EXECUTABLE]` 不动）。
+func chatStripEvidenceHeaders(s string, keep bool) (string, int, int) {
 	if keep || s == "" {
-		return s, 0
+		return s, 0, 0
 	}
 	type segT struct{ text, sep string }
 	segs := make([]segT, 0, 16)
@@ -1379,15 +1437,21 @@ func chatStripEvidenceHeaders(s string, keep bool) (string, int) {
 		i = j + len(sep)
 	}
 	keepSeg := make([]bool, len(segs))
-	dropped := 0
+	dropped, inline := 0, 0
 	for k, sg := range segs {
-		keepSeg[k] = !chatIsEvidenceHeaderLine(sg.text)
-		if !keepSeg[k] {
+		if chatIsEvidenceHeaderLine(sg.text) {
+			keepSeg[k] = false
 			dropped++
+			continue
+		}
+		keepSeg[k] = true
+		if cut, n := chatStripEvidenceInline(sg.text); n > 0 { // D02：行内片段
+			segs[k].text = cut
+			inline += n
 		}
 	}
-	if dropped == 0 {
-		return s, 0 // ★ 无取证头 ⇒ 原串返回（旧输出逐字节一致，✗ 不重排、✗ 不换行）
+	if dropped == 0 && inline == 0 {
+		return s, 0, 0 // ★ 无取证头 ⇒ 原串返回（旧输出逐字节一致，✗ 不重排、✗ 不换行）
 	}
 	var b strings.Builder
 	b.Grow(len(s))
@@ -1407,7 +1471,49 @@ func chatStripEvidenceHeaders(s string, keep bool) (string, int) {
 			b.WriteString(sg.sep)
 		}
 	}
-	return b.String(), dropped
+	return b.String(), dropped, inline
+}
+
+// ── D02：**行内**取证片段（2026-11-06 · 与行式剥离同一口径「只改读面、库里一字不动」）──────
+//
+// 病灶：默认档只剔**整行**，而工具回执被转抄进正文时，凭据那一段常与本行文字同处一行
+// （`已写 1 件 [EXEC x-a7f47b29]（凭据）`、`结论见上 [SIG] sig_alg=hmac-sha256 …`）⇒ 仍露出。
+//
+// ★ 两条正则**刻意窄**（✗ 不按 `[EXEC` / `[SIG` 前缀一刀切 —— 那会把正文里
+// `[EXECUTABLE]` / `[SIGMA]` 这类普通方括号文本也吃掉）：
+//
+//	· `[EXEC x-<8hex>]` —— `EXEC` 后必须正好是「一格空格 + `x-` + 8 位**小写** hex + `]`」
+//	  （与 `zergNewExecID` 的发出形状逐字同源）；
+//	· `[SIG]` ＋ 紧随的键值串 —— 括号闭合的 `]` 立即出现，键名限死 `ExecReceiptSigLine` 写出的
+//	  那一组（`sig_alg|tool|rc|exec_id|signed_at|stdout_sha256|argv_sha256|sig`），每格 `键=非空白串`。
+//
+// ⇒ `[EXECUTABLE]`（`EXEC` 后是 `U`）与 `[SIGMA]`（`SIG` 后是 `M`）**形状就对不上**，一个字节不动。
+var (
+	chatInlineExecRe = regexp.MustCompile(`\[EXEC x-[0-9a-f]{8}\]`)
+	chatInlineSigRe  = regexp.MustCompile(
+		`\[SIG\](?:[ 	]+(?:sig_alg|tool|rc|exec_id|signed_at|stdout_sha256|argv_sha256|sig)=\S+)*`)
+)
+
+// chatStripEvidenceInline —— 剔掉一行里**内嵌**的取证片段，返回（新行, 剔掉几处）。
+//
+// 收尾两刀只在**真剔过**的那一行做（其余行一字不动）：① 连续空格压成一格（免得留下
+// `已写 1 件  （凭据）` 这种双空格）；② 行尾空白收掉。行首缩进若被压过说明该行本就带片段 ——
+// 这份输出的读面契约是「正文语义不变」，✗ 不承诺带片段的行仍逐字节对齐。
+func chatStripEvidenceInline(line string) (string, int) {
+	n := 0
+	for _, re := range []*regexp.Regexp{chatInlineExecRe, chatInlineSigRe} {
+		if m := re.FindAllStringIndex(line, -1); len(m) > 0 {
+			n += len(m)
+			line = re.ReplaceAllString(line, "")
+		}
+	}
+	if n == 0 {
+		return line, 0
+	}
+	for strings.Contains(line, "  ") {
+		line = strings.ReplaceAll(line, "  ", " ")
+	}
+	return strings.TrimRight(line, " 	"), n
 }
 
 // chatShowResumeCmd —— 截断后**可复制的下一条命令**（`truncated_detail.resume` 的唯一真源）。

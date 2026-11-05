@@ -206,3 +206,77 @@ func TestTaskLsPaging_NoFlagsKeepsFullList(t *testing.T) {
 		t.Fatalf("非 --json ⇒ 表头 + 5 行 = 6 行，实得 %d 行 · stdout=%q", len(lines), out.String())
 	}
 }
+
+// taskLsStatusLabelFixture —— D18 夹具：在册七态 + 一枚**未登记**状态（未知必须直出英文）。
+const taskLsStatusLabelFixture = `{"tasks":[` +
+	`{"id":"task-q","status":"queued","description":"q"},` +
+	`{"id":"task-p","status":"paused","description":"p"},` +
+	`{"id":"task-d","status":"done","description":"d"},` +
+	`{"id":"task-c","status":"cancelled","description":"c"},` +
+	`{"id":"task-f","status":"failed","description":"f"},` +
+	`{"id":"task-r","status":"running","description":"r"},` +
+	`{"id":"task-w","status":"waiting_retry","description":"w"},` +
+	`{"id":"task-x","status":"mystery_state","description":"x"}]}`
+
+// taskLsStatusLabelServer 起一枚只认 `/api/tasks` 的隔离合成主控（HOME / 状态目录重定向）。
+func taskLsStatusLabelServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ZERG_STATE_DIR", filepath.Join(home, ".zerg", "state"))
+	return newSyntheticMaster(t, map[string]string{"/api/tasks": taskLsStatusLabelFixture})
+}
+
+// TestTaskLsStatusLabel_HumanFaceBilingual —— D18 正控：人面 status 列 `英文（中文）`；未知直出英文。
+func TestTaskLsStatusLabel_HumanFaceBilingual(t *testing.T) {
+	srv := taskLsStatusLabelServer(t)
+	defer srv.Close()
+	var out, errb strings.Builder
+	if rc := zerg.RunForTest([]string{"task", "ls"}, &out, &errb); rc != 0 {
+		t.Fatalf("`task ls` 退码 %d（要 0）· stderr=%s", rc, errb.String())
+	}
+	want := []string{"queued（排队）", "paused（暂停）", "done（完成）", "cancelled（已取消）",
+		"failed（失败）", "running（运行中）", "waiting_retry（等重试）", "mystery_state"}
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(lines) != len(want)+1 {
+		t.Fatalf("人面应为表头 + %d 行，实得 %d 行 · stdout=%q", len(want), len(lines)-1, out.String())
+	}
+	for i, w := range want {
+		cols := strings.Split(lines[i+1], "\t")
+		if len(cols) < 2 || cols[1] != w {
+			t.Fatalf("第 %d 行 status 列应为 %q，实得 %q · 整行=%q", i+1, w, cols[1], lines[i+1])
+		}
+	}
+	if last := lines[len(lines)-1]; strings.Contains(last, "（") {
+		t.Fatalf("未登记状态被编了中文释义（✗ 未知直出英文）：%q", last)
+	}
+}
+
+// TestTaskLsStatusLabel_JSONStaysRaw —— D18 机读面：`--json` 的 status 仍是英文原值（一字节不改）。
+func TestTaskLsStatusLabel_JSONStaysRaw(t *testing.T) {
+	srv := taskLsStatusLabelServer(t)
+	defer srv.Close()
+	var out, errb strings.Builder
+	if rc := zerg.RunForTest([]string{"task", "ls", "--json", "id,status"}, &out, &errb); rc != 0 {
+		t.Fatalf("`task ls --json id,status` 退码 %d（要 0）· stderr=%s", rc, errb.String())
+	}
+	var env taskLsPagingEnvelope
+	if err := json.Unmarshal([]byte(out.String()), &env); err != nil {
+		t.Fatalf("包封不是合法 JSON：%v · stdout=%s", err, out.String())
+	}
+	want := map[string]string{
+		"task-q": "queued", "task-p": "paused", "task-d": "done", "task-c": "cancelled",
+		"task-f": "failed", "task-r": "running", "task-w": "waiting_retry", "task-x": "mystery_state",
+	}
+	if len(env.Items) != len(want) {
+		t.Fatalf("`--json` 应出 %d 条，实得 %d", len(want), len(env.Items))
+	}
+	for _, it := range env.Items {
+		if got, ok := want[it["id"]]; !ok || it["status"] != got {
+			t.Fatalf("`--json` 的 status 必须仍是英文原值：id=%q 期望 %q，实得 %q", it["id"], got, it["status"])
+		}
+	}
+	if strings.Contains(out.String(), "（") {
+		t.Fatalf("`--json` 里出现人面释义 ⇒ 机读面被污染：%s", out.String())
+	}
+}

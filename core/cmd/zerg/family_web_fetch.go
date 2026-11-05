@@ -103,6 +103,7 @@ func cmdWebFetch(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		inv.setErr("blocked", "fetch_unreachable", err.Error())
 		fmt.Fprintf(stderr, "%s: **抓不到**（连不上/超时/证书）⇒ 不给结论（退码 8）：%v\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：`%s web fetch <同一个 url> --timeout 60` 重试；仍不行用 `curl -sSI -m 10 <url> | head -1` 分开 DNS/TLS/超时\n", progName)
 		return exitBlocked
 	}
 	defer resp.Body.Close()
@@ -111,6 +112,7 @@ func cmdWebFetch(inv *invocation, stdout, stderr io.Writer) int {
 	if readErr != nil {
 		inv.setErr("blocked", "fetch_read_failed", readErr.Error())
 		fmt.Fprintf(stderr, "%s: 读响应体失败 ⇒ 不给结论（退码 8）：%v\n", progName, readErr)
+		fmt.Fprintf(stderr, "下一步：`%s web fetch <同一个 url> --max-bytes 200000`（小口读）或加 `--raw` 再试一次\n", progName)
 		return exitBlocked
 	}
 	truncated := len(body) > maxBytes

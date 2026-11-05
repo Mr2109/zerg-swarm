@@ -408,12 +408,14 @@ func cmdModelAdd(inv *invocation, stdout, stderr io.Writer) int {
 	if perr != "" {
 		inv.setErr("blocked", "fleet_path_absent", perr)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不给结论（退码 8）\n", progName, perr)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	rawBytes, err := os.ReadFile(path)
 	if err != nil {
 		inv.setErr("blocked", "fleet_unreadable", "名册件读不到")
 		fmt.Fprintf(stderr, "%s: 名册件读不到（%s）：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	raw := string(rawBytes)
@@ -699,6 +701,7 @@ func writeFleetAtomic(path, oldText, newText string, stderr io.Writer) int {
 	fi, err := os.Stat(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: 写前 stat 不过：%v（**未写**）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg model ls（看名册现读的模型清单）\n")
 		return exitBlocked
 	}
 	tmp := path + ".zerg-tmp"
@@ -747,11 +750,13 @@ func cmdConfigReload(inv *invocation, stdout, stderr io.Writer) int {
 	if perr != "" {
 		inv.setErr("blocked", "fleet_path_absent", perr)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不给结论（退码 8）\n", progName, perr)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	if _, err := os.Stat(path); err != nil {
 		inv.setErr("blocked", "fleet_unreadable", "名册件读不到")
 		fmt.Fprintf(stderr, "%s: 名册件读不到（%s）：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	// ① 先校验（本地 · 与主控**同一函数** `config.LoadFleetConfig` · 同一件：`gateway/fleet.yaml`
@@ -1148,12 +1153,14 @@ func cmdModelRm(inv *invocation, stdout, stderr io.Writer) int {
 	if perr != "" {
 		inv.setErr("blocked", "fleet_path_absent", perr)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不给结论（退码 8）\n", progName, perr)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	rawBytes, err := os.ReadFile(path)
 	if err != nil {
 		inv.setErr("blocked", "fleet_unreadable", "名册件读不到")
 		fmt.Fprintf(stderr, "%s: 名册件读不到（%s）：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	raw := string(rawBytes)
@@ -1321,12 +1328,14 @@ func cmdModelSet(inv *invocation, stdout, stderr io.Writer) int {
 	if perr != "" {
 		inv.setErr("blocked", "fleet_path_absent", perr)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不给结论（退码 8）\n", progName, perr)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	rawBytes, err := os.ReadFile(path)
 	if err != nil {
 		inv.setErr("blocked", "fleet_unreadable", "名册件读不到")
 		fmt.Fprintf(stderr, "%s: 名册件读不到（%s）：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：ls -l gateway/fleet.yaml（点名名册件的落点与可读性）\n")
 		return exitBlocked
 	}
 	raw := string(rawBytes)
@@ -1462,6 +1471,7 @@ func writeContextAtomic(path, oldText, newText string, stderr io.Writer) int {
 	fi, err := os.Stat(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: 写前 stat 不过：%v（**未写**）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg model ls（看名册现读的模型清单）\n")
 		return exitBlocked
 	}
 	tmp := path + ".zerg-tmp"
@@ -1533,12 +1543,14 @@ func cmdContextSetPort(inv *invocation, stdout, stderr io.Writer) int {
 	if perr != "" {
 		inv.setErr("blocked", "context_path_bad", perr)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不给结论（退码 8）\n", progName, perr)
+		fmt.Fprintf(stderr, "下一步：ls -l ~/.zerg/config.yaml（点名档位件的落点与可读性）\n")
 		return exitBlocked
 	}
 	rawBytes, err := os.ReadFile(path)
 	if err != nil {
 		inv.setErr("blocked", "context_unreadable", "档位件读不到")
 		fmt.Fprintf(stderr, "%s: 档位件读不到（%s）：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：ls -l ~/.zerg/config.yaml（点名档位件的落点与可读性）\n")
 		return exitBlocked
 	}
 	raw := string(rawBytes)

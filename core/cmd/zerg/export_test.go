@@ -792,6 +792,12 @@ func CompareFileSetsForTest(want, got []string) (bool, []string, []string) {
 	return compareFileSets(want, got)
 }
 
+// CompareOnlySetsForTest —— `--only` 事后对账（目录按前缀展开 · 单件按字面）的**只读桥**。
+// 它就是把 rc=2 判出来的那一处（多 / 少都逐条点名）⇒ 负控打在这里才算数。
+func CompareOnlySetsForTest(entries, committed []string) (bool, []string, []string) {
+	return compareOnlySets(entries, committed)
+}
+
 // ---- A4：影响面钩子分档（`family_impact_hook.go`）的**只读桥** ----
 // 桥的纪律同本文件顶部三条：只读形状、**直接指真源**（`= impactHookDecide` 那一份）、不另写副本。
 

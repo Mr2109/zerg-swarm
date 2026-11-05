@@ -9,10 +9,13 @@ package main
 //   U4 无条目步数 > steps_uncovered_max    ⇒ 红（新增步没接进映射 ⇒ 改到实现件时不跑该判据）
 //   U5 15 步去向声明失准                    ⇒ 红（A 类没真抽到件 / B 类缺 inline 或理由 / 声明被现读反驳）
 //
-// 口径（U4）：**现算**，不读表里 `_closure_edges.steps_uncovered` 的自述 ——
-//   无条目步 = `faces` 里出现过的步名 − `files[].steps` 点到过的步名 − **合格 inline 声明**。
-//   自述与现算不一致本身就是「表不可信」，但那是 ④ᐟ 新鲜度的活；棘轮只认现算读数。
-//   steps 元素读不出步名 ⇒ **判不了**（rc=2，不拿半份读数冒充全量）。
+// 口径（U1 · 只减不增）：未声明件数**现读盘面**（gate-coverage.config.json 的 scan.script_globs
+//   展开 − 表里 kind=literal 的条目），✗ 不读表里 `undeclared.count` 的自述 ——
+//   表是派生物：新增一件未声明件既不进指纹也不改自述 ⇒ 读自述的棘轮对「新增」恒绿。
+//
+// 口径（U4）：**现读步表**（precommit-gates.sh 的 add_step）− `files[].steps` − **合格 inline 声明**。
+//   ✗ 不读表里的 `faces`：那同样是派生物，新加一步在重生成前不进 faces ⇒ 读 faces 的 U4 对新步恒绿。
+//   steps 元素 / 步表读不出 ⇒ **判不了**（rc=2，不拿半份读数冒充全量）。
 //
 // 口径（U5 · GAP-20261101-11）：剩 15 步分两类，棘轮**同时认**，两类都"有牙"：
 //   A 类（表里 kind="A" + impl）：必须真抽到件 —— 该件盘上真在，且 files[] 里真有一条
@@ -29,6 +32,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -57,6 +61,7 @@ type afmRatchetLive struct {
 	Faces map[string][]string `json:"faces"`
 	Files []struct {
 		Pattern string            `json:"pattern"`
+		Kind    string            `json:"kind"` // literal（缺省）/ glob；只有 literal 才算「已声明件」
 		Steps   []json.RawMessage `json:"steps"`
 	} `json:"files"`
 	Unmapped struct {
@@ -107,6 +112,15 @@ func afmRatchetInlineRowOK(row afmRatchetDeclRow) bool {
 // 第二返回值 = 读不出步名的 steps 元素个数（>0 ⇒ 判不了，✗ 不静默少算）。
 // ★ 扣减只认**自洽的 B 类声明**：kind=B + inline:true + 理由非空。A 类不扣（A 靠真边进 files[]）。
 func afmRatchetUncovered(live afmRatchetLive) ([]string, int) {
+	names := []string{}
+	for _, ns := range live.Faces {
+		names = append(names, ns...)
+	}
+	return afmRatchetUncoveredNames(live, names)
+}
+
+// afmRatchetUncoveredNames —— 同口径，步名集由调用方给（门里给**步表现读**，单测给 faces）。
+func afmRatchetUncoveredNames(live afmRatchetLive, stepNames []string) ([]string, int) {
 	named := map[string]bool{}
 	skipped := 0
 	for _, f := range live.Files {
@@ -126,29 +140,55 @@ func afmRatchetUncovered(live afmRatchetLive) ([]string, int) {
 	}
 	seen := map[string]bool{}
 	out := []string{}
-	for _, names := range live.Faces {
-		for _, n := range names {
-			if n == "" || named[n] || inline[n] || seen[n] {
-				continue
-			}
-			seen[n] = true
-			out = append(out, n)
+	for _, n := range stepNames {
+		if n == "" || named[n] || inline[n] || seen[n] {
+			continue
 		}
+		seen[n] = true
+		out = append(out, n)
 	}
 	sort.Strings(out)
 	return out, skipped
+}
+
+// afmRatchetLiveStepNames —— 步表现读：precommit-gates.sh 里全部 add_step 的步名。
+// 读不到 / 解析 0 步 ⇒ error（调用方 rc=2）。★ 这是 U4 的唯一分母，✗ 不用表里的 faces 顶替。
+func afmRatchetLiveStepNames(root string) ([]string, error) {
+	text, err := afmReadText(root, afmSrcStepTbl)
+	if err != nil {
+		return nil, fmt.Errorf("步表读不到（%s）：%v", afmSrcStepTbl, err)
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil, fmt.Errorf("步表为空（%s）", afmSrcStepTbl)
+	}
+	steps, ok := afmParseStepTable(text)
+	if !ok {
+		return nil, fmt.Errorf("步表解析失败（%s）", afmSrcStepTbl)
+	}
+	if len(steps) == 0 {
+		return nil, fmt.Errorf("步表 0 步（%s）⇒ 读数域为空", afmSrcStepTbl)
+	}
+	out := make([]string, 0, len(steps))
+	for _, st := range steps {
+		out = append(out, st.name)
+	}
+	return out, nil
 }
 
 // afmRatchetDeclAudit — U5 现读审计（两类同时认）。返回 (A 条数, B 条数, 失准行)。
 // A 类：impl 盘上真在 ＋ 有一条 pattern==impl 且 via 属派生档、step 恰为该步的条目。
 // B 类：inline:true ＋ 理由非空 ＋ 该步没有派生边（弱证据不许盖强证据）。
 // 步名不在 faces（幽灵声明）、kind 非 A/B、同一步重复声明 ⇒ 失准。
-func afmRatchetDeclAudit(root string, live afmRatchetLive) (int, int, []string) {
+func afmRatchetDeclAudit(root string, live afmRatchetLive, stepNames []string) (int, int, []string) {
 	inFaces := map[string]bool{}
-	for _, names := range live.Faces {
-		for _, n := range names {
-			inFaces[n] = true
+	src := stepNames
+	if len(src) == 0 { // 单测/无步表：退回 faces（门里永远传现读步名）
+		for _, names := range live.Faces {
+			src = append(src, names...)
 		}
+	}
+	for _, n := range src {
+		inFaces[n] = true
 	}
 	// step → {"via\x00pattern"}
 	derived := map[string]map[string]bool{}
@@ -229,6 +269,100 @@ func afmRatchetDeclAudit(root string, live afmRatchetLive) (int, int, []string) 
 	return aN, bN, bad
 }
 
+// afmRatchetTighten —— `--emit` 写完表后按现读**收紧**基线：上限取小、下限取大。
+// ✗ 反向不上调：现读变差时保留旧值，那正是下一次 check 该红的地方（自动放宽 = 把关拆掉）。
+// 只改已存在的键（✗ 不代填：缺键 = 还没量过这一档，应由人补）。
+func afmRatchetTighten(root string, mp afmJV) (int, string) {
+	basePath := filepath.Join(root, pathScriptsGates, "affected-map-baseline.json")
+	bb, err := os.ReadFile(basePath)
+	if err != nil {
+		return 0, "" // 无基线：不代建（首次上线由人写）
+	}
+	var base afmRatchetBase
+	if err := json.Unmarshal(bb, &base); err != nil {
+		return 2, fmt.Sprintf("⚠ 棘轮基线解析失败（%s）：%v ⇒ 本次未收紧", basePath, err)
+	}
+	var live afmRatchetLive
+	if err := json.Unmarshal([]byte(afmEmitText(mp)), &live); err != nil {
+		return 2, fmt.Sprintf("⚠ 棘轮基线收紧判不了：新表解析失败 %v", err)
+	}
+	steps := 0
+	for _, f := range live.Files {
+		steps += len(f.Steps)
+	}
+	uncovered, _ := afmRatchetUncovered(live)
+	text := string(bb)
+	type chg struct {
+		key      string
+		from, to int
+	}
+	var chs []chg
+	miss := []string{}
+	put := func(key string, from, to int) {
+		if nt, ok := afmBaseSetInt(text, key, to); ok {
+			text = nt
+			if to != from {
+				chs = append(chs, chg{key, from, to})
+			}
+		} else {
+			miss = append(miss, key)
+		}
+	}
+	// ★ glob 读不到 ⇒ 不收紧 U1（✗ 把「读不到」当 0 收紧 = 一次 emit 就把上限焊死到 0）。
+	declared := afmBaseDeclared(live)
+	if globs, ok := afmCoverageScriptGlobs(root); ok {
+		put("undeclared_max", base.UndeclaredMax, minInt(base.UndeclaredMax, len(afmUndeclaredScripts(root, globs, declared))))
+	} else {
+		miss = append(miss, "undeclared_max（script_globs 读不到 ⇒ 不收紧）")
+	}
+	put("files_min", base.FilesMin, maxInt(base.FilesMin, len(live.Files)))
+	put("steps_min", base.StepsMin, maxInt(base.StepsMin, steps))
+	if base.StepsUncoveredMax != nil {
+		put("steps_uncovered_max", *base.StepsUncoveredMax, minInt(*base.StepsUncoveredMax, len(uncovered)))
+	}
+	if len(chs) == 0 {
+		msg := "✓ 棘轮基线：四项均已是最严（未变）"
+		if len(miss) > 0 {
+			msg += " · 未登记/未收紧：" + strings.Join(miss, "、")
+		}
+		return 0, msg
+	}
+	if err := os.WriteFile(basePath, []byte(text), 0o644); err != nil {
+		return 2, fmt.Sprintf("⚠ 棘轮基线写回失败（%s）：%v", basePath, err)
+	}
+	parts := make([]string, 0, len(chs))
+	for _, c := range chs {
+		parts = append(parts, fmt.Sprintf("%s %d → %d", c.key, c.from, c.to))
+	}
+	msg := "✓ 棘轮基线已按现读收紧（✗ 反向不上调）：" + strings.Join(parts, " · ")
+	if len(miss) > 0 {
+		msg += " · 未收紧：" + strings.Join(miss, "、")
+	}
+	return 0, msg
+}
+
+// afmBaseDeclared —— tighten 与 U1 同一把尺：只有 kind=literal（或缺省）才算已声明件。
+func afmBaseDeclared(live afmRatchetLive) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range live.Files {
+		if f.Kind == "" || f.Kind == "literal" {
+			out[f.Pattern] = true
+		}
+	}
+	return out
+}
+
+// afmBaseSetInt —— 定点改基线里的一个整数字段（保留其余键 / 注释性字段的原文）。
+func afmBaseSetInt(text, key string, v int) (string, bool) {
+	re := regexp.MustCompile(`"` + regexp.QuoteMeta(key) + `"\s*:\s*-?[0-9]+`)
+	if !re.MatchString(text) {
+		return text, false
+	}
+	return re.ReplaceAllStringFunc(text, func(string) string {
+		return fmt.Sprintf("%q: %d", key, v)
+	}), true
+}
+
 // afmRatchetCheck — 0 通过 / 1 红 / 2 判不了（无基线 ⇒ 0，首次上线前不拦）。
 func afmRatchetCheck(stdout, stderr io.Writer, root, mapPath string) int {
 	basePath := filepath.Join(root, pathScriptsGates, "affected-map-baseline.json")
@@ -259,11 +393,34 @@ func afmRatchetCheck(stdout, stderr io.Writer, root, mapPath string) int {
 	for _, f := range live.Files {
 		steps += len(f.Steps)
 	}
-	uncovered, skipped := afmRatchetUncovered(live)
-	aN, bN, declBad := afmRatchetDeclAudit(root, live)
+	// ★ U1/U4 一律现读（GAP-20261101-11 补牙）：表里的 undeclared.count / faces 是派生物，
+	//   新增一件未声明件 / 新增一步都不改它们 ⇒ 读派生物的棘轮对新增恒绿。
+	globs, okg := afmCoverageScriptGlobs(root)
+	if !okg {
+		fmt.Fprintf(stderr, "✗ U1 判不了：gate-coverage.config.json 的 scan.script_globs 读不到 ⇒ 未声明件读数域为空（✗ 当 0）\n")
+		return 2
+	}
+	declared := map[string]bool{}
+	for _, f := range live.Files {
+		if f.Kind == "" || f.Kind == "literal" { // 旧表无 kind ⇒ 按已声明读（不据此判红）
+			declared[f.Pattern] = true
+		}
+	}
+	unds := afmUndeclaredScripts(root, globs, declared)
+	stepNames, serr := afmRatchetLiveStepNames(root)
+	if serr != nil {
+		fmt.Fprintf(stderr, "✗ U4 判不了：%v（✗ 拿表里的 faces 顶替）\n", serr)
+		return 2
+	}
+	uncovered, skipped := afmRatchetUncoveredNames(live, stepNames)
+	aN, bN, declBad := afmRatchetDeclAudit(root, live, stepNames)
 	rc := 0
-	if base.UndeclaredMax > 0 && live.Undeclared.Count > base.UndeclaredMax {
-		fmt.Fprintf(stderr, "✗ U1 未声明脚本件 %d > 上限 %d ⇒ 新增未声明件必须补映射（棘轮只许变好）\n", live.Undeclared.Count, base.UndeclaredMax)
+	if base.UndeclaredMax > 0 && len(unds) > base.UndeclaredMax {
+		head := unds
+		if len(head) > 5 {
+			head = head[:5]
+		}
+		fmt.Fprintf(stderr, "✗ U1 未声明脚本件 %d > 上限 %d ⇒ 新增未声明件必须补映射（首 5 条：%v · 棘轮只许变好）\n", len(unds), base.UndeclaredMax, head)
 		rc = 1
 	}
 	if base.FilesMin > 0 && len(live.Files) < base.FilesMin {
@@ -302,7 +459,7 @@ func afmRatchetCheck(stdout, stderr io.Writer, root, mapPath string) int {
 	}
 	if rc == 0 {
 		fmt.Fprintf(stdout, "✓ 棘轮：未声明 %d ≤ %d · 条目 %d ≥ %d · steps %d ≥ %d · 无条目步 %s · 声明 A %d / B %d（inline 理由齐 · 全部真抽到件/真无件）\n",
-			live.Undeclared.Count, base.UndeclaredMax, len(live.Files), base.FilesMin,
+			len(unds), base.UndeclaredMax, len(live.Files), base.FilesMin,
 			steps, base.StepsMin, u4, aN, bN)
 	}
 	return rc

@@ -751,12 +751,14 @@ func cmdGapExportOpen(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当「没有」（退码 8）\n", gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
 		gapLedgerErr(inv, gapReasonLedgerAbsent, "真源不在盘上", led.Path)
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	content, hdr, berr := gapViewBuild(led)
@@ -2034,8 +2036,20 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	gapBorrowNote(stderr)
+	// ★ D24（edge-node 实测）：两条**不出条目**的读数档 —— `--count-only`（只回三枚数）与 `--summary`
+	//   （按状态/归类桶给分布）。病：`gap ls --all` 实吐 1,387,xxx 字节，读方（对话/管道）只回
+	//   前 8000 字符 ⇒ 总数与分布全在窗口外。两档互斥（两种意图，✗ 静默取其一）。
+	countOnly := inv.hasFlag("--count-only")
+	summaryOnly := inv.hasFlag("--summary")
+	if countOnly && summaryOnly {
+		inv.setErr("usage", "count_only_with_summary", "--count-only 与 --summary 同给")
+		fmt.Fprintf(stderr, "%s: `--count-only` 与 `--summary` 不许同给 —— 一个只要三枚数、一个要分布（两种意图）\n", progName)
+		return exitUsage
+	}
 	// ① 用法面（在任何盘面动作之前）
-	if inv.jsonGiven && len(inv.fields) == 0 {
+	//   ★ D24：两档读数档**不点字段**也要能跑（`--json` 裸形 ⇒ 一行对象/一行汇总），
+	//   故「`--json` 必带字段」这一格对它们放行（其余命令/其余档一字不动）。
+	if inv.jsonGiven && len(inv.fields) == 0 && !countOnly && !summaryOnly {
 		inv.setErr("usage", "json_fields_required", "--json 不给字段")
 		fmt.Fprintf(stderr, "%s: `--json` 要给逗号分隔的字段（本族口径 = 用法错 2 · 设计稿 §二.1）\n", progName)
 		fmt.Fprintf(stderr, "可选字段: %s\n", strings.Join(gapListFields, ","))
@@ -2089,6 +2103,7 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当「没有」（退码 8）\n", gapLedgerPath())
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
@@ -2096,6 +2111,7 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
 		gapLedgerAbsentHint(stderr, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 
@@ -2340,7 +2356,9 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	rowCap, limitCut := -1, false
 	// ★ 缺省未闭档同样受一页硬顶约束（超过 `gapLsRowCap` ⇒ 截断自报 + 指路收窄）—— 「缺省视图」
 	//   也不许静默吐无限行（本族「这不是全集」那条纪律）。
-	if narrowed || defaultOpen {
+	// ★ D24：**`--all` 同样吃一页硬顶** —— 修前它绕过 `gapLsRowCap`（实吐 1,387,xxx 字节），
+	//   既不是可读的一页、也不自报「这不是全集」；「要全集」由首行汇总 + 三条指路命令接管。
+	if narrowed || defaultOpen || inv.all {
 		rowCap = gapLsRowCap
 	}
 	if limit > 0 {
@@ -2349,10 +2367,14 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 			rowCap = limit
 		}
 	}
+	// ★ D24：截断**之前**留一份真命中 —— 分布计数按「真命中」算（✗ 不按本页算）。
+	matchedRecs := out
 	if rowCap >= 0 && total > rowCap {
 		hits, cut = rowCap, true
 		out, rows = out[:hits], rows[:hits]
 	}
+	// ★ D24：三枚数的**唯一口径**（`total` 账内 / `matched` 真命中 / `shown` 本页真印出的条数）。
+	tally := gapLsTally{Total: led.totalN(), Matched: total, Shown: hits}
 	// ★ 外写自发现（缺口 `GAP-20261005-44` 同形面 · 与同族 `gap reread` 同一套口径）：上面一切读数都
 	//   基于 T0 读入的 `led`；旧版把 `meta.ledger_sha16` 在写 meta 那一刻现读一次（T1）⇒「我分析的账」与
 	//   「印出去的 sha」**不互校**，两次读数之间的外部写入**不可见**。治：① T0 快照 = `led.Raw` 的 sha16
@@ -2368,7 +2390,36 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	gapLsReadbackSHA16 := gapLsLedgerSHA16(led.Path)
 	gapLsExtWrite := gapLsReadbackSHA16 != gapLsSnapSHA16
+	// ★ D24：两条「不出条目」的读数档 —— 汇总/分布**先给**（人面一/三行 · 机器面一行对象）；
+	//   退码口径照旧（有命中 0 · 零命中 1 —— 「没有」不是绿）。★ `--json` 档**不**报 err：
+	//   否则 `--json total` 零命中的兜底包封会追成第二个 JSON 文档（破坏「一行对象」）。
+	if countOnly || summaryOnly {
+		if countOnly {
+			gapLsEmitCountOnly(inv, stdout, tally)
+		} else {
+			gapLsEmitSummary(inv, stdout, tally, matchedRecs)
+		}
+		if gapLsExtWrite {
+			fmt.Fprintf(stdout, "  ⚠ 外写自发现：两次读数之间真源被**外部**改过（上面读数一律基于快照那一份 · snapshot_sha16=%s · readback_sha16=%s）\n",
+				gapLsSnapSHA16, gapLsReadbackSHA16)
+		}
+		inv.changed = boolPtr(false)
+		if total == 0 {
+			if !inv.jsonGiven {
+				inv.setErr("failed", "no_match", "零命中")
+			}
+			fmt.Fprintf(stderr, "零命中：账内 %d 条 · 与筛选条件相符 0 条（退码 1 —— 「没有」不是「失败」，也不是绿）\n", led.totalN())
+			gapReadonlySelfReport(stderr)
+			return exitFail
+		}
+		gapReadonlySelfReport(stderr)
+		return exitOK
+	}
 	if len(out) == 0 {
+		// ★ D24：零命中也要给**首行汇总**（0 也是数）—— 人面表格档不列条目，但汇总不许省。
+		if !inv.jsonGiven {
+			fmt.Fprintln(stdout, gapLsTallyLine(tally, gapLsModeTable, defaultOpen))
+		}
 		inv.changed = boolPtr(false)
 		inv.setErr("failed", "no_match", "零命中")
 		fmt.Fprintf(stderr, "零命中：账内 %d 条 · 与筛选条件相符 0 条（退码 1 —— 「没有」不是「失败」，也不是绿）\n", led.totalN())
@@ -2429,8 +2480,10 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
 			`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d}`,
 			hits, total-hits, total))
-		fmt.Fprintf(stderr, "%s: ⚠ 本页只列前 %d 条 · 真命中 %d 条（已裁 %d 条）—— **这不是全集**，别据此下「有/无」结论；要收窄：--state / --prio / --impact / --unit / --module\n",
+		fmt.Fprintf(stderr, "%s: ⚠ 本页只列前 %d 条 · 真命中 %d 条（已裁 %d 条）—— **这不是全集**，别据此下「有/无」结论\n",
 			progName, hits, total, total-hits)
+		// ★ D24 ④：给**可照抄**的收窄命令（总数 / 分布 / 按桶 / 按页）。
+		gapLsNarrowHints(stderr)
 		// ★ 本枚（缺口 `GAP-20261013-19`）：**显式分页**（`--limit`）时补「全量档」指路 ——
 		//   只加一格（`meta.full_hint`）＋ 一行 stderr，✗ 不动上面任何既有格 / 判词 / 退码。
 		if limitCut {
@@ -2461,15 +2514,10 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	// ★ 2026-09-28（缺口账 `GAP-20260928-162`）：裁过页时**本页条数 ≠ 筛选后命中数** ⇒ 两数分列
 	//   （真命中 N / 本页 M + 已裁 N−M）；不裁页（两数相等 · 含既有各档）这一行**逐字节不动**。
-	if cut {
-		fmt.Fprintf(stdout, "账内 %d 条（本次命中 %d 条 · 本页 %d 条 —— 已裁 %d 条，**这不是全集**）\n",
-			led.totalN(), total, hits, total-hits)
-	} else if defaultOpen {
-		// 缺省档：把「这不是全量」写在同一行里（✗ 静默收窄）—— 全量档要显式 `--all`。
-		fmt.Fprintf(stdout, "账内 %d 条（缺省只看未闭 · 命中 %d 条 —— 全量加 `--all`）\n", led.totalN(), len(out))
-	} else {
-		fmt.Fprintf(stdout, "账内 %d 条（筛选后 %d 条）\n", led.totalN(), len(out))
-	}
+	// ★ D24：**首行无条件给汇总**（表格档也先出它）—— 8000 字窗 / 管道截断下，总数必须在第一行。
+	//   三档合一：`（本次显示 K 条）` / `（本次显示前 K 条 · 已裁 X 条，**这不是全集**）`；
+	//   缺省未闭档仍带「缺省只看未闭；全量加 `--all`」（范围自报 · 逐字保留）。
+	fmt.Fprintln(stdout, gapLsTallyLine(tally, gapLsModeTable, defaultOpen))
 	// ★ 本枚（缺口账 `GAP-20260927-249`）：**报数分栏** —— 筛后那一批里 `已解` 的行按 `solved_kind`
 	//   数出「实现 N / 销案 N / …」。只在**筛后有 ≥1 条 `已解`** 时印 ⇒ 零已解的老查询输出**逐字节不变**。
 	if line, ok := gapSolvedKindSplitLine(out); ok {
@@ -2750,6 +2798,7 @@ func gapShowByFile(inv *invocation, led gapLedger, stdout, stderr io.Writer, fil
 		inv.setErr("blocked", gapReasonPrecondition, "仓根解析不到，判不了件在不在仓里")
 		fmt.Fprintf(stderr, "%s: 仓根解析不到 ⇒ 判不了 `%s` 在不在仓里（**没读到** 不是 没有 · 退码 8）\n", progName, file)
 		fmt.Fprintf(stderr, "  修法：进仓根再跑；或显式给 `ZERG_REPO`\n")
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>，然后 zerg gap ls --all\n")
 		return exitBlocked
 	}
 	abs := filepath.Join(root, file)
@@ -2874,6 +2923,7 @@ func cmdGapShow(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当「没有」（退码 8）\n", gapLedgerPath())
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
@@ -2881,6 +2931,7 @@ func cmdGapShow(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
 		gapLedgerAbsentHint(stderr, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 
@@ -3088,6 +3139,7 @@ func cmdGapHints(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当「没有」（退码 8）\n", gapLedgerPath())
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
@@ -3095,6 +3147,7 @@ func cmdGapHints(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
 		gapLedgerAbsentHint(stderr, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	inv.changed = boolPtr(false)
@@ -3816,6 +3869,7 @@ func gapAddApply(inv *invocation, stdout, stderr io.Writer, in gapAddInput) int 
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；写不进就不写（退码 8）\n", planPath)
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：zerg gap ls --qid <GAP id>（看清账里现态再重试）\n")
 		return exitBlocked
 	}
 
@@ -4155,6 +4209,7 @@ func cmdGapVerify(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当绿（退码 8）\n", gapLedgerPath())
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
@@ -4162,6 +4217,7 @@ func cmdGapVerify(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
 		gapLedgerAbsentHint(stderr, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	idxs, rc, why := gapTargets(led, ids, inv.all)
@@ -4195,6 +4251,7 @@ func cmdGapVerify(inv *invocation, stdout, stderr io.Writer) int {
 			inv.setErr("blocked", "verify_cmd_write_face", why)
 			fmt.Fprintf(stderr, "%s: 判据是写面（%s）：%s\n", progName, led.Recs[i].ID, why)
 			fmt.Fprintf(stderr, "  ⇒ 一条判据都未执行、不给结论（退码 8；真源一个字节未改）\n")
+			fmt.Fprintf(stderr, "下一步：zerg gap verify <GAP id> --dry-run（干跑只跑只印，零写）\n")
 			return exitBlocked
 		}
 		skipped = append(skipped, gapVerifySkip{ID: led.Recs[i].ID,
@@ -4207,6 +4264,7 @@ func cmdGapVerify(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: 判据是写面（%s）：%s\n", progName, s.ID, s.Why)
 		}
 		fmt.Fprintf(stderr, "  ⇒ %d 条判据全是写面、一条都未执行、不给结论（退码 8；真源一个字节未改）\n", len(skipped))
+		fmt.Fprintf(stderr, "下一步：zerg gap verify <GAP id> --dry-run（干跑只跑只印，零写）\n")
 		return exitBlocked
 	}
 	idxs = runIdx
@@ -4682,6 +4740,7 @@ func cmdGapBackfillUnit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当绿（退码 8）\n", gapLedgerPath())
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
@@ -4689,6 +4748,7 @@ func cmdGapBackfillUnit(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
 		gapLedgerAbsentHint(stderr, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 
@@ -5408,6 +5468,7 @@ func cmdGapStatus(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当「没有」（退码 8）\n", gapLedgerPath())
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
@@ -5415,6 +5476,7 @@ func cmdGapStatus(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
 		gapLedgerAbsentHint(stderr, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 
@@ -6370,6 +6432,7 @@ func cmdGapIdeaLs(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "池件 = %s；「读不到」不许当「没有」（退码 8）\n", gapPoolPath())
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（列池现态）\n")
 		return exitBlocked
 	}
 	if !pb.Exists {
@@ -6377,6 +6440,7 @@ func cmdGapIdeaLs(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 候选池件不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, pb.Path)
 		fmt.Fprintf(stderr, "  落一条候选：zerg gap idea add --symptom <一句> --yes\n")
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（列池现态）\n")
 		return exitBlocked
 	}
 	total, hits, cut := 0, 0, false
@@ -6543,6 +6607,7 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErr(inv, gapReasonPrecondition, err.Error(), poolPath)
 		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（列池现态）\n")
 		return exitBlocked
 	}
 	before := len(pb.Cands)
@@ -6626,6 +6691,7 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 	if werr != nil {
 		inv.setErr("blocked", "pool_unwritable", werr.Error())
 		fmt.Fprintf(stderr, "%s: 池件写不进（退码 8）：%v\n", progName, werr)
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（列池现态）\n")
 		return exitBlocked
 	}
 	if idemCID != "" {
@@ -6806,6 +6872,7 @@ func cmdGapIdeaSweep(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
 		fmt.Fprintf(stderr, "%s: 守卫事件件读不出来：%v\n", progName, rerr)
 		fmt.Fprintf(stderr, "  事件件 = %s；「读不出来」不许当「没有」（退码 8）\n", eventsPath)
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls --source guard（看守卫事件落池现态）\n")
 		return exitBlocked
 	}
 
@@ -6816,6 +6883,7 @@ func cmdGapIdeaSweep(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
 		fmt.Fprintf(stderr, "%s: %v\n", progName, perr)
 		fmt.Fprintf(stderr, "  池件 = %s；「读不到」不许当「没有」（退码 8）\n", poolPath)
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（列池现态）\n")
 		return exitBlocked
 	}
 
@@ -6905,6 +6973,7 @@ func cmdGapIdeaSweep(inv *invocation, stdout, stderr io.Writer) int {
 	if werr != nil {
 		inv.setErr("blocked", "pool_unwritable", werr.Error())
 		fmt.Fprintf(stderr, "%s: 池件写不进（退码 8）：%v\n", progName, werr)
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（列池现态）\n")
 		return exitBlocked
 	}
 	inserted := len(insertedCIDs)
@@ -7327,6 +7396,7 @@ func cmdGapIdeaPromote(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "pool_unwritable", werr.Error())
 		fmt.Fprintf(stderr, "%s: 正式账**已落** %s，而池件回写不进：%v\n", progName, out.ID, werr)
 		fmt.Fprintf(stderr, "  ⇒ 退码 8（如实报：账里已多这一行；池里 %s 这一行仍是 %s）\n", c.CID, "pending")
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（看池里那行现态）\n")
 		return exitBlocked
 	}
 	poolTotal := len(pb.Cands) - nArch
@@ -7437,6 +7507,7 @@ func cmdGapIdeaDiscard(inv *invocation, stdout, stderr io.Writer) int {
 	if werr != nil {
 		inv.setErr("blocked", "pool_unwritable", werr.Error())
 		fmt.Fprintf(stderr, "%s: 池件写不进 ⇒ 一个字节没改（退码 8）：%v\n", progName, werr)
+		fmt.Fprintf(stderr, "下一步：zerg gap idea ls（列池现态）\n")
 		return exitBlocked
 	}
 	poolTotal := len(pb.Cands) - nArch
@@ -8463,6 +8534,7 @@ func cmdGapReceiptCheck(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "receipt_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 回执件读不到 / 读不出：%v（退码 8 —— 「读不到」不许当绿）\n", progName, err)
 		fmt.Fprintf(stderr, "  回执件 : %s\n", path)
+		fmt.Fprintf(stderr, "下一步：zerg gap receipt check <回执件>\n")
 		return exitBlocked
 	}
 	// ★ 错族显式点名（本单第三面）：`round` 族件（`dev receipt` 轮级交接回执）⇒ **本面不适用**，退 2 ——
@@ -8578,6 +8650,7 @@ func cmdGapReceiptApply(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "receipt_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 回执件读不到 / 读不出：%v（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg gap receipt check <回执件>\n")
 		return exitBlocked
 	}
 	// ★ 错族显式点名（本单第三面）：`round` 族件 ⇒ 本面不适用（**账不动** · 退 2）。
@@ -8854,6 +8927,7 @@ func cmdGapRegress(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当绿（退码 8）\n", gapLedgerPath())
 		gapLedgerUnreadableHint(stderr, gapLedgerPath())
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 	if !led.Exists {
@@ -8861,6 +8935,7 @@ func cmdGapRegress(inv *invocation, stdout, stderr io.Writer) int {
 		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
 		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
 		gapLedgerAbsentHint(stderr, led.Path)
+		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
 
@@ -8870,6 +8945,7 @@ func cmdGapRegress(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", gapReasonPrecondition, "仓根解析不到，判不了件在不在仓里")
 		fmt.Fprintf(stderr, "%s: 仓根解析不到 ⇒ 判不了件在不在仓里（**没读到** 不是 没有 · 退码 8）\n", progName)
 		fmt.Fprintf(stderr, "  修法：进仓根再跑；或显式给 `ZERG_REPO`\n")
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>，然后 zerg gap ls --all\n")
 		return exitBlocked
 	}
 	missing := []string{}

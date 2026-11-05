@@ -274,6 +274,38 @@ func mvEmitJSON(inv *invocation, stdout, stderr io.Writer, rows []map[string]str
 	return rc
 }
 
+// ── 人面分段小标题（D19）──
+// 病根：五段（控制面 / 本机注册表 / 档案意图 / 档案事实 / 运行期实占）平铺成一张表，
+// 首次使用者看不出「哪几行是同一条来源」。⇒ 人面每段前加一行小标题。
+// 口径：**只动人面** —— 段名不进 rows、不进 mvFields，`--json` 9 格一个字节不改。
+var mvSegmentTitles = map[string]string{
+	mvSideControl: "控制面",
+	mvSideLocal:   "本机注册表",
+	mvSideRuntime: "运行期实占",
+}
+
+// mvSegmentLabels 按**行序**给每行一枚段名（与 add() 的登记序一一对应）：
+// control / local / profile(意图) / profile(事实) / runtime。
+// profile 两行按出现序分家（先意图后事实 —— 档内固定序，✗ 不靠 source 文本猜）。
+// 认不出的 side ⇒ 空串（该行不加段头，✗ 不编一个段名出来）。
+func mvSegmentLabels(rows []map[string]string) []string {
+	labels := make([]string, len(rows))
+	profiles := 0
+	for i, r := range rows {
+		if r["side"] == mvSideProfile {
+			profiles++
+			if profiles == 1 {
+				labels[i] = "档案意图"
+			} else {
+				labels[i] = "档案事实"
+			}
+			continue
+		}
+		labels[i] = mvSegmentTitles[r["side"]]
+	}
+	return labels
+}
+
 // cmdModelVerify —— `zerg model verify <模型@机> [--json <字段>]`（只读对账面）。
 func cmdModelVerify(inv *invocation, stdout, stderr io.Writer) int {
 	// ── 用法面先判（零副作用 · stdout 0 字节 · 拍板：用法错时 stdout 0 字节）──
@@ -475,7 +507,7 @@ func cmdModelVerify(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		table = append(table, line)
 	}
-	renderRows(stdout, stderr, inv.tty && !inv.plain, mvDisplay, table)
+	renderRowsSect(stdout, stderr, inv.tty && !inv.plain, mvDisplay, table, mvSegmentLabels(rows))
 	fmt.Fprintf(stderr, "%s: %s · verdict=%s · 退码 %d（三档闭集：一致/不一致/缺席 · 三态分离：缺席 ≠ 读不到(8) ≠ 不一致(1) · ④本版无通路）\n",
 		progName, eggID, verdict, rc)
 	return rc

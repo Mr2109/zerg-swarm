@@ -306,6 +306,178 @@ func TestGateResultsLastPicksNewest(t *testing.T) {
 	}
 }
 
+// ── D05（2026-11-06）：已完成 / 未完成步数拆分 ────────────────────────────────────────────────
+//
+// 病灶：只说「步数 N」（= 那一趟记了几行）⇒ 全跑完与「只跑 1 步就收工」在人面上长得一样。
+// 三格判据（都走合成趟 · 不跑任何门）：
+//
+//	① 全跑完：步表 3 步全在结果表里 ⇒ `已完成 3 / 总 3 步` · `未完成 0 步` · 不列步名；
+//	   `--json` 的 `steps_missing` 是**空数组**（✗ 不是 null、✗ 不是字段缺席）；
+//	② 部分跑完：只记到 2 步 ⇒ `已完成 2 / 总 3 步` · `未完成 1 步` ＋ **逐条列步名**，
+//	   且列的是**没跑的那一步**（负控：列错成跑过的步 ⇒ 红）；
+//	③ 空跑次（没有 results.tsv）：仍 rc=8、stdout 一字不出 —— ✗ 不吐「已完成 0 / 总 3」那种
+//	   看着像「全跑完」的假数（「没回执」不是绿）。
+//
+// ★ 步表真源 = `bash <脚本> --list --json`（与 `gate ls` 同一枚机读面）⇒ 夹具脚本必须给机读面。
+const gateResultsStepsScript = `case "${1:-}" in
+  --list)
+    if [ "${2:-}" = "--json" ]; then
+      printf '{"count":3,"gates_total":3,"steps":[{"scope":"go","mode":"rc","name":"go vet ./...","kind":"","fast":true},{"scope":"go","mode":"rc","name":"go test ./cmd","kind":"","fast":false},{"scope":"docs","mode":"tri","name":"docs: 术语","kind":"","fast":true}]}\n'
+      exit 0
+    fi
+    printf '── 步骤清单（scope 模式 名称）──\n'
+    echo "共 3 步"
+    exit 0 ;;
+esac
+printf '✗ 未知参数: %s\n' "${1:-}" >&2
+exit 2
+`
+
+// gateResultsMeta —— `--json` 的 `meta` 三格（D05）。指针用来分辨「字段缺席」与「值为 0」。
+type gateResultsMeta struct {
+	Meta struct {
+		StepsTotal        *int     `json:"steps_total"`
+		StepsDone         *int     `json:"steps_done"`
+		StepsMissingCount *int     `json:"steps_missing_count"`
+		StepsMissing      []string `json:"steps_missing"`
+	} `json:"meta"`
+}
+
+func gateResultsStepsMeta(t *testing.T, jout string) gateResultsMeta {
+	t.Helper()
+	var doc gateResultsMeta
+	if err := json.Unmarshal([]byte(jout), &doc); err != nil {
+		t.Fatalf("`--json` 解不动：%v · %q", err, jout)
+	}
+	if doc.Meta.StepsTotal == nil || doc.Meta.StepsDone == nil || doc.Meta.StepsMissingCount == nil {
+		t.Fatalf("`--json` 缺 `steps_total` / `steps_done` / `steps_missing_count`（D05 四格必须恒有值）：%q", jout)
+	}
+	if doc.Meta.StepsMissing == nil {
+		t.Fatalf("`steps_missing` 要是**数组**（空 ⇒ `[]`，✗ null / ✗ 缺席）：%q", jout)
+	}
+	if *doc.Meta.StepsMissingCount != len(doc.Meta.StepsMissing) {
+		t.Fatalf("`steps_missing_count`=%d 与 `steps_missing` 实有 %d 条对不上：%q",
+			*doc.Meta.StepsMissingCount, len(doc.Meta.StepsMissing), jout)
+	}
+	return doc
+}
+
+var gateRunThreeSteps = [][5]string{
+	{"PASS", "go vet ./...", "0", "1s", ""},
+	{"PASS", "go test ./cmd", "0", "9s", ""},
+	{"PASS", "docs: 术语", "0", "0s", ""},
+}
+
+// ① 全跑完：3/3，未完成 0，不列步名。
+func TestGateResultsStepsAllDone(t *testing.T) {
+	dir := writeGateRun(t, gateRunThreeSteps)
+	root := syntheticRepo(t, gateResultsStepsScript)
+	rc, out, errb := runZergRepo(t, root, "gate", "results", "--dir", dir)
+	if rc != 0 {
+		t.Fatalf("读通 ⇒ 0，得到 %d · stderr=%s", rc, errb)
+	}
+	for _, w := range []string{"已完成 3 / 总 3 步", "未完成 0 步"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("人面缺 %q：\n%s", w, out)
+		}
+	}
+	if strings.Contains(out, "未完成步名") {
+		t.Errorf("全跑完不许列未完成步名：\n%s", out)
+	}
+	_, jout, _ := runZergRepo(t, root, "gate", "results", "--dir", dir, "--json", "step")
+	m := gateResultsStepsMeta(t, jout)
+	if *m.Meta.StepsTotal != 3 || *m.Meta.StepsDone != 3 || len(m.Meta.StepsMissing) != 0 {
+		t.Errorf("全跑完：要 steps_total=3 · steps_done=3 · steps_missing=[]，得到 total=%d done=%d missing=%v",
+			*m.Meta.StepsTotal, *m.Meta.StepsDone, m.Meta.StepsMissing)
+	}
+	if !strings.Contains(jout, `"steps_missing":[]`) {
+		t.Errorf("`steps_missing` 的空值必须是 `[]`（✗ null / ✗ 缺席）：%q", jout)
+	}
+}
+
+// ② 部分跑完：2/3，未完成 1，且**逐条列出没跑的那一步**。
+func TestGateResultsStepsPartial(t *testing.T) {
+	dir := writeGateRun(t, gateRunThreeSteps[:2]) // 少跑 `docs: 术语`
+	root := syntheticRepo(t, gateResultsStepsScript)
+	rc, out, errb := runZergRepo(t, root, "gate", "results", "--dir", dir)
+	if rc != 0 {
+		t.Fatalf("读通 ⇒ 0（少了步不改本命令退码，它判的是「读」），得到 %d · stderr=%s", rc, errb)
+	}
+	for _, w := range []string{"已完成 2 / 总 3 步", "未完成 1 步", "未完成步名"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("人面缺 %q：\n%s", w, out)
+		}
+	}
+	if !strings.Contains(out, "\n  docs: 术语\n") {
+		t.Errorf("未完成那一步要**逐条列名**（缺 `docs: 术语`）：\n%s", out)
+	}
+	if strings.Contains(out, "\n  go vet ./...\n") {
+		t.Errorf("负控：跑过的步不许被列成未完成：\n%s", out)
+	}
+	_, jout, _ := runZergRepo(t, root, "gate", "results", "--dir", dir, "--json", "step")
+	m := gateResultsStepsMeta(t, jout)
+	if *m.Meta.StepsTotal != 3 || *m.Meta.StepsDone != 2 {
+		t.Errorf("部分跑完：要 steps_total=3 · steps_done=2，得到 total=%d done=%d",
+			*m.Meta.StepsTotal, *m.Meta.StepsDone)
+	}
+	if len(m.Meta.StepsMissing) != 1 || m.Meta.StepsMissing[0] != "docs: 术语" {
+		t.Errorf("steps_missing 要恰好是没跑的那一步 [docs: 术语]，得到 %v", m.Meta.StepsMissing)
+	}
+}
+
+// gateStepsSelfTestSuffix —— 脚本第 5946 行逐字那截尾巴（本文件是 `package main_test`，够不着
+// 实现里的同名常量 ⇒ 逐字抄一份：两处都得对得上，改一边另一边就红）。
+const gateStepsSelfTestSuffix = " —— 该门脚本自检（--self-test）"
+
+// ②′ 自检档（真实现场就有）：单步 `--self-test` 趟在结果表里给步名追
+// ` —— 该门脚本自检（--self-test）` ⇒ 必须按**那一步本人**计入已完成，
+// ✗ 不许判成「那一步没跑」＋「步表外多出第 N+1 步」。
+func TestGateResultsStepsSelfTestRow(t *testing.T) {
+	dir := writeGateRun(t, [][5]string{
+		{"PASS", "docs: 术语" + gateStepsSelfTestSuffix, "0", "0s", ""},
+	})
+	root := syntheticRepo(t, gateResultsStepsScript)
+	rc, out, errb := runZergRepo(t, root, "gate", "results", "--dir", dir)
+	if rc != 0 {
+		t.Fatalf("读通 ⇒ 0，得到 %d · stderr=%s", rc, errb)
+	}
+	if !strings.Contains(out, "已完成 1 / 总 3 步") || !strings.Contains(out, "未完成 2 步") {
+		t.Errorf("自检档要按那一步本人计入（1/3 · 缺 2）：\n%s", out)
+	}
+	if strings.Contains(out, "\n  docs: 术语\n") {
+		t.Errorf("跑过的那一步（自检档）不许再列成未完成：\n%s", out)
+	}
+	if strings.Contains(errb, "不在现读步表里") {
+		t.Errorf("自检尾巴不许被算成「步表外的第 N+1 步」：%s", errb)
+	}
+	_, jout, _ := runZergRepo(t, root, "gate", "results", "--dir", dir, "--json", "step")
+	m := gateResultsStepsMeta(t, jout)
+	if *m.Meta.StepsTotal != 3 || *m.Meta.StepsDone != 1 || len(m.Meta.StepsMissing) != 2 {
+		t.Errorf("自检档：要 total=3 · done=1 · missing=2，得到 total=%d done=%d missing=%v",
+			*m.Meta.StepsTotal, *m.Meta.StepsDone, m.Meta.StepsMissing)
+	}
+}
+
+// ③ 空跑次：没有 results.tsv ⇒ 仍 rc=8，stdout 一字不出（✗ 吐「已完成 0 / 总 3」的全绿假象）。
+func TestGateResultsStepsEmptyRun(t *testing.T) {
+	dir := t.TempDir() // 空目录：没有 results.tsv
+	root := syntheticRepo(t, gateResultsStepsScript)
+	rc, out, errb := runZergRepo(t, root, "gate", "results", "--dir", dir)
+	if rc != 8 || !strings.Contains(errb, "不给结论") {
+		t.Fatalf("没有 results.tsv ⇒ 8 + 明说「不给结论」，得到 %d · stderr=%q", rc, errb)
+	}
+	if out != "" {
+		t.Errorf("空跑次 stdout 不许出半份（含「已完成 … / 总 3 步」）：%q", out)
+	}
+	if strings.Contains(out, "已完成") || strings.Contains(out, "全绿") {
+		t.Errorf("空跑次不许吐「已完成」/「全绿」：%q", out)
+	}
+	_, jout, _ := runZergRepo(t, root, "gate", "results", "--dir", dir, "--json", "step")
+	if !strings.Contains(jout, `"kind":"blocked"`) || strings.Contains(jout, `"steps_total"`) {
+		t.Errorf("空跑次的 `--json` 要 kind=blocked 且**不出** steps_total 假数：%q", jout)
+	}
+}
+
 // ⑦ 只读：跑前/跑后整个趟目录逐件 sha256 + 清单逐字相同。
 func TestGateResultsIsReadOnly(t *testing.T) {
 	dir := writeGateRun(t, gateRunFourStatus)

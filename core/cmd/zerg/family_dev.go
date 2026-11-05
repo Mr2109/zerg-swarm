@@ -433,6 +433,7 @@ func cmdDevProposalNew(inv *invocation, stdout, stderr io.Writer) int {
 	if dir == "" {
 		inv.setErr("blocked", "no_state_dir", "解析不到状态目录（HOME 取不到）")
 		fmt.Fprintf(stderr, "%s: 解析不到状态目录（HOME 取不到 · 可用 ZERG_PROPOSAL_DIR 指定）⇒ 不给结论\n", progName)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	// ★ GAP-20261014-66（本单 · 闸前移）：共享判定必须在**早退之前**跑 —— 排在下面那条 `--dry-run` 支
@@ -803,6 +804,7 @@ func cmdDevProposalNewBatch(inv *invocation, stdout, stderr io.Writer) int {
 	if lerr != nil {
 		inv.setErr("blocked", "state_dir_unreadable", lerr.Error())
 		fmt.Fprintf(stderr, "%s: 批量档已写 %d 枚，但回读不了提案目录 %s：%v ⇒ 不给结论（退码 8）\n", progName, len(ids), dir, lerr)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	rows := []map[string]string{}
@@ -922,12 +924,14 @@ func cmdDevProposalRetract(inv *invocation, stdout, stderr io.Writer) int {
 	if dir == "" {
 		inv.setErr("blocked", "no_state_dir", "解析不到状态目录（HOME 取不到）")
 		fmt.Fprintf(stderr, "%s: 解析不到状态目录（HOME 取不到 · 可用 ZERG_PROPOSAL_DIR 指定）⇒ 不给结论\n", progName)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	recs, err := loadProposals(dir)
 	if err != nil {
 		inv.setErr("blocked", "state_dir_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了提案目录 %s：%v ⇒ 不给结论（退码 8）\n", progName, dir, err)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	idx := -1
@@ -1069,6 +1073,7 @@ func proposalList(inv *invocation, stdout, stderr io.Writer) int {
 	if nerr != nil {
 		inv.setErr("blocked", "state_dir_unreadable", nerr.Error())
 		fmt.Fprintf(stderr, "%s: 读不了提案目录 %s：%v ⇒ 不给结论（「读不到」不当「没有」· §九 M9 RC9）\n", progName, dir, nerr)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	rows := []map[string]string{}
@@ -1098,6 +1103,7 @@ func cmdDevProposalShow(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "state_dir_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了提案目录 %s：%v ⇒ 不给结论\n", progName, dir, err)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	for _, r := range recs {
@@ -1220,12 +1226,14 @@ func cmdDevProposalRevise(inv *invocation, stdout, stderr io.Writer) int {
 	if dir == "" {
 		inv.setErr("blocked", "no_state_dir", "解析不到状态目录（HOME 取不到）")
 		fmt.Fprintf(stderr, "%s: 解析不到状态目录（HOME 取不到 · 可用 ZERG_PROPOSAL_DIR 指定）⇒ 不给结论\n", progName)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	recs, err := loadProposals(dir)
 	if err != nil {
 		inv.setErr("blocked", "state_dir_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了提案目录 %s：%v ⇒ 不给结论（退码 8）\n", progName, dir, err)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	idx := -1
@@ -2148,6 +2156,7 @@ func cmdDevProposalCheck(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "state_dir_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了提案目录 %s：%v ⇒ 不给结论（退码 8）\n", progName, dir, err)
+		fmt.Fprintf(stderr, "下一步：export ZERG_PROPOSAL_DIR=<目录> 再跑 zerg dev proposal ls\n")
 		return exitBlocked
 	}
 	// ★ GAP-20260927-336：本只读面顺带把**合法 target 闭集**列出来（成功/空转两态都印；退码一字不动）
@@ -2400,6 +2409,7 @@ func judgeAuthz(rec proposalRecord, inv *invocation, stderr io.Writer) (int, boo
 	if err != nil {
 		inv.setErr("blocked", "contract_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: AI 边界真源读不出来：%v ⇒ 不给结论\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：本面未提供自助方式（契约随二进制编入）· 看 core/internal/contract/ai-boundary.json\n")
 		return exitBlocked, true
 	}
 	if !contract.Has(spec.SubjectKinds, rec.SubjectKind) {

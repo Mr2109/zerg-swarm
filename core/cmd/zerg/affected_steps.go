@@ -474,7 +474,7 @@ func asFnmatch(name, pat string) bool {
 // asStepName —— `files[].steps` 的**单个元素** ⇒（步名, 读不出的原因）。
 //
 // 两种形态都认（affects/2 起是对象，早期是裸串）：
-//   - 对象：步名在 `step` 键（同条还有 `via`/`outputs`/`runtime`）；
+//   - 对象：步名在 `step` 键（同条还有 `key`/`via`/`outputs`/`runtime`/`env`）；
 //   - 裸串：元素本身就是步名。
 //
 // ★ 旧实现按 `pyStr()` 取对象 ⇒ kind 'o' 一律落成 ""，`aff` 里只剩一个空串键

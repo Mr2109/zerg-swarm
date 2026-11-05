@@ -125,6 +125,7 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "search_unreachable", err.Error())
 		fmt.Fprintf(stderr, "%s: **搜不了**（服务不可达 / 响应坏）⇒ 不给结论（退码 8）：%v\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：`%s web engines` 探同一个服务（读得到名册 ⇒ 服务在、问题在查询侧）；仍打不到就核端点 `echo $ZERG_SEARXNG_URL` 与本机网络\n", progName)
 		return exitBlocked
 	}
 	// ★ W1：**该分类在本机有没有引擎**——先判这一段（books/apps/shopping/cargo/movies/blogs 实测零引擎），
@@ -136,6 +137,7 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		inv.setErr("blocked", "category_without_engines", "该分类没有可用引擎："+label)
 		fmt.Fprintf(stderr, "%s: **搜不了**：分类 %s 在本机**没有可用引擎**（配置问题，不是\"查不到\"）⇒ 退码 8\n", progName, label)
+		fmt.Fprintf(stderr, "下一步：`%s web engines --category %s` 看该分类谁在册；急着搜就先换 `--category general`（`%s web search \"<同一条查询>\" --category general`）\n", progName, label, progName)
 		return exitBlocked
 	}
 
@@ -152,10 +154,12 @@ func cmdWebSearch(inv *invocation, stdout, stderr io.Writer) int {
 		case cerr != nil:
 			inv.setErr("blocked", "census_failed", "引擎名册读不到 ⇒ 判不了："+cerr.Error())
 			fmt.Fprintf(stderr, "%s: **判不了**：无结果且有 %d 个引擎不可用（%s），而引擎名册读不到（%v）⇒ 退码 8\n", progName, len(resp.Unresponsive), detail, cerr)
+			fmt.Fprintf(stderr, "下一步：`%s web engines` 单跑同一条 /config 读路径；仍读不到就 `curl -sS -m 5 \"$ZERG_SEARXNG_URL/config\" | head -c 200` 看服务原样响应\n", progName)
 			return exitBlocked
 		case len(resp.Unresponsive) >= enabled && enabled > 0:
 			inv.setErr("blocked", "engines_unavailable", "全挂（"+detail+"）")
 			fmt.Fprintf(stderr, "%s: **搜不了**：%d/%d 个引擎全不可用（%s）⇒ 不给结论（退码 8 · ✗ 这不是「无结果」）\n", progName, len(resp.Unresponsive), enabled, detail)
+			fmt.Fprintf(stderr, "下一步：`%s web engines` 列在册引擎，再点名重试 `%s web search \"<同一条查询>\" --engine <名> --timeout 60`（限流多半等一会儿就好）\n", progName, progName)
 			return exitBlocked
 		default:
 			fmt.Fprintf(stderr, "%s: 无结果（服务可达 · %d/%d 个引擎应答过 · 其中 %d 个不可用：%s）\n", progName, enabled-len(resp.Unresponsive), enabled, len(resp.Unresponsive), detail)

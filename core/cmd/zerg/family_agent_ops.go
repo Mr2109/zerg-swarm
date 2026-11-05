@@ -231,6 +231,7 @@ func agentChildUnreachable(inv *invocation, a agentAddr, path string, err error,
 	fmt.Fprintf(stderr, "%s: 打不到子端 %s%s ⇒ **不给结论**（退码 8 · 前置不在）\n", progName, agentChildBase(a), path)
 	fmt.Fprintf(stderr, "原因: %v\n", err)
 	fmt.Fprintf(stderr, "error.kind=blocked · detail=child_unreachable · retryable=true · remedy=fix_precondition\n")
+	fmt.Fprintf(stderr, "下一步：`%s doctor node --machine %s`（子端体检）；名册地址不对看 `%s agent ls`\n", progName, a.Host, progName)
 	fmt.Fprintf(stderr, "不做的：不换端点、不读缓存当结果、不打第二枪（§九 M20 O2/O6）\n")
 	return exitBlocked
 }
@@ -588,6 +589,7 @@ func cmdAgentRegistry(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "registry_unreadable", fmt.Sprintf("注册表件读不到（%s）", regPath))
 		fmt.Fprintf(stderr, "%s: 注册表件读不到（%s：%v）⇒ **不给结论**（退码 8）\n", progName, regPath, err)
+		fmt.Fprintf(stderr, "下一步：`ls -l %s` 核件在不在；缺就 `%s agent registry %s --add <模型名> --file <GGUF> --ctx <N> --mem-gb <N>` 补一条\n", regPath, progName, machine)
 		return exitBlocked
 	}
 	existing := agentRegistryParse(string(raw))
@@ -719,6 +721,7 @@ func cmdAgentRegistry(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 注册表 %s 里没有任何一条现成的 `cmd:` ⇒ 引擎二进制路径**取不出来**（退码 8）\n",
 			progName, regPath)
 		fmt.Fprintf(stderr, "不做的：不按「大概是 /opt/homebrew/bin/llama-server」编一个路径（编出来的 cmd 起不来）\n")
+		fmt.Fprintf(stderr, "下一步：给 %s 里任一条补上 `cmd:`（照现役引擎的启动命令行逐字抄），再 `%s agent registry %s --list` 核\n", regPath, progName, machine)
 		return exitBlocked
 	}
 	backend := cell(entry["backend"])
@@ -947,12 +950,19 @@ var agentBenchFields = []string{
 
 var agentBenchDisplay = []string{"machine", "model", "engine_port", "verdict", "predicted_per_second", "prompt_per_second", "predicted_n"}
 
+// agentBenchOptionalFields —— `agent bench --json` 的**可选字段层**（`optFields`）：`measured_at` = 本次读数时刻
+// （ISO 8601 本地时区+偏移）。与 `agent engines` 同格名同体例：冻结 `agentBenchFields` 一字不动，只增可选层。
+var agentBenchOptionalFields = []string{agentFieldMeasuredAt}
+
+// agentBenchJSONFields —— `--json` 合法字段全集 = 冻结 `agentBenchFields` ∪ 可选层（序：冻结在前）。
+var agentBenchJSONFields = append(append([]string{}, agentBenchFields...), agentBenchOptionalFields...)
+
 func cmdAgentBench(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven {
 		if rc := requireFields(inv, stderr); rc != exitOK {
 			return rc
 		}
-		if rc := agentCheckFields(inv, stderr, agentBenchFields); rc != exitOK {
+		if rc := agentCheckFields(inv, stderr, agentBenchJSONFields); rc != exitOK {
 			return rc
 		}
 	}
@@ -1021,6 +1031,7 @@ func cmdAgentBench(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "原因: %v\n", err)
 		fmt.Fprintf(stderr, "口径：引擎端口是**子端自报**的（子端引擎多为 127.0.0.1 监听 ⇒ 本命令今天只对**本机子端**跑得通；跨机要子端提供转发面）\n")
 		fmt.Fprintf(stderr, "error.kind=blocked · detail=engine_unreachable · retryable=true · remedy=fix_precondition\n")
+		fmt.Fprintf(stderr, "下一步：`%s agent engines %s` 核端口/状态；`%s agent logs %s` 读引擎为什么没起来\n", progName, machine, progName, machine)
 		return exitBlocked
 	}
 	if status != http.StatusOK {
@@ -1031,6 +1042,7 @@ func cmdAgentBench(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "引擎原样响应: %s\n", strings.TrimSpace(respBody))
 		fmt.Fprintf(stderr, "引擎没答应这一格 ⇒ **不给结论**（退码 8）；若该引擎不吃 chat 面，先 `%s engine argv` 那一类面（若能拿）核它的 --chat-template/--jinja\n", progName)
 		fmt.Fprintf(stderr, "error.kind=blocked · detail=engine_http_%d · retryable=true · remedy=fix_precondition\n", status)
+		fmt.Fprintf(stderr, "下一步：`%s agent bench %s --model %s --json verdict` 三态复核；`%s agent logs %s` 读引擎报话\n", progName, machine, model, progName, machine)
 		return exitBlocked
 	}
 	var resp jsonObj
@@ -1038,6 +1050,7 @@ func cmdAgentBench(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "bad_json", "引擎回了非 JSON")
 		fmt.Fprintf(stderr, "%s: 引擎 %s 的响应不是合法 JSON（%v）⇒ 不给结论（退码 8）\n", progName, path, err)
 		fmt.Fprintf(stderr, "引擎原样响应: %s\n", strings.TrimSpace(respBody))
+		fmt.Fprintf(stderr, "下一步：`%s agent logs %s` 读引擎原样日志（回了非 JSON 多半是网关的 502/HTML 错页）\n", progName, machine)
 		return exitBlocked
 	}
 	timings := asObj(resp["timings"])
@@ -1073,10 +1086,12 @@ func cmdAgentBench(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "timings_absent", "引擎响应里没有 timings 几格")
 		fmt.Fprintf(stderr, "%s: 引擎响应里**没有 `timings`**（或它缺席 predicted_per_second/predicted_n）⇒ 测速那几格给不出（退码 8）\n", progName)
 		fmt.Fprintf(stderr, "不做的：不拿总耗时自己算一个假 tok/s（口径：只认引擎自报的 timings）\n")
+		fmt.Fprintf(stderr, "下一步：`%s agent engines %s --json model,port` 核是不是 llama-server（只有它报 timings）；`%s agent logs %s`\n", progName, machine, progName, machine)
 		return exitBlocked
 	}
 
 	// ③ **三态判据**：可读正文 / 只有思考（推理预算不够）/ 真乱码 —— 三态各自成立、不许塌成一格。
+	measuredAt := agentMeasuredAt() // 读数时刻：引擎已答应、timings 已读出 ⇒ 就是这一刻的数
 	verdict, readable, reasons := agentBenchClassify(content, reasoning, finish)
 	for _, r := range reasons {
 		inv.warnf("%s：%s", agentBenchVerdictName(verdict), r)
@@ -1088,10 +1103,11 @@ func cmdAgentBench(inv *invocation, stdout, stderr io.Writer) int {
 		"prompt_n": promptN, "predicted_n": predN,
 		"prompt_per_second": preTPS, "predicted_per_second": genTPS,
 		"finish_reason": finish, "verdict": verdict, "readable": strconv.FormatBool(readable),
-		"content_chars":   strconv.Itoa(len([]rune(strings.TrimSpace(content)))),
-		"reasoning_chars": strconv.Itoa(len([]rune(strings.TrimSpace(reasoning)))),
-		"text":            agentSnippet(strings.TrimSpace(content), 120),
-		"reasoning":       agentSnippet(strings.TrimSpace(reasoning), 120),
+		"content_chars":      strconv.Itoa(len([]rune(strings.TrimSpace(content)))),
+		"reasoning_chars":    strconv.Itoa(len([]rune(strings.TrimSpace(reasoning)))),
+		"text":               agentSnippet(strings.TrimSpace(content), 120),
+		"reasoning":          agentSnippet(strings.TrimSpace(reasoning), 120),
+		agentFieldMeasuredAt: measuredAt,
 	}
 	if !inv.jsonGiven {
 		fmt.Fprintf(stderr, "%s: 生成 %s tok/s · 预填 %s tok/s · predicted_n %s · finish_reason=%s · 预算 n_predict=%d\n",
@@ -1105,6 +1121,7 @@ func cmdAgentBench(inv *invocation, stdout, stderr io.Writer) int {
 		for _, r := range reasons {
 			fmt.Fprintf(stderr, "⚠ %s: %s\n", agentBenchVerdictName(verdict), r)
 		}
+		fmt.Fprintf(stderr, "读数时刻 measured_at=%s（ISO 8601 本地时区 · 上面这几格就是这个时刻的数）\n", measuredAt)
 	}
 	rcOut := listCmd(inv, stdout, stderr, agentBenchDisplay, []map[string]string{agentFillRow(row, agentBenchFields)})
 	if rcOut != exitOK {
@@ -1847,7 +1864,7 @@ func cmdAgentRestart(inv *invocation, stdout, stderr io.Writer) int {
 	pre := base
 	pre.At, pre.Event, pre.RC, pre.Note = time.Now().Format(time.RFC3339), "executed", 0, "动作前一行（进程还没动）"
 	if err := appendAgentRestartAudit(auditPath, pre); err != nil {
-		msg := fmt.Sprintf("审计落不下（%s）：%v ⇒ **未动进程**（不给结论 · 退码 8）", auditPath, err)
+		msg := fmt.Sprintf("审计落不下（%s）：%v ⇒ **未动进程**（不给结论 · 退码 8）\n下一步：`ls -ld %s` 核目录可写；或设 `ZERG_STATE_DIR=<可写目录>` 再跑", auditPath, err, filepath.Dir(auditPath))
 		inv.setErr("blocked", "audit_unwritable", msg)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 		return exitBlocked
@@ -1894,6 +1911,7 @@ func cmdAgentRestart(inv *invocation, stdout, stderr io.Writer) int {
 		if rrc == exitBlocked {
 			inv.setErr("blocked", "readiness_unjudgeable", det)
 			fmt.Fprintf(stderr, "%s: **就绪判不了**（拿不到就写拿不到，不许假绿）：%s ⇒ 退码 8\n", progName, det)
+			fmt.Fprintf(stderr, "下一步：`%s doctor node --machine %s` 一处看版本/单元/端口；`%s agent logs %s` 读起不来的原因\n", progName, machine, progName, machine)
 			return exitBlocked
 		}
 		inv.setErr("failed", "readiness_failed", det)

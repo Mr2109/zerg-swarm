@@ -54,7 +54,7 @@ func cmdtable_dev() []*command {
 		{
 			path:    []string{"dev", "edit"},
 			kind:    "DevEdit",
-			summary: "改文件、落改动（受控写入：只改提案声明过的件，越界写 ⇒ 2 · 默认干跑 · 一行一事件的审计，写不进审计就不改件）",
+			summary: "改文件、落改动（受控写入：只改提案声明过的件，越界写 ⇒ 2 · 默认干跑 · 一行一事件的审计，写不进审计就不改件）；写盘前自动把**改前整件**落进退点归档 `<state>/退点归档-<日期>/`；回退：`zerg dev rollback <件> --session <id>`（只退本 session、只退一步、双 sha 留痕）",
 			usage:   "zerg dev edit --proposal <提案 id> --file <仓内相对路径> (--from <件> | --replace <件：补丁 JSON 数组 [{\"old\":…,\"new\":…}] —— 逐格精确替换 · 每格 old 必须在目标件里**恰好命中 1 次**（0 次或多次 ⇒ 拒执 2）> | --replace-inline <同一形态的内联 JSON 串 —— **直给，不必先落件**（缺口 GAP-20261018-22） | --replace-inline-b64 <同一 JSON 的 base64 形态 —— 绕开对话层字符扫描，缺口 GAP-20261018-24>) [--base <件路径|HEAD|sha>] [--by <谁>] [--allow-cross-root <理由>] [--allow-sibling-repo <名>] [--literal-text] [--json <字段>] [--dry-run | --confirm=<本机名> --yes] （真写前置：一枚**人签批准件** <状态目录>/approvals/dev_edit.json —— 由 `zerg approve new --tool dev_edit` 签出 · `zerg approve ls` 可查现状；无件 / 手写件 / 它的 scope 不含本件 ⇒ 一律拒（退 2）；--dry-run 那一态不需要它；`--base` 只与 `--replace` 合用：用**基线内容**当匹配基（`HEAD`=该件的已提交版 · `sha`=某提交版 · 其它=当作仓外前态件路径读），并把基线作为审计的 before ⇒ 已改盘的件可**回放**；回放结果必须与现盘件逐字节相同、否则拒执 2）" + devEditDryRunOnlyNote,
 			arity:   "any",
 			args:    []string{"提案 id（--proposal）", "要改的件（--file · 必须在提案的 files[] 里）"},

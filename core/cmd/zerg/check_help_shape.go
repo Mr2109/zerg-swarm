@@ -1312,8 +1312,8 @@ var chsBaseline = chsBaselineSet{
 	//   ★ 照实记一笔：同一棵树上还压着 `gap ls --kind` 的未提交改动（旧 `bin/zerg` 的用法串已过期）
 	//   ⇒ 这两个数**含它**（同一命令树现算，无法拆开）。危险档面（135 / 52413 / 123 条）与
 	//   `help config`（21 / 1748）**一分未变**：两条只读、零危险档、零配置项 ⇒ 这是「没有顺手放宽」的反证。
-	"help --all":     {HasLines: true, Lines: 619, HasBytes: true, Bytes: 313854}, // 2026-11-05 `gate red`（+`work tmp list` 未冻那笔）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
-	"help":           {HasLines: true, Lines: 483, HasBytes: true, Bytes: 132519, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help --all":     {HasLines: true, Lines: 623, HasBytes: true, Bytes: 315351}, // 2026-11-06 `chat export`（D14 · 只读导出一条 ⇒ +2 行 / +910 字节）⇒ --emit-baseline 打印值照抄 // 2026-11-06 `gate stats`（D10 · gate 族一条只读新 path ⇒ +2 行 / +587 字节）⇒ --emit-baseline 打印值照抄 // 2026-11-05 `gate red`（+`work tmp list` 未冻那笔）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄） // 2026-11-05 `gate red`（+`work tmp list` 未冻那笔）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
+	"help":           {HasLines: true, Lines: 487, HasBytes: true, Bytes: 134016, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
 	"help dangerous": {HasLines: true, Lines: 137, HasBytes: true, Bytes: 52909, HasRows: true, Rows: 125, HasTail: true, Tail: "上表 125 条：**已开放 113 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 12 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"}, // 2026-11-05 `gate red` + 兄弟批两条危险档命令 ⇒ --emit-baseline 现读照抄（125 条 = 113 开 + 12 未开）, // 2026-11-05 GAP-20261024-03：`fs write` 危险档行补「允许根含状态目录 / 自动建父目录」⇒ 该面 +199 字节（lines/rows/表尾逐字不动 · --emit-baseline 现读照抄）
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }

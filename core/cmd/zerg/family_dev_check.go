@@ -107,6 +107,7 @@ func cmdDevCheck(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	// ⑤ 目标 → (模块根, go 包实参)。GAP-20261029-14 收掉的两种**假红**形态：
@@ -157,6 +158,7 @@ func cmdDevCheck(inv *invocation, stdout, stderr io.Writer) int {
 		if st, err := os.Stat(filepath.Join(abs, "go.mod")); err != nil || st.IsDir() {
 			inv.setErr("blocked", "core_module_absent", "模块根的 go.mod 不在")
 			fmt.Fprintf(stderr, "%s: `%s/go.mod` 不在盘上（%s）⇒ 不给结论（退码 8 · 不猜模块根）\n", progName, t.modDir, abs)
+			fmt.Fprintf(stderr, "下一步：zerg repo status（确认仓根与 core/go.mod 在盘）\n")
 			return exitBlocked
 		}
 		modAbs[t.modDir] = abs
@@ -222,14 +224,14 @@ func devCheckRun(coreDir string, argv0 []string, pkg string) (int, string) {
 	err := cmd.Run()
 	say := firstNonEmptyLine(eb.String())
 	if ctx.Err() == context.DeadlineExceeded {
-		return exitBlocked, fmt.Sprintf("超时（%s）—— 不给结论", devCheckTimeout)
+		return exitBlocked, fmt.Sprintf("超时（%s）—— 不给结论；下一步：zerg dev check --test --pkg <包> --run <正则>（收窄后重跑）", devCheckTimeout)
 	}
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode(), say
 		}
 		// 起不来 go（PATH 里没有）⇒ 不给结论（8），不冒充判决。
-		return exitBlocked, "起不了 `go`：" + err.Error() + " —— 不给结论"
+		return exitBlocked, "起不了 `go`：" + err.Error() + " —— 不给结论；下一步：go version（先确认本机 Go 可用）"
 	}
 	return 0, say
 }
@@ -477,6 +479,7 @@ func cmdDevCheckTest(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	modAbs := map[string]string{}
@@ -488,11 +491,13 @@ func cmdDevCheckTest(inv *invocation, stdout, stderr io.Writer) int {
 		if st, err := os.Stat(abs); err != nil || !st.IsDir() {
 			inv.setErr("blocked", "module_dir_absent", "模块目录不在")
 			fmt.Fprintf(stderr, "%s: 模块目录不在（%s）⇒ 不给结论（退码 8）\n", progName, t.modDir)
+			fmt.Fprintf(stderr, "下一步：zerg repo status（确认模块目录在盘）\n")
 			return exitBlocked
 		}
 		if st, err := os.Stat(filepath.Join(abs, "go.mod")); err != nil || st.IsDir() {
 			inv.setErr("blocked", "module_file_absent", "模块根的 go.mod 不在")
 			fmt.Fprintf(stderr, "%s: `%s/go.mod` 不在盘上 ⇒ 不给结论（退码 8 · 不猜模块根）\n", progName, t.modDir)
+			fmt.Fprintf(stderr, "下一步：zerg repo status（确认仓根与 core/go.mod 在盘）\n")
 			return exitBlocked
 		}
 		modAbs[t.modDir] = abs
@@ -500,11 +505,13 @@ func cmdDevCheckTest(inv *invocation, stdout, stderr io.Writer) int {
 	if _, err := exec.LookPath("go"); err != nil {
 		inv.setErr("blocked", "go_absent", "本机没有 go")
 		fmt.Fprintf(stderr, "%s: 本机没有 `go` ⇒ 跑不了测（不给结论 · 退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：go version（先确认本机 Go 可用）\n")
 		return exitBlocked
 	}
 	env, ok := devCheckTestEnv(stderr)
 	if !ok {
 		inv.setErr("blocked", "tmpdir_absent", "本机拿不到可用 TMPDIR")
+		fmt.Fprintf(stderr, "下一步：go version（先确认本机 Go 可用）\n")
 		return exitBlocked
 	}
 	// ⑤ 逐包顺序跑（**不并发**：输出要能按包读完，混着刷就没法看原文了）。
@@ -520,6 +527,7 @@ func cmdDevCheckTest(inv *invocation, stdout, stderr io.Writer) int {
 		case exitOK:
 		case exitBlocked:
 			inv.setErr("blocked", "go_test_not_started", "`go test` 起不来")
+			fmt.Fprintf(stderr, "下一步：go version（先确认本机 Go 可用）\n")
 			return exitBlocked
 		default:
 			failed++
@@ -657,6 +665,7 @@ func devCheckTestOne(dir, pkgArg, label, runRE string, timeout time.Duration, wa
 			return exitFail
 		}
 		fmt.Fprintf(stderr, "%s: `go test %s` 起不来（%v）⇒ 不给结论（退码 8）\n", progName, label, err)
+		fmt.Fprintf(stderr, "下一步：go version（先确认本机 Go 可用）\n")
 		return exitBlocked
 	}
 	return exitOK
@@ -892,12 +901,14 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 %d）\n", progName, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	coreDir := filepath.Join(root, "core")
 	if st, err := os.Stat(filepath.Join(coreDir, "go.mod")); err != nil || st.IsDir() {
 		inv.setErr("blocked", "core_module_absent", "core/ 模块不在盘上")
 		fmt.Fprintf(stderr, "%s: core/go.mod 不在盘上（%s）⇒ 不给结论（退码 %d · 不猜）\n", progName, coreDir, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（确认仓根与 core/go.mod 在盘）\n")
 		return exitBlocked
 	}
 
@@ -920,6 +931,7 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 
 	if ctx.Err() == context.DeadlineExceeded {
 		fmt.Fprintf(stderr, "%s: 超时（%s）—— 不给结论（退码 %d）\n", progName, devCheckTimeout, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：zerg dev check --test --pkg core/cmd/zerg --run <正则>（收窄后重跑）\n")
 		return exitBlocked
 	}
 
@@ -936,6 +948,7 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 			return exitFail
 		}
 		fmt.Fprintf(stderr, "%s: 起不了 `go`：%v —— 不给结论（退码 %d）\n", progName, err, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：go version（先确认本机 Go 可用）\n")
 		return exitBlocked
 	}
 	if mode == "build" {
@@ -1028,6 +1041,7 @@ func devRunReportTest(inv *invocation, stdout, stderr io.Writer, pkg, runPattern
 			return exitFail
 		}
 		fmt.Fprintf(stderr, "%s: 起不了 `go`：%v —— 不给结论（退码 %d）\n", progName, err, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：go version（先确认本机 Go 可用）\n")
 		return exitBlocked
 	}
 	// ③ `-run` 没匹配到用例 ⇒ go test 退 0（假绿）⇒ 0 条必须报失败。
@@ -1213,6 +1227,7 @@ func cmdDevRevert(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 退码 8\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	targetAbs := filepath.Join(root, file)

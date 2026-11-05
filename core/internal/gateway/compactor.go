@@ -31,6 +31,9 @@ var fillerRe = regexp.MustCompile(`(?i)^(\s*(好的|收到|明白了|了解|ok|�
 // 返回 (精简后的 messages, 是否发生精简)。
 func TrimNoise(messages []map[string]interface{}) ([]map[string]interface{}, bool) {
 	trimmed := false
+	// ★ D02（2026-11-06）：`chat show … --full/--json/--out` 的回执是调用方**显式点名要的原文**
+	// ⇒ 不遮（先按 assistant 的 tool_calls 收出豁免 id，再逐条比 tool_call_id）。
+	verbatim := verbatimToolCallIDs(messages)
 	out := make([]map[string]interface{}, 0, len(messages))
 
 	for _, m := range messages {
@@ -39,6 +42,12 @@ func TrimNoise(messages []map[string]interface{}) ([]map[string]interface{}, boo
 
 		switch role {
 		case "tool":
+			// ★ D02：显式要全文的那一发 —— 不遮罩、不加省略记号（遮罩只看得见正文里那堆
+			// 长得像普通大输出的聊天记录，"我要全文"这个意图只存在于它自己的命令行里）。
+			if id, _ := m["tool_call_id"].(string); id != "" && verbatim[id] {
+				out = append(out, m)
+				continue
+			}
 			// 工具输出：observation masking（保留首尾）
 			newContent := maskToolOutput(content)
 			if newContent != content {
@@ -62,6 +71,68 @@ func TrimNoise(messages []map[string]interface{}) ([]map[string]interface{}, boo
 		}
 	}
 	return out, trimmed
+}
+
+// ============================================================
+// D02（2026-11-06）：显式要全文的工具回执**不走** observation masking
+// ============================================================
+
+// verbatimToolCallIDs —— 从 assistant 的 tool_calls 里收出「显式点名要全文」的调用 id。
+// 判定口径与 chat 层 `zergCmdVerbatimRead` 一致：`zerg chat show … --full` / `--json` /
+// `--out <件>`（`--out` 与 `--full` 同为看全，只是落盘）；别的命令（`gap ls --all` 之类）不开
+// 口子 —— 遮罩本来就是给"顺手捞一眼"设的。
+func verbatimToolCallIDs(messages []map[string]interface{}) map[string]bool {
+	ids := map[string]bool{}
+	for _, m := range messages {
+		tcs, ok := m["tool_calls"].([]interface{})
+		if !ok {
+			continue
+		}
+		for _, c := range tcs {
+			cm, ok := c.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			id, _ := cm["id"].(string)
+			if id == "" {
+				continue
+			}
+			fn, _ := cm["function"].(map[string]interface{})
+			raw, _ := fn["arguments"].(string)
+			if isVerbatimReadCommand(raw) {
+				ids[id] = true
+			}
+		}
+	}
+	return ids
+}
+
+// isVerbatimReadCommand —— 命令行原文是不是「显式要全文」那一档。
+// 两种参数形态同形化后同判：`{"command":"zerg chat show … --full"}` 与
+// `{"argv":["zerg","chat","show",…,"--json"]}`（引号/逗号抹成空格 ⇒ 同一条词流）。
+func isVerbatimReadCommand(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	toks := strings.Fields(strings.NewReplacer(`"`, " ", ",", " ", `\`, " ").Replace(raw))
+	show := false
+	for i := 1; i+1 < len(toks); i++ {
+		// 只认「zerg chat show」这一条词流：别的命令里顺口提一句 chat show --full
+		//（如 `fs write --content '…zerg chat show --full…'`）不算点名要全文。
+		if toks[i-1] == "zerg" && toks[i] == "chat" && toks[i+1] == "show" {
+			show = true
+			break
+		}
+	}
+	if !show {
+		return false
+	}
+	for _, t := range toks {
+		if t == "--full" || t == "--out" || t == "--json" || strings.HasPrefix(t, "--json=") {
+			return true
+		}
+	}
+	return false
 }
 
 // maskToolOutput 工具输出精简：只保留首尾 N 行，中间省略。
@@ -100,7 +171,8 @@ func maskToolOutput(content string) string {
 		// ★ task-1793888592884714000：截断**必须自带可照抄的看全命令**（修前只有「省略 N 字符」，
 		// 读面无处补看 ⇒ 只能猜/放弃）。原文在会话库里一字没删，重读入口就写在省略记号里。
 		return content[:h] + "\n...[中间省略 " + itoa(t-h) + " 字符（原 " + itoa(len(content)) + " 字节）——" +
-			"要看全：用能按 id 精取的子命令重跑（`zerg chat show <会话id> --limit <条数> --full`：`--limit` 单位＝消息条数、`--full`＝正文逐字不裁）]...\n" + content[t:]
+			"要看全：用能按 id 精取的子命令重跑（`zerg chat show <会话id> --limit <条数> --full`：`--limit` 单位＝消息条数、`--full`＝正文逐字不裁）；" +
+			"会话太大就连号一起落盘：`zerg chat show <会话id> --out <件>`（只回路径＋字节数，不占上下文）]...\n" + content[t:]
 	}
 
 	return content // 短输出不精简

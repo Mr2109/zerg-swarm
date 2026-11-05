@@ -106,6 +106,21 @@ func cmdtable_gate() []*command {
 			endpoint: "",
 			run:      cmdGate,
 		},
+		// ---- D10（本枚 · 只增）：`zerg gate stats` —— 最新一趟的**耗时与未完成面** ----
+		// 首行汇总（六格：步骤/通过/失败/只报告/不给结论/总耗时）＋ 最慢 3 步 ＋ 未完成/跳过步与原因。
+		// 与 `gate results` / `gate red` 同一条只读分支（不 exec 自举件）；发现器/解析器复用
+		// `family_gate_results.go` 的 `gateResultsFindLast` / `gateResultsReadTSV`。
+		{
+			path:     []string{"gate", "stats"},
+			kind:     "GateStats",
+			summary:  "看这趟慢在哪：首行汇总（步骤/通过/失败/只报告/不给结论/总耗时）＋ 最慢 3 步 ＋ 未完成/跳过步与原因 · 只读",
+			usage:    "zerg gate stats [--last] [--dir <目录>] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（不收位置参数：那一趟由 `--last`（缺省即最近一趟）或 `--dir <目录>` 指）"},
+			fields:   []string{"step", "status", "rc", "secs", "reason"},
+			endpoint: "",
+			run:      cmdGate,
+		},
 		// ---- Q-125（本枚 · 只增）：棘轮基线的**只读呈现面** `zerg gate baseline show` ----
 		// 病根：命令树里没有 `baseline` 这个节点 ⇒ `zerg gate baseline show` 落到「族名/中间节点」
 		//   分支（rc=2），而读棘轮现状只有 `gate check baseline-ratchet --view`（名词 = 判据件名）。

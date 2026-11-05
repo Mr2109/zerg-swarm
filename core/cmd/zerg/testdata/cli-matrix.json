@@ -14719,6 +14719,94 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "共享判定 `dryRunYesConflict`：两道确认档同给 ⇒ 2、零字节。"
+    },
+    {
+      "id": "gate/stats#未知旗标",
+      "command": "gate stats",
+      "argv": [
+        "gate",
+        "stats",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`gate stats` 只认 `--last` / `--dir` / `--json`；未知旗标在**取数之前**判掉 ⇒ 退码 2、stdout 零字节（不许落到「读最近一趟」那一支再报 8）。"
+    },
+    {
+      "id": "gate/stats#多余位置参数",
+      "command": "gate stats",
+      "argv": [
+        "gate",
+        "stats",
+        "extra"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "那一趟只由 `--last` / `--dir` 指；位置参数无意义 ⇒ 用法错、退码 2、stdout 零字节（不猜成步名）。"
+    },
+    {
+      "id": "gate/stats#--json 字段表外",
+      "command": "gate stats",
+      "argv": [
+        "gate",
+        "stats",
+        "--json",
+        "log"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "字段面是闭集 step/status/rc/secs/reason；`log` 不在表内 ⇒ 用法错、退码 2、stderr 列字段表（**执行前判**，不先读盘）。"
+    },
+    {
+      "argv": [
+        "chat",
+        "export",
+        "chat_20260101_000000_abcdef",
+        "--nosuchflag-zz"
+      ],
+      "command": "chat export",
+      "id": "chat/export#未知旗标",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判：`--nosuchflag-zz` 未登记 ⇒ 退 2「未知旗标」· stdout **零字节**（不先取数）"
+    },
+    {
+      "argv": [
+        "chat",
+        "export",
+        "--schema",
+        "zerg/v9"
+      ],
+      "command": "chat export",
+      "id": "chat/export#不认的契约主号",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判：`--schema zerg/v9` 不是本版契约主号 ⇒ 退 2 · `stdout` **零字节**"
+    },
+    {
+      "argv": [
+        "chat",
+        "export"
+      ],
+      "command": "chat export",
+      "id": "chat/export#缺会话 id",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "导出必须指名一份会话（`<会话id>` 或 `--session`）；一个都没给 ⇒ 用法错 2 · `stdout` **零字节**"
+    },
+    {
+      "argv": [
+        "chat",
+        "export",
+        "chat_20260101_000000_abcdef",
+        "--format",
+        "yaml"
+      ],
+      "command": "chat export",
+      "id": "chat/export#--format 认不出",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--format` 是闭集 `md|json`；`yaml` 不认 ⇒ 2 · 零字节（**取数之前**判掉 —— 桩/真源都不碰）"
     }
   ],
   "tiers": {

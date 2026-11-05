@@ -173,3 +173,54 @@ func TestCodeShowWindow_HardCap(t *testing.T) {
 		t.Errorf("真裁要给出下一跳照抄口令：%q", errb)
 	}
 }
+
+// TestCodeShowWindow_MisuseGivesFixForms —— ★ D26：`--help` 三形态**并列示例** ＋ 写错时**直接给正解**。
+//
+// 病（蛋实跑自述）：三种行号形态只写在 usage 串的 `<件:行 | 件:起-止 | 件>` 里，
+// 「`--offset` 配 `<件:行>`」连撞三遍才摸对 ⇒ 帮助面要一次摆出三条正解；报错面要按**他真敲的
+// 那枚目标**现算等价口令（只报 rc=2 = 把人留在原地）。
+func TestCodeShowWindow_MisuseGivesFixForms(t *testing.T) {
+	bin := zergBinaryFromSource(t)
+	root := syntheticRepo(t, "exit 0\n")
+	codeShowWindowFile(t, root, "big/big.txt", 120)
+
+	// ① `--help`：三形态并列、逐行可照抄。
+	rc, out, errb := execCase(t, bin, root, "code", "show", "--help")
+	if rc != 0 {
+		t.Fatalf("`code show --help` ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
+	}
+	help := out + errb
+	for _, want := range []string{
+		"zerg code show core/go.mod:12",
+		"zerg code show core/go.mod:5-20",
+		"zerg code show core/cmd/zerg/family_code.go --offset 100 --limit 50",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("`--help` 缺三形态之一 %q：%q", want, help)
+		}
+	}
+
+	// ② 单行目标 ＋ 窗口旗标 ⇒ 退 2，且正解按**他给的** big/big.txt 现算（不是抄帮助里的 core/go.mod）。
+	rc, out, errb = execCase(t, bin, root, "code", "show", "big/big.txt:5", "--limit", "11")
+	if rc != 2 || out != "" {
+		t.Fatalf("写法错 ⇒ 退 2 且 stdout 0 字节，得到 rc=%d out=%q", rc, out)
+	}
+	for _, want := range []string{
+		"正解",
+		"zerg code show big/big.txt:5",
+		"zerg code show big/big.txt --limit 11",
+	} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("报错没给正解 %q：%q", want, errb)
+		}
+	}
+
+	// ③ 区间目标 ＋ 两枚旗标都给 ⇒ 再给**等价区间**那一条（5..14）。
+	rc, _, errb = execCase(t, bin, root, "code", "show", "big/big.txt:5-9", "--offset", "5", "--limit", "10")
+	if rc != 2 {
+		t.Fatalf("区间 ＋ 窗口旗标 ⇒ 退 2，得到 %d · stderr=%s", rc, errb)
+	}
+	if !strings.Contains(errb, "zerg code show big/big.txt:5-14") {
+		t.Errorf("两枚都给时要给等价区间正解 `big/big.txt:5-14`：%q", errb)
+	}
+}

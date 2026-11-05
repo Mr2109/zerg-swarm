@@ -375,12 +375,14 @@ func cmdAgentWorkersSetWrite(inv *invocation, stdout, stderr io.Writer, machine 
 	if path == "" {
 		inv.setErr("blocked", "no_repo_root", "取不到仓根（不给结论）")
 		fmt.Fprintf(stderr, "%s: 取不到仓根 ⇒ 落点未知，不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：在仓内跑，或 `ZERG_REPO=<仓根> %s agent workers show` 先看现状\n", progName)
 		return exitBlocked
 	}
 	text, err := os.ReadFile(path)
 	if err != nil {
 		inv.setErr("blocked", "config_unreadable", "workers.yaml 读不了")
 		fmt.Fprintf(stderr, "%s: 读不了 %s：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：`ls -l %s` 核件在不在；缺件按仓内 `config/workers.yaml` 模板补回\n", path)
 		return exitBlocked
 	}
 	newText, changed, werr := setWorkerMaxWorkers(string(text), machine, max)
@@ -500,12 +502,14 @@ func cmdAgentSchedulerSetWrite(inv *invocation, stdout, stderr io.Writer, update
 	if path == "" {
 		inv.setErr("blocked", "no_repo_root", "取不到仓根（不给结论）")
 		fmt.Fprintf(stderr, "%s: 取不到仓根 ⇒ 落点未知，不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：在仓内跑，或 `ZERG_REPO=<仓根> %s agent scheduler show` 先看三键现值\n", progName)
 		return exitBlocked
 	}
 	text, err := os.ReadFile(path)
 	if err != nil {
 		inv.setErr("blocked", "config_unreadable", "workers.yaml 读不了")
 		fmt.Fprintf(stderr, "%s: 读不了 %s：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：`ls -l %s` 核件在不在；缺件按仓内 `config/workers.yaml` 模板补回\n", path)
 		return exitBlocked
 	}
 	newText, changed, werr := setSchedulerSection(string(text), updates)
@@ -648,12 +652,14 @@ func cmdAgentWorkersShow(inv *invocation, stdout, stderr io.Writer) int {
 	if path == "" {
 		inv.setErr("blocked", "no_repo_root", "取不到仓根（不给结论）")
 		fmt.Fprintf(stderr, "%s: 取不到仓根 ⇒ 读不了并发上限，不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：在仓内跑，或 `ZERG_REPO=<仓根> %s agent workers show`\n", progName)
 		return exitBlocked
 	}
 	text, err := os.ReadFile(path)
 	if err != nil {
 		inv.setErr("blocked", "config_unreadable", "workers.yaml 读不了")
 		fmt.Fprintf(stderr, "%s: 读不了 %s：%v ⇒ 不给结论（退码 8）\n", progName, path, err)
+		fmt.Fprintf(stderr, "下一步：`ls -l %s` 核件在不在；缺件按仓内 `config/workers.yaml` 模板补回\n", path)
 		return exitBlocked
 	}
 	rows := agentWorkersDeviceRows(string(text))

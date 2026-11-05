@@ -897,6 +897,7 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "egg_absent", msg)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 		fmt.Fprintf(stderr, "看全册：%s egg info --root %s\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg egg info --root <卵库根>（看全册，册外蛋也在内）\n")
 		return exitBlocked
 	}
 	item := eggInfoItemOf(e, st.Refs.Count(e.Name), decl)
@@ -966,6 +967,7 @@ func eggInfoUnregistered(inv *invocation, stdout, stderr io.Writer, st *eggstore
 			return rc
 		}
 		inv.setErr("blocked", "egg_absent", msg)
+		fmt.Fprintf(stderr, "下一步：zerg egg info --root <卵库根>（看全册）\n")
 		return exitBlocked
 	}
 	fmt.Fprintf(stdout, "卵库      : %s（%s）\n", root, src)
@@ -992,6 +994,7 @@ func eggInfoUnregistered(inv *invocation, stdout, stderr io.Writer, st *eggstore
 	inv.setErr("blocked", "egg_absent", msg)
 	fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 	fmt.Fprintf(stderr, "看全册（册外蛋也收录在里面）：%s egg info --root %s\n", progName, root)
+	fmt.Fprintf(stderr, "下一步：zerg egg info --root <卵库根>（看全册，册外蛋也在内）\n")
 	return exitBlocked
 }
 
@@ -1112,7 +1115,7 @@ func eggInfoCheckRC(items []eggInfoItem, decl eggDeclIndex) (int, string) {
 	case unreg > 0:
 		return exitFail, fmt.Sprintf("unregistered（%d 枚被模型配置引用的蛋名册里没有 ⇒ 名册不可信；✗ 别照名册删/回收，先 `egg land` 收留）", unreg)
 	case !decl.OK:
-		return exitBlocked, "unknown（引用源读不到 ⇒ 判不了「有没有人用」）"
+		return exitBlocked, "unknown（引用源读不到 ⇒ 判不了「有没有人用」）；下一步：zerg egg info --check"
 	}
 	return exitOK, "ok（名册 ⟷ 盘上逐项一致；声明引用见上）"
 }
@@ -1386,6 +1389,7 @@ func cmdEggGC(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "gc_failed", msg)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 		fmt.Fprintf(stderr, "先把配置里的引用解掉，再看计划件：%s egg gc --root %s --dry-run\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg egg gc --root <卵库根> --dry-run\n")
 		return exitBlocked
 	}
 	rep, err := st.GC(false)
@@ -1652,6 +1656,7 @@ func cmdEggRelease(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "release_failed", msg)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 		fmt.Fprintf(stderr, "先把它收留进名册（`%s egg land <盘上件>`）或改配置，再谈 release\n", progName)
+		fmt.Fprintf(stderr, "下一步：zerg egg info <卵名> --root <卵库根>\n")
 		return exitBlocked
 	}
 	if rc := writeGuardYes(inv, stderr); rc != exitOK {
@@ -2328,6 +2333,7 @@ func cmdEggRefreshRoster(inv *invocation, stdout, stderr io.Writer) int {
 			inv.setErr("blocked", "egg_absent", msg)
 			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 			fmt.Fprintf(stderr, "看全册：%s egg info --root %s\n", progName, root)
+			fmt.Fprintf(stderr, "下一步：zerg egg info --root <卵库根>（看全册，册外蛋也在内）\n")
 			return exitBlocked
 		}
 		eggs = []eggstore.Egg{e}
@@ -2522,6 +2528,7 @@ func cmdEggRefreshRoster(inv *invocation, stdout, stderr io.Writer) int {
 		return exitOK // 干跑：列出差异即目的（缺件 / 判不了也照列，不当失败）
 	}
 	if writeErr != "" || nBad > 0 || nMissing > 0 || nBlocked > 0 {
+		fmt.Fprintf(stderr, "下一步：zerg egg info --root <卵库根>（看全册）\n")
 		return exitBlocked // 真跑档：没改成的 / 回读不过的 ⇒ 不给结论
 	}
 	return exitOK

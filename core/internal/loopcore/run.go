@@ -343,6 +343,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 实测（chat_20261017_152630_13f8d2）：工具方向全对、exit_kind=natural，正文却是「下一步打算」。
 	// forcedOnce 是「已经补过一轮」的事实位 —— 补过之后**一律照旧收尾**，绝不在收尾处造死循环。
 	forcedOnce := false
+	// GAP-20261105-01（P0）：两个新事实位 ——
+	//   toolsNudged：本程已经给过「必须调工具」那一发（只给一次，防死循环）；
+	//   gateFired  ：收尾闸真响过 ⇒ 交付正文才带内核统计后缀（正常交付不带）。
+	toolsNudged := false
+	gateFired := false
+	// writesOK —— 本程**成功**的写类工具累计次数（无进展判据与收尾统计同一口径）。
+	writesOK := 0
 	// C-2（2026-10-29）：**被闸下的稿**不再寄存在这里等尾巴补回（旧 planFallback）。
 	// 现在草稿一直留在 res.Content 里，下面两个事实位只记「它成没成稿 / 是不是被截断」。
 	// draftPending —— res.Content 目前是「被 forced_answer 判为打算」的草稿（未成稿）；
@@ -581,10 +588,27 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					return res
 				}
 				res.ExitKind = "natural"
+				if gateFired {
+					// GAP-20261105-01：交付正文后缀内核真实统计 ⇒「系统不让我干」这类自述无法成立。
+					res.Content = appendGateStats(res.Content, runEvidence(lastRoundSeen, startRound, len(res.Traces), writesOK))
+				}
 				return res
 			}
 			if need, why := NeedsForcedAnswer(result.Content); need {
+				// ★ GAP-20261105-01：**先看本程证据**。一次工具都没执行过 ⇒ 不许喊「不要再调工具」
+				//   （喊了模型手里零事实，只能交白卷再把白卷解释成「系统不让我干」）。
+				//   只改这一格：已有证据时下面的闸逐字照旧。
+				ev := runEvidence(round, startRound, len(res.Traces), writesOK)
+				// 只在**真的给了工具**时才要工具（工具面为空 ⇒ 要工具就是死路，退回原闸）。
+				if ev.ZeroTools() && !toolsNudged && len(d.Tools) > 0 {
+					toolsNudged = true
+					res.Reasoning = appendReasoning(res.Reasoning, result.Content)
+					emit("loop_hint", mustJSON(map[string]any{"kind": "tools_required", "why": why, "rounds": ev.Rounds}))
+					msgs = append(msgs, toolsRequiredMsg(ev))
+					continue
+				}
 				forcedOnce = true
+				gateFired = true
 				// C-2（2026-10-29）：草稿**留在 res.Content**（旧版抹成 "" 寄存在 planFallback 里等尾巴补，
 				// 中途出口就丢了）。这里只打两个事实位：未成稿 + 这一发是不是被截断。
 				draftPending = strings.TrimSpace(result.Content) != ""
@@ -596,7 +620,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				// GAP-20261018-06：注入**下一发**才看得见的提示，并记下它只服务那一轮 ——
 				// 正文首句写明「来源是系统、不是用户的新要求」（旧文案「停手」被模型当用户命令，
 				// 且这条消息留在历史里跨轮生效）。角色仍用 user：依据见 ForcedAnswerHintRole 注释。
-				msgs = append(msgs, forcedAnswerHintMsg())
+				msgs = append(msgs, forcedAnswerHintMsgWithStats(ev))
 				forcedHintRound = round + 1
 				continue
 			}
@@ -797,6 +821,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			_ = startT
 		}
+		// GAP-20261105-01：本程写成功累计（口径 = 上面那三条件，一字不改）
+		writesOK += writeOK
 		// 【压缩·14】预压起点：**本轮所有 amend 都已落进 msgs 之后**再看用量（2026-11-05 挪位）。
 		// 为什么位在这里（原在 compact() 里、即 amend 之前）：预压算的是「撞线那一轮要被摘要的
 		//   那一段」，取位错了连「同一份 msgs」都拿不到 ⇒ 必不中。

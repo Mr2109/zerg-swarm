@@ -641,6 +641,14 @@ func TestFSWrite_ReplaceInPlace(t *testing.T) {
 	if rc != 2 || !strings.Contains(errb, "恰好 1 次") || !strings.Contains(errb, "命中") {
 		t.Errorf("old 命中多次 ⇒ rc=2 · 具名「恰好 1 次」：rc=%d stderr=%q", rc, errb)
 	}
+	// ★ D28：多命中必须**逐条列位置**（`<件>:<行>` ＋ 行首 40 字）——
+	//   只说「命中 N 次」选不了改哪一处（蛋实跑原话：不知道改哪一处、只能猜着重试）。
+	if got, want := strings.Count(errb, rel+":"), strings.Count(orig, "filler-1"); got != want {
+		t.Errorf("多命中要逐处列位置：件里命中 %d 次、判词给了 %d 条 `<件>:<行>`：stderr=%q", want, got, errb)
+	}
+	if !strings.Contains(errb, "第0001行：定点替换夹具 filler-1") {
+		t.Errorf("命中行要带**行首 40 字**（首行原文）：stderr=%q", errb)
+	}
 	if after1, _ := os.ReadFile(abs); string(after1) != string(before0) {
 		t.Errorf("被拒的那一格：件一个字节都不许动")
 	}
@@ -1014,5 +1022,38 @@ func TestFsRead_SharedAllowedRoots(t *testing.T) {
 		if rc != 0 || !strings.Contains(out, "追加根里的件") {
 			t.Errorf("%s 指的追加根里的件 ⇒ rc=0 且内容真读到：rc=%d stdout=%q stderr=%q", env, rc, out, errb)
 		}
+	}
+}
+
+// TestFSWrite_ReplacePatchAbsentTwoSteps —— ★ D27：`--replace` 的补丁件不在盘上 ⇒ 判词要给**两步**正解。
+//
+// 病（蛋实跑自述）：只报 `no such file` ⇒ 调用方不知道还有「先写补丁件」这一步、也不知道补丁件
+// 该落哪儿（父代还不许 `fs write` 落仓）⇒ 拿同一路径原地重试，连烧几轮预算。
+func TestFSWrite_ReplacePatchAbsentTwoSteps(t *testing.T) {
+	repo, rel, before := fsuoReplaceFixture(t)
+	state := t.TempDir()
+	abs := filepath.Join(repo, rel)
+
+	// ① 根内相对补丁件（子代理/对话的正常两步走）：① 写出的落点 == ② `--replace` 的那一枚。
+	rc, _, errb := fsRunTest(t, repo, state, "write", rel, "--replace", "补丁/还没造.json", "--yes")
+	if rc != 2 {
+		t.Fatalf("补丁件不在盘 ⇒ 退 2，得到 %d · stderr=%s", rc, errb)
+	}
+	for _, want := range []string{"补丁件不在盘上", "要两步", "①", "②", "--content-file", "补丁/还没造.json"} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("两步正解缺 %q：stderr=%q", want, errb)
+		}
+	}
+
+	// ② 仓外绝对路径 ⇒ ① 必须改口给**根内相对**落点（根外件 `fs write` 落不了）。
+	outside := filepath.Join(t.TempDir(), "仓外补丁.json")
+	rc, _, errb = fsRunTest(t, repo, state, "write", rel, "--replace", outside, "--yes")
+	if rc != 2 || !strings.Contains(errb, "允许根外") || !strings.Contains(errb, "补丁/仓外补丁.json") {
+		t.Errorf("根外补丁件 ⇒ 退 2 且给根内替身落点：rc=%d stderr=%q", rc, errb)
+	}
+
+	// ③ 零副作用：两档都一个字节没写。
+	if after, _ := os.ReadFile(abs); string(after) != before {
+		t.Errorf("补丁件缺失档：目标件一个字节都不许动")
 	}
 }

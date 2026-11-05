@@ -146,11 +146,13 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		inv.setErr("blocked", "not_a_git_repo", "仓根下没有 .git")
 		fmt.Fprintf(stderr, "%s: %s 下没有 .git ⇒ 不是 git 工作树（退码 8）\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（确认这里是 git 工作树）\n")
 		return exitBlocked
 	}
 	// ⑤ 撞车：别人正在写这个仓
@@ -234,6 +236,7 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "git_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了暂存面：%v ⇒ 不给结论（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（看暂存面现态）\n")
 		return exitBlocked
 	}
 	if len(preEntries) > 0 {
@@ -269,6 +272,7 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "git_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了暂存面：%v ⇒ 不给结论（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（看暂存面现态）\n")
 		return exitBlocked
 	}
 	staged := entryNames(postEntries)
@@ -327,6 +331,7 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 			if rc := resetStagedPaths(root, files, stderr); rc != exitOK {
 				fmt.Fprintf(stderr, "%s: ⚠ 索引面复原失败 ⇒ 逐件暂存仍在：%s\n", progName, strings.Join(staged, " · "))
 			}
+			fmt.Fprintf(stderr, "下一步：zerg repo uncommitted（看索引面与工作树的差）\n")
 			return exitBlocked
 		}
 		gtRC, err = runFastGate(root, matRoot, logDir, fast, stderr)
@@ -1128,6 +1133,7 @@ func gateFastFlag(fast bool) string {
 func runFastGate(root, matRoot, logDir string, fast bool, stderr io.Writer) (int, error) {
 	script := filepath.Join(root, "scripts/gates/precommit-gates.sh")
 	if _, err := os.Stat(script); err != nil {
+		fmt.Fprintf(stderr, "下一步：ls -l <仓根>/scripts/gates/precommit-gates.sh（门禁最小入口）\n")
 		return exitBlocked, fmt.Errorf("门禁最小入口不在（%s）", script)
 	}
 	gateArgs := []string{script, "--outdir", logDir}
@@ -1187,6 +1193,73 @@ func compareFileSets(want, got []string) (bool, []string, []string) {
 	sort.Strings(extra)
 	sort.Strings(missing)
 	return len(extra) == 0 && len(missing) == 0, extra, missing
+}
+
+// namedCovers —— `--only` 的一个点名项对该件的覆盖判定（**目录按前缀展开** · 单件按字面）。
+//
+// 病根（第5笔 `2bcfa2fb2` / 第6笔 `ca1a993aa` 事后假红）：`git commit --only -- <目录>` 落进提交的是
+// **目录下逐件**，而事后对账把目录名（`docs` / `publish` / `scripts` / `core`）当**件名**去比 ⇒
+// 差集必非空 ⇒ 真落地也判红（rc=2）。目录这一格本来就等于「整棵子树」（git pathspec 的语义），
+// 不是宽容口径 ⇒ 对账按前缀展开。
+//
+// 两处都做**带分隔符**的比较：`docs` 不许覆盖 `docs2/x`（否则一个目录名就能吞掉整个仓）。
+func namedCovers(entry, file string) bool {
+	e := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(entry), "./"), "/")
+	f := strings.TrimSpace(file)
+	if e == "" {
+		return false
+	}
+	return f == e || strings.HasPrefix(f, e+"/")
+}
+
+// compareOnlySets —— `--only` 点名清单与**真落进提交**的件集对拍（目录按前缀展开 · 单件按字面）。
+//
+// 三格：① 提交的每一件都必须被某个点名项覆盖（否则 = 多带了 ⇒ `extra` 逐条点名）；
+// ② 每个点名项都必须真落进这一笔（单件 = 那一件本身；目录 = 至少一件）——「点了整棵子树
+// 却一件没落地」与「点了件没落地」同样是**少**，都点名。
+func compareOnlySets(entries, committed []string) (bool, []string, []string) {
+	extra, missing := []string{}, []string{}
+	covered := map[string]bool{}
+	for _, en := range entries {
+		hit := 0
+		for _, f := range committed {
+			if namedCovers(en, f) {
+				covered[f] = true
+				hit++
+			}
+		}
+		if hit == 0 {
+			missing = append(missing, en)
+		}
+	}
+	for _, f := range committed {
+		if !covered[f] {
+			extra = append(extra, f)
+		}
+	}
+	sort.Strings(extra)
+	sort.Strings(missing)
+	return len(extra) == 0 && len(missing) == 0, extra, missing
+}
+
+// setMinusNamed —— a − 点名面（点名项按 `namedCovers` 覆盖：目录下别人的暂存也属「点名面」）。
+// 用于 `excluded` / `keptBack`：别人暂存了 `docs/x` 而我点名 `docs` ⇒ 它会被这笔带进提交，
+// 不许再算成「别人的暂存少了」（否则目录格会冒出第二处假红）。
+func setMinusNamed(a, entries []string) []string {
+	out := []string{}
+	for _, x := range a {
+		named := false
+		for _, en := range entries {
+			if namedCovers(en, x) {
+				named = true
+				break
+			}
+		}
+		if !named {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // entryNames —— A1 出口（`gitpaths.Entry`）→ 逐件名文本：**只渲染、不开第二个出口**。
@@ -1455,11 +1528,13 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		inv.setErr("blocked", "not_a_git_repo", "仓根下没有 .git")
 		fmt.Fprintf(stderr, "%s: %s 下没有 .git ⇒ 不是 git 工作树（退码 8）\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（确认这里是 git 工作树）\n")
 		return exitBlocked
 	}
 	// ★ ② 点名件匹配判定：**在撞车判定之前**（2026-09-30 修 · 矩阵偶发退码 14 的真因）——
@@ -1490,10 +1565,11 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	if err != nil {
 		inv.setErr("blocked", "git_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了暂存面：%v ⇒ 不给结论（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（看暂存面现态）\n")
 		return exitBlocked
 	}
 	preStaged := entryNames(preEntries)
-	excluded := setMinus(preStaged, paths)
+	excluded := setMinusNamed(preStaged, paths) // ★ 目录名按前缀展开（`--only <目录>` 的病根那一处）
 	// ②′ 新件（未跟踪）：`git commit --only -- <未跟踪件>` 会 `did not match any file(s) known to git`
 	// ⇒ 先做**意图登记**（`git add -N`：只把路径记进索引、不写内容、不动别人的暂存 —— 这是 git 的硬要求，
 	// 不是「暂存」）。现读实测：不带这一步，新件一提交就 `rc=1`（`pathspec did not match`）。
@@ -1621,6 +1697,7 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 			if rc := resetStagedPaths(root, matched, stderr); rc != exitOK {
 				fmt.Fprintf(stderr, "%s: ⚠ 索引面复原失败 ⇒ 逐件暂存仍在：%s\n", progName, strings.Join(matched, " · "))
 			}
+			fmt.Fprintf(stderr, "下一步：zerg repo uncommitted（看索引面与工作树的差）\n")
 			return exitBlocked
 		}
 		gtRC, gtOut, err = runFastGateCapture(root, matRoot, logDir, !inv.noFast)
@@ -1762,14 +1839,14 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 			committed = splitLines(s)
 		}
 	}
-	keptBack := setMinus(preStaged, paths)
+	keptBack := setMinusNamed(preStaged, paths) // ★ 同上：点名目录下别人的暂存也算点名面
 	short := []string{}
 	for _, k := range keptBack {
 		if !containsLine(postStaged, k) {
 			short = append(short, k)
 		}
 	}
-	same, extra, missingF := compareFileSets(paths, committed)
+	same, extra, missingF := compareOnlySets(paths, committed) // ★ 事后对账：目录按前缀展开 · 单件按字面
 
 	// ⑦ 审计（先落盘再报判决；落不下 ⇒ 报面照实点名，不改判决）
 	line := commitAuditLine{At: time.Now().Format(time.RFC3339), Event: "commit", By: by, Mode: "only",
@@ -1888,11 +1965,13 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		inv.setErr("blocked", "not_a_git_repo", "仓根下没有 .git")
 		fmt.Fprintf(stderr, "%s: %s 下没有 .git ⇒ 不是 git 工作树（退码 8）\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（确认这里是 git 工作树）\n")
 		return exitBlocked
 	}
 	// ② 点名件逐条必须是**当前索引里的删除态**（照 want 的复现：先 `git rm --cached <件>`）——
@@ -1916,6 +1995,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 	if err != nil {
 		inv.setErr("blocked", "git_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了暂存面：%v ⇒ 不给结论（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（看暂存面现态）\n")
 		return exitBlocked
 	}
 	preStaged := entryNames(preEntries)
@@ -2010,6 +2090,7 @@ func repoCommitRemoved(inv *invocation, stdout, stderr io.Writer, paths []string
 		}
 		inv.setErr("blocked", "index_materialize_failed", mErr.Error())
 		fmt.Fprintf(stderr, "%s: **物化临时索引失败：%v ⇒ 不给结论（退码 8 · 绝不静默回落到工作树面）**\n", progName, mErr)
+		fmt.Fprintf(stderr, "下一步：zerg repo uncommitted（看索引面与工作树的差）\n")
 		return exitBlocked
 	}
 	gtRC, err := runFastGate(root, matRoot, logDir, !inv.noFast, stderr)
@@ -2275,14 +2356,14 @@ func commitExcludedNote(excluded []string) string {
 func runFastGateCapture(root, matRoot, logDir string, fast bool) (int, string, error) {
 	script := filepath.Join(root, "scripts/gates/precommit-gates.sh")
 	if _, err := os.Stat(script); err != nil {
-		return exitBlocked, "", fmt.Errorf("门禁最小入口不在（%s）", script)
+		return exitBlocked, "", fmt.Errorf("门禁最小入口不在（%s）⇒ 下一步：ls -l %s（门禁最小入口）", script, script)
 	}
 	// ★ 2026-11-01：物化树（checkout-index）里**没有 bin/zerg** —— 它是构建产物、不在索引面。
 	//   而门自己的自检有 11 条断言要用制品（术语检查等）⇒ matRoot 里跑必然「自检不过 ⇒ 拒绝跑真目标 rc=2」，
 	//   于是 results.tsv 一个字节不落、提交被拒（工作树里跑则全绿：差别只在制品在不在）。
 	//   修法：把工作树的制品补进 matRoot（补的是同一趟已构建的件，不重新编译，判据面不变）。
 	if err := ensureBinaryForGate(root, matRoot); err != nil {
-		return exitBlocked, "", fmt.Errorf("提交档补制品失败：%w", err)
+		return exitBlocked, "", fmt.Errorf("提交档补制品失败：%w ⇒ 下一步：ls -l %s（工作树里先构建出制品）", err, filepath.Join(root, "bin/zerg"))
 	}
 	gateArgs := []string{script, "--outdir", logDir}
 	if fast {

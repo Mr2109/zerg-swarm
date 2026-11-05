@@ -64,7 +64,7 @@ func cmdChatVerify(inv *invocation, stdout, stderr io.Writer) int {
 	key, err := chat.LoadExecSigKey()
 	if err != nil {
 		return chatReportErr(inv, stderr, "blocked", "sig_key_missing",
-			fmt.Sprintf("回执签名密钥不可用 ⇒ 验不了签，退码 8（✗ 不拿空密钥凑、✗ 不把「没密钥」当「过了」）：%v", err),
+			fmt.Sprintf("回执签名密钥不可用 ⇒ 验不了签，退码 8（✗ 不拿空密钥凑、✗ 不把「没密钥」当「过了」）：%v\n下一步：设 %s=<32 字节 hex 的密钥件> 再跑 `%s chat verify %s`（口径 `%s chat verify --help`）", err, chat.ExecSigKeyEnv, progName, sid, progName),
 			exitCodeOf("blocked"))
 	}
 	var resp jsonObj

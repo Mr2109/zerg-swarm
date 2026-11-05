@@ -148,12 +148,14 @@ func repoStatusMulti(roots []string, inv *invocation, stdout, stderr io.Writer) 
 		if _, err := os.Stat(filepath.Join(r, ".git")); err != nil {
 			inv.setErr("blocked", "not_a_git_repo", "仓根下没有 .git")
 			fmt.Fprintf(stderr, "%s: %s 下没有 .git ⇒ 这不是一个 git 工作树（不给结论 · 退码 8）\n", progName, r)
+			fmt.Fprintf(stderr, "下一步：zerg repo status --root <另一个仓根>\n")
 			return exitBlocked
 		}
 		porcelain, err := gitRun(r, "status", "--porcelain=v1", "--branch", "--untracked-files=normal")
 		if err != nil {
 			inv.setErr("blocked", "git_status_failed", err.Error())
 			fmt.Fprintf(stderr, "%s: `git status` 在 %s 跑不动 ⇒ 不给结论（退码 8）：%v\n", progName, r, err)
+			fmt.Fprintf(stderr, "下一步：zerg repo doctor --root <仓根>\n")
 			return exitBlocked
 		}
 		// laneEM：`rev-parse` 与上面 `git status` 那道守卫**同口径** —— HEAD 读不到就不给结论。
@@ -164,10 +166,12 @@ func repoStatusMulti(roots []string, inv *invocation, stdout, stderr io.Writer) 
 			if strings.HasPrefix(porcelain, repoUnbornHeadMark) {
 				inv.setErr("blocked", "git_head_unborn", herr.Error())
 				fmt.Fprintf(stderr, "%s: %s 还没有任何提交（HEAD 未出生）⇒ 读不到 HEAD ⇒ 不给结论（退码 8）\n", progName, r)
+				fmt.Fprintf(stderr, "下一步：zerg repo doctor --root <仓根>\n")
 				return exitBlocked
 			}
 			inv.setErr("blocked", "git_rev_parse_failed", herr.Error())
 			fmt.Fprintf(stderr, "%s: `rev-parse --short HEAD` 在 %s 跑不动 ⇒ 不给结论（退码 8）：%v\n", progName, r, herr)
+			fmt.Fprintf(stderr, "下一步：zerg repo doctor --root <仓根>\n")
 			return exitBlocked
 		}
 		it := repoRow{label: filepath.Base(strings.TrimRight(r, string(os.PathSeparator))),
@@ -254,6 +258,7 @@ func repoStatusOne(root string, inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 读不到仓的状态（不给结论 · 退码 8）\n", progName)
 		fmt.Fprintf(stderr, "在仓内跑，或设 ZERG_REPO=<仓根>\n")
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	// ★ 缺口 `GAP-20261006-08`：解析出的根若是**公开树物料化快照** ⇒ **不静默收**。
@@ -262,11 +267,13 @@ func repoStatusOne(root string, inv *invocation, stdout, stderr io.Writer) int {
 	if isMaterializedPublicTree_r42(root) {
 		inv.setErr("blocked", "materialized_public_tree", "解析出的仓根是公开树物料化快照（不是 zerg 真仓）")
 		fmt.Fprintf(stderr, "%s: %s 是**公开树物料化快照**（发布链产物 · 带 .git 与仓根判据件）⇒ 不是 zerg 真仓根 ⇒ 不给结论（退码 8）\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg repo status --root <真仓根>（指到 zerg 真仓根再跑）\n")
 		return exitBlocked
 	}
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
 		inv.setErr("blocked", "not_a_git_repo", "仓根下没有 .git")
 		fmt.Fprintf(stderr, "%s: %s 下没有 .git ⇒ 这不是一个 git 工作树（不给结论 · 退码 8）\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg repo status --root <另一个仓根>\n")
 		return exitBlocked
 	}
 
@@ -275,6 +282,7 @@ func repoStatusOne(root string, inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "git_status_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: `git status` 跑不动 ⇒ 不给结论（退码 8）：%v\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg repo doctor --root <仓根>\n")
 		return exitBlocked
 	}
 	// ★ laneEM（与上面 `git status` 那道守卫**同口径**）：**HEAD 读不到就不给结论**，不再 `head, _` 把错丢掉。
@@ -287,10 +295,12 @@ func repoStatusOne(root string, inv *invocation, stdout, stderr io.Writer) int {
 		if strings.HasPrefix(porcelain, repoUnbornHeadMark) {
 			inv.setErr("blocked", "git_head_unborn", herr.Error())
 			fmt.Fprintf(stderr, "%s: 这个 git 仓**还没有任何提交**（HEAD 未出生 · 仓 %s）⇒ 读不到 HEAD ⇒ 不给结论（退码 8）\n", progName, root)
+			fmt.Fprintf(stderr, "下一步：zerg repo doctor --root <仓根>\n")
 			return exitBlocked
 		}
 		inv.setErr("blocked", "git_rev_parse_failed", herr.Error())
 		fmt.Fprintf(stderr, "%s: `rev-parse --short HEAD` 跑不动（仓 %s）⇒ 不给结论（退码 8）：%v\n", progName, root, herr)
+		fmt.Fprintf(stderr, "下一步：zerg repo doctor --root <仓根>\n")
 		return exitBlocked
 	}
 	head = strings.TrimSpace(head)

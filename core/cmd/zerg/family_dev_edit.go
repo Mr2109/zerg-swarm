@@ -81,6 +81,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
@@ -1683,6 +1684,15 @@ func devEditRequireApproval(inv *invocation, a devEditApproval, fileRel string, 
 
 // applyReplacements —— 逐格精确替换（每一格的 `old` 必须**恰好命中一次**；否则拒执 —— 不猜、不模糊）。
 func applyReplacements(before []byte, replacePath string) ([]byte, error) {
+	// 空 label ⇒ 判词与改前**逐字相同**（`dev edit --replace` 一位不动）。
+	return applyReplacementsLabel(before, replacePath, "")
+}
+
+// applyReplacementsLabel —— 同 `applyReplacements`（**同一把尺** · ✗ 不另造第二套替换判据）；只多一档
+// **判词**：`label` 非空（= 调用方知道目标件的显示路径）时，`old` 命中 **>1 次**的那一格**逐条列出**
+// 每一处命中位置（`<件>:<行>` ＋ 行首 40 字），让人一眼选改哪一处 —— 缺口 D28：只说「命中 N 次」，
+// 调用方既不知道改哪一处、也不知道上下文该加长到哪 ⇒ 只能猜着重试、连烧预算。
+func applyReplacementsLabel(before []byte, replacePath, label string) ([]byte, error) {
 	body, err := os.ReadFile(replacePath)
 	if err != nil {
 		return nil, fmt.Errorf("读不了替换件 %s：%v", replacePath, err)
@@ -1733,12 +1743,57 @@ func applyReplacements(before []byte, replacePath string) ([]byte, error) {
 					"替补路线：把**真前态**（`git show HEAD:<件>` / 仓外前态快照）还原回盘，再用 `--from <改后整件>` 补走正门"+
 					"（✗ 别直接拿现盘整件喂 `--from` ⇒ 那是 before==after 空动作，真前态指纹会永久丢失）", i+1)
 			}
-			return nil, fmt.Errorf("第 %d 格的 `old` 在件里命中 %d 次（要**恰好 1 次**）⇒ 拒执："+
+			msg := fmt.Sprintf("第 %d 格的 `old` 在件里命中 %d 次（要**恰好 1 次**）⇒ 拒执："+
 				"改成更长的上下文，别用会命中多处的模式", i+1, n)
+			if n > 1 && label != "" {
+				msg += "\n命中位置（逐处 · `<件>:<行>` ＋ 行首 40 字）：\n" +
+					strings.Join(replaceHitLines(cur, p.Old, label), "\n") +
+					"\n改哪一处 ⇒ 把 `old` 加长到**只包住那一处**（写到与相邻命中不同为止）"
+			}
+			return nil, errors.New(msg)
 		}
 		cur = strings.Replace(cur, p.Old, p.New, 1)
 	}
 	return []byte(cur), nil
+}
+
+// replaceHitLines —— 一格 `old` 在文本里的**每一处**命中，逐条给 `<label>:<行>  <行首 40 字>`
+// （D28：多命中时要「能选改哪一处」，只报次数选不了）。
+//
+// 计数口径与 `applyReplacementsLabel` 里的 `strings.Count` **同一把尺**：不重叠、从左到右扫；
+// 命中起点落在哪一行就报哪一行（跨行的 `old` 报它起始那一行）。
+func replaceHitLines(text, old, label string) []string {
+	lines := strings.Split(text, "\n")
+	starts := make([]int, len(lines))
+	off := 0
+	for i, ln := range lines {
+		starts[i] = off
+		off += len(ln) + 1
+	}
+	var out []string
+	for from := 0; from+len(old) <= len(text) && old != ""; {
+		k := strings.Index(text[from:], old)
+		if k < 0 {
+			break
+		}
+		pos := from + k
+		li := 0
+		for j := 1; j < len(starts) && starts[j] <= pos; j++ {
+			li = j
+		}
+		out = append(out, fmt.Sprintf("  %s:%d  %s", label, li+1, replaceLineHead(lines[li])))
+		from = pos + len(old)
+	}
+	return out
+}
+
+// replaceLineHead —— 行首 40 字（去掉行首缩进空白 · 超长加省略号：这一列只为人眼选位置，不做判据）。
+func replaceLineHead(ln string) string {
+	s := strings.TrimLeft(ln, " \t")
+	if r := []rune(s); len(r) > 40 {
+		return string(r[:40]) + "…"
+	}
+	return s
 }
 
 // ── GAP-20261009-10 修法①（本枚）：`dev edit --base <件路径|HEAD|sha>` 的基线解析 ─────────────

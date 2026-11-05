@@ -37,6 +37,18 @@ func ttyOf(w io.Writer) bool {
 // 「物理行数 == 条目数」恒成立。转义**只发生在展示层**（人面 / 行式面）；`--json` 面走 selectJSONList、
 // JSON 自带转义 ⇒ 不受影响。发生转义时在 stderr 明示（机器面自校：行数 == 条目数）。
 func renderRows(stdout, stderr io.Writer, tty bool, cols []string, rows [][]string) {
+	renderRowsSect(stdout, stderr, tty, cols, rows, nil)
+}
+
+// renderRowsSect —— renderRows ＋ **分段小标题**（D19：`model verify` 的五段各带一行 `── 段名 ──`）。
+//
+//   - labels 与 rows 等长；该格为空串 ⇒ 该行不要段头；nil ⇒ **逐字节等同旧 renderRows**
+//     （转义 / 列宽 / 空集口径走同一份实现，不分家）；
+//   - 列宽按**全表**算 ⇒ 段头不吃列、跨段对齐不变；
+//   - 段头是**人面装饰**、✗ 不算记录：`--json` 面不走这里（机器面字段一个字节不动）。
+//     故本函数下「物理行数 == 条目数」只在无段头（labels 全空）时成立 —— 有段头的读面按
+//     `--json` 计条数，✗ 别按物理行数数。
+func renderRowsSect(stdout, stderr io.Writer, tty bool, cols []string, rows [][]string, labels []string) {
 	// ★ 空集：走 A 形态（stdout 不产生表头 —— 空表的表头会被按行解析的读面当成「一条记录」）。
 	//   非空路径一个字节不动。
 	if len(rows) == 0 {
@@ -62,13 +74,19 @@ func renderRows(stdout, stderr io.Writer, tty bool, cols []string, rows [][]stri
 		fmt.Fprintf(stderr, "共 %d 条（%d 处单元格含换行/制表符 ⇒ 已按 TSV 规矩转义为转义序列，物理行数 == 条目数）\n",
 			len(escRows), escaped)
 	}
-	if !tty {
-		fmt.Fprintln(stdout, strings.Join(escCols, "	"))
-		for _, r := range escRows {
-			fmt.Fprintln(stdout, strings.Join(r, "	"))
+	seg := func(i int) string {
+		if labels == nil || i >= len(labels) || labels[i] == "" {
+			return ""
 		}
-		if len(escRows) == 0 {
-			fmt.Fprintln(stderr, "共 0 条")
+		return "── " + labels[i] + " ──"
+	}
+	if !tty {
+		fmt.Fprintln(stdout, strings.Join(escCols, "\t"))
+		for i, r := range escRows {
+			if h := seg(i); h != "" {
+				fmt.Fprintln(stdout, h)
+			}
+			fmt.Fprintln(stdout, strings.Join(r, "\t"))
 		}
 		return
 	}
@@ -99,7 +117,10 @@ func renderRows(stdout, stderr io.Writer, tty bool, cols []string, rows [][]stri
 		return strings.TrimRight(strings.Join(parts, "  "), " ")
 	}
 	fmt.Fprintln(stdout, line(cols))
-	for _, r := range rows {
+	for i, r := range rows {
+		if h := seg(i); h != "" {
+			fmt.Fprintln(stdout, h)
+		}
 		fmt.Fprintln(stdout, line(r))
 	}
 	fmt.Fprintf(stderr, "共 %d 条\n", len(rows))

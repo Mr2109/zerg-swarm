@@ -2,8 +2,8 @@ package main
 
 // cmdgroups.go —— 命令组表：**族 → 功能组**的两层映射（单一真源）。
 //
-// 病（本件要收的）：命令树只有一层「族」（`catalog()` 的 `path[0]`），一圈里 67 个族、352 条动作。
-// 帮助面按族平铺 ⇒ 大族（`gap` 35 条 · `chat` 23 条 · `agent` 22 条）在 `help <族>` 里是一长串，
+// 病（本件要收的）：命令树只有一层「族」（`catalog()` 的 `path[0]`），一圈里 67 个族、354 条动作。
+// 帮助面按族平铺 ⇒ 大族（`gap` 35 条 · `chat` 24 条 · `agent` 22 条）在 `help <族>` 里是一长串，
 // 人找不到路；`help --find` 只给到命令、给不出「这条属于哪块功能」；权限档只能逐条给，
 // 同一块功能里档位本应一致却要抄 N 遍。
 //
@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 67
 	cmdGroupsFrozenGroups   = 173
-	cmdGroupsFrozenCommands = 352
+	cmdGroupsFrozenCommands = 354
 )
 
 // cmdGroup —— 一条功能组。
@@ -69,7 +69,7 @@ type cmdGroup struct {
 	Member []string // 成员命令（空格分隔的全路径 · 每条命令在**全表**里只许出现一次）
 }
 
-// cmdGroupTable —— 唯一真源：67 族 → 173 组 → 352 条命令。
+// cmdGroupTable —— 唯一真源：67 族 → 173 组 → 354 条命令。
 var cmdGroupTable = []cmdGroup{
 	{ID: "agent.obs", Family: "agent", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"agent ls", "agent show", "agent models", "agent logs", "agent engines", "agent slots"}},
 	{ID: "agent.probe", Family: "agent", Title: "连通性探测", Tier: "ro", Member: []string{"agent ping", "agent probe"}},
@@ -101,7 +101,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "calib.run", Family: "calib", Title: "执行与启动", Tier: "D2", Member: []string{"calib run"}},
 	{ID: "chat.root", Family: "chat", Title: "开会话（根动作）", Tier: "ro", Member: []string{"chat"}},
 	{ID: "chat.mut", Family: "chat", Title: "会话生命周期与编辑", Tier: "D2", Member: []string{"chat new", "chat abort", "chat steer", "chat rm", "chat regenerate", "chat rename", "chat pin", "chat compact", "chat edit"}},
-	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show"}},
+	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show", "chat export"}},
 	{ID: "chat.run", Family: "chat", Title: "执行与启动", Tier: "ro", Member: []string{"chat send", "chat ask"}},
 	{ID: "chat.ver", Family: "chat", Title: "校验与体检", Tier: "ro", Member: []string{"chat verify"}},
 	{ID: "chat.alias", Family: "chat", Title: "会话别名", Tier: "ro", Member: []string{"chat alias set", "chat alias ls", "chat alias rm"}},
@@ -159,7 +159,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "gap.bulk", Family: "gap", Title: "批量改状态", Tier: "D2", Member: []string{"gap bulk set-state"}},
 	{ID: "gap.assign", Family: "gap", Title: "派单与归属", Tier: "ro", Member: []string{"gap assign ls"}},
 	{ID: "gap.idea", Family: "gap", Title: "想法池", Tier: "D2", Member: []string{"gap idea ls", "gap idea add", "gap idea show", "gap idea promote", "gap idea discard", "gap idea stats", "gap idea sweep"}},
-	{ID: "gate.obs", Family: "gate", Title: "查看与列举", Tier: "D2", Member: []string{"gate ls", "gate show", "gate results", "gate red", "gate ps", "gate matrix"}},
+	{ID: "gate.obs", Family: "gate", Title: "查看与列举", Tier: "D2", Member: []string{"gate ls", "gate show", "gate results", "gate red", "gate stats", "gate ps", "gate matrix"}},
 	{ID: "gate.run", Family: "gate", Title: "执行与启动", Tier: "ro", Member: []string{"gate run", "gate bench"}},
 	{ID: "gate.other", Family: "gate", Title: "查找 · 摘要 · 回收", Tier: "D3", Member: []string{"gate find", "gate self-test-summary", "gate reap"}},
 	{ID: "gate.baseline", Family: "gate", Title: "基线", Tier: "ro", Member: []string{"gate baseline show"}},

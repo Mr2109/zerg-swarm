@@ -1227,6 +1227,45 @@ func taskLsPaginate(rows []map[string]string, limit, offset int) taskLsPage {
 	return taskLsPage{Rows: rows[offset:end], Total: total, Offset: offset, Limit: limit, HasMore: end < total}
 }
 
+// ── 人面状态释义（D18）──
+// 病根：`task ls` 的 status 列直出英文（queued/done/…），首次使用者看不懂。
+// 口径：人面 `英文（中文）` 并列；**`--json` 的 status 仍是英文原值**（机读面一个字节不改）。
+// 未登记状态 ⇒ **直出英文**（✗ 不编、不猜、不给空中文）。
+var taskStatusLabels = map[string]string{
+	"queued":        "排队",
+	"paused":        "暂停",
+	"done":          "完成",
+	"cancelled":     "已取消",
+	"failed":        "失败",
+	"running":       "运行中",
+	"waiting_retry": "等重试",
+}
+
+// taskStatusLabel —— 一枚状态的**人面**文本：在册 ⇒ `queued（排队）`；不在册 ⇒ 原样英文。
+func taskStatusLabel(status string) string {
+	if zh := taskStatusLabels[status]; zh != "" {
+		return status + "（" + zh + "）"
+	}
+	return status
+}
+
+// taskLsDisplayRows —— 只为人面复制一份行（status 换成中英并列）。
+// ✗ 不改原行：`--json` 走 page.Rows 原件，机读面零变化。
+func taskLsDisplayRows(rows []map[string]string) []map[string]string {
+	out := make([]map[string]string, len(rows))
+	for i, r := range rows {
+		d := make(map[string]string, len(r))
+		for k, v := range r {
+			d[k] = v
+		}
+		if s, ok := d["status"]; ok {
+			d["status"] = taskStatusLabel(s)
+		}
+		out[i] = d
+	}
+	return out
+}
+
 // cmdTaskLsPaged —— `zerg task ls`：取数 → 截描述 → `--where` 过滤 → `--offset`/`--limit` 切页。
 //
 //	① 旗标本地先判：`--limit 0` / `--limit -1` / `--limit x` / `--offset -1` ⇒ rc=2，不碰目标；
@@ -1296,9 +1335,12 @@ func cmdTaskLsPaged(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 匹配 %d 条 · 本页 %d 条（offset=%d limit=%s）· has_more=%t\n",
 			progName, page.Total, len(page.Rows), page.Offset, limitWord, page.HasMore)
 	}
-	return listCmd(inv, stdout, stderr,
-		[]string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description"},
-		page.Rows)
+	display := []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description"}
+	if inv.jsonGiven {
+		// 机读面：走**原行**（status 仍是英文原值）—— 中英并列只在人面。
+		return listCmd(inv, stdout, stderr, display, page.Rows)
+	}
+	return listCmd(inv, stdout, stderr, display, taskLsDisplayRows(page.Rows))
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1321,8 +1363,11 @@ func cmdTaskLsPaged(inv *invocation, stdout, stderr io.Writer) int {
 //	   已是 done ⇒ 幂等（**同指纹 0 变** · 异指纹 2 = `evidence_conflict`）。
 //	② 三格证据 §2.4：cmd / rc / reading 逐格必填（**复用缺口销案那套** `gapTwoStateParse`，
 //	   不另造第二套解析）；rc 必须 = `--expect`（默认 0）⇒ 不符 `evidence_rc_mismatch`，**一字节不落账**。
-//	③ 锚定 §2.4：reading 含判据里的命令形片段 ⇒ `anchor=strong`；否则含 slice_id 或任务 id
-//	   ⇒ `anchor=weak`；两者都不沾 ⇒ `evidence_not_anchored` —— 防「我跑过了」的自由心证。
+//	③ 锚定 §2.4（本刀加强 · 缺口 GAP-20261105-07）：**真跑** `cmd` 那一格，rc 与 reading
+//	   逐字比对 ⇒ 才算 `anchor=strong`；跑不了的那一档**明说「未强校验」**且锚封顶
+//	   `anchor=weak`（含 slice_id 或任务 id）；两者都不沾 ⇒ `evidence_not_anchored`。
+//	   ★ 明确不收：`gap show` 读的缺口账自身状态、`--help` 的旗标存在性（退 2 ·
+//	   `evidence_weak_source`）—— 它们是自述，不是「跑过」。
 //	④ 落账 §2.5：**只新增** `done_evidence{kind,at,machine,expected_rc,anchor,before,after}`，
 //	   **绝不写 closed_***：`closed_reason` 的闭集（superseded/obsolete/duplicate/abandoned/other）
 //	   全是「撤下」的理由 —— 拿它表达「做完」正是病根；status 走 `done` 而非 `cancelled`。
@@ -1479,7 +1524,12 @@ func taskDoneCmdFormFragment(s string) string {
 	return ""
 }
 
-// taskDoneAnchorOf —— 定锚（§2.4）：强锚 = reading 逐字含判据里的命令形片段；弱锚 = 含 id 或 slice_id。
+// taskDoneAnchorOf —— 定弱锚（§2.4 的老口径）：reading 逐字含判据里的命令形片段 / 任务 id / slice_id。
+//
+// ★ 强锚**不再由这里定**（GAP-20261105-07）：字符串里出现命令形 ≠ 跑过 —— 强锚只由
+//
+//	`taskDoneRunCheck` 真跑相符给出；本函数给出的 strong 在调用方会被封顶成 weak。
+//
 // 返回 (anchor, 说明)；anchor 为空 ⇒ 不许落账（`evidence_not_anchored`）。
 func taskDoneAnchorOf(task map[string]any, id, reading string) (string, string) {
 	var acc []string
@@ -1507,8 +1557,104 @@ func taskDoneAnchorOf(task map[string]any, id, reading string) (string, string) 
 	return "", "reading 既不含判据里的命令形片段、也不含任务 id / slice_id（自由心证不收）"
 }
 
-// taskDoneHost —— 本机短主机名（`--confirm=<短主机名>` 的同一个来源）。
-// ZERG_HOST 覆盖（测试/多机同名时用）→ os.Hostname() 去掉域（macOS 的 `xxx.local` ⇒ `xxx`）。
+// ---- 强锚真校验（缺口 GAP-20261105-07）----
+//
+// 病根：此前「强锚」只是**字符串**比对 —— reading 里出现判据里的命令形片段就算强。
+// 于是 `zerg gap show GAP-x` 打出来自己那一行、`zerg task done --help` 打出一段用法，
+// 都能冒充「跑过了」。现在：**真跑** cmd 那一格（用本族既有 runner `gateFourStatesRun`：
+// 切词 · 无 shell · 60s 上限 · 收 stdout+stderr），rc 与 reading 逐字比对；
+// 跑不了的（命令不存在 / 要外网 / 超时）⇒ **明说「未强校验」**、锚封顶 weak
+// —— `--expect` 与 reading 都是申报，申报不是强证据。
+
+// taskDoneRun —— 一次真跑的结果（Verdict 为空串 = 相符）。
+type taskDoneRun struct {
+	Ran     bool // 真起过进程并拿到退码
+	RC      int
+	Out     string
+	Verdict string // "" / rc_mismatch / reading_mismatch / not_runnable
+	Why     string
+}
+
+// taskDoneForbiddenSource —— 明确**不收**的弱证据源（缺口 ④ 逐条）。
+//
+//   - `--help` / `-h` / `help`：只证明旗标存在，不证明跑过；
+//   - `zerg gap show …`：读的是缺口账自身状态（自述），不是判据真跑；
+//   - `zerg task done …`：自我递归。
+func taskDoneForbiddenSource(cmd string) (bool, string) {
+	f := strings.Fields(cmd)
+	if len(f) == 0 {
+		return false, ""
+	}
+	for _, a := range f[1:] {
+		if a == "--help" || a == "-h" || a == "help" {
+			return true, "`--help` 只证明旗标存在，不证明跑过（弱证据不收）"
+		}
+	}
+	if len(f) >= 3 && filepath.Base(f[0]) == "zerg" {
+		if f[1] == "gap" && f[2] == "show" {
+			return true, "`gap show` 读的是缺口账自身状态，不是判据真跑（弱证据不收）"
+		}
+		if f[1] == "task" && f[2] == "done" {
+			return true, "`task done` 会自我递归（不收）"
+		}
+	}
+	return false, ""
+}
+
+// taskDoneClip —— 把一次输出压成一行（判词里带一小段就够，别把整屏塞进账/终端）。
+func taskDoneClip(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len([]rune(s)) > 160 {
+		return string([]rune(s)[:160]) + "…"
+	}
+	if s == "" {
+		return "（空输出）"
+	}
+	return s
+}
+
+// taskDoneRunCheck —— 真跑 cmd，比对 rc 与 reading 子串。
+//
+// ★ 复用 `gateFourStatesRun`（本族唯一执行面）：不另造第二套 runner，口径不二分
+//
+//	—— 切词直跑、无 shell 展开、60s 上限、收 stdout+stderr。
+//
+// ★ 跑不起来（`Empty` / rc∈{126,127}）⇒ `not_runnable` —— **不许**把它当 0 算过。
+func taskDoneRunCheck(cmdStr string, wantRC int, reading string) taskDoneRun {
+	if strings.TrimSpace(cmdStr) == "" {
+		return taskDoneRun{Verdict: "not_runnable", Why: "cmd 那格是空的"}
+	}
+	cell := gateFourStatesRun(cmdStr, nil)
+	if cell.Empty || cell.RC == 126 || cell.RC == 127 {
+		why := "命令跑不起来（不存在 / 不可执行）"
+		if cell.Err != "" {
+			why += "：" + cell.Err
+		}
+		return taskDoneRun{Verdict: "not_runnable", Why: why}
+	}
+	r := taskDoneRun{Ran: true, RC: cell.RC, Out: string(cell.Out)}
+	if r.RC != wantRC {
+		r.Verdict = "rc_mismatch"
+		r.Why = fmt.Sprintf("真跑 rc=%d ≠ 证据里申报的 rc=%d（真跑输出：%s）", r.RC, wantRC, taskDoneClip(r.Out))
+		return r
+	}
+	if !strings.Contains(r.Out, reading) {
+		r.Verdict = "reading_mismatch"
+		r.Why = "reading 不在真跑输出里（真跑输出：" + taskDoneClip(r.Out) + "）"
+		return r
+	}
+	return r
+}
+
+// taskDoneRunNote —— 「校验档」一格人话（干跑计划件与真跑判词共用，口径不二分）。
+func taskDoneRunNote(cmd string, r taskDoneRun) string {
+	if r.Verdict == "" && r.Ran {
+		return fmt.Sprintf("真跑 `%s` rc=%d · reading 逐字含于真跑输出 ⇒ 强证据", cmd, r.RC)
+	}
+	return "**未强校验**（" + r.Why + "）· 只有 `--expect` 与 reading 自述 ⇒ 锚封顶 weak"
+}
+
+// taskDoneHost —— 本机短主机名（`--confirm` 的比对基准）。
 func taskDoneHost() string {
 	h := strings.TrimSpace(os.Getenv("ZERG_HOST"))
 	if h == "" {
@@ -1657,6 +1803,7 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// ④ 期望退码：rc 必须逐字等于它（防「拿 1 当 0 报绿」· §2.3 防刷绿 E1）。
+	//   ★ 这一格是**申报**（人给的人信），不是强证据 —— 强证据只来自下一条真跑。
 	expect := 0
 	if s := strings.TrimSpace(inv.flagVal("--expect")); s != "" {
 		n, err := strconv.Atoi(s)
@@ -1667,9 +1814,39 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		expect = n
 	}
+
+	// ④′ 强锚真校验（GAP-20261105-07）：**先判证据配不配当强证据**，再碰账。
+	//   ① 弱证据源（`gap show` 自身状态 / `--help` 存在性）⇒ 直接拒，不进真跑；
+	//   ② `rc` 那一格先与期望退码对齐（最便宜的一条，先判）；
+	//   ③ 其余：真跑 cmd，rc 与 reading 逐字比对；跑不了才退到申报档并明说「未强校验」。
+	if bad, why := taskDoneForbiddenSource(cmd); bad {
+		inv.setErr("usage", "evidence_weak_source", why)
+		fmt.Fprintf(stderr, "%s: 拒收这条证据（退 2 · evidence_weak_source）—— %s\n", progName, why)
+		fmt.Fprintf(stderr, "  要的是「判据**真跑**的 rc + 读数」，不是缺口账自述、也不是旗标存在性（一字节未落账）\n")
+		return exitUsage
+	}
 	if gotRC != expect {
 		inv.setErr("usage", "evidence_rc_mismatch", "证据里的 rc 与期望退码不一致")
 		fmt.Fprintf(stderr, "%s: 证据里的 rc=%d ≠ 期望退码 %d ⇒ 这条证据**不算数**（退 2 · evidence_rc_mismatch · 一字节未落账）\n", progName, gotRC, expect)
+		return exitUsage
+	}
+	var run taskDoneRun
+	if inv.dryRun {
+		run = taskDoneRun{Verdict: "not_runnable", Why: "干跑不真跑 cmd（真跑会执行它）"}
+	} else {
+		run = taskDoneRunCheck(cmd, gotRC, reading)
+	}
+	switch run.Verdict {
+	case "", "not_runnable":
+	case "rc_mismatch":
+		inv.setErr("usage", "evidence_run_rc_mismatch", run.Why)
+		fmt.Fprintf(stderr, "%s: 真跑与证据不符（退 2 · evidence_run_rc_mismatch）—— %s\n", progName, run.Why)
+		fmt.Fprintf(stderr, "（盘上账一字节未改）\n")
+		return exitUsage
+	case "reading_mismatch":
+		inv.setErr("usage", "evidence_run_reading_mismatch", run.Why)
+		fmt.Fprintf(stderr, "%s: 真跑与证据不符（退 2 · evidence_run_reading_mismatch）—— %s\n", progName, run.Why)
+		fmt.Fprintf(stderr, "（盘上账一字节未改）\n")
 		return exitUsage
 	}
 
@@ -1721,6 +1898,19 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 	if task != nil {
 		anchor, anchorWhy = taskDoneAnchorOf(task, id, reading)
 	}
+	// 真跑相符 ⇒ strong（真跑是强证据的**唯一**来路）；跑不了 ⇒ 锚封顶 weak（申报不是强证据）。
+	switch {
+	case run.Verdict == "" && run.Ran:
+		anchor = taskDoneAnchorStrong
+		anchorWhy = fmt.Sprintf("真跑 `%s` rc=%d 且 reading 逐字含于真跑输出", cmd, run.RC)
+	case inv.dryRun:
+		// 干跑不真跑 ⇒ 只给**预判**：cmd 过得了真跑那一关才会是 strong（别把计划写成判决）。
+		anchor = taskDoneAnchorStrong
+		anchorWhy = "干跑预判：`" + cmd + "` 可真跑，真跑相符才定强锚（本次未执行）"
+	case anchor == taskDoneAnchorStrong:
+		anchor = taskDoneAnchorWeak
+		anchorWhy += "（**未强校验**：cmd 未真跑 —— " + run.Why + "）"
+	}
 	ev.Anchor = anchor // ★ 指纹含 anchor ⇒ 必须在判前态**之前**定锚，否则同一份证据永远判不成「同指纹」
 	outcome, reject := "", ""
 	if task != nil {
@@ -1744,6 +1934,7 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "  证据     : cmd=%s %s rc=%d %s reading=%s\n", cmd, gapTwoStateSep, gotRC, gapTwoStateSep, reading)
 		fmt.Fprintf(stdout, "  期望退码 : %d\n", expect)
+		fmt.Fprintf(stdout, "  强校验   : 干跑未执行（真跑相符 ⇒ 强证据；跑不了 ⇒ 未强校验 · 锚封顶 weak）\n")
 		if anchor != "" {
 			fmt.Fprintf(stdout, "  锚定     : %s（%s）\n", anchor, anchorWhy)
 		} else if task != nil {
@@ -1845,6 +2036,7 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// ⑭ 成功：结局走 stdout 字段（T-14）。
+	fmt.Fprintf(stderr, "（校验档：%s）\n", taskDoneRunNote(cmd, run))
 	changed := true
 	inv.changed = &changed
 	row := map[string]string{

@@ -572,11 +572,13 @@ func cmdFSRead(inv *invocation, stdout, stderr io.Writer) int {
 	if rerr != nil {
 		inv.setErr("blocked", "file_unreadable", "件读不动")
 		fmt.Fprintf(stderr, "%s: 件读不动（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
+		fmt.Fprintf(stderr, "下一步：zerg fs read <件> --offset 1 --limit 40（分段读）\n")
 		return exitBlocked
 	}
 	if !fsToolIsText(body) {
 		inv.setErr("blocked", "not_text", "件不是文本")
 		fmt.Fprintf(stderr, "%s: 件不是文本（非 UTF-8 ⇒ 不猜它的行号）⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：zerg fs read <件> --offset 1 --limit 40（分段读）\n")
 		return exitBlocked
 	}
 	lines := fsToolSplitLines(string(body))
@@ -688,6 +690,35 @@ type fsWriteAuditLine struct {
 	// 为什么单列而不复用 `by`：`by` 是自由文本（人写的「谁」），`actor` 是**机器可读的分派身份**
 	// —— 对账时要按它筛出「某个子代理写过的每一件」，靠自由文本筛不可靠。
 	Actor string `json:"actor,omitempty"`
+}
+
+// fsPatchHintPath —— 补丁件「该落在哪」的**可照抄**路径（D27 的两步正解里用）。
+//
+// 口径：`--replace` 的补丁件与目标件走**同一套**允许根判据（`fs write` 只认允许根内）——
+//
+//	· 相对路径（= 仓根相对）且不像 `../…` 那样绕出根 ⇒ 回**规整后**的相对形；
+//	· 绝对路径且在 `base` 根内 ⇒ 原样回；
+//	· 根外（绝对，或 `..` 绕出）⇒ 回一条**根内相对**的替身路径 ＋ 一句「为什么要换」
+//	  （✗ 让人拿根外路径重试 —— 父代本来就不许 `fs write` 落仓，根外件更落不了）。
+func fsPatchHintPath(base, spec string) (hint, note string) {
+	s := strings.TrimSpace(spec)
+	if s == "" {
+		return s, ""
+	}
+	abs := filepath.Clean(filepath.FromSlash(s))
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Clean(filepath.Join(base, abs))
+	}
+	rel, err := filepath.Rel(base, abs)
+	inside := err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if inside {
+		if filepath.IsAbs(s) {
+			return s, "" // 根内绝对：原样可用
+		}
+		return filepath.ToSlash(rel), "" // 根内相对：规整成**不绕 `..`** 的那一形（照抄即对）
+	}
+	alt := filepath.ToSlash(filepath.Join("补丁", filepath.Base(abs)))
+	return alt, fmt.Sprintf("（%s 在允许根外 ⇒ `fs write` 落不了它；换根内相对路径 %s）", s, alt)
 }
 
 // fsPatchSoleNew —— 从补丁件取「唯一一格的 new」（供 `--create` 新建件用）。
@@ -1118,6 +1149,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		if rerr != nil {
 			inv.setErr("blocked", "file_unreadable", "既有件读不动")
 			fmt.Fprintf(stderr, "%s: 既有件读不动（%v）⇒ 不给结论（退码 8 · 盲写会毁掉它）\n", progName, rerr)
+			fmt.Fprintf(stderr, "下一步：zerg fs read <件> --offset 1 --limit 40（分段读）\n")
 			return exitBlocked
 		}
 		before, existed = b, true
@@ -1151,6 +1183,27 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		// 补丁件路径口径 = `dev edit --replace` 那一套（**仓内相对按仓根** · 绝对路径按原样）；
 		// 兄弟仓模式下按**兄弟仓根**解析（写哪棵树就在哪棵树里找补丁件）。
 		replPath := devPathResolveFrom(base, replSpec)
+		// ★ D27：补丁件不在盘上 ⇒ **两步正解**（① 先造补丁件 · ② 再 --replace）。
+		//   实测只报 `no such file` 时，调用方既不知道该「先写补丁件」、也不知道补丁件该落在
+		//   允许根内还是仓外 ⇒ 原地重试同一个路径、连烧几轮预算。判在 `--create` 分叉**之前**（两支都要它）。
+		if st, serr := os.Stat(replPath); serr != nil || st.IsDir() {
+			why := "不在盘上"
+			if st != nil && st.IsDir() {
+				why = "是目录、不是件"
+			}
+			inv.setErr("usage", "replace_failed", "补丁件不在盘上")
+			fmt.Fprintf(stderr, "%s: `--replace` 的**补丁件%s**：%s ⇒ 退码 2（一个字节都没写）\n", progName, why, replSpec)
+			fmt.Fprintf(stderr, "缺的是①、不是② —— 要两步：\n")
+			hint, note := fsPatchHintPath(base, replSpec)
+			fmt.Fprintf(stderr, "  ① 先造补丁件（`[{\"old\":\"…\",\"new\":\"…\"}]` · 每格 `old` 恰好命中 1 次）：\n")
+			fmt.Fprintf(stderr, "     子代理/对话 ⇒ %s fs write %s --content-file <仓外JSON件> --by <谁> --yes\n", progName, hint)
+			fmt.Fprintf(stderr, "     父代调用方 ⇒ shell 直写仓外件（如 /tmp/补丁.json；父代不许 `fs write` 落仓）\n")
+			if note != "" {
+				fmt.Fprintf(stderr, "     %s\n", note)
+			}
+			fmt.Fprintf(stderr, "  ② 再替换   ⇒ %s fs write %s --replace %s --yes\n", progName, rel, hint)
+			return exitUsage
+		}
 		// ★ `--create`：新件没有「改前」⇒ 直接把补丁那一格的 new 当整件内容（不走定点替换）。
 		if !existed {
 			nb, nerr := fsPatchSoleNew(replPath)
@@ -1162,7 +1215,8 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			after = nb
 			replaceNote = replSpec
 		} else {
-			replaced, rerr := applyReplacements(before, replPath)
+			// ★ D28：带上目标件的显示路径 ⇒ 多命中时判词能逐条给 `<件>:<行>`。
+			replaced, rerr := applyReplacementsLabel(before, replPath, rel)
 			if rerr != nil {
 				inv.setErr("usage", "replace_failed", rerr.Error())
 				fmt.Fprintf(stderr, "%s: 定点替换**拒执**：%v\n", progName, rerr)
@@ -1179,6 +1233,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			if rerr != nil {
 				inv.setErr("blocked", "stdin_unreadable", "stdin 读不动")
 				fmt.Fprintf(stderr, "%s: `--content-stdin` 读 stdin 失败（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
+				fmt.Fprintf(stderr, "下一步：zerg fs write <件> --content <文本> --dry-run\n")
 				return exitBlocked
 			}
 			payload = b
@@ -1188,6 +1243,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			if rerr != nil {
 				inv.setErr("blocked", "content_file_unreadable", "内容件读不动")
 				fmt.Fprintf(stderr, "%s: `--content-file` 的内容件读不动（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
+				fmt.Fprintf(stderr, "下一步：zerg fs read <内容件>\n")
 				return exitBlocked
 			}
 			payload = b
@@ -1255,6 +1311,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		if merr := os.MkdirAll(parent, 0o755); merr != nil {
 			inv.setErr("blocked", "mkdir_failed", "建父目录失败")
 			fmt.Fprintf(stderr, "%s: 建父目录失败（%s）：%v ⇒ 一个字节都没落（退码 8 · 盘错）\n", progName, parent, merr)
+			fmt.Fprintf(stderr, "下一步：ls -ld <父目录>（看父目录能不能建）\n")
 			return exitBlocked
 		}
 		fmt.Fprintf(stderr, "%s: 已建父目录 %s（0o755 · 只建这一条父链）\n", progName, parent)
@@ -1278,6 +1335,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "audit_unwritable", "审计写不进 ⇒ 不写件")
 		fmt.Fprintf(stderr, "%s: 审计写不进（%s）：%v ⇒ **不写件**（没有审计的写 = 之后判不了「谁改的」）\n",
 			progName, auditPath, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点）\n")
 		return exitBlocked
 	}
 	mode := os.FileMode(0o644)
@@ -1581,6 +1639,7 @@ func cmdFSRun(inv *invocation, stdout, stderr io.Writer) int {
 	if berr != nil {
 		inv.setErr("blocked", "binary_unresolved", "执行体解析不到")
 		fmt.Fprintf(stderr, "%s: 执行体解析不到（%s）：%v ⇒ 不给结论（退码 8）\n", progName, head, berr)
+		fmt.Fprintf(stderr, "下一步：zerg fs run <命令…> --dry-run（先出计划件）\n")
 		return exitBlocked
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutS)*time.Second)
@@ -1617,6 +1676,7 @@ func cmdFSRun(inv *invocation, stdout, stderr io.Writer) int {
 		} else {
 			inv.setErr("blocked", "exec_failed", "子进程起不来")
 			fmt.Fprintf(stderr, "%s: 子进程起不来（%s）：%v ⇒ 不给结论（退码 8）\n", progName, bin, runErr)
+			fmt.Fprintf(stderr, "下一步：zerg fs run <命令…> --dry-run（先出计划件）\n")
 			return exitBlocked
 		}
 	}

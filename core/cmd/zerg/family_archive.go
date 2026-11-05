@@ -142,6 +142,7 @@ func cmdArchiveHash(inv *invocation, stdout, stderr io.Writer) int {
 	if len(targets) == 0 {
 		inv.setErr("blocked", "empty_target", "给的目标里一件都没有")
 		fmt.Fprintf(stderr, "%s: 给的目标里一件都没有 —— **不给结论**（退码 8）：空清单不是「算完了」\n", progName)
+		fmt.Fprintf(stderr, "下一步：zerg archive hash <件|目录>（点名要算的件）\n")
 		return exitBlocked
 	}
 	rows := make([]map[string]string, 0, len(targets))
@@ -151,6 +152,7 @@ func cmdArchiveHash(inv *invocation, stdout, stderr io.Writer) int {
 			inv.setErr("blocked", "unreadable", err.Error())
 			fmt.Fprintf(stderr, "%s: %q 读不到：%v ⇒ 不给结论（退码 8）—— **不许把「读不到」当「没有」**\n",
 				progName, p, err)
+			fmt.Fprintf(stderr, "下一步：zerg fs read <件>（先看读不动的那件）\n")
 			return exitBlocked
 		}
 		rows = append(rows, map[string]string{
@@ -266,17 +268,20 @@ func cmdArchiveManifest(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "payload_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 载荷读不到：%v ⇒ 不给结论（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg archive manifest <载荷目录> --out <袋目录> --dry-run\n")
 		return exitBlocked
 	}
 	if len(files) == 0 {
 		inv.setErr("blocked", "payload_empty", "载荷里一件都没有")
 		fmt.Fprintf(stderr, "%s: 载荷 %q 里一件都没有 —— **不给结论**（退码 8）：空袋不是「做好了」\n", progName, payload)
+		fmt.Fprintf(stderr, "下一步：zerg archive manifest <载荷目录> --out <袋目录> --dry-run\n")
 		return exitBlocked
 	}
 	lines, err := archiveManifestLines(payload, files)
 	if err != nil {
 		inv.setErr("blocked", "payload_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: %v ⇒ 不给结论（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg fs read <件>（先看读不动的那件）\n")
 		return exitBlocked
 	}
 
@@ -462,18 +467,21 @@ func cmdArchiveVerify(inv *invocation, stdout, stderr io.Writer) int {
 	if fi, err := os.Stat(bag); err != nil || !fi.IsDir() {
 		inv.setErr("blocked", "bag_absent", "袋目录不在或不是目录")
 		fmt.Fprintf(stderr, "%s: %q 不在（或不是目录）⇒ 判不了（退码 8）\n", progName, bag)
+		fmt.Fprintf(stderr, "下一步：zerg archive manifest <载荷目录> --out <袋目录> --dry-run\n")
 		return exitBlocked
 	}
 	if _, err := os.Stat(filepath.Join(bag, archiveBagitTxt)); err != nil {
 		inv.setErr("blocked", "not_a_bag", "袋目录里没有 bagit.txt")
 		fmt.Fprintf(stderr, "%s: %q 里没有 %s ⇒ **不是一只袋**（判不了 · 退码 8 —— 不把「判不了」当「过了」）\n",
 			progName, bag, archiveBagitTxt)
+		fmt.Fprintf(stderr, "下一步：zerg archive manifest <载荷目录> --out <袋目录> --dry-run\n")
 		return exitBlocked
 	}
 	manBytes, err := os.ReadFile(filepath.Join(bag, archiveManifestName))
 	if err != nil {
 		inv.setErr("blocked", "manifest_absent", err.Error())
 		fmt.Fprintf(stderr, "%s: 清单 %s 读不到：%v ⇒ 判不了（退码 8）\n", progName, archiveManifestName, err)
+		fmt.Fprintf(stderr, "下一步：zerg archive manifest <载荷目录> --out <袋目录> --dry-run\n")
 		return exitBlocked
 	}
 
@@ -512,6 +520,7 @@ func cmdArchiveVerify(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "payload_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 袋里的载荷读不到：%v ⇒ 判不了（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg archive manifest <载荷目录> --out <袋目录> --dry-run\n")
 		return exitBlocked
 	}
 	for _, rel := range onDisk {

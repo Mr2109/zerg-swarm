@@ -856,6 +856,7 @@ func gateFreshnessGate(root, mode string, inv *invocation, stderr io.Writer) (in
 	if err != nil {
 		inv.setErr("blocked", "worktree_fingerprint_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 算不出当前工作树指纹 ⇒ 不给结论（退码 8）：%v\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：在仓根里重跑（仓外就 `ZERG_REPO=<仓根>`）；单看指纹用 `%s gate ls --fingerprint`\n", progName)
 		return exitBlocked, empty
 	}
 	info, err := gateFreshnessEvaluate(root, gateStageCommit, curFP, curHead)
@@ -871,6 +872,7 @@ func gateFreshnessGate(root, mode string, inv *invocation, stderr io.Writer) (in
 		}
 		inv.setErr("blocked", "gate_step_list_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不回「提交档必需集」（快速档阻断步）或趟目录 ⇒ 不给结论（退码 8）：%v\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：`%s gate results --last` 看现成的趟；没有就 `%s gate run --fast`；急用可 `--allow-stale-gates <一句话理由>` 走跳道（留痕）\n", progName, progName)
 		return exitBlocked, info
 	}
 	if info.OK {

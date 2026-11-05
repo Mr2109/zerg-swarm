@@ -4,10 +4,12 @@ package api
 //
 // 为什么需要它：主控在跑时 CLI 的 `zerg task done` 被「唯一写者」闸拒（core_running·§2.6），
 // 而这条 HTTP 路由此前没接 ⇒ done 只能靠停主控写，停主控在本版又未开放 ⇒ 任务只增不减。
-// 本件把「结算」搬进主控进程内：证据校验与 CLI 同口径（三格 + 锚），落盘走同一份任务账。
+// 本件把「结算」搬进主控进程内：三格证据的**格式**与 CLI 同口径，落盘走同一份任务账。
 //
 // 边界：① 只接 queued/paused；running 须先 terminate；终态返回 already_done（幂等）。
 //      ② 证据必须定得住锚：reading 含任务 id / slice_id / cmd 命令形片段，三者有一即可。
+//      ③ ★ 锚封顶 weak（缺口 GAP-20261105-07）：主控无从**真跑**客户端递来的 cmd，
+//         字符串自述不配当强证据 ⇒ 强锚只由 CLI 侧真跑相符（`taskDoneRunCheck`）给出。
 //      ③ 不改 closed_*（撤下语义），done 只落 DoneEvidence。
 
 import (
@@ -42,6 +44,12 @@ func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
 	if _, err := fmt.Sscanf(rcStr, "%d", &rc); err != nil {
 		return nil, fmt.Errorf("rc=%q 不是整数 ⇒ 不算证据", rcStr)
 	}
+	// ★ 强锚**不在这里给**（缺口 GAP-20261105-07）：主控无从真跑客户端递来的 cmd ——
+	//   字符串里出现命令形片段只是自述，不是「跑过」⇒ 这一侧封顶 weak。
+	//   强锚只由 CLI 侧 `task done` 真跑相符给出（`taskDoneRunCheck`）。
+	if weakSource, why := notEvidenceSource(cmd); weakSource {
+		return nil, fmt.Errorf("%s", why)
+	}
 	anchor := ""
 	switch {
 	case taskID != "" && strings.Contains(reading, taskID):
@@ -49,7 +57,7 @@ func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
 	case sliceID != "" && strings.Contains(reading, sliceID):
 		anchor = "weak"
 	case cmd != "" && strings.Contains(reading, firstEvidenceToken(cmd)):
-		anchor = "strong"
+		anchor = "weak"
 	}
 	if anchor == "" {
 		return nil, fmt.Errorf("证据定不住锚（reading 既不含任务 id / slice_id，也不含 cmd 的命令形片段）")
@@ -63,6 +71,24 @@ func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
 		Before:     nil,
 		After:      DoneReading{Cmd: cmd, RC: rc, Reading: reading},
 	}, nil
+}
+
+// notEvidenceSource —— 明确不收的弱证据源（缺口 GAP-20261105-07）：`--help` 只证明旗标
+// 存在、`gap show` 读的是缺口账自身状态 —— 两者都不是「判据跑过」。
+func notEvidenceSource(cmd string) (bool, string) {
+	f := strings.Fields(cmd)
+	for i, a := range f {
+		if i == 0 {
+			continue
+		}
+		if a == "--help" || a == "-h" || a == "help" {
+			return true, "弱证据源：`--help` 只证明旗标存在，不证明跑过 ⇒ 不收"
+		}
+	}
+	if len(f) >= 3 && f[1] == "gap" && f[2] == "show" {
+		return true, "弱证据源：`gap show` 读的是缺口账自身状态，不是判据真跑 ⇒ 不收"
+	}
+	return false, ""
 }
 
 func firstEvidenceToken(s string) string {

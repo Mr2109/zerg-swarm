@@ -689,6 +689,7 @@ func gateRunPartial(inv *invocation, stdout, stderr io.Writer, root, script stri
 	if err != nil {
 		inv.setErr("blocked", "gate_step_list_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不回门件自己的步骤清单 ⇒ 不给结论（退码 8）：%v\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：`%s gate ls`（就是脚本 `--list` 同一真源）核门件与步清单可读\n", progName)
 		return exitBlocked, true
 	}
 
@@ -702,6 +703,7 @@ func gateRunPartial(inv *invocation, stdout, stderr io.Writer, root, script stri
 	if berr != nil {
 		inv.setErr("blocked", "gate_runs_unreadable", berr.Error())
 		fmt.Fprintf(stderr, "%s: 找基线趟时读盘读不动 ⇒ 不给结论（退码 8）：%v\n", progName, berr)
+		fmt.Fprintf(stderr, "下一步：`%s gate results --last` 列现成的趟；部分趟要**全量**基线 ⇒ 先 `%s gate run` 跑一趟全量\n", progName, progName)
 		return exitBlocked, true
 	}
 	if !ok {
@@ -724,6 +726,7 @@ func gateRunPartial(inv *invocation, stdout, stderr io.Writer, root, script stri
 	if merr != nil {
 		inv.setErr("blocked", "affected_map_unreadable", merr.Error())
 		fmt.Fprintf(stderr, "%s: 声明表读不到/解析不了（%s）⇒ 不给结论（退码 8）：%v\n", progName, gatePartialAffectedMapRel, merr)
+		fmt.Fprintf(stderr, "下一步：`ls -l %s` 核声明表在不在；缺/漂了就按表甲 T-PR-01 重生成 `affected-map.json`（本面未提供自助重生成命令）\n", gatePartialAffectedMapRel)
 		return exitBlocked, true
 	}
 	if ok, why := gatePartialAlignOK(mp, full); !ok {
@@ -738,6 +741,7 @@ func gateRunPartial(inv *invocation, stdout, stderr io.Writer, root, script stri
 	if cerr != nil {
 		inv.setErr("blocked", "worktree_diff_failed", cerr.Error())
 		fmt.Fprintf(stderr, "%s: 算不出改动件集（基线 head %s）⇒ 不给结论（退码 8）：%v\n", progName, rec.Head, cerr)
+		fmt.Fprintf(stderr, "下一步：`%s repo doctor` 核工作树可读；或 `--since <已知全量趟目录>` 点名一趟基线再跑\n", progName)
 		return exitBlocked, true
 	}
 
@@ -799,6 +803,7 @@ func gateRunPartial(inv *invocation, stdout, stderr io.Writer, root, script stri
 	if oerr != nil {
 		inv.setErr("failed", "partial_outdir_unwritable", oerr.Error())
 		fmt.Fprintf(stderr, "%s: 建不了部分趟目录 ⇒ 不给结论（退码 8）：%v\n", progName, oerr)
+		fmt.Fprintf(stderr, "下一步：给 `--outdir <可写目录>`（例 `--outdir \"$TMPDIR/gate-runs\"`），或 `chmod u+w` 那个落点后重跑\n")
 		return exitBlocked, true
 	}
 	// ★ D10（α · 已拍）：部分趟**另发** `freshness-partial.json`（含 `based_on` 基线四格）——

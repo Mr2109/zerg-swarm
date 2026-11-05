@@ -224,18 +224,21 @@ func cmdSkillLs(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "skill_root_absent", why)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 列不出技能面（不给结论 · 退码 8）\n", progName, why)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看技能根真源与体检格）\n")
 		return exitBlocked
 	}
 	es, err := skillScan(root)
 	if err != nil {
 		inv.setErr("blocked", "skill_root_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了技能根 %s（%v）⇒ 不给结论（退码 8）\n", progName, root, err)
+		fmt.Fprintf(stderr, "下一步：ls -ld <技能根>（点名的根读不动）\n")
 		return exitBlocked
 	}
 	if len(es) == 0 {
 		// 空转 = 假覆盖（同 `calib ls` 的 roster_empty 先例 · family_calib.go:143-148）
 		inv.setErr("blocked", "skill_root_empty", "技能根一件都没有")
 		fmt.Fprintf(stderr, "%s: 技能根 %s 一件都没有 ⇒ 不给结论（退码 8）\n", progName, root)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看根落点：根下须有 <名>/SKILL.md）\n")
 		return exitBlocked
 	}
 	rows := make([]map[string]string, 0, len(es))
@@ -261,12 +264,14 @@ func cmdSkillShow(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "skill_root_absent", why)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不给结论（退码 8）\n", progName, why)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看技能根真源与体检格）\n")
 		return exitBlocked
 	}
 	es, err := skillScan(root)
 	if err != nil {
 		inv.setErr("blocked", "skill_root_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 读不了技能根 %s（%v）⇒ 不给结论（退码 8）\n", progName, root, err)
+		fmt.Fprintf(stderr, "下一步：ls -ld <技能根>（点名的根读不动）\n")
 		return exitBlocked
 	}
 	name := ""
@@ -291,6 +296,7 @@ func cmdSkillShow(inv *invocation, stdout, stderr io.Writer) int {
 	if lerr != nil {
 		inv.setErr("blocked", "skill_body_unreadable", lerr.Error())
 		fmt.Fprintf(stderr, "%s: %s 的正文读不出来（%v）⇒ 不给结论（退码 8）\n", progName, name, lerr)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls（看现役技能与 state 列）\n")
 		return exitBlocked
 	}
 	lines := strings.Count(body, "\n") + 1
@@ -506,6 +512,7 @@ func cmdSkillNew(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "skill_root_absent", why)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不写（退码 8）\n", progName, why)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看技能根真源与体检格）\n")
 		return exitBlocked
 	}
 	target := filepath.Join(root, name)
@@ -517,6 +524,7 @@ func cmdSkillNew(inv *invocation, stdout, stderr io.Writer) int {
 	} else if !os.IsNotExist(err) {
 		inv.setErr("blocked", "skill_target_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 判不了 %s 在不在（%v）⇒ 不写（退码 8）\n", progName, target, err)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls（看现役技能与 state 列）\n")
 		return exitBlocked
 	}
 	mode, body := "template", []byte(nil)
@@ -561,11 +569,13 @@ func cmdSkillNew(inv *invocation, stdout, stderr io.Writer) int {
 	if err := appendSkillAudit(auditPath, line); err != nil {
 		inv.setErr("blocked", "audit_unwritable", err.Error())
 		fmt.Fprintf(stderr, "%s: **审计落不下盘 ⇒ 拒执**：%v（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		inv.setErr("blocked", "skill_dir_create_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 建不出 %s：%v（退码 8）\n", progName, target, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	if err := os.WriteFile(doc, body, 0o644); err != nil {
@@ -619,6 +629,7 @@ func cmdSkillEdit(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "skill_root_absent", why)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不写（退码 8）\n", progName, why)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看技能根真源与体检格）\n")
 		return exitBlocked
 	}
 	target := filepath.Join(root, name)
@@ -629,6 +640,7 @@ func cmdSkillEdit(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		inv.setErr("blocked", "skill_target_unreadable", serr.Error())
 		fmt.Fprintf(stderr, "%s: 判不了 %s 在不在（%v）⇒ 不写（退码 8）\n", progName, target, serr)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls（看现役技能与 state 列）\n")
 		return exitBlocked
 	}
 	if !fi.IsDir() {
@@ -641,6 +653,7 @@ func cmdSkillEdit(inv *invocation, stdout, stderr io.Writer) int {
 	if rerr != nil {
 		inv.setErr("blocked", "skill_body_unreadable", rerr.Error())
 		fmt.Fprintf(stderr, "%s: %s 的现件读不出来（%v）⇒ 不改（退码 8）\n", progName, doc, rerr)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls（看现役技能与 state 列）\n")
 		return exitBlocked
 	}
 	mode, after := "desc", []byte(nil)
@@ -695,16 +708,19 @@ func cmdSkillEdit(inv *invocation, stdout, stderr io.Writer) int {
 	if err := os.MkdirAll(filepath.Dir(backup), 0o700); err != nil {
 		inv.setErr("blocked", "skill_backup_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 备份目录建不出 %s：%v ⇒ 不改件（退码 8）\n", progName, filepath.Dir(backup), err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	if err := os.WriteFile(backup, before, 0o600); err != nil {
 		inv.setErr("blocked", "skill_backup_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 写不出备份 %s：%v ⇒ 不改件（退码 8）\n", progName, backup, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	if back, berr := os.ReadFile(backup); berr != nil || skillBytesSHA(back) != beforeSHA {
 		inv.setErr("blocked", "skill_backup_failed", "备份回读与改前字节不一致")
 		fmt.Fprintf(stderr, "%s: **备份回读不一致**（%s）⇒ 不改件（退码 8）\n", progName, backup)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	line := skillAuditLine{At: time.Now().Format(time.RFC3339), Event: "skill_edit", Name: name,
@@ -712,6 +728,7 @@ func cmdSkillEdit(inv *invocation, stdout, stderr io.Writer) int {
 	if err := appendSkillAudit(auditPath, line); err != nil {
 		inv.setErr("blocked", "audit_unwritable", err.Error())
 		fmt.Fprintf(stderr, "%s: **审计落不下盘 ⇒ 拒执**：%v（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	if err := os.WriteFile(doc, after, 0o644); err != nil {
@@ -752,6 +769,7 @@ func cmdSkillRm(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "skill_root_absent", why)
 		fmt.Fprintf(stderr, "%s: %s ⇒ 不写（退码 8）\n", progName, why)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看技能根真源与体检格）\n")
 		return exitBlocked
 	}
 	target := filepath.Join(root, name)
@@ -762,6 +780,7 @@ func cmdSkillRm(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		inv.setErr("blocked", "skill_target_unreadable", serr.Error())
 		fmt.Fprintf(stderr, "%s: 判不了 %s 在不在（%v）⇒ 不写（退码 8）\n", progName, target, serr)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls（看现役技能与 state 列）\n")
 		return exitBlocked
 	}
 	if !fi.IsDir() {
@@ -790,11 +809,13 @@ func cmdSkillRm(inv *invocation, stdout, stderr io.Writer) int {
 	if err := appendSkillAudit(auditPath, line); err != nil {
 		inv.setErr("blocked", "audit_unwritable", err.Error())
 		fmt.Fprintf(stderr, "%s: **审计落不下盘 ⇒ 拒执**：%v（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	if err := os.MkdirAll(filepath.Dir(trash), 0o700); err != nil {
 		inv.setErr("blocked", "skill_trash_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 回收站目录建不出 %s：%v ⇒ 不动件（退码 8）\n", progName, filepath.Dir(trash), err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
 		return exitBlocked
 	}
 	if err := os.Rename(target, trash); err != nil {

@@ -631,6 +631,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if inv.hasFlag("--find") && !usageDeclaresFlag(cmd, "--find") {
 		inv.unknown = append(inv.unknown, "--find")
 	}
+	// ★ D24（edge-node 实测）：`--count-only` / `--summary` 在解析面刚上户口 ⇒ **全族共用**；不在此收口，
+	//   别族（usage 未列它们）真给它们会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的
+	//   退码与输出一字不动）。形状逐字照拄上面 `--roster` 那条。★ 用**精确**判
+	//   （`usageDeclaresExactFlag`）而不是子串判：`--summary` 不许靠 `--summary-*` 之类「证明」已登记。
+	//   `gap ls` 的 usage 已列两枚 ⇒ 归它。
+	for _, f := range []string{"--count-only", "--summary"} {
+		if inv.hasFlag(f) && !usageDeclaresExactFlag(cmd, f) {
+			inv.unknown = append(inv.unknown, f)
+		}
+	}
 	if len(inv.unknown) > 0 && !cmd.passthrough {
 		// ★ 包 A 补丁（2026-10-27）：`help --index` 与**本版未上户口**的 `--find`/`--depth` 同给 ——
 		//   判词必须点名冲突的**两枚**旗标。修前逐字只报 `未知旗标 "--find"`（一句不点 `--index`），
@@ -1704,6 +1714,14 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.all = true
 		case a == "--fast":
 			inv.fast = true
+		// ★ D24（edge-node 实测 · 2026-11-06）：`gap ls` 的两条**读数档**布尔旗标 —— `--count-only`
+		//   （只回三枚数 total/matched/shown）与 `--summary`（按状态/归类桶给分布 · 不列条目）。
+		//   与上面 `--all`/`--fast` 同一形态：全局布尔、写进 `kv` 让派发层看得见
+		//   （usage 未列它的命令真给 ⇒ 由下面派发层收口补回 `unknown` ⇒ 未知旗标 2）。
+		case a == "--count-only":
+			inv.kvSet(a, "true")
+		case a == "--summary":
+			inv.kvSet(a, "true")
 		// `--no-fast`（缺口 `GAP-20260927-41` ③ · 本枚）：`repo commit` 的**全量档出口** —— 与
 		// `--fast` **相反**。与上面几枚同一形态：全局布尔、谁用谁读 —— 不用的命令静默忽略。
 		// ★ **✗ 不进 `valueFlagName`**（那张表是**取值**旗标名表）：布尔 case 即登记（门73 面③）。
@@ -2238,7 +2256,7 @@ func valueFlagName(a string) string {
 		// 名字表是唯一真源 —— 不登记就一律退 2「未知旗标」，
 		// 且门73 面④ 会把「只被实现件读、未登记」的新旗标判红（棘轮新增即红）。
 		// GAP-20261103-01：`patch build` 的四个取值旗标（未登记 ⇒ 退 2「未知旗标」）。
-		"--file", "--anchor-file", "--new-file", "--out", "--anchor-text", "--new-text",
+		"--format", "--file", "--anchor-file", "--new-file", "--out", "--anchor-text", "--new-text",
 		"--where", "--offset", "--max-lines":
 		return a
 	}
@@ -3639,6 +3657,44 @@ func renderFamilyActionList(members []*command, stdout io.Writer) {
 	}
 }
 
+// familyPrereq —— 族页「前置：…」一行的真源（只登记 5 族 · 其余族一律明写「前置：无」，✗ 省行）。
+//
+// 病：族页只列动作、**不说到那一步之前要先做什么**（`egg` 先体检、`task done` 先有现态、
+// `code show` 三形态易混）⇒ 新人不知道入口顺序。命令树现读**没有**前置字段（`danger` 是执行闸、
+// 不是前置）⇒ 文案出自本表，**但每一步现算核对**：该动作必须真在该族（不在树里的不印 —— 照直觉
+// 写的 `egg bind` 现读就没有这个动作，硬印等于把人指到不存在的命令上）；一步都不剩 ⇒ 落「前置：无」。
+var familyPrereq = map[string]struct {
+	steps []string // 族内动作名（渲染成 `zerg <族> <动作>`）
+	why   string
+}{
+	"egg":  {[]string{"doctor", "info"}, "先体检、看名册，再动写面动作"},
+	"task": {[]string{"show"}, "`done` 要先看现态，并带 `--evidence` 三格证据"},
+	"gap":  {[]string{"ls"}, "改账要 `--evidence`，且 `--before-read` / `--after-read` 成对给"},
+	"code": {[]string{"show"}, "三形态：`件:行` / `件:起-止` / `--offset` + 纯件名"},
+	"chat": {[]string{"new"}, "先建会话（或 `--last` 续）；单轮硬限 240 秒，`--full` 看全"},
+}
+
+// renderFamilyPrereq —— 印「前置：…」一行（无前置的族也印整行 `前置：无`：便于机检，✗ 不许省）。
+func renderFamilyPrereq(family string, members []*command, stdout io.Writer) {
+	sp, ok := familyPrereq[family]
+	var steps []string
+	if ok {
+		for _, a := range sp.steps {
+			for _, c := range members {
+				if len(c.path) == 2 && c.path[1] == a {
+					steps = append(steps, "`"+progName+" "+family+" "+a+"`")
+					break
+				}
+			}
+		}
+	}
+	if len(steps) == 0 {
+		fmt.Fprintln(stdout, "前置：无")
+		return
+	}
+	fmt.Fprintf(stdout, "前置：先 %s —— %s\n", strings.Join(steps, " / "), sp.why)
+}
+
 func renderFamilyHelp(family string, stdout io.Writer) (int, bool) {
 	members := familyMembers(family)
 	if len(members) == 0 {
@@ -3651,6 +3707,7 @@ func renderFamilyHelp(family string, stdout io.Writer) (int, bool) {
 	open, refused, danger := familyTally(members)
 	fmt.Fprintf(stdout, "%s %s —— 族级用法（动作 %d 条 · 已开放 %d · 拒执 %d · 危险档 %d）\n",
 		progName, family, len(members), open, refused, danger)
+	renderFamilyPrereq(family, members, stdout)
 	fmt.Fprintf(stdout, "（本页只从这个族名出帮助；逐条 `%s %s <动作> --help` 出该条用法串。名字与用法逐字来自命令树。）\n\n",
 		progName, family)
 	renderFamilyActionList(members, stdout)

@@ -71,6 +71,7 @@ var posArityDecl = map[string]int{
 	"chat compact-log":   1,
 	"chat compact-reset": 1,
 	"chat edit":          1,
+	"chat export":        1,
 	"chat model":         1,
 	"chat pin":           1,
 	"chat regenerate":    1,

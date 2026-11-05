@@ -155,13 +155,27 @@ const tdRunningLedger = `{"schema":1,"queue":[],"history":{},"running":{"t-run":
 
 const tdCancelledLedger = `{"schema":1,"queue":[],"history":{"t-can":{"id":"t-can","status":"cancelled","closed_reason":"abandoned","closed_note":"已完成·证据见判定表"}},"running":{},"waiting":{},"saved_at":"2026-11-04T00:00:00Z"}`
 
+// tdWitness —— 铺一件「可提交证的只读目标」（`ls <path>` 的真跑读数就是它自己）。
+//
+// ★ 这些格原先拿 `zerg task show …` 当证据：主控停着时它 rc=12、主控在跑时 rc=1 ——
+// 也就是说**从来没真跑过**（正是 GAP-20261105-07 的病根）。现在强锚要真跑，证据就得真能跑。
+func tdWitness(t *testing.T, dir string) string {
+	t.Helper()
+	p := filepath.Join(dir, "witness.txt")
+	if err := os.WriteFile(p, []byte("done-7f3a\n"), 0o600); err != nil {
+		t.Fatalf("铺见证件失败：%v", err)
+	}
+	return p
+}
+
 // ① queued → done：成功，且 done_evidence 逐格落盘；closed_* 一个都不许出现。
 func TestTaskDone_QueuedToDone(t *testing.T) {
 	dir, port := tdEnv(t)
 	tdSeed(t, dir, tdQueuedLedger)
+	w := tdWitness(t, dir)
 
 	rc, out, errOut := tdRun(t, dir, port, "task", "done", "t-queued",
-		"--evidence", "cmd=zerg task show t-queued · rc=0 · reading=t-queued status=queued",
+		"--evidence", "cmd=ls "+w+" · rc=0 · reading="+w,
 		"--expect", "0", "--confirm", "testhost", "--yes")
 	if rc != 0 {
 		t.Fatalf("queued→done 要 rc=0，得到 %d · stdout=%s · stderr=%s", rc, out, errOut)
@@ -196,12 +210,12 @@ func TestTaskDone_QueuedToDone(t *testing.T) {
 	if fmt.Sprint(ev["expected_rc"]) != "0" {
 		t.Errorf("expected_rc 要 0，得到 %q", ev["expected_rc"])
 	}
-	if fmt.Sprint(ev["anchor"]) != "weak" {
-		t.Errorf("reading 只含任务 id ⇒ 锚要 weak，得到 %q", ev["anchor"])
+	if fmt.Sprint(ev["anchor"]) != "strong" {
+		t.Errorf("真跑相符 ⇒ 锚要 strong（GAP-20261105-07），得到 %q", fmt.Sprint(ev["anchor"]))
 	}
 	after, _ := ev["after"].(map[string]any)
-	if fmt.Sprint(after["reading"]) != "t-queued status=queued" {
-		t.Errorf("after.reading 要逐字落盘，得到 %q", after["reading"])
+	if fmt.Sprint(after["reading"]) != w {
+		t.Errorf("after.reading 要逐字落盘，得到 %q", fmt.Sprint(after["reading"]))
 	}
 	// 病根复检：done **绝不写 closed_***（closed_reason 闭集是「撤下」语义）。
 	for _, k := range []string{"closed_at", "closed_by", "closed_reason", "closed_note"} {
@@ -219,9 +233,10 @@ func TestTaskDone_RunningInFlight(t *testing.T) {
 	dir, port := tdEnv(t)
 	tdSeed(t, dir, tdRunningLedger)
 	before := tdSHA(t, dir)
+	w := tdWitness(t, dir)
 
 	rc, _, errOut := tdRun(t, dir, port, "task", "done", "t-run",
-		"--evidence", "cmd=zerg task show t-run · rc=0 · reading=t-run status=running",
+		"--evidence", "cmd=ls "+w+" · rc=0 · reading="+w,
 		"--confirm", "testhost", "--yes")
 	if rc != 2 {
 		t.Fatalf("running 前态要 rc=2，得到 %d · stderr=%s", rc, errOut)
@@ -269,7 +284,8 @@ func TestTaskDone_BadEvidenceMissingReading(t *testing.T) {
 func TestTaskDone_Idempotent(t *testing.T) {
 	dir, port := tdEnv(t)
 	tdSeed(t, dir, tdQueuedLedger)
-	ev := "cmd=zerg task show t-queued · rc=0 · reading=t-queued status=queued"
+	w := tdWitness(t, dir)
+	ev := "cmd=ls " + w + " · rc=0 · reading=" + w
 
 	rc, _, errOut := tdRun(t, dir, port, "task", "done", "t-queued",
 		"--evidence", ev, "--confirm", "testhost", "--yes")
@@ -291,7 +307,7 @@ func TestTaskDone_Idempotent(t *testing.T) {
 	}
 
 	rc3, _, err3 := tdRun(t, dir, port, "task", "done", "t-queued",
-		"--evidence", "cmd=zerg task show t-queued · rc=0 · reading=t-queued 换了说法",
+		"--evidence", "cmd=wc -l "+w+" · rc=0 · reading="+w,
 		"--confirm", "testhost", "--yes")
 	if rc3 != 2 {
 		t.Fatalf("异指纹要 rc=2，得到 %d · %s", rc3, err3)
@@ -309,9 +325,10 @@ func TestTaskDone_CancelledRejected(t *testing.T) {
 	dir, port := tdEnv(t)
 	tdSeed(t, dir, tdCancelledLedger)
 	before := tdSHA(t, dir)
+	w := tdWitness(t, dir)
 
 	rc, _, errOut := tdRun(t, dir, port, "task", "done", "t-can",
-		"--evidence", "cmd=zerg task show t-can · rc=0 · reading=t-can status=cancelled",
+		"--evidence", "cmd=ls "+w+" · rc=0 · reading="+w,
 		"--confirm", "testhost", "--yes")
 	if rc != 2 {
 		t.Fatalf("cancelled 前态要 rc=2，得到 %d · stderr=%s", rc, errOut)
@@ -329,6 +346,7 @@ func TestTaskDone_CoreRunningRefused(t *testing.T) {
 	dir, _ := tdEnv(t)
 	tdSeed(t, dir, tdQueuedLedger)
 	before := tdSHA(t, dir)
+	w := tdWitness(t, dir)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -340,7 +358,7 @@ func TestTaskDone_CoreRunningRefused(t *testing.T) {
 	}
 
 	rc, _, errOut := tdRun(t, dir, port, "task", "done", "t-queued",
-		"--evidence", "cmd=zerg task show t-queued · rc=0 · reading=t-queued status=queued",
+		"--evidence", "cmd=ls "+w+" · rc=0 · reading="+w,
 		"--confirm", "testhost", "--yes")
 	if rc != 8 {
 		t.Fatalf("主控在跑要 rc=8，得到 %d · stderr=%s", rc, errOut)

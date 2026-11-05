@@ -162,6 +162,7 @@ func codeFindZeroHitRC(inv *invocation, stderr io.Writer, skipped []codeFindSkip
 		fmt.Fprintf(stderr,
 			"%s: ⇒ 这一跑有 %d 件**没搜**（>%dMB，见上面判词）—— 零命中**不是结论**（不给结论 · 退码 8）；完整清单：--json 的 meta.skipped[]\n",
 			progName, len(skipped), codeFindMaxFileBytes>>20)
+		fmt.Fprintf(stderr, "下一步：把大件单独点名重搜：zerg code find <正则> --path <那件>\n")
 		return exitBlocked
 	}
 	inv.setErr("failed", "no_match", "零命中")
@@ -381,6 +382,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 扫不了码（不给结论 · 退码 8）\n", progName)
 		fmt.Fprintf(stderr, "在仓内跑，或设 ZERG_REPO=<仓根>\n")
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	base := root
@@ -567,6 +569,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		if gerr != nil {
 			inv.setErr("blocked", "tracked_face_unreadable", "取不到跟踪面")
 			fmt.Fprintf(stderr, "%s: --tracked 取不到跟踪面（git ls-files 失败）：%v ⇒ 不给结论（退码 8）\n", progName, gerr)
+			fmt.Fprintf(stderr, "下一步：zerg repo status（先看 git 面）\n")
 			return exitBlocked
 		}
 		for _, n := range splitLines(names) {
@@ -696,6 +699,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	if walkErr != nil {
 		inv.setErr("blocked", "walk_failed", "扫不动")
 		fmt.Fprintf(stderr, "%s: 扫不动（%v）⇒ 不给结论（退码 8）\n", progName, walkErr)
+		fmt.Fprintf(stderr, "下一步：缩小范围重跑 zerg code find <正则> --path <子目录>\n")
 		return exitBlocked
 	}
 	// ★ 面标记（缺口 `GAP-20260929-29` · 2026-09-29）：本命令的**机器面**自带「面」这一格读数。
@@ -1011,6 +1015,14 @@ func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
 	windowConflict := func(where string) int {
 		inv.setErr("usage", "window_with_line_target", "--offset/--limit 只对整件读有效")
 		fmt.Fprintf(stderr, "%s: `--offset`/`--limit` 只给**整件读**（纯件名）用；%s ⇒ 退码 2\n", progName, where)
+		// ★ D26：不只报退码 —— 按**他真敲的那一枚目标**现算等价正解，照抄即可
+		//   （实测同一个形态错误连撞三遍：只给「用法：…」等于让人自己反推）。
+		if fix := codeShowWindowFixLines(inv, off, limit, offGiven, limitGiven); len(fix) > 0 {
+			fmt.Fprintf(stderr, "正解（照抄其中一条 · 三形态见 `%s code show --help`）：\n", progName)
+			for _, ln := range fix {
+				fmt.Fprintln(stderr, ln)
+			}
+		}
 		fmt.Fprintf(stderr, "用法：zerg code show <件> --offset <N> --limit <M>（例：zerg code show core/go.mod --offset 100 --limit 11）\n")
 		return exitUsage
 	}
@@ -1029,6 +1041,7 @@ func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 读不了码（不给结论 · 退码 8）\n", progName)
 		fmt.Fprintf(stderr, "在仓内跑，或设 ZERG_REPO=<仓根>\n")
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	// ★ `--batch`（缺口 `GAP-20260927-233` · 2026-10-04）：一发取**多处** `件:行`（逗号分隔）。
@@ -1053,6 +1066,45 @@ func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stderr, header)
 	return listCmd(inv, stdout, stderr, []string{"line", "text"}, rows)
+}
+
+// codeShowWindowFixLines —— `--offset`/`--limit` 撞上「自带行号的目标」时，按调用方**真敲的那一枚目标**
+// 现算可照抄的正解（缺口 D26：只报 rc=2 等于把人留在原地 —— 实测同一个形态错误连撞三遍）。
+//
+// 三形态与 `--help` 的 args 四行**同源**（改一处必须同改两处：命令表 args 是给人读的那一版）：
+//
+//	① 行号自带 ⇒ 删旗标（`<件>:<行>` / `<件>:<起-止>`）；
+//	② 整件窗口 ⇒ 目标摘成**纯件名**，窗口印他真给的那几枚数（缺哪枚就不印哪枚）；
+//	③ 等价区间 ⇒ `--offset N --limit M` ≡ `<件>:N-N+M-1`（两枚都给才印）。
+func codeShowWindowFixLines(inv *invocation, off, limit int, offGiven, limitGiven bool) []string {
+	// `--batch` 的每一项自带行号 ⇒ 正解只有一种：把 --offset/--limit 删掉。
+	if inv.hasFlag("--batch") {
+		return []string{fmt.Sprintf("  %s code show --batch <件:行,…>        # 每项自带行号 ⇒ 删掉 --offset/--limit", progName)}
+	}
+	if len(inv.args) == 0 {
+		return nil
+	}
+	target := strings.TrimSpace(inv.args[0])
+	colon := strings.LastIndex(target, ":")
+	if colon <= 0 || colon == len(target)-1 {
+		return nil // 目标没自带行号 ⇒ 不是本冲突，不猜
+	}
+	rel := target[:colon]
+	out := []string{fmt.Sprintf("  %s code show %s        # ① 行号自带 ⇒ 删掉 --offset/--limit", progName, target)}
+	flags := ""
+	if offGiven {
+		flags += fmt.Sprintf(" --offset %d", off)
+	}
+	if limitGiven {
+		flags += fmt.Sprintf(" --limit %d", limit)
+	}
+	if flags != "" {
+		out = append(out, fmt.Sprintf("  %s code show %s%s        # ② 整件读的行窗口（件名不带冒号）", progName, rel, flags))
+	}
+	if offGiven && limitGiven {
+		out = append(out, fmt.Sprintf("  %s code show %s:%d-%d        # ③ 等价区间形态（与②同一段行）", progName, rel, off, off+limit-1))
+	}
+	return out
 }
 
 // codeShowWholeFile —— `zerg code show <件>`：**整件读**（缺口 `GAP-20261001-59` · 本枚 · P1）。
@@ -1104,11 +1156,13 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel stri
 	if rerr != nil {
 		inv.setErr("blocked", "file_unreadable", "件读不动")
 		fmt.Fprintf(stderr, "%s: 件读不动（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则> --path <目录>（先定位到可读文本件与行号）\n")
 		return exitBlocked
 	}
 	if !utf8.Valid(b) {
 		inv.setErr("blocked", "not_text", "件不是文本")
 		fmt.Fprintf(stderr, "%s: 件不是文本（非 UTF-8 ⇒ 不猜它的行号）⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则> --path <目录>（先定位到可读文本件与行号）\n")
 		return exitBlocked
 	}
 	lines := strings.Split(string(b), "\n")
@@ -1648,6 +1702,7 @@ func cmdCodeCallers(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 查不了调用点（不给结论 · 退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	base := root
@@ -1748,6 +1803,7 @@ func cmdCodeCallers(inv *invocation, stdout, stderr io.Writer) int {
 	if walkErr != nil {
 		inv.setErr("blocked", "walk_failed", "扫不动")
 		fmt.Fprintf(stderr, "%s: 扫不动（%v）⇒ 不给结论（退码 8）\n", progName, walkErr)
+		fmt.Fprintf(stderr, "下一步：缩小范围重跑 zerg code find <正则> --path <子目录>\n")
 		return exitBlocked
 	}
 	fmt.Fprintf(stderr, "%s: 扫了 %d 件 · 命中 %d 条", progName, scanned, hits)
@@ -1809,6 +1865,7 @@ func cmdCodeDenomRecount(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	resolve := func(rel string) (string, bool) {
@@ -1835,12 +1892,14 @@ func cmdCodeDenomRecount(inv *invocation, stdout, stderr io.Writer) int {
 	if lerr != nil {
 		inv.setErr("blocked", "list_unreadable", "左清单读不到")
 		fmt.Fprintf(stderr, "%s: 左清单读不到（%v）⇒ 不给结论（退码 8）\n", progName, lerr)
+		fmt.Fprintf(stderr, "下一步：zerg code denom-recount <左件> <右件>\n")
 		return exitBlocked
 	}
 	rLines, rerr := codeDenomRecountParse(ra)
 	if rerr != nil {
 		inv.setErr("blocked", "list_unreadable", "右清单读不到")
 		fmt.Fprintf(stderr, "%s: 右清单读不到（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
+		fmt.Fprintf(stderr, "下一步：zerg code denom-recount <左件> <右件>\n")
 		return exitBlocked
 	}
 	ls := map[string]bool{}
@@ -1928,6 +1987,7 @@ func cmdCodeGitTwoWay(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	opt := strings.TrimSpace(inv.args[0])
@@ -1943,12 +2003,14 @@ func cmdCodeGitTwoWay(inv *invocation, stdout, stderr io.Writer) int {
 	if perr != nil {
 		inv.setErr("blocked", "git_unavailable", "git 跑不动")
 		fmt.Fprintf(stderr, "%s: git 跑不动（%v）⇒ 不给结论（退码 8）\n", progName, perr)
+		fmt.Fprintf(stderr, "下一步：zerg repo status（先看 git 面）\n")
 		return exitBlocked
 	}
 	with, werr := codeGitRun(root, withArgs)
 	if werr != nil {
 		inv.setErr("blocked", "git_unavailable", "git 跑不动")
 		fmt.Fprintf(stderr, "%s: 带选项(%s)那一跑跑不动（%v）⇒ 不给结论（退码 8）\n", progName, opt, werr)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则>（先拿到真件与行号）\n")
 		return exitBlocked
 	}
 	pset, wset := map[string]bool{}, map[string]bool{}
@@ -2037,6 +2099,7 @@ func cmdCodeAuditReadings(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 读不了码（不给结论 · 退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	base := root
@@ -2143,6 +2206,7 @@ func cmdCodeAuditReadings(inv *invocation, stdout, stderr io.Writer) int {
 	if walkErr != nil {
 		inv.setErr("blocked", "walk_failed", "扫不动")
 		fmt.Fprintf(stderr, "%s: 扫不动（%v）⇒ 不给结论（退码 8）\n", progName, walkErr)
+		fmt.Fprintf(stderr, "下一步：缩小范围重跑 zerg code find <正则> --path <子目录>\n")
 		return exitBlocked
 	}
 	fmt.Fprintf(stderr, "%s: 扫了 %d 件 · 注释读数候选 %d 条", progName, scanned, readings)
@@ -2223,6 +2287,7 @@ func cmdDevRead(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 读不了件（不给结论 · 退码 8）\n", progName)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	// 解析目标、取行、写抬头 + 截断记账 —— 一处总控，退码由它返回。
@@ -2423,6 +2488,7 @@ func cmdCodeBlame(inv *invocation, stdout, stderr io.Writer) int {
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ blame 不了（不给结论 · 退码 %d）\n", progName, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
 	clean := filepath.Clean(filepath.FromSlash(rel))
@@ -2443,12 +2509,14 @@ func cmdCodeBlame(inv *invocation, stdout, stderr io.Writer) int {
 	if !pathWithinDir(root, abs) {
 		inv.setErr("blocked", "path_outside_repo", "件不在仓内")
 		fmt.Fprintf(stderr, "%s: 件不在仓内（%s 不在 %s 下）⇒ git 面无从取证（不给结论 · 退码 %d）\n", progName, rel, root, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则> --path <目录>（先把件定位到仓内）\n")
 		return exitBlocked
 	}
 	nrel, rerr := filepath.Rel(root, abs)
 	if rerr != nil {
 		inv.setErr("blocked", "path_outside_repo", "件不在仓内")
 		fmt.Fprintf(stderr, "%s: 件路径解析不了（%s ⇒ %v）⇒ 不给结论（退码 %d）\n", progName, rel, rerr, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则>（先拿到真件与行号）\n")
 		return exitBlocked
 	}
 	nrel = filepath.ToSlash(nrel)
@@ -2456,6 +2524,7 @@ func cmdCodeBlame(inv *invocation, stdout, stderr io.Writer) int {
 	if serr != nil {
 		inv.setErr("blocked", "file_absent", "件不在")
 		fmt.Fprintf(stderr, "%s: 件不存在：%s（%v）⇒ 不给结论（退码 %d）\n", progName, nrel, serr, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则> --path <目录>（先定位到可读文本件与行号）\n")
 		return exitBlocked
 	}
 	if st.IsDir() {
@@ -2467,11 +2536,13 @@ func cmdCodeBlame(inv *invocation, stdout, stderr io.Writer) int {
 	if berr != nil {
 		inv.setErr("blocked", "file_unreadable", "件读不动")
 		fmt.Fprintf(stderr, "%s: 件读不动：%s（%v）⇒ 不给结论（退码 %d）\n", progName, nrel, berr, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则> --path <目录>（先定位到可读文本件与行号）\n")
 		return exitBlocked
 	}
 	if !utf8.Valid(body) {
 		inv.setErr("blocked", "not_text", "件不是文本")
 		fmt.Fprintf(stderr, "%s: 件不是 UTF-8 文本：%s ⇒ blame 不给结论（退码 %d）\n", progName, nrel, exitBlocked)
+		fmt.Fprintf(stderr, "下一步：zerg code find <正则>（先拿到真件与行号）\n")
 		return exitBlocked
 	}
 	text := strings.TrimSuffix(string(body), "\n")
@@ -2496,11 +2567,13 @@ func cmdCodeBlame(inv *invocation, stdout, stderr io.Writer) int {
 		if terr != nil {
 			inv.setErr("blocked", "tracked_face_unreadable", "取不到跟踪面")
 			fmt.Fprintf(stderr, "%s: 取不到 git 跟踪面（%v）⇒ 不给结论（退码 %d）\n", progName, terr, exitBlocked)
+			fmt.Fprintf(stderr, "下一步：zerg repo status（先看 git 面）\n")
 			return exitBlocked
 		}
 		if tracked {
 			inv.setErr("blocked", "tracked_face_unreadable", "取不到跟踪面")
 			fmt.Fprintf(stderr, "%s: git blame 跑不动（%v）%s ⇒ 不给结论（退码 %d）\n", progName, gerr, strings.TrimSpace(gitErrText), exitBlocked)
+			fmt.Fprintf(stderr, "下一步：zerg repo status（先看 git 面）\n")
 			return exitBlocked
 		}
 		hit.IsUncommitted = true
@@ -2510,6 +2583,7 @@ func cmdCodeBlame(inv *invocation, stdout, stderr io.Writer) int {
 		if !ok {
 			inv.setErr("blocked", "tracked_face_unreadable", "取不到跟踪面")
 			fmt.Fprintf(stderr, "%s: git blame 的输出认不出（%s 第 %d 行）⇒ 不给结论（退码 %d）\n", progName, nrel, n, exitBlocked)
+			fmt.Fprintf(stderr, "下一步：zerg repo status（先看 git 面）\n")
 			return exitBlocked
 		}
 		if codeBlameZeroSHA(sha) || author == "Not Committed Yet" {

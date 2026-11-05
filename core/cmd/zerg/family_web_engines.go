@@ -46,6 +46,7 @@ func cmdWebEngines(inv *invocation, stdout, stderr io.Writer) int {
 	if err != nil {
 		inv.setErr("blocked", "engines_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: **读不到引擎名册**（%v）⇒ 不给结论（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：`curl -sS -m 5 \"$ZERG_SEARXNG_URL/config\" | head -c 200` 看服务原样响应；连不上就 `%s doctor`（网络/主控）\n", progName)
 		return exitBlocked
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })

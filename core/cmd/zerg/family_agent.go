@@ -575,13 +575,18 @@ const (
 	agentEngineFieldInflight        = "inflight"
 	agentEngineFieldWatchdogVerdict = "watchdog_verdict"
 	agentEngineFieldLastOutputAgoS  = "last_output_ago_s"
+	// agentFieldMeasuredAt —— 读数时刻（ISO 8601 本地时区+偏移）· **不是**引擎启动时刻（与 uptime 两回事）。
+	agentFieldMeasuredAt = "measured_at"
 )
+
+func agentMeasuredAt() string { return time.Now().Format("2006-01-02T15:04:05-07:00") }
 
 // agentEnginesOptionalFields —— `agent engines --json` 的**可选字段层**（`optFields`）：登在出口
 // 白名单里、点得出来，但**不进** `agentEnginesFields` 那一份**冻结**的帮助 / 文档导出面字段表 ——
 // 与 `eggOptionalFields` / `code find` 的 `count` 同一体例（冻结表不动、可选只增）。
 var agentEnginesOptionalFields = []string{
 	agentEngineFieldInflight, agentEngineFieldWatchdogVerdict, agentEngineFieldLastOutputAgoS,
+	agentFieldMeasuredAt, // uptime 空 ⇒ 至少给出「何时读的」（不冒充引擎启动时刻）
 }
 
 // agentEnginesJSONFields —— `--json` 的**合法字段全集** = 冻结 `agentEnginesFields` ∪ 可选
@@ -676,9 +681,12 @@ func cmdAgentEngines(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
+	measuredAt := agentMeasuredAt()
 	rows := make([]map[string]string, 0, len(facts))
 	for _, f := range facts {
-		rows = append(rows, agentEngineRow(machine, f))
+		row := agentEngineRow(machine, f)
+		row[agentFieldMeasuredAt] = measuredAt
+		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
 		fmt.Fprintf(stderr, "%s: 子端 %s 报**没有在跑的引擎**（`/eggs` 里 `port>0` 的条目 0 条、`/status.port=0`）—— 这是**空结论**（退码 0），不是取不到\n",
@@ -686,8 +694,8 @@ func cmdAgentEngines(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "要测某枚：`%s agent bench %s --model <名>`；注册表清单：`%s agent registry %s --list`\n",
 			progName, machine, progName, machine)
 	} else {
-		fmt.Fprintf(stderr, "%s: agent engines %s · 子端回据（%s）里**在跑**的引擎 %d 枚\n", progName, machine, facts[0].Via, len(rows))
-		fmt.Fprintf(stderr, "口径：pid/端口/状态取自子端回据；**已跑时长这一格子端今天不跟踪引擎启动时刻 ⇒ 如实缺席**（不拿别的时间戳凑）\n")
+		fmt.Fprintf(stderr, "%s: agent engines %s · 子端回据（%s）里**在跑**的引擎 %d 枚 · 读数时刻 measured_at=%s\n", progName, machine, facts[0].Via, len(rows), measuredAt)
+		fmt.Fprintf(stderr, "口径：pid/端口/状态取自子端回据；**已跑时长这一格子端今天不跟踪引擎启动时刻 ⇒ 如实缺席**（不拿别的时间戳凑 —— 本面 measured_at 是**本命令读数时刻**，不是引擎启动时刻；`--json measured_at` 点得出来）\n")
 	}
 	return listCmd(inv, stdout, stderr, agentEnginesDisplay, rows)
 }
@@ -879,6 +887,7 @@ func cmdAgentSlots(inv *invocation, stdout, stderr io.Writer) int {
 			progName, agentChildBase(eng))
 		fmt.Fprintf(stderr, "原因: %v\n", err)
 		fmt.Fprintf(stderr, "error.kind=blocked · detail=engine_unreachable · retryable=true · remedy=fix_precondition\n")
+		fmt.Fprintf(stderr, "下一步：`%s agent engines %s` 核该引擎还在跑；要起就 `%s agent load %s <模型> --yes`，报话看 `%s agent logs %s`\n", progName, machine, progName, machine, progName, machine)
 		return exitBlocked
 	}
 	// ★ 2026-10-31（T-9）：引擎自报 `slots_kind=none` ⇒ 它**根本不提供槽位面**。
@@ -896,6 +905,7 @@ func cmdAgentSlots(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "引擎原样响应: %s\n", strings.TrimSpace(slotsBody))
 		fmt.Fprintf(stderr, "⇒ **不给结论**（退码 8）：本命令不猜槽位形状，引擎不吃 /slots 就如实说\n")
 		fmt.Fprintf(stderr, "error.kind=blocked · detail=engine_slots_http_%d · retryable=true · remedy=fix_precondition\n", slotsStatus)
+		fmt.Fprintf(stderr, "下一步：`%s agent engines %s` 看型号/版本（不吃 /slots 的引擎其 slots_kind 会标 none）；`%s agent logs %s` 读引擎侧原样报话\n", progName, machine, progName, machine)
 		return exitBlocked
 	}
 	// `/props` 的 total_slots（引擎自报；取不到 ⇒ 空，不编）。

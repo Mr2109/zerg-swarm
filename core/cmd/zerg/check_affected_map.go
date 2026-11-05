@@ -448,6 +448,49 @@ func (o afmJV) truthy() bool {
 	return false
 }
 
+// afmUndeclaredScripts —— 未声明脚本件（**现读**；emit 与棘轮 U1 共用同一把尺）。
+// scanGlobs = gate-coverage.config.json 的 scan.script_globs；declared = 表里 kind=literal 的条目。
+// ★ 抽成单点真源：两处各写一遍 glob 展开 ⇒ 棘轮与 emit 读数会分叉（且分叉时没人看得出）。
+func afmUndeclaredScripts(root string, scanGlobs []string, declared map[string]bool) []string {
+	out := []string{}
+	for _, g := range scanGlobs {
+		for _, p := range afmPyGlob(root, g) {
+			rel, err := filepath.Rel(root, p)
+			if err != nil {
+				continue
+			}
+			if afmSelfExcluded(rel) {
+				continue
+			}
+			if afmIsFile(filepath.Join(root, rel)) && !declared[rel] {
+				out = append(out, rel)
+			}
+		}
+	}
+	return out
+}
+
+// afmCoverageScriptGlobs —— 现读 scan.script_globs；读不到 / 形状不对 ⇒ false（调用方 fail-closed）。
+func afmCoverageScriptGlobs(root string) ([]string, bool) {
+	cov, err := afmLoadJSON(root, afmSrcCoverage)
+	if err != nil {
+		return nil, false
+	}
+	sc, ok := cov.get("scan")
+	if !ok || sc.kind != 'o' {
+		return nil, false
+	}
+	g, ok := sc.get("script_globs")
+	if !ok || g.kind != 'a' {
+		return nil, false
+	}
+	out := []string{}
+	for _, x := range g.arr {
+		out = append(out, x.pyStr())
+	}
+	return out, true
+}
+
 // ── py 谓词 / 文本面 ─────────────────────────────────────────────────
 func afmSelfExcluded(rel string) bool {
 	for _, f := range afmSelfExcludeFiles {
@@ -874,8 +917,30 @@ func afmShellWords(seg string) []string {
 	return out
 }
 
+// afmShellVars —— 变量名 ⇒ **可能取值集**（按赋值顺序累积 · 不是最后一次说了算）。
+//
+// 为什么是并集：真实门脚本同名变量会被反复赋值。all.sh 先 `GATES="${HERE}/precommit-gates.sh"`
+// （静态可解析），后面又有 `if [ "${UNITTEST}" = "1" ]; then GATES="${ZERG_ALLSH_GATES}"; fi`
+// （读环境 · 静态解析不出来）。取最后一值 ⇒ 真件被那一次「读环境」的赋值抹掉，一跳边又漏
+// —— 这正是 GAP-20261101-10 在真仓上首次实现仍「零收益」的原因。
+// 闭包要回答的是「这个变量**可能**指哪个件」，所以取并集；解析时逐值试，命中即收。
+type afmShellVars map[string][]string
+
+// set —— 记一次赋值（同值不重复；自引赋值 `X="${X}"` 不记，避免无谓自环）。
+func (v afmShellVars) set(name, val string) {
+	if val == "" || val == "$"+name || val == "${"+name+"}" {
+		return
+	}
+	for _, x := range v[name] {
+		if x == val {
+			return
+		}
+	}
+	v[name] = append(v[name], val)
+}
+
 // afmResolveExecTok —— 一个词 → 仓内相对脚本路径（只认仓根变量白名单 / 字面量赋值）。
-func afmResolveExecTok(tok string, vars map[string]string, depth int) (string, bool) {
+func afmResolveExecTok(tok string, vars afmShellVars, depth int) (string, bool) {
 	if depth > 4 {
 		return "", false
 	}
@@ -905,21 +970,23 @@ func afmResolveExecTok(tok string, vars map[string]string, depth int) (string, b
 		}
 		return "", false
 	}
-	if v, ok := vars[name]; ok && v != "" && v != "$"+name && v != "${"+name+"}" {
-		if r, okr := afmResolveExecTok(v+rest, vars, depth+1); okr {
-			return r, true
+	if vs, ok := vars[name]; ok {
+		for _, v := range vs {
+			if r, okr := afmResolveExecTok(v+rest, vars, depth+1); okr {
+				return r, true
+			}
 		}
 	}
 	return "", false
 }
 
 // afmSegExecScripts —— 段内「命令位」的脚本（1 段至多 1 个：命令词只有一个）。
-func afmSegExecScripts(seg string, vars map[string]string) []string {
+func afmSegExecScripts(seg string, vars afmShellVars) []string {
 	toks := afmShellWords(seg)
 	i := 0
 	for i < len(toks) {
 		if m := afmReAssign.FindStringSubmatch(toks[i]); m != nil {
-			vars[m[1]] = m[2] // `local gate="${root}/scripts/…"` 这类字面/可变前缀赋值
+			vars.set(m[1], m[2]) // `local gate="${root}/scripts/…"` 这类字面/可变前缀赋值（并集累积）
 			i++
 			continue
 		}
@@ -949,11 +1016,43 @@ func afmSegExecScripts(seg string, vars map[string]string) []string {
 }
 
 // afmExecScripts —— 文本里**可执行位**的仓内脚本（去重、有序）。✗ 不收注释/数据串里的名字。
-func afmExecScripts(text string) []string {
-	vars := map[string]string{}
+func afmExecScripts(text string) []string { return afmExecScriptsIn(text, "") }
+
+// afmExecScriptsIn —— 同上，但知道「这段文本是哪份脚本」。脚本内委派的惯用式是
+//
+//	HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+//	GATES="${HERE}/precommit-gates.sh"
+//	bash "${GATES}"
+//
+// 不认 `HERE` 就一条边都收不到 —— 这正是 GAP-20261101-10 的实测病根：`all.sh` 一跳之后
+// 的脚本（precommit-gates.sh / real-gates.sh）全不在受影响面。★ 只认「dirname ＋ BASH_SOURCE」
+// 这一个惯用式；其余 `$( … )` 赋值照旧**不解析**（✗ 猜路径：猜错比漏报更坏 —— 漏报有账，猜错没有）。
+func afmExecScriptsIn(text, self string) []string {
+	scan := text
+	vars := afmShellVars{}
+	if self != "" {
+		dir := filepath.ToSlash(filepath.Dir(self))
+		if dir == "." {
+			dir = ""
+		}
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			m := afmReAssign.FindStringSubmatch(strings.TrimSpace(afmStripShellComment(line)))
+			if m == nil {
+				continue
+			}
+			if strings.Contains(m[2], "BASH_SOURCE") && strings.Contains(m[2], "dirname") {
+				vars.set(m[1], dir)
+				// ★ 整行抹掉：`afmShellSegs` 会把 `$( … )` 拆成片段，`HERE="` 那一片
+				//   经 afmReAssign 变成 `HERE=`（空值）⇒ 刚种下的目录被清空，边又没了。
+				lines[i] = ""
+			}
+		}
+		scan = strings.Join(lines, "\n")
+	}
 	seen := map[string]bool{}
 	out := []string{}
-	for _, seg := range afmShellSegs(text) {
+	for _, seg := range afmShellSegs(scan) {
 		for _, p := range afmSegExecScripts(seg, vars) {
 			if !seen[p] {
 				seen[p] = true
@@ -1167,7 +1266,7 @@ func afmSegRuntime(toks []string) string {
 				}
 				continue
 			}
-			if p, ok := afmResolveExecTok(t, map[string]string{}, 0); ok {
+			if p, ok := afmResolveExecTok(t, afmShellVars{}, 0); ok {
 				return base + " " + p
 			}
 			if afmReScript.FindString(t) == t || strings.Contains(t, "/") ||
@@ -1427,15 +1526,62 @@ func afmClosureExecFingerprintLines(edges []afmClosureExecEdge, rejected []strin
 	return append(out, rej...)
 }
 
+// afmImplSteps —— closure:1/closure_cli:1 边集 ⇒ 「实现件 ⇒ 走到它的步」表。
+//
+// 这是脚本闭包的第二类源（GAP-20261101-10）：步命令没直接执行这个脚本，但它**是**该步
+// 经 gate id / CLI 派发到达的实现件 —— 那它就是本步真正的脚本面，它再执行的下一层
+// （只一跳）同样要带本步。✗ 只认「命令位执行」会漏掉整类 CLI 派发的门（`zerg gate check all`
+// ⇒ all.sh ⇒ precommit-gates.sh 就是这条）。
+func afmImplSteps(es []afmClosureEdge) map[string][]string {
+	m := map[string][]string{}
+	for _, e := range es {
+		if e.impl == "" || e.step == "" {
+			continue
+		}
+		dup := false
+		for _, x := range m[e.impl] {
+			if x == e.step {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			m[e.impl] = append(m[e.impl], e.step)
+		}
+	}
+	return m
+}
+
 // afmDeriveClosureExecEdges —— 一跳「可执行位」边 + 被否诊断账 + 「未展开」诊断。
 //
 // looseByScript: 旧口径的「步命令按名点到」表 —— **只用来算 rejected 差额**，
 // ✗ 不作源（那正是 R3 要修的病：查询参数/数据串里的名字会白送一整片影响面）。
-func afmDeriveClosureExecEdges(root string, steps []afmStep, looseByScript map[string][]string) ([]afmClosureExecEdge, []string, []string) {
+//
+// extra（可变参数 · GAP-20261101-10）：除「步命令**直接执行**的脚本」之外，还要并进来的
+// **源 ⇒ 步** 表。真仓的 `all.sh` 就是这条路：门㊹ 的步是 `zerg gate check all`（CLI 派发），
+// all.sh 从未出现在命令位，但它委派的 precommit-gates.sh / real-gates.sh 才是真正的受影响件。
+// 少了这一路，本函数在**真仓上收益恒为零**（只在合成夹具里绿）—— 假绿。
+func afmDeriveClosureExecEdges(root string, steps []afmStep, looseByScript map[string][]string, extra ...map[string][]string) ([]afmClosureExecEdge, []string, []string) {
 	stepsOf := map[string][]string{}
 	for _, st := range steps {
 		for _, a := range afmExecScripts(st.cmd) {
 			stepsOf[a] = append(stepsOf[a], st.name)
+		}
+	}
+	for _, m := range extra {
+		for sc, sts := range m {
+			for _, st := range sts {
+				dup := false
+				for _, x := range stepsOf[sc] {
+					if x == st {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					stepsOf[sc] = append(stepsOf[sc], st)
+				}
+			}
 		}
 	}
 	keys := make([]string, 0, len(stepsOf))
@@ -1462,7 +1608,7 @@ func afmDeriveClosureExecEdges(root string, steps []afmStep, looseByScript map[s
 			continue
 		}
 		tg := map[string]bool{}
-		for _, b := range afmExecScripts(text) {
+		for _, b := range afmExecScriptsIn(text, a) {
 			if b == a || !afmIsFile(filepath.Join(root, b)) {
 				continue
 			}
@@ -2669,7 +2815,7 @@ func afmBuildMapErr(root string) (afmJV, error) {
 	// 源 = 该 step **自己的**命令串在可执行位点到的脚本（✗ 查询参数 / ✗ 数据串 / ✗ 并全族 face）。
 	// B **不必**自己被任何步点到 —— 那正是漏报面。
 	// ★ 排在 closure:1 之后：新边 ✗ 不许把某步「提前算成有入边」而吞掉它本该有的 closure:1 边。
-	ceEdges, ceRejected, ceUnexpanded := afmDeriveClosureExecEdges(root, steps, byScript)
+	ceEdges, ceRejected, ceUnexpanded := afmDeriveClosureExecEdges(root, steps, byScript, afmImplSteps(allClosures))
 	ceByImpl := map[string][]string{}
 	ceOrder := []string{}
 	for _, e := range ceEdges {
@@ -2708,14 +2854,18 @@ func afmBuildMapErr(root string) (afmJV, error) {
 	for _, k := range kept {
 		e := merged[k]
 		// ★ affects/2（GAP-20261101-10）：steps 由字符串数组升为对象数组 ——
-		//   每格带 via（怎么被牵进来的）＋ outputs/runtime（该步的产出件与外部输入）。
+		//   每格带 key（件＋步 的行身份）＋ via（怎么被牵进来的）＋ outputs/runtime/env
+		//   （该步的产出件 / 执行体 / 外部环境输入）。
 		//   via：direct = 现规则直接点到（面前缀/按名点到脚本/覆盖面/命令面真源）；
 		//        closure:1 = 无入边步的机械推导（步命令 gate id → inproc 入口 → 实现件），
-		//        后者另带 via_rule 写清这条边是怎么推出来的（✗ 只给个 via 值等于让人猜）。
-		//   outputs/runtime = 该步命令原文**现读**抽出的产物件与执行体（GAP-20261101-10）：
+		//        closure_exec:1 = 脚本可执行位的一跳引用，
+		//        后两类另带 via_rule 写清这条边是怎么推出来的（✗ 只给个 via 值等于让人猜）。
+		//   outputs/runtime/env = 该步命令原文**现读**抽出的产物件、执行体与环境面（GAP-20261101-10）：
 		//   outputs 认 `>`/`>>`/`--outdir`/`--out-dir`/`--out`/`--output`/`-o`（`/dev/null`
-		//   一类不算产物）；runtime 认 go/cargo/zerg/bash/python3/node 一类执行体（多体多值）。
-		//   抽不到就空数组 —— ✗ 不许猜一个值充数；空的原因由 `_step_io` 分类计数交代。
+		//   一类不算产物）；runtime 认 go/cargo/zerg/bash/python3/node 一类执行体（多体多值）；
+		//   env 认 `${VAR}`/`$VAR` 与命令位 `FOO=bar` 前缀（仓根白名单与位置参数除外）。
+		//   抽不到就空数组 —— ✗ 不许猜一个值充数；空数组 = 已声明的事实（缺键才是「未声明」，
+		//   由 `--check` ⑤ 格逐格点名）。
 		stepsJV := make([]afmJV, 0, len(e.steps))
 		for _, st := range e.steps {
 			via, okv := viaBy[e.pattern+"\x00"+st]
@@ -2724,6 +2874,7 @@ func afmBuildMapErr(root string) (afmJV, error) {
 			}
 			sio := stepIO[st]
 			kvs := []afmKP{
+				{afmK("key"), afmStr(afmStepKey(e.pattern, st))},
 				{afmK("step"), afmStr(st)},
 				{afmK("via"), afmStr(via)},
 			}
@@ -2733,6 +2884,7 @@ func afmBuildMapErr(root string) (afmJV, error) {
 			kvs = append(kvs,
 				afmKP{afmK("outputs"), afmStrArr(sio.outputs)},
 				afmKP{afmK("runtime"), afmStrArr(sio.runtime)},
+				afmKP{afmK("env"), afmStrArr(sio.env)},
 			)
 			stepsJV = append(stepsJV, afmObj(kvs...))
 		}
@@ -2757,21 +2909,7 @@ func afmBuildMapErr(root string) (afmJV, error) {
 			}
 		}
 	}
-	undeclared := []string{}
-	for _, g := range scanGlobs {
-		for _, p := range afmPyGlob(root, g) {
-			rel, err := filepath.Rel(root, p)
-			if err != nil {
-				continue
-			}
-			if afmSelfExcluded(rel) {
-				continue
-			}
-			if afmIsFile(filepath.Join(root, rel)) && !declared[rel] {
-				undeclared = append(undeclared, rel)
-			}
-		}
-	}
+	undeclared := afmUndeclaredScripts(root, scanGlobs, declared)
 	sample := undeclared
 	if len(sample) > 20 {
 		sample = sample[:20]
@@ -2808,12 +2946,12 @@ func afmBuildMapErr(root string) (afmJV, error) {
 		head = afmStr(h)
 	}
 	return afmObj(
-		afmKP{afmK("schema"), afmStr("affected-map/2")},
+		afmKP{afmK("schema"), afmStr("affects/2")},
 		afmKP{afmK("_口径"), afmStr("声明表（件→步/面 映射真源）· 由 `zerg gate check check-affected-map --emit` " +
 			"**现读生成**（A 步表 ＋ B gate-coverage.config.json ＋ C newcmd-paths-baseline.json ＋ " +
 			"D 步命令里的 gate id → gate_inproc_table.go → 实现件〔closure:1〕＋ " +
 			"E 步命令**可执行位**执行脚本 → 该脚本**可执行位**一跳引用〔closure_exec:1〕＋ " +
-			"F 步命令原文现抽 outputs/runtime/env〔GAP-20261101-10〕）· " +
+			"F 步命令原文现抽 outputs/runtime/env ＋ 每步 key〔GAP-20261101-10〕）· " +
 			"✗ 手敲。未声明件按已拍「默认每轮都跑」处置（本表 files 未覆盖者即未声明）。")},
 		afmKP{afmK("source_head"), head},
 		afmKP{afmK("input_fingerprint"), afmStr(afmFingerprint(root, steps, cov, newcmd,
@@ -2905,6 +3043,63 @@ func afmBuildMapErr(root string) (afmJV, error) {
 		afmKP{afmK("dropped_ghosts"), afmStrArr(dropped)},
 		afmKP{afmK("_dropped_ghosts_note"), afmStr("现读来源点到、但盘上查无的件（✗ 不当声明 ⇒ 不冒「表里有件盘上无」）。")},
 	), nil
+}
+
+// afmStepKey —— `affects/2` 的 per-step key：同一件在不同条目下可能点到同名步
+// （`scripts/gates/x.sh` 与 `core/**` 都可能带 `gofmt` 那一步），行身份不能只靠步名。
+// 取值 = sha256("affects/2\0" + pattern + "\0" + step) 前 16 位：**内容相对**（✗ 不含 HEAD），
+// 同一 (pattern, step) 恒同、不同对恒不同 —— 下游按 key 去重/回指不会串行。
+func afmStepKey(pattern, step string) string {
+	sum := sha256.Sum256([]byte("affects/2\x00" + pattern + "\x00" + step))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// afmStepDeclGaps —— `affects/2` 每步四键（key/outputs/runtime/env）必须在场。
+//
+// 为什么缺键要**明说「未声明」**而不是读成空数组：空数组是**已声明的事实**（该步命令里
+// 真没有产物/真不吃 env），缺键是**没声明**（旧表 / 手改表 / 生成器降级）。两者混为一谈
+// ⇒ 下游「这一步没有外部输入」是**凭空来的结论** = 假绿。所以这里逐格点名，rc 走 1。
+func afmStepDeclGaps(mp afmJV) ([]string, int) {
+	gaps := []string{}
+	total := 0
+	fv, okf := mp.get(afmK("files"))
+	if !okf || fv.kind != 'a' {
+		return gaps, total
+	}
+	for _, e := range fv.arr {
+		pat := ""
+		if pv, okp := e.get(afmK("pattern")); okp {
+			pat = pv.pyStr()
+		}
+		sv, oks := e.get(afmK("steps"))
+		if !oks || sv.kind != 'a' {
+			continue
+		}
+		for i, s := range sv.arr {
+			total++
+			nm := ""
+			if s.kind != 'o' {
+				gaps = append(gaps, fmt.Sprintf(
+					"files[%s].steps[%d] 是裸串 ⇒ 无 key/outputs/runtime/env 四键 = **未声明**（affects/1 旧形，✗ 不读作「无 I/O」）", pat, i))
+				continue
+			}
+			if v, okv := s.get(afmK("step")); okv {
+				nm = v.pyStr()
+			}
+			miss := []string{}
+			for _, k := range []string{afmK("key"), afmK("outputs"), afmK("runtime"), afmK("env")} {
+				if _, ok := s.get(k); !ok {
+					miss = append(miss, "`"+k+"`")
+				}
+			}
+			if len(miss) > 0 {
+				gaps = append(gaps, fmt.Sprintf(
+					"files[%s].steps[%d] 步「%s」缺 %s 键 ⇒ **未声明**（✗ 不读作空数组 = 「该步没有这类输入」）",
+					pat, i, nm, strings.Join(miss, "、")))
+			}
+		}
+	}
+	return gaps, total
 }
 
 // afmBuildMap —— bool 壳（`--check` ④/④′ 只要「取没取到」；失败档见 afmBuildMapErr）。
@@ -3734,6 +3929,25 @@ func afmCmdCheck(stdout io.Writer, root, mapPath string) int {
 	if ftRC == 4 {
 		fmt.Fprintf(stdout, "      ⇒ 修法同 ④：`check-affected-map --emit` 重生成（✗ 手改正文 = 伪造 provenance）\n")
 	}
+	// ★ ⑤ 步声明完整性（affects/2 · GAP-20261101-10）：每步四键必须在场。
+	//   缺键 = **未声明**，与「空数组 = 已声明的事实」是两件事 —— 把缺键读成空数组，
+	//   下游「这一步没有产物/env 输入」就是凭空来的结论 = 假绿。
+	declGaps, declTotal := afmStepDeclGaps(mp)
+	declWord := "绿"
+	if len(declGaps) > 0 {
+		declWord = "红"
+	}
+	fmt.Fprintf(stdout, "  ⑤ 步声明（每步 key/outputs/runtime/env 四键必须在场 · 缺键 ⇒ **未声明**）：%s · %d 步 / %d 处未声明\n",
+		declWord, declTotal, len(declGaps))
+	for _, g := range afmHead(declGaps, 10) {
+		fmt.Fprintf(stdout, "      - %s\n", g)
+	}
+	if len(declGaps) > 10 {
+		fmt.Fprintf(stdout, "      …（另有 %d 处未声明未展示）\n", len(declGaps)-10)
+	}
+	if len(declGaps) > 0 {
+		fmt.Fprintf(stdout, "      ⇒ 修法：`check-affected-map --emit` 重生成（旧表/手改表 ≠ 声明齐）\n")
+	}
 	// ★ 五格**分列各算**（✗ 不混同一 rc）：优先级 2 > 4(指纹) > 3 > 1 > 4(全文)（见设计稿 §2.4 / A-3 §三）：
 	//   2 = 判不了（no conclusion）不许被红盖成「有结论」；4(指纹) = 表整体不是这份输入的产物（根因，
 	//   先顶出来，人才会去重跑 emit 而不是手改 faces）；3 = 表内容与步表漂移（既有语义不变）；
@@ -3751,10 +3965,12 @@ func afmCmdCheck(stdout io.Writer, root, mapPath string) int {
 		outRC = 3
 	case fpRC == 1:
 		outRC = 1
+	case len(declGaps) > 0:
+		outRC = 1
 	case ftRC == 4 && rc == 0:
 		outRC = 4
 	}
-	fmt.Fprintf(stdout, "  rc=%d（0 读回成功 · 1 悬空声明/缺读数 · 3 步面漂移 · "+
+	fmt.Fprintf(stdout, "  rc=%d（0 读回成功 · 1 悬空声明/缺读数/步声明缺键 · 3 步面漂移 · "+
 		"4 表不是现读输入的产物（指纹 ④ / 正文 ④′ 任一 · 同码同修法）· 2 判不了）\n", outRC)
 	return outRC
 }
@@ -4434,6 +4650,12 @@ func checkAffectedMapGateMain(stdout, stderr io.Writer, argv []string) int {
 		if err := os.WriteFile(out, []byte(text), 0o644); err != nil {
 			fmt.Fprintf(stderr, "%s: error: %s\n", afmProg, err.Error())
 			return 1
+		}
+		// ★ 棘轮随动（GAP-20261101-11）：重生成后按现读**收紧**基线（只许变好）。
+		if trc, tmsg := afmRatchetTighten(root, mp); trc != 0 {
+			fmt.Fprintf(stderr, "%s\n", tmsg)
+		} else if tmsg != "" {
+			fmt.Fprintf(stdout, "%s\n", tmsg)
 		}
 		fv, _ := mp.get("files")
 		uv, _ := mp.get("undeclared")

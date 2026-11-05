@@ -323,6 +323,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		sign.One(sign.Resolve(signOn, tmpdir, logf), filepath.Join(root, "bin", "zerg-agentd"), logf)
 		fmt.Fprintln(stdout, "✅ 构建完成（--only-agentd：只写 bin/zerg-agentd；bin/zerg-core / bin/zerg / build-info.json 一个字节未动）")
 		fmt.Fprintf(stdout, "   %-14s %d 字节\n", "zerg-agentd", sizeOf(filepath.Join(root, "bin", "zerg-agentd")))
+		printAgentdSwapHint(stdout)
 		return 0
 	}
 
@@ -407,6 +408,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			[]string{"-trimpath", "-buildvcs=false", "-tags", gotags, "-ldflags", agentLDFLAGS, "-o", filepath.Join(root, "bin", "zerg-agentd"), "./cmd/zerg-agentd"}); rc != 0 {
 			return rc
 		}
+		printAgentdSwapHint(stdout)
 		fmt.Fprintln(stdout, "→ 跨架构件 zerg-agentd-linux-amd64（linux/amd64）")
 		if rc := goBuild(filepath.Join(root, "agent"),
 			[]string{"-trimpath", "-buildvcs=false", "-tags", gotags, "-ldflags", agentLDFLAGS, "-o", filepath.Join(root, "bin", "zerg-agentd-linux-amd64"), "./cmd/zerg-agentd"},
@@ -1114,4 +1116,16 @@ func cocoonDocsPlan(withCocoons bool, osName, arch, dir string, hasGo bool) (boo
 		return false, "PATH 里没有 go"
 	}
 	return true, ""
+}
+
+// printAgentdSwapHint —— 换件面提示（2026-11-06）。
+// 换完 bin/zerg-agentd，**活进程仍是旧件**：本档只落盘、不替你重启（「换件必须重启 agentd」这条不变）。
+// 重启期的引擎不再静默丢失：agentd 退出前把在跑引擎（model id ＋ 端口 ＋ 真 argv）记进
+// engine-resume.json，新进程 Ready 后自动重新驻留；续驻不成会明写 `zerg model start <id>`。
+// 判据一律看命令面：`zerg agent engines <机器名>`（不是本行的成功字样）。
+func printAgentdSwapHint(stdout io.Writer) {
+	fmt.Fprintln(stdout, "→ 换件已落盘；活进程仍是旧件 ⇒ 重启托管才生效（本档不替你重启）")
+	fmt.Fprintln(stdout, "   launchctl kickstart -k gui/$(id -u)/com.zerg.agent-<机器名>   # 例：机名 node-a ⇒ com.zerg.agent-node-a")
+	fmt.Fprintln(stdout, "   重启前在跑的引擎会被记下并在新进程里自动续驻；续驻不成的行会明写「已卸载：<id>，请跑 zerg model start <id>」")
+	fmt.Fprintln(stdout, "   判据：zerg agent engines <机器名>（重启前后对一眼，不是看本行的成功字样）")
 }

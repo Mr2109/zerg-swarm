@@ -232,3 +232,76 @@ func TestFamilyOpenCounts_WriteFaceGateIsRealBehaviour(t *testing.T) {
 		t.Errorf("第二次现跑 rc=%d（两跑必须一致 —— 执行前判那一档无状态）", rc)
 	}
 }
+
+// ── P84 · 族页「前置：…」一行 ────────────────────────────────────────────────
+// 病：族页只列动作、不说到那一步之前要先做什么（`egg` 先体检 / `task done` 先有现态 /
+// `code show` 三形态易混）⇒ 新人不知道入口顺序。判据三件：
+// ① 每一族首屏**第 2 行**必是 `前置：…`（无前置的族明写「前置：无」—— ✗ 省行，机检靠这一条）；
+// ② 随机 3 族（定种子 LCG ⇒ 可复现，✗ 手挑）首屏确实含「前置：」；
+// ③ 登记族点的前置动作必须**真在该族**（`egg doctor`/`task show`/`gap ls`/`code show`/`chat new`）——
+// ✗ 印一个不存在的动作（照直觉写的 `egg bind` 现读就没有）。
+func familyHelpPageForTest(t *testing.T, family string) string {
+	t.Helper()
+	var out, errb strings.Builder
+	if rc := run([]string{"help", family}, &out, &errb); rc != 0 {
+		t.Fatalf("`zerg help %s` 要退 0，得到 %d · stderr=%q", family, rc, errb.String())
+	}
+	return out.String()
+}
+
+func TestHelpPrereq_EveryFamilyHasFirstScreenLine(t *testing.T) {
+	var fams []string
+	seen := map[string]bool{}
+	for _, c := range catalog() {
+		if len(c.path) > 0 && !seen[c.path[0]] {
+			seen[c.path[0]] = true
+			fams = append(fams, c.path[0])
+		}
+	}
+	if len(fams) < 3 {
+		t.Fatalf("命令树里族数 %d < 3 ⇒ 判不了「随机 3 族」", len(fams))
+	}
+	// 只认**真出族页**的族名：`config` 之类同名 help 主题走主题页（不归本判据，且它属 help-shape 冻结面）
+	famPages := 0
+	for _, f := range fams {
+		l := strings.SplitN(familyHelpPageForTest(t, f), "\n", 3)
+		if len(l) < 1 || !strings.HasPrefix(l[0], "zerg "+f+" —— 族级用法") {
+			continue // 主题页 / 无此族 —— 不是族页
+		}
+		famPages++
+		if len(l) < 2 || !strings.HasPrefix(l[1], "前置：") {
+			t.Fatalf("`zerg help %s` 首屏第 2 行该是「前置：…」（无前置写「前置：无」），得到 %q", f, l)
+		}
+	}
+	if famPages < 30 {
+		t.Fatalf("真正出族页的族名只数到 %d 个（< 30）⇒ 枚举口径坏了，判据在空转", famPages)
+	}
+	// ② 随机 3 族：定种子 LCG（可复现），不手挑
+	seed := uint32(20261106)
+	picks := map[string]bool{}
+	for len(picks) < 3 {
+		seed = seed*1103515245 + 12345
+		picks[fams[int(seed%uint32(len(fams)))]] = true
+	}
+	for f := range picks {
+		if page := familyHelpPageForTest(t, f); !strings.Contains(page, "\n前置：") {
+			t.Errorf("抽中的族 `%s` 首屏没有「前置：」行：%q", f, page)
+		}
+	}
+	// ③ 登记族的前置动作真在该族（现算核对过；印不存在的动作 ⇒ 红）
+	for fam, acts := range map[string][]string{
+		"egg": {"doctor", "info"}, "task": {"show"}, "gap": {"ls"}, "code": {"show"}, "chat": {"new"},
+	} {
+		page := familyHelpPageForTest(t, fam)
+		for _, a := range acts {
+			if !strings.Contains(page, "`zerg "+fam+" "+a+"`") {
+				t.Errorf("`zerg help %s` 前置行该点 `zerg %s %s`（该动作真在该族），首屏=%q",
+					fam, fam, a, strings.SplitN(page, "\n", 2)[0])
+			}
+		}
+	}
+	// ④ 无前置的族：逐字「前置：无」，不许省行
+	if l := strings.SplitN(familyHelpPageForTest(t, "gate"), "\n", 3); len(l) < 2 || l[1] != "前置：无" {
+		t.Errorf("`zerg help gate`（不在前置表里）第 2 行该是「前置：无」，得到 %q", l)
+	}
+}
