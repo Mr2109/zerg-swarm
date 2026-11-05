@@ -103,5 +103,63 @@ func cmdtable_approve() []*command {
 			endpoint: "",
 			run:      cmdApproveWaiver,
 		},
+		// ---- L1-T4：意图件签/验 两条（`approve plan` / `approve verify-plan`）----
+		// 逐条写成字面量（✗ 用 append/辅助函数）：门73 的静态读面只认 `return []*command{…}` 里的字面量块。
+		{
+			path:     []string{"approve", "plan"},
+			kind:     "ApprovalPlanSign",
+			summary:  "签一枚意图件：复算陈述摘要 ⇒ 交签名进程签 DSSE 信封（主 CLI 不取 seed）⇒ 落 <状态目录>/approvals/<plan_id>.sig ＋ 批块回写件 · 蛋不能自签",
+			usage:    "zerg approve plan <意图件> [--by <人名>] [--json <字段>] [--dry-run | --yes]",
+			arity:    "any",
+			args:     []string{"意图件"},
+			fields:   []string{"plan_id", "plan_path", "plan_digest", "sig_path", "by", "status"},
+			danger:   &dangerSpec{dangerD2, "意图件", "签一枚意图件并回写批块（批件落状态目录 · 不可静默）—— **蛋不能自签**（$ZERG_SUBAGENT_SESSION 非空 ⇒ 2）", "L1-T4 · 同族先例 approve signoff（D2）", false, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "",
+			run:      cmdApprovePlan,
+		},
+		{
+			path:     []string{"approve", "verify-plan"},
+			kind:     "ApprovalPlanVerify",
+			summary:  "复验一枚已签意图件：件与批件两件对拍（陈述摘要 / 白名单 / 时效 / 次数）—— 只读，验过 rc=0",
+			usage:    "zerg approve verify-plan <意图件> [--sig <批件>] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"意图件"},
+			fields:   []string{"plan_id", "plan_path", "sig_path", "status", "by", "fpr", "statement_sha256", "expires_at", "max_runs", "runs"},
+			opened:   true,
+			endpoint: "",
+			run:      cmdApproveVerifyPlan,
+		},
+		// —— signer 族（L1-T2：审批密钥 · seed 锁在钥匙串 · 主 CLI 只持公钥）——
+		// 逐条写成字面量（✗ 用 append/辅助函数）：门73 的静态读面只认 `return []*command{…}` 里的字面量块。
+		{
+			path:    []string{"signer", "keygen"},
+			kind:    "SignerKeygen",
+			summary: "生成审批签名者：ed25519 seed 入钥匙串（受信于 /usr/bin/security 与签名进程），公钥落 ~/.zerg/approval.pub（✗ 不打印 seed）· `--force` 才换钥",
+			usage:   "zerg signer keygen [--by <人名>] [--force] [--json <字段>] [--dry-run | --yes]",
+			fields:  []string{"fpr", "store", "pub_path", "helper"},
+			arity:   "none",
+			opened:  true,
+			run:     cmdSigner,
+		},
+		{
+			path:    []string{"signer", "show-signer"},
+			kind:    "SignerShow",
+			summary: "看签名者：读公钥件出 FPR（公钥件缺 / 与重算不符 ⇒ rc=2）· 顺带说清私钥在哪、签名进程在不在",
+			usage:   "zerg signer show-signer [--json <字段>]",
+			fields:  []string{"fpr", "store", "pub_path", "helper", "helper_present"},
+			arity:   "none",
+			run:     cmdSigner,
+		},
+		{
+			path:    []string{"signer", "sign"},
+			kind:    "SignerSign",
+			summary: "签一枚 DSSE 信封（转调签名进程 zerg-approve：主 CLI 不取 seed、不签名；签名进程不在 ⇒ rc=8 BLOCKED）",
+			usage:   "zerg signer sign <件>",
+			arity:   "any",
+			args:    []string{"待签件（仓内/仓外路径都收）"},
+			opened:  true,
+			run:     cmdSigner,
+		},
 	}
 }

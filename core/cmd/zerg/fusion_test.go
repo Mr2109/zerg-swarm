@@ -513,15 +513,25 @@ func firstLine(s string) string {
 var (
 	planDigestRe = regexp.MustCompile(`"plan_digest":"([0-9a-f]*)"`)
 	planIDRe     = regexp.MustCompile(`"plan_id":"(PLAN-[0-9a-f]*)"`)
+	// 批块（`approval`）在规范字节里是**一个扁平对象**（批的十格没有嵌套）⇒ 整块可正则剥掉。
+	// `planDigestOf` 同样剥批块再算（L1-T4）⇒ 本助手要与产侧**同一口径**，否则改件后
+	// 复算出来的摘要与 `apply` 的 L1 复算对不上、测试会假卡在 plan_digest_mismatch。
+	approvalBlockRe = regexp.MustCompile(`,?"approval":\{[^}]*\}`)
 )
 
 // rewritePlanDigest 改过件正文之后**复算摘要**（与 `plan` 同法：把 plan_id 与 plan_digest
-// 两格都清空再对整份包封求 sha256），这样能让 apply 走到后面的层，而不是一律卡在摘要不符上。
+// 两格都清空、并剥掉批块，再对整份包封求 sha256），这样能让 apply 走到后面的层，
+// 而不是一律卡在摘要不符上。★ 批块只从**参与摘要的那一份字节**里剥 —— 落盘件仍带批块
+// （与产侧「写回批块但摘要不含它」同形）。
 func rewritePlanDigest(t *testing.T, body string) string {
 	t.Helper()
 	blanked := planIDRe.ReplaceAllString(body, `"plan_id":""`)
 	blanked = planDigestRe.ReplaceAllString(blanked, `"plan_digest":""`)
-	sum := sha256.Sum256([]byte(blanked))
+	stripped := approvalBlockRe.ReplaceAllString(blanked, "")
+	if stripped != blanked && !json.Valid([]byte(stripped)) {
+		t.Fatalf("剥批块后不是合法 JSON ⇒ 正则与规范字节漂了：%s", firstLine(stripped))
+	}
+	sum := sha256.Sum256([]byte(stripped))
 	newDigest := hex.EncodeToString(sum[:])
 	out := planIDRe.ReplaceAllString(body, `"plan_id":"PLAN-`+newDigest[:12]+`"`)
 	out = planDigestRe.ReplaceAllString(out, `"plan_digest":"`+newDigest+`"`)

@@ -121,6 +121,7 @@ var gateCheckGoEntry = map[string]func(stdout, stderr io.Writer, argv []string) 
 	"check-password-argv":                   checkPasswordArgvGateMain,
 	"check-pending-decisions":               checkPendingDecisionsGateMain,
 	"check-placeholder-residue":             checkPlaceholderResidueGateMain,
+	"check-plan-bindings":                   planBindingGateMain,
 	"check-private-path-forms":              privatePathFormsGateMain,
 	"check-public-ci-green":                 cicgGateMain,
 	"check-public-face-anchor":              checkPublicFaceAnchorGateMain,

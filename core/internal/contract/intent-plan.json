@@ -14,6 +14,9 @@
     "evidence": "F7"
   },
   "extra_fields": ["plan_id", "plan_digest", "approval", "status"],
+  "approval_fields": ["status", "statement_sha256", "fpr", "scope", "issued_at", "expires_at", "max_runs", "runs"],
+  "approval_statuses": ["none", "approved", "expired", "consumed"],
+  "approval_rule": "approval 是**包封里的附加段**（✗ 不动 F1–F7）：`status` 为判头，缺 `status` 或缺整个 `approval` 键 ⇒ 一律读作「未批」（老件读得进 · 退码 0 · ✗ 报错）；`dry_run`/`by` 为旧档兼容两格。",
   "target_kinds": ["model", "agent", "core", "task"],
   "actions": ["model.start", "model.stop", "agent.load", "agent.unload", "core.reload"],
   "statuses": ["proposed", "approved", "superseded", "applied"],

@@ -32,7 +32,8 @@
 // 两枚 sha **都是当趟实测值**：`before_sha256` = 回退前现盘（= 上一笔写的 `after`）、
 // `after_sha256` = 回退后现盘（= 上一笔写的 `before`）—— 写后读回核过才落行。
 // 另记**回指**：`source_event` / `source_at` / `source_before_sha256`（退的是哪一行、退到哪个指纹）
-// 与 `content_path`（内容取自哪一枚退点件）。★ 不复用 `editAuditLine`（那是既有格式 ⇒ **不动**），
+// 与 `content_path`（内容取自哪一枚退点件）。
+// ★ 计划绑定（L1-T5b）：`plan_id,omitempty` —— 取值与 `fs write` / `dev edit` 同一函数 `planTraceID`（`--plan` 优先 · 缺则 `$ZERG_PLAN_ID`）；没有计划 ⇒ 键不出现（老记录形状逐字不变）。★ 不复用 `editAuditLine`（那是既有格式 ⇒ **不动**），
 // 照 `fs_file_written` / `gap_ledger_written` / `approve_signed` 的先例**只增自己的键**。
 //
 // ★ 次序与 `dev edit` 的差别（**有意的**，理由逐条）：`dev edit` 是「审计先落盘 → 再写件」；
@@ -86,6 +87,7 @@ type devRollbackAuditLine struct {
 	By           string `json:"by"`
 	Actor        string `json:"actor,omitempty"`
 	Session      string `json:"session,omitempty"`
+	PlanID       string `json:"plan_id,omitempty"`
 	AuditPath    string `json:"audit_path"`
 }
 
@@ -405,6 +407,8 @@ func cmdDevRollback(inv *invocation, stdout, stderr io.Writer) int {
 	// 计划面（干跑 / 缺 --yes）：零副作用 —— 不建目录、不落审计、不碰件
 	if !real {
 		fmt.Fprintf(stdout, "计划件：回退 %s\n", fileRel)
+		// ★ L1-T8：计划件表头补**计划号**那一格（取值口 `planTraceID` · 只呈现不拦 —— 本命令干跑零副作用）。
+		fmt.Fprintf(stdout, "  计划件   : %s\n", planTraceLabel(planTraceID(inv)))
 		fmt.Fprintf(stdout, "  判据 ①②③④⑤ 全过：session=%s（%s）· 记录=%s @ %s\n", sid, sidSrc, src.Event, src.At)
 		fmt.Fprintf(stdout, "  前（现盘）  : sha256=%s · %d 字节\n", diskSHA, len(disk))
 		fmt.Fprintf(stdout, "  后（改前态）: sha256=%s · %d 字节（内容件 %s）\n", src.Before, len(content), contentPath)
@@ -470,6 +474,7 @@ func cmdDevRollback(inv *invocation, stdout, stderr io.Writer) int {
 		SourceEvent: src.Event, SourceAt: src.At, SourceSHA256: src.Before,
 		ContentPath: contentPath, RestorePath: restorePath,
 		By: by, Actor: actor, Session: sid, AuditPath: auditPath,
+		PlanID: planTraceID(inv),
 	}
 	if aerr := devRollbackAppendAudit(auditPath, line); aerr != nil {
 		_ = os.WriteFile(abs, disk, mode)

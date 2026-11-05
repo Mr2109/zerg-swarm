@@ -1,0 +1,528 @@
+package main
+
+// plan_run.go —— 计划件**执行段**（L1-T4b）：六道门，一道不过就一步不跑。
+//
+// 病：机检（plan_check.go）只说「这份计划像不像样」，验签（family_approval.go）只说「这枚批是不是真的」，
+// 一次性账（plan_ledger.go）只说「用过没有」，陈旧校验（plan_stale.go）只说「件还对不对」，回执
+// （plan_receipt.go）只提供形状 —— 五件各自都硬，**合起来却没人负责**：谁先谁后、哪一门不过要停在哪、
+// 停下之后「哪些步真跑了」怎么记账，此前一处都没有。于是「照着计划做」仍然是人手一路走一路猜。
+//
+// 治法（本件只做**编排**，判据一件不重写 —— 全部调现成函数；括号里是那条判据的出处）：
+//
+//	① 机检  planCheckLoad ＋ planCheckFindings（plan_check.go）—— 十一条任一判红 ⇒ rc=2，一步不跑；
+//	② 验签  approvalVerifyPlan（family_approval.go）—— 不过 ⇒ rc=2；
+//	③ 陈旧  planStaleCheck（plan_stale.go）—— 任一件已变 / 已不存在 ⇒ rc=2，一步不跑，**账一格不动**；
+//	④ 消费  planLedgerConsume（plan_ledger.go）—— already=true ⇒ rc=2「此计划已消费」；
+//	⑤ 执行  逐步跑 `cmd`（/bin/sh -c），rc 与 `expect_rc` 不等 ⇒ 停，本步记 partial；
+//	⑥ 自检  逐步跑 `check_cmd`（有才跑），rc 与 `check_expect_rc` 不等 ⇒ 停，本步记 partial；
+//	⑦ 回执  三段 done / partial / not_run（plan_receipt.go）—— 守恒通过才落盘。
+//
+// ★ ③ 必须排在 ④ 之前：一枚批只对「一次动手机会」。件飘了（③ 陈旧）本来一步都不许跑 —— 若先记账，
+// 一份**根本不该跑**的计划倒把签名吃掉了：把件改回去也不再能跑，人只剩「重出新计划重批」一条路，
+// 而账上留下的「此计划已消费」还谎称「跑过了」。先判陈旧 ⇒ 签名留着，件修好即能接着跑。
+//
+// ★ 「已消费」压在「已陈旧」之上（③ 不过时先只读看账）：同一枚批已经兑现过一遍，再拿它来跑
+// （此时件往往已被上一次动手改过）必须报「已消费」—— ✗ 让「件陈了」盖住「已经跑过一遍」。
+//
+// 边界（照实）：
+//   - 只新建本件与 plan_run_test.go：✗ 不碰 family_fusion.go / family_approval.go / cmdtable_* / main.go；
+//   - 件形按 plan_check.go 那三种读（包封 / 裸计划对象 / 裸步数组）；执行侧另用**本件自有**视图，
+//     只为多读两格：`id`（给回执当步名）、`check_cmd`/`check_expect_rc`（第 ⑥ 门要用）；
+//   - 陈旧那门的件清单取两份快照的并集：件级 `snapshot` 与每步 `preconditions.snapshot` 里**带 sha256
+//     的对象**（即 planStaleEntry 的形）。一条都没有 ⇒ planStaleCheck 自己就拒（「没有可核的件」
+//     ✗ 不许当「全都对」）⇒ rc=2；
+//   - `--dry-run`：四门**真判**（消费那一门只**看账**、不记账 ⇒ 不建锁件、不追加行），✗ 不跑任何步、
+//     ✗ 不消费签名、✗ 不落回执；
+//   - 退码两档分明：四门任一不过 ⇒ 2（不给结论）；动手之后对不上 ⇒ 1（跑起来了，但没照计划落）。
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+)
+
+const planRunUsage = "zerg plan run <件> --sig <批件> [--dry-run]"
+
+// planRunExitShellUnavailable —— 默认执行器的**兜底退码**：`/bin/sh` 起不动（✗ ExitError ⇒ 命令找不到）。
+//
+// 值照搬 shell 惯例 `127`（command-not-found）⇒ **行为零变更**；它不进 `expect_rc` 闭集
+// ⇒ 第 ⑤ 门当场判「不符」并停步，✗ 落成「成功」。
+// ★ 属**底层壳件自有码空间**：命令面真源退码表 = `core/cmd/zerg/exitcodes.go` 的 `exitcodeTable`（只收 3–63 自留区；`127` 不占号、不入表）。
+// ⇒ 本件按同族先例写成具名常量，✗ 写裸数字（门⑪ T3）；先例 = `deploy_launch.go`/`dplRCSSHAbsent` · `pack_release.go`/`prExitSpawnFail`。
+const planRunExitShellUnavailable = 127
+
+// planRunExecFunc —— 「跑一条 shell 命令、交回退码」的全部契约（单测换掉它 ⇒ 不打真命令）。
+type planRunExecFunc func(cmd string, stdout, stderr io.Writer) int
+
+// planRunOpts —— 执行段的旋钮与**三个注入点**（零值 ⇒ 全走真路径：验签 / 记账 / 真 shell）。
+//
+// 注入点是本件的测试面，不是旁路：生产调用方一个字都不填 ⇒ 走的就是 ②③⑤⑥ 那三门。
+type planRunOpts struct {
+	DryRun  bool
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Verify  func(planPath, sigPath string) error
+	Consume func(planID, sigSHA, approver, fpr string) (already bool, err error)
+	Exec    planRunExecFunc
+}
+
+// planRunStep —— 执行侧的步视图（本件自有 · ✗ 借 planDoc：那结构另有其在改的一路）。
+type planRunStep struct {
+	ID            string `json:"id"`
+	Step          *int   `json:"step"`
+	Cmd           string `json:"cmd"`
+	ExpectRC      *int   `json:"expect_rc"`
+	CheckCmd      string `json:"check_cmd"`
+	CheckExpectRC *int   `json:"check_expect_rc"`
+}
+
+// planRunDoc —— 执行侧的件视图（包封 `items` 里那枚 / 裸计划对象 / 裸步数组，三形都收）。
+type planRunDoc struct {
+	PlanID string        `json:"plan_id"`
+	Steps  []planRunStep `json:"steps"`
+	Items  []planRunDoc  `json:"items"`
+}
+
+// planRunLoad —— 与 plan_check.go 同一套件形归一（包封取 items[0]；裸数组无 plan_id）。
+func planRunLoad(b []byte) (planRunDoc, error) {
+	trim := strings.TrimSpace(string(b))
+	if trim == "" {
+		return planRunDoc{}, errors.New("件是空的（0 字节 / 只有空白）")
+	}
+	if strings.HasPrefix(trim, "[") {
+		var steps []planRunStep
+		if err := json.Unmarshal([]byte(trim), &steps); err != nil {
+			return planRunDoc{}, err
+		}
+		return planRunDoc{Steps: steps}, nil
+	}
+	var doc planRunDoc
+	if err := json.Unmarshal([]byte(trim), &doc); err != nil {
+		return planRunDoc{}, err
+	}
+	if len(doc.Steps) == 0 && len(doc.Items) > 0 {
+		doc = doc.Items[0]
+	}
+	return doc, nil
+}
+
+// planRunStaleView —— 只为**收快照**的递归视图（✗ 判陈旧：那是 planStaleCheck 的事）。
+type planRunStaleView struct {
+	Snapshot      []planStaleEntry   `json:"snapshot"`
+	Items         []planRunStaleView `json:"items"`
+	Steps         []planRunStaleView `json:"steps"`
+	Preconditions *planRunStaleView  `json:"preconditions"`
+}
+
+// planRunStaleCollect —— 递归收快照条目（件级 ＋ 每步 preconditions）。原样去重（同路同摘要只留一条）。
+func planRunStaleCollect(v planRunStaleView, out *[]planStaleEntry, seen map[string]bool) {
+	add := func(es []planStaleEntry) {
+		for _, e := range es {
+			key := strings.TrimSpace(e.Path) + "\x00" + strings.ToLower(strings.TrimSpace(e.SHA256))
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			*out = append(*out, e)
+		}
+	}
+	add(v.Snapshot)
+	if v.Preconditions != nil {
+		add(v.Preconditions.Snapshot)
+	}
+	for _, it := range v.Items {
+		planRunStaleCollect(it, out, seen)
+	}
+	for _, st := range v.Steps {
+		planRunStaleCollect(st, out, seen)
+	}
+}
+
+// planRunSnapshotOf —— 从件字节里收出**全部**快照条目（空 ⇒ 空切片，交给 planStaleCheck 去拒）。
+func planRunSnapshotOf(b []byte) ([]planStaleEntry, error) {
+	trim := strings.TrimSpace(string(b))
+	if strings.HasPrefix(trim, "[") {
+		// 裸步数组：只有步内 preconditions 这一处来源。
+		var steps []planRunStaleView
+		if err := json.Unmarshal([]byte(trim), &steps); err != nil {
+			return nil, err
+		}
+		out := make([]planStaleEntry, 0, 4)
+		seen := map[string]bool{}
+		for _, s := range steps {
+			planRunStaleCollect(s, &out, seen)
+		}
+		return out, nil
+	}
+	var v planRunStaleView
+	if err := json.Unmarshal([]byte(trim), &v); err != nil {
+		return nil, err
+	}
+	out := make([]planStaleEntry, 0, 4)
+	planRunStaleCollect(v, &out, map[string]bool{})
+	return out, nil
+}
+
+// planRunApprovalMetaView —— 只读两格（批者 / 指纹）给一次性账当「手里的票据」指纹。
+type planRunApprovalMetaView struct {
+	Approval *struct {
+		By  string `json:"by"`
+		FPR string `json:"fpr"`
+	} `json:"approval"`
+	Items []struct {
+		Approval *struct {
+			By  string `json:"by"`
+			FPR string `json:"fpr"`
+		} `json:"approval"`
+	} `json:"items"`
+}
+
+// planRunApprovalMeta —— 件里批块的两格（包封形状取 items[0]）；缺 ⇒ 空串（账上留空，✗ 现编）。
+func planRunApprovalMeta(b []byte) (approver, fpr string) {
+	var v planRunApprovalMetaView
+	if json.Unmarshal(b, &v) != nil {
+		return "", ""
+	}
+	blk := v.Approval
+	if blk == nil && len(v.Items) > 0 {
+		blk = v.Items[0].Approval
+	}
+	if blk == nil {
+		return "", ""
+	}
+	return strings.TrimSpace(blk.By), strings.TrimSpace(blk.FPR)
+}
+
+// planRunFileSHA —— 一件的 sha256（给一次性账记 `sig_sha`：批件的字节指纹）。
+func planRunFileSHA(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// planRunLedgerSeen —— 账上有没有这份计划（**只读**：✗ 取锁 —— 取锁会建 `.lock` 件，干跑就不零落件了）。
+func planRunLedgerSeen(planID string) (bool, error) {
+	path := planLedgerPath()
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	recs, err := planLedgerReadAll(path)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range recs {
+		if r.PlanID == planID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// planRunStepID —— 回执里的步名：件里给了 `id` 就用它，否则 `S<步号>`（✗ 留空 —— 回执拒空 id）。
+func planRunStepID(s planRunStep, n int) string {
+	if v := strings.TrimSpace(s.ID); v != "" {
+		return v
+	}
+	return "S" + strconv.Itoa(n)
+}
+
+// planRunExecShell —— 默认执行器：`/bin/sh -c <cmd>`，子进程的 stdout/stderr 直通调用方。
+// 起不动（找不到 sh）⇒ `planRunExitShellUnavailable`(127)（不进 expect_rc 闭集 ⇒ 第 ⑤ 门当场判不符，✗ 落成「成功」）。
+func planRunExecShell(cmd string, stdout, stderr io.Writer) int {
+	c := exec.Command("/bin/sh", "-c", cmd)
+	c.Stdout = stdout
+	c.Stderr = stderr
+	err := c.Run()
+	if err == nil {
+		return exitOK
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode()
+	}
+	fmt.Fprintf(stderr, "（起不动：%v）\n", err)
+	return planRunExitShellUnavailable
+}
+
+// planRunReject —— 四门任一不过的**唯一**出口：点名是哪一门、为什么、以及「一步不跑」。
+// 具名错（`approvalErr`）顺带印出机器读的 `detail` —— 人面读句，脚本读码，✗ 让人从散文里抠码。
+func planRunReject(stderr io.Writer, gate string, err error) int {
+	detail := ""
+	var ae *approvalErr
+	if errors.As(err, &ae) && strings.TrimSpace(ae.Detail) != "" {
+		detail = "（detail=" + ae.Detail + "）"
+	}
+	fmt.Fprintf(stderr, "✗ %s：%v%s ⇒ 一步不跑（rc=2）\n", gate, err, detail)
+	return exitUsage
+}
+
+// planRunAlreadyMsg —— 「已消费」那半句（一处措辞，两条出口共用：③ 只看账那处与 ④ 真记账那处）。
+const planRunAlreadyMsg = "此计划已消费（同一枚批只能兑现一次 —— 要再跑请重出新计划重批）"
+
+// planRunStaleOrConsumed —— ③ 陈旧不过时的出口：先**只读**看账，已消费就报「已消费」。
+//
+// 为什么已消费优先：同一枚批兑现过一遍之后再拿它来跑（此时件往往已被上一次动手改过），
+// 症状既像「重复执行」又像「件陈了」；报「已陈旧」会把「已经跑过一遍」这件更要紧的事盖住。
+// 只读 ⇒ 这一门照样零副作用（✗ 取锁、✗ 追行）。
+func planRunStaleOrConsumed(stderr io.Writer, planID string, err error) int {
+	seen, lerr := planRunLedgerSeen(planID)
+	if lerr != nil {
+		return planRunReject(stderr, "③ 陈旧", fmt.Errorf("%v（且一次性账读不出来，判不了是否已消费：%v）", err, lerr))
+	}
+	if seen {
+		return planRunReject(stderr, "④ 消费", errors.New(planRunAlreadyMsg))
+	}
+	return planRunReject(stderr, "③ 陈旧", err)
+}
+
+// planRun —— 执行一份已批计划。返回退码（0 全绿 / 1 动手后不符 / 2 四门拦下）。
+//
+// 门序即上文六条（① 机检 → ② 验签 → ③ 陈旧 → ④ 消费 → ⑤ 逐步执行 → ⑥ 逐步自检 → ⑦ 回执）。
+func planRun(planPath, sigPath string, opts planRunOpts) int {
+	stdout, stderr := opts.Stdout, opts.Stderr
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	verify := opts.Verify
+	if verify == nil {
+		verify = approvalVerifyPlan
+	}
+	consume := opts.Consume
+	if consume == nil {
+		consume = planLedgerConsume
+	}
+	execFn := opts.Exec
+	if execFn == nil {
+		execFn = planRunExecShell
+	}
+
+	// ① 机检：调 plan_check.go 的现成判据（✗ 在本件重写十一条）。
+	raw, err := os.ReadFile(planPath)
+	if err != nil {
+		return planRunReject(stderr, "① 机检", fmt.Errorf("意图件 %q 读不出来：%v", planPath, err))
+	}
+	chkDoc, err := planCheckLoad(raw)
+	if err != nil {
+		return planRunReject(stderr, "① 机检", fmt.Errorf("意图件 %q 不是合法 JSON：%v", planPath, err))
+	}
+	if findings := planCheckFindings(chkDoc, planCommandRoots()); len(findings) > 0 {
+		for _, f := range findings {
+			fmt.Fprintf(stderr, "  %s\n", f.line())
+		}
+		return planRunReject(stderr, "① 机检", fmt.Errorf("十一条检查 %d 处判红（首处：%s）", len(findings), findings[0].line()))
+	}
+	doc, err := planRunLoad(raw)
+	if err != nil {
+		return planRunReject(stderr, "① 机检", fmt.Errorf("执行视图读不出来：%v", err))
+	}
+	planID := strings.TrimSpace(chkDoc.PlanID)
+	if planID == "" {
+		return planRunReject(stderr, "① 机检", errors.New("plan_id 为空（机检应已拦）"))
+	}
+	fmt.Fprintf(stdout, "件：%s · plan_id=%s · 步数 %d%s\n", planPath, planID, len(doc.Steps), planRunMode(opts.DryRun))
+
+	// ② 验签：件 + 批件两件都在盘上，验过才往下走（✗ 不信件里 status 字面量 —— 那由本函数判）。
+	if err := verify(planPath, sigPath); err != nil {
+		return planRunReject(stderr, "② 验签", err)
+	}
+	sigSHA, err := planRunFileSHA(sigPath)
+	if err != nil {
+		return planRunReject(stderr, "② 验签", fmt.Errorf("批件 %s 读不出来（算不出 sig_sha）：%v", sigPath, err))
+	}
+	approver, fpr := planRunApprovalMeta(raw)
+	if approver == "" {
+		approver = "—"
+	}
+	if fpr == "" {
+		fpr = "—"
+	}
+	fmt.Fprintf(stdout, "① 机检：十一条全过（0 处判红）\n② 验签：过（批者 %s · fpr %s · sig_sha %s）\n",
+		approver, fpr, planLedgerSHA16(sigSHA))
+
+	// ③ 陈旧：逐件现算 sha256 —— 先判件还对不对，**再**谈账。不过 ⇒ 一步不跑，且账上一个字节都不写
+	// （✗ 让一次陈旧吃掉那枚批：件修好就该还能跑）。
+	snap, err := planRunSnapshotOf(raw)
+	if err != nil {
+		// 快照读不出来也算这一门不过 —— 同样先看账（已消费优先，见下）。
+		return planRunStaleOrConsumed(stderr, planID, fmt.Errorf("快照读不出来：%v", err))
+	}
+	if err := planStaleCheck(snap); err != nil {
+		return planRunStaleOrConsumed(stderr, planID, err)
+	}
+	fmt.Fprintf(stdout, "③ 陈旧：%d 件全相符（现算 sha256）\n", len(snap))
+
+	// ④ 消费：真跑 ⇒ 记账（首次 only）；干跑 ⇒ 只看账（✗ 不追加、✗ 不建锁件）。
+	if opts.DryRun {
+		seen, err := planRunLedgerSeen(planID)
+		if err != nil {
+			return planRunReject(stderr, "④ 消费", fmt.Errorf("一次性账读不出来：%v", err))
+		}
+		if seen {
+			fmt.Fprintf(stdout, "④ 消费：账上**已有**这份计划（真跑会在此拒：此计划已消费）\n")
+			return planRunReject(stderr, "④ 消费", errors.New("此计划已消费（干跑只报不记；本次未追加任何行）"))
+		}
+		fmt.Fprintf(stdout, "④ 消费：账上未见此 plan（真跑会在此记一行；本次未消费）\n")
+	} else {
+		already, err := consume(planID, sigSHA, approver, fpr)
+		if err != nil {
+			return planRunReject(stderr, "④ 消费", fmt.Errorf("记账失败：%v", err))
+		}
+		if already {
+			return planRunReject(stderr, "④ 消费", errors.New(planRunAlreadyMsg))
+		}
+		fmt.Fprintf(stdout, "④ 消费：首次（plan-ledger 已记 1 行）\n")
+	}
+
+	if opts.DryRun {
+		return planRunDryVerdict(stdout, stderr, doc)
+	}
+
+	// ⑤⑥ 逐步执行：命令 → 期望码；自检 → 自检期望码。不等即停（本步 partial，其后 not_run）。
+	rcpt := planReceiptNew(planID, len(doc.Steps))
+	stopped := -1
+	for i := range doc.Steps {
+		s := doc.Steps[i]
+		n := i + 1
+		if s.Step != nil {
+			n = *s.Step
+		}
+		id := planRunStepID(s, n)
+		if s.ExpectRC == nil {
+			return planRunReject(stderr, "⑤ 执行", fmt.Errorf("第 %d 步缺 expect_rc（机检应已拦）", n))
+		}
+		got := execFn(strings.TrimSpace(s.Cmd), stdout, stderr)
+		fmt.Fprintf(stdout, "第 %d 步 → rc=%d（期望 %d）%s\n", n, got, *s.ExpectRC, planRunTick(got == *s.ExpectRC))
+		if got != *s.ExpectRC {
+			if !planRunReceiptAdd(stderr, rcpt, planReceiptPartial, id,
+				fmt.Sprintf("rc=%d ≠ 期望 %d（命令已起，副作用可能已发生）", got, *s.ExpectRC)) {
+				return exitUsage
+			}
+			stopped = i
+			break
+		}
+		// ⑥ 自检（有才跑）：动作已落，验证另判 —— 不过 ⇒ 本步 partial（✗ 记 done）。
+		if chk := strings.TrimSpace(s.CheckCmd); chk != "" {
+			if s.CheckExpectRC == nil {
+				return planRunReject(stderr, "⑥ 自检", fmt.Errorf("第 %d 步有 check_cmd 却缺 check_expect_rc（机检应已拦）", n))
+			}
+			crc := execFn(chk, stdout, stderr)
+			fmt.Fprintf(stdout, "第 %d 步自检 → rc=%d（期望 %d）%s\n", n, crc, *s.CheckExpectRC, planRunTick(crc == *s.CheckExpectRC))
+			if crc != *s.CheckExpectRC {
+				if !planRunReceiptAdd(stderr, rcpt, planReceiptPartial, id,
+					fmt.Sprintf("动作已落但自检 rc=%d ≠ 期望 %d", crc, *s.CheckExpectRC)) {
+					return exitUsage
+				}
+				stopped = i
+				break
+			}
+		}
+		if !planRunReceiptAdd(stderr, rcpt, planReceiptDone, id, "") {
+			return exitUsage
+		}
+	}
+
+	// ⑦ 回执：停在第 stopped 步 ⇒ 其后一律 not_run（✗ 猜「大概也成了」）。
+	if stopped >= 0 {
+		for j := stopped + 1; j < len(doc.Steps); j++ {
+			n := j + 1
+			if doc.Steps[j].Step != nil {
+				n = *doc.Steps[j].Step
+			}
+			note := fmt.Sprintf("第 %d 步停，未跑", stopped+1)
+			if !planRunReceiptAdd(stderr, rcpt, planReceiptNotRun, planRunStepID(doc.Steps[j], n), note) {
+				return exitUsage
+			}
+		}
+	}
+	receiptPath, err := planReceiptSave(rcpt)
+	if err != nil {
+		fmt.Fprintf(stderr, "✗ 回执落盘失败：%v ⇒ 本次**不**宣称「跑完了」（三段账没有，就等于没账）\n", err)
+		return exitFail
+	}
+	fmt.Fprintf(stdout, "回执：done %d / partial %d / not_run %d ⇒ %s\n",
+		len(rcpt.Done), len(rcpt.Partial), len(rcpt.NotRun), receiptPath)
+	if stopped >= 0 {
+		fmt.Fprintf(stderr, "✗ 第 %d 步与计划不符 ⇒ 停在原地（其后 %d 步未跑 · 回执已落盘）\n",
+			stopped+1, len(rcpt.NotRun))
+		return exitFail
+	}
+	fmt.Fprintf(stdout, "✓ 全部 %d 步照计划落（%d 步带自检）\n", len(rcpt.Done), planRunCheckedSteps(doc))
+	return exitOK
+}
+
+// planRunReceiptAdd —— 记账一格；失败（空 id / 重名 —— 件的步 id 写坏了）⇒ 点名并交回 false。
+func planRunReceiptAdd(stderr io.Writer, r *planReceipt, seg, id, note string) bool {
+	if err := planReceiptAdd(r, seg, id, note); err != nil {
+		fmt.Fprintf(stderr, "✗ 回执记账失败（%s · 步 %q）：%v ⇒ 内部错误，本次不落回执\n", seg, id, err)
+		return false
+	}
+	return true
+}
+
+// planRunMode —— 人面那半句（干跑要点名，✗ 让人把它当成真跑过）。
+func planRunMode(dry bool) string {
+	if dry {
+		return " · 干跑（--dry-run：一步不跑、不消费签名、不落回执）"
+	}
+	return ""
+}
+
+func planRunTick(ok bool) string {
+	if ok {
+		return " ✓"
+	}
+	return " ✗"
+}
+
+// planRunCheckedSteps —— 带自检的步数（结语用：✗ 把「跑过」说成「验过」）。
+func planRunCheckedSteps(doc planRunDoc) int {
+	n := 0
+	for _, s := range doc.Steps {
+		if strings.TrimSpace(s.CheckCmd) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// planRunDryVerdict —— 干跑结语：只印「将要跑什么」＋ 结论；✗ 起进程、✗ 碰账、✗ 落回执。
+func planRunDryVerdict(stdout, stderr io.Writer, doc planRunDoc) int {
+	fmt.Fprintf(stdout, "将要跑（%d 步 · 四门已过，真跑会逐步执行）：\n", len(doc.Steps))
+	for i, s := range doc.Steps {
+		n := i + 1
+		if s.Step != nil {
+			n = *s.Step
+		}
+		expect := "（缺）"
+		if s.ExpectRC != nil {
+			expect = strconv.Itoa(*s.ExpectRC)
+		}
+		line := fmt.Sprintf("  %d. %s ⇒ 期望 rc=%s", n, strings.TrimSpace(s.Cmd), expect)
+		if chk := strings.TrimSpace(s.CheckCmd); chk != "" {
+			cexp := "（缺）"
+			if s.CheckExpectRC != nil {
+				cexp = strconv.Itoa(*s.CheckExpectRC)
+			}
+			line += fmt.Sprintf(" · 自检 %s ⇒ 期望 rc=%s", chk, cexp)
+		}
+		fmt.Fprintln(stdout, line)
+	}
+	fmt.Fprintf(stdout, "干跑结论：四门全过 ⇒ 真跑会逐步执行 %d 步；本次 rc=0（一个命令都没跑 · 签字未消费 · 无回执）\n", len(doc.Steps))
+	return exitOK
+}

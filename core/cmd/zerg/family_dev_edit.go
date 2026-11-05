@@ -282,6 +282,15 @@ type editAuditLine struct {
 	//   两格 `omitempty`：不给旗标 ⇒ 两格都不写（既有行 / 历史行逐字节不变 · 只增键，既有键不动）。
 	SiblingRepo string `json:"sibling_repo,omitempty"`
 	SiblingRoot string `json:"sibling_root,omitempty"`
+	// ★ L1-T5：与 `fs write` 的审计行**对齐两格**（均 `omitempty` ⇒ 默认档 / 历史行逐字节不变）。
+	//
+	//   `actor` —— 机器可读的分派身份：取自 `--by 'subagent:<id>'` 的 id 段。`by` 是自由文本
+	//   （`dev edit` 缺省回落提案的 `subject`），按它筛「某个子代理改过哪几件」不可靠；
+	//   `fs write` 的审计早就有这一格，同一条写面族两处形状不一致 = 对账要写两套。
+	//   `plan_id` —— 这一笔写属于哪份计划（`--plan` 旗标优先，缺则 `$ZERG_PLAN_ID`），
+	//   与 `fs write` 用**同一个**取值函数（`planTraceID`）· 不另立第二套口径。
+	Actor  string `json:"actor,omitempty"`
+	PlanID string `json:"plan_id,omitempty"`
 }
 
 // ── GAP-20261001-07（甲案 · 2026-10-01）：同级文仓显式开闸 `--allow-sibling-repo <名>` ──────────
@@ -961,12 +970,19 @@ func cmdDevEdit(inv *invocation, stdout, stderr io.Writer) int {
 	if impactSum.Taken {
 		digest = impactDigestOf(impactSum.Text)
 	}
+	// ★ L1-T5：`--by 'subagent:<id>'` 的 id 段单列进 `actor`（与 `fs write` 同一枚前缀常量 ·
+	//   默认档 `by` 不是子代理形态 ⇒ actor 留空 ⇒ omitempty 不写这一格，历史行形状不变）。
+	editActor := ""
+	if strings.HasPrefix(by, fsSubagentByPrefix) {
+		editActor = strings.TrimSpace(strings.TrimPrefix(by, fsSubagentByPrefix))
+	}
 	line := editAuditLine{
 		At: time.Now().Format(time.RFC3339), Event: "edit", Proposal: proposalID, File: fileRel,
 		Mode: mode, BeforeSHA256: beforeSHA, AfterSHA256: afterSHA,
 		BeforeBytes: int64(len(before)), AfterBytes: len(after), By: by,
 		Confirm: inv.confirm, AuditPath: auditPath,
-		Session:  os.Getenv("ZERG_CHAT_SESSION"),
+		Session: os.Getenv("ZERG_CHAT_SESSION"),
+		Actor:   editActor, PlanID: planTraceID(inv),
 		Approval: appr.Path, Approver: appr.Appr, Syntax: syntaxJudg,
 		ImpactDigest: digest,
 		// ★ GAP-20260928-79：回指授权物 —— 当趟真用的提案落点与提案件 sha16
@@ -1360,6 +1376,8 @@ func emitDevEditPlan(stdout, stderr io.Writer, row map[string]string, prop *prop
 	lineDiff devEditLineDiffBlock, bodyDiff devEditDiffBodyBlock) int {
 	fmt.Fprintln(stdout, "计划件（--dry-run · 零副作用 —— 未写任何文件、未改任何状态）")
 	fmt.Fprintf(stdout, "  动作     : %s dev edit（受控写 · 只改提案声明过的件）\n", progName)
+	// ★ L1-T8：计划件表头补**计划号**那一格（取值口与审计行同源 `planTraceID` · 只呈现不拦）。
+	fmt.Fprintf(stdout, "  计划件   : %s\n", planTraceLabel(planTraceID(inv)))
 	fmt.Fprintf(stdout, "  提案     : %s（状态 %s · 声明改件 %s）\n", prop.ID, prop.State, orDashList(prop.Files))
 	fmt.Fprintf(stdout, "  目标件   : %s%s\n", row["file"], ifStr(beforeMissing, "（**新建**：写前不存在）", ""))
 	fmt.Fprintf(stdout, "  内容来源 : %s（mode=%s）\n", ifStr(row["mode"] == "from", "--from <件>", "--replace <件>"), row["mode"])

@@ -412,9 +412,15 @@ func gateCheckAvailableLines(names []string, perLine int) []string {
 	return out
 }
 
-// gateCheckLedgerRow —— M1-08 台账一行的六字段（与读侧 `check-judge-ledger.py` 的 `REQUIRED`
-// 逐字一致）。`detail` 与 `raw_rc` **分列**：`raw_rc` 只装子件原样退码，✗ 不许顶替壳退码。
+// gateCheckLedgerRow —— M1-08 台账一行：读侧必填的六字段（与 `check-judge-ledger.py` 的 `REQUIRED`
+// 逐字一致）＋ 可追责三格（`gate`/`root`/`mode` · 读侧不校、旧行缺三键按 `legacy` 读）。
+// `detail` 与 `raw_rc` **分列**：`raw_rc` 只装子件原样退码，✗ 不许顶替壳退码。
 type gateCheckLedgerRow struct {
+	// ★ 可追责三格（本批）：门名（取不到 ⇒ `?` · ✗ 编造）/ 写入的仓根绝对路径 / `real`|`negctl`。
+	//   缺三键的旧行 = `legacy`（✗ 当 `real`）；三键**不带 omitempty** ⇒ 新行必现、可事后追责。
+	Gate          string `json:"gate"`
+	Root          string `json:"root"`
+	Mode          string `json:"mode"`
 	RawRC         int    `json:"raw_rc"`
 	Detail        string `json:"detail"`
 	SHA256        string `json:"sha256"`
@@ -459,8 +465,23 @@ func gateCheckHead(root string) string {
 // gateCheckLedgerAppend —— M1-08：往台账**追加**一行（**append-only**：只 `O_APPEND`，
 // ✗ 不改旧行 / ✗ 不删行）。写不进 ⇒ **如实报**（stderr），但**不改**本命令退码
 // （退码只由转发口径定 —— 台账是留痕面、不是判定面）。
-func gateCheckLedgerAppend(root, judgePath string, rawRC int, detail string, resolved, dryRun bool, waiver string, stderr io.Writer) {
+func gateCheckLedgerAppend(root, gate, judgePath string, rawRC int, detail string, resolved, dryRun bool, waiver string, stderr io.Writer) {
+	// 可追责三格：门名取不到 ⇒ `?`（✗ 编造）；mode 只认**显式闸标**（✗ 靠根/件猜是不是负控）。
+	if gate == "" {
+		gate = "?"
+	}
+	mode := "real"
+	if os.Getenv("ZERG_GATE_NEGCTL") == "1" {
+		mode = "negctl"
+	}
+	absRoot := root
+	if a, aerr := filepath.Abs(root); aerr == nil {
+		absRoot = a
+	}
 	row := gateCheckLedgerRow{
+		Gate:          gate,
+		Root:          absRoot,
+		Mode:          mode,
 		RawRC:         rawRC,
 		Detail:        detail,
 		SHA256:        gateCheckFileSHA256(judgePath),
@@ -475,13 +496,20 @@ func gateCheckLedgerAppend(root, judgePath string, rawRC int, detail string, res
 		return
 	}
 	led := filepath.Join(root, gateCheckRosterDirRel, filepath.Join(gateCheckLedgerRel...))
+	if mode == "negctl" {
+		// ★ 负控行**改落仓外**：状态目录（与轮转标记同源）；真台账 ⇒ 零污染。
+		//   负控件不参与月转（转标记与真台账共用 ⇒ 让它转会把真台账错档）。
+		led = filepath.Join(statepath.Dir(), "judge-run-ledger.negctl.jsonl")
+	}
 	if err := os.MkdirAll(filepath.Dir(led), 0o755); err != nil {
 		fmt.Fprintf(stderr, "%s: ⚠ 台账目录建不出（%s）：%v ⇒ 本轮留痕缺（如实报）\n", progName, filepath.Dir(led), err)
 		return
 	}
 	// ★ 轮转（D3 窄乙）：换月且当前件非空 ⇒ 归档 + 建空件；**必须在追加之前**
 	//   （`check-judge-ledger` 对空台账判 rc=2，开局转会让整档门红一次）。
-	gateCheckLedgerRotateIfNewMonth(led, stderr)
+	if mode == "real" {
+		gateCheckLedgerRotateIfNewMonth(led, stderr)
+	}
 	f, err := os.OpenFile(led, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: ⚠ 台账写不进（%s）：%v ⇒ 本轮留痕缺（如实报）\n", progName, led, err)
@@ -1357,7 +1385,7 @@ func gateCheck(inv *invocation, stdout, stderr io.Writer, root string) int {
 		//   `pinGateStateDir` ＋ 防递归 env 标）—— 判据体在该子进程里跑、它起的孙留在该组内 ⇒
 		//   `terminateChildTree` 收整树含孙（与 exec 径同规）；只读快返件仍留 inproc。
 		if gateCheckShouldReexecSelf(root, name, os.Args[0], gateCheckInprocChildMarked()) {
-			if rc, ok := gateCheckRunSelfChild(root, childCwd, inv, stdout, stderr, full, waiver); ok {
+			if rc, ok := gateCheckRunSelfChild(root, name, childCwd, inv, stdout, stderr, full, waiver); ok {
 				return rc
 			}
 		}
@@ -1370,7 +1398,7 @@ func gateCheck(inv *invocation, stdout, stderr io.Writer, root string) int {
 		if rc == 0 {
 			detail = "ok"
 		}
-		gateCheckLedgerAppend(root, full, rc, detail, true, false, waiver, stderr)
+		gateCheckLedgerAppend(root, name, full, rc, detail, true, false, waiver, stderr)
 		return rc
 	}
 
@@ -1405,19 +1433,19 @@ func gateCheck(inv *invocation, stdout, stderr io.Writer, root string) int {
 		if ee, ok := err.(*exec.ExitError); ok {
 			// ★ 只转发、不翻译：子件的码原样返回（连异常码也不改写）。
 			// M1-08 · 失败支也落一行台账（`raw_rc` = 子件原样退码 · 与本壳退码**分列**）。
-			gateCheckLedgerAppend(root, full, ee.ExitCode(), "judge_rc", true, false, waiver, stderr)
+			gateCheckLedgerAppend(root, name, full, ee.ExitCode(), "judge_rc", true, false, waiver, stderr)
 			return ee.ExitCode()
 		}
 		// exec 层跑不起来（解释器找不到 / 件不可执行）：**不给结论**（拍定第二条）。
 		// `raw_rc=-1` = **没有进程退码可言**（不是把故障写成 0 —— 硬边「禁用 raw_rc 顶替退码」）；留痕。
-		gateCheckLedgerAppend(root, full, -1, "judge_broken", true, false, waiver, stderr)
+		gateCheckLedgerAppend(root, name, full, -1, "judge_broken", true, false, waiver, stderr)
 		fmt.Fprintf(stderr, "%s: ⛔ 判据件跑不起来（exec 层 · %s）：%v\n", progName, filepath.Base(full), err)
 		fmt.Fprintf(stderr, "%s: detail=judge_broken · raw_rc=-1 · judge_resolved=true\n", progName)
 		fmt.Fprintf(stderr, "%s: ⇒ 不给结论（%d）：壳故障与「件判负」不许同形\n", progName, exitBlocked)
 		return exitBlocked
 	}
 	// M1-08 · 成功支落一行台账。
-	gateCheckLedgerAppend(root, full, 0, "ok", true, false, waiver, stderr)
+	gateCheckLedgerAppend(root, name, full, 0, "ok", true, false, waiver, stderr)
 	return exitOK
 }
 
@@ -1552,7 +1580,7 @@ func gateCheckShouldReexecSelf(root, name, selfArgv0 string, marked bool) bool {
 // `--keep-cwd`）⇒ 子进程重走同一套壳逻辑、落到同一分派点；防递归标 ⇒ 它直跑 inproc（不再 re-exec）
 // ⇒ 该判据体（及其 spawn）恰成**子进程那一棵**。台账由子进程那趟落一行（✗ 父不重记）。
 // ok=false = 取不到自身路径 ⇒ 调用方退化为 inproc（现行为 · 如实留痕）。
-func gateCheckRunSelfChild(root, childCwd string, inv *invocation, stdout, stderr io.Writer, full, waiver string) (int, bool) {
+func gateCheckRunSelfChild(root, name, childCwd string, inv *invocation, stdout, stderr io.Writer, full, waiver string) (int, bool) {
 	exe, err := os.Executable()
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: ⚠ GAP-20261001-70 取不到自身可执行件（%v）⇒ 本件退化为 inproc\n", progName, err)
@@ -1572,7 +1600,7 @@ func gateCheckRunSelfChild(root, childCwd string, inv *invocation, stdout, stder
 			return ee.ExitCode(), true
 		}
 		// exec 层跑不起来：**不给结论**（照 exec 径同规）。
-		gateCheckLedgerAppend(root, full, -1, "judge_broken", true, false, waiver, stderr)
+		gateCheckLedgerAppend(root, name, full, -1, "judge_broken", true, false, waiver, stderr)
 		fmt.Fprintf(stderr, "%s: ⛔ GAP-20261001-70 re-exec 自身跑不起来（%v）⇒ 不给结论（%d）\n", progName, err, exitBlocked)
 		return exitBlocked, true
 	}

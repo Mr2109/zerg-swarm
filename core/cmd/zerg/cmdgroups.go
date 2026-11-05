@@ -2,7 +2,7 @@ package main
 
 // cmdgroups.go —— 命令组表：**族 → 功能组**的两层映射（单一真源）。
 //
-// 病（本件要收的）：命令树只有一层「族」（`catalog()` 的 `path[0]`），一圈里 67 个族、354 条动作。
+// 病（本件要收的）：命令树只有一层「族」（`catalog()` 的 `path[0]`），一圈里 68 个族、358 条动作。
 // 帮助面按族平铺 ⇒ 大族（`gap` 35 条 · `chat` 24 条 · `agent` 22 条）在 `help <族>` 里是一长串，
 // 人找不到路；`help --find` 只给到命令、给不出「这条属于哪块功能」；权限档只能逐条给，
 // 同一块功能里档位本应一致却要抄 N 遍。
@@ -55,9 +55,9 @@ const (
 
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
-	cmdGroupsFrozenFamilies = 67
-	cmdGroupsFrozenGroups   = 173
-	cmdGroupsFrozenCommands = 354
+	cmdGroupsFrozenFamilies = 68
+	cmdGroupsFrozenGroups   = 176
+	cmdGroupsFrozenCommands = 360
 )
 
 // cmdGroup —— 一条功能组。
@@ -69,7 +69,7 @@ type cmdGroup struct {
 	Member []string // 成员命令（空格分隔的全路径 · 每条命令在**全表**里只许出现一次）
 }
 
-// cmdGroupTable —— 唯一真源：67 族 → 173 组 → 354 条命令。
+// cmdGroupTable —— 唯一真源：68 族 → 176 组 → 360 条命令。
 var cmdGroupTable = []cmdGroup{
 	{ID: "agent.obs", Family: "agent", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"agent ls", "agent show", "agent models", "agent logs", "agent engines", "agent slots"}},
 	{ID: "agent.probe", Family: "agent", Title: "连通性探测", Tier: "ro", Member: []string{"agent ping", "agent probe"}},
@@ -87,6 +87,8 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "approve.obs", Family: "approve", Title: "查看与列举", Tier: "ro", Member: []string{"approve ls", "approve show"}},
 	{ID: "approve.mut", Family: "approve", Title: "变更与维护", Tier: "D3", Member: []string{"approve new", "approve rotate", "approve signoff", "approve waiver"}},
 	{ID: "approve.other", Family: "approve", Title: "操作员密钥", Tier: "D3", Member: []string{"approve keygen"}},
+	{ID: "approve.plan", Family: "approve", Title: "意图件签 · 验", Tier: "D2", Member: []string{"approve plan", "approve verify-plan"}},
+	{ID: "signer.other", Family: "signer", Title: "审批签名者密钥", Tier: "ro", Member: []string{"signer keygen", "signer show-signer", "signer sign"}},
 	{ID: "archive.other", Family: "archive", Title: "归档件与挂载", Tier: "D2", Member: []string{"archive hash", "archive manifest", "archive mount"}},
 	{ID: "archive.ver", Family: "archive", Title: "校验与体检", Tier: "ro", Member: []string{"archive verify"}},
 	{ID: "ask.root", Family: "ask", Title: "单次推理", Tier: "ro", Member: []string{"ask"}},
@@ -194,6 +196,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "net.probe", Family: "net", Title: "连通性探测", Tier: "ro", Member: []string{"net probe"}},
 	{ID: "patch.other", Family: "patch", Title: "造补丁件", Tier: "ro", Member: []string{"patch build"}},
 	{ID: "plan.root", Family: "plan", Title: "算计划意图件", Tier: "D2", Member: []string{"plan"}},
+	{ID: "plan.ver", Family: "plan", Title: "意图件校验", Tier: "ro", Member: []string{"plan check"}},
 	{ID: "plugin.obs", Family: "plugin", Title: "查看与列举", Tier: "ro", Member: []string{"plugin ls"}},
 	{ID: "port.obs", Family: "port", Title: "查看与列举", Tier: "ro", Member: []string{"port ls"}},
 	{ID: "propose.obs", Family: "propose", Title: "查看与列举", Tier: "ro", Member: []string{"propose ls"}},

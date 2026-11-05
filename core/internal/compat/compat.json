@@ -323,5 +323,9 @@
   {
    "file": "readonly",
    "reason": "**目录**：`commit_perf_test.go` 为造「台账写不下去」而建的 0o555 只读夹具目录（测完 cleanup 改回 755）。不是状态对象、不携带数据 ⇒ 版本化不适用。"
+  },
+  {
+   "file": "plan-ledger.jsonl",
+   "reason": "计划账**追加式日志**（O_APPEND 只增不改），无对象信封 ⇒ 版本化不适用（与 commit_audit.jsonl 同档）"
   }
  ]}

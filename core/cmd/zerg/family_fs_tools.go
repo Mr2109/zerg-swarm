@@ -690,6 +690,12 @@ type fsWriteAuditLine struct {
 	// 为什么单列而不复用 `by`：`by` 是自由文本（人写的「谁」），`actor` 是**机器可读的分派身份**
 	// —— 对账时要按它筛出「某个子代理写过的每一件」，靠自由文本筛不可靠。
 	Actor string `json:"actor,omitempty"`
+	// PlanID —— 这一笔写属于**哪份计划**（L1-T5）：取自 `--plan <plan_id>`，缺则 `$ZERG_PLAN_ID`。
+	//
+	// `omitempty` ⇒ 两处都不给时既有行 / 历史行**逐字节不变**（只增键，既有键不动）。
+	// 为什么单列：审计能回读到「谁写的」（`session`/`actor`），却回读不到「照哪份计划写的」
+	// —— 事后追「这一步的计划长什么样、是不是它授权的」只能靠人记；单列一格才可机器对账。
+	PlanID string `json:"plan_id,omitempty"`
 }
 
 // fsPatchHintPath —— 补丁件「该落在哪」的**可照抄**路径（D27 的两步正解里用）。
@@ -947,7 +953,9 @@ func writeActorGuard(inv *invocation, stderr io.Writer) int {
 	}
 	ok, who := writeActorAllowed()
 	if ok {
-		return exitOK
+		// ★ L1-T5：角色闸放行之后再判「这一笔绑没绑计划」—— 顺序有意义：
+		//   拒执档的判词仍是「只许虫族对话」，不被 plan 提示抢先（既有档一字不动）。
+		return planTraceGuard(inv, stderr)
 	}
 	inv.setErr("usage", "write_actor_denied", "仓内写入只许虫族对话执行")
 	fmt.Fprintf(stderr, "%s: ★ 拒执 —— 仓内代码写入只许**虫族对话**执行（当前父进程：%s）⇒ 退码 2\n", progName, who)
@@ -955,6 +963,71 @@ func writeActorGuard(inv *invocation, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "  子代理（派单方已注入 %s）：`zerg fs write <件> --replace <补丁件> --by subagent:<你的 id> --yes`。\n", fsSubagentSessionEnv)
 	fmt.Fprintf(stderr, "  （人工需要在终端直写时：`export %s=1` 后重发。）\n", writeActorAllowEnv)
 	return exitUsage
+}
+
+// ── L1 写面「绑计划」这一条（L1-T5）────────────────────────────────────────────
+//
+// 病灶：两条写面（`fs write` / `dev edit`）的审计能回读「谁写的」（`session`/`actor`）、
+// 「改前改后是什么」（两枚 sha），却回读不到「**照哪份计划**写的」—— 计划与落地之间没有
+// 一格可机器对账的键 ⇒ 事后只能靠人记「这一步属于哪份计划」。
+//
+// 口径（本批只到 L1，**不升级成放行条件**）：
+//
+//	· 取 `--plan <plan_id>`，缺则取 `$ZERG_PLAN_ID`（旗标优先：一次调用可以覆盖环境默认值）；
+//	· 默认档：没有 plan ⇒ stderr **一行提示**，照写（不拦、不改既有退码）；
+//	· 强制档 `ZERG_PLAN_REQUIRED=1`：没有 plan ⇒ **rc=2 且一个字节不写**（fail-closed），
+//	  判在第一次落盘（含审计）之前 —— 与「退点没落下 ⇒ 拒写」同一条时序口径。
+const (
+	// planTraceEnv —— 派单方 / 人工给的默认计划号（旗标 `--plan` 优先于它）。
+	planTraceEnv = "ZERG_PLAN_ID"
+	// planTraceRequiredEnv —— 强制档旋钮：`=1` ⇒ 没绑计划就拒执（其余值一律按默认档）。
+	planTraceRequiredEnv = "ZERG_PLAN_REQUIRED"
+)
+
+// planTraceID —— 这一笔写绑定哪份计划：`--plan` 旗标优先，其次 `$ZERG_PLAN_ID`；都没有 ⇒ 空串。
+func planTraceID(inv *invocation) string {
+	if inv != nil {
+		if v := strings.TrimSpace(inv.flagVal("--plan")); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv(planTraceEnv))
+}
+
+// planTraceLabel —— 计划件表头那一格（L1-T8 · **只呈现**：不改任何退码、不改拦判）。
+//
+// 病灶：干跑档对 `--plan` 零可观证据 —— `planTraceGuard` 在干跑早退（干跑不许拦），
+// 计划件又不打计划号 ⇒ 人从干跑判断不了「这个计划号有没有被接住」。这一格把
+// 同一个取值口（`planTraceID`：旗标优先 · 其次 $ZERG_PLAN_ID）的读数原样打出来。
+func planTraceLabel(id string) string {
+	if v := strings.TrimSpace(id); v != "" {
+		return v
+	}
+	return "无（L1 只提示）"
+}
+
+// planTraceGuard —— 「这一笔写绑没绑计划」（两条写面共用的一条判据 · 与 `writeGateWindowGuard` 同形）。
+//
+// 退码：默认档恒 `exitOK`（只提示）；强制档缺 plan ⇒ `exitUsage`（2）。
+// 干跑档不判：干跑零副作用（不写件、不落审计）⇒ 「绑计划」没有落点可记，与角色闸同一条口径。
+func planTraceGuard(inv *invocation, stderr io.Writer) int {
+	if inv.dryRun {
+		return exitOK
+	}
+	if planTraceID(inv) != "" {
+		return exitOK
+	}
+	if strings.TrimSpace(os.Getenv(planTraceRequiredEnv)) == "1" {
+		inv.setErr("usage", "plan_id_required", "强制档：本次写入未绑定 plan")
+		fmt.Fprintf(stderr, "%s: ★ 拒执 —— %s=1 而本次写入未绑定 plan（`--plan <plan_id>` 与 $%s 都没给）⇒ 退码 2 · 一个字节不写\n",
+			progName, planTraceRequiredEnv, planTraceEnv)
+		fmt.Fprintf(stderr, "  要写就带上计划号：`… --plan <plan_id> --yes`（或 `export %s=<plan_id>`）\n",
+			planTraceEnv)
+		return exitUsage
+	}
+	fmt.Fprintf(stderr, "%s: 本次写入未绑定 plan（L1 只提示：带 `--plan <plan_id>` 或 $%s 即落进审计的 plan_id）\n",
+		progName, planTraceEnv)
+	return exitOK
 }
 
 // ── 子代理正门（`GAP-20261105-02` · P0）──────────────────────────────────────────
@@ -1026,6 +1099,11 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	if isSubagent {
 		// 只替换「角色」那一段，提交窗口只读照样有牙（同一条判据，不另立）。
 		if rc := writeGateWindowGuard(inv, stderr); rc != exitOK {
+			return rc
+		}
+		// ★ L1-T5：子代理正门绕过了 `writeActorGuard`（角色段换成会话注入）⇒「绑计划」这条
+		//   必须在这里**显式再判一次**，否则侧门就是这条闸的漏点（两套判据必然漂移）。
+		if rc := planTraceGuard(inv, stderr); rc != exitOK {
 			return rc
 		}
 	} else if rc := writeActorGuard(inv, stderr); rc != exitOK {
@@ -1276,7 +1354,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 
 	if inv.dryRun {
 		inv.changed = boolPtr(false) // 干跑零副作用 ⇒ 幂等面说真话
-		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, parentMissing, parent, payloadN, len(after), beforeSHA, afterSHA, auditPath, true, replaceNote)
+		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, parentMissing, parent, payloadN, len(after), beforeSHA, afterSHA, auditPath, true, replaceNote, planTraceID(inv))
 		if inv.jsonGiven {
 			if rc := requireFields(inv, stderr); rc != exitOK {
 				return rc
@@ -1287,7 +1365,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if !inv.yes {
 		inv.changed = boolPtr(false) // 未执行 ⇒ 零变化
-		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, parentMissing, parent, payloadN, len(after), beforeSHA, afterSHA, auditPath, false, replaceNote)
+		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, parentMissing, parent, payloadN, len(after), beforeSHA, afterSHA, auditPath, false, replaceNote, planTraceID(inv))
 		if inv.jsonGiven {
 			if rc := requireFields(inv, stderr); rc != exitOK {
 				return rc
@@ -1329,6 +1407,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		RollbackTo: "把该件恢复成审计行里的 fs_before_sha256（不存在 ⇒ 删件）",
 		Session:    auditSessionID,
 		Actor:      subActor,
+		PlanID:     planTraceID(inv),
 		Sibling:    sibName, SiblingAt: sibRoot,
 	}
 	if err := fsWriteAppendAudit(auditPath, audit); err != nil {
@@ -1421,13 +1500,15 @@ func fsWriteRow(rel, result string, n int, beforeSHA, afterSHA string, appendMod
 // ★ GAP-20261018-09：`replaceNote` 非空 ⇒ 本次是**定点替换**（`--replace <补丁件>`）：
 // 计划件里明写补丁件与「每格 old 恰好命中 1 次」这把尺，并把「本次内容」那一行换掉
 // （替换模式没有「要写进去的新内容」，只有「在哪一版原文上改哪几处」）。
-func fsWritePrintPlan(out, stderr io.Writer, label, sibName, sibRoot string, existed, appendMode bool, parentNew bool, parentPath string, payloadN, afterN int, beforeSHA, afterSHA, auditPath string, dryRun bool, replaceNote string) {
+func fsWritePrintPlan(out, stderr io.Writer, label, sibName, sibRoot string, existed, appendMode bool, parentNew bool, parentPath string, payloadN, afterN int, beforeSHA, afterSHA, auditPath string, dryRun bool, replaceNote string, planID string) {
 	head := "--yes 前的一次预览"
 	if dryRun {
 		head = "--dry-run"
 	}
 	fmt.Fprintln(out, "计划件（"+head+" · 零副作用 —— 未写件、未写审计）")
 	fmt.Fprintf(out, "  落点     : %s\n", label)
+	// ★ L1-T8：计划件表头补**计划号**那一格（干跑档过去对它零可观证据）。
+	fmt.Fprintf(out, "  计划件   : %s\n", planTraceLabel(planID))
 	// ★ GAP-20261024-03 ①：父目录不存在 ⇒ 真写档会**自动建**（0o755 · 只建这一条父链）。
 	fmt.Fprintf(out, "  父目录   : %s\n", map[bool]string{
 		true:  "将新建 " + parentPath + "（0o755 · 只在 --yes 真写时建；建目录不放宽允许根）",

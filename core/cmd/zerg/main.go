@@ -613,7 +613,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	//   与输出**一字不动**）。形状逐字照拄上面 `--roster` 那条：把不归本命令的那一枚**补回
 	//   `inv.unknown`** ⇒ 由下面**同一条**判词 + 同一个退码 2 收口（不另写判词 · 不另取码）。
 	//   `fs read` / `fs write` / `fs run` 三条的 usage 已按需列出它们 ⇒ 归它们。
-	for _, f := range []string{"--offset", "--content", "--content-stdin", "--append", "--cwd"} {
+	//   ★（L1-T8）`--plan` 同一收口：只归 `fs write` / `dev edit`（用法串已列）—— 别族真给照旧退 2。
+	for _, f := range []string{"--offset", "--content", "--content-stdin", "--append", "--cwd", "--plan"} {
 		if inv.hasFlag(f) && !usageDeclaresFlag(cmd, f) {
 			inv.unknown = append(inv.unknown, f)
 		}
@@ -2533,6 +2534,12 @@ func valueFlagName(a string) string {
 	case "--gate-results":
 		return a
 	}
+	// 计划件面旗标（L1 · T8）：`--plan <计划 id>` 供 `fs write` / `dev edit` 的审计行记计划件归因
+	// （值**原样**收 · 语义在 T5 的 `planTraceGuard` 里判）；不登记就一律退 2「未知旗标」= 新旗标等于不可用。
+	switch a {
+	case "--plan":
+		return a
+	}
 	// 测试作用域旗标（缺口面 P0-3 · 2026-09-21）：`dev test` 只跑相关那几个测的两枚旗标。
 	switch a {
 	case "--pkg", "--run":
@@ -2700,6 +2707,13 @@ func valueFlagName(a string) string {
 	//   ✗ 不许拿它的子串去「证明」`--state-dir` 已登记 —— 实现在入口处按**精确名**点名）。
 	switch a {
 	case "--state-dir", "--receipts-dir":
+		return a
+	}
+	// ★ T16（2026-11-06 · L1-T4-pre 漏登记）：`--sig <批件>` —— `approve verify-plan` 的批件
+	//   路径（不给 ⇒ 按 `plan_id` 推默认批件 `<状态目录>/approvals/<plan_id>.sig`）。★ 本排是
+	//   名字表「唯一真源」⇒ 不登记就一律退 2「未知旗标」= usage 写着、解析面不认（门73 面甲）。
+	switch a {
+	case "--sig":
 		return a
 	}
 	return ""

@@ -144,6 +144,7 @@ func TestHFIndexUsageGates(t *testing.T) {
 	// 6209 = 62→63 族、305→306 条（P2 落 `ai chat` 后重冻；原 6096 是 62 族/305 条时代的值）。
 	// 6329 = 63→64 族、314→315 条（2026-10-29 新族 `web` 后重冻 —— 语料变了要重冻，口径未动）。
 	// 6760 = 新增一条命令进索引后重冻（2026-11-05 收口 —— 语料变了要重冻，口径未动）。
+	// 6890 = 新族 `signer` 补上说明行后重冻（2026-11-06 —— 语料变了要重冻，口径未动）。
 	rc, out, _ := hfIndexRun(&invocation{})
 	if rc != exitOK {
 		t.Fatalf("正控 rc=%d（want 0）", rc)
@@ -151,8 +152,8 @@ func TestHFIndexUsageGates(t *testing.T) {
 	if got := strings.Count(out, "\n"); got != hfIndexLineCount(mustHFIndexRows()) {
 		t.Fatalf("正控行数 %d（want %d）", got, hfIndexLineCount(mustHFIndexRows()))
 	}
-	if len(out) != 6760 {
-		t.Fatalf("正控字节 %d（want 6760 —— 语料变了要重冻；口径改动不许动索引面输出）", len(out))
+	if len(out) != 6890 {
+		t.Fatalf("正控字节 %d（want 6890 —— 语料变了要重冻；口径改动不许动索引面输出）", len(out))
 	}
 }
 

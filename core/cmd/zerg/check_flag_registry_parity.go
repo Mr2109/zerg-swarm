@@ -316,6 +316,8 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceReader, Flag: "--last-in-cwd", Where: "chat/verify"}: "本树新增（2026-11-05 chat verify）：usage 已列 --last-in-cwd，实现件真读 ⇒ 冻结表收编",
 	{Face: frpFaceReader, Flag: "--session", Where: "chat/verify"}:     "本树新增（2026-11-05 chat verify）：usage 已列 --session，实现件真读 ⇒ 冻结表收编",
 	{Face: frpFaceNoUsage, Flag: "--by", Where: "gap/backfill-qid"}:    "本树新增（2026-11-05 backfill-qid）：--by 记审计归属，usage 未列 ⇒ 补登记（后续补 usage）",
+	{Face: frpFaceReader, Flag: "--plan", Where: "dev/edit"}:           "本树新增（L1-T5/T8 · 2026-11-06）：dev edit 经 writeActorGuard → planTraceGuard 同一读者读 --plan；usage 已列 ⇒ 冻结表收编",
+	{Face: frpFaceReader, Flag: "--plan", Where: "dev/rollback"}:       "本树新增（L1-T5/T8 · 2026-11-06）：dev rollback 同经 writeActorGuard → planTraceGuard 读 --plan；usage 已列 ⇒ 冻结表收编",
 	// ── 面④ 读者面 36 条 —— ★ **判据口径误报**（✗ 不是真缺陷）：面④ 取数只认「定义该命令
 	//   `run:` 处理函数的那个包内 .go 件」、**不跟调用图 / 不认派发层** ⇒ 逐条实读的真消费点见
 	//   各 reason（36/36 都在本包别处被读 · 本单现读复核）——按令冻基线，✗ 不改口径

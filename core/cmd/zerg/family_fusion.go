@@ -80,9 +80,27 @@ type planEvidence struct {
 	Producer string `json:"producer"` // 产出者（MF1：模型名 + 版本 + 引擎 / 或人）
 }
 
+// planApproval —— 批的七格：`status` 是判头（none|approved|expired|consumed），
+// 后七格是批的内容。**缺 `status` / 整个 `approval` 键都缺 ⇒ 读作「未批」**（老件读得进）。
 type planApproval struct {
-	DryRun bool   `json:"dry_run"` // 这件是干跑产出的吗（L3 层判）
-	By     string `json:"by"`      // 谁批的（人 —— AI 填不了这一格 · §十七 铁律④）
+	Status          string `json:"status,omitempty"`           // 批到哪一态（缺 ⇒ 未批）
+	StatementSHA256 string `json:"statement_sha256,omitempty"` // 批的是哪一份陈述（摘要）
+	FPR             string `json:"fpr,omitempty"`              // 批者指纹
+	Scope           string `json:"scope,omitempty"`            // 批的边界
+	IssuedAt        string `json:"issued_at,omitempty"`        // 签发时刻
+	ExpiresAt       string `json:"expires_at,omitempty"`       // 失效时刻
+	MaxRuns         int    `json:"max_runs,omitempty"`         // 最多可用几次
+	Runs            int    `json:"runs,omitempty"`             // 已用几次
+	DryRun          bool   `json:"dry_run"`                    // 旧档兼容：这件是干跑产出的吗（L3 层判）
+	By              string `json:"by"`                         // 旧档兼容：谁批的（人 · §十七 铁律④）
+}
+
+// planApprovalCell —— 批的展示格：缺键 / `status` 空或 none ⇒「未批」（✗ 不报错）。
+func planApprovalCell(a *planApproval) string {
+	if a == nil || a.Status == "" || a.Status == "none" {
+		return "未批"
+	}
+	return fmt.Sprintf("%s %d/%d", a.Status, a.Runs, a.MaxRuns)
 }
 
 type planDoc struct {
@@ -93,10 +111,46 @@ type planDoc struct {
 	Expected      planExpected       `json:"expected"` // F5
 	Rollback      planRollback       `json:"rollback"` // F6
 	Evidence      planEvidence       `json:"evidence"` // F7
-	PlanID        string             `json:"plan_id"`
-	PlanDigest    string             `json:"plan_digest"`
-	Approval      planApproval       `json:"approval"`
-	Status        string             `json:"status"`
+	// Steps —— 与 `zerg plan check` 同一件形（L1-T4 收口）：每步 step/cmd/effect/expect_rc，
+	// 写步另带 targets + rollback。老件没有这一格 ⇒ `omitempty` 保证规范字节逐字节不变。
+	Steps      []planStep    `json:"steps,omitempty"`
+	PlanID     string        `json:"plan_id"`
+	PlanDigest string        `json:"plan_digest"`
+	Approval   *planApproval `json:"approval,omitempty"`
+	Status     string        `json:"status"`
+}
+
+// planStep —— `plan check` 认的那一步（step 从 1 连续 · expect_rc ∈ 主表闭集）。
+type planStep struct {
+	Step          int                   `json:"step"`
+	Cmd           string                `json:"cmd"`
+	Effect        string                `json:"effect"`
+	Targets       []string              `json:"targets,omitempty"`
+	Rollback      planRollback          `json:"rollback"`
+	ExpectRC      int                   `json:"expect_rc"`
+	Preconditions planStepPreconditions `json:"preconditions,omitempty"`
+	Why           string                `json:"why,omitempty"`
+}
+
+type planStepPreconditions struct {
+	Snapshot []string `json:"snapshot,omitempty"`
+}
+
+// planStepsOf —— `plan --out` 产出的那一步。抽成函数：**产侧与测试共用同一条路**
+// （✗ 测试里另抄一份 —— 抄的那份漂了也测不出）。四条硬要求一次配齐：
+// targets ≥1 · rollback 非空 · expect_rc ∈ 主表闭集 · snapshot 覆盖全部 targets。
+func planStepsOf(family, action, name, kind string, rb planRollback) []planStep {
+	t := kind + ":" + name
+	return []planStep{{
+		Step:          1,
+		Cmd:           strings.Join([]string{"zerg", family, action, name}, " "),
+		Effect:        "write",
+		Targets:       []string{t},
+		Rollback:      rb,
+		ExpectRC:      0,
+		Preconditions: planStepPreconditions{Snapshot: []string{t}},
+		Why:           "执行侧按本步对账落点与退点（plan check 十一条同一件形）",
+	}}
 }
 
 // planEnvelopeMeta —— 包封的 `meta`（结构体 ⇒ 序列化确定）。
@@ -139,6 +193,12 @@ func planCanonical(env planEnvelope) []byte {
 // planDigestOf —— 规范摘要：对**整份包封**求 sha256（把 `plan_id` 与 `plan_digest` 两个
 // 「由摘要派生的格」先清空再算 ⇒ 可复算：产出侧与消费侧算的是同一串字节）。
 //
+// ★ 批块（`approval`）**不进摘要**（L1-T4 收口 · 与 `family_approval.go` 的
+// `approvalSubjectDigest` 同一口径）：批是「签批之后回写进件」的派生格 —— 若算进
+// `plan_digest`，签一次就把件里的 `plan_digest` 改坏 ⇒ `apply` 的 L1 复算必红
+// （自己改自己，自证不符）。无批块的件（老件）⇒ `Approval == nil` ⇒ 这一行是 no-op，
+// 规范字节与改前逐字节相同（老件 digest 不变）。
+//
 // ★ 为什么要在函数里**复制一份 Items**：Go 传结构体是值传递，但 `Items` 是**切片**
 //
 //	—— 片头值被复制、**底层数组是同一个**。不复制就会把调用方的 `plan_id`/`plan_digest`
@@ -151,6 +211,7 @@ func planDigestOf(env planEnvelope) string {
 	if len(cp.Items) > 0 {
 		cp.Items[0].PlanDigest = ""
 		cp.Items[0].PlanID = ""
+		cp.Items[0].Approval = nil
 	}
 	sum := sha256.Sum256(planCanonical(cp))
 	return hex.EncodeToString(sum[:])
@@ -638,7 +699,7 @@ func askInfer(r askRoute, prompt string, inv *invocation) (string, askServed, er
 
 // planFields —— `--json` 面的全部字段。
 var planFields = []string{"plan_id", "plan_digest", "action", "target_kind", "target_name",
-	"nodes", "host", "status", "path", "layers_passed"}
+	"nodes", "host", "status", "path", "layers_passed", "approval"}
 
 // cmdPlan —— `zerg plan <族> <动作> <对象…> [--node 名]… [--expect 旧值] [--out 件] [--json 字段]`
 //
@@ -725,9 +786,14 @@ func cmdPlan(inv *invocation, stdout, stderr io.Writer) int {
 		Expected:      planExpected{Before: pre[0].Expect, After: "written"},
 		Rollback:      planRollback{Ref: "回滚方式见 dev rollback（本件只记退点回指）"},
 		Evidence:      planEvidence{Source: "human", Ref: refWant, Producer: "命令面 zerg plan"},
-		Approval:      planApproval{DryRun: inv.dryRun},
+		Approval:      &planApproval{Status: "none", DryRun: inv.dryRun},
 		Status:        "proposed",
 	}
+	// ★ 自带 steps[]（L1-T4 收口）：与 `zerg plan check` 同一件形 ⇒ `--out` 的产出**直接可判**
+	// （此前只有 action/target 一格、steps=0 ⇒ plan check 必红「一件计划至少要一步」）。
+	// 写步按 check 的四条硬要求配：targets（≥1）· rollback（非空）· expect_rc（∈ 主表闭集）·
+	// preconditions.snapshot 覆盖全部 targets。
+	doc.Steps = planStepsOf(family, action, name, kind, doc.Rollback)
 	env := planEnvelope{
 		Schema: contractSchema,
 		Kind:   "Plan",
@@ -775,6 +841,7 @@ func cmdPlan(inv *invocation, stdout, stderr io.Writer) int {
 				"action": actionID, "target_kind": kind, "target_name": name,
 				"nodes": strings.Join(nodes, ","), "host": planHost(), "status": "proposed",
 				"path": "", "layers_passed": "L1_schema,L2_reference,L3_dry_run",
+				"approval": planApprovalCell(env.Items[0].Approval),
 			}
 			return selectJSON(stdout, stderr, inv, inv.path, planFields, row)
 		}
@@ -800,6 +867,7 @@ func cmdPlan(inv *invocation, stdout, stderr io.Writer) int {
 		"action": actionID, "target_kind": kind, "target_name": name,
 		"nodes": strings.Join(nodes, ","), "host": planHost(), "status": "proposed",
 		"path": out, "layers_passed": "L1_schema,L2_reference,L3_dry_run",
+		"approval": planApprovalCell(env.Items[0].Approval),
 	}
 	if inv.jsonGiven {
 		if rc := requireFields(inv, stderr); rc != exitOK {
@@ -826,7 +894,7 @@ func refExists(ref string, ids []string) bool {
 // ── ③ `zerg apply` ─────────────────────────────────────────────────────────────
 
 // applyFields —— `--json` 面的全部字段。
-var applyFields = []string{"plan_id", "action", "target_name", "layers_passed", "failed_layer", "detail"}
+var applyFields = []string{"plan_id", "action", "target_name", "layers_passed", "failed_layer", "detail", "approval"}
 
 // cmdApply —— `zerg apply <件> [--confirm=<目标>] [--json 字段]`
 //
@@ -921,9 +989,10 @@ func cmdApply(inv *invocation, stdout, stderr io.Writer) int {
 	passed = append(passed, ip.Layers[1]) // L2_reference
 
 	// ── L3 干跑：件必须是**干跑产出的**，且指纹（`RC12` 的 `plan_id`）自洽；顺带判「换机 / 旧值变」
-	if !d.Approval.DryRun {
+	if d.Approval == nil || !d.Approval.DryRun {
 		return fail("L3_dry_run", "usage", "plan_not_dry_run",
-			"这件不是干跑产出的（approval.dry_run=false）—— `apply` 只吃干跑件（§十八.3-2：算与做分开）")
+			fmt.Sprintf("这件不是干跑产出的（approval=%s · dry_run=false）—— `apply` 只吃干跑件（§十八.3-2：算与做分开）",
+				planApprovalCell(d.Approval)))
 	}
 	if d.PlanID != planIDOf(d.PlanDigest) {
 		return fail("L3_dry_run", "usage", "plan_id_mismatch",
@@ -967,13 +1036,14 @@ func cmdApply(inv *invocation, stdout, stderr io.Writer) int {
 	// 四层全过 —— 但**写面本版未开放**（§6.2 零写操作），照 `cmdGuarded` 同一档：不给结论。
 	inv.setErr("usage", "not_opened",
 		fmt.Sprintf("`apply %s` 四层全过 ✓，但写面在**本版未开放**（§6.2 零写操作）⇒ 不给结论", d.Target.Name))
-	fmt.Fprintf(stderr, "%s: 四层全过 ✓（%v）；但 `apply` 在**本版未开放** —— 批 A 起全程零写操作（§6.2）⇒ 不给结论\n",
-		progName, passed)
+	fmt.Fprintf(stderr, "%s: 四层全过 ✓（%v）；approval=%s；但 `apply` 在**本版未开放** —— 批 A 起全程零写操作（§6.2）⇒ 不给结论\n",
+		progName, passed, planApprovalCell(d.Approval))
 	fmt.Fprintf(stderr, "排期：等人批通道（M18 C4 ② 段）真通；现在只有 `plan`（算）与 `--dry-run`（看）\n")
 	fmt.Fprintf(stderr, "error.kind=usage · detail=not_opened · retryable=false\n")
 	if inv.jsonGiven {
 		row := map[string]string{"plan_id": d.PlanID, "action": d.Action, "target_name": d.Target.Name,
-			"layers_passed": strings.Join(passed, ","), "failed_layer": "", "detail": "not_opened"}
+			"layers_passed": strings.Join(passed, ","), "failed_layer": "", "detail": "not_opened",
+			"approval": planApprovalCell(d.Approval)}
 		// K2 归一后仍是**正向**用法（同上 `apply` 那一处）：给了字段才出 JSON 面；没给 ⇒ 落到
 		// 下面 `return exitUsage`（**码取自表**）。
 		if rc := requireFields(inv, stderr); rc == exitOK {

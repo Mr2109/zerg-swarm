@@ -2093,6 +2093,48 @@
       "语义": "dryrun.v1",
       "零副作用判据": "`approve signoff task-x --by … --note … --dry-run` 与 `approve waiver judge-x --by … --reason … --ttl 7d --dry-run` ⇒ 退码 0 · stdout 只出计划件（动作/签核人/范围/理由/落点，豁免多起算与到期两行）· **判据账不建、不追加、一个字节不写**（跑前跑后 `ledger.jsonl` 不存在）；缺 `--yes` 裸跑 ⇒ 退 2 · 同样零字节；`--dry-run` 与 `--yes` 同给 ⇒ 2（`dryRunYesConflict`）",
       "备注": "两条新命令同批落件：`--dry-run` 字样既在 usage 串也在实现体，按门⑩「出现即登记」进扫描面"
+    },
+    {
+      "file": "core/cmd/zerg/approval_key.go",
+      "类": "`signer` 族的命令面（审批密钥三态：keygen 干跑只出计划 · show-signer 纯读公钥件 · sign 转调长寿助手）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`signer keygen --dry-run` ⇒ 退码 0 · stdout 只出计划四行（计划/落点/助手/授权判据）· **不生成 seed、不写钥匙串、不落公钥件**（在册 `approval.pub` 前后逐字不变）· 不打印 seed；缺 `--yes` 裸跑 ⇒ 退 2（`writeGuardYes` fail-closed）· `--dry-run` 与 `--yes` 同给 ⇒ 2（`dryRunYesConflict`）；`show-signer` 纯只读（`ReadFile` 公钥件 + 重算 FPR，件缺/不符 ⇒ 2）；`sign` 不吃干跑旗标，真签只在长寿助手侧发生、信封落 `<状态目录>/approvals/<plan_id>.sig`",
+      "备注": "L1-T2 新族落件：`--dry-run` 字样既在 `keygen` 的 usage 串也在实现体（`dryRunYesConflict` + `inv.dryRun` 计划件），按门⑩「出现即登记」进扫描面"
+    },
+    {
+      "file": "core/cmd/zerg/family_approval.go",
+      "类": "计划批的签/验站点（签 = 只读待签件 ＋ 落 sig 件 ＋ 回写批块 · 验 = 纯只读复算 DSSE）· 干跑位点 = 件内 `dry_run` 原值透传",
+      "语义": "dryrun.v1",
+      "零副作用判据": "验面**纯只读**：复算 `plan_sha256`（剥批块）＋ 验 DSSE ＋ 校白名单/时效/次数，不写盘、不取 seed；签面**只写两处**：经 `approvalSignRunner` 调长寿助手取信封 ⇒ 落 `<状态目录>/approvals/<plan_id>.sig`，再把批块回写进计划件 —— 本件不调 `ed25519.Sign`、不建私钥；`dry_run` 一格只沿件里原值透传（`apply` 的 L3 靠它判干跑产出），本件不自造干跑态",
+      "备注": "L1-T3 新件：命中行是批块 `DryRun` 字段的读取/回写（`prevDry` 透传），不是旗标解析 ⇒ 按「签写 sig 件、验纯只读」的真实语义登记"
+    },
+    {
+      "file": "core/cmd/zerg/family_approval_test.go",
+      "类": "同族签/验的测试件（`t.TempDir()` 合成状态目录 ＋ 假 runner 注入 · `dry_run` 字样只作件内字段与断言文案）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "全部判据跑在 `t.TempDir()` 的合成状态目录里（`ZERG_STATE_DIR` / `ZERG_APPROVAL_SIG_DIR`）＋ `approvalSignRunner` 换成假 runner ⇒ 不碰钥匙串、不碰真盘；本件自己不执行任何写面、不解析任何旗标",
+      "备注": "L1-T3 新件：`DryRun: true` 只出现在合成计划件的字段与「批块弄丢了件原有 dry_run」那条断言里"
+    },
+    {
+      "file": "core/cmd/zerg/gate_ledger_accountability_test.go",
+      "类": "结转账可问责性的测试件（`dry_run` 字样只作 legacy / 新账 JSON 夹具字面与断言文案 · 本件不解析旗标）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只把两串 JSON 账行当被检文本喂给解析函数，构造成员/比值判据全在内存：不读盘、不写盘、不 exec、不解析任何旗标",
+      "备注": "`dry_run` 出现在 legacy 与 fresh 两条夹具字面里（对齐新账六格），按门⑩「出现即登记」并入 dryrun.v1"
+    },
+    {
+      "file": "core/cmd/zerg/plan_run.go",
+      "类": "计划执行段的干跑三态（四门真判 · 一步不跑 · 不消费签名 · 不落回执）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`plan run <件> --sig <批件> --dry-run` ⇒ 四门照判（机检/验签/消费**只看账不记账**/陈旧）· **不跑任何步**（零 `exec`）· **不消费签名**（不建锁件、不追加 `ledger.jsonl`）· **不落回执** · 结语只印「将要跑什么」＋结论；退码与真跑同一张表（四门任一不过 ⇒ 2，动手后对不上 ⇒ 1）",
+      "备注": "L1-T4b 新件：`--dry-run` 既在 usage 串也在实现体（`opts.DryRun` → `planRunDryVerdict`），按门⑩「出现即登记」进扫描面"
+    },
+    {
+      "file": "core/cmd/zerg/plan_run_test.go",
+      "类": "计划执行段干跑零副作用的测试件（`t.TempDir()` 合成状态目录 · 断言锁件/账/回执均不落）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`TestPlanRunDryRunZeroSideEffects` 等在 `t.TempDir()` 里造计划件与批件，干跑后现场断言账未追加、锁件不存在、回执无件、stdout 只出计划面；本件自己不执行任何写面",
+      "备注": "L1-T4b 新件：`DryRun: true` 只作 `planRunOpts` 入参与断言文案"
     }
   ]
 }

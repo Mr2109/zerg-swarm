@@ -51,7 +51,8 @@ var posArityDecl = map[string]int{
 	// —— apply ——
 	"apply": 1,
 	// —— approve ——
-	"approve show": 1,
+	"approve show":        1,
+	"approve verify-plan": 1,
 	// —— archive ——
 	"archive mount":  1,
 	"archive verify": 1,
@@ -129,6 +130,8 @@ var posArityDecl = map[string]int{
 	"model record verify": 1,
 	"model show":          1,
 	"model verify":        1,
+	// —— plan ——
+	"plan check": 1,
 	// —— port ——
 	"port ls": 1,
 	// —— publish ——
@@ -139,6 +142,8 @@ var posArityDecl = map[string]int{
 	"resource ls": 1,
 	// —— review ——
 	"review": 3,
+	// —— signer ——
+	"signer sign": 1,
 	// —— skill ——
 	"skill show": 1,
 	// —— task ——
