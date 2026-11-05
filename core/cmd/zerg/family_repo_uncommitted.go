@@ -825,11 +825,12 @@ func rucEmitJSON(inv *invocation, stdout, stderr io.Writer, root string, since t
 		inv.metaAddJSON("audit_lines", strconv.Itoa(aset.lines))
 		inv.metaAddStr("audit_state", "读到")
 	}
-	objs := make([]string, 0, len(rows))
+	rowMaps := make([]map[string]string, 0, len(rows))
 	for _, r := range rows {
-		objs = append(objs, marshalObjectRegistered(inv.fields, r.fields()))
+		rowMaps = append(rowMaps, r.fields())
 	}
-	emitEnvelopeWith(stdout, cmd, "["+strings.Join(objs, ",")+"]", len(rows), inv)
+	// 投影 + 包封 + 缺格告警：与 `emitSelected` **同一条**实现（`emitJSONRows`）。
+	emitJSONRows(stdout, stderr, inv, cmd, inv.fields, rowMaps)
 	return exitOK
 }
 

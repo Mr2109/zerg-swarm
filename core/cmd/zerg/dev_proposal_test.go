@@ -286,6 +286,14 @@ func TestDevProposalTargetMustReferenceExistingID(t *testing.T) {
 	if !strings.Contains(errb, "回指不上") {
 		t.Errorf("stderr 没点名「回指不上」这个判词：%q", errb)
 	}
+	// ★ GAP-20261029-16：拒执文案必须**给出路** —— 点名 `fs write` 是「无承接编号」的正门
+	//   （改前只报「回指不上」，不给第二条路 ⇒ 调用方以为只能自造编号或绕暗路）。
+	if !strings.Contains(errb, "zerg fs write") || !strings.Contains(errb, "无承接编号") {
+		t.Errorf("拒执文案没点名「无承接编号 ⇒ 走 `zerg fs write`」这条正门：%q", errb)
+	}
+	if !strings.Contains(errb, "审计") {
+		t.Errorf("拒执文案点名 `fs write` 时要交代「无提案、但有审计」，实测：%q", errb)
+	}
 
 	// ③-b 回指得上（真台账里的既有编号）⇒ exit 0，且件落在提案件目录
 	rc, out, errb = runProposalNew(t, "--title", "回指得上", "--target", "待办:"+ids[0],
@@ -295,6 +303,10 @@ func TestDevProposalTargetMustReferenceExistingID(t *testing.T) {
 	}
 	if strings.TrimSpace(out) == "" {
 		t.Errorf("成功时 stdout 要给提案 id（拿到空）· stderr=%s", errb)
+	}
+	// ★ GAP-20261029-16 反向：成功面**不许**印「无承接编号」那条出路（它是拒执分支专有）。
+	if strings.Contains(errb, "无承接编号") {
+		t.Errorf("成功面印了拒执分支的出路文案（分支放错）：%q", errb)
 	}
 }
 

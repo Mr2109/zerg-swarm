@@ -169,3 +169,43 @@ func TestEggHatchCLI_DryRunStillNeedsEggPath(t *testing.T) {
 		t.Errorf("干跑不该为落点缺拒：\n%s", errb)
 	}
 }
+
+// TestEggHatchHelp_FaceAnswersDstQuestion —— 缺口判据面（`zerg egg hatch --help`）：
+// 命令树那两格必须答两问 —— ① `--dst` 真跑必填（干跑才可省）；② 给的是**目标文件路径**，不是目录。
+//
+// 这两问正是缺口原文的第二半（「单个文件蛋的 `--dst` 语义是落单文件还是落目录也不好猜」）：
+// 帮助面过去写「可省：缺省按蛋名派生」，而真跑**根本不派生**、缺了就拒 ⇒ 面与行为对不上。
+func TestEggHatchHelp_FaceAnswersDstQuestion(t *testing.T) {
+	var c *command
+	for _, x := range commands {
+		if len(x.path) == 2 && x.path[0] == "egg" && x.path[1] == "hatch" {
+			c = x
+			break
+		}
+	}
+	if c == nil {
+		t.Fatal("命令树里找不到 `egg hatch`（帮助面没登记 ⇒ 判据面取不到）")
+	}
+	face := c.usage + "\n" + strings.Join(c.args, "\n")
+	for _, want := range []string{"--dst <落点文件>", "真跑必填", "干跑可省", "目标文件路径", "不是目录"} {
+		if !strings.Contains(face, want) {
+			t.Errorf("帮助面缺 %q（判据面要答「必不必填 / 落文件还是落目录」）：\n%s", want, face)
+		}
+	}
+	if strings.Contains(face, "缺省按蛋名派生") {
+		t.Errorf("帮助面仍写「缺省按蛋名派生」—— 真跑缺 `--dst` 是拒孵（✗ 不猜落点）：\n%s", face)
+	}
+}
+
+// TestEggHatchNeedDst_SaysTargetFileNotDir —— 落点判词自己也要能答「文件还是目录」（不靠帮助面）。
+func TestEggHatchNeedDst_SaysTargetFileNotDir(t *testing.T) {
+	need := eggHatchNeeds("Nemotron.egg", "ref-1", "")
+	if len(need) != 1 || need[0].Code != eggHatchNeedDst {
+		t.Fatalf("应恰好一条落点判词，实际 %+v", need)
+	}
+	for _, want := range []string{"目标文件路径", "不是目录", "--dst <落点文件>"} {
+		if !strings.Contains(eggHatchNeedLine(need[0]), want) {
+			t.Errorf("落点判词缺 %q：%q", want, eggHatchNeedLine(need[0]))
+		}
+	}
+}

@@ -1521,7 +1521,7 @@ func (h *Handlers) ModelStartHandler(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusServiceUnavailable, "NO_CANDIDATE_NODE", "该模型没有可用候选机")
 		return
 	}
-	body, _ := json.Marshal(map[string]string{"model": name})
+	body, _ := json.Marshal(map[string]string{"schema": "zerg/v1", "model": name})
 	status, respBody, err := forwardToNode(h.Config.Auth.Token, node, "/load", body)
 	if err != nil {
 		writeErrorCode(w, http.StatusBadGateway, "FORWARD_FAILED", "转发到 "+host+" 失败: "+err.Error())
@@ -1590,7 +1590,7 @@ func (h *Handlers) ModelStopHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ① 定向卸载：`models` 是数组（子端只认这个名字 —— 发 `model` 会让它退化成「全卸」）。
-	body, _ := json.Marshal(map[string]any{"models": []string{name}})
+	body, _ := json.Marshal(map[string]any{"schema": "zerg/v1", "models": []string{name}})
 	status, respBody, err := forwardToNode(h.Config.Auth.Token, node, "/unload", body)
 	if err != nil {
 		writeErrorCode(w, http.StatusBadGateway, "FORWARD_FAILED", "转发到 "+host+" 失败: "+err.Error())
@@ -1868,4 +1868,33 @@ func resolveTaskClassFor(tokenClass, class, cocoonID string) (string, *classEntr
 		return "", &classEntryErr{"CLASS_UPGRADE_REJECTED", err.Error()}
 	}
 	return cls.String(), nil
+}
+
+// TaskDoneHandler —— POST /api/tasks/{id}/done（缺口 GAP-20261027-01）。
+// 主控在跑时 CLI 写不了账（core_running·§2.6），结算必须在主控进程内完成，故有此路由。
+func (h *Handlers) TaskDoneHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	var body struct {
+		Evidence string `json:"evidence"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":"bad_json","detail":"body 要 {\"evidence\":\"cmd=… · rc=… · reading=…\"}"}`, http.StatusBadRequest)
+		return
+	}
+	ev, err := ParseDoneEvidence(body.Evidence, taskID, "")
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"error":"evidence_not_anchored","detail":%q}`, err.Error())
+		return
+	}
+	outcome, err := h.Scheduler.MarkTaskDone(taskID, ev)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `{"error":"task_done_refused","detail":%q}`, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"schema":"zerg/v1","kind":"TaskDone","task_id":%q,"outcome":%q}`, taskID, outcome)
 }

@@ -28,6 +28,10 @@ import (
 // 存量棘轮：`any` 但**没有**数出基数的命令，逐条进 `posArityExempt`（理由写死）。
 // `TestPosArityRatchet` 保证新增命令不许绕过：只要 `arity: "any"`，就必须在两张表之一里落账。
 // 白名单只减不增 —— 每数清一条，就从 exempt 挪进 decl（判据不放宽）。
+//
+// ★ 第四格（`posAritySlotTaken`）：**数量够**也可能没人读 —— 选择器旗标（`chat model --session
+// <id>`）一给就把第 1 个位置槽占掉，此时再给位置参数在命令侧被静默丢掉（修前 rc=0、changed=false）。
+// 这一档按「槽已没了」处理：上限按 0 算 ⇒ 多余的逐项点名 + rc=2，判词里点名那枚占槽旗标。
 
 // posArityVariadic —— 声明「收任意个位置参数」的哨兵值（只在本表内部用）。
 const posArityVariadic = -1
@@ -140,6 +144,8 @@ var posArityDecl = map[string]int{
 	"task git":  1,
 	"task logs": 1,
 	"task show": 1,
+	// —— repo ——
+	"repo objects": 1,
 	// —— trace ——
 	"trace": 1,
 	// —— watch ——
@@ -182,6 +188,50 @@ var posArityExempt = map[string]string{
 	"job start": "`--` 之后的命令逐字转发（`args := inv.args`）（变长：按既有 `arity:\"any\"` 机制放行）",
 	// —— publish ——
 	"publish set": "仓内路径可多枚（`for _, a := range inv.args`）（变长：按既有 `arity:\"any\"` 机制放行）",
+}
+
+// posAritySlotRule —— 「给了这枚旗标，第 1 个位置槽就作废」的逐条规则（`GAP-20261029-11` 残留那一路）。
+type posAritySlotRule struct {
+	Flags  []string // 一给就占掉位置槽的旗标（按 `inv.kv` 判「给过没有」）
+	Reason string   // 判词尾巴：为什么这里的位置参数没人读 + 应该改用哪枚旗标
+}
+
+// posAritySlotTaken —— 选择器旗标占槽登记表（`GAP-20261029-11` 的第二条路 · 2026-11-05 现读实据）。
+//
+// 病根（本闸修好后**仍在**的那一格）：`zerg chat model --session <id> <模型名>` 只给了一枚
+// 位置参数 ⇒ 按 `posArityDecl` 的上限 1 是本闸眼里的「正好给满」，放行；可命令侧
+// `chatSessionFromInv` 见 `--session` 就**先返回**、`inv.args[0]` 再没人读 ⇒ rc=0、
+// `changed=false`、只印当前值、模型没切 —— 与缺口正文（`chat model <id> <模型名>` 吞第二枚）
+// **同一条病**：位置槽里的值被静默丢掉。数量上限管不住它，因为**槽本身已经被旗标占了**。
+//
+// 治法：给了选择器旗标 ⇒ 该命令的位置上限按 **0** 算，再有位置参数一律走「多余位置参数」
+// + rc=2 + 逐项点名（与其它多余位置参数同一条判词路、同样零副作用）。
+// 只登记**数清过**的命令（`TestPosAritySlotTakenIsKnown` 钉住键必须存在于命令树）。
+var posAritySlotTaken = map[string]posAritySlotRule{
+	// 会话 id（`chatSessionFromInv`）先认 `--session` ⇒ 位置槽里的那一枚谁也读不到。
+	// `--last` / `--last-in-cwd` 不走这条：位置参数在它们之前就被当 id 读（形状不合法 ⇒ 已有 rc=2），
+	// 不属「静默吞」，本表不给它们改判词。
+	"chat model": {
+		Flags:  []string{"--session"},
+		Reason: "会话已由 `--session` 指名，位置槽不再收参数；要改模型用 `--model <模型名>`",
+	},
+}
+
+// posAritySlotFlagOf —— 本命令是否给了「占掉位置槽」的旗标；给了就返回那枚旗标名与理由。
+func posAritySlotFlagOf(cmd *command, inv *invocation) (string, string) {
+	if cmd == nil || inv == nil {
+		return "", ""
+	}
+	rule, ok := posAritySlotTaken[strings.Join(cmd.path, " ")]
+	if !ok {
+		return "", ""
+	}
+	for _, f := range rule.Flags {
+		if inv.hasFlag(f) {
+			return f, rule.Reason
+		}
+	}
+	return "", ""
 }
 
 // posArityCap 取某条命令的位置参数上限：(上限, 是否变长, 声明是否读得到)。
@@ -236,7 +286,8 @@ func hasDashDash(argv []string) bool {
 // positionalArityGate —— 多余位置参数的**唯一**拦截点（dispatch 起命令之前）。
 //
 // 返回 (退码, 是否已收口)。done=true 时调用方必须**立刻返回**、不许再执行原命令。
-// 本函数只读 `inv.args` / `inv.orig` / 命令树声明，不碰盘、不发请求 ⇒ 拒掉时零副作用。
+// 本函数只读 `inv.args` / `inv.orig` / `inv.kv`（占槽旗标「给过没有」）/ 命令树声明，
+// 不碰盘、不发请求 ⇒ 拒掉时零副作用。
 func positionalArityGate(cmd *command, inv *invocation, stdout, stderr io.Writer) (int, bool) {
 	if cmd == nil || inv == nil || len(inv.args) == 0 {
 		return exitOK, false
@@ -244,6 +295,7 @@ func positionalArityGate(cmd *command, inv *invocation, stdout, stderr io.Writer
 	if hasDashDash(inv.orig) {
 		return exitOK, false
 	}
+	var flagName, flagReason string // 槽被选择器旗标占掉时点名（空 = 走数量判词）
 	limit, variadic, ok := posArityCap(cmd)
 	if !ok {
 		key := strings.Join(cmd.path, " ")
@@ -256,6 +308,15 @@ func positionalArityGate(cmd *command, inv *invocation, stdout, stderr io.Writer
 		emitErrIfJSON(inv, stdout, cmd, exitBlocked)
 		return exitBlocked, true
 	}
+	// ★ `GAP-20261029-11` 的第二条路：选择器旗标（`--session`）已把第 1 个位置槽占掉 ⇒
+	//   这里的位置上限按 **0** 算。多给的**不是**「超出 n 枚」，而是「槽已经没了」——
+	//   修前这一枚照样 rc=0、被命令侧静默丢掉（用户以为切了模型，其实还在原模型上跑）。
+	if !variadic {
+		if f, reason := posAritySlotFlagOf(cmd, inv); f != "" {
+			flagName, flagReason = f, reason
+			limit = 0
+		}
+	}
 	if variadic || len(inv.args) <= limit {
 		return exitOK, false
 	}
@@ -266,12 +327,17 @@ func positionalArityGate(cmd *command, inv *invocation, stdout, stderr io.Writer
 	}
 	// 首行逐字以「多余位置参数」开头（`Q-154` 判据口 + 本单的逐项点名）：
 	// 修前的判词只点第一枚，多给三枚时另外两枚没有名字 ⇒ 用户得自己数。
-	// 判词分两形（`Q-154` 那批既有负控逐字钉着「不收位置参数」—— 别为了统一去改它们：
-	// 0 上限就说「不收」，n 上限才说「只收 n 个」；两种都把多给的**逐项点名**）。
-	if limit == 0 {
+	// 判词分三形（`Q-154` 那批既有负控逐字钉着「不收位置参数」—— 别为了统一去改它们：
+	// 0 上限就说「不收」，n 上限才说「只收 n 个」；两种都把多给的**逐项点名**；
+	// 第三形 = 槽被选择器旗标占了 —— 必须点名那枚旗标，并说清该改用哪枚写入口）。
+	switch {
+	case flagName != "":
+		fmt.Fprintf(stderr, "%s: 多余位置参数 %s（`%s %s` 已给 %s —— %s）\n",
+			progName, strings.Join(quoted, " "), progName, strings.Join(cmd.path, " "), flagName, flagReason)
+	case limit == 0:
 		fmt.Fprintf(stderr, "%s: 多余位置参数 %s（`%s %s` 不收位置参数）\n",
 			progName, strings.Join(quoted, " "), progName, strings.Join(cmd.path, " "))
-	} else {
+	default:
 		fmt.Fprintf(stderr, "%s: 多余位置参数 %s（`%s %s` 只收 %d 个位置参数）\n",
 			progName, strings.Join(quoted, " "), progName, strings.Join(cmd.path, " "), limit)
 	}

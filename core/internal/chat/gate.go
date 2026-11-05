@@ -8,6 +8,7 @@
 package chat
 
 import (
+	"github.com/Mr2109/zerg-swarm/core/internal/gateway"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -36,13 +37,17 @@ func EffectiveGateSec(model string) int {
 	return eff
 }
 
-// thinkingFloorSec — 思考型/大参数模型的保守下限（与网关侧同表）。
+// thinkingFloorSec — 思考型下限（0 = 普通模型）。
+//
+// ★ 判「有没有开思考」不靠本文件再养名字表（Mr2109 2026-11-05）：
+//
+//	① 网关侧 `gateway.IsThinkingModel` —— 首 token 闸那张离线表（qwen3.8 / nemotron / deepseek / qwen3 一族）；
+//	② 引擎侧 `--reasoning-budget` 声明（chatEngineThinkCapFor 镜像：example-35b-v2 / qwen3.8 / k2，带对表测试）。
+//	两者有一即可 —— 适配器没声明预算只说明「没给思考上限」，不等于「不会思考」。
+//	曾经的坑：只认 ① ⇒ example-35b-v2/k2 掉成 30m；只认 ② ⇒ nemotron/deepseek 掉成 30m（单轮 120s 装不下 16384 预算）。
 func thinkingFloorSec(model string) int {
-	m := strings.ToLower(model)
-	for _, k := range []string{"qwen3.8-27b", "qwen3.8", "nemotron", "deepseek", "qwen3"} {
-		if strings.Contains(m, k) {
-			return 600
-		}
+	if gateway.IsThinkingModel(model) || chatEngineThinkCapFor(model) > 0 {
+		return 600
 	}
 	return 0
 }
@@ -98,12 +103,15 @@ func RoundTimeoutFor(model string) time.Duration {
 	return base
 }
 
-// WallClockFor — 整任务墙钟（原写死 600s ✗ 思考型长任务会被整体掐断）。
-// 只放宽：至少 600s；思考型给 1800s（30 分钟）—— 且**始终 ≥ 单轮限时**。
+// WallClockFor — 整任务墙钟（2026-11-05 改：普通 30 分钟 · 思考型 60 分钟）。
+// 只放宽：且**始终 ≥ 单轮限时**（RoundTimeoutFor），避免「闸还没到就被掐」。
 func WallClockFor(model string) time.Duration {
-	base := 600 * time.Second
+	// 2026-11-05 Mr2109 定：**普通模型 30 分钟、思考型 1 小时**（原写死 600s / 思考型 1800s）。
+	// 实测依据：600s 的库内自清洁活跑到 623s 被截，只落检查点、一行没交 ⇒ 上限太短。
+	// 不变式：始终 ≥ 单轮限时（RoundTimeoutFor），避免「闸还没到就被掐」。
+	base := 1800 * time.Second
 	if thinkingFloorSec(model) > 0 {
-		base = 1800 * time.Second
+		base = 3600 * time.Second
 	}
 	if rt := RoundTimeoutFor(model); rt > base {
 		base = rt

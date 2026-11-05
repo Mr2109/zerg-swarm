@@ -5,6 +5,7 @@
 package chat
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 
@@ -30,21 +31,35 @@ func (g *ChatGate) Check(toolName, args string, agentName string) (agent.Decisio
 	if name != ZergCmdToolName {
 		return agent.Decision{Action: "allow"}, nil
 	}
-	// 提取命令（zerg 工具 args 里 command 字段——与旧 bash 同一形态）
-	cmd := extractCommand(args)
-	if cmd == "" {
+	// 提取命令（zerg 工具 args 里 command ｜ argv —— ★ GAP-20261101-08：两条路**同一个硬闸**，
+	// ✗ 别让结构化 argv 绕开门。解析不了 JSON 才退回老的字符串抠取。）
+	var argv []string
+	if m := zergArgsOfJSON(args); m != nil {
+		a, why := zergCmdArgvFromArgs(m)
+		if why != "" {
+			return agent.Decision{Action: "block", Message: why}, nil
+		}
+		argv = a
+	} else {
+		cmd := extractCommand(args)
+		if cmd == "" {
+			return agent.Decision{Action: "allow"}, nil
+		}
+		// ① 硬闸（首词逐字 zerg ＋ 禁用元字符）——与执行器同一函数（✗ 两处各写一套）
+		if why := zergCmdVerdict(cmd); why != "" {
+			return agent.Decision{Action: "block", Message: why}, nil
+		}
+		// ② 判「命令体」：去掉首词 zerg 后的各参数用空格拼回（argv 切分失败 ⇒ 上面硬闸已挡）
+		a, err := splitZergArgv(strings.TrimSpace(cmd))
+		if err != nil {
+			return agent.Decision{Action: "allow"}, nil
+		}
+		argv = a
+	}
+	if len(argv) < 2 {
 		return agent.Decision{Action: "allow"}, nil
 	}
-	// ① 硬闸（首词逐字 zerg ＋ 禁用元字符）——与执行器同一函数（✗ 两处各写一套）
-	if why := zergCmdVerdict(cmd); why != "" {
-		return agent.Decision{Action: "block", Message: why}, nil
-	}
-	// ② 判「命令体」：去掉首词 zerg 后的各参数用空格拼回（argv 切分失败 ⇒ 上面硬闸已挡）
-	argv, err := splitZergArgv(strings.TrimSpace(cmd))
-	if err != nil || len(argv) < 2 {
-		return agent.Decision{Action: "allow"}, nil
-	}
-	cmd = strings.Join(argv[1:], " ")
+	cmd := strings.Join(argv[1:], " ")
 	// 危险命令黑名单（两类：目标类=后边界防误伤 / 动作类=任意位置）
 	// 只拦绝对不可逆 + 系统级（rm 根目录/mkfs/shutdown/格式化/未知脚本管道）
 	type rule struct {
@@ -102,6 +117,16 @@ func matchBlocked(cmd, pattern string) bool {
 		}
 	}
 	return false
+}
+
+// zergArgsOfJSON — 工具参数 JSON → map（解析失败 ⇒ nil：调用方退回老的字符串抠取，
+// 别拿半解析的结果去做安全判定）。
+func zergArgsOfJSON(args string) map[string]any {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(args), &m); err != nil || m == nil {
+		return nil
+	}
+	return m
 }
 
 // extractCommand — 提取 bash 工具的 command 参数（args 是 JSON 字符串）

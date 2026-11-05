@@ -16,8 +16,8 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "ls"},
 			kind:     "GapList",
-			summary:  "列缺口清单：看还有多少没解、待办在哪（只读，不写账、不写审计）· 可按状态/优先级/影响面收窄 · 账内出现取值表外的值 ⇒ 判红并点名到行",
-			usage:    "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--json <字段>]",
+			summary:  "列缺口清单（只读，不写账、不写审计）· **缺省只列未闭**（仍缺/已派/已立项/回归）；全量要显式 `--all` · 可按状态/优先级/影响面收窄 · 账内出现取值表外的值 ⇒ 判红并点名到行",
+			usage:    "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--all] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--json <字段>]",
 			fields:   gapListFields,
 			endpoint: "",
 			run:      cmdGapLs,
@@ -272,6 +272,27 @@ func cmdtable_gap() []*command {
 			fields:   gapExportOpenFields,
 			endpoint: "",
 			run:      cmdGapExportOpen,
+		},
+		// ★ 缺口 `GAP-20261026-04`（2026-11-05 · P1）：缺口账**三视图** —— 积压 / 趋势 / 不做。
+		//   病：主账 99.7% 是已闭条目，`gap ls` 旧缺省全量直出 ⇒ 「还剩什么没解」每次都要在噪声里捞；
+		//   趋势与不做清单只能临时翻账。治：三件**只读**视图件（真源一字不动 · 全部现算 · 纯函数）：
+		//
+		//	缺口-积压.md  只列仍缺（已派/已立项/回归只报数）· 优先级 → 账龄排序
+		//	缺口-趋势.tsv 一版一行（日期 / 存量 / 当日新增与闭账 · 活动日集合 = 账内日期，不引入「今天」）
+		//	决定-不做.md  只列 `state=不做` + `solved_evidence` 理由
+		//
+		//   `--check` = 重算后与盘上件**逐字节**比（缺件/不一致 ⇒ 1）；写入原子 + 幂等；脏账不产（1）；
+		//   真源读不到 ⇒ 8；借用档 ⇒ 2。实现件 = `family_gap_views.go:cmdGapView`。
+		{
+			path:     []string{"gap", "view"},
+			kind:     "GapView",
+			summary:  "生成缺口账三视图（只读派生件、真源一字不动）：积压（只列仍缺）/ 趋势（一版一行）/ 不做（含理由）· `--check` 重算后与盘上件逐字节比（不一致 ⇒ 1）",
+			usage:    "zerg gap view [--check] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（无位置参数：三件成套生成/校验）"},
+			fields:   gapViewFields,
+			endpoint: "",
+			run:      cmdGapView,
 		},
 		{
 			path:     []string{"gap", "export"},

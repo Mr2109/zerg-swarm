@@ -480,15 +480,16 @@ func cmdGapDiff(inv *invocation, stdout, stderr io.Writer) int {
 				return exitUsage
 			}
 		}
-		objs := make([]string, 0, len(res.Cells()))
-		for _, c := range res.Cells() {
-			row := map[string]string{
+		cells := res.Cells()
+		rows := make([]map[string]string, 0, len(cells))
+		for _, c := range cells {
+			rows = append(rows, map[string]string{
 				"id": c.ID, "kind": c.Kind, "field": c.Field, "left": c.Left, "right": c.Right,
-			}
-			objs = append(objs, marshalObjectRegistered(inv.fields, row))
+			})
 		}
 		inv.changed = boolPtr(false)
-		emitEnvelopeWith(stdout, gapDiffCommandSpec(), "["+strings.Join(objs, ",")+"]", len(res.Cells()), inv)
+		// 投影 + 包封 + 缺格告警：与 `emitSelected` **同一条**实现（`emitJSONRows`）。
+		emitJSONRows(stdout, stderr, inv, gapDiffCommandSpec(), inv.fields, rows)
 		return rc
 	}
 

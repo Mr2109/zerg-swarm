@@ -40,10 +40,11 @@ import (
 
 // 可注入缝（测试用；生产恒为真实实现）。只在包内可见，避免外部误改。
 var (
-	readProcessArgvFn   = readProcessArgv
-	portListenerPIDsFn  = portListenerPIDs
-	verifyIdentityRetry = 10 // ready 之后引擎可能晚一拍才 exec 完 argv 视图
-	identityRetrySleep  = 200 * time.Millisecond
+	readProcessArgvFn     = readProcessArgv
+	portListenerPIDsFn    = portListenerPIDs
+	listenerPIDsInRangeFn = listenerPIDsInRange
+	verifyIdentityRetry   = 10 // ready 之后引擎可能晚一拍才 exec 完 argv 视图
+	identityRetrySleep    = 200 * time.Millisecond
 )
 
 // readProcessArgv 回读**真进程**的命令行（macOS/Linux 的 `ps`，只读）。
@@ -85,6 +86,84 @@ func portListenerPIDs(port int) ([]int, error) {
 		}
 	}
 	return pids, nil
+}
+
+// listenerPIDsInRange 一次 lsof 取「端口区间内全部 LISTEN 者」（pid → 它听的端口；-1 = 同 pid 多端口）。
+//
+// 为什么不逐端口调 portListenerPIDs：找回在跑的那一枚时要在整个池内找，
+// 逐端口是上百次 fork（一次 stop 就卡在那儿），一次区间查询就够。
+func listenerPIDsInRange(lo, hi int) (map[int]int, error) {
+	if lo <= 0 || hi < lo || hi > 65535 {
+		return nil, fmt.Errorf("端口区间不可用（%d-%d）", lo, hi)
+	}
+	out, err := exec.Command("lsof", "-nP", "-iTCP:"+strconv.Itoa(lo)+"-"+strconv.Itoa(hi),
+		"-sTCP:LISTEN", "-Fpn").Output()
+	if err != nil {
+		// lsof 在「一个都没有」时退码 1 —— 不是执行失败，是空集。
+		if _, ok := err.(*exec.ExitError); ok && strings.TrimSpace(string(out)) == "" {
+			return map[int]int{}, nil
+		}
+		return nil, fmt.Errorf("lsof 读端口区间 %d-%d 失败: %w", lo, hi, err)
+	}
+	pids := map[int]int{}
+	cur := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		switch line[0] {
+		case 'p':
+			if n, e := strconv.Atoi(line[1:]); e == nil && n > 0 {
+				cur = n
+			} else {
+				cur = 0
+			}
+		case 'n':
+			if cur <= 0 {
+				continue
+			}
+			i := strings.LastIndexByte(line, ':')
+			if i <= 0 {
+				continue
+			}
+			p, e := strconv.Atoi(line[i+1:])
+			if e != nil || p <= 0 {
+				continue
+			}
+			if prev, seen := pids[cur]; !seen {
+				pids[cur] = p
+			} else if prev != p {
+				pids[cur] = -1 // 同 pid 听多个端口 ⇒ 不参与判定（调用方据此跳过）
+			}
+		}
+	}
+	return pids, nil
+}
+
+// portArgValue 从 argv 取 `--port N` / `--port=N`（引擎自称的监听端口）。
+//
+// 用处：找回在跑的那一枚时，argv 自称的端口必须与它**真在听**的端口一致；
+// 不一致说明这条 argv 不是那个监听者的（pid 复用 / 包装脚本）⇒ 该证据不成立。
+func portArgValue(argv []string) (int, bool) {
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if a == "--port" {
+			if i+1 < len(argv) {
+				if n, e := strconv.Atoi(argv[i+1]); e == nil && n > 0 {
+					return n, true
+				}
+			}
+			return 0, false
+		}
+		if strings.HasPrefix(a, "--port=") {
+			if n, e := strconv.Atoi(strings.TrimPrefix(a, "--port=")); e == nil && n > 0 {
+				return n, true
+			}
+			return 0, false
+		}
+	}
+	return 0, false
 }
 
 // weightArgNames 承载权重路径的参数名（llama.cpp 系用 -m/--model；ds4/其它 fork 用 --model）。

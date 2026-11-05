@@ -90,5 +90,23 @@ func cmdtable_repo() []*command {
 			endpoint: "",
 			run:      cmdRepoDoctor,
 		},
+		// ---- GAP-20261102-06（2026-11-05 · 对象库一格）：`repo objects` —— **对象库只读体检面**
+		// 为什么加：`repo doctor` 给的是工作树/分支/远端五格，**对象库本身**（松散对象、包、
+		// 不可达/悬空对象及其字节）一格没有 ⇒ 「这仓里有没有可回收的悬空件、有多少字节」只能人肉
+		// `git fsck --unreachable` + 逐件 `git cat-file -s` 自己数。本命令把口径写死在一处。
+		// 只读牙：每条 git 走 `--no-optional-locks`；fsck 只带 `--unreachable --connectivity-only`
+		// （**不带 `--lost-found`** ⇒ 不写 `.git/lost-found/`）；不 gc / 不 prune / 不 repack / 不 fetch；
+		// 写旗标（`repoWriteWords`）一律拒 2。有不可达对象是**状态不是错** ⇒ 仍退 0。
+		{
+			path:     []string{"repo", "objects"},
+			kind:     "RepoObjects",
+			summary:  "**对象库只读体检面**（缺口 `GAP-20261102-06`）：① 松散/包内对象数与包数（`git count-objects -v` 现读）② 不可达对象**计数 + 内容字节合计**（`git fsck --unreachable --connectivity-only` 现读 · 带 `--lost-found` 的那种会写盘，本命令不带）③ 按类型（blob/tree/commit/tag）④ 最大 10 件；加位置词 `unreachable` ⇒ 逐件清单（oid · 类型 · 字节，按字节降序）· 只读：不 gc / 不 prune / 不 repack / 不 fetch / 不写 `.git/lost-found/` · 写旗标一律拒 2 · 非 git 仓退 2",
+			usage:    "zerg repo objects [unreachable] [--root <仓根>] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"unreachable（可选：加这一词 ⇒ 逐件清单；不给 ⇒ 汇总 + 最大 10 件）"},
+			fields:   repoObjectsFields,
+			endpoint: "",
+			run:      cmdRepoObjects,
+		},
 	}
 }

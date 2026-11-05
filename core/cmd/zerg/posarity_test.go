@@ -345,3 +345,105 @@ func posArityHandlerScan(fn func(*invocation, io.Writer, io.Writer) int) (int, b
 	})
 	return maxIdx, variadic, true
 }
+
+// ---- `GAP-20261029-11` 的第二条路（2026-11-05 现读实据）-----------------------------------
+//
+// 数量闸收口后，`chat model <会话> <模型名>` 已退 2；但**同一条病**还有一路活口：
+// `chat model --session <id> <模型名>` 只给一枚位置参数 ⇒ 在上限 1 眼里「正好给满」⇒ 放行；
+// 命令侧 `chatSessionFromInv` 见 `--session` 就**先返回**、位置槽那一枚再没人读 ⇒ rc=0、
+// `changed=false`、只印当前值、模型没切（用户以为切了，实际还在原模型上跑）。
+//
+// 下面三格钉住它：正控（rc=2 + 逐项点名 + 点名占槽旗标 + stdout 零字节）、
+// 三条成对负控（没给 `--session` / 给了但没位置参数 / 别的命令给 `--session`）、
+// 一张登记面棘轮（键必须在命令树里 · 旗标必须在 usage 里 —— 否则规则永远够不到 = 假绿）。
+
+// TestPosAritySelectorFlagOccupiesSlot —— 槽被 `--session` 占掉后，位置参数 ⇒ 2 且点名。
+func TestPosAritySelectorFlagOccupiesSlot(t *testing.T) {
+	const sid = "chat_20261105_180945_ad4b1d"
+	rc, out, errb := posArityRun(t, "chat", "model", "--session", sid, "Qwen3.8-27B")
+	if rc != exitUsage {
+		t.Fatalf("rc=%d（要 2 = 用法错）· stderr=%q", rc, errb)
+	}
+	if out != "" {
+		t.Fatalf("stdout 要 0 字节（拒在起命令之前 ⇒ 零副作用），得到 %q", out)
+	}
+	first := errb
+	if i := strings.IndexByte(first, '\n'); i >= 0 {
+		first = first[:i]
+	}
+	for _, want := range []string{"多余位置参数", `"Qwen3.8-27B"`, "--session", "--model"} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("首行缺 %s（要逐项点名 + 点名占槽旗标 + 点名正确写入口）：%q", want, first)
+		}
+	}
+	// 判词不许退化成数量形：那样读起来像「用户给多了」，而真相是这一枚**根本没入口**。
+	if strings.Contains(first, "只收 1 个位置参数") {
+		t.Fatalf("判词退化成数量形（会把「值没人读」读成「给多了」）：%q", first)
+	}
+}
+
+// TestPosAritySlotTakenNegativeControls —— 成对负控：本表只管登记过的那一格。
+func TestPosAritySlotTakenNegativeControls(t *testing.T) {
+	const (
+		sid   = "chat_20261105_180945_ad4b1d"
+		model = "Qwen3.8-27B"
+	)
+	gateOf := func(c *command, inv *invocation) (int, bool) {
+		var out, errb bytes.Buffer
+		return positionalArityGate(c, inv, &out, &errb)
+	}
+	cm := posArityCommandOf("chat model")
+	if cm == nil {
+		t.Fatal("命令树里没有 `chat model`")
+	}
+	// ① 没给 `--session`：位置槽照旧（1 枚 = 会话 id，合法）⇒ 不拦。
+	if rc, done := gateOf(cm, &invocation{path: []string{"chat", "model"}, args: []string{sid},
+		orig: []string{"zerg", "chat", "model", sid}, kv: map[string][]string{}}); done {
+		t.Fatalf("没给 `--session` 却在位置槽上被拦：rc=%d", rc)
+	}
+	// ② 给了 `--session` 但**没有**位置参数：这是 help 里的主用法 ⇒ 不拦。
+	if rc, done := gateOf(cm, &invocation{path: []string{"chat", "model"},
+		orig: []string{"zerg", "chat", "model", "--session", sid},
+		kv:   map[string][]string{"--session": {sid}}}); done {
+		t.Fatalf("`chat model --session <id>`（只读面）被拦：rc=%d", rc)
+	}
+	// ③ `--last` **不**在占槽表里：它的位置参数在命令侧就先被当 id 读（形状不合法 ⇒ 已有 rc=2），
+	//    不属静默吞 ⇒ 本闸不许劫持它的判词（此处只钉「闸没拦」）。
+	invLast := &invocation{path: []string{"chat", "model"}, args: []string{model},
+		orig: []string{"zerg", "chat", "model", "--last", model}, kv: map[string][]string{}}
+	invLast.last = true
+	if rc, done := gateOf(cm, invLast); done {
+		t.Fatalf("`--last` 不在占槽表里，却被本闸拦：rc=%d", rc)
+	}
+	// ④ 别的命令给 `--session` 不受本表影响（表按命令路径逐条登记）。
+	if show := posArityCommandOf("chat show"); show != nil {
+		if rc, done := gateOf(show, &invocation{path: []string{"chat", "show"}, args: []string{sid},
+			orig: []string{"zerg", "chat", "show", sid}, kv: map[string][]string{"--session": {sid}}}); done {
+			t.Fatalf("`chat show --session <id> <id>` 被 `chat model` 的规则连坐：rc=%d", rc)
+		}
+	}
+}
+
+// TestPosAritySlotTakenIsKnown —— 登记面棘轮：键必须在命令树里、旗标必须在 usage 里。
+//
+// 旗标没在 usage 里 ⇒ 真给会先退 2「未知旗标」，占槽规则**永远够不到**（= 假绿）；所以两处必须同名同形。
+func TestPosAritySlotTakenIsKnown(t *testing.T) {
+	for path, rule := range posAritySlotTaken {
+		c := posArityCommandOf(path)
+		if c == nil {
+			t.Errorf("posAritySlotTaken 登记了命令树里不存在的路径 %q", path)
+			continue
+		}
+		if len(rule.Flags) == 0 {
+			t.Errorf("`%s` 的占槽规则没登记旗标（空表 ⇒ 规则永远不触发）", path)
+		}
+		if strings.TrimSpace(rule.Reason) == "" {
+			t.Errorf("`%s` 的占槽规则没写理由", path)
+		}
+		for _, f := range rule.Flags {
+			if !usageDeclaresFlag(c, f) {
+				t.Errorf("`%s` 的 usage 没列 %s ⇒ 真给先退 2「未知旗标」，占槽规则永远够不到", path, f)
+			}
+		}
+	}
+}

@@ -366,12 +366,12 @@ func TestFleetLogsRetention_RejectsBadPolicy(t *testing.T) {
 	}
 }
 
-// ── 附：环境闸三态（缺省干跑 · =on 真删 · =off 全不动） ──────────────────────────
+// ── 附：环境闸（缺省真删 · DRY_RUN=1 只观察 · =off 全不动） ─────────────────────
 //
-// 这三条钉的是**档位默认值**：缺省必须干跑（拍板稿「首周默认 dry-run」），真删只能靠显式
-// `ZERG_FLEET_LOGS_RETENTION=on`（或等价 `ZERG_FLEET_LOGS_RETENTION_DRY_RUN=0`），
-// `ZERG_FLEET_LOGS_RETENTION=off` 连预演都不跑。三态都走 runFleetLogsRetentionOnce ——
-// 生产循环用的就是这一个入口（✗ 不为判据另建一条测试专用路，否则判的不是上线那条路）。
+// 这三条钉的是**档位默认值**：缺口 GAP-20261102-02 的验收面 =「不设任何环境变量时，
+// 到期行真的被删」（缺省干跑 ⇒ 库仍只涨 ⇒ 修了等于没修）；`ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1`
+// 是显式 opt-in 的观察档（一行不删）；`ZERG_FLEET_LOGS_RETENTION=off` 连预演都不跑。
+// 三态都走 runFleetLogsRetentionOnce —— 生产循环用的就是这一个入口（✗ 不为判据另建一条测试专用路）。
 
 // seedRetentionGateRows —— 三态共用的一撮行：2 行 30 天外（该删）+ 1 行 2 天前（该留）。
 func seedRetentionGateRows(t *testing.T, st *FleetLogStore) (before []string) {
@@ -395,16 +395,54 @@ func countRetentionRows(t *testing.T, st *FleetLogStore) int {
 	return n
 }
 
-// ① 不设任何环境变量 ⇒ 干跑：报「本应删 N 行」，库行数一行不变。
-func TestFleetLogsRetention_EnvDefaultIsDryRun(t *testing.T) {
+// ① 不设任何环境变量 ⇒ 真删：缺省就把 2 行到期行删掉（**GAP-20261102-02 的验收面**）。
+func TestFleetLogsRetention_EnvDefaultDeletesForReal(t *testing.T) {
 	t.Setenv("ZERG_FLEET_LOGS_RETENTION", "")
 	t.Setenv("ZERG_FLEET_LOGS_RETENTION_DRY_RUN", "")
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION_DAYS", "")
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS", "")
+
+	if sw := fleetLogsRetentionSwitchFromEnv(); !sw.Enabled || sw.DryRun {
+		t.Fatalf("缺省应为「开着 + 真删」，得 enabled=%v dry_run=%v", sw.Enabled, sw.DryRun)
+	}
+	if pol := fleetLogsRetentionPolicyFromEnv(); pol.DryRun {
+		t.Fatalf("缺省策略应 DryRun=false（缺省干跑 ⇒ 库只涨，缺口未修）")
+	}
+
+	st := newFleetLogsTestStore(t)
+	seedRetentionGateRows(t, st)
+
+	got, ran, err := runFleetLogsRetentionOnce(context.Background(), st, retentionNow)
+	if err != nil {
+		t.Fatalf("缺省真删失败: %v", err)
+	}
+	if !ran {
+		t.Fatalf("缺省档应照跑，ran=false")
+	}
+	if got.DryRun {
+		t.Fatalf("缺省档不得标 DryRun")
+	}
+	if got.DeletedRows != 2 {
+		t.Fatalf("缺省档应删 2 行到期行，得 %d", got.DeletedRows)
+	}
+	if n := countRetentionRows(t, st); n != 1 {
+		t.Fatalf("删后应剩 1 行，得 %d", n)
+	}
+	want := "INFO|" + retentionNow.AddDate(0, 0, -2).Format(time.RFC3339)
+	if after := retentionSurvivors(t, st); len(after) != 1 || after[0] != want {
+		t.Fatalf("剩下的应是 2 天前那行 %q，得 %v", want, after)
+	}
+}
+
+// ①-b 显式 DRY_RUN=1 ⇒ 只观察：报「本应删 2 行」，一串都不删（负控：opt-in 观察档不许真删）。
+func TestFleetLogsRetention_EnvDryRunOptInCountsOnly(t *testing.T) {
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION", "")
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION_DRY_RUN", "1")
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION_DAYS", "")
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS", "")
 
 	if sw := fleetLogsRetentionSwitchFromEnv(); !sw.Enabled || !sw.DryRun {
-		t.Fatalf("缺省应为「开着 + 干跑」，得 enabled=%v dry_run=%v", sw.Enabled, sw.DryRun)
-	}
-	if pol := fleetLogsRetentionPolicyFromEnv(); !pol.DryRun {
-		t.Fatalf("缺省策略应 DryRun=true（得 false ⇒ 缺省即真删，与拍板稿相反）")
+		t.Fatalf("DRY_RUN=1 应为「开着 + 只观察」，得 enabled=%v dry_run=%v", sw.Enabled, sw.DryRun)
 	}
 
 	st := newFleetLogsTestStore(t)
@@ -412,32 +450,31 @@ func TestFleetLogsRetention_EnvDefaultIsDryRun(t *testing.T) {
 
 	got, ran, err := runFleetLogsRetentionOnce(context.Background(), st, retentionNow)
 	if err != nil {
-		t.Fatalf("干跑失败: %v", err)
+		t.Fatalf("观察档失败: %v", err)
 	}
-	if !ran {
-		t.Fatalf("缺省档应照跑（只是不删），ran=false")
-	}
-	if !got.DryRun {
-		t.Fatalf("缺省档应标 DryRun")
+	if !ran || !got.DryRun {
+		t.Fatalf("观察档应照跑且标 DryRun，得 ran=%v dry_run=%v", ran, got.DryRun)
 	}
 	if got.ExpiredRows != 2 {
-		t.Fatalf("干跑应报 2 行「本应删」，得 %d", got.ExpiredRows)
+		t.Fatalf("观察档应报 2 行到期，得 %d", got.ExpiredRows)
 	}
 	if got.DeletedRows != 0 || got.Batches != 0 {
-		t.Fatalf("干跑不得删行/开事务，得 deleted=%d batches=%d", got.DeletedRows, got.Batches)
+		t.Fatalf("观察档不得删行/开事务，得 deleted=%d batches=%d", got.DeletedRows, got.Batches)
 	}
 	if n := countRetentionRows(t, st); n != 3 {
-		t.Fatalf("干跑后库行数应仍为 3，得 %d", n)
+		t.Fatalf("观察档后库行数应仍为 3，得 %d", n)
 	}
 	if after := retentionSurvivors(t, st); strings.Join(after, ",") != strings.Join(before, ",") {
-		t.Fatalf("干跑动了数据：%v → %v", before, after)
+		t.Fatalf("观察档动了数据：%v → %v", before, after)
 	}
 }
 
-// ② 显式 ZERG_FLEET_LOGS_RETENTION=on ⇒ 真删（同一撮行、同一入口）。
+// ② 显式 ZERG_FLEET_LOGS_RETENTION=on ⇒ 真删（显式写法与缺省同义，同一撮行、同一入口）。
 func TestFleetLogsRetention_EnvOnDeletesForReal(t *testing.T) {
 	t.Setenv("ZERG_FLEET_LOGS_RETENTION", "on")
 	t.Setenv("ZERG_FLEET_LOGS_RETENTION_DRY_RUN", "")
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION_DAYS", "")
+	t.Setenv("ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS", "")
 
 	if sw := fleetLogsRetentionSwitchFromEnv(); !sw.Enabled || sw.DryRun {
 		t.Fatalf("=on 应为「开着 + 真删」，得 enabled=%v dry_run=%v", sw.Enabled, sw.DryRun)
@@ -506,12 +543,12 @@ func TestFleetLogsRetention_EnvSwitchTable(t *testing.T) {
 		wantEnabled bool
 		wantDryRun  bool
 	}{
-		{"两枚都不设", "", "", true, true},
-		{"=on 真删", "on", "", true, false},
+		{"两枚都不设 ⇒ 缺省真删", "", "", true, false},
+		{"=on 真删（显式同义）", "on", "", true, false},
 		{"DRY_RUN=0 真删（等价写法）", "", "0", true, false},
 		{"DRY_RUN=false 真删", "", "false", true, false},
-		{"DRY_RUN=1 干跑", "", "1", true, true},
-		{"DRY_RUN=true 干跑", "", "true", true, true},
+		{"DRY_RUN=1 只观察", "", "1", true, true},
+		{"DRY_RUN=true 只观察", "", "true", true, true},
 		{"=off 整只关掉", "off", "", false, true},
 		{"=off 压过 DRY_RUN=0", "off", "0", false, true},
 		{"DRY_RUN=1 压过 =on（宁可少删）", "on", "1", true, true},
@@ -531,4 +568,58 @@ func TestFleetLogsRetention_EnvSwitchTable(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ⑤ 保留天数可配（缺省 30/90）：合法值生效（真按新天数删）、非法值退回缺省、
+// ERROR 期小于普通期 ⇒ 抬到普通期（✗ 不让手误把 ERROR 提前删掉）。
+func TestFleetLogsRetention_EnvDaysOverride(t *testing.T) {
+	t.Run("DAYS=7 真按 7 天删（10 天前的 INFO 删、3 天前的留）", func(t *testing.T) {
+		t.Setenv("ZERG_FLEET_LOGS_RETENTION", "")
+		t.Setenv("ZERG_FLEET_LOGS_RETENTION_DRY_RUN", "")
+		t.Setenv("ZERG_FLEET_LOGS_RETENTION_DAYS", "7")
+		t.Setenv("ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS", "")
+
+		if got := fleetLogsRetentionPolicyFromEnv().RetentionDays; got != 7 {
+			t.Fatalf("RetentionDays 应为 7，得 %d", got)
+		}
+		st := newFleetLogsTestStore(t)
+		old := func(d int) string { return retentionNow.AddDate(0, 0, -d).Format(time.RFC3339) }
+		seedRetentionRows(t, st, []retentionRow{
+			{ts: old(10), level: "INFO", msg: "超 7 天-应删"},
+			{ts: old(3), level: "INFO", msg: "3 天-应留"},
+			{ts: old(20), level: "ERROR", msg: "ERROR 未超 90 天-应留"},
+		})
+		got, ran, err := runFleetLogsRetentionOnce(context.Background(), st, retentionNow)
+		if err != nil || !ran {
+			t.Fatalf("跑失败: ran=%v err=%v", ran, err)
+		}
+		if got.DeletedRows != 1 {
+			t.Fatalf("应只删 1 行（10 天前 INFO），得 %d", got.DeletedRows)
+		}
+		if n := countRetentionRows(t, st); n != 2 {
+			t.Fatalf("应剩 2 行，得 %d", n)
+		}
+	})
+
+	t.Run("非法值退回缺省（✗ 不静默变 0 天全删）", func(t *testing.T) {
+		for _, bad := range []string{"abc", "0", "-3", " "} {
+			t.Setenv("ZERG_FLEET_LOGS_RETENTION_DAYS", bad)
+			t.Setenv("ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS", "")
+			if got := fleetLogsRetentionPolicyFromEnv().RetentionDays; got != fleetLogsRetentionDays {
+				t.Fatalf("DAYS=%q ⇒ RetentionDays=%d，应退回缺省 %d", bad, got, fleetLogsRetentionDays)
+			}
+		}
+	})
+
+	t.Run("ERROR 期 < 普通期 ⇒ 抬到普通期", func(t *testing.T) {
+		t.Setenv("ZERG_FLEET_LOGS_RETENTION_DAYS", "60")
+		t.Setenv("ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS", "10")
+		pol := fleetLogsRetentionPolicyFromEnv()
+		if pol.ErrorRetentionDays != 60 {
+			t.Fatalf("ERROR 期应抬到 60，得 %d", pol.ErrorRetentionDays)
+		}
+		if err := pol.validate(); err != nil {
+			t.Fatalf("抬升后策略应自洽，得 %v", err)
+		}
+	})
 }

@@ -93,13 +93,13 @@ func TestCpmScanPrivate读不了文件留牙(t *testing.T) {
 	}
 }
 
-// 正控：36 条自检必须全绿。
+// 正控：38 条自检必须全绿（36 → 38：GAP-20261029-04 补顶层非脚本件负控 + 成对正控）。
 func TestCpmSelftest全绿(t *testing.T) {
 	var b strings.Builder
 	if rc := cpmSelftest(&b); rc != 0 {
 		t.Fatalf("自检应 rc=0，实际 rc=%d\n%s", rc, b.String())
 	}
-	if !strings.Contains(b.String(), "自证用例：36 条 · 通过 36 条") {
+	if !strings.Contains(b.String(), "自证用例：38 条 · 通过 38 条") {
 		t.Fatalf("自检条数断言缺失：\n%s", b.String())
 	}
 }

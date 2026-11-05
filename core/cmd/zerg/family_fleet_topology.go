@@ -469,13 +469,10 @@ func ftopoFieldOK(f string) bool {
 // 为什么不用 `listCmd`：它走 `find(path)` 取命令行，而本件**尚未登记**进命令树 ⇒ `find` 为 nil
 // 会让机器面直接退 2。这里**自造那一行的等价物**（path/kind/fields 三格逐字等于待登记的行）⇒
 // 登记前后机器面输出逐字同（登记后 `listCmd` 与本函数二选一，输出一致）。
-func ftopoEmitJSON(inv *invocation, stdout io.Writer, rows []map[string]string) int {
+func ftopoEmitJSON(inv *invocation, stdout, stderr io.Writer, rows []map[string]string) int {
 	cmd := &command{path: inv.path, kind: "FleetTopology", fields: fleetTopoJSONFields}
-	objs := make([]string, 0, len(rows))
-	for _, row := range rows {
-		objs = append(objs, marshalObjectRegistered(inv.fields, row))
-	}
-	emitEnvelopeWith(stdout, cmd, "["+strings.Join(objs, ",")+"]", len(rows), inv)
+	// 投影 + 包封 + 缺格告警：与 `emitSelected` **同一条**实现（`emitJSONRows`）。
+	emitJSONRows(stdout, stderr, inv, cmd, inv.fields, rows)
 	return exitOK
 }
 
@@ -561,7 +558,7 @@ func cmdFleetTopology(inv *invocation, stdout, stderr io.Writer) int {
 
 	// 机器面
 	if inv.jsonGiven {
-		return ftopoEmitJSON(inv, stdout, rows)
+		return ftopoEmitJSON(inv, stdout, stderr, rows)
 	}
 
 	// 人面：先台账面（stderr），再逐机表（stdout），最后汇总 / 漂移 / 说明（stderr）

@@ -601,7 +601,11 @@ func gapParseLedger(led gapLedger, b []byte) (gapLedger, error) {
 //	投影新鲜 ⇒ 用投影（主账只读字节算 sha256，不解析）
 //	缺失 / 过期 / 坏件 ⇒ 回全读 ＋ stderr 一行告警 · rc 不变
 //	主账读不到 ⇒ 交回原分支（8）—— 投影**顶不了**这一档
-func readGapLedgerForLs(wantStates []string, stderr io.Writer) (gapLedger, error) {
+//
+// `implicit` = 「未闭」是**缺省档**推出来的（用户没点名 `--state 仍缺`）。这一档下投影缺/坏**静默**回全读：
+// 缺省档的第一行 stderr 要留给真正的判词（零命中 / 账内越界 / precondition_missing）——
+// 一条「投影缺失、已回全读、读数逐字相同」的提示抢在前面，会把判据面搅成噪声。
+func readGapLedgerForLs(wantStates []string, stderr io.Writer, implicit bool) (gapLedger, error) {
 	if _, armed, err := gapBorrowResolve(); armed && err != nil {
 		return readGapLedger() // 借用档错值：原路 fail-closed（错话与全读档逐字同）
 	}
@@ -624,7 +628,7 @@ func readGapLedgerForLs(wantStates []string, stderr io.Writer) (gapLedger, error
 		if vled, why := gapViewLoad(led, sha, rows, wantStates); why == "" {
 			vled.Raw = nil // 投影档不持 4.5 MB 原件（快照 sha16 已算好）
 			return vled, nil
-		} else if stderr != nil {
+		} else if stderr != nil && !implicit {
 			fmt.Fprintf(stderr, "%s: ⚠ 未闭投影不用：%s ⇒ 已回主账全读（读数与全读逐字相同 · 退码不变）\n", progName, why)
 		}
 	}
@@ -2006,6 +2010,15 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
+	// ★ 缺口 `GAP-20261026-04`（本枚 · 2026-11-05）：`--all` = **全量档**；它与 `--state` 是两种意图
+	//   （「给我全部」vs「给我某一态」）—— 同给 ⇒ 用法错 2，不静默取其一（本族「矛盾收窄不当不过滤」同一纪律）。
+	if inv.all && len(inv.flagVals("--state")) > 0 {
+		inv.setErr("usage", "all_with_state", "--all 与 --state 同给")
+		fmt.Fprintf(stderr, "%s: `--all` 与 `--state` 不许同给 —— `--all` = 全量档，`--state` = 按态收窄（两种意图）\n", progName)
+		fmt.Fprintf(stderr, "  只看未闭 : `%s gap ls`（缺省）· 某一态 : `%s gap ls --state 已解` · 全量 : `%s gap ls --all`\n",
+			progName, progName, progName)
+		return exitUsage
+	}
 	if p := strings.TrimSpace(inv.flagVal("--prio")); p != "" && !gapIn(gapPrioClosed, p) {
 		inv.setErr("usage", "bad_prio", "prio 值不在三值闭集里")
 		fmt.Fprintf(stderr, "%s: `--prio %s` 不在闭集里 —— 只认 %s\n", progName, p, gapClosedText(gapPrioClosed))
@@ -2017,9 +2030,21 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	// ★ 缺口 `GAP-20261026-04`（本枚 · 2026-11-05）：**缺省只看未闭**（四态）；全量必须显式 `--all`。
+	//   为什么改缺省：主账 99.7% 是已闭/不做 —— 缺省全量吐一千多行，「还剩什么没解」这件事每次都要
+	//   人/模型在噪声里捞。`--state` 已在上面按闭集校验过；这里只在**没给 `--state`** 时补缺省范围
+	//   （给了就照用户给的，一个字节不动）。
+	wantStates := inv.flagVals("--state")
+	defaultOpen := false
+	if len(wantStates) == 0 && !inv.all {
+		wantStates = gapOpenStates
+		defaultOpen = true
+	}
+
 	// ★ C0（2026-11-04）：够格（`--state` 全落在未闭集里）且投影新鲜 ⇒ 只解析未闭那 43 行；
 	//   主账仍现读字节算 sha256（**真源永远是判据**），过期/缺失/坏件 ⇒ 本口内自动回全读。
-	led, err := readGapLedgerForLs(inv.flagVals("--state"), stderr)
+	//   ★ 缺省档同样够格（wantStates = 未闭四态）⇒ 也走投影快路；`--all` / 掺已闭值 ⇒ 全读。
+	led, err := readGapLedgerForLs(wantStates, stderr, defaultOpen)
 	if err != nil {
 		gapLedgerErr(inv, gapReasonPrecondition, err.Error(), gapLedgerPath())
 		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
@@ -2064,7 +2089,7 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// ④ 筛选（零命中 ⇒ 1，判词第一行与上面那条**逐字不同**）
-	wantStates := inv.flagVals("--state")
+	//   `wantStates` 已在上文算好（缺省 = 未闭四态 · `--all` = 空 = 全量）。
 	wantPrio := strings.TrimSpace(inv.flagVal("--prio"))
 	wantImpact := strings.TrimSpace(inv.flagVal("--impact"))
 	// ★ 批1 第三片（本枚）：两轴收窄 —— `--unit`（件面）与 `--module`（模块面）。
@@ -2251,7 +2276,9 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	//   截断自报**走既有出口**（`markTruncated` / `truncated_detail` / `warnf` / `meta.total|hits`）
 	//   ⇒ 显式分页与硬顶**同源同尺**，✗ 不另算一遍 total/hits/cut。
 	rowCap, limitCut := -1, false
-	if narrowed {
+	// ★ 缺省未闭档同样受一页硬顶约束（超过 `gapLsRowCap` ⇒ 截断自报 + 指路收窄）—— 「缺省视图」
+	//   也不许静默吐无限行（本族「这不是全集」那条纪律）。
+	if narrowed || defaultOpen {
 		rowCap = gapLsRowCap
 	}
 	if limit > 0 {
@@ -2283,23 +2310,30 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		inv.changed = boolPtr(false)
 		inv.setErr("failed", "no_match", "零命中")
 		fmt.Fprintf(stderr, "零命中：账内 %d 条 · 与筛选条件相符 0 条（退码 1 —— 「没有」不是「失败」，也不是绿）\n", led.totalN())
+		if defaultOpen {
+			fmt.Fprintf(stderr, "%s: 缺省只看未闭（仍缺/已派/已立项/回归）⇒ 现在 0 条未闭；全量加 `--all`（含已解/不做）\n", progName)
+		}
 		// ★ 「命中 0 不静默」（规格②）：**给了收窄旗标**才追加 —— 既有三枚旗标的零命中输出
 		//   与退码（1）**逐字不动**（硬约束⑥）。机器面那一路：`items` = `[]`（`rows` 空 ⇒
 		//   `emitSelected` 逐字 `[]`）· `meta.total` = `meta.hits` = `0` · `meta.query` = 收窄值回显。
-		if narrowed {
-			var echoParts []string
-			if wantUnit != "" {
-				echoParts = append(echoParts, fmt.Sprintf("--unit %q", wantUnit))
+		//   ★ 缺省未闭档（`defaultOpen`）同样出 meta —— 「只看未闭 ⇒ 0」这个结论要能从机器面读到
+		//   它的范围（`query.state` 四态），否则读方分不清「全账为空」与「未闭为空」。
+		if narrowed || defaultOpen {
+			if narrowed {
+				var echoParts []string
+				if wantUnit != "" {
+					echoParts = append(echoParts, fmt.Sprintf("--unit %q", wantUnit))
+				}
+				if wantModule != "" {
+					echoParts = append(echoParts, fmt.Sprintf("--module %q", wantModule))
+				}
+				if wantGrep != "" {
+					echoParts = append(echoParts, fmt.Sprintf("--grep %q", wantGrep))
+				}
+				echo := strings.Join(echoParts, " · ")
+				fmt.Fprintf(stderr, "%s: 0 命中 —— 收窄值回显：%s（退码 1 · 「没有」不是绿）\n",
+					progName, echo)
 			}
-			if wantModule != "" {
-				echoParts = append(echoParts, fmt.Sprintf("--module %q", wantModule))
-			}
-			if wantGrep != "" {
-				echoParts = append(echoParts, fmt.Sprintf("--grep %q", wantGrep))
-			}
-			echo := strings.Join(echoParts, " · ")
-			fmt.Fprintf(stderr, "%s: 0 命中 —— 收窄值回显：%s（退码 1 · 「没有」不是绿）\n",
-				progName, echo)
 			gapLsMetaAdd(inv, wantStates, wantPrio, wantImpact, wantUnit, wantModule, wantGrep, 0, 0,
 				gapLsSnapSHA16, gapLsSnapLines, gapLsReadbackSHA16, gapLsExtWrite)
 			// ★ 机器面（规格②「机器面 `items` 空数组 + `total=0`」）：本面**自己出包封**。
@@ -2314,7 +2348,8 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		return exitFail
 	}
 	inv.changed = boolPtr(false)
-	if narrowed {
+	// 缺省未闭档也出 meta（理由同上：机器面要能读到「这次范围 = 未闭四态」）。
+	if narrowed || defaultOpen {
 		gapLsMetaAdd(inv, wantStates, wantPrio, wantImpact, wantUnit, wantModule, wantGrep, total, hits,
 			gapLsSnapSHA16, gapLsSnapLines, gapLsReadbackSHA16, gapLsExtWrite)
 	}
@@ -2364,6 +2399,9 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	if cut {
 		fmt.Fprintf(stdout, "账内 %d 条（本次命中 %d 条 · 本页 %d 条 —— 已裁 %d 条，**这不是全集**）\n",
 			led.totalN(), total, hits, total-hits)
+	} else if defaultOpen {
+		// 缺省档：把「这不是全量」写在同一行里（✗ 静默收窄）—— 全量档要显式 `--all`。
+		fmt.Fprintf(stdout, "账内 %d 条（缺省只看未闭 · 命中 %d 条 —— 全量加 `--all`）\n", led.totalN(), len(out))
 	} else {
 		fmt.Fprintf(stdout, "账内 %d 条（筛选后 %d 条）\n", led.totalN(), len(out))
 	}

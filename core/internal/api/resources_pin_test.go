@@ -305,3 +305,42 @@ func TestResourceUnpin_HostEchoSurvivesUserFold(t *testing.T) {
 		t.Fatalf("红线被破：非驻留项触发了动作侧调用 %v", fake.unpinCalls)
 	}
 }
+
+// ── GAP-20261101-02（同一句报错的**模型槽**）：主机名保住之后，`X@host` 里的 X 仍会被折 ──
+//
+// 实测（2026-11-05 · `go -overlay` 只读复跑 HEAD）：`{"host":"edge-node","model":"<用户名>-vl"}` 走到
+// MODEL_NOT_RESIDENT 时报错是 `模型不在该机驻留清单内: ${USER}-vl@edge-node（…）` —— 主机名已可读，
+// 模型名却被折叠正则（`(?i)` + 用户名，**无词边界**）整段吃掉，操作者看不出是哪个模型。
+// keep 契约本就把「主机名 / 模型名这种回显」列为允许项（obs_bridge.go），故与 host 一并 keep。
+func TestResourceUnpin_ModelEchoSurvivesUserFold(t *testing.T) {
+	foldUser := redact.User()
+	if foldUser == "" {
+		t.Skip("本机取不到用户名 ⇒ 用户折叠未启用，这一格不成立（不写成假绿）")
+	}
+	model := foldUser + "-vl" // 含用户名 ⇒ 折叠正则会命中（无词边界）
+
+	// ① 正控：全局脱敏确实把模型名折掉（证明本格测的是真机理，不是文案碰巧）
+	if got := redactedMessage("模型不在该机驻留清单内: " + model + "@edge-node（pin 绝不启动/接管进程）"); !strings.Contains(got, "${USER}") {
+		t.Fatalf("正控失败：期望全局脱敏折掉模型名，实得 %q", got)
+	}
+
+	// ② 真 HTTP 面：模型名与主机名**都**逐字可读、无 ${USER}
+	h, _ := newLedgerHandlers(t)
+	machineWithResident(t, h, "edge-node") // 该机有心跳账本，但驻留清单为空
+	r, fake := newPinTestRouterAndFake(h)
+	w := doResReq(t, r, http.MethodPost, "/api/resources/unpin", "test-token",
+		`{"host":"edge-node","model":"`+model+`"}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("非驻留项应 409，实得 %d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, model+"@edge-node") {
+		t.Errorf("报错必须逐字回显模型名与主机名（GAP-20261101-02），实得 %s", body)
+	}
+	if strings.Contains(body, "${USER}") {
+		t.Errorf("报错里仍有 ${USER} 折痕，实得 %s", body)
+	}
+	if len(fake.unpinCalls) != 0 {
+		t.Fatalf("红线被破：非驻留项触发了动作侧调用 %v", fake.unpinCalls)
+	}
+}

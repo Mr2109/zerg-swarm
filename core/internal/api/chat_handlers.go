@@ -1229,6 +1229,9 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		Images      []string `json:"images"`        // P2 多图: data URL base64 数组（优先）
 		ReuseUserID int64    `json:"reuse_user_id"` // 批次C3: 重跑既有 user 消息（不新增——重生成用）
 		NoTools     bool     `json:"no_tools"`      // B0：无工具面会话（仅新会话首轮可用）
+		// Machine —— GAP-20261026-01：本轮钉哪台机（`chat send --host`）。空 = 按会话记录 `se.Machine`。
+		// ★ 只作用于**本轮**（随包 `X-Zerg-Machine`），✗ 不写会话记录 —— 一次性的意图就该一次性。
+		Machine string `json:"machine"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Content) == "" {
 		writeChatError(w, http.StatusBadRequest, errOrMsg(err, "消息内容为空"))
@@ -1238,6 +1241,13 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeChatError(w, http.StatusNotFound, err)
 		return
+	}
+	// ★ GAP-20261026-01：本轮钉机 —— 请求体给了 `machine` 就以它为准（一次性），否则照会话记录。
+	// 两者都只用于**这次转发**（`X-Zerg-Machine`）与提示格式的选取；会话记录一字不改。
+	// 目标机装没装这个模型由网关 fail-closed 判（`route_pin_model_unavailable`，点名机器/模型/证据/可换的机）。
+	pinMachine := se.Machine
+	if m := strings.TrimSpace(req.Machine); m != "" {
+		pinMachine = m
 	}
 	// 批次D2(2026-09-10): 会话租约——最前置检查（不落库、不动历史；被拒请求零副作用）
 	if _, loaded := chatSessionBusy.LoadOrStore(id, struct{}{}); loaded {
@@ -1301,9 +1311,11 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	chat.BeginMemoryTurn(id)
 	// 乙批（2026-09-10）：记忆块参与系统提示 volatile 层——取自会话冻结快照（会话内字节稳定，写盘不改已发出请求）
 	// 丙批 §4.1（2026-09-10）：三档组装 + 会话内冻结——首次构建落库，后续轮原样复用（模型切换自动重建）
-	// ★ 2026-11-04 行为①：与非流式同一条口径 —— 格式按 se.Machine 直算，✗ 经 progRT 中转
+	// ★ 2026-11-04 行为①：与非流式同一条口径 —— 格式按机器直算，✗ 经 progRT 中转
 	// （渐进关掉时 progRT 为 nil；旧写法只在非 nil 时定格式 ⇒ edge-node 退回 XML）。
-	promptRT := chat.PromptFormatRuntime(progRT, se.Machine, id)
+	// ★ GAP-20261026-01：格式跟**本轮实际要落的机器**走（pinMachine）—— 只按 se.Machine 算，
+	// 钉到另一台时提示会按旧机的 xml/json-in-tag 口径渲染（同一会话两台机要求不同格式 ⇒ 自相矛盾）。
+	promptRT := chat.PromptFormatRuntime(progRT, pinMachine, id)
 	sysPrompt := h.store.SessionSystemPrompt(id, chatSystemPromptResolved(), se.Model, promptRT)
 	// B0 · 无工具面：**只允许新会话**（已冻结过提示的会话再给 ⇒ 明确拒，不静默混用）。
 	if req.NoTools {
@@ -1421,7 +1433,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		// 包一层之后必须保留该保护，否则非流式路径直接空指针 panic（2026-09-16 实测事故）。
 		// 第 ① 层（loopcore.callInfer 归一化）已保证内核不再传裸 nil；这里不依赖它 —— 兜底仍判 nil。
 		wrapped := wrapObsDelta(timer, onDelta)
-		ir, ierr := h.infer.InferStream(chat.WithMachine(chat.WithSessionID(ctx, id), se.Machine), model, sysPrompt, m, wrapped, toolsParam)
+		ir, ierr := h.infer.InferStream(chat.WithMachine(chat.WithSessionID(ctx, id), pinMachine), model, sysPrompt, m, wrapped, toolsParam)
 		if ir != nil {
 			// T1.4 批量几何：把上游响应里的 cache_n/prompt_n/cached_tokens/system_fingerprint…
 			// 写进本轮观测（拿不到 ⇒ ir.Geometry 为 nil ⇒ 字段缺席，不写 0）。

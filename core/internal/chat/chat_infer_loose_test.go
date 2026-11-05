@@ -14,6 +14,8 @@
 package chat
 
 import (
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -150,8 +152,16 @@ func TestLooseToolCalls_TruncatedTailDoesNotBecomeBody(t *testing.T) {
 // TestSoleToolFace — 唯一工具面判定（多工具/无函数体 ⇒ nil）
 func TestSoleToolFace(t *testing.T) {
 	f := soleToolFace([]map[string]any{ChatZergToolParam()})
-	if f == nil || f.name != "zerg" || len(f.props) != 1 || f.props[0] != "command" {
+	if f == nil || f.name != "zerg" {
 		t.Fatalf("单工具面取错: %+v", f)
+	}
+	// ★ GAP-20261101-08：面从「唯一参数 command」扩到 command ｜ argv ＋ stdin_file/cwd
+	// （顺序按 map 迭代，不比顺序，只比「齐」与「不多」）。
+	got := append([]string(nil), f.props...)
+	sort.Strings(got)
+	want := []string{"argv", "command", "cwd", "stdin_file"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("单工具面参数集不对: %v（want %v）", got, want)
 	}
 	if f2 := soleToolFace([]map[string]any{ChatZergToolParam(), {"type": "function"}}); f2 != nil {
 		t.Errorf("多工具面应 nil: %+v", f2)

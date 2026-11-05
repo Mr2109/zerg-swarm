@@ -77,11 +77,18 @@
   - `GET /api/fleet/logs/errors?since=`
   - `GET /api/fleet/logs/stats?model=`
 
-## 4. SQLite 日志表（FleetLogStore.swift）
-- 库: `~/Library/Logs/llama-control/fleet_logs.db`
-- 表 `logs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, machine TEXT, level TEXT, component TEXT, model TEXT, request_id TEXT, message TEXT)`
+## 4. SQLite 日志表（原件 FleetLogStore.swift / 本仓 Go 真身 `core/internal/api/fleet_logs_store.go`）
+- 库: `~/Library/Logs/llama-control/fleet_logs.db`（本仓 Go 口径: `<ZERG_STATE_DIR 或 家目录/.zerg/state>/fleet_logs.db`）
+- 表 `logs(id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, machine TEXT, level TEXT, component TEXT, model TEXT, request_id TEXT, message TEXT, event_id TEXT, received_at TEXT)`；`UNIQUE(machine, event_id)` 作幂等键
 - 索引: ts / machine / component / request_id
-- 保留 30 天
+- 保留期（真身 `core/internal/api/fleet_logs_retention.go` · **缺省真的删**，不是只报数）:
+  - 时间轴: `ERROR`/`WARN` 保留 90 天，其余级别 30 天；「算哪一天」= `COALESCE(NULLIF(received_at,''), ts)`（主控收件钟优先）；时间串非 RFC3339 形状的行**永不删**
+  - 触发: 主控进程**打开库即跑一次**，之后每 1 小时 ±2 分钟一轮（进程内单实例）
+  - 上限: 单事务 2 万行、单轮最多 500 批（合计 1000 万行）；删不完下一轮按 `id` 水位接着删（幂等，无到期行则 0 行、不开事务）
+  - 保险丝: 活数据 `(page_count - freelist_count) * page_size` > 1.5 GB ⇒ 从最旧删到 ≤ 1.2 GB，但**距今 < 7 天的行任何级别都不删**
+  - 不自动 `VACUUM`: 删行后文件不变小（空闲页留给后续写入复用）；要还盘须停写后手动 `VACUUM`
+  - 日志: 每轮一行，含删除行数 —— `🧹 fleet_logs retention: 删 N 行（时间轴 x · 保险丝 y · k 批 · 水位 w）· 活数据 a→b B`；`N=0` 也记一行
+  - 旋钮: 天数可配 `ZERG_FLEET_LOGS_RETENTION_DAYS`（缺省 30）/ `ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS`（缺省 90，非法值退回缺省）；只观察不删 `ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1`（只报「本应删 N 行」）；整只关掉 `ZERG_FLEET_LOGS_RETENTION=off`（连预演都不跑）
 
 ## 5. 统一入口 :8082（ProxyDaemon 扩展）
 - 解析 model 参数 → FleetController 路由（本机 ServiceController 或 HTTP 调子端）

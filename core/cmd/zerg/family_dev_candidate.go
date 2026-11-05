@@ -283,8 +283,15 @@ func readEvidenceEntries(spec *contract.DevCandidateSpec, results string, inv *i
 
 // ---- `zerg dev build` / `zerg dev test` ----
 
-// cmdDevBuild —— 候选区构建（§17.4 第 2 条）。判据②：**verify 先于 build**。
+// cmdDevBuild —— 两种问法**一个入口**（缺口 GAP-20261101-09）：
+//
+//	· 无 `--candidate` ⇒ **自验档**：只编（`go build -o <临时目录>/ <pkg>` · 制品不进仓），
+//	  见 `family_dev_selftest.go:cmdDevBuildLocal`；
+//	· `--candidate <id>` ⇒ **候选区档**：同一把尺子 —— 判据（证据单）在前（§17.4 第 2 条）。
 func cmdDevBuild(inv *invocation, stdout, stderr io.Writer) int {
+	if strings.TrimSpace(inv.flagVal("--candidate")) == "" {
+		return cmdDevBuildLocal(inv, stdout, stderr)
+	}
 	return devOrderedAction(inv, stdout, stderr, "build")
 }
 
@@ -295,6 +302,9 @@ func cmdDevBuild(inv *invocation, stdout, stderr io.Writer) int {
 //
 // 为什么是同一个入口而不是两条命令：§十一 P0-3 逐字「**不开新命令** —— 给已有的 `dev test`
 // 加两枚旗标」；且两种问法**互斥**（作用域档还带候选 = 说不清在测谁 ⇒ 退 2，不替人挑一个）。
+//
+// ★ 缺口 GAP-20261101-09：两档都不给（无 `--candidate` / `--pkg` / `--run`）⇒ **自验档**「只测」：
+// 缺省按 core 整模块跑（`family_dev_selftest.go:cmdDevTestLocal`），判决仍走作用域档那一支。
 func cmdDevTest(inv *invocation, stdout, stderr io.Writer) int {
 	scoped := strings.TrimSpace(inv.flagVal("--pkg")) != "" || strings.TrimSpace(inv.flagVal("--run")) != ""
 	if scoped {
@@ -304,6 +314,9 @@ func cmdDevTest(inv *invocation, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 		return cmdDevTestScoped(inv, stdout, stderr)
+	}
+	if strings.TrimSpace(inv.flagVal("--candidate")) == "" {
+		return cmdDevTestLocal(inv, stdout, stderr)
 	}
 	return devOrderedAction(inv, stdout, stderr, "test")
 }

@@ -40,6 +40,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/stategc"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 const (
@@ -405,6 +408,10 @@ func workTmpHours(inv *invocation, stderr io.Writer) (int, int) {
 func workTmpPrintList(stdout io.Writer, roots []string, items []workTmpItem, hours int) {
 	fmt.Fprintf(stdout, "zerg work tmp list · 只读盘点（零删除）\n")
 	fmt.Fprintf(stdout, "扫描根：%s\n", strings.Join(roots, "\n        "))
+	// 观测格（缺口 GAP-20261102-05）：启动面回收的上次读数 —— 没扫过就不打（不编数）。
+	if line := stategc.LastLine(statepath.Dir()); line != "" {
+		fmt.Fprintf(stdout, "%s\n", line)
+	}
 	if len(items) == 0 {
 		fmt.Fprintf(stdout, "残留 0 件 —— 盘上没有 `.tmp-*` / `*.tmp` 件（扫描根 %d 处）\n", len(roots))
 		return

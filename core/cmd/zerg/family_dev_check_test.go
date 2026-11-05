@@ -232,3 +232,141 @@ func TestSlow(t *testing.T) { time.Sleep(10 * time.Second) }
 		t.Errorf("超时**没点名包**：%q", errb)
 	}
 }
+
+// ---- `--syntax` 档的目标归一（GAP-20261029-14）------------------------------------------
+//
+// 判据：仓根相对 / 模块相对两种写法都得编得成；`agent/` 的件不许被「只认 core」拒掉；
+// 真类型错必须红；越界目标必须**零执行**（stdout 一个字节都没有 —— 拒执不该有副作用）。
+
+// devCheckSyntaxFixture 在基础夹具上加 `agent/go.mod`（双模块仓根）。
+func devCheckSyntaxFixture(t *testing.T) string {
+	t.Helper()
+	root := devCheckTestFixture(t, nil)
+	p := filepath.Join(root, "agent", "go.mod")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatalf("建 agent 模块目录失败：%v", err)
+	}
+	if err := os.WriteFile(p, []byte("module devcheckagent\n\ngo 1.21\n"), 0o644); err != nil {
+		t.Fatalf("写 agent/go.mod 失败：%v", err)
+	}
+	return root
+}
+
+// ⑥ 仓根相对 `--pkg core/…`、旧形态 `--pkg ./…`、`--file agent/…` 三条都编得成；
+// 同一包给两次只编一次（去重键是「模块 + 包实参」）。
+func TestDevCheckSyntax_RepoSelfPaths(t *testing.T) {
+	root := devCheckSyntaxFixture(t)
+	if err := os.MkdirAll(filepath.Join(root, "core", "pkgok"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "core", "pkgok", "ok.go"),
+		[]byte("package pkgok\n\nfunc Add(a, b int) int { return a + b }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "agent", "backend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "agent", "backend", "ok.go"),
+		[]byte("package backend\n\nfunc Name() string { return \"agent-ok\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZERG_REPO", root)
+
+	// ① 仓根相对形态（旧实现会拼成 core/core/pkgok ⇒ stat 不到 ⇒ 假红）。
+	rc, out, errb := devCheckTestRun(t, map[string][]string{
+		"--syntax": {"true"},
+		"--pkg":    {"core/pkgok"},
+	})
+	if rc != exitOK {
+		t.Fatalf("`--pkg core/pkgok` 应 rc=0，实得 %d（stdout=%q stderr=%q）", rc, out, errb)
+	}
+	if !strings.Contains(out, "core/pkgok") {
+		t.Errorf("人面标签应为仓根相对 core/pkgok：%q", out)
+	}
+
+	// ② `agent/` 的件（旧实现一律「件不在 core 模块下」⇒ 2）。
+	rc, out, errb = devCheckTestRun(t, map[string][]string{
+		"--syntax": {"true"},
+		"--file":   {"agent/backend/ok.go"},
+	})
+	if rc != exitOK {
+		t.Fatalf("`--file agent/backend/ok.go` 应 rc=0，实得 %d（stdout=%q stderr=%q）", rc, out, errb)
+	}
+	if !strings.Contains(out, "agent/backend") {
+		t.Errorf("agent 件应归到 agent 模块（标签缺 agent/backend）：%q", out)
+	}
+
+	// ③ 旧形态逐字不变：`--pkg ./pkgok` 仍是 core 模块相对。
+	rc, out, errb = devCheckTestRun(t, map[string][]string{
+		"--syntax": {"true"},
+		"--pkg":    {"./pkgok"},
+	})
+	if rc != exitOK || !strings.Contains(out, "core/pkgok") {
+		t.Fatalf("旧形态 `--pkg ./pkgok` 应 rc=0 且标签 core/pkgok，实得 %d（stdout=%q stderr=%q）", rc, out, errb)
+	}
+
+	// ④ 包 + 同包的件 ⇒ 去重成一次编译。
+	rc, out, _ = devCheckTestRun(t, map[string][]string{
+		"--syntax": {"true"},
+		"--pkg":    {"core/pkgok"},
+		"--file":   {"core/pkgok/ok.go"},
+	})
+	if rc != exitOK {
+		t.Fatalf("包 + 同包的件应 rc=0（去重），实得 %d（stdout=%q）", rc, out)
+	}
+	if n := strings.Count(out, "core/pkgok"); n != 1 {
+		t.Errorf("同一包给两次应只编一次，现读 %d 行：%q", n, out)
+	}
+}
+
+// ⑦ 真类型错 ⇒ rc=2（不许假绿），且 go 的判决原样留在输出里。
+func TestDevCheckSyntax_TypeErrorFails(t *testing.T) {
+	root := devCheckSyntaxFixture(t)
+	if err := os.MkdirAll(filepath.Join(root, "core", "pkgbad"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "core", "pkgbad", "bad.go"),
+		[]byte("package pkgbad\n\nfunc Broken() int { return \"not-an-int\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZERG_REPO", root)
+	rc, out, errb := devCheckTestRun(t, map[string][]string{
+		"--syntax": {"true"},
+		"--pkg":    {"core/pkgbad"},
+	})
+	if rc != exitUsage {
+		t.Fatalf("类型错应 rc=2，实得 %d（stdout=%q stderr=%q）", rc, out, errb)
+	}
+	if !strings.Contains(out, "不过") {
+		t.Errorf("人面没标「不过」：%q", out)
+	}
+	if !strings.Contains(errb, "类型面**不过**") {
+		t.Errorf("收尾没给结论：%q", errb)
+	}
+}
+
+// ⑧ 越界目标（模块根 / 通配 / `..` / 绝对路径 / 仓外模块 / 非 .go 件）⇒ rc=2 且**零执行**：
+// stdout 一个字节都没有（连 go 子进程的痕迹都不该有）。
+func TestDevCheckSyntax_RejectsOutOfBounds(t *testing.T) {
+	root := devCheckSyntaxFixture(t)
+	t.Setenv("ZERG_REPO", root)
+	for _, kv := range []map[string][]string{
+		{"--syntax": {"true"}, "--pkg": {"core"}},
+		{"--syntax": {"true"}, "--pkg": {"agent"}},
+		{"--syntax": {"true"}, "--pkg": {"core/..."}},
+		{"--syntax": {"true"}, "--pkg": {"./..."}},
+		{"--syntax": {"true"}, "--pkg": {"core/../shared"}},
+		{"--syntax": {"true"}, "--pkg": {"/abs/core/x"}},
+		{"--syntax": {"true"}, "--pkg": {"core/cmd/*"}},
+		{"--syntax": {"true"}, "--file": {"shared/x.go"}},
+		{"--syntax": {"true"}, "--file": {"core/x.txt"}},
+	} {
+		rc, out, errb := devCheckTestRun(t, kv)
+		if rc != exitUsage {
+			t.Errorf("%v 应 rc=2，实得 %d（stderr=%q）", kv, rc, errb)
+		}
+		if out != "" {
+			t.Errorf("%v 应零执行（stdout 空），实得 %q", kv, out)
+		}
+	}
+}

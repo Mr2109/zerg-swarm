@@ -112,7 +112,7 @@ const asHelpBody = asUsageLine + "\n" +
 	"  --json\n" +
 	"  --explain FILE [FILE ...]\n" +
 	"                     只读解释「件 → 步」的命中依据（step · via · evidence）；\n" +
-	"                     via ∈ {literal, closure, manual}；件不在册 rc=1；声明表读不到 rc=8\n"
+	"                     via ∈ {literal, closure, manual}；件不在册 rc=1；在册却读不出步（假绿档）rc=2；声明表读不到 rc=8\n"
 
 // ── 有序 JSON（py dict 保插入序 ⇒ `faces` 的键序要复刻）─────────────────────
 type asJV struct {
@@ -1055,7 +1055,11 @@ func asSelfTest(stdout io.Writer) int {
 //
 // 依据里的 `affected-map.json:<行>` 是**反查**出来的（按 `"pattern"` 键值逐字比对原文）：
 // 同一 pattern 在原文出现 >1 次就不给行号 —— 宁可少给，✗ 不编一个「看起来像」的行号。
-// 本档**只读**：不读步表、不跑步、不写件、不改棘轮；退码 = 0 正常 / 1 件不在册 / 8 声明表读不到。
+// 本档**只读**：不读步表、不跑步、不写件、不改棘轮；
+// 退码 = 0 正常 / 1 件不在册 / **2 不给结论（在册却读不出步 ⇒ 假绿档）** / 8 声明表读不到。
+// ★ 假绿负控：在册件若读不出步（`steps` 缺键/非列表/元素缺 `step`）⇒ **rc 必须 ≠ 0** ——
+// 否则「件在册 · rc=0」会被读成「已解释清楚」，而正常档实际按全量回退，解释档报 0 步就是骗。
+// ✗ 显式空表 `[]` 不算缺陷：那是「本件不影响任何步」的结论（真表 16 条如此）⇒ rc 仍 0。
 type asExplainRow struct {
 	File     string `json:"file"`
 	Step     string `json:"step"`
@@ -1070,6 +1074,25 @@ type asExplainNear struct {
 	Pattern  string `json:"pattern"`
 	Kind     string `json:"kind"`
 	Distance int    `json:"distance"`
+}
+
+// asExplainRcWorse —— 退码取更重的一档：8（声明表读不到）> 2（不给结论·假绿档）> 1（件不在册）> 0。
+func asExplainRcWorse(a, b int) int {
+	rank := func(v int) int {
+		switch v {
+		case 8:
+			return 3
+		case 2:
+			return 2
+		case 1:
+			return 1
+		}
+		return 0
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
 }
 
 func asViaRank(v string) int {
@@ -1208,14 +1231,15 @@ func asExplainWhy(el asJV, pat, kind, face string, line, samePat int) (string, s
 
 // asExplainRows —— 一个件的全部「步 · via · 依据」；同一步命中多条目 ⇒ via 取更硬的一格、
 // 依据并集（✗ 只留一条把另一条证据吞掉）。
-func asExplainRows(mp asJV, raw []byte, file string) ([]asExplainRow, []string, []string) {
+func asExplainRows(mp asJV, raw []byte, file string) ([]asExplainRow, []string, []string, []string) {
 	rows := []asExplainRow{}
 	matched := []string{}
 	warns := []string{}
+	defects := []string{}
 	idx := map[string]int{}
 	entries, _ := mp.get("files")
 	if entries.kind != 'a' {
-		return rows, matched, warns
+		return rows, matched, warns, defects
 	}
 	for _, e := range entries.arr {
 		if !asEntryMatches(e, file) {
@@ -1237,11 +1261,16 @@ func asExplainRows(mp asJV, raw []byte, file string) ([]asExplainRow, []string, 
 		line, same := asDeclLine(raw, pat)
 		sv, ok := e.get("steps")
 		if !ok || sv.kind != 'a' {
+			defects = append(defects, fmt.Sprintf("条目「%s」缺 `steps` 或形态非列表 ⇒ 该条目读不出步（✗ 无法解释，不给绿）", pat))
 			continue
 		}
+		// ★ 显式空表 `[]` **不是**缺陷：那是「本件不影响任何步」的结论（真表里有 16 条这种条目），
+		//   与本档要咬的「读不出步」是两回事 ⇒ rc 仍 0、汇总写「0 步」。
+		skipped := 0
 		for _, el := range sv.arr {
 			name, why := asStepName(el)
 			if why != "" {
+				skipped++
 				warns = append(warns, fmt.Sprintf("[警告] 条目「%s」的 steps 元素读不出步名（%s）⇒ 解释档跳过该元素（✗ 不编）", pat, why))
 				continue
 			}
@@ -1259,8 +1288,11 @@ func asExplainRows(mp asJV, raw []byte, file string) ([]asExplainRow, []string, 
 			idx[name] = len(rows)
 			rows = append(rows, asExplainRow{File: file, Step: name, Via: via, Evidence: ev, Entry: pat, Kind: kind, Line: line})
 		}
+		if skipped > 0 {
+			defects = append(defects, fmt.Sprintf("条目「%s」有 %d 个 steps 元素读不出步名 ⇒ 本件少算 %d 步（✗ 少算 = 假绿）", pat, skipped, skipped))
+		}
 	}
-	return asExplainOrdered(mp, rows), matched, warns
+	return asExplainOrdered(mp, rows), matched, warns, defects
 }
 
 // asExplainOrdered —— 按声明表 `faces` 的步序排（与正常档「受影响步集」同序）；未在 faces 里的排后面。
@@ -1476,20 +1508,19 @@ func asExplainRun(stdout, stderr io.Writer, ns *asNS) int {
 	rowsAll := []asExplainRow{}
 	undeclared := []string{}
 	nearestAll := []asExplainNear{}
+	defectsAll := []string{}
 	rc := 0
 	lines = append(lines, "── 受影响面解释（只读 · 不跑步 · 不写件 · 不改棘轮）──")
 	lines = append(lines, fmt.Sprintf("声明表 %s（条目 %d 条 · 指纹 %s · 来源 %s）", mpPath, nEntries, fpS, headS))
 	lines = append(lines, "形状：步 · via · 依据（literal=本件被 pattern 直接命中 · closure=经 closure:1 一跳继承 · manual=无机器依据）")
 	for _, f := range files {
 		f = strings.TrimPrefix(strings.TrimSpace(f), "./")
-		rows, matched, warns := asExplainRows(mp, raw, f)
+		rows, matched, warns, defects := asExplainRows(mp, raw, f)
 		lines = append(lines, "")
 		lines = append(lines, "件 "+f)
 		if len(matched) == 0 {
 			undeclared = append(undeclared, f)
-			if rc == 0 {
-				rc = 1
-			}
+			rc = asExplainRcWorse(rc, 1)
 			near := asNearestPatterns(mp, f, 3)
 			nearestAll = append(nearestAll, near...)
 			lines = append(lines, "   [不在册] 本件不命中声明表任何条目 ⇒ 「件 → 步」没有依据可给（✗ 不编）")
@@ -1504,6 +1535,16 @@ func asExplainRun(stdout, stderr io.Writer, ns *asNS) int {
 		}
 		for _, w := range warns {
 			lines = append(lines, "   "+w)
+		}
+		if len(defects) > 0 {
+			// ★ 假绿负控（GAP-20261101-12）：在册件读不出步 ⇒ **不给绿**（rc=2 · 比 rc=0 更硬）。
+			//   「命中条目 N 条 · 0 步 · rc=0」会被下游读成「已解释清楚」，而正常档实际按全量回退 ⇒ 必红。
+			rc = asExplainRcWorse(rc, 2)
+			lines = append(lines, "   [不给结论] 本件在册，但声明表里有读不出的步 ⇒ 解释档不报绿（✗ 假绿：少算/0 步比不报更坏）")
+			for _, d := range defects {
+				lines = append(lines, "     · "+d)
+				defectsAll = append(defectsAll, f+"： "+d)
+			}
 		}
 		nL, nC, nM := 0, 0, 0
 		for _, r := range rows {
@@ -1524,6 +1565,8 @@ func asExplainRun(stdout, stderr io.Writer, ns *asNS) int {
 	lines = append(lines, "")
 	if rc == 0 {
 		lines = append(lines, fmt.Sprintf("⇒ rc=0（件 %d 件全部在册，逐条依据见上）", len(files)))
+	} else if rc == 2 {
+		lines = append(lines, fmt.Sprintf("⇒ rc=2（不给结论：读不出步 %d 处，见上「[不给结论]」；✗ 不当 rc=0 假绿）", len(defectsAll)))
 	} else {
 		lines = append(lines, fmt.Sprintf("⇒ rc=1（不在册 %d 件：%s）", len(undeclared), strings.Join(undeclared, " · ")))
 	}
@@ -1537,13 +1580,17 @@ func asExplainRun(stdout, stderr io.Writer, ns *asNS) int {
 			Entries    int             `json:"entries"`
 			Rows       []asExplainRow  `json:"rows"`
 			Undeclared []string        `json:"undeclared"`
+			Defects    []string        `json:"defects"`
 			Nearest    []asExplainNear `json:"nearest"`
-		}{"zerg/v1", "AffectedExplain", rc, mpPath, nEntries, rowsAll, undeclared, nearestAll}
+		}{"zerg/v1", "AffectedExplain", rc, mpPath, nEntries, rowsAll, undeclared, defectsAll, nearestAll}
 		if doc.Rows == nil {
 			doc.Rows = []asExplainRow{}
 		}
 		if doc.Undeclared == nil {
 			doc.Undeclared = []string{}
+		}
+		if doc.Defects == nil {
+			doc.Defects = []string{}
 		}
 		if doc.Nearest == nil {
 			doc.Nearest = []asExplainNear{}

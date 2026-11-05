@@ -26,6 +26,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -210,7 +211,9 @@ func ChatZergToolParam() map[string]any {
 			"parameters": map[string]any{
 				"type":       "object",
 				"properties": zergCmdToolProps(),
-				"required":   []string{"command"},
+				// ★ GAP-20261101-08：command ｜ argv 二选一 ⇒ 不再把 command 写成「必填」
+				// （必填与 argv 冲突：按根只给 argv 的调用在 schema 面就自相矛盾）。为空由执行面判死。
+				"required": []string{},
 			},
 		},
 	}
@@ -234,24 +237,25 @@ type zergCmdFamily struct {
 //
 // 序：见 zergCmdFamilyLess；改表照它找位（渲染时不再排序）。
 var zergCmdFamilies = []zergCmdFamily{
-	{"gap", 34},
+	{"gap", 36},  // 2026-11-05 现读对拍补齐（+2：新命令 gap view 等未登记）
+	{"chat", 23}, // 2026-11-04 +verify（回执验签 · GAP-20261030-03）· 2026-11-05 现读对拍补齐 +2
 	{"agent", 22},
-	{"chat", 21}, // 2026-11-04 +verify（回执验签 · GAP-20261030-03）
 	{"gate", 20},
-	{"egg", 17},
+	{"egg", 19}, // 2026-11-05 现读对拍补齐（+2）
 	{"model", 14},
 	{"task", 14}, // 2026-11-04 现读对拍回落（别的族件加动作时漏登）
 	{"cocoon", 13},
 	{"core", 11},
+	{"code", 10}, // 2026-11-05 现读对拍补齐（+2：新命令 code py 等未登记）
 	{"dev", 10},
 	{"itask", 9},
-	{"publish", 9}, // 同上
-	{"code", 8},
+	{"publish", 9}, // 2026-11-04 现读对拍回落
 	{"build", 6},
 	{"doc", 6},
+	{"repo", 6}, // 2026-11-05 现读对拍补齐（+1：新命令 repo objects 未登记）
 	{"work", 6}, // 2026-11-04 五原语迁族：work read/run/diff/revert · 2026-11-05 续：tmp list/tmp clean
 	{"approve", 5},
-	{"repo", 5}, // 同上
+	{"fs", 5}, // 2026-11-05 现读对拍补齐（+1）
 	{"sched", 5},
 	{"skill", 5},
 	{"api", 4},
@@ -259,7 +263,6 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"compat", 4},
 	{"context", 4},
 	{"eval", 4},
-	{"fs", 4},
 	{"resource", 4},
 	{"sandbox", 4},
 	{"script", 4},
@@ -452,7 +455,13 @@ const zergCmdDescHead = "跑一条虫族命令（虫族 CLI —— 对话里唯�
 	"（; | & < > $( 反引号 与多行 一律 rc=2 拒执）；宿主工具 bash/read/write/edit/glob/grep/ls 与" +
 	"web_search/web_fetch/skill_load/zerg_overview 都已撤下（联网走 \"zerg web search <查询>\" / \"zerg web fetch <url>\"——本对话有搜网能力，这是唯一正门；退 8 = 搜不了，不是「网上没有」）——" +
 	"**但「读文件、改仓库内的件」照样做得到**：读走 zerg code show，改走 zerg dev edit（见下条）。" +
-	"【要看技能】先 \"zerg skill ls\"（清单）再 \"zerg skill show <名>\"（正文）——技能只走这两条。"
+	"【要看技能】先 \"zerg skill ls\"（清单）再 \"zerg skill show <名>\"（正文）——技能只走这两条。" +
+	// ★ GAP-20261101-08：文本与命令分离（结构化参数直传）。不给这一段 ⇒ 模型只会继续拼
+	// `cat x |` / `cd d &&`，然后被硬闸拒执（实测两条均 rc=2），以为「工具做不到」。
+	"【文本与命令分离·三枚结构化参数】要**把盘上文件喂给 stdin** 用 \"stdin_file\":\"<路径>\"（✗ 别写 \"cat x | zerg …\"——管道必拒）；" +
+	"要**换工作目录**用 \"cwd\":\"<目录>\"（✗ 别写 \"cd d && zerg …\"——&& 必拒）；参数里**带空格/引号/分号**" +
+	"（搜索词、JSON 补丁、含空格的路径）用 \"argv\":[\"zerg\",\"web\",\"search\",\"a; b\"] 数组直传——" +
+	"每格原样进程序、**不做 shell 解释**（argv 与 command 只给一种）。"
 
 // zergCmdDescWrite — ① 写盘正门（C-7 实测缺陷的提示词面）：
 //
@@ -522,13 +531,37 @@ func zergCmdDescBuild() string {
 		zergCmdDescFinish
 }
 
-// zergCmdToolProps — zerg 工具参数 schema（唯一参数 command）
+// zergCmdToolProps — zerg 工具参数 schema（command 文本 ｜ argv 数组 —— 二选一，外加 stdin_file / cwd）
+//
+// ★ GAP-20261101-08：**文本与命令分离**。`command` 仍是「一条文本串」，走切词＋元字符硬闸；
+// 新增三枚**结构化**参数直传给 exec（不经切词、不经 shell）：
+//
+//	argv       字面 argv 数组（首格逐字 zerg）——参数里有空格/引号/分号时用它
+//	stdin_file 盘上文件接到子进程 stdin（替代 `cat x |`）
+//	cwd        子进程工作目录（替代 `cd d &&`）
 func zergCmdToolProps() map[string]any {
 	return map[string]any{
 		"command": map[string]any{
 			"type": "string",
-			"description": "一条虫族命令，首词逐字 zerg（例：zerg version / zerg gap ls --state 仍缺 / " +
-				"改仓库内的件 = zerg dev edit（真写三样前置：--proposal ＋ dev_edit 人签批准件 ＋ --confirm=<本机名> --yes））",
+			"description": "一条虫族命令**文本**，首词逐字 zerg（例：zerg version / zerg gap ls --state 仍缺 / " +
+				"改仓库内的件 = zerg dev edit（真写三样前置：--proposal ＋ dev_edit 人签批准件 ＋ --confirm=<本机名> --yes））。" +
+				"串里**不许**写管道/重定向/串联/命令替换；要喂 stdin / 换目录用 stdin_file / cwd，" +
+				"参数里带空格引号分号用 argv（与 command 二选一）",
+		},
+		"argv": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"type": "string"},
+			"description": "结构化 argv 数组（首选）：[\"zerg\",\"gap\",\"show\",\"GAP-…\"]。每格**原样**进程序、不经 shell " +
+				"⇒ 格内的空格/引号/分号/&& 只是普通字符（搜索词、JSON 补丁、含空格的路径都用它）。与 command 二选一",
+		},
+		"stdin_file": map[string]any{
+			"type": "string",
+			"description": "把盘上这个文件**原样**接到子进程 stdin（替代 `cat 文件 | zerg …`——管道必被拒执）；" +
+				"相对路径按工作区解析；凭据类路径（.env / id_rsa / credentials…）拒收",
+		},
+		"cwd": map[string]any{
+			"type":        "string",
+			"description": "子进程工作目录（替代 `cd 目录 && zerg …`——`&&` 必被拒执）：相对路径按工作区解析，须是已存在目录",
 		},
 	}
 }
@@ -719,22 +752,167 @@ func zergBinaryPath() (string, error) {
 		statepath.WorkspaceRoot())
 }
 
+// ── GAP-20261101-08：文本与命令分离（argv 数组 / 结构化参数直传）───────────────────────────
+//
+// 病灶（缺口原文手搓两条 · 均 rc=2）：会话面只认一条 `command` **文本串**，模型得把「文本」拼进
+// 串里才递得进来 ⇒ 两种最普通的动作全被拒执：
+//
+//	`cat /tmp/x.go | zerg fs write …`（含管道）· `cd core && go build …`（含 && · 首词非 zerg）
+//
+// ⇒ 盘上文件喂不进 stdin、工作目录换不了，改件只剩 `--replace` 一条路。
+//
+// 口径：**文本是数据，不是命令**。三枚结构化参数**直传**给 exec（不经切词、不经 shell）：
+//
+//	argv       字面 argv 数组（首格逐字 zerg）；每格原样进 execve ⇒ 空格/引号/分号只是字符
+//	stdin_file 盘上文件接到子进程 stdin（替代 `cat x |`），字节直传
+//	cwd        子进程工作目录（替代 `cd d &&`）
+//
+// `command` 串仍收（老调用方与模型习惯都在用），**走原来的切词＋元字符硬闸，一个字不放宽**。
+
+// zergCmdArgvMaxArgs — argv 数组格数上限（防一发把环境撑爆；真实命令远不到）
+const zergCmdArgvMaxArgs = 256
+
+// zergCmdRefuse — 统一拒执文案（前缀逐字同 zergCmdRefusalHead，括注说明哪一格不合法）。
+func zergCmdRefuse(format string, a ...any) ([]string, string) {
+	return nil, zergCmdRefusalHead + "（" + fmt.Sprintf(format, a...) + "）"
+}
+
+// zergCmdArgvFromArgs — 工具参数 → 待执行 argv（[0] 恒为 "zerg"）。第二个返回值非空即拒执。
+//
+// 二选一：给了 argv 就不许再给 command（两样都塞 ⇒ 不知该按哪一份判，fail-closed 不受理）。
+func zergCmdArgvFromArgs(args map[string]any) ([]string, string) {
+	raw, hasArgv := args["argv"]
+	hasArgv = hasArgv && raw != nil
+	cmdStr := strings.TrimSpace(strArg(args, "command"))
+	if hasArgv && cmdStr != "" {
+		return zergCmdRefuse("argv 与 command 只给一种（两样都塞 ⇒ 不知按哪份判）")
+	}
+	if hasArgv {
+		return zergCmdArgvFromList(raw)
+	}
+	if cmdStr == "" {
+		return zergCmdRefuse("command / argv 不能都空——给一条虫族命令，如 {\"command\":\"zerg version\"}" +
+			" 或 {\"argv\":[\"zerg\",\"version\"]}")
+	}
+	if why := zergCmdVerdict(cmdStr); why != "" {
+		return nil, why
+	}
+	argv, err := splitZergArgv(cmdStr)
+	if err != nil { // verdict 已挡过——这里只是 fail-closed 兜底
+		return zergCmdRefuse("%s", err.Error())
+	}
+	return argv, ""
+}
+
+// zergCmdArgvFromList — 结构化 argv 逐格校验：**只判形态**（字符串 / 首格 / NUL / 格数）。
+//
+// ★ 特意**不判** `; | & < > ' "`：这些字符进了 execve 就是普通字节，没有解释语义——
+// 一刀切恰是 GAP-20261101-08 的病根（文本当命令 ≒ 命令当文本，两头都是把数据当命令看）。
+func zergCmdArgvFromList(v any) ([]string, string) {
+	var out []string
+	switch t := v.(type) {
+	case []string:
+		out = append(out, t...)
+	case []any:
+		for i, it := range t {
+			s, ok := it.(string)
+			if !ok {
+				return zergCmdRefuse("argv 第 %d 格不是字符串（实得 %T）——argv 必须是字符串数组", i, it)
+			}
+			out = append(out, s)
+		}
+	default:
+		return zergCmdRefuse("argv 必须是字符串数组（如 [\"zerg\",\"gap\",\"ls\"]），实得 %T", v)
+	}
+	if len(out) == 0 {
+		return zergCmdRefuse("argv 是空数组——至少 [\"zerg\", <动作>]")
+	}
+	if len(out) > zergCmdArgvMaxArgs {
+		return zergCmdRefuse("argv 有 %d 格，超过上限 %d", len(out), zergCmdArgvMaxArgs)
+	}
+	for i, s := range out {
+		if strings.IndexByte(s, 0) >= 0 {
+			return zergCmdRefuse("argv 第 %d 格含 NUL 字节（不是合法 argv）", i)
+		}
+	}
+	if out[0] != ZergCmdWord {
+		return zergCmdRefuse("argv 首格必须逐字 %q——实得 %q", ZergCmdWord, out[0])
+	}
+	return out, ""
+}
+
+// zergCmdStdinMaxBytes — stdin_file 上限（8 MiB：够喂补丁/脚本，不许一发把内存吃穿）
+const zergCmdStdinMaxBytes = 8 << 20
+
+// zergCmdStdin — 结构化 stdin：盘上文件**按字节原样**接给子进程（替代 `cat x | zerg …`）。
+//
+// 文件里的 `$(` / 反引号 / `;` 只是数据，永不解释（这正是本缺口要的「文本与命令分离」）。
+// 凭据类路径（.env / id_rsa / credentials…）一律拒——与命令面同一把尺子。
+func zergCmdStdin(args map[string]any, workDir string) ([]byte, string) {
+	p := strings.TrimSpace(strArg(args, "stdin_file"))
+	if p == "" {
+		return nil, ""
+	}
+	if label := credentialClassHit(p); label != "" {
+		return nil, zergCmdRefusalHead + "（stdin_file 命中凭据类路径「" + label + "」——凭据原件不进命令面）"
+	}
+	full, err := resolvePath(p, workDir)
+	if err != nil {
+		return nil, zergCmdRefusalHead + "（stdin_file " + err.Error() + "）"
+	}
+	st, err := os.Stat(full)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, zergCmdRefusalHead + "（stdin_file 不是盘上的普通件：" + full + "）"
+	}
+	if st.Size() > zergCmdStdinMaxBytes {
+		return nil, zergCmdRefusalHead + fmt.Sprintf("（stdin_file %d 字节，超过上限 %d）", st.Size(), zergCmdStdinMaxBytes)
+	}
+	b, err := os.ReadFile(full)
+	if err != nil {
+		return nil, zergCmdRefusalHead + "（stdin_file 读不了：" + err.Error() + "）"
+	}
+	return b, ""
+}
+
+// zergCmdCwd — 结构化工作目录（替代 `cd d && zerg …`）：须是已存在目录；相对路径按 workDir 解析。
+func zergCmdCwd(args map[string]any, workDir string) (string, string) {
+	p := strings.TrimSpace(strArg(args, "cwd"))
+	if p == "" {
+		return "", ""
+	}
+	full, err := resolvePath(p, workDir)
+	if err != nil {
+		return "", zergCmdRefusalHead + "（cwd " + err.Error() + "）"
+	}
+	st, err := os.Stat(full)
+	if err != nil || !st.IsDir() {
+		return "", zergCmdRefusalHead + "（cwd 不是盘上的目录：" + full + "）"
+	}
+	return full, ""
+}
+
 // ChatZergCommand — zerg 工具执行器（先硬闸，再 argv 直传；✗ 不经 shell / sh -c）。
 //
 // 返回形如 "rc=0\n--- stdout ---\n…"（rc 逐字给模型看——成功与失败都回 rc）。
 func ChatZergCommand(args map[string]any, workDir string) (string, error) {
-	cmdStr, _ := args["command"].(string)
-	if why := zergCmdVerdict(cmdStr); why != "" {
+	argv, why := zergCmdArgvFromArgs(args)
+	if why != "" {
 		// ★ 2026-10-31（诊断探针 · 不改判定）：拒执时留一行**原文**。
 		//   为什么需要它：小模型写坏的命令到底长什么样（尾巴漏引号 / 整体被引号包住 / 掉前缀），
 		//   三种形态对应完全不同的修法，只看「引号未闭合」这句结论无法定因。
 		//   ✗ 它只记不发：判定一条不改，拒执照旧。
-		log.Printf("[zergcmd] 拒执原文=%q 原因=%s", cmdStr, why)
+		log.Printf("[zergcmd] 拒执原文=%q argv=%v 原因=%s", strings.TrimSpace(strArg(args, "command")), args["argv"], why)
 		return "", errors.New(why)
 	}
-	argv, err := splitZergArgv(strings.TrimSpace(cmdStr))
-	if err != nil { // verdict 已挡过——这里只是 fail-closed 兜底
-		return "", errors.New(zergCmdRefusalHead + "（" + err.Error() + "）")
+	stdinData, why := zergCmdStdin(args, workDir)
+	if why != "" {
+		log.Printf("[zergcmd] 拒执 stdin_file=%q 原因=%s", strArg(args, "stdin_file"), why)
+		return "", errors.New(why)
+	}
+	cwd, why := zergCmdCwd(args, workDir)
+	if why != "" {
+		log.Printf("[zergcmd] 拒执 cwd=%q 原因=%s", strArg(args, "cwd"), why)
+		return "", errors.New(why)
 	}
 	bin, err := zergBinaryPath()
 	if err != nil {
@@ -743,11 +921,17 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), zergCmdTimeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, bin, argv[1:]...)
+	// ★ GAP-20261101-08：结构化 stdin —— 文件字节直传，✗ 不经 `cat |`（管道本就拒执）。
+	if stdinData != nil {
+		c.Stdin = bytes.NewReader(stdinData)
+	}
 	// ★ E0：会话号灌给子进程（写面据此归属）—— 不进 argv、不进日志。
 	if sid, _ := args["_session_id"].(string); sid != "" {
 		c.Env = append(os.Environ(), zergChatSessionEnv+"="+sid)
 	}
-	if workDir != "" {
+	if cwd != "" { // ★ GAP-20261101-08：结构化工作目录（✗ 不再要求 `cd d && …`）
+		c.Dir = cwd
+	} else if workDir != "" {
 		c.Dir = workDir
 	}
 	var stdout, stderr strings.Builder

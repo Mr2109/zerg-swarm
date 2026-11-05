@@ -369,16 +369,33 @@ func ValidateSliceMount(in SliceInput, board SliceBoard) *SliceValidationError {
 		known[id] = deps
 	}
 	known[in.SliceID] = in.DependsOn
+	// 缺口 GAP-20261029-10: **逐个点名**全部悬空依赖（✗ 不遇第一条就返回）。
+	// 原病灶: 只报第一枚 ⇒ 调用方改一次跑一次，多枚写错时要来回好几轮；400 回了却说不清「到底哪几片缺」。
+	// 口径: 保序 + 去重（同一枚重复写只点一次），命中即**全部**入列，再一次性点名。
+	var missing []string
+	seenDep := make(map[string]bool, len(in.DependsOn))
 	for _, dep := range in.DependsOn {
+		if seenDep[dep] {
+			continue
+		}
+		seenDep[dep] = true
 		if _, ok := known[dep]; !ok {
-			return &SliceValidationError{
-				Code:    SliceErrDependsDangling,
-				Field:   "depends_on",
-				SliceID: in.SliceID,
-				Message: fmt.Sprintf("片 %s 的 depends_on 指向不存在的片 %q：板上没有这个 slice_id（悬空依赖 —— 该依赖永远不会就绪，该片会永久卡住）。"+
-					"怎么改：① 先提交那个依赖片（带上它自己的 slice_id）再挂本片；或 ② 把 %q 改成板上真实存在的片 id。"+
-					"当前板上的片 id：%s。", in.SliceID, dep, dep, formatSliceIDs(board)),
-			}
+			missing = append(missing, dep)
+		}
+	}
+	if len(missing) > 0 {
+		quoted := make([]string, len(missing))
+		for i, dep := range missing {
+			quoted[i] = fmt.Sprintf("%q", dep)
+		}
+		listed := strings.Join(quoted, "、")
+		return &SliceValidationError{
+			Code:    SliceErrDependsDangling,
+			Field:   "depends_on",
+			SliceID: in.SliceID,
+			Message: fmt.Sprintf("片 %s 的 depends_on 指向不存在的片 %s（共 %d 个悬空）：板上没有这些 slice_id（悬空依赖 —— 这些依赖永远不会就绪，该片会永久卡住）。"+
+				"怎么改：① 先逐个提交这些依赖片（各自带上自己的 slice_id）再挂本片；或 ② 把它们改成板上真实存在的片 id。"+
+				"当前板上的片 id：%s。", in.SliceID, listed, len(missing), formatSliceIDs(board)),
 		}
 	}
 	// ④ 环: 板上各片（含本片）的依赖图必须可拓扑排序

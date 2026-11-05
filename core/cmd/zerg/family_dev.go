@@ -327,6 +327,9 @@ func cmdDevProposalNew(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		// ★ GAP-20260927-336：撞 rc=2 的那一刻**当场列出全闭集** —— 不必再出仓手抠那个 json。
 		fmt.Fprintf(stderr, "%s\n", legalTargetsLine())
+		// ★ GAP-20261029-16：拒执必须**给出路** —— 本仓显式承认 `fs write` 是「无承接编号」的正门
+		//   （运维卫生类活 · 如台账轮转：新编号须人给、自造编号不收），此前只报「回指不上」不给第二条路。
+		fmt.Fprintf(stderr, "无承接编号的活（运维卫生类 · 如台账轮转 · 临时排障）：**不走提案**，走 `zerg fs write <仓内相对路径> --content-file <仓外件> --by <谁> --yes` —— 无提案、但有审计（`fs_file_written` 行）；✗ 别自造编号顶替承接（编号只能由人给）· ✗ 别把提案当写门\n")
 		return exitUsage
 	}
 	rec.Target = canon

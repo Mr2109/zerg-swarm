@@ -1377,11 +1377,18 @@ func afmModEdgeLines(root string) []string {
 // ── closure:1 机械推导：无入边步 ⇒ 实现件 ──────────────────────────────────
 // 病：223 步里只有 31 步有 `files[].steps` 入边 ⇒ 改到「实现某门的那一件」时选不中那步
 //   （声明表看不见「门实现件 → 步」这条边 ⇒ 改判据本体却不跑判据自己）。
-// 治法（只做**机械可判**的那一段）：步命令形如 `zerg gate check <id> …` ⇒
-//   `gate_inproc_table.go` 的 id → 入口函数 ⇒ `core/cmd/zerg/*.go` 里 `func <入口>(`
-//   **唯一**命中者 = 该步的实现件。命中唯一才收 ⇒ 声明表补 `via: closure:1` 边。
-// 铁律：0 命中（py 转发壳 / 命令不是这条形 / id 带尾分号）或多命中（判不了）⇒ **不猜**、
-//   该步保持无入边，并把多命中者逐条写进 `_closure_edges.ambiguous` 供人看。
+// 治法（只做**机械可判**的那一段），两条互不重叠的机械路径：
+//  ① inproc 表：`gate_inproc_table.go` 的 id → 入口函数 ⇒ `core/cmd/zerg/*.go` 里
+//     `func <入口>(` **唯一**命中者 = 该步的实现件。
+//  ② 不在 inproc 表 ⇒ 按 `zerg gate check <id>` **同一把尺**解析：`gateCheckRoster`
+//     （scripts/ 递归 · `.py`/`.sh` 闭集 ＋ 无后缀活门）唯一命中 ⇒ 那件就是该步执行体
+//     （M1 转发壳 / 无后缀活门，如 edit-assert）。同名多件 ⇒ 判不了。
+//  两条都不通 ⇒ 该步保持无入边（人工档）。
+// ★ 命令的**执行位**判定沿用 `afmShellSegs`/`afmShellWords`（与 `_closure_exec` 同一把尺）：
+//   分号串联 / `||` / 环境变量前缀 / `$(…)` 里的 `zerg gate check <id>` 都算执行位；
+//   **引号里的**（`echo "zerg gate check x"`）不算 —— 那是字面量，不是执行。
+// 铁律：0 命中 / 多命中（判不了）⇒ **不猜**、该步保持无入边，并把诊断逐条写进
+//   `_closure_edges.ambiguous` 供人看。
 
 // ★ 路径一律走 paths_canonical.go 的单一真源（✗ 本件再写一遍字面量 —— 同值异名会被
 //
@@ -1397,20 +1404,23 @@ var (
 	afmReGateIDOnly = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 )
 
-// afmClosureEdge —— 一条 closure:1 边：步 ⇐ 实现件（经 gate id → 入口函数）。
+// afmClosureEdge —— 一条 closure:1 边：步 ⇐ 实现件（经 gate id → 入口函数，或经转发壳件）。
 type afmClosureEdge struct {
 	step, gateID, entry, impl string
+	shell                     bool // true ⇒ impl 是 scripts/ 下的脚本判据件（M1 档：非 inproc），无入口函数
 }
 
 func afmClosureViaRule(e afmClosureEdge) string {
+	if e.shell {
+		return fmt.Sprintf("closure:1 · 步命令执行位是 `zerg gate check %s` ⇒ `%s` 不在 %s ⇒ M1 脚本档判据件 `%s` 就是这个门的实现件",
+			e.gateID, e.gateID, pathGateInprocTableGo, e.impl)
+	}
 	return fmt.Sprintf("closure:1 · 步命令 `zerg gate check %s` ⇒ %s 的 `%s` → 入口 %s ⇒ 本件 `func %s(` 唯一命中",
 		e.gateID, pathGateInprocTableGo, e.gateID, e.entry, e.entry)
 }
 
-// afmGateIDFromCmd —— 步命令里的 gate id。只认**命令开头就是** `zerg gate check <id>`：
-// 环境变量前缀 / `;` 串联 / `[ -d … ] ||` / `$(…)` 这些形**都不机械可判**（留给人工），
-// 与「命令不是 zerg gate check <id>」那一档同口径。
-func afmGateIDFromCmd(cmd string) (string, bool) {
+// afmGateIDHead —— 旧口径：整条命令**开头就是** `zerg gate check <id>`（`<id>` 必须是纯 id）。
+func afmGateIDHead(cmd string) (string, bool) {
 	s := strings.TrimSpace(cmd)
 	const pre = "zerg gate check "
 	if !strings.HasPrefix(s, pre) {
@@ -1418,13 +1428,81 @@ func afmGateIDFromCmd(cmd string) (string, bool) {
 	}
 	rest := s[len(pre):]
 	id := rest
-	if i := strings.IndexAny(rest, " \t\r\n"); i >= 0 {
+	if i := strings.IndexAny(rest, " 	\r\n"); i >= 0 {
 		id = rest[:i]
 	}
 	if id == "" || !afmReGateIDOnly.MatchString(id) {
 		return "", false // 例：`check-zero-side-effect;`（尾分号）⇒ 不猜
 	}
 	return id, true
+}
+
+// afmReShellExecHead —— `X=…` 前缀赋值（`ZERG_DEVDOCS_ROOT=… zerg gate check …`）。
+// 与 `afmReAssign` 同源；这里单独取个名字只为读起来明确「执行位前的前缀」。
+var afmReShellExecPrefixAssignment = afmReAssign
+
+// afmShellExecKeywords —— 执行位前允许出现的 shell 关键字/内建（`if` / `!` / `time` / `env` …）。
+// ★ 只放**不改变「下一个词就是命令名」**的那些；`then`/`do` 是段首。`{` `}` 由切段吃掉。
+var afmShellExecKeywords = map[string]bool{
+	"if": true, "then": true, "else": true, "elif": true, "do": true, "while": true,
+	"until": true, "!": true, "time": true, "command": true, "exec": true, "env": true, "nohup": true,
+}
+
+// afmGateIDsFromCmd —— 命令里**执行位**上的全部 gate id（去重 · 出现序）。
+// 判法：按 `afmShellSegs` 切段 → 每段分词 → 跳过前缀赋值与关键字 → 要求段首三词恰为
+// `zerg gate check` → 第四词须是纯 id。引号里的整串会被 `afmShellWords` 留成一个词（含空格），
+// 因而**不会**被误认成执行位。
+func afmGateIDsFromCmd(cmd string) []string {
+	if id, ok := afmGateIDHead(cmd); ok {
+		return []string{id} // 旧口径优先：单 id 命令行为逐字不变
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, seg := range afmShellSegs(cmd) {
+		toks := afmShellWords(seg)
+		i := 0
+		for i < len(toks) && (afmReShellExecPrefixAssignment.MatchString(toks[i]) || afmShellExecKeywords[toks[i]]) {
+			i++
+		}
+		if i+4 > len(toks) || toks[i] != "zerg" || toks[i+1] != "gate" || toks[i+2] != "check" {
+			continue
+		}
+		id := toks[i+3]
+		if !afmReGateIDOnly.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// afmGateIDFromCmd —— 命令里的第一个 gate id（保留旧签名；多个 id 时取首个）。
+func afmGateIDFromCmd(cmd string) (string, bool) {
+	if ids := afmGateIDsFromCmd(cmd); len(ids) > 0 {
+		return ids[0], true
+	}
+	return "", false
+}
+
+// afmGateScriptImpl —— id **不在** inproc 表时，按 `zerg gate check <id>` **同一把尺**解析：
+// `gateCheckRoster`（scripts/ 递归 · `.py`/`.sh` 闭集 ＋ 无后缀活门 · 同名 ≠ 一个）。
+// 唯一命中 ⇒ 该件就是这一步真正执行的判据件（M1 转发壳 / 无后缀活门），收边。
+// ★ 复用名录函数而**不是**自己 glob `<id>.sh|.py`：解析面必须与派发面同源，否则
+// `edit-assert`（`scripts/docs/edit-assert` 无后缀）这类会永远「看似没有实现件」。
+func afmGateScriptImpl(root, id string, roster map[string]string, dupes []string) (string, bool, bool) {
+	if p, ok := roster[id]; ok {
+		if rel, rerr := filepath.Rel(root, p); rerr == nil {
+			return rel, false, true
+		}
+		return p, false, true
+	}
+	for _, d := range dupes {
+		if strings.HasPrefix(d, id+"（") {
+			return "", true, false // 同名多件 ⇒ 判不了（名录自己已按「不挑一个」拒了）
+		}
+	}
+	return "", false, false
 }
 
 // afmDeriveClosureEdges —— 无入边步（covered=false）⇒ 实现件；唯一命中才收。
@@ -1462,28 +1540,59 @@ func afmDeriveClosureEdges(root string, steps []afmStep, covered map[string]bool
 	}
 	edges := []afmClosureEdge{}
 	amb := []string{}
+	edgeSeen := map[string]bool{}
+	// 名录只现读一次（每步都走一遍 scripts/ 全树 = 白烧）。
+	roster := map[string]string{}
+	rosterDupes := []string{}
+	rosterLoaded := false
+	loadRoster := func() {
+		if rosterLoaded {
+			return
+		}
+		rosterLoaded = true
+		if by, dp, rerr := gateCheckRoster(root); rerr == nil {
+			roster, rosterDupes = by, dp
+		}
+	}
 	for _, st := range steps {
 		if covered[st.name] {
 			continue
 		}
-		id, ok := afmGateIDFromCmd(st.cmd)
-		if !ok {
-			continue
-		}
-		entry, okt := tab[id]
-		if !okt {
-			continue // 表里没有（py 转发壳等）⇒ 人工档
-		}
-		hits := defs[entry]
-		switch len(hits) {
-		case 1:
-			edges = append(edges, afmClosureEdge{step: st.name, gateID: id, entry: entry, impl: hits[0]})
-		case 0:
-			amb = append(amb, fmt.Sprintf("步「%s」：gate id `%s` → 入口 %s 在 %s/*.go 里 0 命中（未收到边）",
-				st.name, id, entry, pathCmdZergDir))
-		default:
-			amb = append(amb, fmt.Sprintf("步「%s」：gate id `%s` → 入口 %s 在 %d 件里都有定义 %v ⇒ 多命中（未收到边）",
-				st.name, id, entry, len(hits), hits))
+		for _, id := range afmGateIDsFromCmd(st.cmd) {
+			// ① inproc 表 → 入口函数 → 定义件（唯一命中才收）。
+			if entry, okt := tab[id]; okt {
+				hits := defs[entry]
+				switch len(hits) {
+				case 1:
+					k := hits[0] + "\x00" + st.name
+					if !edgeSeen[k] {
+						edgeSeen[k] = true
+						edges = append(edges, afmClosureEdge{step: st.name, gateID: id, entry: entry, impl: hits[0]})
+					}
+				case 0:
+					amb = append(amb, fmt.Sprintf("步「%s」：gate id `%s` → 入口 %s 在 %s/*.go 里 0 命中（未收到边）",
+						st.name, id, entry, pathCmdZergDir))
+				default:
+					amb = append(amb, fmt.Sprintf("步「%s」：gate id `%s` → 入口 %s 在 %d 件里都有定义 %v ⇒ 多命中（未收到边）",
+						st.name, id, entry, len(hits), hits))
+				}
+				continue
+			}
+			// ② 不在 inproc 表 ⇒ 按 `zerg gate check <id>` 同一把尺解析脚本件。
+			loadRoster()
+			if p, dup, okp := afmGateScriptImpl(root, id, roster, rosterDupes); okp {
+				k := p + "\x00" + st.name
+				if !edgeSeen[k] {
+					edgeSeen[k] = true
+					edges = append(edges, afmClosureEdge{step: st.name, gateID: id, impl: p, shell: true})
+				}
+				continue
+			} else if dup {
+				amb = append(amb, fmt.Sprintf("步「%s」：gate id `%s` 在 %s/ 下**同名多件** ⇒ 判不了（未收到边；名录已保守拒）",
+					st.name, id, gateCheckRosterDirRel))
+				continue
+			}
+			// ③ 两条都不通 ⇒ 人工档（不猜、不报 ambiguous —— 与旧口径同：「命令不是这条形」）
 		}
 	}
 	sort.Slice(edges, func(i, j int) bool {
@@ -1501,7 +1610,11 @@ func afmDeriveClosureEdges(root string, steps []afmStep, covered map[string]bool
 func afmClosureFingerprintLines(edges []afmClosureEdge) []string {
 	out := make([]string, 0, len(edges))
 	for _, e := range edges {
-		out = append(out, e.step+" ⇐ "+e.gateID+" → "+e.entry+" ⇒ "+e.impl)
+		entry := e.entry
+		if entry == "" {
+			entry = "(转发壳)"
+		}
+		out = append(out, e.step+" ⇐ "+e.gateID+" → "+entry+" ⇒ "+e.impl)
 	}
 	sort.Strings(out)
 	return out
@@ -1728,6 +1841,26 @@ func afmBuildMap(root string) (afmJV, bool) {
 		}
 	}
 	closures, ambig := afmDeriveClosureEdges(root, steps, covered)
+	// 无条目步（棘轮 U4）：步表里有这个名字，但**没有任何 entry 点到它** —— 这正是
+	// 「改到某件时不跑该跑的判据」的病根面，也是本表唯一能机械数出来的缺口量。
+	// ★ 口径 = 步表全集 − 已被 entry 覆盖 − 已被 closure 边接上；闭包边也算「有条目」。
+	uncovered := []string{}
+	{
+		ce := map[string]bool{}
+		for _, e := range closures {
+			ce[e.step] = true
+		}
+		for _, st := range steps {
+			if !covered[st.name] && !ce[st.name] {
+				uncovered = append(uncovered, st.name)
+			}
+		}
+		sort.Strings(uncovered)
+	}
+	uncoveredSample := uncovered
+	if len(uncoveredSample) > 20 {
+		uncoveredSample = uncoveredSample[:20]
+	}
 	// ★ 边级 via：键 = pattern + "\x00" + step —— 同一件对不同步可以是不同 via
 	//   （literal/direct 与 script_ref / closure:1 共存时，✗ 不许互相覆盖）。
 	viaBy := map[string]string{}
@@ -1888,12 +2021,17 @@ func afmBuildMap(root string) (afmJV, bool) {
 		afmKP{afmK("faces"), afmObj(faceOut...)},
 		afmKP{afmK("files"), afmArr(entries...)},
 		afmKP{afmK("_closure_edges"), afmObj(
-			afmKP{afmK("note"), afmStr("无入边步的机械推导边（`via=closure:1`）：步命令开头 `zerg gate check <id>` ⇒ " +
-				pathGateInprocTableGo + " 的 id→入口函数 ⇒ " + pathCmdZergDir + "/*.go 里 `func <入口>(` **唯一**命中者 = 该步实现件。" +
-				"唯一才收；0 命中（py 转发壳 / 命令不是这条形 / id 带尾分号）与多命中（判不了）⇒ **不猜**、该步保持无入边，逐条列在 ambiguous。")},
+			afmKP{afmK("note"), afmStr("无入边步的机械推导边（`via=closure:1`），两条机械路径：① 步命令**执行位**是 `zerg gate check <id>` ⇒ " +
+				pathGateInprocTableGo + " 的 id→入口函数 ⇒ " + pathCmdZergDir + "/*.go 里 `func <入口>(` **唯一**命中者 = 该步实现件；" +
+				"② id 不在 inproc 表 ⇒ 按 `zerg gate check <id>` 同一把尺解析 `" + gateCheckRosterDirRel + "/` 下的判据件" +
+				"（`.py`/`.sh` ＋ 无后缀活门 · 唯一才收）⇒ 该件就是实现件。" +
+				"执行位 = 分号/`||`/`$(…)`/环境变量前缀之后（✗ 引号里的字面量不算）。" +
+				"唯一才收；0 命中（命令不是这条形）与多命中 / 同名多件（判不了）⇒ **不猜**、该步保持无入边，逐条列在 ambiguous。")},
 			afmKP{afmK("count"), afmInt(len(closures))},
 			afmKP{afmK("steps_total"), afmInt(len(steps))},
 			afmKP{afmK("steps_with_edge"), afmInt(len(covered) + len(closures))},
+			afmKP{afmK("steps_uncovered"), afmInt(len(uncovered))},
+			afmKP{afmK("steps_uncovered_sample"), afmStrArr(uncoveredSample)},
 			afmKP{afmK("inproc_table"), afmStr(pathGateInprocTableGo)},
 			afmKP{afmK("ambiguous"), afmStrArr(ambig)},
 		)},
@@ -3456,7 +3594,7 @@ func checkAffectedMapGateMain(stdout, stderr io.Writer, argv []string) int {
 		}
 		rc := afmCmdCheck(stdout, root, mp)
 		// ★ q17：棘轮（未声明件/条目/步数只许变好）。只在声明表本身没红时才追加，避免噪声掩盖主判据。
-		if rrc := afmRatchetCheck(stdout, stderr, root); rrc != 0 && rc == 0 {
+		if rrc := afmRatchetCheck(stdout, stderr, root, mp); rrc != 0 && rc == 0 {
 			rc = rrc
 		}
 		return rc

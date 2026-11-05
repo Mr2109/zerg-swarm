@@ -6265,7 +6265,7 @@
       "id": "fs/write#父目录不存在 + 缺 --yes（⇒ 2 · 零副作用：✗ 不建目录）",
       "want_rc": 2,
       "stdout_bytes_unpinned": true,
-      "why": "`GAP-20261024-03` ①改判后：父目录不存在 **在真写档自动建**（`MkdirAll` 0o755 · 只建这一条父链 · ✗ 不放宽允许根）；但**缺 `--yes` 仍是 D2 fail-closed ⇒ 退 2 · 零副作用（一个目录都不建、一个字节都不写）**。stdout 是计划件（含路径 ⇒ 字节随时点变）⇒ 只钉 rc、不钉字节。自动建目录那一格由 `TestFSWrite_AutoMkdirAndRoots/①` 承接（must-fail 矩阵**不许**收 rc=0 条目）"
+      "why": "`GAP-20261024-03` ①改判后：父目录不存在 **在真写档自动建**（`MkdirAll` 0o755 · 只建这一条父链 · ✗ 不放宽允许根）；但**缺 `--yes` 仍是 D2 fail-closed ⇒ 退 2 · 零副作用（一个目录都不建、一个字节都不写）**。stdout 是计划件（含路径 ⇒ 字节随时点变）⇒ 只钉 rc、不钉字节。自动建目录那一格由 `TestFSWrite_AutoMkdirAndRoots/①` 承接（本矩阵是 must-fail 面：只收非零退码的格）"
     },
     {
       "argv": [
@@ -14090,6 +14090,110 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰端点与库"
+    },
+    {
+      "id": "code/py#未知旗标",
+      "command": "code py",
+      "argv": [
+        "code",
+        "py",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不扫一个件"
+    },
+    {
+      "id": "code/py#不认的契约主号",
+      "command": "code py",
+      "argv": [
+        "code",
+        "py",
+        "--schema",
+        "zerg/v9"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+    },
+    {
+      "id": "code/py#--limit 非正整数",
+      "command": "code py",
+      "argv": [
+        "code",
+        "py",
+        "--limit",
+        "0"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--limit` 必须是正整数，判在扫之前 ⇒ 2 + stdout 0 字节（零副作用）"
+    },
+    {
+      "id": "code/py#--json 不给字段",
+      "command": "code py",
+      "argv": [
+        "code",
+        "py",
+        "--json"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "给了 --json 不给字段 ⇒ 2 + stdout 0 字节（§4.1 K2 甲档 · 码取自退码表 `usage`）"
+    }
+,
+    {
+      "id": "repo/objects#不认识的位置词",
+      "command": "repo objects",
+      "argv": [
+        "repo",
+        "objects",
+        "dangling"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "位置词闭集只有 `unreachable`（不给 = 汇总档）⇒ 别的词是用法错 2，**不静默当汇总档**跑（判决在取数之前，一件 git 都不跑）"
+    },
+    {
+      "id": "repo/objects#--root 两次",
+      "command": "repo objects",
+      "argv": [
+        "repo",
+        "objects",
+        "--root",
+        ".",
+        "--root",
+        "."
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "一次只体一仓（与 `repo doctor` 同口径）⇒ 两枚 `--root` 用法错 2；体检面只读，拒法仍在取数之前"
+    },
+    {
+      "id": "repo/objects#--json 不认的字段",
+      "command": "repo objects",
+      "argv": [
+        "repo",
+        "objects",
+        "--json",
+        "no_such_field"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--json` 字段面是闭集（`repoObjectsFields` 十三个键）⇒ 表外字段退 2 并打印合法字段表（K2 口径 · 不悄悄忽略）"
+    },
+    {
+      "id": "gap/view#--json 不认的字段",
+      "command": "gap view",
+      "argv": [
+        "gap",
+        "view",
+        "--json",
+        "nope"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--json` 字段面是闭集（`gapViewFields` 六键：view/path/rows/bytes/sha256/status）⇒ 表外字段退 2 并打印合法字段表（K2 口径 · 不悄悄忽略）；**执行前判**：不碰真源账、不落件（现跑两遍 rc=2 · stdout 0 字节）"
     }
   ],
   "tiers": {

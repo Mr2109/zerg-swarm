@@ -1103,6 +1103,20 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（`check-newcmd-followup` 面① 现读命中即红）。走既有的 `dryrun.v1` 一套语义（`--dry-run` ⇒ 计划件 + rc=0 · 缺 `--yes` ⇒ 计划件走 stderr + rc=2 · 零副作用），**不是第五套语义** —— 口径照同族写面先例 `core/cmd/zerg/family_model_put.go`。"
     },
     {
+      "file": "core/cmd/zerg/family_dev_selftest.go",
+      "类": "命令面干跑语义站点（`dev selftest --dry-run` / `dev test-local --dry-run` 两处 `if inv.dryRun` 分支：只出计划件，真跑档才 exec go）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`bin/zerg dev selftest --dry-run` ⇒ rc=0 · stdout 只有一行计划件（step=将运行命令 · verdict=PLAN · rc=0 · artifact_dir 空）· stderr 一行「[dry-run] 将运行：cd <core> && go build …（零执行 · 零写盘）」· **不 exec `go`、不建临时目录、不落制品**；`dev test-local --dry-run` 同一条口径（只印 `go test ./...` 计划，不跑）。",
+      "备注": "登记依据 = 门⑩ `R1 未登记件`（现读点名本件 ⇒ 命中行 = `if inv.dryRun` 两处分支 ＋ 该分支上的注释）。**真站点**（真读 `inv.dryRun` 并据此分行），并入既有 `dryrun.v1` 一套语义，✗ 不新造语义；判据件 = `family_dev_selftest_test.go::TestDevSelf_DryRunNoSideEffect`（跑前后件数逐字不变）。"
+    },
+    {
+      "file": "core/cmd/zerg/family_dev_selftest_test.go",
+      "类": "测试面（非语义站点：本件只把 `dryRun=true` 交给 `dev selftest` 并断言干跑零副作用，自身一行干跑分支都没有）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`TestDevSelf_DryRunNoSideEffect` 现跑：`devSelfBuildInv` / `devSelfTestInv` 置 `dryRun=true` ⇒ rc=0 且 stderr 含 `[dry-run]` 计划件；跑前后 `devSelfSnapshot` 件数逐字不变（不落制品 · 不建临时目录）。合成夹具根（`devSelfFixtureRoot`），✗ 不碰真仓。",
+      "备注": "登记依据 = 门⑩ `R1 未登记件`（现读点名本件 ⇒ 命中行 = 用例名 `TestDevSelf_DryRunNoSideEffect` ＋ 其注释行）。照 `family_egg_hatch_test.go` 先例：**测试面**，真站点在 `core/cmd/zerg/family_dev_selftest.go` 已登记 ⇒ 本件只做调用侧对拍。"
+    },
+    {
       "file": "core/cmd/zerg/family_doc.go",
       "类": "命令面三态（`doc meta fill` 的计划面 · 与 guard.go 同一套语义；**默认干跑**：不带 `--dry-run` 也不带 `--yes` ⇒ 计划面 + rc=2）",
       "语义": "dryrun.v1",
@@ -1746,16 +1760,16 @@
     },
     {
       "file": "core/internal/api/fleet_logs_retention.go",
-      "类": "实现站点：`fleet_logs` 保留期的干跑档（缺省 dry-run —— 只数不删 `ExpiredRows`/水位，`PlanRetention` 只读预演；真删必须显式开 `ZERG_FLEET_LOGS_RETENTION=on`）",
+      "类": "实现站点：`fleet_logs` 保留期的**观察档**（缺省真删 30/90 天；`ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1` ⇒ 只数不删 `ExpiredRows`/水位，`PlanRetention` 只读预演）",
       "语义": "dryrun.v1",
-      "零副作用判据": "本件第 211–225 行：`pol.DryRun` 为真 ⇒ 只算 `fleetLogsEligibleWatermark` ＋ `fleetLogsEligibleCount`，填 `ExpiredRows`/`Watermark`、`LiveBytesAfter = LiveBytesBefore` 后立刻返回 —— **不进 `fleetLogsPrunePhase`，一条 DELETE 都不发**；`PlanRetention`（第 270–273 行）把 `pol.DryRun = true` 后转调同一入口 ⇒ 只读；缺省档由 `fleetLogsRetentionSwitchFromEnv`（第 545–557 行）钉成 `DryRun=true`。零副作用 = 预演前后库内行集与活数据字节逐字不变。",
-      "备注": "登记依据 = 门⑩ `R1 未登记件`（现读命中即红）：本件是 `--dry-run` 一套语义在**主控日志保留面**的实现站点（缺省干跑只报「本应删 N 行」），属既有 `dryrun.v1`，**不是第五套语义**。"
+      "零副作用判据": "本件第 215–229 行：`pol.DryRun` 为真 ⇒ 只算 `fleetLogsEligibleWatermark` ＋ `fleetLogsEligibleCount`，填 `ExpiredRows`/`Watermark`、`LiveBytesAfter = LiveBytesBefore` 后立刻返回 —— **不进 `fleetLogsPrunePhase`，一条 DELETE 都不发**；`PlanRetention`（第 274–277 行）把 `pol.DryRun = true` 后转调同一入口 ⇒ 只读；观察档由 `fleetLogsRetentionSwitchFromEnv`（第 554–565 行）只在 `DRY_RUN=1|true` 时打开（缺省 false = 真删）。零副作用 = 预演前后库内行集与活数据字节逐字不变。",
+      "备注": "登记依据 = 门⑩ `R1 未登记件`（现读命中即红）：本件是 `--dry-run` 一套语义在**主控日志保留面**的实现站点（观察档只报「本应删 N 行」），属既有 `dryrun.v1`，**不是第五套语义**。"
     },
     {
       "file": "core/internal/api/fleet_logs_retention_test.go",
-      "类": "测试面（对拍：缺省干跑 / 真删 / 环境闸三态表的断言侧 —— `dry_run` 字样只作被测环境变量名与断言文案，本件自身一行干跑实现都没有）",
+      "类": "测试面（对拍：缺省真删 / `DRY_RUN=1` 只观察 / `=off` 三态表的断言侧 —— `dry_run` 字样只作被测环境变量名与断言文案，本件自身一行干跑实现都没有）",
       "语义": "dryrun.v1",
-      "零副作用判据": "本件 `TestFleetLogsRetention_DryRunCountsOnly`（第 305–331 行）在临时库上跑 `PlanRetention`：断言 `st.DryRun` 为真、`ExpiredRows == 2`、`DeletedRows == 0`，且行集快照 `retentionSurvivors` 前后逐字相同；`TestFleetLogsRetention_EnvDefaultIsDryRun`（第 399 行）与 `TestFleetLogsRetention_EnvSwitchTable`（第 502 行）只用 `t.Setenv` ＋ 读 `fleetLogsRetentionSwitchFromEnv()` 断言档位，不写仓、不删库。",
+      "零副作用判据": "本件 `TestFleetLogsRetention_EnvDryRunOptInCountsOnly`（第 438–481 行）在临时库上走 `runFleetLogsRetentionOnce`：断言 `DryRun` 为真、`ExpiredRows == 2`、`DeletedRows == 0`，且行集快照 `retentionSurvivors` 前后逐字相同；`TestFleetLogsRetention_EnvDefaultDeletesForReal`（第 399 行）反证缺省档真删 2 行；`TestFleetLogsRetention_EnvSwitchTable`（第 539 行）只用 `t.Setenv` ＋ 读 `fleetLogsRetentionSwitchFromEnv()` 断言档位，不写仓、不删库。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现读命中即红）：`dry_run` 字样只出现在被测环境变量名、用例名与断言文案里，属既有 `dryrun.v1` 一套语义的断言侧，**不是第五套语义**。"
     },
     {
@@ -1857,6 +1871,13 @@
       "备注": "测试件：把「零副作用」变成可复跑的断言"
     },
     {
+      "file": "core/internal/stategc/stategc.go",
+      "类": "数据面干跑语义站点（`Options.DryRun`：复核通过的件只打一行「将删 …（干跑）」后 continue，`root.Remove` 零调用）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`Options.DryRun=true` ⇒ 逐件 `logf` 打「将删 <件> · <字节> · 龄 <文本>（干跑）」后 `continue`，`root.Remove` 与 `res.Removed` / `res.RemovedBytes` 的累加**一次都不走** ⇒ 盘面件数/字节逐字不变；删前复核（`os.Root` 打开 · 件形态/大小/mtime 三读 · 占用 flock 探测）照走且只读。",
+      "备注": "登记依据 = 门⑩ `R1 未登记件`（现读点名本件 ⇒ 命中行 = 字段注释 `DryRun bool // true = 只统计不删` ＋ `if opts.DryRun` 分支）。库内站点：现读仓内调用点（`stategc.SweepOnStartup` / `core/cmd/zerg/family_work_tmp.go`）都不传该字段 ⇒ 无 CLI 旗标直连，供判据件与人工核用；并入 `dryrun.v1` 一套语义。"
+    },
+    {
       "file": "core/internal/store/eggstore/gc.go",
       "类": "实现站点：卵库 GC 的干跑档（`Store.GC(dryRun bool)` —— `dry_run` 只出计划件 · 不删件 · 不取 df 读数；与命令面 `core/cmd/zerg/family_egg.go` 的 `egg gc --dry-run` 同一套语义）",
       "语义": "dryrun.v1",
@@ -1883,6 +1904,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本脚本本身零写盘（只读 core/**/*_test.go）；--dry-run 时照常扫描并打 HITS，但以固定 rc=0 退出、不以命中数定退出码、不改任何文件。判据现跑复算：`--dry-run` 前后 `git status --porcelain` 逐字不变、末行打 `（--dry-run）只报不判…`。",
       "备注": "2026-10-27 登记：门⑩ R2 要求每件都能被 dry.?run 扫到；本件的 dry-run 面是「只报不判」，不是「不执行」"
+    },
+    {
+      "file": "scripts/gates/check-build-cocoon-optin.sh",
+      "类": "判据面（自举档 丁：把 `--only cli [--sync-build-info] --dry-run` 交给 `bin/zerg build all` 并只读其计划件；本件自身不实现干跑）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "丁① / 丁③ 现跑 `\"${ZERG}\" build all --only cli [--sync-build-info] --dry-run`，只读子进程 stdout 判 rc=0 与计划件关键字（「记录面」/ `build-info.json` / 「一字不动」）⇒ 本件**不写任何件、不改 build-info.json、不编构件**（真编在戊段 `go test`，那是另一档且与本段分开）。",
+      "备注": "登记依据 = 门⑩ `R1 未登记件`（现读点名本件 ⇒ 命中行 = 丁①②③④ 四格里的干跑调用与其注释）。本件是**判据**，真站点在 `scripts/build` 的 `zerg build all --dry-run` 一侧；并入 `dryrun.v1` 一套语义，✗ 不新造语义。"
     },
     {
       "file": "scripts/gates/judge-targets.sh",

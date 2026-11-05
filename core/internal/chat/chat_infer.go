@@ -251,6 +251,7 @@ type chatBudgetPlan struct {
 	CapSrc    string // 引擎(事实) / 计划(引擎未标定) / 无思考
 	BodyFloor int    // 正文下限（本轮）
 	BodyRoom  int    // 正文可得（= MaxTokens − ThinkCap）
+	BodyWorst int    // 正文最坏可得（= MaxTokens − max(ThinkCap, 引擎思考上限)：引擎是硬截断，客户端改不了）
 	Note      string // 人可读的异常/压制说明（空 = 无）
 }
 
@@ -269,15 +270,19 @@ func chatThinkCapFor(model string) int {
 
 // chatEngineThinkCapFor — 引擎侧 --reasoning-budget 的镜像（事实；0 = 未声明/未标定）。
 //
-// 真源在 agent/internal/modeladapter/*.go 的 BuildArgs（example-35b-v2 / qwen38flash / k2horizon 均为 256）；
-// 实测该旋钮是**硬截断**：--reasoning-budget 256 ⇒ 探针 reasoning_tokens 恰好 256。
+// 真源在 agent/internal/modeladapter/{example-35b-v2,qwen38flash,k2horizon}.go 的 BuildArgs —— 三族均为 4096；
+// 2026-11-05 edge-node 在跑引擎 argv 实证：`--reasoning-budget 4096`（zerg agent engines edge-node）。
+// 实测该旋钮是**硬截断**：--reasoning-budget 4096 ⇒ reasoning_tokens ≤ 4096。
 // ⚠ core 与 agent 两个包不能互相 import ⇒ 这里镜像；镜像漂移由「思考越界」告警兜底
-// （实际 reasoning > 本值 ⇒ 日志点名 engine_cap_not_applied）。
+// （实际 reasoning > 本值 ⇒ 日志点名 engine_cap_not_applied），并由
+// chat_budget_split_test.go 的 TestChatEngineThinkCapMirrorMatchesAdapters 直接读适配器源码对表。
+// ★ 漂移的代价（本文件曾写 256，适配器早已是 4096）：账上「正文可得」= max−256，引擎却能吃 4096
+// ⇒ 紧 ctx 下正文实际比账面少 3840 token，正是 GAP-20261029-12 的形状（思考吃预算、正文被截）。
 func chatEngineThinkCapFor(model string) int {
 	m := strings.ToLower(model)
 	for _, k := range []string{"example-35b-v2", "qwen3.8", "k2"} {
 		if strings.Contains(m, k) {
-			return 256
+			return 4096
 		}
 	}
 	return 0
@@ -383,6 +388,18 @@ func chatBudgetFor(model string, promptBytes int) (chatBudgetPlan, error) {
 		p.Note = joinNote(p.Note, fmt.Sprintf("思考上限被正文下限压到 %d", p.ThinkCap))
 	}
 	p.BodyRoom = p.MaxTokens - p.ThinkCap
+	p.BodyWorst = p.BodyRoom
+	if engineCap > p.ThinkCap {
+		p.BodyWorst = p.MaxTokens - engineCap
+		if p.BodyWorst < 0 {
+			p.BodyWorst = 0
+		}
+	}
+	// 引擎侧思考上限是硬截断，客户端「压思考」只改账面、改不了引擎 ⇒ 正文可能仍拿不到下限，
+	// 必须如实点名（否则账面 4096、实际 624，就是 GAP-20261029-12 那种「正文莫名被断」）。
+	if engineCap > p.ThinkCap && p.BodyWorst < p.BodyFloor {
+		p.Note = joinNote(p.Note, fmt.Sprintf("引擎思考上限 %d 客户端改不了 ⇒ 正文最坏只剩 %d（账面按思考 %d 记）", engineCap, p.BodyWorst, p.ThinkCap))
+	}
 	return p, nil
 }
 
@@ -407,8 +424,8 @@ func (p chatBudgetPlan) String() string {
 	if p.Note != "" {
 		note = " · " + p.Note
 	}
-	return fmt.Sprintf("model=%s ctx=%s prompt≈%d max_tokens=%d 思考上限=%d(%s) 正文下限=%d 正文可得=%d%s",
-		p.Model, ctxText, p.PromptEst, p.MaxTokens, p.ThinkCap, p.CapSrc, p.BodyFloor, p.BodyRoom, note)
+	return fmt.Sprintf("model=%s ctx=%s prompt≈%d max_tokens=%d 思考上限=%d(%s) 正文下限=%d 正文可得=%d 正文最坏=%d%s",
+		p.Model, ctxText, p.PromptEst, p.MaxTokens, p.ThinkCap, p.CapSrc, p.BodyFloor, p.BodyRoom, p.BodyWorst, note)
 }
 
 // logf — 请求面观测：一行看清「思考给了多少 / 正文保了多少 / 总额多少」。
@@ -425,7 +442,12 @@ func (p chatBudgetPlan) logResult(res *InferResult) {
 	}
 	ct := (len([]rune(res.Content)) + 1) / 2 // 向上取整：非空正文不许显示成 0
 	warn := ""
-	if p.ThinkCap > 0 && rt > p.ThinkCap*11/10 {
+	// 越界判据以**引擎事实**为准（计划档被正文下限压短后不再是引擎的上界）。
+	eff := p.ThinkCap
+	if cp := chatEngineThinkCapFor(p.Model); cp > eff {
+		eff = cp
+	}
+	if eff > 0 && rt > eff*11/10 {
 		warn += " ⚠思考越界(engine_cap_not_applied)"
 	}
 	if strings.TrimSpace(res.Content) == "" && res.Finish == "length" {
@@ -1300,16 +1322,19 @@ func toolCallSpans(content string) []toolCallSpan {
 	return out
 }
 
-// argsOnlyFragment — 找**最后一个**参数对象起点（`{"command":` / `{"command": `）。
+// argsOnlyFragment — 找**最后一个**参数对象起点（`{"command":` / `{"argv":[` 两种值形态）。
 // 刻意不依赖 JSON 合法性：模型常把带引号的 shell 片段原样塞进值里（`echo "RC=$?"`），
 // 严格 json.Unmarshal 必失败，而那条调用本身是好的。
+//
+// ★ GAP-20261101-08：数组值的参数（argv）也要认起点——只认 `"` 开头会让「按根发 argv 数组」
+// 的坏格式轮白白判死（模型被告知用 argv，解析面却读不出来）。
 func argsOnlyFragment(s string, face *toolFace) (int, string) {
 	if face == nil {
 		return -1, ""
 	}
 	best := -1
 	for _, p := range face.props {
-		for _, pat := range []string{`{"` + p + `":"`, `{"` + p + `": "`} {
+		for _, pat := range []string{`{"` + p + `":"`, `{"` + p + `": "`, `{"` + p + `":[`, `{"` + p + `": [`} {
 			if i := strings.LastIndex(s, pat); i > best {
 				best = i
 			}
@@ -1322,13 +1347,36 @@ func argsOnlyFragment(s string, face *toolFace) (int, string) {
 }
 
 // decodeArgsFragment — 参数对象文本 → args（单键：值取到末尾右引号，还原转义）。
+//
+// ★ GAP-20261101-08：先走**严格 JSON**——argv 是数组，旧的「单键字符串」路子解不了；
+// 且结构化参数常与 cwd / stdin_file 同发（多键）。键里出现面外的键 ⇒ 退回旧路子（行为不变）。
 func decodeArgsFragment(raw string, face *toolFace) (map[string]any, bool) {
 	if face == nil {
 		return nil, false
 	}
-	t := strings.TrimRight(raw, " \t\r\n")
+	t := strings.TrimRight(raw, " 	\r\n")
 	if !strings.HasSuffix(t, "}") {
 		return nil, false
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(t), &m); err == nil && len(m) > 0 {
+		known := true
+		for k := range m {
+			found := false
+			for _, p := range face.props {
+				if k == p {
+					found = true
+					break
+				}
+			}
+			if !found {
+				known = false
+				break
+			}
+		}
+		if known {
+			return m, true
+		}
 	}
 	for _, p := range face.props {
 		for _, pat := range []string{`{"` + p + `":"`, `{"` + p + `": "`} {

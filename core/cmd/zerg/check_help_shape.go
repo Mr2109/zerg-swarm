@@ -1294,9 +1294,16 @@ var chsBaseline = chsBaselineSet{
 	//   `zerg gate check check-help-shape --emit-baseline --bin <现编制品>` 取数**照抄**（禁手写 —— 件头纪律）。
 	//   ★ 危险档面 +3 行不是本命令造成（`code blame` 零危险档）；同一棵树上压着别的未提交 path ⇒ 这四个数**含它们**
 	//   （同一命令树现算，无法拆开）。`help config`（21 / 1748）**一分未变**。
-	"help --all":     {HasLines: true, Lines: 603, HasBytes: true, Bytes: 304732}, // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
-	"help":           {HasLines: true, Lines: 469, HasBytes: true, Bytes: 126452, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
-	"help dangerous": {HasLines: true, Lines: 135, HasBytes: true, Bytes: 52077, HasRows: true, Rows: 123, HasTail: true, Tail: "上表 123 条：**已开放 111 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 12 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
+	// ★ 2026-11-05（本枚 · `GAP-20261026-03`：`zerg code py` —— code 族一条新 path · 只读零危险档 ·
+	//   零配置项）：族数不变，只多一条用法行 ⇒ `help --all` 与裸 `help` 各 **+2 行**（用法行 + 该族段
+	//   里那一行）。现读值 609 / 307390 与 475 / 128871 由现跑 `zerg gate check check-help-shape
+	//   --emit-baseline` 取数照抄（**禁手写** —— 件头纪律）。
+	//   ★ 照实记一笔：+2 行是本条，另外 +4 行来自**同一棵树上别的未提交 path**（同一命令树现算，
+	//   无法拆开）—— 这不是本笔顺手放宽。危险档面（135 / 52413 / 123 条）与 `help config`（21 / 1748）
+	//   **一分未变**：`code py` 只读、不进危险表、不吃配置项 ⇒ 这是「没有顺手放宽」的反证。
+	"help --all":     {HasLines: true, Lines: 609, HasBytes: true, Bytes: 307394}, // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
+	"help":           {HasLines: true, Lines: 475, HasBytes: true, Bytes: 128871, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help dangerous": {HasLines: true, Lines: 135, HasBytes: true, Bytes: 52413, HasRows: true, Rows: 123, HasTail: true, Tail: "上表 123 条：**已开放 111 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 12 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"}, // 2026-11-05 GAP-20261024-03：`fs write` 危险档行补「允许根含状态目录 / 自动建父目录」⇒ 该面 +199 字节（lines/rows/表尾逐字不动 · --emit-baseline 现读照抄）
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }
 

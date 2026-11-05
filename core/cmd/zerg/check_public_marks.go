@@ -62,6 +62,15 @@ var cpmSkipDirs = map[string]bool{
 
 var cpmSkipSuffix = []string{"~", ".bak", ".orig", ".rej", ".swp", ".pyc", ".DS_Store"}
 
+// cpmTableBase = 标记表的**件名**（顶层档面件过滤用）。由 `cpmTableRel` 现推，
+// 不另写字面量（`GAP-20261001-69`：同值异名常量收归单一真源）。
+//
+// 顶层档为什么把表自身剔出**面**（缺口 `GAP-20261029-04` 同批口径）：表是判据的**真源**，
+// 它的合规由 A 档（缺表/表头/字段/重复…）与 D3（表自身进产出树）两处管；
+// 把它算进「应登记件」会让 B2 判据自指（合成夹具里必然缺这一行 ⇒ 全部夹具假红），
+// 且真仓里它本来就有一行 ⇒ 剔除**不缩小**真实覆盖面。
+var cpmTableBase = strings.TrimPrefix(cpmTableRel, "scripts/")
+
 var cpmTreeSkipDirs = map[string]bool{
 	".git": true, ".history": true, "__pycache__": true, ".mypy_cache": true,
 	".pytest_cache": true, "node_modules": true,
@@ -713,7 +722,11 @@ func cpmFaceDomains(rows []cpmRow, root string, hasRoot bool) []string {
 				}
 				if cpmIsDir(cpmPyJoin(sdir, name)) {
 					doms[name] = true
-				} else if strings.HasSuffix(name, ".sh") || strings.HasSuffix(name, ".py") {
+				} else if name != cpmTableBase {
+					// 缺口 GAP-20261029-04：顶层档**不再按后缀筛**。此前只认 `.sh`/`.py`
+					// ⇒ `scripts/nightly-gate.README.md` 这类顶层件整件落在面外，B2 恒盲；
+					// 而 D 档 `cpmScanTree` 是全后缀口径、能看见它 ⇒ 两层扫面域集合不一致。
+					// 现口径与 `cpmScanTree` 逐字同源：只跳点开头件 / `cpmSkipSuffix` / 表自身。
 					doms[cpmTop] = true
 				}
 			}
@@ -742,8 +755,9 @@ func cpmScanFace(root string, face []string) []string {
 			names := cpmListdir(sdir)
 			sort.Strings(names)
 			for _, fn := range names {
-				if strings.HasPrefix(fn, ".") || cpmHasSuffixAny(fn, cpmSkipSuffix) ||
-					!(strings.HasSuffix(fn, ".sh") || strings.HasSuffix(fn, ".py")) {
+				// 缺口 GAP-20261029-04：顶层档与 `cpmScanTree` 同口径（全后缀）——
+				// 顶层 `.md` / `.txt` / `.tsv` 也进面；只有表自身不算「应登记件」。
+				if strings.HasPrefix(fn, ".") || cpmHasSuffixAny(fn, cpmSkipSuffix) || fn == cpmTableBase {
 					continue
 				}
 				if cpmIsFile(cpmPyJoin(sdir, fn)) {
@@ -1540,6 +1554,18 @@ func cpmSelftest(out io.Writer) int {
 	caseN("㉘ must-fail · 顶层一档：`scripts/top.sh` 未登记 ⇒ 点名（口径同门侧 `scripts/*.sh`）", 1,
 		[]string{"漏登记", "scripts/top.sh"}, mk(r28, t28))
 
+	// ㉘-1/㉘-2（缺口 GAP-20261029-04）：顶层**非脚本件**必须也在面内。
+	mdTop := "scripts/top.README.md"
+	r28b, t28b := base([][2]string{{mdTop, "# 顶层说明书（合成夹具 · 缺口 GAP-20261029-04）\n"}}, nil, nil)
+	caseN("㉘-1 must-fail · 顶层非脚本件：`scripts/top.README.md` 未登记 ⇒ 红且点名"+
+		"（B2 面此前只收 `*.sh|*.py` ⇒ 这类件整件在面外）", 1,
+		[]string{"漏登记", mdTop}, mk(r28b, t28b))
+
+	tab28c := good + mdTop + "\tno\tB 类：顶层说明书（合成夹具）\n"
+	r28c, t28c := base([][2]string{{mdTop, "# 顶层说明书（合成夹具 · 缺口 GAP-20261029-04）\n"}}, &tab28c, nil)
+	caseN("㉘-2 成对：同一棵树把该顶层件补进表 ⇒ 回绿（与 ㉘-1 成对 · 证明不是恒红）", 0,
+		[]string{"全绿"}, mk(r28c, t28c))
+
 	r27, t27 := base([][2]string{{"scripts/sandbox-probes/x.sb", "x\n"}}, nil, nil)
 	rc27, text27 := cpmRunQuiet(r27, t27)
 	total++
@@ -1636,8 +1662,8 @@ func cpmSelftest(out io.Writer) int {
 	fmt.Fprintf(out, "  %s ㊱ 机读面 · must-fail：`--json nope,root` ⇒ rc=2 ＋「不认的字段名」（实测 rc=%d）\n",
 		map[bool]string{true: "✓", false: "✗"}[g36], rc36)
 
-	fmt.Fprintf(out, "  自证用例：%d 条 · 通过 %d 条（断言用例条数 %d，少跑即失效）\n", total, ok, 36)
-	if ok != total || total != 36 {
+	fmt.Fprintf(out, "  自证用例：%d 条 · 通过 %d 条（断言用例条数 %d，少跑即失效）\n", total, ok, 38)
+	if ok != total || total != 38 {
 		return 1
 	}
 	return 0

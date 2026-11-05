@@ -603,6 +603,11 @@ func (m *Manager) UnloadBy(models []string, requester string) map[string]interfa
 			if sp = m.adoptLedgerResidentLocked(name); sp != nil {
 				m.procs[name] = sp
 				ok = true
+			} else if sp = m.adoptForgottenResidentLocked(name); sp != nil {
+				// 记录过期（pid 换了 / 端口变了 / 已被判 vanished）但权重身份逐字对上
+				// ⇒ 认这一枚；否则 stop 对在跑的进程回 not_resident，主控随即报「未装载」。
+				m.procs[name] = sp
+				ok = true
 			}
 		}
 		if !ok {

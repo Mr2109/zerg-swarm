@@ -126,5 +126,20 @@ func cmdtable_code() []*command {
 			endpoint: "",
 			run:      cmdCodeConstDup,
 		},
+
+		// ---- Python 存量只读清点（缺口 `GAP-20261026-03` · 本枚）----
+		// ★ 只读（L0）：零写盘；默认面 = 整仓目录聚合 · `--full` = 逐件 · `--fail-on-hit` 供 CI 棘轮。
+		// ★ 新命令 ⇒ 同批随动：cli-matrix must-fail 格 ＋ newcmd-paths-baseline ＋ 帮助面冻结常量。
+		{
+			path:     []string{"code", "py"},
+			kind:     "CodePy",
+			summary:  "数 Python 存量（只读）：还剩多少 `.py`、多少行、各归哪一批（发布链 / 评测面 / 墙测面 / 沙箱探针 / 门禁夹具 / 仓内·其他）· 默认按目录聚合、`--full` 逐件 · 与冻结基线报趋势",
+			usage:    "zerg code py [--path <件或目录>] [--root <仓根>] [--full] [--limit <N>] [--json <字段>] [--fail-on-hit]",
+			arity:    "none",
+			args:     []string{"（不收位置参数：扫描面由 --path 给 · 不给 = 整仓）"},
+			fields:   cpyFields,
+			endpoint: "",
+			run:      cmdCodePy,
+		},
 	}
 }

@@ -805,9 +805,13 @@ func fsWriteAppendAudit(path string, l fsWriteAuditLine) error {
 //
 // 三条硬禁（规格逐字 · 全在**唯一写盘点之前**判掉）：
 //
-//	① 绝对路径出仓 / `..` 逃逸 ⇒ 2（`fsToolResolvePath`）
-//	② 目标是符号链接（含父目录经符号链接出仓）⇒ 2
-//	③ 父目录不存在 ⇒ 2（**✗ 不自建** —— 自建目录是第二个写面）
+//	① 落点在**允许根集合**外 / `..` 逃逸 ⇒ 2（`fsToolResolveAllowedPath` · 与读面同一条）
+//	② 目标是符号链接（含父目录经符号链接出根）⇒ 2
+//	③ 父目录不存在 ⇒ **自动建**（`GAP-20261024-03` ① · `MkdirAll` 0o755 · 仅目标父链 · 真写档**才**建）
+//
+// ★ ③ 不是放宽：建之前父链的**未解析与解析后**两种形态都必须已在该笔的允许根内（见 `cmdFSWrite` 里那段判据）；
+// `--dry-run` / 缺 `--yes` 两档一个目录都不建；建目录发生在**角色闸 ＋ 全部根判据之后** ⇒
+// 仓内写仍是「正门 ＋ 角色闸」（那道闸一位不动 · 判据件 `TestFSWrite_AutoMkdirAfterGate` 盯这条）。
 //
 // ── 写面角色闸（2026-10-29 · Mr2109 定：「不动 Hermes，只动虫族的方式」）────────────────────────────
 //
@@ -903,6 +907,12 @@ func writeGateWindowGuard(inv *invocation, stderr io.Writer) int {
 func writeActorGuard(inv *invocation, stderr io.Writer) int {
 	if rc := writeGateWindowGuard(inv, stderr); rc != exitOK {
 		return rc
+	}
+	if inv.dryRun {
+		// ★ 干跑只出计划件、零副作用 ⇒ **角色闸不拦**（2026-10-29 既定口径「本闸只拦真写」）。
+		// 这一句不能省：判据里干跑那一档过去靠「测试进程豁免」才过，真二进制在 bash 下
+		// `fs write ... --dry-run` 会被误拒 ⇒ 矩阵绿格 `fs/write#--dry-run` 判红（`GAP-20261024-03` 收尾）。
+		return exitOK
 	}
 	ok, who := writeActorAllowed()
 	if ok {

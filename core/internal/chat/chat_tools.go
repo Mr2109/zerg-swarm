@@ -291,7 +291,8 @@ func HermesToolDefs() []ChatToolDef {
 		//   这四行仍留在下表，只因注册表（L0ToolNames 真源）本单不动 ⇒ 两张表必须同步（判据 chat_tool_registry_l0_test.go）；
 		//   **真发出去的那一面由 chatPromptHidden 过滤** ⇒ 下面四行对模型不可见、调用被执行面拒执。✗ 别以为还能调。
 		//   工具名/描述/schema 的**唯一真源**在 chat_tool_zergcmd.go（✗ 别在这里再写一份字面量）。
-		{ZergCmdToolName, zergCmdToolDesc, zergCmdToolProps(), []string{"command"}},
+		// ★ GAP-20261101-08：command ｜ argv 二选一（必填项留给执行面判死，理由见 ChatZergToolParam）。
+		{ZergCmdToolName, zergCmdToolDesc, zergCmdToolProps(), []string{}},
 		{"web_search", "网络搜索（searxng——query 必填——可选 lang/time_range/domains/fetch_top——不确定先 help）", map[string]any{"query": map[string]any{"type": "string"}, "lang": map[string]any{"type": "string"}, "time_range": map[string]any{"type": "string"}, "domains": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}, "fetch_top": map[string]any{"type": "integer"}}, []string{"query"}},
 		{"web_fetch", "抓网页内容", map[string]any{"url": map[string]any{"type": "string"}}, []string{"url"}},
 		{"skill_load", "加载技能", map[string]any{"name": map[string]any{"type": "string"}}, []string{"name"}},

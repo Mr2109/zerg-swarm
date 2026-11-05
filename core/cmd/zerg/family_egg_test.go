@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -570,5 +571,229 @@ func TestEggRefreshRosterJSONFaces(t *testing.T) {
 	}
 	if it["disk_bytes"] != "1024" || it["roster_bytes"] != "512" {
 		t.Fatalf("机器面读数不对：%v\n%s", it, out)
+	}
+}
+
+// ── `GAP-20261104-03` 前半：名册外的被引用蛋 ⇒ 名册收录 / 单卵点名 / gc·release 拒删 ────────────
+//
+// 事故原形（2026-11-04）：配置写 `example-35b-v2.egg`（小写），盘上/名册是 `example-35b-v2.egg`；
+// APFS 大小写不敏感 ⇒ 同一枚蛋，但逐字比对认不出 ⇒ `egg info` 报「名册外 / 引用 0」⇒ 照名册清旧蛋
+// 把它删了 ⇒ 模型 503。这几条判据把「同一枚蛋」和「有人在用」都钉住。
+
+// eggRosterWriteState —— 写一条指定态的名册行（GC 用例要 reclaimable；其余同 eggInfoWriteRoster）。
+func eggRosterWriteState(t *testing.T, root, name, state string, bytes int64, sha string) {
+	t.Helper()
+	rows := []map[string]any{{
+		"name": name, "sha256": sha, "path": filepath.Join(root, name+".egg"),
+		"state": state, "bytes": bytes, "refs": 0, "complete": true, "blocks": 1,
+		"added_at": "2026-11-01T00:00:00Z", "updated_at": "2026-11-01T00:00:00Z",
+	}}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatalf("组名册：%v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, eggstore.RosterFileName), b, 0o644); err != nil {
+		t.Fatalf("写名册：%v", err)
+	}
+}
+
+// eggFleetWrite —— 写 `gateway/fleet.yaml`：一枚模型（host=Mr2109）声明引用 eggFile（逐字写，不改大小写）。
+func eggFleetWrite(t *testing.T, repoRoot, model, eggFile string) {
+	t.Helper()
+	fleet := "models:\n" +
+		"  " + model + ":\n" +
+		"    - { host: Mr2109, backend: cmd-only, egg: \"" + eggFile + "\" }\n"
+	if err := os.WriteFile(filepath.Join(repoRoot, "gateway", "fleet.yaml"), []byte(fleet), 0o644); err != nil {
+		t.Fatalf("写 fleet 夹具：%v", err)
+	}
+}
+
+// eggInfoJSONMap —— 机器面 → items（按字段名取，值类型照 selectJSON 的落法）。
+func eggInfoJSONMap(t *testing.T, out string) []map[string]any {
+	t.Helper()
+	var env struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("机器面不成 JSON：%v\n%s", err, out)
+	}
+	return env.Items
+}
+
+func eggAnyStr(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case bool:
+		return strconv.FormatBool(x)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}
+
+// ① 名册面**收录**被模型配置引用的册外蛋：大小写不敏感算同一枚，引用者 id 点名，判词不再 ok。
+func TestEggInfoRosterIncludesReferencedUnregistered(t *testing.T) {
+	root, _, repoRoot := eggInfoEnv(t)
+	sha := eggInfoWriteEgg(t, root, "alpha", 128)
+	eggInfoWriteRoster(t, root, "alpha", 128, sha)
+	// 盘上有、名册里没有；配置写小写 —— 事故原形的名字差一档。
+	eggInfoWriteEgg(t, root, "example-35b-v2", 256)
+	eggFleetWrite(t, repoRoot, "example-35b-v2", "example-35b-v2.egg")
+
+	inv := eggInfoInv(root, "", []string{"egg", "state", "verdict", "registered", "references", "references_count"}, false)
+	var out, errb strings.Builder
+	rc := cmdEggInfo(inv, &out, &errb)
+	if rc != exitOK {
+		t.Fatalf("rc=%d 期望 0（名册面收录不是错）\n%s\n%s", rc, out.String(), errb.String())
+	}
+	items := eggInfoJSONMap(t, out.String())
+	if len(items) != 2 {
+		t.Fatalf("名册面应出 2 格（名册 1 ＋ 册外被引用 1），得到 %d：\n%s", len(items), out.String())
+	}
+	var un map[string]any
+	for _, it := range items {
+		if eggAnyStr(it["registered"]) == "false" {
+			un = it
+		}
+	}
+	if un == nil {
+		t.Fatalf("册外那枚没被收录：\n%s", out.String())
+	}
+	if got := eggAnyStr(un["egg"]); got != "example-35b-v2" {
+		t.Fatalf("册外行应报盘上真名 example-35b-v2（✗ 报配置里的小写），得到 %q\n%s", got, out.String())
+	}
+	if got := eggAnyStr(un["state"]); got != "unregistered" {
+		t.Fatalf("册外行 state 应 unregistered（✗ 自称 verified），得到 %q", got)
+	}
+	if got := eggAnyStr(un["references_count"]); got != "1" {
+		t.Fatalf("册外行 references_count 应 1（大小写不敏感归并），得到 %q\n%s", got, out.String())
+	}
+	raw, ok := un["references"].([]any)
+	if !ok || len(raw) != 1 {
+		t.Fatalf("册外行引用明细应 1 条：%v", un["references"])
+	}
+	ref0, _ := raw[0].(map[string]any)
+	if ref0["host"] != "Mr2109" || ref0["model"] != "example-35b-v2" {
+		t.Fatalf("引用者 id 没点名：%v", ref0)
+	}
+
+	// 人面：显式「名册外」段 + 实名叫引用者；判词 ✗ 不能再是 ok。
+	hout, herr := &strings.Builder{}, &strings.Builder{}
+	if hrc := cmdEggInfo(eggInfoInv(root, "", nil, false), hout, herr); hrc != exitOK {
+		t.Fatalf("人面 rc=%d\n%s\n%s", hrc, hout.String(), herr.String())
+	}
+	human := hout.String()
+	for _, want := range []string{"名册外被引用 1", "名册外  : 1 枚", "Mr2109/example-35b-v2", "判词  : unregistered"} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("人面缺 %q：\n%s", want, human)
+		}
+	}
+}
+
+// ② 单卵面：名册外的被引用蛋 ⇒ rc=8（名册里确实没有）但点名引用者，✗ 只丢一句「没有这枚卵」。
+func TestEggInfoNamesUnregisteredReferencedEgg(t *testing.T) {
+	root, _, repoRoot := eggInfoEnv(t)
+	p := filepath.Join(root, "example-35b-v2.egg")
+	if err := os.WriteFile(p, []byte("egg"), 0o644); err != nil {
+		t.Fatalf("写卵件：%v", err)
+	}
+	eggFleetWrite(t, repoRoot, "example-35b-v2", "example-35b-v2.egg")
+
+	var out, errb strings.Builder
+	rc := cmdEggInfo(eggInfoInv(root, "example-35b-v2", nil, false), &out, &errb)
+	if rc != exitBlocked {
+		t.Fatalf("rc=%d 期望 %d（名册里没有 ⇒ 不给「已登记」结论）\n%s\n%s", rc, exitBlocked, out.String(), errb.String())
+	}
+	human := out.String()
+	for _, want := range []string{"名册外", "模型引用  : 1 处声明", "Mr2109/example-35b-v2", "判词      : unregistered"} {
+		if !strings.Contains(human, want) {
+			t.Fatalf("单卵面缺 %q：\n%s", want, human)
+		}
+	}
+	if !strings.Contains(errb.String(), "模型配置声明引用它 1 处") {
+		t.Fatalf("stderr 没点名引用：\n%s", errb.String())
+	}
+}
+
+// ③ 事故原形反例：名册是 mixed case、查询是小写、配置写小写 ⇒ 同一枚蛋、引用数必须数得出来。
+func TestEggInfoCaseInsensitiveNameIsSameEgg(t *testing.T) {
+	root, _, repoRoot := eggInfoEnv(t)
+	sha := eggInfoWriteEgg(t, root, "example-35b-v2", 512)
+	eggInfoWriteRoster(t, root, "example-35b-v2", 512, sha)
+	eggFleetWrite(t, repoRoot, "example-35b-v2", "example-35b-v2.egg")
+
+	inv := eggInfoInv(root, "example-35b-v2", []string{"egg", "state", "verdict", "references_count", "registered"}, false)
+	var out, errb strings.Builder
+	rc := cmdEggInfo(inv, &out, &errb)
+	if rc != exitOK {
+		t.Fatalf("rc=%d 期望 0（大小写不同是同一枚蛋 —— 事故里就是这里认错）\n%s\n%s", rc, out.String(), errb.String())
+	}
+	items := eggInfoJSONMap(t, out.String())
+	if len(items) != 1 {
+		t.Fatalf("应恰 1 格：\n%s", out.String())
+	}
+	if got := eggAnyStr(items[0]["references_count"]); got != "1" {
+		t.Fatalf("引用数应 1（✗ 0 —— 事故判据）：%s", out.String())
+	}
+	if got := eggAnyStr(items[0]["registered"]); got != "true" {
+		t.Fatalf("名册里有 ⇒ registered=true，得到 %q", got)
+	}
+	if got := eggAnyStr(items[0]["state"]); got != "verified" {
+		t.Fatalf("名册一致 ⇒ state 应 verified，得到 %q", got)
+	}
+}
+
+// ④ `egg gc`：计划真删的卵被模型配置引用 ⇒ 干跑点名「拒删」、真跑 rc=8 且一枚不删。
+func TestEggGCRefusesModelReferencedEgg(t *testing.T) {
+	root, _, repoRoot := eggInfoEnv(t)
+	sha := eggInfoWriteEgg(t, root, "example-35b-v2", 1024)
+	eggRosterWriteState(t, root, "example-35b-v2", "reclaimable", 1024, sha)
+	eggFleetWrite(t, repoRoot, "example-35b-v2", "example-35b-v2.egg")
+
+	dry := &invocation{path: []string{"egg", "gc"}, kv: map[string][]string{"--root": {root}}, dryRun: true}
+	dout, derr := &strings.Builder{}, &strings.Builder{}
+	if rc := cmdEggGC(dry, dout, derr); rc != exitOK {
+		t.Fatalf("干跑 rc=%d\n%s\n%s", rc, dout.String(), derr.String())
+	}
+	if !strings.Contains(dout.String(), "模型引用拒删") || !strings.Contains(dout.String(), "Mr2109/example-35b-v2") {
+		t.Fatalf("干跑没点名拒删：\n%s", dout.String())
+	}
+
+	real := &invocation{path: []string{"egg", "gc"}, kv: map[string][]string{"--root": {root}, "--confirm": {root}}, yes: true, confirmGiven: true, confirm: root}
+	rout, rerr := &strings.Builder{}, &strings.Builder{}
+	if rc := cmdEggGC(real, rout, rerr); rc != exitBlocked {
+		t.Fatalf("真跑 rc=%d 期望 %d（被引用的蛋一枚都不许删）\n%s\n%s", rc, exitBlocked, rout.String(), rerr.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "example-35b-v2.egg")); err != nil {
+		t.Fatalf("真跑把被引用的卵删了：%v", err)
+	}
+	if !strings.Contains(rerr.String(), "被模型配置引用") {
+		t.Fatalf("真跑没点名引用者：\n%s", rerr.String())
+	}
+}
+
+// ⑤ `egg release`：名册外 ＋ 被模型引用 ＋ 有删件 ⇒ 拒删（release 是**先删件再解引用**）。
+func TestEggReleaseRefusesUnregisteredReferencedEgg(t *testing.T) {
+	root, _, repoRoot := eggInfoEnv(t)
+	p := filepath.Join(root, "example-35b-v2.egg")
+	if err := os.WriteFile(p, []byte("egg"), 0o644); err != nil {
+		t.Fatalf("写卵件：%v", err)
+	}
+	eggFleetWrite(t, repoRoot, "example-35b-v2", "example-35b-v2.egg")
+
+	inv := &invocation{
+		path: []string{"egg", "release"}, args: []string{"example-35b-v2", "Mr2109/example-35b-v2", p},
+		kv: map[string][]string{"--root": {root}}, yes: true,
+	}
+	var out, errb strings.Builder
+	if rc := cmdEggRelease(inv, &out, &errb); rc != exitBlocked {
+		t.Fatalf("rc=%d 期望 %d\n%s\n%s", rc, exitBlocked, out.String(), errb.String())
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatalf("被引用的卵件被删了：%v", err)
+	}
+	if !strings.Contains(errb.String(), "被模型配置引用") {
+		t.Fatalf("没点名引用者：\n%s", errb.String())
 	}
 }

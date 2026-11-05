@@ -75,9 +75,9 @@ func cmdtable_egg() []*command {
 			opened:   true,
 			kind:     "EggHatch",
 			summary:  "从一枚 `.egg` 孵化（校验 → 门 → 展开 → 交接 · 展开物只读）",
-			usage:    "zerg egg hatch <卵件路径> [--dst <落点>] [--root <卵库根>] [--dry-run | --yes]",
+			usage:    "zerg egg hatch <卵件路径> [--dst <落点文件>] [--root <卵库根>] [--dry-run | --yes]",
 			arity:    "any",
-			args:     []string{"卵件路径（.egg 单件）", "落点（`--dst`，可省：缺省按蛋名派生）"},
+			args:     []string{"卵件路径（.egg 单件）", "落点（`--dst`，真跑必填 · 干跑可省；是**目标文件路径**（整枚蛋件克隆到该文件），✗ 不是目录）"},
 			endpoint: "本地（不联网）· hatchFromEgg（core/cmd/zerg/hatch_from_egg.go）",
 			run:      cmdEggHatch,
 		},
@@ -148,7 +148,7 @@ func cmdtable_egg() []*command {
 			// ★ 2026-11-04（P0）：盘上现读核对 ＋「被模型配置引用」两面 —— 走**可选字段层** `optFields`
 			//   （登在出口白名单、`--json` 点得出来，但不进 `fields` 那一份**冻结**的帮助 / 文档导出面
 			//   字段表 ⇒ 无需重生成命令页；与 `egg ls` 的看门狗两格同一体例）。
-			optFields: []string{"state_roster", "identity_ok", "identity_note", "exists", "bytes_disk", "sha256_disk", "sha_source", "references", "references_count", "references_ok", "references_basis"},
+			optFields: []string{"state_roster", "identity_ok", "identity_note", "exists", "bytes_disk", "sha256_disk", "sha_source", "references", "references_count", "references_ok", "references_basis", "registered", "model_refs"},
 			run:       cmdEggInfo,
 		},
 		// ★ 2026-11-05（`GAP-20261104-03` 后半）：名册 ⟷ 盘上的**修复路径** —— `egg info` 已能判红
@@ -210,7 +210,9 @@ func cmdtable_egg() []*command {
 			usage:   "zerg egg gc [--root <卵库根>] [--dry-run | --confirm=<卵库根> --yes] [--json <字段>]",
 			arity:   "any",
 			fields:  []string{"action", "root", "root_source", "dry_run", "deleted", "deleted_count", "pinned", "pinned_count", "df_before", "df_after", "freed_bytes_df", "freed_source", "nominal_bytes_not_freed", "nominal_note", "note", "verdict"},
-			run:     cmdEggGC,
+			// ★ `GAP-20261104-03` 前半：删前对模型配置声明面的否决面（可选字段层 —— 不进冻结字段表）。
+			optFields: []string{"model_refused", "model_refused_count", "references_ok"},
+			run:       cmdEggGC,
 		},
 		{
 			path:    []string{"egg", "expand"},
@@ -234,7 +236,9 @@ func cmdtable_egg() []*command {
 			arity:   "any",
 			args:    []string{"卵名", "引用者 id", "副本路径（可省 ⇒ 只解引用、不删件）"},
 			fields:  []string{"action", "root", "root_source", "egg", "ref", "path", "released", "refs_left", "refs_now", "zero", "df_before", "df_after", "freed_bytes_df", "freed_source", "nominal_note", "path_exists", "dry_run", "note", "verdict"},
-			run:     cmdEggRelease,
+			// ★ `GAP-20261104-03` 前半：这枚蛋名册里有没有 / 谁在模型配置里声明它（删前否决的两格）。
+			optFields: []string{"registered", "model_refs"},
+			run:       cmdEggRelease,
 		},
 		// ---- F52（2026-10-15）：`egg sign` **具名入口** —— 把卵5 已落的签名能力接进命令树 ----
 		// 账面出处：`GAP-20261015-27` 的 `want_family=egg` / `want_action=sign`（族名与动作名照账面**逐字**）。

@@ -94,6 +94,10 @@ func thinkingModelFirstTokenMin(model string) int {
 	return 0
 }
 
+// IsThinkingModel — 对外唯一口径：该模型是否属思考型（与首 token 闸同一张表）。
+// 供 chat 面判「墙钟给 30m 还是 60m」，避免各自再养一份名字表（两份表必然漂移）。
+func IsThinkingModel(model string) bool { return thinkingModelFirstTokenMin(model) > 0 }
+
 // profileIntField — 通用：读档案中某个整数字段（受控格式，扫一行；忽略注释；坏值不采信）
 func profileIntField(model, field string) (int, bool) {
 	dir := EggProfileDir()

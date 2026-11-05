@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 67
 	cmdGroupsFrozenGroups   = 173
-	cmdGroupsFrozenCommands = 343
+	cmdGroupsFrozenCommands = 346
 )
 
 // cmdGroup —— 一条功能组。
@@ -113,7 +113,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "cocoon.run", Family: "cocoon", Title: "执行与启动", Tier: "D3", Member: []string{"cocoon exec", "cocoon pack", "cocoon xfer"}},
 	{ID: "cocoon.log", Family: "cocoon", Title: "日志与观测", Tier: "ro", Member: []string{"cocoon logs"}},
 	{ID: "cocoon.ver", Family: "cocoon", Title: "校验与体检", Tier: "ro", Member: []string{"cocoon verify"}},
-	{ID: "code.other", Family: "code", Title: "找码与读数复核", Tier: "ro", Member: []string{"code find", "code callers", "code denom-recount", "code git-two-way", "code audit-readings", "code const-dup"}},
+	{ID: "code.other", Family: "code", Title: "找码与读数复核", Tier: "ro", Member: []string{"code find", "code callers", "code denom-recount", "code git-two-way", "code audit-readings", "code const-dup", "code py"}},
 	{ID: "code.obs", Family: "code", Title: "查看与列举", Tier: "ro", Member: []string{"code show", "code blame"}},
 	{ID: "code.ver", Family: "code", Title: "校验与体检", Tier: "ro", Member: []string{"code diff"}},
 	{ID: "compat.obs", Family: "compat", Title: "查看与列举", Tier: "ro", Member: []string{"compat list"}},
@@ -150,7 +150,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "fs.other", Family: "fs", Title: "读写与未纳管件", Tier: "D2", Member: []string{"fs unprotected", "fs read", "fs write"}},
 	{ID: "fs.ver", Family: "fs", Title: "校验与体检", Tier: "ro", Member: []string{"fs receipt"}},
 	{ID: "fs.run", Family: "fs", Title: "执行与启动", Tier: "D3", Member: []string{"fs run"}},
-	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints"}},
+	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints", "gap view"}},
 	{ID: "gap.other", Family: "gap", Title: "录入 · 改档 · 导出 · 回填", Tier: "D2", Member: []string{"gap plan", "gap export-open", "gap set-state", "gap set-unit", "gap set-want", "gap note", "gap backfill-unit", "gap backfill-qid"}},
 	{ID: "gap.receipt", Family: "gap", Title: "回执三件", Tier: "D2", Member: []string{"gap receipt check", "gap receipt new", "gap receipt apply"}},
 	{ID: "gap.mut", Family: "gap", Title: "变更与维护", Tier: "D2", Member: []string{"gap add", "gap export", "gap assign", "gap project", "gap unproject"}},
@@ -205,7 +205,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "registry.mut", Family: "registry", Title: "变更与维护", Tier: "ro", Member: []string{"registry sync"}},
 	{ID: "repo.obs", Family: "repo", Title: "查看与列举", Tier: "ro", Member: []string{"repo status"}},
 	{ID: "repo.other", Family: "repo", Title: "脏树 · 差异 · 提交", Tier: "D2", Member: []string{"repo uncommitted", "repo diffstat", "repo commit"}},
-	{ID: "repo.ver", Family: "repo", Title: "校验与体检", Tier: "ro", Member: []string{"repo doctor"}},
+	{ID: "repo.ver", Family: "repo", Title: "校验与体检", Tier: "ro", Member: []string{"repo doctor", "repo objects"}},
 	{ID: "resource.obs", Family: "resource", Title: "查看与列举", Tier: "ro", Member: []string{"resource ls"}},
 	{ID: "resource.other", Family: "resource", Title: "资源账本", Tier: "ro", Member: []string{"resource ledger"}},
 	{ID: "resource.mut", Family: "resource", Title: "变更与维护", Tier: "D2", Member: []string{"resource pin", "resource unpin"}},

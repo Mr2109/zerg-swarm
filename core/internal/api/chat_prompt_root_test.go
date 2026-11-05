@@ -46,8 +46,13 @@ func TestChatToolWiringFormatAndGuard(t *testing.T) {
 	}
 	src := string(raw)
 
-	if n := strings.Count(src, "chat.PromptFormatRuntime(progRT, se.Machine, id)"); n != 2 {
-		t.Errorf("格式接线点应为 2（SendMessageTool + SendMessage），实测 %d", n)
+	// ★ GAP-20261026-01：SendMessage 的格式跟**本轮钉机**走（`pinMachine`，空值已提前回落
+	//   `se.Machine`）；SendMessageTool 仍按 `se.Machine`。两处都必须是**按机器直算**这种写法，
+	//   ✗ 退化回「progRT 非 nil 才定格式」（那正是 edge-node 会话拿到 XML 的机制）。
+	nFormat := strings.Count(src, "chat.PromptFormatRuntime(progRT, se.Machine, id)") +
+		strings.Count(src, "chat.PromptFormatRuntime(progRT, pinMachine, id)")
+	if nFormat != 2 {
+		t.Errorf("格式接线点应为 2（SendMessageTool=se.Machine ＋ SendMessage=pinMachine），实测 %d", nFormat)
 	}
 	if strings.Contains(src, "progRT.ToolFormat = chat.ToolFormatForMachine") {
 		t.Errorf("旧写法回来了：格式只在 progRT 非 nil 时定 ⇒ 渐进关掉时 edge-node 退回 XML")

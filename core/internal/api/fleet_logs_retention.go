@@ -16,9 +16,12 @@ package api
 //	④ ✗ 不自动 `VACUUM`：`auto_vacuum=0`、`journal_mode=wal`，实测空闲页被后续写入复用，
 //	   文件停在「30 天高水位」，强 VACUUM 代价大且不必要（设计稿 §3.4）；
 //	⑤ 节奏：进程内**打开库时跑一次 + 每小时一次**（±2 分钟抖动，避开整点撞车）；单实例由 `sync.Once` 保证；
-//	   ★ **缺省 = 干跑**（只数不删，只报「本应删 N 行」—— 对上拍板稿「首周默认 dry-run」）；
-//	   要**真删**必须显式置 `ZERG_FLEET_LOGS_RETENTION=on`（或等价的 `ZERG_FLEET_LOGS_RETENTION_DRY_RUN=0`）；
-//	   `ZERG_FLEET_LOGS_RETENTION=off` 整只关掉（连预演都不跑）。冲突裁决见 `fleetLogsRetentionSwitchFromEnv`。
+//	   ★ **缺省 = 真删**（30/90 天到期就删 —— 缺口要的就是「库不再只涨」；只报不删等于没修）；
+//	   只想观察不删 ⇒ `ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1`（只报「本应删 N 行」，一行不动）；
+//	   `ZERG_FLEET_LOGS_RETENTION=off` 整只关掉（连预演都不跑）。
+//	   保留天数可配：`ZERG_FLEET_LOGS_RETENTION_DAYS`（缺省 30）/ `ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS`（缺省 90）；
+//	   非法值（非正整数 / ERROR 期小于普通期）⇒ 退回缺省并打日志，✗ 不静默变成 0 天全删。
+//	   冲突裁决见 `fleetLogsRetentionSwitchFromEnv`。
 //
 // 有效时间 = `COALESCE(NULLIF(received_at,''), ts)`：`received_at` 是**主控收件钟**，
 // 该列后加 ⇒ 老行为 NULL，退回节点钟 `ts`（两者实测最大偏差 14 分钟，不影响 30/90 天粒度）。
@@ -51,6 +54,7 @@ import (
 	"log"
 	"math/rand"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -476,7 +480,10 @@ func startFleetLogsRetention(s *FleetLogStore) {
 		return
 	}
 	if sw.DryRun {
-		log.Printf("🧪 fleet_logs retention: 缺省干跑（只报「本应删 N 行」，一行不动）— 要真删置 ZERG_FLEET_LOGS_RETENTION=on")
+		log.Printf("🧪 fleet_logs retention: ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1 — 只观察（只报「本应删 N 行」，一行不动）")
+	} else {
+		log.Printf("🧹 fleet_logs retention: 开着（缺省真删 · 普通 %d 天 / ERROR %d 天 · 每小时一轮）",
+			fleetLogsRetentionPolicyFromEnv().RetentionDays, fleetLogsRetentionPolicyFromEnv().ErrorRetentionDays)
 	}
 	fleetLogsRetentionStartOnce.Do(func() {
 		go fleetLogsRetentionLoop(s)
@@ -501,8 +508,10 @@ func fleetLogsRetentionLoop(s *FleetLogStore) {
 				st.ExpiredRows, st.Watermark, st.LiveBytesBefore, st.NormalCutoff, st.ErrorCutoff)
 			return
 		}
-		// 删 0 行是常态（每小时增量很小）—— 只在真删/触发保险丝时打日志，免得自己灌噪声。
+		// 每轮都记一行（含「删 0 行」）—— 「删了多少行」要能从日志里数出来，不能沉默。
 		if st.DeletedRows == 0 && !st.FuseTriggered {
+			log.Printf("🧹 fleet_logs retention: 本轮删 0 行（无到期行）· 活数据 %d B · 普通截止 %s · ERROR 截止 %s",
+				st.LiveBytesBefore, st.NormalCutoff, st.ErrorCutoff)
 			return
 		}
 		log.Printf("🧹 fleet_logs retention: 删 %d 行（时间轴 %d · 保险丝 %d · %d 批 · 水位 %d）· 活数据 %d→%d B · %s",
@@ -524,24 +533,24 @@ func fleetLogsRetentionLoop(s *FleetLogStore) {
 	}
 }
 
-// fleetLogsRetentionSwitch — 两枚旋钮解析后的终态：跑不跑、真删还是干跑。
+// fleetLogsRetentionSwitch -- 两枚旋钮解析后的终态：跑不跑、真删还是只观察。
 type fleetLogsRetentionSwitch struct {
 	Enabled bool // false ⇒ 连预演都不跑（`ZERG_FLEET_LOGS_RETENTION=off`）
-	DryRun  bool // true ⇒ 只数不删（**缺省档**）
+	DryRun  bool // true ⇒ 只数不删（**显式 opt-in**：`DRY_RUN=1`）
 }
 
-// fleetLogsRetentionSwitchFromEnv — 环境闸的**唯一真源**（启动闸与每轮策略都从这里取，✗ 别各读一次 env）。
+// fleetLogsRetentionSwitchFromEnv -- 环境闸的**唯一真源**（启动闸与每轮策略都从这里取，✗ 别各读一次 env）。
 //
-// 语义（缺省 safety-first：不删）：
+// 语义（缺省 = 真删；缺口 GAP-20261102-02 要的就是「库不再只涨」）：
 //
-//	（两枚都不设）                          ⇒ Enabled=true  DryRun=true   干跑：只报「本应删 N 行」
-//	`ZERG_FLEET_LOGS_RETENTION=on`          ⇒ Enabled=true  DryRun=false  真删
-//	`ZERG_FLEET_LOGS_RETENTION_DRY_RUN=0`   ⇒ Enabled=true  DryRun=false  真删（与上一行等价）
-//	`ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1`   ⇒ Enabled=true  DryRun=true   显式干跑
+//	（两枚都不设）                          ⇒ Enabled=true  DryRun=false 真删
+//	`ZERG_FLEET_LOGS_RETENTION=on`          ⇒ Enabled=true  DryRun=false 真删（显式写法 · 与缺省等价）
+//	`ZERG_FLEET_LOGS_RETENTION_DRY_RUN=0`   ⇒ Enabled=true  DryRun=false 真删（保留的等价写法）
+//	`ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1`   ⇒ Enabled=true  DryRun=true  只观察（一行不删）
 //	`ZERG_FLEET_LOGS_RETENTION=off`         ⇒ Enabled=false —             整只关掉（连预演都不跑）
 //
 // 冲突裁决两条，都朝「宁可少删」：`off` 压倒一切（哪怕同时 `DRY_RUN=0`）；
-// `DRY_RUN=1|true` 压过 `=on`（写了真删又写了干跑 ⇒ 干跑）。
+// `DRY_RUN=1|true` 压过 `=on`（写了真删又写了观察 ⇒ 观察）。
 func fleetLogsRetentionSwitchFromEnv() fleetLogsRetentionSwitch {
 	on := strings.ToLower(strings.TrimSpace(os.Getenv("ZERG_FLEET_LOGS_RETENTION")))
 	dry := strings.ToLower(strings.TrimSpace(os.Getenv("ZERG_FLEET_LOGS_RETENTION_DRY_RUN")))
@@ -549,17 +558,37 @@ func fleetLogsRetentionSwitchFromEnv() fleetLogsRetentionSwitch {
 	if on == "off" {
 		return fleetLogsRetentionSwitch{Enabled: false, DryRun: true}
 	}
-	realDelete := on == "on" || dry == "0" || dry == "false"
-	if dry == "1" || dry == "true" {
-		realDelete = false
-	}
-	return fleetLogsRetentionSwitch{Enabled: true, DryRun: !realDelete}
+	observOnly := dry == "1" || dry == "true"
+	return fleetLogsRetentionSwitch{Enabled: true, DryRun: observOnly}
 }
 
-// fleetLogsRetentionPolicyFromEnv — 默认口径 + 运维环境闸（DryRun 由 switch 定，缺省为 true）。
+// fleetLogsRetentionDaysFromEnv -- 保留天数覆盖（缺省 30/90）：非正整数 ⇒ 退回缺省并打日志。
+func fleetLogsRetentionDaysFromEnv(key string, def int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		log.Printf("⚠️ fleet_logs retention: %s=%q 非法（须正整数），退回缺省 %d 天", key, raw, def)
+		return def
+	}
+	return n
+}
+
+// fleetLogsRetentionPolicyFromEnv -- 默认口径 + 运维环境闸（DryRun 由 switch 定，缺省 false = 真删）。
+//
+// 天数覆盖后仍须自洽：ERROR 期 < 普通期 ⇒ 抬到普通期（宁可多留，✗ 不让配置手误把 ERROR 提前删掉）。
 func fleetLogsRetentionPolicyFromEnv() FleetLogsRetentionPolicy {
 	pol := DefaultFleetLogsRetentionPolicy()
 	pol.DryRun = fleetLogsRetentionSwitchFromEnv().DryRun
+	pol.RetentionDays = fleetLogsRetentionDaysFromEnv("ZERG_FLEET_LOGS_RETENTION_DAYS", pol.RetentionDays)
+	pol.ErrorRetentionDays = fleetLogsRetentionDaysFromEnv("ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS", pol.ErrorRetentionDays)
+	if pol.ErrorRetentionDays < pol.RetentionDays {
+		log.Printf("⚠️ fleet_logs retention: ERROR 保留期(%d 天) 小于普通期(%d 天)，按 %d 天跑",
+			pol.ErrorRetentionDays, pol.RetentionDays, pol.RetentionDays)
+		pol.ErrorRetentionDays = pol.RetentionDays
+	}
 	return pol
 }
 

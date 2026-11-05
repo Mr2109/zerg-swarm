@@ -69,7 +69,7 @@ func cmdtable_fs() []*command {
 			arity:   "any",
 			args:    []string{"件（仓根相对路径 · 也收**允许根内**的绝对路径：状态目录 / 追加根 / 兄弟仓；给 `--allow-sibling-repo <名>` 时改按**兄弟仓根**解析 · 闭集只认登记过的兄弟仓名）", "仓外允许根：状态目录 `~/.zerg/state` ＋ `ZERG_FS_WRITE_EXTRA_ROOTS`（兼容旧名 `ZERG_FS_EXTRA_ROOTS`）· 系统目录 `/etc` `/usr` `/System` … 与 `..` 穿越**仍拒** · 拒执判词点名落点与全部允许根", "自动建目录：目标父链不存在 ⇒ `os.MkdirAll`（仅目标父链 · 0o755）· 建之前父链真实形态必须已在允许根内 —— ✗ 不因建目录放宽任何一条根判据", "内容来源：`--content <文本>` / `--content-stdin` / `--replace <补丁件>`（**三选一**；补丁件 = `[{\"old\":…,\"new\":…}]` · 每格 `old` 恰好命中 1 次 · 与 `dev edit --replace` 同形 · 走它**不必先读全文**）", "子代理正门（`GAP-20261105-02`）：`--by subagent:<子代理 id>` ＋ 环境变量 `ZERG_SUBAGENT_SESSION`（派单方注入）⇒ 放行**同一条**写路径，并把 `actor`（id 段）/`session`（该 env）落进 `fs_file_written` 审计行；缺 session ⇒ 2 且**点名**该变量；允许根 / 系统目录 / `..` 穿越**一条不放宽**"},
 			fields:  fsWriteFields,
-			danger:  &dangerSpec{dangerD2, "件路径（仓根相对）", "写/追加**本仓工作树内**的一件（同目录临时件 + rename 原子写 · 写后读回对拍 · 不等即按前态写回）；审计先落 `<状态目录>/edit_audit.jsonl`（事件 `fs_file_written`）—— 可逆：按该审计行的 `fs_before_sha256` 恢复（件原本不在 ⇒ 删件）", "缺口 `GAP-20261017-10`（P0）· 同族 D2 写面先例 `script inventory sync`（--dry-run 零副作用 · 缺 --yes fail-closed · 写面进审计）", false, dangerScopeRepo},
+			danger:  &dangerSpec{dangerD2, "件路径（仓根相对 / 允许根内绝对：状态目录 / 追加根 / 兄弟仓）", "写/追加**一件**（落点须在允许根内：本仓工作树 / 状态目录 / 追加根 / 兄弟仓 · 同目录临时件 + rename 原子写 · 写后读回对拍 · 不等即按前态写回 · 父链不存在 ⇒ 真写档自动建 0o755）；审计先落 `<状态目录>/edit_audit.jsonl`（事件 `fs_file_written`）—— 可逆：按该审计行的 `fs_before_sha256` 恢复（件原本不在 ⇒ 删件）", "缺口 `GAP-20261017-10`（P0）· 同族 D2 写面先例 `script inventory sync`（--dry-run 零副作用 · 缺 --yes fail-closed · 写面进审计）· `GAP-20261024-03`（允许根含状态目录 · 自动建父目录不放宽写闸）", false, dangerScopeRepo},
 			opened:  true,
 			run:     cmdFSWrite,
 		},

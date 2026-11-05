@@ -669,6 +669,8 @@ type chatTurn struct {
 	FinalContent string
 	// FinalReasoning —— `done.reasoning`（同上：落库那一份思考列）；空 ⇒ 回落逐帧拼串。
 	FinalReasoning string
+	// prog —— `--progress` 的进度面（GAP-20261026-02）；nil = 未开 ⇒ 旧输出逐字节一致。
+	prog *chatProgressSink
 }
 
 // chatTurnContent —— 本轮正文的真源（`§5.4` 的 `content` 一格）。
@@ -704,6 +706,35 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
+	// ★ GAP-20261026-01：`--host <机名>` —— 把**本轮**钉到指定机器（一次性 · 不写会话记录）。
+	//   机名不认识 ⇒ 用法错 2 并点名已知机群；路由表读不到 ⇒ 8（不给结论）；两者都发生在**发请求之前**
+	//   （零副作用）。✗ 任何一态都不许静默回落到另一台 —— 那正是本条缺口要治的病。
+	hostPin := strings.TrimSpace(inv.flagVal("--host"))
+	if inv.hasFlag("--host") && hostPin == "" {
+		return chatReportErr(inv, stderr, "usage", "missing_flag_value",
+			"`--host` 给了旗标却没给机名（填路由表里声明的机名，如 `zerg agent ls` 里那些机名）", exitCodeOf("usage"))
+	}
+	if hostPin != "" {
+		known, _, _, _, knownHosts, herr := chatSendHostCheck(hostPin, "")
+		if herr != nil {
+			return chatReportErr(inv, stderr, "blocked", "fleet_unreadable",
+				fmt.Sprintf("`--host %s` 要先读路由表 %s 核机名，读不到（%v）⇒ 不敢发（退码 8 · 一个字都没发）",
+					hostPin, chatModelFleetPath(), herr), exitCodeOf("blocked"))
+		}
+		if !known {
+			return chatReportErr(inv, stderr, "usage", "unknown_host",
+				fmt.Sprintf("`--host %s` 不是路由表里声明的机名（已知机群：%s）⇒ 不会去猜一台机器",
+					hostPin, orDash(strings.Join(knownHosts, ", "))), exitCodeOf("usage"))
+		}
+		if inv.hasFlag("--new") {
+			// `--new` 档的模型就是 `--model`（不给 ⇒ 主控默认，本壳核不了 ⇒ 交给网关 fail-closed）。
+			if m := strings.TrimSpace(inv.modelWant); m != "" {
+				if rc := chatSendHostModelGate(inv, stderr, hostPin, m); rc != exitOK {
+					return rc
+				}
+			}
+		}
+	}
 	// 会话来自哪一枚（✗ 三枚都不给 ⇒ 用法错 2：命令面无常驻 REPL ⇒ 必须点名）：
 	sid := ""
 	if inv.hasFlag("--new") {
@@ -723,6 +754,20 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		sid = id
 	}
+	// ★ GAP-20261026-01：续话档的钉机校验 —— 模型取自**会话记录**（与 `chat model` 读面同一份真值）。
+	// ✗ 不在壳里凭猜：读不到会话 ⇒ 由 `chatReadSessionNF` 照既有退码表收（8/2）。
+	c := newClient()
+	if hostPin != "" && !inv.hasFlag("--new") {
+		se, rc := chatReadSessionNF(inv, c, sid, stderr, exitCodeOf("usage"))
+		if rc != exitOK {
+			return rc
+		}
+		if m := strings.TrimSpace(cell(se["model"])); m != "" {
+			if rc := chatSendHostModelGate(inv, stderr, hostPin, m); rc != exitOK {
+				return rc
+			}
+		}
+	}
 	imgs, rc := chatImagesToDataURLs(inv, inv.flagVals("--images"), stderr)
 	if rc != exitOK {
 		return rc
@@ -738,9 +783,14 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	if len(imgs) > 0 {
 		body["images"] = imgs
 	}
+	// ★ GAP-20261026-01：`--host` ⇒ 本轮随包带 `machine`（服务端只作用于本轮，不写会话记录）。
+	if hostPin != "" {
+		body["machine"] = hostPin
+		fmt.Fprintf(stderr, "%s: 本轮钉机 %s（`--host`：只走该机；该机没装目标模型时网关 fail-closed 点名，不换机）\n",
+			progName, hostPin)
+	}
 	bb, _ := json.Marshal(body)
 
-	c := newClient()
 	turn, rc := chatPostTurn(inv, c, sid, string(bb), streaming, markdown, stdout, stderr)
 	// ★ `O-17`：`turn != nil` 而 `rc != exitOK` ⇒ **服务端报 `done{interrupted:true}` 而本端没按过停**那一档
 	//   （见 `chatPostTurn` 里的 `O-17` 分支）：结果面照出（包封 / 正文 ＋ `interrupted:"true"`），退码按它收
@@ -827,7 +877,10 @@ func chatPostTurn(inv *invocation, c *client, sid, body string, streaming, markd
 					resp.StatusCode, extra, firstLine(strings.TrimSpace(string(raw)))), rc)
 		}
 		defer resp.Body.Close()
-		turn, err := chatReadSSE(resp.Body, streaming, markdown, stdout, stderr)
+		// ★ GAP-20261026-02：`--progress` ⇒ 每轮 / 每工具调用一行**实时**写 stderr（无缓冲）
+		//   ⇒ 墙钟到点 rc=11 进程被杀之后，最后一步仍在终端上；不给旗标 ⇒ sink 为 nil，读法不变。
+		turn, err := chatReadSSEProg(resp.Body, streaming, markdown, stdout, stderr,
+			newChatProgressSink(inv.hasFlag("--progress"), stderr))
 		if err != nil {
 			return nil, chatReportErr(inv, stderr, "blocked", "stream_truncated",
 				fmt.Sprintf("读 /send 的事件流中断：%v ⇒ 不给结论（退码 8）", err), exitCodeOf("blocked"))
@@ -868,7 +921,16 @@ var chatStreamClient = &http.Client{}
 // ★ 分帧口径写死（照 SSE 规范与 §7.1）：**空行结束一帧**；帧内**全部** `data:` 行按 `\n` 拼接
 // （服务端现读每帧只写一行，但客户端**必须**按规范收全 —— ✗ 只取第一行）。
 func chatReadSSE(r io.Reader, streaming, markdown bool, stdout, stderr io.Writer) (*chatTurn, error) {
-	turn := &chatTurn{}
+	return chatReadSSEProg(r, streaming, markdown, stdout, stderr, nil)
+}
+
+// chatReadSSEProg —— 同一条读法 ＋ 一个可选的进度面（`--progress` · GAP-20261026-02）。
+//
+// ★ 多出来的只有 `prog`：分帧、事件语义、`turn` 归并**一字不动**（✗ 不改落库语义）；
+//
+//	`prog == nil` ⇒ 与 `chatReadSSE` 完全同一条路（✗ 不另开第二条读法）。
+func chatReadSSEProg(r io.Reader, streaming, markdown bool, stdout, stderr io.Writer, prog *chatProgressSink) (*chatTurn, error) {
+	turn := &chatTurn{prog: prog}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	evName := ""
@@ -946,10 +1008,17 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 		if v, ok := o["interrupted"]; ok && chatTruthy(cell(v)) {
 			turn.Interrupted = true
 		}
+	case "round", "hb":
+		// ★ GAP-20261026-02：轮次边界（`round`）与服务端心跳（`hb`）—— 只在 `--progress` 档成行；
+		//   ✗ 不进 `turn.Tools`（它们不是工具调用 —— 旧代码当「未登记事件」塞进 `--json tool_calls`，是噪音）。
+		turn.prog.line(evName, o)
 	case "tool_start":
 		turn.Tools = append(turn.Tools, `{"name":`+jstr(cell(o["name"]))+`,"status":"start"}`)
+		// ★ GAP-20261026-02：`--progress` 档每个工具调用**开始**一行（nil sink ⇒ 空操作）。
+		turn.prog.line(evName, o)
 	case "tool":
 		turn.Tools = append(turn.Tools, chatToolCallJSON(o))
+		turn.prog.line(evName, o)
 	case "tool_ping", "compacting", "compact_done", "retry", "retry_done", "loop_hint", "resume", "checkpoint_failed":
 		// ★ 这九类**首版只在人面报一行进度**（§7.3/§8.2 的进度面）：正文只由 `delta{output}` 组装。
 		//   ★ 与「未消费事件必须显式登记」（§7.10 第 4 条）同一方向：**列名在此**，✗ 不落 `_ => {}` 静默。
@@ -1578,6 +1647,113 @@ func chatModelResidentOf(c *client, machine, model string, hosts []string) (bool
 		}
 	}
 	return false, "", true
+}
+
+// chatSendHostCheck —— `chat send --host <机名>` 的**写前**校验（只读路由表 · 零请求 · 零副作用）。
+//
+// 缺口 GAP-20261026-01 的病：`--model` 跨机同名模型时被路由到**没装它的那台**，
+// 上游吐 502、还不点名是哪台。⇒ 钉机这件事必须在**发请求之前**用路由表判掉，三格：
+//
+//	① 机名不在路由表声明的机群里（`fleet:` 键 ∪ `models:` 候选 host）⇒ known=false（调用方退 2，点名机群）
+//	② 机名在、模型不在该机的候选里 ⇒ ok=false + canon（调用方退 1，点名该机 + 列出**确有它的机器**）
+//	③ 机名在、模型也在 ⇒ ok=true
+//
+// ★ 返回 err 只表示「路由表读不到 / 解析不了」—— 调用方一律退 8（不给结论），
+// ✗ 不把「读不到」写成「没装」（那会把一次读盘失败变成一次拒发）。
+// ★ 模型名不在表里（或为空）⇒ 本函数不敢下「没装」的结论 ⇒ ok=true（交给网关 fail-closed 点名）。
+// ★ **本函数绝不换机**：给了 `--host` 就是钉住那台。网关侧同口径（`route_pin_model_unavailable`
+// fail-closed，见 core/internal/gateway/route_pin.go）—— 只有人显式改 `--host` 才换机。
+func chatSendHostCheck(host, model string) (known, ok bool, canon string, hostsWith, knownHosts []string, err error) {
+	data, rerr := os.ReadFile(chatModelFleetPath())
+	if rerr != nil {
+		return false, false, "", nil, nil, rerr
+	}
+	cfg, perr := config.ParseFleetConfig(data)
+	if perr != nil {
+		return false, false, "", nil, nil, perr
+	}
+	seen := map[string]bool{}
+	add := func(h string) {
+		h = strings.TrimSpace(h)
+		if h != "" && !seen[h] {
+			seen[h] = true
+			knownHosts = append(knownHosts, h)
+		}
+	}
+	for h := range cfg.Fleet {
+		add(h)
+	}
+	// ★ 机群 = `fleet:` 键 ∪ **全部** `models:` 候选 host —— 只按 `fleet:` 算会把
+	// 只在 models: 里出现的机名误判成「不存在」（实测：models-only 路由表 ⇒ 已知机群空）。
+	for _, cands := range cfg.Models {
+		for _, cand := range cands {
+			add(cand.Host)
+		}
+	}
+	canon = strings.TrimSpace(model)
+	if canon != "" {
+		if c := strings.TrimSpace(cfg.Aliases[canon]); c != "" {
+			canon = c
+		}
+	}
+	onHost := false
+	for _, m := range []string{canon, strings.TrimSpace(model)} {
+		cands := cfg.Models[m]
+		if len(cands) == 0 {
+			continue
+		}
+		canon = m
+		with := map[string]bool{}
+		for _, cand := range cands {
+			h := strings.TrimSpace(cand.Host)
+			add(h)
+			if h == "" || with[h] {
+				continue
+			}
+			with[h] = true
+			hostsWith = append(hostsWith, h)
+			if h == host {
+				onHost = true
+			}
+		}
+		break
+	}
+	sort.Strings(knownHosts)
+	sort.Strings(hostsWith)
+	if !seen[host] {
+		return false, false, canon, hostsWith, knownHosts, nil
+	}
+	if canon == "" || len(hostsWith) == 0 {
+		return true, true, canon, hostsWith, knownHosts, nil // 核不了 ⇒ 不判「没装」
+	}
+	if onHost {
+		return true, true, canon, hostsWith, knownHosts, nil
+	}
+	return true, false, canon, hostsWith, knownHosts, nil
+}
+
+// chatSendHostModelGate —— `--host` ＋ 模型名的**唯一**判词出口（`--new` 与续话两条路共用）。
+//
+// 退码：表读不到 ⇒ 8（不给结论）· 该机没装 ⇒ 1（点名机器与模型，并列出确有它的机器）。
+// ★ 文案里逐字写「不静默换机」—— 让脚本也能一眼认出这不是路由噪音。
+func chatSendHostModelGate(inv *invocation, stderr io.Writer, host, model string) int {
+	_, ok, canon, hostsWith, _, herr := chatSendHostCheck(host, model)
+	if herr != nil {
+		return chatReportErr(inv, stderr, "blocked", "fleet_unreadable",
+			fmt.Sprintf("`--host %s` 要先读路由表 %s 核「该机装没装 %q」，读不到（%v）⇒ 不敢发（退码 8 · 一个请求都没发）",
+				host, chatModelFleetPath(), model, herr), exitCodeOf("blocked"))
+	}
+	if ok {
+		return exitOK
+	}
+	msg := fmt.Sprintf("`--host %s`：模型 %q 在这台上**没有装载**（路由表 models: 里 %s 不是它的候选机）", host, canon, host)
+	if len(hostsWith) > 0 {
+		msg += fmt.Sprintf("；装载它的机器：%s（要换机请显式改 `--host`）", strings.Join(hostsWith, ", "))
+	} else {
+		msg += "；路由表里没有任何机器声明它（看 `zerg model ls`）"
+	}
+	msg += " ⇒ ✗ 不静默换机（本轮一个请求都没发）"
+	return chatReportErr(inv, stderr, "failed", "host_model_unavailable", msg, exitCodeOf("failed"))
 }
 
 // chatModelTimeCell —— 会话时间戳 → RFC3339（服务端给的是 float 秒；✗ 只认 int 的旧格式化会原样吐小数）。
@@ -2958,6 +3134,11 @@ func chatNewSessionCall(inv *invocation, stderr io.Writer, label string) (string
 	body := map[string]any{"source": chatSourceCLI}
 	if v := strings.TrimSpace(inv.modelWant); v != "" {
 		body["model"] = v
+	}
+	// ★ GAP-20261026-01：`chat send --new --host <机>` —— 建会话那一刻就把机器写上
+	//   （与 `chat new --machine` 同一个请求体字段；之后每轮转发都带 `X-Zerg-Machine`）。
+	if v := strings.TrimSpace(inv.flagVal("--host")); v != "" {
+		body["machine"] = v
 	}
 	b, _ := json.Marshal(body)
 	var resp jsonObj

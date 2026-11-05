@@ -73,6 +73,110 @@ func (m *Manager) adoptLedgerResidentLocked(name string) *subproc {
 	return sp
 }
 
+// adoptForgottenResidentLocked —— 账本里**记过这个名字**、但那条记录已经过期
+// （pid 换了 / 端口变了，乃至已被巡检判 vanished），而端口池里确有一枚进程加载的正是
+// 「这个名字 → 蛋 → 主权重」解析出的那份权重 ⇒ 认它。
+//
+// # 为什么还要这一手（真机 · 2026-11-05 · Mr2109）
+//
+// `example-35b-v2-1.5-9b` 的账停在 pid=29748/port=9401（已 vanished），而池里 pid=16828 正加载
+// `~/models/example-35b-v2-1.5-9B/example-35b-v2-1.5-9B-Q5_K_M.gguf` 听 9400。记录的那一枚没了、
+// 真的那一枚还在 ⇒ 只看记录里的 pid 就核不到，`model stop` 回 not_resident，主控遂报
+// 「已在此状态（未装载）」—— 对正在跑的进程说了假话（GAP-20261105-01 的下半）。
+//
+// # 门槛（与 adoptLedgerResidentLocked 同一档证据，另加三条）
+//
+//	① 账本里**有**该名字的记录，且不是 `released`（released = 人按的停，绝不复活）；
+//	② 池内（portPoolBounds —— 与 findFreePort 同一区间）只有**一个** pid 的 argv `-m`
+//	   逐字指向该名字解析出的权重（零枚/多枚 ⇒ 不判，宁可不认）；
+//	③ 该 pid 的 argv `--port` 若写了，必须与它真在听的端口一致；
+//	④ 该 pid 不得已被本端以**别的名字**托管（否则重复记账、误停别人名下的卵）。
+//
+// 任何一条不齐 ⇒ nil（UnloadBy 保持 not_resident；红线②：端口上有个 llama-server
+// 不等于它是我们的那一枚）。本函数**只识别、不动手** —— 动手仍在 UnloadBy 的唯一收口
+// evictSubprocLocked → stopByPID。
+func (m *Manager) adoptForgottenResidentLocked(name string) *subproc {
+	if m == nil || residencyDisabled() {
+		return nil
+	}
+	m.resMu.Lock()
+	m.residencyLoadLocked()
+	rec := m.residency[name]
+	m.resMu.Unlock()
+	if rec == nil || rec.State == ResidencyStateReleased {
+		return nil
+	}
+	entry, ok := m.registry.Get(name)
+	if !ok || entry == nil {
+		return nil
+	}
+	weight, eggDir, _, werr := resolveStartWeight(name, entry)
+	if werr != nil {
+		log.Printf("[backend] 找回在跑者跳过 %s：权重解析不出（%v）", name, werr)
+		return nil
+	}
+	lo, hi := portPoolBounds()
+	listeners, lerr := listenerPIDsInRangeFn(lo, hi)
+	if lerr != nil {
+		log.Printf("[backend] 找回在跑者跳过 %s：读端口区间 %d-%d 失败（%v）", name, lo, hi, lerr)
+		return nil
+	}
+	managedBy := map[int]string{}
+	for other, sp := range m.procs {
+		if sp == nil {
+			continue
+		}
+		if pid := enginePIDOf(sp); pid > 0 {
+			managedBy[pid] = other
+		}
+	}
+	type hit struct{ pid, port int }
+	var hits []hit
+	for pid, port := range listeners {
+		if pid <= 0 || port <= 0 {
+			continue // -1 = 同 pid 多端口，证据不唯一
+		}
+		if other, taken := managedBy[pid]; taken && other != name {
+			continue
+		}
+		argv, aerr := readProcessArgvFn(pid)
+		if aerr != nil {
+			continue
+		}
+		actual, hasArg := modelArgValue(argv)
+		switch {
+		case hasArg:
+			if !sameWeightPath(actual, weight) {
+				continue
+			}
+		case eggDir != "":
+			if !argvPointsAt(argv, eggDir) {
+				continue
+			}
+		default:
+			continue
+		}
+		if p, ok := portArgValue(argv); ok && p != port {
+			continue
+		}
+		hits = append(hits, hit{pid, port})
+	}
+	if len(hits) != 1 {
+		log.Printf("[backend] 找回在跑者跳过 %s：池内 %d-%d 权重身份命中 %d 枚（要恰好 1 枚才认）", name, lo, hi, len(hits))
+		return nil
+	}
+	log.Printf("[backend] 找回在跑者：%s pid=%d port=%d 权重=%s（账本记录 state=%s，pid/端口已过期但权重身份逐字对上 ⇒ 恢复托管，可被 stop 收走）",
+		name, hits[0].pid, hits[0].port, weight, rec.State)
+	return &subproc{
+		model:     name,
+		entry:     entry,
+		port:      hits[0].port,
+		enginePID: hits[0].pid, // 无 exec.Cmd 句柄 ⇒ 停机走 enginePID 分支（见 stopSubproc）
+		state:     StateReady,
+		lastUsed:  time.Now(),
+	}
+}
+
 // stopByPID 对「没有 exec.Cmd 句柄」的托管进程（账本接管项）执行引擎定义的停机计划。
 func (m *Manager) stopByPID(pid int, entry *registry.ModelEntry) {
 	if pid <= 0 {

@@ -1445,13 +1445,12 @@ func (m *Manager) waitForReady(sp *subproc) error {
 // EnvPortPool 子端专用端口区间（如 "9400-9999"）。未设置时用默认 9000-9999。
 const EnvPortPool = "ZERG_PORT_POOL"
 
-// findFreePort 分配空闲端口。
+// portPoolBounds 返回本端可分配端口区间（`ZERG_PORT_POOL`，缺省 9000-9999）。
 //
-// 可用 ZERG_PORT_POOL="9400-9999" 把子端完全隔离到专用区间。
-// （baseline 声明端口的那道排除已随 P4 退场清理删除——卵之外无引擎后不存在
-// "手工服务的坑"，附录 C·C8。）
-func (m *Manager) findFreePort() int {
-	lo, hi := 9000, 9999
+// 分配（findFreePort）与「按权重身份找回在跑的那一枚」（adoptForgottenResidentLocked）
+// 必须看**同一个区间**：两处各解析一遍必然漂移，找回面就会去错地方找。
+func portPoolBounds() (lo, hi int) {
+	lo, hi = 9000, 9999
 	if v := strings.TrimSpace(os.Getenv(EnvPortPool)); v != "" {
 		if a, b, ok := strings.Cut(v, "-"); ok {
 			if n1, err1 := strconv.Atoi(strings.TrimSpace(a)); err1 == nil {
@@ -1461,6 +1460,16 @@ func (m *Manager) findFreePort() int {
 			}
 		}
 	}
+	return lo, hi
+}
+
+// findFreePort 分配空闲端口。
+//
+// 可用 ZERG_PORT_POOL="9400-9999" 把子端完全隔离到专用区间。
+// （baseline 声明端口的那道排除已随 P4 退场清理删除——卵之外无引擎后不存在
+// "手工服务的坑"，附录 C·C8。）
+func (m *Manager) findFreePort() int {
+	lo, hi := portPoolBounds()
 	for port := lo; port <= hi; port++ {
 		// 跳过已被本管理器其他模型占用的端口
 		taken := false

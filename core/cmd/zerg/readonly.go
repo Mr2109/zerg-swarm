@@ -289,14 +289,15 @@ func cmdAgentLs(inv *invocation, stdout, stderr io.Writer) int {
 	//   `gpu_used_gb`/`backend_rss_gb`/`gpu_temp_c` 六格）⇒ `--json <那六格>`「公告却不产出」
 	//   （更早的制品里还有「退 2 且列在同一条合法字段里」的自相矛盾）。真源 = `/api/fleet/status`
 	//   的机器载荷（`store.FleetSnapshot` 逐键如实透出这 16 格）⇒ 投影补到登记面。
-	//   只落**载荷真有的**键：无值整键不出现（与出口 `marshalObjectRegistered` 同一条纪律）。
+	//   只落**载荷真有的**键；本行没有的格交给出口 ⇒ `--json` 写裸 `null`（键恒在、值 null ·
+	//   另有一行 stderr 缺值告警 —— `GAP-20261029-06`：缺键不许静默消失）。
 	fields := fieldListOf(inv.path)
 	rows := []map[string]string{}
 	missing := []string{}
 	for _, n := range names {
 		o := asObj(ms[n])
 		if o == nil {
-			// 名册有、心跳无 ⇒ 补一行（只有能证实的格；其余整键缺席 —— `--json` 侧自动略键）。
+			// 名册有、心跳无 ⇒ 补一行（只有能证实的格；其余格由出口写 `null` —— 键在、值 null，✗ 整键省略）。
 			rows = append(rows, agentNoHeartbeatRow(n))
 			missing = append(missing, n)
 			continue

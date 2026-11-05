@@ -21,6 +21,11 @@
 // `--vet` ⇒ 跑 `go vet`（含类型面），默认 ⇒ 跑 `go build -o /dev/null`（要**真编**那一条）。
 //
 // rc：0 类型面过 · 2 编译 / 类型不过 · 8 前置缺（读不到 ⇒ 不给结论）。
+//
+// ★ GAP-20261029-14：`--syntax` 档的目标两种形态都收 —— `--pkg core/cmd/zerg`（仓根相对 ·
+// 模块随首段选）与 `--pkg ./cmd/zerg`（core 模块相对 · 旧形态）；`--file` 按件所在目录选模块
+// （`core/…` 与 `agent/…` 都编）。归一在入口一次做完 ⇒ 不再有「包路写对了却 stat 不到」的假红。
+// 仍是只读：go 制品丢 /dev/null、零仓内件、不进危险档（安全等级不变）。
 // 本命令**只读**（零写盘、零副作用 · 不进危险档清单）。
 //
 // ★ 边界（照实说）：本件由 lane R3 落；**命令树登记在 main.go（R1 独占）** ⇒ 登记前本命令
@@ -97,60 +102,66 @@ func cmdDevCheck(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %s\n", progName, why)
 		return exitUsage
 	}
-	// ④ 仓根 / core 模块（读不到 ⇒ 8 · 不猜）。
+	// ④ 仓根（读不到 ⇒ 8 · 不猜）。模块根（core / agent）见 ⑥ —— 目标定下哪些模块再逐个现读。
 	root := repoRoot()
 	if root == "" {
 		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 不给结论（退码 8）\n", progName)
 		return exitBlocked
 	}
-	coreDir := filepath.Join(root, "core")
-	if st, err := os.Stat(filepath.Join(coreDir, "go.mod")); err != nil || st.IsDir() {
-		inv.setErr("blocked", "core_module_absent", "core/ 模块不在盘上")
-		fmt.Fprintf(stderr, "%s: core/go.mod 不在盘上（%s）⇒ 不给结论（退码 8 · 不猜）\n", progName, coreDir)
-		return exitBlocked
-	}
-	// ⑤ 目标 → 包清单：`--file` 收**仓内相对**路径（要先剥掉 `core/` 模块前缀 —— `go` 的包路
-	//    是相对 `core/` 模块根，不是相对仓根）；`--pkg` 收**模块相对**包路（如 `./cmd/zerg`）。
-	//    去重保序；不在 `core/` 模块下的件 ⇒ 2（类型面只对 core 模块里的 Go 源）。
-	var list []string
+	// ⑤ 目标 → (模块根, go 包实参)。GAP-20261029-14 收掉的两种**假红**形态：
+	//      `--pkg core/cmd/zerg`   照旧按 core 模块相对拼 ⇒ `core/core/cmd/zerg` ⇒ 只 stat 不到
+	//                              ⇒ 包路写对了却判「类型面不过」（与真编不过不可分辨）
+	//      `--file agent/…/x.go`   只认 core 模块 ⇒ 半仓的件连编都编不了
+	//    ⇒ 包先归一成 (模块, 包实参)：首段是 `core` / `agent` 的按**仓根相对**选模块，
+	//    否则按 core 模块相对（旧形态 `./cmd/zerg` / `cmd/zerg` 逐字不变）；件按所在目录选模块。
+	//    拒执全在白名单里做完 ⇒ 越界目标零子进程、零输出、退码 2。
+	var targets []devCheckTarget
 	seen := map[string]bool{}
-	addPkg := func(p string) {
-		p = filepath.ToSlash(p)
-		p = strings.TrimPrefix(p, "./")
-		p = strings.Trim(p, "/")
-		if p == "" {
-			p = "."
+	addTarget := func(tr devCheckTargetTry) bool {
+		if tr.bad != devCheckBadNone {
+			devCheckSetTargetErr(inv, stderr, tr.bad, tr.why)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, tr.why)
+			fmt.Fprintf(stderr, "  目标只收 `core/…` 与 `agent/…` 两个模块里的**具体 Go 包**（例：--pkg core/cmd/zerg · --file agent/internal/backend/manager.go）⇒ 退码 2\n")
+			return false
 		}
-		pkg := "./" + p
-		if !seen[pkg] {
-			seen[pkg] = true
-			list = append(list, pkg)
+		key := tr.modDir + "\x00" + tr.pkgArg
+		if seen[key] {
+			return true
 		}
+		seen[key] = true
+		label := tr.modDir
+		if rel := strings.TrimPrefix(tr.pkgArg, "./"); rel != "." {
+			label = tr.modDir + "/" + rel
+		}
+		targets = append(targets, devCheckTarget{modDir: tr.modDir, pkgArg: tr.pkgArg, label: label})
+		return true
 	}
 	for _, f := range files {
-		if !strings.HasSuffix(f, ".go") {
-			inv.setErr("usage", "not_go_file", "只收 .go 件")
-			fmt.Fprintf(stderr, "%s: `--file %s` 不是 `.go` 件 —— 类型面只对 Go 源（别的面另有它的门）\n", progName, f)
+		if !addTarget(devCheckSyntaxFileTarget(f)) {
 			return exitUsage
 		}
-		dir := filepath.ToSlash(filepath.Dir(f))
-		switch {
-		case dir == "core":
-			dir = "."
-		case strings.HasPrefix(dir, "core/"):
-			dir = strings.TrimPrefix(dir, "core/")
-		default:
-			inv.setErr("usage", "file_outside_core_module", "件不在 core 模块下")
-			fmt.Fprintf(stderr, "%s: `--file %s` 不在 `core/` 模块下（本命令编的是 core 模块的 Go 包 —— 别的模块另有它的门）⇒ 退码 2\n", progName, f)
-			return exitUsage
-		}
-		addPkg(dir)
 	}
 	for _, p := range pkgs {
-		addPkg(p)
+		if !addTarget(devCheckSyntaxPkgTarget(p)) {
+			return exitUsage
+		}
 	}
-	// ⑥ 编译 / vet 模式（默认 go build -o /dev/null —— 要「真编」那一条）。
+	// ⑥ 模块根：目标用到的模块逐个现读 `go.mod`（读不到 ⇒ 8 · 不猜）。
+	modAbs := map[string]string{}
+	for _, t := range targets {
+		if _, ok := modAbs[t.modDir]; ok {
+			continue
+		}
+		abs := filepath.Join(root, t.modDir)
+		if st, err := os.Stat(filepath.Join(abs, "go.mod")); err != nil || st.IsDir() {
+			inv.setErr("blocked", "core_module_absent", "模块根的 go.mod 不在")
+			fmt.Fprintf(stderr, "%s: `%s/go.mod` 不在盘上（%s）⇒ 不给结论（退码 8 · 不猜模块根）\n", progName, t.modDir, abs)
+			return exitBlocked
+		}
+		modAbs[t.modDir] = abs
+	}
+	// ⑦ 编译 / vet 模式（默认 go build -o /dev/null —— 要「真编」那一条）。
 	mode, argv0 := "build", []string{"build", "-mod=mod", "-o", os.DevNull}
 	if inv.hasFlag("--vet") {
 		mode, argv0 = "vet", []string{"vet", "-mod=mod"}
@@ -158,14 +169,14 @@ func cmdDevCheck(inv *invocation, stdout, stderr io.Writer) int {
 
 	rows := []map[string]string{}
 	failed := 0
-	for _, pkg := range list {
-		rc, say := devCheckRun(coreDir, argv0, pkg)
+	for _, t := range targets {
+		rc, say := devCheckRun(modAbs[t.modDir], argv0, t.pkgArg)
 		ok := rc == 0
 		if !ok {
 			failed++
 		}
 		rows = append(rows, map[string]string{
-			"pkg": pkg, "mode": mode,
+			"pkg": t.label, "mode": mode,
 			"rc": fmt.Sprintf("%d", rc), "ok": fmt.Sprintf("%t", ok), "say": say,
 		})
 	}
@@ -186,11 +197,11 @@ func cmdDevCheck(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 	if failed > 0 {
-		inv.setErr("usage", "type_face_failed", fmt.Sprintf("%d/%d 个包类型面不过", failed, len(list)))
-		fmt.Fprintf(stderr, "%s: 类型面**不过** —— %d/%d 个包没过（编译 / vet 判决见上 · 原样转出，不润色）⇒ 退码 2\n", progName, failed, len(list))
+		inv.setErr("usage", "type_face_failed", fmt.Sprintf("%d/%d 个包类型面不过", failed, len(targets)))
+		fmt.Fprintf(stderr, "%s: 类型面**不过** —— %d/%d 个包没过（编译 / vet 判决见上 · 原样转出，不润色）⇒ 退码 2\n", progName, failed, len(targets))
 		return exitUsage
 	}
-	fmt.Fprintf(stderr, "%s: 类型面**过** —— %d 个包（mode=%s · 制品丢 /dev/null · 零制品 · GAP-20260927-377）\n", progName, len(list), mode)
+	fmt.Fprintf(stderr, "%s: 类型面**过** —— %d 个包（mode=%s · 制品丢 /dev/null · 零制品 · GAP-20260927-377 · GAP-20261029-14）\n", progName, len(targets), mode)
 	return exitOK
 }
 
@@ -231,6 +242,131 @@ func firstNonEmptyLine(s string) string {
 		}
 	}
 	return ""
+}
+
+// ---- `--syntax` 档的目标归一（GAP-20261029-14）------------------------------------------
+//
+// 为什么要归一：`go build` / `go vet` 的包实参**相对模块根**，而派单、缺口账、`--file` 一律写
+// **仓根相对**路径 ⇒ 两种口径必须在入口一次对齐。否则失败的不是判决、是路径：
+// `--pkg core/cmd/zerg` 照旧拼成 core 模块相对的 `./core/cmd/zerg`，go 只会 stat 不到，
+// 于是「包路写对了却判类型面不过」（假红 · 与「真编不过」不可分辨 —— 这种绿/红都没有信息量）。
+
+// devCheckTarget —— `--syntax` 档的一个编译目标。
+type devCheckTarget struct {
+	modDir string // 模块根（仓根相对：core / agent）
+	pkgArg string // 交给 go 的包实参（相对该模块根：`./x` / `.`）
+	label  string // 人面 / 机器面的标签（仓根相对：`core/x`）
+}
+
+// 目标不合格的类别。★ detail 的登记面只认 `setErr(kind, <字面量>, msg)` 的第二参**字面量**：
+// 经一个变量转手就扫不到（门⑤ 会把「已登记值现读消失」判红）⇒ 类别在这里定，字面量留在调用点。
+const (
+	devCheckBadNone = iota
+	devCheckBadFileEmpty
+	devCheckBadFileNotGo
+	devCheckBadFileOutside
+	devCheckBadPkgEmpty
+	devCheckBadPkg
+)
+
+// devCheckTargetTry —— 归一结果：bad≠None ⇒ 拒执（why 给人话，modDir / pkgArg 无意义）。
+type devCheckTargetTry struct {
+	modDir string
+	pkgArg string
+	why    string
+	bad    int
+}
+
+// devCheckSetTargetErr —— 类别 ⇒ setErr（第二参**逐案给字面量**，登记面才扫得到）。
+func devCheckSetTargetErr(inv *invocation, stderr io.Writer, bad int, why string) {
+	switch bad {
+	case devCheckBadFileEmpty:
+		inv.setErr("usage", "bad_file_path", why)
+	case devCheckBadFileNotGo:
+		inv.setErr("usage", "not_go_file", why)
+	case devCheckBadFileOutside:
+		inv.setErr("usage", "file_outside_core_module", why)
+	case devCheckBadPkgEmpty:
+		inv.setErr("usage", "missing_target", why)
+	default:
+		inv.setErr("usage", "pkg_out_of_whitelist", why)
+	}
+}
+
+// devCheckSyntaxModules —— `--syntax` 档认的两个模块（与 `--test` 档同一白名单）。
+var devCheckSyntaxModules = []string{"core", "agent"}
+
+// devCheckSyntaxModOf —— 首段是不是模块名（是 ⇒ 仓根相对形态）。
+func devCheckSyntaxModOf(seg string) bool {
+	for _, m := range devCheckSyntaxModules {
+		if seg == m {
+			return true
+		}
+	}
+	return false
+}
+
+// devCheckSyntaxPkgTarget —— `--pkg` 归一成 (模块根, 包实参, 拒执类别)。
+// 白名单判在**任何盘面 / 子进程动作之前**（拒执不该有副作用）。
+func devCheckSyntaxPkgTarget(raw string) devCheckTargetTry {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return devCheckTargetTry{bad: devCheckBadPkgEmpty, why: "`--pkg` 给了空值"}
+	}
+	if strings.Contains(p, "...") {
+		return devCheckTargetTry{bad: devCheckBadPkg, why: fmt.Sprintf("包 %q 含 `...` 通配 —— 本档不收全模块通配（要给具体子包，例：--pkg core/cmd/zerg）", raw)}
+	}
+	if strings.ContainsAny(p, "*?[") || strings.ContainsAny(p, " \t") {
+		return devCheckTargetTry{bad: devCheckBadPkg, why: fmt.Sprintf("包 %q 含通配符或空白 —— 只收具体包路", raw)}
+	}
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "~") {
+		return devCheckTargetTry{bad: devCheckBadPkg, why: fmt.Sprintf("包 %q 是绝对路径 —— 只收仓根相对（`core/…` / `agent/…`）或 core 模块相对（`./cmd/zerg`）", raw)}
+	}
+	segs := []string{}
+	for _, seg := range strings.Split(filepath.ToSlash(p), "/") {
+		switch seg {
+		case "", ".":
+			continue
+		case "..":
+			return devCheckTargetTry{bad: devCheckBadPkg, why: fmt.Sprintf("包 %q 含 `..` —— 不许穿越到模块 / 仓之外", raw)}
+		}
+		segs = append(segs, seg)
+	}
+	if len(segs) == 0 {
+		return devCheckTargetTry{bad: devCheckBadPkg, why: fmt.Sprintf("包 %q 指到仓根本身 —— 要给 `core/…` 或 `agent/…` 下的**具体子包**", raw)}
+	}
+	if devCheckSyntaxModOf(segs[0]) {
+		if len(segs) == 1 {
+			return devCheckTargetTry{bad: devCheckBadPkg, why: fmt.Sprintf("包 %q 是模块根 —— 那等于编整个 `%s` 模块（单包请给 `%s/<子包>`）", raw, segs[0], segs[0])}
+		}
+		return devCheckTargetTry{modDir: segs[0], pkgArg: "./" + strings.Join(segs[1:], "/")}
+	}
+	// 旧形态（`./cmd/zerg` / `cmd/zerg`）= core 模块相对 ⇒ 逐字保持（既有派单 / 脚本不必改口）。
+	return devCheckTargetTry{modDir: "core", pkgArg: "./" + strings.Join(segs, "/")}
+}
+
+// devCheckSyntaxFileTarget —— `--file <仓内相对 .go 件>` 归一成 (模块根, 包实参, 拒执类别)。
+// 包的粒度 = 该件所在目录（与 go 的包模型一致）：改一件就编它那一包。
+func devCheckSyntaxFileTarget(raw string) devCheckTargetTry {
+	f := filepath.ToSlash(strings.TrimSpace(raw))
+	if f == "" {
+		return devCheckTargetTry{bad: devCheckBadFileEmpty, why: "`--file` 给了空值（件名不许为空）"}
+	}
+	if !strings.HasSuffix(f, ".go") {
+		return devCheckTargetTry{bad: devCheckBadFileNotGo, why: fmt.Sprintf("`--file %s` 不是 `.go` 件 —— 类型面只对 Go 源（别的面另有它的门）", raw)}
+	}
+	dir := filepath.ToSlash(filepath.Dir(f))
+	for _, m := range devCheckSyntaxModules {
+		if dir != m && !strings.HasPrefix(dir, m+"/") {
+			continue
+		}
+		rest := strings.Trim(strings.TrimPrefix(dir, m), "/")
+		if rest == "" || rest == "." {
+			return devCheckTargetTry{modDir: m, pkgArg: "."}
+		}
+		return devCheckTargetTry{modDir: m, pkgArg: "./" + rest}
+	}
+	return devCheckTargetTry{bad: devCheckBadFileOutside, why: fmt.Sprintf("`--file %s` 不在 `core/` 或 `agent/` 模块下 —— 本命令只编这两个模块的 Go 包（别的模块另有它的门）", raw)}
 }
 
 // ---- `--test` 档：按「包 + 正则」跑 go test（**快验口** · 不是门的替身）----------------

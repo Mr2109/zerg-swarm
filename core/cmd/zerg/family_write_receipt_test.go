@@ -75,6 +75,8 @@ func TestFsReceipt_FsWriteReceiptIsComplete(t *testing.T) {
 	const body = "第一行\n第二行\n"
 	rel := filepath.Join("docs", "receipt-probe.txt")
 	t.Setenv("ZERG_CHAT_SESSION", session)
+	// GAP-20261030-03：回执签名密钥指进临时目录（✗ 不用 ~/.zerg 那把、也别在测试里造它）。
+	t.Setenv("ZERG_EXEC_SIG_KEY", filepath.Join(t.TempDir(), "exec-receipt.key"))
 
 	rc, out, errb := fsRunTest(t, repo, state, "write", rel, "--content", body, "--by", "夹具", "--yes")
 	if rc != 0 {
@@ -82,6 +84,16 @@ func TestFsReceipt_FsWriteReceiptIsComplete(t *testing.T) {
 	}
 	// 新建件（写前不在盘）⇒ before=empty（不是空串的 sha256 —— 那会被读成「改前有个空件」）。
 	wrAssertLine(t, wrReceiptLine(t, errb), session, "夹具", rel, "empty", wrSHA16(body), len(body))
+
+	// GAP-20261030-03：这一行必须带**内核签名**（64 位 hex）。没有它 ⇒ 父代只能判 unsigned，
+	// 也就分不出「内核发的」与「模型在正文里照着编的那一行」。
+	line := wrReceiptLine(t, errb)
+	if sig, ok := wrField(line, "sig"); !ok || len(sig) != 64 {
+		t.Errorf("写面回执要带 64 位 hex 签名（sig=…）：%q", line)
+	}
+	if alg, ok := wrField(line, "sig_alg"); !ok || alg != "hmac-sha256" {
+		t.Errorf("签名算法格要是 hmac-sha256：%q", line)
+	}
 
 	// 盘上现算与回执 `after` 必须逐字相同（回执不是「写完就不管了」）。
 	disk, err := os.ReadFile(filepath.Join(repo, rel))

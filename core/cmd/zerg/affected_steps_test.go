@@ -193,6 +193,21 @@ func TestAffectedStepsStepShapes(t *testing.T) {
 	if !strings.Contains(out, "[警告]") || !strings.Contains(out, "不支持的元素形态") {
 		t.Fatalf("③ 非法元素必须点名告警（✗ 不静默）：%s", out)
 	}
+
+	// ④ 负控：对象**缺 `step` 键**（affects/3 若把键改名，同族回归）⇒ 不许静默 0 步，
+	// 必须点名「对象缺 `step` 键」并回退全量；rc 不翻转（只报告档）。
+	mNoKey := asTestWrite(t, filepath.Join(dir, "nokey.json"), base+
+		`"files":[{"pattern":"core/**","kind":"prefix","steps":[{"name":"a-step"},{"step":"b-step"}]}]}`)
+	rc, out, errs = asTestRun([]string{"--list", list, "--map", mNoKey, "--changed", chg})
+	if rc != 0 {
+		t.Fatalf("④ 缺 step 键期望 rc=0（告警不翻转 rc），实得 rc=%d（stderr=%s）", rc, errs)
+	}
+	if !strings.Contains(out, "对象缺 `step` 键") {
+		t.Fatalf("④ 缺 `step` 键必须点名（✗ 静默丢步）：%s", out)
+	}
+	if !strings.Contains(out, "受影响的步集：3 步") {
+		t.Fatalf("④ 读不出步名 ⇒ 本轮必须按全量 3 步（✗ 报少或 0 步 = 假绿）：%s", out)
+	}
 }
 
 // TestFilterRowsByWhere — GAP-20261102-07 判据：等值过滤按 AND 组合，未命中键的行被剔除。

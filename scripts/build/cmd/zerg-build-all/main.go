@@ -419,15 +419,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 		// 文档茧自带 Go 服务（**独立仓** `zerg-cocoon/文档/service`）：只构建不启动、只落 bin/、
 		// 绝不交叉编译（非 darwin-arm64 直接跳过）；<container-repo>不在 / 无 go ⇒ 打印原因后跳过，**不阻断**。
+		// ★ 2026-11-05（GAP-20261025-01 · 方案 A 补齐）：**茧件一律只在显式茧档编**。
+		//   病根同 UI 那条：兄弟仓有在途改动时，它的编译错会把整仓 `make build` 拖成 rc=1
+		//   —— 而它是**可选茧件**，不是本仓的构建前提。
+		//   ① 默认档（--with-cocoons 未给）⇒ **跳过并出声**（✗ 静默：下一个人要分得清「没编」与「没装」）；
+		//   ② 显式茧档 ⇒ 编不过时 rc 原样传出（fail-closed：要的是茧，缺了/坏了就是失败，✗ 降级成瘦件＝假绿）。
+		//   决策抽成纯函数 `cocoonDocsPlan`（四档逐格由 cocoons_test.go 的 TestCocoonDocsPlan 钉住）。
 		cocoonDir := filepath.Join(root, "..", "zerg-cocoon", "文档", "service")
-		if zgb.UnameOS() == "Darwin" && zgb.UnameArch() == "arm64" && zgb.DirExists(cocoonDir) && lookPath("go") {
-			fmt.Fprintln(stdout, "→ 文档茧自带服务 cocoon-docs-service（独立仓）")
+		if buildSvc, why := cocoonDocsPlan(withCocoons, zgb.UnameOS(), zgb.UnameArch(), cocoonDir, lookPath("go")); !buildSvc {
+			fmt.Fprintf(stdout, "→ 跳过 cocoon-docs-service（%s）\n", why)
+		} else {
+			fmt.Fprintln(stdout, "→ 文档茧自带服务 cocoon-docs-service（独立仓 · --with-cocoons 档）")
 			if rc := goBuild(cocoonDir,
 				[]string{"-trimpath", "-buildvcs=false", "-o", filepath.Join(root, "bin", "cocoon-docs-service"), "."}); rc != 0 {
+				fmt.Fprintln(stderr, "   本趟是 --with-cocoons 档（茧必须编进去）⇒ 不降级：把兄弟仓修好再来")
 				return rc
 			}
-		} else {
-			fmt.Fprintln(stdout, "→ 跳过 cocoon-docs-service（非 darwin-arm64 本机 / <container-repo>不在 / 无 go）")
 		}
 
 		// 茧壁 zerg-wall（批 2'.6）：**随卵分发**的沙箱外壳。委派 **Go 真身** `cmd/zerg-build`
@@ -956,4 +963,23 @@ func uiSlimManifest(s string) string {
 func lookPath(name string) bool {
 	_, err := exec.LookPath(name)
 	return err == nil
+}
+
+// cocoonDocsPlan 决定「文档茧自带服务」这趟编不编（纯函数 · 四档逐格由 TestCocoonDocsPlan 钉住）。
+// 返回 (编?, 出声短语)。跳过时短语**必非空** —— 跳过必须出声（✗ 静默：下一个人要分得清
+// 「没编」与「编了没装」）。显式茧档下真去编而编不过 ⇒ 调用方 fail-closed（本函数只管「编不编」）。
+// 口径（缺口 GAP-20261025-01）：茧件**只在显式茧档**编 —— 默认档即便兄弟仓完好也不编，
+// 因为它不是本仓的构建前提；兄弟仓有在途改动时它的编译错会拖死整仓 `make build`。
+func cocoonDocsPlan(withCocoons bool, osName, arch, dir string, hasGo bool) (bool, string) {
+	switch {
+	case !withCocoons:
+		return false, "本趟是默认档，不含茧 · 要它用 `make build-full` / `--with-cocoons`"
+	case osName != "Darwin" || arch != "arm64":
+		return false, "非 darwin-arm64 本机 · 茧件绝不交叉编译"
+	case !zgb.DirExists(dir):
+		return false, "<container-repo>不在：" + dir
+	case !hasGo:
+		return false, "PATH 里没有 go"
+	}
+	return true, ""
 }

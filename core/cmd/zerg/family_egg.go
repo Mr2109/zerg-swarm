@@ -47,6 +47,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -556,14 +557,183 @@ type eggInfoItem struct {
 	Row   map[string]string
 	Ident eggIdentity
 	Refs  []eggDeclRef
+	// Unregistered ★ 名册**没有**这枚蛋、却被模型配置引用（2026-11-04 事故形态）。
+	// `egg info` 的名册面必须把它**收录**进来 —— ✗ 不许因为名册里没有，就当「没人用」。
+	Unregistered bool
+}
+
+// ── 名册外却被模型配置引用（`GAP-20261104-03` 前半）──────────────────────────────────────
+//
+// 事故链（2026-11-04）：配置写 `ornith-1.5-35b.egg`（小写）、盘上/名册是 `Ornith-1.5-35B.egg`；
+// APFS 大小写不敏感 ⇒ 是**同一枚蛋**，但逐字比对认不出 ⇒ `egg info` 报「名册外 / 引用 0」
+// ⇒ 照名册清旧蛋把它删了 ⇒ `model start` 报 `egg_expand_failed` / 模型 503。
+// ⇒ 三个口径一起收口：
+//
+//	① 名字归并**大小写不敏感**（`eggModelConfigRefs` / `eggRosterGetFold` / `eggDiskFileByName`）；
+//	② 名册面**收录**「被引用但名册没登记」的蛋并点名引用者（`eggInfoRosterExtras`）；
+//	③ `gc` / `release` 删前对**被模型配置引用**的蛋拒删并点名（`eggModelRefVeto`）。
+//
+// ★ 只看**声明面**（配置里的 `egg:` / `file:`），✗ 不看 `refs` 租约 —— 生产路径 `model start`
+// 直展开、从不登记租约 ⇒ 正在用的蛋 `refs` 照样是 0（这正是事故判据错的那一格）。
+
+// eggModelConfigRefs —— 这枚蛋被哪些模型配置声明使用（名字**大小写不敏感**归并）。
+func eggModelConfigRefs(decl eggDeclIndex, name string) []eggDeclRef {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return nil
+	}
+	if rs, ok := decl.ByEgg[n]; ok && len(rs) > 0 {
+		return rs
+	}
+	for k, rs := range decl.ByEgg {
+		if strings.EqualFold(k, n) {
+			return rs
+		}
+	}
+	return nil
+}
+
+// eggModelRefIDs —— 引用者 id（`<host>/<model>`，去重保序）—— 人面 / 机器面共用一份口径。
+func eggModelRefIDs(refs []eggDeclRef) []string {
+	seen := make(map[string]bool, len(refs))
+	out := make([]string, 0, len(refs))
+	for _, r := range refs {
+		id := orX(strings.TrimSpace(r.Host), "?") + "/" + strings.TrimSpace(r.Model)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// eggModelRefVeto —— 删前否决：被模型配置声明使用 ⇒ 返回点名串（空串 = 扫过的源里没人声明 ⇒ 放行）。
+func eggModelRefVeto(decl eggDeclIndex, name string) string {
+	refs := eggModelConfigRefs(decl, name)
+	if len(refs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s 被模型配置引用 %d 处（%s）", name, len(refs), strings.Join(eggModelRefIDs(refs), " · "))
+}
+
+// eggModelRefVetoes —— 计划真删的卵逐枚对声明面：被引用的一律点名（空 = 本轮没有正在用的蛋）。
+func eggModelRefVetoes(decl eggDeclIndex, names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if why := eggModelRefVeto(decl, n); why != "" {
+			out = append(out, why)
+		}
+	}
+	return out
+}
+
+// eggRosterGetFold —— 名册取一枚：先逐字，再**大小写不敏感**（APFS 上 `Ornith-1.5-35B` 与
+// `ornith-1.5-35b` 是同一枚 ⇒ ✗ 不因大小写判「名册外」）。
+func eggRosterGetFold(st *eggstore.Store, name string) (eggstore.Egg, bool) {
+	if e, ok := st.Roster.Get(name); ok {
+		return e, true
+	}
+	for _, e := range st.Roster.List() {
+		if strings.EqualFold(e.Name, name) {
+			return e, true
+		}
+	}
+	return eggstore.Egg{}, false
+}
+
+// eggDiskFileByName —— 在卵库里按卵名找盘上卵件（**大小写不敏感**：`Ornith-1.5-35B.egg` 与
+// `ornith-1.5-35b.egg` 是同一枚）。找不到 / 不是普通文件 ⇒ false（✗ 不猜路径、✗ 不 stat 别的件）。
+func eggDiskFileByName(root, name string) (path string, size int64, mod time.Time, ok bool) {
+	n := strings.TrimSuffix(strings.TrimSpace(name), ".egg")
+	if strings.TrimSpace(n) == "" {
+		return "", 0, time.Time{}, false
+	}
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return "", 0, time.Time{}, false
+	}
+	want := strings.ToLower(n) + ".egg"
+	for _, en := range ents {
+		if en.IsDir() || strings.ToLower(en.Name()) != want {
+			continue
+		}
+		p := filepath.Join(root, en.Name())
+		fi, serr := os.Stat(p)
+		if serr != nil || !fi.Mode().IsRegular() {
+			return "", 0, time.Time{}, false
+		}
+		return p, fi.Size(), fi.ModTime(), true
+	}
+	return "", 0, time.Time{}, false
+}
+
+// eggUnregisteredRefItem —— 一枚「名册外却被模型配置引用」的蛋 → 一格（名册面收录 + 单卵面点名）。
+// ★ 名册外 ⇒ ✗ 不许自称 verified / ok：`state` 落 `unregistered`，判词也只落 unregistered。
+func eggUnregisteredRefItem(st *eggstore.Store, root, name string, decl eggDeclIndex) (eggInfoItem, bool) {
+	if _, ok := eggRosterGetFold(st, name); ok {
+		return eggInfoItem{}, false
+	}
+	refs := eggModelConfigRefs(decl, name)
+	if len(refs) == 0 {
+		return eggInfoItem{}, false
+	}
+	p, size, mod, found := eggDiskFileByName(root, name)
+	eggName := strings.TrimSpace(name)
+	if found {
+		// 盘上那件的名字才是这名一件的真名（大小写以盘为准）。
+		eggName = strings.TrimSuffix(filepath.Base(p), filepath.Ext(p))
+	}
+	e := eggstore.Egg{Name: eggName, Path: p, Bytes: size}
+	if found {
+		e.AddedAt, e.UpdatedAt = mod, mod
+	}
+	it := eggInfoItemOf(e, 0, decl)
+	it.Unregistered = true
+	it.Refs = refs
+	it.Row["egg"] = eggName
+	it.Row["path"] = p
+	it.Row["bytes"] = strconv.FormatInt(size, 10)
+	it.Row["state_roster"] = ""
+	it.Row["state"] = "unregistered"
+	it.Row["registered"] = "false"
+	it.Row["exists"] = strconv.FormatBool(found)
+	it.Row["bytes_disk"] = strconv.FormatInt(size, 10)
+	it.Row["model_refs"] = strings.Join(eggModelRefIDs(refs), ",")
+	if found {
+		it.Row["verdict"] = "unregistered"
+	} else {
+		it.Row["verdict"] = "unregistered-missing"
+	}
+	return it, true
+}
+
+// eggInfoRosterExtras —— 名册态要**收录**的册外蛋（按名字排序 ⇒ 逐次读逐字相同）。
+func eggInfoRosterExtras(st *eggstore.Store, root string, decl eggDeclIndex) []eggInfoItem {
+	names := make([]string, 0, len(decl.ByEgg))
+	for n, rs := range decl.ByEgg {
+		if len(rs) > 0 {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	out := make([]eggInfoItem, 0)
+	for _, n := range names {
+		if it, ok := eggUnregisteredRefItem(st, root, n, decl); ok {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // eggInfoItemOf —— 名册行 ＋ 两面现读 → 一格（`state` 随盘上结论降级，原值留 `state_roster`）。
 func eggInfoItemOf(e eggstore.Egg, refs int, decl eggDeclIndex) eggInfoItem {
 	d := eggIdentityOf(e)
-	rs := decl.ByEgg[e.Name]
+	rs := eggModelConfigRefs(decl, e.Name)
 	row := eggRow(e, refs)
 	row["state_roster"] = string(e.State)
+	row["registered"] = "true"
+	row["model_refs"] = strings.Join(eggModelRefIDs(rs), ",")
 	row["identity_ok"] = strconv.FormatBool(d.OK)
 	row["identity_note"] = d.Line
 	row["exists"] = strconv.FormatBool(d.Exists)
@@ -715,8 +885,13 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 	if name == "" {
 		return eggInfoRoster(inv, stdout, stderr, st, root, src, decl, check)
 	}
-	e, ok := st.Roster.Get(name)
+	e, ok := eggRosterGetFold(st, name)
 	if !ok {
+		// ★ 名册外**不等于**没人用（`GAP-20261104-03`）：被模型配置引用 ⇒ 逐条点名引用者。
+		//   退码仍是 8（名册里确实没有 ⇒ 不给「已登记」的结论），但 ✗ 不再只丢一句「没有这枚卵」。
+		if it, uok := eggUnregisteredRefItem(st, root, name, decl); uok {
+			return eggInfoUnregistered(inv, stdout, stderr, st, root, src, it, check)
+		}
 		msg := fmt.Sprintf("卵库（%s）的名册里没有这枚卵 %q ⇒ 不给结论（退码 8）—— 现读册内 %d 条",
 			root, name, st.Roster.Count())
 		inv.setErr("blocked", "egg_absent", msg)
@@ -774,17 +949,74 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// eggInfoUnregistered —— 单卵面：名册外却被模型配置引用的那枚（人面 / `--json` / `--check` 三面都点名）。
+//
+// 退码 8：名册里**确实没有** ⇒ ✗ 不假装成「已登记」；但要给的结论是「有人在用 ⇒ ✗ 删」，
+// 而不是事故里那句「没有这枚卵」（那句话让人以为可以照名册清理）。
+func eggInfoUnregistered(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store,
+	root, src string, it eggInfoItem, check bool) int {
+	it.Row["action"] = "info"
+	it.Row["root"] = root
+	it.Row["root_source"] = src
+	it.Row["count"] = strconv.Itoa(st.Roster.Count())
+	msg := fmt.Sprintf("名册（%s）里没有这枚卵 %s，但模型配置声明引用它 %d 处（%s）⇒ 不给「无主」的结论（退码 8）",
+		root, it.Row["egg"], len(it.Refs), strings.Join(eggModelRefIDs(it.Refs), " · "))
+	if inv.jsonGiven {
+		if rc := eggInfoEmitJSON(stdout, stderr, inv, []eggInfoItem{it}); rc != exitOK {
+			return rc
+		}
+		inv.setErr("blocked", "egg_absent", msg)
+		return exitBlocked
+	}
+	fmt.Fprintf(stdout, "卵库      : %s（%s）\n", root, src)
+	fmt.Fprintf(stdout, "卵        : %s（★ 名册外 —— 名册没登记这枚蛋）\n", it.Row["egg"])
+	if check {
+		fmt.Fprintf(stdout, "核对      : ✗ 名册外却被模型配置引用（名册 ⟷ 配置 不一致 ⇒ 名册不可信）\n")
+	}
+	fmt.Fprintf(stdout, "状态      : unregistered（✗ 不许当 verified / 没人用）\n")
+	fmt.Fprintf(stdout, "路径      : %s（在盘=%s）\n", orX(it.Row["path"], "（盘上也没找到同名卵件）"), it.Row["exists"])
+	if it.Row["exists"] == "true" {
+		fmt.Fprintf(stdout, "盘上现读  : 盘上 %s B · 名册无此行 ⇒ ✗ 无从对账（≠「一致」；名册里没有，不代表盘上不对，也不代表没人用）\n",
+			it.Row["bytes_disk"])
+	} else {
+		fmt.Fprintf(stdout, "盘上现读  : ✗ 盘上也没找到同名卵件（配置里写着它、盘上却没有 ⇒ 展开必失败）\n")
+	}
+	fmt.Fprintf(stdout, "引用 / 块 : 0 / 0（名册里没有这行 ⇒ 这两个数不是「没人用」的证据）\n")
+	fmt.Fprintf(stdout, "模型引用  : %d 处声明（★ 与「引用」不是一回事：refs 只数展开租约）\n", len(it.Refs))
+	for _, r := range it.Refs {
+		fmt.Fprintf(stdout, "  · %s/%s · %s:%d（%s）\n", orX(r.Host, "?"), r.Model, r.File, r.Line, r.Source)
+	}
+	fmt.Fprintf(stdout, "引用扫描  : %s\n", it.Row["references_basis"])
+	fmt.Fprintf(stdout, "判词      : unregistered（★ 被模型配置引用、名册没登记 ⇒ ✗ 别按「名册外 / 引用 0」判无主、✗ 别删；"+
+		"先 `%s egg land <盘上件>` 收留，或改配置）\n", progName)
+	inv.setErr("blocked", "egg_absent", msg)
+	fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+	fmt.Fprintf(stderr, "看全册（册外蛋也收录在里面）：%s egg info --root %s\n", progName, root)
+	return exitBlocked
+}
+
 // eggInfoRoster —— 名册态（无参）：全册清单（**空册 = 空结论**，✗ 不当「读不到」）。
 func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store, root, src string, decl eggDeclIndex, check bool) int {
 	eggs := st.Roster.List()
-	items := make([]eggInfoItem, 0, len(eggs))
+	extras := eggInfoRosterExtras(st, root, decl)
+	count := len(eggs) + len(extras)
+	items := make([]eggInfoItem, 0, count)
 	for _, e := range eggs {
 		item := eggInfoItemOf(e, st.Refs.Count(e.Name), decl)
 		item.Row["action"] = "info"
 		item.Row["root"] = root
 		item.Row["root_source"] = src
-		item.Row["count"] = strconv.Itoa(len(eggs))
+		item.Row["count"] = strconv.Itoa(count)
 		items = append(items, item)
+	}
+	// ★ 名册面**收录**被模型配置引用、名册却没登记的蛋（`GAP-20261104-03`）——
+	//   事故里 `egg info` 只报名册，"名册外" 于是被读成"没人用"。
+	for _, it := range extras {
+		it.Row["action"] = "info"
+		it.Row["root"] = root
+		it.Row["root_source"] = src
+		it.Row["count"] = strconv.Itoa(count)
+		items = append(items, it)
 	}
 	if check {
 		return eggInfoCheckItems(inv, stdout, stderr, root, src, items, decl)
@@ -793,7 +1025,11 @@ func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store
 		return eggInfoEmitJSON(stdout, stderr, inv, items)
 	}
 	fmt.Fprintf(stdout, "卵库  : %s（%s）\n", root, src)
-	fmt.Fprintf(stdout, "条数  : %d\n", len(items))
+	if len(extras) > 0 {
+		fmt.Fprintf(stdout, "条数  : %d（名册 %d ＋ 名册外被引用 %d）\n", len(items), len(eggs), len(extras))
+	} else {
+		fmt.Fprintf(stdout, "条数  : %d\n", len(items))
+	}
 	if len(items) == 0 {
 		fmt.Fprintf(stdout, "（名册是空的 —— 空结论，不是「读不到」）\n")
 		fmt.Fprintf(stdout, "判词  : ok\n")
@@ -802,6 +1038,13 @@ func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store
 	fmt.Fprintf(stdout, "%-24s %-10s %-6s %-6s %-10s %-6s %s\n", "卵", "态", "完工", "引用", "身份", "声明", "路径")
 	bad := 0
 	for _, it := range items {
+		if it.Unregistered {
+			// ★ 名册外的行：身份格明说「册外」（✗ 混进 stale 计数 —— 它连名册行都没有，谈不上过期）。
+			fmt.Fprintf(stdout, "%-24s %-12s %-6s %-6s %-10s %-6d %s\n",
+				it.Row["egg"], it.Row["state"], it.Row["complete"], it.Row["refs"],
+				"★ 册外", len(it.Refs), orX(it.Row["path"], "（盘上缺件）"))
+			continue
+		}
 		if !it.Ident.OK {
 			bad++
 		}
@@ -809,9 +1052,27 @@ func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store
 			it.Row["egg"], it.Row["state"], it.Row["complete"], it.Row["refs"],
 			eggIdentityCell(it.Ident), len(it.Refs), orX(it.Row["path"], "（空）"))
 	}
+	if len(extras) > 0 {
+		fmt.Fprintf(stdout, "名册外  : %d 枚被模型配置引用、名册里却没有（★ 按名册清理会误删正在用的蛋 —— 模型随即 503 / `egg_expand_failed`）\n", len(extras))
+		for _, it := range extras {
+			disk := "（盘上缺件）"
+			if it.Row["exists"] == "true" {
+				disk = it.Row["path"]
+			}
+			fmt.Fprintf(stdout, "  · %-20s %s · 声明 %d 处：%s\n",
+				it.Row["egg"], disk, len(it.Refs), strings.Join(eggModelRefIDs(it.Refs), " · "))
+		}
+		fmt.Fprintf(stdout, "  收留  : %s egg land <盘上件>（✗ 别删 —— 先把名册收留，或改配置）\n", progName)
+	}
 	switch {
 	case bad > 0:
-		fmt.Fprintf(stdout, "判词  : stale（%d 枚名册与盘上不一致 —— 逐行看「身份」格；★「引用」=0 不代表没人用，看「声明」）\n", bad)
+		extra := ""
+		if len(extras) > 0 {
+			extra = fmt.Sprintf("；另有 %d 枚名册外却被模型配置引用（见「名册外」段）", len(extras))
+		}
+		fmt.Fprintf(stdout, "判词  : stale（%d 枚名册与盘上不一致 —— 逐行看「身份」格；★「引用」=0 不代表没人用，看「声明」%s）\n", bad, extra)
+	case len(extras) > 0:
+		fmt.Fprintf(stdout, "判词  : unregistered（%d 枚被模型配置引用的蛋名册里没有 ⇒ 名册不可信；✗ 照名册删/回收，先 `egg land` 收留）\n", len(extras))
 	case !decl.OK:
 		fmt.Fprintf(stdout, "判词  : unknown（引用源读不到 ⇒ 判不了「有没有人用」；身份面已逐行给）\n")
 	default:
@@ -822,10 +1083,14 @@ func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store
 }
 
 // eggInfoCheckRC —— 核对结论 → (退码, 判词)：有身份不一致 ⇒ 1（真结论优先）；
-// 只有「引用源读不到」⇒ 8（判不了）；全一致 ⇒ 0。
+// 名册外的被引用蛋 ⇒ 1（名册不可信）；只有「引用源读不到」⇒ 8（判不了）；全一致 ⇒ 0。
 func eggInfoCheckRC(items []eggInfoItem, decl eggDeclIndex) (int, string) {
-	bad, missing := 0, 0
+	bad, missing, unreg := 0, 0, 0
 	for _, it := range items {
+		if it.Unregistered {
+			unreg++
+			continue
+		}
 		if it.Ident.OK {
 			continue
 		}
@@ -840,7 +1105,12 @@ func eggInfoCheckRC(items []eggInfoItem, decl eggDeclIndex) (int, string) {
 		if missing > 0 {
 			extra = fmt.Sprintf("，其中 %d 枚盘上缺件", missing)
 		}
+		if unreg > 0 {
+			extra += fmt.Sprintf("；另有 %d 枚名册外却被模型配置引用", unreg)
+		}
 		return exitFail, fmt.Sprintf("stale（%d 枚名册与盘上不一致%s —— 逐项见上；✗ 别照名册删/回收）", bad, extra)
+	case unreg > 0:
+		return exitFail, fmt.Sprintf("unregistered（%d 枚被模型配置引用的蛋名册里没有 ⇒ 名册不可信；✗ 别照名册删/回收，先 `egg land` 收留）", unreg)
 	case !decl.OK:
 		return exitBlocked, "unknown（引用源读不到 ⇒ 判不了「有没有人用」）"
 	}
@@ -860,7 +1130,10 @@ func eggInfoCheckItems(inv *invocation, stdout, stderr io.Writer, root, src stri
 	fmt.Fprintf(stdout, "核对      : 名册 bytes/sha256 ⟷ 盘上现读（＋ `.complete` 同代记录）；声明引用 ⟷ 模型配置\n")
 	for _, it := range items {
 		name := it.Row["egg"]
-		if it.Ident.OK {
+		if it.Unregistered {
+			fmt.Fprintf(stdout, "✗ %-24s 名册外（被模型配置引用 —— 名册里没有这行 ⇒ 名册不可信）：%s\n",
+				name, orX(it.Row["path"], "（盘上也没找到同名卵件）"))
+		} else if it.Ident.OK {
 			fmt.Fprintf(stdout, "✓ %-24s 身份一致（%s）\n", name, it.Ident.Line)
 		} else {
 			fmt.Fprintf(stdout, "✗ %-24s 身份不一致：\n", name)
@@ -1029,18 +1302,31 @@ func cmdEggGC(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
+	// ★ 删前对模型配置声明面（`GAP-20261104-03` 前半）：真删不可逆 ⇒ 先算「这一轮会删哪些」
+	//   （`GC(true)` 零副作用），逐枚对一遍配置声明 —— 被引用的一枚都不删，并点名引用者。
+	//   ✗ 不许只看 `refs` 租约：生产路径 `model start` 直展开、从不登记租约 ⇒ 正在用的蛋 refs 仍是 0
+	//   （2026-11-04 就是照 refs=0 删掉了模型正在用的 example-35b-v2）。
+	decl := eggDeclIndexOf()
+	plan, perr := st.GC(true)
+	if perr != nil {
+		msg := fmt.Sprintf("回收计划算不出来（`eggstore.Store.GC(true)`）：%v ⇒ 退码 1", perr)
+		inv.setErr("failed", "gc_failed", msg)
+		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+		return exitFail
+	}
+	vetoed := eggModelRefVetoes(decl, plan.Deleted)
 	if inv.dryRun {
-		rep, err := st.GC(true)
-		if err != nil {
-			msg := fmt.Sprintf("回收干跑失败（`eggstore.Store.GC(true)`）：%v ⇒ 退码 1", err)
-			inv.setErr("failed", "gc_failed", msg)
-			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
-			return exitFail
-		}
+		rep := plan
 		row := eggGCRow(rep)
 		row["root"] = root
 		row["root_source"] = src
+		row["model_refused"] = strings.Join(vetoed, " ; ")
+		row["model_refused_count"] = strconv.Itoa(len(vetoed))
+		row["references_ok"] = strconv.FormatBool(decl.OK)
 		row["verdict"] = "planned"
+		if len(vetoed) > 0 {
+			row["verdict"] = "refused"
+		}
 		if inv.jsonGiven {
 			return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
 		}
@@ -1050,6 +1336,16 @@ func cmdEggGC(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  钉住     : %d 枚（引用计数未归零 / 态不在回收面 —— 删前必须先解引用）\n", len(rep.Pinned))
 		for _, p := range rep.Pinned {
 			fmt.Fprintf(stdout, "     - %s（refs=%d · %s）：%s\n", p.Egg, p.Refs, p.State, p.Why)
+		}
+		if len(vetoed) > 0 {
+			fmt.Fprintf(stdout, "  模型引用拒删 : %d 枚（真跑会拒 —— 删了正在用的蛋，模型随即 503 model not available）\n", len(vetoed))
+			for _, w := range vetoed {
+				fmt.Fprintf(stdout, "     - %s\n", w)
+			}
+			fmt.Fprintf(stdout, "  真跑结论 : 拒（先把配置里的引用解掉，再重跑本命令）\n")
+		}
+		if !decl.OK {
+			fmt.Fprintf(stdout, "  引用扫描 : ⚠ 有源读不到 ⇒ 判不了「有没有人用」（本轮结论只按读到的源出）\n")
 		}
 		fmt.Fprintf(stdout, "  真跑要   : %s egg gc --root %s --confirm=%s --yes\n", progName, root, root)
 		fmt.Fprintf(stdout, "  真删口径 : 引用计数**归零**才删；报「已释放」只认 df（%s）\n", rep.FreedSource)
@@ -1084,6 +1380,14 @@ func cmdEggGC(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error.kind=usage · detail=yes_required · retryable=false · remedy=fix_usage\n")
 		return exitUsage
 	}
+	if len(vetoed) > 0 {
+		msg := fmt.Sprintf("拒删：%d 枚卵被模型配置引用（%s）⇒ 一枚都不删（真删不可逆；删了模型随即 503 model not available）",
+			len(vetoed), strings.Join(vetoed, " · "))
+		inv.setErr("blocked", "gc_failed", msg)
+		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+		fmt.Fprintf(stderr, "先把配置里的引用解掉，再看计划件：%s egg gc --root %s --dry-run\n", progName, root)
+		return exitBlocked
+	}
 	rep, err := st.GC(false)
 	if err != nil {
 		msg := fmt.Sprintf("回收失败（`eggstore.Store.GC(false)`）：%v ⇒ 退码 1", err)
@@ -1094,7 +1398,14 @@ func cmdEggGC(inv *invocation, stdout, stderr io.Writer) int {
 	row := eggGCRow(rep)
 	row["root"] = root
 	row["root_source"] = src
+	row["model_refused"] = ""
+	row["model_refused_count"] = "0"
+	row["references_ok"] = strconv.FormatBool(decl.OK)
 	row["verdict"] = "ok"
+	if !decl.OK {
+		// 删是删了，但「有没有删到正在用的蛋」这一点**判不了** ⇒ ✗ 不许报 ok。
+		row["verdict"] = "unknown"
+	}
 	if inv.jsonGiven {
 		if jrc := selectJSON(stdout, stderr, inv, inv.path, inv.fields, row); jrc != exitOK {
 			return jrc
@@ -1110,7 +1421,11 @@ func cmdEggGC(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "df 前/后  : %s / %s（来源 %s）\n", row["df_before"], row["df_after"], rep.FreedSource)
 	fmt.Fprintf(stdout, "已释放    : %s 字节（**只认 df** —— ✗ 不用 du、✗ 不用名义字节）\n", row["freed_bytes_df"])
 	fmt.Fprintf(stdout, "名义字节  : %s（★ 不是已释放读数；%s）\n", row["nominal_bytes_not_freed"], rep.NominalNote)
-	fmt.Fprintf(stdout, "判词      : ok（%s）\n", rep.Note)
+	if row["verdict"] == "unknown" {
+		fmt.Fprintf(stdout, "判词      : unknown（删了 %d 枚，但引用源读不到 ⇒ 不敢说「没删到正在用的蛋」；先补齐配置源再核）\n", len(rep.Deleted))
+	} else {
+		fmt.Fprintf(stdout, "判词      : ok（%s）\n", rep.Note)
+	}
 	return exitOK
 }
 
@@ -1286,6 +1601,13 @@ func cmdEggRelease(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
+	// ★ 删前否决（`GAP-20261104-03` 前半）：`ReleaseExpansion` 是**先删件、后查名册/引用图** ——
+	//   给一枚名册外的蛋传个路径（哪怕就是它的卵件本身），件会先被删掉、再报「引用图里没有」。
+	//   事故里正是「名册外 ⇒ 当无主件删」。⇒ 未登记 × 被模型配置引用 × 有删件 ⇒ 拒删并点名。
+	decl := eggDeclIndexOf()
+	_, registered := eggRosterGetFold(st, egg)
+	modelIDs := strings.Join(eggModelRefIDs(eggModelConfigRefs(decl, egg)), ",")
+	veto := eggReleaseModelVeto(decl, st, egg, path)
 	if inv.dryRun {
 		row := map[string]string{
 			"action":      "release",
@@ -1297,8 +1619,14 @@ func cmdEggRelease(inv *invocation, stdout, stderr io.Writer) int {
 			"path_exists": strconv.FormatBool(path != "" && eggPathExists(path)),
 			"refs_now":    strconv.Itoa(st.Refs.Count(egg)),
 			"dry_run":     "true",
+			"registered":  strconv.FormatBool(registered),
+			"model_refs":  modelIDs,
 			"verdict":     "planned",
 			"note":        "计划件：先删副本件 → 再解引用；真跑要 --yes（✗ 本档未删件、未改引用图）",
+		}
+		if veto != "" {
+			row["verdict"] = "refused"
+			row["note"] = veto
 		}
 		if inv.jsonGiven {
 			return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
@@ -1310,10 +1638,21 @@ func cmdEggRelease(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  副本件   : %s（在盘=%t）\n", orX(path, "（未给 ⇒ 只解引用、不删件）"),
 			path != "" && eggPathExists(path))
 		fmt.Fprintf(stdout, "  现引用数 : %d（解引用后归零 ⇒ 才允许 `egg gc` 真删）\n", st.Refs.Count(egg))
+		if veto != "" {
+			fmt.Fprintf(stdout, "  模型引用 : 声明 %s（★ 名册外 ＋ 有删件 ⇒ 真跑会拒）\n", modelIDs)
+			fmt.Fprintf(stdout, "  真跑结论 : 拒 —— %s\n", veto)
+		}
 		fmt.Fprintf(stdout, "  真跑要   : %s egg release %s %s %s --root %s --yes\n",
 			progName, egg, ref, path, root)
 		fmt.Fprintf(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未删件、未改引用图）\n")
 		return exitOK
+	}
+	if veto != "" {
+		msg := fmt.Sprintf("拒删：%s ⇒ `egg release` 会**先删件再解引用**，名册外的这枚蛋删了就回不来", veto)
+		inv.setErr("blocked", "release_failed", msg)
+		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+		fmt.Fprintf(stderr, "先把它收留进名册（`%s egg land <盘上件>`）或改配置，再谈 release\n", progName)
+		return exitBlocked
 	}
 	if rc := writeGuardYes(inv, stderr); rc != exitOK {
 		return rc
@@ -1333,6 +1672,8 @@ func cmdEggRelease(inv *invocation, stdout, stderr io.Writer) int {
 		"ref":            rep.Ref,
 		"path":           rep.Path,
 		"released":       strconv.FormatBool(rep.Released),
+		"registered":     strconv.FormatBool(registered),
+		"model_refs":     modelIDs,
 		"refs_left":      strconv.Itoa(rep.RefsLeft),
 		"zero":           strconv.FormatBool(rep.Zero),
 		"df_before":      strconv.FormatUint(rep.DFBefore, 10),
@@ -1356,6 +1697,25 @@ func cmdEggRelease(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "已释放    : %s 字节（**只认 df**）\n", row["freed_bytes_df"])
 	fmt.Fprintf(stdout, "判词      : ok\n")
 	return exitOK
+}
+
+// eggReleaseModelVeto —— `release` 删前的模型声明面否决（`GAP-20261104-03` 前半）。
+//
+// 触发三件齐：① 要删件（`path` 非空）② 这枚蛋名册里没有（大小写不敏感取）③ 模型配置声明引用它。
+// ★ 为什么 release 也要拦：`ReleaseExpansion` 的次序是**先删件、后查名册/引用图** ——
+// 名册外的蛋只要给了路径（哪怕那路径就是它的卵件本身），件会先被删掉再报错（事故里正是这种删法）。
+func eggReleaseModelVeto(decl eggDeclIndex, st *eggstore.Store, egg, path string) string {
+	if strings.TrimSpace(path) == "" {
+		return ""
+	}
+	if _, ok := eggRosterGetFold(st, egg); ok {
+		return ""
+	}
+	why := eggModelRefVeto(decl, egg)
+	if why == "" {
+		return ""
+	}
+	return why + "，且名册里没有这枚蛋、本次还要删件"
 }
 
 // ── 只读小工具 ──────────────────────────────────────────────────────────────────────────────
@@ -1526,8 +1886,8 @@ func eggHatchNeeds(eggName, refID, dst string) []eggHatchNeed {
 	if strings.TrimSpace(dst) == "" {
 		need = append(need, eggHatchNeed{
 			Code: eggHatchNeedDst,
-			What: "落点是空的（`--dst` 没给）⇒ 展开那一步没有目标路径（✗ 不猜落点）",
-			Next: fmt.Sprintf("%s egg hatch <卵件路径>.egg --dst <落点> --yes", progName),
+			What: "落点是空的（`--dst` 没给）⇒ 展开那一步没有目标文件路径（✗ 不猜落点；落点是**目标文件路径**（整枚蛋件克隆到该文件），不是目录）",
+			Next: fmt.Sprintf("%s egg hatch <卵件路径>.egg --dst <落点文件> --yes", progName),
 		})
 	}
 	return need
@@ -1561,7 +1921,7 @@ func eggHatchRefuseNeeds(inv *invocation, stderr io.Writer, need []eggHatchNeed)
 	for _, n := range need {
 		fmt.Fprintf(stderr, "  %s\n", eggHatchNeedLine(n))
 	}
-	fmt.Fprintf(stderr, "用法：%s egg hatch <卵件路径> --dst <落点> [--by <引用者 id>] [--root <卵库根>] [--dry-run | --yes]\n", progName)
+	fmt.Fprintf(stderr, "用法：%s egg hatch <卵件路径> --dst <落点文件> [--by <引用者 id>] [--root <卵库根>] [--dry-run | --yes]\n", progName)
 	return exitUsage
 }
 

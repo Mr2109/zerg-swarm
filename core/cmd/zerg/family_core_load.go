@@ -417,11 +417,8 @@ func cmdCoreLoad(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	if inv.jsonGiven {
-		objs := make([]string, 0, len(rows))
-		for _, row := range rows {
-			objs = append(objs, marshalObjectRegistered(inv.fields, row))
-		}
-		emitEnvelopeWith(stdout, coreLoadSpec(), "["+strings.Join(objs, ",")+"]", len(rows), inv)
+		// 投影 + 包封 + 缺格告警：与 `emitSelected` **同一条**实现（`emitJSONRows`）。
+		emitJSONRows(stdout, stderr, inv, coreLoadSpec(), inv.fields, rows)
 		return exitOK
 	}
 

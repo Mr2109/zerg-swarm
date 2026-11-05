@@ -923,3 +923,24 @@ func TestZergCmdFamilyLessFixture(t *testing.T) {
 		}
 	}
 }
+
+// TestZergCmdFamilySummaryStaticOrder — 声明序必须真的走到**输出面**（GAP-20261029-09 的落地面）。
+//
+// 表序对了、渲染时又排一遍（按名 / 按数），模型看到的仍是另一份序 ⇒ 规则只是注释。
+// 本测钉静态档摘要：逐格 == `族(条数)`，且第 i 格就是 zergCmdFamilies[i]（序不许在渲染面被改写）。
+func TestZergCmdFamilySummaryStaticOrder(t *testing.T) {
+	summary := zergCmdFamilySummaryStatic()
+	if strings.TrimSpace(summary) == "" {
+		t.Fatal("静态族摘要为空（导览面拿不到族清单）")
+	}
+	fields := strings.Fields(summary)
+	if len(fields) != len(zergCmdFamilies) {
+		t.Fatalf("摘要格数 %d ≠ 族表条数 %d（每族应恰好一格 name(n)）", len(fields), len(zergCmdFamilies))
+	}
+	for i, f := range zergCmdFamilies {
+		want := fmt.Sprintf("%s(%d)", f.name, f.actions)
+		if fields[i] != want {
+			t.Fatalf("摘要第 %d 格 = %q，期望 %q —— 渲染序与族表序不一致（✗ 渲染面再排序）", i, fields[i], want)
+		}
+	}
+}

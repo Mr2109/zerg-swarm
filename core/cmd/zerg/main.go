@@ -214,6 +214,7 @@ func childTreeAlive(pid int) bool {
 // run 是唯一入口的实现面：解析旗标 → 查命令树 → 执行 → 把码原样返回。
 // 拆出 run 是为了让契约测试能用 `package main_test`（黑盒）驱动，不必起进程。
 func run(args []string, stdout, stderr io.Writer) int {
+	sweepStateTmpOnStartup() // 启动面回收状态目录超龄 `.tmp-*`（缺口 GAP-20261102-05 · 失败不阻断）
 	// ── §十二 `P-103` 定案（批 E · T-60）：命令面**一律不接受 `sudo`** ───────────────────
 	// 位置：**调度之前**（也在命令树解析之前）—— 命令面是「人与 AI 只敲命令」的唯一入口，
 	// 入口都不收，才谈得上「一律」。子端侧的第二道在 `rules.yaml` 的 `terminal.args_deny`。
@@ -616,7 +617,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// ★ 2026-10-17（本枚）：`chat ask` / `chat send` 机器面 —— 两枚取值（`--prompt-file` / `--as`）
 		//   与一枚布尔（`--stream`）同样「全族共用」⇒ 不在此收口，别族真给它们会从「未知旗标 2」
 		//   退化成**静默吞**（硬约束⑤）。归 `chat send` 与 `chat ask` 两条（usage 已列它们）。
-		"--prompt-file", "--as", "--stream", "--no-tools"} {
+		"--prompt-file", "--as", "--stream", "--no-tools", "--progress"} {
 		if inv.hasFlag(f) && !usageDeclaresFlag(cmd, f) {
 			inv.unknown = append(inv.unknown, f)
 		}
@@ -1849,6 +1850,10 @@ func parseInvocation(args []string) (*invocation, error) {
 		//   ✗ 不进 `valueFlagName`（那是取值旗标名表）；单列一条 case（门73 取数面按 case 逐条读）。
 		case a == "--no-tools":
 			inv.kvSet(a, "true")
+		// ★ GAP-20261026-02：`chat send` / `chat ask --progress` —— 布尔档（每轮/每工具调用一行进度到 stderr）。
+		//   ✗ 不进 `valueFlagName`（那是取值旗标名表 · 门73 判据丙）；单列一条 case（门73 取数面按 case 逐条读）。
+		case a == "--progress":
+			inv.kvSet(a, "true")
 		// ★ 批 B1（2026-10-20 · `zerg trace` 归入命令面）：三枚**布尔**旗标 ——
 		//   `--live`（实时尾随）/ `--tokens`（token 分析视图）/ `--errors`（错误清单视图）。
 		//   与 `--stream`/`--include-open` 同一种形态（写进 `inv.kv`（`kvSet`）⇒ `foreignFlag` 看得见）；
@@ -2737,6 +2742,17 @@ func marshalObject(fields []string, row map[string]string) (obj string, bad stri
 // 两者不同语义，故不得合并或改后者；本函数只服务 `emitSelected` 这条 `--json` 出口
 // （「在册缺值」是**合法结果**，只有**不在册**的音由 `emitSelected` 的白名单校验拦下）。
 func marshalObjectRegistered(fields []string, row map[string]string) string {
+	obj, _ := marshalObjectRegisteredMiss(fields, row)
+	return obj
+}
+
+// marshalObjectRegisteredMiss 是 `marshalObjectRegistered` 的**带缺格**形态：对象逐字节同一份，
+// 另把「在册但本行缺值」的字段名按**用户给的字段序**回给调用方（出口据此打一行 warning ·
+// `GAP-20261029-06`：缺键**不许静默消失** —— 修前调用方只拿到 `{}`，既不报错也不补、也无信号）。
+//
+// 为什么另起一支而不改签名：`marshalObjectRegistered` 的调用面里有只出对象、不需要告警的地方
+// （`dev edit` 探针口径的对照件、老测试逐字比对象），改签名会把改动面推到不该动的地方。
+func marshalObjectRegisteredMiss(fields []string, row map[string]string) (obj string, miss []string) {
 	var b strings.Builder
 	b.WriteString("{")
 	n := 0
@@ -2754,11 +2770,56 @@ func marshalObjectRegistered(fields []string, row map[string]string) string {
 		} else {
 			// 在册但本行缺值 ⇒ **键在、值 null**（裸写 `null`：✗ 过 json.Marshal，否则成字符串 "null"）
 			b.WriteString("null")
+			miss = append(miss, f)
 		}
 		n++
 	}
 	b.WriteString("}")
-	return b.String()
+	return b.String(), miss
+}
+
+// emitJSONRows —— **全部**「逐行 `--json`」出口的唯一渲染口（`emitSelected` 与四处自建 `objs`
+// 循环共用 ⇒ 缺格告警不可能只有一条出口有、别的出口哑）。
+//
+// 三件事，顺序固定：① 逐行投影（键集 = 用户给的字段序 · 在册缺值 ⇒ 键在、值裸 `null`）；
+// ② 一次 `emitEnvelopeWith`（stdout 仍是**一条**合法包封，✗ 掺非 JSON 行）；
+// ③ 真缺了格才在 **stderr 打一行**汇总（字段 → 无值行数）。退码**不动**：缺值是合法结果，
+// 未知字段才是 2（`validateSelected` 已在前面拦）。
+func emitJSONRows(stdout, stderr io.Writer, inv *invocation, cmd *command, fields []string, rows []map[string]string) {
+	objs := make([]string, 0, len(rows))
+	missCount := make(map[string]int, len(fields))
+	for _, row := range rows {
+		obj, miss := marshalObjectRegisteredMiss(fields, row)
+		objs = append(objs, obj)
+		for _, f := range miss {
+			missCount[f]++
+		}
+	}
+	emitEnvelopeWith(stdout, cmd, "["+strings.Join(objs, ",")+"]", len(rows), inv)
+	emitMissingFieldWarn(stderr, fields, missCount, len(rows))
+}
+
+// emitMissingFieldWarn —— 缺格告警的**唯一**台词口：一行 · 字段序 = 用户给的序 · 次数与行数同源。
+//
+// 为什么只有一行（✗ 逐行逐格刷屏）：同一个病在一次调用里说一遍就够，刷屏会让调用方把 warning
+// 当噪声忽略 —— 那等于又回到「静默」。为什么打在 stderr（✗ 进 `warnings[]`）：机读面必须保持
+// 「一条包封 + 零杂质」，且 `warnings[]` 的语义是「命令自己判定出的事」，缺格是投影形态而非事件；
+// stderr 人/调用方都看得见（`2>/dev/null` 的人自己承担，JSON 里 null 仍在）。
+func emitMissingFieldWarn(stderr io.Writer, fields []string, missCount map[string]int, rows int) {
+	if len(missCount) == 0 {
+		return
+	}
+	parts := make([]string, 0, len(missCount))
+	for _, f := range fields {
+		if n := missCount[f]; n > 0 {
+			parts = append(parts, fmt.Sprintf("%s（%d/%d 行）", f, n, rows))
+		}
+	}
+	if len(parts) == 0 {
+		return // 兜底：missCount 的键必来自 fields；真走不到这里就不编造台词
+	}
+	fmt.Fprintf(stderr, "%s: ⚠ --json 缺值 %d 格：%s ⇒ 已按在册口径写 null（键在、值 null ≠ 空串 · 不改退码）\n",
+		progName, len(parts), strings.Join(parts, " · "))
 }
 
 func reportBadField(stderr io.Writer, path []string, bad string) int {
@@ -3136,11 +3197,8 @@ func emitSelected(stdout, stderr io.Writer, inv *invocation, path []string, fiel
 	if rc := validateSelected(inv, stderr, path, fields); rc != exitOK {
 		return rc
 	}
-	objs := make([]string, 0, len(rows))
-	for _, row := range rows {
-		objs = append(objs, marshalObjectRegistered(fields, row))
-	}
-	emitEnvelopeWith(stdout, cmd, "["+strings.Join(objs, ",")+"]", len(rows), inv)
+	// 投影 + 包封 + 缺格告警：**一条**出口（`emitJSONRows` · 与四处自建 `objs` 循环同一份实现）。
+	emitJSONRows(stdout, stderr, inv, cmd, fields, rows)
 	return exitOK
 }
 

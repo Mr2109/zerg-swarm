@@ -23,14 +23,33 @@ package main
 //
 // ★ 只读：本命令**不写**审计、不碰件、不落任何状态；它连判据都只读审计件与目标件。
 
+// ★ 回执行**带内核签名**（缺口 GAP-20261030-03）：行尾追加 ` sig_alg=hmac-sha256 signed_at=… sig=…`，
+// 签名覆盖该行 ` sig_alg=` 之前的**全部字节**（file / before / after / bytes / session / actor 一格不漏）
+// ⇒ 模型抄回执可以，改一个字段就验不过（抄全行则那些数字本来是真的）。验签面是
+// `verifyReceiptSignature`，三态 ok / bad / unsigned（没有签名行 ≠ ok）。
+//
+// 三条口径：
+//
+//	① **只增不改**：签名是**行尾新增的三格**，老字段与老形状一个字节不动（老解析器照旧按 `key=value` 取）；
+//	② **密钥同一把**：与工具执行回执共用本机密钥（`chat.EnsureExecSigKey` · `~/.zerg/exec-receipt.key`）——
+//	   ✗ 不另造第二把（两把钥匙只会让「哪个面谁签的」变成新的说不清）；
+//	③ **签不出来不拦写**：密钥读不到 / 建不了 ⇒ 退回老形态那一行 ＋ 一行「未签名」提醒（fail-loud），
+//	   写面本身照旧落盘落审计 —— 签名的价值是「可验」，✗ 不是「拿签名当写面的闸」。
+
 import (
 	"bufio"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 )
 
 // ── ① 统一回执行 ────────────────────────────────────────────────────────────
@@ -38,19 +57,154 @@ import (
 // writeReceiptEmit —— 写面末尾的**那一行**（两种写面同一形状 · 同一处渲染）。
 //
 // `beforeMissing`：写前件不在盘 ⇒ 打 `before=empty`（**不是**空串的 sha256 —— 那会被读成「改前有个空件」）。
+// 行尾带内核签名（GAP-20261030-03）；签不出来 ⇒ 退回未签名那一行并出声，✗ 不拦写。
 func writeReceiptEmit(w io.Writer, session, actor, file string, beforeMissing bool, before, after string, bytes int) {
-	beforeCell := "empty"
-	if !beforeMissing && strings.TrimSpace(before) != "" {
-		beforeCell = fsToolSHA16(before)
-	}
 	if strings.TrimSpace(session) == "" {
 		session = "-"
 	}
 	if strings.TrimSpace(actor) == "" {
 		actor = "-"
 	}
-	fmt.Fprintf(w, "[WRITE] session=%s actor=%s file=%s before=%s after=%s bytes=%d\n",
-		session, actor, file, beforeCell, fsToolSHA16(after), bytes)
+	head := writeReceiptHead(session, actor, file, writeReceiptBeforeCell(beforeMissing, before), fsToolSHA16(after), bytes)
+	line, err := signWriteReceipt(head, time.Now())
+	if err != nil {
+		fmt.Fprintln(w, head)
+		fmt.Fprintf(w, "%s: ⚠ 写面回执**未签名**（%v）—— 只能按回读 sha / edit_audit.jsonl 那一行兜底（GAP-20261030-03）\n",
+			progName, err)
+		return
+	}
+	fmt.Fprintln(w, line)
+}
+
+// writeReceiptBeforeCell —— 写前那一格：件不在盘 ⇒ `empty`（✗ 不用空串的 sha256 —— 那会被读成「改前有个空件」）。
+func writeReceiptBeforeCell(beforeMissing bool, before string) string {
+	if beforeMissing || strings.TrimSpace(before) == "" {
+		return "empty"
+	}
+	return fsToolSHA16(before)
+}
+
+// writeReceiptHead —— 回执的**未签名**那一段（人面与签名面读同一份取值 ⇒ 两处不会各说一套）。
+func writeReceiptHead(session, actor, file, beforeCell, afterCell string, bytes int) string {
+	return fmt.Sprintf("[WRITE] session=%s actor=%s file=%s before=%s after=%s bytes=%d",
+		session, actor, file, beforeCell, afterCell, bytes)
+}
+
+// ── 回执签名（GAP-20261030-03）──────────────────────────────────────────────
+
+const (
+	// writeReceiptSigAlg — 写面回执的签名算法（与工具执行回执同一档 · `chat.ExecSigAlg`）。
+	writeReceiptSigAlg = chat.ExecSigAlg
+	// writeReceiptSigMark — 签名面的分界：` sig_alg=` **之前**的全部字节才是被签的内容。
+	writeReceiptSigMark = " sig_alg="
+	// 验签三态（对外字符串＝`verifyReceiptSignature` 的返回值；改一个字母都是破坏面）。
+	writeReceiptSigOK       = "ok"
+	writeReceiptSigBad      = "bad"
+	writeReceiptSigUnsigned = "unsigned"
+)
+
+// writeReceiptCanonical —— 被签内容的唯一真源：领域前缀 ＋ 回执行前缀 ＋ 换行。
+//
+// 为什么绑**整行前缀**而不是逐格再拼一遍：这一行的字段里有 `file=`（可能带空格 / 全角标点），
+// 逐格重拼就得先按空白切词，切错了签名两边会**稳定对不上**；而「把行前那段原样喂给 HMAC」
+// 不经过任何解析 ⇒ 签名与被签字节天然一致。领域前缀防「同一串在别的面被重放到本面」。
+func writeReceiptCanonical(signedPrefix string) string {
+	return "write_receipt\n" + signedPrefix + "\n"
+}
+
+// signWriteReceipt —— 给回执行前缀签一行（返回**带签名**的整行）。
+//
+// 签名格顺序固定：` sig_alg=… signed_at=… sig=…`；签完当场自验一遍（`verifyReceiptSignature`）——
+// 自验不过说明签名面自己坏了，此时**返回错误**（调用方退回未签名那一行并出声），✗ 不把一枚验不过的签发出去。
+func signWriteReceipt(head string, at time.Time) (string, error) {
+	key, err := chat.EnsureExecSigKey()
+	if err != nil {
+		return "", err
+	}
+	prefix := head + writeReceiptSigMark + writeReceiptSigAlg + " signed_at=" + at.UTC().Format(time.RFC3339)
+	line := prefix + " sig=" + chat.ExecReceiptMAC(key, writeReceiptCanonical(prefix))
+	if state, why := verifyReceiptSignature(line, key); state != writeReceiptSigOK {
+		return "", fmt.Errorf("签名自检不过（%s %s）", state, why)
+	}
+	return line, nil
+}
+
+// verifyReceiptSignature —— 一行写面回执的验签面（三态 · 明细）。
+//
+// 明细只在 `bad` 时非空，且是**判据名**（机器面读它，人面读一句话），✗ 不写「可能 / 大概」。
+//
+// 判序（任一不过即 bad，✗ 不继续往下猜）：
+//
+//	① 是不是 `[WRITE] ` 开头的回执行；
+//	② 有没有签名面 —— 没有 ⇒ `unsigned`（旧历史 · 模型自己编的那一行都是这一档；✗ 不当 ok）；
+//	③ `sig` 必须是**行尾最后一格**且是 64 位 hex（后面再挂字就是被拼接过）；
+//	④ `sig_alg` 只认一种；`signed_at` 必须在场；
+//	⑤ 回执六格（session / actor / file / before / after / bytes）**一格都不能少** ——
+//	   防「把整段字段删掉、只留一枚签」这种形态；
+//	⑥ 重算 HMAC，常数时间比。
+func verifyReceiptSignature(line string, key []byte) (string, string) {
+	line = strings.TrimRight(line, "\r\n")
+	if !strings.HasPrefix(line, "[WRITE] ") {
+		return writeReceiptSigBad, "not_write_receipt"
+	}
+	if !strings.Contains(line, writeReceiptSigMark) {
+		return writeReceiptSigUnsigned, ""
+	}
+	cut := strings.LastIndex(line, " sig=")
+	if cut < 0 {
+		return writeReceiptSigBad, "missing_sig"
+	}
+	signedPrefix, sig := line[:cut], line[cut+len(" sig="):]
+	if sig == "" || strings.ContainsAny(sig, " \t") {
+		return writeReceiptSigBad, "sig_not_last"
+	}
+	if raw, err := hex.DecodeString(sig); err != nil || len(raw) != sha256.Size {
+		return writeReceiptSigBad, "sig_not_hex64"
+	}
+	alg, signedAt, ok := writeReceiptSigTail(signedPrefix)
+	switch {
+	case !ok || signedAt == "":
+		return writeReceiptSigBad, "incomplete_sig_fields"
+	case alg != writeReceiptSigAlg:
+		return writeReceiptSigBad, "unsupported_sig_alg:" + alg
+	}
+	for _, cell := range []string{" session=", " actor=", " file=", " before=", " after=", " bytes="} {
+		if !strings.Contains(signedPrefix, cell) {
+			return writeReceiptSigBad, "incomplete_receipt_fields"
+		}
+	}
+	want := chat.ExecReceiptMAC(key, writeReceiptCanonical(signedPrefix))
+	if !hmac.Equal([]byte(want), []byte(sig)) {
+		return writeReceiptSigBad, "hmac_mismatch"
+	}
+	return writeReceiptSigOK, ""
+}
+
+// writeReceiptSigTail —— 从被签前缀里解出 `sig_alg` / `signed_at`：` sig_alg=` 之后**恰好两格**，别无他物。
+func writeReceiptSigTail(signedPrefix string) (alg, signedAt string, ok bool) {
+	i := strings.Index(signedPrefix, writeReceiptSigMark)
+	if i < 0 {
+		return "", "", false
+	}
+	fields := strings.Fields(signedPrefix[i:])
+	if len(fields) != 2 {
+		return "", "", false
+	}
+	for _, f := range fields {
+		k, v, has := strings.Cut(f, "=")
+		if !has {
+			return "", "", false
+		}
+		switch k {
+		case "sig_alg":
+			alg = v
+		case "signed_at":
+			signedAt = v
+		default:
+			return "", "", false
+		}
+	}
+	return alg, signedAt, alg != ""
 }
 
 // ── ② 只读对账：`zerg fs receipt --session <id>` ─────────────────────────────

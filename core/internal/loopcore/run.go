@@ -360,9 +360,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	var lastBadSnippet string // 上一次坏格式的正文片段（判「无进展」用）
 
 	lastRoundSeen := startRound - 1
-	// ★ GAP-20261104-02：这两个只**记录证据**，不参与任何控制流 ⇒ 写它们不改变循环行为。
+	// ★ GAP-20261104-02：这几个只**记录证据**，不参与任何控制流 ⇒ 写它们不改变循环行为。
 	var lastInferErr error // 最近一次推理错误（收尾时用来判「上游超时」）
 	lastIdleRounds := 0    // 进度门最近一次观察到的连续空转轮数（用来判「无进展」）
+	// 终止器最后一句反馈（"继续/补一轮"时给的话）——收尾兜底判不出具体终局时作证据带上，
+	// 否则「被判不出」这件事永远看不出是谁把它留在了循环里。
+	var lastTermMsg string
 	for round := startRound; round <= lastRound; round++ {
 		lastRoundSeen = round
 		// executedIDs 本**轮**已执行过的 tool_call_id（★ 2026-10-31）。
@@ -479,6 +482,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 						lastRoundSeen: lastRoundSeen,
 						idleRounds:    lastIdleRounds,
 						idleLimit:     NoProgressRoundLimit,
+						lastToolErr:   lastToolError(res.Traces),
+						termReason:    lastTermMsg,
 					})
 				}
 				return res
@@ -520,6 +525,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			if d.Terminator != nil {
 				done, feedback := d.Terminator.OnNoToolCall(result)
 				if feedback != "" {
+					lastTermMsg = feedback // 证据：终止器说了什么（判不出终局时连带带出）
 					msgs = append(msgs, map[string]any{"role": "user", "content": feedback})
 				}
 				if done {
@@ -658,7 +664,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			// 重复调用提示（2026-09-17 实测：模型反复读同一文件/同一段代码 ⇒ 轮数被「找东西」吃光）
 			// 只做提示、不改结果内容；第 2 次起提示，避免噪声。
 			if n := seenCalls[callKey]; n > 1 && execErr == nil {
-				content = fmt.Sprintf("【提示】这是本轮第 %d 次完全相同的调用（前次已执行，结果同上）。若信息已足够，请直接给结论或换一种做法；不要重复调用。\n%s", n, content)
+				content = fmt.Sprintf("【提示】本轮第 %d 次完全相同的调用（前次已执行，结果同上）：请换一种做法（换命令/换参数/换文件）再试。这不表示收工——该落的件、该跑的验证仍须完成，不要就此交结论。\n%s", n, content)
 			}
 			if d.Hooks.RecordOutcome != nil && tc.Name != "tool_search" {
 				if execErr != nil {
@@ -876,7 +882,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// 为什么：墙钟到点、ctx 被取消、上游超时、以及其它提前 break 都会走到这里；
 		// 一律记 max_rounds ⇒ 把「超时」报成「轮次用尽」，排查被带偏（实测 chat_obs 里
 		// rounds=1 / tools=0 的会话也被记成 max_rounds）。
-		// 口径：**先看证据、后给结论**；一步证据都没有 ⇒ unknown，并把「为什么判不出」写进 ExitReason。
+		// 口径：**先看证据、后给结论**；判不出具体终局 ⇒ 走 loopExitUnknown（unknown +
+		// 最后一条工具错误 / 终止器最后一句反馈），绝不冒充 max_rounds。
 		res.ExitKind, res.ExitReason = resolveExitKind(exitEvidence{
 			ctxErr:        ctx.Err(),
 			lastErr:       lastInferErr,
@@ -886,6 +893,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			lastRoundSeen: lastRoundSeen,
 			idleRounds:    lastIdleRounds,
 			idleLimit:     NoProgressRoundLimit,
+			lastToolErr:   lastToolError(res.Traces),
+			termReason:    lastTermMsg,
 		})
 		log.Printf("[exit-resolve] 兜底回填 exit_kind=%s（%s）", res.ExitKind, res.ExitReason)
 	}
@@ -1026,6 +1035,46 @@ type exitEvidence struct {
 	lastRoundSeen int           // 实际跑到第几轮
 	idleRounds    int           // 进度门最近一次观察到的连续空转轮数
 	idleLimit     int           // 判停滞的空转阈值
+	lastToolErr   string        // 最后一条工具执行错误（"工具名: 原文"；空 = 一路没有工具失败）
+	termReason    string        // 终止器最后一句反馈（空 = 没有终止器或它没给话）
+}
+
+// lastToolError — 轨迹里**最近一条**工具错误（"工具名: 原文"；没有则空）。
+// 为什么取「最近」而不是「全部」：兜底归因要找的是「停下之前最后一次硬失败」，
+// 一串历史错误会把真因埋掉（早期的一次参数错与导致收工的那次无关）。
+func lastToolError(traces []Trace) string {
+	for i := len(traces) - 1; i >= 0; i-- {
+		if e := strings.TrimSpace(traces[i].Error); e != "" {
+			return traces[i].Name + ": " + e
+		}
+	}
+	return ""
+}
+
+// loopExitUnknown — exit_kind 兜底判不出具体终局时的归因（GAP-20261104-02）。
+//
+// 纪律：**不许**拿 max_rounds 顶（轮次没用尽就不是它）；值取 unknown（= 当前口径，
+// checkpoint.Resumable 按「没给终答、可续跑」处理；旧值 unknown_exit 同义、仍可读）。
+// 但「unknown」本身不能是终点：必须把手上最后一条硬证据写进原因 ——
+//
+//	· 最后一条工具错误（模型/工具面为什么停）
+//	· 终止器最后一句反馈（谁把它留在了循环里）
+//
+// 两者都没有也要**明说「无」**：这样「判不出」与「懒得判」在观测面可区分。
+func loopExitUnknown(ev exitEvidence) (kind, reason string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "判不出具体终局：第 %d/%d 轮提前结束，且 ctx 未结束、无推理错误、无空转记录", ev.lastRoundSeen, ev.lastRound)
+	if s := strings.TrimSpace(ev.lastToolErr); s != "" {
+		b.WriteString("；最后一条工具错误：" + truncateStr(s, 300))
+	} else {
+		b.WriteString("；最后一条工具错误：无")
+	}
+	if s := strings.TrimSpace(ev.termReason); s != "" {
+		b.WriteString("；终止器最后一句反馈：" + truncateStr(s, 200))
+	} else {
+		b.WriteString("；终止器最后一句反馈：无")
+	}
+	return "unknown", b.String()
 }
 
 // resolveExitKind — ExitKind 为空（= 未定）时**按证据**回填终局；真判不出就 unknown + 理由。
@@ -1048,7 +1097,7 @@ func resolveExitKind(ev exitEvidence) (kind, reason string) {
 	case ev.lastRound > 0 && ev.lastRoundSeen >= ev.lastRound:
 		return "max_rounds", fmt.Sprintf("轮次确实用尽：跑到第 %d/%d 轮", ev.lastRoundSeen, ev.lastRound)
 	default:
-		return "unknown", fmt.Sprintf("判不出：第 %d/%d 轮就提前结束，且 ctx 未结束、无推理错误、无空转记录", ev.lastRoundSeen, ev.lastRound)
+		return loopExitUnknown(ev)
 	}
 }
 

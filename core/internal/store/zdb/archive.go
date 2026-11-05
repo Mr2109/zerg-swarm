@@ -17,8 +17,10 @@ import (
 //	   唯一例外 = 幂等表**行级** `DELETE FROM idempotency_keys WHERE expires_at < now`（走 idx_idem_expires）。
 //	   ★ 限定域例外（2026-11-04 拍板 · 只此一表）：`fleet_logs` **单表**允许按 `id` 水位分批的**范围 `DELETE`** 做保留 ——
 //	     手法 = 先取到期集 `MAX(id)` 作本轮水位、再按 `id > ? AND id <= ? AND <到期谓词>` **单批 2 万行**删，单轮批数封顶 500；
-//	     幂等可重跑（到期集空 ⇒ 0 行、不开事务）· **不自动 `VACUUM`**（空闲页留给后续写入复用）· 首周先干跑观察
-//	     （**代码缺省是干跑** —— 只报「本应删 N 行」、一行不动，首周观察；要真删必须显式 `ZERG_FLEET_LOGS_RETENTION=on`，等价写法 `ZERG_FLEET_LOGS_RETENTION_DRY_RUN=0`）· 另有一道整只关掉的总闸 `ZERG_FLEET_LOGS_RETENTION=off`；
+//	     幂等可重跑（到期集空 ⇒ 0 行、不开事务）· **不自动 `VACUUM`**（空闲页留给后续写入复用）·
+//	     **代码缺省真删**（30/90 天到期即删，缺省不设任何环境变量）；只想观察置 `ZERG_FLEET_LOGS_RETENTION_DRY_RUN=1`
+//	     （只报「本应删 N 行」、一行不动）· 另有一道整只关掉的总闸 `ZERG_FLEET_LOGS_RETENTION=off`；
+//	     保留天数可配 `ZERG_FLEET_LOGS_RETENTION_DAYS` / `ZERG_FLEET_LOGS_RETENTION_ERROR_DAYS`（缺省 30/90）；
 //	     保留轴 = `ERROR`/`WARN` 90 天、其余 30 天（判「哪一天」用 `COALESCE(NULLIF(received_at,''), ts)`，形状不符的行永不删）；
 //	     保险丝 = 活数据 > 1.5 GB ⇒ 删到 ≤ 1.2 GB，但 **7 天保底**（7 天内任何级别都不删）。
 //	     ✗ 不外推到任何其它表、✗ 不构成对 ① 的放宽（上一条「唯一例外」仍只管幂等表）。实现见

@@ -498,6 +498,36 @@ func probeErrSuffix(err error) string {
 	return fmt.Sprintf("（最后一次探测失败：%v）", err)
 }
 
+// machinePortHint —— 名册里这台机声明的子端端口，渲染成「（端口 8100）」；名册里没有这台机
+// （或未给 host）⇒ ""。
+//
+// 缺口 GAP-20261105-03：「转发到 Mr2109 失败」说不出子端在哪，操作者还得翻 fleet.yaml。
+// ★ 只印**端口**、不印拨号地址：地址里的 IP 会被脱敏折成 `[REDACTED]`（§九 秘密面，实测如此），
+// 而端口是纯数字、不被折 —— 这是「哪台机的哪个端口」里能真读出来的那一半。
+// 取址口径只此一份：`config.NodeAddr`（GAP-20260926-71）；它缺机时会回退「机器名 + 默认端口」，
+// 那是**猜测**，所以这里先判在册再取值，猜不出来的宁可不印。
+func machinePortHint(fleet map[string]config.FleetNode, name string) string {
+	if n, ok := fleet[name]; !ok || n.Host == "" {
+		return ""
+	}
+	_, port := config.NodeAddr(fleet, name)
+	return "（端口 " + strconv.Itoa(port) + "）"
+}
+
+// retiredMachineMsg —— 「本机角色已退役」的报错文案与其可操作机器名（第二个返回值即 keep 串）。
+//
+// 本机名**运行期派生**（`localMachineName`，GAP-20260925-21 的口径），不再写死字面量：
+// 写死 `Mr2109` 时，本机名与 OS 用户名同名 ⇒ 脱敏把文案里的 `Mr2109` 折成 `${USER}`，
+// 操作者照抄不了「请用 machine=…」（GAP-20261105-03）。派生出空串（取不到 USER/主机名）时
+// 退成不含机器名的指路文案，而不是印个空名。
+func retiredMachineMsg() (string, string) {
+	name := localMachineName()
+	if name == "" {
+		return "本机角色已退役（本机 = 名册里那台普通子端）：先 `zerg fleet ls` 查本机名，再用 machine=<本机名>", ""
+	}
+	return "本机角色已退役：本机 = 名为 " + name + " 的普通子端，请用 machine=" + name, name
+}
+
 // LoadHandler 处理 POST /api/control/load
 // body: {"machine": "node-a"|"node-local"|"node-b", "model": "deepseek-v4-flash"}
 func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
@@ -542,16 +572,22 @@ func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
 		//   报错里机器名就是字面量 `${USER}`，既看不出是哪台机、也分不清「机器名写错」与「该机确无
 		//   部署」）；后者再**列出该模型实际有部署的机器**，让调用方能一眼改对。code/status 不变。
 		if _, ok := cfg.Fleet[req.Machine]; !ok && req.Machine != "local" {
-			writeErrorCode(w, http.StatusNotFound, "MACHINE_NOT_FOUND",
-				fmt.Sprintf("机器 %s 不存在（名册里没有这台机）—— 这**不是**「该机没部署此模型」", req.Machine))
+			// ★ 机器名走 keep 一口（GAP-20261105-03）：本机名与 OS 用户名同名时，全局脱敏会把
+			//   报错里的机器名折成 `${USER}` ⇒ 操作者看不出是哪台机、也照抄不了。
+			writeErrorCodeKeep(w, http.StatusNotFound, "MACHINE_NOT_FOUND",
+				fmt.Sprintf("机器 %s 不存在（名册里没有这台机）—— 这**不是**「该机没部署此模型」", req.Machine), req.Machine)
 			return
 		}
 		hosts := make([]string, 0, len(candidates))
 		for i := range candidates {
 			hosts = append(hosts, candidates[i].Host)
 		}
-		writeErrorCode(w, http.StatusNotFound, "MODEL_NOT_DEPLOYED",
-			fmt.Sprintf("模型 %s 在机器 %s 无部署；该模型实际有部署的机器：%s", req.Model, req.Machine, strings.Join(hosts, " / ")))
+		// ★ keep = 请求里的机器名 + 名册里实际部署的机器名（GAP-20261105-03）：后者是「该去哪台」
+		//   的唯一可操作信息，折成 `${USER}` 就白列了；名册机器名本就是公开面（`zerg fleet ls` 印，
+		//   非秘密/凭据/路径），契约见 obs_bridge.go: redactedMessageKeep。
+		writeErrorCodeKeep(w, http.StatusNotFound, "MODEL_NOT_DEPLOYED",
+			fmt.Sprintf("模型 %s 在机器 %s 无部署；该模型实际有部署的机器：%s", req.Model, req.Machine, strings.Join(hosts, " / ")),
+			append([]string{req.Machine}, hosts...)...)
 		return
 	}
 
@@ -559,15 +595,15 @@ func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
 	// ⚠ 必须**显式拒绝**：三处注入已改传 nil ⇒ 若还走进老分支（h.LocalBack.LoadModel）就是
 	// 空指针 panic（崩溃比报错糟得多）。本机 = 名为 node-local 的普通子端，照远程子端走。
 	if req.Machine == "local" {
-		writeErrorCode(w, http.StatusGone, "MACHINE_RETIRED",
-			"本机角色已退役：本机 = 名为 Mr2109 的普通子端，请用 machine=Mr2109")
+		msg, name := retiredMachineMsg()
+		writeErrorCodeKeep(w, http.StatusGone, "MACHINE_RETIRED", msg, name)
 		return
 	}
 
 	// 远程子端：**受理**装载请求（缺口 GAP-20260925-44 —— 保持异步，回「已受理 + 任务号」）。
 	node, ok := cfg.Fleet[req.Machine]
 	if !ok {
-		writeErrorCode(w, http.StatusNotFound, "MACHINE_NOT_FOUND", fmt.Sprintf("未知机器: %s", req.Machine))
+		writeErrorCodeKeep(w, http.StatusNotFound, "MACHINE_NOT_FOUND", fmt.Sprintf("未知机器: %s", req.Machine), req.Machine)
 		return
 	}
 	// 改前：主控**同步**转发 `/load` 并把子端响应体原样回出去 —— 调用方看到 `{"ok":true,…}`
@@ -610,7 +646,10 @@ func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.err != nil {
 		// 负控：打不到子端 = 装载**未受理** ⇒ **不**回 accepted（原样报 502 FORWARD_FAILED）。
-		writeErrorCode(w, http.StatusBadGateway, "FORWARD_FAILED", fmt.Sprintf("转发到 %s 失败: %v", req.Machine, res.err))
+		// ★ 补「哪台 · 哪个地址」（GAP-20261105-03）：只印机器名时，操作者无从判断是名册配错
+		//   还是那台机没起；机器名走 keep 一口，免得同名的本机名被折成 `${USER}`。
+		writeErrorCodeKeep(w, http.StatusBadGateway, "FORWARD_FAILED",
+			fmt.Sprintf("转发到 %s%s 失败: %v", req.Machine, machinePortHint(cfg.Fleet, req.Machine), res.err), req.Machine)
 		return
 	}
 	if res.status >= 400 || loadBodyFailed(res.respBody) {
@@ -645,20 +684,21 @@ func (h *ControlHandlers) UnloadHandler(w http.ResponseWriter, r *http.Request) 
 
 	// 本机角色已退役（同上）：显式拒绝，绝不 deref nil 的 LocalBack。
 	if req.Machine == "local" {
-		writeErrorCode(w, http.StatusGone, "MACHINE_RETIRED",
-			"本机角色已退役：本机 = 名为 Mr2109 的普通子端，请用 machine=Mr2109")
+		msg, name := retiredMachineMsg()
+		writeErrorCodeKeep(w, http.StatusGone, "MACHINE_RETIRED", msg, name)
 		return
 	}
 
 	cfg := h.currentConfig()
 	node, ok := cfg.Fleet[req.Machine]
 	if !ok {
-		writeErrorCode(w, http.StatusNotFound, "MACHINE_NOT_FOUND", fmt.Sprintf("未知机器: %s", req.Machine))
+		writeErrorCodeKeep(w, http.StatusNotFound, "MACHINE_NOT_FOUND", fmt.Sprintf("未知机器: %s", req.Machine), req.Machine)
 		return
 	}
 	status, respBody, err := h.forward(node, "/unload", nil)
 	if err != nil {
-		writeErrorCode(w, http.StatusBadGateway, "FORWARD_FAILED", fmt.Sprintf("转发到 %s 失败: %v", req.Machine, err))
+		writeErrorCodeKeep(w, http.StatusBadGateway, "FORWARD_FAILED",
+			fmt.Sprintf("转发到 %s%s 失败: %v", req.Machine, machinePortHint(cfg.Fleet, req.Machine), err), req.Machine)
 		return
 	}
 	writeJSON(w, status, json.RawMessage(respBody))

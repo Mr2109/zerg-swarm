@@ -1,0 +1,109 @@
+package api
+
+// task_done.go —— HTTP 面的 `POST /api/tasks/{id}/done`（缺口 GAP-20261027-01 的第二半）。
+//
+// 为什么需要它：主控在跑时 CLI 的 `zerg task done` 被「唯一写者」闸拒（core_running·§2.6），
+// 而这条 HTTP 路由此前没接 ⇒ done 只能靠停主控写，停主控在本版又未开放 ⇒ 任务只增不减。
+// 本件把「结算」搬进主控进程内：证据校验与 CLI 同口径（三格 + 锚），落盘走同一份任务账。
+//
+// 边界：① 只接 queued/paused；running 须先 terminate；终态返回 already_done（幂等）。
+//      ② 证据必须定得住锚：reading 含任务 id / slice_id / cmd 命令形片段，三者有一即可。
+//      ③ 不改 closed_*（撤下语义），done 只落 DoneEvidence。
+
+import (
+	"container/heap"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// ParseDoneEvidence 解析三格证据并判锚；错误文本直接面向人。
+func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, fmt.Errorf("缺 evidence（三格必填：cmd=… · rc=… · reading=…）")
+	}
+	var cmd, rcStr, reading string
+	for _, part := range strings.Split(s, "·") {
+		p := strings.TrimSpace(part)
+		switch {
+		case strings.HasPrefix(p, "cmd="):
+			cmd = strings.TrimSpace(strings.TrimPrefix(p, "cmd="))
+		case strings.HasPrefix(p, "rc="):
+			rcStr = strings.TrimSpace(strings.TrimPrefix(p, "rc="))
+		case strings.HasPrefix(p, "reading="):
+			reading = strings.TrimSpace(strings.TrimPrefix(p, "reading="))
+		}
+	}
+	if cmd == "" || rcStr == "" || reading == "" {
+		return nil, fmt.Errorf("三格不齐（要有 cmd= · rc= · reading= 三段，用 ` · ` 分隔）")
+	}
+	var rc int
+	if _, err := fmt.Sscanf(rcStr, "%d", &rc); err != nil {
+		return nil, fmt.Errorf("rc=%q 不是整数 ⇒ 不算证据", rcStr)
+	}
+	anchor := ""
+	switch {
+	case taskID != "" && strings.Contains(reading, taskID):
+		anchor = "weak"
+	case sliceID != "" && strings.Contains(reading, sliceID):
+		anchor = "weak"
+	case cmd != "" && strings.Contains(reading, firstEvidenceToken(cmd)):
+		anchor = "strong"
+	}
+	if anchor == "" {
+		return nil, fmt.Errorf("证据定不住锚（reading 既不含任务 id / slice_id，也不含 cmd 的命令形片段）")
+	}
+	return &DoneEvidence{
+		Kind:       "manual",
+		At:         time.Now().UTC().Format(time.RFC3339),
+		Machine:    "core",
+		ExpectedRC: 0,
+		Anchor:     anchor,
+		Before:     nil,
+		After:      DoneReading{Cmd: cmd, RC: rc, Reading: reading},
+	}, nil
+}
+
+func firstEvidenceToken(s string) string {
+	if f := strings.Fields(s); len(f) > 0 {
+		return f[0]
+	}
+	return s
+}
+
+// MarkTaskDone 把一条 queued/paused 任务结为 done（锁内改态 + 迁容器 + 唯一持久点）。
+func (s *MasterScheduler) MarkTaskDone(taskID string, ev *DoneEvidence) (string, error) {
+	s.mu.Lock()
+	for i, t := range s.queue {
+		if t.ID != taskID {
+			continue
+		}
+		if t.Status != StatusQueued && t.Status != StatusPaused {
+			st := t.Status
+			s.mu.Unlock()
+			return "", fmt.Errorf("task %s status %s cannot be done (only queued/paused)", taskID, st)
+		}
+		t.applyStatus(StatusDone, time.Now())
+		t.DoneEvidence = ev
+		s.queue = append(s.queue[:i], s.queue[i+1:]...)
+		heap.Init(&s.queue)
+		s.history[taskID] = t
+		if err := saveTasksForCancel(s.queue, s.running, s.history, s.waiting); err != nil {
+			s.mu.Unlock()
+			return "", fmt.Errorf("任务 %s 结为 done 落盘失败（本次未提交）: %w", taskID, err)
+		}
+		s.mu.Unlock()
+		return "done", nil
+	}
+	if t, ok := s.history[taskID]; ok {
+		st := t.Status
+		s.mu.Unlock()
+		if st == StatusDone {
+			return "already_done", nil
+		}
+		return "", fmt.Errorf("task %s 已在历史里，状态 %s（不是 done）", taskID, st)
+	}
+	s.mu.Unlock()
+	return "", fmt.Errorf("task %s not found", taskID)
+}
