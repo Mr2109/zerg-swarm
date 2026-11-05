@@ -630,12 +630,17 @@ func digestBytes(b []byte) string {
 //	wall_clock        —— 墙钟用尽，同上 ⇒ 可继续
 //	round_timeout     —— 单轮超时后走的是"引导收尾"，仍有待办 ⇒ 可继续
 //	stream_broken     —— 流转中断，未给终答 ⇒ 可继续
+//	upstream_timeout  —— 上游推理超时后提前结束（多半没给终答）⇒ 可继续
+//	unknown           —— 兜底判据拿不到任何证据 ⇒ 按「没给终答」保守处理 ⇒ 可继续（旧值 unknown_exit 同义）
 //	其余（natural / bad_format / empty_args / loopguard_escalate）—— 都已**给出终答** ⇒ 已完成，
 //	  再"恢复"一次就是重复劳动（这也是"并发两次恢复 ⇒ 效果恰好一次"的**第二道闸**：
 //	  即使两次恢复在时间上错开、lease 已释放，完成过的 run 也不会被再跑一遍）。
 func Resumable(exitKind string) bool {
 	switch exitKind {
-	case "", "max_rounds", "wall_clock", "round_timeout", "stream_broken":
+	case "", "max_rounds", "wall_clock", "round_timeout", "stream_broken", "upstream_timeout", "unknown", "unknown_exit":
+		// unknown / unknown_exit：提前结束但原因未标 ⇒ **没给终答**，可按可续跑处理
+		// （unknown_exit 是 GAP-20261104-02 之前的旧值，留着读旧快照）。
+		// no_progress **不在此列**：它走的是「给了收尾答案」的同一出口（与 loopguard_escalate 同档）。
 		return true
 	}
 	return false

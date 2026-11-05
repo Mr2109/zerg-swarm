@@ -476,7 +476,7 @@ func TestConstraintMissingAfterCompaction(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = promptSeedWithConstraint(t, st, se.ID, 30, constraintIdx, constraintText)
+		_, cid := promptSeedWithConstraint(t, st, se.ID, 30, constraintIdx, constraintText)
 
 		// 压缩前：约束在活动窗口里 ⇒ present=1、missing 空、无告警
 		before := compactActive(t, st, se.ID)
@@ -510,7 +510,24 @@ func TestConstraintMissingAfterCompaction(t *testing.T) {
 		if len(after) >= len(before) {
 			t.Fatalf("压缩后活动消息应变少：before=%d after=%d", len(before), len(after))
 		}
-		// 前提校验：约束原文确实不在压缩后的活动窗口里（否则本用例就不成立）
+		// #09b：压缩会主动保住约束 —— 先断言"保住了"，再人工制造丢失（模拟外部把承载消息归档），
+		// 继续验证观测层的 missing 检测（本用例测的是检测，不是压缩算法）。
+		if cid == 0 {
+			t.Fatal("夹具未给出约束承载消息 id")
+		}
+		kept := false
+		for _, m := range after {
+			if m.ID == cid {
+				kept = true
+			}
+		}
+		if !kept {
+			t.Fatalf("压缩后约束承载消息 #%d 应仍活动（#09b）", cid)
+		}
+		if err := st.MarkCompacted(se.ID, []int64{cid}); err != nil {
+			t.Fatal(err)
+		}
+		after = compactActive(t, st, se.ID)
 		for _, m := range after {
 			if strings.Contains(m.Content, canonical) {
 				t.Fatalf("约束原文仍在活动窗口里（id=%d）⇒ 本用例前提不成立", m.ID)
@@ -589,6 +606,10 @@ func TestConstraintMissingAfterCompaction(t *testing.T) {
 		got := SessionConstraints(se.ID)
 		if len(got) != 1 || got[0].ID != wantID || got[0].SourceMsgID != cid {
 			t.Fatalf("压缩开始处应把约束登记在册（含来源消息 id=%d）：%+v", cid, got)
+		}
+		// #09b：压缩保住约束（上一条已断言在册）；为验证 missing 检测，人工归档承载消息模拟丢失。
+		if err := st.MarkCompacted(se.ID, []int64{cid}); err != nil {
+			t.Fatal(err)
 		}
 		after := compactActive(t, st, se.ID)
 		ObservePromptCheck(PromptRender{

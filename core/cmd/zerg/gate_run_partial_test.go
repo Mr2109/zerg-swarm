@@ -5,7 +5,11 @@
 // （`git diff`、逐步 `--only-step`、台账落盘）不在单测内 —— 那属片④ 的成对正负控（`check-partial-run-acceptance.py`）。
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
 
 func names(xs ...string) []string { return xs }
 
@@ -196,4 +200,81 @@ func pHasSub(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// ── `files[].steps` 两形态读者（缺口头：`Steps []string` 只认裸串）──────────────────
+//
+// 现读 `scripts/gates/affected-map.json` 是 `schema=affected-map/2`：177 条 / 207 个
+// steps 元素**全是对象**（`{"step":…,"via":…,…}`）。旧读者把 `Steps` 声明成 `[]string`
+// ⇒ 整表 `json.Unmarshal` 失败 ⇒ 部分趟在 ④ 直接 rc=8（一步都跑不了）。
+// 读法与其后所有口径**复用** `affected_steps.go` 的 `asStepNames`（✗ 不另写一份）。
+func TestGatePartialStepsTwoShapes(t *testing.T) {
+	bare := `{"files":[{"pattern":"core","kind":"prefix","steps":["step A","step B"]}],"faces":{}}`
+	obj := `{"files":[{"pattern":"core","kind":"prefix","steps":[` +
+		`{"step":"step A","via":"direct","outputs":[],"runtime":[]},` +
+		`{"step":"step B","via":"closure","outputs":[],"runtime":[]}]}],"faces":{}}`
+	var mb, mo gatePartialAffectedMap
+	if err := json.Unmarshal([]byte(bare), &mb); err != nil {
+		t.Fatalf("裸串形态解码失败：%v", err)
+	}
+	if err := json.Unmarshal([]byte(obj), &mo); err != nil {
+		t.Fatalf("对象形态（affected-map/2）解码失败：%v ⇒ 部分趟整表读不了", err)
+	}
+	if !pEq(mb.Files[0].Steps, mo.Files[0].Steps) {
+		t.Fatalf("两形态步名表不同：%v ≠ %v", mb.Files[0].Steps, mo.Files[0].Steps)
+	}
+	ab, _ := gatePartialClosure(&mb, []string{"core/x.go"})
+	ao, _ := gatePartialClosure(&mo, []string{"core/x.go"})
+	if !pEq(ab, ao) {
+		t.Fatalf("两形态受影响步集不同：裸串 %v ≠ 对象 %v", ab, ao)
+	}
+	if !pEq(ab, names("step A", "step B")) {
+		t.Fatalf("闭包选步不对：%v", ab)
+	}
+}
+
+// TestGatePartialStepsFailClosed —— 元素读不出步名 ⇒ **解码必须报错**（fail-closed）。
+// ✗ 不许「读不出的元素跳过」：静默丢一步 = 那一步永不选中 ⇒ 部分趟假绿。
+func TestGatePartialStepsFailClosed(t *testing.T) {
+	cases := map[string]string{
+		"对象缺 step 键": `{"files":[{"pattern":"core","kind":"prefix","steps":[{"via":"direct"}]}],"faces":{}}`,
+		"step 非串":    `{"files":[{"pattern":"core","kind":"prefix","steps":[{"step":3}]}],"faces":{}}`,
+		"steps 非数组":  `{"files":[{"pattern":"core","kind":"prefix","steps":"step A"}],"faces":{}}`,
+	}
+	for name, js := range cases {
+		var mp gatePartialAffectedMap
+		if err := json.Unmarshal([]byte(js), &mp); err == nil {
+			t.Fatalf("%q：解码没报错 ⇒ 静默丢步（steps=%v）", name, mp.Files[0].Steps)
+		}
+	}
+}
+
+// TestGatePartialRealMapReadable —— 真仓声明表现读（只在给了 `ZZ_REPO_ROOT` 时跑）。
+// 钉的正是缺口头：对象形态必须能读出步名，且命中 `agent/**` 的改动件**真选出步**。
+func TestGatePartialRealMapReadable(t *testing.T) {
+	root := os.Getenv("ZZ_REPO_ROOT")
+	if root == "" {
+		t.Skip("ZZ_REPO_ROOT 未给 ⇒ 不读真仓（纯判定面单测不依赖仓）")
+	}
+	mp, err := gatePartialLoadMap(root)
+	if err != nil {
+		t.Fatalf("真声明表读不动：%v", err)
+	}
+	nFiles, nSteps := 0, 0
+	for _, e := range mp.Files {
+		nFiles++
+		nSteps += len(e.Steps)
+	}
+	t.Logf("真表条目=%d · steps 元素总数=%d", nFiles, nSteps)
+	if nFiles < 100 || nSteps < 100 {
+		t.Fatalf("真表读数低于下限 100（条目 %d · 元素 %d）⇒ 空转（表没读到 / 元素全丢）", nFiles, nSteps)
+	}
+	aff, undeclared := gatePartialClosure(mp, []string{"agent/internal/server/server.go"})
+	if len(undeclared) != 0 {
+		t.Fatalf("`agent/**` 应已声明，却报未声明：%v", undeclared)
+	}
+	if len(aff) != 6 {
+		t.Fatalf("命中 `agent/**` 选出 %d 步（现读 6 步）⇒ 选步面与声明表不符：%v", len(aff), aff)
+	}
+	t.Logf("`agent/internal/server/server.go` ⇒ 受影响 %d 步 · 例：%q", len(aff), aff[0])
 }

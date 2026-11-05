@@ -1478,9 +1478,41 @@ func min(a, b int) int {
 	return b
 }
 
-// ChatExtraToolDefs — deferred 工具 schema 库（P4-42——tool_search 命中后注入）
-// 精简 schema（每工具主要参数）——全部真实可执行（ExecuteChatTool 实现）
+// ChatExtraToolDefs — 工具 schema 库（deferred 的部分 ＋ 对话工具面里 chat 自带实现的件）
+//
+// ★ 2026-11-04：doc_search 属于后一类——它有实现（chat_tool_docsearch.go）、有执行分支
+// （executeChatToolInner 的 case "doc_search"），却不在本表 ⇒ RegisterChatExtraTools 不会把它
+// 注册进 agent ⇒ 模型一调就被 resolveToolNameCoded 判「未知工具」。本包装把它（以及今后任何
+// 对话工具面里 chat 自带实现的件）从**同一真源**投影进来，执行路由才真正可达。
+// schema 真源仍是 HermesToolDefs（经 ChatFaceToolDefs 过滤），本表只做投影，✗ 别手抄第二份。
 func ChatExtraToolDefs() map[string]map[string]any {
+	m := chatExtraToolDefsRaw()
+	for _, d := range ChatFaceToolDefs() {
+		if d.Name == ZergCmdToolName { // zerg 由 RegisterChatExtraTools 末尾单独注册（同一执行器）
+			continue
+		}
+		if _, ok := m[d.Name]; ok {
+			continue
+		}
+		m[d.Name] = map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        d.Name,
+				"description": d.Desc,
+				"parameters": map[string]any{
+					"type":       "object",
+					"properties": d.Props,
+					"required":   d.Required,
+				},
+			},
+		}
+	}
+	return m
+}
+
+// chatExtraToolDefsRaw — 原 deferred 工具 schema 表（不含对话工具面的投影——见上面包装）
+// 精简 schema（每工具主要参数）——全部真实可执行（ExecuteChatTool 实现）
+func chatExtraToolDefsRaw() map[string]map[string]any {
 	fn := func(name, desc string, props map[string]any, required []string) map[string]any {
 		return map[string]any{
 			"type": "function",

@@ -31,7 +31,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"unicode"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/compress"
 )
 
 // ---- 尺寸上限（§3.1/§3.4 的四条硬线 · 全是常量 —— 「**上限是死的**」）--------------------------
@@ -70,29 +71,17 @@ func impactWhyNormalize(why string) string {
 
 // impactTokenEstimate 估一段文本的 token 数，返回 **(保守口径, 设计现读口径)**。
 //
-//	· 设计现读口径（§4.4 逐字）= 字节数 ÷ 4（向上取整）；
-//	· 保守口径 = 表意字（CJK / 全角）每个算 **1 token** + 其余字节每 4 个算 1 token。
-//	  为什么要有它：一个汉字占 **3 字节**，按「÷4」只算 0.75 token ⇒ **中文密度被低估**；
-//	  §3.1 的上限是死的，故**裁的时候用保守口径**（两个口径都不许破）。
+//	· 保守口径 = **compress.EstimateTokens**（全仓唯一估算器：ASCII 4 字符/token、非 ASCII 1 token/字）。
+//	  裁条目（§3.1 的 12 条 / 1.2k / 60 token 三条死线）只认它 —— 与压缩预算、压缩阈值是**同一把尺子**。
+//	  为什么必须保守：一个汉字占 3 字节，按「÷4」只算 0.75 token ⇒ 中文密度被低估；
+//	· 设计现读口径 = 字节数 ÷ 4（向上取整）—— **不是估算器**，是设计稿 §4.4 逐字口径
+//	  （「1.2k token ÷ 4 B/token ≈ 4,800 字节」），只作对照展示，✗ 不得用它来裁、✗ 不得拿它当预算。
+//
+// ★ 旧实现的保守口径自带一套循环（表意字×1 + 其余字节÷4，ASCII 上取整）：与 compress 的差别只有
+// ① ASCII 上取整 vs 下取整（5 字符：2 → 1）② 2 字节的非 ASCII（如西里尔字母）旧按半个 token、统一后 1。
+// ⇒ 纯中文 / 纯 ASCII 条目**逐字不变**，只在上述两种行上有 ≤1 的差（卡片上限 1.2k 不受影响）。
 func impactTokenEstimate(s string) (conservative, bytesOver4 int) {
-	n := len(s) // 字节
-	cjk := 0
-	for _, r := range s {
-		if impactIsWide(r) {
-			cjk++
-		}
-	}
-	rest := n - 3*cjk
-	if rest < 0 {
-		rest = 0
-	}
-	return cjk + (rest+impactBytesPerToken-1)/impactBytesPerToken, (n + impactBytesPerToken - 1) / impactBytesPerToken
-}
-
-// impactIsWide 表意字 / 全角（CJK 汉字 · 假名 · CJK 标点 · 全角形）—— 这些字符 UTF-8 占 3 字节。
-func impactIsWide(r rune) bool {
-	return unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) ||
-		unicode.Is(unicode.Katakana, r) || (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF)
+	return compress.EstimateTokens(s), (len(s) + impactBytesPerToken - 1) / impactBytesPerToken
 }
 
 // ---- 卡片本体 ---------------------------------------------------------------------------------

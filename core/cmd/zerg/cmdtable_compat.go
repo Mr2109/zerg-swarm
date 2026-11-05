@@ -52,7 +52,7 @@ func cmdtable_compat() []*command {
 		{
 			path:     []string{"compat", "migrate"},
 			kind:     "CompatMigrate",
-			summary:  "做迁移：把旧状态迁到新 schema（一次性 · 幂等 · 可反复跑）：旧版/无 schema 先备份 `<file>.bak-<ts>` 再原地写回并回读校验，校验不过回滚；`--dry-run` 只报将要迁移的文件、不落盘；失败 ⇒ 1",
+			summary:  "迁移状态文件：把旧格式（schema）的状态件转成新格式（一次性；重复跑结果不变）：旧版或没有 schema 的先备份 `<file>.bak-<ts>`，再原地写回并回读校验，校验不过回滚；`--dry-run` 只列将要迁移的文件、不落盘；失败 ⇒ 1",
 			usage:    compatMigrateUsage,
 			arity:    arityNone,
 			args:     []string{"（不收位置参数：目录走 `--state-dir` / `--receipts-dir`）"},

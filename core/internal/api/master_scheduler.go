@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/bridge"
 	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"log"
@@ -77,6 +78,31 @@ const (
 const closedByLocal = "local"
 
 // Task 总调度任务
+// DoneReading —— 「命令 · 退码 · 一行读数」三格（与命令面 `task done --evidence` 同形）。
+// 复用缺口销案那套（`gapTwoStateParse`）的语义：一格都不许空；rc 是**实测**退码，不是期望值。
+type DoneReading struct {
+	Cmd     string `json:"cmd"`
+	RC      int    `json:"rc"`
+	Reading string `json:"reading"`
+}
+
+// DoneEvidence —— 「凭什么说做完了」（缺口 GAP-20261027-01 · 设计-task-done写入面-20261104 §2.5）。
+//
+// ★ 与 closed_* **分层**：`closed_reason` 的闭集（superseded/obsolete/duplicate/abandoned/other）
+// 全是**撤下**的理由 —— 拿它表达「做完」正是病根（cancelled 143 条里 90 条的 closed_note
+// 逐字写「已完成·证据见判定表」）。done 只落这一格。
+//
+// ★ kind 本版固定 `manual`：手报的完成**不进**自动化完成率的分母（不许刷绿 · §2.3）。
+type DoneEvidence struct {
+	Kind       string       `json:"kind"`
+	At         string       `json:"at"` // RFC3339 · UTC
+	Machine    string       `json:"machine"`
+	ExpectedRC int          `json:"expected_rc"`
+	Anchor     string       `json:"anchor"` // strong（含判据命令形片段）| weak（含 id / slice_id）
+	Before     *DoneReading `json:"before"` // 本版恒 null（§2.4 允许）
+	After      DoneReading  `json:"after"`
+}
+
 type Task struct {
 	ID          string       `json:"id"`                    // 任务 ID（唯一）
 	Description string       `json:"description"`           // 任务描述
@@ -103,16 +129,27 @@ type Task struct {
 	ClosedBy     string     `json:"closed_by,omitempty"`     // 结案主体（单机单用户——恒 local）
 	ClosedReason string     `json:"closed_reason,omitempty"` // 结案理由（闭集: superseded/obsolete/duplicate/abandoned/other）
 	ClosedNote   string     `json:"closed_note,omitempty"`   // 结案备注（自由文本——可空）
-	RefTaskID    string     `json:"ref_task_id,omitempty"`   // 关联任务（复查任务 → 执行任务）
+	// DoneEvidence 「凭什么说做完了」（缺口 GAP-20261027-01 · 设计-task-done写入面 §2.5）。
+	// ★ 与 closed_* **分层**：closed_reason 闭集是「撤下」语义，混用正是病根 —— done 只落这一格。
+	DoneEvidence *DoneEvidence `json:"done_evidence,omitempty"`
+	RefTaskID    string        `json:"ref_task_id,omitempty"` // 关联任务（复查任务 → 执行任务）
 	// v2.5.7 对话→任务集成: 来源对话/消息关联（UI"派任务"——记录任务从哪个对话发起）
 	ParentSessionID string `json:"parent_session_id,omitempty"`
 	ParentMessageID string `json:"parent_message_id,omitempty"`
-	RefWorktree     string `json:"ref_worktree,omitempty"` // 关联 worktree（复查用）
-	ReplanCount     int    `json:"replan_count,omitempty"` // 重做次数（阶段3 Replan 循环——上限 3）
-	ReviewCount     int    `json:"review_count,omitempty"` // 复查次数（阶段3——上限 5）
-	RetryCount      int    `json:"retry_count,omitempty"`  // 自动重跑次数（失败自动重跑——上限 3——Mr2109 2026-08-20）
-	Model           string `json:"model"`                  // 派发用模型
-	Workdir         string `json:"workdir"`                // 工作区
+	// 提交来源溯源（缺口 GAP-20261029-17）：human / chat / agent / unknown。
+	//   submitter     = 谁提交的（CLI 直调 human · 对话内 chat · 子代理 agent · 判不出 unknown）
+	//   submitter_ref = 具体引用（chat 会话 id / agent id；human 可空）
+	// ★ 用 *string 而非 string：旧件（本字段落地之前落盘的任务）**不回填** ⇒ JSON 里是 null，
+	//   不是 ""。空串会把「未迁移」伪装成「来源未知」，那是两件事。
+	// ★ 无 omitempty：两格恒在 —— 读数面不许静默少格（同 artifact_present 的口径）。
+	Submitter    *string `json:"submitter"`
+	SubmitterRef *string `json:"submitter_ref"`
+	RefWorktree  string  `json:"ref_worktree,omitempty"` // 关联 worktree（复查用）
+	ReplanCount  int     `json:"replan_count,omitempty"` // 重做次数（阶段3 Replan 循环——上限 3）
+	ReviewCount  int     `json:"review_count,omitempty"` // 复查次数（阶段3——上限 5）
+	RetryCount   int     `json:"retry_count,omitempty"`  // 自动重跑次数（失败自动重跑——上限 3——Mr2109 2026-08-20）
+	Model        string  `json:"model"`                  // 派发用模型
+	Workdir      string  `json:"workdir"`                // 工作区
 	// EggMaxS 单卵时限（秒 · GAP-20260926-201 全通路）：CLI `--timeout` ⇒ `/api/tasks` 体 ⇒
 	// 落进任务（主控**透传** · ✗ 不丢）。空 = 未设（回落子端 env `ZERG_EGG_MAX_S`）。
 	EggMaxS           string    `json:"egg_max_s,omitempty"`
@@ -211,6 +248,14 @@ type MasterScheduler struct {
 	picker   *prioqueue.Picker // class 三档 + 老化 30s + 保留位 4 的决策器（判据全在 prioqueue 包）
 	sticky   prioqueue.Sticky  // 茧 id → 设备（设备粘性；单设备时为空表，零开销）
 	deviceID string            // 本队列服务的设备 id（ZERG_SCHED_DEVICE）；空 = 单设备 ⇒ 粘性不生效
+	// queue-aging / queue-reserve 的进程级旋钮（启动时解析一次；运行期不再读 env，
+	// 否则同一个进程里两次派发可能用的是两套数）。
+	queueKnobs prioqueue.QueueKnobs
+	sliceCapN  int // 同 slice 最多同时在跑几件（0 = 不限）；超出的留在队列（不前插）
+	// bridge 链路桥（v2.5.10 接线）: 只判可达性，**不碰任务态** ——
+	// 离线不产生 failed、不重派（见 internal/bridge/reconcile.go 的四类对齐）。
+	// nil ⇒ 未接线（sweepBridge 空转，零开销）。
+	bridge *bridge.Bridge
 }
 
 // StoreReader 快照读取接口（注入——解耦——测试可 mock）
@@ -244,6 +289,15 @@ func NewMasterScheduler(agentCmd string, maxConcurrent int, store ...StoreReader
 	if len(store) > 0 {
 		s.store = store[0]
 	}
+	// queue-aging / queue-reserve：两枚 env 旋钮，缺省 30 s / 4，**0 = 关**。
+	// 非法值不静默改数：回落缺省并逐条打进日志（否则运维以为关掉了，其实还开着）。
+	s.queueKnobs = prioqueue.ParseQueueKnobs(os.Getenv)
+	s.picker = prioqueue.New(s.queueKnobs.Config())
+	s.sliceCapN = s.queueKnobs.ReserveN
+	for _, w := range s.queueKnobs.Warnings {
+		log.Printf("⚠️ [prioqueue] %s", w)
+	}
+	log.Printf("🧮 scheduler: %s", s.queueKnobs.String())
 	// P1 优先权：设备 id 由 env 给（多硬件部署才有意义）；单设备缺省为空 ⇒ 粘性恒不生效。
 	s.deviceID = strings.TrimSpace(os.Getenv("ZERG_SCHED_DEVICE"))
 	// 配置不变量自检：老化封顶+粘性加分 < 最小档差（判据①的算术地基）。
@@ -293,12 +347,43 @@ func (s *MasterScheduler) startRecoveryLoop() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
+			// v2.5.10 接线: 链路 sweep 复用本循环（30s 与判定窗口同量级）—— ✗ 不新造 ticker。
+			// 只判链路: Sweep 不返回任务、sweepBridge 也不碰任何任务态（离线 ≠ failed）。
+			s.sweepBridge()
 			s.recoverWaitingLocked()
 			// R7 GAP-20260929-26 ③: 死信回收 —— 先给存活进程刷心跳，再收「进程已丢 + 心跳超时」的件。
 			s.heartbeatSweep()
 			s.ReclaimDeadLetters()
 		}
 	}()
+}
+
+// AttachBridge 注入链路桥（main 装配时调一次；nil ⇒ sweepBridge 空转）。
+// 为什么不在构造期传: NewMasterScheduler 的签名被大量测试/调用方使用 —— 加参数会逼全仓改;
+// 且 bridge 与调度器**同寿命不同职责**，用显式接线把「谁拥有它」写清楚。
+func (s *MasterScheduler) AttachBridge(b *bridge.Bridge) {
+	s.mu.Lock()
+	s.bridge = b
+	s.mu.Unlock()
+}
+
+// sweepBridge 判一轮链路离线（返回迁移事件；主要供测试消抖，生产只由 30s 循环调）。
+//
+// ★ 边界（硬线）: 本函数**只读链路** —— 不调 applyStatus、不碰 queue/running/waiting。
+// 「心跳超时 ⇒ 任务仍 queued」正是靠这条边界成立的（离线不是失败）。
+func (s *MasterScheduler) sweepBridge() []bridge.Event {
+	s.mu.Lock()
+	b := s.bridge
+	s.mu.Unlock()
+	if b == nil {
+		return nil
+	}
+	events := b.Sweep()
+	for _, ev := range events {
+		log.Printf("🔌 scheduler: bridge link %s → %s（静默 %s）—— 只改链路，任务态一字不动",
+			ev.Machine, ev.Kind, ev.Silent.Round(time.Second))
+	}
+	return events
 }
 
 // recoverWaitingLocked 扫描 waiting 任务——恢复条件满足则回队列重派
@@ -592,22 +677,48 @@ func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 		// 兜底（手工构造的 MasterScheduler）：退回旧口径，绝不让派发停摆。
 		return heap.Pop(&s.queue).(*Task), prioqueue.ReasonScore
 	}
+	// 同 slice 保留位：先把在跑件数按片算出来，再把超限的片**整批挡在本轮候选之外**。
+	// ★ 挡的是"进候选"，不是"改状态"：被挡的件原地留在队列里（Status 一字不动），
+	//   等该片有件跑完再自然参与竞争 —— 不前插、也不丢件。
+	busy := make(map[string]int, len(s.running))
+	for _, t := range s.running {
+		if t.SliceID != "" {
+			busy[t.SliceID]++
+		}
+	}
 	items := make([]prioqueue.Item, len(s.queue))
-	for i, t := range s.queue { // ★ items[i] 与 s.queue[i] 同序 —— 下标可直接回指
+	idxOf := make([]int, len(s.queue))
+	for i, t := range s.queue { // ★ 下标经 idxOf 回指：筛掉几件也不会串位
 		items[i] = prioqueue.Item{
 			Key:      t.ID,
 			Class:    prioqueue.ClassOrDefault(t.Class),
 			Enqueued: t.CreatedAt,
 			Sticky:   t.CocoonID,
+			Slice:    t.SliceID,
 		}
+		idxOf[i] = i
 	}
-	idx, reason, ok := s.picker.Pick(items, s.deviceID, now, s.sticky)
+	keep, blocked := prioqueue.EligibleBySlice(items, busy, s.sliceCapN)
+	if len(keep) == 0 {
+		// 全被片上限挡住 ⇒ 本轮不派（**不是错误**：等跑完自然松开；件状态不动）。
+		log.Printf("🧮 scheduler: 本轮无可派件 —— %d 件同 slice 已满上限 N=%d（排队不前插）", blocked, s.sliceCapN)
+		return nil, ""
+	}
+	cands := make([]prioqueue.Item, len(keep))
+	for k, i := range keep {
+		cands[k] = items[i]
+	}
+	d, ok := s.picker.Decide(cands, s.deviceID, now, s.sticky)
 	if !ok {
 		return nil, ""
 	}
-	task := s.queue[idx]
-	heap.Remove(&s.queue, idx)
-	return task, reason
+	// 解释面：一条日志说清"为何这个先跑"（三项分 + 排名 + 被片上限挡下几件）。
+	// ★ 与决策同一趟算出（d 就是 Pick 返回的那个 Decision），✗ 不另算一遍。
+	log.Printf("🧮 scheduler: %s · 候选 %d 件（同 slice 上限 N=%d 挡下 %d 件）",
+		d.Explain(), len(keep), s.sliceCapN, blocked)
+	task := s.queue[idxOf[keep[d.Index]]]
+	heap.Remove(&s.queue, idxOf[keep[d.Index]])
+	return task, d.Reason
 }
 
 // PriorityShares —— 优先权读数（低档占全部容量的份额 / batch 占低档池的份额）。

@@ -74,6 +74,9 @@ func ccLifeSetup(t *testing.T) (proj, root string) {
 	t.Setenv(cocoonBackendEnv, cocoonBackendFake)
 	t.Setenv(cocoonTokenEnv, "")
 	t.Setenv(cocoonAIBaseEnv, "")
+	// 替身档也钉空：开发机若导出了 ZERG_COCOON_STUB_SRC，`open` 会多一条挂载 ⇒
+	// 「挂载表恰好两条」这类判据会因环境而红（不是代码错，是夹具没封口）。
+	t.Setenv(cocoonStubSrcEnv, "")
 	return proj, root
 }
 
@@ -877,6 +880,7 @@ func TestCocoonLsDoesNotListOrphans(t *testing.T) {
 // 靠「模型由 env 钉住 ⇒ 探针之前就返回」做到零拨号。
 func TestCocoonOpenInjectsAIPlaceholder(t *testing.T) {
 	const sentinel = "sk-REA...3a2b"
+	t.Setenv(cocoonStubSrcEnv, "") // 本格数挂载表条数 ⇒ 替身档必须钉空（见 ccLifeSetup 同注）
 
 	// 把 [茧.ai] 插进最小契约（放在 [茧] 与 [[服务]] 之间）。
 	withAI := func(spec, ai string) string {

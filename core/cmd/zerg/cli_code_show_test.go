@@ -256,3 +256,168 @@ func TestCodeShow_FindSiblingRepoCwd(t *testing.T) {
 		t.Errorf("`code find` 没扫到并排仓那件：%q", out)
 	}
 }
+
+// TestCodeBlame_CommittedUncommittedAndRc —— `zerg code blame <件>:<行>` 的四组读数。
+//
+// 为什么用**现编**制品（`zergBinaryFromSource`）而不吃仓里那份 `bin/zerg`：`bin/zerg` 是
+// 上一版制品、新子命令还没进它 ⇒ 拿旧制品测新命令只会测出「未知子命令」（假红 / 假绿）。
+func TestCodeBlame_CommittedUncommittedAndRc(t *testing.T) {
+	bin := zergBinaryFromSource(t)
+	root := t.TempDir()
+	mustWrite(t, filepath.Join(root, "core", "internal", "version", "version.go"), "package version\n")
+	mustWrite(t, filepath.Join(root, "demo.txt"), "ALPHA\nBETA\nGAMMA\n")
+	mustWrite(t, filepath.Join(root, "fresh.txt"), "NEW_ONE\n")
+
+	gitEnv := append(os.Environ(),
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_AUTHOR_NAME=甲", "GIT_AUTHOR_EMAIL=jia@example.com",
+		"GIT_COMMITTER_NAME=甲", "GIT_COMMITTER_EMAIL=jia@example.com",
+		"GIT_AUTHOR_DATE=2026-09-20T16:23:19+08:00",
+		"GIT_COMMITTER_DATE=2026-09-20T16:23:19+08:00",
+	)
+	gitRun := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = gitEnv
+		cmd.Stdin = strings.NewReader("")
+		var out, errb strings.Builder
+		cmd.Stdout = &out
+		cmd.Stderr = &errb
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("git %v 跑不动：%v · %s", args, err, errb.String())
+		}
+		return strings.TrimSpace(out.String())
+	}
+	gitRun("init", "-q")
+	gitRun("add", "core/internal/version/version.go", "demo.txt")
+	gitRun("commit", "-q", "-m", "初始")
+	full := gitRun("rev-parse", "HEAD")
+	// 工作树改动：第 2 行改字 ⇒ 该行 = **未提交行**；第 1 / 3 行仍是已提交行。
+	mustWrite(t, filepath.Join(root, "demo.txt"), "ALPHA\nBETA_DIRTY\nGAMMA\n")
+
+	type blameItem struct {
+		Path          string `json:"path"`
+		Line          string `json:"line"`
+		Commit        string `json:"commit"`
+		FullSHA       string `json:"full_sha"`
+		Author        string `json:"author"`
+		At            string `json:"at"`
+		LineContent   string `json:"line_content"`
+		IsUncommitted *bool  `json:"is_uncommitted"`
+	}
+	allFields := "path,line,commit,full_sha,author,at,line_content,is_uncommitted"
+	blame := func(argv ...string) (blameItem, int, string) {
+		t.Helper()
+		rc, out, errb := execCase(t, bin, root, argv...)
+		if rc != 0 {
+			return blameItem{}, rc, errb
+		}
+		var env struct {
+			Items []blameItem `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatalf("机器面不是 JSON：%v · out=%q", err, out)
+		}
+		if len(env.Items) != 1 {
+			t.Fatalf("应恰好 1 条，得到 %d 条：%q", len(env.Items), out)
+		}
+		return env.Items[0], rc, errb
+	}
+
+	// ── ① 已提交行：commit / full_sha / author / at / line_content 五格全给，is_uncommitted=false。
+	it, rc, errb := blame("code", "blame", "demo.txt:1", "--json", allFields)
+	if rc != 0 {
+		t.Fatalf("已提交行 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
+	}
+	if it.IsUncommitted == nil {
+		t.Fatalf("机器面缺 is_uncommitted 这一格：%+v", it)
+	}
+	if *it.IsUncommitted {
+		t.Errorf("已提交行被标成未提交：%+v", it)
+	}
+	if it.Path != "demo.txt" || it.Line != "1" || it.LineContent != "ALPHA" {
+		t.Errorf("path/line/line_content 三格不对：%+v", it)
+	}
+	if it.Author != "甲" {
+		t.Errorf("author 不是提交里那位：%q", it.Author)
+	}
+	if it.FullSHA != full || len(it.FullSHA) != 40 {
+		t.Errorf("full_sha 不是 HEAD 的 40 位 sha：%q（want %q）", it.FullSHA, full)
+	}
+	if len(it.Commit) != 7 || !strings.HasPrefix(full, it.Commit) {
+		t.Errorf("commit 应是 full_sha 的 7 位前缀：%q（full %q）", it.Commit, full)
+	}
+	if it.At != "2026-09-20T16:23:19+08:00" {
+		t.Errorf("at 应是作者时区的 RFC3339（提交里钉死的那枚）：%q", it.At)
+	}
+
+	// ── ② 未提交行（工作树改动）：is_uncommitted=true · 三格空 · **仍退 0**（不许报错）。
+	it, rc, errb = blame("code", "blame", "demo.txt:2", "--json", allFields)
+	if rc != 0 {
+		t.Fatalf("未提交行也必须退 0（不是错），得到 %d · stderr=%s", rc, errb)
+	}
+	if it.IsUncommitted == nil || !*it.IsUncommitted {
+		t.Errorf("工作树改动的那一行没被标成未提交：%+v", it)
+	}
+	if it.LineContent != "BETA_DIRTY" {
+		t.Errorf("未提交行的 line_content 不是盘上那行：%q", it.LineContent)
+	}
+	if it.Commit != "" || it.FullSHA != "" || it.Author != "" || it.At != "" {
+		t.Errorf("未提交行不该冒充 commit/author/time：%+v", it)
+	}
+
+	// ── ③ 未跟踪件：整件都没有版本面 ⇒ 按未提交行算（退 0），不许报错。
+	it, rc, errb = blame("code", "blame", "fresh.txt:1", "--json", allFields)
+	if rc != 0 {
+		t.Fatalf("未跟踪件的行 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
+	}
+	if it.IsUncommitted == nil || !*it.IsUncommitted || it.LineContent != "NEW_ONE" {
+		t.Errorf("未跟踪件没按未提交行算：%+v", it)
+	}
+
+	// ── ④ 三态退码：件不存在 ⇒ 8 且点名；行号越界 ⇒ 2 且点名；坏形状 / 缺字段 ⇒ 2。
+	if _, rc, errb = blame("code", "blame", "nope.txt:1", "--json", allFields); rc != 8 {
+		t.Errorf("件不存在 ⇒ 退 8（不给结论），得到 %d · stderr=%s", rc, errb)
+	} else if !strings.Contains(errb, "nope.txt") {
+		t.Errorf("件不存在要**点名**那个件：%q", errb)
+	}
+	if _, rc, errb = blame("code", "blame", "demo.txt:99", "--json", allFields); rc != 2 {
+		t.Errorf("行号越界 ⇒ 退 2（用法错），得到 %d · stderr=%s", rc, errb)
+	} else if !strings.Contains(errb, "行号越界") || !strings.Contains(errb, "共 3 行") {
+		t.Errorf("行号越界要逐字说清「共 N 行」：%q", errb)
+	}
+	for _, argv := range [][]string{
+		{"code", "blame"},
+		{"code", "blame", "demo.txt"},
+		{"code", "blame", "demo.txt:0"},
+		{"code", "blame", "demo.txt:abc"},
+		{"code", "blame", "demo.txt:1", "demo.txt:2"},
+		{"code", "blame", "demo.txt:1", "--json"},
+	} {
+		if _, rc, errb = blame(argv...); rc != 2 {
+			t.Errorf("%v ⇒ 退 2（用法错），得到 %d · stderr=%s", argv, rc, errb)
+		}
+	}
+
+	// ── ⑤ 人面（不给 --json）：抬头一句话 ＋ 表格四列（commit/author/at/line_content）。
+	rc, out, errb := execCase(t, bin, root, "code", "blame", "demo.txt:1")
+	if rc != 0 {
+		t.Fatalf("人面已提交行 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
+	}
+	if !strings.Contains(out, "ALPHA") || !strings.Contains(out, "甲") {
+		t.Errorf("人面表格没出该行原文 / 作者：out=%q", out)
+	}
+	for _, col := range []string{"commit", "author", "at", "line_content"} {
+		if !strings.Contains(out, col) {
+			t.Errorf("人面表格缺列 %q：out=%q", col, out)
+		}
+	}
+	if !strings.Contains(errb, "demo.txt 第 1 行") {
+		t.Errorf("人面抬头没点名件与行：%q", errb)
+	}
+	rc, out, errb = execCase(t, bin, root, "code", "blame", "demo.txt:2")
+	if rc != 0 || !strings.Contains(out, "BETA_DIRTY") || !strings.Contains(errb, "未提交行") {
+		t.Errorf("人面未提交行没标出来：rc=%d out=%q stderr=%q", rc, out, errb)
+	}
+}

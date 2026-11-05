@@ -9,8 +9,7 @@ import (
 // TestValidatePathActionableDeny — FFP 式可行动拒绝(2026-09-08 报告路径沙盒冲突治本):
 // 越界路径被拒时,若 ZERG_TASK_DIR 已设,消息必须报出合法报告落点——模型不再原地瞎重试
 func TestValidatePathActionableDeny(t *testing.T) {
-	os.Setenv("ZERG_TASK_DIR", "/tmp/zerg-tasks/task-demo")
-	defer os.Unsetenv("ZERG_TASK_DIR")
+	t.Setenv("ZERG_TASK_DIR", "/tmp/zerg-tasks/task-demo")
 	ec := &ExecContext{WorkDir: "/tmp/zerg-tasks/task-demo/work"}
 	ec.ExtraAllowDirs = []string{os.Getenv("ZERG_TASK_DIR")} // 镜像 NewExecContext:S11d env 注入
 	_, err := ec.validatePath("/tmp/zerg-tasks/REPORT/internal-task-report.md")

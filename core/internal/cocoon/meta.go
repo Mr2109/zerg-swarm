@@ -173,6 +173,13 @@ type Meta struct {
 	// `inspect` 只有茧 id、没有项目路径 ⇒ 回读契约的唯一入口就是这一格。
 	// 空 = 未登记（与 SpecSHA 同进退；两格有一格空就判「未锁定」）。
 	SpecDir string `json:"spec_dir,omitempty"`
+	// Stub — 茧内 `zerg` 替身的完整性登记（缺漏 #19 · P0 信任链根）。
+	//
+	// nil = 这个茧没有替身档（老 meta / 未设 `ZERG_COCOON_STUB_SRC`）。
+	// 非 nil 时四格（源件相对路径 / sha256 / 生成时间 / stub 版本）必然齐 —— 生成端
+	// fail-closed（缺一格就不落盘），复核端 `cocoon.VerifyStub` 再核一遍。
+	// ★ 只读挂载的口径在 `cocoon.StubMount`（RO 恒 true），这里记的是「挂的是哪一份」。
+	Stub *StubMeta `json:"stub,omitempty"`
 	// Backend — 起这个茧的后端名（`fake` / `nsjail`）。空 = 未登记（老 meta / 假后端时代写的）。
 	//
 	// ★ 为什么要落盘：`close` 是**另一个进程**，它必须知道该把哪个后端的句柄交回去。

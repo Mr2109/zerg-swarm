@@ -53,6 +53,7 @@ const usage = `用法: go run ./cmd/zerg-build-all [旗标]（与 scripts/build/
   --dist        产出到 dist/<版本>/（打包发布用；只写 dist/，一个字都不写 bin/、不重签 bin/）
   --no-ui       只建 Go 件（快）
   --public      UI 用 --no-default-features（对齐公开快照形态）
+  --with-cocoons UI 装仓外虫茧（--features cocoons：示例虫茧｜文档）；缺兄弟仓 ⇒ 直接失败（✗ 静默降级）
   --no-sign     跳过 codesign（非 macOS / 调试）
   --only-cli    只出命令面 bin/zerg（薄壳开发用）
   --sync-build-info  只配 --only-cli：把 bin/build-info.json 的 build_time 前移到本趟时刻
@@ -124,6 +125,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var (
 		dist, noUI, public, noSign                bool
 		onlyCLI, onlyCore, onlyCompat, onlyAgentd bool
+		// withCocoons —— `--with-cocoons`：UI 编入仓外虫茧（`--features cocoons`）。
+		// ★ 缺省 false ⇒ 标准 `make build` 不含茧，也不因兄弟仓缺失/编不过而失败（GAP-20261025-01）。
+		withCocoons bool
 		// syncBuildInfo —— `--sync-build-info`：只配 `--only-cli`（见 sync_build_info.go 文件头）。
 		// ★ 缺省 false ⇒ 旗标不给时本件行为**逐字节不变**（`--only-cli` 仍不写记录）。
 		syncBuildInfo    bool
@@ -137,6 +141,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 			noUI = true
 		case "--public":
 			public = true
+		case "--with-cocoons":
+			withCocoons = true
 		case "--no-sign":
 			noSign = true
 		case "--only-cli":
@@ -189,6 +195,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	//	· 猜谁优先就一定会有人以为「我给的是 A 档、它偷偷按 B 档写了」⇒ 一律**拒跑**（用法错 64）。
 	if syncBuildInfo && !onlyCLI {
 		fmt.Fprintln(stderr, "✗ --sync-build-info 只配 --only-cli 档（它只前移 bin/build-info.json 的 build_time ＋ 同批重算 src_fp 全套；其它档不写记录 / 全量档本就整份重写）⇒ 用法错")
+		return 64
+	}
+	// --with-cocoons 要的是「把茧编进去」：与 --no-ui 互斥（后者根本不编 UI），
+	// 与 --public 互斥（公开快照本就不含茧代码）⇒ 同给属用法错，✗ 静默忽略其中一枚。
+	if withCocoons && noUI {
+		fmt.Fprintln(stderr, "✗ --with-cocoons 与 --no-ui 互斥（--no-ui 不编 UI ⇒ 茧无处可装）⇒ 用法错")
+		return 64
+	}
+	if withCocoons && public {
+		fmt.Fprintln(stderr, "✗ --with-cocoons 与 --public 互斥（公开快照不含茧代码；--public 恒走 --no-default-features）⇒ 用法错")
 		return 64
 	}
 	buildUI := !noUI
@@ -451,7 +467,19 @@ func run(args []string, stdout, stderr io.Writer) int {
 		uiSrcDir := filepath.Join(root, "ui")
 		uiBuildDir := uiSrcDir
 		uiEnv := baseEnv
-		if !public && !cocoonSiblingsPresent(root) {
+		missing := cocoonSiblingsMissing(root)
+		// ★ 2026-11-05（GAP-20261025-01 · 方案 A）：茧是**可选特性**（`cocoons` 档）⇒ 缺兄弟仓不再等于构建失败。
+		//   ① 显式要茧（--with-cocoons）却缺仓 ⇒ **fail-closed**（要的是茧，缺了就是失败；✗ 降级成瘦件＝假绿）；
+		//   ② 默认档（不要茧）缺仓 ⇒ 出声跳过 + 走瘦身副本摘掉 path 依赖
+		//      （Cargo 即便 feature 未启用也**要解析** optional path 依赖 —— 实测缺路径时 `cargo metadata`
+		//       报 `no matching package named ...`，所以「只改 default」救不了缺仓）。
+		if withCocoons && len(missing) > 0 {
+			fmt.Fprintf(stderr, "❌ --with-cocoons 要装虫茧，但仓外兄弟仓不在盘：%s\n", strings.Join(missing, "｜"))
+			fmt.Fprintf(stderr, "   （找的是 %s/zerg-cocoon/<茧名>/Cargo.toml）\n", filepath.Dir(root))
+			fmt.Fprintln(stderr, "   ⇒ 把兄弟仓装回后重跑；只编宿主 UI 就去掉 --with-cocoons（标准 make build 本就不含茧）")
+			return 2
+		}
+		if len(missing) > 0 {
 			bd, err := stageUISlimCopy(uiSrcDir)
 			if err != nil {
 				fmt.Fprintf(stderr, "❌ 缺仓外兄弟仓时准备 UI 构建副本失败：%v\n", err)
@@ -461,45 +489,42 @@ func run(args []string, stdout, stderr io.Writer) int {
 			uiBuildDir = bd
 			// 复用原 target ⇒ 依赖不重编、产物仍落在 <root>/ui/target/release（下面的拷贝与重签逻辑不动）
 			uiEnv = append(append([]string{}, baseEnv...), "CARGO_TARGET_DIR="+filepath.Join(uiSrcDir, "target"))
-			fmt.Fprintln(stderr, "⚠️ 仓外兄弟仓缺失（zerg-cocoon/示例虫茧｜文档）⇒ 本次**面板未编入**（虫茧平台显示未装载形态）")
-			fmt.Fprintln(stderr, "   做法：复制 ui/ 到构建副本并在副本 manifest 删去两条 path 依赖（**工作树零改动**）")
+			fmt.Fprintf(stderr, "→ 已跳过可选特性 cocoons（原因：仓外兄弟仓不在盘：%s）\n", strings.Join(missing, "｜"))
+			fmt.Fprintln(stderr, "   做法：复制 ui/ 到构建副本并摘掉两条 path 依赖与 cocoons 档（**工作树零改动**）；面板显示未装载形态")
 		}
 		fmt.Fprintln(stdout, "→ UI zerg-ui（cargo release）")
 		uiArgs := []string{"build", "--release", "-p", "zerg-ui"}
 		if public {
 			uiArgs = append(uiArgs, "--no-default-features")
 		}
+		if withCocoons {
+			uiArgs = append(uiArgs, "--features", "cocoons")
+			fmt.Fprintln(stdout, "   ↳ 虫茧档：--features cocoons（示例虫茧｜文档）")
+		}
 		cmd := exec.Command("cargo", uiArgs...)
 		cmd.Dir = uiBuildDir
 		cmd.Env = uiEnv
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 		if rc := runRC(cmd); rc != 0 {
-			// ★ 降级重试（缺口 GAP-20261025-01 · 2026-10-25）：ui 的 default 特性里挂着一个**跨仓可选依赖**
-			//   `zerg-roundtable`（兄弟仓 ../zerg-cocoon/示例虫茧）。那个仓一旦在途改动 / 编不过，整仓
-			//   `make build` 就被拖死，而 `--only-cli` 又被 build-info 校验挡住 ⇒ 自举路全堵。
-			//   处置：默认特性编不过就**降级到 --no-default-features 重试**（示例虫茧等可选模块不进本次制品），
-			//   并把「为什么降级」逐字打在 stderr —— 不静默、不假装成功。
-			if public {
-				return rc // public 档本来就是 --no-default-features ⇒ 再降没有意义
+			// ★ 2026-11-05（GAP-20261025-01 · 方案 A）：**删掉「编不过就 --no-default-features 重试」**。
+			//   茧已从 default 摘到显式 `cocoons` 档 ⇒ 默认档本就不编茧（用不上降级）；
+			//   而 --with-cocoons 是「我要茧」的显式承诺 ⇒ 降级成功＝假绿（以为编了茧其实没编）。
+			fmt.Fprintf(stderr, "❌ UI 构建失败（rc=%d）—— 见上方 cargo 报错\n", rc)
+			if withCocoons {
+				fmt.Fprintln(stderr, "   本趟是 --with-cocoons 档（茧必须编进去）⇒ 不降级重试：缺/坏哪一枚就修哪一枚")
+			} else {
+				fmt.Fprintln(stderr, "   本趟是默认档（不含茧）⇒ 编译图里没有仓外虫茧；报错若指向示例虫茧/文档，先核 ui/Cargo.toml 的 default 是否被改回含茧")
 			}
-			fmt.Fprintf(stderr, "⚠️ UI 默认特性构建失败（rc=%d）—— 多半是跨仓可选依赖（zerg-cocoon/*）当前编不过；\n"+
-				"   降级为 --no-default-features 重试（示例虫茧等可选模块不会进本次制品）。缺口 GAP-20261025-01\n", rc)
-			retryArgs := append(append([]string{}, uiArgs...), "--no-default-features")
-			cmd2 := exec.Command("cargo", retryArgs...)
-			cmd2.Dir = uiBuildDir
-			cmd2.Env = uiEnv
-			cmd2.Stdin, cmd2.Stdout, cmd2.Stderr = os.Stdin, stdout, stderr
-			if rc2 := runRC(cmd2); rc2 != 0 {
-				fmt.Fprintf(stderr, "❌ UI 降级重建仍然失败（rc=%d）—— cargo 在 PATH 里（不是「找不到 cargo」），"+
-					"也不是跨仓可选依赖的问题；见上方 cargo 的报错\n", rc2)
-				return rc2
-			}
-			fmt.Fprintln(stderr, "⚠️ UI 已用 --no-default-features 建成（示例虫茧模块缺席，属已知降级）")
+			return rc
 		}
 		if err := zgb.CopyPreserve(filepath.Join(root, "ui", "target", "release", "zerg-ui"), coreOut("zerg-ui")); err != nil {
 			fmt.Fprintf(stderr, "❌ 拷贝 UI 失败：%v\n", err)
 			return 1
 		}
+	} else {
+		// ★ 2026-11-05（GAP-20261025-01）：--no-ui 是合法档（改 Go 面 / 图坏了自举）⇒ **不报死**，
+		//   但要出声说明「这一趟茧没编」，✗ 静默 —— 否则下一个人分不清「没编」与「编了没装」。
+		fmt.Fprintln(stdout, "→ 跳过 UI（--no-ui）· 已跳过可选特性 cocoons（原因：本趟只编 Go 件）")
 	}
 
 	// ── 收尾批量重签（稳定身份 + 固定 identifier）──────────────────────────────────
@@ -834,16 +859,21 @@ func sizeOf(p string) int64 {
 	return fi.Size()
 }
 
-// cocoonSiblingsPresent —— 两个仓外兄弟仓（示例虫茧 / 文档）是否都在盘（各要有 Cargo.toml）。
-func cocoonSiblingsPresent(root string) bool {
+// cocoonSiblingsMissing —— 逐枚列出**不在盘**的仓外虫茧（示例虫茧 / 文档）；空 = 两枚都在。
+// ★ 构建器据此出声（默认档跳过）或 fail-closed（--with-cocoons 档点名缺哪枚），✗ 不再只说「缺」。
+func cocoonSiblingsMissing(root string) []string {
 	parent := filepath.Dir(root)
+	var missing []string
 	for _, rel := range []string{"示例虫茧", "文档"} {
 		if _, err := os.Stat(filepath.Join(parent, "zerg-cocoon", rel, "Cargo.toml")); err != nil {
-			return false
+			missing = append(missing, rel)
 		}
 	}
-	return true
+	return missing
 }
+
+// cocoonSiblingsPresent —— 两个仓外兄弟仓（示例虫茧 / 文档）是否都在盘（各要有 Cargo.toml）。
+func cocoonSiblingsPresent(root string) bool { return len(cocoonSiblingsMissing(root)) == 0 }
 
 // stageUISlimCopy —— 把 ui/ 复制到临时目录，并在副本 manifest 里删去两条仓外 path 依赖与其 feature。
 // ★ 只复制源码面（跳过 target/ 与 .git/）：target 由 CARGO_TARGET_DIR 复用原目录，避免依赖重编。
@@ -895,7 +925,7 @@ func stageUISlimCopy(uiDir string) (string, error) {
 	return dst, nil
 }
 
-// uiSlimManifest —— 删去两条仓外 path 依赖、它们的 feature 定义，并把 default 收成空。
+// uiSlimManifest —— 删去两条仓外 path 依赖、它们的 feature 定义、`cocoons` 汇总档，并把 default 收成空。
 func uiSlimManifest(s string) string {
 	lines := strings.Split(s, "\n")
 	out := make([]string, 0, len(lines))
@@ -909,6 +939,10 @@ func uiSlimManifest(s string) string {
 		case strings.HasPrefix(t, "zerg-roundtable") && strings.Contains(t, "dep:zerg-roundtable"):
 			continue
 		case strings.HasPrefix(t, "zerg-cocoon-docs") && strings.Contains(t, "dep:zerg-cocoon-docs"):
+			continue
+		case strings.HasPrefix(t, "cocoons ="):
+			// ★ 缺仓副本里必须连汇总档一起摘：留着它 cargo 会报
+			//   「feature `cocoons` includes `zerg-roundtable` which is neither a dependency nor another feature」。
 			continue
 		case strings.HasPrefix(t, "default =") && strings.Contains(t, "zerg-roundtable"):
 			out = append(out, "default = []")

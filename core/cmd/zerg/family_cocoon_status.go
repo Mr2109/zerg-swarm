@@ -80,6 +80,11 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 		tail = inv.orig[len(inv.path):]
 	}
 	id := ""
+	// ★ `verify` 是**位置词**、不是新旗标：`--verify` 要在 main.go 的旗标注册表里登记，
+	//   而那份表是冻结面（本单不许动）⇒ 用 `cocoon status verify <id>` 表达同一个意思。
+	//   唯一歧义是「真有个叫 verify 的茧」—— id 由 cocoonAllocID 签发（<名>-<8 位 hex>），
+	//   不会等于这个词；再加「后面还有一枚」这条边界，`status verify` 单独给也不会被静默吞。
+	verifyStub := false
 	for i := 0; i < len(tail); i++ {
 		a := tail[i]
 		if a == "--json" {
@@ -91,6 +96,10 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 		if strings.HasPrefix(a, "-") {
 			fmt.Fprintf(stderr, "✗ 未知参数: %s\n", a)
 			return exitUsage
+		}
+		if id == "" && !verifyStub && a == "verify" && i+1 < len(tail) {
+			verifyStub = true
+			continue
 		}
 		if id != "" {
 			fmt.Fprintf(stderr, "%s: `cocoon status` 只收一个茧 id（又给了 %q）⇒ 退码 2\n", progName, a)
@@ -113,6 +122,10 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("failed", "cocoon_not_found", "meta 不存在")
 		fmt.Fprintf(stderr, "%s: 茧 %s 不存在（%s 读不到）⇒ 退码 1\n", progName, id, cocoon.MetaPath(cdir))
 		return exitFail
+	}
+
+	if verifyStub {
+		return cocoonStubVerify(inv, stdout, stderr, id, cdir)
 	}
 
 	pidAlive := m.PID > 0 && childTreeAlive(m.PID)
@@ -191,4 +204,42 @@ func cmdCocoonStatus(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "  判定：%s\n", reason)
 	return exitOK
+}
+
+// cocoonStubVerify — `cocoon status verify <id>`：只核替身完整性（不起进程、不探端口）。
+//
+// 退码：0 一致 / 1 不符或漂移（逐项点名：茧内件被替换、源件改了而 stub 未重生）/
+// 2 判不了（没有 stub.json 或四格不全 —— ✗ 不当成一致）。
+func cocoonStubVerify(inv *invocation, stdout, stderr io.Writer, id, cdir string) int {
+	// ✗ 不给 --json：逐项点名要按行读（哪一件、want/got）；机器面要看结构化字段请走
+	// `cocoon status <id> --json`（那面不判替身）。宁可按「没有这个用法」退 2，也不静默换个输出形。
+	if inv.jsonGiven {
+		fmt.Fprintf(stderr, "%s: `cocoon status verify` 只有人面（逐项点名）—— ✗ 不给 --json ⇒ 退码 2\n", progName)
+		return exitUsage
+	}
+	r := cocoon.VerifyStub(cdir)
+	fmt.Fprintf(stdout, "%s: 茧 %s 的替身 · %s\n", progName, id, r.Dir)
+	for _, c := range r.Checks {
+		mark := "✓"
+		switch c.State {
+		case cocoon.StubCheckMismatch, cocoon.StubCheckDrift:
+			mark = "✗"
+		case cocoon.StubCheckUnjudgeable:
+			mark = "?"
+		}
+		fmt.Fprintf(stdout, "  %s %-28s %s\n", mark, c.Name, c.Detail)
+	}
+	switch rc := r.ExitCode(); rc {
+	case 0:
+		fmt.Fprintf(stdout, "结论：替身完整（茧内件 · meta · 源件 三方 sha 一致）\n")
+		return exitOK
+	case 1:
+		// ★ 不新开 detail 词条：`setErr` 第二参是登记式棘轮（新增取值即红）。
+		//   验收面 = 退码 + 逐项点名（上面那些 ✗ 行）。
+		fmt.Fprintf(stderr, "%s: ✗ 替身完整性不符（%d 项）⇒ 退码 1\n", progName, len(r.Failed()))
+		return exitFail
+	default:
+		fmt.Fprintf(stderr, "%s: 替身判不了（meta 缺或四格不全）⇒ 退码 2\n", progName)
+		return exitUsage
+	}
 }

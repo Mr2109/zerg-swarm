@@ -1,6 +1,7 @@
 package api
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -29,5 +30,47 @@ func TestChatSystemPromptResolvedIsLiteralOnThisMachine(t *testing.T) {
 	}
 	if !strings.Contains(chatSystemPrompt, "{{REPO_ROOT}}") {
 		t.Fatalf("chatSystemPrompt 常量里缺少 {{REPO_ROOT}} 占位符")
+	}
+}
+
+// TestChatToolWiringFormatAndGuard — 接线牙（行为①/③），盯的是 chat_handlers.go 的**次序**：
+//
+//	① 两条 send 路径都必须把 se.Machine 推出的格式交给提示构建
+//	   （✗ 以 progRT 非 nil 为条件 —— 那正是 edge-node 会话拿到 XML 的机制）；
+//	③ 执行面闸必须是 ChatExecGuardFace（含「撤面未撤执」补集），且在 tool_search /
+//	   kb_search 的执行分支**之前**（拒执先于分发；执行器代码保留 ⇒ 分支必须还在）。
+func TestChatToolWiringFormatAndGuard(t *testing.T) {
+	raw, err := os.ReadFile("chat_handlers.go")
+	if err != nil {
+		t.Fatalf("读 chat_handlers.go 失败：%v", err)
+	}
+	src := string(raw)
+
+	if n := strings.Count(src, "chat.PromptFormatRuntime(progRT, se.Machine, id)"); n != 2 {
+		t.Errorf("格式接线点应为 2（SendMessageTool + SendMessage），实测 %d", n)
+	}
+	if strings.Contains(src, "progRT.ToolFormat = chat.ToolFormatForMachine") {
+		t.Errorf("旧写法回来了：格式只在 progRT 非 nil 时定 ⇒ 渐进关掉时 edge-node 退回 XML")
+	}
+
+	if n := strings.Count(src, "chat.ChatExecGuardFace(id, name, targs)"); n != 2 {
+		t.Errorf("执行面闸应为 2（两条路），实测 %d", n)
+	}
+	guard := strings.Index(src, "chat.ChatExecGuardFace(id, name, targs)")
+	if guard < 0 {
+		t.Fatalf("找不到执行面闸 ChatExecGuardFace")
+	}
+	for _, branch := range []string{
+		`if name == "tool_search"`,    // 非流式
+		`if name == "kb_search"`,      // 非流式
+		`else if name == "kb_search"`, // 流式
+	} {
+		i := strings.Index(src, branch)
+		if i < 0 {
+			t.Fatalf("找不到执行分支 %s（执行器应保留，本单只加拒执不删代码）", branch)
+		}
+		if i < guard {
+			t.Errorf("分发分支 %s 出现在执行面闸之前 ⇒ 拒执晚于执行", branch)
+		}
 	}
 }

@@ -243,8 +243,10 @@ func TestCLIQ149_NegativeControl_TwoStatesAndPrecedenceUntouched(t *testing.T) {
 	//   且 `model` 与 `model --help` 两态首行**逐字相同**（同一句）。**真未知命令**那一格另补样本覆盖。
 	rcA, _, errA := helpRun(t, "model")
 	rcB, _, errB := helpRun(t, "model", "--help")
-	if rcA != 2 || rcB != 2 {
-		t.Errorf("`zerg model`(rc=%d) 与 `zerg model --help`(rc=%d) 应同为 2", rcA, rcB)
+	// ★ 2026-11-05 契约变更：单字族名走**族路由** ⇒ `zerg model` 出族页 rc=0；
+	//   `--help` 仍走族页的「用法错」口径 rc=2（两态首行仍须逐字相同）。
+	if rcA != 0 || rcB != 2 {
+		t.Errorf("`zerg model`(rc=%d) 应 0（族路由）· `zerg model --help`(rc=%d) 应 2", rcA, rcB)
 	}
 	if helpFirstLine(errA) != helpFirstLine(errB) {
 		t.Errorf("族名两态首行要逐字相同：%q vs %q", helpFirstLine(errA), helpFirstLine(errB))
@@ -300,5 +302,110 @@ func TestCLIHelpTwoState_BareHelpStillGlobalTree(t *testing.T) {
 		if !strings.Contains(out, helpGlobalHeader) {
 			t.Errorf("`zerg %v` ⇒ 全局头行应在（裸帮助面没被改坏），得到首行 %q", argv, helpFirstLine(out))
 		}
+	}
+}
+
+// ── 未知命令/未知动作：最多 3 条**真近**候选 + 固定指路（`task-1793000453495801000`）──────────
+//
+// 判据（用户口径 · 四格）：
+//
+//	① 敲错族名（`tsk ls`）⇒ 退 2 + 至多 3 条候选 + 真近的 `zerg task ls` + 固定指路行；
+//	② 敲错动作（`chat sedn`）⇒ 退 2 + 同形状 + 真近的 `zerg chat send`（候选只在**本族**动作里找）；
+//	③ 毫不相干的词（`frobnicate`）⇒ 退 2 + **零候选**（✗ 硬凑「最像的」）+ 仍给固定指路；
+//	④ 正确命令零变化：`help gate` 不多一个字节（✗ 出现「不知道」/指路行）。
+//
+// 为什么必须钉「零候选」这一格：修前 `nearest` 前缀不中时**必然**回一个名字，`frobnicate` 与
+// `tsk ls` 都指到 `agent bench` —— 那是把「没找到」伪装成「找到了」，比不给候选更坏。
+
+// nearCandLines 取 stderr 里的候选行（`  zerg <路径>`）。
+func nearCandLines(errb string) []string {
+	var out []string
+	for _, line := range strings.Split(errb, "\n") {
+		if strings.HasPrefix(line, "  zerg ") {
+			out = append(out, strings.TrimSpace(line))
+		}
+	}
+	return out
+}
+
+// TestUnknownCommand_NearSuggest —— 未知命令/未知动作的候选 + 指路（四格见文件头判据）。
+func TestUnknownCommand_NearSuggest(t *testing.T) {
+	const hint = "按说法搜：zerg help --find <词>"
+
+	// ① 敲错族名
+	rc, out, errb := helpRun(t, "tsk", "ls")
+	if rc != 2 {
+		t.Fatalf("错族名 ⇒ 退 2（用法错 · 候选不是「成功」），得到 %d", rc)
+	}
+	if out != "" {
+		t.Errorf("错族名 ⇒ stdout 应零字节（候选走 stderr），得到 %q", out)
+	}
+	if !strings.Contains(errb, "不知道 tsk ls；你是不是要：") {
+		t.Errorf("错族名 ⇒ 应给「不知道 tsk ls；你是不是要：」，得到 %q", errb)
+	}
+	if !strings.Contains(errb, "  zerg task ls\n") {
+		t.Errorf("错族名 ⇒ 候选应含真近的 `zerg task ls`，得到 %v", nearCandLines(errb))
+	}
+	if !strings.Contains(errb, hint) {
+		t.Errorf("错族名 ⇒ 应给固定指路 %q，得到 %q", hint, errb)
+	}
+	if n := len(nearCandLines(errb)); n == 0 || n > 3 {
+		t.Errorf("候选条数应落在 1..3，得到 %d（%v）", n, nearCandLines(errb))
+	}
+	if strings.Contains(errb, "agent bench") {
+		t.Errorf("✗ 误报：`tsk ls` 曾指到毫不相干的 `agent bench`，这一格不许回潮")
+	}
+
+	// ② 敲错动作（族内自判「不是本族的动作」的那条路）
+	rc, out, errb = helpRun(t, "chat", "sedn")
+	if rc != 2 {
+		t.Fatalf("错动作 ⇒ 退 2，得到 %d", rc)
+	}
+	if out != "" {
+		t.Errorf("错动作 ⇒ stdout 应零字节，得到 %q", out)
+	}
+	if !strings.Contains(errb, "不知道 chat sedn；你是不是要：") {
+		t.Errorf("错动作 ⇒ 应给「不知道 chat sedn；你是不是要：」，得到 %q", errb)
+	}
+	if !strings.Contains(errb, "  zerg chat send\n") {
+		t.Errorf("错动作 ⇒ 候选应含真近的 `zerg chat send`，得到 %v", nearCandLines(errb))
+	}
+	if !strings.Contains(errb, hint) {
+		t.Errorf("错动作 ⇒ 应给固定指路 %q", hint)
+	}
+	for _, ln := range nearCandLines(errb) {
+		if !strings.HasPrefix(ln, "zerg chat ") {
+			t.Errorf("错动作 ⇒ 候选只许**本族**动作（✗ 跨族瞎指），冒出 %q", ln)
+		}
+	}
+
+	// ③ 毫不相干的词 ⇒ 候选为空，但指路必须在
+	rc, _, errb = helpRun(t, "frobnicate")
+	if rc != 2 {
+		t.Fatalf("毫不相干的词 ⇒ 仍退 2，得到 %d", rc)
+	}
+	if n := len(nearCandLines(errb)); n != 0 {
+		t.Errorf("毫不相干的词 ⇒ 候选必须为空（✗ 硬凑「最像的」），得到 %v", nearCandLines(errb))
+	}
+	if strings.Contains(errb, "你是不是要：") {
+		t.Errorf("零候选时 ✗ 不许留「你是不是要：」这个空钩子，得到 %q", errb)
+	}
+	if !strings.Contains(errb, hint) {
+		t.Errorf("零候选时指路行更必须有（那是唯一的下一步），得到 %q", errb)
+	}
+
+	// ③b 候选上限：`gapp` 命中一大家子 ⇒ 只出 3 条（✗ 长列表）
+	_, _, errb = helpRun(t, "gapp")
+	if n := len(nearCandLines(errb)); n != 3 {
+		t.Errorf("候选上限 3 条：`gapp` 应恰出 3 条，得到 %d（%v）", n, nearCandLines(errb))
+	}
+
+	// ④ 正确命令零变化：一个字都不该多
+	rc, out, errb = helpRun(t, "help", "gate")
+	if rc != 0 {
+		t.Fatalf("`zerg help gate` ⇒ 应退 0，得到 %d", rc)
+	}
+	if strings.Contains(out+errb, "不知道") || strings.Contains(out+errb, "按说法搜") {
+		t.Errorf("正确命令 ⇒ ✗ 不许带任何未知命令指路（正确命令零变化），stderr=%q", errb)
 	}
 }

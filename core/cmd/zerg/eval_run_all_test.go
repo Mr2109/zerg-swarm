@@ -35,6 +35,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/agent"
 )
 
 // evalRunAllGoHalfRel —— 本件 Go 真身（哨兵锚：判「能力可用」而非「退役 sh 在盘」）。
@@ -97,8 +99,10 @@ func erallWrite(t *testing.T, path, body string, mode os.FileMode) {
 // stdout 显式 flush 后再写 stderr ⇒ 合并流里的行序在两态都稳定（同一支解释器跑同一支载荷）。
 func erallStubPy(tag string) string {
 	return "#!/usr/bin/env python3\n" +
-		"import sys\n" +
+		"import os, sys\n" +
 		"sys.stdout.write('stub " + tag + " 载荷 argv: ' + ' '.join(sys.argv[1:]) + '\\n')\n" +
+		// T-03：载荷只能经**环境**拿 seed ⇒ 回显它 = 证「下发到了子进程」，而不只是写进档里。
+		"sys.stdout.write('stub " + tag + " 载荷 seed: ' + os.environ.get('ZERG_SEED', '<unset>') + '\\n')\n" +
 		"sys.stdout.write('stub " + tag + " 载荷 第二行\\n')\n" +
 		"sys.stdout.flush()\n" +
 		"sys.stderr.write('stub " + tag + " 载荷 stderr 行\\n')\n" +
@@ -205,12 +209,14 @@ const erallGoldenOut = "🐛 虫族 Agent 测试——模型: example-35b | 版�
 	"\n" +
 	"=== 层2: 基础任务 ===\n" +
 	"stub 层2 载荷 argv: --model example-35b --workdir /tmp/zerg-agent-example-35b-basic\n" +
+	"stub 层2 载荷 seed: 42\n" +
 	"stub 层2 载荷 第二行\n" +
 	"stub 层2 载荷 stderr 行\n" +
 	"✅ 层2 完成\n" +
 	"\n" +
 	"=== 层3: 复合任务 ===\n" +
 	"stub 层3 载荷 argv: --model example-35b --workdir /tmp/zerg-agent-example-35b-complex\n" +
+	"stub 层3 载荷 seed: 42\n" +
 	"stub 层3 载荷 第二行\n" +
 	"stub 层3 载荷 stderr 行\n" +
 	"✅ 层3 完成\n" +
@@ -221,10 +227,12 @@ const erallGoldenOut = "🐛 虫族 Agent 测试——模型: example-35b | 版�
 const erallGoldenLayer1 = "?   \texample.com/erallfx/internal/agent\t[no test files]\n"
 
 const erallGoldenLayer2 = "stub 层2 载荷 argv: --model example-35b --workdir /tmp/zerg-agent-example-35b-basic\n" +
+	"stub 层2 载荷 seed: 42\n" +
 	"stub 层2 载荷 第二行\n" +
 	"stub 层2 载荷 stderr 行\n"
 
 const erallGoldenLayer3 = "stub 层3 载荷 argv: --model example-35b --workdir /tmp/zerg-agent-example-35b-complex\n" +
+	"stub 层3 载荷 seed: 42\n" +
 	"stub 层3 载荷 第二行\n" +
 	"stub 层3 载荷 stderr 行\n"
 
@@ -232,6 +240,7 @@ const erallGoldenSummary = "{\n" +
 	"  \"model\": \"example-35b\",\n" +
 	"  \"version\": \"v2.5\",\n" +
 	"  \"date\": \"2026-10-09 14:00\",\n" +
+	"  \"seed\": 42,\n" +
 	"  \"layers_run\": [\"layer1-unit\", \"layer2-basic\", \"layer3-complex\"],\n" +
 	"  \"note\": \"完整结果见各 layer*.txt\"\n" +
 	"}\n"
@@ -248,6 +257,9 @@ func erallNormGolden(s, fx string) string {
 // withScript=true ⇒ 夹具再加退役 sh 的合成 stub（B 态「旧态」）；两态对同一套金标。
 func erallRunGolden(t *testing.T, tag string, withScript bool) int {
 	t.Helper()
+	// 金标钉的是「未设 ZERG_SEED ⇒ 缺省 42」这一档：把外层的 ZERG_SEED 清空，
+	// 否则 `ZERG_SEED=7 go test` 会让金标按调用者的环境漂移（金标不该依赖跑测环境）。
+	t.Setenv(agent.SeedEnv, "")
 	f := erallBuildFixture(t, "example-35b", "v2.5")
 	if withScript {
 		erallAddStubScript(t, f)
@@ -340,5 +352,44 @@ func TestEvalRunAllEmptyModelFallsBackToDefault(t *testing.T) {
 	wantDir := f.evals + "/results/agent/runs/" + evalRunAllDefaultModel + "-v2.5"
 	if !strings.Contains(out, "📁 存档: "+wantDir) {
 		t.Errorf("`${1:-…}` 语义：空串应按未给 ⇒ 落缺省模型 · 想要 %q · stdout=%q", wantDir, out)
+	}
+}
+
+// ── T-03：评测面固定 seed（缺省 42 · ZERG_SEED 覆盖 · 落 summary.json）────────────
+//
+// 为什么必须看**子进程输出**：载荷（python → zerg-agent → 网关 → 引擎）只能经环境拿到旋钮。
+// summary.json 里写 42、子进程却没拿到 = 「假固定」—— 档好看，实验照旧不可复跑。
+func TestEvalRunAllSeedDefaultAndOverride(t *testing.T) {
+	if agent.SeedEnv != "ZERG_SEED" {
+		t.Fatalf("旋钮名漂移：agent.SeedEnv=%q（评测面与推理面必须同名，否则两把尺）", agent.SeedEnv)
+	}
+	for _, tc := range []struct {
+		name string
+		env  string // "" = 未设（走缺省）
+		want string
+	}{
+		{"缺省42", "", "42"},
+		{"覆盖7", "7", "7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := erallBuildFixture(t, "example-35b", "v2.5")
+			erallPinClock(t, time.Date(2026, 10, 9, 14, 0, 0, 0, time.Local))
+			t.Setenv(agent.SeedEnv, tc.env)
+
+			rc, out, errb := f.runGo(t)
+			if rc != exitOK {
+				t.Fatalf("rc=%d（wanted 0）· stderr=%q", rc, errb)
+			}
+			for _, layer := range []string{"层2", "层3"} {
+				want := "stub " + layer + " 载荷 seed: " + tc.want + "\n"
+				if !strings.Contains(out, want) {
+					t.Fatalf("%s 的子进程没拿到 seed=%s · stdout=%q", layer, tc.want, out)
+				}
+			}
+			sum := f.readArtifacts(t)[evalRunAllSummaryRel]
+			if !strings.Contains(sum, `"seed": `+tc.want+",") {
+				t.Fatalf("summary.json 未记 seed=%s：%q", tc.want, sum)
+			}
+		})
 	}
 }

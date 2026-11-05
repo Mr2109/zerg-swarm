@@ -187,6 +187,40 @@ func (g *Gateway) routeToPinned(model, machine, source string, required []string
 		return nil, fmt.Errorf("显式指定机器（%s）：模型 %s 在 %s 上没有候选 ⇒ **不悄悄回默认择优**（要么改指一台候选机，要么撒掉这条）",
 			source, canon, machine)
 	}
+
+	// ★ 2026-11-04 跨机同名模型：**pin 命中 ≠ 该机有这个模型**。
+	// 心跳的 models 是声明清单（edge-node 声明 Qwen3.8-27B 却 503 1131 次；Mr2109 声明 8 条、eggs 0、
+	// 驻留全 vanished），命中即用不能再无条件直打。判据一律取**心跳里读得出的证据**：
+	//   evResident（resident[] 实测驻留）      ⇒ 放行（真值）
+	//   evDeclared 且机群里没有更热的候选      ⇒ 放行（允许冷启，与旧行为一致）
+	//   evDeclared 且别处有驻留                ⇒ 默认 fail-closed；开关 ZERG_ROUTE_PIN_UNAVAILABLE=fallback 才回落
+	//   evAbsent（心跳里根本没这个模型）        ⇒ 一律 fail-closed（冷启也起不来）
+	//   evUnknown（没心跳快照，判不了）         ⇒ 放行（不拿"不知道"当"没有"，旧行为）
+	ev, why := modelEvidenceOf(g.snapshotFor(machine), canon, cand.File)
+	warmHost, warmWhy := g.warmCandidateFor(canon, machine)
+	switch ev {
+	case evAbsent:
+		log.Printf("⛔ route_pin: model=%s pin=%s evidence=%s reason=%s ⇒ fail-closed（不直打）", canon, machine, ev, why)
+		return nil, &PinModelUnavailableError{Model: canon, Machine: machine, Source: source, Evidence: why, WarmHost: warmHost}
+	case evDeclared:
+		if warmHost != "" {
+			if !pinUnavailableFallbackEnabled() {
+				log.Printf("⛔ route_pin: model=%s pin=%s evidence=declared（%s）但 %s 有驻留（%s）⇒ fail-closed（%s=fail；要回落设 fallback）",
+					canon, machine, why, warmHost, warmWhy, pinUnavailableEnv)
+				return nil, &PinModelUnavailableError{Model: canon, Machine: machine, Source: source, Evidence: why, WarmHost: warmHost}
+			}
+			log.Printf("↩️ route_pin: model=%s pin=%s evidence=declared 未驻留，按开关 %s=fallback 回落到 %s（%s）",
+				canon, machine, pinUnavailableEnv, warmHost, warmWhy)
+			return g.routeToWarmCandidate(canon, warmHost, source, required)
+		}
+		log.Printf("🔒 route_pin: model=%s pin=%s evidence=declared（%s）—— 机群内无更热候选 ⇒ 允许冷启（旧行为）",
+			canon, machine, why)
+	case evResident:
+		log.Printf("🔒 route_pin: model=%s pin=%s evidence=resident（%s）", canon, machine, why)
+	default:
+		log.Printf("⚠️ route_pin: model=%s pin=%s 无心跳快照 ⇒ 判不了，维持命中即用", canon, machine)
+	}
+
 	if gerr := g.gateRoute(canon, machine, required); gerr != nil {
 		return nil, fmt.Errorf("显式指定机器（%s）：模型 %s 在 %s 上被能力硬门拦下（**不豁免**）⇒ %w",
 			source, canon, machine, gerr)
@@ -216,4 +250,68 @@ func (g *Gateway) routeToPinned(model, machine, source string, required []string
 type ModelCandidateView struct {
 	File  string
 	MemGb int
+}
+
+// ── 跨机同名模型：pin 命中但该机实际没有这个模型（2026-11-04）───────────────
+//
+// 为什么需要一枚**独立的错误类型**：这条路以前是把请求原样转发给一台没有模型的机器，
+// 由上游吐 `503 model not available`——那和"机器真的坏了"同码、同文案，调用方分不清，
+// 于是重试带着同一枚 X-Zerg-Machine 头又回到同一台（线上实证 457/457 次跨机 0 次）。
+// 现在选路层直接拒绝，码是 `route_pin_model_unavailable`（503），并点名：
+// 钉的是哪台、模型是哪个、证据是什么、机群里哪台有驻留可换。
+type PinModelUnavailableError struct {
+	Model    string
+	Machine  string
+	Source   string // 钉的来源：请求头 X-Zerg-Machine / 覆盖表路径
+	Evidence string // 实测证据（如「heartbeat 的 resident[]/models 均无此模型」）
+	WarmHost string // 机群里确有驻留的另一台（可执行的替代；没有则空）
+}
+
+func (e *PinModelUnavailableError) Error() string {
+	msg := fmt.Sprintf("显式指定机器（%s）：模型 %s 在 %s 上**实际没有**（%s）⇒ 不直打",
+		e.Source, e.Model, e.Machine, e.Evidence)
+	if e.WarmHost != "" {
+		msg += fmt.Sprintf("；机群里 %s 有驻留，可改钉那台", e.WarmHost)
+	}
+	return msg
+}
+
+// Code 给调度器/调用方一个稳定判据（与 classifyRouteError 返回的 code 一致）。
+func (e *PinModelUnavailableError) Code() string { return "route_pin_model_unavailable" }
+
+// pinUnavailableEnv —— pin 目标机没有模型时的处置开关。
+//
+//	缺省 / fail  ⇒ fail-closed：返回 route_pin_model_unavailable（503），绝不静默换机
+//	fallback     ⇒ 仅当目标机「声明有、未驻留」且**别处确有驻留**时回落到那台（并打日志）
+//
+// 硬拒绝（evAbsent：心跳里根本没这个模型）不受开关影响——冷启也起不来，换机也没有意义。
+const pinUnavailableEnv = "ZERG_ROUTE_PIN_UNAVAILABLE"
+
+func pinUnavailableFallbackEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(pinUnavailableEnv))) {
+	case "fallback", "open", "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// routeToWarmCandidate —— 开关打开时的回落：落到**确有驻留**的那台（能力硬门照走）。
+func (g *Gateway) routeToWarmCandidate(model, host, source string, required []string) (*RouteResult, error) {
+	if gerr := g.gateRoute(model, host, required); gerr != nil {
+		return nil, fmt.Errorf("显式指定机器（%s）：回落目标 %s 被能力硬门拦下（**不豁免**）⇒ %w", source, host, gerr)
+	}
+	for _, c := range g.currentConfig().Models[model] {
+		if c.Host != host {
+			continue
+		}
+		ip, port := g.fleetNode(host)
+		return &RouteResult{
+			Host:  host,
+			Port:  port,
+			URL:   fmt.Sprintf("http://%s:%d/infer", ip, port),
+			File:  c.File,
+			MemGB: int(c.MemGb),
+		}, nil
+	}
+	return nil, fmt.Errorf("显式指定机器（%s）：模型 %s 在回落目标 %s 上没有候选", source, model, host)
 }

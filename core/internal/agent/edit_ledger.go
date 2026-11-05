@@ -39,6 +39,7 @@ type agentEditAuditLine struct {
 	By           string `json:"by"`
 	Confirm      string `json:"confirm"`
 	AuditPath    string `json:"audit_path"`
+	Session      string `json:"session,omitempty"`
 }
 
 // agentEditAuditPath — 与 dev edit 同一落点（`ZERG_EDIT_AUDIT` > `<state>/edit_audit.jsonl`）。
@@ -77,6 +78,7 @@ func recordAgentEditLedger(tool, file string, before, after []byte, by string) {
 		By:           by,
 		Confirm:      tool,
 		AuditPath:    path,
+		Session:      os.Getenv("ZERG_CHAT_SESSION"),
 	}
 	body, err := json.Marshal(line)
 	if err != nil {

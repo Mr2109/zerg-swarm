@@ -15,7 +15,7 @@
 //
 // GAP-20261017-11（命令树导航）另加两处：
 //
-//	④ 工具描述里的命令树导航：族清单摘要（zergCmdFamilies —— **静态导览表**）＋ 强迫先看 help ＋ 三条起手式
+//	④ 工具描述里的命令树导航：族清单摘要（zergCmdFamilies —— **静态导览表**）＋ 先 `help --find` 找命令（✗ 整页读）＋ 三条起手式
 //	⑤ 输出被截断时，在尾部点名「换精确读面」而不是放弃（zergCmdClipNote）
 //
 // 实测铁证（会话 chat_20261017_151842_e25e6e）：模型已能正确发 {name:zerg, command:"zerg gap ls"}
@@ -191,7 +191,7 @@ func ChatExecGuard(session, name string, args map[string]any) error {
 // chatZergOnlyRefusal — 撤下工具的逐字拒执文案（点名工具 ＋ 给出替代路径）
 func chatZergOnlyRefusal(name string) string {
 	return fmt.Sprintf("%s（工具 %q 已从对话工具面撤下）。要看文件/查系统/跑脚本，一律用 %s 工具发虫族命令"+
-		"（如 {\"command\":\"zerg help\"}、{\"command\":\"zerg code show <件>:<行>\"}、{\"command\":\"zerg gap ls\"}）；"+
+		"（如 {\"command\":\"zerg help --find 看缺口\"}、{\"command\":\"zerg code show <件>:<行>\"}、{\"command\":\"zerg gap ls\"}）；"+
 		"要看技能先 {\"command\":\"zerg skill ls\"} 再 {\"command\":\"zerg skill show <名>\"}；"+
 		"搜网走 {\"command\":\"zerg web search <查询>\"}（web_search/web_fetch 仍撤，正门是虫族命令）"+
 		"；它退 8 表示**搜不了**（引擎全挂/服务不可达）——那是「没搜成」，✗ 不许说成「网上没有」",
@@ -232,24 +232,26 @@ type zergCmdFamily struct {
 // 陈旧是可发现的（✗ 不是静默的）：单测 TestZergCmdFamilyTableMatchesLiveTree 拿这张表与
 // `zerg help --json family,actions` 现读输出逐条对拍（族数 + 每族动作数），命令树一变就红。
 //
-// 序：动作数降序、同数按族名字母序（渲染时不再排序 —— 改表就照这个序插）。
+// 序：见 zergCmdFamilyLess；改表照它找位（渲染时不再排序）。
 var zergCmdFamilies = []zergCmdFamily{
-	{"gap", 33},
+	{"gap", 34},
 	{"agent", 22},
-	{"chat", 20},
+	{"chat", 21}, // 2026-11-04 +verify（回执验签 · GAP-20261030-03）
 	{"gate", 20},
-	{"model", 14},
 	{"egg", 17},
-	{"task", 13},
-	{"core", 11},
+	{"model", 14},
+	{"task", 14}, // 2026-11-04 现读对拍回落（别的族件加动作时漏登）
 	{"cocoon", 13},
+	{"core", 11},
 	{"dev", 10},
 	{"itask", 9},
+	{"publish", 9}, // 同上
 	{"code", 8},
-	{"publish", 8},
 	{"build", 6},
 	{"doc", 6},
+	{"work", 6}, // 2026-11-04 五原语迁族：work read/run/diff/revert · 2026-11-05 续：tmp list/tmp clean
 	{"approve", 5},
+	{"repo", 5}, // 同上
 	{"sched", 5},
 	{"skill", 5},
 	{"api", 4},
@@ -258,18 +260,19 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"context", 4},
 	{"eval", 4},
 	{"fs", 4},
-	{"repo", 4},
 	{"resource", 4},
 	{"sandbox", 4},
 	{"script", 4},
+	{"atlas", 3},
 	{"calib", 3},
+	{"doctor", 3},
 	{"fleet", 3},
+	{"job", 3}, // 2026-11-04 后台任务通道：job start/status/result
 	{"route", 3},
 	{"swap", 3},
 	{"ui", 3},
-	{"atlas", 3},
+	{"web", 3},
 	{"audit", 2},
-	{"doctor", 3},
 	{"gateway", 2},
 	{"help", 2},
 	{"wall", 2},
@@ -286,6 +289,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"mcp", 1},
 	{"metrics", 1},
 	{"net", 1},
+	{"patch", 1}, // patch build（静态表此前漏登）
 	{"plan", 1},
 	{"plugin", 1},
 	{"port", 1},
@@ -297,7 +301,16 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"update", 1},
 	{"version", 1},
 	{"watch", 1},
-	{"web", 3},
+}
+
+// zergCmdFamilyLess —— 族表**唯一**排序口径（GAP-20261029-09）：
+// 动作数降序；同数按族名逐字节升序（Go 字符串 `<`，非本地化 collation）。
+// 表里不写第二份序 —— 改表就照这一枚找位。
+func zergCmdFamilyLess(a, b zergCmdFamily) bool {
+	if a.actions != b.actions {
+		return a.actions > b.actions
+	}
+	return a.name < b.name
 }
 
 // ---- ★ 导览面（2026-10-30）：族 → 动作名（**生成**，✗ 不手写）-------------------------------
@@ -433,11 +446,11 @@ func zergCmdFamilySummaryStatic() string {
 }
 
 // zergCmdDescHead — 引言与硬约束段（工具面唯一的工具、首词、禁用元字符、已被撤下的工具、技能正门）
-const zergCmdDescHead = "跑一条虫族命令（虫族 CLI —— 对话唯一可用的工具）。" +
+const zergCmdDescHead = "跑一条虫族命令（虫族 CLI —— 对话里唯一能跑命令的工具；另一个工具 doc_search 只查项目文档）。" +
 	"【硬约束】command 的首词必须逐字 zerg（如 \"zerg version\"、\"zerg gap ls\"、" +
 	"\"zerg code show core/internal/chat/chat_tools.go:69\"）；不许管道/重定向/串联/命令替换" +
 	"（; | & < > $( 反引号 与多行 一律 rc=2 拒执）；宿主工具 bash/read/write/edit/glob/grep/ls 与" +
-	"web_search/web_fetch/skill_load/zerg_overview 都已撤下（本对话没有搜网能力——要联网就如实说做不到）——" +
+	"web_search/web_fetch/skill_load/zerg_overview 都已撤下（联网走 \"zerg web search <查询>\" / \"zerg web fetch <url>\"——本对话有搜网能力，这是唯一正门；退 8 = 搜不了，不是「网上没有」）——" +
 	"**但「读文件、改仓库内的件」照样做得到**：读走 zerg code show，改走 zerg dev edit（见下条）。" +
 	"【要看技能】先 \"zerg skill ls\"（清单）再 \"zerg skill show <名>\"（正文）——技能只走这两条。"
 
@@ -458,17 +471,28 @@ const zergCmdDescWrite = "【能写盘——改文件的正门是 zerg dev edit�
 	"补丁件可放**仓外**绝对路径（[{\"old\":…,\"new\":…}]，每格 old 恰 1 命中）；自带 edit_audit.jsonl 审计。" +
 	"**真写只要 --yes**（提案/批准件/--confirm 是 dev edit 的前置）。真写只许对话执行，--dry-run 一律放行。"
 
-// zergCmdDescHelpFirst — ② 强迫先看 help ＋「输出太大别拿 ls 刷屏」
-const zergCmdDescHelpFirst = "【不确定子命令 ⇒ 先跑 zerg help <族>】子命令名不许猜：" +
-	"不确定某个族里有哪些动作，就先 \"zerg help <族>\"（如 \"zerg help gap\"）——" +
-	"它把该族每条动作的用法串、旗标、是否危险档逐条印出来，查一次的代价远小于猜错重试。" +
+// zergCmdDescFindFirst — ② 找命令：先 `help --find`（✗ 整页读 help）＋「输出太大别拿 ls 刷屏」
+//
+// 病（2026-11-05 · 真会话统计 139 : 2 · 判据见 chat_tool_zergcmd_find_test.go）：`help --find`
+// 落地前模型要找一条命令只有两条路 —— 裸 `zerg help`（现读 126 KB / 102,309 字符 · 469 行）或
+// `zerg help <族>`（gap 族 16 KB）；两者都被 8 KB 上限截断，回给模型的只是残片。
+// 真会话里「整页读」139 次（84 个会话）、`--find` 2 次（且都在用户**点名**要跑它的那一会话）。
+// ⇒ 描述必须把「按说法检索」写成第一反应，并**明说别整页读**（不说死，模型照旧整页读）。
+const zergCmdDescFindFirst = "【找命令 ⇒ \"zerg help --find <词>\"（✗ 别整页读 help）】子命令名/族名不许猜：" +
+	"把你嘴上的说法直接丢给 \"zerg help --find <词>\" —— 它按说法检索整棵命令树，" +
+	"一条命令一行（命令 ＋ 一句话 ＋ 所属组），命中超过一屏就加 \"--limit 5\" 收窄（--find 也会上万字节）。真例子：" +
+	"\"看缺口还剩多少\" ⇒ \"zerg help --find 看缺口 --limit 5\"（1.4 KB）；" +
+	"\"怎么改文件\" ⇒ \"zerg help --find 改文件\"（8 KB）；\"跑测试\" ⇒ \"zerg help --find 跑测试\"（1.3 KB）。" +
+	"✗ 别跑裸 \"zerg help\"：全树 126 KB / 10 万字符，回给你的只有前 8000 字符的残片 ——" +
+	"拿残片判「没这条命令」必错，白烧一轮；\"zerg help --all\" 同理，**只有用户明确要全量命令树时**才用" +
+	"（只看索引用 \"zerg help --index\"）。已知族名、真要该族动作全集时才 \"zerg help <族>\"（如 \"zerg help gap\"）。" +
 	"【输出太大 ⇒ 换精确读面，别拿 ls 刷屏】\"zerg … ls\" 的输出被截断、看不到你要那一条时，" +
 	"改用「能按 id 精确取」的读面：\"zerg gap show <GAP id>\"（单条全文、一字不截）、" +
 	"\"zerg code show <件>:<行>\"（该行及上下文）、\"zerg gate find <词>\"（按词定位判据）——" +
 	"✗ 别拿 ls 一遍遍刷屏，✗ 也别就此放弃。"
 
 // zergCmdDescExamples — ③ 三条起手式（照着发就能跑）
-const zergCmdDescExamples = "【三条起手式】① \"zerg help gap\"（先看这一族有哪些动作）；" +
+const zergCmdDescExamples = "【三条起手式】① \"zerg help --find 看缺口 --limit 5\"（按说法找命令——不是整页读 help）；" +
 	"② \"zerg gap show GAP-20261017-11\"（按 id 取单条全文——不是 ls）；" +
 	"③ \"zerg code find 'zergCmdToolDesc' --path core\"（按正则找件与行，再用 code show 取上下文）。"
 
@@ -482,19 +506,19 @@ const zergCmdDescFinish = "【任务完成 ⇒ 直接交答案·✗ 不要再调
 	"那是过程不是交付；结论照任务要求的形状给（要几行就给几行）。"
 
 // zergCmdToolDesc — zerg 工具描述（对话工具面唯一工具）：硬约束 ＋ 命令树族清单摘要 ＋
-// 「先 help」纪律 ＋ 三条起手式 ＋ 交答案纪律。
+// 「先 --find 找命令」纪律 ＋ 三条起手式 ＋ 交答案纪律。
 //
 // ★ 用 var 而非 const：族清单摘要由 zergCmdFamilies 派生（单一真源），✗ 别在字面量里再手抄一份
 // 摘要（手抄一份必然与表脱钩，而脱钩了没有任何判据看得见）。
 var zergCmdToolDesc = zergCmdDescBuild()
 
-// zergCmdDescBuild — 拼描述（族数 ＋ 摘要 ＋ 五段：写盘正门 / 先 help / 起手式 / 交答案）
+// zergCmdDescBuild — 拼描述（族数 ＋ 摘要 ＋ 五段：写盘正门 / 先 --find / 起手式 / 交答案）
 func zergCmdDescBuild() string {
 	return zergCmdDescHead + zergCmdDescWrite +
 		"【命令树·族清单（" + fmt.Sprintf("%d", len(zergCmdFamilies)) + " 族 · 括号内＝该族动作数）】" +
 		zergCmdFamilySummary() + "。" +
 		"（真源 = \"zerg help --json family,actions\"；此表仅供导览，命令树一变就要同步——有单测对拍）" +
-		zergCmdDescHelpFirst + zergCmdDescExamples +
+		zergCmdDescFindFirst + zergCmdDescExamples +
 		zergCmdDescFinish
 }
 
@@ -668,6 +692,9 @@ func splitZergArgv(s string) ([]string, error) {
 
 // zergBinaryPath — 定位 zerg 可执行件（ZERG_BIN ＞ <工作区>/bin/zerg ＞ PATH）。
 // 三态分开：设了却读不到 ⇒ 出声（✗ 静默回落 PATH——那会把「指错」伪装成「跑起来了」）。
+// zergChatSessionEnv —— 会话号环境变量名（E0 写面归属）。
+const zergChatSessionEnv = "ZERG_CHAT_SESSION"
+
 func zergBinaryPath() (string, error) {
 	if v := strings.TrimSpace(os.Getenv("ZERG_BIN")); v != "" {
 		if st, err := os.Stat(v); err == nil && !st.IsDir() {
@@ -716,6 +743,10 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), zergCmdTimeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, bin, argv[1:]...)
+	// ★ E0：会话号灌给子进程（写面据此归属）—— 不进 argv、不进日志。
+	if sid, _ := args["_session_id"].(string); sid != "" {
+		c.Env = append(os.Environ(), zergChatSessionEnv+"="+sid)
+	}
 	if workDir != "" {
 		c.Dir = workDir
 	}
@@ -736,17 +767,33 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 		}
 	}
 	execID := zergNewExecID()
+	// ★ GAP-20261030-03（2026-11-04）：**回执签名**。签名覆盖面见 `ExecReceiptCanonical`
+	// （tool / argv_sha256 / rc / stdout_sha256 / exec_id / signed_at，固定顺序）。
+	// `stdout_sha256` 取**完整** stdout（截断前）—— 截断只影响模型看到的显示面，不影响凭据的口径。
+	stdoutSHA := sha256HexOf(stdout.String())
+	// 正文（`--- stdout ---` 之后的一切）先成串：签名行要插在它**之前**，而 sha 要覆盖到 stderr 段。
+	var body strings.Builder
+	body.WriteString("--- stdout ---\n")
+	body.WriteString(zergClip(stdout.String()))
+	if s := strings.TrimRight(stderr.String(), "\n"); s != "" {
+		body.WriteString("\n--- stderr ---\n")
+		body.WriteString(zergClip(s))
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "rc=%d\n", rc)
 	// ★ GAP-20261018-25：凭据行放在 rc 之后 —— 输出**必须以 rc=N 开头**是既有契约
 	// （TestChatZergToolRunsVersion 逐字断言），凭据只做增量、不抢首位。
-	fmt.Fprintf(&b, "[EXEC %s] 以上结果的凭据；引用 rc / sha256 / 字节数 / hunk 时请原样带上它，没带即视为未取证\n", execID)
-	b.WriteString("--- stdout ---\n")
-	b.WriteString(zergClip(stdout.String()))
-	if s := strings.TrimRight(stderr.String(), "\n"); s != "" {
-		b.WriteString("\n--- stderr ---\n")
-		b.WriteString(zergClip(s))
+	fmt.Fprintf(&b, "[EXEC %s] 以上结果的凭据；引用 rc / sha256 / 字节数 / hunk 时请原样带上它，没带即视为未取证（下一行 [SIG] 是内核的签名，引用时也一并原样带上 —— 缺了它，验签面只能判 unsigned）\n", execID)
+	// ★ GAP-20261030-03：签名行紧随凭据行（**只增一行**，上面的格式一个字节不动）。
+	// 签不出来（密钥目录写不了等）⇒ **不出签名行**并由调用面记一行日志：该回执在验签面
+	// 就是 `unsigned`（显式可辨），✗ 绝不拿空密钥/假 sig 凑一个「看起来签了」的样子。
+	if sigLine, sigErr := ExecReceiptSigLine(ZergCmdToolName, argv, rc, stdoutSHA, execID, time.Now()); sigErr == nil {
+		b.WriteString(sigLine)
+		b.WriteString("\n")
+	} else {
+		log.Printf("[zergcmd] 回执签名不可用（本次回执按 unsigned 呈现）：%v", sigErr)
 	}
+	b.WriteString(body.String())
 	return b.String(), nil
 }
 
@@ -788,7 +835,8 @@ func zergClip(s string) string {
 func zergCmdClipNote(bytesN, runesN, limit int) string {
 	return fmt.Sprintf("（输出已截断，共 %d 字节 / %d 字符；只回了前 %d 字符。"+
 		"要找单条目请用能按 id 精确取的子命令：`zerg gap show <GAP id>`（单条全文、一字不截）、"+
-		"`zerg code show <件>:<行>`、`zerg gate find <词>`；不确定该族有哪些动作先 `zerg help <族>`。"+
+		"`zerg code show <件>:<行>`（单行）或 `zerg code show <件>:<起>-<止>`（区间 · **起止之间是连字符**，"+
+		"写成 `件:起:止` 会读不到）、`zerg gate find <词>`；不确定某条命令叫什么先 `zerg help --find <词>`（✗ 别整页读 help），已知族再 `zerg help <族>`。"+
 		"★ 要**改**件也**不必读全文**：`zerg fs write <件> --replace <补丁件> --yes`（补丁件 = "+
 		"`[{\"old\":…,\"new\":…}]` · 每格 `old` 在件里**恰好命中 1 次** ⇒ 定点改，其余字节一个不动）"+
 		"—— ✗ 别为了改一行去按 --offset 一窗窗把全文拼回来。"+

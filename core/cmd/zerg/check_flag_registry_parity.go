@@ -152,24 +152,29 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 // ── 常量（与 py 逐条对齐 · 名字前缀 `frp` 防包内同名）──────────────────────────────
 const (
-	frpVersion = "1.4.0"
+	frpVersion = "1.7.0"
 	frpPKGRel  = pathCmdZergDir
 	frpMainRel = pathCmdMainGo
 )
 
 // frpRCS —— py `RCS`（逐字；含 3 个 `=`，供自检档⑨核）。
-const frpRCS = "0=对齐 · 1=有新的分家项（逐条点名）· 2=取数面拿不到（不给结论）"
+const frpRCS = "0=对齐 · 1=有新的分家项（逐条点名）· 2=取数面拿不到（不给结论）· 8=布尔登记表读不到（不给结论）"
 
 // frpRules —— py `RULES`（三处字面拼接后的逐字正文）。
 const frpRules = "面① 用法串 = 命令树 usage:（非字面量按包内常量名现读）；面② 名字表 = valueFlagName 体；" +
@@ -184,6 +189,9 @@ const frpRules = "面① 用法串 = 命令树 usage:（非字面量按包内常
 	"面⑤ 反读面（按命令 · 棘轮 · 进退码）= 某命令实现按**取值**读了（`inv.flagVal`）某旗标 ⇒ " +
 	"该命令的 usage 串必列它（面④ 的另一向 —— 「实现读 ⇒ 用法必列」，缺口 `GAP-20261005-15`）；" +
 	"拒执守卫（同一函数里 `inv.flagVals`/`inv.hasFlag` 存在性检查）与别处已列 不计。" +
+	"★ v1.7.0 归属收窄（GAP-20261029-02）：闭包按**命令**算 —— 共享 run: 派发函数只算该命令走的那一支" +
+	"（switch 字面臂 · 前导 ∪ 本臂 ∪ default ∪ 收尾）；切不出分支 ⇒ 降「只报告档」逐条点名" +
+	"（基线 frpReportOnlyEXEMPT · 新出现的仍判红 · ✗ 静默）。" +
 	"面⑥ 运行期用法行面（按命令 · 报告档 · 不进退码）= 件内运行期 stderr 用法行的旗标集 ⟷ " +
 	"面① 命令树同命令用法串旗标集（双向对拍 · 全局选项不计 · 命令需精确同名）—— 差集非空逐条列" +
 	"（缺口 `GAP-20260928-183`）。" +
@@ -205,7 +213,19 @@ const frpRules = "面① 用法串 = 命令树 usage:（非字面量按包内常
 	"解析面那枚 `case` **必须真收值**（值写进 `inv.kv` / 该旗标字段；只 `kvSet(a,\"true\")`、只置布尔 = **静默吞值**" +
 	" ⇒ 判红点名）；乙 裸形收值 = usage 里**只按裸形**出现的旗标 ⇒ 解析面**只能**置布尔（收值 = 把后面位置参数" +
 	"当值吞掉 ⇒ 判红）。名字表 valueFlagName 成员走共用收值臂（核「共用臂在且真收值」）· 未登记的归面甲（不重复点名）· " +
-	"★ 旗标名逐字精确（`--direct` / `--directx` 必分 · ✗ 子串/前缀）· ✗ 白名单。"
+	"★ 旗标名逐字精确（`--direct` / `--directx` 必分 · ✗ 子串/前缀）· ✗ 白名单。" +
+	"面⑩ 收值/读取面（AST · **只报告档 tri-report** · v1.5.0 · ✗ 不进/退码）= 面①–③ 只问「登记没登记」，" +
+	"本面问「值落在哪一格、有没有人按那一格读」：J1 值落错格 = 解析面写 `inv.<field>` 而读者按 `inv.kv[F]` 取；" +
+	"J1′ 有兜底 = 同函数另有一处 `<field>` 读（只报告 · 存量待定）；J3 布尔死登记 = 裸布尔只置 `\"true\"` 且全包零读者" +
+	"（J3? = 包内有变量形态读法 ⇒ 不断言真死）；J4 读不到的旗标 = 读者按字面读了 valueFlagName ∪ parseInvocation 不认的名字。" +
+	"★ 本面命中只列清单与计数，**不改退码**（存量 10 条 · 含 J3 待定）；负控四组见 `--self-test` ⑫–⑯。" +
+	"面⑪ 布尔反读面（按命令 · 棘轮 · **进退码** · v1.6.0 · 面⑤ 的布尔镜像）= 面⑤ 只判 `inv.flagVal`（**取值**读），" +
+	"`inv.hasFlag`/`inv.flagVals`（**布尔/存在性**读）从来只用来**抑制**面⑤ 报红 ⇒ 「解析面登记成布尔 + 实现真按布尔读 ⇒ " +
+	"该命令 usage 必列它」这一向无判力（实测 v1.5.0：登记 `case a == \"--zz-bool-y\"` + 实现 `inv.hasFlag(\"--zz-bool-y\")` + " +
+	"usage 不提 ⇒ rc=0）。取数：布尔登记表 = 解析面 case 点名 ∉ 名字表（名字表走共用收值臂 ⇒ 取值档）且分支体不收值；" +
+	"读法 = `inv.hasFlag`/`inv.flagVals`；已列 = 该命令 usage ∪ 同可达闭包别的命令 usage；全局选项不计；✗ 前缀/子串。" +
+	"★ 棘轮：本面**首跑只报不红**（`frpBoolEXEMPT` 空 ⇒ 只列清单、不进退码）；存量摸清后逐条带 reason 冻表 ⇒ 新出现即红点名 · 删即 stale。" +
+	"★ 布尔登记表读不到（解析面 0 项 / 无一枚布尔档）⇒ rc=8 不给结论。"
 
 // ★ 取数标记字面 —— 按「自指检查 = 是 ⇒ 禁用反引号原串」，一律写成**解释型字符串**（双引号 + 转义）。
 const (
@@ -287,12 +307,15 @@ type frpKey struct {
 //
 //	✗ 不得静默通过）。
 var frpEXEMPT = map[frpKey]string{
+	{Face: frpFaceReader, Flag: "--last", Where: "chat/verify"}:        "本树新增（2026-11-05 chat verify · 会话回放）：usage 已列 --last，实现件真读 ⇒ 冻结表收编",
+	{Face: frpFaceReader, Flag: "--last-in-cwd", Where: "chat/verify"}: "本树新增（2026-11-05 chat verify）：usage 已列 --last-in-cwd，实现件真读 ⇒ 冻结表收编",
+	{Face: frpFaceReader, Flag: "--session", Where: "chat/verify"}:     "本树新增（2026-11-05 chat verify）：usage 已列 --session，实现件真读 ⇒ 冻结表收编",
+	{Face: frpFaceNoUsage, Flag: "--by", Where: "gap/backfill-qid"}:    "本树新增（2026-11-05 backfill-qid）：--by 记审计归属，usage 未列 ⇒ 补登记（后续补 usage）",
 	// ── 面④ 读者面 36 条 —— ★ **判据口径误报**（✗ 不是真缺陷）：面④ 取数只认「定义该命令
 	//   `run:` 处理函数的那个包内 .go 件」、**不跟调用图 / 不认派发层** ⇒ 逐条实读的真消费点见
 	//   各 reason（36/36 都在本包别处被读 · 本单现读复核）——按令冻基线，✗ 不改口径
 	//   （口径修法另立缺口：「门73 面④ 判据口径不跟调用图」）。──
 	{Face: frpFaceReader, Flag: "--node", Where: "agent/reap"}:           "口径误报：--node 的真消费点 = remote.go:137 enforceNodeRules（派发层 · 全命令对象级校验）（面④ 只认 run: 实现件 family_reap.go · 不跟调用图）",
-	{Face: frpFaceReader, Flag: "--timeout", Where: "ask"}:               "口径误报：--timeout 的真消费点 = wallclock.go:33 wallclockFlag（派发层墙钟闸 `--timeout` · 全命令）（面④ 只认 run: 实现件 family_fusion.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--node", Where: "build/all"}:            "口径误报：--node 的真消费点 = remote.go:137 enforceNodeRules（派发层 · 全命令对象级校验）（面④ 只认 run: 实现件 family_build.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--node", Where: "build/release"}:        "口径误报：--node 的真消费点 = remote.go:137 enforceNodeRules（派发层 · 全命令对象级校验）（面④ 只认 run: 实现件 family_build.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--node", Where: "core/restart"}:         "口径误报：--node 的真消费点 = remote.go:137 enforceNodeRules（派发层 · 全命令对象级校验）（面④ 只认 run: 实现件 family_core_restart.go · 不跟调用图）",
@@ -306,7 +329,6 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceReader, Flag: "--outdir", Where: "dev/test"}:           "口径误报：--outdir 的真消费点 = family_gate_run_step.go:109 ＋ family_repo_commit.go:592 runFastGate（gate 运行族）（面④ 只认 run: 实现件 family_dev_candidate.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--scope", Where: "dev/test"}:            "口径误报：--scope 的真消费点 = 派发层 main.go:5185 valueFlagName（取值表）＋ family_gate_run_step.go:545 gateRunValueFlags（面④ 只认 run: 实现件 family_dev_candidate.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--human-approval", Where: "dev/verify"}: "口径误报：--human-approval 的真消费点 = stage_gate.go:200 cmdDevVerifyGate（面④ 只认 run: 实现件 family_dev_candidate.go · 不跟调用图）",
-	{Face: frpFaceReader, Flag: "--timeout", Where: "egg/run"}:           "口径误报：--timeout 的真消费点 = wallclock.go:33 wallclockFlag（派发层墙钟闸 `--timeout` · 全命令）（面④ 只认 run: 实现件 family_eggs_cocoons.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--context", Where: "fleet/render"}:      "口径误报：--context 的真消费点 = family_config.go:1445 contextYAMLPath（面④ 只认 run: 实现件 family_fleet.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--path", Where: "fleet/render"}:         "口径误报：--path 的真消费点 = family_config.go:53 fleetYAMLPath ＋ family_proc.go:60 svcDeclPath（族共用助手）（面④ 只认 run: 实现件 family_fleet.go · 不跟调用图）",
 	// ★ 2026-10-23（`GAP-20260926-92`）：`fleet topology` 与 `fleet render` 共用读者（family_config.go）——
@@ -332,8 +354,6 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceReader, Flag: "--allow-stale-gates", Where: "repo/commit"}: "口径误报：--allow-stale-gates 的真消费点 = gate_freshness.go:419 gateFreshnessGate（陈旧门豁免）（面④ 只认 run: 实现件 family_repo_commit.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--no-fast", Where: "repo/commit"}:           "口径误报：--no-fast 的真消费点 = 派发层 main.go:4660 parseInvocation（面④ 只认 run: 实现件 family_repo_commit.go · 不跟调用图）",
 	{Face: frpFaceReader, Flag: "--ttl", Where: "route/pin"}:                 "口径误报：--ttl 的真消费点 = 派发层 main.go:4705 parseInvocation（--ttl 取值面）＋ family_approve.go:1304 approveTTLOf（面④ 只认 run: 实现件 family_route.go · 不跟调用图）",
-	{Face: frpFaceReader, Flag: "--timeout", Where: "task/submit"}:           "口径误报：--timeout 的真消费点 = wallclock.go:33 wallclockFlag（派发层墙钟闸 `--timeout` · 全命令）（面④ 只认 run: 实现件 family_task.go · 不跟调用图）",
-	{Face: frpFaceReader, Flag: "--node", Where: "update"}:                   "口径误报：--node 的真消费点 = remote.go:137 enforceNodeRules（派发层 · 全命令对象级校验）（面④ 只认 run: 实现件 guard.go · 不跟调用图）",
 	// ── 面⑤ 反读面 30 条 —— **真 usage 缺列**（✗ 不是误报）：实现按取值真读了、该命令用法串
 	//   真没列。清它要动 `main.go` 的用法串 / 族件用法串（本版禁区）⇒ 冻结待另单（缺口
 	//   `GAP-20261005-15`）。──
@@ -355,7 +375,6 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceNoUsage, Flag: "--root", Where: "fleet/render"}:                 "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--by", Where: "gap/backfill-unit"}:              "真 usage 缺列（✗ 非误报）：gapByOf（family_gap.go）按取值读了 --by、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--by", Where: "gap/idea/promote"}:               "真 usage 缺列（✗ 非误报）：gapByOf（family_gap.go）按取值读了 --by、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
-	{Face: frpFaceNoUsage, Flag: "--symptom", Where: "gap/idea/promote"}:          "真 usage 缺列（✗ 非误报）：gapAddInputFromFlags（family_gap.go）按取值读了 --symptom、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--limit", Where: "gap/ls"}:                      "真 usage 缺列（✗ 非误报）：cmdGapLs（family_gap.go）按取值读了 --limit、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--path", Where: "model/add"}:                    "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --path、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--root", Where: "model/add"}:                    "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
@@ -363,18 +382,24 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceNoUsage, Flag: "--root", Where: "model/rm"}:                     "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--path", Where: "model/set"}:                    "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --path、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--root", Where: "model/set"}:                    "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
-	{Face: frpFaceNoUsage, Flag: "--target", Where: "plan"}:                       "真 usage 缺列（✗ 非误报）：cmdPlan（family_fusion.go）按取值读了 --target、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--limit", Where: "repo/status"}:                 "真 usage 缺列（✗ 非误报）：repoStatusOne（family_repo.go）按取值读了 --limit、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--docs-root", Where: "script/inventory/verify"}: "真 usage 缺列（✗ 非误报）：scriptInvDocsRoot（family_script_inventory.go）按取值读了 --docs-root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
+}
 
-	// ── 面⑧ 裸形态登记面（v1.3.0 · 布尔旗标漏登记）──
-	//   ★ 这一条是**真缺陷**（✗ 不是判据口径误报）：`code diff` 的用法串（命令树 `cmdtable_*.go`
-	//     ＋ 运行期用法行）都写着 `[--stat]`，而 `main.go` 的解析面既没有 `case a == "--stat"`
-	//     也不在 valueFlagName 里 ⇒ 实跑 `zerg code diff core/go.mod --stat` = rc=2「未知旗标」，
-	//     `family_code_diff.go:69` 的 `inv.hasFlag("--stat")` 是**不可达死路**。
-	//     修点在 `main.go`（本单禁区：六路在改）⇒ 冻结待修。★ 修好后本行会自动进「已不再分家」
-	//     名单（只许下调）⇒ 届时删掉本行即绿。
-	{Face: frpFaceBare, Flag: "--stat"}: "真缺陷（✗ 非误报 · 实跑取证）：`zerg code diff <件> --stat` = rc=2「未知旗标」（bin/zerg 2026-10-29 亲跑）；usage（命令树 ＋ 运行期用法行）却写着 `[--stat]`、family_code_diff.go:69 也在读 ⇒ 解析面缺登记。修点 = main.go（本单禁区）⇒ 冻结待修，修好即 stale",
+// ── 面⑤/⑪ 「只报告档」基线（v1.7.0 · GAP-20261029-02）────────────────────────────
+//
+// 共享派发族（一个 `run:` 处理函数服务多条命令）里，静态切不出分支的命中 **不进 viol**，
+// 只在报告里逐条点名 —— 但它们**不是**静默放过：
+//
+//	· 这张表 = 本轮收窄时的存量基线（键同 frpEXEMPT：面/旗标/命令路径）；
+//	· 本树命中 ∉ 本表 ⇒ **仍判红**（新出现的不许借「只报告档」溜走）；
+//	· 本表里已不再命中 ⇒ stale 提示（只许下调）。
+//
+// ★ 与 frpEXEMPT 分开：EXEMPT 是「判据口径误报/冻结存量」（64 条冻结不许涨），这张表是
+// 「归属不可精确 ⇒ 降档」的临时档 —— 第二轮把派发切分做深或修 usage 后，应当逐条清空。
+var frpReportOnlyEXEMPT = map[frpKey]string{
+	{Face: frpFaceNoUsage, Flag: "--only", Where: "build/release"}:             "v1.7.0 收窄派发层归属后新浮出的存量真缺列：cmdBuildPassthrough 同时服务 build/all / build/release，`--only` 只在 all 支有意义而 release 的 usage 未列 ⇒ 第一轮只报告（人拍：新报出的存量先入棘轮 · 第二轮转红）",
+	{Face: frpFaceBoolRead, Flag: "--sync-build-info", Where: "build/release"}: "v1.7.0 收窄派发层归属后新浮出的存量真缺列：buildSyncBILevelGuard 读 `--sync-build-info`，release 的 usage 只由 all 支顶账 ⇒ 第一轮只报告（第二轮转红）",
 }
 
 // ── 面④/⑤ 存量棘轮（v1.2.0 · 人拍 R2）────────────────────────────────────────
@@ -400,7 +425,8 @@ const (
 	// frpFaceValue —— 面⑨ 甲（usage 带值位 ⇒ 那枚 case 必须真收值 · v1.4.0）。
 	frpFaceValue = "⑨取值未收"
 	// frpFaceBareVal —— 面⑨ 乙（usage 只写裸形 ⇒ 那枚 case 不许收值 · v1.4.0）。
-	frpFaceBareVal = "⑨裸形收值"
+	frpFaceBareVal  = "⑨裸形收值"
+	frpFaceBoolRead = "⑪布尔反读"
 )
 
 // frpIsRatchetFace —— 该面是否棘轮面（面④/⑤ 逐命令项 ＋ 面⑧ 布尔面全局项）。
@@ -421,6 +447,27 @@ func frpRatchetFrozen() []frpKey {
 	}
 	frpSortKeys(keys)
 	return keys
+}
+
+// frpBoolEXEMPT —— 面⑪ 布尔反读面的存量冻结表（棘轮 · 逐条带 reason）。
+//
+// ★ 首跑为空 = **只报不红**（摸存量）；存量逐条核过后填进来 ⇒ 棘轮生效（新出现即红点名）。
+//
+//	键与面④/⑤ 同形（Face/Flag/Where），Where = 命令路径（`a/b`）。只许下调。
+var frpBoolEXEMPT = map[frpKey]string{
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/compact"}:       "本树新增（2026-11-05 chat compact）：布尔读取面，usage 未列 ⇒ 补登记（后续补 usage）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/compact-log"}:   "本树新增（2026-11-05 chat compact-log）：布尔读取面，usage 未列 ⇒ 补登记（后续补 usage）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/archive"}:       "存量（v1.6.0 首跑 · main.go case + family_chat.go chatSessionFromInv 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/ask"}:           "存量（v1.6.0 首跑 · family_chat.go cmdChatAsk 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--new", Where: "chat/ask"}:                   "存量（v1.6.0 首跑 · family_chat.go cmdChatAsk 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/compact-reset"}: "存量（v1.6.0 首跑 · family_chat.go chatSessionFromInv 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/model"}:         "存量（v1.6.0 首跑 · family_chat.go chatSessionFromInv 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/pin"}:           "存量（v1.6.0 首跑 · family_chat.go chatSessionFromInv 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/regenerate"}:    "存量（v1.6.0 首跑 · family_chat.go chatSessionFromInv 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--last-in-cwd", Where: "chat/rename"}:        "存量（v1.6.0 首跑 · family_chat.go chatSessionFromInv 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--count", Where: "code/show"}:                "存量（v1.6.0 首跑 · main.go:1749 `--count|--exit-status` + family_code.go cmdCodeShow 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--files-only", Where: "code/show"}:           "存量（v1.6.0 首跑 · family_code.go cmdCodeShow 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
+	{Face: frpFaceBoolRead, Flag: "--pick", Where: "gate/progress"}:             "存量（v1.6.0 首跑 · main.go:1701 case + family_gate_progress.go:616 `inv.hasFlag(\"--pick\") && !inv.tty` 真读）· 该命令 usage 未列，待补 usage（本单只修判据）",
 }
 
 // frpRatchetApplies —— 棘轮适用判据（见上）。
@@ -497,8 +544,45 @@ type frpRow struct {
 	Danger      bool
 }
 
-// frpSrc —— 包内一件（名 + 已剥注释正文）。
-type frpSrc struct{ Name, Body string }
+// frpSrc —— 包内一件（名 + 已剥注释正文 + 原件）。
+// Body 给「要看字面量」的比对面用（面④ 的整件读取、面⑥ 的命令树/运行期对照）；
+// Raw 是盘的逐字原文，只喂给「真函数声明」那把尺子（AST 只吃原件、不吃残件）。
+type frpSrc struct{ Name, Body, Raw string }
+
+// frpFuncDecl —— 一件里的一条**真函数声明**（只收顶层函数，方法不收）。
+type frpFuncDecl struct {
+	Name  string
+	Start int // 在 Raw 里的字节偏移（AST 位置，✗ 不是行号）
+}
+
+// frpFuncDecls —— 取「真函数声明」表，**用 go/parser 而不是拿正则扫正文**。
+// 为什么必须 AST：本包里供自检用的夹具常量（`frpSinkCmd*` 这类 raw string）逐字写着
+// `func cmdModelAdd(` 这样的行；正则扫正文会把**字符串字面量里的字**当代码 ⇒ 撞名时
+// 「同名取首见（按件名升序）」选中夹具所在的 check_flag_registry_parity.go，把真实现件
+// （family_config.go / family_dev_edit.go）挡掉：面④ 对 `zerg model add` 误报 10 条、
+// 面⑤ 把 dev/edit 的读者指到夹具上。AST 里字符串就是字面量 ⇒ 夹具不再是函数。
+// 只收顶层函数（fd.Recv == nil）—— 与旧 `^func Name(` 正则同集（方法形如 `func (r *T) Name(` 本就不匹配）。
+// 解析不了 ⇒ 报错（fail-closed：连声明都取不出就给不出结论，✗ 回落正则把误报放回来）。
+func frpFuncDecls(src frpSrc) ([]frpFuncDecl, error) {
+	raw := src.Raw
+	if raw == "" { // 兼容只填 Body 的旧夹具（自检树里没有 Raw 时按 Body 解）
+		raw = src.Body
+	}
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, src.Name, raw, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("件 %s 解析失败 ⇒ 判不了（真函数声明面取不到）：%v", src.Name, err)
+	}
+	var out []frpFuncDecl
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok || fd.Recv != nil {
+			continue
+		}
+		out = append(out, frpFuncDecl{Name: fd.Name.Name, Start: fset.Position(fd.Pos()).Offset})
+	}
+	return out, nil
+}
 
 // frpCounts —— `取数：` 行与 json 的 `counts`。
 type frpCounts struct {
@@ -507,6 +591,23 @@ type frpCounts struct {
 	ParseItems  int
 	UsageFlags  int
 	Passthrough []string
+	// 面⑩ 收值/读取面（只报告档 · tri-report）：命中与取数失败都不进退码。
+	Sink    []frpSinkHit
+	SinkErr string
+	// 面⑪ 布尔反读面（棘轮 · 进退码 · v1.6.0）
+	Bool        []frpBoolMiss
+	BoolErr     string
+	BoolRatchet bool
+	BoolFrozen  int
+	BoolHit     int
+	BoolNew     int
+	BoolStale   int
+	// 面⑤/⑪ 「只报告档」（v1.7.0 · GAP-20261029-02）：逐条点名 · 不进/退码
+	ReportOnly          []frpReportLine
+	ReportOnlyFrozen    int
+	ReportOnlyHit       int
+	ReportOnlyStale     int
+	ReportOnlyStaleList []frpKey
 }
 
 // ── 帮助 / 用法错正文（argparse 逐字）─────────────────────────────────────────────
@@ -567,7 +668,8 @@ func frpPkgSources(root string) ([]frpSrc, error) {
 	for _, e := range ents {
 		n := e.Name()
 		if strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go") {
-			out = append(out, frpSrc{Name: n, Body: frpStripComments(frpRead(filepath.Join(d, n)))})
+			raw := frpRead(filepath.Join(d, n))
+			out = append(out, frpSrc{Name: n, Body: frpStripComments(raw), Raw: raw})
 		}
 	}
 	if len(out) == 0 {
@@ -1078,6 +1180,422 @@ func frpValueFace(root string) ([]frpViol, error) {
 	return out, nil
 }
 
+// ── 面⑩ 收值/读取面（AST · 只报告档 tri-report · v1.5.0）──────────────────────────────
+// 面①–③ 只问「旗标有没有登记」；本面问「登记之后值落在哪一格、有没有人按那一格读」。
+//
+//	J1  值落错格   = 解析面把值写进 inv.<field>，读者却按 inv.kv["--x"] 取（静默空串）。
+//	J1′ 有兜底     = 同一函数里另有一处 inv.<field> 读 ⇒ 只报告、不进阻断（存量待定）。
+//	J3  布尔死登记 = 裸布尔旗标只置 "true"、全树零读者 ⇒ 收了也白收（J3? = 包内有变量形态读法）。
+//	J4  读不到的旗标 = 读者按字面读了一枚解析面（valueFlagName ∪ parseInvocation case）不认的名字。
+//
+// ★ 只报告档（tri-report）：命中只进报告面 / json（frpCounts.Sink），✗ 不进 viol、✗ 不改退码。
+// ★ 零新依赖：go/ast + go/parser + go/token + strconv（标准库）。
+const (
+	frpSinkJ1  = "面⑩J1-值落错格"
+	frpSinkJ1F = "面⑩J1′-有兜底（只报告）"
+	frpSinkJ3  = "面⑩J3-布尔死登记"
+	frpSinkJ3U = "面⑩J3?-布尔待定"
+	frpSinkJ4  = "面⑩J4-读不到的旗标"
+)
+
+// frpSinkHit —— 一条命中（Rule 决定四档；File:Line + Fn 给出落点）。
+type frpSinkHit struct {
+	Rule string
+	Flag string
+	File string
+	Line int
+	Fn   string
+	Why  string
+}
+
+type frpSinkProd struct {
+	Field string
+	KV    bool
+	Bare  bool
+	File  string
+	Line  int
+}
+
+type frpSinkRead struct {
+	Kind string // kv / presence / field
+	Flag string
+	File string
+	Line int
+	Fn   string
+}
+
+// frpSinkFace —— 面⑩ 取数 + 判据（只读；不碰盘上任何件）。
+func frpSinkFace(root string) ([]frpSinkHit, error) {
+	dir := filepath.Join(root, frpPKGRel)
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil, fmt.Errorf("面⑩ 包目录不在盘：%s", frpPKGRel)
+	}
+	fset := token.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, dir, func(fi os.FileInfo) bool {
+		return strings.HasSuffix(fi.Name(), ".go") && !strings.HasSuffix(fi.Name(), "_test.go")
+	}, 0)
+	if err != nil {
+		return nil, fmt.Errorf("面⑩ AST 解析失败：%v", err)
+	}
+	pkg := pkgs["main"]
+	if pkg == nil {
+		if len(pkgs) != 1 {
+			return nil, fmt.Errorf("面⑩ 包名不唯一（%d 个）⇒ 判不了", len(pkgs))
+		}
+		for _, p := range pkgs {
+			pkg = p
+		}
+	}
+	if pkg == nil {
+		return nil, fmt.Errorf("面⑩ 包里零个可解析 .go 件：%s", frpPKGRel)
+	}
+	pos := func(n ast.Node) (string, int) {
+		p := fset.Position(n.Pos())
+		return filepath.Base(p.Filename), p.Line
+	}
+
+	// ── 0. 全包函数（按文件名升序，结果可复现）──
+	type frpSinkFn struct {
+		name string
+		file string
+		body *ast.BlockStmt
+	}
+	var funcs []frpSinkFn
+	var fnames []string
+	for n := range pkg.Files {
+		fnames = append(fnames, n)
+	}
+	sort.Strings(fnames)
+	for _, n := range fnames {
+		f := pkg.Files[n]
+		base := filepath.Base(fset.Position(f.Pos()).Filename)
+		for _, d := range f.Decls {
+			if fd, ok := d.(*ast.FuncDecl); ok && fd.Body != nil {
+				funcs = append(funcs, frpSinkFn{fd.Name.Name, base, fd.Body})
+			}
+		}
+	}
+	findFn := func(name string) *frpSinkFn {
+		for i := range funcs {
+			if funcs[i].name == name {
+				return &funcs[i]
+			}
+		}
+		return nil
+	}
+
+	// ── 1. 解析面：valueFlagName ∪ parseInvocation case → 生产者（kv / 字段 / 裸）──
+	prods := map[string]*frpSinkProd{}
+	parseFace := map[string]bool{}
+	fieldOfFlag := map[string]string{}
+	if vf := findFn("valueFlagName"); vf != nil {
+		ast.Inspect(vf.body, func(n ast.Node) bool {
+			if bl, ok := n.(*ast.BasicLit); ok && bl.Kind == token.STRING {
+				if s, err := strconv.Unquote(bl.Value); err == nil && strings.HasPrefix(s, "--") {
+					parseFace[s] = true
+				}
+			}
+			return true
+		})
+	}
+	if sv := findFn("setValueFlag"); sv != nil {
+		var cur []string
+		ast.Inspect(sv.body, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CaseClause:
+				cur = nil
+				for _, e := range x.List {
+					if bl, ok := e.(*ast.BasicLit); ok && bl.Kind == token.STRING {
+						if s, err := strconv.Unquote(bl.Value); err == nil {
+							cur = append(cur, s)
+						}
+					}
+				}
+			case *ast.AssignStmt:
+				if len(x.Lhs) == 1 {
+					if se, ok := x.Lhs[0].(*ast.SelectorExpr); ok {
+						if id, ok := se.X.(*ast.Ident); ok && id.Name == "inv" {
+							for _, f := range cur {
+								fieldOfFlag[f] = se.Sel.Name
+							}
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	if pf := findFn("parseInvocation"); pf != nil {
+		ast.Inspect(pf.body, func(n ast.Node) bool {
+			cc, ok := n.(*ast.CaseClause)
+			if !ok {
+				return true
+			}
+			callsVal, kv, setValVar := false, false, false
+			setValLit := map[string]bool{}
+			field := ""
+			for _, st := range cc.Body {
+				ast.Inspect(st, func(m ast.Node) bool {
+					switch y := m.(type) {
+					case *ast.CallExpr:
+						if se, ok := y.Fun.(*ast.SelectorExpr); ok {
+							if se.Sel.Name == "kvSet" {
+								kv = true
+							}
+							if se.Sel.Name == "setValueFlag" && len(y.Args) > 0 {
+								switch a0 := y.Args[0].(type) {
+								case *ast.Ident:
+									if a0.Name == "a" {
+										setValVar = true
+									}
+								case *ast.BasicLit:
+									if v, e := strconv.Unquote(a0.Value); e == nil {
+										setValLit[v] = true
+									}
+								}
+							}
+						}
+						if id, ok := y.Fun.(*ast.Ident); ok {
+							switch id.Name {
+							case "kvSet":
+								kv = true
+							case "setValueFlag":
+								if len(y.Args) > 0 {
+									if a0, ok := y.Args[0].(*ast.BasicLit); ok {
+										if v, e := strconv.Unquote(a0.Value); e == nil {
+											setValLit[v] = true
+										}
+									}
+								}
+							}
+						}
+					case *ast.IndexExpr:
+						if se, ok := y.X.(*ast.Ident); ok && se.Name == "args" {
+							callsVal = true
+						}
+					case *ast.AssignStmt:
+						if len(y.Lhs) == 1 {
+							if se, ok := y.Lhs[0].(*ast.SelectorExpr); ok {
+								if id, ok := se.X.(*ast.Ident); ok && id.Name == "inv" {
+									field = se.Sel.Name
+									for _, r := range y.Rhs {
+										ast.Inspect(r, func(q ast.Node) bool {
+											if ix, ok := q.(*ast.IndexExpr); ok {
+												if id2, ok := ix.X.(*ast.Ident); ok && id2.Name == "args" {
+													callsVal = true
+												}
+											}
+											return true
+										})
+									}
+								}
+							}
+						}
+					}
+					return true
+				})
+			}
+			var flags []string
+			for _, e := range cc.List {
+				ast.Inspect(e, func(m ast.Node) bool {
+					if bl, ok := m.(*ast.BasicLit); ok && bl.Kind == token.STRING {
+						if s, err := strconv.Unquote(bl.Value); err == nil && strings.HasPrefix(s, "--") && !strings.HasSuffix(s, "=") {
+							flags = append(flags, strings.TrimSuffix(s, "="))
+						}
+					}
+					return true
+				})
+			}
+			if len(flags) == 0 {
+				return true
+			}
+			fl, ln := pos(cc)
+			for _, f := range flags {
+				parseFace[f] = true
+				p := prods[f]
+				if p == nil {
+					p = &frpSinkProd{}
+				}
+				if kv {
+					p.KV = true
+				}
+				if field != "" {
+					p.Field = field
+					p.KV = false // 专用字段赋值优先（--direct 这类「bool 位 + 真值」两写，下面 setValueFlag 再补 kv）
+				}
+				if setValVar || setValLit[f] {
+					if fd, ok := fieldOfFlag[f]; ok {
+						p.Field = fd
+					} else {
+						p.KV = true
+					}
+				}
+				if !callsVal && kv {
+					p.Bare = true
+				}
+				p.File, p.Line = fl, ln
+				prods[f] = p
+			}
+			return true
+		})
+	}
+	// 名字表成员走共用收值臂（case valueFlagName(a) != ""）：有专用字段 ⇒ 落 inv.<field>，否则落 kv。
+	for f := range parseFace {
+		if _, ok := prods[f]; ok {
+			continue
+		}
+		if fd, ok := fieldOfFlag[f]; ok {
+			prods[f] = &frpSinkProd{Field: fd, File: "main.go:setValueFlag"}
+		} else {
+			prods[f] = &frpSinkProd{KV: true, File: "main.go:parseInvocation(共用臂)"}
+		}
+	}
+
+	// ── 2. 读者面（解析器与读法助手自身不算）──
+	var readers []frpSinkRead
+	varForm := false
+	fieldToFlags := map[string][]string{}
+	for f, fd := range fieldOfFlag {
+		fieldToFlags[fd] = append(fieldToFlags[fd], f)
+	}
+	for _, fr := range funcs {
+		switch fr.name {
+		case "parseInvocation", "valueFlagName", "flagVal", "flagVals", "hasFlag", "flagGiven", "kvSet", "setValueFlag":
+			continue
+		}
+		fname, fbody := fr.name, fr.body
+		ast.Inspect(fbody, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				if se, ok := x.Fun.(*ast.SelectorExpr); ok {
+					kind := ""
+					switch se.Sel.Name {
+					case "flagVal", "flagVals":
+						kind = "kv"
+					case "hasFlag", "flagGiven":
+						kind = "presence"
+					}
+					if kind != "" && len(x.Args) > 0 {
+						if bl, ok := x.Args[0].(*ast.BasicLit); ok && bl.Kind == token.STRING {
+							if s, err := strconv.Unquote(bl.Value); err == nil && strings.HasPrefix(s, "--") {
+								fl, ln := pos(x)
+								readers = append(readers, frpSinkRead{kind, s, fl, ln, fname})
+							}
+						} else {
+							varForm = true
+						}
+					}
+				}
+			case *ast.IndexExpr:
+				// inv.kv["--x"] / inv.kv[name]
+				if se, ok := x.X.(*ast.SelectorExpr); ok && se.Sel.Name == "kv" {
+					if bl, ok := x.Index.(*ast.BasicLit); ok && bl.Kind == token.STRING {
+						if s, err := strconv.Unquote(bl.Value); err == nil && strings.HasPrefix(s, "--") {
+							fl, ln := pos(x)
+							readers = append(readers, frpSinkRead{"kv", s, fl, ln, fname})
+						}
+					} else {
+						varForm = true
+					}
+				}
+			case *ast.SelectorExpr:
+				// inv.<field>（与原型同口径：不排除赋值左侧）
+				if id, ok := x.X.(*ast.Ident); ok && id.Name == "inv" {
+					if flags, ok := fieldToFlags[x.Sel.Name]; ok {
+						fl, ln := pos(x)
+						for _, fl2 := range flags {
+							readers = append(readers, frpSinkRead{"field", fl2, fl, ln, fname})
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	seen := map[string]bool{}
+	var uniq []frpSinkRead
+	for _, r := range readers {
+		k := fmt.Sprintf("%s|%s|%s|%d", r.Kind, r.Flag, r.File, r.Line)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		uniq = append(uniq, r)
+	}
+	readers = uniq
+
+	// ── 3. 三判据 ──
+	var hits []frpSinkHit
+	// J1：生产者只落字段，读者却走 kv，且同函数无字段兜底。
+	for f, p := range prods {
+		if p.Field == "" || p.KV {
+			continue
+		}
+		for _, r := range readers {
+			if r.Flag != f || r.Kind != "kv" {
+				continue
+			}
+			fallback := false
+			for _, r2 := range readers {
+				if r2.Fn == r.Fn && r2.Kind == "field" && r2.Flag == f {
+					fallback = true
+				}
+			}
+			rule := frpSinkJ1
+			if fallback {
+				rule = frpSinkJ1F
+			}
+			where := p.File
+			if p.Line > 0 {
+				where = fmt.Sprintf("%s:%d", p.File, p.Line)
+			}
+			hits = append(hits, frpSinkHit{rule, f, r.File, r.Line, r.Fn,
+				fmt.Sprintf("解析面把它写进 inv.%s（%s），这里却按 inv.kv[%q] 取", p.Field, where, f)})
+		}
+	}
+	// J3：只置布尔且全包零读者。
+	for f, p := range prods {
+		if !p.Bare || p.Field != "" {
+			continue
+		}
+		n := 0
+		for _, r := range readers {
+			if r.Flag == f {
+				n++
+			}
+		}
+		if n == 0 {
+			rule := frpSinkJ3
+			why := "只 kvSet(F,\"true\")，全包无字面读者"
+			if varForm {
+				rule = frpSinkJ3U
+				why += "；但包内存在「旗标名走变量」的读法（inv.kv[f] / hasFlag(name)）⇒ 不能断言真死"
+			}
+			hits = append(hits, frpSinkHit{rule, f, p.File, p.Line, "parseInvocation", why})
+		}
+	}
+	// J4：读者读了一枚不在解析面的旗标。
+	for _, r := range readers {
+		if !parseFace[r.Flag] {
+			hits = append(hits, frpSinkHit{frpSinkJ4, r.Flag, r.File, r.Line, r.Fn,
+				"实现按 " + r.Kind + " 读它，但 valueFlagName ∪ parseInvocation 里没有这枚名字"})
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].Rule != hits[j].Rule {
+			return hits[i].Rule < hits[j].Rule
+		}
+		if hits[i].Flag != hits[j].Flag {
+			return hits[i].Flag < hits[j].Flag
+		}
+		if hits[i].File != hits[j].File {
+			return hits[i].File < hits[j].File
+		}
+		return hits[i].Line < hits[j].Line
+	})
+	return hits, nil
+}
+
 // ── 面④ 读者面（按命令 · 缺口账 `GAP-20260927-325`）──────────────────────────────────
 // 「某命令 usage 串里的旗标 ⇒ 该命令的实现件必读」—— 按命令判（全局「零读者」是错的判据）。
 // 「实现件」= 定义该命令 `run:` 处理函数的包内 `.go` 件（先剥注释）。
@@ -1117,9 +1635,13 @@ func frpReaderFace(root string) ([]frpNoReader, error) {
 	}
 	funcFile := map[string]string{}
 	for _, s := range srcs {
-		for _, m := range frpFuncDefRE.FindAllStringSubmatch(s.Body, -1) {
-			if _, dup := funcFile[m[1]]; !dup {
-				funcFile[m[1]] = s.Name
+		decls, derr := frpFuncDecls(s)
+		if derr != nil {
+			return nil, derr
+		}
+		for _, d := range decls {
+			if _, dup := funcFile[d.Name]; !dup {
+				funcFile[d.Name] = s.Name
 			}
 		}
 	}
@@ -1177,7 +1699,19 @@ func frpReaderFace(root string) ([]frpNoReader, error) {
 // 串必列它」（面④ = 「usage 有 ⇒ 实现必读」）。三处收窄（与 py `no_usage_face` 逐行同源）：
 // 可达函数闭包 / 取值读 / 拒执守卫（同函数里 `flagVals`/`hasFlag` 存在性检查）与别处已列 不计。
 // ★ 首版 = 报告档（不进退码）。缺口 `GAP-20261005-15`：`gap add` 读 `--state` 而用法串不列它。
-type frpNoUsage struct{ Path, Flag, Fn, Impl string }
+//
+// ★ v1.7.0（GAP-20261029-02）：按**命令**算闭包（frpRevScope）。共享 run: 派发函数切得出分支 ⇒
+// 精确归属；切不出 ⇒ Soft=true（只报告档 · 逐条点名 · 基线 frpReportOnlyEXEMPT 棘轮）。
+type frpNoUsage struct {
+	Path, Flag, Fn, Impl string
+	Soft                 bool   // 共享派发族且分支切不出 ⇒ 只报告档（✗ 不进/退码）
+	Arm                  string // 切到的派发臂（诊断用）
+}
+
+// frpReportLine —— 只报告档的一条点名（面 / 命令 / 旗标 / 读者函数 / 降档理由）。
+type frpReportLine struct {
+	Face, Path, Flag, Fn, Impl, Note string
+}
 
 var (
 	// py `GREV_RDV_RE`
@@ -1189,23 +1723,27 @@ var (
 )
 
 // frpRevFuncBodies —— py `rev_func_bodies()`（函数名 → (件名, 函数体)；同名取首见 · 按件名升序）。
-func frpRevFuncBodies(srcs []frpSrc) map[string][2]string {
+// 边界从 AST 的**真函数声明**取（夹具常量里的 `func cmdX(` 不算），正文仍取原件切片再剥注释
+// ⇒ 函数体里的字符串字面量（`inv.flagVal("--x")`）一字不动，面⑤ 的读数口径不变。
+func frpRevFuncBodies(srcs []frpSrc) (map[string][2]string, error) {
 	out := map[string][2]string{}
 	for _, s := range srcs {
-		ms := frpFuncDefRE.FindAllStringSubmatchIndex(s.Body, -1)
-		for i, m := range ms {
-			a := m[0]
-			b := len(s.Body)
-			if i+1 < len(ms) {
-				b = ms[i+1][0]
+		decls, err := frpFuncDecls(s)
+		if err != nil {
+			return nil, err
+		}
+		for i, d := range decls {
+			a := d.Start
+			b := len(s.Raw)
+			if i+1 < len(decls) {
+				b = decls[i+1].Start
 			}
-			name := s.Body[m[2]:m[3]]
-			if _, dup := out[name]; !dup {
-				out[name] = [2]string{s.Name, s.Body[a:b]}
+			if _, dup := out[d.Name]; !dup {
+				out[d.Name] = [2]string{s.Name, frpStripComments(s.Raw[a:b])}
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // frpRevReach —— py `rev_reach()`（从 run 出发、在本包内的可达函数闭包 · 含 run 自己）。
@@ -1232,41 +1770,256 @@ func frpRevReach(bodies map[string][2]string, run string) map[string]bool {
 	return seen
 }
 
+// ── 派发层切分（v1.7.0 · GAP-20261029-02）────────────────────────────────────────
+//
+// 病灶：`run:` 处理函数**共用**时（一个 Run 服务多条命令 —— 实测 `cmdGate` 8 条 ·
+// `cmdGuarded` 8 条 · `cmdCocoonEgg` 6 条），`frpRevReach(bodies, r.Run)` 从 Run 出发
+// 把**整族**的分支体都算进每条命令的可达闭包：
+//
+//	· 甲支读的旗标 ⇒ 记到乙/丙/丁头上（usage 没列 ⇒ 全族重复点名 = 误报）；
+//	· 反过来 `documented` 又把同族每条的 usage 并进来 ⇒ **乙支真缺列被甲支的 usage 咽掉**
+//	  （应报未报 —— 反例：`--zz-b` 只在 find 支读、只有 results 的 usage 列它 ⇒ rc=0）。
+//
+// 收窄：派发函数体里第一个 `switch` 的**字面 case 臂**就是分支边界；命令 path 的某一段与
+// 臂名逐字相等 ⇒ 该命令只走那一臂。闭包 = 「switch 前的公共前导 ∪ 本臂 ∪ default 臂 ∪
+// switch 之后的收尾」再传递展开。切不出来（无 switch / 无字面臂 / 命中 0 臂或多臂）
+// ⇒ 退回全族闭包，但**打 unprecise 标**：面⑤/⑪ 的命中降「只报告档」并逐条点名（frpReportOnlyEXEMPT
+// 棘轮：新出现的仍判红），✗ 不许静默。
+
+// frpScope —— 按**命令**（不是按 run）算出的可达闭包。
+type frpScope struct {
+	Fn      map[string]string // 函数名 → 该命令视角下的函数体（Run 体已按臂裁过）
+	Precise bool              // false = 共享派发切不出（只有全族闭包 ⇒ 命中降只报告档）
+	Arm     string            // 切到的臂名（"" = 未切）
+}
+
+// frpSharedRuns —— 一个 run: 处理函数服务于几条命令（>1 ⇒ 共享派发族）。
+func frpSharedRuns(rows []frpRow) map[string]int {
+	m := map[string]int{}
+	for _, r := range rows {
+		if r.Run != "" {
+			m[r.Run]++
+		}
+	}
+	return m
+}
+
+// frpSwitchBlock —— 函数体里第一个 `switch` 的块边界（`{` 与配对的 `}` 下标）。
+func frpSwitchBlock(body string) (open, close int, ok bool) {
+	i := strings.Index(body, "switch ")
+	if i < 0 {
+		return 0, 0, false
+	}
+	j := strings.IndexByte(body[i:], '{')
+	if j < 0 {
+		return 0, 0, false
+	}
+	j += i
+	depth := 0
+	for k := j; k < len(body); k++ {
+		switch body[k] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return j, k, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// frpDispatchArms —— 把一个 switch 块切成「臂名 → 臂体」。只认**块顶层**（缩进 = switch
+// 缩进 + 1 个 tab）的 `case "lit":` / `case "a", "b":` / `default:`；嵌套 switch 的 case
+// 缩进更深 ⇒ 不误切。✗ 前缀/宽松匹配（臂名逐字比）。
+func frpDispatchArms(body string) (arms map[string]string, def, pro, post string, ok bool) {
+	open, close, ok2 := frpSwitchBlock(body)
+	if !ok2 {
+		return nil, "", "", "", false
+	}
+	block := body[open+1 : close]
+	// 臂缩进 = **第一个** case/default 标签的缩进（函数体可能被整体去缩进，不能按 switch 的缩进硬推）。
+	// 嵌套 switch 的 case 缩进更深 ⇒ 不会被误收。
+	armPrefix := ""
+	for _, ln := range strings.Split(block, "\n") {
+		t := strings.TrimSpace(ln)
+		if strings.HasPrefix(t, "case ") || strings.HasPrefix(t, "default:") {
+			n := 0
+			for n < len(ln) && ln[n] == '\t' {
+				n++
+			}
+			armPrefix = ln[:n]
+			break
+		}
+	}
+	if armPrefix == "" {
+		return nil, "", "", "", false
+	}
+	type lab struct {
+		at, end int
+		keys    []string
+		isDef   bool
+	}
+	var labs []lab
+	off := 0
+	for _, ln := range strings.Split(block, "\n") {
+		start := off
+		off += len(ln) + 1
+		if !strings.HasPrefix(ln, armPrefix) || strings.HasPrefix(ln, armPrefix+"	") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(ln, armPrefix))
+		isDef := rest == "default:"
+		if !isDef && !strings.HasPrefix(rest, "case ") {
+			continue
+		}
+		ci := strings.Index(ln, ":")
+		if ci < 0 {
+			continue
+		}
+		l := lab{at: start, end: start + ci + 1, isDef: isDef}
+		if !isDef {
+			for _, m := range regexp.MustCompile(`"([^"]+)"`).FindAllStringSubmatch(rest, -1) {
+				l.keys = append(l.keys, m[1])
+			}
+		}
+		labs = append(labs, l)
+	}
+	if len(labs) == 0 {
+		return nil, "", "", "", false
+	}
+	arms = map[string]string{}
+	for i, l := range labs {
+		end := len(block)
+		if i+1 < len(labs) {
+			end = labs[i+1].at
+		}
+		text := block[l.end:end]
+		if l.isDef {
+			def = text
+			continue
+		}
+		for _, k := range l.keys {
+			arms[k] = text
+		}
+	}
+	return arms, def, body[:open], body[close+1:], len(arms) > 0
+}
+
+// frpSplitDispatch —— 按命令 path 逐层切派发：每层只认**恰好一段**与字面臂逐字相等，
+// 切完从该段之后再往下切（`gate/baseline/show` = 外层 baseline 臂 + 内层 show 臂）。
+// 返回「切出来的 arm 路径」与「按臂裁过的函数体」。
+func frpSplitDispatch(body, path string) (armPath, trimmed string, ok bool) {
+	segs := strings.Split(path, "/")
+	text := body
+	var keys []string
+	lo := 0
+	for lo < len(segs) {
+		arms, def, pro, post, okd := frpDispatchArms(text)
+		if !okd {
+			break
+		}
+		// 同一层命中多段 ⇒ 取**最左**（path 自左向右逐级下发：`gate/baseline/show` 的外层是
+		// baseline、内层才是 show；`gate/show` 的外层直接是 show）。
+		idx := -1
+		for i := lo; i < len(segs); i++ {
+			if _, hit := arms[segs[i]]; hit {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			break
+		}
+		keys = append(keys, segs[idx])
+		text = pro + arms[segs[idx]] + def + post
+		lo = idx + 1
+	}
+	if len(keys) == 0 {
+		return "", "", false
+	}
+	return strings.Join(keys, "/"), text, true
+}
+
+// frpRevScope —— 按命令取可达闭包：共享 Run 走派发切分；单命令 Run 与旧口径**逐字一致**。
+func frpRevScope(bodies map[string][2]string, run, path string, shared bool) frpScope {
+	out := frpScope{Fn: map[string]string{}, Precise: true}
+	for f := range frpRevReach(bodies, run) {
+		out.Fn[f] = bodies[f][1]
+	}
+	if !shared {
+		return out
+	}
+	ent, ok := bodies[run]
+	if !ok {
+		out.Precise = false
+		return out
+	}
+	armKey, trimmed, ok2 := frpSplitDispatch(ent[1], path)
+	if !ok2 {
+		out.Precise = false // 切不出 ⇒ 全族闭包 + 只报告档（✗ 静默）
+		return out
+	}
+	nb := make(map[string][2]string, len(bodies))
+	for k, v := range bodies {
+		nb[k] = v
+	}
+	nb[run] = [2]string{ent[0], trimmed}
+	res := frpScope{Fn: map[string]string{}, Precise: true, Arm: armKey}
+	for f := range frpRevReach(nb, run) {
+		res.Fn[f] = bodies[f][1]
+	}
+	res.Fn[run] = trimmed
+	return res
+}
+
 // frpNoUsageFace —— py `no_usage_face()`（面⑤ 反读面 · 报告档 · 不进退码）。
 func frpNoUsageFace(root string) ([]frpNoUsage, error) {
 	srcs, err := frpPkgSources(root)
 	if err != nil {
 		return nil, err
 	}
-	bodies := frpRevFuncBodies(srcs)
+	bodies, err := frpRevFuncBodies(srcs)
+	if err != nil {
+		return nil, err
+	}
 	_, _, rows, _, err := frpParseFaces(root)
 	if err != nil {
 		return nil, err
 	}
+	shared := frpSharedRuns(rows)
 	out := []frpNoUsage{}
 	for _, r := range rows {
 		if r.Passthrough || r.Run == "" {
 			continue
 		}
-		seen := frpRevReach(bodies, r.Run)
+		isShared := shared[r.Run] > 1
+		sc := frpRevScope(bodies, r.Run, r.Path, isShared)
 		documented := map[string]bool{}
 		for _, f := range frpFlagRE.FindAllString(r.Usage, -1) {
 			documented[f] = true
 		}
+		// ★ 收窄（v1.7.0）：同族**同一条 run:** 的命令不再互相顶账（那正是「派发层摊给全族」）；
+		//   只有 r 的实现真调到**别人**的 run: 处理函数（委派）时，才认别人的 usage。
 		for _, o := range rows {
-			if seen[o.Run] && o.Usage != "" {
-				for _, f := range frpFlagRE.FindAllString(o.Usage, -1) {
-					documented[f] = true
-				}
+			if o.Run == "" || o.Run == r.Run || o.Usage == "" {
+				continue
+			}
+			if _, ok := sc.Fn[o.Run]; !ok {
+				continue
+			}
+			for _, f := range frpFlagRE.FindAllString(o.Usage, -1) {
+				documented[f] = true
 			}
 		}
-		names := make([]string, 0, len(seen))
-		for f := range seen {
+		names := make([]string, 0, len(sc.Fn))
+		for f := range sc.Fn {
 			names = append(names, f)
 		}
 		sort.Strings(names)
 		for _, f := range names {
-			body := bodies[f][1]
+			body := sc.Fn[f]
 			present := map[string]bool{}
 			for _, m := range frpRevPresRE.FindAllStringSubmatch(body, -1) {
 				present[m[1]] = true
@@ -1284,7 +2037,170 @@ func frpNoUsageFace(root string) ([]frpNoUsage, error) {
 				if frpGlobalOpts[g] || present[g] || documented[g] {
 					continue
 				}
-				out = append(out, frpNoUsage{r.Path, g, f, bodies[f][0]})
+				out = append(out, frpNoUsage{Path: r.Path, Flag: g, Fn: f,
+					Impl: bodies[f][0], Soft: isShared && !sc.Precise, Arm: sc.Arm})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
+		if out[i].Flag != out[j].Flag {
+			return out[i].Flag < out[j].Flag
+		}
+		if out[i].Fn != out[j].Fn {
+			return out[i].Fn < out[j].Fn
+		}
+		return out[i].Impl < out[j].Impl
+	})
+	return out, nil
+}
+
+// ── 面⑪ 布尔反读面（按命令 · 棘轮 · 进退码 · v1.6.0）──────────────────────────────
+//
+// 面⑤（frpNoUsageFace）只收 `inv.flagVal("--x")`（**取值**读）。实现里 `inv.hasFlag("--x")` /
+// `inv.flagVals("--x")`（**布尔/存在性**读）在同一循环里被算成 `present`，却只用于**抑制**面⑤
+// 报红（「拒执守卫不计」）—— 从没有一个面把它翻过来判：
+//
+//	「解析面登记成布尔 + 该命令实现真按布尔读了 ⇒ 该命令 usage 必列它」
+//
+// ⇒ v1.5.0 实测盲区：解析面加 `case a == "--zz-bool-y": inv.kvSet("--zz-bool-y", "true")`、
+// 实现件 `inv.hasFlag("--zz-bool-y")`、usage 一字不提 ⇒ 门 rc=0（反例读数见交付）。
+//
+// 取数口径（逐字精确 · ✗ 前缀/子串/白名单）：
+//
+//	· 布尔登记表 = 解析面 case 点名的旗标 ∉ valueFlagName（名字表成员走共用收值臂 ⇒ 取值档）
+//	  **且**该旗标的分支体 `frpArmTakesValue` 为假（只置布尔）；
+//	· 读法 = `inv.hasFlag("--x")` / `inv.flagVals("--x")`（与面⑤ `present` 同源）；
+//	· 已列 = 该命令 usage ∪ 同一可达闭包里别的命令 usage（与面⑤ 同规）；全局选项不计。
+//
+// ★ 棘轮：**首跑只报不红**（frpBoolEXEMPT 为空 ⇒ 只列清单 · ✗ 不进 viol）；存量摸清后逐条带
+//
+//	reason 冻进 frpBoolEXEMPT ⇒ 棘轮生效（新出现即红且点名 · 删即 stale 提示 · 只许下调）。
+//
+// ★ 读不到布尔登记表（解析面 0 项 / 无一枚布尔档 / 取数面拿不到）⇒ 不给结论（rc=8）。
+type frpBoolMiss struct {
+	Path, Flag, Fn, Impl string
+}
+
+var frpErrBoolRegistry = errors.New("布尔登记表读不到")
+
+// frpBoolRegistry —— 解析面里的「布尔档」旗标集（登记面真源 · ✗ 硬编码清单）。
+func frpBoolRegistry(root string) (map[string]bool, error) {
+	srcs, err := frpPkgSources(root)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", frpErrBoolRegistry, err)
+	}
+	V, D, rows, _, err := frpParseFaces(root)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", frpErrBoolRegistry, err)
+	}
+	_ = rows
+	if len(D) == 0 {
+		return nil, fmt.Errorf("%w：解析面（parseInvocation 专用 case）解析出 0 项", frpErrBoolRegistry)
+	}
+	mainSrc := ""
+	for _, s := range srcs {
+		if s.Name == "main.go" {
+			mainSrc = s.Body
+		}
+	}
+	i := strings.Index(mainSrc, frpParseSign)
+	if i < 0 {
+		return nil, fmt.Errorf("%w：`%s` 找不到", frpErrBoolRegistry, frpParseSign)
+	}
+	segEnd := len(mainSrc)
+	if k := strings.Index(mainSrc, frpVFSig); k > i {
+		segEnd = k
+	}
+	byFlag, byKey, _ := frpParseArms(mainSrc[i:segEnd])
+	inNameTable := map[string]bool{}
+	for _, f := range V {
+		inNameTable[f] = true
+	}
+	isBool := map[string]bool{}
+	for f := range D {
+		if inNameTable[f] || frpFlagConsumes(byFlag, byKey, f) {
+			continue
+		}
+		isBool[f] = true
+	}
+	if len(isBool) == 0 {
+		return nil, fmt.Errorf("%w：解析面无一枚布尔档旗标（空转 = 假绿 · 不给结论）", frpErrBoolRegistry)
+	}
+	return isBool, nil
+}
+
+func frpBoolUsageFace(root string) ([]frpBoolMiss, error) {
+	srcs, err := frpPkgSources(root)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", frpErrBoolRegistry, err)
+	}
+	bodies, err := frpRevFuncBodies(srcs)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", frpErrBoolRegistry, err)
+	}
+	isBool, err := frpBoolRegistry(root)
+	if err != nil {
+		return nil, err
+	}
+	_, _, rows, _, err := frpParseFaces(root)
+	if err != nil {
+		return nil, fmt.Errorf("%w：%v", frpErrBoolRegistry, err)
+	}
+	out := []frpBoolMiss{}
+	seenKey := map[string]bool{}
+	shared := frpSharedRuns(rows)
+	for _, r := range rows {
+		if r.Passthrough || r.Run == "" {
+			continue
+		}
+		isShared := shared[r.Run] > 1
+		sc := frpRevScope(bodies, r.Run, r.Path, isShared)
+		// ★ 归属收敛（✗ 让通用助手函数把读者面摊到所有命令上）：只认与 run: 处理函数
+		//   同在**一件**里的可达函数（`run` / `guard` 这类跨件通用名会污染归属，实测 177→11）。
+		// ★ v1.7.0：按命令的派发臂裁过再收件（同族兄弟支不再互相顶账）。
+		if own, ok := bodies[r.Run]; ok {
+			for fn := range sc.Fn {
+				if b, ok2 := bodies[fn]; ok2 && b[0] != own[0] {
+					delete(sc.Fn, fn)
+				}
+			}
+		}
+		documented := map[string]bool{}
+		for _, f := range frpFlagRE.FindAllString(r.Usage, -1) {
+			documented[f] = true
+		}
+		for _, o := range rows {
+			if o.Run == "" || o.Run == r.Run || o.Usage == "" {
+				continue
+			}
+			if _, ok := sc.Fn[o.Run]; !ok {
+				continue
+			}
+			for _, f := range frpFlagRE.FindAllString(o.Usage, -1) {
+				documented[f] = true
+			}
+		}
+		names := make([]string, 0, len(sc.Fn))
+		for f := range sc.Fn {
+			names = append(names, f)
+		}
+		sort.Strings(names)
+		for _, f := range names {
+			body := sc.Fn[f]
+			for _, m := range frpRevPresRE.FindAllStringSubmatch(body, -1) {
+				g := m[1]
+				if frpGlobalOpts[g] || documented[g] || !isBool[g] {
+					continue
+				}
+				k := r.Path + "\x00" + g
+				if seenKey[k] {
+					continue
+				}
+				seenKey[k] = true
+				out = append(out, frpBoolMiss{r.Path, g, f, bodies[f][0]})
 			}
 		}
 	}
@@ -1498,6 +2414,7 @@ func frpCompute(root string) ([]frpViol, []frpKey, []frpKey, []frpKey, frpCounts
 
 	var viol []frpViol
 	var exemptUsed []frpKey
+	reportOnlyUsed := map[frpKey]bool{}
 
 	valKeys := make([]string, 0, len(valUse))
 	for f := range valUse {
@@ -1642,6 +2559,7 @@ func frpCompute(root string) ([]frpViol, []frpKey, []frpKey, []frpKey, frpCounts
 	if err != nil {
 		return nil, nil, nil, nil, frpCounts{}, nil, nil, nil, nil, err
 	}
+	counts.ReportOnlyFrozen = len(frpReportOnlyEXEMPT)
 
 	// ── 面④/⑤ 存量棘轮（只许下调 · 新出现即红且点名）──
 	ratchetOn := frpRatchetApplies(len(rows))
@@ -1660,6 +2578,22 @@ func frpCompute(root string) ([]frpViol, []frpKey, []frpKey, []frpKey, frpCounts
 			k := frpKey{Face: frpFaceNoUsage, Flag: nu.Flag, Where: nu.Path}
 			if _, ok := frpEXEMPT[k]; ok {
 				exemptUsed = append(exemptUsed, k)
+				continue
+			}
+			// ★ v1.7.0：只报告档 = ① 归属不可精确（共享派发族切不出分支）② 本轮收窄才浮出的存量
+			//   （人拍：先只报告，第二轮转红）。两档都**必须**在基线里点名；∉ 基线 ⇒ 照旧判红。
+			if reason, ok := frpReportOnlyEXEMPT[k]; ok {
+				reportOnlyUsed[k] = true
+				counts.ReportOnlyHit++
+				counts.ReportOnly = append(counts.ReportOnly, frpReportLine{Face: "⑤", Path: nu.Path,
+					Flag: nu.Flag, Fn: nu.Fn, Impl: nu.Impl, Note: reason})
+				continue
+			}
+			if nu.Soft {
+				viol = append(viol, frpViol{Face: frpFaceNoUsage, Flag: nu.Flag,
+					Where: "zerg " + strings.ReplaceAll(nu.Path, "/", " "),
+					Why: "面⑤ 反读面 · 共享派发族（同一条 run: 处理函数、派发分支静态切不出 ⇒ 只报告档）；" +
+						"但这枚**不在只报告档基线**里 ⇒ 仍判红点名（新出现的存量先入基线，✗ 静默）"})
 				continue
 			}
 			viol = append(viol, frpViol{Face: frpFaceNoUsage, Flag: nu.Flag,
@@ -1692,6 +2626,68 @@ func frpCompute(root string) ([]frpViol, []frpKey, []frpKey, []frpKey, frpCounts
 	if err != nil {
 		return nil, nil, nil, nil, frpCounts{}, nil, nil, nil, nil, err
 	}
+	// ── 面⑩ 收值/读取面（AST · 只报告档 tri-report · v1.5.0）──
+	// ★ 只报告：命中 / 取数失败都只进 counts（报告面 + json），✗ 不进 viol、✗ 不改退码。
+	//   取数失败（合成夹具无 main 包 etc.）同样不 bail —— 否则一上新面就把存量树判成 rc=2。
+	sink, sinkErr := frpSinkFace(root)
+	counts.Sink = sink
+	if sinkErr != nil {
+		counts.SinkErr = sinkErr.Error()
+	}
+	// ── 面⑪ 布尔反读面（按命令 · 棘轮 · 进退码 · v1.6.0）──
+	//   ★ 首跑只报不红：frpBoolEXEMPT 为空 ⇒ 命中只进 counts（报告面），✗ 不进 viol。
+	//   ★ 读不到布尔登记表 ⇒ 哨兵错（frpRun 认它退 8 · 不认成 rc=2 的「取数面拿不到」）。
+	boolMiss, boolErr := frpBoolUsageFace(root)
+	if boolErr != nil {
+		return nil, nil, nil, nil, frpCounts{}, nil, nil, nil, nil, boolErr
+	}
+	counts.Bool = boolMiss
+	counts.BoolFrozen = len(frpBoolEXEMPT)
+	boolRatchet := frpRatchetApplies(len(rows)) && len(frpBoolEXEMPT) > 0
+	counts.BoolRatchet = boolRatchet
+	if boolRatchet {
+		usedB := map[frpKey]bool{}
+		for _, bm := range boolMiss {
+			k := frpKey{Face: frpFaceBoolRead, Flag: bm.Flag, Where: bm.Path}
+			// ★ v1.7.0：与面⑤ 同一档「只报告档」（共享派发族不可精确 / 本轮收窄浮出的存量）
+			if reason, ok := frpReportOnlyEXEMPT[k]; ok {
+				reportOnlyUsed[k] = true
+				counts.ReportOnlyHit++
+				counts.ReportOnly = append(counts.ReportOnly, frpReportLine{Face: "⑪", Path: bm.Path,
+					Flag: bm.Flag, Fn: bm.Fn, Impl: bm.Impl, Note: reason})
+				continue
+			}
+			if _, ok := frpBoolEXEMPT[k]; ok {
+				usedB[k] = true
+				counts.BoolHit++
+				continue
+			}
+			counts.BoolNew++
+			viol = append(viol, frpViol{Face: frpFaceBoolRead, Flag: bm.Flag,
+				Where: "zerg " + strings.ReplaceAll(bm.Path, "/", " "),
+				Why: "面⑪ 布尔反读面本树新出现（解析面登记成布尔 + 实现按 hasFlag/flagVals 读 · usage 未列）、" +
+					"冻结表未收 ⇒ 棘轮只许下调（✗ 不得静默通过）⇒ 判红点名"})
+		}
+		var bstale []frpKey
+		for k := range frpBoolEXEMPT {
+			if !usedB[k] {
+				bstale = append(bstale, k)
+			}
+		}
+		frpSortKeys(bstale)
+		counts.BoolStale = len(bstale)
+	}
+	// 只报告档 stale —— 面⑤/⑪ 都判完再算（否则面⑪ 的命中还没登记）
+	var sstale []frpKey
+	for k := range frpReportOnlyEXEMPT {
+		if !reportOnlyUsed[k] {
+			sstale = append(sstale, k)
+		}
+	}
+	frpSortKeys(sstale)
+	counts.ReportOnlyFrozen = len(frpReportOnlyEXEMPT)
+	counts.ReportOnlyStale = len(sstale)
+	counts.ReportOnlyStaleList = sstale
 	return viol, exemptUsed, stale, noReason, counts, noReader, noUsage, rtDrift, rtUnmatched, nil
 }
 
@@ -1789,6 +2785,44 @@ func frpReport(viol []frpViol, exemptUsed []frpKey, stale []frpKey, noReason []f
 		}
 	}
 	lines = append(lines, fmt.Sprintf("面⑨ 取值收值面（进退码 · 零豁免 · 甲/⑧ 的第三处盲区）：usage 带值位而解析面**不收值**的 %d 项 · usage 只写裸形而解析面**收值**的 %d 项（零 = 「值位 ⇔ 真收值」两面一致；透传命令不计 · 未登记归面甲）", nValMiss, nBareVal))
+	// ── 面⑩ 收值/读取面（AST · 只报告档 tri-report · v1.5.0）—— ✗ 不进 viol、✗ 不改退码 ──
+	if counts.SinkErr != "" {
+		lines = append(lines, "面⑩ 收值/读取面（只报告档 tri-report · **不进退码** · v1.5.0）：取数失败 ⇒ 本面本次不给结论（"+counts.SinkErr+"）")
+	} else {
+		nJ1, nJ1F, nJ3, nJ3U, nJ4 := 0, 0, 0, 0, 0
+		for _, h := range counts.Sink {
+			switch h.Rule {
+			case frpSinkJ1:
+				nJ1++
+			case frpSinkJ1F:
+				nJ1F++
+			case frpSinkJ3:
+				nJ3++
+			case frpSinkJ3U:
+				nJ3U++
+			case frpSinkJ4:
+				nJ4++
+			}
+		}
+		lines = append(lines, fmt.Sprintf("面⑩ 收值/读取面（只报告档 tri-report · **不进退码** · v1.5.0）：命中 %d 条 = J1 值落错格 %d · J1′ 有兜底 %d · J3 布尔死登记 %d · J3? 布尔待定 %d · J4 读不到的旗标 %d", len(counts.Sink), nJ1, nJ1F, nJ3, nJ3U, nJ4))
+		for _, h := range counts.Sink {
+			lines = append(lines, fmt.Sprintf("  · [%s] %s · %s:%d · %s · %s", h.Rule, h.Flag, h.File, h.Line, h.Fn, h.Why))
+		}
+	}
+	// ── 面⑪ 布尔反读面（按命令 · 棘轮 · 进退码 · v1.6.0）──
+	{
+		mode := ""
+		if !counts.BoolRatchet {
+			mode = " · 棘轮未上（首跑只报不红 · 冻结表空）"
+		} else {
+			mode = fmt.Sprintf(" · 冻结 %d 条 · 命中 %d 条 · 新出现（已判红）%d 条 · stale %d 条",
+				counts.BoolFrozen, counts.BoolHit, counts.BoolNew, counts.BoolStale)
+		}
+		lines = append(lines, fmt.Sprintf("面⑪ 布尔反读面（按命令 · 棘轮 · 进退码 · v1.6.0）：「解析面登记成布尔 + 实现按布尔读（`inv.hasFlag`/`inv.flagVals`）⇒ 该命令 usage 必列它」——本命令实现读了而 usage 没列的 %d 项%s：", len(counts.Bool), mode))
+		for _, bm := range counts.Bool {
+			lines = append(lines, fmt.Sprintf("  · zerg %s · %s · 读者函数 %s（%s）", strings.ReplaceAll(bm.Path, "/", " "), bm.Flag, bm.Fn, bm.Impl))
+		}
+	}
 	// ── 面④ 读者面（按命令 · 报告档 · 缺口账 `GAP-20260927-325`）──
 	lines = append(lines, fmt.Sprintf("读者面（按命令 · 棘轮 · 进退码 · 缺口账 `GAP-20260927-325`）：「某命令 usage 串里的旗标 ⇒ 该命令的实现件必读」——本命令实现件不读的 %d 项：", len(noReader)))
 	for _, nr := range noReader {
@@ -1798,6 +2832,16 @@ func frpReport(viol []frpViol, exemptUsed []frpKey, stale []frpKey, noReason []f
 	lines = append(lines, fmt.Sprintf("反读面（按命令 · 棘轮 · 进退码 · 缺口账 `GAP-20261005-15`）：「某命令实现按取值读（`inv.flagVal`）了某旗标 ⇒ 该命令的 usage 串必列它」（面④ 的另一向；拒执守卫 / 别处已列 不计）——本命令实现读了而 usage 没列的 %d 项：", len(noUsage)))
 	for _, nu := range noUsage {
 		lines = append(lines, fmt.Sprintf("  · zerg %s · %s · 读者函数 %s（%s）", strings.ReplaceAll(nu.Path, "/", " "), nu.Flag, nu.Fn, nu.Impl))
+	}
+	// ── 面⑤/⑪ 「只报告档」（v1.7.0 · GAP-20261029-02）—— ✗ 静默：逐条点名 ──
+	lines = append(lines, fmt.Sprintf("面⑤/⑪ 只报告档（共享派发族静态切不出分支 / 本轮收窄才浮出的存量 ⇒ 不进·不退码，但逐条点名 · 基线 frpReportOnlyEXEMPT）：基线 %d 条 · 命中 %d 条 · stale %d 条",
+		counts.ReportOnlyFrozen, counts.ReportOnlyHit, counts.ReportOnlyStale))
+	for _, rl := range counts.ReportOnly {
+		lines = append(lines, fmt.Sprintf("  ~ 面%s · zerg %s · %s · 读者函数 %s（%s）· %s",
+			rl.Face, strings.ReplaceAll(rl.Path, "/", " "), rl.Flag, rl.Fn, rl.Impl, rl.Note))
+	}
+	for _, k := range counts.ReportOnlyStaleList {
+		lines = append(lines, "  ~ 只报告档基线已不再命中（可删该行 · 只许下调）："+frpKeyLabel(k))
 	}
 	// ── 面⑥ 运行期用法行面（按命令 · 报告档 · 缺口账 `GAP-20260928-183`）──
 	lines = append(lines, fmt.Sprintf("运行期用法行面（按命令 · 报告档 · 不进退码 · 缺口 `GAP-20260928-183`）：「件内运行期 stderr 用法行的旗标集 ⟷ 面① 命令树同命令用法串旗标集（双向对拍 · 全局选项不计 · 命令精确同名）」—— 差集非空的 %d 项：", len(rtDrift)))
@@ -1878,13 +2922,20 @@ func frpJSONDoc(viol []frpViol, exemptUsed []frpKey, stale []frpKey, noReason []
 		}
 		b.WriteString("{\"face\": " + frpJSONStr(k.Face) + ", \"flag\": " + frpJSONStr(k.Flag) + "}")
 	}
+	exemptClosed := false
 	if st := frpRatchetStatOf(viol, exemptUsed, stale); st.On {
+		// ★ 此处原先写 `"], \"ratchet\": {...}"`：开支了豁免数组却未收口 ⇒ 棘轮生效时
+		//   `--json` 整份输出非法（存量 bug，面⑩ 的 `value_sink` 也随之不可解析）。收口后再写对象。
 		b.WriteString("], \"ratchet\": {\"frozen\": " + fmt.Sprintf("%d", st.Frozen) +
 			", \"hit\": " + fmt.Sprintf("%d", st.Hit) +
 			", \"new\": " + fmt.Sprintf("%d", st.New) +
 			", \"stale\": " + fmt.Sprintf("%d", st.Stale) + "}")
+		exemptClosed = true
 	}
-	b.WriteString("], \"counts\": {\"命令树条数\": " + fmt.Sprintf("%d", counts.Commands) +
+	if !exemptClosed {
+		b.WriteString("]")
+	}
+	b.WriteString(", \"counts\": {\"命令树条数\": " + fmt.Sprintf("%d", counts.Commands) +
 		", \"名字表项数\": " + fmt.Sprintf("%d", counts.FlagNames) +
 		", \"解析面项数\": " + fmt.Sprintf("%d", counts.ParseItems) +
 		", \"用法串旗标数\": " + fmt.Sprintf("%d", counts.UsageFlags) +
@@ -1896,6 +2947,17 @@ func frpJSONDoc(viol []frpViol, exemptUsed []frpKey, stale []frpKey, noReason []
 		b.WriteString(frpJSONStr(p))
 	}
 	b.WriteString("]}")
+	b.WriteString(", \"value_sink\": [")
+	for i, h := range counts.Sink {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("{\"rule\": " + frpJSONStr(h.Rule) + ", \"flag\": " + frpJSONStr(h.Flag) +
+			", \"file\": " + frpJSONStr(h.File) + ", \"line\": " + fmt.Sprintf("%d", h.Line) +
+			", \"fn\": " + frpJSONStr(h.Fn) + ", \"why\": " + frpJSONStr(h.Why) + "}")
+	}
+	b.WriteString("], \"value_sink_error\": " + frpJSONStr(counts.SinkErr))
+	b.WriteString(", \"value_sink_mode\": \"tri-report\"")
 	b.WriteString(", \"no_reader\": [")
 	for i, nr := range noReader {
 		if i > 0 {
@@ -1912,7 +2974,21 @@ func frpJSONDoc(viol []frpViol, exemptUsed []frpKey, stale []frpKey, noReason []
 		b.WriteString("{\"command\": " + frpJSONStr(nu.Path) + ", \"flag\": " + frpJSONStr(nu.Flag) +
 			", \"func\": " + frpJSONStr(nu.Fn) + ", \"impl\": " + frpJSONStr(nu.Impl) + "}")
 	}
-	b.WriteString("], \"runtime_drift\": [")
+	b.WriteString("], \"bool_no_usage\": [")
+	for i, bm := range counts.Bool {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString("{\"command\": " + frpJSONStr(bm.Path) + ", \"flag\": " + frpJSONStr(bm.Flag) +
+			", \"func\": " + frpJSONStr(bm.Fn) + ", \"impl\": " + frpJSONStr(bm.Impl) + "}")
+	}
+	b.WriteString("], \"bool_no_usage_error\": " + frpJSONStr(counts.BoolErr))
+	b.WriteString(", \"bool_ratchet\": {\"on\": " + fmt.Sprintf("%v", counts.BoolRatchet) +
+		", \"frozen\": " + fmt.Sprintf("%d", counts.BoolFrozen) +
+		", \"hit\": " + fmt.Sprintf("%d", counts.BoolHit) +
+		", \"new\": " + fmt.Sprintf("%d", counts.BoolNew) +
+		", \"stale\": " + fmt.Sprintf("%d", counts.BoolStale) + "}")
+	b.WriteString(", \"runtime_drift\": [")
 	for i, rd := range rtDrift {
 		if i > 0 {
 			b.WriteString(", ")
@@ -1937,6 +3013,11 @@ func frpJSONStrArr(items []string) string {
 func frpRun(stdout io.Writer, root string, asJSON bool) int {
 	viol, exemptUsed, stale, noReason, counts, noReader, noUsage, rtDrift, rtUnmatched, err := frpCompute(root)
 	if err != nil {
+		if errors.Is(err, frpErrBoolRegistry) {
+			fmt.Fprintf(stdout, "门73 旗标两处登记面对拍：**判不了**（%s）⇒ rc=8 布尔登记表读不到 不给结论\n", err.Error())
+			fmt.Fprintf(stdout, "退码：%s\n", frpRCS)
+			return 8
+		}
 		fmt.Fprintf(stdout, "门73 旗标两处登记面对拍：**判不了**（%s）⇒ rc=2 不给结论\n", err.Error())
 		fmt.Fprintf(stdout, "退码：%s\n", frpRCS)
 		return 2
@@ -2012,6 +3093,132 @@ func frpMkFixture(base string) string {
 	_ = os.MkdirAll(d, 0o755)
 	_ = os.WriteFile(filepath.Join(d, "main.go"), []byte(frpFixtureMain), 0o644)
 	_ = os.WriteFile(filepath.Join(d, "family_probe.go"), []byte(frpFixtureExtra), 0o644)
+	return base
+}
+
+// ── 面⑩ 负控夹具（逐字取自仓外 `proto73/fix/` 四组：green_all / red_wrong_sink / red_bool_dead / red_unreachable）──
+// ★ 自证口径：green_all 必须 0 命中；三组 red_* 各必须恰好 1 命中（J1 / J3 / J4）。
+//
+//	若把面⑩ 判据改回「恒 0」（旧逻辑），这三条断言立刻转红 ⇒ 判据不是恒真/恒假。
+const frpSinkFixtureMain = `package main
+
+import "strings"
+
+type invocation struct {
+	kv    map[string]string
+	desc  string
+	model string
+}
+
+func (inv *invocation) kvSet(name, val string) {
+	if inv.kv == nil {
+		inv.kv = map[string]string{}
+	}
+	inv.kv[name] = val
+}
+func (inv *invocation) setValueFlag(name, val string) {
+	switch name {
+	case "--desc":
+		inv.desc = val
+	case "--model":
+		inv.model = val
+	default:
+		inv.kvSet(name, val)
+	}
+}
+func (inv *invocation) flagVal(name string) string { return strings.TrimSpace(inv.kv[name]) }
+func (inv *invocation) hasFlag(name string) bool  { _, ok := inv.kv[name]; return ok }
+
+func valueFlagName(a string) string {
+	switch a {
+	case "--desc", "--model", "--zz-bool":
+		return a
+	}
+	return ""
+}
+
+func parseInvocation(args []string, inv *invocation) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case valueFlagName(a) != "":
+			if i+1 < len(args) {
+				i++
+				inv.setValueFlag(a, args[i])
+			} else {
+				inv.setValueFlag(a, "")
+			}
+		case a == "--zz-bool":
+			inv.kvSet(a, "true")
+		}
+	}
+}
+`
+
+const frpSinkCmdGreen = `package main
+
+func cmdModelAdd(inv *invocation) {
+	_ = inv.desc
+}
+func cmdFeature(inv *invocation) {
+	if inv.hasFlag("--zz-bool") {
+		_ = 1
+	}
+}
+`
+
+const frpSinkCmdWrongSink = `package main
+
+func cmdModelAdd(inv *invocation) {
+	name := inv.flagVal("--desc")
+	_ = name
+}
+func cmdFeature(inv *invocation) { _ = inv.hasFlag("--zz-bool") }
+`
+
+const frpSinkCmdBoolDead = `package main
+
+func cmdModelAdd(inv *invocation) { _ = inv.desc }
+`
+
+const frpSinkCmdUnreachable = `package main
+
+func cmdModelAdd(inv *invocation) { _ = inv.desc }
+func cmdFeature(inv *invocation) { _ = inv.hasFlag("--zz-bool") }
+func devEditLoadApproval(inv *invocation) { _ = inv.flagVal("--approval") }
+`
+
+// frpSinkInjectJ1 —— ⑯ 用：把「值落错格」注进标准夹具（面①–⑨ 全绿的那棵树）里，
+// 证明面⑩ 有命中时 viol 仍不动（只报告档 tri-report）。
+const frpSinkInjectJ1 = `
+type sinkProbeInv struct {
+	kv   map[string]string
+	desc string
+}
+
+func (inv *sinkProbeInv) flagVal(name string) string { return inv.kv[name] }
+func (inv *sinkProbeInv) kvSet(name, val string) {
+	if inv.kv == nil {
+		inv.kv = map[string]string{}
+	}
+	inv.kv[name] = val
+}
+func (inv *sinkProbeInv) setValueFlag(name, val string) {
+	switch name {
+	case "--desc":
+		inv.desc = val
+	default:
+		inv.kvSet(name, val)
+	}
+}
+func cmdProbeDesc(inv *sinkProbeInv) { _ = inv.flagVal("--desc") }
+`
+
+func frpMkSinkFixture(base, cmd string) string {
+	d := filepath.Join(base, frpPKGRel)
+	_ = os.MkdirAll(d, 0o755)
+	_ = os.WriteFile(filepath.Join(d, "main.go"), []byte(frpSinkFixtureMain), 0o644)
+	_ = os.WriteFile(filepath.Join(d, "cmd.go"), []byte(cmd), 0o644)
 	return base
 }
 
@@ -2106,7 +3313,7 @@ func frpSelfTest(stdout io.Writer) int {
 
 	add("⑨判据只有一处定义（本件内 RULES 与三档退码常量在位）",
 		strings.Contains(frpRules, "缺一处") && strings.Contains(frpRules, "多一处") &&
-			strings.Contains(frpRules, "形态") && strings.Count(frpRCS, "=") == 3, frpRCS)
+			strings.Contains(frpRules, "形态") && strings.Count(frpRCS, "=") == 4, frpRCS)
 
 	// 面④ 读者面（按命令）· 成对负控：impl 不读 ⇒ 列缺读者；补上读者 ⇒ 不再列。
 	d = frpMkFixture(filepath.Join(base, "reader_missing"))
@@ -2388,6 +3595,78 @@ func frpSelfTest(stdout io.Writer) int {
 	vRT2, _, _, _, _, _, _, _, _, _ := frpCompute(d)
 	add("⑪棘轮（负控 · 面④读者面）：冻结表漏收一项（--slice-id）⇒ 判红且**点名**",
 		hasViol(vRT2, frpFaceReader, "--slice-id"), "")
+
+	// ── ⑫–⑯ 面⑩ 收值/读取面（负控自证 · 夹具逐字取自仓外 `proto73/fix/`）──
+	// 口径：green_all 0 命中；三组 red_* 各恰好 1 命中。判据一旦回退成「恒 0」，⑬⑭⑮ 立刻红。
+	errStr := func(e error) string {
+		if e != nil {
+			return e.Error()
+		}
+		return ""
+	}
+	sinkN := func(h []frpSinkHit, rule string) int {
+		n := 0
+		for _, x := range h {
+			if x.Rule == rule {
+				n++
+			}
+		}
+		return n
+	}
+	hGreen, eGreen := frpSinkFace(frpMkSinkFixture(filepath.Join(base, "sink_green"), frpSinkCmdGreen))
+	add("⑫面⑩ 负控（green_all）：干净树 ⇒ **0 命中**（判据不是恒红）",
+		eGreen == nil && len(hGreen) == 0, errStr(eGreen))
+	hJ1, eJ1 := frpSinkFace(frpMkSinkFixture(filepath.Join(base, "sink_j1"), frpSinkCmdWrongSink))
+	add("⑬面⑩ 负控 J1（red_wrong_sink · E1 `--desc` 真例）：解析面落 inv.desc、读者按 inv.kv[\"--desc\"] 取 ⇒ **恰好 1 命中**",
+		eJ1 == nil && len(hJ1) == 1 && sinkN(hJ1, frpSinkJ1) == 1 && hJ1[0].Flag == "--desc", errStr(eJ1))
+	hJ3, eJ3 := frpSinkFace(frpMkSinkFixture(filepath.Join(base, "sink_j3"), frpSinkCmdBoolDead))
+	add("⑭面⑩ 负控 J3（red_bool_dead）：裸布尔 `--zz-bool` 只置 \"true\"、全包零读者 ⇒ **恰好 1 命中**",
+		eJ3 == nil && len(hJ3) == 1 && sinkN(hJ3, frpSinkJ3) == 1 && hJ3[0].Flag == "--zz-bool", errStr(eJ3))
+	hJ4, eJ4 := frpSinkFace(frpMkSinkFixture(filepath.Join(base, "sink_j4"), frpSinkCmdUnreachable))
+	add("⑮面⑩ 负控 J4（red_unreachable）：读者按字面读了 `--approval`、解析面不认 ⇒ **恰好 1 命中**",
+		eJ4 == nil && len(hJ4) == 1 && sinkN(hJ4, frpSinkJ4) == 1 && hJ4[0].Flag == "--approval", errStr(eJ4))
+	rootROBase := frpMkFixture(filepath.Join(base, "sink_report_only_base"))
+	vBase, _, _, _, _, _, _, _, _, eBase := frpCompute(rootROBase)
+	rcBase := frpRun(io.Discard, rootROBase, false)
+	rootRO := filepath.Join(base, "sink_report_only")
+	dRO := filepath.Join(rootRO, frpPKGRel)
+	_ = os.MkdirAll(dRO, 0o755)
+	_ = os.WriteFile(filepath.Join(dRO, "main.go"), []byte(frpFixtureMain+frpSinkInjectJ1), 0o644)
+	_ = os.WriteFile(filepath.Join(dRO, "family_probe.go"), []byte(frpFixtureExtra), 0o644)
+	vRO, _, _, _, cRO, _, _, _, _, eRO := frpCompute(rootRO)
+	rcRO := frpRun(io.Discard, rootRO, false)
+	add("⑯面⑩ 只报告档（tri-report）：注进一枚 J1 真例 ⇒ 命中 ≥1、**viol 与基线逐条相同、rc 不变**",
+		eRO == nil && eBase == nil && cRO.SinkErr == "" && sinkN(cRO.Sink, frpSinkJ1) == 1 && len(vRO) == len(vBase) && rcRO == rcBase,
+		fmt.Sprintf("命中=%d viol=%d(基线 %d) rc=%d(基线 %d)", len(cRO.Sink), len(vRO), len(vBase), rcRO, rcBase))
+
+	// ── ⑰–⑲ 共享派发 Run 的分支归属（v1.7.0 · GAP-20261029-02）──
+	//   ⑰ 病灶反例：共享 run: 里 a 支读 --zz-a、b 支读 --zz-b ⇒ a 支那枚**不许**摊给 b 支。
+	//   ⑱ 零回归：单命令 run: 的闭包必须与旧口径 frpRevReach 逐函数逐字相同。
+	//   ⑲ 不许靠扩豁免转绿：EXEMPT 冻结表条数 ≤ 64。
+	shBodies := map[string][2]string{
+		"zzShared": {"zz_shared.go", "\tswitch act {\n\tcase \"a\":\n\t\t_ = inv.flagVal(\"--zz-a\")\n\tcase \"b\":\n\t\t_ = inv.flagVal(\"--zz-b\")\n\t}\n"},
+	}
+	scB := frpRevScope(shBodies, "zzShared", "zz/b", true)
+	scA := frpRevScope(shBodies, "zzShared", "zz/a", true)
+	bodyB, bodyA := scB.Fn["zzShared"], scA.Fn["zzShared"]
+	add("⑰共享派发族（分支归属）：b 支闭包只留本支的 `--zz-b`、**不含** a 支的 `--zz-a`（旧口径整族摊派 ⇒ 两枚都算）",
+		scB.Precise && scA.Precise && strings.Contains(bodyB, "--zz-b") && !strings.Contains(bodyB, "--zz-a") &&
+			strings.Contains(bodyA, "--zz-a") && !strings.Contains(bodyA, "--zz-b"), "")
+	soloBodies := map[string][2]string{
+		"zzSolo":       {"zz_solo.go", "\t_ = inv.flagVal(\"--zz-solo\")\n\tzzSoloHelper(inv)\n"},
+		"zzSoloHelper": {"zz_solo.go", "\t_ = inv.flagVal(\"--zz-help\")\n"},
+	}
+	scSolo := frpRevScope(soloBodies, "zzSolo", "zz/solo", false)
+	reachSolo := frpRevReach(soloBodies, "zzSolo")
+	sameSolo := scSolo.Precise && len(scSolo.Fn) == len(reachSolo)
+	for f := range reachSolo {
+		if scSolo.Fn[f] != soloBodies[f][1] {
+			sameSolo = false
+		}
+	}
+	add("⑱单命令 run: 零回归：shared=false 的闭包与旧口径 frpRevReach 逐函数逐字相同", sameSolo, "")
+	add("⑲冻结表不因收窄暴涨（✗ 靠扩豁免转绿）：EXEMPT ≤ 64 条", len(frpEXEMPT) <= 64,
+		fmt.Sprintf("现 %d 条", len(frpEXEMPT)))
 
 	bad := 0
 	for _, c := range checks {

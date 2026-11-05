@@ -528,7 +528,7 @@ func StartWith(ctx context.Context, be Backend, spec *Spec, opts OrchestrateOpti
 	}
 	// ★ 挂载面（T4）：Provision 之后、**第一个服务起之前**逐条挂好。
 	//   挂不上就整次失败并 Destroy —— 理由见 OrchestrateOptions.Mounts（宁红不假绿）。
-	if err := applyMounts(ctx, be, inst, opts.Mounts); err != nil {
+	if err := applyMounts(ctx, be, inst, opts.Mounts, opts.Logf); err != nil {
 		dctx, dcancel := context.WithTimeout(context.Background(), opts.StopTimeout)
 		defer dcancel()
 		if derr := be.Destroy(dctx, inst); derr != nil {
@@ -578,13 +578,30 @@ func Stop(ctx context.Context, r Running) error {
 	return r.st.stopAll(ctx)
 }
 
-// applyMounts — 逐条挂进茧（空表即 no-op）。挂载项的形态先自检：空/相对路径在
-// nsjail 那里的报错是"invalid argument"级，看不出是路径写错 ⇒ 本层先判、先报。
-func applyMounts(ctx context.Context, be Backend, inst Instance, mounts []OrchestrateMount) error {
+// applyMounts — 把挂载表落进茧（空表即 no-op）。数据面先试**硬链农场 + 一次挂载**
+// （farm.go：N 条 /data 依赖 ⇒ 1 次 bind）；其余项、以及农场不可用时的全部项逐条挂。
+// 挂载项的形态先自检：空/相对路径在 nsjail 那里的报错是"invalid argument"级，
+// 看不出是路径写错 ⇒ 本层先判、先报。
+func applyMounts(ctx context.Context, be Backend, inst Instance, mounts []OrchestrateMount, logf func(string)) error {
+	// ★ 替身的只读口径在这里兜底（缺漏 #19）：`mounts` 是调用方给的表，任何人都能塞一条
+	//   RO=false 的 `/usr/local/bin/zerg` —— 那等于把白名单命令面变成可写。整组先判，
+	//   宁可不挂（✗ 不逐条静默改成 ro：换了判据不告诉人，比挂不上更难查）。
+	if err := ValidateStubMounts(mounts); err != nil {
+		return err
+	}
 	for _, m := range mounts {
 		if m.Host == "" || m.Inner == "" {
 			return fmt.Errorf("cocoon: 挂载项的宿主/茧内路径都不得为空（host=%q inner=%q）", m.Host, m.Inner)
 		}
+	}
+	// ★ 数据面先试一次「硬链农场 + 一次挂载」（farm.go）：N 条依赖 ⇒ 1 次 bind。
+	//   不可用/失败已在 mountFarm 里打过日志并**整表退回**，这里只管把剩下的逐条挂。
+	return mountEach(ctx, be, inst, mountFarm(ctx, be, inst, mounts, logf))
+}
+
+// mountEach — 逐条挂（原路径；也是农场的回退落点）。
+func mountEach(ctx context.Context, be Backend, inst Instance, mounts []OrchestrateMount) error {
+	for _, m := range mounts {
 		if err := be.Mount(ctx, inst, m.Host, m.Inner, m.RO); err != nil {
 			return err
 		}
@@ -608,6 +625,26 @@ func mergeExecEnv(base map[string]string, extra map[string]string) map[string]st
 		out[k] = v
 	}
 	return out
+}
+
+// ExecEnvFor — 一次性命令（`cocoon exec`）与**起服务**共用的环境面（同一份口径，✗ 不各写一份）。
+//
+// 起服务那一路在 launch 里就是 `Env: ExecEnvFor(st.spec, st.opts.AIEnv)`；exec 是**另一个进程**，
+// 后端取回实例时手里没有 Provision 那刻的 spec 快照（seatbelt / nsjail 的 execView 给的是 nil），
+// 后端自己只拼得出 PATH —— 实测 `exec -- sh -c 'env'` 只有 PATH（2026-11-05）。
+// ⇒ 命令面必须把同一份合并结果带上，否则契约 `[环境]` 与 AI 三件在 exec 里全是空。
+//
+// 口径：`Spec.Env`（`[环境]` ＋ specEnvDefaults）作底，extra（AI 注入面）同名覆盖。
+// 返回**新副本**（调用方可继续加 HOME 一类键，改不到 spec）；两边都空 ⇒ nil（不造空 map）。
+func ExecEnvFor(spec *Spec, extra map[string]string) map[string]string {
+	var base map[string]string
+	if spec != nil {
+		base = cloneEnv(spec.Env)
+	}
+	if base == nil && len(extra) == 0 {
+		return nil
+	}
+	return mergeExecEnv(base, extra)
 }
 
 // ── 起 ────────────────────────────────────────────────────────────────
@@ -672,7 +709,7 @@ func (st *runState) launch(svc ServiceSpec) (*svcRun, error) {
 	}
 	opts := ExecOpts{
 		// ★ 服务的 Exec **不设 Timeout**：服务是长驻的，Timeout>0 等于给它判死期。
-		Env: mergeExecEnv(cloneEnv(st.spec.Env), st.opts.AIEnv),
+		Env: ExecEnvFor(st.spec, st.opts.AIEnv),
 		Dir: st.spec.Cocoon.Workdir,
 	}
 	if st.opts.LogDir != "" {

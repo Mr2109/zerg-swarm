@@ -249,6 +249,7 @@ type editAuditLine struct {
 	By           string `json:"by"`
 	Confirm      string `json:"confirm"`
 	AuditPath    string `json:"audit_path"`
+	Session      string `json:"session,omitempty"`
 	Note         string `json:"note,omitempty"`
 	// ③-a（2026-09-21）：**批准件**（谁签的、签的哪一件）——「谁让它改的」也要能回读。
 	Approval string `json:"approval,omitempty"`
@@ -964,6 +965,7 @@ func cmdDevEdit(inv *invocation, stdout, stderr io.Writer) int {
 		Mode: mode, BeforeSHA256: beforeSHA, AfterSHA256: afterSHA,
 		BeforeBytes: int64(len(before)), AfterBytes: len(after), By: by,
 		Confirm: inv.confirm, AuditPath: auditPath,
+		Session:  os.Getenv("ZERG_CHAT_SESSION"),
 		Approval: appr.Path, Approver: appr.Appr, Syntax: syntaxJudg,
 		ImpactDigest: digest,
 		// ★ GAP-20260928-79：回指授权物 —— 当趟真用的提案落点与提案件 sha16
@@ -1058,7 +1060,11 @@ func cmdDevEdit(inv *invocation, stdout, stderr io.Writer) int {
 		// ★ 投影表 = **用户点名的那几个**（`inv.fields`）—— 与干跑档同一个口（`emitDevEditPlan` 那一处）。
 		//   原写法传整张 `devEditFields` ⇒ row 里真写档没有的几格（`approver` / `rollback_*`）把任何 `--json` 在**字段面**
 		//   上就顶倒（每一发都是「写完了再退 2」）。字段名的合法性**已在上面那一段判过**。
-		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+		rc := selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+		// ★ 2026-11-05：写面**统一 session 回执** —— 与 `fs write` 同一形状（`--json` 档也照打：
+		//   它在 stderr、不污染 stdout 的机器面）。
+		writeReceiptEmit(stderr, line.Session, line.By, fileRel, beforeMissing, beforeSHA, afterSHA, len(after))
+		return rc
 	}
 	fmt.Fprintf(stdout, "%s	%s	%s	%s\n", fileRel, shortSHA(beforeSHA), shortSHA(afterSHA), fmt.Sprintf("%d 字节", len(after)))
 	// ★ 逐行 diff（缺口 #1）：真写这一档同样给「改了哪几行」——走 **stderr**（人面），
@@ -1083,6 +1089,8 @@ func cmdDevEdit(inv *invocation, stdout, stderr io.Writer) int {
 		rbMark = fmt.Sprintf(" · **不可退（档 %d：%s）**", rpT.Tier, rpT.Why)
 	}
 	fmt.Fprintf(stderr, "回滚路径：提案 %s 的退点 = %s（件级 `%s dev rollback` **本版未开放** · 真退法见上一条退建议）%s\n", proposalID, orDash(prop.Rollback), progName, rbMark)
+	// ★ 2026-11-05：写面**统一 session 回执** —— 本命令 stderr 的最后一行（与 `fs write` 同一形状）。
+	writeReceiptEmit(stderr, line.Session, line.By, fileRel, beforeMissing, beforeSHA, afterSHA, len(after))
 	return exitOK
 }
 

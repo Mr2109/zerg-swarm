@@ -12,8 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -195,6 +197,244 @@ func chatMaxOutputTokens() int {
 	return chatMaxOutputTokensDefault
 }
 
+// ── 输出预算：思考 / 正文分账（GAP-20261029-12 · 2026-11-04）────────────────────
+//
+// 症状：思考型模型的 reasoning 与 content **共用同一个 max_tokens** ⇒ 思考一长正文就被截断；
+// 反过来「为了保正文把思考压短」同样掉质量（本机卵的 --reasoning-budget 256 就是后者）。
+//
+// 真身（改前）：本文件 chatMaxOutputTokens() 对所有模型恒返回 16384，Infer / InferStream
+// 两处同值 —— 与模型无关、与提示大小无关；网关 tokencap 只做 ctx 钳位，不认识「这段是思考、
+// 那段是正文」⇒ 预算里没有任何一格叫「正文下限」。
+//
+// 实测（2026-11-04 · chat.db 最近 200 条 assistant · 用引擎 /tokenize 精算，不按字数猜）：
+//
+//	reasoning_tokens  P50=87   P90=1247 P99=6125 max=8552
+//	content_tokens    P50=102  P90=804  P99=2537 max=6753
+//	思考占全部输出 token 62.2%；7 条思考 > 4096（最长 8552）
+//	⇒「思考吃预算」是可测的事实，不是感觉：中位轮次已有一多半输出花在思考上。
+//
+// 判据（三条，缺一不可）：
+//  1. 思考上限**单独一个旋钮**：引擎侧 --reasoning-budget N 是硬截断（本机探针实测 N=256 ⇒
+//     reasoning_tokens 恰好 256，随后正文照常出）。这里用 chatEngineThinkCapFor 镜像该值（事实）；
+//     镜像不到（0）= 引擎没声明上界 ⇒ 按 thinkFactor 放大总预算，给正文留出空间。
+//  2. 正文下限**先扣**：max_tokens 里先划掉思考上限，余下才是正文；正文可得 < 下限时
+//     **先压思考、再压总量** —— ✗ 绝不允许「思考吃光 ⇒ 正文为空」。
+//  3. 可观测：每次请求一行「思考上限 / 正文下限 / 正文可得 / max_tokens」，每次响应一行
+//     「思考≈多少 token / 正文≈多少 token / finish」，越界当场告警。
+//
+// ★ 为什么不给模型写死 max_tokens：ctx 从 32k 到 262k 不等（本机 example-35b-v2 实跑 -c 262144），
+// 写死任何数都会在某一档上要么浪费、要么饿死正文；这里只写**比例 + 下限 + 上限**。
+const (
+	// chatBodyFloorTokens — 正文下限（token）。实测 content P99=2537 ⇒ 留约 1.6 倍余量。
+	chatBodyFloorTokens = 4096
+	// chatThinkFactor — 引擎**没有**声明思考上界时的按卵放大系数（与 gateway/outbudget.go 的 1.5 同口径）。
+	chatThinkFactor = 1.5
+	// chatBudgetOutCeiling — 放大后的硬上限（与 gateway 的 maxOutCeiling 同值，防跑飞）。
+	chatBudgetOutCeiling = 32768
+	// chatTokensPerByte — 提示 token 估算口径（与 gateway.EstimatePromptTokens 同为 1 token ≈ 4 字节）。
+	chatTokensPerByte = 4
+	// chatBodyFloorHardMin — 硬下限：连这一格都装不下就**拒发**（与 max(ctx−prompt, 1024) 同口径）。
+	// 4096 是**正常态**的正文预留；ctx 真紧时可降级到 1024~4096（日志点名），低于 1024 一律拒发。
+	chatBodyFloorHardMin = 1024
+)
+
+// chatBudgetPlan — 一轮输出的三格账（改前只有「max_tokens」一格，且各模型同值）。
+//
+// Ctx == 0 表示**未标定**：调用方不猜 ctx，也不据此拒发 —— 超窗由网关用真实 ctx fail-closed。
+type chatBudgetPlan struct {
+	Model     string
+	Ctx       int    // 0 = 未标定
+	CtxSrc    string // 环境 / 档案(事实) / 未标定
+	PromptEst int    // 提示 token 估算（请求体字节 / 4）
+	MaxTokens int    // 写进请求体的 max_tokens（思考 + 正文的总额）
+	ThinkCap  int    // 本轮生效的思考上限
+	CapSrc    string // 引擎(事实) / 计划(引擎未标定) / 无思考
+	BodyFloor int    // 正文下限（本轮）
+	BodyRoom  int    // 正文可得（= MaxTokens − ThinkCap）
+	Note      string // 人可读的异常/压制说明（空 = 无）
+}
+
+// chatThinkCapFor — 思考**计划**上界（token）：思考型 8192，非思考型 0。
+// 为什么 8192：实测 reasoning P99=6125 / max=8552 ⇒ 覆盖 99%+，又不超过总额度的一半
+// （正文仍可得 8192 ≥ 下限 4096）。这是「希望给思考多少」，事实以引擎旋钮为准。
+func chatThinkCapFor(model string) int {
+	m := strings.ToLower(model)
+	for _, k := range []string{"qwen3", "deepseek", "nemotron", "example-35b-v2"} {
+		if strings.Contains(m, k) {
+			return 8192
+		}
+	}
+	return 0
+}
+
+// chatEngineThinkCapFor — 引擎侧 --reasoning-budget 的镜像（事实；0 = 未声明/未标定）。
+//
+// 真源在 agent/internal/modeladapter/*.go 的 BuildArgs（example-35b-v2 / qwen38flash / k2horizon 均为 256）；
+// 实测该旋钮是**硬截断**：--reasoning-budget 256 ⇒ 探针 reasoning_tokens 恰好 256。
+// ⚠ core 与 agent 两个包不能互相 import ⇒ 这里镜像；镜像漂移由「思考越界」告警兜底
+// （实际 reasoning > 本值 ⇒ 日志点名 engine_cap_not_applied）。
+func chatEngineThinkCapFor(model string) int {
+	m := strings.ToLower(model)
+	for _, k := range []string{"example-35b-v2", "qwen3.8", "k2"} {
+		if strings.Contains(m, k) {
+			return 256
+		}
+	}
+	return 0
+}
+
+// chatCtxWindowFor — 本模型的 ctx（0 = 未标定，**不猜**）。优先级：环境 > 档案(事实)。
+// 档案字段 ctx_window 与 gateway 的取值口径同源（配置只算意图，档案才是事实）。
+func chatCtxWindowFor(model string) (int, string) {
+	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_CTX_TOKENS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n, "环境"
+		}
+	}
+	if dir := eggProfileDir(); dir != "" && model != "" {
+		if b, err := os.ReadFile(filepath.Join(dir, model+".yaml")); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				line = strings.TrimSpace(line)
+				if !strings.HasPrefix(line, "ctx_window:") {
+					continue
+				}
+				if n, perr := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "ctx_window:"))); perr == nil && n > 0 {
+					return n, "档案(事实)"
+				}
+			}
+		}
+	}
+	return 0, "未标定"
+}
+
+// chatBudgetReserve — 安全余量（与 gateway/outbudget.go 同一公式：ctx×10%，下限 2048）。
+func chatBudgetReserve(ctx int) int {
+	if r := ctx / 10; r > 2048 {
+		return r
+	}
+	return 2048
+}
+
+// chatBudgetFor — 算出本轮的「思考上限 / 正文下限 / max_tokens」。
+//
+// 规则（顺序即优先级）：
+//  1. 总额度 base = chatMaxOutputTokens()（默认 16384；ZERG_CHAT_MAX_TOKENS 可覆盖），
+//     ctx 已知时再按 avail = ctx − prompt − reserve 收窄；
+//  2. 思考上限：引擎声明了（镜像命中）⇒ 用引擎值；没声明 ⇒ 用计划档，并把总额度按
+//     thinkFactor 放大（思考与正文仍共用一份预算时，放大才不会让思考挤掉正文）；
+//  3. 正文下限：先扣思考，余下即正文可得；不足 chatBodyFloorTokens ⇒ 压思考上限；
+//     连下限都装不下（avail ≤ 0）⇒ 返回错误，由调用方**拒发**（fail-closed）。
+func chatBudgetFor(model string, promptBytes int) (chatBudgetPlan, error) {
+	p := chatBudgetPlan{Model: model, BodyFloor: chatBodyFloorTokens}
+	if promptBytes > 0 {
+		p.PromptEst = promptBytes / chatTokensPerByte
+	}
+	base := chatMaxOutputTokens()
+	p.MaxTokens = base
+
+	ctx, src := chatCtxWindowFor(model)
+	p.Ctx, p.CtxSrc = ctx, src
+	avail := 0
+	if ctx > 0 {
+		reserve := chatBudgetReserve(ctx)
+		avail = ctx - p.PromptEst - reserve
+		if avail < chatBodyFloorHardMin {
+			return p, fmt.Errorf("chat: 输出预算不足（ctx=%d 来源=%s prompt≈%d 安全余量=%d ⇒ 只剩 %d token，低于正文硬下限 %d）——本轮拒发，不静默截断",
+				ctx, src, p.PromptEst, reserve, avail, chatBodyFloorHardMin)
+		}
+		if p.MaxTokens > avail {
+			p.MaxTokens = avail
+		}
+	}
+
+	thinkPlan := chatThinkCapFor(model)
+	engineCap := chatEngineThinkCapFor(model)
+	switch {
+	case engineCap > 0:
+		p.ThinkCap, p.CapSrc = engineCap, "引擎(事实)"
+		if thinkPlan > engineCap {
+			p.Note = fmt.Sprintf("引擎思考上限 %d < 计划档 %d ⇒ 思考被压短（放开要靠 --reasoning-budget）", engineCap, thinkPlan)
+		}
+	case thinkPlan > 0:
+		p.ThinkCap, p.CapSrc = thinkPlan, "计划(引擎未标定)"
+		// 引擎没有独立上界 ⇒ 思考与正文仍共用总额度 ⇒ 按卵放大，正文才不会被思考挤掉。
+		enlarged := int(float64(p.MaxTokens) * chatThinkFactor)
+		if enlarged > chatBudgetOutCeiling {
+			enlarged = chatBudgetOutCeiling
+		}
+		if ctx > 0 && enlarged > avail {
+			enlarged = avail
+		}
+		p.MaxTokens = enlarged
+		p.Note = "引擎未声明思考上界 ⇒ 按 thinkFactor 放大总额度"
+	default:
+		p.ThinkCap, p.CapSrc = 0, "无思考"
+	}
+
+	if p.BodyFloor > p.MaxTokens {
+		p.BodyFloor = p.MaxTokens
+		p.Note = joinNote(p.Note, fmt.Sprintf("正文下限降级到 %d（上下文紧）", p.BodyFloor))
+	}
+	if p.MaxTokens-p.ThinkCap < p.BodyFloor {
+		p.ThinkCap = p.MaxTokens - p.BodyFloor
+		if p.ThinkCap < 0 {
+			p.ThinkCap = 0
+		}
+		p.Note = joinNote(p.Note, fmt.Sprintf("思考上限被正文下限压到 %d", p.ThinkCap))
+	}
+	p.BodyRoom = p.MaxTokens - p.ThinkCap
+	return p, nil
+}
+
+// joinNote — 拼观测附注（空串不产生分隔符）。
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + " · " + b
+}
+
+// String — 预算的人可读一格式（日志与单测共用同一份，✗ 各拼一份）。
+func (p chatBudgetPlan) String() string {
+	ctxText := "未标定"
+	if p.Ctx > 0 {
+		ctxText = fmt.Sprintf("%d(%s)", p.Ctx, p.CtxSrc)
+	}
+	note := ""
+	if p.Note != "" {
+		note = " · " + p.Note
+	}
+	return fmt.Sprintf("model=%s ctx=%s prompt≈%d max_tokens=%d 思考上限=%d(%s) 正文下限=%d 正文可得=%d%s",
+		p.Model, ctxText, p.PromptEst, p.MaxTokens, p.ThinkCap, p.CapSrc, p.BodyFloor, p.BodyRoom, note)
+}
+
+// logf — 请求面观测：一行看清「思考给了多少 / 正文保了多少 / 总额多少」。
+func (p chatBudgetPlan) logf() { log.Printf("[chat] 输出预算 %s", p.String()) }
+
+// logResult — 响应面观测：思考实际用了多少、正文剩多少；越界/空正文当场点名。
+func (p chatBudgetPlan) logResult(res *InferResult) {
+	if res == nil {
+		return
+	}
+	rt := res.ReasoningTokens
+	if rt == 0 && res.Reasoning != "" {
+		rt = len([]rune(res.Reasoning)) / 4
+	}
+	ct := (len([]rune(res.Content)) + 1) / 2 // 向上取整：非空正文不许显示成 0
+	warn := ""
+	if p.ThinkCap > 0 && rt > p.ThinkCap*11/10 {
+		warn += " ⚠思考越界(engine_cap_not_applied)"
+	}
+	if strings.TrimSpace(res.Content) == "" && res.Finish == "length" {
+		warn += " ⚠正文空·预算被思考吃光"
+	}
+	log.Printf("[chat] 输出用量 model=%s 思考≈%dtok 正文≈%dtok finish=%s 预算=max_tokens %d(思考%d+正文可得%d)%s",
+		p.Model, rt, ct, res.Finish, p.MaxTokens, p.ThinkCap, p.BodyRoom, warn)
+}
+
 func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, msgs []map[string]any,
 	tools ...[]map[string]any) (*InferResult, error) {
 	// 组装 messages：system + 历史消息（chat 格式——字符串 content）
@@ -208,11 +448,15 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 		"stream":    false,                                         // C3 流式走 InferStream——这里保持非流式（C2 兼容）
 		"reasoning": map[string]any{"effort": reasoningEffortChat}, // 思考不能关——low 控深度（Mr2109）
 	}
-	body["max_tokens"] = chatMaxOutputTokens() // 只防跑飞（见 chatMaxOutputTokens 注释）
+	// 输出预算（思考/正文分账）不在这里写：要等 tools 拼完、按**整个请求体**估提示后再写
+	// —— GAP-20261029-12，见 chatBudgetFor。
 	// 批次B(2026-09-10): 带 session_id → 网关 LLMLingua 压缩 + 粘性前缀缓存对对话生效
 	if sid := SessionIDFromCtx(ctx); sid != "" {
 		body["session_id"] = sid
 	}
+	// T-03（2026-11-05）：ZERG_SEED 设了 ⇒ 请求体带 seed（评测/复跑要逐字可比）；未设 ⇒ 一个字节不动。
+	// 放在预算估算之前 —— seed 也是请求体的一部分，估提示面时不许漏。
+	agent.ApplySeed(body)
 	// GAP-20261017-14：本轮工具面（恰好一个工具时才有非 nil face ⇒ 裸参数对象可判归属）
 	var face *toolFace
 	var realTools []map[string]any
@@ -235,6 +479,18 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 	if len(tools) == 0 || len(tools[0]) == 0 {
 		face = promptSoleFace()
 	}
+	// 输出预算（GAP-20261029-12）：先按「不含 max_tokens」的完整请求体估提示，再写回分档后的总额。
+	// 剩余空间装不下 ⇒ 这里直接报错（fail-closed：✗ 不静默截断、✗ 不退回写死值）。
+	probe, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("chat: 序列化失败: %w", err)
+	}
+	plan, berr := chatBudgetFor(model, len(probe))
+	if berr != nil {
+		return nil, berr
+	}
+	body["max_tokens"] = plan.MaxTokens
+	plan.logf()
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("chat: 序列化失败: %w", err)
@@ -287,6 +543,7 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 	}
 	res, perr := parseChatResult(raw, face)
 	res.applyServed(served)
+	plan.logResult(res)
 	// T1.4 批量几何：非流式响应体里同样抄一份（拿不到 ⇒ 不设 ⇒ 事件流里字段缺席，绝不编造）。
 	// ⚠ 响应被截断（node-a 截断容错路径）时 JSON 不完整 ⇒ 解析不出几何 ⇒ 缺席（宁缺不编）。
 	if res != nil {
@@ -325,11 +582,12 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 		"stream":    true,
 		"reasoning": map[string]any{"effort": reasoningEffortChat},
 	}
-	body["max_tokens"] = chatMaxOutputTokens() // 只防跑飞（同 Infer）
+	// 输出预算（思考/正文分账）等 tools 拼完后按整个请求体算 —— 同 Infer，见 chatBudgetFor。
 	// 批次B(2026-09-10): 带 session_id（同 Infer——粘性缓存/LLMLingua 对对话生效）
 	if sid := SessionIDFromCtx(ctx); sid != "" {
 		body["session_id"] = sid
 	}
+	agent.ApplySeed(body) // T-03：同 Infer（流式口同一个旋钮）
 	body["temperature"] = toolTemp
 	// GAP-20261017-14：本轮工具面（恰好一个工具时才有非 nil face ⇒ 裸参数对象可判归属）
 	var face *toolFace
@@ -353,11 +611,22 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 	if len(tools) == 0 || len(tools[0]) == 0 {
 		face = promptSoleFace()
 	}
-	data, err := json.Marshal(body)
-	dumpPrompt(data) // 诊断：ZERG_DUMP_PROMPT 存在时转储实际请求体（默认关）
+	// 输出预算（GAP-20261029-12）：同 Infer —— 按完整请求体估提示，再写回分档后的总额。
+	probe, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("chat: 序列化失败: %w", err)
 	}
+	plan, berr := chatBudgetFor(model, len(probe))
+	if berr != nil {
+		return nil, berr
+	}
+	body["max_tokens"] = plan.MaxTokens
+	plan.logf()
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("chat: 序列化失败: %w", err)
+	}
+	dumpPrompt(data) // 诊断：ZERG_DUMP_PROMPT 存在时转储实际请求体（默认关）
 
 	reqCtx, cancel := roundCtxFor(ctx, model)
 	defer cancel()
@@ -489,9 +758,11 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 		res.Geometry = &g
 	}
 	if err := scanner.Err(); err != nil && ctx.Err() == nil {
+		plan.logResult(res)
 		return res, fmt.Errorf("chat: 流读取失败: %w", err)
 	}
 	res.OutputTokens = len([]rune(res.Content)) / 2
+	plan.logResult(res)
 	return res, nil
 }
 
@@ -902,6 +1173,31 @@ type toolFace struct {
 	props []string
 }
 
+// toolFaceOf — 单个 chat 格式工具 → 面（__temp__ 标记 / 残缺项返回 nil）。
+// 与 soleToolFace / promptSoleFace 共用同一套解析（✗ 别在两处各拆一遍 schema）。
+func toolFaceOf(t map[string]any) *toolFace {
+	if _, isTemp := t["__temp__"]; isTemp {
+		return nil
+	}
+	fn, _ := t["function"].(map[string]any)
+	if fn == nil {
+		return nil
+	}
+	name, _ := fn["name"].(string)
+	if name == "" {
+		return nil
+	}
+	f := &toolFace{name: name}
+	if ps, ok := fn["parameters"].(map[string]any); ok {
+		if props, ok2 := ps["properties"].(map[string]any); ok2 {
+			for k := range props {
+				f.props = append(f.props, k)
+			}
+		}
+	}
+	return f
+}
+
 // soleToolFace — 从 chat 格式 tools 参数取「恰好一个工具」的面（__temp__ 标记不算工具）。
 func soleToolFace(tools []map[string]any) *toolFace {
 	var face *toolFace
@@ -910,25 +1206,13 @@ func soleToolFace(tools []map[string]any) *toolFace {
 		if _, isTemp := t["__temp__"]; isTemp {
 			continue
 		}
+		f := toolFaceOf(t)
+		if f == nil {
+			return nil
+		}
 		n++
 		if n > 1 {
 			return nil
-		}
-		fn, _ := t["function"].(map[string]any)
-		if fn == nil {
-			return nil
-		}
-		name, _ := fn["name"].(string)
-		if name == "" {
-			return nil
-		}
-		f := &toolFace{name: name}
-		if ps, ok := fn["parameters"].(map[string]any); ok {
-			if props, ok2 := ps["properties"].(map[string]any); ok2 {
-				for k := range props {
-					f.props = append(f.props, k)
-				}
-			}
 		}
 		face = f
 	}
@@ -947,7 +1231,43 @@ func soleToolFace(tools []map[string]any) *toolFace {
 // 调用方显式声明了本轮工具面（收尾轮就是这样传的）⇒ 不兜底，收尾轮永远不会被认出工具调用。
 // 判据仍是「恰好一个工具」——多工具面照旧返回 nil（不猜归属，见 TestLooseToolCalls_NoFaceDoesNotGuess）。
 func promptSoleFace() *toolFace {
-	return soleToolFace(BuildToolsParam())
+	tools := BuildToolsParam()
+	if face := soleToolFace(tools); face != nil {
+		return face
+	}
+	// ★ 2026-11-04（对话工具面 = [zerg, doc_search]）：面不再唯一，但裸参数对象仍可**按参数名唯一归属**认回来。
+	// 做法：只把 zerg 的面交给匹配器 —— argsOnlyFragment / decodeArgsFragment 只认 {"command":… 开头的对象，
+	// doc_search 的 {"query":… 首键不匹配 ⇒ 不会被误认成 zerg。
+	// 前提是「别的工具都没声明 zerg 的参数名」：一旦出现同名参数（归属真有歧义）⇒ 返回 nil，
+	// 宁可不认也不误发（与「多工具面不猜」同一条纪律）。
+	var zergFace *toolFace
+	zergProps := map[string]bool{}
+	var others []*toolFace
+	for _, t := range tools {
+		f := toolFaceOf(t)
+		if f == nil {
+			continue
+		}
+		if f.name == ZergCmdToolName {
+			zergFace = f
+			for _, p := range f.props {
+				zergProps[p] = true
+			}
+			continue
+		}
+		others = append(others, f)
+	}
+	if zergFace == nil {
+		return nil
+	}
+	for _, f := range others {
+		for _, p := range f.props {
+			if zergProps[p] {
+				return nil // 参数名撞车 ⇒ 裸对象归属不可判
+			}
+		}
+	}
+	return zergFace
 }
 
 // toolCallSpan — 一个 <tool_call> 块（inner = 开闭标签之间；raw = 含标签原文，供剥离）

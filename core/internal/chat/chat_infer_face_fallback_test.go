@@ -15,13 +15,12 @@ package chat
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/agent"
+	"github.com/Mr2109/zerg-swarm/core/internal/testutil"
 )
 
 // fxGap15BareArgs — chat_20261017_161924_71a510 #667 原文（逐字取自 ~/.zerg-chat/chat.db）。
@@ -30,54 +29,41 @@ const fxGap15BareArgs = "正文判据是 zerg gate check gen-gap-ledger --check�
 // fxGap15Answer — 「真结论」轮（用来让假引擎在第 N 轮收口）。
 const fxGap15Answer = "rc=0，判据已现读；结论：仍缺。"
 
-// gap15Srv — 假引擎：按序返回 contents 里的一条（用完重复最后一条）；记下每次请求体是否带 tools。
+// gap15Srv — 假引擎：按序返回 contents 里的一条（用完重复最后一条）；请求体经 FakeBackend 留证。
+// 走 `internal/testutil.FakeBackend`（本仓唯一的可编程假引擎），不再自搓 httptest。
 type gap15Srv struct {
-	srv     *httptest.Server
-	bodies  []map[string]any
-	repeats int
+	fb *testutil.FakeBackend
 }
 
 func newGap15Srv(t *testing.T, sse bool, contents ...string) *gap15Srv {
 	t.Helper()
-	g := &gap15Srv{}
-	i := 0
-	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		var m map[string]any
-		_ = json.Unmarshal(raw, &m)
-		g.bodies = append(g.bodies, m)
-		c := contents[len(contents)-1]
-		if i < len(contents) {
-			c = contents[i]
+	replies := make([]testutil.Reply, 0, len(contents))
+	for _, c := range contents {
+		if sse {
+			replies = append(replies, testutil.ReplySSE(c))
+		} else {
+			replies = append(replies, testutil.ReplyOK(c))
 		}
-		i++
-		if !sse {
-			b, _ := json.Marshal(map[string]any{
-				"choices": []map[string]any{{
-					"message":       map[string]any{"role": "assistant", "content": c},
-					"finish_reason": "stop",
-				}},
-				"usage": map[string]any{"prompt_tokens": 10, "completion_tokens": 20},
-			})
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(b)
-			return
-		}
-		esc, _ := json.Marshal(c)
-		w.Header().Set("Content-Type", "text/event-stream")
-		var sb strings.Builder
-		sb.WriteString(`data: {"choices":[{"delta":{"role":"assistant","content":` + string(esc) + `},"finish_reason":null}]}` + "\n\n")
-		sb.WriteString("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
-		sb.WriteString("data: [DONE]\n\n")
-		_, _ = w.Write([]byte(sb.String()))
-	}))
-	t.Cleanup(g.srv.Close)
-	return g
+	}
+	return &gap15Srv{fb: testutil.NewFakeBackend(t, replies...)}
+}
+
+// url — 假引擎基址（交给 NewChatInfer）。
+func (g *gap15Srv) url() string { return g.fb.URL() }
+
+// bodies — 每次请求的 body（解析后）；与旧字段同形，断言一字未动。
+func (g *gap15Srv) bodies() []map[string]any {
+	out := make([]map[string]any, 0, g.fb.RequestCount())
+	for _, r := range g.fb.Requests() {
+		out = append(out, r.JSON)
+	}
+	return out
 }
 
 func (g *gap15Srv) bodyHasTools() []bool {
-	out := make([]bool, 0, len(g.bodies))
-	for _, b := range g.bodies {
+	bs := g.bodies()
+	out := make([]bool, 0, len(bs))
+	for _, b := range bs {
 		_, ok := b["tools"]
 		out = append(out, ok)
 	}
@@ -97,7 +83,7 @@ func TestGap15BareArgsWithoutToolsParam(t *testing.T) {
 			name = "流式"
 		}
 		g := newGap15Srv(t, sse, fxGap15BareArgs)
-		ci := NewChatInfer(g.srv.URL, "")
+		ci := NewChatInfer(g.url(), "")
 		ctx := WithSessionID(context.Background(), "gap15")
 		var res *InferResult
 		var err error
@@ -130,7 +116,7 @@ func TestGap15BareArgsWithoutToolsParam(t *testing.T) {
 // TestGap15TwoConsecutiveRoundsEachOneCall — 本单主牙：同一个提示面、连续两轮都吐裸参数对象 ⇒ 各出 1 次。
 func TestGap15TwoConsecutiveRoundsEachOneCall(t *testing.T) {
 	g := newGap15Srv(t, true, fxGap15BareArgs, fxGap15BareArgs)
-	ci := NewChatInfer(g.srv.URL, "")
+	ci := NewChatInfer(g.url(), "")
 	ctx := WithSessionID(context.Background(), "gap15")
 	msgs := gap15Msgs()
 	for round := 1; round <= 2; round++ {
@@ -153,7 +139,7 @@ func TestGap15TwoConsecutiveRoundsEachOneCall(t *testing.T) {
 func TestGap15TaggedSingleCallStillOne(t *testing.T) {
 	const tagged = "我先跑版本。\n<tool_call>\n{\"name\": \"zerg\", \"arguments\": {\"command\": \"zerg version\"}}\n</tool_call>"
 	g := newGap15Srv(t, true, tagged)
-	ci := NewChatInfer(g.srv.URL, "")
+	ci := NewChatInfer(g.url(), "")
 	res, err := ci.InferStream(context.Background(), "m", "sys", gap15Msgs(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +156,7 @@ func TestGap15TaggedSingleCallStillOne(t *testing.T) {
 // 这是收尾轮（不能再调工具）的口径：兜底不得把收尾轮的正文变成工具调用。
 func TestGap15ExplicitNoToolFaceMarker(t *testing.T) {
 	g := newGap15Srv(t, true, fxGap15BareArgs)
-	ci := NewChatInfer(g.srv.URL, "")
+	ci := NewChatInfer(g.url(), "")
 	res, err := ci.InferStream(context.Background(), "m", "sys", gap15Msgs(), nil,
 		[]map[string]any{{"__temp__": 0.0}})
 	if err != nil {
@@ -190,7 +176,7 @@ func TestGap15ExplicitNoToolFaceMarker(t *testing.T) {
 // TestGap15MultiToolFaceDoesNotGuess — 反向④：多工具面仍不猜归属（裸参数对象 0 调用）。
 func TestGap15MultiToolFaceDoesNotGuess(t *testing.T) {
 	g := newGap15Srv(t, true, fxGap15BareArgs)
-	ci := NewChatInfer(g.srv.URL, "")
+	ci := NewChatInfer(g.url(), "")
 	two := []map[string]any{ChatZergToolParam(), ChatZergToolParam()}
 	res, err := ci.InferStream(context.Background(), "m", "sys", gap15Msgs(), nil, two)
 	if err != nil {
@@ -212,4 +198,68 @@ func TestGap15BrokenFragmentNotSwallowed(t *testing.T) {
 		t.Fatalf("坏残片必须原样（含标签）交上游判坏格式，实际 %q", rest)
 	}
 	fmt.Printf("[GAP15] 坏残片：calls=%d broken=%v rest_has_tag=%v\n", len(calls), bad, strings.Contains(rest, "<tool_call>"))
+}
+
+// ── T-03：对话面固定 seed（ZERG_SEED）────────────────────────────────────────────
+//
+// 两个推理口（Infer 非流式 / InferStream 流式）都必须把 ZERG_SEED 写进请求体 —— 对话与评测
+// 用的必须是**同一把尺**，否则「对话里复现不了、评测里能复现」这种半吊子状态最难查。
+// 未设 ⇒ 请求体**不带** seed（旧行为逐字不变）；非法值 ⇒ 不带且不静默改成 0。
+func TestT03ChatSeedInRequestBody(t *testing.T) {
+	if agent.SeedEnv != "ZERG_SEED" {
+		t.Fatalf("旋钮名漂移：agent.SeedEnv=%q（对话面复用 agent.SeedFromEnv，必须同名）", agent.SeedEnv)
+	}
+	for _, sse := range []struct {
+		name string
+		sse  bool
+	}{
+		{"Infer", false},
+		{"InferStream", true},
+	} {
+		for _, tc := range []struct {
+			name string
+			env  string
+			want any // nil = 请求体不许出现 seed 键
+		}{
+			{"未设", "", nil},
+			{"seed42", "42", float64(42)},
+			{"seed0", "0", float64(0)}, // 0 是有效固定种子，不许被当成「未设」
+			{"非法abc", "abc", nil},
+			{"非法负数", "-3", nil},
+		} {
+			t.Run(sse.name+"/"+tc.name, func(t *testing.T) {
+				g := newGap15Srv(t, sse.sse, "ok")
+				ci := NewChatInfer(g.url(), "")
+				t.Setenv(agent.SeedEnv, tc.env)
+
+				ctx := WithSessionID(context.Background(), "t03")
+				var err error
+				if sse.sse {
+					_, err = ci.InferStream(ctx, "m", "sys", gap15Msgs(), nil)
+				} else {
+					_, err = ci.Infer(ctx, "m", "sys", gap15Msgs())
+				}
+				if err != nil {
+					t.Fatalf("推理失败: %v", err)
+				}
+				bs := g.bodies()
+				if len(bs) != 1 {
+					t.Fatalf("应恰好 1 次请求，实际 %d", len(bs))
+				}
+				got, has := bs[0]["seed"]
+				if tc.want == nil {
+					if has {
+						t.Fatalf("ZERG_SEED=%q ⇒ 请求体不许带 seed，实际带到 %v（旧行为被改）", tc.env, got)
+					}
+					return
+				}
+				if !has {
+					t.Fatalf("ZERG_SEED=%q ⇒ 请求体必须带 seed=%v，实际没有（固定种子没下发 = 假固定）", tc.env, tc.want)
+				}
+				if got != tc.want {
+					t.Fatalf("seed 取值错：得 %v（%T）· 想要 %v", got, got, tc.want)
+				}
+			})
+		}
+	}
 }

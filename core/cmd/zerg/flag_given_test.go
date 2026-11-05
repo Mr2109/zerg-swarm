@@ -279,17 +279,87 @@ func flagGivenPkgFiles(t *testing.T) map[string]string {
 	return out
 }
 
-// flagGivenStripLineComments —— 去掉 `//` 行注释后的正文（结构守卫要看**代码**，不看注释里提到的旧口径）。
+// flagGivenStripLineComments —— 只留**代码**正文：注释与字符串/字符字面量的内容一律抹成空格
+// （换行保留 ⇒ 行号仍对得上）。
+//
+// ★ 为什么要连字符串一起去掉（2026-11-04 · 本条曾把夹具判成回潮的假红）：
+//
+//	`check_flag_registry_parity.go` 里有**扫描器自己的夹具**（`frpSinkFixtureMain` /
+//	`frpSinkInjectJ1` 等 raw string 里的样例源码），它们的语义**要求**逐字写着
+//	`inv.kv["--desc"]`（面⑩ J1 正是靠这枚形态才判得出「值落错格」）；扫描器的报话种子串
+//	也会引用 `inv.kv[F]` 这枚形态。这些都不是**真读** —— 按整件正文扫会把它们判成口径②回潮。
+//	⇒ 判据按「代码」判：真读（`inv.kv[F]` 出现在表达式里）仍必中，注释/夹具/文案不再误报。
 func flagGivenStripLineComments(src string) string {
-	var b strings.Builder
-	for _, ln := range strings.Split(src, "\n") {
-		if i := strings.Index(ln, "//"); i >= 0 {
-			ln = ln[:i]
+	const (
+		stCode = iota
+		stLine
+		stBlock
+		stDQ
+		stRQ
+		stRaw
+	)
+	b := []byte(src)
+	st := stCode
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		switch st {
+		case stCode:
+			switch {
+			case c == '/' && i+1 < len(b) && b[i+1] == '/':
+				st, b[i], b[i+1] = stLine, ' ', ' '
+				i++
+			case c == '/' && i+1 < len(b) && b[i+1] == '*':
+				st, b[i], b[i+1] = stBlock, ' ', ' '
+				i++
+			case c == '"':
+				st, b[i] = stDQ, ' '
+			case c == '\'':
+				st, b[i] = stRQ, ' '
+			case c == '`':
+				st, b[i] = stRaw, ' '
+			}
+		case stLine:
+			if c == '\n' {
+				st = stCode
+				continue
+			}
+			b[i] = ' '
+		case stBlock:
+			if c == '*' && i+1 < len(b) && b[i+1] == '/' {
+				st, b[i], b[i+1] = stCode, ' ', ' '
+				i++
+				continue
+			}
+			if c != '\n' {
+				b[i] = ' '
+			}
+		case stDQ, stRQ:
+			if c == '\\' && i+1 < len(b) {
+				b[i] = ' '
+				if b[i+1] != '\n' {
+					b[i+1] = ' '
+				}
+				i++
+				continue
+			}
+			if (st == stDQ && c == '"') || (st == stRQ && c == '\'') {
+				st, b[i] = stCode, ' '
+				continue
+			}
+			if c != '\n' {
+				b[i] = ' '
+			}
+		case stRaw:
+			if c == '`' {
+				st, b[i] = stCode, ' '
+				continue
+			}
+			if c != '\n' {
+				b[i] = ' '
+			}
 		}
-		b.WriteString(ln)
-		b.WriteString("\n")
 	}
-	return b.String()
+	return string(b)
 }
 
 // flagGivenFuncBody —— 取 `func <name>(…) … { … }` 的体（首个列 0 的 `}` 收尾；本包这几个壳都是平体）。

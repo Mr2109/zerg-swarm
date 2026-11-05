@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -230,7 +231,7 @@ func TestRegistrySyncUsageFaceIsZeroWrite(t *testing.T) {
 	}
 }
 
-// 机器面：`--json action,face,file,line` 两动作各一行；`add_mark` 带将写的那一行，`needs_human` 无 `line` 键。
+// 机器面：`--json action,face,file,line` 两动作各一行；`add_mark` 带将写的那一行，`needs_human` 的 `line` 键**在**、值为 `null`。
 func TestRegistrySyncJSONRows(t *testing.T) {
 	// c.sh 先进标记表 ⇒ 只剩 dryrun 缺口；a.sh 两面都缺 ⇒ add_mark 1 行 + needs_human 2 行（a.sh / c.sh）。
 	root := rsFixture(t, rsHdr, nil, "scripts/a.sh", "scripts/c.sh")
@@ -259,9 +260,28 @@ func TestRegistrySyncJSONRows(t *testing.T) {
 			t.Fatalf("机器面缺 %q：\n%s", want, s)
 		}
 	}
-	// needs_human 那行**不许**有 `line` 键（缺值整键略去 · 与 API 的 omitempty 同一条铁律）。
-	if strings.Contains(s, `"face":"干跑语义","file":"scripts/c.sh","line"`) {
-		t.Fatalf("needs_human 行不该带 line 键：\n%s", s)
+	// 键集口径：每行键集**恒等于请求字段集**（`rsFields`）—— 缺值行也要带键；
+	// 在册缺值写裸 `null`（✗ 整键略去 · ✗ 落 `""`）。
+	var env struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(s), &env); err != nil {
+		t.Fatalf("机器面不是合法包封：%v\n%s", err, s)
+	}
+	if len(env.Items) != 3 {
+		t.Fatalf("items 行数 = %d（要 3 = a.sh 补行 1 ＋ a.sh 需人写 1 ＋ c.sh 需人写 1）：\n%s", len(env.Items), s)
+	}
+	for i, it := range env.Items {
+		assertSelectedKeyset(t, fmt.Sprintf("items[%d]", i), it, rsFields)
+		if it["action"] == rsActNeedsHuman {
+			if v, ok := it["line"]; !ok || v != nil {
+				t.Fatalf("needs_human 行（items[%d]）line = %#v（键必须在、值裸 null —— 没有「将写的那一行」≠ 空串）：%v", i, v, it)
+			}
+			continue
+		}
+		if ln, ok := it["line"].(string); !ok || ln == "" {
+			t.Fatalf("add_mark 行（items[%d]）line = %#v（要非空串 —— 这一行就是要写进标记表的整行）：%v", i, it["line"], it)
+		}
 	}
 }
 

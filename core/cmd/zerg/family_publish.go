@@ -46,10 +46,13 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -291,5 +294,397 @@ func publishTreeHasSelfTest(stdout, stderr io.Writer) int {
 		return exitFail
 	}
 	fmt.Fprintln(stdout, "publish tree has --self-test：成对负控全过（正控 2 + 负控 5 · 合成夹具 · 未碰真目标）")
+	return exitOK
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// `zerg publish pending` —— 线上代次 + 清单声明 ⟷ 盘上实际（缺口 `GAP-20261027-02`）
+//
+// 缺口原文：`publish` 族原有 8 条动作只有**写动作**（`run` / `mirror` / `snapshot-self-test`，前两条的
+// `--dry-run` 也只是「预演写」）⇒「现在线上发到哪一代、manifest 与仓内件是否对得上」这个问题，
+// 命令面答不了，只能人肉翻 `dist/<版本>/release/manifest.json` 再逐件 `shasum`。
+//
+// 本条的口径（写死一处，人面与机器面都读它）：
+//
+//	格      `field` / `declared` / `on_disk` 三格逐行 —— 一行只比**一件事**
+//	件      「盘上件」= 发布件目录**顶层**的 `zerg-*` 且**非** `*.sha256`（与 `pack release` 的
+//	        `prCountArtifacts` 同一条口径：清单里那 8 件制品就是这一组；`.sha256`/`checksums.txt`/
+//	        `manifest.json` 是派生件，不算「多出」）
+//	件内容  逐件 sha256 + 体积现读（真源 = `pack release` 校验段 `prVerifyManifest` 的同一组键）
+//	代次    清单 `version` ⟷ 目录名（`<版本>/release` 的 `<版本>`）；目录名不是版本号 ⇒ 明写「不比」
+//	退码    0 全对 · 1 有差异（逐项点名）· 8 清单读不到/不可解析（不猜、不出半张表）· 2 用法错
+//
+// ★ 纯只读：不写清单、不动 `release/`、不联网、不 sudo；连 `.sha256` 派生件也不重算、不覆盖。
+const pubPendingCaliber = "manifest.json 三格对拍：`field`=比的是哪一项 · `declared`=清单声明 · `on_disk`=盘上现读（盘上件 = 顶层 `zerg-*` 且非 `*.sha256`；逐件 sha256+体积）"
+
+// pubPendingFields —— `--json` 的三格（**顺序即人面三列的顺序**）。
+//
+// ★ 与 `cmdtable_publish.go` 那条登记**同一个值**，且必须写成 `[]string{…}` 字面量
+// （契约脚本的 `FIELDS_RE` 只认字面量 —— 同 `publish tree has` / `net probe` 那条纪律）。
+var pubPendingFields = []string{"field", "declared", "on_disk"}
+
+// pubPendingArtifact —— 清单里的一件制品。键名逐字沿用既有两份读取器：
+//
+//	· `dist/<版本>/release/manifest.json` 的 `name` / `sha256` / `size`（`pack_release.go:prVerifyManifest`）
+//	· 合并面清单 `publish/release/manifest.json` 的 `artifact` / `sha256` / `size`（`check_merge_signature.go:cmsArtifact`）
+//
+// 两支都不新造名字：`name` 缺就回落 `artifact`（同一件事的两个既有写法）。
+type pubPendingArtifact struct {
+	Name     string `json:"name"`
+	Artifact string `json:"artifact"`
+	SHA256   string `json:"sha256"`
+	Size     int64  `json:"size"`
+}
+
+// pubPendingManifest —— 本条只读清单的这几键（其余键照旧忽略，不据此下结论）。
+type pubPendingManifest struct {
+	Version     string               `json:"version"`
+	Tag         string               `json:"tag"`
+	Commit      string               `json:"commit"`
+	SourceSHA   string               `json:"source_sha"`
+	Dirty       bool                 `json:"dirty"`
+	BuildTime   string               `json:"build_time"`
+	GeneratedAt string               `json:"generated_at"`
+	Artifacts   []pubPendingArtifact `json:"artifacts"`
+}
+
+// pubPendingArtifactName —— 一件制品的名字：`name`（dist 清单纯量）优先，回落 `artifact`（合并面清单）。
+func pubPendingArtifactName(a pubPendingArtifact) string {
+	if s := strings.TrimSpace(a.Name); s != "" {
+		return s
+	}
+	return strings.TrimSpace(a.Artifact)
+}
+
+// pubPendingVerLess —— 两段版本号比大小（逐段数值；非数字段按字串比）。
+// 只用来在 `dist/` 里挑「版本最高的一代」，不承担任何版本语义判断。
+func pubPendingVerLess(a, b string) bool {
+	as := strings.Split(a, ".")
+	bs := strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		ai, aerr := strconv.Atoi(as[i])
+		bi, berr := strconv.Atoi(bs[i])
+		switch {
+		case aerr == nil && berr == nil:
+			if ai != bi {
+				return ai < bi
+			}
+		default:
+			if as[i] != bs[i] {
+				return as[i] < bs[i]
+			}
+		}
+	}
+	return len(as) < len(bs)
+}
+
+// pubPendingIsVersion —— 目录名像不像一代版本号（`x.y.z` 三段纯数字；不认 `v` 前缀 ——
+// 那是 tag 的形状，不是 `dist/<版本>` 的形状）。
+func pubPendingIsVersion(s string) bool {
+	segs := strings.Split(s, ".")
+	if len(segs) != 3 {
+		return false
+	}
+	for _, seg := range segs {
+		if seg == "" {
+			return false
+		}
+		if _, err := strconv.Atoi(seg); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// pubPendingReleaseDir —— 把用户给的目录归一到「含 `manifest.json` 的那一层」：
+//
+//	`<版本>/release` 与 `<版本>/release/` 同义；给 `<版本>` 也认（自动探 `release/manifest.json`）。
+func pubPendingReleaseDir(dir string) string {
+	abs := publishTreeAbs(dir)
+	if prIsFile(filepath.Join(abs, "manifest.json")) {
+		return abs
+	}
+	if prIsFile(filepath.Join(abs, "release", "manifest.json")) {
+		return filepath.Join(abs, "release")
+	}
+	return abs
+}
+
+// pubPendingDefaultRelease —— 不给目录时的缺省：仓内 `dist/` 下**版本号最高且带清单**的那一代。
+//
+// 为什么是「版本最高」而不是「mtime 最新」：代次由版本号定名（`dist/<版本>/release`），
+// mtime 会因一次重建/一次拷贝而乱序，版本号不会（同 `check-version-sources` 的口径）。
+func pubPendingDefaultRelease() (rel, why string) {
+	root := repoRoot()
+	if root == "" {
+		return "", "解析不到仓根（`ZERG_REPO` / 可执行件目录上溯 / cwd 上溯 三条路都没命中）"
+	}
+	dist := filepath.Join(root, "dist")
+	ents, err := os.ReadDir(dist)
+	if err != nil {
+		return "", fmt.Sprintf("仓根 %s 下读不到 `dist/`（%v）", root, err)
+	}
+	best := ""
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !prIsFile(filepath.Join(dist, name, "release", "manifest.json")) {
+			continue
+		}
+		if best == "" || pubPendingVerLess(best, name) {
+			best = name
+		}
+	}
+	if best == "" {
+		return "", fmt.Sprintf("%s 下没有带 `release/manifest.json` 的代次", dist)
+	}
+	return filepath.Join(dist, best, "release"), ""
+}
+
+// pubPendingDiskArtifacts —— 盘上「件面」：发布件目录**顶层**的 `zerg-*` 且非 `*.sha256`
+// （与 `pack release` 的 `prCountArtifacts` 同一条口径），返回（名字升序, 总字节, 错误）。
+func pubPendingDiskArtifacts(rel string) ([]string, int64, error) {
+	ents, err := os.ReadDir(rel)
+	if err != nil {
+		return nil, 0, err
+	}
+	names := []string{}
+	var total int64
+	for _, e := range ents {
+		name := e.Name()
+		if e.IsDir() || !strings.HasPrefix(name, "zerg-") || strings.HasSuffix(name, ".sha256") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			return nil, 0, err
+		}
+		names = append(names, name)
+		total += fi.Size()
+	}
+	sort.Strings(names)
+	return names, total, nil
+}
+
+// pubPendingSummary —— 人面头部要报的四个数（与三格行**同一次读数**：不许头部再扫一遍盘 ⇒ 头尾对不上）。
+type pubPendingSummary struct {
+	Manifest      pubPendingManifest
+	DeclaredCount int
+	DeclaredBytes int64
+	DiskCount     int
+	DiskBytes     int64
+}
+
+// pubPendingCompare —— 三格对拍的**全部**读数（纯函数式：只读盘、只返回行；不打印、不写）。
+//
+// 返回（行, 差异条数, 摘要, 错误）。错误 = 清单读不到/不可解析 ⇒ 调用方退 8、**一行都不出**。
+func pubPendingCompare(rel string) ([]map[string]string, int, pubPendingSummary, error) {
+	sum := pubPendingSummary{}
+	data, err := os.ReadFile(filepath.Join(rel, "manifest.json"))
+	if err != nil {
+		return nil, 0, sum, fmt.Errorf("读不到 `%s`：%v", filepath.Join(rel, "manifest.json"), err)
+	}
+	var m pubPendingManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, 0, sum, fmt.Errorf("`manifest.json` 非合法 JSON：%v", err)
+	}
+	if strings.TrimSpace(m.Version) == "" {
+		return nil, 0, sum, fmt.Errorf("`manifest.json` 缺 `version` 键（或为空）⇒ 无代次可报")
+	}
+	sum.Manifest = m
+	sum.DeclaredCount = len(m.Artifacts)
+
+	rows := []map[string]string{}
+	diff := 0
+	add := func(field, declared, onDisk string) {
+		rows = append(rows, map[string]string{"field": field, "declared": declared, "on_disk": onDisk})
+	}
+	// 一致 ⇒ 计 0；不一致 ⇒ 计 1 并照出这一行（三格逐行，差异就是「declared ≠ on_disk」那一行）。
+	addDiff := func(field, declared, onDisk string) {
+		add(field, declared, onDisk)
+		diff++
+	}
+
+	// ① 代次：清单 `version` ⟷ 目录名（目录名不是版本号 ⇒ 明写「不比」，不当差异）
+	dirVer := filepath.Base(rel)
+	if dirVer == "release" {
+		dirVer = filepath.Base(filepath.Dir(rel))
+	}
+	if pubPendingIsVersion(dirVer) {
+		if dirVer == strings.TrimSpace(m.Version) {
+			add("version", m.Version, dirVer)
+		} else {
+			addDiff("version", m.Version, dirVer)
+		}
+	} else {
+		add("version", m.Version, "—（目录名不是代次号 ⇒ 不比）")
+	}
+
+	// ② 盘上件面（口径见 pubPendingDiskArtifacts）
+	diskNames, diskTotal, err := pubPendingDiskArtifacts(rel)
+	if err != nil {
+		return nil, 0, sum, fmt.Errorf("读不到发布件目录 `%s`：%v", rel, err)
+	}
+	declaredTotal := int64(0)
+	for _, a := range m.Artifacts {
+		declaredTotal += a.Size
+	}
+	sum.DeclaredBytes = declaredTotal
+	sum.DiskCount = len(diskNames)
+	sum.DiskBytes = diskTotal
+	// ②a 件数
+	if len(m.Artifacts) == len(diskNames) {
+		add("artifacts", strconv.Itoa(len(m.Artifacts)), strconv.Itoa(len(diskNames)))
+	} else {
+		addDiff("artifacts", strconv.Itoa(len(m.Artifacts)), strconv.Itoa(len(diskNames)))
+	}
+	// ②a' 件名集合：件数相等但**换了件**（一缺一多）时，件数行会「看着相等」⇒ 另起一行点名两边集合，
+	// 不许把「集合变了」藏进逐件行里让人自己数。
+	declaredNames := []string{}
+	for _, a := range m.Artifacts {
+		if n := pubPendingArtifactName(a); n != "" {
+			declaredNames = append(declaredNames, n)
+		}
+	}
+	sort.Strings(declaredNames)
+	diskSorted := append([]string{}, diskNames...)
+	sort.Strings(diskSorted)
+	if strings.Join(declaredNames, "\x00") != strings.Join(diskSorted, "\x00") {
+		addDiff("artifacts[names]", strings.Join(declaredNames, ","), strings.Join(diskSorted, ","))
+	}
+	// ②b 总字节
+	if declaredTotal == diskTotal {
+		add("size", strconv.FormatInt(declaredTotal, 10), strconv.FormatInt(diskTotal, 10))
+	} else {
+		addDiff("size", strconv.FormatInt(declaredTotal, 10), strconv.FormatInt(diskTotal, 10))
+	}
+
+	// ③ 逐件：缺失 / 体积不符 / sha256 不符（**逐项点名**，field 里就带件名）
+	declared := map[string]bool{}
+	for _, a := range m.Artifacts {
+		name := pubPendingArtifactName(a)
+		if name == "" {
+			addDiff("artifacts[]", "（清单里这件没写 name/artifact）", "—")
+			continue
+		}
+		declared[name] = true
+		p := filepath.Join(rel, filepath.FromSlash(name))
+		if !prIsFile(p) {
+			addDiff("artifacts["+name+"]", strconv.FormatInt(a.Size, 10)+" 字节", "缺失")
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil && fi.Size() != a.Size {
+			addDiff("artifacts["+name+"].size", strconv.FormatInt(a.Size, 10), strconv.FormatInt(fi.Size(), 10))
+		}
+		real, err := prSHA256(p)
+		if err != nil {
+			addDiff("artifacts["+name+"].sha256", strings.ToLower(a.SHA256), "读不到")
+			continue
+		}
+		if a.SHA256 == "" {
+			addDiff("artifacts["+name+"].sha256", "（清单未写 sha256）", real)
+		} else if !strings.EqualFold(real, a.SHA256) {
+			addDiff("artifacts["+name+"].sha256", strings.ToLower(a.SHA256), real)
+		}
+	}
+
+	// ④ 多出：盘上有、清单未声明（同一件面口径）
+	for _, name := range diskNames {
+		if declared[name] {
+			continue
+		}
+		fi, err := os.Stat(filepath.Join(rel, name))
+		size := "—"
+		if err == nil {
+			size = strconv.FormatInt(fi.Size(), 10)
+		}
+		addDiff("artifacts["+name+"]", "（未声明）", size+" 字节")
+	}
+
+	return rows, diff, sum, nil
+}
+
+// cmdPublishPending —— `zerg publish pending [<发布件目录>]`：只读，三格逐行。
+func cmdPublishPending(inv *invocation, stdout, stderr io.Writer) int {
+	// ⓪ `--json` 面：三格是**读数的身份**（`field`/`declared`/`on_disk` 缺任一格，这份表就读不出
+	// 「谁」和「哪一半」）⇒ 照 `publish tree has` 的身份格纪律：缺格 ⇒ 退 2、不给结论。
+	if inv.jsonGiven {
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+		missing := []string{}
+		for _, need := range pubPendingFields {
+			if !hasFieldName(inv.fields, need) {
+				missing = append(missing, need)
+			}
+		}
+		if len(missing) > 0 {
+			inv.setErr("usage", "identity_cells_required", "三格对拍必须带 field/declared/on_disk")
+			fmt.Fprintf(stderr, "%s: 拒（退码 2 · 不给结论）：`--json` 里缺 %s\n",
+				progName, strings.Join(missing, " · "))
+			fmt.Fprintf(stderr, "%s: 理由：三格是**读数的身份**（`field`=比的是哪一项 · `declared`=清单声明 · "+
+				"`on_disk`=盘上现读），不是可选投影格 ⇒ 缺任一格出门读不出「哪一件对不上」\n", progName)
+			return exitUsage
+		}
+	}
+
+	// ① 位置参数：0 或 1 枚（多给 ⇒ 用法错，不猜「最后一个是目录」）
+	if len(inv.args) > 1 {
+		inv.setErr("usage", "too_many_args", "`publish pending` 只收 0 或 1 个发布件目录")
+		fmt.Fprintf(stderr, "%s: 用法：%s publish pending [<发布件目录>] [--json <字段>]（现读给了 %d 个位置参数）\n",
+			progName, progName, len(inv.args))
+		return exitUsage
+	}
+
+	rel := ""
+	if len(inv.args) == 1 {
+		rel = pubPendingReleaseDir(strings.TrimSpace(inv.args[0]))
+	} else {
+		var why string
+		rel, why = pubPendingDefaultRelease()
+		if rel == "" {
+			inv.setErr("blocked", "release_absent", why)
+			fmt.Fprintf(stderr, "%s: 取不到当前线上代次 —— %s ⇒ **不给结论**（退码 8 · 一行都不出）\n", progName, why)
+			fmt.Fprintf(stderr, "%s: 口径：%s\n", progName, pubPendingCaliber)
+			return exitBlocked
+		}
+	}
+	if st, err := os.Stat(rel); err != nil || !st.IsDir() {
+		inv.setErr("blocked", "release_absent", "点名的发布件目录不在盘（或不是目录）")
+		fmt.Fprintf(stderr, "%s: 发布件目录 %s 不在盘（或不是目录）⇒ **不给结论**（退码 8 · 一行都不出）\n", progName, rel)
+		fmt.Fprintf(stderr, "%s: 口径：%s\n", progName, pubPendingCaliber)
+		return exitBlocked
+	}
+
+	// ② 三格对拍：清单读不到 / 不可解析 ⇒ 8（**不出半张表** —— 与 `publish tree has` 同一条纪律）
+	rows, diff, sum, err := pubPendingCompare(rel)
+	if err != nil {
+		inv.setErr("blocked", "manifest_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: %s ⇒ **不给结论**（退码 8 · 一行都不出）\n", progName, err)
+		fmt.Fprintf(stderr, "%s: 口径：%s\n", progName, pubPendingCaliber)
+		return exitBlocked
+	}
+
+	// ③ 人面头部：代次身份 + 口径（清单自带的 tag/source_sha/dirty 只报，不参与对拍；
+	//    四个数与三格行同一次读数 ⇒ 头尾不会各说各话）
+	m := sum.Manifest
+	fmt.Fprintf(stderr, "%s: 口径 = %s\n", progName, pubPendingCaliber)
+	fmt.Fprintf(stderr, "%s: 发布件目录 = %s\n", progName, rel)
+	fmt.Fprintf(stderr, "%s: 线上代次 = %s（tag %s · source_sha %s · commit %s · dirty %t · build_time %s · generated_at %s）\n",
+		progName, m.Version, m.Tag, m.SourceSHA, m.Commit, m.Dirty, m.BuildTime, m.GeneratedAt)
+	fmt.Fprintf(stderr, "%s: 清单声明 %d 件 · 总字节 %d ⟷ 盘上 %d 件 · 总字节 %d\n",
+		progName, sum.DeclaredCount, sum.DeclaredBytes, sum.DiskCount, sum.DiskBytes)
+
+	// ④ 三格逐行：机器面走 `--json <field,declared,on_disk>`，人面同一份行
+	if rc := listCmd(inv, stdout, stderr, pubPendingFields, rows); rc != exitOK {
+		return rc
+	}
+	if diff > 0 {
+		fmt.Fprintf(stderr, "%s: ❌ 对不上 %d 项（已在上面逐项点名 · 退码 1）\n", progName, diff)
+		return exitFail
+	}
+	fmt.Fprintf(stderr, "%s: ✅ 清单声明与盘上件一致（%d 件 · 退码 0）\n", progName, sum.DeclaredCount)
 	return exitOK
 }

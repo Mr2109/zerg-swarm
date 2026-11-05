@@ -78,7 +78,7 @@ func gapQIDTestReadLines(t *testing.T, p string) []string {
 // 一行**老账**（没有 qid / qid_source 两格）—— 本单所有兼容判据的基线行。
 const gapQIDTestOldRow = `{"id":"GAP-20260926-70","fp":"fp70","symptom":"真源无 qid 字段","handmade":"现读 rows 无 qid","impact":"文档面","prio":"P2","state":"仍缺","want_family":"zerg","want_action":"gap-qid-mapping","repro_cmd":"zerg task ls","verify_cmd":"zerg gap ls --qid Q-216","found_at":"2026-09-26T02:09:50+08:00","unit":"无件(命令面)","module":"无件","unit_source":"hand"}`
 
-// TestGapQID_LegacyRowReadsWithoutError —— ① 老行：`--json qid` 收下、键不出、退码 0（**修复前这一发 rc=2**）。
+// TestGapQID_LegacyRowReadsWithoutError —— ① 老行：`--json qid` 收下、键在而值 `null`、退码 0（**修复前这一发 rc=2**）。
 func TestGapQID_LegacyRowReadsWithoutError(t *testing.T) {
 	gapQIDTestSeed(t, gapQIDTestOldRow)
 
@@ -96,9 +96,11 @@ func TestGapQID_LegacyRowReadsWithoutError(t *testing.T) {
 	if got, ok := items[0]["id"]; !ok || got != "GAP-20260926-70" {
 		t.Fatalf("id 格不对：%v（原文 %s）", items[0], out)
 	}
-	// 空值整键略去（与 API 的 omitempty 同一条铁律）⇒ 老行**不出** qid 键。
-	if _, ok := items[0]["qid"]; ok {
-		t.Fatalf("老行（无 qid 格）不许吐 qid 键（空值整键略去）：%s", out)
+	// 键集口径：键集**恒等于请求字段集** ⇒ 老行缺 qid 也要带键；在册缺值写裸 `null`
+	// （✗ 整键略去 ⇒ 键集随数据行变 · ✗ 落 `""` ⇒「没有」与「是空串」混形）。
+	assertSelectedKeyset(t, "gap ls items[0]", items[0], []string{"id", "qid"})
+	if v, ok := items[0]["qid"]; !ok || v != nil {
+		t.Fatalf("老行 qid = %#v（键必须在、值裸 null —— ✗ 空串 ✗ 0）：%s", v, out)
 	}
 
 	// 单条面同一条口径。
@@ -110,8 +112,11 @@ func TestGapQID_LegacyRowReadsWithoutError(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("gap show 应恰好 1 条：%s", out)
 	}
-	if _, ok := items[0]["qid"]; ok {
-		t.Fatalf("老行 gap show 不许吐 qid 键：%s", out)
+	assertSelectedKeyset(t, "gap show items[0]", items[0], []string{"id", "qid", "qid_source"})
+	for _, f := range []string{"qid", "qid_source"} {
+		if v, ok := items[0][f]; !ok || v != nil {
+			t.Fatalf("老行 gap show 的 %s = %#v（键必须在、值裸 null）：%s", f, v, out)
+		}
 	}
 
 	// 人面：没有号 ⇒ 不许多出「任务号」那一行（老行的人面输出逐字节不变）。

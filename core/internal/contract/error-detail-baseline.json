@@ -8,17 +8,17 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 842,
-    "literal_sites": 1714,
-    "non_literals": 15,
-    "non_literal_sites": 97,
-    "sites_total": 1811
+    "literals": 926,
+    "literal_sites": 1903,
+    "non_literals": 16,
+    "non_literal_sites": 98,
+    "sites_total": 2001
   },
   "literals": [
     {
       "value": "affected_map_unreadable",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:686"
+        "core/cmd/zerg/gate_run_partial.go:725"
       ]
     },
     {
@@ -30,85 +30,85 @@
     {
       "value": "agent_decl_absent",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:491"
+        "core/cmd/zerg/family_agent_ops.go:501"
       ]
     },
     {
       "value": "agg_flags_conflict",
       "sites": [
-        "core/cmd/zerg/family_code.go:381"
+        "core/cmd/zerg/family_code.go:517"
       ]
     },
     {
       "value": "ai_chat_bad_batch",
       "sites": [
-        "core/cmd/zerg/family_ai.go:119"
+        "core/cmd/zerg/family_ai.go:157"
       ]
     },
     {
       "value": "ai_chat_bad_json",
       "sites": [
-        "core/cmd/zerg/family_ai.go:130"
+        "core/cmd/zerg/family_ai.go:168"
       ]
     },
     {
       "value": "ai_chat_bad_timeout",
       "sites": [
-        "core/cmd/zerg/family_ai.go:84"
+        "core/cmd/zerg/family_ai.go:121"
       ]
     },
     {
       "value": "ai_chat_batch_partial",
       "sites": [
-        "core/cmd/zerg/family_ai.go:311"
+        "core/cmd/zerg/family_ai.go:464"
       ]
     },
     {
       "value": "ai_chat_failed",
       "sites": [
-        "core/cmd/zerg/family_ai.go:143"
+        "core/cmd/zerg/family_ai.go:182"
       ]
     },
     {
       "value": "ai_chat_model_unresolved",
       "sites": [
-        "core/cmd/zerg/family_ai.go:110"
+        "core/cmd/zerg/family_ai.go:148"
       ]
     },
     {
       "value": "ai_chat_needs_input",
       "sites": [
-        "core/cmd/zerg/family_ai.go:74"
+        "core/cmd/zerg/family_ai.go:110"
       ]
     },
     {
       "value": "ai_chat_no_endpoint",
       "sites": [
-        "core/cmd/zerg/family_ai.go:97"
+        "core/cmd/zerg/family_ai.go:134"
       ]
     },
     {
       "value": "ai_inject_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:931"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1033"
       ]
     },
     {
       "value": "ai_token_file_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:918"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1020"
       ]
     },
     {
       "value": "all_and_ids",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3609"
+        "core/cmd/zerg/family_gap.go:3997"
       ]
     },
     {
       "value": "allow_cross_root_no_reason",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:524"
+        "core/cmd/zerg/family_dev_edit.go:525"
       ]
     },
     {
@@ -120,7 +120,7 @@
     {
       "value": "already_registered",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:650"
+        "core/cmd/zerg/family_agent_ops.go:660"
       ]
     },
     {
@@ -134,6 +134,12 @@
       "sites": [
         "core/cmd/zerg/family_eggs_cocoons.go:1025",
         "core/cmd/zerg/family_eggs_cocoons.go:1509"
+      ]
+    },
+    {
+      "value": "anchor_not_unique",
+      "sites": [
+        "core/cmd/zerg/family_fs.go:507"
       ]
     },
     {
@@ -170,14 +176,14 @@
     {
       "value": "approval_outside",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:855"
+        "core/cmd/zerg/family_dev_edit.go:856"
       ]
     },
     {
       "value": "approval_required",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:1512",
-        "core/cmd/zerg/family_dev_edit.go:1662"
+        "core/cmd/zerg/family_dev_edit.go:1520",
+        "core/cmd/zerg/family_dev_edit.go:1670"
       ]
     },
     {
@@ -248,26 +254,30 @@
       "value": "audit_path_absent",
       "sites": [
         "core/cmd/zerg/family_audit.go:262",
-        "core/cmd/zerg/family_dev_reclaim.go:199"
+        "core/cmd/zerg/family_dev_reclaim.go:199",
+        "core/cmd/zerg/family_dev_rollback.go:323"
       ]
     },
     {
       "value": "audit_unreadable",
       "sites": [
         "core/cmd/zerg/family_audit.go:268",
-        "core/cmd/zerg/family_dev_reclaim.go:228"
+        "core/cmd/zerg/family_dev_reclaim.go:228",
+        "core/cmd/zerg/family_dev_rollback.go:331",
+        "core/cmd/zerg/family_write_receipt.go:226"
       ]
     },
     {
       "value": "audit_unwritable",
       "sites": [
         "core/cmd/zerg/family_agent_deploy.go:667",
-        "core/cmd/zerg/family_agent_ops.go:1837",
+        "core/cmd/zerg/family_agent_ops.go:1851",
         "core/cmd/zerg/family_core_restart.go:580",
         "core/cmd/zerg/family_dev.go:1004",
-        "core/cmd/zerg/family_dev_edit.go:1007",
+        "core/cmd/zerg/family_dev_edit.go:1009",
+        "core/cmd/zerg/family_dev_rollback.go:476",
         "core/cmd/zerg/family_doc.go:193",
-        "core/cmd/zerg/family_fs_tools.go:798",
+        "core/cmd/zerg/family_fs_tools.go:1268",
         "core/cmd/zerg/family_gate_reap.go:585",
         "core/cmd/zerg/family_script_inventory.go:792",
         "core/cmd/zerg/family_script_retire.go:971",
@@ -279,13 +289,14 @@
     {
       "value": "backend_unavailable",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:269",
-        "core/cmd/zerg/family_cocoon_exec.go:277",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1496",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1509",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:828",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:834",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:898"
+        "core/cmd/zerg/family_cocoon_exec.go:328",
+        "core/cmd/zerg/family_cocoon_exec.go:336",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1000",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1653",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1666",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:913",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:919",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:936"
       ]
     },
     {
@@ -303,13 +314,13 @@
     {
       "value": "backslash_pipe_not_alternation",
       "sites": [
-        "core/cmd/zerg/family_code.go:228"
+        "core/cmd/zerg/family_code.go:364"
       ]
     },
     {
       "value": "backup_failed",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:788",
+        "core/cmd/zerg/family_agent_ops.go:798",
         "core/cmd/zerg/family_core_db.go:241"
       ]
     },
@@ -324,7 +335,7 @@
       "value": "bad_action",
       "sites": [
         "core/cmd/zerg/family_core_db.go:122",
-        "core/cmd/zerg/family_egg.go:63",
+        "core/cmd/zerg/family_egg.go:64",
         "core/cmd/zerg/family_fusion.go:668",
         "core/cmd/zerg/family_model_core.go:236"
       ]
@@ -344,30 +355,32 @@
     {
       "value": "bad_arity",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:290",
-        "core/cmd/zerg/family_fs_tools.go:587",
-        "core/cmd/zerg/family_fs_tools.go:974",
+        "core/cmd/zerg/family_dev_rollback.go:296",
+        "core/cmd/zerg/family_fs_tools.go:1462",
+        "core/cmd/zerg/family_fs_tools.go:536",
+        "core/cmd/zerg/family_fs_tools.go:997",
         "core/cmd/zerg/family_web.go:41",
-        "core/cmd/zerg/family_web_fetch.go:40"
+        "core/cmd/zerg/family_web_fetch.go:40",
+        "core/cmd/zerg/family_write_receipt.go:219"
       ]
     },
     {
       "value": "bad_batch",
       "sites": [
-        "core/cmd/zerg/family_code.go:1132",
-        "core/cmd/zerg/family_code.go:1144"
+        "core/cmd/zerg/family_code.go:1273",
+        "core/cmd/zerg/family_code.go:1285"
       ]
     },
     {
       "value": "bad_by",
       "sites": [
-        "core/cmd/zerg/family_gap.go:4830"
+        "core/cmd/zerg/family_gap.go:5218"
       ]
     },
     {
       "value": "bad_cancel_outcome",
       "sites": [
-        "core/cmd/zerg/family_task.go:655"
+        "core/cmd/zerg/family_task.go:804"
       ]
     },
     {
@@ -393,41 +406,41 @@
     {
       "value": "bad_cocoon_id",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:219",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1416",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1798",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1962",
+        "core/cmd/zerg/family_cocoon_exec.go:275",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1573",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1955",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:2119",
         "core/cmd/zerg/family_cocoon_logs.go:122",
-        "core/cmd/zerg/family_cocoon_status.go:106"
+        "core/cmd/zerg/family_cocoon_status.go:115"
       ]
     },
     {
       "value": "bad_content_source",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:356",
-        "core/cmd/zerg/family_dev_edit.go:418",
-        "core/cmd/zerg/family_dev_edit.go:427",
-        "core/cmd/zerg/family_dev_edit.go:432"
+        "core/cmd/zerg/family_dev_edit.go:357",
+        "core/cmd/zerg/family_dev_edit.go:419",
+        "core/cmd/zerg/family_dev_edit.go:428",
+        "core/cmd/zerg/family_dev_edit.go:433"
       ]
     },
     {
       "value": "bad_context_n",
       "sites": [
-        "core/cmd/zerg/family_code.go:347",
-        "core/cmd/zerg/family_code.go:353"
+        "core/cmd/zerg/family_code.go:483",
+        "core/cmd/zerg/family_code.go:489"
       ]
     },
     {
       "value": "bad_ctx",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:635",
-        "core/cmd/zerg/family_code.go:838"
+        "core/cmd/zerg/family_agent_ops.go:645",
+        "core/cmd/zerg/family_code.go:979"
       ]
     },
     {
       "value": "bad_cwd",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:998"
+        "core/cmd/zerg/family_fs_tools.go:1486"
       ]
     },
     {
@@ -445,8 +458,21 @@
     {
       "value": "bad_egg_name",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1967",
-        "core/cmd/zerg/family_egg.go:758"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:2124",
+        "core/cmd/zerg/family_egg.go:1413"
+      ]
+    },
+    {
+      "value": "bad_evidence",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1647",
+        "core/cmd/zerg/family_task.go:1654"
+      ]
+    },
+    {
+      "value": "bad_expect_rc",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1664"
       ]
     },
     {
@@ -458,9 +484,19 @@
     {
       "value": "bad_file_path",
       "sites": [
-        "core/cmd/zerg/family_dev_check.go:68",
-        "core/cmd/zerg/family_dev_edit.go:443",
-        "core/cmd/zerg/family_dev_reclaim.go:140"
+        "core/cmd/zerg/family_dev_check.go:96",
+        "core/cmd/zerg/family_dev_edit.go:444",
+        "core/cmd/zerg/family_dev_reclaim.go:140",
+        "core/cmd/zerg/family_dev_rollback.go:303"
+      ]
+    },
+    {
+      "value": "bad_flag",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:540",
+        "core/cmd/zerg/family_dev_check.go:551",
+        "core/cmd/zerg/family_dev_check.go:558",
+        "core/cmd/zerg/family_dev_check.go:572"
       ]
     },
     {
@@ -474,23 +510,25 @@
         "core/cmd/zerg/family_itask.go:377",
         "core/cmd/zerg/family_repo_uncommitted.go:215",
         "core/cmd/zerg/family_sched.go:118",
-        "core/cmd/zerg/family_task.go:333",
-        "core/cmd/zerg/family_task.go:988",
-        "core/cmd/zerg/guard.go:878"
+        "core/cmd/zerg/family_task.go:1137",
+        "core/cmd/zerg/family_task.go:1261",
+        "core/cmd/zerg/family_task.go:473",
+        "core/cmd/zerg/guard.go:878",
+        "core/cmd/zerg/readonly.go:431"
       ]
     },
     {
       "value": "bad_forget_payload",
       "sites": [
-        "core/cmd/zerg/family_agent.go:1030"
+        "core/cmd/zerg/family_agent.go:1039"
       ]
     },
     {
       "value": "bad_glob",
       "sites": [
-        "core/cmd/zerg/family_code.go:1427",
-        "core/cmd/zerg/family_code.go:1814",
-        "core/cmd/zerg/family_code.go:304",
+        "core/cmd/zerg/family_code.go:1568",
+        "core/cmd/zerg/family_code.go:1955",
+        "core/cmd/zerg/family_code.go:440",
         "core/cmd/zerg/family_code_constdup.go:268",
         "core/cmd/zerg/family_reap.go:285"
       ]
@@ -498,9 +536,9 @@
     {
       "value": "bad_impact",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1636",
-        "core/cmd/zerg/family_gap.go:3165",
-        "core/cmd/zerg/family_gap.go:4862"
+        "core/cmd/zerg/family_gap.go:2015",
+        "core/cmd/zerg/family_gap.go:3553",
+        "core/cmd/zerg/family_gap.go:5250"
       ]
     },
     {
@@ -514,35 +552,40 @@
     {
       "value": "bad_json",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1028",
-        "core/cmd/zerg/family_agent_ops.go:363"
+        "core/cmd/zerg/family_agent_ops.go:1038",
+        "core/cmd/zerg/family_agent_ops.go:373"
       ]
     },
     {
       "value": "bad_kind",
       "sites": [
-        "core/cmd/zerg/family_code.go:359"
+        "core/cmd/zerg/family_code.go:495"
       ]
     },
     {
       "value": "bad_limit",
       "sites": [
-        "core/cmd/zerg/family_code.go:1436",
-        "core/cmd/zerg/family_code.go:1823",
-        "core/cmd/zerg/family_code.go:326",
+        "core/cmd/zerg/family_code.go:1577",
+        "core/cmd/zerg/family_code.go:1964",
+        "core/cmd/zerg/family_code.go:2103",
+        "core/cmd/zerg/family_code.go:2109",
+        "core/cmd/zerg/family_code.go:462",
         "core/cmd/zerg/family_find.go:110",
-        "core/cmd/zerg/family_fs_tools.go:348",
-        "core/cmd/zerg/family_gap.go:1757",
-        "core/cmd/zerg/family_gap.go:8351",
+        "core/cmd/zerg/family_fs_tools.go:598",
+        "core/cmd/zerg/family_gap.go:2142",
+        "core/cmd/zerg/family_gap.go:8739",
         "core/cmd/zerg/family_gap_reread.go:455",
         "core/cmd/zerg/family_repo.go:387",
+        "core/cmd/zerg/family_task.go:1242",
         "core/cmd/zerg/family_web.go:52"
       ]
     },
     {
       "value": "bad_line",
       "sites": [
-        "core/cmd/zerg/family_code.go:1006"
+        "core/cmd/zerg/family_code.go:1147",
+        "core/cmd/zerg/family_code.go:2311",
+        "core/cmd/zerg/family_code.go:2377"
       ]
     },
     {
@@ -554,7 +597,7 @@
     {
       "value": "bad_mem_gb",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:640"
+        "core/cmd/zerg/family_agent_ops.go:650"
       ]
     },
     {
@@ -566,7 +609,7 @@
     {
       "value": "bad_n_predict",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:963"
+        "core/cmd/zerg/family_agent_ops.go:973"
       ]
     },
     {
@@ -580,7 +623,9 @@
     {
       "value": "bad_offset",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:338"
+        "core/cmd/zerg/family_code.go:2086",
+        "core/cmd/zerg/family_code.go:2092",
+        "core/cmd/zerg/family_fs_tools.go:588"
       ]
     },
     {
@@ -616,47 +661,48 @@
     {
       "value": "bad_prio",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1631",
-        "core/cmd/zerg/family_gap.go:3173",
-        "core/cmd/zerg/family_gap.go:4857"
+        "core/cmd/zerg/family_gap.go:2010",
+        "core/cmd/zerg/family_gap.go:3561",
+        "core/cmd/zerg/family_gap.go:5245"
       ]
     },
     {
       "value": "bad_qid",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1731",
-        "core/cmd/zerg/family_gap.go:3207"
+        "core/cmd/zerg/family_gap.go:2116",
+        "core/cmd/zerg/family_gap.go:3595"
       ]
     },
     {
       "value": "bad_range",
       "sites": [
-        "core/cmd/zerg/family_code.go:1012"
+        "core/cmd/zerg/family_code.go:1153"
       ]
     },
     {
       "value": "bad_rc",
       "sites": [
-        "core/cmd/zerg/family_gap.go:6017"
+        "core/cmd/zerg/family_gap.go:6405"
       ]
     },
     {
       "value": "bad_reason",
       "sites": [
-        "core/cmd/zerg/family_task.go:562",
-        "core/cmd/zerg/family_task.go:749"
+        "core/cmd/zerg/family_task.go:711",
+        "core/cmd/zerg/family_task.go:898"
       ]
     },
     {
       "value": "bad_regex",
       "sites": [
-        "core/cmd/zerg/family_code.go:211"
+        "core/cmd/zerg/family_code.go:330",
+        "core/cmd/zerg/family_code.go:339"
       ]
     },
     {
       "value": "bad_rel_path",
       "sites": [
-        "core/cmd/zerg/family_publish.go:163"
+        "core/cmd/zerg/family_publish.go:166"
       ]
     },
     {
@@ -686,6 +732,7 @@
     {
       "value": "bad_run_regex",
       "sites": [
+        "core/cmd/zerg/family_dev_check.go:317",
         "core/cmd/zerg/family_dev_scoped.go:49"
       ]
     },
@@ -698,13 +745,13 @@
     {
       "value": "bad_sched_payload",
       "sites": [
-        "core/cmd/zerg/family_task.go:957"
+        "core/cmd/zerg/family_task.go:1106"
       ]
     },
     {
       "value": "bad_schema_major",
       "sites": [
-        "core/cmd/zerg/main.go:689"
+        "core/cmd/zerg/main.go:697"
       ]
     },
     {
@@ -720,28 +767,40 @@
       ]
     },
     {
+      "value": "bad_sha_hex",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:1011"
+      ]
+    },
+    {
+      "value": "bad_sha_len",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:1005"
+      ]
+    },
+    {
       "value": "bad_solved_kind",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1744",
-        "core/cmd/zerg/family_gap_state.go:1490"
+        "core/cmd/zerg/family_gap.go:2129",
+        "core/cmd/zerg/family_gap_state.go:1567"
       ]
     },
     {
       "value": "bad_source",
       "sites": [
-        "core/cmd/zerg/family_gap.go:5871",
-        "core/cmd/zerg/family_gap.go:5993",
-        "core/cmd/zerg/family_gap.go:6280"
+        "core/cmd/zerg/family_gap.go:6259",
+        "core/cmd/zerg/family_gap.go:6381",
+        "core/cmd/zerg/family_gap.go:6668"
       ]
     },
     {
       "value": "bad_state",
       "sites": [
         "core/cmd/zerg/family_dev.go:1060",
-        "core/cmd/zerg/family_gap.go:1625",
-        "core/cmd/zerg/family_gap.go:4851",
-        "core/cmd/zerg/family_gap_state.go:1471",
-        "core/cmd/zerg/family_gap_state.go:2994"
+        "core/cmd/zerg/family_gap.go:2004",
+        "core/cmd/zerg/family_gap.go:5239",
+        "core/cmd/zerg/family_gap_state.go:1548",
+        "core/cmd/zerg/family_gap_state.go:3071"
       ]
     },
     {
@@ -757,10 +816,19 @@
       ]
     },
     {
+      "value": "bad_tail",
+      "sites": [
+        "core/cmd/zerg/family_egg_logs.go:89"
+      ]
+    },
+    {
       "value": "bad_target",
       "sites": [
         "core/cmd/zerg/family_archive.go:137",
-        "core/cmd/zerg/family_code.go:959",
+        "core/cmd/zerg/family_code.go:1100",
+        "core/cmd/zerg/family_code.go:2294",
+        "core/cmd/zerg/family_code.go:2303",
+        "core/cmd/zerg/family_code.go:2324",
         "core/cmd/zerg/family_eggs_cocoons.go:1003",
         "core/cmd/zerg/family_eggs_cocoons.go:1453",
         "core/cmd/zerg/family_model_pull.go:85",
@@ -777,7 +845,7 @@
     {
       "value": "bad_target_range_form",
       "sites": [
-        "core/cmd/zerg/family_code.go:974"
+        "core/cmd/zerg/family_code.go:1115"
       ]
     },
     {
@@ -795,6 +863,7 @@
     {
       "value": "bad_timeout",
       "sites": [
+        "core/cmd/zerg/family_dev_check.go:333",
         "core/cmd/zerg/family_web.go:62",
         "core/cmd/zerg/family_web_fetch.go:76"
       ]
@@ -802,8 +871,8 @@
     {
       "value": "bad_top",
       "sites": [
-        "core/cmd/zerg/family_gap.go:4839",
-        "core/cmd/zerg/family_gap.go:7520"
+        "core/cmd/zerg/family_gap.go:5227",
+        "core/cmd/zerg/family_gap.go:7908"
       ]
     },
     {
@@ -829,13 +898,13 @@
     {
       "value": "bad_unit",
       "sites": [
-        "core/cmd/zerg/family_gap.go:5999"
+        "core/cmd/zerg/family_gap.go:6387"
       ]
     },
     {
       "value": "bad_unit_source",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3621"
+        "core/cmd/zerg/family_gap_state.go:3698"
       ]
     },
     {
@@ -847,26 +916,26 @@
     {
       "value": "bad_value_flag",
       "sites": [
-        "core/cmd/zerg/family_gap.go:6008"
+        "core/cmd/zerg/family_gap.go:6396"
       ]
     },
     {
       "value": "bad_wallclock",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:1028",
-        "core/cmd/zerg/main.go:772"
+        "core/cmd/zerg/family_fs_tools.go:1516",
+        "core/cmd/zerg/main.go:780"
       ]
     },
     {
       "value": "bad_want_action",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3891"
+        "core/cmd/zerg/family_gap_state.go:3968"
       ]
     },
     {
       "value": "bad_want_target",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3932"
+        "core/cmd/zerg/family_gap_state.go:4009"
       ]
     },
     {
@@ -903,25 +972,25 @@
     {
       "value": "base_replay_diverges",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:661"
+        "core/cmd/zerg/family_dev_edit.go:662"
       ]
     },
     {
       "value": "base_target_absent",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:603"
+        "core/cmd/zerg/family_dev_edit.go:604"
       ]
     },
     {
       "value": "base_unresolvable",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:609"
+        "core/cmd/zerg/family_dev_edit.go:610"
       ]
     },
     {
       "value": "base_with_from",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:438"
+        "core/cmd/zerg/family_dev_edit.go:439"
       ]
     },
     {
@@ -969,7 +1038,13 @@
     {
       "value": "batch_with_target",
       "sites": [
-        "core/cmd/zerg/family_code.go:1137"
+        "core/cmd/zerg/family_code.go:1278"
+      ]
+    },
+    {
+      "value": "big_file_skipped",
+      "sites": [
+        "core/cmd/zerg/family_code.go:161"
       ]
     },
     {
@@ -982,33 +1057,40 @@
     {
       "value": "binary_unresolved",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:1084"
+        "core/cmd/zerg/family_fs_tools.go:1572"
       ]
     },
     {
       "value": "bind_needs_two_args",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1954"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:2111"
+      ]
+    },
+    {
+      "value": "blob_absent",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:1021"
       ]
     },
     {
       "value": "boilerplate_cmd",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3242",
-        "core/cmd/zerg/family_gap.go:8845",
-        "core/cmd/zerg/family_gap.go:8875"
+        "core/cmd/zerg/family_gap.go:3630",
+        "core/cmd/zerg/family_gap.go:9233",
+        "core/cmd/zerg/family_gap.go:9263"
       ]
     },
     {
       "value": "borrow_read_only",
       "sites": [
-        "core/cmd/zerg/family_gap.go:353"
+        "core/cmd/zerg/family_gap.go:370",
+        "core/cmd/zerg/family_gap.go:740"
       ]
     },
     {
       "value": "borrow_value_bad",
       "sites": [
-        "core/cmd/zerg/family_gap.go:335"
+        "core/cmd/zerg/family_gap.go:352"
       ]
     },
     {
@@ -1133,7 +1215,13 @@
     {
       "value": "bucket_empty",
       "sites": [
-        "core/cmd/zerg/family_gap.go:4903"
+        "core/cmd/zerg/family_gap.go:5291"
+      ]
+    },
+    {
+      "value": "build_failed",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:829"
       ]
     },
     {
@@ -1171,14 +1259,14 @@
     {
       "value": "cand_not_found",
       "sites": [
-        "core/cmd/zerg/family_gap.go:6525"
+        "core/cmd/zerg/family_gap.go:6913"
       ]
     },
     {
       "value": "cand_not_pending",
       "sites": [
-        "core/cmd/zerg/family_gap.go:6750",
-        "core/cmd/zerg/family_gap.go:6898"
+        "core/cmd/zerg/family_gap.go:7138",
+        "core/cmd/zerg/family_gap.go:7286"
       ]
     },
     {
@@ -1236,74 +1324,86 @@
       ]
     },
     {
+      "value": "check_wrote",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:484"
+      ]
+    },
+    {
+      "value": "check_yes_conflict",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:413"
+      ]
+    },
+    {
       "value": "child_unreachable",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:220"
+        "core/cmd/zerg/family_agent_ops.go:230"
       ]
     },
     {
       "value": "close_needs_id",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1409"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1566"
       ]
     },
     {
       "value": "closed_conflict",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8111"
+        "core/cmd/zerg/family_gap.go:8499"
       ]
     },
     {
       "value": "cocoon_already_gone",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1427"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1584"
       ]
     },
     {
       "value": "cocoon_closed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1985"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:2142"
       ]
     },
     {
       "value": "cocoon_dir_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:891"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:993"
       ]
     },
     {
       "value": "cocoon_not_found",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:243",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1431",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1806",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1976",
+        "core/cmd/zerg/family_cocoon_exec.go:299",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1588",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1963",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:2133",
         "core/cmd/zerg/family_cocoon_logs.go:128",
-        "core/cmd/zerg/family_cocoon_status.go:113"
+        "core/cmd/zerg/family_cocoon_status.go:122"
       ]
     },
     {
       "value": "cocoon_not_running",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:252"
+        "core/cmd/zerg/family_cocoon_exec.go:308"
       ]
     },
     {
       "value": "command_not_absolute",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:65"
+        "core/cmd/zerg/family_cocoon_exec.go:66"
       ]
     },
     {
       "value": "command_not_allowed",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:982"
+        "core/cmd/zerg/family_fs_tools.go:1470"
       ]
     },
     {
       "value": "command_not_whitelisted",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:99"
+        "core/cmd/zerg/family_cocoon_exec.go:100"
       ]
     },
     {
@@ -1382,25 +1482,26 @@
       "value": "confirm_mismatch",
       "sites": [
         "core/cmd/zerg/family_agent_deploy.go:632",
-        "core/cmd/zerg/family_agent_ops.go:1806",
+        "core/cmd/zerg/family_agent_ops.go:1820",
         "core/cmd/zerg/family_build.go:478",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1475",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1632",
         "core/cmd/zerg/family_config.go:1227",
         "core/cmd/zerg/family_config.go:1409",
         "core/cmd/zerg/family_config.go:1628",
         "core/cmd/zerg/family_config.go:565",
         "core/cmd/zerg/family_core_db.go:314",
         "core/cmd/zerg/family_core_restart.go:526",
-        "core/cmd/zerg/family_dev_edit.go:1456",
-        "core/cmd/zerg/family_dev_edit.go:877",
+        "core/cmd/zerg/family_dev_edit.go:1464",
+        "core/cmd/zerg/family_dev_edit.go:878",
         "core/cmd/zerg/family_dev_reclaim.go:204",
-        "core/cmd/zerg/family_egg.go:416",
+        "core/cmd/zerg/family_egg.go:1071",
         "core/cmd/zerg/family_gate_check.go:1290",
         "core/cmd/zerg/family_impact.go:145",
         "core/cmd/zerg/family_publish_run.go:248",
         "core/cmd/zerg/family_sched.go:46",
-        "core/cmd/zerg/family_task.go:591",
-        "core/cmd/zerg/family_task.go:783",
+        "core/cmd/zerg/family_task.go:1688",
+        "core/cmd/zerg/family_task.go:740",
+        "core/cmd/zerg/family_task.go:932",
         "core/cmd/zerg/guard.go:154",
         "core/cmd/zerg/guard.go:476",
         "core/cmd/zerg/ui_start.go:901"
@@ -1410,7 +1511,7 @@
       "value": "confirm_required",
       "sites": [
         "core/cmd/zerg/family_agent_deploy.go:623",
-        "core/cmd/zerg/family_agent_ops.go:1797",
+        "core/cmd/zerg/family_agent_ops.go:1811",
         "core/cmd/zerg/family_approve.go:563",
         "core/cmd/zerg/family_approve.go:891",
         "core/cmd/zerg/family_build.go:470",
@@ -1420,10 +1521,10 @@
         "core/cmd/zerg/family_config.go:558",
         "core/cmd/zerg/family_core_db.go:304",
         "core/cmd/zerg/family_core_restart.go:516",
-        "core/cmd/zerg/family_egg.go:406",
+        "core/cmd/zerg/family_egg.go:1061",
         "core/cmd/zerg/family_gate_check.go:1280",
         "core/cmd/zerg/family_publish_run.go:239",
-        "core/cmd/zerg/family_task.go:774",
+        "core/cmd/zerg/family_task.go:923",
         "core/cmd/zerg/guard.go:144",
         "core/cmd/zerg/guard.go:466",
         "core/cmd/zerg/ui_start.go:892"
@@ -1432,19 +1533,37 @@
     {
       "value": "conflicting_face",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:567"
+        "core/cmd/zerg/family_agent_ops.go:577"
+      ]
+    },
+    {
+      "value": "content_file_unreadable",
+      "sites": [
+        "core/cmd/zerg/family_fs_tools.go:1179"
       ]
     },
     {
       "value": "content_source",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:619"
+        "core/cmd/zerg/family_fs_tools.go:1031"
+      ]
+    },
+    {
+      "value": "content_unavailable",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:384"
       ]
     },
     {
       "value": "content_unreadable",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:623"
+        "core/cmd/zerg/family_dev_edit.go:624"
+      ]
+    },
+    {
+      "value": "content_unverified",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:393"
       ]
     },
     {
@@ -1475,13 +1594,20 @@
     {
       "value": "core_module_absent",
       "sites": [
-        "core/cmd/zerg/family_dev_check.go:81"
+        "core/cmd/zerg/family_dev_check.go:109",
+        "core/cmd/zerg/family_dev_check.go:713"
+      ]
+    },
+    {
+      "value": "core_running",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1788"
       ]
     },
     {
       "value": "core_unreadable",
       "sites": [
-        "core/cmd/zerg/readonly.go:843"
+        "core/cmd/zerg/readonly.go:1003"
       ]
     },
     {
@@ -1519,6 +1645,12 @@
       ]
     },
     {
+      "value": "cross_session",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:351"
+      ]
+    },
+    {
       "value": "ctx_id_illegal",
       "sites": [
         "core/cmd/zerg/family_context.go:135"
@@ -1534,14 +1666,14 @@
       "value": "cwd_absent",
       "sites": [
         "core/cmd/zerg/family_find.go:58",
-        "core/cmd/zerg/family_fs_tools.go:1013"
+        "core/cmd/zerg/family_fs_tools.go:1501"
       ]
     },
     {
       "value": "cwd_outside_repo",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:1007",
-        "core/cmd/zerg/family_fs_tools.go:1018"
+        "core/cmd/zerg/family_fs_tools.go:1495",
+        "core/cmd/zerg/family_fs_tools.go:1506"
       ]
     },
     {
@@ -1559,13 +1691,13 @@
     {
       "value": "dash_dash_value_arity",
       "sites": [
-        "core/cmd/zerg/family_gap.go:2978"
+        "core/cmd/zerg/family_gap.go:3366"
       ]
     },
     {
       "value": "day_not_reconciled",
       "sites": [
-        "core/cmd/zerg/family_gap.go:5093"
+        "core/cmd/zerg/family_gap.go:5481"
       ]
     },
     {
@@ -1618,6 +1750,12 @@
       ]
     },
     {
+      "value": "depends_on_dangling",
+      "sites": [
+        "core/cmd/zerg/family_task.go:452"
+      ]
+    },
+    {
       "value": "desc_multiline",
       "sites": [
         "core/cmd/zerg/family_skill.go:501",
@@ -1633,7 +1771,7 @@
     {
       "value": "destroy_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1563"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1720"
       ]
     },
     {
@@ -1643,9 +1781,19 @@
       ]
     },
     {
+      "value": "dev_op_failed",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:579",
+        "core/cmd/zerg/family_dev_check.go:599",
+        "core/cmd/zerg/family_dev_check.go:603",
+        "core/cmd/zerg/family_dev_check.go:614",
+        "core/cmd/zerg/family_dev_check.go:621"
+      ]
+    },
+    {
       "value": "dial_failed",
       "sites": [
-        "core/cmd/zerg/family_agent.go:1011",
+        "core/cmd/zerg/family_agent.go:1020",
         "core/cmd/zerg/family_config.go:799",
         "core/cmd/zerg/family_h.go:446",
         "core/cmd/zerg/family_itask.go:150",
@@ -1653,10 +1801,10 @@
         "core/cmd/zerg/family_itask.go:419",
         "core/cmd/zerg/family_model_core.go:222",
         "core/cmd/zerg/family_model_core.go:301",
-        "core/cmd/zerg/family_task.go:374",
-        "core/cmd/zerg/family_task.go:618",
-        "core/cmd/zerg/family_task.go:809",
-        "core/cmd/zerg/family_task.go:936",
+        "core/cmd/zerg/family_task.go:1085",
+        "core/cmd/zerg/family_task.go:523",
+        "core/cmd/zerg/family_task.go:767",
+        "core/cmd/zerg/family_task.go:958",
         "core/cmd/zerg/wall.go:204"
       ]
     },
@@ -1676,6 +1824,12 @@
       "value": "diff_out_write_failed",
       "sites": [
         "core/cmd/zerg/family_gap_diff.go:462"
+      ]
+    },
+    {
+      "value": "disk_changed",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:368"
       ]
     },
     {
@@ -1716,6 +1870,12 @@
       ]
     },
     {
+      "value": "dryrun_with_yes",
+      "sites": [
+        "core/cmd/zerg/family_work_tmp.go:455"
+      ]
+    },
+    {
       "value": "duplicate_entry",
       "sites": [
         "core/cmd/zerg/family_config.go:456"
@@ -1736,13 +1896,14 @@
     {
       "value": "egg_absent",
       "sites": [
-        "core/cmd/zerg/family_egg.go:169"
+        "core/cmd/zerg/family_egg.go:1968",
+        "core/cmd/zerg/family_egg.go:722"
       ]
     },
     {
       "value": "egg_broken",
       "sites": [
-        "core/cmd/zerg/family_egg.go:781"
+        "core/cmd/zerg/family_egg.go:1436"
       ]
     },
     {
@@ -1783,9 +1944,21 @@
       ]
     },
     {
+      "value": "empty_anchor",
+      "sites": [
+        "core/cmd/zerg/family_fs.go:500"
+      ]
+    },
+    {
       "value": "empty_denominator",
       "sites": [
         "core/cmd/zerg/family_audit.go:283"
+      ]
+    },
+    {
+      "value": "empty_egg_id",
+      "sites": [
+        "core/cmd/zerg/family_egg_logs.go:69"
       ]
     },
     {
@@ -1804,7 +1977,7 @@
     {
       "value": "empty_payload",
       "sites": [
-        "core/cmd/zerg/family_task.go:46"
+        "core/cmd/zerg/family_task.go:50"
       ]
     },
     {
@@ -1844,28 +2017,34 @@
       ]
     },
     {
+      "value": "encode_failed",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1822"
+      ]
+    },
+    {
       "value": "engine_ambiguous",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1250"
+        "core/cmd/zerg/family_agent_ops.go:1264"
       ]
     },
     {
       "value": "engine_bin_unknown",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:708"
+        "core/cmd/zerg/family_agent_ops.go:718"
       ]
     },
     {
       "value": "engine_port_unknown",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1181"
+        "core/cmd/zerg/family_agent_ops.go:1195"
       ]
     },
     {
       "value": "engine_unreachable",
       "sites": [
         "core/cmd/zerg/family_agent.go:877",
-        "core/cmd/zerg/family_agent_ops.go:1008",
+        "core/cmd/zerg/family_agent_ops.go:1018",
         "core/cmd/zerg/family_model_record.go:527"
       ]
     },
@@ -1890,7 +2069,7 @@
     {
       "value": "eval_run_all_repo_root_absent",
       "sites": [
-        "core/cmd/zerg/eval_run_all.go:114"
+        "core/cmd/zerg/eval_run_all.go:154"
       ]
     },
     {
@@ -1900,9 +2079,21 @@
       ]
     },
     {
+      "value": "evidence_not_anchored",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1768"
+      ]
+    },
+    {
       "value": "evidence_not_in_ledger",
       "sites": [
         "core/cmd/zerg/family_dev.go:360"
+      ]
+    },
+    {
+      "value": "evidence_rc_mismatch",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1671"
       ]
     },
     {
@@ -1934,9 +2125,9 @@
       "value": "exec_failed",
       "sites": [
         "core/cmd/zerg/family_calib.go:260",
-        "core/cmd/zerg/family_cocoon_exec.go:289",
+        "core/cmd/zerg/family_cocoon_exec.go:348",
         "core/cmd/zerg/family_eval.go:354",
-        "core/cmd/zerg/family_fs_tools.go:1120"
+        "core/cmd/zerg/family_fs_tools.go:1608"
       ]
     },
     {
@@ -1948,13 +2139,13 @@
     {
       "value": "expand_failed",
       "sites": [
-        "core/cmd/zerg/family_egg.go:562"
+        "core/cmd/zerg/family_egg.go:1217"
       ]
     },
     {
       "value": "expose_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:985"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1142"
       ]
     },
     {
@@ -1963,7 +2154,8 @@
         "core/cmd/zerg/family_context.go:53",
         "core/cmd/zerg/family_dev.go:1181",
         "core/cmd/zerg/family_dev.go:206",
-        "core/cmd/zerg/family_dev_check.go:49",
+        "core/cmd/zerg/family_dev_check.go:58",
+        "core/cmd/zerg/family_dev_check.go:986",
         "core/cmd/zerg/family_gate_baseline.go:101",
         "core/cmd/zerg/family_gate_four_states.go:99",
         "core/cmd/zerg/family_gate_progress.go:611",
@@ -1991,7 +2183,7 @@
     {
       "value": "face_required",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:571",
+        "core/cmd/zerg/family_agent_ops.go:581",
         "core/cmd/zerg/family_lsface.go:126"
       ]
     },
@@ -2023,46 +2215,50 @@
       "value": "file_absent",
       "sites": [
         "core/cmd/zerg/family_code.go:1041",
-        "core/cmd/zerg/family_code.go:900",
-        "core/cmd/zerg/family_fs_tools.go:312",
-        "core/cmd/zerg/family_fs_tools.go:700"
+        "core/cmd/zerg/family_code.go:1182",
+        "core/cmd/zerg/family_code.go:2159",
+        "core/cmd/zerg/family_code.go:2351",
+        "core/cmd/zerg/family_fs_tools.go:1130",
+        "core/cmd/zerg/family_fs_tools.go:562"
       ]
     },
     {
       "value": "file_not_declared",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:562",
+        "core/cmd/zerg/family_dev_edit.go:563",
         "core/cmd/zerg/family_dev_reclaim.go:183"
       ]
     },
     {
       "value": "file_not_in_repo",
       "sites": [
-        "core/cmd/zerg/family_gap.go:2267",
-        "core/cmd/zerg/family_gap.go:8397"
+        "core/cmd/zerg/family_gap.go:2655",
+        "core/cmd/zerg/family_gap.go:8785"
       ]
     },
     {
       "value": "file_outside_core_module",
       "sites": [
-        "core/cmd/zerg/family_dev_check.go:116"
+        "core/cmd/zerg/family_dev_check.go:144"
       ]
     },
     {
       "value": "file_outside_repo",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:481",
-        "core/cmd/zerg/family_dev_edit.go:486",
-        "core/cmd/zerg/family_fs_tools.go:204"
+        "core/cmd/zerg/family_dev_edit.go:482",
+        "core/cmd/zerg/family_dev_edit.go:487",
+        "core/cmd/zerg/family_fs_tools.go:206"
       ]
     },
     {
       "value": "file_unreadable",
       "sites": [
         "core/cmd/zerg/family_code.go:1052",
-        "core/cmd/zerg/family_code.go:911",
-        "core/cmd/zerg/family_fs_tools.go:323",
-        "core/cmd/zerg/family_fs_tools.go:687",
+        "core/cmd/zerg/family_code.go:1193",
+        "core/cmd/zerg/family_code.go:2170",
+        "core/cmd/zerg/family_code.go:2362",
+        "core/cmd/zerg/family_fs_tools.go:1109",
+        "core/cmd/zerg/family_fs_tools.go:573",
         "core/cmd/zerg/family_registry_sync.go:294"
       ]
     },
@@ -2112,7 +2308,7 @@
         "core/cmd/zerg/family_model_pull.go:130",
         "core/cmd/zerg/family_model_put.go:148",
         "core/cmd/zerg/family_model_verify.go:328",
-        "core/cmd/zerg/readonly.go:876"
+        "core/cmd/zerg/readonly.go:1036"
       ]
     },
     {
@@ -2160,7 +2356,7 @@
     {
       "value": "gap_fp_conflict",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3371"
+        "core/cmd/zerg/family_gap.go:3759"
       ]
     },
     {
@@ -2244,7 +2440,7 @@
       "sites": [
         "core/cmd/zerg/family_gate_run_step.go:188",
         "core/cmd/zerg/family_gate_run_step.go:588",
-        "core/cmd/zerg/family_gate_run_step.go:900"
+        "core/cmd/zerg/family_gate_run_step.go:926"
       ]
     },
     {
@@ -2258,14 +2454,14 @@
     {
       "value": "gate_running_readonly",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:563"
+        "core/cmd/zerg/family_fs_tools.go:895"
       ]
     },
     {
       "value": "gate_runs_unreadable",
       "sites": [
         "core/cmd/zerg/family_gate_results.go:164",
-        "core/cmd/zerg/gate_run_partial.go:664"
+        "core/cmd/zerg/gate_run_partial.go:703"
       ]
     },
     {
@@ -2283,7 +2479,7 @@
         "core/cmd/zerg/family_gate_run_dry.go:59",
         "core/cmd/zerg/family_gate_run_step.go:128",
         "core/cmd/zerg/family_gate_run_step.go:553",
-        "core/cmd/zerg/family_gate_run_step.go:855",
+        "core/cmd/zerg/family_gate_run_step.go:881",
         "core/cmd/zerg/family_gate_show.go:89"
       ]
     },
@@ -2292,7 +2488,7 @@
       "sites": [
         "core/cmd/zerg/family_gate_seal_verify.go:157",
         "core/cmd/zerg/gate_freshness.go:711",
-        "core/cmd/zerg/gate_run_partial.go:651"
+        "core/cmd/zerg/gate_run_partial.go:690"
       ]
     },
     {
@@ -2305,8 +2501,8 @@
     {
       "value": "gc_failed",
       "sites": [
-        "core/cmd/zerg/family_egg.go:381",
-        "core/cmd/zerg/family_egg.go:435"
+        "core/cmd/zerg/family_egg.go:1036",
+        "core/cmd/zerg/family_egg.go:1090"
       ]
     },
     {
@@ -2326,7 +2522,7 @@
       "value": "git_diff_failed",
       "sites": [
         "core/cmd/zerg/family_code_diff.go:55",
-        "core/cmd/zerg/family_task.go:156"
+        "core/cmd/zerg/family_task.go:160"
       ]
     },
     {
@@ -2336,7 +2532,7 @@
         "core/cmd/zerg/family_repo_commit.go:1838",
         "core/cmd/zerg/family_repo_commit.go:235",
         "core/cmd/zerg/family_repo_commit.go:268",
-        "core/cmd/zerg/family_task.go:89"
+        "core/cmd/zerg/family_task.go:93"
       ]
     },
     {
@@ -2344,7 +2540,7 @@
       "sites": [
         "core/cmd/zerg/family_repo.go:165",
         "core/cmd/zerg/family_repo.go:288",
-        "core/cmd/zerg/family_task.go:141"
+        "core/cmd/zerg/family_task.go:145"
       ]
     },
     {
@@ -2353,7 +2549,7 @@
         "core/cmd/zerg/family_audit.go:211",
         "core/cmd/zerg/family_repo.go:169",
         "core/cmd/zerg/family_repo.go:292",
-        "core/cmd/zerg/family_task.go:146"
+        "core/cmd/zerg/family_task.go:150"
       ]
     },
     {
@@ -2363,14 +2559,14 @@
         "core/cmd/zerg/family_repo.go:155",
         "core/cmd/zerg/family_repo.go:276",
         "core/cmd/zerg/family_repo_uncommitted.go:230",
-        "core/cmd/zerg/family_task.go:132"
+        "core/cmd/zerg/family_task.go:136"
       ]
     },
     {
       "value": "git_unavailable",
       "sites": [
-        "core/cmd/zerg/family_code.go:1697",
-        "core/cmd/zerg/family_code.go:1703",
+        "core/cmd/zerg/family_code.go:1838",
+        "core/cmd/zerg/family_code.go:1844",
         "core/cmd/zerg/family_code_diff.go:51"
       ]
     },
@@ -2385,20 +2581,33 @@
     {
       "value": "go_absent",
       "sites": [
+        "core/cmd/zerg/family_dev_check.go:365",
         "core/cmd/zerg/family_dev_scoped.go:85"
+      ]
+    },
+    {
+      "value": "go_test_not_started",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:386"
       ]
     },
     {
       "value": "grep_empty",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1720",
-        "core/cmd/zerg/family_gap.go:4892"
+        "core/cmd/zerg/family_gap.go:2105",
+        "core/cmd/zerg/family_gap.go:5280"
       ]
     },
     {
       "value": "host_not_declared",
       "sites": [
         "core/cmd/zerg/family_config.go:449"
+      ]
+    },
+    {
+      "value": "hours_bad",
+      "sites": [
+        "core/cmd/zerg/family_work_tmp.go:361"
       ]
     },
     {
@@ -2410,14 +2619,15 @@
     {
       "value": "id_alloc_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:849"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:951"
       ]
     },
     {
       "value": "identity_cells_required",
       "sites": [
         "core/cmd/zerg/family_ci.go:182",
-        "core/cmd/zerg/family_publish.go:145",
+        "core/cmd/zerg/family_publish.go:148",
+        "core/cmd/zerg/family_publish.go:624",
         "core/cmd/zerg/family_publish_set.go:441"
       ]
     },
@@ -2436,7 +2646,7 @@
     {
       "value": "impact_hook_block",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:867"
+        "core/cmd/zerg/family_dev_edit.go:868"
       ]
     },
     {
@@ -2482,7 +2692,7 @@
     {
       "value": "inspect_needs_id",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1791"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1948"
       ]
     },
     {
@@ -2500,42 +2710,115 @@
       ]
     },
     {
+      "value": "job_cmd_write_failed",
+      "sites": [
+        "core/cmd/zerg/family_job.go:47"
+      ]
+    },
+    {
+      "value": "job_dir_create_failed",
+      "sites": [
+        "core/cmd/zerg/family_job.go:37"
+      ]
+    },
+    {
+      "value": "job_log_open_failed",
+      "sites": [
+        "core/cmd/zerg/family_job.go:54"
+      ]
+    },
+    {
+      "value": "job_missing_command",
+      "sites": [
+        "core/cmd/zerg/family_job.go:25"
+      ]
+    },
+    {
+      "value": "job_missing_id",
+      "sites": [
+        "core/cmd/zerg/family_job.go:135",
+        "core/cmd/zerg/family_job.go:93"
+      ]
+    },
+    {
+      "value": "job_pid_write_failed",
+      "sites": [
+        "core/cmd/zerg/family_job.go:75"
+      ]
+    },
+    {
+      "value": "job_result_not_finished",
+      "sites": [
+        "core/cmd/zerg/family_job.go:143"
+      ]
+    },
+    {
+      "value": "job_result_read_failed",
+      "sites": [
+        "core/cmd/zerg/family_job.go:160"
+      ]
+    },
+    {
+      "value": "job_spawn_failed",
+      "sites": [
+        "core/cmd/zerg/family_job.go:68"
+      ]
+    },
+    {
+      "value": "job_unknown_bad_pid",
+      "sites": [
+        "core/cmd/zerg/family_job.go:112"
+      ]
+    },
+    {
+      "value": "job_unknown_gone",
+      "sites": [
+        "core/cmd/zerg/family_job.go:122"
+      ]
+    },
+    {
+      "value": "job_unknown_no_pid",
+      "sites": [
+        "core/cmd/zerg/family_job.go:107"
+      ]
+    },
+    {
       "value": "json_fields_required",
       "sites": [
         "core/cmd/zerg/family_config.go:300",
-        "core/cmd/zerg/family_gap.go:1618",
-        "core/cmd/zerg/family_gap.go:2372",
-        "core/cmd/zerg/family_gap.go:2587",
-        "core/cmd/zerg/family_gap.go:3136",
-        "core/cmd/zerg/family_gap.go:3596",
-        "core/cmd/zerg/family_gap.go:4158",
-        "core/cmd/zerg/family_gap.go:4819",
-        "core/cmd/zerg/family_gap.go:5864",
-        "core/cmd/zerg/family_gap.go:5969",
-        "core/cmd/zerg/family_gap.go:6270",
-        "core/cmd/zerg/family_gap.go:6652",
-        "core/cmd/zerg/family_gap.go:6864",
-        "core/cmd/zerg/family_gap.go:6984",
-        "core/cmd/zerg/family_gap.go:7193",
-        "core/cmd/zerg/family_gap.go:7495",
-        "core/cmd/zerg/family_gap.go:7961",
-        "core/cmd/zerg/family_gap.go:8060",
-        "core/cmd/zerg/family_gap.go:8325",
-        "core/cmd/zerg/family_gap.go:8652",
-        "core/cmd/zerg/family_gap.go:8814",
+        "core/cmd/zerg/family_gap.go:1997",
+        "core/cmd/zerg/family_gap.go:2760",
+        "core/cmd/zerg/family_gap.go:2975",
+        "core/cmd/zerg/family_gap.go:3524",
+        "core/cmd/zerg/family_gap.go:3984",
+        "core/cmd/zerg/family_gap.go:4546",
+        "core/cmd/zerg/family_gap.go:5207",
+        "core/cmd/zerg/family_gap.go:6252",
+        "core/cmd/zerg/family_gap.go:6357",
+        "core/cmd/zerg/family_gap.go:6658",
+        "core/cmd/zerg/family_gap.go:7040",
+        "core/cmd/zerg/family_gap.go:7252",
+        "core/cmd/zerg/family_gap.go:7372",
+        "core/cmd/zerg/family_gap.go:7581",
+        "core/cmd/zerg/family_gap.go:7883",
+        "core/cmd/zerg/family_gap.go:8349",
+        "core/cmd/zerg/family_gap.go:8448",
+        "core/cmd/zerg/family_gap.go:8713",
+        "core/cmd/zerg/family_gap.go:9040",
+        "core/cmd/zerg/family_gap.go:9202",
         "core/cmd/zerg/family_gap_diff.go:407",
         "core/cmd/zerg/family_gap_export.go:59",
         "core/cmd/zerg/family_gap_reread.go:430",
-        "core/cmd/zerg/family_gap_state.go:1451",
-        "core/cmd/zerg/family_gap_state.go:1798",
-        "core/cmd/zerg/family_gap_state.go:2390",
-        "core/cmd/zerg/family_gap_state.go:2674",
-        "core/cmd/zerg/family_gap_state.go:2981",
-        "core/cmd/zerg/family_gap_state.go:3324",
-        "core/cmd/zerg/family_gap_state.go:3595",
-        "core/cmd/zerg/family_gap_state.go:3857",
+        "core/cmd/zerg/family_gap_state.go:1528",
+        "core/cmd/zerg/family_gap_state.go:1875",
+        "core/cmd/zerg/family_gap_state.go:2467",
+        "core/cmd/zerg/family_gap_state.go:2751",
+        "core/cmd/zerg/family_gap_state.go:3058",
+        "core/cmd/zerg/family_gap_state.go:3401",
+        "core/cmd/zerg/family_gap_state.go:3672",
+        "core/cmd/zerg/family_gap_state.go:3934",
         "core/cmd/zerg/family_repo_uncommitted.go:787",
-        "core/cmd/zerg/main.go:2660"
+        "core/cmd/zerg/main.go:2698"
       ]
     },
     {
@@ -2545,15 +2828,21 @@
       ]
     },
     {
+      "value": "json_not_supported_in_test_mode",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:268"
+      ]
+    },
+    {
       "value": "judge_cmd_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1516"
+        "core/cmd/zerg/family_gap_state.go:1593"
       ]
     },
     {
       "value": "judge_cmd_only_for_premise",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1521"
+        "core/cmd/zerg/family_gap_state.go:1598"
       ]
     },
     {
@@ -2577,23 +2866,30 @@
     {
       "value": "land_failed",
       "sites": [
-        "core/cmd/zerg/family_egg.go:800"
+        "core/cmd/zerg/family_egg.go:1455"
       ]
     },
     {
       "value": "land_open_failed",
       "sites": [
-        "core/cmd/zerg/family_egg.go:793"
+        "core/cmd/zerg/family_egg.go:1448"
+      ]
+    },
+    {
+      "value": "ledger_absent",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:465"
       ]
     },
     {
       "value": "ledger_out_of_range",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1673",
-        "core/cmd/zerg/family_gap.go:2418",
-        "core/cmd/zerg/family_gap.go:2510",
-        "core/cmd/zerg/family_gap.go:4944",
-        "core/cmd/zerg/family_gap.go:7538"
+        "core/cmd/zerg/family_gap.go:2057",
+        "core/cmd/zerg/family_gap.go:2806",
+        "core/cmd/zerg/family_gap.go:2898",
+        "core/cmd/zerg/family_gap.go:5332",
+        "core/cmd/zerg/family_gap.go:760",
+        "core/cmd/zerg/family_gap.go:7926"
       ]
     },
     {
@@ -2611,9 +2907,11 @@
     {
       "value": "ledger_unreadable",
       "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:459",
         "core/cmd/zerg/family_script_inventory.go:730",
         "core/cmd/zerg/family_script_inventory.go:878",
-        "core/cmd/zerg/family_script_retire.go:822"
+        "core/cmd/zerg/family_script_retire.go:822",
+        "core/cmd/zerg/family_task.go:1705"
       ]
     },
     {
@@ -2625,13 +2923,14 @@
     {
       "value": "line_out_of_range",
       "sites": [
-        "core/cmd/zerg/family_code.go:1068"
+        "core/cmd/zerg/family_code.go:1209",
+        "core/cmd/zerg/family_code.go:2192"
       ]
     },
     {
       "value": "list_empty",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3026"
+        "core/cmd/zerg/family_gap_state.go:3103"
       ]
     },
     {
@@ -2643,16 +2942,16 @@
     {
       "value": "list_unreadable",
       "sites": [
-        "core/cmd/zerg/family_code.go:1589",
-        "core/cmd/zerg/family_code.go:1595",
-        "core/cmd/zerg/family_gap_state.go:3020"
+        "core/cmd/zerg/family_code.go:1730",
+        "core/cmd/zerg/family_code.go:1736",
+        "core/cmd/zerg/family_gap_state.go:3097"
       ]
     },
     {
       "value": "live_read_cmd",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3251",
-        "core/cmd/zerg/family_gap.go:8852"
+        "core/cmd/zerg/family_gap.go:3639",
+        "core/cmd/zerg/family_gap.go:9240"
       ]
     },
     {
@@ -2723,13 +3022,13 @@
       "value": "logs_route_absent",
       "sites": [
         "core/cmd/zerg/family_model_core.go:294",
-        "core/cmd/zerg/family_task.go:201"
+        "core/cmd/zerg/family_task.go:205"
       ]
     },
     {
       "value": "logs_unreadable",
       "sites": [
-        "core/cmd/zerg/family_task.go:207"
+        "core/cmd/zerg/family_task.go:211"
       ]
     },
     {
@@ -2747,6 +3046,12 @@
       ]
     },
     {
+      "value": "machine_not_found",
+      "sites": [
+        "core/cmd/zerg/family_egg_logs.go:115"
+      ]
+    },
+    {
       "value": "machine_required",
       "sites": [
         "core/cmd/zerg/family_route.go:215"
@@ -2759,9 +3064,33 @@
       ]
     },
     {
+      "value": "manifest_unreadable",
+      "sites": [
+        "core/cmd/zerg/family_publish.go:664"
+      ]
+    },
+    {
       "value": "manifests_unreadable",
       "sites": [
         "core/cmd/zerg/family_model_record.go:762"
+      ]
+    },
+    {
+      "value": "map_empty",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:444"
+      ]
+    },
+    {
+      "value": "map_shape_bad",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:432"
+      ]
+    },
+    {
+      "value": "map_unreadable",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:426"
       ]
     },
     {
@@ -2801,26 +3130,29 @@
     {
       "value": "meta_read_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:247",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1043",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1435",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1656",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1810",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1980"
+        "core/cmd/zerg/family_cocoon_exec.go:303",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1200",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1592",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1813",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1967",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:2137"
       ]
     },
     {
       "value": "meta_write_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1060",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1065",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1483",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1632",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1649",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1992",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:872",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:877",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:882"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1072",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1079",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1085",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1217",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1222",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1640",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1789",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1806",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:2149",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:974",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:979",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:984"
       ]
     },
     {
@@ -2846,33 +3178,42 @@
     {
       "value": "missing_by",
       "sites": [
-        "core/cmd/zerg/family_approve.go:719"
+        "core/cmd/zerg/family_approve.go:719",
+        "core/cmd/zerg/family_egg.go:1556"
       ]
     },
     {
       "value": "missing_desc",
       "sites": [
-        "core/cmd/zerg/family_task.go:340"
+        "core/cmd/zerg/family_task.go:480"
       ]
     },
     {
       "value": "missing_egg",
       "sites": [
-        "core/cmd/zerg/family_egg.go:752",
-        "core/cmd/zerg/family_egg.go:844"
+        "core/cmd/zerg/family_egg.go:1407",
+        "core/cmd/zerg/family_egg.go:1554"
       ]
     },
     {
       "value": "missing_egg_id",
       "sites": [
-        "core/cmd/zerg/family_dev.go:2409"
+        "core/cmd/zerg/family_dev.go:2409",
+        "core/cmd/zerg/family_egg_logs.go:52"
+      ]
+    },
+    {
+      "value": "missing_evidence",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1640"
       ]
     },
     {
       "value": "missing_file",
       "sites": [
         "core/cmd/zerg/family_agent_deploy.go:583",
-        "core/cmd/zerg/family_dev_edit.go:413",
+        "core/cmd/zerg/family_dev_check.go:993",
+        "core/cmd/zerg/family_dev_edit.go:414",
         "core/cmd/zerg/family_dev_reclaim.go:135",
         "core/cmd/zerg/family_repo_commit.go:125"
       ]
@@ -2882,7 +3223,7 @@
       "sites": [
         "core/cmd/zerg/family_agent_workers.go:323",
         "core/cmd/zerg/family_agent_workers.go:466",
-        "core/cmd/zerg/family_gap.go:8687",
+        "core/cmd/zerg/family_gap.go:9075",
         "core/cmd/zerg/family_itask.go:227",
         "core/cmd/zerg/family_receipt.go:112",
         "core/cmd/zerg/guard.go:872"
@@ -2895,9 +3236,15 @@
       ]
     },
     {
+      "value": "missing_flags",
+      "sites": [
+        "core/cmd/zerg/family_fs.go:465"
+      ]
+    },
+    {
       "value": "missing_func",
       "sites": [
-        "core/cmd/zerg/family_code.go:1390"
+        "core/cmd/zerg/family_code.go:1531"
       ]
     },
     {
@@ -2909,19 +3256,25 @@
     {
       "value": "missing_git_args",
       "sites": [
-        "core/cmd/zerg/family_code.go:1670"
+        "core/cmd/zerg/family_code.go:1811"
       ]
     },
     {
       "value": "missing_lists",
       "sites": [
-        "core/cmd/zerg/family_code.go:1552"
+        "core/cmd/zerg/family_code.go:1693"
       ]
     },
     {
       "value": "missing_logdir",
       "sites": [
         "core/cmd/zerg/family_trace.go:120"
+      ]
+    },
+    {
+      "value": "missing_machine",
+      "sites": [
+        "core/cmd/zerg/family_egg_logs.go:79"
       ]
     },
     {
@@ -2939,20 +3292,23 @@
     {
       "value": "missing_path",
       "sites": [
-        "core/cmd/zerg/family_code.go:1780",
-        "core/cmd/zerg/family_code_constdup.go:226"
+        "core/cmd/zerg/family_code.go:1921",
+        "core/cmd/zerg/family_code.go:2077",
+        "core/cmd/zerg/family_code_constdup.go:226",
+        "core/cmd/zerg/family_egg.go:1558"
       ]
     },
     {
       "value": "missing_pattern",
       "sites": [
-        "core/cmd/zerg/family_code.go:203",
+        "core/cmd/zerg/family_code.go:313",
         "core/cmd/zerg/family_find.go:38"
       ]
     },
     {
       "value": "missing_pkg",
       "sites": [
+        "core/cmd/zerg/family_dev_check.go:282",
         "core/cmd/zerg/family_dev_scoped.go:41"
       ]
     },
@@ -2965,15 +3321,15 @@
     {
       "value": "missing_proposal",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:407",
+        "core/cmd/zerg/family_dev_edit.go:408",
         "core/cmd/zerg/family_dev_reclaim.go:129"
       ]
     },
     {
       "value": "missing_reason",
       "sites": [
-        "core/cmd/zerg/family_task.go:556",
-        "core/cmd/zerg/family_task.go:743"
+        "core/cmd/zerg/family_task.go:705",
+        "core/cmd/zerg/family_task.go:892"
       ]
     },
     {
@@ -2985,29 +3341,29 @@
     {
       "value": "missing_required",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3157",
-        "core/cmd/zerg/family_gap.go:5983",
-        "core/cmd/zerg/family_gap.go:7508",
-        "core/cmd/zerg/family_gap.go:8071",
-        "core/cmd/zerg/family_gap.go:8827",
-        "core/cmd/zerg/family_gap.go:8839",
-        "core/cmd/zerg/family_gap_state.go:1464",
-        "core/cmd/zerg/family_gap_state.go:1478",
-        "core/cmd/zerg/family_gap_state.go:1829",
-        "core/cmd/zerg/family_gap_state.go:1835",
-        "core/cmd/zerg/family_gap_state.go:2411",
-        "core/cmd/zerg/family_gap_state.go:2687",
-        "core/cmd/zerg/family_gap_state.go:2987",
-        "core/cmd/zerg/family_gap_state.go:3608",
-        "core/cmd/zerg/family_gap_state.go:3627",
-        "core/cmd/zerg/family_gap_state.go:3883",
-        "core/cmd/zerg/family_gap_state.go:3897"
+        "core/cmd/zerg/family_gap.go:3545",
+        "core/cmd/zerg/family_gap.go:6371",
+        "core/cmd/zerg/family_gap.go:7896",
+        "core/cmd/zerg/family_gap.go:8459",
+        "core/cmd/zerg/family_gap.go:9215",
+        "core/cmd/zerg/family_gap.go:9227",
+        "core/cmd/zerg/family_gap_state.go:1541",
+        "core/cmd/zerg/family_gap_state.go:1555",
+        "core/cmd/zerg/family_gap_state.go:1906",
+        "core/cmd/zerg/family_gap_state.go:1912",
+        "core/cmd/zerg/family_gap_state.go:2488",
+        "core/cmd/zerg/family_gap_state.go:2764",
+        "core/cmd/zerg/family_gap_state.go:3064",
+        "core/cmd/zerg/family_gap_state.go:3685",
+        "core/cmd/zerg/family_gap_state.go:3704",
+        "core/cmd/zerg/family_gap_state.go:3960",
+        "core/cmd/zerg/family_gap_state.go:3974"
       ]
     },
     {
       "value": "missing_required_flag",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:627",
+        "core/cmd/zerg/family_agent_ops.go:637",
         "core/cmd/zerg/family_approve.go:478",
         "core/cmd/zerg/family_approve.go:864",
         "core/cmd/zerg/family_dev.go:309",
@@ -3025,6 +3381,12 @@
       "value": "missing_round",
       "sites": [
         "core/cmd/zerg/family_receipt.go:186"
+      ]
+    },
+    {
+      "value": "missing_sha",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:999"
       ]
     },
     {
@@ -3051,14 +3413,14 @@
         "core/cmd/zerg/family_gate_explain.go:100",
         "core/cmd/zerg/family_gate_find.go:90",
         "core/cmd/zerg/family_gate_run_step.go:118",
-        "core/cmd/zerg/family_gate_run_step.go:847",
+        "core/cmd/zerg/family_gate_run_step.go:873",
         "core/cmd/zerg/family_gate_show.go:67"
       ]
     },
     {
       "value": "missing_syntax_flag",
       "sites": [
-        "core/cmd/zerg/family_dev_check.go:55"
+        "core/cmd/zerg/family_dev_check.go:74"
       ]
     },
     {
@@ -3070,24 +3432,25 @@
         "core/cmd/zerg/family_agent.go:511",
         "core/cmd/zerg/family_agent.go:661",
         "core/cmd/zerg/family_agent.go:851",
-        "core/cmd/zerg/family_agent.go:966",
-        "core/cmd/zerg/family_agent.go:977",
+        "core/cmd/zerg/family_agent.go:975",
+        "core/cmd/zerg/family_agent.go:986",
         "core/cmd/zerg/family_agent_bootstrap.go:282",
         "core/cmd/zerg/family_agent_deploy.go:569",
-        "core/cmd/zerg/family_agent_ops.go:1767",
-        "core/cmd/zerg/family_agent_ops.go:293",
-        "core/cmd/zerg/family_agent_ops.go:545",
-        "core/cmd/zerg/family_agent_ops.go:950",
+        "core/cmd/zerg/family_agent_ops.go:1781",
+        "core/cmd/zerg/family_agent_ops.go:303",
+        "core/cmd/zerg/family_agent_ops.go:555",
+        "core/cmd/zerg/family_agent_ops.go:960",
         "core/cmd/zerg/family_agent_workers.go:315",
         "core/cmd/zerg/family_approve.go:284",
         "core/cmd/zerg/family_archive.go:131",
         "core/cmd/zerg/family_archive.go:231",
         "core/cmd/zerg/family_archive.go:457",
-        "core/cmd/zerg/family_code.go:828",
+        "core/cmd/zerg/family_code.go:2291",
+        "core/cmd/zerg/family_code.go:969",
         "core/cmd/zerg/family_code_diff.go:25",
         "core/cmd/zerg/family_dev.go:1088",
         "core/cmd/zerg/family_dev.go:1176",
-        "core/cmd/zerg/family_dev_check.go:62",
+        "core/cmd/zerg/family_dev_check.go:90",
         "core/cmd/zerg/family_eggs_cocoons.go:1437",
         "core/cmd/zerg/family_eggs_cocoons.go:998",
         "core/cmd/zerg/family_fusion.go:707",
@@ -3102,12 +3465,13 @@
         "core/cmd/zerg/family_publish_run.go:151",
         "core/cmd/zerg/family_sched.go:112",
         "core/cmd/zerg/family_script_retire.go:785",
-        "core/cmd/zerg/family_task.go:104",
-        "core/cmd/zerg/family_task.go:184",
-        "core/cmd/zerg/family_task.go:548",
-        "core/cmd/zerg/family_task.go:72",
-        "core/cmd/zerg/family_task.go:734",
-        "core/cmd/zerg/family_task.go:982",
+        "core/cmd/zerg/family_task.go:108",
+        "core/cmd/zerg/family_task.go:1131",
+        "core/cmd/zerg/family_task.go:1626",
+        "core/cmd/zerg/family_task.go:188",
+        "core/cmd/zerg/family_task.go:697",
+        "core/cmd/zerg/family_task.go:76",
+        "core/cmd/zerg/family_task.go:883",
         "core/cmd/zerg/guard.go:1001",
         "core/cmd/zerg/guard.go:533",
         "core/cmd/zerg/guard.go:695",
@@ -3142,7 +3506,8 @@
     {
       "value": "mkdir_failed",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:1032"
+        "core/cmd/zerg/family_dev_edit.go:1034",
+        "core/cmd/zerg/family_fs_tools.go:1246"
       ]
     },
     {
@@ -3167,7 +3532,7 @@
     {
       "value": "model_not_loaded",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1239"
+        "core/cmd/zerg/family_agent_ops.go:1253"
       ]
     },
     {
@@ -3179,14 +3544,21 @@
     {
       "value": "module_dir_absent",
       "sites": [
+        "core/cmd/zerg/family_dev_check.go:353",
         "core/cmd/zerg/family_dev_scoped.go:80"
       ]
     },
     {
       "value": "module_empty",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1715",
-        "core/cmd/zerg/family_gap.go:4878"
+        "core/cmd/zerg/family_gap.go:2100",
+        "core/cmd/zerg/family_gap.go:5266"
+      ]
+    },
+    {
+      "value": "module_file_absent",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:358"
       ]
     },
     {
@@ -3217,13 +3589,13 @@
     {
       "value": "narrow_not_in_shape",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8331"
+        "core/cmd/zerg/family_gap.go:8719"
       ]
     },
     {
       "value": "need_one_file",
       "sites": [
-        "core/cmd/zerg/family_publish.go:156"
+        "core/cmd/zerg/family_publish.go:159"
       ]
     },
     {
@@ -3241,19 +3613,25 @@
     {
       "value": "need_tree_flag",
       "sites": [
-        "core/cmd/zerg/family_publish.go:180"
+        "core/cmd/zerg/family_publish.go:183"
       ]
     },
     {
       "value": "need_yes",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:234"
+        "core/cmd/zerg/family_cocoon_exec.go:290"
       ]
     },
     {
       "value": "net_source_unreadable",
       "sites": [
         "core/cmd/zerg/family_net.go:179"
+      ]
+    },
+    {
+      "value": "new_file_no_rollback",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:376"
       ]
     },
     {
@@ -3283,13 +3661,19 @@
     {
       "value": "no_conclusion",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3681"
+        "core/cmd/zerg/family_gap.go:4069"
       ]
     },
     {
       "value": "no_deploy_fixture",
       "sites": [
         "core/cmd/zerg/family_agent_bootstrap.go:301"
+      ]
+    },
+    {
+      "value": "no_edit_record",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:337"
       ]
     },
     {
@@ -3325,18 +3709,17 @@
     {
       "value": "no_match",
       "sites": [
-        "core/cmd/zerg/family_code.go:1515",
-        "core/cmd/zerg/family_code.go:1911",
-        "core/cmd/zerg/family_code.go:619",
-        "core/cmd/zerg/family_code.go:657",
+        "core/cmd/zerg/family_code.go:1656",
+        "core/cmd/zerg/family_code.go:167",
+        "core/cmd/zerg/family_code.go:2052",
         "core/cmd/zerg/family_find.go:199",
-        "core/cmd/zerg/family_gap.go:1896",
-        "core/cmd/zerg/family_gap.go:5040",
-        "core/cmd/zerg/family_gap.go:5293",
-        "core/cmd/zerg/family_gap.go:5907",
-        "core/cmd/zerg/family_gap.go:6337",
-        "core/cmd/zerg/family_gap.go:7276",
-        "core/cmd/zerg/family_gap.go:7603"
+        "core/cmd/zerg/family_gap.go:2284",
+        "core/cmd/zerg/family_gap.go:5428",
+        "core/cmd/zerg/family_gap.go:5681",
+        "core/cmd/zerg/family_gap.go:6295",
+        "core/cmd/zerg/family_gap.go:6725",
+        "core/cmd/zerg/family_gap.go:7664",
+        "core/cmd/zerg/family_gap.go:7991"
       ]
     },
     {
@@ -3368,7 +3751,7 @@
     {
       "value": "no_positional_args",
       "sites": [
-        "core/cmd/zerg/family_gap.go:4164"
+        "core/cmd/zerg/family_gap.go:4552"
       ]
     },
     {
@@ -3380,7 +3763,7 @@
     {
       "value": "no_receipt_dir",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8702",
+        "core/cmd/zerg/family_gap.go:9090",
         "core/cmd/zerg/family_receipt.go:140"
       ]
     },
@@ -3422,8 +3805,8 @@
     {
       "value": "no_such_model",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1231",
-        "core/cmd/zerg/family_agent_ops.go:681",
+        "core/cmd/zerg/family_agent_ops.go:1245",
+        "core/cmd/zerg/family_agent_ops.go:691",
         "core/cmd/zerg/family_eggs_cocoons.go:1490",
         "core/cmd/zerg/family_fusion.go:271"
       ]
@@ -3437,7 +3820,7 @@
     {
       "value": "no_verify_forbidden",
       "sites": [
-        "core/cmd/zerg/main.go:322"
+        "core/cmd/zerg/main.go:324"
       ]
     },
     {
@@ -3461,7 +3844,8 @@
         "core/cmd/zerg/family_repo_commit.go:1402",
         "core/cmd/zerg/family_repo_commit.go:152",
         "core/cmd/zerg/family_repo_commit.go:1815",
-        "core/cmd/zerg/family_task.go:125"
+        "core/cmd/zerg/family_repo_doctor.go:151",
+        "core/cmd/zerg/family_task.go:129"
       ]
     },
     {
@@ -3487,7 +3871,7 @@
     {
       "value": "not_go_file",
       "sites": [
-        "core/cmd/zerg/family_dev_check.go:105"
+        "core/cmd/zerg/family_dev_check.go:133"
       ]
     },
     {
@@ -3502,8 +3886,10 @@
       "value": "not_text",
       "sites": [
         "core/cmd/zerg/family_code.go:1057",
-        "core/cmd/zerg/family_code.go:916",
-        "core/cmd/zerg/family_fs_tools.go:328"
+        "core/cmd/zerg/family_code.go:1198",
+        "core/cmd/zerg/family_code.go:2175",
+        "core/cmd/zerg/family_code.go:2367",
+        "core/cmd/zerg/family_fs_tools.go:578"
       ]
     },
     {
@@ -3515,19 +3901,19 @@
     {
       "value": "note_already_voided",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2096"
+        "core/cmd/zerg/family_gap_state.go:2173"
       ]
     },
     {
       "value": "note_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3226"
+        "core/cmd/zerg/family_gap.go:3614"
       ]
     },
     {
       "value": "note_mutated",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2043"
+        "core/cmd/zerg/family_gap_state.go:2120"
       ]
     },
     {
@@ -3545,7 +3931,7 @@
     {
       "value": "occupies_conflict",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2491"
+        "core/cmd/zerg/family_gap_state.go:2568"
       ]
     },
     {
@@ -3563,7 +3949,7 @@
     {
       "value": "open_needs_dir",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:616"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:692"
       ]
     },
     {
@@ -3576,14 +3962,14 @@
     {
       "value": "orchestrate_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:969"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1126"
       ]
     },
     {
       "value": "order_missing_section",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2417",
-        "core/cmd/zerg/family_gap_state.go:2459"
+        "core/cmd/zerg/family_gap_state.go:2494",
+        "core/cmd/zerg/family_gap_state.go:2536"
       ]
     },
     {
@@ -3670,49 +4056,49 @@
       "value": "outdir_unwritable",
       "sites": [
         "core/cmd/zerg/family_gate_run_step.go:174",
-        "core/cmd/zerg/family_gate_run_step.go:888"
+        "core/cmd/zerg/family_gate_run_step.go:914"
       ]
     },
     {
-      "value": "parent_absent",
+      "value": "parent_not_dir",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:666"
+        "core/cmd/zerg/family_fs_tools.go:1088"
       ]
     },
     {
       "value": "partial_baseline_absent",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:669"
+        "core/cmd/zerg/gate_run_partial.go:708"
       ]
     },
     {
       "value": "partial_baseline_invalid",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:677"
+        "core/cmd/zerg/gate_run_partial.go:716"
       ]
     },
     {
       "value": "partial_flag_overlap",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:642"
+        "core/cmd/zerg/gate_run_partial.go:681"
       ]
     },
     {
       "value": "partial_map_drift",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:691"
+        "core/cmd/zerg/gate_run_partial.go:730"
       ]
     },
     {
       "value": "partial_outdir_unwritable",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:761"
+        "core/cmd/zerg/gate_run_partial.go:800"
       ]
     },
     {
       "value": "partial_seal_undecidable",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:743"
+        "core/cmd/zerg/gate_run_partial.go:782"
       ]
     },
     {
@@ -3751,9 +4137,9 @@
     {
       "value": "path_not_dir",
       "sites": [
-        "core/cmd/zerg/family_code.go:1419",
-        "core/cmd/zerg/family_code.go:1807",
-        "core/cmd/zerg/family_code.go:278",
+        "core/cmd/zerg/family_code.go:1560",
+        "core/cmd/zerg/family_code.go:1948",
+        "core/cmd/zerg/family_code.go:414",
         "core/cmd/zerg/family_code_constdup.go:243",
         "core/cmd/zerg/family_code_constdup.go:261"
       ]
@@ -3763,26 +4149,38 @@
       "sites": [
         "core/cmd/zerg/family_code.go:1028",
         "core/cmd/zerg/family_code.go:1034",
-        "core/cmd/zerg/family_code.go:1413",
-        "core/cmd/zerg/family_code.go:1577",
-        "core/cmd/zerg/family_code.go:1583",
-        "core/cmd/zerg/family_code.go:1801",
-        "core/cmd/zerg/family_code.go:267",
-        "core/cmd/zerg/family_code.go:887",
-        "core/cmd/zerg/family_code.go:893",
+        "core/cmd/zerg/family_code.go:1169",
+        "core/cmd/zerg/family_code.go:1175",
+        "core/cmd/zerg/family_code.go:1554",
+        "core/cmd/zerg/family_code.go:1718",
+        "core/cmd/zerg/family_code.go:1724",
+        "core/cmd/zerg/family_code.go:1942",
+        "core/cmd/zerg/family_code.go:2146",
+        "core/cmd/zerg/family_code.go:2152",
+        "core/cmd/zerg/family_code.go:2331",
+        "core/cmd/zerg/family_code.go:2338",
+        "core/cmd/zerg/family_code.go:2344",
+        "core/cmd/zerg/family_code.go:403",
         "core/cmd/zerg/family_code_constdup.go:255",
         "core/cmd/zerg/family_code_diff.go:40",
-        "core/cmd/zerg/family_fs_tools.go:230",
-        "core/cmd/zerg/family_fs_tools.go:236",
-        "core/cmd/zerg/family_fs_tools.go:672",
+        "core/cmd/zerg/family_fs_tools.go:1082",
+        "core/cmd/zerg/family_fs_tools.go:1094",
+        "core/cmd/zerg/family_fs_tools.go:464",
+        "core/cmd/zerg/family_fs_tools.go:474",
         "core/cmd/zerg/family_impact.go:374"
       ]
     },
     {
       "value": "path_required",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:185",
-        "core/cmd/zerg/family_fs_tools.go:220"
+        "core/cmd/zerg/family_fs_tools.go:187",
+        "core/cmd/zerg/family_fs_tools.go:417"
+      ]
+    },
+    {
+      "value": "path_system_dir",
+      "sites": [
+        "core/cmd/zerg/family_fs_tools.go:444"
       ]
     },
     {
@@ -3812,6 +4210,12 @@
       ]
     },
     {
+      "value": "pkg_out_of_whitelist",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:292"
+      ]
+    },
+    {
       "value": "pkg_prefix_unknown",
       "sites": [
         "core/cmd/zerg/family_dev_scoped.go:73"
@@ -3832,16 +4236,16 @@
     {
       "value": "plugin_run_failed",
       "sites": [
-        "core/cmd/zerg/plugin.go:243"
+        "core/cmd/zerg/plugin.go:248"
       ]
     },
     {
       "value": "pool_unwritable",
       "sites": [
-        "core/cmd/zerg/family_gap.go:6136",
-        "core/cmd/zerg/family_gap.go:6415",
-        "core/cmd/zerg/family_gap.go:6836",
-        "core/cmd/zerg/family_gap.go:6947"
+        "core/cmd/zerg/family_gap.go:6524",
+        "core/cmd/zerg/family_gap.go:6803",
+        "core/cmd/zerg/family_gap.go:7224",
+        "core/cmd/zerg/family_gap.go:7335"
       ]
     },
     {
@@ -3853,7 +4257,13 @@
     {
       "value": "port_still_open",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1590"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1747"
+      ]
+    },
+    {
+      "value": "positional_arity_undeclared",
+      "sites": [
+        "core/cmd/zerg/posarity.go:252"
       ]
     },
     {
@@ -3894,7 +4304,7 @@
     {
       "value": "precheck_rejected",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3039"
+        "core/cmd/zerg/family_gap_state.go:3116"
       ]
     },
     {
@@ -3912,7 +4322,7 @@
     {
       "value": "premise_evidence_missing",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1543"
+        "core/cmd/zerg/family_gap_state.go:1620"
       ]
     },
     {
@@ -3932,7 +4342,7 @@
     {
       "value": "proposal_audit_root_mismatch",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:535"
+        "core/cmd/zerg/family_dev_edit.go:536"
       ]
     },
     {
@@ -3941,14 +4351,14 @@
         "core/cmd/zerg/family_dev.go:1163",
         "core/cmd/zerg/family_dev.go:1237",
         "core/cmd/zerg/family_dev.go:939",
-        "core/cmd/zerg/family_dev_edit.go:556",
+        "core/cmd/zerg/family_dev_edit.go:557",
         "core/cmd/zerg/family_dev_reclaim.go:172"
       ]
     },
     {
       "value": "proposal_not_open",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:569",
+        "core/cmd/zerg/family_dev_edit.go:570",
         "core/cmd/zerg/family_dev_reclaim.go:177"
       ]
     },
@@ -4016,13 +4426,13 @@
     {
       "value": "purge_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1695"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1852"
       ]
     },
     {
       "value": "purge_needs_confirm",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1469"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1626"
       ]
     },
     {
@@ -4032,45 +4442,53 @@
       ]
     },
     {
+      "value": "qid_conflict",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:510"
+      ]
+    },
+    {
       "value": "qid_empty",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1726"
+        "core/cmd/zerg/family_gap.go:2111"
       ]
     },
     {
       "value": "qid_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3202"
+        "core/cmd/zerg/family_gap.go:3590"
       ]
     },
     {
       "value": "qid_not_in_shape",
       "sites": [
-        "core/cmd/zerg/family_gap.go:6726"
+        "core/cmd/zerg/family_gap.go:7114"
       ]
     },
     {
       "value": "qid_occupied",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3382"
+        "core/cmd/zerg/family_gap.go:3770"
       ]
     },
     {
       "value": "qid_source_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3197"
+        "core/cmd/zerg/family_gap.go:3585"
       ]
     },
     {
       "value": "qid_source_without_qid",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3213"
+        "core/cmd/zerg/family_gap.go:3601"
       ]
     },
     {
       "value": "read_target_failed",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:588"
+        "core/cmd/zerg/family_dev_edit.go:589",
+        "core/cmd/zerg/family_task.go:1254",
+        "core/cmd/zerg/readonly.go:487"
       ]
     },
     {
@@ -4083,28 +4501,31 @@
     {
       "value": "readback_failed",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8962",
-        "core/cmd/zerg/family_gap_state.go:2554",
-        "core/cmd/zerg/family_gap_state.go:2772",
-        "core/cmd/zerg/family_gap_state.go:3740",
-        "core/cmd/zerg/family_gap_state.go:3997",
+        "core/cmd/zerg/family_gap.go:9350",
+        "core/cmd/zerg/family_gap_state.go:2631",
+        "core/cmd/zerg/family_gap_state.go:2849",
+        "core/cmd/zerg/family_gap_state.go:3817",
+        "core/cmd/zerg/family_gap_state.go:4074",
         "core/cmd/zerg/family_model_pull.go:204",
-        "core/cmd/zerg/family_model_put.go:239"
+        "core/cmd/zerg/family_model_put.go:239",
+        "core/cmd/zerg/family_task.go:1835"
       ]
     },
     {
       "value": "readback_mismatch",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:868",
-        "core/cmd/zerg/family_fs_tools.go:827",
-        "core/cmd/zerg/family_gap.go:8968",
-        "core/cmd/zerg/family_gap_state.go:2560",
-        "core/cmd/zerg/family_gap_state.go:2566",
-        "core/cmd/zerg/family_gap_state.go:2778",
-        "core/cmd/zerg/family_gap_state.go:3746",
-        "core/cmd/zerg/family_gap_state.go:4004",
+        "core/cmd/zerg/family_agent_ops.go:878",
+        "core/cmd/zerg/family_dev_rollback.go:457",
+        "core/cmd/zerg/family_fs_tools.go:1297",
+        "core/cmd/zerg/family_gap.go:9356",
+        "core/cmd/zerg/family_gap_state.go:2637",
+        "core/cmd/zerg/family_gap_state.go:2643",
+        "core/cmd/zerg/family_gap_state.go:2855",
+        "core/cmd/zerg/family_gap_state.go:3823",
+        "core/cmd/zerg/family_gap_state.go:4081",
         "core/cmd/zerg/family_script_inventory.go:813",
-        "core/cmd/zerg/family_script_retire.go:989"
+        "core/cmd/zerg/family_script_retire.go:989",
+        "core/cmd/zerg/family_task.go:1842"
       ]
     },
     {
@@ -4117,21 +4538,21 @@
     {
       "value": "readiness_failed",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1885",
+        "core/cmd/zerg/family_agent_ops.go:1899",
         "core/cmd/zerg/family_core_restart.go:640"
       ]
     },
     {
       "value": "readiness_unjudgeable",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1881",
+        "core/cmd/zerg/family_agent_ops.go:1895",
         "core/cmd/zerg/family_core_restart.go:635"
       ]
     },
     {
       "value": "reap_refused",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1534"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1691"
       ]
     },
     {
@@ -4143,21 +4564,21 @@
     {
       "value": "receipt_bad_reading",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8664"
+        "core/cmd/zerg/family_gap.go:9052"
       ]
     },
     {
       "value": "receipt_dir_create_failed",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8707",
+        "core/cmd/zerg/family_gap.go:9095",
         "core/cmd/zerg/family_receipt.go:145"
       ]
     },
     {
       "value": "receipt_missing_field",
       "sites": [
-        "core/cmd/zerg/family_gap.go:7993",
-        "core/cmd/zerg/family_gap.go:8100"
+        "core/cmd/zerg/family_gap.go:8381",
+        "core/cmd/zerg/family_gap.go:8488"
       ]
     },
     {
@@ -4184,22 +4605,22 @@
     {
       "value": "receipt_unreadable",
       "sites": [
-        "core/cmd/zerg/family_gap.go:7972",
-        "core/cmd/zerg/family_gap.go:8088"
+        "core/cmd/zerg/family_gap.go:8360",
+        "core/cmd/zerg/family_gap.go:8476"
       ]
     },
     {
       "value": "receipt_write_failed",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8723",
+        "core/cmd/zerg/family_gap.go:9111",
         "core/cmd/zerg/family_receipt.go:152"
       ]
     },
     {
       "value": "receipt_wrong_family",
       "sites": [
-        "core/cmd/zerg/family_gap.go:7980",
-        "core/cmd/zerg/family_gap.go:8094"
+        "core/cmd/zerg/family_gap.go:8368",
+        "core/cmd/zerg/family_gap.go:8482"
       ]
     },
     {
@@ -4241,45 +4662,45 @@
     {
       "value": "register_refused",
       "sites": [
-        "core/cmd/zerg/family_egg.go:815"
+        "core/cmd/zerg/family_egg.go:1469"
       ]
     },
     {
       "value": "registry_arg_absent",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:502"
+        "core/cmd/zerg/family_agent_ops.go:512"
       ]
     },
     {
       "value": "registry_arg_empty",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:524"
+        "core/cmd/zerg/family_agent_ops.go:534"
       ]
     },
     {
       "value": "registry_arg_unreadable",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:509",
-        "core/cmd/zerg/family_agent_ops.go:518"
+        "core/cmd/zerg/family_agent_ops.go:519",
+        "core/cmd/zerg/family_agent_ops.go:528"
       ]
     },
     {
       "value": "registry_remote_face_absent",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:472"
+        "core/cmd/zerg/family_agent_ops.go:482"
       ]
     },
     {
       "value": "registry_unreadable",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:579",
+        "core/cmd/zerg/family_agent_ops.go:589",
         "core/cmd/zerg/family_impact.go:368"
       ]
     },
     {
       "value": "regressed",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3890"
+        "core/cmd/zerg/family_gap.go:4278"
       ]
     },
     {
@@ -4296,21 +4717,28 @@
       ]
     },
     {
+      "value": "release_absent",
+      "sites": [
+        "core/cmd/zerg/family_publish.go:648",
+        "core/cmd/zerg/family_publish.go:655"
+      ]
+    },
+    {
       "value": "release_failed",
       "sites": [
-        "core/cmd/zerg/family_egg.go:669"
+        "core/cmd/zerg/family_egg.go:1324"
       ]
     },
     {
       "value": "remainder_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1503"
+        "core/cmd/zerg/family_gap_state.go:1580"
       ]
     },
     {
       "value": "remainder_only_for_solved",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1508"
+        "core/cmd/zerg/family_gap_state.go:1585"
       ]
     },
     {
@@ -4332,21 +4760,28 @@
       ]
     },
     {
+      "value": "rename_fail",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:1055"
+      ]
+    },
+    {
       "value": "replace_conflict",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:607",
-        "core/cmd/zerg/family_fs_tools.go:614"
+        "core/cmd/zerg/family_fs_tools.go:1019",
+        "core/cmd/zerg/family_fs_tools.go:1026"
       ]
     },
     {
       "value": "replace_failed",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:362",
-        "core/cmd/zerg/family_dev_edit.go:635",
-        "core/cmd/zerg/family_dev_edit.go:642",
-        "core/cmd/zerg/family_dev_edit.go:652",
-        "core/cmd/zerg/family_fs_tools.go:707",
-        "core/cmd/zerg/family_fs_tools.go:716"
+        "core/cmd/zerg/family_dev_edit.go:363",
+        "core/cmd/zerg/family_dev_edit.go:636",
+        "core/cmd/zerg/family_dev_edit.go:643",
+        "core/cmd/zerg/family_dev_edit.go:653",
+        "core/cmd/zerg/family_fs_tools.go:1137",
+        "core/cmd/zerg/family_fs_tools.go:1148",
+        "core/cmd/zerg/family_fs_tools.go:1157"
       ]
     },
     {
@@ -4363,29 +4798,35 @@
         "core/cmd/zerg/build_wall.go:60",
         "core/cmd/zerg/doc_site_build.go:145",
         "core/cmd/zerg/family_agent_bootstrap.go:294",
-        "core/cmd/zerg/family_agent_ops.go:484",
-        "core/cmd/zerg/family_agent_ops.go:75",
+        "core/cmd/zerg/family_agent_ops.go:494",
+        "core/cmd/zerg/family_agent_ops.go:77",
         "core/cmd/zerg/family_audit.go:190",
         "core/cmd/zerg/family_audit_addr.go:230",
         "core/cmd/zerg/family_build.go:491",
         "core/cmd/zerg/family_build.go:52",
         "core/cmd/zerg/family_build_show.go:52",
         "core/cmd/zerg/family_calib.go:194",
-        "core/cmd/zerg/family_code.go:1402",
-        "core/cmd/zerg/family_code.go:1563",
-        "core/cmd/zerg/family_code.go:1682",
-        "core/cmd/zerg/family_code.go:1791",
-        "core/cmd/zerg/family_code.go:245",
-        "core/cmd/zerg/family_code.go:846",
+        "core/cmd/zerg/family_code.go:1543",
+        "core/cmd/zerg/family_code.go:1704",
+        "core/cmd/zerg/family_code.go:1823",
+        "core/cmd/zerg/family_code.go:1932",
+        "core/cmd/zerg/family_code.go:2118",
+        "core/cmd/zerg/family_code.go:2318",
+        "core/cmd/zerg/family_code.go:381",
+        "core/cmd/zerg/family_code.go:987",
         "core/cmd/zerg/family_code_constdup.go:247",
         "core/cmd/zerg/family_code_diff.go:32",
-        "core/cmd/zerg/family_dev_check.go:75",
-        "core/cmd/zerg/family_dev_edit.go:449",
+        "core/cmd/zerg/family_dev_check.go:1028",
+        "core/cmd/zerg/family_dev_check.go:103",
+        "core/cmd/zerg/family_dev_check.go:342",
+        "core/cmd/zerg/family_dev_check.go:707",
+        "core/cmd/zerg/family_dev_edit.go:450",
         "core/cmd/zerg/family_dev_reclaim.go:152",
+        "core/cmd/zerg/family_dev_rollback.go:317",
         "core/cmd/zerg/family_dev_scoped.go:56",
         "core/cmd/zerg/family_eval.go:280",
         "core/cmd/zerg/family_find.go:68",
-        "core/cmd/zerg/family_fs_tools.go:107",
+        "core/cmd/zerg/family_fs_tools.go:109",
         "core/cmd/zerg/family_gate_bench.go:69",
         "core/cmd/zerg/family_gate_matrix.go:71",
         "core/cmd/zerg/family_h.go:230",
@@ -4408,6 +4849,7 @@
         "core/cmd/zerg/family_repo_commit.go:1397",
         "core/cmd/zerg/family_repo_commit.go:147",
         "core/cmd/zerg/family_repo_commit.go:1810",
+        "core/cmd/zerg/family_repo_doctor.go:144",
         "core/cmd/zerg/family_repo_uncommitted.go:189",
         "core/cmd/zerg/family_script_inventory.go:716",
         "core/cmd/zerg/family_script_inventory.go:865",
@@ -4443,7 +4885,7 @@
     {
       "value": "repro_cmd_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8834"
+        "core/cmd/zerg/family_gap.go:9222"
       ]
     },
     {
@@ -4461,7 +4903,7 @@
     {
       "value": "restart_action_failed",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1854",
+        "core/cmd/zerg/family_agent_ops.go:1868",
         "core/cmd/zerg/family_core_restart.go:604"
       ]
     },
@@ -4500,7 +4942,7 @@
       "value": "retract_missing_value",
       "sites": [
         "core/cmd/zerg/family_dev.go:895",
-        "core/cmd/zerg/family_gap_state.go:1783"
+        "core/cmd/zerg/family_gap_state.go:1860"
       ]
     },
     {
@@ -4512,19 +4954,19 @@
     {
       "value": "retract_supersede_conflict",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1814"
+        "core/cmd/zerg/family_gap_state.go:1891"
       ]
     },
     {
       "value": "retract_target_ambiguous",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1989"
+        "core/cmd/zerg/family_gap_state.go:2066"
       ]
     },
     {
       "value": "retract_target_not_found",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1982"
+        "core/cmd/zerg/family_gap_state.go:2059"
       ]
     },
     {
@@ -4542,7 +4984,7 @@
     {
       "value": "retract_with_text",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1821"
+        "core/cmd/zerg/family_gap_state.go:1898"
       ]
     },
     {
@@ -4628,7 +5070,7 @@
     {
       "value": "rollback_failed",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:860"
+        "core/cmd/zerg/family_agent_ops.go:870"
       ]
     },
     {
@@ -4640,7 +5082,8 @@
     {
       "value": "rollback_point_unlanded",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:994"
+        "core/cmd/zerg/family_dev_edit.go:996",
+        "core/cmd/zerg/family_dev_rollback.go:436"
       ]
     },
     {
@@ -4662,6 +5105,18 @@
       ]
     },
     {
+      "value": "root_absent",
+      "sites": [
+        "core/cmd/zerg/family_work_tmp.go:126"
+      ]
+    },
+    {
+      "value": "root_bad",
+      "sites": [
+        "core/cmd/zerg/family_work_tmp.go:106"
+      ]
+    },
+    {
       "value": "root_conflicts_manifests",
       "sites": [
         "core/cmd/zerg/family_model_record.go:750"
@@ -4672,20 +5127,27 @@
       "sites": [
         "core/cmd/zerg/family_doc.go:137",
         "core/cmd/zerg/family_find.go:81",
-        "core/cmd/zerg/family_repo_uncommitted.go:196"
+        "core/cmd/zerg/family_repo_uncommitted.go:196",
+        "core/cmd/zerg/family_work_tmp.go:112"
+      ]
+    },
+    {
+      "value": "root_repeated",
+      "sites": [
+        "core/cmd/zerg/family_repo_doctor.go:133"
       ]
     },
     {
       "value": "root_stat_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1680",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1837",
         "core/cmd/zerg/family_find.go:76"
       ]
     },
     {
       "value": "root_unreadable",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1736"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1893"
       ]
     },
     {
@@ -4697,7 +5159,7 @@
     {
       "value": "roster_empty",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:121",
+        "core/cmd/zerg/family_agent_ops.go:123",
         "core/cmd/zerg/family_calib.go:145",
         "core/cmd/zerg/family_eval.go:221"
       ]
@@ -4705,7 +5167,7 @@
     {
       "value": "roster_file_absent",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:83"
+        "core/cmd/zerg/family_agent_ops.go:85"
       ]
     },
     {
@@ -4723,9 +5185,15 @@
       ]
     },
     {
+      "value": "roster_write_failed",
+      "sites": [
+        "core/cmd/zerg/family_egg.go:2056"
+      ]
+    },
+    {
       "value": "route_missing",
       "sites": [
-        "core/cmd/zerg/family_task.go:837"
+        "core/cmd/zerg/family_task.go:986"
       ]
     },
     {
@@ -4774,6 +5242,12 @@
       ]
     },
     {
+      "value": "run_failed",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:747"
+      ]
+    },
+    {
       "value": "run_head_sha_absent",
       "sites": [
         "core/cmd/zerg/family_ci.go:283"
@@ -4800,7 +5274,7 @@
     {
       "value": "run_timeout",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:1110"
+        "core/cmd/zerg/family_fs_tools.go:1598"
       ]
     },
     {
@@ -4928,13 +5402,25 @@
     {
       "value": "service_not_alive",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1031"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1188"
       ]
     },
     {
       "value": "service_not_found",
       "sites": [
         "core/cmd/zerg/family_cocoon_logs.go:147"
+      ]
+    },
+    {
+      "value": "session_absent",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:310"
+      ]
+    },
+    {
+      "value": "session_required",
+      "sites": [
+        "core/cmd/zerg/family_write_receipt.go:212"
       ]
     },
     {
@@ -4946,8 +5432,14 @@
     {
       "value": "sibling_root_absent",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:467",
-        "core/cmd/zerg/family_fs_tools.go:153"
+        "core/cmd/zerg/family_dev_edit.go:468",
+        "core/cmd/zerg/family_fs_tools.go:155"
+      ]
+    },
+    {
+      "value": "since_bad",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:451"
       ]
     },
     {
@@ -5037,27 +5529,39 @@
       ]
     },
     {
+      "value": "slice_board_unreadable",
+      "sites": [
+        "core/cmd/zerg/family_task.go:443"
+      ]
+    },
+    {
       "value": "slots_shape_undecided",
       "sites": [
-        "core/cmd/zerg/family_agent.go:902"
+        "core/cmd/zerg/family_agent.go:911"
+      ]
+    },
+    {
+      "value": "snapshot_fail",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:1041"
       ]
     },
     {
       "value": "solved_kind_empty",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1738"
+        "core/cmd/zerg/family_gap.go:2123"
       ]
     },
     {
       "value": "solved_kind_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1484"
+        "core/cmd/zerg/family_gap_state.go:1561"
       ]
     },
     {
       "value": "solved_kind_only_for_solved",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1496"
+        "core/cmd/zerg/family_gap_state.go:1573"
       ]
     },
     {
@@ -5071,6 +5575,12 @@
       "sites": [
         "core/cmd/zerg/family_skill.go:531",
         "core/cmd/zerg/family_skill.go:656"
+      ]
+    },
+    {
+      "value": "source_required",
+      "sites": [
+        "core/cmd/zerg/family_gap_qid_backfill.go:420"
       ]
     },
     {
@@ -5092,34 +5602,34 @@
     {
       "value": "spec_dir_absent",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:44"
+        "core/cmd/zerg/family_cocoon_exec.go:45"
       ]
     },
     {
       "value": "spec_drift",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:56",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:812"
+        "core/cmd/zerg/family_cocoon_exec.go:57",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:897"
       ]
     },
     {
       "value": "spec_invalid",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:800",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:819"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:885",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:904"
       ]
     },
     {
       "value": "spec_missing",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:792",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:804"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:877",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:889"
       ]
     },
     {
       "value": "spec_unreadable",
       "sites": [
-        "core/cmd/zerg/family_cocoon_exec.go:51"
+        "core/cmd/zerg/family_cocoon_exec.go:52"
       ]
     },
     {
@@ -5162,7 +5672,7 @@
         "core/cmd/zerg/family_dev.go:2146",
         "core/cmd/zerg/family_dev.go:801",
         "core/cmd/zerg/family_dev.go:926",
-        "core/cmd/zerg/family_dev_edit.go:544",
+        "core/cmd/zerg/family_dev_edit.go:545",
         "core/cmd/zerg/family_dev_reclaim.go:160"
       ]
     },
@@ -5175,39 +5685,39 @@
     {
       "value": "state_human_forbidden",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3181"
+        "core/cmd/zerg/family_gap.go:3569"
       ]
     },
     {
       "value": "state_mutated",
       "sites": [
-        "core/cmd/zerg/family_gap.go:8950",
-        "core/cmd/zerg/family_gap_state.go:1934",
-        "core/cmd/zerg/family_gap_state.go:2038",
-        "core/cmd/zerg/family_gap_state.go:2133",
-        "core/cmd/zerg/family_gap_state.go:2542",
-        "core/cmd/zerg/family_gap_state.go:3444",
-        "core/cmd/zerg/family_gap_state.go:3728",
-        "core/cmd/zerg/family_gap_state.go:3985"
+        "core/cmd/zerg/family_gap.go:9338",
+        "core/cmd/zerg/family_gap_state.go:2011",
+        "core/cmd/zerg/family_gap_state.go:2115",
+        "core/cmd/zerg/family_gap_state.go:2210",
+        "core/cmd/zerg/family_gap_state.go:2619",
+        "core/cmd/zerg/family_gap_state.go:3521",
+        "core/cmd/zerg/family_gap_state.go:3805",
+        "core/cmd/zerg/family_gap_state.go:4062"
       ]
     },
     {
       "value": "state_not_assignable",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2482"
+        "core/cmd/zerg/family_gap_state.go:2559"
       ]
     },
     {
       "value": "state_not_in_shape",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3603",
-        "core/cmd/zerg/family_gap.go:8821",
-        "core/cmd/zerg/family_gap_state.go:1806",
-        "core/cmd/zerg/family_gap_state.go:2397",
-        "core/cmd/zerg/family_gap_state.go:2681",
-        "core/cmd/zerg/family_gap_state.go:3331",
-        "core/cmd/zerg/family_gap_state.go:3602",
-        "core/cmd/zerg/family_gap_state.go:3864"
+        "core/cmd/zerg/family_gap.go:3991",
+        "core/cmd/zerg/family_gap.go:9209",
+        "core/cmd/zerg/family_gap_state.go:1883",
+        "core/cmd/zerg/family_gap_state.go:2474",
+        "core/cmd/zerg/family_gap_state.go:2758",
+        "core/cmd/zerg/family_gap_state.go:3408",
+        "core/cmd/zerg/family_gap_state.go:3679",
+        "core/cmd/zerg/family_gap_state.go:3941"
       ]
     },
     {
@@ -5220,13 +5730,13 @@
       "value": "status_unparseable",
       "sites": [
         "core/cmd/zerg/family_agent.go:777",
-        "core/cmd/zerg/family_agent_ops.go:1174"
+        "core/cmd/zerg/family_agent_ops.go:1188"
       ]
     },
     {
       "value": "stdin_unreadable",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:728"
+        "core/cmd/zerg/family_fs_tools.go:1170"
       ]
     },
     {
@@ -5236,7 +5746,7 @@
         "core/cmd/zerg/family_gate_run_dry.go:131",
         "core/cmd/zerg/family_gate_run_step.go:141",
         "core/cmd/zerg/family_gate_run_step.go:559",
-        "core/cmd/zerg/family_gate_run_step.go:862",
+        "core/cmd/zerg/family_gate_run_step.go:888",
         "core/cmd/zerg/family_gate_show.go:105"
       ]
     },
@@ -5269,13 +5779,13 @@
     {
       "value": "store_open_failed",
       "sites": [
-        "core/cmd/zerg/family_egg.go:92"
+        "core/cmd/zerg/family_egg.go:93"
       ]
     },
     {
       "value": "store_root_unresolved",
       "sites": [
-        "core/cmd/zerg/family_egg.go:79"
+        "core/cmd/zerg/family_egg.go:80"
       ]
     },
     {
@@ -5285,21 +5795,35 @@
       ]
     },
     {
+      "value": "subagent_actor_missing",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:268",
+        "core/cmd/zerg/family_fs_tools.go:962"
+      ]
+    },
+    {
+      "value": "subagent_session_missing",
+      "sites": [
+        "core/cmd/zerg/family_dev_rollback.go:273",
+        "core/cmd/zerg/family_fs_tools.go:968"
+      ]
+    },
+    {
       "value": "supersede_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1790"
+        "core/cmd/zerg/family_gap_state.go:1867"
       ]
     },
     {
       "value": "supersede_target_ambiguous",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2087"
+        "core/cmd/zerg/family_gap_state.go:2164"
       ]
     },
     {
       "value": "supersede_target_not_found",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2080"
+        "core/cmd/zerg/family_gap_state.go:2157"
       ]
     },
     {
@@ -5315,15 +5839,21 @@
       ]
     },
     {
+      "value": "syntax_and_test_conflict",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:66"
+      ]
+    },
+    {
       "value": "syntax_check_failed",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:887"
+        "core/cmd/zerg/family_dev_edit.go:888"
       ]
     },
     {
       "value": "syntax_check_unavailable",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:896"
+        "core/cmd/zerg/family_dev_edit.go:897"
       ]
     },
     {
@@ -5335,9 +5865,9 @@
     {
       "value": "target_arity",
       "sites": [
-        "core/cmd/zerg/family_gap.go:7911",
+        "core/cmd/zerg/family_gap.go:8299",
         "core/cmd/zerg/family_gap_reread.go:437",
-        "core/cmd/zerg/family_gap_state.go:3000",
+        "core/cmd/zerg/family_gap_state.go:3077",
         "core/cmd/zerg/family_gap_state.go:577"
       ]
     },
@@ -5352,15 +5882,17 @@
       "value": "target_is_dir",
       "sites": [
         "core/cmd/zerg/family_code.go:1046",
-        "core/cmd/zerg/family_code.go:905",
-        "core/cmd/zerg/family_fs_tools.go:317",
-        "core/cmd/zerg/family_fs_tools.go:681"
+        "core/cmd/zerg/family_code.go:1187",
+        "core/cmd/zerg/family_code.go:2164",
+        "core/cmd/zerg/family_code.go:2356",
+        "core/cmd/zerg/family_fs_tools.go:1103",
+        "core/cmd/zerg/family_fs_tools.go:567"
       ]
     },
     {
       "value": "target_is_symlink",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:658"
+        "core/cmd/zerg/family_fs_tools.go:1070"
       ]
     },
     {
@@ -5372,8 +5904,8 @@
     {
       "value": "target_not_found",
       "sites": [
-        "core/cmd/zerg/family_gap.go:2502",
-        "core/cmd/zerg/family_gap.go:3679",
+        "core/cmd/zerg/family_gap.go:2890",
+        "core/cmd/zerg/family_gap.go:4067",
         "core/cmd/zerg/family_gap_reread.go:491",
         "core/cmd/zerg/family_gap_state.go:589"
       ]
@@ -5387,17 +5919,18 @@
     {
       "value": "target_required",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3614",
-        "core/cmd/zerg/family_gap.go:6508",
-        "core/cmd/zerg/family_gap.go:6545",
-        "core/cmd/zerg/family_gap.go:8342",
+        "core/cmd/zerg/family_gap.go:4002",
+        "core/cmd/zerg/family_gap.go:6896",
+        "core/cmd/zerg/family_gap.go:6933",
+        "core/cmd/zerg/family_gap.go:8730",
         "core/cmd/zerg/family_gap_reread.go:442"
       ]
     },
     {
       "value": "target_unreadable",
       "sites": [
-        "core/cmd/zerg/family_dev_reclaim.go:221"
+        "core/cmd/zerg/family_dev_reclaim.go:221",
+        "core/cmd/zerg/family_dev_rollback.go:362"
       ]
     },
     {
@@ -5409,20 +5942,40 @@
     {
       "value": "task_not_found",
       "sites": [
-        "core/cmd/zerg/watch.go:121"
+        "core/cmd/zerg/watch.go:125"
+      ]
+    },
+    {
+      "value": "test_failed",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:840",
+        "core/cmd/zerg/family_dev_check.go:856",
+        "core/cmd/zerg/family_dev_check.go:868"
+      ]
+    },
+    {
+      "value": "test_only_flag",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:83"
+      ]
+    },
+    {
+      "value": "tests_failed",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:396"
       ]
     },
     {
       "value": "text_not_in_shape",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1458",
-        "core/cmd/zerg/family_gap_state.go:3871"
+        "core/cmd/zerg/family_gap_state.go:1535",
+        "core/cmd/zerg/family_gap_state.go:3948"
       ]
     },
     {
       "value": "tier_not_reconciled",
       "sites": [
-        "core/cmd/zerg/family_gap.go:5359"
+        "core/cmd/zerg/family_gap.go:5747"
       ]
     },
     {
@@ -5446,7 +5999,7 @@
     {
       "value": "timings_absent",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1063"
+        "core/cmd/zerg/family_agent_ops.go:1073"
       ]
     },
     {
@@ -5463,6 +6016,25 @@
       ]
     },
     {
+      "value": "tmp_remove_failed",
+      "sites": [
+        "core/cmd/zerg/family_work_tmp.go:530"
+      ]
+    },
+    {
+      "value": "tmp_scan_incomplete",
+      "sites": [
+        "core/cmd/zerg/family_work_tmp.go:445",
+        "core/cmd/zerg/family_work_tmp.go:472"
+      ]
+    },
+    {
+      "value": "tmpdir_absent",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:371"
+      ]
+    },
+    {
       "value": "tmpdir_failed",
       "sites": [
         "core/cmd/zerg/family_dev_scoped.go:97",
@@ -5472,15 +6044,23 @@
     {
       "value": "tombstone_failed",
       "sites": [
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1667",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1691",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:1703"
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1824",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1848",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:1860"
       ]
     },
     {
       "value": "too_many_args",
       "sites": [
-        "core/cmd/zerg/family_gap.go:7501"
+        "core/cmd/zerg/family_egg_logs.go:58",
+        "core/cmd/zerg/family_gap.go:7889",
+        "core/cmd/zerg/family_publish.go:635"
+      ]
+    },
+    {
+      "value": "too_many_pkgs",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:309"
       ]
     },
     {
@@ -5489,20 +6069,21 @@
         "core/cmd/zerg/family_agent.go:464",
         "core/cmd/zerg/family_agent.go:666",
         "core/cmd/zerg/family_agent.go:856",
-        "core/cmd/zerg/family_agent.go:971",
+        "core/cmd/zerg/family_agent.go:980",
         "core/cmd/zerg/family_agent_bootstrap.go:287",
         "core/cmd/zerg/family_agent_deploy.go:574",
-        "core/cmd/zerg/family_agent_ops.go:1772",
-        "core/cmd/zerg/family_agent_ops.go:298",
-        "core/cmd/zerg/family_agent_ops.go:550",
-        "core/cmd/zerg/family_agent_ops.go:955",
+        "core/cmd/zerg/family_agent_ops.go:1786",
+        "core/cmd/zerg/family_agent_ops.go:308",
+        "core/cmd/zerg/family_agent_ops.go:560",
+        "core/cmd/zerg/family_agent_ops.go:965",
         "core/cmd/zerg/family_eggs_cocoons.go:1444",
-        "core/cmd/zerg/family_gap.go:6514",
-        "core/cmd/zerg/family_gap.go:6551",
+        "core/cmd/zerg/family_gap.go:6902",
+        "core/cmd/zerg/family_gap.go:6939",
         "core/cmd/zerg/family_model_pull.go:77",
         "core/cmd/zerg/family_model_put.go:102",
         "core/cmd/zerg/family_model_verify.go:286",
-        "core/cmd/zerg/family_script_retire.go:791"
+        "core/cmd/zerg/family_script_retire.go:791",
+        "core/cmd/zerg/family_task.go:1631"
       ]
     },
     {
@@ -5526,7 +6107,10 @@
     {
       "value": "tracked_face_unreadable",
       "sites": [
-        "core/cmd/zerg/family_code.go:432"
+        "core/cmd/zerg/family_code.go:2391",
+        "core/cmd/zerg/family_code.go:2396",
+        "core/cmd/zerg/family_code.go:2405",
+        "core/cmd/zerg/family_code.go:568"
       ]
     },
     {
@@ -5545,15 +6129,15 @@
     {
       "value": "tree_absent",
       "sites": [
-        "core/cmd/zerg/family_publish.go:193"
+        "core/cmd/zerg/family_publish.go:196"
       ]
     },
     {
       "value": "tree_identity_unreadable",
       "sites": [
-        "core/cmd/zerg/family_publish.go:200",
-        "core/cmd/zerg/family_publish.go:209",
-        "core/cmd/zerg/family_publish.go:216"
+        "core/cmd/zerg/family_publish.go:203",
+        "core/cmd/zerg/family_publish.go:212",
+        "core/cmd/zerg/family_publish.go:219"
       ]
     },
     {
@@ -5565,20 +6149,20 @@
     {
       "value": "two_state_missing",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1211"
+        "core/cmd/zerg/family_gap_state.go:1287"
       ]
     },
     {
       "value": "two_state_unrunnable",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:1193",
-        "core/cmd/zerg/family_gap_state.go:1617"
+        "core/cmd/zerg/family_gap_state.go:1269",
+        "core/cmd/zerg/family_gap_state.go:1694"
       ]
     },
     {
       "value": "type_face_failed",
       "sites": [
-        "core/cmd/zerg/family_dev_check.go:161"
+        "core/cmd/zerg/family_dev_check.go:189"
       ]
     },
     {
@@ -5593,20 +6177,20 @@
     {
       "value": "unit_empty",
       "sites": [
-        "core/cmd/zerg/family_gap.go:1710",
-        "core/cmd/zerg/family_gap.go:4873"
+        "core/cmd/zerg/family_gap.go:2095",
+        "core/cmd/zerg/family_gap.go:5261"
       ]
     },
     {
       "value": "unit_not_in_repo",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3674"
+        "core/cmd/zerg/family_gap_state.go:3751"
       ]
     },
     {
       "value": "unit_source_missing_value",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3615"
+        "core/cmd/zerg/family_gap_state.go:3692"
       ]
     },
     {
@@ -5658,8 +6242,8 @@
     {
       "value": "unknown_sibling_repo",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:460",
-        "core/cmd/zerg/family_fs_tools.go:146"
+        "core/cmd/zerg/family_dev_edit.go:461",
+        "core/cmd/zerg/family_fs_tools.go:148"
       ]
     },
     {
@@ -5701,56 +6285,62 @@
     {
       "value": "verify_absent_but_present",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3259"
+        "core/cmd/zerg/family_gap.go:3647"
       ]
     },
     {
       "value": "verify_cmd_absent",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3373"
+        "core/cmd/zerg/family_gap_state.go:3450"
       ]
     },
     {
       "value": "verify_cmd_preflight",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3275",
-        "core/cmd/zerg/family_gap.go:8867"
+        "core/cmd/zerg/family_gap.go:3663",
+        "core/cmd/zerg/family_gap.go:9255"
       ]
     },
     {
       "value": "verify_cmd_shell_meta",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:3383"
+        "core/cmd/zerg/family_gap_state.go:3460"
       ]
     },
     {
       "value": "verify_cmd_unresolved",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3265",
-        "core/cmd/zerg/family_gap.go:3728",
-        "core/cmd/zerg/family_gap.go:8858",
-        "core/cmd/zerg/family_gap_state.go:3416"
+        "core/cmd/zerg/family_gap.go:3653",
+        "core/cmd/zerg/family_gap.go:4116",
+        "core/cmd/zerg/family_gap.go:9246",
+        "core/cmd/zerg/family_gap_state.go:3493"
       ]
     },
     {
       "value": "verify_cmd_write_face",
       "sites": [
-        "core/cmd/zerg/family_gap.go:3704",
-        "core/cmd/zerg/family_gap.go:3714",
-        "core/cmd/zerg/family_gap_state.go:3391"
+        "core/cmd/zerg/family_gap.go:4092",
+        "core/cmd/zerg/family_gap.go:4102",
+        "core/cmd/zerg/family_gap_state.go:3468"
       ]
     },
     {
       "value": "verify_failed",
       "sites": [
-        "core/cmd/zerg/family_egg.go:260",
-        "core/cmd/zerg/family_egg.go:776"
+        "core/cmd/zerg/family_egg.go:1431",
+        "core/cmd/zerg/family_egg.go:915"
       ]
     },
     {
       "value": "verify_is_readonly",
       "sites": [
         "core/cmd/zerg/family_script_inventory.go:853"
+      ]
+    },
+    {
+      "value": "verify_mismatch",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:1063"
       ]
     },
     {
@@ -5768,9 +6358,9 @@
     {
       "value": "walk_failed",
       "sites": [
-        "core/cmd/zerg/family_code.go:1502",
-        "core/cmd/zerg/family_code.go:1897",
-        "core/cmd/zerg/family_code.go:558",
+        "core/cmd/zerg/family_code.go:1643",
+        "core/cmd/zerg/family_code.go:2038",
+        "core/cmd/zerg/family_code.go:697",
         "core/cmd/zerg/family_code_constdup.go:321",
         "core/cmd/zerg/family_code_constdup.go:326",
         "core/cmd/zerg/family_doc.go:145",
@@ -5804,26 +6394,26 @@
     {
       "value": "weights_absent",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:645"
+        "core/cmd/zerg/family_agent_ops.go:655"
       ]
     },
     {
       "value": "window_out_of_range",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:361"
+        "core/cmd/zerg/family_fs_tools.go:611"
       ]
     },
     {
       "value": "workdir_absent",
       "sites": [
-        "core/cmd/zerg/family_task.go:114",
-        "core/cmd/zerg/family_task.go:82"
+        "core/cmd/zerg/family_task.go:118",
+        "core/cmd/zerg/family_task.go:86"
       ]
     },
     {
       "value": "worktree_diff_failed",
       "sites": [
-        "core/cmd/zerg/gate_run_partial.go:700"
+        "core/cmd/zerg/gate_run_partial.go:739"
       ]
     },
     {
@@ -5836,25 +6426,29 @@
     {
       "value": "write_actor_denied",
       "sites": [
-        "core/cmd/zerg/family_fs_tools.go:572"
+        "core/cmd/zerg/family_fs_tools.go:911"
       ]
     },
     {
       "value": "write_failed",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:794",
+        "core/cmd/zerg/family_agent_ops.go:804",
         "core/cmd/zerg/family_config.go:1239",
         "core/cmd/zerg/family_config.go:1421",
         "core/cmd/zerg/family_config.go:1640",
         "core/cmd/zerg/family_config.go:578",
-        "core/cmd/zerg/family_dev_edit.go:1043",
+        "core/cmd/zerg/family_dev_edit.go:1045",
+        "core/cmd/zerg/family_dev_rollback.go:443",
+        "core/cmd/zerg/family_dev_rollback.go:449",
         "core/cmd/zerg/family_doc.go:200",
         "core/cmd/zerg/family_fleet.go:453",
-        "core/cmd/zerg/family_fs_tools.go:809",
-        "core/cmd/zerg/family_fs_tools.go:815",
+        "core/cmd/zerg/family_fs_tools.go:1279",
+        "core/cmd/zerg/family_fs_tools.go:1285",
+        "core/cmd/zerg/family_gap.go:775",
         "core/cmd/zerg/family_registry_sync.go:302",
         "core/cmd/zerg/family_script_inventory.go:803",
-        "core/cmd/zerg/family_script_retire.go:981"
+        "core/cmd/zerg/family_script_retire.go:981",
+        "core/cmd/zerg/family_task.go:1827"
       ]
     },
     {
@@ -5864,13 +6458,20 @@
         "core/cmd/zerg/family_audit_addr.go:202",
         "core/cmd/zerg/family_repo.go:103",
         "core/cmd/zerg/family_repo_diffstat.go:82",
+        "core/cmd/zerg/family_repo_doctor.go:120",
         "core/cmd/zerg/family_repo_uncommitted.go:170"
+      ]
+    },
+    {
+      "value": "write_tmp_fail",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:1049"
       ]
     },
     {
       "value": "writeback_mismatch",
       "sites": [
-        "core/cmd/zerg/family_dev_edit.go:1049",
+        "core/cmd/zerg/family_dev_edit.go:1051",
         "core/cmd/zerg/family_doc.go:206",
         "core/cmd/zerg/family_skill.go:578",
         "core/cmd/zerg/family_skill.go:723"
@@ -5879,13 +6480,13 @@
     {
       "value": "yes_required",
       "sites": [
-        "core/cmd/zerg/family_agent.go:994",
+        "core/cmd/zerg/family_agent.go:1003",
         "core/cmd/zerg/family_agent_deploy.go:638",
-        "core/cmd/zerg/family_agent_ops.go:1813",
-        "core/cmd/zerg/family_agent_ops.go:773",
+        "core/cmd/zerg/family_agent_ops.go:1827",
+        "core/cmd/zerg/family_agent_ops.go:783",
         "core/cmd/zerg/family_archive.go:308",
         "core/cmd/zerg/family_build.go:485",
-        "core/cmd/zerg/family_chat.go:1243",
+        "core/cmd/zerg/family_chat.go:1322",
         "core/cmd/zerg/family_config.go:1233",
         "core/cmd/zerg/family_config.go:1415",
         "core/cmd/zerg/family_config.go:1634",
@@ -5893,29 +6494,30 @@
         "core/cmd/zerg/family_config.go:791",
         "core/cmd/zerg/family_core_db.go:323",
         "core/cmd/zerg/family_core_restart.go:536",
-        "core/cmd/zerg/family_egg.go:424",
+        "core/cmd/zerg/family_egg.go:1079",
         "core/cmd/zerg/family_eggs_cocoons.go:1347",
         "core/cmd/zerg/family_fleet.go:444",
-        "core/cmd/zerg/family_fs_tools.go:1075",
-        "core/cmd/zerg/family_fs_tools.go:782",
-        "core/cmd/zerg/family_gap.go:3305",
-        "core/cmd/zerg/family_gap.go:3655",
-        "core/cmd/zerg/family_gap.go:4182",
-        "core/cmd/zerg/family_gap.go:6046",
-        "core/cmd/zerg/family_gap.go:6307",
-        "core/cmd/zerg/family_gap.go:6877",
-        "core/cmd/zerg/family_gap.go:8083",
-        "core/cmd/zerg/family_gap.go:8892",
+        "core/cmd/zerg/family_fs_tools.go:1233",
+        "core/cmd/zerg/family_fs_tools.go:1563",
+        "core/cmd/zerg/family_gap.go:3693",
+        "core/cmd/zerg/family_gap.go:4043",
+        "core/cmd/zerg/family_gap.go:4570",
+        "core/cmd/zerg/family_gap.go:6434",
+        "core/cmd/zerg/family_gap.go:6695",
+        "core/cmd/zerg/family_gap.go:7265",
+        "core/cmd/zerg/family_gap.go:8471",
+        "core/cmd/zerg/family_gap.go:9280",
         "core/cmd/zerg/family_gap_diff.go:455",
         "core/cmd/zerg/family_gap_export.go:315",
-        "core/cmd/zerg/family_gap_state.go:1568",
-        "core/cmd/zerg/family_gap_state.go:1867",
-        "core/cmd/zerg/family_gap_state.go:2440",
-        "core/cmd/zerg/family_gap_state.go:2705",
-        "core/cmd/zerg/family_gap_state.go:3013",
-        "core/cmd/zerg/family_gap_state.go:3347",
-        "core/cmd/zerg/family_gap_state.go:3652",
-        "core/cmd/zerg/family_gap_state.go:3913",
+        "core/cmd/zerg/family_gap_qid_backfill.go:537",
+        "core/cmd/zerg/family_gap_state.go:1645",
+        "core/cmd/zerg/family_gap_state.go:1944",
+        "core/cmd/zerg/family_gap_state.go:2517",
+        "core/cmd/zerg/family_gap_state.go:2782",
+        "core/cmd/zerg/family_gap_state.go:3090",
+        "core/cmd/zerg/family_gap_state.go:3424",
+        "core/cmd/zerg/family_gap_state.go:3729",
+        "core/cmd/zerg/family_gap_state.go:3990",
         "core/cmd/zerg/family_gate_check.go:1302",
         "core/cmd/zerg/family_gate_matrix.go:139",
         "core/cmd/zerg/family_gate_reap.go:437",
@@ -5929,14 +6531,21 @@
         "core/cmd/zerg/family_sched.go:52",
         "core/cmd/zerg/family_script_inventory.go:769",
         "core/cmd/zerg/family_script_retire.go:940",
-        "core/cmd/zerg/family_task.go:362",
-        "core/cmd/zerg/family_task.go:598",
-        "core/cmd/zerg/family_task.go:790",
+        "core/cmd/zerg/family_task.go:1695",
+        "core/cmd/zerg/family_task.go:505",
+        "core/cmd/zerg/family_task.go:747",
+        "core/cmd/zerg/family_task.go:939",
         "core/cmd/zerg/guard.go:162",
         "core/cmd/zerg/guard.go:224",
         "core/cmd/zerg/guard.go:484",
         "core/cmd/zerg/guard.go:634",
         "core/cmd/zerg/ui_start.go:908"
+      ]
+    },
+    {
+      "value": "zero_cases",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:849"
       ]
     }
   ],
@@ -5961,18 +6570,18 @@
         "core/cmd/zerg/family_approve.go:542",
         "core/cmd/zerg/family_approve.go:580",
         "core/cmd/zerg/family_core_load.go:315",
-        "core/cmd/zerg/family_dev_edit.go:1496",
-        "core/cmd/zerg/family_dev_edit.go:941"
+        "core/cmd/zerg/family_dev_edit.go:1504",
+        "core/cmd/zerg/family_dev_edit.go:942"
       ]
     },
     {
       "value": "\"json_field_unknown:\"+f",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:251",
-        "core/cmd/zerg/family_code.go:410",
+        "core/cmd/zerg/family_agent_ops.go:261",
+        "core/cmd/zerg/family_code.go:546",
         "core/cmd/zerg/family_code_constdup.go:358",
         "core/cmd/zerg/family_context.go:59",
-        "core/cmd/zerg/family_dev_edit.go:399",
+        "core/cmd/zerg/family_dev_edit.go:400",
         "core/cmd/zerg/family_eggs_cocoons.go:1430",
         "core/cmd/zerg/family_fleet_topology.go:501",
         "core/cmd/zerg/family_gap_diff.go:476",
@@ -5996,14 +6605,14 @@
         "core/cmd/zerg/family_route.go:85",
         "core/cmd/zerg/family_trace.go:189",
         "core/cmd/zerg/gate.go:668",
-        "core/cmd/zerg/main.go:3034",
-        "core/cmd/zerg/main.go:3072"
+        "core/cmd/zerg/main.go:3076",
+        "core/cmd/zerg/main.go:3114"
       ]
     },
     {
       "value": "\"state_not_\"+cmdName",
       "sites": [
-        "core/cmd/zerg/family_gap_state.go:2734"
+        "core/cmd/zerg/family_gap_state.go:2811"
       ]
     },
     {
@@ -6015,7 +6624,7 @@
     {
       "value": "code",
       "sites": [
-        "core/cmd/zerg/family_agent.go:1022",
+        "core/cmd/zerg/family_agent.go:1031",
         "core/cmd/zerg/family_config.go:805",
         "core/cmd/zerg/family_h.go:452",
         "core/cmd/zerg/family_itask.go:161",
@@ -6023,16 +6632,16 @@
         "core/cmd/zerg/family_itask.go:430",
         "core/cmd/zerg/family_model_core.go:159",
         "core/cmd/zerg/family_model_core.go:228",
-        "core/cmd/zerg/family_task.go:385",
-        "core/cmd/zerg/family_task.go:947"
+        "core/cmd/zerg/family_task.go:1096",
+        "core/cmd/zerg/family_task.go:534"
       ]
     },
     {
       "value": "detail",
       "sites": [
         "core/cmd/zerg/family_agent_run.go:154",
-        "core/cmd/zerg/family_chat.go:255",
-        "core/cmd/zerg/family_cocoon_lifecycle.go:782",
+        "core/cmd/zerg/family_chat.go:261",
+        "core/cmd/zerg/family_cocoon_lifecycle.go:867",
         "core/cmd/zerg/family_config.go:1125",
         "core/cmd/zerg/family_config.go:1270",
         "core/cmd/zerg/family_config.go:1501",
@@ -6041,17 +6650,17 @@
         "core/cmd/zerg/family_eggs_cocoons.go:1586",
         "core/cmd/zerg/family_eggs_cocoons.go:375",
         "core/cmd/zerg/family_fusion.go:842",
-        "core/cmd/zerg/family_gap.go:3479",
-        "core/cmd/zerg/family_gap_state.go:2161",
-        "core/cmd/zerg/family_gap_state.go:2167",
-        "core/cmd/zerg/family_gap_state.go:2173",
-        "core/cmd/zerg/family_gap_state.go:2179",
-        "core/cmd/zerg/family_gap_state.go:2183",
-        "core/cmd/zerg/family_gap_state.go:2187",
-        "core/cmd/zerg/family_gap_state.go:2190",
-        "core/cmd/zerg/family_gap_state.go:2193",
-        "core/cmd/zerg/family_task.go:635",
-        "core/cmd/zerg/family_task.go:847",
+        "core/cmd/zerg/family_gap.go:3867",
+        "core/cmd/zerg/family_gap_state.go:2238",
+        "core/cmd/zerg/family_gap_state.go:2244",
+        "core/cmd/zerg/family_gap_state.go:2250",
+        "core/cmd/zerg/family_gap_state.go:2256",
+        "core/cmd/zerg/family_gap_state.go:2260",
+        "core/cmd/zerg/family_gap_state.go:2264",
+        "core/cmd/zerg/family_gap_state.go:2267",
+        "core/cmd/zerg/family_gap_state.go:2270",
+        "core/cmd/zerg/family_task.go:784",
+        "core/cmd/zerg/family_task.go:996",
         "core/cmd/zerg/guard.go:1043",
         "core/cmd/zerg/guard.go:589",
         "core/cmd/zerg/guard.go:737",
@@ -6062,37 +6671,37 @@
     {
       "value": "fmt.Sprintf(\"engine_http_%d\", status)",
       "sites": [
-        "core/cmd/zerg/family_agent_ops.go:1018"
+        "core/cmd/zerg/family_agent_ops.go:1028"
       ]
     },
     {
       "value": "fmt.Sprintf(\"engine_slots_http_%d\", slotsStatus)",
       "sites": [
-        "core/cmd/zerg/family_agent.go:885"
+        "core/cmd/zerg/family_agent.go:894"
       ]
     },
     {
       "value": "fmt.Sprintf(\"http_%d\", status)",
       "sites": [
-        "core/cmd/zerg/family_agent.go:1016",
+        "core/cmd/zerg/family_agent.go:1025",
         "core/cmd/zerg/family_agent.go:769",
-        "core/cmd/zerg/family_agent_ops.go:1169",
-        "core/cmd/zerg/family_agent_ops.go:235",
-        "core/cmd/zerg/family_agent_ops.go:353",
+        "core/cmd/zerg/family_agent_ops.go:1183",
+        "core/cmd/zerg/family_agent_ops.go:245",
+        "core/cmd/zerg/family_agent_ops.go:363",
         "core/cmd/zerg/family_itask.go:155",
         "core/cmd/zerg/family_itask.go:304",
         "core/cmd/zerg/family_itask.go:424",
-        "core/cmd/zerg/family_task.go:379",
-        "core/cmd/zerg/family_task.go:623",
-        "core/cmd/zerg/family_task.go:814",
-        "core/cmd/zerg/family_task.go:941"
+        "core/cmd/zerg/family_task.go:1090",
+        "core/cmd/zerg/family_task.go:528",
+        "core/cmd/zerg/family_task.go:772",
+        "core/cmd/zerg/family_task.go:963"
       ]
     },
     {
       "value": "gapReasonPrecondition",
       "sites": [
-        "core/cmd/zerg/family_gap.go:2259",
-        "core/cmd/zerg/family_gap.go:8379"
+        "core/cmd/zerg/family_gap.go:2647",
+        "core/cmd/zerg/family_gap.go:8767"
       ]
     },
     {
@@ -6104,7 +6713,13 @@
     {
       "value": "reason",
       "sites": [
-        "core/cmd/zerg/family_gap.go:455"
+        "core/cmd/zerg/family_gap.go:834"
+      ]
+    },
+    {
+      "value": "reject",
+      "sites": [
+        "core/cmd/zerg/family_task.go:1762"
       ]
     },
     {

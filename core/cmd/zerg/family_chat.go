@@ -89,6 +89,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+	"github.com/Mr2109/zerg-swarm/core/internal/config"
+	"github.com/Mr2109/zerg-swarm/core/internal/obs/redact"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
@@ -192,15 +195,18 @@ func chatNormalizeSessionRef(s string) (string, bool) {
 func cmdChatRoot(inv *invocation, stdout, stderr io.Writer) int {
 	if len(inv.args) > 0 {
 		return chatReportErr(inv, stderr, "usage", "not_a_chat_action",
-			fmt.Sprintf("`zerg chat %s` 不是本族的动作 —— 子命令：new · ls · send · show · abort · steer · rm · ask · alias set|ls|rm · model · regenerate · rename · pin · archive · search · compact-reset · edit（族级帮助：`%s help chat`）",
-				inv.args[0], progName),
+			fmt.Sprintf("`zerg chat %s` 不是本族的动作 —— 子命令：new · ls · send · show · abort · steer · rm · ask · alias set|ls|rm · model · regenerate · rename · pin · archive · search · compact-log · compact-reset · edit（族级帮助：`%s help chat`）",
+				inv.args[0], progName)+
+				// `task-1793000453495801000`：动作层敲错字数一样给「不知道 …；你是不是要：」+ 最多 3 条
+				// **本族**动作候选 + 固定指引（候选只在本族动作集里找 · 退码仍 2 · ✗ 不把候选当成功）。
+				strings.TrimSuffix(nearSuggestBlock("chat "+inv.args[0], nearActionNames([]string{"chat"}, inv.args[0], nearSuggestMax)), "\n"),
 			exitCodeOf("usage"))
 	}
 	// ★ `inv.tty` 只看 **stdout**；REPL 还要**能读**：stdin 不是真终端（`zerg chat < /dev/null`）时
 	// 进 REPL 只会立刻读到 EOF ⇒ 与「无 TTY」同一档收口（同 rc 2 · 同一句提示）。
 	if !inv.tty || !isTTYFile(os.Stdin) {
 		return chatReportErr(inv, stderr, "usage", "subcommand_required",
-			"非交互（无 TTY）下裸跑 `zerg chat` 没有意义：请加子命令（`zerg chat new|ls|send|show|abort|steer|rm|ask|alias|model|regenerate|rename|pin|archive|search|compact-reset|edit`），或进 TTY 使用交互模式",
+			"非交互（无 TTY）下裸跑 `zerg chat` 没有意义：请加子命令（`zerg chat new|ls|send|show|abort|steer|rm|ask|alias|model|regenerate|rename|pin|archive|search|compact-log|compact-reset|edit`），或进 TTY 使用交互模式",
 			exitCodeOf("usage"))
 	}
 	return chatEnterREPL(inv, stdout, stderr)
@@ -267,6 +273,15 @@ func chatReportErr(inv *invocation, stderr io.Writer, kind, detail, msg string, 
 // ★ 解析失败 ⇒ `8`（`blocked`）：§5.3 逐字「打到了主控但返回体解析不了 ⇒ 8」——
 // **✗ 不许把「读不到真源」当健康**（拿空载荷当「零条」= 假绿）。
 func chatCall(inv *invocation, c *client, method, path, body string, out *jsonObj, stderr io.Writer) int {
+	return chatCallNF(inv, c, method, path, body, out, stderr, exitCodeOf("usage"))
+}
+
+// chatCallNF —— 同 `chatCall`，只多一格「404 归哪一档」。
+//
+// ★ 为什么需要：硬约束把「会话不存在」定成 **8**（BLOCKED），而本族其它命令沿用的
+// `chatErrToCode` 把 404 一律当用法错 2（`session_not_found`）。`chat model` 走 NF 变体
+// 把它落到 8；**其余命令的 404 口径一个字节不动**（默认参数 = 原来的 2）。
+func chatCallNF(inv *invocation, c *client, method, path, body string, out *jsonObj, stderr io.Writer, notFoundRC int) int {
 	status, respBody, err := sendJSON(c, method, path, body)
 	if err != nil {
 		var he *httpError
@@ -277,6 +292,12 @@ func chatCall(inv *invocation, c *client, method, path, body string, out *jsonOb
 				exitCodeOf("unreachable"))
 		}
 		status, respBody = he.status, he.body
+	}
+	if status == http.StatusNotFound && notFoundRC != exitCodeOf("usage") {
+		return chatReportErr(inv, stderr, "blocked", "not_found",
+			fmt.Sprintf("主控 %s%s 返回 http_404（资源不存在 · 退码 %d）· 原样响应: %s",
+				method, path, notFoundRC, firstLine(strings.TrimSpace(respBody))),
+			notFoundRC)
 	}
 	if status >= 400 {
 		kind, detail, rc := chatErrToCode(status)
@@ -1069,26 +1090,65 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		if o == nil {
 			continue
 		}
-		rows = append(rows, map[string]string{
+		// ★ 正文**只取一次**（`body`），`content` 与历史名 `text` 读**同一个局部量** ⇒ 两个名
+		//   不可能漂（`GAP-20261029-03` 的口径：`text` 是 `--window` 档的历史名，本档必须同义同值）。
+		//
+		// ★★ 「没有正文」的形态（`GAP-20261104` 读面第一刀）：只有工具调用的那一类消息
+		//   `content` 为空串 ⇒ `text` **整键不写**，机器面渲染成 `"text":null`
+		//   （`marshalObjectRegistered` 对缺键写 `null` ⇒ **键在、值是 null**）。
+		//   口径：`null` = 本条没有正文可取；`""` = 有正文、只是空 —— 两者不许混
+		//   （✗ 不写空串冒充「没正文」）。`content` 保持旧口径（空即空串）：
+		//   它是权威名、下游已按字符串读，改类型属破坏面。
+		body := cell(o["content"])
+		row := map[string]string{
 			"session_id": cell(se["id"]),
 			"title":      cell(se["title"]),
 			"model":      cell(o["model"]),
 			"source":     cell(se["source"]),
 			"message_id": cell(o["id"]),
 			"role":       cell(o["role"]),
-			"content":    cell(o["content"]),
+			"content":    body,
 			"reasoning":  cell(o["reasoning"]),
 			"active":     cell(o["active"]),
 			"timestamp":  chatTimeCell(o["timestamp"]),
 			"tool_calls": cell(o["tool_calls"]),
-		})
+		}
+		if body != "" {
+			row["text"] = body // 历史名 —— 恒等于 content（同一局部量）
+		}
+		rows = append(rows, row)
 	}
 	// ★ `message_count` = **该会话的消息总条数**（截尾前）—— ✗ 不是「本页行数」（修前口径写的是截尾后，
 	//   那会让 `message_count` 随 `--limit` 变，与 §5.4 的「会话面重复列」语义相左）。
 	total := len(rows)
 	inv.metaAddJSON("total", strconv.Itoa(total))
+	// ★★ 截断必须**自报**（`GAP-20261104` 读面第一刀）：本地 `--limit` 是**保留尾部**、
+	// 砍掉**头部**（`rows[total-limit:]`）⇒ `cut_from` 恒 `head`（三值闭集 `truncatedDetailCutFromSet`）。
+	// 修前：`items=3/total=16` 而 `truncated=false`、无 detail / 无 how_to_restore
+	// ⇒ 下游把「一页」当「全集」（**无声丢数据**，比报错更坏）。
+	//
+	// 三格分工**逐字照 `K-1` / `§3.3` 钉死的落点**（✗ 不自造第四个键、✗ 不把续读入口塞进明细）：
+	//
+	//	· `truncated`               = 真裁了吗（布尔）
+	//	· `meta.truncated_detail`   = **砍了多少**：四键 `{cut_from, kept_items, dropped_items, total_items}`
+	//	                              · 单位一律「条目」· 三数自校 `kept+dropped==total` · **不含续读入口**
+	//	                              · 唯一判定口 = `truncatedDetailJudge`（形状不合即红）
+	//	· `meta.how_to_restore`     = **怎么取回**：一条**照着敲能跑**的命令
+	//	· `warnings[]`              = **人读**一句「已裁 N 条」（N 与 `dropped_items` 同源同值 · `K-6`）
+	//
+	// ★ `truncated=false` 时三处**必须全缺席**（缺席 ≠ 假值 · 判据见 `truncatedDetailJudge` ①）。
 	if len(rows) > limit {
-		rows = rows[len(rows)-limit:]
+		cut := total - limit
+		kept := limit
+		rows = rows[cut:]
+		inv.markTruncated()
+		inv.warnf("已裁 %d 条", cut) // N 与 dropped_items 同一局部量 `cut`（K-6：一处算、两处写）
+		inv.metaAddJSON("how_to_restore", jstr(chatShowResumeCmd(sid, total)))
+		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
+			`{"cut_from":"head","kept_items":%d,"dropped_items":%d,"total_items":%d}`,
+			kept, cut, total))
+		fmt.Fprintf(stderr, "%s: ⚠ 本页只列**最后** %d 条（会话共 %d 条 · 已裁头部 %d 条）—— **这不是全集**；续读：%s\n",
+			progName, len(rows), total, cut, chatShowResumeCmd(sid, total))
 	}
 	for _, r := range rows {
 		r["message_count"] = strconv.Itoa(total)
@@ -1102,8 +1162,21 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		table = append(table, []string{r["message_id"], r["role"], r["timestamp"], r["content"]})
 	}
 	renderRows(stdout, stderr, inv.tty && !inv.plain, display, table)
-	fmt.Fprintf(stderr, "%s: 会话 %s · 消息 %d 条（`--limit` 本地截尾为 %d）\n", progName, sid, len(msgs), limit)
+	fmt.Fprintf(stderr, "%s: 会话 %s · 消息 %d 条\n", progName, sid, total)
 	return exitOK
+}
+
+// chatShowResumeCmd —— 截断后**可复制的下一条命令**（`truncated_detail.resume` 的唯一真源）。
+//
+// 为什么是「更大的 `--limit`」而不是 `--offset N`：`chat show` **没有** `--offset`
+// （`--offset` 只在 `chat ls` 的分页上）⇒ 写成 `--offset` 就是一条**跑不起来**的续读命令，
+// 等于把「取不全」换成「照着敲也取不全」。本档已知全部条数 `total` ⇒ 直接把 `--limit`
+// 提到 `total`（精确、一次取全），✗ 不写 2 倍之类的猜测值。
+func chatShowResumeCmd(sid string, total int) string {
+	if total < 1 {
+		total = 1
+	}
+	return fmt.Sprintf("%s chat show %s --limit %d", progName, sid, total)
 }
 
 // ---- `chat abort` ------------------------------------------------------------------------
@@ -1301,8 +1374,13 @@ func chatArgAt(inv *invocation, i int) string {
 // （现读实据：`writeChatJSON(w, 200, map[string]any{"ok": true})`），只认回执就会把
 // 「服务端没真写」读成「成功」。⇒ 一律再读一次 `GET /api/chat/sessions/{id}` 拿 `session`。
 func chatReadSession(inv *invocation, c *client, sid string, stderr io.Writer) (jsonObj, int) {
+	return chatReadSessionNF(inv, c, sid, stderr, exitCodeOf("usage"))
+}
+
+// chatReadSessionNF —— 读会话，404 按调用方指定档位报（`chat model` 用 8）。
+func chatReadSessionNF(inv *invocation, c *client, sid string, stderr io.Writer, notFoundRC int) (jsonObj, int) {
 	var resp jsonObj
-	if rc := chatCall(inv, c, http.MethodGet, "/api/chat/sessions/"+sid, "", &resp, stderr); rc != exitOK {
+	if rc := chatCallNF(inv, c, http.MethodGet, "/api/chat/sessions/"+sid, "", &resp, stderr, notFoundRC); rc != exitOK {
 		return nil, rc
 	}
 	se := asObj(resp["session"])
@@ -1325,39 +1403,415 @@ func chatWriteNotEffective(inv *invocation, stderr io.Writer, what, sid, want, g
 
 // ---- `chat model` -------------------------------------------------------------------
 
-// chatModelFields —— `--json` 可取字段（字段名逐字取服务端会话载荷键 ＋ 本壳的两个比对格）。
-var chatModelFields = []string{"session_id", "model", "previous_model", "changed"}
+// chatModelFields —— `--json` 可取字段。
+//
+// ★ 2026-11-04（`GAP-20261028-01` 补笔）：读面不能再只报一个模型名 —— 用户问的是
+// 「这个会话现在跑在哪台机、这个模型能不能路由过去」，四格缺一格都答不了：
+//
+//	· `model` / `machine`      —— 会话记录里钉的模型与机器（`machine` 空 = 未钉 · 默认择优）
+//	· `updated_at`             —— **会话记录的活动时间**（库内没有独立的「模型改写时刻」，
+//	                              故 `updated_at_source` 恒 `last_activity_at` —— ✗ 不冒称改写时刻）
+//	· `routable` + `_reason`   —— 该模型在**该机路由表**里，且（有驻留证据 / 声明了冷启动）
+//	· `route_hosts` / `resident` —— 证据本身（哪几台声明了它 · 该机驻留表里有没有它）
+var chatModelFields = []string{
+	"session_id", "model", "machine", "updated_at", "updated_at_source",
+	"routable", "routable_reason", "route_hosts", "resident",
+	"previous_model", "changed",
+}
+
+// chatModelRoute —— 「可路由」判定的中间结果（每一格来路都能在 `routable_reason` 里说清）。
+type chatModelRoute struct {
+	Canonical string   // 别名解析后的标准名（无别名时 = 原名）
+	Hosts     []string // 路由表 `models:` 里声明了该模型的机器（去重、排序）
+	InRoute   bool     // 会话机器（未钉则任一候选机）在 `Hosts` 里
+	Resident  bool     // 驻留表命中（真证据）
+	Known     bool     // 驻留表**读到了**（false = 不拿缺数据当结论）
+	Routable  bool
+	Reason    string
+}
+
+// chatModelFleetPath —— 路由表位置，口径与主控 `UpdateModel` 的写前校验同源：
+// 显式 `ZERG_FLEET_YAML` ＞ cwd/gateway/fleet.yaml ＞ 仓根/gateway/fleet.yaml。
+//
+// ★ 为什么本壳要读同一份 `gateway/fleet.yaml`：可路由 = 「该模型在该机路由表里」——
+// 路由表真源只有一份；另问一个端点/另抄一张表都会与写入校验漂移（`UpdateModel` 的注释原话）。
+func chatModelFleetPath() string {
+	if p := strings.TrimSpace(os.Getenv("ZERG_FLEET_YAML")); p != "" {
+		return p
+	}
+	if wd, err := os.Getwd(); err == nil {
+		p := filepath.Join(wd, "gateway", "fleet.yaml")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return filepath.Join(repoRoot(), "gateway", "fleet.yaml")
+}
+
+// chatModelRouteOf —— 只读算「可路由」三格（✗ 一个写请求都不发）。
+//
+// 判据（逐字照缺口定义「可路由 = 该模型在该机路由表里且有驻留证据 / 或声明的冷启动可行」）：
+//
+//	① 模型（别名先归一）必须在路由表 `models:` 里，且**会话机器**是它的候选 host 之一；
+//	   `machine` 为空（未钉）⇒ 任一台候选机可路由即算 —— 理由里写清候选机。
+//	② 驻留证据：`GET /api/fleet/status` 的该机 `resident[].alias`（或 `models[]`）含它
+//	   ⇒ `resident=true`；没有驻留但路由表**声明了 file/backend**（冷启动可行）⇒ 仍算可路由。
+//	③ 驻留表**读不到** ⇒ `Known=false`，理由里明说「驻留未核」（✗ 不把「读不到」写成「没驻留」）。
+//
+// ★ 这一段探测失败**不把整个读面判红**：模型/机器是会话记录的真值，路由面是附加证据；
+// 读不到就 `routable=false` + `Reason` 写明来路 —— 下游看 reason，不会被假绿骗。
+func chatModelRouteOf(c *client, machine, model string) chatModelRoute {
+	r := chatModelRoute{Canonical: model}
+	if strings.TrimSpace(model) == "" {
+		r.Reason = "会话记录里没有 model 字段（空模型名不可路由）"
+		return r
+	}
+	data, err := os.ReadFile(chatModelFleetPath())
+	if err != nil {
+		r.Reason = fmt.Sprintf("路由表读不到（%v）⇒ 无法判定可路由", err)
+		return r
+	}
+	cfg, err := config.ParseFleetConfig(data)
+	if err != nil {
+		r.Reason = fmt.Sprintf("路由表解析失败（%v）⇒ 无法判定可路由", err)
+		return r
+	}
+	if canon := strings.TrimSpace(cfg.Aliases[model]); canon != "" {
+		r.Canonical = canon
+	}
+	// 别名指向的标准名优先；别名表坏/指向不存在的名字时再回看原名（✗ 直接判「不在表里」）。
+	for _, m := range []string{r.Canonical, model} {
+		cands := cfg.Models[m]
+		if len(cands) == 0 {
+			continue
+		}
+		r.Canonical = m
+		seen := map[string]bool{}
+		for _, cand := range cands {
+			h := strings.TrimSpace(cand.Host)
+			if h != "" && !seen[h] {
+				seen[h] = true
+				r.Hosts = append(r.Hosts, h)
+			}
+		}
+		break
+	}
+	if len(r.Hosts) == 0 {
+		r.Reason = fmt.Sprintf("模型 %q 不在路由表 models: 里", model)
+		return r
+	}
+	sort.Strings(r.Hosts)
+	if machine == "" {
+		r.InRoute = true // 未钉机器 ⇒ 默认择优：任一候选机可路由即算
+	} else {
+		for _, h := range r.Hosts {
+			if h == machine {
+				r.InRoute = true
+				break
+			}
+		}
+	}
+	if !r.InRoute {
+		r.Reason = fmt.Sprintf("路由表里 %q 只在 %s，不含会话机器 %q", r.Canonical, strings.Join(r.Hosts, ","), machine)
+		return r
+	}
+	resident, state, known := chatModelResidentOf(c, machine, r.Canonical, r.Hosts)
+	r.Resident, r.Known = resident, known
+	r.Routable = true
+	// 理由句：机器钉了就点名那台；未钉就点名候选机（✗ 不写「任一候选机（Mr2109,edge-node） 的 resident 表」
+	// 那种两句拼一半的句子 —— 实跑时读起来像机器名叫「任一候选机」）。
+	switch {
+	case resident && machine != "":
+		r.Reason = fmt.Sprintf("驻留证据：%s 的 resident 表含 %q", machine, r.Canonical)
+	case resident:
+		r.Reason = fmt.Sprintf("驻留证据：候选机 %s 之一在 resident 表里有 %q", strings.Join(r.Hosts, ","), r.Canonical)
+	case known:
+		r.Reason = fmt.Sprintf("声明可冷启动：路由表 %s 有 %q 的 file/backend 条目，当前无驻留", strings.Join(r.Hosts, ","), r.Canonical)
+	default:
+		r.Reason = fmt.Sprintf("声明可冷启动：路由表 %s 有 %q 的 file/backend 条目（驻留表读不到，驻留未核）", strings.Join(r.Hosts, ","), r.Canonical)
+	}
+	if resident && strings.TrimSpace(state) != "" {
+		r.Reason += fmt.Sprintf("（state=%s）", state)
+	}
+	return r
+}
+
+// chatModelResidentOf —— 驻留证据（`GET /api/fleet/status` 的 `machines.<机>.resident[]`）。
+//
+// 返回 (命中, 状态字, 驻留表是否读到)。第三格是**独立**的：读到表但没有这台机
+// （该机未上报）也算「读到」——冷启动声明仍成立；读不到（打不通/解析不了）才是 unknown。
+func chatModelResidentOf(c *client, machine, model string, hosts []string) (bool, string, bool) {
+	status, body, err := sendJSON(c, http.MethodGet, "/api/fleet/status", "")
+	if err != nil || status != http.StatusOK {
+		return false, "", false
+	}
+	var resp struct {
+		Machines map[string]struct {
+			Models   []string `json:"models"`
+			Resident []struct {
+				Alias string `json:"alias"`
+				State string `json:"state"`
+			} `json:"resident"`
+		} `json:"machines"`
+	}
+	if err := json.Unmarshal([]byte(body), &resp); err != nil || len(resp.Machines) == 0 {
+		return false, "", false
+	}
+	targets := hosts
+	if machine != "" {
+		targets = []string{machine}
+	}
+	for _, m := range targets {
+		mm, ok := resp.Machines[m]
+		if !ok {
+			continue
+		}
+		for _, r := range mm.Resident {
+			if strings.TrimSpace(r.Alias) == model {
+				return true, r.State, true
+			}
+		}
+		for _, nm := range mm.Models {
+			if strings.TrimSpace(nm) == model {
+				return true, "", true
+			}
+		}
+	}
+	return false, "", true
+}
+
+// chatModelTimeCell —— 会话时间戳 → RFC3339（服务端给的是 float 秒；✗ 只认 int 的旧格式化会原样吐小数）。
+func chatModelTimeCell(v any) string {
+	s := cell(v)
+	if s == "" {
+		return ""
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil && f > 0 {
+		return time.Unix(int64(f), 0).Format(time.RFC3339)
+	}
+	return s
+}
+
+// chatModelMachineCell —— 人面机器格：空 = 未钉（服务端按默认择优选机），✗ 不落空串。
+func chatModelMachineCell(m string) string {
+	if strings.TrimSpace(m) == "" {
+		return "（未钉 · 默认择优）"
+	}
+	return m
+}
+
+// chatModelValidate —— 写前名字校验：权威集合 = 路由表 `models:` ∪ `aliases:`（与读面同源同文件）。
+//
+// ★ 2026-11-04 实测（`GAP-20261028-01` 补笔踩到的真坑）：服务端 `POST /{id}/model` 这一版
+// **不拒未知模型名** —— `chat model <sid> --model zzz-not-a-model --yes` 实测 HTTP 200，
+// 会话记录当场被写成 `zzz-not-a-model`（已回滚）。故写面**必须**壳侧 fail-closed：
+//
+//	· 表读不到 ⇒ 返回 err（调用方退 8：「不给结论」不等于「放行」）
+//	· 名字不在表里 ⇒ canon=""（调用方退 1 + 最近名 suggestion）
+//	· 别名 ⇒ 归一回 `models:` 里的标准名再写（盘上不留别名，路由面与写面同一个名字）
+func chatModelValidate(want string) (string, []string, error) {
+	data, err := os.ReadFile(chatModelFleetPath())
+	if err != nil {
+		return "", nil, err
+	}
+	cfg, err := config.ParseFleetConfig(data)
+	if err != nil {
+		return "", nil, err
+	}
+	known := make([]string, 0, len(cfg.Models)+len(cfg.Aliases))
+	for m := range cfg.Models {
+		known = append(known, m)
+	}
+	for a := range cfg.Aliases {
+		known = append(known, a)
+	}
+	sort.Strings(known)
+	if canon := strings.TrimSpace(cfg.Aliases[want]); canon != "" {
+		return canon, known, nil
+	}
+	if _, ok := cfg.Models[want]; ok {
+		return want, known, nil
+	}
+	return "", known, nil
+}
+
+// chatModelEditDist —— Levenshtein（小写归一）—— 只为「打错一个字」给出最近名。
+func chatModelEditDist(a, b string) int {
+	ra, rb := []rune(strings.ToLower(a)), []rune(strings.ToLower(b))
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1
+			if v := cur[j-1] + 1; v < m {
+				m = v
+			}
+			if v := prev[j-1] + cost; v < m {
+				m = v
+			}
+			cur[j] = m
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
+}
+
+// chatModelSuggestion —— 最近名建议；差得太远（>len/3 且 >2）就不硬凑一个，免得误导。
+func chatModelSuggestion(want string, known []string) string {
+	best, bestD := "", 1<<30
+	for _, k := range known {
+		if d := chatModelEditDist(want, k); d < bestD {
+			best, bestD = k, d
+		}
+	}
+	if best == "" {
+		return ""
+	}
+	lim := len([]rune(want)) / 3
+	if lim < 2 {
+		lim = 2
+	}
+	if bestD > lim {
+		return ""
+	}
+	return best
+}
 
 func cmdChatModel(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven && len(inv.fields) == 0 {
 		return requireFields(inv, stderr)
 	}
+	if inv.jsonGiven {
+		// 字段名非法在**动手之前**判掉（零副作用 —— 与 `chat send` 同口径）。
+		if rc := validateSelected(inv, stderr, inv.path, inv.fields); rc != exitOK {
+			return rc
+		}
+	}
 	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
 	if rc != exitOK {
 		return rc
 	}
+	// 新模型名走 `--model`（本命令的**唯一**写入口）。位置参数第 2 格这里也认，但它到不了：
+	// dispatch 的 `posarity.go` 把 `chat model` 的上限钉在 **1**（多给一枚 ⇒ 「多余位置参数」rc=2，
+	// 零副作用）。★ 2026-11-04 实测：把上限调成 2 的改动会被并发会话整件重写覆盖 —— 故不依赖它；
+	// 若日后登记表放开到 2，下面那段就地生效（两处同给且不同 ⇒ 用法错 2）。
 	want := strings.TrimSpace(inv.modelWant)
+	if pos := strings.TrimSpace(chatArgAt(inv, 1)); pos != "" {
+		if want != "" && want != pos {
+			return chatReportErr(inv, stderr, "usage", "model_arg_conflict",
+				fmt.Sprintf("新模型名给了两个不同的值：位置参数 %q · `--model` %q（二选一）", pos, want),
+				exitCodeOf("usage"))
+		}
+		want = pos
+	}
+	// 位置参数第 2 格：今天被 posarity 闸拦在前面（上限 1），保留这段是为了「登记表放开即生效」，
+	// 且它先把「与 `--model` 打架」判在动手之前（✗ 静默取一个）。
 	c := newClient()
-	se, rc := chatReadSession(inv, c, sid, stderr)
+	// ★ 会话不存在 = **8**（`blocked`），不是用法错 2（硬约束：三态 0/1/8 —— 2 只留给缺 `--yes`/用法错）。
+	se, rc := chatReadSessionNF(inv, c, sid, stderr, exitCodeOf("blocked"))
 	if rc != exitOK {
 		return rc
 	}
 	cur := cell(se["model"])
+	machine := strings.TrimSpace(cell(se["machine"]))
+	route := chatModelRouteOf(c, machine, cur)
 	row := map[string]string{
-		"session_id":     sid,
-		"model":          cur,
-		"previous_model": cur,
-		"changed":        "false",
+		"session_id":        sid,
+		"model":             cur,
+		"machine":           machine,
+		"updated_at":        chatModelTimeCell(se["last_activity_at"]),
+		"updated_at_source": "last_activity_at",
+		"routable":          strconv.FormatBool(route.Routable),
+		"routable_reason":   route.Reason,
+		"route_hosts":       strings.Join(route.Hosts, ","),
+		"resident":          strconv.FormatBool(route.Resident),
+		"previous_model":    cur,
+		"changed":           "false",
 	}
-	// 不给 `--model` ⇒ 只报当前值（**只读**：一个写请求都不发）。
-	// 给了但**与当前同值** ⇒ 也不写（状态幂等：重跑语义 = 200 复用 · `changed:false`）。
+	// 不给新名 ⇒ 只读（一个写请求都不发）。同值 ⇒ 也不写（状态幂等）。
 	if want != "" && want != cur {
-		body, _ := json.Marshal(map[string]any{"model": want})
-		var resp jsonObj
-		if rc := chatCall(inv, c, http.MethodPost, "/api/chat/sessions/"+sid+"/model", string(body), &resp, stderr); rc != exitOK {
-			return rc
+		// ★ 写前名字校验（零请求）：服务端这一版不拒未知模型名，壳侧必须自己把住 —— 见
+		//   `chatModelValidate` 的实测记录。表读不到 ⇒ 8；名字不在表里 ⇒ 1 + suggestion。
+		canon, known, verr := chatModelValidate(want)
+		if verr != nil {
+			return chatReportErr(inv, stderr, "blocked", "fleet_unreadable",
+				fmt.Sprintf("写前名字校验要读路由表 %s，读不到（%v）⇒ 不敢写（会话记录未改 · 退码 8）",
+					chatModelFleetPath(), verr), exitCodeOf("blocked"))
 		}
-		se2, rc := chatReadSession(inv, c, sid, stderr)
+		if canon == "" {
+			msg := fmt.Sprintf("模型名 %q 不在路由表（models: ∪ aliases: 共 %d 个名字）", want, len(known))
+			if sug := chatModelSuggestion(want, known); sug != "" {
+				msg += fmt.Sprintf("；suggestion：改成 %q", sug)
+			} else {
+				msg += "；suggestion：（没有足够接近的名字 —— 看 `zerg model ls` 的完整清单）"
+			}
+			msg += " ⇒ 会话记录**未改**"
+			return chatReportErr(inv, stderr, "failed", "unknown_model", msg, exitCodeOf("failed"))
+		}
+		want = canon
+		// 写面确认闸：`--yes` 缺 ⇒ 2，且在**发写请求之前**就退（后端一字不动）。
+		if !inv.yes {
+			return chatReportErr(inv, stderr, "usage", "confirm_required",
+				fmt.Sprintf("改会话 %s 的模型会落库（当前 %q → %q）：确认请加 `--yes`（缺 --yes 一律不写 · 退码 2）", sid, cur, want),
+				exitCodeOf("usage"))
+		}
+		body, _ := json.Marshal(map[string]any{"model": want})
+		code, respBody, err := sendJSON(c, http.MethodPost, "/api/chat/sessions/"+sid+"/model", string(body))
+		if err != nil {
+			var he *httpError
+			if !asHTTP(err, &he) {
+				return chatReportErr(inv, stderr, "unreachable", "dial_failed",
+					fmt.Sprintf("打不到主控 %s/api/chat/sessions/%s/model（endpoint 来源: %s）：%v", c.base, sid, baseFromBuiltin, err),
+					exitCodeOf("unreachable"))
+			}
+			code, respBody = he.status, he.body
+		}
+		switch {
+		case code >= 200 && code < 300:
+			// 成功：下面**必须**回读确认（服务端 200 不等于落库 —— 与其它写面同口径）。
+		case code == http.StatusNotFound:
+			return chatReportErr(inv, stderr, "blocked", "session_not_found",
+				fmt.Sprintf("会话不存在：%s（服务端 404 · 退码 8）", sid), exitCodeOf("blocked"))
+		case code == http.StatusBadRequest:
+			// 兜底（服务端将来若加校验）：读 400 体的 suggestion 原样带出。今天这一版
+			// 服务端**不校验**，正常路径在上面的 `chatModelValidate` 就退 1 了，到不了这里。
+			var e struct {
+				Error      string `json:"error"`
+				Suggestion string `json:"suggestion"`
+				Known      int    `json:"known_models"`
+				Source     string `json:"models_source"`
+			}
+			_ = json.Unmarshal([]byte(respBody), &e)
+			msg := fmt.Sprintf("模型名 %q 不合法，服务端拒写（HTTP 400）", want)
+			if e.Error != "" {
+				msg += "：" + e.Error
+			}
+			if e.Suggestion != "" {
+				msg += fmt.Sprintf("；suggestion：改成 %q", e.Suggestion)
+			} else {
+				msg += "；suggestion：（服务端没给近似名 —— 看 `zerg model ls` 的完整清单）"
+			}
+			if e.Known > 0 {
+				msg += fmt.Sprintf("（权威集合 %d 个名字 · 来源 %s）", e.Known, e.Source)
+			}
+			msg += " ⇒ 会话记录**未改**"
+			return chatReportErr(inv, stderr, "failed", "unknown_model", msg, exitCodeOf("failed"))
+		default:
+			kind, detail, rc2 := chatErrToCode(code)
+			return chatReportErr(inv, stderr, kind, detail,
+				fmt.Sprintf("主控 POST /api/chat/sessions/%s/model 返回 http_%d · 原样响应: %s",
+					sid, code, firstLine(strings.TrimSpace(respBody))), rc2)
+		}
+		// 写后回读：**盘上会话记录**已变才算成功（✗ 拿 200 当成功）。
+		se2, rc := chatReadSessionNF(inv, c, sid, stderr, exitCodeOf("blocked"))
 		if rc != exitOK {
 			return rc
 		}
@@ -1365,22 +1819,35 @@ func cmdChatModel(inv *invocation, stdout, stderr io.Writer) int {
 		if got != want {
 			return chatWriteNotEffective(inv, stderr, "`chat model`（POST /model）", sid, want, got)
 		}
+		row["previous_model"] = cur
 		row["model"] = got
 		row["changed"] = "true"
+		row["machine"] = strings.TrimSpace(cell(se2["machine"]))
+		row["updated_at"] = chatModelTimeCell(se2["last_activity_at"])
+		r2 := chatModelRouteOf(c, row["machine"], got)
+		row["routable"] = strconv.FormatBool(r2.Routable)
+		row["routable_reason"] = r2.Reason
+		row["route_hosts"] = strings.Join(r2.Hosts, ",")
+		row["resident"] = strconv.FormatBool(r2.Resident)
 	}
 	if inv.jsonGiven {
 		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
 	}
-	fmt.Fprintf(stdout, "%s\n", row["model"])
-	if row["changed"] == "true" {
+	// 人面：缺口要的就是这四行（model · machine · updated_at · 是否可路由）。
+	fmt.Fprintf(stdout, "model: %s\n", orDash(row["model"]))
+	fmt.Fprintf(stdout, "machine: %s\n", chatModelMachineCell(row["machine"]))
+	fmt.Fprintf(stdout, "updated_at: %s\n", orDash(row["updated_at"]))
+	fmt.Fprintf(stdout, "routable: %s — %s\n", row["routable"], row["routable_reason"])
+	switch {
+	case row["changed"] == "true":
 		fmt.Fprintf(stderr, "%s: 会话 %s 的模型已切：%s → %s（读回确认）\n",
 			progName, sid, orDash(row["previous_model"]), orDash(row["model"]))
-	} else if want != "" {
+	case want != "":
 		fmt.Fprintf(stderr, "%s: 会话 %s 的模型本来就是 %s（同值不写 · changed=false）\n",
 			progName, sid, orDash(row["model"]))
-	} else {
-		fmt.Fprintf(stderr, "%s: 会话 %s 当前模型 = %s（要看别的会话：`chat model --session <id>`）\n",
-			progName, sid, orDash(row["model"]))
+	default:
+		fmt.Fprintf(stderr, "%s: 会话 %s 当前模型 = %s（要切：`chat model %s <新模型名> --yes`）\n",
+			progName, sid, orDash(row["model"]), sid)
 	}
 	return exitOK
 }
@@ -1610,6 +2077,171 @@ func chatClip(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
+// ---- `chat compact`（【压缩·15】手动压缩：先算后写 · 只动发送面）-------------------------
+
+// chatCompactFields —— `--json` 可取字段（前台读数与后台计划件同一批键）。
+var chatCompactFields = []string{
+	"session_id", "dry_run", "compacted", "messages_before", "messages_after",
+	"tokens_before", "tokens_after", "tokens_freed", "reason",
+	"readback_id", "readback_sha256", "readback_unchanged",
+}
+
+// cmdChatCompact —— 手动压一个会话。
+//
+// 三档（与契约同形）：
+//   - `--dry-run`：只出计划件（原 N 条 / 预计压到 M 条 / 释放 ≈ T tokens），**零写**；
+//   - `--yes`：真压 —— 服务端只经**既有单一入口** `MaybeCompact`，写的是发送面视图
+//     （`pruned_content`）+ 软归档标记 + 摘要行，库内 `content` 一字不动；
+//   - 两枚都不给：标准写闸 `writeGuardYes` ⇒ **2**（fail-closed，✗ 不拿「啥都没说」当默许真写）。
+//
+// 退码：压成功 0 · 无需压缩 0 · 会话不存在 8 · 缺 `--yes` 2 · 抽检发现原文被改 8。
+func cmdChatCompact(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
+	if rc != exitOK {
+		return rc
+	}
+	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		return rc
+	}
+	apply := inv.yes && !inv.dryRun
+
+	c := newClient()
+	// 会话不存在 = 8（blocked）：写面命令 ✗ 不许把「压根没这个会话」读成「无需压缩」的假绿。
+	se, rc := chatReadSessionNF(inv, c, sid, stderr, exitCodeOf("blocked"))
+	if rc != exitOK {
+		return rc
+	}
+	var resp jsonObj
+	if apply {
+		if rc := chatCallNF(inv, c, http.MethodPost, "/api/chat/sessions/"+sid+"/compact", `{"dry_run":false}`, &resp, stderr, exitCodeOf("blocked")); rc != exitOK {
+			return rc
+		}
+	}
+	plan := asObj(resp["plan"])
+	if !apply {
+		// ★ 干跑走**只读两枚既有端点**（GET 会话 ＋ GET 消息）＋ 与真写面同一个 `chat.PlanCompact`：
+		//   老主控（还没 `/compact` 端点）也能出计划件，且本方一个字节都不写 —— 这正是「先算后写」。
+		var mresp jsonObj
+		if rc := chatCallNF(inv, c, http.MethodGet, "/api/chat/sessions/"+sid+"/messages", "", &mresp, stderr, exitCodeOf("blocked")); rc != exitOK {
+			return rc
+		}
+		plan = chatPlanObj(chat.PlanCompact(chatActiveMsgs(mresp["messages"]), cell(se["model"]), "", ""))
+	}
+	if plan == nil {
+		return chatReportErr(inv, stderr, "blocked", "response_shape_unexpected",
+			"主控压缩响应里没有 plan 对象 ⇒ 不给结论（退码 8）", exitCodeOf("blocked"))
+	}
+
+	row := map[string]string{
+		"session_id":      sid,
+		"dry_run":         "false",
+		"compacted":       cell(resp["compacted"]),
+		"messages_before": cell(plan["messages_before"]),
+		"messages_after":  cell(plan["messages_after"]),
+		"tokens_before":   cell(plan["tokens_before"]),
+		"tokens_after":    cell(plan["tokens_after"]),
+		"tokens_freed":    cell(plan["tokens_freed"]),
+		"reason":          cell(plan["reason"]),
+	}
+	if !apply {
+		row["dry_run"] = "true"
+	}
+	if rb := asObj(resp["readback"]); rb != nil {
+		row["readback_id"] = cell(rb["message_id"])
+		row["readback_sha256"] = cell(rb["sha256"])
+		row["readback_unchanged"] = cell(rb["unchanged"])
+	}
+
+	// ★ 失败照实带走（服务端 MaybeCompact 的 error 原样回显），✗ 不把半截压缩报成 0。
+	if e := cell(resp["error"]); e != "" {
+		if inv.jsonGiven {
+			_ = selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+		}
+		return chatReportErr(inv, stderr, "blocked", "compact_failed",
+			"主控报压缩失败（发送面可能只改了一半）："+e, exitCodeOf("blocked"))
+	}
+	// ★ 抽检不符 = 存储面被动过 ⇒ 当场报 8（这是本命令唯一不能静默的错）。
+	if row["readback_unchanged"] == "false" {
+		if inv.jsonGiven {
+			_ = selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+		}
+		return chatReportErr(inv, stderr, "blocked", "storage_mutated",
+			"压缩后回读 #"+row["readback_id"]+" 的原文 sha256 与压前不符 ⇒ 存储面被改（退码 8）",
+			exitCodeOf("blocked"))
+	}
+
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	if !apply {
+		if row["messages_before"] == row["messages_after"] {
+			fmt.Fprintf(stdout, "原 %s 条 / 无需压缩（%s）\n", orDash(row["messages_before"]), orDash(row["reason"]))
+			return exitOK
+		}
+		fmt.Fprintf(stdout, "原 %s 条 / 预计压到 %s 条 / 释放 ≈ %s tokens\n",
+			orDash(row["messages_before"]), orDash(row["messages_after"]), orDash(row["tokens_freed"]))
+		fmt.Fprintf(stderr, "%s: 干跑（零副作用）—— 要真压：%s chat compact --session %s --yes\n",
+			progName, progName, sid)
+		return exitOK
+	}
+	if row["compacted"] != "true" {
+		fmt.Fprintf(stdout, "原 %s 条 / 无需压缩（%s）\n", orDash(row["messages_before"]), orDash(row["reason"]))
+		return exitOK
+	}
+	fmt.Fprintf(stdout, "原 %s 条 / 现 %s 条 / 释放 ≈ %s tokens\n",
+		orDash(row["messages_before"]), orDash(row["messages_after"]), orDash(row["tokens_freed"]))
+	fmt.Fprintf(stderr, "%s: 发送面已缩短 · 库内原文逐字节未动（抽检 #%s sha256=%s 未变）\n",
+		progName, orDash(row["readback_id"]), orDash(row["readback_sha256"]))
+	return exitOK
+}
+
+// chatActiveMsgs — `GET /messages` 的列表 → 压缩计划面的入参（只留 active，与库内 `active=1` 同口径）。
+func chatActiveMsgs(v any) []*chat.Message {
+	list := asList(v)
+	out := make([]*chat.Message, 0, len(list))
+	for _, it := range list {
+		m := asObj(it)
+		if m == nil {
+			continue
+		}
+		active := true
+		switch t := m["active"].(type) {
+		case bool:
+			active = t
+		case float64:
+			active = t != 0
+		}
+		if !active {
+			continue
+		}
+		var id int64
+		if f, ok := numOf(m["id"]); ok {
+			id = int64(f)
+		}
+		var tok int
+		if f, ok := numOf(m["token_count"]); ok {
+			tok = int(f)
+		}
+		out = append(out, &chat.Message{
+			ID: id, Role: cell(m["role"]), Content: cell(m["content"]),
+			Pruned: cell(m["pruned_content"]), Reasoning: cell(m["reasoning"]),
+			TokenCount: tok, Active: true,
+		})
+	}
+	return out
+}
+
+// chatPlanObj — `chat.CompactPlan` → `jsonObj`（人面/机器面读同一批键）。
+func chatPlanObj(p chat.CompactPlan) jsonObj {
+	b, _ := json.Marshal(p)
+	var v jsonObj
+	_ = json.Unmarshal(b, &v)
+	return v
+}
+
 // ---- `chat compact-reset` -----------------------------------------------------------
 
 // chatCompactResetFields —— `--json` 可取字段（逐字取服务端回执键）。
@@ -1648,6 +2280,193 @@ func cmdChatCompactReset(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "%s\n", sid)
 	fmt.Fprintf(stderr, "%s: 会话 %s 的压缩冷却/硬熔断已重置（in_cooldown=%s · disabled=%s · streak=%s）—— 下一次超阈值即重试\n",
 		progName, sid, orDash(row["in_cooldown"]), orDash(row["disabled"]), orDash(row["streak"]))
+	return exitOK
+}
+
+// ---- `chat compact-log` -------------------------------------------------------------
+
+// chatCompactLogFields —— `--json` 可取字段（逐字取快照行键；`compact_id` = 快照行自身 id，
+// 与消息 id 分开命名，避免和第二列混淆）。
+var chatCompactLogFields = []string{
+	"session_id", "compact_id", "at", "trigger_reason", "pre_fingerprint", "pre_message_count",
+	"dropped_ids", "dropped_count", "kept_tail_from_id", "summary_row_id", "tokens_used", "tokens_avail",
+}
+
+// chatCompactLogJoinIDs —— 快照的 `dropped_ids`（服务端给数组）→ 一格逗号串。
+// ✗ 用 `cell()`：它对数组用 `;` 连接（那是别的命令的口径），这里要的是可粘贴回 SQL 的 `IN (…)` 形态。
+func chatCompactLogJoinIDs(v any) string {
+	ids := asList(v)
+	parts := make([]string, 0, len(ids))
+	for _, x := range ids {
+		parts = append(parts, cell(x))
+	}
+	return strings.Join(parts, ",")
+}
+
+// cmdChatCompactLog —— `zerg chat compact-log [<id>]`：**只读**查看压缩边界快照（三态）：
+//
+//	① 会话不存在            ⇒ rc=8（`chatCallNF` 把 404 落到 blocked 档 · 与 `chat model` 同口径）
+//	② 会话在、快照 0 行      ⇒ rc=0 ＋ 空表 ＋ stderr 一句提示（**不是错误**）
+//	③ 会话在、快照 N 行      ⇒ rc=0 ＋ 按时间序（服务端 `ORDER BY at, id`）逐行
+//
+// ★ 只读：本命令只打 GET，不写库、不改压缩状态、不触发送面。
+//
+// 第二模 `inventory`（压缩·07）见下：摘要脱敏的**只读**存量盘点。
+
+// cmdChatCompactInventory —— `zerg chat compact-log inventory`：摘要脱敏的**只读**存量盘点（压缩·07）。
+//
+// 为什么挂在 compact-log 下而不是新开一条命令：这是压缩的**审计面**，读数同族；新命令要动
+// 命令表 / 冻结计数 / cli-matrix / 文档四处，收益不抵风险（一处口径换来四处一致性风险是坏交易）。
+//
+// 命令面契约（与 HTTP 面同一份，逐条钉在 `chat_compact_log_handler.go`）：
+//
+//	· 只出计数（scanned / sessions / hit_rows / clean_rows / total + 逐类），**不出原文**；
+//	· 只读（服务端只有一个 SELECT），存量摘要**不回写** —— 这是硬约束，不是懒。
+func cmdChatCompactInventory(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	var resp jsonObj
+	// 占位 id `-`：盘点不针对某个会话；服务端在查会话**之前**就分流（见 handler 首段），
+	// 故这个 id 只用于拼出合法路径，不会被当会话查。
+	if rc := chatCallNF(inv, newClient(), http.MethodGet,
+		"/api/chat/sessions/-/compact-log?redact-inventory=1", "", &resp, stderr, exitCodeOf("blocked")); rc != exitOK {
+		return rc
+	}
+	hits := asObj(resp["hits"])
+	rows := make([]map[string]string, 0, len(redact.SummaryKindOrder))
+	for _, k := range redact.SummaryKindOrder {
+		n := "0"
+		if hits != nil {
+			if v := cell(hits[k]); v != "" {
+				n = v
+			}
+		}
+		rows = append(rows, map[string]string{"kind": k, "count": n})
+	}
+	inv.metaAddJSON("scanned", cell(resp["scanned"]))
+	inv.metaAddJSON("sessions", cell(resp["sessions"]))
+	inv.metaAddJSON("hit_rows", cell(resp["hit_rows"]))
+	inv.metaAddJSON("clean_rows", cell(resp["clean_rows"]))
+	inv.metaAddJSON("total", cell(resp["total"]))
+	if inv.jsonGiven {
+		// 机器面：`items`（逐类）+ `meta`（读数），与列表命令同形。
+		// ✗ 不走 `selectJSONList`：它按**命令级字段表**校验，而本模的字段是 kind/count
+		// （与快照的 12 列不是一套）。在这里自渲染 = 不把两套字段硬塞进同一张表。
+		items := make([]map[string]string, 0, len(rows))
+		for _, r := range rows {
+			o := make(map[string]string, len(inv.fields))
+			for _, f := range inv.fields {
+				o[f] = r[f] // 未登记的字段 ⇒ 空串（与 `cell()` 的缺值口径一致）
+			}
+			items = append(items, o)
+		}
+		payload := map[string]any{
+			"items": items,
+			"meta": map[string]string{
+				"count":      strconv.Itoa(len(items)),
+				"scanned":    chatCellOr(resp["scanned"]),
+				"sessions":   chatCellOr(resp["sessions"]),
+				"hit_rows":   chatCellOr(resp["hit_rows"]),
+				"clean_rows": chatCellOr(resp["clean_rows"]),
+				"total":      chatCellOr(resp["total"]),
+			},
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: 盘点结果序列化失败: %v\n", progName, err)
+			return exitCodeOf("internal")
+		}
+		fmt.Fprintln(stdout, string(b))
+		return exitOK
+	}
+	fmt.Fprintf(stdout, "摘要脱敏盘点（只读 · 存量不回写）\n")
+	fmt.Fprintf(stdout, "  扫描摘要行 %s · 覆盖会话 %s · 命中行 %s · 干净行 %s\n",
+		chatCellOr(resp["scanned"]), chatCellOr(resp["sessions"]),
+		chatCellOr(resp["hit_rows"]), chatCellOr(resp["clean_rows"]))
+	table := make([][]string, 0, len(rows))
+	for _, r := range rows {
+		table = append(table, []string{r["kind"], r["count"]})
+	}
+	renderRows(stdout, stderr, inv.tty && !inv.plain, []string{"kind", "count"}, table)
+	fmt.Fprintf(stdout, "  合计 %s 处\n", chatCellOr(resp["total"]))
+	return exitOK
+}
+
+// chatCellOr —— 缺字段渲染成 `0` 而不是空串（盘点表里「0 处」是有意义的读数，空白不是）。
+func chatCellOr(v any) string {
+	if s := cell(v); s != "" {
+		return s
+	}
+	return "0"
+}
+
+// cmdChatCompactLog —— 压缩边界快照的读取面（三态见上）；`inventory` 走第二模。
+func cmdChatCompactLog(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	// 第二模：`inventory` 是**保留位置参数**（✗ 不是会话 id）—— 在解析会话之前分流。
+	if chatArgAt(inv, 0) == "inventory" {
+		return cmdChatCompactInventory(inv, stdout, stderr)
+	}
+	sid, rc := chatSessionFromInv(inv, stderr, chatArgAt(inv, 0))
+	if rc != exitOK {
+		return rc
+	}
+	var resp jsonObj
+	if rc := chatCallNF(inv, newClient(), http.MethodGet,
+		"/api/chat/sessions/"+sid+"/compact-log", "", &resp, stderr, exitCodeOf("blocked")); rc != exitOK {
+		return rc
+	}
+	items := asList(resp["items"])
+	rows := make([]map[string]string, 0, len(items))
+	for _, it := range items {
+		o := asObj(it)
+		if o == nil {
+			continue // 形状不对的条目**跳过**而不是编一行（服务端契约由 api 侧用例钉）
+		}
+		rows = append(rows, map[string]string{
+			"session_id":        cell(o["session_id"]),
+			"compact_id":        cell(o["id"]),
+			"at":                cell(o["at"]),
+			"trigger_reason":    cell(o["trigger_reason"]),
+			"pre_fingerprint":   cell(o["pre_fingerprint"]),
+			"pre_message_count": cell(o["pre_message_count"]),
+			"dropped_ids":       chatCompactLogJoinIDs(o["dropped_ids"]),
+			"dropped_count":     cell(o["dropped_count"]),
+			"kept_tail_from_id": cell(o["kept_tail_from_id"]),
+			"summary_row_id":    cell(o["summary_row_id"]),
+			"tokens_used":       cell(o["tokens_used"]),
+			"tokens_avail":      cell(o["tokens_avail"]),
+		})
+	}
+	inv.metaAddJSON("total", strconv.Itoa(len(rows)))
+	if inv.jsonGiven {
+		// ★ 0 行也走同一个出口（`items:[]` + `meta.count:0`）——「没压过」与「读不到」在机器面上必须可分：
+		//   读不到会先被 chatCallNF 拦成 rc=8，走不到这里。
+		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
+	}
+	if len(rows) == 0 {
+		fmt.Fprintf(stderr, "%s: 会话 %s 还没有压缩边界快照（0 行 —— 没压过，或压缩未成功落盘）\n", progName, sid)
+		return exitOK
+	}
+	table := make([][]string, 0, len(rows))
+	for _, r := range rows {
+		table = append(table, []string{
+			chatTimeCell(r["at"]),
+			r["compact_id"],
+			r["trigger_reason"],
+			r["dropped_count"],
+			r["kept_tail_from_id"],
+			r["summary_row_id"],
+			r["tokens_used"],
+			r["tokens_avail"],
+			chatClip(r["pre_fingerprint"], 16),
+		})
+	}
+	renderRows(stdout, stderr, inv.tty && !inv.plain,
+		[]string{"at", "snapshot", "trigger", "dropped", "tail_from", "summary_row", "used", "avail", "fingerprint"}, table)
 	return exitOK
 }
 

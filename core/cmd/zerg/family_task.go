@@ -19,6 +19,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,6 +32,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // ---- 只读：单条任务的现状（`/api/tasks/{id}`）----
@@ -261,6 +265,9 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		}
 		body["egg_max_s"] = strconv.FormatFloat(d.Seconds(), 'f', -1, 64)
 	}
+	// 提交来源（缺口 GAP-20261029-17）：`task submit` 是**人**在终端直调命令面 ⇒ human。
+	// ★ 子代理不走这里（它调 API 并自报 agent ＋ 代理 id）；✗ 别在命令面猜「我是不是被谁调起的」。
+	body["submitter"] = "human"
 	b, err := json.Marshal(body)
 	if err != nil {
 		return "", err
@@ -322,6 +329,139 @@ func taskSubmitBindDashDashAcceptance(inv *invocation, stderr io.Writer) {
 	}
 }
 
+// ---- 提交侧：`--depends-on` 悬空依赖预检（缺口 `GAP-20261029-10`）----
+//
+// 病灶（现读）：调度侧对悬空依赖有判据（`ValidateSliceMount` ③ ⇒ `SLICE_DEPENDS_DANGLING`），
+// 而**提交侧一个字节都不核** —— 命令面把 `depends_on` 原样透传，计划件里只写一句
+// 「缺失由主控判」；真跑要等主控回 400 才知道，且报错只点**第一条**、不逐项点名。
+//
+// 片表的**唯一来源**：主控 live 任务表（`GET /api/tasks` 的同一次快照），与调度侧
+// `sliceBoardLocked`（queue + running + history）读的是同一批对象 —— 本预检只取
+// `slice_id → depends_on` 两格。✗ 不另起一套：不扫本地状态目录、不读第二份账。
+//
+// 三态（本预检的全部口径）：全在 ⇒ 0 · 有悬空 ⇒ 2（逐项点名、不落账）· 片表读不到 ⇒ 8
+// （✗ 不把「读不到」当成空表，也✗ 不拿空表去判「全都悬空」）。
+type taskSubmitBoardRow struct {
+	SliceID   string   `json:"slice_id"`
+	DependsOn []string `json:"depends_on"`
+}
+
+// taskSubmitBoard 现读主控片表（一次 GET · 读不到返回 error 由调用方判 8）。
+func taskSubmitBoard(c *client) (map[string][]string, error) {
+	var resp struct {
+		Tasks []taskSubmitBoardRow `json:"tasks"`
+	}
+	if err := c.getJSON("/api/tasks", &resp); err != nil {
+		return nil, err
+	}
+	board := make(map[string][]string, len(resp.Tasks))
+	for _, t := range resp.Tasks {
+		id := strings.TrimSpace(t.SliceID)
+		if id == "" {
+			continue // 没声明片的任务不在板上（与调度侧 sliceBoardLocked 同一口径）
+		}
+		board[id] = append([]string(nil), t.DependsOn...)
+	}
+	return board, nil
+}
+
+// taskSubmitDanglingDeps 逐项判存在性：返回 `deps` 里**不在板上**的片（保序 · 去重）。
+// 逐项点名要求「把不在的**全部**说出来」，所以这里不短路、不遇第一条就返回。
+func taskSubmitDanglingDeps(board map[string][]string, deps []string) []string {
+	var out []string
+	seen := make(map[string]bool, len(deps))
+	for _, raw := range deps {
+		dep := strings.TrimSpace(raw)
+		if dep == "" || seen[dep] {
+			continue
+		}
+		seen[dep] = true
+		if _, ok := board[dep]; !ok {
+			out = append(out, dep)
+		}
+	}
+	return out
+}
+
+// taskSubmitNearestSlice 在板上找与 want 最接近的片名（编辑距离最小；同距取字典序更小 ⇒ 确定性）。
+// 只在「够近」（距离 ≤ 2）时给建议 —— 否则照实说没有相近的名字，✗ 不硬凑一个不相干的片。
+func taskSubmitNearestSlice(board map[string][]string, want string) (string, bool) {
+	best, bestDist := "", -1
+	for id := range board {
+		d := taskSubmitEditDistance(strings.ToLower(want), strings.ToLower(id))
+		if bestDist < 0 || d < bestDist || (d == bestDist && id < best) {
+			best, bestDist = id, d
+		}
+	}
+	if best == "" || bestDist > 2 {
+		return "", false
+	}
+	return best, true
+}
+
+// taskSubmitEditDistance —— 两个片名之间的编辑距离（Levenshtein · 按 rune 走，中文片名不按字节算）。
+func taskSubmitEditDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := 0; j <= len(rb); j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = taskSubmitMin3(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
+}
+
+// taskSubmitMin3 三个整数取最小（编辑距离内层循环用；不引入第二份实现）。
+func taskSubmitMin3(a, b, c int) int {
+	if b < a {
+		a = b
+	}
+	if c < a {
+		a = c
+	}
+	return a
+}
+
+// taskSubmitCheckDependsOn —— `task submit` 的**提交侧**依赖预检（三态见本节头注）。
+// 返回 0/2/8；非 0 时调用方一个字节都不发（✗ 先 POST 再靠主控 400 兜）。
+func taskSubmitCheckDependsOn(inv *invocation, stderr io.Writer) int {
+	if len(inv.dependsOn) == 0 {
+		return exitOK
+	}
+	board, err := taskSubmitBoard(newClient())
+	if err != nil {
+		inv.setErr("blocked", "slice_board_unreadable", "片表读不到 ⇒ 核不了 --depends-on（不默认为空）")
+		fmt.Fprintf(stderr, "%s: 片表读不到 ⇒ 核不了 `--depends-on`：%v\n", progName, err)
+		fmt.Fprintf(stderr, "⇒ **不默认为空、不提交**（退码 8 · kind=blocked）：片表 = 主控 live 任务表 `GET /api/tasks`（与调度侧同一份）\n")
+		return exitBlocked
+	}
+	missing := taskSubmitDanglingDeps(board, inv.dependsOn)
+	if len(missing) == 0 {
+		return exitOK
+	}
+	inv.setErr("usage", "depends_on_dangling", fmt.Sprintf("%d 个 --depends-on 的片不在片表里", len(missing)))
+	for _, dep := range missing {
+		if near, ok := taskSubmitNearestSlice(board, dep); ok {
+			fmt.Fprintf(stderr, "%s: 片 %q 不存在（最接近的片名 %q）\n", progName, dep, near)
+		} else {
+			fmt.Fprintf(stderr, "%s: 片 %q 不存在（板上没有相近的片名）\n", progName, dep)
+		}
+	}
+	fmt.Fprintf(stderr, "%s: `--depends-on` 悬空 ⇒ **不提交、不落账**（%d 项不存在 · 退码 2）："+
+		"先提交依赖片，或把上面的片名改成板上真实存在的 id（板上现有 %d 个片）\n", progName, len(missing), len(board))
+	return exitUsage
+}
+
 func cmdTaskSubmit(inv *invocation, stdout, stderr io.Writer) int {
 	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
 		return rc
@@ -351,6 +491,9 @@ func cmdTaskSubmit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  请求     : POST %s/api/tasks\n", newClient().base)
 		fmt.Fprintf(stdout, "  请求体   : %s\n", body)
 		fmt.Fprintf(stdout, "  片字段   : 声明了任一片字段 ⇒ 该任务按「片」过挂板校验；缺失由主控判\n")
+		if len(inv.dependsOn) > 0 {
+			fmt.Fprintf(stdout, "  片表核对 : 真跑时按主控 live 任务表核 --depends-on（悬空 ⇒ 退 2、不落账；片表读不到 ⇒ 退 8）\n")
+		}
 		fmt.Fprintf(stdout, "  400 码   : %s（**逐字透传、不翻译** —— 出处 core/internal/api/routes.go）\n",
 			strings.Join(taskSubmitCodes, " · "))
 		fmt.Fprintf(stdout, "  留痕     : 一行一事件 · 追加只写 · **写失败即拒**（§九 M3 C5）\n")
@@ -363,6 +506,12 @@ func cmdTaskSubmit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: `task submit` 是 D2 档 —— **缺 --yes ⇒ 不执行**（§九 M3 C2 fail-closed）\n", progName)
 		fmt.Fprintf(stderr, "先看计划件：%s task submit --desc '…' --dry-run\n", progName)
 		return exitUsage
+	}
+	// ★ 缺口 `GAP-20261029-10`：`--depends-on` 的每个片必须在**主控 live 片表**里存在
+	// （与调度侧同一份快照）—— 悬空 ⇒ 逐项点名、退 2、**一个字节都不发**（不落账）。
+	// 片表读不到 ⇒ 退 8（✗ 不默认为空、✗ 不拿「没查到」当「全都存在」）。
+	if rc := taskSubmitCheckDependsOn(inv, stderr); rc != exitOK {
+		return rc
 	}
 	status, respBody, err := postJSON(newClient(), "/api/tasks", body)
 	var he *httpError
@@ -990,4 +1139,729 @@ func cmdSchedSet(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	return schedPost(inv, stdout, stderr, "/api/sched/set?max="+url.QueryEscape(n))
+}
+
+// ---- 只读：`task ls`（分页壳 · 缺口 `GAP-20261102-07` 第三步）----------------------------------
+//
+// ★ 落点说明（文件所有权窗口）：本笔只许动 task 族件 ⇒ 分页壳落在本件、命令表改指
+//   `cmdTaskLsPaged`。`readonly.go` 里的旧 `cmdTaskLs` 本笔一个字节不动，自本笔起**不再被
+//   命令表引用**；它的删除属于 `readonly.go` 的所有权窗口 ⇒ 记作交接项（✗ 别在两处各维护
+//   一份语义：分页/过滤的真源只有下面这一份）。
+
+// taskLsFields —— `task ls` 的取数投影列（与 `cmdtable_task.go` 的 `fields` 逐字同序）。
+// GAP-20261029-17：末两格 = 提交来源（human/chat/agent/unknown ＋ 会话/代理 id）。
+var taskLsFields = []string{"id", "status", "issue_status", "artifact_present", "status_conflict",
+	"conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id",
+	"submitter", "submitter_ref"}
+
+// taskSubmitterProject —— 提交来源两格的读面投影（缺口 GAP-20261029-17）。
+//
+// 三态在**一行数据**里的落法：
+//   - 新件有值      ⇒ row["submitter"] / row["submitter_ref"] 原样落；
+//   - 旧件（未迁移）⇒ **把键从行里摘掉**：emitSelected 对「在册但本行缺值」的字段恒出 `null`
+//     （main.go 的「登记即认 · 缺值出 null」口径）⇒ `--json` 拿到 null，而不是 ""；
+//   - 表头显示：另落一格 `submitter_text`，旧件写「未迁移」（✗ 不拿它冒充 unknown）。
+func taskSubmitterProject(o jsonObj, row map[string]string) {
+	for _, k := range []string{"submitter", "submitter_ref"} {
+		if v := cell(o[k]); v != "" {
+			row[k] = v
+			continue
+		}
+		delete(row, k)
+	}
+	text := row["submitter"]
+	if text == "" {
+		text = "未迁移"
+	}
+	row["submitter_text"] = text
+}
+
+// taskLsPage —— 一页的读数。三格口径：
+//   - `count`：**本页**条数（信封框架按 `len(Rows)` 自动给，本件不重复写）；
+//   - `total`：`--where` 过滤之后、`--offset`/`--limit` 之前的**匹配总数**；
+//   - `has_more`：本页之后再取还有没有（`offset+len(Rows) < total`）。
+type taskLsPage struct {
+	Rows    []map[string]string
+	Total   int
+	Offset  int
+	Limit   int // 0 = 不限（`--limit` 缺省）
+	HasMore bool
+}
+
+// taskLsBounds 解析 `--limit` / `--offset`（语义与同族 `chat ls` 一致）：
+//   - `--limit` 必须是**正整数**；`0` 不是「不限」—— 要全量就**不给**这个旗标（给了 0 = 用法错 2）；
+//   - `--offset` 必须是**非负整数**（0 = 不跳）。
+//
+// 两者都在**碰目标之前**判完（§4.1 K14 四件套：rc=2 · stdout 0 字节 · 报话点名 · 不碰目标）。
+func taskLsBounds(inv *invocation) (limit, offset int, err error) {
+	if inv.hasFlag("--limit") {
+		raw := strings.TrimSpace(inv.flagVal("--limit"))
+		n, aerr := strconv.Atoi(raw)
+		if aerr != nil || n <= 0 {
+			return 0, 0, fmt.Errorf("`--limit %s` 不是正整数（要全量就别给这个旗标）", raw)
+		}
+		limit = n
+	}
+	if inv.hasFlag("--offset") {
+		raw := strings.TrimSpace(inv.flagVal("--offset"))
+		n, aerr := strconv.Atoi(raw)
+		if aerr != nil || n < 0 {
+			return 0, 0, fmt.Errorf("`--offset %s` 不是非负整数", raw)
+		}
+		offset = n
+	}
+	return limit, offset, nil
+}
+
+// taskLsPaginate 把「`--where` 过滤后的全量」切成**一页**，三格读数一次算齐。
+// 越界 offset **不是错**：返回空页、`has_more=false`（与 `chat ls` 的服务端分页同口径）。
+func taskLsPaginate(rows []map[string]string, limit, offset int) taskLsPage {
+	total := len(rows)
+	if offset > total {
+		offset = total
+	}
+	end := total
+	if limit > 0 && offset+limit < total {
+		end = offset + limit
+	}
+	return taskLsPage{Rows: rows[offset:end], Total: total, Offset: offset, Limit: limit, HasMore: end < total}
+}
+
+// cmdTaskLsPaged —— `zerg task ls`：取数 → 截描述 → `--where` 过滤 → `--offset`/`--limit` 切页。
+//
+//	① 旗标本地先判：`--limit 0` / `--limit -1` / `--limit x` / `--offset -1` ⇒ rc=2，不碰目标；
+//	② 取数面与旧实现**逐字一致**（`GET /api/tasks` · 同 12 列投影 · description 截 40 字，且截断
+//	   仍在过滤之前 —— `--where description=…` 的匹配面因此不变，本笔不改这一档）；
+//	③ 三格读数：`meta.count`（框架给本页条数）/ `meta.total`（匹配总数）/ `meta.has_more`；
+//	④ 不给旗标 ⇒ `limit=0 & offset=0` ⇒ **全量**（旧行为零变化，只多出两格 meta）；
+//	⑤ `--where` 的**语法与字段名在解析档校验**（`whereParse`）：非法 ⇒ rc=2、零输出、零请求；
+//	   合法但空集 ⇒ rc=0、0 行（✗ 不许把合法的空集误判成错误）。
+func cmdTaskLsPaged(inv *invocation, stdout, stderr io.Writer) int {
+	limit, offset, err := taskLsBounds(inv)
+	if err != nil {
+		inv.setErr("usage", "bad_limit", err.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
+		return exitUsage
+	}
+	// ★ `--where` 在这里**解析并校验**，早于 newClient / 取数：
+	//   谓词非法 ⇒ 退 2、stdout 0 字节、0 次请求；字段表读不到 ⇒ 退 8。
+	//   ✗ 不许「先查一遍再看条数」猜 —— 合法的空集必须仍是 rc=0。
+	wheres := inv.flagVals("--where")
+	var clauses []whereClause
+	if len(wheres) > 0 {
+		if len(taskLsFields) == 0 {
+			msg := "字段表读不到（taskLsFields 为空）⇒ --where 判不了 ⇒ 不执行查询"
+			inv.setErr("blocked", "read_target_failed", msg)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+			return exitBlocked
+		}
+		var werr error
+		clauses, werr = whereParse(wheres, taskLsFields)
+		if werr != nil {
+			inv.setErr("usage", "bad_flag_value", werr.Error())
+			fmt.Fprintf(stderr, "%s: %v\n", progName, werr)
+			return exitUsage
+		}
+	}
+	c := newClient()
+	var resp jsonObj
+	if rc := fetchInv(inv, c, "/api/tasks", &resp, stderr); rc != exitOK {
+		return rc
+	}
+	rows := []map[string]string{}
+	for _, it := range asList(resp["tasks"]) {
+		if o := asObj(it); o != nil {
+			row := project(o, taskLsFields)
+			taskSubmitterProject(o, row) // GAP-20261029-17：旧件摘键 ⇒ --json 出 null
+			rows = append(rows, row)
+		}
+	}
+	// 列宽保护：description 是长文本列，整列铺开会吃满对话面 8000 字符输出上限
+	// （实测 22 条 P10 在对话里只看到尾部 5 条）。默认截 40 字，全文走 `zerg task show <id>`。
+	for _, row := range rows {
+		if d := row["description"]; d != "" {
+			row["description"] = truncRunes(d, 40)
+		}
+	}
+	rows = filterRowsByWhere(rows, clauses)
+	page := taskLsPaginate(rows, limit, offset)
+	// ★ 三格读数：`count` 由信封框架按本页条数给；`total` / `has_more` 只在这里给。
+	inv.metaAddJSON("total", strconv.Itoa(page.Total))
+	inv.metaAddJSON("has_more", strconv.FormatBool(page.HasMore))
+	if !inv.jsonGiven && (inv.hasFlag("--limit") || inv.hasFlag("--offset")) {
+		limitWord := "不限"
+		if page.Limit > 0 {
+			limitWord = strconv.Itoa(page.Limit)
+		}
+		fmt.Fprintf(stderr, "%s: 匹配 %d 条 · 本页 %d 条（offset=%d limit=%s）· has_more=%t\n",
+			progName, page.Total, len(page.Rows), page.Offset, limitWord, page.HasMore)
+	}
+	return listCmd(inv, stdout, stderr,
+		[]string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description"},
+		page.Rows)
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 写面：`task done`（D3 · 缺口 GAP-20261027-01 · 设计-task-done写入面-20261104）
+// ══════════════════════════════════════════════════════════════════════════════
+//
+// 修前现读（三处**物理缺失** ⇒ 真做完的活只能 `task cancel`）：
+//
+//	① 状态机没有转移表：`applyStatus` 纯赋值、收任何字符串（master_scheduler.go:1912-1935）；
+//	② 命令面 `zerg help task` 13 个动作**无 done**；
+//	③ 主控 7 条写路由**无 /done**。
+//
+//	现病（设计稿 317 行逐字）：cancelled 143 条里 90 条（63%）的 closed_note 写着
+//	「已完成·证据见判定表」—— 用「撤下」的理由表达「做完」，这就是病根。
+//
+// 本命令的四条口径（逐条对设计稿）：
+//
+//	① 前态白名单 §2.2：queued / paused / waiting_retry → done；running ⇒ `in_flight`；
+//	   reviewing ⇒ `awaiting_review`；failed ⇒ `state_failed`（先 retry）；cancelled ⇒ `state_cancelled`；
+//	   已是 done ⇒ 幂等（**同指纹 0 变** · 异指纹 2 = `evidence_conflict`）。
+//	② 三格证据 §2.4：cmd / rc / reading 逐格必填（**复用缺口销案那套** `gapTwoStateParse`，
+//	   不另造第二套解析）；rc 必须 = `--expect`（默认 0）⇒ 不符 `evidence_rc_mismatch`，**一字节不落账**。
+//	③ 锚定 §2.4：reading 含判据里的命令形片段 ⇒ `anchor=strong`；否则含 slice_id 或任务 id
+//	   ⇒ `anchor=weak`；两者都不沾 ⇒ `evidence_not_anchored` —— 防「我跑过了」的自由心证。
+//	④ 落账 §2.5：**只新增** `done_evidence{kind,at,machine,expected_rc,anchor,before,after}`，
+//	   **绝不写 closed_***：`closed_reason` 的闭集（superseded/obsolete/duplicate/abandoned/other）
+//	   全是「撤下」的理由 —— 拿它表达「做完」正是病根；status 走 `done` 而非 `cancelled`。
+//
+// 写者边界（§2.6「唯一写者」）：账 `<状态目录>/zerg-tasks.json` 的唯一写者是主控。
+// 本刀禁动 `zerg-core/main.go`（`POST /api/tasks/{id}/done` 那一行路由不在本单）⇒ 主控在跑时
+// **拒执**（退 8 · `core_running`），绝不写主控看不见的第二份真相；主控停着时按同一份 schema
+// 原子落账 + 读回（T-02：queue 位次与 history 同一次落盘）。
+//
+// ★ 旗标（照实）：设计稿的 `--expect-rc` / `--before-read` 要在 main.go 的 `valueFlagName`
+//   名字表里登记（本单禁动 main.go）⇒ 本刀用**已登记**的 `--expect` 承载期望退码（语义逐字相同），
+//   `before` 本版恒为 `null`（设计 §2.4 允许 before 为空）。
+
+const (
+	taskDoneLedgerName   = "zerg-tasks.json" // 与 api.tasksStateFileName 逐字相同（同一份账，不是第二份）
+	taskDoneKindManual   = "manual"          // §2.3：手报件 —— **不进**自动化完成率的分母
+	taskDoneAnchorStrong = "strong"
+	taskDoneAnchorWeak   = "weak"
+)
+
+// taskDoneReading —— 一格读数（cmd/rc/reading），与缺口销案同一套三格。
+type taskDoneReading struct {
+	Cmd     string `json:"cmd"`
+	RC      int    `json:"rc"`
+	Reading string `json:"reading"`
+}
+
+// taskDoneEvidence —— `done_evidence` 的七格（§2.5 逐字；**不多一格、不少一格**）。
+type taskDoneEvidence struct {
+	Kind       string           `json:"kind"`
+	At         string           `json:"at"`
+	Machine    string           `json:"machine"`
+	ExpectedRC int              `json:"expected_rc"`
+	Anchor     string           `json:"anchor"`
+	Before     *taskDoneReading `json:"before"`
+	After      taskDoneReading  `json:"after"`
+}
+
+// fingerprint —— 证据指纹（§2.5「cmd+rc+reading 的 sha256」）。
+//
+// ★ **不含 at**：同一个人把同一件事重跑一次，证据没变就是同一件事；at 只记「哪一次」，不参与判同
+// —— 否则第二次 done 会因为时间不同被判成新证据（幂等就永远不成立）。
+func (e taskDoneEvidence) fingerprint() string {
+	h := sha256.New()
+	for _, s := range []string{
+		e.Kind, e.Machine, strconv.Itoa(e.ExpectedRC), e.Anchor,
+		e.After.Cmd, strconv.Itoa(e.After.RC), e.After.Reading,
+	} {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// taskDoneLedgerPath —— 统一状态目录下的任务账（与主控同一路径口径）。
+func taskDoneLedgerPath() string { return statepath.File(taskDoneLedgerName) }
+
+// taskDoneReadLedger —— 把账读成「无类型 JSON 树」。
+//
+// ★ UseNumber：整数按字面量留着 —— 走 float64 会把大整数写成 1.234e+18（账不是我们的私有格式）。
+// ★ 未识别键原样留着：账里还有 schema / saved_at 这类键，写回时一个都不许丢。
+func taskDoneReadLedger() (map[string]any, []byte, error) {
+	p := taskDoneLedgerPath()
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return nil, raw, fmt.Errorf("%s 不是合法 JSON：%w", p, err)
+	}
+	return doc, raw, nil
+}
+
+// taskDoneStr —— 从无类型 JSON 树里取一格字符串（数字按字面量取回，布尔转 true/false）。
+func taskDoneStr(m map[string]any, k string) string {
+	if m == nil {
+		return ""
+	}
+	switch v := m[k].(type) {
+	case string:
+		return v
+	case json.Number:
+		return v.String()
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(v)
+	}
+	return ""
+}
+
+// taskDoneFind —— 分区互斥（设计 I3）下定位一件任务：queue → waiting → running → history，
+// 只认第一处（同一 id 出现在两处本身就是账坏了，第一处优先、不猜）。
+func taskDoneFind(doc map[string]any, id string) (map[string]any, string, int) {
+	if q, ok := doc["queue"].([]any); ok {
+		for i, v := range q {
+			if m, ok := v.(map[string]any); ok && taskDoneStr(m, "id") == id {
+				return m, "queue", i
+			}
+		}
+	}
+	for _, part := range []string{"waiting", "running", "history"} {
+		m, ok := doc[part].(map[string]any)
+		if !ok {
+			continue
+		}
+		if t, ok := m[id].(map[string]any); ok {
+			return t, part, -1
+		}
+	}
+	return nil, "", -1
+}
+
+// taskDoneEvidenceFromMap —— 读回已落账的证据（账里的 `done_evidence` 是无类型树）。
+func taskDoneEvidenceFromMap(v any) *taskDoneEvidence {
+	if v == nil {
+		return nil
+	}
+	bs, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var ev taskDoneEvidence
+	if json.Unmarshal(bs, &ev) != nil {
+		return nil
+	}
+	return &ev
+}
+
+// taskDoneCmdFormFragment —— 从一条判据里抠「命令形片段」（§2.4 强锚的原料）。
+//
+//	① 判据里用反引号包起来的命令（本仓判据的既有写法：`` `zerg gap show GAP-x` ``）⇒ 取第一段；
+//	② 裸命令形：首个词是下列命令之一 ⇒ 整段（去掉句末标点）。
+//
+// ★ 抠不出命令形（纯中文散文判据）⇒ 返回空串，退到弱锚（含 id / slice_id）。
+func taskDoneCmdFormFragment(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, "`"); i >= 0 {
+		if j := strings.Index(s[i+1:], "`"); j >= 0 {
+			if f := strings.TrimSpace(s[i+1 : i+1+j]); f != "" {
+				return f
+			}
+		}
+	}
+	if f := strings.Fields(s); len(f) > 0 {
+		switch f[0] {
+		case "zerg", "go", "python3", "python", "bash", "sh", "make", "git", "curl":
+			return strings.TrimRight(s, "。；;，, ")
+		}
+	}
+	return ""
+}
+
+// taskDoneAnchorOf —— 定锚（§2.4）：强锚 = reading 逐字含判据里的命令形片段；弱锚 = 含 id 或 slice_id。
+// 返回 (anchor, 说明)；anchor 为空 ⇒ 不许落账（`evidence_not_anchored`）。
+func taskDoneAnchorOf(task map[string]any, id, reading string) (string, string) {
+	var acc []string
+	switch v := task["acceptance"].(type) {
+	case []any:
+		for _, x := range v {
+			acc = append(acc, fmt.Sprint(x))
+		}
+	case string:
+		if strings.TrimSpace(v) != "" {
+			acc = append(acc, v)
+		}
+	}
+	for _, a := range acc {
+		if f := taskDoneCmdFormFragment(a); f != "" && strings.Contains(reading, f) {
+			return taskDoneAnchorStrong, "reading 含判据里的命令形片段 `" + f + "`"
+		}
+	}
+	if id != "" && strings.Contains(reading, id) {
+		return taskDoneAnchorWeak, "reading 含任务 id"
+	}
+	if sid := taskDoneStr(task, "slice_id"); sid != "" && strings.Contains(reading, sid) {
+		return taskDoneAnchorWeak, "reading 含 slice_id"
+	}
+	return "", "reading 既不含判据里的命令形片段、也不含任务 id / slice_id（自由心证不收）"
+}
+
+// taskDoneHost —— 本机短主机名（`--confirm=<短主机名>` 的同一个来源）。
+// ZERG_HOST 覆盖（测试/多机同名时用）→ os.Hostname() 去掉域（macOS 的 `xxx.local` ⇒ `xxx`）。
+func taskDoneHost() string {
+	h := strings.TrimSpace(os.Getenv("ZERG_HOST"))
+	if h == "" {
+		h, _ = os.Hostname()
+	}
+	h = strings.TrimSpace(h)
+	if i := strings.Index(h, "."); i > 0 {
+		h = h[:i]
+	}
+	if h == "" {
+		return "unknown"
+	}
+	return h
+}
+
+// taskDoneCoreLive —— 主控在不在（GET /api/health，400ms）。
+//
+// ★ 任何 HTTP 状态码都算「在」：401/403 也说明**有进程在听这个端口** —— 那就有内存里的账。
+func taskDoneCoreLive() bool {
+	hc := &http.Client{Timeout: 400 * time.Millisecond}
+	resp, err := hc.Get(strings.TrimRight(statepath.CoreBaseURL(), "/") + "/api/health")
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return true
+}
+
+// taskDoneWriteAtomic —— 同目录临时件 + fsync + rename（与主控的落盘同一个纪律）。
+func taskDoneWriteAtomic(p string, raw []byte) error {
+	dir := filepath.Dir(p)
+	tmp, err := os.CreateTemp(dir, ".zerg-tasks-done-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if st, err := os.Stat(p); err == nil {
+		_ = os.Chmod(name, st.Mode().Perm())
+	}
+	if err := os.Rename(name, p); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// taskDonePreState —— 前态白名单（§2.2 逐条）。
+// outcome = done（可写）/ already_done（幂等 · 0 变）；outcome 为空 ⇒ detail 是拒绝码。
+func taskDonePreState(task map[string]any, ev taskDoneEvidence) (string, string) {
+	status := taskDoneStr(task, "status")
+	switch status {
+	case "queued", "paused", "waiting_retry":
+		return "done", ""
+	case "running":
+		return "", "in_flight"
+	case "reviewing":
+		return "", "awaiting_review"
+	case "failed":
+		return "", "state_failed"
+	case "cancelled":
+		return "", "state_cancelled"
+	case "done":
+		old := taskDoneEvidenceFromMap(task["done_evidence"])
+		if old != nil && old.fingerprint() == ev.fingerprint() {
+			return "already_done", ""
+		}
+		return "", "evidence_conflict" // 同 id 不同证据 ⇒ 不许覆盖（换证据要另立账）
+	case "":
+		return "", "not_found"
+	}
+	return "", "state_unknown"
+}
+
+// taskDoneRejectText —— 拒绝码 → 一句人话（判词要能直接贴进工单）。
+func taskDoneRejectText(detail, id, status string) string {
+	switch detail {
+	case "not_found":
+		return fmt.Sprintf("账里没有任务 %q（`zerg task ls` 看现存 id）", id)
+	case "in_flight":
+		return "任务**在飞**（status=running）—— 本版不给 done：等它自己跑完落 done；要中止走 `zerg task terminate`（另立账）"
+	case "awaiting_review":
+		return "任务**在复查中**（status=reviewing）—— 先让复查收口（批准 / 打回），不在这里抢跑"
+	case "state_failed":
+		return "任务已是 failed —— 先 `zerg task retry` 重跑；真做完了再 done（不许把 failed 直接涂成 done）"
+	case "state_cancelled":
+		return "任务已 cancelled —— 撤下是**另一条**语义（closed_reason 闭集），不许拿 done 洗白"
+	case "evidence_conflict":
+		return "任务已是 done，但这次的证据指纹与已落账的**不同** ⇒ 不给结论（换证据要另立账，不许覆盖）"
+	}
+	return fmt.Sprintf("任务现态 %q 不在前态白名单（queued / paused / waiting_retry）⇒ 不给结论", status)
+}
+
+// cmdTaskDone —— `zerg task done <id> --evidence … --confirm=<短主机名> --yes`。
+func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
+	// ① 干跑与执行自相矛盾 ⇒ 用法错 2（本命令唯一的互斥真判 · 同 `task cancel`）。
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	// ② 目标：位置参数一个任务 id。
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task done` 要一个任务 id（先 `zerg task ls`）\n", progName)
+		return exitUsage
+	}
+	if len(inv.args) > 1 {
+		inv.setErr("usage", "too_many_targets", "只收一个任务 id")
+		fmt.Fprintf(stderr, "%s: 只收一个任务 id，收到 %d 个\n", progName, len(inv.args))
+		return exitUsage
+	}
+	id := strings.TrimSpace(inv.args[0])
+
+	// ③ 三格证据：必填 · 复用缺口销案那套解析（不另造第二套）。
+	evRaw := inv.flagVal("--evidence")
+	if strings.TrimSpace(evRaw) == "" {
+		inv.setErr("usage", "missing_evidence", "缺 --evidence（三格证据必填）")
+		fmt.Fprintf(stderr, "%s: `task done` 缺 `--evidence` —— 不写「我跑过了」，要**三格证据**（§2.4 · 退 2 · missing_evidence）\n", progName)
+		fmt.Fprintf(stderr, "三格（逐字）: cmd=<命令> %s rc=<退码> %s reading=<一行读数>\n", gapTwoStateSep, gapTwoStateSep)
+		return exitUsage
+	}
+	cmd, rcStr, reading, why, ok := gapTwoStateParse(evRaw)
+	if !ok {
+		inv.setErr("usage", "bad_evidence", why)
+		fmt.Fprintf(stderr, "%s: `--evidence` 读不出来（退 2 · bad_evidence）：%s\n", progName, why)
+		fmt.Fprintf(stderr, "三格（逐字）: cmd=<命令> %s rc=<退码> %s reading=<一行读数>\n", gapTwoStateSep, gapTwoStateSep)
+		return exitUsage
+	}
+	gotRC, err := strconv.Atoi(strings.TrimSpace(rcStr))
+	if err != nil {
+		inv.setErr("usage", "bad_evidence", "rc 那一格不是整数")
+		fmt.Fprintf(stderr, "%s: `--evidence` 的 rc=%q 不是整数 ⇒ 不算证据\n", progName, rcStr)
+		return exitUsage
+	}
+
+	// ④ 期望退码：rc 必须逐字等于它（防「拿 1 当 0 报绿」· §2.3 防刷绿 E1）。
+	expect := 0
+	if s := strings.TrimSpace(inv.flagVal("--expect")); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			inv.setErr("usage", "bad_expect_rc", "--expect 不是整数")
+			fmt.Fprintf(stderr, "%s: `--expect` 的值 %q 不是整数（要一个退码 · 默认 0）\n", progName, s)
+			return exitUsage
+		}
+		expect = n
+	}
+	if gotRC != expect {
+		inv.setErr("usage", "evidence_rc_mismatch", "证据里的 rc 与期望退码不一致")
+		fmt.Fprintf(stderr, "%s: 证据里的 rc=%d ≠ 期望退码 %d ⇒ 这条证据**不算数**（退 2 · evidence_rc_mismatch · 一字节未落账）\n", progName, gotRC, expect)
+		return exitUsage
+	}
+
+	host := taskDoneHost()
+	ledger := taskDoneLedgerPath()
+
+	// ★ 确认档先于「碰账」：缺 --confirm / 缺 --yes 一律在**读账之前**判完
+	// （§4.1 K14 四件套：用法错要在碰目标之前判 —— 账也是目标）。干跑不走这一闸。
+	if !inv.dryRun {
+		// ⑤ 确认档（D3 · 先于碰账）：`--confirm=<短主机名>` 必带，且逐字等于本机短主机名（fail-closed）。
+		if !inv.confirmGiven || inv.confirm != host {
+			msg := fmt.Sprintf("确认值不匹配本机（--confirm 给的是 %q，本机短主机名是 %q）⇒ 不执行", inv.confirm, host)
+			if !inv.confirmGiven {
+				msg = fmt.Sprintf("`task done` 是 D3 档 —— **缺 --confirm=%s ⇒ 不执行**", host)
+			}
+			inv.setErr("usage", "confirm_mismatch", msg)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+			fmt.Fprintf(stderr, "`--confirm` 的值必须与本机短主机名**逐字相同**（%s）—— 给错值一律拒绝，不许「当没给」\n", host)
+			return exitUsage
+		}
+		// ⑥ `--yes`（fail-closed：缺就拒）。
+		if !inv.yes {
+			inv.setErr("usage", "yes_required", "D3 档缺 --yes ⇒ 不执行")
+			fmt.Fprintf(stderr, "%s: `task done` 是 D3 档 —— **缺 --yes ⇒ 不执行**（§九 M3 C2 fail-closed）\n", progName)
+			fmt.Fprintf(stderr, "先看计划件：%s task done %s --evidence '<三格>' --confirm=%s --dry-run\n", progName, id, host)
+			return exitUsage
+		}
+	}
+
+	// ⑦ 读账（只读）· 定位 · 前态白名单 —— 干跑与真跑共用同一条判据（干跑不许另判一套）。
+	doc, _, err := taskDoneReadLedger()
+	if err != nil {
+		inv.setErr("blocked", "ledger_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不到任务账 %s：%v\n", progName, ledger, err)
+		fmt.Fprintf(stderr, "（只认统一状态目录的账：ZERG_STATE_DIR → ~/.zerg/state/zerg-tasks.json）\n")
+		return exitBlocked
+	}
+	task, where, idx := taskDoneFind(doc, id)
+	status := taskDoneStr(task, "status")
+	ev := taskDoneEvidence{
+		Kind:       taskDoneKindManual,
+		At:         time.Now().UTC().Format(time.RFC3339),
+		Machine:    host,
+		ExpectedRC: expect,
+		Before:     nil, // 本版不接 --before-read（名字表在 main.go · 本单禁动）⇒ 恒 null（§2.4 允许）
+		After:      taskDoneReading{Cmd: cmd, RC: gotRC, Reading: reading},
+	}
+	var anchor, anchorWhy string
+	if task != nil {
+		anchor, anchorWhy = taskDoneAnchorOf(task, id, reading)
+	}
+	ev.Anchor = anchor // ★ 指纹含 anchor ⇒ 必须在判前态**之前**定锚，否则同一份证据永远判不成「同指纹」
+	outcome, reject := "", ""
+	if task != nil {
+		outcome, reject = taskDonePreState(task, ev)
+	} else {
+		reject = "not_found"
+	}
+
+	// ⑧ 干跑：只出计划件 · 零副作用 · rc=0（干跑**不过** ⑤⑥ 两道确认闸 —— 只读账、不写账）。
+	if inv.dryRun {
+		fmt.Fprintln(stdout, "计划件（--dry-run · 零副作用 —— 未执行、未改任何状态）")
+		fmt.Fprintf(stdout, "  动作     : %s task done\n", progName)
+		fmt.Fprintf(stdout, "  危险档   : %s（不可逆 · 要 --confirm=<短主机名> 与 --yes）\n", dangerD3)
+		fmt.Fprintf(stdout, "  目标     : %s\n", id)
+		fmt.Fprintf(stdout, "  账文件   : %s\n", ledger)
+		fmt.Fprintf(stdout, "  本机     : %s（`--confirm` 必须逐字等于它）\n", host)
+		if task == nil {
+			fmt.Fprintf(stdout, "  前态     : （账里没有这件 ⇒ 真跑退 2 · not_found）\n")
+		} else {
+			fmt.Fprintf(stdout, "  前态     : %s（分区 %s）%s\n", status, where, taskDonePreStateNote(outcome, reject))
+		}
+		fmt.Fprintf(stdout, "  证据     : cmd=%s %s rc=%d %s reading=%s\n", cmd, gapTwoStateSep, gotRC, gapTwoStateSep, reading)
+		fmt.Fprintf(stdout, "  期望退码 : %d\n", expect)
+		if anchor != "" {
+			fmt.Fprintf(stdout, "  锚定     : %s（%s）\n", anchor, anchorWhy)
+		} else if task != nil {
+			fmt.Fprintf(stdout, "  锚定     : 不成立（%s）⇒ 真跑退 2 · evidence_not_anchored\n", anchorWhy)
+		}
+		fmt.Fprintf(stdout, "  落账     : done_evidence{kind=%s,at,machine=%s,expected_rc=%d,anchor,before=null,after{cmd,rc,reading}}（**不写 closed_***）\n", taskDoneKindManual, host, expect)
+		fmt.Fprintf(stdout, "  它会动   : 把该任务从 %s 摘出 → status=done → 落 history（不可逆面：队列位次；在飞的件给 in_flight）\n", where)
+		fmt.Fprintf(stdout, "  结局字段 : done / already_done（同指纹 0 变 · 异指纹 2 · 走 stdout 不走退码 · T-14）\n")
+		fmt.Fprintf(stdout, "  来源     : 设计-task-done写入面-20261104 §2.2–§2.8 · 缺口 GAP-20261027-01\n")
+		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）")
+		return exitOK
+	}
+
+	// ⑨ 前态白名单 / 锚定：拒绝路径一律**先拒后写**（不会先写一半再退）。
+	if reject != "" {
+		inv.setErr("usage", reject, taskDoneRejectText(reject, id, status))
+		fmt.Fprintf(stderr, "%s: 拒绝 `task done %s`（退 2 · %s）—— %s\n", progName, id, reject, taskDoneRejectText(reject, id, status))
+		fmt.Fprintf(stderr, "（盘上账一字节未改）\n")
+		return exitUsage
+	}
+	if anchor == "" {
+		inv.setErr("usage", "evidence_not_anchored", anchorWhy)
+		fmt.Fprintf(stderr, "%s: 证据**定不住锚**（退 2 · evidence_not_anchored）—— %s\n", progName, anchorWhy)
+		fmt.Fprintf(stderr, "（盘上账一字节未改）\n")
+		return exitUsage
+	}
+	if outcome == "already_done" {
+		// ⑩ 幂等：同指纹 ⇒ 0 变、rc=0、结局走 stdout 字段（T-14）。
+		changed := false
+		inv.changed = &changed
+		old := taskDoneEvidenceFromMap(task["done_evidence"])
+		row := map[string]string{
+			"id": id, "outcome": "already_done",
+			"done": "false", "already_done": "true",
+			"anchor": old.Anchor, "status": "done",
+		}
+		return listCmd(inv, stdout, stderr, []string{"id", "outcome", "done", "already_done", "anchor", "status"}, []map[string]string{row})
+	}
+
+	// ⑪ 唯一写者闸：主控在跑 ⇒ 拒执（不写它看不见的第二份真相）。
+	if taskDoneCoreLive() {
+		inv.setErr("blocked", "core_running", "主控在跑：账的唯一写者是主控，命令面不写第二份真相")
+		fmt.Fprintf(stderr, "%s: 主控在跑（%s 可连）⇒ **盘上一字节未改**（退 8 · core_running · §2.6 唯一写者）\n", progName, statepath.CoreBaseURL())
+		fmt.Fprintf(stderr, "  两条路：① 停主控 → 重跑本命令 → 再起主控（它从盘恢复就能看见 done）\n")
+		fmt.Fprintf(stderr, "          ② 等 `POST /api/tasks/{id}/done` 路由接上（本单禁动 zerg-core/main.go）\n")
+		return exitBlocked
+	}
+
+	// ⑫ 落账：改态 + 迁移 + **只加** done_evidence（不碰 closed_*）+ 一次整体落盘。
+	task["status"] = "done"
+	task["completed_at"] = ev.At
+	delete(task, "waiting_since")
+	task["done_evidence"] = ev
+	switch where {
+	case "queue":
+		if q, ok := doc["queue"].([]any); ok && idx >= 0 && idx < len(q) {
+			doc["queue"] = append(q[:idx], q[idx+1:]...)
+		}
+	case "waiting":
+		if m, ok := doc["waiting"].(map[string]any); ok {
+			delete(m, id)
+		}
+	case "running":
+		if m, ok := doc["running"].(map[string]any); ok {
+			delete(m, id)
+		}
+	}
+	hist, _ := doc["history"].(map[string]any)
+	if hist == nil {
+		hist = map[string]any{}
+		doc["history"] = hist
+	}
+	hist[id] = task
+	out, err := json.Marshal(doc)
+	if err != nil {
+		inv.setErr("upstream_error", "encode_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 账序列化失败（未写盘）：%v\n", progName, err)
+		return exitFail
+	}
+	if err := taskDoneWriteAtomic(ledger, out); err != nil {
+		inv.setErr("upstream_error", "write_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 落账失败（未改内存、盘上仍是旧账）：%v\n", progName, err)
+		return exitFail
+	}
+
+	// ⑬ 读回确认（§2.5）：status=done 且 after.reading 逐字在盘上 —— 写成功但读不回 ⇒ 不给结论。
+	doc2, _, rerr := taskDoneReadLedger()
+	if rerr != nil {
+		inv.setErr("upstream_error", "readback_failed", rerr.Error())
+		fmt.Fprintf(stderr, "%s: 写后读回失败 ⇒ 不给结论：%v\n", progName, rerr)
+		return exitFail
+	}
+	t2, _, _ := taskDoneFind(doc2, id)
+	ev2 := taskDoneEvidenceFromMap(t2["done_evidence"])
+	if taskDoneStr(t2, "status") != "done" || ev2 == nil || ev2.After.Reading != reading {
+		inv.setErr("upstream_error", "readback_mismatch", "写后读回与本次证据不一致")
+		fmt.Fprintf(stderr, "%s: 写后读回与本次证据不一致 ⇒ 不给结论（盘上现状：status=%q）\n", progName, taskDoneStr(t2, "status"))
+		return exitFail
+	}
+
+	// ⑭ 成功：结局走 stdout 字段（T-14）。
+	changed := true
+	inv.changed = &changed
+	row := map[string]string{
+		"id": id, "outcome": "done",
+		"done": "true", "already_done": "false",
+		"anchor": ev2.Anchor, "status": "done",
+	}
+	return listCmd(inv, stdout, stderr, []string{"id", "outcome", "done", "already_done", "anchor", "status"}, []map[string]string{row})
+}
+
+// taskDonePreStateNote —— 干跑里那一格前态的人话注脚（不参与判据，只帮人读计划件）。
+func taskDonePreStateNote(outcome, reject string) string {
+	if reject != "" {
+		return "⇒ 真跑会被拒：" + reject
+	}
+	if outcome == "already_done" {
+		return "⇒ 真跑是幂等（同指纹 0 变）"
+	}
+	return "⇒ 可转 done"
 }

@@ -328,6 +328,18 @@ func (m *Manager) hatchStartLocked(modelName string, entry *registry.ModelEntry,
 		sp.state = StateCrashed
 		return errResponse(500, "health check failed", err.Error()), nil
 	}
+	// ★ 2026-11-05（fail-closed）：孵化单元在 ready 之前回读「端口监听者」并做归属核对。
+	//   孵化单元的引擎命令来自蛋内声明，真 argv 不一定带 `-m`（MLX / 包装脚本），
+	//   所以这一面核对的是「端口归属本单元的那一枚进程」；拿不到证据 ⇒ 收卵、不置 ready。
+	if owner, verr := verifyListenerOwner(modelName, port); verr != nil {
+		log.Printf("[backend] ✗ 端口归属核对未通过（孵化）: %v", verr)
+		m.stopSubproc(sp)
+		sp.state = StateCrashed
+		delete(m.procs, modelName)
+		return errResponse(502, "weight identity mismatch", verr.Error()), nil
+	} else {
+		log.Printf("[backend] ✓ 孵化单元端口归属核对通过: model=%s port=%d pid=%d", modelName, port, owner)
+	}
 	if probeErr := probeReadyFor(entry, modelName, port, ""); probeErr != nil {
 		log.Printf("[backend] 功能预检未通过（孵化）: model=%s port=%d unit=%s: %v", modelName, port, unit, probeErr)
 		m.stopSubproc(sp)

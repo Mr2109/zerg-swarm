@@ -43,6 +43,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +53,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // fsUnprotectedDefaultTop —— 体量面降序取前 N（用户 2026-10-15 拍定 **50**）。
@@ -442,4 +444,111 @@ func fsHiddenFacesHuman(w io.Writer, res fsHiddenFacesResult) {
 	for _, it := range res.Items {
 		fmt.Fprintf(w, "  %s\t%s\n", it.Path, it.Kind)
 	}
+}
+
+// cmdPatchBuild 造补丁件：从「锚点件 + 新片段件」生成 `fs write --replace` 可用的补丁。
+//
+// 为什么需要它（GAP-20261103-01）：虫族对话没有 bash/python —— 算不了锚点命中次数、
+// 拼不了补丁 JSON ⇒ 只能落「已经造好的补丁」，做不了「自己把改动做出来」。
+// 本命令补上这一步：锚点与片段都从**文件**读（长文本不进 argv，避免被 shell 吃掉/转义错）。
+func cmdPatchBuild(inv *invocation, stdout, stderr io.Writer) int {
+	file := inv.flagVal("--file")
+	anchorFile := inv.flagVal("--anchor-file")
+	newFile := inv.flagVal("--new-file")
+	// ★ 内联文本入口：虫族对话造不出 /tmp 下的输入件（fs write 只许写仓内），
+	// 短片段用内联即可闭环；长片段仍走文件（避免 argv 过长被 shell 吃掉）。
+	anchorText := inv.flagVal("--anchor-text")
+	newText := inv.flagVal("--new-text")
+	out := inv.flagVal("--out")
+	if file == "" || (anchorFile == "" && anchorText == "") || (newFile == "" && newText == "") {
+		fmt.Fprintf(stderr, "%s: `patch build` 缺参数 —— 需要 --file 与（--anchor-file 或 --anchor-text）与（--new-file 或 --new-text）\n", progName)
+		inv.setErr("usage", "missing_flags", "patch build 缺必填旗标")
+		return exitUsage
+	}
+	target := file
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(repoRoot(), file)
+	}
+	body, err := os.ReadFile(target)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: 读不到目标件 %s: %v\n", progName, file, err)
+		return exitFail
+	}
+	anchorRaw := []byte(anchorText)
+	if anchorFile != "" {
+		b, rerr := os.ReadFile(anchorFile)
+		if rerr != nil {
+			fmt.Fprintf(stderr, "%s: 读不到锚点件 %s: %v\n", progName, anchorFile, rerr)
+			return exitFail
+		}
+		anchorRaw = b
+	}
+	newRaw := []byte(newText)
+	if newFile != "" {
+		b, rerr := os.ReadFile(newFile)
+		if rerr != nil {
+			fmt.Fprintf(stderr, "%s: 读不到新片段件 %s: %v\n", progName, newFile, rerr)
+			return exitFail
+		}
+		newRaw = b
+	}
+	// 末尾换行一律去掉：补丁的 new 若多一个换行，落地后文件尾会多空行 ⇒ gofmt 门红。
+	anchor := strings.TrimRight(unescapePatchText(string(anchorRaw)), "\n")
+	repl := strings.TrimRight(unescapePatchText(string(newRaw)), "\n")
+	if anchor == "" {
+		fmt.Fprintf(stderr, "%s: 锚点件为空 ⇒ 拒（空锚点会命中任意位置）\n", progName)
+		inv.setErr("usage", "empty_anchor", "锚点件为空")
+		return exitUsage
+	}
+	// 默认开：锚点必须恰好命中 1 次（0 次=贴不上；多次=改错地方）。--require-unique 是显式重申，不改变行为。
+	n := strings.Count(string(body), anchor)
+	if n != 1 {
+		fmt.Fprintf(stderr, "%s: 锚点在 %s 里命中 %d 次（要恰好 1 次）⇒ 不造补丁\n", progName, file, n)
+		inv.setErr("usage", "anchor_not_unique", fmt.Sprintf("锚点命中 %d 次", n))
+		return exitUsage
+	}
+	blob, err := json.Marshal([]map[string]string{{"old": anchor, "new": repl}})
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: 生成补丁 JSON 失败: %v\n", progName, err)
+		return exitFail
+	}
+	if out == "" {
+		out = filepath.Join(os.Getenv("HOME"), ".zerg", "state", "patches",
+			fmt.Sprintf("%s-%s.json", time.Now().Format("20060102-150405"), filepath.Base(file)))
+	}
+	if inv.dryRun {
+		fmt.Fprintf(stdout, "dry-run: 锚点命中 1 次 · 将写 %s（%d 字节）· 目标件 %s\n", out, len(blob), file)
+		return exitOK
+	}
+	if !inv.yes {
+		fmt.Fprintf(stderr, "%s: 缺 --yes ⇒ 只出计划不写（补丁件 %s）\n", progName, out)
+		return exitUsage
+	}
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		fmt.Fprintf(stderr, "%s: 建目录失败 %s: %v\n", progName, filepath.Dir(out), err)
+		return exitFail
+	}
+	if err := os.WriteFile(out, append(blob, '\n'), 0o644); err != nil {
+		fmt.Fprintf(stderr, "%s: 写补丁件失败 %s: %v\n", progName, out, err)
+		return exitFail
+	}
+	fmt.Fprintf(stdout, "已造补丁 %s · 锚点命中 1 次 · 目标件 %s\n", out, file)
+	return exitOK
+}
+
+// unescapePatchText 把内联文本里的字面量转义还原成真字符。
+//
+// 为什么需要（GAP-20261103-01 的最后一环）：虫族对话的命令面**不许命令里带换行**，
+// 它没法用 --new-text 直接传多行代码。约定：内联文本里写 \n / \t / \\ ，由本函数还原。
+// 文件入口读到的就是真文本（不含字面量反斜杠）⇒ 还原无副作用。
+func unescapePatchText(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	r := strings.NewReplacer(
+		`\n`, "\n",
+		`\t`, "\t",
+		`\\`, `\`,
+	)
+	return r.Replace(s)
 }

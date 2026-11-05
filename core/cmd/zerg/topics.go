@@ -44,6 +44,7 @@ func helpTopics() []helpTopic {
 		{"plugins", "插件机制：`zerg-<名>` 约定 + 零注册表 + 信任声明（P14）", helpPlugins},
 		{"skill", "技能库体检：只读正门（根可配 + 现读体检格 · 死指针判红归 `-48` 门）", helpSkill},
 		{"flags-consumed", "旗标消费面：登记 ⟷ 消费 对账（谁真读 · 谁接受即忽略 · 只读）", helpFlagsConsumed},
+		{"groups", "命令组：族 → 组的唯一真源（每条命令恰好一组 · 按组段展示 · 权限档按组给）", helpCmdGroups},
 	}
 }
 

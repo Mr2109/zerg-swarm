@@ -34,9 +34,9 @@ func cmdtable_gate() []*command {
 		{
 			path:        []string{"gate", "run"},
 			summary:     "跑门禁：做全量检查、过门（旗标逐字透传；退码原样转出，不翻译；`--step` 只跑一道门）",
-			usage:       "zerg gate run [--scope <s> | --fast] [--outdir <目录>] [--dry-run] … | zerg gate run --step <步名> [--dry-run] [--self-test] [--only-step] [--json <字段>] [--verify-live] [--show-log] [-- <只读旗标>…（如 --root <路径>）]",
+			usage:       "zerg gate run [--since <全量趟目录>]（部分趟：只跑受影响面覆盖的步骤） | zerg gate run [--scope <s> | --fast] [--outdir <目录>] [--dry-run] … | zerg gate run --step <步名> [--dry-run] [--self-test] [--only-step] [--json <字段>] [--verify-live] [--show-log] [-- <只读旗标>…（如 --root <路径>）]",
 			arity:       "any",
-			args:        []string{"脚本旗标（原样透传）"},
+			args:        []string{"脚本旗标（原样透传）", "`--since <全量趟目录>`：部分趟 —— 只跑**受影响面**（`scripts/gates/affected-map.json`）**覆盖的步骤**（上趟非 PASS ∪ 改动件闭包）；给目录 = 以那次**全量趟**为基线；**可裸给** `--since`（= 最近一次全量趟，与 `--last` 同口径）；与 --scope/--fast/--step/--json/--verify-live/--show-log 互斥"},
 			fields:      gateRunStepFields,
 			endpoint:    "",
 			passthrough: true,
@@ -106,7 +106,7 @@ func cmdtable_gate() []*command {
 		{
 			path:     []string{"gate", "baseline", "show"},
 			kind:     "GateBaselineShow",
-			summary:  "只读：棘轮基线**现读值 × 台账基线值 × 差**（逐条件 · 不带名 = 全部）· 读路径 = 同族 `gate check baseline-ratchet` 的同一套引擎（✗ 不另造第二套读取）",
+			summary:  "看基线与现读的差（只读）：逐条件列出「当前读数 × 台账记的基线 × 差值」（不给名字 = 全部条件）· 取数与 `gate check baseline-ratchet` 同一套引擎（不另写一份读法）",
 			usage:    "zerg gate baseline show [<条件名>] [--json <字段>] [--root <目录>]",
 			arity:    "any",
 			args:     []string{"条件名（可省；省 = 全部条件。点错名 ⇒ 2 + 可用清单 = 条件表现读）"},
@@ -220,7 +220,7 @@ func cmdtable_gate() []*command {
 		{
 			path:     []string{"gate", "refresh"},
 			kind:     "GateRefresh",
-			summary:  "重生成检查件、刷新派生件：一条命令刷全部派生件（结转账 → 检查件注册表 → 受影响面 → 写盘点），按依赖序自己跑一遍验（任一步非 0 ⇒ 本条非 0）",
+			summary:  "重新生成自动产出的文件：一条命令按依赖顺序刷新全部这类文件（结转账 → 检查件注册表 → 受影响面 → 写盘点），并自己跑一遍验收（任一步非 0 ⇒ 本命令也非 0）",
 			usage:    "zerg gate refresh [--dry-run | --yes] [--only <判据名>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数：`--dry-run` 只列计划、`--yes` 才真刷）"},

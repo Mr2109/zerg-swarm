@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/plugin"
+	"github.com/Mr2109/zerg-swarm/core/internal/retry"
 )
 
 // LlamaRuntime 实现 plugin.Plugin 接口
@@ -432,37 +433,58 @@ func (l *LlamaRuntime) Execute(input plugin.PluginInput) (plugin.PluginOutput, e
 	ctx, cancel := context.WithTimeout(context.Background(), l.RequestTimeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(jsonBody))
-	if err != nil {
-		return plugin.PluginOutput{}, fmt.Errorf("llama: create request: %w", err)
+	// 带重试的发送（统一闸：retry 包 —— 上限 3 次 / 指数退避 + 抖动 / 每次重试一行日志）
+	//
+	// ★ 每次重试必须**重建**请求：*http.Request 的 Body 在第一次 Do 之后已被读空，
+	//   旧实现复用同一个 req ⇒ 第 2 次起发的是「Content-Length 还在、正文为空」的残请求
+	//   （看着重试了，实际每次都在送空包）。
+	// MaxRetries 在本运行时里当「尝试总次数」用（旧实现如此）：0 不再等于「一次都不发」，
+	// 而是与 ZERG_RETRY_MAX=0 同义 —— 只跑首次；再被统一上限夹取（缺省 3、可配）。
+	maxAttempts := l.MaxRetries
+	if maxAttempts <= 0 {
+		maxAttempts = 1
 	}
-	req.Header.Set("Content-Type", "application/json")
-
-	// 带重试的发送
+	if capAttempts := retry.MaxAttempts(); maxAttempts > capAttempts {
+		maxAttempts = capAttempts
+	}
 	var respBody []byte
-	for attempt := 1; attempt <= l.MaxRetries; attempt++ {
-		resp, err := l.httpClient.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				respBody, err = io.ReadAll(resp.Body)
-				if err != nil {
-					return plugin.PluginOutput{}, fmt.Errorf("llama: read response: %w", err)
-				}
-				break
-			}
-			// 非 200 状态码
+	err = retry.DoWith(retry.Policy{
+		Op:   "llama 推理请求",
+		Max:  maxAttempts,
+		Base: time.Second,
+		Cap:  4 * time.Second,
+		// 只重试传输层错误（与旧实现一致）：非 200 是服务端明确答复（参数/模型/权限），
+		// 旧实现立即返回 ⇒ 这里用 Permanent 保持「一次即停」，不改可重试面。
+		Retryable: retry.AlwaysRetry,
+	}, func() error {
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(jsonBody))
+		if rerr != nil {
+			return retry.Permanent(fmt.Errorf("llama: create request: %w", rerr))
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, derr := l.httpClient.Do(req)
+		if derr != nil {
+			return derr
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
 			bodyBytes, _ := io.ReadAll(resp.Body)
-			return plugin.PluginOutput{}, fmt.Errorf(
-				"llama: server returned %d: %s", resp.StatusCode, string(bodyBytes))
+			return retry.Permanent(fmt.Errorf(
+				"llama: server returned %d: %s", resp.StatusCode, string(bodyBytes)))
 		}
-		if attempt < l.MaxRetries {
-			time.Sleep(time.Duration(attempt) * time.Second)
+		body, berr := io.ReadAll(resp.Body)
+		if berr != nil {
+			// 旧实现在此立即返回（不重试）⇒ 保持不可重试。
+			return retry.Permanent(fmt.Errorf("llama: read response: %w", berr))
 		}
+		respBody = body
+		return nil
+	})
+	if err != nil {
+		return plugin.PluginOutput{}, err
 	}
-
 	if respBody == nil {
-		return plugin.PluginOutput{}, fmt.Errorf("llama: request failed after %d retries", l.MaxRetries)
+		return plugin.PluginOutput{}, fmt.Errorf("llama: request failed after %d attempts", maxAttempts)
 	}
 
 	// 解析响应

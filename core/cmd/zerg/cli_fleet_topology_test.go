@@ -555,14 +555,16 @@ func TestFleetTopologyJSONUsageErrors(t *testing.T) {
 
 // ─────────────────────────── ⑦ 正门名（账内判据的钉子） ───────────────────────────
 
-// TestFleetTopologyRegisteredRowMatches —— **登记后的对拍牙**（本笔不注册 ⇒ 现在自动空跑，登记那一路一插入即生效）：
+// TestFleetTopologyRegisteredRowMatches —— **登记行的对拍牙**（登记行缺失 ⇒ 当场红，不再空跑）：
 // 命令树里那一行的 `usage` / `fields` 必须与本件的 `fleetTopoUsage` / `fleetTopoJSONFields` **逐字相同**
 // （两处各写一份字面量是契约侧 `FIELDS_RE`/`USAGE_RE` 的硬要求 ⇒ 靠这条测试防「登记时抄错一格」）。
 func TestFleetTopologyRegisteredRowMatches(t *testing.T) {
+	// ★ fail-closed（缺件即绿已销 · 2026-11-05）：登记行**就是**本用例的被测对象 —— `find` 取不到
+	// ⇒ 命令树里这一行没了（未登记 / 改名 / 被删），本用例一处都判不了 ⇒ 必须当场红；
+	// ✗ 旧路 `t.Log`+`return`（「本笔只落件不注册」）在缺件时静默给绿 = 假绿（登记行早已在盘上）。
 	cmd := find([]string{"fleet", "topology"})
 	if cmd == nil {
-		t.Log("`fleet topology` 尚未登记进命令树（本笔只落件不注册）—— 登记后本测试自动转为对拍牙")
-		return
+		t.Fatalf("`fleet topology` 未登记进命令树 —— 登记行（usage/fields/kind/run）是本用例的被测对象，取不到 ⇒ 判不了，不给结论")
 	}
 	if cmd.usage != fleetTopoUsage {
 		t.Errorf("登记行的 usage 与本件不一致：\n登记=%q\n本件=%q", cmd.usage, fleetTopoUsage)

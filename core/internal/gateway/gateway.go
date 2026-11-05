@@ -39,6 +39,8 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/gateway/orchestrator"
 	"github.com/Mr2109/zerg-swarm/core/internal/modelreg"
 	"github.com/Mr2109/zerg-swarm/core/internal/plugin"
+	"github.com/Mr2109/zerg-swarm/core/internal/resources"
+	"github.com/Mr2109/zerg-swarm/core/internal/retry"
 	"github.com/Mr2109/zerg-swarm/core/internal/store"
 	"github.com/Mr2109/zerg-swarm/core/internal/tracectx"
 	"github.com/go-chi/chi/v5"
@@ -518,34 +520,34 @@ func (g *Gateway) handleCompact(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("📎 compaction route: %s (%s)", route.Host, route.URL)
 
-	var resp *http.Response
 	var respBody []byte
-	// 压缩模型可能忙（gemma 单槽）+ node-a agent 响应偶发截断（issue-3889字节）——重试 5 次
-	// 注意：截断是"成功返回但 body 不完整"（err=nil），必须解析失败也重试
-	for attempt := 0; attempt < 5; attempt++ {
+	// 压缩模型可能忙（gemma 单槽）+ 子端响应偶发截断（issue-3889字节）——走统一闸：
+	// 上限 3 次（ZERG_RETRY_MAX 可配）、退避 2s 起指数 + 抖动、封顶 4s。
+	// 注意：截断是"成功返回但 body 不完整"（err=nil）⇒ 必须解析失败也重试，
+	// 所以闭包里把「转发失败」与「JSON 不完整」都变成可重试错误。
+	err = retry.DoContext(r.Context(), retry.Policy{
+		Op:        "对话压缩",
+		Max:       retry.MaxAttempts(),
+		Base:      2 * time.Second,
+		Cap:       4 * time.Second,
+		Retryable: retry.AlwaysRetry,
+	}, func() error {
 		// 3c（2026-09-16）：原 `if route.Host == "local"` 分支已删 —— 本机角色退役后 fleet 里
 		// 不可能再有 host=="local" 的候选 ⇒ 该分支恒不成立（它曾负责"本机直接装载 + Infer"）。
 		// 所有机器（含本机那一台，名为 node-local）一律走通用转发，与 node-a 同形。
-		resp, err = g.forwardToBackend(r.Context(), route, "/v1/chat/completions", compactBodyJSON, r.Header, nil)
-		if err != nil {
-			log.Printf("⚠️ compaction attempt %d failed: %v (retrying)", attempt+1, err)
-			if attempt < 2 {
-				time.Sleep(2 * time.Second)
-			}
-			continue
+		resp, ferr := g.forwardToBackend(r.Context(), route, "/v1/chat/completions", compactBodyJSON, r.Header, nil)
+		if ferr != nil {
+			return fmt.Errorf("转发失败: %w", ferr)
 		}
-		// 读 body 并校验 JSON 完整性（截断 → 重试）
-		respBody, _ = io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		respBody = body
 		var chk map[string]interface{}
-		if json.Unmarshal(respBody, &chk) == nil {
-			break // 完整响应
+		if json.Unmarshal(body, &chk) != nil {
+			return fmt.Errorf("响应不完整（%d 字节，疑似截断）", len(body))
 		}
-		log.Printf("⚠️ compaction attempt %d got incomplete response (%d bytes, truncated), retrying", attempt+1, len(respBody))
-		if attempt < 2 {
-			time.Sleep(2 * time.Second)
-		}
-	}
+		return nil
+	})
 	if err != nil {
 		http.Error(w, fmt.Sprintf(`{"error":"compaction failed: %v"}`, err), http.StatusBadGateway)
 		return
@@ -813,6 +815,12 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	// 引擎无关：纯规则（工具输出 observation masking + 填充回复删除），毫秒级
 	if trimmed := trimRequestMessages(&forwardBody); trimmed {
 		log.Printf("✂️ fast-path trim: tool output / filler replies de-noised (%s)", sessionID)
+	}
+
+	// 2.75 网络模型直连（设计稿 · 网络模型接入二期 §6 S1）：model 命中 providers[].id
+	// ⇒ 不进本地卵路由，直连上游 OpenAI 兼容端点。未配置 providers 时零行为变化。
+	if g.tryProviderRoute(w, r, adp, model, forwardBody, backendPath) {
+		return
 	}
 
 	// 2.8 必需能力 required 已在 2.7 求解（待修补 #38 ①：前移到复合模型分支之前，
@@ -1360,12 +1368,40 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 			}
 		}
 
+		// 跨机同名模型前置过滤（2026-11-04）：只按心跳里读得出来的事实排人 ——
+		// 有驻留的机器优先（①），没有驻留证据时至少要有声明（②），全无强证据 ⇒ 不过滤（③）。
+		// 位置刻意放在打分之前：排掉理由不会被「已加载 +8」/档序那些日志淹没。
+		evOn, evKeep, evOf, evWhy := g.routeEvidenceFilter(model, models)
+		var skippedNoModel []string
+		// 没有驻留证据时不做硬排（声明清单不可证伪），但把「心跳里读不出这个模型」的机器
+		// 点名打出来——否则"为什么没给 +8"事后无从解释。
+		if !evOn {
+			var weak []string
+			for _, c := range models {
+				if evOf[c.Host] == evAbsent {
+					weak = append(weak, fmt.Sprintf("%s(%s)", c.Host, evWhy[c.Host]))
+				}
+			}
+			if len(weak) > 0 {
+				log.Printf("🧭 route_evidence: model=%s 无驻留候选 ⇒ 不硬排；心跳里读不出该模型的：%s",
+					model, strings.Join(weak, "; "))
+			}
+		}
+
 		// 轮询计数器：偶数 → local 先，奇数 → 远程先（交替）
 		g.roundRobinMu.Lock()
 		rr := g.roundRobin[model]
 		g.roundRobinMu.Unlock()
 
 		for i, candidate := range models {
+			// 跨机同名模型前置过滤（2026-11-04）：该机心跳里读不出这个模型 ⇒ 不投。
+			// 理由逐台打出来（「排掉 <host> 因为无模型 Y」），不静默。
+			if evOn && !evKeep[candidate.Host] {
+				skippedNoModel = append(skippedNoModel, fmt.Sprintf("%s(%s)", candidate.Host, evOf[candidate.Host]))
+				log.Printf("🚫 route_filter: drop host=%s model=%s evidence=%s reason=%s",
+					candidate.Host, model, evOf[candidate.Host], evWhy[candidate.Host])
+				continue
+			}
 			// 熔断（T7）：连续失败 >= 阈值 的机器跳过（降权/摘除）
 			if g.isTripped(candidate.Host) {
 				log.Printf("⛔ machine %s is circuit-broken, skipping candidate", candidate.Host)
@@ -1446,11 +1482,13 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				if isHealthy {
 					score++
 				}
-				// 已加载目标模型 → 高分（+8——从+10降——让轮询/负载能打破"永远选node-a"）
-				// v2.5.6 修复（Mr2109 2026-08-28）: 精确相等改为文件名匹配——
-				// local 快照 Model="Qwen3.8-27B-Q4_K_M-vcruz305"（文件名形式）≠ 请求逻辑名 "Qwen3.8-27B"
-				// → local 永远拿不到 +8 → node-a 恒赢 → 任务永远走 node-a → node-a 故障反复挂起死循环
-				if modelFileLoaded(snap, candidate.File) {
+				// 已加载目标模型 → 高分（+8）——**只认实测驻留**（2026-11-04）。
+				// 历史上这里用 modelFileLoaded，而它读的 models 是**声明清单**：
+				// edge-node 声明 Qwen3.8-27B 却 503 1131 次、Mr2109 声明 8 条 eggs 0 —— 假绿就是从这里进打分的。
+				// 旧子端不报 resident[]（evDeclared）时仍按声明匹配，保住零回归。
+				if ev := evOf[candidate.Host]; ev == evResident {
+					score += 8
+				} else if ev != evAbsent && modelFileLoaded(snap, candidate.File) {
 					score += 8
 				}
 				// v2.5.4.9 分配改进A：active 降权（最少连接思想——按机器并行度）
@@ -1543,17 +1581,21 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 			}
 			// 活性过滤（2026-09-16）也可能把候选跳空：把"因无心跳被跳过"的机器一并写进原因，
 			// 否则只看到 "all broken or excluded"，分不清是"未部署的预留机位"还是"刚掉线的机器"。
-			if len(skippedNoBeat) > 0 {
-				return nil, fmt.Errorf("model %s has no available candidate (all broken/excluded: %s; skipped for no heartbeat: %s)",
-					model, strings.Join(hosts, ","), strings.Join(skippedNoBeat, ","))
+			if len(skippedNoBeat) > 0 || len(skippedNoModel) > 0 {
+				return nil, fmt.Errorf("model %s has no available candidate (all broken/excluded: %s; skipped for no heartbeat: %s; skipped for no model evidence: %s)",
+					model, strings.Join(hosts, ", "), strings.Join(skippedNoBeat, ","), strings.Join(skippedNoModel, ","))
 			}
-			return nil, fmt.Errorf("model %s has no available candidate (all broken or excluded: %s)", model, strings.Join(hosts, ","))
+			return nil, fmt.Errorf("model %s has no available candidate (all broken or excluded: %s; skipped for no model evidence: %s)",
+				model, strings.Join(hosts, ", "), strings.Join(skippedNoModel, ","))
 		}
 
 		// 有可用候选 → 返回 + 轮询计数器 +1
 		g.roundRobinMu.Lock()
 		g.roundRobin[model]++
 		g.roundRobinMu.Unlock()
+		// 选路理由一行可查（2026-11-04）：选中谁、凭什么证据、多少分、哪一档。
+		log.Printf("✅ route_pick: model=%s → host=%s evidence=%s score=%d tier=%d reason=%s",
+			model, best.Host, evOf[best.Host], bestScore, bestTier, evWhy[best.Host])
 		// 2026-09-09 通用让位: node-a 内存不足时先清场(防多实例堆积挂死)
 		if best.Host == "x"+"3" {
 			g.ensureX3RoomForFile(best.File, bestMemGB)
@@ -1700,6 +1742,161 @@ func modelFileLoaded(snap *store.FleetSnapshot, file string) bool {
 	return false
 }
 
+// ── 跨机同名模型：候选集前置过滤（2026-11-04）─────────────────────────────
+//
+// 病灶（现读可证）：心跳里的 `models` 是**声明清单**（agent 侧 registry.Names()），
+// 不是「这台机器现在能服务哪些模型」。于是「已加载 +8」把声明当驻留：
+//
+//	· edge-node 声明 Qwen3.8-27B / GLM-4.7-Flash，实际起不来 ⇒ 503（1131 / 288 次）
+//	· Mr2109 声明 8 条、实际 eggs 0、驻留全 vanished ⇒ 同模型请求仍被投过去（81 次）
+//
+// 本段只认两种能**从心跳里读出来**的事实，按强弱分三级：
+//
+//	evResident —— `resident[]`（子端后端管理器实测驻留）⇒ 真值：现在能服务
+//	evDeclared —— `models` / `model`（声明清单）⇒ 弱证据：**可能**能冷启，不等于现在能服务
+//	evAbsent   —— 有心跳，但两样都没有 ⇒ 这台机器**没有**这个模型（可证伪）
+//	evUnknown  —— 没有心跳快照 ⇒ 判不了（≠ 没有）
+//
+// 过滤规则（分级、且**绝不清空候选集**——清空 = 冷启机群永久 503）：
+//
+//	① 机群里只要有一台 evResident ⇒ 只留 evResident（其余排掉，理由打日志）
+//	② 没有驻留证据、只有声明证据 ⇒ **不硬排**（声明清单在旧子端/空清单上不可证伪，
+//	   硬排会把「没上报 models 的正常机器」误杀——`TestPickRoute_ActiveDowngrade_WithIdle`
+//	   就是这一形状）；改为不给 +8、并在选路日志里点名"读不出该模型"
+//	③ 全都没有强证据 ⇒ 不过滤（旧行为，零回归）
+//
+// 判据强度：resident[] 是后端管理器实测（可证「有」也可证「没有」）；models 只是声明
+// 清单（只能证「可能能冷启」）——所以只有 resident 能当硬排依据。
+type modelEvidence int
+
+const (
+	evUnknown  modelEvidence = iota // 无心跳快照：判不了（≠ 没有）
+	evAbsent                        // 有心跳，但既未驻留、也未声明 ⇒ 这台没有这个模型
+	evDeclared                      // 声明清单里有：可能能冷启，未证实能服务
+	evResident                      // resident[] 里且存活：实测能服务
+)
+
+func (e modelEvidence) String() string {
+	switch e {
+	case evResident:
+		return "resident"
+	case evDeclared:
+		return "declared"
+	case evAbsent:
+		return "absent"
+	default:
+		return "unknown"
+	}
+}
+
+// residentStateServing 报告 resident[] 里的状态是否意味着「现在能服务」。
+// crashed/zombie/stopped 一类是「进程还在册但已经死了」——不能算有模型；
+// 状态为空 = 上报方没给状态 ⇒ 不拿"不知道"当"没有"（照旧放行）。
+func residentStateServing(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "crashed", "zombie", "stopped", "stopping", "drained", "dead", "failed":
+		return false
+	}
+	return true
+}
+
+// residentServesModel 报告一条驻留项是否就是目标模型（权重路径优先，其次别名/逻辑名）。
+func residentServesModel(r resources.ResidentEntry, model, file string) bool {
+	if file != "" && residentMatchesFile(r, file) {
+		return true
+	}
+	if model == "" {
+		return false
+	}
+	for _, cand := range []string{r.Alias, r.File} {
+		n := strings.TrimSuffix(filepath.Base(cand), ".gguf")
+		if n == "" || n == "." || n == "/" {
+			continue
+		}
+		if strings.EqualFold(n, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// modelEvidenceOf 返回一台机器对某模型的**能力证据**与一句人话理由（只读快照）。
+func modelEvidenceOf(snap *store.FleetSnapshot, model, file string) (modelEvidence, string) {
+	if snap == nil {
+		return evUnknown, "无心跳快照（判不了，不当成没有）"
+	}
+	for _, r := range snap.Resident {
+		if !residentServesModel(r, model, file) {
+			continue
+		}
+		name := r.Alias
+		if name == "" {
+			name = filepath.Base(r.File)
+		}
+		if !residentStateServing(r.State) {
+			return evAbsent, fmt.Sprintf("resident[%s] state=%s（进程在册但已不可服务）", name, r.State)
+		}
+		return evResident, fmt.Sprintf("resident[%s] state=%s", name, r.State)
+	}
+	if file != "" && modelFileLoaded(snap, file) {
+		return evDeclared, "models/model 声明有、但未驻留（冷启才有）"
+	}
+	if model != "" {
+		if snap.Model != nil && strings.EqualFold(strings.TrimSpace(*snap.Model), model) {
+			return evDeclared, "model 字段声明有、但未驻留（冷启才有）"
+		}
+		for _, m := range snap.Models {
+			if strings.EqualFold(strings.TrimSpace(m), model) {
+				return evDeclared, "models 声明有、但未驻留（冷启才有）"
+			}
+		}
+	}
+	return evAbsent, "heartbeat 的 resident[]/models 均无此模型"
+}
+
+// routeEvidenceFilter 计算候选集前置过滤结果（见上方 modelEvidence 注释的①/②/③）。
+// 返回 (是否启用过滤, 允许的 host 集, 每台证据, 每台理由)；未启用时允许集为 nil。
+func (g *Gateway) routeEvidenceFilter(model string, cands []config.ModelCandidate) (bool, map[string]bool, map[string]modelEvidence, map[string]string) {
+	ev := make(map[string]modelEvidence, len(cands))
+	why := make(map[string]string, len(cands))
+	best := evUnknown
+	for _, c := range cands {
+		e, w := modelEvidenceOf(g.snapshotFor(c.Host), model, c.File)
+		if prev, ok := ev[c.Host]; !ok || e > prev {
+			ev[c.Host], why[c.Host] = e, w
+		}
+		if e > best {
+			best = e
+		}
+	}
+	keep := make(map[string]bool, len(cands))
+	if best == evResident {
+		for h, e := range ev {
+			keep[h] = e == evResident
+		}
+		return true, keep, ev, why
+	}
+	return false, nil, ev, why
+}
+
+// warmCandidateFor —— 机群里**确有驻留**的另一台候选（pin fail-closed 时给出可执行的替代）。
+// 返回 (host, 证据理由)；没有则 ("","")。
+func (g *Gateway) warmCandidateFor(model, exceptHost string) (string, string) {
+	cands, ok := g.currentConfig().Models[model]
+	if !ok {
+		return "", ""
+	}
+	for _, c := range cands {
+		if c.Host == exceptHost || g.isTripped(c.Host) {
+			continue
+		}
+		if ev, why := modelEvidenceOf(g.snapshotFor(c.Host), model, c.File); ev == evResident {
+			return c.Host, why
+		}
+	}
+	return "", ""
+}
+
 // stripQuantSuffix 去掉量化/版本后缀（Q4_K_M/vcruz305 等）——逻辑名匹配用
 // "Qwen3.8-27B-Q4_K_M-vcruz305" → "Qwen3.8-27B"；无后缀原样返回
 func stripQuantSuffix(name string) string {
@@ -1732,6 +1929,13 @@ func classifyRouteError(err error) (string, int) {
 	var gateErr *CapabilityGateError
 	if errors.As(err, &gateErr) {
 		return "capability_unavailable", http.StatusBadRequest
+	}
+	// 显式指定机器但该机**实际没有这个模型**（2026-11-04：pin 到无模型机）→
+	// 明确 503 + route_pin_model_unavailable（可等：换机/等驻留后再试，绝不再直打 4 次）。
+	// 默认 fail-closed；`ZERG_ROUTE_PIN_UNAVAILABLE=fallback` 才会在选路层回落到有驻留的机器。
+	var pinErr *PinModelUnavailableError
+	if errors.As(err, &pinErr) {
+		return "route_pin_model_unavailable", http.StatusServiceUnavailable
 	}
 	msg := err.Error()
 	// 熔断/无候选/被排除 → 环境故障（可等——机器恢复后自动重派）

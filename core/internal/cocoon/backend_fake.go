@@ -222,6 +222,19 @@ func (b *FakeBackend) Capabilities() (Capabilities, error) {
 		ExposeMechanism:     "仅记账（假后端分配宿主端口号，不做真转发）",
 		Overlay:             false,
 		OverlayMechanism:    "无（假后端不起进程、不碰文件系统：没有镜像根可叠）",
+		// ── 契约面：脚手架后端的口径 = 记账。
+		// ★ Mount 会校验路径形态、按 inner 去重并**如实记进挂载表**（FakeBackend.Mounts 可查），
+		//   所以这几位声明 true 是「它按自己的契约把这件事记下来了」，不是「它真挂了」。
+		//   人面已经写明「脚手架 · 无隔离 / 不起进程」（见 Isolation），不存在冒充隔离；
+		//   若哪天要给假后端加「拒绝未实现面」的判据，改这里一处即可（门只读 Capabilities）。
+		Stub:       true,
+		StubHow:    "仅记账（脚手架不起进程：替身文件不落盘、挂载表照记一条 RO 项）",
+		ROMount:    true,
+		ROMountHow: "仅记账（登记 host/inner/ro，不调用任何 mount(2)）",
+		UDS:        true,
+		UDSHow:     "仅记账（ZERG_AI_SOCKET 照发；脚手架不起进程 ⇒ 没有进程会去连，也没有连接可失败）",
+		Farm:       true,
+		FarmHow:    "仅记账（硬链农场按 PlanFarm 切分，需要挂时记一条 RO 项；不起进程、不碰真实 /data）",
 	}
 	if err := c.Validate(); err != nil {
 		return Capabilities{}, err

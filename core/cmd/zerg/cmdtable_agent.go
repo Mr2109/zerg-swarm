@@ -10,13 +10,17 @@ package main
 func cmdtable_agent() []*command {
 	return []*command{
 		{
-			path:     []string{"agent", "ls"},
-			kind:     "Machine",
-			summary:  "列子端机器清单（来源 /api/fleet/status）",
-			usage:    "zerg agent ls [--json <字段>]",
-			fields:   []string{"machine", "healthy", "code_version", "code_sha", "origin_sha", "same_origin", "cpu_pct", "gpu_pct", "mem_available_gb", "mem_total_gb", "models", "model", "backend_state", "active_requests", "gpu_used_gb", "backend_rss_gb", "gpu_temp_c", "last_seen"},
-			endpoint: "GET /api/fleet/status",
-			run:      cmdAgentLs,
+			path:    []string{"agent", "ls"},
+			kind:    "Machine",
+			summary: "列子端机器清单（来源 /api/fleet/status）",
+			usage:   "zerg agent ls [--json <字段>]",
+			fields:  []string{"machine", "healthy", "code_version", "code_sha", "origin_sha", "same_origin", "cpu_pct", "gpu_pct", "mem_available_gb", "mem_total_gb", "models", "model", "backend_state", "active_requests", "gpu_used_gb", "backend_rss_gb", "gpu_temp_c", "last_seen"},
+			// v2.5.10 接线: `link`（链路态 online/offline/unknown）走**可选字段层** ——
+			// 只增不改: 载荷多一格、`fields` 冻结表一个字不动 ⇒ 帮助/命令页零随动；
+			// `agent ls --json machine,link` 读得到（心跳超时 30s ⇒ offline，任务仍 queued）。
+			optFields: []string{"link"},
+			endpoint:  "GET /api/fleet/status",
+			run:       cmdAgentLs,
 		},
 		// ---- 批 B · T-19 茧壁：`agent ping` 默认经主控、`--direct` 才直连（§十五.4 丙案）----
 		{
@@ -48,7 +52,8 @@ func cmdtable_agent() []*command {
 			//   `count` 同一体例）—— 登在出口白名单里、`--json` 点得出来，却**不进** `fields` 那份
 			//   文档/帮助导出面的冻结表 ⇒ 随动面为零（✗ 不重生成命令页）。
 			//   ★ 两格都**只增不改**：载荷那 18 格的字段名/顺序一个字未动（旧消费侧零改动）。
-			optFields: []string{"recent_requests", "request_source"},
+			// v2.5.10: 同 `agent ls` —— 链路态走可选字段层（与自报的 healthy 正交）。
+			optFields: []string{"recent_requests", "request_source", "link"},
 		},
 		{
 			path:     []string{"agent", "models"},
@@ -197,7 +202,7 @@ func cmdtable_agent() []*command {
 		{
 			path:     []string{"agent", "engines"},
 			kind:     "AgentEngines",
-			summary:  "看一台机器上正在跑哪些模型引擎：型号、状态、进程号、端口、是否本工具托管、启动命令行（投影子端 /eggs，/status 兜底）",
+			summary:  "看一台机器上正在跑哪些模型引擎：型号、状态、进程号、端口、是否由本工具启动、启动命令行（数据取子端 `/eggs` 接口，取不到再用 `/status`）",
 			usage:    "zerg agent engines <机器名> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"机器名"},

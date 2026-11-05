@@ -121,7 +121,10 @@ func (h *Handlers) ResourcePinHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	target, ok, status, code, msg := h.resolveResident(host, model)
 	if !ok {
-		writeErrorCode(w, status, code, msg)
+		// ★ 回显 host 走 keep 一口（GAP-20261101-02）：主机名与本机用户名同名时，全局脱敏会把
+		//   报错里的主机名折成 `${USER}` ⇒ 操作者看不出是哪台机。host 是调用方请求体里的原串，
+		//   回显它不新增泄漏面（契约见 obs_bridge.go: redactedMessageKeep）。
+		writeErrorCodeKeep(w, status, code, msg, host)
 		return
 	}
 	if h.ResourcePins == nil {
@@ -129,7 +132,7 @@ func (h *Handlers) ResourcePinHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.ResourcePins.PinResource(host, target, req.TTLS); err != nil {
-		writeErrorCode(w, http.StatusBadGateway, "PIN_FORWARD_FAILED", "pin 转发失败: "+err.Error())
+		writeErrorCodeKeep(w, http.StatusBadGateway, "PIN_FORWARD_FAILED", "pin 转发失败: "+err.Error(), host)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -160,7 +163,10 @@ func (h *Handlers) ResourceUnpinHandler(w http.ResponseWriter, r *http.Request) 
 	}
 	target, ok, status, code, msg := h.resolveResident(host, model)
 	if !ok {
-		writeErrorCode(w, status, code, msg)
+		// ★ 回显 host 走 keep 一口（GAP-20261101-02）：主机名与本机用户名同名时，全局脱敏会把
+		//   报错里的主机名折成 `${USER}` ⇒ 操作者看不出是哪台机。host 是调用方请求体里的原串，
+		//   回显它不新增泄漏面（契约见 obs_bridge.go: redactedMessageKeep）。
+		writeErrorCodeKeep(w, status, code, msg, host)
 		return
 	}
 	if h.ResourcePins == nil {
@@ -168,7 +174,7 @@ func (h *Handlers) ResourceUnpinHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err := h.ResourcePins.UnpinResource(host, target); err != nil {
-		writeErrorCode(w, http.StatusBadGateway, "UNPIN_FORWARD_FAILED", "unpin 转发失败: "+err.Error())
+		writeErrorCodeKeep(w, http.StatusBadGateway, "UNPIN_FORWARD_FAILED", "unpin 转发失败: "+err.Error(), host)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{

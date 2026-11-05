@@ -27,8 +27,7 @@ func hatchFakeNode(t *testing.T, loadDelay time.Duration, eggs func(n int32) str
 	mux := http.NewServeMux()
 	mux.HandleFunc("/load", func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(loadDelay)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true,"backend":"llama-server","port":9400}`))
+		writeEnvelope(w, http.StatusOK, `{"ok":true,"backend":"llama-server","port":9400}`)
 	})
 	var n int32
 	mux.HandleFunc("/eggs", func(w http.ResponseWriter, r *http.Request) {
@@ -37,8 +36,7 @@ func hatchFakeNode(t *testing.T, loadDelay time.Duration, eggs func(n int32) str
 			return
 		}
 		k := atomic.AddInt32(&n, 1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(eggs(k)))
+		writeEnvelope(w, http.StatusOK, eggs(k))
 	})
 	s := httptest.NewServer(mux)
 	t.Cleanup(s.Close)

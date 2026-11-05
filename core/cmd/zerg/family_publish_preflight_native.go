@@ -415,6 +415,12 @@ func publishPreflightNative(inv *invocation, stdout, stderr io.Writer, D string)
 	// ⑧e 生成区一致（Go 半优先）
 	fmt.Fprintln(stdout, "   ⑧e 生成区一致（新 · Go 半优先：zerg gate check gen-cli-reference --check → py 回退 → 两半皆缺 fail-closed · 明细 /tmp/pf8e.log）")
 	rc8e, log8e := pfCallGate(Z, "gen-cli-reference", []string{"--check"})
+	// ★ 待落 ≠ 绿（`GAP-20261027-05` 两段式的第二段）：`--check` 在源码面未收口时把落后的一面
+	// 落进忽略区 `dist/pending-docs/` 并报「待落正式面」rc=0 —— 那是**该去 `--emit` 了**的信号，
+	// ✗ 不是生成区一致。发布面只认正式面 ⇒ 这里把它拦成阻断档（独立非零 · 不折成 0）。
+	if rc8e == 0 && strings.Contains(log8e, "待落正式面") {
+		rc8e = 1
+	}
 	pfTail(stdout, log8e, 6, "      ")
 
 	// 退码映射（只认 0/1/2；其它 ⇒ 2）。

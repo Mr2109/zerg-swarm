@@ -223,6 +223,11 @@ func tryPlugin(inv *invocation, stdout, stderr io.Writer) (int, bool) {
 		}
 	}
 	if !found {
+		// 单字 / 无动作输入（`zerg task`、`zerg model`）⇒ **族路由**（rc=0），不是未知命令。
+		// 放在插件之后：真插件仍按 `zerg-<名>` 约定**优先**（既有取值顺序一字不动）。
+		if rc, done := familyEntryRoute(inv, stdout); done {
+			return rc, true
+		}
 		return 0, false
 	}
 	argv := []string{}

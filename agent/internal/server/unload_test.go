@@ -41,7 +41,7 @@ func postUnload(t *testing.T, s *Server, token, body string) (int, map[string]in
 // 带 {"models":[...]}：解析出目标清单；未驻留的名字如实报 skipped（不静默忽略）。
 func TestHandleUnload_Targeted(t *testing.T) {
 	s := unloadServer()
-	code, out := postUnload(t, s, "tok", `{"models":["ghost-a","ghost-b"]}`)
+	code, out := postUnload(t, s, "tok", `{"schema":"zerg/v1","models":["ghost-a","ghost-b"]}`)
 	if code != 200 {
 		t.Fatalf("状态码应为 200，实得 %d", code)
 	}
@@ -61,14 +61,17 @@ func TestHandleUnload_Targeted(t *testing.T) {
 	}
 }
 
-// 无体（老客户端/运维路径）：仍是「全卸」这一语义，但**钉住的默认模型必须留下**
+// 只带信封协议号（= 不带 models 清单）：仍是「全卸」这一语义，但**钉住的默认模型必须留下**
+//
+// 为什么体里要带 schema：协议闸（本单）之后，**真空体** = 对端没报版本 ⇒ protocol_missing 拒执；
+// 「全卸」的表达改成「带 schema、不带 models」—— 业务语义不变，信封合格。
 // （缺口 GAP-20261019-01 负控：不得静默停掉被保护的默认模型）。
 //
 // 响应形状随之与定向档同形（stopped/skipped/reasons）：理由是「全卸也会跳项」，
 // 跳了谁、为什么，调用方与运维必须看得见 —— 静默才是缺陷。
 func TestHandleUnload_NoBodyKeepsLegacySemantics(t *testing.T) {
 	s := unloadServer()
-	code, out := postUnload(t, s, "tok", "")
+	code, out := postUnload(t, s, "tok", `{"schema":"zerg/v1"}`)
 	if code != 200 {
 		t.Fatalf("状态码应为 200，实得 %d", code)
 	}

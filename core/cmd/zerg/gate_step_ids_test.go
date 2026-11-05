@@ -151,6 +151,8 @@ func TestGateStepIDs_FrozenVectors(t *testing.T) {
 		if err := os.WriteFile(gateStepIDFrozenRel, []byte(gateStepIDFrozenJSON(from, live)), 0o644); err != nil {
 			t.Fatalf("重生成 %s 失败：%v", gateStepIDFrozenRel, err)
 		}
+		// （误报销案 · 2026-11-05）这里 `return` 只退**显式重生成正门**（`-update-step-ids` 才进得来）：
+		// 不进这一支时下面 ① 冻结向量自洽 / ② 现表逐名对拍照样跑 ⇒ 不是「缺件即绿」。
 		t.Logf("已重生成冻结向量：%s（%d 步 · 真源 %s）", gateStepIDFrozenRel, len(live), from)
 		return
 	}

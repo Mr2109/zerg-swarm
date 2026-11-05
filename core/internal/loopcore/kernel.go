@@ -60,8 +60,28 @@ type Config struct {
 	WallClock     time.Duration // 总墙钟（对话 600s——0=不限）
 	RoundTimeout  time.Duration // 单轮推理限时（对话 120s——0=不限）
 	KeepRecent    int           // 上下文轻量化保留最近 N 条原文（不再一刀切压成 N 条）
-	CompactBudget int           // #11b：压缩目标窗口（token）；0 ⇒ 走 compress 缺省 32000
-	WorkDir       string        // 工具工作目录（ChatToolsWorkDir）
+	CompactBudget int           // #11b：压缩目标窗口（token）；>0 时**优先**（只放宽不收紧）
+	// ★ 2026-11-04（压缩·02）：阈值按「可用窗口」算，而不是写死 32000。
+	//   ContextWindow = 模型上下文窗口（0 ⇒ 未知，按 compactDefaultBudget 当窗口）
+	//   FixedOverhead = system 提示 + 工具定义的 token（0 ⇒ 不扣）
+	ContextWindow int
+	FixedOverhead int
+	WorkDir       string // 工具工作目录（ChatToolsWorkDir）
+}
+
+// PersistRecord — 逐步落库的一条记录（压缩·12 方案 B）。
+// 一条 = loop 里**一条消息**（assistant 工具调用 / tool 结果），写完立刻可被读回。
+// Step 是本次运行内 1 起、单调递增（一条消息一步）—— 落库进 messages.step_index；
+// Round 是所属 loop 轮次（与 checkpoint 的 StepIndex 同口径，便于对齐压缩边界）；
+// Content 是**原文**（存储态一字不改、不裁剪、不包装）；
+// Meta 是辅助字段（tool_call_id / tool_name / tool_calls），不参与正文。
+// 落库失败语义由内核统一：**重试一次**，仍失败 ⇒ 整轮失败并报错（不静默吞）。
+type PersistRecord struct {
+	Step    int
+	Round   int
+	Role    string
+	Content string
+	Meta    map[string]any
 }
 
 // Deps — 依赖注入
@@ -83,6 +103,13 @@ type Deps struct {
 	// 为什么由调用方给、而不是从产出正文里猜格式：引用块格式由**受控解码/合成工具**保证
 	// （设计稿 v1.2.2 §第1步/§Q5），该载体尚未落地 ⇒ 本批**不发明**一套格式（待定项见文件头）。
 	OutputClaims []Claim
+	// MustSurvive —— 压缩后**必须仍在**的约束（会话约束登记表注入；nil = 不校验）。
+	// 为什么由调用方给：约束登记表在 chat 包，而 loopcore 不能 import chat（测试成环）。
+	MustSurvive func() []string
+	// PersistMsg —— 逐条落库钩子（压缩·12 方案 B；nil = 不落，行为不变）。
+	// **默认开**；ZERG_LOOP_PERSIST=off 退回整轮批量（见 run.go loopPersistEnabled）。
+	// 返回 error ⇒ 内核对**同一条**重试一次，仍失败则整轮直接失败并报错（绝不静默吞）。
+	PersistMsg func(rec PersistRecord) error
 	// CWD —— 产出引用的**文件解析根**（第二半硬核 `文件:行` 用；口径见 claims_numbers.go）。
 	// 只读用途：判 root 下该件是否存在 + 行号是否超界，✗ 不写盘、✗ 不改任何状态。
 	// 空 ⇒ 只核 `rc=N`、不判文件引用（解析不了根就不猜；调用方零改动时行为与接线前一致）。
@@ -135,8 +162,11 @@ type Result struct {
 		TotalTokens int64
 	}
 	Traces   []Trace
-	ExitKind string // natural/bad_format/wall_clock/round_timeout/stream_broken/loopguard_escalate/empty_args/max_rounds/lease_rejected/already_done
-	Err      string // 模型调用失败（重试后仍败）——非空=异常终止
+	ExitKind string // natural/bad_format/wall_clock/round_timeout/upstream_timeout/stream_broken/loopguard_escalate/empty_args/no_progress/max_rounds/lease_rejected/already_done/unknown
+	// ExitReason —— 兜底回填（ExitKind 原本为空 = 未定）时**凭什么**判成这个终局。
+	// 空 = 循环内直接标的（证据明确，不需要解释）；非空 = 兜底判据；unknown 时即「为何判不出」。
+	ExitReason string
+	Err        string // 模型调用失败（重试后仍败）——非空=异常终止
 	// CheckpointErr —— T5.5：某一步的快照**没写成**（磁盘满/权限/刷盘失败）。
 	// 为什么不把它塞进 Err 让整轮失败：快照写不成不该改变循环的行为（它不是新的失败模式），
 	// 但也**绝不静默** —— 调用方据此知道"这个 run 的恢复点不成立"（并已同步发 checkpoint_failed 事件）。

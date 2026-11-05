@@ -171,6 +171,24 @@ func wallclockPinnedVerdict() (int, string) {
 	return wallclockVerdictCode, wallclockVerdictWhy
 }
 
+// wallclockDeadline — 这条命令的 CLI 墙钟**实际**上界 = `--timeout` ＋ 该条声明的宽限。
+//
+// ★ 为什么要有宽限（`cocoon exec`）：它的 `--timeout` 是**两把闸共用的同一枚时长** ——
+//
+//	① 茧内后端的硬上限（ExecOpts.Timeout 到期按 timeout(1) 给 124）；
+//	② 这条通用墙钟（到点退 11）。
+//	同一时刻到点时**恒由墙钟先返回** ⇒ 后端的 124 永远到不了调用方（实测
+//	`exec --timeout 2s -- sh -c 'sleep 10'` 修前 rc=11 + items:[] + detail=wallclock_deadline，
+//	而文档承诺 124）。加一段宽限 ⇒ 让后端先判超时并回 124；只有后端自己都不回（忽略 SIGTERM、
+//	超过其后端宽限）才由墙钟兜底退 11 —— 「万不得已才走 11」。
+//	其余命令 `wallclockSlack` 为 0 ⇒ 到点语义一字不动。
+func wallclockDeadline(cmd *command, d time.Duration) time.Duration {
+	if cmd == nil || cmd.wallclockSlack <= 0 {
+		return d
+	}
+	return d + cmd.wallclockSlack
+}
+
 // wallclockGuard 给「一条命令」加上墙钟上界：到点 ⇒ **先复原再报** ⇒ 退 `11`。
 // 命令在自己的 goroutine 里跑；到点这一档**不等它**（等不起就是等不起 —— 与「等到了坏结果」异码）。
 func wallclockGuard(d time.Duration, run func() int, stderr io.Writer) int {

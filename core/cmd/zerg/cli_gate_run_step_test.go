@@ -700,8 +700,10 @@ func zergBinaryFromSource(t *testing.T) string {
 		}
 		srcBinPath = out
 	})
+	// ★ fail-closed（早退即绿已销 · 2026-11-05）：现编不出来 ⇒ 本组（⑧ 显式透传门）**一条行为面证据都没有**
+	// ⇒ 必须红；✗ 旧路 `t.Skipf` 让「工具链坏 / 编不过」与「全绿」同色（缺件静默变成绿）。
 	if srcBinErr != nil {
-		t.Skipf("从源码现编 CLI 失败（本格跳过，不算行为面证据）：%v", srcBinErr)
+		t.Fatalf("从源码现编 CLI 失败（本组的行为面证据全靠它 ⇒ 判不了，红）：%v", srcBinErr)
 	}
 	return srcBinPath
 }

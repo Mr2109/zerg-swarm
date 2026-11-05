@@ -57,8 +57,8 @@ func TestHelpFamilyDanger_JSONFace(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatalf("不是合法包封：%v · %q", err, out)
 	}
-	if env.Meta.Count != 13 {
-		t.Errorf("`task` 族应有 13 条动作（meta.count），得到 %d", env.Meta.Count)
+	if env.Meta.Count != 14 {
+		t.Errorf("`task` 族应有 14 条动作（meta.count），得到 %d", env.Meta.Count)
 	}
 	byCmd := map[string]map[string]string{}
 	for _, it := range env.Items {
@@ -88,13 +88,17 @@ func TestHelpFamilyDanger_JSONFace(t *testing.T) {
 		t.Errorf("`zerg task rm` 应是 D3：%v", rm)
 	}
 
-	// ② 负控：非危险命令 `zerg task ls` 那一行**无 `danger` 键**（如实报「非危险档」）。
+	// ② 负控：非危险命令 `zerg task ls` 那一行**没有档位**（如实报「非危险档」）。
+	// ★ 口径随动（2026-11-04）：`emitSelected`/`marshalObjectRegistered` 现口径 = 「在册字段但本行
+	// 缺值 ⇒ 键**恒在**、值裸 `null`」（键集与数据行无关 · 缺口 `GAP-20261029-06` · 牙 =
+	// `emit_keyset_test.go`）⇒ 安全档那一行的 `danger` 是 `null` 而不是**键缺席**（旧口径）。
+	// 本格因此判「值必须为空 / 缺键」，**仍然不许出档位**（D2/D3 一出现就红）—— 负控没放松。
 	ls, ok := byCmd["zerg task ls"]
 	if !ok {
 		t.Fatalf("机器面缺 `zerg task ls` 一行")
 	}
-	if _, has := ls["danger"]; has {
-		t.Errorf("非危险档 `zerg task ls` 不该有 `danger` 键：%v", ls)
+	if v, has := ls["danger"]; has && strings.TrimSpace(v) != "" {
+		t.Errorf("非危险档 `zerg task ls` 的 danger=%q（要 null / 缺键 —— 安全档不许出档位）：%v", v, ls)
 	}
 	if ls["opened"] != "true" {
 		t.Errorf("`zerg task ls` 的 opened=%q（要 true）", ls["opened"])

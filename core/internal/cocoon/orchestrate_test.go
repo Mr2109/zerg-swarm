@@ -1102,3 +1102,28 @@ entry = ["webd"]
 		}
 	})
 }
+
+// TestExecEnvFor — 起服务与 exec 共用的环境面口径（launch 那一行调的就是这个函数）。
+//
+// 变色条件：把 ExecEnvFor 的 cloneEnv 去掉（直接返回 spec.Env）⇒ 第三格红（改到了 Spec.Env）；
+// 把 extra 覆盖去掉 ⇒ 第二格红。
+func TestExecEnvFor(t *testing.T) {
+	spec := &Spec{Env: map[string]string{"APP_FLAVOR": "cx1", "LANG": "zh_CN.UTF-8"}}
+	got := ExecEnvFor(spec, map[string]string{"ZERG_AI_BASE": "http://127.0.0.1:1", "LANG": "覆盖"})
+	if got["APP_FLAVOR"] != "cx1" {
+		t.Fatalf("契约 [环境] 应进底：%v", got)
+	}
+	if got["LANG"] != "覆盖" {
+		t.Fatalf("extra 同名应覆盖：%v", got)
+	}
+	got["APP_FLAVOR"] = "mutated"
+	if spec.Env["APP_FLAVOR"] != "cx1" {
+		t.Fatal("ExecEnvFor 必须返回副本，不得改到 Spec.Env")
+	}
+	if ExecEnvFor(nil, nil) != nil || ExecEnvFor(&Spec{}, nil) != nil {
+		t.Fatal("两边都空应返回 nil（不造空 map）")
+	}
+	if only := ExecEnvFor(nil, map[string]string{"A": "1"}); only["A"] != "1" {
+		t.Fatalf("extra 应单独成 env：%v", only)
+	}
+}

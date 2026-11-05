@@ -37,6 +37,21 @@ func cmdtable_egg() []*command {
 			//   （`optFields`：登在出口白名单、`--json` 点得出来，但不进冻结帮助 / 文档导出面字段表）。
 			optFields: eggOptionalFields,
 		},
+		// ★ 承接 `Q-192`（2026-11-05）：卵日志面进命令树 —— 此前取一枚卵在某台机上的日志只能
+		//   人肉 `ssh <机> 'ls -la ~/agent/*.log'`。本命令 = **只读薄壳**：名册判机器在不在
+		//   （不在 ⇒ 退 8）⇒ 该机日志面（`GET /api/fleet/logs/query?machine=`，`agent logs` 同一口）
+		//   ⇒ 只取 `model` 格 == 这枚卵的模型 id 的行（归属口径写死在实现件头）。
+		{
+			path:     []string{"egg", "logs"},
+			kind:     "EggLogs",
+			summary:  "看某枚卵在某台机上的日志（只读：名册判机 ⇒ 该机日志面，只取 `model` 格点名这枚卵的行 · 空集是空结论退 0 · 机器不在册退 8）",
+			usage:    "zerg egg logs <卵 id> [--machine <机>] [--tail <N>] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"卵 id（<模型 id>@<主机>，照 `egg ls` 的 egg_id 那一格）", "机器（`--machine`，可省：缺省取卵 id 里 `@` 后面那台）", "只看最后 N 行（`--tail`，可省：缺省全给）"},
+			fields:   eggLogsFields,
+			endpoint: "GET /api/fleet/models（名册判机在不在）＋ GET /api/fleet/logs/query?machine=<机>（现成端点包装 · 不新开一条路 · 只读）",
+			run:      cmdEggLogs,
+		},
 		// ★ GAP-20261030-04（2026-10-30 · Mr2109 拍「按甲」）：入册正门 —— 此前 CLI 零调用点
 		//   直达 `LandFile`/`Register`，蛋打得出来却永远进不了名册 ⇒ 孵化面是死的。
 		{
@@ -74,7 +89,7 @@ func cmdtable_egg() []*command {
 		{
 			path:    []string{"egg", "doctor"},
 			kind:    "EggDoctor",
-			summary: "做卵体检：看模型装好了吗（只读三面核对：声明态 / 进程态 / 端口态 / GTT / 上次装载时刻 + 不一致项逐条点名 · 退码 0 一致 / 1 不一致 / 8 判不了）",
+			summary: "给卵做体检：看模型是否真的装好了（只读，逐项核对声明状态 / 进程状态 / 端口状态 / 显存占用 GTT / 上次装载时刻，不一致项逐条点名 · 退码 0 = 一致 / 1 = 不一致 / 8 = 查不了）",
 			usage:   "zerg egg doctor [--machine <机>] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"机器（`--machine`，可省：缺省体检全机群）"},
@@ -126,16 +141,37 @@ func cmdtable_egg() []*command {
 			path:    []string{"egg", "info"},
 			kind:    "EggInfo",
 			summary: "看卵信息、卵库档案（只读：给卵名 ⇒ 名册行 + 引用格；不给 ⇒ 全册清单 —— 转发 `eggstore` 的名册与引用图）",
-			usage:   "zerg egg info [<卵名>] [--root <卵库根>] [--json <字段>]",
+			usage:   "zerg egg info [<卵名>] [--root <卵库根>] [--check] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"卵名（可省 ⇒ 报卵库名册态）"},
 			fields:  []string{"action", "root", "root_source", "egg", "sha256", "state", "path", "bytes", "refs", "complete", "blocks", "added_at", "updated_at", "count", "verdict"},
-			run:     cmdEggInfo,
+			// ★ 2026-11-04（P0）：盘上现读核对 ＋「被模型配置引用」两面 —— 走**可选字段层** `optFields`
+			//   （登在出口白名单、`--json` 点得出来，但不进 `fields` 那一份**冻结**的帮助 / 文档导出面
+			//   字段表 ⇒ 无需重生成命令页；与 `egg ls` 的看门狗两格同一体例）。
+			optFields: []string{"state_roster", "identity_ok", "identity_note", "exists", "bytes_disk", "sha256_disk", "sha_source", "references", "references_count", "references_ok", "references_basis"},
+			run:       cmdEggInfo,
+		},
+		// ★ 2026-11-05（`GAP-20261104-03` 后半）：名册 ⟷ 盘上的**修复路径** —— `egg info` 已能判红
+		//   （名册过期 ⇒ state=stale / identity_ok=false），但没有改写名册的正门 ⇒ 那枚蛋永远红。
+		//   本动作：先现读对拍 ⇒ 缺省干跑逐项列差 ⇒ `--yes` 才**原子**改写（先存 prev 可回溯）⇒ 写完回读核对。
+		//   ★ 只改名册，✗ 不动卵件一个字节；sha256 只认同代 `.complete`（没有 ⇒ 该枚不改，重算走 `egg verify`）。
+		{
+			path:     []string{"egg", "refresh-roster"},
+			danger:   &dangerSpec{dangerD2, "卵库根", "把名册的 bytes/sha256 改写成盘上现读真值（只改名册 · ✗ 不动卵件 · 先存 prev 可回溯）—— 缺省干跑，真跑要 --yes", "GAP-20261104-03 · 2026-11-05", false, dangerScopeOutRepo},
+			opened:   true,
+			kind:     "EggRefreshRoster",
+			summary:  "把名册对齐到盘上真值（现读 bytes/sha256 逐项对拍 ⇒ 列差异（缺省干跑）⇒ `--yes` 才原子改写名册并保留 prev · ✗ 不动卵件）",
+			usage:    "zerg egg refresh-roster [<卵名>] [--root <卵库根>] [--dry-run | --yes] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"卵名（可省 ⇒ 全册逐枚对拍）"},
+			fields:   eggRefreshFields,
+			endpoint: "本地（不联网）· eggstore.Roster（Get/List/Upsert · 原子落盘）＋ 盘上现读（stat ＋ 同代 `.complete`）",
+			run:      cmdEggRefreshRoster,
 		},
 		{
 			path:    []string{"egg", "verify"},
 			kind:    "EggVerify",
-			summary: "校验一枚卵包：逐段并行 sha256 并复用内容寻址缓存（转发 zerg_egg_verify.go，命令层不重写判据）",
+			summary: "校验一枚卵包（模型包）：分段并行算 sha256 并复用按内容寻址的缓存（判定逻辑在 `zerg_egg_verify.go`，命令层不另写一套）",
 			usage:   "zerg egg verify <卵包.egg> [--json <字段>]",
 			arity:   "any",
 			args:    []string{"卵包 .egg 件"},
@@ -211,7 +247,7 @@ func cmdtable_egg() []*command {
 		{
 			path:    []string{"egg", "sign"},
 			kind:    "EggSign",
-			summary: "为卵签名（cosign keyed · **调用形态真跑**：工具面前置探针 → argv 组装 → 转发 cosign）· 工具缺失 / 版本不符 ⇒ 退 2 不给结论（本库未装 cosign ⇒ 恒这一档）· 退码 0 签成 / 1 未成 / 2 不给结论 · `--self-test` 跑卵5 四态＋负控（9 项）",
+			summary: "给卵包签名（cosign keyed 方式 · 走真实调用链：先探测工具 → 拼参数 → 转交 cosign）· 工具缺失或版本不符 ⇒ 退 2 = 不给结论（本机未装 cosign 时恒落在这一档）· 退码 0 = 签成 / 1 = 未签成 / 2 = 不给结论 · `--self-test` 跑四态自检＋反例（9 项）",
 			usage:   "zerg egg sign <卵包.egg> [<子钥件> [<bundle 件>]] [--self-test] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"卵包 .egg 件（必给）", "子钥件（cosign 的 key 取值）", "bundle 落件（cosign 的 bundle 取值）"},

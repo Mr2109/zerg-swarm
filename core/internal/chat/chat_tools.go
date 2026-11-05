@@ -8,11 +8,13 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
+	"log"
 	"strings"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/agent"
 	"github.com/Mr2109/zerg-swarm/core/internal/ffp"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
+	"github.com/Mr2109/zerg-swarm/core/internal/toolobs"
 )
 
 // 工具循环上限（防失控——对话是交流——不是任务）
@@ -27,7 +29,9 @@ import (
 // 10 轮里被「区间写法」死循环吃掉 3 轮、提案与落件各占 1 轮，到验证那步正好撞墙，
 // 交出「已完成的步 > 0」的降级结果（一个字没改）。上下文那头是 1M、根本没成为瓶颈，
 // 轮次才是真瓶颈 ⇒ 抬到 20，让一条标准链能跑完还有余量。
-const MaxToolRounds = 35
+// 2026-11-04（Mr2109 拍「工具轮次无限制 + 增加无进展判据」）：
+// 0 = 不设上限 —— 上限交给「无进展判据」（连续 N 轮没有新事实即收尾）与墙钟。
+const MaxToolRounds = 0
 
 // ChatToolsWorkDir — 对话工具工作目录（唯一常量——2026-09-05 统一: 非流式 /tmp/zerg-chat/tools
 // 与流式项目根曾分叉致路径行为不一致——两条循环路径共用此值）
@@ -75,36 +79,57 @@ func truncateArgs(s string, limit int) string {
 	return s[:limit] + fmt.Sprintf("…（共 %d 字符——已截断）", len(s))
 }
 
+// ChatToolDef — 对话工具面的一项定义（名称/描述/参数 schema）
+type ChatToolDef struct {
+	Name     string
+	Desc     string
+	Props    map[string]any
+	Required []string
+}
+
+// ChatFaceToolDefs — 对话工具面（发给模型的 tools）的**唯一真源**。
+//
+// ★ 2026-11-04 拍板：对话工具面 = [zerg, doc_search]（doc_search 既有实现也有执行器，
+// 锁成单工具反而不符现状）。口径 = HermesToolDefs 定义表 ∩ 未撤下（chatPromptHidden）。
+// BuildToolsParam（chat 格式 tools 参数）· BuildHermesToolPrompt（<tools> 段）·
+// hermesToolNames（权威段文案）**全部从这里取** —— ✗ 别在任何一处再手抄清单
+// （两份清单必然分家：GAP-20261101-01 实测 <tools> 列着 doc_search、权威段却写「只有 zerg」）。
+func ChatFaceToolDefs() []ChatToolDef {
+	all := HermesToolDefs()
+	out := make([]ChatToolDef, 0, len(all))
+	for _, d := range all {
+		if chatPromptHidden(d.Name) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 // BuildToolsParam — 组装 chat 格式 tools 参数（P4-42: 只出 L0 常驻 + deferred 由 tool_search 发现注入）
 //
 // ★ GAP-20261017-09（2026-10-17 用户口径「虫族对话 基于虫族 CLI 干活，只能使用虫族命令」）：
 // bash/read/write/edit/glob/grep/ls、引导器 tool_search/kb_search，以及二次收窄的
 // web_search/web_fetch/skill_load/zerg_overview **一律不再出**（见 chatForbiddenTools /
-// chatPromptExcluded），只留 zerg 一个 CLI 工具（定义见 chat_tool_zergcmd.go）。✗ 别把它们加回来。
+// chatPromptExcluded）。★ 2026-11-04 起本函数不再现读 agent.AllTools()：真源与 <tools> 段
+// 是同一份 ChatFaceToolDefs()（＝ [zerg, doc_search]），✗ 别再各算一套。
 func BuildToolsParam() []map[string]any {
-	defs := agent.AllTools()
-	out := make([]map[string]any, 0, len(defs)+1)
+	defs := ChatFaceToolDefs()
+	out := make([]map[string]any, 0, len(defs))
 	for _, d := range defs {
-		// P4-42 deferred: 非 L0 工具不进主提示（tool_search 发现后注入）——注册中心有或 L0 名单才出
-		if !L0ToolNames[d.Function.Name] {
-			continue
-		}
-		// GAP-20261017-09：对话禁用集在**这一层**过滤（✗ 不改 agent.AllTools()、✗ 不动 L0ToolNames 常量本身）
-		// —— 同名的 zerg 也在这里跳过：它的 schema 以 ChatZergToolParam 为唯一真源，末尾统一追加。
-		if chatPromptHidden(d.Function.Name) || d.Function.Name == ZergCmdToolName {
-			continue
-		}
 		out = append(out, map[string]any{
-			"type": d.Type,
+			"type": "function",
 			"function": map[string]any{
-				"name":        d.Function.Name,
-				"description": d.Function.Description,
-				"parameters":  d.Function.Parameters,
+				"name":        d.Name,
+				"description": d.Desc,
+				"parameters": map[string]any{
+					"type":       "object",
+					"properties": d.Props,
+					"required":   d.Required,
+				},
 			},
 		})
 	}
-	// GAP-20261017-09: 对话唯一 CLI 工具（首词必须逐字 zerg——执行面硬闸见 chat_tool_zergcmd.go）
-	out = append(out, ChatZergToolParam())
 	return out
 }
 
@@ -136,22 +161,9 @@ func BuildToolSearchParam() map[string]any {
 //	<P4-50 渐进式常驻>**停用** —— 渐进模式靠 tool_search 发现工具，而 tool_search 已从对话工具面撤下
 //	⇒ rt 保留在签名里只为不改两处调用点，本轮起**不参与渲染**；<tools> 一律出「撤下面过滤后」的全量清单。
 func BuildHermesToolPrompt(rt *ToolRuntime) string {
-	tools := HermesToolDefs()
-	// ★ 渲染层过滤：撤下面（chatPromptHidden）一律不出——真源仍只有 HermesToolDefs 一处，
-	//   ✗ 别在下面另抄一份「可用工具」清单（两份清单必然分家）。
-	var kept []struct {
-		Name     string
-		Desc     string
-		Props    map[string]any
-		Required []string
-	}
-	for _, d := range tools {
-		if chatPromptHidden(d.Name) {
-			continue
-		}
-		kept = append(kept, d)
-	}
-	tools = kept
+	// ★ 单一真源：与 BuildToolsParam 同一份 ChatFaceToolDefs()（撤下面过滤已在真源里做过）。
+	//   ✗ 别在这里另抄一份「可用工具」清单（两份清单必然分家）。
+	tools := ChatFaceToolDefs()
 	// 转 OpenAI JSON schema（Hermes 标准——<tools> 包 JSON）
 	schemas := make([]map[string]any, 0, len(tools))
 	for _, t := range tools {
@@ -175,14 +187,34 @@ func BuildHermesToolPrompt(rt *ToolRuntime) string {
 	b.WriteString("\n\n# 工具调用（Hermes Function Calling 标准）\n")
 	b.WriteString("你是函数调用 AI。以下是可用工具（<tools> 内 JSON schema 定义）:\n")
 	b.WriteString("<tools>\n" + string(schemaJSON) + "\n</tools>\n\n")
-	b.WriteString("每次函数调用输出一个 JSON 对象（函数名+参数）——包在 <tool_call></tool_call> XML 标签内；多条独立调用 = 写多个 <tool_call> 标签（每个标签内恰好一个 JSON 对象，✗ 不要把多条塞进同一个标签）:\n")
-	b.WriteString("{" + callSchema + "}\n")
-	b.WriteString("格式（name/arguments 必填，arguments 内参数按 schema 必填、不可为空）:\n")
+	// ★ 2026-11-04（Mr2109 拍）：本模型的训练格式是 **XML**（<function=…><parameter=…>），
+	// 旧提示词却要它在 <tool_call> 里写 JSON —— 两种格式互相拉扯，实测吐出 <tool_call>{"<thinking>"}。
+	// 改法：首选教 XML（与训练一致；解析器 chat_infer.go「格式3 纯 XML」已能接），JSON 保留作兼容。
+	// ★ 2026-11-04：格式按会话的 runtime 走（空 = xml_function，与改前逐字节一致）。
+	// 事实源是引擎的 chat template，不是模型名 —— edge-node 挂外部模板教 JSON，Mr2109 用 GGUF 自带模板。
+	jsonTag := rt != nil && rt.ToolFormat == "json_in_tag"
+	if jsonTag {
+		b.WriteString("每次函数调用输出一个 JSON 对象（函数名+参数）——包在 <tool_call></tool_call> 标签内；多条独立调用 = 写多个 <tool_call> 标签（每个标签内恰好一个 JSON 对象）:\n")
+		b.WriteString(callSchema + "\n")
+	} else {
+		b.WriteString("每次函数调用写成 **XML**（本模型的训练格式）；多条独立调用 = 写多个 <tool_call> 标签（✗ 不要把多条塞进同一个标签）:\n")
+		b.WriteString("格式（<function=工具名> ＋ 每个参数一格 <parameter=参数名>值</parameter>）:\n")
+	}
 	// ★ GAP-20261017-09：示例改成 zerg（旧示例用 read 工具——那个工具已从对话工具面撤下，照抄必被 rc=2 拒执）。
-	b.WriteString("\n" + "<tool_call>\n{\"name\": \"zerg\", \"arguments\": {\"command\": \"zerg version\"}}\n</tool_call>\n\n")
+	if jsonTag {
+		b.WriteString("\n" + "<tool_call>\n{\"name\": \"zerg\", \"arguments\": {\"command\": \"zerg version\"}}\n</tool_call>\n\n")
+	} else {
+		b.WriteString("\n" + "<tool_call>\n<function=zerg>\n<parameter=command>zerg version</parameter>\n</function>\n</tool_call>\n\n")
+	}
 	// 示例必须**真可执行**（Poka-yoke）：旧示例用「工具名/参数名/参数值」占位词，实测被模型照抄成工具名
 	// ⇒ 调用必然失败 ⇒ 反复重试空转（2026-09-17 观测三条 err 行的 name 就是字面量「工具名」）。
-	b.WriteString("【注意】上面是**示例**：把 name 与 arguments 换成你真正要调用的工具与参数，不要照抄示例里的内容。\n")
+	if jsonTag {
+		b.WriteString("（兼容 XML 形态 <tool_call><function=zerg><parameter=command>zerg version</parameter></function></tool_call>，" +
+			"但**本机模板教 JSON ⇒ 首选上面的 JSON 形态**。）\n")
+	} else {
+		b.WriteString("（兼容 JSON 形态 " + callSchema + "，但**首选 XML**。）\n")
+	}
+	b.WriteString("【注意】上面是**示例**：把工具名与参数换成你真正要调用的内容，不要照抄示例里的值。\n")
 	b.WriteString("工具结果会以 <tool_response> 标签回传。\n")
 	b.WriteString(ffp.Conventions + "\n")
 	// ★ GAP-20261017-09：权威面（这一段是「以 BuildToolsParam 为准」的口径——
@@ -192,23 +224,42 @@ func BuildHermesToolPrompt(rt *ToolRuntime) string {
 	return b.String()
 }
 
+// hermesToolNames — <tools> 段真正渲染出来的工具名（与 BuildHermesToolPrompt / BuildToolsParam 同一真源）。
+//
+// ★ 为什么要同一真源：两个面各算一套时，权威段会与 <tools> 分家
+// （实测：<tools> 里列着 doc_search，权威段却写「只有 zerg」——同一份提示自打脸）。
+// 现在统一读 ChatFaceToolDefs() ⇒ 三处（tools 参数 / <tools> 段 / 权威段）不可能漂。
+func hermesToolNames() []string {
+	defs := ChatFaceToolDefs()
+	names := make([]string, 0, len(defs))
+	for _, d := range defs {
+		names = append(names, d.Name)
+	}
+	return names
+}
+
 // zergOnlyPromptSection — 对话工具面权威段（GAP-20261017-09）。
 //
-// ★ 工具名清单**现读 BuildToolsParam()**（✗ 手写字面量）：这样「提示词里说的工具」与
-// 「真发出去的 tools 参数」不可能分家——改工具面只改一处。
+// ★ 工具名清单**现读 hermesToolNames()**（✗ 手写字面量）：与 <tools> 段同一过滤口径 ⇒
+// 「提示词里说的工具」与「上面列出的工具」不可能分家。
 func zergOnlyPromptSection() string {
-	names := toolNameListOf(BuildToolsParam())
+	names := hermesToolNames()
 	var b strings.Builder
 	b.WriteString("\n【对话工具面（权威 · 以此为准）】本对话可用的工具只有上面 <tools> 里这几个：" + strings.Join(names, "、") + "。\n")
-	b.WriteString("- ✗ bash / read / write / edit / glob / grep / ls / tool_search / kb_search / web_search / web_fetch" +
-		" / skill_load / zerg_overview 在本对话**不存在**（已从工具面撤下——调用即 rc=2 拒执）。\n")
+	b.WriteString("- ✗ 宿主工具 bash / read / write / edit / glob / grep / ls 不在本对话（调了会被拒执）；" +
+		"✗ 旧引导器 web_search / web_fetch / skill_load / zerg_overview / tool_search / kb_search 也不在工具面——别调。" +
+		"要做什么一律走上面的 zerg 命令。\n")
 	b.WriteString("- 要看文件 / 查系统 / 跑脚本 / 查账本：一律用 zerg 工具发虫族命令 —— " +
-		"zerg help（全命令树）、zerg help <族名>、zerg code show <件>:<行>、zerg code find '<正则>'、" +
+		"**找命令用 zerg help --find <词>**（按说法检索整棵命令树，如 \"zerg help --find 看缺口\"；" +
+		"✗ 别整页读 zerg help —— 全树 126 KB，回给你的只有前 8000 字符的残片）、" +
+		"zerg help <族名>（已知族看全集）、zerg code show <件>:<行>、zerg code find '<正则>'、" +
 		"zerg gap ls、zerg version。\n")
+	b.WriteString("- 查项目文档：用 doc_search 工具（query=关键词，scope 可选如 v2.5.9/常青）——" +
+		"先看命中的文件+片段，✗ 不许拿记忆冒充文档内容。\n")
 	b.WriteString("- 要看技能（skill）：先 zerg skill ls（清单：名字 · 触发描述），再 zerg skill show <名>（正文）——" +
 		"skill_load 已撤，这两条是唯一正门。\n")
-	b.WriteString("- 搜网（web_search / web_fetch）：**本对话没有这个能力** —— 虫族 CLI 本版没有搜网命令。" +
-		"用户要搜网就**如实说做不到**，✗ 不许拿记忆冒充搜索结果、✗ 不许编链接。\n")
+	b.WriteString("- 搜网：**能联网，但只走虫族命令** —— `zerg web search <查询>`（SearXNG 聚合；退 8 = 搜不了）、" +
+		"`zerg web fetch <url>`（抓正文）。✗ 不许拿记忆冒充搜索结果、✗ 不许编链接。\n")
 	b.WriteString("- 基础系统提示里若有「主提示只带基础工具（bash/read/…）」「需要其他能力时用 tool_search」" +
 		"「遇到不清楚先 kb_search」这类旧描述 —— **一律作废**，以上面这一条为准。\n")
 	return b.String()
@@ -232,18 +283,8 @@ func residentToolDesc(name string) string {
 }
 
 // HermesToolDefs — 工具定义表（名称/描述/参数 schema——Hermes 标准 <tools> 用）
-func HermesToolDefs() []struct {
-	Name     string
-	Desc     string
-	Props    map[string]any
-	Required []string
-} {
-	return []struct {
-		Name     string
-		Desc     string
-		Props    map[string]any
-		Required []string
-	}{
+func HermesToolDefs() []ChatToolDef {
+	return []ChatToolDef{
 		// ★ GAP-20261017-09（2026-10-17 用户口径「虫族对话 基于虫族 CLI 干活，只能使用虫族命令」）：
 		//   bash / read / write / edit / glob / grep / ls（＋引导器 tool_search / kb_search）已从**对话工具面撤下**；
 		//   web_search / web_fetch / skill_load / zerg_overview 于同日二次收窄一并撤下（chatForbiddenTools）。
@@ -259,4 +300,69 @@ func HermesToolDefs() []struct {
 		// P5-01 项目文档检索（v2.5.8——查文档先 doc_search——命中片段不全文读）
 		{"doc_search", "项目文档检索——关键词→docs 命中文件+片段（当前版优先——query 必填——scope 可选限定如 v2.5.9/常青——查文档先调本工具不 open 全文）", map[string]any{"query": map[string]any{"type": "string", "description": "关键词（空格分词——AND）"}, "scope": map[string]any{"type": "string", "description": "限定范围——如 v2.5.9/常青（默认全部）"}}, []string{"query"}},
 	}
+}
+
+// ───────────── 2026-11-04 · 行为①：工具调用格式的事实源（se.Machine，✗ 不经 rt 中转） ─────────────
+
+// PromptFormatRuntime — 为提示渲染准备一只**只承载工具调用格式**的运行态。
+//
+// 为什么需要它（行为① · 实测 chat_20261104_230106_d2bd33）：
+//
+//	格式的唯一事实源是会话钉的机器（se.Machine ⇒ ToolFormatForMachine：
+//	edge-node 挂外部模板教 JSON，Mr2109 用 GGUF 自带模板 ⇒ XML）。
+//	但提示构建函数（SessionSystemPrompt → BuildTieredSystemPrompt → BuildHermesToolPrompt）
+//	只从 *ToolRuntime 上读格式。而 progRT **只在渐进模式开着时非 nil** ⇒ 渐进关掉时
+//	rt 为 nil ⇒ BuildHermesToolPrompt 走 XML 分支 ⇒ 该会话 prompt_model 明明标着
+//	`…|json_in_tag`，冻结提示里却是「每次函数调用写成 **XML**」（错配的完整机制）。
+//
+// 本函数把「机器推出的格式」装进一只一次性载体交给提示构建：
+//
+//	· 取值**只**来自 machine —— rt 不是格式真源，它只在非 nil 时提供**对照**；
+//	· rt 里已有不同格式 ⇒ 以 machine 为准并告警（照旧写日志面，便于盘出历史错配）；
+//	· 不改写调用方的 rt（渐进状态/常驻/隐藏一字不动）· 不进 store · 不挂 hooks。
+func PromptFormatRuntime(rt *ToolRuntime, machine, sessionID string) *ToolRuntime {
+	format := ToolFormatForMachine(machine)
+	if rt != nil && rt.ToolFormat != "" && rt.ToolFormat != format {
+		log.Printf("⚠️ 会话 %s 的工具调用格式与机器不一致：runtime=%q · machine=%q 推出 %q ⇒ 以机器为准",
+			sessionID, rt.ToolFormat, machine, format)
+	}
+	return &ToolRuntime{ToolFormat: format}
+}
+
+// ───────────── 2026-11-04 · 行为③：撤面必撤执（执行面 fail-closed 补集） ─────────────
+
+// chatExecWithdrawnTools — 「提示面已撤下、执行器仍在」的工具（行为③）。
+//
+// 为什么不并入 chatForbiddenTools：那是 chat_tool_zergcmd.go 的禁制列表（本单硬约束禁动）。
+// 语义与它**完全相同** —— 执行入口先拒执（rc=2），执行器一律不进入；
+// 执行器代码**保留**（暂不删，留给以后开放：tool_search 是 deferred 工具总入口、
+// kb_search 是知识库直查，两扇面都还没定去留）。
+//
+// 与 chatPromptExcluded 的关系：后者管「提示面不出现」，本集合管「执行面不执行」——
+// 撤面（提示/工具清单）与撤执（执行）是两件事，只有两边都在才叫 fail-closed。
+var chatExecWithdrawnTools = map[string]bool{
+	"tool_search": true,
+	"kb_search":   true,
+}
+
+// ChatToolExecForbidden — 执行面撤下判据：硬禁集 ∪「撤面未撤执」补集。
+func ChatToolExecForbidden(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	return ChatToolForbidden(n) || chatExecWithdrawnTools[n]
+}
+
+// ChatExecGuardFace — 执行入口闸（含「撤面未撤执」补集）。
+//
+// 调用次序与 ChatExecGuard 一致：拒执**先于**任何分发/执行器；文案复用同一句
+// （chatZergOnlyRefusal —— ✗ 不另写一份，否则提示面与执行面又会两套说法）。
+// 返回值：nil = 放行；非 nil = 已拒执（模型侧看到的就是 rc=2 那条回执）。
+func ChatExecGuardFace(session, name string, args map[string]any) error {
+	if err := ChatExecGuard(session, name, args); err != nil {
+		return err
+	}
+	if !chatExecWithdrawnTools[strings.ToLower(strings.TrimSpace(name))] {
+		return nil
+	}
+	agent.ObserveToolDeny(session, name, toolobs.ReasonToolHidden, args)
+	return fmt.Errorf("%s", chatZergOnlyRefusal(name))
 }

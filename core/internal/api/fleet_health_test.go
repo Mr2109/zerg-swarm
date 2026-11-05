@@ -95,7 +95,7 @@ func postHeartbeat(t *testing.T, h *Handlers, body store.HeartbeatRequest) {
 	if err != nil {
 		t.Fatalf("marshal heartbeat: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(raw))
+	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(withSchema(t, raw)))
 	w := httptest.NewRecorder()
 	h.HeartbeatHandler(w, req)
 	if w.Code != http.StatusOK {

@@ -2,7 +2,7 @@
 //
 // 走**真实路径**验证（不是直接调几何函数）：
 //
-//	httptest 假上游（llama-server SSE 形态）→ ChatInfer.InferStream（既有解析器 infergeom）
+//	FakeBackend 假上游（llama-server SSE 形态）→ ChatInfer.InferStream（既有解析器 infergeom）
 //	→ ObsTimer.SetGeometry → Finish → chat_obs.jsonl 里出现 geometry 块。
 //
 // 三条用例（缺一不可）：
@@ -16,33 +16,24 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/testutil"
 )
 
-// fakeGateway — 假上游：按 llama-server 的 SSE 形态回一块内容 + 可选末块（带 timings/usage/fingerprint）。
-func fakeGateway(t *testing.T, finalChunk string) *httptest.Server {
+// fakeGateway — 假上游（llama-server 的 SSE 形态）：一块内容 + 可选末块（带 timings/usage/fingerprint）。
+// 走 `internal/testutil.FakeBackend`（本仓唯一的可编程假引擎），不再自搓 httptest。
+func fakeGateway(t *testing.T, finalChunk string) *testutil.FakeBackend {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/chat/completions" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":\"好\"},\"finish_reason\":null}]}\n\n")
-		if finalChunk != "" {
-			fmt.Fprintf(w, "data: %s\n\n", finalChunk)
-		}
-		fmt.Fprint(w, "data: [DONE]\n\n")
-	}))
-	t.Cleanup(srv.Close)
-	return srv
+	frames := []string{`{"choices":[{"delta":{"content":"好"},"finish_reason":null}]}`}
+	if finalChunk != "" {
+		frames = append(frames, finalChunk)
+	}
+	frames = append(frames, "[DONE]")
+	return testutil.NewFakeBackend(t, testutil.ReplySSEFrames(frames...))
 }
 
 // runTurnWithUpstream — 跑一轮（真流式解析 → 落盘），返回 chat_obs.jsonl 的**最后一行**。
@@ -52,7 +43,7 @@ func runTurnWithUpstream(t *testing.T, session string, round int, finalChunk str
 	t.Setenv("ZERG_STATE_DIR", dir)
 
 	srv := fakeGateway(t, finalChunk)
-	inf := NewChatInfer(srv.URL, "")
+	inf := NewChatInfer(srv.URL(), "")
 
 	timer := NewObsTimer(session, round, "gemma-4-26B")
 	res, err := inf.InferStream(context.Background(), "gemma-4-26B", "sys",

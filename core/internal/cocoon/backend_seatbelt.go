@@ -83,10 +83,11 @@ func (b *SeatbeltBackend) Provision(ctx context.Context, spec *Spec) (Instance, 
 	b.nextID++
 	id := fmt.Sprintf("%s-%d", seatbeltBackendName, b.nextID)
 	st := &seatbeltInstance{
-		id:     id,
-		spec:   spec,
-		mounts: make(map[string]seatbeltMount),
-		pids:   make(map[int]struct{}),
+		id:       id,
+		spec:     spec,
+		cmdPaths: seatbeltContractCommandPaths(spec),
+		mounts:   make(map[string]seatbeltMount),
+		pids:     make(map[int]struct{}),
 	}
 
 	if b.BaseDir != "" {
@@ -148,17 +149,29 @@ func (b *SeatbeltBackend) Exec(ctx context.Context, inst Instance, argv []string
 		return ExecResult{}, err
 	}
 
-	spec, instRoot, err := b.execView(inst)
+	spec, instRoot, cmdPaths, err := b.execView(inst)
 	if err != nil {
 		return ExecResult{}, err
 	}
 
 	// profile 在起进程**之前**拼好并自检：拼不出来（路径带引号等）就是参数错，
 	// 不该等到 sandbox-exec 退 65 才发现（那时报错看不懂，且进程已经起过了）。
+	//
+	// ★ 三处来源，缺一不可（每一处都有真跑过的那一格对着它）：
+	//   argv[0]        —— 这条命令自己要起得来（否则连 sh 都 126）；
+	//   契约 [[命令]]   —— 服务要跑契约**登记过**的程序（未登记的仍拒，见 seatbeltContractCommandPaths）；
+	//   AI socket      —— net=none 档唯一该通的那一个 unix socket（opts.Env 里取，见 seatbeltAISocketFromEnv）。
+	execPaths := seatbeltAbsArgv0(argv[0])
+	// ★ 已知边界（本缝**不改**）：这份白名单按 argv[0] 静态放行，不看 `sh -c` 里真正的目标程序。
+	//   `sh -c "<脚本>"` 的第二层目标仍受 `(allow process-exec)` 约束 —— 要让服务跑契约登记的命令，
+	//   得让它以直接目标出现（上面的 exec），或由契约 `[[命令]]` 登记它的 argv[0]。
+	//   改写 `sh -c` 的 argv[0] 语义属于安全重构，是另一件事，不在本缝范围（见任务卡）。
+	execPaths = append(execPaths, cmdPaths...)
 	prof, err := seatbeltProfile(seatbeltProfileOptions{
 		AllowNetwork: spec != nil && spec.HostNet(),
 		ExecDirs:     b.execDirs(),
-		ExecPaths:    seatbeltAbsArgv0(argv[0]),
+		ExecPaths:    execPaths,
+		AISockets:    seatbeltAIAllowedSockets(opts.Env),
 		WritableDirs: b.writableDirs(instRoot),
 	})
 	if err != nil {
@@ -445,6 +458,19 @@ func (b *SeatbeltBackend) Capabilities() (Capabilities, error) {
 		ExposeMechanism:     "无端口转发（无 DNAT；茧与调用方同宿主网络栈 ⇒ 直连 127.0.0.1:<inner>）",
 		Overlay:             false,
 		OverlayMechanism:    "无 overlayfs（macOS 无 overlay；可写面只有 <茧根>/tmp 与 WritableDirs）",
+		// ── 契约面：seatbelt 是**进程级沙箱**，没有挂载面 ⇒ 靠挂载才落地的三张脸都是 false。
+		// ★ 这不是「没实现」而是「这条路在 macOS 上不存在」：mount -t nullfs 实测 errno 72
+		//   （Mount 本身也以 ErrBackendUnsupported 拒）。先前 open 走到 Mount 才炸，报错还被
+		//   包成「挂载失败（实例已销毁）」⇒ 现在由前置门在零写入处一次说清。
+		Stub:       false,
+		StubHow:    "无挂载面（macOS 无 bind/nullfs：mount -t nullfs 实测 errno 72）⇒ 替身挂不进茧",
+		ROMount:    false,
+		ROMountHow: "无挂载面（同上：nullfs errno 72、无 overlayfs）⇒ 一条只读绑定都做不了",
+		// UDS 不走挂载：socket 在宿主路径上，由 SBPL 放行出站 unix socket 即可（见 shared profile）。
+		UDS:     true,
+		UDSHow:  "SBPL 放行到 ai.sock 的出站 unix socket（不换根 ⇒ socket 走宿主路径，不需要挂载；读面是 allow file-read*）",
+		Farm:    false,
+		FarmHow: "无挂载面：农场是「建树 + 对农场根挂一次」，最后那一次 RO 挂载在 seatbelt 上同样做不了 ⇒ /data 落不了地",
 	}
 	if err := c.Validate(); err != nil {
 		return Capabilities{}, err
@@ -540,14 +566,14 @@ func (b *SeatbeltBackend) writableDirs(instRoot string) []string {
 // execView — 取一次 exec 要用的快照（spec + 茧根）。
 //
 // 拷完就放锁：Exec 可能跑很久，不能攥着锁等进程退出（Destroy/Mount 会被饿死）。
-func (b *SeatbeltBackend) execView(inst Instance) (*Spec, string, error) {
+func (b *SeatbeltBackend) execView(inst Instance) (*Spec, string, []string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st, err := b.lookupOrDiskLocked(inst)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
-	return st.spec, st.root, nil
+	return st.spec, st.root, st.cmdPaths, nil
 }
 
 // lookupLocked — 按 ID + 后端名校验归属（不信任调用方拼出来的 Instance），并拒已销毁实例。
@@ -621,11 +647,12 @@ func (b *SeatbeltBackend) loadInstanceFromDiskLocked(inst Instance) (*seatbeltIn
 			net = NetHost
 		}
 		return &seatbeltInstance{
-			id:     rec.ID,
-			root:   rec.Root,
-			spec:   &Spec{Cocoon: CocoonSpec{Name: rec.ID, Net: net}},
-			mounts: make(map[string]seatbeltMount),
-			pids:   make(map[int]struct{}),
+			id:       rec.ID,
+			root:     rec.Root,
+			spec:     &Spec{Cocoon: CocoonSpec{Name: rec.ID, Net: net}},
+			cmdPaths: rec.CommandPaths,
+			mounts:   make(map[string]seatbeltMount),
+			pids:     make(map[int]struct{}),
 		}, nil
 	}
 	return nil, fmt.Errorf("%w: %q", ErrInstanceNotFound, inst.ID)

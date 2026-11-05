@@ -73,5 +73,22 @@ func cmdtable_repo() []*command {
 			endpoint: "",
 			run:      cmdRepoCommit,
 		},
+		// ---- GAP-20261102-06（P2 · 2026-11-04）：`repo doctor` —— **只读仓体检面**（五格 + 一眼结论）
+		// 为什么加：模型答「仓现在啥状态」时只能拼 `git status` + `work diff` + 自己数，口径每次不同、
+		// 不可复现。本命令把五格口径**写死在一处**（分支+HEAD+脏件 M/??/D · 未跟踪件字节+top3 ·
+		// 远端领先/落后（现读 rev-list · 不 fetch）· 遗留物四类计数 · 一眼结论），同仓同态逐字可复现。
+		// 只读牙：每条 git 走 `--no-optional-locks`（连索引刷新都不做）+ `repoWriteWords` 写旗标一律拒 2。
+		// 三态退码：正常/脏树 ⇒ 0；不是 git 仓（或定不到仓根）⇒ 2 并说明。
+		{
+			path:     []string{"repo", "doctor"},
+			kind:     "RepoDoctor",
+			summary:  "**只读仓体检面**（缺口 `GAP-20261102-06`）：一次给齐五格 —— ① 分支 + HEAD 短 sha + 脏件（M/??/D 分列）② 未跟踪件总字节 + 最大 3 件 ③ 与远端的领先/落后笔数（`git rev-list --left-right --count` 现读 · **不 fetch / 不联网**）④ 遗留物（`*.orig`/`*.rej`/`.tmp-*`/`*.bak` · 只数不删）⑤ 一眼结论（`干净` / `脏 N 件` / `有遗留物 M 件`）· `--no-optional-locks` 连索引刷新都不做 · 写旗标一律拒 2",
+			usage:    "zerg repo doctor [--root <仓根>] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（不收位置参数：仓根由 `--root` 或 env `ZERG_REPO` / cwd 上溯定）"},
+			fields:   repoDoctorFields,
+			endpoint: "",
+			run:      cmdRepoDoctor,
+		},
 	}
 }

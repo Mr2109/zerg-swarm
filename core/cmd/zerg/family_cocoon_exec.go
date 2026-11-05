@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -125,6 +126,61 @@ func cocoonExecWhitelist(m *cocoon.Meta, id string, argv []string, inv *invocati
 //	  必须由契约自己列出（宁可拒，不可猜）。
 func execAbsPath(p string) string {
 	return filepath.Clean(p)
+}
+
+// cocoonExecWallclockSlack —— exec 的 CLI 墙钟相对后端超时的宽限（见 wallclockDeadline）。
+//
+// 2s 够后端把「到期 → SIGTERM → 收尸 → 回 124」走完；后端自己卡死（忽略 SIGTERM、要等它自己的
+// 10s 宽限再 SIGKILL）时，墙钟仍会在 d+2s 兜底退 11 —— 那一档本来就写明「万不得已」。
+const cocoonExecWallclockSlack = 2 * time.Second
+
+// cocoonExecEnv —— exec 的环境面：与「起服务」（orchestrate.launch）**同源**，不另拼一份。
+//
+//	① 契约 `[环境]`：`cocoon.ExecEnvFor` 与 launch 同一份合并口径（`Spec.Env` ＋ specEnvDefaults
+//	   的 TZ/LANG 作底，AI 三件同名覆盖）。为什么必须由命令面带上：跨进程 exec 取回实例时后端
+//	   手里没有 spec 快照（execView 给 nil），后端自己只拼得出 PATH —— 实测 `exec -- env` 只有 PATH。
+//	② AI 三件：调 open 用的**同一个** `cocoonAIInject`（SkipLive 档 ⇒ exec 不拨号），`plan.Env`
+//	   就是起服务时塞进 `OrchestrateOpts.AIEnv` 的那一份（ZERG_AI_BASE / MODEL / TOKEN_FILE /
+//	   SOCKET）。这里不重算 base、不重拼缺省 —— 两处各写一份正是 T4 的老病。
+//	③ HOME：后端档只给 PATH，缺 HOME 时 `~` 解析为空、`zerg ai chat` 之类找不到自己的配置面；
+//	   契约显式写了 HOME 就以契约为准（不覆盖）。换根档给 /root（宿主的家不在茧内）。
+//
+// 缺件一律**明告不静默**：读不到契约 / 算不出 AI 形状 / 令牌件不在盘上 ⇒ 各给一句 stderr。
+func cocoonExecEnv(cdir, id string, m *cocoon.Meta, stderr io.Writer) map[string]string {
+	spec, why := cocoonSpecOfMeta(m)
+	if spec == nil {
+		fmt.Fprintf(stderr, "%s: exec 环境：%s ⇒ 本次只注入 HOME（茧内拿不到 [环境] 与 AI 三件；不是静默跳过）\n", progName, why)
+	}
+	aiEnv := map[string]string{}
+	if spec != nil && spec.Cocoon.AI.Enabled {
+		tokenHost := cocoon.AITokenHostPath(cdir)
+		plan, _, adv, err := cocoonAIInject(id, tokenHost, spec, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: exec 环境：AI 三件算不出来（%v）⇒ 本次**不注入** ZERG_AI_*（茧内调不到 broker）\n", progName, err)
+		} else {
+			aiEnv = plan.Env
+			for _, a := range adv {
+				fmt.Fprintf(stderr, "%s: exec 环境：%s\n", progName, a)
+			}
+			if _, serr := os.Stat(tokenHost); serr != nil {
+				fmt.Fprintf(stderr, "%s: exec 环境：令牌件 %s 读不到（%v）⇒ ZERG_AI_TOKEN_FILE 指向虚空，茧内 `zerg ai chat` 会报读不到令牌；先 `cocoon close` ＋ `cocoon open` 重落\n", progName, tokenHost, serr)
+			}
+		}
+	}
+	env := cocoon.ExecEnvFor(spec, aiEnv)
+	if env == nil {
+		env = map[string]string{}
+	}
+	if _, ok := env["HOME"]; !ok {
+		home := strings.TrimSpace(os.Getenv("HOME"))
+		if cocoon.CocoonChroots(spec) {
+			home = "/root"
+		}
+		if home != "" {
+			env["HOME"] = home
+		}
+	}
+	return env
 }
 
 // cmdCocoonExec —— `zerg cocoon exec <id> [--timeout <dur>] [--dir <茧内路径>] [--stdin-json <串>]
@@ -259,6 +315,9 @@ func cmdCocoonExec(inv *invocation, stdout, stderr io.Writer) int {
 	if rc := cocoonExecWhitelist(m, id, argv, inv, stderr); rc != exitOK {
 		return rc
 	}
+	// 环境面（2026-11-05 缝）：契约 `[环境]` ＋ AI 三件 ＋ HOME —— 与「起服务」同一份口径
+	// （见 cocoon.ExecEnvFor / cocoonExecEnv 的注释）。白名单没过就不谈注入：先拒执再谈环境。
+	execEnv := cocoonExecEnv(cdir, id, m, stderr)
 
 	backendName := m.Backend
 	if backendName == "" {
@@ -284,7 +343,7 @@ func cmdCocoonExec(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	ctx := context.Background()
-	res, err := be.Exec(ctx, inst, argv, cocoon.ExecOpts{Timeout: timeout, Stdin: stdinBytes, Dir: dir})
+	res, err := be.Exec(ctx, inst, argv, cocoon.ExecOpts{Timeout: timeout, Stdin: stdinBytes, Dir: dir, Env: execEnv})
 	if err != nil {
 		inv.setErr("failed", "exec_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 茧内执行失败：%v ⇒ 退码 1\n", progName, err)
@@ -319,7 +378,8 @@ func cmdCocoonExec(inv *invocation, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	// ★ 透传子进程退出码（0–255）；超时由后端按 timeout(1) 口径给 124。
+	// ★ 透传子进程退出码（0–255）；超时由后端按 timeout(1) 口径给 124 —— CLI 墙钟为此比
+	// `--timeout` 晚 cocoonExecWallclockSlack 到点（见 wallclockDeadline），让这条 124 先落地。
 	if res.RC < 0 || res.RC > 255 {
 		return exitFail
 	}

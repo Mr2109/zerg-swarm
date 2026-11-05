@@ -17,8 +17,12 @@ package chat
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"github.com/Mr2109/zerg-swarm/core/internal/ffp"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"log"
+	"os"
+	"strconv"
 	"strings"
 )
 
@@ -55,20 +59,86 @@ func buildTiered(base, model, sessionID string, rt *ToolRuntime, withTools bool)
 	if withTools {
 		vol += BuildHermesToolPrompt(rt)
 	}
+	// ★ E4（2026-11-04）：进度最小集注入 —— 拼到 **vol**（按会话冻结块），
+	//   不拼 stable（stable 跨会话共用，拼进去会污染所有会话的前缀缓存）。
+	if inj := buildProgressInjection(sessionID); inj != "" {
+		vol += "\n\n" + inj
+	}
 	return stable + ctx + vol
+}
+
+// buildProgressInjection —— 进度注入块（E4）。数据源 <状态目录>/chat-progress.json（顶层数组）。
+//
+// 三条纪律：只读且失败不影响对话；只注入决策最小集；截断必须可见。
+func buildProgressInjection(sessionID string) string {
+	data, err := os.ReadFile(statepath.File("chat-progress.json"))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	var items []struct {
+		Category    string `json:"category"`
+		Description string `json:"description"`
+		Steps       string `json:"steps"`
+		Passes      bool   `json:"passes"`
+	}
+	if err := json.Unmarshal(data, &items); err != nil || len(items) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("# 进度（系统注入 · 只读，别改）\n")
+	shown := 0
+	for _, it := range items {
+		if shown >= 8 {
+			break
+		}
+		mark := "未过"
+		if it.Passes {
+			mark = "已过"
+		}
+		b.WriteString("- [" + mark + "] " + it.Description + "\n")
+		shown++
+	}
+	out := b.String()
+	if n := len([]rune(out)); n > 800 {
+		out = string([]rune(out)[:800])
+		out += "\n<progress truncated: showed " + strconv.Itoa(shown) + "/" + strconv.Itoa(len(items)) + ">\n"
+	}
+	return out
+}
+
+// toolFormatForMachine — 工具调用格式（事实源 = 引擎 chat template，不是模型名）。
+// 目前只 edge-node 挂了外部模板（教 JSON-in-tag）；其余走 XML。新增按需在此加一行。
+func ToolFormatForMachine(machine string) string {
+	if machine == "edge-node" {
+		return "json_in_tag"
+	}
+	return "xml_function"
 }
 
 // SessionSystemPrompt — 取会话系统提示：首次构建即落库，同会话后续轮原样复用（字节稳定）
 // model 变化 → 自动重建（并把新提示写回）。
 func (s *ChatStore) SessionSystemPrompt(sessionID, base, model string, rt *ToolRuntime) string {
+	// ★ 格式档案（2026-11-04）：工具调用格式的事实源是引擎的 chat template，
+	// 而模板可以按机器不同（edge-node 挂外部模板教 JSON，Mr2109 用 GGUF 自带模板）
+	// ⇒ 每个会话按它钉的机器定 format，且**格式变了必须重建冻结提示词**，
+	// 否则老会话会一直用旧格式的提示词（表现就是「改了没生效」）。
+	fmtTag := ""
 	if sessionID != "" {
-		if p, _, m := s.frozenPrompt(sessionID); p != "" && m == model {
+		if se, err := s.GetSession(sessionID); err == nil {
+			fmtTag = ToolFormatForMachine(se.Machine)
+			if rt != nil {
+				rt.ToolFormat = fmtTag
+			}
+		}
+	}
+	if sessionID != "" {
+		if p, _, m := s.frozenPrompt(sessionID); p != "" && m == model+"|"+fmtTag {
 			return p
 		}
 	}
 	p := BuildTieredSystemPrompt(base, model, sessionID, rt)
 	if sessionID != "" {
-		if err := s.saveFrozenPrompt(sessionID, p, model); err != nil {
+		if err := s.saveFrozenPrompt(sessionID, p, model+"|"+fmtTag); err != nil {
 			log.Printf("⚠️ failed to persist frozen system prompt (session %s): %v", sessionID, err)
 		}
 	}

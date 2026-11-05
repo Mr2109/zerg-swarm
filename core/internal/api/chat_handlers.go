@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,8 @@ import (
 
 	"github.com/Mr2109/zerg-swarm/core/internal/agent"
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+	"github.com/Mr2109/zerg-swarm/core/internal/config"
+	"github.com/Mr2109/zerg-swarm/core/internal/contract"
 	"github.com/Mr2109/zerg-swarm/core/internal/loopcore"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
@@ -73,13 +76,13 @@ const chatSystemPrompt = `你是虫族 AI（Zerg）的对话助手——运行�
 - 工具/安装/网络失败阻塞真实路径时：直说失败并尝试替代方案（换包管理器/换思路/问用户）。绝不编造输出（假数据/假文件/假 API 响应）——报告阻塞好过发明结果。
 
 # 工具使用
-- 多条互相独立的 zerg 命令（不互相依赖）可以放在同一次回复里并行执行 —— 但每条命令各自一个 <tool_call>{…}</tool_call> 标签，一个标签内只放一个 JSON 对象；✗ 不要把多条塞进同一个标签（那样会被判「工具调用格式无效」）。也不要一条命令一轮。
+- 多条互相独立的 zerg 命令（不互相依赖）放在**同一次回复**里发出（内核逐条执行；别再一条命令一轮）—— 但每条命令各自一个 <tool_call>…</tool_call> 标签，一个标签内只放**一个**调用；标签内的写法照下面「工具调用」段的格式（XML 会话 = <function=zerg><parameter=command>…</parameter></function>，JSON 会话 = {…}）；✗ 不要把多条塞进同一个标签（会被判「工具调用格式无效」，白跑一轮）。
 - 仅当后一步依赖前一步结果时才串行（如先读文件再改文件）。
-- 工作目录是虫族项目根（{{REPO_ROOT}}）——查项目文件一律用 zerg 命令：zerg code show <件>:<行>（看一段）、zerg code find '<正则>'（按内容搜）、zerg help（命令树）——没有 glob/grep/read/bash。
+- 工作目录是虫族项目根（{{REPO_ROOT}}）——查项目文件一律用 zerg 命令：zerg code show <件>:<行>（看一段）、zerg code find '<正则>'（按内容搜）、zerg help --find <词>（按说法找命令，如 zerg help --find 看缺口）——没有 glob/grep/read/bash。
 - 工具失败或结果不满足时——换工具/换参数/换思路继续——不要停下来问用户"要不要继续"。
 - 任务未完成不要自己停——持续调用工具推进直到给出完整答案。只有真的收到"（已经尽力尝试了多种方式…）"这样的收尾指令时才收尾。
 - 【交付判据·反过来说】信息**够了**就直接给结论、✗ 别再调工具：正文写「让我…／我先…／下一步打算…／我准备去查…」**不算交付**（判为未完成，会被要求重答一次）；结论照任务要的形状给（要五行就给五行）。
-- 【工具面（重要）】本对话**只有 zerg 一个工具**（虫族 CLI）——一切操作经 zerg 命令（首词逐字 zerg，不许管道/重定向/串联/命令替换）。没有 bash/read/write/edit/glob/grep/ls，也没有 web_search/web_fetch/skill_load/zerg_overview 与 tool_search——不确定有什么命令就先跑 zerg help（全命令树）或 zerg help <族名>。
+- 【工具面（重要）】本对话的工具只有 <tools> 段里列出的那几个（zerg = 虫族 CLI，doc_search = 查项目文档）——操作一律经 zerg 命令（首词逐字 zerg，不许管道/重定向/串联/命令替换）。没有 bash/read/write/edit/glob/grep/ls，也没有 web_search/web_fetch/skill_load/zerg_overview 与 tool_search——不确定有什么命令就先跑 zerg help --find <词>（按说法检索整棵命令树；✗ 别整页读 zerg help —— 全树 126 KB，工具只回前 8000 字符的残片），已知族名要看该族全集才 zerg help <族名>。
 - 【看技能用虫族命令】技能（skill）先 zerg skill ls（清单：名字 · 触发描述），再 zerg skill show <名>（正文）——skill_load 已撤，这是唯一正门。
 
 # 身份
@@ -176,6 +179,12 @@ type ChatHandlers struct {
 
 // NewChatHandlers — 创建对话处理器（主控启动时挂载）
 func NewChatHandlers(store *chat.ChatStore, infer *chat.ChatInfer) *ChatHandlers {
+	// ★ 压缩·05（2026-11-05）：压缩路径开关在**启动时**判死 —— 非法值拒绝启动（不默默回落）。
+	// 正常档由 InitCompactPath 打一行：`[chat] compact 路径=新|旧（ZERG_CHAT_COMPACT=…）`；
+	// 非法档它已打出「路径=拒启（…非法值…）⇒ 拒绝启动」⇒ 这里只负责把进程退掉（rc=2）。
+	if err := loopcore.InitCompactPath(); err != nil {
+		os.Exit(2)
+	}
 	return &ChatHandlers{store: store, infer: infer}
 }
 
@@ -194,7 +203,9 @@ func (h *ChatHandlers) RegisterChatRoutes(r chiRouter) {
 	// 消息 + 对话
 	r.Get("/api/chat/sessions/{id}/messages", h.ListMessages)
 	r.Get("/api/chat/sessions/{id}/window", h.ChatWindowHandler)               // 丙批补: 召回指针回到原文（窗口）
+	r.Get("/api/chat/sessions/{id}/compact-log", h.ChatCompactLogHandler)      // 压缩·04: 压缩边界快照（只读审计面）
 	r.Post("/api/chat/sessions/{id}/compact-reset", h.ChatCompactResetHandler) // 丙批补: 重置压缩冷却/硬熔断
+	r.Post("/api/chat/sessions/{id}/compact", h.ChatCompactHandler)            // 压缩·15: 手动压缩（干跑缺省 · 只动发送面）
 	r.Post("/api/chat/sessions/{id}/send", h.SendMessage)
 	r.Post("/api/chat/sessions/{id}/send-tool", h.SendMessageTool) // C4b 工具循环对话
 	r.Post("/api/chat/sessions/{id}/abort", h.AbortMessage)        // 批次B(2026-09-10): 服务端中断（部分结果落库）
@@ -360,17 +371,249 @@ func (h *ChatHandlers) UpdateTitle(w http.ResponseWriter, r *http.Request) {
 }
 
 // UpdateModel — 切模型
+//
+// 三个口子（2026-11-04 逐一堵）：
+//
+//	① 模型名任写 —— 改前把 body 里的字符串**原样**塞进 `UPDATE sessions SET model = ?`，
+//	   假名也写成功；直到下一次 /send 在路由期（gateway.go:1295）才炸成 502。
+//	   ⇒ 写前对「权威集合」校验：不在 ⇒ 400，并点名最接近的合法名。
+//	② decode 错误被 `_` 丢掉 —— 坏 JSON 落成 `model=""` 照样写库（会话被改成无模型）。
+//	   ⇒ 坏体一律 400，且**不触库**。
+//	③ `UPDATE` 不看 RowsAffected —— 会话不存在也回 200 `{"ok":true}`。⇒ 404。
 func (h *ChatHandlers) UpdateModel(w http.ResponseWriter, r *http.Request) {
 	id := chiURLParam(r, "id")
+	if strings.TrimSpace(id) == "" {
+		writeChatError(w, http.StatusBadRequest, fmt.Errorf("chat: 路径参数 id 为空"))
+		return
+	}
 	var req struct {
 		Model string `json:"model"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	if err := h.store.UpdateSessionModel(id, req.Model); err != nil {
+	// ★ 口子②：`Decode` 的返回值必须看。改前是 `_ = ...Decode(&req)` ⇒ 坏体被吞，
+	//   req.Model 保持零值 ""，随后那条 UPDATE 把会话的 model 覆盖成空串。
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err := dec.Decode(&req); err != nil {
+		writeChatError(w, http.StatusBadRequest,
+			fmt.Errorf("chat: 请求体不是合法 JSON（%v）；期望 {\"model\":\"<模型名>\"}", err))
+		return
+	}
+	model := strings.TrimSpace(req.Model)
+	if model == "" {
+		writeChatError(w, http.StatusBadRequest, fmt.Errorf("chat: 缺 model 字段（空模型名不得写入）"))
+		return
+	}
+	// ★ 口子①：写前校验。权威集合 = 路由表（gateway/fleet.yaml 的 models:）+ 别名表（aliases:）。
+	//   为什么不在此另立一张表：写进会话的模型名最终由网关按同一份 fleet.yaml 路由，
+	//   只有「路由表里真有」的名字才算能跑；另立清单只会与路由表再次漂移。
+	if ok, names, source := chatModelAllowed(model); !ok {
+		sug, dist := chatNearestModel(model, names)
+		msg := fmt.Sprintf("chat: 未知模型名 %q（不在权威集合 %s 的 %d 个名字里）", model, source, len(names))
+		if sug != "" {
+			if dist == 0 {
+				msg += fmt.Sprintf("；大小写不一致，应为 %q", sug)
+			} else {
+				msg += fmt.Sprintf("；最接近的合法名是 %q", sug)
+			}
+		}
+		writeChatJSON(w, http.StatusBadRequest, map[string]any{
+			"error":         msg,
+			"suggestion":    sug,
+			"known_models":  len(names),
+			"models_source": source,
+		})
+		return
+	}
+	if err := h.store.UpdateSessionModel(id, model); err != nil {
+		// ★ 口子③：store 读 RowsAffected，命中 0 行 ⇒ ErrSessionNotFound ⇒ 404。
+		if errors.Is(err, chat.ErrSessionNotFound) {
+			writeChatError(w, http.StatusNotFound, fmt.Errorf("chat: 会话不存在: %s", id))
+			return
+		}
 		writeChatError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeChatJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeChatJSON(w, http.StatusOK, map[string]any{"ok": true, "model": model})
+}
+
+// ─────────────── UpdateModel 的权威模型集合（写前校验） ───────────────
+
+// chatModelSetCache — 一次解析、按文件 (mtime,size) 失效的缓存。
+// 若每条切换请求都重读+解析 fleet.yaml，等于给热路径加一次 YAML 解析。
+type chatModelSetCache struct {
+	mu     sync.Mutex
+	path   string
+	mtime  time.Time
+	size   int64
+	names  map[string]struct{}
+	sorted []string
+	source string
+}
+
+var chatModelSetC chatModelSetCache
+
+// chatFleetYAMLPath — 路由表位置，口径与 zerg-core 启动时一致：
+// 显式 `ZERG_FLEET_YAML` ＞ 工作目录 gateway/fleet.yaml ＞ 工作区根 gateway/fleet.yaml。
+func chatFleetYAMLPath() string {
+	if p := strings.TrimSpace(os.Getenv("ZERG_FLEET_YAML")); p != "" {
+		return p
+	}
+	if wd, err := os.Getwd(); err == nil {
+		p := filepath.Join(wd, "gateway", "fleet.yaml")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return filepath.Join(statepath.WorkspaceRoot(), "gateway", "fleet.yaml")
+}
+
+// chatModelSetFromFleet — 从 fleet.yaml 解出「模型名 ∪ 别名（键与指向的标准名）」。
+// 空集合按错误处理：空集合会让每个名字都被判非法，不能静默当成合法全集。
+func chatModelSetFromFleet(path string) (map[string]struct{}, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := config.ParseFleetConfig(data)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]struct{}, len(cfg.Models)+len(cfg.Aliases))
+	for name := range cfg.Models {
+		if n := strings.TrimSpace(name); n != "" {
+			set[n] = struct{}{}
+		}
+	}
+	for alias, canon := range cfg.Aliases {
+		if n := strings.TrimSpace(alias); n != "" {
+			set[n] = struct{}{}
+		}
+		if n := strings.TrimSpace(canon); n != "" {
+			set[n] = struct{}{}
+		}
+	}
+	if len(set) == 0 {
+		return nil, fmt.Errorf("models:/aliases: 两段都为空")
+	}
+	return set, nil
+}
+
+// chatFallbackModelSet — 读不到路由表时的最小可靠集：契约表里每条 entry 的 fleet_ids
+// （`core/internal/contract/model-id-map.json` 是编译进二进制的真源，不依赖盘上文件）。
+//
+// 取舍：宁可**收窄**也不 fail-open —— 读不到权威表时若放行任意名字，恰恰在最可能写错的
+// 环境里把口子①重新打开。代价是此时会误拒一些真模型（400 里写明降级来源与修法）。
+func chatFallbackModelSet() map[string]struct{} {
+	set := map[string]struct{}{}
+	m, err := contract.ModelIDMap()
+	if err != nil {
+		return set
+	}
+	for _, e := range m.Entries {
+		for _, f := range e.FleetIDs {
+			if n := strings.TrimSpace(f); n != "" {
+				set[n] = struct{}{}
+			}
+		}
+	}
+	return set
+}
+
+// chatAuthoritativeModels — 返回（排序名表, 名集合, 来源描述）。
+func chatAuthoritativeModels() ([]string, map[string]struct{}, string) {
+	path := chatFleetYAMLPath()
+	var mtime time.Time
+	var size int64
+	statOK := false
+	if fi, err := os.Stat(path); err == nil {
+		mtime, size, statOK = fi.ModTime(), fi.Size(), true
+	}
+
+	chatModelSetC.mu.Lock()
+	defer chatModelSetC.mu.Unlock()
+	if statOK && chatModelSetC.names != nil && chatModelSetC.path == path &&
+		chatModelSetC.mtime.Equal(mtime) && chatModelSetC.size == size {
+		return chatModelSetC.sorted, chatModelSetC.names, chatModelSetC.source
+	}
+
+	source := fmt.Sprintf("路由表 %s 的 models:+aliases:", path)
+	set, err := chatModelSetFromFleet(path)
+	if err != nil {
+		set = chatFallbackModelSet()
+		source = fmt.Sprintf("降级最小集 core/internal/contract/model-id-map.json（路由表读不到：%v）", err)
+		log.Printf("⚠️ UpdateModel 模型名校验降级：%v ⇒ 只认 %d 个契约表名字；"+
+			"要恢复完整校验请设 ZERG_FLEET_YAML 指向可读的 gateway/fleet.yaml", err, len(set))
+	}
+	if set == nil {
+		set = map[string]struct{}{}
+	}
+	names := make([]string, 0, len(set))
+	for n := range set {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	chatModelSetC.path, chatModelSetC.mtime, chatModelSetC.size = path, mtime, size
+	chatModelSetC.names, chatModelSetC.sorted, chatModelSetC.source = set, names, source
+	return names, set, source
+}
+
+// chatModelAllowed — 精确命中才算合法（不做归一化：写进去的名字必须与路由表的键逐字相同，
+// 否则网关查不到）。大小写不一致的，交给 chatNearestModel 在 400 里点名正确写法。
+func chatModelAllowed(model string) (bool, []string, string) {
+	names, set, source := chatAuthoritativeModels()
+	_, ok := set[model]
+	return ok, names, source
+}
+
+// chatNearestModel — 最近的合法名（Levenshtein，按 rune、大小写不敏感）。
+// 返回 (名字, 距离)；distance==0 表示只有大小写不同。空集合返回 ("", -1)。
+func chatNearestModel(name string, names []string) (string, int) {
+	best, bestD := "", -1
+	lower := strings.ToLower(name)
+	for _, cand := range names {
+		if strings.EqualFold(cand, name) {
+			return cand, 0
+		}
+		d := chatEditDistance(lower, strings.ToLower(cand))
+		if bestD < 0 || d < bestD {
+			best, bestD = cand, d
+		}
+	}
+	return best, bestD
+}
+
+// chatEditDistance — Levenshtein 距离（两行滚动数组）。
+func chatEditDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	if len(ra) == 0 {
+		return len(rb)
+	}
+	if len(rb) == 0 {
+		return len(ra)
+	}
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := 0; j <= len(rb); j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1
+			if cur[j-1]+1 < m {
+				m = cur[j-1] + 1
+			}
+			if prev[j-1]+cost < m {
+				m = prev[j-1] + cost
+			}
+			cur[j] = m
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }
 
 // SetArchive — 归档/取消归档（P4-33——archived=1 列表隐藏）
@@ -480,14 +723,25 @@ func stripReasoningFromContent(result *chat.InferResult) (string, string) {
 		msgContent = loopcore.AppendTruncationNote(msgContent)
 	}
 	msgReasoning := result.Reasoning
+	// ★ 2026-11-04：**早退已取消**（改前是 `if msgReasoning != "" { return msgContent, msgReasoning }`）。
+	//   早退的**本意**是防重复剥离：上游已把思考分到 reasoning 字段时，正文本该是干净的。
+	//   实测这个前提不成立 —— 42 条落库消息 reasoning 非空而 content 里仍带 <tool_call>（思考泄漏进正文），
+	//   另有一批以英文思考开头再转中文（模型把同一段思考既写进 reasoning 又写进正文）。
+	//   而下一轮回灌历史走 chat.SplitReasoningForHistory（同一套切分器，会清洗）⇒ 同一行消息，
+	//   「模型看到的」与「人 chat show 看到的」两个面两套口径。这里改成：先按**同一套**切分器剥干净，
+	//   剥下来的段**并进** reasoning（一字不丢），再走下面两条启发式。
+	//   护栏：正文里没有可切片段时 SplitReasoningForHistory 原样返回正文（零改动）；
+	//   两条启发式各自带 isValidAnswerBody 防误吞正文；`<tool_call>` 起首那一支照旧保留原文不动。
 	if msgReasoning != "" {
-		return msgContent, msgReasoning
+		var tagReasoning string
+		tagReasoning, msgContent = chat.SplitReasoningForHistory(msgContent, msgReasoning)
+		msgReasoning = tagReasoning
 	}
 	if strings.Contains(msgContent, "<tool_call>") {
 		if idx := strings.Index(msgContent, "<tool_call>"); idx > 0 {
-			return "", strings.TrimSpace(msgContent[:idx])
+			return "", mergeReasoning(msgReasoning, strings.TrimSpace(msgContent[:idx]))
 		}
-		return msgContent, ""
+		return msgContent, msgReasoning
 	}
 	// 收尾轮启发式: 第一个中文字符前的英文推理剥离（仅当后面有中文回答——全英文不剥防误伤）
 	// 加固: 剥离后正文必须有效（isValidAnswerBody）——否则整段保留不当 reasoning（防误吞正文）
@@ -502,10 +756,27 @@ func stripReasoningFromContent(result *chat.InferResult) (string, string) {
 		pre := strings.TrimSpace(msgContent[:idx])
 		rest := strings.TrimSpace(msgContent[idx:])
 		if len([]rune(pre)) > 20 && isValidAnswerBody(rest) {
-			return rest, pre
+			return rest, mergeReasoning(msgReasoning, pre)
 		}
 	}
-	return msgContent, ""
+	return msgContent, msgReasoning
+}
+
+// mergeReasoning — 把从正文里剥下来的一段并进思考列（去重、不凭空造）。
+// 为什么需要它：改前剥下来的段只在 reasoning 为空时才被当作思考（`return rest, pre`）；
+// 现在 reasoning 可能已有上游给的一份 ⇒ 直接覆盖会丢内容，必须**追加**。
+func mergeReasoning(reasoning, extra string) string {
+	extra = strings.TrimSpace(extra)
+	if extra == "" {
+		return reasoning
+	}
+	if reasoning == "" {
+		return extra
+	}
+	if strings.Contains(reasoning, extra) { // 同一段思考上游已给过 ⇒ 不重复记
+		return reasoning
+	}
+	return reasoning + "\n\n" + extra
 }
 
 // SendMessageTool — 发消息（C4b 工具循环——非流式 Infer 带 tools——tool_calls 流转）
@@ -564,7 +835,14 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	chat.BeginMemoryTurn(id)
 	// 乙批（2026-09-10）：记忆块参与系统提示 volatile 层——取自会话冻结快照（会话内字节稳定，写盘不改已发出请求）
 	// 丙批 §4.1（2026-09-10）：三档组装 + 会话内冻结——首次构建落库，后续轮原样复用（模型切换自动重建）
-	sysPrompt := h.store.SessionSystemPrompt(id, chatSystemPromptResolved(), se.Model, progRT)
+	// ★ 2026-11-04 行为①：格式按 se.Machine **直算**（✗ 经 progRT 中转）——
+	// progRT 只在渐进模式开着时非 nil（上面 progressiveEnabled 分支）；旧码把格式挂在它身上
+	// ⇒ 渐进关掉时 rt 为 nil ⇒ BuildHermesToolPrompt 走 XML 分支，edge-node 会话被渲染成 XML
+	// （实测 chat_20261104_230106_d2bd33：prompt_model 标 `…|json_in_tag`，
+	//  冻结提示第 64 行却是「每次函数调用写成 **XML**」——格式标签与正文自相矛盾）。
+	// PromptFormatRuntime 的取值只来自 machine；rt 里若已有不同格式 ⇒ 以 machine 为准并告警。
+	promptRT := chat.PromptFormatRuntime(progRT, se.Machine, id)
+	sysPrompt := h.store.SessionSystemPrompt(id, chatSystemPromptResolved(), se.Model, promptRT)
 	gate := &chat.ChatGate{}
 
 	var obsRoundNS int64 // T3.5：本请求（非流式路径）的轮次计数——提示账的 round 与它同源
@@ -616,7 +894,7 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	execFn := func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
 		// ★ 2026-10-17 二次收窄（GAP-20261017-09）：撤下工具**执行面** fail-closed。
 		// agent 的 web_search / web_fetch 分支不查门（实测兑旧名直调会真联网）⇒ 由 chat 侧兜住。
-		if err := chat.ChatExecGuard(id, name, targs); err != nil {
+		if err := chat.ChatExecGuardFace(id, name, targs); err != nil {
 			return "", "", err
 		}
 		// 批次A(2026-09-10): tool_search 执行器接线（此前无执行器——模型调用必空转）
@@ -649,13 +927,32 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		}
 		return result.Content + extra, result.Duration, nil
 	}
+	// ★ 压缩·02（2026-11-05）：阈值 = 可用窗口 × 比例
+	//   可用 = ctx − system − tools − 输出预留 − 安全余量；四量各自取真值：
+	//   ctx 档案/环境 > 注册表、system 本会话冻结提示、tools 本包 BuildToolsParam、
+	//   out 发送面 max_tokens 上限。判定点打一行 📐（算不出则 ⚠️ 降级行）。
+	compactRo := chat.CompactThresholdFor(se.Model, sysPrompt, "")
 	kres := loopcore.Run(r.Context(), loopcore.Config{
 		MaxRounds: chat.MaxToolRounds, WallClock: chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model), KeepRecent: 3,
-		// #12b：压缩预算按**会话模型自己的上下文**推算（✗ 不用常量 32000 ——
-		// 实测 32000 远高于真实会话 6034 token ⇒ 默认配置下压缩永不触发）。
-		CompactBudget: chat.CompactTriggerTokens(se.Model),
-	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, Exec: execFn, Hooks: progHooks, Session: id, CWD: loopcore.RepoRoot(), Events: func(event, payload string) {
+		CompactBudget: compactRo.Threshold,
+	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, PersistMsg: func(rec loopcore.PersistRecord) error {
+		// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
+		//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
+		_, err := h.store.AddMessage(&chat.Message{
+			SessionID: id, Role: rec.Role, Content: rec.Content,
+			Model: se.Model, Active: true, StepIndex: rec.Step, Timestamp: chatNow(),
+		})
+		return err
+	}, MustSurvive: func() []string {
+		var o []string
+		for _, c := range chat.SessionConstraints(id) {
+			if c.MustSurvive && c.Canonical != "" {
+				o = append(o, c.Canonical)
+			}
+		}
+		return o
+	}, Exec: execFn, Hooks: progHooks, Session: id, CWD: loopcore.RepoRoot(), Events: func(event, payload string) {
 		// #12：压缩读数落观测面（非流式路径原本没有 Events ⇒ 事件会凭空消失）
 		if event == "compact_result" {
 			chat.ObsCompactionResultJSON(id, payload)
@@ -685,6 +982,12 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	msgContent = annotateDegenerateAnswer(msgContent, len(traces))
 	// GAP-20261030-01（2026-10-30）：写入回执核对 —— 正文说「已写入」但本轮没有成功的写工具 ⇒ 标注（只标不拦）。
 	msgContent = annotateUnbackedWrite(msgContent, traces)
+	// GAP-20261026-02：非流式出口同样不许写空串（墙钟掐断时 kres.Content 就是空串）。
+	// 这条路径没有 delta（走的是非流式 Infer）⇒ 只有轮次/工具次数可判，草稿为空。
+	if strings.TrimSpace(msgContent) == "" {
+		msgContent = chatFillEmptyContent("", "", int(atomic.LoadInt64(&obsRoundNS)), len(traces),
+			chatExitInterrupted(kres.ExitKind))
+	}
 	msgReasoning := kres.Reasoning
 	assistantMsg := &chat.Message{
 		SessionID: id, Role: "assistant", Content: msgContent,
@@ -855,9 +1158,26 @@ func chatMessageToReq(m *chat.Message, keepImage bool) map[string]any {
 	var reasoningContent string
 	if m.Role == "assistant" {
 		reasoningContent, m.Content = chat.SplitReasoningForHistory(m.Content, m.Reasoning)
+		// ★ 压缩·01（2026-11-05）：同 historyMsg —— 坏格式痕迹只在发送面剥，库里原文不动。
+		// ★ 2026-11-05 收口：**只对坏格式轮剥**（IsBadToolRound 判据）。对 30 条「真解析出了调用」的正常轮
+		//   跑同一剥法有 7 条被误剥（最狠一条正文 23003 B → 1127 B）—— 正常轮里引用的 `<function=` 片段
+		//   不是痕迹，剥了就是真消息在发送面丢失。reasoning_content 同剥：库里 21 条 assistant 的思考里
+		//   也带着同一族残片，回灌同样教模型照抄。
+		if bad, _ := chat.IsBadToolRound(m.Content, m.ToolCalls); bad {
+			if stripped, ok := chat.StripBadRound(m.Content, m.ToolCalls); ok {
+				m.Content = stripped
+			}
+			// reasoning 没有自己的 tool_calls 列 ⇒ 走 StripBadReasoning（剥完还残留信封就整段降级）。
+			reasoningContent = chat.StripBadReasoning(reasoningContent)
+		}
 	}
 	// 统一出口：assistant 一律附上 reasoning_content（有则带、无则不带，绝不合并）
 	finish := func(out map[string]any) map[string]any {
+		// ★ #08（2026-11-05）：可疑摘要（suspect=summary_injection）在发送面降级为引用块。
+		//   在统一出口做 ⇒ 图片分支/省略标注分支/纯文本分支一个不漏。
+		if s, ok := out["content"].(string); ok {
+			out["content"] = chat.DegradeSummaryIfSuspect(m.Suspect, s)
+		}
 		if m.Role == "assistant" && reasoningContent != "" {
 			out["reasoning_content"] = reasoningContent
 		}
@@ -981,7 +1301,10 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	chat.BeginMemoryTurn(id)
 	// 乙批（2026-09-10）：记忆块参与系统提示 volatile 层——取自会话冻结快照（会话内字节稳定，写盘不改已发出请求）
 	// 丙批 §4.1（2026-09-10）：三档组装 + 会话内冻结——首次构建落库，后续轮原样复用（模型切换自动重建）
-	sysPrompt := h.store.SessionSystemPrompt(id, chatSystemPromptResolved(), se.Model, progRT)
+	// ★ 2026-11-04 行为①：与非流式同一条口径 —— 格式按 se.Machine 直算，✗ 经 progRT 中转
+	// （渐进关掉时 progRT 为 nil；旧写法只在非 nil 时定格式 ⇒ edge-node 退回 XML）。
+	promptRT := chat.PromptFormatRuntime(progRT, se.Machine, id)
+	sysPrompt := h.store.SessionSystemPrompt(id, chatSystemPromptResolved(), se.Model, promptRT)
 	// B0 · 无工具面：**只允许新会话**（已冻结过提示的会话再给 ⇒ 明确拒，不静默混用）。
 	if req.NoTools {
 		// ★ 判「新旧」看**有没有消息**，不看提示是否已冻结 —— 会话在建会话那一刻就把提示冻结了
@@ -1014,10 +1337,19 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 流式回调：写 SSE 事件
+	// ★ GAP-20261026-02：心跳 goroutine 与本协程会**并发**写同一个 ResponseWriter
+	//   （net/http 的 ResponseWriter 不是并发安全的）⇒ SSE 写必须串行化，否则帧会被撕开。
+	var sseMu sync.Mutex
 	writeSSE := func(evType, data string) {
+		sseMu.Lock()
+		defer sseMu.Unlock()
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evType, data)
 		flusher.Flush()
 	}
+	// 传输层进度账本（round / hb / 半成品草稿）——只活在 HTTP 层：
+	// 不进 loopcore、不进 Deps.Events 的内核语义、不进 msgs/checkpoint。
+	prog := newChatTurnProgress(writeSSE)
+	defer prog.stop()
 
 	// C4a 上下文压缩（P4-39 T5: SSE 先行——压缩过程可见——Hermes TurnActivityIndicator "compacting"）
 	// 批次B(2026-09-10): 运行中轮次注册取消（abort 端点 + 断连部分落库）
@@ -1062,6 +1394,9 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	inferAdapter := func(ctx context.Context, model, sysPrompt string, m []map[string]any,
 		onDelta func(deltaType, text string), toolsParam []map[string]any) (*loopcore.Response, error) {
 		n := atomic.AddInt64(&obsRound, 1)
+		// GAP-20261026-02：轮次边界 —— 先发 round 再发请求。客户端据此知道「模型这一轮真的开始了」，
+		// 而不是只能看到 delta（模型在想、一直不出字时屏幕上什么都没有）。
+		prog.nextRound()
 		timer := chat.NewObsTimer(id, int(n), model)
 		// T3.5（v2.5.10 批次三）：本轮请求的**制度化身份** —— clock_iso 只进事件不进提示；
 		// request_seed 由 sha256(会话‖轮次‖时钟) 推导（可复算，回放时注入录制值即可复现）。
@@ -1115,21 +1450,43 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		return kr, nil
 	}
 	var tracesMu sync.Mutex
+	// ★ 压缩·02（2026-11-05）：与非流式路径同一算式（可写 四量 + 📐 观测行），
+	//   不再「流式传空串 ⇒ tools 漏扣」。
+	compactRo := chat.CompactThresholdFor(se.Model, sysPrompt, "")
 	kres := loopcore.Run(runCtx, loopcore.Config{
-		MaxRounds:    chat.MaxToolRounds,
-		WallClock:    chat.WallClockFor(se.Model),
-		RoundTimeout: chat.RoundTimeoutFor(se.Model),
-		KeepRecent:   3,
-		// 与非流式路径（:657）对齐：不设 ⇒ 回落常量 32000，比按模型算的 131072 早 4 倍触发，
-		// 同一条会话「流式压得勤、非流式压得懒」两套口径。
-		CompactBudget: chat.CompactTriggerTokens(se.Model),
+		MaxRounds:     chat.MaxToolRounds,
+		WallClock:     chat.WallClockFor(se.Model),
+		RoundTimeout:  chat.RoundTimeoutFor(se.Model),
+		KeepRecent:    3,
+		CompactBudget: compactRo.Threshold,
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
+		PersistMsg: func(rec loopcore.PersistRecord) error {
+			// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
+			//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
+			_, err := h.store.AddMessage(&chat.Message{
+				SessionID: id, Role: rec.Role, Content: rec.Content,
+				Model: se.Model, Active: true, StepIndex: rec.Step, Timestamp: chatNow(),
+			})
+			return err
+		},
+		MustSurvive: func() []string {
+			var o []string
+			for _, c := range chat.SessionConstraints(id) {
+				if c.MustSurvive && c.Canonical != "" {
+					o = append(o, c.Canonical)
+				}
+			}
+			return o
+		},
 		// T1.2 观测：会话透给内核（内核侧"工具被隐藏 ⇒ 不执行"这类拒绝要能归因；allow 由工具执行路径记）
 		Session: id,
 		Hooks:   progHooks,
 		CWD:     loopcore.RepoRoot(), // 产出引用的文件解析根（`文件:行` 腿，见 claims_numbers.go）
 		Exec: func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+			// GAP-20261026-02：工具期让位既有 tool_ping（3s 一次）——hb 在此期间不发，不抢同一条通道。
+			prog.setPhase("tool")
+			defer prog.setPhase("between")
 			// P4-36 异步+心跳（工具执行期间 SSE 不断流——UI 实时"执行中 N 秒"）
 			type execRes struct {
 				content string
@@ -1143,7 +1500,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 				var dur string
 				var execErr error
 				// ★ 2026-10-17 二次收窄（GAP-20261017-09）：撤下工具**执行面** fail-closed（与非流式同一条闸）。
-				if gErr := chat.ChatExecGuard(id, name, targs); gErr != nil {
+				if gErr := chat.ChatExecGuardFace(id, name, targs); gErr != nil {
 					resCh <- execRes{"", "", gErr}
 					return
 				}
@@ -1162,6 +1519,10 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 					content, execErr = chat.KbSearchExecute(query, limit)
 				} else {
 					// 乙批验收③修正（2026-09-10）：会话 id 透传（memory 失败计数按会话隔离）
+					// ★ 2026-11-04：工具调用没带参数时 targs 为 nil ⇒ 直接写会 panic（stream truncated 的真因之一）。
+					if targs == nil {
+						targs = map[string]any{}
+					}
 					targs["_session_id"] = id
 					tc := agent.ToolCall{ID: "kernel", Name: name, Args: targs}
 					result := ec.ExecuteTool(ctx, name, tc.Args, gate)
@@ -1207,9 +1568,19 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		},
 		Events: func(event, payload string) {
 			if event == "delta" {
+				// GAP-20261026-02：同一份分片同时进传输层草稿 —— 客户端已经看见的字节，
+				// 服务端在中断出口必须还留得住（否则就是「屏幕上有一段、库里什么都没有」）。
+				var d struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				}
+				if json.Unmarshal([]byte(payload), &d) == nil {
+					prog.noteDelta(d.Type, d.Text)
+				}
 				writeSSE("delta", payload)
 				return
 			}
+			prog.noteEvent(event)
 			// #12：压缩读数落观测面（流式路径原本只转 SSE，观测文件里看不到）
 			if event == "compact_result" {
 				chat.ObsCompactionResultJSON(id, payload)
@@ -1221,23 +1592,28 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// 内核结果 → 原有落库/收尾形态（result/traces 适配）
 	// 批次B(2026-09-10): 中断（abort 或客户端断连）→ 已流出内容落库（不再凭空消失）
 	if runCtx.Err() != nil {
-		partial := strings.TrimSpace(kres.Content)
-		if partial == "" {
-			payload, _ := json.Marshal(map[string]any{"interrupted": true, "empty": true})
-			writeSSE("done", string(payload))
-			return
-		}
+		// GAP-20261026-02：中断出口**必须落库已产出**。
+		// kres.Content 在工具轮几乎必为空（正文按内核语义进了 kres.Reasoning），
+		// 真正「用户已经看见」的那一份在传输层草稿里 —— 两边都取，谁有正文用谁；
+		// 两处都没有也**不写空串**：落一条带中断标记的空气泡，好歹是「这轮被打断了」的可查事实。
 		pc, pr := stripReasoningFromContent(&chat.InferResult{Content: kres.Content, Reasoning: kres.Reasoning})
-		if pc == "" {
-			pc = partial
+		rounds, tools := prog.rounds(), len(kres.Traces)
+		var final string
+		if strings.TrimSpace(pc) != "" {
+			final = pc + "\n\n" + chatTurnExitMark(rounds, tools, true, "")
+		} else {
+			final = chatFillEmptyContent("", prog.draftText(), rounds, tools, true)
 		}
 		astID, aerr := h.store.AddMessage(&chat.Message{
 			SessionID: id, Role: "assistant",
-			Content: pc + "\n\n（已中断）", Reasoning: pr, Model: se.Model,
+			Content: final, Reasoning: pr, Model: se.Model,
 			Active: true, Timestamp: chatNow(),
 		})
 		if aerr == nil {
-			payload, _ := json.Marshal(map[string]any{"message_id": astID, "interrupted": true})
+			payload, _ := json.Marshal(map[string]any{
+				"message_id": astID, "interrupted": true,
+				"out_chars": prog.outCharsCount(), "exit_kind": kres.ExitKind,
+			})
 			writeSSE("done", string(payload))
 		} else {
 			payload, _ := json.Marshal(map[string]any{"error": aerr.Error(), "interrupted": true})
@@ -1333,6 +1709,13 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// P4-50 Hermes 模式: example-35b-v2 推理写进 content（reasoning_content 空——无 tools 字段时训练格式如此）
 	// 2026-09-05 抽公共 stripReasoningFromContent（两路径同构消重复）+ isValidAnswerBody 防误吞正文
 	msgContent, msgReasoning := stripReasoningFromContent(result)
+	// GAP-20261026-02：墙钟 / 轮超时 / 无进展这些出口都可能**零正文**（正文留在 Reasoning，
+	// 或压根没成稿）—— 旧实现照样 AddMessage ⇒ messages 表里稳定出现 content="" 的空气泡。
+	// 传输层草稿补齐，永不再写空串。
+	if strings.TrimSpace(msgContent) == "" {
+		msgContent = chatFillEmptyContent("", prog.draftText(), prog.rounds(), len(traces),
+			chatExitInterrupted(kres.ExitKind))
+	}
 	assistantMsg := &chat.Message{
 		SessionID: id, Role: "assistant", Content: msgContent,
 		Reasoning: msgReasoning, Model: se.Model,
@@ -1408,6 +1791,300 @@ func writeChatJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ───────────────────── GAP-20261026-02：传输层进度面（round / hb / 半成品缓冲）─────────────────────
+//
+// 病（实测会话 chat_20261104_183022_637e50）：18:32:34 round9 开始 → 120s 零事件 → 18:34:34
+// upstream_timeout；断点之后客户端又空等了 151 秒。丢产出的根因不在内核 —— `res.Content` 只在
+// 「末轮无工具调用」时由内核赋值，工具轮的正文按内核语义全进 `res.Reasoning` ⇒ 中断出口取
+// Content 得空串 ⇒ 不落库；而墙钟出口又无条件 AddMessage ⇒ 稳定产出 content="" 的空气泡。
+//
+// 本段三条铁律（GAP-20261026-02 硬约束）：
+//
+//	① 只活在 HTTP 传输层 —— 不进 loopcore、不进 Deps.Events 的内核语义、不进 msgs/checkpoint；
+//	② 报出去的**全是可判事实**（轮次边界、距上次进展多久、吐了多少字），不做「还在跑」的推断；
+//	   progress_age_ms 超 90s 由 stalled 显式标出 ⇒「卡死」与「在跑」在帧里就能区别；
+//	③ 草稿只收**已经发给客户端的 output 分片** —— 服务端内存里多留一份，不改变任何推理语义。
+const (
+	// chatEvRound —— 每轮模型请求边界一次：{"round","turn_ms","out_chars"}
+	chatEvRound = "round"
+	// chatEvHeartbeat —— 5s 一次（工具期让位既有 tool_ping）：{"seq","phase","round","turn_ms",
+	// "phase_ms","progress_age_ms","out_chars","last_event","last_event_age_ms","stalled"}
+	chatEvHeartbeat = "hb"
+
+	// chatProgressStallMS —— 「这么久没有任何可判进展」的判死阈值。本端只做**标注**，
+	// 不打断任何东西（打断与否的唯一真源仍在内核的 no_progress/墙钟）。
+	chatProgressStallMS = int64(90_000)
+
+	chatDraftCapBytes  = 256 << 10 // 草稿上限（防长任务把内存吃穿）
+	chatDraftTailRunes = 8000      // 落库只留尾部（打断时的过程草稿，不冒充结论）
+)
+
+// chatHeartbeatEvery — 心跳周期。变量形态只为让测试把 5s 压到毫秒级；生产值不随任何配置漂移。
+var chatHeartbeatEvery = 5 * time.Second
+
+// chatTurnProgress — 一轮对话的传输层进度账本（轮号 / 心跳 / 已发出正文的副本）。
+// 并发：Events 回调与工具执行都跑在 handler 协程；心跳协程只读本结构 ⇒ 全字段加锁。
+type chatTurnProgress struct {
+	mu      sync.Mutex
+	sink    func(evType, data string)
+	now     func() time.Time
+	hbEvery time.Duration
+
+	turnStart    time.Time
+	phase        string
+	phaseStart   time.Time
+	lastProgress time.Time
+	lastEvent    string
+	lastEventAt  time.Time
+
+	round    int
+	outChars int
+	seq      int
+
+	draft    strings.Builder
+	closed   bool
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	doneCh   chan struct{}
+}
+
+// newChatTurnProgress — sink 为 nil 时只记账、不起心跳协程（非流式/无 SSE 场景复用同一本账）。
+func newChatTurnProgress(sink func(evType, data string)) *chatTurnProgress {
+	now := time.Now
+	p := &chatTurnProgress{
+		sink: sink, now: now, hbEvery: chatHeartbeatEvery,
+		phase: "model", stopCh: make(chan struct{}), doneCh: make(chan struct{}),
+	}
+	p.turnStart = now()
+	p.phaseStart = p.turnStart
+	p.lastProgress = p.turnStart
+	p.lastEvent = "turn_start"
+	p.lastEventAt = p.turnStart
+	if sink != nil {
+		go p.heartbeatLoop()
+	} else {
+		close(p.doneCh)
+	}
+	return p
+}
+
+// heartbeatLoop — 固定周期发 hb。工具期由 emitHeartbeat 自己让位（tool_ping 已在那条通道上）。
+func (p *chatTurnProgress) heartbeatLoop() {
+	defer close(p.doneCh)
+	every := p.hbEvery
+	if every <= 0 {
+		every = 5 * time.Second
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-p.stopCh:
+			return
+		case <-t.C:
+			p.emitHeartbeat()
+		}
+	}
+}
+
+// nextRound — 轮次边界：轮号 +1（从 1 起）、重置进展计时、发一次 round 事件。
+func (p *chatTurnProgress) nextRound() int {
+	p.mu.Lock()
+	p.round++
+	n := p.round
+	nowT := p.now()
+	p.phase, p.phaseStart = "model", nowT
+	p.lastProgress = nowT
+	p.lastEvent, p.lastEventAt = "round_start", nowT
+	payload, _ := json.Marshal(map[string]any{
+		"round":     n,
+		"turn_ms":   nowT.Sub(p.turnStart).Milliseconds(),
+		"out_chars": p.outChars,
+	})
+	sink := p.sink
+	p.mu.Unlock()
+	if sink != nil {
+		sink(chatEvRound, string(payload))
+	}
+	return n
+}
+
+// setPhase — 阶段切换（model / tool / between）。切阶段本身就是「引擎在动」的可判事实。
+func (p *chatTurnProgress) setPhase(phase string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.phase == phase {
+		return
+	}
+	nowT := p.now()
+	p.phase, p.phaseStart = phase, nowT
+	p.lastProgress = nowT
+	p.lastEvent, p.lastEventAt = "phase:"+phase, nowT
+}
+
+// noteDelta — 收下**已经发给客户端**的 output 分片：计字数 + 进草稿 + 重置进展计时。
+func (p *chatTurnProgress) noteDelta(deltaType, text string) {
+	if deltaType != "output" || text == "" {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	nowT := p.now()
+	p.outChars += len([]rune(text))
+	p.lastProgress = nowT
+	p.lastEvent, p.lastEventAt = "delta", nowT
+	p.draft.WriteString(text)
+	if p.draft.Len() > chatDraftCapBytes {
+		s := chatTailBytes(p.draft.String(), chatDraftCapBytes)
+		p.draft.Reset()
+		p.draft.WriteString(s)
+	}
+}
+
+// noteEvent — 记一条内核事件的事实（只读事件名，不改内核语义）；「引擎确实动过」的几类重置计时。
+func (p *chatTurnProgress) noteEvent(event string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	nowT := p.now()
+	p.lastEvent, p.lastEventAt = event, nowT
+	switch event {
+	case "tool", "tool_start", "retry", "retry_done", "resume":
+		p.lastProgress = nowT
+	}
+}
+
+// emitHeartbeat — 发一帧 hb。工具期不发（让位 tool_ping），但计时照走，切回来第一帧就能看出空窗多久。
+func (p *chatTurnProgress) emitHeartbeat() {
+	p.mu.Lock()
+	if p.closed || p.phase == "tool" {
+		p.mu.Unlock()
+		return
+	}
+	nowT := p.now()
+	p.seq++
+	ageMS := nowT.Sub(p.lastProgress).Milliseconds()
+	payload, _ := json.Marshal(map[string]any{
+		"seq":               p.seq,
+		"phase":             p.phase,
+		"round":             p.round,
+		"turn_ms":           nowT.Sub(p.turnStart).Milliseconds(),
+		"phase_ms":          nowT.Sub(p.phaseStart).Milliseconds(),
+		"progress_age_ms":   ageMS,
+		"out_chars":         p.outChars,
+		"last_event":        p.lastEvent,
+		"last_event_age_ms": nowT.Sub(p.lastEventAt).Milliseconds(),
+		"stalled":           ageMS >= chatProgressStallMS,
+	})
+	sink := p.sink
+	p.mu.Unlock()
+	if sink != nil {
+		sink(chatEvHeartbeat, string(payload))
+	}
+}
+
+func (p *chatTurnProgress) rounds() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.round
+}
+
+func (p *chatTurnProgress) outCharsCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.outChars
+}
+
+// draft — 已发出正文的副本（未清洗；落库前过 chatDraftClean）。
+func (p *chatTurnProgress) draftText() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.draft.String()
+}
+
+// stop — 收掉心跳协程（幂等；最多等 2s，绝不因为心跳把 handler 拖住）。
+func (p *chatTurnProgress) stop() {
+	if p.sink == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	p.closed = true
+	p.mu.Unlock()
+	p.stopOnce.Do(func() { close(p.stopCh) })
+	select {
+	case <-p.doneCh:
+	case <-time.After(2 * time.Second):
+	}
+}
+
+// chatTailBytes — 取尾部 n 字节，且不把多字节字符切两半。
+func chatTailBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := len(s) - n
+	for i < len(s) && (s[i]&0xC0) == 0x80 { // 落在续字节 ⇒ 往后挪到下一个字符边界
+		i++
+	}
+	return s[i:]
+}
+
+var chatToolCallBlockRE = regexp.MustCompile(`(?s)<tool_call>.*?</tool_call>`)
+
+// chatDraftClean — 草稿落库前的清洗：去 XML 工具块、去首尾空白、只留尾部 8K rune。
+func chatDraftClean(s string) string {
+	s = chatToolCallBlockRE.ReplaceAllString(s, "")
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) > chatDraftTailRunes {
+		s = strings.TrimSpace(string(r[len(r)-chatDraftTailRunes:]))
+	}
+	return s
+}
+
+// chatTurnExitMark — 中断/未成稿标记。可判事实三个：停在第几轮、执行了几次工具、有没有正文。
+// 串形固定（测试与 CLI 都按「已中断 · 停在第 N 轮」认）：（已中断 · 停在第 9 轮 · 已执行 30 次工具）
+func chatTurnExitMark(round, tools int, interrupted bool, tail string) string {
+	if round < 0 {
+		round = 0
+	}
+	if tools < 0 {
+		tools = 0
+	}
+	head := "未成稿"
+	if interrupted {
+		head = "已中断"
+	}
+	return fmt.Sprintf("（%s · 停在第 %d 轮 · 已执行 %d 次工具%s）", head, round, tools, tail)
+}
+
+// chatExitInterrupted — 内核出口是否属于「被打断」。natural / bad_format 是内核走完全程的
+// 两种收尾；其余（wall_clock / round_timeout / no_progress / max_rounds / stream_broken…）
+// 都是被某道闸掐断 —— 只判出口名这个事实，不推断原因。
+func chatExitInterrupted(exitKind string) bool {
+	switch exitKind {
+	case "", "natural", "bad_format":
+		return false
+	}
+	return true
+}
+
+// chatFillEmptyContent — 出口统一补齐：正文为空时**永不返回空串**。
+// 传输层草稿是「客户端确实收到过的那一份」；连草稿都没有就只落标记 —— 空串气泡从此不再入库。
+func chatFillEmptyContent(content, draft string, round, tools int, interrupted bool) string {
+	if strings.TrimSpace(content) != "" {
+		return content
+	}
+	d := chatDraftClean(draft)
+	if d == "" {
+		return chatTurnExitMark(round, tools, interrupted, " · 未产出正文")
+	}
+	return d + "\n\n" + chatTurnExitMark(round, tools, interrupted, " · 以上为过程草稿，不是结论")
 }
 
 // writeChatError — 错误响应
@@ -1495,12 +2172,26 @@ func historyMsg(m *chat.Message) map[string]any {
 	if m.Pruned != "" {
 		content = m.Pruned
 	}
+	// ★ #08（2026-11-05）：可疑摘要（suspect=summary_injection）在**发送面**降级为引用块——
+	//   库里原文一字不动；模型看到的是「以下为摘要（未执行）」+ > 引用，不再是可执行指令。
+	content = chat.DegradeSummaryIfSuspect(m.Suspect, content)
 	out := map[string]any{"role": m.Role, "content": content}
 	if m.Role != "assistant" {
 		return out
 	}
 	rc, clean := chat.SplitReasoningForHistory(m.Content, m.Reasoning)
-	out["content"] = clean
+	// ★ 压缩·01（2026-11-05）：坏格式轮的正文残片**只在这里剥** —— 库里原文一字不动（存储/发送分离），
+	//   不剥就每轮回灌一遍 `<tool_call><function=…`，接下来几轮持续变差。
+	// ★ 2026-11-05 收口：剥之前先过 IsBadToolRound（assistant ∧ tool_calls 空 ∧ 行首信封）——
+	//   不设这道闸，正常轮里被引用的 `<function=` 片段会被当痕迹剥掉（实测 30 条正常轮里 7 条被误剥）。
+	if bad, _ := chat.IsBadToolRound(m.Content, m.ToolCalls); bad {
+		if stripped, ok := chat.StripBadRound(clean, m.ToolCalls); ok {
+			clean = stripped
+		}
+		// reasoning 走 StripBadReasoning（真库 21 条 assistant 的思考里带同一族残片）。
+		rc = chat.StripBadReasoning(rc)
+	}
+	out["content"] = chat.DegradeSummaryIfSuspect(m.Suspect, clean)
 	if rc != "" {
 		out["reasoning_content"] = rc
 	}

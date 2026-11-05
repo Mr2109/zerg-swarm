@@ -11,23 +11,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Mr2109/zerg-swarm/core/internal/compress"
 	"github.com/Mr2109/zerg-swarm/core/internal/tracectx"
 )
 
 // 压缩参数（Hermes config.yaml 实测——2026-08-29——threshold 0.5/protect_last_n 20/protect_first_n 3）
-// 触发口径（Mr2109 2026-10-25 定）：**任何模型，触发 = 该模型设置的最大上下文 × 50%**。
-// 不设活跃窗口上限、不按模型另开口径；扣固定开销的路径同理（有效预算 × 50%）。
+// 触发口径（压缩·02 · 2026-11-05 修订）：**可用窗口 × 比例**
 //
-// \t1M 模型   → 524288
-// \t262K 模型 → 131072
-// \t32K 模型  → 16384
-// \t8K 小模型 → 4096（扣掉固定开销后低于下限 2000 才回落下限）
+//	可用窗口 avail = ctx − system − tools − 输出预留 − 安全余量
+//	触发阈值       = avail × 比例（ZERG_COMPACT_RATIO，缺省 0.5）
+//
+// ✗ 不再是「ctx × 50%」：system 提示与工具 schema 每轮都占位置，把它们算进「可写史」
+// 会让触发点偏晚（实测 system 5,164 token + tools 2,168 token 已经从 32K 窗口里拿走 7.3K）。
+// 四个量各有真源（见 compactThresholdReadout）：ctx 取档案/环境 > 注册表；
+// system 取会话冻结提示；tools 取 BuildToolsParam（真正发出去的那份）；输出预留/余量是策略常量。
+// 任一项取不到 ⇒ 走保守下限 + ⚠️ 日志（✗ 静默按 0 —— 按 0 就是把窗口算大）。
 const (
-	CompactThresholdRatio = 0.5  // 阈值比例（模型上下文窗口 × 0.5）
+	CompactThresholdRatio = 0.5  // 缺省阈值比例（**可用窗口** × 0.5；运行期旋钮 ZERG_COMPACT_RATIO 可覆写）
 	CompactProtectLastN   = 20   // 保护最近 N 条
 	CompactProtectFirstN  = 3    // 保护最早 N 条
 	CompactMinMessages    = 30   // 常规消息数门槛（**辅助条件**，✗ 不再是一票否决——见 ShouldCompact）
@@ -64,47 +71,215 @@ func CompactTriggerTokens(model string) int {
 // 固定开销扣完若不足此值 ⇒ 回落到此值（✗ 不产出负数/零），调用方记 warning。
 const CompactFixedOverheadFloor = 2048
 
-// compactBudgetReadout — **纯函数**：按固定开销扣减上下文预算（与 agent 层同一算式）。
+// 压缩·02（2026-11-05）—— 阈值按「可用窗口」算：固定开销与预留输出必须先扣掉。
 //
-//	fixed  = estimateTokens(sysPrompt) + estimateTokens(toolsJSON)
-//	budget = max(ctx − fixed, CompactFixedOverheadFloor)
+//	可用窗口 avail    = ctx − system_tokens − tools_tokens − 预留输出
+//	触发阈值 threshold = avail × 比例（ZERG_COMPACT_RATIO，缺省 0.5）
 //
-// 口径说明：本包用**自己的** estimateTokens（CJK 感知）——阈值与用量（compactMessageTokens）
-// 必须同一把尺，否则「固定开销 16K」与「历史 16K」不是同一个量纲。
-func compactBudgetReadout(ctx int, sysPrompt, toolsJSON string) (fixed, budget int, floored bool) {
-	fixed = estimateTokens(sysPrompt) + estimateTokens(toolsJSON)
-	budget = ctx - fixed
-	if budget < CompactFixedOverheadFloor {
-		budget = CompactFixedOverheadFloor
-		floored = true
+// 实测（2026-11-05）：system 提示 5,164 token、工具定义（zerg + doc_search）2,168 token。
+// 旧算式 ctx×0.5 把这两块当成「可对话空间」⇒ 32K 模型实际只剩 21,336 token 可写史，
+// 旧阈值却仍按 16,384 判 —— 这就是「看着没到阈值、已经超窗」的根因。
+const (
+	// CompactOutputReserveTokens — 预留输出（正文 + 思考）——✗ 属于可用窗口，判定前先扣。
+	CompactOutputReserveTokens = 4096
+	// CompactSafetyMarginTokens — 安全余量（压缩·02④）：判定 → 发请求之间还会追加
+	// 工具回执/系统注入；且估算器与引擎 tokenizer 有残差（实测会话
+	// chat_20261102_004441_72b2cd：同一份 system 估算 4,564 / 引擎 5,164 ⇒ 低估 11.6%）。
+	// 1K 余量≈把这段残差和一轮追加兜住。运行期旋钮 ZERG_COMPACT_MARGIN（0 ≤ 余量 < ctx）。
+	CompactSafetyMarginTokens = 1024
+	// CompactUnknownSystemFloor — system 提示**算不出**时的保守下限（实测 5,164 ⇒ 取 5,120）。
+	// ✗ 按 0 算：按 0 等于高估可用窗口，正是旧算式的病。
+	CompactUnknownSystemFloor = 5120
+	// CompactUnknownToolsFloor — 工具定义**算不出**时的保守下限（实测 2,168 ⇒ 取 2,048）。
+	CompactUnknownToolsFloor = 2048
+	// compactDefaultCtx — ctx 三处都取不到时的默认窗口（Mr2109 定 262144）。
+	// 取到它必定打 ⚠️：默认值不是「真值」，只是没有更坏的选择。
+	compactDefaultCtx = 262144
+)
+
+// compactSafetyMargin — 安全余量旋钮（压缩·02④）：env ZERG_COMPACT_MARGIN。
+// 合法区间 [0, ctx)；非法 ⇒ 回落缺省并告警（✗ 静默按 0 会把窗口算大）。
+func compactSafetyMargin(ctx int) int {
+	raw := strings.TrimSpace(os.Getenv("ZERG_COMPACT_MARGIN"))
+	if raw == "" {
+		return CompactSafetyMarginTokens
 	}
-	return fixed, budget, floored
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 || (ctx > 0 && v >= ctx) {
+		log.Printf("⚠️ ZERG_COMPACT_MARGIN=%q 非法（要求 0 ≤ 余量 < ctx=%d）⇒ 回落缺省 %d",
+			raw, ctx, CompactSafetyMarginTokens)
+		return CompactSafetyMarginTokens
+	}
+	return v
 }
 
-// compactTriggerTokensFor — 扣固定开销后的触发阈值（= 有效预算 × 比例，再套活跃窗口与下限）。
+// compactCtxFor — ctx 真源（压缩·02）：档案/环境（事实）> 注册表（声明）> 默认（降级）。
+// 返回来源标签，最终写进告警行 —— 运维要能看出这次判定用的是哪把尺子。
+func compactCtxFor(model string) (int, string) {
+	if ctx, src := chatCtxWindowFor(model); ctx > 0 {
+		return ctx, src
+	}
+	if ctx := compactModelCtxs[model]; ctx > 0 {
+		return ctx, "注册表"
+	}
+	return compactDefaultCtx, "默认"
+}
+
+// compactThresholdRatio — 比例旋钮（压缩·02）：env ZERG_COMPACT_RATIO。
+// 合法区间 (0,1)；非法 ⇒ 回落 CompactThresholdRatio 并告警（✗ 静默按非法值算）。
+func compactThresholdRatio() float64 {
+	raw := strings.TrimSpace(os.Getenv("ZERG_COMPACT_RATIO"))
+	if raw == "" {
+		return CompactThresholdRatio
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || !(v > 0 && v < 1) {
+		log.Printf("⚠️ ZERG_COMPACT_RATIO=%q 非法（要求 0<比例<1）⇒ 回落缺省 %.2f", raw, CompactThresholdRatio)
+		return CompactThresholdRatio
+	}
+	return v
+}
+
+// CompactThresholdReadout — 一次阈值判定的完整读数（压缩·02）。
+type CompactThresholdReadout struct {
+	Ctx       int      // 模型上下文窗口（来源见 CtxSrc）
+	CtxSrc    string   // ctx 来源：环境 / 档案(事实) / 注册表 / 默认
+	System    int      // system 提示 token（算不出 ⇒ 保守下限）
+	SystemSrc string   // 会话冻结提示 / 保守下限
+	Tools     int      // 工具定义 token（算不出 ⇒ 保守下限）
+	ToolsSrc  string   // 调用方 / 对话工具面 / 保守下限
+	Out       int      // 输出预留 token（= 发送面真实 max_tokens 上限）
+	Margin    int      // 安全余量 token
+	Ratio     float64  // 判定时生效的比例
+	Avail     int      // 可用窗口 = Ctx − System − Tools − Out − Margin
+	Threshold int      // 触发阈值 = Avail × Ratio（≥ CompactMinWindow）
+	Floored   bool     // 可用窗口触底（ctx 扣完不足下限）
+	Warnings  []string // 算不出 / 触底告警（✗ 静默按 0）
+}
+
+// Line — 每次判定的单行观测格式（压缩·02 验收格式，逐字对齐）：
 //
-// 两个参数**都为空** ⇒ 走与旧版**逐字一致**的路径（ctx×ratio → cap ActiveWindow → floor MinWindow）；
-// 给了固定开销 ⇒ 先把 ctx 扣成「有效预算」，再乘比例——这样小窗口（8K 级）不会被固定开销顶穿：
+//	📐 压缩阈 <n> = 可用 <A> × <比例>（ctx=<c> system=<s> tools=<t> out=<o> 余量=<m>）
+func (r CompactThresholdReadout) Line() string {
+	return fmt.Sprintf("📐 压缩阈 %d = 可用 %d × %g（ctx=%d system=%d tools=%d out=%d 余量=%d）",
+		r.Threshold, r.Avail, r.Ratio, r.Ctx, r.System, r.Tools, r.Out, r.Margin)
+}
+
+// compactOutputReserve — 输出预留真值（压缩·02③）：与发送面**同一把尺子**。
 //
-//	gemma-12B (ctx 8192) + 固定开销 16000 ⇒ 有效预算触底 2048 ⇒ 阈值 1024 → 抬到 MinWindow 2000
+// 发送面（chatBudgetFor）给单轮输出留的是 chatBudgetReserve(ctx) = ctx×10%（下限 2048），
+// 再被 chatBudgetOutCeiling 封顶。压缩侧要预留的就是这块「本轮可能写满的输出」，
+// 不是拍一个 4K：4K 在 262K 窗口上只占 1.6%，一轮长思考 + 长正文就能吃掉。
+// CompactOutputReserveTokens 作为**下限**保留（小窗口不因 10% 缩水到不够写正文）。
+func compactOutputReserve(ctx int) int {
+	out := chatBudgetReserve(ctx)
+	if out < CompactOutputReserveTokens {
+		out = CompactOutputReserveTokens
+	}
+	if out > chatBudgetOutCeiling {
+		out = chatBudgetOutCeiling
+	}
+	return out
+}
+
+// compactToolsJSONResolver — 工具定义真身（BuildToolsParam 序列化）。
+// 测试可替换以造「算不出」态（压缩·02 ③）。
+var compactToolsJSONResolver = CompactFixedOverheadToolsJSON
+
+// compactThresholdReadout — **纯函数**：按「可用窗口」算一次阈值（不打日志）。
+//
+// 四个量的真源（压缩·02）：
+//
+//	ctx     ← 环境 ZERG_CHAT_CTX_TOKENS > 卵档案 ctx_window（事实）> 注册表 > 默认（⚠️）
+//	system  ← 会话冻结提示原文（调用方传入）；空 ⇒ 保守下限 5,120 + ⚠️
+//	tools   ← 本轮真发出去的工具 schema；空 ⇒ 包内 BuildToolsParam 反查；再空 ⇒ 下限 2,048 + ⚠️
+//	out     ← chatBudgetReserve(ctx) 封顶 chatBudgetOutCeiling（发送面同一公式）
+//
+// 算不出 ⇒ 用保守下限代算并记 warning，**✗ 默认为 0**：
+// 按 0 算等于高估可用窗口，正是旧算式「没到阈值就撞窗」的根因。
+func compactThresholdReadout(model, sysPrompt, toolsJSON string) CompactThresholdReadout {
+	ctx, ctxSrc := compactCtxFor(model)
+	r := CompactThresholdReadout{Ctx: ctx, CtxSrc: ctxSrc, Out: compactOutputReserve(ctx), Ratio: compactThresholdRatio()}
+	r.Margin = compactSafetyMargin(ctx)
+	if ctxSrc == "默认" {
+		r.Warnings = append(r.Warnings, fmt.Sprintf(
+			"ctx 未标定（模型 %q 无环境/档案/注册）⇒ 按默认 %d 判（✗ 默认值不是真值）", model, ctx))
+	}
+
+	if strings.TrimSpace(sysPrompt) != "" {
+		r.System = estimateTokens(sysPrompt)
+		r.SystemSrc = "会话提示"
+	} else {
+		r.System = CompactUnknownSystemFloor
+		r.SystemSrc = "保守下限"
+		r.Warnings = append(r.Warnings, fmt.Sprintf(
+			"system 提示算不出 ⇒ 按保守下限 %d token 扣（✗ 不按 0）", CompactUnknownSystemFloor))
+	}
+
+	toolsSrc := toolsJSON
+	if strings.TrimSpace(toolsSrc) == "" {
+		toolsSrc = compactToolsJSONResolver()
+		r.ToolsSrc = "对话工具面"
+	} else {
+		r.ToolsSrc = "调用方"
+	}
+	if strings.TrimSpace(toolsSrc) != "" {
+		r.Tools = estimateTokens(toolsSrc)
+	} else {
+		r.Tools = CompactUnknownToolsFloor
+		r.ToolsSrc = "保守下限"
+		r.Warnings = append(r.Warnings, fmt.Sprintf(
+			"工具定义算不出 ⇒ 按保守下限 %d token 扣（✗ 不按 0）", CompactUnknownToolsFloor))
+	}
+
+	r.Avail = ctx - r.System - r.Tools - r.Out - r.Margin
+	if r.Avail < CompactFixedOverheadFloor {
+		r.Avail = CompactFixedOverheadFloor
+		r.Floored = true
+		r.Warnings = append(r.Warnings, fmt.Sprintf(
+			"可用窗口触底（ctx %d − system %d − tools %d − out %d − 余量 %d < 下限 %d）⇒ 按下限 %d 判",
+			ctx, r.System, r.Tools, r.Out, r.Margin, CompactFixedOverheadFloor, CompactFixedOverheadFloor))
+	}
+
+	r.Threshold = int(float64(r.Avail) * r.Ratio)
+	if r.Threshold < CompactMinWindow {
+		r.Threshold = CompactMinWindow
+	}
+	if r.Threshold > r.Avail {
+		r.Threshold = r.Avail
+	}
+	return r
+}
+
+// CompactThresholdFor — 压缩阈值的**唯一真源**（压缩·02）：每次判定打一行 📐 + 逐条告警。
+func CompactThresholdFor(model, sysPrompt, toolsJSON string) CompactThresholdReadout {
+	r := compactThresholdReadout(model, sysPrompt, toolsJSON)
+	log.Printf("%s", r.Line())
+	for _, w := range r.Warnings {
+		log.Printf("⚠️ 压缩阈值：%s", w)
+	}
+	return r
+}
+
+// compactTriggerTokensFor — 触发阈值：可用窗口 × 比例，再套下限（压缩·02）。
+//
+// ✗ 没有「两个参数都为空 ⇒ 回落 ctx×ratio」的旧兼容路径了：那条路径等价于
+// 「system/tools 静默按 0 算」，正是本单要治的病。算不出就走保守下限并告警。
 func compactTriggerTokensFor(model string, sysPrompt, toolsJSON string) int {
-	ctx := compactModelCtxs[model]
-	if ctx <= 0 {
-		ctx = 262144
+	return compactThresholdReadout(model, sysPrompt, toolsJSON).Threshold
+}
+
+// compactOverThresholdPtrWithOverhead — 指针切片版判据（压缩·02）：阈值由调用方算好，
+// 这里只负责「解引用 + 条数闸门 + 用量比较」，✗ 各调用方各写一份。
+func compactOverThresholdPtrWithOverhead(msgs []*Message, trigger int) bool {
+	if len(msgs) < CompactHardMinMessages {
+		return false
 	}
-	if sysPrompt == "" && toolsJSON == "" {
-		t := int(float64(ctx) * CompactThresholdRatio)
-		if t < CompactMinWindow {
-			t = CompactMinWindow
-		}
-		return t
+	out := make([]Message, len(msgs))
+	for i, m := range msgs {
+		out[i] = *m
 	}
-	_, budget, _ := compactBudgetReadout(ctx, sysPrompt, toolsJSON)
-	t := int(float64(budget) * CompactThresholdRatio)
-	if t < CompactMinWindow {
-		t = CompactMinWindow
-	}
-	return t
+	return compactOverThresholdWithOverhead(out, trigger)
 }
 
 // CompactTriggerTokensWithOverhead — 对外入口：扣固定开销后的触发阈值（供观测/测试直接读）。
@@ -139,13 +314,10 @@ func ShouldCompact(msgs []Message, model string) bool {
 
 // ShouldCompactWithOverhead — 扣掉固定开销（sysPrompt + 工具定义）后的判据（GAP-20261018-03）。
 //
-// 两个参数都为空 ⇒ 回落到 ShouldCompact（与旧口径逐字一致，零回归）。
-// 固定开销的**来源**由调用方给（chat_handlers 拿 SessionSystemPrompt + BuildToolsParam）——
-// ✗ 不在本层猜（本层拿不到会话，也不该知道提示长什么样）。
+// 空参数**不再**回落「旧口径」：system 空 ⇒ 保守下限、tools 空 ⇒ 包内反查工具面，
+// 与 ShouldCompact 走同一把尺子（压缩·02）。固定开销的**来源**由调用方给
+// （chat_handlers 拿 SessionSystemPrompt + BuildToolsParam）—— ✗ 不在本层猜。
 func ShouldCompactWithOverhead(msgs []Message, model, sysPrompt, toolsJSON string) bool {
-	if sysPrompt == "" && toolsJSON == "" {
-		return ShouldCompact(msgs, model)
-	}
 	if len(msgs) < CompactHardMinMessages {
 		return false
 	}
@@ -164,11 +336,8 @@ func ShouldCompactPtr(msgs []*Message, model string) bool {
 	return compactOverThreshold(out, model)
 }
 
-// ShouldCompactPtrWithOverhead — 指针版 + 固定开销（空参数 ⇒ 回落 ShouldCompactPtr）
+// ShouldCompactPtrWithOverhead — 指针版 + 固定开销（空参数 ⇒ 保守下限，不再回落旧口径）
 func ShouldCompactPtrWithOverhead(msgs []*Message, model, sysPrompt, toolsJSON string) bool {
-	if sysPrompt == "" && toolsJSON == "" {
-		return ShouldCompactPtr(msgs, model)
-	}
 	if len(msgs) < CompactHardMinMessages {
 		return false
 	}
@@ -179,22 +348,15 @@ func ShouldCompactPtrWithOverhead(msgs []*Message, model, sysPrompt, toolsJSON s
 	return compactOverThresholdWithOverhead(out, compactTriggerTokensFor(model, sysPrompt, toolsJSON))
 }
 
-// estimateTokens — 按内容中英比例估 token（2026-09-05: 原 len(rune)/2 一刀切对中文偏高估
-// ——llama 系分词中文≈0.7 字/token、英文≈0.25 字/token——估准压缩触发时机偏差从 ±40% 收窄）
+// estimateTokens — 包内保留名（调用点不动），**实现统一到 compress.EstimateTokens**（全仓唯一估算器）。
+//
+// 旧实现（2026-09-05 起）：中文按 0.7 字/token（= 1.43 token/字）、其余按 4 字符/token，
+// 且把**非汉字的非 ASCII（emoji / 假名 / 全角）算成 ASCII** ⇒ 与压缩预算那把尺子不同源：
+// 同一段 200 字中文这里算 285、compress 算 200 ⇒ 压缩阈值 / 上下文预算跟着飘（本单要治的病）。
+// 统一后读数变化（都是**估算值**，阈值算式一个字没动）：CJK 200 字 285→200、中英混排 53→41、
+// emoji「测试🙂😀」2→4（旧实现把 emoji 漏算成 ASCII —— 旧口径的缺陷，不是新口径的回退）。
 func estimateTokens(s string) int {
-	if s == "" {
-		return 0
-	}
-	cjk := 0
-	total := 0
-	for _, r := range s {
-		total++
-		if r >= 0x4e00 && r <= 0x9fff {
-			cjk++
-		}
-	}
-	ascii := total - cjk
-	return int(float64(cjk)/0.7) + ascii/4 // 中文 1.43 token/字 ÷ 系数表述——即 0.7 字/token；英文 4 字符/token
+	return compress.EstimateTokens(s)
 }
 
 // compactMessageTokens — 单条消息计入压缩阈值的 token 估算（内容 + 思考 + 工具调用）。
@@ -242,20 +404,14 @@ func CompactFixedOverheadToolsJSON() string {
 	return string(b)
 }
 
-// CompactBudgetReadout — 只读读数（观测面用）：ctx / 固定开销 / 有效预算 / 阈值。
+// CompactBudgetReadout — 只读读数（观测面用）：ctx / 固定开销 / 可用窗口 / 阈值。
 //
 // 四个数一起给出，是为了让「阈值为什么降了」在日志里可核（不是靠换算）。
-// sysPrompt/toolsJSON 为空时返回的就是老口径（fixed=0，budget=ctx，threshold=CompactTriggerTokens）。
+// 压缩·02 起与 CompactThresholdFor **同一算式**：fixed = system + tools，budget = 可用窗口
+// （已扣输出预留与安全余量）。空参数 ⇒ 保守下限 + 工具面反查（✗ 不再有 fixed=0 的老口径）。
 func CompactBudgetReadout(model, sysPrompt, toolsJSON string) (ctx, fixed, budget, threshold int) {
-	ctx = compactModelCtxs[model]
-	if ctx <= 0 {
-		ctx = 262144
-	}
-	fixed, budget, _ = compactBudgetReadout(ctx, sysPrompt, toolsJSON)
-	if sysPrompt == "" && toolsJSON == "" {
-		fixed, budget = 0, ctx
-	}
-	return ctx, fixed, budget, compactTriggerTokensFor(model, sysPrompt, toolsJSON)
+	r := compactThresholdReadout(model, sysPrompt, toolsJSON)
+	return r.Ctx, r.System + r.Tools, r.Avail, r.Threshold
 }
 
 // compactSystemPrompt — P4-39 T3: 结构化摘要模板（6 段——Hermes 8 段简化——小模型按结构生成可靠）
@@ -283,7 +439,7 @@ const compactSystemPrompt = `你是对话摘要器——把对话压缩为结构
 ## Critical Context
 精确值/错误信息/配置细节
 
-如果提供了【旧摘要】——基于旧摘要更新（把已完成的事移入 Done——补充新进展——不要重写全部）`
+如果提供了【已有摘要】——请**整体重写一份**：吸收旧摘要里仍成立的要点（已完成项归入 Progress，精确值/错误信息原样保留），补进本轮新进展；**不得**把旧摘要原文并列拼接或叠加输出，新摘要必须自身完整、可单独阅读。`
 
 // compactResponseFormat — 摘要的受约束解码形状（六段 = 提示词里那六个 `## ` 段）。
 //
@@ -321,16 +477,23 @@ func compactResponseFormat() map[string]any {
 }
 
 // CompactRequest — P4-39 T3: 本地调摘要模型（/v1/chat/completions + 结构化模板——不走网关 compact 端点——模板可控）
-// T4: 存在旧摘要（【历史摘要】消息）→ 输入带旧摘要——指示更新而非重写
+// T4 / 压缩·06: 存在旧摘要（【历史摘要】消息）→ **只带最新一份**，指示「整体重写一份」（吸收而非拼接）
 func CompactRequest(ctx context.Context, gatewayURL, authToken, sessionID, model string, msgs []Message) (string, error) {
 	// 中间段转 chat messages（保持 role/content——摘要要理解对话脉络）
 	chatMsgs := make([]map[string]any, 0, len(msgs)+3)
 	chatMsgs = append(chatMsgs, map[string]any{"role": "system", "content": compactSystemPrompt})
-	// T4 迭代更新: 查找旧摘要（【历史摘要】开头消息）——优先带上
+	// T4 / 压缩·06：查找旧摘要（【历史摘要】开头消息）—— 只取**最新一份**当重写底稿。
+	// 为什么只取一份：多份旧摘要并列喂模型 = 摘要叠加 ⇒ token 膨胀 + 口径冲突（本轮要治的正是这个）。
+	var prior string
 	for _, m := range msgs {
 		if strings.HasPrefix(m.Content, "【历史摘要】") && len(m.Content) > 30 {
-			chatMsgs = append(chatMsgs, map[string]any{"role": "system", "content": "【旧摘要（请更新而非重写）】\n" + m.Content})
+			prior = m.Content // 后写覆盖 ⇒ 留下最新一份
 		}
+	}
+	if prior != "" {
+		chatMsgs = append(chatMsgs, map[string]any{"role": "system",
+			"content": "【已有摘要内容如下，请整体重写一份（吸收其要点，不得并列拼接/叠加）】\n" +
+				strings.TrimPrefix(prior, "【历史摘要】")})
 	}
 	chatMsgs = append(chatMsgs, map[string]any{"role": "system", "content": "【待压缩对话】"})
 	for _, m := range msgs {

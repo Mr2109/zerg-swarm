@@ -224,9 +224,9 @@ func resolveCompactOverhead(opts []CompactOption) (sysPrompt, toolsJSON string) 
 // 调用方没给 sysPrompt 时（非流式路径在压缩点之后才组装系统提示，见 chat_handlers.go 的注释），
 // 回落**会话冻结的系统提示** —— 那就是上一发真正发出去的 sysPrompt 字节。
 //
-// 为什么必须有这一层（#02 实测依据）：阈值 = 0.5 × (ctx − 固定开销)，而 system 实测就占
-// 5,168 token（chat_obs prompt 分段，会话 chat_20261101_034952_230e4a round 9）——
-// 32K 窗口的 16%。少扣这一半会让阈值判晚一大截，等于压缩永远慢半拍。
+// 为什么必须有这一层（#02 实测依据）：阈值 = 比例 × (ctx − system − tools − 输出预留 − 余量)，
+// 而 system 实测就占 5,164 token（chat_obs prompt 分段，会话 chat_20261102_004441_72b2cd）——
+// 32K 窗口的 16%。少扣这一块会让阈值判晚一大截，等于压缩永远慢半拍。
 //
 // 调用方给了 sysPrompt 就完全不动（调用方口径优先）。
 func (s *ChatStore) resolveCompactOverheadFor(sessionID string, opts []CompactOption) (sysPrompt, toolsJSON string) {
@@ -571,6 +571,87 @@ func compactMiddleSegment(msgs []*Message) ([]Message, []int64) {
 	return src, ids
 }
 
+// compactDropMessages — 从待压段里剔除约束承载消息（src 与 ids 并行，剔同下标）。
+func compactDropMessages(src []Message, ids []int64, drop map[int64]bool) ([]Message, []int64) {
+	if len(drop) == 0 {
+		return src, ids
+	}
+	outSrc := make([]Message, 0, len(src))
+	outIDs := make([]int64, 0, len(ids))
+	for i := range src {
+		if drop[src[i].ID] {
+			continue
+		}
+		outSrc = append(outSrc, src[i])
+		outIDs = append(outIDs, ids[i])
+	}
+	return outSrc, outIDs
+}
+
+// compactPrunedSnapshot — 记录待压段每条消息的「发送版」原值（回滚还原用）。
+func compactPrunedSnapshot(src []Message) map[int64]string {
+	out := make(map[int64]string, len(src))
+	for i := range src {
+		out[src[i].ID] = src[i].Pruned
+	}
+	return out
+}
+
+// activeSummaryIDs — 当前仍 active 的旧摘要 id（不含 keepID），供回滚还原。
+func (s *ChatStore) activeSummaryIDs(sessionID string, keepID int64) []int64 {
+	rows, err := s.db.Query(
+		`SELECT id FROM messages WHERE session_id = ? AND active = 1 AND id <> ?
+		   AND content LIKE '【历史摘要】%' ORDER BY id`, sessionID, keepID)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// rollbackCompaction — 撤销本次压缩的全部落盘（恢复软归档/剪除，删除本次摘要）。
+//
+// 只用于「压后约束校验不等」这一条路：宁可这次不压，也不许把约束弄丢着落盘。
+func (s *ChatStore) rollbackCompaction(sessionID string, archived []int64, summaryID int64, oldSummaries []int64, pruned map[int64]string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range archived {
+		if _, err := tx.Exec("UPDATE messages SET active = 1, compacted = 0 WHERE id = ? AND session_id = ?", id, sessionID); err != nil {
+			return err
+		}
+	}
+	for _, id := range oldSummaries {
+		// 压缩·06：回滚要把 superseded 一起清掉，否则旧摘要「复活成 active 但仍标 superseded」。
+		if _, err := tx.Exec("UPDATE messages SET active = 1, compacted = 0, superseded = 0 WHERE id = ? AND session_id = ?", id, sessionID); err != nil {
+			return err
+		}
+	}
+	for id, pc := range pruned {
+		if _, err := tx.Exec("UPDATE messages SET pruned_content = ? WHERE id = ? AND session_id = ?", pc, id, sessionID); err != nil {
+			return err
+		}
+	}
+	if summaryID > 0 {
+		if _, err := tx.Exec("DELETE FROM messages_fts WHERE rowid = ?", summaryID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM messages WHERE id = ? AND session_id = ?", summaryID, sessionID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // compactJoinText — 中间段拼成删除式压缩输入文本（带角色前缀——保留对话脉络）
 func compactJoinText(src []Message) string {
 	var b strings.Builder
@@ -612,23 +693,13 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	}
 	defer s.compactLocks.Delete(sessionID)
 
-	// 阈值判断（不足不压）——沿用 max(min(ctx×0.5, 8000), 2000)
-	// GAP-20261018-03：调用方给了固定开销（WithFixedOverhead）⇒ 阈值先扣 sysPrompt + 工具定义；
-	// 没给 ⇒ ShouldCompactPtrWithOverhead 内部逐字回落 ShouldCompactPtr（零回归）。
-	// #02：调用方没交 sysPrompt ⇒ 回落会话冻结的系统提示（实测 system 占 5,168 token，不能漏扣）
+	// 阈值判断（压缩·02）：阈值 = (ctx − system − tools − 预留输出) × 比例。
+	// 固定开销逐路解析（调用方 WithFixedOverhead → 会话冻结提示）⇒ 解析不出时由
+	// compactThresholdReadout 用保守下限代算并告警，**✗ 按 0 算**（那正是旧算式的错）。
 	fixedSys, fixedTools := s.resolveCompactOverheadFor(sessionID, opts)
-	if !ShouldCompactPtrWithOverhead(msgs, model, fixedSys, fixedTools) {
+	ro := CompactThresholdFor(model, fixedSys, fixedTools) // 每次判定一行 🧮（含告警）
+	if !compactOverThresholdPtrWithOverhead(msgs, ro.Threshold) {
 		return false, nil
-	}
-	// 观测面（只加不删）：阈值下降要有可见证据 —— 四个数一起打（ctx / 固定开销 / 有效预算 / 阈值）
-	if fixedSys != "" || fixedTools != "" {
-		ctx, fixed, budget, threshold := CompactBudgetReadout(model, fixedSys, fixedTools)
-		floored := ""
-		if budget <= CompactFixedOverheadFloor {
-			floored = fmt.Sprintf(" ⚠️ 有效预算触底（ctx %d − 固定开销 %d < 下限 %d）", ctx, fixed, CompactFixedOverheadFloor)
-		}
-		log.Printf("📐 session %s compaction budget: ctx=%d fixed=%d budget=%d threshold=%d baseline=%d%s",
-			sessionID, ctx, fixed, budget, threshold, CompactTriggerTokens(model), floored)
 	}
 
 	now := float64(compactNow().Unix())
@@ -654,7 +725,45 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	if len(src) == 0 || len(ids) == 0 {
 		return false, nil
 	}
-	fromID, toID := ids[0], ids[len(ids)-1]
+
+	// T3.2：**即将被压掉的那段里的硬约束先入册** —— 否则"压缩吃掉一条 must_survive"这件事在
+	// 首次提示检查之前发生（首轮即超阈值的会话）时，我们连它存在都不知道（关键用例的前提）。
+	// 只登记、不改变压缩语义：不重注入、不改摘要、不阻断（观测面铁律①）。
+	indexConstraints(sessionID, msgs)
+
+	// #09b 约束守卫：登记表里的 must_survive 条目不进压缩段（不折、不摘、不删）。
+	// 三态：无约束 ⇒ 照旧压；有约束且保住 ⇒ 正常完成；有约束但丢了 ⇒ 回滚 + 报错。
+	guard := newConstraintCompactGuard(sessionID, msgs)
+	if guard != nil {
+		src, ids = compactDropMessages(src, ids, guard.skipIDs)
+		log.Printf("🔒 压缩保留约束 %d 条（session %s · 跳过 %d 条承载消息）", guard.kept, sessionID, len(guard.skipIDs))
+		if len(src) == 0 || len(ids) == 0 {
+			// 处理段全是约束承载消息 ⇒ 本次没有可压的东西（不落任何压缩态）
+			return false, nil
+		}
+	}
+
+	// 压缩·04：**边界快照在此拍定** —— 摘要（下面的 sum(...)，2–4 分钟）之前，之后 ids 不再重算。
+	// 期间新到的消息 id 一律大于 boundary.ToID ⇒ 落库时被区间守卫挡在 SQL 里（MarkCompactedRange）。
+	boundary, berr := CompactBoundaryOf(ids)
+	if berr != nil {
+		log.Printf("⛔ session %s 压缩边界不成立：%v（拒压，未写任何数据）", sessionID, berr)
+		return false, berr
+	}
+	boundary.Watermark = CompactWatermark(msgs) // 「期间新到」的分界：拍边界那一刻库内最大 active id
+	// 摘要输入与 id 集必须同长，否则「摘要只盖快照区间」这句就不成立
+	if len(src) != len(ids) {
+		berr = fmt.Errorf("chat: 压缩段与 id 集不同长（src %d · ids %d）—— 拒压", len(src), len(ids))
+		log.Printf("⛔ session %s %v", sessionID, berr)
+		return false, berr
+	}
+	fromID, toID := boundary.FromID, boundary.ToID
+
+	// 压缩·04：**边界快照的读侧事实在压缩前算一次**（压缩后 active 已翻、摘要已插 ⇒ 只剩此刻能算）。
+	// 这里只做纯读（拼 sha256 / 取尾巴起点），不改变任何后续判定。
+	preFingerprint := CompactFingerprint(msgs)
+	preMessageCount := len(msgs)
+	keptTailFromID := compactKeptTailFromID(msgs, ids)
 
 	// T3.1：**确定要压**之后才落 compaction_started —— 阈值不足/冷却内/无可压段三条早退路径
 	// 都在上面返回了 ⇒ 一条 compaction 事件都不会落（这是本族事件的防误报底线，用例 ③ 钉住）。
@@ -662,11 +771,8 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	if fn := resolveCompactOnStart(opts); fn != nil {
 		fn() // ★ 只有走到这里才是「真的开始压」——所有早退路径都已返回
 	}
-	h := obsCompactionStart(compactObsFactsOf(sessionID, model, compactTriggerReasonOf(force, opts), msgs, src, ids))
-	// T3.2：**即将被压掉的那段里的硬约束先入册** —— 否则"压缩吃掉一条 must_survive"这件事在
-	// 首次提示检查之前发生（首轮即超阈值的会话）时，我们连它存在都不知道（关键用例的前提）。
-	// 只登记、不改变压缩语义：不重注入、不改摘要、不阻断（观测面铁律①）。
-	indexConstraints(sessionID, msgs)
+	facts := compactObsFactsOf(sessionID, model, compactTriggerReasonOf(force, opts), msgs, src, ids)
+	h := obsCompactionStart(facts)
 
 	// 选路: LLMLingua-2 优先
 	var summary string
@@ -691,7 +797,14 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 		if sum == nil {
 			err = fmt.Errorf("chat: compaction failed — LLMLingua-2 unavailable and no summarizer injected")
 		} else {
-			summary, err = sum(ctx, compactSourceMaps(src))
+			// ★ 压缩·06：先取本会话最新一份旧摘要，作为「重写底稿」拼进摘要器输入。
+			//   为什么不能只靠 src：旧摘要常落在保护头部（compactMiddleSegment 之外），不进 src
+			//   就会被新摘要彻底丢掉（要点失传）；而把多份旧摘要并列塞进 src 又是叠加（token 膨胀）。
+			sumIn := compactSourceMaps(src)
+			if oldID, oldText := s.LatestActiveSummaryText(sessionID, 0); oldText != "" {
+				sumIn = withPriorSummary(sumIn, oldID, oldText)
+			}
+			summary, err = sum(ctx, sumIn)
 			if err != nil {
 				callErr = err // 摘要错误为终判错误——覆盖 lingua 的错误
 				summary = ""
@@ -721,45 +834,109 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	// 成功 → 清失败态 + 软归档 + 召回指针
 	compactClearFail(sessionID)
 
+	// 回滚前提：剪除前先记下每条的"发送版"原值（约束校验失败时要逐字节还原）。
+	prunedBefore := compactPrunedSnapshot(src)
 	// Phase 1: 剪除中间段旧工具结果（沿用旧语义）
 	if perr := s.PruneOldToolResults(sessionID, src); perr != nil {
 		h.failed(perr.Error()) // 终态 = failed：摘要有了但布局没落地 ⇒ 不能报 completed（否则事件流说谎）
 		return false, perr
 	}
-	// 软归档（active=0, compacted=1）——语义不动
-	if merr := s.MarkCompacted(sessionID, ids); merr != nil {
+	// 压缩·04 写面：软归档**只按边界快照**落库（active=0, compacted=1 —— 软归档语义不变）。
+	// 区间 [boundary.FromID, boundary.ToID] 之外的行 SQL 层碰不到；行数不符/边界外被改 ⇒ 整笔回滚，
+	// 这里再把上面已做的剪除（只动 pruned_content，content 从没被改）一并还原。
+	affected, arrived, merr := s.MarkCompactedRange(sessionID, boundary)
+	if merr != nil {
+		if rbErr := s.rollbackCompaction(sessionID, nil, 0, nil, prunedBefore); rbErr != nil {
+			log.Printf("⛔ session %s 边界守卫未过后回滚剪除失败（需人工介入）: %v", sessionID, rbErr)
+		}
+		log.Printf("⛔ session %s 压缩边界守卫未过：%v（本次不落任何压缩态）", sessionID, merr)
 		h.failed(merr.Error())
 		return false, merr
 	}
+	log.Printf("📸 压缩边界 %d..%d（%d 条）· 期间新到 %d 条不参与", boundary.FromID, boundary.ToID, affected, arrived)
 	// 摘要插在被压缩段首条之前 + 尾部召回指针
 	pointer := fmt.Sprintf(compactRecallPointerFmt, sessionID, fromID)
 	inserted := summary + pointer
-	// ★ #08：摘要安检 —— 摘要是一条**指令通道**，祈使/授权/越权文本先剔掉再入库。
-	if g := SanitizeSummary(inserted); len(g.Dropped) > 0 {
-		log.Printf("🛡 session %s 摘要安检剔除 %d 类注入片段：%v", sessionID, len(g.Dropped), g.Dropped)
-		inserted = g.Clean
+	// ★ #08：摘要安检 —— 摘要是一条**指令通道**。命中祈使/注入形态 **不拦入库、不改正文**：
+	//   只打 suspect 标记（messages.suspect = summary_injection），发送面（api historyMsg /
+	//   chatMessageToReq）据此把摘要降级为引用块。原「命中即整行剔除」已废止：删行会丢取证原文，
+	//   也会让 obs 的 summary_sha256 与生成时对不上。
+	sg := ScanSummary(inserted)
+	if sg.Hit() {
+		log.Printf("🛡 摘要安检命中 %d 条 · 降级为引用块（session %s · %v · 行 %v）",
+			len(sg.Hits), sessionID, sg.Hits, sg.Lines)
 	}
 	// ★ #07：摘要入库前脱敏 —— 工具输出里的真令牌不许跟着摘要进 chat.db（凭据五不进）。
 	if redacted, n := RedactSecrets(inserted); n > 0 {
 		log.Printf("🔒 session %s 摘要脱敏 %d 处（凭据未入库）", sessionID, n)
 		inserted = redacted
 	}
-	summaryID, ierr := s.InsertSummaryMid(sessionID, inserted, fromID)
+	summaryID, ierr := s.InsertSummaryMidFlagged(sessionID, inserted, fromID, sg.Suspect())
 	if ierr != nil {
 		h.failed(ierr.Error())
 		return false, ierr
 	}
-	// ★ #06：只留最新一份摘要 —— 旧摘要（落在保护头部里、MarkCompacted 扫不到的那些）
-	//   在此统一软归档，否则它们会和新摘要一起占上下文并重复内容（滚雪球）。
+	// #06 之前先记下将被替换的旧摘要 id —— 约束校验失败时它们也要一起还原（含 superseded）。
+	oldSummaryIDs := s.activeSummaryIDs(sessionID, summaryID)
+	// 落在本次压缩区间里的旧摘要会先被 MarkCompactedRange 标成 active=0 ⇒ activeSummaryIDs 看不到它；
+	// 补上「尚未标 superseded」的那批（含刚被区间归档的），日志与回滚才不会漏。
+	oldSummaryIDs = mergeIDs(oldSummaryIDs, s.pendingSummaryIDs(sessionID, summaryID))
+	// ★ #06 摘要替换制：只留最新一份 —— 旧摘要统一软归档（active=0 / compacted=1 / superseded=1），
+	//   行与 content 一个字节都不删；发送面（GetActiveMessages）另有 newestSummaryOnly 兜底。
 	if n, oerr := s.MarkOldSummariesCompacted(sessionID, summaryID); oerr != nil {
-		log.Printf("⚠️ session %s 旧摘要归档失败（不影响本次压缩）: %v", sessionID, oerr)
+		log.Printf("⚠️ session %s 旧摘要标记失败（不影响本次压缩）: %v", sessionID, oerr)
 	} else if n > 0 {
-		log.Printf("🧹 session %s 旧摘要归档 %d 条（只留最新一份 #%d）", sessionID, n, summaryID)
+		for _, oid := range oldSummaryIDs {
+			log.Printf(summaryReplaceLogFmt, oid, summaryID)
+		}
+		if len(oldSummaryIDs) == 0 {
+			log.Printf("⚠️ session %s %d 条旧摘要已标 superseded，但未能取回旧 id", sessionID, n)
+		}
 	}
-	// ★ #09：压缩提交后立刻核对「必须活着」的约束 —— 缺失就告警（下一轮仍会重注入）。
+	// ★ #09b：压缩提交后逐条自检 —— 约束集前后必须相等；不等 ⇒ 告警 + 回滚（不落盘）+ 报错。
+	if guard != nil {
+		v := s.verifyConstraintGuard(sessionID, guard)
+		if len(v.LostIDs) == 0 && v.RegistryEqual {
+			log.Printf("✅ session %s 压缩后约束校验：登记 %d 条 · 压前在场 %d 条 · 压后在场 %d 条 ⇒ 逐条相等",
+				sessionID, len(guard.registry), v.BeforePresent, v.AfterPresent)
+		} else {
+			log.Printf("⚠️ session %s 压缩后约束校验不等（登记表相等=%v · 压前在场 %d · 压后在场 %d · 丢失 %v）⇒ 回滚本次压缩",
+				sessionID, v.RegistryEqual, v.BeforePresent, v.AfterPresent, v.LostIDs)
+			if v.Err != nil {
+				log.Printf("⚠️ session %s 约束校验读盘失败（按丢失处理）: %v", sessionID, v.Err)
+			}
+			if rbErr := s.rollbackCompaction(sessionID, ids, summaryID, oldSummaryIDs, prunedBefore); rbErr != nil {
+				log.Printf("⛔ session %s 约束回滚失败（需人工介入）: %v", sessionID, rbErr)
+			}
+			rerr := fmt.Errorf("chat: 压缩后 must_survive 约束丢失 %d 条 %v —— 已回滚本次压缩、不落盘", len(v.LostIDs), v.LostIDs)
+			streak := compactRecordFailure(sessionID, rerr, now, resolveCompactClassify(opts)(rerr))
+			h.failed(fmt.Sprintf("%v (streak=%d, rolled_back)", rerr, streak))
+			return false, rerr
+		}
+	}
+	// ★ #09 原观测保留：压后若仍有 must_survive 不在上下文就告警（下一轮由提示检查重注入）。
+	// #09b 的守卫通过后这行一般不会响；它兜的是"压前就已缺失"的存量，不再静默。
 	if obs := s.CheckConstraintsAfterCompaction(sessionID); len(obs.MustSurviveMissingIDs) > 0 {
 		log.Printf("⚠️ session %s 压缩后 %d 条硬约束不在上下文（下一轮将重注入）：%v",
 			sessionID, len(obs.MustSurviveMissingIDs), obs.MustSurviveMissingIDs)
+	}
+	// 压缩·04：**边界快照落一行**（只增不改的审计面）。
+	// 落点选在这里而不是摘要一插完就写：上面 #09b 的约束自检失败会**回滚本次压缩**，
+	// 回滚了就不该留「压过」的快照 ⇒ 必须在所有回滚路径之后。
+	// ★ best-effort：写失败只记日志，**不改变**本次压缩的结论（压缩成功优先于审计）。
+	if serr := s.InsertCompactSnapshot(CompactSnapshot{
+		SessionID:       sessionID,
+		At:              now,
+		TriggerReason:   facts.Trigger,
+		PreFingerprint:  preFingerprint,
+		PreMessageCount: preMessageCount,
+		DroppedIDs:      append([]int64{}, ids...),
+		KeptTailFromID:  keptTailFromID,
+		SummaryRowID:    summaryID,
+		TokensUsed:      facts.TokensBefore,
+		TokensAvail:     ro.Avail,
+	}); serr != nil {
+		log.Printf("⚠️ session %s 压缩边界快照落库失败（不影响本次压缩）: %v", sessionID, serr)
 	}
 	compactAppendJournal(compactJournalRecord{
 		SessionID: sessionID, FromID: fromID, ToID: toID, SummaryID: summaryID, At: now,

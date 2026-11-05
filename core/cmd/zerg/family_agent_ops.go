@@ -49,6 +49,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 )
 
 // ---- 地址：机器名 → host:port（`gateway/fleet.yaml` 的 `fleet:` 段）----
@@ -191,6 +193,14 @@ func agentChildBase(a agentAddr) string {
 
 // agentChildDo 打子端的一条请求。**不许**在错误里回显令牌（`C3`：永不进日志）。
 func agentChildDo(a agentAddr, method, path, body string, timeout time.Duration) (int, string, error) {
+	// 请求信封：CLI 直连子端的写端点也带协议号 —— 与主控转发的协商标**同一份**
+	// （shared/protocol）；缺 schema ⇒ 子端按 protocol_missing 拒执，不猜版本。
+	if method == http.MethodPost || method == http.MethodPut {
+		body = string(protocol.StampJSON([]byte(body)))
+		if strings.TrimSpace(body) == "" {
+			body = `{"schema":"` + protocol.Schema + `"}`
+		}
+	}
 	var rdr io.Reader
 	if body != "" {
 		rdr = bytes.NewReader([]byte(body))

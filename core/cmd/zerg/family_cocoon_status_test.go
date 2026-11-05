@@ -15,16 +15,9 @@ import (
 func ccsFixture(t *testing.T, pid int) string {
 	t.Helper()
 	root := t.TempDir()
-	// ★ 不能用 t.Setenv：同包里别的用例改过同一 env；这里直接设进程 env，末尾由 t.Cleanup 还原。
-	old, had := os.LookupEnv(cocoonRootEnv)
-	os.Setenv(cocoonRootEnv, root)
-	t.Cleanup(func() {
-		if had {
-			os.Setenv(cocoonRootEnv, old)
-		} else {
-			os.Unsetenv(cocoonRootEnv)
-		}
-	})
+	// ★ 用 t.Setenv：它把「原值 / 原本不存在」记进 t.Cleanup 随用例精确还原 ——
+	//   手写 save/restore 只要漏一条分支，就把 env 泄给同包后跑的用例（假红温床）。
+	t.Setenv(cocoonRootEnv, root)
 	id := "c1"
 	dir := cocoonMetaDir(id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

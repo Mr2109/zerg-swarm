@@ -426,6 +426,10 @@ func writeBackLineHints(t *testing.T, root string, v unresolvedVerdict) {
 	if idx != len(hits) {
 		t.Fatalf("写回面：台账里 `\"line_hint\":` 的行数 %d ≠ 判据 Hits 条数 %d ⇒ 顺序对拍失败 · 一个字节不写", idx, len(hits))
 	}
+	// （误报销案 · 2026-11-05）`changed == 0` = 台账 `line_hint` 已与现跑锚起行**逐条相等** ⇒ 这是口径
+	// 写死的 no-op（「0 漂 ⇒ 逐字节不动」），不是「缺件」；而「判据根本没取到证据」（Hits==0）必伴随
+	// Errs>0（`judgeUnresolved`：空台账 / 入口零证据 / 证据件读不到，一律 Err）⇒ 本函数开头那道
+	// `len(v.Errs) > 0` 的 Fatalf 已经先拦住，走不到这里 ⇒ 不是「缺件即绿」。
 	if changed == 0 {
 		t.Logf("写回面：现读 0 条漂 ⇒ 台账逐字节不动（%s）", p)
 		return

@@ -39,11 +39,14 @@ const RoundBudgetEnv = "ZERG_MAX_ROUNDS"
 // ResolveRoundBudget — 预算唯一解析点（纯函数，单测直接钉）：
 // cfgMax（≤0 ⇒ 默认）→ env 覆盖（只有合法正整数才覆盖）→ 返回。
 func ResolveRoundBudget(cfgMax int, envVal string) int {
+	// 2026-11-04（Mr2109 拍）：**0 = 无上限**（负数仍旧回落到默认 —— 兼容既有调用方把 0 当空值的习惯）。
+	// 为什么放开：上下文压缩已经解掉「轮次多 ⇒ 上下文爆」那一半理由；真正该挡的是**空转**，
+	// 那由「无进展判据」挡（连续 N 轮没有新事实就收尾），不是靠数轮数。
 	base := cfgMax
-	if base <= 0 {
+	if base < 0 {
 		base = DefaultMaxRounds
 	}
-	if n, err := strconv.Atoi(strings.TrimSpace(envVal)); err == nil && n > 0 {
+	if n, err := strconv.Atoi(strings.TrimSpace(envVal)); err == nil && n >= 0 {
 		return n
 	}
 	return base
@@ -108,4 +111,53 @@ func withoutTransientHints(msgs []map[string]any) []map[string]any {
 	out, _ := DropForcedAnswerHints(msgs)
 	out, _ = DropRoundBudgetWarnHints(out)
 	return out
+}
+
+// ── 无进展判据（2026-11-04 Mr2109 拍「工具轮次无限制 + 增加无进展判据」）──────────
+//
+// 轮次已不设上限（MaxToolRounds=0）⇒ 真正该挡的不是"跑了几轮"，是"还在不在推进"。
+// 定义（可判、可读）：
+//
+//	· 本轮**写成功过**（writeOK>0）⇒ 一定是进展，计数清零；
+//	· 本轮出现了**此前从未出现过的**「同工具+同参数」键 ⇒ 有新事实，计数清零；
+//	· 以上都不成立 ⇒ 记一轮空转；连续 NoProgressRoundLimit 轮 ⇒ 判停滞。
+//
+// 为什么用「键集合」而不是输出内容哈希：同一条命令读同一件，输出本来就该逐字相同 ——
+// 用内容哈希会把"稳定可复现的读"误判成进展，反而放过真正的原地打转。
+const NoProgressRoundLimit = 6
+
+// NoProgressHint — 停滞收尾时注入的那一发（逐字固定，单测钉着）。
+const NoProgressHint = "（【系统提示 · 无进展】最近若干轮里，工具调用全是此前做过的同一件事（同工具、同参数），也没有任何写入成功 —— 可以判定原地打转了。" +
+	"请立刻停止再开新步骤，把已经拿到的事实整理成最终回答：做了什么 / 得到了什么 / 卡在哪 / 下一步该怎么做。信息不足就直说没查到，绝不编造。）"
+
+// progressGate — 跨轮的空转计数（每程一个，随 Run 生命周期）。
+type progressGate struct {
+	seen map[string]struct{}
+	idle int
+}
+
+func newProgressGate() *progressGate { return &progressGate{seen: map[string]struct{}{}} }
+
+// ObserveRound — 吃本轮的工具键与写成功次数，回（是否已达停滞上限, 当前连续空转轮数）。
+func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
+	if writeOK > 0 {
+		p.idle = 0
+		for _, k := range keys {
+			p.seen[k] = struct{}{}
+		}
+		return false, 0
+	}
+	fresh := false
+	for _, k := range keys {
+		if _, ok := p.seen[k]; !ok {
+			p.seen[k] = struct{}{}
+			fresh = true
+		}
+	}
+	if fresh {
+		p.idle = 0
+	} else {
+		p.idle++
+	}
+	return p.idle >= NoProgressRoundLimit, p.idle
 }

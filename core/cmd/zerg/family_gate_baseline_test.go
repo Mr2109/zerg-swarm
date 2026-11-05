@@ -253,8 +253,10 @@ func TestGateBaselineShow_用法面(t *testing.T) {
 		t.Fatalf("⑦ --root 裸给该 rc=2 + 点名缺值，得 rc=%d\n%s", rc, errb)
 	}
 	// ⑦ 两个位置参数 ⇒ 2
-	if rc, _, errb := gbsRun(t, "gate", "baseline", "show", "a", "b", "--root", root); rc != 2 || !strings.Contains(errb, "只收**一个**条件名") {
-		t.Fatalf("⑦ 两个位置参数该 rc=2，得 rc=%d\n%s", rc, errb)
+	// ⑦ 两个位置参数 ⇒ 2（2026-11-04 · `GAP-20261029-11`：判词上移到统一闸 —— 仍 rc=2，
+	//    从「只收一个条件名」扩成**逐项点名**多余那枚；判据不变，只把「名到 b」也钉住）
+	if rc, _, errb := gbsRun(t, "gate", "baseline", "show", "a", "b", "--root", root); rc != 2 || !strings.Contains(errb, "多余位置参数") || !strings.Contains(errb, `"b"`) {
+		t.Fatalf("⑦ 两个位置参数该 rc=2 + 点名 b，得 rc=%d\n%s", rc, errb)
 	}
 	// ⑦ 中间节点本身仍是「不是可执行动作」（rc=2 · 与登记前同判词）
 	if rc, _, errb := gbsRun(t, "gate", "baseline"); rc != 2 || !strings.Contains(errb, "族名/中间节点") {

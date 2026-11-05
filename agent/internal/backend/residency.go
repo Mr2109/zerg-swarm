@@ -97,6 +97,8 @@ func (m *Manager) Pin(model string, ttl time.Duration) error {
 		return fmt.Errorf("模型 %s 未驻留，无法 pin", model)
 	}
 	sp.pinUntil = time.Now().Add(ttl)
+	// 长 pin 覆盖/替代短保护 ⇒ 日志口径回到「普通 pin」
+	sp.pinStart = false
 	log.Printf("[backend] pin: %s 锁定 %s（TTL 到期后自动可驱逐）", model, ttl)
 	return nil
 }
@@ -110,7 +112,74 @@ func (m *Manager) Unpin(model string) error {
 		return fmt.Errorf("模型 %s 未驻留，无法 unpin", model)
 	}
 	sp.pinUntil = time.Time{}
+	sp.pinStart = false
 	return nil
+}
+
+// ── 显式启动短保护（GAP-20261105-01 残留项）────────────────────────────────
+//
+// 真机现象（2026-11-05 edge-node）：`model start` 刚回 `✓ 权重身份对账通过 35B`，同一秒进来一条
+// 异模型请求 ⇒ RequestModel 走「提前收卵」把刚起好的卵收走 —— 显式启动等于白做。
+// ⇒ 显式启动成功那一刻给该模型上一段短 pin（缺省 60s，Mr2109 拍板），窗口内驱逐逻辑不得收走它。
+
+// EnvModelStartPin 是「显式启动后短保护」的配置项名（环境变量，单位：秒）。
+const EnvModelStartPin = "ZERG_MODEL_START_PIN_S"
+
+// DefaultModelStartPin 是显式启动短保护的缺省窗口：**60 秒**（Mr2109 2026-11-05 拍板，不是 120）。
+const DefaultModelStartPin = 60 * time.Second
+
+// resolveStartPinFromEnv 解析显式启动保护窗口（纯函式，便于测试注入 getenv）。
+//
+// 语义表（一行一条）：
+// 未设 / 空 → DefaultModelStartPin（60s）；
+// "0" → 0（关闭：退回旧行为，显式启动后随时可被异模型请求收走）；
+// 正整数 → N 秒；
+// 非法 / 负数 → 回落 60s，并打一行日志点名环境变量与原始值（配错也不静默）。
+func resolveStartPinFromEnv(getenv func(string) string) time.Duration {
+	if getenv == nil {
+		return DefaultModelStartPin
+	}
+	raw := strings.TrimSpace(getenv(EnvModelStartPin))
+	if raw == "" {
+		return DefaultModelStartPin
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		log.Printf("[backend] %s=%q 非法（须为非负整数秒，0=关闭）——回落缺省 %ds",
+			EnvModelStartPin, raw, int(DefaultModelStartPin.Seconds()))
+		return DefaultModelStartPin
+	}
+	return time.Duration(n) * time.Second
+}
+
+// resolveStartPin 读环境变量得到本进程的显式启动保护窗口。
+func resolveStartPin() time.Duration { return resolveStartPinFromEnv(os.Getenv) }
+
+// ArmStartPin 给刚**显式**启动成功的模型上一段短 pin（幂等、只延不缩）：
+//   - 窗口 <=0（`ZERG_MODEL_START_PIN_S=0`）⇒ 空操作，旧的「随时可收」行为原样保留；
+//   - 已有 pin 到期更晚（如默认模型的长 pin）⇒ **不覆盖**，更晚者胜；
+//   - 不动 lastUsed / state：空闲 TTL 的计时不因上 pin 而重置 —— 生效保护期因此是
+//     max(pinUntil, lastUsed+TTL)（pin 与 TTL 叠加，取更晚的那个）。
+func (m *Manager) ArmStartPin(model string) {
+	d := resolveStartPin()
+	if d <= 0 {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sp, ok := m.procs[model]
+	if !ok {
+		return
+	}
+	until := time.Now().Add(d)
+	if !sp.pinUntil.Before(until) {
+		// 已有更晚（或同时刻）的 pin ⇒ 更晚者胜，✗ 不缩短既有保护
+		return
+	}
+	sp.pinUntil = until
+	sp.pinStart = true
+	log.Printf("[backend] ⏳ start-pin %ds model=%s until=%s",
+		int(d.Seconds()), model, until.Format(time.RFC3339))
 }
 
 // PinRemainS 返回某模型 pin 的剩余秒数；ok=false 表示未 pin 或已到期。
@@ -527,6 +596,15 @@ func (m *Manager) UnloadBy(models []string, requester string) map[string]interfa
 			continue
 		}
 		sp, ok := m.procs[name]
+		if !ok {
+			// ★ 2026-11-05：账与进程脱节 —— agentd 重启后 procs 空、上一代的进程还在，
+			//   直接答 not_resident 会让主控回「已在此状态（未装载）」而进程照旧占卡。
+			//   先按「账本 + pid 活 + 监听者 + 权重身份」四条证据尝试恢复托管；不齐则不接管。
+			if sp = m.adoptLedgerResidentLocked(name); sp != nil {
+				m.procs[name] = sp
+				ok = true
+			}
+		}
 		if !ok {
 			skipped = append(skipped, name)
 			reasons[name] = "not_resident"

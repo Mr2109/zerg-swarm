@@ -244,6 +244,23 @@ type gapLedger struct {
 	No     []int
 	Recs   []gapRecord
 	Exists bool
+
+	// ★ C0 投影档（`readGapLedgerForLs`）：这三格只在「用未闭投影答 `gap ls`」时被填。
+	//   Total = 主账行数（投影档取自头行 `source_rows`，仍受 `source_sha256` 校验）；
+	//   SHA16 = 主账整件 sha16（与 `gapLsLedgerSHA16Bytes` 同一把尺）；
+	//   View != "" ⇒ 本次读数来自投影（全读档恒空 ⇒ 走老路，一个字节都不变）。
+	Total int
+	SHA16 string
+	View  string
+}
+
+// totalN —— 「账内 N 条」的唯一取数口：投影档取主账行数（Total），全读档取实读条数。
+// 两档在**新鲜**时恒等（头行 `source_rows` 由全读生成 · 且受整件 sha 校验）⇒ 读数逐字相同。
+func (l gapLedger) totalN() int {
+	if l.Total > 0 {
+		return l.Total
+	}
+	return len(l.Recs)
 }
 
 // ── 只读借用真源档（缺口 `GAP-20260929-41` ②）────────────────────────────────────────────
@@ -409,6 +426,159 @@ func readGapLedger() (gapLedger, error) {
 	}
 	led.Exists = true
 	led.Raw = b
+	return gapParseLedger(led, b)
+}
+
+// ── C0 未闭投影（设计稿 `设计-缺口账视图分离-20261104.md` §4.1 C0 · 2026-11-04）─────────────
+//
+// 病（设计稿 §1 实测）：主账 1,593 行 / 4.55 MB，其中**未闭只 43 行**（仍缺 39 ＋ 已立项 4）；
+// `gap ls` 全表 1,551,429 B ⇒ 日常那句「还剩多少没解」要付 **101.7×** 的放大。
+//
+// 治（**只加派生加速面，真源一字不动**）：把未闭行**原行逐字节**落成
+// `<状态目录>/zerg-cli-gaps.open.jsonl`（首行头行 = 源整件 sha256 ＋ 行数 ＋ 未闭行数 ＋ 生成时刻），
+// `gap ls` 在「筛的 state 全落在未闭集里」时优先读投影，但**必校验头行 `source_sha256` 与主账现读的
+// 整件 sha256 逐字相同**：
+//
+//	· 一致 ⇒ 用投影（主账仍现读字节算哈希，只是不解析那 1,593 行）
+//	· 不一致 / 缺失 / 头行坏 / 行数对不上 ⇒ **回主账全读** ＋ stderr 一行告警（读数与全读逐字相同）
+//	· 主账读不到 ⇒ 仍 8（投影**不参与**这一档的判定：加速器不许替代真源）
+//
+// ★ 四条不变量（改本件先读这四条）：
+//
+//	① 投影行 = 主账原行**逐字节**（不归一化、不裁字段、不重排）⇒ 脏值不会被洗白；
+//	② 生成时**全表**自查（头行 `scan_ok`）：任一行 `state`/`impact`/`prio` 越界 ⇒ **不落投影**，
+//	   读面回全读、由 `gap ls` 原 fail-closed 分支给结论与**行号**；
+//	③ 读面只把投影当**行源**：总数取头行 `source_rows`（仍受整件 sha 校验），别处读数一律照旧；
+//	④ 投影件的任何改动（人改 / 半截写 / 混进已闭行）⇒ sha / 行数 / 行内闭集任一对不上 ⇒ 自动回全读。
+const (
+	gapViewFile = "zerg-cli-gaps.open.jsonl"
+	gapViewKind = "zerg-cli-gaps-open/v1"
+	gapViewEnv  = "ZERG_GAP_VIEW"
+)
+
+// gapViewHeader —— 投影件的**首行**（`_view` 与 `gapRecord` 无重名键 ⇒ 一眼分得开）。
+type gapViewHeader struct {
+	Kind        string   `json:"_view"`
+	SourceSHA   string   `json:"source_sha256"`
+	SourceRows  int      `json:"source_rows"`
+	SourceBytes int64    `json:"source_bytes"`
+	OpenRows    int      `json:"open_rows"`
+	States      []string `json:"states"`
+	ScanOK      bool     `json:"scan_ok"`
+	GeneratedAt string   `json:"generated_at"`
+}
+
+// gapViewPath —— 投影件落点（状态目录 · **不在任何仓里**）。
+func gapViewPath() string { return filepath.Join(stateDirOf(), gapViewFile) }
+
+// gapViewDisabled —— 总闸（`ZERG_GAP_VIEW=0|off|false|no` ⇒ 只全读）。缺省 = 开（且只在投影新鲜时生效）。
+func gapViewDisabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(gapViewEnv))) {
+	case "0", "off", "false", "no":
+		return true
+	}
+	return false
+}
+
+// gapViewWanted —— 本次查询能不能**只**用未闭行答：给了 `--state`，且每个值都在未闭集里。
+// 不给 `--state`（全表档）/ 掺了已闭值 / 借用档 ⇒ 一律全读（投影只含未闭行，答不了这些问法）。
+func gapViewWanted(wantStates []string) bool {
+	if len(wantStates) == 0 || gapViewDisabled() {
+		return false
+	}
+	if _, armed, _ := gapBorrowResolve(); armed {
+		return false // 借用档：借源旁一个件都不落，投影也不认
+	}
+	for _, s := range wantStates {
+		if !gapIn(gapOpenStates, s) {
+			return false
+		}
+	}
+	return true
+}
+
+// gapLedgerRowCount —— 主账行数（逐字节数换行 ⇒ 不为「算行数」再分配一遍整件字符串）。
+// ★ 与 `gapParseLedger` 有一处**故意**的口径差：账里混进空行时这里数得比解析多 ⇒ 头行
+// `source_rows` 对不上 ⇒ 自动回全读（**慢一点，但读数不会错**；本族写面从不写空行）。
+func gapLedgerRowCount(b []byte) int {
+	n := 0
+	for _, c := range b {
+		if c == '\n' {
+			n++
+		}
+	}
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
+}
+
+// gapViewLoad —— 试读投影（**只做校验与搬运**，不产出任何投影外的读数）。
+// 返回的 `why` 非空 = 这一档不能信投影（调用方据此回全读并可告警）。
+func gapViewLoad(led gapLedger, sha string, rows int, wantStates []string) (gapLedger, string) {
+	p := gapViewPath()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return led, "投影缺失（" + p + "）"
+	}
+	lines := strings.Split(string(b), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) == "" {
+		return led, "投影坏件（首行不是头行）"
+	}
+	var hdr gapViewHeader
+	if err := json.Unmarshal([]byte(lines[0]), &hdr); err != nil {
+		return led, "投影坏件（首行解不开）"
+	}
+	switch {
+	case hdr.Kind != gapViewKind:
+		return led, fmt.Sprintf("投影版本不对（_view=%q）", hdr.Kind)
+	case hdr.SourceSHA != sha:
+		return led, fmt.Sprintf("投影过期（source_sha256=%s ≠ 主账现读 %s）",
+			gapViewShortSHA(hdr.SourceSHA), gapViewShortSHA(sha))
+	case hdr.SourceRows != rows:
+		return led, fmt.Sprintf("投影过期（source_rows=%d ≠ 主账现读 %d 行）", hdr.SourceRows, rows)
+	case !hdr.ScanOK:
+		return led, "投影标脏（生成时账内有越界值）⇒ 结论只许全读给"
+	}
+	for _, s := range wantStates {
+		if !gapIn(hdr.States, s) {
+			return led, fmt.Sprintf("投影不含 state %q（它只含 %s）", s, strings.Join(hdr.States, "/"))
+		}
+	}
+	out := gapLedger{Path: led.Path, Exists: true, Total: rows, SHA16: gapViewShortSHA(sha), View: "open"}
+	for i, ln := range lines[1:] {
+		if strings.TrimSpace(ln) == "" {
+			continue
+		}
+		var r gapRecord
+		if err := json.Unmarshal([]byte(ln), &r); err != nil {
+			return led, fmt.Sprintf("投影第 %d 行解不开", i+2)
+		}
+		if !gapIn(gapOpenStates, r.State) {
+			return led, fmt.Sprintf("投影第 %d 行 state=%q 不在未闭集里（混进已闭行 ⇒ 不认）", i+2, r.State)
+		}
+		if field, _, bad := gapOutOfRangeOne(r); bad {
+			return led, fmt.Sprintf("投影第 %d 行 %s 越界（不洗白）", i+2, field)
+		}
+		out.Lines = append(out.Lines, ln)
+		out.Recs = append(out.Recs, r)
+	}
+	if len(out.Recs) != hdr.OpenRows {
+		return led, fmt.Sprintf("投影行数对不上（头行 open_rows=%d · 实在 %d）", hdr.OpenRows, len(out.Recs))
+	}
+	return out, ""
+}
+
+// gapViewShortSHA —— 告警里的 sha 短形（前 16 位 · 与 `gapLsLedgerSHA16Bytes` 同尺）。
+func gapViewShortSHA(s string) string {
+	if len(s) > 16 {
+		return s[:16]
+	}
+	return s
+}
+
+// gapParseLedger —— 把主账字节解析成 `gapLedger`（**全读档唯一实现**；C0 只是绕开它、不复制它）。
+func gapParseLedger(led gapLedger, b []byte) (gapLedger, error) {
 	for i, ln := range strings.Split(string(b), "\n") {
 		if strings.TrimSpace(ln) == "" {
 			continue
@@ -422,6 +592,215 @@ func readGapLedger() (gapLedger, error) {
 		led.Recs = append(led.Recs, r)
 	}
 	return led, nil
+}
+
+// readGapLedgerForLs —— `gap ls` 的读入口（C0）：够格且新鲜 ⇒ 行源换成投影；否则**回全读**。
+//
+// 三态（派单硬约束 · 与设计稿 §5 同口径）：
+//
+//	投影新鲜 ⇒ 用投影（主账只读字节算 sha256，不解析）
+//	缺失 / 过期 / 坏件 ⇒ 回全读 ＋ stderr 一行告警 · rc 不变
+//	主账读不到 ⇒ 交回原分支（8）—— 投影**顶不了**这一档
+func readGapLedgerForLs(wantStates []string, stderr io.Writer) (gapLedger, error) {
+	if _, armed, err := gapBorrowResolve(); armed && err != nil {
+		return readGapLedger() // 借用档错值：原路 fail-closed（错话与全读档逐字同）
+	}
+	led := gapLedger{Path: gapLedgerPath()}
+	b, rerr := os.ReadFile(led.Path)
+	if rerr != nil {
+		if os.IsNotExist(rerr) {
+			return led, nil
+		}
+		return led, fmt.Errorf("真源读不到：%v", rerr)
+	}
+	led.Exists = true
+	led.Raw = b
+	sum := sha256.Sum256(b)
+	sha := hex.EncodeToString(sum[:])
+	rows := gapLedgerRowCount(b)
+	led.SHA16 = gapViewShortSHA(sha)
+	led.Total = rows
+	if gapViewWanted(wantStates) {
+		if vled, why := gapViewLoad(led, sha, rows, wantStates); why == "" {
+			vled.Raw = nil // 投影档不持 4.5 MB 原件（快照 sha16 已算好）
+			return vled, nil
+		} else if stderr != nil {
+			fmt.Fprintf(stderr, "%s: ⚠ 未闭投影不用：%s ⇒ 已回主账全读（读数与全读逐字相同 · 退码不变）\n", progName, why)
+		}
+	}
+	return gapParseLedger(led, b)
+}
+
+// gapViewBuild —— 由**全读**的账算出投影整件（头行 ＋ 未闭原行，主账顺序）。
+// 脏账（任一行越界）⇒ 不落投影（脏值的结论只许全读给：既不洗白，也不给半份加速面）。
+func gapViewBuild(led gapLedger) ([]byte, gapViewHeader, error) {
+	for i, r := range led.Recs {
+		if field, val, bad := gapOutOfRangeOne(r); bad {
+			return nil, gapViewHeader{}, fmt.Errorf("账内越界：第 %d 行 %s 越界（值 %q）⇒ 不落投影（清账后重跑）",
+				led.No[i], field, val)
+		}
+	}
+	sum := sha256.Sum256(led.Raw)
+	hdr := gapViewHeader{
+		Kind:        gapViewKind,
+		SourceSHA:   hex.EncodeToString(sum[:]),
+		SourceRows:  len(led.Lines),
+		SourceBytes: int64(len(led.Raw)),
+		States:      append([]string{}, gapOpenStates...),
+		ScanOK:      true,
+		GeneratedAt: time.Now().Format(time.RFC3339),
+	}
+	var body strings.Builder
+	for i, r := range led.Recs {
+		if !gapIn(gapOpenStates, r.State) {
+			continue
+		}
+		body.WriteString(led.Lines[i])
+		body.WriteByte('\n')
+		hdr.OpenRows++
+	}
+	hb, err := json.Marshal(hdr)
+	if err != nil {
+		return nil, gapViewHeader{}, err
+	}
+	var out strings.Builder
+	out.Write(hb)
+	out.WriteByte('\n')
+	out.WriteString(body.String())
+	return []byte(out.String()), hdr, nil
+}
+
+// gapViewSameBody —— 幂等判据：除头行 `generated_at` 外，头行逐格相同 + 正文逐字节相同。
+func gapViewSameBody(old, neu []byte) bool {
+	osHdr, orest, ok1 := strings.Cut(string(old), "\n")
+	nsHdr, nrest, ok2 := strings.Cut(string(neu), "\n")
+	if !ok1 || !ok2 || orest != nrest {
+		return false
+	}
+	var oh, nh gapViewHeader
+	if json.Unmarshal([]byte(osHdr), &oh) != nil || json.Unmarshal([]byte(nsHdr), &nh) != nil {
+		return false
+	}
+	if oh.Kind != nh.Kind || oh.SourceSHA != nh.SourceSHA || oh.SourceRows != nh.SourceRows ||
+		oh.SourceBytes != nh.SourceBytes || oh.OpenRows != nh.OpenRows || oh.ScanOK != nh.ScanOK ||
+		len(oh.States) != len(nh.States) {
+		return false
+	}
+	for i := range oh.States {
+		if oh.States[i] != nh.States[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// gapViewWriteAtomic —— 同目录临时件 → rename（半截件**永远**不会出现在目标名上）。
+func gapViewWriteAtomic(path string, content []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".zerg-gap-open-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	fail := func(e error) error {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return e
+	}
+	if _, err := f.Write(content); err != nil {
+		return fail(err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// gapExportOpenFields —— `gap export-open --json` 的字段表（一条记录：本次落盘 / 幂等命中的自证）。
+var gapExportOpenFields = []string{"path", "written", "source_rows", "source_bytes", "source_sha256",
+	"open_rows", "body_bytes", "generated_at"}
+
+// cmdGapExportOpen —— `gap export-open`：把未闭行落成投影件（**派生加速面** · 真源一字不动）。
+//
+// 幂等：源整件 sha ＋ 正文都与上一跑逐字相同 ⇒ **零写盘**（rc=0 · 明说「未重写」）。
+// 退码：0 落盘/幂等命中 · 1 账内越界（不落）或写不进 · 2 借用档拒执 · 8 真源读不到。
+func cmdGapExportOpen(inv *invocation, stdout, stderr io.Writer) int {
+	if _, armed, _ := gapBorrowResolve(); armed {
+		inv.setErr("usage", "borrow_read_only", "只读借用档 ⇒ 不落投影")
+		fmt.Fprintf(stderr, "%s: 只读借用档（`%s`）⇒ 不落投影：借源旁一个件都不造；要落请撤掉旋钮\n", progName, gapBorrowEnv)
+		return exitUsage
+	}
+	led, err := readGapLedger()
+	if err != nil {
+		gapLedgerErr(inv, gapReasonPrecondition, err.Error(), gapLedgerPath())
+		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
+		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
+		fmt.Fprintf(stderr, "真源 = %s；「读不到」不许当「没有」（退码 8）\n", gapLedgerPath())
+		return exitBlocked
+	}
+	if !led.Exists {
+		gapLedgerErr(inv, gapReasonLedgerAbsent, "真源不在盘上", led.Path)
+		gapLedgerErrFirstLine(stderr, gapReasonLedgerAbsent)
+		fmt.Fprintf(stderr, "%s: 真源不在盘上：%s（退码 8 —— 「读不到」不许当绿）\n", progName, led.Path)
+		return exitBlocked
+	}
+	content, hdr, berr := gapViewBuild(led)
+	if berr != nil {
+		inv.setErr("failed", "ledger_out_of_range", berr.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, berr)
+		fmt.Fprintf(stderr, "  ⇒ 判红 1（脏账不落投影 —— 脏值的结论只许全读给；修法同 `gap ls`）\n")
+		return exitFail
+	}
+	p := gapViewPath()
+	written := false
+	if old, oerr := os.ReadFile(p); oerr == nil && gapViewSameBody(old, content) {
+		// 幂等命中：零写盘（盘上字节连 generated_at 都不动）
+		var oh gapViewHeader
+		if h := strings.SplitN(string(old), "\n", 2); len(h) > 0 && json.Unmarshal([]byte(h[0]), &oh) == nil {
+			hdr.GeneratedAt = oh.GeneratedAt
+		}
+	} else {
+		if werr := gapViewWriteAtomic(p, content); werr != nil {
+			inv.setErr("failed", "write_failed", werr.Error())
+			fmt.Fprintf(stderr, "%s: 投影写不进 %s：%v（退码 1 —— 派生件不落 ⇒ 读面回全读，读数不受影响）\n",
+				progName, p, werr)
+			return exitFail
+		}
+		written = true
+	}
+	bodyBytes := 0
+	if i := strings.IndexByte(string(content), '\n'); i >= 0 {
+		bodyBytes = len(content) - i - 1
+	}
+	verb := "已写"
+	if !written {
+		verb = "未重写（幂等命中：源未变 · 零写盘）"
+	}
+	fmt.Fprintf(stdout, "未闭投影 · %s：%s\n", verb, p)
+	fmt.Fprintf(stdout, "  主账：%d 行 / %d B · sha256 %s\n", hdr.SourceRows, hdr.SourceBytes, hdr.SourceSHA)
+	fmt.Fprintf(stdout, "  未闭：%d 行 / %d B · states=%s\n", hdr.OpenRows, bodyBytes, strings.Join(hdr.States, "/"))
+	fmt.Fprintf(stdout, "  头行：_view=%s · scan_ok=%t · generated_at=%s\n", hdr.Kind, hdr.ScanOK, hdr.GeneratedAt)
+	fmt.Fprintf(stdout, "  ⇒ 读面：`%s gap ls --state 仍缺`（同集筛法同理）先读投影；sha 对不上自动回全读（退码不变）\n", progName)
+	if inv.jsonGiven {
+		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, []map[string]string{{
+			"path": p, "written": strconv.FormatBool(written),
+			"source_rows": strconv.Itoa(hdr.SourceRows), "source_bytes": strconv.FormatInt(hdr.SourceBytes, 10),
+			"source_sha256": hdr.SourceSHA, "open_rows": strconv.Itoa(hdr.OpenRows),
+			"body_bytes": strconv.Itoa(bodyBytes), "generated_at": hdr.GeneratedAt,
+		}})
+	}
+	return exitOK
 }
 
 // ── 真源面：两种「读不到」的**机器可辨分档**（缺口 `Q-138` · 设计 `设计-CLI机器读面-v1.0-20260924.md`）──
@@ -1638,8 +2017,9 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	// ② 读真源（读不到 ⇒ 8 · **不许当绿**）· 两种因**机器可辨**（`Q-138`：`ledger_absent` ⇄ `precondition_missing`）
-	led, err := readGapLedger()
+	// ★ C0（2026-11-04）：够格（`--state` 全落在未闭集里）且投影新鲜 ⇒ 只解析未闭那 43 行；
+	//   主账仍现读字节算 sha256（**真源永远是判据**），过期/缺失/坏件 ⇒ 本口内自动回全读。
+	led, err := readGapLedgerForLs(inv.flagVals("--state"), stderr)
 	if err != nil {
 		gapLedgerErr(inv, gapReasonPrecondition, err.Error(), gapLedgerPath())
 		gapLedgerErrFirstLine(stderr, gapReasonPrecondition)
@@ -1657,25 +2037,30 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// ③ 账内闭集自查：出现闭集外的值 ⇒ **判红 1 + 点名到行**（判词第一行逐字）
-	for i, r := range led.Recs {
-		field, val := "", ""
-		switch {
-		case !gapIn(gapStateClosed, r.State):
-			field, val = "state", r.State
-		case !gapIn(gapImpactClosed, r.Impact):
-			field, val = "impact", r.Impact
-		case !gapIn(gapPrioClosed, r.Prio):
-			field, val = "prio", r.Prio
+	// ★ C0：投影档**不跑**这一圈 —— 它的结论已由两件更硬的证据给足：头行 `scan_ok`（生成时全表自查
+	//   通过）＋ 整件 `source_sha256` 与主账现读一致（账没变过）；投影里若真混进越界行，
+	//   `gapViewLoad` 当场回落全读 ⇒ 结论与行号仍由**全读**这一圈给（不洗白、不跳行）。
+	if led.View == "" {
+		for i, r := range led.Recs {
+			field, val := "", ""
+			switch {
+			case !gapIn(gapStateClosed, r.State):
+				field, val = "state", r.State
+			case !gapIn(gapImpactClosed, r.Impact):
+				field, val = "impact", r.Impact
+			case !gapIn(gapPrioClosed, r.Prio):
+				field, val = "prio", r.Prio
+			}
+			if field == "" {
+				continue
+			}
+			inv.setErr("failed", "ledger_out_of_range", fmt.Sprintf("第 %d 行 %s 越界", led.No[i], field))
+			fmt.Fprintf(stderr, "账内越界：%d %s\n", led.No[i], field)
+			fmt.Fprintf(stderr, "  %s 的值 %q 不在闭集里（%s）—— 真源只由命令写（防呆③ 同源）\n",
+				field, val, gapClosedText(gapClosureOf(field)))
+			fmt.Fprintf(stderr, "  ⇒ 判红 1（账坏了不是「零命中」；修法：`zerg gap verify` 或手工订正该行）\n")
+			return exitFail
 		}
-		if field == "" {
-			continue
-		}
-		inv.setErr("failed", "ledger_out_of_range", fmt.Sprintf("第 %d 行 %s 越界", led.No[i], field))
-		fmt.Fprintf(stderr, "账内越界：%d %s\n", led.No[i], field)
-		fmt.Fprintf(stderr, "  %s 的值 %q 不在闭集里（%s）—— 真源只由命令写（防呆③ 同源）\n",
-			field, val, gapClosedText(gapClosureOf(field)))
-		fmt.Fprintf(stderr, "  ⇒ 判红 1（账坏了不是「零命中」；修法：`zerg gap verify` 或手工订正该行）\n")
-		return exitFail
 	}
 
 	// ④ 筛选（零命中 ⇒ 1，判词第一行与上面那条**逐字不同**）
@@ -1884,8 +2269,11 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	//   「印出去的 sha」**不互校**，两次读数之间的外部写入**不可见**。治：① T0 快照 = `led.Raw` 的 sha16
 	//   ＋ 行数；② 退出前**再读一次**；③ 不符 ⇒ 机读格 `external_write_detected=true` ＋ 两 sha16（人面
 	//   在异常时同步加一行告警）。✗ 不动本面既有输出语义、✗ 不进退出码（只报告）。
-	gapLsSnapSHA16 := gapLsLedgerSHA16Bytes(led.Raw)
-	gapLsSnapLines := len(led.Lines)
+	gapLsSnapSHA16 := led.SHA16
+	if gapLsSnapSHA16 == "" { // 全读档没预算这一格 ⇒ 现算（与老路逐字同）
+		gapLsSnapSHA16 = gapLsLedgerSHA16Bytes(led.Raw)
+	}
+	gapLsSnapLines := led.totalN()
 	if gapLsBetweenReads != nil {
 		gapLsBetweenReads() // 机检钩子：模拟外部写入（生产恒 nil）
 	}
@@ -1894,7 +2282,7 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	if len(out) == 0 {
 		inv.changed = boolPtr(false)
 		inv.setErr("failed", "no_match", "零命中")
-		fmt.Fprintf(stderr, "零命中：账内 %d 条 · 与筛选条件相符 0 条（退码 1 —— 「没有」不是「失败」，也不是绿）\n", len(led.Recs))
+		fmt.Fprintf(stderr, "零命中：账内 %d 条 · 与筛选条件相符 0 条（退码 1 —— 「没有」不是「失败」，也不是绿）\n", led.totalN())
 		// ★ 「命中 0 不静默」（规格②）：**给了收窄旗标**才追加 —— 既有三枚旗标的零命中输出
 		//   与退码（1）**逐字不动**（硬约束⑥）。机器面那一路：`items` = `[]`（`rows` 空 ⇒
 		//   `emitSelected` 逐字 `[]`）· `meta.total` = `meta.hits` = `0` · `meta.query` = 收窄值回显。
@@ -1975,9 +2363,9 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	//   （真命中 N / 本页 M + 已裁 N−M）；不裁页（两数相等 · 含既有各档）这一行**逐字节不动**。
 	if cut {
 		fmt.Fprintf(stdout, "账内 %d 条（本次命中 %d 条 · 本页 %d 条 —— 已裁 %d 条，**这不是全集**）\n",
-			len(led.Recs), total, hits, total-hits)
+			led.totalN(), total, hits, total-hits)
 	} else {
-		fmt.Fprintf(stdout, "账内 %d 条（筛选后 %d 条）\n", len(led.Recs), len(out))
+		fmt.Fprintf(stdout, "账内 %d 条（筛选后 %d 条）\n", led.totalN(), len(out))
 	}
 	// ★ 本枚（缺口账 `GAP-20260927-249`）：**报数分栏** —— 筛后那一批里 `已解` 的行按 `solved_kind`
 	//   数出「实现 N / 销案 N / …」。只在**筛后有 ≥1 条 `已解`** 时印 ⇒ 零已解的老查询输出**逐字节不变**。

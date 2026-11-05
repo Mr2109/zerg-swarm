@@ -121,7 +121,7 @@ func TestCheckGlossaryGatePort(t *testing.T) {
 	}
 
 	// ── ⑤ 不给结论（≠ 绿）：主表取不到（null 形态）⇒ rc=2 ──────────────────────────
-	os.Setenv("ZERG_GLOSSARY_TSV", filepath.Join(fx, "docs", "没有这份.tsv"))
+	t.Setenv("ZERG_GLOSSARY_TSV", filepath.Join(fx, "docs", "没有这份.tsv"))
 	rcG, _, errG := chglRunIn(t, fx, "--lang", "zh", "--paths", "docs/zh/good.md")
 	os.Unsetenv("ZERG_GLOSSARY_TSV")
 	if rcG != 2 || !strings.Contains(errG, "术语表主表不存在") {
@@ -133,7 +133,7 @@ func TestCheckGlossaryGatePort(t *testing.T) {
 	if err := os.WriteFile(emptyTSV, []byte(strings.Join(chglCols, "\t")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	os.Setenv("ZERG_GLOSSARY_TSV", emptyTSV)
+	t.Setenv("ZERG_GLOSSARY_TSV", emptyTSV)
 	rcE, _, errE := chglRunIn(t, fx, "--lang", "zh", "--paths", "docs/zh/good.md")
 	os.Unsetenv("ZERG_GLOSSARY_TSV")
 	if rcE != 2 || !strings.Contains(errE, "主表零数据行") {
@@ -143,7 +143,7 @@ func TestCheckGlossaryGatePort(t *testing.T) {
 	if err := os.WriteFile(keyTSV, []byte("zh\ten\n虫茧\tcocoon\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	os.Setenv("ZERG_GLOSSARY_TSV", keyTSV)
+	t.Setenv("ZERG_GLOSSARY_TSV", keyTSV)
 	rcK, _, errK := chglRunIn(t, fx, "--lang", "zh", "--paths", "docs/zh/good.md")
 	os.Unsetenv("ZERG_GLOSSARY_TSV")
 	if rcK != 2 || !strings.Contains(errK, "表头不符") {
@@ -171,7 +171,7 @@ func TestCheckGlossaryGatePort(t *testing.T) {
 	}
 
 	// ── ⑨ 不给结论（≠ 绿）：devdocs 根整棵不在盘 ⇒ rc=2 ──────────────────────────
-	os.Setenv("ZERG_DEVDOCS_ROOT", filepath.Join(fx, "no-such-Zerg-内部文档"))
+	t.Setenv("ZERG_DEVDOCS_ROOT", filepath.Join(fx, "no-such-Zerg-内部文档"))
 	rcD, _, errD := chglRunIn(t, fx, "--scope", "devdocs")
 	os.Unsetenv("ZERG_DEVDOCS_ROOT")
 	if rcD != 2 || !strings.Contains(errD, "开发文档面根不在") {

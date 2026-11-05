@@ -59,14 +59,15 @@ type apiInternalEndpoint struct {
 	File string
 }
 
-// apiInternalEndpoints —— ② 端点 **30 条**（**28 条路径**：对话 17 ＋ 机群内部协议 2 ＋
+// apiInternalEndpoints —— ② 端点 **31 条**（**29 条路径**：对话 18 ＋ 机群内部协议 2 ＋
 // 宿主文件浏览器 3 ＋ 网关协议面 6）。
 //
 // ★ 条数与路径数对不上是**设计如此**：`GET`+`POST /api/chat/sessions` 与
-// `GET`+`DELETE /api/chat/sessions/{id}` 各占两条（同一路径两个方法）⇒ 30 条 (方法,路径)
-// 摊在 28 条路径上（与设计稿 §5.1 行 247 的「对话面 **17 条**（**19 次注册**）」同一口径）。
+// `GET`+`DELETE /api/chat/sessions/{id}` 各占两条（同一路径两个方法）⇒ 31 条 (方法,路径)
+// 摊在 29 条路径上（与设计稿 §5.1 行 247 的「对话面 **17 条**（**19 次注册**）」同一口径，
+// 压缩·04 新增 `GET …/compact-log` ⇒ 对话面 18 条路径 / 20 次注册）。
 var apiInternalEndpoints = []apiInternalEndpoint{
-	// ── 对话面（17 条路径 · 19 次注册 · 决议①）────────────────────────────────────
+	// ── 对话面（18 条路径 · 20 次注册 · 决议①）────────────────────────────────────
 	{Name: "chat_sessions_list", Method: "GET", Path: "/api/chat/sessions", Class: apiInternalClassChat,
 		Why: "会话列表（对话面主力只读面）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_session_resolve", Method: "GET", Path: "/api/chat/session-resolve", Class: apiInternalClassChat,
@@ -89,6 +90,8 @@ var apiInternalEndpoints = []apiInternalEndpoint{
 		Why: "消息列表", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_window", Method: "GET", Path: "/api/chat/sessions/{id}/window", Class: apiInternalClassChat,
 		Why: "召回指针回到原文（窗口）", File: "core/internal/api/chat_handlers.go"},
+	{Name: "chat_compact_log", Method: "GET", Path: "/api/chat/sessions/{id}/compact-log", Class: apiInternalClassChat,
+		Why: "压缩边界快照（只读审计面 · 压前指纹/丢弃集/尾巴起点/摘要行）", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_compact_reset", Method: "POST", Path: "/api/chat/sessions/{id}/compact-reset", Class: apiInternalClassChat,
 		Why: "重置压缩冷却/硬熔断", File: "core/internal/api/chat_handlers.go"},
 	{Name: "chat_send", Method: "POST", Path: "/api/chat/sessions/{id}/send", Class: apiInternalClassChat,

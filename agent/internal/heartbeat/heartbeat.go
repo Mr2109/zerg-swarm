@@ -16,12 +16,14 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/agent/internal/backend"
 	"github.com/Mr2109/zerg-swarm/agent/internal/logx"
 	"github.com/Mr2109/zerg-swarm/agent/internal/monitor"
 	"github.com/Mr2109/zerg-swarm/agent/internal/version"
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 )
 
 // backendSource 心跳需要的后端事实来源（接口便于测试注入假值）。
@@ -64,11 +66,27 @@ type Runner struct {
 	vram       vramSource
 	active     ActiveCounter
 	engineLive engineLiveSource
+	tasks      TaskReporter // v2.5.10 接线: 任务视图（nil ⇒ 只发心跳，不冒充上报）
 	startedAt  time.Time
 	interval   time.Duration
 	stopCh     chan struct{}
 	httpClient *http.Client
 }
+
+// TaskReporter 子端任务视图来源（running/pending 两个集合的**子端事实**）。
+//
+// ★ nil ⇒ 不发上报：「没有来源」≠「一条都没有」。替子端发空数组会让主控把该机
+// 上的任务全记成「待裁」，等于用假事实覆盖真事实；所以宁可不报，也不猜。
+//
+// 接线: 装配处（cmd/zerg-agentd）拿到真实任务台账后 SetTaskReporter；
+// 台账不存在时保持 nil —— 心跳面照旧，不新造一个空台账来凑数。
+type TaskReporter interface {
+	RunningTasks() []string
+	PendingTasks() []string
+}
+
+// SetTaskReporter 接线任务视图（装配时调一次；并发安全性由调用方保证在 Start 之前）。
+func (r *Runner) SetTaskReporter(tr TaskReporter) { r.tasks = tr }
 
 // NewRunner 创建心跳上报器。
 //   - active：提供真实在飞请求计数（nil 则该字段不出现，绝不写死 0）。
@@ -110,6 +128,9 @@ func (r *Runner) Start() {
 			select {
 			case <-ticker.C:
 				r.send()
+				// v2.5.10 接线: 任务视图上报复用**同一 5s 拍**（✗ 不新造循环）。
+				// 与心跳分开: 心跳失败不影响上报，反之亦然（两条独立事实）。
+				r.sendReport()
 			case <-r.stopCh:
 				return
 			}
@@ -168,6 +189,65 @@ func (r *Runner) send() {
 	}
 }
 
+// sendReport 上报子端任务视图（POST /api/agents/{id}/report · 体 {running,pending}）。
+//
+// 病灶: 断线期间「子端起跑没有 / 跑完没有」只有子端知道；没有这条上报，恢复后主控
+// 只能重派（同任务跑两遍）或干等。主控侧处置只做纠偏（✗ 不 failed · ✗ 不重派）。
+func (r *Runner) sendReport() {
+	if r.tasks == nil {
+		return
+	}
+	body := map[string]interface{}{
+		"schema":  protocol.Schema, // 重连对账上报同样是信封（主控侧同一套协商闸）
+		"running": nonNilStrings(r.tasks.RunningTasks()),
+		"pending": nonNilStrings(r.tasks.PendingTasks()),
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		logx.Errorf("heartbeat", "序列化任务上报失败", "error", err)
+		return
+	}
+
+	target := fmt.Sprintf("%s/api/agents/%s/report", r.controller, url.PathEscape(r.machine))
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		// 每拍重建请求: 重试复用同一个 req 会读到已耗尽的 body（空体 ⇒ 主控 400）。
+		req, err := http.NewRequest("POST", target, bytes.NewReader(payload))
+		if err != nil {
+			logx.Errorf("heartbeat", "构造任务上报失败", "error", err)
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Auth-Token", r.token)
+
+		resp, err := r.httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			logx.Errorf("heartbeat", "任务上报失败", "machine", r.machine, "attempt", attempt+1, "error", err)
+			time.Sleep(1 * time.Second)
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return
+		}
+		lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
+		logx.Warnf("heartbeat", "任务上报失败", "machine", r.machine, "attempt", attempt+1, "status", resp.StatusCode)
+		time.Sleep(1 * time.Second)
+	}
+	if lastErr != nil {
+		logx.Errorf("heartbeat", "任务上报最终失败", "machine", r.machine, "url", target, "error", lastErr)
+	}
+}
+
+// nonNilStrings 把 nil 翻成空数组: `{running:[]}` 是「真的一条都没有」，`{running:null}` 不是。
+func nonNilStrings(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
+}
+
 // buildBody 组装心跳体（无 IO 副作用，便于测试断言字段）。
 //
 // 字段口径：
@@ -185,6 +265,9 @@ func (r *Runner) buildBody() map[string]interface{} {
 	// 身份三格的真源（缺口 GAP-20261018-20）：本进程自己的二进制身份 —— 只读、进程内缓存一次。
 	self := version.ReadSelf()
 	body := map[string]interface{}{
+		// 信封协议号（协商规则见 shared/protocol）：心跳是主控↔子端的消息信封，
+		// 缺它就等于让主控猜版本 —— 主控会按 protocol_missing 明确拒执（✗ 不静默降级）。
+		"schema":           protocol.Schema,
 		"machine":          r.machine,
 		"backend_state":    r.backend.State(),
 		"model":            r.backend.CurrentModel(),

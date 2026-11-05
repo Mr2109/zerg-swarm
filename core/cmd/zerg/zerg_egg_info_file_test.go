@@ -118,7 +118,9 @@ func TestEggInfoRosterNameStillRoster(t *testing.T) {
 	if rc := cmdEggInfo(inv, &out, &errb); rc != exitOK {
 		t.Fatalf("`egg info alpha`（册内）rc=%d 期望 %d\nstdout:\n%s\nstderr:\n%s", rc, exitOK, out.String(), errb.String())
 	}
-	for _, want := range []string{"卵        : alpha", "引用 / 块 : 0 / 1", "判词      : ok"} {
+	// ★ 2026-11-04（P0）：名册行的 path 指向 /nonexistent ⇒ 盘上现读**必须**判 missing，
+	// ✗ 不许再照名册报 ok（这正是「删错蛋」那个坑）。判词从 ok 改成 missing 是**本单要求的降级**。
+	for _, want := range []string{"卵        : alpha", "引用 / 块 : 0 / 1", "判词      : missing", "identity_ok=false"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("名册行读数丢了 %q：\n%s", want, out.String())
 		}

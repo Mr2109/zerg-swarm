@@ -13,7 +13,7 @@ func cmdtable_build() []*command {
 		{
 			path:    []string{"build", "ls"},
 			kind:    "BuildArtifact",
-			summary: "看制品现状（现读 bin/ 逐件 sha256 与身份件；清单真源仍是构建脚本）",
+			summary: "看构建产物现状：现读 `bin/` 里每个程序的指纹（sha256）与版本身份件（产物清单以构建脚本为准，本命令不另存一份）",
 			usage:   "zerg build ls [--json <字段>]",
 			fields:  []string{"name", "sha256", "bytes", "mtime", "version", "code", "built"},
 			// ★ 缺口 GAP-20260927-311（批⑤ · 2026-10-13）：`identity`（逐件**身份串**）走**可选字段层**——
@@ -69,7 +69,7 @@ func cmdtable_build() []*command {
 		{
 			path:        []string{"build", "wall"},
 			kind:        "BuildWall",
-			summary:     "茧壁构建（真身 = `scripts/build/cmd/zerg-build/main.go`（330 行）· 只转发、不翻译 · 退码原样转出 0/2 · 递不到真身 ⇒ 8）",
+			summary:     "构建茧壁（沙箱程序）：真正干活的是 `scripts/build/cmd/zerg-build/main.go`，本命令只转发参数与输出、不改写（退码照原样传出 0/2；找不到那个程序 ⇒ 8 = 不给结论）",
 			usage:       "zerg build wall [--debug|--help]",
 			arity:       "any",
 			args:        []string{"旗标与退码逐字来自 scripts/build/cmd/zerg-build/main.go（原样透传 · 含 --debug / --help）"},

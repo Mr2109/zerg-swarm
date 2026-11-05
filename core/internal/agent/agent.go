@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -223,6 +225,41 @@ func (a *Agent) RestoreFromLog() int {
 	return len(msgs)
 }
 
+// ── 可复现（T-03 · 2026-11-05）：推理 seed ──────────────────────────────────────
+//
+// 诉求：固定 seed 下「同一输入 + 同一几何」两次要跑出**逐字相同**的输出，评测才能复跑比较。
+// 真身（改前）：本文件两个请求体（callModel 流式 / callModelHermes 非流式）都只写 temperature，
+// **没有** seed 字段 ⇒ 引擎每请求取随机种子 ⇒ 同输入两次必然发散（实测与量化见 T-03 报告）。
+//
+// 旋钮：环境变量 ZERG_SEED（与对话面 chat 同一把尺 —— 两条推理路径不许各说各话）。
+//
+// ① 未设 ⇒ ok=false ⇒ 调用方**一个字节都不动**（旧行为，零回归）；
+// ② 设了合法非负整数 ⇒ 请求体写 "seed": N；
+// ③ 非法（非整数 / 负数）⇒ 记日志 + 按未设处理。✗ 不静默改成 0：0 是**有意义**的固定种子，
+// 必须与「没设」可分辨（设 0 与没设的行为在引擎侧并不相同）。
+const SeedEnv = "ZERG_SEED"
+
+// SeedFromEnv —— 读 SeedEnv。返回 (seed, ok)；ok=false ⇒ 调用方不写 seed 字段。
+func SeedFromEnv() (int64, bool) {
+	raw := strings.TrimSpace(os.Getenv(SeedEnv))
+	if raw == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		log.Printf("⚠️ %s=%q 非法（要求非负整数）⇒ 本请求不带 seed（引擎每请求随机）", SeedEnv, raw)
+		return 0, false
+	}
+	return n, true
+}
+
+// ApplySeed —— 把 SeedFromEnv() 的结果写进请求体（未设 ⇒ 不动 body，逐字节保持旧请求）。
+func ApplySeed(body map[string]any) {
+	if s, ok := SeedFromEnv(); ok {
+		body["seed"] = s
+	}
+}
+
 // callModel - 调网关（2026-09-05 协议统一: /v1/chat/completions——对齐 2026-08-30 铁律——
 // 原走 /v1/responses 与对话系统协议分叉——chat 格式字符串 content 历史完全兼容（实测））
 func (a *Agent) callModel(ctx context.Context, sysPrompt string, tools []ToolDef) (*ModelResponse, error) {
@@ -283,6 +320,7 @@ func (a *Agent) callModel(ctx context.Context, sysPrompt string, tools []ToolDef
 		"temperature": a.cfg.Temperature,
 		"reasoning":   map[string]any{"effort": "low"}, // 思考不能关（Mr2109铁律——与对话系统一致）
 	}
+	ApplySeed(body) // T-03：ZERG_SEED 设了 ⇒ 带 seed；未设 ⇒ body 原样
 	// Hermes 模式不带 tools 字段（P4-46——模板 XML 分支不渲染——模型输出 <tool_call>）
 	// 工具定义已在 callModelHermes 注入 sysPrompt
 	if len(tools) > 0 && os.Getenv("ZERG_HERMES_TOOLS") != "1" {
@@ -539,6 +577,7 @@ func (a *Agent) callModelHermes(ctx context.Context, sysPrompt string, tools []T
 		"reasoning":   map[string]any{"effort": "low"},
 		// 注意: 不带 tools 字段（P4-46 核心）
 	}
+	ApplySeed(body) // T-03：同上（Hermes 非流式口）
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to serialize request body: %w", err)

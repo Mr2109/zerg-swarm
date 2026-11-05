@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/Mr2109/zerg-swarm/agent/internal/backend"
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 )
 
 func pinServer() *Server {
@@ -27,7 +28,8 @@ func postPin(t *testing.T, s *Server, token, path, body string) (int, map[string
 	if body == "" {
 		req = httptest.NewRequest("POST", path, nil)
 	} else {
-		req = httptest.NewRequest("POST", path, strings.NewReader(body))
+		// 信封协议号：本夹具统一补（调用点只关心业务字段；缺 schema 的负控在 protocol_test.go）。
+		req = httptest.NewRequest("POST", path, strings.NewReader(string(protocol.StampJSON([]byte(body)))))
 	}
 	if token != "" {
 		req.Header.Set("X-Auth-Token", token)

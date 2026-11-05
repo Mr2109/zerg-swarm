@@ -8,8 +8,10 @@
 //
 //	`fs read`   只读 · 人面出带行号文本（同 `code show` 的渲染面）· `--json` 字段闭集
 //	            `path`/`content`/`total_lines`/`offset`/`limit` · 件不存在 ⇒ rc=2（不给结论）· 危险档 0
+//	            **允许根与写面同一套**（仓根 ＋ 状态目录 ＋ 追加根 ＋ 兄弟仓）· 系统目录与 `..` 穿越仍拒
 //	`fs write`  D2（照 `script inventory sync` 那一套：`--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 ·
-//	            写面进审计 `edit_audit.jsonl`）· 禁绝对路径出仓 · 禁符号链接 · 父目录不存在 ⇒ 2（✗ 不自建）
+//	            写面进审计 `edit_audit.jsonl`）· 允许根内绝对路径可写 · 禁符号链接 · 父目录不存在 ⇒ **自动建**
+//	            **允许根与读面同一套**（仓根 ＋ 状态目录 ＋ 追加根 ＋ 兄弟仓 · 同一个 `fsAllowedRoots`）
 //	            · `--replace <补丁件>`（`GAP-20261018-09`）：**定点替换**，每格 `old` 恰好命中 1 次才改
 //	            （0 次 / 多次 ⇒ rc=2 具名）—— 走这条路**不必先把全文读进上下文**（拼全文改一行正是死锁点）
 //	`fs run`    D3（最高 · **fail-closed**）：首词硬白名单只许 `zerg`/`go`/`git`/`make`/`npm`/`cargo` 六枚
@@ -167,7 +169,7 @@ func fsToolLabel(sibName, rel string) string {
 	return sibName + "/" + rel
 }
 
-// fsToolResolvePathIn —— 换根版解析：`sibName == ""` ⇒ **逐字**转给 `fsToolResolvePath`（旧路一位不动）。
+// fsToolResolveSiblingPath —— `--allow-sibling-repo` 模式的件路径解析（**只在该模式调用**）。
 //
 // 给了兄弟仓名时三种写法都收，但**一律再判一次「解析结果在不在兄弟仓根下」**：
 //
@@ -176,10 +178,10 @@ func fsToolLabel(sibName, rel string) string {
 //	`/abs/…/Zerg-内部文档/项目文档/x.md` —— 绝对路径（含空格也能用 —— argv 是一枚实参）
 //
 // 越界判据 = `filepath.Rel` 结果不以 `..` 开头 + 非绝对 + 路径段版 `pathWithinDir`（两道都过才收）。
-func fsToolResolvePathIn(inv *invocation, stderr io.Writer, root, sibName, sibRoot, raw string) (string, string, int) {
-	if sibName == "" {
-		return fsToolResolvePath(inv, stderr, root, raw)
-	}
+//
+// ★ 兄弟仓模式**只开那一棵树**（读/写两个面逐字相同 · GAP-20261018-07 的硬要求）：集合口径与
+// `fsAllowedRoots` 不同 —— 仓根 / 状态目录 / 追加根在这一模式下**一律不收**（给了旗标即换根）。
+func fsToolResolveSiblingPath(inv *invocation, stderr io.Writer, root, sibName, sibRoot, raw string) (string, string, int) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		inv.setErr("usage", "path_required", "缺件路径")
@@ -209,35 +211,274 @@ func fsToolResolvePathIn(inv *invocation, stderr io.Writer, root, sibName, sibRo
 	return cand, filepath.ToSlash(rel), exitOK
 }
 
-// fsToolResolvePath —— 把用户给的件路径解析成 (绝对路径, 仓内相对路径)。
+// ★ 旧「单根解析」`fsToolResolvePath` 已**删除**（GAP-20261024-03 收尾）：它只认仓根一棵树，
+// 与写面的多根集合（`fsAllowedRoots`）分家 ⇒ 同一个件「写进去了、读不回来」。
+// 现在**读/写两个面共用** `fsToolResolveAllowedPath`（集合由 `fsAllowedRoots` 唯一产出）
+// ⇒ 将来新增允许根只改那一处，两个面自动同步（判据件 `TestFsAllowedRoots_SameSetBothFaces` 盯这条）。
+// ✗ 不许在这里再造第二套单根判据。
+
+// ── 允许根（GAP-20261024-03 · 读/写两个面**同一套**）────────────────────────────────────────────
 //
-// 出仓判据**按路径段**判（`pathWithinDir` · 与 `code find --path` 同一条口径）：
-// 字符串前缀会把 `…/模型类/Zerg-内部文档` 当成 `…/模型类/Zerg` 的「仓内」—— 那正是 `W-03` 的病根。
-// ★ 绝对路径**不出仓**才收（`fs write` 的规格逐字：「禁绝对路径出仓」）；相对路径 `..` 逃逸同样 2。
-func fsToolResolvePath(inv *invocation, stderr io.Writer, root, raw string) (string, string, int) {
+// 病灶（对话驱动模式里反复踩，三件）：
+//
+//	① `fs write <相对路径>` 在**目标目录不存在**时直接 rc=2（不建父目录）⇒ 每落一个新目录下的件
+//	  都得先去别处弄一个目录出来（对话面没有 mkdir）。
+//	② **写不进状态目录**（`~/.zerg/state/…` 一律「件出仓了」）⇒ 对话落件时只能写仓内件，
+//	  状态类产物（日志 / 补丁 / 回执）只能绕。
+//	③ **写进去了、读不回来**：写面已放开多根（仓根 ＋ 状态目录 ＋ 追加根），读面却仍只认仓根一棵
+//	  ⇒ `zerg fs read ~/.zerg/state/atlas/probe.txt` 恒 rc=2，落下的状态件只能靠别的手段读回。
+//	  ⇒ 本单收尾：**读面与写面共用同一套允许根**（`fsAllowedRoots` 唯一产出 · 同一解析函数
+//	  `fsToolResolveAllowedPath`）· 系统目录与 `..` 穿越照旧拒 · 拒执判词同口径。
+//
+// 判据（三条**同时**成立才收；读面同样三条，只是不写盘）：
+//
+//	① 落点在**允许根集合**内 —— `pathWithinDir` 路径段口径，未解析与解析后**各判一次**；
+//	② 落点不在**系统目录闭集**内（`/etc` `/usr` `/System` `/bin` `/sbin` `/dev` …）——
+//	   即便某个根（含追加根）指到了那里，也一律拒（系统目录不给例外 · 读也不给）；
+//	③ `..` 逃逸仍按**落点**判（落到根外 ⇒ 拒）—— 多根**不放宽**逃逸判据。
+//
+// 允许根 = 默认集（**只增不缩**）＋ 追加集：
+//
+//	仓根 `repoRoot()`                     —— 旧行为原样（默认集 · 两个面的主用法）
+//	状态目录 `stateDirOf()`               —— 与仓根平级（GAP 正文逐字要的那条 · 默认集）
+//	`--allow-sibling-repo <名>` 的兄弟仓根 —— 旧行为原样（**只在给旗标时**进集合 · 仍只开那一棵）
+//	`ZERG_FS_WRITE_EXTRA_ROOTS`           —— 追加根（路径分隔符分隔 · 只加不减 · 只收绝对路径）
+//	`ZERG_FS_EXTRA_ROOTS`                 —— 同一格的**兼容旧名**（读面时代先用的短名 · 两枚都读 · 并集）
+//
+// ★ 允许根**只**决定「哪棵树可碰」；**建父目录**（`os.MkdirAll` · 仅目标父链 · 0o755）是另一件事，
+//
+//	✗ 不因建目录放宽任何一条根判据（建之前的父链真实形态必须已在允许根内 ⇒ 见 `cmdFSWrite`）。
+const (
+	fsAllowedExtraRootsEnv = "ZERG_FS_WRITE_EXTRA_ROOTS"
+	// fsAllowedExtraRootsLegacyEnv —— 兼容旧名（两枚都读 · 并集去重 · ✗ 不弃用主名）。
+	fsAllowedExtraRootsLegacyEnv = "ZERG_FS_EXTRA_ROOTS"
+)
+
+// fsExtraRootEntry —— 一枚追加根**连同它来自哪一个旋钮**（报「相对路径已忽略」时要点名真源）。
+type fsExtraRootEntry struct {
+	Env   string
+	Value string
+}
+
+// fsAllowedExtraRoots —— 两枚旋钮的追加根（主名在前 · 兼容名在后 · 空段跳过 · 原样不解析）。
+func fsAllowedExtraRoots() []fsExtraRootEntry {
+	var out []fsExtraRootEntry
+	for _, name := range []string{fsAllowedExtraRootsEnv, fsAllowedExtraRootsLegacyEnv} {
+		for _, p := range strings.Split(os.Getenv(name), string(os.PathListSeparator)) {
+			if p = strings.TrimSpace(p); p == "" {
+				continue
+			}
+			out = append(out, fsExtraRootEntry{Env: name, Value: p})
+		}
+	}
+	return out
+}
+
+// fsAllowedSystemDirs —— 系统目录闭集（绝对前缀 · 未解析与解析后两种形态都比）。
+//
+// ★ 这是一张**闭集**：新增允许根（含 `ZERG_FS_WRITE_EXTRA_ROOTS`）**不能**击穿它 ——
+// 判据顺序是「先判系统目录，再判允许根」⇒ 有人把追加根设成 `/etc` 也只是白设。
+var fsAllowedSystemDirs = []string{
+	"/etc", "/private/etc",
+	"/usr", "/private/usr",
+	"/System", "/private/System",
+	"/bin", "/private/bin",
+	"/sbin", "/private/sbin",
+	"/dev", "/private/dev",
+	"/var/root", "/private/var/root",
+	"/Library/Apple", "/Library/LaunchDaemons", "/Library/LaunchAgents",
+}
+
+// fsAllowedRoots —— **读写共用**的允许根集合（默认集 ＋ 兄弟仓 ＋ 两枚追加根旋钮）：去空、去重、只留绝对路径。
+//
+// ★ 这是**唯一真源**：`fs read` 与 `fs write` 都只经 `fsToolResolveAllowedPath` 走到这里
+// （判据件 `TestFsAllowedRoots_SameSetBothFaces` 逐项对拍 + AST 断言两个 handler 都调那一个解析函数）
+// ⇒ 新增允许根只改这一处，两个面自动同步，✗ 不许在读面另抄一套。
+// ★ 默认集**恒在**：追加根只许**追加**，✗ 不提供「减根」的旋钮（GAP 硬约束「默认集不缩」）。
+func fsAllowedRoots(root, sibRoot string) []string {
+	cands := []string{root, stateDirOf()}
+	if sibRoot != "" {
+		cands = append(cands, sibRoot)
+	}
+	for _, e := range fsAllowedExtraRoots() {
+		cands = append(cands, e.Value)
+	}
+	out := make([]string, 0, len(cands))
+	seen := map[string]bool{}
+	for _, p := range cands {
+		p = strings.TrimSpace(p)
+		// 追加根只收绝对路径：相对值无从判「落在根内」⇒ 忽略（调用方会出声，✗ 不静默吞）。
+		if p == "" || !filepath.IsAbs(p) {
+			continue
+		}
+		c := filepath.Clean(p)
+		if seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+// fsAllowedRootsNote —— 拒执判词里的「允许根: …」（逐根点名 + 标出它是哪一档）。
+//
+// ★ 读/写两个面**共用这一句**（GAP 硬要求：拒读与拒写同口径）。
+func fsAllowedRootsNote(root, sibRoot string, roots []string) string {
+	if len(roots) == 0 {
+		return "（空）"
+	}
+	state := filepath.Clean(stateDirOf())
+	sib := ""
+	if sibRoot != "" {
+		sib = filepath.Clean(sibRoot)
+	}
+	labs := make([]string, 0, len(roots))
+	for _, r := range roots {
+		switch {
+		case r == filepath.Clean(root):
+			labs = append(labs, "仓根 "+r)
+		case r == state:
+			labs = append(labs, "状态目录 "+r)
+		case sib != "" && r == sib:
+			labs = append(labs, "兄弟仓 "+r)
+		default:
+			labs = append(labs, "追加根 "+r)
+		}
+	}
+	return strings.Join(labs, " · ")
+}
+
+// fsAllowedRealPath —— 取一条路径的**已解析形态**：沿父链找到最深的已存在祖先做 `EvalSymlinks`，
+// 再把尚未创建的那几段拼回去（⇒ 目标父目录**还不存在**时也能判「解析后落在哪」）。
+//
+// 解析不出来（盘错 / 链坏了）⇒ 原样返回（调用方还会用未解析形态再判一次，两形都不中才拒）。
+func fsAllowedRealPath(abs string) string {
+	if strings.TrimSpace(abs) == "" {
+		return ""
+	}
+	p := filepath.Clean(abs)
+	var tail []string
+	for {
+		if _, err := os.Lstat(p); err == nil {
+			r, eerr := filepath.EvalSymlinks(p)
+			if eerr != nil {
+				return abs
+			}
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return abs
+		}
+		tail = append(tail, filepath.Base(p))
+		p = parent
+	}
+}
+
+// fsAllowedSystemDenied —— 落点是否落在系统目录闭集里；命中返回命中的那一格（供判词点名），否则空串。
+//
+// ★ 未解析与解析后两种形态**都要**过这一关：`/tmp` 这类符号链接在 macOS 上是
+// `/private/tmp` ⇒ 只看一种就可能绕过。
+func fsAllowedSystemDenied(paths ...string) string {
+	for _, p := range paths {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		c := filepath.Clean(p)
+		if c == string(filepath.Separator) {
+			return "/"
+		}
+		for _, d := range fsAllowedSystemDirs {
+			if c == d || strings.HasPrefix(c, d+"/") {
+				return d
+			}
+		}
+	}
+	return ""
+}
+
+// fsToolResolveAllowedPath —— **读/写共用**的件路径解析：把用户给的路径解析成
+// (绝对路径, 机器面路径, 人面落点, 实际落点根, rc)。
+//
+// ★ 唯一的根判据入口（GAP-20261024-03 收尾）：`fs read` 与 `fs write` **都调这一个函数**，
+// 集合统统来自 `fsAllowedRoots`（仓根 ＋ 状态目录 ＋ 追加根 · 读面**不再**只认仓根一棵）。
+// 给 `--allow-sibling-repo` 时**口径逐字不变**（只开那一棵树 · 越界仍 2）—— 两个面同一条支。
+//
+// 判据顺序（三个面一条不落）：① 系统目录闭集先拒（读也不给例外）→ ② 允许根集合（未解析与
+// 解析后两种形态**都要**在根内）→ ③ `..` 逃逸由落点判（出根即拒）。拒执判词同口径：
+// 「目标不在允许根内：<路径>（允许根: …）」。
+func fsToolResolveAllowedPath(inv *invocation, stderr io.Writer, root, sibName, sibRoot, raw string) (abs, rel, label, rootUsed string, rc int) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		inv.setErr("usage", "path_required", "缺件路径")
-		fmt.Fprintf(stderr, "%s: 要给一个件路径（仓根相对；✗ 空串）⇒ 退码 2\n", progName)
-		return "", "", exitUsage
+		fmt.Fprintf(stderr, "%s: 要给一个件路径（仓根相对 / 允许根内绝对）；✗ 空串 ⇒ 退码 2\n", progName)
+		return "", "", "", "", exitUsage
+	}
+	// 兄弟仓模式：口径**逐字不变**（只开那一棵兄弟树）。
+	if sibName != "" {
+		a, r, src := fsToolResolveSiblingPath(inv, stderr, root, sibName, sibRoot, raw)
+		if src != exitOK {
+			return "", "", "", "", src
+		}
+		return a, r, fsToolLabel(sibName, r), sibRoot, exitOK
 	}
 	clean := filepath.Clean(filepath.FromSlash(s))
-	abs := clean
+	cand := clean
 	if !filepath.IsAbs(clean) {
-		abs = filepath.Clean(filepath.Join(root, clean))
+		cand = filepath.Clean(filepath.Join(root, clean))
 	}
-	if !pathWithinDir(root, abs) {
-		inv.setErr("usage", "path_outside_repo", "件出仓")
-		fmt.Fprintf(stderr, "%s: 件出仓了（%s 不在 %s 下）⇒ 退码 2（✗ 只碰本仓工作树）\n", progName, s, root)
-		return "", "", exitUsage
+	roots := fsAllowedRoots(root, "")
+	// 追加根里给了相对路径 ⇒ 出声（✗ 不静默吞掉一个人的配置 · 两枚旋钮各点各的名）。
+	for _, e := range fsAllowedExtraRoots() {
+		if !filepath.IsAbs(e.Value) {
+			fmt.Fprintf(stderr, "%s: ⚠ `%s` 只收绝对路径 —— 已忽略：%q\n", progName, e.Env, e.Value)
+		}
 	}
-	rel, rerr := filepath.Rel(root, abs)
-	if rerr != nil {
-		inv.setErr("usage", "path_outside_repo", "件出仓")
-		fmt.Fprintf(stderr, "%s: 件路径解析不出来（%s）：%v ⇒ 退码 2\n", progName, s, rerr)
-		return "", "", exitUsage
+	real := fsAllowedRealPath(cand)
+	// ① 系统目录先判（闭集 · 追加根也不许击穿）。
+	if d := fsAllowedSystemDenied(cand, real); d != "" {
+		inv.setErr("usage", "path_system_dir", "目标落在系统目录")
+		fmt.Fprintf(stderr, "%s: ★ **拒执** —— 目标不在允许根内：%s（允许根: %s）\n", progName, cand, fsAllowedRootsNote(root, "", roots))
+		fmt.Fprintf(stderr, "  另：它落在**系统目录** %s 下 —— 系统目录一律拒（读/写同一条 · ✗ 不给例外，追加根也不放宽）\n", d)
+		return "", "", "", "", exitUsage
 	}
-	return abs, filepath.ToSlash(rel), exitOK
+	// ② 允许根（**两形都要在**：未解析形态在根内 ∧ 解析后形态也在同一棵根内）。
+	//
+	// ★ 为什么是「与」不是「或」：仓内若有 `repo/sub -> /etc`（或任意仓外目录）这种符号链接目录，
+	//   只看未解析形态 ⇒ `sub/x` 会被判成「在仓内」，而真落点却在仓外 —— 那是**沙箱旁路**。
+	//   两形同判 ⇒ 链接出根一律拒（判词与「目标不在允许根内」同族）。
+	for _, r := range roots {
+		if !pathWithinDir(r, cand) {
+			continue
+		}
+		if !pathWithinDir(fsAllowedRealPath(r), real) {
+			continue
+		}
+		if r == filepath.Clean(root) {
+			rl, rerr := filepath.Rel(root, cand)
+			if rerr != nil {
+				inv.setErr("usage", "path_outside_repo", "件路径解析不出来")
+				fmt.Fprintf(stderr, "%s: 件路径解析不出来（%s）：%v ⇒ 退码 2\n", progName, s, rerr)
+				return "", "", "", "", exitUsage
+			}
+			return cand, filepath.ToSlash(rl), filepath.ToSlash(rl), r, exitOK
+		}
+		// 仓外允许根（状态目录 / 追加根）：机器面与人面都用**绝对路径**
+		//（回读/回写都靠它 —— 相对形态离开了根就没有指代力）。
+		return cand, cand, cand, r, exitOK
+	}
+	inv.setErr("usage", "path_outside_repo", "件不在允许根内")
+	fmt.Fprintf(stderr, "%s: 目标不在允许根内：%s（允许根: %s）⇒ 退码 2\n", progName, cand, fsAllowedRootsNote(root, "", roots))
+	if real != cand {
+		fmt.Fprintf(stderr, "  另：它的**解析后形态**是 %s —— 符号链接把落点带出了允许根（✗ 不跟链接出根）\n", real)
+	}
+	fmt.Fprintf(stderr, "  追加根：`%s=<绝对路径>[%s<绝对路径>…]`（兼容旧名 `%s` · 只加不减 · 系统目录仍拒 · 默认集不缩）\n",
+		fsAllowedExtraRootsEnv, string(os.PathListSeparator), fsAllowedExtraRootsLegacyEnv)
+	return "", "", "", "", exitUsage
 }
 
 // fsToolSHA256 —— 整件 sha256（十六进制全长 · 审计与 `--json` 共用一处算法）。
@@ -276,8 +517,13 @@ func fsToolSplitLines(body string) []string {
 // 退码三态（判据面）：
 //
 //	0 —— 读出来了（人面带行号 / 机器面闭集五格）
-//	2 —— **不给结论**：用法错 / 件不存在 / 件出仓 / 点是目录 / 窗口越界（✗ 不假绿 · 不冒充「空件」）
+//	2 —— **不给结论**：用法错 / 件不存在 / 件不在允许根内（含系统目录 · 与写面同口径）/ 点是目录 / 窗口越界
+//	     （✗ 不假绿 · 不冒充「空件」）
 //	8 —— 判不了：仓根解析不到 / 件读不动 / 件不是文本
+//
+// ★ 允许根**与写面同一套**（`GAP-20261024-03` 收尾）：仓根 ＋ 状态目录 ＋ 追加根
+// （`ZERG_FS_WRITE_EXTRA_ROOTS` / 兼容名 `ZERG_FS_EXTRA_ROOTS`）＋ `--allow-sibling-repo` 的兄弟仓 ——
+// 解析走同一个 `fsToolResolveAllowedPath`，拒读判词与拒写逐字同口径。
 //
 // ★ 只读 ⇒ 危险档 0（命令树里 `danger` 为空）· 零写盘 · 不落审计。
 //
@@ -301,11 +547,15 @@ func cmdFSRead(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
-	abs, rel, rc := fsToolResolvePathIn(inv, stderr, root, sibName, sibRoot, inv.args[0])
+	// ★ GAP-20261024-03 收尾：读面改走**写面那一个**解析函数（同一套允许根 · 系统目录与 `..` 照旧拒）。
+	abs, rel, label, base, rc := fsToolResolveAllowedPath(inv, stderr, root, sibName, sibRoot, inv.args[0])
 	if rc != exitOK {
 		return rc
 	}
-	label := fsToolLabel(sibName, rel)
+	if sibName == "" && base != filepath.Clean(root) {
+		fmt.Fprintf(stderr, "%s: 读的是仓外**允许根**内的件（%s）—— 与写面同一套根（GAP-20261024-03）\n",
+			progName, base)
+	}
 	st, serr := os.Stat(abs)
 	if serr != nil {
 		// 规格逐字：件不存在 ⇒ rc=2 **不给结论**（✗ 不当成「空件 read 成功」）。
@@ -430,6 +680,79 @@ type fsWriteAuditLine struct {
 	RollbackTo string `json:"rollback_hint"`
 	Sibling    string `json:"sibling_repo,omitempty"`
 	SiblingAt  string `json:"sibling_root,omitempty"`
+	// Session —— 谁改的（E0）：来自子进程环境 ZERG_CHAT_SESSION；omitempty ⇒ 无该 env 时老记录形状不变。
+	Session string `json:"session,omitempty"`
+	// Actor —— **子代理正门**（`GAP-20261105-02`）的执行者 id：取自 `--by 'subagent:<id>'` 的 id 段。
+	//
+	// 只有子代理档的写才有这一格（omitempty ⇒ 默认档 / 历史行逐字节不变）。
+	// 为什么单列而不复用 `by`：`by` 是自由文本（人写的「谁」），`actor` 是**机器可读的分派身份**
+	// —— 对账时要按它筛出「某个子代理写过的每一件」，靠自由文本筛不可靠。
+	Actor string `json:"actor,omitempty"`
+}
+
+// fsPatchSoleNew —— 从补丁件取「唯一一格的 new」（供 `--create` 新建件用）。
+//
+// 为什么单独一个函数：新建件没有「改前」，`applyReplacements` 那条「old 恰好命中 1 次」的闸
+// 对空 old 无从判定（会当成模糊替换拒执）⇒ 新建走这里：**必须恰好一格**，内容 = new。
+func fsPatchSoleNew(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var pl []struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	if err := json.Unmarshal(b, &pl); err != nil {
+		return nil, err
+	}
+	if len(pl) != 1 {
+		return nil, fmt.Errorf("新建件的补丁必须恰好一格（得到 %d 格）", len(pl))
+	}
+	if pl[0].Old != "" {
+		return nil, fmt.Errorf("新建件的补丁 old 必须为空（得到 %q）", pl[0].Old)
+	}
+	return []byte(pl[0].New), nil
+}
+
+// fsSnapshotContent —— 把一份内容按 sha256 **内容寻址**存进状态目录（E3 回滚底座）。
+//
+// 为什么不是「把全文塞进审计行」：`edit_audit.jsonl` 已是 append-only 且每天约 200 KiB，
+// 一个 200KB 的件改 10 次就往审计里灌 2MB，且永远删不掉。内容寻址桶则是同一内容只存一份。
+//
+// 落点：`<状态目录>/content_shas/<sha 前两位>/<sha 全文>`（0644）。
+// 幂等：桶里已有同 sha ⇒ 直接返回（不重写）。读回可自校验 —— 文件名就是它自己的 sha256。
+func fsSnapshotContent(b []byte) error {
+	sum := sha256.Sum256(b)
+	sha := hex.EncodeToString(sum[:])
+	base := stateDirOf()
+	dir := filepath.Join(base, "content_shas", sha[:2])
+	dst := filepath.Join(dir, sha)
+	if st, err := os.Stat(dst); err == nil && !st.IsDir() && st.Size() == int64(len(b)) {
+		return nil // 已在桶里（大小同 + 内容寻址 ⇒ 不重算）
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".snap-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if err := os.Chmod(name, 0o644); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return os.Rename(name, dst)
 }
 
 // fsWriteAppendAudit —— 追加一行（`O_APPEND` · 历史行逐字节不变 · **失败即拒**）。
@@ -443,6 +766,10 @@ func fsWriteAppendAudit(path string, l fsWriteAuditLine) error {
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
+	}
+	// ★ q18（GAP-20261102-01）：写前量一次大小，超阈值先轮转（失败即报，不静默降级）。
+	if err := auditRotateIfNeeded(path); err != nil {
+		return fmt.Errorf("审计轮转失败 ⇒ 这一行不写：%w", err)
 	}
 	body, err := json.Marshal(l)
 	if err != nil {
@@ -554,7 +881,12 @@ func gateLockHolder() (int, bool) {
 	return pid, true
 }
 
-func writeActorGuard(inv *invocation, stderr io.Writer) int {
+// writeGateWindowGuard —— 「门/提交在跑 ⇒ 本窗口只读」这一条（**两条写面共用的一条**判据）。
+//
+// 抽出来的理由（`GAP-20261105-02`）：子代理正门只**替换**「角色」那一段，
+// 「提交窗口只读」那一段必须照样有牙；抄一份到子代理支 = 两套判据，
+// 一处收紧另一处必然漂移（正是本仓反复吃亏的形状）。
+func writeGateWindowGuard(inv *invocation, stderr io.Writer) int {
 	if inv.dryRun {
 		return exitOK
 	}
@@ -565,6 +897,13 @@ func writeActorGuard(inv *invocation, stderr io.Writer) int {
 			progName, pid)
 		return exitUsage
 	}
+	return exitOK
+}
+
+func writeActorGuard(inv *invocation, stderr io.Writer) int {
+	if rc := writeGateWindowGuard(inv, stderr); rc != exitOK {
+		return rc
+	}
 	ok, who := writeActorAllowed()
 	if ok {
 		return exitOK
@@ -572,12 +911,83 @@ func writeActorGuard(inv *invocation, stderr io.Writer) int {
 	inv.setErr("usage", "write_actor_denied", "仓内写入只许虫族对话执行")
 	fmt.Fprintf(stderr, "%s: ★ 拒执 —— 仓内代码写入只许**虫族对话**执行（当前父进程：%s）⇒ 退码 2\n", progName, who)
 	fmt.Fprintf(stderr, "  父代只许写**仓外**补丁件，再由对话发 `zerg fs write <件> --replace <补丁件> --yes`。\n")
+	fmt.Fprintf(stderr, "  子代理（派单方已注入 %s）：`zerg fs write <件> --replace <补丁件> --by subagent:<你的 id> --yes`。\n", fsSubagentSessionEnv)
 	fmt.Fprintf(stderr, "  （人工需要在终端直写时：`export %s=1` 后重发。）\n", writeActorAllowEnv)
 	return exitUsage
 }
 
+// ── 子代理正门（`GAP-20261105-02` · P0）──────────────────────────────────────────
+//
+// 病灶：子代理跑在 bash 下 ⇒ 上面那道**父进程闸**对它一律 rc=2，于是它只好拿编辑工具
+// 直落仓内件 —— **绕过 audit 与签名链**。修法不是放宽闸，而是给一条**受审计的侧门**：
+//
+//	ZERG_SUBAGENT_SESSION=<派单方注入的会话 id> \
+//	  zerg fs write <件> --replace <仓外补丁件> --by 'subagent:<子代理 id>' --yes
+//
+// 形态为什么用 `--by 'subagent:<id>'` 而**不是** `--via=subagent --actor=<id>`：
+// 新旗标名必须在 `main.go` 的 `valueFlagName` 唯一真源里登记，否则旗标解析面一律
+// 退 2「未知旗标」；而 `main.go` 旗标表是**禁动面**（本单只许动 fs 族）。
+// `--by` 是已登记的取值旗标、本来就是「谁改的」那一格 ⇒ 用 `subagent:` 前缀承载
+// 「通道」+「actor」两件事，既不用碰旗标表，也不新增第二套口径。
+//
+// 三道判据，全部落在**唯一写盘点之前**：
+//
+//	① 明示：`--by` 必须以 `subagent:` 起头才进这一支 —— 不给前缀 ⇒ 一位不动走父进程闸
+//	   （✗ 不许「有 env 就自动升级」：那等于默认档静默放宽）。
+//	② 会话：环境变量 `ZERG_SUBAGENT_SESSION` 必须非空（派单方注入）—— 缺 ⇒ rc=2 且**点名该变量**。
+//	   **dry-run** 也照样要，理由：dry-run 是「预演这一发」，预演都不该在没凭证时通过。
+//	③ 之后的允许根 / 系统目录 / `..` 穿越 / 符号链接 / 父目录策略**一字不动** ——
+//	   子代理支只是**换角色**，不换路径判据（下一行就汇入同一条 fsToolResolveAllowedPath）。
+//
+// 审计：与默认档**同一件、同一事件名**（`fs_file_written`），只多 `actor` 一格，
+// `session` 取 `ZERG_SUBAGENT_SESSION`（未注入时回落到 `ZERG_CHAT_SESSION`）。
+// 所以既有读面（`chat verify` / audit 行扫描 / `repo uncommitted` 的 event 过滤）零改动即可见。
+const (
+	// fsSubagentByPrefix —— 子代理正门的**唯一开关**（`--by` 值前缀）。
+	fsSubagentByPrefix = "subagent:"
+	// fsSubagentSessionEnv —— 派单方注入的会话 id（缺 ⇒ 一律拒）。
+	fsSubagentSessionEnv = "ZERG_SUBAGENT_SESSION"
+)
+
+// fsWriteSubagentGate —— 判「这一发是不是子代理正门」，返回 (actor, 是否子代理档, 退码)。
+//
+// `isSubagent == false` ⇒ 调用方必须走原来的 `writeActorGuard`（默认档零回归）。
+func fsWriteSubagentGate(inv *invocation, stderr io.Writer) (string, bool, int) {
+	by := strings.TrimSpace(inv.flagVal("--by"))
+	if !strings.HasPrefix(by, fsSubagentByPrefix) {
+		return "", false, exitOK
+	}
+	actor := strings.TrimSpace(strings.TrimPrefix(by, fsSubagentByPrefix))
+	if actor == "" {
+		inv.setErr("usage", "subagent_actor_missing", "`--by subagent:<id>` 缺子代理 id")
+		fmt.Fprintf(stderr, "%s: ★ 拒执 —— `--by subagent:` 后面必须跟**子代理 id**（这一格进审计行的 `actor`）⇒ 退码 2\n", progName)
+		fmt.Fprintf(stderr, "  例：`zerg fs write <件> --replace <补丁件> --by subagent:egg-7 --yes`\n")
+		return "", true, exitUsage
+	}
+	if strings.TrimSpace(os.Getenv(fsSubagentSessionEnv)) == "" {
+		inv.setErr("usage", "subagent_session_missing", "子代理正门缺 "+fsSubagentSessionEnv)
+		fmt.Fprintf(stderr, "%s: ★ 拒执 —— 子代理正门要求环境变量 `%s` 非空（由**派单方**注入 · 这一格进审计行的 `session`）⇒ 退码 2\n",
+			progName, fsSubagentSessionEnv)
+		fmt.Fprintf(stderr, "  派单方注入：`%s=<会话 id> zerg fs write <件> … --by subagent:%s --yes`\n", fsSubagentSessionEnv, actor)
+		fmt.Fprintf(stderr, "  没有注入就别用 `--by subagent:`（父进程直写仍按原闸拒执）。\n")
+		return "", true, exitUsage
+	}
+	return actor, true, exitOK
+}
+
 func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
-	if rc := writeActorGuard(inv, stderr); rc != exitOK {
+	// ★ GAP-20261105-02：先判「是不是子代理正门」——只有**明示** `--by subagent:<id>`
+	// 才进这一支；不进去的一律原样走父进程闸（默认档零放宽）。
+	subActor, isSubagent, rc := fsWriteSubagentGate(inv, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	if isSubagent {
+		// 只替换「角色」那一段，提交窗口只读照样有牙（同一条判据，不另立）。
+		if rc := writeGateWindowGuard(inv, stderr); rc != exitOK {
+			return rc
+		}
+	} else if rc := writeActorGuard(inv, stderr); rc != exitOK {
 		return rc
 	}
 	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
@@ -591,6 +1001,8 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	contentGiven := inv.hasFlag("--content")
 	stdinGiven := inv.hasFlag("--content-stdin")
+	// ★ 2026-11-04：`--content-file <仓外件>` = 第三种「整件写」来源（对话面给不了 stdin、--content 只能单行）
+	cfGiven := inv.hasFlag("--content-file")
 	replaceGiven := inv.hasFlag("--replace")
 	// ★ GAP-20261018-09（2026-10-18）：`--replace <补丁件>` = **第三种内容来源**（定点替换）。
 	//
@@ -603,7 +1015,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	// 互斥三态（全在**唯一写盘点之前**判掉）：`--replace` 与 `--content` / `--content-stdin` /
 	// `--append` 两两不许同给（同给即两种内容来源 ⇒ 退码 2 · 具名）。
 	if replaceGiven {
-		if contentGiven || stdinGiven {
+		if contentGiven || stdinGiven || cfGiven {
 			inv.setErr("usage", "replace_conflict", "`--replace` 与整件写互斥")
 			fmt.Fprintf(stderr, "%s: ★ **拒执** —— `--replace <补丁件>`（定点替换）与整件写**互斥**：\n", progName)
 			fmt.Fprintf(stderr, "  收到 --replace（%v）＋ --content（%v）／--content-stdin（%v）⇒ 只许给**一种**内容来源（退码 2 · GAP-20261018-09）\n",
@@ -615,7 +1027,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: ★ **拒执** —— `--replace <补丁件>`（在**既有件**上定点替换）与 `--append`（追加）**互斥** ⇒ 退码 2（GAP-20261018-09）\n", progName)
 			return exitUsage
 		}
-	} else if contentGiven == stdinGiven {
+	} else if boolCount(contentGiven, stdinGiven, cfGiven) != 1 {
 		inv.setErr("usage", "content_source", "内容来源要二选一（--content / --content-stdin）")
 		fmt.Fprintf(stderr, "%s: 内容来源**二选一**：`--content <文本>` 或 `--content-stdin`（收到 %d 个）⇒ 退码 2\n",
 			progName, boolCount(contentGiven, stdinGiven))
@@ -633,26 +1045,26 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
-	// 写面的「根」= 实际落点那棵树（本仓 / 兄弟仓）—— 符号链接父目录判据必须跟着换根，
-	// 否则兄弟仓的每一次写都会被「父目录经符号链接出仓」误杀（兄弟仓本来就在主仓根外）。
-	base := root
-	if sibName != "" {
-		base = sibRoot
-	}
-	// ★ 兄弟仓模式下另取**解析后的根**：`/tmp` 这类根本身就是符号链接（macOS `/tmp -> /private/tmp`），
-	//   只拿未解析的 base 去比已解析的 parent ⇒ 兄弟仓每一次写都会被误判「父目录经符号链接出仓」。
-	//   默认态（sibName 空）baseReal == base ⇒ 两个判据同一条，行为**逐字不变**。
-	baseReal := base
-	if sibName != "" {
-		if r, eerr := filepath.EvalSymlinks(base); eerr == nil {
-			baseReal = r
-		}
-	}
-	abs, rel, rc := fsToolResolvePathIn(inv, stderr, root, sibName, sibRoot, inv.args[0])
+	// 写面的「根」= 实际落点那棵树（本仓 / 状态目录 / 追加根 / 兄弟仓）—— 符号链接父目录判据
+	// 必须跟着换根，否则状态目录的每一次写都会被「父目录经符号链接出仓」误杀
+	//（状态目录本来就在仓根外）。
+	//
+	// ★ GAP-20261024-03：允许根不再是「仓根一棵」，而是 `fsAllowedRoots` 的集合
+	//（仓根 ＋ 状态目录 ＋ 两枚追加根旋钮；给 `--allow-sibling-repo` 时仍只开那一棵）。
+	// ★ 与读面**同一个解析函数**（`fsToolResolveAllowedPath`）—— 根集合天然逐项相等。
+	// ★ 解析后的根恒取一次（`fsAllowedRealPath`）：`/tmp` 这类根本身就是符号链接
+	//（macOS `/tmp -> /private/tmp`），只拿未解析的 base 去比已解析的 parent 会误判。
+	abs, rel, label, base, rc := fsToolResolveAllowedPath(inv, stderr, root, sibName, sibRoot, inv.args[0])
 	if rc != exitOK {
 		return rc
 	}
-	label := fsToolLabel(sibName, rel)
+	baseReal := fsAllowedRealPath(base)
+	// 仓外允许根（状态目录 / 追加根）出声：人面要点明「这一笔落在仓外、但仍在允许根内」，
+	// ✗ 不让它看起来像「出仓了却没报」。
+	if sibName == "" && base != filepath.Clean(root) {
+		fmt.Fprintf(stderr, "%s: ★ 落点在仓外的**允许根**（%s）—— 状态类产物落这里（本笔审计 `fs_path` 用绝对路径）\n",
+			progName, base)
+	}
 	// ② 符号链接：终段 lstat 直接判；父目录按**解析后的真实路径**判「没出仓」。
 	if st, lerr := os.Lstat(abs); lerr == nil && st.Mode()&os.ModeSymlink != 0 {
 		inv.setErr("usage", "target_is_symlink", "目标件是符号链接")
@@ -660,17 +1072,27 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	parent := filepath.Dir(abs)
-	pst, perr := os.Stat(parent)
-	if perr != nil || !pst.IsDir() {
-		// ③ 父目录不存在 ⇒ 2 **不自建**（自建目录 = 第二个写面 · 规格逐字禁）。
-		inv.setErr("usage", "parent_absent", "父目录不存在")
-		fmt.Fprintf(stderr, "%s: 父目录不存在：%s ⇒ 退码 2（**✗ 不自建目录** —— 先由人/正门把目录建好）\n",
-			progName, filepath.Dir(label))
-		return exitUsage
-	}
-	if realParent, eerr := filepath.EvalSymlinks(parent); eerr == nil && !pathWithinDir(base, realParent) && !pathWithinDir(baseReal, realParent) {
+	parentReal := fsAllowedRealPath(parent)
+	// ★ GAP-20261024-03 ①：目标父目录不存在 ⇒ **自动建**（只建这一条父链 · MkdirAll 0o755）。
+	// 建之前先按「解析后形态」判父链落点（fsAllowedRealPath 把未创建的段拼回最深已存在祖先）——
+	// 出根 ⇒ 仍退 2、且一个目录都不建。
+	parentMissing := false
+	if pst, perr := os.Stat(parent); perr != nil || !pst.IsDir() {
+		if !pathWithinDir(base, parent) || !pathWithinDir(baseReal, parentReal) {
+			inv.setErr("usage", "path_outside_repo", "父目录经符号链接指向允许根之外")
+			fmt.Fprintf(stderr, "%s: 父目录经符号链接指向允许根之外（%s · 允许根 %s）⇒ 退码 2（✗ 不跟链接出根 · 也不建这一链）\n",
+				progName, parentReal, base)
+			return exitUsage
+		}
+		if perr == nil && !pst.IsDir() {
+			inv.setErr("usage", "parent_not_dir", "父路径是件、不是目录")
+			fmt.Fprintf(stderr, "%s: 父路径在盘上但**不是目录**：%s ⇒ 退码 2（✗ 不拿建目录去盖一件）\n", progName, parent)
+			return exitUsage
+		}
+		parentMissing = true
+	} else if !pathWithinDir(base, parent) || !pathWithinDir(baseReal, parentReal) {
 		inv.setErr("usage", "path_outside_repo", "父目录经符号链接出仓")
-		fmt.Fprintf(stderr, "%s: 父目录经符号链接指向仓外（%s）⇒ 退码 2（✗ 不跟链接出仓）\n", progName, realParent)
+		fmt.Fprintf(stderr, "%s: 父目录经符号链接指向允许根之外（%s）⇒ 退码 2（✗ 不跟链接出根）\n", progName, parentReal)
 		return exitUsage
 	}
 	appendMode := inv.hasFlag("--append")
@@ -689,6 +1111,12 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			return exitBlocked
 		}
 		before, existed = b, true
+		// ★ E3（2026-11-04 Mr2109 拍）：改前内容留**内容寻址快照** —— 审计行只有 sha256 恢复不出文件，
+		//   所以把原文按 sha 存进 <状态目录>/content_shas/<sha 前两位>/<sha>（同内容只存一份）。
+		//   失败**不阻断写**：快照是回滚的便利，不是写的正确性前提（写错要拒，存快照失败不该拒）。
+		if err := fsSnapshotContent(b); err != nil {
+			fmt.Fprintf(stderr, "%s: ⚠ 改前快照没存上（%v）—— 本次写入照常，但这一件将无法回滚\n", progName, err)
+		}
 	}
 	// ★ GAP-20261018-09：`--replace` 走**定点替换**支 —— 内容由「盘上原文 ＋ 补丁件」在**进程内**算出
 	//   （✗ 不读 stdin · ✗ 不需要调用方先把全文读进上下文）。
@@ -696,7 +1124,9 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	replaceNote := ""
 	payloadN := 0
 	if replaceGiven {
-		if !existed {
+		// ★ 2026-11-04：`--create` 让补丁件在**新件**上生效（补丁必须恰好一格、`old` 为空）。
+		//   为什么需要它：`--content` 不能带换行、`--content-stdin` 对话面给不了 ⇒ 此前对话**无法新建任何件**。
+		if !existed && !inv.hasFlag("--create") {
 			inv.setErr("usage", "file_absent", "定点替换的靶件不存在")
 			fmt.Fprintf(stderr, "%s: `--replace` 的**靶件不存在**：%s ⇒ 退码 2（定点替换只在**既有件**上做 —— 新建走 `--content`/`--content-stdin`）\n",
 				progName, label)
@@ -711,15 +1141,27 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		// 补丁件路径口径 = `dev edit --replace` 那一套（**仓内相对按仓根** · 绝对路径按原样）；
 		// 兄弟仓模式下按**兄弟仓根**解析（写哪棵树就在哪棵树里找补丁件）。
 		replPath := devPathResolveFrom(base, replSpec)
-		replaced, rerr := applyReplacements(before, replPath)
-		if rerr != nil {
-			inv.setErr("usage", "replace_failed", rerr.Error())
-			fmt.Fprintf(stderr, "%s: 定点替换**拒执**：%v\n", progName, rerr)
-			fmt.Fprintf(stderr, "（判据 = 每格 `old` 在目标件里**恰好命中 1 次**；0 次 / 多次都到此退码 2 · 一个字节都没写 · GAP-20261018-09）\n")
-			return exitUsage
+		// ★ `--create`：新件没有「改前」⇒ 直接把补丁那一格的 new 当整件内容（不走定点替换）。
+		if !existed {
+			nb, nerr := fsPatchSoleNew(replPath)
+			if nerr != nil {
+				inv.setErr("usage", "replace_failed", nerr.Error())
+				fmt.Fprintf(stderr, "%s: 新建件**拒执**：%v\n", progName, nerr)
+				return exitUsage
+			}
+			after = nb
+			replaceNote = replSpec
+		} else {
+			replaced, rerr := applyReplacements(before, replPath)
+			if rerr != nil {
+				inv.setErr("usage", "replace_failed", rerr.Error())
+				fmt.Fprintf(stderr, "%s: 定点替换**拒执**：%v\n", progName, rerr)
+				fmt.Fprintf(stderr, "（判据 = 每格 `old` 在目标件里**恰好命中 1 次**；0 次 / 多次都到此退码 2 · 一个字节都没写 · GAP-20261018-09）\n")
+				return exitUsage
+			}
+			after = replaced
+			replaceNote = replSpec
 		}
-		after = replaced
-		replaceNote = replSpec
 	} else {
 		var payload []byte
 		if stdinGiven {
@@ -727,6 +1169,15 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			if rerr != nil {
 				inv.setErr("blocked", "stdin_unreadable", "stdin 读不动")
 				fmt.Fprintf(stderr, "%s: `--content-stdin` 读 stdin 失败（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
+				return exitBlocked
+			}
+			payload = b
+		} else if cf := strings.TrimSpace(inv.flagVal("--content-file")); cf != "" {
+			// ★ 2026-11-04：从**仓外件**读整件内容（允许换行）—— 对话面给不了 stdin、`--content` 只能单行。
+			b, rerr := os.ReadFile(cf)
+			if rerr != nil {
+				inv.setErr("blocked", "content_file_unreadable", "内容件读不动")
+				fmt.Fprintf(stderr, "%s: `--content-file` 的内容件读不动（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
 				return exitBlocked
 			}
 			payload = b
@@ -759,7 +1210,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 
 	if inv.dryRun {
 		inv.changed = boolPtr(false) // 干跑零副作用 ⇒ 幂等面说真话
-		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, payloadN, len(after), beforeSHA, afterSHA, auditPath, true, replaceNote)
+		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, parentMissing, parent, payloadN, len(after), beforeSHA, afterSHA, auditPath, true, replaceNote)
 		if inv.jsonGiven {
 			if rc := requireFields(inv, stderr); rc != exitOK {
 				return rc
@@ -770,7 +1221,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if !inv.yes {
 		inv.changed = boolPtr(false) // 未执行 ⇒ 零变化
-		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, payloadN, len(after), beforeSHA, afterSHA, auditPath, false, replaceNote)
+		fsWritePrintPlan(planOut, stderr, label, sibName, sibRoot, existed, appendMode, parentMissing, parent, payloadN, len(after), beforeSHA, afterSHA, auditPath, false, replaceNote)
 		if inv.jsonGiven {
 			if rc := requireFields(inv, stderr); rc != exitOK {
 				return rc
@@ -787,11 +1238,30 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// ---- 真写：审计先落盘 → 临时件 + rename 原子写 → 写后读回对拍 → 不等即写回 ----
+	// ★ GAP-20261024-03 ①：父目录不存在 ⇒ **此刻才建**（0o755 · 仅这条父链）。
+	//   放在「--dry-run / 缺 --yes 都已 return」之后 ⇒ 那两档**零副作用**（一个目录都不建）；
+	//   也放在根判据之后 ⇒ 建目录**不绕过**任何一条允许根/系统目录/穿越判据。
+	if parentMissing {
+		if merr := os.MkdirAll(parent, 0o755); merr != nil {
+			inv.setErr("blocked", "mkdir_failed", "建父目录失败")
+			fmt.Fprintf(stderr, "%s: 建父目录失败（%s）：%v ⇒ 一个字节都没落（退码 8 · 盘错）\n", progName, parent, merr)
+			return exitBlocked
+		}
+		fmt.Fprintf(stderr, "%s: 已建父目录 %s（0o755 · 只建这一条父链）\n", progName, parent)
+	}
+	// ★ GAP-20261105-02：子代理档的 `session` 取**派单方注入**的那一格（受审计的归属）；
+	// 默认档口径一位不动（仍是 ZERG_CHAT_SESSION）。
+	auditSessionID := strings.TrimSpace(os.Getenv("ZERG_CHAT_SESSION"))
+	if isSubagent {
+		auditSessionID = strings.TrimSpace(os.Getenv(fsSubagentSessionEnv))
+	}
 	audit := fsWriteAuditLine{
 		At: time.Now().Format(time.RFC3339), Event: "fs_file_written", FsCmd: "fs write",
 		FsPath: rel, FsBefore: beforeSHA, FsAfter: afterSHA, FsBytes: len(after),
 		FsAppend: appendMode, FsExisted: existed, By: by, Confirm: "--yes",
 		RollbackTo: "把该件恢复成审计行里的 fs_before_sha256（不存在 ⇒ 删件）",
+		Session:    auditSessionID,
+		Actor:      subActor,
 		Sibling:    sibName, SiblingAt: sibRoot,
 	}
 	if err := fsWriteAppendAudit(auditPath, audit); err != nil {
@@ -839,6 +1309,12 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "已写 %s · %d 字节 · sha %s → %s%s\n", label, len(after),
 		fsToolSHA16(beforeSHA), fsToolSHA16(afterSHA), modeSuffix)
+	// ★ GAP-20261105-02：子代理档在 stderr 留一行「走的是哪条正门、归属谁」——
+	// 人面与审计行同源（actor/session 不是只在 JSON 里，管道输出里也看得见）。
+	if isSubagent {
+		fmt.Fprintf(stderr, "%s: ★ 子代理正门（actor=%s · session=%s）—— 已落审计 fs_file_written；允许根/系统目录/穿越判据与默认档同一套（GAP-20261105-02）\n",
+			progName, subActor, auditSessionID)
+	}
 	// ★ GAP-20261018-07：写**兄弟仓**必须在 stderr 留一行痕（谁都能在管道输出里看见「这一笔出仓了」），
 	// 并与审计行的 `sibling_repo`/`sibling_root` 两格同源（人面与机器面不会各说一套）。
 	if sibName != "" {
@@ -846,6 +1322,13 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			progName, sibName, label, sibRoot)
 	}
 	fmt.Fprintf(stdout, "审计落点 %s（事件 fs_file_written · 追加只写）\n", auditPath)
+	// ★ 2026-11-05：写面**统一 session 回执**（尾部一行 · 与 `dev edit` 同一形状）。
+	// 取值与上面刚落的那一行审计**同源**（actor 优先取子代理正门的机器可读 id，缺则回落到自由文本 `by`）。
+	receiptActor := subActor
+	if receiptActor == "" {
+		receiptActor = by
+	}
+	writeReceiptEmit(stderr, auditSessionID, receiptActor, label, !existed, beforeSHA, afterSHA, len(after))
 	if inv.jsonGiven {
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, []map[string]string{fsWriteRow(rel, "written", len(after), beforeSHA, afterSHA, appendMode, auditPath)})
 	}
@@ -870,13 +1353,18 @@ func fsWriteRow(rel, result string, n int, beforeSHA, afterSHA string, appendMod
 // ★ GAP-20261018-09：`replaceNote` 非空 ⇒ 本次是**定点替换**（`--replace <补丁件>`）：
 // 计划件里明写补丁件与「每格 old 恰好命中 1 次」这把尺，并把「本次内容」那一行换掉
 // （替换模式没有「要写进去的新内容」，只有「在哪一版原文上改哪几处」）。
-func fsWritePrintPlan(out, stderr io.Writer, label, sibName, sibRoot string, existed, appendMode bool, payloadN, afterN int, beforeSHA, afterSHA, auditPath string, dryRun bool, replaceNote string) {
+func fsWritePrintPlan(out, stderr io.Writer, label, sibName, sibRoot string, existed, appendMode bool, parentNew bool, parentPath string, payloadN, afterN int, beforeSHA, afterSHA, auditPath string, dryRun bool, replaceNote string) {
 	head := "--yes 前的一次预览"
 	if dryRun {
 		head = "--dry-run"
 	}
 	fmt.Fprintln(out, "计划件（"+head+" · 零副作用 —— 未写件、未写审计）")
 	fmt.Fprintf(out, "  落点     : %s\n", label)
+	// ★ GAP-20261024-03 ①：父目录不存在 ⇒ 真写档会**自动建**（0o755 · 只建这一条父链）。
+	fmt.Fprintf(out, "  父目录   : %s\n", map[bool]string{
+		true:  "将新建 " + parentPath + "（0o755 · 只在 --yes 真写时建；建目录不放宽允许根）",
+		false: "在 " + parentPath,
+	}[parentNew])
 	if sibName != "" {
 		fmt.Fprintf(out, "  兄弟仓   : %s（根 %s · 显式开闸 `--allow-sibling-repo` · 写面留痕进审计 `sibling_repo`/`sibling_root`）\n", sibName, sibRoot)
 	}

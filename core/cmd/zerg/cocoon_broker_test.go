@@ -380,7 +380,7 @@ func TestCocoonBrokerStatusStates(t *testing.T) {
 				if strings.Count(strings.TrimSpace(out), "\n") != 0 {
 					t.Fatalf("人面要**一行**：%q", out)
 				}
-				// 机器面：addr/upstream/model 必须可答（down 档也要说清「它会用哪一格」），pid 必须缺键。
+				// 机器面：addr/upstream/model 必须可答（down 档也要说清「它会用哪一格」），pid 键在而值为 null。
 				_, jout, jerr := ccBrokerRun(t, []string{"status"},
 					[]string{"addr", "pid", "upstream", "model", "model_source"}, false)
 				if strings.TrimSpace(jout) == "" {
@@ -409,8 +409,12 @@ func TestCocoonBrokerStatusStates(t *testing.T) {
 				if got := ccBrokerCell(row, "model_source"); got != wantSrc {
 					t.Fatalf("model_source = %q，want %q（模型名是谁给的必须可分辨）", got, wantSrc)
 				}
-				if _, ok := row["pid"]; ok {
-					t.Fatalf("down 档不该有 pid 键（✗ 落 0 冒充）：%v", row["pid"])
+				// 键集口径：键集恒等于请求字段集 —— 没有 pid 也要带键、值裸 null
+				// （✗ 整键略去 ⇒ 键集随档变 · ✗ 落 0 冒充一个 pid）。
+				assertSelectedKeyset(t, "cocoon broker status down", row,
+					[]string{"addr", "pid", "upstream", "model", "model_source"})
+				if v, ok := row["pid"]; !ok || v != nil {
+					t.Fatalf("down 档 pid = %#v（键必须在、值裸 null —— ✗ 落 0 冒充）：%v", v, row)
 				}
 				// ★ 分支证据：桩被拨了几次。写死次数，就是为了钉住「走没走现读分支」
 				// （0 ≠ 1）—— 只看 model 值反推的话，内置换成任何非空值时这条会静默失效。

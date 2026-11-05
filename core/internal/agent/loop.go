@@ -22,6 +22,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/gitpaths"
 	"github.com/Mr2109/zerg-swarm/core/internal/hermes"
 	"github.com/Mr2109/zerg-swarm/core/internal/loopguard"
+	"github.com/Mr2109/zerg-swarm/core/internal/retry"
 )
 
 // 循环结果
@@ -330,25 +331,24 @@ func (ls *loopState) checkStop(ctx context.Context) TerminateReason {
 
 // 模型调用
 
-// callModelWithRetry - 带指数退避重试的模型调用
+// callModelWithRetry - 带指数退避重试的模型调用（统一闸：上限/退避/日志都由 retry 包给）
+//
+// 语义保持：任何错误都算可重试（retry.AlwaysRetry —— 与旧实现一致），最多 3 次尝试（含首次）；
+// 退避 1s 起指数增长、带抖动、封顶 2s（旧实现 1s→2s 固定、无抖动）。
 func (ls *loopState) callModelWithRetry(ctx context.Context) (*ModelResponse, error) {
-	maxRetries := 2
-	var lastErr error
-
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		if attempt > 0 {
-			backoff := time.Duration(1<<uint(attempt-1)) * time.Second
+	var resp *ModelResponse
+	err := retry.DoContext(ctx, retry.Policy{
+		Op:        "模型调用",
+		Max:       retry.MaxAttempts(),
+		Base:      time.Second,
+		Cap:       2 * time.Second,
+		Retryable: retry.AlwaysRetry,
+		OnRetry: func(attempt int, err error, delay time.Duration) {
 			ls.logger.LogEvent(string(EventToolCall), "warn", "model_retry",
-				"", fmt.Sprintf("retry %d, backoff %v", attempt, backoff),
+				"", fmt.Sprintf("retry %d, backoff %v", attempt-1, delay),
 				nil, "", "", "")
-
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(backoff):
-			}
-		}
-
+		},
+	}, func() error {
 		// v2.5.1 系统提示 + 技能描述（渐进式——只 name+description——触发才读正文）
 		sysPrompt := systemPrompt()
 		if ls.agent.skillMgr != nil {
@@ -356,17 +356,19 @@ func (ls *loopState) callModelWithRetry(ctx context.Context) (*ModelResponse, er
 				sysPrompt += "\n\n" + skillDescs
 			}
 		}
-		resp, err := ls.agent.callModel(ctx, sysPrompt, ls.tools)
-		if err == nil {
-			ls.retryCount = 0
-			return resp, nil
+		r, cerr := ls.agent.callModel(ctx, sysPrompt, ls.tools)
+		if cerr != nil {
+			ls.retryCount++
+			return cerr
 		}
-
-		lastErr = err
-		ls.retryCount++
+		ls.retryCount = 0
+		resp = r
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("still failing after %d model calls: %w", retry.MaxAttempts(), err)
 	}
-
-	return nil, fmt.Errorf("still failing after %d model calls: %w", maxRetries+1, lastErr)
+	return resp, nil
 }
 
 // 工具执行

@@ -571,7 +571,7 @@ func TestCompactCooldownFullJitter(t *testing.T) {
 //	26 条（< 30 · 有中间段）        ⇒ 真压出摘要（端到端）
 //	5 条小消息                      ⇒ 不压（极低拦截线：防首轮就压）
 func TestCompactByTokens_Under30MessagesStillCompacts(t *testing.T) {
-	longCN := strings.Repeat("测", 300) // estimateTokens: 300/0.7 ≈ 428 token/条
+	longCN := strings.Repeat("测", 300) // estimateTokens（= compress.EstimateTokens，1 token/字）⇒ 300 token/条；旧 0.7 字/token 口径为 428
 	small := func(n int) []Message {
 		out := make([]Message, n)
 		for i := range out {
@@ -652,40 +652,69 @@ func overheadMsgs(n, tokensPerMsg int) []Message {
 	return out
 }
 
-// TestCompactTriggerTokensOverhead — 动态扣减两组数字 + 零回归。
+// wantThreshold — 测试侧**独立复算**新公式（✗ 调被测函数自证）：
+//
+//	avail = ctx − system − tools − out − margin；threshold = avail × 0.5，夹 [MinWindow, avail]
+func wantThreshold(ctx, sys, tools int) int {
+	avail := ctx - sys - tools - compactOutputReserve(ctx) - CompactSafetyMarginTokens
+	if avail < CompactFixedOverheadFloor {
+		avail = CompactFixedOverheadFloor
+	}
+	th := int(float64(avail) * CompactThresholdRatio)
+	if th < CompactMinWindow {
+		th = CompactMinWindow
+	}
+	if th > avail {
+		th = avail
+	}
+	return th
+}
+
+// TestCompactTriggerTokensOverhead — 动态扣减：四个量都进算式。
 func TestCompactTriggerTokensOverhead(t *testing.T) {
-	// ① 不传固定开销 ⇒ 与老口径逐字一致（8K 模型：8192×0.5 = 4096）
-	if got, want := CompactTriggerTokensWithOverhead("gemma-12B", "", ""), CompactTriggerTokens("gemma-12B"); got != want {
-		t.Fatalf("空参数应与老口径逐字一致：%d ≠ %d", got, want)
+	tools := estimateTokens(CompactFixedOverheadToolsJSON())
+
+	// ① 不传固定开销 ⇒ 降级路径（system 保守下限 + 工具面反查），且必小于旧口径 ctx×0.5
+	got := CompactTriggerTokens("gemma-12B")
+	if want := wantThreshold(8192, CompactUnknownSystemFloor, tools); got != want {
+		t.Fatalf("空参数阈值 %d ≠ 降级公式 %d（sys=%d tools=%d）", got, want, CompactUnknownSystemFloor, tools)
 	}
-	if got := CompactTriggerTokens("gemma-12B"); got != 4096 {
-		t.Fatalf("gemma-12B 老口径阈值应为 4096，实得 %d", got)
+	if old := 8192 / 2; got >= old {
+		t.Fatalf("新阈值 %d 应小于旧口径 %d（否则本单白改）", got, old)
 	}
-	// ② 固定开销 6000 ⇒ 预算 8192−6000=2192 ⇒ 阈值 1096 → 下限 MinWindow 2000
+	if CompactTriggerTokensWithOverhead("gemma-12B", "", "") != got {
+		t.Fatal("显式传空应与不带参同一口径（都是降级路径）")
+	}
+	// ② system 6000 ⇒ 8K 窗口扣完触底 ⇒ MinWindow
 	if got := CompactTriggerTokensWithOverhead("gemma-12B", overheadASCII(6000), ""); got != CompactMinWindow {
-		t.Fatalf("固定开销 6000 ⇒ 阈值应落到 MinWindow %d，实得 %d", CompactMinWindow, got)
+		t.Fatalf("system 6000 ⇒ 阈值应落到 MinWindow %d，实得 %d", CompactMinWindow, got)
 	}
 	// ③ 只给工具定义也走同一条扣减路
 	if got := CompactTriggerTokensWithOverhead("gemma-12B", "", overheadASCII(6000)); got != CompactMinWindow {
 		t.Fatalf("只有工具定义 6000 ⇒ 阈值也应落到 %d，实得 %d", CompactMinWindow, got)
 	}
-	// ④ 32K 模型：固定开销 16000 ⇒ 预算 16768 ⇒ 阈值 = 预算 × 50% = 8384（不再被 8000 收口）
-	ctx, fixed, budget, threshold := CompactBudgetReadout("Qwen3.8-27B", overheadASCII(16000), "")
-	if ctx != 32768 || fixed != 16000 || budget != 16768 {
-		t.Fatalf("读数不符：ctx=%d fixed=%d budget=%d", ctx, fixed, budget)
+	// ④ 32K 模型：32768 − 1000 − 1000 − 4096(out) − 1024(余量) = 25648 ⇒ 阈值 12824
+	ctx, fixed, budget, threshold := CompactBudgetReadout("Qwen3.8-27B", overheadASCII(1000), overheadASCII(1000))
+	if ctx != 32768 || fixed != 2000 {
+		t.Fatalf("读数不符：ctx=%d fixed=%d", ctx, fixed)
 	}
-	if threshold != 8384 {
-		t.Fatalf("32K 模型阈值应为预算一半 8384（不再被 8000 收口），实得 %d", threshold)
+	if want := 32768 - 2000 - compactOutputReserve(32768) - CompactSafetyMarginTokens; budget != want {
+		t.Fatalf("可用窗口 %d ≠ %d（ctx−fixed−out−余量）", budget, want)
 	}
-	t.Logf("✓ 动态：gemma 4096 → 2000；Qwen 32K：ctx=%d 固定开销=%d 有效预算=%d 阈值=%d（未扣开销=%d）",
-		ctx, fixed, budget, threshold, CompactTriggerTokens("Qwen3.8-27B"))
+	if want := wantThreshold(32768, 1000, 1000); threshold != want {
+		t.Fatalf("32K 模型阈值 %d ≠ %d", threshold, want)
+	}
+	t.Logf("✓ 四量：gemma %d（旧 %d）；Qwen ctx=%d fixed=%d avail=%d 阈值=%d",
+		CompactTriggerTokens("gemma-12B"), 8192/2, ctx, fixed, budget, threshold)
 }
 
 // TestCompactBudgetOverheadFloor — 固定开销 ≥ ctx ⇒ 有效预算不为负，回落 2048。
 func TestCompactBudgetOverheadFloor(t *testing.T) {
 	ctx, fixed, budget, threshold := CompactBudgetReadout("gemma-12B", overheadASCII(32000), "")
-	if fixed != 32000 {
-		t.Fatalf("固定开销应为 32000，实得 %d", fixed)
+	// 压缩·02：固定开销 = system + 工具定义（工具定义不再漏扣）
+	tools := estimateTokens(CompactFixedOverheadToolsJSON())
+	if fixed != 32000+tools {
+		t.Fatalf("固定开销应为 32000(system)+%d(tools)，实得 %d", tools, fixed)
 	}
 	if budget < 0 || budget != CompactFixedOverheadFloor {
 		t.Fatalf("有效预算必须非负且回落到 %d，实得 %d（ctx=%d）", CompactFixedOverheadFloor, budget, ctx)
@@ -700,46 +729,54 @@ func TestCompactBudgetOverheadFloor(t *testing.T) {
 	t.Logf("✓ 下限保护：ctx=%d 固定开销=%d ⇒ 有效预算=%d（非负）· 阈值=%d", ctx, fixed, budget, threshold)
 }
 
-// TestShouldCompactWithOverhead — 判据接线两态：同一批消息，给不给固定开销结论相反。
+// TestShouldCompactWithOverhead — 判据接线两态：同一批消息，给不给 system 开销结论相反。
 func TestShouldCompactWithOverhead(t *testing.T) {
-	msgs := overheadMsgs(12, 250) // 12 条 × 250 = 3000 token（≥ 极低拦截线 6）
+	const model = "Qwen3.8-27B"   // ctx 32768；降级阈值 ≈ 10K
+	msgs := overheadMsgs(32, 250) // 32 条 × 250 = 8000 token（≥ 极低拦截线 6）
 
-	// 老口径（gemma 阈值 4096）⇒ 3000 不超 ⇒ 不压
-	if ShouldCompact(msgs, "gemma-12B") {
-		t.Fatalf("3000 token 未超老阈值 %d ⇒ 不该压", CompactTriggerTokens("gemma-12B"))
+	base := CompactTriggerTokensWithOverhead(model, "", "")
+	if base <= 8000 {
+		t.Fatalf("夹具有问题：降级阈值 %d 已 ≤ 8000，测不出两态", base)
 	}
-	// 空参数 ⇒ 回落老口径（零回归）
-	if ShouldCompactWithOverhead(msgs, "gemma-12B", "", "") {
-		t.Fatal("空参数应回落老口径（不压）")
+	if ShouldCompact(msgs, model) {
+		t.Fatalf("8000 token 未超降级阈值 %d ⇒ 不该压", base)
+	}
+	if ShouldCompactWithOverhead(msgs, model, "", "") {
+		t.Fatal("显式空参数应与不带参同判（都按降级路径，不压）")
 	}
 	ptr := make([]*Message, len(msgs))
 	for i := range msgs {
 		m := msgs[i]
 		ptr[i] = &m
 	}
-	if ShouldCompactPtrWithOverhead(ptr, "gemma-12B", "", "") != ShouldCompactPtr(ptr, "gemma-12B") {
-		t.Fatal("指针版空参数应与老口径一致")
+	if ShouldCompactPtrWithOverhead(ptr, model, "", "") != ShouldCompactPtr(ptr, model) {
+		t.Fatal("指针版空参数应与切片版同判")
 	}
-	// 扣掉 6000 固定开销（阈值 2000）⇒ 3000 已超 ⇒ 压
-	if !ShouldCompactWithOverhead(msgs, "gemma-12B", overheadASCII(6000), "") {
-		t.Fatal("扣掉 6000 固定开销后（阈值 2000）3000 token 应触发压缩")
+	// 同一批消息 + system 20K ⇒ 可用窗口只剩 ~5.6K，阈值 ~2.8K ⇒ 8000 已超 ⇒ 压
+	tight := CompactTriggerTokensWithOverhead(model, overheadASCII(20000), "")
+	if tight >= 8000 {
+		t.Fatalf("夹具有问题：system 20K 后阈值 %d 仍 ≥ 8000", tight)
 	}
-	if !ShouldCompactPtrWithOverhead(ptr, "gemma-12B", overheadASCII(6000), "") {
-		t.Fatal("指针版扣掉固定开销后应触发压缩")
+	if !ShouldCompactWithOverhead(msgs, model, overheadASCII(20000), "") {
+		t.Fatal("system 20K 后阈值已降，8000 token 应触发压缩")
 	}
-	t.Logf("✓ 两态：3000 token / gemma：老阈值 %d ⇒ 不压；扣 6000 开销（阈值 %d）⇒ 压",
-		CompactTriggerTokens("gemma-12B"), CompactTriggerTokensWithOverhead("gemma-12B", overheadASCII(6000), ""))
+	if !ShouldCompactPtrWithOverhead(ptr, model, overheadASCII(20000), "") {
+		t.Fatal("指针版同样应触发压缩")
+	}
+	t.Logf("✓ 两态：8000 token / %s：降级阈值 %d ⇒ 不压；system 20K（阈值 %d）⇒ 压", model, base, tight)
 }
 
-// TestMaybeCompactWithFixedOverhead — 单一入口真正吃 WithFixedOverhead（含观测行四个数）。
+// TestMaybeCompactWithFixedOverhead — 单一入口真正吃 WithFixedOverhead（含观测行四量）。
 func TestMaybeCompactWithFixedOverhead(t *testing.T) {
 	st, _ := newCompactStore(t)
-	se, err := st.CreateSession("gemma-12B", "desktop", "", "固定开销会话")
+	const model = "Qwen3.8-27B"
+	se, err := st.CreateSession(model, "desktop", "", "固定开销会话")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 24 条 × 125 token = 3000（老阈值 4096 ⇒ 不压；首 3 + 尾 20 之外仍有 1 条可压）
-	longCN := strings.Repeat("测", 88) // 88/0.7 ≈ 125 token/条
+	// 24 条 × 160 token = 3,840：低于降级阈值（~10.2K）⇒ 不压；
+	// 高于「system 20K」阈值（~2.8K）⇒ 压。两态都能测到。
+	longCN := strings.Repeat("测", 160) // 估算器 1 token/CJK 字 ⇒ 160 token/条
 	ids := compactSeed(t, st, se.ID, 24, longCN)
 	msgs := compactActive(t, st, se.ID)
 	if len(msgs) != len(ids) {
@@ -749,8 +786,11 @@ func TestMaybeCompactWithFixedOverhead(t *testing.T) {
 	for _, m := range msgs {
 		total += compactMessageTokens(*m)
 	}
-	if total > CompactTriggerTokens("gemma-12B") {
-		t.Fatalf("夹具有问题：%d token 已超老阈值 %d", total, CompactTriggerTokens("gemma-12B"))
+	if total > CompactTriggerTokens(model) {
+		t.Fatalf("夹具有问题：%d token 已超降级阈值 %d", total, CompactTriggerTokens(model))
+	}
+	if tight := CompactTriggerTokensWithOverhead(model, overheadASCII(20000), ""); total <= tight {
+		t.Fatalf("夹具有问题：%d token 未超「system 20K」阈值 %d，测不出压缩", total, tight)
 	}
 
 	var buf strings.Builder
@@ -759,23 +799,204 @@ func TestMaybeCompactWithFixedOverhead(t *testing.T) {
 	log.SetFlags(0)
 	defer func() { log.SetOutput(origOut); log.SetFlags(origFlags) }()
 
-	// 不传固定开销 ⇒ 不压（零回归）
-	if did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs,
-		nil, func(context.Context, []map[string]any) (string, error) { return "不该被调用", nil }, false); did || err != nil {
-		t.Fatalf("不传固定开销时 %d token 未超阈值 ⇒ 不该压（did=%v err=%v）", total, did, err)
+	// ① 不传固定开销 ⇒ 按降级路径判：3000 < 阈值 ⇒ 不压（不静默按 0 也别乱压）
+	did, err := st.MaybeCompact(context.Background(), se.ID, model, msgs,
+		nil, func(context.Context, []map[string]any) (string, error) { return "不该被调用", nil }, false)
+	if err != nil || did {
+		t.Fatalf("不传开销时 3000 token 不应触发: did=%v err=%v", did, err)
 	}
-	// 传固定开销 ⇒ 压，且打出 ctx/固定开销/有效预算/阈值四个数
-	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs,
+	buf.Reset()
+
+	// ② 传 system 20K ⇒ 压，且打出 📐 行（ctx/system/tools/out/余量/可用 全在）
+	did, err = st.MaybeCompact(context.Background(), se.ID, model, msgs,
 		nil, func(context.Context, []map[string]any) (string, error) { return "扣开销摘要", nil }, false,
-		WithFixedOverhead(overheadASCII(6000), ""))
+		WithFixedOverhead(overheadASCII(20000), ""))
 	if err != nil || !did {
 		t.Fatalf("扣固定开销后应触发压缩: did=%v err=%v", did, err)
 	}
 	line := buf.String()
-	for _, want := range []string{"ctx=8192", "fixed=", "budget=", "threshold=2000", "baseline=4096"} {
+	tools := estimateTokens(CompactFixedOverheadToolsJSON())
+	avail := 32768 - 20000 - tools - compactOutputReserve(32768) - CompactSafetyMarginTokens
+	th := wantThreshold(32768, 20000, tools)
+	for _, want := range []string{
+		fmt.Sprintf("📐 压缩阈 %d = 可用 %d × 0.5", th, avail),
+		"ctx=32768", "system=20000", fmt.Sprintf("tools=%d", tools),
+		fmt.Sprintf("out=%d", compactOutputReserve(32768)), "余量=1024",
+	} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("观测行缺 %q：\n%s", want, line)
 		}
 	}
-	t.Logf("✓ 端到端：%d token ⇒ 老阈值不压 / 扣开销后压；观测行：%s", total, strings.TrimSpace(line))
+	t.Logf("✓ 端到端：%d token ⇒ 扣 system 20K 后压；观测行：%s", total, strings.TrimSpace(line))
+}
+
+// TestMaybeCompactNoOverheadConservative — 压缩·02 ③：不传固定开销**也不按 0 算**。
+// 解析不出 system ⇒ 保守下限 5,120 ⇒ 8K 模型可用窗口立即触底 ⇒ 阈值 2,000 ⇒ 3,000 token 必压。
+func TestMaybeCompactNoOverheadConservative(t *testing.T) {
+	st, _ := newCompactStore(t)
+	se, err := st.CreateSession("gemma-12B", "desktop", "", "无固定开销会话")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compactSeed(t, st, se.ID, 24, strings.Repeat("测", 88)) // 24 × 125 = 3,000 token
+	msgs := compactActive(t, st, se.ID)
+
+	var buf strings.Builder
+	origOut, origFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	defer func() { log.SetOutput(origOut); log.SetFlags(origFlags) }()
+
+	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs,
+		nil, func(context.Context, []map[string]any) (string, error) { return "保守下限摘要", nil }, false)
+	if err != nil || !did {
+		t.Fatalf("算不出固定开销时应按保守下限判压: did=%v err=%v", did, err)
+	}
+	line := buf.String()
+	for _, want := range []string{"📐 压缩阈 2000 = 可用 2048 × 0.5", "ctx=8192", "system=5120", "out=4096", "余量=1024", "⚠️ 压缩阈值"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("保守下限日志缺 %q：\n%s", want, line)
+		}
+	}
+}
+
+// TestCompactMarginKnob — 余量可配（ZERG_COMPACT_MARGIN），非法值回落缺省；比例可配但不许变成「不压」。
+func TestCompactMarginKnob(t *testing.T) {
+	t.Setenv("ZERG_COMPACT_MARGIN", "2048")
+	if got := CompactThresholdFor("Qwen3.8-27B", overheadASCII(1000), overheadASCII(1000)).Margin; got != 2048 {
+		t.Fatalf("余量旋钮未生效：%d", got)
+	}
+	t.Setenv("ZERG_COMPACT_MARGIN", "-1")
+	r := CompactThresholdFor("Qwen3.8-27B", overheadASCII(1000), overheadASCII(1000))
+	if r.Margin != CompactSafetyMarginTokens {
+		t.Fatalf("非法余量应回落 %d，实得 %d", CompactSafetyMarginTokens, r.Margin)
+	}
+	if !strings.Contains(r.Line(), fmt.Sprintf("余量=%d", CompactSafetyMarginTokens)) {
+		t.Fatalf("回落也要进观测行：%s", r.Line())
+	}
+	// 比例旋钮给到 0 也不许「永不压缩」：非法值回落缺省 0.5（阈值仍 > 0）
+	t.Setenv("ZERG_COMPACT_RATIO", "0")
+	r0 := CompactThresholdFor("Qwen3.8-27B", overheadASCII(1000), overheadASCII(1000))
+	if r0.Ratio != CompactThresholdRatio || r0.Threshold <= 0 || r0.Threshold == CompactMinWindow {
+		t.Fatalf("比例 0 ⇒ 应回落缺省 %g 且阈值非 0：ratio=%g th=%d", CompactThresholdRatio, r0.Ratio, r0.Threshold)
+	}
+	t.Setenv("ZERG_COMPACT_RATIO", "0.9")
+	rr := CompactThresholdFor("Qwen3.8-27B", overheadASCII(1000), overheadASCII(1000))
+	if int(float64(rr.Avail)*0.9) != rr.Threshold || rr.Threshold <= 0 {
+		t.Fatalf("比例 0.9 ⇒ 阈值应为可用窗口×0.9：th=%d avail=%d", rr.Threshold, rr.Avail)
+	}
+}
+
+// ── 压缩·02：阈值按「可用窗口」算（system/tools/输出预留/余量 全扣）─────────────────
+
+// TestCompactThresholdAvailableWindow — ① 有 system+tools 时阈值必须小于旧值（ctx×ratio）。
+func TestCompactThresholdAvailableWindow(t *testing.T) {
+	const model = "Qwen3.8-27B" // ctx 32768
+	sys, tools := overheadASCII(6000), overheadASCII(2000)
+	r := CompactThresholdFor(model, sys, tools)
+	if r.Ctx != 32768 || r.System != 6000 || r.Tools != 2000 ||
+		r.Out != compactOutputReserve(32768) || r.Margin != CompactSafetyMarginTokens || r.Ratio != 0.5 {
+		t.Fatalf("读数构成不符: %+v", r)
+	}
+	if r.CtxSrc != "注册表" || r.SystemSrc != "会话提示" || r.ToolsSrc != "调用方" {
+		t.Fatalf("来源标签不符: ctx=%s system=%s tools=%s", r.CtxSrc, r.SystemSrc, r.ToolsSrc)
+	}
+	wantAvail := 32768 - 6000 - 2000 - r.Out - r.Margin
+	if r.Avail != wantAvail {
+		t.Fatalf("可用窗口 = %d，want %d", r.Avail, wantAvail)
+	}
+	if want := int(float64(wantAvail) * 0.5); r.Threshold != want {
+		t.Fatalf("阈值 = %d，want %d", r.Threshold, want)
+	}
+	// 旧口径 = ctx × 0.5 = 16384；新阈值必须更低（压缩提前）
+	if old := 32768 / 2; r.Threshold >= old {
+		t.Fatalf("扣固定开销后阈值 %d 应小于旧值 %d", r.Threshold, old)
+	}
+	for _, want := range []string{"📐 压缩阈", fmt.Sprintf("可用 %d × 0.5", wantAvail),
+		"ctx=32768", "system=6000", "tools=2000", fmt.Sprintf("out=%d", r.Out), "余量=1024"} {
+		if !strings.Contains(r.Line(), want) {
+			t.Fatalf("观测行缺 %q：%s", want, r.Line())
+		}
+	}
+}
+
+// TestCompactThresholdZeroOverhead — ② system/tools 都为空 ⇒ 降级（保守下限），✗ 按 0、✗ 回落 ctx×ratio。
+func TestCompactThresholdZeroOverhead(t *testing.T) {
+	tools := estimateTokens(CompactFixedOverheadToolsJSON())
+	for _, m := range []string{"gemma-12B", "Qwen3.8-27B", "example-35b-v2", "未注册模型"} {
+		ctx, src := compactCtxFor(m)
+		got := CompactTriggerTokensWithOverhead(m, "", "")
+		if want := wantThreshold(ctx, CompactUnknownSystemFloor, tools); got != want {
+			t.Fatalf("%s: 空开销阈值 %d ≠ 降级公式 %d（ctx 来源 %s）", m, got, want, src)
+		}
+		if got != CompactTriggerTokens(m) {
+			t.Fatalf("%s: 不传参 %d ≠ 传空 %d（必须同一口径）", m, CompactTriggerTokens(m), got)
+		}
+		if old := int(float64(ctx) * CompactThresholdRatio); got >= old {
+			t.Fatalf("%s: 降级阈值 %d 应小于旧口径 %d", m, got, old)
+		}
+	}
+	// 未注册模型 ⇒ 走默认 ctx 并告警（✗ 静默）
+	r := compactThresholdReadout("未注册模型", "", "")
+	found := false
+	for _, w := range r.Warnings {
+		if strings.Contains(w, "ctx 未标定") && strings.Contains(w, "默认") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ctx 降级必须留告警: %v", r.Warnings)
+	}
+}
+
+// TestCompactThresholdUnknownFloor — ③ 算不出 system/tools ⇒ 保守下限 + 告警（✗ 按 0）。
+func TestCompactThresholdUnknownFloor(t *testing.T) {
+	orig := compactToolsJSONResolver
+	defer func() { compactToolsJSONResolver = orig }()
+	compactToolsJSONResolver = func() string { return "" } // 造「工具定义算不出」
+
+	var buf strings.Builder
+	origOut, origFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	defer func() { log.SetOutput(origOut); log.SetFlags(origFlags) }()
+
+	r := CompactThresholdFor("Qwen3.8-27B", "", "") // system 与 tools 都算不出
+	if r.System != CompactUnknownSystemFloor || r.Tools != CompactUnknownToolsFloor {
+		t.Fatalf("算不出时应取保守下限: %+v", r)
+	}
+	if len(r.Warnings) < 2 {
+		t.Fatalf("应至少两条告警: %v", r.Warnings)
+	}
+	if r.Threshold < CompactMinWindow || r.Threshold <= 0 {
+		t.Fatalf("保守下限下阈值异常（落 0 会每轮触发压缩）: %d", r.Threshold)
+	}
+	out := buf.String()
+	for _, want := range []string{"📐 压缩阈", "ctx=32768", "system=5120", "tools=2048", "余量=1024", "⚠️ 压缩阈值", "保守下限"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("日志缺 %q：\n%s", want, out)
+		}
+	}
+}
+
+// TestCompactThresholdRatioKnob — ④ 旋钮 ZERG_COMPACT_RATIO：合法生效、非法回落缺省。
+func TestCompactThresholdRatioKnob(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want float64
+	}{
+		{"", 0.5}, {"0.7", 0.7}, {"abc", 0.5}, {"0", 0.5}, {"1", 0.5}, {"-0.3", 0.5}, {"1.5", 0.5},
+	}
+	for _, c := range cases {
+		t.Setenv("ZERG_COMPACT_RATIO", c.raw)
+		if got := compactThresholdRatio(); got != c.want {
+			t.Fatalf("ZERG_COMPACT_RATIO=%q ⇒ %v，want %v", c.raw, got, c.want)
+		}
+	}
+	// 合法值要真的进算式：avail × 0.7
+	t.Setenv("ZERG_COMPACT_RATIO", "0.7")
+	r := CompactThresholdFor("Qwen3.8-27B", overheadASCII(1000), overheadASCII(1000))
+	if want := int(float64(r.Avail) * 0.7); r.Threshold != want {
+		t.Fatalf("0.7 旋钮未生效：%d want %d", r.Threshold, want)
+	}
 }

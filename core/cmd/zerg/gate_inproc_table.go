@@ -39,6 +39,7 @@ var gateCheckGoEntry = map[string]func(stdout, stderr io.Writer, argv []string) 
 	"check-cli-ownership":                   checkCliOwnershipGateMain,
 	"check-compat-manifest":                 compatManifestGateMain,
 	"check-compress-ruler":                  checkCompressRulerGateMain, // 门136：压缩尺子硬闸（AllSamples × free × Budget 8192）
+	"compress-ab":                           evalCompressABGateMain,     // 压缩开/关对拍（N=10 五格 · 只读 · 仓外落点）
 	"check-contract-describes-truth":        checkContractDescribesTruthGateMain,
 	"check-contract-registry":               contractRegistryGateMain,
 	"check-contract-version-diff":           cvdMain,
@@ -105,6 +106,7 @@ var gateCheckGoEntry = map[string]func(stdout, stderr io.Writer, argv []string) 
 	"check-manifest-freshness-two-criteria": checkManifestFreshnessTwoCriteriaGateMain,
 	"check-marks-coverage-parity":           checkMarksCoverageParityGateMain,
 	"check-mem-gb-parity":                   checkMemGBParityGateMain,
+	"check-merge-signature":                 checkMergeSignatureGateMain, // 门60：合并面验签（三步判据 · 无签=8 · 错签/换件=1）
 	"check-mkdir-temp-cleanup":              checkMkdirTempCleanupGateMain,
 	"check-model-size-anchor":               checkModelSizeAnchorGateMain,
 	"check-multirepo-summary":               checkMultirepoSummaryGateMain,

@@ -153,7 +153,14 @@ func OpenFleetLogStore() (*FleetLogStore, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("fleet_logs: 创建状态目录失败: %w", err)
 	}
-	return openFleetLogStoreAt(filepath.Join(dir, fleetLogsDBFile))
+	st, err := openFleetLogStoreAt(filepath.Join(dir, fleetLogsDBFile))
+	if err != nil {
+		return nil, err
+	}
+	// 保留策略：库首次打开即跑一次，之后每小时 ±2 分钟（详见 fleet_logs_retention.go）。
+	// 测试走 openFleetLogStoreAt（不经此处）⇒ 不被后台删行干扰。
+	startFleetLogsRetention(st)
+	return st, nil
 }
 
 // openFleetLogStoreAt — 打开指定路径的库（测试注入临时目录用）。

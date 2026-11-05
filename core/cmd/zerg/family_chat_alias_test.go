@@ -52,6 +52,8 @@ func TestChatAliasMutateSerializesConcurrentWriters(t *testing.T) {
 					m[key] = testAliasSID
 					return nil
 				})
+				// （误报销案 · 2026-11-05）这里 `return` 只退**本 goroutine**：错误进 errs 通道，
+				// wg.Wait() 后逐条 t.Fatalf ⇒ 并发写失败必红，不是「缺件即绿」。
 				if err != nil {
 					errs <- err
 					return

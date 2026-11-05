@@ -44,6 +44,10 @@ func cmdtable_cocoon() []*command {
 			fields:   cocoonExecFields,
 			endpoint: "本机：状态根 <id>/meta.json ＋ 后端 Exec（fake / nsjail）",
 			run:      cmdCocoonExec,
+
+			// `--timeout` 同时是茧内后端的硬上限（到期给 124）⇒ CLI 墙钟晚一段到点，
+			// 让后端的 124 先落地（见 wallclockDeadline / cocoonExecWallclockSlack）。
+			wallclockSlack: cocoonExecWallclockSlack,
 		},
 		{
 			path:     []string{"cocoon", "close"},

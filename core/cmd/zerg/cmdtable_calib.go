@@ -22,7 +22,7 @@ func cmdtable_calib() []*command {
 		{
 			path:     []string{"calib", "show"},
 			kind:     "Calib",
-			summary:  "看单件标定脚本的现状（归属、角色、执行面、退码口径）",
+			summary:  "看一支标定（测速）脚本的现状：归属、角色、在哪个执行面跑、各退码分别代表什么",
 			usage:    "zerg calib show <名> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"件名（与 `zerg calib ls` 逐字相同）"},

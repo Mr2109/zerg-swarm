@@ -37,6 +37,12 @@ func ttyOf(w io.Writer) bool {
 // 「物理行数 == 条目数」恒成立。转义**只发生在展示层**（人面 / 行式面）；`--json` 面走 selectJSONList、
 // JSON 自带转义 ⇒ 不受影响。发生转义时在 stderr 明示（机器面自校：行数 == 条目数）。
 func renderRows(stdout, stderr io.Writer, tty bool, cols []string, rows [][]string) {
+	// ★ 空集：走 A 形态（stdout 不产生表头 —— 空表的表头会被按行解析的读面当成「一条记录」）。
+	//   非空路径一个字节不动。
+	if len(rows) == 0 {
+		fmt.Fprintln(stderr, emptyResultNotice(""))
+		return
+	}
 	escaped := 0
 	escCols := make([]string, len(cols))
 	for i, c := range cols {
@@ -97,6 +103,40 @@ func renderRows(stdout, stderr io.Writer, tty bool, cols []string, rows [][]stri
 		fmt.Fprintln(stdout, line(r))
 	}
 	fmt.Fprintf(stderr, "共 %d 条\n", len(rows))
+}
+
+// emptyResultNotice —— **空结果 A 形态的唯一口径**（空集与「查询无命中」共用同一句）：
+//
+//	空结果：<条件摘要> · 共 0 条（非错）
+//
+// 为什么要它：`0 条` 此前与「查询没找到」「命令没干活」三者同形（都是空表 + rc=0），
+// 读面分不清 ⇒ 要么反复重试、要么把空当错。这里把「**确凿的空**」钉成一句可机读的话：
+// 前缀 `空结果：` 点名语义、`共 0 条` 给计数、`（非错）` 明说 rc 不是错。
+// 只进 stderr（stdout / `--json` 一个字节都不加 —— 机器面不被提示污染）。
+func emptyResultNotice(cond string) string {
+	if c := strings.TrimSpace(cond); c != "" {
+		return "空结果：" + c + " · 共 0 条（非错）"
+	}
+	return "空结果：未给筛选条件（全量）· 共 0 条（非错）"
+}
+
+// notRunNotice —— **空转**（命令没干活）的唯一口径。它**不是**空结果：rc=8 fail-closed，
+// 免得把「没拿到数据源」装成「真的 0 条」（那种假空会让读面以为查过了）。
+func notRunNotice(cond, why string) string {
+	if c := strings.TrimSpace(cond); c != "" {
+		return "空转：" + c + " · 命令没干活（" + why + "）⇒ rc=8 fail-closed，不装成空结果"
+	}
+	return "空转：命令没干活（" + why + "）⇒ rc=8 fail-closed，不装成空结果"
+}
+
+// renderRowsCond 是 renderRows 的三态版：**空集** ⇒ A 形态（stdout 0 字节 · stderr 一行 · rc 由调用方给 0）；
+// 非空 ⇒ 逐字节走 renderRows（既有输出格式一字不动）。cond 是条件摘要（`--where …` / `--limit …`）。
+func renderRowsCond(stdout, stderr io.Writer, tty bool, cols []string, rows [][]string, cond string) {
+	if len(rows) == 0 {
+		fmt.Fprintln(stderr, emptyResultNotice(cond))
+		return
+	}
+	renderRows(stdout, stderr, tty, cols, rows)
 }
 
 // tsvEscape 把一个单元格收敛成**单物理行**（TSV 安全）：换行 / 制表符 / 回车写成转义序列。

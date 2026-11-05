@@ -11,6 +11,7 @@ import (
 
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/tracectx"
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 )
 
 // resources_pin_http.go —— pin/unpin 的默认动作侧：把主控的锁定意图转发到子端 agent 的 HTTP 接口
@@ -69,12 +70,12 @@ func (c *SubEndPinController) httpClient() *http.Client {
 
 // PinResource 转发 pin 到子端。
 func (c *SubEndPinController) PinResource(host, model string, ttlS int) error {
-	return c.post(host, "/pin", map[string]interface{}{"model": model, "ttl_s": ttlS})
+	return c.post(host, "/pin", map[string]interface{}{"schema": protocol.Schema, "model": model, "ttl_s": ttlS})
 }
 
 // UnpinResource 转发 unpin 到子端。
 func (c *SubEndPinController) UnpinResource(host, model string) error {
-	return c.post(host, "/unpin", map[string]interface{}{"model": model})
+	return c.post(host, "/unpin", map[string]interface{}{"schema": protocol.Schema, "model": model})
 }
 
 // post 发一次 JSON POST 到子端；非 200 或网络错误一律如实返回错误（不吞、不假装成功）。

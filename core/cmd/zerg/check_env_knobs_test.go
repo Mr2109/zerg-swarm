@@ -161,3 +161,98 @@ func TestCheckEnvKnobsGatePort(t *testing.T) {
 		}
 	})
 }
+
+// ── 判据：`_test.go` 里禁裸 `os.Setenv`（假红温床 · task-1793011182751072000）────────────────
+// 病：包内用例直接改进程 env ⇒ 同包后跑的用例读到别人留下的值（或「已被设成空串」的态）——
+// 症状正是「单跑绿、整包跑红、12 路分片并发下更毒」。`t.Setenv` 把「原值 / 原本不存在」记进
+// `t.Cleanup` 随用例精确还原；裸 `os.Setenv` 不还原。
+// 口径（基线只许下调）：`cenkTestenvBaseline` 冻结现状 —— 基线外的件出现裸 `os.Setenv(`
+// ⇒ 红；基线内的件**多于**基线数 ⇒ 红（新加的点必须走 `t.Setenv`）；少于基线 ⇒ 只提示可下调。
+// 不计：注释行；`testdata/`（不是被编译的用例件）。
+func TestTestFilesNoRawOsSetenv(t *testing.T) {
+	needle := "os." + "Setenv(" // 拼接：本件自己不能命中
+	coreDir := filepath.Join("..", "..")
+	got := map[string]int{}
+	scanned := 0
+	err := filepath.Walk(coreDir, func(p string, info os.FileInfo, werr error) error {
+		if werr != nil {
+			return werr
+		}
+		if info.IsDir() {
+			switch info.Name() {
+			case ".git", "vendor", "testdata", "node_modules":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(info.Name(), "_test.go") {
+			return nil
+		}
+		scanned++
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, rerr := filepath.Rel(coreDir, p)
+		if rerr != nil {
+			return rerr
+		}
+		n := 0
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.Contains(line, needle) && !strings.HasPrefix(strings.TrimSpace(line), "//") {
+				n++
+			}
+		}
+		if n > 0 {
+			got[filepath.ToSlash(rel)] = n
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("扫 core/ 失败：%v", err)
+	}
+	if scanned < 50 {
+		t.Fatalf("只扫到 %d 个 _test.go（< 50）—— 分母不对说明本判据没在判（✗ 当绿）", scanned)
+	}
+	for f, n := range got {
+		want, ok := cenkTestenvBaseline[f]
+		if !ok {
+			t.Errorf("%s 有 %d 处裸 os.Setenv（基线外）—— 新写法一律用 t.Setenv（t.Cleanup 自动还原）", f, n)
+			continue
+		}
+		if n > want {
+			t.Errorf("%s 裸 os.Setenv %d 处 > 基线 %d —— 新加的点必须走 t.Setenv", f, n, want)
+		}
+	}
+	for f, want := range cenkTestenvBaseline {
+		if got[f] < want {
+			t.Logf("%s 已降到 %d 处（基线 %d）⇒ 可把基线那一格下调", f, got[f], want)
+		}
+	}
+	t.Logf("扫过 %d 个 _test.go · 裸 os.Setenv 剩 %d 件 / %d 处（基线冻结 · 只许下调）",
+		scanned, len(got), func() int {
+			s := 0
+			for _, n := range got {
+				s += n
+			}
+			return s
+		}())
+}
+
+// cenkTestenvBaseline —— 裸 `os.Setenv` 存量冻结表（件 → 处数）。只许下调，不许新增件。
+// 存量件的共同点：要么在 **没有 `*testing.T` 的 TestMain/init/包级辅助**里（t.Setenv 用不了），
+// 要么要「删掉某个 env」的语义（t.Setenv 只能设不能撤）；改法见各自件里的注释。
+var cenkTestenvBaseline = map[string]int{
+	"cmd/zerg/cli_gate_check_test.go":                 4,
+	"cmd/zerg/cli_gate_run_step_test.go":              1,
+	"cmd/zerg/cli_matrix_test.go":                     1,
+	"cmd/zerg/check_public_tree_selfcheck_test.go":    2,
+	"cmd/zerg/check_wallclock_ratchet_test.go":        1,
+	"cmd/zerg/two_states_gate_mutate_test.go":         1,
+	"cmd/zerg/writeout_probe_test.go":                 4,
+	"internal/api/master_scheduler_test.go":           1,
+	"internal/loopcore/slice_state_isolation_test.go": 1,
+	"internal/policy/slice_state_isolation_test.go":   1,
+	"internal/store/zdb/migrate_test.go":              1,
+	"internal/subtask/plan_cache_statepath_test.go":   1,
+}

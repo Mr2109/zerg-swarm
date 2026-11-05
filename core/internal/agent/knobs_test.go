@@ -44,6 +44,9 @@ var nonKnobConsts = map[string]bool{
 	// gateway：模型名/状态枚举/状态文件名/序列化版本常量（非旋钮）
 	"ds4ModelName": true, "ds4NotLoaded": true, "ds4Idle": true, "ds4Busy": true,
 	"prefixCacheStateFile": true, "persistedPrefixCacheVersion": true,
+	// gateway：模型能力证据枚举（modelEvidence 的 iota 档位 —— 「这台有没有这个模型」的
+	// 判级档；改档位＝改判级语义，不涉及运行调节）
+	"evUnknown": true, "evAbsent": true, "evDeclared": true, "evResident": true,
 }
 
 // knobNameRegistered — 旋钮名以 `<面>.<常量名>` 形态登记 ⇒ 后缀匹配常量名。

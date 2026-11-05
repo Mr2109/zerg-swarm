@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/tracectx"
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/version"
 )
@@ -694,6 +696,16 @@ func forwardToNodeTimeout(token string, node config.FleetNode, path string, body
 // forwardToNodeMethod —— 同 forwardToNodeTimeout，但**方法可选**（GAP-20261018-15 的孵化期
 // 只读探测要 GET 子端 `/eggs`：只读面全是 GET，拿 POST 打会 405）。
 func forwardToNodeMethod(token string, node config.FleetNode, method, path string, body []byte, timeout time.Duration) (int, []byte, error) {
+	// 请求信封：主控 → 子端/茧 的控制面消息**一律带协议号** —— 这是出站的**唯一**汇聚点
+	// （forwardToNode / forwardToNodeTimeout 都委托到这里），所以只在这里盖一次章。
+	// 只加不改：有体 ⇒ 补首个 `schema` 键；无体（如 /unload 全卸）⇒ 补一条只有协议号的体，
+	// 参数语义不变（旧 handler 读不到 models 仍是「卸全部」）。
+	if method == http.MethodPost || method == http.MethodPut || method == http.MethodPatch {
+		body = protocol.StampJSON(body)
+		if len(bytes.TrimSpace(body)) == 0 {
+			body = []byte(`{"schema":"` + protocol.Schema + `"}`)
+		}
+	}
 	url := fmt.Sprintf("http://%s:%d%s", node.Host, node.Port, path)
 	var reader io.Reader
 	if body != nil {
@@ -719,6 +731,18 @@ func forwardToNodeMethod(token string, node config.FleetNode, method, path strin
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return 0, nil, err
+	}
+	// 响应信封同样校验：2xx 的正常回执必须自报协议号；缺 / 主号不兼容 ⇒ 这条回执**不成立**
+	// （✗ 当成正常结果解 —— 那正是本单要挡的「错解析」）。
+	// 只在 2xx 上判：4xx/5xx 本身就是失败回执，把它改写成协议错会掩盖真实故障。
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 && len(bytes.TrimSpace(respBody)) > 0 {
+		if _, perr := protocol.ValidateEnvelope(respBody); perr != nil {
+			var inc *protocol.Incompatible
+			if errors.As(perr, &inc) {
+				log.Printf("[api] forward %s: %s", path, inc.LogLine())
+			}
+			return resp.StatusCode, respBody, fmt.Errorf("子端 %s:%d%s 响应协议不兼容: %w", node.Host, node.Port, path, perr)
+		}
 	}
 	return resp.StatusCode, respBody, nil
 }

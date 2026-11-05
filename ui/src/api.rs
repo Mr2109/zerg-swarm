@@ -1322,6 +1322,24 @@ pub fn fetch_chat_session_async(session_id: String) -> SharedResult<Value> {
     out
 }
 
+/// 压缩边界快照（只读——对话里的「已压缩 N 条」分隔条用）
+///
+/// 端点是既有的 `GET /api/chat/sessions/{id}/compact-log`（压缩审计面，一行一压）：
+/// 字段 `summary_row_id`（摘要行在 messages 里的 id）、`dropped_ids`（被压掉的消息 id）、
+/// `pre_message_count` / `post_message_count`、`status`、`reason`。
+/// 与 `GET /api/chat/sessions/{id}` 返回的 messages[].id 同源，所以纯渲染侧对位，
+/// **不新增任何后端字段、不改协议**。
+/// 读不到（老后端无此端点 / 网络错）⇒ Err，调用方静默忽略：分隔条不出现，其余渲染不变。
+pub fn fetch_chat_compact_log_async(session_id: String) -> SharedResult<Value> {
+    let out: SharedResult<Value> = Arc::new(Mutex::new(None));
+    let out2 = out.clone();
+    runtime().spawn(async move {
+        let res = sync_get_public(&format!("/api/chat/sessions/{}/compact-log", session_id)).await;
+        *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+    });
+    out
+}
+
 /// 删会话（异步）
 pub fn delete_chat_session_async(session_id: String) -> SharedResult<bool> {
     let out: SharedResult<bool> = Arc::new(Mutex::new(None));

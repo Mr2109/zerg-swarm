@@ -22,10 +22,17 @@ func cmdtable_ai() []*command {
 			//   逐字」两处真源不一致 ⇒ rc=2）。P2 随动批实测撞出来的三门红。
 			//   ★ 另：本块的注释里**不许**出现 `usage` 加冒号那个原串 —— 两个解析器都取块内
 			//   **第一处**该串，注释会抢先命中而把用法串读成空。
-			usage:  "zerg ai chat <提示> | --stdin-json <串> | --batch <req.jsonl|-> [--model 名] [--stats] [--json <字段>]",
-			args:   []string{"提示（与 --stdin-json / --batch 三选一）"},
-			arity:  "any",
-			fields: aiChatFields,
+			// ★ `--timeout`（2026-11-05 · 本单）：**整趟**预算（单发 = 这一条，批量 = 整批）。
+			//   批量档到点后剩下的条目不再发请求，但照样逐条出一行「未跑」⇒ 退码非 0。
+			//   为什么必须挂在命令上而不是只靠 `cocoon exec --timeout`：外层的超时杀的是
+			//   **整个子进程**（rc=124），命令自己收得住才能给出「哪几条没跑」这个读数。
+			usage: "zerg ai chat <提示> | --stdin-json <串> | --batch <req.jsonl|-> [--model 名] [--timeout <时长>] [--stats] [--json <字段>]",
+			args:  []string{"提示（与 --stdin-json / --batch 三选一）"},
+			// ★ `--timeout` 同时是全局墙钟旗标（两枚钟赛跑）：给一段宽限，让命令自己的
+			//   预算先到点、逐条打出「未跑」再退 1；否则墙钟先到只剩 rc=11 + items:[]。
+			wallclockSlack: aiChatWallclockSlack,
+			arity:          "any",
+			fields:         aiChatFields,
 			endpoint: "本机：$ZERG_AI_SOCKET（unix，断网档首选）或 $ZERG_AI_BASE（回环 TCP）" +
 				"→ 宿主 broker → 真上游（模型现读 env / broker /health）",
 			run: cmdAIChat,

@@ -29,7 +29,7 @@ func cmdtable_web() []*command {
 		{
 			path:    []string{"web", "engines"},
 			kind:    "WebEngines",
-			summary: "看搜索引擎名册与健康（真源 `/config` · `--categories` 列 32 个分类闭集）",
+			summary: "看可用的搜索引擎清单与健康状况（以 `/config` 为准 · `--categories` 列出 32 个分类，取值只在这 32 个之内）",
 			usage:   "zerg web engines [--category <分类>] [--categories] [--json <字段>]",
 			arity:   "none",
 			args:    []string{"筛选：`--category C` 只看该分类 · `--categories` 只列 32 个分类闭集（不碰网络）"},

@@ -317,6 +317,8 @@ func TestCheckManifestFreshnessTwoCriteriaTruthRetired(t *testing.T) {
 	//   ★ 真源 py 退役容忍（2026-10-07 公开面退 10 件批 · 同族 `mfpTestFixture` 口径）：真源 py 退役
 	//   （不在盘）∧ 其 Go 半在盘 ⇒ 本片无「py 在盘」正控对象，如实跳过本片（①② 已覆退役态/真消失态）；
 	//   两半皆缺（真消失）已由 ② 的成对负控兜住。
+	// （误报销案 · 2026-11-05）这里的 return 属**允许跳过**：前提（真源 py 在盘）已用现读证明不存在；
+	// 且「两半皆缺（真消失）」已由上一句 t.Fatalf 兜住 ⇒ 缺件照红，不是「缺件即绿」。
 	truthPy := filepath.Join(src, "scripts", "gates", "check-manifest-freshness.py")
 	if !cmfFileExists(truthPy) {
 		if !cmfFileExists(filepath.Join(src, "core", "cmd", "zerg", "check_manifest_freshness.go")) {

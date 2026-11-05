@@ -9,6 +9,18 @@ package main
 // 纪律：本文件只放**命令表条目**（path/kind/summary/usage/fields/run…），不放实现逻辑。
 func cmdtable_fs() []*command {
 	return []*command{
+		// patch 族（GAP-20261103-01：给对话补上「造补丁」这一步）。
+		// 并入 fs 族表而不新开族 —— 族件按「函数名 == 文件名」解析，新开族要新建 cmdtable_patch.go。
+		{
+			path:    []string{"patch", "build"},
+			kind:    "Patch",
+			summary: "造一份补丁文件：给「原文片段＋替换片段」，供 `fs write --replace` 直接用（原文片段在目标件里必须恰好出现 1 次，否则不生成）",
+			usage:   "zerg patch build --file <仓内相对路径> [--anchor-file <锚点件>] [--anchor-text <锚点文本>] [--new-file <新片段件>] [--new-text <新片段文本>] [--out <输出件>] [--dry-run] [--yes]",
+			arity:   "none",
+			args:    []string{},
+			run:     cmdPatchBuild,
+		},
+
 		// ---- F37（2026-10-15）：`fs` 族（乙档 · 用户已拍 · 族名照账面 want 逐字）----------------
 		// ★ 本笔**只接 `fs unprotected` 一条**（`hidden-faces` 半归 F44 ⇒ ✗ 不碰 `family_fs.go`）。
 		// 族名与子动作名照账面三条 want 原文（`GAP-20260927-223`/`-224`/`-225` 的 ③ 长线逐字写
@@ -24,7 +36,7 @@ func cmdtable_fs() []*command {
 		{
 			path:    []string{"fs", "unprotected"},
 			kind:    "FsUnprotected",
-			summary: "列没纳管的文件：盘上有、版本面无、也没被忽略（未跟踪）· 只读 · 体量降序取前 50（全仓扫 · 排除 `bin`/`dist`/`.git`）· 退码 0 无件 / 1 有件（逐件点名）/ 2 不给结论",
+			summary: "列没人管（未纳入版本管理）的文件：盘上有、版本库里没有、也没被忽略 · 只读 · 按体积从大到小取前 50（扫全仓，跳过 `bin`/`dist`/`.git`）· 退码 0 = 没有这类件 / 1 = 有（逐件点名）/ 2 = 拿不到结论",
 			usage:   "zerg fs unprotected [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（不收位置参数 —— 仓根取现读工作树：「盘 ⟷ 版本面的差」是**本仓**的读数 · ✗ 不开 `--root`）"},
@@ -42,24 +54,37 @@ func cmdtable_fs() []*command {
 		{
 			path:    []string{"fs", "read"},
 			kind:    "FsRead",
-			summary: "读文件：看看这个文件的内容（仓根相对 · 只读 · 人面出带行号文本）· `--json` 五格固定（path/content/total_lines/offset/limit）· 不写盘 · 件不存在 ⇒ 2（不冒充空件）",
+			summary: "读文件：看看这个文件的内容（只读 · 人面出带行号文本）· 允许根与写面**同一套**（仓根 ＋ 状态目录 ＋ 追加根 ＋ 兄弟仓）· 系统目录与 `..` 穿越仍拒 · `--json` 五格固定（path/content/total_lines/offset/limit）· 不写盘 · 件不存在 ⇒ 2（不冒充空件）",
 			usage:   "zerg fs read <件> [--offset N] [--limit N] [--allow-sibling-repo <名>] [--json <字段>]",
 			arity:   "any",
-			args:    []string{"件（仓根相对路径；绝对路径只收**仓内**的 —— 出仓 ⇒ 2；给 `--allow-sibling-repo <名>` 时改按**兄弟仓根**解析 · 闭集只认登记过的兄弟仓名）", "窗口：`--offset N` 起始行（1 起 · 缺省 1）· `--limit N` 取几行（缺省 0 = 到件尾）"},
+			args:    []string{"件（仓根相对路径 · 也收**允许根内**的绝对路径：状态目录 / 追加根 / 兄弟仓；仓外 ⇒ 2；给 `--allow-sibling-repo <名>` 时改按**兄弟仓根**解析 · 闭集只认登记过的兄弟仓名）", "仓外允许根（与 `fs write` 同一套 · 同一个 `fsAllowedRoots`）：状态目录 `~/.zerg/state` ＋ `ZERG_FS_WRITE_EXTRA_ROOTS`（兼容旧名 `ZERG_FS_EXTRA_ROOTS`）· 系统目录 `/etc` `/usr` `/System` … 与 `..` 穿越**仍拒**（拒读判词与拒写同口径）", "窗口：`--offset N` 起始行（1 起 · 缺省 1）· `--limit N` 取几行（缺省 0 = 到件尾）"},
 			fields:  fsReadFields,
 			run:     cmdFSRead,
 		},
 		{
 			path:    []string{"fs", "write"},
 			kind:    "FsWrite",
-			summary: "写文件：存文件或追加本仓一件（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 先落审计 `edit_audit.jsonl`）· 禁绝对路径出仓 · 禁符号链接 · 父目录不存在 ⇒ 2（不自建）· `--replace <补丁件>` 定点替换（每格 `old` 恰好命中 1 次才改）· `--allow-sibling-repo <名>` 显式开闸写登记过的兄弟仓（缺省 fail-closed）",
-			usage:   "zerg fs write <件> [--content <文本> | --content-stdin | --replace <补丁件>] [--append] [--by <谁>] [--allow-sibling-repo <名>] [--json <字段>] [--dry-run | --yes]",
+			summary: "写文件：存文件或追加一件（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 先落审计 `edit_audit.jsonl`）· 允许根与读面**同一套**（仓根 ＋ 状态目录 ＋ 追加根 ＋ 兄弟仓）· 父目录不存在 ⇒ **自动建** · 禁符号链接 · `--replace <补丁件>` 定点替换（每格 `old` 恰好命中 1 次才改）· `--allow-sibling-repo <名>` 显式开闸写登记过的兄弟仓（缺省 fail-closed）· 子代理正门 `--by subagent:<id>`（须派单方注入 `ZERG_SUBAGENT_SESSION` · 审计行带 `actor`/`session`）",
+			usage:   "zerg fs write <件> [--content <文本> | --content-file <仓外件> | --content-stdin | --replace <补丁件>] [--create] [--append] [--by <谁>|subagent:<子代理 id>] [--allow-sibling-repo <名>] [--json <字段>] [--dry-run | --yes]",
 			arity:   "any",
-			args:    []string{"件（仓根相对路径 · 父目录必须**已存在**；给 `--allow-sibling-repo <名>` 时改按**兄弟仓根**解析 · 闭集只认登记过的兄弟仓名）", "内容来源：`--content <文本>` / `--content-stdin` / `--replace <补丁件>`（**三选一**；补丁件 = `[{\"old\":…,\"new\":…}]` · 每格 `old` 恰好命中 1 次 · 与 `dev edit --replace` 同形 · 走它**不必先读全文**）"},
+			args:    []string{"件（仓根相对路径 · 也收**允许根内**的绝对路径：状态目录 / 追加根 / 兄弟仓；给 `--allow-sibling-repo <名>` 时改按**兄弟仓根**解析 · 闭集只认登记过的兄弟仓名）", "仓外允许根：状态目录 `~/.zerg/state` ＋ `ZERG_FS_WRITE_EXTRA_ROOTS`（兼容旧名 `ZERG_FS_EXTRA_ROOTS`）· 系统目录 `/etc` `/usr` `/System` … 与 `..` 穿越**仍拒** · 拒执判词点名落点与全部允许根", "自动建目录：目标父链不存在 ⇒ `os.MkdirAll`（仅目标父链 · 0o755）· 建之前父链真实形态必须已在允许根内 —— ✗ 不因建目录放宽任何一条根判据", "内容来源：`--content <文本>` / `--content-stdin` / `--replace <补丁件>`（**三选一**；补丁件 = `[{\"old\":…,\"new\":…}]` · 每格 `old` 恰好命中 1 次 · 与 `dev edit --replace` 同形 · 走它**不必先读全文**）", "子代理正门（`GAP-20261105-02`）：`--by subagent:<子代理 id>` ＋ 环境变量 `ZERG_SUBAGENT_SESSION`（派单方注入）⇒ 放行**同一条**写路径，并把 `actor`（id 段）/`session`（该 env）落进 `fs_file_written` 审计行；缺 session ⇒ 2 且**点名**该变量；允许根 / 系统目录 / `..` 穿越**一条不放宽**"},
 			fields:  fsWriteFields,
 			danger:  &dangerSpec{dangerD2, "件路径（仓根相对）", "写/追加**本仓工作树内**的一件（同目录临时件 + rename 原子写 · 写后读回对拍 · 不等即按前态写回）；审计先落 `<状态目录>/edit_audit.jsonl`（事件 `fs_file_written`）—— 可逆：按该审计行的 `fs_before_sha256` 恢复（件原本不在 ⇒ 删件）", "缺口 `GAP-20261017-10`（P0）· 同族 D2 写面先例 `script inventory sync`（--dry-run 零副作用 · 缺 --yes fail-closed · 写面进审计）", false, dangerScopeRepo},
 			opened:  true,
 			run:     cmdFSWrite,
+		},
+		// ---- 2026-11-05：写面 **session 回执** 的只读对账口 -------------------------------------
+		// 两条写面（`fs write` / `dev edit`）都往 `edit_audit.jsonl` 落既有格式的一行；本命令只读，
+		// 按 session 把两种事件归一化后逐件现算盘上 sha256 对账（**不新造审计格式** · **不写任何东西**）。
+		// 三态退码：无记录 0（空表）· 全对得上 0 · 有对不上 1（逐件点名）。
+		{
+			path:    []string{"fs", "receipt"},
+			kind:    "FsReceipt",
+			summary: "核对写操作回执（只读）：按会话列出 `fs write` 与 `dev edit` 的每一笔写，逐件重算盘上 sha256 与审计里记的写入值比对 · 退码 0 = 无记录或全对得上 / 1 = 有对不上的（逐件点名）/ 8 = 审计读不了",
+			usage:   "zerg fs receipt --session <id>",
+			arity:   "none",
+			args:    []string{"（不收位置参数 —— 只按 `--session` 筛；session 来自 `ZERG_CHAT_SESSION` / 子代理正门 `ZERG_SUBAGENT_SESSION`）", "同一件被写过多次时，只有**最后一次写**对盘上现算（更早的标 `verdict=superseded`）—— 否则同件写两次必然误报"},
+			run:     cmdFSReceipt,
 		},
 		{
 			path:    []string{"fs", "run"},

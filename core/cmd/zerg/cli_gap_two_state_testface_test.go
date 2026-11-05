@@ -7,7 +7,7 @@
 //
 //	① 正控：测试件面 `cmd=` + 等价读数标注 ⇒ 0 且真改态、`solved_evidence` 落测试件面三格
 //	② 负控①：测试件面 `cmd=` **缺**等价读数标注 ⇒ 2 · 真源 sha 与审计零动 · 仍 仍缺
-//	③ 负控②：非 `zerg`、非测试件面命令（`ls -l`）⇒ 2 · 零动
+//	③ 负控②：非 `zerg`、非测试件面、非只读取证命令（`cat`）⇒ 2 · 零动
 //	④ 旁证：`zerg` 正门命令（无需标注）⇒ 0（回归 · 行为一字不动）
 package main_test
 
@@ -64,9 +64,9 @@ func TestGapTwoStateTestFace(t *testing.T) {
 		t.Errorf("负控①：state 要仍 仍缺，得到 %v", r["state"])
 	}
 
-	// ③ 负控②：非 `zerg`、非测试件面命令（`ls -l`）—— 带标注也拒 ⇒ 2 · 零动。
-	brBad := "cmd=ls -l · rc=1 · reading=测试件面" + mark + " 改前 FAIL"
-	arBad := "cmd=ls -l · rc=0 · reading=测试件面" + mark + " 改后 PASS"
+	// ③ 负控②：非 `zerg`、非测试件面、非只读取证命令（`cat`）—— 带标注也拒 ⇒ 2 · 零动。
+	brBad := "cmd=cat -n go.mod · rc=1 · reading=测试件面" + mark + " 改前 FAIL"
+	arBad := "cmd=cat -n go.mod · rc=0 · reading=测试件面" + mark + " 改后 PASS"
 	if rc, _, errb := gapRun(t, "gap", "set-state", id2, "--state", "已解", "--solved-kind", "销案",
 		"--before-read", brBad, "--after-read", arBad, "--evidence", "非测试件面", "--yes"); rc != 2 {
 		t.Errorf("负控②（非 zerg 非测试件面）⇒ 2，得到 %d · %q", rc, errb)

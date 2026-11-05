@@ -15,10 +15,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -644,7 +648,10 @@ func TestCheckNewfileRegistryShGatesFace(t *testing.T) {
 func TestGnrRefParity(t *testing.T) {
 	man := os.Getenv("GNR_MANIFEST")
 	if man == "" {
-		t.Skip("GNR_MANIFEST 未设 ⇒ 跳过对拍（由仓外驱动注入）")
+		// ★ 前提不存在（2026-11-05 空转治理）：本件对拍样本由**仓外驱动**注入，仓内无默认清单、
+		//   也不许自带（自带即自己对自己）。取不到 ⇒ 显式拒绝并点名证据，✗ 不得静默 PASS。
+		//   缺口账：GAP 已记「py 侧逐字节对拍在本仓恒不可自给 ⇒ 证据链永久降级为 Go 内侧三源对拍」。
+		t.Skipf("前提不存在：环境变量 GNR_MANIFEST 未设，仓内无默认样本清单（对拍样本须由仓外驱动注入）⇒ 本格无两侧可比，拒绝出结论")
 	}
 	raw, err := os.ReadFile(man)
 	if err != nil {
@@ -663,17 +670,39 @@ func TestGnrRefParity(t *testing.T) {
 	if len(cases) == 0 {
 		t.Fatal("清单为空 ⇒ 假绿")
 	}
+	// ★ 退化样本拦截（2026-11-05）：每条须带 rc 与至少一面正文，否则该格「比了个空」也算过。
+	for i, c := range cases {
+		if strings.TrimSpace(c.Name) == "" {
+			t.Fatalf("清单第 %d 条无 name ⇒ 红明细点不了名", i)
+		}
+		if c.RC == "" {
+			t.Fatalf("[%s] 清单缺 rc ⇒ 该格只比正文不比退码（样本退化）", c.Name)
+		}
+		if c.Out == "" && c.Err == "" {
+			t.Fatalf("[%s] 清单既无 out 也无 err ⇒ 该格无两侧可比（样本退化）", c.Name)
+		}
+	}
+	nonEmpty := 0
 	for _, c := range cases {
 		var out, errb bytes.Buffer
 		rc := checkNewfileRegistryGateMain(&out, &errb, c.Argv)
-		if want, e := os.ReadFile(c.Out); e != nil {
-			t.Errorf("[%s] 读期望 stdout 失败：%v", c.Name, e)
-		} else if !bytes.Equal(out.Bytes(), want) {
-			t.Errorf("[%s] stdout 与 py 不一致：\n--- go ---\n%s\n--- py ---\n%s", c.Name, out.String(), string(want))
+		if c.Out != "" {
+			if want, e := os.ReadFile(c.Out); e != nil {
+				t.Errorf("[%s] 读期望 stdout 失败：%v", c.Name, e)
+			} else if len(want) == 0 {
+				t.Errorf("[%s] 期望 stdout 是 0 字节空件 ⇒ 该格「空 == 空」不算比过", c.Name)
+			} else {
+				nonEmpty++
+				if !bytes.Equal(out.Bytes(), want) {
+					t.Errorf("[%s] stdout 与 py 不一致：\n--- go ---\n%s\n--- py ---\n%s", c.Name, out.String(), string(want))
+				}
+			}
 		}
 		if c.Err != "" {
 			if want, e := os.ReadFile(c.Err); e != nil {
 				t.Errorf("[%s] 读期望 stderr 失败：%v", c.Name, e)
+			} else if len(want) == 0 {
+				t.Errorf("[%s] 期望 stderr 是 0 字节空件 ⇒ 该格「空 == 空」不算比过", c.Name)
 			} else if !bytes.Equal(errb.Bytes(), want) {
 				t.Errorf("[%s] stderr 与 py 不一致：\n--- go ---\n%s\n--- py ---\n%s", c.Name, errb.String(), string(want))
 			}
@@ -681,6 +710,9 @@ func TestGnrRefParity(t *testing.T) {
 		if c.RC != "" && strconv.Itoa(rc) != c.RC {
 			t.Errorf("[%s] 退码与 py 不一致：go=%d py=%s", c.Name, rc, c.RC)
 		}
+	}
+	if nonEmpty == 0 {
+		t.Fatalf("清单 %d 条里没有一条带非空期望 stdout ⇒ 样本退化（全是空件对空件）", len(cases))
 	}
 }
 
@@ -1027,8 +1059,9 @@ func TestGnrHelpParityWithPy(t *testing.T) {
 	// ── ③ py 在场：现跑三面逐字对拍 ─────────────────────────────────────
 	pyExe := gnrTHelpPython()
 	if pyExe == "" {
-		t.Log("无 /usr/bin/python3 ⇒ 只走钉 sha256 的退路（py 正文漂移需靠重生成正门刷 gnrHelpPySha256 才可见）")
-		return
+		// ★ 空绿治理（2026-11-05）：原为 Logf+return ⇒ 对侧取不到却打 PASS。
+		// 无 py 解释器 ⇒ 逐字对拍这一格**前提不存在**，改 Skipf（Go 侧 sha/字节已真比过，未放松）。
+		t.Skipf("前提不存在：无 /usr/bin/python3 ⇒ py 侧三面现跑取不到（Go 侧 sha256/字节数已真比）")
 	}
 	pyFile := filepath.Join(gnrRepoRootForTest(t), gnrSelfRel)
 	gnrHelpParityOrRetired(t, pyExe, pyFile)
@@ -1078,4 +1111,599 @@ func gnrHelpParityOrRetired(t *testing.T, pyExe, pyFile string) {
 		t.Fatalf("未知旗标 usage 对拍失败：\n-- go rc=%d out=%q err=%q\n-- py rc=%d out=%q err=%q",
 			rc, gout, gerr, prc, pout, perr)
 	}
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ④′ 帮助面 ⇄ 解析器 ⇄ 现跑行为 —— 三源往返对拍（空转治理 · 2026-11-05）
+//
+// 为什么另起一格：`TestGnrHelpParityWithPy` 的对侧是**退役 py 件**（不在盘）⇒ 现只剩 SKIP；
+// 而 `gnrHelpGoSha256 == gnrHelpPySha256` 是两个同值字面量自比（恒真 · 证不了 py 语义）。
+// 于是「help 声明了哪些旗标」与「入口到底认哪些旗标」这两件事**从没被比过**：
+// 把解析器里一条 `case a == "--x"` 删掉，整族用例照绿（-overlay 实测 · 见任务交付）。
+// 本格把三侧接上，任一侧取不到即 Fatal（✗ 不 Skip、✗ 不空比）：
+//
+//	A 面（人读面）：现跑 `-h` 的 stdout —— 用户真正看到的帮助正文
+//	B 面（源码面）：go/ast 解析 check_newfile_registry.go 入口 argv switch 的 case 条件
+//	C 面（行为面）：黑盒探针 —— 每旗标配一个**必然未识别**的哨兵，未识别列表必须**恰好**只有哨兵
+//	                （旗标若不被解析器认，它自己也会被列进去 ⇒ 当场点名）
+//
+// 断言：① 样本下界 |A|、|B| ≥ 12 且各含 ≥3 吃值 / ≥3 裸旗标（防「两侧都空也相等」）；
+//      ② A ⇄ B 双向（名字集 + 是否吃值）；
+//      ③ C 覆盖 A 全员并逐条认（含 `--x=V` 形与「缺值必点名」两格 · 证明值真被读）；
+//      ④ 负控：帮助正文删一条 ⇒ 比较器必点名；合成源码多一条幽灵 ⇒ 必点名。
+// ═════════════════════════════════════════════════════════════════════════════
+
+// gnrFlagSpec —— 单条旗标声明（名字 + 是否吃一个值）。
+type gnrFlagSpec struct {
+	Name       string
+	TakesValue bool
+}
+
+// gnrIsMetavar —— argparse 元变量形态（首字母大写 · 其余大写/数字/下划线）。
+func gnrIsMetavar(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		ok := (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
+		if !ok {
+			return false
+		}
+		if i == 0 && (r < 'A' || r > 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+// gnrHelpFlagSpecs —— A 面：从现读帮助正文的 `optional arguments:` 段抽旗标表。
+// 取不到（段不在 / 一行两义 / 0 条）⇒ 返回 error（调用方 Fatal · ✗ 空集当相等）。
+func gnrHelpFlagSpecs(helpText string) (map[string]gnrFlagSpec, error) {
+	out := map[string]gnrFlagSpec{}
+	inSec := false
+	for i, line := range strings.Split(helpText, "\n") {
+		tr := strings.TrimSpace(line)
+		if tr == "optional arguments:" {
+			inSec = true
+			continue
+		}
+		if !inSec || tr == "" {
+			continue
+		}
+		// 只认 2 格缩进的「旗标声明行」；24 格缩进的折行说明、usage 折算行一律不看
+		if len(line)-len(strings.TrimLeft(line, " ")) != 2 {
+			continue
+		}
+		t := strings.TrimLeft(line, " ")
+		if strings.HasPrefix(t, "-h,") {
+			t = strings.TrimSpace(strings.TrimPrefix(t, "-h,"))
+		}
+		if !strings.HasPrefix(t, "--") {
+			continue
+		}
+		name := strings.Fields(t)[0]
+		rest := strings.TrimPrefix(t, name)
+		var takes bool
+		if strings.HasPrefix(rest, "  ") {
+			takes = false // 两格以上 ⇒ 后面直接是说明文字
+		} else {
+			fs := strings.Fields(rest)
+			if len(fs) == 0 || !gnrIsMetavar(fs[0]) {
+				return nil, fmt.Errorf("帮助面第 %d 行 %q：旗标 %s 后既无两格分隔也无大写元变量 ⇒ arity 取不到", i+1, line, name)
+			}
+			takes = true
+		}
+		if prev, dup := out[name]; dup && prev.TakesValue != takes {
+			return nil, fmt.Errorf("帮助面第 %d 行：旗标 %s 的 arity 前后矛盾", i+1, name)
+		}
+		out[name] = gnrFlagSpec{Name: name, TakesValue: takes}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("帮助面 optional arguments 段里 0 个旗标 ⇒ 样本为 0")
+	}
+	return out, nil
+}
+
+// gnrFlagNamesInCond —— 从 case 条件表达式里抽旗标名：
+//
+//	`a == "--x"` ⇒ {--x} · `a == "-h" || a == "--help"` ⇒ {-h, --help}
+//	`strings.HasPrefix(a, "--x=")` ⇒ {--x}
+func gnrFlagNamesInCond(e ast.Expr) []string {
+	switch x := e.(type) {
+	case *ast.BinaryExpr:
+		switch x.Op {
+		case token.LOR:
+			return append(gnrFlagNamesInCond(x.X), gnrFlagNamesInCond(x.Y)...)
+		case token.EQL:
+			id, ok1 := x.X.(*ast.Ident)
+			lit, ok2 := x.Y.(*ast.BasicLit)
+			if ok1 && ok2 && id.Name == "a" && lit.Kind == token.STRING {
+				if s, err := strconv.Unquote(lit.Value); err == nil && strings.HasPrefix(s, "-") && s != "-" {
+					return []string{s}
+				}
+			}
+		}
+	case *ast.CallExpr:
+		sel, ok1 := x.Fun.(*ast.SelectorExpr)
+		if !ok1 || sel.Sel.Name != "HasPrefix" || len(x.Args) != 2 {
+			return nil
+		}
+		id, ok2 := sel.X.(*ast.Ident)
+		lit, ok3 := x.Args[1].(*ast.BasicLit)
+		if ok2 && ok3 && id.Name == "strings" && lit.Kind == token.STRING {
+			if s, err := strconv.Unquote(lit.Value); err == nil && strings.HasPrefix(s, "--") && strings.HasSuffix(s, "=") {
+				return []string{strings.TrimSuffix(s, "=")}
+			}
+		}
+	}
+	return nil
+}
+
+// gnrCaseCallsNeed —— 该 case 体里是否调了 `need(...)`（⇒ 该旗标吃一个值）。
+func gnrCaseCallsNeed(body []ast.Stmt) bool {
+	found := false
+	for _, st := range body {
+		ast.Inspect(st, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "need" {
+					found = true
+				}
+			}
+			return true
+		})
+	}
+	return found
+}
+
+// gnrParserFlagSpecs —— B 面：从生产源码 AST 抽入口 argv switch 认的旗标表。
+// 源码不在 / 解析失败 / 找不到入口 / 找不到 switch / 0 个 case ⇒ error（调用方 Fatal）。
+func gnrParserFlagSpecs(srcPath string) (map[string]gnrFlagSpec, error) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, srcPath, nil, 0)
+	if err != nil {
+		return nil, fmt.Errorf("go/ast 解析 %s 失败：%w", srcPath, err)
+	}
+	var fn *ast.FuncDecl
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == "checkNewfileRegistryGateMain" {
+			fn = fd
+			break
+		}
+	}
+	if fn == nil {
+		return nil, fmt.Errorf("%s 里找不到入口 checkNewfileRegistryGateMain ⇒ 取不到源码面", srcPath)
+	}
+	var sw *ast.SwitchStmt
+	ast.Inspect(fn, func(n ast.Node) bool {
+		if s, ok := n.(*ast.SwitchStmt); ok && s.Tag == nil && sw == nil {
+			sw = s
+		}
+		return true
+	})
+	if sw == nil {
+		return nil, errors.New("入口里找不到无标签 switch（argv 解析器形态已变）⇒ 取不到源码面")
+	}
+	out := map[string]gnrFlagSpec{}
+	cases := 0
+	for _, st := range sw.Body.List {
+		cc, ok := st.(*ast.CaseClause)
+		if !ok || cc.List == nil {
+			continue
+		}
+		cases++
+		takes := gnrCaseCallsNeed(cc.Body)
+		var names []string
+		for _, e := range cc.List {
+			names = append(names, gnrFlagNamesInCond(e)...)
+		}
+		for _, nm := range names {
+			spec := out[nm]
+			spec.Name = nm
+			if takes {
+				spec.TakesValue = true
+			}
+			out[nm] = spec
+		}
+	}
+	if cases == 0 {
+		return nil, errors.New("argv switch 里 0 个 case ⇒ 样本为 0")
+	}
+	return out, nil
+}
+
+// gnrFlagDiff —— 两侧对差（onlyA = 只在 a 有；arity = 两侧都吃/都不吃不一致）。
+func gnrFlagDiff(a, b map[string]gnrFlagSpec) (onlyA, onlyB, arityMismatch []string) {
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok {
+			onlyA = append(onlyA, k)
+			continue
+		}
+		if va.TakesValue != vb.TakesValue {
+			arityMismatch = append(arityMismatch, k)
+		}
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			onlyB = append(onlyB, k)
+		}
+	}
+	sort.Strings(onlyA)
+	sort.Strings(onlyB)
+	sort.Strings(arityMismatch)
+	return
+}
+
+// gnrUnrecList —— 从 stderr 取 `unrecognized arguments:` 后的名单（无该行 ⇒ 空串）。
+func gnrUnrecList(stderr string) string {
+	const mark = "unrecognized arguments: "
+	for _, ln := range strings.Split(stderr, "\n") {
+		if i := strings.Index(ln, mark); i >= 0 {
+			return strings.TrimSpace(ln[i+len(mark):])
+		}
+	}
+	return ""
+}
+
+// TestGnrHelpFlagsParityThreeWay —— ④′ 验收（定向：-run '^TestGnrHelpFlagsParityThreeWay$'）。
+// ★ 无 Skip 路径：三侧任一取不到 / 样本低于下界 ⇒ Fatal（fail-closed）。
+// ★ 哑化负控（本格自带 · 恒跑）：帮助正文删一条 ⇒ 比较器必点名；合成源码多一条幽灵 ⇒ 必点名。
+func TestGnrHelpFlagsParityThreeWay(t *testing.T) {
+	const minFlags = 12
+
+	// ── A 面：现跑 -h 的 stdout ────────────────────────────────────────────
+	rcH, helpText, errH := gnrRunT(t, "-h")
+	if rcH != 0 || errH != "" {
+		t.Fatalf("A 面取不到：Go -h rc=%d stderr=%q", rcH, errH)
+	}
+	if strings.TrimSpace(helpText) == "" {
+		t.Fatal("A 面取不到：帮助正文为空 ⇒ 空转（✗ 允许空集与空集相等）")
+	}
+	helpFlags, err := gnrHelpFlagSpecs(helpText)
+	if err != nil {
+		t.Fatalf("A 面取不到：%v", err)
+	}
+
+	// ── B 面：生产源码 AST ────────────────────────────────────────────────
+	src := filepath.Join(gnrRepoRootForTest(t), "core", "cmd", "zerg", "check_newfile_registry.go")
+	if _, err := os.Stat(src); err != nil {
+		t.Fatalf("B 面取不到（生产源码不在盘 · fail-closed）：%v", err)
+	}
+	parserFlags, err := gnrParserFlagSpecs(src)
+	if err != nil {
+		t.Fatalf("B 面取不到：%v", err)
+	}
+	if _, ok := parserFlags["-h"]; !ok {
+		t.Fatalf("B 面缺短旗标 -h（解析器已不认 `-h`）")
+	}
+	delete(parserFlags, "-h") // 短旗标只做上格存在性断言，长旗标集两侧同格比
+
+	// ── ① 样本下界（防「两侧都空也相等」的假绿）────────────────────────────
+	countBy := func(m map[string]gnrFlagSpec) (val, bare int) {
+		for _, s := range m {
+			if s.TakesValue {
+				val++
+			} else {
+				bare++
+			}
+		}
+		return
+	}
+	av, ab := countBy(helpFlags)
+	bv, bb := countBy(parserFlags)
+	t.Logf("样本：A(帮助面) 共 %d（吃值 %d / 裸 %d）· B(源码 AST) 共 %d（吃值 %d / 裸 %d）",
+		len(helpFlags), av, ab, len(parserFlags), bv, bb)
+	if len(helpFlags) < minFlags || len(parserFlags) < minFlags {
+		t.Fatalf("样本下界失败：|A|=%d |B|=%d 需各 ≥ %d ⇒ 取到的不是真表（空转）", len(helpFlags), len(parserFlags), minFlags)
+	}
+	if av < 3 || ab < 3 || bv < 3 || bb < 3 {
+		t.Fatalf("非默认值断言失败：两侧须各含 ≥3 吃值且 ≥3 裸旗标（A %d/%d · B %d/%d）⇒ 只取到单一形态，判据无鉴别力", av, ab, bv, bb)
+	}
+
+	// ── ② A ⇄ B 双向（名字集 + arity）────────────────────────────────────
+	onlyHelp, onlyParser, arityBad := gnrFlagDiff(helpFlags, parserFlags)
+	if len(onlyHelp) > 0 {
+		t.Fatalf("help ⊆ parser 失败：帮助面声明了但解析器不认 %v（help 写了、跑起来 rc=2）", onlyHelp)
+	}
+	if len(onlyParser) > 0 {
+		t.Fatalf("parser ⊆ help 失败：解析器认了但帮助面无登记 %v（暗中旗标 · 用户看不见）", onlyParser)
+	}
+	if len(arityBad) > 0 {
+		t.Fatalf("arity 对拍失败：以下旗标「帮助面是否带元变量」与「解析器是否 need(值)」不一致 %v", arityBad)
+	}
+
+	// ── ③ C 面：黑盒 argv 探针（哨兵法）───────────────────────────────────
+	const probeVal = "GNRPROBEVAL"
+	const sentinel = "--gnr-unrec-sentinel" // 必然未识别：作「列表只该有它」的刻度
+	// 探「两侧并集」：A 面有而编译后的解析器不认 ⇒ 红；B 面（盘上源码）有而编译后的
+	// 解析器不认（盘上源码 ≠ 现跑二进制 · 如 -overlay 造出的漂移）⇒ 也当场红。
+	union := map[string]gnrFlagSpec{}
+	for k, v := range helpFlags {
+		union[k] = v
+	}
+	for k, v := range parserFlags {
+		if prev, ok := union[k]; ok {
+			v.TakesValue = v.TakesValue || prev.TakesValue
+		}
+		union[k] = v
+	}
+	names := make([]string, 0, len(union))
+	for k := range union {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	probed := 0
+	for _, name := range names {
+		spec := union[name]
+		if name == "--help" {
+			// help 旗标在 unrec 判序**之前**短路 ⇒ 另格：直接现跑，须 rc=0 且出帮助正文
+			rc, out, errs := gnrRunT(t, "--help")
+			if rc != 0 || out != helpText || errs != "" {
+				t.Fatalf("--help 现跑与 -h 不同文：rc=%d stderr=%q", rc, errs)
+			}
+			probed++
+			continue
+		}
+		argvList := [][]string{{name, probeVal, sentinel}, {name + "=" + probeVal, sentinel}}
+		if !spec.TakesValue {
+			argvList = [][]string{{name, sentinel}}
+		}
+		for _, argv := range argvList {
+			rc, _, errs := gnrRunT(t, argv...)
+			if rc != 2 {
+				t.Fatalf("%s：argv=%q 应因哨兵未识别而 rc=2（✗ 执行动作），得 rc=%d stderr=%q", name, argv, rc, errs)
+			}
+			if got := gnrUnrecList(errs); got != sentinel {
+				t.Fatalf("%s：argv=%q 未识别列表 = %q，期望恰好 %q ⇒ 该旗标未被解析器按声明形态（吃值/裸）接受（help 有 / parser 无 或 arity 漂）",
+					name, argv, got, sentinel)
+			}
+		}
+		if spec.TakesValue {
+			// 缺值必点名 ⇒ 证「值真的从下一格被读走」（非默认分支 · 不是只认个前缀）
+			rc, _, errs := gnrRunT(t, name)
+			if rc != 2 || !strings.Contains(errs, "argument "+name+": expected one argument") {
+				t.Fatalf("%s：缺值应 rc=2 且点名 expected one argument，得 rc=%d stderr=%q", name, rc, errs)
+			}
+		}
+		probed++
+	}
+	if probed != len(union) || probed < minFlags {
+		t.Fatalf("C 面覆盖率不足：探了 %d / 并集 %d（下界 %d）", probed, len(union), minFlags)
+	}
+	t.Logf("C 面：%d 条旗标逐格现跑认过（含 =形 与 缺值点名）", probed)
+
+	// ── ④ 负控甲：帮助正文删一条 ⇒ 比较器必点名该条 ──────────────────────
+	var victim string
+	var victimLine string
+	for _, ln := range strings.Split(helpText, "\n") {
+		tr := strings.TrimSpace(ln)
+		if !strings.HasPrefix(tr, "--") || len(ln)-len(strings.TrimLeft(ln, " ")) != 2 {
+			continue
+		}
+		nm := strings.Fields(tr)[0]
+		if strings.HasPrefix(strings.TrimPrefix(tr, nm), "  ") { // 只挑单行条目（好删）
+			victim, victimLine = nm, ln
+			break
+		}
+	}
+	if victim == "" {
+		t.Fatal("负控甲构造失败：帮助面找不到单行条目")
+	}
+	mutated := strings.Replace(helpText, victimLine+"\n", "", 1)
+	mutFlags, err := gnrHelpFlagSpecs(mutated)
+	if err != nil {
+		t.Fatalf("负控甲：删一行后帮助面竟解析失败：%v", err)
+	}
+	if _, still := mutFlags[victim]; still {
+		t.Fatalf("负控甲失败：删掉 %s 行后仍解析出该旗标 ⇒ A 面抽取不是真读正文", victim)
+	}
+	mOnlyHelp, mOnlyParser, _ := gnrFlagDiff(mutFlags, parserFlags)
+	if !gnrHasStr(mOnlyParser, victim) || len(mOnlyHelp) != 0 {
+		t.Fatalf("负控甲失败：删 %s 后应只报 parser 独有 [%s]，得 onlyHelp=%v onlyParser=%v",
+			victim, victim, mOnlyHelp, mOnlyParser)
+	}
+
+	// ── 负控乙：合成源码多一条幽灵 ⇒ AST 侧必点名（证 B 面不是硬编码）─────
+	ghostSrc := filepath.Join(t.TempDir(), "ghost_switch.go")
+	ghost := "package main\n\nfunc checkNewfileRegistryGateMain(argv []string) int {\n	a := \"\"\n	switch {\n	case a == \"--gnr-ghost-flag\":\n		return 0\n	}\n	return 0\n}\n"
+	if err := os.WriteFile(ghostSrc, []byte(ghost), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ghostFlags, err := gnrParserFlagSpecs(ghostSrc)
+	if err != nil {
+		t.Fatalf("负控乙：合成源码竟抽不到 ⇒ B 面抽取失效：%v", err)
+	}
+	gOnlyHelp, gOnlyParser, _ := gnrFlagDiff(helpFlags, ghostFlags)
+	if gnrHasStr(gOnlyHelp, "--gnr-ghost-flag") || !gnrHasStr(gOnlyParser, "--gnr-ghost-flag") {
+		t.Fatalf("负控乙失败：合成幽灵旗标应只出现在 parser 独有侧，得 onlyHelp=%v onlyParser=%v", gOnlyHelp, gOnlyParser)
+	}
+
+	// ── ⑤ fail-closed 自检：三侧取不到 ⇒ 必须 error（✗ 返回空集让其「相等」）─────
+	if _, err := gnrParserFlagSpecs(filepath.Join(t.TempDir(), "no-such-src.go")); err == nil {
+		t.Fatal("fail-closed 失效：源码不在盘竟返回 nil 错（空集会被当成与另一侧相等）")
+	}
+	if _, err := gnrHelpFlagSpecs("门76 无旗标段\n"); err == nil {
+		t.Fatal("fail-closed 失效：帮助面缺 optional arguments 段竟返回 nil 错")
+	}
+	if _, err := gnrHelpFlagSpecs(strings.Repeat(" ", 8)); err == nil {
+		t.Fatal("fail-closed 失效：空帮助正文竟返回 nil 错")
+	}
+}
+
+// gnrHasStr —— 小工具（✗ 依赖 map 顺序 · 判据可读）。
+func gnrHasStr(xs []string, want string) bool {
+	for _, x := range xs {
+		if x == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// ④″ 内嵌正文 ⇄ **退役 py 原件**（从 git 对象取回的基准）—— 逐字节对拍（B1-1 · 2026-11-05）
+//
+// 为什么另起一格：`gnrHelpPySha256` 与 `gnrHelpGoSha256` 现为**同值字面量**（互比恒真 · 证不了
+// py 语义），而 py 原件已退役（`e5b151aa1` 摘除）⇒「内嵌正文是否等于旧版输出」从没被真比过。
+// 本格把基准从 **git 对象**取回（落 t.TempDir · 不写仓、不新造第二份真源）：
+//
+//	基准出处：`git show e5b151aa1^:scripts/gates/check-newfile-registry.py`
+//	          （e5b151aa1 = M2 退役检查点「甲组退役 57 件」那笔；基准 = 它的父提交）
+//	基准件 sha256 ：25b3e307cea0451501a8eec9e5617bcc9e9eb925a614433ec486edc7945bb4a5
+//	基准 -h stdout：2397 字节 · sha256 e6b04dba6dc821bf1b88d5a12826761319daee59ba57b5860267c9b2f45aed49
+//	                （`COLUMNS=80 /usr/bin/python3 … -h` · prog 名用 check-newfile-registry.py ⇒ 折行对齐）
+//
+// 断言：① 内嵌正文 self-lock（字节数 / sha256 与钉住的常量一致）；
+//      ② 取回的件 sha256 必须等于钉住的**基准件** sha256（防认错版本 · 认错即 Fatal）；
+//      ③ py 现跑 `-h` 的 sha256 必须等于钉住的**基准输出** sha256；
+//      ④ 逐字节对拍：py 输出经**已登记改写处**（下表 · 每条必须恰好命中 1 次）改写后，必须与
+//         内嵌正文**完全相同**（任何别的差异 ⇒ Fatal 并打出首个分歧行）；
+//      ⑤ 非空证：py 原始输出 ≠ 内嵌正文（否则 ④ 是自比），且基准改一个字节 ⇒ 比较器必判不等。
+//
+// 基准取不到（无 git / 无 python3 / 对象不在 / 无网络盘）⇒ **Skipf 并给出恢复命令**，
+// ✗ 不默默放过、✗ 不拿「两常量相等」充数。
+// ═════════════════════════════════════════════════════════════════════════════
+
+// gnrHelpPyBaselineRev —— 基准所在的退役笔（其父提交仍持有 py 原件）。
+const gnrHelpPyBaselineRev = "e5b151aa1"
+
+// gnrHelpPyBaselineBlobSha256 —— 该 py 原件的字节指纹（取回来的东西必须正是这一版）。
+const gnrHelpPyBaselineBlobSha256 = "25b3e307cea0451501a8eec9e5617bcc9e9eb925a614433ec486edc7945bb4a5"
+
+// gnrHelpPyBaselineHelpSha256 / gnrHelpPyBaselineHelpBytes —— 该原件 `COLUMNS=80 -h` 的 stdout 指纹。
+const gnrHelpPyBaselineHelpSha256 = "e6b04dba6dc821bf1b88d5a12826761319daee59ba57b5860267c9b2f45aed49"
+const gnrHelpPyBaselineHelpBytes = 2397
+
+// gnrHelpPyDeltas —— 移植时**有意**改的面（非逐字 · 逐条登记，改一处即本表要跟着改）。
+//
+// 唯一一条：`--inventory` 那行的「写入口」口径。py 原件写「需人签」，而写入口早已是
+// `zerg script inventory sync`（危险档 D2 · 只需 `--yes`，无批准件）⇒ Go 侧与本件**报告面 ④
+// 那句**同口径改了（两处必须同口径，否则帮助面与报告面自相矛盾）。
+// ⇒ 这条差异不是漂移，而是**需要人看过的改写**；compare 时按表抹平，抹平后必须逐字节相同。
+var gnrHelpPyDeltas = []struct{ Py, Go, Why string }{
+	{
+		Py: "                        面④ 仓外台账 tsv（不给 ⇒ 面④ 判不了 · 需人签）",
+		Go: "                        面④ 仓外台账 tsv（不给 ⇒ 面④ 判不了 · 仅需 `--yes`（无批准件））",
+		Why: "写入口已是 `zerg script inventory sync`（D2 写面 · 只需 --yes）⇒ 与报告面 ④ 同口径改" +
+			"（py 的「需人签」已过时）",
+	},
+}
+
+// gnrHelpAlignPyToGo —— 按已登记改写处把 py 输出抹平成 Go 口径；命中次数不为 1 ⇒ 返回错（fail-closed）。
+func gnrHelpAlignPyToGo(pyOut string) (string, error) {
+	cur := pyOut
+	for i, d := range gnrHelpPyDeltas {
+		if n := strings.Count(cur, d.Py); n != 1 {
+			return "", fmt.Errorf("已登记改写处 #%d 在 py 输出里命中 %d 次（要恰好 1 次）⇒ 基准或改写处已变", i+1, n)
+		}
+		cur = strings.Replace(cur, d.Py, d.Go, 1)
+	}
+	return cur, nil
+}
+
+// gnrFirstDiffLine —— 首个分歧行的定位串（✗ 只报「不等」· 不给可核读数）。
+func gnrFirstDiffLine(a, b string) string {
+	al, bl := strings.Split(a, "\n"), strings.Split(b, "\n")
+	for i := 0; i < len(al) && i < len(bl); i++ {
+		if al[i] != bl[i] {
+			return fmt.Sprintf("第 %d 行\n  py=%q\n  go=%q", i+1, al[i], bl[i])
+		}
+	}
+	return fmt.Sprintf("行数不同：py=%d 行 / go=%d 行", len(al), len(bl))
+}
+
+// TestGnrHelpVerbatimVsRetiredPyBaseline —— 内嵌正文 ⇄ 退役 py 原件（git 取回）逐字节对拍。
+func TestGnrHelpVerbatimVsRetiredPyBaseline(t *testing.T) {
+	// ── ① 内嵌正文 self-lock（与 gnrHelpGoSha256 同源 ⇒ 任何一字符改动当场红）──────────
+	if got := len(gnrHelp); got != gnrHelpBytes {
+		t.Fatalf("内嵌 gnrHelp 字节数 = %d 期望 %d ⇒ 内嵌正文已漂", got, gnrHelpBytes)
+	}
+	if got := gnrTSha256(gnrHelp); got != gnrHelpGoSha256 {
+		t.Fatalf("内嵌 gnrHelp sha256 = %s 期望 %s ⇒ 内嵌正文已漂", got, gnrHelpGoSha256)
+	}
+
+	// ── ② 基准取回（git 对象 · 落 t.TempDir）──────────────────────────────────────
+	pyExe := gnrTHelpPython()
+	if pyExe == "" {
+		t.Skipf("基准对拍不适用：无 /usr/bin/python3 ⇒ py 原件跑不起来（内嵌 sha256/字节数已真比）。"+
+			"补法：装好 /usr/bin/python3 后重跑本格；基准件可由 `%s` 取回",
+			gnrHelpPyRestoreHint())
+	}
+	root := gnrRepoRootForTest(t)
+	blob, err := gnrHelpGitShow(root, gnrHelpPyBaselineRev+"^", gnrSelfRel)
+	if err != nil {
+		t.Skipf("基准取不到：`git show %s^:%s` 失败（%v）⇒ 本格无法逐字节对拍（内嵌 sha256/字节数已真比）。"+
+			"补法：%s", gnrHelpPyBaselineRev, gnrSelfRel, err, gnrHelpPyRestoreHint())
+	}
+	// 认错版本比不比对更危险 ⇒ 这里 fail-closed（不是 skip）
+	if got := gnrTSha256(string(blob)); got != gnrHelpPyBaselineBlobSha256 {
+		t.Fatalf("取回的基准件 sha256 = %s 期望 %s ⇒ 认到的不是钉住的那版 py 原件（基准身份被破）",
+			got, gnrHelpPyBaselineBlobSha256)
+	}
+
+	// prog 名决定 argparse 的折行宽度 ⇒ 必须以原文件名落盘
+	pydir := filepath.Join(t.TempDir(), "scripts", "gates")
+	if err := os.MkdirAll(pydir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pyFile := filepath.Join(pydir, "check-newfile-registry.py")
+	if err := os.WriteFile(pyFile, blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// ── ③ py 现跑 `-h` 三面 + 基准输出指纹 ──────────────────────────────────────
+	rc, pyOut, pyErr := gnrTRunPyHelp(t, pyExe, pyFile, "-h")
+	if rc != 0 || pyErr != "" {
+		t.Fatalf("基准件 -h：rc=%d stderr=%q 期望 rc=0/空（基准件跑不起来 ⇒ 本格读数不可用）", rc, pyErr)
+	}
+	if got := len(pyOut); got != gnrHelpPyBaselineHelpBytes {
+		t.Fatalf("基准件 -h 字节数 = %d 期望 %d ⇒ 基准输出已变（非内嵌侧漂移，先查取回件）",
+			got, gnrHelpPyBaselineHelpBytes)
+	}
+	if got := gnrTSha256(pyOut); got != gnrHelpPyBaselineHelpSha256 {
+		t.Fatalf("基准件 -h sha256 = %s 期望 %s ⇒ 基准输出已变（先查取回件/环境 COLUMNS）",
+			got, gnrHelpPyBaselineHelpSha256)
+	}
+
+	// ── ④ 逐字节对拍（按已登记改写处抹平后必须完全相同）───────────────────────────
+	aligned, err := gnrHelpAlignPyToGo(pyOut)
+	if err != nil {
+		t.Fatalf("%v（漂移方向：内嵌正文或 py 基准被改，逐条核 gnrHelpPyDeltas）", err)
+	}
+	if aligned != gnrHelp {
+		t.Fatalf("内嵌正文 ≠ 退役 py 原件（按 %d 条已登记改写处抹平后仍不同）⇒ 移植非逐字：\n%s",
+			len(gnrHelpPyDeltas), gnrFirstDiffLine(aligned, gnrHelp))
+	}
+
+	// ── ⑤ 非空证（防「自比恒真」）─────────────────────────────────────────────────
+	if pyOut == gnrHelp {
+		t.Fatal("py 原始输出与内嵌正文逐字相同 ⇒ ④ 是自比（gnrHelpPyDeltas 应已清空而不是留一条空改写）")
+	}
+	mutated := strings.Replace(pyOut, "门76 新件登记完整性", "门77 新件登记完整性", 1)
+	if mutated == pyOut {
+		t.Fatal("非空证造样失败：基准输出里找不到「门76 新件登记完整性」⇒ 比较器无法自证敏感")
+	}
+	mutAligned, err := gnrHelpAlignPyToGo(mutated)
+	if err != nil {
+		t.Fatalf("非空证造样后抹平失败：%v", err)
+	}
+	if mutAligned == gnrHelp {
+		t.Fatal("比较器无牙：基准改一个字符后仍判相等 ⇒ ④ 的断言恒真")
+	}
+}
+
+// gnrHelpGitShow —— 从 git 对象取一份历史件（✗ 不碰工作树 · 不 checkout）。
+func gnrHelpGitShow(root, rev, rel string) ([]byte, error) {
+	cmd := exec.Command("git", "-C", root, "show", rev+":"+rel)
+	var ob, eb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &ob, &eb
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%v · stderr=%s", err, strings.TrimSpace(eb.String()))
+	}
+	return ob.Bytes(), nil
+}
+
+// gnrHelpPyRestoreHint —— 基准恢复命令（Skip 时逐字给出 · 让人一眼能补上）。
+func gnrHelpPyRestoreHint() string {
+	return "git show " + gnrHelpPyBaselineRev + "^:" + gnrSelfRel
 }

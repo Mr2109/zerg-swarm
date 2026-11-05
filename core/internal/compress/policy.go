@@ -134,7 +134,22 @@ type FallbackReporter interface {
 // ErrGuard —— 必留闸失败（整次压缩作废、调用方须回退原文）。
 var ErrGuard = errors.New("compress: 必留闸失败")
 
-// EstimateTokens —— 粗估：中日韩字符约 1 token/字，其余约 1 token/4 字节。
+// EstimateTokens —— **全仓唯一的 token 估算实现**（压缩预算 / 上下文阈值 / 观测 / 影响卡共用）。
+//
+// 分档口径（两档 · 都可解释 · 依据是实测不是感觉）：
+//
+//	① ASCII（r < 0x80）：约 **4 字符 / token**（下取整）—— 英文/代码在 BPE 里的常见压缩比；
+//	② 非 ASCII（CJK 汉字 / 假名 / 全角 / emoji 等）：约 **1 token / 字符**。
+//
+// 依据（2026-11-05 实测 · tiktoken 0.14.0）：200 个连续汉字 ⇒ `o200k_base` 与 `cl100k_base`
+// **都正好 200 token**（1.0 token/字）；真实中文散文在 o200k 上约 1.5 字/token（0.67 token/字），
+// llama 系分词器约 0.7 字/token（1.43 token/字）⇒ 取 **1.0 token/字** 恰在两族中间
+// （对现代 o200k 系略保守、对 llama 系略乐观，后者与旧 chat 口径的差已在调用点注里量化）。
+//
+// ★ 只此一处、只此一份系数：`chat.estimateTokens` / `chatlog.EstimateTokens` /
+// `impactTokenEstimate`（cmd/zerg）均已改为**调本函数**（旧口径 0.7 字/token、ASCII 上取整、
+// 「非汉字的非 ASCII 算 ASCII」等一律退役）。✗ 调用方不得自带系数或另写一份循环
+// —— 同一段中文在哪个面都必须算出**同一个数**。
 func EstimateTokens(s string) int {
 	ascii, other := 0, 0
 	for _, r := range s {

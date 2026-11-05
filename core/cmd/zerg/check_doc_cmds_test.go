@@ -119,8 +119,7 @@ func TestCheckDocCmdsGatePort(t *testing.T) {
 
 	// ── ⑦ 不给结论（≠ 绿）：devdocs 根整棵不在盘 ⇒ rc=2 ──────────────────────
 	noDocs := dcmdFixture(t, nil)
-	os.Setenv("ZERG_DEVDOCS_ROOT", filepath.Join(noDocs, "no-such-Zerg-内部文档"))
-	defer os.Unsetenv("ZERG_DEVDOCS_ROOT")
+	t.Setenv("ZERG_DEVDOCS_ROOT", filepath.Join(noDocs, "no-such-Zerg-内部文档"))
 	rcDD, outDD, _ := dcmdRunIn(t, noDocs, "--scope", "devdocs")
 	if rcDD != 2 || !strings.Contains(outDD, "整棵不在盘") {
 		t.Fatalf("devdocs 缺根失败：应 rc=2，得 rc=%d out=%q", rcDD, outDD)

@@ -9,14 +9,16 @@
 //
 // 成对负控（✗ 禁恒绿 —— 每一格都有相反的那一格）：
 //
-//	① **默认态逐字不变**：不给旗标读 `../Zerg-内部文档/…` ⇒ rc=2 + 旧文案「件出仓了 … ✗ 只碰本仓工作树」；
+//	① **默认态 fail-closed**：不给旗标读 `../Zerg-内部文档/…` ⇒ rc=2 + 拒执判词与拒写同口径
+//	   「目标不在允许根内 … （允许根: 仓根 …）」（`GAP-20261024-03` 收尾后逐字同口径）；
 //	② 给旗标读真件（三种写法：兄弟仓相对 / `../Zerg-内部文档/…` / 绝对路径）⇒ rc=0 且**内容真读到**；
 //	③ 越界：旗标 + `../../etc/passwd` / 仓外绝对路径 ⇒ rc=2（✗ 从兄弟仓再绕出去）；
 //	④ 非白名单：旗标值给路径形态 / 别家名 / 空名 ⇒ rc=2 且具名「非白名单兄弟仓」；
 //	⑤ 兄弟仓根不在盘 ⇒ rc=8（不给结论）；
 //	⑥ 写面：给旗标写临时件 ⇒ rc=0 · **读回字节一致** · 审计行带 `sibling_repo`/`sibling_root` ·
 //	   stderr 明写「写了兄弟仓 X 的件 Y」；不给旗标写同一落点 ⇒ rc=2 且那一件**一个字节不动**；
-//	⑦ 兄弟仓写面仍受原约束：父目录不存在 ⇒ rc=2（✗ 不自建）、目标件是符号链接 ⇒ rc=2。
+//	⑦ 兄弟仓写面仍受原约束：目标件是符号链接 ⇒ rc=2；
+//	   **父目录不存在 ⇒ 自动建**（GAP-20261024-03 ①：建目录是写面自己的事，✗ 不再推给人/正门）。
 package main_test
 
 import (
@@ -62,13 +64,14 @@ func TestFSRead_SiblingRepoGate(t *testing.T) {
 	repo, sib, rel := fsuoSynthRepoWithSibling(t)
 	state := t.TempDir()
 
-	// ① 默认态（不给旗标）⇒ rc=2 · **旧文案逐字**（fail-closed 一格）
+	// ① 默认态（不给旗标）⇒ rc=2 · **与拒写同口径**（`GAP-20261024-03` 收尾：仓外 ∪ 系统目录 ∪ 穿越
+	// 一律「目标不在允许根内」—— 仓根 / 状态目录 / 追加根之外仍 fail-closed）
 	rc, out, errb := fsRunTest(t, repo, state, "read", filepath.Join("..", "Zerg-内部文档", rel))
 	if rc != 2 {
 		t.Fatalf("默认态读兄弟仓件 ⇒ rc=2（fail-closed）：rc=%d stdout=%q stderr=%q", rc, out, errb)
 	}
-	if !strings.Contains(errb, "件出仓了") || !strings.Contains(errb, "✗ 只碰本仓工作树") {
-		t.Errorf("默认态文案必须与改前逐字同（`件出仓了 … ✗ 只碰本仓工作树`）：%q", errb)
+	if !strings.Contains(errb, "目标不在允许根内") || !strings.Contains(errb, "允许根: 仓根") {
+		t.Errorf("默认态文案必须与拒写同口径（`目标不在允许根内 … （允许根: …）`）：%q", errb)
 	}
 
 	// ② 给旗标读真件 —— 三种写法都要能读（内容真读到，不是「rc=0 但空」）
@@ -141,8 +144,10 @@ func TestFSWrite_SiblingRepoGate(t *testing.T) {
 	// ① 不给旗标 ⇒ rc=2（**默认仍 fail-closed**）· 件一个字节都不许出现
 	rc, out, errb := fsRunTest(t, repo, state, "write", filepath.Join("..", "Zerg-内部文档", target),
 		"--content", body, "--yes")
-	if rc != 2 || !strings.Contains(errb, "件出仓了") {
-		t.Fatalf("不给旗标写兄弟仓 ⇒ rc=2 · 旧文案：rc=%d stdout=%q stderr=%q", rc, out, errb)
+	// ★ GAP-20261024-03：写面的拒执判词统一改成「目标不在允许根内：<路径>（允许根: …）」
+	//（读面那支仍是旧的「件出仓了 … ✗ 只碰本仓工作树」· 本单不动读面）。
+	if rc != 2 || !strings.Contains(errb, "目标不在允许根内") {
+		t.Fatalf("不给旗标写兄弟仓 ⇒ rc=2 · 点名允许根：rc=%d stdout=%q stderr=%q", rc, out, errb)
 	}
 	if _, err := os.Stat(filepath.Join(sib, target)); err == nil {
 		t.Fatalf("被拒的那一格：兄弟仓件**不许**被建出来")
@@ -180,14 +185,29 @@ func TestFSWrite_SiblingRepoGate(t *testing.T) {
 		t.Errorf("审计 fs_path 要出兄弟仓内相对路径：%v", row["fs_path"])
 	}
 
-	// ③ 兄弟仓写面仍受原约束：父目录不存在 ⇒ rc=2（✗ 不自建）
-	rc, _, errb = fsRunTest(t, repo, state, "write", filepath.Join("没有这层", "件.md"),
+	// ③ 兄弟仓写面：父目录不存在 ⇒ **自动建后写成功**（GAP-20261024-03 ① · 旧规格「✗ 不自建」已作废），
+	//    但「建目录」仍然不放宽根判据（越界那一格见 ⑤）。
+	autoRel := filepath.Join("没有这层", "更下层", "件.md")
+	rc, _, errb = fsRunTest(t, repo, state, "write", autoRel,
 		"--content", body, "--yes", "--allow-sibling-repo", "Zerg-内部文档")
-	if rc != 2 || !strings.Contains(errb, "父目录不存在") {
-		t.Errorf("兄弟仓父目录不存在 ⇒ rc=2（✗ 不自建）：rc=%d stderr=%q", rc, errb)
+	if rc != 0 {
+		t.Fatalf("兄弟仓父目录不存在 ⇒ 自动建后 rc=0：rc=%d stderr=%q", rc, errb)
 	}
-	if _, err := os.Stat(filepath.Join(sib, "没有这层")); err == nil {
-		t.Errorf("✗ 不许自建目录")
+	if got, rerr := os.ReadFile(filepath.Join(sib, autoRel)); rerr != nil || string(got) != body {
+		t.Fatalf("自动建目录后要真写进兄弟仓：err=%v got=%q want=%q", rerr, got, body)
+	}
+	if st, serr := os.Stat(filepath.Join(sib, "没有这层", "更下层")); serr != nil || !st.IsDir() {
+		t.Errorf("父目录要真建出来（0o755）：err=%v", serr)
+	}
+	// 干跑档**零副作用**：目录与件都不许出现。
+	dryRel := filepath.Join("干跑层", "件.md")
+	rc, _, errb = fsRunTest(t, repo, state, "write", dryRel, "--content", body, "--dry-run",
+		"--allow-sibling-repo", "Zerg-内部文档")
+	if rc != 0 || !strings.Contains(errb, "只出计划件") {
+		t.Fatalf("干跑 ⇒ rc=0 · 零副作用提示：rc=%d stderr=%q", rc, errb)
+	}
+	if _, serr := os.Stat(filepath.Join(sib, "干跑层")); serr == nil {
+		t.Errorf("干跑档✗ 不许建目录（零副作用）")
 	}
 
 	// ④ 兄弟仓写面仍受原约束：目标件是符号链接 ⇒ rc=2
@@ -657,8 +677,8 @@ func TestFSWrite_ReplaceSiblingRepo(t *testing.T) {
 	// 不给旗标 ⇒ rc=2（默认仍 fail-closed）· 件一个字节都不动
 	rc, _, errb := fsRunTest(t, repo, state, "write", filepath.Join("..", "Zerg-内部文档", rel),
 		"--replace", filepath.Join(patchDir, "换一行.json"), "--yes")
-	if rc != 2 || !strings.Contains(errb, "件出仓了") {
-		t.Fatalf("不给旗标写兄弟仓 ⇒ rc=2 · 旧文案：rc=%d stderr=%q", rc, errb)
+	if rc != 2 || !strings.Contains(errb, "目标不在允许根内") {
+		t.Fatalf("不给旗标写兄弟仓 ⇒ rc=2 · 点名允许根：rc=%d stderr=%q", rc, errb)
 	}
 	if b, _ := os.ReadFile(filepath.Join(sib, rel)); string(b) != orig {
 		t.Fatalf("被拒的那一格：兄弟仓件不许动")
@@ -676,5 +696,323 @@ func TestFSWrite_ReplaceSiblingRepo(t *testing.T) {
 	}
 	if !strings.Contains(errb, "写了兄弟仓 Zerg-内部文档 的件") {
 		t.Errorf("写兄弟仓必须留痕（stderr 一行）：%q", errb)
+	}
+}
+
+// ── GAP-20261024-03：`fs write` 的两条可用性修复（P1 写面可用性）──────────────────────────────
+//
+// 病灶（对话驱动模式里反复踩）：
+//
+//	① `fs write <相对路径>` 在**目标目录不存在**时直接 rc=2（不建目录）⇒ 每落一个新目录下的件，
+//	  都得先去别处弄一个目录出来（对话面没有 mkdir）；
+//	② **写不进状态目录**（`~/.zerg/state/…` 一律「件出仓了」）⇒ 状态类产物（日志/补丁/回执）只能绕。
+//
+// 五组判据（**每组都有相反的那一格** —— ✗ 禁恒绿）：
+//
+//	① 仓内新目录 ⇒ 自动建（0o755）+ 写成功；`--dry-run` / 缺 `--yes` 两档 **零副作用**（一个目录都不建）；
+//	② 状态目录（`ZERG_STATE_DIR`）⇒ 能写 · 字节一致 · 不落进仓；
+//	③ `/etc/…` ⇒ rc=2 且判词点名「目标不在允许根内」+ 允许根清单 + 「系统目录」（✗ 不写一个字节）；
+//	④ `../` 穿越出仓 ⇒ rc=2（**多根不放宽**穿越判据）；
+//	⑤ 仓内旧行为零回归：覆盖已有件 rc=0 · 字节一致 · 审计 `fs_path` 仍是仓内相对 · 缺 `--yes` 仍 rc=2 且件不动；
+//	⑥ 追加根 `ZERG_FS_WRITE_EXTRA_ROOTS` ⇒ 能写；把它设成 `/etc` 也**打不穿**系统目录闭集。
+func TestFSWrite_AutoMkdirAndRoots(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "Zerg")
+	mustWrite(t, filepath.Join(repo, "core", "internal", "version", "version.go"), "package version\n")
+	state := t.TempDir()
+
+	// ① 目录不存在 ⇒ 自动建 + 写成功；干跑/缺 --yes 零副作用
+	t.Run("①父目录不存在⇒自动建", func(t *testing.T) {
+		rel := filepath.Join("交付物", "20261105", "深一层", "件.md")
+		body := "自动建目录探针\n第二行\n"
+		rc, out, errb := fsRunTest(t, repo, state, "write", rel, "--content", body, "--yes")
+		if rc != 0 {
+			t.Fatalf("父目录不存在 ⇒ 自动建后 rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
+		}
+		got, rerr := os.ReadFile(filepath.Join(repo, rel))
+		if rerr != nil || string(got) != body {
+			t.Fatalf("写后读回要逐字节一致：err=%v got=%q want=%q", rerr, got, body)
+		}
+		if !strings.Contains(errb, "已建父目录") {
+			t.Errorf("建目录要留痕（stderr 一行「已建父目录」）：%q", errb)
+		}
+		for _, d := range []string{
+			"交付物",
+			filepath.Join("交付物", "20261105"),
+			filepath.Join("交付物", "20261105", "深一层"),
+		} {
+			st, serr := os.Stat(filepath.Join(repo, d))
+			if serr != nil || !st.IsDir() {
+				t.Fatalf("父链要真建出来（%s）：err=%v", d, serr)
+			}
+			if st.Mode().Perm()&0o700 != 0o700 {
+				t.Errorf("建的目录要给属主 rwx（0o755 口径 · umask 后仍 ≥0o700）：%s = %#o", d, st.Mode().Perm())
+			}
+		}
+		// 干跑：rc=0 但**一件都不建**（零副作用）
+		dryRel := filepath.Join("干跑层", "件.md")
+		rc, _, errb = fsRunTest(t, repo, state, "write", dryRel, "--content", body, "--dry-run")
+		if rc != 0 {
+			t.Fatalf("干跑 ⇒ rc=0：rc=%d stderr=%q", rc, errb)
+		}
+		if _, serr := os.Stat(filepath.Join(repo, "干跑层")); serr == nil {
+			t.Errorf("干跑档 ✗ 不许建目录（零副作用）")
+		}
+		// 缺 --yes：仍 rc=2，且同样**不建目录**
+		noYesRel := filepath.Join("缺yes层", "件.md")
+		rc, _, errb = fsRunTest(t, repo, state, "write", noYesRel, "--content", body)
+		if rc != 2 {
+			t.Fatalf("缺 --yes ⇒ rc=2：rc=%d stderr=%q", rc, errb)
+		}
+		if _, serr := os.Stat(filepath.Join(repo, "缺yes层")); serr == nil {
+			t.Errorf("缺 --yes 档 ✗ 不许建目录（零副作用）")
+		}
+	})
+
+	// ② 状态目录可写（与仓根平级的默认允许根）
+	t.Run("②状态目录可写", func(t *testing.T) {
+		target := filepath.Join(state, "zz-probe", "回执.txt")
+		body := "状态目录探针\nstate-dir write\n"
+		rc, out, errb := fsRunTest(t, repo, state, "write", target, "--content", body, "--yes")
+		if rc != 0 {
+			t.Fatalf("写状态目录 ⇒ rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
+		}
+		got, rerr := os.ReadFile(target)
+		if rerr != nil || string(got) != body {
+			t.Fatalf("状态目录件要真落盘、字节一致：err=%v got=%q want=%q", rerr, got, body)
+		}
+		if !strings.Contains(errb, "仓外的**允许根**") {
+			t.Errorf("写仓外允许根要出声（✗ 不许静默落仓外）：%q", errb)
+		}
+		// 反向：✗ 不许被当成「仓内相对」在仓里留副本
+		if _, serr := os.Stat(filepath.Join(repo, "zz-probe")); serr == nil {
+			t.Errorf("状态目录的件 ✗ 不许在仓内同名路径留副本")
+		}
+		// 审计 fs_path 用绝对路径（离开了根，相对形态没有指代力）
+		ab, aerr := os.ReadFile(filepath.Join(state, "edit_audit.jsonl"))
+		if aerr != nil {
+			t.Fatalf("真写要落审计：%v", aerr)
+		}
+		lines := strings.Split(strings.TrimSpace(string(ab)), "\n")
+		var row map[string]any
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &row); err != nil {
+			t.Fatalf("审计不是一行 JSON：%v", err)
+		}
+		if row["fs_path"] != filepath.ToSlash(target) {
+			t.Errorf("状态目录写的审计 fs_path 要 == 绝对落点：%v（want %s）", row["fs_path"], target)
+		}
+	})
+
+	// ③ 系统目录：rc=2 · 判词点名落点/允许根/系统目录 · 零写
+	t.Run("③系统目录⇒拒且点名", func(t *testing.T) {
+		target := filepath.Join("/etc", "zz-probe-20261024-03.txt")
+		rc, out, errb := fsRunTest(t, repo, state, "write", target, "--content", "不该落下\n", "--yes")
+		if rc != 2 {
+			t.Fatalf("/etc 下 ⇒ rc=2：rc=%d stdout=%q stderr=%q", rc, out, errb)
+		}
+		for _, want := range []string{"目标不在允许根内", target, "允许根:", "系统目录"} {
+			if !strings.Contains(errb, want) {
+				t.Errorf("拒执判词要含 %q（点名落点 + 允许根 + 系统目录）：%q", want, errb)
+			}
+		}
+		if _, serr := os.Stat(target); serr == nil {
+			t.Fatalf("/etc 下 ✗ 不许落任何件")
+		}
+		// `/usr/local/...` 同样拒（不是只钉死 /etc 一个字面量）
+		rc, _, errb = fsRunTest(t, repo, state, "write", "/usr/local/zz-probe.txt", "--content", "x\n", "--yes")
+		if rc != 2 || !strings.Contains(errb, "系统目录") {
+			t.Errorf("/usr 下 ⇒ rc=2 · 点名系统目录：rc=%d stderr=%q", rc, errb)
+		}
+	})
+
+	// ④ 穿越：多根不放宽逃逸判据
+	t.Run("④穿越⇒rc=2", func(t *testing.T) {
+		for _, rel := range []string{
+			filepath.Join("..", "zz-outside.txt"),
+			filepath.Join("..", "..", "etc", "zz-probe"),
+			filepath.Join("交付物", "..", "..", "zz-escape.txt"),
+		} {
+			rc, out, errb := fsRunTest(t, repo, state, "write", rel, "--content", "穿越探针\n", "--yes")
+			if rc != 2 {
+				t.Fatalf("穿越 %q ⇒ rc=2：rc=%d stdout=%q stderr=%q", rel, rc, out, errb)
+			}
+			if !strings.Contains(errb, "目标不在允许根内") || !strings.Contains(errb, "允许根:") {
+				t.Errorf("穿越 %q 的判词要点名「不在允许根内 + 允许根清单」：%q", rel, errb)
+			}
+		}
+		base := filepath.Dir(repo)
+		for _, p := range []string{filepath.Join(base, "zz-outside.txt"), filepath.Join(base, "zz-escape.txt")} {
+			if _, serr := os.Stat(p); serr == nil {
+				t.Errorf("穿越那一格 ✗ 不许在仓外落件：%s", p)
+			}
+		}
+	})
+
+	// ⑤ 仓内旧行为零回归（覆盖/审计/缺 --yes）
+	t.Run("⑤仓内旧行为零回归", func(t *testing.T) {
+		rel := filepath.Join("core", "internal", "version", "version.go")
+		body := "package version\n\nconst V = \"probe\"\n"
+		rc, out, errb := fsRunTest(t, repo, state, "write", rel, "--content", body, "--yes")
+		if rc != 0 {
+			t.Fatalf("仓内覆盖写 ⇒ rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
+		}
+		if got, rerr := os.ReadFile(filepath.Join(repo, rel)); rerr != nil || string(got) != body {
+			t.Fatalf("仓内写后读回要字节一致：err=%v got=%q", rerr, got)
+		}
+		ab, aerr := os.ReadFile(filepath.Join(state, "edit_audit.jsonl"))
+		if aerr != nil {
+			t.Fatalf("真写要落审计：%v", aerr)
+		}
+		lines := strings.Split(strings.TrimSpace(string(ab)), "\n")
+		var row map[string]any
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &row); err != nil {
+			t.Fatalf("审计不是一行 JSON：%v", err)
+		}
+		if row["fs_path"] != filepath.ToSlash(rel) {
+			t.Errorf("仓内写的审计 fs_path 仍要是**仓内相对**（旧口径）：%v（want %s）", row["fs_path"], rel)
+		}
+		// 缺 --yes ⇒ rc=2 · 件一个字节不动
+		before, _ := os.ReadFile(filepath.Join(repo, rel))
+		rc, _, errb = fsRunTest(t, repo, state, "write", rel, "--content", "不该写进去\n")
+		if rc != 2 {
+			t.Fatalf("缺 --yes ⇒ rc=2：rc=%d stderr=%q", rc, errb)
+		}
+		if after, _ := os.ReadFile(filepath.Join(repo, rel)); string(after) != string(before) {
+			t.Errorf("缺 --yes 那一格 ✗ 不许动件")
+		}
+		// `fs read` 回读同一件（旧行为可读）
+		rc, out, _ = fsRunTest(t, repo, state, "read", rel)
+		if rc != 0 || !strings.Contains(out, "const V = \"probe\"") {
+			t.Errorf("仓内件仍要能被 fs read 回读：rc=%d stdout=%q", rc, out)
+		}
+	})
+
+	// ⑦ 仓内符号链接目录指向仓外 ⇒ 仍拒（多根/自动建目录都**不放宽**这条）
+	t.Run("⑦符号链接目录出根⇒拒", func(t *testing.T) {
+		outside := t.TempDir()
+		link := filepath.Join(repo, "链接出根")
+		if err := os.Symlink(outside, link); err != nil {
+			t.Fatalf("夹具建符号链接失败：%v", err)
+		}
+		rc, _, errb := fsRunTest(t, repo, state, "write", filepath.Join("链接出根", "件.txt"),
+			"--content", "不该出根\n", "--yes")
+		if rc != 2 {
+			t.Fatalf("仓内链接目录指向仓外 ⇒ rc=2：rc=%d stderr=%q", rc, errb)
+		}
+		if !strings.Contains(errb, "允许根") {
+			t.Errorf("拒执判词要点名允许根：%q", errb)
+		}
+		if _, serr := os.Stat(filepath.Join(outside, "件.txt")); serr == nil {
+			t.Fatalf("✗ 不许跟着链接把件写到允许根之外（%s）", outside)
+		}
+	})
+	t.Run("⑥追加根可配且不击穿系统目录", func(t *testing.T) {
+		extra := t.TempDir()
+		t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", extra)
+		target := filepath.Join(extra, "新层", "件.txt")
+		body := "追加根探针\n"
+		rc, out, errb := fsRunTest(t, repo, state, "write", target, "--content", body, "--yes")
+		if rc != 0 {
+			t.Fatalf("追加根内写 ⇒ rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
+		}
+		if got, rerr := os.ReadFile(target); rerr != nil || string(got) != body {
+			t.Fatalf("追加根件要真落盘：err=%v got=%q", rerr, got)
+		}
+		// 把追加根设成 /etc ⇒ 仍然打不穿系统目录闭集
+		t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", "/etc")
+		rc, _, errb = fsRunTest(t, repo, state, "write", "/etc/zz-probe-extra.txt", "--content", "x\n", "--yes")
+		if rc != 2 || !strings.Contains(errb, "系统目录") {
+			t.Fatalf("追加根=/etc 也不许写系统目录：rc=%d stderr=%q", rc, errb)
+		}
+		// 默认集不缩：追加根给了，仓内/状态目录照样能写
+		rc, _, errb = fsRunTest(t, repo, state, "write", filepath.Join("仓内旧口径", "件.md"), "--content", "ok\n", "--yes")
+		if rc != 0 {
+			t.Errorf("追加根不许缩默认集（仓内仍可写）：rc=%d stderr=%q", rc, errb)
+		}
+		rc, _, errb = fsRunTest(t, repo, state, "write", filepath.Join(state, "追加根旁", "件.md"), "--content", "ok\n", "--yes")
+		if rc != 0 {
+			t.Errorf("追加根不许缩默认集（状态目录仍可写）：rc=%d stderr=%q", rc, errb)
+		}
+	})
+}
+
+// TestFsRead_SharedAllowedRoots —— `GAP-20261024-03` 收尾：**读面与写面同一套允许根**。
+//
+// 判据（对应用户单 ①②③⑤ 四格）：
+//
+//	① 读**状态目录**内件 ⇒ rc=0（写面早就写得进去 ⇒ 读面必须读得回来 · 同一个 `fsToolResolveAllowedPath`）
+//	② 读 `/etc/hosts` ⇒ rc=2 · 判词点名落点 ＋「系统目录」（读也不给例外 · 追加根设成 `/etc` 也打不穿）
+//	③ `../` 穿越 / 仓外绝对路径 ⇒ rc=2（多根**不放宽**逃逸判据）
+//	⑤ **仓内读旧行为零回归**：相对路径 / 仓内绝对路径 / 机器面 `path` 出仓内相对
+//
+// ★ 另测「追加根」两枚旋钮（主名 + 兼容旧名）都真能读 —— 同一格两处读、并集。
+func TestFsRead_SharedAllowedRoots(t *testing.T) {
+	// 环境隔离：本机可能残留同名旋钮 ⇒ 先清空再逐格显式设（✗ 让判据看天吃饭）。
+	t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", "")
+	t.Setenv("ZERG_FS_EXTRA_ROOTS", "")
+	repo, _, _ := fsuoSynthRepoWithSibling(t)
+	state := t.TempDir()
+
+	// ⑤ 仓内读旧行为零回归。
+	inRepo := filepath.Join(repo, "core", "internal", "version", "version.go")
+	rc, out, errb := fsRunTest(t, repo, state, "read", "core/internal/version/version.go")
+	if rc != 0 || !strings.Contains(out, "package version") {
+		t.Fatalf("仓内相对路径读 ⇒ rc=0 且内容真读到：rc=%d stdout=%q stderr=%q", rc, out, errb)
+	}
+	rc, out, errb = fsRunTest(t, repo, state, "read", inRepo)
+	if rc != 0 || !strings.Contains(out, "package version") {
+		t.Fatalf("仓内绝对路径读 ⇒ rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
+	}
+	rc, out, errb = fsRunTest(t, repo, state, "read", inRepo, "--json", "path")
+	if rc != 0 || !strings.Contains(out, "core/internal/version/version.go") {
+		t.Fatalf("机器面 path 要出**仓内相对**：rc=%d stdout=%q stderr=%q", rc, out, errb)
+	}
+
+	// ① 状态目录内件 ⇒ rc=0（与写面同一套根 · 内容真读到）。
+	sf := filepath.Join(state, "atlas", "probe.txt")
+	mustWrite(t, sf, "第一行：状态件\n第二行：原文\n")
+	rc, out, errb = fsRunTest(t, repo, state, "read", sf)
+	if rc != 0 || !strings.Contains(out, "第一行：状态件") || !strings.Contains(out, "第二行：原文") {
+		t.Fatalf("读状态目录内件 ⇒ rc=0 且内容真读到：rc=%d stdout=%q stderr=%q", rc, out, errb)
+	}
+	// ①b 根放开了 ≠「件不存在」放开：状态目录里没这件 ⇒ 仍 rc=2。
+	rc, _, errb = fsRunTest(t, repo, state, "read", filepath.Join(state, "atlas", "没有这件.txt"))
+	if rc != 2 || !strings.Contains(errb, "件不存在") {
+		t.Errorf("状态目录内不存在的件 ⇒ rc=2 · 逐字「件不存在」：rc=%d stderr=%q", rc, errb)
+	}
+
+	// ② 系统目录 ⇒ rc=2 · 点名落点 ＋「系统目录」（读/写同一条闭集）。
+	rc, _, errb = fsRunTest(t, repo, state, "read", "/etc/hosts")
+	if rc != 2 || !strings.Contains(errb, "目标不在允许根内：/etc/hosts") || !strings.Contains(errb, "系统目录") {
+		t.Fatalf("读 /etc/hosts ⇒ rc=2 · 点名落点与「系统目录」：rc=%d stderr=%q", rc, errb)
+	}
+	t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", "/etc")
+	rc, _, errb = fsRunTest(t, repo, state, "read", "/etc/hosts")
+	if rc != 2 || !strings.Contains(errb, "系统目录") {
+		t.Errorf("追加根 = /etc 也不许击穿系统目录闭集（读面同写面）：rc=%d stderr=%q", rc, errb)
+	}
+	t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", "")
+
+	// ③ `..` 穿越 / 仓外绝对路径 ⇒ rc=2（落点判 · 多根不放宽）。
+	outside := filepath.Join(repo, "..", "outside.txt")
+	mustWrite(t, outside, "仓外件\n")
+	for _, p := range []string{"../outside.txt", "../../etc/hosts", "core/../../outside.txt", outside} {
+		rc, out, errb = fsRunTest(t, repo, state, "read", p)
+		if rc != 2 || !strings.Contains(errb, "目标不在允许根内") {
+			t.Errorf("穿越/仓外路径 %q ⇒ rc=2 · 逐字「目标不在允许根内」：rc=%d stdout=%q stderr=%q", p, rc, out, errb)
+		}
+	}
+
+	// 追加根两枚旋钮（主名 + 兼容旧名）都真能读。
+	extra := filepath.Join(t.TempDir(), "extra")
+	ef := filepath.Join(extra, "note.md")
+	mustWrite(t, ef, "追加根里的件\n")
+	for _, env := range []string{"ZERG_FS_WRITE_EXTRA_ROOTS", "ZERG_FS_EXTRA_ROOTS"} {
+		t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", "")
+		t.Setenv("ZERG_FS_EXTRA_ROOTS", "")
+		t.Setenv(env, extra)
+		rc, out, errb = fsRunTest(t, repo, state, "read", ef)
+		if rc != 0 || !strings.Contains(out, "追加根里的件") {
+			t.Errorf("%s 指的追加根里的件 ⇒ rc=0 且内容真读到：rc=%d stdout=%q stderr=%q", env, rc, out, errb)
+		}
 	}
 }

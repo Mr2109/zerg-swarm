@@ -1660,10 +1660,37 @@ type tomlParser struct {
 	src  []byte
 	i    int
 	line int
+	// tablePath — 当前所在表的路径（`[[服务]]` ⇒ ["服务"]），只用于报错时**点名**。
+	tablePath []string
+	// ctxKey — 当前正在解析的那一格键（如 `服务.entry`），只用于报错时点名。
+	//
+	// ★ 存在理由：字符串/数组的**词法**错误（未闭合引号、数组缺逗号）原先只带行号，
+	//   报错形如 `cocoon.toml:12: 字符串里出现裸换行（未闭合？）`—— 用户知道哪行坏了，
+	//   但不知道是哪个键坏了；在 200 行契约里这等于没点名（判据要求 File/Line/Field 三者齐全）。
+	ctxKey string
 }
 
 func (p *tomlParser) errf(line int, format string, a ...any) error {
 	return &SpecError{File: p.file, Line: line, Msg: fmt.Sprintf(format, a...)}
+}
+
+// ctxErr — 带**当前键名**的报错（词法层用这个；字段名是判据的一部分，不是装饰）。
+func (p *tomlParser) ctxErr(line int, format string, a ...any) error {
+	return &SpecError{File: p.file, Line: line, Field: p.ctxKey, Msg: fmt.Sprintf(format, a...)}
+}
+
+// keyOf — 表路径 + 本次键路径拼成报错用的字段名（`服务` + `entry` ⇒ `服务.entry`）。
+func keyOf(tablePath, path []string) string {
+	if len(tablePath) == 0 && len(path) == 0 {
+		return ""
+	}
+	segs := make([]string, 0, len(tablePath)+len(path))
+	for _, s := range append(append([]string{}, tablePath...), path...) {
+		if s != "" {
+			segs = append(segs, s)
+		}
+	}
+	return strings.Join(segs, ".")
 }
 
 func (p *tomlParser) eof() bool { return p.i >= len(p.src) }
@@ -1741,6 +1768,7 @@ func parseTOMLSubset(file string, src []byte) (*tval, error) {
 				return nil, err
 			}
 			cur = t
+			p.tablePath = path
 			continue
 		}
 		keyLine := p.line
@@ -1754,6 +1782,8 @@ func parseTOMLSubset(file string, src []byte) (*tval, error) {
 		}
 		p.next() // '='
 		p.skipSpaces()
+		// 词法错误也要能点名：把「当前这一格键」记在解析器上（报错用 Field，不改语义）。
+		p.ctxKey = keyOf(p.tablePath, path)
 		val, err := p.parseValue()
 		if err != nil {
 			return nil, err
@@ -1920,13 +1950,13 @@ func (p *tomlParser) parseKeySegment() (string, error) {
 
 func (p *tomlParser) parseValue() (*tval, error) {
 	if p.eof() {
-		return nil, p.errf(p.line, "缺少值")
+		return nil, p.ctxErr(p.line, "缺少值")
 	}
 	line := p.line
 	switch c := p.peek(); {
 	case c == '"':
 		if p.hasPrefix(`"""`) || p.hasPrefix(`'''`) {
-			return nil, p.errf(line, "不支持多行字符串（本子集只收单行字符串）")
+			return nil, p.ctxErr(line, "不支持多行字符串（本子集只收单行字符串）")
 		}
 		s, err := p.parseBasicString()
 		if err != nil {
@@ -1950,7 +1980,7 @@ func (p *tomlParser) parseValue() (*tval, error) {
 		if p.consumeWord("false") {
 			return &tval{kind: tvBool, line: line, b: false}, nil
 		}
-		return nil, p.errf(line, "无法识别的值（以 't'/'f' 开头却不是 true/false）")
+		return nil, p.ctxErr(line, "无法识别的值（以 't'/'f' 开头却不是 true/false）")
 	default:
 		return p.parseNumber()
 	}
@@ -2009,17 +2039,19 @@ func (p *tomlParser) parseBasicString() (string, error) {
 	var b strings.Builder
 	for {
 		if p.eof() {
-			return "", p.errf(line, "字符串未闭合（缺 '\"'）")
+			return "", p.ctxErr(line, "字符串未闭合（缺 '\"'）：%s 的值在文件结尾前没有收尾引号；"+
+				"值里的双引号要写成 \\\"（例：entry = [\"/bin/sh\", \"-c\", \"exec \\\"/a b/x.sh\\\"\"]）", p.keyLabel())
 		}
 		c := p.next()
 		switch c {
 		case '"':
 			return b.String(), nil
 		case '\n':
-			return "", p.errf(line, "字符串里出现裸换行（未闭合？）")
+			return "", p.ctxErr(line, "字符串未闭合（第 %d 行出现裸换行）：%s 的值里有未转义的双引号？"+
+				"值里的 \" 要写成 \\\"，否则解析到此为止（✗ 不静默截断）", p.line-1, p.keyLabel())
 		case '\\':
 			if p.eof() {
-				return "", p.errf(line, "转义符后缺少字符")
+				return "", p.ctxErr(line, "转义符 \\ 后缺少字符（%s）", p.keyLabel())
 			}
 			e := p.next()
 			switch e {
@@ -2045,22 +2077,35 @@ func (p *tomlParser) parseBasicString() (string, error) {
 					n = 8
 				}
 				if p.i+n > len(p.src) {
-					return "", p.errf(p.line, "\\%c 转义不足 %d 位", e, n)
+					return "", p.ctxErr(p.line, "\\%c 转义不足 %d 位（%s）", e, n, p.keyLabel())
 				}
 				hex := string(p.src[p.i : p.i+n])
 				p.i += n
 				v, err := strconv.ParseUint(hex, 16, 32)
 				if err != nil {
-					return "", p.errf(p.line, "\\%c 转义不是合法 hex：%q", e, hex)
+					return "", p.ctxErr(p.line, "\\%c 转义不是合法 hex：%q（%s）", e, hex, p.keyLabel())
+				}
+				// ★ 码点本身也要合法：WriteRune 对 0xD800-0xDFFF（代理区）与 >0x10FFFF
+				//   会**静默**写成 U+FFFD —— 那正是「契约被悄悄改了一个字符」这一类。
+				if v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) {
+					return "", p.ctxErr(p.line, "\\%c 转义不是合法 Unicode 码点：%q（%s）", e, hex, p.keyLabel())
 				}
 				b.WriteRune(rune(v))
 			default:
-				return "", p.errf(p.line, "不支持的转义 \\%c", e)
+				return "", p.ctxErr(p.line, "不支持的转义 \\%c（%s 只认 \\\" \\\\ \\n \\t \\r \\b \\f \\/ \\uXXXX \\UXXXXXXXX）", e, p.keyLabel())
 			}
 		default:
 			b.WriteByte(c)
 		}
 	}
+}
+
+// keyLabel — 报错里点名用的人类可读键名（空 ⇒ 「本键」）。
+func (p *tomlParser) keyLabel() string {
+	if p.ctxKey == "" {
+		return "本键"
+	}
+	return p.ctxKey
 }
 
 func (p *tomlParser) parseLiteralString() (string, error) {
@@ -2074,11 +2119,11 @@ func (p *tomlParser) parseLiteralString() (string, error) {
 			return s, nil
 		}
 		if p.src[p.i] == '\n' {
-			return "", p.errf(line, "字面字符串里出现裸换行（未闭合？）")
+			return "", p.ctxErr(line, "字面字符串里出现裸换行（未闭合？）：%s", p.keyLabel())
 		}
 		p.i++
 	}
-	return "", p.errf(line, "字面字符串未闭合（缺 '\\''）")
+	return "", p.ctxErr(line, "字面字符串未闭合（缺 '\\''）：%s", p.keyLabel())
 }
 
 func (p *tomlParser) parseArray() (*tval, error) {
@@ -2088,7 +2133,7 @@ func (p *tomlParser) parseArray() (*tval, error) {
 	for {
 		p.skipSpaceNL()
 		if p.eof() {
-			return nil, p.errf(line, "数组未闭合（缺 ']'）")
+			return nil, p.ctxErr(line, "数组未闭合（缺 ']'）：%s 的值少了收尾方括号", p.keyLabel())
 		}
 		if p.peek() == ']' {
 			p.next()
@@ -2101,7 +2146,7 @@ func (p *tomlParser) parseArray() (*tval, error) {
 		arr = append(arr, v)
 		p.skipSpaceNL()
 		if p.eof() {
-			return nil, p.errf(line, "数组未闭合（缺 ']'）")
+			return nil, p.ctxErr(line, "数组未闭合（缺 ']'）：%s 的值少了收尾方括号", p.keyLabel())
 		}
 		switch p.peek() {
 		case ',':
@@ -2111,7 +2156,7 @@ func (p *tomlParser) parseArray() (*tval, error) {
 			p.next()
 			goto done
 		default:
-			return nil, p.errf(p.line, "数组元素后应为 ',' 或 ']'")
+			return nil, p.ctxErr(p.line, "数组元素后应为 ',' 或 ']'：%s 的值里有未转义的引号，或漏了逗号", p.keyLabel())
 		}
 	}
 done:
@@ -2136,11 +2181,16 @@ func (p *tomlParser) parseInlineTable() (*tval, error) {
 		}
 		p.skipSpaces()
 		if p.peek() != '=' {
-			return nil, p.errf(p.line, "行内表里键 %q 后应为 '='", strings.Join(path, "."))
+			return nil, p.ctxErr(p.line, "行内表里键 %q 后应为 '='（%s）", strings.Join(path, "."), p.keyLabel())
 		}
 		p.next()
 		p.skipSpaces()
+		// 行内表的嵌套键：`{ readiness = { port = 0 } }` ⇒ 报错要能指到 `服务.readiness.port`
+		// （外层 ctxKey 先存后还原，别把兄弟键的名字带过去）。
+		outer := p.ctxKey
+		p.ctxKey = keyOf([]string{outer}, path)
 		v, err := p.parseValue()
+		p.ctxKey = outer
 		if err != nil {
 			return nil, err
 		}
@@ -2149,7 +2199,7 @@ func (p *tomlParser) parseInlineTable() (*tval, error) {
 		}
 		p.skipSpaces()
 		if p.eof() {
-			return nil, p.errf(line, "行内表未闭合（缺 '}'）")
+			return nil, p.ctxErr(line, "行内表未闭合（缺 '}'）：%s", p.keyLabel())
 		}
 		switch p.peek() {
 		case ',':
@@ -2159,9 +2209,9 @@ func (p *tomlParser) parseInlineTable() (*tval, error) {
 			p.next()
 			return t, nil
 		case '\n', '\r':
-			return nil, p.errf(line, "行内表不得跨行（缺 '}'）")
+			return nil, p.ctxErr(line, "行内表不得跨行（缺 '}'）：%s", p.keyLabel())
 		default:
-			return nil, p.errf(p.line, "行内表里应为 ',' 或 '}'")
+			return nil, p.ctxErr(p.line, "行内表里应为 ',' 或 '}'（%s）", p.keyLabel())
 		}
 	}
 }

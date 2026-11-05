@@ -14,9 +14,9 @@ func cmdtable_task() []*command {
 			kind:     "Task",
 			summary:  "列任务队列（来源 /api/tasks）",
 			usage:    "zerg task ls [--json <字段>] [--where <k=v>]… [--limit N] [--offset N]",
-			fields:   []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id"},
+			fields:   []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id", "submitter", "submitter_ref"},
 			endpoint: "GET /api/tasks",
-			run:      cmdTaskLs,
+			run:      cmdTaskLsPaged,
 		},
 		{
 			path:     []string{"task", "show"},
@@ -25,7 +25,7 @@ func cmdtable_task() []*command {
 			usage:    "zerg task show <任务 id> [--follow] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"任务 id"},
-			fields:   []string{"id", "status", "model", "machine", "priority", "created_at", "description"},
+			fields:   []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter", "submitter_ref"},
 			endpoint: "GET /api/tasks",
 			run:      cmdTaskShow,
 		},
@@ -57,6 +57,23 @@ func cmdtable_task() []*command {
 			opened:   true,
 			endpoint: "POST /api/tasks/{id}/cancel?reason=<闭集 5 值 必填>&note=<一句 可选>",
 			run:      cmdTaskCancel,
+		},
+		// ---- 批 D · 缺口 GAP-20261027-01：`task done`（D3 写面 · 「做完」的正门 · **本版已开放**）----
+		// 与 `task cancel` 同形（D2）但升一档：D3 + `--confirm=<短主机名>` + `--yes` 同时到才落账。
+		// ★ 只落 `done_evidence` 七格，**不写 closed_***（closed_reason 闭集是「撤下」语义 —— 混用正是病根）。
+		// ★ 账的唯一写者是主控（§2.6）⇒ 主控在跑时拒执（退 8 · core_running），不走后台写。
+		{
+			path:     []string{"task", "done"},
+			kind:     "TaskDone",
+			summary:  "把真做完的活结成 done（D3 写面 · 三格证据 `--evidence` 必填 · `--confirm=<短主机名>` 与 `--yes` **同时到**才落账 · **本版已开放**）",
+			usage:    "zerg task done <任务 id> --evidence '<cmd=… · rc=… · reading=…>' [--expect <期望退码=0>] --confirm=<短主机名> [--dry-run | --yes] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"任务 id"},
+			fields:   []string{"id", "outcome", "done", "already_done", "anchor", "status"},
+			danger:   &dangerSpec{dangerD3, "短主机名", "把该任务从 queue/waiting 摘出 → 置 status=done → 落 history，并写 done_evidence（不可逆面：队列位次；**在飞的件不给 done** —— 先 terminate 另立账）；幂等两成因（done / already_done）走 stdout 字段、不走退码", "设计-task-done写入面-20261104 §2.2–§2.8 · 缺口 GAP-20261027-01", true, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "本机账 <状态目录>/zerg-tasks.json（不经主控 HTTP · 唯一写者是主控 ⇒ 主控在跑时拒执）",
+			run:      cmdTaskDone,
 		},
 		{
 			path:     []string{"task", "diff"},

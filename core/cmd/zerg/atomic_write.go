@@ -397,9 +397,9 @@ func awRunCtx(c *awCtx, argv []string) int {
 		_ = os.Remove(tmp)
 		return c.die(1, fmt.Sprintf("临时件回读 sha 不符 ⇒ 拒写（%s 未动）", targetRel))
 	}
-	if err := os.Rename(tmp, targetAbs); err != nil {
+	if err := awCommit(tmp, targetAbs); err != nil {
 		_ = os.Remove(tmp)
-		return c.die(1, "落目标失败 ⇒ 拒写")
+		return c.die(1, fmt.Sprintf("落目标失败 ⇒ 拒写（%v）", err))
 	}
 	finalSha, _ := awSha256(targetAbs)
 	if finalSha != newSha {

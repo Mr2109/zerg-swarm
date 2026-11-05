@@ -11,7 +11,7 @@
 //
 //	① 正控：仓外夹具 `cmd=` + 夹具读数标注 ⇒ 0 且真改态、`solved_evidence` 落夹具三格
 //	② 负控①：仓外夹具 `cmd=` **缺**夹具读数标注 ⇒ 2 · 真源 sha 与审计零动 · 仍 仍缺
-//	③ 负控②：非 zerg、非测试件面、非夹具命令（`ls -l`）⇒ 2 · 零动
+//	③ 负控②：非 zerg、非测试件面、非夹具、非只读取证命令（`cat`）⇒ 2 · 零动
 //	④ 负控③：非夹具的其它工具（`go build`）⇒ 2 · 零动
 //	⑤ 旁证①：`bash <路径形 .sh>` 直跑形态 ⇒ 0（放宽面覆盖解释器形态）
 //	⑥ 旁证②：`zerg` 正门命令（无需标注）⇒ 0（回归 · 行为一字不动）
@@ -70,12 +70,12 @@ func TestGapTwoStateFixture(t *testing.T) {
 		t.Errorf("负控①：state 要仍 仍缺，得到 %v", r["state"])
 	}
 
-	// ③ 负控②：非 `zerg`、非测试件面、非夹具命令（`ls -l`）—— 带标注也拒 ⇒ 2 · 零动。
-	brLs := "cmd=ls -l · rc=1 · reading=" + mark + "读数 改前全红"
-	arLs := "cmd=ls -l · rc=0 · reading=" + mark + "读数 改后全绿"
+	// ③ 负控②：非 `zerg`、非测试件面、非夹具、非只读取证命令（`cat`）—— 带标注也拒 ⇒ 2 · 零动。
+	brLs := "cmd=cat -n go.mod · rc=1 · reading=" + mark + "读数 改前全红"
+	arLs := "cmd=cat -n go.mod · rc=0 · reading=" + mark + "读数 改后全绿"
 	if rc, _, errb := gapRun(t, "gap", "set-state", id2, "--state", "已解", "--solved-kind", "销案",
 		"--before-read", brLs, "--after-read", arLs, "--evidence", "非夹具", "--yes"); rc != 2 {
-		t.Errorf("负控②（裸 ls -l）⇒ 2，得到 %d · %q", rc, errb)
+		t.Errorf("负控②（裸 cat）⇒ 2，得到 %d · %q", rc, errb)
 	}
 
 	// ④ 负控③：非夹具的其它工具（`go build` —— 首词 go 但非 test）⇒ 2 · 零动。

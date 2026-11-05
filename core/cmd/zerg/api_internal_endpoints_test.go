@@ -119,9 +119,9 @@ func TestAPIInternalEndpointsAreRegisteredInSources(t *testing.T) {
 // ---- ② 表自己：条数 / 路径数 / 分组 / 反例（这颗牙不是恒真）--------------------------
 
 func TestAPIInternalEndpointsCoverageAndCounts(t *testing.T) {
-	// ① 条数与路径数：30 条 (方法,路径) 摊在 28 条路径上（与设计稿 §5.1 行 247 同口径）。
-	if got := len(apiInternalEndpoints); got != 30 {
-		t.Fatalf("② 端点表条数 = %d，应为 30（28 条路径 + 两条同路径第二方法）", got)
+	// ① 条数与路径数：31 条 (方法,路径) 摊在 29 条路径上（与设计稿 §5.1 行 247 同口径）。
+	if got := len(apiInternalEndpoints); got != 31 {
+		t.Fatalf("② 端点表条数 = %d，应为 31（29 条路径 + 两条同路径第二方法）", got)
 	}
 	paths := map[string]bool{}
 	keys := map[string]bool{}
@@ -135,8 +135,8 @@ func TestAPIInternalEndpointsCoverageAndCounts(t *testing.T) {
 			t.Fatalf("② 端点表条目四栏不许留空：%s", e.key())
 		}
 	}
-	if len(paths) != 28 {
-		t.Fatalf("② 端点表路径数 = %d，应为 28（对话 17 ＋ 机群 2 ＋ 文件根 3 ＋ 网关 6）", len(paths))
+	if len(paths) != 29 {
+		t.Fatalf("② 端点表路径数 = %d，应为 29（对话 18 ＋ 机群 2 ＋ 文件根 3 ＋ 网关 6）", len(paths))
 	}
 	// ② 分组条数。
 	byClass := map[string]int{}
@@ -144,7 +144,7 @@ func TestAPIInternalEndpointsCoverageAndCounts(t *testing.T) {
 		byClass[e.Class]++
 	}
 	want := map[string]int{
-		apiInternalClassChat:     19,
+		apiInternalClassChat:     20,
 		apiInternalClassFleet:    2,
 		apiInternalClassFileroot: 3,
 		apiInternalClassGateway:  5,

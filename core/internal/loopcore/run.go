@@ -7,11 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/behaviorobs"
 	"github.com/Mr2109/zerg-swarm/core/internal/ffp"
+	"github.com/Mr2109/zerg-swarm/core/internal/retry"
 	"github.com/Mr2109/zerg-swarm/core/internal/toolobs"
 )
 
@@ -182,6 +185,36 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		}
 	}
 
+	// ── 压缩·12 方案 B：**逐步落库** ──────────────────────────────────────
+	// 每完成一条消息（assistant 工具调用 / tool 结果）立刻写一行，带步骤号；
+	// 崩溃后已写的步仍在库里（重启可搂回），压缩边界因此能对齐**真消息 id**。
+	// 开关：默认开；ZERG_LOOP_PERSIST=off ⇒ 一行都不落（回到整轮批量口径，轨迹逐字节不变）。
+	// 失败：钩子 error ⇒ 同一条重试一次；再失败 ⇒ 整轮失败并报错（★ 不静默吞）。
+	stepSeq := 0
+	persistOn := loopPersistEnabled()
+	persistStep := func(round int, role, content string, meta map[string]any) bool {
+		if !persistOn || d.PersistMsg == nil {
+			return true
+		}
+		stepSeq++
+		rec := PersistRecord{Step: stepSeq, Round: round, Role: role, Content: content, Meta: meta}
+		err := d.PersistMsg(rec)
+		if err != nil {
+			// 只重试**同一发**：内容/步骤号/顺序都不变（不放大成两行；幂等由调用方按 Step 去重）。
+			err = d.PersistMsg(rec)
+		}
+		if err != nil {
+			res.ExitKind = "persist_failed"
+			res.Err = fmt.Sprintf("loopcore: 逐步落库失败（step=%d role=%s）：%v", rec.Step, rec.Role, err)
+			emit("loop_hint", mustJSON(map[string]any{
+				"kind": "persist_failed", "step": rec.Step, "role": rec.Role, "error": err.Error(),
+			}))
+			return false
+		}
+		emit("persist_step", mustJSON(map[string]any{"step": rec.Step, "round": round, "role": role}))
+		return true
+	}
+
 	// ── T5.6 并发恢复互斥：**执行前置门**（位置本身是语义的一部分）──
 	// 这一段必须在**任何节点执行之前**：本函数里第一次推理、第一次工具执行都在它之后。
 	// 落败者在这里**直接返回** —— 不推理、不执行工具、**也不写检查点**（不去踩赢家的 run 状态；
@@ -231,6 +264,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 恢复的轮次预算：maxRounds 是**本次运行**可用的轮数（不是全程总数）——
 	// 否则 max_rounds 退出后再恢复会因为 startRound > maxRounds 而一步都跑不动（那是死循环式失效）。
 	lastRound := startRound - 1 + maxRounds
+	if maxRounds <= 0 {
+		// 无上限（见 round_budget.go）：用一个"到不了"的上界，保持下面所有比较逐字成立。
+		lastRound = int(^uint(0) >> 1)
+	}
 
 	// ── GAP-20261018-06：进循环前先剥掉历史里的强制答题提示 ──
 	// 来源可能是：旧版快照（本条提示曾写进 Messages 一起落盘）、调用方复用的消息表、
@@ -282,6 +319,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 摘要器绑会话自己的模型（model + d.Infer）。压不了或压坏了 ⇒ 一行都不动（保持原样）。
 	compact := func() {
 		// #12c：条数或 token，谁先到就压（只判条数会漏掉「少条长文」）
+		// ★ 2026-11-05：预压**不在**这里（原在本闭包、amend 之前）。真压与预压的取位要分开：
+		//   真压看「条数或 token」谁先到；预压只看用量比例，且必须看到**本轮 amend 之后**的 msgs
+		//   —— 否则它算的那一段比撞线那一轮要压的那一段少一次追加，键必不中。调用位见本轮末尾。
 		if !shouldCompact(msgs, cfg) {
 			return
 		}
@@ -291,7 +331,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	}
 
 	loopStart := time.Now()
-	seenCalls := map[string]int{} // 本轮「同工具+同参数」出现次数（治重复劳动：实测 15 轮里同一份设计稿被读 6 次）
+	seenCalls := map[string]int{}
+	// ★ 无进展判据（2026-11-04）：轮次不设上限后，真正的闸在这里
+	pg := newProgressGate() // 本轮「同工具+同参数」出现次数（治重复劳动：实测 15 轮里同一份设计稿被读 6 次）
 	emptyArgsStreak := 0
 	badFormatStreak := 0
 	searchStreak := map[string]int{}
@@ -315,8 +357,14 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	//   坏格式轮等于没发生（既不污染上下文，也不吃 token 账、不占轮数）。
 	var badNoteIdx []int
 	var badRoundTokens int64
+	var lastBadSnippet string // 上一次坏格式的正文片段（判「无进展」用）
 
+	lastRoundSeen := startRound - 1
+	// ★ GAP-20261104-02：这两个只**记录证据**，不参与任何控制流 ⇒ 写它们不改变循环行为。
+	var lastInferErr error // 最近一次推理错误（收尾时用来判「上游超时」）
+	lastIdleRounds := 0    // 进度门最近一次观察到的连续空转轮数（用来判「无进展」）
 	for round := startRound; round <= lastRound; round++ {
+		lastRoundSeen = round
 		// executedIDs 本**轮**已执行过的 tool_call_id（★ 2026-10-31）。
 		// 为什么必须有它：同一发响应里模型偶尔会把**同一条工具调用**重复发出 2~4 份（实测），
 		// 而下面的执行循环对每一项都无条件 d.Exec —— 结果是同一条 `fs write` 真的写 4 遍
@@ -325,7 +373,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// ✗ 作用域必须是**每轮**：模型跨轮复用同一个 id 是合法的（历史工具调用回放），
 		//   放到回合级会把正常的重复调用误杀（实测撞过 TestInferNeverReceivesNilDelta/守卫升级收尾轮）。
 		executedIDs := map[string]struct{}{}
-		obsRound = round // T1.3：本层真实轮次（会话级结论用它当 Rounds，不猜）
+		roundCallKeys := make([]string, 0, 4) // 本轮用过的「同工具+同参数」键（喂无进展判据）
+		obsRound = round                      // T1.3：本层真实轮次（会话级结论用它当 Rounds，不猜）
 		// 墙钟
 		if cfg.WallClock > 0 && time.Since(loopStart) > cfg.WallClock {
 			res.ExitKind = "wall_clock"
@@ -340,7 +389,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// ★ 只进**这一发请求**（reqMsgs），不进 msgs：它不该出现在可续跑的会话历史里，
 		// 也不该改变历史条数（快照/续跑接续都有既有判据钉着）—— 与 GAP-20261017-13 的补轮同一手法。
 		reqMsgs := msgs
-		if lastRound-1 >= startRound && round == lastRound-1 {
+		if maxRounds > 0 && lastRound-1 >= startRound && round == lastRound-1 {
 			reqMsgs = append(append([]map[string]any(nil), msgs...), roundBudgetWarnMsg())
 			emit("loop_hint", mustJSON(map[string]any{
 				"kind": "round_budget_warn", "remaining": lastRound - round + 1, "budget": maxRounds,
@@ -361,10 +410,21 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			emit("delta", mustJSON(map[string]any{"type": deltaType, "text": text}))
 		}
 		result, err := d.callInfer(roundCtx, model, sysPrompt, reqMsgs, sink, d.Tools)
+		roundCtxErr := roundCtx.Err() // ★ 必须在 cancel() 之前取证：只有它 == DeadlineExceeded 才是「本层轮超时」
 		cancel()
 		if err != nil && isTimeout(err) {
-			res.ExitKind = "round_timeout"
-			emit("loop_hint", `{"kind":"round_timeout"}`)
+			// ★ GAP-20261104-02：同样是「超时」，两种真因不能混（isTimeout 认不出上游文本，
+			// 上游超时要么被误记 round_timeout、要么留空后落到收尾兜底）：
+			//   · 本层 roundCtx 到点 ⇒ round_timeout（既有语义逐字不变）
+			//   · 本层没到点、是上游自己超时/网关 504 ⇒ upstream_timeout
+			if roundCtxErr != context.DeadlineExceeded && isUpstreamTimeoutErr(err) {
+				res.ExitKind = "upstream_timeout"
+				res.ExitReason = "上游推理超时：" + err.Error()
+				emit("loop_hint", `{"kind":"upstream_timeout"}`)
+			} else {
+				res.ExitKind = "round_timeout"
+				emit("loop_hint", `{"kind":"round_timeout"}`)
+			}
 			msgs = append(msgs, map[string]any{"role": "user", "content": "（时间到——请立即把已获得的信息整理成最终回答——不要继续调用工具或推理——直接给出结论——信息不足就说明没找到——绝不编造。）"})
 			result, err = d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil) // 收尾轮不带工具（无增量消费者 ⇒ 显式 Noop，不再传裸 nil —— 见 delta.go）
 		}
@@ -372,26 +432,55 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			// 瞬时故障重试（502/500——只在未流出 delta 时——防重复输出）
 			if !deltaOnce && isTransient(err) {
 				retried := false
-				for attempt := 1; attempt <= 2; attempt++ {
-					time.Sleep(2 * time.Second)
-					emit("retry", mustJSON(map[string]any{"attempt": attempt, "reason": "X" + "3 瞬时故障"}))
-					result, err = d.callInfer(ctx, model, sysPrompt, reqMsgs, sink, d.Tools) // 重试仍带这一发专属提示
-					if err == nil {
-						retried = true
-						break
+				// 统一闸（T-08）：这一发推理的「首次尝试」已经用掉 ⇒ Attempted=1，
+				// 上限仍是 3 次（含首次）；退避 2s 起指数 + 抖动、封顶 4s。
+				// 分类器固定 AlwaysRetry：能进这道闸的前提已经是 isTransient（与旧实现一致）。
+				_ = retry.DoContext(ctx, retry.Policy{
+					Op:        "推理调用（瞬时故障）",
+					Max:       retry.MaxAttempts(),
+					Attempted: 1,
+					Base:      2 * time.Second,
+					Cap:       4 * time.Second,
+					Retryable: retry.AlwaysRetry,
+					OnRetry: func(attempt int, err error, delay time.Duration) {
+						emit("retry", mustJSON(map[string]any{"attempt": attempt - 1, "reason": "X" + "3 瞬时故障"}))
+					},
+				}, func() error {
+					r, e := d.callInfer(ctx, model, sysPrompt, reqMsgs, sink, d.Tools) // 重试仍带这一发专属提示
+					result, err = r, e
+					if e != nil {
+						return e
 					}
-				}
+					retried = true
+					return nil
+				})
 				if retried {
 					emit("retry_done", "{}")
 				}
 			}
 			if err != nil {
+				lastInferErr = err
 				if deltaOnce {
 					res.ExitKind = "stream_broken"
 					emit("loop_hint", `{"kind":"stream_broken_midway"}`)
 					break
 				}
 				res.Err = err.Error()
+				// ★ GAP-20261104-02：这条 return 以前**不经过**循环末尾的收尾兜底 ⇒ ExitKind 留空，
+				// 观测面就读不到真因（实测上游超时被记成轮次用尽）。空 = 未定，按证据回填；
+				// 已经标过的（如上面超时分支标的 round_timeout/upstream_timeout）不许覆盖。
+				if res.ExitKind == "" {
+					res.ExitKind, res.ExitReason = resolveExitKind(exitEvidence{
+						ctxErr:        ctx.Err(),
+						lastErr:       lastInferErr,
+						wallClock:     cfg.WallClock,
+						elapsed:       time.Since(loopStart),
+						lastRound:     lastRound,
+						lastRoundSeen: lastRoundSeen,
+						idleRounds:    lastIdleRounds,
+						idleLimit:     NoProgressRoundLimit,
+					})
+				}
 				return res
 			}
 		}
@@ -440,19 +529,33 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				continue // 引导消息已追加——继续循环
 			}
 			if strings.Contains(result.Content, "<tool_call>") {
-				// 坏格式（连续 3 次→收尾）
+				// ★ 2026-11-04 治本：坏格式独立计数（不碰轮次预算）+ 停的条件是「无进展」而不是「第 3 次」。
+				// 旧写法给 lastRound++ 顺延预算，无上限时 MaxInt 溢出成负数 ⇒ 每轮都判预算用尽 ⇒ 谎报 max_rounds。
 				badFormatStreak++
-				if badFormatStreak >= 3 {
-					msgs = append(msgs, map[string]any{"role": "user", "content": "你的工具调用格式一直无效（已 " + fmt.Sprint(badFormatStreak) + " 次）。请停止调用工具——用中文把已知信息整理成最终回答。"})
+				snippet := strings.TrimSpace(result.Content)
+				if rs := []rune(snippet); len(rs) > 200 {
+					snippet = string(rs[:200]) + "…"
+				}
+				noProgress := snippet == lastBadSnippet
+				lastBadSnippet = snippet
+				if badFormatStreak >= 5 || (noProgress && badFormatStreak >= 2) {
+					reason := fmt.Sprintf("工具调用解析失败 %d 次；最后一次输出片段：%s", badFormatStreak, snippet)
+					if noProgress {
+						reason += "；连续两轮输出相同 ⇒ 判定无进展"
+					}
+					msgs = append(msgs, map[string]any{"role": "user", "content": "停止调用工具，直接给出结论。"})
 					res.ExitKind = "bad_format"
+					res.Err = reason // 报错说人话：带次数与原文片段，不再只写 max_rounds
 					break
 				}
-				// 记下这条注入的下标与该轮 token：下一轮成功时整段摘除、token 退还。
 				badNoteIdx = append(badNoteIdx, len(msgs))
 				badRoundTokens += result.TotalTokens
-				// 坏格式轮不占轮次预算：上限顺延一轮（连续 3 次仍会收尾，故不会无限跑）。
-				lastRound++
-				msgs = append(msgs, map[string]any{"role": "user", "content": "工具调用格式无效（<tool_call> 内必须是一个 JSON 对象 {\"name\": \"工具名\", \"arguments\": {...}}）——请重新输出格式正确的工具调用"})
+				// 坏格式轮**不占**轮次预算（既有语义，TestBadFormat_…BudgetKept 钉着它）⇒ 顺延一轮；
+				// 但必须饱和递增：无上限时 lastRound=MaxInt，直接 ++ 会溢出成负数（这是 max_rounds 谎报的真因）。
+				if lastRound < int(^uint(0)>>1) {
+					lastRound++
+				}
+				msgs = append(msgs, map[string]any{"role": "user", "content": "工具调用格式无效：上一轮输出里的 <tool_call> 没有被解析成一个调用。可接受形态：①<tool_call><function=工具名><parameter=参数名>值</parameter></function></tool_call>；②<tool_call>{\"name\":\"工具名\",\"arguments\":{…}}</tool_call>；③单工具场景下只写参数对象也可。请只重发一条合法调用，不要解释。"})
 				continue
 			}
 			// ── GAP-20261017-12（P0）：natural 前置闸（答案没交 ⇒ 补一轮，只补一次）──
@@ -499,7 +602,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// 执行工具（逐个）
 		// T1.3 观测：本轮**成功**的写类工具计数（只数、不改行为；判据 = 判定层没挡 + 执行无错 + 名字在写类白名单）
 		writeOK := 0
-		for _, tc := range result.ToolCalls {
+		for ti, tc := range result.ToolCalls {
 			// ★ 2026-10-31：同一发响应里重复出现的 tool_call_id 只执行一次。
 			//   ✗ 不是「去重后就当成功」：跳过的那份**不产生任何执行结果**，只发一条观测事件，
 			//   让「模型重复发了」这件事在轨迹里看得见（否则它会静默消失，变成查不出的少执行）。
@@ -511,8 +614,17 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				executedIDs[tc.ID] = struct{}{}
 			}
 			normalizeToolArgs(&tc)
+			// ★ 2026-11-05（协议 · GAP-20261105-04）：本地模型（XML / 正文兜底）常常不回
+			//   tool_call.id ⇒ 旧行为是「空 id 的 tool 消息」。配对闸（compress_wire.
+			//   sanitizeToolPairing / bridgeToolCalls）只认**非空** id ⇒ 这种 tool 消息当场
+			//   被判孤儿丢掉，模型只看到自己调了工具、拿不到结果。这里按「轮 + 序号」补一个
+			//   稳定 id：**只在空时补**，已有 id 一律不动（老会话与已带 id 的调用逐字不变）。
+			if tc.ID == "" {
+				tc.ID = fmt.Sprintf("call_%d_%d", round, ti+1)
+			}
 			argsJSON := mustJSON(tc.Args)
 			callKey := tc.Name + "|" + argsJSON
+			roundCallKeys = append(roundCallKeys, callKey)
 			seenCalls[callKey]++
 			emit("tool_start", mustJSON(map[string]any{"name": tc.Name, "args": argsJSON}))
 			startT := time.Now()
@@ -590,10 +702,40 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			contentJSON := mustJSON(content)
 			toolResp := fmt.Sprintf("<tool_response>\n{\"name\": \"%s\", \"content\": %s}\n</tool_response>", tc.Name, contentJSON)
+			// ★ 2026-11-05（协议 · GAP-20261105-04）：assistant 回传必须带**标准 tool_calls**
+			//   `[{id, type:"function", function:{name, arguments}}]`，且 id 与紧随其后的 tool
+			//   消息同值配对 —— 否则严格端点（以及本仓 compress 的配对闸）把 tool 消息当孤儿
+			//   丢弃：模型只看到自己「调了工具」、永远拿不到结果（2026-10-31 实测：tool 事件
+			//   result=ok、history 在涨，模型仍回 "I have not received any output"）。
+			//   文本形态（assistantContent 与 <tool_response>）一字不动 ⇒ 弱模型兼容不变；
+			//   无工具轮不产生任何 assistant 回传 ⇒ 该字段不会出现（老口径沿用）。
+			//   一条 assistant 只挂它自己那一次调用：工具结果与引导消息（loopguard /
+			//   empty_args / 重复搜索）在执行循环里交错追加，合并成「一轮一条多调用
+			//   assistant」会把引导消息夹进 tool 段、后面的结果反成孤儿。
+			toolCallEntry := map[string]any{
+				"id":   tc.ID,
+				"type": "function",
+				"function": map[string]any{
+					"name":      tc.Name,
+					"arguments": argsJSON,
+				},
+			}
 			msgs = append(msgs,
-				map[string]any{"role": "assistant", "content": assistantContent},
+				map[string]any{"role": "assistant", "content": assistantContent, "tool_calls": []any{toolCallEntry}},
 				map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": status + " " + toolResp},
 			)
+			// ★ W8 / 压缩·12 方案 B：**逐步落库**（默认开）。每完成一条消息即落一行、带步骤号。
+			//   落库失败 ⇒ persistStep 已置 persist_failed 并报错 ⇒ 这里立刻整轮失败返回（不继续跑）。
+			if !persistStep(round, "assistant", assistantContent, map[string]any{
+				"round": round, "tool_calls": []any{toolCallEntry},
+			}) {
+				return res
+			}
+			if !persistStep(round, "tool", status+" "+toolResp, map[string]any{
+				"round": round, "tool_call_id": tc.ID, "tool_name": tc.Name,
+			}) {
+				return res
+			}
 
 			// 空参数计数
 			if argsJSON == "{}" || argsJSON == "null" || argsJSON == "" {
@@ -649,6 +791,36 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			_ = startT
 		}
+		// 【压缩·14】预压起点：**本轮所有 amend 都已落进 msgs 之后**再看用量（2026-11-05 挪位）。
+		// 为什么位在这里（原在 compact() 里、即 amend 之前）：预压算的是「撞线那一轮要被摘要的
+		//   那一段」，取位错了连「同一份 msgs」都拿不到 ⇒ 必不中。
+		//   ★ 但取位只是必要条件，不是充分条件：2026-11-05 同一节奏实测 原位 4/120=3% → 新位 4/120=3%，
+		//     抬不上去的根因是「段边界随每次追加移动」（撞线 60 次里段变 56 次），属键口径（压缩·15），
+		//     不是取位能修的；夹具那个 120/120 是「预压与撞线同 msgs」的上限对照（零提前量）。
+		// 为什么不跟真压共用 shouldCompact 那道闸：条数闸（compactMinMsgs=30）在小消息节奏下先于
+		//   token 线触发 ⇒ 借它判预压时预压带 [0.9B,B) 永远走不到（预压一次都不起）。
+		//   条数闸只回答「要不要真压」；预压只回答「用量进没进预压带」（判据见 compactPrewarmEligible）。
+		// 幂等：单飞闸 / min gap / 新鲜缓存都在 maybePrewarmCompaction 里，多调一次不会多烧摘要。
+		maybePrewarmCompaction(ctx, cfg, model, d, msgs)
+		// ★ 无进展判据（2026-11-04 Mr2109 拍）：轮次已不设上限 ⇒ 判断标准是「还在不在推进」。
+		//   本轮没有新事实（工具调用全是此前出现过的同工具同参数）且没写成功 ⇒ 记一轮空转；
+		//   连续 NoProgressRoundLimit 轮 ⇒ 收尾（带明确理由），而不是空转到天亮。
+		stalled, idleRounds := pg.ObserveRound(roundCallKeys, writeOK)
+		lastIdleRounds = idleRounds // 只留证据；判定仍由下一句 stalled 决定（判据本身一字未改）
+		if stalled {
+			emit("loop_hint", mustJSON(map[string]any{"kind": "no_progress", "idle_rounds": idleRounds}))
+			msgs = append(msgs, map[string]any{"role": "user", "content": NoProgressHint})
+			final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil)
+			if ferr == nil {
+				deliver(final.Content, final.Finish)
+				res.Reasoning = appendReasoning(res.Reasoning, final.Reasoning)
+				res.Usage.TotalTokens += final.TotalTokens
+			}
+			res.ExitKind = "no_progress"
+			// T1.3 观测：本轮执行过工具 ⇒ 照常上报（与其它提前收尾同一口径）
+			obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
+			return res
+		}
 		// T1.3 观测：本轮工具全部执行完 ⇒ 上报轮级行为信号（本轮几次调用 + 其中几次写成功）。
 		// 这是**每轮**都要落的一条：它让"跑到第几轮了、到目前为都没写过东西"在观测面直接可读。
 		obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
@@ -673,6 +845,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		//   · 再补一条 user 提示（逐字见 ForcedTextOnlyHint）说明「结果已附上、直接给结论」；
 		//   · 补轮传 nil 工具（模型**结构上**无法再调工具），且与 GAP-12 共用 forcedOnce（只补一次，绝不死循环）。
 		// 终局口径不变：轮次预算确实用尽了 ⇒ 仍记 max_rounds（补轮吃的就是最后一轮预算，不虚报 natural）。
+		// ★ 探针（2026-11-04）：查 max_rounds 到底怎么触发的（只打日志，不改行为）。
+		log.Printf("[roundprobe] round=%d lastRound=%d maxRounds=%d startRound=%d toolcalls=%d", round, lastRound, maxRounds, startRound, len(result.ToolCalls))
 		if round >= lastRound && len(result.ToolCalls) > 0 && !forcedOnce {
 			forcedOnce = true // 与 GAP-12 的补轮共用同一事实位：两者相加最多补一轮
 			res.ExitKind = "max_rounds"
@@ -698,7 +872,22 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		}
 	}
 	if res.ExitKind == "" {
-		res.ExitKind = "max_rounds"
+		// ★ GAP-20261104-02（2026-11-04）：兜底**不许**一律写 max_rounds。
+		// 为什么：墙钟到点、ctx 被取消、上游超时、以及其它提前 break 都会走到这里；
+		// 一律记 max_rounds ⇒ 把「超时」报成「轮次用尽」，排查被带偏（实测 chat_obs 里
+		// rounds=1 / tools=0 的会话也被记成 max_rounds）。
+		// 口径：**先看证据、后给结论**；一步证据都没有 ⇒ unknown，并把「为什么判不出」写进 ExitReason。
+		res.ExitKind, res.ExitReason = resolveExitKind(exitEvidence{
+			ctxErr:        ctx.Err(),
+			lastErr:       lastInferErr,
+			wallClock:     cfg.WallClock,
+			elapsed:       time.Since(loopStart),
+			lastRound:     lastRound,
+			lastRoundSeen: lastRoundSeen,
+			idleRounds:    lastIdleRounds,
+			idleLimit:     NoProgressRoundLimit,
+		})
+		log.Printf("[exit-resolve] 兜底回填 exit_kind=%s（%s）", res.ExitKind, res.ExitReason)
 	}
 	// ⑤ 四终局（2026-09-17）：预算/轮数用尽**不得只是 return 半成品** ✗ ——
 	// 依业界口径：「agent 永不直接崩，它要**做出决定**」；只有"返回答案/抛异常"两种终局是生产级缺口。
@@ -718,6 +907,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		var claimFailed bool
 		in, claimFailed = ApplyOutputClaimFacts(cc, in)
 		detail := "退出原因：" + res.ExitKind
+		if res.ExitReason != "" {
+			// 兜底回填时把「凭什么这么判」一并写清（unknown 时就是「为何判不出」）。
+			detail += "（" + res.ExitReason + "）"
+		}
 		if claimFailed {
 			// 命中失败 ⇒ 说明里点明「凭什么改道」（低基数：条数 + 四态名，不回显产出原文）
 			detail = ClaimFailureDetail(cc) + "；" + detail
@@ -821,4 +1014,66 @@ func normalizeToolArgs(tc *ToolCall) {
 	for _, k := range []string{"name", "type", "function"} {
 		delete(tc.Args, k)
 	}
+}
+
+// exitEvidence — 收尾时**能拿到的全部事实**。这里只装证据、不装结论（判定全部在 resolveExitKind）。
+type exitEvidence struct {
+	ctxErr        error         // 运行 ctx 的结束原因（nil = 未结束）
+	lastErr       error         // 最近一次推理错误（nil = 没有推理失败）
+	wallClock     time.Duration // 墙钟预算（0 = 未设）
+	elapsed       time.Duration // 本次运行已耗时
+	lastRound     int           // 预算末轮（无上限时为 MaxInt）
+	lastRoundSeen int           // 实际跑到第几轮
+	idleRounds    int           // 进度门最近一次观察到的连续空转轮数
+	idleLimit     int           // 判停滞的空转阈值
+}
+
+// resolveExitKind — ExitKind 为空（= 未定）时**按证据**回填终局；真判不出就 unknown + 理由。
+//
+// 顺序即优先级：越靠前越具体、越能解释「为什么提前结束」。
+// 纪律：任何一支都不得默认成 max_rounds —— max_rounds 只在**轮次确实用尽**时成立。
+func resolveExitKind(ev exitEvidence) (kind, reason string) {
+	switch {
+	case ev.lastErr != nil && isUpstreamTimeoutErr(ev.lastErr):
+		// 上游模型调用超时（含网关 504 / Client.Timeout）⇒ 既不是墙钟，也不是轮次。
+		return "upstream_timeout", "上游推理超时：" + ev.lastErr.Error()
+	case ev.wallClock > 0 && ev.elapsed >= ev.wallClock:
+		return "wall_clock", "墙钟预算 " + ev.wallClock.String() + " 已用尽（实耗 " + ev.elapsed.Round(time.Millisecond).String() + "）"
+	case ev.ctxErr == context.DeadlineExceeded:
+		return "wall_clock", "运行 ctx 已截止：调用方给的运行期限到了"
+	case ev.ctxErr == context.Canceled:
+		return "stream_broken", "运行 ctx 被取消：调用方中止了本次运行"
+	case ev.idleLimit > 0 && ev.idleRounds >= ev.idleLimit:
+		return "no_progress", fmt.Sprintf("连续 %d 轮无新事实（阈值 %d）", ev.idleRounds, ev.idleLimit)
+	case ev.lastRound > 0 && ev.lastRoundSeen >= ev.lastRound:
+		return "max_rounds", fmt.Sprintf("轮次确实用尽：跑到第 %d/%d 轮", ev.lastRoundSeen, ev.lastRound)
+	default:
+		return "unknown", fmt.Sprintf("判不出：第 %d/%d 轮就提前结束，且 ctx 未结束、无推理错误、无空转记录", ev.lastRoundSeen, ev.lastRound)
+	}
+}
+
+// isUpstreamTimeoutErr — 上游超时（**不是**本层的 round_timeout，也不是墙钟）。
+// 上游超时常以网关文本回来，isTimeout() 只认 "context deadline" / "超时"，认不出下面这些形态
+// （实测 `upstream_timeout: … Client.Timeout exceeded while awaiting headers` 就被漏判）。
+// loopPersistEnabled — 逐条落库开关（压缩·12 方案 B）。
+// **默认开**（未设 / 空 / 任何真值都没关系）；只有显式 off/0/false/no 才退回**整轮批量**口径，
+// 此时内核一行都不落，轨迹与接线前逐字节一致。
+func loopPersistEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZERG_LOOP_PERSIST"))) {
+	case "off", "0", "false", "no":
+		return false
+	}
+	return true
+}
+
+func isUpstreamTimeoutErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	e := strings.ToLower(err.Error())
+	return strings.Contains(e, "upstream_timeout") ||
+		strings.Contains(e, "client.timeout exceeded") ||
+		strings.Contains(e, "i/o timeout") ||
+		strings.Contains(e, "tls handshake timeout") ||
+		strings.Contains(e, "gateway timeout")
 }

@@ -12,10 +12,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/retry"
 )
 
 // 默认重试策略配置
@@ -63,24 +64,20 @@ func Retry(fn func() error, policy RetryPolicy) error {
 		policy.Retryable = IsTransient
 	}
 
-	var lastErr error
-	for attempt := 0; attempt <= policy.MaxRetries; attempt++ {
-		if err := fn(); err != nil {
-			lastErr = err
-			if attempt >= policy.MaxRetries || !policy.Retryable(err) {
-				return err
-			}
-			// 指数退避
-			backoff := time.Duration(float64(policy.Backoff) * math.Pow(2, float64(attempt)))
-			if backoff > 30*time.Second {
-				backoff = 30 * time.Second
-			}
-			time.Sleep(backoff)
-		} else {
-			return nil
-		}
+	// 统一闸（T-08）：上限 = 本策略次数 ∩ ZERG_RETRY_MAX（缺省 3 次含首次）；
+	// 退避/抖动/日志一律由 retry 包给，分类器仍用本包 IsTransient（语义不变）。
+	// ★ MaxRetries 是「首次之外的重试次数」（既有语义）⇒ 尝试总数 = 它 + 1，再被统一上限夹取。
+	attempts := policy.MaxRetries + 1
+	if capAttempts := retry.MaxAttempts(); attempts > capAttempts {
+		attempts = capAttempts
 	}
-	return lastErr
+	return retry.DoWith(retry.Policy{
+		Op:        "错误恢复",
+		Max:       attempts,
+		Base:      policy.Backoff,
+		Cap:       30 * time.Second,
+		Retryable: policy.Retryable,
+	}, fn)
 }
 
 // --- NoProgressDetector ---

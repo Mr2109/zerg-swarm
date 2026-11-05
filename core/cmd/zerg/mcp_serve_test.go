@@ -123,6 +123,8 @@ func mcpTestListToolsRaw(t *testing.T, srv *server.MCPServer) []map[string]any {
 					Tools []map[string]any `json:"tools"`
 				} `json:"result"`
 			}
+			// （误报销案 · 2026-11-05）这里 `return` 只退**解码 goroutine**：nil 送回通道，
+			// 调用方见 nil 即 t.Fatalf（10s 超时亦红）⇒ 不是「缺件即绿」。
 			if err := dec.Decode(&msg); err != nil {
 				ch <- nil
 				return

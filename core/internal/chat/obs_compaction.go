@@ -58,7 +58,8 @@ const (
 
 // trigger_reason 闭集（H1 逐字：token_budget / manual / error_recovery）
 const (
-	// CompactTriggerTokenBudget —— 阈值触发（唯一自动路径：max(min(ctx×0.5, 8000), 2000)）
+	// CompactTriggerTokenBudget —— 阈值触发（唯一自动路径：可用窗口 × 比例，
+	// 可用 = ctx − system − tools − 输出预留 − 安全余量）
 	CompactTriggerTokenBudget = "token_budget"
 	// CompactTriggerManual —— 人工/接口显式触发（force=true）
 	CompactTriggerManual = "manual"

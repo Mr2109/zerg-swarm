@@ -376,6 +376,12 @@ pub struct ChatView {
     compact_reset_pending: Option<api::SharedResult<Value>>, // 丙批补: 重置压缩熔断请求
     pointer_pending: Option<api::SharedResult<Value>>,
     pointer_text: Option<String>,
+    // 压缩·16：压缩边界只读快照（compact-log 的 items）+ 逐条折叠态
+    // 语义：compact_log 里 summary_row_id == 某条消息 id ⇒ 该条就是压缩后的摘要行，
+    //       在它上面画一条可展开的分隔条（默认折叠，点开看摘要正文）。
+    compact_log: Vec<Value>,
+    compact_log_pending: Option<api::SharedResult<Value>>,
+    compact_open: std::collections::HashSet<i64>,
     // P2-3 侧栏宽度（可拖拽——egui 拖拽分栏）
     sidebar_w: f32,
 }
@@ -486,6 +492,9 @@ impl ChatView {
             compact_reset_pending: None,
             pointer_pending: None,
             pointer_text: None,
+            compact_log: Vec::new(),
+            compact_log_pending: None,
+            compact_open: std::collections::HashSet::new(),
             sidebar_w: 200.0,
         };
         v.refresh_sessions();
@@ -549,6 +558,12 @@ impl ChatView {
         self.session_pending = Some(api::fetch_chat_session_async(id));
         self.slash_open = false;
         self.editing_id = None;
+        // 压缩·16：切会话清边界快照与折叠态（防串台），并立刻并行拉一次
+        self.compact_log.clear();
+        self.compact_open.clear();
+        self.compact_log_pending = Some(api::fetch_chat_compact_log_async(
+            self.active_session.clone().unwrap_or_default(),
+        ));
     }
 
     /// 切换模型（C5 胶囊——更新会话模型）
@@ -960,6 +975,30 @@ impl ChatView {
                 self.regen_pending = Some(p);
             }
         }
+        // 压缩·16：压缩边界快照消费（只读；失败静默——老后端 / 无压缩时整条不出现）
+        if let Some(p) = self.compact_log_pending.take() {
+            let done = lock_recover(&p).clone();
+            if let Some(res) = done {
+                match res {
+                    Ok(v) => {
+                        // 防跨会话回执串台：端点回带 session_id，必须等于当前会话
+                        let sid_ok = v.get("session_id").and_then(|x| x.as_str())
+                            == self.active_session.as_deref();
+                        if sid_ok {
+                            self.compact_log = v
+                                .get("items")
+                                .and_then(|i| i.as_array())
+                                .cloned()
+                                .unwrap_or_default();
+                        }
+                    }
+                    // 只读面读不到 ⇒ 不打扰用户：分隔条不出现，消息渲染照旧
+                    Err(_) => {}
+                }
+            } else {
+                self.compact_log_pending = Some(p);
+            }
+        }
         // 会话详情
         let pending = self.session_pending.take();
         // 批次B: 中断请求结果消费（失败也无碍——服务端取消由断连兜底）
@@ -978,6 +1017,10 @@ impl ChatView {
                         self.session_load_failed = false; // M13: 成功清除失败态
                         if let Some(msgs) = v.get("messages").and_then(|m| m.as_array()) {
                             self.messages = msgs.clone();
+                        }
+                        // 压缩·16：消息重拉后同步边界快照（压缩刚落盘也能立刻画出来）
+                        if let Some(sid) = self.active_session.clone() {
+                            self.compact_log_pending = Some(api::fetch_chat_compact_log_async(sid));
                         }
                         // C5 会话模型 → 胶囊
                         if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
@@ -1773,6 +1816,29 @@ impl ChatView {
         // 消息流（ScrollArea + P4-29 虚拟列表——长对话只渲染视口±over_scan——恒定渲染成本）
         let msgs = self.messages.clone();
         let streaming = self.streaming;
+        // 压缩·16：压缩边界对位表（摘要行 id → 被压条数）
+        // 只用 compact-log 既有字段：dropped_ids 的长度就是「压缩了几条」。
+        // 注意：不得拿 pre_message_count 顶替（那是压缩前总数，会把总数标成"被压条数"）。
+        let mut boundaries: std::collections::HashMap<i64, usize> =
+            std::collections::HashMap::new();
+        for snap in &self.compact_log {
+            let row = snap
+                .get("summary_row_id")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(0);
+            if row <= 0 {
+                continue;
+            }
+            let dropped = snap
+                .get("dropped_ids")
+                .and_then(|x| x.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            if dropped == 0 {
+                continue;
+            }
+            boundaries.insert(row, dropped);
+        }
         let avail_h = ui.available_height();
         // 2026-09-10 修复"无法滚到最底"(之二)：composer 高度按实际内容动态估算——
         // 固定 60 在 多行草稿/队列 chips/恢复横幅 时偏小 → 消息区预留过高 → 末行落到窗口外(看着像滚不到底)
@@ -1815,6 +1881,7 @@ impl ChatView {
                 let thinking_open = &mut self.thinking_open;
                 let tools_open = &mut self.tools_open;
                 let speaking_id = &mut self.speaking_id;
+                let compact_open = &mut self.compact_open;
                 // 2026-09-10 修复"无法滚到最底"：虚拟列表高度缓存与真实内容不一致
                 // （硬换行后消息变高、流式增长 → 估算高度偏小 → ScrollArea 内容高 < 实际 → 底部不可达）
                 // 策略：常规渲染（≤300 条，永远正确）；超长对话才走虚拟列表
@@ -1833,6 +1900,18 @@ impl ChatView {
                                 );
                                 ui.add_space(4.0);
                             }
+                        }
+                        // 压缩·16：压缩边界分隔条——命中摘要行就整行渲染为分隔条 + 可展开摘要，
+                        // 不再画普通气泡（时间标签仍照旧先画，其余行渲染逻辑一行未动）。
+                        let mid = msgs[i].get("id").and_then(|x| x.as_i64()).unwrap_or(-1);
+                        if let Some(dropped) = boundaries.get(&mid).copied() {
+                            let body = msgs[i]
+                                .get("content")
+                                .and_then(|c| c.as_str())
+                                .unwrap_or("")
+                                .trim_start_matches("【历史摘要】");
+                            Self::render_compact_boundary(ui, mid, dropped, body, compact_open);
+                            return 1;
                         }
                         if let Some(a) = Self::render_message(
                             ui,
@@ -2783,6 +2862,72 @@ impl ChatView {
         }
         ui.add_space(6.0);
         action
+    }
+
+    /// 压缩·16：压缩边界分隔条（细线 + 「已压缩 N 条 · 摘要」+ 点开摘要正文）
+    ///
+    /// 只做渲染：条数来自 compact-log 的 `dropped_ids.len()`，正文是摘要行自己的
+    /// `content`（去掉后端写成 `…【历史摘要】` 的前缀），不读新字段。
+    /// 折叠态默认关闭；展开态在分隔条下挂一个限高滚动框，避免长摘要撑爆虚拟列表。
+    fn render_compact_boundary(
+        ui: &mut egui::Ui,
+        row_id: i64,
+        dropped: usize,
+        body: &str,
+        open: &mut std::collections::HashSet<i64>,
+    ) {
+        let expanded = open.contains(&row_id);
+        let arrow = if expanded { "▾" } else { "▸" };
+        let label = if expanded {
+            t!("chat.compact_boundary_open", n = dropped)
+        } else {
+            t!("chat.compact_boundary", n = dropped)
+        };
+        let weak = ui.visuals().weak_text_color();
+        ui.add_space(10.0);
+        let resp = ui
+            .add(
+                egui::Label::new(
+                    egui::RichText::new(format!("{arrow} —— {label} ——"))
+                        .size(11.0)
+                        .color(weak),
+                )
+                .sense(egui::Sense::click()),
+            )
+            .on_hover_text(t!("chat.compact_boundary_tip", n = dropped));
+        if resp.clicked() {
+            if expanded {
+                open.remove(&row_id);
+            } else {
+                open.insert(row_id);
+            }
+        }
+        if open.contains(&row_id) {
+            ui.add_space(4.0);
+            egui::Frame::new()
+                .fill(ui.visuals().faint_bg_color)
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    ui.visuals().widgets.noninteractive.bg_stroke.color,
+                ))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    egui::ScrollArea::vertical()
+                        .id_salt(("chat_compact_body", row_id))
+                        .max_height(260.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(body).size(12.0))
+                                    .wrap_mode(egui::TextWrapMode::Wrap),
+                            );
+                        });
+                });
+            ui.add_space(6.0);
+        } else {
+            ui.add_space(10.0);
+        }
     }
 }
 

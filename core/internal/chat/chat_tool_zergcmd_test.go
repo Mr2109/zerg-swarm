@@ -14,9 +14,11 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,8 +57,11 @@ func TestChatToolSurfaceOnlyZerg(t *testing.T) {
 
 	// ①-b Hermes <tools> 段（真发给模型的那一段）
 	prompt := BuildHermesToolPrompt(nil)
-	if !strings.Contains(prompt, `"name": "`+ZergCmdToolName+`"`) {
-		t.Errorf("<tools> 段没有 zerg 工具")
+	// ★ 2026-11-04：示例格式已从 JSON-in-tag 改为 XML（本模型训练格式），
+	// 断言跟着改成 XML 形态 —— 判据的意图不变：这一段里必须真给出 zerg 工具。
+	if !strings.Contains(prompt, "<function="+ZergCmdToolName+">") &&
+		!strings.Contains(prompt, `"name": "`+ZergCmdToolName+`"`) {
+		t.Errorf("<tools> 段没有 zerg 工具（XML/JSON 两种示例形态都未见 %q）", ZergCmdToolName)
 	}
 	for _, f := range forbidden {
 		if strings.Contains(prompt, `"name": "`+f+`"`) {
@@ -260,14 +265,19 @@ func TestChatToolCallPathEndToEnd(t *testing.T) {
 	t.Logf("ExecuteTool(zerg) 读数：%.300q", res.Content)
 }
 
-// TestChatToolsParamExactlyZerg — 2026-10-17 二次收窄的硬指标：
-// BuildToolsParam() 必须**恰好一条**，且那一条是 zerg
-// （web_search / web_fetch / skill_load / zerg_overview 一并撤出对话工具面）。
-func TestChatToolsParamExactlyZerg(t *testing.T) {
+// TestChatToolsParamHasZergAndDocSearch — 2026-11-04 拍板：对话工具面 = [zerg, doc_search]。
+//
+// 硬指标：BuildToolsParam() 必须**恰好两条**，顺序与 <tools> 段一致；✗ 不许出现第三项
+// （真源多出任何工具都会在这里红 ⇒ 逼人显式拍板，而不是悄悄改契约）。
+// web_search / web_fetch / skill_load / zerg_overview 仍撤下（2026-10-17 二次收窄不变）。
+func TestChatToolsParamHasZergAndDocSearch(t *testing.T) {
 	RegisterChatExtraTools() // 与 core 启动同构（否则读数会漏掉 chat 侧注册的件）
 	names := toolNameListOf(BuildToolsParam())
-	if len(names) != 1 || names[0] != ZergCmdToolName {
-		t.Fatalf("对话工具面应恰 1 条 [%s]，实得 %d 条：%v", ZergCmdToolName, len(names), names)
+	if len(names) != 2 {
+		t.Fatalf("对话工具面应恰 2 条 [%s doc_search]，实得 %d 条：%v（✗ 不许出现第三项）", ZergCmdToolName, len(names), names)
+	}
+	if names[0] != ZergCmdToolName || names[1] != "doc_search" {
+		t.Fatalf("对话工具面应为 [%s doc_search]，实得 %v", ZergCmdToolName, names)
 	}
 	prompt := BuildHermesToolPrompt(nil)
 	for _, bad := range []string{"web_search", "web_fetch", "skill_load", "zerg_overview"} {
@@ -279,9 +289,13 @@ func TestChatToolsParamExactlyZerg(t *testing.T) {
 	if !strings.Contains(prompt, "zerg skill ls") || !strings.Contains(prompt, "zerg skill show") {
 		t.Errorf("提示面没给技能的替代正门（zerg skill ls / zerg skill show）")
 	}
-	// 搜网能力缺失要如实写在提示面（✗ 不造替代）
-	if !strings.Contains(prompt, "搜网") {
-		t.Errorf("提示面没点明搜网能力缺失（口径：如实撤、不造替代）")
+	// 搜网能力要如实写在提示面：**有**能力、正门是虫族命令（GAP-20261101-01 之前的写法是「没有这个能力」，
+	// 与 `zerg web search` 实测 rc=0 相反 ⇒ 模型被告知「做不到」，用户拿到假拒绝）。
+	if !strings.Contains(prompt, "zerg web search") || !strings.Contains(prompt, "zerg web fetch") {
+		t.Errorf("提示面没给搜网正门（zerg web search / zerg web fetch）")
+	}
+	if strings.Contains(prompt, "没有搜网能力") || strings.Contains(prompt, "没有搜网命令") {
+		t.Errorf("提示面仍写「没有搜网能力/没有搜网命令」——与实测 zerg web search rc=0 相反")
 	}
 	t.Logf("工具清单（二次收窄后）%d 条：%v", len(names), names)
 }
@@ -649,5 +663,263 @@ func TestZergCmdOutLimitNow(t *testing.T) {
 	t.Setenv(zergCmdOutLimitEnv, "999999999")
 	if got := zergCmdOutLimitNow(); got != zergCmdOutLimitCeiling {
 		t.Fatalf("⑤ 超天花板应按天花板 %d，实得 %d", zergCmdOutLimitCeiling, got)
+	}
+}
+
+// ───────────── 2026-11-04 · 行为①/③ 的回归牙 ─────────────
+
+// TestPromptFormatFollowsMachineNotRuntime — 行为①：格式从 se.Machine **直算**，
+// 不依赖渐进运行态是否存在（服务默认没设 ZERG_PROGRESSIVE ⇒ progRT 为 nil，正是出错的那种形态）。
+//
+// 实测错配：chat_20261104_230106_d2bd33（machine=edge-node）的 prompt_model 标着
+// `example-35b-v2|json_in_tag`，冻结提示里却是「每次函数调用写成 **XML**」。
+func TestPromptFormatFollowsMachineNotRuntime(t *testing.T) {
+	s, err := openTestStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("建测试库失败：%v", err)
+	}
+	defer s.Close()
+	const jsonLine = "每次函数调用输出一个 JSON 对象"
+	const xmlLine = "每次函数调用写成 **XML**"
+	cases := []struct{ machine, want, notWant string }{
+		{"edge-node", jsonLine, xmlLine},   // 外部模板教 JSON
+		{"Mr2109", xmlLine, jsonLine}, // GGUF 自带模板 ⇒ XML
+		{"", xmlLine, jsonLine},     // 不钉机 ⇒ 与改前一致（XML）
+	}
+	for _, tc := range cases {
+		se, err := s.CreateSessionPinned("example-35b-v2", "desktop", "", "fmt", tc.machine)
+		if err != nil {
+			t.Fatalf("建会话失败（machine=%q）：%v", tc.machine, err)
+		}
+		// rt = nil 就是旧码「一律 XML」的那条路 —— 修后格式必须仍由 machine 决定。
+		got := s.SessionSystemPrompt(se.ID, "base", "example-35b-v2",
+			PromptFormatRuntime(nil, se.Machine, se.ID))
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("machine=%q：提示里没有 %q（格式没按机器算）", tc.machine, tc.want)
+		}
+		if strings.Contains(got, tc.notWant) {
+			t.Errorf("machine=%q：提示里仍有 %q（两种格式互相拉扯）", tc.machine, tc.notWant)
+		}
+	}
+}
+
+// TestPromptFormatRuntimeMachineWinsAndWarns — rt 非 nil 但与 se.Machine 不一致
+// ⇒ 以 machine 为准（并且照旧告警，便于盘出历史错配）；不改写调用方 rt（渐进状态零影响）。
+func TestPromptFormatRuntimeMachineWinsAndWarns(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(old)
+
+	rt := &ToolRuntime{ToolFormat: "xml_function"} // 旧态/错态：与 edge-node 的模板相反
+	got := PromptFormatRuntime(rt, "edge-node", "chat_test_fmt")
+	if got == nil || got.ToolFormat != "json_in_tag" {
+		t.Fatalf("应以 machine=edge-node 推出 json_in_tag，实得 %+v", got)
+	}
+	if !strings.Contains(buf.String(), "以机器为准") {
+		t.Errorf("rt 与 machine 不一致时没有告警；日志 = %q", buf.String())
+	}
+	if rt.ToolFormat != "xml_function" {
+		t.Errorf("PromptFormatRuntime 改写了调用方 rt（%q）——渐进状态不该被动", rt.ToolFormat)
+	}
+}
+
+// TestChatExecGuardFaceWithdrawnSearchersFailClosed — 行为③：tool_search / kb_search 调用即
+// rc=2 拒执，且拒执**先于**分发 ⇒ 执行器一次都不会被进入（fail-closed）。
+//
+// 与真 handler 的 execFn 同序：先过闸，闸过才进分发/执行器。
+func TestChatExecGuardFaceWithdrawnSearchersFailClosed(t *testing.T) {
+	executed := 0
+	run := func(name string) error {
+		if err := ChatExecGuardFace("chat_test_guard", name, map[string]any{"query": "x"}); err != nil {
+			return err
+		}
+		executed++
+		return nil
+	}
+	for _, name := range []string{"tool_search", "kb_search"} {
+		err := run(name)
+		if err == nil {
+			t.Fatalf("%q 应被拒执（提示说调用即 rc=2），实际放行", name)
+		}
+		if msg := err.Error(); !strings.Contains(msg, "rc=2 拒执") || !strings.Contains(msg, strconv.Quote(name)) {
+			t.Errorf("%q 的拒执文案不对（要点名工具且 rc=2）：%s", name, msg)
+		}
+		if !ChatToolExecForbidden(name) {
+			t.Errorf("%q 不在执行面撤下集合里", name)
+		}
+	}
+	if executed != 0 {
+		t.Fatalf("撤面工具被执行了 %d 次（fail-closed 破了）", executed)
+	}
+	// 零回归：正常工具照旧放行（zerg 是唯一可执行面，doc_search 是一条只读检索）
+	for _, name := range []string{ZergCmdToolName, "doc_search"} {
+		if err := run(name); err != nil {
+			t.Fatalf("%q 被误拒了：%v", name, err)
+		}
+	}
+	if executed != 2 {
+		t.Fatalf("正常工具放行计数 = %d，期望 2", executed)
+	}
+}
+
+// ── GAP-20261029-09（族表排序判力）────────────────────────────────────────────
+//
+// 旧对拍门（TestZergCmdFamilyTableMatchesLiveTree）只比「族名集合 ＋ 每族动作数」，
+// 顺序完全不参与比较 —— 任意置换都绿。下面两枚补上「序」这一维：
+//
+//	· TestZergCmdFamilyTableOrder —— 表必须严格按 zergCmdFamilyLess 排列；
+//	· TestZergCmdFamilyLessFixture —— 钉住比较器本身的语义（规则与表分开验）。
+//
+// 两枚都**零 live 依赖**（不找 zerg 可执行件、不起子进程、不读 bin/），✗ 不许 Skip：
+// 表在编译期就位，没有二进制、没有网络也必须给结论。
+
+// zergCmdFamilyOrderBreach — 一处相邻逆序：t[index] 应排在 t[index+1] 之后。
+type zergCmdFamilyOrderBreach struct {
+	index int
+	kind  string // COUNT（计数降序被破）| NAME（同数块内族名序被破）
+}
+
+// zergCmdFamilyOrderBreaches — 相邻逆序对（局部、一眼能改）：
+// 最小的 i 使 key(t[i]) > key(t[i+1])，key = (-actions, name)。
+// ✗ 不用「全对逆序」当判据：那可能跨越十几行、读者对不上位置；它只作诊断量。
+func zergCmdFamilyOrderBreaches() []zergCmdFamilyOrderBreach {
+	var out []zergCmdFamilyOrderBreach
+	for i := 0; i+1 < len(zergCmdFamilies); i++ {
+		a, b := zergCmdFamilies[i], zergCmdFamilies[i+1]
+		if !zergCmdFamilyLess(b, a) {
+			continue // a 排在 b 之前是对的
+		}
+		kind := "NAME"
+		if a.actions != b.actions {
+			kind = "COUNT"
+		}
+		out = append(out, zergCmdFamilyOrderBreach{index: i, kind: kind})
+	}
+	return out
+}
+
+// zergCmdFamilyOrderPairs — 诊断量：全对逆序（i<j 且 key(t[i]) > key(t[j])）。
+// 只用于说明「不是小瑕疵」，**不作判据阈值**（对数量设阈值可被「换一处违例」绕过）。
+func zergCmdFamilyOrderPairs() int {
+	n := 0
+	for i := 0; i < len(zergCmdFamilies); i++ {
+		for j := i + 1; j < len(zergCmdFamilies); j++ {
+			if zergCmdFamilyLess(zergCmdFamilies[j], zergCmdFamilies[i]) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// zergCmdFamilyLanding — t[i] 按 key 重算后应落的下标（判词里的「落位」）。
+func zergCmdFamilyLanding(i int) int {
+	want := append([]zergCmdFamily(nil), zergCmdFamilies...)
+	sort.SliceStable(want, func(x, y int) bool { return zergCmdFamilyLess(want[x], want[y]) })
+	for j := range want {
+		if want[j] == zergCmdFamilies[i] {
+			return j
+		}
+	}
+	return i
+}
+
+// zergCmdFamilyOrderVerdict — 失败判词：首行同时给「规则」与「那一对」，
+// 每处带 t[i] 名(数) ＋ t[i+1] 名(数) ＋ COUNT|NAME ＋ 落位。
+func zergCmdFamilyOrderVerdict(breaches []zergCmdFamilyOrderBreach) string {
+	var b strings.Builder
+	b.WriteString("族表排序违例 [GAP-20261029-09]\n")
+	b.WriteString("  规则：动作数降序 · 同数按族名逐字节序（zergCmdFamilyLess）\n")
+	first := breaches[0]
+	a, c := zergCmdFamilies[first.index], zergCmdFamilies[first.index+1]
+	fmt.Fprintf(&b, "  第 1 处逆序对：t[%d] %s(%d) 应排在 t[%d] %s(%d) 之后  [%s]\n",
+		first.index, a.name, a.actions, first.index+1, c.name, c.actions, first.kind)
+	fmt.Fprintf(&b, "    ↳ 左项 %s(%d) 应落位 t[%d]（按 key 重算）\n", a.name, a.actions, zergCmdFamilyLanding(first.index))
+	fmt.Fprintf(&b, "  本表 %d 族 · 相邻逆序 %d 处（诊断：全对逆序 %d 对）",
+		len(zergCmdFamilies), len(breaches), zergCmdFamilyOrderPairs())
+	if testing.Verbose() {
+		b.WriteString("\n  -v 逐条：")
+		for _, br := range breaches {
+			x, y := zergCmdFamilies[br.index], zergCmdFamilies[br.index+1]
+			fmt.Fprintf(&b, "\n    t[%d] %s(%d) > t[%d] %s(%d)  [%s]",
+				br.index, x.name, x.actions, br.index+1, y.name, y.actions, br.kind)
+		}
+	}
+	return b.String()
+}
+
+// TestZergCmdFamilyTableOrder — 静态族表必须严格按 zergCmdFamilyLess 的序排列。
+//
+// 独立成测（✗ 不塞进对拍门）：对拍门取不到 zerg 可执行件时 t.Skipf，塞进去等于
+// 给自己留一条静默免检通道；本测零 live 依赖、禁 Skip —— 没有二进制也必须红或绿。
+func TestZergCmdFamilyTableOrder(t *testing.T) {
+	// ① 下界：表被截断 / 写坏时先在这一句红，而不是在后面的逐位比里给出迷惑读数。
+	if len(zergCmdFamilies) < 20 {
+		t.Fatalf("静态族表只有 %d 条 —— 低于下限 20（表被截断或写坏）", len(zergCmdFamilies))
+	}
+	// ② 族名唯一：重名会让「同数按名」的期望序不唯一 ⇒ 宁可红，不给「排序恰好对上」的假绿。
+	seen := map[string]int{}
+	for i, f := range zergCmdFamilies {
+		if j, dup := seen[f.name]; dup {
+			t.Fatalf("族表重名 %q：t[%d] 与 t[%d] —— 族名必须唯一（否则期望序不唯一，排序判据本身不成立）", f.name, j, i)
+		}
+		seen[f.name] = i
+		// ③ 计数下界：0 / 负数会静默沉到表尾，那是表写坏了，不该由排序把它藏起来。
+		if f.actions < 1 {
+			t.Fatalf("族 %q 的动作数 %d < 1（表写坏：0/负数会静默沉到表尾）", f.name, f.actions)
+		}
+	}
+	// ④ 逐位比：按唯一口径（zergCmdFamilyLess）重算期望序，逐位对齐。
+	want := append([]zergCmdFamily(nil), zergCmdFamilies...)
+	sort.SliceStable(want, func(i, j int) bool { return zergCmdFamilyLess(want[i], want[j]) })
+	if len(want) != len(zergCmdFamilies) {
+		t.Fatalf("期望序长度 %d ≠ 表长 %d", len(want), len(zergCmdFamilies))
+	}
+	for i := range zergCmdFamilies {
+		if zergCmdFamilies[i] == want[i] {
+			continue
+		}
+		if breaches := zergCmdFamilyOrderBreaches(); len(breaches) > 0 {
+			t.Fatalf("%s", zergCmdFamilyOrderVerdict(breaches))
+		}
+		t.Fatalf("族表逐位比不符：t[%d] %s(%d) ≠ 期望 t[%d] %s(%d)（但无相邻逆序 —— 表有重名或比较器非严格弱序）",
+			i, zergCmdFamilies[i].name, zergCmdFamilies[i].actions, i, want[i].name, want[i].actions)
+	}
+	// ⑤ 等价判据单列一条：不存在相邻逆序（防比较器被写成非传递）。
+	if breaches := zergCmdFamilyOrderBreaches(); len(breaches) != 0 {
+		t.Fatalf("%s", zergCmdFamilyOrderVerdict(breaches))
+	}
+	t.Logf("本表 %d 族 · 相邻逆序 0 处（全对逆序 %d 对）", len(zergCmdFamilies), zergCmdFamilyOrderPairs())
+}
+
+// TestZergCmdFamilyLessFixture — 规则夹具：只碰比较器、不碰表。
+//
+// 表判据的期望序是用同一枚比较器算的 ⇒ 它只能证明「表符合比较器」，
+// 不能证明「比较器就是拍板的那条规则」。这一枚钉死语义：
+// 改 `>` 为 `<`、把 tie-break 换成 strings.ToLower、换成自然序 —— 这里必红。
+func TestZergCmdFamilyLessFixture(t *testing.T) {
+	cases := []struct {
+		name string
+		a, b zergCmdFamily
+		want bool
+		why  string
+	}{
+		{"计数优先于名字", zergCmdFamily{"zeta", 5}, zergCmdFamily{"alpha", 3}, true, "5 > 3：动作数降序压过族名"},
+		{"同数按名升序", zergCmdFamily{"alpha", 3}, zergCmdFamily{"beta", 3}, true, "同数 ⇒ 按族名升序"},
+		{"同数名序反向为假", zergCmdFamily{"beta", 3}, zergCmdFamily{"alpha", 3}, false, "反着比必须为假（反对称）"},
+		{"前缀短者先", zergCmdFamily{"a", 3}, zergCmdFamily{"aa", 3}, true, "前缀：短者先（a < aa）"},
+		{"字节序大写在前", zergCmdFamily{"Z", 1}, zergCmdFamily{"a", 1}, true, "字节序 'Z'=0x5A < 'a'=0x61（✗ 不是大小写不敏感）"},
+		{"连字符小于字母", zergCmdFamily{"a-b", 3}, zergCmdFamily{"ab", 3}, true, "'-'=0x2D < 'b'=0x62"},
+		{"计数小者不得在前", zergCmdFamily{"alpha", 3}, zergCmdFamily{"zeta", 5}, false, "计数小的不能排前面"},
+	}
+	for _, c := range cases {
+		if got := zergCmdFamilyLess(c.a, c.b); got != c.want {
+			t.Errorf("%s：less(%s(%d), %s(%d)) = %v，期望 %v（%s）",
+				c.name, c.a.name, c.a.actions, c.b.name, c.b.actions, got, c.want, c.why)
+		}
+		if zergCmdFamilyLess(c.a, c.b) && zergCmdFamilyLess(c.b, c.a) {
+			t.Errorf("%s：less(a,b) 与 less(b,a) 同真 —— 比较器不满足反对称", c.name)
+		}
 	}
 }

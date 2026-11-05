@@ -29,6 +29,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/resources"
 	"github.com/Mr2109/zerg-swarm/core/internal/store"
 	"github.com/Mr2109/zerg-swarm/core/internal/tracectx"
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 )
 
 // DS4 模型名（fleet.yaml 注册名）
@@ -174,9 +175,10 @@ func (g *Gateway) postX3Unload(targets []string) bool {
 		log.Printf("⚠️ DS4 quiesce skipped: no fleet node configured for x" + "3")
 		return false
 	}
-	var body io.Reader
+	// 请求信封：即便「全卸」也要带协议号（子端协议闸缺 schema ⇒ protocol_missing 拒执）。
+	var body io.Reader = bytes.NewReader([]byte(`{"schema":"` + protocol.Schema + `"}`))
 	if len(targets) > 0 {
-		b, err := json.Marshal(map[string][]string{"models": targets})
+		b, err := json.Marshal(map[string]interface{}{"schema": protocol.Schema, "models": targets})
 		if err != nil {
 			log.Printf("⚠️ DS4 quiesce skipped: marshal targets failed: %v", err)
 			return false

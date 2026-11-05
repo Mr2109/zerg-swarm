@@ -11,11 +11,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+
+	"github.com/Mr2109/zerg-swarm/agent/internal/logx"
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 	"net"
 	"net/http"
 	"os"
@@ -249,10 +253,13 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 	eta := estimateWaitETA(model)
 	if !s.agent.backends.WaitQPush(model, req, eta) {
 		// §5.3 / Q5：队列满 ⇒ **立即** 429（不挂起、不排队），并给出建议重试间隔。
+		logx.Warnf("infer", "队列满⇒429", "model", model, "eta", eta.String())
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfterSeconds(eta)))
 		http.Error(w, `{"error":"queue full"}`, http.StatusTooManyRequests)
 		return
 	}
+
+	logx.Infof("infer", "入队", "model", model, "stream", stream, "from", r.RemoteAddr)
 
 	// 等待结果：**秒数只用于排队期**（排队中没有可观察的推进 ⇒ 时间兜底）；
 	// 一旦 worker 出队开始执行（startedCh 收到信号），就不再计时，执行期活性交看门狗按证据判。
@@ -260,10 +267,12 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 	select {
 	case res = <-resultCh:
 	case <-startedCh:
+		logx.Infof("infer", "出队", "model", model, "queued_ms", time.Since(inferT0).Milliseconds())
 		// 乙-2：出队那一刻 = 排队结束 ⇒ 在此设排队时长（幂等；放"结果到手后"✗ 会把推理也算进排队）
 		w.Header().Set("X-Zerg-Queued-Ms", strconv.FormatInt(time.Since(inferT0).Milliseconds(), 10))
 		res = <-resultCh // 执行期：无时长上限（真卡死由看门狗判死；客户端断开由 ctx 取消）
 	case <-time.After(s.inferWaitTimeout()):
+		logx.Warnf("infer", "排队超时⇒503", "model", model, "waited_s", int(s.inferWaitTimeout().Seconds()))
 		// 排队上限到达：明确告知"可稍后重试"，并让客户端知道等多久合理（不静默、不硬截断）。
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", retryAfterSeconds(eta)))
 		http.Error(w, `{"error":"queued timeout","hint":"retry later"}`, http.StatusServiceUnavailable)
@@ -379,7 +388,11 @@ func (s *Server) inferWaitTimeout() time.Duration {
 			return time.Duration(n) * time.Second
 		}
 	}
-	return 600 * time.Second
+	// 2026-11-04（Mr2109 拍）：排队上限 600s → 30s。
+	// 为什么：客户端单轮上限 240s（RoundTimeoutFor）**小于**排队上限 ⇒ 排队期间上游看到的永远是
+	// 「240s 整点静默失败」，分不清是排队还是推理卡死（edge-node 实测就是这个形态）。
+	// 收紧到 30s ⇒ 排队这件事**自己**在 30 秒内回 503 + Retry-After，不再让上游白等。
+	return 30 * time.Second
 }
 
 // estimateWaitETA 排队预计等待：有实测档案（装载耗时）就用它，否则 0（未知，不编造）。
@@ -917,8 +930,8 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 		s.agent.backends.SetEggMaxOverride(model, d)
 	}
 
-	// 加载模型
-	result, loadErr := s.agent.backends.Start(model)
+	// 加载模型（显式启动：成功后带 60s 短保护 pin，挡住下一条异模型请求的即时收卵）
+	result, loadErr := s.agent.backends.StartExplicit(model)
 	if loadErr != nil {
 		log.Printf("[server] 加载模型失败: %v", loadErr)
 		writeJSON(w, 500, map[string]interface{}{
@@ -1097,7 +1110,20 @@ func (s *Server) handleUnpin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]interface{}{"ok": true, "model": model, "pinned": false})
 }
 
-// checkAuth 检查认证令牌。
+// protocolPaths 需要过**信封协议闸**的写端点（主控/茧 → 子端的控制面消息）。
+//
+// /infer 刻意不在列：它是 OpenAI 兼容透传面，请求体由三方协议定义，
+// 往里塞 Zerg 的 `schema` 键会破坏兼容（那里不是 Zerg 信封）。
+// /status、/eggs 是只读 GET，没有消息体 ⇒ 无信封可校验。
+var protocolPaths = map[string]bool{
+	"/load":   true,
+	"/unload": true,
+	"/pin":    true,
+	"/unpin":  true,
+	"/hatch":  true,
+}
+
+// checkAuth 检查认证令牌，再对写端点做协议协商（401 先于 400：别把「没令牌」说成「版本不对」）。
 func (s *Server) checkAuth(w http.ResponseWriter, r *http.Request) bool {
 	token := r.Header.Get("X-Auth-Token")
 	if token != s.agent.token {
@@ -1107,14 +1133,72 @@ func (s *Server) checkAuth(w http.ResponseWriter, r *http.Request) bool {
 		})
 		return false
 	}
-	return true
+	return s.checkProtocol(w, r)
+}
+
+// checkProtocol 校验入站消息信封的协议版本（判定规则唯一真源：shared/protocol）。
+//
+// 拒执形态：400 + `reason`（protocol_missing / protocol_too_new / protocol_too_old /
+// protocol_malformed）+ `rc`=2 —— 与主控侧同一套机读字段（两端只有一个协商标）。
+// ★ 同主版本内缺别的字段**一律放行**：这里只认 `schema` 一个键（规则①）。
+func (s *Server) checkProtocol(w http.ResponseWriter, r *http.Request) bool {
+	if !protocolPaths[r.URL.Path] {
+		return true
+	}
+	var body []byte
+	if r.Body != nil {
+		var err error
+		body, err = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+				"ok": false, "error": "read body failed", "rc": protocol.RCode,
+			})
+			return false
+		}
+		// 放回体：下游 handler 仍按老方式 json.NewDecoder(r.Body) 读，语义不变。
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	peer, perr := protocol.ValidateEnvelope(body)
+	if perr == nil {
+		return true
+	}
+	reason := string(protocol.KindMalformed)
+	var inc *protocol.Incompatible
+	if errors.As(perr, &inc) {
+		reason = string(inc.Kind)
+		// 逐字：📜 协议 <v> 不兼容（本端支持 <min>-<max>）⇒ 拒
+		log.Printf("[server] %s", inc.LogLine())
+	}
+	writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+		"ok": false,
+		"error": map[string]string{
+			"type":    "PROTOCOL_INCOMPATIBLE",
+			"message": perr.Error(),
+		},
+		"reason":      reason,
+		"peer_schema": peer,
+		"supported":   protocol.Supported(),
+		"rc":          protocol.RCode,
+	})
+	return false
 }
 
 // writeJSON 写 JSON 响应。
+// writeJSON 写 JSON 响应 —— 子端所有响应的**唯一出口**，协议号在这里统一盖章。
+//
+// 为什么在出口盖而不是每个 handler 各写一行：漏一个端点，主控那边的响应信封校验
+// 就会把这条正常回执当成不兼容拒掉；出口盖章 ⇒ 新端点天然带版本（只加不改）。
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	body, err := json.Marshal(data)
+	if err != nil {
+		// 序列化失败也必须是**合法信封**：回一条带协议号的最小错误体，
+		// ✗ 回半截/空体（那会让对端把「我们编码失败」误判成「协议不兼容」）。
+		body = []byte(`{"schema":"` + protocol.Schema + `","ok":false,"error":"encode_failed"}`)
+	}
+	// StampJSON：只给缺 schema 的对象补首键；已有则原样（✗ 覆盖对端/上游自报的版本）。
+	_, _ = w.Write(append(protocol.StampJSON(body), '\n'))
 }
 
 // writeInferError 写推理错误响应。

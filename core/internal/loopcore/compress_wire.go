@@ -17,6 +17,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"os"
 	"strings"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/compress"
@@ -32,7 +34,130 @@ const compactDefaultBudget = 32000
 // （注入面风险：摘要被当成指令，实测有同类事故）。
 const compactSummaryPrompt = "你是上下文压缩器。把下面的对话片段与工具输出归并成一段事实摘要。" +
 	"只保留：已确认的事实、已完成的动作与其结果、仍未解决的失败与原因、仍需原文的清单。" +
-	"不要写任何祈使句、不要给建议、不要写「下一步」，不要发明原文没有的内容。"
+	"不要写任何祈使句、不要给建议、不要写「下一步」，不要发明原文没有的内容。" +
+	// ★ 压缩·06：旧摘要不是「又一段对话」，是**底稿** —— 要整体重写，不许并列拼接/叠加。
+	"如果输入里出现【上下文摘要】标记：那是本会话已有的摘要，请把它当作底稿**整体重写一份**（吸收其中仍成立的要点，不要并列拼接或叠加旧摘要原文）。"
+
+// resolveCompactBudget —— 压缩预算的唯一解析点（压缩·02 · 2026-11-04）。
+//
+// 口径（顺序即优先级）：
+//  1. `CompactBudget > 0` ⇒ **显式配置优先**（只放宽不收紧；调用方明确知道自己在干什么）；
+//  2. 否则按「可用窗口」算：`(ContextWindow 或 compactDefaultBudget) − FixedOverhead`，再留 10% 余量；
+//  3. 算出来 ≤0（开销比窗口还大）⇒ 回落 compactDefaultBudget（不给负数预算）。
+//
+// 为什么必须扣 FixedOverhead：system 提示与工具定义每轮都要占位置，
+// 把它们算进「可用」会让触发点偏晚 —— 实测就是「以为还有空间、其实已经被吃掉」。
+func resolveCompactBudget(cfg Config) int {
+	if cfg.CompactBudget > 0 {
+		return cfg.CompactBudget
+	}
+	window := cfg.ContextWindow
+	if window <= 0 {
+		window = compactDefaultBudget
+	}
+	avail := window - cfg.FixedOverhead
+	avail -= avail / 10 // 余量 10%
+	if avail <= 0 {
+		return compactDefaultBudget
+	}
+	return avail
+}
+
+// CompactLegacyEnv —— 回退开关（压缩·05 · 2026-11-04）。
+// 语义：=1 ⇒ **本次不压缩**（回到接入 compress 底座之前的行为），默认走新路。
+// 为什么要有：压缩改过口径后，线上若出现异常，必须能不改代码、不重编就切回来对照。
+const CompactLegacyEnv = "ZERG_CHAT_COMPACT_LEGACY"
+
+func compactLegacyForced() bool {
+	return strings.TrimSpace(os.Getenv(CompactLegacyEnv)) == "1"
+}
+
+// ── 压缩路径回退开关（压缩·05 迁移回退 · 2026-11-05）──
+//
+// 要什么：线上新压缩出问题时，**不改代码、不重编**就能退回旧的粗压路径
+// （CompactToolResults：把旧工具结果一刀切成一行）——旧实现原样留在 guards.go，一行没删。
+//
+// 三态（ZERG_CHAT_COMPACT）：
+//
+//	未设 / on  ⇒ 新路径（compress 底座：free 剪枝 / summary / guard 必留闸）—— 默认
+//	off        ⇒ 旧路径（CompactToolResults，逐字旧行为）
+//	其它任何值 ⇒ **拒启**：开关写错时最怕的是「以为退了、其实没退」⇒ 不默默回落
+//
+// 与 ZERG_CHAT_COMPACT_LEGACY 的分工（两枚共存、互不替代）：
+//   - LEGACY=1 ⇒ 完全**不压缩**（2026-11-04 落的那枚，语义不动）；
+//   - COMPACT   ⇒ 只选「用哪条压缩路径」。
+//     判据顺序：先 LEGACY（不压缩优先），再本开关。
+//
+// 与 ZERG_COMPRESSOR_ON 的分工：那枚管「要不要加载 LLMLingua-2 压缩器（ONNX）」，
+// 本枚只管「走哪条路径」——两枚各读各的 env，互不写入、互不覆盖。
+//
+// 存储面：两条路径都只改**发送面**的 []map[string]any（chat.db 永远存原文），
+// 开关不改变任何落库/落盘行为。
+const CompactPathEnv = "ZERG_CHAT_COMPACT"
+
+// CompactPath —— 压缩路径（只有两态；非法值不构成一种路径）。
+type CompactPath int
+
+const (
+	// CompactPathNew —— compress 底座（默认）。
+	CompactPathNew CompactPath = iota
+	// CompactPathLegacy —— CompactToolResults 旧粗压（回退档）。
+	CompactPathLegacy
+)
+
+// Label —— 日志/回执里的人面名（新|旧）。
+func (p CompactPath) Label() string {
+	if p == CompactPathLegacy {
+		return "旧"
+	}
+	return "新"
+}
+
+// ParseCompactPath —— 开关值 → 路径。**纯函数**（不读环境），三态判据的唯一一处。
+// 空串按「未设」处理 ⇒ 新路径（默认）；大小写与首尾空白不敏感。
+func ParseCompactPath(raw string) (CompactPath, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "on", "self", "1", "true":
+		return CompactPathNew, nil
+	case "off", "legacy", "old", "0", "false":
+		return CompactPathLegacy, nil
+	}
+	return CompactPathNew, fmt.Errorf("非法值（只收 on|off；未设=on）")
+}
+
+// compactPathShown —— 日志那一格的值：未设就写「未设」（✗ 打空串——看不清是没设还是设成空）。
+func compactPathShown(raw string) string {
+	if v := strings.TrimSpace(raw); v != "" {
+		return v
+	}
+	return "未设"
+}
+
+// InitCompactPath —— **启动时**调用：解析开关、打一行路径日志；非法值 ⇒ 返回错误（调用方据此拒启）。
+//
+// 为什么日志放在这里而不是各调用点：路径只有一条真源，启动行也只该有一行；
+// 调用方只负责「拿到错误就退出」，不各自打印、不各自措辞。
+func InitCompactPath() error {
+	raw := os.Getenv(CompactPathEnv)
+	p, err := ParseCompactPath(raw)
+	if err != nil {
+		log.Printf("[chat] compact 路径=拒启（%s=%s）· %v ⇒ 拒绝启动", CompactPathEnv, compactPathShown(raw), err)
+		return fmt.Errorf("%s=%q %v", CompactPathEnv, raw, err)
+	}
+	log.Printf("[chat] compact 路径=%s（%s=%s）", p.Label(), CompactPathEnv, compactPathShown(raw))
+	return nil
+}
+
+// compactPath —— 路径的唯一取用处。解析失败 ⇒ 按**默认新路径**跑：
+// 拒启发生在启动处（InitCompactPath）；能走到运行期说明是启动前的老形态/测试直调 ⇒
+// 绝不因为一枚写错的开关把线上悄悄切到旧路径。
+func compactPath() CompactPath {
+	p, err := ParseCompactPath(os.Getenv(CompactPathEnv))
+	if err != nil {
+		return CompactPathNew
+	}
+	return p
+}
 
 // shouldCompact —— 触发判据：**条数或 token，谁先到就压**（Mr2109 2026-11-02 定）。
 //
@@ -40,21 +165,20 @@ const compactSummaryPrompt = "你是上下文压缩器。把下面的对话片�
 // 反过来「很多轮短问答」= token 不多但条数够多。任一边到线都该压，
 // 只用条数会漏掉长文（实测：7 轮 × 2.1 万字 ≈ 14.7 万 token，条数十几条 ⇒ 一次没压）。
 func shouldCompact(msgs []map[string]any, cfg Config) bool {
+	if compactLegacyForced() {
+		return false // 回退开关：legacy 档一律不触发压缩
+	}
+	if compactPath() == CompactPathLegacy {
+		// 旧路径没有阈值门：pre-#11b 的 compact 闭包每轮都跑一遍 CompactToolResults，
+		// 够不够条件由它自己判（≤8 条 / 工具数 ≤ keepRecent ⇒ 原样返回）⇒ 这里恒放行才是旧行为。
+		return true
+	}
 	if len(msgs) > compactMinMsgs {
 		return true
 	}
-	budget := cfg.CompactBudget
-	if budget <= 0 {
-		budget = compactDefaultBudget
-	}
-	total := 0
-	for _, m := range msgs {
-		total += compress.EstimateTokens(bridgeContentText(m["content"]))
-		if total >= budget {
-			return true
-		}
-	}
-	return false
+	// 用量与预压判据共用一把尺（compactUsageTokens 在 compress_prewarm.go）⇒
+	// 「0.45 起预压 / 0.5 触发」两个决定不会各拿各的算法。
+	return compactUsageTokens(msgs) >= resolveCompactBudget(cfg)
 }
 
 // compactTailFraction —— 逐字尾部的硬上限：占预算的 20%（照 Hermes 的
@@ -217,11 +341,95 @@ func bridgeToolCalls(v any) []map[string]any {
 
 // compactMessagesViaCompress —— 一次压缩；返回新消息与「是否真的压了」。
 // 第二个返回值为 false ⇒ 调用方保持原样（不静默替换）。
-func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {
-	budget := cfg.CompactBudget
-	if budget <= 0 {
-		budget = compactDefaultBudget
+// CompactSummaryMark —— 摘要消息的**可识别前缀**（压缩·06 · 2026-11-04）。
+// 为什么必须有：摘要落到消息表里就是一条普通 assistant 文本，没有标记就无法区分
+// 「模型自己说的话」与「上一轮压缩产物」⇒ 多次压缩会越积越多份摘要（叠加）。
+const CompactSummaryMark = "【上下文摘要】"
+
+// splitPriorSummaries —— 把带标记的旧摘要从消息表里挑出来（其余顺序不变）。
+// 用途：压缩前先摘出来，和本次要压的中段**一起重摘要**，保证全表只留一份摘要。
+//
+// ★ 2026-11-05：按「配对单元」搬，不再按单条搬。
+// 单元 = 带 tool_calls 的 assistant ＋ 紧跟其后的 tool 段（sanitizeToolPairing 的判据就是「紧跟」）。
+// 为什么：上一轮压缩把工具输出折成摘要后，它仍是 role=tool + tool_call_id 的一条「工具摘要」，
+// 它的父 assistant 轮留在原地没有任何标记。若只把这条工具摘要提到最前（priors 会被拼到 toSum 队首），
+// 配对闸只认「前文已出现过的 assistant.tool_calls」⇒ 把它当孤儿整条丢（实测 16 轮 / 31 条丢 7 条）。
+// 单元内任何一条带标记 ⇒ 整单元进 priors；不带标记的单元逐条保持原序（无摘要的历史输出逐字节不变）。
+func splitPriorSummaries(msgs []map[string]any) (rest, priors []map[string]any) {
+	for i := 0; i < len(msgs); i++ {
+		j := i + 1
+		if bridgeString(msgs[i]["role"]) == "assistant" && len(bridgeToolCalls(msgs[i]["tool_calls"])) > 0 {
+			for j < len(msgs) && bridgeString(msgs[j]["role"]) == "tool" {
+				j++
+			}
+		}
+		if unitHasCompactSummary(msgs[i:j]) {
+			priors = append(priors, msgs[i:j]...)
+		} else {
+			rest = append(rest, msgs[i:j]...)
+		}
+		i = j - 1
 	}
+	return rest, priors
+}
+
+// unitHasCompactSummary —— 单元内是否有摘要标记（判据与旧的逐条版一致：去空白后以前缀开头）。
+func unitHasCompactSummary(unit []map[string]any) bool {
+	for _, m := range unit {
+		if strings.HasPrefix(strings.TrimSpace(bridgeContentText(m["content"])), CompactSummaryMark) {
+			return true
+		}
+	}
+	return false
+}
+
+// compactSummaryFn —— 摘要注入面（原 pol.Summarize 闭包**逐字搬出**，压缩·14 只为让预压复用同一段）。
+// 语义未变：拼片段 → 调会话自己的模型 → 空/安检未过即报错（调用方据此整次作废）→ 加标记 + 脱敏。
+func compactSummaryFn(d Deps, model string) compress.SummarizerFunc {
+	infer := d.Infer
+	return func(sctx context.Context, segs []compress.Segment) ([]compress.Segment, error) {
+		var b strings.Builder
+		for _, s := range segs {
+			b.WriteString(s.Text)
+			b.WriteString("\n---\n")
+		}
+		resp, err := infer(sctx, model, compactSummaryPrompt,
+			[]map[string]any{{"role": "user", "content": b.String()}}, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		if resp == nil || strings.TrimSpace(resp.Content) == "" {
+			return nil, fmt.Errorf("摘要为空")
+		}
+		// ★ 压缩·08：安检未过 ⇒ 本次压缩作废（msgs 原样返回，绝不把可疑摘要塞回历史）。
+		if bad, why := summaryUnsafe(resp.Content); bad {
+			return nil, fmt.Errorf("摘要安检未过（%s）", why)
+		}
+		return []compress.Segment{{
+			Kind:   compress.KindRepresentation,
+			Text:   CompactSummaryMark + "\n" + mustRedact(resp.Content),
+			Source: "loopcore-summary",
+		}}, nil
+	}
+}
+
+func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {
+	return compactMessagesViaCompressMode(ctx, cfg, model, d, msgs, nil)
+}
+
+// compactMessagesViaCompressMode —— 同上；rec != nil ⇒ **预压模式**（压缩·14）：
+// 摘要器交回的文本收进 rec，返回的 msgs 由调用方丢弃（只算不写）。
+func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any, rec *compactRecorder) ([]map[string]any, bool) {
+	// ★ 压缩·05 回退：ZERG_CHAT_COMPACT=off ⇒ 走旧路径（CompactToolResults），算法一字不动。
+	// 预压（rec != nil）是**新路径**的机制 ⇒ 旧路径下不跑（「只算不写」本来就是新路的产物）。
+	// 第二个返回值在旧路径恒 true：旧实现没有「压没压」的判定，调用方只是拿结果（同 pre-#11b 的赋值）。
+	if compactPath() == CompactPathLegacy {
+		if rec != nil {
+			return msgs, false
+		}
+		return CompactToolResults(msgs, cfg.KeepRecent), true
+	}
+	budget := resolveCompactBudget(cfg)
 	pol := compress.DefaultPolicy(budget)
 	if cfg.KeepRecent > 0 {
 		pol.KeepRecent = cfg.KeepRecent
@@ -232,12 +440,17 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 	// 口径：用量过 CompactPct 线且摘要器可用 ⇒ 切 "summary"；否则仍走 free（零算力优先）。
 	// #12e（照 Hermes 形态）：**只压中段**，尾部逐字保留。
 	// 之前把整段历史（143K token）全塞进摘要器 ⇒ 超时 + 保留率塌到 3%。
-	head, tail := splitTail(msgs, budget)
+	// ★ 压缩·06：先把上一轮的摘要摘出来，让它和本次中段一起重摘要 ⇒ 全表只留最新一份。
+	work, priors := splitPriorSummaries(msgs)
+	head, tail := splitTail(work, budget)
 	if len(head) == 0 {
 		return msgs, false
 	}
 	// #12f：再给摘要器一个硬上限 —— 只摘要最老的一段，其余逐字留着（多轮收敛）。
 	toSum, rest := splitHeadByCap(head, compactSumMaxTokens)
+	if len(priors) > 0 {
+		toSum = append(append([]map[string]any(nil), priors...), toSum...)
+	}
 	if len(toSum) == 0 {
 		return msgs, false
 	}
@@ -247,32 +460,24 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 		for _, sg := range segs {
 			total += compress.EstimateTokens(sg.Text)
 		}
-		if pol.CompactPct > 0 && float64(total) >= float64(budget)*pol.CompactPct {
+		if rec != nil {
+			// 预压模式：摘要器可用就**提前算**（不等用量 gate）。
+			// 为什么必须绕 gate：预压点（可用窗口×0.45）的 toSum 只到 gate 线以下，
+			// 照 gate 走的话预压永远算不出东西（那才是「预压了却永远未命中」的假实现）。
+			// 只绕「要不要算」这两条闸，**不碰**分段/剪枝/批组口径：
+			//   RotPct=0 ⇒ Apply 不早退；CompactPct=0 ⇒ Apply 与 SummaryEngine 的用量闸放行。
+			// 结果：预压交出的摘要 = 同 msgs 下真压所会交出的摘要（同分段、同剪枝、同批组）。
+			pol.Engine = "summary"
+			pol.RotPct = 0
+			pol.CompactPct = 0
+		} else if pol.CompactPct > 0 && float64(total) >= float64(budget)*pol.CompactPct {
 			pol.Engine = "summary"
 		}
 	}
 	if d.Infer != nil {
-		infer := d.Infer
-		pol.Summarize = func(sctx context.Context, segs []compress.Segment) ([]compress.Segment, error) {
-			var b strings.Builder
-			for _, s := range segs {
-				b.WriteString(s.Text)
-				b.WriteString("\n---\n")
-			}
-			resp, err := infer(sctx, model, compactSummaryPrompt,
-				[]map[string]any{{"role": "user", "content": b.String()}}, nil, nil)
-			if err != nil {
-				return nil, err
-			}
-			if resp == nil || strings.TrimSpace(resp.Content) == "" {
-				return nil, fmt.Errorf("摘要为空")
-			}
-			return []compress.Segment{{
-				Kind:   compress.KindRepresentation,
-				Text:   resp.Content,
-				Source: "loopcore-summary",
-			}}, nil
-		}
+		// 摘要注入面：算法一字不动（原闭包逐字搬进 compactSummaryFn），
+		// 只是外面套一层「预压缓存」（压缩·14）——命中回放、未命中现场算。
+		pol.Summarize = wrapSummarizeWithPrewarm(rec, d.Session, model, budget, msgs, compactSummaryFn(d, model))
 	}
 
 	// 失败也要落观测面：此前 err != nil 与「空结果」两条路都 return 得干干净净，
@@ -288,6 +493,27 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 			d.Events("compact_result", string(payload))
 		}
 	}
+	// 结果面（含空转）：before/after/ratio/机制 + 本次配对闸丢掉几条，一条不猜。
+	// idle=true 表示「读数没动、历史原样返回」——会话侧据此区分「压了 0」与「压了但丢东西」。
+	emitResult := func(res compress.Result, idle bool, dropped int) {
+		if d.Events == nil {
+			return
+		}
+		payload := map[string]any{
+			"before":    res.Before,
+			"after":     res.After,
+			"ratio":     res.Ratio,
+			"fallback":  res.Fallback,
+			"mechanism": res.Mechanism,
+			"dropped":   dropped,
+		}
+		if idle {
+			payload["idle"] = true
+		}
+		if bb, err := json.Marshal(payload); err == nil {
+			d.Events("compact_result", string(bb))
+		}
+	}
 	res, err := compress.Apply(ctx, segs, pol)
 	if err != nil {
 		emitFail("apply_error: " + err.Error())
@@ -297,24 +523,56 @@ func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d
 		emitFail("empty_segments")
 		return msgs, false
 	}
+	// ★ 2026-11-05：**空转不得重建历史**。
+	// Apply 的读数说「没压动」（mechanism=none，或 token 前后相等）⇒ 历史逐字节原样返回。
+	// 为什么这是正确性问题而不是优化：空转之后仍照常做「段→消息」往返 + splitPriorSummaries 搬家，
+	// 上一轮的工具摘要段被提到最前、脱离它的父 assistant 轮，紧接着被 sanitizeToolPairing
+	// 当孤儿**永久丢弃**（实测 16 轮 / 31 条：before=632 after=632 mech=none，7 条工具摘要清零，
+	// 请求 31 条 → 24 条）。空转就是空转：条数、顺序、字节一个都不许动。
+	if res.Mechanism == "none" || res.Before == res.After {
+		log.Printf("♻️ 压缩空转 ⇒ 历史不变（before=%d）", res.Before)
+		emitResult(res, true, 0)
+		return msgs, false
+	}
 	out := append(segmentsToMsgs(res.Segments), rest...)
-	out = sanitizeToolPairing(out) // 发出去之前修平工具配对（常驻闸，照 Hermes 两趟）
+	// 配对闸是「修平」不是「清空」：丢掉的必须看得见（丢几条就报几条）。
+	preSanitize := len(out)
+	out = sanitizeToolPairing(out)
+	dropped := preSanitize - len(out)
+	if dropped > 0 {
+		log.Printf("⚠️ 配对丢弃 %d 条", dropped)
+	}
 	out = append(out, tail...)
+
+	// ★ W7（压缩·09）：压缩后按约束登记表逐条校验 —— 必须保留的约束一条都不许丢。
+	//   缺任何一条 ⇒ 本次压缩作废（msgs 原样返回），绝不把"丢了约束"的历史发出去。
+	if d.MustSurvive != nil {
+		var all strings.Builder
+		for _, m := range out {
+			all.WriteString(bridgeContentText(m["content"]))
+			all.WriteString("\n")
+		}
+		joined := all.String()
+		for _, must := range d.MustSurvive() {
+			must = strings.TrimSpace(must)
+			if must == "" {
+				continue
+			}
+			if !strings.Contains(joined, must) {
+				short := must
+				if rs := []rune(short); len(rs) > 40 {
+					short = string(rs[:40]) + "…"
+				}
+				emitFail("constraint_lost: " + short)
+				return msgs, false
+			}
+		}
+	}
 	if len(out) == 0 {
 		return msgs, false
 	}
 	// #12：压缩结果逐条落观测面（会话侧据此判「这次压了多少、是摘要还是纯剪枝、有没有回落」）。
 	// 只报真实读数，不猜：res 的五个字段全部来自 compress.Apply 的返回。
-	if d.Events != nil {
-		if payload, err := json.Marshal(map[string]any{
-			"before":    res.Before,
-			"after":     res.After,
-			"ratio":     res.Ratio,
-			"fallback":  res.Fallback,
-			"mechanism": res.Mechanism,
-		}); err == nil {
-			d.Events("compact_result", string(payload))
-		}
-	}
+	emitResult(res, false, dropped)
 	return out, true
 }

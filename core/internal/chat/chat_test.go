@@ -2,7 +2,6 @@ package chat
 
 import (
 	dbsql "database/sql"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -38,33 +37,44 @@ func TestChatCompact(t *testing.T) {
 	}
 }
 
-// TestCompactTriggerTokens — P4-39 三档阈值（262K/32K/8K）
+// TestCompactTriggerTokens — P4-39 三档阈值（压缩·02 后 = 降级路径：可用窗口 × 50%）
 func TestCompactTriggerTokens(t *testing.T) {
+	// 不带参 = 降级路径：system 取保守下限 5,120；tools 取真工具面；out/余量按 ctx 取真值。
+	tools := estimateTokens(CompactFixedOverheadToolsJSON())
 	cases := []struct {
 		model string
-		want  int
+		ctx   int
 	}{
-		{"example-35b-v2", 131072}, // 262144 × 50%
-		{"Qwen3.8-27B", 16384},     // 32768 × 50%
-		{"gemma-12B", 4096},        // 8192 × 50%
-		{"unknown-model", 131072},  // 未注册默认 262144 × 50%
+		{"example-35b-v2", 262144},
+		{"Qwen3.8-27B", 32768},
+		{"gemma-12B", 8192},
+		{"unknown-model", 262144}, // 未注册 ⇒ 默认 262144（带 ⚠️）
 	}
 	for _, c := range cases {
-		got := CompactTriggerTokens(c.model)
-		if got != c.want {
-			t.Errorf("%s: 阈值 %d（期望 %d）", c.model, got, c.want)
+		ctx, _ := compactCtxFor(c.model)
+		if ctx != c.ctx {
+			t.Fatalf("%s: ctx %d（期望 %d）", c.model, ctx, c.ctx)
+		}
+		want := wantThreshold(c.ctx, CompactUnknownSystemFloor, tools)
+		if got := CompactTriggerTokens(c.model); got != want {
+			t.Errorf("%s: 阈值 %d（期望 %d）", c.model, got, want)
+		}
+		// 压缩·02 的验收位：新阈值必须严格小于旧口径 ctx×50%
+		if old := c.ctx / 2; CompactTriggerTokens(c.model) >= old {
+			t.Errorf("%s: 新阈值 %d 未小于旧口径 %d", c.model, CompactTriggerTokens(c.model), old)
 		}
 	}
 }
 
 // TestChatStore — C1 验收：建会话→发消息→读消息→搜索→清理
 func TestChatStore(t *testing.T) {
-	// 用临时目录（不污染 /tmp/zerg-chat）
-	dir := filepath.Join(os.TempDir(), "zerg-chat-test")
-	os.RemoveAll(dir)
-	os.MkdirAll(dir, 0o755)
-	os.Setenv("ZERG_CHAT_DIR", dir)
-	defer os.RemoveAll(dir)
+	// ★ 每趟一枚私有临时目录：✗ 不用 `os.TempDir()/zerg-chat-test` 这种**固定名** ——
+	//   并发的另一路（门禁 12 路分片 / 人同时手跑整包）会对同一路径 RemoveAll ＋ 重建，
+	//   本路随后就在空目录或半成品上判读数（假红与假绿同源）。t.TempDir 由 testing 兜底清理。
+	// ★ 用 t.Setenv：t.Cleanup 会精确还原「原值 / 原本不存在」，裸 os.Setenv 不还原
+	//   ⇒ 同包后跑的用例读到本用例的 ZERG_CHAT_DIR（整包跑红、单跑绿的老病根）。
+	dir := t.TempDir()
+	t.Setenv("ZERG_CHAT_DIR", dir)
 
 	// 直接测 store（OpenChatStore 用固定路径——这里手动构造）
 	db, err := openTestStore(dir)

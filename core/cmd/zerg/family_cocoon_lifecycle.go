@@ -121,6 +121,10 @@ const (
 	//   `ZERG_BROKER_ADDR`，旧名 `ZERG_BROKER_HTTP_ADDR` 当同义回退。）
 	cocoonAIBaseEnv = "ZERG_AI_BASE"
 
+	// cocoonStubSrcEnv — 替身（stub）源件的宿主路径；**未设 ⇒ 这个茧没有替身**（行为同改前）。
+	// 设了但生成不出来 ⇒ open 整次失败（见 cmdCocoonOpen 里那段 stub 注释）。
+	cocoonStubSrcEnv = "ZERG_COCOON_STUB_SRC"
+
 	cocoonBackendFake     = "fake"
 	cocoonBackendNsjail   = "nsjail"
 	cocoonBackendSeatbelt = "seatbelt"
@@ -349,6 +353,78 @@ func cocoonBackendCaps(be cocoon.Backend) (cocoon.Capabilities, error) {
 		return c, nil
 	}
 	return cocoon.Capabilities{}, fmt.Errorf("平台 %q 没有能力声明（后端也没自报）", cocoon.HostPlatform())
+}
+
+// cocoonOpenFeatureNeeds —— 本次 `cocoon open` **要**后端提供哪几张契约面。
+//
+// ★ 只看「要不要」：不碰盘、不起进程、不拨号 ⇒ 能放在任何副作用之前（前置门就靠它）。
+// ★ 四张脸的依据都是**已经成立的事实**（环境变量 / 契约字段），不是「大概会用到」：
+//
+//	stub     = 宿主侧旋钮设了（ZERG_COCOON_STUB_SRC）；
+//	ro-mount = AI 面且换根（不换根时宿主路径在茧内本来就可见，不需要挂）；
+//	uds      = AI 面且 socket 落点算得出来；
+//	farm     = 本次真有 ≥2 条 /data 只读依赖（农场与逐条挂都要挂载面）。
+//
+// ✗ 别在这里加「以后可能会用」的脸 —— 误报会把本来跑得通的 open 拦下来。
+func cocoonOpenFeatureNeeds(spec *cocoon.Spec) []cocoon.FeatureNeed {
+	var needs []cocoon.FeatureNeed
+	if src := strings.TrimSpace(os.Getenv(cocoonStubSrcEnv)); src != "" {
+		needs = append(needs, cocoon.FeatureNeed{
+			Feature: cocoon.FeatureStub,
+			Why: fmt.Sprintf("环境变量 %s=%s（替身要复制进茧目录后以只读挂到 %s）",
+				cocoonStubSrcEnv, src, cocoon.StubInnerPath),
+			Fix: fmt.Sprintf("去掉环境变量 %s（本次不生成替身，open/exec 其余行为不变），"+
+				"或换一个提供只读挂载面的后端（%s=%s，仅 %s）",
+				cocoonStubSrcEnv, cocoonBackendEnv, cocoonBackendNsjail, cocoon.PlatformLinux),
+		})
+	}
+	if spec != nil && spec.Cocoon.AI.Enabled {
+		if cocoon.CocoonChroots(spec) {
+			needs = append(needs, cocoon.FeatureNeed{
+				Feature: cocoon.FeatureROMount,
+				Why: "契约 [茧.ai].enabled = true 且 [茧].rootfs 换了根" +
+					"（令牌占位符件与 ai.sock 各要一条只读绑定）",
+				Fix: "去掉 [茧].rootfs（不换根 ⇒ 宿主路径在茧内本来就可见，不需要挂载面），" +
+					"或换一个提供只读挂载面的后端",
+			})
+		}
+		if _, serr := cocoonAISocketHostPath(); serr == nil {
+			needs = append(needs, cocoon.FeatureNeed{
+				Feature: cocoon.FeatureUDS,
+				Why: "契约 [茧.ai].enabled = true 且宿主 socket 落点算得出来" +
+					"（net=none 档茧内只有 unix socket 这一条路能到模型面）",
+				Fix: "去掉 [茧.ai]（本次不用模型面），或换一个放行出站 unix socket 的后端",
+			})
+		}
+	}
+	if n, _ := cocoon.FarmCandidates(cocoonOpenFeatureInners(spec)); n > 0 {
+		needs = append(needs, cocoon.FeatureNeed{
+			Feature: cocoon.FeatureFarm,
+			Why: fmt.Sprintf("本次有 %d 条 %s 下的只读依赖（农场一次挂 / 农场不可用时逐条挂 —— "+
+				"两条路都要挂载面）", n, cocoon.DataMountInnerPrefix),
+			Fix: "把 /data 依赖降到 1 条也仍是逐条挂（同样要挂载面）⇒ 真要数据面只能换一个有挂载面的后端",
+		})
+	}
+	return needs
+}
+
+// cocoonOpenFeatureInners —— 本次 open 预计要挂进茧内的只读落点（只算落点，不算宿主路径）。
+//
+// ★ 为什么在 id / 茧目录定下来之前就能算：这几张脸的判定只与**茧内落点**有关（是不是 /data），
+//
+//	宿主路径要等茧目录（Provision 之前才建）。真挂载仍是 StartWith 那一份（✗ 两处各挂一遍）。
+func cocoonOpenFeatureInners(spec *cocoon.Spec) []string {
+	var inners []string
+	if strings.TrimSpace(os.Getenv(cocoonStubSrcEnv)) != "" {
+		inners = append(inners, cocoon.StubInnerPath)
+	}
+	if spec != nil && spec.Cocoon.AI.Enabled && cocoon.CocoonChroots(spec) {
+		inners = append(inners, cocoon.AITokenInJailPath)
+		if _, serr := cocoonAISocketHostPath(); serr == nil {
+			inners = append(inners, cocoon.AISocketInJailPath)
+		}
+	}
+	return inners
 }
 
 // cocoonWireCocoonDir —— 把茧目录交给后端（`CocoonDirSetter`；后端不需要落盘就什么都不做）。
@@ -765,6 +841,15 @@ func cocoonNetNotice(stderr io.Writer, spec *cocoon.Spec) {
 	}
 }
 
+// cocoonStubVersion — 替身版本：缺省 `cocoon.StubVersion`（与宿主白名单同源发布）。
+// 环境变量只作调试档：真跑时版本错了，复核仍会把它当「meta 里那一格」如实记下来。
+func cocoonStubVersion() string {
+	if v := strings.TrimSpace(os.Getenv("ZERG_COCOON_STUB_VERSION")); v != "" {
+		return v
+	}
+	return cocoon.StubVersion
+}
+
 // cmdCocoonOpen —— `zerg cocoon open <dir> [--dry-run]`。
 //
 // 真跑的顺序（每一步都先落盘再动，崩在哪一步盘上都看得见）：
@@ -835,6 +920,23 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 后端 %q 的能力面不可用：%v ⇒ 退码 1（未写 meta / 未起服务）\n",
 			progName, backendName, cerr)
 		return exitFail
+	}
+
+	// ── 后端能力前置门 ────────────────────────────────────────────────────
+	//
+	// 病（§十四 实测）：环境里设了 ZERG_COCOON_STUB_SRC（lane 默认带）⇒ 旧路径先分配 id、
+	// 建茧目录、写 meta、生成替身（还印了「茧内替身就绪 …」），一路走到 StartWith 的挂载步
+	// 才由 seatbelt 抛 ErrBackendUnsupported；那条原因又被编排层包成「挂载失败（实例已销毁）」
+	// ⇒ 人看到的是「起服务失败」，盘上还留了半套（茧目录 + failed meta）。
+	// 判据：本次要的脸在**决定要不要的那一刻**就算得出来（见 cocoonOpenFeatureNeeds）
+	// ⇒ 门必须在分配 id 之前，且 `--dry-run` 同样拒（干跑放行、真跑才拒 = 计划件骗人）。
+	if gerr := cocoon.CheckFeatures(backendName, caps, cocoonOpenFeatureNeeds(spec)); gerr != nil {
+		// ★ 退码：沿用既有「用法/前提不满足」档 2（main.go: exitUsage「用法错 / 不给结论」），
+		//   ✗ 不新造码；detail 复用已登记的 backend_unavailable（「后端接不住本次要求」同一类）。
+		inv.setErr("usage", "backend_unavailable", gerr.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, gerr)
+		fmt.Fprintf(stderr, "%s: ⇒ 退码 2（用法或前提不满足 · 一个字节没写：未分配 id / 未写 meta / 未 Provision）\n", progName)
+		return exitUsage
 	}
 
 	// 网络档警告（T5）：net=host ⇒ 一行警告；net=none 且有人写了 readiness ⇒ 一行注意。
@@ -936,6 +1038,58 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 		aiPlan, aiMounts = p, ms
 	}
 
+	// ── 茧内替身（stub）· 缺漏 #19（P0 信任链根）─────────────────────────────
+	//
+	// 开替身档的唯一入口是宿主侧 `ZERG_COCOON_STUB_SRC`（白名单 stub 二进制的宿主路径）：
+	//   未设       ⇒ 这个茧没有替身（行为与改前相同）；
+	//   设了但生成不出来 ⇒ **整次 open 失败**（✗ 不许「起是起来了、替身没挂上」——
+	//   那等于把白名单命令面悄悄换成了「什么都没有」，比报错难查得多）。
+	// 生成 = 复制进茧目录（0444）+ 落 `<茧目录>/stub.json`（四格），同一份镜像进 meta.stub；
+	// 挂载规范由 cocoon.StubMount 给（RO 恒 true ⇒ nsjail `--bindmount_ro`）。
+	var stubMounts []cocoon.OrchestrateMount
+	if stubSrc := strings.TrimSpace(os.Getenv(cocoonStubSrcEnv)); stubSrc != "" {
+		absSrc := stubSrc
+		if !filepath.IsAbs(absSrc) {
+			absSrc = filepath.Join(repoRoot(), absSrc)
+		}
+		relBase := repoRoot()
+		if rel, rerr := filepath.Rel(relBase, absSrc); rerr != nil || rel == ".." ||
+			strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			relBase = filepath.Dir(absSrc)
+		}
+		stubMeta, serr := cocoon.GenerateStub(cocoon.StubGenOptions{
+			Dir:     cdir,
+			Source:  absSrc,
+			RelBase: relBase,
+			Version: cocoonStubVersion(),
+		})
+		if serr != nil {
+			// ★ 复用既有 detail（不新开词条）：失败的性质就是「meta 没落成」，
+			//   新词要进 contract/error-detail-baseline.json 的登记式棘轮，不值。
+			if _, uerr := cocoon.UpdatePhase(metaPath, cocoon.PhaseFailed); uerr != nil {
+				fmt.Fprintf(stderr, "%s: 另：meta 落 failed 也失败：%v\n", progName, uerr)
+			}
+			inv.setErr("failed", "meta_write_failed", serr.Error())
+			fmt.Fprintf(stderr, "%s: 生成茧内替身失败（已停在这一步 · meta 落 failed · 未 Provision）：%v ⇒ 退码 1\n",
+				progName, serr)
+			return exitFail
+		}
+		m.Stub = stubMeta
+		if serr := cocoon.Save(metaPath, m); serr != nil {
+			inv.setErr("failed", "meta_write_failed", serr.Error())
+			fmt.Fprintf(stderr, "%s: 替身登记写进 meta 失败（%s）：%v ⇒ 退码 1\n", progName, metaPath, serr)
+			return exitFail
+		}
+		stubMounts = append(stubMounts, cocoon.StubMount(cocoon.StubFilePath(cdir)))
+		if verr := cocoon.ValidateStubMounts(stubMounts); verr != nil {
+			inv.setErr("failed", "meta_write_failed", verr.Error())
+			fmt.Fprintf(stderr, "%s: %v ⇒ 退码 1（未 Provision / 未起服务）\n", progName, verr)
+			return exitFail
+		}
+		fmt.Fprintf(stderr, "%s: 茧内替身就绪：%s · sha256=%s · 版本 %s · 只读挂载 ⇒ %s\n",
+			progName, cocoon.StubFilePath(cdir), stubMeta.SHA256, stubMeta.Version, cocoon.StubInnerPath)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -952,6 +1106,9 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 		opts.AIEnv = aiPlan.Env
 		opts.Mounts = aiMounts
 	}
+	// ★ 替身挂载与 AI 面**互不替代**：AI 面那条赋值是整组覆盖，替身必须后追加，
+	//   否则「开了 AI 就没替身」—— 两样都是承诺，不能只兑现一样。
+	opts.Mounts = append(opts.Mounts, stubMounts...)
 	if !caps.Expose {
 		// 后端不映射端口 ⇒ readiness 探测直连回环（茧与调用方同一网络栈，茧内端口就是宿主端口）。
 		// 走 Expose 会拿到 ErrBackendUnsupported —— 那是「这条链路不存在」，不是「端口不通」。

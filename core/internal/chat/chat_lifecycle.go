@@ -7,10 +7,11 @@ package chat
 
 import (
 	"log"
-	"math/rand"
 	"os"
 	"sync"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/retry"
 )
 
 // retentionDays — 对话保留天数（90 天——Mr2109）
@@ -56,26 +57,23 @@ func (l *Lifecycle) Stop() {
 	l.wg.Wait()
 }
 
-// withRetryJitter — 重试封装：最多 3 次，指数退避（1s→2s→4s 基准）× full jitter(0.5–1.0)
+// withRetryJitter — 重试封装：统一闸（retry 包）——缺省最多 3 次（ZERG_RETRY_MAX 可配，0=不重试），
+// 指数退避 1s 起、抖动 [0.75,1.0]、封顶 4s
 // 为什么：多进程/多定时器若同步失败会一起重试打爆后端；jitter 打散（AWS 退避实践）。
+// 语义保持：清理失败一律算可重试（retry.AlwaysRetry —— 与旧实现一致）。
 func withRetryJitter(label string, fn func() (int, error)) (int, error) {
-	var (
-		n   int
-		err error
-	)
-	base := time.Second
-	for attempt := 0; attempt < 3; attempt++ {
-		n, err = fn()
-		if err == nil {
-			return n, nil
-		}
-		if attempt == 2 {
-			break
-		}
-		delay := time.Duration(float64(base<<attempt) * (0.5 + rand.Float64()*0.5))
-		log.Printf("[chat] %s attempt %d failed (%v) — retrying in %v", label, attempt+1, err, delay.Round(time.Millisecond))
-		time.Sleep(delay)
-	}
+	var n int
+	err := retry.DoWith(retry.Policy{
+		Op:        "对话清理·" + label,
+		Max:       retry.MaxAttempts(),
+		Base:      time.Second,
+		Cap:       4 * time.Second,
+		Retryable: retry.AlwaysRetry,
+	}, func() error {
+		var ferr error
+		n, ferr = fn()
+		return ferr
+	})
 	return n, err
 }
 

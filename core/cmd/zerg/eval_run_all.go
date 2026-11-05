@@ -48,7 +48,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/agent"
 )
 
 // evalRunAllSrcRel —— 被真搬的原件（仓根相对路径 · **只作来源说明/审计口径，✗ 不 exec 它**）。
@@ -56,6 +60,39 @@ const evalRunAllSrcRel = "scripts/build/run_all.sh"
 
 // evalRunAllDefaultModel —— 原件 `MODEL="${1:-example-35b}"` 的缺省（逐字）。
 const evalRunAllDefaultModel = "example-35b"
+
+// ── 可复现（T-03 · 2026-11-05）：评测面固定 seed ─────────────────────────────
+//
+// 评测是**成对比较**的活（这次 vs 上次、A 模型 vs B 模型）⇒ 采样种子不许每趟瞎换。
+// 改前：本件起的子进程不带任何 seed 旋钮 ⇒ 载荷（python → zerg-agent → 网关 → 引擎）
+// 全链路每请求取随机种子 ⇒ 同题两次跑出的不是同一个实验。
+//
+// 落法：缺省 42；`ZERG_SEED` 显式设了合法值 ⇒ 照它（与推理层 agent.SeedEnv **同一个变量名**，
+// 一把尺量两条路）；子进程环境里**覆盖**写死，并落进 summary.json 的 "seed" 字段（可追溯）。
+const evalRunAllSeedDefault int64 = 42
+
+// evalRunAllSeed —— 本趟评测的 seed（显式设 ⇒ 照它；未设/非法 ⇒ 42）。
+func evalRunAllSeed() int64 {
+	if s, ok := agent.SeedFromEnv(); ok {
+		return s
+	}
+	return evalRunAllSeedDefault
+}
+
+// evalRunAllEnvWithSeed —— 子进程环境：把 ZERG_SEED **覆盖**成 seed。
+// ✗ 不直接 append：同名两条并存时孩子读到哪条取决于 getenv 实现（不确定行为），必须先摘旧值。
+func evalRunAllEnvWithSeed(seed int64) []string {
+	prefix := agent.SeedEnv + "="
+	env := os.Environ()
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, prefix+strconv.FormatInt(seed, 10))
+}
 
 // 三层各自的**重活**（外部进程 · 件头 ② 档）。层1 的靶是**包**（`./internal/agent/`，跑在 `<仓根>/core`）；
 // 层2/3 的靶是**已归档载荷**（③ 档 · 相对路径由 cwd 解析 —— 与原件同一条相对语义）。
@@ -106,6 +143,9 @@ func cmdEvalRunAll(inv *invocation, stdout, stderr io.Writer) int {
 	if len(tail) >= 2 && tail[1] != "" {
 		version = tail[1]
 	}
+	// T-03：本趟评测的固定 seed（缺省 42 · ZERG_SEED 可覆盖）——
+	// 既下发给层2/3 子进程，也写进 summary.json（没有它的结果档不可复跑）。
+	seed := evalRunAllSeed()
 
 	// BASE = 仓根（原件 `dirname($BASH_SOURCE)/../..`）。
 	base := repoRoot()
@@ -157,8 +197,10 @@ func cmdEvalRunAll(inv *invocation, stdout, stderr io.Writer) int {
 	// ── 层2: 基础任务（6 项）───────────────────────────────────────────────────
 	fmt.Fprint(stdout, "\n")
 	fmt.Fprint(stdout, "=== 层2: 基础任务 ===\n")
-	out = evalRunAllRun(exec.Command("python3", evalRunAllLayer2Target,
-		"--model", model, "--workdir", "/tmp/zerg-agent-"+model+"-basic"), "", stderr)
+	layer2 := exec.Command("python3", evalRunAllLayer2Target,
+		"--model", model, "--workdir", "/tmp/zerg-agent-"+model+"-basic")
+	layer2.Env = evalRunAllEnvWithSeed(seed) // T-03：子进程（→ zerg-agent → 引擎）拿到固定 seed
+	out = evalRunAllRun(layer2, "", stderr)
 	if err := evalRunAllTee(stdout, runDir+"/"+evalRunAllLayer2File, out); err != nil {
 		fmt.Fprint(stdout, "⚠️ 层2 部分失败（见输出）\n")
 	}
@@ -167,8 +209,10 @@ func cmdEvalRunAll(inv *invocation, stdout, stderr io.Writer) int {
 	// ── 层3: 复合任务（4 项）───────────────────────────────────────────────────
 	fmt.Fprint(stdout, "\n")
 	fmt.Fprint(stdout, "=== 层3: 复合任务 ===\n")
-	out = evalRunAllRun(exec.Command("python3", evalRunAllLayer3Target,
-		"--model", model, "--workdir", "/tmp/zerg-agent-"+model+"-complex"), "", stderr)
+	layer3 := exec.Command("python3", evalRunAllLayer3Target,
+		"--model", model, "--workdir", "/tmp/zerg-agent-"+model+"-complex")
+	layer3.Env = evalRunAllEnvWithSeed(seed) // T-03：同层2
+	out = evalRunAllRun(layer3, "", stderr)
 	if err := evalRunAllTee(stdout, runDir+"/"+evalRunAllLayer3File, out); err != nil {
 		fmt.Fprint(stdout, "⚠️ 层3 部分失败（见输出）\n")
 	}
@@ -179,6 +223,7 @@ func cmdEvalRunAll(inv *invocation, stdout, stderr io.Writer) int {
 		"  \"model\": \"" + model + "\",\n" +
 		"  \"version\": \"" + version + "\",\n" +
 		"  \"date\": \"" + evalRunAllClock().Format("2006-01-02 15:04") + "\",\n" +
+		"  \"seed\": " + strconv.FormatInt(seed, 10) + ",\n" +
 		"  \"layers_run\": [\"layer1-unit\", \"layer2-basic\", \"layer3-complex\"],\n" +
 		"  \"note\": \"完整结果见各 layer*.txt\"\n" +
 		"}\n"

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
 )
@@ -141,5 +142,117 @@ func TestCocoonExecJSON(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Fatalf("机器面应含 %s，得 %s", want, line)
 		}
+	}
+}
+
+// cceEnvFixture —— `cceFixture` 的环境面版：契约带 `[环境]` 与 `[茧.ai]`（base 显式给 ⇒ 不拨号），
+// 并把 open 会落的令牌占位件先落好（exec 的环境面按它判「令牌件在不在」，缺件要明告）。
+func cceEnvFixture(t *testing.T) (*cocoon.FakeBackend, string) {
+	t.Helper()
+	root := t.TempDir()
+	t.Setenv(cocoonRootEnv, root)
+
+	be := cocoon.NewFakeBackend()
+	inst, err := be.Provision(context.Background(), &cocoon.Spec{})
+	if err != nil {
+		t.Fatalf("fake Provision 失败：%v", err)
+	}
+	id := "c2"
+	dir := cocoonMetaDir(id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cocoon.WriteAITokenPlaceholder(dir); err != nil {
+		t.Fatalf("落令牌占位件失败：%v", err)
+	}
+	specDir := filepath.Join(root, "spec")
+	if err := os.MkdirAll(specDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	specBody := "[茧]\nname = \"c2\"\nimage = \"x\"\n\n" +
+		"[资源]\ncpu = 1\nmem_gb = 1\ndisk_gb = 1\n\n" +
+		"[茧.ai]\nenabled = true\nmodel = \"m-env\"\nbase = \"http://127.0.0.1:18092\"\n\n" +
+		"[环境]\nAPP_FLAVOR = \"cx1\"\n\n" +
+		"[[服务]]\nname = \"api\"\nentry = [\"sleep\", \"300\"]\n\n" +
+		"[[命令]]\nname = \"echo\"\nentry = [\"/bin/echo\"]\n"
+	if err := os.WriteFile(filepath.Join(specDir, cocoon.SpecFileName), []byte(specBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := cocoon.New(id, "", "")
+	m.SpecDir = specDir
+	m.Phase = cocoon.PhaseRunning
+	m.Backend = cocoonBackendFake
+	m.BackendInstance = inst.ID
+	m.PID = os.Getpid()
+	if err := cocoon.Save(cocoon.MetaPath(dir), m); err != nil {
+		t.Fatalf("写 meta 失败：%v", err)
+	}
+	old := cocoonBackendFactory
+	cocoonBackendFactory = func(string) (cocoon.Backend, error) { return be, nil }
+	t.Cleanup(func() { cocoonBackendFactory = old })
+	return be, id
+}
+
+// TestCocoonExecInjectsContractEnvAndAIFace —— 缝①的判据：exec 的 ExecOpts.Env 必须带上
+// 契约 `[环境]`（源自 Spec.Env）＋ AI 三件（与 open 同一个 cocoonAIInject 算出来的 plan.Env）＋ HOME。
+//
+// 变色条件：把 `cocoonExecEnv(...)` 那一行删掉（ExecOpts.Env 回到 nil）⇒ 本格立刻红。
+func TestCocoonExecInjectsContractEnvAndAIFace(t *testing.T) {
+	be, id := cceEnvFixture(t)
+	be.Script([]string{"/bin/echo", "hi"}, cocoon.ExecResult{RC: 0, Stdout: []byte("hi\n")})
+	if rc, _, errs := cceRun(t, "cocoon", "exec", id, "--yes", "--", "/bin/echo", "hi"); rc != 0 {
+		t.Fatalf("应 rc=0，得 %d（stderr=%s）", rc, errs)
+	}
+	ids := be.LiveIDs()
+	if len(ids) == 0 {
+		t.Fatal("fake 实例表为空：这次 exec 没记到账")
+	}
+	fe, ok := be.LastExec(cocoon.Instance{ID: ids[0]})
+	if !ok {
+		t.Fatal("没记账到这次 exec")
+	}
+	if got := fe.Opts.Env["APP_FLAVOR"]; got != "cx1" {
+		t.Fatalf("契约 [环境] 没进 exec env：APP_FLAVOR=%q（全量 %v）", got, fe.Opts.Env)
+	}
+	wantToken := cocoon.AITokenHostPath(cocoonMetaDir(id))
+	if got := fe.Opts.Env["ZERG_AI_TOKEN_FILE"]; got != wantToken {
+		t.Fatalf("ZERG_AI_TOKEN_FILE 应为 %q，得 %q（全量 %v）", wantToken, got, fe.Opts.Env)
+	}
+	for _, k := range []string{"ZERG_AI_BASE", "ZERG_AI_MODEL", "TZ", "LANG", "HOME"} {
+		if strings.TrimSpace(fe.Opts.Env[k]) == "" {
+			t.Fatalf("exec env 缺 %s（全量 %v）", k, fe.Opts.Env)
+		}
+	}
+}
+
+// TestCocoonExecWallclockSlackKeepsBackendTimeout —— 缝②的判据（纯计算面）：
+// exec 的墙钟上界必须是 `--timeout ＋ 宽限`，别的命令一律不加时。
+//
+// 变色条件：把 cmdtable 里 exec 的 `wallclockSlack` 去掉（或 wallclockDeadline 返回 d 本身）
+// ⇒ 第一格立刻红；反过来给 `cocoon ls` 也加上宽限 ⇒ 第二格红。
+func TestCocoonExecWallclockSlackKeepsBackendTimeout(t *testing.T) {
+	var execCmd, lsCmd *command
+	for _, c := range commands {
+		if len(c.path) != 2 || c.path[0] != "cocoon" {
+			continue
+		}
+		switch c.path[1] {
+		case "exec":
+			execCmd = c
+		case "ls":
+			lsCmd = c
+		}
+	}
+	if execCmd == nil || lsCmd == nil {
+		t.Fatal("命令表里找不到 cocoon exec / cocoon ls")
+	}
+	if execCmd.wallclockSlack != cocoonExecWallclockSlack || execCmd.wallclockSlack <= 0 {
+		t.Fatalf("cocoon exec 的墙钟宽限应= %s，得 %s", cocoonExecWallclockSlack, execCmd.wallclockSlack)
+	}
+	if got := wallclockDeadline(execCmd, 2*time.Second); got != 2*time.Second+cocoonExecWallclockSlack {
+		t.Fatalf("exec 墙钟上界应为 2s+宽限，得 %s", got)
+	}
+	if got := wallclockDeadline(lsCmd, 2*time.Second); got != 2*time.Second {
+		t.Fatalf("没声明宽限的命令不得加时，得 %s", got)
 	}
 }

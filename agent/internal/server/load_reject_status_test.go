@@ -95,7 +95,7 @@ func TestLoadReject_HTTPStatusIs507(t *testing.T) {
 		"  cmd: /nonexistent/zerg-noop -m {file} --port {port}\n")
 	s := NewServer(NewAgent("node-a", "tok", reg, backend.NewManager(reg, "node-a"), ""))
 
-	code, out := postLoadRaw(t, s, "tok", `{"model":"egg-a"}`)
+	code, out := postLoadRaw(t, s, "tok", `{"schema":"zerg/v1","model":"egg-a"}`)
 	if code != 507 {
 		t.Fatalf("拒孵的 HTTP 状态行必须是 507（真机缺陷：恒 500，body 却写 507），实得 %d（body=%+v）", code, out)
 	}
@@ -123,7 +123,7 @@ func TestLoadReject_HTTPStatusIs502(t *testing.T) {
 		"  cmd: /nonexistent/zerg-noop -m {file} --port {port}\n")
 	s := NewServer(NewAgent("node-a", "tok", reg, backend.NewManager(reg, "node-a"), ""))
 
-	code, out := postLoadRaw(t, s, "tok", `{"model":"egg-v99"}`)
+	code, out := postLoadRaw(t, s, "tok", `{"schema":"zerg/v1","model":"egg-v99"}`)
 	if code != 502 {
 		t.Fatalf("声明认不得的拒孵必须是 502（真机缺陷：恒 500，body 却写 502），实得 %d（body=%+v）", code, out)
 	}

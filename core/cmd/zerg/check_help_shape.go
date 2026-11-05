@@ -1288,9 +1288,15 @@ var chsBaseline = chsBaselineSet{
 	//   `help --all` 253306 → 253467 · 裸 `help` 94556（**一分未变** —— `build all` 是危险档、不进裸 `help` 的「命令」块）。
 	//   危险档面（130 行 / 50074 字节 / 118 条 / 表尾逐字）与 `help config`（21 / 1748）**一分未变**：该面逐条只印
 	//   「路径 ＋ D 档 ＋ 三态」，不印 usage 串 ⇒ 用法串变长不影响它（这是「没有顺手放宽」的反证，不是省了没量）。
-	"help --all":     {HasLines: true, Lines: 561, HasBytes: true, Bytes: 262389}, // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
-	"help":           {HasLines: true, Lines: 431, HasBytes: true, Bytes: 100916, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
-	"help dangerous": {HasLines: true, Lines: 132, HasBytes: true, Bytes: 50616, HasRows: true, Rows: 120, HasTail: true, Tail: "上表 120 条：**已开放 107 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
+	// ★ 2026-11-05 · `zerg code blame`（code 族一条新 path · 只读零危险档）：`help --all` 578→603 行 / 275685→304610 字节 ·
+	//   裸 `help` 447→469 行 / 109343→126330 字节 · `help dangerous` 132→135 行 / 50616→52077 字节 / 120→123 条 /
+	//   表尾「已开放 107→111 · 未开放 13→12」—— 四面**全部**由现跑
+	//   `zerg gate check check-help-shape --emit-baseline --bin <现编制品>` 取数**照抄**（禁手写 —— 件头纪律）。
+	//   ★ 危险档面 +3 行不是本命令造成（`code blame` 零危险档）；同一棵树上压着别的未提交 path ⇒ 这四个数**含它们**
+	//   （同一命令树现算，无法拆开）。`help config`（21 / 1748）**一分未变**。
+	"help --all":     {HasLines: true, Lines: 603, HasBytes: true, Bytes: 304732}, // 2026-10-29 联网正门 W4/W5（web fetch + web engines）⇒ check-help-shape --emit-baseline 打印值照抄 // 2026-10-29 新族 web（check-help-shape --emit-baseline 打印值照抄）
+	"help":           {HasLines: true, Lines: 469, HasBytes: true, Bytes: 126452, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help dangerous": {HasLines: true, Lines: 135, HasBytes: true, Bytes: 52077, HasRows: true, Rows: 123, HasTail: true, Tail: "上表 123 条：**已开放 111 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 12 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }
 

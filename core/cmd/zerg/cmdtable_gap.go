@@ -250,13 +250,28 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "reread"},
 			kind:     "GapReread",
-			summary:  "重跑已解缺口里记录过的判据读数，并与当前结果比对（只读；不改任何状态）",
+			summary:  "重跑已解决缺口当初记下的验证命令，看今天的读数是否还一样（只读；不改任何状态）",
 			usage:    "zerg gap reread [<GAP id>…] [--all] [--include-open] [--limit <N>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"缺口 id（**一条或多条**；与 `--all` 不许同给）"},
 			fields:   gapRereadFields,
 			endpoint: "",
 			run:      cmdGapReread,
+		},
+		// ★ C0 未闭投影（2026-11-04 · 设计稿 `设计-缺口账视图分离-20261104.md` §4.1 C0）：
+		//   把**未闭**（仍缺/已派/已立项/回归）原行逐字节落成 `<状态目录>/zerg-cli-gaps.open.jsonl`
+		//   （头行 = 源整件 sha256 ＋ 行数 ＋ 未闭行数 ＋ 生成时刻）—— 派生**加速面**，真源一字不动。
+		//   幂等（源未变 ⇒ 零写盘）· 原子（临时件 → rename）· 脏账不落（任一行越界 ⇒ 判红 1）。
+		//   读面接入点：`gap ls` 在 `--state` 全落在未闭集里时优先读它，**必校验整件 sha256**，
+		//   不一致 ⇒ 回全读 ＋ 告警（读数与退码都不变）。退码：0/1/2/8（2 = 借用档拒执）。
+		{
+			path:     []string{"gap", "export-open"},
+			kind:     "GapExportOpen",
+			summary:  "把未解决缺口（仍缺/已派/已立项/回归）导出一份快照件，让 `gap ls` 读得更快（快照由账本自动生成、账本一字不动；重复跑结果不变；整份原子替换；校验不过自动回退到全量读账）",
+			usage:    "zerg gap export-open [--json <字段>]",
+			fields:   gapExportOpenFields,
+			endpoint: "",
+			run:      cmdGapExportOpen,
 		},
 		{
 			path:     []string{"gap", "export"},
@@ -475,6 +490,29 @@ func cmdtable_gap() []*command {
 			endpoint: "",
 			run:      cmdGapBackfillUnit,
 		},
+		// ★ `gap backfill-qid` —— **qid 结构面**（2026-11-05）：真源 1,597 行只有 40 行带 `qid` ⇒
+		//   「版账 `Q-NNN` ↔ 真源 `GAP-…`」的机器可读对应面只是**部分有**。本面把它推到**结构上有**：
+		//   ① 表件驱动（`--source <map.tsv>` · 一行 `qid<TAB>gap_id[<TAB>来源]` · **表是唯一取号口** ——
+		//      不从 id / 症状 / 任何文本推号，推出来的号就是编的号）的外科式回填：逐条**只加**
+		//      `qid` / `qid_source` 两键（其余键名与值逐字节不变 · 行序不变）；已带同号 ⇒ 跳过（幂等）；
+		//      同 qid 指两条 / 账内异号 / 号已被占 / 表项与真源脱钩 ⇒ **整本拒执**（14 · 一行不写）。
+		//   ② 守门 —— `--check` 同一发判「回填前沿（`--since` > 水位件 `zerg-gap-qid-since` > 已带 qid
+		//      行的最大日期）之后入账、且回填后仍缺 qid 的新缺口」⇒ 1 并点名；存量缺号**豁免**
+		//      （不因 1,557 条历史欠账永远红 —— 但新账一条也绕不过去）。
+		//   实现件 = `family_gap_qid_backfill.go:cmdGapBackfillQid`。
+		{
+			path:     []string{"gap", "backfill-qid"},
+			kind:     "GapBackfillQid",
+			summary:  "补 qid：表件驱动给存量缺口回填 `qid`/`qid_source`（`--check` 只读核对 + 守门 · 零写零审计）· 幂等（已带同号 ⇒ changed=0）· 冲突拒执（同 qid 指两条 / 账内异号 / 号被占 ⇒ 14、一行不写）· 字段面逐行对拍（除两键外其余键名与值逐字节不变 · 行序不变）· 守门（水位之后的新缺口缺 qid ⇒ 1 并点名 · 存量豁免）",
+			usage:    "zerg gap backfill-qid --source <表件> [--check | --dry-run | --yes] [--since <YYYYMMDD>] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（无位置参数：表件走 `--source` · 范围 = 整本账）"},
+			fields:   gapQidBackfillFields,
+			danger:   &dangerSpec{dangerD2, "整本缺口账（`<状态目录>/zerg-cli-gaps.jsonl`）", "逐条**只加** `qid` / `qid_source` 两键（其余键名与值逐字节不变 · 行序不变 · 末行换行不变）+ 审计一行（可逆：删掉新加的两键即回原状；`--check` / `--dry-run` 那两态零副作用）", "设计-qid启用-20261104.md §9（map.tsv 唯一取号口）/ §10（不许编 qid）· 同族写面先例 `gap backfill-unit` · `H-10`（`--yes` 是命令行确认档，不是批准件）", false, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "",
+			run:      cmdGapBackfillQid,
+		},
 		// ★ 批2 第一片（2-1 / 2-2 / 2-4）：候选池独立件 —— `gap idea` 两条（**新件** `<状态目录>/zerg-cli-gap-candidates.jsonl`）。
 		//   设计出处：`设计-缺口账与自进化-v2.0-20260928.md` §11.3（独立文件 · 不进主账 · 七格字段 · ttl_days=7）
 		//   + §9.1 第 1/2 条（立候选池 · `source` 四值 `guard|gate|egg|human`）+ 施工清单 §3 的 2-1/2-2/2-4。
@@ -524,7 +562,7 @@ func cmdtable_gap() []*command {
 			path:     []string{"gap", "idea", "promote"},
 			kind:     "GapIdeaPromote",
 			summary:  "转正式账：把想法转缺口（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：复用 `gap add` 的校验与落账路径（六必填 / `impact` 六值 / 禁写 `state` / 检查命令树解析 / 同 fp 幂等与 `14` / 审计先落盘 / 读回比对，一条不绕）· 只有 `status=pending` 可提升（否则 ⇒ 2 并点名当前 status）· 提升后池行不删：`status=promoted` + 记 `gap_id`",
-			usage:    "zerg gap idea promote <cid> --handmade <命令原样> --impact <六值之一> --want-family <族> --want-action <动作> [--want-argv <段>…] [--prio P0|P1|P2] [--state <仍缺|已立项|不做>] --repro-cmd <命令> --verify-cmd <命令> [--note <注>|--notes <注>|--evidence <注>…] [--dry-run | --yes] [--json <字段>]",
+			usage:    "zerg gap idea promote <cid> [--symptom <症状文本>] --handmade <命令原样> --impact <六值之一> --want-family <族> --want-action <动作> [--want-argv <段>…] [--prio P0|P1|P2] [--state <仍缺|已立项|不做>] --repro-cmd <命令> --verify-cmd <命令> [--note <注>|--notes <注>|--evidence <注>…] [--dry-run | --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"候选 id（**恰好一条**）；其余六必填与本族 `gap add` 逐字同款（症状取自池件那一格 `raw`）"},
 			fields:   gapIdeaPromoteFields,

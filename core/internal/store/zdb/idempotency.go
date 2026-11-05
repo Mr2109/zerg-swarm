@@ -34,6 +34,14 @@ func (d *DB) SubmitTask(t Task, idemKey, fingerprint string) (SubmitResult, erro
 	if !IsClosedState(t.State) {
 		return SubmitResult{}, fmt.Errorf("zdb: 状态 %q 不在闭集 %v 内", t.State, ClosedStates)
 	}
+	// 提交来源（缺口 GAP-20261029-17 · 0004）：拿不到就写 unknown —— ✗ 写 NULL
+	// （NULL 只属于 0004 之前的旧行；本口与 InsertTask 同口径，两处别分家）。
+	if t.Submitter == "" {
+		t.Submitter = "unknown"
+	}
+	if !IsTaskSubmitter(t.Submitter) {
+		return SubmitResult{}, fmt.Errorf("zdb: 提交来源 %q 不在闭集 %v 内", t.Submitter, TaskSubmitters)
+	}
 	ts := t.CreatedAt
 	if ts == 0 {
 		ts = nowUnix()
@@ -74,11 +82,11 @@ func (d *DB) SubmitTask(t Task, idemKey, fingerprint string) (SubmitResult, erro
 	}
 	// 建任务行 + 首条事件（同事务）。
 	if _, err := tx.Exec(`INSERT INTO tasks(
-            id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, idempotency_key, request_hash, created_at, updated_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, idempotency_key, request_hash, created_at, updated_at, submitter, submitter_ref
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.SliceID, nullStr(t.DependsOn), nullStr(t.ParentTaskID), nullStr(t.SessionID), nullStr(t.Model),
 		nullStr(t.Caller), t.State, nullStr(t.Descr), nullStr(t.CtxHash),
-		nullStr(idemKey), nullStr(fingerprint), ts, ts); err != nil {
+		nullStr(idemKey), nullStr(fingerprint), ts, ts, nullStr(t.Submitter), nullStr(t.SubmitterRef)); err != nil {
 		tx.Rollback()
 		return SubmitResult{}, fmt.Errorf("zdb: 插任务失败: %w", err)
 	}

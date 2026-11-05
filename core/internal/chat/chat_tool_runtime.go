@@ -66,6 +66,10 @@ type ToolRuntime struct {
 	failSeq      map[string]int // 工具连续 exec 失败数
 	hidden       map[string]bool
 	searchCounts map[string]int // 同一 query 搜索次数（批次A: SearchStreak 钩子）
+	// ToolFormat —— 该会话的工具调用格式（"xml_function" | "json_in_tag"；空 = xml_function）。
+	// 为什么按会话而不是按模型：同一个模型在不同机器上可以用不同 chat template 启动
+	// （edge-node 挂了外部模板教 JSON，Mr2109 用 GGUF 自带模板）⇒ 格式的事实源是 (模型, 机器, 模板)。
+	ToolFormat string
 }
 
 // NewToolRuntime — 初始无常驻（设计 3.1 规则 1）

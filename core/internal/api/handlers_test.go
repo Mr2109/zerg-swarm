@@ -63,7 +63,7 @@ func TestHeartbeatHandler_ValidHeartbeat(t *testing.T) {
 	}
 	body, _ := json.Marshal(reqBody)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(withSchema(t, body)))
 	w := httptest.NewRecorder()
 
 	h.HeartbeatHandler(w, req)
@@ -130,7 +130,7 @@ func TestHeartbeatHandler_MissingMachine(t *testing.T) {
 	}
 	body, _ := json.Marshal(reqBody)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(withSchema(t, body)))
 	w := httptest.NewRecorder()
 
 	h.HeartbeatHandler(w, req)
@@ -300,7 +300,7 @@ func TestStatusHandler_WithHeartbeatData(t *testing.T) {
 		Healthy:        true,
 	}
 	body, _ := json.Marshal(reqBody)
-	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(withSchema(t, body)))
 	w := httptest.NewRecorder()
 	h.HeartbeatHandler(w, req)
 
@@ -527,7 +527,7 @@ func TestHeartbeatHandler_MultipleMachines(t *testing.T) {
 			Healthy:        true,
 		}
 		body, _ := json.Marshal(reqBody)
-		req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/api/fleet/heartbeat", bytes.NewReader(withSchema(t, body)))
 		w := httptest.NewRecorder()
 		h.HeartbeatHandler(w, req)
 

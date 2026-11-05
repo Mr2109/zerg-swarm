@@ -196,8 +196,8 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	if stage == "" {
 		stage = "sources"
 	}
-	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" && stage != "baseline" && stage != "api" && stage != "report" && stage != "secret" && stage != "behavior" {
-		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level / baseline / api / report / secret / behavior）\n", stage)
+	if stage != "sources" && stage != "join" && stage != "cover" && stage != "level" && stage != "baseline" && stage != "api" && stage != "report" && stage != "secret" && stage != "behavior" && stage != "marks" {
+		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %q 尚未实现（本版有 sources / join / cover / level / baseline / api / report / secret / behavior / marks）\n", stage)
 		return 2
 	}
 
@@ -206,8 +206,8 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "zerg atlas dead：取当前目录失败：%v\n", err)
 		return 2
 	}
-	if len(inv.fields) > 0 && stage != "level" {
-		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %s 暂无机读面（本版只有 level 支持 --json）\n", stage)
+	if len(inv.fields) > 0 && stage != "level" && stage != "marks" {
+		fmt.Fprintf(stderr, "zerg atlas dead：阶段 %s 暂无机读面（本版只有 level / marks 支持 --json）\n", stage)
 		return 2
 	}
 	if stage == "join" {
@@ -218,6 +218,9 @@ func cmdAtlasDead(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if stage == "level" {
 		return atlasDeadLevelStage(root, inv, stdout, stderr)
+	}
+	if stage == "marks" {
+		return atlasDeadMarksStage(root, inv, stdout, stderr)
 	}
 	if stage == "baseline" {
 		return atlasDeadBaselineStage(root, inv, stdout, stderr)

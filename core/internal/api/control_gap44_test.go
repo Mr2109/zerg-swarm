@@ -38,9 +38,7 @@ func zzSubend(t *testing.T, status int, body string) (string, int) {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/load", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
+		writeEnvelope(w, status, body)
 	})
 	s := httptest.NewServer(mux)
 	t.Cleanup(s.Close)

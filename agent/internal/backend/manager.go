@@ -108,6 +108,9 @@ type subproc struct {
 	watchdog *WatchdogObservation
 	// pinUntil Q5：显式 pin 的到期时刻（零值 = 未 pin）。无 TTL 的 pin 不允许——见 Manager.Pin。
 	pinUntil time.Time
+	// pinStart 标记当前 pinUntil 是「显式 start 后的短保护」（见 ArmStartPin）。
+	// 只影响日志措辞（`⏸ 收卵推迟…在 start-pin 窗口内`）与观测口径，不改变驱不驱逐的判定。
+	pinStart bool
 	// unitProgress 引擎输出行进度源的小状态（2.5.15「D 进度源」· 见 `engine_progress.go`）：
 	// 缓存「这一枚引擎没有 /slots」＋ 3 s 节流。挂在 sp 上是因为孵化路径 `sp.proc` 恒 nil。
 	// 零值即可用（无需在构造点初始化）；读写都在它自带的互斥下（同一枚卵的并发请求共享它）。
@@ -374,6 +377,27 @@ func (m *Manager) Start(modelName string) (map[string]interface{}, error) {
 	return result, err
 }
 
+// StartExplicit 是「显式启动」入口（`model start` / `agent load` / 控制面 POST /load 共用
+// handleLoad 这一条 HTTP 路）：成功装载后给该模型上一段**短保护 pin**（默认 60s，
+// `ZERG_MODEL_START_PIN_S` 可调、=0 关闭），挡住「刚起好就被下一条异模型请求一秒内收走」。
+//
+// 为什么不在 Start 里直接上 pin：Start 同时被 /infer 自动装载、队列重校验复用 —— 那是「普通加载」，
+// 给它上 pin 会让每次模型切换都白等一个窗口（多模型轮转直接卡死）。⇒ 显式与自动必须在入口处分家。
+//
+// 语义细节：
+//   - 与已有 pin 取**更晚者**：默认模型的 30 分钟长 pin 不会被这段 60s 覆盖（✗ 不缩短）；
+//   - 不动 lastUsed / state：空闲 TTL 卸载的判据不因上 pin 而延长 → 生效保护期
+//     = max(pinUntil, lastUsed+TTL)（两者叠加，取更晚的那个）；
+//   - 装载失败（err、ok=false）不设 pin。
+func (m *Manager) StartExplicit(modelName string) (map[string]interface{}, error) {
+	result, err := m.Start(modelName)
+	if err != nil || result == nil || result["ok"] == false {
+		return result, err
+	}
+	m.ArmStartPin(modelName)
+	return result, err
+}
+
 // doStart 实际执行加载流程（调用方需已持有加载槽）。
 func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[string]interface{}, error) {
 	m.mu.Lock()
@@ -552,41 +576,20 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	// ★ 2026-10-30「只认 egg」· 装配③-c：声明了蛋的模型 ⇒ **展开 + 选主权重**，✗ 不走裸权重。
 	//   选权重规则是确定性的（见 pickMainWeight）：排除 mmproj/mtp ⇒ 分片取首个 ⇒ 唯一取之 ⇒ 否则拒。
 	//   ✗ 不许"挑最大的 gguf"这种猜法；✗ 不许静默回落到 entry.File。
-	// 蛋展开根（声明了蛋才有值；命令构造面用它替换 `{egg}`）
-	eggDirNow := ""
-	if entry != nil && strings.TrimSpace(entry.Egg) != "" {
-		res, xerr := ensureEggExpanded(modelName, entry)
-		if xerr != nil {
-			return errResponse(500, "egg_expand_failed",
-				fmt.Sprintf("模型 %s 的蛋 %q 展不开 —— 拒起，✗ 不回落裸权重：%v",
-					modelName, strings.TrimSpace(entry.Egg), xerr)), nil
-		}
-		// ★ 2026-10-31：`cmd-only`（蛋内自带引擎）**不选主权重** —— 这类蛋里可能根本没有
-		//   `.gguf`（MLX 蛋是 safetensors + 清单），权重由引擎自己的 cmd 指过去（`{egg}`）。
-		//   ⇒ File 置成展开根（仅为非空），`{file}` 若被 cmd 用到就是蛋根。
-		//   其它后端（llama/ds4）照旧：必须选出**唯一**主权重，零/多一律拒起。
-		w := res.Dst
-		// ★ 2026-10-31：**引擎驱动**（entry.Engine 非空）与 cmd-only 同档 —— 权重由引擎定义里的
-		//   {egg}/{manifest} 指过去，不需要这里去挑一个 `.gguf`（MLX 蛋里根本没有 gguf）。
-		//   只有「走 llama 那套 -m {file}」的模型才必须选出唯一主权重。
-		if entry.Backend != "cmd-only" && strings.TrimSpace(entry.Engine) == "" {
-			var werr error
-			w, werr = pickMainWeight(res.Dst)
-			if werr != nil {
-				return errResponse(500, "egg_weight_ambiguous",
-					fmt.Sprintf("模型 %s 的蛋展开后取不到唯一主权重 —— 拒起：%v", modelName, werr)), nil
-			}
-		}
-		entryCopy := *entry
-		entryCopy.File = w
-		entry = &entryCopy
-		// ★ 2026-10-31：把展开根交给命令构造 —— `cmd:` 里可用 `{egg}` 指到蛋里的引擎/清单。
-		eggDirNow = res.Dst
-		// `cmd-only` 档必须写 cmd（没有 cmd 就没有引擎可起）—— fail-closed，✗ 不猜。
-		if entry.Backend == "cmd-only" && strings.TrimSpace(string(entry.Cmd)) == "" {
-			return errResponse(500, "cmd_only_without_cmd",
-				fmt.Sprintf("模型 %s 声明 backend=cmd-only 却没写 cmd —— 拒起（没有命令就没有引擎）", modelName)), nil
-		}
+	// ★ 2026-11-05（名字必须决定权重）：整段解析收进 resolveStartWeight —— 启动前**唯一**的
+	//   「模型名 → 蛋 → 主权重」解析点；解析不出 / 不唯一 / 读不到 ⇒ 具名拒起（不 spawn、不写 ready）。
+	weightPath, eggDirNow, wcode, werr := resolveStartWeight(modelName, entry)
+	if werr != nil {
+		log.Printf("[backend] ✗ 拒起 %s：%v", modelName, werr)
+		return errResponse(500, wcode, werr.Error()), nil
+	}
+	entryCopy := *entry
+	entryCopy.File = weightPath
+	entry = &entryCopy
+	// `cmd-only` 档必须写 cmd（没有 cmd 就没有引擎可起）—— fail-closed，✗ 不猜。
+	if entry.Backend == "cmd-only" && strings.TrimSpace(string(entry.Cmd)) == "" {
+		return errResponse(500, "cmd_only_without_cmd",
+			fmt.Sprintf("模型 %s 声明 backend=cmd-only 却没写 cmd —— 拒起（没有命令就没有引擎）", modelName)), nil
 	}
 	cmdPath, execArgs := buildEngineArgv(modelName, entry, port, eggDirNow)
 	// ★ 2026-10-31：引擎驱动层解析失败时会返回空入口 —— 这里必须明确报错，
@@ -632,6 +635,18 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 		sp.state = StateCrashed
 		return errResponse(500, "health check failed", err.Error()), nil
 	}
+
+	// ★ 2026-11-05（名字必须决定权重 · fail-closed）：健康检查只能证明「端口活」，
+	//   证明不了「端口上是本端这一枚、加载的是本次名字解析出的那份权重」。
+	//   ⇒ 起后回读真进程 argv 与监听该端口的 pid 做身份对账；不符即停进程、**不写 ready**。
+	if verr := verifyWeightIdentity(modelName, strings.TrimSpace(entry.Egg), weightPath, eggDirNow, pid, port); verr != nil {
+		log.Printf("[backend] ✗ 权重身份对账未通过: %v", verr)
+		m.stopSubproc(sp)
+		sp.state = StateCrashed
+		delete(m.procs, modelName)
+		return errResponse(502, "weight identity mismatch", verr.Error()), nil
+	}
+	log.Printf("[backend] ✓ 权重身份对账通过: model=%s pid=%d port=%d weight=%s", modelName, pid, port, weightPath)
 
 	// M3：**功能预检** —— "加载成功 ≠ 可用"（今天 502 的直接成因）。
 	// 引擎自己还有守卫：`rocm prefill failed` 正是在"装好了"之后才发生。
@@ -1311,6 +1326,12 @@ func (m *Manager) stopSubproc(sp *subproc) {
 		return
 	}
 	if sp.proc == nil || sp.proc.Process == nil {
+		// ★ 2026-11-05：账本接管项没有 exec.Cmd 句柄，只有 enginePID —— 停机走这条。
+		if sp.enginePID > 0 && pidAlive(sp.enginePID) {
+			m.stopByPID(sp.enginePID, sp.entry)
+		}
+		sp.enginePID = 0
+		sp.port = 0
 		return
 	}
 

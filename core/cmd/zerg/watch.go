@@ -106,7 +106,10 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 	if rc := fetchInv(inv, c, "/api/tasks", &resp, stderr); rc != exitOK {
 		return rc
 	}
-	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "description"}
+	// GAP-20261029-17：末两格 = 提交来源（`--json` 可点名；旧件出 null）。
+	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter", "submitter_ref"}
+	// 表头面单列一格 `submitter_text`（旧件写「未迁移」）—— 与 `--json` 的 null 语义分开，互不冒充。
+	display := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter_text", "submitter_ref"}
 	var row map[string]string
 	for _, it := range asList(resp["tasks"]) {
 		o := asObj(it)
@@ -114,6 +117,7 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 			continue
 		}
 		row = project(o, fields)
+		taskSubmitterProject(o, row)
 		break
 	}
 	if row == nil {
@@ -121,5 +125,5 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("failed", "task_not_found", "队列里没有这个任务 id")
 		return exitFail
 	}
-	return listCmd(inv, stdout, stderr, fields, []map[string]string{row})
+	return listCmd(inv, stdout, stderr, display, []map[string]string{row})
 }

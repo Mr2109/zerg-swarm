@@ -55,6 +55,7 @@ var errorKinds = []errorKindRow{
 	{"usage", 2, false, "fix_usage", "用法错（旗标 / 字段 / 目标不对）", "§4.1 K3"},
 	{"interrupted", 130, false, "resume_or_rerun", "人打断（Ctrl-C · **默认只退订、不取消**）", "§十二 P-033"},
 	{"rolled_back", 1, false, "inspect_receipt", "已回滚（`P-129` 的唯一说法：`1` + 本 kind）", "§十二 P-129"},
+	{"scheduler", 8, true, "fix_precondition", "调度侧不给结论（队列/策略前置不满足 · 与 blocked 同码、kind 分家）", "§九 M9 · GAP-20261105"},
 }
 
 // errorKindOf 查 kind 那一行（闭集外 ⇒ nil）。

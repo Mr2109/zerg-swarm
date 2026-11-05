@@ -192,13 +192,9 @@ func packReleaseRun(root string, stdout, stderr io.Writer, argv []string) int {
 		fmt.Fprintf(stdout, "    %s · 制品 %d 件 · 版本 %s · commit %s · build_time %s\n", rel, artCount, mVersion, mCommit, mBuildTime)
 		fmt.Fprintf(stdout, "    写入面只有：%s/manifest.json · %s/<逐件>.sha256 · %s/checksums.txt\n", rel, rel, rel)
 		prWriteShaAndChecksums(rel)
-		rc, err := prExec(root, stdout, stderr, []string{"ZERG_MANIFEST_LOCAL=1"},
-			"python3", filepath.Join(root, prMakeManifestRel), rel, mVersion, mCommit, mBuildTime)
-		if err != nil {
-			fmt.Fprintf(stderr, "%s: 发布清单生成器起不来（python3 %s）：%v\n", progName, prMakeManifestRel, err)
-			return exitFail
-		}
-		if rc != 0 {
+		// 清单生成器已 Go 真搬（`make_manifest.go` · py 原件留盘并行）；此处只换实现件，输出面不变。
+		if rc := makeManifestRun(root, stdout, stderr,
+			[]string{rel, mVersion, mCommit, mBuildTime}, true); rc != 0 {
 			return rc // set -e 口径
 		}
 	}
@@ -311,14 +307,9 @@ func packReleaseRun(root string, stdout, stderr io.Writer, argv []string) int {
 
 		// ⑤ 清单生成走共享脚本（CI 同一份 —— 排除「两处逻辑长歪」）。
 		bi := dist + "/build-info.json"
-		rc, err = prExec(root, stdout, stderr, []string{"ZERG_MANIFEST_LOCAL=1"},
-			"python3", filepath.Join(root, prMakeManifestRel), rel,
-			prJSONStr(bi, "version"), prJSONStr(bi, "commit"), prJSONStr(bi, "build_time"))
-		if err != nil {
-			fmt.Fprintf(stderr, "%s: 发布清单生成器起不来（python3 %s）：%v\n", progName, prMakeManifestRel, err)
-			return exitFail
-		}
-		if rc != 0 {
+		// 同 ⑤：清单生成走 Go 真搬件（`make_manifest.go` · 与 py 原件三面逐字同）。
+		if rc = makeManifestRun(root, stdout, stderr, []string{rel,
+			prJSONStr(bi, "version"), prJSONStr(bi, "commit"), prJSONStr(bi, "build_time")}, true); rc != 0 {
 			return rc
 		}
 		fmt.Fprintf(stdout, "✅ 打包完成：%s\n", rel)

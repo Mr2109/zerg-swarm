@@ -45,6 +45,26 @@ func cmdtable_publish() []*command {
 			run:      cmdPublishSet,
 		},
 		{
+			// ── 本单（缺口 `GAP-20261027-02`）：`zerg publish pending` —— 族内**唯一**的
+			// 「线上代次 + 清单声明 ⟷ 盘上实际」只读出口 ────────────────────────────────
+			// 病：`publish` 族原有 8 条动作只有写动作（`run`/`mirror`/`snapshot-self-test` 及带 `--dry-run`
+			// 的预演），**没有任何一条**回答「现在线上发到哪一代、manifest 与盘上件对不对得上」——
+			// 唯一的办法是手翻 `dist/<版本>/release/manifest.json` 再逐件 `shasum`。
+			// 本条的读数真源就是那份清单本身（键名逐字沿用 `pack release` 的校验段：
+			// `version` / `artifacts[].name` / `sha256` / `size`），✗ 不另造一套字段名。
+			// ★ 纯只读：不写清单、不动 `release/`、不联网、不 sudo；差异逐项点名（rc=1）、
+			// 清单读不到 ⇒ 8 不给结论；`--json` 三格 = `field` / `declared` / `on_disk`。
+			path:    []string{"publish", "pending"},
+			kind:    "PublishPending",
+			summary: "看线上发布到哪一代、manifest 声明与盘上件对不对得上（只读 · 三格对拍 `field`/`declared`/`on_disk` · 差异逐项点名退 1 · 清单读不到退 8）",
+			usage:   "zerg publish pending [<发布件目录>] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"发布件目录（含 `manifest.json`，或含 `release/manifest.json` 的代次目录；不给 = 仓内 dist/ 下版本最高的一代）"},
+			fields:  []string{"field", "declared", "on_disk"},
+			opened:  true,
+			run:     cmdPublishPending,
+		},
+		{
 			path:    []string{"publish", "preflight"},
 			kind:    "PublishPreflight",
 			summary: "做发布前检查、公开面预检（只读 · 跑 `scripts/build/publish-preflight.sh <产物目录>` · 不改任何状态）",
@@ -94,7 +114,7 @@ func cmdtable_publish() []*command {
 			//   三态门 + 原子落件；落**调用方给的路径** · 命令面不预设入仓）。
 			path:     []string{"publish", "accept"},
 			kind:     "PublishAccept",
-			summary:  "做收口验收：看能不能收（8 条逐条 rc AND，任一红 ⇒ 不收口 · 缺件/跑不动 ⇒ 2 不给结论；内层 `family_publish_accept_native.go`，检查项以任务单 ㈤v2 为准）",
+			summary:  "做发布前验收：看这一版能不能收（8 项逐项看退出码，全 0 才算过，任一红 ⇒ 不能收 · 缺件或跑不动 ⇒ 退 2 = 不给结论；判定在 `family_publish_accept_native.go`，检查项以任务单 ㈤v2 为准）",
 			usage:    "zerg publish accept [--out <件>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			fields:   []string{"id", "title", "rc", "criteria"},

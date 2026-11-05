@@ -1,4 +1,4 @@
-// family_egg.go —— 卵族**具名入口**：`zerg egg <info|verify|gc|expand|release>`（卵开工 · 卵7①）。
+// family_egg.go —— 卵族**具名入口**：`zerg egg <info|verify|gc|expand|release|refresh-roster>`（卵开工 · 卵7①；refresh-roster = GAP-20261104-03 后半）。
 //
 // 出处（✗ 不新造口径）：
 //
@@ -42,6 +42,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -54,7 +55,7 @@ import (
 )
 
 // eggActions —— 卵库面五动作的闭集（用法错的报面与帮助共用这一份 ⇒ ✗ 不在第二处再判一次）。
-var eggActions = []string{"info", "verify", "gc", "expand", "release"}
+var eggActions = []string{"info", "verify", "gc", "expand", "release", "refresh-roster"}
 
 // eggUsageErr —— 用法错的统一报面（K14：指出哪里错 ＋ 下一步；✗ 不在五处各写一遍）。
 func eggUsageErr(inv *invocation, stderr io.Writer, why string) {
@@ -96,7 +97,7 @@ func eggStoreOpen(inv *invocation, stderr io.Writer, root string) (*eggstore.Sto
 	return st, exitOK
 }
 
-// ── info（只读名册 ＋ 引用格）──────────────────────────────────────────────────────────────
+// ── info（只读名册 ＋ 引用格 ＋ 盘上现读 ＋ 声明引用）─────────────────────────────────────
 
 // eggRow —— 名册一行 → 机器面一格（取不到的格**整键略去**，✗ 不落 `0` / 空串）。
 func eggRow(e eggstore.Egg, refs int) map[string]string {
@@ -114,10 +115,554 @@ func eggRow(e eggstore.Egg, refs int) map[string]string {
 	}
 }
 
-// cmdEggInfo —— `zerg egg info [<卵名>] [--root <卵库根>] [--json <字段>]`（只读）。
+// ── 盘上现读核对 ＋ 被模型配置引用（P0 · 2026-11-04）───────────────────────────────────────
 //
-// 两态：给卵名 ⇒ 该枚的档案；不给 ⇒ 卵库名册态（全册清单）。★ 名册里没有那枚 ⇒ 退 8 **点名**
-// （✗ 不猜、✗ 不凭空造读数、✗ 不顺手登记）。
+// 为什么 `egg info` 必须长出这两面（事故链逐环都有现读证据）：
+//
+//	① `refs` 数的是「`egg expand` / `egg hatch` 发出、尚未回收的**展开租约**」——
+//	   **不是**「谁声明要用这枚蛋」。生产路径 `model start` → 子端直展开，从不登记租约
+//	   ⇒ 真被模型配置引用的蛋，`refs` 照样是 0。
+//	② 名册是**登记声明**：它记 bytes / sha256，却从不 stat 盘上件 ⇒ 件重打过、名册没跟上时，
+//	   `egg info` 仍照名册报 `verified` / `ok`。
+//
+// 2026-11-04 就是照「refs=0 · 名册外」删掉 example-35b-v2（盘上 21725512211 B / sha efa1…，
+// 名册还记 21725512008 B / sha 56b1…），随后 `model start` 报 `egg_expand_failed`。
+// ⇒ 本命令对名册只作**声明**呈现，结论一律**现读**：
+//
+//	· identity   ：现 stat 卵件 ＋ 读同名 `.complete`（打包 / 展开时写的**同代**记录）逐项对账；
+//	· references ：现扫 `gateway/fleet.yaml`（模型编队）与 `~/agent/agent_models.yaml`（子端注册表）。
+//
+// ★ 名册过期 ⇒ `state` 降级为 `stale`（原值留在 `state_roster`）、`verdict` 不得为 `ok`；
+//   `references: []` 只说明「扫过的源里没人声明用」，**不是**「可以删」。
+
+// eggIdentity —— 一枚蛋的「盘上现读」核对结果（只读 · 零写面）。
+type eggIdentity struct {
+	Exists     bool      // 盘上有这件（普通文件）
+	BytesDisk  int64     // 现读字节
+	ModTime    time.Time // 现读 mtime（refresh-roster 的人面要印「哪一代」）
+	BytesMatch bool      // 名册 bytes 与现读一致（名册没记 ⇒ false）
+	SHA256Disk string    // 盘上同代记录的 sha256（来源见 SHASource）
+	SHASource  string    // ".complete" | ""（没有可比的盘上记录）
+	SHAMatch   bool      // 名册 sha256 与盘上同代记录一致
+	OK         bool      // 逐项都对得上（名册没记 bytes / sha 也算不过）
+	Line       string    // 人面一句（含两边的数）
+	Problems   []string
+}
+
+// eggCompleteRecord —— `<卵库>/<卵名>/.complete` 的读取面（只取核对要用的三格）。
+type eggCompleteRecord struct {
+	Egg       string `json:"egg"`
+	EggSHA256 string `json:"egg_sha256"`
+	EggBytes  int64  `json:"egg_bytes"`
+}
+
+// eggCompletePath —— 同一枚蛋的展开记录：与 `.egg` **同目录同名**，扩展名换成 `.complete` 目录。
+func eggCompletePath(e eggstore.Egg) string {
+	p := strings.TrimSpace(e.Path)
+	if p == "" {
+		return ""
+	}
+	return filepath.Join(strings.TrimSuffix(p, filepath.Ext(p)), ".complete")
+}
+
+// eggReadComplete —— 读同代记录。★ 缺件 / 不成 JSON / 记录指向**别的件** ⇒ 一律"没有可比记录"
+// （✗ 不拿别枚蛋的记录冒充这一枚）。
+func eggReadComplete(e eggstore.Egg) (eggCompleteRecord, bool) {
+	var c eggCompleteRecord
+	p := eggCompletePath(e)
+	if p == "" {
+		return c, false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return c, false
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, false
+	}
+	if strings.TrimSpace(c.Egg) != "" && filepath.Clean(c.Egg) != filepath.Clean(e.Path) {
+		return eggCompleteRecord{}, false
+	}
+	return c, true
+}
+
+// eggShortSHA —— 人面只印前 12 位（够判同不同代，又不把一行撑爆）。
+func eggShortSHA(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "（空）"
+	}
+	if len(s) <= 12 {
+		return s
+	}
+	return s[:12] + "…"
+}
+
+// eggIdentityOf —— 名册一行 ⟷ 盘上现读，逐项对账（**只读**：stat ＋ 读一个小 JSON）。
+//
+// 判据三项（缺一项就算不过，逐项点名）：
+//
+//	① 盘上有没有这枚卵件（普通文件）；
+//	② 名册 bytes ⟷ 现 stat 的 size；
+//	③ 名册 sha256 ⟷ `.complete` 里记的**同代** sha256（没有同代记录 ⇒ 明说"未复算"，
+//	   人面不当它有证据 —— 全量重算走 `egg verify`，`egg info` 不啃 20 GB）。
+func eggIdentityOf(e eggstore.Egg) eggIdentity {
+	var d eggIdentity
+	if strings.TrimSpace(e.Path) == "" {
+		d.Problems = append(d.Problems, "名册没记 path ⇒ 无处对账")
+		d.Line = "✗ 名册没记 path ⇒ 无处对账"
+		return d
+	}
+	fi, err := os.Stat(e.Path)
+	if err != nil {
+		d.Problems = append(d.Problems, fmt.Sprintf("盘上找不到卵件（%s）", e.Path))
+		d.Line = "✗ 盘上找不到卵件（名册有、盘上没有 ⇒ 名册过期 / 件被移走）"
+		return d
+	}
+	if !fi.Mode().IsRegular() {
+		d.Problems = append(d.Problems, fmt.Sprintf("盘上不是普通文件（%s）", e.Path))
+		d.Line = "✗ 盘上不是普通文件"
+		return d
+	}
+	d.Exists = true
+	d.BytesDisk = fi.Size()
+	d.ModTime = fi.ModTime()
+	var parts []string
+	switch {
+	case e.Bytes > 0 && e.Bytes == fi.Size():
+		d.BytesMatch = true
+		parts = append(parts, fmt.Sprintf("名册 %d B = 盘上 %d B", e.Bytes, fi.Size()))
+	case e.Bytes > 0:
+		s := fmt.Sprintf("名册 %d B ≠ 盘上 %d B（名册过期）", e.Bytes, fi.Size())
+		parts = append(parts, s)
+		d.Problems = append(d.Problems, s)
+	default:
+		s := fmt.Sprintf("名册未记 bytes（盘上 %d B）⇒ 无法对账", fi.Size())
+		parts = append(parts, s)
+		d.Problems = append(d.Problems, s)
+	}
+	switch {
+	case strings.TrimSpace(e.SHA256) == "":
+		s := "名册未记 sha256 ⇒ 无法对账"
+		parts = append(parts, s)
+		d.Problems = append(d.Problems, s)
+	default:
+		c, has := eggReadComplete(e)
+		if !has || strings.TrimSpace(c.EggSHA256) == "" {
+			parts = append(parts, "sha256 未复算（无 `.complete` 同代记录；`egg info` 不啃全量，重算走 `egg verify`）")
+			break
+		}
+		d.SHA256Disk = strings.TrimSpace(c.EggSHA256)
+		d.SHASource = ".complete"
+		d.SHAMatch = strings.EqualFold(d.SHA256Disk, e.SHA256)
+		if d.SHAMatch {
+			parts = append(parts, fmt.Sprintf("sha256 %s = 盘上 .complete（同代）", eggShortSHA(e.SHA256)))
+		} else {
+			s := fmt.Sprintf("名册 sha256 %s ≠ 盘上 .complete %s（名册过期）", eggShortSHA(e.SHA256), eggShortSHA(d.SHA256Disk))
+			parts = append(parts, s)
+			d.Problems = append(d.Problems, s)
+		}
+		if c.EggBytes > 0 && c.EggBytes != fi.Size() {
+			s := fmt.Sprintf(".complete 记 %d B ≠ 现在 %d B（记录与现件不同代）", c.EggBytes, fi.Size())
+			parts = append(parts, s)
+			d.Problems = append(d.Problems, s)
+		}
+	}
+	d.OK = len(d.Problems) == 0
+	mark := "✓ 一致"
+	if !d.OK {
+		mark = "✗ 不一致"
+	}
+	d.Line = mark + "（" + strings.Join(parts, "；") + "）"
+	return d
+}
+
+// eggDeclRef —— 一条「模型配置声明用这枚蛋」。
+type eggDeclRef struct {
+	Source string // agent_models | fleet_explicit | fleet_implicit
+	Host   string
+	Model  string
+	File   string
+	Line   int
+	Raw    string
+}
+
+// eggDeclIndex —— 现扫两个配置源的命中索引（按卵名归并）＋ 扫描口径说明。
+type eggDeclIndex struct {
+	ByEgg map[string][]eggDeclRef
+	Basis string
+	OK    bool // 两个源都读到了（读不到 ⇒ 不敢说"没人用"）
+}
+
+// eggRefEggName —— 配置里的 `egg:` 值 → 卵名（去引号 / 去目录 / 去 `.egg`）。
+func eggRefEggName(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.Trim(v, `"'`)
+	v = filepath.Base(filepath.ToSlash(v))
+	return strings.TrimSuffix(v, ".egg")
+}
+
+// eggYAMLVal —— 在一行 YAML 里取 `key: value` 的值（支持引号与行内 map `{ … }`）。
+// ★ 只认「`key:` 前面是行首 / 空白 / `{` / `,`」⇒ `eggs:` / `nested_egg:` 不会被误当 `egg:`。
+func eggYAMLVal(line, key string) (string, bool) {
+	for i := 0; ; {
+		j := strings.Index(line[i:], key+":")
+		if j < 0 {
+			return "", false
+		}
+		j += i
+		if j == 0 || strings.ContainsRune(" \t{,", rune(line[j-1])) {
+			rest := strings.TrimSpace(line[j+len(key)+1:])
+			if rest == "" {
+				return "", false
+			}
+			if rest[0] == '"' || rest[0] == '\'' {
+				q := rest[0]
+				if k := strings.IndexByte(rest[1:], q); k >= 0 {
+					return rest[1 : 1+k], true
+				}
+				return "", false
+			}
+			if k := strings.IndexAny(rest, ",}\t "); k >= 0 {
+				return rest[:k], true
+			}
+			return rest, true
+		}
+		i = j + len(key) + 1
+	}
+}
+
+// eggNameFromEggStorePath —— `file:` 指向卵库展开物（`<…>/eggs/<卵名>/…`）时取出卵名。
+func eggNameFromEggStorePath(p string) string {
+	p = strings.Trim(strings.TrimSpace(p), `"'`)
+	slash := filepath.ToSlash(p)
+	i := strings.LastIndex(slash, "/eggs/")
+	if i < 0 {
+		return ""
+	}
+	rest := slash[i+len("/eggs/"):]
+	seg := rest
+	if k := strings.IndexByte(rest, '/'); k >= 0 {
+		seg = rest[:k]
+	}
+	return strings.TrimSuffix(seg, ".egg")
+}
+
+// eggRepoRoots —— 找仓库根（`gateway/fleet.yaml` 所在）：`ZERG_REPO_ROOT` → cwd 向上 8 层 → 可执行件所在及其上级。
+func eggRepoRoots() []string {
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		if a, err := filepath.Abs(p); err == nil {
+			p = a
+		}
+		for _, x := range out {
+			if x == p {
+				return
+			}
+		}
+		out = append(out, p)
+	}
+	add(os.Getenv("ZERG_REPO_ROOT"))
+	if wd, err := os.Getwd(); err == nil {
+		d := wd
+		for i := 0; i < 8; i++ {
+			add(d)
+			nd := filepath.Dir(d)
+			if nd == d {
+				break
+			}
+			d = nd
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		d := filepath.Dir(exe)
+		add(d)
+		add(filepath.Dir(d))
+	}
+	return out
+}
+
+// eggLocalHostName —— 本机名：编队里 `ssh: -` 那条的 `name`（本机）；取不到就短主机名。
+func eggLocalHostName(fleetLines []string) string {
+	for _, ln := range fleetLines {
+		if !strings.Contains(ln, "ssh:") {
+			continue
+		}
+		if v, ok := eggYAMLVal(ln, "ssh"); ok && (v == "-" || v == "'-'" || v == `"-"`) {
+			if n, ok := eggYAMLVal(ln, "name"); ok && n != "" {
+				return n
+			}
+		}
+	}
+	if h, err := os.Hostname(); err == nil && h != "" {
+		if i := strings.IndexByte(h, '.'); i > 0 {
+			h = h[:i]
+		}
+		return h
+	}
+	return "local"
+}
+
+// eggScanAgentModels —— 子端注册表：顶层 `模型名:` ＋ 缩进里的 `egg: <卵>.egg`。
+func eggScanAgentModels(lines []string, host, file string, out map[string][]eggDeclRef) int {
+	models := 0
+	cur := ""
+	for i, raw := range lines {
+		line := strings.TrimRight(raw, "\r")
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") && strings.HasSuffix(trim, ":") {
+			cur = strings.TrimSuffix(trim, ":")
+			models++
+			continue
+		}
+		if cur == "" {
+			continue
+		}
+		if v, ok := eggYAMLVal(trim, "egg"); ok {
+			n := eggRefEggName(v)
+			out[n] = append(out[n], eggDeclRef{Source: "agent_models", Host: host, Model: cur, File: file, Line: i + 1, Raw: trim})
+		}
+	}
+	return models
+}
+
+// eggScanFleetModels —— 主控编队 `models:` 段：`egg:` 显式声明 ＋ `file:` 落在卵库展开物里（隐式）。
+func eggScanFleetModels(lines []string, host, file string, out map[string][]eggDeclRef) int {
+	models := 0
+	inModels := false
+	cur := ""
+	curHost := ""
+	for i, raw := range lines {
+		line := strings.TrimRight(raw, "\r")
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.HasPrefix(trim, "#") {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' && line[0] != '-' {
+			inModels = strings.HasPrefix(trim, "models:")
+			cur = ""
+			curHost = ""
+			continue
+		}
+		if !inModels {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		if indent == 2 && !strings.HasPrefix(trim, "-") && strings.HasSuffix(trim, ":") {
+			cur = strings.TrimSuffix(trim, ":")
+			models++
+			curHost = ""
+			continue
+		}
+		if strings.HasPrefix(trim, "-") {
+			curHost = ""
+		}
+		if v, ok := eggYAMLVal(trim, "host"); ok {
+			curHost = v
+		}
+		if cur == "" {
+			continue
+		}
+		h := curHost
+		if h == "" {
+			h = host
+		}
+		if v, ok := eggYAMLVal(trim, "egg"); ok {
+			n := eggRefEggName(v)
+			out[n] = append(out[n], eggDeclRef{Source: "fleet_explicit", Host: h, Model: cur, File: file, Line: i + 1, Raw: trim})
+			continue
+		}
+		if v, ok := eggYAMLVal(trim, "file"); ok {
+			if n := eggNameFromEggStorePath(v); n != "" {
+				out[n] = append(out[n], eggDeclRef{Source: "fleet_implicit", Host: h, Model: cur, File: file, Line: i + 1, Raw: trim})
+			}
+		}
+	}
+	return models
+}
+
+// eggDeclIndexOf —— 现扫两个「谁声明要用这枚蛋」的源：子端注册表 ＋ 主控编队。
+// ★ 读不到某个源 ⇒ `OK=false`（结论只能写 unknown，✗ 不能写"没人用"）。
+func eggDeclIndexOf() eggDeclIndex {
+	idx := eggDeclIndex{ByEgg: map[string][]eggDeclRef{}, OK: true}
+	var basis []string
+	host := ""
+	if p, ok := eggFleetPath(); ok {
+		if b, err := os.ReadFile(p); err == nil {
+			host = eggLocalHostName(strings.Split(string(b), "\n"))
+		}
+	}
+	// ① 子端注册表（本机 `~/agent/agent_models.yaml`）。
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		p := filepath.Join(home, "agent", "agent_models.yaml")
+		if b, rerr := os.ReadFile(p); rerr != nil {
+			basis = append(basis, fmt.Sprintf("~/agent/agent_models.yaml（✗ 读不到：%v）", rerr))
+			idx.OK = false
+		} else {
+			n := eggScanAgentModels(strings.Split(string(b), "\n"), orX(host, "local"), "~/agent/agent_models.yaml", idx.ByEgg)
+			basis = append(basis, fmt.Sprintf("~/agent/agent_models.yaml（%s · ✓ 读到 · %d 个模型键）", p, n))
+		}
+	} else {
+		basis = append(basis, "~/agent/agent_models.yaml（✗ 取不到 HOME）")
+		idx.OK = false
+	}
+	// ② 主控编队（`gateway/fleet.yaml` · 仓库根从 cwd / 可执行件 / ZERG_REPO_ROOT 找）。
+	if p, ok := eggFleetPath(); !ok {
+		basis = append(basis, "gateway/fleet.yaml（✗ 未找到：从 cwd 与可执行件向上找过 8 层，也可用 ZERG_REPO_ROOT 指仓库根）")
+		idx.OK = false
+	} else if b, rerr := os.ReadFile(p); rerr != nil {
+		basis = append(basis, fmt.Sprintf("gateway/fleet.yaml（✗ 读不到：%v）", rerr))
+		idx.OK = false
+	} else {
+		n := eggScanFleetModels(strings.Split(string(b), "\n"), orX(host, "local"), "gateway/fleet.yaml", idx.ByEgg)
+		basis = append(basis, fmt.Sprintf("gateway/fleet.yaml（%s · ✓ 读到 · models 段 %d 个模型键）", p, n))
+	}
+	idx.Basis = "扫 " + strings.Join(basis, " ＋ ") +
+		"；命中口径 = 配置里的 `egg:` 基名（去 `.egg`）或 `file:` 落在 `<卵库>/<卵名>/`（★ `refs` 只数展开租约，✗ 与这里不是一回事）"
+	return idx
+}
+
+// eggFleetPath —— 主控编队件：仓库根候选里第一个真有的 `gateway/fleet.yaml`（普通文件）。
+func eggFleetPath() (string, bool) {
+	for _, r := range eggRepoRoots() {
+		p := filepath.Join(r, "gateway", "fleet.yaml")
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// eggIdentityCell —— 名册清单一行里「身份」格的短标记。
+func eggIdentityCell(d eggIdentity) string {
+	if !d.Exists {
+		return "✗ 缺件"
+	}
+	if !d.OK {
+		return "✗ 不一致"
+	}
+	return "✓"
+}
+
+// eggInfoItem —— 一枚蛋的现读三面（名册行 ＋ 盘上核对 ＋ 声明引用），人面 / 机器面 / --check 共用一份。
+type eggInfoItem struct {
+	Egg   eggstore.Egg
+	Row   map[string]string
+	Ident eggIdentity
+	Refs  []eggDeclRef
+}
+
+// eggInfoItemOf —— 名册行 ＋ 两面现读 → 一格（`state` 随盘上结论降级，原值留 `state_roster`）。
+func eggInfoItemOf(e eggstore.Egg, refs int, decl eggDeclIndex) eggInfoItem {
+	d := eggIdentityOf(e)
+	rs := decl.ByEgg[e.Name]
+	row := eggRow(e, refs)
+	row["state_roster"] = string(e.State)
+	row["identity_ok"] = strconv.FormatBool(d.OK)
+	row["identity_note"] = d.Line
+	row["exists"] = strconv.FormatBool(d.Exists)
+	row["bytes_disk"] = strconv.FormatInt(d.BytesDisk, 10)
+	row["sha256_disk"] = d.SHA256Disk
+	row["sha_source"] = orX(d.SHASource, "none")
+	row["references_count"] = strconv.Itoa(len(rs))
+	row["references_ok"] = strconv.FormatBool(decl.OK)
+	row["references_basis"] = decl.Basis
+	switch {
+	case !d.Exists:
+		row["verdict"] = "missing"
+	case !d.OK:
+		row["verdict"] = "stale"
+	case !decl.OK:
+		row["verdict"] = "unknown"
+	default:
+		row["verdict"] = "ok"
+	}
+	if !d.OK {
+		// ★ 名册过期 ⇒ ✗ 不许再报 verified（原值仍在 `state_roster` 里可查）。
+		row["state"] = "stale"
+	}
+	return eggInfoItem{Egg: e, Row: row, Ident: d, Refs: rs}
+}
+
+// eggRefsJSON —— 声明引用 → JSON 数组（**空 = `[]`**，✗ 不写成 `null`）。
+func eggRefsJSON(refs []eggDeclRef) string {
+	if len(refs) == 0 {
+		return "[]"
+	}
+	parts := make([]string, 0, len(refs))
+	for _, r := range refs {
+		parts = append(parts, "{"+strings.Join([]string{
+			jstr("source") + ":" + jstr(r.Source),
+			jstr("host") + ":" + jstr(r.Host),
+			jstr("model") + ":" + jstr(r.Model),
+			jstr("file") + ":" + jstr(r.File),
+			jstr("line") + ":" + strconv.Itoa(r.Line),
+			jstr("raw") + ":" + jstr(r.Raw),
+		}, ",")+"}")
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+// eggInfoEmitJSON —— `egg info` 的机器面：与 `emitSelected` 同一个外层包封与字段裁决，
+// ★ 只多一条：`references` / `identity_ok` 之类**不是字符串**的格按真类型出（数组 / 布尔），
+// ✗ 不把 `[]` 缝成字符串（那样脚本还得再解一层）。
+// eggJSONFieldIsBool —— 机器面里**按真类型出**（`true` / `false`，✗ 不缝成字符串）的字段名。
+// 唯一判据口：`egg info` 与 `egg refresh-roster` 共用它 ⇒ 两面的布尔格不会一真一假。
+func eggJSONFieldIsBool(f string) bool {
+	switch f {
+	case "identity_ok", "exists", "references_ok",
+		"changed", "dry_run", "identity_ok_before", "identity_ok_after", "written":
+		return true
+	}
+	return false
+}
+
+func eggInfoEmitJSON(stdout, stderr io.Writer, inv *invocation, items []eggInfoItem) int {
+	if rc := validateSelected(inv, stderr, inv.path, inv.fields); rc != exitOK {
+		return rc
+	}
+	cmd := find(inv.path)
+	if cmd == nil {
+		// ★ 不可达（`egg info` 在命令表里）；真到了也照出包封，✗ 不新造 error.detail
+		//   （`check-error-kinds` 的登记棘轮按「值 → 全部落点」记，新落点也算漂）。
+		cmd = &command{kind: "EggInfo"}
+	}
+	objs := make([]string, 0, len(items))
+	for _, it := range items {
+		kv := make([]string, 0, len(inv.fields))
+		for _, f := range inv.fields {
+			if f == "references" {
+				kv = append(kv, jstr(f)+":"+eggRefsJSON(it.Refs))
+				continue
+			}
+			v, ok := it.Row[f]
+			if !ok {
+				kv = append(kv, jstr(f)+":null")
+				continue
+			}
+			if eggJSONFieldIsBool(f) {
+				kv = append(kv, jstr(f)+":"+v)
+				continue
+			}
+			kv = append(kv, jstr(f)+":"+jstr(v))
+		}
+		objs = append(objs, "{"+strings.Join(kv, ",")+"}")
+	}
+	emitEnvelopeWith(stdout, cmd, "["+strings.Join(objs, ",")+"]", len(items), inv)
+	return exitOK
+}
+
+// cmdEggInfo —— `zerg egg info [<卵名>] [--root <卵库根>] [--check] [--json <字段>]`（只读）。
+//
+// 三态：给卵名 ⇒ 该枚的档案；不给 ⇒ 卵库名册态（全册清单）；`--check` ⇒ 只读核对档
+// （名册 ⟷ 盘上逐项点名，任一不一致 **rc=1**；引用源读不到且无不一致 ⇒ rc=8）。
+// ★ 名册里没有那枚 ⇒ 退 8 **点名**（✗ 不猜、✗ 不凭空造读数、✗ 不顺手登记）。
 //
 // ★ 为什么名册清单挂在 `info` 而不新开一条 `ls`：`zerg egg ls` 这一格**现读已被占用**
 // （`main.go` 的「虫卵 × 设备矩阵」只读投影面，同族自注逐字「`egg` 已被【虫卵（沙箱/容器）投影面】
@@ -132,6 +677,7 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 		eggUsageErr(inv, stderr, fmt.Sprintf("多给了位置参数 %q（本命令只收**至多一个**卵名）", inv.args[1]))
 		return exitUsage
 	}
+	check := inv.hasFlag("--check")
 	name := ""
 	if len(inv.args) == 1 {
 		name = strings.TrimSpace(inv.args[0])
@@ -142,6 +688,11 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 	// 判据只认「os.Stat 成功且 mode.IsRegular()」：目录 / 不存在 / 打不开 一律回落名册面（零回归）。
 	if name != "" {
 		if fi, serr := os.Stat(name); serr == nil && fi.Mode().IsRegular() {
+			if check {
+				// 文件面没有名册，也就没有「名册 ⟷ 盘上」可对 ⇒ ✗ 静默忽略旗标。
+				eggUsageErr(inv, stderr, "`--check` 只对**卵库名册**（名册 ⟷ 盘上）；文件面的内容校验走 `"+progName+" egg verify <文件>`")
+				return exitUsage
+			}
 			if inv.jsonGiven {
 				// 文件读面只有人面读数（zegCmdInfo 不投影机器面）⇒ ✗ 静默吞 `--json`。
 				eggUsageErr(inv, stderr, "参数指向**文件**，而文件读面只有人面读数、没有 `--json` 机器面（要机器面：`"+progName+" egg verify <文件> --json <字段>`）")
@@ -159,8 +710,10 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
+	// ★ 两面现读各算一次：盘上核对随卵走，配置扫描只做一遍（全册共用）。
+	decl := eggDeclIndexOf()
 	if name == "" {
-		return eggInfoRoster(inv, stdout, stderr, st, root, src)
+		return eggInfoRoster(inv, stdout, stderr, st, root, src, decl, check)
 	}
 	e, ok := st.Roster.Get(name)
 	if !ok {
@@ -171,21 +724,25 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "看全册：%s egg info --root %s\n", progName, root)
 		return exitBlocked
 	}
-	row := eggRow(e, st.Refs.Count(e.Name))
-	row["action"] = "info"
-	row["root"] = root
-	row["root_source"] = src
-	row["count"] = strconv.Itoa(st.Roster.Count())
-	row["verdict"] = "ok"
-	if inv.jsonGiven {
-		if jrc := selectJSON(stdout, stderr, inv, inv.path, inv.fields, row); jrc != exitOK {
-			return jrc
-		}
-		return exitOK
+	item := eggInfoItemOf(e, st.Refs.Count(e.Name), decl)
+	item.Row["action"] = "info"
+	item.Row["root"] = root
+	item.Row["root_source"] = src
+	item.Row["count"] = strconv.Itoa(st.Roster.Count())
+	if check {
+		return eggInfoCheckItems(inv, stdout, stderr, root, src, []eggInfoItem{item}, decl)
 	}
+	if inv.jsonGiven {
+		return eggInfoEmitJSON(stdout, stderr, inv, []eggInfoItem{item})
+	}
+	row := item.Row
 	fmt.Fprintf(stdout, "卵库      : %s（%s）\n", root, src)
 	fmt.Fprintf(stdout, "卵        : %s\n", row["egg"])
-	fmt.Fprintf(stdout, "态 / 完工 : %s / %s（★ 只有 verified 可孵）\n", row["state"], row["complete"])
+	stateNote := ""
+	if !item.Ident.OK {
+		stateNote = fmt.Sprintf("（★ 名册自称 %s —— 盘上核对不过 ⇒ 降级 stale，见下）", row["state_roster"])
+	}
+	fmt.Fprintf(stdout, "态 / 完工 : %s / %s（★ 只有 verified 可孵）%s\n", row["state"], row["complete"], stateNote)
 	fmt.Fprintf(stdout, "sha256    : %s\n", row["sha256"])
 	fmt.Fprintf(stdout, "路径      : %s\n", orX(row["path"], "（空 —— 无源可展开）"))
 	fmt.Fprintf(stdout, "引用 / 块 : %s / %s\n", row["refs"], row["blocks"])
@@ -196,42 +753,134 @@ func cmdEggInfo(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "ctx_max   : %d（该模型最大上下文 · 名册不声明 ctx 时起模型默认用它）\n", ix.CtxMax)
 		}
 	}
-	fmt.Fprintf(stdout, "判词      : ok\n")
-	fmt.Fprintf(stderr, "%s: 只读（名册 ＋ 引用图 —— 一个字节都没写）\n", progName)
+	fmt.Fprintf(stdout, "盘上现读  : %s\n", item.Ident.Line)
+	fmt.Fprintf(stdout, "身份核对  : identity_ok=%t（bytes / sha256 现读逐项见上）\n", item.Ident.OK)
+	fmt.Fprintf(stdout, "模型引用  : %d 处声明（★ 与上「引用」不是一回事：refs 只数展开租约）\n", len(item.Refs))
+	for _, r := range item.Refs {
+		fmt.Fprintf(stdout, "  · %s/%s · %s:%d（%s）\n", orX(r.Host, "?"), r.Model, r.File, r.Line, r.Source)
+	}
+	fmt.Fprintf(stdout, "引用扫描  : %s\n", item.Row["references_basis"])
+	switch row["verdict"] {
+	case "ok":
+		fmt.Fprintf(stdout, "判词      : ok\n")
+	case "missing":
+		fmt.Fprintf(stdout, "判词      : missing（名册有、盘上没有 ⇒ ✗ 别按「引用 0」判无主；先 `%s egg info --check`）\n", progName)
+	case "stale":
+		fmt.Fprintf(stdout, "判词      : stale（名册与盘上不一致 ⇒ 名册过期；✗ 别照名册删/回收，先重 land）\n")
+	default:
+		fmt.Fprintf(stdout, "判词      : unknown（引用源读不到 ⇒ 不敢说「没人用」）\n")
+	}
+	fmt.Fprintf(stderr, "%s: 只读（名册 ＋ 引用图 ＋ 盘上现读 ＋ 配置扫描 —— 一个字节都没写）\n", progName)
 	return exitOK
 }
 
 // eggInfoRoster —— 名册态（无参）：全册清单（**空册 = 空结论**，✗ 不当「读不到」）。
-func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store, root, src string) int {
+func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store, root, src string, decl eggDeclIndex, check bool) int {
 	eggs := st.Roster.List()
-	rows := make([]map[string]string, 0, len(eggs))
+	items := make([]eggInfoItem, 0, len(eggs))
 	for _, e := range eggs {
-		row := eggRow(e, st.Refs.Count(e.Name))
-		row["action"] = "info"
-		row["root"] = root
-		row["root_source"] = src
-		row["count"] = strconv.Itoa(len(eggs))
-		row["verdict"] = "ok"
-		rows = append(rows, row)
+		item := eggInfoItemOf(e, st.Refs.Count(e.Name), decl)
+		item.Row["action"] = "info"
+		item.Row["root"] = root
+		item.Row["root_source"] = src
+		item.Row["count"] = strconv.Itoa(len(eggs))
+		items = append(items, item)
+	}
+	if check {
+		return eggInfoCheckItems(inv, stdout, stderr, root, src, items, decl)
 	}
 	if inv.jsonGiven {
-		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
+		return eggInfoEmitJSON(stdout, stderr, inv, items)
 	}
 	fmt.Fprintf(stdout, "卵库  : %s（%s）\n", root, src)
-	fmt.Fprintf(stdout, "条数  : %d\n", len(rows))
-	if len(rows) == 0 {
+	fmt.Fprintf(stdout, "条数  : %d\n", len(items))
+	if len(items) == 0 {
 		fmt.Fprintf(stdout, "（名册是空的 —— 空结论，不是「读不到」）\n")
 		fmt.Fprintf(stdout, "判词  : ok\n")
 		return exitOK
 	}
-	fmt.Fprintf(stdout, "%-24s %-12s %-6s %-6s %s\n", "卵", "态", "完工", "引用", "路径")
-	for _, row := range rows {
-		fmt.Fprintf(stdout, "%-24s %-12s %-6s %-6s %s\n",
-			row["egg"], row["state"], row["complete"], row["refs"], orX(row["path"], "（空）"))
+	fmt.Fprintf(stdout, "%-24s %-10s %-6s %-6s %-10s %-6s %s\n", "卵", "态", "完工", "引用", "身份", "声明", "路径")
+	bad := 0
+	for _, it := range items {
+		if !it.Ident.OK {
+			bad++
+		}
+		fmt.Fprintf(stdout, "%-24s %-10s %-6s %-6s %-10s %-6d %s\n",
+			it.Row["egg"], it.Row["state"], it.Row["complete"], it.Row["refs"],
+			eggIdentityCell(it.Ident), len(it.Refs), orX(it.Row["path"], "（空）"))
 	}
-	fmt.Fprintf(stdout, "判词  : ok（回收看 `egg gc --dry-run`；报「已释放」只认 df）\n")
-	fmt.Fprintf(stderr, "%s: 只读（名册 ＋ 引用图 —— 一个字节都没写）\n", progName)
+	switch {
+	case bad > 0:
+		fmt.Fprintf(stdout, "判词  : stale（%d 枚名册与盘上不一致 —— 逐行看「身份」格；★「引用」=0 不代表没人用，看「声明」）\n", bad)
+	case !decl.OK:
+		fmt.Fprintf(stdout, "判词  : unknown（引用源读不到 ⇒ 判不了「有没有人用」；身份面已逐行给）\n")
+	default:
+		fmt.Fprintf(stdout, "判词  : ok（回收看 `egg gc --dry-run`；报「已释放」只认 df）\n")
+	}
+	fmt.Fprintf(stderr, "%s: 只读（名册 ＋ 引用图 ＋ 盘上现读 ＋ 配置扫描 —— 一个字节都没写）\n", progName)
 	return exitOK
+}
+
+// eggInfoCheckRC —— 核对结论 → (退码, 判词)：有身份不一致 ⇒ 1（真结论优先）；
+// 只有「引用源读不到」⇒ 8（判不了）；全一致 ⇒ 0。
+func eggInfoCheckRC(items []eggInfoItem, decl eggDeclIndex) (int, string) {
+	bad, missing := 0, 0
+	for _, it := range items {
+		if it.Ident.OK {
+			continue
+		}
+		bad++
+		if !it.Ident.Exists {
+			missing++
+		}
+	}
+	switch {
+	case bad > 0:
+		extra := ""
+		if missing > 0 {
+			extra = fmt.Sprintf("，其中 %d 枚盘上缺件", missing)
+		}
+		return exitFail, fmt.Sprintf("stale（%d 枚名册与盘上不一致%s —— 逐项见上；✗ 别照名册删/回收）", bad, extra)
+	case !decl.OK:
+		return exitBlocked, "unknown（引用源读不到 ⇒ 判不了「有没有人用」）"
+	}
+	return exitOK, "ok（名册 ⟷ 盘上逐项一致；声明引用见上）"
+}
+
+// eggInfoCheckItems —— `--check`：只读核对档（逐项点名，人面一句一条；`--json` 仍走机器面）。
+func eggInfoCheckItems(inv *invocation, stdout, stderr io.Writer, root, src string, items []eggInfoItem, decl eggDeclIndex) int {
+	rc, verdict := eggInfoCheckRC(items, decl)
+	if inv.jsonGiven {
+		if jrc := eggInfoEmitJSON(stdout, stderr, inv, items); jrc != exitOK {
+			return jrc
+		}
+		return rc
+	}
+	fmt.Fprintf(stdout, "卵库      : %s（%s）\n", root, src)
+	fmt.Fprintf(stdout, "核对      : 名册 bytes/sha256 ⟷ 盘上现读（＋ `.complete` 同代记录）；声明引用 ⟷ 模型配置\n")
+	for _, it := range items {
+		name := it.Row["egg"]
+		if it.Ident.OK {
+			fmt.Fprintf(stdout, "✓ %-24s 身份一致（%s）\n", name, it.Ident.Line)
+		} else {
+			fmt.Fprintf(stdout, "✗ %-24s 身份不一致：\n", name)
+			for _, p := range it.Ident.Problems {
+				fmt.Fprintf(stdout, "    · %s\n", p)
+			}
+		}
+		if len(it.Refs) == 0 {
+			fmt.Fprintf(stdout, "  %-24s 声明引用：0 处（references=[]）\n", "")
+		} else {
+			fmt.Fprintf(stdout, "  %-24s 声明引用：%d 处\n", "", len(it.Refs))
+			for _, r := range it.Refs {
+				fmt.Fprintf(stdout, "      · %s/%s · %s:%d（%s）\n", orX(r.Host, "?"), r.Model, r.File, r.Line, r.Source)
+			}
+		}
+	}
+	fmt.Fprintf(stdout, "引用扫描  : %s\n", decl.Basis)
+	fmt.Fprintf(stdout, "判词      : %s\n", verdict)
+	fmt.Fprintf(stderr, "%s: 只读核对（名册 ＋ 盘上现读 ＋ 配置扫描 —— 一个字节都没写）\n", progName)
+	return rc
 }
 
 // ── verify（转发 `zerg_egg_verify.go` · 逐段并行 ＋ 内容寻址缓存）───────────────────────────
@@ -829,31 +1478,148 @@ func cmdEggLand(inv *invocation, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// cmdEggHatch —— `zerg egg hatch <卵件路径>`：**从一枚蛋孵化**的正门（装配①，2026-10-30）。
+// ── hatch 的三条输入判据（缺口 `GAP-20261101-03`：一句合并判词 ⇒ 一句一条）──────────────
+//
+// 为什么单独立成纯函数：三条判据得能**各自单独**被喂进来（三组「只缺一个」各自成句），
+// 而命令层拿到的永远是一整组现成参数。⇒ 判据与取参数分开：`eggHatchNeeds` 只判空、不判别的；
+// `cmdEggHatch` 只负责把三个值算出来交给它。
+
+// eggHatchNeed —— 一条输入判词。★ 三格形状固定：原因码 · 一句话 · 下一步（可复制）。
+type eggHatchNeed struct {
+	// Code —— 原因码（稳定标识符 · 人面逐行首格 · 机器面 detail 的同族形状）。
+	Code string
+	// What —— 一句话：缺的是什么、为什么算缺。
+	What string
+	// Next —— 下一步（**可复制**的完整命令 · ✗ 不写"请补参数"这种要人再猜的话）。
+	Next string
+}
+
+const (
+	// eggHatchNeedEggName —— 卵名（位置参数的基名去掉 `.egg`）缺。
+	eggHatchNeedEggName = "egg_hatch_missing_egg_name"
+	// eggHatchNeedRefID —— 引用者 id（`--by`）缺。
+	eggHatchNeedRefID = "egg_hatch_missing_ref_id"
+	// eggHatchNeedDst —— 落点（`--dst`）缺。
+	eggHatchNeedDst = "egg_hatch_missing_dst"
+)
+
+// eggHatchNeeds —— hatch 的三条输入判据（★ 纯函数 · 三组「只缺一个」各自成一句）。
+//
+// 三条**都判、都报**（✗ 不「第一个缺的就停」）：用户一次补齐比来回三次省事，而"到底缺哪个"
+// 正是本缺口要回答的问题。顺序固定 = 依赖顺序：卵名 → 引用者 id（缺省由卵名派生）→ 落点。
+func eggHatchNeeds(eggName, refID, dst string) []eggHatchNeed {
+	var need []eggHatchNeed
+	if strings.TrimSpace(eggName) == "" {
+		need = append(need, eggHatchNeed{
+			Code: eggHatchNeedEggName,
+			What: "卵名算不出来（位置参数里没有 `.egg` 路径，或基名去掉 `.egg` 后为空）⇒ 名册那一步点不出名",
+			Next: fmt.Sprintf("%s egg hatch <卵件路径>.egg --dst <落点> --yes", progName),
+		})
+	}
+	if strings.TrimSpace(refID) == "" {
+		need = append(need, eggHatchNeed{
+			Code: eggHatchNeedRefID,
+			What: "引用者 id 是空的（`--by` 给了空值，或既没给 `--by`、又没有蛋名可派生 `hatch:<卵名>`）⇒ 展开登记会写成无主引用",
+			Next: fmt.Sprintf("%s egg hatch <卵件路径>.egg --by <引用者 id> --dst <落点> --yes", progName),
+		})
+	}
+	if strings.TrimSpace(dst) == "" {
+		need = append(need, eggHatchNeed{
+			Code: eggHatchNeedDst,
+			What: "落点是空的（`--dst` 没给）⇒ 展开那一步没有目标路径（✗ 不猜落点）",
+			Next: fmt.Sprintf("%s egg hatch <卵件路径>.egg --dst <落点> --yes", progName),
+		})
+	}
+	return need
+}
+
+// eggHatchNeedLine —— 一条判词的**唯一排版口**（人面与测试件共用 ⇒ ✗ 第二处各排一套）。
+func eggHatchNeedLine(n eggHatchNeed) string {
+	return fmt.Sprintf("%s · %s · 下一步：%s", n.Code, n.What, n.Next)
+}
+
+// eggHatchRefuseNeeds —— 缺输入的统一报面：一句一条 ＋ 用法 ＋ 退码 2（★ 与 `exitUsage` 同一档）。
+//
+// ★ 报话分两段：第一行说"缺几项"，下面逐条判词。✗ 不把三条压成一句（那正是本缺口要治的病）。
+func eggHatchRefuseNeeds(inv *invocation, stderr io.Writer, need []eggHatchNeed) int {
+	act := strings.Join(inv.path[1:], " ")
+	if act == "" {
+		act = "hatch"
+	}
+	// ★ detail 取**字面量**（三枚都已在基线件登记）：`check-error-kinds` 对非字面量形态另有一套
+	// 登记口径 ⇒ 这里按原因码走字面量，✗ 不用变量（那会让门判「未登记的 detail 形态」）。
+	msg := fmt.Sprintf("`egg %s` 缺 %d 项输入（逐条判词见 stderr）", act, len(need))
+	switch need[0].Code {
+	case eggHatchNeedEggName:
+		inv.setErr("usage", "missing_egg", msg)
+	case eggHatchNeedRefID:
+		inv.setErr("usage", "missing_by", msg)
+	default:
+		inv.setErr("usage", "missing_path", msg)
+	}
+	fmt.Fprintf(stderr, "%s: `egg %s` 缺 %d 项输入 —— 一句一条，逐条可复制：\n", progName, act, len(need))
+	for _, n := range need {
+		fmt.Fprintf(stderr, "  %s\n", eggHatchNeedLine(n))
+	}
+	fmt.Fprintf(stderr, "用法：%s egg hatch <卵件路径> --dst <落点> [--by <引用者 id>] [--root <卵库根>] [--dry-run | --yes]\n", progName)
+	return exitUsage
+}
+
+// eggHatchNeedsWithoutDst —— 干跑档用：落点缺不算「孵不了」（干跑零落盘 · 计划里标"未给"即可）。
+func eggHatchNeedsWithoutDst(need []eggHatchNeed) []eggHatchNeed {
+	out := make([]eggHatchNeed, 0, len(need))
+	for _, n := range need {
+		if n.Code == eggHatchNeedDst {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// cmdEggHatch —— `zerg egg hatch <卵件路径> --dst <落点>`：**从一枚蛋孵化**的正门（装配①，2026-10-30）。
 //
 // ★ 本函数是**薄壳**：孵化闸六道前置（卵库 → 名册 → 完工标记 → CheckHatchable → 水线/硬线 →
 // 硬盘闸）、展开、去写位、交接全在 hatchFromEgg 里 —— 这里只解析参数、组 hfeOptions、按
 // hfeExitCode 退码。✗ 不在这里补任何"顺手"的检查（那会造出第二份判据）。
+//
+// ★ 唯一的例外只判「输入在不在」，不判「卵能不能孵」（后者的判据仍然只有一份，在闸里）：
+// 蛋名 / 引用者 id / 落点这三条一旦缺，原样传下去只会在 `eggstore.Expand` 深处撞成
+// 「卵名 / 引用者 id / 目标路径 三者都不许为空」—— 用户看不出到底缺哪个（`GAP-20261101-03`）。
+// ⇒ 在命令层一句一条点名（`eggHatchNeeds`），✗ 不改闸的任何判法。
 func cmdEggHatch(inv *invocation, stdout, stderr io.Writer) int {
 	eggPath := ""
 	for _, a := range inv.args {
 		if strings.HasPrefix(a, "-") {
 			continue
 		}
-		eggPath = a
+		eggPath = strings.TrimSpace(a)
 		break
 	}
-	if strings.TrimSpace(eggPath) == "" {
-		fmt.Fprintf(stderr, "%s: `egg hatch` 要一个卵件路径（一枚 .egg）\n", progName)
-		fmt.Fprintf(stderr, "用法：zerg egg hatch <卵件路径> [--dst <落点>] [--dry-run | --yes]\n")
-		inv.setErr("usage", "missing_egg", "缺卵件路径")
-		return exitUsage
+	// 蛋名：从件名派生（`x.egg` ⇒ `x`）—— 只影响判词点名与在册核对，✗ 不改变闸的判法。
+	eggName := ""
+	if eggPath != "" {
+		eggName = strings.TrimSpace(strings.TrimSuffix(filepath.Base(eggPath), ".egg"))
+	}
+	// 引用者 id：`--by` 显式给 ⇒ 用它的值（**显式空 = 缺** · ✗ 不静默回落派生）；
+	// 没给 ⇒ 派生 `hatch:<卵名>`（蛋名空 ⇒ 派不出 ⇒ 判缺）。与 `egg expand <卵名> <引用者 id> <落点>`
+	// 同一个参数，缺省值仍是本命令自己的身份。
+	refID := strings.TrimSpace(inv.flagVal("--by"))
+	if refID == "" && !inv.hasFlag("--by") && eggName != "" {
+		refID = "hatch:" + eggName
 	}
 	dst := strings.TrimSpace(inv.flagVal("--dst"))
+	need := eggHatchNeeds(eggName, refID, dst)
+	if inv.dryRun {
+		need = eggHatchNeedsWithoutDst(need)
+	}
+	if len(need) != 0 {
+		return eggHatchRefuseNeeds(inv, stderr, need)
+	}
 	if inv.dryRun {
 		where := dst
 		if where == "" {
-			where = "<缺省落点（按蛋名派生）>"
+			where = "<未给（真跑必填 --dst）>"
 		}
 		fmt.Fprintf(stdout, "计划：孵化 %s ⇒ 落点 %s\n", eggPath, where)
 		fmt.Fprintln(stdout, "干跑：未校验、未展开、未落盘（真跑要 --yes；落盘后展开物一律去掉写位）")
@@ -868,11 +1634,9 @@ func cmdEggHatch(inv *invocation, stdout, stderr io.Writer) int {
 	if rc != exitOK {
 		return rc
 	}
-	// 蛋名：从件名派生（`x.egg` ⇒ `x`）—— 只影响判词点名与在册核对，✗ 不改变闸的判法。
-	eggName := strings.TrimSuffix(filepath.Base(eggPath), ".egg")
-	// 引用者 id：展开要登记"谁在用这份展开物" ⇒ 命令行没人给就记 `hatch:<卵名>`
-	// （与 `egg expand <卵名> <引用者 id> <落点>` 同一个参数，缺省值是本命令自己的身份）。
-	h, err := hatchFromEgg(hfeOptions{EggPath: eggPath, EggName: eggName, RefID: "hatch:" + eggName, Dst: dst, Store: st, Stdout: stdout})
+	// 蛋名 / 引用者 id 在上面就已算定（判词与入参**同一份**取值 ⇒ ✗ 两处各算一次）：
+	// `eggName` 来自卵件件名，`refID` 是 `--by` 或派生的 `hatch:<卵名>`。
+	h, err := hatchFromEgg(hfeOptions{EggPath: eggPath, EggName: eggName, RefID: refID, Dst: dst, Store: st, Stdout: stdout})
 	if err != nil {
 		code, known := hfeExitCode(err)
 		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
@@ -888,5 +1652,517 @@ func cmdEggHatch(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ 2026-10-31：落点是**只读蛋件克隆**（`eggstore.Expand` 的语义），不是解包目录 ——
 	//   解包（取权重/引擎文件）在装载面（`eggpkg.Expand`），别把这一格当成能直接喂 -m 的路径。
 	fmt.Fprintln(stdout, "  说明    落点是**只读的蛋件克隆**（CoW）；解包取权重由装载面做（✗ 别直接当 -m 用）")
+	return exitOK
+}
+
+// ── refresh-roster（名册 ⟷ 盘上现读的**对齐动作** · 缺省干跑 · 只改名册）──────────────────────
+//
+// 病（`GAP-20261104-03` 的后半）：`egg info` 已经能把「名册过期」判红（`state=stale` /
+// `identity_ok=false` / 判词点名），但**没有修复路径** —— 名册那一行永远停在旧代，除非手改 JSON。
+// 本动作补的正是这条路径，并把「改成什么、改前是什么、什么时候改的」都留在盘上：
+//
+//	① 现读（stat ＋ 读同代 `.complete`）→ 与名册**逐项对拍** → 只列差（缺省 = 干跑 ⇒ 零写）；
+//	② `--yes` 才改写：先把被覆盖的 `{bytes, sha256, at}` 存进 `<卵库根>/egg-roster-prev.json`
+//	   （同目录临时件 + rename 原子落盘），再 `Roster.Upsert`（`eggstore` 的原子写：临时件 + rename）；
+//	③ 写完**立刻回读名册**并重跑 `eggIdentityOf` —— 回读不一致 ⇒ rc=8（不给结论）。
+//
+// ★ **只改名册，✗ 不动卵件一个字节**：本命令没有任何写卵件的分支（卵件只被 `os.Stat` / `os.ReadFile`）。
+// ★ sha256 的来源**只有**「同代 `.complete`」：没有它 ⇒ 该枚**不改**（只凭 bytes 改写会留下一个
+//   没依据的 sha，`egg info` 的下一次核对仍然对不上）；全量重算走 `egg verify`，本命令不啃 20 GB
+//   （与 `egg info` 同一口径：stat ＋ 读一个小 JSON）。
+// ★ 三态退码：全一致 ⇒ 0（「无需改写」）· 有差异且干跑 ⇒ 0（逐项列差）· `--yes` 回读不一致 ⇒ 8；
+//   真跑档里遇到「判不了」（盘上缺件 / 无同代记录却要改 bytes）⇒ 8，且**没有一枚被静默跳过**。
+
+// eggRefreshFields —— `egg refresh-roster --json` 的字段表（与 `cmdtable_egg.go` 里那条 fields 同源同序）。
+var eggRefreshFields = []string{
+	"action", "root", "root_source", "egg", "count", "mode", "dry_run",
+	"roster_bytes", "roster_sha256", "roster_updated_at",
+	"disk_bytes", "disk_sha256", "sha_source", "disk_mtime",
+	"changed", "changed_fields", "identity_ok_before", "identity_ok_after",
+	"state", "state_after", "written", "verdict", "note", "prev_file",
+}
+
+// eggRosterPrevFileName —— 被覆盖值的存档（**只存名册那一行**，✗ 不复制卵件）。
+const eggRosterPrevFileName = "egg-roster-prev.json"
+
+// eggRosterPrevSchema —— 存档件的形状版本（读旧档时只认这一版；认不出 ⇒ 不覆盖）。
+const eggRosterPrevSchema = "zerg/egg-roster-prev/1"
+
+// eggRosterPrev —— `egg-roster-prev.json` 的形状：每枚蛋一格 = **最后一次被覆盖**的那一组值。
+type eggRosterPrev struct {
+	Schema  string                        `json:"schema"`
+	Entries map[string]eggRosterPrevEntry `json:"entries"`
+}
+
+// eggRosterPrevEntry —— 一枚蛋被覆盖前的 `{bytes, sha256, at}`（`at` = 那一组值在册的时点）。
+// 另外三格是「覆盖发生时的盘上读数」，回溯时能直接看出这一改是拿什么换什么。
+type eggRosterPrevEntry struct {
+	Bytes      int64  `json:"bytes"`
+	SHA256     string `json:"sha256"`
+	At         string `json:"at"`
+	CapturedAt string `json:"captured_at"`
+	DiskBytes  int64  `json:"disk_bytes"`
+	DiskSHA256 string `json:"disk_sha256"`
+	SHASource  string `json:"sha_source"`
+	By         string `json:"by"`
+}
+
+// eggRefreshItem —— 一枚蛋的对拍结果（人面 / 机器面 / 退码共用这一份，✗ 不各算一次）。
+type eggRefreshItem struct {
+	Egg     eggstore.Egg
+	Ident   eggIdentity
+	DiskSHA string // 盘上同代 sha256（`.complete`）
+	SHAFrom string // ".complete" | ""
+	SHAWhy  string // 拿不到盘上 sha 的原因（人面逐字印）
+
+	PrevBytes int64
+	PrevSHA   string
+	PrevAt    string
+
+	Changes       []string // 逐项人面：「bytes 1 → 2」「sha256 abc… → def…」
+	ChangedFields []string
+	Writable      bool
+
+	Verdict string // same | stale | missing | blocked | written | write-verify-failed
+	Note    string
+
+	Written  bool
+	HasAfter bool
+	AfterOK  bool
+}
+
+// eggRefreshDiskSHA —— 盘上**同代** sha256（只认 `.complete`；无它 ⇒ 不给依据，✗ 不猜）。
+func eggRefreshDiskSHA(e eggstore.Egg, d eggIdentity) (sha, from, why string) {
+	c, has := eggReadComplete(e)
+	if !has {
+		return "", "", "无 `.complete` 同代记录"
+	}
+	if strings.TrimSpace(c.EggSHA256) == "" {
+		return "", "", "`.complete` 里没有 egg_sha256"
+	}
+	if c.EggBytes > 0 && c.EggBytes != d.BytesDisk {
+		return "", "", fmt.Sprintf("`.complete` 记 %d B ≠ 现件 %d B（记录与现件不同代）", c.EggBytes, d.BytesDisk)
+	}
+	return strings.TrimSpace(c.EggSHA256), ".complete", ""
+}
+
+// eggRFC3339Or —— 时间格（零值 ⇒ 给兜底串，✗ 不印 `0001-01-01`）。
+func eggRFC3339Or(t time.Time, or string) string {
+	if t.IsZero() {
+		return or
+	}
+	return t.Local().Format(time.RFC3339)
+}
+
+// eggRefreshItemOf —— 现读对拍一枚（**只读**：stat ＋ 读 `.complete` ＋ 读名册行）。
+func eggRefreshItemOf(e eggstore.Egg) *eggRefreshItem {
+	it := &eggRefreshItem{
+		Egg:       e,
+		PrevBytes: e.Bytes,
+		PrevSHA:   e.SHA256,
+		PrevAt:    eggRFC3339Or(e.UpdatedAt, ""),
+	}
+	it.Ident = eggIdentityOf(e)
+	if !it.Ident.Exists {
+		it.Verdict = "missing"
+		it.Note = "名册有、盘上没有 ⇒ ✗ 不猜、不删、不改写（先查件被移到哪 / 重新 land）"
+		return it
+	}
+	it.DiskSHA, it.SHAFrom, it.SHAWhy = eggRefreshDiskSHA(e, it.Ident)
+	if e.Bytes != it.Ident.BytesDisk {
+		it.ChangedFields = append(it.ChangedFields, "bytes")
+		it.Changes = append(it.Changes, fmt.Sprintf("%d → %d", e.Bytes, it.Ident.BytesDisk))
+	}
+	if it.DiskSHA != "" && !strings.EqualFold(strings.TrimSpace(e.SHA256), it.DiskSHA) {
+		it.ChangedFields = append(it.ChangedFields, "sha256")
+		it.Changes = append(it.Changes, eggShortSHA(e.SHA256)+" → "+eggShortSHA(it.DiskSHA))
+	}
+	switch {
+	case len(it.ChangedFields) == 0 && it.DiskSHA == "":
+		// 与 `egg info` 同口径：bytes 对得上、sha 没有同代记录 ⇒ 它不是「过期」，只是「未复算」。
+		it.Verdict = "same"
+		it.Note = "bytes 一致（sha256 未复算：" + it.SHAWhy + "；与 `egg info` 同口径）⇒ 无需改写"
+	case len(it.ChangedFields) == 0:
+		it.Verdict = "same"
+		it.Note = "逐项一致（bytes / sha256 都对得上）⇒ 无需改写"
+	case it.DiskSHA == "":
+		it.Verdict = "blocked"
+		it.Note = "bytes 不一致，但 sha256 没有盘上依据（" + it.SHAWhy + "）⇒ 不改（只改 bytes 会留下一个没依据的 sha；先 `" + progName + " egg verify " + e.Path + "`）"
+	default:
+		it.Verdict = "stale"
+		it.Writable = true
+		it.Note = "名册过期 ⇒ 盘上现读为准（" + it.SHAFrom + "）"
+	}
+	return it
+}
+
+// eggRosterPrevLoad —— 读 prev 存档（缺件 ⇒ 空底；**认不出的旧档 ⇒ 报错**，✗ 不覆盖）。
+func eggRosterPrevLoad(path string) (*eggRosterPrev, error) {
+	p := &eggRosterPrev{Schema: eggRosterPrevSchema, Entries: map[string]eggRosterPrevEntry{}}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return p, nil
+		}
+		return nil, err
+	}
+	if strings.TrimSpace(string(b)) == "" {
+		return p, nil
+	}
+	if err := json.Unmarshal(b, p); err != nil {
+		return nil, fmt.Errorf("prev 存档不成 JSON（%s）：%w", path, err)
+	}
+	if p.Schema != eggRosterPrevSchema {
+		return nil, fmt.Errorf("prev 存档 schema=%q ≠ %q（✗ 不覆盖看不懂的档）", p.Schema, eggRosterPrevSchema)
+	}
+	if p.Entries == nil {
+		p.Entries = map[string]eggRosterPrevEntry{}
+	}
+	return p, nil
+}
+
+// eggRosterPrevSave —— 原子落盘（同目录临时件 → 写全 → fsync → rename → fsync 目录；0600）。
+func eggRosterPrevSave(path string, p *eggRosterPrev) error {
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	cleanup := func() { _ = os.Remove(name) }
+	if _, err := tmp.Write(b); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		cleanup()
+		return err
+	}
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		_ = f.Close()
+	}
+	return nil
+}
+
+// eggRefreshEmitJSON —— 机器面：与 `egg info` **同一个发射器**（`eggInfoEmitJSON`）⇒ 外层包封、
+// 字段裁决、布尔真类型三件事只有一处口径。
+func eggRefreshEmitJSON(stdout, stderr io.Writer, inv *invocation, items []*eggRefreshItem, root string, write bool) int {
+	mode := "dry-run"
+	if write {
+		mode = "write"
+	}
+	rows := make([]eggInfoItem, 0, len(items))
+	for _, it := range items {
+		stateAfter := ""
+		if it.HasAfter {
+			if it.AfterOK {
+				stateAfter = "verified"
+			} else {
+				stateAfter = "stale"
+			}
+		}
+		stateBefore := string(it.Egg.State)
+		if !it.Ident.OK {
+			stateBefore = "stale"
+		}
+		row := map[string]string{
+			"action":             "refresh-roster",
+			"mode":               mode,
+			"dry_run":            strconv.FormatBool(mode == "dry-run"),
+			"egg":                it.Egg.Name,
+			"roster_bytes":       strconv.FormatInt(it.PrevBytes, 10),
+			"roster_sha256":      it.PrevSHA,
+			"roster_updated_at":  it.PrevAt,
+			"disk_bytes":         strconv.FormatInt(it.Ident.BytesDisk, 10),
+			"disk_sha256":        it.DiskSHA,
+			"sha_source":         orX(it.SHAFrom, "none"),
+			"disk_mtime":         eggRFC3339Or(it.Ident.ModTime, ""),
+			"prev_file":          filepath.Join(root, eggRosterPrevFileName),
+			"changed":            strconv.FormatBool(len(it.ChangedFields) > 0),
+			"changed_fields":     orX(strings.Join(it.ChangedFields, ","), "-"),
+			"identity_ok_before": strconv.FormatBool(it.Ident.OK),
+			"state":              stateBefore,
+			"written":            strconv.FormatBool(it.Written),
+			"verdict":            it.Verdict,
+			"note":               it.Note,
+		}
+		if it.HasAfter {
+			row["identity_ok_after"] = strconv.FormatBool(it.AfterOK)
+			row["state_after"] = stateAfter
+		}
+		rows = append(rows, eggInfoItem{Egg: it.Egg, Row: row})
+	}
+	return eggInfoEmitJSON(stdout, stderr, inv, rows)
+}
+
+// cmdEggRefreshRoster —— `zerg egg refresh-roster [<卵名>] [--root <卵库根>] [--dry-run | --yes] [--json <字段>]`。
+//
+//	不给卵名 ⇒ 全册逐枚对拍（`--all` 的语义；✗ 不新开旗标 —— `--all` 不在旗标名字表上）。
+//	缺省（与显式 `--dry-run` 同）⇒ 只列差、一个字节都不写；`--yes` ⇒ 存 prev ＋ 原子改写 ＋ 回读核对。
+func cmdEggRefreshRoster(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven {
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+	}
+	// ★ 标准写闸（`guard.go` 的 `writeGuardYes` · 全仓唯一一处写面闸 · 排在唯一写盘点之前）：
+	//   本命令登记 `gated_by:["--yes"]` ⇒ 真写的授权判定必须走它 —— 自建的 `inv.yes` 判定不算闸
+	//   （写盘点判据：「登记了 --yes、实现面却没有 writeGuardYes」＝ 声明与代码不符）。
+	//   三态由它统一裁：`--dry-run` 与 `--yes` 同给 ⇒ 共享判定 `dryRunYesConflict` 退 2（先于任何
+	//   盘面动作）；干跑档放行；`--yes` 齐 ⇒ 放行真写。
+	//   ★ 本命令**缺省即干跑**（登记 `default_writes=false` · `readonly_flag=--dry-run`）⇒ 未给
+	//   `--yes` 时先把「干跑」落到解析字段上：`writeGuardYes` 读的是 `inv.dryRun`/`inv.yes`，✗ 不看
+	//   `hasFlag` —— `--yes` 是全局布尔（`parseInvocation` 只置 `inv.yes`、✗ 不进 `kv`）。
+	if !inv.yes {
+		inv.dryRun = true
+	}
+	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) > 1 {
+		eggUsageErr(inv, stderr, fmt.Sprintf("多给了位置参数 %q（本命令只收**至多一个**卵名；不给 ⇒ 全册逐枚对拍）", inv.args[1]))
+		return exitUsage
+	}
+	name := ""
+	if len(inv.args) == 1 {
+		name = strings.TrimSpace(inv.args[0])
+	}
+	if name != "" {
+		if fi, err := os.Stat(name); err == nil && fi.Mode().IsRegular() {
+			eggUsageErr(inv, stderr, "只收**名册里的卵名**（参数指向盘上一个文件；文件面校验走 `"+progName+" egg verify <文件>`）")
+			return exitUsage
+		}
+	}
+	root, src, rc := eggStoreRoot(inv, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	st, rc := eggStoreOpen(inv, stderr, root)
+	if rc != exitOK {
+		return rc
+	}
+	var eggs []eggstore.Egg
+	if name == "" {
+		eggs = st.Roster.List()
+	} else {
+		e, ok := st.Roster.Get(name)
+		if !ok {
+			msg := fmt.Sprintf("卵库（%s）的名册里没有这枚卵 %q ⇒ 不给结论（退码 8）—— 现读册内 %d 条",
+				root, name, st.Roster.Count())
+			inv.setErr("blocked", "egg_absent", msg)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+			fmt.Fprintf(stderr, "看全册：%s egg info --root %s\n", progName, root)
+			return exitBlocked
+		}
+		eggs = []eggstore.Egg{e}
+	}
+	items := make([]*eggRefreshItem, 0, len(eggs))
+	for _, e := range eggs {
+		items = append(items, eggRefreshItemOf(e))
+	}
+	// ★ 写档只认 `inv.yes`（授权已由上面那道 `writeGuardYes` 判过）：`--yes` 是**全局布尔**
+	//   （`parseInvocation` 只置 `inv.yes`、✗ 不进 `kv`）—— 用 `hasFlag("--yes")` 判会永远判成
+	//   「干跑」：真跑档**静默变干跑**，`--yes` 形同虚设。
+	write := inv.yes
+	prevPath := filepath.Join(root, eggRosterPrevFileName)
+
+	writeErr := ""
+	var prev *eggRosterPrev
+	if write {
+		p, err := eggRosterPrevLoad(prevPath)
+		if err != nil {
+			writeErr = fmt.Sprintf("prev 存档读不了 ⇒ 没动名册：%v", err)
+		} else {
+			prev = p
+		}
+	}
+	// ★ 逐枚「先存 prev → 再改行」：prev 落下的是**正要被覆盖**的那一组值；反过来做则一旦
+	//   prev 写失败就没有回溯依据。
+	if write && writeErr == "" {
+		now := time.Now()
+		for _, it := range items {
+			if !it.Writable || it.Verdict != "stale" {
+				continue
+			}
+			prev.Entries[it.Egg.Name] = eggRosterPrevEntry{
+				Bytes: it.PrevBytes, SHA256: it.PrevSHA, At: it.PrevAt,
+				CapturedAt: eggRFC3339Or(now, ""),
+				DiskBytes:  it.Ident.BytesDisk, DiskSHA256: it.DiskSHA, SHASource: it.SHAFrom,
+				By: "egg refresh-roster",
+			}
+			if err := eggRosterPrevSave(prevPath, prev); err != nil {
+				writeErr = fmt.Sprintf("%s：prev 存档写不进去 ⇒ 这一枚没动（后面的也没动）：%v", it.Egg.Name, err)
+				break
+			}
+			e := it.Egg
+			e.Bytes = it.Ident.BytesDisk
+			e.SHA256 = it.DiskSHA
+			if err := st.Roster.Upsert(e); err != nil {
+				writeErr = fmt.Sprintf("%s：名册改写失败（prev 已存，可按 prev 回滚）：%v", it.Egg.Name, err)
+				break
+			}
+			it.Written = true
+		}
+	}
+	// ★ 回读：不信内存里的那份 roster —— 现读盘上的名册件，再跑同一枚 `eggIdentityOf`。
+	if write && writeErr == "" {
+		fresh, err := eggstore.OpenRoster(filepath.Join(root, eggstore.RosterFileName))
+		if err != nil {
+			writeErr = fmt.Sprintf("改写后回读名册失败 ⇒ 不给结论：%v", err)
+		} else {
+			for _, it := range items {
+				if !it.Written {
+					continue
+				}
+				fe, ok := fresh.Get(it.Egg.Name)
+				if !ok {
+					it.HasAfter = true
+					it.AfterOK = false
+					it.Verdict = "write-verify-failed"
+					it.Note = "回读时这枚卵从名册里消失了 ⇒ 不给结论"
+					continue
+				}
+				d := eggIdentityOf(fe)
+				it.HasAfter = true
+				it.AfterOK = d.OK
+				if d.OK {
+					it.Verdict = "written"
+					it.Note = "已改写 ＋ 回读核对通过（identity_ok=true）"
+				} else {
+					it.Verdict = "write-verify-failed"
+					it.Note = "回读核对不过：" + d.Line
+				}
+			}
+		}
+	}
+	if writeErr != "" {
+		fmt.Fprintf(stderr, "%s: %s\n", progName, writeErr)
+		inv.setErr("blocked", "roster_write_failed", writeErr)
+	}
+
+	// ── 人面 ───────────────────────────────────────────────────────────────────
+	nSame, nStale, nMissing, nBlocked, nWritten, nBad := 0, 0, 0, 0, 0, 0
+	for _, it := range items {
+		if it.Writable || it.Written {
+			nStale++ // 「需改写」按**可改写的差异**数，不按改写后的 verdict（改写成功会把 verdict 改成 written）
+		}
+		switch it.Verdict {
+		case "same":
+			nSame++
+		case "missing":
+			nMissing++
+		case "blocked":
+			nBlocked++
+		case "written":
+			nWritten++
+		case "write-verify-failed":
+			nBad++
+		}
+	}
+	// `meta.changed` 是硬要求，且必须与「真写了几枚」一致（✗ 跟着「有没有列出条目」走）。
+	changedFlag := nWritten > 0
+	inv.changed = &changedFlag
+
+	if !inv.jsonGiven {
+		fmt.Fprintf(stdout, "卵库      : %s（%s）\n", root, src)
+		if write {
+			fmt.Fprintf(stdout, "动作      : refresh-roster（真跑档：`--yes`）\n")
+		} else {
+			fmt.Fprintf(stdout, "动作      : refresh-roster（只读对拍 · 本档 = 干跑 ⇒ 一个字节都没写）\n")
+		}
+		fmt.Fprintf(stdout, "改写闸    : 缺省干跑；真跑要 --yes（★ 只改名册，✗ 不动卵件一个字节）\n")
+		for _, it := range items {
+			fmt.Fprintf(stdout, "卵        : %s\n", it.Egg.Name)
+			fmt.Fprintf(stdout, "  名册    : %d B · sha256 %s", it.PrevBytes, eggShortSHA(it.PrevSHA))
+			if it.PrevAt != "" {
+				fmt.Fprintf(stdout, "（updated_at %s）", it.PrevAt)
+			}
+			fmt.Fprintf(stdout, "\n")
+			if !it.Ident.Exists {
+				fmt.Fprintf(stdout, "  盘上    : ✗ 找不到 %s\n", orX(it.Egg.Path, "（名册没记 path）"))
+				fmt.Fprintf(stdout, "  判词    : %s（%s）\n", it.Verdict, it.Note)
+				continue
+			}
+			shownSHA := "未复算"
+			if it.DiskSHA != "" {
+				shownSHA = eggShortSHA(it.DiskSHA)
+			}
+			fmt.Fprintf(stdout, "  盘上    : %d B · mtime %s · sha256 %s（%s）\n",
+				it.Ident.BytesDisk, eggRFC3339Or(it.Ident.ModTime, "?"),
+				shownSHA, orX(it.SHAFrom, "无同代记录"))
+			if len(it.Changes) == 0 {
+				fmt.Fprintf(stdout, "  对拍    : ✓ 逐项一致 ⇒ 无需改写\n")
+			} else {
+				fmt.Fprintf(stdout, "  对拍    : ✗ %d 项不一致\n", len(it.Changes))
+				for i, f := range it.ChangedFields {
+					fmt.Fprintf(stdout, "            · %-6s %s\n", f, it.Changes[i])
+				}
+			}
+			if it.HasAfter {
+				fmt.Fprintf(stdout, "  回读    : identity_ok=%t（盘上现读复跑 ⇒ %s）\n", it.AfterOK, it.Note)
+			} else {
+				fmt.Fprintf(stdout, "  判词    : %s（%s）\n", it.Verdict, it.Note)
+			}
+		}
+		fmt.Fprintf(stdout, "汇总      : %d 枚对拍 · 一致 %d · 需改写 %d · 实改 %d · 缺件 %d · 判不了 %d · 回读不过 %d\n",
+			len(items), nSame, nStale, nWritten, nMissing, nBlocked, nBad)
+		if !write {
+			if nStale+nMissing+nBlocked == 0 {
+				fmt.Fprintf(stdout, "下一步    : 无需改写（名册已是盘上真值 ⇒ 零写）\n")
+			} else {
+				cmdline := progName + " egg refresh-roster"
+				if name != "" {
+					cmdline += " " + name
+				}
+				fmt.Fprintf(stdout, "下一步    : %s --yes（先存 prev → 原子改名册 → 回读核对）\n", cmdline)
+				if name == "" {
+					fmt.Fprintf(stdout, "            （不给卵名 = 全册逐枚；真跑只改「判词 stale」的那几枚）\n")
+				}
+			}
+		} else if nWritten > 0 {
+			fmt.Fprintf(stdout, "prev 存档 : %s（每枚蛋一格：{bytes, sha256, at} ＋ 本次盘上读数）\n", prevPath)
+		}
+		if nBad > 0 {
+			fmt.Fprintf(stdout, "判词      : ✗ 回读不过 %d 枚 ⇒ 不给结论（rc=8；名册已改，可按 prev 回滚）\n", nBad)
+		}
+		switch {
+		case !write:
+			fmt.Fprintf(stderr, "%s: 只读（stat ＋ 读 `.complete` ＋ 读名册 —— 一个字节都没写）\n", progName)
+		case nWritten == 0:
+			fmt.Fprintf(stderr, "%s: 零写（逐项一致 ⇒ 连名册都没打开写；卵件只被 stat / 读取）\n", progName)
+		default:
+			fmt.Fprintf(stderr, "%s: 已写（只改名册；卵件只被 stat / 读取，✗ 没动一个字节）\n", progName)
+		}
+	}
+
+	if inv.jsonGiven {
+		if rc := eggRefreshEmitJSON(stdout, stderr, inv, items, root, write); rc != exitOK {
+			return rc
+		}
+	}
+
+	// ── 退码（三态齐）───────────────────────────────────────────────────────────
+	if !write {
+		return exitOK // 干跑：列出差异即目的（缺件 / 判不了也照列，不当失败）
+	}
+	if writeErr != "" || nBad > 0 || nMissing > 0 || nBlocked > 0 {
+		return exitBlocked // 真跑档：没改成的 / 回读不过的 ⇒ 不给结论
+	}
 	return exitOK
 }

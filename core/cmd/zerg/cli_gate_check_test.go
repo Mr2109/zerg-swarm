@@ -395,8 +395,13 @@ func TestGateCheckGoEntryTableComplete(t *testing.T) {
 	//	与 `repo commit` 的**提交档**分家的第二档：提交只要「快速档阻断步全 PASS + 指纹符」，
 	//	全量档（全链 223 步 + 单测全 PASS）只在收版时判，且「未过全量档 ⇒ 不得标版本」。
 	//	理由照上一条棘轮纪律：这个数字静默变大也要有人认账，必须能指出是哪一批加的。
-	if got := len(gateCheckGoEntry); got != 202 {
-		t.Fatalf("进程内 Go 表项数要 == 202，得到 %d", got)
+	// ★ 2026-11-04（合并面验签 · 门60 接线批）⇒ 202→203：
+	//	键 `check-merge-signature`（见 core/cmd/zerg/check_merge_signature.go · 三步判据
+	//	「无签=8 · 错签/换件=1 · 真签=PASS」＋ `--self-test` 两态对拍）—— 本批在 `gate_inproc_table.go`
+	//	新增一行真搬入口（`checkMergeSignatureGateMain` 现读在盘 · `go test` 前已由本包编译背书）。
+	//	理由照上一条棘轮纪律：这个数字静默变大也要有人认账，必须能指出是哪一批加的。
+	if got := len(gateCheckGoEntry); got != 204 {
+		t.Fatalf("进程内 Go 表项数要 == 204，得到 %d", got)
 	}
 	// ★ 放宽（2026-10-07 退役批）：旧不变量「表键必在名录」⇒「表键 ⇒ 名录 **或** inproc 键 二者其一」。
 	//   退役件（py 已 `git rm`）只余 inproc 那一路（family_gate_check.go 的 inproc 兜底 ⇒ rc=0）；

@@ -34,7 +34,7 @@ func cmdtable_doc() []*command {
 		{
 			path:    []string{"doc", "consumers"},
 			kind:    "DocConsumers",
-			summary: "看四个消费判据各自解析出的定格版本目录（只读；可比出定格是否分叉）",
+			summary: "看四处引用方各自认定的是哪个版本的文档目录（只读；把四处并排看，就能发现它们认的版本是否已经分叉）",
 			usage:   "zerg doc consumers [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（无位置参数）"},

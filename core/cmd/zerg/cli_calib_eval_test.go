@@ -2,7 +2,7 @@
 //
 // 八格（前七格全在**合成仓根**里跑，真仓一个字节不动；第八格读真仓盘上现况但只读）：
 //
-//	① 声明面：`calib ls` 3 件（全 ①）· `eval ls` 22 件，逐件带归属（①19 / ②3 / ④0 —— 现算不手写）；
+//	① 声明面：`calib ls` 3 件（全 ①）· `eval ls` 23 件，逐件带归属（①20 / ②3 / ④0 —— 现算不手写）；
 //	② 台账不腐：两族点名的件在**真仓盘上**逐件存在 —— **已真搬 Go（`GoMain` 非空）的件例外**：旧脚本退役（移出仓）后 `File` 只是人面标名、允许缺席（矩阵 `eval ls` ⟷ `scripts/evals/` 现读两面一致）；
 //	③ 未知名 ⇒ 退 2 + 「最像的合法输入」+ 候选（§4.1 K14 第三件）；
 //	④ 缺 `--yes` ⇒ 退 2 且**脚本一次都没跑**（fail-closed 那一格 —— 判据是「夹具的哨兵件没出现」）；
@@ -121,18 +121,18 @@ func TestCalibEval_LsRoster(t *testing.T) {
 		t.Fatalf("`eval ls --json` ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
 	}
 	ev := envelopeItems(t, out)
-	if len(ev) != 22 {
-		t.Errorf("评测线应 22 件，得到 %d 件", len(ev))
+	if len(ev) != 23 {
+		t.Errorf("评测线应 23 件，得到 %d 件", len(ev))
 	}
 	tally := map[string]int{}
 	for _, it := range ev {
 		tally[it["class"]]++
 	}
 	// 四类归属表现读：① 收编 19（原 5 + 2026-10-08 同批收编的原 ④「维持待拍」13 + 2026-10-09 ab-campaigns 接线）· ② 保留内部 3 · ③ 退役 0 · ④ 维持待拍 0。
-	want := map[string]int{"①": 19, "②": 3, "④": 0}
+	want := map[string]int{"①": 20, "②": 3, "④": 0}
 	for k, v := range want {
 		if tally[k] != v {
-			t.Errorf("归属 %s 应是 %d 件，现算 %d 件（合计 %d/%d）", k, v, tally[k], len(ev), 22)
+			t.Errorf("归属 %s 应是 %d 件，现算 %d 件（合计 %d/%d）", k, v, tally[k], len(ev), 23)
 		}
 	}
 	if tally["③"] != 0 {
@@ -179,7 +179,7 @@ func TestCalibEval_RosterMatchesDisk(t *testing.T) {
 		want        int
 	}{
 		{"calib", "scripts/calib", 3},
-		{"eval", "scripts/evals", 22},
+		{"eval", "scripts/evals", 23},
 	}
 	for _, c := range cases {
 		rc, out, errb := runZergRealRepo(t, c.family, "ls", "--json", "script")

@@ -117,7 +117,7 @@ func cmdDevProposal(inv *invocation, stdout, stderr io.Writer) int {
 		return cmdDevProposalRevise(inv, stdout, stderr)
 	case "":
 		fmt.Fprintf(stderr, "%s: `dev proposal` 要给动作：new | list | show | check | revise\n", progName)
-		fmt.Fprintf(stderr, "用法：zerg dev proposal new --title <题> --target <既有编号（只收 D/E/F/G 族 · 逐条闭集真源 core/internal/contract/dev-targets.json）> --goal <目标> "+
+		fmt.Fprintf(stderr, "用法：zerg dev proposal new --title <题> --target <三类之一（① 待办条目 id：D/E/F/G 族 · 逐条真源 core/internal/contract/dev-targets.json 的编译期快照 ② 缺口号 GAP-YYYYMMDD-NN：缺口账现读在册即收 ③ 待办:<id> 跨表写法）> --goal <目标> "+
 			"--evidence <出处（必填 · 至少一条）—— 两类：① **id 形状**（首部 `GAP-…` / `DEV-…`，如 `GAP-YYYYMMDD-NN`）须**在册**（缺口账 / 在册提案件里查得到）—— 查不到 ⇒ 退码 2「出处 … 在缺口账 / 在册件里查不到 ⇒ 不给结论」；② **描述性证据**（无前缀自由文本）直接收，不要求在册> --rollback <退点件（必填 · 仓外整件路径 —— 退建议照它核 sha256 取改前态）> "+
 			"--criterion <判据（必填 · 一条首词是 zerg、本版真跑得动的命令）> [--criterion-new <前瞻判据（可选 · 一条首词是 zerg、本版**还跑不动**的命令形态 ⇒ 显式标前瞻；本版已能真跑的命令写 --criterion）>] [--file <要改的件>]… [--by <提出者>] [--batch <件.json（可机读批量档：JSON 数组 · 逐格一对象 · 键 = 旗标名去 --）>] [--from-file <件.json（单片档 · 读一枚 JSON 对象 = 一片提案的字段 · 与单片旗标互斥）>]\n")
 		fmt.Fprintf(stderr, "       zerg dev proposal list [--state 未决|已批准|已否决]\n")
@@ -321,7 +321,7 @@ func cmdDevProposalNew(inv *invocation, stdout, stderr io.Writer) int {
 	if why != "" {
 		inv.setErr("usage", "target_not_in_backlog", why)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, why)
-		fmt.Fprintf(stderr, "口径（§17.6 `SD1` 逐字）：动机源是一份**人的清单** —— 目标只能承接《待办-20260920.md》的 D/E/F/G 族编号 ⇒ AI **不选目标、只承接目标**\n")
+		fmt.Fprintf(stderr, "口径（§17.6 `SD1`）：target 接受三类 —— ① 待办条目 id（D/E/F/G 族 · 逐条真源 core/internal/contract/dev-targets.json）② **缺口号 `GAP-YYYYMMDD-NN`**（缺口账现读在册即收 —— 待办表里没有专格的活用它，缺口号本身就是「既有编号」）③ 24 条编译期快照（core/internal/contract/dev-targets.json）里的目标；可复制例：`zerg dev proposal new --title <题> --target GAP-20261029-03 --goal <目标> --evidence <在册缺口号> --rollback <仓外退点件> --criterion 'zerg dev proposal new --help' --file <仓内件> --yes`\n")
 		if s := nearestTarget(rec.Target); s != "" {
 			fmt.Fprintf(stderr, "最像的既有编号: %s\n", s)
 		}
@@ -2348,7 +2348,7 @@ func legalTargetsLine() string {
 		// 读不到 ⇒ **不给结论**（不当成「没有 target 可选」—— 本仓铁律：读不到 ≠ 没有）。
 		return "合法 target 闭集：**读不到**（core/internal/contract/dev-targets.json）⇒ 判不了，不冒充「没有」"
 	}
-	return fmt.Sprintf("合法 target 闭集（D/E/F/G 族 · 逐条真源 core/internal/contract/dev-targets.json · %d 条）：%s",
+	return fmt.Sprintf("合法 target 闭集：待办 D/E/F/G 族（编译期快照 · 逐条真源 core/internal/contract/dev-targets.json · %d 条）＋ 缺口号一族（GAP-YYYYMMDD-NN · 缺口账现读在册即收 · 不在此列表内）：%s",
 		len(ids), strings.Join(ids, " · "))
 }
 

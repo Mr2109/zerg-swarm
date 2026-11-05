@@ -98,7 +98,8 @@ import (
 const asProg = "affected-steps.py"
 
 const asUsageLine = "usage: affected-steps.py [-h] [--list LIST] [--map MAP] [--decl DECL]\n" +
-	"                         [--changed CHANGED] [--self-test] [--json]\n"
+	"                         [--changed CHANGED] [--self-test] [--json]\n" +
+	"                         [--explain FILE [FILE ...]]\n"
 
 const asHelpBody = asUsageLine + "\n" +
 	"optional arguments:\n" +
@@ -108,7 +109,10 @@ const asHelpBody = asUsageLine + "\n" +
 	"  --decl DECL\n" +
 	"  --changed CHANGED\n" +
 	"  --self-test\n" +
-	"  --json\n"
+	"  --json\n" +
+	"  --explain FILE [FILE ...]\n" +
+	"                     只读解释「件 → 步」的命中依据（step · via · evidence）；\n" +
+	"                     via ∈ {literal, closure, manual}；件不在册 rc=1；声明表读不到 rc=8\n"
 
 // ── 有序 JSON（py dict 保插入序 ⇒ `faces` 的键序要复刻）─────────────────────
 type asJV struct {
@@ -467,8 +471,55 @@ func asFnmatch(name, pat string) bool {
 	return rec(0, 0)
 }
 
-// asAffectedFor —— py `affected_for()`。
-func asAffectedFor(mp asJV, changed []string) ([]string, []string) {
+// asStepName —— `files[].steps` 的**单个元素** ⇒（步名, 读不出的原因）。
+//
+// 两种形态都认（affects/2 起是对象，早期是裸串）：
+//   - 对象：步名在 `step` 键（同条还有 `via`/`outputs`/`runtime`）；
+//   - 裸串：元素本身就是步名。
+//
+// ★ 旧实现按 `pyStr()` 取对象 ⇒ kind 'o' 一律落成 ""，`aff` 里只剩一个空串键
+// ⇒ 凡命中条目都解析出 **0 步**（门84 下游「受影响 0 步」的假绿根因）。
+// 第二个返回值非空 ⇒ 该元素读不出，调用方**必须**点名（✗ 不静默丢步）。
+func asStepName(el asJV) (string, string) {
+	switch el.kind {
+	case 's':
+		if el.s == "" {
+			return "", "空串"
+		}
+		return el.s, ""
+	case 'o':
+		v, ok := el.get("step")
+		if !ok {
+			return "", "对象缺 `step` 键"
+		}
+		if v.kind != 's' {
+			return "", "`step` 键不是字符串"
+		}
+		if v.s == "" {
+			return "", "`step` 键是空串"
+		}
+		return v.s, ""
+	}
+	return "", fmt.Sprintf("不支持的元素形态（kind=%q）", string(el.kind))
+}
+
+// asStepNames —— `files[].steps` 整表 ⇒ 步名表（两种形态都认）。
+// 读不出的元素跳过；点名告警由调用方按 `asStepName` 的第二个返回值出（✗ 不静默）。
+func asStepNames(sv asJV) []string {
+	out := []string{}
+	if sv.kind != 'a' {
+		return out
+	}
+	for _, el := range sv.arr {
+		if n, why := asStepName(el); why == "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// asAffectedFor —— py `affected_for()`。第三个返回值是声明表形态告警（读不出的 steps 元素）。
+func asAffectedFor(mp asJV, changed []string) ([]string, []string, []string) {
 	entries, _ := mp.get("files")
 	faces, _ := mp.get("faces")
 	stepOrder := []string{}
@@ -486,15 +537,42 @@ func asAffectedFor(mp asJV, changed []string) ([]string, []string) {
 	}
 	aff := map[string]bool{}
 	undeclared := []string{}
+	warns := []string{}
+	warned := map[string]bool{}
+	badDecl := false
 	for _, c := range changed {
 		hit := false
 		if entries.kind == 'a' {
 			for _, e := range entries.arr {
 				if asEntryMatches(e, c) {
 					hit = true
-					if sv, ok := e.get("steps"); ok && sv.kind == 'a' {
-						for _, n := range sv.arr {
-							aff[n.pyStr()] = true
+					sv, ok := e.get("steps")
+					if !ok || sv.kind != 'a' {
+						continue
+					}
+					names := asStepNames(sv)
+					for _, n := range names {
+						aff[n] = true
+					}
+					if len(names) == len(sv.arr) {
+						continue
+					}
+					// 有元素读不出步名 ⇒ **不静默**：点名 ＋ 本轮按全量（fail-safe，
+					// 宁可多跑，✗ 不许再把「漏选」读成 0 步的绿）。
+					badDecl = true
+					pat := ""
+					if p, pok := e.get("pattern"); pok {
+						pat = p.pyStr()
+					}
+					for _, el := range sv.arr {
+						_, why := asStepName(el)
+						if why == "" {
+							continue
+						}
+						w := fmt.Sprintf("[警告] 声明表条目「%s」的 steps 元素读不出步名（%s）⇒ 本轮按**全量**跑（✗ 不静默丢步）", pat, why)
+						if !warned[w] {
+							warned[w] = true
+							warns = append(warns, w)
 						}
 					}
 				}
@@ -504,8 +582,8 @@ func asAffectedFor(mp asJV, changed []string) ([]string, []string) {
 			undeclared = append(undeclared, c)
 		}
 	}
-	if len(undeclared) > 0 {
-		return stepOrder, undeclared
+	if len(undeclared) > 0 || badDecl {
+		return stepOrder, undeclared, warns
 	}
 	out := []string{}
 	for _, n := range stepOrder {
@@ -513,7 +591,7 @@ func asAffectedFor(mp asJV, changed []string) ([]string, []string) {
 			out = append(out, n)
 		}
 	}
-	return out, []string{}
+	return out, []string{}, warns
 }
 
 // asAnalyse —— py `analyse()`（返回 rc, lines）。
@@ -627,8 +705,11 @@ func asAnalyse(listPath, mapPath, changedPath string) (int, []string) {
 			}
 		}
 	}
-	aff, undeclared := asAffectedFor(mp, changed)
+	aff, undeclared, stepWarns := asAffectedFor(mp, changed)
 	add(fmt.Sprintf("本趟改动件 %d 件", len(changed)))
+	for _, w := range stepWarns {
+		add(w)
+	}
 	if len(undeclared) > 0 {
 		add(fmt.Sprintf("★ 未声明件 %d 件（已拍第 3 条 ⇒ 默认每轮都跑 ⇒ 本轮按**全量**）：", len(undeclared)))
 		for _, x := range asFirst(undeclared, 10) {
@@ -701,9 +782,11 @@ type asNS struct {
 	selfTest bool
 	asJSON   bool
 	help     bool
+	explain  bool     // GAP-20261101-12：只读解释「件 → 步」的命中依据
+	files    []string // --explain 的位置参数（件）；非 explain 档一律按「未识别参数」拒执
 }
 
-var asLongOpts = []string{"help", "list", "map", "decl", "changed", "self-test", "json"}
+var asLongOpts = []string{"help", "list", "map", "decl", "changed", "self-test", "json", "explain"}
 
 func asResolveLong(body string) (string, string) {
 	if body == "" {
@@ -737,7 +820,7 @@ func asParseArgs(argv []string) (*asNS, error) {
 		a := argv[i]
 		switch {
 		case a == "--":
-			unknown = append(unknown, argv[i+1:]...)
+			ns.files = append(ns.files, argv[i+1:]...)
 			i = len(argv)
 		case strings.HasPrefix(a, "--"):
 			body := a[2:]
@@ -762,6 +845,8 @@ func asParseArgs(argv []string) (*asNS, error) {
 				ns.selfTest = true
 			case "json":
 				ns.asJSON = true
+			case "explain":
+				ns.explain = true
 			default:
 				if !hasVal {
 					if i+1 >= len(argv) {
@@ -788,8 +873,13 @@ func asParseArgs(argv []string) (*asNS, error) {
 				unknown = append(unknown, a)
 			}
 		default:
-			unknown = append(unknown, a)
+			ns.files = append(ns.files, a)
 		}
+	}
+	// 解释档才收位置参数；其余档逐字回落成旧口径「unrecognized arguments」（✗ 改既有退码）
+	if !ns.explain && len(ns.files) > 0 {
+		unknown = append(unknown, ns.files...)
+		ns.files = nil
 	}
 	if len(unknown) > 0 {
 		return nil, fmt.Errorf("unrecognized arguments: %s", strings.Join(unknown, " "))
@@ -811,6 +901,9 @@ func affectedStepsGateMain(stdout, stderr io.Writer, argv []string) int {
 	}
 	if ns.selfTest {
 		return asSelfTest(stdout)
+	}
+	if ns.explain {
+		return asExplainRun(stdout, stderr, ns)
 	}
 	mp := ns.mp
 	if mp == "" {
@@ -943,6 +1036,528 @@ func asSelfTest(stdout io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "自检通过：7 控（正控 3 ＋ 负控 4）逐条对拍 ✓")
 	return 0
+}
+
+// ── `--explain`：只读解释「为什么这个件会触发这些步」（GAP-20261101-12）────────
+//
+// 形状（每行三格）：`步 · via · 依据`
+//
+//	via=literal —— 本件被条目 pattern **直接命中**（literal 逐字 / prefix 前缀 / glob），
+//	               且该步 `via=direct`：件→步 是字面边，不是继承；
+//	via=closure —— 该步 `via=closure:1`：步不点本件，而是「步命令 → gate id → 入口函数 → 本件」
+//	               的一跳继承（`via_rule` 逐字带上游），**✗ 不许读成 literal**；
+//	via=closure_exec —— 该步 `via=closure_exec`（R3/q16）：步命令在**命令位置执行**脚本 A
+//	               （`bash A` / `python3 A` / `env bash A` / 命令替换 `$(bash A)` ——
+//	               `who-references A` 这类**查询参数**不算），A 又在命令位置执行本件
+//	               （脚本→脚本**一跳** · 只继承执行 A 的那几个步），**✗ 不许读成 literal**；
+//	via=script_ref —— **已退役**（R3 收紧为 closure_exec）；旧表里若还留着该值，按下表照样解释；
+//	via=manual  —— 步在命中条目里，但既无 `via` 也无 `via_rule`（手工声明）⇒ 依据 `未注明`。
+//
+// 依据里的 `affected-map.json:<行>` 是**反查**出来的（按 `"pattern"` 键值逐字比对原文）：
+// 同一 pattern 在原文出现 >1 次就不给行号 —— 宁可少给，✗ 不编一个「看起来像」的行号。
+// 本档**只读**：不读步表、不跑步、不写件、不改棘轮；退码 = 0 正常 / 1 件不在册 / 8 声明表读不到。
+type asExplainRow struct {
+	File     string `json:"file"`
+	Step     string `json:"step"`
+	Via      string `json:"via"`
+	Evidence string `json:"evidence"`
+	Entry    string `json:"entry"`
+	Kind     string `json:"kind"`
+	Line     int    `json:"line"`
+}
+
+type asExplainNear struct {
+	Pattern  string `json:"pattern"`
+	Kind     string `json:"kind"`
+	Distance int    `json:"distance"`
+}
+
+func asViaRank(v string) int {
+	switch v {
+	case "literal":
+		return 3
+	case "closure", "script_ref", "closure_exec":
+		return 2
+	}
+	return 1
+}
+
+// asFindKeyValue —— 在 raw 里找 `"键": "值"`，返回值起始字节位（逐字相等才收）。
+// 只认字符串值；键名/值都是 JSON 字面形（原文里的 `\"` 不会被误当键引号）。
+func asFindKeyValue(raw []byte, key, want string) []int {
+	out := []int{}
+	kb := []byte(`"` + key + `"`)
+	isWS := func(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+	for off := 0; off < len(raw); {
+		i := bytes.Index(raw[off:], kb)
+		if i < 0 {
+			break
+		}
+		p := off + i + len(kb)
+		for p < len(raw) && isWS(raw[p]) {
+			p++
+		}
+		if p < len(raw) && raw[p] == ':' {
+			p++
+			for p < len(raw) && isWS(raw[p]) {
+				p++
+			}
+			if p < len(raw) && raw[p] == '"' {
+				q := p + 1
+				esc := false
+				for q < len(raw) {
+					if esc {
+						esc = false
+						q++
+						continue
+					}
+					if raw[q] == '\\' {
+						esc = true
+						q++
+						continue
+					}
+					if raw[q] == '"' {
+						break
+					}
+					q++
+				}
+				if q < len(raw) {
+					var s string
+					if err := json.Unmarshal(raw[p:q+1], &s); err == nil && s == want {
+						out = append(out, p)
+					}
+				}
+			}
+		}
+		off = off + i + len(kb)
+	}
+	return out
+}
+
+// asDeclLine —— 声明条目在原文里的行号（1 起）。第二个返回值 = 同值出现次数。
+// 出现次数 ≠ 1 ⇒ 行号 0（**不给**，✗ 猜一个）。
+func asDeclLine(raw []byte, pat string) (int, int) {
+	pos := asFindKeyValue(raw, "pattern", pat)
+	if len(pos) != 1 {
+		return 0, len(pos)
+	}
+	n := 1 + bytes.Count(raw[:pos[0]], []byte("\n"))
+	return n, 1
+}
+
+// asExplainWhy —— 单步 ⇒（via, 依据）。
+func asExplainWhy(el asJV, pat, kind, face string, line, samePat int) (string, string) {
+	loc := "affected-map.json（pattern 未定位 ⇒ 不给行号）"
+	if line > 0 {
+		loc = fmt.Sprintf("affected-map.json:%d", line)
+	} else if samePat > 1 {
+		loc = fmt.Sprintf("affected-map.json（pattern `%s` 重复 %d 处 ⇒ 不给行号）", pat, samePat)
+	}
+	src := fmt.Sprintf("pattern `%s` · kind=%s", pat, kind)
+	switch kind {
+	case "prefix":
+		src += " 前缀命中（✗ 非逐字相等）"
+	case "glob":
+		src += " glob 命中"
+	default:
+		src += " 逐字命中"
+	}
+	if face != "" {
+		src += " · 面 " + face
+	}
+	if el.kind != 'o' {
+		return "manual", "未注明" // 旧裸串形态：步名之外零依据 ⇒ 如实写「未注明」
+	}
+	viaS := ""
+	if v, ok := el.get("via"); ok {
+		viaS = v.pyStr()
+	}
+	rule := ""
+	if r, ok := el.get("via_rule"); ok && r.truthy() {
+		rule = r.pyStr()
+	}
+	if strings.HasPrefix(viaS, "closure_exec") || strings.Contains(rule, "closure_exec") {
+		if rule != "" {
+			return "closure_exec", fmt.Sprintf("%s（%s · 脚本→脚本一跳 · 源与目标都只认可执行位 · via_rule: %s）", loc, src, rule)
+		}
+		return "closure_exec", fmt.Sprintf("%s（%s · via=%s · 上游未注明：条目无 via_rule）", loc, src, viaS)
+	}
+	if strings.HasPrefix(viaS, "closure") || strings.Contains(rule, "closure") {
+		if rule != "" {
+			return "closure", fmt.Sprintf("%s（%s · 一跳继承 · via_rule: %s）", loc, src, rule)
+		}
+		return "closure", fmt.Sprintf("%s（%s · via=%s · 上游未注明：条目无 via_rule）", loc, src, viaS)
+	}
+	if strings.HasPrefix(viaS, "script_ref") || strings.Contains(rule, "script_ref") {
+		if rule != "" {
+			return "script_ref", fmt.Sprintf("%s（%s · 脚本→脚本一跳 · via_rule: %s）", loc, src, rule)
+		}
+		return "script_ref", fmt.Sprintf("%s（%s · via=%s · 上游未注明：条目无 via_rule）", loc, src, viaS)
+	}
+	if viaS == "direct" {
+		return "literal", fmt.Sprintf("%s（%s · via=direct）", loc, src)
+	}
+	if viaS == "" && rule == "" {
+		return "manual", "未注明"
+	}
+	if viaS == "" {
+		return "manual", fmt.Sprintf("%s（%s · 无 closure 标记 · via_rule: %s）", loc, src, rule)
+	}
+	return "manual", fmt.Sprintf("%s（%s · via=%s · 手工声明，无推导依据）", loc, src, viaS)
+}
+
+// asExplainRows —— 一个件的全部「步 · via · 依据」；同一步命中多条目 ⇒ via 取更硬的一格、
+// 依据并集（✗ 只留一条把另一条证据吞掉）。
+func asExplainRows(mp asJV, raw []byte, file string) ([]asExplainRow, []string, []string) {
+	rows := []asExplainRow{}
+	matched := []string{}
+	warns := []string{}
+	idx := map[string]int{}
+	entries, _ := mp.get("files")
+	if entries.kind != 'a' {
+		return rows, matched, warns
+	}
+	for _, e := range entries.arr {
+		if !asEntryMatches(e, file) {
+			continue
+		}
+		pat := ""
+		if p, ok := e.get("pattern"); ok {
+			pat = p.pyStr()
+		}
+		kind := "literal"
+		if k, ok := e.get("kind"); ok && k.pyStr() != "" {
+			kind = k.pyStr()
+		}
+		face := ""
+		if f, ok := e.get("face"); ok {
+			face = f.pyStr()
+		}
+		matched = append(matched, fmt.Sprintf("`%s`（%s）", pat, kind))
+		line, same := asDeclLine(raw, pat)
+		sv, ok := e.get("steps")
+		if !ok || sv.kind != 'a' {
+			continue
+		}
+		for _, el := range sv.arr {
+			name, why := asStepName(el)
+			if why != "" {
+				warns = append(warns, fmt.Sprintf("[警告] 条目「%s」的 steps 元素读不出步名（%s）⇒ 解释档跳过该元素（✗ 不编）", pat, why))
+				continue
+			}
+			via, ev := asExplainWhy(el, pat, kind, face, line, same)
+			if i, dup := idx[name]; dup {
+				r := &rows[i]
+				if asViaRank(via) > asViaRank(r.Via) {
+					r.Via = via
+				}
+				if !strings.Contains(r.Evidence, ev) {
+					r.Evidence += "；另命中：" + ev
+				}
+				continue
+			}
+			idx[name] = len(rows)
+			rows = append(rows, asExplainRow{File: file, Step: name, Via: via, Evidence: ev, Entry: pat, Kind: kind, Line: line})
+		}
+	}
+	return asExplainOrdered(mp, rows), matched, warns
+}
+
+// asExplainOrdered —— 按声明表 `faces` 的步序排（与正常档「受影响步集」同序）；未在 faces 里的排后面。
+func asExplainOrdered(mp asJV, rows []asExplainRow) []asExplainRow {
+	order := map[string]int{}
+	if faces, ok := mp.get("faces"); ok && faces.kind == 'o' {
+		i := 0
+		for _, f := range faces.obj {
+			if f.v.kind != 'a' {
+				continue
+			}
+			for _, n := range f.v.arr {
+				s := n.pyStr()
+				if _, dup := order[s]; !dup && s != "" {
+					order[s] = i
+					i++
+				}
+			}
+		}
+	}
+	pos := make([]int, len(rows))
+	for i := range pos {
+		pos[i] = i
+	}
+	sort.SliceStable(pos, func(a, b int) bool {
+		ra, rb := rows[pos[a]], rows[pos[b]]
+		oa, oka := order[ra.Step]
+		ob, okb := order[rb.Step]
+		switch {
+		case oka && okb && oa != ob:
+			return oa < ob
+		case oka != okb:
+			return oka
+		}
+		return pos[a] < pos[b]
+	})
+	out := make([]asExplainRow, len(rows))
+	for i, j := range pos {
+		out[i] = rows[j]
+	}
+	return out
+}
+
+// asNearestPatterns —— 件不在册时给最接近的 n 个声明条目（编辑距离，逐字去重）。
+func asNearestPatterns(mp asJV, file string, n int) []asExplainNear {
+	entries, _ := mp.get("files")
+	if entries.kind != 'a' {
+		return nil
+	}
+	target := strings.TrimPrefix(file, "./")
+	type cand struct {
+		p, k string
+		d    int
+	}
+	seen := map[string]bool{}
+	cands := []cand{}
+	for _, e := range entries.arr {
+		p, ok := e.get("pattern")
+		if !ok {
+			continue
+		}
+		pat := p.pyStr()
+		if pat == "" || seen[pat] {
+			continue
+		}
+		seen[pat] = true
+		k := "literal"
+		if kv, ok := e.get("kind"); ok && kv.pyStr() != "" {
+			k = kv.pyStr()
+		}
+		base := strings.TrimSuffix(pat, "/**")
+		cands = append(cands, cand{pat, k, asLevenshtein(target, base)})
+	}
+	sort.SliceStable(cands, func(a, b int) bool {
+		if cands[a].d != cands[b].d {
+			return cands[a].d < cands[b].d
+		}
+		return cands[a].p < cands[b].p
+	})
+	if len(cands) > n {
+		cands = cands[:n]
+	}
+	out := make([]asExplainNear, 0, len(cands))
+	for _, c := range cands {
+		out = append(out, asExplainNear{Pattern: c.p, Kind: c.k, Distance: c.d})
+	}
+	return out
+}
+
+func asLevenshtein(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	if len(ra) == 0 {
+		return len(rb)
+	}
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := 0; j <= len(rb); j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			m := prev[j] + 1
+			if cur[j-1]+1 < m {
+				m = cur[j-1] + 1
+			}
+			if prev[j-1]+cost < m {
+				m = prev[j-1] + cost
+			}
+			cur[j] = m
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
+}
+
+// asDefaultMapPath —— 从当前目录向上找 `scripts/gates/affected-map.json`（只读，✗ 不猜仓外根）。
+func asDefaultMapPath() string {
+	const rel = "scripts/gates/affected-map.json"
+	dir, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	for {
+		p := dir + string(os.PathSeparator) + rel
+		if asIsFile(p) {
+			return p
+		}
+		i := strings.LastIndexAny(dir, string(os.PathSeparator))
+		if i <= 0 {
+			return ""
+		}
+		dir = dir[:i]
+	}
+}
+
+func asReadChangedList(path string) ([]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, x := range strings.SplitAfter(string(b), "\n") {
+		t := strings.TrimFunc(x, unicode.IsSpace)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// asExplainRun —— `--explain` 入口（只读）。三态：0 正常 / 1 件不在册 / 8 声明表读不到。
+func asExplainRun(stdout, stderr io.Writer, ns *asNS) int {
+	files := append([]string{}, ns.files...)
+	if len(files) == 0 && ns.changed != "" {
+		xs, err := asReadChangedList(ns.changed)
+		if err != nil {
+			fmt.Fprintf(stderr, "[不给结论] 改动件清单读不到：%s（%v）⇒ rc=8\n", ns.changed, err)
+			return 8
+		}
+		files = xs
+	}
+	if len(files) == 0 {
+		fmt.Fprintln(stderr, "用法：affected-steps.py --explain <件> [<件>…] [--map <声明表.json>] [--changed <件>]")
+		return 2
+	}
+	mpPath := ns.mp
+	if mpPath == "" {
+		mpPath = ns.decl
+	}
+	if mpPath == "" {
+		mpPath = asDefaultMapPath()
+	}
+	if mpPath == "" {
+		fmt.Fprintln(stderr, "[不给结论] 声明表读不到：从当前目录向上找不到 scripts/gates/affected-map.json ⇒ rc=8")
+		return 8
+	}
+	raw, err := os.ReadFile(mpPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "[不给结论] 声明表读不到：%s（%v）⇒ rc=8\n", mpPath, err)
+		return 8
+	}
+	mp, err := asLoad(mpPath)
+	if err != nil || mp.kind != 'o' {
+		fmt.Fprintf(stderr, "[不给结论] 声明表读不到/解析失败：%s ⇒ rc=8\n", mpPath)
+		return 8
+	}
+	fp, _ := mp.get("input_fingerprint")
+	head, _ := mp.get("source_head")
+	entries, _ := mp.get("files")
+	nEntries := 0
+	if entries.kind == 'a' {
+		nEntries = len(entries.arr)
+	}
+	fpS := fp.pyStr()
+	if r := []rune(fpS); len(r) > 12 {
+		fpS = string(r[:12]) + "…"
+	}
+	headS := head.pyStr()
+	if r := []rune(headS); len(r) > 16 {
+		headS = string(r[:16])
+	}
+	if !fp.truthy() || !head.truthy() {
+		fmt.Fprintln(stderr, "[警告] 声明表无指纹/无基线（缺 input_fingerprint 或 source_head）⇒ 解释档只解释「现有声明」，不代表本趟输入基线可用")
+	}
+
+	lines := []string{}
+	rowsAll := []asExplainRow{}
+	undeclared := []string{}
+	nearestAll := []asExplainNear{}
+	rc := 0
+	lines = append(lines, "── 受影响面解释（只读 · 不跑步 · 不写件 · 不改棘轮）──")
+	lines = append(lines, fmt.Sprintf("声明表 %s（条目 %d 条 · 指纹 %s · 来源 %s）", mpPath, nEntries, fpS, headS))
+	lines = append(lines, "形状：步 · via · 依据（literal=本件被 pattern 直接命中 · closure=经 closure:1 一跳继承 · manual=无机器依据）")
+	for _, f := range files {
+		f = strings.TrimPrefix(strings.TrimSpace(f), "./")
+		rows, matched, warns := asExplainRows(mp, raw, f)
+		lines = append(lines, "")
+		lines = append(lines, "件 "+f)
+		if len(matched) == 0 {
+			undeclared = append(undeclared, f)
+			if rc == 0 {
+				rc = 1
+			}
+			near := asNearestPatterns(mp, f, 3)
+			nearestAll = append(nearestAll, near...)
+			lines = append(lines, "   [不在册] 本件不命中声明表任何条目 ⇒ 「件 → 步」没有依据可给（✗ 不编）")
+			lines = append(lines, "   注：正常档对未声明件的口径是「默认每轮都跑 ⇒ 按全量」；解释档不复制该口径，只如实报「没依据」。")
+			if len(near) > 0 {
+				lines = append(lines, fmt.Sprintf("   最接近的 %d 个声明条目（编辑距离）：", len(near)))
+				for _, n := range near {
+					lines = append(lines, fmt.Sprintf("      · `%s`（%s · 距离 %d）", n.Pattern, n.Kind, n.Distance))
+				}
+			}
+			continue
+		}
+		for _, w := range warns {
+			lines = append(lines, "   "+w)
+		}
+		nL, nC, nM := 0, 0, 0
+		for _, r := range rows {
+			lines = append(lines, fmt.Sprintf("   %s · %s · %s", r.Step, r.Via, r.Evidence))
+			switch r.Via {
+			case "literal":
+				nL++
+			case "closure":
+				nC++
+			default:
+				nM++
+			}
+		}
+		lines = append(lines, fmt.Sprintf("   汇总：%d 步（literal %d · closure %d · manual %d）· 命中条目 %d 条：%s",
+			len(rows), nL, nC, nM, len(matched), strings.Join(matched, " · ")))
+		rowsAll = append(rowsAll, rows...)
+	}
+	lines = append(lines, "")
+	if rc == 0 {
+		lines = append(lines, fmt.Sprintf("⇒ rc=0（件 %d 件全部在册，逐条依据见上）", len(files)))
+	} else {
+		lines = append(lines, fmt.Sprintf("⇒ rc=1（不在册 %d 件：%s）", len(undeclared), strings.Join(undeclared, " · ")))
+	}
+
+	if ns.asJSON {
+		doc := struct {
+			Schema     string          `json:"schema"`
+			Kind       string          `json:"kind"`
+			Rc         int             `json:"rc"`
+			Map        string          `json:"map"`
+			Entries    int             `json:"entries"`
+			Rows       []asExplainRow  `json:"rows"`
+			Undeclared []string        `json:"undeclared"`
+			Nearest    []asExplainNear `json:"nearest"`
+		}{"zerg/v1", "AffectedExplain", rc, mpPath, nEntries, rowsAll, undeclared, nearestAll}
+		if doc.Rows == nil {
+			doc.Rows = []asExplainRow{}
+		}
+		if doc.Undeclared == nil {
+			doc.Undeclared = []string{}
+		}
+		if doc.Nearest == nil {
+			doc.Nearest = []asExplainNear{}
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", " ")
+		_ = enc.Encode(doc)
+		return rc
+	}
+	for _, x := range lines {
+		fmt.Fprintln(stdout, x)
+	}
+	return rc
 }
 
 func asAnyContains(lines []string, sub string) bool {

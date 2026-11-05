@@ -174,16 +174,42 @@ func rucByPath(items []map[string]string) map[string]map[string]string {
 	return m
 }
 
+// rucRawByPath —— 机器面**原文**的逐行视图（`map[string]any`）。
+//
+// 为什么另起一份：`rucRun` 解进 `map[string]string` 会把 JSON `null` 抹成 `""`，
+// 于是「键在而值 null」与「值是空串」在那一份上**同形**、判不了。本函数保留原样值（null ⇒ nil）。
+func rucRawByPath(t *testing.T, out string) map[string]map[string]any {
+	t.Helper()
+	var env struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("`--json` 不是合法包封：%v（%s）", err, out)
+	}
+	m := make(map[string]map[string]any, len(env.Items))
+	for _, it := range env.Items {
+		p, _ := it["path"].(string)
+		m[p] = it
+	}
+	return m
+}
+
 // TestRepoUncommitted_ClassifyBySourceAndMtime —— 四档来源 + 副产物 + 分桶（含「读不到」档）。
 func TestRepoUncommitted_ClassifyBySourceAndMtime(t *testing.T) {
 	root, _ := rucFixture(t)
-	rc, _, errb, items, _ := rucRun(t, root, true, repoUncommittedFields, "--root", root, "--since", "2h", "--me", "DEV-9001")
+	rc, out, errb, items, _ := rucRun(t, root, true, repoUncommittedFields, "--root", root, "--since", "2h", "--me", "DEV-9001")
 	if rc != 0 {
 		t.Fatalf("读到就退 0（有没有未提交件都是读数，不是错）；得到 %d · stderr=%s", rc, errb)
 	}
 	got := rucByPath(items)
 	if len(items) != 5 {
 		t.Fatalf("应 5 件未提交，得到 %d：%v", len(items), items)
+	}
+	// 键集口径：每行键集**恒等于请求字段集**（`repoUncommittedFields`）——
+	// 缺值行（读不到 mtime / 没有审计行 / 无提案）也要带键，✗ 键集随数据行变。
+	raw := rucRawByPath(t, out)
+	for p, row := range raw {
+		assertSelectedKeyset(t, "items[path="+p+"]", row, repoUncommittedFields)
 	}
 
 	// ① 本笔：审计末行 10 分钟前（不是 30 小时前那条）+ --me 命中
@@ -251,8 +277,15 @@ func TestRepoUncommitted_ClassifyBySourceAndMtime(t *testing.T) {
 		if r["mtime"] != "（读不到）" {
 			t.Errorf("legacy.md mtime = %q（要逐字「（读不到）」）", r["mtime"])
 		}
-		if _, has := r["age_min"]; has {
-			t.Errorf("legacy.md 不该有 age_min（缺值整键略去，不许落 0）：%v", r)
+		// 新口径：age_min 键**在**、值裸 `null`（读不到 ⇒「没有」，✗ 落 0 冒充「刚改过」）。
+		row, ok := raw["legacy.md"]
+		if !ok {
+			t.Fatalf("机器面原文缺 legacy.md 行：%v", raw)
+		}
+		if v, has := row["age_min"]; !has {
+			t.Errorf("legacy.md 缺 age_min 键（键集必须等于请求字段集 —— 缺值行也要带键）：%v", row)
+		} else if v != nil {
+			t.Errorf("legacy.md age_min = %#v（读不到 mtime ⇒ 裸 null，✗ 0 ✗ 空串）：%v", v, row)
 		}
 	}
 }

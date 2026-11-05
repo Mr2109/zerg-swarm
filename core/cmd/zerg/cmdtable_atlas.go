@@ -21,7 +21,7 @@ func cmdtable_atlas() []*command {
 			usage:   "zerg atlas dead [--stage <阶段>] [--profile <覆盖件>] [--base <修订>] [--cmd <命令>] [--json <字段>]",
 			arity:   "none",
 			args:    []string{"（不收位置参数：阶段走 --stage，默认 sources）"},
-			fields:  []string{"schema", "stage", "stats", "items"},
+			fields:  []string{"schema", "stage", "stats", "items", "problems"},
 			run:     cmdAtlasDead,
 		},
 		{

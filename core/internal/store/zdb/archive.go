@@ -15,6 +15,22 @@ import (
 //
 //	① **✗ 不用范围 `DELETE` 做保留** —— 删大量行是 `O(rows × indexes)`、留 free page、碎片化文件；
 //	   唯一例外 = 幂等表**行级** `DELETE FROM idempotency_keys WHERE expires_at < now`（走 idx_idem_expires）。
+//	   ★ 限定域例外（2026-11-04 拍板 · 只此一表）：`fleet_logs` **单表**允许按 `id` 水位分批的**范围 `DELETE`** 做保留 ——
+//	     手法 = 先取到期集 `MAX(id)` 作本轮水位、再按 `id > ? AND id <= ? AND <到期谓词>` **单批 2 万行**删，单轮批数封顶 500；
+//	     幂等可重跑（到期集空 ⇒ 0 行、不开事务）· **不自动 `VACUUM`**（空闲页留给后续写入复用）· 首周先干跑观察
+//	     （**代码缺省是干跑** —— 只报「本应删 N 行」、一行不动，首周观察；要真删必须显式 `ZERG_FLEET_LOGS_RETENTION=on`，等价写法 `ZERG_FLEET_LOGS_RETENTION_DRY_RUN=0`）· 另有一道整只关掉的总闸 `ZERG_FLEET_LOGS_RETENTION=off`；
+//	     保留轴 = `ERROR`/`WARN` 90 天、其余 30 天（判「哪一天」用 `COALESCE(NULLIF(received_at,''), ts)`，形状不符的行永不删）；
+//	     保险丝 = 活数据 > 1.5 GB ⇒ 删到 ≤ 1.2 GB，但 **7 天保底**（7 天内任何级别都不删）。
+//	     ✗ 不外推到任何其它表、✗ 不构成对 ① 的放宽（上一条「唯一例外」仍只管幂等表）。实现见
+//	     `core/internal/api/fleet_logs_retention.go`。
+//	   ★ 为何本库成立（2026-11-04 实测 · 逐条对上 ① 的三个反对理由）：
+//	     a.「留 free page / 碎片化文件」对本库不成立 —— 第 ③ 条自己写明 `auto_vacuum=0` 下 `DROP TABLE` **同样不还盘**
+//	       （实测 12517376 B → 12517376 B）⇒ 分表 `DROP` 与范围 `DELETE` 在「文件不缩」这一点上完全等价，差别只在锁粒度；
+//	     b.「`O(rows × indexes)`」是真的，但已实测可接受 —— 423 MB 副本上一轮删 **891,608 行 / 45 批 / 5.2 秒**（含 4 条索引，
+//	       单事务持锁 < 120 ms）；即便积压到 100 万行，一次回填也就 ~6 秒；
+//	     c. 本库**规模封顶**：30 天稳态 ≈ 554 MB（年增 ≈ 6.7 GB 里 99.73% 是心跳自述噪声，治本是客户端停发 INFO、另单）；
+//	       而分表路要接本表 9 列 + `UNIQUE(machine,event_id)`、query/trace/errors/stats 四条查询面全改跨窗 `UNION ALL`
+//	       ⇒ 为一个该被关掉的噪声源改存储层，投入产出倒挂。
 //	② 归档 = **按时间分表 ＋ 到期 `DROP TABLE IF EXISTS`**（毫秒级、O(1)）；表名逐字 `<域>_<表>_<YYYYMM>`
 //	   （时间窗**写进表名** · ✗ 不靠 `WHERE`）；滚动 = 跨窗**建下窗表**（`CREATE TABLE IF NOT EXISTS` 照模板 ＋ 同名索引）。
 //	③ ★★ **空间回收：`DROP TABLE` ≠ 还盘** —— 官方逐字：`DROP TABLE` 只把该表与其索引的页挂进 freelist，

@@ -329,3 +329,97 @@ func TestGcrPageCommitVerdictNarrow(t *testing.T) {
 		t.Fatalf("正控：页内 commit == HEAD ⇒ 应绿；实得 msg=%q blk=%v", msg, blk)
 	}
 }
+
+// TestGcrStageOnOpenFace —— 待落档的**成对负控**（`GAP-20261027-05` 判据侧）。
+//
+// 正控：源码面未收口 + 两页都落后 ⇒ 两件都进 `dist/pending-docs/`，**正式面 0 字节被改**。
+// 负控①：源码面已收口（无 `+dirty`）⇒ 一件都不落（该 `--emit` 落正式面）。
+// 负控②：红里有「缺产物」这种待落解释不了的一条 ⇒ 一件都不落（✗ 拿待落当豁免档）。
+// 负控③：判不了（blk）⇒ 待落档不启用（✗ 拿待落盖住 rc=2）。
+func TestGcrStageOnOpenFace(t *testing.T) {
+	newRoot := func(t *testing.T) (string, *gcrPages) {
+		t.Helper()
+		root := t.TempDir()
+		for _, rel := range []string{gcrZHRel, gcrENRel} {
+			p := gcrPyJoin(root, rel)
+			if err := os.MkdirAll(gcrPyDirname(p), 0o777); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("---\ntitle: x\n---\n\n# 旧页\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d := &gcrData{
+			sourceFace: gcrFace{sha: "c0ffee", dirtySuffix: true},
+			liveIdent:  gcrIdent{commit: "c0ffee+dirty", line: "zerg 2.5.16 c0ffee+dirty"},
+		}
+		return root, &gcrPages{
+			zh:   "---\ntitle: x\n---\n\n# 新页 zh\n",
+			en:   "---\ntitle: x\n---\n\n# 新页 en\n",
+			data: d,
+		}
+	}
+	driftErrs := func() []string {
+		return []string{"面指纹不符：面 `zh`（参照 aaaaaaa · 现算 bbbbbbb）—— 逐行点名（最多 10 行）：",
+			"面指纹不符：面 `en`（参照 aaaaaaa · 现算 bbbbbbb）—— 逐行点名（最多 10 行）："}
+	}
+	// 正控
+	root, pages := newRoot(t)
+	docs, why := gcrStageOnOpenFace(root, pages, nil, driftErrs(), false)
+	if why != "" || len(docs) != 2 {
+		t.Fatalf("正控：未收口 + 两页落后 ⇒ 应落 2 件暂存面；实得 docs=%d why=%q", len(docs), why)
+	}
+	for _, doc := range docs {
+		body := gcrReadOr(gcrPyJoin(root, doc.pending))
+		if !strings.Contains(body, "> pending：`true`") {
+			t.Fatalf("暂存面 %s 缺 pending 抬头", doc.pending)
+		}
+		if !strings.Contains(body, "# 新页") {
+			t.Fatalf("暂存面 %s 不是现读渲染（拿错了应然内容）", doc.pending)
+		}
+		if doc.lines != len(gcrPySplitlines(body)) || doc.bytes != len([]byte(body)) {
+			t.Fatalf("暂存面 %s 读数不符：报 %d 字节 / %d 行（实得 %d / %d）",
+				doc.pending, doc.bytes, doc.lines, len([]byte(body)), len(gcrPySplitlines(body)))
+		}
+	}
+	// ★ 正式面 0 字节被改
+	for _, rel := range []string{gcrZHRel, gcrENRel} {
+		if got := gcrReadOr(gcrPyJoin(root, rel)); got != "---\ntitle: x\n---\n\n# 旧页\n" {
+			t.Fatalf("正式面 %s 被写了（%q）—— 待落档只许写暂存面", rel, got)
+		}
+	}
+	// 负控①：源码面已收口
+	root2, pages2 := newRoot(t)
+	pages2.data.sourceFace.dirtySuffix = false
+	if docs, why := gcrStageOnOpenFace(root2, pages2, nil, driftErrs(), false); len(docs) != 0 || why == "" {
+		t.Fatalf("负控①：源码面已收口 ⇒ 一件都不许落；实得 docs=%d why=%q", len(docs), why)
+	}
+	// 负控②：红里有待落解释不了的一条
+	root3, pages3 := newRoot(t)
+	errs3 := append(driftErrs(), "缺产物：docs/zh/参考-命令行.md（本版按 --emit 生成过吗）")
+	if docs, why := gcrStageOnOpenFace(root3, pages3, nil, errs3, false); len(docs) != 0 || why == "" {
+		t.Fatalf("负控②：有解释不了的红 ⇒ 一件都不许落；实得 docs=%d why=%q", len(docs), why)
+	}
+	if got := gcrReadOr(gcrPyJoin(root3, gcrPendingRel("zh"))); got != "" {
+		t.Fatalf("负控②：既然拒了，暂存面也不许留件；实得 %q", got)
+	}
+	// 负控③：判不了（blk）⇒ 待落档不启用
+	root4, pages4 := newRoot(t)
+	if docs, why := gcrStageOnOpenFace(root4, pages4, nil, driftErrs(), true); len(docs) != 0 || why == "" {
+		t.Fatalf("负控③：rc=2 那一态 ⇒ 待落档不许启用；实得 docs=%d why=%q", len(docs), why)
+	}
+}
+
+func TestGcrPendingRelOf(t *testing.T) {
+	cases := map[string]string{
+		gcrZHRel:                    "dist/pending-docs/参考-命令行.zh-CN.md",
+		gcrENRel:                    "dist/pending-docs/参考-命令行.en.md",
+		"publish/docs/CLI.zh-CN.md": "dist/pending-docs/CLI.zh-CN.md",
+		"publish/docs/CLI.en.md":    "dist/pending-docs/CLI.en.md",
+	}
+	for rel, want := range cases {
+		if got := gcrPendingRelOf(rel); got != want {
+			t.Fatalf("gcrPendingRelOf(%q) = %q · want %q", rel, got, want)
+		}
+	}
+}

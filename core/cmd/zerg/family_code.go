@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -80,6 +81,93 @@ const codeFindRowCap = 200
 
 // codeFindMaxFileBytes —— 单件超过这么大的不进扫描面（件不是码/会拖慢），并如实报出跳过数。
 const codeFindMaxFileBytes = 2 << 20
+
+// codeFindSkip —— 一件**没进扫描面**的超阈值件（人面判词 与 机器面 `meta.skipped[]` 的**同一条真源**）。
+//
+// 病（5026+ 次真实调用现读 · 2026-11-04）：>2MB 的件过去只累一个计数，人面缩成
+// 「· 跳过 >2MB 的件 1 个」、机器面**一个键都不落**，零命中时照退 1「这不是错，是「没有」」——
+// 件压根没读，却被说成「没有」。对 `--path <4.5MB 单件>` 这一跑就是**纯假阴**（扫了 0 件 · 退 1）。
+//
+// 口径：跳过 ≠ 没有。凡有件没搜 ⇒ 判词逐件点名（件名 + 字节 + 阈值 + 「未搜」）、
+// 机器面落 `meta.skipped[]`、零命中那一档退 **8（不给结论）**（✗ 不许再用 1 装「没有」）。
+type codeFindSkip struct {
+	Path string // 判词用件名：仓内件给仓相对路径，仓外件给原绝对路径
+	Size int64
+}
+
+// codeFindSkipVerdictCap —— 人面判词最多**逐件**列多少个（其余的折成一句「另有 N 个」，✗ 不静默）。
+const codeFindSkipVerdictCap = 10
+
+// codeFindVerdictPath —— 判词里的件名（仓内 ⇒ 仓相对 · 仓外 ⇒ 原绝对路径；✗ 拼成 `../../…`）。
+func codeFindVerdictPath(root, p string) string {
+	if pathWithinDir(root, p) {
+		if rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(p)); err == nil {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(filepath.Clean(p))
+}
+
+// codeFindSkipVerdicts —— 每个超阈值件一行明确判词：**件名 + 大小 + 阈值 + 「未搜」**。
+//
+// 为什么必须在结果之前就写：读表的人只看「命中 0 条」时，与「真的没有」是**同一个形状**——
+// 这一行就是两者之间唯一的区分面（本命令最贵的病）。
+func codeFindSkipVerdicts(stderr io.Writer, skipped []codeFindSkip) {
+	if len(skipped) == 0 {
+		return
+	}
+	show := len(skipped)
+	if show > codeFindSkipVerdictCap {
+		show = codeFindSkipVerdictCap
+	}
+	for _, s := range skipped[:show] {
+		fmt.Fprintf(stderr,
+			"%s: ⚠ 未搜（超阈值）：%s · %d 字节 > 阈值 %d 字节 —— 这一件**没扫**，别把它的「没有」当结论\n",
+			progName, s.Path, s.Size, int64(codeFindMaxFileBytes))
+	}
+	if len(skipped) > show {
+		fmt.Fprintf(stderr,
+			"%s: ⚠ 另有 %d 个超阈值件同样未搜（判词只逐件列前 %d 个 · 完整清单见 --json 的 meta.skipped[]）\n",
+			progName, len(skipped)-show, show)
+	}
+}
+
+// codeFindAddSkippedMeta —— `--json` 那一态把**完整**跳过清单落 `meta.skipped[]`。
+//
+// 只在真有跳过时落键（缺席 ≠ 空数组：没有跳过这一格就不存在 ⇒ 旧输出逐字节不变）。
+func codeFindAddSkippedMeta(inv *invocation, skipped []codeFindSkip) {
+	if inv == nil || !inv.jsonGiven || len(skipped) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("[")
+	for i, s := range skipped {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		// 三键与判词同源：path 同 codeFindVerdictPath · size 同 info.Size() · limit 同阈值常量。
+		fmt.Fprintf(&b, `{"path":%s,"size":%d,"limit":%d}`, jstr(s.Path), s.Size, int64(codeFindMaxFileBytes))
+	}
+	b.WriteString("]")
+	inv.metaAddJSON("skipped", b.String())
+}
+
+// codeFindZeroHitRC —— 零命中那一档的**退码判据**（两档汇总共用**唯一**出口）：
+//
+//	· 一件都没跳过 ⇒ 退 1「这不是错，是「没有」」（人面/机器面逐字同改前）；
+//	· 有件**没搜**   ⇒ 退 8「不给结论」—— 扫描面不全时，零命中**不是**结论。
+func codeFindZeroHitRC(inv *invocation, stderr io.Writer, skipped []codeFindSkip) int {
+	if len(skipped) > 0 {
+		inv.setErr("blocked", "big_file_skipped", "超阈值件未搜")
+		fmt.Fprintf(stderr,
+			"%s: ⇒ 这一跑有 %d 件**没搜**（>%dMB，见上面判词）—— 零命中**不是结论**（不给结论 · 退码 8）；完整清单：--json 的 meta.skipped[]\n",
+			progName, len(skipped), codeFindMaxFileBytes>>20)
+		return exitBlocked
+	}
+	inv.setErr("failed", "no_match", "零命中")
+	fmt.Fprintf(stderr, "%s: 零命中 —— 这不是错，是「没有」（退码 1）；要当错用得自己判\n", progName)
+	return exitFail
+}
 
 // pathWithinDir —— 出仓判据按**路径段**判（不用 `strings.HasPrefix`：字符串前缀会把
 // `…/模型类/Zerg-内部文档` 当成 `…/模型类/Zerg` 的「仓内」—— 那正是 `W-03` 现读的病根）。
@@ -199,19 +287,63 @@ func codeFindUsage() string {
 }
 
 func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
-	if len(inv.args) == 0 || strings.TrimSpace(inv.args[0]) == "" {
+	// ★ 2026-11-04（本枚）：`--pat <正则>` 可给**多次** —— 与位置正则**隐式 OR**（任一命中即命中）。
+	//
+	// 病（5037 次真实调用的现读）：对话面写 `code find 'a\|b'` / `'a|b'` 这一形时，`|` 会在
+	// 命令面/外壳被当成管道 ⇒ **88 次纯假阳性**（占所有 rc=2 的 36%）。交替不必靠 `|`：一条
+	// 正则一枚 `--pat`，语义是 OR，且每一枚都照旧走下面的 `\|` 判据与逐枚编译校验。
+	//
+	// 旧用法（只给位置正则）路径**逐字节不变**：`pats` 只有一枚时 `matchPat == pat`，
+	// 下面每一处用的仍是同一个串 ⇒ 命中面/退码/输出一个字不动。
+	pats := []string{}
+	if len(inv.args) > 0 && strings.TrimSpace(inv.args[0]) != "" {
+		pats = append(pats, inv.args[0])
+	}
+	// 名字在 `main.go` 的 `valueFlagName` 里登记（值旗标 · 重复给 ⇒ 逐枚都收）。
+	pats = append(pats, inv.flagVals("--pat")...)
+	// 空串那几枚不算数（`--pat ''` 不是「匹配万物」—— 那是正则面最贵的假阳）。
+	kept := make([]string, 0, len(pats))
+	for _, p := range pats {
+		if strings.TrimSpace(p) != "" {
+			kept = append(kept, p)
+		}
+	}
+	pats = kept
+	if len(pats) == 0 {
 		inv.setErr("usage", "missing_pattern", "缺正则")
 		fmt.Fprintf(stderr, "%s: `code find` 要给正则（例：zerg code find 'func cmdGate' --path core/cmd/zerg）\n", progName)
 		fmt.Fprintf(stderr, "用法：%s\n", codeFindUsage())
 		return exitUsage
 	}
-	pat := inv.args[0]
+	pat := pats[0]
+	// 多枚 ⇒ 合成 `(?:p1)|(?:p2)`（RE2 非捕获组）；单枚 ⇒ `matchPat` 就是原串（逐字同改前）。
+	matchPat := pat
+	if len(pats) > 1 {
+		parts := make([]string, 0, len(pats))
+		for _, p := range pats {
+			parts = append(parts, "(?:"+p+")")
+		}
+		matchPat = strings.Join(parts, "|")
+	}
 	re, err := regexp.Compile(pat)
 	if err != nil {
 		inv.setErr("usage", "bad_regex", "正则编译不过")
 		fmt.Fprintf(stderr, "%s: 正则编译不过：%v\n", progName, err)
 		fmt.Fprintf(stderr, "下一步：换一个正则（例：把 `a(` 写成 `a\\(`）\n")
 		return exitUsage
+	}
+	// 多枚时：其余每一枚也**逐枚**编译 —— 错误要点名是哪一枚（多枚只回一句「编译不过」等于没说）。
+	if len(pats) > 1 {
+		for _, p := range pats[1:] {
+			if _, perr := regexp.Compile(p); perr != nil {
+				inv.setErr("usage", "bad_regex", "正则编译不过")
+				fmt.Fprintf(stderr, "%s: 正则编译不过（--pat %q）：%v\n", progName, p, perr)
+				fmt.Fprintf(stderr, "下一步：换一个正则（例：把 `a(` 写成 `a\\(`）\n")
+				return exitUsage
+			}
+		}
+		// 逐枚都合法 ⇒ 合成串不会失败（非捕获组只做分组，不改语义）。
+		re, _ = regexp.Compile(matchPat)
 	}
 	// ★ 缺口 `GAP-20261008-01`（本枚 · P1）：**`\|` 交替形态 ⇒ 显式出声拒绝**（fail-closed）。
 	//
@@ -224,10 +356,14 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	//   自动改写 = 静默改语义（找字面竖线的人从此拿到假阴的另一面）✗。两方言对同一串有**两种**读法
 	//   ⇒ 按本仓「歧义输入 ⇒ fail-closed、✗ 不猜」的口径：**判在扫之前（零副作用）**、逐字点名 +
 	//   给可行替身，退 `usage`=2（✗ 不许再退 1 装作「没有」——那正是本缺口的病）。
-	if codeFindBackslashPipe(pat) {
+	// 逐枚判（多枚时点名**是哪一枚**写成了 `\\|`；单枚时输出与改前逐字相同）。
+	for _, p := range pats {
+		if !codeFindBackslashPipe(p) {
+			continue
+		}
 		inv.setErr("usage", "backslash_pipe_not_alternation", "`\\|` 是字面竖线、不是交替（RE2 方言）")
 		fmt.Fprintf(stderr, "%s: 模式里的 `\\|` **不是交替** —— 本命令走 **RE2（Go regexp）** 方言：\n", progName)
-		fmt.Fprintf(stderr, "  `\\|` 是**字面竖线**（= `\\x7c`），所以 %q 只会去找「A|B」这种字面串 ⇒ 必然零命中。\n", pat)
+		fmt.Fprintf(stderr, "  `\\|` 是**字面竖线**（= `\\x7c`），所以 %q 只会去找「A|B」这种字面串 ⇒ 必然零命中。\n", p)
 		fmt.Fprintf(stderr, "  · 要**交替**用**裸** `|`：A|B（例：publish/install\\.sh|gateway/install\\.sh）\n")
 		fmt.Fprintf(stderr, "  · 要**字面竖线**用 `[|]` 或 `\\x7c`\n")
 		fmt.Fprintf(stderr, "⇒ 退码 2（这不是「没有命中」，是模式写法不合法）\n")
@@ -238,7 +374,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	// 不给这一枚 ⇒ `re` 逐字同改前（默认档命中面/退码/输出一个字节不动）。
 	ignoreCase := inv.hasFlag("--ignore-case")
 	if ignoreCase {
-		re, _ = regexp.Compile("(?i)" + pat)
+		re, _ = regexp.Compile("(?i)" + matchPat)
 	}
 	root := codeRepoRoot()
 	if root == "" {
@@ -334,7 +470,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	// 全局布尔）过去被**静默吞** —— 同一个命令上因此并存两套命运（`--max` 会被点名退 2、
 	// `--all` 却一声不响），这正是缺口 `GAP-20260927-16`。现按 dispatch 那条「未知旗标 2」的
 	// **同一形状**归一：rc=2 + 逐字点名。判在扫之前 ⇒ 零副作用。
-	if bad := foreignFlag(inv, "--path", "--glob", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout"); bad != "" {
+	if bad := foreignFlag(inv, "--path", "--glob", "--pat", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout"); bad != "" {
 		fmt.Fprintf(stderr, "%s: 未知旗标 %q\n", progName, bad)
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		return exitUsage
@@ -442,6 +578,8 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	fileHits := map[string]int{}
 	filesOrder := []string{}
 	hits, scanned, skippedBig := 0, 0, 0
+	// 跳过的件逐件记账（判词与 `meta.skipped[]` 都从这里出 —— ✗ 不另算第二份）。
+	skipped := []codeFindSkip{}
 	// ★ 缺口 `GAP-20260927-250`（本枚）：已**列**进一页的命中数（上下文档里「一页行数」≠「命中数」，
 	//   截断自报必须以「命中」为分母）。默认档 `emittedMatches == len(rows)` ⇒ 与改前逐字节同。
 	emittedMatches := 0
@@ -477,6 +615,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		if info.Size() > codeFindMaxFileBytes {
 			skippedBig++
+			skipped = append(skipped, codeFindSkip{Path: codeFindVerdictPath(root, p), Size: info.Size()})
 			return nil
 		}
 		b, rerr := os.ReadFile(p)
@@ -615,10 +754,11 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, " · 跳过 >%dMB 的件 %d 个", codeFindMaxFileBytes>>20, skippedBig)
 		}
 		fmt.Fprintln(stderr)
+		// 判词先于结果写：跳过 ≠ 没有（机器面同一份清单 ⇐ 同一真源）。
+		codeFindAddSkippedMeta(inv, skipped)
+		codeFindSkipVerdicts(stderr, skipped)
 		if hits == 0 {
-			inv.setErr("failed", "no_match", "零命中")
-			fmt.Fprintf(stderr, "%s: 零命中 —— 这不是错，是「没有」（退码 1）；要当错用得自己判\n", progName)
-			return exitFail
+			return codeFindZeroHitRC(inv, stderr, skipped)
 		}
 		if cut {
 			inv.markTruncated()
@@ -653,10 +793,11 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, " · 跳过 >%dMB 的件 %d 个", codeFindMaxFileBytes>>20, skippedBig)
 	}
 	fmt.Fprintln(stderr)
+	// 判词先于结果写：跳过 ≠ 没有（机器面同一份清单 ⇐ 同一真源）。
+	codeFindAddSkippedMeta(inv, skipped)
+	codeFindSkipVerdicts(stderr, skipped)
 	if hits == 0 {
-		inv.setErr("failed", "no_match", "零命中")
-		fmt.Fprintf(stderr, "%s: 零命中 —— 这不是错，是「没有」（退码 1）；要当错用得自己判\n", progName)
-		return exitFail
+		return codeFindZeroHitRC(inv, stderr, skipped)
 	}
 	// ★ 截断**自报**（缺口 `GAP-20260927-273` · 2026-09-27）。
 	//
@@ -1919,4 +2060,524 @@ func cmdCodeAuditReadings(inv *invocation, stdout, stderr io.Writer) int {
 		return atoiSafe(rows[i]["line"]) < atoiSafe(rows[j]["line"])
 	})
 	return listCmd(inv, stdout, stderr, []string{"path", "line", "reading", "hint", "text"}, rows)
+}
+
+// dev read 的闸门常量（设计稿口径：token 25000/次 · 字节 256KB · 缺省 800 行）。
+const (
+	devReadTokenCap = 25000
+	devReadByteCap  = 256 << 10
+)
+
+// devReadDefaultLimit —— 缺省每次读多少行（行数只是提示，真正闸门是 token 与字节）。
+const devReadDefaultLimit = 800
+
+func cmdDevRead(inv *invocation, stdout, stderr io.Writer) int {
+	rel := strings.TrimSpace(inv.flagVal("--path"))
+	if rel == "" {
+		inv.setErr("usage", "missing_path", "缺 --path")
+		fmt.Fprintf(stderr, "%s: `dev read` 要给 `--path <仓内相对路径>`（例：zerg dev read --path core/cmd/zerg/main.go）⇒ 退码 2\n", progName)
+		return exitUsage
+	}
+	// offset 解析：缺省 1；给了但空 / 非正整数 ⇒ 退 2。
+	off := 1
+	if inv.hasFlag("--offset") {
+		v := strings.TrimSpace(inv.flagVal("--offset"))
+		if v == "" {
+			inv.setErr("usage", "bad_offset", "--offset 值是空")
+			fmt.Fprintf(stderr, "%s: --offset 要给正整数（值空）⇒ 退码 2\n", progName)
+			return exitUsage
+		}
+		n, aerr := strconv.Atoi(v)
+		if aerr != nil || n < 1 {
+			inv.setErr("usage", "bad_offset", "--offset 不是正整数")
+			fmt.Fprintf(stderr, "%s: --offset 要正整数：%q ⇒ 退码 2\n", progName, v)
+			return exitUsage
+		}
+		off = n
+	}
+	// limit 解析：缺省 800；给了但空 / 非正整数 ⇒ 退 2。
+	limit := devReadDefaultLimit
+	if inv.hasFlag("--limit") {
+		v := strings.TrimSpace(inv.flagVal("--limit"))
+		if v == "" {
+			inv.setErr("usage", "bad_limit", "--limit 值是空")
+			fmt.Fprintf(stderr, "%s: --limit 要给正整数（值空）⇒ 退码 2\n", progName)
+			return exitUsage
+		}
+		n, aerr := strconv.Atoi(v)
+		if aerr != nil || n < 1 {
+			inv.setErr("usage", "bad_limit", "--limit 不是正整数")
+			fmt.Fprintf(stderr, "%s: --limit 要正整数：%q ⇒ 退码 2\n", progName, v)
+			return exitUsage
+		}
+		limit = n
+	}
+	// 取仓根（与 `code show` 同一口径：解析不到仓根 ⇒ 退 8）。
+	root := codeRepoRoot()
+	if root == "" {
+		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
+		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ 读不了件（不给结论 · 退码 8）\n", progName)
+		return exitBlocked
+	}
+	// 解析目标、取行、写抬头 + 截断记账 —— 一处总控，退码由它返回。
+	rows, header, rc := devReadResolve(inv, stderr, root, rel, off, limit)
+	if rc != exitOK {
+		return rc
+	}
+	// 抬头印 stderr（与 `code show` 同形），正文走 listCmd。
+	fmt.Fprint(stderr, header)
+	return listCmd(inv, stdout, stderr, []string{"line", "text"}, rows)
+}
+
+// devReadResolve —— 按 <offset,limit> 取窗口行：校验 → 读盘 → 按 token/字节闸门截断 → 返回 (rows, header, rc)。
+//
+// 返回规约与 `codeShowResolveOne` 同形：`rc == exitOK` 时 `header` 是抬头、`rows` 是逐行；
+// `rc != exitOK` 时已写好 stderr 与 `inv.setErr`（退码族与 `code show` 同：`1` 件不在 · `2` 用法错/出仓 · `8` 读不动/非文本）。
+//
+// ★ token/字节闸门：取到窗口后，若 token 超 25000 或字节超 256KB，则从尾部收缩窗口直到满足闸门，
+// 并显式标记截断 + 给出下一跳配方（offset+1 行、下一跳 limit）；`inv.markTruncated()` 置 `envCut`。
+func devReadResolve(inv *invocation, stderr io.Writer, root, rel string, offset, limit int) ([]map[string]string, string, int) {
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	// 绝对路径 = 显式指向仓外件（与 `code show` 同一口径 `filepath.IsAbs`）⇒ 只读放行；
+	// 相对路径一律按既有口径（`..` 逃逸 / 出仓 ⇒ 退 2「件出仓了」）。✗ 不放行任何写面。
+	abs := clean
+	if !filepath.IsAbs(clean) {
+		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			inv.setErr("usage", "path_outside_repo", "件出仓")
+			fmt.Fprintf(stderr, "%s: 件出仓了（%s 不在 %s 下）⇒ 退码 2\n", progName, rel, root)
+			return nil, "", exitUsage
+		}
+		abs = filepath.Join(root, clean)
+		if !strings.HasPrefix(abs, root) {
+			inv.setErr("usage", "path_outside_repo", "件出仓")
+			fmt.Fprintf(stderr, "%s: 件出仓了（%s 不在 %s 下）⇒ 退码 2\n", progName, rel, root)
+			return nil, "", exitUsage
+		}
+	}
+	st, serr := os.Stat(abs)
+	if serr != nil {
+		inv.setErr("failed", "file_absent", "件不在")
+		fmt.Fprintf(stderr, "%s: 件不在：%s —— **这不是错，是「没有」**（退码 1）\n", progName, rel)
+		return nil, "", exitFail
+	}
+	if st.IsDir() {
+		inv.setErr("usage", "target_is_dir", "点的是目录")
+		fmt.Fprintf(stderr, "%s: 点的是目录、不是件：%s（先 `code find` 定位到件 · 退码 2）\n", progName, rel)
+		return nil, "", exitUsage
+	}
+	b, rerr := os.ReadFile(abs)
+	if rerr != nil {
+		inv.setErr("blocked", "file_unreadable", "件读不动")
+		fmt.Fprintf(stderr, "%s: 件读不动（%v）⇒ 不给结论（退码 8）\n", progName, rerr)
+		return nil, "", exitBlocked
+	}
+	if !utf8.Valid(b) {
+		inv.setErr("blocked", "not_text", "件不是文本")
+		fmt.Fprintf(stderr, "%s: 件不是文本（非 UTF-8 ⇒ 不猜它的行号）⇒ 不给结论（退码 8）\n", progName)
+		return nil, "", exitBlocked
+	}
+	// 行面口径与 `code find` / `code show` 同一套（`strings.Split(…, "\n")` · 行号从 1 起）；
+	// 另把**结尾那个空段**削掉（"a\nb\n" ⇒ 两行，不是三行）。
+	lines := strings.Split(string(b), "\n")
+	if len(lines) > 1 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	total := len(lines)
+	// 窗口起止（1-based，钳进 [1,total]）：offset 越界 ⇒ 退 2「行号越界」。
+	start := offset
+	if start < 1 {
+		start = 1
+	}
+	if start > total {
+		inv.setErr("usage", "line_out_of_range", "起点越界")
+		fmt.Fprintf(stderr, "%s: 起点越界：%s 共 %d 行，--offset=%d ⇒ 退码 2\n", progName, rel, total, offset)
+		return nil, "", exitUsage
+	}
+	end := offset + limit - 1
+	if end > total {
+		end = total
+	}
+	// ★ 取到窗口后按 token/字节闸门从尾部收缩：超 25000 token 或超 256KB ⇒ 缩 end 直到满足。
+	// token 用「 rune 数」近似（本命令无 tokenizer 依赖，近似口径与 Hermes `read_file` 同源）。
+	for {
+		window := lines[start-1 : end]
+		// 行内截断后的可见文本（与 `code show` 同一 `codeTextCell` 口径）喂 token 估算。
+		var peek string
+		for _, ln := range window {
+			peek += devReadInlineCut(ln) + "\n"
+		}
+		tok := len([]rune(peek))
+		if tok <= devReadTokenCap && len(peek) <= devReadByteCap {
+			break
+		}
+		if end <= start {
+			break // 单行就超闸门（极罕见）—— 不再缩，靠行内截断兜底
+		}
+		end--
+	}
+	// 若真从尾部裁了 ⇒ 显式截断记账（markTruncated 是 truncated=true 的唯一置位口）。
+	cutFrom := ""
+	if end < total {
+		cutFrom = "tail"
+	}
+	// 抬头：人面「showing lines A-B of C total (T tokens, cap N)」。
+	nrel := filepath.ToSlash(clean)
+	curTok := 0
+	for _, ln := range lines[start-1 : end] {
+		curTok += len([]rune(devReadInlineCut(ln)))
+	}
+	header := fmt.Sprintf("showing lines %d-%d of %d total (%d tokens, cap %d)\n",
+		start, end, total, curTok, devReadTokenCap)
+	// 下一跳配方（设计稿形态）：offset=下一行、limit 按剩余自适应。
+	if cutFrom != "" {
+		nextOff := end + 1
+		nextLimit := end + limit - start // 按「窗口同宽」给下一跳，避免越界
+		if nextLimit < 1 {
+			nextLimit = 1
+		}
+		header += fmt.Sprintf("Call with --offset=%d --limit=%d\n", nextOff, nextLimit)
+		inv.markTruncated()
+		inv.warnf("已裁 %d 行（dev read 按 token %d / 字节 %d 闸门截断）", total-end, devReadTokenCap, devReadByteCap)
+		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
+			`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d,"token_cap":%d,"byte_cap":%d}`,
+			end-start+1, total-end, total, devReadTokenCap, devReadByteCap))
+	}
+	// 组装逐行（行内截断 + 行号）。
+	rows := make([]map[string]string, 0, end-start+1)
+	for i := start; i <= end; i++ {
+		rows = append(rows, map[string]string{
+			"path":   nrel,
+			"line":   strconv.Itoa(i),
+			"text":   devReadInlineCut(lines[i-1]),
+			"target": "no",
+		})
+	}
+	return rows, header, exitOK
+}
+
+// devReadInlineCut —— 超长单行的行内截断（设计铁律：超长单行必须行内截断加标记，不让整次读取失败）。
+//
+// 口径：复用本文件既有的 `truncateDisplay`（:1248，`len([]rune(s)) <= n` 原样、否则截到 n 字 + `…`）；
+// 行内截断阈值取 200 字（与 `code show` 的 `codeTextCell` 同一阈值，人面好看且机器面不损失结构）。
+// 它**不会 panic / 不会返回空**（即使输入异常也至少原样返回）—— 这是「不许让整次读取失败」的兜底。
+// ---- code blame（`<件>:<行>` 的「这行是谁改的」正门 · 只读 · 缺口：替手搓 `git blame`）----
+
+// codeBlameFields —— `--json <字段>` 白名单（序即默认输出序）。
+//
+// 为什么本条**不走** `selectJSON`：那条路把行值一律当字符串 ⇒ `is_uncommitted` 会落成
+// `"true"`/`"false"`。机器面要拿它直接分流（`if item.is_uncommitted`），而在多数语言里
+// 非空字符串 `"false"` 是**真** —— 那是个坑。外层包封仍走 `emitEnvelopeWith`（六键不另立）。
+var codeBlameFields = []string{"path", "line", "commit", "full_sha", "author", "at", "line_content", "is_uncommitted"}
+
+// codeBlameHit —— 一行 blame 的取数结果（人面 / 机器面**同源**，不各算各的）。
+type codeBlameHit struct {
+	Path          string // 仓相对路径（斜杠分隔）
+	Line          int
+	Commit        string // 7 位短 sha（git 默认显示宽度）；未提交行 = ""
+	FullSHA       string // 40 位 sha；未提交行 = ""
+	Author        string // 作者名；未提交行 = ""
+	At            string // RFC3339（作者时区）；未提交行 = ""
+	LineContent   string // 该行原文（**不截断** —— 机器面不损失结构）
+	IsUncommitted bool
+}
+
+// cmdCodeBlame —— `zerg code blame <件>:<行>`：这一行是谁改的（只读）。
+//
+// 退码三态（任务单逐字）：0 命中（已提交行 / 未提交行**都算命中**）· 2 用法错或行号越界 ·
+// 8 件不存在 / 件不在仓内 / git 面读不动（**不给结论** —— 不当「没有」）。
+func cmdCodeBlame(inv *invocation, stdout, stderr io.Writer) int {
+	if len(inv.args) != 1 || strings.TrimSpace(inv.args[0]) == "" {
+		if len(inv.args) == 0 {
+			inv.setErr("usage", "missing_target", "缺 <件:行>")
+			fmt.Fprintf(stderr, "%s: `code blame` 缺 <件:行> ⇒ 退码 %d\n", progName, exitUsage)
+		} else {
+			inv.setErr("usage", "bad_target", "`code blame` 只收一个 <件:行>")
+			fmt.Fprintf(stderr, "%s: `code blame` 只收**一个** <件:行>，这发给了 %d 个位置参数 ⇒ 退码 %d\n", progName, len(inv.args), exitUsage)
+		}
+		fmt.Fprintf(stderr, "用法：zerg code blame <件>:<行> [--json <字段>]\n")
+		return exitUsage
+	}
+	target := strings.TrimSpace(inv.args[0])
+	colon := strings.LastIndex(target, ":")
+	if colon <= 0 || colon == len(target)-1 {
+		inv.setErr("usage", "bad_target", "目标不是 <件:行>")
+		fmt.Fprintf(stderr, "%s: 目标要写成 <件>:<行>（冒号前是件、冒号后是行）：%q ⇒ 退码 %d\n", progName, target, exitUsage)
+		fmt.Fprintf(stderr, "例：zerg code blame core/cmd/zerg/main.go:12\n")
+		return exitUsage
+	}
+	rel, spec := target[:colon], strings.TrimSpace(target[colon+1:])
+	n, aerr := strconv.Atoi(spec)
+	if aerr != nil || n < 1 {
+		inv.setErr("usage", "bad_line", "行号不是正整数")
+		fmt.Fprintf(stderr, "%s: 行号要从 1 起的正整数，这发的是 %q ⇒ 退码 %d\n", progName, spec, exitUsage)
+		return exitUsage
+	}
+
+	root := codeRepoRoot()
+	if root == "" {
+		inv.setErr("blocked", "repo_root_absent", "解析不到仓根")
+		fmt.Fprintf(stderr, "%s: 解析不到仓根 ⇒ blame 不了（不给结论 · 退码 %d）\n", progName, exitBlocked)
+		return exitBlocked
+	}
+	clean := filepath.Clean(filepath.FromSlash(rel))
+	if clean == "." || clean == string(filepath.Separator) {
+		inv.setErr("usage", "bad_target", "没给件")
+		fmt.Fprintf(stderr, "%s: 没给件（%q）⇒ 退码 %d\n", progName, rel, exitUsage)
+		return exitUsage
+	}
+	abs := clean
+	if !filepath.IsAbs(clean) {
+		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			inv.setErr("usage", "path_outside_repo", "件出仓")
+			fmt.Fprintf(stderr, "%s: 件出仓了（%s 跑到了 %s 外面）⇒ 退码 %d\n", progName, rel, root, exitUsage)
+			return exitUsage
+		}
+		abs = filepath.Join(root, clean)
+	}
+	if !pathWithinDir(root, abs) {
+		inv.setErr("blocked", "path_outside_repo", "件不在仓内")
+		fmt.Fprintf(stderr, "%s: 件不在仓内（%s 不在 %s 下）⇒ git 面无从取证（不给结论 · 退码 %d）\n", progName, rel, root, exitBlocked)
+		return exitBlocked
+	}
+	nrel, rerr := filepath.Rel(root, abs)
+	if rerr != nil {
+		inv.setErr("blocked", "path_outside_repo", "件不在仓内")
+		fmt.Fprintf(stderr, "%s: 件路径解析不了（%s ⇒ %v）⇒ 不给结论（退码 %d）\n", progName, rel, rerr, exitBlocked)
+		return exitBlocked
+	}
+	nrel = filepath.ToSlash(nrel)
+	st, serr := os.Stat(abs)
+	if serr != nil {
+		inv.setErr("blocked", "file_absent", "件不在")
+		fmt.Fprintf(stderr, "%s: 件不存在：%s（%v）⇒ 不给结论（退码 %d）\n", progName, nrel, serr, exitBlocked)
+		return exitBlocked
+	}
+	if st.IsDir() {
+		inv.setErr("usage", "target_is_dir", "点的是目录")
+		fmt.Fprintf(stderr, "%s: %s 是目录 —— blame 只认件 ⇒ 退码 %d\n", progName, nrel, exitUsage)
+		return exitUsage
+	}
+	body, berr := os.ReadFile(abs)
+	if berr != nil {
+		inv.setErr("blocked", "file_unreadable", "件读不动")
+		fmt.Fprintf(stderr, "%s: 件读不动：%s（%v）⇒ 不给结论（退码 %d）\n", progName, nrel, berr, exitBlocked)
+		return exitBlocked
+	}
+	if !utf8.Valid(body) {
+		inv.setErr("blocked", "not_text", "件不是文本")
+		fmt.Fprintf(stderr, "%s: 件不是 UTF-8 文本：%s ⇒ blame 不给结论（退码 %d）\n", progName, nrel, exitBlocked)
+		return exitBlocked
+	}
+	text := strings.TrimSuffix(string(body), "\n")
+	var lines []string
+	if text != "" {
+		lines = strings.Split(text, "\n")
+	}
+	if n > len(lines) {
+		inv.setErr("usage", "bad_line", "行号越界")
+		fmt.Fprintf(stderr, "%s: 行号越界：%s 共 %d 行，点了第 %d 行 ⇒ 退码 %d\n", progName, nrel, len(lines), n, exitUsage)
+		return exitUsage
+	}
+
+	hit := codeBlameHit{Path: nrel, Line: n, LineContent: strings.TrimSuffix(lines[n-1], "\r")}
+	// ✗ 不加 `--cached`：默认读**工作树** —— 未提交行才会以全 0 sha / `Not Committed Yet`
+	// 出现（要标的那一类正是它）。
+	out, gitErrText, gerr := codeBlameGit(root, "blame", "--line-porcelain", "-L", fmt.Sprintf("%d,%d", n, n), "--", nrel)
+	if gerr != nil {
+		// 未跟踪件：`git blame` 会说 `no such path` —— 但整件确实**在盘上**且确实没提交。
+		// 这不是「读不到」，是「还没有版本面」⇒ 按未提交行算（退 0），✗ 不许报错。
+		tracked, terr := codeBlameTracked(root, nrel)
+		if terr != nil {
+			inv.setErr("blocked", "tracked_face_unreadable", "取不到跟踪面")
+			fmt.Fprintf(stderr, "%s: 取不到 git 跟踪面（%v）⇒ 不给结论（退码 %d）\n", progName, terr, exitBlocked)
+			return exitBlocked
+		}
+		if tracked {
+			inv.setErr("blocked", "tracked_face_unreadable", "取不到跟踪面")
+			fmt.Fprintf(stderr, "%s: git blame 跑不动（%v）%s ⇒ 不给结论（退码 %d）\n", progName, gerr, strings.TrimSpace(gitErrText), exitBlocked)
+			return exitBlocked
+		}
+		hit.IsUncommitted = true
+		inv.warnf("件 %s 没被 git 跟踪 ⇒ 第 %d 行按未提交行算（无 commit/author/time 可指）", nrel, n)
+	} else {
+		sha, author, at, ok := codeBlamePorcelain(out)
+		if !ok {
+			inv.setErr("blocked", "tracked_face_unreadable", "取不到跟踪面")
+			fmt.Fprintf(stderr, "%s: git blame 的输出认不出（%s 第 %d 行）⇒ 不给结论（退码 %d）\n", progName, nrel, n, exitBlocked)
+			return exitBlocked
+		}
+		if codeBlameZeroSHA(sha) || author == "Not Committed Yet" {
+			// 工作树改动的那一行：git 给全 0 sha ＋ `Not Committed Yet`（不是真人名 ⇒ 不冒充作者）。
+			hit.IsUncommitted = true
+		} else {
+			hit.FullSHA = sha
+			hit.Commit = sha
+			if len(hit.Commit) > 7 {
+				hit.Commit = hit.Commit[:7]
+			}
+			hit.Author = author
+			hit.At = at
+		}
+	}
+
+	if inv.jsonGiven {
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+		if rc := validateSelected(inv, stderr, inv.path, codeBlameFields); rc != exitOK {
+			return rc
+		}
+		emitEnvelopeWith(stdout, find(inv.path), "["+codeBlameJSONObject(inv.fields, hit)+"]", 1, inv)
+		return exitOK
+	}
+
+	row := map[string]string{
+		"commit":       hit.Commit,
+		"author":       hit.Author,
+		"at":           hit.At,
+		"line_content": codeTextCell(inv, hit.LineContent),
+	}
+	if hit.IsUncommitted {
+		row["commit"] = "（未提交）"
+		row["author"] = "-"
+		row["at"] = "-"
+		fmt.Fprintf(stderr, "%s: %s 第 %d 行 ← 未提交行（工作树改动 · 无 commit/author/time 可指）\n", progName, nrel, n)
+	} else {
+		fmt.Fprintf(stderr, "%s: %s 第 %d 行 ← %s · %s · %s\n", progName, nrel, n, hit.Commit, hit.Author, hit.At)
+	}
+	return listCmd(inv, stdout, stderr, []string{"commit", "author", "at", "line_content"}, []map[string]string{row})
+}
+
+// codeBlameGit —— 跑一条只读 git（`-C <root>` · argv 直投 · 不经 shell），回 stdout / stderr / err。
+func codeBlameGit(root string, args ...string) (string, string, error) {
+	argv := append([]string{"-C", root}, args...)
+	cmd := exec.Command("git", argv...)
+	var out, errb strings.Builder
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err := cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+// codeBlameTracked —— 件是否被 git 跟踪（`ls-files --error-unmatch`：退 1 = 不在索引里）。
+func codeBlameTracked(root, rel string) (bool, error) {
+	_, _, err := codeBlameGit(root, "ls-files", "--error-unmatch", "--", rel)
+	if err == nil {
+		return true, nil
+	}
+	if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, err
+}
+
+// codeBlamePorcelain —— 从 `git blame --line-porcelain -L n,n` 的单行块取 sha / 作者 / 时间。
+//
+// porcelain 块的形状：首行 `<40 位 sha> <orig> <final> <num>`，随后逐条 `author …` /
+// `author-time <unix>` / `author-tz +0800`，以 TAB 开头的那行是**该行原文**（这里不用它 ——
+// 原文直接从盘上读，两边同源但盘上那份才是人看到的）。
+func codeBlamePorcelain(out string) (sha, author, at string, ok bool) {
+	block := strings.Split(out, "\n")
+	if len(block) == 0 || strings.TrimSpace(block[0]) == "" {
+		return "", "", "", false
+	}
+	head := strings.Fields(block[0])
+	if len(head) < 1 || len(head[0]) < 7 {
+		return "", "", "", false
+	}
+	sha = head[0]
+	var sec int64
+	var tz string
+	for _, ln := range block[1:] {
+		if strings.HasPrefix(ln, "\t") {
+			break
+		}
+		switch {
+		case strings.HasPrefix(ln, "author "):
+			author = strings.TrimPrefix(ln, "author ")
+		case strings.HasPrefix(ln, "author-time "):
+			sec, _ = strconv.ParseInt(strings.TrimSpace(strings.TrimPrefix(ln, "author-time ")), 10, 64)
+		case strings.HasPrefix(ln, "author-tz "):
+			tz = strings.TrimSpace(strings.TrimPrefix(ln, "author-tz "))
+		}
+	}
+	if sec > 0 {
+		at = time.Unix(sec, 0).In(codeBlameZone(tz)).Format(time.RFC3339)
+	}
+	return sha, author, at, true
+}
+
+// codeBlameZone —— `author-tz`（`+0800`）⇒ 时区；认不出就 UTC（**不猜**作者本地时间）。
+func codeBlameZone(tz string) *time.Location {
+	if len(tz) != 5 || (tz[0] != '+' && tz[0] != '-') {
+		return time.UTC
+	}
+	h, e1 := strconv.Atoi(tz[1:3])
+	m, e2 := strconv.Atoi(tz[3:5])
+	if e1 != nil || e2 != nil || h > 23 || m > 59 {
+		return time.UTC
+	}
+	off := h*3600 + m*60
+	if tz[0] == '-' {
+		off = -off
+	}
+	return time.FixedZone(tz, off)
+}
+
+// codeBlameZeroSHA —— 未提交行在 porcelain 里的记号：40 位全 0。
+func codeBlameZeroSHA(sha string) bool {
+	if len(sha) != 40 {
+		return false
+	}
+	for _, c := range sha {
+		if c != '0' {
+			return false
+		}
+	}
+	return true
+}
+
+// codeBlameJSONObject —— 按 `--json <字段>` 点名投影（`is_uncommitted` 落**真布尔**）。
+func codeBlameJSONObject(fields []string, h codeBlameHit) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, f := range fields {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(jstr(f))
+		b.WriteByte(':')
+		switch f {
+		case "path":
+			b.WriteString(jstr(h.Path))
+		case "line":
+			// 行号按**字符串**出行：与同族 `code show` / `code find` 的 `--json` 同一口径
+			// （那两条都出 `"line":"1"` —— 机器面横向消费时不该一会儿数字一会儿串）。
+			b.WriteString(jstr(strconv.Itoa(h.Line)))
+		case "commit":
+			b.WriteString(jstr(h.Commit))
+		case "full_sha":
+			b.WriteString(jstr(h.FullSHA))
+		case "author":
+			b.WriteString(jstr(h.Author))
+		case "at":
+			b.WriteString(jstr(h.At))
+		case "line_content":
+			b.WriteString(jstr(h.LineContent))
+		case "is_uncommitted":
+			b.WriteString(strconv.FormatBool(h.IsUncommitted))
+		default:
+			b.WriteString("null")
+		}
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+func devReadInlineCut(s string) string {
+	s = strings.TrimRight(s, "")
+	if s == "" {
+		return s
+	}
+	return truncateDisplay(s, 200)
 }

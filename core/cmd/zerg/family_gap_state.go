@@ -629,6 +629,8 @@ func gapTargetOne(inv *invocation, led gapLedger, stderr io.Writer, cmdName stri
 //	   但 `reading=` **必须**注明这是等价读数（须含 `gapTwoStateTestFaceMark`）；**或**「仓外夹具命令」
 //	   —— 真实差异只有仓外夹具才暴露（真仓无该形态 ⇒ 正门命令两态读数必然相同）时，`cmd=` 允许是仓外
 //	   夹具脚本/命令，但 `reading=` **必须**注明这是夹具读数（须含 `gapTwoStateFixtureMark`）
+//	   **或**「只读取证命令」（`git show` / `git log` / `git diff` / `stat` / `shasum` / `wc` / `ls` / `jq`；
+//	   只读 · 禁管道/重定向/写旗标 —— 见 `gslAllowGitReadBefore` · 缺口 `GAP-20261104-01`）
 //	   ⇒ ✗ 不许拿测试/夹具命令冒充正门读数；
 //	② `rc` 必须是**十进制整数**（空 / 带壳引号 / 非数字 ⇒ 拒收）；
 //	③ `reading` 非空、**不得含换行**（读数是一行）；
@@ -759,11 +761,81 @@ func gapTwoStateFixtureScript(tok string) bool {
 	return false
 }
 
+// ═══「只读取证命令」档（缺口 `GAP-20261104-01`）═══════════════════════════════════════════════
+//
+// 病（修前）：`cmd=` 只认解析得到命令树的 `zerg`，外带「测试件面」/「仓外夹具」两档 ⇒
+// 「改前到底长什么样」的取证被逼着只能走 zerg 命令；对**账外产物 / 仓件**（HEAD 里那一版字节、
+// 盘上件的大小与 inode、SHA-256、jq 取出的一段字段）根本没有 zerg 正门 ⇒ 读数只能写成散文，
+// 判据不可复现（本缺口手搓即此：`git show <旧提交>:<件>` 量得 0，喂进 `--before-read` 被闸拒收）。
+//
+// 治：`cmd=` 再允许**只读类外部命令**（闭集白名单 · 逐 token 认），但三条一字不放宽：
+//  ① 三格形态不动：`cmd=… · rc=… · reading=…`；
+//  ② 不得含管道/重定向/命令分隔符 —— 本族执行面是**切词直跑、无 shell**（`gateFourStatesRun`），
+//     带这些字符的串原样复跑不出同一读数 ⇒ 只读取证面一刀拒；
+//  ③ 不得带写旗标（`--output[=]` / `-i` / `--in-place`）—— 取证面只读，✗ 不许借取证落盘。
+//
+// `gsl` 前缀与函数名取自缺口 `GAP-20261104-01` 登记的判据 `zerg code find gslAllowGitReadBefore`
+//（覆盖面已从「git 读」扩到整张只读取证白名单）。
+
+const gapTwoStateAllowTxt = "允许两类：zerg 命令 / 只读取证命令（白名单见下：`git show` · `git log` · `git diff` · `stat` · `shasum` · `wc` · `ls` · `jq`；禁管道/重定向/写旗标）"
+
+var gapTwoStateReadOnlyCmds = map[string]bool{
+	"stat": true, "shasum": true, "wc": true, "ls": true, "jq": true,
+}
+
+var gapTwoStateReadOnlyGitVerbs = map[string]bool{
+	"show": true, "log": true, "diff": true,
+}
+
+// gslAllowGitReadBefore —— `cmd=` 是不是「只读取证命令」（第一返回值=落本档；第二返回值=拒执判词）。
+// 只认首词（`git` 再认第二词），并逐 token 拦管道/重定向/写旗标；不认识的一律交回上层按原判词拒。
+func gslAllowGitReadBefore(fields []string) (bool, string) {
+	if len(fields) == 0 {
+		return false, ""
+	}
+	isGit := fields[0] == "git"
+	if !isGit && !gapTwoStateReadOnlyCmds[fields[0]] {
+		return false, ""
+	}
+	for _, f := range fields {
+		if strings.ContainsAny(f, "|<>;&`") || strings.Contains(f, "$(") {
+			return true, "`cmd=` 含管道/重定向/命令分隔符（`" + f + "`）—— 只读取证命令要能**原样复跑**，✗ 不许带 `|` `>` `<` `;` `&`；" + gapTwoStateAllowTxt
+		}
+	}
+	for _, f := range fields {
+		if f == "--output" || strings.HasPrefix(f, "--output=") || f == "-i" || f == "--in-place" || strings.HasPrefix(f, "--in-place=") {
+			return true, "`cmd=` 带了写旗标（`" + f + "`）—— 只读取证面**只读**，✗ 不许借取证写盘；" + gapTwoStateAllowTxt
+		}
+	}
+	if isGit {
+		if len(fields) < 2 {
+			return true, "`cmd=` 是裸 `git` —— 只读子命令只收 `show` / `log` / `diff`（`checkout` / `reset` / `commit` 等写动作一律不收）；" + gapTwoStateAllowTxt
+		}
+		if !gapTwoStateReadOnlyGitVerbs[fields[1]] {
+			return true, "`git " + fields[1] + "` 不在只读取证白名单 —— 只收 `git show` / `git log` / `git diff`；" + gapTwoStateAllowTxt
+		}
+	}
+	return true, ""
+}
+
+// gapTwoStateReadOnlyIs / gapTwoStateReadOnlyWhy —— `gslAllowGitReadBefore` 的薄壳：
+// `switch` 的 case 只吃 bool，判词另取一次（同一份输入，纯函数，无副作用）。
+func gapTwoStateReadOnlyIs(fields []string) bool {
+	hit, _ := gslAllowGitReadBefore(fields)
+	return hit
+}
+
+func gapTwoStateReadOnlyWhy(fields []string) string {
+	_, why := gslAllowGitReadBefore(fields)
+	return why
+}
+
 // gapTwoStateParse —— 一条两态读数**逐格读回 + 逐格真判**（批4 第五片 · 施工清单 `4-5`）。
 //
 // 四格判据（缺一即拒 · 一律**点名**到格）：
 //
-//	① `cmd`：首词必须是 `zerg`；**或**「测试件面」命令（`go test …` / `python3 <件>.py …`）且
+//	① `cmd`：首词必须是 `zerg`；**或**「只读取证命令」（闭集白名单 · 见 `gslAllowGitReadBefore`）；
+//	   **或**「测试件面」命令（`go test …` / `python3 <件>.py …`）且
 //	   `reading=` 含等价读数标注（`gapTwoStateTestFaceMark`）；**或**「仓外夹具命令」（仓外夹具脚本/命令）
 //	   且 `reading=` 含夹具读数标注（`gapTwoStateFixtureMark`）；
 //	② `rc` ：必须是**十进制整数**（空 / 带壳引号 / 非数字 ⇒ 拒收）；
@@ -851,8 +923,12 @@ func gapTwoStateParse(s string) (cmd, rc, reading, why string, ok bool) {
 			if !strings.Contains(reading, gapTwoStateFixtureMark) {
 				return "", "", "", "`cmd=` 是「仓外夹具命令」（`" + cmd + "`），但 `reading=` 没注明这是夹具读数 —— 须含 `" + gapTwoStateFixtureMark + "`（如 `reading=" + gapTwoStateFixtureMark + "读数 改前全红 改后全绿`）", false
 			}
+		case gapTwoStateReadOnlyIs(fields):
+			if why := gapTwoStateReadOnlyWhy(fields); why != "" {
+				return "", "", "", why, false
+			}
 		default:
-			return "", "", "", "`cmd=` 首词不是 `zerg`，也不是「测试件面」/「仓外夹具」命令（得到 `" + cmd + "` · 销案证据只认本族正门命令，或承载真修的测试件命令 `go test …` / `python3 <件>.py …`，或仓外夹具脚本/命令）", false
+			return "", "", "", "`cmd=` 首词不是 `zerg`，也不在只读取证白名单（得到 `" + cmd + "` · " + gapTwoStateAllowTxt + "）；另有测试件面（`go test …` / `python3 <件>.py …`，reading 须含 `" + gapTwoStateTestFaceMark + "`）与仓外夹具脚本（reading 须含 `" + gapTwoStateFixtureMark + "`）两档", false
 		}
 	}
 	// ② 退码：十进制整数
@@ -1221,6 +1297,7 @@ func gapTwoStateGate(inv *invocation, id, stateWant, cmdLabel, ledgerPath string
 		fmt.Fprintf(stderr, "    ✗ %s\n", m)
 	}
 	fmt.Fprintf(stderr, "  两态读数形态 : --before-read \"cmd=<命令> · rc=<真退码> · reading=<关键读数一行>\" · --after-read 同形（改前/改后**成对**）\n")
+	fmt.Fprintf(stderr, "  取证命令     : 白名单 = `git show` / `git log` / `git diff` / `stat` / `shasum` / `wc` / `ls` / `jq`（只读 · 禁管道/重定向/写旗标 · 三格形态不变 · GAP-20261104-01）\n")
 	fmt.Fprintf(stderr, "  生效面       : 新账（号内日期 ≥ %s）强制 · 存量账豁免**仅当两段真没给**（给了值却形态不符 ⇒ 拒收 · GAP-20260929-17）（设计稿 §11.5 两态对拍 · 共用闸取自缺口 `GAP-20260928-195`）\n", gapTwoStateDateMin)
 	fmt.Fprintf(stderr, "  真源         : %s（%d 行 · **本发一个字节未改**、审计一行未落 —— 闸在「审计先落盘」之前）\n",
 		orDash(ledgerPath), ledgerLines)

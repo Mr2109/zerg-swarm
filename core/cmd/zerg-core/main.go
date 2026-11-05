@@ -30,6 +30,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core"
 	"github.com/Mr2109/zerg-swarm/core/internal/agent"
 	"github.com/Mr2109/zerg-swarm/core/internal/api"
+	"github.com/Mr2109/zerg-swarm/core/internal/bridge"
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 	"github.com/Mr2109/zerg-swarm/core/internal/compressor"
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
@@ -138,7 +139,22 @@ func main() {
 	r.Use(middleware.Recoverer)
 
 	// 认证中间件：所有 /api/* 端点需要 X-Auth-Token
-	r.Use(api.AuthMiddleware(cfg.Auth.Token))
+	// 令牌档位登记册（签发时定档 · 运行期只许降档）：件不存在 ⇒ 空册，
+	// 此时只有共用令牌可用 —— 行为与接入前完全一致（放不开就不放）。
+	tokenReg := api.NewTokenRegistry(filepath.Join(statepath.Dir(), "token-class.json"))
+	if err := tokenReg.Load(); err != nil {
+		fmt.Printf("⚠️  令牌档位登记册读不了，本次只认共用令牌：%v\n", err)
+		tokenReg = nil
+	}
+	api.RegisterTokenRegistry(tokenReg) // 签发面/降档面用它（未装配 ⇒ 503 fail-closed）
+	r.Use(api.AuthMiddleware(cfg.Auth.Token, tokenReg))
+
+	// POST /api/tokens - 签一枚令牌并**定档**（class 缺省 batch；越档签发 ⇒ 403）
+	// GET  /api/tokens - 看册（只有短 id/档位，没有令牌值）
+	// PATCH /api/tokens/{id} - 改档（只许降档；降档必须显式给 class）
+	r.Post("/api/tokens", handlers.TokenIssueHandler)
+	r.Get("/api/tokens", handlers.TokenListHandler)
+	r.Patch("/api/tokens/{id}", handlers.TokenSetClassHandler)
 
 	// v2.5.7 对话模块（C1 存储 + C2 推理——借鉴 Hermes——Mr2109——顶部导航第一板块）
 	chatStore, chatErr := chat.OpenChatStore()
@@ -161,6 +177,11 @@ func main() {
 	// 路由注册
 	// POST /api/fleet/heartbeat - 接收子端心跳
 	r.Post("/api/fleet/heartbeat", handlers.HeartbeatHandler)
+
+	// POST /api/agents/{id}/report - 子端断线重连上报（running/pending 事实 ⇒ 主控纠偏）
+	// 体: {"running":[任务号…],"pending":[任务号…]}（空数组 = 真事实；缺格 = 没报）。
+	// 处置只做「认领 / 降级 / 待裁」—— ✗ 不产生 failed、✗ 不自动重派（bridge/reconcile.go）。
+	r.Post("/api/agents/{id}/report", handlers.AgentReportHandler)
 
 	// POST /api/fleet/forget - 从运行态名册摘掉一台机（干跑 dry_run=true 只报计划；真删需 confirm=true；复用 store.Forget）
 	r.Post("/api/fleet/forget", handlers.FleetForgetHandler)
@@ -334,6 +355,23 @@ func main() {
 	}
 	masterSched := api.NewMasterScheduler(agentBin, maxConcurrent, &api.StoreSnapshotReader{Store: fleetStore})
 	handlers.Scheduler = masterSched
+
+	// v2.5.10 接线: 链路桥（internal/bridge）—— 进程级唯一实例，与调度器同寿命。
+	// 病灶: 包落了 16 用例全绿却**无生产调用点** = 死码（store 只推 LastSeen，没有任何
+	// 「静默超阈 ⇒ 离线 / 心跳回来 ⇒ 自动在线 / 重连 ⇒ 纠偏」的运行时判定）。
+	// 依据: 《设计-命令面与契约-v0.7》§十一.1（心跳面）＋ bridge/liveness.go 的 30s 窗口。
+	// 时钟/阈值走 ConfigFromEnv（ZERG_BRIDGE_OFFLINE_SEC，缺省 30s；配错 ⇒ 回落并留 ⚠）。
+	bridgeCfg := bridge.ConfigFromEnv(os.Getenv)
+	// 日志落点与心跳**同一条**（Handlers.HeartbeatLogger ⇒ /tmp/zerg-heartbeat.log）:
+	// 链路迁移是心跳面的判词，分到两个文件就会出现「心跳在、判词找不到」。
+	if handlers.HeartbeatLogger != nil {
+		bridgeCfg.Sink = func(line string) { handlers.HeartbeatLogger.Info("bridge", "event", line) }
+		if bridgeCfg.Note != "" {
+			handlers.HeartbeatLogger.Warn(bridgeCfg.Note)
+		}
+	}
+	handlers.Bridge = bridge.New(bridgeCfg)
+	masterSched.AttachBridge(handlers.Bridge)
 	// P1 优先权（queue-class）：装配"茧 id → 冻结档"的查询。
 	// ★ 档位真源 = `<茧状态根>/<id>/meta.json` 的 `ai_class`（`cocoon open` 时冻结）。
 	//   茧状态根的规则**以 CLI 的 cocoonRoot 为准**（ZERG_COCOON_ROOT ＞ 状态目录/cocoons）——

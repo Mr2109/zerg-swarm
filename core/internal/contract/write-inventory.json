@@ -1852,6 +1852,23 @@
       "waiver": ""
     },
     {
+      "path": "egg refresh-roster",
+      "danger": "D2",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [
+        "state"
+      ],
+      "write_kind": "artifact",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "live",
+      "reason": "",
+      "waiver": ""
+    },
+    {
       "path": "egg release",
       "danger": "D2",
       "opened": true,

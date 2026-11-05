@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -145,11 +146,30 @@ func (s *ChatStore) UpdateSessionTitle(id, title string) error {
 	return nil
 }
 
+// ErrSessionNotFound — 目标会话不存在（`UPDATE ... WHERE id = ?` 影响 0 行）。
+//
+// 为什么要有这枚哨兵（2026-11-04）：改前 `UpdateSessionModel` 把 `Exec` 的返回整个丢掉，
+// 「会话不存在」与「改成功了」在返回面上**不可区分** ⇒ HTTP 层回 200 `{"ok":true}`，
+// 而 sessions 表里一字未改（调用方以为切了模型，实际落空）。
+// 有了它，调用方能 `errors.Is` 分出 404 与 500 —— 缺了它，两种失败只能都报 500。
+var ErrSessionNotFound = errors.New("chat: session not found")
+
 // UpdateSessionModel — 切换会话模型
+//
+// 返回：会话不存在 ⇒ 包着 ErrSessionNotFound 的错误（调用方据此回 404）；其余写库错误原样上报。
 func (s *ChatStore) UpdateSessionModel(id, model string) error {
-	_, err := s.db.Exec("UPDATE sessions SET model = ? WHERE id = ?", model, id)
+	res, err := s.db.Exec("UPDATE sessions SET model = ? WHERE id = ?", model, id)
 	if err != nil {
 		return fmt.Errorf("chat: failed to update model: %w", err)
+	}
+	// ★ 口子③（2026-11-04）：`UPDATE ... WHERE id = ?` 命中 0 行**不报错** ——
+	//   不读 RowsAffected 就永远发现不了「会话不存在」，只会回一个假的 ok。
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("chat: failed to read affected rows: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %s", ErrSessionNotFound, id)
 	}
 	return nil
 }

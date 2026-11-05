@@ -213,6 +213,45 @@ type gatePartialMapEntry struct {
 	Steps   []string `json:"steps"`
 }
 
+// UnmarshalJSON —— `files[].steps` **两种形态都认**（裸串 ↔ `affected-map/2` 对象）。
+//
+// ★ 读法**复用** `affected_steps.go` 的 `asStepNames`（同一套 `asJV` 解析），✗ 不另写一份。
+// 旧实现把 `Steps` 声明成 `[]string`，而现读 `scripts/gates/affected-map.json` 是
+// `schema=affected-map/2`（207 个 steps 元素**全是对象**）⇒ 整表解码失败 ⇒ 部分趟在 ④ 直接
+// rc=8「声明表读不到/解析不了」，一步都跑不了。两条形态读出的步名**逐字相同**。
+//
+// ★ 元素读不出步名（对象缺 `step` / 非串 / 非数组 / 空表外的怪形态）⇒ **返回错误**：
+// 部分趟宁可不给结论（fail-closed），✗ 不许静默丢步 —— 丢一步就少跑一步，且会被读成绿（假绿）。
+func (e *gatePartialMapEntry) UnmarshalJSON(b []byte) error {
+	var raw struct {
+		Pattern string          `json:"pattern"`
+		Kind    string          `json:"kind"`
+		Steps   json.RawMessage `json:"steps"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	e.Pattern, e.Kind = raw.Pattern, raw.Kind
+	e.Steps = []string{}
+	if len(raw.Steps) == 0 || string(raw.Steps) == "null" {
+		return nil
+	}
+	v, err := asRead(json.NewDecoder(strings.NewReader(string(raw.Steps))))
+	if err != nil {
+		return fmt.Errorf("条目「%s」的 steps 读不动：%w", raw.Pattern, err)
+	}
+	if v.kind != 'a' {
+		return fmt.Errorf("条目「%s」的 steps 不是数组（kind=%q）⇒ 不给结论", raw.Pattern, string(v.kind))
+	}
+	names := asStepNames(v)
+	if len(names) != len(v.arr) {
+		return fmt.Errorf("条目「%s」的 steps 有 %d/%d 个元素读不出步名 ⇒ 怕静默丢步（✗ 不给结论）",
+			raw.Pattern, len(v.arr)-len(names), len(v.arr))
+	}
+	e.Steps = names
+	return nil
+}
+
 type gatePartialAffectedMap struct {
 	Files []gatePartialMapEntry `json:"files"`
 	Faces map[string][]string   `json:"faces"`

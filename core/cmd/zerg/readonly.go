@@ -119,11 +119,42 @@ func fetchInv(inv *invocation, c *client, path string, out any, stderr io.Writer
 // listCmd 是四条「清单型」只读命令的公共骨架（api ls · agent ls · task ls · model ls）。
 // render 负责把载荷摊成「字段名 → 值文本」的若干行；本函数只管三态渲染与退码。
 func listCmd(inv *invocation, stdout, stderr io.Writer, display []string, rows []map[string]string) int {
+	return listCmdCond(inv, stdout, stderr, display, rows, listCond(inv))
+}
+
+// listCond —— 空结果的**条件摘要**（A 形态里 `<条件摘要>` 那一段）：只从**这次真给过**的筛选旗标拼，
+// 没给任何筛选 ⇒ 空串（`emptyResultNotice` 落「未给筛选条件（全量）」）。不让它猜、不读远端。
+func listCond(inv *invocation) string {
+	if inv == nil {
+		return ""
+	}
+	parts := []string{}
+	for _, w := range inv.flagVals("--where") {
+		if w = strings.TrimSpace(w); w != "" {
+			parts = append(parts, "--where "+w)
+		}
+	}
+	for _, f := range []string{"--limit", "--offset"} {
+		if v := strings.TrimSpace(inv.flagVal(f)); v != "" {
+			parts = append(parts, f+"="+v)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// listCmdCond 是三态渲染的落点：空集 ⇒ A 形态（rc=0 · stdout 0 字节 · stderr 一行）；
+// 非空 ⇒ 旧格式逐字节不变。机器面（`--json`）照样只出 JSON，提示只进 stderr。
+func listCmdCond(inv *invocation, stdout, stderr io.Writer, display []string, rows []map[string]string, cond string) int {
 	if inv.jsonGiven {
 		if rc := requireFields(inv, stderr); rc != exitOK {
 			return rc // K2：给了 --json 但不给字段 ⇒ 退码取自退码表（归一后 = 用法错 2）+ stdout 0 字节
 		}
-		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
+		rc := selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
+		if rc == exitOK && len(rows) == 0 {
+			// 机器面也**要给空结果信号**（只进 stderr：stdout 的 JSON 信封一个字节不动）。
+			fmt.Fprintln(stderr, emptyResultNotice(cond))
+		}
+		return rc
 	}
 	table := make([][]string, 0, len(rows))
 	for _, r := range rows {
@@ -133,7 +164,7 @@ func listCmd(inv *invocation, stdout, stderr io.Writer, display []string, rows [
 		}
 		table = append(table, line)
 	}
-	renderRows(stdout, stderr, inv.tty && !inv.plain, display, table)
+	renderRowsCond(stdout, stderr, inv.tty && !inv.plain, display, table, cond)
 	return exitOK
 }
 
@@ -301,21 +332,79 @@ func cmdAgentLs(inv *invocation, stdout, stderr io.Writer) int {
 
 // ---- task 族（只读：ls）----
 
-// filterRowsByWhere —— 简单等值过滤：`k=v`，可重复给出按 **AND** 处理。
-// 不引入表达式解析器（够用即可）：值按字符串比，键取行里的同名列。
-func filterRowsByWhere(rows []map[string]string, wheres []string) []map[string]string {
+// ---- `--where` 谓词：解析（校验）与执行（两件事必须分家）----
+
+// whereClause —— 一条**已校验**的等值谓词（`k=v`）。
+type whereClause struct {
+	Key string
+	Val string
+}
+
+// whereParse —— 把 `--where` 的每一条**在取数之前**解析成等值谓词。
+//
+// 口径（fail-closed）：
+//
+//	① 只认 `k=v`（可重复给出，多条按 AND）；值按字符串比、键取行里的同名列；
+//	② 缺运算符 / 不支持的运算符（`~` `!=` `>` `<` `==` …）/ 空键 / 字段不在 `fields` 里
+//	   ⇒ **整批拒**，返回点名的错（谁、哪一格、可用字段是什么）；
+//	③ 任何一条不合法都**不许退化**成「无条件查询」—— 旧 `filterRowsByWhere` 对 `strings.Cut`
+//	   失败的条目 `continue`（跳过这一格），于是 `slice_id~GE` 等于「不过滤」、静默返全量 391 条。
+//	   校验必须留在解析档：**✗ 不许靠「先查一遍再看结果条数」猜**（合法的空集会被误判成错误）。
+func whereParse(wheres, fields []string) ([]whereClause, error) {
 	if len(wheres) == 0 {
+		return nil, nil
+	}
+	known := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		known[f] = true
+	}
+	out := make([]whereClause, 0, len(wheres))
+	for _, raw := range wheres {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			return nil, fmt.Errorf("空谓词（本版只收 k=v）")
+		}
+		i := strings.IndexAny(s, "=!~<>")
+		if i < 0 {
+			return nil, fmt.Errorf("缺运算符: %q（本版只收 k=v，例：slice_id=…）", s)
+		}
+		op := ""
+		if i+1 < len(s) {
+			switch s[i : i+2] {
+			case "==", "!=", ">=", "<=", "=>", "=<":
+				op = s[i : i+2]
+			}
+		}
+		if op == "" && s[i] != '=' {
+			op = string(s[i])
+		}
+		if op != "" {
+			return nil, fmt.Errorf("不支持运算符 %s: %q（本版只收 k=v）", op, s)
+		}
+		key := strings.TrimSpace(s[:i])
+		val := strings.TrimSpace(s[i+1:])
+		if key == "" {
+			return nil, fmt.Errorf("缺字段名: %q", s)
+		}
+		if !known[key] {
+			return nil, fmt.Errorf("字段不存在: %s（可用字段: %s）", key, strings.Join(fields, " · "))
+		}
+		out = append(out, whereClause{Key: key, Val: val})
+	}
+	return out, nil
+}
+
+// filterRowsByWhere —— 执行**已解析**的等值过滤（键取行里的同名列，值按字符串比）。
+// 只收 `[]whereClause` ⇒ 非法谓词在 `whereParse` 就被拦下，根本进不到查询档。
+func filterRowsByWhere(rows []map[string]string, clauses []whereClause) []map[string]string {
+	if len(clauses) == 0 {
 		return rows
 	}
 	out := make([]map[string]string, 0, len(rows))
 outer:
 	for _, r := range rows {
-		for _, w := range wheres {
-			k, v, ok := strings.Cut(strings.TrimSpace(w), "=")
-			if !ok {
-				continue
-			}
-			if strings.TrimSpace(r[strings.TrimSpace(k)]) != strings.TrimSpace(v) {
+		for _, c := range clauses {
+			if strings.TrimSpace(r[c.Key]) != c.Val {
 				continue outer
 			}
 		}
@@ -335,6 +424,14 @@ func truncRunes(s string, n int) string {
 }
 
 func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
+	// ★ `--where` 先解析、后取数：非法谓词在碰目标之前就退 2（✗ 不退化成「无条件查询」）。
+	fields := []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id"}
+	clauses, werr := whereParse(inv.flagVals("--where"), fields)
+	if werr != nil {
+		inv.setErr("usage", "bad_flag_value", werr.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, werr)
+		return exitUsage
+	}
 	c := newClient()
 	var resp jsonObj
 	if rc := fetchInv(inv, c, "/api/tasks", &resp, stderr); rc != exitOK {
@@ -342,7 +439,6 @@ func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	// ★ 缺口 `GAP-20260926-18` 第一步：补两格（issue_status = 台账真源映射到状态机 10 值；
 	//   artifact_present = 方案 A 产物面）。拒「queued 但产物已在盘」这种不可信态（见 status_conflict）。
-	fields := []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id"}
 	rows := []map[string]string{}
 	for _, it := range asList(resp["tasks"]) {
 		if o := asObj(it); o != nil {
@@ -357,7 +453,7 @@ func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 			row["description"] = truncRunes(d, 40)
 		}
 	}
-	rows = filterRowsByWhere(rows, inv.flagVals("--where"))
+	rows = filterRowsByWhere(rows, clauses)
 	if v := strings.TrimSpace(inv.flagVal("--offset")); v != "" {
 		if off, err := strconv.Atoi(v); err == nil && off > 0 {
 			if off >= len(rows) {
@@ -384,6 +480,14 @@ func cmdModelLs(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	fields := []string{"id", "host", "backend", "modality", "mem_gb", "file"}
+	// ★ 三态 ③「空转」：载荷里**没有 `models` 键** ⇒ 命令没拿到列表（不是「0 个模型」）。
+	//   两种形状必须分开：`{"models":[]}` = 真空集（rc=0 + A 形态）；`{}` / 键缺失 = 没干活（rc=8 fail-closed）。
+	if _, ok := resp["models"]; !ok {
+		why := "响应里没有 `models` 键 ⇒ 没拿到列表"
+		inv.setErr("blocked", "read_target_failed", why)
+		fmt.Fprintln(stderr, notRunNotice(listCond(inv), why))
+		return exitBlocked
+	}
 	rows := []map[string]string{}
 	for _, it := range asList(resp["models"]) {
 		if o := asObj(it); o != nil {

@@ -7,6 +7,7 @@ package chat
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
@@ -96,11 +97,32 @@ CREATE TABLE IF NOT EXISTS messages (
     compacted INTEGER DEFAULT 0,
     image_path TEXT,
     parent_message_id INTEGER,
+    -- step_index —— 压缩·12 方案 B：loop **逐条落库**的步骤号（1 起、一条消息一步；0 = 非逐步落库）
+    step_index INTEGER DEFAULT 0,
     timestamp REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, timestamp);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, tokenize='trigram');
+
+-- compact_snapshots —— 压缩**边界快照**（只增不改的审计面 · 见 chat_compact_snapshot.go）。
+-- 语义：一行 = 一次**真压成功**（MaybeCompact 走完并通过压缩后约束自检）；pre_failed/预压/回滚不落行。
+-- 与 messages/sessions **零耦合**：不引用外键、不 UPDATE 既有表 ⇒ 删会话也不会连带改这一行（审计留痕）。
+CREATE TABLE IF NOT EXISTS compact_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    at REAL NOT NULL,
+    trigger_reason TEXT NOT NULL DEFAULT '',
+    pre_fingerprint TEXT NOT NULL,
+    pre_message_count INTEGER NOT NULL DEFAULT 0,
+    dropped_ids TEXT NOT NULL DEFAULT '',
+    dropped_count INTEGER NOT NULL DEFAULT 0,
+    kept_tail_from_id INTEGER NOT NULL DEFAULT 0,
+    summary_row_id INTEGER NOT NULL DEFAULT 0,
+    tokens_used INTEGER NOT NULL DEFAULT 0,
+    tokens_avail INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_compact_snapshots_session ON compact_snapshots(session_id, at);
 `
 
 // chatDSN — 对话库的 DSN：在路径上挂 `busy_timeout`（毫秒）。
@@ -229,11 +251,49 @@ func (s *ChatStore) init() error {
 			return fmt.Errorf("chat: 迁移 pruned_content 失败: %w", err)
 		}
 	}
+	// ★ 2026-11-05（压缩·12 方案 B）：messages 加 step_index —— loop 逐步落库的步骤号。
+	//   语义：一次 loop 运行内 1 起、单调递增（一条消息一步）；0 = 非逐步落库（老行 / 整轮批量收尾行）。
+	//   幂等：与 pruned_content 同一手法放在版本闸之外（version 仍是 v6 ⇒ 老库照样加列）。
+	if !s.hasColumn("messages", "step_index") {
+		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN step_index INTEGER DEFAULT 0"); err != nil {
+			return fmt.Errorf("chat: 迁移 step_index 失败: %w", err)
+		}
+	}
+	// ★ 2026-11-05（压缩·01）：messages 加 suspect —— 坏格式轮标记（值 "bad_tool_round"，空 = 正常）。
+	//   语义与 pruned_content 同一档：**只标不删**，content 永远保原文（库是证据面）。
+	//   幂等：与 pruned_content / step_index 同一手法放在版本闸之外（version 仍是 v6 ⇒ 老库照样加列）。
+	if !s.hasColumn("messages", "suspect") {
+		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN suspect TEXT DEFAULT ''"); err != nil {
+			return fmt.Errorf("chat: 迁移 suspect 失败: %w", err)
+		}
+		// 存量回填：**只在本列刚建的那一次**扫一遍（老库升级即标齐，此后不再扫表）。
+		// 判据直接用 IsBadToolRound —— 不在这里另写一个 SQL LIKE 版：两套口径必然漂移，而 LIKE 版会把
+		// 「正文里引用 <tool_call>」的正常回答也标上（实测 560 / 886 两条）。
+		if err := s.backfillBadToolRounds(); err != nil {
+			return fmt.Errorf("chat: 回填 suspect 失败: %w", err)
+		}
+	}
+	// ★ 2026-11-05（压缩·06 摘要替换制）：messages 加 superseded —— 旧摘要已被新摘要取代的标记。
+	//   语义：**只标不删**（行与 content 一个字节都不动；库是证据面，session_search 仍可取回）。
+	//   与 active=0 / compacted=1 同批写；发送面只认最新一份摘要（GetActiveMessages 的
+	//   newestSummaryOnly 兜底），本列用于审计 / 回放 / 统计「被替换过几次」。
+	//   幂等：与 pruned_content / step_index / suspect 同一手法放在版本闸之外（version 仍是 v6）。
+	if !s.hasColumn("messages", "superseded") {
+		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN superseded INTEGER DEFAULT 0"); err != nil {
+			return fmt.Errorf("chat: 迁移 superseded 失败: %w", err)
+		}
+	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {
 		return fmt.Errorf("chat: 建 source 索引失败: %w", err)
 	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id)"); err != nil {
 		return fmt.Errorf("chat: 建 parent 索引失败: %w", err)
+	}
+	// ★ 2026-11-05（压缩·03 铁规）：装「拒写原文」硬闸 —— messages.content 是原文；任何
+	//   UPDATE 原文（非 user 行 / 摘要行）在库层面被拒执，报 `❌ 拒绝回写原文`。
+	//   CREATE TRIGGER IF NOT EXISTS ⇒ 幂等、只加不删、不动列结构；软闸见 content_write_guard.go。
+	if _, err := s.db.Exec(guardTriggerSQL); err != nil {
+		return fmt.Errorf("chat: 装拒写原文守卫失败: %w", err)
 	}
 	return nil
 }
@@ -268,4 +328,43 @@ func (s *ChatStore) Close() error {
 // now — 当前时间戳（秒）
 func now() float64 {
 	return float64(time.Now().UnixMilli()) / 1000.0
+}
+
+// backfillBadToolRounds — 存量坏格式轮一次性打标（迁移建列时调用）。只写 suspect 一格，content 一字不动。
+// 日志口径与运行期一致：会话 · 该会话第几条 assistant · 原因。
+func (s *ChatStore) backfillBadToolRounds() error {
+	rows, err := s.db.Query(
+		`SELECT id, session_id, content, COALESCE(tool_calls, '') FROM messages
+		 WHERE role = 'assistant' AND COALESCE(suspect, '') = '' ORDER BY id`)
+	if err != nil {
+		return err
+	}
+	type hit struct {
+		id        int64
+		sessionID string
+		why       string
+	}
+	var hits []hit
+	for rows.Next() {
+		var id int64
+		var sid, content, tc string
+		if err := rows.Scan(&id, &sid, &content, &tc); err != nil {
+			rows.Close()
+			return err
+		}
+		if bad, why := IsBadToolRound(content, tc); bad {
+			hits = append(hits, hit{id: id, sessionID: sid, why: why})
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, h := range hits {
+		if _, err := s.db.Exec(`UPDATE messages SET suspect = ? WHERE id = ?`, SuspectBadToolRound, h.id); err != nil {
+			return err
+		}
+		log.Printf("🧹 坏格式轮已清理 %s · 第 %d 轮 · 因 %s", h.sessionID, s.assistantOrdinal(h.sessionID, h.id), h.why)
+	}
+	return nil
 }

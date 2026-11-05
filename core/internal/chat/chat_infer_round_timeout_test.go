@@ -2,11 +2,10 @@ package chat
 
 import (
 	"context"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/testutil"
 )
 
 // 事故回归（2026-09-17 23:56:42 实测的那 1 次 upstream_timeout 真身）：
@@ -67,14 +66,10 @@ func TestRoundCtxForSemantics(t *testing.T) {
 // 守的是"去掉硬上限"没有把正常轮次弄坏、也没退化成"无限期挂住"（无 ctx 截止时仍按卵推导补）。
 func TestChatInferSlowRoundSurvives(t *testing.T) {
 	t.Setenv("ZERG_EGG_PROFILE_DIR", t.TempDir())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		time.Sleep(1200 * time.Millisecond)
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}`)
-	}))
-	defer srv.Close()
+	// 假引擎（脚本驱动）：延迟 1.2s 再回 200 —— 守「没有写死上限把慢轮掐死」这一条。
+	fb := testutil.NewFakeBackend(t, testutil.ReplySlow(1200*time.Millisecond, "ok"))
 
-	c := NewChatInfer(srv.URL, "tok")
+	c := NewChatInfer(fb.URL(), "tok")
 	start := time.Now()
 	res, err := c.Infer(context.Background(), "Qwen3.8-27B", "sys", []map[string]any{{"role": "user", "content": "hi"}})
 	if err != nil {

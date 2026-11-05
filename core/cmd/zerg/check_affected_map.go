@@ -650,6 +650,469 @@ func afmIsFile(p string) bool {
 	return err == nil && !fi.IsDir()
 }
 
+// ── closure_exec:1 —— 脚本 ⇒ 脚本的**一跳**引用（只认可执行位 · R3/q16）────────
+//
+// 病（R3 · 实测）：上一版 `script_ref:1` 的「源」只要求「步命令里**按名点到** A」。
+// 门55 的命令是 `zerg gate check who-references scripts/gates/precommit-gates.sh --json`
+// —— 那是**查询对象**（喂给 who-references 读的文本），并不执行 A；可它照样被当成
+// 「该步执行了 A」，于是 A（3300 行登记表）里被点名的每个件都算成「门55 受影响」：
+// 本仓实测 7 条边里 6 条是这么来的（publish-preflight.sh / publish-public.sh /
+// publish-snapshot-self-test.py / run_p0.py / check-gate-bootstrap.sh / mutation-smoke.sh）。
+// 治法：**源与目标都只认命令位置**（可执行位）：
+//
+//	① 剥 `#` 行内注释（`#` 前为行首/空白/`;&|(` 才算注释起点 · shebang 整行不算）；
+//	② 切段：引号外的 `; & | ( )` 与换行切段；`$( … )` / 反引号里的命令**另起一段**
+//	   （命令替换里同样处于执行位）；
+//	③ 分词（引号感知）→ 跳过 `if/then/…/local` 与 `VAR=…` → 命令词命中解释器白名单
+//	   （bash/sh/zsh/dash/ksh/python/python3/node/perl/ruby/env/command/exec/nohup/
+//	   sudo/nice/time/xargs/source/.）⇒ 其后第一个非选项词 = 被执行的脚本；
+//	   命令词本身是 `scripts/**.sh|.py` ⇒ 直接执行也算；
+//	④ 变量解析只认**仓根变量白名单**（root/ROOT/repo/REPO/REPO_ROOT/…）与同一文本里
+//	   **字面量**赋值的变量；`${t}` 一类临时目录变量**一律不解析** —— 自检夹具正是
+//	   `cat > "${t}/scripts/gates/x.sh"`，把 ${t} 当仓根就把夹具件误算成真件。
+//
+// 继承：边按 (impl, from, step) 收，**只继承执行 A 的那几个 step**（✗ 不并全族 face）。
+// ★ 只做一跳（✗ 全图闭包）。★ 只增不减：本规则 ✗ 不改 literal / closure:1 的边。
+const afmViaClosureExec = "closure_exec"
+
+// afmShellKeyWords —— 可以出现在命令词之前的 shell 关键字（跳过后再看命令位）。
+// ★ 故意不收 local/export/declare：它们后面跟的是 `VAR=…`，交给赋值分支记进变量表。
+var afmShellKeyWords = map[string]bool{
+	"if": true, "then": true, "else": true, "elif": true, "fi": true,
+	"do": true, "done": true, "while": true, "until": true, "for": true,
+	"case": true, "esac": true, "in": true, "function": true, "return": true,
+	"!": true, "{": true, "}": true,
+	// ★ 声明类关键字：其后跟的是 `VAR=…`，必须让循环走到赋值分支（否则 `local gate=…` 被当成命令）。
+	"local": true, "export": true, "readonly": true, "declare": true, "typeset": true,
+}
+
+// afmShellInterpreters —— 解释器/启动器：其后第一个非选项词才是被执行的脚本。
+var afmShellInterpreters = map[string]bool{
+	"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true,
+	"python": true, "python3": true, "node": true, "perl": true, "ruby": true,
+	"env": true, "command": true, "exec": true, "nohup": true, "sudo": true,
+	"nice": true, "time": true, "xargs": true, "source": true, ".": true,
+}
+
+// afmRepoRootVars —— 仓根变量白名单（`${root}/scripts/…` 里的 root 就是这份）。
+// ★ 只放「量级 = 仓根」的名字；`t`/`tmp`/`d`/`tr5` 这类临时目录**故意不收**。
+var afmRepoRootVars = map[string]bool{
+	"root": true, "ROOT": true, "repo": true, "REPO": true,
+	"repo_root": true, "REPO_ROOT": true, "REPO_ROOT_ABS": true,
+	"ZERG_REPO": true, "ZERG_REPO_ROOT": true, "repoRoot": true,
+}
+
+var (
+	afmReAssign = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
+	afmReVarRef = regexp.MustCompile(`^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?((?:/.*)?)$`)
+)
+
+// afmShellSegs —— 切段（引号感知 · 行内注释 · 命令替换展开）。一行可以切出多段。
+func afmShellSegs(text string) []string {
+	out := []string{}
+	for _, line := range strings.Split(text, "\n") {
+		out = append(out, afmShellSegsLine(afmStripShellComment(line), 0)...)
+	}
+	return out
+}
+
+// afmStripShellComment —— 剥掉一行里的 shell 注释（保守：只认 `#` 前为行首/空白/`;&|(`）。
+// `#!` 首行（shebang）整行不算 —— 那里不是引用面。
+func afmStripShellComment(line string) string {
+	if strings.HasPrefix(line, "#!") {
+		return ""
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] != '#' {
+			continue
+		}
+		if i == 0 || strings.IndexByte(" \t;&|(", line[i-1]) >= 0 {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+// afmShellSegsLine —— depth 只防病态嵌套（`$( … $( … ) … )`），实测 ≤2 层。
+// ★ `$( … )` / 反引号即使在双引号里也是命令替换（`"_o=$(bash …)"`），必须展开；
+//
+//	单引号里才是字面量。
+func afmShellSegsLine(s string, depth int) []string {
+	if depth > 6 {
+		return nil
+	}
+	out := []string{}
+	var cur strings.Builder
+	var q byte
+	flush := func() {
+		if v := strings.TrimSpace(cur.String()); v != "" {
+			out = append(out, v)
+		}
+		cur.Reset()
+	}
+	subst := func(start int) (int, bool) {
+		j, d := start, 1
+		var q2 byte
+		for ; j < len(s) && d > 0; j++ {
+			cc := s[j]
+			if q2 != 0 {
+				if cc == q2 {
+					q2 = 0
+				}
+				continue
+			}
+			switch cc {
+			case '\'', '"':
+				q2 = cc
+			case '(':
+				d++
+			case ')':
+				d--
+			}
+		}
+		if d != 0 {
+			return len(s), false
+		}
+		return j - 1, true
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if q != '\'' && c == '$' && i+1 < len(s) && s[i+1] == '(' {
+			flush()
+			end, ok := subst(i + 2)
+			if ok && end > i+2 {
+				out = append(out, afmShellSegsLine(s[i+2:end], depth+1)...)
+			}
+			i = end
+			continue
+		}
+		if q != '\'' && c == '`' {
+			flush()
+			if j := strings.IndexByte(s[i+1:], '`'); j >= 0 {
+				out = append(out, afmShellSegsLine(s[i+1:i+1+j], depth+1)...)
+				i = i + 1 + j
+				continue
+			}
+			return out
+		}
+		if q != 0 {
+			if c == q {
+				q = 0
+				cur.WriteByte(c) // 引号留着，分词时再剥
+				continue
+			}
+			if c == '\\' && q == '"' && i+1 < len(s) {
+				i++
+				cur.WriteByte(s[i])
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			q = c
+			cur.WriteByte(c)
+		case ';', '&', '|', '(', ')':
+			flush()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	flush()
+	return out
+}
+
+// afmShellWords —— 引号感知分词（引号内不切 · 引号本身剥掉）。
+func afmShellWords(seg string) []string {
+	out := []string{}
+	var cur strings.Builder
+	var q byte
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+		}
+		cur.Reset()
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if q != 0 {
+			if c == q {
+				q = 0
+				continue
+			}
+			if c == '\\' && q == '"' && i+1 < len(seg) {
+				i++
+				cur.WriteByte(seg[i])
+				continue
+			}
+			cur.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			q = c
+		case ' ', '\t', '\r', '\n':
+			flush()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	flush()
+	return out
+}
+
+// afmResolveExecTok —— 一个词 → 仓内相对脚本路径（只认仓根变量白名单 / 字面量赋值）。
+func afmResolveExecTok(tok string, vars map[string]string, depth int) (string, bool) {
+	if depth > 4 {
+		return "", false
+	}
+	t := strings.TrimSpace(tok)
+	if len(t) >= 2 && (t[0] == '"' || t[0] == '\'') && t[len(t)-1] == t[0] {
+		t = t[1 : len(t)-1]
+	}
+	if t == "" || strings.Contains(t, "$(") || strings.Contains(t, "`") {
+		return "", false
+	}
+	// 已是仓内相对路径（`scripts/**.sh|.py` 整词命中 ⇒ 命令词本身就是脚本）。
+	if afmReScript.FindString(t) == t {
+		return t, true
+	}
+	if !strings.HasPrefix(t, "$") {
+		return "", false
+	}
+	m := afmReVarRef.FindStringSubmatch(t)
+	if m == nil {
+		return "", false
+	}
+	name, rest := m[1], m[2]
+	if afmRepoRootVars[name] {
+		p := strings.TrimPrefix(rest, "/")
+		if afmReScript.FindString(p) == p {
+			return p, true
+		}
+		return "", false
+	}
+	if v, ok := vars[name]; ok && v != "" && v != "$"+name && v != "${"+name+"}" {
+		if r, okr := afmResolveExecTok(v+rest, vars, depth+1); okr {
+			return r, true
+		}
+	}
+	return "", false
+}
+
+// afmSegExecScripts —— 段内「命令位」的脚本（1 段至多 1 个：命令词只有一个）。
+func afmSegExecScripts(seg string, vars map[string]string) []string {
+	toks := afmShellWords(seg)
+	i := 0
+	for i < len(toks) {
+		if m := afmReAssign.FindStringSubmatch(toks[i]); m != nil {
+			vars[m[1]] = m[2] // `local gate="${root}/scripts/…"` 这类字面/可变前缀赋值
+			i++
+			continue
+		}
+		if afmShellKeyWords[toks[i]] {
+			i++
+			continue
+		}
+		break
+	}
+	out := []string{}
+	for i < len(toks) && afmShellInterpreters[filepath.Base(toks[i])] {
+		i++
+		for i < len(toks) && (strings.HasPrefix(toks[i], "-") || afmReAssign.MatchString(toks[i])) {
+			i++
+		}
+		if i >= len(toks) {
+			return out // 形如 `bash -c …` / `sudo`：没有脚本词
+		}
+	}
+	if i >= len(toks) || afmShellInterpreters[filepath.Base(toks[i])] {
+		return out
+	}
+	if p, ok := afmResolveExecTok(toks[i], vars, 0); ok {
+		out = append(out, p)
+	}
+	return out
+}
+
+// afmExecScripts —— 文本里**可执行位**的仓内脚本（去重、有序）。✗ 不收注释/数据串里的名字。
+func afmExecScripts(text string) []string {
+	vars := map[string]string{}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, seg := range afmShellSegs(text) {
+		for _, p := range afmSegExecScripts(seg, vars) {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// afmExecScriptSources —— 全部步命令在可执行位点到的脚本（诊断读数用）。
+func afmExecScriptSources(steps []afmStep) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, st := range steps {
+		for _, a := range afmExecScripts(st.cmd) {
+			if !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// afmScriptRefs —— 旧宽口径（注释之外**任意位置**按名点到）· 只给 rejected 诊断账用，
+// 不再参与收边。第二个返回值 = 读不出的原因。
+func afmScriptRefs(root, script string) ([]string, error) {
+	text, err := afmReadText(root, script)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, line := range strings.Split(text, "\n") {
+		for _, m := range afmReScript.FindAllString(afmStripShellComment(line), -1) {
+			if m == script || seen[m] {
+				continue
+			}
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// afmClosureExecEdge —— 一条 closure_exec 边：from（脚本 A）**可执行位**执行 impl（件 B）
+// ⇒ B 变更要带 step（且只带「执行 A 的那个 step」，✗ 并全族 face）。
+type afmClosureExecEdge struct {
+	impl, from, step string
+}
+
+func afmClosureExecViaRule(e afmClosureExecEdge) string {
+	return fmt.Sprintf("closure_exec:1 · 步命令**可执行位**执行 %s ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）", e.from)
+}
+
+// afmClosureExecFingerprintLines —— 边集 + 被否条目的语义行（入键与输出共用一份）。
+func afmClosureExecFingerprintLines(edges []afmClosureExecEdge, rejected []string) []string {
+	out := []string{}
+	for _, e := range edges {
+		out = append(out, e.step+" ⇐ "+e.from+" ⇒ "+e.impl)
+	}
+	sort.Strings(out)
+	rej := afmSortedCopy(rejected)
+	return append(out, rej...)
+}
+
+// afmDeriveClosureExecEdges —— 一跳「可执行位」边 + 被否诊断账 + 「未展开」诊断。
+//
+// looseByScript: 旧口径的「步命令按名点到」表 —— **只用来算 rejected 差额**，
+// ✗ 不作源（那正是 R3 要修的病：查询参数/数据串里的名字会白送一整片影响面）。
+func afmDeriveClosureExecEdges(root string, steps []afmStep, looseByScript map[string][]string) ([]afmClosureExecEdge, []string, []string) {
+	stepsOf := map[string][]string{}
+	for _, st := range steps {
+		for _, a := range afmExecScripts(st.cmd) {
+			stepsOf[a] = append(stepsOf[a], st.name)
+		}
+	}
+	keys := make([]string, 0, len(stepsOf))
+	for k := range stepsOf {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	edges := []afmClosureExecEdge{}
+	unexpanded := []string{}
+	seen := map[string]bool{}
+	execTargets := map[string]map[string]bool{}
+	for _, a := range keys {
+		sts := afmSortedCopy(stepsOf[a])
+		text, err := afmReadText(root, a)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue // ③ 脚本不存在 ⇒ 忽略、不报错
+			}
+			for _, st := range sts {
+				unexpanded = append(unexpanded, fmt.Sprintf(
+					"步「%s」：脚本 %s 读不出（%s）⇒ 本步 closure_exec 未展开（其余步照常）", st, a, err.Error()))
+			}
+			continue
+		}
+		tg := map[string]bool{}
+		for _, b := range afmExecScripts(text) {
+			if b == a || !afmIsFile(filepath.Join(root, b)) {
+				continue
+			}
+			tg[b] = true
+			for _, st := range sts {
+				k := b + "\x00" + a + "\x00" + st
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				edges = append(edges, afmClosureExecEdge{impl: b, from: a, step: st})
+			}
+		}
+		execTargets[a] = tg
+	}
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].impl != edges[j].impl {
+			return edges[i].impl < edges[j].impl
+		}
+		if edges[i].step != edges[j].step {
+			return edges[i].step < edges[j].step
+		}
+		return edges[i].from < edges[j].from
+	})
+
+	// 被否诊断账：旧宽口径点到、可执行位白名单不收的每一条都留痕（✗ 静默删）。
+	rejected := []string{}
+	rejSeen := map[string]bool{}
+	lkeys := make([]string, 0, len(looseByScript))
+	for k := range looseByScript {
+		lkeys = append(lkeys, k)
+	}
+	sort.Strings(lkeys)
+	for _, a := range lkeys {
+		refs, err := afmScriptRefs(root, a)
+		if err != nil {
+			continue // 不存在/读不出：上面 unexpanded 或静默档已覆盖
+		}
+		_, srcExec := stepsOf[a]
+		for _, b := range refs {
+			if b == a || !afmIsFile(filepath.Join(root, b)) {
+				continue
+			}
+			if srcExec && execTargets[a][b] {
+				continue // 可执行位也收 —— 不是「被否」
+			}
+			reason := "源非可执行位（A 只是参数/数据串里的名字，并未被执行）"
+			if srcExec {
+				reason = "目标非可执行位（B 只出现在注释/数据串，未被 A 执行）"
+			}
+			for _, st := range afmSortedCopy(looseByScript[a]) {
+				line := fmt.Sprintf("%s ⇐ %s ⇒ %s · %s", st, a, b, reason)
+				if rejSeen[line] {
+					continue
+				}
+				rejSeen[line] = true
+				rejected = append(rejected, line)
+			}
+		}
+	}
+	sort.Strings(rejected)
+	sort.Strings(unexpanded)
+	return edges, rejected, unexpanded
+}
+
 // ── 现读 A：步表 ─────────────────────────────────────────────────────
 func afmGitHead(root string) (string, bool) {
 	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
@@ -911,9 +1374,143 @@ func afmModEdgeLines(root string) []string {
 	return afmEdgeLines(afmModEdges(root))
 }
 
+// ── closure:1 机械推导：无入边步 ⇒ 实现件 ──────────────────────────────────
+// 病：223 步里只有 31 步有 `files[].steps` 入边 ⇒ 改到「实现某门的那一件」时选不中那步
+//   （声明表看不见「门实现件 → 步」这条边 ⇒ 改判据本体却不跑判据自己）。
+// 治法（只做**机械可判**的那一段）：步命令形如 `zerg gate check <id> …` ⇒
+//   `gate_inproc_table.go` 的 id → 入口函数 ⇒ `core/cmd/zerg/*.go` 里 `func <入口>(`
+//   **唯一**命中者 = 该步的实现件。命中唯一才收 ⇒ 声明表补 `via: closure:1` 边。
+// 铁律：0 命中（py 转发壳 / 命令不是这条形 / id 带尾分号）或多命中（判不了）⇒ **不猜**、
+//   该步保持无入边，并把多命中者逐条写进 `_closure_edges.ambiguous` 供人看。
+
+// ★ 路径一律走 paths_canonical.go 的单一真源（✗ 本件再写一遍字面量 —— 同值异名会被
+//
+//	`TestCodeConstDupStandard` 当场判红）：inproc 表 = pathGateInprocTableGo · 实现件目录 = pathCmdZergDir。
+const afmViaClosure = "closure:1"
+
+var (
+	// `"gate-id":  entryFunc,` —— 映射表的每一行（✗ 不吃注释行：以 `"` 起头才算）。
+	afmReInprocRow = regexp.MustCompile(`(?m)^[ \t]*"([A-Za-z0-9_.-]+)"[ \t]*:[ \t]*([A-Za-z0-9_]+)[ \t]*,`)
+	// 顶层函数定义（✗ 方法/函数内裸调用——`^func ` 锚死行首）。
+	afmReFuncDef = regexp.MustCompile(`(?m)^func[ \t]+([A-Za-z0-9_]+)[ \t]*\(`)
+	// 纯 gate id 的字符面（尾分号 / `$` / 空白 ⇒ 不是纯 id ⇒ 交给人工）。
+	afmReGateIDOnly = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+)
+
+// afmClosureEdge —— 一条 closure:1 边：步 ⇐ 实现件（经 gate id → 入口函数）。
+type afmClosureEdge struct {
+	step, gateID, entry, impl string
+}
+
+func afmClosureViaRule(e afmClosureEdge) string {
+	return fmt.Sprintf("closure:1 · 步命令 `zerg gate check %s` ⇒ %s 的 `%s` → 入口 %s ⇒ 本件 `func %s(` 唯一命中",
+		e.gateID, pathGateInprocTableGo, e.gateID, e.entry, e.entry)
+}
+
+// afmGateIDFromCmd —— 步命令里的 gate id。只认**命令开头就是** `zerg gate check <id>`：
+// 环境变量前缀 / `;` 串联 / `[ -d … ] ||` / `$(…)` 这些形**都不机械可判**（留给人工），
+// 与「命令不是 zerg gate check <id>」那一档同口径。
+func afmGateIDFromCmd(cmd string) (string, bool) {
+	s := strings.TrimSpace(cmd)
+	const pre = "zerg gate check "
+	if !strings.HasPrefix(s, pre) {
+		return "", false
+	}
+	rest := s[len(pre):]
+	id := rest
+	if i := strings.IndexAny(rest, " \t\r\n"); i >= 0 {
+		id = rest[:i]
+	}
+	if id == "" || !afmReGateIDOnly.MatchString(id) {
+		return "", false // 例：`check-zero-side-effect;`（尾分号）⇒ 不猜
+	}
+	return id, true
+}
+
+// afmDeriveClosureEdges —— 无入边步（covered=false）⇒ 实现件；唯一命中才收。
+// 第二返回值 = 「判不了」的诊断行（多命中 / inproc 表取不到），✗ 不进表、只进 `_closure_edges.ambiguous`。
+func afmDeriveClosureEdges(root string, steps []afmStep, covered map[string]bool) ([]afmClosureEdge, []string) {
+	tabText, err := afmReadText(root, pathGateInprocTableGo)
+	if err != nil {
+		return nil, []string{"inproc 表取不到（" + pathGateInprocTableGo + "）⇒ 本趟 0 条 closure 边（不猜）"}
+	}
+	tab := map[string]string{}
+	isEntry := map[string]bool{}
+	for _, m := range afmReInprocRow.FindAllStringSubmatch(tabText, -1) {
+		tab[m[1]] = m[2]
+		isEntry[m[2]] = true
+	}
+	// 入口函数 → 定义件：扫 `core/cmd/zerg/*.go`（含 _test.go —— 只认 `func X(` 顶层定义，
+	// 名字撞了就是「判不了」，绝不取第一个）。
+	defs := map[string][]string{}
+	paths, _ := filepath.Glob(filepath.Join(root, pathCmdZergDir, "*.go"))
+	sort.Strings(paths)
+	for _, p := range paths {
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			continue
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			continue
+		}
+		for _, m := range afmReFuncDef.FindAllStringSubmatch(string(b), -1) {
+			if isEntry[m[1]] {
+				defs[m[1]] = append(defs[m[1]], rel)
+			}
+		}
+	}
+	edges := []afmClosureEdge{}
+	amb := []string{}
+	for _, st := range steps {
+		if covered[st.name] {
+			continue
+		}
+		id, ok := afmGateIDFromCmd(st.cmd)
+		if !ok {
+			continue
+		}
+		entry, okt := tab[id]
+		if !okt {
+			continue // 表里没有（py 转发壳等）⇒ 人工档
+		}
+		hits := defs[entry]
+		switch len(hits) {
+		case 1:
+			edges = append(edges, afmClosureEdge{step: st.name, gateID: id, entry: entry, impl: hits[0]})
+		case 0:
+			amb = append(amb, fmt.Sprintf("步「%s」：gate id `%s` → 入口 %s 在 %s/*.go 里 0 命中（未收到边）",
+				st.name, id, entry, pathCmdZergDir))
+		default:
+			amb = append(amb, fmt.Sprintf("步「%s」：gate id `%s` → 入口 %s 在 %d 件里都有定义 %v ⇒ 多命中（未收到边）",
+				st.name, id, entry, len(hits), hits))
+		}
+	}
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].impl != edges[j].impl {
+			return edges[i].impl < edges[j].impl
+		}
+		return edges[i].step < edges[j].step
+	})
+	sort.Strings(amb)
+	return edges, amb
+}
+
+// afmClosureFingerprintLines —— 推导边的文本形（进指纹：边集变了 ⇒ 指纹必须跟着变，
+// 否则「inproc 表把某 id 改指到另一件」这种输入变化会被判成「表还新鲜」）。
+func afmClosureFingerprintLines(edges []afmClosureEdge) []string {
+	out := make([]string, 0, len(edges))
+	for _, e := range edges {
+		out = append(out, e.step+" ⇐ "+e.gateID+" → "+e.entry+" ⇒ "+e.impl)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // afmFingerprint —— 入键。`edgeLines` 由**调用方传入**（同一次 `afmModEdges` 的产物）：
 // 边表是本表的一项输入，但**每份入键只需算一次**（旧形态在函数内再走一遍全树 ⇒ `--check` 白烧一倍）。
-func afmFingerprint(root string, steps []afmStep, cov, newcmd afmJV, edgeLines []string) string {
+// `closureLines` 同理（同一次 `afmDeriveClosureEdges` 的产物）：closure:1 边集是 files[].steps 的一项输入。
+func afmFingerprint(root string, steps []afmStep, cov, newcmd afmJV, edgeLines, closureLines, closureExecLines []string) string {
 	var buf []byte
 	for _, st := range steps {
 		buf = append(buf, []byte(fmt.Sprintf("%s|%s|%s|%s|%s\n", st.scope, st.name, st.mode, st.dir, st.cmd))...)
@@ -934,6 +1531,18 @@ func afmFingerprint(root string, steps []afmStep, cov, newcmd afmJV, edgeLines [
 	}
 	// ★ GAP-20261005-51 甲案：入键**不含 git HEAD** —— 否则「emit 时压 HEAD、emit 后一提交 HEAD 即变」
 	//   ⇒ 冻结点自指、任一提交必过期、无不动点（与 py check-affected-map.py:340-353 同步）。
+	// ★ closure:1：推导边集也进键 —— 「inproc 表把某 id 改指到另一件 / 改了函数名」这类输入变化
+	//   必须让指纹过期（否则 ④ 会把旧表判成新鲜，而 ④′ 只在正文真不同时才红）。
+	buf = append(buf, []byte("closure-1-edges\n")...)
+	for _, ln := range closureLines {
+		buf = append(buf, []byte(ln+"\n")...)
+	}
+	// ★ closure_exec:1：一跳「可执行位」边集 + 被否账也进键 —— 边是 files[].steps 的一项输入
+	//   ⇒ 边变 / 被否条目变 指纹必变（与 closure:1 同规）。
+	buf = append(buf, []byte("closure-exec-1-edges\n")...)
+	for _, ln := range closureExecLines {
+		buf = append(buf, []byte(ln+"\n")...)
+	}
 	return afmHex(afmSHA256(buf))
 }
 
@@ -1109,6 +1718,65 @@ func afmBuildMap(root string) (afmJV, bool) {
 		evidence: "命令面随动冻结基线件（门78 读它）",
 	})
 
+	// ── closure:1：无入边步 ⇒ 实现件（唯一命中才收 · 多命中不猜）──────────────
+	// covered = 现规则已给过入边的步（面型前缀 / 按名点到脚本 / 覆盖面登记 / 命令面真源）。
+	// ★ 只给**无入边**者补：有入边者保持 direct，同一格不许两种 via 打架。
+	covered := map[string]bool{}
+	for _, k := range order {
+		for _, st := range merged[k].steps {
+			covered[st] = true
+		}
+	}
+	closures, ambig := afmDeriveClosureEdges(root, steps, covered)
+	// ★ 边级 via：键 = pattern + "\x00" + step —— 同一件对不同步可以是不同 via
+	//   （literal/direct 与 script_ref / closure:1 共存时，✗ 不许互相覆盖）。
+	viaBy := map[string]string{}
+	ruleBy := map[string]string{}
+	byImpl := map[string][]string{}
+	implOrder := []string{}
+	for _, e := range closures {
+		if _, hit := byImpl[e.impl]; !hit {
+			implOrder = append(implOrder, e.impl)
+		}
+		byImpl[e.impl] = append(byImpl[e.impl], e.step)
+		viaBy[e.impl+"\x00"+e.step] = afmViaClosure
+		ruleBy[e.impl+"\x00"+e.step] = afmClosureViaRule(e)
+	}
+	sort.Strings(implOrder)
+	for _, p := range implOrder {
+		put(afmEntry{
+			pattern: p, kind: "literal", face: "core",
+			steps: byImpl[p],
+			evidence: fmt.Sprintf("closure:1 机械推导（%d 步 · 步命令 `zerg gate check <id>` → %s 的 id→入口 → 本件 `func <入口>(` 唯一命中）",
+				len(byImpl[p]), filepath.Base(pathGateInprocTableGo)),
+		})
+	}
+
+	// ── closure_exec:1 —— 脚本 ⇒ 脚本**一跳**引用（R3/q16 · 只认可执行位）────────
+	// 源 = 该 step **自己的**命令串在可执行位点到的脚本（✗ 查询参数 / ✗ 数据串 / ✗ 并全族 face）。
+	// B **不必**自己被任何步点到 —— 那正是漏报面。
+	// ★ 排在 closure:1 之后：新边 ✗ 不许把某步「提前算成有入边」而吞掉它本该有的 closure:1 边。
+	ceEdges, ceRejected, ceUnexpanded := afmDeriveClosureExecEdges(root, steps, byScript)
+	ceByImpl := map[string][]string{}
+	ceOrder := []string{}
+	for _, e := range ceEdges {
+		if _, hit := ceByImpl[e.impl]; !hit {
+			ceOrder = append(ceOrder, e.impl)
+		}
+		ceByImpl[e.impl] = append(ceByImpl[e.impl], e.step)
+		viaBy[e.impl+"\x00"+e.step] = afmViaClosureExec
+		ruleBy[e.impl+"\x00"+e.step] = afmClosureExecViaRule(e)
+	}
+	sort.Strings(ceOrder)
+	for _, b := range ceOrder {
+		u := afmUnionSorted(nil, ceByImpl[b])
+		put(afmEntry{
+			pattern: b, kind: "literal", face: "repo",
+			steps:    u,
+			evidence: fmt.Sprintf("closure_exec:1 机械推导（%d 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）", len(u)),
+		})
+	}
+
 	// 悬空过滤：literal 指不到的件不当声明。
 	dropped := []string{}
 	kept := []string{}
@@ -1126,11 +1794,36 @@ func afmBuildMap(root string) (afmJV, bool) {
 	declared := map[string]bool{}
 	for _, k := range kept {
 		e := merged[k]
+		// ★ affects/2（GAP-20261101-10）：steps 由字符串数组升为对象数组 ——
+		//   每格带 via（怎么被牵进来的）＋ outputs/runtime（该步的产出件与外部输入）。
+		//   via：direct = 现规则直接点到（面前缀/按名点到脚本/覆盖面/命令面真源）；
+		//        closure:1 = 无入边步的机械推导（步命令 gate id → inproc 入口 → 实现件），
+		//        后者另带 via_rule 写清这条边是怎么推出来的（✗ 只给个 via 值等于让人猜）。
+		//   outputs/runtime 仍留空数组（空是事实：本件还没抽这两面；✗ 不许猜一个值充数）。
+		stepsJV := make([]afmJV, 0, len(e.steps))
+		for _, st := range e.steps {
+			via, okv := viaBy[e.pattern+"\x00"+st]
+			if !okv {
+				via = "direct"
+			}
+			kvs := []afmKP{
+				{afmK("step"), afmStr(st)},
+				{afmK("via"), afmStr(via)},
+			}
+			if rule, okr := ruleBy[e.pattern+"\x00"+st]; okr {
+				kvs = append(kvs, afmKP{afmK("via_rule"), afmStr(rule)})
+			}
+			kvs = append(kvs,
+				afmKP{afmK("outputs"), afmStrArr([]string{})},
+				afmKP{afmK("runtime"), afmStrArr([]string{})},
+			)
+			stepsJV = append(stepsJV, afmObj(kvs...))
+		}
 		entries = append(entries, afmObj(
 			afmKP{afmK("pattern"), afmStr(e.pattern)},
 			afmKP{afmK("kind"), afmStr(e.kind)},
 			afmKP{afmK("face"), afmStr(e.face)},
-			afmKP{afmK("steps"), afmStrArr(e.steps)},
+			afmKP{afmK("steps"), afmArr(stepsJV...)},
 			afmKP{afmK("evidence"), afmStr(e.evidence)},
 		))
 		if e.kind == "literal" {
@@ -1176,19 +1869,49 @@ func afmBuildMap(root string) (afmJV, bool) {
 		head = afmStr(h)
 	}
 	return afmObj(
-		afmKP{afmK("schema"), afmStr("affected-map/1")},
+		afmKP{afmK("schema"), afmStr("affected-map/2")},
 		afmKP{afmK("_口径"), afmStr("声明表（件→步/面 映射真源）· 由 `zerg gate check check-affected-map --emit` " +
-			"**现读生成**（A 步表 ＋ B gate-coverage.config.json ＋ C newcmd-paths-baseline.json）· " +
+			"**现读生成**（A 步表 ＋ B gate-coverage.config.json ＋ C newcmd-paths-baseline.json ＋ " +
+			"D 步命令里的 gate id → gate_inproc_table.go → 实现件〔closure:1〕＋ " +
+			"E 步命令**可执行位**执行脚本 → 该脚本**可执行位**一跳引用〔closure_exec:1〕）· " +
 			"✗ 手敲。未声明件按已拍「默认每轮都跑」处置（本表 files 未覆盖者即未声明）。")},
 		afmKP{afmK("source_head"), head},
-		afmKP{afmK("input_fingerprint"), afmStr(afmFingerprint(root, steps, cov, newcmd, afmEdgeLines(modEdges)))},
+		afmKP{afmK("input_fingerprint"), afmStr(afmFingerprint(root, steps, cov, newcmd,
+			afmEdgeLines(modEdges), afmClosureFingerprintLines(closures), afmClosureExecFingerprintLines(ceEdges, ceRejected)))},
 		afmKP{afmK("_fingerprint_note"), afmStr("入键 = 步表文本 ＋ 每个按名点到脚本件的 sha256 ＋ gate-coverage.config.json " +
 			"＋ newcmd-paths-baseline.json ＋ go.mod `replace` 反向边表（被替换目录 ⇐ 消费者目录 · 只取语义不取原文 · " +
-			"C-1：边直接决定面型条目的步集，边变了指纹必须跟着变）" +
+			"C-1：边直接决定面型条目的步集，边变了指纹必须跟着变）＋ closure:1 推导边集" +
+			"（步 ⇐ gate id → 入口 ⇒ 实现件 · 只取语义不取原文 · inproc 表改指 / 函数改名 ⇒ 边变 ⇒ 指纹必变）" +
+			"＋ closure_exec:1 推导边集（步 ⇐ 脚本 A ⇒ A 可执行位执行的件 B · 只取语义不取原文 · 含被否账）" +
 			"（内容相对 · ✗ 不含 git HEAD ⇒ 无冻结点自指 · 只有被管辖输入变才过期）。" +
 			"取不到 ⇒ 下游 affected-steps 报「不给结论」rc=2。")},
 		afmKP{afmK("faces"), afmObj(faceOut...)},
 		afmKP{afmK("files"), afmArr(entries...)},
+		afmKP{afmK("_closure_edges"), afmObj(
+			afmKP{afmK("note"), afmStr("无入边步的机械推导边（`via=closure:1`）：步命令开头 `zerg gate check <id>` ⇒ " +
+				pathGateInprocTableGo + " 的 id→入口函数 ⇒ " + pathCmdZergDir + "/*.go 里 `func <入口>(` **唯一**命中者 = 该步实现件。" +
+				"唯一才收；0 命中（py 转发壳 / 命令不是这条形 / id 带尾分号）与多命中（判不了）⇒ **不猜**、该步保持无入边，逐条列在 ambiguous。")},
+			afmKP{afmK("count"), afmInt(len(closures))},
+			afmKP{afmK("steps_total"), afmInt(len(steps))},
+			afmKP{afmK("steps_with_edge"), afmInt(len(covered) + len(closures))},
+			afmKP{afmK("inproc_table"), afmStr(pathGateInprocTableGo)},
+			afmKP{afmK("ambiguous"), afmStrArr(ambig)},
+		)},
+		afmKP{afmK("_closure_exec"), afmObj(
+			afmKP{afmK("note"), afmStr("脚本 ⇒ 脚本**一跳**引用边（`via=closure_exec`），**源与目标都只认可执行位**：" +
+				"步命令在命令位置执行脚本 A（`bash A` / `python3 A` / `env bash A` / 命令替换 `$(bash A)`；" +
+				"`zerg gate check who-references A` 这类**查询参数**不算）⇒ A 在命令位置执行件 B ⇒ B 变更要带**该步**。" +
+				"只做**一跳**（✗ 全图闭包）；只继承执行 A 的那几个 step（✗ 并全族 face）。" +
+				"变量只解析仓根白名单（root/REPO_ROOT/…）与同文本字面量赋值，`${t}` 一类临时目录不解析（自检夹具）。" +
+				"A/B 不存在 ⇒ 静默忽略；A 读不出 ⇒ 该步记 unexpanded、其余步照常。" +
+				"旧宽口径点到但被可执行位否掉的每条都进 rejected（可审计 · ✗ 静默删）。")},
+			afmKP{afmK("count"), afmInt(len(ceEdges))},
+			afmKP{afmK("files"), afmInt(len(ceOrder))},
+			afmKP{afmK("sources"), afmInt(len(afmExecScriptSources(steps)))},
+			afmKP{afmK("edges"), afmStrArr(afmClosureExecFingerprintLines(ceEdges, nil))},
+			afmKP{afmK("rejected"), afmStrArr(ceRejected)},
+			afmKP{afmK("unexpanded"), afmStrArr(ceUnexpanded)},
+		)},
 		afmKP{afmK("undeclared"), afmObj(
 			afmKP{afmK("note"), afmStr("脚本候选集（gate-coverage.config.json scan.script_globs 现读展开）里**零命名**者 ⇒ 未声明面；" +
 				"按已拍第 3 条默认每轮都跑。✗ 不得读作已声明。")},
@@ -2299,6 +3022,14 @@ func afmSelfTest(stdout io.Writer) int {
 			}
 			out := []string{}
 			for _, s := range sv.arr {
+				// affects/2：steps 是对象 {step,via,outputs,runtime}；/1 仍是字符串。
+				// 两种都认 —— 旧账（/1）照样能读、能算指纹。
+				if s.kind == 'o' {
+					if st, ok := s.get("step"); ok {
+						out = append(out, st.pyStr())
+					}
+					continue
+				}
 				out = append(out, s.pyStr())
 			}
 			sort.Strings(out)
@@ -2723,7 +3454,12 @@ func checkAffectedMapGateMain(stdout, stderr io.Writer, argv []string) int {
 		if mp == "" {
 			mp = filepath.Join(root, afmMapDefault)
 		}
-		return afmCmdCheck(stdout, root, mp)
+		rc := afmCmdCheck(stdout, root, mp)
+		// ★ q17：棘轮（未声明件/条目/步数只许变好）。只在声明表本身没红时才追加，避免噪声掩盖主判据。
+		if rrc := afmRatchetCheck(stdout, stderr, root); rrc != 0 && rc == 0 {
+			rc = rrc
+		}
+		return rc
 	}
 	fmt.Fprint(stderr, afmUsageLine)
 	return 2

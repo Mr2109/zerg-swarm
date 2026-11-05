@@ -19,6 +19,10 @@
 package api
 
 import (
+	"fmt"
+	"sort"
+	"strings"
+
 	"github.com/Mr2109/zerg-swarm/core/internal/audit"
 	"github.com/Mr2109/zerg-swarm/core/internal/obs/redact"
 )
@@ -28,6 +32,48 @@ import (
 // 拒的时候**不许**退回原串（那等于脱敏失效）—— 这条写在接缝上，防以后改坏。
 func redactedMessage(msg string) string {
 	return redact.RedactValue(msg)
+}
+
+// redactedMessageKeep —— 同 `redactedMessage`，但 `keep` 里的串**不被脱敏改写**。
+//
+// 为什么需要这一口（GAP-20261101-02 实测）：本机主机名与 OS 用户名同名（都是 Mr2109）时，
+// 用户折叠（`core/internal/obs/redact` 的 Tier-0「裸用户名 → ${USER}」）会把报错里的主机名
+// 一起折掉 ⇒ `模型不在该机驻留清单内: X@${USER}`，操作者看不出是哪台机。
+// **这不是「模板没展开」**：报错构造侧压根没有 `${USER}` 字面量（全仓 0 处模板），
+// 占位符是编码前脱敏这一步现写出来的 —— 所以只改文案永远修不好，必须在脱敏这一关
+// 把「已知标识符」保护起来。
+//
+// 契约（硬约束，越界即泄漏）：
+//   - `keep` **只许放调用方自己请求里带来的标识符**（主机名 / 模型名这种回显）——
+//     回显调用方已知的串不新增任何泄漏面；
+//   - ✗ **不许**放服务端秘密/凭据/路径：被 keep 的串会逐字进响应体（本函数对它零改写）。
+//
+// 实现：先把 keep 各串换成 NUL 包裹的哨兵（NUL 是 ASCII ⇒ 不触发 foldWidth；不带任何
+// 令牌前缀/长 run ⇒ 不命中任何脱敏规则）→ 整串走同一套 `redact.RedactValue`（含迭代到不动点、
+// 值长截断）→ 再把哨兵还原成原串。`keep` 为空 ⇒ 与 `redactedMessage` 逐字节同结果。
+func redactedMessageKeep(msg string, keep ...string) string {
+	keep = append([]string(nil), keep...)
+	// 长的先占位：keep 之间有包含关系时（`Mr2109` ⊂ `Mr2109-2`），先占短的会把长的切碎。
+	sort.Slice(keep, func(i, j int) bool { return len(keep[i]) > len(keep[j]) })
+	var held []string // 哨兵 → 原串 成对存
+	work := msg
+	for i, k := range keep {
+		if k == "" || !strings.Contains(work, k) {
+			continue
+		}
+		sent := fmt.Sprintf("\x00zergkeep%d\x00", i)
+		// 哨兵不撞原串（理论不会：报错文案里没有 NUL），撞了就让一让，别把内容换错。
+		for strings.Contains(work, sent) {
+			sent = "\x00" + sent
+		}
+		work = strings.ReplaceAll(work, k, sent)
+		held = append(held, sent, k)
+	}
+	out := redactedMessage(work)
+	for i := 0; i < len(held); i += 2 {
+		out = strings.ReplaceAll(out, held[i], held[i+1])
+	}
+	return out
 }
 
 // controlFingerprint —— 控制面请求的效果指纹（同参 ⇒ 同值；用于「日志 ↔ 响应」对账）。

@@ -908,3 +908,173 @@ func missingDetailsOf(cs []Constraint, missingIDs []string) []ConstraintMissingO
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
+
+// ── 压缩守卫（#09b）：压缩不碰约束登记表 ──────────────────────────────
+//
+// 口径（写死，改前先读）：
+//   - **处理段跳过**：承载 must_survive 约束的消息不进压缩段（不折、不摘、不删）。
+//     role 无关 —— 用户轮 / 工具轮 / 思考段一视同仁：约束句长在哪一段里，都算"必须活着"。
+//   - **压后自检**：压缩提交后重算"在场约束集"，与压前逐条比；不等 ⇒ 告警并回滚
+//     （恢复归档/剪除、删除本次摘要），不落盘、返回错误。
+//   - 本守卫**不改压缩算法本体**：摘要/折叠的文本口径一字不动，只决定"哪些消息不进处理段"。
+//
+// 检索面 = 正文 + 思考段（reasoning），两侧同用 CanonicalConstraint 规范化：
+
+// constraintMsgHaystack — 单条消息的规范化检索面（正文 ‖ 思考段）。
+func constraintMsgHaystack(m *Message) string {
+	if m == nil {
+		return ""
+	}
+	return CanonicalConstraint(m.Content + " " + m.Reasoning)
+}
+
+// constraintGuardMessages — 承载 must_survive 约束的消息 id 集合 + 被保护的约束条数。
+//
+// 返回 nil 集合表示"没有可保护的约束"（调用方据此走零行为变化的老路）。
+func constraintGuardMessages(sessionID string, msgs []*Message) (map[int64]bool, int) {
+	cs := SessionConstraints(sessionID)
+	var must []Constraint
+	for _, c := range cs {
+		if c.MustSurvive && c.Canonical != "" {
+			must = append(must, c)
+		}
+	}
+	if len(must) == 0 {
+		return nil, 0
+	}
+	hays := make([]string, len(msgs))
+	lows := make([]string, len(msgs))
+	for i, m := range msgs {
+		hays[i] = constraintMsgHaystack(m)
+		lows[i] = strings.ToLower(hays[i])
+	}
+	skip := make(map[int64]bool)
+	kept := 0
+	for _, c := range must {
+		hit := false
+		for i, m := range msgs {
+			if m == nil || m.ID == 0 || hays[i] == "" {
+				continue
+			}
+			if constraintPresentOn(c, hays[i], lows[i]) {
+				skip[m.ID] = true
+				hit = true
+			}
+		}
+		if hit {
+			kept++
+		}
+	}
+	if len(skip) == 0 {
+		return nil, kept
+	}
+	return skip, kept
+}
+
+// constraintPresenceIDs — 在场 must_survive 约束的 id（按登记顺序，可 diff）。
+func constraintPresenceIDs(sessionID string, msgs []*Message) []string {
+	cs := SessionConstraints(sessionID)
+	out := []string{}
+	hays := make([]string, len(msgs))
+	lows := make([]string, len(msgs))
+	for i, m := range msgs {
+		hays[i] = constraintMsgHaystack(m)
+		lows[i] = strings.ToLower(hays[i])
+	}
+	for _, c := range cs {
+		if !c.MustSurvive || c.Canonical == "" {
+			continue
+		}
+		for i := range msgs {
+			if hays[i] == "" {
+				continue
+			}
+			if constraintPresentOn(c, hays[i], lows[i]) {
+				out = append(out, c.ID)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// constraintLostIDs — before 中有、after 中没有的 id（保留 before 顺序）。
+func constraintLostIDs(before, after []string) []string {
+	have := make(map[string]struct{}, len(after))
+	for _, id := range after {
+		have[id] = struct{}{}
+	}
+	var lost []string
+	for _, id := range before {
+		if _, ok := have[id]; !ok {
+			lost = append(lost, id)
+		}
+	}
+	return lost
+}
+
+// constraintRegistryEqual — 登记表前后逐条相等（id 序列 + 条数）。
+func constraintRegistryEqual(before, after []Constraint) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for i := range before {
+		if before[i].ID != after[i].ID {
+			return false
+		}
+	}
+	return true
+}
+
+// constraintCompactGuard — 一次压缩的守卫快照（压前在场集 + 需跳过的消息 id）。
+type constraintCompactGuard struct {
+	registry  []Constraint
+	beforeIDs []string
+	skipIDs   map[int64]bool
+	kept      int
+}
+
+// compactConstraintGuardFn — 守卫取法（测试钩子：可换成"保护失效"，验证回滚路真的会响）。
+var compactConstraintGuardFn = constraintGuardMessages
+
+// newConstraintCompactGuard — 建守卫快照；登记表为空 ⇒ nil（零行为变化）。
+func newConstraintCompactGuard(sessionID string, msgs []*Message) *constraintCompactGuard {
+	reg := SessionConstraints(sessionID)
+	if len(reg) == 0 {
+		return nil
+	}
+	skip, kept := compactConstraintGuardFn(sessionID, msgs)
+	return &constraintCompactGuard{
+		registry:  reg,
+		beforeIDs: constraintPresenceIDs(sessionID, msgs),
+		skipIDs:   skip,
+		kept:      kept,
+	}
+}
+
+// constraintGuardVerdict — 压后自检读数。
+type constraintGuardVerdict struct {
+	BeforePresent int
+	AfterPresent  int
+	LostIDs       []string
+	RegistryEqual bool
+	Err           error
+}
+
+// verifyConstraintGuard — 压后自检：登记表逐条相等 + 压前在场集逐条仍在场。
+func (s *ChatStore) verifyConstraintGuard(sessionID string, g *constraintCompactGuard) constraintGuardVerdict {
+	v := constraintGuardVerdict{
+		BeforePresent: len(g.beforeIDs),
+		RegistryEqual: constraintRegistryEqual(g.registry, SessionConstraints(sessionID)),
+	}
+	msgs, err := s.GetActiveMessages(sessionID)
+	if err != nil {
+		v.Err = err
+		v.LostIDs = append([]string{}, g.beforeIDs...)
+		return v
+	}
+	after := constraintPresenceIDs(sessionID, msgs)
+	v.AfterPresent = len(after)
+	v.LostIDs = constraintLostIDs(g.beforeIDs, after)
+	return v
+}

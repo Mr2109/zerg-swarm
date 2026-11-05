@@ -7,7 +7,7 @@
 //	② **面能出**：合成主控（httptest · 不碰 8580）＋ 换掉的 `ps` ⇒ rc=0，表头齐、逐枚在装任务一行，
 //	   `model / machine / phase / elapsed_s` 逐格非空（「在算什么 / 为谁算 / 已经多久」三问各有一格）。
 //	③ **还要多久**：带 `expand` 进度的任务给出 `eta_s`（按已完成字节 ÷ 已耗时外推）；**没有进度读数
-//	   的任务整格不给**（✗ 不编一个 0 冒充「马上好」）。
+//	   的任务该键仍在、值写裸 `null`**（键集恒等于请求字段集 · ✗ 不编一个 0 冒充「马上好」）。
 //	④ **机读面**：`--json` 六键包封 · `kind=CoreLoad` · 在册字段点得出来；未登记字段 ⇒ rc=2 且**零 stdout**。
 //	⑤ **读不到不许当绿**：主控打不到 ⇒ rc=8 且 stdout 0 字节（不拿「没有」当健康）。
 //
@@ -18,14 +18,36 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+// assertSelectedKeyset —— 机器面某一行的键集必须**逐字等于**本次请求的字段集。
+//
+// 口径（`emitSelected` ⇒ `marshalObjectRegistered`）：在册但本行缺值的格，键**恒在**、值写裸 `null`
+// ⇒ 同一个 `--json` 请求下**键集与数据行无关**（✗ 整键略去：键集随数据行变）。
+// 本函数只判「键集相等」；「值是 `null` 还是非空」由各用例自己判 ——
+// ✗ 别把本函数当成「不报错就算过」的放宽口：它钉的是集合，值另有一份判据。
+func assertSelectedKeyset(t *testing.T, tag string, row map[string]any, fields []string) {
+	t.Helper()
+	got := make([]string, 0, len(row))
+	for k := range row {
+		got = append(got, k)
+	}
+	sort.Strings(got)
+	want := append([]string(nil), fields...)
+	sort.Strings(want)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("%s 键集 = %v（要逐字等于请求字段集 %v —— 缺值行也必须带键、不许带未请求的键）", tag, got, want)
+	}
+}
 
 // coreLoadStatusPayload —— 合成 `/api/core/status`：两枚任务（一枚在装 + 带 expand 进度 · 一枚已结算）。
 const coreLoadStatusPayload = `{"ok":true,"pid":41453,"started_at":"2026-10-21T12:31:11+08:00","version":"2.5.15",` +
@@ -211,11 +233,16 @@ func TestCoreLoadJSONFace(t *testing.T) {
 	if len(env.Items) != 2 {
 		t.Fatalf("items 条数 %d（要 2）· 原样：%s", len(env.Items), out)
 	}
-	if _, ok := env.Items[0]["eta_s"]; !ok {
-		t.Errorf("在装那枚缺 eta_s（expand 进度在 ⇒ 应该算得出来）：%v", env.Items[0])
+	// 键集 = 请求字段集，**逐行恒等**（缺值行也要带键）；缺值 = 裸 `null`（✗ `""` ✗ `0`）。
+	coreLoadWantFields := []string{"task_id", "level", "cpu_pct", "inflight", "eta_s"}
+	for i, it := range env.Items {
+		assertSelectedKeyset(t, fmt.Sprintf("items[%d]", i), it, coreLoadWantFields)
 	}
-	if _, ok := env.Items[1]["eta_s"]; ok {
-		t.Errorf("已结算那枚不该有 eta_s（无进度读数 ⇒ 整键略去）：%v", env.Items[1])
+	if v := env.Items[0]["eta_s"]; v != "300" {
+		t.Errorf("在装那枚 eta_s = %#v（要 \"300\" —— expand 进度在 ⇒ 算得出来；缺值才是 null）：%v", v, env.Items[0])
+	}
+	if v, ok := env.Items[1]["eta_s"]; !ok || v != nil {
+		t.Errorf("已结算那枚 eta_s = %#v（键必须在、值裸 null —— 无进度读数 ⇒「没有」，✗ 0 ✗ \"\"）：%v", v, env.Items[1])
 	}
 	if env.Items[0]["inflight"] != "1" {
 		t.Errorf("inflight = %v（要 \"1\" —— 两枚里只有一枚 accepted）", env.Items[0]["inflight"])

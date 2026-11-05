@@ -626,7 +626,8 @@ func gateRunStepLiveVerify(inv *invocation, stdout, stderr io.Writer, root, scri
 //
 // 口径（为什么不另写一份步骤表 / 为什么不改退码）：
 //
-//	· 这一张表是自举件 `main()` 那两排 `case` 的**逐字转录**（值旗标 6 枚 · 布尔 6 枚 + 命令面
+//	· 这一张表是自举件 `main()` 那两排 `case` 的**逐字转录**（值旗标 7 枚 —— 含命令面转正的
+//	  `--since` · 布尔 6 枚 + 命令面
 //	  自己的两枚），**唯一一处定义**（`gateRunValueFlags`/`gateRunBoolFlags`）；
 //	· 退码**一个字节不改**：未知参数过去 2、现在 2；合法形态原样透传（exec 之前只是**看一眼**）。
 //	  故「参数写错」与「跑成功」在退码上**仍然**与改前逐字相同 —— 本单治的是「**白跑**」那一半；
@@ -636,7 +637,22 @@ func gateRunStepLiveVerify(inv *invocation, stdout, stderr io.Writer, root, scri
 //	· 值与旗标的分野**逐字照自举件**：值旗标的**下一个 token 无论是否以连字符开头都当值**
 //	  （自举件 `need_flag_val` 只数个数、不看形状）⇒ 前移校验与自举件对同一串 argv 的结论一致，
 //	  不出现「命令面拒了、自举件本来会收」的新分歧。
-var gateRunValueFlags = []string{"--scope", "--outdir", "--candidate", "--timeout", "--emit-cmd", "--step"}
+//
+// gateRunPartialTypoFlag —— `--partial`：本仓**从不存在**这枚旗标的名字，只用于定向拒执的判词
+// （✗ 不是旗标登记 · ✗ 不参与 `gateRunTakesValue`/`gateRunIsBool` 的闭集判定）。
+const gateRunPartialTypoFlag = "--partial"
+
+// ★ 2026-11-05：`--since` 登进本表（**转正**）。过去它只在 `gate.go:247` 那处按 `inv.orig` 截获 ——
+// 抢在 `gate.go:290` 的「旗标名前移校验」**之前** ⇒「能跑但不入册」：本表 / `gate run --help` /
+// 命令树都看不见它（同一条 argv 走的是旁路，未知旗标校验根本轮不到它）。
+//
+// 值形态：**可选值** —— `--since [<全量趟目录>]`（给目录 ⇒ 以那次**全量趟**为基线；裸给 ⇒ 最近一次
+// 全量趟，与 `--last` 同口径 · 值不以 `-` 起头，见 `gatePartialSinceArg`）。
+//
+// 登记**不改任何既有行为**：带 `--since` 的 argv 仍在 `gate.go:247` 就地处置（部分趟，或转全量前
+// 被 `gatePartialStripSince` 摘掉）⇒ 到不了本函数，前移校验对同一串 argv 的结论逐字不变；
+// 它**不是必填**（缺它 ⇒ 默认全量，一个字节不动）。
+var gateRunValueFlags = []string{"--since", "--scope", "--outdir", "--candidate", "--timeout", "--emit-cmd", "--step"}
 
 var gateRunBoolFlags = []string{"--list", "--self-test", "--only-step", "--fast", "-h", "--help",
 	gateLiveVerifyFlag, // `--show-log` 在进本函数之前已被 `gateRunWantsShowLog` 截获（走单步读数档）
@@ -665,6 +681,16 @@ func gateRunPrecheckFlags(tail []string, stderr io.Writer) int {
 		}
 		if gateRunIsBool(a) {
 			continue
+		}
+		// ★ 2026-11-05（`--since` 转正）：`--partial` 这个**名字**从来不存在（部分趟的唯一入口叫
+		//   `--since`），可「部分趟」这个说法让人先猜它 —— 只给 `✗ 未知参数` 读不出「该改成什么」。
+		//   这里只**换判词**：退码照旧 2、不 exec、不新增旗标；点名它不存在 + 指向 `--since`。
+		if a == gateRunPartialTypoFlag || strings.HasPrefix(a, gateRunPartialTypoFlag+"=") {
+			fmt.Fprintf(stderr, "✗ 未知参数: %s —— `--partial` **不存在**（本仓从未有过这枚旗标）；你要的可能是 `--since`\n", a)
+			fmt.Fprintf(stderr, "%s: 部分趟的唯一入口 = `--since [<全量趟目录>]`（只跑受影响面覆盖的步骤；裸 `--since` = 最近一次全量趟）\n", progName)
+			fmt.Fprintf(stderr, "error.kind=usage · detail=unknown_flag · retryable=false · remedy=fix_usage\n")
+			fmt.Fprintf(stderr, "%s: 这一发**没跑任何步骤** —— `gate run` 的旗标在**命令面**就校验\n", progName)
+			return exitUsage
 		}
 		fmt.Fprintf(stderr, "✗ 未知参数: %s\n", a)
 		fmt.Fprintf(stderr, "error.kind=usage · detail=unknown_flag · retryable=false · remedy=fix_usage\n")
@@ -979,13 +1005,17 @@ const gateLockDirEnv = "ZERG_GATE_LOCK_DIR"
 const gateNoLockEnv = "ZERG_GATE_NO_LOCK"
 
 // gateInstanceLock —— 一次拿住的单实例闸（`f == nil` = 没拿/关闸/fail-open，release 是空操作）。
-type gateInstanceLock struct{ f *os.File }
+type gateInstanceLock struct {
+	f  *os.File
+	hb *gateLockHeartbeat // 心跳泵（nil = 关 / fail-open）；release 先停它再放锁
+}
 
 // release —— 放锁 + 关 fd（内核据此让下一个进程拿到）。nil 安全。
 func (l *gateInstanceLock) release() {
 	if l == nil || l.f == nil {
 		return
 	}
+	l.hb.stop() // 先停心跳，再放锁：不许放锁之后还去写下一发已经接管的锁件
 	_ = syscall.Flock(int(l.f.Fd()), syscall.LOCK_UN)
 	_ = l.f.Close()
 	l.f = nil
@@ -1026,17 +1056,16 @@ func gateRunAcquireInstance(step string, stderr io.Writer) (*gateInstanceLock, i
 		} else {
 			fmt.Fprintf(stderr, "  （锁文件读不到持锁者信息：%v —— 但锁确实被别的进程持有）\n", rerr)
 		}
+		// ★ T-04：心跳超 `ZERG_LOCK_STALE_S` ⇒ 判死（只报不抢 · rc 仍是 2）。
+		gateLockDiagnoseHolder(p, stderr)
 		fmt.Fprintf(stderr, "%s: 本发**一步都没跑**（不排队、不叠加）；等那一趟完了再发（清场：`ZERG_GATE_NO_LOCK=1` 可显式关闸）\n", progName)
 		_ = f.Close() // 关本地 fd（没拿到锁，无锁可放；持有者的锁不受影响）
 		return nil, exitUsage
 	}
-	// 拿到 ⇒ 把**自己**的持锁者信息落到锁文件（下一发读它来点名）。
-	_, _ = f.Seek(0, io.SeekStart)
-	_ = f.Truncate(0)
-	fmt.Fprintf(f, "pid: %d\nstart: %s\nstep: %s\ncmd: %s\n",
-		os.Getpid(), time.Now().Format(time.RFC3339), step, strings.Join(os.Args, " "))
-	_ = f.Sync()
-	return &gateInstanceLock{f: f}, exitOK
+	// 拿到 ⇒ 把**自己**的持锁者信息落到锁文件（下一发读它来点名），
+	// 并按 `ZERG_LOCK_HEARTBEAT_S` 起心跳泵（T-04：心跳停 ⇒ 等锁方快速判死）。
+	hb := gateLockAnnounce(f, step, stderr)
+	return &gateInstanceLock{f: f, hb: hb}, exitOK
 }
 
 // ── 缺口 `GAP-20260927-286`：`gate run --json` 面补 `per_rule` 与 `examples`（P2 · 命令面）────────────

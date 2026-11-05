@@ -428,8 +428,10 @@ func TestRouteFamily_Frame(t *testing.T) {
 		t.Fatalf("前缀撞名该 rc=2 且 stdout 0 字节（不许模糊命中），得到 rc=%d · out=%q", rc, out)
 	}
 	rc, out, _ = routeRun(t, "route")
-	if rc != 2 || out != "" {
-		t.Fatalf("裸 `route` 该 rc=2 且 stdout 0 字节，得到 rc=%d · out=%q", rc, out)
+	// ★ 单字输入走**族路由**（空结果闸门 · 单字那一态）：rc=0 + 族内动作列表。
+	//   它**不是**「用法错」——「裸 `route` 不许命中任何动作」这条安全口径仍成立（列表面不含执行结果）。
+	if rc != 0 || !strings.Contains(out, "族级用法") {
+		t.Fatalf("裸 `route` 走族路由（单字 ⇒ rc=0 + 族内动作列表），得到 rc=%d · out=%q", rc, out)
 	}
 }
 

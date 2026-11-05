@@ -70,6 +70,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -213,19 +215,25 @@ type gcrFace struct {
 }
 
 type gcrData struct {
-	ident      string
-	counts     string
-	nOpen      int
-	nDanger    int
-	matrix     map[string]int
-	open       [][]string
-	danger     [][]string
-	exit       [][]string
-	exitTail   []string
-	cfg        string
-	usage      map[string]string
-	namesPage  []string
-	namesTree  []string
+	ident     string
+	counts    string
+	nOpen     int
+	nDanger   int
+	matrix    map[string]int
+	open      [][]string
+	danger    [][]string
+	exit      [][]string
+	exitTail  []string
+	cfg       string
+	usage     map[string]string
+	namesPage []string
+	namesTree []string
+	// treeSrc —— 装配面字面量全文（`readCmdTreeSynth` 现读合成：各 `cmdtable_*.go` 的条目块
+	// 按装配序拼回 `commands = []*command{…}` 那一段）。面 `tree-src` 的指纹打它 —— 它带
+	// summary/usage/fields **原文** ⇒ 盖住「只改条目文字、条数不变、又没重编 `bin/`」那一格。
+	treeSrc string
+	// treeSkew —— 取数面自证的**条数**差原文（`--check` 档照判 · 只作读数；`--emit` 档不放宽）。
+	treeSkew   string
 	nHelpAgree int
 	liveIdent  gcrIdent
 	sourceFace gcrFace
@@ -237,6 +245,9 @@ type gcrPages struct {
 	zh   string
 	en   string
 	data *gcrData
+	// faceReads / faceFPs —— `gcrFaceJudge` 现算填：逐面读数（打印用）与各面指纹（`--emit` 落清单用）。
+	faceReads []string
+	faceFPs   []gcrFP
 }
 
 // ── Python 字符串原语（逐处自写，✗ 不用标准库近似）─────────────────────
@@ -532,16 +543,28 @@ func gcrConstUsages(root string) map[string]string {
 // gcrTreeWhy —— 取数面自证不过时的具体理由（进「判据不可判」判词）。
 var gcrTreeWhy string
 
+// gcrTreeSkew —— 自证只差在**条数**时的那句判词（`--check` 档照判 · 只作读数）。
+var gcrTreeSkew string
+
 // gcrTreeFromSource —— 命令树源码 → [(命令名, 用法串)]（第二份真源）。
 //
 // ★ 拆件后（GAP-20261011-03）：表搬进 cmdtable_*.go ⇒ 读**合成真源**（形状与拆件前逐字同构）。
-func gcrTreeFromSource(root string) [][2]string {
+func gcrTreeFromSource(root string, tolerateSkew bool) [][2]string {
 	// ★ 取数面自证（共用件 `cmdtree_sources.go` · 2026-10-27 统一）：本件是**生成器**（不判红），
 	//   但取数面读空会让它照旧吐出「少了命令」的参考页（假绿最贵的一形态：文档被静默截短）⇒
 	//   同样 fail-closed（返回 nil + 理由，上层转「判据不可判」）。
+	//
+	// ★ 唯一例外：自证只差在**条数**（`ctwSelfCountDiag`）⇒ `--check` 档照判、点名。读面本身
+	//   是好的（`ctwLoad` 已过），拿计数当「判不了」恰好让「旧 `bin/` + 新源码」这种最常见的情形
+	//   整门不给结论；现由面 `tree` 按**名字指纹**点名「运行时缺哪一条」。`--emit` 档**不放宽**
+	//   （`tolerateSkew=false`）：条数不等时照旧拒写，✗ 不吐截短页。
+	gcrTreeSkew = ""
 	if why := ctwVerifyReadFace(root); why != "" {
 		gcrTreeWhy = why
-		return nil
+		if !(tolerateSkew && strings.Contains(why, "≠ 运行时命令树")) {
+			return nil
+		}
+		gcrTreeSkew = why
 	}
 	src, err := readCmdTreeSynth(root)
 	if err != nil {
@@ -896,13 +919,15 @@ func gcrRenderCountsNote(loc string, d *gcrData) string {
 
 // ══ 取数：live_data ═════════════════════════════════════════════════
 
-func gcrLiveData(root string) (*gcrData, string) {
+func gcrLiveData(root string) (*gcrData, string) { return gcrLiveDataMode(root, false) }
+
+func gcrLiveDataMode(root string, tolerateSkew bool) (*gcrData, string) {
 	binz := gcrPyJoin(root, "bin", "zerg")
 	if !gcrIsFile(binz) {
 		return nil, "找不到 bin/zerg —— 先跑 `zerg build all --only cli` " +
 			"出**新**制品（旧制品会把新命令当未知命令静默漏掉）"
 	}
-	paths := gcrTreeFromSource(root)
+	paths := gcrTreeFromSource(root, tolerateSkew)
 	if paths == nil {
 		why := fmt.Sprintf("命令树读不出来（%s 空/形状变了）—— 判据不可判", gcrMainRel)
 		if gcrTreeWhy != "" {
@@ -1054,8 +1079,11 @@ func gcrLiveData(root string) (*gcrData, string) {
 		return nil, mcErr
 	}
 
+	srcText, _ := readCmdTreeSynth(root)
+
 	return &gcrData{
 		ident: ident, counts: counts, nOpen: nOpen, nDanger: nDanger,
+		treeSrc: srcText, treeSkew: gcrTreeSkew,
 		matrix: mc, open: openRows, danger: dangerRows, exit: exitRows,
 		exitTail: tail, cfg: cfgLine, usage: umapAll,
 		namesPage: namesPage, namesTree: pathKeys, nHelpAgree: nHelp,
@@ -1488,6 +1516,39 @@ func gcrDiscoverTargets(root string) ([]string, []string) {
 	return targets, errs
 }
 
+// gcrTargetWant —— 生成区**应当的内容**（不含 BEGIN/END 两行）。写面（`--emit`）与判据面
+// （`--check` 的面指纹）共用这一处口径，✗ 不各写一份（否则「写出来的」与「判的」是两套内容）。
+func gcrTargetWant(d *gcrData, rel, page string) (string, bool) {
+	loc := gcrLocaleOf(rel)
+	bi, ei, ok := gcrRegionSpan(page)
+	if !ok {
+		return "", false
+	}
+	lines := gcrPySplitlines(page)
+	body := strings.Join(lines[bi+1:ei], "\n")
+	var notes []string
+	replaced := false
+	for _, l := range gcrRegionNotes(body) {
+		hit := false
+		for _, m := range gcrCountsMarkers {
+			if strings.HasPrefix(gcrPyStrip(l), m) {
+				hit = true
+				break
+			}
+		}
+		if hit {
+			notes = append(notes, gcrRenderCountsNote(loc, d))
+			replaced = true
+		} else {
+			notes = append(notes, l)
+		}
+	}
+	if !replaced {
+		notes = append([]string{gcrRenderCountsNote(loc, d)}, notes...)
+	}
+	return strings.Join(append(notes, "", gcrRenderList(loc, d, rel)), "\n"), true
+}
+
 func gcrInjectTargets(root string, d *gcrData, targets []string, write bool, stdout io.Writer) []string {
 	var errs []string
 	for _, rel := range targets {
@@ -1509,27 +1570,11 @@ func gcrInjectTargets(root string, d *gcrData, targets []string, write bool, std
 		}
 		lines := gcrPySplitlines(page)
 		body := strings.Join(lines[bi+1:ei], "\n")
-		var notes []string
-		replaced := false
-		for _, l := range gcrRegionNotes(body) {
-			hit := false
-			for _, m := range gcrCountsMarkers {
-				if strings.HasPrefix(gcrPyStrip(l), m) {
-					hit = true
-					break
-				}
-			}
-			if hit {
-				notes = append(notes, gcrRenderCountsNote(loc, d))
-				replaced = true
-			} else {
-				notes = append(notes, l)
-			}
+		want, wok := gcrTargetWant(d, rel, page)
+		if !wok {
+			errs = append(errs, fmt.Sprintf("目标件里找不到成对的生成区标记：%s", rel))
+			continue
 		}
-		if !replaced {
-			notes = append([]string{gcrRenderCountsNote(loc, d)}, notes...)
-		}
-		want := strings.Join(append(notes, "", gcrRenderList(loc, d, rel)), "\n")
 		if !write {
 			if body != want {
 				errs = append(errs, fmt.Sprintf("drift：%s 的生成区与现跑不一致（改了命令面没重跑注入？重跑 `--emit --target %s`）", rel, rel))
@@ -1547,10 +1592,362 @@ func gcrInjectTargets(root string, d *gcrData, targets []string, write bool, std
 	return errs
 }
 
+// ══ 面指纹（内容判据 · 单真源）═════════════════════════════════════════
+//
+// 旧 `--check` 的**计数面**有三处：`len(openRows)!=nOpen`（导出物自证）· `len(pageSet)!=nOpen+
+// nDanger`（页内条数 ⟷ 抬头）· 装配面条数 ⟷ 运行时命令树条数（`ctwSelfCountDiag`，不等即
+// rc=2「判不了」）。计数只能证明**两边条数相等**：条数相同而内容不同 ⇒ 一个字都不判（假绿）；
+// 条数不同 ⇒ 只给「判不了」、不给「哪一条」（假红 · 且贵）。现判据 = **每面一枚内容指纹**，
+// 计数降为辅助读数（照打，✗ 不再当唯一判据）。
+//
+// 归一（`gcrFPNorm`）：只把行尾 `\r` 折掉（CRLF ⇒ LF）＋丢**尾部**空行；行首缩进、行内空白、
+// 中间空行**一律保留**（表格对齐也是内容）⇒ ✗ 拿「排版噪声」换绿。
+// 指纹（`gcrFPSum`）：`sha256(归一后各行以 "\n" 连接)` = 十六进制小写 64 位。逐行 16 位短 sha
+// 只为**点名到行**，✗ 不作第二判据。
+//
+// 面清单：
+//
+//	zh · en            盘上产物页全文 ⟷ 现渲染页全文
+//	publish:<rel>      盘上生成区 ⟷ 现算生成区（每件一面）
+//	tree               装配面命令名 ⟷ 运行时导出命令名（条数不等也**点名**到具体命令）
+//	tree-src           装配面字面量（`readCmdTreeSynth` 全文 · 带 summary/usage/fields 原文）
+//	                   ⟷ 上次 `--emit` 落在 `dist/cli-reference-faces.json` 的指纹
+//
+// `--emit` 写出产物后**同批**落这份指纹（`dist/` 已被 `.gitignore` 忽略 ⇒ ✗ 进仓、✗ 进产物
+// 面）。下次 `--check` 拿它比「源码装配面」—— 这一面盖住旧判据的**实测盲窗**：只改
+// `cmdtable_*.go` 里某条的 summary/usage/fields 文字、**条数不变**、又没重编 `bin/` ⇒ 旧判据
+// 恒绿（页与旧制品自洽），而 `tree-src` 指纹必变。
+type gcrFP struct {
+	name  string
+	lines []string
+	shas  []string
+	sha   string
+	nline int
+	nbyte int
+}
+
+func gcrFPNorm(text string) []string {
+	raw := gcrPySplitlines(text)
+	out := make([]string, 0, len(raw))
+	for _, l := range raw {
+		out = append(out, strings.TrimSuffix(l, "\r"))
+	}
+	for len(out) > 0 && out[len(out)-1] == "" {
+		out = out[:len(out)-1]
+	}
+	return out
+}
+
+func gcrFPSum(lines []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+func gcrFPShas(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		sum := sha256.Sum256([]byte(l))
+		out = append(out, hex.EncodeToString(sum[:])[:16])
+	}
+	return out
+}
+
+func gcrFPOf(name, text string) gcrFP {
+	lines := gcrFPNorm(text)
+	return gcrFP{
+		name: name, lines: lines, shas: gcrFPShas(lines),
+		sha: gcrFPSum(lines), nline: len(lines), nbyte: len([]byte(strings.Join(lines, "\n"))),
+	}
+}
+
+// gcrFPBrief —— 一枚指纹的人面读数（sha 前 12 位 · 行数 · 字节数）。
+func gcrFPBrief(f gcrFP) string {
+	s := f.sha
+	if len(s) > 12 {
+		s = s[:12]
+	}
+	return fmt.Sprintf("sha256=%s · %d 行 · %d 字节", s, f.nline, f.nbyte)
+}
+
+func gcrFPShown(l string) string {
+	if len([]rune(l)) > 160 {
+		l = gcrRuneHead(l, 160) + "…"
+	}
+	return gcrPyStrRepr(l)
+}
+
+// gcrFPDiff —— 两枚**都带逐行全文**的面指纹不等时，点名到行（最多 max 行）。
+func gcrFPDiff(ref, cur gcrFP, max int) string {
+	if ref.sha == cur.sha {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "面指纹不符：面 `%s`（参照 %s · 现算 %s）—— 逐行点名（最多 %d 行）：",
+		cur.name, gcrFPBrief(ref), gcrFPBrief(cur), max)
+	p := 0
+	for p < len(ref.lines) && p < len(cur.lines) && ref.lines[p] == cur.lines[p] {
+		p++
+	}
+	s := 0
+	for s < len(ref.lines)-p && s < len(cur.lines)-p &&
+		ref.lines[len(ref.lines)-1-s] == cur.lines[len(cur.lines)-1-s] {
+		s++
+	}
+	refMid := ref.lines[p : len(ref.lines)-s]
+	curMid := cur.lines[p : len(cur.lines)-s]
+	n := len(refMid)
+	if len(curMid) > n {
+		n = len(curMid)
+	}
+	shown := 0
+	for i := 0; i < n; i++ {
+		if shown >= max {
+			fmt.Fprintf(&b, "\n      …已到 %d 行上限（本窗口还有 %d 行未列）", max, n-i)
+			return b.String()
+		}
+		ln := p + i + 1
+		switch {
+		case i >= len(refMid):
+			fmt.Fprintf(&b, "\n      第 %d 行 + 现算多出：%s", ln, gcrFPShown(curMid[i]))
+			shown++
+		case i >= len(curMid):
+			fmt.Fprintf(&b, "\n      第 %d 行 - 参照有、现算缺：%s", ln, gcrFPShown(refMid[i]))
+			shown++
+		case refMid[i] == curMid[i]:
+			// 同一块里没变的那几行照打**上下文**（✗ 装成不同 —— 报错得能直接看出「差在哪几行」）
+			fmt.Fprintf(&b, "\n      第 %d 行   （上下文 · 同）%s", ln, gcrFPShown(curMid[i]))
+			shown++
+		default:
+			fmt.Fprintf(&b, "\n      第 %d 行 - 参照：%s", ln, gcrFPShown(refMid[i]))
+			fmt.Fprintf(&b, "\n      第 %d 行 + 现算：%s", ln, gcrFPShown(curMid[i]))
+			shown += 2
+		}
+	}
+	return b.String()
+}
+
+// gcrFPDiffSHA —— 参照只有逐行短 sha（`--emit` 落的清单不带全文）时的点名。
+func gcrFPDiffSHA(ref, cur gcrFP, max int) string {
+	if ref.sha == cur.sha {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "面指纹不符：面 `%s` 自上次 `--emit` 起内容变了（参照 %s · 现算 %s）—— 逐行点名（最多 %d 行）：",
+		cur.name, gcrFPBrief(ref), gcrFPBrief(cur), max)
+	n := len(ref.shas)
+	if len(cur.shas) > n {
+		n = len(cur.shas)
+	}
+	shown := 0
+	for i := 0; i < n; i++ {
+		rs, cs := "", ""
+		if i < len(ref.shas) {
+			rs = ref.shas[i]
+		}
+		if i < len(cur.shas) {
+			cs = cur.shas[i]
+		}
+		if rs == cs {
+			continue
+		}
+		if shown >= max {
+			fmt.Fprintf(&b, "\n      …还有更多行不同（已截断到 %d 行）", max)
+			return b.String()
+		}
+		switch {
+		case rs == "":
+			fmt.Fprintf(&b, "\n      第 %d 行 + 现算新增：%s", i+1, gcrFPShown(cur.lines[i]))
+		case cs == "":
+			fmt.Fprintf(&b, "\n      第 %d 行 - 参照有、现算已删（现算只剩 %d 行）", i+1, len(cur.lines))
+		default:
+			fmt.Fprintf(&b, "\n      第 %d 行 参照 sha16=%s ⟶ 现算 sha16=%s：%s",
+				i+1, rs, cs, gcrFPShown(cur.lines[i]))
+		}
+		shown++
+	}
+	return b.String()
+}
+
+// gcrFPManifestRel —— `--emit` 落的指纹清单（`dist/` 已被 `.gitignore` 忽略）。
+func gcrFPManifestRel() string { return gcrPyJoin("dist", "cli-reference-faces.json") }
+
+const gcrFPManifestSchema = "zerg/cli-reference-faces/v1"
+
+type gcrFPManifestFace struct {
+	Name    string   `json:"name"`
+	SHA     string   `json:"sha256"`
+	Lines   int      `json:"lines"`
+	Bytes   int      `json:"bytes"`
+	LineSHA []string `json:"line_sha256_16"`
+}
+
+type gcrFPManifest struct {
+	Schema string              `json:"schema"`
+	Commit string              `json:"commit"`
+	Faces  []gcrFPManifestFace `json:"faces"`
+}
+
+// gcrFPManifestWrite —— `--emit` 写出产物后**同批**落指纹（供下次 `--check` 比）。
+func gcrFPManifestWrite(root string, fps []gcrFP, commit string) (string, string) {
+	m := gcrFPManifest{Schema: gcrFPManifestSchema, Commit: commit}
+	for _, f := range fps {
+		m.Faces = append(m.Faces, gcrFPManifestFace{
+			Name: f.name, SHA: f.sha, Lines: f.nline, Bytes: f.nbyte, LineSHA: f.shas,
+		})
+	}
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return "", err.Error()
+	}
+	rel := gcrFPManifestRel()
+	p := gcrPyJoin(root, rel)
+	if err := os.MkdirAll(gcrPyDirname(p), 0o777); err != nil {
+		return rel, err.Error()
+	}
+	if err := os.WriteFile(p, append(b, '\n'), 0o644); err != nil {
+		return rel, err.Error()
+	}
+	return rel, ""
+}
+
+// gcrFPManifestRead —— 读上次 `--emit` 落的指纹清单（只带逐行短 sha · ✗ 带全文）。
+func gcrFPManifestRead(root string) (map[string]gcrFP, string) {
+	p := gcrPyJoin(root, gcrFPManifestRel())
+	if !gcrIsFile(p) {
+		return nil, ""
+	}
+	var m gcrFPManifest
+	if err := json.Unmarshal([]byte(gcrReadOr(p)), &m); err != nil {
+		return nil, "指纹清单读不懂（" + err.Error() + "）⇒ 当无参照"
+	}
+	if m.Schema != gcrFPManifestSchema {
+		return nil, "指纹清单 schema 不认（" + m.Schema + "）⇒ 当无参照"
+	}
+	out := map[string]gcrFP{}
+	for _, f := range m.Faces {
+		out[f.Name] = gcrFP{name: f.Name, sha: f.SHA, shas: f.LineSHA, nline: f.Lines, nbyte: f.Bytes}
+	}
+	return out, ""
+}
+
+// gcrFaceJudge —— 逐面算内容指纹并对拍（`--check` 的**主判据**）。返回红条目；逐面读数落
+// `pages.faceReads`、各面指纹落 `pages.faceFPs`（`--emit` 落清单用）。计数只进读数，✗ 不当判据。
+func gcrFaceJudge(root string, pages *gcrPages, targets []string, ref map[string]gcrFP) []string {
+	var errs []string
+	d := pages.data
+	pages.faceReads = nil
+	pages.faceFPs = nil
+	add := func(name, diskText, wantText string, have bool, missMsg string) {
+		want := gcrFPOf(name, wantText)
+		pages.faceFPs = append(pages.faceFPs, want)
+		if !have {
+			pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 盘上**缺**（面缺席）· 现算 %s",
+				gcrPadRight(name, 34), gcrFPBrief(want)))
+			if missMsg != "" {
+				errs = append(errs, missMsg)
+			}
+			return
+		}
+		disk := gcrFPOf(name, diskText)
+		verdict := "同"
+		if disk.sha != want.sha {
+			verdict = "**不同**"
+			errs = append(errs, gcrFPDiff(disk, want, 10))
+		}
+		pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 盘上 %s · 现算 %s · 指纹%s",
+			gcrPadRight(name, 34), gcrFPBrief(disk), gcrFPBrief(want), verdict))
+	}
+	for _, lr := range [][2]string{{"zh", gcrZHRel}, {"en", gcrENRel}} {
+		loc, rel := lr[0], lr[1]
+		p := gcrPyJoin(root, rel)
+		add(loc, gcrReadOr(p), pages.forLoc(loc), gcrIsFile(p),
+			fmt.Sprintf("缺产物：%s（本版按 --emit 生成过吗）", rel))
+	}
+	for _, rel := range targets {
+		p := gcrPyJoin(root, rel)
+		page := gcrReadOr(p)
+		bi, ei, ok := gcrRegionSpan(page)
+		if !ok {
+			continue // 标记缺失由 `gcrInjectTargets` 判红（✗ 在此重复点名）
+		}
+		want, ok2 := gcrTargetWant(d, rel, page)
+		if !ok2 {
+			continue
+		}
+		diskBody := strings.Join(gcrPySplitlines(page)[bi+1:ei], "\n")
+		add("publish:"+rel, diskBody, want, true, "")
+	}
+	// tree：装配面名字 ⟷ 运行时导出名字（旧判据只比条数 ⇒ 条数相等而名字不同即假绿）
+	srcNames := append([]string{}, d.namesTree...)
+	runNames := append([]string{}, d.namesPage...)
+	sort.Strings(srcNames)
+	sort.Strings(runNames)
+	srcFP := gcrFPOf("tree", strings.Join(srcNames, "\n"))
+	runFP := gcrFPOf("tree", strings.Join(runNames, "\n"))
+	pages.faceFPs = append(pages.faceFPs, srcFP)
+	if srcFP.sha == runFP.sha {
+		pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 装配面 %s · 运行时 %s · 指纹同",
+			gcrPadRight("tree", 34), gcrFPBrief(srcFP), gcrFPBrief(runFP)))
+	} else {
+		srcSet := map[string]bool{}
+		for _, x := range srcNames {
+			srcSet[x] = true
+		}
+		runSet := map[string]bool{}
+		for _, x := range runNames {
+			runSet[x] = true
+		}
+		var miss, extra []string
+		for _, x := range srcNames {
+			if !runSet[x] {
+				miss = append(miss, x)
+			}
+		}
+		for _, x := range runNames {
+			if !srcSet[x] {
+				extra = append(extra, x)
+			}
+		}
+		errs = append(errs, fmt.Sprintf("面指纹不符：面 `tree`（装配面名字 ⟷ 运行时导出名字）—— 装配面 %s · 运行时 %s；运行时**缺** %d 条（%s）· 运行时**多** %d 条（%s）",
+			gcrFPBrief(srcFP), gcrFPBrief(runFP), len(miss), strings.Join(gcrHead5(miss), " / "),
+			len(extra), strings.Join(gcrHead5(extra), " / ")))
+		pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 装配面 %s · 运行时 %s · 指纹**不同**（缺 %d · 多 %d）",
+			gcrPadRight("tree", 34), gcrFPBrief(srcFP), gcrFPBrief(runFP), len(miss), len(extra)))
+	}
+	// tree-src：装配面字面量全文 ⟷ 上次 `--emit` 落的指纹（盖住「只改条目文字、条数不变」那格）
+	if d.treeSrc != "" {
+		cur := gcrFPOf("tree-src", d.treeSrc)
+		pages.faceFPs = append(pages.faceFPs, cur)
+		rf, has := ref["tree-src"]
+		switch {
+		case ref == nil:
+			pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 现算 %s · **无参照**（没读到 `%s` ⇒ 先 `--emit` 一次才可比）",
+				gcrPadRight("tree-src", 34), gcrFPBrief(cur), gcrFPManifestRel()))
+		case !has:
+			pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 现算 %s · 参照清单里没有这一面（旧版清单？重跑 `--emit`）",
+				gcrPadRight("tree-src", 34), gcrFPBrief(cur)))
+		default:
+			verdict := "同"
+			if rf.sha != cur.sha {
+				verdict = "**不同**"
+				errs = append(errs, gcrFPDiffSHA(rf, cur, 10))
+			}
+			pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 现算 %s · 上次 `--emit` %s · 指纹%s",
+				gcrPadRight("tree-src", 34), gcrFPBrief(cur), gcrFPBrief(rf), verdict))
+		}
+	}
+	if d.treeSkew != "" {
+		pages.faceReads = append(pages.faceReads, "[辅助读数·条数] "+d.treeSkew)
+	}
+	return errs
+}
+
 // ══ build ═══════════════════════════════════════════════════════════
 
-func gcrBuild(root string) (*gcrPages, string) {
-	d, err := gcrLiveData(root)
+func gcrBuild(root string) (*gcrPages, string) { return gcrBuildMode(root, false) }
+
+func gcrBuildMode(root string, tolerateSkew bool) (*gcrPages, string) {
+	d, err := gcrLiveDataMode(root, tolerateSkew)
 	if err != "" {
 		return nil, err
 	}
@@ -1604,20 +2001,12 @@ func gcrSetEq(a, b map[string]bool) bool {
 }
 
 // gcrCheck —— 判据面。第二返回 `true` = 有「判不了」的格子（调用方须退 **2**，✗ 混进红）。
-func gcrCheck(root string, pages *gcrPages, targets []string) ([]string, bool) {
+func gcrCheck(root string, pages *gcrPages, targets []string, ref map[string]gcrFP) ([]string, bool) {
 	var errs []string
 	blk := false
-	for _, lr := range [][2]string{{"zh", gcrZHRel}, {"en", gcrENRel}} {
-		loc, rel := lr[0], lr[1]
-		p := gcrPyJoin(root, rel)
-		if !gcrIsFile(p) {
-			errs = append(errs, fmt.Sprintf("缺产物：%s（本版按 --emit 生成过吗）", rel))
-			continue
-		}
-		if gcrReadOr(p) != pages.forLoc(loc) {
-			errs = append(errs, fmt.Sprintf("drift：%s 与现跑不一致（改了命令面没重生成？重跑 --emit）", rel))
-		}
-	}
+	// ── 面指纹（**主判据**）：逐面一枚内容指纹，不等 ⇒ 点名「哪一面、哪几行」（最多 10 行）。
+	//    计数（条数/行数/字节）只进 `pages.faceReads` 的读数，✗ 再单独判红/判绿。
+	errs = append(errs, gcrFaceJudge(root, pages, targets, ref)...)
 	d := pages.data
 	live := d.liveIdent
 	face := d.sourceFace
@@ -1672,34 +2061,9 @@ func gcrCheck(root string, pages *gcrPages, targets []string) ([]string, bool) {
 		errs = append(errs, fmt.Sprintf("身份行对拍（`Q-211` 方案 B）：现跑件那个提交（`%s`）之后**窄集工作树**还有 %d 处**未提交**改动（%s）⇒ 命令页只能证明与**现跑件**同源，不能证明与**源码面**一致（源码已漂 · 须先提交/或确认无源码漂移，再 `--only-cli` 重编 + 重生成）",
 			face.sha, len(face.workDirty), strings.Join(gcrHead3(face.workDirty), " / ")))
 	}
-	pageSet := map[string]bool{}
-	for _, n := range d.namesPage {
-		pageSet[n] = true
-	}
-	treeSet := map[string]bool{}
-	for _, n := range d.namesTree {
-		treeSet[n] = true
-	}
-	if !gcrSetEq(pageSet, treeSet) {
-		var miss, extra []string
-		for k := range treeSet {
-			if !pageSet[k] {
-				miss = append(miss, k)
-			}
-		}
-		for k := range pageSet {
-			if !treeSet[k] {
-				extra = append(extra, k)
-			}
-		}
-		sort.Strings(miss)
-		sort.Strings(extra)
-		errs = append(errs, fmt.Sprintf("命令名对拍：页里缺 %d 条（%s…）· 页里多 %d 条（%s…）",
-			len(miss), strings.Join(gcrHead5(miss), " / "), len(extra), strings.Join(gcrHead5(extra), " / ")))
-	}
-	if len(pageSet) != d.nOpen+d.nDanger {
-		errs = append(errs, fmt.Sprintf("计数对拍：页里 %d 条 ≠ 导出物抬头 %d + %d", len(pageSet), d.nOpen, d.nDanger))
-	}
+	// 旧「命令名对拍（逐名集合）」「计数对拍（页内条数 ⟷ 抬头）」两段已并入面 `tree` 的面指纹判据
+	// （条数相等 ≠ 内容相等 ⇒ 计数不能单独判绿；条数不等也不再只给 rc=2，而是点名缺哪几条）：
+	// 逐名读数照打在 `pages.faceReads` 里。
 	for _, lr := range [][2]string{{"zh", gcrZHRel}, {"en", gcrENRel}} {
 		loc, rel := lr[0], lr[1]
 		if strings.Contains(pages.forLoc(loc), "§") {
@@ -1870,6 +2234,265 @@ func gcrParseArgs(stdout, stderr io.Writer, argv []string) (gcrOpts, int, bool) 
 
 // ══ 入口 ════════════════════════════════════════════════════════════
 
+// ── 暂存面（pending · 缺口 `GAP-20261027-05`）─────────────────────────
+//
+// 病灶：`--emit` 在脏树里**先写正式页、后自判**，而自判对 `+dirty` 一律判红
+// （`gcrPageCommitVerdict` ①）⇒ 正式面被脏树产物覆盖，且这张页永远绿不了；
+// 可要改文档的恰恰是「还没提交的新命令」⇒ 死锁。
+//
+// 破法（两段式）：脏树 `--emit` **一个字节都不碰正式面**，只把同一份渲染结果写进
+// 暂存面 `dist/pending-docs/`，页头加 `pending: true` ＋ 来源件身份。
+// ★ 落点必须在**忽略区**里（`.gitignore` 有 `/dist/`）：写进被跟踪区会让暂存面自己
+// 变成新的未提交件 ⇒ `gitSha` 仍拼 `+dirty` ⇒ 死锁原样复发。
+// 干净树走原路径，一字未改。
+const gcrPendingRelBase = "dist/pending-docs"
+
+func gcrPendingRel(loc string) string {
+	if loc == "en" {
+		return gcrPyJoin(gcrPendingRelBase, "参考-命令行.en.md")
+	}
+	return gcrPyJoin(gcrPendingRelBase, "参考-命令行.zh-CN.md")
+}
+
+// gcrPendingBody —— `pending` 抬头插在 frontmatter **之后**（✗ 插在 `---` 之前会把
+// YAML 头破成正文）；其余字节逐字保留（不用 splitlines 再 join —— 那会吃掉尾换行）。
+func gcrPendingBody(page, hdr string) string {
+	if strings.HasPrefix(page, "---\n") {
+		if j := strings.Index(page[4:], "\n---\n"); j >= 0 {
+			cut := 4 + j + len("\n---\n")
+			return page[:cut] + "\n" + hdr + "\n" + page[cut:]
+		}
+	}
+	return hdr + "\n\n" + page
+}
+
+func gcrPendingHeader(face gcrFace, live gcrIdent) string {
+	return fmt.Sprintf("> pending：`true`（脏树暂存面 · **不是**正式面）· 来源件身份 `%s` · 未提交窄集 %d 件 · 正式面未动",
+		live.line, len(face.workDirty))
+}
+
+// ── 待落档（`GAP-20261027-05` 的**判据侧**：把「新增命令 ⇒ 两页随动」接成推不掉的环）
+//
+// 两段式只解决了「脏树 `--emit` 不覆盖正式面」，没解决**谁先动**：改了命令面
+// （`cmdtable_*.go`）⇒ 工作树带未提交改动 ⇒ 现跑件身份带 `+dirty` ⇒ `--emit` 只落暂存面
+// ⇒ 正式面仍是旧的两页 ⇒ `--check` 判红 ⇒ 提交被拦；而暂存面又只能靠人记得去落
+// ⇒ 环断在「没人发起」。
+//
+// 破法 = 把发起动作搬到**检测点**（`--check` 本来就把应然内容逐面算出来了）：
+//
+//	· 源码面**未收口**（现跑件带 `+dirty` · 窄集已提交零漂 · 无条数偏差）⇒ 落后的一面
+//	  **同批**写进 `dist/pending-docs/`，门报「待落正式面」rc=0（✗ 不再是红 —— 这一态本来
+//	  就没有可写的正式面，判红只是把人堵在同一处）；
+//	· 源码面**已收口**（干净树 / 窄集已提交 / 制品旧了）⇒ 照旧判红（rc=1）：这时 `--emit`
+//	  一次就能落正式面，没有任何理由留待落；
+//	· 红里只要有一条**不是**「源码面未收口」能解释的（缺产物 / 双语集 / 占位符 / 判不了）
+//	  ⇒ 一件都不落，照旧原样判红（✗ 不拿待落当豁免档）。
+//
+// ★ 正式面一个字节都不写（写面仍只有 `--emit` 干净树那一处）。
+// ★ 暂存面在忽略区（`/dist/`）⇒ 不把工作树搞脏、不再造 `+dirty` 循环。
+// ★ 发布闸（`family_publish_preflight_native.go` ⑧e）见到本标记即拦 ⇒ 待落不可能被当绿放行。
+const gcrPendingMark = "待落正式面"
+
+// gcrPendingRelOf —— 一件正式面 ⇒ 它的暂存面路径（同在忽略区 `dist/` 下）。
+// 两页正页同名不同语（`参考-命令行.md`）⇒ 靠 `gcrPendingRel(loc)` 的语种后缀分开；
+// 生成区目标自带 `*.zh-CN.md` / `*.en.md` ⇒ 直接取基名（✗ 撞车）。
+func gcrPendingRelOf(rel string) string {
+	if rel == gcrZHRel {
+		return gcrPendingRel("zh")
+	}
+	if rel == gcrENRel {
+		return gcrPendingRel("en")
+	}
+	base := rel
+	if i := strings.LastIndexByte(base, '/'); i >= 0 {
+		base = base[i+1:]
+	}
+	return gcrPyJoin(gcrPendingRelBase, base)
+}
+
+// gcrLagItem —— 一件**落后于现读**的正式面：盘上该长成的整页（生成区目标 = 注入后的整页）。
+type gcrLagItem struct {
+	rel  string
+	page string
+}
+
+// gcrStagedDoc —— 一枚已落暂存面的读数（打印 · 复核共用）。
+type gcrStagedDoc struct {
+	rel     string
+	pending string
+	bytes   int
+	lines   int
+}
+
+// gcrLaggingTargets —— 生成区目标里**真的落后**的那几件（缺件 / 半对标记 ⇒ why）。
+func gcrLaggingTargets(root string, pages *gcrPages, targets []string) ([]gcrLagItem, string) {
+	var items []gcrLagItem
+	for _, rel := range targets {
+		p := gcrPyJoin(root, rel)
+		if !gcrIsFile(p) {
+			return nil, fmt.Sprintf("缺目标件：%s", rel)
+		}
+		page := gcrReadOr(p)
+		bi, ei, ok := gcrRegionSpan(page)
+		if !ok {
+			return nil, fmt.Sprintf("目标件里找不到成对的生成区标记：%s", rel)
+		}
+		want, wok := gcrTargetWant(pages.data, rel, page)
+		if !wok {
+			return nil, fmt.Sprintf("目标件里找不到成对的生成区标记：%s", rel)
+		}
+		lines := gcrPySplitlines(page)
+		if strings.Join(lines[bi+1:ei], "\n") == want {
+			continue
+		}
+		injected := strings.Join(append(append(append([]string{}, lines[:bi+1]...),
+			gcrPySplitlines(want)...), lines[ei:]...), "\n")
+		items = append(items, gcrLagItem{rel: rel, page: injected})
+	}
+	return items, ""
+}
+
+// gcrLagging —— 逐面比「盘上 ⟷ 应然」，只收**真的落后**的那几件（零写盘）。
+func gcrLagging(root string, pages *gcrPages, targets []string) ([]gcrLagItem, string) {
+	var items []gcrLagItem
+	for _, lr := range [][2]string{{"zh", gcrZHRel}, {"en", gcrENRel}} {
+		loc, rel := lr[0], lr[1]
+		p := gcrPyJoin(root, rel)
+		if !gcrIsFile(p) {
+			return nil, fmt.Sprintf("缺产物：%s（没有正式面可比 ⟷ 也无从说「落后」）", rel)
+		}
+		want := pages.forLoc(loc)
+		if gcrReadOr(p) == want {
+			continue
+		}
+		items = append(items, gcrLagItem{rel: rel, page: want})
+	}
+	titems, why := gcrLaggingTargets(root, pages, targets)
+	if why != "" {
+		return nil, why
+	}
+	return append(items, titems...), ""
+}
+
+// gcrStageFace —— 单件落暂存面 + 写后复核（读回 ≠ 写下 ⇒ 判不了，✗ 假绿）。
+func gcrStageFace(root, rel, page, hdr string) (gcrStagedDoc, string) {
+	pending := gcrPendingRelOf(rel)
+	pp := gcrPyJoin(root, pending)
+	if err := os.MkdirAll(gcrPyDirname(pp), 0o777); err != nil {
+		return gcrStagedDoc{}, fmt.Sprintf("暂存面目录建不出来（%s）", err)
+	}
+	body := gcrPendingBody(page, hdr)
+	if err := os.WriteFile(pp, []byte(body), 0o644); err != nil {
+		return gcrStagedDoc{}, fmt.Sprintf("暂存面写不进去（%s）", err)
+	}
+	back, err := os.ReadFile(pp)
+	if err != nil || string(back) != body {
+		return gcrStagedDoc{}, fmt.Sprintf("暂存面写后复核不一致（读回 %d 字节 · 写下 %d 字节）",
+			len(back), len(body))
+	}
+	return gcrStagedDoc{rel: rel, pending: pending, bytes: len(body),
+		lines: len(gcrPySplitlines(body))}, ""
+}
+
+// gcrStageLagging —— 把这几件写进暂存面（正式面**不碰**），逐件写后复核。
+func gcrStageLagging(root string, items []gcrLagItem, hdr string) ([]gcrStagedDoc, string) {
+	docs := make([]gcrStagedDoc, 0, len(items))
+	for _, it := range items {
+		doc, why := gcrStageFace(root, it.rel, it.page, hdr)
+		if why != "" {
+			return nil, why
+		}
+		docs = append(docs, doc)
+	}
+	return docs, ""
+}
+
+// gcrOpenFaceWhy —— 源码面**未收口**的三个必要条件；任一不满足 ⇒ 该走 `--emit`，不留待落。
+func gcrOpenFaceWhy(d *gcrData) string {
+	f := d.sourceFace
+	switch {
+	case !f.dirtySuffix:
+		return "现跑件身份不带 `+dirty`（源码面已收口）⇒ 该 `--emit` 落正式面，留待落没有道理"
+	case len(f.moved) > 0:
+		return fmt.Sprintf("窄集自制品提交 `%s` 起**已提交**改动 %d 件 ⇒ 制品旧了：先重编再 `--emit`",
+			f.sha, len(f.moved))
+	case d.treeSkew != "":
+		return fmt.Sprintf("装配面 ⟷ 运行时条数不等（%s）⇒ 制品旧了：先重编（✗ 拿旧制品当应然落暂存面）", d.treeSkew)
+	}
+	return ""
+}
+
+// gcrOpenFaceExplains —— 这条红能不能被「源码面未收口」解释（能 ⇒ 可降为待落）。
+func gcrOpenFaceExplains(e string, staged map[string]bool) bool {
+	if strings.HasPrefix(e, "身份行对拍（`Q-211`") {
+		// 身份面的四条（页内 commit 带 `+dirty` / 窄集又动过 / 现跑件带 `+dirty` / 窄集工作树未提交）
+		// 全部是「源码面未收口」的**同一因**；而 `gcrOpenFaceWhy` 已经把「现跑件带 `+dirty`」
+		// 设为进本档的前置 ⇒ 到这里的每一条都在这个因的射程内（✗ 不逐条再判，也别留例外：
+		// 页内 commit 已被脏树污染时，出路正是 提交 ⇒ 重编 ⇒ `--emit` 重生成，堵在红上没有意义）。
+		return true
+	}
+	if strings.HasPrefix(e, "面指纹不符：面 `") {
+		s := e[strings.Index(e, "`")+1:]
+		j := strings.Index(s, "`")
+		if j < 0 {
+			return false
+		}
+		name := s[:j]
+		switch {
+		case name == "zh" || name == "en":
+			return staged[gcrZHRel] || staged[gcrENRel]
+		case strings.HasPrefix(name, "publish:"):
+			return staged[strings.TrimPrefix(name, "publish:")]
+		case name == "tree-src":
+			return true
+		}
+		return false // `tree` = 运行时 ⟷ 装配面不齐 ⇒ 制品旧 ⇒ 重编，不可能靠暂存面收口
+	}
+	if strings.HasPrefix(e, "drift：") {
+		for rel := range staged {
+			if strings.Contains(e, rel) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// gcrStageOnOpenFace —— `--check` 的**待落档**：源码面未收口 + 每条红都可由它解释 ⇒ 落后的一面
+// 同批落暂存面，返回已落件（调用方据此报「待落正式面」rc=0）。返回空 + why ≠ "" ⇒ 照旧判红/判不了。
+func gcrStageOnOpenFace(root string, pages *gcrPages, targets []string, errs []string, blk bool) ([]gcrStagedDoc, string) {
+	if blk {
+		return nil, "有判不了的格子（rc=2）⇒ 待落档不启用（✗ 不拿待落盖住判不了）"
+	}
+	if len(errs) == 0 {
+		return nil, ""
+	}
+	if why := gcrOpenFaceWhy(pages.data); why != "" {
+		return nil, why
+	}
+	items, why := gcrLagging(root, pages, targets)
+	if why != "" {
+		return nil, why
+	}
+	if len(items) == 0 {
+		return nil, "各面内容已成、只差身份行 ⇒ 没有待落件（重编 + `--emit` 一次即可）"
+	}
+	staged := map[string]bool{}
+	for _, it := range items {
+		staged[it.rel] = true
+	}
+	for _, e := range errs {
+		if !gcrOpenFaceExplains(e, staged) {
+			return nil, fmt.Sprintf("有一条红不是「源码面未收口」能解释的：%s", gcrRuneHead(e, 90))
+		}
+	}
+	docs, why := gcrStageLagging(root, items, gcrPendingHeader(pages.data.sourceFace, pages.data.liveIdent))
+	if why != "" {
+		return nil, why
+	}
+	return docs, ""
+}
+
 func gcrRun(stdout, stderr io.Writer, argv []string) int {
 	o, rc, done := gcrParseArgs(stdout, stderr, argv)
 	if done {
@@ -1910,13 +2533,38 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 	fmt.Fprintf(stdout, "  生成区目标（现读派生 `%s` 下带成对标记的 `*.zh-CN.md` / `*.en.md` **%d** 件%s）：%s\n",
 		gcrPublishDocsRel, len(derived), extraSuffix, targetsJoined)
 
-	pages, err := gcrBuild(root)
+	pages, err := gcrBuildMode(root, !o.emit)
 	if err != "" {
 		fmt.Fprintf(stdout, "⛔ 不给结论（rc=2）：%s\n", err)
 		return gcrRCblocked
 	}
 	d := pages.data
 	if o.emit {
+		if d.sourceFace.dirtySuffix {
+			// ★ 脏树两段式（`GAP-20261027-05`）：正式面**不写**，只落暂存面。
+			hdr := gcrPendingHeader(d.sourceFace, d.liveIdent)
+			// ★ 两页正页**无条件**进暂存面（脏树这一态本就不可写正式面）；
+			//   生成区目标只带**真的落后**的那几件（缺件 / 半对标记由下面的正式面判据照旧点名）。
+			items := []gcrLagItem{}
+			for _, lr := range [][2]string{{"zh", gcrZHRel}, {"en", gcrENRel}} {
+				items = append(items, gcrLagItem{rel: lr[1], page: pages.forLoc(lr[0])})
+			}
+			if titems, why := gcrLaggingTargets(root, pages, targets); why == "" {
+				items = append(items, titems...)
+			}
+			docs, why := gcrStageLagging(root, items, hdr)
+			if why != "" {
+				fmt.Fprintf(stdout, "⛔ 暂存面落不进去（%s）⇒ 正式面未动（rc=2）\n", why)
+				return gcrRCblocked
+			}
+			for _, doc := range docs {
+				fmt.Fprintf(stdout, "  已写暂存面 %s ← %s（%d 字节 · 正式面未动）\n", doc.pending, doc.rel, doc.bytes)
+			}
+			fmt.Fprintf(stdout, "  生成区目标 %d 件：落后的那几件已一并进暂存面（%s）\n", len(targets), strings.Join(targets, " · "))
+			fmt.Fprintf(stdout, "⇒ 脏树（现跑件身份带 `+dirty`：%s）⇒ 只落暂存面、正式面不收；提交后 `--only-cli` 重编 + `--emit` 才覆盖正式页（rc=1）\n",
+				gcrPyStrRepr(d.liveIdent.commit))
+			return gcrRCfail
+		}
 		for _, lr := range [][2]string{{"zh", gcrZHRel}, {"en", gcrENRel}} {
 			loc, rel := lr[0], lr[1]
 			p := gcrPyJoin(root, rel)
@@ -1927,7 +2575,7 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 		fmt.Fprintf(stdout, "  命令树 %d 条 = 已开放 %d + 危险动作 %d · 退码 %d 格 · 用法串 %d 条（其中 %d 条与 `zerg help` 的用法块逐字一致）\n",
 			len(d.namesTree), d.nOpen, d.nDanger, len(d.exit), len(d.usage), d.nHelpAgree)
 		errs := gcrInjectTargets(root, d, targets, true, stdout)
-		cerrs, blk := gcrCheck(root, pages, targets)
+		cerrs, blk := gcrCheck(root, pages, targets, nil)
 		errs = append(errs, cerrs...)
 		if len(errs) > 0 {
 			fmt.Fprint(stdout, "⇒ 生成后立刻复判就有问题（rc=1）：\n")
@@ -1939,10 +2587,24 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 			}
 			return gcrRCfail
 		}
-		fmt.Fprint(stdout, "⇒ 已生成并复判通过（drift 0 · 命令名对拍 0 差 · 窄集身份对拍 0 差）rc=0\n")
+		if rel, mErr := gcrFPManifestWrite(root, pages.faceFPs, d.liveIdent.commit); mErr != "" {
+			fmt.Fprintf(stdout, "  ⚠ 面指纹清单写不进去（%s · %s）⇒ 下次 `--check` 的面 `tree-src` 只报「无参照」\n", rel, mErr)
+		} else {
+			fmt.Fprintf(stdout, "  已落面指纹 %s（%d 面 · 供下次 `--check` 比）\n", rel, len(pages.faceFPs))
+		}
+		fmt.Fprint(stdout, "⇒ 已生成并复判通过（逐面内容指纹 0 差 · 窄集身份对拍 0 差）rc=0\n")
 		return gcrRCok
 	}
-	errs, blk := gcrCheck(root, pages, targets)
+	ref, refWhy := gcrFPManifestRead(root)
+	if refWhy != "" {
+		fmt.Fprintf(stdout, "  ⚠ 面指纹参照：%s\n", refWhy)
+	}
+	errs, blk := gcrCheck(root, pages, targets, ref)
+	staged, stageWhy := gcrStageOnOpenFace(root, pages, targets, errs, blk)
+	stagedSet := map[string]bool{}
+	for _, sd := range staged {
+		stagedSet[sd.rel] = true
+	}
 	fmt.Fprintf(stdout, "参考-命令行 · 仓根 %s\n", root)
 	fmt.Fprintf(stdout, "  现跑：命令树 %d 条（页 %d 条）· 退码 %d 格 · 用法串 %d 条（%d 条与 `zerg help` 逐字一致）\n",
 		len(d.namesTree), len(d.namesPage), len(d.exit), len(d.usage), d.nHelpAgree)
@@ -1958,7 +2620,11 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 	if gcrSetEq(ps, ts) {
 		same = "0 差"
 	}
-	fmt.Fprintf(stdout, "  命令名对拍（页 ⟷ %s）：%s\n", gcrMainRel, same)
+	fmt.Fprintf(stdout, "  面指纹（**内容判据** · 逐行归一后 sha256 · 条数/行数只作辅助读数）：\n")
+	for _, r := range pages.faceReads {
+		fmt.Fprintf(stdout, "    %s\n", r)
+	}
+	fmt.Fprintf(stdout, "  命令名对拍（页 ⟷ %s · 辅助读数）：%s\n", gcrMainRel, same)
 	movedStr := "无改动"
 	if len(d.sourceFace.moved) > 0 {
 		movedStr = fmt.Sprintf("%d 件改动（%s…）", len(d.sourceFace.moved),
@@ -1986,20 +2652,39 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 		p := gcrPyJoin(root, rel)
 		sameFile := gcrIsFile(p) && gcrReadOr(p) == pages.forLoc(loc)
 		drift := "无"
-		if !sameFile {
+		if stagedSet[rel] {
+			drift = "**待落**"
+		} else if !sameFile {
 			drift = "**有**"
 		}
 		fmt.Fprintf(stdout, "  %s drift=%s\n", gcrPadRight(rel, 28), drift)
 	}
 	for _, rel := range targets {
 		drift := "无"
-		for _, e := range errs {
-			if strings.Contains(e, rel) {
-				drift = "**有**"
-				break
+		if stagedSet[rel] {
+			drift = "**待落**"
+		} else {
+			for _, e := range errs {
+				if strings.Contains(e, rel) {
+					drift = "**有**"
+					break
+				}
 			}
 		}
-		fmt.Fprintf(stdout, "  %s drift=%s\n", gcrPadRight(rel, 28), drift)
+		fmt.Fprintf(stdout, "  %s drift=%s（辅助读数 · 判据看上一行面指纹）\n", gcrPadRight(rel, 28), drift)
+	}
+	if len(staged) > 0 {
+		fmt.Fprintf(stdout, "⇒ %s（rc=0 · 正式面 **0 字节未写**）：源码面未收口（现跑件 %s），落后的一面已同批落暂存面 ——\n",
+			gcrPendingMark, gcrPyStrRepr(d.liveIdent.commit))
+		for _, sd := range staged {
+			fmt.Fprintf(stdout, "  · %s ← %s（%d 字节 · %d 行）\n", sd.pending, sd.rel, sd.bytes, sd.lines)
+		}
+		fmt.Fprintf(stdout, "  收口路线：提交命令面 ⇒ `--only-cli` 重编 ⇒ `zerg gate check gen-cli-reference --emit` 落正式面 ⇒ 提交两页（暂存面**不是**正式面；发布闸 ⑧e 见「%s」即拦）\n",
+			gcrPendingMark)
+		return gcrRCok
+	}
+	if len(errs) > 0 && stageWhy != "" {
+		fmt.Fprintf(stdout, "  （待落档未启用：%s）\n", stageWhy)
 	}
 	if len(errs) > 0 {
 		if blk {
@@ -2015,7 +2700,7 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 		}
 		return gcrRCfail
 	}
-	fmt.Fprint(stdout, "⇒ 全过（rc=0）：产物与现跑逐字节一致 · 命令名与命令树 0 差 · 页内 commit 在窄集上仍等于现读源码面\n")
+	fmt.Fprint(stdout, "⇒ 全过（rc=0）：逐面内容指纹 0 差（zh/en/publish 生成区/命令树/源码装配面）· 页内 commit 在窄集上仍等于现读源码面\n")
 	return gcrRCok
 }
 

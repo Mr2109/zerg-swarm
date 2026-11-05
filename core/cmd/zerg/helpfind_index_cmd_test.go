@@ -150,8 +150,8 @@ func TestHFIndexUsageGates(t *testing.T) {
 	if got := strings.Count(out, "\n"); got != hfIndexLineCount(mustHFIndexRows()) {
 		t.Fatalf("正控行数 %d（want %d）", got, hfIndexLineCount(mustHFIndexRows()))
 	}
-	if len(out) != 6329 {
-		t.Fatalf("正控字节 %d（want 6329 —— 语料变了要重冻；口径改动不许动索引面输出）", len(out))
+	if len(out) != 6759 {
+		t.Fatalf("正控字节 %d（want 6759 —— 语料变了要重冻；口径改动不许动索引面输出）", len(out))
 	}
 }
 

@@ -71,6 +71,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -233,6 +234,10 @@ type Config struct {
 	// false（缺省）⇒ 按**槽位秒**记账。生产不要开（读数见包注释 §三）。
 	ReserveByCount bool
 
+	// ReserveOff —— 显式关闭保留位（`ZERG_QUEUE_RESERVE_N=0`）。三本债照记（读数面一字不变），
+	// 但三个 Due 闸恒为 false ⇒ 派发只走分数面。缺省 false。
+	ReserveOff bool
+
 	NominalInteractive time.Duration
 	NominalCocoon      time.Duration
 	NominalBatch       time.Duration
@@ -390,6 +395,7 @@ type Item struct {
 	Class    Class     // 档位
 	Enqueued time.Time // 入队时刻（老化量的唯一来源；零值 ⇒ 不老化）
 	Sticky   string    // 粘性键（茧 id）；空 = 无粘性（单设备/普通任务）
+	Slice    string    // 片 id（同 slice 保留位用）；空 = 不参与上限（普通任务）
 }
 
 // 决策原因（调用方拿它写审计/日志，✗ 不要自己再猜一遍）。
@@ -519,23 +525,31 @@ func (p *Picker) AgingScore(waited time.Duration) int {
 	return bonus
 }
 
-// Score —— 单件得分 = 档位权重 + 老化(+封顶) + 粘性命中。
-func (p *Picker) Score(it Item, device string, now time.Time, sticky Sticky) int {
-	s := it.Class.Weight()
+// scoreParts —— 得分的三项拆解（解释面与判定**同源**：Score 只把它们相加）。
+func (p *Picker) scoreParts(it Item, device string, now time.Time, sticky Sticky) (base, aging, aff int) {
+	base = it.Class.Weight()
 	if !it.Enqueued.IsZero() {
-		s += p.AgingScore(now.Sub(it.Enqueued))
+		if w := now.Sub(it.Enqueued); w > 0 {
+			aging = p.AgingScore(w)
+		}
 	}
 	if device != "" && it.Sticky != "" && p.cfg.AffinityBonus > 0 {
 		if d, ok := sticky.Lookup(it.Sticky, now, p.cfg.AffinityTTL); ok && d == device {
-			s += p.cfg.AffinityBonus
+			aff = p.cfg.AffinityBonus
 		}
 	}
-	return s
+	return base, aging, aff
+}
+
+// Score —— 单件得分 = 档位权重 + 老化(+封顶) + 粘性命中。
+func (p *Picker) Score(it Item, device string, now time.Time, sticky Sticky) int {
+	b, a, s := p.scoreParts(it, device, now, sticky)
+	return b + a + s
 }
 
 // LowDue —— 非交互整体是否被欠服务（债 > 0）。判定逻辑只有这一处（读数面/测试都问它）。
 func (p *Picker) LowDue() bool {
-	if p.cfg.ReserveN <= 0 {
+	if p.cfg.ReserveOff || p.cfg.ReserveN <= 0 {
 		return false
 	}
 	if p.cfg.ReserveByCount {
@@ -546,7 +560,7 @@ func (p *Picker) LowDue() bool {
 
 // BatchDue —— batch 在**非交互池**里是否被欠服务（反向保留位）。
 func (p *Picker) BatchDue() bool {
-	if p.cfg.ReserveN <= 0 {
+	if p.cfg.ReserveOff || p.cfg.ReserveN <= 0 {
 		return false
 	}
 	if p.cfg.ReserveByCount {
@@ -562,7 +576,7 @@ func (p *Picker) BatchDue() bool {
 //	打到池级信用上限，两次派发之间的 72 轮里 LowDue 与 BatchDue 同时归零、
 //	BatchDue 又先判 ⇒ cocoon 一件都拿不到（400 轮实测 0 件）。
 func (p *Picker) CocoonDue() bool {
-	if p.cfg.ReserveN <= 0 {
+	if p.cfg.ReserveOff || p.cfg.ReserveN <= 0 {
 		return false
 	}
 	if p.cfg.ReserveByCount {
@@ -586,26 +600,53 @@ func (p *Picker) CocoonDue() bool {
 //
 //	"排在后面的那档永久饿死"（实测：cocoon 0 / batch 0 各是一种顺序的结果）。
 func (p *Picker) Pick(cands []Item, device string, now time.Time, sticky Sticky) (int, string, bool) {
-	if len(cands) == 0 {
+	d, ok := p.Decide(cands, device, now, sticky)
+	if !ok {
 		return -1, "", false
 	}
-	if idx, reason := p.reservePick(cands, now); idx >= 0 {
-		return idx, reason, true
+	return d.Index, d.Reason, true
+}
+
+// Decide —— Pick 的**带解释版**（Pick 只是它的薄封装：判定与解释在同一趟算出，
+// ✗ 不许日志那边再算一遍 —— 两份算法一旦漂移，日志会"解释一个没被选中的件"）。
+func (p *Picker) Decide(cands []Item, device string, now time.Time, sticky Sticky) (Decision, bool) {
+	if len(cands) == 0 {
+		return Decision{Index: -1}, false
 	}
-	best := -1
-	bestScore := 0
+	lines := make([]RankLine, len(cands))
 	for i := range cands {
-		sc := p.Score(cands[i], device, now, sticky)
-		switch {
-		case best < 0:
-			best, bestScore = i, sc
-		case sc > bestScore:
-			best, bestScore = i, sc
-		case sc == bestScore && less(cands[i], cands[best]):
+		var w time.Duration
+		if !cands[i].Enqueued.IsZero() {
+			if d := now.Sub(cands[i].Enqueued); d > 0 {
+				w = d
+			}
+		}
+		b, a, aff := p.scoreParts(cands[i], device, now, sticky)
+		lines[i] = RankLine{Index: i, Key: cands[i].Key, Class: cands[i].Class, Slice: cands[i].Slice,
+			Wait: w, Base: b, Aging: a, Sticky: aff, Total: b + a + aff}
+	}
+	// 分数面最优（tie-break 与旧 Pick 逐字相同：先入队者，再 Key 字典序）。
+	best := 0
+	for i := 1; i < len(cands); i++ {
+		if lines[i].Total > lines[best].Total ||
+			(lines[i].Total == lines[best].Total && less(cands[i], cands[best])) {
 			best = i
 		}
 	}
-	return best, ReasonScore, true
+	ranked := append([]RankLine(nil), lines...)
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].Total != ranked[j].Total {
+			return ranked[i].Total > ranked[j].Total
+		}
+		return less(cands[ranked[i].Index], cands[ranked[j].Index])
+	})
+	d := Decision{Index: best, Reason: ReasonScore, Winner: lines[best], Ranked: ranked}
+	if idx, reason := p.reservePick(cands, now); idx >= 0 {
+		d.Index, d.Reason, d.Winner = idx, reason, lines[idx]
+		d.Note = fmt.Sprintf("保留位到期（%s）⇒ 先于分数放行本档等最久的 %s；分数面本会选 %s（%d 分）",
+			reason, lines[idx].Wait.Round(time.Second), lines[best].Key, lines[best].Total)
+	}
+	return d, true
 }
 
 // reserveClaim —— 一个到期且真能放行的保留闸。
@@ -933,4 +974,173 @@ func (p *Picker) SortByScore(cands []Item, device string, now time.Time, sticky 
 		out[i] = tmp[i].it
 	}
 	return out
+}
+
+// ── 五、运行期旋钮：老化单位 / 保留位 N（queue-aging · queue-reserve）──────────
+//
+// ★ 本包仍然**不读进程环境**（文件头「只做决策」那条不破）：解析写成纯函数，
+//   调用方把 `os.Getenv` 的取值器传进来 ⇒「aging=0 ⇒ 关闭」可逐字单测，
+//   不必 fork 子进程、也不必改全局 env。
+
+const (
+	// EnvQueueAgingSeconds —— 老化单位（秒）。缺省 30（= Q-E 定案）；
+	// **0 = 关闭老化**（得分里不含老化项，逐字回到「只看档位 + 入队先后」）。
+	EnvQueueAgingSeconds = "ZERG_QUEUE_AGING_S"
+	// EnvQueueReserveN —— 保留位 N（同 slice 同时在跑的上限也用同一枚）。
+	// 缺省 4（= Q-E 定案）；**0 = 关闭保留位**（三闸恒 false，账照记）。
+	EnvQueueReserveN = "ZERG_QUEUE_RESERVE_N"
+)
+
+// QueueKnobs —— 两枚旋钮的解析结果。每个值都交代「从哪来 / 有没有被拒」——
+// ✗ 不许把非法值静默读成 0（那等于悄悄关机，还不留痕）。
+type QueueKnobs struct {
+	AgingSeconds int      // 老化单位（秒）；0 = 关闭
+	ReserveN     int      // 保留位 N；0 = 关闭
+	Warnings     []string // 非法值被拒、回落缺省的记录（调用方负责打印）
+}
+
+// ParseQueueKnobs —— 从取值器读两枚旋钮（纯函数，判据可单测）。
+//
+//	未设置 / 空 ⇒ 缺省（30 s / 4）
+//	"0"        ⇒ 关闭（老化 ⇒ AgingStep<0；保留位 ⇒ ReserveOff）
+//	正整数     ⇒ 照用
+//	非法/负数  ⇒ 回缺省 + 一条 Warnings
+func ParseQueueKnobs(get func(string) string) QueueKnobs {
+	k := QueueKnobs{AgingSeconds: int(AgingUnitDefault / time.Second), ReserveN: ReserveNDefault}
+	if get == nil {
+		return k
+	}
+	if raw := strings.TrimSpace(get(EnvQueueAgingSeconds)); raw != "" {
+		if n, err := strconv.Atoi(raw); err != nil {
+			k.Warnings = append(k.Warnings, fmt.Sprintf("%s=%q 不是整数 ⇒ 回缺省 %ds", EnvQueueAgingSeconds, raw, k.AgingSeconds))
+		} else if n < 0 {
+			k.Warnings = append(k.Warnings, fmt.Sprintf("%s=%d 为负数 ⇒ 回缺省 %ds（要关闭请写 0）", EnvQueueAgingSeconds, n, k.AgingSeconds))
+		} else {
+			k.AgingSeconds = n
+		}
+	}
+	if raw := strings.TrimSpace(get(EnvQueueReserveN)); raw != "" {
+		if n, err := strconv.Atoi(raw); err != nil {
+			k.Warnings = append(k.Warnings, fmt.Sprintf("%s=%q 不是整数 ⇒ 回缺省 %d", EnvQueueReserveN, raw, k.ReserveN))
+		} else if n < 0 {
+			k.Warnings = append(k.Warnings, fmt.Sprintf("%s=%d 为负数 ⇒ 回缺省 %d（要关闭请写 0）", EnvQueueReserveN, n, k.ReserveN))
+		} else {
+			k.ReserveN = n
+		}
+	}
+	return k
+}
+
+// Config —— 把旋钮落进缺省配置（其余旋钮一字不动）。
+func (k QueueKnobs) Config() Config {
+	c := DefaultConfig()
+	if k.AgingSeconds <= 0 {
+		// 关闭老化：Step/Cap 取 -1。normalized() 只补 **0 值**，负值原样留下；
+		// AgingScore 见 Step<=0 直接返回 0 ⇒ 得分里没有老化项。
+		c.AgingStep, c.AgingCap = -1, -1
+	} else {
+		c.AgingUnit = time.Duration(k.AgingSeconds) * time.Second
+	}
+	if k.ReserveN <= 0 {
+		// 关闭保留位：三个 Due 闸恒 false。ReserveN 落 1（不是 0/−1）——
+		// 账本除法按 `maxInt(ReserveN,1)`、Check() 也不收负数；关闸靠 ReserveOff 这个显式旗标。
+		c.ReserveOff, c.ReserveN = true, 1
+	} else {
+		c.ReserveN = k.ReserveN
+	}
+	return c
+}
+
+// String —— 一行可读（启动日志直接印：这台机器上到底开没开、N 是几）。
+func (k QueueKnobs) String() string {
+	aging := fmt.Sprintf("aging=%ds（每 %ds +%d，封顶 +%d）", k.AgingSeconds, k.AgingSeconds, AgingStepDefault, AgingCapDefault)
+	if k.AgingSeconds <= 0 {
+		aging = "aging=关（ZERG_QUEUE_AGING_S=0）"
+	}
+	res := fmt.Sprintf("保留位 N=%d（同 slice 上限=%d）", k.ReserveN, k.ReserveN)
+	if k.ReserveN <= 0 {
+		res = "保留位=关（ZERG_QUEUE_RESERVE_N=0，同 slice 上限不限）"
+	}
+	return aging + " · " + res
+}
+
+// ── 六、解释面：一次挑选的完整理由（日志 / 自检 / 审计都印这一处）──────────────
+
+// RankLine —— 一件候选的得分明细（Base 档位权重 · Aging 老化 · Sticky 粘性）。
+type RankLine struct {
+	Index  int           // 原候选下标（排完序还能回指）
+	Key    string        // 任务 id
+	Class  Class         // 档位
+	Slice  string        // 片 id（空 = 不参与同 slice 上限）
+	Wait   time.Duration // 已等时长
+	Base   int           // 档位基础分
+	Aging  int           // 老化加分
+	Sticky int           // 粘性加分
+	Total  int           // 三项之和（= Pick 第 2 步的比分）
+}
+
+// Detail —— 「基础 120 + 老化 10（等 31s）+ 粘性 0 = 130」。
+func (r RankLine) Detail() string {
+	return fmt.Sprintf("基础 %d + 老化 %d（等 %s）+ 粘性 %d = %d",
+		r.Base, r.Aging, r.Wait.Round(time.Second), r.Sticky, r.Total)
+}
+
+// Decision —— 一次挑选的**完整解释**：下标 / 原因 / 赢家 / 全序排名 / 保留位说明。
+type Decision struct {
+	Index  int        // 候选下标（-1 = 空）
+	Reason string     // ReasonScore / ReasonReserved*
+	Winner RankLine   // 赢家的得分明细
+	Ranked []RankLine // 分数面全序（降序；含赢家）
+	Note   string     // 保留位那一段的说明（为空 = 纯分数面选出）
+}
+
+// Explain —— 一行可读：「选 X（reason=…）· 分数 … · 排名 #1 … #2 …」。
+//
+// ★ 日志直接印它即为「为何这个先跑」的完整答案：分数三项可核对、排名可复现；保留位那一步单列。
+func (d Decision) Explain() string {
+	if d.Index < 0 {
+		return "无候选"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "选 %s（reason=%s · class=%s）· %s", d.Winner.Key, d.Reason, d.Winner.Class, d.Winner.Detail())
+	if d.Note != "" {
+		b.WriteString(" · " + d.Note)
+	}
+	b.WriteString(" · 排名")
+	for i := range d.Ranked {
+		if i == 3 {
+			fmt.Fprintf(&b, " …（共 %d 件）", len(d.Ranked))
+			break
+		}
+		fmt.Fprintf(&b, " #%d %s=%d", i+1, d.Ranked[i].Key, d.Ranked[i].Total)
+	}
+	return b.String()
+}
+
+// ── 七、同 slice 保留位（`ZERG_QUEUE_RESERVE_N`）────────────────────────────
+//
+// ★ 「N=4」同时管两件事：① 非交互池的保留份额（上面三本账）；② **同一片同时在跑
+// 的件数**。后者不是"插队"而是"别让一片把池子占满"：第 N+1 件留在队列里等，
+// 等该片有件跑完再参与竞争（不前插、不改状态、不丢件）。
+//
+// 这里只做**候选筛选**（纯函数）—— 状态机在 api 层，本包一行不碰。
+
+// EligibleBySlice —— 按「同 slice 在跑上限」筛候选。
+//
+// running：各 slice 当前在跑件数（调用方从自己的 running 容器算）。
+// capN   ：上限（<=0 ⇒ 不限，全放行）。
+// 返回：可参与本轮竞争的**原下标**（保序）+ 被挡下的件数。
+//
+// ★ 空 slice 的件**永不被挡**：普通任务没有片身份，不该凭空吃一条上限。
+func EligibleBySlice(items []Item, running map[string]int, capN int) (keep []int, blocked int) {
+	keep = make([]int, 0, len(items))
+	for i := range items {
+		sid := strings.TrimSpace(items[i].Slice)
+		if capN <= 0 || sid == "" || running[sid] < capN {
+			keep = append(keep, i)
+			continue
+		}
+		blocked++
+	}
+	return keep, blocked
 }

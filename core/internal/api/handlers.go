@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Mr2109/zerg-swarm/core/internal/agent"
+	"github.com/Mr2109/zerg-swarm/core/internal/bridge"
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/contract"
@@ -33,6 +34,10 @@ type Handlers struct {
 	HeartbeatLogger *slog.Logger     // v2.3 B1: 心跳专用日志，分离到 /tmp/zerg-heartbeat.log
 	Gateway         *gateway.Gateway // v2.5.5 #9 补充5: 心跳健康清零熔断用
 	Scheduler       *MasterScheduler // v2.5.5 T3: 主控总调度器（两级调度）
+	// Bridge 链路桥（internal/bridge）—— 心跳存活 + 重连对账的**唯一**实例。
+	// 病灶: 包落了 16 用例却无生产调用点 = 死码（store 只推 LastSeen，没人判「静默 30s ⇒ 离线」）。
+	// ★ 判决不在此另写一份: 状态迁移/对账全在 bridge 包内，本文件只做 HTTP → 桥的转接。
+	Bridge *bridge.Bridge
 	// v2.5.7 对话→任务集成: 来源对话内容查询（派任务带上下文——main.go 对话模块就绪后注入）
 	ChatStore *chat.ChatStore
 	// 模型目录根覆盖（GET /api/models/registry 用）。空 = 标准解析
@@ -90,12 +95,63 @@ func writeError(w http.ResponseWriter, status int, message string) {
 //   - UI 侧按 code 渲染本地化文案（ui/src/api.rs parse_api_error + locales 的 apierr.* 键），
 //     未收录的 code 原样回显服务端 message——因此新增 code 不必同步发 UI
 func writeErrorCode(w http.ResponseWriter, status int, code, message string) {
+	writeErrorCodeKeep(w, status, code, message)
+}
+
+// writeErrorCodeKeep 与 `writeErrorCode` **同一信封、同一脱敏管线**；唯一差别是 `keep` 里的串
+// （**只许放调用方请求里带来的标识符**：主机名 / 模型名这类回显）不被用户折叠吃掉。
+//
+// 为什么需要它（GAP-20261101-02）：主机名与 OS 用户名同名时（本机实测 `Mr2109`），脱敏的
+// 「裸用户名 → ${USER}」会把报错里的主机名折成 `${USER}` ⇒ 操作者看不出是哪台机。
+// 契约与实现见 `obs_bridge.go: redactedMessageKeep`（含「✗ 不许放秘密」这条硬约束）。
+func writeErrorCodeKeep(w http.ResponseWriter, status int, code, message string, keep ...string) {
 	writeJSON(w, status, map[string]interface{}{
 		"error": map[string]string{
 			"type":    code,
-			"message": redactedMessage(message), // 同上：先脱敏、再编码
+			"message": redactedMessageKeep(message, keep...), // 先脱敏、再编码
 		},
 	})
+}
+
+// taskSubmitterSet —— 提交来源闭集（缺口 GAP-20261029-17）。
+// ★ 与 `zdb.TaskSubmitters` 逐字同集；这里不 import zdb，只为不把 sqlite 驱动拖进 api 包 ——
+// 两处要同改（zdb 侧另有 DB CHECK 兜底）。
+var taskSubmitterSet = map[string]bool{"human": true, "chat": true, "agent": true, "unknown": true}
+
+// resolveTaskSubmitter —— 「谁提交的」唯一判定口（缺口 GAP-20261029-17）。
+//
+// 判据按序、命中即停；**判不出就 unknown，✗ 不猜**：
+//
+//	① 调用方显式给了 submitter ⇒ 只收闭集，非法值回 `bad`（handler 转 400）。
+//	   · `chat` 没给 ref ⇒ 用 parent_session_id 补（对话内工具只带会话 id 的既有形态）；
+//	   · `chat` / `agent` 给了 ref ⇒ 原样落。
+//	② 没显式给、但带了 parent_session_id ⇒ chat ＋ 该会话 id（UI「派任务」/ 对话内工具的既有真源）。
+//	③ 其余 ⇒ unknown ＋ 空 ref（裸 HTTP、内部调度）。主控**不看进程树猜**「你是不是子代理」——
+//	   子代理要留痕，就自己报 agent ＋ 代理 id。
+func resolveTaskSubmitter(explicit, explicitRef, parentSessionID string) (submitter, ref *string, bad string) {
+	explicit = strings.TrimSpace(explicit)
+	explicitRef = strings.TrimSpace(explicitRef)
+	parentSessionID = strings.TrimSpace(parentSessionID)
+	if explicit != "" {
+		if !taskSubmitterSet[explicit] {
+			return nil, nil, explicit
+		}
+		if explicitRef == "" && explicit == "chat" {
+			explicitRef = parentSessionID
+		}
+		s := explicit
+		if explicitRef != "" {
+			r := explicitRef
+			return &s, &r, ""
+		}
+		return &s, nil, ""
+	}
+	if parentSessionID != "" {
+		s, r := "chat", parentSessionID
+		return &s, &r, ""
+	}
+	s := "unknown"
+	return &s, nil, ""
 }
 
 // SubmitTaskHandler 提交任务到总调度器（v2.5.5 T3——外部任务接入/内部任务触发）
@@ -118,6 +174,11 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// v2.5.7 对话→任务集成: 来源对话/消息（UI"派任务"带——任务详情可回溯来源）
 		ParentSessionID string `json:"parent_session_id"`
 		ParentMessageID string `json:"parent_message_id"`
+		// 提交来源（缺口 GAP-20261029-17）：调用方**自报**谁提交的。
+		//   CLI 直调 ⇒ 显式给 human；对话内工具 ⇒ chat ＋ 会话 id；
+		//   子代理 ⇒ agent ＋ 代理 id；什么都不给 ⇒ 主控不猜（落 unknown）。
+		Submitter    string `json:"submitter"`
+		SubmitterRef string `json:"submitter_ref"`
 		// 单卵时限（GAP-20260926-201 全通路）：CLI `--timeout` ⇒ 本字段 ⇒ 落进任务（下方透传）。
 		// 单位 = **秒**（与子端 env `ZERG_EGG_MAX_S` 同口径）。
 		EggMaxS string `json:"egg_max_s"`
@@ -134,6 +195,13 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Description == "" {
 		writeErrorCode(w, http.StatusBadRequest, "MISSING_DESCRIPTION", "description 不能为空")
+		return
+	}
+	// 提交来源（缺口 GAP-20261029-17）：唯一判定口 —— 显式自报 > parent_session_id ⇒ chat > unknown。
+	submitter, submitterRef, badSubmitter := resolveTaskSubmitter(req.Submitter, req.SubmitterRef, req.ParentSessionID)
+	if badSubmitter != "" {
+		writeErrorCode(w, http.StatusBadRequest, "INVALID_SUBMITTER",
+			"submitter 只收 human/chat/agent/unknown（收到 "+badSubmitter+"）")
 		return
 	}
 	description := req.Description
@@ -162,7 +230,7 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// P1 优先权：档位入口（fail-closed —— 没装配查询函数时，带 class 的提交一律拒，
 	// ✗ 不许"装配没接上就随便给"）。
-	taskClass, cerr := resolveTaskClass(req.Class, req.CocoonID)
+	taskClass, cerr := resolveTaskClassFor(TokenClassFromRequest(r), req.Class, req.CocoonID)
 	if cerr != nil {
 		writeErrorCode(w, http.StatusBadRequest, cerr.code, cerr.msg)
 		return
@@ -182,6 +250,8 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Flow:            req.Flow, // v2.5.6: "zerg"=程序定量驱动新流程
 		ParentSessionID: req.ParentSessionID,
 		ParentMessageID: req.ParentMessageID,
+		Submitter:       submitter,    // GAP-20261029-17：是谁提交的（nil 只可能出现在旧件里）
+		SubmitterRef:    submitterRef, // 具体引用（chat 会话 id / agent id）
 		EggMaxS:         req.EggMaxS,  // GAP-20260926-201：透传（✗ 不丢）
 		Class:           taskClass,    // P1 优先权（空 = cocoon，由队列侧兜）
 		CocoonID:        req.CocoonID, // 设备粘性键（空 = 不是茧发的任务）
@@ -297,6 +367,9 @@ func (h *Handlers) TaskDetailHandler(w http.ResponseWriter, r *http.Request) {
 		"created_at":   task.CreatedAt,
 		"completed_at": task.CompletedAt,
 		"issue_path":   task.IssuePath,
+		// 提交来源（缺口 GAP-20261029-17）：旧件是 nil ⇒ JSON 出 null（未迁移，不猜）。
+		"submitter":     task.Submitter,
+		"submitter_ref": task.SubmitterRef,
 	}
 	// v2.5.6 详情补设备（Mr2109 2026-08-27——UI 显示跑的设备——按模型所在机器推算）
 	{
@@ -1131,9 +1204,13 @@ func (h *Handlers) HeartbeatHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 协议闸：心跳信封必须带 `schema`；主版本不兼容 ⇒ 拒在入口（✗ 不按缺省值错解析）。
+	body, ok := readProtocolEnvelope(w, r, "fleet/heartbeat")
+	if !ok {
+		return
+	}
 	var req store.HeartbeatRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErrorCode(w, http.StatusBadRequest, "INVALID_BODY", "请求体 JSON 解析失败: "+err.Error())
+	if !decodeEnvelopeBody(w, body, &req) {
 		return
 	}
 
@@ -1145,6 +1222,18 @@ func (h *Handlers) HeartbeatHandler(w http.ResponseWriter, r *http.Request) {
 
 	// 处理心跳
 	resp := h.Store.ReceiveHeartbeat(req)
+
+	// v2.5.10 接线: 心跳除了落库，还要喂链路判定（bridge 只判可达性——不碰任务态）。
+	// 为什么在这里: 这是全仓**唯一**收心跳的入口；旁路再写一份判定就会与 bridge 漂成两套。
+	if h.Bridge != nil {
+		if ev, recovered := h.Bridge.Heartbeat(req.Machine); recovered {
+			h.HeartbeatLogger.Info("链路恢复",
+				"machine", ev.Machine,
+				"silent", ev.Silent.String(),
+				"offline_for", ev.OfflineFor.String(),
+			)
+		}
+	}
 
 	// v2.5.5 #9 补充5: 心跳 healthy → 自动清零该机器熔断计数（防残留熔断——健康恢复即解除）
 	// 根因: 熔断计数只在"转发成功"清零——若健康恢复但无转发——熔断残留 → 路由一直拒绝
@@ -1185,6 +1274,9 @@ func (h *Handlers) HeartbeatHandler(w http.ResponseWriter, r *http.Request) {
 type statusMachineView struct {
 	*store.FleetSnapshot
 	GpuPct *float64 `json:"gpu_pct,omitempty"`
+	// Link 链路态（online/offline/unknown）—— bridge 判的，与子端自报的 `healthy` **正交**。
+	// ★ 无 omitempty: 读数面不许静默少格；未接线/没见过心跳 ⇒ `unknown`（缺 ≠ 离线）。
+	Link string `json:"link"`
 }
 
 // machineIsMacOS 按主控配置的平台事实判定某台机是否 macOS（GAP-20260925-34 剩面①）。
@@ -1207,7 +1299,10 @@ func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) 
 		if snap == nil {
 			continue
 		}
-		v := &statusMachineView{FleetSnapshot: snap}
+		v := &statusMachineView{FleetSnapshot: snap, Link: string(bridge.LinkUnknown)}
+		if h.Bridge != nil {
+			v.Link = string(h.Bridge.State(name))
+		}
 		if !h.machineIsMacOS(name) {
 			gp := snap.GpuPct
 			v.GpuPct = &gp
@@ -1710,9 +1805,46 @@ type classEntryErr struct {
 func (e *classEntryErr) Error() string { return e.code + ": " + e.msg }
 
 // resolveTaskClass —— 请求里的 (class, cocoon_id) → 任务档位（归一化字面量；空 = 未指定）。
+// 共用令牌 / 未登记令牌走这里：沿用「class 只能由茧下发」的旧口径（零行为变化）。
 func resolveTaskClass(class, cocoonID string) (string, *classEntryErr) {
+	return resolveTaskClassFor("", class, cocoonID)
+}
+
+// resolveTaskClassFor —— 令牌档（签发时冻结）+ 请求 (class, cocoon_id) → 任务档位。
+//
+// ★ 令牌档非空（登记册令牌）时，令牌档既是**缺省档**也是**上限**：
+// 不报 class ⇒ 按令牌档；报了就只许持平或自降，升档 ⇒ CLASS_UPGRADE_REJECTED。
+// 这一路的「不许自升」仍由 prioqueue.AuthorizeRequest 判（与茧面同一处实现，
+// ✗ 本件不另写一套比较）。
+// ★ 令牌档为空（共用令牌）⇒ 退回旧口径，一字不改（存量调用方零感知）。
+func resolveTaskClassFor(tokenClass, class, cocoonID string) (string, *classEntryErr) {
 	class = strings.TrimSpace(class)
 	cocoonID = strings.TrimSpace(cocoonID)
+	tokenClass = strings.TrimSpace(tokenClass)
+
+	if tokenClass != "" {
+		ceiling := tokenClass
+		if cocoonID != "" {
+			// 茧档也是上限：两本账取**低**者（✗ 取高 —— 取高等于给令牌开后门）。
+			if cocoonClassLookup == nil {
+				return "", &classEntryErr{"CLASS_LOOKUP_UNWIRED",
+					"档位入口未装配（RegisterCocoonClassLookup 未调用）：带 cocoon_id 的提交一律拒（fail-closed）"}
+			}
+			frozen, ok := cocoonClassLookup(cocoonID)
+			if !ok {
+				return "", &classEntryErr{"COCOON_NOT_FOUND", "查不到茧 " + cocoonID + " 的档位（meta 缺失 ⇒ 无从比对）"}
+			}
+			if prioqueue.ClassOrDefault(frozen).Weight() < prioqueue.ClassOrDefault(ceiling).Weight() {
+				ceiling = prioqueue.ClassOrDefault(frozen).String()
+			}
+		}
+		cls, err := prioqueue.AuthorizeRequest(ceiling, class)
+		if err != nil {
+			return "", &classEntryErr{"CLASS_UPGRADE_REJECTED", err.Error()}
+		}
+		return cls.String(), nil
+	}
+
 	if class == "" && cocoonID == "" {
 		return "", nil // ① 存量调用方：由队列侧落 cocoon
 	}

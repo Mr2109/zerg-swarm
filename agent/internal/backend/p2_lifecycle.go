@@ -295,8 +295,14 @@ func (m *Manager) RequestModel(model string) (needUnload, blocked bool) {
 			log.Printf("[backend] 异模型请求 %s：当前卵 %s 有在飞（%d），先等生成跑完再收", model, name, sp.inflight)
 			return false, true
 		}
-		if pinned, _ := pinState(sp, time.Now()); pinned {
+		if pinned, remain := pinState(sp, time.Now()); pinned {
 			// 红线③：pin 未到期的卵不许提前收——走原加载路径（会按五档裁决处理 pin）
+			if sp.pinStart {
+				// GAP-20261105-01：显式 start 的短保护窗口内被异模型请求撞上 —— 如实点名，
+				// 别让运维只看到「请求挂住 120s 然后照旧」而不知道为什么。
+				log.Printf("[backend] ⏸ 收卵推迟：%s 在 start-pin 窗口内（请求 %s，剩余 %.0fs）",
+					name, model, remain)
+			}
 			return false, true
 		}
 		sp.state = StateDraining // 锁内赢权

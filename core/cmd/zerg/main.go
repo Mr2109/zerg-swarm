@@ -256,7 +256,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return rc
 		}
 		// §4.1 K14 四件套：自报是谁 · 下一步 · 最像的合法输入 · 上下文定位。
-		s := nearest(inv.path[0])
+		// ★ `task-1793000453495801000`：候选从 `nearest`（前缀/同首字母 · 必然回一个名字 ⇒
+		//   敲错就误报，`tsk ls` 曾指到 `agent bench`）换成 `nearCommands`（真近才给 · 最多 3 条 ·
+		//   一条不近就一条不给）。退码不变（仍 2）。
+		nearCands := nearCommands(inv.path, nearSuggestMax)
 		nodeName := strings.Join(inv.path, " ")
 		// ★ 缺口 `GAP-20260925-27` / `GAP-20260927-400` / `GAP-20260928-144`：`<族名|中间节点> --help`
 		//   要的是「首行判词分家」（族名不是「真的未知命令」）。
@@ -276,9 +279,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		} else {
 			fmt.Fprintf(stderr, "%s: 未知命令 %q\n", progName, nodeName)
 		}
-		if s != "" {
-			fmt.Fprintf(stderr, "最像的合法输入: %s %s\n", progName, s)
-		}
+		// 「不知道 …；你是不是要：」+ 最多 3 条真近候选 + 固定指引（形状由 `nearSuggestBlock` 一处渲染）。
+		fmt.Fprint(stderr, nearSuggestBlock(nodeName, nearCands))
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		// 2026-09-27（缺口 `-23` · Mr2109 拍板选项②）：族名不吃 `--help`（`zerg gate --help` 退 2）⇒
 		//   在块内补一行**族级帮助**正门指引（**只进 stderr** · 不动既有两态语义）。
@@ -637,6 +639,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if inv.hasFlag("--index") && !usageDeclaresFlag(cmd, "--index") {
 		inv.unknown = append(inv.unknown, "--index")
 	}
+	// ★ `zerg help --find <词>`：`--find` 在解析面刚上户口（取值表）⇒ **全族共用**；
+	//   不在此收口，别族（usage 未列它的命令）真给它会从「未知旗标 2」退化成**静默吞**
+	//   （硬约束⑤：不改既有命令的行为）。形状照拄上面 `--index` 那条。
+	if inv.hasFlag("--find") && !usageDeclaresFlag(cmd, "--find") {
+		inv.unknown = append(inv.unknown, "--find")
+	}
 	if len(inv.unknown) > 0 && !cmd.passthrough {
 		// ★ 包 A 补丁（2026-10-27）：`help --index` 与**本版未上户口**的 `--find`/`--depth` 同给 ——
 		//   判词必须点名冲突的**两枚**旗标。修前逐字只报 `未知旗标 "--find"`（一句不点 `--index`），
@@ -651,20 +659,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		return exitUsage
 	}
-	// ★ 2026-09-24（缺口 `Q-154` · 组A 同族）：**多余位置参数 ⇒ 用法错 2**。
-	//   病灶（修前现读实据）：`zerg version extraarg` 退 `0` —— 多余的那一枚被**静默吞**掉，
-	//   「给错了」被读成「给对了」。与 `Q-141`（`--help` 两态）同族：命令面不许把两种不同的
-	//   真值并成同一个形状（§4.1 K14 四件套 · `exitcodes.go` 的用法错 = 2）。
-	//   判据面（三条边界写死，逐条可核 —— 不是「所有命令一把抓」）：
+	// ★ 2026-11-04（缺口 `GAP-20261029-11` · `R-7` 收口）：判据从「收 / 不收两档」扩成
+	//   **按命令声明的上限数基数** —— 声明面在 `posarity.go`（`posArityDecl` 数出来的上限 ·
+	//   `posArityExempt` 变长 / 存量白名单），三态在那一处写死：
+	//     · 正常（没超出）⇒ 原样交给命令，本闸不写一个字节（`Q-154` 的既有行为一字不动）；
+	//     · 多余（超出）⇒ 退 `2` + stderr 首行**逐项点名** `多余位置参数 "…"` + **不执行原命令**；
+	//     · 声明读不到（闭集外的 arity / `any` 未落账）⇒ 退 `8`（fail-closed，不许猜一个数放行）。
+	//   两条边界仍照旧一字不动（不是「所有命令一把抓」）：
 	//     · `cmd.passthrough`（`gate` 族透传型）**不判**：位置参数逐字交给被包的脚本（§6.3 S3）；
-	//     · `cmd.danger != nil`（危险档）**不判**：它们的目标语义在 `guard.go` 一处
-	//       （`inv.args[0]` 可当目标用），且确认档缺失时本就 fail-closed 退 `2` ⇒ 本批不动（照实登记）；
-	//     · 其余：`declaresNoPositional` 为真（`args` 为空 / 逐格都是**注记**：全角括号开头）⇒ 该条声明不收位置参数。
-	if !cmd.passthrough && cmd.danger == nil && len(inv.args) > 0 && declaresNoPositional(cmd) {
-		fmt.Fprintf(stderr, "%s: 多余位置参数 %q（`%s %s` 不收位置参数）\n",
-			progName, inv.args[0], progName, strings.Join(cmd.path, " "))
-		fmt.Fprintf(stderr, "See '%s %s --help'。\n", progName, strings.Join(cmd.path, " "))
-		return exitUsage
+	//     · `cmd.danger != nil`（危险档）**不判**：目标语义在 `guard.go` 一处（`inv.args[0]` 可当目标），
+	//       且确认档缺失时本就 fail-closed 退 `2` ⇒ 本批不动（照实登记 · `Q-154` 成对负控在案）。
+	if !cmd.passthrough && cmd.danger == nil {
+		if rc, done := positionalArityGate(cmd, inv, stdout, stderr); done {
+			return rc
+		}
 	}
 	// 没有机器面字段表的**说明面** ⇒ 不认 --json（用法错 2，不是 1）：1 是「给了 --json 但没给字段」
 	// 那一档的码（§4.1 K2），两者不许混。
@@ -775,6 +783,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			emitErrIfJSON(inv, stdout, cmd, exitUsage)
 			return exitUsage
 		}
+		// ★ 同刻双闸（`cocoon exec`）：命令把同一枚 `--timeout` 也交给了茧内后端（到期给 124），
+		//   墙钟必须**晚到**一段，否则同一时刻恒由墙钟胜出 ⇒ 后端的 124 永远见不到（见 wallclockDeadline）。
+		d = wallclockDeadline(cmd, d)
 		wallclockJournalReset()
 		rc = wallclockGuard(d, func() int { return cmd.run(inv, cw, stderr) }, stderr)
 		if rc == exitTimeout && inv.err == nil {
@@ -922,7 +933,11 @@ type command struct {
 	// 的转发壳开（`gate check`）—— 跑真门/真动作的命令（`gate run` 等）不许开：
 	// `-h` 漏进子件 = 把「问帮助」变成「真干一次」。
 	childHelp bool
-	run       func(*invocation, io.Writer, io.Writer) int
+	// wallclockSlack —— 这条命令的 `--timeout` **同时**是下层自己的硬上限时（`cocoon exec`：
+	// 茧内后端到期给 timeout(1) 的 124），CLI 墙钟要多等的这一段。见 wallclockDeadline。
+	// 没声明 = 0 ⇒ 到点语义与修前逐字相同。
+	wallclockSlack time.Duration
+	run            func(*invocation, io.Writer, io.Writer) int
 }
 
 // openedForRun —— 这条命令**今天真跑能不能执行**（帮助面 / 导出面「已开放」计数的**唯一**口径）。
@@ -944,8 +959,10 @@ func openedForRun(c *command) bool {
 	return !c.refuses
 }
 
-// `arity` 的闭集（照 `cobra` `Args` 验证器的五档）：本版只用下面**两档**。
-// `exact(n)` / `min(n)` / `max(n)` 三档要逐个命令数真实基数 ⇒ 照实登记为未做（见 `declaresNoPositional`）。
+// `arity` 的闭集（照 `cobra` `Args` 验证器的五档）：命令表里仍只用下面**两档**。
+// `exact(n)` 一档**不再靠改命令表**：真实基数逐条登记在 `posarity.go` 的 `posArityDecl`
+// （`GAP-20261029-11` 收口 —— 修前那句「照实登记为未做」已作废）；`min(n)` / `max(n)` 仍不做，
+// 闭集外的取值一律按「读不到」退 8（`posArityCap` 的 ok=false —— 不猜一个数就放行）。
 const (
 	arityNone = "none" // 声明**不收**位置参数（多余位置参数 ⇒ 用法错 2）
 	arityAny  = "any"  // 声明**收**位置参数（本版不数基数，照旧放行）
@@ -997,6 +1014,8 @@ func init() {
 	commands = append(commands, cmdtable_build()...)
 	commands = append(commands, cmdtable_sched()...)
 	commands = append(commands, cmdtable_dev()...)
+	commands = append(commands, cmdtable_work()...)
+	commands = append(commands, cmdtable_job()...)
 	commands = append(commands, cmdtable_update()...)
 	commands = append(commands, cmdtable_approve()...)
 	commands = append(commands, cmdtable_propose()...)
@@ -1690,6 +1709,9 @@ func parseInvocation(args []string) (*invocation, error) {
 		// 写着它们会一律退 2「未知旗标」= 新命令等于不可用。
 		case a == "--tracked" || a == "--others" || a == "--staged" || a == "--diff" || a == "--utf8":
 			inv.kvSet(a, "true")
+		// ★ E1/E2（2026-11-04）：dev 族的布尔旗标 —— **独立 case**（门73 的可判面不认跨行续写）。
+		case a == "--test" || a == "--build" || a == "--create":
+			inv.kvSet(a, "true")
 		// 门进度可查（设计-门进度可查-v0.3 §3.1/§十.4/§十.6）：两枚**布尔**旗标。
 		// `--pick` = 多趟活时挑一趟（**非 TTY 下拒执**，由 family_gate_progress.go 判）；
 		// `--exit-status` = `gate wait` 把门禁的红透成退码。写进 inv.kv ⇒ foreignFlag 看得见。
@@ -2147,11 +2169,13 @@ func valueFlagTakesNext(a string) bool {
 // valueFlagName 认「动作面旗标」的名字（**唯一真源**：解析与 `--k=v` 分派都读它）。
 func valueFlagName(a string) string {
 	switch a {
-	case "--desc", "--model", "--priority", "--slice-id", "--depends-on", "--acceptance", "--to", "--set",
+	case "--desc", "--label", "--model", "--priority", "--slice-id", "--depends-on", "--acceptance", "--to", "--set",
 		"--port",
 		// GAP-20261102-07：`task ls` 的等值过滤（可重复，AND）与分页。
 		// 名字表是唯一真源 —— 不登记就一律退 2「未知旗标」，
 		// 且门73 面④ 会把「只被实现件读、未登记」的新旗标判红（棘轮新增即红）。
+		// GAP-20261103-01：`patch build` 的四个取值旗标（未登记 ⇒ 退 2「未知旗标」）。
+		"--file", "--anchor-file", "--new-file", "--out", "--anchor-text", "--new-text",
 		"--where", "--offset":
 		return a
 	}
@@ -2245,7 +2269,7 @@ func valueFlagName(a string) string {
 	// 门进度可查（设计-门进度可查-v0.3 §三/§十.6）：三枚**取值**旗标（值照收，语义在 family_gate_progress.go 里判）。
 	// ★ 本排是名字表「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 新旗标等于不可用。
 	switch a {
-	case "--interval", "--silent-threshold", "--limit",
+	case "--interval", "--silent-threshold", "--limit", "--find",
 		// ★ 2026-10-29 联网正门 W1：`zerg web search` 的六个参数旗标（不登记 = 一律「未知旗标」rc=2）
 		"--category", "--engine", "--time-range", "--lang", "--safesearch", "--page", "--faces",
 		// ★ 2026-10-29 联网正门 W4：fetch 的字节上限（取值）
@@ -2261,6 +2285,13 @@ func valueFlagName(a string) string {
 	//   （本排**不重开同名旗标** —— 一族共用一张名字表）。
 	switch a {
 	case "--offset", "--content", "--cwd":
+		return a
+	}
+	// ★ E1/E2/E3（2026-11-04）：dev 四条原语的旗标 —— 名字表「唯一真源」，不登记就一律「未知旗标」rc=2。
+	//   `--test`（dev run 跑用例）· `--build`（dev run 跑编译）· `--sha`（dev revert 的目标版本）·
+	//   `--max-chars`（dev diff 的字符预算）。★ 已登记不重开：`--vet`/`--pkg`/`--run`/`--file`/`--stat`/`--staged`。
+	switch a {
+	case "--sha", "--max-chars", "--content-file":
 		return a
 	}
 	// 公开面 CI 归绿面旗标（`W-51` · 任务单序133 · 2026-09-24 波18）：`--run <记录件>`（check-run
@@ -2477,6 +2508,9 @@ func valueFlagName(a string) string {
 		//   ★ 名字表是本仓「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 新旗标等于不可用。
 		"--top",
 		"--bucket",
+		// ★ 2026-11-04：`code find` 的 `--pat <正则>`（**可重复** · 多枚隐式 OR）——
+		//   病（5037 次真实调用的现读）：`code find 'a\|b'` 这一形在命令面被切成管道 ⇒ 88 次 rc=2 假阳性。
+		"--pat",
 		// ★ 批2 第一片（2-2）：`gap idea add|ls` 的 `--source <guard|gate|egg|human>`（四值闭集 · 逐字照
 		//   设计稿 §9.1 第 2 条）。名字表是本仓「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 新旗标等于不可用。
 		// ★ 批3 第一片（2026-09-28）：`gap assign` 的作业单六栏五枚旗标 + 回执路径一枚。
@@ -2696,7 +2730,9 @@ func marshalObject(fields []string, row map[string]string) (obj string, bad stri
 }
 
 // marshalObjectRegistered 按「用户给的字段序」拼一个 JSON 对象；字段**已在登记面**但**本行缺值** ⇒
-// 该键**整键略去**（✗ 不落 `0`/空串）。与 `marshalObject` 的分工：后者是 `dev edit` 干跑口的
+// 该键**恒在**、值写 JSON `null`（✗ 整键略去 —— 那会让同一命令不同行的键集随数据变；
+// ✗ 落 `0`/空串 —— 「没有」与「是 0 / 是空串」不许混形）。⇒ 键集 = 用户给的字段序，**与数据行无关**。
+// 与 `marshalObject` 的分工：后者是 `dev edit` 干跑口的
 // 「本档必不产出 ⇒ 写前拒」探针（`family_dev_edit.go:676`），**缺键即 bad**（写面前置不许放宽）——
 // 两者不同语义，故不得合并或改后者；本函数只服务 `emitSelected` 这条 `--json` 出口
 // （「在册缺值」是**合法结果**，只有**不在册**的音由 `emitSelected` 的白名单校验拦下）。
@@ -2706,17 +2742,19 @@ func marshalObjectRegistered(fields []string, row map[string]string) string {
 	n := 0
 	for _, f := range fields {
 		v, ok := row[f]
-		if !ok {
-			continue // 在册但本行缺值 ⇒ 整键略去（✗ 不落 0）
-		}
 		if n > 0 {
 			b.WriteString(",")
 		}
 		k, _ := json.Marshal(f)
-		val, _ := json.Marshal(v)
 		b.Write(k)
 		b.WriteString(":")
-		b.Write(val)
+		if ok {
+			val, _ := json.Marshal(v)
+			b.Write(val)
+		} else {
+			// 在册但本行缺值 ⇒ **键在、值 null**（裸写 `null`：✗ 过 json.Marshal，否则成字符串 "null"）
+			b.WriteString("null")
+		}
 		n++
 	}
 	b.WriteString("}")
@@ -3087,12 +3125,13 @@ func emitSelected(stdout, stderr io.Writer, inv *invocation, path []string, fiel
 	if cmd == nil {
 		return exitUsage
 	}
-	// ★ 2026-10-05（`GAP-20260926-11`）：**收受端按已登记白名单核 → 缺值整键略去**。
+	// ★ 2026-10-05（`GAP-20260926-11`）：**收受端按已登记白名单核 → 缺值不拒**。
 	//   改前收受端只认「逐行键」—— 请求的字段只要在**任一行**缺键即**整单 fail-closed 退 2**
 	//   ⇒ 字段就算已登在命令表 `fields:` 里也照样报「未知字段」（实测 `resource ledger --json gpu_pct`
 	//   因四台账本里有一台机的行没有它而退 2）。⇒ 收受口径改为「**登记即认**」：
 	//   ① 真未知字段（不在 `cmd.fields` 里，如 `cpu_pct`）⇒ 仍退 2（`reportBadField` 逐字同）；
-	//   ② 在册字段但**本行缺值** ⇒ 该键**整键略去**（✗ 绝不落 `0`/空串 —— 与 API 的 `omitempty` 同一条铁律）。
+	//   ② 在册字段但**本行缺值** ⇒ 该键**恒在、值 `null`**（✗ 整键略去 —— 那会让键集随数据行变；
+	//      ✗ 落 `0`/空串 —— 「没有」与「是 0 / 是空串」不许混形；牙 = `emit_keyset_test.go`）。
 	//   与同族既有前置校验（`family_impact.go` 的 `fieldListOf` 逐名核）同一条口径；无字段表的命令（如 `help`）不受影响。
 	if rc := validateSelected(inv, stderr, path, fields); rc != exitOK {
 		return rc

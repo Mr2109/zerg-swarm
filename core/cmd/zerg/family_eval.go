@@ -97,6 +97,10 @@ var evalRoster = []evalEntry{
 		GoMain: evalCompareGateMain,
 	},
 	{
+		Name: "intent-find", File: "scripts/evals/intent_find_eval.py", Run: "python3", Class: evalClassAdopt,
+		Why: "命令发现评测：60 条真实说法 → top1/top5/any 命中率与未命中清单（只读、可复跑、结果逐字节可对拍）",
+	},
+	{
 		Name: "ab-campaigns", File: "scripts/evals/ab-campaigns.py", Run: "python3", Class: evalClassAdopt,
 		Why: "① 收编（2026-10-09 接线）：实验编排（要**跑着的**生产对话面 + 真任务）· 真身在盘 ⇒ 真跑走 **Go 真身**（与 `zerg gate check <名>` 同源）",
 		// 真搬 = core/cmd/zerg/eval_ab_campaigns.go（入口 evalABCampaignsGateMain）。

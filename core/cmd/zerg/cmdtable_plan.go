@@ -13,7 +13,7 @@ func cmdtable_plan() []*command {
 			path:    []string{"plan"},
 			kind:    "Plan",
 			summary: "算计划、出意图件：产出一份意图件（M6 包封 · F1–F7 + 四附加件）· 写意图件要 `--yes`（默认档 fail-closed）",
-			usage:   "zerg plan <族> <动作> <对象…> [--node 名]… [--expect 旧值] [--target-ref <编号>] [--out <件>] [--dry-run | --yes] [--json <字段>]",
+			usage:   "zerg plan <族> <动作> <对象…> [--node 名]… [--expect 旧值] [--target-ref <编号>] [--target <名>] [--out <件>] [--dry-run | --yes] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"族（= target.kind）", "动作", "对象名"},
 			fields:  planFields,

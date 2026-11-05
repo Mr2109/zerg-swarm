@@ -82,6 +82,8 @@ var amStubTreeOnce = struct {
 func amStubTree(t *testing.T) string {
 	t.Helper()
 	amStubTreeOnce.Do(func() {
+		// （误报销案 · 2026-11-05）这里 `return` 只退**Once 闭包**：err 存进 amStubTreeOnce.err，
+		// 闭包外统一 t.Fatalf ⇒ 建不起夹具即红，不是「缺件即绿」。
 		d, err := os.MkdirTemp("", "zerg-am-singleton-")
 		if err != nil {
 			amStubTreeOnce.err = err

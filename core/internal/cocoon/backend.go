@@ -465,6 +465,30 @@ type Capabilities struct {
 	Overlay bool
 	// OverlayMechanism — 怎么做 overlay / 为什么不做。
 	OverlayMechanism string
+
+	// ── 契约面（open 前置门用的四张脸 · 见 caps_gate.go）──────────────────
+	//
+	// ★ 与上面几位不同：这四位回答的是「本次 open 要做的某一件事，这个后端有没有那个面」，
+	//   判定时机是**任何副作用之前**（分配 id / 写 meta / Provision 都要在门后）。
+	// ★ true 必须配一条 How（怎么写）：写了 true 却没写怎么做，等于没说 —— Face() 按
+	//   **未声明**处理（fail-closed，不冒充支持）；false 也要写清为什么，好让报错能点名。
+
+	// Stub — 能不能把宿主的一件白名单二进制以只读方式挂进茧内（StubInnerPath）。
+	Stub bool
+	// StubHow — 替身靠什么挂进去 / 为什么挂不进去。
+	StubHow string
+	// ROMount — 有没有「只读绑定挂载」这个面（替身 / AI 令牌件 / ai.sock / 数据面共用它）。
+	ROMount bool
+	// ROMountHow — 只读绑定怎么做 / 为什么没有。
+	ROMountHow string
+	// UDS — 茧内能不能用到宿主 broker 的 unix socket 面（net=none 档的唯一通路）。
+	UDS bool
+	// UDSHow — socket 面怎么走（挂载 / 沙箱放行）/ 为什么走不通。
+	UDSHow string
+	// Farm — /data 数据面能不能落地（硬链农场一次挂，或退化为逐条只读挂）。
+	Farm bool
+	// FarmHow — 数据面走哪条路 / 为什么落不了地。
+	FarmHow string
 }
 
 // Validate — 声明自检：平台/隔离本体/回收机制都必须写清（空值等于「没说」，
@@ -512,6 +536,15 @@ var capabilitiesByPlatform = map[string]Capabilities{
 		// 写进去的新文件全部可在 upper 里逐件看见（判据就靠这一条）。
 		Overlay:          true,
 		OverlayMechanism: "overlayfs（lower=rootfs 只读 · upper/work 在茧目录；upper 的盘必须支持叠层，tmpfs/ext4/xfs 可以，overlay-on-overlay 不行）",
+		// nsjail 的 `--bindmount_ro` 就是这几张脸的共同底座：一次挂一件，只读。
+		Stub:       true,
+		StubHow:    "一次 --bindmount_ro 把替身挂到 " + StubInnerPath,
+		ROMount:    true,
+		ROMountHow: "nsjail --bindmount_ro（一条只读绑定；AI 令牌件/ai.sock/替身/数据面都走它）",
+		UDS:        true,
+		UDSHow:     "换根时 --bindmount_ro 挂 ai.sock（VFS，不经网络栈）；不换根时宿主路径在茧内本来就可见",
+		Farm:       true,
+		FarmHow:    "硬链农场 + 一次 --bindmount_ro；农场建不起来/挂不上 ⇒ 逐条 --bindmount_ro（farm.go ④，日志点名）",
 	},
 	PlatformDarwin: {
 		Platform:            PlatformDarwin,
@@ -528,6 +561,17 @@ var capabilitiesByPlatform = map[string]Capabilities{
 		ExposeMechanism:     "未接（VZ 后端未接：端口转发是 VZ 的活，本件不做）",
 		Overlay:             false,
 		OverlayMechanism:    "未接（VZ 后端未接：镜像根由 VM 自己的盘提供，宿主侧不做 overlay）",
+		// VZ 后端**未接**：四张脸一个都还没有实现 ⇒ 全部 false 且写明「未接」。
+		// ★ 别把 seatbelt 的那份声明混进来：seatbelt 是 macOS 上实际在跑的后端，它自报（见
+		//   backend_seatbelt.go 的 Capabilities），不读这张平台表。
+		Stub:       false,
+		StubHow:    "未接（VZ 后端未接：没有挂载面，替身挂不进 VM）",
+		ROMount:    false,
+		ROMountHow: "未接（VZ 后端未接：宿主侧不做绑定挂载）",
+		UDS:        false,
+		UDSHow:     "未接（VZ 后端未接：guest↔host 的 socket 转发由 VM 自己提供）",
+		Farm:       false,
+		FarmHow:    "未接（VZ 后端未接：/data 要有挂载面才落得了地）",
 	},
 	PlatformWindows: {
 		Platform:            PlatformWindows,
@@ -544,6 +588,15 @@ var capabilitiesByPlatform = map[string]Capabilities{
 		ExposeMechanism:     "未接（HCS 后端未接：HvSocket 转发是 HCS 的活，本件不做）",
 		Overlay:             false,
 		OverlayMechanism:    "未接（HCS 后端未接：分层由 HCS 自己的 layer 提供，宿主侧不做 overlay）",
+		// HCS 后端**未接**：四张脸一个都还没有实现 ⇒ 全部 false 且写明「未接」。
+		Stub:       false,
+		StubHow:    "未接（HCS 后端未接：没有挂载面，替身挂不进 VM）",
+		ROMount:    false,
+		ROMountHow: "未接（HCS 后端未接：宿主侧不做绑定挂载）",
+		UDS:        false,
+		UDSHow:     "未接（HCS 后端未接：HvSocket 转发是 HCS 的活）",
+		Farm:       false,
+		FarmHow:    "未接（HCS 后端未接：/data 要有挂载面才落得了地）",
 	},
 }
 

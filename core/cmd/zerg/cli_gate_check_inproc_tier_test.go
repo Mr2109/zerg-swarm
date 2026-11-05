@@ -93,7 +93,7 @@ func TestGateCheckShouldReexecSelfDecision(t *testing.T) {
 		t.Fatalf("`go test` 进程（*.test）不可 re-exec 自身 ⇒ 应 false")
 	}
 	// 防递归标读写同源：置标 ⇒ 现读命中，撤标 ⇒ 不命中。
-	os.Setenv(gateCheckInprocChildEnvMark, "1")
+	t.Setenv(gateCheckInprocChildEnvMark, "1")
 	if !gateCheckInprocChildMarked() {
 		t.Fatalf("防递归标置 1 后应命中")
 	}

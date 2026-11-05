@@ -48,7 +48,7 @@ func cmdtable_eval() []*command {
 		{
 			path:     []string{"eval", "run-all"},
 			kind:     "EvalRunAll",
-			summary:  "评测批跑总入口（三层：层1 `go test ./internal/agent/` · 层2/3 已归档载荷真跑 · **真搬**：批跑逻辑/落档/退码在 Go · ✗ 不再 exec `scripts/build/run_all.sh`）",
+			summary:  "批量跑评测的总入口（分三层：第 1 层跑 `go test ./internal/agent/`，第 2/3 层跑已归档的载荷 · 批跑、写档、退码都在本程序里实现（Go），不再转去执行 `scripts/build/run_all.sh`）",
 			usage:    "zerg eval run-all [<模型> [版本标签]]",
 			arity:    "any",
 			args:     []string{"模型（缺省 example-35b）", "版本标签（缺省 = 当前时刻 yyyymmdd-HHMM）"},

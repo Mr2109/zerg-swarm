@@ -133,6 +133,26 @@ type Task struct {
 	Descr        string
 	CtxHash      string
 	CreatedAt    float64
+	// 提交来源（缺口 GAP-20261029-17 · 0004 迁移新增两列）：
+	//   Submitter    human / chat / agent / unknown —— **空串 = 未迁移的旧行（列 NULL）**；
+	//   SubmitterRef 来源引用（chat 会话 id / agent id；human 可空）。
+	// ★ 空串与 "unknown" 是**两件事**：前者是「这一笔早于本字段落地」，后者是「写入时确实判不出来」。
+	Submitter    string
+	SubmitterRef string
+}
+
+// TaskSubmitters —— 提交来源的**闭集**（缺口 GAP-20261029-17）。空串故意不在内：
+// 它只表示「未迁移的旧行」，✗ 不是一个可写的来源档。
+var TaskSubmitters = []string{"human", "chat", "agent", "unknown"}
+
+// IsTaskSubmitter —— 是否闭集内的一档（写侧早退用；DB 侧另有 CHECK 兜底，✗ 不互相替代）。
+func IsTaskSubmitter(s string) bool {
+	for _, v := range TaskSubmitters {
+		if s == v {
+			return true
+		}
+	}
+	return false
 }
 
 // InsertTask —— 插一行任务（调用方给 id；默认态 queued）。**写侧门**：只收新五值闭集
@@ -150,19 +170,56 @@ func (d *DB) InsertTask(t Task) error {
 		}
 		return fmt.Errorf("zdb: 状态 %q 不在闭集 %v 内", t.State, ClosedStates)
 	}
+	// 来源两格（GAP-20261029-17）：拿不到来源就写 unknown（✗ 不猜、✗ 不写 NULL ——
+	// NULL 只属于 0004 之前落库的旧行，由迁移保真，不由写入面制造）。
+	if t.Submitter == "" {
+		t.Submitter = "unknown"
+	}
+	if !IsTaskSubmitter(t.Submitter) {
+		return fmt.Errorf("zdb: 提交来源 %q 不在闭集 %v 内", t.Submitter, TaskSubmitters)
+	}
 	ts := t.CreatedAt
 	if ts == 0 {
 		ts = nowUnix()
 	}
 	_, err := d.db.Exec(`INSERT INTO tasks(
-        id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, created_at, updated_at
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, created_at, updated_at,
+        submitter, submitter_ref
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.SliceID, nullStr(t.DependsOn), nullStr(t.ParentTaskID), nullStr(t.SessionID),
-		nullStr(t.Model), nullStr(t.Caller), t.State, nullStr(t.Descr), nullStr(t.CtxHash), ts, ts)
+		nullStr(t.Model), nullStr(t.Caller), t.State, nullStr(t.Descr), nullStr(t.CtxHash), ts, ts,
+		nullStr(t.Submitter), nullStr(t.SubmitterRef))
+
 	if err != nil {
 		return fmt.Errorf("zdb: 插任务失败: %w", err)
 	}
 	return nil
+}
+
+// GetTaskSubmitter —— 读某任务的来源两格（缺口 GAP-20261029-17 · 读面）。
+//
+// 返回值语义（**三态，不许压成两态**）：
+//   - (nil, nil, nil)          —— 0004 之前落库的旧行：两列 NULL ⇒ **未迁移**；这不是错误；
+//   - (&"chat", &"sess-…")     —— 有来源（new 之后的每一行）；
+//   - (nil, nil, sql.ErrNoRows 包装) —— 任务不存在。
+//
+// ★ 旧行**不回填**：本口只按库内原值读（✗ 不拿 caller/session_id 猜来源——那正是缺口要治的病）。
+func (d *DB) GetTaskSubmitter(id string) (submitter, ref *string, err error) {
+	var sub, rf sql.NullString
+	err = d.db.QueryRow(`SELECT submitter, submitter_ref FROM tasks WHERE id = ?`, id).Scan(&sub, &rf)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, fmt.Errorf("zdb: 任务不存在（%s）", id)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("zdb: 读任务来源失败: %w", err)
+	}
+	if sub.Valid {
+		submitter = &sub.String
+	}
+	if rf.Valid {
+		ref = &rf.String
+	}
+	return submitter, ref, nil
 }
 
 // GetTaskState —— 读某任务当前态（不存在 ⇒ ErrNoRows 包装）。
