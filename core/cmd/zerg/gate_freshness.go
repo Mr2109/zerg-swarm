@@ -54,6 +54,11 @@ type gateFreshnessRecord struct {
 	Fingerprint string `json:"worktree_fp"`
 	At          string `json:"at"`
 	Stage       string `json:"stage"`
+	// ★ T30（2026-11-06）：这一趟**是不是只跑了子集**（`--step`/`--only`/`--last`）。
+	//   `false` = 整档跑（无筛选）· `true` = 局部跑 ⇒ 该趟的绿**不代表整档绿**。
+	//   与 `--json` 包封的 `meta.partial` **同源**（`gate_run_subset.go` 的同一个判据）——
+	//   一趟门跑的「局部」事实写进它自己的随件，事后（不重跑）也读得出这一趟覆盖了什么。
+	Partial bool `json:"partial"`
 }
 
 // ── 两档制（2026-10-28 · Mr2109 拍板：「开发过程中肯定会有很多 bug，**全量只有结束版本时才跑**，
@@ -283,7 +288,8 @@ func worktreeFingerprint(root string) (string, string, error) {
 
 // writeGateFreshness —— 把**门跑当时**的指纹、HEAD 与**档位**写进那一趟的产物目录。
 // ★ 只写这一枚随件；写不下去**不改**本命令的任何退码（`gate.go` 那条「只转发、不翻译」不下岗）。
-func writeGateFreshness(dir, root, fp, head, stage string) error {
+// partial（可选末位 · T30）：本趟是不是**子集跑**。不给 = false（整档）；既有调用点一个都不动。
+func writeGateFreshness(dir, root, fp, head, stage string, partial ...bool) error {
 	if dir == "" || fp == "" {
 		return fmt.Errorf("没有可写的趟目录或指纹为空")
 	}
@@ -292,6 +298,9 @@ func writeGateFreshness(dir, root, fp, head, stage string) error {
 	}
 	st, _ := gateStageNormalize(stage)
 	rec := gateFreshnessRecord{Head: head, Fingerprint: fp, At: time.Now().Format(time.RFC3339), Stage: st}
+	if len(partial) > 0 {
+		rec.Partial = partial[0]
+	}
 	body, err := json.Marshal(rec)
 	if err != nil {
 		return err

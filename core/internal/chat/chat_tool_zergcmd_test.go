@@ -396,6 +396,137 @@ func TestZergCmdFamilyTableMatchesLiveTree(t *testing.T) {
 	t.Logf("对拍读数：静态 %d 族 / 现读 %d 族", len(static), len(live))
 }
 
+// TestZergCmdFamilyAllCellsMatchLive —— 全族逐格对拍（✗ 抽样）：每族一行，静态 == 现读才算绿。
+//
+// 为什么还要再补一枚（旧门已比族集合与每族条数）：
+//
+//	① 旧门把失败读数散在多行 Errorf 里 —— 缺一族 / 少数一个落在不同行，读者要自己拼表；
+//	   本测把「族 × 静态 × 现读」一次摊成一张表（-v 打全表，失败首行点名首个差格 + 合计）。
+//	② 旧门只看族表，**不看描述面**：zergCmdFamilySummaryWith 是照族表遍历的 ⇒ 族表漏一族，
+//	   生成档摘要里整族不列（模型看不到「有这个能力」），且这一步**不报错**（静默）。
+//	   本测对每个族断言摘要里有 `族(动作1,动作2,…)` 一格，动作名逐字来自现读。
+func TestZergCmdFamilyAllCellsMatchLive(t *testing.T) {
+	bin, err := zergBinaryPath()
+	if err != nil {
+		t.Skipf("跳过全族对拍（本机没有 zerg 可执行件）：%v", err)
+	}
+	runJSON := func(fields string) []byte {
+		out, rerr := exec.Command(bin, "help", "--all", "--json", fields).Output()
+		if rerr != nil {
+			t.Fatalf("跑 %s help --all --json %s 失败：%v", bin, fields, rerr)
+		}
+		return out
+	}
+	var pairs struct {
+		Items []struct {
+			Family  string `json:"family"`
+			Actions string `json:"actions"`
+		} `json:"items"`
+	}
+	if uerr := json.Unmarshal(runJSON("family,actions"), &pairs); uerr != nil {
+		t.Fatalf("现读族表解析不了：%v", uerr)
+	}
+	live := map[string]int{}
+	for _, it := range pairs.Items {
+		n, aerr := strconv.Atoi(it.Actions)
+		if aerr != nil {
+			t.Fatalf("族 %s 的动作数 %q 不是整数：%v", it.Family, it.Actions, aerr)
+		}
+		live[it.Family] = n
+	}
+	if len(live) == 0 {
+		t.Fatalf("现读给出 0 族（读不到真源 ⇒ 不给结论，✗ 当绿）")
+	}
+	static := map[string]int{}
+	for _, f := range zergCmdFamilies {
+		if _, dup := static[f.name]; dup {
+			t.Fatalf("静态族表里 %q 重复出现（逐格对拍会给出错位读数）", f.name)
+		}
+		static[f.name] = f.actions
+	}
+	names := make([]string, 0, len(live)+len(static))
+	for name := range live {
+		names = append(names, name)
+	}
+	for name := range static {
+		if _, ok := live[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	var bad []string
+	var totalStatic, totalLive int
+	for _, name := range names {
+		sn, sok := static[name]
+		ln, lok := live[name]
+		totalStatic += sn
+		totalLive += ln
+		verdict := "="
+		switch {
+		case !sok:
+			verdict = "静态表缺此族"
+		case !lok:
+			verdict = "静态表多出此族（命令树里没有）"
+		case sn != ln:
+			verdict = fmt.Sprintf("静态 %d ≠ 现读 %d（差 %+d）", sn, ln, ln-sn)
+		}
+		if verdict != "=" {
+			bad = append(bad, fmt.Sprintf("%s：%s", name, verdict))
+		}
+		t.Logf("族 %-12s 静态 %3d · 现读 %3d · %s", name, sn, ln, verdict)
+	}
+	t.Logf("合计：静态 %d 族 / %d 动作 · 现读 %d 族 / %d 动作", len(static), totalStatic, len(live), totalLive)
+	if len(bad) > 0 {
+		t.Fatalf("全族逐格对拍 %d 格不符（首格：%s）—— 命令树变了就同步 zergCmdFamilies", len(bad), bad[0])
+	}
+	if totalStatic != totalLive {
+		t.Fatalf("动作总数：静态 %d ≠ 现读 %d（族数对得上但逐族条数被互相抵消 —— 逐格表必已红，此句只作诊断）", totalStatic, totalLive)
+	}
+	// 描述面：每族都得在生成档摘要里成一格，动作名逐字等于现读清单（族表漏一族 ⇒ 这里点名整族）。
+	var cats struct {
+		Items []struct {
+			Family  string `json:"family"`
+			Command string `json:"command"`
+		} `json:"items"`
+	}
+	if uerr := json.Unmarshal(runJSON("family,command"), &cats); uerr != nil {
+		t.Fatalf("现读动作目录解析不了：%v", uerr)
+	}
+	acts := map[string][]string{}
+	for _, it := range cats.Items {
+		f, c := strings.TrimSpace(it.Family), strings.TrimSpace(it.Command)
+		if f == "" || c == "" {
+			continue
+		}
+		if a := strings.TrimSpace(strings.TrimPrefix(c, "zerg "+f)); a != "" {
+			acts[f] = append(acts[f], a)
+		}
+	}
+	summary := zergCmdFamilySummaryWith(acts)
+	if summary == "" {
+		t.Fatalf("生成档摘要为空（%d 族动作目录拼不出描述 ⇒ 模型在描述面上看不到任何动作名）", len(acts))
+	}
+	cells := 0
+	for _, f := range zergCmdFamilies {
+		a := acts[f.name]
+		if len(a) == 0 {
+			// 裸命令族（如 `zerg apply` = 一条命令、没有子动作）⇒ 动作名无从切出，生成档摘要按设计不给这一格。
+			// 但这类族现读至多 1 条；多于 1 ⇒ 有动作切不出来（描述面整族不可见），照样红。
+			if live[f.name] > 1 {
+				t.Fatalf("族 %s 现读 %d 条，却切不出任何动作名 —— 描述面整族不可见", f.name, live[f.name])
+			}
+			continue
+		}
+		want := fmt.Sprintf("%s(%s)", f.name, strings.Join(a, ","))
+		if !strings.Contains(summary, want) {
+			t.Fatalf("族 %s 在描述摘要里不是「%s」这一格（静态 %d 条 / 现读 %d 条）—— 族表漏登 ⇒ 该族对模型整族不可见",
+				f.name, want, f.actions, len(a))
+		}
+		cells++
+	}
+	t.Logf("描述摘要：%d 族（%d 格带动作名）· %d 字符", len(zergCmdFamilies), cells, len(summary))
+}
+
 // TestZergCmdToolDescGuidesCommandTree — 描述里必须**肉眼可见**：族清单（≥20 个族名）、
 // 「先 zerg help <族>」纪律、三条起手式、以及「别拿 ls 刷屏 ⇒ 换精确读面」。
 func TestZergCmdToolDescGuidesCommandTree(t *testing.T) {

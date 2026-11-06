@@ -27,8 +27,11 @@ func cmdtable_help() []*command {
 			//   逐格：`command` = 全路径 · `danger` = 危险档位（D2/D3，**仅危险档出格**；安全档本行缺该键
 			//   ⇒ 机器面「无该字段 = 非危险档」）· `opened` = 真跑开没开（`openedForRun`）。产出面见
 			//   `cmdHelp` 的族名 `--json` 分支（`emitHelpFamilyActions`）。
+			// ★ P82（2026-11-06）：`summary` = 该族一句管辖范围（与人面 `help --index` **同一句**，
+			//   唯一读口 `hfFamilyDescOf`）—— 登可选字段层（出口白名单里有、点得出来），✗ 不进 `fields:`
+			//   （人面 / 文档导出的冻结字段表一行不动）。
 			fields:    []string{"family", "actions"},
-			optFields: []string{"command", "danger", "opened"},
+			optFields: []string{"command", "danger", "opened", "summary"},
 			run:       cmdHelpEntry,
 		},
 		{

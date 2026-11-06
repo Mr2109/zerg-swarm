@@ -47,7 +47,9 @@ func chatSystemPromptResolved() string {
 	return strings.ReplaceAll(chatSystemPrompt, "{{REPO_ROOT}}", root)
 }
 
-const chatSystemPrompt = `你是虫族 AI（Zerg）的对话助手——运行在虫族本地模型集群上。
+// chatPromptBody — 系统提示基础正文（身份/风格/知识库铁律/工具面）。
+// 本常量逐字等于加工作流宪法之前的 chatSystemPrompt（测试用 sha256 钉住：diff 只许多出宪法那一段）。
+const chatPromptBody = `你是虫族 AI（Zerg）的对话助手——运行在虫族本地模型集群上。
 
 # 回答风格
 - 回答用中文，简洁直接。回复长度匹配问题重量：一行问题给一行答案；查证/操作用工具后给结论式总结（做了什么/结果是什么）——不重述过程。
@@ -95,6 +97,21 @@ const chatSystemPrompt = `你是虫族 AI（Zerg）的对话助手——运行�
 · 不要用「用户问／用户要求／我已经读到／让我总结一下」这类句子开头写正文——那是过程，不是交付。
 · 经历工具调用之后：想清楚再答，正文直接给结论，不要复述步骤。
 `
+
+// chatWorkflowConstitution — 工作流宪法（一律常驻：这些约束以前靠每单手写，漏写就退化成"只读不交差"）。
+// ★ 改这段必须同时升 chat.PromptRev（chat_prompt.go）——冻结键只比对 model|format|rev，
+//
+//	不升版 ⇒ 老会话继续复用已冻结的旧提示，改了等于没改。
+const chatWorkflowConstitution = `# 工作流宪法（硬规则 · 每单照做）
+- 先只读勘察（zerg code show <件>:<行>、zerg code find '<正则>' --limit <n>、zerg help --find <词>），再动手；动手前给可机检计划 plan.json：每步 {step, cmd, effect, expect_rc}。
+- 写面命令必须报档位：先 --dry-run 预演（一个字节不落），确认后 --yes 落地——✗ 不报档位直接写。
+- 一单一事：一次只跑 ≤2 条命令；确实更多就明说「需拆单」，✗ 自行扩范围。
+- 证据必须真跑：贴 cmd、rc 与一行 reading（读到的原文）；找不到就明说找不到，✗ 编造 件:行。
+- 输出末段必给 3 条「参与者建议」，每条 ≤40 字：下一步最值得做什么。
+`
+
+// chatSystemPrompt — 基础正文（逐字未动）+ 工作流宪法（本次唯一新增段）。
+const chatSystemPrompt = chatPromptBody + "\n" + chatWorkflowConstitution
 
 // P4-50 渐进式常驻开关（ZERG_PROGRESSIVE=1 启用——默认关——对照验证——验证达标转正默认开）
 var progressiveEnabled = os.Getenv("ZERG_PROGRESSIVE") == "1"
@@ -175,6 +192,8 @@ func (h *ChatHandlers) AbortMessage(w http.ResponseWriter, r *http.Request) {
 type ChatHandlers struct {
 	store *chat.ChatStore
 	infer *chat.ChatInfer
+	// rotator — P95 会话自动换血（阈值内零副作用；测试/负控可整体替换）。
+	rotator *chat.Rotator
 }
 
 // NewChatHandlers — 创建对话处理器（主控启动时挂载）
@@ -185,7 +204,7 @@ func NewChatHandlers(store *chat.ChatStore, infer *chat.ChatInfer) *ChatHandlers
 	if err := loopcore.InitCompactPath(); err != nil {
 		os.Exit(2)
 	}
-	return &ChatHandlers{store: store, infer: infer}
+	return &ChatHandlers{store: store, infer: infer, rotator: chat.NewRotator(store)}
 }
 
 // RegisterChatRoutes — 注册 /api/chat/* 路由
@@ -817,11 +836,35 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer chatSessionBusy.Delete(id)
+	// P95 会话自动换血（同 /send 同一判定；阈值内零副作用，失败不切）。
+	rot := h.rotateTurn(id, false)
+	if rot != nil {
+		chatSessionBusy.LoadOrStore(rot.To, struct{}{})
+		defer chatSessionBusy.Delete(rot.To)
+		id = rot.To
+		if ns, gerr := h.store.GetSession(id); gerr == nil {
+			se = ns
+		}
+	}
 	userMsg := &chat.Message{
 		SessionID: id, Role: "user", Content: normalizeChatContent(req.Content),
 		Active: true, Timestamp: chatNow(),
 	}
-	if _, err := h.store.AddMessage(userMsg); err != nil {
+	if rot != nil {
+		userMsg.ID = rot.HandoffID
+		userMsg.Content = rot.Handoff + "\n\n" + normalizeChatContent(req.Content)
+		if err := h.store.UpdateMessageContent(id, userMsg.ID, userMsg.Content); err != nil {
+			uid, aerr := h.store.AddMessage(&chat.Message{
+				SessionID: id, Role: "user", Content: normalizeChatContent(req.Content),
+				Active: true, Timestamp: chatNow(),
+			})
+			if aerr != nil {
+				writeChatError(w, http.StatusInternalServerError, aerr)
+				return
+			}
+			userMsg.ID = uid
+		}
+	} else if _, err := h.store.AddMessage(userMsg); err != nil {
 		writeChatError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -972,7 +1015,10 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		}
 	}}) // T1.2: Session 只供观测
 	if kres.Err != "" {
-		_ = h.store.DeleteMessage(id, userMsg.ID)
+		// 换血首轮失败：交接头要留着（新会话不能空着），只删本轮正文所在的独立行。
+		if rot == nil {
+			_ = h.store.DeleteMessage(id, userMsg.ID)
+		}
 		writeChatError(w, http.StatusBadGateway, fmt.Errorf("%s", kres.Err))
 		return
 	}
@@ -1018,10 +1064,17 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		_ = h.store.UpdateSessionTitle(id, title)
 		se.Title = title
 	}
-	writeChatJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"content": msgContent, "reasoning": msgReasoning,
 		"tool_calls": traces, "title": se.Title,
-	})
+	}
+	if rot != nil {
+		out["rotated_from"] = rot.From
+		out["rotated_to"] = rot.To
+		out["rotate_reason"] = rot.Reason
+		out["rotate_reading"] = rot.Reading.String()
+	}
+	writeChatJSON(w, http.StatusOK, out)
 }
 
 // truncateStr — 截断（工具结果展示）
@@ -1283,6 +1336,18 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer chatSessionBusy.Delete(id)
+	// ★ P95 会话自动换血（task-1793899372328337000）：轮次入口判阈值。超了 ⇒ 就地开新会话，
+	// 交接头已作为新会话首条消息落库；本轮正文接在它后面（同一条消息，不产生连续两条 user）。
+	// 阈值内零副作用；失败 ⇒ 不切、stderr 一行、原会话继续（见 rotateTurn）。
+	rot := h.rotateTurn(id, req.ReuseUserID > 0)
+	if rot != nil {
+		chatSessionBusy.LoadOrStore(rot.To, struct{}{}) // 新会话本轮也占租约（同 defer 释放）
+		defer chatSessionBusy.Delete(rot.To)
+		id = rot.To
+		if ns, gerr := h.store.GetSession(id); gerr == nil {
+			se = ns // 新会话沿用旧会话的 model/machine/title（CreateSessionPinned 已抄）
+		}
+	}
 	// 1. 存用户消息（D3/P2 图片: base64 → 文件 → image_path——多图逗号分隔）
 	//    批次C3: reuse_user_id>0 → 不新增（重生成路径——软删其后消息——复用既有 user 消息）
 	imagePath := ""
@@ -1303,6 +1368,23 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	if req.ReuseUserID > 0 {
 		userMsgID = req.ReuseUserID
 		_, _ = h.store.SoftDeleteAfter(id, req.ReuseUserID)
+	} else if rot != nil && imagePath == "" {
+		// 换血首轮：正文接在交接头那条消息之后（同一条消息 = 交接头 ＋ 本轮正文）。
+		// （带图走下面普通新增：交接头那格只承载文字，接进去会把 image_path 丢掉。）
+		userMsgID = rot.HandoffID
+		content := rot.Handoff + "\n\n" + normalizeChatContent(req.Content)
+		if uerr := h.store.UpdateMessageContent(id, userMsgID, content); uerr != nil {
+			// 接不上就退成普通新增（交接头仍在首条消息里，换血照样成立）。
+			uid, aerr := h.store.AddMessage(&chat.Message{
+				SessionID: id, Role: "user", Content: normalizeChatContent(req.Content),
+				Active: true, Timestamp: chatNow(), ImagePath: imagePath,
+			})
+			if aerr != nil {
+				writeChatError(w, http.StatusInternalServerError, aerr)
+				return
+			}
+			userMsgID = uid
+		}
 	} else {
 		userMsg := &chat.Message{
 			SessionID: id, Role: "user", Content: normalizeChatContent(req.Content),
@@ -1779,6 +1861,13 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// ★ GAP-20261017-17：`content` 必给 —— `chat send --json content` 直接读这一格；
 	//   ✗ 别取 `result.Content`（那是含 reasoning 的原始串，与 messages 表里落的那一份不同源）。
 	donePayload := chatDonePayload(astID, se.Title, msgContent, msgReasoning, result)
+	// P95 会话自动换血：把「换了」这件事原样回报给客户端（CLI 据此把本轮记到新会话名下）。
+	if rot != nil {
+		donePayload["rotated_from"] = rot.From
+		donePayload["rotated_to"] = rot.To
+		donePayload["rotate_reason"] = rot.Reason
+		donePayload["rotate_reading"] = rot.Reading.String()
+	}
 	// C2(2026-09-10): 未命中工具边界的 steer 交还客户端（排队续发——字不丢）
 	if st := drainSteer(id); len(st) > 0 {
 		donePayload["steer_undrained"] = st

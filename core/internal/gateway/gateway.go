@@ -145,6 +145,12 @@ type Gateway struct {
 	// 懒建（零值可用）⇒ 既有测试里 `&Gateway{…}` 那种构造面一字未动。实现见 route_pin.go。
 	pinMu    sync.Mutex
 	pinCache *routePinStore
+
+	// 按需回源（2026-11-06 · route_resident_probe.go）：心跳账 5s 才拍一次，`model start`
+	// 之后立刻 chat 会落在这段空窗里 ⇒ 判据不足时 GET 子端 /eggs 取实测驻留（TTL 缓存；
+	// env ZERG_ROUTE_EVIDENCE_REFRESH=off 关）。零值可用。
+	eggProbeMu    sync.Mutex
+	eggProbeCache map[string]eggProbeEntry
 }
 
 // setRequestTimeout — 模型级超时覆盖（适配器声明——Qwen3.8 120s/Nemotron 60s）

@@ -29,13 +29,15 @@ package main
 //   - 件形按 plan_check.go 那三种读（包封 / 裸计划对象 / 裸步数组）；执行侧另用**本件自有**视图，
 //     只为多读两格：`id`（给回执当步名）、`check_cmd`/`check_expect_rc`（第 ⑥ 门要用）；
 //   - 陈旧那门的件清单取两份快照的并集：件级 `snapshot` 与每步 `preconditions.snapshot` 里**带 sha256
-//     的对象**（即 planStaleEntry 的形）。一条都没有 ⇒ planStaleCheck 自己就拒（「没有可核的件」
-//     ✗ 不许当「全都对」）⇒ rc=2；
+//     的对象**（即 planStaleEntry 的形）。产侧 `zerg plan --out` 写的是 `{target,expect}`（expect 里是
+//     真 sha256）⇒ 本件把三形归一到 planStaleEntry（见 planRunSnapEntry.planStale）。
+//     一条都没有 ⇒ planStaleCheck 自己就拒（「没有可核的件」✗ 不许当「全都对」）⇒ rc=2；
 //   - `--dry-run`：四门**真判**（消费那一门只**看账**、不记账 ⇒ 不建锁件、不追加行），✗ 不跑任何步、
 //     ✗ 不消费签名、✗ 不落回执；
 //   - 退码两档分明：四门任一不过 ⇒ 2（不给结论）；动手之后对不上 ⇒ 1（跑起来了，但没照计划落）。
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -44,6 +46,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -113,18 +116,86 @@ func planRunLoad(b []byte) (planRunDoc, error) {
 	return doc, nil
 }
 
+// planRunSnapEntry —— 快照的一条，**三形都收**：夹具/老件的 `{path,sha256}` · 产侧
+// `zerg plan --out` 写的 `{target,expect}` · 简写 `{ref,expect}`。
+//
+// 为什么要在执行侧收三种形：产侧按 `plan check` 的口径把落点写成 `target`（`kind:名字`），
+// 摘要写进 `expect`（那是第 13 条判「占位符」的那一格）；而陈旧判据 `planStaleCheck` 吃的是
+// `planStaleEntry{path,sha256}`。两侧口径不同 ⇒ 这一层归一，**判据一个字不改**。
+type planRunSnapEntry struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Target string `json:"target"`
+	Ref    string `json:"ref"`
+	Expect string `json:"expect"`
+}
+
+// planRunSnapPath —— 落点的**可读路径**：`kind:名字` 取冒号后那段（与产侧 `planStepSnapPath`
+// 同一口径；`core:core/x.go` ⇒ `core/x.go`，绝对路径原样）。
+func planRunSnapPath(t string) string {
+	t = strings.TrimSpace(t)
+	if t == "" {
+		return ""
+	}
+	if _, tail, ok := strings.Cut(t, ":"); ok && strings.TrimSpace(tail) != "" {
+		return filepath.Clean(strings.TrimSpace(tail))
+	}
+	return filepath.Clean(t)
+}
+
+// planStale —— 归一成 `planStaleEntry` 的形：路径取 path > target > ref，摘要取 sha256 > expect。
+// 两格都空 ⇒ 交回空值，让 `planStaleCheck` 自己判「缺 path / 缺 sha256」（fail-closed，✗ 在这层兜）。
+func (e planRunSnapEntry) planStale() planStaleEntry {
+	p := strings.TrimSpace(e.Path)
+	if p == "" {
+		p = planRunSnapPath(e.Target)
+	}
+	if p == "" {
+		p = strings.TrimSpace(e.Ref)
+	}
+	sum := strings.TrimSpace(e.SHA256)
+	if sum == "" {
+		sum = strings.TrimSpace(e.Expect)
+	}
+	return planStaleEntry{Path: p, SHA256: sum}
+}
+
 // planRunStaleView —— 只为**收快照**的递归视图（✗ 判陈旧：那是 planStaleCheck 的事）。
 type planRunStaleView struct {
-	Snapshot      []planStaleEntry   `json:"snapshot"`
+	Snapshot      []planRunSnapEntry `json:"snapshot"`
 	Items         []planRunStaleView `json:"items"`
 	Steps         []planRunStaleView `json:"steps"`
-	Preconditions *planRunStaleView  `json:"preconditions"`
+	Preconditions json.RawMessage    `json:"preconditions"`
+}
+
+// planRunStalePreconditionSnaps —— `preconditions` **两形都收**：对象（`{"snapshot":[…]}`）
+// 与数组（`[{"ref":…,"expect":…}]` · 产侧 `zerg plan` 写的就是后一形）。
+// 旧视图把这一格钉成对象 ⇒ 产侧真件一到 ③ 就整件读不出（"cannot unmarshal array into …"），
+// 四门永远过不去；这里只放宽读形，✗ 不改陈旧判据一个字（判据仍是 planStaleCheck）。
+func planRunStalePreconditionSnaps(raw json.RawMessage) []planRunSnapEntry {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var one planRunStaleView
+	if err := json.Unmarshal(raw, &one); err == nil {
+		return one.Snapshot
+	}
+	var many []planRunStaleView
+	if err := json.Unmarshal(raw, &many); err == nil {
+		var out []planRunSnapEntry
+		for _, v := range many {
+			out = append(out, v.Snapshot...)
+		}
+		return out
+	}
+	return nil
 }
 
 // planRunStaleCollect —— 递归收快照条目（件级 ＋ 每步 preconditions）。原样去重（同路同摘要只留一条）。
 func planRunStaleCollect(v planRunStaleView, out *[]planStaleEntry, seen map[string]bool) {
-	add := func(es []planStaleEntry) {
-		for _, e := range es {
+	add := func(es []planRunSnapEntry) {
+		for _, raw := range es {
+			e := raw.planStale()
 			key := strings.TrimSpace(e.Path) + "\x00" + strings.ToLower(strings.TrimSpace(e.SHA256))
 			if seen[key] {
 				continue
@@ -134,9 +205,7 @@ func planRunStaleCollect(v planRunStaleView, out *[]planStaleEntry, seen map[str
 		}
 	}
 	add(v.Snapshot)
-	if v.Preconditions != nil {
-		add(v.Preconditions.Snapshot)
-	}
+	add(planRunStalePreconditionSnaps(v.Preconditions))
 	for _, it := range v.Items {
 		planRunStaleCollect(it, out, seen)
 	}
@@ -525,4 +594,71 @@ func planRunDryVerdict(stdout, stderr io.Writer, doc planRunDoc) int {
 	}
 	fmt.Fprintf(stdout, "干跑结论：四门全过 ⇒ 真跑会逐步执行 %d 步；本次 rc=0（一个命令都没跑 · 签字未消费 · 无回执）\n", len(doc.Steps))
 	return exitOK
+}
+
+// ── 命令面入口（`zerg plan run` · L1-T4b 的最后一段接线）──────────────────────────
+//
+// 本函数只做命令面必须自己做的三件事，七段流水线**一字不动**地交给上面的 `planRun`：
+//
+//	① 恰好一枚计划件（缺 / 多给 ⇒ 用法错 2 · 与 `approve plan` 同一读法）；
+//	② 缺 `--sig` ⇒ 按 `plan_id` 推默认批件 `<状态目录>/approvals/<plan_id>.sig`
+//	   （与产侧同名 —— 照 `approve verify-plan` 的同一条推断口径，✗ 另立一处落点）；
+//	③ D2 授权门：`--dry-run` 之外缺 `--yes` ⇒ 退 2、一步不跑（`writeGuardYes` 一处判）。
+//
+// `--json <字段>`：逐步的人面输出收进 `output`，包封只报「哪份件 / 哪枚批 / 什么档 / 跑成什么」。
+// `status` 三档 = `ok`（rc 0）/ `partial`（rc 1：跑起来了但没照计划落）/ `rejected`（四门不过 · 2）。
+func cmdPlanRun(inv *invocation, stdout, stderr io.Writer) int {
+	planPath, rc := approvalPlanArgOf(inv, stderr)
+	if rc != exitOK {
+		return rc
+	}
+	env, _, _, err := approvalLoadAny(planPath)
+	if err != nil {
+		return approvalReportErr(inv, stderr, err)
+	}
+	planID := strings.TrimSpace(env.Items[0].PlanID)
+	sigPath := strings.TrimSpace(inv.flagVal("--sig"))
+	if sigPath == "" {
+		if planID == "" {
+			return approvalReportErr(inv, stderr, approvalErrOf("usage", "plan_id_missing",
+				"意图件缺 `plan_id` ⇒ 认不出默认批件；给 `--sig <批件>`"))
+		}
+		sigPath = approvalSigPathOf(planID)
+	} else if p, e := filepath.Abs(sigPath); e == nil {
+		sigPath = p
+	}
+	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		return rc
+	}
+	opts := planRunOpts{DryRun: inv.dryRun, Stdout: stdout, Stderr: stderr}
+	var trail bytes.Buffer
+	if inv.jsonGiven {
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+		opts.Stdout = &trail
+	}
+	rc = planRun(planPath, sigPath, opts)
+	if !inv.jsonGiven {
+		return rc
+	}
+	status := "rejected"
+	switch rc {
+	case exitOK:
+		status = "ok"
+	case exitFail:
+		status = "partial"
+	}
+	mode := "run"
+	if inv.dryRun {
+		mode = "dry_run"
+	}
+	if jrc := selectJSON(stdout, stderr, inv, inv.path, inv.fields, map[string]string{
+		"plan_id": planID, "plan_path": planPath, "sig_path": sigPath,
+		"mode": mode, "status": status, "rc": strconv.Itoa(rc),
+		"output": strings.TrimRight(trail.String(), "\n"),
+	}); jrc != exitOK {
+		return jrc
+	}
+	return rc
 }

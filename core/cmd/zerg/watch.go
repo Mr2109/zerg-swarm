@@ -17,6 +17,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -107,10 +108,15 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	// GAP-20261029-17：末两格 = 提交来源（`--json` 可点名；旧件出 null）。
-	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter", "submitter_ref"}
+	// 账上原生三格（`slice_id` 字符串 · `acceptance` 数组 · `done_evidence` 对象）：`--json` 面**直出**
+	// 账上原值（`["a","b"]` 而不是 `"a, b"`）；账上**没有**该键 ⇒ 键在、值 **null** ＋ stderr 一行缺值
+	// 告警（`GAP-20261029-06` 老口径：键集不随数据行变 · ✗ 编一个空串冒充「账上是空的」）。
+	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter", "submitter_ref", "slice_id", "acceptance", "done_evidence"}
 	// 表头面单列一格 `submitter_text`（旧件写「未迁移」）—— 与 `--json` 的 null 语义分开，互不冒充。
+	// 原生三格 **不进**表头：判据是长句数组、证据是嵌套对象，摊进一行表会毁掉可读性（要全值走 `--json`）。
 	display := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter_text", "submitter_ref"}
 	var row map[string]string
+	var raws map[string]string
 	for _, it := range asList(resp["tasks"]) {
 		o := asObj(it)
 		if o == nil || cell(o["id"]) != want {
@@ -118,6 +124,8 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		row = project(o, fields)
 		taskSubmitterProject(o, row)
+		taskNativeProject(o, row, []string{"slice_id", "acceptance", "done_evidence"})
+		raws = rawJSONCells(o, []string{"acceptance", "done_evidence"})
 		break
 	}
 	if row == nil {
@@ -125,5 +133,49 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("failed", "task_not_found", "队列里没有这个任务 id")
 		return exitFail
 	}
+	if inv.jsonGiven {
+		// `listCmd` 的机器面只吃投影后的文本格 ⇒ 这里自己走一次（仍走 `emitSelected` 这条唯一出口），
+		// 只多递一格 raw（直出）；空集分支不存在（row 已找到）。
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+		return selectJSONRaw(stdout, stderr, inv, inv.path, inv.fields, row, raws)
+	}
 	return listCmd(inv, stdout, stderr, display, []map[string]string{row})
+}
+
+// rawJSONCells —— 把账上若干格的原生形态（数组/对象/数字/布尔）编成 JSON 片段，供 `--json` 直出。
+// 缺键 / `null` / 编不出来 ⇒ **不登记**（走缺值老口径：键在、值 null）；字符串格不在此列（投影面已有文本）。
+func rawJSONCells(o jsonObj, fields []string) map[string]string {
+	out := map[string]string{}
+	for _, f := range fields {
+		v, ok := o[f]
+		if !ok || v == nil {
+			continue
+		}
+		if _, isStr := v.(string); isStr {
+			continue
+		}
+		b, err := json.Marshal(v)
+		if err != nil || !json.Valid(b) {
+			continue
+		}
+		out[f] = string(b)
+	}
+	return out
+}
+
+// taskNativeProject —— 账上原生格（`slice_id`/`acceptance`/`done_evidence`）的**缺键**口径。
+//
+// 载荷里没有该键（或值为 null）⇒ 把键从行里**摘掉** ⇒ `emitSelected` 对「在册但本行缺值」恒出
+// `null` 并在 stderr 报一行缺值（`main.go` 的「登记即认 · 缺值出 null」口径）。
+// ✗ 留着 `project()` 填的空串：那会把「账上没这一格」写成 `""`，读的人会当成「账上有、但是空的」——
+// 对 `acceptance` 尤其危险（空串像「一条空判据」），等于替账编值。
+// 现值照原样留：`slice_id: ""` / `acceptance: []` 都是**账上的真实取值**，不被这里改写。
+func taskNativeProject(o jsonObj, row map[string]string, keys []string) {
+	for _, k := range keys {
+		if v, ok := o[k]; !ok || v == nil {
+			delete(row, k)
+		}
+	}
 }

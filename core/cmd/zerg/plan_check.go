@@ -1,10 +1,21 @@
-// plan_check.go —— `zerg plan check <件>`：一份意图件的**十一条机检**（L1-T7 · task-1793904850630182000）。
+// plan_check.go —— `zerg plan check <件>`：一份意图件的**十三条机检**（L1-T7 · task-1793904850630182000）。
 //
 // 为什么有这件：意图件（`zerg plan …` 产出的那份）是「先算计划、后动手」的唯一真源，可它此前
 // **只有产出侧**，没有一条能当面判「这份计划照做会不会出事」的机检 ⇒ 一份把 `expect_rc` 写成 7、
-// `targets` 整格漏掉、`<件>` 占位原样留着的计划，读起来跟合格件长得一样。本件把**十一类病**逐条判红，
+// `targets` 整格漏掉、`<件>` 占位原样留着的计划，读起来跟合格件长得一样。本件把**十三类病**逐条判红，
 // 其中第 11 条是「plan 步骤不允许写 git」（git 写面子命令：commit/push/reset/add/rm ＋
 // checkout/switch/restore/stash/clean/merge/rebase/cherry-pick/revert/apply/am/mv/init/clone/tag -d）。
+//
+// 后两条补的是「机检绿、真跑必炸」的那一类（复查实测暴露的盲区）：
+//
+//	· 第 12 条 —— `rollback` 与 `check_cmd` 也扫 git 写面：这两格**执行侧真会跑**，而它们此前完全
+//	  不在机检范围内 ⇒ 退点写 `git restore <件>` 仍全绿，人一按退点就动工作树。退点只能是 zerg 命令
+//	  （`zerg dev rollback <件> --session <id>` 或本族回退动作），✗ 手抄 git / shell / 脚本；
+//	· 第 13 条 —— 占位符形态：`cmd` / `check_cmd` / `rollback` / `preconditions.snapshot[].expect`
+//	  里留着 `sha_before` / `sha_after` / `<…>` / `…` / `TODO|TBD|xxx|占位|PLACEHOLDER`，或
+//	  `--replace-inline-b64` 的取值解不出合法 JSON 数组（= 假补丁）⇒ 判红并点名字段：
+//	  这几个形态「读起来像值、其实是空」，机检绿不代表真跑得动。
+//
 // 每条判词点名「哪一步 / 哪个字段 / 期望什么」—— 判词是给人照着改的，不是给机器打分的。
 //
 // 边界（照实）：
@@ -14,17 +25,19 @@
 //	  本件用**本文件自有的** JSON 视图（`planCheckStep`）读件 ⇒ 结构定义怎么演进都拖不红本件；
 //	· 第 3 条**不是**「只认 zerg 命令树」：一份计划里必然有 `go build` / `gofmt -l` / `bash scripts/…`
 //	  这类外部工具步，把它们判红等于逼人绕开机检（自锁）⇒ 外部工具走**短名单**（`planExternalToolNote`）；
-//	· 只按题面那十条 ＋ 第 11 条判，✗ 不发明第十二条（「回指点得着」「摘要可复算」属 L2/L3，不在此）。
+//	· 只按题面那十条 ＋ 第 11/12/13 条判（后两条见上），✗ 不发明第十四条
+//	  （「回指点得着」「摘要可复算」属 L2/L3，不在此）。
 //
 // 件的形状（三种都收，读到什么判什么）：
 //
 //	M6 包封 `{"items":[{…}]}` · 裸计划对象 `{"plan_id":…,"steps":[…]}` · 裸步数组 `[…]`
 //	（裸步数组必然缺 plan_id ⇒ 第 1 条判红 —— 不替它编一个）。
 //
-// 退码：十一条全过 ⇒ 0；任一处判红 ⇒ 2（逐条点名）；件读不出来 / 不是合法 JSON ⇒ 2（不给结论）。
+// 退码：十三条全过 ⇒ 0；任一处判红 ⇒ 2（逐条点名）；件读不出来 / 不是合法 JSON ⇒ 2（不给结论）。
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -420,7 +433,254 @@ func planRollbackEmpty(raw json.RawMessage) bool {
 	return strings.TrimSpace(string(raw)) == ""
 }
 
-// planCheckFindings —— 十一条检查的全部判词（定序：检查号升序，同号按步号）。
+// ---- 第 12 条：退点 / 自检字段的写面（这两格执行侧真会跑）--------------------------------
+
+var planCmdSegRE = regexp.MustCompile("&&|\\|\\||[;\\n|]")
+
+// planQuoteTrim —— 段内取词时剥掉的引号 / 逗号（`bash -c "git restore ."` 里的 `"git` 仍是 git）。
+const planQuoteTrim = "\"'`,"
+
+// planSegmentsOf —— 把一格文本按命令分隔符（`&&` / `||` / `;` / 换行 / `|`）切段：
+// 退点与自检是**一整格**（可能串了几条命令），每段的首词都要过一遍。
+func planSegmentsOf(s string) []string {
+	var out []string
+	for _, seg := range planCmdSegRE.Split(s, -1) {
+		if t := strings.TrimSpace(seg); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// planGitWriteInSegment —— 段内**任意位置**的 git 写面（不只首词：`cd core && git restore .` 的第二段、
+// `bash -c "git restore ."` 的引号内都算）。返回判词要点名的那一形（`restore` / `tag -d` …）。
+func planGitWriteInSegment(seg string) (string, bool) {
+	fields := strings.Fields(seg)
+	for i := 0; i < len(fields); i++ {
+		if strings.Trim(filepath.Base(fields[i]), planQuoteTrim) != "git" {
+			continue
+		}
+		sub := ""
+		for j := i + 1; j < len(fields); j++ {
+			w := strings.Trim(fields[j], planQuoteTrim)
+			if planGitValueFlags[w] {
+				j++
+				continue
+			}
+			if strings.HasPrefix(w, "-") {
+				continue
+			}
+			sub = w
+			break
+		}
+		if sub == "" {
+			continue
+		}
+		if hit, ok := planGitWriteHit(fields[i:], sub); ok {
+			return hit, true
+		}
+	}
+	return "", false
+}
+
+// planRollbackTexts —— 退点字段里的**可执行文本**：字符串原样；对象取 `ref` / `cmd` / `how`，
+// `steps[]` 逐项再取一层（字符串，或同形的对象）。取不到 ⇒ nil（「给了没有」由第 5 条判）。
+func planRollbackTexts(raw json.RawMessage) []string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if t := strings.TrimSpace(s); t != "" {
+			return []string{t}
+		}
+		return nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		if t := strings.TrimSpace(string(raw)); t != "" {
+			return []string{t}
+		}
+		return nil
+	}
+	var out []string
+	for _, k := range []string{"ref", "cmd", "how"} {
+		if v, ok := obj[k].(string); ok && strings.TrimSpace(v) != "" {
+			out = append(out, strings.TrimSpace(v))
+		}
+	}
+	if steps, ok := obj["steps"].([]any); ok {
+		for _, st := range steps {
+			switch v := st.(type) {
+			case string:
+				if strings.TrimSpace(v) != "" {
+					out = append(out, strings.TrimSpace(v))
+				}
+			case map[string]any:
+				for _, k := range []string{"cmd", "ref", "how"} {
+					if sv, ok := v[k].(string); ok && strings.TrimSpace(sv) != "" {
+						out = append(out, strings.TrimSpace(sv))
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// planRollbackSegOK —— 一段退点是不是**合格格式**：首词是 zerg 二进制（`zerg dev rollback …
+// --session <id>` / 本族回退动作），或显式回指 `dev rollback`（产侧兜底件形
+// 「回滚方式见 dev rollback（本件只记退点回指）」也在此列 —— 那份件的真退点由 `dev rollback` 给）。
+// ✗ 手抄 git / shell / 脚本：不经 `zerg` 的退点门（无审计、无单步限制）。
+func planRollbackSegOK(seg string) bool {
+	return planCmdIsZerg(seg) || strings.Contains(seg, "dev rollback")
+}
+
+// planCmdIsZerg —— 这一段的首词是不是 zerg 二进制（`zerg` / `./bin/zerg` / `$ZERG` / `${ZERG_BIN}`）。
+// ★ 只看**二进制名**（`planCmdWords` 会把 zerg 前赘剥掉、首词变成子命令 ⇒ 这里自己走前缀）。
+func planCmdIsZerg(seg string) bool {
+	fields := strings.Fields(seg)
+	i := 0
+	for i < len(fields) && planEnvAssignRE.MatchString(fields[i]) {
+		i++
+	}
+	if i < len(fields) && fields[i] == "env" {
+		i++
+	}
+	if i >= len(fields) {
+		return false
+	}
+	base := filepath.Base(strings.Trim(fields[i], planQuoteTrim))
+	return base == "zerg" || base == "zerg.exe" || base == "$ZERG" || base == "${ZERG}" ||
+		strings.HasPrefix(base, "$ZERG_") || strings.HasPrefix(base, "${ZERG_")
+}
+
+// ---- 第 13 条：占位符形态 ------------------------------------------------------------------
+
+var (
+	// `sha_before` / `sha_after` / `TODO|TBD|xxx|PLACEHOLDER|占位`：像值、其实是空。
+	// ★ 逐词全等（✗ 子串）：`core/todo.go` 这种**路径**不是占位。
+	planPlaceholderWordRE = regexp.MustCompile(`(?i)^(?:sha_(?:before|after)|todo|tbd|x{3,}|placeholder)$`)
+	// `…`（纯省略号，✗ 收 `...`：`core/...` 是合法路径，`./...` 是合法包模式）。
+	planEllipsisRE = regexp.MustCompile(`…|(?:^|\s)\.\.\.(?:\s|$)`)
+)
+
+// planPlaceholderHit —— 一处占位：`Form` 是判词「实得」里点名的字面，`Reason` 是为什么算占位。
+type planPlaceholderHit struct {
+	Form   string
+	Reason string
+}
+
+// planInlineB64IsJSONArray —— `--replace-inline-b64` 的取值是不是「base64 → 合法 JSON 数组」
+// （或直接是 JSON 数组字面）。解不出 ⇒ 假补丁占位符（`d2-4672-plain` 这种）。
+func planInlineB64IsJSONArray(v string) bool {
+	v = strings.Trim(strings.TrimSpace(v), planQuoteTrim)
+	if v == "" {
+		return false
+	}
+	var arr []json.RawMessage
+	if strings.HasPrefix(v, "[") {
+		return json.Unmarshal([]byte(v), &arr) == nil
+	}
+	dec, err := base64.StdEncoding.DecodeString(v)
+	if err != nil {
+		dec, err = base64.RawStdEncoding.DecodeString(v)
+	}
+	if err != nil {
+		return false
+	}
+	return json.Unmarshal(dec, &arr) == nil
+}
+
+// planPlaceholderHits —— 一块文本里的**占位形态**（去重、保序）。
+// ★ `$X` / `${X}` 不在此列：那是 `preconditions.vars` 的合法机制，是否声明归第 9 条。
+func planPlaceholderHits(text string) []planPlaceholderHit {
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	var out []planPlaceholderHit
+	seen := map[string]bool{}
+	push := func(form, reason string) {
+		key := form + "\x00" + reason
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, planPlaceholderHit{Form: form, Reason: reason})
+	}
+	for _, m := range planAngleRE.FindAllStringSubmatch(text, -1) {
+		push(m[0], "`<…>` 角标占位")
+	}
+	// 占位词：按**整词**判（先剥 `--flag=` 前缀与引号 / 标点）⇒ 路径里的 `todo` 不误咬。
+	for _, tok := range strings.Fields(text) {
+		cand := strings.Trim(tok, planQuoteTrim+"()（）[]{}:：，。；、")
+		if i := strings.LastIndex(cand, "="); i >= 0 {
+			cand = cand[i+1:]
+		}
+		if cand == "" {
+			continue
+		}
+		if planPlaceholderWordRE.MatchString(cand) || strings.Contains(cand, "占位") {
+			push(cand, "占位词（不是具体值）")
+		}
+	}
+	for _, m := range planEllipsisRE.FindAllString(text, -1) {
+		push(strings.TrimSpace(m), "省略号占位（没给具体值）")
+	}
+	fields := strings.Fields(text)
+	for i := 0; i < len(fields); i++ {
+		if !strings.HasPrefix(fields[i], "--replace-inline-b64") {
+			if !strings.HasSuffix(fields[i], "=") || !strings.Contains(fields[i], "--replace-inline-b64") {
+				continue
+			}
+			// `--replace-inline-b64=<值>` 紧贴写法
+			val := strings.TrimSpace(strings.SplitN(fields[i], "=", 2)[1])
+			if !planInlineB64IsJSONArray(val) {
+				push("--replace-inline-b64="+val, "取值解不出 JSON 数组（假补丁）")
+			}
+			continue
+		}
+		if i+1 < len(fields) {
+			val := fields[i+1]
+			if !planInlineB64IsJSONArray(val) {
+				push("--replace-inline-b64 "+val, "取值解不出 JSON 数组（假补丁）")
+			}
+			i++
+		}
+	}
+	return out
+}
+
+// planSnapshotExpect —— `preconditions.snapshot[i].expect` 的取值（字符串项没有 expect ⇒ 跳过）。
+type planSnapshotExpect struct {
+	Index int
+	Value string
+}
+
+func planSnapshotExpects(pre json.RawMessage) []planSnapshotExpect {
+	if len(pre) == 0 || string(pre) == "null" {
+		return nil
+	}
+	var holder struct {
+		Snapshot []json.RawMessage `json:"snapshot"`
+	}
+	if err := json.Unmarshal(pre, &holder); err != nil {
+		return nil
+	}
+	var out []planSnapshotExpect
+	for i, raw := range holder.Snapshot {
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			continue
+		}
+		if v, ok := obj["expect"].(string); ok && strings.TrimSpace(v) != "" {
+			out = append(out, planSnapshotExpect{Index: i + 1, Value: strings.TrimSpace(v)})
+		}
+	}
+	return out
+}
+
+// planCheckFindings —— 十三条检查的全部判词（定序：检查号升序，同号按步号）。
 func planCheckFindings(doc planCheckDoc, roots map[string]bool) []planFinding {
 	var out []planFinding
 	add := func(rule, step int, field, expect, got, text string) {
@@ -536,15 +796,87 @@ func planCheckFindings(doc planCheckDoc, roots map[string]bool) []planFinding {
 
 		// ⑨ cmd 里含未展开的占位（`<…>` / `$X`），且没在 preconditions 声明
 		declared, _ := planDeclaredNames(s.Preconditions)
+		reported9 := map[string]bool{} // 第 9 条已点名的占位字面 ⇒ 第 13 条不重报（同一处不判两遍红）
 		for _, ph := range planPlaceholders(s.Cmd) {
 			parts := strings.SplitN(ph, "\x00", 2)
 			raw, name := parts[0], parts[1]
 			if declared[name] || strings.Contains(planDeclaredBlob(s.Preconditions), name) {
 				continue
 			}
+			reported9[raw] = true
 			add(9, pos, "cmd", "占位 "+raw+" 须在 preconditions 里声明（或先展开成字面量）", "（未声明）",
 				"cmd 里留着未展开的占位 "+raw+"：preconditions 里查不到 "+strconv.Quote(name)+
 					" ⇒ 执行时要么退 2、要么被 shell 吞成空串")
+		}
+
+		// ⑫ 退点 / 自检字段禁写 git，且退点只能是 zerg 命令面。
+		//    为什么：`rollback` 与 `check_cmd` 是**执行侧真会跑**的两格（此前完全不在机检里）⇒
+		//    退点写 `git restore <件>` 时机检全绿，人一按退点就动工作树。
+		rollbackTexts := planRollbackTexts(s.Rollback)
+		git12 := false
+		for _, txt := range rollbackTexts {
+			for _, seg := range planSegmentsOf(txt) {
+				hit, ok := planGitWriteInSegment(seg)
+				if !ok {
+					continue
+				}
+				git12 = true
+				add(12, pos, "rollback", "退点只能是 zerg 命令（`zerg dev rollback <件> --session <id>`）",
+					"git "+hit,
+					"退点/自检不允许写 git，请用 `zerg dev rollback`（「git "+hit+
+						"」会改本地仓：历史 / 索引 / 工作树 / 目录 —— 退点跑起来就等于绕过所有写门）")
+			}
+		}
+		if !git12 {
+			for _, txt := range rollbackTexts {
+				for _, seg := range planSegmentsOf(txt) {
+					if planRollbackSegOK(seg) {
+						continue
+					}
+					add(12, pos, "rollback",
+						"退点首词是 zerg（`zerg dev rollback <件> --session <id>` 或本族回退动作）", seg,
+						"退点不是合格格式：这一段首词不是 zerg ⇒ 手抄 shell / git / 脚本的退点不经 `zerg` 的退点门"+
+							"（无审计、无单步限制）—— 请写成 `zerg dev rollback`")
+				}
+			}
+		}
+		for _, seg := range planSegmentsOf(s.CheckCmd) {
+			hit, ok := planGitWriteInSegment(seg)
+			if !ok {
+				continue
+			}
+			add(12, pos, "check_cmd", "自检只用只读命令（`zerg fs read` / `zerg code show` / `git diff`）",
+				"git "+hit,
+				"退点/自检不允许写 git，请用 `zerg dev rollback`（自检若靠「git "+hit+
+					"」造状态，判出来的绿是它自己写出来的，不是被测件的真状态）")
+		}
+
+		// ⑬ 占位符形态：`cmd` / `check_cmd` / `rollback` / `preconditions.snapshot[].expect`。
+		//    判的是「像个值、其实是空」的那些写法 —— 机检看着绿，真跑不是退 2 就是被吞成空串。
+		for _, ph := range planPlaceholderHits(s.Cmd) {
+			if reported9[ph.Form] {
+				continue
+			}
+			add(13, pos, "cmd", "具体值（✗ 占位符 / 省略号 / 假补丁）", ph.Form,
+				"cmd 里留着占位符「"+ph.Form+"」："+ph.Reason+" ⇒ 它不是可执行的具体值，机检绿也真跑不通")
+		}
+		for _, ph := range planPlaceholderHits(s.CheckCmd) {
+			add(13, pos, "check_cmd", "具体值（✗ 占位符 / 省略号 / 假补丁）", ph.Form,
+				"check_cmd 里留着占位符「"+ph.Form+"」："+ph.Reason+" ⇒ 自检跑的是空值，绿了也证明不了什么")
+		}
+		for _, txt := range rollbackTexts {
+			for _, ph := range planPlaceholderHits(txt) {
+				add(13, pos, "rollback", "具体值（✗ 占位符 / 省略号 / 假补丁）", ph.Form,
+					"rollback 里留着占位符「"+ph.Form+"」："+ph.Reason+" ⇒ 退点到时按空值跑，退不回去")
+			}
+		}
+		for _, ex := range planSnapshotExpects(s.Preconditions) {
+			for _, ph := range planPlaceholderHits(ex.Value) {
+				add(13, pos, "preconditions.snapshot.expect", "具体值（✗ 占位符 / 省略号 / 假补丁）",
+					fmt.Sprintf("[%d].expect=%q · %s", ex.Index, ex.Value, ph.Form),
+					"snapshot 的 expect 留着占位符「"+ph.Form+"」："+ph.Reason+
+						" ⇒ 取证没取到真值，改完无法证明「只动了它」")
+			}
 		}
 	}
 
@@ -675,14 +1007,14 @@ func cmdPlanCheck(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, f.line())
 		}
 		if len(findings) == 0 {
-			fmt.Fprintln(stdout, "结论：十一条检查全过（0 处判红）")
+			fmt.Fprintln(stdout, "结论：十三条检查全过（0 处判红）")
 		} else {
 			fmt.Fprintf(stdout, "结论：%d 处判红（逐条点名步号与字段 —— 照着改即可）\n", len(findings))
 		}
 	}
 	if rc != exitOK {
 		inv.setErr("usage", "precheck_rejected",
-			fmt.Sprintf("十一条检查 %d 处判红（首处：%s）", len(findings), findings[0].line()))
+			fmt.Sprintf("十三条检查 %d 处判红（首处：%s）", len(findings), findings[0].line()))
 	}
 	return rc
 }

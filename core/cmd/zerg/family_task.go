@@ -1150,9 +1150,29 @@ func cmdSchedSet(inv *invocation, stdout, stderr io.Writer) int {
 
 // taskLsFields —— `task ls` 的取数投影列（与 `cmdtable_task.go` 的 `fields` 逐字同序）。
 // GAP-20261029-17：末两格 = 提交来源（human/chat/agent/unknown ＋ 会话/代理 id）。
+// 末格 `has_acceptance` = 布尔投影（该任务验收非空）；✗ 不拖 `acceptance` 数组全文 —— 列表面不该长成一页。
 var taskLsFields = []string{"id", "status", "issue_status", "artifact_present", "status_conflict",
 	"conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id",
-	"submitter", "submitter_ref"}
+	"submitter", "submitter_ref", "has_acceptance"}
+
+// taskHasAcceptance —— `has_acceptance` 一格的判据：账上 acceptance **非空** ⇒ true。
+//
+// 三种落盘形态都认（账上是数组，别处见过字符串）：非空数组 / 非空字符串 / 非空对象。
+// 缺键 · null · `[]` · `""` ⇒ **false**（✗ 出 null / 空串 —— 布尔列只许两态，读面不许第三态）。
+func taskHasAcceptance(o jsonObj) bool {
+	switch v := o["acceptance"].(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(v) != ""
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	default:
+		return strings.TrimSpace(cell(o["acceptance"])) != ""
+	}
+}
 
 // taskSubmitterProject —— 提交来源两格的读面投影（缺口 GAP-20261029-17）。
 //
@@ -1275,7 +1295,28 @@ func taskLsDisplayRows(rows []map[string]string) []map[string]string {
 //	④ 不给旗标 ⇒ `limit=0 & offset=0` ⇒ **全量**（旧行为零变化，只多出两格 meta）；
 //	⑤ `--where` 的**语法与字段名在解析档校验**（`whereParse`）：非法 ⇒ rc=2、零输出、零请求；
 //	   合法但空集 ⇒ rc=0、0 行（✗ 不许把合法的空集误判成错误）。
+//
+// cmdTaskLsPaged —— `--out <件>` 外壳（task-1793899372646745000 · 三族试点）。
+//
+//	不给 `--out` ⇒ **直通** `taskLsRunPaged(stdout)`：旧路径一个字节都不经外壳（旧行为逐字节不变）；
+//	给了 ⇒ 正文（表头 + 逐行 / `--json` 包封）**逐字节**落盘，stdout 只回一行回执。
+//
+// ★ `--out` 的值在**这里**读（✗ 不在共用助手里读）—— 面⑤ 的可达闭包只认本命令自己的读点。
 func cmdTaskLsPaged(inv *invocation, stdout, stderr io.Writer) int {
+	return outEmitRun(inv, stdout, stderr, strings.TrimSpace(inv.flagVal("--out")),
+		func(w io.Writer) int { return taskLsRunPaged(inv, w, stderr) })
+}
+
+func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
+	// ★ 未知旗标 fail-closed（P93 实测）：`--state` 在**全族共用的值旗标名字表**上 ⇒ 解析器收下、
+	//   本命令一个字不读 ⇒ 静默吞 ⇒ rc=0 返**全量** 461 条（同机 `--where status=done` 是 165 条）。
+	//   这正是 `foreignFlag` 注释里那类 P0：用户以为筛过，拿到的却是未筛的全集，且 rc=0 不报错。
+	//   判在 `taskLsBounds` / 解析 `--where` / `newClient` **之前** ⇒ 零请求、stdout 0 字节。
+	//   ✗ 不动解析器、✗ 不改 `--where` 语义：只在本命令实现件里把「不归我的」点出来。
+	if bad := foreignFlag(inv, "--where", "--limit", "--offset", "--out", "--json"); bad != "" {
+		fmt.Fprintf(stderr, "未知旗标 %q（本命令可用：--where/--limit/--offset/--out/--json）⇒ 不执行\n", bad)
+		return exitUsage
+	}
 	limit, offset, err := taskLsBounds(inv)
 	if err != nil {
 		inv.setErr("usage", "bad_limit", err.Error())
@@ -1312,6 +1353,8 @@ func cmdTaskLsPaged(inv *invocation, stdout, stderr io.Writer) int {
 		if o := asObj(it); o != nil {
 			row := project(o, taskLsFields)
 			taskSubmitterProject(o, row) // GAP-20261029-17：旧件摘键 ⇒ --json 出 null
+			// has_acceptance：布尔两态恒在（缺键 / null / 空数组 ⇒ false，✗ 出 null / 空串）。
+			row["has_acceptance"] = strconv.FormatBool(taskHasAcceptance(o))
 			rows = append(rows, row)
 		}
 	}
@@ -1338,7 +1381,20 @@ func cmdTaskLsPaged(inv *invocation, stdout, stderr io.Writer) int {
 	display := []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description"}
 	if inv.jsonGiven {
 		// 机读面：走**原行**（status 仍是英文原值）—— 中英并列只在人面。
-		return listCmd(inv, stdout, stderr, display, page.Rows)
+		// ★ `has_acceptance` 走 raw 行 ⇒ 直出**裸布尔** `true`/`false`（✗ 落成字符串 "true" ——
+		//   同族 `artifact_present` 的历史形态就是字符串，那一格本刀不动；新列照契约给真布尔）。
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+		raw := make([]map[string]string, len(page.Rows))
+		for i, r := range page.Rows {
+			raw[i] = map[string]string{"has_acceptance": r["has_acceptance"]}
+		}
+		rc := emitSelected(stdout, stderr, inv, inv.path, inv.fields, page.Rows, raw)
+		if rc == exitOK && len(page.Rows) == 0 {
+			fmt.Fprintln(stderr, emptyResultNotice(listCond(inv)))
+		}
+		return rc
 	}
 	return listCmd(inv, stdout, stderr, display, taskLsDisplayRows(page.Rows))
 }

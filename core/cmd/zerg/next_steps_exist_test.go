@@ -32,8 +32,10 @@ func nextStepHead(out string) (string, []string) {
 	return head, cmds
 }
 
-// legacyUsageHead —— 修前 `cmdUsageHelp` 的前四段（用法 / summary / 参数 / `--json`）逐字重建。
-// 本函数是**对照物**：新渲染出来的 head 与它逐字节不等即红（任务硬线：这四行不许动）。
+// legacyUsageHead —— 修前 `cmdUsageHelp` 的前四段（用法 / summary / 参数 / `--json`）逐字重建，
+// 再接上「示例：」段（T39 新增 · 排在 `--json` 之后、「下一步」之前）。
+// 本函数是**对照物**：新渲染出来的 head 与它逐字节不等即红（任务硬线：这四行不许动；
+// 示例段同样逐字对拍 —— ✗ 不许因为「多了示例」就把对照物削成只剩四行，那等于删掉对四行的校验）。
 func legacyUsageHead(c *command) string {
 	var b strings.Builder
 	usage := strings.TrimSpace(c.usage)
@@ -49,6 +51,9 @@ func legacyUsageHead(c *command) string {
 	}
 	if len(c.fields) > 0 {
 		b.WriteString("  --json <字段>: " + strings.Join(c.fields, ",") + "\n")
+	}
+	for _, e := range c.examples {
+		b.WriteString("  示例：" + e + "\n")
 	}
 	return b.String()
 }

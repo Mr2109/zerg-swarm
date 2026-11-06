@@ -89,6 +89,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1711,6 +1712,20 @@ func applyReplacements(before []byte, replacePath string) ([]byte, error) {
 // 每一处命中位置（`<件>:<行>` ＋ 行首 40 字），让人一眼选改哪一处 —— 缺口 D28：只说「命中 N 次」，
 // 调用方既不知道改哪一处、也不知道上下文该加长到哪 ⇒ 只能猜着重试、连烧预算。
 func applyReplacementsLabel(before []byte, replacePath, label string) ([]byte, error) {
+	return applyReplacementsAt(before, replacePath, label, nil)
+}
+
+// applyReplacementsAt —— 同 `applyReplacementsLabel`，多一档**定点行**（`--at <件:行>` · 可重复 ·
+// 按补丁格顺序一一对应）：
+//
+//	给了 `--at` 的那一格 ⇒ **只改那一行**：行号必须在界内、该行内容必须与 `old` 相符（且在这一行里
+//	  `old` 恰 1 次）；越界 / 不符 ⇒ 拒执并**逐格点名**（✗ 猜着改、✗ 就近改一行）。
+//	没给 `--at` 的格 ⇒ 与 `applyReplacementsLabel` **一位不动**（`old` 在整件里必须恰好命中 1 次）。
+//
+// ★ 为什么要有它：两处**逐字相同**的行，`old` 无论加多长都还是两处都中 ⇒ 「加长上下文」这条
+//
+//	唯一正解在命令面**无解**，调用方只能先 `code find` 自己确认，再眼睁睁看着拒执。
+func applyReplacementsAt(before []byte, replacePath, label string, at []string) ([]byte, error) {
 	body, err := os.ReadFile(replacePath)
 	if err != nil {
 		return nil, fmt.Errorf("读不了替换件 %s：%v", replacePath, err)
@@ -1744,6 +1759,24 @@ func applyReplacementsLabel(before []byte, replacePath, label string) ([]byte, e
 			return nil, fmt.Errorf("第 %d 格的 `pos` = %q 不认（只收 `after` / `before`，缺省 after）⇒ 拒执", i+1, p.Pos)
 		}
 	}
+	// ★ `--at` 是**按格顺序**的清单：数量对不上就判不了「哪一格点哪一行」⇒ 拒执（✗ 猜配对）。
+	if len(at) > 0 && len(at) != len(pairs) {
+		return nil, fmt.Errorf("`--at` 给了 %d 个、补丁有 %d 格 ⇒ 拒执（`--at` 按补丁格顺序**一一对应**，数量必须相等 —— ✗ 猜哪一格）", len(at), len(pairs))
+	}
+	// ★ 给了 `--at` 的那一档：行号一律按**本次改前**的件算。补丁格逐格在**同一份行切片**上改
+	//   （✗ 每格重切一次 —— 否则前一格 `new` 里带换行就会把后一格的 `--at 12` 挪到别处）。
+	if len(at) > 0 {
+		lines := strings.Split(string(before), "\n")
+		for i, p := range pairs {
+			if p.Old == "" {
+				return nil, fmt.Errorf("第 %d 格的 `old` 是空的 ⇒ 拒执（空模式会命中任意位置 —— 那是模糊替换）", i+1)
+			}
+			if aerr := replaceAtLine(&lines, at[i], p.Old, p.New, i+1, label); aerr != nil {
+				return nil, aerr
+			}
+		}
+		return []byte(strings.Join(lines, "\n")), nil
+	}
 	cur := string(before)
 	for i, p := range pairs {
 		if p.Old == "" {
@@ -1763,10 +1796,22 @@ func applyReplacementsLabel(before []byte, replacePath, label string) ([]byte, e
 			}
 			msg := fmt.Sprintf("第 %d 格的 `old` 在件里命中 %d 次（要**恰好 1 次**）⇒ 拒执："+
 				"改成更长的上下文，别用会命中多处的模式", i+1, n)
+			// ★ T26：多处命中时把「命中哪几行」逐格报到判词首行，并给出**可执行的下一手**
+			//   （`--at <件>:<行>`）—— 只说「命中 N 次」时，两处逐字相同的行连加长上下文都无解。
+			if n > 1 && label != "" {
+				nos := replaceHitLineNos(cur, p.Old)
+				ss := make([]string, len(nos))
+				for j, v := range nos {
+					ss[j] = strconv.Itoa(v)
+				}
+				msg = fmt.Sprintf("第 %d 格的 `old` 在件里命中 %d 处（要**恰好 1 次**），行号：%s（用 `--at <件>:<行>` 定点）⇒ 拒执",
+					i+1, n, strings.Join(ss, ","))
+			}
 			if n > 1 && label != "" {
 				msg += "\n命中位置（逐处 · `<件>:<行>` ＋ 行首 40 字）：\n" +
 					strings.Join(replaceHitLines(cur, p.Old, label), "\n") +
-					"\n改哪一处 ⇒ 把 `old` 加长到**只包住那一处**（写到与相邻命中不同为止）"
+					"\n改哪一处 ⇒ `--at <件>:<行号>`（可重复 · 按补丁格顺序一一对应）；" +
+					"或把 `old` 加长到**只包住那一处**（写到与相邻命中不同为止）"
 			}
 			return nil, errors.New(msg)
 		}
@@ -1803,6 +1848,93 @@ func replaceHitLines(text, old, label string) []string {
 		from = pos + len(old)
 	}
 	return out
+}
+
+// replaceHitLineNos —— 一格 `old` 在文本里每一处命中的**行号**（1 起 · 与 `replaceHitLines`
+// 同一把尺：不重叠、从左到右扫 · 跨行 `old` 报起始行）。
+func replaceHitLineNos(text, old string) []int {
+	if old == "" {
+		return nil
+	}
+	var out []int
+	for from := 0; from+len(old) <= len(text); {
+		k := strings.Index(text[from:], old)
+		if k < 0 {
+			break
+		}
+		pos := from + k
+		out = append(out, 1+strings.Count(text[:pos], "\n"))
+		from = pos + len(old)
+	}
+	return out
+}
+
+// replaceAtLine —— `--at <件:行>` 那一档的**一格**：只改指定那一行。
+//
+// 三道判据都在**动字节之前**（✗ 猜着改）：
+//
+//	① 形态：`<件>:<行>`，行号是 1 起的正整数；
+//	② 件：给的件名必须就是本次改的件（全路径 / 仓根相对 / 纯件名三种写法都认）；
+//	③ 行：行号在界内 · 该行内容**含** `old` 且**恰 1 次**（0 次 = 内容不符 ⇒ 拒执）。
+func replaceAtLine(lines *[]string, spec, old, new string, cell int, label string) error {
+	file, lineNo, perr := replaceAtParse(spec)
+	if perr != nil {
+		return fmt.Errorf("第 %d 格的 `--at %s` %v ⇒ 拒执（形态 = `<件>:<行>`，行号从 1 起）", cell, spec, perr)
+	}
+	if file != "" && label != "" && !replaceAtSameFile(file, label) {
+		return fmt.Errorf("第 %d 格的 `--at %s` 点的是 **%s**，不是本次改的件 %s ⇒ 拒执（✗ 换件改）", cell, spec, file, label)
+	}
+	// 行数按「逻辑行」算：件尾换行切出来的那一个空元素**不算一行**（14 行的件就该报 14）。
+	total := len(*lines)
+	if total > 1 && (*lines)[total-1] == "" {
+		total--
+	}
+	if lineNo < 1 || lineNo > total {
+		return fmt.Errorf("第 %d 格的 `--at %s` **行号越界**：%s 只有 %d 行 ⇒ 拒执（✗ 猜着改）", cell, spec, label, total)
+	}
+	ln := (*lines)[lineNo-1]
+	switch c := strings.Count(ln, old); {
+	case c == 0:
+		return fmt.Errorf("第 %d 格的 `--at %s` 该行内容与 `old` **不符** ⇒ 拒执（✗ 猜着改）\n  第 %d 行现文：%s\n  本格 `old`：%s",
+			cell, spec, lineNo, replaceLineHead(ln), replaceLineHead(old))
+	case c > 1:
+		return fmt.Errorf("第 %d 格的 `--at %s` 那一**行**里 `old` 命中 %d 次（要**恰好 1 次**）⇒ 拒执（把 `old` 收到这一行里唯一）", cell, spec, c)
+	}
+	(*lines)[lineNo-1] = strings.Replace(ln, old, new, 1)
+	return nil
+}
+
+// replaceAtParse —— 拆 `--at <件:行>`（按**最后一个** `:` 分 —— 件名里允许有 `:`）。
+func replaceAtParse(spec string) (string, int, error) {
+	s := strings.TrimSpace(spec)
+	k := strings.LastIndex(s, ":")
+	if k < 0 {
+		return "", 0, fmt.Errorf("缺 `:<行>`")
+	}
+	file := strings.TrimSpace(s[:k])
+	rawNo := strings.TrimSpace(s[k+1:])
+	n, err := strconv.Atoi(rawNo)
+	if err != nil || n < 1 {
+		return "", 0, fmt.Errorf("行号 %q 不是正整数", rawNo)
+	}
+	return file, n, nil
+}
+
+// replaceAtSameFile —— `--at` 里的件名是不是本次改的件：全路径逐字 / 绝对化后逐字 /
+// 纯件名按 basename。只收这三种（不做模糊匹配 —— 模糊的件名 = 等于没点名）。
+func replaceAtSameFile(at, label string) bool {
+	if filepath.Clean(at) == filepath.Clean(label) {
+		return true
+	}
+	if a, e1 := filepath.Abs(at); e1 == nil {
+		if l, e2 := filepath.Abs(label); e2 == nil && a == l {
+			return true
+		}
+	}
+	if !strings.ContainsAny(at, "/\\") && filepath.Base(label) == at {
+		return true
+	}
+	return false
 }
 
 // replaceLineHead —— 行首 40 字（去掉行首缩进空白 · 超长加省略号：这一列只为人眼选位置，不做判据）。

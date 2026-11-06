@@ -106,6 +106,16 @@ var hfIndexFamDesc = map[string]string{
 // hfIndexDescFallback —— 本表没有的族的占位说明（新加族的第一天会看到它）。
 const hfIndexDescFallback = "（本族缺一行说明 —— 加一行到 helpfind_index_cmd.go 的 hfIndexFamDesc）"
 
+// hfFamilyDescOf —— 族 → 一行说明（**唯一读口**：人面 `help --index` 与机器面 `help --json …,summary`
+// 共用同一句，✗ 两处各抄一份）。本表缺该族 / 值为空串 ⇒ 落 `hfIndexDescFallback` 并回 ok=false
+// （调用方据此 stderr 明告 / 判据判红 —— 占位行**不许**冒充有说明）。
+func hfFamilyDescOf(fam string) (string, bool) {
+	if d, ok := hfIndexFamDesc[fam]; ok && d != "" {
+		return d, true
+	}
+	return hfIndexDescFallback, false
+}
+
 // hfIndexCatalog —— 取数的唯一入口（判据件可替换它来验空结果闸；生产路径恒为 `catalog`）。
 var hfIndexCatalog = catalog
 
@@ -134,13 +144,7 @@ func hfIndexRowsOf(cmds []*command) ([]hfIndexRow, int) {
 	rows := make([]hfIndexRow, 0, len(order))
 	total := 0
 	for _, fam := range order {
-		desc, ok := hfIndexFamDesc[fam]
-		if !ok {
-			desc, ok = "", false
-		}
-		if !ok || desc == "" {
-			desc = hfIndexDescFallback
-		}
+		desc, ok := hfFamilyDescOf(fam)
 		rows = append(rows, hfIndexRow{Family: fam, Count: cnt[fam], Desc: desc, Missing: !ok})
 		total += cnt[fam]
 	}
@@ -199,7 +203,7 @@ func cmdHelpIndex(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if inv.jsonGiven {
 		msg := hfIndexConflictMsg("`--json`",
-			"`--index` 只有人面（逐族一行），机器面的族表走 `"+progName+" help --json family,actions`")
+			"`--index` 只有人面（逐族一行），机器面的族表走 `"+progName+" help --json family,actions,summary`")
 		inv.errMessage = msg // 机器面（失败包封）也点名两者 · ✗ 不许落回「未报出 kind」兜底文案
 		return hfIndexConflictOut(stderr, msg)
 	}

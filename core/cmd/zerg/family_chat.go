@@ -672,6 +672,11 @@ type chatTurn struct {
 	// ServedHost —— `done.served_host`：「这一轮到底是哪台机应答的」（GAP-20261019-01 五格之一）。
 	// ★ 它是 `--on-missing fallback` 的**唯一**回显凭据 —— 换没换机只认这个，✗ 不拿"我发过请求"当证据。
 	ServedHost string
+	// RotatedTo / RotateReason / RotateReading —— P95 会话自动换血：服务端本轮把会话换到了新 id
+	// （`done.rotated_to/rotate_reason/rotate_reading`）。缺席 ⇒ 没换（旧主控同样缺席 ⇒ 行为一字不变）。
+	RotatedTo     string
+	RotateReason  string
+	RotateReading string
 	// prog —— `--progress` 的进度面（GAP-20261026-02）；nil = 未开 ⇒ 旧输出逐字节一致。
 	prog *chatProgressSink
 }
@@ -836,6 +841,12 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ 2026-11-05：`--on-missing fallback` 的**回显** —— 换没换机只认 `done.served_host`（服务端事实），
 	//   ✗ 不拿"我们发过 fallback 意图"冒充"确实换了机"。三种读法各说各的（见 chatSendEchoPinFallback）。
 	chatSendEchoPinFallback(stderr, hostPin, sendModel, onMissing, turn)
+	// P95 会话自动换血：服务端已把本轮接到新会话 —— 本端跟着换账（last + 输出行都用新 id），
+	// stderr 一行点名「旧 ⇒ 新」（人面知道续聊该用哪个 id）。没换 ⇒ 这几行一个字都不落。
+	if turn.RotatedTo != "" {
+		fmt.Fprintf(stderr, "已自动换血 ⇒ 新会话 %s（触发 %s · 读数 %s）\n", turn.RotatedTo, orDash(turn.RotateReason), orDash(turn.RotateReading))
+		sid = turn.RotatedTo
+	}
 	chatLastWrite(sid, stderr)
 	row := map[string]string{
 		"session_id":       sid,
@@ -1041,6 +1052,12 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 		if v, ok := o["interrupted"]; ok && chatTruthy(cell(v)) {
 			turn.Interrupted = true
 		}
+		// P95 会话自动换血：服务端本轮已把会话换到新 id（缺席 = 没换）。
+		if v := strings.TrimSpace(cell(o["rotated_to"])); v != "" {
+			turn.RotatedTo = v
+			turn.RotateReason = strings.TrimSpace(cell(o["rotate_reason"]))
+			turn.RotateReading = strings.TrimSpace(cell(o["rotate_reading"]))
+		}
 		for _, s := range asList(o["steer_undrained"]) {
 			turn.SteerUndrained = append(turn.SteerUndrained, cell(s))
 		}
@@ -1148,17 +1165,22 @@ const chatEvidenceHiddenNote = "%s: 已隐去 %d 行取证头、%d 处内嵌（`
 //
 // 口径：写的是**读面正文**（默认档已按同一口径滤掉取证头、`--with-evidence` 则逐字），
 // ✗ 不套人面 1200 字符截断；每条前一行 `=== #<id> <role> <时间> ===` 便于按条定位。
-// stdout 只回**路径**（一行，可被脚本取用），字节/字符数走 stderr。
+//
+// ★ 三族统一（task-1793899372646745000）：回执与 `gap ls` / `task ls` **逐字同一行**
+// （`已写入 <件> · <N> 字节 · sha256 <前16>` · 唯一文案在 `render.go:outEmitReceipt`），落点判据
+// 走 `fs` 读写面那一套（`outEmitResolve`）⇒ 仓外/系统目录的落点 rc=2 点名，不再「写哪儿都行」。
+// 与那两族唯一的差别：本命令**保留 D01 的「未裁」语义** —— 落盘的是**读面正文**（人面 1200 字符
+// 截断之前那一份），故它**不**等于缺省档 stdout（那一档本来就截断）；`--full` 档才与它同源。
 func chatShowWriteOut(stdout, stderr io.Writer, inv *invocation, path string, parts []string, items int) int {
 	data := []byte(strings.TrimRight(strings.Join(parts, "\n\n"), "\n") + "\n")
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		fmt.Fprintf(stderr, "%s: `--out %s` 写不了：%v\n", progName, path, err)
-		inv.setErr("failed", "out_write_failed", "chat show --out 落盘失败")
-		return exitFail
+	abs, rc := outEmitResolve(inv, stderr, path)
+	if rc != exitOK {
+		return rc
 	}
-	fmt.Fprintln(stdout, path)
-	fmt.Fprintf(stderr, "%s: 已落盘 %s（%d 字节 / %d 字符 / %d 条）—— 逐字未裁，按件读即可\n",
-		progName, path, len(data), len([]rune(string(data))), items)
+	if rc := outEmitWrite(inv, stdout, stderr, abs, data); rc != exitOK {
+		return rc
+	}
+	fmt.Fprintf(stderr, "%s: 未裁正文（%d 字符 / %d 条）—— 按件读即可\n", progName, len([]rune(string(data))), items)
 	return exitOK
 }
 
@@ -1175,7 +1197,9 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	limit := chatWindowLimitDefault
-	if inv.hasFlag("--limit") {
+	// ★ `--limit` **显式给了数** ⇒ 数说了算（`--full` 只补「没给数」那一档 · 见下方 `total` 之后那一段）。
+	limitGiven := inv.hasFlag("--limit")
+	if limitGiven {
 		n, err := strconv.Atoi(strings.TrimSpace(inv.flagVal("--limit")))
 		if err != nil || n <= 0 {
 			return chatReportErr(inv, stderr, "usage", "bad_limit",
@@ -1285,6 +1309,15 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	//   那会让 `message_count` 随 `--limit` 变，与 §5.4 的「会话面重复列」语义相左）。
 	total := len(rows)
 	inv.metaAddJSON("total", strconv.Itoa(total))
+	// ★★ `--full` = **取消条数上限**（2026-11-06 修 · 与帮助逐字一致）：
+	//   修前 `--full` 只管「正文 1200 字符截断」，条数仍被缺省 20 压着 ⇒ 22 条的会话
+	//   `--full` 只回 20 条而 `truncated=true`：名为「全」实为一页（用户实测口径）。
+	//   口径（✗ 两旗标打架）：**`--limit N` 显式给了数 ⇒ 数说了算**（`--full` 只负责正文不裁）；
+	//   **没给 `--limit` 而给了 `--full` ⇒ 条数上限取消**（返回全部，`meta.total` 照报）。
+	//   只作用本档（逐条消息）；`--window` 走服务端口径、不受影响。
+	if inv.full && !limitGiven && limit < total {
+		limit = total
+	}
 	// ★★ 截断必须**自报**（`GAP-20261104` 读面第一刀）：本地 `--limit` 是**保留尾部**、
 	// 砍掉**头部**（`rows[total-limit:]`）⇒ `cut_from` 恒 `head`（三值闭集 `truncatedDetailCutFromSet`）。
 	// 修前：`items=3/total=16` 而 `truncated=false`、无 detail / 无 how_to_restore
@@ -1300,18 +1333,27 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 	//	· `warnings[]`              = **人读**一句「已裁 N 条」（N 与 `dropped_items` 同源同值 · `K-6`）
 	//
 	// ★ `truncated=false` 时三处**必须全缺席**（缺席 ≠ 假值 · 判据见 `truncatedDetailJudge` ①）。
-	if len(rows) > limit {
-		cut := total - limit
+	// ★ `meta.dropped` / `meta.total`（2026-11-06 · 任务 1793895819134495000 第 3 条）：让
+	//   「这页是不是全集」在 **stdout JSON 里直读**，不必解 `truncated_detail` 那一层：
+	//   `total` = 会话总条数（截尾前）· `dropped` = 被裁掉的条数（`0` = 一条没裁）。
+	//   为什么 `0` 也写（不照 `truncated_detail` 的「没裁就缺席」）：两格是**计数**，`0` 是
+	//   真值不是假值（同 `meta.count` 的形态）；缺席会被下游读成「不知道裁了多少」。
+	dropped := 0
+	if total > limit {
+		dropped = total - limit
+	}
+	inv.metaAddJSON("dropped", strconv.Itoa(dropped))
+	if dropped > 0 {
 		kept := limit
-		rows = rows[cut:]
+		rows = rows[dropped:]
 		inv.markTruncated()
-		inv.warnf("已裁 %d 条", cut) // N 与 dropped_items 同一局部量 `cut`（K-6：一处算、两处写）
+		inv.warnf("已裁 %d 条", dropped) // N 与 dropped_items 同一局部量（K-6：一处算、两处写）
 		inv.metaAddJSON("how_to_restore", jstr(chatShowResumeCmd(sid, total)))
 		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
 			`{"cut_from":"head","kept_items":%d,"dropped_items":%d,"total_items":%d}`,
-			kept, cut, total))
+			kept, dropped, total))
 		fmt.Fprintf(stderr, "%s: ⚠ 本页只列**最后** %d 条（会话共 %d 条 · 已裁头部 %d 条）—— **这不是全集**；续读：%s\n",
-			progName, len(rows), total, cut, chatShowResumeCmd(sid, total))
+			progName, len(rows), total, dropped, chatShowResumeCmd(sid, total))
 	}
 	// ★ task-1793888592884714000：人面**每条正文**默认截断，且**截断处自带「看全」命令**
 	// （修前只有一句 `[省略 N 字符]` 的截断、没有任何取回入口 ⇒ 读面只能猜去哪补看）。
@@ -1338,8 +1380,8 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		for _, r := range rows {
 			if rs := []rune(r["content"]); len(rs) > chatShowBodyClipRunes {
 				r["content"] = string(rs[:chatShowBodyClipRunes]) + fmt.Sprintf(
-					"…[已省略 %d 字符｜看全：%s chat show %s --limit %d --full（真不裁） · 或 --out <件> 落盘（回报路径+字节数）]",
-					len(rs)-chatShowBodyClipRunes, progName, sid, total)
+					"…[已省略 %d 字符｜看全：%s chat show %s --full（正文逐字 · 条数也全给） · 或 --out <件> 落盘（回报路径+字节数）]",
+					len(rs)-chatShowBodyClipRunes, progName, sid)
 			}
 		}
 	}

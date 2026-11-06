@@ -3,7 +3,8 @@
 //	D01：`chat show --full` 被**全局 8000 字输出窗**截断（实测「只有前 8000 字符 / 共 10465 字符」）
 //	     ⇒ 默认档那句「看全：加 --full」等于撒谎。本件钉三面：
 //	     ① >10000 字符的会话 `--full` 与库内 `content` **逐字相同**、没有任何截断标记；
-//	     ② `--out <件>` 把**未裁**正文落盘并回报路径 + 字节数（人面 1200 字符截断也不许进来）；
+//	     ② `--out <件>` 把**未裁**正文落盘并回一行回执（路径 + 字节数 + sha256 前 16 · 与 `gap ls` /
+//	        `task ls` 同一口径；人面 1200 字符截断也不许进来 —— 三族试点 3×3 格里的 chat 那三格在本档）；
 //	     ③ 默认档的「看全」提示**同时**给 `--full` 与 `--out`（两个出口都可发现）。
 //	D02：默认档只隐去**整行**取证头，正文行内嵌的 `[EXEC x-…]` / `[SIG] …` 仍露出。
 //	     ④ 行内片段被剔、`--with-evidence` 逐字还原；
@@ -12,6 +13,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,20 +109,28 @@ func TestChatShowDefaultsHintsFullAndOut(t *testing.T) {
 	}
 }
 
-// TestChatShowOutWritesFullBodyToFile —— ② `--out <件>`：落盘未裁正文 + 回报路径/字节数。
-func TestChatShowOutWritesFullBodyToFile(t *testing.T) {
+// TestChatShowOutReceiptMatchesFile —— ① `--out <件>`：件 = **未裁读面正文**，stdout 只剩一行回执，
+// 回执里的字节数 / sha256 前 16 由件自证（与 `gap ls` / `task ls` 同一口径）。
+func TestChatShowOutReceiptMatchesFile(t *testing.T) {
 	f, body := cssBigFixture(t)
-	path := filepath.Join(t.TempDir(), "session.txt")
+	dir := t.TempDir()
+	t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", dir) // 落点判据走 `fs` 那一套 ⇒ 临时目录要先登记成允许根
+	path := filepath.Join(dir, "session.txt")
 	rc, out, errOut := cssOutRun(t, f.sid, path, false, nil)
 	if rc != exitOK {
 		t.Fatalf("`--out` rc=%d（want %d）· stderr=%q", rc, exitOK, errOut)
 	}
-	if strings.TrimSpace(out) != path {
-		t.Fatalf("stdout 应只回路径 %q，实得 %q", path, out)
+	if n := strings.Count(strings.TrimSuffix(out, "\n"), "\n"); n != 0 {
+		t.Fatalf("stdout 应只有一行回执（✗ 再把全文打一遍），实得 %q", out)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("`--out` 没落盘 %s：%v", path, err)
+	}
+	sum := sha256.Sum256(raw)
+	want := fmt.Sprintf("已写入 %s · %d 字节 · sha256 %s", path, len(raw), hex.EncodeToString(sum[:])[:16])
+	if strings.TrimSpace(out) != want {
+		t.Fatalf("回执与件不符\n实得 %q\nwant %q", strings.TrimSpace(out), want)
 	}
 	s := string(raw)
 	if !strings.Contains(s, body) {
@@ -127,9 +139,47 @@ func TestChatShowOutWritesFullBodyToFile(t *testing.T) {
 	if strings.Contains(s, "已省略") || strings.Contains(s, "只有前") {
 		t.Fatalf("落盘件里出现了截断标记（`--out` 必须未裁）")
 	}
-	// 回报：路径在 stdout、字节数在 stderr（模型/脚本都能核）。
-	if !strings.Contains(errOut, "字节") || !strings.Contains(errOut, path) {
-		t.Fatalf("stderr 没回报路径 + 字节数：%q", errOut)
+	if !strings.Contains(errOut, "未裁正文") {
+		t.Fatalf("stderr 没交代「这是未裁那一份」：%q", errOut)
+	}
+}
+
+// TestChatShowNoOutKeepsClippedTableFace —— ② 不给 `--out` ⇒ 旧面逐字节不变：TSV 表头 + 1200 字符截断
+// 提示 + 零回执行（`--out` 那条外壳对它是直通，不碰一个字节）。
+func TestChatShowNoOutKeepsClippedTableFace(t *testing.T) {
+	f, _ := cssBigFixture(t)
+	rc, out, errOut := cssShowRun(t, f.sid, true, "", nil)
+	if rc != exitOK {
+		t.Fatalf("不带 `--out` rc=%d（want %d）· stderr=%q", rc, exitOK, errOut)
+	}
+	if strings.Contains(out, "已写入") {
+		t.Fatalf("不带 `--out` 却出现了落盘回执：%q", tailOfRunes(out, 120))
+	}
+	if !strings.HasPrefix(out, "message_id\trole\ttimestamp\tcontent\n") {
+		t.Fatalf("旧面表头变了：%q", tailOfRunes(out, 120))
+	}
+	if !strings.Contains(out, "看全") || !strings.Contains(out, "--out") {
+		t.Fatalf("旧面的「看全」提示不见了（`--full` / `--out` 都要有）：%q", tailOfRunes(out, 200))
+	}
+}
+
+// TestChatShowOutBadPathRc2 —— ③ 落点不在允许根内 ⇒ rc=2 · stdout 0 字节 · 件不存在 · 判词点名。
+func TestChatShowOutBadPathRc2(t *testing.T) {
+	f, _ := cssBigFixture(t)
+	t.Setenv("ZERG_FS_WRITE_EXTRA_ROOTS", "")
+	path := filepath.Join(t.TempDir(), "nope", "x.txt")
+	rc, out, errOut := cssOutRun(t, f.sid, path, false, nil)
+	if rc != exitUsage {
+		t.Fatalf("仓外落点 rc=%d（want %d）· out=%q · stderr=%q", rc, exitUsage, out, errOut)
+	}
+	if out != "" {
+		t.Fatalf("被拒还往 stdout 打了正文（%d 字节）⇒ 静默退档", len(out))
+	}
+	if !strings.Contains(errOut, "不在允许根内") || !strings.Contains(errOut, "退码 2") {
+		t.Fatalf("判词没点名原因：%q", errOut)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("被拒却落了件（%v）", err)
 	}
 }
 

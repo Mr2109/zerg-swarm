@@ -9,7 +9,8 @@
 //   volatile  —— 记忆块 + 工具清单（会话内冻结：本会话首次构建后原样复用）
 //
 // 冻结：完整 sysPrompt 落 `sessions.system_prompt`(+`prompt_hash`+`prompt_model`)，
-// 同会话后续轮**原样复用**；仅以下情况重建：①压缩后（ClearSessionPrompt）②模型切换（哈希中带模型，自动失配重建）。
+// 同会话后续轮**原样复用**；仅以下情况重建：①压缩后（ClearSessionPrompt）②模型切换（哈希中带模型）
+// ③工具调用格式变化（edge-node 换模板）④系统提示正文升版（PromptRev——注入工作流宪法即此类）。
 // 渐进增长的代价：新发现的工具**不进本会话的提示清单**，但仍可调用（tool_search 会回传用法）——增长只对新会话生效。
 
 package chat
@@ -115,6 +116,19 @@ func ToolFormatForMachine(machine string) string {
 	return "xml_function"
 }
 
+// PromptRev — 系统提示正文版本（工作流宪法的版本档）。
+//
+// ★ 为什么必须有它：冻结复用只比对 `model|format|rev`（见 promptFreezeKey），正文本身不参与比对。
+// 只改 chat_handlers.go 里的提示文本而不升本常量 ⇒ 老会话继续复用已冻结的旧提示 ——「改了等于没改」。
+// 改提示正文（尤其 chatWorkflowConstitution）必须同时改这里。
+const PromptRev = "rev-20261106-workflow-constitution"
+
+// promptFreezeKey — 冻结键：模型 + 工具调用格式 + 提示正文版本。
+// 三者任一变化都必须重建（模型切换 / edge-node 换模板 / 本版注入工作流宪法）。
+func promptFreezeKey(model, fmtTag string) string {
+	return model + "|" + fmtTag + "|" + PromptRev
+}
+
 // SessionSystemPrompt — 取会话系统提示：首次构建即落库，同会话后续轮原样复用（字节稳定）
 // model 变化 → 自动重建（并把新提示写回）。
 func (s *ChatStore) SessionSystemPrompt(sessionID, base, model string, rt *ToolRuntime) string {
@@ -132,13 +146,13 @@ func (s *ChatStore) SessionSystemPrompt(sessionID, base, model string, rt *ToolR
 		}
 	}
 	if sessionID != "" {
-		if p, _, m := s.frozenPrompt(sessionID); p != "" && m == model+"|"+fmtTag {
+		if p, _, m := s.frozenPrompt(sessionID); p != "" && m == promptFreezeKey(model, fmtTag) {
 			return p
 		}
 	}
 	p := BuildTieredSystemPrompt(base, model, sessionID, rt)
 	if sessionID != "" {
-		if err := s.saveFrozenPrompt(sessionID, p, model+"|"+fmtTag); err != nil {
+		if err := s.saveFrozenPrompt(sessionID, p, promptFreezeKey(model, fmtTag)); err != nil {
 			log.Printf("⚠️ failed to persist frozen system prompt (session %s): %v", sessionID, err)
 		}
 	}
@@ -151,13 +165,13 @@ func (s *ChatStore) SessionSystemPromptNoTools(sessionID, base, model string) st
 	//   若冻结的是带工具面的提示（建会话时冻的），必须**重建覆盖** —— 直接复用等于什么都没改
 	//   （实测：无工具会话的提示里 <tools> 仍在，长度与带工具会话逐字节相同）。
 	if sessionID != "" {
-		if p, _, m := s.frozenPrompt(sessionID); p != "" && m == model && !strings.Contains(p, "<tools>") {
+		if p, _, m := s.frozenPrompt(sessionID); p != "" && m == promptFreezeKey(model, "") && !strings.Contains(p, "<tools>") {
 			return p
 		}
 	}
 	p := BuildTieredSystemPromptNoTools(base, model, sessionID)
 	if sessionID != "" {
-		if err := s.saveFrozenPrompt(sessionID, p, model); err != nil {
+		if err := s.saveFrozenPrompt(sessionID, p, promptFreezeKey(model, "")); err != nil {
 			log.Printf("⚠️ failed to persist frozen system prompt (session %s): %v", sessionID, err)
 		}
 	}

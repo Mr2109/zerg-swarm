@@ -31,7 +31,7 @@ func TestChatShowLongBodyClipsWithFullHint(t *testing.T) {
 	if !strings.HasPrefix(got, string([]rune(body)[:chatShowBodyClipRunes])) {
 		t.Fatalf("截断点之前的正文被改了（应是原文前 %d 字符）：%q", chatShowBodyClipRunes, got[:40])
 	}
-	wantHint := "zerg chat show " + f.sid + " --limit 2 --full"
+	wantHint := "zerg chat show " + f.sid + " --full"
 	if !strings.Contains(got, wantHint) {
 		t.Fatalf("截断处没有可照抄的看全命令 %q：...%q", wantHint, got[len(got)-140:])
 	}

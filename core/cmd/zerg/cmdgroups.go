@@ -56,8 +56,8 @@ const (
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
 	cmdGroupsFrozenFamilies = 68
-	cmdGroupsFrozenGroups   = 176
-	cmdGroupsFrozenCommands = 360
+	cmdGroupsFrozenGroups   = 177
+	cmdGroupsFrozenCommands = 361
 )
 
 // cmdGroup —— 一条功能组。
@@ -69,7 +69,7 @@ type cmdGroup struct {
 	Member []string // 成员命令（空格分隔的全路径 · 每条命令在**全表**里只许出现一次）
 }
 
-// cmdGroupTable —— 唯一真源：68 族 → 176 组 → 360 条命令。
+// cmdGroupTable —— 唯一真源：68 族 → 177 组 → 361 条命令。
 var cmdGroupTable = []cmdGroup{
 	{ID: "agent.obs", Family: "agent", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"agent ls", "agent show", "agent models", "agent logs", "agent engines", "agent slots"}},
 	{ID: "agent.probe", Family: "agent", Title: "连通性探测", Tier: "ro", Member: []string{"agent ping", "agent probe"}},
@@ -197,6 +197,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "patch.other", Family: "patch", Title: "造补丁件", Tier: "ro", Member: []string{"patch build"}},
 	{ID: "plan.root", Family: "plan", Title: "算计划意图件", Tier: "D2", Member: []string{"plan"}},
 	{ID: "plan.ver", Family: "plan", Title: "意图件校验", Tier: "ro", Member: []string{"plan check"}},
+	{ID: "plan.run", Family: "plan", Title: "执行已批计划", Tier: "D2", Member: []string{"plan run"}},
 	{ID: "plugin.obs", Family: "plugin", Title: "查看与列举", Tier: "ro", Member: []string{"plugin ls"}},
 	{ID: "port.obs", Family: "port", Title: "查看与列举", Tier: "ro", Member: []string{"port ls"}},
 	{ID: "propose.obs", Family: "propose", Title: "查看与列举", Tier: "ro", Member: []string{"propose ls"}},

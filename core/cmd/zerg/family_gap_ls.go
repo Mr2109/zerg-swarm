@@ -10,7 +10,11 @@
 //	① **首行无条件给汇总**：`账内 N 条 · 命中 M 条（本次显示前 K 条）` —— 汇总必须在第一行，
 //	   任何人面输出（表格 / 计数 / 分布）都先出它；`--all` 也吃一页硬顶 ⇒ 不再吐 1.3MB。
 //	② `--count-only`：只回汇总那一行（人面一行业；`--json` ⇒ `{total,matched,shown}`）。
-//	③ `--summary`：按状态 / 归类桶给分布计数（不列条目；`--json` ⇒ 带 `by_state` / `by_kind`）。
+//	③ `--summary`：按状态 / 归类桶给**真分布**（不列条目；`--json` ⇒ 带 `by_state` / `by_kind`）——
+//	   ★ 分布算的是**账**（隐式全集；显式 `--state` 才收窄），不是「缺省未闭视图」：未闭 0 条时旧版
+//	   把它压成 0 命中 ⇒ 人面「按状态：无」＋ 退码 1（分状态计数等于没有）。现版三格
+//	   `仍缺/已解/不做` **零也印**（那三个零值正是最常问的答案），其余状态非零才出。
+//	   ★ 退码：读数档**不查条目** ⇒ 账读得到即 0（`仍缺 0` 是成立的答案）；账读不到仍 8。
 //
 // 口径（与既有面**同源**，不另算一遍）：
 //
@@ -103,6 +107,25 @@ func (d gapLsDist) human() string {
 	return strings.Join(parts, " · ")
 }
 
+// gapLsStateMustShow —— 状态分布里**恒出**的三格（0 也印）：这三格就是这张账最常被问的三个答案
+// （还欠多少 / 已了结多少 / 决定不做多少）。「按状态：无」那种一行什么都不说 = 分布没给出来。
+var gapLsStateMustShow = []string{"仍缺", "已解", "不做"}
+
+// humanState —— 状态分布的人面：闭集序逐格，`gapLsStateMustShow` 三格**零也出**，其余状态只在
+// 非零时出（现有的已派/已立项/回归不会因为这一改被藏掉）。
+func (d gapLsDist) humanState() string {
+	parts := make([]string, 0, len(d.order))
+	for _, k := range d.order {
+		if n := d.count[k]; n > 0 || gapIn(gapLsStateMustShow, k) {
+			parts = append(parts, fmt.Sprintf("%s %d", k, n))
+		}
+	}
+	if len(parts) == 0 {
+		return "无"
+	}
+	return strings.Join(parts, " · ")
+}
+
 // jsonObj —— 机器面：**全部闭集键**都出（零也给）⇒ 读方不必猜「缺键 = 0 还是没这一维」。
 func (d gapLsDist) jsonObj() map[string]int {
 	m := make(map[string]int, len(d.order))
@@ -154,7 +177,7 @@ func gapLsEmitSummary(inv *invocation, stdout io.Writer, t gapLsTally, recs []ga
 		}
 	}
 	fmt.Fprintln(stdout, gapLsTallyLine(t, gapLsModeSummary, false))
-	fmt.Fprintf(stdout, "  按状态：%s\n", byState.human())
+	fmt.Fprintf(stdout, "  按状态：%s\n", byState.humanState())
 	fmt.Fprintf(stdout, "  按归类桶：%s\n", byKind.human())
 }
 

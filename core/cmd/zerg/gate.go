@@ -141,6 +141,12 @@ func gateRootOverride(args []string) string {
 }
 
 func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
+	// ★ T30（2026-11-06）：子集跑（`--step`/`--only`/`--last`）的**结尾声明**。
+	//   本变量只在 `run` 分支里被赋成非 nil（= 本次真是子集跑）；预置 nil ⇒ 整档跑
+	//   （`ls`/`show`/`self-test` 一族与无筛选的 `run`）一个字节都不多打（✗ 限定语当常量）。
+	//   实现在 `gate_run_subset.go`（判据 `gateRunSubsetFlag` 与 `meta.partial` 同源）。
+	var runSubsetLine func()
+	runSubsetName := ""
 	root := repoRoot()
 	if root == "" {
 		fmt.Fprintf(stderr, "%s: 解析不到仓根 —— 门禁直通需要仓根（找 core/internal/version/version.go 失败）\n", progName)
@@ -330,9 +336,19 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 		if gateRunWantsMixedNotice(tail) {
 			gateRunStepNotice(stdout)
 		}
+		// ★ T30（缺口 P78 · 2026-11-06）：**子集跑**（`--step`/`--only`/`--last`）⇒ 脚本报告之后
+		//   必打一行「本趟只跑了 N / M 步（局部）· 不代表整档绿 · 整档请跑 `zerg gate run`」。
+		//   判据与 `--json` 的 `meta.partial` 同源（`gate_run_subset.go`）；无筛选 ⇒ `runSubsetLine`
+		//   恒 nil ⇒ 整档跑**一个字节都不多打**（✗ 把限定语当常量）。
+		runSubsetName = gateRunSubsetFlag(tail)
 		args = append(args, tail...)
 		// 指纹**在执行前**取：它就是这一趟门跑**看到**的那棵树。
 		runOutdirArg, runSince = gateRunOutdirArg(tail), time.Now()
+		if runSubsetName != "" {
+			// 闭包：计数要等脚本落完 `results.tsv` 才算得出来 ⇒ 只在**跑完之后**取（此时
+			// `runOutdirArg`/`runSince` 已是这一趟的真值）。
+			runSubsetLine = func() { gateRunSubsetNotice(stderr, root, runOutdirArg, runSince, tail) }
+		}
 		freshStage = gateStageOfRunTail(tail)
 		freshFP, freshHead, _ = worktreeFingerprint(root)
 	case "show":
@@ -424,7 +440,7 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			// 门新鲜度闸：跑完了（哪怕红/不给结论）也照样把**当时**的指纹落进那一趟的产物。
-			recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, freshStage, stderr)
+			recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, freshStage, runSubsetName != "", stderr)
 			// ★ 缺口 `GAP-20261005-46`：零命中 ⇒ 脚本那一行已印，这里**追加**候选与指路。
 			if showZeroHit {
 				gateShowZeroHitHint(stderr, showZeroDecls, showZeroName)
@@ -442,6 +458,9 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 			//   「没有退码」⇒ 这一格不是把码翻译成别的码，是把表外码收回表内（与 `main.go:74`
 			//   的 `os.Exit(exitInterrupted)` 同号同义 —— SIGINT/SIGTERM/SIGHUP 同一路）。
 			if code < 0 {
+				if runSubsetLine != nil {
+					runSubsetLine()
+				}
 				return exitInterrupted
 			}
 			// ★ 缺口 `GAP-20260928-152`（2026-10-23）：脚本的 `2`（**不给结论**）与命令面的 `2`
@@ -449,20 +468,33 @@ func cmdGate(inv *invocation, stdout, stderr io.Writer) int {
 			//   其余档不归：`gate show` 零命中时脚本退的 2 本来就是「名给错了」（用法错）。
 			switch action {
 			case "run", "self-test":
-				return gateScriptRC(code, stderr)
+				// ★ T30：子集跑的「局部」声明是**这一趟的最后一行**（红/不给结论也照样打 ——
+				//   正因为没全跑，红也不代表整档红）。
+				rc := gateScriptRC(code, stderr)
+				if runSubsetLine != nil {
+					runSubsetLine()
+				}
+				return rc
+			}
+			if runSubsetLine != nil {
+				runSubsetLine()
 			}
 			return code
 		}
 		fmt.Fprintf(stderr, "%s: 跑不动门禁脚本：%v\n", progName, err)
 		return exitFail
 	}
-	recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, freshStage, stderr)
+	recordRunFreshness(root, runOutdirArg, runSince, freshFP, freshHead, freshStage, runSubsetName != "", stderr)
 	if showZeroHit {
 		gateShowZeroHitHint(stderr, showZeroDecls, showZeroName)
 	}
 	// ★ 缺口 `GAP-20260929-22`：只读档 `gate ls` 的粘贴表（追加在脚本那份清单之后 · stderr）。
 	if lsPaste {
 		gateLsPasteFooter(stderr, lsBuf.String())
+	}
+	// ★ T30：子集跑结尾那行「局部 · 不代表整档绿」（整档跑不走到这里 —— `runSubsetLine` 为 nil）。
+	if runSubsetLine != nil {
+		runSubsetLine()
 	}
 	return exitOK
 }
@@ -495,7 +527,9 @@ func gateScriptRC(code int, stderr io.Writer) int {
 //
 // 认「这一趟」的办法两条：`--outdir` 显式给的 ⇒ 就用它；否则取 `<TMPDIR>` 下带 `results.tsv`
 // 且 mtime 落在本次执行窗口内的最新一份（防把**更旧**的一趟当这一趟 —— 同 `gateResultsFindLast` 那条口径）。
-func recordRunFreshness(root, outdirArg string, since time.Time, fp, head, stage string, stderr io.Writer) {
+// partial（T30）：本趟是不是**子集跑**（`--step`/`--only`/`--last`）—— 写进随件的 `partial` 格，
+// 供事后（不重跑）读「这一趟的绿覆盖了多少步」。
+func recordRunFreshness(root, outdirArg string, since time.Time, fp, head, stage string, partial bool, stderr io.Writer) {
 	if fp == "" {
 		return
 	}
@@ -520,7 +554,7 @@ func recordRunFreshness(root, outdirArg string, since time.Time, fp, head, stage
 		}
 		return
 	}
-	if err := writeGateFreshness(dir, root, fp, head, stage); err != nil {
+	if err := writeGateFreshness(dir, root, fp, head, stage, partial); err != nil {
 		fmt.Fprintf(stderr, "%s: ⚠ 门新鲜度闸：指纹随件落不下去（%v）⇒ 这一趟没记指纹（退码不变）\n", progName, err)
 	}
 	// ★ D12（T-PR-17）：全量趟**全绿才**覆盖写 `last-green.json` —— **红不覆盖**；

@@ -132,13 +132,73 @@ type planStep struct {
 	Why           string                `json:"why,omitempty"`
 }
 
+// planStepSnapshot —— 一步里的一格取证：落点 ＋ **计划生成那一刻它的 sha256**。
+//
+// 两个键名是与 `plan check` 共用的口径（`target` 供第 7 条覆盖判、`expect` 供第 13 条占位判），
+// 执行侧（plan_run.go）按 `target` 取路径、`expect` 取摘要 ⇒ 键名 ✗ 改名。
+type planStepSnapshot struct {
+	Target string `json:"target"`
+	Expect string `json:"expect"`
+}
+
 type planStepPreconditions struct {
-	Snapshot []string `json:"snapshot,omitempty"`
+	Snapshot []planStepSnapshot `json:"snapshot,omitempty"`
+}
+
+// planStepSnapPath —— 快照落点的**可读路径**：`kind:名字` 取冒号后那段（`core:core/x.go` ⇒
+// `core/x.go`；与执行侧 `planRunSnapPath` 同一口径）。
+func planStepSnapPath(t string) string {
+	t = strings.TrimSpace(t)
+	if _, tail, ok := strings.Cut(t, ":"); ok && strings.TrimSpace(tail) != "" {
+		return filepath.Clean(strings.TrimSpace(tail))
+	}
+	return filepath.Clean(t)
+}
+
+// planStepSnapshots —— 一步的取证格：逐 target **现读现算 sha256**（本单收口②）。
+//
+// 病：产侧只写 `ref/expect`、全树没有摘要生产者 ⇒ 正规签批件进 `plan run` 的陈旧检查
+// 必然撞上空快照（空快照 fail-closed ⇒ 四门永远过不去，人只剩「手抄 sha」一条路）。
+// 治法：落点逐项现算，**真值**写进 `expect`。算不出（件不存在 / 读不到）就**不写这一项** ——
+// 空着让 `plan check` 第 7 条当场判红（「快照没覆盖落点」），✗ 写占位符糊过去
+// （`expect: "TODO"` 那种写法机检绿、真判陈旧必假）。
+func planStepSnapshots(targets []string) []planStepSnapshot {
+	out := make([]planStepSnapshot, 0, len(targets))
+	for _, t := range targets {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		b, err := os.ReadFile(planStepSnapPath(t))
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(b)
+		out = append(out, planStepSnapshot{Target: t, Expect: hex.EncodeToString(sum[:])})
+	}
+	return out
+}
+
+// planStepSnapGaps —— 有 targets 却**没取到证**的那些落点（人面点名用；判红归 plan check 第 7 条）。
+func planStepSnapGaps(steps []planStep) []string {
+	var out []string
+	for i, s := range steps {
+		have := map[string]bool{}
+		for _, sn := range s.Preconditions.Snapshot {
+			have[sn.Target] = true
+		}
+		for _, t := range s.Targets {
+			if t = strings.TrimSpace(t); t != "" && !have[t] {
+				out = append(out, fmt.Sprintf("第 %d 步落点 %q 算不出 sha256（件不存在 / 读不到）", i+1, t))
+			}
+		}
+	}
+	return out
 }
 
 // planStepsOf —— `plan --out` 产出的那一步。抽成函数：**产侧与测试共用同一条路**
 // （✗ 测试里另抄一份 —— 抄的那份漂了也测不出）。四条硬要求一次配齐：
-// targets ≥1 · rollback 非空 · expect_rc ∈ 主表闭集 · snapshot 覆盖全部 targets。
+// targets ≥1 · rollback 非空 · expect_rc ∈ 主表闭集 · snapshot 覆盖全部 targets（带**真 sha256**）。
 func planStepsOf(family, action, name, kind string, rb planRollback) []planStep {
 	t := kind + ":" + name
 	return []planStep{{
@@ -148,7 +208,7 @@ func planStepsOf(family, action, name, kind string, rb planRollback) []planStep 
 		Targets:       []string{t},
 		Rollback:      rb,
 		ExpectRC:      0,
-		Preconditions: planStepPreconditions{Snapshot: []string{t}},
+		Preconditions: planStepPreconditions{Snapshot: planStepSnapshots([]string{t})},
 		Why:           "执行侧按本步对账落点与退点（plan check 十一条同一件形）",
 	}}
 }
@@ -794,6 +854,12 @@ func cmdPlan(inv *invocation, stdout, stderr io.Writer) int {
 	// 写步按 check 的四条硬要求配：targets（≥1）· rollback（非空）· expect_rc（∈ 主表闭集）·
 	// preconditions.snapshot 覆盖全部 targets。
 	doc.Steps = planStepsOf(family, action, name, kind, doc.Rollback)
+	// ★ 产侧收口（本单②）：快照里是**现算的真 sha256**（见 planStepSnapshots）。算不出的落点不写 ⇒
+	// 该步判红（`plan check` 第 7 条「快照没覆盖落点」）；这里先把「哪一步为什么红」说在人面 ——
+	// ✗ 让一件该红的计划静悄悄落盘、等执行侧才撞上。
+	for _, w := range planStepSnapGaps(doc.Steps) {
+		fmt.Fprintf(stderr, "%s: ⚠ %s ⇒ 该步快照留空，`%s plan check` 第 7 条会判红（先让落点存在再出计划）\n", progName, w, progName)
+	}
 	env := planEnvelope{
 		Schema: contractSchema,
 		Kind:   "Plan",

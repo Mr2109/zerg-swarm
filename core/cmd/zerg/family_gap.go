@@ -2030,7 +2030,37 @@ func gapReadonlySelfReport(stderr io.Writer) {
 	fmt.Fprintf(stderr, "%s: 只读 · 真账 sha16 %s 未变\n", progName, fmt.Sprintf("%x", sum[:])[:16])
 }
 
+// cmdGapLs —— `--out <件>` 外壳（task-1793899372646745000 · 三族试点）。
+//
+//	不给 `--out` ⇒ **直通** `gapLsRun(stdout)`：旧路径一个字节都不经外壳（旧行为逐字节不变）；
+//	给了 ⇒ 正文（汇总行 + 表头 + 逐条 + 尾注）**逐字节**落盘，stdout 只回一行回执。
+//
+// ★ `--out` 的值在**这里**读（✗ 不在共用助手里读）—— 面⑤ 的可达闭包只认本命令自己的读点。
 func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
+	return outEmitRun(inv, stdout, stderr, strings.TrimSpace(inv.flagVal("--out")),
+		func(w io.Writer) int { return gapLsRun(inv, w, stderr) })
+}
+
+func gapLsRun(inv *invocation, stdout, stderr io.Writer) int {
+	// ★ 本单追加（P93 同族 · 2026-11-06）：`--by` 是**全族共用**的取值旗标（`dev proposal` / `gap add`
+	//   在用），而 `gap ls` 从没声明过它 ⇒ `zerg gap ls --by state` 被解析层收进 kv 后**没人读**，
+	//   一路走到表格档零命中 ⇒ rc=1「命中 0 条」—— 既不分组、也不报「未知旗标」，与 P93 同一类
+	//   （静默吞 + 假零命中）。治法照 `family_model_record.go:modelRecordRejectForeign` 的既有形状：
+	//   **实现件入口精确点名**，✗ 不在 dispatch 面铺开（`--by` 对 `dev proposal`/`gap add` 是合法旗标）。
+	//   ★ 选「拒收」不选「实现 `--by state`」：按状态的真分组**已经有 `--summary` 这张脸**（三格恒出），
+	//   再造一个同义旗标 = 一条语义两张脸；且 `--by` 的自然外延（unit/kind/prio…）无一处有声明 ⇒
+	//   语义只能靠猜 —— 猜出来的分组面就是下一个「静默吞」。
+	//   ★ 位置在**任何盘面动作之前**（真源缺件时也给 2 而不是 8：用法错先于读盘）。
+	if inv.hasFlag("--by") {
+		// ★ detail 用**已登记**的 `flag_not_for_command`（与 `family_model_record.go:modelRecordRejectForeign`
+		//   同一枚 · 语义就是「这枚旗标不归本命令」）—— ✗ 另造 `unknown_flag`：那是给读数表加新格子，
+		//   而 detail 面是**登记式棘轮**（新增一枚就要动 baseline，且会与「同一件事」的既有码分家）。
+		inv.setErr("usage", "flag_not_for_command", "这枚旗标不归本命令")
+		fmt.Fprintf(stderr, "%s: 未知旗标 \"--by\"（本命令可用：--summary/--all/--state/--unit/--kind/--prio/--impact/--module/--grep/--limit/--out/--json …）\n", progName)
+		fmt.Fprintf(stderr, "  按状态分布 : `%s gap ls --summary`（仍缺 / 已解 / 不做 三格恒出 · 账读得到即 rc=0）\n", progName)
+		fmt.Fprintf(stderr, "  全量       : `%s gap ls --all`（缺省只看未闭）\n", progName)
+		return exitUsage
+	}
 	// ⓪ 只读借用档（缺口 `GAP-20260929-41` ②）：取值校验（错值 ⇒ 2）+ 自报一行（stderr）。
 	if rc := gapBorrowUsageRefusal(inv, stderr); rc != exitOK {
 		return rc
@@ -2086,9 +2116,12 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 	//   为什么改缺省：主账 99.7% 是已闭/不做 —— 缺省全量吐一千多行，「还剩什么没解」这件事每次都要
 	//   人/模型在噪声里捞。`--state` 已在上面按闭集校验过；这里只在**没给 `--state`** 时补缺省范围
 	//   （给了就照用户给的，一个字节不动）。
+	// ★ `--summary` 真分布（2026-11-06）：它是**账的分布**，不是「未闭视图的分布」—— 缺省未闭档会把它
+	//   压成 0 命中（人面「按状态：无」＋ 退码 1 ⇒ 分状态计数等于没有）。⇒ 这一档不吃缺省未闭收窄
+	//   （等价隐式 `--all`；显式 `--state` 照旧收窄，一个字节不动）。
 	wantStates := inv.flagVals("--state")
 	defaultOpen := false
-	if len(wantStates) == 0 && !inv.all {
+	if len(wantStates) == 0 && !inv.all && !summaryOnly {
 		wantStates = gapOpenStates
 		defaultOpen = true
 	}
@@ -2404,13 +2437,11 @@ func cmdGapLs(inv *invocation, stdout, stderr io.Writer) int {
 				gapLsSnapSHA16, gapLsReadbackSHA16)
 		}
 		inv.changed = boolPtr(false)
-		if total == 0 {
-			if !inv.jsonGiven {
-				inv.setErr("failed", "no_match", "零命中")
-			}
-			fmt.Fprintf(stderr, "零命中：账内 %d 条 · 与筛选条件相符 0 条（退码 1 —— 「没有」不是「失败」，也不是绿）\n", led.totalN())
-			gapReadonlySelfReport(stderr)
-			return exitFail
+		// ★ 退码语义（`--summary` 真分布 · 2026-11-06）：两条读数档**不查条目** ⇒ 账读得到就是答案，
+		//   `仍缺 0` 恰恰是最想看到的那一格，不算「零命中失败」。
+		//   ⇒ 账读得到 ⇒ rc=0（含账内 0 条 / 筛选后 0 条）；账读不到走上面两条 8 的分支（fail-closed 不动）。
+		if total == 0 && !inv.jsonGiven {
+			fmt.Fprintf(stderr, "账内 %d 条 · 与筛选条件相符 0 条（读数档：账读得到 ⇒ 退码 0；0 是数，不是失败）\n", led.totalN())
 		}
 		gapReadonlySelfReport(stderr)
 		return exitOK

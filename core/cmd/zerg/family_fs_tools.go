@@ -823,7 +823,7 @@ func fsWriteAppendAudit(path string, l fsWriteAuditLine) error {
 	return f.Sync()
 }
 
-// cmdFSWrite —— `zerg fs write <件> [--content <文本> | --content-stdin | --replace <补丁件>] [--append]
+// cmdFSWrite —— `zerg fs write <件> [--content <文本> | --content-stdin | --replace <补丁件> [--at <件:行>]] [--append]
 // [--by <谁>] [--json <字段>] [--dry-run | --yes]`：**D2 写面**（照 `script inventory sync` 那一套）。
 //
 // 三段式（与 `script inventory sync` 逐条同形）：
@@ -1115,7 +1115,7 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	if len(inv.args) != 1 {
 		inv.setErr("usage", "bad_arity", "`fs write` 只收一个件路径")
 		fmt.Fprintf(stderr, "%s: `fs write` 只收**一个**件路径（收到 %d 枚）⇒ 退码 2\n", progName, len(inv.args))
-		fmt.Fprintf(stderr, "用法：%s fs write <件> [--content <文本> | --content-stdin | --replace <补丁件>] [--append] [--by <谁>] [--allow-sibling-repo <名>] [--dry-run | --yes]\n", progName)
+		fmt.Fprintf(stderr, "用法：%s fs write <件> [--content <文本> | --content-stdin | --replace <补丁件> [--at <件:行>]] [--append] [--by <谁>] [--allow-sibling-repo <名>] [--dry-run | --yes]\n", progName)
 		return exitUsage
 	}
 	contentGiven := inv.hasFlag("--content")
@@ -1123,6 +1123,24 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ 2026-11-04：`--content-file <仓外件>` = 第三种「整件写」来源（对话面给不了 stdin、--content 只能单行）
 	cfGiven := inv.hasFlag("--content-file")
 	replaceGiven := inv.hasFlag("--replace")
+	// ★ T26：`--at <件:行>`（可重复 · 按补丁格顺序一一对应）= `--replace` 的**定点行**档：
+	//   给了它的那一格只改那一行（行号越界 / 该行内容与 `old` 不符 ⇒ rc=2 逐格点名）；
+	//   不给 ⇒ 一位不动走原判据（`old` 在整件里恰好命中 1 次）。
+	//   为什么需要它：两处**逐字相同**的行，`old` 加多长都是两处都中 ⇒ 「加长上下文」无解。
+	var atVals []string
+	for _, v := range inv.flagVals("--at") {
+		atVals = append(atVals, strings.TrimSpace(v))
+	}
+	if len(atVals) > 0 && !replaceGiven {
+		inv.setErr("usage", "at_without_replace", "`--at` 只与 `--replace` 同用")
+		fmt.Fprintf(stderr, "%s: ★ **拒执** —— `--at <件:行>` 只给 `--replace <补丁件>` 用（整件写没有「哪一格」可点）⇒ 退码 2\n", progName)
+		return exitUsage
+	}
+	if len(atVals) > 0 && inv.hasFlag("--create") {
+		inv.setErr("usage", "at_with_create", "`--at` 与 `--create` 互斥（新件没有行号可点）")
+		fmt.Fprintf(stderr, "%s: ★ **拒执** —— `--at`（点既有件的一行）与 `--create`（新建件）互斥 ⇒ 退码 2\n", progName)
+		return exitUsage
+	}
 	// ★ GAP-20261018-09（2026-10-18）：`--replace <补丁件>` = **第三种内容来源**（定点替换）。
 	//
 	// 病灶（对话里真撞 · 已亲核）：`fs write` 是**整件覆盖** ⇒ 改一行必须先拿到全文；而读面有两层截断
@@ -1294,7 +1312,8 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			replaceNote = replSpec
 		} else {
 			// ★ D28：带上目标件的显示路径 ⇒ 多命中时判词能逐条给 `<件>:<行>`。
-			replaced, rerr := applyReplacementsLabel(before, replPath, rel)
+			// ★ T26：`--at` 按格顺序传进去 ⇒ 给的格只改那一行。
+			replaced, rerr := applyReplacementsAt(before, replPath, rel, atVals)
 			if rerr != nil {
 				inv.setErr("usage", "replace_failed", rerr.Error())
 				fmt.Fprintf(stderr, "%s: 定点替换**拒执**：%v\n", progName, rerr)

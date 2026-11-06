@@ -238,6 +238,16 @@ func (g *Gateway) routeToPinned(model, machine, source, missingMode string, requ
 	//   evAbsent（心跳里根本没这个模型）        ⇒ 默认 fail-closed；显式 fallback 且有驻留 ⇒ 回落
 	//   evUnknown（没心跳快照，判不了）         ⇒ 放行（不拿"不知道"当"没有"，旧行为）
 	ev, why := modelEvidenceOf(g.snapshotFor(machine), canon, cand.File)
+	// ★ 2026-11-06（子端已 ready、主控账未刷新 ⇒ chat 503）：心跳账最多滞后一个周期（5s），
+	//   而 `model start` 只把 /load 转给子端就回 200（不改 store）。判据不足（declared/absent）时
+	//   按需回源一次子端 /eggs —— 它说在服务就以它为准；说没有/探测失败 ⇒ 维持下面原来的 fail-closed。
+	if ev != evResident {
+		if st, live := g.liveResidentState(canon, machine); live {
+			log.Printf("📡 route_pin: model=%s pin=%s 心跳账未刷新（%s：%s）⇒ 按需回源 /eggs 实测 state=%s（按驻留放行）",
+				canon, machine, ev, why, st)
+			ev, why = evResident, fmt.Sprintf("子端 /eggs 实测 state=%s（心跳账尚未刷新）", st)
+		}
+	}
 	warmHost, warmWhy := g.warmCandidateFor(canon, machine)
 	switch ev {
 	case evAbsent:

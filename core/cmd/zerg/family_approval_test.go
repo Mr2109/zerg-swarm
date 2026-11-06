@@ -12,6 +12,7 @@ package main
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -54,8 +55,9 @@ type approvalFixture struct {
 	fpr      string
 }
 
-// approvalSetup —— 环境隔离（状态目录/公钥件/名单）+ 假 runner + 一枚落盘的意图件。
-func approvalSetup(t *testing.T) approvalFixture {
+// approvalSignEnv —— 只做「环境隔离（状态目录 / 公钥件 / 名单）+ 一枚测试密钥 + 真 ed25519 的
+// 假 runner」那一段：给**件已在盘上**的用例用（建件归调用方）。交回 (状态目录, 签名者指纹)。
+func approvalSignEnv(t *testing.T) (string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("ZERG_STATE_DIR", dir)
@@ -98,6 +100,13 @@ func approvalSetup(t *testing.T) approvalFixture {
 		})
 	}
 
+	return dir, fpr
+}
+
+// approvalSetup —— 环境隔离 + 假 runner + 一枚落盘的意图件（先签后验的用例都用它）。
+func approvalSetup(t *testing.T) approvalFixture {
+	t.Helper()
+	dir, fpr := approvalSignEnv(t)
 	env := approvalTestPlan("core/x.go")
 	planPath := filepath.Join(dir, env.Items[0].PlanID+".json")
 	if err := os.WriteFile(planPath, append(planCanonical(env), '\n'), 0o644); err != nil {
@@ -168,9 +177,16 @@ func TestApprovalSignVerifyRoundTrip(t *testing.T) {
 	if canon := planCanonical(env); string(raw) != string(canon)+"\n" {
 		t.Fatalf("回写后不是规范字节（`apply` 的 L1 对拍会红）")
 	}
-	// 摘要口径证明：plan_sha256 剥了批块 ⇒ 回写不动它。
-	if dg, err := approvalSubjectDigest(env); err != nil || strings.Contains(dg, " ") {
+	// 摘要口径证明：plan_sha256 是**件体字节**（剥批块）⇒ 回写只换批块那一格，剥出来仍是同一串。
+	body, err := approvalStripApproval(raw, false)
+	if err != nil {
+		t.Fatalf("件体字节剥不掉批块：%v", err)
+	}
+	if dg, err := approvalFileDigest(raw, false); err != nil || len(dg) != 64 {
 		t.Fatalf("plan_sha256 算不出：%v", err)
+	}
+	if len(body) == 0 {
+		t.Fatalf("剥完批块件体是空的 ⇒ 摘要没覆盖件体")
 	}
 	blkJSON, _ := json.Marshal(blk)
 	t.Logf("回写后的 approval 块：%s", blkJSON)
@@ -295,5 +311,59 @@ func TestApprovalSignRefusedInEggSession(t *testing.T) {
 	}
 	if string(before) != string(after) {
 		t.Fatalf("拒执却改了件（一个字节都不该动）")
+	}
+}
+
+// ⑥ 回写只动批块（本单①· 回写不剥字段）：签后件里**除 `approval` 那一格外逐字节不动**。
+//
+// 夹具里特意种了两样「重编码一回写就没了 / 就漂了」的东西：一个**未知字段** `x_note`
+// 与一处手写换行缩进。旧实现（包封形 `planCanonical(env)`、顶层件形 `map + MarshalIndent`）
+// 两条都必失败；新实现（字节定点替换）两条都原样留着。
+func TestApprovalWriteBackKeepsEveryOtherByte(t *testing.T) {
+	fx := approvalSetup(t)
+	raw0, err := os.ReadFile(fx.planPath)
+	if err != nil {
+		t.Fatalf("读件失败：%v", err)
+	}
+	seed := strings.Replace(string(raw0), `"status":"proposed"`,
+		"\"status\":\"proposed\",\n  \"x_note\": \"人写的备注：别丢\"", 1)
+	if seed == string(raw0) {
+		t.Fatalf("夹具没种进去（件里找不到 status 那一格）：%s", raw0)
+	}
+	if err := os.WriteFile(fx.planPath, []byte(seed), 0o644); err != nil {
+		t.Fatalf("改件失败：%v", err)
+	}
+
+	bodyBefore, err := approvalStripApproval([]byte(seed), false)
+	if err != nil {
+		t.Fatalf("剥批块失败（签前）：%v", err)
+	}
+	sigPath, err := approvalSignPlan(fx.planPath, "human:t29")
+	if err != nil {
+		t.Fatalf("签失败：%v（detail=%s）", err, approvalDetailOf(t, err))
+	}
+	raw1, err := os.ReadFile(fx.planPath)
+	if err != nil {
+		t.Fatalf("读回写后的件失败：%v", err)
+	}
+	bodyAfter, err := approvalStripApproval(raw1, false)
+	if err != nil {
+		t.Fatalf("剥批块失败（签后）：%v", err)
+	}
+
+	sumB, sumA := sha256.Sum256(bodyBefore), sha256.Sum256(bodyAfter)
+	t.Logf("件体字节 sha（回写前 · 除批块）=%x", sumB)
+	t.Logf("件体字节 sha（回写后 · 除批块）=%x", sumA)
+	if sumB != sumA {
+		t.Fatalf("回写动了批块以外的字节：%x ⇒ %x", sumB, sumA)
+	}
+	if !strings.Contains(string(raw1), `"x_note": "人写的备注：别丢"`) {
+		t.Fatalf("未知字段被回写剥掉了：%s", raw1)
+	}
+	if !strings.Contains(string(raw1), "\n  \"x_note\"") {
+		t.Fatalf("手写缩进被回写规整掉了（重编码漂移）：%s", raw1)
+	}
+	if err := approvalVerifyPlan(fx.planPath, sigPath); err != nil {
+		t.Fatalf("回写后验不过（剥出来的字节与签前不是同一串）：%v", err)
 	}
 }

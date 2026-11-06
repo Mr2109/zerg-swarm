@@ -32,9 +32,25 @@ func cmdtable_plan() []*command {
 			arity:    arityAny,
 			args:     []string{"件（意图件路径 · 仓根相对或绝对）"},
 			fields:   []string{"step", "field", "expect", "got", "verdict"},
+			examples: []string{"zerg plan check /tmp/demo-plan.json"},
 			endpoint: "",
 			opened:   true,
 			run:      cmdPlanCheck,
+		},
+		{
+			path:    []string{"plan", "run"},
+			kind:    "PlanRun",
+			summary: "执行一份已签意图件（七段流水线：机检 → 验签 → 陈旧 → 消费 → 执行 → 自检 → 回执）：四门任一不过 ⇒ 一步不跑、退 2；动手之后对不上 ⇒ 退 1（跑起来了，但没照计划落）· `--dry-run` 只判四门（不跑步、不消费签名、不落回执）· 缺 `--yes` ⇒ 不执行",
+			usage:   "zerg plan run <计划件> [--sig <批件>] [--json <字段>] [--dry-run | --yes]",
+			arity:   arityAny,
+			args:    []string{"计划件（意图件路径 · 仓根相对或绝对）"},
+			fields:  []string{"plan_id", "plan_path", "sig_path", "mode", "status", "rc", "output"},
+			// 副作用面取「不确定」：逐步执行的是计划件里写死的 `cmd`（参数决定落到仓内 / 仓外 / 远端），
+			// 本命令自己不另写一件 —— 照同族 `fs run` 的同一格口径（缺 `--yes` fail-closed）。
+			danger:   &dangerSpec{dangerD2, "（计划件 · 逐步的 `cmd`）", "按已签计划逐步起 `/bin/sh -c`（每步 rc 与 `expect_rc` 不等即停；四门任一不过 ⇒ 一步不跑）· 回执与消费账落状态目录", "L1-T4b 执行段 · 同族先例 approve plan（D2）· fs run（执行面）", false, dangerScopeUnknown},
+			opened:   true,
+			endpoint: "",
+			run:      cmdPlanRun,
 		},
 	}
 }

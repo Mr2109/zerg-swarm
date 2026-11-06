@@ -204,3 +204,52 @@ func TestRoundBudget_HintDroppedOnEntry(t *testing.T) {
 		t.Fatalf("DropRoundBudgetWarnHints 应只剥 1 条预算提示（不碰强制交答案那条），实剥 %d", n)
 	}
 }
+
+// TestProgressGate_ThinkRoundsNotIdle — 纯思考轮（本轮零工具调用 ⇒ keys 空）**不记空转**：
+// 连续 8 轮 ObserveRound(nil, 0) 必须一直 (false, 0)（改前第 6 轮就判停滞、被强制收尾）；
+// 随后一轮新键仍是 (false, 0)；且已累计的 idle 不被纯思考轮清零（保留 idle）。
+func TestProgressGate_ThinkRoundsNotIdle(t *testing.T) {
+	g := newProgressGate()
+	seq := make([]int, 0, 8)
+	for i := 1; i <= 8; i++ {
+		stop, idle := g.ObserveRound(nil, 0)
+		seq = append(seq, idle)
+		if stop || idle != 0 {
+			t.Fatalf("第 %d 轮纯思考被记成空转：stop=%v idle=%d（序列 %v）", i, stop, idle, seq)
+		}
+	}
+	if stop, idle := g.ObserveRound([]string{"a"}, 0); stop || idle != 0 {
+		t.Fatalf("八轮纯思考后的新键轮：stop=%v idle=%d（want false/0 —— 新事实清零）", stop, idle)
+	}
+	// 旧键重复 ⇒ 记 1 轮空转；中间插纯思考轮不得把 idle 清零。
+	if stop, idle := g.ObserveRound([]string{"a"}, 0); stop || idle != 1 {
+		t.Fatalf("旧键重复应记 1 轮空转：stop=%v idle=%d", stop, idle)
+	}
+	for i := 0; i < 5; i++ {
+		g.ObserveRound(nil, 0)
+	}
+	if stop, idle := g.ObserveRound([]string{"a"}, 0); stop || idle != 2 {
+		t.Fatalf("5 轮纯思考后 idle 应保留 1（再重复旧键 ⇒ 2）：stop=%v idle=%d", stop, idle)
+	}
+}
+
+// TestProgressGate_OldKeyStillStops — 反向核：旧键连续重复仍必在第 NoProgressRoundLimit(6) 轮判停滞，
+// 写成功仍清零 —— 原有能力一格不许丢（否则补丁等于把空转判据整体关掉）。
+func TestProgressGate_OldKeyStillStops(t *testing.T) {
+	g := newProgressGate()
+	if stop, idle := g.ObserveRound([]string{"a"}, 0); stop || idle != 0 {
+		t.Fatalf("首见键应算进展：stop=%v idle=%d", stop, idle)
+	}
+	for i := 1; i <= NoProgressRoundLimit; i++ {
+		stop, idle := g.ObserveRound([]string{"a"}, 0)
+		if idle != i {
+			t.Fatalf("第 %d 次重复旧键 idle=%d（want %d）", i, idle, i)
+		}
+		if want := i >= NoProgressRoundLimit; stop != want {
+			t.Fatalf("第 %d 次重复旧键 stop=%v（want %v）—— 停滞判据丢了", i, stop, want)
+		}
+	}
+	if stop, idle := g.ObserveRound(nil, 1); stop || idle != 0 {
+		t.Fatalf("写成功应清零：stop=%v idle=%d", stop, idle)
+	}
+}

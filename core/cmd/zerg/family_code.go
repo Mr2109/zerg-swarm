@@ -467,12 +467,32 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		rowCap = n
 	}
+	// ★ 2026-11-06 · T19（缺口：蛋在 edge-node 上跑 `code find "context" --path .` 命中 2751 条、本页 200 条
+	//   就断，而页脚只说「要收窄」—— 既没有翻页入口、也没有排除测试件的口子 ⇒ 蛋只能拒交）。
+	//   `--offset <N>`：本页**起点**（0 起 · 默认 0 = 今天这一页）。与 `--limit` 配对成翻页：
+	//   `--limit 5 --offset 5` = 第 6–10 条（**与 `--limit 5` 不重叠**）；不给 ⇒ `offSkip == 0`
+	//   ⇒ 行集合/退码**逐字节**回到改前。
+	offSkip := 0
+	if off := strings.TrimSpace(inv.flagVal("--offset")); off != "" {
+		n, oerr := strconv.Atoi(off)
+		if oerr != nil || n < 0 {
+			inv.setErr("usage", "bad_offset", "--offset 非法")
+			fmt.Fprintf(stderr, "%s: --offset 必须是非负整数（本页起点 · 0 起 · 得到 %q）⇒ 退码 2\n", progName, off)
+			return exitUsage
+		}
+		offSkip = n
+	}
+	// ★ 2026-11-06 · T19：`--no-tests`（布尔 · 默认关）—— 排除 `_test.go`。
+	//   为什么不复用 `--glob`：那一枚是**包含**式（`filepath.Match` 对基名，`!*_test.go` 不是排除语法，
+	//   实测 0 件进面）⇒ 想「不要测试件」今天**无法表达**。这枚只加一条**同轴**的件级闸（AND），
+	//   不给 ⇒ 恒假 ⇒ 件面/命中/退码逐字节同改前。
+	noTests := inv.hasFlag("--no-tests")
 	// 本族只认自己那几枚旗标（`--path`/`--glob`/`--full`/`--limit`）。
 	// 解析器**收下来**、本命令**不消费**的（例：`--all` 是给 `build show`/`gap verify` 一族用的
 	// 全局布尔）过去被**静默吞** —— 同一个命令上因此并存两套命运（`--max` 会被点名退 2、
 	// `--all` 却一声不响），这正是缺口 `GAP-20260927-16`。现按 dispatch 那条「未知旗标 2」的
 	// **同一形状**归一：rc=2 + 逐字点名。判在扫之前 ⇒ 零副作用。
-	if bad := foreignFlag(inv, "--path", "--glob", "--pat", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout"); bad != "" {
+	if bad := foreignFlag(inv, "--path", "--glob", "--pat", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout", "--offset", "--no-tests"); bad != "" {
 		fmt.Fprintf(stderr, "%s: 未知旗标 %q\n", progName, bad)
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		return exitUsage
@@ -586,6 +606,8 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ 缺口 `GAP-20260927-250`（本枚）：已**列**进一页的命中数（上下文档里「一页行数」≠「命中数」，
 	//   截断自报必须以「命中」为分母）。默认档 `emittedMatches == len(rows)` ⇒ 与改前逐字节同。
 	emittedMatches := 0
+	// ★ T19：本跑**已越过** `--offset` 的命中数（不给 `--offset` 时恒 0 ⇒ 下面两支的 `continue` 永不触发）。
+	skippedMatches := 0
 	walkErr := filepath.Walk(base, func(p string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil // 读不动的子树跳过（只读面不许因为一件读不到就整命令失败）
@@ -615,6 +637,11 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 			if ok, _ := filepath.Match(glob, filepath.Base(p)); !ok {
 				return nil
 			}
+		}
+		// `--no-tests`（T19）：与上面各件级闸**同一条 AND 轴** —— 跳过 `_test.go`（不给 ⇒ 恒假）。
+		// 判在 `scanned++` 之前：`扫了 N 件` 这个读数**照实**排除它们（不虚报件数）。
+		if noTests && strings.HasSuffix(info.Name(), "_test.go") {
+			return nil
 		}
 		if info.Size() > codeFindMaxFileBytes {
 			skippedBig++
@@ -654,6 +681,11 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		if afterN == 0 && beforeN == 0 {
 			// 默认档：逐命中一行（**与改前逐字节相同** —— 只是行里多带了 `kind` 键，不被投影就不出）。
 			for _, i := range idxs {
+				// `--offset`：先前 `offSkip` 条命中**不列**（只在页脚报数），不占 `--limit` 的名额。
+				if skippedMatches < offSkip {
+					skippedMatches++
+					continue
+				}
 				if emittedMatches >= rowCap {
 					break
 				}
@@ -669,6 +701,12 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		lastEmit := -2
 		for _, i := range idxs {
+			// `--offset`（T19）：同一口径 —— 先用掉起点，再按 `--limit` 列窗（窗口去重状态不受影响：
+			// 被跳过的命中**一个字节都不输出**，`lastEmit` 仍是 -2）。
+			if skippedMatches < offSkip {
+				skippedMatches++
+				continue
+			}
 			if emittedMatches >= rowCap {
 				break
 			}
@@ -741,8 +779,16 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 			})
 		}
 		totalFiles := len(aggRows)
-		cut := totalFiles > rowCap
-		if cut {
+		// `--offset`（T19）：同一口径 —— 聚合面也按「件」翻页（先跳过起点，再截本页页长）。
+		cut := totalFiles > offSkip+rowCap
+		if offSkip > 0 {
+			if offSkip >= len(aggRows) {
+				aggRows = aggRows[:0]
+			} else {
+				aggRows = aggRows[offSkip:]
+			}
+		}
+		if len(aggRows) > rowCap {
 			aggRows = aggRows[:rowCap]
 		}
 		fmt.Fprintf(stderr, "%s: 扫了 %d 件 · 命中 %d 条", progName, scanned, hits)
@@ -764,7 +810,9 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		if hits == 0 {
 			return codeFindZeroHitRC(inv, stderr, skipped)
 		}
-		if cut {
+		// 页脚（T19）：`--offset > 0` 时即便**已到末条**也把「总命中/已显示/继续」给全（否则空页无解释）。
+		cutFoot := cut || offSkip > 0
+		if cutFoot {
 			inv.markTruncated()
 			inv.warnf("已裁 %d 个件（code find 一页 %d 个件 / 真命中 %d 个件）", totalFiles-len(aggRows), len(aggRows), totalFiles)
 			inv.metaAddJSON("truncated_detail", fmt.Sprintf(
@@ -778,10 +826,8 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 			markCodeFindCount(inv, aggRows, hits)
 		}
 		rcAgg := listCmd(inv, stdout, stderr, aggFields, aggRows)
-		if cut {
-			fmt.Fprintf(stderr,
-				"%s: ⚠ 本页只列前 %d 个件 · 真命中 %d 个件（已裁 %d 个件）—— **这不是全集**，别据此下「有/无」结论；要收窄：--path / --glob / --limit\n",
-				progName, len(aggRows), totalFiles, totalFiles-len(aggRows))
+		if cutFoot {
+			fmt.Fprintf(stderr, "%s\n", codeFindCutLine(inv, pats, offSkip, len(aggRows), totalFiles, rowCap, "个件"))
 		}
 		return rcAgg
 	}
@@ -791,7 +837,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	//   （缺口 `GAP-20260927-250`）。默认档 `emittedMatches == len(rows)` ⇒ 读数与改前逐字同。
 	cut := emittedMatches < hits
 	if cut {
-		fmt.Fprintf(stderr, "（本页只列前 %d 条 —— 收窄：--path / --glob / --limit）", emittedMatches)
+		fmt.Fprintf(stderr, "（本页只列前 %d 条 —— 收窄/翻页：--path / --glob / --limit / --offset）", emittedMatches)
 	}
 	if skippedBig > 0 {
 		fmt.Fprintf(stderr, " · 跳过 >%dMB 的件 %d 个", codeFindMaxFileBytes>>20, skippedBig)
@@ -826,6 +872,9 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
 			`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d}`,
 			emittedMatches, hits-emittedMatches, hits))
+		// ★ T19：机器面也给翻页入口（`meta.how_to_restore` —— 与 `chat show` 那一格**同一条** §3.3
+		//   口径：只在**真裁**时落键，一条照抄能跑的下一条命令）。
+		inv.metaAddJSON("how_to_restore", jstr(codeFindResumeCmd(inv, pats, offSkip+emittedMatches, rowCap)))
 	}
 	markCodeFindTruncated(inv, rows, cut)
 	markCodeFindFace(inv, rows)
@@ -833,10 +882,8 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	markCodeFindCount(inv, rows, hits)
 	rc := listCmd(inv, stdout, stderr, []string{"path", "line", "text"}, rows)
 	if cut {
-		// 人面末行：表格之后再钉一句 —— 「这一页不是全集」不许靠读者自己推。
-		fmt.Fprintf(stderr,
-			"%s: ⚠ 本页只列前 %d 条 · 真命中 %d 条（已裁 %d 条）—— **这不是全集**，别据此下「有/无」结论；要收窄：--path / --glob / --limit\n",
-			progName, emittedMatches, hits, hits-emittedMatches)
+		// 人面末行（T19）：表格之后再钉一句 —— 三件都要有，且**续查命令能直接照抄**。
+		fmt.Fprintf(stderr, "%s\n", codeFindCutLine(inv, pats, offSkip, emittedMatches, hits, rowCap, "条"))
 	}
 	return rc
 }
@@ -2760,4 +2807,83 @@ func devReadInlineCut(s string) string {
 		return s
 	}
 	return truncateDisplay(s, 200)
+}
+
+// codeFindShq —— 「继续：…」那句里一枚参数的单引号转义（✗ 不加引号会把正则里的 `|`/空格交给外壳拆分）。
+// 只做「照抄能跑」这一件事：安全字符（`[A-Za-z0-9._/:-]`，覆盖 `--path .` 这类最常见写法）原样给，
+// 其余整串套单引号；串内的单引号用反引号原生串表示（POSIX 唯一通吃）。
+func codeFindShq(v string) string {
+	safe := true
+	for _, r := range v {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == '.' || r == '_' || r == '/' || r == ':' || r == '-') {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+}
+
+// codeFindResumeCmd —— 截断时「下一条命令」的**唯一真源**（人面末行与机器面 `meta.how_to_restore` 同一份）。
+//
+// 病（T19 实测）：命中 2751 条、本页 200 条时页脚只说「要收窄：--path / --glob / --limit」——
+// 读者手里没有一个能直接跑的续查入口（`--limit` 只改页长、翻不到第二页）。
+// 口径：**原样带上这一跑的全部收窄轴**（正则 / `--pat` / `--path` / `--glob` / `--kind` /
+// `--after`/`--before` / `--no-tests` / `--tracked` / `--hidden` / `--include-runtime` / 聚合档 / `--full`）
+// —— 少带一枚，下一页就是**另一份答案**（换轴 = 换面，不是翻页）；页长沿用本跑真给的那一档；
+// 起点取「本页最后一条之后」。
+func codeFindResumeCmd(inv *invocation, pats []string, nextOffset, limit int) string {
+	args := []string{progName, "code", "find"}
+	if len(pats) > 0 {
+		args = append(args, codeFindShq(pats[0]))
+		for _, p := range pats[1:] {
+			args = append(args, "--pat", codeFindShq(p))
+		}
+	}
+	if v := strings.TrimSpace(inv.flagVal("--path")); v != "" {
+		args = append(args, "--path", codeFindShq(v))
+	}
+	if v := strings.TrimSpace(inv.flagVal("--glob")); v != "" {
+		args = append(args, "--glob", codeFindShq(v))
+	}
+	if v := strings.TrimSpace(inv.flagVal("--kind")); v != "" {
+		args = append(args, "--kind", v)
+	}
+	for _, f := range []string{"--after", "--before", "--timeout"} {
+		if v := strings.TrimSpace(inv.flagVal(f)); v != "" {
+			args = append(args, f, v)
+		}
+	}
+	for _, f := range []string{"--no-tests", "--tracked", "--hidden", "--include-runtime", "--files-only", "--count", "--full", "--ignore-case"} {
+		if inv.hasFlag(f) {
+			args = append(args, f)
+		}
+	}
+	args = append(args, "--limit", strconv.Itoa(limit), "--offset", strconv.Itoa(nextOffset))
+	return strings.Join(args, " ")
+}
+
+// codeFindCutLine —— 截断页脚那句（人面**唯一**出处 · 两个出口共用：逐条面 `条` / 聚合面 `个件`）。
+//
+// 三件事必须同时在这句里（T19 验收）：
+//
+//	① `总命中 N 条`  —— 全集真值（走完整棵树数出来的，不是本页长度）；
+//	② `已显示 …`     —— 未给 `--offset` 写「前 K 条」；给了就写「第 a–b 条」（否则「前 K 条」说反了）；
+//	③ `继续：<命令>` —— 照着敲就能拿到下一页；已到末条时明写「已到末条」，✗ 不给一条空转命令。
+func codeFindCutLine(inv *invocation, pats []string, offSkip, shown, total, limit int, unit string) string {
+	seen := offSkip + shown
+	shownTxt := fmt.Sprintf("前 %d %s", shown, unit)
+	if offSkip > 0 {
+		shownTxt = fmt.Sprintf("第 %d–%d %s", offSkip+1, seen, unit)
+	}
+	rest := fmt.Sprintf("本页外 %d %s", total-seen, unit)
+	resume := "已到末条 · 无下一页"
+	if seen < total {
+		resume = codeFindResumeCmd(inv, pats, seen, limit)
+	}
+	return fmt.Sprintf("%s: ⚠ 总命中 %d %s · 已显示%s · %s —— **这不是全集**，别据此下「有/无」结论 · 继续：%s",
+		progName, total, unit, shownTxt, rest, resume)
 }

@@ -1614,6 +1614,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（键名里含 `dryrun` 字样 ⇒ 进扫描面）。★ 照 `scripts/gates/precommit-gates.sh` / `real-gates.sh` 同款处置：登记 + `类` 写清「不是语义站点」，既不丢覆盖也不混淆。★ 若这两个键名将来改掉该字样 ⇒ 本行变幽灵，门⑩ 会红（台账不许挂在空气上）。"
     },
     {
+      "file": "core/cmd/zerg/gate_run_subset.go",
+      "类": "注释引用（非语义站点）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "现读全件唯一命中 = 第 40 行注释里点名同族函数 `gateRunWantsDryRun`（说明 `--` 之后的同名旗标不算本命令的筛选意图）；本件 `gateRunSubsetFlag` 只解析 `--step`/`--only`/`--last`，不解析 `--dry-run`、不 exec 子进程、不写盘 ⇒ 干跑行为零。`--dry-run` 档的真身在 `gate.go` 的 `gateRunWantsDryRun`（已登记）。",
+      "备注": "登记依据 = 门⑩ R1 未登记件（现读点名本件）。T41 收红补登记：本件是 gate 族子集筛选的拆件，只带一行注释引用 ⇒ 不是第五套语义。"
+    },
+    {
       "file": "core/cmd/zerg/gen_cli_reference.go",
       "类": "生成器 / 文档面：**字样引用**（不是干跑语义站点 —— `--dry-run` 在本件只作**危险动作「三态」列的锚正则** `^--dry-run(?: |·|$)`，以及嵌入 locale 模板 `gcrLJSON` 的**渲染散文**；本件 `--emit`/`--check` 两档都不驱动干跑）",
       "语义": "dryrun.v1",
@@ -1712,6 +1719,20 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现跑命中即红）：命中是**调用 argv / 对拍夹具串**，不是第五套语义 —— 同 `writer_lock_test.go` 先例。"
     },
     {
+      "file": "core/cmd/zerg/t38_out_pilot_test.go",
+      "类": "测试面（非语义站点）：`--dry-run` 只作 `gap add --verify-cmd` 的**被试 argv 字面**，本件从不执行它",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`t38GapSeed` 把 `zerg gap verify-one --dry-run --<段>` 当 repro-cmd 交给 `gap add --yes` 存账（只落账 · 不跑那条串），本件没有 exec 它的一行；其余用例跑 `gap ls --out <件>` 与 `--json`，落点全在 `t.TempDir()` 合成的 `ZERG_STATE_DIR` 里 ⇒ 真仓前后零写。",
+      "备注": "登记依据 = 门⑩ R1（现读命中 = `t38GapSeed` 第 57 行那一条 argv）。测试面 · 真站点是 `family_gap.go` 的 `gap add|verify`（已登记）⇒ 同一套 dryrun.v1，✗ 不另立。"
+    },
+    {
+      "file": "core/cmd/zerg/task_show_native_test.go",
+      "类": "测试面（非语义站点）：`--dry-run` 只作 `task show --json` 夹具里**账上原生格的字面样例**（`done_evidence.after.cmd`）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`taskShowNativeFixture` 里 `\"cmd\":\"zerg config reload --dry-run\"` 是被读出的证据字段样例，本件只断言 `task show --json` 把该格原样吐回（`/api/tasks` 由 `httptest` 假主控供给，`HOME` / `ZERG_STATE_DIR` 指向 `t.TempDir()`）⇒ 那条命令串一次都没被 exec，零子进程 · 零写盘。",
+      "备注": "登记依据 = 门⑩ R1（现读命中 = 第 19 行夹具串）。测试面 ⇒ 同一套 dryrun.v1 的字面引用，**不是**第五套语义。"
+    },
+    {
       "file": "core/cmd/zerg/topics.go",
       "类": "登记面（只读帮助面真源）：`zerg help flags-consumed` 的「派发层替全体消费」旗标名单（`fcDispatchConsumedFlags`）",
       "语义": "dryrun.v1",
@@ -1750,6 +1771,20 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件是**对拍件**：`wlkRun` 直接调件内入口跑纯函数，不 exec 真命令、不写盘 / 不删 / 不推 / 不改 git 状态；被断言的只是「`--yes` / `--dry-run` 是壳级（`family_gate_check.go` 在 exec 前消费、✗ 不透传子件）⇒ 落到本件 argv：未知旗标 ⇒ rc=2」。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（测试断言串带 `--dry-run` 字面 ⇒ 进扫描面）。命中是**对拍夹具串**（钉「壳级确认盾不透传」这一口径），不是第五套语义 —— 同 `cli_route_test.go` / `cli_gap_state_test.go` 的「判据件 / 消费者」处置。"
+    },
+    {
+      "file": "core/internal/api/chat_handlers.go",
+      "类": "提示面文案（非语义站点）：系统提示「工作流宪法」里『写面命令先 `--dry-run` 预演再 `--yes` 落地』那条硬规则",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`chatWorkflowConstitution` 是**常量文本**（内嵌进 `chatSystemPrompt`），本件不解析旗标、不起子进程、不写盘；干跑语义的真身在命令面各写门（`guard.go` 一族，已登记）。",
+      "备注": "登记依据 = 门⑩ R1（现读命中 = 第 106 行宪法段）。T40 落工作流宪法段时把 `--dry-run` 写进提示正文 ⇒ 门⑩ 命中；属同一套 dryrun.v1 的**文案引用**，✗ 不另立。"
+    },
+    {
+      "file": "core/internal/api/chat_prompt_constitution_test.go",
+      "类": "测试面（对拍 · 非语义站点）：断言宪法段仍含 `--dry-run` / `--yes` 两枚要件字串",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只做三件事：核 `chatPromptBody` 的 sha256 常量、核 `chatSystemPrompt` 的装配式、核宪法段关键字表（含 `--dry-run` / `--yes`）与行数 —— 不 exec 任何命令、不写盘；`--dry-run` 只作被断言的字串。",
+      "备注": "登记依据 = 门⑩ R1（现读命中 = 第 42 行关键字表）。测试面 ⇒ 同一套 dryrun.v1 的断言侧，**不是**第五套语义。"
     },
     {
       "file": "core/internal/api/fleet_forget.go",

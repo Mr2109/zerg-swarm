@@ -605,7 +605,12 @@ func splitScalar(line string) (string, string, bool) {
 // —— **不许加第六个**。退码口径（本版写死并打印，防误读）：
 //
 //	FAIL ⇒ 退码 1；**BLOCKED 与 SKIP 都 ⇒ 退码 8**（「读不到」「跳过没判」都不许当健康 · `RC9`）；
-//	REPORT ⇒ 只报告、不影响退码。
+//	REPORT ⇒ 只报告、**不进退码（rc 仍 0）**。
+//
+// ★ **rc=0 ≠ 全绿**（本条的判据面在「汇总行」，不在退码）：REPORT 不进退码是既定口径，但一张单子里
+// 躺着 REPORT 项时，只看 rc=0 会被读成「全绿」（实测同一跑同时有 4 条 REPORT 而 rc=0）。⇒ 表后一律
+// 再印一行**汇总行**，三态由 `doctorSummary` 一处算出（全绿 / 有报告项·不是全绿 / 有失败项）。
+// ✗ 不许把它印成一句固定的「全绿」。
 //
 // ★ 口径差（照实记，不许粉饰）：`调研-M9` §4 的五值表原文是 `PASS/WARN/FAIL/SKIP/BLOCKED`，
 // 而开工单 T-16 判据① 要的是 `PASS/FAIL/BLOCKED/SKIP/REPORT`（把四档出口用的 `REPORT` 算进来、
@@ -621,28 +626,64 @@ func cmdDoctor(inv *invocation, stdout, stderr io.Writer) int {
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, items)
 	}
 	table := make([][]string, 0, len(items))
-	worst := exitOK
-	raise := func(code int) {
-		// 严重度：FAIL(1) > BLOCKED/SKIP(8) —— 红优先于「没结论」（门禁同款口径）。
-		if worst == exitOK || (code == exitFail && worst != exitFail) {
-			worst = code
-		}
-	}
 	for _, it := range items {
 		table = append(table, []string{it["name"], it["verdict"], it["detail"], it["advice"]})
-		switch it["verdict"] {
-		case "FAIL":
-			raise(exitFail)
-		case "BLOCKED", "SKIP":
-			if worst != exitFail {
-				worst = exitBlocked
-			}
-		}
 	}
+	// ★ 汇总行与退码出自**同一处**（`doctorSummary`）：✗ 不许退码一方、判绿另一方 ——
+	//   旧实现只在本函数里算 worst、表后仅印「口径」一句 ⇒ 4 条 REPORT 并存时表后没有一句判词，
+	//   所谓「全绿」得读者自己从 rc 反推（纯 REPORT ⇒ rc=0、带 SKIP ⇒ rc=8 —— 两种都不是全绿）。
+	summary, worst := doctorSummary(items)
 	renderRows(stdout, stderr, inv.tty && !inv.plain,
 		[]string{"name", "verdict", "detail", "advice"}, table)
-	fmt.Fprintln(stderr, "口径（五值闭集 · §九 M9）：FAIL ⇒ 退码 1 · BLOCKED ⇒ 8 · **SKIP ⇒ 8**（跳过没判 ≠ 健康）· REPORT ⇒ 只报告")
+	fmt.Fprintln(stderr, "口径（五值闭集 · §九 M9）：FAIL ⇒ 退码 1 · BLOCKED ⇒ 8 · **SKIP ⇒ 8**（跳过没判 ≠ 健康）· REPORT ⇒ 只报告（**rc 仍 0** —— 但 rc=0 ≠ 全绿：有 REPORT 项时汇总行写「有报告项（N 条）· 不是全绿」）")
+	// 汇总行放**最后一句**：扫完表只看这一行也能判「是不是全绿」。
+	fmt.Fprintln(stderr, summary)
 	return worst
+}
+
+// doctorSummary —— 一张体检单 ⇒（汇总行, 退码）。纯函数：不读环境、不写盘、不探进程（判据件直接喂项测）。
+//
+// 三态（★ 判据 = **汇总行自己说清是不是全绿**，✗ 不许让读者拿 rc=0 反推）：
+//
+//	① 全绿     全项 PASS ⇒ `PASS 级全绿（N 项全过）` · rc=0
+//	② 有报告项 有 REPORT、无 FAIL/BLOCKED/SKIP ⇒ `有报告项（N 条）· 不是全绿` · **rc 仍 0**
+//	   （REPORT 不进退码是既定口径，但「不进退码」≠「全绿」—— 误读正出在这里）
+//	③ 有失败项 有 FAIL ⇒ `有失败项（N 条）· 不是全绿（退码 1）` · rc=1（旧行为不变）
+//	附带一态：BLOCKED/SKIP ⇒ `有未判项（N 条）…不能判全绿（退码 8）`（「读不到」「跳过没判」都不当健康 · RC9）
+//
+// 退码优先级沿用旧口径：FAIL(1) > BLOCKED/SKIP(8) > REPORT(0)。判定词只认五值闭集；
+// 空单 / 出现闭集外的判定词 ⇒ **不给结论**（rc=8 · 不编一个「全绿」）。
+func doctorSummary(items []map[string]string) (string, int) {
+	var nPass, nReport, nFail, nUnjudged int
+	for _, it := range items {
+		switch it["verdict"] {
+		case "PASS":
+			nPass++
+		case "REPORT":
+			nReport++
+		case "FAIL":
+			nFail++
+		case "BLOCKED", "SKIP":
+			nUnjudged++
+		}
+	}
+	switch {
+	case nFail > 0:
+		return fmt.Sprintf("有失败项（%d 条）· 不是全绿（退码 1）", nFail), exitFail
+	case nUnjudged > 0:
+		line := fmt.Sprintf("有未判项（%d 条）", nUnjudged)
+		if nReport > 0 {
+			line += fmt.Sprintf("· 有报告项（%d 条）", nReport)
+		}
+		return line + "· 不能判全绿（退码 8）", exitBlocked
+	case nReport > 0:
+		return fmt.Sprintf("有报告项（%d 条）· 不是全绿", nReport), exitOK
+	case nPass > 0 && nPass == len(items):
+		return fmt.Sprintf("PASS 级全绿（%d 项全过）", nPass), exitOK
+	default:
+		// 空单 / 判定词不在五值闭集内 ⇒ 没东西可判绿。
+		return fmt.Sprintf("有未归类判定词（%d 项）· 不能判全绿", len(items)-nPass), exitBlocked
+	}
 }
 
 // doctorItems —— 全单**逐行补齐机读面用键**（缺口 `GAP-20260928-60` 的另一半：`--json` 给两串原文）。

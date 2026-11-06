@@ -262,6 +262,11 @@ func gateRunStepJSON(inv *invocation, stdout, stderr io.Writer, root, script str
 	}
 	row["outdir"] = gateRunStepMaskLogDir(row["outdir"], maskGiven)
 	row["log"] = gateRunStepMaskLogDir(row["log"], maskGiven)
+	// ★ T30（缺口 P78 · 2026-11-06）：单步档**就是**子集跑（全档 N 步只跑了这一步）⇒ 包封里
+	//   落 `meta.partial=true`（判据与子集跑结尾那行**同源**：`gate_run_subset.go` 的
+	//   `gateRunPartialMeta`）。消费者读 `meta.partial` 就知道这一格的绿**不代表整档绿** ——
+	//   过去包封里一个「局部」字样都没有，`verdict=PASS` 极易被当成整档通过。
+	gateRunPartialMeta(inv, tail)
 	if rc := listCmd(inv, stdout, stderr, gateRunStepFields, []map[string]string{row}); rc != exitOK {
 		return rc
 	}

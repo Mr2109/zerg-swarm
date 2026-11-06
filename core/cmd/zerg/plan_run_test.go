@@ -542,3 +542,144 @@ func TestPlanRunDemoRealShell(t *testing.T) {
 		t.Fatalf("同一份计划第二次该被「已消费」拦下（退 2），得到 %d", rc2)
 	}
 }
+
+// ── ⑧ 产件 → 签 → 干跑：四门全过，且 ③ 陈旧吃的是**真 sha256**（不是空快照）────────────────
+//
+// 这一格是本单②③的端到端：产侧写的是真摘要（旧版只写 `"core:<路径>"` 这种字符串、全树没有
+// 摘要生产者），签是**真 ed25519**（假 runner 只在 seed 从哪来），验是**真判据**
+// （`approvalVerifyPlan` 走 approvalLoadAny + 件体字节复算）。
+func prProducedSigned(t *testing.T) (planPath, sigPath, target string) {
+	t.Helper()
+	state, _ := approvalSignEnv(t)
+	target = filepath.Join(state, "target.go")
+	if err := os.WriteFile(target, []byte("package a // v1\n"), 0o644); err != nil {
+		t.Fatalf("落靶件失败：%v", err)
+	}
+	planPath = filepath.Join(state, "plan.json")
+	var out, errb strings.Builder
+	inv := &invocation{path: []string{"plan"}, args: []string{"core", "reload", target}, yes: true,
+		kv: map[string][]string{"--out": {planPath}}}
+	if rc := cmdPlan(inv, &out, &errb); rc != exitOK {
+		t.Fatalf("产件 rc=%d（要 0）：%s", rc, errb.String())
+	}
+	var err error
+	sigPath, err = approvalSignPlan(planPath, "human:t29")
+	if err != nil {
+		t.Fatalf("签失败：%v", err)
+	}
+	return planPath, sigPath, target
+}
+
+// prNoExec —— 假执行器：这几格都在四门里被拦下 ⇒ 一个命令都不许跑。
+func prNoExec(t *testing.T) planRunExecFunc {
+	return func(cmd string, stdout, stderr io.Writer) int {
+		t.Fatalf("四门未过却动手了：%s", cmd)
+		return 0
+	}
+}
+
+func TestPlanRunProducedPlanDryRunFourGates(t *testing.T) {
+	planPath, sigPath, target := prProducedSigned(t)
+
+	// 产侧：快照里逐落点是**现算 sha256**（不是空、不是占位符、不是只有 ref/expect 的字符串）。
+	raw, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatalf("读产件失败：%v", err)
+	}
+	var probe struct {
+		Items []struct {
+			Steps []struct {
+				Targets       []string `json:"targets"`
+				Preconditions struct {
+					Snapshot []struct {
+						Target string `json:"target"`
+						Expect string `json:"expect"`
+					} `json:"snapshot"`
+				} `json:"preconditions"`
+			} `json:"steps"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		t.Fatalf("产件不是合法 JSON：%v", err)
+	}
+	if len(probe.Items) != 1 || len(probe.Items[0].Steps) != 1 {
+		t.Fatalf("产件形不对（items=%d）：%s", len(probe.Items), raw)
+	}
+	snaps := probe.Items[0].Steps[0].Preconditions.Snapshot
+	want := planRunSHAOf(t, target)
+	if len(snaps) != 1 || snaps[0].Target != "core:"+target || snaps[0].Expect != want {
+		t.Fatalf("产侧快照不是落点的真 sha256：%+v（要 target=core:%s · expect=%s）", snaps, target, want)
+	}
+
+	var so, se strings.Builder
+	rc := planRun(planPath, sigPath, planRunOpts{DryRun: true, Stdout: &so, Stderr: &se, Exec: prNoExec(t)})
+	t.Logf("干跑 stdout：\n%s", so.String())
+	if rc != exitOK {
+		t.Fatalf("干跑 rc=%d（要 0）：%s%s", rc, so.String(), se.String())
+	}
+	for _, w := range []string{"① 机检：十一条全过", "② 验签：过", "③ 陈旧：1 件全相符", "④ 消费：账上未见"} {
+		if !strings.Contains(so.String(), w) {
+			t.Fatalf("四门读数缺 %q：\n%s", w, so.String())
+		}
+	}
+	if strings.Contains(so.String(), "③ 陈旧：0 件") || strings.Contains(se.String(), "没有可核的件") {
+		t.Fatalf("陈旧吃的是空快照（fail-closed 本该拦住，或产侧没写摘要）：\n%s%s", so.String(), se.String())
+	}
+}
+
+// ── ⑨ 签后改一格 `expect` ⇒ ② 验签 rc=2 `plan_digest_mismatch`（本单③）───────────────────
+func TestPlanRunRejectsTamperedSnapshotExpect(t *testing.T) {
+	planPath, sigPath, target := prProducedSigned(t)
+	raw, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatalf("读产件失败：%v", err)
+	}
+	old := planRunSHAOf(t, target)
+	if !strings.Contains(string(raw), old) {
+		t.Fatalf("件里找不到落点的真 sha256（产侧没写真摘要）：%s", raw)
+	}
+	// 换成另一枚**合法十六进制 64 位**：机检第 13 条照样过 ⇒ 只有「件体字节」那层能拦。
+	fake := strings.Repeat("ab", 32)
+	mut := strings.Replace(string(raw), old, fake, 1)
+	if err := os.WriteFile(planPath, []byte(mut), 0o644); err != nil {
+		t.Fatalf("改件失败：%v", err)
+	}
+	var so, se strings.Builder
+	rc := planRun(planPath, sigPath, planRunOpts{DryRun: true, Stdout: &so, Stderr: &se, Exec: prNoExec(t)})
+	t.Logf("改 expect 后 stdout：\n%s", so.String())
+	t.Logf("改 expect 后 stderr：\n%s", se.String())
+	if rc != exitUsage {
+		t.Fatalf("rc=%d（要 2）：%s%s", rc, so.String(), se.String())
+	}
+	if !strings.Contains(se.String(), "② 验签") || !strings.Contains(se.String(), "detail=plan_digest_mismatch") {
+		t.Fatalf("判词不对（要 ② 验签 · detail=plan_digest_mismatch）：%s", se.String())
+	}
+}
+
+// ── ⑩ 签后追加一个无关字段 ⇒ 同 ⑨（本单③：件体字节变了就现形）──────────────────────────
+func TestPlanRunRejectsAppendedField(t *testing.T) {
+	planPath, sigPath, _ := prProducedSigned(t)
+	raw, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatalf("读产件失败：%v", err)
+	}
+	// 解析会无视这个字段（结构体不认它）⇒ 旧口径「结构体规范序列化」下摘要不变、照样能跑。
+	mut := strings.Replace(string(raw), `"status":"proposed"`,
+		`"status":"proposed","x_note":"sign 之后追加的"`, 1)
+	if mut == string(raw) {
+		t.Fatalf("件里找不到 status 那一格：%s", raw)
+	}
+	if err := os.WriteFile(planPath, []byte(mut), 0o644); err != nil {
+		t.Fatalf("改件失败：%v", err)
+	}
+	var so, se strings.Builder
+	rc := planRun(planPath, sigPath, planRunOpts{DryRun: true, Stdout: &so, Stderr: &se, Exec: prNoExec(t)})
+	t.Logf("追加字段后 stdout：\n%s", so.String())
+	t.Logf("追加字段后 stderr：\n%s", se.String())
+	if rc != exitUsage {
+		t.Fatalf("rc=%d（要 2）：%s%s", rc, so.String(), se.String())
+	}
+	if !strings.Contains(se.String(), "② 验签") || !strings.Contains(se.String(), "detail=plan_digest_mismatch") {
+		t.Fatalf("判词不对（要 ② 验签 · detail=plan_digest_mismatch）：%s", se.String())
+	}
+}

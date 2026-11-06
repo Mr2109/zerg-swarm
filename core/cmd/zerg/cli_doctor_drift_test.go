@@ -159,3 +159,87 @@ func TestDoctorDriftJSONFullFingerprints(t *testing.T) {
 		}
 	}
 }
+
+// TestDoctorSummaryTriState —— `doctor` 汇总行三态各一格（0 REPORT / 有 REPORT / 有 FAIL）。
+//
+// 为什么要有这条：`doctor` 的退码里 REPORT **不进退码**（rc 仍 0），于是「rc=0」曾被读者读成「全绿」，
+// 而同一跑输出里可以同时躺着多条 REPORT（引擎内存余量 · 本机 load1 过高 · 制品未注入代码 id · 无 x 位 …）。
+// 判据 = **汇总行自己说清是不是全绿**，✗ 不许靠 rc 反推。
+//
+// 三格：① 全 PASS ⇒ `PASS 级全绿` · rc 0；② 有 REPORT 无 FAIL ⇒ 逐字「有报告项（N 条）· 不是全绿」·
+// **rc 仍 0**（既定口径不变）；③ 有 FAIL ⇒ 现行为不变（rc 1）。②③ 另断言全行**不含判绿措辞**
+// （`PASS 级全绿` / `全部通过`）—— 要求的逐字句「不是全绿」是**否定式**，判绿一律看前缀。
+func TestDoctorSummaryTriState(t *testing.T) {
+	pass := map[string]string{"name": "仓库根", "verdict": "PASS"}
+	report := map[string]string{"name": "引擎内存余量", "verdict": "REPORT"}
+	fail := map[string]string{"name": "凭据", "verdict": "FAIL"}
+
+	// ① 0 REPORT ⇒ 全绿
+	line1, rc1 := doctorSummary([]map[string]string{pass, pass})
+	if rc1 != 0 {
+		t.Fatalf("① 全 PASS 应 rc=0，得 rc=%d", rc1)
+	}
+	if !strings.Contains(line1, "PASS 级全绿") {
+		t.Fatalf("① 全绿格缺「PASS 级全绿」：%q", line1)
+	}
+	t.Logf("① 0 REPORT ⇒ 汇总行=%q rc=%d", line1, rc1)
+
+	// ② 有 REPORT 无 FAIL ⇒ 逐字「有报告项（N 条）· 不是全绿」，rc 仍 0
+	line2, rc2 := doctorSummary([]map[string]string{pass, report, report})
+	if rc2 != 0 {
+		t.Fatalf("② REPORT 不进退码（应 rc=0 · 既定口径不变），得 rc=%d", rc2)
+	}
+	if !strings.Contains(line2, "有报告项（2 条）· 不是全绿") {
+		t.Fatalf("② 汇总行没逐字写「有报告项（2 条）· 不是全绿」：%q", line2)
+	}
+	for _, bad := range []string{"PASS 级全绿", "全部通过"} {
+		if strings.Contains(line2, bad) {
+			t.Fatalf("② 有 REPORT 时汇总行不许出现判绿措辞 %q：%q", bad, line2)
+		}
+	}
+	t.Logf("② 有 REPORT ⇒ 汇总行=%q rc=%d", line2, rc2)
+
+	// ③ 有 FAIL ⇒ 现行为不变（rc=1），且同样不许判绿
+	line3, rc3 := doctorSummary([]map[string]string{pass, report, fail})
+	if rc3 != 1 {
+		t.Fatalf("③ 有 FAIL 应 rc=1（现行为不变），得 rc=%d", rc3)
+	}
+	if !strings.Contains(line3, "有失败项（1 条）") {
+		t.Fatalf("③ 汇总行没点出失败项条数：%q", line3)
+	}
+	for _, bad := range []string{"PASS 级全绿", "全部通过"} {
+		if strings.Contains(line3, bad) {
+			t.Fatalf("③ 有 FAIL 时汇总行不许出现判绿措辞 %q：%q", bad, line3)
+		}
+	}
+	t.Logf("③ 有 FAIL ⇒ 汇总行=%q rc=%d", line3, rc3)
+
+	// ④ 端到端（真跑，不造夹具）：`doctor --quick --plain` 的表后必有汇总行，
+	// 且**汇总行说的是哪一态 ⇒ rc 就是那一态**（防「行与码各说一套」）。
+	var out, errb bytes.Buffer
+	rcd := RunForTest([]string{"doctor", "--quick", "--plain"}, &out, &errb)
+	find := func(s string) (string, bool) {
+		for _, ln := range strings.Split(s, "\n") {
+			for _, pre := range []string{"PASS 级全绿", "有报告项", "有失败项", "有未判项"} {
+				if strings.HasPrefix(ln, pre) {
+					return ln, true
+				}
+			}
+		}
+		return "", false
+	}
+	sl, ok := find(errb.String())
+	if !ok {
+		t.Fatalf("④ 真跑那份 stderr 里没有汇总行（表后只印了口径？）：%s", errb.String())
+	}
+	want := 8
+	switch {
+	case strings.HasPrefix(sl, "PASS 级全绿"), strings.HasPrefix(sl, "有报告项"):
+		want = 0
+	case strings.HasPrefix(sl, "有失败项"):
+		want = 1
+	}
+	if rcd != want {
+		t.Fatalf("④ 汇总行说 %q ⇒ 期望 rc=%d，实得 rc=%d", sl, want, rcd)
+	}
+}

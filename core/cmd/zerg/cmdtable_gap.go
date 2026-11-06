@@ -14,10 +14,17 @@ func cmdtable_gap() []*command {
 		//   真源 = `<状态目录>/zerg-cli-gaps.jsonl`（不在任何仓里）；审计进 `dev edit` 同一件。
 		//   ★ 矩阵 13 格与基线计数**同批**（`H-2`：分批 ⇒ 门⑬ `R4` 判幽灵调用）。
 		{
-			path:     []string{"gap", "ls"},
-			kind:     "GapList",
-			summary:  "列缺口清单（只读，不写账、不写审计）· **缺省只列未闭**（仍缺/已派/已立项/回归）；全量要显式 `--all` · 可按状态/优先级/影响面/**归类桶**（`--kind`：映射账内 `solved_kind`，`实现`/`销案`/`前提不成立` 原样取、其余一律 `未分类` ⇒ 四桶并集 = 全集；`部分` 请用 `--solved-kind`）收窄 · 账内出现取值表外的值 ⇒ 判红并点名到行 · **首行无条件给汇总**（`账内 N 条 · 命中 M 条（本次显示前 K 条）`）· `--count-only` 只回三枚数（`--json` ⇒ `{total,matched,shown}`）· `--summary` 按状态/归类桶给分布（不列条目）· 一页硬顶对 `--all` 同样生效",
-			usage:    "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--all] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--kind <实现|销案|前提不成立|未分类>] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--count-only] [--summary] [--json <字段>]",
+			path:    []string{"gap", "ls"},
+			kind:    "GapList",
+			summary: "列缺口清单（只读，不写账、不写审计）· **缺省只列未闭**（仍缺/已派/已立项/回归）；全量要显式 `--all` · 可按状态/优先级/影响面/**归类桶**（`--kind`：映射账内 `solved_kind`，`实现`/`销案`/`前提不成立` 原样取、其余一律 `未分类` ⇒ 四桶并集 = 全集；`部分` 请用 `--solved-kind`）收窄 · 账内出现取值表外的值 ⇒ 判红并点名到行 · **首行无条件给汇总**（`账内 N 条 · 命中 M 条（本次显示前 K 条）`）· `--count-only` 只回三枚数（`--json` ⇒ `{total,matched,shown}`）· `--summary` 按状态/归类桶给分布（不列条目）· 一页硬顶对 `--all` 同样生效",
+			usage:   "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--all] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--kind <实现|销案|前提不成立|未分类>] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--count-only] [--summary] [--out <件>] [--json <字段>]",
+			// ★ 本单追加（P93 同族 · T34）：`--by` 是**全族共用**的取值旗标（`dev proposal` / `gap add` 在用），
+			//   `gap ls` 不认它 ⇒ 实现件入口 `inv.hasFlag("--by")` 拒执 rc=2（此前静默吞 ⇒ 表格档零命中 rc=1）。
+			//   帮助面**必须点名**这条口径（不然读方只看见「rc=2」，以为是自己敲错）：放在「示例：」行里
+			//   —— 它既是可照抄的正路（`--summary` 三格），也逐字写了 `--by` 的处置；✗ 不写进 usage 串
+			//   （那里写 `--by` = 声称本命令认它，与拒执自相矛盾）。
+			examples: []string{"zerg gap ls --summary   # 按状态分布（仍缺/已解/不做 三格恒出）· 按状态分组只有这张脸：`--by` 不属本命令 ⇒ 真给 rc=2 并逐字点名，✗ 不静默零命中",
+				"zerg gap ls --all --out <件>   # 全量正文逐字节落盘（stdout 只回回执：路径 + 字节数 + sha256 前 16）—— 千余行的账不再被单次回包窗口吃掉"},
 			fields:   gapListFields,
 			endpoint: "",
 			run:      cmdGapLs,

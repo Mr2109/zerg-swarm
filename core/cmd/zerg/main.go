@@ -901,11 +901,15 @@ type command struct {
 	// 那一份文档/帮助导出面字段表 —— 与 `approveOptionalFields` 同口径：冻结表不动、可选只增）。
 	optFields []string
 	args      []string // 位置参数的说明（帮助里逐条列出 · **只给人读** · 不再当判据口）
-	arity     string   // 位置参数元数（声明式 · `R-7`）：闭集 none/exact(n)/min(n)/max(n)/any；本版只用 none/any（空串视作 none）
-	endpoint  string   // 它投影的远端端点（本机命令为空）；T-08 的三面同源对账用
-	kind      string   // 包封里的 kind（§九 M6 I2：与命令一一对应 · 单数 CamelCase）
-	danger    *dangerSpec
-	idem      *idemSpec // M4 幂等四字段（没显式写的在 seedIdem 里按规则派生）
+	// examples —— `--help` 面「示例：」行（可照抄 · 每行一条完整命令 · 排在「参数」之后、
+	// 「下一步」之前）。示例值可以是假的（`/tmp/demo.json`），但**命令本身必须合法**：
+	// 旗标 / 位置参数与 `usage` 一致，照抄即可跑（涉及写面的带 `--dry-run`）。
+	examples []string
+	arity    string // 位置参数元数（声明式 · `R-7`）：闭集 none/exact(n)/min(n)/max(n)/any；本版只用 none/any（空串视作 none）
+	endpoint string // 它投影的远端端点（本机命令为空）；T-08 的三面同源对账用
+	kind     string // 包封里的 kind（§九 M6 I2：与命令一一对应 · 单数 CamelCase）
+	danger   *dangerSpec
+	idem     *idemSpec // M4 幂等四字段（没显式写的在 seedIdem 里按规则派生）
 	// 群级只读（§十二 P-066）：没有目标时「读全群」是允许的；**其余命令无目标 ⇒ exit 2**。
 	groupReadOnly bool
 
@@ -1252,7 +1256,11 @@ func emitHelpFamilies(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	rows := make([]map[string]string, 0, len(order))
 	for _, f := range order {
-		rows = append(rows, map[string]string{"family": f, "actions": strconv.Itoa(cnt[f])})
+		// P82（2026-11-06）：每族再带一句管辖说明（`summary`）。真源**只有一处** ——
+		// `hfFamilyDescOf`（人面 `help --index` 用的也是它）⇒ 两面逐字同句，✗ 不许本处另写一套。
+		// 走可选字段层（`help` 的 `optFields`）：点了才出这一格，人面/冻结字段表一行不动。
+		summary, _ := hfFamilyDescOf(f)
+		rows = append(rows, map[string]string{"family": f, "actions": strconv.Itoa(cnt[f]), "summary": summary})
 	}
 	return selectJSONList(stdout, stderr, inv, []string{"help"}, inv.fields, rows)
 }
@@ -1308,6 +1316,9 @@ func helpActionRow(c *command) map[string]string {
 	}
 	if len(c.path) > 0 {
 		row["family"] = c.path[0]
+		// P82（2026-11-06）：逐动作行也带我族**同一句**管辖说明（真源 = `hfFamilyDescOf`）——
+		// 否则 `help <族> --json summary` 会出「有键恒 null」，空壳冒充有说明。
+		row["summary"], _ = hfFamilyDescOf(c.path[0])
 	}
 	if c.danger != nil {
 		row["danger"] = strings.TrimSpace(c.danger.Level)
@@ -1827,6 +1838,13 @@ func parseInvocation(args []string) (*invocation, error) {
 		case a == "--hidden":
 			inv.kvSet(a, "true")
 		case a == "--include-runtime":
+			inv.kvSet(a, "true")
+		// ★ T19（2026-11-06）：`code find --no-tests` —— **布尔**（排除 `_test.go`）。
+		//   与 `--hidden`/`--include-runtime` 逐字同一种形态：写进 `inv.kv`（`kvSet`）⇒ `foreignFlag`
+		//   看得见（不归本命令用的面仍 rc=2 点名）；★ 两枚各写一条 `case`（门73 取数面按
+		//   `case a == "--x"` 逐条现读，合并成一串 `||` 只读得到前者）；★ 必须在「未知旗标」兜底之前。
+		//   `--offset` 是**取值**旗标，已在 `valueFlagName` 那一排（`--offset` N）⇒ 本处不重开。
+		case a == "--no-tests":
 			inv.kvSet(a, "true")
 		// ★ 本枚（`--stat` · `zerg code diff <件> --stat` · 2026-10-29）：**布尔**档 ——
 		//   另附 `git diff --stat` 的整段（语义真身在 `family_code_diff.go:69` 的
@@ -2540,6 +2558,12 @@ func valueFlagName(a string) string {
 	case "--plan":
 		return a
 	}
+	// 定点行旗标（T26）：`fs write --replace` 的 `--at <件:行>`（**可重复** · 按补丁格顺序一一对应）
+	// —— 多处命中时点明改哪一行；值照收，语义在 `cmdFSWrite` / `applyReplacementsAt` 里判。
+	switch a {
+	case "--at":
+		return a
+	}
 	// 测试作用域旗标（缺口面 P0-3 · 2026-09-21）：`dev test` 只跑相关那几个测的两枚旗标。
 	switch a {
 	case "--pkg", "--run":
@@ -2849,7 +2873,15 @@ func marshalObjectRegistered(fields []string, row map[string]string) string {
 //
 // 为什么另起一支而不改签名：`marshalObjectRegistered` 的调用面里有只出对象、不需要告警的地方
 // （`dev edit` 探针口径的对照件、老测试逐字比对象），改签名会把改动面推到不该动的地方。
-func marshalObjectRegisteredMiss(fields []string, row map[string]string) (obj string, miss []string) {
+// raw（可选 · 与 fields 同键名）：该格的**账上原生 JSON 值**（数组/对象一类），逐字节直出。
+// 为什么变参而不改签名：`marshalObjectRegistered`（只出对象、不需要 raw）等既有调用面保持逐字不动。
+// 为什么直出而不 `json.Marshal(row[f])`：row 是投影后的文本面（数组会被拼成「a, b」）——
+// 直出保留账上形态（`["a","b"]` ≠ `"a, b"`）。取不到 / 不是合法 JSON ⇒ 退回字符串/缺值老路（✗ 出坏 JSON）。
+func marshalObjectRegisteredMiss(fields []string, row map[string]string, raw ...map[string]string) (obj string, miss []string) {
+	var rawf map[string]string
+	if len(raw) > 0 {
+		rawf = raw[0]
+	}
 	var b strings.Builder
 	b.WriteString("{")
 	n := 0
@@ -2861,7 +2893,9 @@ func marshalObjectRegisteredMiss(fields []string, row map[string]string) (obj st
 		k, _ := json.Marshal(f)
 		b.Write(k)
 		b.WriteString(":")
-		if ok {
+		if rv := rawf[f]; rv != "" && json.Valid([]byte(rv)) {
+			b.WriteString(rv)
+		} else if ok {
 			val, _ := json.Marshal(v)
 			b.Write(val)
 		} else {
@@ -2882,11 +2916,19 @@ func marshalObjectRegisteredMiss(fields []string, row map[string]string) (obj st
 // ② 一次 `emitEnvelopeWith`（stdout 仍是**一条**合法包封，✗ 掺非 JSON 行）；
 // ③ 真缺了格才在 **stderr 打一行**汇总（字段 → 无值行数）。退码**不动**：缺值是合法结果，
 // 未知字段才是 2（`validateSelected` 已在前面拦）。
-func emitJSONRows(stdout, stderr io.Writer, inv *invocation, cmd *command, fields []string, rows []map[string]string) {
+func emitJSONRows(stdout, stderr io.Writer, inv *invocation, cmd *command, fields []string, rows []map[string]string, rawRows ...[]map[string]string) {
+	var raw []map[string]string
+	if len(rawRows) > 0 {
+		raw = rawRows[0]
+	}
 	objs := make([]string, 0, len(rows))
 	missCount := make(map[string]int, len(fields))
-	for _, row := range rows {
-		obj, miss := marshalObjectRegisteredMiss(fields, row)
+	for i, row := range rows {
+		var rr map[string]string
+		if i < len(raw) {
+			rr = raw[i]
+		}
+		obj, miss := marshalObjectRegisteredMiss(fields, row, rr)
 		objs = append(objs, obj)
 		for _, f := range miss {
 			missCount[f]++
@@ -3278,7 +3320,7 @@ func rejectUnknownJSONFields(inv *invocation, cmd *command, stderr io.Writer) in
 
 // emitSelected 是**全部** `--json` 出口的唯一实现：先按用户点名的字段（序即用户给的序）拼对象，
 // 再套包封。字段点错 ⇒ 退码 2 + 列全部合法字段（§九 M6 I5）。
-func emitSelected(stdout, stderr io.Writer, inv *invocation, path []string, fields []string, rows []map[string]string) int {
+func emitSelected(stdout, stderr io.Writer, inv *invocation, path []string, fields []string, rows []map[string]string, rawRows ...[]map[string]string) int {
 	cmd := find(path)
 	if cmd == nil {
 		return exitUsage
@@ -3295,13 +3337,19 @@ func emitSelected(stdout, stderr io.Writer, inv *invocation, path []string, fiel
 		return rc
 	}
 	// 投影 + 包封 + 缺格告警：**一条**出口（`emitJSONRows` · 与四处自建 `objs` 循环同一份实现）。
-	emitJSONRows(stdout, stderr, inv, cmd, fields, rows)
+	emitJSONRows(stdout, stderr, inv, cmd, fields, rows, rawRows...)
 	return exitOK
 }
 
 // selectJSON 单件命令用（仍然出数组：`items` 里一条 —— I3 恒数组）。
 func selectJSON(stdout, stderr io.Writer, inv *invocation, path []string, fields []string, row map[string]string) int {
 	return emitSelected(stdout, stderr, inv, path, fields, []map[string]string{row})
+}
+
+// selectJSONRaw 单件命令的**直出**形态：raw 与 row 同键名，值是账上原生 JSON 片段（数组/对象），
+// 由 `emitJSONRows` 逐字节写进对象（✗ 不再套引号 —— 那会把数组变成字符串）。
+func selectJSONRaw(stdout, stderr io.Writer, inv *invocation, path []string, fields []string, row map[string]string, raw map[string]string) int {
+	return emitSelected(stdout, stderr, inv, path, fields, []map[string]string{row}, []map[string]string{raw})
 }
 
 // selectJSONList 清单命令用。
@@ -3515,6 +3563,11 @@ func cmdUsageHelp(cmd *command, stdout io.Writer) int {
 	}
 	if len(cmd.fields) > 0 {
 		fmt.Fprintf(stdout, "  --json <字段>: %s\n", strings.Join(cmd.fields, ","))
+	}
+	// 「示例：」一段（`GAP` 蛋实测反馈：只有旗标清单、没有一条能照抄跑通的）——
+	// 固定前缀 `示例：` 便于 grep 与门禁；排在「参数 / --json」之后、「下一步」之前。
+	for _, e := range cmd.examples {
+		fmt.Fprintf(stdout, "  示例：%s\n", e)
 	}
 	for _, ln := range usageNextSteps(cmd) {
 		fmt.Fprintln(stdout, ln)

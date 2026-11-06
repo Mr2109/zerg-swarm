@@ -248,10 +248,10 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"code", 11}, // 2026-11-05 现读对拍补齐（+2：新命令 code py 等未登记） · 2026-11-05 现读对拍补齐（10→11）
 	{"core", 11},
 	{"dev", 10},
+	{"approve", 9}, // 2026-11-06 现读对拍补齐（7→9：approve plan / approve verify-plan 未登记）
 	{"itask", 9},
 	{"publish", 9}, // 2026-11-04 现读对拍回落
 	{"repo", 8},    // 2026-11-05 现读对拍补齐（+1：新命令 repo objects 未登记） · 2026-11-05 现读对拍补齐（6→8）
-	{"approve", 7}, // 2026-11-05 现读对拍补齐（5→7）
 	{"build", 6},
 	{"doc", 6},
 	{"work", 6}, // 2026-11-04 五原语迁族：work read/run/diff/revert · 2026-11-05 续：tmp list/tmp clean
@@ -270,8 +270,10 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"calib", 3},
 	{"doctor", 3},
 	{"fleet", 3},
-	{"job", 3}, // 2026-11-04 后台任务通道：job start/status/result
+	{"job", 3},  // 2026-11-04 后台任务通道：job start/status/result
+	{"plan", 3}, // 2026-11-06 现读对拍补齐（1→3：plan check / plan run 未登记）
 	{"route", 3},
+	{"signer", 3}, // 2026-11-06 新族登记（signer keygen/show-signer/sign）—— 缺整族 ⇒ 生成档摘要也不列它
 	{"swap", 3},
 	{"ui", 3},
 	{"web", 3},
@@ -293,7 +295,6 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"metrics", 1},
 	{"net", 1},
 	{"patch", 1}, // patch build（静态表此前漏登）
-	{"plan", 1},
 	{"plugin", 1},
 	{"port", 1},
 	{"propose", 1},

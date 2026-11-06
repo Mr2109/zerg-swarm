@@ -147,6 +147,10 @@ func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
 		}
 		return false, 0
 	}
+	// 纯思考轮（本轮零工具调用 ⇒ keys 为空）：不记空转，保留 idle，给模型规划空间（轮次预算兜底防无限思考）。
+	if len(keys) == 0 {
+		return false, p.idle
+	}
 	fresh := false
 	for _, k := range keys {
 		if _, ok := p.seen[k]; !ok {

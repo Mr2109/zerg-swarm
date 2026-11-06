@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -46,11 +47,26 @@ func t4pBaseEnv() planEnvelope {
 }
 
 // A —— `plan --out` 的件形：steps[] 齐四条硬要求 ⇒ check 0 处判红。
+//
+// 落点得是**真件**：本单②起产侧对每个 target 现算 sha256，算不出就不写那一格 ⇒
+// 第 7 条「快照没覆盖落点」判红（fail-closed，✗ 拿占位符把机检糊绿）。
 func TestPlanOutStepsPassPlanCheck(t *testing.T) {
 	env := t4pBaseEnv()
 	d := &env.Items[0]
-	d.Steps = planStepsOf("model", "start", d.Target.Name, d.Target.Kind, d.Rollback)
+	target := filepath.Join(t.TempDir(), "example-35b-v2.bin")
+	if err := os.WriteFile(target, []byte("weights // v1\n"), 0o644); err != nil {
+		t.Fatalf("落靶件失败：%v", err)
+	}
+	d.Target.Name = target
+	d.Rollback = planRollback{Ref: "zerg model stop " + target + "（退点回指）"}
+	d.Steps = planStepsOf("model", "start", target, d.Target.Kind, d.Rollback)
 	env.Items[0].PlanDigest = planDigestOf(env)
+	// 产侧写的是真摘要：落点现算 sha256 逐字符相符（✗ 占位符 / ✗ 只有 ref）。
+	want := sha256.Sum256([]byte("weights // v1\n"))
+	if got := d.Steps[0].Preconditions.Snapshot; len(got) != 1 || got[0].Target != "model:"+target ||
+		got[0].Expect != hex.EncodeToString(want[:]) {
+		t.Fatalf("产侧快照不是落点的真 sha256：%+v", got)
+	}
 
 	doc, err := planCheckLoad(planCanonical(env))
 	if err != nil {
@@ -61,6 +77,32 @@ func TestPlanOutStepsPassPlanCheck(t *testing.T) {
 	}
 	if fs := planCheckFindings(doc, planCommandRoots()); len(fs) != 0 {
 		t.Fatalf("`plan --out` 的件过不了 plan check（%d 处）：%v", len(fs), fs)
+	}
+}
+
+// A2 —— 落点算不出 sha256（件不存在）⇒ 产侧**不写**那一格 ⇒ 该步由 plan check 判红。
+// 这一格是「✗ 跳过」的反证：跳过必须**红**，不许机检绿、不许写占位符糊过去。
+func TestPlanOutMissingTargetFailsPlanCheck(t *testing.T) {
+	env := t4pBaseEnv()
+	d := &env.Items[0]
+	gone := filepath.Join(t.TempDir(), "not-there.bin")
+	d.Target.Name = gone
+	d.Rollback = planRollback{Ref: "zerg model stop " + gone + "（退点回指）"}
+	d.Steps = planStepsOf("model", "start", gone, d.Target.Kind, d.Rollback)
+	env.Items[0].PlanDigest = planDigestOf(env)
+	if got := d.Steps[0].Preconditions.Snapshot; len(got) != 0 {
+		t.Fatalf("落点读不到却写了快照（%+v）⇒ 占位符 / 假摘要", got)
+	}
+	doc, err := planCheckLoad(planCanonical(env))
+	if err != nil {
+		t.Fatalf("plan check 读不回来：%v", err)
+	}
+	fs := planCheckFindings(doc, planCommandRoots())
+	if len(fs) == 0 {
+		t.Fatalf("落点算不出取证，plan check 却 0 处判红 ⇒ 该步静悄悄绿了")
+	}
+	if !strings.Contains(fs[0].line(), "快照没覆盖落点") {
+		t.Fatalf("判词不对（要「快照没覆盖落点」）：%v", fs[0].line())
 	}
 }
 

@@ -13,6 +13,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -245,6 +246,115 @@ func TestHFIndexDescNoSecondTruth(t *testing.T) {
 		}
 	}
 }
+
+// TestHFIndexJSONSummaryCoversEveryFamily —— ④ 机器面同句（P82）：`help --json family,actions,summary`
+// 逐族出 `summary`，**非空**且与人面索引的说明**逐字同值**（唯一真源 = `hfFamilyDescOf`）。
+// ✗ 空串 / 占位行冒充「有说明」—— 那句人看不懂，等于零信息。
+func TestHFIndexJSONSummaryCoversEveryFamily(t *testing.T) {
+	var out, errb bytes.Buffer
+	inv := &invocation{jsonGiven: true, fields: []string{"family", "actions", "summary"}}
+	if rc := emitHelpFamilies(inv, &out, &errb); rc != exitOK {
+		t.Fatalf("`help --json family,actions,summary` rc=%d（want 0）· stderr=%s", rc, errb.String())
+	}
+	var env struct {
+		Items []map[string]string `json:"items"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatalf("包封不是合法 JSON：%v · %s", err, out.String())
+	}
+	rows, _ := hfIndexRowsOf(catalog())
+	if len(env.Items) != len(rows) {
+		t.Fatalf("机器面 %d 行 ≠ 人面 %d 族（两面要同族同序）", len(env.Items), len(rows))
+	}
+	for i, r := range rows {
+		got := env.Items[i]
+		if got["family"] != r.Family || got["actions"] != fmt.Sprint(r.Count) {
+			t.Fatalf("第 %d 行键值不符：%v（want family=%s actions=%d）", i+1, got, r.Family, r.Count)
+		}
+		if strings.TrimSpace(got["summary"]) == "" {
+			t.Fatalf("族 %s 的 summary 为空（✗ 空格/空串冒充有说明）", r.Family)
+		}
+		if got["summary"] == hfIndexDescFallback {
+			t.Fatalf("族 %s 落了占位说明（说明表缺行）", r.Family)
+		}
+		if got["summary"] != r.Desc {
+			t.Fatalf("族 %s 的 summary 与人面说明不同源：%q ≠ %q", r.Family, got["summary"], r.Desc)
+		}
+	}
+}
+
+// TestHFIndexByteCap —— ④ 字节上限：索引面 ≤ 8 KiB（一族一句，**加族/加说明要算账**）。
+// 与既有「逐字节冻结」互补：冻结值抓「无意漂移」，上限抓「有意膨胀炸屏」。
+func TestHFIndexByteCap(t *testing.T) {
+	const capBytes = 8192
+	rc, out, _ := hfIndexRun(&invocation{})
+	if rc != exitOK {
+		t.Fatalf("rc=%d（want 0）", rc)
+	}
+	if n := len(out); n > capBytes {
+		t.Fatalf("`help --index` %d B > 上限 %d B（✗ 无界膨胀：一族一句要收在 30 字量级）", n, capBytes)
+	}
+}
+
+// TestHFIndexFamilySpellingAligned —— ④ 拼写逐字对齐：说明表的族名必须与命令树的族名**逐字一致**
+// （大小写 / 首尾空白 / 全角都算不一致 —— 那就是同一个族记了两份拼法）。
+func TestHFIndexFamilySpellingAligned(t *testing.T) {
+	inTree := map[string]bool{}
+	for _, c := range catalog() {
+		if len(c.path) > 0 {
+			inTree[c.path[0]] = true
+		}
+	}
+	for fam := range hfIndexFamDesc {
+		if fam != strings.TrimSpace(fam) {
+			t.Fatalf("说明表族名 %q 带首尾空白（与树里对不上）", fam)
+		}
+		if fam != strings.ToLower(fam) {
+			t.Fatalf("说明表族名 %q 含大写（树里的族名一律小写）", fam)
+		}
+		if !inTree[fam] {
+			t.Fatalf("说明表族名 %q 逐字对不上命令树（第二真源）", fam)
+		}
+	}
+	for _, r := range hfIndexRowsOf2(catalog()) {
+		if !inTree[r.Family] {
+			t.Fatalf("索引行族名 %q 不在命令树", r.Family)
+		}
+	}
+}
+
+// TestHFIndexFamilyFaceSummaryNotNull —— ② 同句也要落在**单族面**（`help <族> --json summary`）：
+// 逐动作行都带我族那句，✗ 不许「有 summary 键恒 null」（那是空壳冒充说明）。
+func TestHFIndexFamilyFaceSummaryNotNull(t *testing.T) {
+	rows, _ := hfIndexRowsOf(catalog())
+	if len(rows) == 0 {
+		t.Skip("命令树空")
+	}
+	fam := rows[0].Family
+	want, _ := hfFamilyDescOf(fam)
+	var out, errb bytes.Buffer
+	inv := &invocation{jsonGiven: true, fields: []string{"command", "summary"}}
+	if rc, ok := emitHelpFamilyActions(inv, fam, &out, &errb); rc != exitOK || !ok {
+		t.Fatalf("`help %s --json command,summary` rc=%d ok=%v stderr=%s", fam, rc, ok, errb.String())
+	}
+	var env struct {
+		Items []map[string]string `json:"items"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatalf("包封不是合法 JSON：%v · %s", err, out.String())
+	}
+	if len(env.Items) == 0 {
+		t.Fatalf("族 %s 一行都没出", fam)
+	}
+	for _, it := range env.Items {
+		if it["summary"] != want || strings.TrimSpace(it["summary"]) == "" {
+			t.Fatalf("单族面 summary=%q（want %q · command=%s）", it["summary"], want, it["command"])
+		}
+	}
+}
+
+// hfIndexRowsOf2 —— 现算行（与本件既有断言同源；单列此名只为让上面的判据读起来不自指）。
+func hfIndexRowsOf2(cmds []*command) []hfIndexRow { rows, _ := hfIndexRowsOf(cmds); return rows }
 
 func hfIndexMin(a, b int) int {
 	if a < b {

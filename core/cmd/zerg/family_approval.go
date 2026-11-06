@@ -15,11 +15,20 @@
 //	· 助手只吃「一件待签件」（`--payload <件>`）⇒ 陈述先落 0600 临时件、签完即删。
 //	· 蛋不能自签：`$ZERG_SUBAGENT_SESSION` 非空 ⇒ 直退 2（带具名 detail `egg_cannot_sign`）。
 //
-// ★ 摘要口径（一处，别在别处再抄一份）：`plan_sha256` = 整份包封求 sha256，**但把批块剥掉**
-// （`Items[0].Approval = nil`）。为什么剥：批块是**批的产物** —— 回写它必改整份字节 ⇒ 不剥就
-// 「签完即自证不符」，永远对不上。剥了之后：件里其它任一字节被动（哪怕一个字符）⇒ 摘要变 ⇒ 拒。
-// 与 `planDigestOf`（件自带的 `plan_digest`，同样剥批块 · 另清 `plan_id`/`plan_digest` 两格）
-// **不是同一枚摘要**，两者用途不同，别混。
+// ★ 摘要口径（一处，别在别处再抄一份）：`plan_sha256` = **件体字节**求 sha256 ——
+// 盘上那件**逐字节**（键序 / 缩进 / 未知字段全算），只把批块那一格剥掉。
+//
+// 两处为什么这么定（本单收口①③）：
+//
+//	① 剥批块：批块是**批的产物** —— 回写它必改那些字节 ⇒ 不剥就「签完即自证不符」。剥了之后，
+//	   件里其它任一字节被动（改一格 `expect`、追加一个无关字段、甚至只挪一个空格）⇒ 摘要变 ⇒ 拒。
+//	② 不重编码：此前口径是「解析成结构体 → 规范序列化 → 求 sha」，两个病：件里**未知字段被丢掉**、
+//	   键序与缩进被刷成我们的 ⇒ 签后回写等于把件重写一遍（`preconditions.snapshot` 这类被判据
+//	   按别的形读的格子先被规整掉），且「签前的被签对象」与「签后剥出来的字节」不是同一串。
+//	   ⇒ 剥与写都做成**字节定点操作**（`approvalStripApproval` / `approvalWriteBack`）。
+//
+// 与 `planDigestOf`（件自带的 `plan_digest`，同样剥批块 · 另清 `plan_id`/`plan_digest` 两格、
+// 按结构体规范序列化）**不是同一枚摘要**，两者用途不同，别混。
 package main
 
 import (
@@ -29,6 +38,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -268,28 +278,265 @@ func approvalLoadAny(planPath string) (planEnvelope, []byte, bool, error) {
 	return env, raw, flat, nil
 }
 
-// approvalSubjectDigest —— 被签对象（`plan_sha256`）：整份包封求 sha256，**剥掉批块**。
-// 见件头「摘要口径」：批块是批的产物，它不参与被签对象，否则回写即自证不符。
-func approvalSubjectDigest(env planEnvelope) (string, error) {
-	if len(env.Items) != 1 {
-		return "", approvalErrOf("usage", "plan_envelope_bad",
-			fmt.Sprintf("包封 items=%d（要恒 1 枚）⇒ 算不出 plan_sha256", len(env.Items)))
-	}
-	cp := env
-	items := make([]planDoc, len(env.Items))
-	copy(items, env.Items)
-	cp.Items = items
-	cp.Items[0].Approval = nil // ★ 只剥这一格（PlanID/PlanDigest 留在里面 ⇒ 改它们也现形）
-	sum := sha256.Sum256(planCanonical(cp))
-	return hex.EncodeToString(sum[:]), nil
+// ---- 件体字节：定位 / 剥批块 / 换批块（**一处**实现，签 · 验 · 回写共用）------------------
+//
+// ★ 为什么必须在字节上做（本单①③）：摘要与被改的格子都得是「盘上那件」的字节，不是「解析成
+// 结构体再规范序列化」出来的那一份。重编码两条病：① 键序 / 缩进 / 空格全变 ⇒ 签后回写就改了
+// 被签对象本身（剥出来对不上）；② 件里别人的未知字段被静静丢掉、被判据按别的形读的格子被规整
+// （`preconditions.snapshot` 就是这么被剥掉的）⇒ 签一次就把件洗了一遍。
+// ⇒ 这里只做一件事：在字节里**定位** `approval` 这一格（key 与 value 的偏移）；
+// 剥 = 剪掉这一段（连同分隔它的那一枚逗号），换 = 只替换 value 那一段。
+
+// approvalJSONSpan —— 一格在字节里的四端（key / value 各一对；end 都是**末位之后**一位）。
+type approvalJSONSpan struct {
+	KeyStart, KeyEnd int
+	ValStart, ValEnd int
 }
 
-// approvalStatementBytes —— 组一份 in-toto 陈述（规范 JSON：结构体序 ⇒ 字节确定）。
-func approvalStatementBytes(env planEnvelope, subjectName, approver, fpr, issuedAt, expiresAt string) ([]byte, error) {
-	dg, err := approvalSubjectDigest(env)
+func approvalIsWS(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+// approvalSkipWS —— 跳过空白，交回第一枚非空白字符的下标（越过末尾 ⇒ len）。
+func approvalSkipWS(b []byte, i int) int {
+	for i < len(b) && approvalIsWS(b[i]) {
+		i++
+	}
+	return i
+}
+
+// approvalScanString —— i 指向起始引号，交回**闭引号之后**一位（`\"` 不参与闭合）。
+func approvalScanString(b []byte, i int) (int, error) {
+	if i >= len(b) || b[i] != '"' {
+		return 0, fmt.Errorf("第 %d 字节处该是字符串", i)
+	}
+	for i++; i < len(b); i++ {
+		switch b[i] {
+		case '\\':
+			i++
+		case '"':
+			return i + 1, nil
+		}
+	}
+	return 0, errors.New("字符串没有闭合引号")
+}
+
+// approvalSkipValue —— 从 i 起跳过一个完整 JSON 值，交回**值之后**一位（对象 / 数组递归）。
+func approvalSkipValue(b []byte, i int) (int, error) {
+	i = approvalSkipWS(b, i)
+	if i >= len(b) {
+		return 0, errors.New("值缺在末尾")
+	}
+	switch b[i] {
+	case '{', '[':
+		open, close := b[i], byte('}')
+		if open == '[' {
+			close = ']'
+		}
+		depth := 0
+		for ; i < len(b); i++ {
+			switch b[i] {
+			case '"':
+				end, err := approvalScanString(b, i)
+				if err != nil {
+					return 0, err
+				}
+				i = end - 1
+			case open:
+				depth++
+			case close:
+				depth--
+				if depth == 0 {
+					return i + 1, nil
+				}
+			}
+		}
+		return 0, errors.New("对象 / 数组没有闭合")
+	case '"':
+		return approvalScanString(b, i)
+	default:
+		for i < len(b) && !approvalIsWS(b[i]) && b[i] != ',' && b[i] != '}' && b[i] != ']' {
+			i++
+		}
+		return i, nil
+	}
+}
+
+// approvalMemberSpan —— 在 objStart 指向的 `{` 里找成员 key，交回它的四端；没有 ⇒ ok=false。
+func approvalMemberSpan(b []byte, objStart int, key string) (approvalJSONSpan, bool, error) {
+	var sp approvalJSONSpan
+	i := approvalSkipWS(b, objStart)
+	if i >= len(b) || b[i] != '{' {
+		return sp, false, fmt.Errorf("第 %d 字节处该是对象", i)
+	}
+	i = approvalSkipWS(b, i+1)
+	for i < len(b) && b[i] != '}' {
+		keyStart := i
+		keyEnd, err := approvalScanString(b, i)
+		if err != nil {
+			return sp, false, err
+		}
+		var name string
+		if err := json.Unmarshal(b[keyStart:keyEnd], &name); err != nil {
+			return sp, false, fmt.Errorf("成员名解析不了（第 %d 字节）：%v", keyStart, err)
+		}
+		i = approvalSkipWS(b, keyEnd)
+		if i >= len(b) || b[i] != ':' {
+			return sp, false, fmt.Errorf("成员 %q 后缺冒号（第 %d 字节）", name, i)
+		}
+		valStart := approvalSkipWS(b, i+1)
+		valEnd, err := approvalSkipValue(b, valStart)
+		if err != nil {
+			return sp, false, err
+		}
+		if name == key {
+			return approvalJSONSpan{KeyStart: keyStart, KeyEnd: keyEnd, ValStart: valStart, ValEnd: valEnd}, true, nil
+		}
+		i = approvalSkipWS(b, valEnd)
+		if i < len(b) && b[i] == ',' {
+			i = approvalSkipWS(b, i+1)
+			continue
+		}
+		break
+	}
+	return sp, false, nil
+}
+
+// approvalLocate —— 按件形定位批块那一格：顶层 `steps[]` 件形 ⇒ 顶层 `approval`；
+// M6 包封形 ⇒ `items[0].approval`（与 `approvalDocOfRaw` 同一套读法 —— 签的和判的必须是同一格）。
+func approvalLocate(raw []byte, flat bool) (approvalJSONSpan, bool, error) {
+	root := approvalSkipWS(raw, 0)
+	if flat {
+		return approvalMemberSpan(raw, root, "approval")
+	}
+	items, ok, err := approvalMemberSpan(raw, root, "items")
+	if err != nil || !ok {
+		return approvalJSONSpan{}, false, err
+	}
+	i := approvalSkipWS(raw, items.ValStart)
+	if i >= len(raw) || raw[i] != '[' {
+		return approvalJSONSpan{}, false, errors.New("items 不是数组")
+	}
+	elem := approvalSkipWS(raw, i+1)
+	if elem >= len(raw) || raw[elem] != '{' {
+		return approvalJSONSpan{}, false, nil // items 空 ⇒ 没有可剥的批块
+	}
+	return approvalMemberSpan(raw, elem, "approval")
+}
+
+// approvalStripApproval —— 件体字节：把 `approval` 成员连同**分隔它的那一枚逗号**剪掉。
+// 剪法按「这一格在不在首位」分两种，两种都只动分隔符、不动相邻空白 ⇒
+// 签前（status=none 那块）与签后（approved 那块）剥出来是**同一串字节**（与块长短无关）。
+func approvalStripApproval(raw []byte, flat bool) ([]byte, error) {
+	sp, ok, err := approvalLocate(raw, flat)
 	if err != nil {
 		return nil, err
 	}
+	if !ok {
+		return append([]byte(nil), raw...), nil
+	}
+	start, end := sp.KeyStart, sp.ValEnd
+	j := sp.KeyStart - 1
+	for j >= 0 && approvalIsWS(raw[j]) {
+		j--
+	}
+	if j >= 0 && raw[j] == ',' {
+		start = j // 不是首位：连同前面那枚逗号一起剪
+	} else {
+		k := sp.ValEnd
+		for k < len(raw) && approvalIsWS(raw[k]) {
+			k++
+		}
+		if k < len(raw) && raw[k] == ',' {
+			end = k + 1 // 首位：连同后面那枚逗号一起剪
+		}
+	}
+	out := make([]byte, 0, len(raw)-(end-start))
+	out = append(out, raw[:start]...)
+	out = append(out, raw[end:]...)
+	return out, nil
+}
+
+// approvalFileDigest —— 被签对象（`plan_sha256`）：**件体字节**（整件剥掉批块后逐字节）的 sha256。
+// 见件头「摘要口径」。✗ 不要再退回「结构体规范序列化」那一版 —— 那种口径下签后追加字段 / 改一格
+// `expect` / 换缩进都能静悄悄过去（本单③之前就是这样过的）。
+func approvalFileDigest(raw []byte, flat bool) (string, error) {
+	body, err := approvalStripApproval(raw, flat)
+	if err != nil {
+		return "", approvalErrOf("usage", "plan_not_json",
+			fmt.Sprintf("件体字节里定位不到批块（%v）⇒ 算不出 plan_sha256", err))
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// approvalWriteBack —— 回写批块：**只换 `approval` 那一格**，其余字节一位不动（本单①）。
+//
+// 病：此前包封形走 `planCanonical(env)`、顶层件形走 map + `MarshalIndent` —— 两条都把整件重写
+// 一遍：件里的未知字段被丢掉、缩进被刷成我们的、`preconditions.snapshot` 之类被判据按别的形读的
+// 格子被规整掉（`approve plan` 一回写就把它剥了）。治法：定位那一格，只替换它的 value；
+// 件里压根没有这一格（更老的件）才插入，插在规范位（`status` 之前，与 planDoc 的字段序同口）。
+func approvalWriteBack(raw []byte, flat bool, blk *planApproval) ([]byte, error) {
+	val, err := json.Marshal(blk)
+	if err != nil {
+		return nil, fmt.Errorf("批块序列化不了：%v", err)
+	}
+	sp, ok, err := approvalLocate(raw, flat)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		out := make([]byte, 0, len(raw)+len(val))
+		out = append(out, raw[:sp.ValStart]...)
+		out = append(out, val...)
+		out = append(out, raw[sp.ValEnd:]...)
+		return out, nil
+	}
+	// 没有这一格：插到规范位。先定位「盛它的那个对象」：包封形是 items[0]，顶层件形是根。
+	objStart := approvalSkipWS(raw, 0)
+	if !flat {
+		items, iok, ierr := approvalMemberSpan(raw, objStart, "items")
+		if ierr != nil {
+			return nil, ierr
+		}
+		if !iok {
+			return nil, errors.New("件里既无 `items` 也无顶层 `approval` ⇒ 不是可回写的件形")
+		}
+		i := approvalSkipWS(raw, items.ValStart)
+		if i >= len(raw) || raw[i] != '[' {
+			return nil, errors.New("`items` 不是数组")
+		}
+		objStart = approvalSkipWS(raw, i+1)
+		if objStart >= len(raw) || raw[objStart] != '{' {
+			return nil, errors.New("`items[0]` 不是对象")
+		}
+	}
+	if st, sok, serr := approvalMemberSpan(raw, objStart, "status"); serr == nil && sok {
+		out := make([]byte, 0, len(raw)+len(val)+16)
+		out = append(out, raw[:st.KeyStart]...)
+		out = append(out, `"approval":`...)
+		out = append(out, val...)
+		out = append(out, ',')
+		out = append(out, raw[st.KeyStart:]...)
+		return out, nil
+	}
+	// 连 status 都没有：补在对象闭括号前。
+	end, err := approvalSkipValue(raw, objStart)
+	if err != nil {
+		return nil, err
+	}
+	if end <= 0 || raw[end-1] != '}' {
+		return nil, errors.New("对象定位不到闭括号")
+	}
+	out := make([]byte, 0, len(raw)+len(val)+16)
+	out = append(out, raw[:end-1]...)
+	out = append(out, `,"approval":`...)
+	out = append(out, val...)
+	out = append(out, raw[end-1:]...)
+	return out, nil
+}
+
+// approvalStatementBytes —— 组一份 in-toto 陈述（规范 JSON：结构体序 ⇒ 字节确定）。
+func approvalStatementBytes(env planEnvelope, subjectName, subjectDigest, approver, fpr, issuedAt, expiresAt string) ([]byte, error) {
+	dg := subjectDigest
 	d := env.Items[0]
 	// 被签对象里的「动哪些落点」：**以 steps[] 为准**（与 plan check 同一件形）；
 	// 老件（无 steps）才退回 action/target 那一格。
@@ -401,8 +648,11 @@ func approvalFPRListed(list []string, fpr string) bool {
 // approvalVerifyEnvelope —— 验一枚 DSSE 信封 + 其中陈述，返回批块快照（不落盘、不改件）。
 //
 // 判序（先信后读：签名不过就不看陈述内容）：形 → payloadType → 白名单 fpr → 公钥 →
-// 签名 → 陈述解析 → plan_sha256 → scope/fpr 自洽 → expires_at → max_runs/runs。
-func approvalVerifyEnvelope(env planEnvelope, sigRaw []byte, now time.Time) (planApproval, error) {
+// 签名 → 陈述解析 → plan_sha256（**件体字节**复算，本单③）→ scope/fpr 自洽 → expires_at → max_runs/runs。
+//
+// `raw` / `flat` 是**盘上那件的原始字节与件形** —— 摘要必须按字节复算（见件头「摘要口径」）；
+// 少了它就只能拿结构体重编码去比，签后追加字段 / 改一格快照都照样能过。
+func approvalVerifyEnvelope(env planEnvelope, raw []byte, flat bool, sigRaw []byte, now time.Time) (planApproval, error) {
 	var ap planApproval
 	var ds approvalDSSE
 	if err := json.Unmarshal(sigRaw, &ds); err != nil {
@@ -451,7 +701,7 @@ func approvalVerifyEnvelope(env planEnvelope, sigRaw []byte, now time.Time) (pla
 	if err := json.Unmarshal(payload, &st); err != nil {
 		return ap, approvalErrOf("usage", "approval_bad_sig", fmt.Sprintf("陈述不是合法 in-toto JSON：%v", err))
 	}
-	want, err := approvalSubjectDigest(env)
+	want, err := approvalFileDigest(raw, flat)
 	if err != nil {
 		return ap, err
 	}
@@ -511,7 +761,7 @@ func approvalVerifyEnvelope(env planEnvelope, sigRaw []byte, now time.Time) (pla
 // 与「回写后的件」对拍三处（✗ 不信件里 status 字面量）：批块在不在、`statement_sha256` 对不对、
 // `fpr` 是不是同一个签名者。
 func approvalVerifyPlan(planPath, sigPath string) error {
-	env, _, _, err := approvalLoadAny(planPath)
+	env, raw, flat, err := approvalLoadAny(planPath)
 	if err != nil {
 		return err
 	}
@@ -520,7 +770,7 @@ func approvalVerifyPlan(planPath, sigPath string) error {
 		return approvalErrOf("usage", "approval_sig_unreadable",
 			fmt.Sprintf("批件 %s 读不出来：%v ⇒ 当作「没批」", sigPath, err))
 	}
-	ap, err := approvalVerifyEnvelope(env, sigRaw, approvalNow())
+	ap, err := approvalVerifyEnvelope(env, raw, flat, sigRaw, approvalNow())
 	if err != nil {
 		return err
 	}
@@ -583,7 +833,12 @@ func approvalSignPlan(planPath, by string) (string, error) {
 	now := approvalNow()
 	issued := now.UTC().Format(time.RFC3339)
 	expires := now.Add(approvalTTL).UTC().Format(time.RFC3339)
-	stBytes, err := approvalStatementBytes(env, filepath.Base(planPath), approver, pubDoc.KeyID, issued, expires)
+	// 被签对象 = **件体字节**（盘上那件剥掉批块）—— 与验签侧 `approvalVerifyPlan` 同一条口径。
+	dg, err := approvalFileDigest(raw, flat)
+	if err != nil {
+		return "", err
+	}
+	stBytes, err := approvalStatementBytes(env, filepath.Base(planPath), dg, approver, pubDoc.KeyID, issued, expires)
 	if err != nil {
 		return "", err
 	}
@@ -604,7 +859,7 @@ func approvalSignPlan(planPath, by string) (string, error) {
 		return "", err
 	}
 	// ② 签完立即自验（同一条判据）：验不过 ⇒ 不落件。
-	ap, err := approvalVerifyEnvelope(env, sigRaw, now)
+	ap, err := approvalVerifyEnvelope(env, raw, flat, sigRaw, now)
 	if err != nil {
 		return "", err
 	}
@@ -633,33 +888,13 @@ func approvalSignPlan(planPath, by string) (string, error) {
 		By:              approver,
 	}
 	env.Items[0] = d
-	// ★ 回写后 `plan_digest` 仍自洽（L1-T4 已收口）：`planDigestOf` 剥批块再算 —— 与
-	// 本件 `approvalSubjectDigest` 同一口径 ⇒ 批块写进件不影响件自带的 `plan_digest`，
-	// `apply` 的 L1「摘要复算 + 规范字节对拍」两面都过。
-	var out []byte
-	if flat {
-		// 顶层 steps[] 件形：只把 `approval` 这一格写回去（✗ 不重排/不补别的键 —— 这形不是本命令产的，
-		// 改别人的件要最小面）。被签摘要按 **归一口径** 算（`approvalDocOfRaw` 合成的包封），
-		// 与盘上字节排布无关 ⇒ 回写前后复算同一枚。
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &m); err != nil {
-			return sigPath, approvalErrOf("failed", "plan_write_back_failed",
-				fmt.Sprintf("批块回写不进 %s：顶层件形解析不了（%v）", planPath, err))
-		}
-		blk, err := json.Marshal(d.Approval)
-		if err != nil {
-			return sigPath, approvalErrOf("failed", "plan_write_back_failed",
-				fmt.Sprintf("批块序列化不了：%v", err))
-		}
-		m["approval"] = blk
-		out, err = json.MarshalIndent(m, "", "  ")
-		if err != nil {
-			return sigPath, approvalErrOf("failed", "plan_write_back_failed",
-				fmt.Sprintf("件重排不了：%v", err))
-		}
-		out = append(out, '\n')
-	} else {
-		out = append(planCanonical(env), '\n')
+	// ★ 回写**只换 `approval` 那一格**，其余字节一位不动（本单①）：件里的未知字段、缩进、键序、
+	// `preconditions.snapshot` 的三种写法全都原样留着 —— 剥出来的被签对象因此与签前**逐字节相同**。
+	// 件自带的 `plan_digest` 另算（`planDigestOf` 剥批块 + 规范序列化）⇒ 批块写进件不影响它。
+	out, err := approvalWriteBack(raw, flat, d.Approval)
+	if err != nil {
+		return sigPath, approvalErrOf("failed", "plan_write_back_failed",
+			fmt.Sprintf("批块回写不进 %s：%v", planPath, err))
 	}
 	if err := approvalWriteAtomic(planPath, out, 0o644); err != nil {
 		return sigPath, approvalErrOf("failed", "plan_write_back_failed",

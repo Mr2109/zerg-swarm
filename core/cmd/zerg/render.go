@@ -8,9 +8,13 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode"
 )
@@ -183,4 +187,107 @@ func displayWidth(s string) int {
 		}
 	}
 	return w
+}
+
+// ── `--out <件>` 落盘出口（三族试点：`chat show` / `gap ls` / `task ls`）──────────────────
+//
+// 先例 = `chat export --out`（`family_chat_export.go`）：落盘 + 回执（路径 / 字节数 / sha256 前 16）。
+// 本块把那一套抽成**一处**共用出口（✗ 三族各写一遍），并补上先例缺的两格：
+//
+//	① **落点判据不另造**：直接走 `fs` 读写面那**一个**解析函数 `fsToolResolveAllowedPath`
+//	   （仓根 ＋ 状态目录 ＋ 追加根 · 系统目录闭集与 `..` 穿越照旧拒）⇒ 拒执判词与 `fs` 族同族同句；
+//	② **落盘内容 = 命令本来要打给 stdout 的那串字节**（`outEmitRun` 用同一个渲染函数写进缓冲）
+//	   ⇒ `zerg … > f` 与 `zerg … --out f` 两份文件的 sha256 **相同**（不必再渲染一遍、也不会两脸漂）。
+//
+// 口径（三族逐条一致）：
+//
+//	· 成功后 stdout **只回一行**回执：`已写入 <绝对路径> · <N> 字节 · sha256 <前16>`
+//	  —— ✗ 再把全文打到 stdout（那正是本缺口要治的「单次回包 8000 字窗」）；
+//	· 路径被拒 / 写不进去 ⇒ **rc=2**（用法错 = 不给结论）且点名原因；✗ 静默退回 stdout 冒充成功；
+//	· 不给 `--out` ⇒ 一个字节都不过本块（`outEmitRun` 第一句就是直通旧路径）⇒ 旧行为逐字节不变。
+//
+// ★ 面⑤ 纪律（`check_flag_registry_parity.go` 的扩散坑）：本块的助手**自己不读 `--out`**
+// （助手体内零 `inv.flagVal`）—— 值由**调用命令**读好再当参数传进来 ⇒ 可达闭包不会把 `--out` 摊给整族。
+
+// outEmitReceipt — 回执的**唯一文案**（一处算、三处共用：改口径只改这里）。
+func outEmitReceipt(path string, n int, sha16 string) string {
+	return fmt.Sprintf("已写入 %s · %d 字节 · sha256 %s", path, n, sha16)
+}
+
+// outEmitResolve — `--out` 落点的**唯一解析口**：先判路径（零副作用 · 零请求）⇒ 坏落点不必等命令跑完才报。
+// 拒执判词由 `fsToolResolveAllowedPath` 逐条点名（允许根 / 系统目录 / 链接出根）⇒ 本处不另写第二套说法。
+func outEmitResolve(inv *invocation, stderr io.Writer, raw string) (string, int) {
+	root, rc := fsToolRoot(inv, stderr)
+	if rc != exitOK {
+		return "", rc
+	}
+	abs, _, _, _, rc := fsToolResolveAllowedPath(inv, stderr, root, "", "", raw)
+	if rc != exitOK {
+		return "", rc
+	}
+	return abs, exitOK
+}
+
+// outEmitWrite — 正文**逐字节**落盘 + 一行回执。rc：0 落成 · 2 写不进去（件没落 ⇒ 不许报成功）。
+func outEmitWrite(inv *invocation, stdout, stderr io.Writer, abs string, data []byte) int {
+	if err := outEmitAtomic(abs, data); err != nil {
+		inv.setErr("usage", "out_write_failed", "`--out` 写不进去")
+		fmt.Fprintf(stderr, "%s: `--out %s` 写不进去：%v ⇒ 退码 2（件没落 · ✗ 不报成功、✗ 退回 stdout）\n",
+			progName, abs, err)
+		return exitUsage
+	}
+	sum := sha256.Sum256(data)
+	fmt.Fprintln(stdout, outEmitReceipt(abs, len(data), hex.EncodeToString(sum[:])[:16]))
+	return exitOK
+}
+
+// outEmitRun — 三族的统一外壳。
+//
+//	不给 `--out`（`outPath == ""`）⇒ **直通** `run(stdout)`：旧路径一个字节都不经本函数（零行为差）；
+//	给了 ⇒ ① 先判落点 ② 把「本来要打给 stdout 的正文」缓冲下来 ③ 成功后落盘、stdout 只回一行回执。
+//
+// 失败档（`rc != 0`）：缓冲里已有的正文**照旧写到 stdout** —— 借 `--out` 吞掉错误面的既有输出
+// 会让「为什么失败」也一起消失（比不落盘更坏）。
+func outEmitRun(inv *invocation, stdout, stderr io.Writer, outPath string, run func(io.Writer) int) int {
+	if outPath == "" {
+		return run(stdout)
+	}
+	abs, rc := outEmitResolve(inv, stderr, outPath)
+	if rc != exitOK {
+		return rc
+	}
+	var buf bytes.Buffer
+	if rc := run(&buf); rc != exitOK {
+		_, _ = stdout.Write(buf.Bytes())
+		return rc
+	}
+	return outEmitWrite(inv, stdout, stderr, abs, buf.Bytes())
+}
+
+// outEmitAtomic — 同目录临时件 + rename（`--out` 半截件不许出现在落点上）。
+func outEmitAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".zerg-out-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		_ = os.Remove(name)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Chmod(name, 0o644); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }

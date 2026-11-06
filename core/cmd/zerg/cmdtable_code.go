@@ -13,7 +13,7 @@ func cmdtable_code() []*command {
 			path:    []string{"code", "find"},
 			kind:    "CodeFind",
 			summary: "搜代码：找字符串，看代码里在哪（只读，替手搓 `grep`/`git grep`）· 扫工作树：含未跟踪件与被忽略目录，比 `git grep` 的索引面多一片（每跑一次自报扫了 N 件，不写死）· 跳过 >2MB 的件",
-			usage:   "zerg code find <正则> [--pat <正则>…] [--path <目录或单件·仓外根用绝对路径显式指（只读）>] [--glob <模式>] [--limit <N>] [-i|--ignore-case] [--after <N>|-A<N>] [--before <N>|-B<N>|-C<N>] [--kind <代码|注释>] [--timeout <秒>] [--count | --files-only] [--full] [--hidden] [--include-runtime] [--tracked] [--json <字段>]（`--pat` 可重复 · 与位置正则隐式 OR）",
+			usage:   "zerg code find <正则> [--pat <正则>…] [--path <目录或单件·仓外根用绝对路径显式指（只读）>] [--glob <模式>] [--limit <N>] [--offset <N>] [-i|--ignore-case] [--after <N>|-A<N>] [--before <N>|-B<N>|-C<N>] [--kind <代码|注释>] [--timeout <秒>] [--count | --files-only] [--full] [--hidden] [--include-runtime] [--tracked] [--no-tests] [--json <字段>]（`--pat` 可重复 · 与位置正则隐式 OR）",
 			arity:   "any",
 			args:    []string{"正则（**Go/RE2 语法** —— 不是 POSIX BRE；**交替**用**裸** `|`（例：a|b）；写 `\\|` 会被**拒**：本命令退 2 并给替身，因 RE2 里 `\\|` 是**字面竖线**不是交替）"},
 			// ★ `GAP-20260928-118`（2026-09-28 · 本枚）：字段表补上 `truncated` —— 截断位此前

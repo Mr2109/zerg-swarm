@@ -210,3 +210,69 @@ func TestTaskLsWhere_FieldTableUnreadableIsBlocked(t *testing.T) {
 		t.Fatalf("判不了就不许取数，实得请求 %d 次", n)
 	}
 }
+
+// TestTaskLsUnknownFlag_StateIsRejected —— 三格判据①：`--state` 是**共享值旗标名字表**上的旗标，
+// 但 `task ls` 一个字都不读 ⇒ 修前被静默吞：rc=0 且返**全量**（P93 实测 461 条，status 全 queued），
+// 对照 `--where status=done` 是 165 条 —— 拼错旗标拿到「看着筛过、实则全量」。
+// 本格判：rc=2、stdout 0 字节、判词**逐字点名**未知旗标与可用旗标、**0 次请求**。
+func TestTaskLsUnknownFlag_StateIsRejected(t *testing.T) {
+	hits := whereTaskLsMaster(t)
+
+	stdout, stderr, rc := whereTaskLsRun(t, "--state", "done")
+	if rc != exitUsage {
+		t.Fatalf("`--state` 是未声明旗标 ⇒ 退码应 %d（用法错），实得 %d · stdout=%s · stderr=%s",
+			exitUsage, rc, stdout, stderr)
+	}
+	// `--json` 面框架会给一枚错误包封（error.kind=usage）—— 那是判据不是数据；
+	// 硬判据是「一条任务都不许出」（0 字节那一档由矩阵格 `task/ls#未知旗标` 覆盖）。
+	if strings.Contains(stdout, "task-") {
+		t.Fatalf("不给结论 ⇒ 不许出任何数据行，实得 %q", stdout)
+	}
+	for _, want := range []string{
+		`未知旗标 "--state"`,
+		"本命令可用：--where/--limit/--offset/--out/--json",
+		"⇒ 不执行",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("报话要含 %q（点名未知旗标 + 可用旗标），实得 %q", want, stderr)
+		}
+	}
+	if n := atomic.LoadInt32(hits); n != 0 {
+		t.Fatalf("执行前就该拒 ⇒ 不许取数，实得请求 %d 次", n)
+	}
+}
+
+// TestTaskLsUnknownFlag_WhereStillWorks —— 三格判据②（别误杀）：合法旗标形态 `--where status=done`
+// 必须仍 rc=0 且**真筛**（不是「全量也算过」），并真取数。
+func TestTaskLsUnknownFlag_WhereStillWorks(t *testing.T) {
+	hits := whereTaskLsMaster(t)
+
+	stdout, stderr, rc := whereTaskLsRun(t, "--where", "status=done")
+	if rc != exitOK {
+		t.Fatalf("`--where status=done` 退码应 0，实得 %d · stderr=%s", rc, stderr)
+	}
+	if got := strings.Join(whereTaskLsIDs(t, stdout), ","); got != "task-3,task-4" {
+		t.Fatalf("`--where status=done` 应只回 done 两条，实得 %s · stdout=%s", got, stdout)
+	}
+	if n := atomic.LoadInt32(hits); n == 0 {
+		t.Fatalf("合法用法必须真取数，实得请求 0 次")
+	}
+}
+
+// TestTaskLsUnknownFlag_TypoIsRejected —— 三格判据③：连拼错（`--stat`）也 rc=2，✗ 静默忽略。
+func TestTaskLsUnknownFlag_TypoIsRejected(t *testing.T) {
+	whereTaskLsMaster(t)
+
+	stdout, stderr, rc := whereTaskLsRun(t, "--stat", "done")
+	if rc != exitUsage {
+		t.Fatalf("`--stat` 拼错 ⇒ 退码应 %d，实得 %d · stdout=%s · stderr=%s", exitUsage, rc, stdout, stderr)
+	}
+	// `--json` 面框架会给一枚错误包封（error.kind=usage）—— 那是判据不是数据；
+	// 硬判据是「一条任务都不许出」（0 字节那一档由矩阵格 `task/ls#未知旗标` 覆盖）。
+	if strings.Contains(stdout, "task-") {
+		t.Fatalf("不给结论 ⇒ 不许出任何数据行，实得 %q", stdout)
+	}
+	if !strings.Contains(stderr, "--stat") {
+		t.Fatalf("报话要点名坏旗标 `--stat`，实得 %q", stderr)
+	}
+}

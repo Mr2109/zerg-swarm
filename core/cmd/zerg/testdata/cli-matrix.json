@@ -6332,6 +6332,22 @@
    "argv": [
     "fs",
     "write",
+    "core/cmd/zerg/.zz-matrix-probe.txt",
+    "--content",
+    "x",
+    "--at",
+    "件:1"
+   ],
+   "command": "fs write",
+   "id": "fs/write#--at 不给 --replace",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "T26：`--at <件:行>` 是 `--replace` 的定点行档 —— 整件写没有「哪一格」可点 ⇒ 退码 2（`error.kind=usage · detail=at_without_replace`）· 执行前判 · 零副作用 · stdout 零字节"
+  },
+  {
+   "argv": [
+    "fs",
+    "write",
     "core/cmd/zerg/zz-no-such-dir/x.txt",
     "--content",
     "x"
@@ -13341,8 +13357,8 @@
    "command": "help",
    "id": "help/index#--index 与 --json 互斥",
    "want_rc": 2,
-   "want_stdout_bytes": 414,
-   "why": "`--index`（族级索引 · 人面一行一族）与 `--json`（`family`/`actions` 机器面的族清单）**不是一张表** ⇒ 同给一律退 2，✗ 不许把族清单冒充索引面（判在取数之前 · 现跑两遍 414 字节 = 一个 `__error__` 包封）。★ 包 A 补丁（2026-10-27）：包封 `error.message` 与 stderr 首行**同一句**、且**点名两枚旗标**（`` `--index` 与 `--json` 互斥 ``）—— 修前机器面落的是「（命令未报出 kind，按退码兜底）」，调用方读不出撞的是谁（包封字节数由「兜底句」那一版涨到现在的 414 字节 —— 即这一笔）。包 A（本版只发 `help --index`）的用法闸。"
+   "want_stdout_bytes": 422,
+   "why": "`--index`（族级索引 · 人面一行一族）与 `--json`（`family`/`actions` 机器面的族清单）**不是一张表** ⇒ 同给一律退 2，✗ 不许把族清单冒充索引面（判在取数之前 · 现跑两遍 414 字节 = 一个 `__error__` 包封；★ T39 起 `help --json` 的字段表多 `summary` 一枚 ⇒ 同一句错误包封 +8 字节，现读 **422** —— `want_stdout_bytes` 由 `zerg gate check check-cli-contract --emit-matrix` 重生，✗ 手改）。★ 包 A 补丁（2026-10-27）：包封 `error.message` 与 stderr 首行**同一句**、且**点名两枚旗标**（`` `--index` 与 `--json` 互斥 ``）—— 修前机器面落的是「（命令未报出 kind，按退码兜底）」，调用方读不出撞的是谁（包封字节数由「兜底句」那一版涨到现在的 414 字节 —— 即这一笔）。包 A（本版只发 `help --index`）的用法闸。"
   },
   {
    "argv": [
@@ -14944,6 +14960,43 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "plan/run#未知旗标",
+   "command": "plan run",
+   "argv": [
+    "plan",
+    "run",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "plan/run#不认的契约主号",
+   "command": "plan run",
+   "argv": [
+    "plan",
+    "run",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "plan/run#缺 --yes（D2）",
+   "command": "plan run",
+   "argv": [
+    "plan",
+    "run",
+    "x"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "D2 缺 --yes ⇒ fail-closed 2（§九 M3 C2）"
   }
  ],
  "tiers": {

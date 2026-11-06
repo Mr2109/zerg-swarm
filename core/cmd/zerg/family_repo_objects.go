@@ -33,6 +33,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -372,6 +373,10 @@ func repoObjectsCatFileBatch(root string, oids []string) (map[string]repoObjects
 // （写成 argv 会撞命令行长上限，且 644 件已经是几百个参数）。
 func repoObjectsGit(root, stdin string, args ...string) (string, string, error) {
 	cmd := exec.Command("git", append([]string{"--no-optional-locks", "-C", root, "-c", "core.quotepath=false"}, args...)...)
+	// ★ 钉 `LC_ALL=C`：本机 git 缺省按系统语言出**本地化**判词（实测 `fsck` 打「不可达 blob <oid>」），
+	// 而 `repoObjectsParseFsck` 只认 `unreachable` / `dangling` 两个词 ⇒ 不钉就是「有不可达却报 0 个」的假绿。
+	// 只钉这一个子进程的环境，不读、不改调用方的 locale（同 `family_doctor_daemons.go` 的 `launchctl list` 先例）。
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
