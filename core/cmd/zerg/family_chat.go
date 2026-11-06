@@ -652,11 +652,14 @@ var chatSendFields = []string{"session_id", "message_id", "role", "content", "re
 
 // chatTurn —— 一轮的收束面（服务端事件流的**归并结果**；✗ 壳里不产生任何语义）。
 type chatTurn struct {
-	MessageID      string
-	Title          string
-	Output         strings.Builder
-	Reasoning      strings.Builder
-	Tools          []string
+	MessageID string
+	Title     string
+	Output    strings.Builder
+	Reasoning strings.Builder
+	Tools     []string
+	// Rounds —— 服务端 `round` 事件数（★ 只给续跑检查点记账用：撞墙钟那一刻「已经跑了几轮」）。
+	// ✗ 不参与任何既有输出/JSON 字段（`--progress` 的行仍由 `prog` 自己打）。
+	Rounds         int
 	SteerUndrained []string
 	InputTokens    string
 	OutputTokens   string
@@ -710,10 +713,22 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 			return rc
 		}
 	}
-	prompt, rc := chatPromptFromInv(inv, stderr)
-	if rc != exitOK {
-		return rc
+	// ★ `T44`：`--resume` 的**无题档** —— 提示源一个都不给时**不算缺题**（题取自检查点原文），
+	//   这样到点回执那一行 `zerg chat send --session <id> --resume --timeout 600` 才真的可照抄。
+	//   ✗ 不给 `--resume` ⇒ 这一段不进 ⇒ 旧面（缺题退 2 并点名三选一）逐字节不变。
+	resumeWant := inv.resume
+	prompt := ""
+	if resumeWant && !inv.hasFlag("--prompt-file") && len(inv.args) == 0 {
+		// 题面留空 ⇒ 下面读检查点时补上；检查点也没有 ⇒ 用法错 2（「没有可续的检查点」）。
+	} else {
+		var rc int
+		prompt, rc = chatPromptFromInv(inv, stderr)
+		if rc != exitOK {
+			return rc
+		}
 	}
+	// 检查点里要记的**任务原文**（`--resume` 读回检查点时可能被换成上一轮那份）。
+	checkpointTask := prompt
 	// ★ GAP-20261026-01：`--host <机名>` —— 把**本轮**钉到指定机器（一次性 · 不写会话记录）。
 	//   机名不认识 ⇒ 用法错 2 并点名已知机群；路由表读不到 ⇒ 8（不给结论）；两者都发生在**发请求之前**
 	//   （零副作用）。✗ 任何一态都不许静默回落到另一台 —— 那正是本条缺口要治的病。
@@ -784,6 +799,39 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		sid = id
 	}
+	// ★ T44：`--resume` —— 读检查点，翻成「接着做，别重头」的前导；**没有检查点 ⇒ 用法错 2 并点名**。
+	//   `--resume` 不给 ⇒ 本段不进（✗ 不自动注入 —— 会吓到现有脚本 / 改变模型看到的第一句）。
+	if resumeWant {
+		cp, err := chatResumeLoad(sid)
+		if err != nil {
+			return chatReportErr(inv, stderr, "usage", "resume_checkpoint_unreadable",
+				fmt.Sprintf("会话 %s 的续跑检查点读不了（%s）：%v ⇒ 不给结论（✗ 不猜上一步做到哪）",
+					sid, chatResumePath(sid), err), exitCodeOf("usage"))
+		}
+		if cp == nil {
+			return chatReportErr(inv, stderr, "usage", "no_resume_checkpoint",
+				fmt.Sprintf("会话 %s **没有可续的检查点**（`%s` 不在）—— 只有撞过单轮墙钟（退码 11）的那一轮才会落检查点；正常结束的会话不留它",
+					sid, chatResumePath(sid)), exitCodeOf("usage"))
+		}
+		// ★ 下一份检查点里记的必须是**原任务原文**（无题档就取检查点里的那份）：若记拼好的整段，
+		//   二次超时会把前导套前导，越跑越长。
+		if strings.TrimSpace(prompt) == "" {
+			checkpointTask = strings.TrimSpace(cp.Prompt)
+		} else {
+			checkpointTask = prompt
+		}
+		prompt = chatResumeCompose(cp, prompt)
+		fmt.Fprintf(stderr, "%s: `--resume` 接着上次：检查点 %s（%s · 超时 %s）\n",
+			progName, chatResumePath(sid), chatResumeDoneSummary(*cp), orDash(cp.TimedOutAt))
+	}
+	// ★ T44：本轮开跑 ⇒ 记下「题面 + 已到手的事实」，并登记**到点钩子**（撞墙钟就落检查点 ＋ 给续跑命令）。
+	//   ★ 不给 `--resume` 也登记：否则「下一轮撞了墙钟」照样没得续（钩子只在真超时才写盘，正常结束清掉）。
+	//   ✗ 对正常输出零影响：`chatResumeObserve` 只读 `turn`，到点钩子 nil ⇒ 到点那几行一个字不多。
+	resumeSid := sid
+	chatResumeBegin(resumeSid, checkpointTask)
+	defer chatResumeFinish()
+	wallclockSetTimeoutHook(func(d time.Duration) []string { return chatResumeOnTimeout(d) })
+	defer wallclockSetTimeoutHook(nil)
 	// ★ GAP-20261026-01：续话档的钉机校验 —— 模型取自**会话记录**（与 `chat model` 读面同一份真值）。
 	// ✗ 不在壳里凭猜：读不到会话 ⇒ 由 `chatReadSessionNF` 照既有退码表收（8/2）。
 	c := newClient()
@@ -846,6 +894,14 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	if turn.RotatedTo != "" {
 		fmt.Fprintf(stderr, "已自动换血 ⇒ 新会话 %s（触发 %s · 读数 %s）\n", turn.RotatedTo, orDash(turn.RotateReason), orDash(turn.RotateReading))
 		sid = turn.RotatedTo
+	}
+	// ★ T44（验收格③）：**正常结束** ⇒ 清掉检查点（旧会话 + 换血后的新会话都清）。
+	//   判据：这一轮真走完（`done`）且不是中断档 —— 失败/中断档**不清**（那正是还能接着跑的那一轮）。
+	if turn.Ended && !turn.Interrupted && rc == exitOK {
+		chatResumeClear(resumeSid, stderr)
+		if sid != resumeSid {
+			chatResumeClear(sid, stderr)
+		}
 	}
 	chatLastWrite(sid, stderr)
 	row := map[string]string{
@@ -987,6 +1043,9 @@ func chatReadSSEProg(r io.Reader, streaming, markdown bool, stdout, stderr io.Wr
 	frameFlush := func() {
 		if len(dataLines) > 0 {
 			chatHandleEvent(turn, evName, strings.Join(dataLines, "\n"), streaming, markdown, stdout, stderr)
+			// ★ 续跑检查点记账：只读 `turn`（轮数/工具/正文），不给 `--progress` / `--json` 加一个字节。
+			//   没走 `cmdChatSend`（活状态 nil）⇒ 空操作。
+			chatResumeObserve(turn)
 		}
 		evName, dataLines = "", nil
 	}
@@ -1066,9 +1125,12 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 		if v, ok := o["interrupted"]; ok && chatTruthy(cell(v)) {
 			turn.Interrupted = true
 		}
-	case "round", "hb":
+	case "round":
+		turn.Rounds++
 		// ★ GAP-20261026-02：轮次边界（`round`）与服务端心跳（`hb`）—— 只在 `--progress` 档成行；
 		//   ✗ 不进 `turn.Tools`（它们不是工具调用 —— 旧代码当「未登记事件」塞进 `--json tool_calls`，是噪音）。
+		turn.prog.line(evName, o)
+	case "hb":
 		turn.prog.line(evName, o)
 	case "tool_start":
 		turn.Tools = append(turn.Tools, `{"name":`+jstr(cell(o["name"]))+`,"status":"start"}`)

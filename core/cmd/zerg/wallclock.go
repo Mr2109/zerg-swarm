@@ -139,6 +139,42 @@ func wallclockRestoreAll() []string {
 // 生产路径恒 = `wallclockRestoreAll`；只有判据件会替它。
 var wallclockRestoreFn = wallclockRestoreAll
 
+// ── 到点钩子（一次一趟 · 由命令自己登记）──────────────────────────────────────────────────
+//
+// ★ 为什么需要它：有些命令（`chat send`）到点那一刻**手里还有值钱的进展**（本轮已跑了几轮、
+// 几次工具调用、半截正文）—— 通用墙钟只知道「超时了」，不知道那是哪条会话、也打不出
+// 「接着跑」的命令。命令在这里登记一枚只读钩子，到点后由 `wallclockGuard` 在**复原之后**调用，
+// 它返回的行原样写 stderr。
+//
+// ★ 三条纪律：
+//
+//	① **nil = 一个字节都不多**（所有既有命令的到点输出逐字不变）；
+//	② **一趟一钩**：`wallclockGuard` 开跑前清空（✗ 上一趟的钩子不许跨趟）；
+//	③ 钩子**只许做「落状态 + 回几行人话」**，✗ 不许改退码（退码仍由本文件的定论/超时两档定）。
+var (
+	wallclockHookMu     sync.Mutex
+	wallclockOnDeadline func(d time.Duration) []string
+)
+
+// wallclockSetTimeoutHook —— 登记/撤销（`nil`）本趟的到点钩子。
+func wallclockSetTimeoutHook(f func(d time.Duration) []string) {
+	wallclockHookMu.Lock()
+	wallclockOnDeadline = f
+	wallclockHookMu.Unlock()
+}
+
+// wallclockRunTimeoutHook —— 取用并**立即清掉**钩子（一场到点只跑一次），再返回它给的那些行。
+func wallclockRunTimeoutHook(d time.Duration) []string {
+	wallclockHookMu.Lock()
+	f := wallclockOnDeadline
+	wallclockOnDeadline = nil
+	wallclockHookMu.Unlock()
+	if f == nil {
+		return nil
+	}
+	return f(d)
+}
+
 // ── 「本命令自带结论」的那枚钉（`GAP-20261029-15`）─────────────────────────────────────────
 //
 // 病灶：`--timeout` **同时**是全局墙钟旗标 ⇒ `gate wait --timeout 3` 有两枚钟（命令内的 deadline
@@ -192,7 +228,8 @@ func wallclockDeadline(cmd *command, d time.Duration) time.Duration {
 // wallclockGuard 给「一条命令」加上墙钟上界：到点 ⇒ **先复原再报** ⇒ 退 `11`。
 // 命令在自己的 goroutine 里跑；到点这一档**不等它**（等不起就是等不起 —— 与「等到了坏结果」异码）。
 func wallclockGuard(d time.Duration, run func() int, stderr io.Writer) int {
-	wallclockClearVerdict() // 一趟一钉：上一趟的结论不跨过来（GAP-20261029-15）
+	wallclockClearVerdict()      // 一趟一钉：上一趟的结论不跨过来（GAP-20261029-15）
+	wallclockSetTimeoutHook(nil) // 一趟一钩：上一趟的到点钩子不许跨过来
 	done := make(chan int, 1)
 	go func() { done <- run() }()
 	timer := time.NewTimer(d)
@@ -209,6 +246,11 @@ func wallclockGuard(d time.Duration, run func() int, stderr io.Writer) int {
 			progName, d, len(notes))
 		for _, n := range notes {
 			fmt.Fprintf(stderr, "  · %s\n", n)
+		}
+		// ★ 到点钩子（命令自己登记的「值钱进展」）：在复原**之后**、定论**之前**跑 ——
+		//   检查点必须落下来（哪怕本命令随后报自己的结论），否则这一轮又白跑。
+		for _, line := range wallclockRunTimeoutHook(d) {
+			fmt.Fprintln(stderr, line)
 		}
 		// ★★ 定论优先（`GAP-20261029-15`）：命令**已自己判出结论** ⇒ 墙钟**不覆盖**。
 		//   否则「判不出（8）」会被同一枚 `--timeout` 拉起的墙钟抢成「超时（11）」—— 与拍板相反；

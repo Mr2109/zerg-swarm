@@ -105,6 +105,10 @@ const (
 	gcrUsageLine = "usage: gen-cli-reference.py [-h] (--emit | --check) [--target REL]"
 )
 
+// gcrIdentFPPlaceholder —— 整页指纹里身份行的**归一位**（`Q-211` 方案 B 的对偶面）：
+// 行留在原处（行数照判），只把**值**换掉 —— 那两格由 `gcrCheck` 的专判兜。
+const gcrIdentFPPlaceholder = gcrIdentPrefix + "〈身份行 · 值由 `Q-211` 方案 B 专判 · 整页指纹归一到此〉"
+
 var (
 	// gcrSourceFaceRels —— **窄集**（`Q-211` 方案 B）：只有这四件能改变「本页所描述的那张面」。
 	//
@@ -1607,7 +1611,9 @@ func gcrInjectTargets(root string, d *gcrData, targets []string, write bool, std
 //
 // 面清单：
 //
-//	zh · en            盘上产物页全文 ⟷ 现渲染页全文
+//	zh · en            盘上产物页全文 ⟷ 现渲染页全文（**身份行的值归一**后再指纹：见
+//	                   `gcrFPIdentNeutral` —— 那两格 = 制品的 commit/build_time，由 `gcrCheck`
+//	                   的方案 B 专判，整页指纹不重复判（行数/前缀/其余每一行照判））
 //	publish:<rel>      盘上生成区 ⟷ 现算生成区（每件一面）
 //	tree               装配面命令名 ⟷ 运行时导出命令名（条数不等也**点名**到具体命令）
 //	tree-src           装配面字面量（`readCmdTreeSynth` 全文 · 带 summary/usage/fields 原文）
@@ -1658,6 +1664,38 @@ func gcrFPOf(name, text string) gcrFP {
 		name: name, lines: lines, shas: gcrFPShas(lines),
 		sha: gcrFPSum(lines), nline: len(lines), nbyte: len([]byte(strings.Join(lines, "\n"))),
 	}
+}
+
+// gcrFPIdentNeutral —— 整页指纹里的**身份行归一**（`Q-211` 方案 B 的对偶面）。
+//
+// 为什么必须归：身份行后两格 = **制品**的 commit 与 build_time。本判据已在 `gcrCheck` 里按
+// 方案 B 专判（页内 commit 是 HEAD 祖先 ∧ 窄集零改动 ∧ 无 `+dirty`；`build_time` 不比 ·
+// commit ✗ 要求逐字相等 —— 见件首「身份判据收窄」）。整页指纹若仍按字节比这两格，同一枚件上
+// 就有两套口径：`--emit` 之后**提交**（HEAD 前进一格）再重编 ⇒ 现算页的身份行必然漂一格 ⇒
+// 面指纹恒红；把页重 emit 一次再提交，只换来下一格漂移（实测 `cc20d025b` / `dcbb38f13` 两笔
+// 「提交后 emit 产物」都原地复发 —— 礼法本身收不口）。
+//
+// 归一**只动身份行的值**：行数一字不动（缺行 ⇒ 行数不等 ⇒ 照旧判红）· 前缀不动 · 其余每一行
+// 逐字节不动（缩进/空行/表格对齐都在）。身份行**在不在、值认不认**由 `gcrCheck` 的专判兜。
+func gcrFPIdentNeutral(f gcrFP) gcrFP {
+	lines := make([]string, len(f.lines))
+	hit := false
+	for i, l := range f.lines {
+		if strings.HasPrefix(gcrPyStrip(l), gcrIdentPrefix) {
+			lines[i] = gcrIdentFPPlaceholder
+			hit = true
+			continue
+		}
+		lines[i] = l
+	}
+	if !hit {
+		return f
+	}
+	f.lines = lines
+	f.shas = gcrFPShas(lines)
+	f.sha = gcrFPSum(lines)
+	f.nbyte = len([]byte(strings.Join(lines, "\n")))
+	return f
 }
 
 // gcrFPBrief —— 一枚指纹的人面读数（sha 前 12 位 · 行数 · 字节数）。
@@ -1837,8 +1875,11 @@ func gcrFaceJudge(root string, pages *gcrPages, targets []string, ref map[string
 	d := pages.data
 	pages.faceReads = nil
 	pages.faceFPs = nil
-	add := func(name, diskText, wantText string, have bool, missMsg string) {
+	add := func(name, diskText, wantText string, have bool, missMsg string, identNeutral bool) {
 		want := gcrFPOf(name, wantText)
+		if identNeutral {
+			want = gcrFPIdentNeutral(want)
+		}
 		pages.faceFPs = append(pages.faceFPs, want)
 		if !have {
 			pages.faceReads = append(pages.faceReads, fmt.Sprintf("%s 盘上**缺**（面缺席）· 现算 %s",
@@ -1849,6 +1890,9 @@ func gcrFaceJudge(root string, pages *gcrPages, targets []string, ref map[string
 			return
 		}
 		disk := gcrFPOf(name, diskText)
+		if identNeutral {
+			disk = gcrFPIdentNeutral(disk)
+		}
 		verdict := "同"
 		if disk.sha != want.sha {
 			verdict = "**不同**"
@@ -1861,7 +1905,7 @@ func gcrFaceJudge(root string, pages *gcrPages, targets []string, ref map[string
 		loc, rel := lr[0], lr[1]
 		p := gcrPyJoin(root, rel)
 		add(loc, gcrReadOr(p), pages.forLoc(loc), gcrIsFile(p),
-			fmt.Sprintf("缺产物：%s（本版按 --emit 生成过吗）", rel))
+			fmt.Sprintf("缺产物：%s（本版按 --emit 生成过吗）", rel), true)
 	}
 	for _, rel := range targets {
 		p := gcrPyJoin(root, rel)
@@ -1875,7 +1919,7 @@ func gcrFaceJudge(root string, pages *gcrPages, targets []string, ref map[string
 			continue
 		}
 		diskBody := strings.Join(gcrPySplitlines(page)[bi+1:ei], "\n")
-		add("publish:"+rel, diskBody, want, true, "")
+		add("publish:"+rel, diskBody, want, true, "", false)
 	}
 	// tree：装配面名字 ⟷ 运行时导出名字（旧判据只比条数 ⇒ 条数相等而名字不同即假绿）
 	srcNames := append([]string{}, d.namesTree...)
@@ -2651,10 +2695,19 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 		loc, rel := lr[0], lr[1]
 		p := gcrPyJoin(root, rel)
 		sameFile := gcrIsFile(p) && gcrReadOr(p) == pages.forLoc(loc)
+		identOnly := false
+		if !sameFile && gcrIsFile(p) {
+			// 字节有差，但差**只在身份行的值**（方案 B 专判已认 ⇒ 面指纹归一后同）
+			identOnly = gcrFPIdentNeutral(gcrFPOf(loc, gcrReadOr(p))).sha ==
+				gcrFPIdentNeutral(gcrFPOf(loc, pages.forLoc(loc))).sha
+		}
 		drift := "无"
-		if stagedSet[rel] {
+		switch {
+		case stagedSet[rel]:
 			drift = "**待落**"
-		} else if !sameFile {
+		case identOnly:
+			drift = "无（仅身份行的值漂 · 方案 B 专判已认 · 面指纹归一同）"
+		case !sameFile:
 			drift = "**有**"
 		}
 		fmt.Fprintf(stdout, "  %s drift=%s\n", gcrPadRight(rel, 28), drift)
@@ -2700,7 +2753,7 @@ func gcrRun(stdout, stderr io.Writer, argv []string) int {
 		}
 		return gcrRCfail
 	}
-	fmt.Fprint(stdout, "⇒ 全过（rc=0）：逐面内容指纹 0 差（zh/en/publish 生成区/命令树/源码装配面）· 页内 commit 在窄集上仍等于现读源码面\n")
+	fmt.Fprint(stdout, "⇒ 全过（rc=0）：逐面内容指纹 0 差（zh/en/publish 生成区/命令树/源码装配面 · 身份行的值按方案 B 专判）· 页内 commit 仍是 HEAD 祖先且窄集零改动\n")
 	return gcrRCok
 }
 
