@@ -18,6 +18,7 @@ package main
 //	头：zerg help --index —— 族级索引（62 族 · 305 条命令）
 //	行：`  <族名>  <N> 条  <一行说明>`（族名按最长者左对齐）
 //	脚：（逐族 `zerg help <族名>` 列该族全部动作 · 全量 `zerg help --all` 看全部条目的用法）
+//	指路：按说法找命令：`zerg help --find <词>`（按关键词搜整条命令树）
 //
 // 退码：0 正常 · 2 用法错（`--index` 与 `--all` / `--json` / 位置参数 / 未上户口的 `--find`·`--depth`
 // 同给，四处一个模板且必点名冲突的两个旗标 · 空结果闸）。
@@ -74,6 +75,7 @@ var hfIndexFamDesc = map[string]string{
 	"itask":      "管内部定时任务：看有哪些、多久跑一次、自动开关、手动立刻跑一次、起停引擎",
 	"ls-face":    "件名统一出口，给逐字节真文件名",
 	"mcp":        "起虫族控制面 MCP server（stdio，8 个工具）",
+	"memory":     "管长期记忆：列条目、看原文、追加一条、按 id 删掉（写入 D2 · 缺 --yes 只干跑）",
 	"metrics":    "把四类读数归一成可比排序，回答该改哪",
 	"model":      "管模型名册与文件：加删模型、改名册字段、起停、推拉模型文件…",
 	"net":        "看网络环境：代理在哪、通不通、直连还是走代理",
@@ -164,6 +166,9 @@ func hfRenderIndex(w io.Writer, rows []hfIndexRow, total int) {
 		fmt.Fprintf(w, "  %-*s  %d 条  %s\n", width, r.Family, r.Count, r.Desc)
 	}
 	fmt.Fprintf(w, "（逐族 `%s help <族名>` 列该族全部动作 · 全量 `%s help --all` 看全部条目的用法）\n", progName, progName)
+	// ★ 2026-11-06 T46（缺口：`--find` 好用但首屏不提 ⇒ 新人发现不了）：脚后补一行**指路**。
+	//   这是索引面（一族一行）的第二级出口 —— 记得住说法、记不住命令名的那条路。
+	fmt.Fprintf(w, "按说法找命令：%s help --find <词>（按关键词搜整条命令树）\n", progName)
 }
 
 // hfIndexConflictMsg —— `--index` 互斥判词的**唯一模板**（包 A 补丁 · 2026-10-27）。
@@ -231,8 +236,9 @@ func cmdHelpIndex(inv *invocation, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// hfIndexLineCount —— 这一面的行数（头 + 每族一行 + 脚）· 判据件与读数额度共用。
-func hfIndexLineCount(rows []hfIndexRow) int { return len(rows) + 2 }
+// hfIndexLineCount —— 这一面的行数（头 + 每族一行 + 脚 + `--find` 指路一行）· 判据件与读数额度共用。
+// ★ 2026-11-06 T46：脚后多一行指路（`--find` 首屏可见）⇒ 常数 +2 → +3（现算，✗ 写死 65 一类数字）。
+func hfIndexLineCount(rows []hfIndexRow) int { return len(rows) + 3 }
 
 // hfIndexHasTagLine —— 判据用：`--index` 面里不许出现「两空格 + zerg 」的用法行
 // （那是 `help` / `help --all` 的形态；混进索引面会让「条数等式」那类判据失去指代力）。

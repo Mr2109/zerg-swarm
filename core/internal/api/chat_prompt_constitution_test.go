@@ -18,9 +18,12 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
-// chatPromptBodySHA256 — 改动前 chatSystemPrompt 的 sha256（HEAD cc20d025b，去掉闭引号前的换行后取）。
-// 它只证明一件事：chatPromptBody 与改动前逐字相同 ⇒ 本次 diff 只多出宪法那一段。
-const chatPromptBodySHA256 = "53da830cb4d51dc367d47f6e836bdc15df475af73903c530d0d365ce193cc23a"
+// chatPromptBodySHA256 — 基础正文的逐字指纹（防「顺手改一句」的静默漂移）。
+//
+// 历史：原值 53da830c… 钉的是「加工作流宪法前的 chatPromptBody」（那次 diff 只许多出宪法段）。
+// 2026-11-07 有意改基础正文：在【工具面】后补三条正门（记忆/检索/技能），故重钉。
+// 改正文必须同时改这里 + 升 chat.PromptRev，否则老会话复用冻结提示 ⇒ 改了等于没改。
+const chatPromptBodySHA256 = "b0c6e9a24f7c775a2951c1ee533ab03cfbac68c0965b16601b70b52181c7f3fc"
 
 // ①+③：新会话提示含宪法；宪法段 ≤15 行且只出现一次；基础正文逐字未动。
 func TestChatSystemPromptInjectsWorkflowConstitution(t *testing.T) {

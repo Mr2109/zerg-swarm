@@ -19,11 +19,29 @@ import (
 	"time"
 )
 
+// DoneEvidenceSamples —— 三格证据的**三条合格样例**（只作报错文案与 `task done --help` 的
+// 照抄底稿；判据本身一个字都没动，仍在 ParseDoneEvidence 里）。
+//
+//	① 三格齐全：cmd= / rc= / reading= 三段都在，分隔逐字 ` · `；
+//	② 真跑过的命令（非 `--help`）：弱证据源那一档的合格对照；
+//	③ reading 自带锚：含任务号，且带 cmd 的命令形片段。
+//
+// ★ 三条必须都能过本件 ParseDoneEvidence（测试 `TestParseDoneEvidenceErrorTextCarriesSample`
+// 逐条跑同一枚校验器）—— 改判据就得同批改样例，✗ 不许样例与判据分家。
+var DoneEvidenceSamples = [3]string{
+	// ① 三格齐全（最容易踩：少一格 / 分隔不是 ` · `）
+	"cmd=zerg task ls --json id,status · rc=0 · reading=task-demo，zerg task ls 读到该任务 status=queued",
+	// ② 真跑过的命令（`--help` 只证明旗标存在 ⇒ 不收）
+	"cmd=zerg task ls --where status=queued --json id · rc=0 · reading=task-demo，zerg task ls --where 命中该任务",
+	// ③ reading 定得住锚（任务号 ＋ 命令形片段）
+	"cmd=zerg task ls --json id · rc=0 · reading=task-demo，zerg task ls --json id 输出该 id",
+}
+
 // ParseDoneEvidence 解析三格证据并判锚；错误文本直接面向人。
 func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return nil, fmt.Errorf("缺 evidence（三格必填：cmd=… · rc=… · reading=…）")
+		return nil, fmt.Errorf("缺 evidence（三格必填：cmd=… · rc=… · reading=…）⇒ 合格样例：%s", DoneEvidenceSamples[0])
 	}
 	var cmd, rcStr, reading string
 	for _, part := range strings.Split(s, "·") {
@@ -38,17 +56,17 @@ func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
 		}
 	}
 	if cmd == "" || rcStr == "" || reading == "" {
-		return nil, fmt.Errorf("三格不齐（要有 cmd= · rc= · reading= 三段，用 ` · ` 分隔）")
+		return nil, fmt.Errorf("三格不齐（要有 cmd= · rc= · reading= 三段，用 ` · ` 分隔）⇒ 合格样例：%s", DoneEvidenceSamples[0])
 	}
 	var rc int
 	if _, err := fmt.Sscanf(rcStr, "%d", &rc); err != nil {
-		return nil, fmt.Errorf("rc=%q 不是整数 ⇒ 不算证据", rcStr)
+		return nil, fmt.Errorf("rc=%q 不是整数（rc 只收十进制整数：`0` / `1` / `2`，空值或 `abc` 一律不算证据）⇒ 合格样例：%s", rcStr, DoneEvidenceSamples[0])
 	}
 	// ★ 强锚**不在这里给**（缺口 GAP-20261105-07）：主控无从真跑客户端递来的 cmd ——
 	//   字符串里出现命令形片段只是自述，不是「跑过」⇒ 这一侧封顶 weak。
 	//   强锚只由 CLI 侧 `task done` 真跑相符给出（`taskDoneRunCheck`）。
 	if weakSource, why := notEvidenceSource(cmd); weakSource {
-		return nil, fmt.Errorf("%s", why)
+		return nil, fmt.Errorf("%s ⇒ 合格样例：%s", why, DoneEvidenceSamples[1])
 	}
 	anchor := ""
 	switch {
@@ -60,7 +78,7 @@ func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
 		anchor = "weak"
 	}
 	if anchor == "" {
-		return nil, fmt.Errorf("证据定不住锚（reading 既不含任务 id / slice_id，也不含 cmd 的命令形片段）")
+		return nil, fmt.Errorf("证据定不住锚（reading 既不含任务 id / slice_id，也不含 cmd 的命令形片段）⇒ 合格样例：%s", DoneEvidenceSamples[2])
 	}
 	return &DoneEvidence{
 		Kind:       "manual",

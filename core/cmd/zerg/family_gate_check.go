@@ -1227,6 +1227,9 @@ func gateCheck(inv *invocation, stdout, stderr io.Writer, root string) int {
 		}
 		fmt.Fprintf(stderr, "%s: `*` = inproc 档 %d 条（真搬 Go 判据体在册 · py 件已退役 ⇒ 件不在盘）\n",
 			progName, len(goOnly))
+		// ★ 指路（与 `gap show` 的「看账 : `zerg gap ls`」同形 · 一行可照抄）：改前这一支只打
+		//   205 条清单、一句指路都没有 ⇒ 人只看到「不在册」却不知门名从哪查。✗ 不动清单、✗ 不动退码。
+		fmt.Fprintf(stderr, "%s: 看门名：`zerg gate check --help`（或 zerg help --find <词>）—— 本命令不建门\n", progName)
 		fmt.Fprintf(stderr, "%s: judge_resolved=false\n", progName)
 		return exitUsage
 	}

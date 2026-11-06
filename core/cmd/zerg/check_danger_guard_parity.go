@@ -72,6 +72,7 @@ var dangerGuardParityGuardedRunners = []string{
 	"cmdDevTest",         // 包装：候选区档同上；仅 `--pkg` 作用域档真执行（family_dev_scoped.go:108-152）
 	"cmdAgentBootstrap",  // 包装：真跑分支 → cmdGuarded（family_agent_bootstrap.go · GAP-20260925-22）
 	"cmdUpdateOrGuarded", // 包装：有 `--check` 走只读 `cmdUpdateCheck`，否则**原样交给** `cmdGuarded`（update_check.go:57-62 · Q-129）
+	"cmdApply",           // 包装：L1–L4 四层校验全过后**真做一律拒执**（family_fusion.go:1094-1099 的 not_opened ⇒ 与 `cmdGuarded` 同一档）· T68 登记
 }
 
 // dangerGuardParityOffenders —— 现算脱钩清单（`catalog()` 现读 ⇒ 命令树一变它即变）。

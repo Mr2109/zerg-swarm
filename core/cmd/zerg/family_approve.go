@@ -276,7 +276,14 @@ func cmdApproveLs(inv *invocation, stdout, stderr io.Writer) int {
 	sort.Slice(rows, func(i, j int) bool { return rows[i]["tool"] < rows[j]["tool"] })
 	// ★ D1 落地（`P26` = 甲）：**只加列、不删列、不换序** —— 现跑那六列（`tool/approver/
 	// approved_at/scope/state/path`）一个不动，新列「档」**追加在末尾**（`v1.3 §4.1` 的落法）。
-	return listCmd(inv, stdout, stderr, []string{"tool", "approver", "approved_at", "scope", "state", "path", "档"}, rows)
+	// ★ T84（池建议）：排完序过**统一收窄口**（`--grep` 逐行滤 · `--limit` 保尾砍头 ·
+	//   缺省 20 · 0 = 不分页 · 砍条自报）。两旗标都不传且不足 20 条 ⇒ 下面那行输出一字不改。
+	approveCols := []string{"tool", "approver", "approved_at", "scope", "state", "path", "档"}
+	narrowed, nrc := listNarrow(inv, stderr, approveCols, rows)
+	if nrc != exitOK {
+		return nrc
+	}
+	return listCmd(inv, stdout, stderr, approveCols, narrowed)
 }
 
 func cmdApproveShow(inv *invocation, stdout, stderr io.Writer) int {

@@ -27,7 +27,7 @@ func cmdtable_plan() []*command {
 		{
 			path:     []string{"plan", "check"},
 			kind:     "PlanCheck",
-			summary:  "机检一份意图件（只读 · 十条逐条点名）：plan_id 形态 / step 从 1 连续 / cmd 首词在命令树 / effect=write 的 targets 与 rollback / expect_rc 闭集 / preconditions.snapshot 覆盖 targets / check_cmd 与 check_expect_rc 成对 / cmd 占位已展开 / 重复 targets 的 why —— 全过 ⇒ 0 · 任一处判红 ⇒ 2（判词点名步号与字段）",
+			summary:  planCheckSummary(),
 			usage:    planCheckUsage,
 			arity:    arityAny,
 			args:     []string{"件（意图件路径 · 仓根相对或绝对）"},

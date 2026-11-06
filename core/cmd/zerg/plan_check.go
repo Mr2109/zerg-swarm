@@ -51,6 +51,77 @@ import (
 
 const planCheckUsage = "zerg plan check <件> [--json <字段>]"
 
+// planCheckRule —— 一条机检的登记格（号 ＋ 一句人面短名）。
+//
+// ★ **唯一真源**：`planCheckRules` 同时供三处读 ——
+//
+//	① 帮助正文（`planCheckSummary` 按号逐项渲染 ⇒ 帮助里「几条」不是手写的）；
+//	② 判词号（`planCheckFindings` 的 `add(号, …)` 第一参 · 由 `TestPlanCheckHelpMatchesRules`
+//	   现解源码核对，两处对不上就红）；
+//	③ 条数（`len(planCheckRules)` ⇒ 改条数只改这里）。
+//
+// 旧帮助把 ④ targets 与 ⑤ rollback 合成一段 ⇒ 斜杠只数得出 9 段，与「十条」自相矛盾。
+// 逐项编号后每格一段，读者数得出的就是真条数。
+type planCheckRule struct {
+	Num  int
+	Text string
+}
+
+var planCheckRules = []planCheckRule{
+	{1, "plan_id 形态"},
+	{2, "step 从 1 连续"},
+	{3, "cmd 首词在命令树（外部工具放行）"},
+	{4, "effect=write 的 targets 非空"},
+	{5, "effect=write 的 rollback 非空"},
+	{6, "expect_rc ∈ 闭集"},
+	{7, "preconditions.snapshot 覆盖 targets"},
+	{8, "check_cmd 与 check_expect_rc 成对"},
+	{9, "cmd 占位已在 preconditions 声明"},
+	{10, "重复 targets 的 why"},
+	{11, "cmd 不写 git（写面子命令判红）"},
+	{12, "退点与自检只走 zerg 只读面"},
+	{13, "只收具体值（✗ 占位符 / 假补丁）"},
+}
+
+// planCheckMarks —— ①…⑳（只用于帮助正文的逐项编号；超过 20 条退回阿拉伯数字）。
+const planCheckMarks = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+
+func planCheckMark(n int) string {
+	rs := []rune(planCheckMarks)
+	if n >= 1 && n <= len(rs) {
+		return string(rs[n-1])
+	}
+	return strconv.Itoa(n)
+}
+
+// planCheckCountText —— 1..20 的汉字数词（「十三条」同样由格数算出来，✗ 手写）。
+func planCheckCountText(n int) string {
+	words := []string{"零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十",
+		"十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十"}
+	if n >= 0 && n < len(words) {
+		return words[n]
+	}
+	return strconv.Itoa(n)
+}
+
+// planCheckSummary —— `plan check` 的命令表摘要：条数与每一项都从 planCheckRules 现算。
+func planCheckSummary() string {
+	var b strings.Builder
+	b.WriteString("机检一份意图件（只读 · ")
+	b.WriteString(planCheckCountText(len(planCheckRules)))
+	b.WriteString("条逐条点名）：")
+	for i, r := range planCheckRules {
+		if i > 0 {
+			b.WriteString(" / ")
+		}
+		b.WriteString(planCheckMark(r.Num))
+		b.WriteString(" ")
+		b.WriteString(r.Text)
+	}
+	b.WriteString(" —— 全过 ⇒ 0 · 任一处判红 ⇒ 2（判词点名步号与字段）")
+	return b.String()
+}
+
 // planExpectedRCs —— 第 6 条检查的闭集（照 §三 主表：成功 / 失败 / 用法 / 部分 / 未认证 /
 // 阻断 / 资源 / 超时 / 不可达 / 冲突 / 人打断）。✗ 不从「别处跑出过什么码」推，只认这张表。
 var planExpectedRCs = []int{0, 1, 2, 3, 4, 8, 10, 11, 12, 14, 130}

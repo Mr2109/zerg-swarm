@@ -3745,8 +3745,11 @@ const gnrUsage = "usage: check-newfile-registry.py [-h] [--repo REPO] [--baselin
 
 // gnrHelp —— py `argparse --help` 的 stdout 逐字节内嵌（含末尾换行 · 新旗标 `--check-missing` /
 // `--paths` / `--outdir` · 与旧旗标 `--json SECTIONS` / `--yes`）。
-// ★ 机械拦阻（✗ 不再靠人记住同步）：测件 `TestGnrHelpParityWithPy` 现跑 `/usr/bin/python3 <py 件> -h|--help|--zzz`
-// 与 `gnrHelp` 逐字节对拍（stdout+stderr+rc 三面）并钉住正文 sha256 ⇒ py 正文一改，该断言必红。
+// ★ 机械拦阻（✗ 不再靠人记住同步）：py 原件已于 e5b151aa1 退役（不在盘）⇒ `TestGnrHelpParityWithPy`
+// 的 py 侧只剩 SKIP；现役拦阻是 `TestGnrHelpVsRetiredPyGolden`：对侧 = 仓内 py 金样
+// `testdata/gnr_help_retired_py.txt`（py 最后一版真跑 -h 的 stdout · 2397 B · sha256 e6b04dba…），
+// 与 `gnrHelp` 逐行对拍，差异集必须**恰好**是唯一那条具名白名单（py「需人签」→ 现「仅需 `--yes`」）⇒
+// `gnrHelp` 任何其它改动、或白名单被加长，该断言当场红。
 const gnrHelp = gnrUsage +
 	"\n" +
 	"门76 新件登记完整性：件级 × 六张登记表 ＋ .sh 门面清册（只报告 · 起手不接闸）\n" +

@@ -20,13 +20,17 @@ func cmdtable_model() []*command {
 		},
 		// ---- 批 D · T-45 `model` + `core` 两族（§三 E/C 族 · §7.1 `P11` · §十二 `P-029`）----
 		{
-			path:     []string{"model", "show"},
-			kind:     "Model",
-			summary:  "看一个模型的详情（对象是模型 id，不是机器名）",
-			usage:    "zerg model show <模型 id> [--json <字段>]",
-			arity:    "any",
-			args:     []string{"模型 id"},
-			fields:   []string{"id", "host", "backend", "modality", "mem_gb", "peak_mem_gb", "file", "registry_id"},
+			path:    []string{"model", "show"},
+			kind:    "Model",
+			summary: "看一个模型的详情（对象是模型 id，不是机器名）· running / runtime_state 取自子端 /eggs 的运行态回据（读不到 ⇒ unknown 并点名原因，不编）—— 运行态详情：zerg agent engines <机>",
+			usage:   "zerg model show <模型 id> [--json <字段>]",
+			arity:   "any",
+			args:    []string{"模型 id"},
+			fields:  []string{"id", "host", "backend", "modality", "mem_gb", "peak_mem_gb", "file", "registry_id", "running", "runtime_state"},
+			// ★ `task-1793900678904658000`（【指路缺失】）：`running` / `runtime_state` 的真源是子端
+			//   `GET /eggs`（`eggs[]` 的 `port`/`state` ＋ 驻留账本 `residency[]` 的 `state`）。
+			//   `endpoint` 一格**不动**（它登记的是名册面 `/api/fleet/models`，导出物/三面同源对账读的就是它）；
+			//   运行态这一条另在 summary 里写一行**可照抄**的指路（`zerg agent engines <机>` 打同一份回据）。
 			endpoint: "GET /api/fleet/models",
 			run:      cmdModelShow,
 		},

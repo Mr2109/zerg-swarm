@@ -1088,7 +1088,14 @@ func proposalList(inv *invocation, stdout, stderr io.Writer) int {
 		r.Path = filepath.Join(dir, r.ID+".json")
 		rows = append(rows, proposalRow(r))
 	}
-	return listCmd(inv, stdout, stderr, []string{"id", "title", "target", "state", "by", "created_at"}, rows)
+	// ★ T84（池建议）：统一收窄口 —— `--grep` 逐行文本滤 · `--limit` 保尾砍头
+	//   （缺省 20 · 0 = 不分页 · 砍条自报）。`--state` 先筛、再 grep、最后 limit（三层顺序固定）。
+	proposalCols := []string{"id", "title", "target", "state", "by", "created_at"}
+	narrowed, nrc := listNarrow(inv, stderr, proposalCols, rows)
+	if nrc != exitOK {
+		return nrc
+	}
+	return listCmd(inv, stdout, stderr, proposalCols, narrowed)
 }
 
 func cmdDevProposalShow(inv *invocation, stdout, stderr io.Writer) int {

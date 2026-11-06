@@ -55,6 +55,8 @@ func cmdtable_work() []*command {
 		},
 		{
 			path:    []string{"work", "tmp", "clean"},
+			opened:  true,
+			danger:  &dangerSpec{dangerD3, "（临时残留件）", "`--yes` 真删临时残留件（`.tmp-*` / `*.tmp` · 删前逐件点名；被进程持有 / git 跟踪 / 年龄不到 24h 的**永不删**）—— 删件**不可逆**", "family_work_tmp.go:496-520（`--yes` ⇒ 真删）· GAP-20261102-05 · T68 普查", false, dangerScopeRepo},
 			summary: "清理临时残留件：**缺省干跑**（逐件给 将删/跳过 + 原因，零删除）· 真删必须 `--yes` 且删前逐件点名 · 被进程持有 / 已 git 跟踪 / 年龄不到（缺省 24h）的件**永不删** · 扫不了退 8（不给结论、一件不删）· 参数非法退 2",
 			usage:   "zerg work tmp clean [--hours <N>] [--root <目录>]… [--dry-run | --yes]",
 			arity:   "none",

@@ -275,10 +275,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		//   假 ⇒ 两族首行错成「未知命令」。直查命令树：存在一条命令首段 == 首词 ⇒ 就是族名/中间节点。
 		isNode := len(inv.path) > 0 && isFamilyNode(inv.path[0])
 		if isNode {
+			// ★ T69（2026-11-06 · 退码统一）：**中间节点吃 `--help` 一律 rc=0**（面在 stdout）。
+			//   改前实测三种形态：`zerg chat --help` = 0（它本身是可执行动作，走 cmdUsageHelp）·
+			//   `zerg gap idea --help` = 2 却照样吐动作清单 · `zerg wall --help` = 2 且空输出 ——
+			//   同一件事（「这一层能做什么」）给了三种退码 ⇒ 壳读面把帮助读成出错。
+			//   判据只认**正好停在节点上**（`path == nodePrefix(path)`）：`zerg gap idea --help` /
+			//   `zerg wall --help` / `zerg model --help` 命中；而 `zerg model zz-无此动作-zz --help`
+			//   是**打错的动作**（不是中间节点）⇒ 仍 rc=2（真未知动作的用法错，✗ 不借此洗白）。
+			//   块形状**照旧**（族名/中间节点那段：动作清单 + 三条可照抄），只换首句与去处。
+			if inv.wantHelp && len(inv.path) == len(nodePrefix(inv.path)) {
+				fmt.Fprint(stdout, familyNodeHintBlock(inv.path, true))
+				return exitOK
+			}
 			// ★ 本笔（2026-11-05 · 族页/动作清单）：改前这一态只回一句「是族名/中间节点」就走 ⇒
 			//   用户白敲（67 个族全有这类中间节点）。现读命令树，一次给全三件：原因（点名打错的动作）
 			//   + 该节点下的**直接动作**清单 + 三条**可照抄**命令。**rc 仍 = 2**（改文案不改退码）。
-			fmt.Fprint(stderr, familyNodeHintBlock(inv.path))
+			fmt.Fprint(stderr, familyNodeHintBlock(inv.path, false))
 		} else {
 			fmt.Fprintf(stderr, "%s: 未知命令 %q\n", progName, nodeName)
 		}
@@ -388,6 +400,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	//   形状逐字照拄上面 `--judge-cmd` 那条（把不归本命令的那一枚**补回 `inv.unknown`**）。
 	if inv.hasFlag("--window-min") && !usageDeclaresFlag(cmd, "--window-min") {
 		inv.unknown = append(inv.unknown, "--window-min")
+	}
+	// ★ T56（2026-11-06）：`--verbose` 在解析面刚上户口（`code find` 用）⇒ 全族共用；若不在此收口，
+	//   别族（usage 未列它的命令）真给它会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的
+	//   退码与输出一字不动）。形状逐字照拄上面 `--window-min` 那条。
+	if inv.hasFlag("--verbose") && !usageDeclaresFlag(cmd, "--verbose") {
+		inv.unknown = append(inv.unknown, "--verbose")
 	}
 	// ★ 数据驱动收口（缺口 `GAP-20260928-13` · 2026-10-19）：`--confirm` 早在全族共用的
 	//   解析面上（`dev edit` / `agent deploy` 用）⇒ 不归本命令时会被**静默吞**。
@@ -607,6 +625,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			inv.unknown = append(inv.unknown, f)
 		}
 	}
+	// ★ 2026-11-07（记忆与技能批次 · T3）：`--usage` 是**全族共用**的新布尔旗标 ——
+	//   只有 `memory ls` 的 usage 声明了它；别的命令真给 ⇒ 补回 `inv.unknown` ⇒ 仍退 2「未知旗标」
+	//   （不在此收口会从「未知旗标 2」退化成静默吞；硬约束⑤：既有命令退码与输出一字不动）。
+	if inv.hasFlag("--usage") && !usageDeclaresFlag(cmd, "--usage") {
+		inv.unknown = append(inv.unknown, "--usage")
+	}
 	// ★ 本单（缺口 `GAP-20261017-10` · `fs` 族三条正门）：五枚旗标在解析面刚上户口（三枚取值进
 	//   `valueFlagName` · 两枚布尔各一条专用 `case`）⇒ **全族共用**；若不在此收口，别族（usage
 	//   未列它们的命令）真给它们会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的退码
@@ -662,11 +686,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	//     · 正常（没超出）⇒ 原样交给命令，本闸不写一个字节（`Q-154` 的既有行为一字不动）；
 	//     · 多余（超出）⇒ 退 `2` + stderr 首行**逐项点名** `多余位置参数 "…"` + **不执行原命令**；
 	//     · 声明读不到（闭集外的 arity / `any` 未落账）⇒ 退 `8`（fail-closed，不许猜一个数放行）。
-	//   两条边界仍照旧一字不动（不是「所有命令一把抓」）：
+	//   两条边界：
 	//     · `cmd.passthrough`（`gate` 族透传型）**不判**：位置参数逐字交给被包的脚本（§6.3 S3）；
-	//     · `cmd.danger != nil`（危险档）**不判**：目标语义在 `guard.go` 一处（`inv.args[0]` 可当目标），
-	//       且确认档缺失时本就 fail-closed 退 `2` ⇒ 本批不动（照实登记 · `Q-154` 成对负控在案）。
-	if !cmd.passthrough && cmd.danger == nil {
+	//     · `cmd.danger != nil` **且没在 decl 里数出上限** ⇒ **不判**：目标语义在 `guard.go` 一处
+	//       （`inv.args[0]` 可当目标），且确认档缺失时本就 fail-closed 退 2 ⇒ 既有边界。
+	//   ★ 2026-11-07 修：危险档里**已登记上限**的（`apply` / `chat compact` / `chat model` /
+	//     `cocoon close` / `gap diff`）现在**判** —— 判据收在一处 `posArityGateApplies`。
+	//     修前这里写的是 `cmd.danger == nil`，把危险档一把挡掉 ⇒ 那 5 条登记是死代码，
+	//     `chat model --session <id> <模型名>` 实测 rc=0（模型没切），洞没堵住。
+	if posArityGateApplies(cmd) {
 		if rc, done := positionalArityGate(cmd, inv, stdout, stderr); done {
 			return rc
 		}
@@ -1045,6 +1073,7 @@ func init() {
 	commands = append(commands, cmdtable_fs()...)
 	commands = append(commands, cmdtable_atlas()...)
 	commands = append(commands, cmdtable_skill()...)
+	commands = append(commands, cmdtable_memory()...)
 	// 群级只读（§十二 `P-066`）：这些命令「无目标 = 读全群」是**定义**，不是遗漏。
 	for _, c := range commands {
 		switch strings.Join(c.path, " ") {
@@ -1172,7 +1201,12 @@ func nodePrefix(path []string) []string {
 	return nil
 }
 
-// familyNodeHintBlock —— 「族名/中间节点」这一态的**整块指路**（rc 由调用方照旧给 2，✗ 改码不改判据）。
+// familyNodeHintBlock —— 「族名/中间节点」这一态的**整块指路**。
+//
+// 两种去处（形状同一份，✗ 不新造格式 · T69 2026-11-06）：
+//
+//	forHelp=false：打错/裸敲这一层 ⇒ 面在 **stderr**、rc 由调用方给 2（✗ 改码不改判据）；
+//	forHelp=true ：`<节点> --help` ⇒ 面在 **stdout**、rc=0（改前 2 且 wall 那一格空输出）。
 //
 // 修的是什么（现读：67 个族全有这类中间节点）：改前 `zerg dev ls` / `zerg repo ls` 只回一句
 // 「是族名/中间节点」就走 ⇒ 用户白敲：既不知道这一层有哪些动作，也不知道下一步该敲什么。
@@ -1181,7 +1215,7 @@ func nodePrefix(path []string) []string {
 //	① 一句原因：点明「这一层不是一个可执行动作」，并**点名**打错的那一段（`dev ls` 的 `ls`）；
 //	② 该节点下的**直接动作**清单（`childActions` 现算，超过 12 条收口并给全表入口）；
 //	③ 三条**可照抄**命令：族页 / 单条动作用法 / 危险档清单 —— 复制即跑，不必再猜。
-func familyNodeHintBlock(path []string) string {
+func familyNodeHintBlock(path []string, forHelp bool) string {
 	node := nodePrefix(path)
 	if len(node) == 0 {
 		return ""
@@ -1190,12 +1224,17 @@ func familyNodeHintBlock(path []string) string {
 	typed := strings.Join(path, " ")
 	kids := childActions(node)
 	var b strings.Builder
-	if len(path) == len(node) {
-		fmt.Fprintf(&b, "%s: %q 是族名/中间节点 —— 这一层不是一个可执行动作（这一态不吃 `--help` · 下列即它这一层能做什么）\n",
-			progName, typed)
-	} else {
+	switch {
+	case len(path) > len(node):
 		fmt.Fprintf(&b, "%s: %q 是族名/中间节点 —— `%s` 下没有 `%s` 这个动作（不是一个可执行动作）\n",
 			progName, typed, nodeName, strings.Join(path[len(node):], " "))
+	case forHelp:
+		// `--help` 那一档：不再说「这一态不吃 --help」（那正是改前把帮助读成出错的病句）。
+		fmt.Fprintf(&b, "%s: %q 是族名/中间节点 —— 这一层不是一个可执行动作（没有单独用法串 · 下列即它这一层能做什么）\n",
+			progName, typed)
+	default:
+		fmt.Fprintf(&b, "%s: %q 是族名/中间节点 —— 这一层不是一个可执行动作（这一态不吃 `--help` · 下列即它这一层能做什么）\n",
+			progName, typed)
 	}
 	if len(kids) > 0 {
 		shown, tail := kids, ""
@@ -1846,6 +1885,11 @@ func parseInvocation(args []string) (*invocation, error) {
 		//   `--offset` 是**取值**旗标，已在 `valueFlagName` 那一排（`--offset` N）⇒ 本处不重开。
 		case a == "--no-tests":
 			inv.kvSet(a, "true")
+		// ★ T56（2026-11-06）：`code find --verbose` —— **布尔**（超阈值件逐件明细；不给 ⇒ 只一行汇总）。
+		//   与 `--no-tests` 逐字同一种形态：写进 `inv.kv`（`kvSet`）⇒ `foreignFlag` 看得见
+		//   （不归本命令用的面仍 rc=2 点名）；★ 必须在下面「未知旗标」兜底**之前**上户口。
+		case a == "--verbose":
+			inv.kvSet(a, "true")
 		// ★ 本枚（`--stat` · `zerg code diff <件> --stat` · 2026-10-29）：**布尔**档 ——
 		//   另附 `git diff --stat` 的整段（语义真身在 `family_code_diff.go:69` 的
 		//   `inv.hasFlag("--stat")` 支，本面**只上户口**）。
@@ -1934,6 +1978,10 @@ func parseInvocation(args []string) (*invocation, error) {
 		case a == "--markdown":
 			inv.kvSet(a, "true")
 		case a == "--last-in-cwd":
+			inv.kvSet(a, "true")
+		// ★ 2026-11-07（记忆与技能批次 · T3）：`zerg memory ls --usage` —— 布尔档，只打一行用量汇总。
+		//   ✗ 不进 `valueFlagName`（那是取值旗标表）；单列一条 `case`（门73 按 `case a == "--x"` 逐条现读）。
+		case a == "--usage":
 			inv.kvSet(a, "true")
 		// ★ 本枚（2026-10-17 · `chat ask` 机器正门）：`--stream` 是**布尔**档 —— 默认**不**流式（只出成稿），
 		//   显式 `--stream` 才逐帧打。与上面五枚同一种形态（写进 `inv.kv`（`kvSet`）⇒ `foreignFlag` 看得见）；
@@ -2289,7 +2337,7 @@ func valueFlagName(a string) string {
 		// ★ 本枚（atlas B2 · T10）：「--stage」—— `atlas dead` 的阶段选择（sources 起）
 		// ★ 本枚（T12）：「--profile」—— 覆盖件路径（`atlas dead --stage cover` 消费它）
 		"--stage", "--profile", "--base", "--cmd",
-		"--dir", "--dst", "--expect",
+		"--dir", "--dst", "--expect", "--emit-fix-plan",
 		// ★ 本枚（缺口账 `GAP-20260927-249`）：`--solved-kind` —— `gap set-state` 的**销案分栏**
 		//   （`实现` / `销案` / `前提不成立` / `部分` · 第四值由缺口 `GAP-20260927-244` 方案乙加）。
 		//   与上面各排同一口径：值照收，语义在 `cmdGapSetState` / `cmdGapLs` 里判（★ 本排是名字表
@@ -2401,8 +2449,8 @@ func valueFlagName(a string) string {
 	case "--sha", "--max-chars", "--content-file":
 		return a
 	}
-	// 公开面 CI 归绿面旗标（`W-51` · 任务单序133 · 2026-09-24 波18）：`--run <记录件>`（check-run
-	// 记录件 = **人贴屏那张图**的机器替身）与 `--decl <声明件>`（必需集合的声明面 · 可省 ⇒ 走默认落点
+	// 公开面 CI 归绿面旗标（`W-51` · 任务单序133 · 2026-09-24 波18）：`--run <check-runs 记录件>`
+	// （check-run 记录件 = **人贴屏那张图**的机器替身）与 `--decl <声明件>`（必需集合的声明面 · 可省 ⇒ 走默认落点
 	// `publish/ci/required-checks.json`）。与上面各排同一口径：值照收，语义在各自命令里判。
 	// ★ `--run` 已在下面「测试作用域旗标」那一排（`dev test --run` 的包名过滤）—— **一行两用、
 	//   不重开同名旗标**（一族共用一张名字表）；本排只续 `--decl` 这一枚新名字。
@@ -2613,6 +2661,11 @@ func valueFlagName(a string) string {
 	//   ★ 2026-09-28（缺口账 `GAP-20260926-233`）：再续 `--retract <n|指纹>` 一枚（作废一注 · 不删原文）。
 	switch a {
 	case "--symptom", "--handmade", "--impact", "--want-family", "--want-action",
+		// ★ T59（2026-11-06 · 建议闭环）：`gap idea add` 的三枚新名字 —— `--want`（要什么）/
+		//   `--why`（为什么）/ `--anchor`（锚 `<件:行>`，进 fp）。名字表是唯一真源 ⇒ 不登记即不可用。
+		"--want", "--why", "--anchor",
+		// ★ T65（2026-11-06）：`gap idea add` 的 `--ttl-days <N>`（缺省 7 保旧行为；设计稿 §5 建议行用 30）。
+		"--ttl-days",
 		"--want-argv", "--prio", "--repro-cmd", "--verify-cmd", "--text", "--retract",
 		// ★ GAP-20260928-95（本枚）：`--void` —— `dev proposal --retract/--void <提案 id>` 作废档的**别名**
 		//   （与 `--retract` 同表同口径；名字表是本仓「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 该别名等于不可用）。

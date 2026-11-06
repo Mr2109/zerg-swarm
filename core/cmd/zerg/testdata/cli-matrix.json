@@ -11924,6 +11924,75 @@
   {
    "argv": [
     "skill",
+    "save"
+   ],
+   "command": "skill save",
+   "id": "skill save#缺 <名> 与 --file",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "写入正门的两样必填（名 = 落点目录 + 加载钥匙；`--file` = 正文来源）· 缺一即用法错，**执行前判**，零写"
+  },
+  {
+   "argv": [
+    "skill",
+    "save",
+    "zz-probe",
+    "--file",
+    "/zz-nonexistent-zz/skill.md",
+    "--yes"
+   ],
+   "command": "skill save",
+   "id": "skill save#来源读不到",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "`--file` 读不到 ⇒ 用法错 2（**先读后判**：读不到就无从 lint，更不建目录、不写审计）"
+  },
+  {
+   "argv": [
+    "skill",
+    "save",
+    "zz-probe",
+    "--file",
+    "/dev/null",
+    "--yes"
+   ],
+   "command": "skill save",
+   "id": "skill save#空来源",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "空正文等于没写（一条不进系统提示的技能）⇒ 2，零写；不拿「空文件」冒充成功"
+  },
+  {
+   "argv": [
+    "skill",
+    "save",
+    "zz-probe",
+    "--file",
+    "testdata/cli-matrix.json",
+    "--dry-run",
+    "--yes"
+   ],
+   "command": "skill save",
+   "id": "skill save#--dry-run 与 --yes 同给",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "门98 共享判定（`dryRunYesConflict`）· 两旗标同给 ⇒ 2，**先于读来源与任何盘面动作**"
+  },
+  {
+   "argv": [
+    "skill",
+    "save",
+    "--nosuchflag-zz"
+   ],
+   "command": "skill save",
+   "id": "skill save#未知旗标",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不读来源、不写盘、不写审计"
+  },
+  {
+   "argv": [
+    "skill",
     "rm",
     "zz-no-such-skill",
     "--dry-run",
@@ -13358,7 +13427,7 @@
    "id": "help/index#--index 与 --json 互斥",
    "want_rc": 2,
    "want_stdout_bytes": 422,
-   "why": "`--index`（族级索引 · 人面一行一族）与 `--json`（`family`/`actions` 机器面的族清单）**不是一张表** ⇒ 同给一律退 2，✗ 不许把族清单冒充索引面（判在取数之前 · 现跑两遍 414 字节 = 一个 `__error__` 包封；★ T39 起 `help --json` 的字段表多 `summary` 一枚 ⇒ 同一句错误包封 +8 字节，现读 **422** —— `want_stdout_bytes` 由 `zerg gate check check-cli-contract --emit-matrix` 重生，✗ 手改）。★ 包 A 补丁（2026-10-27）：包封 `error.message` 与 stderr 首行**同一句**、且**点名两枚旗标**（`` `--index` 与 `--json` 互斥 ``）—— 修前机器面落的是「（命令未报出 kind，按退码兜底）」，调用方读不出撞的是谁（包封字节数由「兜底句」那一版涨到现在的 414 字节 —— 即这一笔）。包 A（本版只发 `help --index`）的用法闸。"
+   "why": "`--index`（族级索引 · 人面一行一族）与 `--json`（`family`/`actions` 机器面的族清单）**不是一张表** ⇒ 同给一律退 2，✗ 不许把族清单冒充索引面（判在取数之前 · 现跑两遍 **422** 字节 = 一个 `__error__` 包封（★ T39 起 `help --json` 的字段表多 `summary` 一枚 ⇒ 同一条错误那句话的包封比更早那版稍长）—— `want_stdout_bytes` 由 `zerg gate check check-cli-contract --emit-matrix` 重生，✗ 手改）。★ 包 A 补丁（2026-10-27）：包封 `error.message` 与 stderr 首行**同一句**、且**点名两枚旗标**（`` `--index` 与 `--json` 互斥 ``）—— 修前机器面落的是「（命令未报出 kind，按退码兜底）」，调用方读不出撞的是谁（包封字节数由「兜底句」那一版涨到现在的 422 字节 —— 即这一笔）。包 A（本版只发 `help --index`）的用法闸。"
   },
   {
    "argv": [
@@ -14997,6 +15066,460 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "D2 缺 --yes ⇒ fail-closed 2（§九 M3 C2）"
+  },
+  {
+   "id": "gap/idea/dispatch#未知旗标",
+   "command": "gap idea dispatch",
+   "argv": [
+    "gap",
+    "idea",
+    "dispatch",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "gap/idea/dispatch#不认的契约主号",
+   "command": "gap idea dispatch",
+   "argv": [
+    "gap",
+    "idea",
+    "dispatch",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "gap/idea/dispatch#缺 --yes（D2）",
+   "command": "gap idea dispatch",
+   "argv": [
+    "gap",
+    "idea",
+    "dispatch",
+    "x"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "D2 缺 --yes ⇒ fail-closed 2（§九 M3 C2）"
+  },
+  {
+   "id": "gap/idea/sync#未知旗标",
+   "command": "gap idea sync",
+   "argv": [
+    "gap",
+    "idea",
+    "sync",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "gap/idea/sync#不认的契约主号",
+   "command": "gap idea sync",
+   "argv": [
+    "gap",
+    "idea",
+    "sync",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "gap/idea/sync#缺 --yes（D2）",
+   "command": "gap idea sync",
+   "argv": [
+    "gap",
+    "idea",
+    "sync",
+    "x"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "D2 缺 --yes ⇒ fail-closed 2（§九 M3 C2）"
+  },
+  {
+   "id": "memory/ls#未知旗标",
+   "command": "memory ls",
+   "argv": [
+    "memory",
+    "ls",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判：不打开记忆根、不读 MEMORY.md/USER.md"
+  },
+  {
+   "id": "memory/ls#位置参数不收",
+   "command": "memory ls",
+   "argv": [
+    "memory",
+    "ls",
+    "extra"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "`arity: none` —— 作用域只走 `--scope`；多给位置参数若被静默吞掉，人就会以为看的是别人的作用域 ⇒ 2"
+  },
+  {
+   "id": "memory/ls#--json 不给字段",
+   "command": "memory ls",
+   "argv": [
+    "memory",
+    "ls",
+    "--json"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "K2 甲档：`--json` 必须带字段表（`index/scope/target/chars/text/source`），裸给 ⇒ 用法错 2"
+  },
+  {
+   "id": "memory/ls#不认的契约主号",
+   "command": "memory ls",
+   "argv": [
+    "memory",
+    "ls",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "memory/show#缺实参",
+   "command": "memory show",
+   "argv": [
+    "memory",
+    "show"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "序号是唯一目标（= `memory ls` 的 `index` 列 · 从 1 起）⇒ 缺了无从定位，退 2，不猜最后一条"
+  },
+  {
+   "id": "memory/show#序号不在册",
+   "command": "memory show",
+   "argv": [
+    "memory",
+    "show",
+    "999999"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "序号必须落在 `Entries` 现读范围内（1..N）：越界 ⇒ 2 并点出现读数（✗ 不吐空正文冒充成功）"
+  },
+  {
+   "id": "memory/show#--json 不给字段",
+   "command": "memory show",
+   "argv": [
+    "memory",
+    "show",
+    "999999",
+    "--json"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "K2 甲档：`--json` 必须带字段表，裸给 ⇒ 用法错 2（这一格先于取数，序号越界也同退 2）"
+  },
+  {
+   "id": "memory/show#不认的契约主号",
+   "command": "memory show",
+   "argv": [
+    "memory",
+    "show",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "memory/add#缺 --text",
+   "command": "memory add",
+   "argv": [
+    "memory",
+    "add",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "`--text` 是唯一正文来源：空条目等于没记 ⇒ 2（形态串写明 `--text <一句>`）"
+  },
+  {
+   "id": "memory/add#缺 --yes（D2）",
+   "command": "memory add",
+   "argv": [
+    "memory",
+    "add",
+    "--text",
+    "zz-probe"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "D2 三态：缺 `--yes` ⇒ 2 + **零写**（`writeGuardYes` 在处理器第一句 · 先于读记忆根与审计）"
+  },
+  {
+   "id": "memory/add#--dry-run 与 --yes 同给",
+   "command": "memory add",
+   "argv": [
+    "memory",
+    "add",
+    "--text",
+    "zz-probe",
+    "--dry-run",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "门98 共享判定（`dryRunYesConflict`）· 两旗标同给 ⇒ 2，**先于任何盘面动作与审计**"
+  },
+  {
+   "id": "memory/add#--text 含条目分隔符",
+   "command": "memory add",
+   "argv": [
+    "memory",
+    "add",
+    "--text",
+    "zz-probe\n§\nzz-probe2",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "一段 `§` 独占一行就是两条条目 ⇒ 一条 add 只落一条（要记两件事就发两次）· 退码 2，零写"
+  },
+  {
+   "id": "memory/add#未知旗标",
+   "command": "memory add",
+   "argv": [
+    "memory",
+    "add",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不读记忆根、不写审计"
+  },
+  {
+   "id": "memory/rm#缺实参",
+   "command": "memory rm",
+   "argv": [
+    "memory",
+    "rm",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "序号与 `--text` 必须**恰好给一个**：都不给 ⇒ 2（✗ 不默认删最后一条）"
+  },
+  {
+   "id": "memory/rm#序号与 --text 同给",
+   "command": "memory rm",
+   "argv": [
+    "memory",
+    "rm",
+    "999999",
+    "--text",
+    "zz",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "两种定位同给 ⇒ 2：谁赢都不该由实现偷偷决定（歧义即拒 · 同族防呆表 §3.2）"
+  },
+  {
+   "id": "memory/rm#序号不在册",
+   "command": "memory rm",
+   "argv": [
+    "memory",
+    "rm",
+    "999999",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "序号越界 ⇒ 2 并列出现读数（1..N）· 一条都不删"
+  },
+  {
+   "id": "memory/rm#--dry-run 与 --yes 同给",
+   "command": "memory rm",
+   "argv": [
+    "memory",
+    "rm",
+    "--text",
+    "zz",
+    "--dry-run",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "门98 共享判定 · 同给 ⇒ 2，**先于读记忆根与审计落盘**（删除无自动备份 ⇒ 更不许含糊）"
+  },
+  {
+   "id": "memory/rm#未知旗标",
+   "command": "memory rm",
+   "argv": [
+    "memory",
+    "rm",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不删任何条目"
+  },
+  {
+   "id": "skill/pin#缺实参",
+   "command": "skill pin",
+   "argv": [
+    "skill",
+    "pin"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "技能名是唯一目标（= 台账键 + 目录名）⇒ 缺了无从定位，退 2（✗ 不默认「全钉」）"
+  },
+  {
+   "id": "skill/pin#名不合规",
+   "command": "skill pin",
+   "argv": [
+    "skill",
+    "pin",
+    "Zz-Bad"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "名不合规（大写/`_`/空格 ⇒ 结构拒）· 执行前判：先于读技能根与写台账"
+  },
+  {
+   "id": "skill/pin#名不在册",
+   "command": "skill pin",
+   "argv": [
+    "skill",
+    "pin",
+    "zz-no-such-skill"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "册外 = 用法错 2（同族 `skill show`/`rm` 同档）· 台账一个字都不写（不造幽灵条目）"
+  },
+  {
+   "id": "skill/pin#未知旗标",
+   "command": "skill pin",
+   "argv": [
+    "skill",
+    "pin",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错 · 执行前判，不读技能根、不写台账"
+  },
+  {
+   "id": "skill/archive#缺 --yes（D2）",
+   "command": "skill archive",
+   "argv": [
+    "skill",
+    "archive"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "D2 三态：缺 `--yes` ⇒ 2 + 零写（`writeGuardYes` 第一句 · 先于 `PlanArchive`，一个目录都不挪）"
+  },
+  {
+   "id": "skill/archive#--dry-run 与 --yes 同给",
+   "command": "skill archive",
+   "argv": [
+    "skill",
+    "archive",
+    "--dry-run",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "门98 共享判定 · 同给 ⇒ 2，先于算计划与任何盘面动作"
+  },
+  {
+   "id": "skill/archive#--json 字段表外",
+   "command": "skill archive",
+   "argv": [
+    "skill",
+    "archive",
+    "--json",
+    "log"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "`--json` 字段表闭集（`result/name/reason/from/to`）· 表外字段 ⇒ 2，不吐半截包封"
+  },
+  {
+   "id": "skill/archive#未知旗标",
+   "command": "skill archive",
+   "argv": [
+    "skill",
+    "archive",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错 · 执行前判，不算计划、不动目录"
+  },
+  {
+   "id": "skill/restore#缺实参",
+   "command": "skill restore",
+   "argv": [
+    "skill",
+    "restore"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "已归档技能名是唯一目标（= `.archive/<名>` 目录名）⇒ 缺了退 2 并印形态"
+  },
+  {
+   "id": "skill/restore#名不合规",
+   "command": "skill restore",
+   "argv": [
+    "skill",
+    "restore",
+    ".hidden"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "以 `.` 开头 ⇒ 结构拒 2（归档根自己不是技能 · `skillArchiveNameShape` 先于任何 `os.Stat`）"
+  },
+  {
+   "id": "skill/restore#名不在归档根",
+   "command": "skill restore",
+   "argv": [
+    "skill",
+    "restore",
+    "zz-no-such-skill"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "归档根里逐字匹配不到 ⇒ 2（✗ 不模糊匹配、不把技能根本体当归档件）"
+  },
+  {
+   "id": "skill/restore#未知旗标",
+   "command": "skill restore",
+   "argv": [
+    "skill",
+    "restore",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错 · 执行前判，不读归档根"
   }
  ],
  "tiers": {

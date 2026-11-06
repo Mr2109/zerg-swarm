@@ -111,3 +111,53 @@ func TestApproveSignoffFieldsClosedSet(t *testing.T) {
 		}
 	}
 }
+
+// TestApproveSignoffVsNewSummaryDiscriminator —— `approve signoff` 与 `approve new` 两条 summary
+// 曾在帮助面同以「签」起头 ⇒ 易被当成同一件事。判据：**首句**各带一个区分词（只加词 · 不改句）：
+//
+//	signoff ⇒ 「仅留名 · 不作放行凭据」（签核账只留名，✗ 不是放行凭据）
+//	new     ⇒ 「真实批准 · 才是放行凭据」（签出批准件，才是放行凭据）
+//
+// 同时断言族级面（`zerg help approve`）同源带出：两面同源于 `command.summary`，
+// 一处源分家即是两处文案分家的病（不另抄一份文案做断言）。
+func TestApproveSignoffVsNewSummaryDiscriminator(t *testing.T) {
+	want := map[string]string{
+		"signoff": "仅留名 · 不作放行凭据",
+		"new":     "真实批准 · 才是放行凭据",
+	}
+	found := map[string]bool{}
+	for _, c := range catalog() {
+		if len(c.path) != 2 || c.path[0] != "approve" {
+			continue
+		}
+		token, ok := want[c.path[1]]
+		if !ok {
+			continue
+		}
+		found[c.path[1]] = true
+		// 首句口径：到第一个改句读的分隔（「：」）为止之前的引子 —— 区分词必须落在里面。
+		head := c.summary
+		if i := strings.Index(head, "："); i >= 0 {
+			head = head[:i]
+		}
+		if !strings.Contains(head, token) {
+			t.Fatalf("`approve %s` 首句缺区分词 %q：summary=%q（首句=%q）", c.path[1], token, c.summary, head)
+		}
+	}
+	for name := range want {
+		if !found[name] {
+			t.Fatalf("命令树里没找到 `approve %s`（判据不可判）", name)
+		}
+	}
+	// 族级面同源：两条区分词必须都印在 `zerg help approve` 上（缺一即源分家或漏印）。
+	var out, errb strings.Builder
+	if rc := run([]string{"help", "approve"}, &out, &errb); rc != 0 {
+		t.Fatalf("`zerg help approve` 要退 0，得到 %d · stderr=%q", rc, errb.String())
+	}
+	page := out.String()
+	for name, token := range want {
+		if !strings.Contains(page, token) {
+			t.Fatalf("`zerg help approve` 未带 `approve %s` 的区分词 %q", name, token)
+		}
+	}
+}

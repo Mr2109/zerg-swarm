@@ -59,10 +59,14 @@ func TestHFIndexSurfaceShape(t *testing.T) {
 			t.Fatalf("第 %d 行说明不符：%q", i+2, lines[i+1])
 		}
 	}
-	// 脚：逐字（本版**不**指路 `--find` —— 本版没有那枚旗标）
+	// 脚：逐字 —— 脚**之后**多一行 `--find` 指路（2026-11-06 T46：`--find` 已上户口，脚必须指到它，
+	// 否则「记得住说法、记不住命令名」这条路只有先知道旗标名的人找得到）。仍按逐字断言，一处不删。
 	foot := fmt.Sprintf("（逐族 `%s help <族名>` 列该族全部动作 · 全量 `%s help --all` 看全部条目的用法）", progName, progName)
-	if lines[len(lines)-1] != foot {
-		t.Fatalf("脚行不符：\n  got  %q\n  want %q", lines[len(lines)-1], foot)
+	if lines[len(lines)-2] != foot {
+		t.Fatalf("脚行不符：\n  got  %q\n  want %q", lines[len(lines)-2], foot)
+	}
+	if wantFind := fmt.Sprintf("按说法找命令：%s help --find <词>（按关键词搜整条命令树）", progName); lines[len(lines)-1] != wantFind {
+		t.Fatalf("`--find` 指路行不符：\n  got  %q\n  want %q", lines[len(lines)-1], wantFind)
 	}
 	// 索引面里不许混进 `  zerg ` 用法行（那是 help / help --all 的形态）
 	if hfIndexHasTagLine(out) {
@@ -146,6 +150,9 @@ func TestHFIndexUsageGates(t *testing.T) {
 	// 6329 = 63→64 族、314→315 条（2026-10-29 新族 `web` 后重冻 —— 语料变了要重冻，口径未动）。
 	// 6760 = 新增一条命令进索引后重冻（2026-11-05 收口 —— 语料变了要重冻，口径未动）。
 	// 6890 = 新族 `signer` 补上说明行后重冻（2026-11-06 —— 语料变了要重冻，口径未动）。
+	// 6970 = 2026-11-06 T46 在脚后加**一行** `--find` 指路（+80 字节 / +1 行）—— 这一趟是**故意的口径改动**
+	//   （缺口：`--find` 好用但首屏不提 ⇒ 新人发现不了）；照实记一笔，不是语料漂。
+	// 7100 = 新族 `memory` 补上说明行后重冻（2026-11-07 · 语料变了要重冻，口径未动）。
 	rc, out, _ := hfIndexRun(&invocation{})
 	if rc != exitOK {
 		t.Fatalf("正控 rc=%d（want 0）", rc)
@@ -153,8 +160,8 @@ func TestHFIndexUsageGates(t *testing.T) {
 	if got := strings.Count(out, "\n"); got != hfIndexLineCount(mustHFIndexRows()) {
 		t.Fatalf("正控行数 %d（want %d）", got, hfIndexLineCount(mustHFIndexRows()))
 	}
-	if len(out) != 6890 {
-		t.Fatalf("正控字节 %d（want 6890 —— 语料变了要重冻；口径改动不许动索引面输出）", len(out))
+	if len(out) != 7100 {
+		t.Fatalf("正控字节 %d（want 7100 —— 语料变了要重冻；要动索引面输出必须同时改本条与上面那行注释）", len(out))
 	}
 }
 

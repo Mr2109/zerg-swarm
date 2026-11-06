@@ -335,5 +335,9 @@
   {
    "file": "chat_rotate_audit.jsonl",
    "reason": "对话会话自动换血的**追加式审计账**（每次换血一行：at/event/from_session_id/to_session_id/result/reason/msgs/bytes/limit_msgs/limit_bytes；O_APPEND 只增不改，`core/internal/chat/chat_rotate.go` 的 openRotateAudit）。无对象信封、整体重写会打断追加语义 ⇒ 版本化不适用；旧行新版照读（与 commit_audit.jsonl / compress-audit.jsonl 同档）。"
+  },
+  {
+   "file": "skills-usage.json",
+   "reason": "技能使用台账（T8/L19：use/view/patch 三计数 + state + pinned）—— **运行态活数据、可重建**：丢了只影响「冷热/老化」判断，不影响任何用户意图或已发布件；读侧以「缺文件 ⇒ 空账、坏 JSON ⇒ 报错不写盘」容忍，`version` 只是格式标记而**不是迁移锚**（旧版直接空账起，没有需要搬的旧形态）⇒ 版本化不适用。落点 statepath.File（ZERG_STATE_DIR 可覆盖），与 tool_uses.json 同取舍。"
   }
  ]}

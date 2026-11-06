@@ -150,14 +150,18 @@ func TestSingleWordFamilyRoute(t *testing.T) {
 	}
 }
 
-// 既有两态契约不动：`<族> --help` 仍是 rc=2 的判词那一格。
+// 两态契约（T69 2026-11-06 统一后）：`<族> --help` 退 **0**（中间节点帮助），面在 stdout；
+// 改前那一格是 rc=2 + 判词落 stderr —— 那次改判**只动退码与去处**，动作清单/三条可照抄一字未变。
 func TestFamilyHelpTwoStateUnchanged(t *testing.T) {
-	rc, _, errb := ergRun(t, "model", "--help")
-	if rc != 2 {
-		t.Errorf("`zerg model --help` 应仍 rc=2（既有两态契约），实得 rc=%d", rc)
+	rc, out, errb := ergRun(t, "model", "--help")
+	if rc != 0 {
+		t.Errorf("`zerg model --help` 应 rc=0（中间节点吃 --help 一律 0 · T69），实得 rc=%d · stderr=%q", rc, errb)
 	}
-	if !strings.Contains(errb, "族名/中间节点") {
-		t.Errorf("判词不见了：%q", errb)
+	if !strings.Contains(out, "下可用动作") || !strings.Contains(out, "可照抄（三条") {
+		t.Errorf("动作清单/可照抄那两条不见了：stdout=%q", out)
+	}
+	if strings.Contains(errb, "族名/中间节点") {
+		t.Errorf("帮助面不该在 stderr 留判词：%q", errb)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gsaRunEntry(t *testing.T, argv ...string) (int, string, string) {
@@ -212,6 +213,95 @@ func TestGsaSelfTestPasses(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "自检结论: 全过") {
 		t.Fatalf("line==this: 自检应印「全过」:\n%s", buf.String())
+	}
+}
+
+// ★ R7（本单）：solved_evidence 两新段 —— verify_cmd / verified_at 四格。
+//
+//	① 全齐 ⇒ 绿   ② 缺 verify_cmd ⇒ 红（逐条点名）   ③ 缺 verified_at ⇒ 红   ④ 只有旧三格（存量）⇒ WARN 不红
+func TestGsaEvidenceNewSegs(t *testing.T) {
+	fixed := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
+	oldNow := gsaNowFn
+	gsaNowFn = func() time.Time { return fixed }
+	defer func() { gsaNowFn = oldNow }()
+
+	root := t.TempDir()
+	if err := os.MkdirAll(root+"/core/cmd/zerg/testdata", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	matrix := `{"cases": [{"command": "gap ls"}, {"command": "gap add"}, {"command": "fs write"}]}`
+	if err := os.WriteFile(root+"/core/cmd/zerg/testdata/cli-matrix.json", []byte(matrix), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const baseEv = "现读 `zerg gap ls` ⇒ rc=0 ⇒ 411 条"
+	const at = "2026-11-06T10:00:00+08:00"
+	row := func(id, ev, foundAt string) map[string]any {
+		return map[string]any{"id": id, "state": "已解", "solved_evidence": ev, "found_at": foundAt}
+	}
+	newID, newAt := "GAP-20261106-01", "2026-11-06T09:00:00+08:00"
+
+	// ① 全齐 ⇒ 绿（R7 零红零报告）
+	rc, reds, reps := gsaJudge([]map[string]any{
+		row(newID, baseEv+" · verify_cmd=zerg gap ls · verified_at="+at, newAt)}, root, gsaCutoffDef)
+	if rc != 0 || len(reds) != 0 || gsaCountRows(reps, "R7") != 0 {
+		t.Fatalf("line==this: ① 全齐应绿 rc=0，得 rc=%d reds=%v r7reports=%d", rc, gsaRedReprList(reds), gsaCountRows(reps, "R7"))
+	}
+
+	// ② 缺 verify_cmd ⇒ 红 + 逐条点名
+	rc, reds, _ = gsaJudge([]map[string]any{
+		row("GAP-20261106-02", baseEv+" · verified_at="+at, newAt)}, root, gsaCutoffDef)
+	if rc != 1 || len(reds) != 1 || reds[0].rule != "R7" ||
+		!strings.Contains(reds[0].what, "缺 verify_cmd") || !strings.Contains(reds[0].what, "GAP-20261106-02") {
+		t.Fatalf("line==this: ② 缺 verify_cmd 应 rc=1 且点名，得 rc=%d reds=%v", rc, gsaRedReprList(reds))
+	}
+
+	// ③ 缺 verified_at ⇒ 红 + 逐条点名
+	rc, reds, _ = gsaJudge([]map[string]any{
+		row("GAP-20261106-03", baseEv+" · verify_cmd=zerg gap ls", newAt)}, root, gsaCutoffDef)
+	if rc != 1 || len(reds) != 1 || reds[0].rule != "R7" ||
+		!strings.Contains(reds[0].what, "缺 verified_at") || !strings.Contains(reds[0].what, "GAP-20261106-03") {
+		t.Fatalf("line==this: ③ 缺 verified_at 应 rc=1 且点名，得 rc=%d reds=%v", rc, gsaRedReprList(reds))
+	}
+
+	// ④ 只有旧三格（存量行）⇒ WARN 不红 + 待补 1 条
+	rc, reds, reps = gsaJudge([]map[string]any{
+		row("GAP-20260920-01", baseEv, "2026-09-20T00:00:00")}, root, gsaCutoffDef)
+	if rc != 0 || len(reds) != 0 || gsaCountRows(reps, "R7") != 1 {
+		t.Fatalf("line==this: ④ 存量只有旧三格应 rc=0 且 R7 只 WARN 1 条，得 rc=%d reds=%v r7reports=%d",
+			rc, gsaRedReprList(reds), gsaCountRows(reps, "R7"))
+	}
+	for _, r := range reps {
+		if r.rule == "R7" && !strings.Contains(r.what, "只 WARN") {
+			t.Fatalf("line==this: ④ 存量判词须标「只 WARN」，得 %q", r.what)
+		}
+	}
+
+	// ★ 罚则细目（同为新增档 ⇒ 红）：命令树解析不到 / 写面无 --dry-run / 时非 RFC3339 / 未来 / >30 天
+	bad := []struct {
+		name string
+		ev   string
+		want string
+	}{
+		{"解析不到命令树", baseEv + " · verify_cmd=zerg 不存在命令abc · verified_at=" + at, "解析不到命令树"},
+		{"写面无 --dry-run", baseEv + " · verify_cmd=zerg fs write --path x · verified_at=" + at, "无 --dry-run"},
+		{"写面带 --dry-run ⇒ 合格", baseEv + " · verify_cmd=zerg fs write --path x --dry-run · verified_at=" + at, ""},
+		{"写面带 --help（只读面）⇒ 合格", baseEv + " · verify_cmd=zerg fs write --help · verified_at=" + at, ""},
+		{"时非 RFC3339", baseEv + " · verify_cmd=zerg gap ls · verified_at=TODO", "不是 RFC3339"},
+		{"时在未来", baseEv + " · verify_cmd=zerg gap ls · verified_at=2026-11-07T00:00:00+08:00", "在未来"},
+		{"时距今 >30 天", baseEv + " · verify_cmd=zerg gap ls · verified_at=2026-09-01T00:00:00+08:00", "> 30 天"},
+	}
+	for _, c := range bad {
+		rc, reds, _ = gsaJudge([]map[string]any{row("GAP-20261106-09", c.ev, newAt)}, root, gsaCutoffDef)
+		if c.want == "" {
+			if rc != 0 || len(reds) != 0 {
+				t.Fatalf("line==this: 细目「%s」应绿，得 rc=%d reds=%v", c.name, rc, gsaRedReprList(reds))
+			}
+			continue
+		}
+		if rc != 1 || len(reds) != 1 || !strings.Contains(reds[0].what, c.want) {
+			t.Fatalf("line==this: 细目「%s」应 rc=1 且含 %q，得 rc=%d reds=%v", c.name, c.want, rc, gsaRedReprList(reds))
+		}
 	}
 }
 

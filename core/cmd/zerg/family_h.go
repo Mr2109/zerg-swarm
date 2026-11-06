@@ -272,7 +272,14 @@ func cmdScriptLs(inv *invocation, stdout, stderr io.Writer) int {
 			r["public"] = "（未登记）"
 		}
 	}
-	return listCmd(inv, stdout, stderr, []string{"path", "public", "kind", "count_basis", "refs"}, rows)
+	// ★ T84（池建议）：统一收窄口 —— `--grep` 逐行文本滤 · `--limit` 保尾砍头
+	//   （缺省 20 · 0 = 不分页 · 砍条自报）。本族扫描量最大（全仓 scripts/deploy/gateway）。
+	scriptCols := []string{"path", "public", "kind", "count_basis", "refs"}
+	narrowed, nrc := listNarrow(inv, stderr, scriptCols, rows)
+	if nrc != exitOK {
+		return nrc
+	}
+	return listCmd(inv, stdout, stderr, scriptCols, narrowed)
 }
 
 // scriptLsKind —— 命令面那一格**量词面** `kind` 的取值（`O-16` · 缺口 `Q-162`）。

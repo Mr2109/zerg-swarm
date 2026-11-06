@@ -14,7 +14,7 @@ func cmdtable_help() []*command {
 			summary: "看帮助：怎么用、命令说明（主题见 `zerg help <主题>`；表在 topics.go）· `--json` 给族名清单机器面（族名 + 每族动作数）",
 			usage:   "zerg help [<主题>] [--all] [--index] [--find <词>] [--limit <N>] [--json <字段>]",
 			arity:   "any",
-			args:    []string{"主题（可省）"},
+			args:    []string{"主题（可省）", "`--find <词>`：按关键词搜整条命令树（多个词**包成一串**才是一格值 —— 可照抄：`zerg help --find 'chat show'`；✗ 写成 `--find chat show` 会把 `show` 当位置参数 ⇒ rc=2，判词里给同一句照抄）"},
 			// ★ 缺口 `GAP-20260927-290` / `GAP-20260927-403`：`help` 此前**无 `--json` 面**
 			//   （`zerg help --all --json` ⇒ rc=2「没有 --json 字段表（它是说明面）」）⇒ 族名清单只能人读。
 			//   本枚给它一档机器面：字段表两格（`family` / `actions`），产出面在 `cmdHelp` 的 `--json` 分支

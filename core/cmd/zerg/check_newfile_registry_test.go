@@ -1114,6 +1114,143 @@ func gnrHelpParityOrRetired(t *testing.T, pyExe, pyFile string) {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
+// ═════════════════════════════════════════════════════════════════════════════
+// ④″ py 金样对拍 —— 「Go 副本 vs py 正文」在 py 退役后仍逐行可判（2026-11-06）
+//
+// 实测事实（非推测）：py 原件 `scripts/gates/check-newfile-registry.py` 已于 e5b151aa1
+// 「M2 退役检查点」摘除 ⇒ **不在盘**，`TestGnrHelpParityWithPy` 的 py 侧因此只剩 SKIP；
+// `TestGnrHelpVerbatimVsRetiredPyBaseline` 靠 `git show e5b151aa1^:<py>` 取回原件，但**无历史/无 python3
+// 的机器上它只能 SKIP** ⇒ 该格恒跑：正文另有在仓载体（金样），无 git 历史也照样对拍。
+// 取它在 e5b151aa1^ 的最后一版（1856 行 · 未删 py 源语义）真跑
+// `COLUMNS=80 /usr/bin/python3 <py 件> -h` ⇒ stdout **2397 B · sha256 e6b04dba…**
+// 该 stdout 原样钉进 `testdata/gnr_help_retired_py.txt`（金样）⇒ py 正文不再随退役蒸发。
+//
+// 实测差异：Go 现行 `-h` 与金样**恰好差 1 行**——py「需人签」→ Go「仅需 `--yes`（无批准件）」。
+// 该行是 py 退役**之后**的审批模型变更（面④ 写入口 `zerg script inventory sync` 只需 `--yes`，
+// 见 check_newfile_registry.go 面④ 两处逐字「仅需 `--yes`（无批准件）」）⇒ **有意变更，不是陈旧副本**，
+// 故不反向改回「需人签」（那会让帮助面对用户撒谎）。此处把它写成**具名白名单**（整行逐字钉住）：
+// 白名单长度 > 1 ⇒ 当场红（✗ 不允许例外长大）；其余任何一行不同 ⇒ FAIL 并打 diff 首 20 行。
+//
+// py 若回到盘上 ⇒ 先比 py ⇄ 金样（金样不得陈旧冒充权威）。
+// ═════════════════════════════════════════════════════════════════════════════
+
+// 金样与 `TestGnrHelpVerbatimVsRetiredPyBaseline`（git 取回 py 现跑）是**同一枚正文**：
+// 字节/sha 只认那一格已有的 `gnrHelpPyBaselineHelp{Bytes,Sha256}`（✗ 不另立一套字面量 ⇒ 两套即两套漂移面）。
+const gnrHelpGoldenRel = "testdata/gnr_help_retired_py.txt"
+
+// gnrHelpKnownDeltas —— 「金样行 → Go 行」的有意差异白名单（每格整行逐字钉住 · 只准 1 条）。
+var gnrHelpKnownDeltas = []struct{ py, goLine string }{{
+	py:     "                        面④ 仓外台账 tsv（不给 ⇒ 面④ 判不了 · 需人签）",
+	goLine: "                        面④ 仓外台账 tsv（不给 ⇒ 面④ 判不了 · 仅需 `--yes`（无批准件））",
+}}
+
+// gnrLineDiff —— 行级 LCS 差异：removed = 金样有而 Go 无；added = Go 有而金样无（各按出现序）。
+func gnrLineDiff(golden, goLines []string) (removed, added []string) {
+	n, m := len(golden), len(goLines)
+	lcs := make([][]int, n+1)
+	for i := range lcs {
+		lcs[i] = make([]int, m+1)
+	}
+	for i := n - 1; i >= 0; i-- {
+		for j := m - 1; j >= 0; j-- {
+			switch {
+			case golden[i] == goLines[j]:
+				lcs[i][j] = lcs[i+1][j+1] + 1
+			case lcs[i+1][j] >= lcs[i][j+1]:
+				lcs[i][j] = lcs[i+1][j]
+			default:
+				lcs[i][j] = lcs[i][j+1]
+			}
+		}
+	}
+	i, j := 0, 0
+	for i < n && j < m {
+		switch {
+		case golden[i] == goLines[j]:
+			i, j = i+1, j+1
+		case lcs[i+1][j] >= lcs[i][j+1]:
+			removed = append(removed, golden[i])
+			i++
+		default:
+			added = append(added, goLines[j])
+			j++
+		}
+	}
+	removed = append(removed, golden[i:]...)
+	added = append(added, goLines[j:]...)
+	return removed, added
+}
+
+// gnrDiffHead —— 差异首 n 行（`- py` / `+ go`），供失败信息点名。
+func gnrDiffHead(removed, added []string, n int) string {
+	var b strings.Builder
+	emit := 0
+	for _, l := range removed {
+		if emit >= n {
+			fmt.Fprintf(&b, "… 余 %d 行未列（diff 只打首 %d 行）\n", len(removed)+len(added)-n, n)
+			return b.String()
+		}
+		fmt.Fprintf(&b, "- %s\n", l)
+		emit++
+	}
+	for _, l := range added {
+		if emit >= n {
+			fmt.Fprintf(&b, "… 余 %d 行未列（diff 只打首 %d 行）\n", len(removed)+len(added)-n, n)
+			return b.String()
+		}
+		fmt.Fprintf(&b, "+ %s\n", l)
+		emit++
+	}
+	return b.String()
+}
+
+// TestGnrHelpVsRetiredPyGolden —— 与 py 正文逐行对拍（py 退役 ⇒ 对侧换成仓内金样，✗ 不因此变空绿）。
+//
+//	① 金样自校验：字节 2397 · sha256 e6b04dba…（金样被手改 ⇒ 红）；
+//	② py 回到盘上 ⇒ py 现跑 ⇄ 金样逐字（金样陈旧 ⇒ 红）；
+//	③ Go `-h` ⇄ 金样：差异集必须**恰好**等于 gnrHelpKnownDeltas 那一条（其余漂移 ⇒ 红 + diff 首 20 行）。
+func TestGnrHelpVsRetiredPyGolden(t *testing.T) {
+	goldenB, err := os.ReadFile(gnrHelpGoldenRel)
+	if err != nil {
+		t.Fatalf("读金样 %s 失败：%v（它是 py 正文的唯一在仓载体 · ✗ 不许缺）", gnrHelpGoldenRel, err)
+	}
+	if len(goldenB) != gnrHelpPyBaselineHelpBytes || gnrTSha256(string(goldenB)) != gnrHelpPyBaselineHelpSha256 {
+		t.Fatalf("金样自校验失败：bytes=%d 期望 %d · sha256=%s 期望 %s ⇒ 金样被改（刷新须真跑 py 现读）",
+			len(goldenB), gnrHelpPyBaselineHelpBytes, gnrTSha256(string(goldenB)), gnrHelpPyBaselineHelpSha256)
+	}
+	goldenUp := strings.Split(strings.TrimSuffix(string(goldenB), "\n"), "\n")
+
+	// ② py 回到盘上：金样 ⇄ py 现跑必须逐字（✗ 陈旧金样冒充权威）
+	if pyExe := gnrTHelpPython(); pyExe != "" {
+		pyFile := filepath.Join(gnrRepoRootForTest(t), gnrSelfRel)
+		if _, statErr := os.Stat(pyFile); statErr == nil {
+			prc, pout, perr := gnrTRunPyHelp(t, pyExe, pyFile, "-h")
+			if prc != 0 || perr != "" {
+				t.Fatalf("py -h：rc=%d stderr=%q 期望 rc=0/空", prc, perr)
+			}
+			if pout != string(goldenB) {
+				r, a := gnrLineDiff(goldenUp, strings.Split(strings.TrimSuffix(pout, "\n"), "\n"))
+				t.Fatalf("py 已回到盘上且正文 ≠ 金样 ⇒ 金样陈旧（py 一改，金样必须同批刷）：\n%s", gnrDiffHead(r, a, 20))
+			}
+		}
+	}
+
+	// ③ Go 现行 -h ⇄ 金样
+	rc, goOut, goErr := gnrRunT(t, "-h")
+	if rc != 0 || goErr != "" {
+		t.Fatalf("Go -h：rc=%d stderr=%q 期望 rc=0/空", rc, goErr)
+	}
+	removed, added := gnrLineDiff(goldenUp, strings.Split(strings.TrimSuffix(goOut, "\n"), "\n"))
+	if len(gnrHelpKnownDeltas) != 1 {
+		t.Fatalf("有意差异白名单必须恰好 1 条（现有 %d 条）⇒ ✗ 让例外长大", len(gnrHelpKnownDeltas))
+	}
+	want := gnrHelpKnownDeltas[0]
+	if len(removed) != 1 || len(added) != 1 || removed[0] != want.py || added[0] != want.goLine {
+		t.Fatalf("Go 帮助面 ⇄ py 金样差异 ≠ 唯一白名单那条（removed=%d added=%d）⇒ Go 副本已漂或白名单陈旧：\n%s",
+			len(removed), len(added), gnrDiffHead(removed, added, 20))
+	}
+}
+
 // ④′ 帮助面 ⇄ 解析器 ⇄ 现跑行为 —— 三源往返对拍（空转治理 · 2026-11-05）
 //
 // 为什么另起一格：`TestGnrHelpParityWithPy` 的对侧是**退役 py 件**（不在盘）⇒ 现只剩 SKIP；

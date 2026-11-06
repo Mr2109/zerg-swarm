@@ -43,8 +43,15 @@ func (h *ChatHandlers) ChatWindowHandler(w http.ResponseWriter, r *http.Request)
 		writeChatError(w, http.StatusBadGateway, err)
 		return
 	}
+	// ★ `machine`：会话钉机（空 = 不钉）。`chat show --window --json machine` 取的就是这一格 ——
+	//   窗口端点只回一块渲染正文，不补这句则那一格恒空 ⇒ 钉了机的会话在窗口档「说空其实有」。
+	machine := ""
+	if se, gerr := h.store.GetSession(id); gerr == nil && se != nil {
+		machine = se.Machine
+	}
 	writeChatJSON(w, http.StatusOK, map[string]any{
 		"session_id": id,
+		"machine":    machine,
 		"around_id":  aroundID,
 		"limit":      limit,
 		"text":       text,

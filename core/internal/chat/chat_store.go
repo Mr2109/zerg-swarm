@@ -5,6 +5,7 @@
 package chat
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -161,6 +162,20 @@ func OpenChatStore() (*ChatStore, error) {
 	if err := s.init(); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// ★ 2026-11-07（记忆与技能批次 · T4）：打开库时自检检索索引漂移。
+	//   实测：messages_fts 8094 行 vs messages 8105 行 ⇒ 11 条消息搜不到（≥3 字查询走 MATCH 会漏）。
+	//   根因是写入侧 FTS 插入的错误被吞；此处做一次性兜底回填（异步，不阻塞启动；drift=0 时零写）。
+	//   ★ 测试进程跳过：`go test` 的二进制名以 `.test` 结尾 ⇒ 不起 goroutine，免得与并行用例抢同一批库
+	//     （实测：4 个包并行时 TestCompactSnapshot* 会偶发 SQLITE_BUSY；跳过后再跑稳定）。
+	if !strings.HasSuffix(os.Args[0], ".test") {
+		go func(st *ChatStore) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := st.EnsureSearchIndex(ctx); err != nil {
+				log.Printf("⚠ 检索索引自检失败: %v", err)
+			}
+		}(s)
 	}
 	return s, nil
 }

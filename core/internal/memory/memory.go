@@ -5,7 +5,8 @@
 //   - §1   作用域与路径(global + agents/<id>,~/.zerg/memory 下按 scope 分目录)
 //   - §9.2 出处分级 provenance 与投毒防御(写入前威胁扫描 + source 标签 + 历史数据隔离)
 //
-// 本包是**叶子包**(零接线):只出库,不引用其它 internal 包;
+// 本包是**叶子包**(零接线):不引用其它 internal 包,也不被 chat/cmd 层要求接线;
+// 唯一的内部依赖是同样零依赖的叶子包 redact(T12:落盘前脱敏)。
 // 由接线方(主控 cmd/zerg-core / chat 侧工具层)注入系统提示与 memory 工具。
 //
 // 对齐 Hermes(便于对标):
@@ -26,6 +27,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/redact"
 )
 
 // ── 公开类型(接口已定,勿改) ────────────────────────────────────────────────
@@ -38,7 +41,11 @@ const (
 	TargetUser   Target = "user"   // USER.md
 )
 
-// Op — 一条记忆操作。Action ∈ {add, replace, remove};Source ∈ {user, model, tool, web},缺省 model。
+// Op — 一条记忆操作。Action ∈ {add, replace, remove};
+// Source ∈ {user, model, tool, web, refine[:<run_id>]},缺省 model。
+//
+// refine:<run_id> = 回顾子进程写入(保留 run_id 才能回答「这条是哪次回顾写的」);
+// 归一规则见 normalizeSource。
 type Op struct {
 	Action  string `json:"action"`
 	Content string `json:"content,omitempty"`
@@ -235,8 +242,10 @@ func (s *Store) ApplyFor(sessionKey, scope string, t Target, ops []Op) Result {
 	for i, op := range ops {
 		pos := fmt.Sprintf("Operation %d", i+1)
 		act := normalizeAction(op.Action)
-		content := strings.TrimSpace(op.Content)
-		oldText := strings.TrimSpace(op.OldText)
+		// 落盘前脱敏(T12):凭据形态在内存里就打掉,磁盘永不见原串。
+		// 威胁扫描仍在原文上跑(命中「密钥令牌」的写法先被拒写,比打码更严)。
+		content := redact.String(strings.TrimSpace(op.Content))
+		oldText := redact.String(strings.TrimSpace(op.OldText))
 		src := normalizeSource(op.Source)
 
 		switch act {
@@ -257,7 +266,7 @@ func (s *Store) ApplyFor(sessionKey, scope string, t Target, ops []Op) Result {
 				return s.failFor(sessionKey, original, limit, fmt.Sprintf("%s (replace):content 不能为空(删除请用 remove)。", pos),
 					"请带 content 重发,或改用 remove。")
 			}
-			idx, ambiguous := findUniqueMatch(working, oldText)
+			idx, ambiguous := findUniqueMatchScrubbed(working, oldText)
 			if ambiguous {
 				return s.failFor(sessionKey, original, limit, fmt.Sprintf("%s (replace):old_text %q 匹配到多条不同条目——请用更精确的文本。", pos, oldText),
 					"请用更精确的 old_text 重发。")
@@ -273,7 +282,7 @@ func (s *Store) ApplyFor(sessionKey, scope string, t Target, ops []Op) Result {
 				return s.failFor(sessionKey, original, limit, fmt.Sprintf("%s (remove):缺少 old_text——无法定位要删除的条目。", pos),
 					"请带 old_text 重发(old_text = 现有条目里一段唯一的子串)。")
 			}
-			idx, ambiguous := findUniqueMatch(working, oldText)
+			idx, ambiguous := findUniqueMatchScrubbed(working, oldText)
 			if ambiguous {
 				return s.failFor(sessionKey, original, limit, fmt.Sprintf("%s (remove):old_text %q 匹配到多条不同条目——请用更精确的文本。", pos, oldText),
 					"请用更精确的 old_text 重发。")
@@ -309,7 +318,10 @@ func (s *Store) ApplyFor(sessionKey, scope string, t Target, ops []Op) Result {
 	}
 	s.writeProvenanceLocked(dir, sourceOf)
 
-	// ⑧ 成功:只回用量与条数,不回带条目列表。
+	// ⑧ 观测(T11 记忆面):磁盘已落盘后再记一行用量。旁路——失败只 log,Result 不变。
+	s.recordUsage(scope, t, actionSet(ops), len(working), joinedLen(working), limit)
+
+	// ⑨ 成功:只回用量与条数,不回带条目列表。
 	s.setFailures(sessionKey, 0)
 	return Result{
 		Success:    true,
@@ -578,15 +590,22 @@ func blockTitle(t Target) string {
 
 func normalizeAction(a string) string { return strings.ToLower(strings.TrimSpace(a)) }
 
-// normalizeSource — 出处归一:user|model|tool|web;非法/缺省 → model(设计稿 §3.2)。
+// normalizeSource — 出处归一:user|model|tool|web|refine[:<run_id>];非法/缺省 → model(设计稿 §3.2)。
+//
+// refine:<run_id> 是**回顾**写入时带的出处:基名归一("Refine" 也认),run_id 原样保留——
+// 它是对账键(与 chat_obs.jsonl 的 run_id 同名),改写/小写化都会让「哪次回顾写的」对不上。
+// 只有 refine 允许带后缀:其它基名带冒号一律按非法处理(model),不让任意字符串混进 provenance。
 func normalizeSource(src string) string {
-	switch strings.ToLower(strings.TrimSpace(src)) {
-	case "user":
-		return "user"
-	case "tool":
-		return "tool"
-	case "web":
-		return "web"
+	s := strings.TrimSpace(src)
+	if base, id, ok := strings.Cut(s, ":"); ok && strings.EqualFold(strings.TrimSpace(base), "refine") {
+		if id = strings.TrimSpace(id); id != "" {
+			return "refine:" + id
+		}
+		return "refine"
+	}
+	switch strings.ToLower(s) {
+	case "user", "tool", "web", "refine":
+		return strings.ToLower(s)
 	default:
 		return "model"
 	}
@@ -658,6 +677,23 @@ func findUniqueMatch(entries []string, oldText string) (int, bool) {
 		return -1, true
 	}
 	return matches[0], false
+}
+
+// findUniqueMatchScrubbed — 两趟匹配:先按**原串**比(老条目里还留着凭据原串时,原串 old_text 照样命中),
+// 没命中再按**脱敏视图**比(调用方给的是 Block 里看到的形态,或者是已打过码的条目)。
+//
+// 为什么需要第二趟:T12 前落盘的条目可能带着原串,而模型复述时给的是原串 → 第一趟命中;
+// 反过来,条目已脱敏、模型给的是 [REDACTED] 形态 → 第二趟命中。两趟都不改磁盘语义,
+// 只是扩大"能定位到同一条目"的输入面,避免脱敏把既有的 replace/remove 能力弄丢。
+func findUniqueMatchScrubbed(entries []string, oldText string) (int, bool) {
+	if idx, ambiguous := findUniqueMatch(entries, oldText); idx >= 0 || ambiguous {
+		return idx, ambiguous
+	}
+	scrubbed := make([]string, len(entries))
+	for i, e := range entries {
+		scrubbed[i] = redact.String(e)
+	}
+	return findUniqueMatch(scrubbed, oldText) // 下标与 entries 一一对应
 }
 
 // detectDrift — 外部改动检测:(备份路径, 是否 drift)。

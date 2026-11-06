@@ -51,7 +51,7 @@ type codeFindEnvelope struct {
 	} `json:"error"`
 }
 
-// TestCodeFind_BigFileSkipThreeStates —— 三档退码 + 判词三要素 + `meta.skipped[]` 真值。
+// TestCodeFind_BigFileSkipThreeStates —— 三档退码 + 一行汇总/`--verbose` 明细 + `meta.skipped[]` 真值。
 func TestCodeFind_BigFileSkipThreeStates(t *testing.T) {
 	bin := zergBinary(t)
 	root := syntheticRepo(t, "exit 0\n")
@@ -79,10 +79,12 @@ func TestCodeFind_BigFileSkipThreeStates(t *testing.T) {
 	if got := env.Meta.Skipped[0]; got.Path != bigRel || got.Size != int64(len(codeFindBigBytes)) || got.Limit != 2*1024*1024 {
 		t.Errorf("skipped[0] 三键要逐字对得上（path/size/limit），得到 %+v", got)
 	}
-	// 判词三要素：件名 + 字节数 + 阈值 + 「未搜」。
-	if !strings.Contains(errb, "未搜") || !strings.Contains(errb, bigRel) ||
-		!strings.Contains(errb, "字节 > 阈值") || !strings.Contains(errb, "2097152") {
-		t.Errorf("跳过判词要逐件点名（件名+大小+阈值+未搜），得到 stderr=%q", errb)
+	// T56 默认档：**一行汇总**（件名/字节/阈值只在 `--verbose` 下逐件列）。
+	if !strings.Contains(errb, "有 1 件超阈值未扫") || !strings.Contains(errb, "--verbose") {
+		t.Errorf("默认档要有一行汇总（N 件/最大 X MB/--verbose），得到 stderr=%q", errb)
+	}
+	if strings.Contains(errb, "字节 > 阈值") {
+		t.Errorf("默认档不该逐件列明细（明细归 --verbose），得到 stderr=%q", errb)
 	}
 
 	// ② 未搜到（无跳过）⇒ 退 1，且**不许**出现跳过面（旧档字节不变）。
@@ -152,8 +154,10 @@ func TestCodeFind_SingleFileBigIsRC8(t *testing.T) {
 	if rc != 8 {
 		t.Fatalf("单件超阈值 ⇒ 退 8（不给结论），得到 %d · stdout=%q · stderr=%s", rc, out, errb)
 	}
-	if !strings.Contains(errb, "huge.txt") || !strings.Contains(errb, "未搜") {
-		t.Errorf("判词要点名那一件，得到 %q", errb)
+	// T56 默认档不逐件点名（件名归 `--verbose`）：一行汇总 + rc8 的「不给结论」必须都在；
+	// 件的身份由下面的 `meta.skipped[]` 兜住（机器面一字不差）。
+	if !strings.Contains(errb, "有 1 件超阈值未扫") || !strings.Contains(errb, "不给结论") {
+		t.Errorf("默认档要给一行汇总 + 「不给结论」，得到 %q", errb)
 	}
 	var env codeFindEnvelope
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
@@ -188,5 +192,81 @@ func TestCodeFind_OldFormNoSkipNoVerdict(t *testing.T) {
 	rc, _, errb = execCase(t, bin, root, "code", "find", "FUNC targetsymbol", "-i")
 	if rc != 0 {
 		t.Errorf("`-i` 旧档 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
+	}
+}
+
+// TestCodeFind_SkipVerdictDefaultOneLine —— T56 ①：默认档 stderr 只有**一行**超阈值汇总。
+//
+// 口径：源码面的大件折成一行（N 件 + 最大 X MB + `--verbose` 指路）；二进制 / 模型权重 /
+// 已构建产物（本格用 `core/zerg`）**完全不提**（不计 N、也不出现在 stderr）。
+func TestCodeFind_SkipVerdictDefaultOneLine(t *testing.T) {
+	bin := zergBinary(t)
+	root := syntheticRepo(t, "exit 0\n")
+	mustWrite(t, filepath.Join(root, "core", "hit.go"), "package core\n\n// needle\n")
+	for _, rel := range []string{"big-a.txt", "big-b.txt"} {
+		if err := os.WriteFile(filepath.Join(root, rel), codeFindBigBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "core", "zerg"), codeFindBigBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rc, _, errb := execCase(t, bin, root, "code", "find", "needle")
+	if rc != 0 {
+		t.Fatalf("有命中 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
+	}
+	var warn []string
+	for _, ln := range strings.Split(errb, "\n") {
+		if strings.Contains(ln, "超阈值未扫") {
+			warn = append(warn, ln)
+		}
+	}
+	if len(warn) != 1 {
+		t.Fatalf("默认档超阈值警告必须恰好 1 行，得到 %d 行 · stderr=%q", len(warn), errb)
+	}
+	if !strings.Contains(warn[0], "有 2 件超阈值未扫") || !strings.Contains(warn[0], "最大 2.0 MB") ||
+		!strings.Contains(warn[0], "--verbose") {
+		t.Errorf("汇总行要含 N=2 / 最大 2.0 MB / --verbose，得到 %q", warn[0])
+	}
+	if strings.Contains(errb, "未搜（超阈值）") {
+		t.Errorf("默认档不许逐件列明细，得到 %q", errb)
+	}
+	if strings.Contains(errb, "core/zerg") {
+		t.Errorf("已构建产物不属源码面，默认档连提都不该提，得到 %q", errb)
+	}
+}
+
+// TestCodeFind_SkipVerdictVerboseListsEveryFile —— T56 ②：`--verbose` 明细条数 == 超阈值件数。
+func TestCodeFind_SkipVerdictVerboseListsEveryFile(t *testing.T) {
+	bin := zergBinary(t)
+	root := syntheticRepo(t, "exit 0\n")
+	mustWrite(t, filepath.Join(root, "core", "hit.go"), "package core\n\n// needle\n")
+	bigs := []string{"big-a.txt", "big-b.txt", "big-c.txt"}
+	for _, rel := range bigs {
+		if err := os.WriteFile(filepath.Join(root, rel), codeFindBigBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rc, _, errb := execCase(t, bin, root, "code", "find", "needle", "--verbose")
+	if rc != 0 {
+		t.Fatalf("有命中 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
+	}
+	detail := 0
+	for _, ln := range strings.Split(errb, "\n") {
+		if !strings.Contains(ln, "未搜（超阈值）") {
+			continue
+		}
+		detail++
+		if !strings.Contains(ln, "字节 > 阈值") || !strings.Contains(ln, "2097152") {
+			t.Errorf("逐件明细的既有措词不许变（件名+字节+阈值+未搜），得到 %q", ln)
+		}
+	}
+	if detail != len(bigs) {
+		t.Fatalf("--verbose 下明细条数 == 超阈值件数（want %d），得到 %d · stderr=%q", len(bigs), detail, errb)
+	}
+	if strings.Contains(errb, "超阈值未扫") {
+		t.Errorf("--verbose 档不该再打汇总行，得到 %q", errb)
 	}
 }

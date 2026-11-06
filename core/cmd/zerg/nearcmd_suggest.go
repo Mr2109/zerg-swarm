@@ -25,6 +25,22 @@ import (
 
 const nearSuggestMax = 3
 
+// nearSpellingAlias —— 「常见误写 → 本族真动作名」小表（`list`→`ls`）。
+//
+// 为什么需要它：`list`~`ls` 差 2 步且不是前缀/漏字（`list` 比 `ls` **长**两个字母），
+// 编辑距离判据一律判「不近」⇒ 用户最常犯的这一类整词误写，恰好一条候选都给不出
+// （实测 `zerg task list` ⇒ `没有找到相近的命令`，而族里正有 `task ls`）。
+//
+// ★ 它**不是**同义词泛化引擎：表很短、逐条人工登记（方向单一：误写 → 真名）——
+// ✗ 表里没有的词仍走「宁空勿错」；想加常见误写就加一行（`remove`→`rm` 就是同类一枚）。
+// ★ 族内**有没有**这个动作由调用侧现读命令树兜：`nearActionNames` 只遍历 `childActions`、
+// `nearCommands` 只遍历 `catalog()` ⇒ 表里写了而本族没有的动作**不会**冒出来
+// （如 `zerg compat list` 是真命令，走不到这里；`list` 真存在时也轮不到建议）。
+var nearSpellingAlias = map[string][]string{
+	"list":   {"ls"},
+	"remove": {"rm"},
+}
+
 // nearSuggestHint —— 固定指引行（逐字）：指向「按说法检索」的正门 `zerg help --find <词>`。
 const nearSuggestHint = "按说法搜：zerg help --find <词>"
 
@@ -44,6 +60,14 @@ func nearTokenScore(want, cand string) (int, bool) {
 	}
 	if w == c {
 		return 0, true
+	}
+	// 常见整词误写（`list`~`ls`）：编辑距离判不出（差 2 步），走 `nearSpellingAlias` 登记表。
+	// 命中给 score 0 = 与「精确」同档 ⇒ 排首条（用户口径：`zerg task list` 的首条必须是
+	// `zerg task ls`，✗ 泛泛的「你是不是要」）。
+	for _, canon := range nearSpellingAlias[w] {
+		if canon == c {
+			return 0, true
+		}
 	}
 	// ★ 首字母必须同：敲命令几乎不会把**第一个字母**打错/多打，但距离判据分不出「少个首字母」
 	// （`task`~`itask` 只差 1 步插入）⇒ 实测 `zerg task lst` 会冒出 `zerg itask ls`（毫不相干）。

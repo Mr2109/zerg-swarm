@@ -153,15 +153,25 @@ func TestPosArityRatchet(t *testing.T) {
 	for _, c := range commands {
 		key := strings.Join(c.path, " ")
 		seen[key] = true
-		// 闸外边界（`passthrough` / `danger != nil`）：dispatch 那行 `if` 本就不叫本闸，
-		// 所以它们**不该**在两张表里落账 —— 反过来也钉住：谁把一条闸外命令塞进表里冒充
-		// 「已数过基数」，这条当场红。
-		if c.passthrough || c.danger != nil {
+		// 闸外边界：`passthrough` 永不判；`danger` 则**看有没有在 decl 数出上限**
+		// （`posArityGateApplies`：登记即接管）。所以危险档在 decl 里落账**不是**冒充 ——
+		// 它是「本闸判这条」的登记（`TestPosArityDangerDeclaredIsLive` 真敲一遍验它还活着）；
+		// 反过来，闸外的命令（透传型 / 未登记上限的危险档）谁塞进两张表，这条当场红。
+		if c.passthrough {
 			if _, ok := posArityDecl[key]; ok {
-				t.Errorf("`%s` 在闸外（passthrough/danger），不该登记 posArityDecl", key)
+				t.Errorf("`%s` 是透传型（位置参数逐字转发给被包脚本），不该登记 posArityDecl", key)
 			}
 			if _, ok := posArityExempt[key]; ok {
-				t.Errorf("`%s` 在闸外（passthrough/danger），不该登记 posArityExempt", key)
+				t.Errorf("`%s` 是透传型，不该登记 posArityExempt", key)
+			}
+			continue
+		}
+		if c.danger != nil && !posArityGateApplies(c) {
+			if _, ok := posArityDecl[key]; ok {
+				t.Errorf("`%s` 是危险档且没登记上限（闸不判），不该登记 posArityDecl", key)
+			}
+			if _, ok := posArityExempt[key]; ok {
+				t.Errorf("`%s` 是危险档（闸外），不该登记 posArityExempt", key)
 			}
 			continue
 		}
@@ -188,6 +198,67 @@ func TestPosArityRatchet(t *testing.T) {
 			t.Errorf("posArityExempt 登记了命令树里不存在的路径 %q", path)
 		}
 	}
+}
+
+// TestPosArityDangerDeclaredIsLive —— 危险档里登记在 decl 的命令必须**真被判**（不是死代码）。
+//
+// 修前：`apply` / `chat compact` / `chat model` / `cocoon close` / `gap diff` 五条登记在 decl，
+// dispatch 却用 `cmd.danger == nil` 一把跳过所有危险档 ⇒ 登记是**死代码**，实测
+// `zerg chat model --session <id> <模型名>` rc=0、模型没切（本闸要堵的洞没堵住）。
+// 修后：判据收在 `posArityGateApplies`（decl 登记即接管）。本格给每条**两向**牙：
+//
+//	① dispatch 判据为真（`posArityGateApplies`）；
+//	② 多给一枚 ⇒ 退 2 + 首行「多余位置参数」+ stdout 零字节；
+//	③ 正好给满 ⇒ 不拦（成对负控，防误杀）。
+//
+// 只直接调**本闸**（不 run 命令）⇒ 零副作用：不会真停茧、真写报告件、真发请求。
+func TestPosArityDangerDeclaredIsLive(t *testing.T) {
+	guarded := 0
+	for path, limit := range posArityDecl {
+		c := posArityCommandOf(path)
+		if c == nil || c.danger == nil {
+			continue // 非危险档那一面归 TestPosArityRatchet / DeclCoversHandler
+		}
+		guarded++
+		if !posArityGateApplies(c) {
+			t.Errorf("`%s` 危险档 + 已登记上限 %d，dispatch 却不判（登记是死代码）", path, limit)
+			continue
+		}
+		args := make([]string, 0, limit+1)
+		for i := 0; i <= limit; i++ {
+			args = append(args, "a"+strconv.Itoa(i))
+		}
+		orig := append([]string{"zerg"}, append(append([]string{}, c.path...), args...)...)
+		var out, errb bytes.Buffer
+		rc, done := positionalArityGate(c, &invocation{path: c.path, args: args, orig: orig,
+			kv: map[string][]string{}}, &out, &errb)
+		if !done || rc != exitUsage {
+			t.Errorf("`%s` 多给一枚（上限 %d）应被本闸拦下退 2，实得 rc=%d done=%v stderr=%q",
+				path, limit, rc, done, errb.String())
+			continue
+		}
+		if out.Len() != 0 {
+			t.Errorf("`%s` 拒在起命令之前 ⇒ stdout 要 0 字节，实得 %q", path, out.String())
+		}
+		if first := strings.SplitN(errb.String(), "\n", 2)[0]; !strings.Contains(first, "多余位置参数") {
+			t.Errorf("`%s` stderr 首行要以「多余位置参数」开头，实得 %q", path, first)
+		}
+		// ③ 成对负控：正好给满不许拦（本闸只判「多出来的」，不是「有位置参数就拦」）。
+		okArgs := append([]string{}, args[:limit]...)
+		okOrig := append([]string{"zerg"}, append(append([]string{}, c.path...), okArgs...)...)
+		if rc, done := positionalArityGate(c, &invocation{path: c.path, args: okArgs, orig: okOrig,
+			kv: map[string][]string{}}, &out, &errb); done {
+			t.Errorf("`%s` 正好给满 %d 枚却被拦：rc=%d（误杀）", path, limit, rc)
+		}
+	}
+	if guarded == 0 {
+		t.Fatal("一条「危险档 + 已登记上限」都没扫到 —— 本格没真跑（不许当绿）")
+	}
+	if guarded < 5 {
+		t.Errorf("「危险档 + 已登记上限」只扫到 %d 条（本版 5 条：apply/chat compact/chat model/cocoon close/gap diff）"+
+			" —— 登记被删了？删了就把这一格一起改小，别让它空转", guarded)
+	}
+	t.Logf("危险档登记面：%d 条已被本闸真判（多给 ⇒ 2 · 给满 ⇒ 放行）", guarded)
 }
 
 // TestPosArityDeclCoversHandler —— 全量静态自检（误杀面）：

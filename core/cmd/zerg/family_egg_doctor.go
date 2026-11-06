@@ -41,7 +41,7 @@ var eggDoctorDisplay = []string{"host", "model", "declared", "state", "process",
 // eggDoctorFields —— `--json` 字段表（比人面多 pid / port_live / residency_state / last_seen / problem）。
 var eggDoctorFields = []string{
 	"host", "model", "egg_id", "declared", "state", "process", "pid", "port", "port_live",
-	"gtt_gb", "residency_state", "loaded_at", "last_seen", "verdict", "problem",
+	"gtt_gb", "residency_state", "loaded_at", "last_seen", "verdict", "problem", "fix", "declared_source",
 }
 
 // 体检判词三词闭集（人面与机器面共用一处取值）。
@@ -51,7 +51,7 @@ const (
 	eggDoctorUnknown = "判不了"
 )
 
-// cmdEggDoctor —— `zerg egg doctor [--machine <机>] [--json <字段>]`（只读）。
+// cmdEggDoctor —— `zerg egg doctor [--machine <机>] [--json <字段>] [--emit-fix-plan <件>]`（只读 · 计划件不执行）。
 func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven {
 		if rc := requireFields(inv, stderr); rc != exitOK {
@@ -100,6 +100,14 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 		return exitBlocked
 	}
+	// `--emit-fix-plan <件>`：给了旗标就必须给件路径（✗ 默认落盘、✗ 猜路径）。值在对账/子端探测前校验。
+	planGiven := inv.hasFlag("--emit-fix-plan")
+	planPath := strings.TrimSpace(inv.flagVal("--emit-fix-plan"))
+	if planGiven && planPath == "" {
+		inv.setErr("usage", "fix_plan_path_missing", "`--emit-fix-plan` 要给一个件路径")
+		fmt.Fprintf(stderr, "%s: `--emit-fix-plan` 后面要跟一个件路径（落哪里由人定；本命令不会替你选路径）\n", progName)
+		return exitUsage
+	}
 	// 先让**唯一那份**对账逻辑落定 `state`（含 `声明在但进程没了`）—— 本命令不重写判据。
 	facts, rcRecon := eggReconcileBackendsWithFacts(inv, rows, stderr)
 
@@ -109,6 +117,8 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 	unreadable := 0 // 判不了的行数
 	out := make([]map[string]string, 0, len(rows))
 	badList := []string{}
+	fixes := []string{}     // 与 badList **逐项对齐**的可照抄修正命令（= 计划件的那 N 行）
+	resourced := []string{} // 声明被按需回源的项（回执必须写明来源）
 	for _, r := range rows {
 		f := facts[r["host"]]
 		dr := map[string]string{
@@ -126,6 +136,11 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 			dr["port_live"] = rec.PortLive
 		}
 		_, live := f.Running[r["model"]]
+		// ★ 本笔（真跑而主控声明滞后）：子端 `/eggs` 实测 running ⇒ 声明**按需回源**为「已加载」，
+		//   原声明与来源一并落进 `declared_source`（回执写明来源 · ✗ 把改写说成主控原话）。
+		if doctorResyncDeclaration(dr, live) {
+			resourced = append(resourced, fmt.Sprintf("%s%s%s：%s", r["model"], eggSep, r["host"], dr["declared_source"]))
+		}
 		if pid := f.PIDs[r["model"]]; pid > 0 {
 			dr["pid"] = strconv.Itoa(pid)
 			dr["process"] = fmt.Sprintf("在(pid=%d)", pid)
@@ -152,6 +167,7 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 
 		// 三面对账（★ 每一处不一致都**点名到卵 + 说清是哪一面**）。
 		var why []string
+		fixVerb := "run" // 默认修正 = 把它装起来（声明「已加载」而子端没有装载证据）；反例在下面两处置 stop
 		if !f.Reachable {
 			dr["verdict"] = eggDoctorUnknown
 			unreadable++
@@ -159,7 +175,7 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 		} else {
 			judged++
 			switch {
-			case live && r["declared"] != eggStateLoaded:
+			case live && dr["declared"] != eggStateLoaded:
 				why = append(why, "真后端在跑，而主控声明不是「已加载」（声明滞后）")
 			case !live && r["declared"] == eggStateLoaded:
 				if rec, ok := f.Residency[r["model"]]; ok && rec.State == residencyStateVanished {
@@ -171,10 +187,12 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 			}
 			if rec, ok := f.Residency[r["model"]]; ok && live && rec.PortLive == "false" {
 				why = append(why, "进程在，但它该在听的端口拨不通（半死：请求会打到空处）")
+				fixVerb = "stop" // 半死的这枚：先出**卸载计划**（停干净再谈重装），✗ 不在体检里替人重启
 			}
-			if rec, ok := f.Residency[r["model"]]; ok && rec.State == residencyStateVanished && r["declared"] != eggStateLoaded {
+			if rec, ok := f.Residency[r["model"]]; ok && rec.State == residencyStateVanished && dr["declared"] != eggStateLoaded {
 				why = append(why, fmt.Sprintf("账本记 vanished（%s 后进程没了），主控已不声明已加载 —— 掉线已发生、需人确认要不要重装",
 					orX(rec.LastSeen, "（未记时刻）")))
+				fixVerb = "stop" // 陈旧账：给的照抄命令是**卸载/清账计划的入口**（✗ 体检自己清账）
 			}
 			if len(why) > 0 {
 				dr["verdict"] = eggDoctorBad
@@ -185,6 +203,9 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		if len(why) > 0 {
 			dr["problem"] = strings.Join(why, "；")
+			// 每项一条**可照抄**的修正命令（只读建议 · 计划件逐行就是它；✗ 本命令不执行）。
+			dr["fix"] = doctorFixCmd(fixVerb, dr["egg_id"], dr["host"])
+			fixes = append(fixes, dr["fix"])
 			badList = append(badList, fmt.Sprintf("%s%s%s：%s", r["model"], eggSep, r["host"], dr["problem"]))
 		}
 		out = append(out, dr)
@@ -222,6 +243,9 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 			if rec, ok := f.Residency[m]; ok {
 				dr["residency_state"], dr["loaded_at"], dr["last_seen"], dr["port_live"] = rec.State, rec.LoadedAt, rec.LastSeen, rec.PortLive
 			}
+			// 名册漏项的唯一「不动它就先收编/停掉」入口：给的也是 dry-run 卸载计划（✗ 体检不替你停）。
+			dr["fix"] = doctorFixCmd("stop", dr["egg_id"], host)
+			fixes = append(fixes, dr["fix"])
 			out = append(out, dr)
 			bad++
 			extraBad++
@@ -270,19 +294,33 @@ func cmdEggDoctor(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "\n汇总：卵 %d 枚 · 声明已加载 %d 枚 · 真在跑 %d 枚 · 账本记 vanished %d 枚 · GTT 合计 %.1f GiB\n",
 			len(out), countDeclaredLoaded(out), liveCount, vanishedCount, gttSum)
 		if len(badList) > 0 {
-			fmt.Fprintf(stdout, "不一致 %d 项（逐项点名）：\n", len(badList))
-			for _, b := range badList {
+			fmt.Fprintf(stdout, "不一致 %d 项（逐项点名 · 每项一条可照抄修正）：\n", len(badList))
+			for i, b := range badList {
 				fmt.Fprintf(stdout, "  - %s\n", b)
+				if i < len(fixes) {
+					fmt.Fprintf(stdout, "    修正：%s\n", fixes[i])
+				}
 			}
 		} else if rcOut == exitOK {
 			fmt.Fprintf(stdout, "不一致 0 项（每一枚卵：声明 ⟷ 真后端 ⟷ 驻留账本 三面对得上）\n")
+		}
+		if len(resourced) > 0 {
+			fmt.Fprintf(stdout, "声明回源 %d 项（子端 `/eggs` 实测在跑 ⇒ 声明同步判「已加载」· 主控原话与来源如下）：\n", len(resourced))
+			for _, n := range resourced {
+				fmt.Fprintf(stdout, "  · %s\n", n)
+			}
 		}
 		fmt.Fprintf(stdout, "判词：%s\n", doctorVerdictWord(rcOut))
 		if rcOut == exitBlocked {
 			fmt.Fprintf(stderr, "%s: 有面读不到 ⇒ 部分卵**判不了**（退码 8 · 不给结论；已抓到的不一致会优先判红 1）\n", progName)
 		}
 	}
-	fmt.Fprintf(stderr, "%s: 只读体检 —— 不启停任何卵、不写任何件（重拉的取舍见交付件；本命令**不自动重拉**）\n", progName)
+	if planGiven {
+		if prc := doctorEmitFixPlan(inv, planPath, fixes, stderr); prc != exitOK {
+			return prc
+		}
+	}
+	fmt.Fprintf(stderr, "%s: 只读体检 —— 不启停任何卵、不写任何账（`--emit-fix-plan` 只落**计划件**、且**不执行**其中的命令；本命令不自动重拉）\n", progName)
 	return rcOut
 }
 

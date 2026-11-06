@@ -12,10 +12,18 @@ func cmdtable_approve() []*command {
 		// ---- D3b 第四步（2026-09-21）：**人批通道**（`zerg approve` 一族 · §九 M18 `C4`②）----
 		// 人签批准件 = `require_approval` 的逃生门；模型写得出件的字节，**写不出那枚签名**（口令只在人手里）。
 		{
-			path:      []string{"approve", "ls"},
-			kind:      "Approval",
-			summary:   "列人签批准件：看谁批过（逐件带验签判决：验过 / 无签名 / 签名坏 —— 后两者不算批准）",
-			usage:     "zerg approve ls [--json <字段>]",
+			path:    []string{"approve", "ls"},
+			kind:    "Approval",
+			summary: "列人签批准件：看谁批过（逐件带验签判决：验过 / 无签名 / 签名坏 —— 后两者不算批准）",
+			usage:   "zerg approve ls [--grep <词>] [--limit <N>] [--json <字段>]",
+			args: []string{
+				"`--limit <n>`: 只回最后 n 条（缺省 20 · `0`=不分页 · 砍掉的条数会自报）",
+				"`--grep <词>`: 只保留逐行文本含该词的条（可与 --limit 叠 · 零命中 = 空结论退 0）",
+			},
+			examples: []string{
+				"zerg approve ls --grep dev_edit   # 只留**逐行文本**含 dev_edit 的条（行内任一段命中即留）· 与 --limit 可叠",
+				"zerg approve ls --limit 5   # 只列最后 5 条（缺省 20 · 保尾砍头 · 0 = 不分页 · 被砍条数自报）",
+			},
 			fields:    approveFields,
 			optFields: approveOptionalFields,
 			endpoint:  "",
@@ -36,7 +44,7 @@ func cmdtable_approve() []*command {
 		{
 			path:    []string{"approve", "new"},
 			kind:    "ApprovalSign",
-			summary: "签字批准一件：人签一枚批准件（要人在终端上敲口令；非交互会话一律拒）· 写不进即拒 · 同名不覆盖",
+			summary: "签字批准一件 · 真实批准 · 才是放行凭据：人签一枚批准件（要人在终端上敲口令；非交互会话一律拒）· 写不进即拒 · 同名不覆盖",
 			usage:   "zerg approve new --tool <工具名> --by <人名> --note <理由> [--scope <范围>] [--self-test] [--json <字段>] [--dry-run | --confirm=<工具名> --yes]",
 			arity:   "any",
 			args:    []string{"工具名（--tool）", "人名（--by）"},
@@ -80,7 +88,7 @@ func cmdtable_approve() []*command {
 		{
 			path:     []string{"approve", "signoff"},
 			kind:     "ApprovalSignoff",
-			summary:  "人签核：对一条任务/交付件签字留名（落状态目录的只增账；同任务+同签核人+同范围幂等复用；不带目标 = 只读列账）· D2",
+			summary:  "人签核 · 仅留名 · 不作放行凭据：对一条任务/交付件签字留名（落状态目录的只增账；同任务+同签核人+同范围幂等复用；不带目标 = 只读列账）· D2",
 			usage:    "zerg approve signoff [<任务ID>] [--by <人名>] [--note <理由>] [--scope <范围>] [--json <字段>] [--dry-run | --yes]",
 			arity:    "any",
 			args:     []string{"任务ID"},
@@ -134,6 +142,7 @@ func cmdtable_approve() []*command {
 		// 逐条写成字面量（✗ 用 append/辅助函数）：门73 的静态读面只认 `return []*command{…}` 里的字面量块。
 		{
 			path:    []string{"signer", "keygen"},
+			danger:  &dangerSpec{dangerD3, "（旧 key_id）", "生成/换审批签名者：seed 入钥匙串、公钥落 ~/.zerg/approval.pub；`--force` 换钥 = 归档并 `os.Remove` 旧钥（**旧签名全废 · 不可逆**）", "同族先例 `approve keygen`（D3）· approval_key.go:227（writeGuardYes）· T68 普查", false, dangerScopeOutRepo},
 			kind:    "SignerKeygen",
 			summary: "生成审批签名者：ed25519 seed 入钥匙串（受信于 /usr/bin/security 与签名进程），公钥落 ~/.zerg/approval.pub（✗ 不打印 seed）· `--force` 才换钥",
 			usage:   "zerg signer keygen [--by <人名>] [--force] [--json <字段>] [--dry-run | --yes]",

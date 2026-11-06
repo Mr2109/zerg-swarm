@@ -20,7 +20,7 @@ func cmdtable_review() []*command {
 		{
 			path:     []string{"review"},
 			kind:     "Review",
-			summary:  "脑确认复查（C4 流程：`approve` 把分支 merge 回 main 并置 issue done · `reject` 丢分支并置 retry · `list` 列在等确认的单）",
+			summary:  "⚠ `approve` 会 merge 回 main 并置 issue done（不可逆写面）· 脑确认复查（C4 流程：`reject` 丢分支并置 retry · `list` 列在等确认的单）",
 			usage:    "zerg review <workdir> <issue-id|list> [approve|reject] [--repo <路径>]",
 			arity:    "any",
 			args:     []string{"<workdir>", "<issue-id|list>", "[approve|reject]"},

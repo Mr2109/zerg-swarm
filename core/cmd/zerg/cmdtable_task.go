@@ -64,14 +64,20 @@ func cmdtable_task() []*command {
 		// ★ 只落 `done_evidence` 七格，**不写 closed_***（closed_reason 闭集是「撤下」语义 —— 混用正是病根）。
 		// ★ 账的唯一写者是主控（§2.6）⇒ 主控在跑时拒执（退 8 · core_running），不走后台写。
 		{
-			path:     []string{"task", "done"},
-			kind:     "TaskDone",
-			summary:  "把真做完的活结成 done（D3 写面 · 三格证据 `--evidence` 必填 · `--confirm=<短主机名>` 与 `--yes` **同时到**才落账 · **本版已开放**）",
-			usage:    "zerg task done <任务 id> --evidence '<cmd=… · rc=… · reading=…>' [--expect <期望退码=0>] --confirm=<短主机名> [--dry-run | --yes] [--json <字段>]",
-			arity:    "any",
-			args:     []string{"任务 id"},
-			fields:   []string{"id", "outcome", "done", "already_done", "anchor", "status"},
-			examples: []string{"zerg task done task-demo --evidence 'cmd=ls · rc=0 · reading=ok' --confirm=$(hostname -s) --dry-run"},
+			path:    []string{"task", "done"},
+			kind:    "TaskDone",
+			summary: "把真做完的活结成 done（D3 写面 · 三格证据 `--evidence` 必填 —— 格式逐字 `cmd=… · rc=… · reading=…`（分隔 = ` · ` · 三段缺一即拒 · `--help` 一类自述不算真跑）· `--confirm=<短主机名>` 与 `--yes` **同时到**才落账 · **本版已开放**）",
+			usage:   "zerg task done <任务 id> --evidence '<cmd=… · rc=… · reading=…>' [--expect <期望退码=0>] --confirm=<短主机名> [--dry-run | --yes] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"任务 id"},
+			fields:  []string{"id", "outcome", "done", "already_done", "anchor", "status"},
+			examples: []string{
+				// 三条合格样例（与 core/internal/api 的 DoneEvidenceSamples 逐字同一份；
+				// 三格 = `cmd=… · rc=… · reading=…`，reading 里放任务号 + 从真输出摘的字串）。
+				"zerg task done task-demo --evidence 'cmd=zerg task ls --json id,status · rc=0 · reading=task-demo，zerg task ls 读到该任务 status=queued' --confirm=$(hostname -s) --dry-run",
+				"zerg task done task-demo --evidence 'cmd=zerg task ls --where status=queued --json id · rc=0 · reading=task-demo，zerg task ls --where 命中该任务' --confirm=$(hostname -s) --dry-run",
+				"zerg task done task-demo --evidence 'cmd=zerg task ls --json id · rc=0 · reading=task-demo，zerg task ls --json id 输出该 id' --confirm=$(hostname -s) --dry-run",
+			},
 			danger:   &dangerSpec{dangerD3, "短主机名", "把该任务从 queue/waiting 摘出 → 置 status=done → 落 history，并写 done_evidence（不可逆面：队列位次；**在飞的件不给 done** —— 先 terminate 另立账）；幂等两成因（done / already_done）走 stdout 字段、不走退码", "设计-task-done写入面-20261104 §2.2–§2.8 · 缺口 GAP-20261027-01", true, dangerScopeOutRepo},
 			opened:   true,
 			endpoint: "本机账 <状态目录>/zerg-tasks.json（不经主控 HTTP · 唯一写者是主控 ⇒ 主控在跑时拒执）",

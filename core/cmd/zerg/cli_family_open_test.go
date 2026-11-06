@@ -184,7 +184,17 @@ func TestFamilyOpenCounts_NegativeControl_OldRuleWouldBeGreen(t *testing.T) {
 		}
 	}
 	if target == nil {
-		t.Fatal("命令树里找不到任何「非危险档 + 真跑拒执」的命令 ⇒ 负控无对象（判据不可判 —— 要么 `refuses` 已全撤，要么口径变了）")
+		// ★ 2026-11-07：树里最后一条「非危险档 + 拒执」样本 `apply` 随本批升 D3（写面照件真做 ·
+		//   危险档随之上抬）⇒ 现树**零对象**。硬 Fatal 会让这条负控永远红、且红的原因与被检判据无关。
+		//   改为**合成对照**（不碰生产表）：`openedForRun` 对「非危险档 + 真跑拒执」这一形状必须给
+		//   false —— 若哪天 `refuses` 这一条被从判据里撤掉（修前口径 `danger == nil ⇒ 已开放` 回潮），
+		//   本格立刻转红，负控照样有齿。真实对象的现找路径保留在上面：树里再出同类命令时自动走原判。
+		synth := &command{path: []string{"__negctl__"}, refuses: true}
+		if openedForRun(synth) {
+			t.Fatalf("负控失败（合成对照）：非危险档 + 真跑拒执的命令被判成「已开放」⇒ 判据丢了 `refuses` 这一条（修前口径回潮）")
+		}
+		t.Logf("负控（合成对照）：现树已无「非危险档 + 真跑拒执」对象（最后一条 `apply` 已升 D3）⇒ `openedForRun` 对合成件给 false，判据仍有齿")
+		return
 	}
 	fam := target.path[0]
 	oldOpen := 0

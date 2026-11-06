@@ -17,7 +17,7 @@ func cmdtable_gap() []*command {
 			path:    []string{"gap", "ls"},
 			kind:    "GapList",
 			summary: "列缺口清单（只读，不写账、不写审计）· **缺省只列未闭**（仍缺/已派/已立项/回归）；全量要显式 `--all` · 可按状态/优先级/影响面/**归类桶**（`--kind`：映射账内 `solved_kind`，`实现`/`销案`/`前提不成立` 原样取、其余一律 `未分类` ⇒ 四桶并集 = 全集；`部分` 请用 `--solved-kind`）收窄 · 账内出现取值表外的值 ⇒ 判红并点名到行 · **首行无条件给汇总**（`账内 N 条 · 命中 M 条（本次显示前 K 条）`）· `--count-only` 只回三枚数（`--json` ⇒ `{total,matched,shown}`）· `--summary` 按状态/归类桶给分布（不列条目）· 一页硬顶对 `--all` 同样生效",
-			usage:   "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--all] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--kind <实现|销案|前提不成立|未分类>] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--count-only] [--summary] [--out <件>] [--json <字段>]",
+			usage:   "zerg gap ls [--state <仍缺|已派|已立项|已解|回归|不做>…] [--all] [--prio P0|P1|P2] [--impact <命令面|门禁面|文档面|公开面|换件面|归档面>] [--unit <件路径|目录前缀>] [--module <模块前缀>] [--grep <关键词>] [--qid <Q-NNN>] [--untriaged] [--kind <实现|销案|前提不成立|未分类>] [--solved-kind <实现|销案|前提不成立|部分|未分类>] [--count-only] [--summary] [--limit <N>] [--out <件>] [--json <字段>]",
 			// ★ 本单追加（P93 同族 · T34）：`--by` 是**全族共用**的取值旗标（`dev proposal` / `gap add` 在用），
 			//   `gap ls` 不认它 ⇒ 实现件入口 `inv.hasFlag("--by")` 拒执 rc=2（此前静默吞 ⇒ 表格档零命中 rc=1）。
 			//   帮助面**必须点名**这条口径（不然读方只看见「rc=2」，以为是自己敲错）：放在「示例：」行里
@@ -154,8 +154,8 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "hints"},
 			kind:     "GapHints",
-			summary:  "逐条给「怎么核、怎么复现、下一步去哪」的提示（只读；取自账里已有的复现／验证命令，不新增字段）",
-			usage:    "zerg gap hints [--json <字段>]",
+			summary:  "逐条给「怎么核、怎么复现、下一步去哪」的提示（只读；取自账里已有的复现／验证命令，不新增字段）· `--limit <N>` 只列账内最后 N 条（缺省 20 · 保尾砍头 · 0 = 不分页 · 被砍条数自报）",
+			usage:    "zerg gap hints [--limit <N>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：范围 = 整账 —— 要收窄走 `gap ls`）"},
 			fields:   gapHintsFields,
@@ -274,8 +274,10 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "export-open"},
 			kind:     "GapExportOpen",
-			summary:  "把未解决缺口（仍缺/已派/已立项/回归）导出一份快照件，让 `gap ls` 读得更快（快照由账本自动生成、账本一字不动；重复跑结果不变；整份原子替换；校验不过自动回退到全量读账）",
+			summary:  "（**写面 · 原子写盘**）把未解决缺口（仍缺/已派/已立项/回归）导出一份快照件，让 `gap ls` 读得更快（快照由账本自动生成、账本一字不动；重复跑结果不变；整份原子替换；校验不过自动回退到全量读账）",
 			usage:    "zerg gap export-open [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（无位置参数：要只看不写用 `zerg gap export --dry-run`（只打屏、不写盘、零落件））"},
 			fields:   gapExportOpenFields,
 			endpoint: "",
 			run:      cmdGapExportOpen,
@@ -322,7 +324,9 @@ func cmdtable_gap() []*command {
 			// ★ `--out <件路径>` 落**报告件**（D2 写面 · ✗ 不写真源、不写审计）：`--dry-run` ⇒ 计划件走 stdout
 			// ＋ 一个字节不落（rc 仍照真跑 0/1）；缺 `--yes` ⇒ 2（fail-closed）。
 			path:    []string{"gap", "diff"},
+			danger:  &dangerSpec{dangerD2, "（报告件落点）", "往 `--out <件路径>` 落差集报告件（✗ 不写缺口真源、✗ 不写审计）—— 可逆：删掉报告件即原状", "cmdtable_gap.go:317-321（`--out` 落报告件 = D2 写面）· family_gap_diff.go:453（缺 `--yes` ⇒ 2）· T68 普查", false, dangerScopeOutRepo},
 			kind:    "GapDiff",
+			opened:  true,
 			summary: "比对两份缺口账或两份导出，列出三类差：只有左边有、只有右边有、同 id 但内容不同（只读）",
 			usage:   "zerg gap diff <左件> <右件> [--json <字段>] [--out <件路径> [--dry-run|--yes]]",
 			arity:   "any",
@@ -460,8 +464,8 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "assign", "ls"},
 			kind:     "GapAssignLs",
-			summary:  "列派出去的缺口、派单记录（只读，不写账、不写审计）：列 `已派` 条与它们的作业单登记（六栏 + 卵号 + 回执 + 登记时刻）· `--egg <卵号>` 收窄 · `--aging` 按登记时刻与时限算超时（降序，最久在前；时限算不出单列「时限不明」不当零）· `--stale` 只列超时未收（无一条 ⇒ rc 0 并明写「无超时派单」）· 表尾回显「已派 N 条 —— 请与平台在飞清单逐条比对」· 零命中 ⇒ 1 · 账读不到 ⇒ 8",
-			usage:    "zerg gap assign ls [--egg <卵号>] [--aging] [--stale] [--json <字段>]",
+			summary:  "列派出去的缺口、派单记录（只读，不写账、不写审计）：列 `已派` 条与它们的作业单登记（六栏 + 卵号 + 回执 + 登记时刻）· `--egg <卵号>` 收窄 · `--limit <N>` 只列账内最后 N 条（缺省 20 · 保尾砍头 · 0 = 不分页 · 被砍条数自报；`--aging` 只在选中那批里排序）· `--aging` 按登记时刻与时限算超时（降序，最久在前；时限算不出单列「时限不明」不当零）· `--stale` 只列超时未收（无一条 ⇒ rc 0 并明写「无超时派单」）· 表尾回显「已派 N 条 —— 请与平台在飞清单逐条比对」· 零命中 ⇒ 1 · 账读不到 ⇒ 8",
+			usage:    "zerg gap assign ls [--egg <卵号>] [--aging] [--stale] [--limit <N>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：收窄走 `--egg`）"},
 			fields:   gapAssignListFields,
@@ -549,8 +553,8 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "idea", "ls"},
 			kind:     "GapIdeaLs",
-			summary:  "列想法池、候选池（只读，不写池、不写账、不写审计）：列池内候选（`cid` / `source` / `status` / 落池时刻 / 症状）· `--source` 收窄（四值 `guard|gate|egg|human`，取值表外 ⇒ 2 并点名）· `--json` 走同族信封（`meta.total` / `meta.hits` / `query_ts` / `pool_sha16` + 截断自报）· 池件不在盘上 ⇒ 8 · 零命中 ⇒ 1",
-			usage:    "zerg gap idea ls [--source <guard|gate|egg|human>] [--json <字段>]",
+			summary:  "列想法池、候选池（只读，不写池、不写账、不写审计）：列池内候选（`cid` / `source` / `status` / 落池时刻 / 症状）· `--source` 收窄（四值 `guard|gate|egg|human`，取值表外 ⇒ 2 并点名）· `--limit <N>` 只列落池序最后 N 条（缺省 20 · 保尾砍头 · 0 = 不分页 · 被砍条数自报）· `--json` 走同族信封（`meta.total` / `meta.hits` / `query_ts` / `pool_sha16` + 截断自报）· 池件不在盘上 ⇒ 8 · 零命中 ⇒ 1",
+			usage:    "zerg gap idea ls [--source <guard|gate|egg|human>] [--limit <N>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：收窄走 `--source`）"},
 			fields:   gapIdeaListFields,
@@ -560,8 +564,8 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "idea", "add"},
 			kind:     "GapIdeaAdd",
-			summary:  "记想法：随手记一条（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：落一行到 `<状态目录>/zerg-cli-gap-candidates.jsonl`（`cid`/`source`/`raw`/`created_at`/`ttl_days=7`/`status=pending`/`fp`）· 账一字不动（`gap add` 仍是唯一入账）· 同 source 同 fp ⇒ 幂等 0 · 顺带七日归档（超七天的搬入 `…archive-<日期>.jsonl`）· `--source` 缺省 `human`，取值表外 ⇒ 2 并点名",
-			usage:    "zerg gap idea add --symptom <一句> [--source <guard|gate|egg|human>] [--unit <件路径>] [--gate-step <步>] [--log-path <件>] [--rc <N>] [--dry-run | --yes] [--json <字段>]",
+			summary:  "记想法：随手记一条（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：落一行到 `<状态目录>/zerg-cli-gap-candidates.jsonl`（`cid`/`source`/`raw`/`created_at`/`ttl_days`（缺省 7 · `--ttl-days <N>` 可改）/`status=pending`/`fp`/`want`/`why`/`anchor`/`seen`）· 账一字不动（`gap add` 仍是唯一入账）· 同 source 同 fp ⇒ 幂等 0 · 顺带七日归档（超各自 `ttl_days` 的搬入 `…archive-<日期>.jsonl`）· `--source` 缺省 `human`，取值表外 ⇒ 2 并点名",
+			usage:    "zerg gap idea add --symptom <一句> [--want <要什么>] [--why <为什么>] [--anchor <件:行>] [--ttl-days <N>] [--source <guard|gate|egg|human>] [--unit <件路径>] [--gate-step <步>] [--log-path <件>] [--rc <N>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：全部走旗标）"},
 			fields:   gapIdeaFields,
@@ -569,6 +573,35 @@ func cmdtable_gap() []*command {
 			opened:   true,
 			endpoint: "",
 			run:      cmdGapIdeaAdd,
+		},
+		// ★ T59（2026-11-06 · 建议闭环）：`dispatch`（建议 ⇒ 一条 task）+ `sync`（读 task 状态回写池行）。
+		//   设计出处：`<状态目录>/建议闭环-设计-20261106.md`（已拍 · 实施前校正节）。
+		//   硬边界：✗ 不新增 `close`/`triage`（`discard` 已覆盖）· ✗ 不动 `promote`/`sweep` 语义。
+		{
+			path:     []string{"gap", "idea", "dispatch"},
+			kind:     "GapIdeaDispatch",
+			summary:  "派活：把一条建议派成任务（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：`POST /api/tasks`（`submitter_ref=<cid>` · 片字段 `slice_id` + `acceptance` 显式声明）⇒ 池行 `status=dispatched` + 记 `task_id`（池行**不删**）· 只有 `status=pending` 可派活（否则 ⇒ 2 并点名当前 status）· 已派过（`dispatched` 且有 `task_id`）⇒ 幂等 0 · task 提交失败 ⇒ rc≠0 且池行**一个字节不动**",
+			usage:    "zerg gap idea dispatch <cid> --slice-id <片> [--dry-run | --yes] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"候选 id（**恰好一条** —— 本面只取一条）"},
+			fields:   gapIdeaDispatchFields,
+			danger:   &dangerSpec{dangerD2, "候选池件（`<状态目录>/zerg-cli-gap-candidates.jsonl`）点名那一行 + 主控任务板", "往主控 `POST /api/tasks` 建一条任务（`submitter_ref=<cid>` · 片字段 `slice_id`+`acceptance`）并在池件那一行记 `status=dispatched` / `task_id`（池行**不删**；可逆：任务取消 + 池行 status 改回 `pending`）；**真源 `zerg-cli-gaps.jsonl` 与审计一个字节不动**", "`建议闭环-设计-20261106.md`（已拍 · 实施前校正节）· 同族写面先例 `gap idea add`（`--yes` 是命令行确认档，不是批准件）", false, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "",
+			run:      cmdGapIdeaDispatch,
+		},
+		{
+			path:     []string{"gap", "idea", "sync"},
+			kind:     "GapIdeaSync",
+			summary:  "回写：读 task 状态同步池行（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：现读 `GET /api/tasks` ⇒ `done` 的那些池行置 `status=done` + 记 `close_evidence={cmd,rc,sha16}`；非 `done` 一个字节不改；**读不到 task ⇒ 8 且池行不改**（「读不到」不许当「没完成」）· 目标 = `<cid>` 或 `--all`（`status=dispatched` 且有 `task_id` 的行）",
+			usage:    "zerg gap idea sync [<cid> | --all] [--dry-run | --yes] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"候选 id（**恰好一条**）或 `--all`（两者同给 ⇒ 2）"},
+			fields:   gapIdeaSyncFields,
+			danger:   &dangerSpec{dangerD2, "候选池件（`<状态目录>/zerg-cli-gap-candidates.jsonl`）里 `status=dispatched` 的那些行", "把 task 已 `done` 的池行置 `status=done` + 记 `close_evidence`（可逆：status/该格改回）；非 `done` 的行**一个字节不改**；**只读主控任务面、不建任务、不碰真源与审计**", "`建议闭环-设计-20261106.md`（已拍 · 实施前校正节）· 同族写面先例 `gap idea discard`（`--yes` 是命令行确认档，不是批准件）", false, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "",
+			run:      cmdGapIdeaSync,
 		},
 		// ★ 批2 第二片（2-3 出口面 · 2026-09-28）：候选池三条出口 + 一条读数（设计稿 §11.3「出口」+ §4 判据 1）。
 		//   ★ **`promote` 复用 `gap add` 的既有校验（不许绕）**（§11.3 黑体）⇒ 与 `cmdGapAdd` 共用

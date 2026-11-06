@@ -68,6 +68,12 @@ func (s *ChatStore) AddMessage(m *Message) (int64, error) {
 	}
 	// 更新会话活动
 	_ = s.TouchSession(m.SessionID, 0, 0, 0)
+	// ★ L9 回顾接线：user 消息**落库成功后**判一次计数触发（本函数是单条 Exec，无显式事务 ⇒ 不在事务内起 goroutine）。
+	//   口径与上限都在 chat_refine_wire.go 的 maybeRefineAfterUserTurn 里写死（轮数省略摘要行；正文取尾部）。
+	//   这一步加了 recover 且只做一次 COUNT + 抢单飞，重活全在后台 goroutine —— 不阻塞写入、不影响返回的 id。
+	if m.Role == "user" {
+		s.maybeRefineAfterUserTurn(m)
+	}
 	return id, nil
 }
 

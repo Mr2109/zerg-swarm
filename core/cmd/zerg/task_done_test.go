@@ -16,6 +16,7 @@ package main
 // ★ 绝不对真任务账做写入：每格的 ZERG_STATE_DIR 都是 t.TempDir()。
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/api"
 )
 
 // 被测二进制：本包的 `go build .`（一次，全格共用）。
@@ -368,5 +371,32 @@ func TestTaskDone_CoreRunningRefused(t *testing.T) {
 	}
 	if tdSHA(t, dir) != before {
 		t.Errorf("拒执路径**一字节都不许改账**")
+	}
+}
+
+// ⑦ `--help` 面：三格格式写清 ＋ 同三条合格样例（与 api.DoneEvidenceSamples 逐字同一份）。
+func TestTaskDoneHelpCarriesEvidenceSamples(t *testing.T) {
+	var c *command
+	for _, x := range catalog() {
+		if joinPath(x.path) == "task done" {
+			c = x
+			break
+		}
+	}
+	if c == nil {
+		t.Fatal("命令树里没有 task done")
+	}
+	var buf bytes.Buffer
+	if rc := cmdUsageHelp(c, &buf); rc != 0 {
+		t.Fatalf("`task done --help` 要退 0，得 %d", rc)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "cmd=… · rc=… · reading=…") {
+		t.Errorf("`--help` 没写清三格格式：%s", out)
+	}
+	for i, s := range api.DoneEvidenceSamples {
+		if !strings.Contains(out, s) {
+			t.Errorf("`--help` 缺第 %d 条合格样例：%s", i+1, s)
+		}
 	}
 }

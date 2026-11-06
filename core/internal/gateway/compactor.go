@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -34,6 +36,9 @@ func TrimNoise(messages []map[string]interface{}) ([]map[string]interface{}, boo
 	// ★ D02（2026-11-06）：`chat show … --full/--json/--out` 的回执是调用方**显式点名要的原文**
 	// ⇒ 不遮（先按 assistant 的 tool_calls 收出豁免 id，再逐条比 tool_call_id）。
 	verbatim := verbatimToolCallIDs(messages)
+	// ★ T60（2026-11-06）：`code show` 的中段被挖时，省略记号要带**件名 + 确切行号**的续读命令
+	//   （否则读面只知道「少了 N 字符」，不知道去哪补）。
+	targets := codeShowTargets(messages)
 	out := make([]map[string]interface{}, 0, len(messages))
 
 	for _, m := range messages {
@@ -42,14 +47,15 @@ func TrimNoise(messages []map[string]interface{}) ([]map[string]interface{}, boo
 
 		switch role {
 		case "tool":
+			id, _ := m["tool_call_id"].(string)
 			// ★ D02：显式要全文的那一发 —— 不遮罩、不加省略记号（遮罩只看得见正文里那堆
 			// 长得像普通大输出的聊天记录，"我要全文"这个意图只存在于它自己的命令行里）。
-			if id, _ := m["tool_call_id"].(string); id != "" && verbatim[id] {
+			if id != "" && verbatim[id] {
 				out = append(out, m)
 				continue
 			}
 			// 工具输出：observation masking（保留首尾）
-			newContent := maskToolOutput(content)
+			newContent := maskToolOutput(content, targets[id])
 			if newContent != content {
 				trimmed = true
 			}
@@ -147,14 +153,19 @@ func isVerbatimReadCommand(raw string) bool {
 // `Post "http://127.0.0.1:8082/v1/chat/completions": EOF`（对话层分类落到 other_error 兜底）。
 // 边界值必须与窗口对齐：guard 必须是 len > headN+tailN，且切口要落在 UTF-8 字符边界上
 // （中文工具输出按字节切会把一个汉字切成半个 ⇒ 提示词里出现非法序列）。
-func maskToolOutput(content string) string {
+func maskToolOutput(content string, codeTarget ...string) string {
+	target := ""
+	if len(codeTarget) > 0 {
+		target = codeTarget[0]
+	}
 	lines := strings.Split(content, "\n")
 
 	// 行数多 → 按行精简（首尾保留）
 	if len(lines) > toolOutputHeadLines+toolOutputTailLines+1 {
 		head := strings.Join(lines[:toolOutputHeadLines], "\n")
 		tail := strings.Join(lines[len(lines)-toolOutputTailLines:], "\n")
-		return head + "\n...[此处省略 " + itoa(len(lines)-toolOutputHeadLines-toolOutputTailLines) + " 行：为省上下文被裁掉——如需完整内容请用 read offset/limit 分段重读]...\n" + tail
+		return head + "\n...[此处省略 " + itoa(len(lines)-toolOutputHeadLines-toolOutputTailLines) + " 行：为省上下文被裁掉——如需完整内容请用 read offset/limit 分段重读" +
+			codeShowContinueNote(content, head, target) + "]...\n" + tail
 	}
 
 	// 行数少但单行超长 → 按字符截断中间
@@ -170,9 +181,12 @@ func maskToolOutput(content string) string {
 		}
 		// ★ task-1793888592884714000：截断**必须自带可照抄的看全命令**（修前只有「省略 N 字符」，
 		// 读面无处补看 ⇒ 只能猜/放弃）。原文在会话库里一字没删，重读入口就写在省略记号里。
+		// ★ T60（2026-11-06）：`code show` 的回执另有**确切**续读（件名 + 被挖掉那段的起止行）——
+		//   它的 TSV 首列就是行号，算得准，就不该只给一句「用精取子命令重跑」。
 		return content[:h] + "\n...[中间省略 " + itoa(t-h) + " 字符（原 " + itoa(len(content)) + " 字节）——" +
 			"要看全：用能按 id 精取的子命令重跑（`zerg chat show <会话id> --limit <条数> --full`：`--limit` 单位＝消息条数、`--full`＝正文逐字不裁）；" +
-			"会话太大就连号一起落盘：`zerg chat show <会话id> --out <件>`（只回路径＋字节数，不占上下文）]...\n" + content[t:]
+			"会话太大就连号一起落盘：`zerg chat show <会话id> --out <件>`（只回路径＋字节数，不占上下文）" +
+			codeShowContinueNote(content, content[:h], target) + "]...\n" + content[t:]
 	}
 
 	return content // 短输出不精简
@@ -188,6 +202,96 @@ func runeStartBackward(s string, i int) int {
 		i--
 	}
 	return i
+}
+
+// codeShowTargets —— 从 assistant 的 tool_calls 里收出「`zerg code show <件>`」的**件名**（按调用 id 索引）。
+// 只认 `zerg code show` 这一条词流；目标带 `:<行>` ⇒ 取件名；`--batch`（首词就是旗标）⇒ 不收。
+func codeShowTargets(messages []map[string]interface{}) map[string]string {
+	out := map[string]string{}
+	for _, m := range messages {
+		tcs, ok := m["tool_calls"].([]interface{})
+		if !ok {
+			continue
+		}
+		for _, c := range tcs {
+			cm, ok := c.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			id, _ := cm["id"].(string)
+			if id == "" {
+				continue
+			}
+			fn, _ := cm["function"].(map[string]interface{})
+			raw, _ := fn["arguments"].(string)
+			if t := codeShowTargetOf(raw); t != "" {
+				out[id] = t
+			}
+		}
+	}
+	return out
+}
+
+// codeShowTargetOf —— 从命令行原文取 `zerg code show <件>` 的件名（不认 ⇒ 空串）。
+func codeShowTargetOf(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	toks := strings.Fields(strings.NewReplacer(`"`, " ", ",", " ", `\`, " ").Replace(raw))
+	for i := 0; i+3 < len(toks); i++ {
+		if toks[i] != "zerg" || toks[i+1] != "code" || toks[i+2] != "show" {
+			continue
+		}
+		t := toks[i+3]
+		if strings.HasPrefix(t, "-") {
+			return "" // `--batch` / `--json` 抢先 ⇒ 没有单一件名
+		}
+		if c := strings.LastIndex(t, ":"); c > 0 {
+			t = t[:c] // `件:12` ⇒ 件名
+		}
+		return t
+	}
+	return ""
+}
+
+// codeShowContinueNote —— `zerg code show <件>` 的回执被挖中段时，给**可照抄**的两条续读命令。
+//
+// 为什么能算准：整件读的输出是 TSV，首列就是件里的行号 ⇒ 「被挖掉的是第几行到第几行」不必猜。
+// 头段只数**换行收尾**的行（切口可能落在某行中间，那一行要连同尾段一起重读，✗ 不许跳）。
+func codeShowContinueNote(content, head, target string) string {
+	if target == "" {
+		return ""
+	}
+	cut := strings.LastIndex(head, "\n")
+	if cut <= 0 {
+		return ""
+	}
+	from := lastTSVLineNo(head[:cut+1]) + 1
+	total := lastTSVLineNo(content)
+	if from <= 1 || total < from {
+		return ""
+	}
+	return fmt.Sprintf("；★ 这是 `zerg code show %s` 的回执 —— ① 要整件（✗ 别再要一次大回包）：`zerg code show %s --full --out %s.full.tsv`（逐字节落盘 · 只回一行路径＋字节数）；"+
+		"② 只补被挖掉的第 %d-%d 行（照抄）：`zerg code show %s --offset %d --limit %d --full`",
+		target, target, target, from, total, target, from, total-from+1)
+}
+
+// lastTSVLineNo —— 取 `N\t…` 形态里**最后一个**行号（非该形态的行一律跳过；一处都没有 ⇒ 0）。
+func lastTSVLineNo(s string) int {
+	n := 0
+	for _, ln := range strings.Split(s, "\n") {
+		i := 0
+		for i < len(ln) && ln[i] >= '0' && ln[i] <= '9' {
+			i++
+		}
+		if i == 0 || i >= len(ln) || ln[i] != '\t' {
+			continue
+		}
+		if v, err := strconv.Atoi(ln[:i]); err == nil {
+			n = v
+		}
+	}
+	return n
 }
 
 // runeStartForward — 把切口 i 向后推到最近的 UTF-8 字符起始（≥ i）。

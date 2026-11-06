@@ -6,6 +6,9 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,6 +175,26 @@ func TestCheckEnvKnobsGatePort(t *testing.T) {
 func TestTestFilesNoRawOsSetenv(t *testing.T) {
 	needle := "os." + "Setenv(" // 拼接：本件自己不能命中
 	coreDir := filepath.Join("..", "..")
+	// ── 带牙负控：基线例外只给「没有 *testing.T 的函数」────────────────────────────────
+	// 合成件里两处裸 os.Setenv：一处在本用例形（`func TestBad(t *testing.T)`）、一处在本例外形
+	// （`TestMain` ＋ 它里面的闭包）。判据必须**只**点出前者 —— 否则「基线」就成了万能挡箭牌。
+	t.Run("基线例外只给 T-less 函数（带牙负控）", func(t *testing.T) {
+		dir := t.TempDir()
+		call := "os." + "Setenv(" // 拼接：本件不能被自己的判据扫中
+		src := "package p\n\nimport (\n	\"os\"\n	\"testing\"\n)\n\n" +
+			"func TestBad(t *testing.T) {\n	_ = " + call + "\"A\", \"1\")\n}\n\n" +
+			"func TestMain(m *testing.M) {\n	_ = " + call + "\"B\", \"1\")\n" +
+			"	restore := func() { _ = " + call + "\"B\", \"\") }\n	restore()\n	m.Run()\n}\n"
+		if err := os.WriteFile(filepath.Join(dir, "synthetic_test.go"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		lines := cenkRawSetenvLinesInTFunc(t, dir, "synthetic_test.go")
+		// 合成件的第 9 行（`func TestBad` 里那一枚）是唯一不合格的点；TestMain 里那两处
+		// （本体 + 闭包）都属于「没有 *testing.T」的例外，不许被点。
+		if len(lines) != 1 || lines[0] != 9 {
+			t.Fatalf("应只点出 `TestBad(*testing.T)` 里那一处（第 9 行），实得 %v", lines)
+		}
+	})
 	got := map[string]int{}
 	scanned := 0
 	err := filepath.Walk(coreDir, func(p string, info os.FileInfo, werr error) error {
@@ -229,6 +252,15 @@ func TestTestFilesNoRawOsSetenv(t *testing.T) {
 			t.Logf("%s 已降到 %d 处（基线 %d）⇒ 可把基线那一格下调", f, got[f], want)
 		}
 	}
+	// ★ 基线**不是免死金牌**：基线件里的裸 `os.Setenv` 只许落在**没有 `*testing.T` 的函数体**里
+	// （`TestMain` / `init` 及它们的闭包 —— `t.Setenv` 在那里根本没有 `t` 可用）。
+	// 谁把一个「有 `*testing.T` 的用例」的裸 `os.Setenv` 塞进基线，这条照样红：例外只给
+	// 「进程级隔离」这一种形状，不给「懒得还原」开后门。
+	for f := range cenkTestenvBaseline {
+		for _, line := range cenkRawSetenvLinesInTFunc(t, coreDir, f) {
+			t.Errorf("%s:%d 的裸 os.Setenv 落在**有 *testing.T 的函数**里 —— 基线只收「没有 *testing.T 的 TestMain/init」，用例里一律 t.Setenv", f, line)
+		}
+	}
 	t.Logf("扫过 %d 个 _test.go · 裸 os.Setenv 剩 %d 件 / %d 处（基线冻结 · 只许下调）",
 		scanned, len(got), func() int {
 			s := 0
@@ -240,14 +272,94 @@ func TestTestFilesNoRawOsSetenv(t *testing.T) {
 }
 
 // cenkTestenvBaseline —— 裸 `os.Setenv` 存量冻结表（件 → 处数）。只许下调，不许新增件。
+//
 // 存量件的共同点：**全都在没有 `*testing.T` 的 TestMain/init 里**（t.Setenv 用不了；
 // 进程级/包级隔离正是这些件的用途，随进程退出即止）。凡有 `*testing.T` 的点一律 t.Setenv，
 // 「删掉某个 env」这态也用「t.Setenv 登记原值（Cleanup 还原）＋ os.Unsetenv 真删」表达。
+// ★ 这一条由 `cenkRawSetenvLinesInTFunc` 用 AST 硬判（基线件里若出现「有 `*testing.T` 的
+// 函数」内的裸 os.Setenv ⇒ 照样红）⇒ 基线只收「进程级隔离」这一种形状。
 var cenkTestenvBaseline = map[string]int{
-	"cmd/zerg/cli_gate_run_step_test.go":              1,
-	"internal/api/master_scheduler_test.go":           1,
-	"internal/loopcore/slice_state_isolation_test.go": 1,
-	"internal/policy/slice_state_isolation_test.go":   1,
-	"internal/store/zdb/migrate_test.go":              1,
-	"internal/subtask/plan_cache_statepath_test.go":   1,
+	"cmd/zerg/cli_gate_run_step_test.go":              1, // init()：分片锁域（进程级）
+	"internal/api/master_scheduler_test.go":           1, // TestMain：整包状态目录
+	"internal/loopcore/slice_state_isolation_test.go": 1, // TestMain：整包状态目录
+	"internal/memory/memory_testmain_test.go":         3, // TestMain：整包状态目录 + 记忆根（存取成对 · 退出即还原）
+	"internal/policy/slice_state_isolation_test.go":   1, // TestMain：整包状态目录
+	"internal/store/zdb/migrate_test.go":              1, // TestMain：整包备份目录
+	"internal/subtask/plan_cache_statepath_test.go":   1, // TestMain：整包状态目录
+}
+
+// cenkFuncTakesT —— 该函数声明/闭包的参数里有没有 `*testing.T`。
+func cenkFuncTakesT(n ast.Node) bool {
+	var params *ast.FieldList
+	switch f := n.(type) {
+	case *ast.FuncDecl:
+		params = f.Type.Params
+	case *ast.FuncLit:
+		params = f.Type.Params
+	default:
+		return false
+	}
+	if params == nil {
+		return false
+	}
+	for _, fld := range params.List {
+		star, ok := fld.Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		if !ok {
+			continue
+		}
+		if id, ok := sel.X.(*ast.Ident); ok && id.Name == "testing" && sel.Sel.Name == "T" {
+			return true
+		}
+	}
+	return false
+}
+
+// cenkRawSetenvLinesInTFunc —— 解析一个基线件，返回「裸 `os.Setenv` 落在有 `*testing.T`
+// 的函数体里」的那些行号（空 = 这个例外用得合规）。
+//
+// 判的是**词法层**的语义：沿 ast.Inspect 的祖先链看每一个 CallExpr，只要有任意一层
+// （函数声明 / 闭包）带 `*testing.T` 参数，这一处就不属于「进程级隔离」的例外。
+func cenkRawSetenvLinesInTFunc(t *testing.T, coreDir, rel string) []int {
+	t.Helper()
+	path := filepath.Join(coreDir, filepath.FromSlash(rel))
+	if _, err := os.Stat(path); err != nil {
+		return nil // 件没了：那只关「基线可下调」这一侧，不是本条判据的错
+	}
+	fset := token.NewFileSet()
+	af, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatalf("基线件 %s 解析不了（判不了它是不是合法例外）：%v", rel, err)
+	}
+	var stack []ast.Node
+	var lines []int
+	ast.Inspect(af, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1] // Inspect 退出一个节点时给 nil
+			return false
+		}
+		stack = append(stack, n)
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Setenv" {
+			return true
+		}
+		if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "os" {
+			return true
+		}
+		for _, anc := range stack {
+			if cenkFuncTakesT(anc) {
+				lines = append(lines, fset.Position(call.Pos()).Line)
+				break
+			}
+		}
+		return true
+	})
+	return lines
 }

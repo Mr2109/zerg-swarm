@@ -928,3 +928,46 @@ func gapNotesOf(t *testing.T, rec map[string]any) []string {
 	}
 	return out
 }
+
+// TestGapShowBareIDPrefixFilled —— T75 ②：`gap show` 与 `task show` 走**同一条**无前缀口径（✗ 不另造规则）：
+// 只给 `GAP-` 之后的本体（`YYYYMMDD-NN`）⇒ 补前缀命中并在 stderr 明说；带前缀一路逐字节保平；
+// 无前缀且账里没有这一条 ⇒ 仍退 2（用法面），指路点名 `GAP-` 前缀。
+func TestGapShowBareIDPrefixFilled(t *testing.T) {
+	_, ledger, _ := gapEnv(t)
+	line := `{"id":"GAP-20990102-07","fp":"fp-t75-bare","symptom":"夹具：无前缀容忍",` +
+		`"handmade":"zerg gap show 20990102-07","impact":"命令面","prio":"P1","state":"仍缺",` +
+		`"want_family":"gap","want_action":"show",` +
+		`"repro_cmd":"zerg gap show 20990102-07","verify_cmd":"zerg gap show GAP-20990102-07",` +
+		`"found_at":"2026-11-06T00:00:00+08:00"}`
+	if err := os.WriteFile(ledger, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatalf("夹具写真源失败：%v", err)
+	}
+
+	rcBare, outBare, errBare := gapRun(t, "gap", "show", "20990102-07", "--json", "symptom")
+	if rcBare != 0 {
+		t.Fatalf("无前缀本体应命中（rc=0），实得 %d · stderr=%s", rcBare, errBare)
+	}
+	if !strings.Contains(errBare, "已按 GAP-20990102-07 命中") {
+		t.Fatalf("回执必须明说补了前缀（「已按 GAP-20990102-07 命中」），实得 stderr=%q", errBare)
+	}
+
+	rcPf, outPf, errPf := gapRun(t, "gap", "show", "GAP-20990102-07", "--json", "symptom")
+	if rcPf != 0 || outPf != outBare {
+		t.Fatalf("带前缀一路应与无前缀命中逐字节同：rc=%d stderr=%s\n带前缀=%q\n无前缀=%q",
+			rcPf, errPf, outPf, outBare)
+	}
+	if strings.Contains(errPf, "已按") {
+		t.Fatalf("带前缀一路不该出补前缀回执，实得 stderr=%q", errPf)
+	}
+
+	rcMiss, outMiss, errMiss := gapRun(t, "gap", "show", "20990102-99", "--json", "symptom")
+	if rcMiss != 2 {
+		t.Fatalf("无前缀 + 账里没有 ⇒ 仍应 rc=2（用法面），实得 %d · stderr=%s", rcMiss, errMiss)
+	}
+	if !strings.Contains(errMiss, "id 需带 GAP- 前缀") || !strings.Contains(errMiss, "GAP-20990102-99") {
+		t.Fatalf("指路应点名 GAP- 前缀与本条号，实得 stderr=%s", errMiss)
+	}
+	if strings.TrimSpace(outMiss) != "" {
+		t.Fatalf("rc=2 时 stdout 应零字节，实得 %q", outMiss)
+	}
+}

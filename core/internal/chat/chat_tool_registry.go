@@ -26,6 +26,12 @@ var chatToolRegistry = []ChatToolMeta{
 	//   条目从这里与 HermesToolDefs 一并删除（两表必须一致，判据 chat_tool_registry_l0_test.go）。
 	//   ★ 别再按旧印象把它们加回来：实测会话 chat_20261017_144221_647a5a 就是「fs run 拒 ls ⇒ 转手用 bash」。
 	{Name: "zerg", Category: "系统", Keywords: []string{"虫族命令", "zerg", "cli", "命令", "执行", "查询"}, L0: true},
+	// ★ 2026-11-07（GAP-20261107-05 收口 · 记忆与技能批次）：
+	//   web_search / web_fetch / skill_load 三条在**注册表**里是 L0（永不 defer）——这里不动它们的值：
+	//   `L0ToolNames` 是**别的通道共用的真源**（见 chat_tool_zergcmd.go:132 的注释）。
+	//   但它们在**对话面**已被硬禁：`chatForbiddenTools`（chat_tool_zergcmd.go:143）主提示不出 + 执行面 fail-closed；
+	//   对话侧的替代正门是 `zerg web search` / `zerg skill ls|show`。
+	//   ⇒ 读这张表时别据此判断「对话里能调它们」；判对话面请读 `chatForbiddenTools`。
 	{Name: "web_search", Category: "网络与调研", Keywords: []string{"网络", "搜索", "调研"}, L0: true},
 	{Name: "web_fetch", Category: "网络与调研", Keywords: []string{"网页", "抓取", "url"}, L0: true},
 	{Name: "skill_load", Category: "知识库", Keywords: []string{"技能", "skill", "加载"}, L0: true},

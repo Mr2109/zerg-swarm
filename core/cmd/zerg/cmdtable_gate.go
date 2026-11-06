@@ -249,7 +249,9 @@ func cmdtable_gate() []*command {
 		},
 		{
 			path:     []string{"gate", "refresh"},
+			danger:   &dangerSpec{dangerD2, "（自动产出件）", "按依赖序重刷自动产出件（结转账 → 检查件注册表 → 受影响面 → 写盘点）并自跑验收（任一步非 0 ⇒ 本命令非 0）—— 产物皆可重生：再刷一次即原状", "family_gate_refresh.go:83-87（writeGuardYes）· cmdtable_gate.go:252-254 · T68 普查", false, dangerScopeRepo},
 			kind:     "GateRefresh",
+			opened:   true,
 			summary:  "重新生成自动产出的文件：一条命令按依赖顺序刷新全部这类文件（结转账 → 检查件注册表 → 受影响面 → 写盘点），并自己跑一遍验收（任一步非 0 ⇒ 本命令也非 0）",
 			usage:    "zerg gate refresh [--dry-run | --yes] [--only <判据名>] [--json <字段>]",
 			arity:    "none",

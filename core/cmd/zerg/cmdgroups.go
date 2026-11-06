@@ -55,9 +55,9 @@ const (
 
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
-	cmdGroupsFrozenFamilies = 68
-	cmdGroupsFrozenGroups   = 177
-	cmdGroupsFrozenCommands = 361
+	cmdGroupsFrozenFamilies = 69
+	cmdGroupsFrozenGroups   = 179
+	cmdGroupsFrozenCommands = 371 // L24=T14：+4（memory ls / show / add / rm）
 )
 
 // cmdGroup —— 一条功能组。
@@ -83,12 +83,12 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "api.other", Family: "api", Title: "接口描述面", Tier: "ro", Member: []string{"api openapi"}},
 	{ID: "api.log", Family: "api", Title: "日志与观测", Tier: "ro", Member: []string{"api help"}},
 	{ID: "api.run", Family: "api", Title: "执行与启动", Tier: "ro", Member: []string{"api serve"}},
-	{ID: "apply.root", Family: "apply", Title: "执行意图件", Tier: "ro", Member: []string{"apply"}},
+	{ID: "apply.root", Family: "apply", Title: "执行意图件", Tier: "D3", Member: []string{"apply"}},
 	{ID: "approve.obs", Family: "approve", Title: "查看与列举", Tier: "ro", Member: []string{"approve ls", "approve show"}},
 	{ID: "approve.mut", Family: "approve", Title: "变更与维护", Tier: "D3", Member: []string{"approve new", "approve rotate", "approve signoff", "approve waiver"}},
 	{ID: "approve.other", Family: "approve", Title: "操作员密钥", Tier: "D3", Member: []string{"approve keygen"}},
 	{ID: "approve.plan", Family: "approve", Title: "意图件签 · 验", Tier: "D2", Member: []string{"approve plan", "approve verify-plan"}},
-	{ID: "signer.other", Family: "signer", Title: "审批签名者密钥", Tier: "ro", Member: []string{"signer keygen", "signer show-signer", "signer sign"}},
+	{ID: "signer.other", Family: "signer", Title: "审批签名者密钥", Tier: "D3", Member: []string{"signer keygen", "signer show-signer", "signer sign"}},
 	{ID: "archive.other", Family: "archive", Title: "归档件与挂载", Tier: "D2", Member: []string{"archive hash", "archive manifest", "archive mount"}},
 	{ID: "archive.ver", Family: "archive", Title: "校验与体检", Tier: "ro", Member: []string{"archive verify"}},
 	{ID: "ask.root", Family: "ask", Title: "单次推理", Tier: "ro", Member: []string{"ask"}},
@@ -107,11 +107,11 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "chat.run", Family: "chat", Title: "执行与启动", Tier: "ro", Member: []string{"chat send", "chat ask"}},
 	{ID: "chat.ver", Family: "chat", Title: "校验与体检", Tier: "ro", Member: []string{"chat verify"}},
 	{ID: "chat.alias", Family: "chat", Title: "会话别名", Tier: "ro", Member: []string{"chat alias set", "chat alias ls", "chat alias rm"}},
-	{ID: "chat.modelarch", Family: "chat", Title: "会话模型与归档", Tier: "ro", Member: []string{"chat model", "chat archive"}},
+	{ID: "chat.modelarch", Family: "chat", Title: "会话模型与归档", Tier: "D2", Member: []string{"chat model", "chat archive"}},
 	{ID: "chat.compactfind", Family: "chat", Title: "检索与上下文压缩", Tier: "ro", Member: []string{"chat search", "chat compact-log", "chat compact-reset"}},
 	{ID: "ci.other", Family: "ci", Title: "CI 全绿读数", Tier: "ro", Member: []string{"ci green"}},
 	{ID: "cocoon.obs", Family: "cocoon", Title: "查看与列举", Tier: "ro", Member: []string{"cocoon ls", "cocoon status", "cocoon info"}},
-	{ID: "cocoon.other", Family: "cocoon", Title: "开关 · 绑定 · 详查", Tier: "ro", Member: []string{"cocoon open", "cocoon close", "cocoon inspect", "cocoon bind", "cocoon broker"}},
+	{ID: "cocoon.other", Family: "cocoon", Title: "开关 · 绑定 · 详查", Tier: "D3", Member: []string{"cocoon open", "cocoon close", "cocoon inspect", "cocoon bind", "cocoon broker"}},
 	{ID: "cocoon.run", Family: "cocoon", Title: "执行与启动", Tier: "D3", Member: []string{"cocoon exec", "cocoon pack", "cocoon xfer"}},
 	{ID: "cocoon.log", Family: "cocoon", Title: "日志与观测", Tier: "ro", Member: []string{"cocoon logs"}},
 	{ID: "cocoon.ver", Family: "cocoon", Title: "校验与体检", Tier: "ro", Member: []string{"cocoon verify"}},
@@ -160,14 +160,14 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "gap.judge", Family: "gap", Title: "判据指定", Tier: "D2", Member: []string{"gap judge set"}},
 	{ID: "gap.bulk", Family: "gap", Title: "批量改状态", Tier: "D2", Member: []string{"gap bulk set-state"}},
 	{ID: "gap.assign", Family: "gap", Title: "派单与归属", Tier: "ro", Member: []string{"gap assign ls"}},
-	{ID: "gap.idea", Family: "gap", Title: "想法池", Tier: "D2", Member: []string{"gap idea ls", "gap idea add", "gap idea show", "gap idea promote", "gap idea discard", "gap idea stats", "gap idea sweep"}},
+	{ID: "gap.idea", Family: "gap", Title: "想法池", Tier: "D2", Member: []string{"gap idea ls", "gap idea add", "gap idea show", "gap idea promote", "gap idea discard", "gap idea stats", "gap idea sweep", "gap idea dispatch", "gap idea sync"}},
 	{ID: "gate.obs", Family: "gate", Title: "查看与列举", Tier: "D2", Member: []string{"gate ls", "gate show", "gate results", "gate red", "gate stats", "gate ps", "gate matrix"}},
 	{ID: "gate.run", Family: "gate", Title: "执行与启动", Tier: "ro", Member: []string{"gate run", "gate bench"}},
 	{ID: "gate.other", Family: "gate", Title: "查找 · 摘要 · 回收", Tier: "D3", Member: []string{"gate find", "gate self-test-summary", "gate reap"}},
 	{ID: "gate.baseline", Family: "gate", Title: "基线", Tier: "ro", Member: []string{"gate baseline show"}},
 	{ID: "gate.ver", Family: "gate", Title: "校验与体检", Tier: "D3", Member: []string{"gate self-test", "gate check", "gate four-states", "gate progress", "gate wait", "gate explain"}},
 	{ID: "gate.selfreport", Family: "gate", Title: "自报差异", Tier: "ro", Member: []string{"gate selfreport diff"}},
-	{ID: "gate.mut", Family: "gate", Title: "变更与维护", Tier: "ro", Member: []string{"gate refresh"}},
+	{ID: "gate.mut", Family: "gate", Title: "变更与维护", Tier: "D2", Member: []string{"gate refresh"}},
 	{ID: "gate.seal", Family: "gate", Title: "签封校验", Tier: "ro", Member: []string{"gate seal verify"}},
 	{ID: "gateway.obs", Family: "gateway", Title: "查看与列举", Tier: "ro", Member: []string{"gateway models"}},
 	{ID: "gateway.other", Family: "gateway", Title: "断路开关", Tier: "D2", Member: []string{"gateway breakers"}},
@@ -187,6 +187,8 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "ls-face.root", Family: "ls-face", Title: "件名真文件名", Tier: "ro", Member: []string{"ls-face"}},
 	{ID: "mcp.run", Family: "mcp", Title: "执行与启动", Tier: "ro", Member: []string{"mcp serve"}},
 	{ID: "metrics.root", Family: "metrics", Title: "读数归一排序", Tier: "ro", Member: []string{"metrics"}},
+	{ID: "memory.obs", Family: "memory", Title: "查看与列举", Tier: "ro", Member: []string{"memory ls", "memory show"}},
+	{ID: "memory.mut", Family: "memory", Title: "变更与维护", Tier: "D2", Member: []string{"memory add", "memory rm"}},
 	{ID: "model.obs", Family: "model", Title: "查看与列举", Tier: "D2", Member: []string{"model ls", "model show", "model opts"}},
 	{ID: "model.ver", Family: "model", Title: "校验与体检", Tier: "ro", Member: []string{"model verify"}},
 	{ID: "model.record", Family: "model", Title: "模型记录", Tier: "ro", Member: []string{"model record verify", "model record probe", "model record ls"}},
@@ -194,7 +196,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "model.mut", Family: "model", Title: "变更与维护", Tier: "D3", Member: []string{"model stop", "model add", "model rm", "model set"}},
 	{ID: "model.run", Family: "model", Title: "执行与启动", Tier: "D2", Member: []string{"model start"}},
 	{ID: "net.probe", Family: "net", Title: "连通性探测", Tier: "ro", Member: []string{"net probe"}},
-	{ID: "patch.other", Family: "patch", Title: "造补丁件", Tier: "ro", Member: []string{"patch build"}},
+	{ID: "patch.other", Family: "patch", Title: "造补丁件", Tier: "D2", Member: []string{"patch build"}},
 	{ID: "plan.root", Family: "plan", Title: "算计划意图件", Tier: "D2", Member: []string{"plan"}},
 	{ID: "plan.ver", Family: "plan", Title: "意图件校验", Tier: "ro", Member: []string{"plan check"}},
 	{ID: "plan.run", Family: "plan", Title: "执行已批计划", Tier: "D2", Member: []string{"plan run"}},
@@ -202,7 +204,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "port.obs", Family: "port", Title: "查看与列举", Tier: "ro", Member: []string{"port ls"}},
 	{ID: "propose.obs", Family: "propose", Title: "查看与列举", Tier: "ro", Member: []string{"propose ls"}},
 	{ID: "publish.tree", Family: "publish", Title: "镜像树查询", Tier: "ro", Member: []string{"publish tree has"}},
-	{ID: "publish.mut", Family: "publish", Title: "变更与维护", Tier: "ro", Member: []string{"publish set", "publish accept"}},
+	{ID: "publish.mut", Family: "publish", Title: "变更与维护", Tier: "D2", Member: []string{"publish set", "publish accept"}},
 	{ID: "publish.other", Family: "publish", Title: "待办 · 预检 · 镜像 · 自检", Tier: "D3", Member: []string{"publish pending", "publish preflight", "publish mirror", "publish snapshot-self-test"}},
 	{ID: "publish.run", Family: "publish", Title: "执行与启动", Tier: "D3", Member: []string{"publish run"}},
 	{ID: "publish.ver", Family: "publish", Title: "校验与体检", Tier: "ro", Member: []string{"publish verify"}},
@@ -227,7 +229,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "script.inventory", Family: "script", Title: "脚本清单核对", Tier: "D2", Member: []string{"script inventory sync", "script inventory verify"}},
 	{ID: "script.mut", Family: "script", Title: "变更与维护", Tier: "D2", Member: []string{"script retire"}},
 	{ID: "skill.obs", Family: "skill", Title: "查看与列举", Tier: "ro", Member: []string{"skill ls", "skill show"}},
-	{ID: "skill.mut", Family: "skill", Title: "变更与维护", Tier: "D2", Member: []string{"skill new", "skill edit", "skill rm"}},
+	{ID: "skill.mut", Family: "skill", Title: "变更与维护", Tier: "D2", Member: []string{"skill new", "skill edit", "skill rm", "skill save", "skill pin", "skill archive", "skill restore"}},
 	{ID: "swap.other", Family: "swap", Title: "换件（主控/子端/界面）", Tier: "D3", Member: []string{"swap core", "swap agent", "swap ui"}},
 	{ID: "task.obs", Family: "task", Title: "查看与列举", Tier: "ro", Member: []string{"task ls", "task show"}},
 	{ID: "task.run", Family: "task", Title: "执行与启动", Tier: "D2", Member: []string{"task submit"}},
@@ -247,7 +249,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "work.other", Family: "work", Title: "读件与回退", Tier: "ro", Member: []string{"work read", "work revert"}},
 	{ID: "work.run", Family: "work", Title: "执行与启动", Tier: "ro", Member: []string{"work run"}},
 	{ID: "work.ver", Family: "work", Title: "校验与体检", Tier: "ro", Member: []string{"work diff"}},
-	{ID: "work.tmp", Family: "work", Title: "临时件", Tier: "ro", Member: []string{"work tmp list", "work tmp clean"}},
+	{ID: "work.tmp", Family: "work", Title: "临时件", Tier: "D3", Member: []string{"work tmp list", "work tmp clean"}},
 }
 
 // cmdGroupByPath —— 命令全路径 → 组下标；第二返回值 = **冲突清单**（同一路径落在多组 · 升序去重）。

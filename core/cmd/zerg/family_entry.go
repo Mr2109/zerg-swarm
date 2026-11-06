@@ -8,7 +8,7 @@ package main
 // 再指一句 `help --find`，**rc=0**。
 //
 // 边界（一个字节都不动）：
-//   - `zerg <族> --help` 仍走既有两态契约（判词 + rc=2）；
+//   - `zerg <族> --help` 走两态契约的**节点帮助**那一档：rc=0 + 动作清单（T69 2026-11-06 统一 · 改前 rc=2）；
 //   - `zerg <族> --json …` 仍是机器面（不在族入口吐人面文本）；
 //   - 多段输入（`zerg gate baseline`）与真未知命令（`zerg frobnicate`）照旧。
 //

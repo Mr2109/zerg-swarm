@@ -100,3 +100,54 @@ func TestMarkTaskDoneIdempotentWhenAlreadyDone(t *testing.T) {
 		t.Fatalf("应返回 already_done，实得 %q", out)
 	}
 }
+
+// h) ★ 五个拒因**逐条**都要带 `⇒ 合格样例：`（缺 evidence / 三格不齐 / rc 非整数 /
+// 弱证据源 / 定不住锚），且样例本身能过同一枚校验器（判据一行未改）。
+//
+//   - 这张表就是拒因清单：五格 = 五个拒因；少一格说明有拒因没样例，多一格说明报错面漏登记；
+//   - 逐条拿所指标样回跑 ParseDoneEvidence：「报错不给样例」与「样例自己不合格」都会红。
+func TestParseDoneEvidenceErrorTextCarriesSample(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		why  string // 报错里必须点到的字（防表项悄悄指错拒因）
+		want int    // DoneEvidenceSamples 下标
+	}{
+		{"缺 evidence", "", "缺 evidence", 0},
+		{"三格不齐", "cmd=zerg task ls · rc=0", "三格不齐", 0},
+		{"rc 非整数", "cmd=zerg task ls · rc=abc · reading=task-demo", "不是整数", 0},
+		{"弱证据源", "cmd=zerg task done --help · rc=0 · reading=zerg 用法", "弱证据源", 1},
+		{"定不住锚", "cmd=zerg task ls · rc=0 · reading=一切都好，已处理", "锚", 2},
+	}
+	if len(cases) != 5 {
+		t.Fatalf("拒因清单不该是 %d 条 —— ParseDoneEvidence 的拒因正好五个", len(cases))
+	}
+	for _, tc := range cases {
+		_, err := ParseDoneEvidence(tc.raw, "task-demo", "")
+		if err == nil {
+			t.Fatalf("%s：该拒却通过了", tc.name)
+		}
+		msg := err.Error()
+		t.Logf("%s 报错原文：%v", tc.name, msg)
+		if !strings.Contains(msg, tc.why) {
+			t.Fatalf("%s：报错没点到 %q：%v", tc.name, tc.why, err)
+		}
+		if !strings.Contains(msg, "⇒ 合格样例：") {
+			t.Fatalf("%s：五个拒因都该给样例，这条没给：%v", tc.name, err)
+		}
+		want := "⇒ 合格样例：" + DoneEvidenceSamples[tc.want]
+		if !strings.Contains(msg, want) {
+			t.Fatalf("%s：报错没有指向第 %d 条样例\n got=%v\nwant 含=%s", tc.name, tc.want+1, err, want)
+		}
+	}
+	// 样例回跑同一枚校验器：每条都必须被接受（且锚不为空）。
+	for i, s := range DoneEvidenceSamples {
+		ev, err := ParseDoneEvidence(s, "task-demo", "")
+		if err != nil {
+			t.Fatalf("样例%d 被同一枚校验器拒了：%s ⇒ %v", i+1, s, err)
+		}
+		if ev == nil || ev.Anchor == "" {
+			t.Fatalf("样例%d 没定住锚：%s", i+1, s)
+		}
+	}
+}

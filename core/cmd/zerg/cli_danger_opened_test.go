@@ -64,6 +64,9 @@ var refusingRunners = []func(*invocation, io.Writer, io.Writer) int{
 	// ★ Q-129：`update` 的包装 —— 有 `--check` 走只读 `cmdUpdateCheck`，否则**原样交给** `cmdGuarded`。
 	//   与真源 `check_danger_guard_parity.go` 的 `dangerGuardParityGuardedRunners` **同一集合**。
 	cmdUpdateOrGuarded,
+	// ★ T68：`apply` 的包装 —— L1–L4 全过后真做**一律拒执**（family_fusion.go:1094-1099），
+	//   与真源那张白名单**同一集合**。
+	cmdApply,
 }
 
 // runnerName —— 函数值 ⇒ 可读名（`main.cmdGuarded`）。判红时**点名到条目**用。

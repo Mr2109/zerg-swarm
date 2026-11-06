@@ -60,3 +60,55 @@ func TestPromptFreezeKeyRebuildsLegacySessions(t *testing.T) {
 
 	t.Logf("✓ 旧键 %q → 新键 %q（PromptRev=%s）", legacy, wantKey, PromptRev)
 }
+
+// TestPromptFreezeVersion — 装配版本（chatPromptVersion）必须进冻结键，且旧键自动作废重建（2026-11-07）。
+//
+// 治的盲区：只改「提示装配形态」（本批 = 记忆块围栏 + 系统注）而不动正文常量 ⇒
+// 老会话继续复用旧冻结提示，围栏永远进不去 —— 与 PromptRev 治的是同一个病，只是那一段不落在正文上。
+func TestPromptFreezeVersion(t *testing.T) {
+	if strings.TrimSpace(chatPromptVersion) == "" {
+		t.Fatal("chatPromptVersion 不能为空——装配形态改了必须能推动冻结键变")
+	}
+	// ① 版本进键
+	k := promptFreezeKey("example-35b-v2", "xml_function")
+	if !strings.Contains(k, chatPromptVersion) {
+		t.Fatalf("冻结键应含装配版本 %q，实测 %q", chatPromptVersion, k)
+	}
+	if !strings.Contains(k, PromptRev) {
+		t.Fatalf("冻结键应同时含正文版本 %q，实测 %q", PromptRev, k)
+	}
+	// ② 版本变 ⇒ 键变（纯函数形态，可直接喂两个版本）
+	a := promptFreezeKeyWith("m", "xml_function", "20261107a")
+	b := promptFreezeKeyWith("m", "xml_function", "20261107b")
+	if a == b {
+		t.Fatalf("装配版本变了而冻结键没变（%q）⇒ 老会话永远拿旧提示", a)
+	}
+	if k != promptFreezeKeyWith("example-35b-v2", "xml_function", chatPromptVersion) {
+		t.Fatal("promptFreezeKey 与 promptFreezeKeyWith(当前版本) 不一致")
+	}
+
+	// ③ 端到端：上一版键（有 rev、无 promptver —— 正是本批之前落库的形态）必须被重建覆盖
+	acIsolateMemory(t)
+	st := newTestStore(t)
+	se, err := st.CreateSession("example-35b-v2", "desktop", "", "装配版本升级")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmtTag := ToolFormatForMachine(se.Machine)
+	oldKey := se.Model + "|" + fmtTag + "|" + PromptRev // 上一版：model|format|rev
+	if err := st.saveFrozenPrompt(se.ID, "旧提示（记忆块无围栏）", oldKey); err != nil {
+		t.Fatal(err)
+	}
+	got := st.SessionSystemPrompt(se.ID, "【基础指令】", se.Model, st.GetToolRuntime(se.ID))
+	if got == "旧提示（记忆块无围栏）" {
+		t.Fatalf("上一版冻结键仍被复用（键=%q）⇒ 围栏进不了老会话", oldKey)
+	}
+	if _, key, frozen := st.FrozenPromptInfo(se.ID); !frozen || key != promptFreezeKey(se.Model, fmtTag) {
+		t.Fatalf("重建后应冻结在新键 %q，实测 frozen=%v key=%q", promptFreezeKey(se.Model, fmtTag), frozen, key)
+	}
+	// ④ 新键之下第二轮必须原样复用（会话内字节稳定不许被版本机制破坏）
+	if again := st.SessionSystemPrompt(se.ID, "【基础指令】", se.Model, st.GetToolRuntime(se.ID)); again != got {
+		t.Fatal("新键下第二轮提示变了（会话内必须字节稳定）")
+	}
+	t.Logf("✓ 键口径 model|format|rev|promptver；旧键 %q → 新键 %q", oldKey, promptFreezeKey(se.Model, fmtTag))
+}

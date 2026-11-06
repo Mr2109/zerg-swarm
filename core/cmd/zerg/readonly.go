@@ -134,7 +134,7 @@ func listCond(inv *invocation) string {
 			parts = append(parts, "--where "+w)
 		}
 	}
-	for _, f := range []string{"--limit", "--offset"} {
+	for _, f := range []string{"--limit", "--offset", "--grep"} {
 		if v := strings.TrimSpace(inv.flagVal(f)); v != "" {
 			parts = append(parts, f+"="+v)
 		}
@@ -166,6 +166,46 @@ func listCmdCond(inv *invocation, stdout, stderr io.Writer, display []string, ro
 	}
 	renderRowsCond(stdout, stderr, inv.tty && !inv.plain, display, table, cond)
 	return exitOK
+}
+
+// listNarrow —— 列表面的**统一收窄口**（T84 · 池建议）：
+// `--grep <词>` 只留**逐行文本**含该词的条（行内任一段命中即留）· `--limit <N>` 保尾砍头
+// （缺省 20 · `0` = 不分页 · 砍条自报）。口径与 T82（`gap hints` / `gap idea ls` / `gap assign ls`）
+// **同一把尺**：解析走 `gapListLimitFlag`、裁走 `gapTailLimit`、自报走 `gapLimitReport`
+// —— ✗ 另造第二套数字、✗ 另造第二套措辞。
+// ★ 只由**在 usage 里声明了这两枚旗标**的命令显式调用（✗ 塞进 `listCmd`：`task ls` 的 `--limit`
+// 已由接口侧分页，再裁一次就是双层裁，且砍头位置会与 `--offset` 打架）。
+// 退码：`--limit` 非非负整数 ⇒ 2（T82 同）；`--grep` 零命中 ⇒ **空行 + 0** —— 「没有」不是错，
+// 空结论由 `listCmdCond` 按 A 形态（stdout 0 字节 + stderr 一行）报出。
+func listNarrow(inv *invocation, stderr io.Writer, display []string, rows []map[string]string) ([]map[string]string, int) {
+	if inv == nil {
+		return rows, exitOK
+	}
+	if g := strings.TrimSpace(inv.flagVal("--grep")); g != "" {
+		kept := make([]map[string]string, 0, len(rows))
+		for _, r := range rows {
+			cells := make([]string, 0, len(display))
+			for _, f := range display {
+				cells = append(cells, r[f])
+			}
+			if strings.Contains(strings.Join(cells, "  "), g) {
+				kept = append(kept, r)
+			}
+		}
+		if cut := len(rows) - len(kept); cut > 0 {
+			inv.warnf("`--grep %s` 滤掉 %d 条（只留逐行文本含该词的 %d 条 / 原 %d 条）", g, cut, len(kept), len(rows))
+			fmt.Fprintf(stderr, "%s: `--grep %s` 只留逐行文本含该词的 %d 条（滤掉 %d 条 · 原 %d 条）\n", progName, g, len(kept), cut, len(rows))
+		}
+		rows = kept
+	}
+	limit, lrc := gapListLimitFlag(inv, stderr)
+	if lrc != exitOK {
+		return nil, lrc
+	}
+	hits := len(rows)
+	rows, dropped := gapTailLimit(rows, limit)
+	gapLimitReport(inv, stderr, len(rows), dropped, hits)
+	return rows, exitOK
 }
 
 // ---- api 族（只读三面：ls · openapi · help）----

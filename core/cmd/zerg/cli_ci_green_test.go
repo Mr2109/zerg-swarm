@@ -21,12 +21,15 @@
 //	⑩ 声明件 ⟷ `publish/ci/ci.yml` **现读对拍**（两套真源并存就会漂 ⇒ 立判据），并带成对负控
 //	   （合成 yml 里改一个 job 名 ⇒ 判定口当场报差 —— 证明这一格不是恒绿）
 //	⑪ **零副作用**：跑前跑后 声明件 + 记录件 的 `sha256` 逐字同值、且两份件所在的目录**一件不多**
+//	⑫ 帮助面：`--run` 的占位符写**具体件名**（`<check-runs 记录件>`，✗ 泛称 `<记录件>`）＋
+//	   一句「从哪来」（`gh api …/commits/<sha>/check-runs`）—— 池建议 `CAND-20261106-11`
 //
 // 落点：`package main_test` ＋ `zerg.RunForTest` —— 跑的是**当前源码**的行为
 // （与 `cli_publish_tree_test.go` / `cli_net_probe_test.go` 同一条路）。
 package main_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -435,6 +438,46 @@ func TestCiGreen_UsageFace(t *testing.T) {
 		if !strings.Contains(info.Usage, flag) {
 			t.Errorf("用法串缺 %s：%q", flag, info.Usage)
 		}
+	}
+}
+
+// ---- ⑫ 帮助面：占位符点具体件名 + 一句「从哪来」 --------------------------------------------
+
+// TestCiGreen_HelpNamesRecordKindAndSource —— 池建议 `CAND-20261106-11`（片 `sug-exec-05`）：
+// 「`--run <记录件>` 的『记录件』指什么没说清，新手不知道要传哪个文件」。
+//
+// 判据三条（读**真渲染面** `--help` + 命令树 usage 真值，✗ 不读注释/源码原文：
+// 读原文的话，渲染器把参数段切歪也照样绿 —— 与 `TestChatShowHelpThreeFlagTable` 同一条理由）：
+//
+//	① usage 串里**不许**再出现泛称 `<记录件>`（这就是本条建议的病根形态）；
+//	② usage 串要点名**具体件**：`--run <check-runs 记录件>`；
+//	③ 帮助面要有**来源指路**：一句「从哪来」＋ 能取回这类件的命令
+//	  （`gh api …/commits/<sha>/check-runs`）—— 只指路，本命令仍零网络面。
+func TestCiGreen_HelpNamesRecordKindAndSource(t *testing.T) {
+	info, ok := zerg.CommandInfoOfForTest(ciGreenCmd)
+	if !ok {
+		t.Fatalf("命令树里没有 %q（登记漏了）", ciGreenCmd)
+	}
+	if strings.Contains(info.Usage, "<记录件>") {
+		t.Errorf("usage 串还用泛称 `<记录件>`（新手读不出是哪件）：%s", info.Usage)
+	}
+	if !strings.Contains(info.Usage, "--run <check-runs 记录件>") {
+		t.Errorf("usage 串没点名具体件 `--run <check-runs 记录件>`：%s", info.Usage)
+	}
+
+	var so, se bytes.Buffer
+	if rc := zerg.RunForTest([]string{"ci", "green", "--help"}, &so, &se); rc != 0 {
+		t.Fatalf("`ci green --help` rc=%d（要 0 · stderr=%q）", rc, se.String())
+	}
+	face := so.String()
+	if strings.Contains(face, "<记录件>") {
+		t.Errorf("帮助面还留着泛称 `<记录件>`：\n%s", face)
+	}
+	if !strings.Contains(face, "从哪来") {
+		t.Errorf("帮助面没有「从哪来」那一句：\n%s", face)
+	}
+	if !strings.Contains(face, "gh api") || !strings.Contains(face, "/commits/<sha>/check-runs") {
+		t.Errorf("帮助面没指到产出这类件的命令（`gh api …/commits/<sha>/check-runs`）：\n%s", face)
 	}
 }
 

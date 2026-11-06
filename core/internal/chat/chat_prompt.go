@@ -118,15 +118,29 @@ func ToolFormatForMachine(machine string) string {
 
 // PromptRev — 系统提示正文版本（工作流宪法的版本档）。
 //
-// ★ 为什么必须有它：冻结复用只比对 `model|format|rev`（见 promptFreezeKey），正文本身不参与比对。
+// ★ 为什么必须有它：冻结复用只比对 `model|format|rev|promptver`（见 promptFreezeKey），正文本身不参与比对。
 // 只改 chat_handlers.go 里的提示文本而不升本常量 ⇒ 老会话继续复用已冻结的旧提示 ——「改了等于没改」。
 // 改提示正文（尤其 chatWorkflowConstitution）必须同时改这里。
-const PromptRev = "rev-20261106-workflow-constitution"
+const PromptRev = "rev-20261106-write-face"
 
-// promptFreezeKey — 冻结键：模型 + 工具调用格式 + 提示正文版本。
-// 三者任一变化都必须重建（模型切换 / edge-node 换模板 / 本版注入工作流宪法）。
+// chatPromptVersion — 系统提示**装配**版本（不是正文）：
+// 记忆块围栏/系统注、分段拼装顺序这类改动不落在正文常量上，却同样改变模型看到的东西。
+//
+// ★ 与 PromptRev 分开的理由：两者管的面不同（正文 vs 装配形态），
+// 但任一变化都必须让冻结提示作废重建 —— 键里两段都带，改哪边都重建。
+// ★ 向后兼容（不需要迁移/清库）：版本一变 ⇒ 键变 ⇒ 老会话已冻结的键（段数更少/值更旧）
+// 匹配不上 ⇒ 下一轮自动重建并写回新键；老行只是「不再被认」，不会被读取成新键。
+const chatPromptVersion = "20261107a"
+
+// promptFreezeKeyWith — 冻结键的纯函数形态（版本作入参 ⇒ 可单测「版本变则键变」）。
+func promptFreezeKeyWith(model, fmtTag, ver string) string {
+	return model + "|" + fmtTag + "|" + PromptRev + "|" + ver
+}
+
+// promptFreezeKey — 冻结键：模型 + 工具调用格式 + 提示正文版本 + 提示装配版本。
+// 任一变化都必须重建（模型切换 / edge-node 换模板 / 本版注入工作流宪法 / 本版记忆块围栏）。
 func promptFreezeKey(model, fmtTag string) string {
-	return model + "|" + fmtTag + "|" + PromptRev
+	return promptFreezeKeyWith(model, fmtTag, chatPromptVersion)
 }
 
 // SessionSystemPrompt — 取会话系统提示：首次构建即落库，同会话后续轮原样复用（字节稳定）

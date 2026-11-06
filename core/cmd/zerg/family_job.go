@@ -56,9 +56,13 @@ func cmdJobStart(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// 子进程 stdout/stderr 直写 out.log；shell 退出码写入 rc.txt。
+	// ★ 2026-11-06：`%s` 吃的是 **切片**（`[]string`）⇒ 印出来是 `['/…/rc.txt']`（带方括号、
+	// sh 打不开）⇒ rc.txt 永远写不出来：`job status` 一律「未知（进程已不在）」、`job result`
+	// 一律「还没跑完」（实测 out.log 里躺着 `sh: […/rc.txt]: No such file or directory`）。
+	// 取 `[0]` = 那一枚已引号化的路径 —— 落盘结构不变（仍是 rc.txt）。
 	shellCmd := fmt.Sprintf("%s; echo $? > %s",
 		strings.Join(shellQuote(args), " "),
-		shellQuote([]string{filepath.Join(jobDir, "rc.txt")}),
+		shellQuote([]string{filepath.Join(jobDir, "rc.txt")})[0],
 	)
 	cmd := exec.Command("sh", "-c", shellCmd)
 	cmd.Stdout = logFile
@@ -78,7 +82,32 @@ func cmdJobStart(inv *invocation, stdout, stderr io.Writer) int {
 	logFile.Close()
 
 	fmt.Fprintf(stdout, "job 已提交 %s（日志 %s）\n", jobID, logPath)
+	// ★ 2026-11-06（对话实测）：回执原先只给 id ⇒ 拿到 id 后不知道怎么看结果/查状态/清。
+	// 这里补可照抄的下一步（逐行印真 job id，✗ `<id>` 占位符）。
+	for _, ln := range jobStartNextSteps(jobID, jobDir) {
+		fmt.Fprintln(stdout, ln)
+	}
 	return exitOK
+}
+
+// jobStartNextSteps —— `job start` 回执末尾的「下一步」三行（固定前缀 `下一步：` 便于 grep）。
+//
+// 病根（2026-11-06 对话实测的缺陷）：回执只有 `job 已提交 <id>（日志 …）` ⇒ 人拿到 id 后
+// 既不知道怎么取结果、也不知道怎么查状态，只能自己猜命令名。
+//
+// 三行口径（每行都印**真 job id**；写 `<id>` 占位符等于把「下一步」变成陷阱）：
+//
+//	① 看状态 —— 命令树里真有（`job status`）；
+//	② 看结果 —— 命令树里真有（`job result`）；
+//	③ 清理   —— 现读命令树 `job` 只有 start/status/result 三条 ⇒ **没有回收动作**，
+//	   如实写「暂无清理命令」并给落点目录。✗ 编一条跑不了的命令（若日后补上回收动作，
+//	   改这一行换成那条真命令，别在这里留一个不存在的名字）。
+func jobStartNextSteps(jobID, jobDir string) []string {
+	return []string{
+		"下一步：看状态  " + progName + " job status --id " + jobID + "   # 运行中 / 已退出 rc=N / 进程已不在",
+		"下一步：看结果  " + progName + " job result --id " + jobID + "   # rc + 末 20 行输出（--tail N 可调）",
+		"下一步：清理    暂无清理命令（本族无回收动作 · job 落点 " + jobDir + "）",
+	}
 }
 
 // ---------- 2) cmdJobStatus ----------

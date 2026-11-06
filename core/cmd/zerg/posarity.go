@@ -49,6 +49,8 @@ var posArityDecl = map[string]int{
 	"agent show":    1,
 	"agent slots":   1,
 	// —— apply ——
+	// ★ 危险档（D3）：这一格同时是「本闸判它」的登记（见 `posArityGateApplies`）——
+	//   handler 只读 `inv.args[0]`，多给一枚在修前被静默忽略（先读意图件再四层校验，读写都白做）。
 	"apply": 1,
 	// —— approve ——
 	"approve show":        1,
@@ -63,6 +65,10 @@ var posArityDecl = map[string]int{
 	// —— calib ——
 	"calib show": 1,
 	// —— chat ——
+	// ★ `chat compact` / `chat model` 都是危险档：decl 那格 = 「本闸判它」（`posArityGateApplies`）。
+	//   修前 dispatch 把危险档一把跳过 ⇒ 这两格是死代码：`chat model --session <id> <模型名>`
+	//   实测 rc=0、模型没切（位置槽那一枚被静默丢掉）；`chat compact --session <id> <多余>`
+	//   同为静默吞。现在都退 2 并逐项点名（零副作用，判在确认之前）。
 	"chat":               1,
 	"chat abort":         1,
 	"chat alias rm":      1,
@@ -80,6 +86,8 @@ var posArityDecl = map[string]int{
 	"chat show":          1,
 	"chat verify":        1,
 	// —— cocoon ——
+	// `cocoon close` 危险档（D3）：handler 自己判 `len(inv.args) != 1`，但那是「给了几个」的
+	// 自拒文案；decl 这一格让**闸先判**（同一句「多余位置参数」+ 逐项点名，与全库同形）。
 	"cocoon bind":    2,
 	"cocoon broker":  1,
 	"cocoon close":   1,
@@ -115,6 +123,8 @@ var posArityDecl = map[string]int{
 	// —— fs ——
 	"fs read": 1,
 	// —— gap ——
+	// `gap diff` 危险档（D2 · `--out` 写报告件）：handler 判 `len(inv.args) != 2`，
+	// decl 这一格让闸先判（多给第三枚 ⇒ 2 + 逐项点名，而不是让 handler 只说「要 2 枚」）。
 	"gap diff":          2,
 	"gap idea show":     1,
 	"gap plan":          1,
@@ -125,6 +135,12 @@ var posArityDecl = map[string]int{
 	"gate explain":       1,
 	"gate find":          1,
 	"gate seal verify":   1,
+	// —— memory ——
+	// `show <序号>` 只收一枚（另一路定位走 `--json`/`--target`，不收位置参数）。
+	// 多给一枚 ⇒ 本闸退 2 并逐项点名（`zerg memory show 1 2` 不许静默吞）。
+	// `memory rm` **不登记**：它是危险档（`danger != nil`）⇒ dispatch 本就不叫本闸
+	// （见 `posarity_test.go` 的闸外棘轮）；它的多余位置参数由 handler 自己点名退 2。
+	"memory show": 1,
 	// —— model ——
 	"model record probe":  1,
 	"model record verify": 1,
@@ -145,7 +161,9 @@ var posArityDecl = map[string]int{
 	// —— signer ——
 	"signer sign": 1,
 	// —— skill ——
-	"skill show": 1,
+	"skill pin":     1, // L19=T10：只吸收一件技能名（`inv.args[0]`）；`--off` 是旗标不是位置参数
+	"skill restore": 1, // L19=T10：只吸收一件已归档技能名（`inv.args[0]`）
+	"skill show":    1,
 	// —— task ——
 	"task diff": 1,
 	"task git":  1,
@@ -167,8 +185,10 @@ var posArityDecl = map[string]int{
 // 三个桶（理由逐条可核，不许写「历史原因」四个字了事）：
 //
 //	· 变长：命令真收任意个位置参数（Join / range / `--` 后转发）⇒ 按既有 `any` 机制放行；
-//	· 危险档（`danger != nil`）：目标语义在 `guard.go` 一处（`inv.args[0]` 可当目标），
-//	  且确认档缺失时本就 fail-closed 退 2 ⇒ 既有边界，本闸不判（`Q-154` 成对负控在案）；
+//	· 危险档（`danger != nil`）且**没在 decl 数出上限**：目标语义在 `guard.go` 一处
+//	  （`inv.args[0]` 可当目标），且确认档缺失时本就 fail-closed 退 2 ⇒ 既有边界，本闸不判
+//	  （`Q-154` 成对负控在案）。★ 危险档里**已登记上限**的由本闸真判 ——
+//	  判据在 `posArityGateApplies`（登记即接管，`exempt` 对危险档仍是禁区）；
 //	· 透传型（`passthrough`）：位置参数逐字交给被包的脚本（§6.3 S3）⇒ 既有边界，本闸不判。
 //
 // 桶外的条目 = 存量欠账（本版没数清），必须写明为什么；棘轮只许把它挪进 decl。
@@ -239,6 +259,31 @@ func posAritySlotFlagOf(cmd *command, inv *invocation) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// posArityGateApplies —— dispatch 是否对该命令跑本闸（**唯一**判据 · 2026-11-07 修）。
+//
+// 两条边界照旧：
+//
+//	· `passthrough`（`gate` 族透传型）⇒ 永不判：位置参数逐字交给被包的脚本（§6.3 S3）；
+//	· `danger != nil` 但**没在 decl 里数出上限** ⇒ 不判：目标语义在 `guard.go` 一处
+//	  （`inv.args[0]` 可当目标），且确认档缺失时本就 fail-closed 退 2 ⇒ 既有边界（`Q-154` 负控在案）。
+//
+// ★ 危险档里**已数清上限**的（本版 5 条：`apply` / `chat compact` / `chat model` /
+// `cocoon close` / `gap diff`）现在**判** —— `posArityDecl` 那一格就是「本闸管这条」的登记。
+// 修前 dispatch 用 `cmd.danger == nil` 一把挡掉**所有**危险档 ⇒ 这 5 条登记是**死代码**，
+// 实测 `zerg chat model --session <id> <模型名>` rc=0、模型没切（位置槽里那一枚被静默丢掉）
+// —— 正是本闸要堵的洞。本闸只读 `inv.args` / `inv.kv` ⇒ 判在危险档的「确认」之前、零副作用，
+// 危险档的确认语义一字不动。
+func posArityGateApplies(cmd *command) bool {
+	if cmd == nil || cmd.passthrough {
+		return false
+	}
+	if cmd.danger == nil {
+		return true
+	}
+	_, declared := posArityDecl[strings.Join(cmd.path, " ")]
+	return declared
 }
 
 // posArityCap 取某条命令的位置参数上限：(上限, 是否变长, 声明是否读得到)。

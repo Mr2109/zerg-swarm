@@ -553,7 +553,7 @@ func cmdChatNew(inv *invocation, stdout, stderr io.Writer) int {
 // ---- `chat ls` ---------------------------------------------------------------------------
 
 // chatLsFields —— `--json` 可取字段（§5.4）。
-var chatLsFields = []string{"session_id", "title", "model", "source", "created_at",
+var chatLsFields = []string{"session_id", "title", "model", "machine", "source", "created_at",
 	"last_activity_at", "message_count", "input_tokens", "output_tokens", "reasoning_tokens",
 	"pinned", "archived"}
 
@@ -596,6 +596,7 @@ func cmdChatLs(inv *invocation, stdout, stderr io.Writer) int {
 			"session_id":       cell(o["id"]),
 			"title":            cell(o["title"]),
 			"model":            cell(o["model"]),
+			"machine":          cell(o["machine"]), // 会话钉机（`--json` 面与 `chat show` 同源同值；空 = 不钉）
 			"source":           cell(o["source"]),
 			"created_at":       chatTimeCell(o["created_at"]),
 			"last_activity_at": chatTimeCell(o["last_activity_at"]),
@@ -904,6 +905,10 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 	chatLastWrite(sid, stderr)
+	// ★ T61（建议闭环 · 设计稿 §3②）：`done` ＝ 服务端已落库的**那一份**正文（`done.content` 与
+	//   `chat show` 同源）⇒ 壳侧旁路采集「建议N：…」入候选池。✗ 不改 rc / 正文：失败只落
+	//   `<状态目录>/chat-suggest-errors/<会话>.jsonl`（回合照旧跑完）。
+	chatSuggestSweep(sid, turn.MessageID, turn.reportContent())
 	row := map[string]string{
 		"session_id":       sid,
 		"message_id":       turn.MessageID,
@@ -1205,7 +1210,7 @@ func chatToolCallJSON(o jsonObj) string {
 //
 // ⇒ 今后加/改字段的定式：① 先改本表 ② 再改 row 构造处的键 ③ 补一格
 // `TestChatShowJSONContentMatchesPlainView` 的断言（人面 ⟷ 机器面**逐字节**比）。
-var chatShowFields = []string{"session_id", "title", "model", "source", "message_count",
+var chatShowFields = []string{"session_id", "title", "model", "machine", "source", "message_count",
 	"message_id", "role", "content", "reasoning", "active", "timestamp", "tool_calls",
 	"text", "around_id", "limit"}
 
@@ -1308,8 +1313,9 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		row := map[string]string{
 			"session_id": sid,
-			"text":       blk, // 窗口面历史名 —— 恒等于 content（同一局部量）
-			"content":    blk, // 权威名（GAP-20261029-03）
+			"machine":    cell(resp["machine"]), // 会话钉机（服务端窗口端点回话；旧主控缺 ⇒ 空串，✗ 不缺键）
+			"text":       blk,                   // 窗口面历史名 —— 恒等于 content（同一局部量）
+			"content":    blk,                   // 权威名（GAP-20261029-03）
 			"around_id":  cell(resp["around_id"]),
 			"limit":      cell(resp["limit"]),
 		}
@@ -1353,6 +1359,7 @@ func cmdChatShow(inv *invocation, stdout, stderr io.Writer) int {
 			"session_id": cell(se["id"]),
 			"title":      cell(se["title"]),
 			"model":      cell(o["model"]),
+			"machine":    cell(se["machine"]),
 			"source":     cell(se["source"]),
 			"message_id": cell(o["id"]),
 			"role":       cell(o["role"]),
@@ -2445,7 +2452,9 @@ func cmdChatModel(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 会话 %s 的模型本来就是 %s（同值不写 · changed=false）\n",
 			progName, sid, orDash(row["model"]))
 	default:
-		fmt.Fprintf(stderr, "%s: 会话 %s 当前模型 = %s（要切：`chat model %s <新模型名> --yes`）\n",
+		// ★ 写入口只有 `--model`：位置参数上限 1（`posarity.go` 的 decl），第二枚位置参数
+		//   会被闸当「多余位置参数」退 2 —— 所以这句提示不许教用户写 `<新模型名>`（修前教错了）。
+		fmt.Fprintf(stderr, "%s: 会话 %s 当前模型 = %s（要切：`chat model %s --model <新模型名> --yes`）\n",
 			progName, sid, orDash(row["model"]), sid)
 	}
 	return exitOK
@@ -3510,6 +3519,8 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 		return rc // 打不到 / 租约冲突 / 服务端判失败 —— 码由 `chatPostTurn` 给（模型失败 = 1）
 	}
 	chatLastWrite(sid, stderr)
+	// ★ T61：与 `chat send` 同一处旁路采集（`chat ask` 也是「发一轮」的主写面）。
+	chatSuggestSweep(sid, turn.MessageID, turn.reportContent())
 	row := map[string]string{
 		"alias":            name,
 		"session_id":       sid,

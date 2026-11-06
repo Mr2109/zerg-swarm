@@ -11,9 +11,10 @@ func cmdtable_apply() []*command {
 	return []*command{
 		{
 			path:     []string{"apply"},
+			danger:   &dangerSpec{dangerD3, "目标", "照单执行意图件：L1–L4 四层校验全过后**真做**（删件/换件照件里写的来）—— 本版写面未开放：四层全过仍拒执退 2", "§6.2「批 1 期间不许有任何写操作」· §4.1 K7 · family_fusion.go:1094-1099（L4 后 not_opened 自拒）· T68 普查", true, dangerScopeUnknown},
 			kind:     "Apply",
 			summary:  "照单执行意图件：只吃那一份（L1 schema → L2 引用 → L3 干跑 → L4 人在环）· 四层校验已开放；写面（真做）本版未开放 · 拒执退 2",
-			usage:    "zerg apply <件> [--confirm=<目标>] [--json <字段>]",
+			usage:    "zerg apply <件> [--confirm=<目标>] [--dry-run] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"意图件路径"},
 			fields:   applyFields,

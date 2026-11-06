@@ -258,3 +258,61 @@ func TestPublishSet_UsageFace(t *testing.T) {
 		}
 	}
 }
+
+// TestPublishSet_SummaryMarksReadOnly —— ⑦ 文案面：名字像写（`set`）、实为只读判定 ⇒
+// **首句**必须自带醒目标记「只读 · 非写操作」（缺口 `task-1793899523732800000`）。
+// 本格只钉文案（`--help` 面 = 用户真看到的那一面），✗ 不判行为、✗ 不判改名。
+func TestPublishSet_SummaryMarksReadOnly(t *testing.T) {
+	rc, out, _ := publishSetRun(t, "publish", "set", "--help")
+	if rc != 0 {
+		t.Fatalf("`publish set --help` ⇒ rc=0，得到 %d（stdout：%q）", rc, out)
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) < 2 {
+		t.Fatalf("`--help` 面至少要有「用法行 + 摘要行」两行，得到 %q", out)
+	}
+	head := lines[1] // 第 2 行 = 摘要（首行是用法串）
+	if !strings.Contains(head, "只读 · 非写操作") {
+		t.Errorf("`publish set` 摘要**首句**必须带标记「只读 · 非写操作」（名字像写、实为只读判定 · ✗ 改名待拍）\n  得到摘要行：%q", head)
+	}
+	// 标记必须落在首句里（`；` 之前的那一段）——只许在首句加，别挪到句尾。
+	if seg := strings.SplitN(head, "；", 2)[0]; !strings.Contains(seg, "只读 · 非写操作") {
+		t.Errorf("标记必须在首句（`；` 之前）里，得到首句：%q", seg)
+	}
+	// 其余字不动：首句起头仍是人话动词句（只在括号里加标记）。
+	if !strings.Contains(head, "看某个件会不会发布、卡在哪一层") {
+		t.Errorf("首句正文被改动了（本单只许加标记、其余字不动），得到：%q", head)
+	}
+}
+
+// TestPublishAcceptPending_SummaryMarksReadOnly —— T76 文案面：`publish accept` 名字像
+// 「批准/接收」（暗示写）、实为 8 项**只读**验收（只有 `--out` 才落报告件）；`publish pending`
+// 同类轻微误导 ⇒ 两条摘要**首句**必须自带「只读」标记（accept 再带「非写操作」）。
+// 本格只钉文案（`--help` 面 = 用户真看到的那一面），✗ 不判行为、✗ 不判改名。
+func TestPublishAcceptPending_SummaryMarksReadOnly(t *testing.T) {
+	for _, c := range []struct {
+		cmd  string
+		mark string
+	}{
+		{"accept", "**只读 · 非写操作**"},
+		{"pending", "只读"},
+	} {
+		rc, out, errb := publishSetRun(t, "publish", c.cmd, "--help")
+		if rc != 0 {
+			t.Fatalf("`publish %s --help` ⇒ rc=0，得到 %d（stderr：%q）", c.cmd, rc, errb)
+		}
+		lines := strings.Split(out, "\n")
+		if len(lines) < 2 {
+			t.Fatalf("`--help` 面至少要有「用法行 + 摘要行」两行，得到 %q", out)
+		}
+		if head := lines[1]; !strings.Contains(head, c.mark) {
+			t.Errorf("`publish %s` 摘要**首句**必须带标记 %q（名字像写/像批、实为只读）\n  得到摘要行：%q",
+				c.cmd, c.mark, head)
+		}
+	}
+	// 其余字不动：accept 首句正文仍逐字在（只在括号里加标记）。
+	_, out, _ := publishSetRun(t, "publish", "accept", "--help")
+	if head := strings.Split(out, "\n")[1]; !strings.Contains(head, "做发布前验收：看这一版能不能收") {
+		t.Errorf("`publish accept` 首句正文被改动了（本单只许加标记、其余字不动），得到：%q", head)
+	}
+}

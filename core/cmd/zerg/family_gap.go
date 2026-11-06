@@ -78,6 +78,51 @@ const (
 // 的输出与退码**一字不动**（硬约束⑥ —— 老输出的字节不许被本枚改）⇒ 未给收窄旗标 ⇒ 不裁。
 const gapLsRowCap = 200
 
+// gapListDefaultLimit —— 族内列表面 `--limit <N>` 的**统一缺省**（20）。
+// ★ 出处（2026-11-06 · 池建议「族内用法行统一补 `--limit <n>`（缺省 20）」）：
+// 口径照 `chat show --limit`（`cmdtable_chat.go` 那一行的说明）—— **保尾砍头**：只留最后 N 条
+// （账 / 池都按写入序追加 ⇒ 尾 = 最新），✗ 不另造「前 N 条」的第二种语义；`0` = 不分页。
+const gapListDefaultLimit = 20
+
+// gapListLimitFlag —— 族内列表面共用的 `--limit <N>` 解析（缺省 `gapListDefaultLimit` ·
+// `0` = 不分页 · 非非负整数 ⇒ 用法错 2，✗ 静默当缺省吞掉）。返 (n, rc)。
+func gapListLimitFlag(inv *invocation, stderr io.Writer) (int, int) {
+	n := gapListDefaultLimit
+	if v := strings.TrimSpace(inv.flagVal("--limit")); v != "" {
+		got, aerr := strconv.Atoi(v)
+		if aerr != nil || got < 0 {
+			inv.setErr("usage", "bad_limit", "--limit 要给非负整数")
+			fmt.Fprintf(stderr, "%s: `--limit %s` 不是非负整数（本族口径 = 用法错 2 · 0 = 不分页）\n", progName, v)
+			return 0, exitUsage
+		}
+		n = got
+	}
+	return n, exitOK
+}
+
+// gapTailLimit —— **保尾砍头**：留下最后 `limit` 条（`limit <= 0` 或不足 ⇒ 原样不裁）。
+// 返 (留下那批, 被砍掉的条数)；调用方必须**自报**砍了多少（见 `gapLimitReport`）。
+func gapTailLimit[T any](xs []T, limit int) ([]T, int) {
+	if limit <= 0 || len(xs) <= limit {
+		return xs, 0
+	}
+	return xs[len(xs)-limit:], len(xs) - limit
+}
+
+// gapLimitReport —— 被 `--limit` 砍掉的**自报**（人面 + 机器面，写法照 `gap idea ls` 的截断自报）：
+// ✗ 静默截断（读方会把「本页」当全集）。`cut_from=head` = 砍的是头（保尾）。
+func gapLimitReport(inv *invocation, stderr io.Writer, kept, dropped, total int) {
+	if dropped <= 0 {
+		return
+	}
+	inv.markTruncated()
+	inv.warnf("`--limit` 砍掉前 %d 条（只留最后 %d 条 / 真命中 %d 条）", dropped, kept, total)
+	inv.metaAddJSON("truncated_detail", fmt.Sprintf(
+		`{"cut_from":"head","kept_items":%d,"dropped_items":%d,"total_items":%d}`, kept, dropped, total))
+	fmt.Fprintf(stderr, "%s: ⚠ 本页只列最后 %d 条 · 真命中 %d 条（`--limit` 砍掉前 %d 条）—— **这不是全集**；要全集给 `--limit 0`\n",
+		progName, kept, total, dropped)
+}
+
 // ★ 号段设计句（2026-09-24 · 块A `C-A7` · 缺口 `G-91` · 照 `O-15`「本版只落设计句、不做真写」）：
 //
 //	**对外身份只许 `Q-nnn`** —— 即**版账**（`缺口总账-*.md` 的「本版新增区」）内的全局连续号。
@@ -2972,6 +3017,18 @@ func cmdGapShow(inv *invocation, stdout, stderr io.Writer) int {
 		return gapShowByFile(inv, led, stdout, stderr, p)
 	}
 
+	// ★ T75（2026-11-06）：`GAP-` 前缀的**无前缀容忍** —— 与 `task show` 同一条口径（✗ 不另造规则）：
+	//   恰好一条位置参数 · 形如 `YYYYMMDD-NN`（= 去掉 `GAP-` 的本体）· 补前缀后账内**真有**这一条
+	//   ⇒ 按补上前缀的那条命中，并在 stderr **明说**补了前缀。
+	//   ✗ 动不到带前缀一路（那时 `gapBareIDOf` 恒 false）与按件反查一路（那一路在上一条 if 里已返回）。
+	gapBareNote := ""
+	if bare, ok := gapBareIDOf(inv); ok {
+		if gapFindIdx(led, gapIDPrefix+bare) >= 0 {
+			inv.args = []string{gapIDPrefix + bare}
+			gapBareNote = fmt.Sprintf("%s: 已按 %s 命中（你给的是 %q · `GAP-` 前缀已自动补全）\n", progName, gapIDPrefix+bare, bare)
+		}
+	}
+
 	// ③.5 ★ 本枚（缺口 `GAP-20261013-18`）：**多行读** —— ≥2 条 id 一次取全文。
 	//    只有 ≥2 条才走这一支（单条 / 零条逐字走下面的 `gapTargetOne` ⇒ 老面一字不动）。
 	if ids := gapIDsOf(inv); len(ids) > 1 {
@@ -2982,7 +3039,14 @@ func cmdGapShow(inv *invocation, stdout, stderr io.Writer) int {
 	//    它自己会印「账内没有 X（账里 N 条）」+ 下一步「看账 : `zerg gap ls`」。
 	idx, rc := gapTargetOne(inv, led, stderr, "show")
 	if rc != exitOK {
+		// ★ T75：无前缀那一格另补一句**可照抄**的指路（带前缀 / 件路径两路不打印）。
+		if bare, ok := gapBareIDOf(inv); ok {
+			fmt.Fprintf(stderr, "  id 需带 GAP- 前缀（如 %s%s）；或先 %s gap ls 拿准 id\n", gapIDPrefix, bare, progName)
+		}
 		return rc
+	}
+	if gapBareNote != "" {
+		fmt.Fprint(stderr, gapBareNote)
 	}
 	r := led.Recs[idx]
 
@@ -3181,19 +3245,28 @@ func cmdGapHints(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "下一步：ls -l $ZERG_STATE_DIR/zerg-cli-gaps.jsonl；缺件就用 `zerg gap add --symptom <一句> --handmade <原样命令> --impact 命令面 --want-family gap --want-action ls --repro-cmd <复现命令> --verify-cmd <验证命令> --yes` 首跑建件；坏件按上面点名的行修\n")
 		return exitBlocked
 	}
+	// ★ 池建议（2026-11-06 · 本枚）：`--limit <N>` —— 族内列表面**统一收窄口**
+	//   （缺省 20 · 保尾砍头 · 0 = 不分页）。此前本面把整账逐条直出（千余行）⇒ 读方窗口被吃掉
+	//   且**没有任何自报**；本面「存在理由 = 一眼看清怎么核」也要求「缺省只出最近那一批」。
+	limit, lrc := gapListLimitFlag(inv, stderr)
+	if lrc != exitOK {
+		return lrc
+	}
 	inv.changed = boolPtr(false)
+	recs, dropped := gapTailLimit(led.Recs, limit)
+	gapLimitReport(inv, stderr, len(recs), dropped, len(led.Recs))
 	// ③ 机器面：逐条一行（恒数组 · `I3`）
 	if inv.jsonGiven {
-		rows := make([]map[string]string, 0, len(led.Recs))
-		for _, r := range led.Recs {
+		rows := make([]map[string]string, 0, len(recs))
+		for _, r := range recs {
 			rows = append(rows, gapHintsRow(r))
 		}
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
 	}
-	// ④ 人面：逐条一行提示（不截断 · 本面存在理由 = 「一眼看清怎么核」）
-	fmt.Fprintf(stdout, "缺口正门落点提示（只读面 · 共 %d 条 · 真源 = %s）\n", len(led.Recs), led.Path)
-	for _, r := range led.Recs {
-		fmt.Fprintf(stdout, "  %s\t%s\t%s\n", r.ID, r.State, gapHintsText(r))
+	// ④ 人面：逐条一行提示（单条正文不截断 · 本面存在理由 = 「一眼看清怎么核」）
+	fmt.Fprintf(stdout, "缺口正门落点提示（只读面 · 账内 %d 条 · 本页 %d 条 · 真源 = %s）\n", len(led.Recs), len(recs), led.Path)
+	for _, r := range recs {
+		fmt.Fprintf(stdout, "  %s	%s	%s\n", r.ID, r.State, gapHintsText(r))
 	}
 	return exitOK
 }
@@ -6159,6 +6232,25 @@ type gapCandidate struct {
 	// GapID —— 提升后的正式账 id（批2 第二片 · 2026-09-28）：`promote` 落账后回填这一格。
 	// `omitempty` ⇒ 未提升的行（以及老行）**逐字节不变**。
 	GapID string `json:"gap_id,omitempty"`
+	// ---- T59（2026-11-06 · 建议闭环 · `建议闭环-设计-20261106.md`）：池行七格 ----
+	// 全部 `omitempty`（`seen` 用指针）⇒ **老行没有这些键 ⇒ 读出来是空值，再写回也逐字节不变**（✗ 不迁移老行）。
+	Want          string            `json:"want,omitempty"`           // 要什么（≤120 字；缺省空 = 老行）
+	Why           string            `json:"why,omitempty"`            // 为什么（≤200 字 · 只作人面/派活附注）
+	Anchor        string            `json:"anchor,omitempty"`         // 锚 `<件:行>`（进 fp）
+	Seen          *int              `json:"seen,omitempty"`           // 同句重复出现次数（新行首落 =1）
+	MergedInto    string            `json:"merged_into,omitempty"`    // 并入了哪条（预留格 · 本单只读不产）
+	TaskID        string            `json:"task_id,omitempty"`        // dispatch 建出的 task id
+	CloseEvidence *gapCloseEvidence `json:"close_evidence,omitempty"` // 关闭证据（sync 回写 · 现跑回执）
+	// ---- T61（2026-11-06 · 壳侧采集 `chat_suggest_sweep.go`）：两枚新键（`omitempty` ⇒ 老行逐字节不变）----
+	Origin  string `json:"origin,omitempty"`  // 采集出处 `<session_id>#<message_id>`（壳侧扫出来的行才有这一格）
+	Trusted bool   `json:"trusted,omitempty"` // 蛋显式 `gap idea add` 过这一条（壳侧合并同 fp 时置真；✗ 自述不算）
+}
+
+// gapCloseEvidence —— 池行的关闭证据：`{cmd,rc,sha16}`（现跑命令回执，✗ 不收自述）。
+type gapCloseEvidence struct {
+	Cmd   string `json:"cmd"`
+	RC    int    `json:"rc"`
+	SHA16 string `json:"sha16,omitempty"`
 }
 
 // gapPool —— 读进来的候选池（原样字节 + 逐行原文 + 解析后的候选）。
@@ -6352,15 +6444,23 @@ func gapPoolApply(build func(fresh gapPool) (mainL, archL, newL []string, err er
 	return len(archL), nil
 }
 
+// gapRowTTLCut —— 单行的过期截止（**按行自己的 `ttl_days`** · T65）：缺 0（老行 / 老夹具）⇒ 落回
+// `gapPoolTTLDays`（7 天）—— 老行行为逐字节不变；`--ttl-days 30` 的行到期日由此拉长到 30 天。
+func gapRowTTLCut(now time.Time, ttlDays int) time.Time {
+	if ttlDays <= 0 {
+		ttlDays = gapPoolTTLDays
+	}
+	return now.Add(-time.Duration(ttlDays) * 24 * time.Hour)
+}
+
 func gapPoolSweep(pb gapPool, now time.Time) (keepLines, archLines []string, nArch int) {
-	cut := now.Add(-time.Duration(gapPoolTTLDays) * 24 * time.Hour)
 	for _, l := range pb.Lines {
 		var c gapCandidate
 		if err := json.Unmarshal([]byte(l), &c); err != nil {
 			keepLines = append(keepLines, l)
 			continue
 		}
-		if t, ok := gapParseTS(c.CreatedAt); ok && t.Before(cut) {
+		if t, ok := gapParseTS(c.CreatedAt); ok && t.Before(gapRowTTLCut(now, c.TTLDays)) {
 			c.Status = "expired"
 			if b, err := json.Marshal(c); err == nil {
 				archLines = append(archLines, string(b))
@@ -6418,10 +6518,14 @@ var gapIdeaFields = []string{"cid", "source", "raw", "unit", "created_at", "ttl_
 	"pool_before", "pool_after", "archived", "ledger_lines",
 	// ★ 本枚（缺口账 `GAP-20260928-177`）：`inserted` = 本次**是否真新增**一池行（true/false 布尔面），
 	//   让程序化区分「新增 / 幂等已存在」不必再靠 `pool_before`×`pool_after` 前后差硬推。
+	// ★ T59（建议闭环）：池行七格进机器面（老行没有这些键 ⇒ 取出来是空串）。
+	"want", "why", "anchor", "seen", "merged_into", "task_id", "close_evidence",
 	"inserted"}
 
 var gapIdeaListFields = []string{"cid", "source", "raw", "unit", "created_at", "ttl_days", "status", "fp", "age_days",
 	// ★ 缺口 `GAP-20260928-178`（本枚）：读面也要能按门聚合（`gap idea ls --json`）。
+	// ★ T59：七格读面（`task_id`/`merge` 那条链路要能列表看）。
+	"want", "why", "anchor", "seen", "merged_into", "task_id", "close_evidence",
 	"gate_step", "log_path", "rc"}
 
 // gapIdeaMetaAdd —— `gap idea ls` 的信封字段（写法照拄同族 `gapLsMetaAdd` · **不另造**）。
@@ -6457,6 +6561,11 @@ func cmdGapIdeaLs(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "  `source` 四值 = 采集层三源 + 人面随手记（设计稿 §9.1 第 2 条逐字）\n")
 		return exitUsage
 	}
+	// ★ 池建议（2026-11-06）：`--limit <N>`（用法面 → 盘面 · 与 `hints` / `assign ls` 同一收法）
+	limit, lrc := gapListLimitFlag(inv, stderr)
+	if lrc != exitOK {
+		return lrc
+	}
 	pb, err := readGapPool()
 	if err != nil {
 		gapLedgerErr(inv, gapReasonPrecondition, err.Error(), gapPoolPath())
@@ -6487,6 +6596,11 @@ func cmdGapIdeaLs(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		out = append(out, c)
 	}
+	// ★ 池建议（2026-11-06 · 本枚）：`--limit <N>` —— 族内列表面**统一收窄口**
+	//   （缺省 20 · 保尾砍头 · 0 = 不分页）。池按落池序追加 ⇒ **尾 = 最新**（与 `chat show` 同口径）。
+	//   一页硬顶（`gapLsRowCap`）仍是最后一道闸，本旗标只在其**之内**再收窄。
+	capHits := len(out)
+	out, limitDropped := gapTailLimit(out, limit)
 	hits = len(out)
 	if total == 0 {
 		inv.changed = boolPtr(false)
@@ -6502,12 +6616,18 @@ func cmdGapIdeaLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	inv.changed = boolPtr(false)
 	gapIdeaMetaAdd(inv, wantSource, total, hits, pb.Path)
-	if cut {
+	// 两种裁法各自自报（硬顶砍尾 · `--limit` 砍头）：`truncated_detail` 只写一次（后写会拒收同名子键）。
+	if limitDropped > 0 {
+		gapLimitReport(inv, stderr, hits, limitDropped, capHits)
+		if cut {
+			inv.warnf("另有一页硬顶：真命中 %d 条里硬顶只留前 %d 条（再按 `--limit` 保尾）", total, capHits)
+		}
+	} else if cut {
 		inv.markTruncated()
-		inv.warnf("已裁 %d 条（gap idea ls 一页 %d 条 / 真命中 %d 条）", total-hits, hits, total)
+		inv.warnf("已裁 %d 条（gap idea ls 一页 %d 条 / 真命中 %d 条）", total-capHits, capHits, total)
 		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
-			`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d}`, hits, total-hits, total))
-		fmt.Fprintf(stderr, "%s: ⚠ 本页只列前 %d 条 · 真命中 %d 条（已裁 %d 条）—— **这不是全集**\n", progName, hits, total, total-hits)
+			`{"cut_from":"tail","kept_items":%d,"dropped_items":%d,"total_items":%d}`, capHits, total-capHits, total))
+		fmt.Fprintf(stderr, "%s: ⚠ 本页只列前 %d 条 · 真命中 %d 条（已裁 %d 条）—— **这不是全集**\n", progName, capHits, total, total-capHits)
 	}
 	now := time.Now()
 	rows := []map[string]string{}
@@ -6520,6 +6640,8 @@ func cmdGapIdeaLs(inv *invocation, stdout, stderr io.Writer) int {
 			"cid": c.CID, "source": c.Source, "raw": c.Raw, "unit": c.Unit,
 			"created_at": c.CreatedAt, "ttl_days": strconv.Itoa(c.TTLDays),
 			"status": c.Status, "fp": c.FP, "age_days": age,
+			"want": c.Want, "why": c.Why, "anchor": c.Anchor, "seen": strconv.Itoa(gapSeenVal(c)),
+			"merged_into": c.MergedInto, "task_id": c.TaskID, "close_evidence": gapCloseEvidenceText(c.CloseEvidence),
 			// ★ 缺口 `GAP-20260928-178`（本枚 · 门来源三格）：读面按门聚合时取这三格。
 			"gate_step": c.GateStep, "log_path": c.LogPath, "rc": gapIdeaRCText(c),
 		})
@@ -6533,10 +6655,14 @@ func cmdGapIdeaLs(inv *invocation, stdout, stderr io.Writer) int {
 		srcw = maxInt(srcw, displayWidth(c.Source))
 		stw = maxInt(stw, displayWidth(c.Status))
 	}
+	limitNote := ""
+	if limitDropped > 0 {
+		limitNote = fmt.Sprintf(" · 本页 %d 条（`--limit %d` 保尾砍头 · 砍掉前 %d 条）", hits, limit, limitDropped)
+	}
 	if wantSource != "" {
-		fmt.Fprintf(stdout, "候选池 %d 条（本次命中 %d 条 · --source %s ⇒ 命中 %d）\n", len(pb.Cands), total, wantSource, total)
+		fmt.Fprintf(stdout, "候选池 %d 条（本次命中 %d 条 · --source %s ⇒ 命中 %d%s）\n", len(pb.Cands), total, wantSource, total, limitNote)
 	} else {
-		fmt.Fprintf(stdout, "候选池 %d 条（本次命中 %d 条）\n", len(pb.Cands), total)
+		fmt.Fprintf(stdout, "候选池 %d 条（本次命中 %d 条%s）\n", len(pb.Cands), total, limitNote)
 	}
 	// ★ 本枚（缺口 `GAP-20260928-179`）：读面补**池件绝对路径**一行（此前只在错误档印）——
 	//   只加一行、✗ 不动上面两行（老输出是它们的**前缀**，逐字不变）。
@@ -6606,14 +6732,59 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		rcVal = n
 	}
+	// ★ T59（建议闭环）：三枚新值旗标（`main.go` 已登记）。
+	want := strings.TrimSpace(inv.flagVal("--want"))
+	why := strings.TrimSpace(inv.flagVal("--why"))
+	anchor := strings.TrimSpace(inv.flagVal("--anchor"))
+	for _, fv := range []struct{ name, val string }{{"--want", want}, {"--why", why}, {"--anchor", anchor}} {
+		if fv.val != "" && strings.HasPrefix(fv.val, "-") {
+			inv.setErr("usage", "bad_value_flag", fv.name+" 值看起来像旗标")
+			fmt.Fprintf(stderr, "%s: `%s %s` 看起来像旗标 ⇒ 拒收（值旗标不吃旗标）\n", progName, fv.name, fv.val)
+			return exitUsage
+		}
+	}
+	if n := len([]rune(want)); n > gapWantCapRunes {
+		inv.setErr("usage", "want_too_long", "--want 超过 120 字")
+		fmt.Fprintf(stderr, "%s: `--want` %d 字 > 上限 %d（设计稿 §1）⇒ 收窄一句话再记\n", progName, n, gapWantCapRunes)
+		return exitUsage
+	}
+	if n := len([]rune(why)); n > gapWhyCapRunes {
+		inv.setErr("usage", "why_too_long", "--why 超过 200 字")
+		fmt.Fprintf(stderr, "%s: `--why` %d 字 > 上限 %d（设计稿 §1）⇒ 收窄再记\n", progName, n, gapWhyCapRunes)
+		return exitUsage
+	}
+	// ★ T65（2026-11-06）：`--ttl-days <N>` —— 缺省 7（**保旧行为**）；设计稿 §5 建议池行用 30
+	//   （「现有 7 天对建议太短，7 天内没人看就静默消失」）。值必须是正整数。
+	ttlDays := gapPoolTTLDays
+	if ttlRaw := strings.TrimSpace(inv.flagVal("--ttl-days")); ttlRaw != "" {
+		if strings.HasPrefix(ttlRaw, "-") {
+			inv.setErr("usage", "bad_value_flag", "--ttl-days 值看起来像旗标")
+			fmt.Fprintf(stderr, "%s: `--ttl-days %s` 看起来像旗标 ⇒ 拒收（值旗标不吃旗标）\n", progName, ttlRaw)
+			return exitUsage
+		}
+		n, aerr := strconv.Atoi(ttlRaw)
+		if aerr != nil || n <= 0 {
+			inv.setErr("usage", "bad_ttl_days", "--ttl-days 要给正整数")
+			fmt.Fprintf(stderr, "%s: `--ttl-days %s` 不是正整数（本族口径 = 用法错 2）\n", progName, ttlRaw)
+			return exitUsage
+		}
+		ttlDays = n
+	}
 	raw := symptom
 	if unit != "" {
 		raw = symptom + " · unit=" + unit
 	}
+	seenOne := 1
 	cand := gapCandidate{Source: source, Raw: raw, Unit: unit, CreatedAt: gapNow(),
-		TTLDays: gapPoolTTLDays, Status: "pending",
-		GateStep: gateStep, LogPath: logPath, RC: rcVal}
-	cand.FP = sha256Of([]byte(source + "\x00" + raw))[:12]
+		TTLDays: ttlDays, Status: "pending",
+		GateStep: gateStep, LogPath: logPath, RC: rcVal,
+		Want: want, Why: why, Anchor: anchor, Seen: &seenOne}
+	// ★ T59：给了 `--want` ⇒ 走建议指纹（`norm(want)+anchor` 进 fp）；**没给 ⇒ 原算法逐字节照旧**（✗ 改旧行为）。
+	if want != "" {
+		cand.FP = gapSuggestionFP(want, anchor)
+	} else {
+		cand.FP = sha256Of([]byte(source + "\x00" + raw))[:12]
+	}
 	poolPath := gapPoolPath()
 
 	// ★ 门98（`check-dryrun-yes-conflict-coverage`）调用点粒度：`--dry-run` 与 `--yes` 同给 ⇒ 共享判定
@@ -6644,18 +6815,41 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 	before := len(pb.Cands)
 	for _, c := range pb.Cands {
 		if c.FP == cand.FP && c.Source == cand.Source {
+			// ★ T59：同句再跑 ⇒ **池不加行**，只把 `seen` +1（老行没有这一格 ⇒ 记 2：按「已见 1 次」算）。
+			seenNow := gapSeenNext(c)
+			if !inv.dryRun {
+				if _, werr := gapPoolApply(func(fresh gapPool) (mainL, archL, newL []string, err error) {
+					fi := gapPoolIndexOf(fresh, c.CID)
+					if fi < 0 {
+						return nil, nil, nil, nil // 期间被归档/搬走 ⇒ 不改、不追加
+					}
+					fc := fresh.Cands[fi]
+					fc.Seen = &seenNow
+					keep, arch, cerr := gapPoolSweepCompute(fresh, time.Now(), fi, fc)
+					if cerr != nil {
+						return nil, nil, nil, cerr
+					}
+					return keep, arch, nil, nil
+				}); werr != nil {
+					inv.setErr("blocked", "pool_unwritable", werr.Error())
+					fmt.Fprintf(stderr, "%s: 幂等命中，但 `seen` 回写不进（退码 8）：%v\n", progName, werr)
+					return exitBlocked
+				}
+			}
 			inv.changed = boolPtr(false)
 			if inv.jsonGiven {
 				return selectJSON(stdout, stderr, inv, inv.path, inv.fields, map[string]string{
 					"cid": c.CID, "source": c.Source, "raw": c.Raw, "unit": c.Unit,
 					"created_at": c.CreatedAt, "ttl_days": strconv.Itoa(c.TTLDays), "status": c.Status, "fp": c.FP,
+					"want": c.Want, "why": c.Why, "anchor": c.Anchor, "seen": strconv.Itoa(seenNow),
+					"merged_into": c.MergedInto, "task_id": c.TaskID, "close_evidence": gapCloseEvidenceText(c.CloseEvidence),
 					"gate_step": c.GateStep, "log_path": c.LogPath, "rc": gapIdeaRCText(c),
 					"pool_before": strconv.Itoa(before), "pool_after": strconv.Itoa(before),
 					"archived": "0", "ledger_lines": strconv.Itoa(gapLedgerLineCount(gapLedgerPath())),
 					"inserted": "false",
 				})
 			}
-			fmt.Fprintf(stdout, "已在池 %s · fp=%s（幂等命中：同 source 同 fp ⇒ 0 且不新增行 · 设计稿 §3.A3）\n", c.CID, shortSHA(c.FP))
+			fmt.Fprintf(stdout, "已在池 %s · fp=%s · seen=%d（幂等命中：同 source 同 fp ⇒ 0 且不新增行 · 设计稿 §3.A3）\n", c.CID, shortSHA(c.FP), seenNow)
 			return exitOK
 		}
 	}
@@ -6671,6 +6865,8 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 				"cid": cand.CID, "source": cand.Source, "raw": cand.Raw, "unit": cand.Unit,
 				"created_at": cand.CreatedAt, "ttl_days": strconv.Itoa(cand.TTLDays), "status": cand.Status, "fp": cand.FP,
 				"gate_step": cand.GateStep, "log_path": cand.LogPath, "rc": gapIdeaRCText(cand),
+				"want": cand.Want, "why": cand.Why, "anchor": cand.Anchor, "seen": strconv.Itoa(gapSeenVal(cand)),
+				"merged_into": cand.MergedInto, "task_id": cand.TaskID, "close_evidence": gapCloseEvidenceText(cand.CloseEvidence),
 				"pool_before": strconv.Itoa(before), "pool_after": strconv.Itoa(len(keepLines) + 1),
 				"archived": strconv.Itoa(nArch), "ledger_lines": strconv.Itoa(ledgerLines),
 				"inserted": "false",
@@ -6732,6 +6928,8 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 			return selectJSON(stdout, stderr, inv, inv.path, inv.fields, map[string]string{
 				"cid": idemCID, "source": cand.Source, "raw": cand.Raw, "unit": cand.Unit,
 				"created_at": cand.CreatedAt, "ttl_days": strconv.Itoa(cand.TTLDays), "status": "pending", "fp": cand.FP,
+				"want": cand.Want, "why": cand.Why, "anchor": cand.Anchor, "seen": strconv.Itoa(gapSeenVal(cand)),
+				"merged_into": cand.MergedInto, "task_id": cand.TaskID, "close_evidence": gapCloseEvidenceText(cand.CloseEvidence),
 				"gate_step": cand.GateStep, "log_path": cand.LogPath, "rc": gapIdeaRCText(cand),
 				"pool_before": strconv.Itoa(before), "pool_after": strconv.Itoa(before),
 				"archived": "0", "ledger_lines": strconv.Itoa(ledgerLines),
@@ -6748,6 +6946,8 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 			"cid": cand.CID, "source": cand.Source, "raw": cand.Raw, "unit": cand.Unit,
 			"created_at": cand.CreatedAt, "ttl_days": strconv.Itoa(cand.TTLDays), "status": cand.Status, "fp": cand.FP,
 			"gate_step": cand.GateStep, "log_path": cand.LogPath, "rc": gapIdeaRCText(cand),
+			"want": cand.Want, "why": cand.Why, "anchor": cand.Anchor, "seen": strconv.Itoa(gapSeenVal(cand)),
+			"merged_into": cand.MergedInto, "task_id": cand.TaskID, "close_evidence": gapCloseEvidenceText(cand.CloseEvidence),
 			"pool_before": strconv.Itoa(before), "pool_after": strconv.Itoa(after),
 			"archived": strconv.Itoa(nArch), "ledger_lines": strconv.Itoa(ledgerLines),
 			"inserted": "true",
@@ -7073,6 +7273,8 @@ func cmdGapIdeaSweep(inv *invocation, stdout, stderr io.Writer) int {
 // gapIdeaShowFields —— `gap idea show` 的 `--json` 可取字段（单条全文 + 提升后的 `gap_id`）。
 var gapIdeaShowFields = []string{"cid", "source", "raw", "unit", "created_at", "ttl_days", "status", "fp", "gap_id", "age_days",
 	// ★ 缺口 `GAP-20260928-178`（本枚）：门来源三格（单条面也要出）。
+	// ★ T59：七格（单条面全出）。
+	"want", "why", "anchor", "seen", "merged_into", "task_id", "close_evidence",
 	"gate_step", "log_path", "rc"}
 
 // gapIdeaPromoteFields —— `gap idea promote` 的 `--json` 可取字段（正式账那一格的 `id` = `gap_id`）。
@@ -7084,8 +7286,9 @@ var gapIdeaDiscardFields = []string{"cid", "source", "status", "fp", "pool_total
 // gapIdeaStatsFields —— `gap idea stats` 的 `--json` 可取字段（一行一格：`status` 计数 / `source` 分布 / 转换率）。
 var gapIdeaStatsFields = []string{"scope", "key", "count", "share"}
 
-// gapIdeaStatusClosed —— `status` 四值闭集（逐字照 §11.3：`pending|promoted|expired|merged`）。
-var gapIdeaStatusClosed = []string{"pending", "promoted", "expired", "merged"}
+// gapIdeaStatusClosed —— `status` 闭集：§11.3 四值 + T59 建议闭环两值（`dispatched|done`）。
+// ★ T59 追加在**尾部**（前四值顺序不动 ⇒ 既有 `stats` 行的次序逐字节不变）。
+var gapIdeaStatusClosed = []string{"pending", "promoted", "expired", "merged", "dispatched", "done"}
 
 // gapIdeaCandBy —— 池内点名**恰好一条**（同族 `gap show`：池内没有这个 cid ⇒ 用法错 2）。
 func gapIdeaCandBy(inv *invocation, pb gapPool, stderr io.Writer, verb string) (int, int) {
@@ -7178,6 +7381,14 @@ func gapIdeaStatusLine(w io.Writer, c gapCandidate) {
 		fmt.Fprintf(w, "  已并入   : %s（与账内既有条目同一条 · `promote` 幂等命中 ⇒ 置 `merged` —— 缺口 `GAP-20260928-176`）\n", c.GapID)
 	case "expired":
 		fmt.Fprintf(w, "  已作废   : 由 `gap idea discard` 或七日归档置 `expired`（池行仍在）\n")
+	case "dispatched":
+		fmt.Fprintf(w, "  已派活   : task %s（`zerg gap idea sync %s --yes` 回写状态）\n", orDash(c.TaskID), c.CID)
+	case "done":
+		ev := "（无 close_evidence）"
+		if c.CloseEvidence != nil {
+			ev = fmt.Sprintf("cmd=%s rc=%d sha16=%s", c.CloseEvidence.Cmd, c.CloseEvidence.RC, orDash(c.CloseEvidence.SHA16))
+		}
+		fmt.Fprintf(w, "  已关闭   : task %s · %s\n", orDash(c.TaskID), ev)
 	default:
 		fmt.Fprintf(w, "  （要提升走 `zerg gap idea promote %s --handmade … --impact … --want-family … --want-action … --repro-cmd … --verify-cmd … --yes`）\n", c.CID)
 	}
@@ -7210,7 +7421,6 @@ func gapIdeaNotPendingNext(c gapCandidate) string {
 // + 归档追加行 `arch`（其余超期条置 `expired`）。落盘交给唯一收口 `gapPoolApply`（缺口
 // `GAP-20261005-43` · 本笔）—— 与 `gapPoolSweepRewrite` 的「算」那一段逐字同口径。
 func gapPoolSweepCompute(pb gapPool, now time.Time, pin int, c gapCandidate) (keep, arch []string, err error) {
-	cut := now.Add(-time.Duration(gapPoolTTLDays) * 24 * time.Hour)
 	keep = make([]string, 0, len(pb.Lines))
 	arch = []string{}
 	cb, cerr := json.Marshal(c)
@@ -7224,7 +7434,7 @@ func gapPoolSweepCompute(pb gapPool, now time.Time, pin int, c gapCandidate) (ke
 		}
 		var rc gapCandidate
 		if uerr := json.Unmarshal([]byte(l), &rc); uerr == nil {
-			if t, ok := gapParseTS(rc.CreatedAt); ok && t.Before(cut) {
+			if t, ok := gapParseTS(rc.CreatedAt); ok && t.Before(gapRowTTLCut(now, rc.TTLDays)) {
 				rc.Status = "expired"
 				if b, merr := json.Marshal(rc); merr == nil {
 					arch = append(arch, string(b))
@@ -7267,6 +7477,8 @@ func cmdGapIdeaShow(inv *invocation, stdout, stderr io.Writer) int {
 		"cid": c.CID, "source": c.Source, "raw": c.Raw, "unit": c.Unit,
 		"created_at": c.CreatedAt, "ttl_days": strconv.Itoa(c.TTLDays),
 		"status": c.Status, "fp": c.FP, "gap_id": c.GapID, "age_days": age,
+		"want": c.Want, "why": c.Why, "anchor": c.Anchor, "seen": strconv.Itoa(gapSeenVal(c)),
+		"merged_into": c.MergedInto, "task_id": c.TaskID, "close_evidence": gapCloseEvidenceText(c.CloseEvidence),
 		"gate_step": c.GateStep, "log_path": c.LogPath, "rc": gapIdeaRCText(c),
 	}
 	if inv.jsonGiven {
@@ -7295,6 +7507,28 @@ func cmdGapIdeaShow(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "  提升为   : %s（正式账 —— `zerg gap show %s`）\n", c.GapID, c.GapID)
 	} else {
 		fmt.Fprintf(stdout, "  提升为   : （未提升）\n")
+	}
+	// ★ T59（建议闭环）：七格的人面（有则印；老行不印空行）。
+	if c.Want != "" {
+		fmt.Fprintf(stdout, "  要什么   : %s\n", c.Want)
+	}
+	if c.Why != "" {
+		fmt.Fprintf(stdout, "  为什么   : %s\n", c.Why)
+	}
+	if c.Anchor != "" {
+		fmt.Fprintf(stdout, "  锚       : %s（参与 fp）\n", c.Anchor)
+	}
+	if c.Seen != nil {
+		fmt.Fprintf(stdout, "  见过     : %d 次\n", *c.Seen)
+	}
+	if c.MergedInto != "" {
+		fmt.Fprintf(stdout, "  并入     : %s\n", c.MergedInto)
+	}
+	if c.TaskID != "" {
+		fmt.Fprintf(stdout, "  已派活   : task %s（`zerg gap idea sync %s --yes` 回写）\n", c.TaskID, c.CID)
+	}
+	if c.CloseEvidence != nil {
+		fmt.Fprintf(stdout, "  关闭证据 : cmd=%s · rc=%d · sha16=%s\n", c.CloseEvidence.Cmd, c.CloseEvidence.RC, orDash(c.CloseEvidence.SHA16))
 	}
 	gapIdeaStatusLine(stdout, c)
 	fmt.Fprintf(stdout, "  真源     : %s（**本面一字不碰** · 只读）\n", gapLedgerPath())
@@ -7791,6 +8025,13 @@ func cmdGapAssignLs(inv *invocation, stdout, stderr io.Writer) int {
 	wantEgg := strings.TrimSpace(inv.flagVal("--egg"))
 	wantAging := inv.hasFlag("--aging")
 	wantStale := inv.hasFlag("--stale")
+	// ★ 池建议（2026-11-06 · 本枚）：`--limit <N>`（缺省 20 · 保尾砍头 · 0 = 不分页）。
+	//   口径 = 账内最后 N 条 `已派`（账按写入序追加 ⇒ 尾 = 最近派出的那批）；
+	//   `--aging` 的排序只在**选中的这 N 条里**做（要全账按超时排序 ⇒ `--limit 0`）。
+	limit, lrc := gapListLimitFlag(inv, stderr)
+	if lrc != exitOK {
+		return lrc
+	}
 	led, rc := gapReadLedgerOrDie(inv, stderr)
 	if rc != exitOK {
 		return rc
@@ -7820,6 +8061,11 @@ func cmdGapAssignLs(inv *invocation, stdout, stderr io.Writer) int {
 	if wantStale {
 		shown = overdueAll
 	}
+	// ★ 池建议：`--limit` 保尾砍头（在 `--stale` 收窄之后取账内最后 N 条；
+	//   `--aging` 的排序排在它**之后** —— 见本面 usage 的口径句）。
+	preLimit := len(shown)
+	shown, limitDropped := gapTailLimit(shown, limit)
+	keptAfterLimit := len(shown)
 	// `--aging` = 按超时限程度降序（最久的在最前）；「时限不明」单列在尾（**不当零**）。
 	unknown := []gapAssignItem{}
 	if wantAging {
@@ -7880,7 +8126,12 @@ func cmdGapAssignLs(inv *invocation, stdout, stderr io.Writer) int {
 	inv.metaAddJSON("assign_total", strconv.Itoa(assignTotal))
 	inv.metaAddJSON("overdue_count", strconv.Itoa(len(overdueAll)))
 	inv.metaAddStr("reconcile", gapAssignReconcileLine(assignTotal))
-	if cut {
+	if limitDropped > 0 {
+		gapLimitReport(inv, stderr, keptAfterLimit, limitDropped, preLimit)
+		if cut {
+			inv.warnf("另有一页硬顶：`--limit` 留的 %d 条里硬顶只留前 %d 条", keptAfterLimit, hits)
+		}
+	} else if cut {
 		inv.markTruncated()
 		inv.warnf("已裁 %d 条（gap assign ls 一页 %d 条 / 真命中 %d 条）", total-hits, hits, total)
 		inv.metaAddJSON("truncated_detail", fmt.Sprintf(
@@ -7907,6 +8158,9 @@ func cmdGapAssignLs(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if wantStale {
 		head += " · --stale（只列超时限未收）"
+	}
+	if limitDropped > 0 {
+		head += fmt.Sprintf(" · `--limit %d` 保尾砍头（命中 %d 条 · 砍掉前 %d 条）", limit, preLimit, limitDropped)
 	}
 	fmt.Fprintf(stdout, "%s\n", head)
 	for _, a := range out {
@@ -9577,4 +9831,29 @@ func cmdGapJudgeSet(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  evidence    : %s（已落成 `notes` 末尾一条注）\n", evidence)
 	gapReceiptPrint(stdout, msg)
 	return exitOK
+}
+
+// gapBareIDOf —— 位置参数是不是「只给了 `GAP-` 之后的本体」（`YYYYMMDD-NN`；T75 的无前缀容忍）。
+//
+// 形状取定 = `gapNextID` 的 `GAP-YYYYMMDD-NN` 去前缀：8 位数字 + `-` + 纯数字。
+// ✗ 放宽成「任意含 `-` 的串」：`gap show <件路径>` 那条按件反查正吃这一片，误判会把路径当 id。
+func gapBareIDOf(inv *invocation) (string, bool) {
+	ids := gapIDsOf(inv)
+	if len(ids) != 1 {
+		return "", false
+	}
+	s := ids[0]
+	if strings.HasPrefix(s, gapIDPrefix) {
+		return "", false
+	}
+	day, num, ok := strings.Cut(s, "-")
+	if !ok || len(day) != 8 || num == "" {
+		return "", false
+	}
+	for _, c := range day + num {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	return s, true
 }

@@ -318,6 +318,10 @@ type hfFindHit struct {
 	path  string
 	tier  int
 	score float64 // BM25F 分（含族别名与短路径先验）；只在**同档内**比大小
+	// ── T64 相关度四格（只给 hfFindRanked 用；hfFindSubstr 的老三档口径不动）──
+	rel    int  // hfRel* 六档：名字前缀 / 完整词 / 名字包含 / 描述 / 仅族名 / 仅 BM25
+	entry  bool // 族入口动作（add / run / ls / show）—— 同档置前
+	closed bool // 「本版未开放」（`!openedForRun`）—— 一律沉底，但**不删**（仍可搜到）
 }
 
 // hfFindTier 判一条命令对 q 的命中强度；ok=false 表示三路都不中。
@@ -375,15 +379,114 @@ func hfFindSubstr(cmds []*command, query string, limit int) []hfFindHit {
 	return hits
 }
 
-// hfFindRanked —— `help --find` 的唯一排序面：hfSearch（BM25F）召回打分 ＋ 子串档位强加权。
+// ── `help --find` 相关度六档（T64）─────────────────────────────────────────────
 //
-// 排序三键（确定性：同输入 ⇒ 同输出）：
+// 为什么另起一档（蛋实测 chat_20261106_200101_a9a5ee 的排序缺陷）：
 //
-//	① 档位：0 命令全名 > 1 动作名 > 2 描述正文 > 3 仅 BM25 独中（前三档沿用 hfFindTier，
-//	   即旧的强度口径；第四档是纯词面相关，专门接「描述里没有原词」的口语/错别字问法）；
-//	② 档内 BM25F 分降序（同档之间才比分数，跨档不比 —— 否则一条长描述能压过命令全名）；
-//	③ 同分：路径短者优先，再字典序（沿用旧 tie-break，保证稳定）。
+//	`help --find 发布` 首条曾是 `dev release`（**D3 · 本版未开放**），可用的 `publish run` 排第 3；
+//	`help --find 缺口` 首条曾是 `gap project`，入口 `gap add` 排第 3。
 //
+// 病根：旧排序只有「子串中不中」三档 ＋ BM25 分 —— **族内没有相关度**（同族命令只比词面分），
+// **未开放命令照排**（能不能跑完全不进排序键）。
+//
+// 六档（数小者前）：
+//
+//	0 命令名**前缀**：检索词是名字的**真前缀**（打了一半：`publ` ⇒ `publish run`）
+//	1 命令名**＝完整词**：检索词就是整条命令名或某一个名字段（`publish` / `publish run`）
+//	2 命令名**包含**：名字里有，但不在开头、也不是整段
+//	3 **描述包含**：只有 summary 里有原词
+//	4 **仅族名命中**：名字与描述都不沾，只有族名 / 族别名对上（`缺口` ⇒ gap 族）
+//	5 **仅 BM25**：三路都不中，只有词面相关（口语 / 错别字问法）
+const (
+	hfRelNamePrefix   = iota // 0
+	hfRelNameExact           // 1
+	hfRelNameContains        // 2
+	hfRelSummary             // 3
+	hfRelFamily              // 4
+	hfRelBM25                // 5
+)
+
+// hfFindEntrySegs 族入口动作：一族里「主路」就这几条（`add`/`run`/`ls`/`show`）。
+// 同档把它们置前 —— 用户找「发布」要的是能跑的那条入口，不是同族里最长的专用子命令。
+var hfFindEntrySegs = map[string]bool{"add": true, "run": true, "ls": true, "show": true}
+
+// hfFindRel 判一条命令对 q 的相关度档（q 已 TrimSpace + ToLower）。
+//
+// 「名字」= 整条命令路径（`publish run`）＋ 逐段（`publish` / `run`）：用户既可能打全名，
+// 也可能只打动作段。前缀判**真前缀**（`full != q`）⇒ 与「完整词」互斥，两档都能判到；
+// 等值同时也满足前缀，但等值那条命令本来就该在等值档，不靠前缀抢档。
+func hfFindRel(c *command, q string) int {
+	if c == nil || len(c.path) == 0 || q == "" {
+		return hfRelBM25
+	}
+	full := strings.ToLower(strings.Join(c.path, " "))
+	segs := make([]string, len(c.path))
+	for i, p := range c.path {
+		segs[i] = strings.ToLower(p)
+	}
+	action := segs[len(segs)-1]
+	// 0 真前缀：名字比检索词长、且从检索词起头（`publ` / `publish ru`）。
+	if len(full) > len(q) && strings.HasPrefix(full, q) {
+		return hfRelNamePrefix
+	}
+	if len(action) > len(q) && strings.HasPrefix(action, q) {
+		return hfRelNamePrefix
+	}
+	// 1 完整词：整条命令名，或任一段逐字等于检索词。
+	if full == q {
+		return hfRelNameExact
+	}
+	for _, s := range segs {
+		if s == q {
+			return hfRelNameExact
+		}
+	}
+	// 2 名字包含（非开头、非整段）。
+	if strings.Contains(full, q) {
+		return hfRelNameContains
+	}
+	// 3 描述包含。
+	if strings.Contains(strings.ToLower(c.summary), q) {
+		return hfRelSummary
+	}
+	// 4 仅族名：族名本身或受控族别名（`缺口` ⇒ gap）—— 同 hfRankDocs 的别名方向（q 里含别名词）。
+	family := segs[0]
+	if strings.Contains(family, q) {
+		return hfRelFamily
+	}
+	for _, w := range hfFamilyAlias[family] {
+		if strings.Contains(q, w) {
+			return hfRelFamily
+		}
+	}
+	// 5 仅 BM25 词面。
+	return hfRelBM25
+}
+
+// hfFindClosed 「本版未开放」：与 `help dangerous` / 帮助面那一列**同一取法**
+// （`openedForRun`：危险档看 `opened`、非危险档看 `refuses`）⇒ 三面不许各说各话。
+// 排序上只降权（沉到最后），✗ 不删 —— 用户搜它时仍要能看见「它存在但没开」。
+func hfFindClosed(c *command) bool { return c != nil && !openedForRun(c) }
+
+// hfFindIsEntry 族入口动作（看动作段）。
+func hfFindIsEntry(c *command) bool {
+	if c == nil || len(c.path) == 0 {
+		return false
+	}
+	return hfFindEntrySegs[strings.ToLower(c.path[len(c.path)-1])]
+}
+
+// hfFindRanked —— `help --find` 的唯一排序面：hfSearch（BM25F）召回打分 ＋ 相关度档 ＋ 未开放降权。
+//
+// 排序键（确定性：同输入 ⇒ 同输出 · 全等时保持**输入原序**）：
+//
+//	① 未开放沉底：「本版未开放」（`hfFindClosed`）一律排在开放命令之后（档内相对次序照旧）；
+//	② 相关度档：0 名字前缀 > 1 完整词 > 2 名字包含 > 3 描述包含 > 4 仅族名 > 5 仅 BM25；
+//	③ 同档入口置前：`add`/`run`/`ls`/`show` 先于同族专用子命令（同分自然也先）；
+//	④ 档内 BM25F 分降序（同档同入口之间才比分数，跨档不比）；
+//	⑤ 同分：路径短者优先；再全等 ⇒ 保持原序（稳定排序，不再拿字典序改写用户看不出的顺序）。
+//
+// 输出面不变（✗ 不加评分列）：排序只改「谁先出现」，行文本仍由 cmdHelpFind 一处统一印。
 // limit ≤ 0 时退回默认条数；无命中返回空切片（调用方仍 rc=0 + 指路）。
 func hfFindRanked(cmds []*command, q string, limit int) []hfFindHit {
 	if limit <= 0 {
@@ -393,47 +496,62 @@ func hfFindRanked(cmds []*command, q string, limit int) []hfFindHit {
 	if q == "" || len(cmds) == 0 {
 		return nil
 	}
-	byPath := make(map[string]hfFindHit, len(cmds))
+	// 按**目录原序**收命中（不再从 map 里取）：稳定排序的「原序」才有意义，
+	// 否则同分两条每次跑谁先谁后由 map 迭代顺序决定（不可复现）。
+	hits := make([]hfFindHit, 0, len(cmds))
+	byPath := make(map[string]int, len(cmds))
 	for _, c := range cmds {
 		if c == nil || len(c.path) == 0 {
 			continue
 		}
-		h := hfFindHit{cmd: c, path: strings.Join(c.path, " ")}
+		h := hfFindHit{
+			cmd:    c,
+			path:   strings.Join(c.path, " "),
+			rel:    hfFindRel(c, q),
+			entry:  hfFindIsEntry(c),
+			closed: hfFindClosed(c),
+		}
 		if tier, ok := hfFindTier(c, q); ok {
 			h.tier = tier
 		} else {
 			h.tier = hfFindTierBM25
 		}
-		byPath[h.path] = h
-	}
-	// 词面分（BM25F）：与 hfSearch 的 ③ 共用 hfRankDocs，避免两份排序口径打架。
-	scored := hfRankDocs(hfBuildIndex(cmds), q)
-	for _, sh := range scored {
-		if h, ok := byPath[sh.doc.path]; ok {
-			h.score = sh.score
-			byPath[sh.doc.path] = h
-		}
-	}
-	hits := make([]hfFindHit, 0, len(byPath))
-	for _, h := range byPath {
-		// 档 3 = 三路子串全不中，只有 BM25 分；零分说明连词面都不沾，直接丢。
-		if h.tier == hfFindTierBM25 && h.score <= 0 {
-			continue
-		}
+		byPath[h.path] = len(hits)
 		hits = append(hits, h)
 	}
-	sort.Slice(hits, func(i, j int) bool {
+	// 词面分（BM25F）：与 hfSearch 的 ③ 共用 hfRankDocs，避免两份排序口径打架。
+	for _, sh := range hfRankDocs(hfBuildIndex(cmds), q) {
+		if i, ok := byPath[sh.doc.path]; ok {
+			hits[i].score = sh.score
+		}
+	}
+	kept := hits[:0]
+	for _, h := range hits {
+		// 档 5 = 三路子串与族名全不中，只有 BM25 分；零分说明连词面都不沾，直接丢。
+		if h.rel == hfRelBM25 && h.score <= 0 {
+			continue
+		}
+		kept = append(kept, h)
+	}
+	hits = kept
+	sort.SliceStable(hits, func(i, j int) bool {
 		a, b := hits[i], hits[j]
-		if a.tier != b.tier {
-			return a.tier < b.tier
+		if a.closed != b.closed {
+			return !a.closed // ① 未开放沉底（✗ 不删）
+		}
+		if a.rel != b.rel {
+			return a.rel < b.rel // ② 相关度档
+		}
+		if a.entry != b.entry {
+			return a.entry // ③ 同档入口置前
 		}
 		if a.score != b.score {
-			return a.score > b.score
+			return a.score > b.score // ④ 档内词面分
 		}
 		if len(a.path) != len(b.path) {
-			return len(a.path) < len(b.path)
+			return len(a.path) < len(b.path) // ⑤ 短路径先
 		}
-		return a.path < b.path
+		return false // 全等 ⇒ 保持原序（SliceStable）
 	})
 	if len(hits) > limit {
 		hits = hits[:limit]
@@ -445,11 +563,47 @@ func hfFindRanked(cmds []*command, q string, limit int) []hfFindHit {
 const hfFindTierBM25 = 3
 
 // hfFindUsageMsg 用法错（缺词 / 词空 / 互斥 / limit 非法）的唯一判词。
-func hfFindUsageMsg(stderr io.Writer, why string) int {
+//
+// hints（T78）：**额外指路行**，印在判词之后、「用法」之前 —— 只用于「怎么改才对」那种
+// 可照抄的一行（多词包成一串）。✗ 不塞进 why：why 只讲错在哪，判据面按它认档。
+func hfFindUsageMsg(stderr io.Writer, why string, hints ...string) int {
 	fmt.Fprintf(stderr, "%s: `help --find` %s\n", progName, why)
+	for _, h := range hints {
+		fmt.Fprintf(stderr, "%s\n", h)
+	}
 	fmt.Fprintf(stderr, "用法: %s help --find <词> [--limit <N>]\n", progName)
 	fmt.Fprintf(stderr, "See '%s help --help'。\n", progName)
 	return exitUsage
+}
+
+// ── 行尾固定两字段（T67 · 机读性）：`[风险=D2|D3|—] [状态=开放|未开放]` ────────────────
+//
+// 为什么必须从命令树真源现算、✗ 不许从 `summary` 正则抠：
+//
+//	`task rm` 的自述里写着「危险 D3 · 本版未开放」⇒ 抠得出来；而 `cocoon close`（`--purge`
+//	真删树）、`work tmp clean`（真删）的自述**一个危险档字都没有** ⇒ 靠正文猜必漏，恰恰漏的是
+//	能删树的那几条。两格各有唯一真源：危险档 = `command.danger.Level`（`guard.go` 的 `dangerSpec`，
+//	`help dangerous` 那张表用的同一格）；开放状态 = `openedForRun`（危险面「← 已开放 / ← 本版未开放」
+//	用的同一个函数）。未登记危险档 ⇒ 印 `—`（诚实说「树里没登记」，不猜、不从文本推）。
+func hfFindFields(c *command) string {
+	return "[风险=" + hfFindRiskWord(c) + "] [状态=" + hfFindStateWord(c) + "]"
+}
+
+// hfFindRiskWord 危险档词：`D2` / `D3` / `—`（命令树未登记危险档）。
+func hfFindRiskWord(c *command) string {
+	if c == nil || c.danger == nil || c.danger.Level == "" {
+		return "—"
+	}
+	return c.danger.Level
+}
+
+// hfFindStateWord 开放状态词：`开放` / `未开放`（与 `openedForRun` 同源 —— 危险档看 `opened`
+// 登记、非危险档看有没有声明的 `refuses`）。
+func hfFindStateWord(c *command) string {
+	if openedForRun(c) {
+		return "开放"
+	}
+	return "未开放"
 }
 
 // cmdHelpFind —— `zerg help --find <词>` 的命令面（人面唯一出口）。
@@ -465,7 +619,12 @@ func cmdHelpFind(inv *invocation, stdout, stderr io.Writer) int {
 		return hfFindUsageMsg(stderr, "与 `--json` 互斥（`--find` 只有人面）")
 	}
 	if len(inv.args) > 0 {
-		return hfFindUsageMsg(stderr, "不收位置参数 `"+inv.args[0]+"`（检索词跟 `--find`）")
+		// ★ T78（蛋实测：`zerg help --find chat show` ⇒ rc=2，而判词只说「不收位置参数」）：
+		// 多词检索要**包成一串**才是一格值；错用的人真正缺的是「怎么写才对」那一行。
+		// 例子里把用户已经打出来的词原样拼回去（`--find` 的值 ＋ 多余的位置参数）⇒ 照抄即可。
+		words := append([]string{strings.TrimSpace(inv.flagVal("--find"))}, inv.args...)
+		hint := "指路：把词用引号包成一串：" + progName + " help --find '" + strings.Join(words, " ") + "'"
+		return hfFindUsageMsg(stderr, "不收位置参数 `"+inv.args[0]+"`（检索词跟 `--find`，多个词要包成一串）", hint)
 	}
 	q := strings.TrimSpace(inv.flagVal("--find"))
 	if q == "" {
@@ -489,14 +648,17 @@ func cmdHelpFind(inv *invocation, stdout, stderr io.Writer) int {
 		if i := strings.IndexByte(desc, '\n'); i >= 0 {
 			desc = desc[:i]
 		}
+		// ★ T67：行尾**固定两字段**（危险档 / 开放状态）—— 每行都在场，机器可切分。
+		// 只追加、不改现有正文（命令 · 描述 · 组名的相对次序与逐字文本一字不动）。
+		fields := hfFindFields(h.cmd)
 		// 组名（`cmdgroups.go` 是唯一真源）：命中行只给「命令 + 描述」时，用户还得再猜
 		// 「这块该找谁」；组名把两级发现与权限档接上（同组同档 ⇒ 一次授权覆盖一组）。
 		// 不在组表里 ⇒ 不加括号（**不猜**默认组；零组由判据件点名）。
 		if g, ok := cmdGroupOf(h.path); ok {
-			fmt.Fprintf(stdout, "%s %s —— %s〔组 %s · %s〕\n", progName, h.path, desc, g.ID, g.Title)
+			fmt.Fprintf(stdout, "%s %s —— %s〔组 %s · %s〕 %s\n", progName, h.path, desc, g.ID, g.Title, fields)
 			continue
 		}
-		fmt.Fprintf(stdout, "%s %s —— %s\n", progName, h.path, desc)
+		fmt.Fprintf(stdout, "%s %s —— %s %s\n", progName, h.path, desc, fields)
 	}
 	return exitOK
 }

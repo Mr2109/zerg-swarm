@@ -780,6 +780,7 @@ func cmdPlan(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("usage", "missing_action", "缺「族 动作」")
 		fmt.Fprintf(stderr, "%s: 用法：zerg plan <族> <动作> <对象…> [--node 名]… [--expect 旧值] [--target-ref <编号>] [--out <件>]\n", progName)
 		fmt.Fprintf(stderr, "可用的「族.动作」：%s\n", strings.Join(ip.Actions, " / "))
+		fmt.Fprintf(stderr, "%s\n", nearSuggestHint)
 		return exitUsage
 	}
 	family, action := args[0], args[1]

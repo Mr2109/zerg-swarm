@@ -51,7 +51,9 @@ func cmdtable_cocoon() []*command {
 		},
 		{
 			path:     []string{"cocoon", "close"},
+			danger:   &dangerSpec{dangerD3, "id", "停茧（落 stopping → 停 → gone，留盘）；`--purge` **额外删树** —— 茧目录整棵删掉（先留墓碑、失败即零删除）· **不可逆**", "cmdtable_cocoon.go:55-56（`--purge` 要 `--confirm=<id>`）· family_cocoon_lifecycle.go:1625-1634 · §十二 P-014（D3 双档）· T68 普查", true, dangerScopeSystem},
 			kind:     "CocoonClose",
+			opened:   true,
 			summary:  "停茧：关掉茧（先落 stopping 再停 → 写 gone → 留盘）；`--purge` 额外删树（先留墓碑、失败即零删除 · 要 `--confirm=<id>`）",
 			usage:    "zerg cocoon close <id> [--purge --confirm=<id>] [--dry-run] [--json <字段>]",
 			args:     []string{"茧 id（照 `cocoon ls` 的 id 那一格）"},

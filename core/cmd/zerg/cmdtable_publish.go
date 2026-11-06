@@ -36,7 +36,7 @@ func cmdtable_publish() []*command {
 			kind: "PublishSet",
 			// ★ 字段表必须写成 `[]string{…}` **字面量** —— 与上面 `net probe` / `publish tree has`
 			//   两条**同一条纪律**（契约脚本的 `FIELDS_RE` 只认字面量；抽成变量 = 该条被读成「没有字段表」）。
-			summary:  "看某个件会不会发布、卡在哪一层（只读；逐层现读复算，读不到退 8 不给结论；--json 必须点名 caliber，缺退 2）",
+			summary:  "看某个件会不会发布、卡在哪一层（**只读 · 非写操作**；逐层现读复算，读不到退 8 不给结论；--json 必须点名 caliber，缺退 2）",
 			usage:    "zerg publish set <仓内路径>… [--json <字段>]",
 			arity:    "any",
 			args:     []string{"仓内路径（相对仓根 —— 形状不合口径 ⇒ 2）"},
@@ -113,8 +113,10 @@ func cmdtable_publish() []*command {
 			//   （fail-closed · ✗ 不把 2 折成 0）。★ `--out <件>` = D2 报告件（照 `gate matrix --out`
 			//   三态门 + 原子落件；落**调用方给的路径** · 命令面不预设入仓）。
 			path:     []string{"publish", "accept"},
+			danger:   &dangerSpec{dangerD2, "（报告件落点）", "8 项收口验收逐项 rc AND 成单一结论，`--out <件>` 落报告件（✗ 不出镜像、✗ 不推送）—— 可逆：删掉报告件即原状", "family_publish_accept_native.go:238（缺 `--yes` ⇒ 2）· `--out` = D2 报告件（同 `gate matrix --out`）· T68 普查", false, dangerScopeOutRepo},
 			kind:     "PublishAccept",
-			summary:  "做发布前验收：看这一版能不能收（8 项逐项看退出码，全 0 才算过，任一红 ⇒ 不能收 · 缺件或跑不动 ⇒ 退 2 = 不给结论；判定在 `family_publish_accept_native.go`，检查项以任务单 ㈤v2 为准）",
+			opened:   true,
+			summary:  "做发布前验收：看这一版能不能收（**只读 · 非写操作** · 八项验收；`--out` 才落报告件）（8 项逐项看退出码，全 0 才算过，任一红 ⇒ 不能收 · 缺件或跑不动 ⇒ 退 2 = 不给结论；判定在 `family_publish_accept_native.go`，检查项以任务单 ㈤v2 为准）",
 			usage:    "zerg publish accept [--out <件>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			fields:   []string{"id", "title", "rc", "criteria"},

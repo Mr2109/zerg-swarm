@@ -95,8 +95,31 @@ type codeFindSkip struct {
 	Size int64
 }
 
-// codeFindSkipVerdictCap —— 人面判词最多**逐件**列多少个（其余的折成一句「另有 N 个」，✗ 不静默）。
-const codeFindSkipVerdictCap = 10
+// codeFindSkipIsBinary —— 该件是不是**二进制 / 模型权重 / 已构建产物**（不属源码面）。
+//
+// 判据只看件名（✗ 不读内容：这一面要判的正是「没搜」的那些件，读它们等于把阈值废掉）：
+//
+//	· 模型权重 / 推理产物：`*.safetensors` · `*.onnx*`（含 `.onnx.data`）· `*.gguf` · `*.bin` ·
+//	  `*.pt` · `*.pth` · `*.ckpt`；
+//	· 已构建产物：`zerg` / `zerg-agent` / `zerg-api` 这类**无扩展名**的 `zerg*` 件。
+//
+// 口径：这些件默认**连汇总都不提** —— 源码面里搜不到它们是**已知事实**，不是「可能漏了」；
+// 它们只在 `--verbose` 的逐件明细里出现（要查「到底哪些件没扫」时仍看得见）。
+func codeFindSkipIsBinary(p string) bool {
+	base := strings.ToLower(filepath.Base(p))
+	switch {
+	case strings.HasSuffix(base, ".safetensors"),
+		strings.Contains(base, ".onnx"),
+		strings.HasSuffix(base, ".gguf"),
+		strings.HasSuffix(base, ".bin"),
+		strings.HasSuffix(base, ".pt"),
+		strings.HasSuffix(base, ".pth"),
+		strings.HasSuffix(base, ".ckpt"),
+		strings.HasSuffix(base, ".test"): // `go test -c` 产物（`core/zerg.test`）
+		return true
+	}
+	return strings.HasPrefix(base, "zerg") && !strings.Contains(base, ".")
+}
 
 // codeFindVerdictPath —— 判词里的件名（仓内 ⇒ 仓相对 · 仓外 ⇒ 原绝对路径；✗ 拼成 `../../…`）。
 func codeFindVerdictPath(root, p string) string {
@@ -108,27 +131,48 @@ func codeFindVerdictPath(root, p string) string {
 	return filepath.ToSlash(filepath.Clean(p))
 }
 
-// codeFindSkipVerdicts —— 每个超阈值件一行明确判词：**件名 + 大小 + 阈值 + 「未搜」**。
+// codeFindSkipVerdicts —— 跳过面的**人面出口**：默认**一行汇总**；`--verbose` 才逐件点名
+// （**件名 + 大小 + 阈值 + 「未搜」**，措词一字不改）。
 //
 // 为什么必须在结果之前就写：读表的人只看「命中 0 条」时，与「真的没有」是**同一个形状**——
 // 这一行就是两者之间唯一的区分面（本命令最贵的病）。
-func codeFindSkipVerdicts(stderr io.Writer, skipped []codeFindSkip) {
+func codeFindSkipVerdicts(stderr io.Writer, skipped []codeFindSkip, verbose bool) {
 	if len(skipped) == 0 {
 		return
 	}
-	show := len(skipped)
-	if show > codeFindSkipVerdictCap {
-		show = codeFindSkipVerdictCap
+	// ★ T56（2026-11-06）：默认档**只打一行汇总**，逐件明细走 `--verbose`。
+	//
+	// 病（实跑现读）：`./bin/zerg code find chatShowFields` 命中 8 条，stderr 却先喷 10 行逐件
+	// 判词（+1 行「另有」）—— 蛋的单次输出有限，真命中直接被挤出视野（今晚一枚蛋为找一个件
+	// 烧了 35 轮）。汇总行的信息量足够判「这一跑扫不全」，件名/字节只在要追查时才需要。
+	//
+	// 二进制 / 模型权重 / 已构建产物不属源码面 ⇒ **完全不提**（连汇总的 N 都不计）。
+	if !verbose {
+		n := 0
+		var max int64
+		for _, s := range skipped {
+			if codeFindSkipIsBinary(s.Path) {
+				continue
+			}
+			n++
+			if s.Size > max {
+				max = s.Size
+			}
+		}
+		if n == 0 {
+			return
+		}
+		fmt.Fprintf(stderr,
+			"%s: ⚠ 有 %d 件超阈值未扫（最大 %.1f MB）—— 明细：--verbose\n",
+			progName, n, float64(max)/float64(1<<20))
+		return
 	}
+	// ★ T56：`--verbose` 是**显式要明细** ⇒ 不设上限（上限只护默认档，而默认档已折成一行）。
+	show := len(skipped)
 	for _, s := range skipped[:show] {
 		fmt.Fprintf(stderr,
 			"%s: ⚠ 未搜（超阈值）：%s · %d 字节 > 阈值 %d 字节 —— 这一件**没扫**，别把它的「没有」当结论\n",
 			progName, s.Path, s.Size, int64(codeFindMaxFileBytes))
-	}
-	if len(skipped) > show {
-		fmt.Fprintf(stderr,
-			"%s: ⚠ 另有 %d 个超阈值件同样未搜（判词只逐件列前 %d 个 · 完整清单见 --json 的 meta.skipped[]）\n",
-			progName, len(skipped)-show, show)
 	}
 }
 
@@ -160,7 +204,7 @@ func codeFindZeroHitRC(inv *invocation, stderr io.Writer, skipped []codeFindSkip
 	if len(skipped) > 0 {
 		inv.setErr("blocked", "big_file_skipped", "超阈值件未搜")
 		fmt.Fprintf(stderr,
-			"%s: ⇒ 这一跑有 %d 件**没搜**（>%dMB，见上面判词）—— 零命中**不是结论**（不给结论 · 退码 8）；完整清单：--json 的 meta.skipped[]\n",
+			"%s: ⇒ 这一跑有 %d 件**没搜**（>%dMB，见上面汇总/判词；`--verbose` 逐件列）—— 零命中**不是结论**（不给结论 · 退码 8）；完整清单：--json 的 meta.skipped[]\n",
 			progName, len(skipped), codeFindMaxFileBytes>>20)
 		fmt.Fprintf(stderr, "下一步：把大件单独点名重搜：zerg code find <正则> --path <那件>\n")
 		return exitBlocked
@@ -492,7 +536,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	// 全局布尔）过去被**静默吞** —— 同一个命令上因此并存两套命运（`--max` 会被点名退 2、
 	// `--all` 却一声不响），这正是缺口 `GAP-20260927-16`。现按 dispatch 那条「未知旗标 2」的
 	// **同一形状**归一：rc=2 + 逐字点名。判在扫之前 ⇒ 零副作用。
-	if bad := foreignFlag(inv, "--path", "--glob", "--pat", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout", "--offset", "--no-tests"); bad != "" {
+	if bad := foreignFlag(inv, "--path", "--glob", "--pat", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout", "--offset", "--no-tests", "--verbose"); bad != "" {
 		fmt.Fprintf(stderr, "%s: 未知旗标 %q\n", progName, bad)
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		return exitUsage
@@ -806,7 +850,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr)
 		// 判词先于结果写：跳过 ≠ 没有（机器面同一份清单 ⇐ 同一真源）。
 		codeFindAddSkippedMeta(inv, skipped)
-		codeFindSkipVerdicts(stderr, skipped)
+		codeFindSkipVerdicts(stderr, skipped, inv.hasFlag("--verbose"))
 		if hits == 0 {
 			return codeFindZeroHitRC(inv, stderr, skipped)
 		}
@@ -845,7 +889,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stderr)
 	// 判词先于结果写：跳过 ≠ 没有（机器面同一份清单 ⇐ 同一真源）。
 	codeFindAddSkippedMeta(inv, skipped)
-	codeFindSkipVerdicts(stderr, skipped)
+	codeFindSkipVerdicts(stderr, skipped, inv.hasFlag("--verbose"))
 	if hits == 0 {
 		return codeFindZeroHitRC(inv, stderr, skipped)
 	}
@@ -1000,7 +1044,19 @@ func markCodeFindCount(inv *invocation, rows []map[string]string, hits int) {
 // ★ 行号越界判 `2`（不是 `1`）：`1` 在本族里的语义是「**真没有**」，而越界是**你点的位置不对**
 //
 //	—— 用法错（任务单 `波7` 序71 的判据逐字：「负控：行号越界 ⇒ rc=2」）。
+//
+// ★ `--out <件>`（本枚 · edge-node 蛋实测 2026-11-06 的**第二层**）：整件读的正文**逐字节**落盘，
+// stdout 只回一行回执（`已写入 <绝对路径> · N 字节 · sha256 前16`）。为什么必须有：CLI 直跑
+// `code show README.md --full` 一字不裁（壳内实测 7316 字节），可回包**经蛋的工具层**时仍被
+// 4000 字节首尾窗（`internal/gateway` 的 `maskToolOutput`）从**中间**挖掉 4792 字符 ⇒ 「落盘再分段读」
+// 才是唯一不受窗宽影响的路。不给 `--out` ⇒ 直通旧路径（`outEmitRun` 第一句就返回）⇒ 输出逐字节不变。
+// 外壳与回执文案照仓内先例 `outEmitRun`/`outEmitReceipt`（三族共用一处，✗ 不自造第二套）。
 func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
+	return outEmitRun(inv, stdout, stderr, strings.TrimSpace(inv.flagVal("--out")),
+		func(w io.Writer) int { return codeShowRun(inv, w, stderr) })
+}
+
+func codeShowRun(inv *invocation, stdout, stderr io.Writer) int {
 	// `--count` / `--files-only` 是 `code find` 的**按件聚合**两档（缺口 `GAP-20260928-53` 的 ②）。
 	// 它们今天在本命令上是 dispatch 那条「未知旗标 2」（解析器还没有这两个名字）；
 	// 现在它们**上了全局户口**（`main.go` 的解析器只有一张旗标表、且明文禁止「给两条命令
@@ -1020,7 +1076,7 @@ func cmdCodeShow(inv *invocation, stdout, stderr io.Writer) int {
 		if len(inv.args) == 0 || strings.TrimSpace(inv.args[0]) == "" {
 			inv.setErr("usage", "missing_target", "缺 <件:行>")
 			fmt.Fprintf(stderr, "%s: `code show` 要给 <件:行>（例：zerg code show core/cmd/zerg/main.go:100）或纯件名整件读\n", progName)
-			fmt.Fprintf(stderr, "用法：zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--json <字段>]\n")
+			fmt.Fprintf(stderr, "用法：zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--out <件>] [--json <字段>]\n")
 			return exitUsage
 		}
 	}
@@ -1255,6 +1311,27 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel stri
 	} else {
 		fmt.Fprintf(stderr, "%s: %s 第 %d-%d 行（共 %d 行 · 窗口 --offset %d --limit %d）\n",
 			progName, nrel, start, end, total, off, limit)
+	}
+	// ★ 行尾被裁必须**明报 + 给可照抄的续读命令**（本枚 · edge-node 蛋实测 2026-11-06）：
+	//   整件读的每一格仍过 `codeTextCell` 的 `codeShowCellWidth` 字上限 ⇒ 长行行尾静默换成 `…`，
+	//   而抬头照旧说「整件读（共 101 行）」⇒ 蛋把残片当全件（实测 README 4 行断在半句）。
+	//   续读旗标**不新造**：就是既有的 `--full`（`main.go:1745` 上户口 · 缺口 `GAP-20260927-09`
+	//   「长行不截断」· `--help` 的 usage 已列 `[--full]`）⇒ 这里只补「说清裁了几行 + 两条照抄」，
+	//   默认那一段输出（stdout 每格、stderr 抬头）**一个字不动**。
+	if !inv.full {
+		if clip := codeShowClippedLines(shown, start); len(clip) > 0 {
+			nums := make([]string, len(clip))
+			for i, n := range clip {
+				nums[i] = strconv.Itoa(n)
+			}
+			joined := strings.Join(nums, ",")
+			inv.warnf("已裁 %d 行行尾（一行最多 %d 字 · 第 %s 行）：要全宽给 `--full`", len(clip), codeShowCellWidth, joined)
+			fmt.Fprintf(stderr, "%s: ⚠ 已裁 %d 行行尾（一行最多 %d 字 · 断在 `…` 的是第 %s 行）\n",
+				progName, len(clip), codeShowCellWidth, joined)
+			fmt.Fprintf(stderr, "%s: 续读照抄（整件不裁 · 行尾不再省略）：%s code show %s --full\n", progName, progName, nrel)
+			fmt.Fprintf(stderr, "%s: 或只取该行全宽（照抄）：%s code show %s:%d --ctx 0 --full\n",
+				progName, progName, nrel, clip[0])
+		}
 	}
 	if cut {
 		inv.markTruncated()
@@ -1519,6 +1596,10 @@ const codeShowDefaultCtx = 3
 // 照 Hermes 侧 `read_file` 的 2000 行口径；超限**截断并自报**（不静默、不当全集）。
 const codeShowFileRowCap = 2000
 
+// codeShowCellWidth —— 一行文本格的**字**上限（`codeTextCell` 不给 `--full` 时截到它 · 缺口 `GAP-20260927-09`）。
+// 单一真源：截断处（`codeTextCell`）与「裁了几行」（`codeShowClippedLines`）读同一枚 ⇒ 判据不会各说各话。
+const codeShowCellWidth = 200
+
 // codeTextCell —— `code find` / `code show` 的行文本格（缺口 `GAP-20260927-09` · 2026-09-27）。
 //
 // 病根（父代理现场实测）：`zerg code show gateway/fleet.yaml:115` 出到 `…mmproj: "/Users/<user>/zerg-models/O…`
@@ -1532,7 +1613,22 @@ func codeTextCell(inv *invocation, ln string) string {
 	if inv.full {
 		return s
 	}
-	return truncateDisplay(s, 200)
+	return truncateDisplay(s, codeShowCellWidth)
+}
+
+// codeShowClippedLines —— 本页里**行尾被裁**的行号（1 起 · 与 `codeTextCell` 同一判据、同一常量）。
+//
+// 为什么要有它（edge-node 蛋实测 2026-11-06）：`zerg code show README.md` 整件读，抬头写「整件读（共 101 行）」，
+// 可其中 4 行被 200 字上限**静默**换成 `…`（`go test ./core/cm…` 断在半句）⇒ 调用方把残片当全件。
+// 行数没少、字少了 —— 这一档截断只有按字判才看得见。
+func codeShowClippedLines(shown []string, start int) []int {
+	var out []int
+	for i, ln := range shown {
+		if len([]rune(strings.TrimRight(ln, "\r"))) > codeShowCellWidth {
+			out = append(out, start+i)
+		}
+	}
+	return out
 }
 
 // codeFindCtxN —— 读 `--after` / `--before` 的**非负整数**上下文半径（缺口 `GAP-20260927-250` · 本枚）。

@@ -86,6 +86,7 @@ var gateCheckGoEntry = map[string]func(stdout, stderr io.Writer, argv []string) 
 	"check-gotoolchain":                     gotoolchainGateMain,
 	"check-guard-forms":                     checkGuardFormsGateMain,
 	"check-hardcoded-private-paths":         hardcodedPrivatePathsGateMain,
+	"check-gap-pool-private":                gapPoolPrivateGateMain, // T62：建议池私有面（池号 / 池私有路径不得进仓内·公开面）
 	"check-help-shape":                      checkHelpShapeGateMain,
 	"check-help-snapshot":                   checkHelpSnapshotGateMain,
 	"check-history-secrets":                 checkHistorySecretsGateMain,

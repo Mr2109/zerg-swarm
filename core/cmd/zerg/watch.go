@@ -102,6 +102,14 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	want := inv.args[0]
+	// ★ T75（2026-11-06）：`task-` 前缀的**无前缀容忍** —— 存量任务 id 形如 `task-<19 位数字>`，
+	//   而别处（人面 / 记账 / 派单）常只露出那串数字 ⇒ 只给 19 位数字时**自动补 `task-` 前缀**再比，
+	//   并在命中回执里**明说**补了前缀（✗ 静默替人换 id：读的人要能看见「你给的那串被解释成了哪一条」）。
+	//   ✗ 不动带前缀这一路：那时 `match == want` ⇒ 命中面 / 判词 / 指路 / 退码一字不变。
+	match := want
+	if taskBareNumericID(want) {
+		match = "task-" + want
+	}
 	c := newClient()
 	var resp jsonObj
 	if rc := fetchInv(inv, c, "/api/tasks", &resp, stderr); rc != exitOK {
@@ -119,7 +127,7 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 	var raws map[string]string
 	for _, it := range asList(resp["tasks"]) {
 		o := asObj(it)
-		if o == nil || cell(o["id"]) != want {
+		if o == nil || cell(o["id"]) != match {
 			continue
 		}
 		row = project(o, fields)
@@ -130,8 +138,20 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if row == nil {
 		fmt.Fprintf(stderr, "%s: 队列里没有任务 %q\n", progName, want)
+		// ★ T69（2026-11-06）：只报「没有」= 零查法 ⇒ 补一行**可照抄**指路。
+		//   形状照本仓既有那条（`gap show` 的「看账 : `zerg gap ls`」）：两空格缩进 · 标签 + ` : ` +
+		//   反引号命令 + 括注。✗ 不改退码（仍 1）· ✗ 不改上面那句判词。
+		fmt.Fprintf(stderr, "  查任务 : `%s task ls`（队列里现有哪些 id · 本命令**只查**不建任务）\n", progName)
+		// ★ T75：无前缀那一格另补一句**可照抄**的指路；带前缀一路不打印 ⇒ 与改前逐字节同。
+		if match != want {
+			fmt.Fprintf(stderr, "  id 需带 task- 前缀（如 task-%s）；或先 %s task ls 拿准 id\n", want, progName)
+		}
 		inv.setErr("failed", "task_not_found", "队列里没有这个任务 id")
 		return exitFail
+	}
+	if match != want {
+		// ★ T75：补了前缀 ⇒ 回执里**点名**（走 stderr；`--json` 的 stdout 一个字节不掺）。
+		fmt.Fprintf(stderr, "%s: 已按 %s 命中（你给的是 %q · `task-` 前缀已自动补全）\n", progName, match, want)
 	}
 	if inv.jsonGiven {
 		// `listCmd` 的机器面只吃投影后的文本格 ⇒ 这里自己走一次（仍走 `emitSelected` 这条唯一出口），
@@ -178,4 +198,20 @@ func taskNativeProject(o jsonObj, row map[string]string, keys []string) {
 			delete(row, k)
 		}
 	}
+}
+
+// taskBareNumericID —— 这串是不是「只给了 id 本体、没给 `task-` 前缀」（T75 的无前缀容忍）。
+//
+// 形状取定：**恰好 19 位** ASCII 数字（存量 id 的现读形状，例 `1793903624711655000`）。
+// ✗ 放宽成「任意长度的纯数字」：短数字串更像人打错的号，替它补前缀会把「打错」伪装成「找到了」。
+func taskBareNumericID(s string) bool {
+	if len(s) != 19 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }

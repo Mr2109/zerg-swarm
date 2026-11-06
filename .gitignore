@@ -110,3 +110,8 @@ scripts/gates/judge-run-ledger-*.jsonl.gz
 # 本机构建产物与门跑临时目录（不入仓 · 2026-11-06）
 scripts/build/zerg-build-all
 zerg-zero-hit-*/
+
+# ★ 2026-11-07 追加（记忆与技能批次 · T10 技能归档）：.archive/ 是**运行态**归档根
+#   （`core/internal/agent/skill_archive.go` 把已归档技能挪到这里，只移不删）。
+#   登记层忽略即可；不删任何物理件。
+core/internal/agent/skills/.archive/

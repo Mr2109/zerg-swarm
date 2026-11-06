@@ -13,7 +13,7 @@ func cmdtable_code() []*command {
 			path:    []string{"code", "find"},
 			kind:    "CodeFind",
 			summary: "搜代码：找字符串，看代码里在哪（只读，替手搓 `grep`/`git grep`）· 扫工作树：含未跟踪件与被忽略目录，比 `git grep` 的索引面多一片（每跑一次自报扫了 N 件，不写死）· 跳过 >2MB 的件",
-			usage:   "zerg code find <正则> [--pat <正则>…] [--path <目录或单件·仓外根用绝对路径显式指（只读）>] [--glob <模式>] [--limit <N>] [--offset <N>] [-i|--ignore-case] [--after <N>|-A<N>] [--before <N>|-B<N>|-C<N>] [--kind <代码|注释>] [--timeout <秒>] [--count | --files-only] [--full] [--hidden] [--include-runtime] [--tracked] [--no-tests] [--json <字段>]（`--pat` 可重复 · 与位置正则隐式 OR）",
+			usage:   "zerg code find <正则> [--pat <正则>…] [--path <目录或单件·仓外根用绝对路径显式指（只读）>] [--glob <模式>] [--limit <N>] [--offset <N>] [-i|--ignore-case] [--after <N>|-A<N>] [--before <N>|-B<N>|-C<N>] [--kind <代码|注释>] [--timeout <秒>] [--count | --files-only] [--full] [--hidden] [--include-runtime] [--tracked] [--no-tests] [--verbose] [--json <字段>]（`--pat` 可重复 · 与位置正则隐式 OR）",
 			arity:   "any",
 			args:    []string{"正则（**Go/RE2 语法** —— 不是 POSIX BRE；**交替**用**裸** `|`（例：a|b）；写 `\\|` 会被**拒**：本命令退 2 并给替身，因 RE2 里 `\\|` 是**字面竖线**不是交替）"},
 			// ★ `GAP-20260928-118`（2026-09-28 · 本枚）：字段表补上 `truncated` —— 截断位此前
@@ -36,7 +36,7 @@ func cmdtable_code() []*command {
 			path:    []string{"code", "show"},
 			kind:    "CodeShow",
 			summary: "看某行源码长什么样（带 `件:行` · 只读；读这段代码不用手搓 `sed -n`/`awk`）· 只给件名 = 整件读（`--offset`/`--limit` 取行号窗口 · 硬上限 2000 行 · 真裁明报 `truncated=true total_lines=N`）",
-			usage:   "zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--json <字段>]",
+			usage:   "zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--out <件>] [--json <字段>]",
 			arity:   "any",
 			// ★ D26：三形态**并列示例**（`--help` 里每一行都可原样照抄）——
 			//   实测使用者按「`--offset` ＋ `<件:行>`」连撞三遍才摸到合法形态 ⇒ 帮助面必须把三条
@@ -45,6 +45,8 @@ func cmdtable_code() []*command {
 				"① 单行    zerg code show core/go.mod:12                      # 第 12 行 ±3 行（--ctx <N> 改半径 · 0 = 只看这一行）",
 				"② 区间    zerg code show core/go.mod:5-20                     # 5..20 行逐行（两端都含 · 不给 --ctx 就不外扩）",
 				"③ 整件    zerg code show core/cmd/zerg/family_code.go --offset 100 --limit 50   # 行窗口 100..149（件名**不带冒号** · 缺省上限 2000 行）",
+				"④ 长行    zerg code show README.md --full                   # 整件不裁（缺省一行 ≤ 200 字、行尾换 `…`）—— 被裁时命令面点名行号并给这一条（续读）",
+				"⑤ 落盘    zerg code show README.md --full --out /tmp/readme.tsv  # 正文逐字节进件（stdout 只回「已写入 … · N 字节 · sha256 …」）——回包被 4000 字节首尾窗挖中段时，落盘再分段读",
 				"★ ①/② 自带行号 ⇒ 再给 --offset/--limit 一律退 2：报错会按你给的那枚目标现算等价的 ②／③ 形态（照抄即可）",
 			},
 			fields: []string{"path", "line", "text", "target"},

@@ -383,7 +383,6 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceNoUsage, Flag: "--root", Where: "fleet/render"}:                 "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--by", Where: "gap/backfill-unit"}:              "真 usage 缺列（✗ 非误报）：gapByOf（family_gap.go）按取值读了 --by、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--by", Where: "gap/idea/promote"}:               "真 usage 缺列（✗ 非误报）：gapByOf（family_gap.go）按取值读了 --by、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
-	{Face: frpFaceNoUsage, Flag: "--limit", Where: "gap/ls"}:                      "真 usage 缺列（✗ 非误报）：cmdGapLs（family_gap.go）按取值读了 --limit、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--path", Where: "model/add"}:                    "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --path、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--root", Where: "model/add"}:                    "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --root、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
 	{Face: frpFaceNoUsage, Flag: "--path", Where: "model/rm"}:                     "真 usage 缺列（✗ 非误报）：fleetYAMLPath（family_config.go）按取值读了 --path、该命令用法串未列 ⇒ 本版冻结不修（修点 = 用法串 · 本单禁区）",
@@ -405,6 +404,29 @@ var frpEXEMPT = map[frpKey]string{
 	{Face: frpFaceReader, Flag: "--last", Where: "gate/red"}:           "口径误报：--last 真读点 = family_gate_red.go:94 gateRed 读 inv.last（--last→last 已在 frpFlagField），但 run: cmdGate 的实现件是派发件 gate.go:386 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
 	{Face: frpFaceReader, Flag: "--dir", Where: "gate/stats"}:          "口径误报：--dir 真读点 = family_gate_stats.go:172 gateStats 按取值读 inv.flagVal(\"--dir\")（2026-11-06 门73 本树新出现），run: cmdGate 的实现件是派发件 gate.go:390 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
 	{Face: frpFaceReader, Flag: "--last", Where: "gate/stats"}:         "口径误报：--last 真读点 = family_gate_stats.go:173 gateStats 读 inv.last（--last→last 已在 frpFlagField；与 --dir 二选一 · 同给 rc=2），run: cmdGate 的实现件是派发件 gate.go:390 ⇒ 面④ 不跟 switch 臂（显式收编 · 判据未放宽）",
+	// ── 面④ 读者面 · 2026-11-07 门73 现读新出现 ⇒ 显式收编 10 条（✗ 静默跳过 · 判据未放宽）──
+	// 同一个真因：五条 `ls` 的收窄旗标 --grep/--limit 都在**共用收窄口** readonly.go:180
+	// `listNarrow`（:184 读 --grep、:517 读 --limit）里按取值读，各命令的 run: 实现件
+	// 只把那两个旗标交给它（调用点见每条 reason）⇒ 面④ 只扫 run: 件正文、不跟调用图 ⇒ 口径误报。
+	// 不是「没实现」：`--grep <词> --limit <N>` 在五条命令上都真过滤（2026-11-07 现跑逐条验过）。
+	// 还债点（另单）：面④ 跟一层调用，或把收窄口并回各件 ⇒ 这 10 条可整批删（删即 stale ⇒ 会点名）。
+	{Face: frpFaceReader, Flag: "--grep", Where: "approve/ls"}:  "口径误报：--grep 真读点 = readonly.go:184 listNarrow（共用收窄口），run: 实现件 family_approve.go:282 cmdApproveLs 只是把 inv 交给它；面④ 不跟调用图（2026-11-07 门73 新出现 ⇒ 棘轮显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--limit", Where: "approve/ls"}: "口径误报：--limit 真读点 = readonly.go:517 listNarrow（共用收窄口），run: 实现件 family_approve.go:282 cmdApproveLs 只是把 inv 交给它；面④ 不跟调用图（同上 · 显式收编）",
+	{Face: frpFaceReader, Flag: "--grep", Where: "memory/ls"}:   "口径误报：--grep 真读点 = readonly.go:184 listNarrow（共用收窄口），run: 实现件 family_memory.go:214 cmdMemoryLs 只是把 inv 交给它；面④ 不跟调用图（2026-11-07 门73 新出现 ⇒ 棘轮显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--limit", Where: "memory/ls"}:  "口径误报：--limit 真读点 = readonly.go:517 listNarrow（共用收窄口），run: 实现件 family_memory.go:214 cmdMemoryLs 只是把 inv 交给它；面④ 不跟调用图（同上 · 显式收编）",
+	{Face: frpFaceReader, Flag: "--grep", Where: "propose/ls"}:  "口径误报：--grep 真读点 = readonly.go:184 listNarrow（共用收窄口），run: 实现件 family_dev.go:1094 proposalList（propose ls 与 dev proposal list 同一处理函数）只是把 inv 交给它；面④ 不跟调用图（2026-11-07 门73 新出现 ⇒ 棘轮显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--limit", Where: "propose/ls"}: "口径误报：--limit 真读点 = readonly.go:517 listNarrow（共用收窄口），run: 实现件 family_dev.go:1094 proposalList（propose ls 与 dev proposal list 同一处理函数）只是把 inv 交给它；面④ 不跟调用图（同上 · 显式收编）",
+	{Face: frpFaceReader, Flag: "--grep", Where: "script/ls"}:   "口径误报：--grep 真读点 = readonly.go:184 listNarrow（共用收窄口），run: 实现件 family_h.go:278 cmdScriptLs 只是把 inv 交给它；面④ 不跟调用图（2026-11-07 门73 新出现 ⇒ 棘轮显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--limit", Where: "script/ls"}:  "口径误报：--limit 真读点 = readonly.go:517 listNarrow（共用收窄口），run: 实现件 family_h.go:278 cmdScriptLs 只是把 inv 交给它；面④ 不跟调用图（同上 · 显式收编）",
+	{Face: frpFaceReader, Flag: "--grep", Where: "skill/ls"}:    "口径误报：--grep 真读点 = readonly.go:184 listNarrow（共用收窄口），run: 实现件 family_skill.go:315 cmdSkillLs 只是把 inv 交给它；面④ 不跟调用图（2026-11-07 门73 新出现 ⇒ 棘轮显式收编 · 判据未放宽）",
+	{Face: frpFaceReader, Flag: "--limit", Where: "skill/ls"}:   "口径误报：--limit 真读点 = readonly.go:517 listNarrow（共用收窄口），run: 实现件 family_skill.go:315 cmdSkillLs 只是把 inv 交给它；面④ 不跟调用图（同上 · 显式收编）",
+	// ── 面⑤ 反读面 · 2026-11-07 显式收编 2 条（与 --state 同因 · ✗ 非误报、冻结不修）──
+	// `dev proposal` 族只有一个 usage（只描述 new 支）；list 支的 --state/--grep/--limit 在同一
+	// 处理函数 proposalList（family_dev.go:1094）里按取值读、经 readonly.listNarrow 真过滤，
+	// 但族用法串没有 list 支形状 ⇒ 面⑤ 判「实现读了、usage 没列」成立。修点 = 给 list 支单立
+	// 用法行（族 usage 重构 · 另单），本版按存量冻结，✗ 删行/静默。
+	{Face: frpFaceNoUsage, Flag: "--grep", Where: "dev/proposal"}:  "真 usage 缺列（✗ 非误报）：proposalList list 支按取值读 --grep（readonly.go:184 listNarrow 真过滤），dev proposal 的族用法串只描述 new 支、没有 list 支旗标形状；与 --state 同因 ⇒ 本版冻结不修（修点 = 族 usage 补 list 支行 · 另单）",
+	{Face: frpFaceNoUsage, Flag: "--limit", Where: "dev/proposal"}: "真 usage 缺列（✗ 非误报）：proposalList list 支按取值读 --limit（readonly.go:517 listNarrow 真过滤），dev proposal 的族用法串只描述 new 支、没有 list 支旗标形状；与 --state 同因 ⇒ 本版冻结不修（修点 = 族 usage 补 list 支行 · 另单）",
 }
 
 // ── 面⑤/⑪ 「只报告档」基线（v1.7.0 · GAP-20261029-02）────────────────────────────

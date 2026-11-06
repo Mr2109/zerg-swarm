@@ -3021,6 +3021,62 @@
       "waiver": ""
     },
     {
+      "path": "memory ls",
+      "danger": "",
+      "opened": false,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "",
+      "waiver": ""
+    },
+    {
+      "path": "memory show",
+      "danger": "",
+      "opened": false,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "",
+      "waiver": ""
+    },
+    {
+      "path": "memory add",
+      "danger": "D2",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "live",
+      "reason": "",
+      "waiver": ""
+    },
+    {
+      "path": "memory rm",
+      "danger": "D2",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "live",
+      "reason": "",
+      "waiver": ""
+    },
+    {
       "path": "mcp serve",
       "danger": "",
       "opened": false,
@@ -3753,6 +3809,21 @@
       "waiver": ""
     },
     {
+      "path": "skill archive",
+      "danger": "D2",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "live",
+      "reason": "",
+      "waiver": ""
+    },
+    {
       "path": "skill edit",
       "danger": "D2",
       "opened": true,
@@ -3796,7 +3867,48 @@
       "waiver": ""
     },
     {
+      "path": "skill pin",
+      "danger": "",
+      "opened": false,
+      "default_writes": "unprobed",
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "裸跑只改台账一格（不进老化/归档候选）—— 写点未探，按「未探」登记",
+      "waiver": ""
+    },
+    {
+      "path": "skill restore",
+      "danger": "",
+      "opened": false,
+      "default_writes": "unprobed",
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [],
+      "readonly_flag": "",
+      "probe": "live",
+      "reason": "裸跑把 `.archive/<名>/` 挪回技能根（可逆 · 不设 `--yes`）—— 写点未探，按「未探」登记",
+      "waiver": ""
+    },
+    {
       "path": "skill rm",
+      "danger": "D2",
+      "opened": true,
+      "default_writes": false,
+      "writes_where": [],
+      "write_kind": "",
+      "gated_by": [
+        "--yes"
+      ],
+      "readonly_flag": "--dry-run",
+      "probe": "live",
+      "reason": "",
+      "waiver": ""
+    },
+    {
+      "path": "skill save",
       "danger": "D2",
       "opened": true,
       "default_writes": false,

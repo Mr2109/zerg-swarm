@@ -16,11 +16,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ---- model 族：单模型 / 适配器选项 --------------------------------------------------------
@@ -34,7 +37,7 @@ func cmdModelShow(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	want := inv.args[0]
-	fields := []string{"id", "host", "backend", "modality", "mem_gb", "peak_mem_gb", "file", "registry_id"}
+	fields := []string{"id", "host", "backend", "modality", "mem_gb", "peak_mem_gb", "file", "registry_id", "running", "runtime_state"}
 	// ★ 缺口 `GAP-20260926-231` ②（2026-10-04 · 本枚）：**字段面前置判定** —— 把 `--json`
 	//   的字段名校验从「fetch 之后 → `listCmd`→`selectJSONList`→`marshalObject` 逐行查 row
 	//   缺键」前移到**取数之前**（与 `family_code.go` 的 `GAP-20260928-141` 同款 · 与本族
@@ -63,6 +66,16 @@ func cmdModelShow(inv *invocation, stdout, stderr io.Writer) int {
 	if rc := fetchInv(inv, c, "/api/fleet/models", &resp, stderr); rc != exitOK {
 		return rc
 	}
+	// 运行态两格（`running` / `runtime_state`）的**真源**：子端 `GET /eggs`
+	// （卵清单 `eggs[]` 的 `port`/`state` ＋ 驻留账本 `residency[]` 的 `state`）。
+	// 名册只读一次（同机多候选共用一份子端回据 —— 不让 N 枚候选打 N 圈）。
+	addrs, names, rosterRC := agentFleetAddrs(io.Discard)
+	rosterWhy := ""
+	if rosterRC != exitOK {
+		rosterWhy = fmt.Sprintf("名册件 %s 读不到 ⇒ 拿不到子端地址", agentFleetAddrFileRel)
+	}
+	runtimeCache := map[string]modelHostRuntime{}
+	notes := []string{}
 	rows := []map[string]string{}
 	ids := []string{}
 	for _, it := range asList(resp["models"]) {
@@ -83,6 +96,17 @@ func cmdModelShow(inv *invocation, stdout, stderr io.Writer) int {
 			} else {
 				delete(row, "peak_mem_gb")
 			}
+			// ★ 缺口 `task-1793900678904658000`（【指路缺失】）：此前 `model show` 只有跨主机**注册表**，
+			//   没有运行态、也没有指向「跑没跑」的指路 ⇒ 读者拿这一条判不了「在跑 / 没跑」。
+			//   现在两格：`running`（true/false/unknown）＋ `runtime_state`（**逐字取真源**的词：
+			//   子端 `/eggs` 的 `state`（ready/idle_armed/loading/crashed/…）或驻留账本的 `state`
+			//   （loaded/vanished/released））；读不到 ⇒ 两格 `unknown` ＋ **点名原因**（不打空串、不编枚举）。
+			running, rtState, why := modelRuntimeOf(cell(o["host"]), cell(o["id"]), cell(o["registry_id"]), addrs, names, rosterWhy, runtimeCache)
+			row["running"], row["runtime_state"] = running, rtState
+			if why != "" {
+				notes = append(notes, fmt.Sprintf("%s@%s 运行态读不到：%s（running=%s · runtime_state=%s）",
+					cell(o["id"]), cell(o["host"]), why, running, rtState))
+			}
 			rows = append(rows, row)
 		}
 	}
@@ -95,7 +119,144 @@ func cmdModelShow(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("unsupported_on_node", "unknown_model", "模型面里没有这个 id")
 		return exitUsage
 	}
+	for _, n := range notes {
+		fmt.Fprintf(stderr, "%s: %s\n", progName, n)
+	}
+	if len(notes) > 0 {
+		fmt.Fprintf(stderr, "运行态详情：%s agent engines <机>（同一份子端 `/eggs` 回据；机读：`--json running,runtime_state`）\n", progName)
+	}
 	return listCmd(inv, stdout, stderr, fields, rows)
+}
+
+// ---- 运行态：真源 = 子端 `GET /eggs`（`eggs[]` ＋ 驻留账本 `residency[]`）---------------------
+//
+// 口径三条（不自造枚举 · 与 `agent engines` / `egg ls` 同一份回据、同一套判据词）：
+//
+//	① `running` 只有三个值：`true` / `false` / `unknown`。
+//	   `true`  = 子端 `/eggs` 里这一枚 `port > 0`（与 `agent engines`、主控 `control.go` 的
+//	             `Ready = Port > 0 && state ∈ {ready, idle_armed}` 同一判据「端口在听」）；
+//	   `false` = **两处正面证据**之一：卵条目在而 `port = 0`，或驻留账本 `state ∈ {vanished, released}`；
+//	   `unknown` = 读不到（名册件缺 / 机不在册 / 子端不通 / 子端根本没有这一枚）。
+//	② `runtime_state` **逐字**取真源那一个词，不改写、不翻译、不造同义词：
+//	   子端 `/eggs` 的 `state`（`ready` / `idle_armed` / `loading` / `crashed` / `draining` / …）
+//	   或驻留账本的 `state`（`loaded` / `vanished` / `released`）；读不到 ⇒ `unknown`。
+//	③ 取不到 ⇒ **逐条点名原因**（机不在册 / 子端不通 / 模型未注册 / 名册件读不到），
+//	   ✗ 静默空串 —— 「读不到」与「没在跑」是**两个结论**（§九 M3）。
+const modelRuntimeUnknown = "unknown"
+
+// modelHostRuntime —— 一台机的**一次** `/eggs` 回据（只读投影，不做判定）。
+type modelHostRuntime struct {
+	ok        bool                // 打到且载荷是合法 JSON
+	why       string              // ok=false 时点名原因
+	eggs      []map[string]string // eggs[] 每枚：model / egg_id / state / port
+	residency []map[string]string // residency[] 每条：model / egg_id / state / reason
+}
+
+// modelHostEggs 打子端 `/eggs`（15s · 与 `agent engines` 同一超时）；取不到 ⇒ ok=false ＋ 原因文本。
+func modelHostEggs(a agentAddr) modelHostRuntime {
+	status, body, err := agentChildDo(a, http.MethodGet, "/eggs", "", 15*time.Second)
+	if err != nil {
+		return modelHostRuntime{why: "子端不通（GET /eggs：" + err.Error() + "）"}
+	}
+	if status != http.StatusOK {
+		return modelHostRuntime{why: fmt.Sprintf("子端不通（GET /eggs ⇒ HTTP %d）", status)}
+	}
+	var doc jsonObj
+	if uerr := json.Unmarshal([]byte(body), &doc); uerr != nil {
+		return modelHostRuntime{why: "子端不通（/eggs 响应不是合法 JSON：" + uerr.Error() + "）"}
+	}
+	rt := modelHostRuntime{ok: true}
+	for _, it := range asList(doc["eggs"]) {
+		o := asObj(it)
+		if o == nil {
+			continue
+		}
+		rt.eggs = append(rt.eggs, map[string]string{
+			"model": cell(o["model"]), "egg_id": cell(o["egg_id"]),
+			"state": cell(o["state"]), "port": cell(o["port"]),
+		})
+	}
+	for _, it := range asList(doc["residency"]) {
+		o := asObj(it)
+		if o == nil {
+			continue
+		}
+		rt.residency = append(rt.residency, map[string]string{
+			"model": cell(o["model"]), "egg_id": cell(o["egg_id"]),
+			"state": cell(o["state"]), "reason": cell(o["reason"]),
+		})
+	}
+	return rt
+}
+
+// modelRuntimeEntryOf 在 `eggs[]` / `residency[]` 里认这一枚模型。
+// 认两个名字：名册 id（`id`）与注册表 id（`registry_id`，见 `core/internal/contract/model-id-map.json`
+// 的显式映射）—— 两者都是**载荷里现成的键**，✗ 不做模糊/前缀/大小写折叠兜底。
+func modelRuntimeEntryOf(list []map[string]string, model, alias string) (map[string]string, bool) {
+	for _, e := range list {
+		for _, want := range []string{model, alias} {
+			if want == "" {
+				continue
+			}
+			if e["model"] == want || e["egg_id"] == want {
+				return e, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// modelRuntimeOf 一格运行态 ⇒ (running, runtime_state, 点名原因)。
+// 原因为空 = 读到了（`running` 是 true/false 的真结论）；非空 = 读不到，调用方逐条打给人。
+func modelRuntimeOf(host, model, alias string, addrs map[string]agentAddr, names []string,
+	rosterWhy string, cache map[string]modelHostRuntime) (string, string, string) {
+	if rosterWhy != "" {
+		return modelRuntimeUnknown, modelRuntimeUnknown, rosterWhy
+	}
+	a, ok := addrs[host]
+	if !ok {
+		return modelRuntimeUnknown, modelRuntimeUnknown, fmt.Sprintf(
+			"机不在册（%s 的 `fleet:` 段没有 %q；在册机器：%s）",
+			agentFleetAddrFileRel, host, strings.Join(names, " · "))
+	}
+	rt, hit := cache[host]
+	if !hit {
+		rt = modelHostEggs(a)
+		cache[host] = rt
+	}
+	if !rt.ok {
+		return modelRuntimeUnknown, modelRuntimeUnknown, rt.why
+	}
+	if e, found := modelRuntimeEntryOf(rt.eggs, model, alias); found {
+		port, _ := strconv.Atoi(e["port"])
+		if port > 0 {
+			if e["state"] == "" {
+				// 端口在听（running=true 有据），状态词没给 ⇒ 状态这一格如实读不到。
+				return "true", modelRuntimeUnknown, "子端 /eggs 该卵没有 state 键 ⇒ 状态词读不到"
+			}
+			return "true", e["state"], ""
+		}
+		// 卵条目在、端口不在听 ⇒ **不在跑**（正面证据，不是「读不到」）。
+		if e["state"] != "" {
+			return "false", e["state"], ""
+		}
+		if r, found := modelRuntimeEntryOf(rt.residency, model, alias); found && r["state"] != "" {
+			return "false", r["state"], ""
+		}
+		return "false", modelRuntimeUnknown, "子端 /eggs 该卵没有 state、驻留账本也无记录 ⇒ 状态词读不到"
+	}
+	// `/eggs` 没有这一枚 ⇒ 看驻留账本（缺口 `GAP-20261018-13` 的证据面）。
+	if r, found := modelRuntimeEntryOf(rt.residency, model, alias); found && r["state"] != "" {
+		if r["state"] == "vanished" || r["state"] == "released" {
+			// 两处一致：账本说它不在了、`/eggs` 也没有它 ⇒ 不在跑（`vanished` = 掉线、`released` = 人按的停）。
+			return "false", r["state"], ""
+		}
+		// 账本说 `loaded` 而 `/eggs` 无这一枚 ⇒ 两处**对不上** ⇒ 不给结论（✗ 挑一边当真）。
+		return modelRuntimeUnknown, r["state"],
+			fmt.Sprintf("两处对不上（驻留账本 state=%s，而 /eggs 无该卵条目）⇒ 不给结论", r["state"])
+	}
+	return modelRuntimeUnknown, modelRuntimeUnknown,
+		"模型未注册（子端 /eggs 无此模型的卵、驻留账本也无记录）"
 }
 
 // peakMemGBFromProfile —— 从实测档案 `<模型 id>.yaml` 读 `peak_mem_gb`（**实测峰值** · 原样文本）。

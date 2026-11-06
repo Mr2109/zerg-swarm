@@ -269,3 +269,65 @@ func TestChatShowEvidenceFlagHidesReceiptHeaders(t *testing.T) {
 		t.Fatalf("`task done --evidence <值>` 被误判成 `chat show` 的布尔档")
 	}
 }
+
+// ★ T78 格①：`chat show --help` 的**三档对照表**三行齐 —— 判据只看真渲染面
+// （`cmdUsageHelp` = `--help` 的唯一出口），✗ 不读 `cmd.args` 原文：读原文的话，
+// 渲染器把表切歪 / 串位也照样绿。
+//
+// 为什么要这张表（蛋实测）：三档语义分散在各参数行 ⇒ 看到「已裁头部 N 条」「已隐去 N 行取证头」
+// 会误判成 `--full` 失效；表把「管什么 / 不管什么」并排，一眼看出是另一档在管。
+func TestChatShowHelpThreeFlagTable(t *testing.T) {
+	var c *command
+	for _, x := range catalog() {
+		if joinPath(x.path) == "chat show" {
+			c = x
+			break
+		}
+	}
+	if c == nil {
+		t.Fatal("命令树里没有 chat show")
+	}
+	var buf bytes.Buffer
+	if rc := cmdUsageHelp(c, &buf); rc != exitOK {
+		t.Fatalf("`chat show --help` rc=%d（want %d）", rc, exitOK)
+	}
+	face := buf.String()
+	if !strings.Contains(face, "| 旗标 | 管什么 | 不管什么 |") {
+		t.Fatalf("对照表缺表头：\n%s", face)
+	}
+	if !strings.Contains(face, "三档各管一格") {
+		t.Fatalf("对照表缺「三档各管一格」那句：\n%s", face)
+	}
+	rows := []string{}
+	for _, ln := range strings.Split(face, "\n") {
+		s := strings.TrimSpace(ln)
+		if strings.HasPrefix(s, "| `--") {
+			rows = append(rows, s)
+		}
+	}
+	if len(rows) != 3 {
+		t.Fatalf("对照表数据行 = %d（want 3）：%v", len(rows), rows)
+	}
+	for _, flag := range []string{"`--limit", "`--full`", "`--with-evidence`"} {
+		ok := false
+		for _, r := range rows {
+			cells := strings.Split(strings.Trim(r, "|"), "|")
+			if len(cells) != 3 {
+				t.Fatalf("表行不是三格（旗标/管什么/不管什么）：%q", r)
+			}
+			if !strings.Contains(cells[0], flag) {
+				continue
+			}
+			if strings.TrimSpace(cells[1]) == "" {
+				t.Fatalf("%s 行缺「管什么」描述：%q", flag, r)
+			}
+			if strings.TrimSpace(cells[2]) == "" {
+				t.Fatalf("%s 行缺「不管什么」描述：%q", flag, r)
+			}
+			ok = true
+		}
+		if !ok {
+			t.Fatalf("对照表缺 %s 行：%v", flag, rows)
+		}
+	}
+}

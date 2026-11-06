@@ -29,8 +29,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -57,6 +59,11 @@ var (
 	skillEditDisplay = []string{"result", "name", "mode", "backup_path"}
 	skillRmDisplay   = []string{"result", "name", "trash_path"}
 )
+
+// `--usage` 档的人面列（L19 = T10）：在旧三列之后**只追加**两列 —— 三计数合成一格、闲置天数一格。
+// 为什么合成 `use/view/patch` 而不拆三列：人面一行只回答「这条技能有多热」，拆开会把 80 列的屏挤满；
+// 要分列读就 `--json use_count,view_count,patch_count`（字段走 `cmdtable_skill.go` 的 `optFields`）。
+var skillLsUsageDisplay = []string{"name", "description", "state", "use/view/patch", "闲置天数"}
 
 // skillNameRE —— 技能名（= 目录名）。与 Hermes / Claude Code 的技能目录同规：
 // 小写字母数字起头，只许 `-`，1..64 字符（`^[a-z0-9][a-z0-9-]{0,63}$`）。
@@ -241,16 +248,80 @@ func cmdSkillLs(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "下一步：zerg help skill（看根落点：根下须有 <名>/SKILL.md）\n")
 		return exitBlocked
 	}
+	// ★ L19（T10 · CLI 面）：两枚**只读**旗标 —— `--usage`（多两列：三计数 / 闲置天数）·
+	//   `--state <active|stale|archived>`（按**有效状态**过滤）。两条硬口径：
+	//	① 有效状态**只认** `agent.ListSkillUsage` 的 `EffectiveState`（`skill_usage.go` 是唯一判据口，
+	//	   本件**不自己算天数** —— 自己算 = 第二套判据，迟早与 agent 侧老化面分家）；
+	//	② 两旗标都不给 ⇒ 走的就是原路（同一个 `skillLsDisplay` / 同一条 listCmd）⇒ 人面**逐字不变**
+	//	   （牙：`TestSkillCmdLsVerbatimOld` 拿**改动前**抓的原文整体对拍）。
+	wantUsage := inv.hasFlag("--usage")
+	wantState := strings.TrimSpace(inv.flagVal("--state"))
+	if wantState != "" && !skillUsageStateInSet(wantState) {
+		inv.setErr("usage", "state_unknown", "`--state` 只收 active|stale|archived")
+		fmt.Fprintf(stderr, "%s: `--state %s` 不收 —— 闭集只有 active|stale|archived ⇒ 退码 2\n", progName, wantState)
+		fmt.Fprintf(stderr, "形态：%s skill ls [--usage] [--state <active|stale|archived>]\n", progName)
+		return exitUsage
+	}
+	var usage map[string]agent.SkillUsageRow
+	if wantUsage || wantState != "" {
+		urows, uerr := agent.ListSkillUsage()
+		if uerr != nil {
+			// 坏账不猜：读不出台账（坏 JSON / 权限 / 半截写）⇒ 不给结论，也不假装「都没用过」。
+			inv.setErr("blocked", "skill_usage_unreadable", uerr.Error())
+			fmt.Fprintf(stderr, "%s: 读不了使用台账 %s（%v）⇒ 不给结论（退码 8）\n", progName, agent.SkillUsagePath(), uerr)
+			fmt.Fprintf(stderr, "下一步：不带 --usage / --state 仍可列技能面；台账真源 %s\n", agent.SkillUsagePath())
+			return exitBlocked
+		}
+		usage = make(map[string]agent.SkillUsageRow, len(urows))
+		for _, u := range urows {
+			usage[u.Name] = u
+		}
+	}
+	display := skillLsDisplay
+	if wantUsage {
+		display = skillLsUsageDisplay
+	}
 	rows := make([]map[string]string, 0, len(es))
 	for _, e := range es {
-		rows = append(rows, map[string]string{
+		if wantState != "" && skillUsageStateOf(usage, e.Name) != wantState {
+			continue
+		}
+		row := map[string]string{
 			"name": e.Name, "description": e.Desc, "state": e.State,
 			"files": fmt.Sprintf("%d", e.Files), "bytes": fmt.Sprintf("%d", e.Bytes),
 			"path": e.Path,
-		})
+		}
+		if wantUsage {
+			// 人面两列**恒在**：取不到打 `-`（「没有」不许混成「是 0」）。
+			row["use/view/patch"] = "-"
+			row["闲置天数"] = "-"
+			row["effective_state"] = skillUsageStateOf(usage, e.Name)
+			if u, ok := usage[e.Name]; ok {
+				row["use/view/patch"] = fmt.Sprintf("%d/%d/%d", u.UseCount, u.ViewCount, u.PatchCount)
+				// 机器面只在**真取到**时落键：缺键 ⇒ emitJSONRows 写 null（`-` 只属于人面）。
+				row["use_count"] = fmt.Sprintf("%d", u.UseCount)
+				row["view_count"] = fmt.Sprintf("%d", u.ViewCount)
+				row["patch_count"] = fmt.Sprintf("%d", u.PatchCount)
+				if !u.LastActivityAt.IsZero() && u.IdleFor > 0 {
+					row["idle_days"] = fmt.Sprintf("%d", int(u.IdleFor/(24*time.Hour)))
+					row["闲置天数"] = row["idle_days"]
+				}
+			}
+		}
+		rows = append(rows, row)
+	}
+	// ★ T84（池建议）：统一收窄口 —— `--grep` 逐行文本滤 · `--limit` 保尾砍头
+	//   （缺省 20 · 0 = 不分页 · 砍条自报）；`空` = 「没有」不是错，退 0。
+	narrowed, nrc := listNarrow(inv, stderr, display, rows)
+	if nrc != exitOK {
+		return nrc
 	}
 	fmt.Fprintf(stderr, "%s: 技能根 %s · %d 件（`ok` = agent 能加载；其余见 `state` 列）\n", progName, root, len(es))
-	return listCmd(inv, stdout, stderr, skillLsDisplay, rows)
+	if wantState != "" {
+		fmt.Fprintf(stderr, "%s: `--state %s` 滤后 %d 件（判据 = agent.ListSkillUsage 的 EffectiveState；台账里没有 = active）\n",
+			progName, wantState, len(rows))
+	}
+	return listCmd(inv, stdout, stderr, display, narrowed)
 }
 
 // cmdSkillShow —— `zerg skill show <名> [--json <字段>]`。
@@ -747,6 +818,181 @@ func cmdSkillEdit(inv *invocation, stdout, stderr io.Writer) int {
 	return listCmd(inv, stdout, stderr, skillEditDisplay, []map[string]string{row})
 }
 
+// skillSaveDisplay —— `skill save` 的人面列（`bytes` = 写入的内文字节数）。
+var skillSaveDisplay = []string{"result", "name", "path", "bytes"}
+
+// ── M3 · 技能写入正门 `skill save`（L8 = T9）─────────────────────────────────
+//
+// 与 `new`/`edit` 的分工：那两条管**骨架**与**改行**；`save` 管「把一件写好的正文
+// 原样入库」，且**先过内容闸**（`agent.LintSkill`，判据全在 `skill_lint.go`）：
+//
+//	① 有阻断项（缺「何时用」段 / 禁用件 / 名不合规）⇒ 逐条点名、**一个字节都不写**；
+//	② 无阻断项（允许只有警告）⇒ 写到 `<技能根>/<名>/SKILL.md`；
+//	③ 同名已存在 ⇒ **必须显式 `--replace`**，否则退 14（默认不覆盖）；
+//	④ 写完**回读一次**并对拍 sha256，人面打一行「写后回读 N 字节」。
+//
+// 审计照本族既有写面：写不进 `<状态目录>/skill_audit.jsonl` 就不改件（事件 `skill_save`）。
+
+// skillSaveLintRC — 阻断项的退码：**名**是命令行输入 ⇒ 用法错 2；其余是件内容 ⇒ 失败 1。
+// （不把「正文不合规」报成 usage：那份件不是命令行的用法问题，重跑命令行不会变绿。）
+func skillSaveLintRC(blockers []agent.SkillLintIssue) int {
+	for _, b := range blockers {
+		if b.Rule == agent.SkillLintRuleName {
+			return exitUsage
+		}
+	}
+	return exitFail
+}
+
+// cmdSkillSave —— `zerg skill save <名> --file <件|-> [--replace <理由>] [--dry-run | --yes]`。
+func cmdSkillSave(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		return rc
+	}
+	name := ""
+	if len(inv.args) > 0 {
+		name = strings.TrimSpace(inv.args[0])
+	}
+	srcPath := strings.TrimSpace(inv.flagVal("--file"))
+	if name == "" || srcPath == "" {
+		inv.setErr("usage", "save_args_required", "缺 <名> 或 `--file`")
+		fmt.Fprintf(stderr, "%s: 要给 `<名>` 与 `--file <件|->` ⇒ 退码 2\n", progName)
+		fmt.Fprintf(stderr, "形态：%s skill save <名> --file <件|-> [--replace <理由>] [--dry-run | --yes] [--json <字段>]\n", progName)
+		return exitUsage
+	}
+	root, why := skillRoot()
+	if root == "" {
+		inv.setErr("blocked", "skill_root_absent", why)
+		fmt.Fprintf(stderr, "%s: %s ⇒ 不写（退码 8）\n", progName, why)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看技能根真源与体检格）\n")
+		return exitBlocked
+	}
+	src, rerr := skillReadFrom(srcPath)
+	if rerr != nil {
+		inv.setErr("usage", "source_unreadable", rerr.Error())
+		fmt.Fprintf(stderr, "%s: 读不到 `--file` 的来源 %s（%v）⇒ 退码 2\n", progName, srcPath, rerr)
+		return exitUsage
+	}
+	if len(src) == 0 {
+		inv.setErr("usage", "source_empty", "`--file` 的内容是空的")
+		fmt.Fprintf(stderr, "%s: `--file` 的内容是空的 ⇒ 退码 2（空技能等于没写）\n", progName)
+		return exitUsage
+	}
+	body := string(src)
+	// 名的一致性：现件带 frontmatter `name` 时必须与 <名> 逐字相同（名同时是目录名与加载钥匙）
+	if fm := skillFMName(body); fm != "" && fm != name {
+		inv.setErr("usage", "name_mismatch", "`--file` 的 frontmatter name 与 <名> 不同")
+		fmt.Fprintf(stderr, "%s: `--file` 里 name=%q ≠ %q ⇒ 退码 2（save 不改名）\n", progName, fm, name)
+		return exitUsage
+	}
+
+	// ★ 内容闸：**先判后写**。阻断项逐条点名（人面 stderr；机器面同一批走 json 的 warnings/blockers）。
+	issues := agent.LintSkill(name, body)
+	blockers := agent.SkillLintBlockers(issues)
+	warns := make([]agent.SkillLintIssue, 0, len(issues))
+	for _, i := range issues {
+		if !i.Blocking() {
+			warns = append(warns, i)
+		}
+	}
+	for _, i := range issues {
+		fmt.Fprintf(stderr, "  %s\n", i.String())
+	}
+	if len(blockers) > 0 {
+		rc := skillSaveLintRC(blockers)
+		inv.setErr("failed", "skill_lint_blocked", fmt.Sprintf("%d 项阻断", len(blockers)))
+		if rc == exitUsage {
+			inv.setErr("usage", "skill_lint_blocked", fmt.Sprintf("%d 项阻断（名不合规）", len(blockers)))
+		}
+		fmt.Fprintf(stderr, "%s: **%d 项阻断 ⇒ 不写盘**（一份字节都没落，退码 %d）\n", progName, len(blockers), rc)
+		fmt.Fprintf(stderr, "下一步：按上面逐条改 `--file` 的来源件，再原样重跑\n")
+		return rc
+	}
+
+	target := filepath.Join(root, name)
+	doc := filepath.Join(target, "SKILL.md")
+	if fi, err := os.Stat(target); err == nil {
+		if !fi.IsDir() {
+			inv.setErr("conflict", "skill_path_not_dir", "技能根下有同名散件："+target)
+			fmt.Fprintf(stderr, "%s: %s 是根下的散件、不是技能目录 ⇒ 不覆盖（退码 14）\n", progName, target)
+			return exitConflict
+		}
+	} else if !os.IsNotExist(err) {
+		inv.setErr("blocked", "skill_target_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 判不了 %s 在不在（%v）⇒ 不写（退码 8）\n", progName, target, err)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls（看现役技能与 state 列）\n")
+		return exitBlocked
+	}
+	before, exists := []byte(nil), false
+	if b, err := os.ReadFile(doc); err == nil {
+		before, exists = b, true
+	} else if !os.IsNotExist(err) {
+		inv.setErr("blocked", "skill_body_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不了现件 %s（%v）⇒ 不写（退码 8）\n", progName, doc, err)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls（看现役技能与 state 列）\n")
+		return exitBlocked
+	}
+	if exists && !inv.hasFlag("--replace") {
+		inv.setErr("conflict", "skill_exists", "同名技能已存在："+name)
+		fmt.Fprintf(stderr, "%s: 同名技能已存在：%s ⇒ **不覆盖**（退码 14）；确认要覆盖请加 `--replace <理由>`\n", progName, doc)
+		fmt.Fprintf(stderr, "下一步：%s skill show %s（先看现件）；或 %s skill edit %s（改描述行）\n", progName, name, progName, name)
+		return exitConflict
+	}
+
+	afterSHA := skillBytesSHA(src)
+	beforeSHA := "（新建：无前件）"
+	result := "created"
+	if exists {
+		beforeSHA = shortSHA(skillBytesSHA(before))
+		result = "updated"
+	}
+	auditPath := skillAuditPath()
+	row := map[string]string{
+		"result": "", "name": name, "path": doc, "bytes": fmt.Sprintf("%d", len(src)),
+		"before_sha256": beforeSHA, "after_sha256": shortSHA(afterSHA),
+		"warnings": fmt.Sprintf("%d", len(warns)), "audit_path": auditPath,
+	}
+	if !inv.yes {
+		row["result"] = "planned"
+		fmt.Fprintf(stderr, "%s: 干跑 —— lint 全过，将%s %s（%d 字节 · %d 条警告）· **零写**\n",
+			progName, map[bool]string{true: "覆盖", false: "新建"}[exists], doc, len(src), len(warns))
+		return listCmd(inv, stdout, stderr, skillSaveDisplay, []map[string]string{row})
+	}
+	line := skillAuditLine{At: time.Now().Format(time.RFC3339), Event: "skill_save", Name: name,
+		Path: doc, Mode: "save", BeforeSHA256: "", AfterSHA256: afterSHA, By: skillBy(inv), AuditPath: auditPath}
+	if exists {
+		line.BeforeSHA256 = skillBytesSHA(before)
+	}
+	if err := appendSkillAudit(auditPath, line); err != nil {
+		inv.setErr("blocked", "audit_unwritable", err.Error())
+		fmt.Fprintf(stderr, "%s: **审计落不下盘 ⇒ 拒执**：%v（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
+		return exitBlocked
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		inv.setErr("blocked", "skill_dir_create_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 建不出 %s：%v（退码 8）\n", progName, target, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点可写性）\n")
+		return exitBlocked
+	}
+	if err := os.WriteFile(doc, src, 0o644); err != nil {
+		inv.setErr("failed", "skill_write_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 写不进 %s：%v（审计已留痕：%s）\n", progName, doc, err, auditPath)
+		return exitFail
+	}
+	// ★ 写完回读一次：字节数 + sha256 双对拍（不一致 ⇒ 报失败，不报成功）
+	back, berr := os.ReadFile(doc)
+	if berr != nil || skillBytesSHA(back) != afterSHA {
+		inv.setErr("failed", "writeback_mismatch", "回读与写前算出的 sha256 不一致")
+		fmt.Fprintf(stderr, "%s: **回读对拍不一致**（%s）⇒ 报失败、不报成功\n", progName, doc)
+		return exitFail
+	}
+	row["result"] = result
+	fmt.Fprintf(stderr, "%s: 写后回读 %d 字节（%s · %s · %d 条警告）· 审计 %s\n",
+		progName, len(back), doc, result, len(warns), auditPath)
+	return listCmd(inv, stdout, stderr, skillSaveDisplay, []map[string]string{row})
+}
+
 // cmdSkillRm —— `zerg skill rm <名> [--dry-run | --yes]`。
 //
 // **不硬删**：整目录 `os.Rename` 进 `<状态目录>/skill-trash/<ts>/<名>/`（同卷即时生效 · 可逆）。
@@ -831,4 +1077,298 @@ func cmdSkillRm(inv *invocation, stdout, stderr io.Writer) int {
 	row["result"] = "removed"
 	fmt.Fprintf(stderr, "%s: 已下架 %s（整目录在 %s · 可逆：挪回去即可）· 审计 %s\n", progName, target, trash, auditPath)
 	return listCmd(inv, stdout, stderr, skillRmDisplay, []map[string]string{row})
+}
+
+// ── L19 = T10 · 生命周期面：`pin` / `archive` / `restore` ────────────────────────
+//
+// 判据一律在 `core/internal/agent`（`skill_usage.go` 的老化/钉住 · `skill_archive.go` 的到期判定与搬运）：
+// 本层只做「解析参数 → 调那一口 → **回读** → 打人面」。✗ 本层不自己算天数、不自己判到期、不自己拼归档路径。
+//
+// 三态的确认档：
+//
+//	· `pin`   —— 只改台账一格（不动任何目录）⇒ 无 `--yes`（可逆：`--off` 即回原态）
+//	· `archive` —— 真搬目录 ⇒ **D2**：缺 `--yes` 即 2 · `--dry-run` 零副作用
+//	· `restore` —— 只搬**归档根里已有**的那一件（同名已存在即拒，绝不覆盖）⇒ 无 `--yes`
+var (
+	// result 头一格：pinned / unpinned；`state` 是**写后回读**到的有效状态（不信返回值，只信账）。
+	skillPinDisplay     = []string{"result", "name", "pinned", "state", "ledger"}
+	skillArchiveDisplay = []string{"result", "name", "reason", "from", "to"}
+	skillRestoreDisplay = []string{"result", "name", "path", "state"}
+)
+
+// skillUsageStateInSet —— `--state` 的闭集。直接取 agent 的三枚常量（✗ 本地再抄一遍字面量：
+// 抄一份 = 第二个真源，agent 侧改口径时这里会静默漏）。
+func skillUsageStateInSet(s string) bool {
+	switch s {
+	case agent.SkillStateActive, agent.SkillStateStale, agent.SkillStateArchived:
+		return true
+	}
+	return false
+}
+
+// skillUsageStateOf —— 一件技能的**有效状态**：唯一来源是 `agent.ListSkillUsage` 的 `EffectiveState`。
+// 台账里没有这一条 ⇒ 从未活动 ⇒ active（没活动过 ≠ 冷到 stale；没被归档过 ≠ archived）。
+// ★ 这里**不看** `IdleFor` 自己阈值判档 —— 阈值只有 `skill_usage.go` 一处（SkillStaleAfter / SkillArchiveAfter）。
+func skillUsageStateOf(usage map[string]agent.SkillUsageRow, name string) string {
+	if u, ok := usage[name]; ok && u.EffectiveState != "" {
+		return u.EffectiveState
+	}
+	return agent.SkillStateActive
+}
+
+// cmdSkillPin —— `zerg skill pin <名> [--off]`。
+//
+// 只动台账一格（`SkillUsage.Pinned`），✗ 不动技能目录 ⇒ 不是 D2 写面、不要 `--yes`。
+// 写后**回读**：钉住的效果必须在 `ListSkillUsage` 里看得见，回读不到就照实报 1（不许报「我希望的」）。
+func cmdSkillPin(inv *invocation, stdout, stderr io.Writer) int {
+	name := ""
+	if len(inv.args) > 0 {
+		name = strings.TrimSpace(inv.args[0])
+	}
+	if why := skillNameCheck(name); why != "" {
+		inv.setErr("usage", "skill_name_invalid", why)
+		fmt.Fprintf(stderr, "%s: %s ⇒ 退码 2\n", progName, why)
+		fmt.Fprintf(stderr, "形态：%s skill pin <名> [--off]\n", progName)
+		return exitUsage
+	}
+	root, why := skillRoot()
+	if root == "" {
+		// 根解析不出来 ⇒ 连「这个名字在不在」都判不了 ⇒ 宁可不写账（不猜、不造幽灵条目）
+		inv.setErr("blocked", "skill_root_absent", why)
+		fmt.Fprintf(stderr, "%s: %s ⇒ 不写台账（退码 8）\n", progName, why)
+		fmt.Fprintf(stderr, "下一步：zerg help skill（看技能根真源）\n")
+		return exitBlocked
+	}
+	es, err := skillScan(root)
+	if err != nil {
+		inv.setErr("blocked", "skill_root_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不了技能根 %s（%v）⇒ 不写台账（退码 8）\n", progName, root, err)
+		return exitBlocked
+	}
+	found := false
+	for _, e := range es {
+		if e.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		// 名给错 = 用法错 2（同族 `show` / `rm` 同一口径）；顺带把候选打出来，免得踩 `--off` 的反向语义。
+		return emitNameMiss(inv, stderr, "skill", "pin", name, skillNames(es), "技能")
+	}
+	pinned := !inv.hasFlag("--off")
+	if err := agent.SetSkillPinned(name, pinned); err != nil {
+		inv.setErr("blocked", "skill_usage_unwritable", err.Error())
+		fmt.Fprintf(stderr, "%s: 台账写不进（%v）⇒ 没钉上（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录可写性）· 台账 %s\n", agent.SkillUsagePath())
+		return exitBlocked
+	}
+	// 写后回读：状态与 pinned 都以**台账**为准（不信刚写进去的那个 bool）。
+	urows, lerr := agent.ListSkillUsage()
+	if lerr != nil {
+		inv.setErr("failed", "skill_usage_readback_failed", lerr.Error())
+		fmt.Fprintf(stderr, "%s: 台账写后读不回来（%v）⇒ 照实报失败（退码 1）\n", progName, lerr)
+		return exitFail
+	}
+	state, gotPinned := "", false
+	readable := false
+	for _, u := range urows {
+		if u.Name == name {
+			state, gotPinned, readable = u.EffectiveState, u.Pinned, true
+			break
+		}
+	}
+	if !readable || gotPinned != pinned {
+		inv.setErr("failed", "skill_pin_readback_mismatch", "写后回读不到期望的 pinned 值")
+		fmt.Fprintf(stderr, "%s: **写后回读对不上**：期望 pinned=%t，台账里读到 readable=%t pinned=%t ⇒ 报失败（退码 1）\n",
+			progName, pinned, readable, gotPinned)
+		return exitFail
+	}
+	result, verb, tail := "pinned", "钉住", "（不进老化/归档候选）"
+	if !pinned {
+		result, verb, tail = "unpinned", "解钉", "（从此照常按闲置老化）"
+	}
+	fmt.Fprintf(stderr, "%s: 已%s %s%s · 有效状态 %s · 台账 %s\n", progName, verb, name, tail, state, agent.SkillUsagePath())
+	return listCmd(inv, stdout, stderr, skillPinDisplay, []map[string]string{{
+		"result": result, "name": name, "pinned": fmt.Sprintf("%t", pinned),
+		"state": state, "ledger": agent.SkillUsagePath(),
+	}})
+}
+
+// cmdSkillArchive —— `zerg skill archive [--dry-run | --yes]`。
+//
+// 两段式（同族 D2 先例）：`PlanArchive()` 只读算计划 → `ApplyArchive(plan, dryRun)`：
+//
+//	· `--dry-run`：`ApplyArchive(plan, true)` **仍把整份计划校验一遍**（越界/已存在一件都不许），
+//	  但一个字节都不动；人面逐条打「名 + 原因」。
+//	· `--yes`：真移；移完**回读盘面**（`.archive/<名>` 在、技能根里已无同名目录）逐件核，
+//	  核不到的件数 ≠ 回报件数 ⇒ 照实报 1（不拿 agent 的返回值当证据）。
+func cmdSkillArchive(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		return rc // `--dry-run` 放行；缺 `--yes` ⇒ 2（D2 档）
+	}
+	root, why := skillRoot()
+	if root == "" {
+		inv.setErr("blocked", "skill_root_absent", why)
+		fmt.Fprintf(stderr, "%s: %s ⇒ 不算计划、不动盘（退码 8）\n", progName, why)
+		return exitBlocked
+	}
+	plan, err := agent.PlanArchive()
+	if err != nil {
+		// 坏账/越界名/根不可用：一律「不给结论」，绝不按「没什么可归档」蒙过去
+		inv.setErr("blocked", "skill_archive_plan_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 算不出归档计划（%v）⇒ 不动盘（退码 8）\n", progName, err)
+		fmt.Fprintf(stderr, "下一步：zerg skill ls --usage（看闲置天数 / 有效状态）· 台账 %s\n", agent.SkillUsagePath())
+		return exitBlocked
+	}
+	dry := !inv.yes
+	n, aerr := agent.ApplyArchive(plan, dry)
+	if aerr != nil {
+		inv.setErr("failed", "skill_archive_failed", aerr.Error())
+		fmt.Fprintf(stderr, "%s: 归档没做成（%v）⇒ 照实报失败（退码 1 · 一件都没移或已回滚）\n", progName, aerr)
+		return exitFail
+	}
+	result := "archived"
+	if dry {
+		result = "planned"
+	}
+	rows := make([]map[string]string, 0, len(plan))
+	for _, m := range plan {
+		rows = append(rows, map[string]string{
+			"result": result, "name": m.Name, "reason": m.Reason, "from": m.From, "to": m.To,
+		})
+	}
+	if dry {
+		if n == 0 {
+			fmt.Fprintf(stderr, "%s: 干跑 —— 没有到期的技能（0 件 · 一个字节都没动）\n", progName)
+		} else {
+			fmt.Fprintf(stderr, "%s: 干跑 —— 将归档 %d 件（计划已全量校验 · 一个字节都没动 · 加 --yes 才真移）\n", progName, n)
+		}
+		return listCmd(inv, stdout, stderr, skillArchiveDisplay, rows)
+	}
+	// 真移之后回读：逐件核「归档根里有、技能根里没有」。回读才是证据，返回值只是申报。
+	archDir := agent.SkillArchiveDir()
+	moved := 0
+	for _, m := range plan {
+		st, serr := os.Stat(filepath.Join(archDir, m.Name))
+		if serr != nil || !st.IsDir() {
+			continue
+		}
+		if _, derr := os.Lstat(filepath.Join(root, m.Name)); errors.Is(derr, fs.ErrNotExist) {
+			moved++
+		}
+	}
+	if moved != n {
+		inv.setErr("failed", "skill_archive_readback_mismatch", "回读件数与回报不符")
+		fmt.Fprintf(stderr, "%s: **移完回读对不上**：回报 %d 件 / 盘上只核到 %d 件 ⇒ 报失败（退码 1 · 请人工核对 %s）\n",
+			progName, n, moved, archDir)
+		return exitFail
+	}
+	fmt.Fprintf(stderr, "%s: 已归档 %d 件 → %s（回读核过 · 复原：zerg skill restore <名>）\n", progName, n, archDir)
+	return listCmd(inv, stdout, stderr, skillArchiveDisplay, rows)
+}
+
+// skillArchiveNameShape —— restore 侧的**结构**校验（非空 · 单段 · 不以 `.` 开头 · 无分隔符/NUL）。
+//
+// 为什么不用 `skillNameRE`：归档根里可能躺着早年收的 `_` / 大写名，`restore` 只负责「挪回去」，
+// 不该比归档口更窄（更窄 = 有的件进得去出不来）。口径与 `agent.validateSkillArchiveName` 的
+// 结构那几条对齐，**长度/字符集**不在这里拦（agent 自己会拦）。
+func skillArchiveNameShape(name string) string {
+	switch {
+	case strings.TrimSpace(name) == "":
+		return "技能名不许为空"
+	case name == "." || name == "..":
+		return "非法技能名 " + name + "（路径段不是技能）"
+	case strings.HasPrefix(name, "."):
+		return "非法技能名 " + name + "（以 . 开头：归档根自己不是技能）"
+	case strings.ContainsAny(name, `/\`):
+		return "技能名不许含路径分隔符"
+	case strings.ContainsRune(name, 0):
+		return "技能名不许含 NUL"
+	}
+	return ""
+}
+
+// cmdSkillRestore —— `zerg skill restore <名>`：把 `.archive/<名>` 挪回技能根，并把台账置回 active。
+//
+// ✓ 可逆、✓ 绝不覆盖（目标同名已在 ⇒ agent 侧拒，本层先探一次给 14）；✗ 不做批量、✗ 不加 `--yes`。
+func cmdSkillRestore(inv *invocation, stdout, stderr io.Writer) int {
+	name := ""
+	if len(inv.args) > 0 {
+		name = strings.TrimSpace(inv.args[0])
+	}
+	root, why := skillRoot()
+	if root == "" {
+		inv.setErr("blocked", "skill_root_absent", why)
+		fmt.Fprintf(stderr, "%s: %s ⇒ 不恢复（退码 8）\n", progName, why)
+		return exitBlocked
+	}
+	archDir := agent.SkillArchiveDir()
+	if archDir == "" {
+		inv.setErr("blocked", "skill_archive_root_absent", "归档根解析不出来")
+		fmt.Fprintf(stderr, "%s: 归档根解析不出来 ⇒ 不恢复（退码 8）\n", progName)
+		return exitBlocked
+	}
+	// 归档根里现读的候选（只列目录、跳过 `.` 开头）—— 名给错时人面直接看到能选什么。
+	names := []string{}
+	if ents, rerr := os.ReadDir(archDir); rerr == nil {
+		for _, e := range ents {
+			if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+	}
+	if why := skillArchiveNameShape(name); why != "" {
+		inv.setErr("usage", "skill_name_invalid", why)
+		fmt.Fprintf(stderr, "%s: %s ⇒ 退码 2\n", progName, why)
+		fmt.Fprintf(stderr, "形态：%s skill restore <名>（`%s skill archive --dry-run` 与归档根 %s 列的就是名）\n", progName, progName, archDir)
+		return exitUsage
+	}
+	if st, serr := os.Stat(filepath.Join(archDir, name)); serr != nil || !st.IsDir() {
+		return emitNameMiss(inv, stderr, "skill", "restore", name, names, "已归档技能")
+	}
+	dst := filepath.Join(root, name)
+	if _, derr := os.Lstat(dst); derr == nil {
+		inv.setErr("conflict", "skill_restore_target_exists", "技能根已有同名件，拒绝覆盖")
+		fmt.Fprintf(stderr, "%s: 技能根已有同名件 %s ⇒ 拒绝覆盖（归档件仍在 %s）· 退码 14\n",
+			progName, dst, filepath.Join(archDir, name))
+		fmt.Fprintf(stderr, "下一步：先 `%s skill ls` 看现件，或手工改名后再 restore\n", progName)
+		return exitConflict
+	} else if !errors.Is(derr, fs.ErrNotExist) {
+		inv.setErr("failed", "skill_restore_target_unreadable", derr.Error())
+		fmt.Fprintf(stderr, "%s: 判不了恢复目标 %s（%v）⇒ 不恢复（退码 1）\n", progName, dst, derr)
+		return exitFail
+	}
+	if err := agent.RestoreArchive(name); err != nil {
+		inv.setErr("failed", "skill_restore_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 恢复 %s 失败（%v）⇒ 照实报失败（退码 1 · 目录与台账都不留半态）\n", progName, name, err)
+		return exitFail
+	}
+	// 回读：目标目录在、归档根里那份已不在，台账有效状态 = active（RestoreArchive 会把账置 active）。
+	if st, serr := os.Stat(dst); serr != nil || !st.IsDir() {
+		inv.setErr("failed", "skill_restore_readback_mismatch", "恢复目标读不到")
+		fmt.Fprintf(stderr, "%s: **恢复后回读不到** %s ⇒ 报失败（退码 1）\n", progName, dst)
+		return exitFail
+	}
+	state := ""
+	if urows, lerr := agent.ListSkillUsage(); lerr == nil {
+		for _, u := range urows {
+			if u.Name == name {
+				state = u.EffectiveState
+				break
+			}
+		}
+	}
+	if state == "" {
+		// 台账读不回来不算失败（目录已经回去了），但**不许**编一个 active 出来
+		fmt.Fprintf(stderr, "%s: 已恢复 %s → %s（台账状态读不回来 ⇒ 照实留空，请 zerg doctor）\n", progName, name, dst)
+	} else if state != agent.SkillStateActive {
+		fmt.Fprintf(stderr, "%s: 已恢复 %s → %s（台账有效状态仍是 %s —— 请人工核对）\n", progName, name, dst, state)
+	} else {
+		fmt.Fprintf(stderr, "%s: 已恢复 %s → %s（台账已置 active · 回读核过）\n", progName, name, dst)
+	}
+	return listCmd(inv, stdout, stderr, skillRestoreDisplay, []map[string]string{{
+		"result": "restored", "name": name, "path": dst, "state": state,
+	}})
 }

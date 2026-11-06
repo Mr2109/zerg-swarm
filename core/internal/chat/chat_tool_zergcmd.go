@@ -237,7 +237,7 @@ type zergCmdFamily struct {
 //
 // 序：见 zergCmdFamilyLess；改表照它找位（渲染时不再排序）。
 var zergCmdFamilies = []zergCmdFamily{
-	{"gap", 36},  // 2026-11-05 现读对拍补齐（+2：新命令 gap view 等未登记）
+	{"gap", 38},  // 2026-11-06 现读对拍补齐（36→38：gap idea dispatch / sync 未登记）
 	{"chat", 24}, // 2026-11-06 现读对拍补齐（+1：chat export 未登记 · 23→24）
 	{"agent", 22},
 	{"gate", 22}, // 2026-11-06 现读对拍补齐（+1：gate stats · 21→22）
@@ -251,18 +251,19 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"approve", 9}, // 2026-11-06 现读对拍补齐（7→9：approve plan / approve verify-plan 未登记）
 	{"itask", 9},
 	{"publish", 9}, // 2026-11-04 现读对拍回落
+	{"skill", 9},   // 2026-11-07 本批补齐（5→9：skill save / pin / archive / restore 未登记）
 	{"repo", 8},    // 2026-11-05 现读对拍补齐（+1：新命令 repo objects 未登记） · 2026-11-05 现读对拍补齐（6→8）
 	{"build", 6},
 	{"doc", 6},
 	{"work", 6}, // 2026-11-04 五原语迁族：work read/run/diff/revert · 2026-11-05 续：tmp list/tmp clean
 	{"fs", 5},   // 2026-11-05 现读对拍补齐（+1）
 	{"sched", 5},
-	{"skill", 5},
 	{"api", 4},
 	{"archive", 4},
 	{"compat", 4},
 	{"context", 4},
 	{"eval", 4},
+	{"memory", 4}, // 2026-11-07 本批新族登记（memory ls/show/add/rm）—— 缺整族 ⇒ 生成档摘要也不列它
 	{"resource", 4},
 	{"sandbox", 4},
 	{"script", 4},
@@ -952,6 +953,14 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 		}
 	}
 	execID := zergNewExecID()
+	// ★ L22 / T8：技能使用台账记账（口径与局限逐条写在 chat_skill_usage_wire.go 文件头）。
+	//   位置钉在这里的理由：① 这是**唯一**知道「真 argv + 真退出码」的一格（rc 刚由
+	//   `ee.ExitCode()` 落定，不是猜的）；② 在回包拼装**之前** ⇒ 记账失败（无返回值，只 log）
+	//   在结构上不可能改动 rc / stdout / 凭据行 ⇒ 命令结果一个字节不受影响。
+	//   对话面自己不读 SKILL.md（skill_load 已撤），技能只走 `zerg skill ls` / `show <名>` 两条，
+	//   所以这里是对话侧唯一的技能使用观测点。
+	RecordSkillCommandUsage(argv, rc)
+
 	// ★ GAP-20261030-03（2026-11-04）：**回执签名**。签名覆盖面见 `ExecReceiptCanonical`
 	// （tool / argv_sha256 / rc / stdout_sha256 / exec_id / signed_at，固定顺序）。
 	// `stdout_sha256` 取**完整** stdout（截断前）—— 截断只影响模型看到的显示面，不影响凭据的口径。
@@ -1064,6 +1073,8 @@ func zergCmdClipNote(bytesN, runesN, limit int) string {
 		"写成 `件:起:止` 会读不到）、`zerg gate find <词>`；不确定某条命令叫什么先 `zerg help --find <词>`（✗ 别整页读 help），已知族再 `zerg help <族>`。"+
 		"要读**会话全文**用 `zerg chat show <id> --limit <条数> --full`（本层**真不裁**）、"+
 		"再大的会话用 `zerg chat show <id> --out <件>`（落盘并回报路径 + 字节数，✗ 不占上下文）。"+
+		"读**整件码/文档**同一条路：`zerg code show <件> --full`（长行不裁）+"+
+		"`--out <件>`（逐字节落盘 · 只回路径＋字节数）⇒ 再 `zerg code show <件> --offset N --limit M --full` 分段读。"+
 		"★ 要**改**件也**不必读全文**：`zerg fs write <件> --replace <补丁件> --yes`（补丁件 = "+
 		"`[{\"old\":…,\"new\":…}]` · 每格 `old` 在件里**恰好命中 1 次** ⇒ 定点改，其余字节一个不动）"+
 		"—— ✗ 别为了改一行去按 --offset 一窗窗把全文拼回来。"+

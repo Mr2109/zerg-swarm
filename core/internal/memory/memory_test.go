@@ -594,6 +594,63 @@ func TestProvenancePersistedAndLabeled(t *testing.T) {
 	}
 }
 
+// TestNormalizeSource — 出处取值:闭集 + refine[:<run_id>] 原样保留。
+// H7 要求「每条记忆都能回答是哪次回顾写的」:归一若把 refine:<run_id> 揉成 model,
+// 盘上就再也查不到这次 run —— 这条用例同时钉住盘上的证据。
+func TestNormalizeSource(t *testing.T) {
+	cases := map[string]string{
+		"user":                                "user",
+		" USER ":                              "user",
+		"tool":                                "tool",
+		"web":                                 "web",
+		"model":                               "model",
+		"":                                    "model",
+		"refine":                              "refine",
+		"REFiNE":                              "refine",
+		"refine:":                             "refine",
+		"refine:run-20261107T101010-0a1b2c3d": "refine:run-20261107T101010-0a1b2c3d",
+		"Refine:run-a9":                       "refine:run-a9",
+		"web:https://example.com":             "model", // 只有 refine 允许带后缀
+		"model:whatever":                      "model",
+		"随便写的":                                "model",
+	}
+	for in, want := range cases {
+		if got := normalizeSource(in); got != want {
+			t.Fatalf("normalizeSource(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	// 落盘：provenance.json 里留下 refine:<run_id>（不是 model）。
+	s := newStore(t)
+	const src = "refine:run-20261107T101010-0a1b2c3d"
+	if r := s.Apply("global", TargetMemory, []Op{{Action: "add", Content: "回顾写的条目", Source: src}}); !r.Success {
+		t.Fatalf("写入失败: %+v", r)
+	}
+	dir := s.ScopeDir("global")
+	if got := loadProvenance(dir)[contentSum("回顾写的条目")].Source; got != src {
+		t.Fatalf("provenance 应原样保留 %q，实得 %q", src, got)
+	}
+	// refine 与 model 同级（都是模型产物）:渲染时不进「历史数据」段、不带来源标签。
+	if blk := s.Block("global"); strings.Contains(blk, "来源:"+src) || strings.Contains(blk, historyDataNotice) {
+		t.Fatalf("refine 出处的条目不该被当成外部历史数据:\n%s", blk)
+	}
+
+	// 兼容:老 provenance（只有 source/ts/sum，且 source 只会是旧闭集里的值）仍能读。
+	old := map[string]provEntry{
+		contentSum("回顾写的条目"): {Source: "model", TS: "2026-01-01T00:00:00Z", Sum: contentSum("回顾写的条目")},
+	}
+	b, err := json.Marshal(old)
+	if err != nil {
+		t.Fatalf("序列化老 provenance: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, provenanceFileName), b, 0o644); err != nil {
+		t.Fatalf("写老 provenance: %v", err)
+	}
+	if got := loadProvenance(dir)[contentSum("回顾写的条目")]; got.Source != "model" || got.TS != "2026-01-01T00:00:00Z" {
+		t.Fatalf("老 provenance 读不回来: %+v", got)
+	}
+}
+
 // ── 块渲染与会话冻结 ────────────────────────────────────────────────────────
 
 func TestBlockRenderShape(t *testing.T) {

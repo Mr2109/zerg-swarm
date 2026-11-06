@@ -86,14 +86,16 @@ func TestCLIHelpTwoState_UnknownCommandIsUsageError(t *testing.T) {
 			t.Errorf("`zerg %v` ⇒ stderr 首行应为「未知命令」，得到 %q", argv, helpFirstLine(errb))
 		}
 	}
-	// 乙·节点（首词是**真族名**）⇒ 首行**分家**（不再说「未知命令」）· 仍 rc=2 · 仍 stdout 0 字节。
+	// 乙·节点（首词是**真族名**）+ **打错的动作** ⇒ 首行**分家**（不再说「未知命令」）· 仍 rc=2 ·
+	//   仍 stdout 0 字节。★ T69（2026-11-06）：本格**只留打错动作**那一种 ——
+	//   `--help` **正好停在节点上**（`model --help` / `gap idea --help` / `wall --help`）已改判 rc=0，
+	//   见下面 `TestCLIHelpTwoState_NodeHelpIsOK`（✗ 删断言：改判不删，只是移到它真正的那一格）。
 	for _, argv := range [][]string{
-		{"model", "--help"},
 		{"model", "zz-无此动作-zz", "--help"},
 	} {
 		rc, out, errb := helpRun(t, argv...)
 		if rc != 2 {
-			t.Errorf("`zerg %v` ⇒ 节点 --help 仍应退 2，得到 %d · stderr=%q", argv, rc, errb)
+			t.Errorf("`zerg %v` ⇒ 节点下**不存在的动作** --help 仍应退 2，得到 %d · stderr=%q", argv, rc, errb)
 		}
 		if out != "" {
 			t.Errorf("`zerg %v` ⇒ 不许往 stdout 打任何东西，得到 %q", argv, out)
@@ -101,6 +103,45 @@ func TestCLIHelpTwoState_UnknownCommandIsUsageError(t *testing.T) {
 		if strings.HasPrefix(helpFirstLine(errb), "zerg: 未知命令") {
 			t.Errorf("`zerg %v` ⇒ 首词是真族名的节点，首行**不该**是「未知命令」（GAP-20260927-400）：%q",
 				argv, helpFirstLine(errb))
+		}
+	}
+}
+
+// TestCLIHelpTwoState_NodeHelpIsOK —— T69（2026-11-06）退码统一：**中间节点吃 `--help` 一律 rc=0**，
+// 且打出「可用动作清单 + 三条可照抄命令」（形状照改前 `gap idea --help` 那一段，✗ 新造格式）。
+//
+// 钉的三格（改前三种形态并存 = 病根：同一件事给了三种退码）：
+//
+//	① `zerg gap idea --help` —— 改前 rc=2 却照样吐动作清单；
+//	② `zerg wall --help`      —— 改前 rc=2 且**空输出**（最坏那格：既报错又什么都不给）；
+//	③ `zerg model --help`     —— 单字族名，与它上面的 `zerg model`（族页 rc=0）对齐；
+//
+// 面在 **stdout**（帮助不是错误），stderr 不再出现任何判词。
+func TestCLIHelpTwoState_NodeHelpIsOK(t *testing.T) {
+	for _, node := range []string{"gap idea", "wall", "model", "dev"} {
+		argv := append(strings.Split(node, " "), "--help")
+		rc, out, errb := helpRun(t, argv...)
+		if rc != 0 {
+			t.Errorf("`zerg %s --help` ⇒ 中间节点帮助应退 0，得到 %d · stderr=%q", node, rc, errb)
+		}
+		if !strings.Contains(out, "下可用动作") {
+			t.Errorf("`zerg %s --help` ⇒ stdout 要给**可用动作清单**，得到 %q", node, out)
+		}
+		if !strings.Contains(out, "可照抄（三条") {
+			t.Errorf("`zerg %s --help` ⇒ 要给「可照抄（三条…）」那段，得到 %q", node, out)
+		}
+		// 三条可照抄：逐行 `  · zerg …` —— 数得出来才叫「可照抄」，✗ 只写一句「看看 help」。
+		n := 0
+		for _, ln := range strings.Split(out, "\n") {
+			if strings.HasPrefix(ln, "  · zerg ") {
+				n++
+			}
+		}
+		if n != 3 {
+			t.Errorf("`zerg %s --help` ⇒ 可照抄命令要正好 3 条，得到 %d 条 · stdout=%q", node, n, out)
+		}
+		if strings.Contains(errb, "未知命令") || strings.Contains(errb, "族名/中间节点") {
+			t.Errorf("`zerg %s --help` ⇒ 帮助面不许在 stderr 留判词，得到 %q", node, errb)
 		}
 	}
 }
@@ -234,29 +275,30 @@ func TestCLIQ149_FamilyHelpHasExit(t *testing.T) {
 // TestCLIQ149_NegativeControl_TwoStatesAndPrecedenceUntouched —— 成对负控三条（`Q-149` 的边界）：
 //
 //	① `zerg <族> --help` 首行**分家**（GAP-20260927-400）：族名不是「真的未知命令」⇒ 首行不再说
-//	   「未知命令」，但**同一节点两态首行逐字相同**（`model` 与 `model --help` 同一句）· rc 仍 2；
+//	   「未知命令」；★ T69（2026-11-06）退码统一后 `--help` 停在节点上 ⇒ **rc=0 + 动作清单在 stdout**
+//	   （改前 rc=2；`model` 与 `model --help` 两态**各自**都退 0、都不说「未知命令」）；
 //	② **主题表先判**：`version` 既是族名又是主题名 ⇒ 主题面赢（`help version` 出的仍是专题）；
 //	③ 族名认不出 ⇒ 仍走「未知帮助主题」（退 2 · 不新增第三种错误形状）。
 func TestCLIQ149_NegativeControl_TwoStatesAndPrecedenceUntouched(t *testing.T) {
 	// ★ GAP-20260927-400：族名 `model` 的 `--help` 首行**分家**（换掉原来那条**测错的样本** ——
-	//   它把一条**真族名**绑死在「未知命令」上）。改后口径：rc 仍 2 · 首行**不再以「未知命令」起头** ·
-	//   且 `model` 与 `model --help` 两态首行**逐字相同**（同一句）。**真未知命令**那一格另补样本覆盖。
+	//   它把一条**真族名**绑死在「未知命令」上）。T69 起：rc=0（节点帮助）· 面在 stdout ·
+	//   「未知命令」那一格由 `frobnicate` 单独覆盖（真未知命令首行逐字仍冻）。
 	rcA, outA, errA := helpRun(t, "model")
-	rcB, _, errB := helpRun(t, "model", "--help")
-	// ★ 2026-11-05 契约变更：单字族名走**族路由** ⇒ `zerg model` 出族页 rc=0；
-	//   `--help` 仍走族页的「用法错」口径 rc=2（两态首行仍须逐字相同）。
-	if rcA != 0 || rcB != 2 {
-		t.Errorf("`zerg model`(rc=%d) 应 0（族路由）· `zerg model --help`(rc=%d) 应 2", rcA, rcB)
+	rcB, outB, errB := helpRun(t, "model", "--help")
+	// ★ 2026-11-05 契约变更：单字族名走**族路由** ⇒ `zerg model` 出族页 rc=0。
+	// ★ T69（2026-11-06）退码统一：`zerg model --help` 也归 **rc=0**（中间节点吃 `--help` 一律 0，
+	//   面在 stdout：动作清单 + 三条可照抄）—— 改前它退 2，与「族名不是错误」的族页口径自相矛盾。
+	if rcA != 0 || rcB != 0 {
+		t.Errorf("`zerg model`(rc=%d) 与 `zerg model --help`(rc=%d) 都应 0（族页 / 节点帮助）", rcA, rcB)
 	}
-	// ★ 2026-11-05 契约（本仓族路由定型）：裸族名 ⇒ 族页 rc=0；`<族> --help` ⇒ rc=2 且首行点名
-	//   「是族名/中间节点」，**不再**以「未知命令」起头（GAP-20260927-400 原判据）。
-	//   两态首行不再要求逐字相同（族页 vs 提示语是两条不同的面）；改判：两条都非空 + 各自口径正确。
+	// 两态都给**可用的面**（不是空、也不是「未知命令」）：族页在 stdout，节点帮助在 stdout。
 	_ = outA
-	if got := strings.TrimSpace(errB); got == "" {
-		t.Errorf("`zerg model --help` 必须给一行可读提示（不许空）")
+	if !strings.Contains(outB, "下可用动作") {
+		t.Errorf("`zerg model --help` 要给动作清单（stdout），得到 %q · stderr=%q", outB, errB)
 	}
-	if strings.HasPrefix(helpFirstLine(errA), "zerg: 未知命令") {
-		t.Errorf("`zerg model --help` 首行不该说「未知命令」（GAP-20260927-400），得到 %q", helpFirstLine(errA))
+	if strings.HasPrefix(helpFirstLine(errA), "zerg: 未知命令") || strings.HasPrefix(helpFirstLine(errB), "zerg: 未知命令") {
+		t.Errorf("族名两态都不该说「未知命令」（GAP-20260927-400），得到 %q / %q",
+			helpFirstLine(errA), helpFirstLine(errB))
 	}
 	// 另补一个**非族名**样本覆盖「未知命令」那一格（真未知命令首行逐字仍冻）。
 	rcN, _, errN := helpRun(t, "frobnicate", "--help")
@@ -411,5 +453,55 @@ func TestUnknownCommand_NearSuggest(t *testing.T) {
 	}
 	if strings.Contains(out+errb, "不知道") || strings.Contains(out+errb, "按说法搜") {
 		t.Errorf("正确命令 ⇒ ✗ 不许带任何未知命令指路（正确命令零变化），stderr=%q", errb)
+	}
+}
+
+// TestUnknownAction_PlanHint —— plan 族敲未知动作 ⇒ 同其余族给「按说法搜：zerg help --find <词」
+// （`task-小件`：plan 族此前只给「用法行 + 族.动作」列表、漏了指路格，与 gap/task/chat/egg/gate/
+// publish/code 不一致）。退码仍 2；只断言指路行在（✗ 不绑用法串/列表的逐字，那是本族自己的形状）。
+func TestUnknownAction_PlanHint(t *testing.T) {
+	const hint = "按说法搜：zerg help --find <词>"
+	rc, out, errb := helpRun(t, "plan", "zzz")
+	if rc != 2 {
+		t.Fatalf("敲未知动作 ⇒ 退 2（用法错），得到 %d", rc)
+	}
+	if out != "" {
+		t.Errorf("stdout 应零字节（指路走 stderr），得到 %q", out)
+	}
+	if !strings.Contains(errb, hint) {
+		t.Errorf("应给固定指路 %q，得到 %q", hint, errb)
+	}
+}
+
+// TestUnknownAction_SpellingAliasListToLs —— 常见整词误写 `list` ⇒ 建议**首条**必须命中
+// `<族> ls`（`CAND-20261106-17`）。
+//
+// 为什么单钉一格：`list`~`ls` 差 2 步、又不是前缀/漏字 ⇒ 编辑距离一律判「不近」，改前实测
+// `zerg task list` 只给 `没有找到相近的命令`（泛泛指路），而族里正有 `task ls` —— 这正是
+// 用户最常犯的那类记忆错（把 `ls` 记成 `list`）。别名表 `nearSpellingAlias` 命中给 score 0，
+// 与「精确」同档 ⇒ 必须排**首条**（✗ 排在后面等着被 3 条上限挤掉）。
+func TestUnknownAction_SpellingAliasListToLs(t *testing.T) {
+	for _, fam := range []string{"task", "gap"} {
+		want := "zerg " + fam + " ls"
+		rc, out, errb := helpRun(t, fam, "list")
+		if rc != 2 {
+			t.Errorf("`zerg %s list` ⇒ 退 2（用法错 · 候选只是指路），得到 %d", fam, rc)
+		}
+		if out != "" {
+			t.Errorf("`zerg %s list` ⇒ stdout 应零字节（候选走 stderr），得到 %q", fam, out)
+		}
+		if strings.Contains(errb, "没有找到相近的命令") {
+			t.Errorf("`zerg %s list` ⇒ ✗ 不许再落到「没有找到相近的命令」（族里有 %s）· stderr=%q", fam, want, errb)
+		}
+		if !strings.Contains(errb, "不知道 "+fam+" list；你是不是要：") {
+			t.Errorf("`zerg %s list` ⇒ 应给「不知道 %s list；你是不是要：」，得到 %q", fam, fam, errb)
+		}
+		cands := nearCandLines(errb)
+		if len(cands) == 0 {
+			t.Fatalf("`zerg %s list` ⇒ 候选不许为空（要 %s）· stderr=%q", fam, want, errb)
+		}
+		if cands[0] != want {
+			t.Errorf("`zerg %s list` ⇒ 首条候选必须是 %q，得到 %q（全表 %v）", fam, want, cands[0], cands)
+		}
 	}
 }

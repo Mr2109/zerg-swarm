@@ -256,6 +256,8 @@ func (r *chatREPL) sendTurn(text string) {
 		return
 	}
 	chatLastWrite(r.sid, r.err)
+	// ★ T61：REPL 也是「发一轮」的写面 ⇒ 同一条旁路采集（正文/rc 一字不变）。
+	chatSuggestSweep(r.sid, turn.MessageID, turn.reportContent())
 	if rc != exitOK {
 		fmt.Fprintf(r.err, "%s: 这一轮按下档收尾（rc=%d · interrupted=%t）—— 会话 %s 仍在\n",
 			progName, rc, turn.Interrupted, r.sid)

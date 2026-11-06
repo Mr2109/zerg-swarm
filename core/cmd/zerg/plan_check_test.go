@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -530,3 +531,80 @@ func TestPlanCheckRollbackAndPlaceholder(t *testing.T) {
 		})
 	}
 }
+
+// TestPlanCheckHelpMatchesRules —— 帮助条数 ⟷ 实现判项数**同源**（防再漂）。
+//
+// 三处对拍：
+//
+//	① 命令表里 `plan check` 的摘要（= `help --all` 那一行）逐项编号的**项数**；
+//	② `planCheckRules` 的格数（帮助正文由它渲染 ⇒ 两者必须逐字相等）；
+//	③ `planCheckFindings` 里 `add(号, …)` 实际用到的**号集**（现解源码取值，不比口头约定）。
+//
+// 旧病复现点：帮助写「十条」而斜杠只有 9 段、实现真判 13 条 —— 三处各说各话。本格任意一处
+// 单独改（帮助加一条 / 实现减一条 / 登记表漏一格）都当场红。
+func TestPlanCheckHelpMatchesRules(t *testing.T) {
+	var summary string
+	for _, c := range commands {
+		if strings.Join(c.path, " ") == "plan check" {
+			summary = c.summary
+			break
+		}
+	}
+	if summary == "" {
+		t.Fatal("命令表里找不到 `plan check` 的 summary")
+	}
+	if summary != planCheckSummary() {
+		t.Fatalf("命令表 summary 与 planCheckSummary() 不同源：\n表：%s\n算：%s", summary, planCheckSummary())
+	}
+
+	marks := []rune(planCheckMarks)
+	var got []int
+	for _, r := range summary {
+		for i, m := range marks {
+			if m == r {
+				got = append(got, i+1)
+				break
+			}
+		}
+	}
+	if len(got) != len(planCheckRules) {
+		t.Fatalf("帮助里的编号项数 = %d，登记格 = %d（✗ 各改各的）", len(got), len(planCheckRules))
+	}
+	for i, r := range planCheckRules {
+		if r.Num != i+1 {
+			t.Fatalf("第 %d 格登记号 = %d（要 1..N 连续）", i+1, r.Num)
+		}
+		if got[i] != r.Num {
+			t.Fatalf("帮助第 %d 项是 %s，登记格是检查%d（逐项错位）", i+1, planCheckMark(got[i]), r.Num)
+		}
+	}
+	if !strings.Contains(summary, planCheckCountText(len(planCheckRules))+"条") {
+		t.Errorf("帮助正文的条数词与格数不一致：%s", summary)
+	}
+
+	src, err := os.ReadFile("plan_check.go")
+	if err != nil {
+		t.Fatalf("读实现件失败：%v", err)
+	}
+	used := map[int]bool{}
+	for _, m := range planCheckAddRE.FindAllSubmatch(src, -1) {
+		n, err := strconv.Atoi(string(m[1]))
+		if err != nil {
+			t.Fatalf("判词号解析失败：%q", m[1])
+		}
+		used[n] = true
+	}
+	for _, r := range planCheckRules {
+		if !used[r.Num] {
+			t.Errorf("登记了检查%d（%s），实现里一个 add(%d, …) 都没有 ⇒ 帮助在编条目", r.Num, r.Text, r.Num)
+		}
+	}
+	for n := range used {
+		if n < 1 || n > len(planCheckRules) {
+			t.Errorf("实现里判了检查%d，登记表没有 ⇒ 帮助会少报", n)
+		}
+	}
+}
+
+// planCheckAddRE —— 解实现件里 `add(<检查号>, …)` 的号（同源判据的唯一取号口）。
+var planCheckAddRE = regexp.MustCompile(`\badd\((\d+),`)

@@ -89,8 +89,8 @@ func cmdtable_egg() []*command {
 		{
 			path:    []string{"egg", "doctor"},
 			kind:    "EggDoctor",
-			summary: "给卵做体检：看模型是否真的装好了（只读，逐项核对声明状态 / 进程状态 / 端口状态 / 显存占用 GTT / 上次装载时刻，不一致项逐条点名 · 退码 0 = 一致 / 1 = 不一致 / 8 = 查不了）",
-			usage:   "zerg egg doctor [--machine <机>] [--json <字段>]",
+			summary: "给卵做体检：看模型是否真的装好了（只读，逐项核对声明状态 / 进程状态 / 端口状态 / 显存占用 GTT / 上次装载时刻，不一致项逐条点名 · 每项给一条可照抄修正命令 · --emit-fix-plan 落计划件但**不执行** · 退码 0 = 一致 / 1 = 不一致 / 8 = 查不了）",
+			usage:   "zerg egg doctor [--machine <机>] [--json <字段>] [--emit-fix-plan <件>]",
 			arity:   "any",
 			args:    []string{"机器（`--machine`，可省：缺省体检全机群）"},
 			fields:  eggDoctorFields,

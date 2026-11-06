@@ -10,10 +10,18 @@ package main
 func cmdtable_script() []*command {
 	return []*command{
 		{
-			path:     []string{"script", "ls"},
-			kind:     "Script",
-			summary:  "本机脚本清单（scripts/ · deploy/ · gateway/ 下的脚本件逐件 + 公开标记表）",
-			usage:    "zerg script ls [--json <字段>]",
+			path:    []string{"script", "ls"},
+			kind:    "Script",
+			summary: "本机脚本清单（scripts/ · deploy/ · gateway/ 下的脚本件逐件 + 公开标记表）",
+			usage:   "zerg script ls [--grep <词>] [--limit <N>] [--json <字段>]",
+			args: []string{
+				"`--limit <n>`: 只回最后 n 条（缺省 20 · `0`=不分页 · 砍掉的条数会自报）",
+				"`--grep <词>`: 只保留逐行文本含该词的条（可与 --limit 叠 · 零命中 = 空结论退 0）",
+			},
+			examples: []string{
+				"zerg script ls --grep check-   # 只留**逐行文本**含 check- 的条（路径/类别/引用数任一段命中即留）",
+				"zerg script ls --limit 0   # 全量（缺省只列最后 20 条 · 保尾砍头 · 0 = 不分页）",
+			},
 			arity:    "none",
 			fields:   []string{"path", "public", "kind", "count_basis", "refs"},
 			endpoint: "",
@@ -27,8 +35,18 @@ func cmdtable_script() []*command {
 		{
 			path:    []string{"script", "inventory", "sync"},
 			kind:    "ScriptInventorySync",
-			summary: "把**仓外**台账（脚本现状清单）按现跑重算（D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 写面进审计）",
+			summary: "把**仓外**台账（脚本现状清单）按现跑重算（**重算台账，非运行同步** —— 不跑脚本、不碰件正文，只把台账的行面与两列按现跑重算 · D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2 · 写面进审计）",
 			usage:   "zerg script inventory sync [--docs-root <Zerg-内部文档 根>] [--dry-run | --yes] [--by <谁>] [--json <字段>]",
+			args: []string{
+				"`--docs-root <Zerg-内部文档 根>`: 去哪取文档面（缺省 = 本仓同级的 `Zerg-内部文档`；取不到 ⇒ 报错点名该给什么，✗ 不静默跳过）",
+				"`--dry-run`: 只出计划件、零副作用 —— 先看它要写什么，✗ 不动台账",
+				"`--yes`: 真写台账（D2 写面：缺它 ⇒ 退 2）—— 写前备份 + 写后读回，复查不过逐字节写回",
+				"`--by <谁>`: 审计行里记的署名（缺省 = 当前用户）",
+			},
+			examples: []string{
+				"zerg script inventory sync --dry-run   # 只看它要写什么（零副作用）",
+				"zerg script inventory sync --yes       # 真写台账（写前备份 + 写后读回）",
+			},
 			fields: []string{"result", "target", "rows_live", "rows_added", "rows_removed", "rows_unchanged",
 				"declared_line", "inventory_before_sha256", "inventory_after_sha256", "audit_path"},
 			danger:   &dangerSpec{dangerD2, "台账件", "把仓外台账的行面与两个 yes/no 列按现跑重算（可逆：写前备份 + 写后读回，复查不过逐字节写回）；**一条命令写**、**不许第二条写路径**", "设计-仓外台账写面-A3-b案-v1.0-20260923.md §二 · `A3` = `G-13`/`Q-002`", false, dangerScopeOutRepo},

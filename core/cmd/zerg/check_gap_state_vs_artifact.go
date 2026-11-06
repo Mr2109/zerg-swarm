@@ -91,6 +91,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -883,6 +884,182 @@ func gsaRowIsNew(row map[string]any, cutoff string) bool {
 	return false
 }
 
+// ── R7：solved_evidence 两新段（verify_cmd / verified_at · 证据「可复核」）───────
+//
+// 形状（` · ` 分隔 · 与 `cmd=`/`rc=`/`reading=` 同族，**不删旧三格**）：
+//
+//	现读 `zerg gap ls` ⇒ rc=0 ⇒ 411 条 · verify_cmd=zerg gap ls · verified_at=2026-11-06T21:03:27+08:00
+//
+// ★ `verify_cmd` —— 一条**可重跑**的校验命令：首词须是 `zerg`（或 `bin/zerg`），去前缀后
+//   token 序列须**解析到命令树**机器面 `core/cmd/zerg/testdata/cli-matrix.json`；**写面**动词
+//   （`gsaWriteVerbs` 闭集）必须带 `--dry-run`，只读面不受限。
+// ★ `verified_at` —— **填实**的 RFC3339（✗ 占位符）：✗ 未来（>2min 时钟斜）· ✗ 距今 > 30 天。
+// ★ 兼容：只有旧三格的**存量**行 ⇒ 只 WARN（迁移期 · 人读输出「待补 N 条」· 不进 rc）；新增 ⇒ 判红。
+// ★ 适用面：已解 ∧ R1 已齐 —— 证据本身缺三格的行由 R1 承接，R7 不重复点名。
+
+const gsaVerifiedMaxAge = 30 * 24 * time.Hour
+
+// R7 生效日 —— 本判据落地日（2026-11-06）：该日之前的 `found_at` / 号内日期 ⇒ **存量**（只 WARN 迁移期）。
+// ★ ✗ 沿用 R5 的 2026-09-27 分界 —— 那是「账迁移」分界，不是本规则的；照搬会把 1000+ 条
+//
+//	规则落地前写的旧三格行一步打成红（正是「不许把存量一步赶死」要挡的）。
+const (
+	gsaR7Cutoff    = "2026-11-06T00:00:00"
+	gsaR7NewIDDate = "20261106"
+)
+
+// gsaR7IsNew —— R7 分档：本规则生效后写入 ⇒ 新增（判红）；此前 ⇒ 存量（只 WARN）。
+func gsaR7IsNew(row map[string]any) bool {
+	found := gsaPyStr(gsaGetDef(row, "found_at", ""))
+	if found == "" || found >= gsaR7Cutoff {
+		return true
+	}
+	if m := gsaIDDateRe.FindStringSubmatch(gsaPyStr(gsaGetDef(row, "id", ""))); m != nil {
+		if (m[1] + m[2] + m[3]) >= gsaR7NewIDDate {
+			return true
+		}
+	}
+	return false
+}
+
+// gsaNowFn —— 现读时钟（自检/用例可冻结，保证 30 天窗口可复算）。
+var gsaNowFn = time.Now
+
+// gsaWriteVerbs —— 写面动词闭集（verify_cmd 命中任一词 ⇒ 必须带 --dry-run）。
+var gsaWriteVerbs = []string{
+	"write", "edit", "add", "rm", "mv", "cp", "set", "apply", "delete", "del",
+	"put", "push", "publish", "land", "commit", "sync", "repair", "fix", "migrate", "seal",
+}
+
+// gsaEvCell —— 从 solved_evidence 取 `<pre><值>` 段（`·` 分隔 · py strip）。
+func gsaEvCell(ev, pre string) (string, bool) {
+	for _, p := range strings.Split(ev, "·") {
+		p = pyStrip(p)
+		if strings.HasPrefix(p, pre) {
+			if v := pyStrip(p[len(pre):]); v != "" {
+				return v, true
+			}
+		}
+	}
+	return "", false
+}
+
+// gsaVerifyCmdOf —— verify_cmd 现读取值：evidence 段优先，其次行级同名列（真源存量列）。
+func gsaVerifyCmdOf(row map[string]any, ev string) (string, bool) {
+	if v, ok := gsaEvCell(ev, "verify_cmd="); ok {
+		return v, true
+	}
+	if v := pyStrip(gsaOrEmptyStr(gsaGetDef(row, "verify_cmd", ""))); v != "" {
+		return v, true
+	}
+	return "", false
+}
+
+// gsaVerifiedAtOf —— verified_at 现读取值：evidence 段优先，其次行级同名列。
+// ★ ✗ 用行级 `last_verified_at` 顶替 —— 那是 CLI 维护的「最后一眼」，不等于销案核账时刻。
+func gsaVerifiedAtOf(row map[string]any, ev string) (string, bool) {
+	if v, ok := gsaEvCell(ev, "verified_at="); ok {
+		return v, true
+	}
+	if v := pyStrip(gsaOrEmptyStr(gsaGetDef(row, "verified_at", ""))); v != "" {
+		return v, true
+	}
+	return "", false
+}
+
+func gsaHasDryRun(toks []string) bool {
+	for _, t := range toks {
+		if t == "--dry-run" || strings.HasPrefix(t, "--dry-run=") {
+			return true
+		}
+	}
+	return false
+}
+
+// gsaReadOnlyFace —— 只读面判定：带 --help/-h/--version 时命令只印帮助，不落盘（等价 --dry-run）。
+// ★ 存量里有 `verify_cmd=zerg fs write --help` 这类「点名只读面」写法，按写面判红是误伤。
+func gsaReadOnlyFace(toks []string) bool {
+	for _, t := range toks {
+		if t == "--help" || t == "-h" || t == "--version" {
+			return true
+		}
+	}
+	return false
+}
+
+// gsaVerifyCmdProblem —— 命令面违例；"" ⇒ 合格。tree 不可读（treeErr != nil）⇒ 只判形状/写面。
+func gsaVerifyCmdProblem(cmd string, tree [][]string, treeErr error) string {
+	c := strings.Trim(pyStrip(cmd), "`")
+	raw := cvrPySplit(cvrNormCmd(c))
+	if len(raw) == 0 {
+		return "verify_cmd 为空"
+	}
+	if cvrPyBasename(raw[0]) != "zerg" {
+		return "verify_cmd 首词不是 zerg（不可重跑面）：" + c
+	}
+	toks := raw[1:]
+	if len(toks) == 0 {
+		return "verify_cmd 只有 zerg 前缀（无可解析子命令）：" + c
+	}
+	for _, t := range toks {
+		if strings.HasPrefix(t, "-") {
+			continue
+		}
+		if cvrIn(t, gsaWriteVerbs) && !gsaHasDryRun(toks) && !gsaReadOnlyFace(toks) {
+			return "verify_cmd 是写面（" + t + "）却无 --dry-run：" + c
+		}
+	}
+	if treeErr != nil || tree == nil {
+		return ""
+	}
+	if !cvrResolves(toks, tree) {
+		return "verify_cmd 解析不到命令树：" + c
+	}
+	return ""
+}
+
+// gsaVerifiedAtProblem —— 时刻面违例；"" ⇒ 合格（RFC3339 实时刻 · 非未来 · 距今 ≤ 30 天）。
+func gsaVerifiedAtProblem(v string) string {
+	s := strings.Trim(pyStrip(v), "`")
+	ts, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return "verified_at 不是 RFC3339（填 2026-11-06T21:03:27+08:00 这类实时刻）：" + s
+	}
+	now := gsaNowFn()
+	if ts.After(now.Add(2 * time.Minute)) {
+		return "verified_at 在未来（时钟斜/占位）：" + s
+	}
+	if now.Sub(ts) > gsaVerifiedMaxAge {
+		return "verified_at 距今 > 30 天（重跑 verify_cmd 后重填）：" + s
+	}
+	return ""
+}
+
+// gsaCountRows —— 某规则下**去重行数**（一进一出行内多格违例 ⇒ 只算一条「待补」）。
+func gsaCountRows(rs []gsaRed, rule string) int {
+	seen := map[string]bool{}
+	n := 0
+	for _, r := range rs {
+		if r.rule != rule {
+			continue
+		}
+		id := ""
+		for _, kv := range r.read {
+			if kv.K == "id" {
+				id = gsaPyStr(kv.V)
+			}
+		}
+		if id != "" && seen[id] {
+			continue
+		}
+		if id != "" {
+			seen[id] = true
+		}
+		n++
+	}
+	return n
+}
+
 // ── 结果容器 ───────────────────────────────────────────────────────────────
 type gsaKV struct {
 	K string
@@ -900,6 +1077,23 @@ func gsaJudge(rows []map[string]any, repoRoot, cutoff string) (int, []gsaRed, []
 	reports := []gsaRed{}
 	stepTable := pyJoin(repoRoot, "scripts", "gates", "precommit-gates.sh")
 	top := gsaRepoTopLevel(repoRoot)
+	// R7 的命令树机器面：按需装载一次（缺件 ⇒ 只出「不可机检」报告，✗ 不判红）。
+	var r7Tree [][]string
+	var r7TreeErr error
+	r7Loaded := false
+	loadTree := func() ([][]string, error) {
+		if !r7Loaded {
+			r7Loaded = true
+			var p string
+			r7Tree, p, r7TreeErr = cvrLoadTree(repoRoot, "")
+			if r7TreeErr != nil {
+				reports = append(reports, gsaRed{"R7",
+					fmt.Sprintf("命令树机器面不可读（%s）⇒ verify_cmd 的「解析到命令树」面不可机检（本档只判存在/写面/时刻）", pyJoin(repoRoot, cvrMatrixRel)),
+					gsaObj{{"path", p}, {"err", r7TreeErr.Error()}}})
+			}
+		}
+		return r7Tree, r7TreeErr
+	}
 	for _, r := range rows {
 		rid := gsaPyStr(gsaGetDef(r, "id", "?"))
 		st := gsaPyStr(gsaGetDef(r, "state", ""))
@@ -986,6 +1180,40 @@ func gsaJudge(rows []map[string]any, repoRoot, cutoff string) (int, []gsaRed, []
 					} else {
 						reports = append(reports, gsaRed{"R6", what + "（存量 ⇒ 只报告）", read})
 					}
+				}
+			}
+		}
+		// R7（本单 ·「证据可复核」）：solved_evidence 两新段 —— verify_cmd / verified_at。
+		// 适用面：已解 ∧ R1 已齐（旧三格或结构化三段齐）；缺三格的行由 R1 承接，不重复点名。
+		if st == "已解" {
+			ev := gsaOrEmptyStr(gsaGetDef(r, "solved_evidence", ""))
+			if len(gsaEvidenceMissing(ev)) == 0 {
+				isNew := gsaR7IsNew(r)
+				tail := "（存量 ⇒ 只 WARN · 待补 · 不进 rc）"
+				if isNew {
+					tail = "（新增 ⇒ 判红）"
+				}
+				emit := func(what string, read gsaObj) {
+					if isNew {
+						reds = append(reds, gsaRed{"R7", what + tail, read})
+					} else {
+						reports = append(reports, gsaRed{"R7", what + tail, read})
+					}
+				}
+				tree, terr := loadTree()
+				if vcmd, ok := gsaVerifyCmdOf(r, ev); !ok {
+					emit(fmt.Sprintf("%s【已解】solved_evidence 缺 verify_cmd（一条可重跑、须解析到命令树的校验命令）", rid),
+						gsaObj{{"id", rid}, {"need", "verify_cmd"}})
+				} else if pb := gsaVerifyCmdProblem(vcmd, tree, terr); pb != "" {
+					emit(fmt.Sprintf("%s【已解】%s", rid, pb),
+						gsaObj{{"id", rid}, {"verify_cmd", vcmd}})
+				}
+				if vat, ok := gsaVerifiedAtOf(r, ev); !ok {
+					emit(fmt.Sprintf("%s【已解】solved_evidence 缺 verified_at（填实的 RFC3339 核账时刻）", rid),
+						gsaObj{{"id", rid}, {"need", "verified_at"}})
+				} else if pb := gsaVerifiedAtProblem(vat); pb != "" {
+					emit(fmt.Sprintf("%s【已解】%s", rid, pb),
+						gsaObj{{"id", rid}, {"verified_at", vat}})
 				}
 			}
 		}
@@ -1098,6 +1326,12 @@ func gsaItemsJSON(reds, reports []gsaRed) []any {
 	} else if hasRep("R6") {
 		r6 = "report"
 	}
+	r7 := "ok"
+	if hasR("R7") {
+		r7 = "red"
+	} else if hasRep("R7") {
+		r7 = "report"
+	}
 	st := func(b bool) string {
 		if b {
 			return "red"
@@ -1111,6 +1345,7 @@ func gsaItemsJSON(reds, reports []gsaRed) []any {
 		gsaObj{{"rule", "R4"}, {"state", "ok"}},
 		gsaObj{{"rule", "R5"}, {"state", r5}},
 		gsaObj{{"rule", "R6"}, {"state", r6}},
+		gsaObj{{"rule", "R7"}, {"state", r7}},
 	}
 }
 
@@ -1180,6 +1415,9 @@ func gsaListRules(stdout io.Writer, cutoff string) {
 		strings.Join(gsaClaimPrefixesTrimmed(), ", "))
 	fmt.Fprintf(stdout, "  R5 划界  : found_at >= %s ∨ 号内日期 >= %s ⇒ 新增（其余存量只报告 · 不进 rc）\n", cutoff, gsaNewIDDate)
 	fmt.Fprintln(stdout, "  R6 只报告: 注内计数断言写法约定 `计数断言[<量>]=<N>`；量 ∈ {账.总,账.仍缺,账.已解,件.<路径>.行,件.<路径>.含:<子串>}（✗不跑子进程）；比对不符 ⇒ 新增判红 / 存量只报告；量不在闭集 ⇒ 只报告不可机检")
+	fmt.Fprintln(stdout, "  R7 判红  : 已解且 R1 齐 ⇒ solved_evidence 必须带 verify_cmd（首词 zerg · 解析到命令树 · 写面带 --dry-run）+ verified_at（RFC3339 实时刻 · ✗未来 · 距今 ≤ 30 天）")
+	fmt.Fprintln(stdout, "  R7 兼容  : 只有旧三格的存量行 ⇒ 只 WARN（迁移期 · 人读输出「待补 N 条」· 不进 rc）；新增 ⇒ 判红并逐条点名")
+	fmt.Fprintf(stdout, "  R7 划界  : found_at >= %s ∨ 号内日期 >= %s ⇒ 新增（本规则生效日 · ✗ 沿用 R5 的账迁移分界）\n", gsaR7Cutoff, gsaR7NewIDDate)
 	fmt.Fprintln(stdout, "  退码     : 0 过 · 1 判红 · 2 不给结论")
 }
 
@@ -1233,6 +1471,13 @@ func gsaRunHuman(stdout io.Writer, rc int, fp1 string, ln1, nrows int, path, rep
 		r6lead = fmt.Sprintf("判红 %d 条", r6r)
 	}
 	fmt.Fprintf(stdout, "  R6  : %s｜注内计数断言（写法约定）：新增 %d 条（判红）· 存量只报告 %d 条\n", r6lead, r6r, r6p)
+	r7r := gsaCountRule(reds, "R7")
+	r7p := gsaCountRows(reports, "R7")
+	r7lead := "过"
+	if r7r > 0 {
+		r7lead = fmt.Sprintf("判红 %d 条", r7r)
+	}
+	fmt.Fprintf(stdout, "  R7  : %s｜solved_evidence 两新段（verify_cmd/verified_at）：新增 %d 条（判红）· 存量待补 %d 条（只 WARN · 迁移期）\n", r7lead, r7r, r7p)
 	for _, r := range reds {
 		fmt.Fprintf(stdout, "  ✗ [%s] %s\n", r.rule, r.what)
 	}
@@ -1373,6 +1618,12 @@ func gsaSelfTest(stdout io.Writer) int {
 	casef("证据缺退码 ⇒ ['退码']", gsaListOf(gsaEvidenceMissing("现读 scripts/gates/x.py 命中 12 处")), gsaL("退码"))
 	casef("空证据 ⇒ 三项全缺", gsaListOf(gsaEvidenceMissing("")), gsaL("命令", "退码", "读数"))
 
+	// ★ R7（本单）：solved_evidence 两新段。以下 R5 夹具一律补「旧三格 + 两新段」的**完整新形状**，
+	// 时刻取现读时钟（✗ 硬编码 ⇒ 30 天窗口会腐）。R1/R3 的「缺三格」夹具刻意不补（R7 不适用面）。
+	newSegs := func(ev string) string {
+		return ev + " · verify_cmd=zerg gap ls · verified_at=" + gsaNowFn().Format(time.RFC3339)
+	}
+
 	rows := []map[string]any{
 		{"id": "old", "state": "已解", "solved_evidence": "无", "found_at": "2026-09-20T00:00:00"},
 		{"id": "new", "state": "已解", "solved_evidence": "无", "found_at": "2026-09-28T00:00:00"},
@@ -1382,11 +1633,11 @@ func gsaSelfTest(stdout io.Writer) int {
 		gsaTuple{rc, gsaFoundList(reds), gsaFoundList(reports)},
 		gsaTuple{1, gsaL("2026-09-28T00:00:00"), gsaL("2026-09-20T00:00:00")})
 
-	rows3 := []map[string]any{{"id": "c", "state": "已解", "solved_evidence": "`zerg x` rc=0 5 条",
+	rows3 := []map[string]any{{"id": "c", "state": "已解", "solved_evidence": newSegs("`zerg x` rc=0 5 条"),
 		"found_at": "2026-09-28", "notes": []any{"仍缺：前提还在"}}}
 	rc, reds, _ = gsaJudge(rows3, "/nonexistent", gsaCutoffDef)
 	casef("R3 闭态 + 末条含「仍缺」⇒ rc=1", gsaTuple{rc, reds[0].rule}, gsaTuple{1, "R3"})
-	rows3b := []map[string]any{{"id": "c", "state": "已解", "solved_evidence": "`zerg x` rc=0 5 条",
+	rows3b := []map[string]any{{"id": "c", "state": "已解", "solved_evidence": newSegs("`zerg x` rc=0 5 条"),
 		"found_at": "2026-09-28", "notes": []any{"仍缺：前提还在"},
 		"notes_void": []any{map[string]any{"void": true, "n": 1}}}}
 	rc, reds, _ = gsaJudge(rows3b, "/nonexistent", gsaCutoffDef)
@@ -1427,8 +1678,8 @@ func gsaSelfTest(stdout io.Writer) int {
 		}
 	}
 	base := map[string]any{"state": "已解", "found_at": "2026-09-28T00:00:00", "id": "GAP-20260928-99"}
-	real := gsaCloneRow(base, "现读 `core/cmd/zerg/main.go` rc=0 12 条")
-	bogus := gsaCloneRow(base, "现读 `core/cmd/zerg/chat_tool_overview.go` rc=0 12 条")
+	real := gsaCloneRow(base, newSegs("现读 `core/cmd/zerg/main.go` rc=0 12 条"))
+	bogus := gsaCloneRow(base, newSegs("现读 `core/cmd/zerg/chat_tool_overview.go` rc=0 12 条"))
 
 	rc, reds, _ = gsaJudge([]map[string]any{real}, tmp, gsaCutoffDef)
 	casef("R5 正控：点名仓内真路径（新账）⇒ 绿 rc=0", gsaTuple{rc, gsaRedReprList(reds)}, gsaTuple{0, gsaList{}})
@@ -1444,13 +1695,13 @@ func gsaSelfTest(stdout io.Writer) int {
 	casef("R5 ② 反引号内不存在路径 ⇒ 红（rc=1 + 点名串）",
 		gsaTuple{rc, gsaRedRulesList(reds), strings.Contains(reds[0].what, "chat_tool_overview.go")},
 		gsaTuple{1, gsaL("R5"), true})
-	prose := gsaCloneRow(base, "散文=排查时提到 core/cmd/zerg/main.go（未加反引号）rc=0 12 条")
+	prose := gsaCloneRow(base, newSegs("散文=排查时提到 core/cmd/zerg/main.go（未加反引号）rc=0 12 条"))
 	prc, preds, _ := gsaJudge([]map[string]any{prose}, tmp, gsaCutoffDef)
 	casef("R5 ③ 散文提及真路径名（无反引号）⇒ 不判",
 		gsaTuple{prc, gsaRedRulesList(preds), gsaEvalPathTokensList(gsaOrEmptyStr(prose["solved_evidence"]), top)},
 		gsaTuple{0, gsaList{}, gsaList{}})
 	pfx := map[string]any{"state": "已解", "found_at": "2026-09-28T00:00:00", "id": "GAP-20260928-97",
-		"solved_evidence": "现跑 cmd=core/cmd/zerg/zzz_pfx_probe.go rc=0 12 条"}
+		"solved_evidence": newSegs("现跑 cmd=core/cmd/zerg/zzz_pfx_probe.go rc=0 12 条")}
 	prc, preds, _ = gsaJudge([]map[string]any{pfx}, tmp, gsaCutoffDef)
 	casef("R5 口径B：紧跟前缀 cmd= 的不存在路径 ⇒ 判（红）",
 		gsaTuple{prc, gsaRedRulesList(preds)}, gsaTuple{1, gsaL("R5")})
@@ -1462,7 +1713,7 @@ func gsaSelfTest(stdout io.Writer) int {
 	sort.Strings(keys)
 	var regRows []map[string]any
 	for _, k := range keys {
-		regRows = append(regRows, gsaCloneRow(base, gsaR5Regression[k][1]))
+		regRows = append(regRows, gsaCloneRow(base, newSegs(gsaR5Regression[k][1])))
 		for i := range regRows {
 			if len(regRows)-1 == i {
 				regRows[i]["id"] = gsaR5Regression[k][0]
@@ -1498,7 +1749,7 @@ func gsaSelfTest(stdout io.Writer) int {
 	idnew["found_at"] = "2026-09-20T00:00:00"
 	rc, reds, _ = gsaJudge([]map[string]any{idnew}, tmp, gsaCutoffDef)
 	casef("R5 新账按号内日期（>=2026-09-28）⇒ 判红", gsaTuple{rc, gsaRedRulesList(reds)}, gsaTuple{1, gsaL("R5")})
-	skip := gsaCloneRow(base, "见 `https://github.com/x/y.go` · `/etc/hosts` · `otherrepo/a/b.py` rc=0 12 条")
+	skip := gsaCloneRow(base, newSegs("见 `https://github.com/x/y.go` · `/etc/hosts` · `otherrepo/a/b.py` rc=0 12 条"))
 	rc, reds, reps = gsaJudge([]map[string]any{skip}, tmp, gsaCutoffDef)
 	casef("R5 URL/绝对/非仓内顶层 ⇒ 不判 rc=0", gsaTuple{rc, gsaRedReprList(reds)}, gsaTuple{0, gsaList{}})
 	casef("R5 抽串：`~/.zerg/x` 的后缀不被当独立仓内路径",

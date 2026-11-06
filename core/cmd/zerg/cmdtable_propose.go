@@ -10,10 +10,18 @@ package main
 func cmdtable_propose() []*command {
 	return []*command{
 		{
-			path:     []string{"propose", "ls"},
-			kind:     "Proposal",
-			summary:  "列提案清单：看提了什么（§3.2 propose 那条 · 与 `dev proposal list` 同一份清单的第二个入口）",
-			usage:    "zerg propose ls [--state 未决|已批准|已否决] [--json <字段>]",
+			path:    []string{"propose", "ls"},
+			kind:    "Proposal",
+			summary: "列提案清单：看提了什么（§3.2 propose 那条 · 与 `dev proposal list` 同一份清单的第二个入口）",
+			usage:   "zerg propose ls [--state 未决|已批准|已否决] [--grep <词>] [--limit <N>] [--json <字段>]",
+			args: []string{
+				"`--limit <n>`: 只回最后 n 条（缺省 20 · `0`=不分页 · 砍掉的条数会自报）",
+				"`--grep <词>`: 只保留逐行文本含该词的条（可与 --limit 叠 · 零命中 = 空结论退 0）",
+			},
+			examples: []string{
+				"zerg propose ls --grep 收窄口   # 只留**逐行文本**含「收窄口」的条 · 与 --state / --limit 可叠",
+				"zerg propose ls --limit 0   # 不分页，全量（缺省只列最后 20 条 · 保尾砍头）",
+			},
 			fields:   proposalFields,
 			endpoint: "",
 			run:      cmdProposeLs,

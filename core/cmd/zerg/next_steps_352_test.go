@@ -12,6 +12,7 @@ package main_test
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -102,4 +103,62 @@ func TestNextStepsEveryCommandTail(t *testing.T) {
 		}
 	}
 	t.Logf("覆盖 %d 条命令 · 现跑 %d 条不同的下一步命令", len(paths), len(ran))
+}
+
+// jobStartIDRe —— job id 的形状（`job-<yyyyMMdd>-<HHmmss>-<4 位十六进制>`；真源是 `cmdJobStart`）。
+var jobStartIDRe = regexp.MustCompile(`^job-\d{8}-\d{6}-[0-9a-f]{4}$`)
+
+// TestJobStartReceiptNextSteps —— `job start` 的回执末尾必须给**可照抄**的下一步，且印真 job id。
+//
+// 病根（2026-11-06 对话实测）：回执只有 `job 已提交 <id>（日志 …）` ⇒ 人拿到 id 后不知道
+// 怎么看结果 / 怎么查状态 / 怎么清。四格判据（缺任一条，这套「下一步」就是摆设）：
+//
+//	① 首行给出**真 id**（形状对，且不是 `<id>` 占位符）；
+//	② `下一步：` 段恰好 3 行，且**每行都含那个真 id**（照抄即用；占位符版本在这里死）；
+//	③ 看状态那条**真跑得通**（`job status --id <真 id>` 退 0 —— 不许只长得像命令）；
+//	④ 清理面如实：出现「暂无清理命令」，且**不出现**命令树里没有的 `job clean`。
+func TestJobStartReceiptNextSteps(t *testing.T) {
+	t.Setenv("ZERG_STATE_DIR", t.TempDir())
+	var so, se bytes.Buffer
+	if rc := zerg.RunForTest([]string{"job", "start", "--", "true"}, &so, &se); rc != 0 {
+		t.Fatalf("`job start -- true` 应退 0，得 %d（stderr=%q）", rc, se.String())
+	}
+	text := so.String()
+	first, _, _ := strings.Cut(text, "\n")
+	if !strings.HasPrefix(first, "job 已提交 ") {
+		t.Fatalf("回执首行应为提交结果，得 %q", first)
+	}
+	jobID, _, ok := strings.Cut(strings.TrimPrefix(first, "job 已提交 "), "（日志 ")
+	if !ok || !jobStartIDRe.MatchString(jobID) {
+		t.Fatalf("回执要给真 job id（形如 job-20260101-000000-abcd），得首行 %q", first)
+	}
+	steps := []string{}
+	for _, ln := range strings.Split(text, "\n")[1:] {
+		if strings.HasPrefix(ln, "下一步：") {
+			steps = append(steps, ln)
+		}
+	}
+	if len(steps) != 3 {
+		t.Fatalf("下一步应为 3 行（看状态 / 看结果 / 清理），得 %d：%q", len(steps), steps)
+	}
+	for i, s := range steps {
+		if !strings.Contains(s, jobID) {
+			t.Errorf("第 %d 行下一步没带真 job id %q：%q", i+1, jobID, s)
+		}
+	}
+	if !strings.Contains(steps[0], "job status --id") || !strings.Contains(steps[1], "job result --id") {
+		t.Errorf("前两行应分别是看状态 / 看结果：%q", steps[:2])
+	}
+	// ③ 那条命令真跑一遍（状态面 rc=0 的两种情形：未退出=运行中 · 已退出=rc.txt 读得到）。
+	var st, ste bytes.Buffer
+	if rc := zerg.RunForTest([]string{"job", "status", "--id", jobID}, &st, &ste); rc != 0 {
+		t.Errorf("下一步给的 `job status --id %s` 真跑退 %d（stderr=%q）", jobID, rc, ste.String())
+	}
+	// ④ 清理面：如实写「暂无」，不许编命令树里没有的名字。
+	if !strings.Contains(steps[2], "暂无清理命令") {
+		t.Errorf("清理那行应如实写「暂无清理命令」，得 %q", steps[2])
+	}
+	if strings.Contains(text, "job clean") {
+		t.Errorf("回执给了命令树里不存在的 `job clean`：%q", text)
+	}
 }

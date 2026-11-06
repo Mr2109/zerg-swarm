@@ -8,7 +8,7 @@
 //
 // 口径（照源件逐字，不自造）：
 //
-//	形态 `zerg ci green --run <记录件> [--decl <声明件>] [--json <字段>]`
+//	形态 `zerg ci green --run <check-runs 记录件> [--decl <声明件>] [--json <字段>]`
 //	     （**只读** · 不写盘 · 不改状态 · 不新开端点 · **不发任何网络请求** ——
 //	      只读本机盘上两份件：① check-run **记录件** ② 必需集合**声明件**）
 //	判据 归绿 = 声明集合**逐名**在记录里 `status=completed` 且 `conclusion=success`、且
@@ -49,6 +49,9 @@
 //
 // ★ 一处照实记的偏离：本命令**不**去 GitHub 取数（无网络面、无凭据面）⇒「记录件从哪来」这件事
 // 本命令**只管读**（`--run` 点名）；「谁去把记录件抓下来」**未落** ✗（照实登记在回执 §八）。
+// ★ 2026-11-06（池建议 CAND-20261106-11）：「从哪来」不许只写在注释里 —— 已写进 `--help` 的参数段
+// （`args`：`gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 取回 + jq 整形，带可照抄示例）。
+// 只指路、不代取：本命令仍零网络面，✗ 不因这条文案改动而变行为。
 package main
 
 import (
@@ -164,7 +167,7 @@ func ciGreenDeclPath(inv *invocation) string {
 	return filepath.Join(root, filepath.FromSlash(ciGreenDeclDefaultRel))
 }
 
-// cmdCiGreen —— `zerg ci green --run <记录件> [--decl <声明件>]`：归绿判据的**只读**一格。
+// cmdCiGreen —— `zerg ci green --run <check-runs 记录件> [--decl <声明件>]`：归绿判据的**只读**一格。
 func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 	// ── ① `K2` 甲档：给了 `--json` 而不给字段 ⇒ 退码取自退码表（`usage` = 2）+ stdout 0 字节 ──
 	if inv.jsonGiven {
@@ -191,7 +194,7 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 	// ── ③ 位置参数：**一格都不收**（`--run` / `--decl` 都是值旗标） ──
 	if len(inv.args) != 0 {
 		inv.setErr("usage", "no_positional", "本命令不收位置参数")
-		fmt.Fprintf(stderr, "%s: 用法：%s ci green --run <记录件> [--decl <声明件>] [--json <字段>]（现读给了 %d 个位置参数）\n",
+		fmt.Fprintf(stderr, "%s: 用法：%s ci green --run <check-runs 记录件> [--decl <声明件>] [--json <字段>]（现读给了 %d 个位置参数）\n",
 			progName, progName, len(inv.args))
 		return exitUsage
 	}
@@ -205,7 +208,7 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if len(runs) != 1 {
 		inv.setErr("usage", "need_one_run", "要恰好一件 check-run 记录件（--run）")
-		fmt.Fprintf(stderr, "%s: 用法：%s ci green --run <记录件> [--decl <声明件>] [--json <字段>]（现读给了 %d 件）\n",
+		fmt.Fprintf(stderr, "%s: 用法：%s ci green --run <check-runs 记录件> [--decl <声明件>] [--json <字段>]（现读给了 %d 件）\n",
 			progName, progName, len(runs))
 		fmt.Fprintf(stderr, "%s: 口径：记录件**要点名**（它是**人贴屏那张图**的机器替身）—— 不许拿本机 glob 猜\n", progName)
 		return exitUsage
@@ -218,7 +221,7 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "decl_path_unresolved", "仓根解析不到 ⇒ 默认声明件落点定不下来")
 		fmt.Fprintf(stderr, "%s: 仓根解析不到 ⇒ 默认声明件（%s）落点定不下来 ⇒ **不给结论**（退码 8 · 一行都不出）；"+
 			"要判请显式给 `--decl <声明件>`\n", progName, ciGreenDeclDefaultRel)
-		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>，然后 zerg ci green --run <记录件>\n")
+		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>，然后 zerg ci green --run <check-runs 记录件>\n")
 		return exitBlocked
 	}
 	var decl ciDecl
@@ -227,21 +230,21 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 声明件 %s 取不上来 —— %v ⇒ **不给结论**（退码 8 · 一行都不出）\n",
 			progName, declPath, err)
 		fmt.Fprintf(stderr, "%s: 口径：归绿的「必需集合」来自**声明件**；口径件不在 ⇒ 也不出结论（不猜、不假绿）\n", progName)
-		fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <记录件> --decl <声明件>\n")
+		fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <check-runs 记录件> --decl <声明件>\n")
 		return exitBlocked
 	}
 	if decl.ID != ciGreenDeclID {
 		inv.setErr("blocked", "decl_shape_unknown", "声明件的形状号认不得")
 		fmt.Fprintf(stderr, "%s: 声明件 %s 的形状号 %q 认不得（本版只认 %q）⇒ **不给结论**（退码 8 · 一行都不出）\n",
 			progName, declPath, decl.ID, ciGreenDeclID)
-		fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <记录件> --decl <声明件>\n")
+		fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <check-runs 记录件> --decl <声明件>\n")
 		return exitBlocked
 	}
 	if !ciGreenInSet(ciGreenSources, decl.Source) {
 		inv.setErr("blocked", "decl_source_unknown", "声明件的 source 不在闭集里")
 		fmt.Fprintf(stderr, "%s: 声明件 %s 的 `source` = %q **不在闭集** {%s} ⇒ **不给结论**（退码 8 · 一行都不出）\n",
 			progName, declPath, decl.Source, strings.Join(ciGreenSources, "|"))
-		fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <记录件> --decl <声明件>\n")
+		fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <check-runs 记录件> --decl <声明件>\n")
 		return exitBlocked
 	}
 	if len(decl.Checks) == 0 {
@@ -249,7 +252,7 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 声明件 %s 的 `checks` 是**空的** ⇒ **不给结论**（退码 8 · 一行都不出）\n", progName, declPath)
 		fmt.Fprintf(stderr, "%s: 理由：空集上「**全部** success」是**空洞的真**（配置没了 ⇒ 两边都空 ⇒ 全绿）—— "+
 			"那是最难发现的一类假绿（同门 `check-ci-package-parity.py` C3 的守卫口径）\n", progName)
-		fmt.Fprintf(stderr, "下一步：改正 <声明件> 的 `checks`（空集不许归绿），再 zerg ci green --run <记录件> --decl <声明件>\n")
+		fmt.Fprintf(stderr, "下一步：改正 <声明件> 的 `checks`（空集不许归绿），再 zerg ci green --run <check-runs 记录件> --decl <声明件>\n")
 		return exitBlocked
 	}
 	seen := map[string]bool{}
@@ -257,14 +260,14 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 		if strings.TrimSpace(name) == "" {
 			inv.setErr("blocked", "decl_name_blank", "声明集合里有名字是空的格")
 			fmt.Fprintf(stderr, "%s: 声明件 %s 的 `checks` 里有**空名字** ⇒ **不给结论**（退码 8 · 一行都不出）\n", progName, declPath)
-			fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <记录件> --decl <声明件>\n")
+			fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <check-runs 记录件> --decl <声明件>\n")
 			return exitBlocked
 		}
 		if seen[name] {
 			inv.setErr("blocked", "decl_name_dup", "声明集合里有重名")
 			fmt.Fprintf(stderr, "%s: 声明件 %s 的 `checks` 里 %q **出现两次** ⇒ 同名两条讲不出判的是哪一条 ⇒ "+
 				"**不给结论**（退码 8 · 一行都不出）\n", progName, declPath, name)
-			fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <记录件> --decl <声明件>\n")
+			fmt.Fprintf(stderr, "下一步：改正 <声明件> 里点名的那一格，再 zerg ci green --run <check-runs 记录件> --decl <声明件>\n")
 			return exitBlocked
 		}
 		seen[name] = true
@@ -278,14 +281,14 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 			progName, runPath, err)
 		fmt.Fprintf(stderr, "%s: 口径：记录件 = check-runs 面（每格 name/status/conclusion + 顶层 head_sha）—— "+
 			"形状认不出就**不猜**（人贴屏那张图也不是判据）\n", progName)
-		fmt.Fprintf(stderr, "下一步：重取一份记录件，再 zerg ci green --run <记录件>\n")
+		fmt.Fprintf(stderr, "下一步：用 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 重取 check-runs 记录件，再 zerg ci green --run <check-runs 记录件>\n")
 		return exitBlocked
 	}
 	if rec.ID != "" && rec.ID != ciGreenRecordID {
 		inv.setErr("blocked", "run_shape_unknown", "记录件的形状号认不得")
 		fmt.Fprintf(stderr, "%s: 记录件 %s 的形状号 %q 认不得（本版只认 %q）⇒ **不给结论**（退码 8 · 一行都不出）\n",
 			progName, runPath, rec.ID, ciGreenRecordID)
-		fmt.Fprintf(stderr, "下一步：重取一份记录件，再 zerg ci green --run <记录件>\n")
+		fmt.Fprintf(stderr, "下一步：用 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 重取 check-runs 记录件，再 zerg ci green --run <check-runs 记录件>\n")
 		return exitBlocked
 	}
 	if strings.TrimSpace(rec.HeadSHA) == "" {
@@ -293,14 +296,14 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 记录件 %s **没有 `head_sha`** ⇒ 这条读数没有身份 ⇒ **不给结论**（退码 8 · 一行都不出）\n",
 			progName, runPath)
 		fmt.Fprintf(stderr, "%s: 口径：判据栏逐字要求「读数带 `head_sha`」—— 没有身份的读数不是合规读数\n", progName)
-		fmt.Fprintf(stderr, "下一步：重取一份记录件，再 zerg ci green --run <记录件>\n")
+		fmt.Fprintf(stderr, "下一步：用 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 重取 check-runs 记录件，再 zerg ci green --run <check-runs 记录件>\n")
 		return exitBlocked
 	}
 	if len(rec.CheckRuns) == 0 {
 		inv.setErr("blocked", "run_checks_empty", "记录件里一条检查都没有")
 		fmt.Fprintf(stderr, "%s: 记录件 %s 里 `check_runs` 是**空的** ⇒ 讲不出任何一条检查的结论 ⇒ "+
 			"**不给结论**（退码 8 · 一行都不出）\n", progName, runPath)
-		fmt.Fprintf(stderr, "下一步：重取一份记录件，再 zerg ci green --run <记录件>\n")
+		fmt.Fprintf(stderr, "下一步：用 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 重取 check-runs 记录件，再 zerg ci green --run <check-runs 记录件>\n")
 		return exitBlocked
 	}
 	byName := map[string]ciCheckRun{}
@@ -310,14 +313,14 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 			inv.setErr("blocked", "run_name_blank", "记录件里有名字是空的格")
 			fmt.Fprintf(stderr, "%s: 记录件 %s 里有一格的 `name` 是**空的** ⇒ **不给结论**（退码 8 · 一行都不出）\n",
 				progName, runPath)
-			fmt.Fprintf(stderr, "下一步：重取一份记录件，再 zerg ci green --run <记录件>\n")
+			fmt.Fprintf(stderr, "下一步：用 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 重取 check-runs 记录件，再 zerg ci green --run <check-runs 记录件>\n")
 			return exitBlocked
 		}
 		if _, dup := byName[n]; dup {
 			inv.setErr("blocked", "run_name_dup", "记录件里同名检查出现两次")
 			fmt.Fprintf(stderr, "%s: 记录件 %s 里 %q **出现两次** ⇒ 同一趟里同名两条讲不出判的是哪一条 ⇒ "+
 				"**不给结论**（退码 8 · 一行都不出）\n", progName, runPath, n)
-			fmt.Fprintf(stderr, "下一步：重取一份记录件，再 zerg ci green --run <记录件>\n")
+			fmt.Fprintf(stderr, "下一步：用 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 重取 check-runs 记录件，再 zerg ci green --run <check-runs 记录件>\n")
 			return exitBlocked
 		}
 		byName[n] = r
@@ -395,7 +398,7 @@ func cmdCiGreen(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("blocked", "required_check_absent", "必需集合里有检查不在记录件里")
 		fmt.Fprintf(stderr, "%s: 有 %d 条必需检查**判不出** ⇒ **不给结论**（退码 8 · 一行都不出）——\n", progName, len(absent))
 		fmt.Fprintf(stderr, "%s: 理由：归绿要「**全部** `success`」，而「记录里没有它」**不是** success（宁可不给结论，不许给半张表）\n", progName)
-		fmt.Fprintf(stderr, "下一步：重取一份记录件，再 zerg ci green --run <记录件>\n")
+		fmt.Fprintf(stderr, "下一步：用 `gh api repos/<owner>/<repo>/commits/<sha>/check-runs` 重取 check-runs 记录件，再 zerg ci green --run <check-runs 记录件>\n")
 		return exitBlocked
 	}
 
