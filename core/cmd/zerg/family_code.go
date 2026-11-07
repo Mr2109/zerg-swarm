@@ -1226,6 +1226,17 @@ func codeShowWindowFixLines(inv *invocation, off, limit int, offGiven, limitGive
 // 真裁了（`--limit` 超硬上限、钳后仍未到件尾）⇒ `truncated=true` + 人面明报 `truncated=true total_lines=N`
 // （不静默截断；只取中间一段窗口不算裁，`total_lines` 已给足翻页信息）。
 func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel string, off, limit int, windowGiven, hitCap bool) int {
+	// ★ 2026-11-07：`~` 展开（与 `fs write` 的 fsToolResolveAllowedPath 同一做法）。
+	//   病灶：CLI 不经 shell，`~` 不会被 shell 展开 ⇒ `code show "~/x"` 把 `~` 当字面目录名，
+	//   报「件不在」（实测：同一件用绝对路径能读）。裸 `~` 也要展开成家目录，✗ 不许落到 `./~`。
+	if strings.HasPrefix(rel, "~") {
+		rel = strings.TrimPrefix(rel, "~")
+		rel = strings.TrimPrefix(rel, "/")
+		home, herr := os.UserHomeDir()
+		if herr == nil {
+			rel = filepath.Join(home, rel)
+		}
+	}
 	clean := filepath.Clean(filepath.FromSlash(rel))
 	// ★ 缺口 `GAP-20260928-103`（本枚 · 只读放行）：**绝对路径 = 显式指向仓外件**（与 `code find --path`
 	//   同一口径 `filepath.IsAbs`）⇒ **只读**放行（读该件 · 输出与仓内件同形）；相对路径一律按既有口径
