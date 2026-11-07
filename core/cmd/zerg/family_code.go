@@ -430,42 +430,40 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		return exitBlocked
 	}
 	base := root
+	// ★ 本枚（允许根单点）：`--path` 也走**同一个**解析函数（原来是本命令自己实现的一套：
+	//   `IsAbs` 放行 / `..` / `pathWithinDir` 三条判据）—— 与 `fs read`/`code show` 同判据、同判词、
+	//   同 `--allow-sibling-repo`。只读面同样保留遗留口径 `readOnlyExplicitAbs`（绝对路径 = 显式指一根）。
+	sibName, sibRoot, src := fsToolSibling(inv, stderr, root)
+	if src != exitOK {
+		return src
+	}
 	// ★ 缺口 `GAP-20260927-307`（第一半）：`--path` 指的**那一件**的形态（`dir` / `file`）——
 	//   在下面**同一处** `os.Stat(base)` 现算（✗ 不另造第二套判定）；不给 `--path` ⇒ 扫的是仓根（**目录**）。
 	pathKind := codeFindPathKindDir
 	if sub := strings.TrimSpace(inv.flagVal("--path")); sub != "" {
-		if filepath.IsAbs(sub) {
-			// 绝对路径 = **显式**指向另一根（例：文档仓）—— 不再与仓根拼接。
-			// 旧写法一律 `filepath.Join(root, sub)`：`Join` 把绝对段当**相对段**拼到仓根后面
-			// ⇒ 拼出来的路径当然不存在 ⇒ 报「--path 指的不是目录」这条**假阴**
-			// （`W-03` 现读：路径确是目录，判据要 rc=0）。
-			base = filepath.Clean(filepath.FromSlash(sub))
-		} else {
-			base = filepath.Join(root, filepath.FromSlash(sub))
-			// 出仓判据 = **路径段**（不是字符串前缀）：`…/模型类/Zerg` 正是
-			// `…/模型类/Zerg-内部文档/…` 的**字符串**前缀 ⇒ 旧写法把**仓外**目录当仓内放行。
-			// 仓外的根一律用绝对路径显式指（上面那一支）—— 不靠相对路径蒙混。
-			if !pathWithinDir(root, base) {
-				inv.setErr("usage", "path_outside_repo", "--path 出仓")
-				fmt.Fprintf(stderr, "%s: --path 出仓了（%s 不在 %s 下）⇒ 退码 2\n", progName, sub, root)
-				fmt.Fprintf(stderr, "下一步：仓外的根用**绝对路径**显式指（例：--path /abs/到/那个根）\n")
-				return exitUsage
-			}
+		abs, _, _, _, rrc := fsToolResolveAllowedPath(inv, stderr, root, sibName, sibRoot, sub,
+			fsResolveOpts{readOnlyExplicitAbs: true, face: "code find"})
+		if rrc != exitOK {
+			return rrc
 		}
-		// ★ `--path` 收**目录**与**常规件**（单件与目录在扫描面上是同一件事：
-		// `filepath.Walk` 对非目录根**恰好**调 walkFn 一次）—— 卡住的只是这一行守卫。
-		// 只放宽接受面：kind/detail/退码/用法串文本一律不动（kind 是闭集，见 check-error-kinds.py R3）。
-		st, serr := os.Stat(base)
-		if serr != nil || (!st.IsDir() && !st.Mode().IsRegular()) {
-			inv.setErr("usage", "path_not_dir", "--path 既不是件也不是目录")
-			fmt.Fprintf(stderr, "%s: --path 指的既不是件也不是目录：%s（路径不存在、或它不是件也不是目录 · 先 ls 确认路径名 · 退码 2）\n", progName, sub)
-			return exitUsage
-		}
-		// ★ 缺口 `GAP-20260927-307`（第一半）：`--path` 指的**那一件**是目录还是常规件 ——
-		//   从**同一真源**（本处 `st.IsDir()`）现算，落 `path_kind`（`dir` / `file`）。
-		if !st.IsDir() {
-			pathKind = codeFindPathKindFile
-		}
+		base = abs
+	} else if sibRoot != "" {
+		// 给了兄弟仓旗标却没给 `--path` ⇒ 扫的就是那棵兄弟树（与 `fs read <仓名>/…` 同口径）。
+		base = sibRoot
+	}
+	// ★ `--path` 收**目录**与**常规件**（单件与目录在扫描面上是同一件事：
+	// `filepath.Walk` 对非目录根**恰好**调 walkFn 一次）—— 卡住的只是这一行守卫。
+	// 只放宽接受面：kind/detail/退码/用法串文本一律不动（kind 是闭集，见 check-error-kinds.py R3）。
+	st, serr := os.Stat(base)
+	if serr != nil || (!st.IsDir() && !st.Mode().IsRegular()) {
+		inv.setErr("usage", "path_not_dir", "--path 既不是件也不是目录")
+		fmt.Fprintf(stderr, "%s: --path 指的既不是件也不是目录：%s（路径不存在、或它不是件也不是目录 · 先 ls 确认路径名 · 退码 2）\n", progName, base)
+		return exitUsage
+	}
+	// ★ 缺口 `GAP-20260927-307`（第一半）：`--path` 指的**那一件**是目录还是常规件 ——
+	//   从**同一真源**（本处 `st.IsDir()`）现算，落 `path_kind`（`dir` / `file`）。
+	if !st.IsDir() {
+		pathKind = codeFindPathKindFile
 	}
 	glob := strings.TrimSpace(inv.flagVal("--glob"))
 	// ★ 非法 `--glob` 模式**当场判住**（2026-09-28 · 本笔）：下面 walk 里那句
@@ -536,7 +534,7 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	// 全局布尔）过去被**静默吞** —— 同一个命令上因此并存两套命运（`--max` 会被点名退 2、
 	// `--all` 却一声不响），这正是缺口 `GAP-20260927-16`。现按 dispatch 那条「未知旗标 2」的
 	// **同一形状**归一：rc=2 + 逐字点名。判在扫之前 ⇒ 零副作用。
-	if bad := foreignFlag(inv, "--path", "--glob", "--pat", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout", "--offset", "--no-tests", "--verbose"); bad != "" {
+	if bad := foreignFlag(inv, "--path", "--glob", "--pat", "--full", "--limit", "--count", "--files-only", "--hidden", "--include-runtime", "--tracked", "--ignore-case", "--after", "--before", "--kind", "--timeout", "--offset", "--no-tests", "--verbose", "--allow-sibling-repo"); bad != "" {
 		fmt.Fprintf(stderr, "%s: 未知旗标 %q\n", progName, bad)
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		return exitUsage
@@ -1147,23 +1145,31 @@ func codeShowRun(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "下一步：cd <仓根> 再跑，或 export ZERG_REPO=<仓根>\n")
 		return exitBlocked
 	}
+	// ★ 本枚（允许根单点）：`--allow-sibling-repo` 与 `fs read`/`fs write` **同名同义同解析** ——
+	//   旗标闭集走 `fsToolSibling`，根的判定走 `fsToolResolveAllowedPath`（✗ 本族不再自己判一遍）。
+	//   不给旗标 ⇒ (`""`,`""`,exitOK) 且零输出 ⇒ 旧路径逐字不变。
+	sibName, sibRoot, src := fsToolSibling(inv, stderr, root)
+	if src != exitOK {
+		return src
+	}
+	sc := codeShowScope{root: root, sibName: sibName, sibRoot: sibRoot}
 	// ★ `--batch`（缺口 `GAP-20260927-233` · 2026-10-04）：一发取**多处** `件:行`（逗号分隔）。
 	if inv.hasFlag("--batch") {
 		if windowGiven {
 			return windowConflict("--batch 的每一项自带行号")
 		}
-		return cmdCodeShowBatch(inv, stdout, stderr, root, ctx)
+		return cmdCodeShowBatch(inv, stdout, stderr, sc, ctx)
 	}
 	target := strings.TrimSpace(inv.args[0])
 	// ★ 缺口 `GAP-20261001-59`（本枚 · P1）：**纯件名 = 整件读**（Hermes 侧 `read_file` 在 CLI 的正门）。
 	// 判据：目标里**没有冒号** ⇒ 整件读；有冒号仍走 `<件:行 | 件:起-止>`（既有两档一字不动）。
 	if !strings.Contains(target, ":") {
-		return codeShowWholeFile(inv, stdout, stderr, root, target, off, limit, windowGiven, hitCap)
+		return codeShowWholeFile(inv, stdout, stderr, sc, target, off, limit, windowGiven, hitCap)
 	}
 	if windowGiven {
 		return windowConflict("<件:行>/<件:起-止> 自带行号")
 	}
-	rows, header, rc := codeShowResolveOne(inv, stderr, root, target, ctx, inv.hasFlag("--ctx"))
+	rows, header, rc := codeShowResolveOne(inv, stderr, sc, target, ctx, inv.hasFlag("--ctx"))
 	if rc != exitOK {
 		return rc
 	}
@@ -1225,40 +1231,29 @@ func codeShowWindowFixLines(inv *invocation, off, limit int, offGiven, limitGive
 // 钳到 `codeShowFileRowCap` 硬上限）。不给旗标 ⇒ `off=1/limit=cap` ⇒ 与改前**逐字同一段**（兼容）。
 // 真裁了（`--limit` 超硬上限、钳后仍未到件尾）⇒ `truncated=true` + 人面明报 `truncated=true total_lines=N`
 // （不静默截断；只取中间一段窗口不算裁，`total_lines` 已给足翻页信息）。
-func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel string, off, limit int, windowGiven, hitCap bool) int {
-	// ★ 2026-11-07：`~` 展开（与 `fs write` 的 fsToolResolveAllowedPath 同一做法）。
-	//   病灶：CLI 不经 shell，`~` 不会被 shell 展开 ⇒ `code show "~/x"` 把 `~` 当字面目录名，
-	//   报「件不在」（实测：同一件用绝对路径能读）。裸 `~` 也要展开成家目录，✗ 不许落到 `./~`。
-	if strings.HasPrefix(rel, "~") {
-		rel = strings.TrimPrefix(rel, "~")
-		rel = strings.TrimPrefix(rel, "/")
-		home, herr := os.UserHomeDir()
-		if herr == nil {
-			rel = filepath.Join(home, rel)
-		}
+// codeShowScope —— `code show` 一趟解析出来的**根面**（主仓根 ＋ 兄弟仓正门）。
+//
+// ★ 只有这三个字段：`--allow-sibling-repo` 的闭集判定在 `fsToolSibling`、根的判定在
+// `fsToolResolveAllowedPath` —— 本结构**不承载第二套判据**（✗ 只做搬运）。
+type codeShowScope struct {
+	root, sibName, sibRoot string
+}
+
+func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, sc codeShowScope, rel string, off, limit int, windowGiven, hitCap bool) int {
+	// ★ 本枚（允许根单点）：路径一律交给 `fsToolResolveAllowedPath` 判（与 `fs read` 同一个函数 ·
+	//   同一套允许根 · `--allow-sibling-repo` 同一枚旗标）。原来这里自己写的 `~` 展开 / `..` 逃逸 /
+	//   `HasPrefix` 三条判据已删除 —— 那正是「允许根被实现三遍、各说一套」的病灶。
+	//   只读面保留遗留口径 `readOnlyExplicitAbs`（`GAP-20260928-103`：绝对路径 = 显式指向）。
+	abs, _, label, _, rrc := fsToolResolveAllowedPath(inv, stderr, sc.root, sc.sibName, sc.sibRoot, rel,
+		fsResolveOpts{readOnlyExplicitAbs: true, face: "code show"})
+	if rrc != exitOK {
+		return rrc
 	}
-	clean := filepath.Clean(filepath.FromSlash(rel))
-	// ★ 缺口 `GAP-20260928-103`（本枚 · 只读放行）：**绝对路径 = 显式指向仓外件**（与 `code find --path`
-	//   同一口径 `filepath.IsAbs`）⇒ **只读**放行（读该件 · 输出与仓内件同形）；相对路径一律按既有口径
-	//   （`..` 逃逸 / 出仓 ⇒ 退 2「件出仓了」）。✗ 不放行任何写面（本命令无写面）。
-	abs := clean
-	if !filepath.IsAbs(clean) {
-		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			inv.setErr("usage", "path_outside_repo", "件出仓")
-			fmt.Fprintf(stderr, "%s: 件出仓了（%s 不在 %s 下）⇒ 退码 2\n", progName, rel, root)
-			return exitUsage
-		}
-		abs = filepath.Join(root, clean)
-		if !strings.HasPrefix(abs, root) {
-			inv.setErr("usage", "path_outside_repo", "件出仓")
-			fmt.Fprintf(stderr, "%s: 件出仓了（%s 不在 %s 下）⇒ 退码 2\n", progName, rel, root)
-			return exitUsage
-		}
-	}
+	nrel := label
 	st, serr := os.Stat(abs)
 	if serr != nil {
 		inv.setErr("failed", "file_absent", "件不在")
-		fmt.Fprintf(stderr, "%s: 件不在：%s —— **这不是错，是「没有」**（退码 1）\n", progName, rel)
+		fmt.Fprintf(stderr, "%s: 件不在：%s —— **这不是错，是「没有」**（退码 1）\n", progName, label)
 		return exitFail
 	}
 	if st.IsDir() {
@@ -1283,7 +1278,6 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel stri
 	if len(lines) > 1 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
-	nrel := filepath.ToSlash(clean)
 	total := len(lines)
 	// ★ 行窗口（本枚）：`start` 1 起；不给旗标 ⇒ start=1 / limit=cap ⇒ 与改前**同一段**。
 	start := 1
@@ -1383,7 +1377,7 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, root, rel stri
 // 返回 `(rows, header, rc)`：`rc == exitOK` 时 `header` 是那行人面抬头
 // （`<件> 第 N 行（共 M 行 · 窗口 ±ctx）`）、`rows` 是邻域逐行；`rc != exitOK` 时已写好 stderr
 // 与 `inv.setErr`（退码族与单目标档**逐字同**：`1` 件不在 · `2` 用法错 · `8` 读不动/非文本）。
-func codeShowResolveOne(inv *invocation, stderr io.Writer, root, target string, ctx int, ctxGiven bool) ([]map[string]string, string, int) {
+func codeShowResolveOne(inv *invocation, stderr io.Writer, sc codeShowScope, target string, ctx int, ctxGiven bool) ([]map[string]string, string, int) {
 	colon := strings.LastIndex(target, ":")
 	if colon <= 0 || colon == len(target)-1 {
 		inv.setErr("usage", "bad_target", "目标不是 <件:行>")
@@ -1448,24 +1442,14 @@ func codeShowResolveOne(inv *invocation, stderr io.Writer, root, target string, 
 	if isRange && !ctxGiven {
 		ctx = 0
 	}
-	clean := filepath.Clean(filepath.FromSlash(rel))
-	// ★ 缺口 `GAP-20260928-103`（本枚 · 只读放行）：**绝对路径 = 显式指向仓外件**（与 `code find --path`
-	//   同一口径 `filepath.IsAbs`）⇒ **只读**放行（读该件 · 输出与仓内件同形）；相对路径一律按既有口径
-	//   （`..` 逃逸 / 出仓 ⇒ 退码 2「件出仓了」）。✗ 不放行任何写面（本命令无写面）。
-	abs := clean
-	if !filepath.IsAbs(clean) {
-		if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			inv.setErr("usage", "path_outside_repo", "件出仓")
-			fmt.Fprintf(stderr, "%s: 件出仓了（%s 不在 %s 下）⇒ 退码 2\n", progName, rel, root)
-			return nil, "", exitUsage
-		}
-		abs = filepath.Join(root, clean)
-		if !strings.HasPrefix(abs, root) {
-			inv.setErr("usage", "path_outside_repo", "件出仓")
-			fmt.Fprintf(stderr, "%s: 件出仓了（%s 不在 %s 下）⇒ 退码 2\n", progName, rel, root)
-			return nil, "", exitUsage
-		}
+	// ★ 本枚（允许根单点）：与 `codeShowWholeFile` **同一个**解析函数、同一套根、同一枚旗标
+	//   （原来这里自己写的 `..` 逃逸 / `HasPrefix(root)` 两条判据已删）。
+	abs, _, label, _, rrc := fsToolResolveAllowedPath(inv, stderr, sc.root, sc.sibName, sc.sibRoot, rel,
+		fsResolveOpts{readOnlyExplicitAbs: true, face: "code show"})
+	if rrc != exitOK {
+		return nil, "", rrc
 	}
+	nrel := label
 	st, serr := os.Stat(abs)
 	if serr != nil {
 		inv.setErr("failed", "file_absent", "件不在")
@@ -1518,7 +1502,6 @@ func codeShowResolveOne(inv *invocation, stderr io.Writer, root, target string, 
 	if hi > len(lines) {
 		hi = len(lines)
 	}
-	nrel := filepath.ToSlash(clean)
 	rows := make([]map[string]string, 0, hi-lo+1)
 	for i := lo; i <= hi; i++ {
 		mark := "no"
@@ -1562,7 +1545,7 @@ func codeShowResolveOne(inv *invocation, stderr io.Writer, root, target string, 
 //	· 任一项目失败 ⇒ **整发不给结论**（返回那一项的退码：`1` 件不在 · `2` 用法错 · `8` 读不动）——
 //	  不「部分成功假装成功」（与单目标档同一退码族）；
 //	· 输出**带 `path` 列**（多件必须能分辨是哪个件）+ `line/text/target`；`--json <字段>` 照旧投影。
-func cmdCodeShowBatch(inv *invocation, stdout, stderr io.Writer, root string, ctx int) int {
+func cmdCodeShowBatch(inv *invocation, stdout, stderr io.Writer, sc codeShowScope, ctx int) int {
 	raw := strings.TrimSpace(inv.flagVal("--batch"))
 	if raw == "" {
 		inv.setErr("usage", "bad_batch", "--batch 的值是空")
@@ -1586,7 +1569,7 @@ func cmdCodeShowBatch(inv *invocation, stdout, stderr io.Writer, root string, ct
 	var headers []string
 	for _, it := range items {
 		one := strings.TrimSpace(it)
-		rows, header, rc := codeShowResolveOne(inv, stderr, root, one, ctx, inv.hasFlag("--ctx"))
+		rows, header, rc := codeShowResolveOne(inv, stderr, sc, one, ctx, inv.hasFlag("--ctx"))
 		if rc != exitOK {
 			fmt.Fprintf(stderr, "%s: `--batch` 里这一项失败（%s）⇒ 整发不给结论（退码 %d）\n", progName, one, rc)
 			return rc

@@ -102,14 +102,14 @@ func TestVerifyGranular_FileLineThreeCells(t *testing.T) {
 	root := numRootWith(t, map[string]string{"core/x/y.go": "package x\n\nfunc A() {}\n\nfunc B() {}\n"}) // 5 行
 	ok := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckOKOut)}
 
-	// (a) 件不存在 ⇒ 判红（假引用；态归既有「引用了不存在的回执」那一格）
+	// (a) 件不存在 ⇒ 判红（**revise**：解析不到 = 写法不完整，✗ 不判 retract · 2026-11-08 改口径）
 	missing := "见 `core/x/nonexistent_gran.go:42` 的函数体。"
-	gotA := granCombined(missing, ok, root)
-	if len(gotA) != 1 || gotA[0].Verdict != VerdictRetract {
-		t.Fatalf("★ (a) 引用不存在的件 ⇒ 应判 1 条 retract，实际 %+v", gotA)
+	if r, ok := numericRefVerdictOf(t, missing, ok, root, "core/x/nonexistent_gran.go:42"); !ok || r.Verdict != VerdictRevise {
+		t.Fatalf("★ (a) 引用不存在的件 ⇒ 应判 1 条 revise，实际 %+v（ok=%v）", r, ok)
 	}
-	if !strings.Contains(gotA[0].Claim.ReceiptID, "nonexistent_gran.go:42") {
-		t.Fatalf("★ (a) 合成回执号应点名该引用：%+v", gotA[0].Claim)
+	// 负控：不进硬核（进了 = 仍会降级）。
+	if hard := granCombined(missing, ok, root); len(hard) != 0 {
+		t.Fatalf("★ (a) 解析不到不得进硬核，实际 %+v", hard)
 	}
 
 	// (b) 行号超界 ⇒ 判红（件在、行不在）
@@ -158,7 +158,7 @@ func TestVerifyGranular_FileLineThreeCells(t *testing.T) {
 	if !strings.Contains(res.Content, "send_back 1") {
 		t.Fatalf("★ e2e 终局说明应点名 send_back 1 条，实际 %q", res.Content)
 	}
-	t.Logf("(②) a=%s · b=%s · c=%s", gotA[0].Verdict, gotB[0].Verdict, gotC[0].Verdict)
+	t.Logf("(②) b=%s · c=%s", gotB[0].Verdict, gotC[0].Verdict)
 }
 
 // TestVerifyGranular_QuotedSpanBoundaries — 保守边界三格：远处的反引号 / 路径 / 命令都不判。

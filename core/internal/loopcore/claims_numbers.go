@@ -17,9 +17,13 @@
 //	   该命令本轮**没有回执**、或回执里判不出 rc ⇒ **不判**（「命令没跑过」归第一半，不在此重复判）。
 //
 //	② 硬 · `文件:行` —— 正文里形如 `<路径>:<数字>` 的引用（路径含 `/` 或带已知后缀
-//	   `.go/.md/.json/.yaml/.yml/.sh/.tsv`）：在 `root` 下读该件，
-//	   **不存在 / 不是普通件 / 行号超出文件总行数** ⇒
-//	   `Claim{ReceiptID: ClaimNonexistentPrefix + 引用串, Quote: 引用串}` ⇒ **retract**（假回执）。
+//	   `.go/.md/.json/.yaml/.yml/.sh/.tsv`）：在 `root` 下读该件，**分两档判**（本枚改口径）：
+//	     · **解析不到**（件不存在 / 不是普通件 / 裸文件名且无唯一匹配）⇒
+//	       `Claim{ReceiptID: "", Quote: 引用串, Hint: 下一步}` ⇒ **revise**（要求补引用，
+//	       ✗ **不判 retract**）。病灶：`egg_entries.go:116` 这种裸文件名+行号本来只是**写法不完整**，
+//	       旧口径判「假回执」⇒ 整段回答被降级（实测 chat_20261108_003003_88c0bd）。
+//	     · **路径在、行号超出总行数** ⇒ `Claim{ReceiptID: ClaimNonexistentPrefix + 引用串}` ⇒ **retract**
+//	       （件真在、那一行真没有 ⇒ 内容对不上，这才是假引用）。
 //	   ★ **只判「存在 ∧ 行号在范围内」**，✗ **不判「该行内容对不对」** —— 后者是语义判断（同一行常被
 //	   概括转述），判它会误杀，本批不做（留在语义核查那一层）。
 //
@@ -501,14 +505,16 @@ func judgeFileLineRef(hit fileRefHit, root string) (Claim, bool) {
 	full := filepath.Join(root, filepath.FromSlash(path))
 	info, statErr := os.Stat(full)
 	if statErr != nil || info.IsDir() {
-		return badRefClaim(hit), true // 件不存在（或不是普通件）⇒ 假引用
+		// ★ 本枚：**解析不到**只判 revise（写法不完整 ≠ 编造）—— 旧口径判 retract 会把
+		//   一条「裸文件名 + 行号」的引用读成假回执 ⇒ 整段回答降级（实测 88c0bd）。
+		return unresolvedRefClaim(hit), true
 	}
 	total, ok := lineCountOf(full)
 	if !ok {
 		return Claim{}, false // 读不了 ⇒ 判不出来就不猜
 	}
 	if lineNo > total {
-		return badRefClaim(hit), true // 行号超出总行数 ⇒ 也是假引用
+		return badRefClaim(hit), true // 件在、这一行真没有 ⇒ 内容对不上 = 假引用（retract）
 	}
 	return Claim{}, false
 }
@@ -537,7 +543,7 @@ func judgeFileLineRefWithBare(hit fileRefHit, root string, bare **bareFileResolv
 		return Claim{}, false // 多义 / 走查不全 ⇒ 不判（宁漏不误杀）
 	}
 	if full == "" {
-		return badRefClaim(hit), true // 仓里确实没有这一件 ⇒ 仍是假引用
+		return unresolvedRefClaim(hit), true // 仓里没有这一件 ⇒ 解析不到 ⇒ revise（✗ retract）
 	}
 	// ★ 传**绝对目录**：judgeFileLineRef 的 root 只用于 Join，若传相对目录会被按进程 CWD 解析
 	// （go test 的 CWD 是包目录），件就"不见了"——这本身也会造出假引用。
@@ -545,11 +551,31 @@ func judgeFileLineRefWithBare(hit fileRefHit, root string, bare **bareFileResolv
 }
 
 // badRefClaim — 「引用了不存在的东西」的主张：合成一个不可能存在的回执号 ⇒ `VerifyClaims` 判 retract。
+// ★ 只用于「**路径在、行号对不上**」那一档（内容对不上 = 真假引用）。
 func badRefClaim(hit fileRefHit) Claim {
 	return Claim{
 		Text:      hit.ctx,
 		ReceiptID: ClaimNonexistentPrefix + hit.ref,
 		Quote:     hit.ref,
+	}
+}
+
+// unresolvedRefClaim — 「**解析不到**这条引用」的主张 ⇒ `VerifyClaims` 判 **revise**（✗ 不判 retract）。
+//
+// 与 `badRefClaim` 的分界（本枚口径）：
+//
+//	· 解析不到（件不存在 / 不是普通件 / 裸文件名无唯一匹配）⇒ **revise** —— 这是**写法不完整**，
+//	  要求补全引用即可；判 retract 会让整段回答降级（实测 `egg_entries.go:116`）。
+//	· 路径在、行号超出总行数 ⇒ **retract** —— 件真在、那一行真没有 = 内容对不上。
+//
+// `ReceiptID` 留空 ⇒ 命中 `VerifyClaims` 的「缺引用」那一档；`Hint` 拼进 Reason
+// （B③：判词必须给**可照抄的下一步**，✗ 只说「缺引用」）。
+func unresolvedRefClaim(hit fileRefHit) Claim {
+	return Claim{
+		Text:  hit.ctx,
+		Quote: hit.ref,
+		Hint: "行引用解析不到（" + hit.ref + "）⇒ 先 `zerg code find <正则> --path <目录>` 定位真路径与行号，" +
+			"再按 `<仓内相对路径>:<行>` 重交（本条判 revise，✗ 不是假回执）",
 	}
 }
 

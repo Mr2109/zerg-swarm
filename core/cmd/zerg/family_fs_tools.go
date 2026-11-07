@@ -401,17 +401,36 @@ func fsAllowedSystemDenied(paths ...string) string {
 	return ""
 }
 
-// fsToolResolveAllowedPath —— **读/写共用**的件路径解析：把用户给的路径解析成
+// fsResolveOpts —— 解析函数的**档位**（只影响两条遗留口径，✗ 不改判据与判据顺序）。
+type fsResolveOpts struct {
+	// readOnlyExplicitAbs —— **只读面**的旧口径：绝对路径 = 调用方显式指向那一件
+	// （缺口 `GAP-20260928-103` · 判据件 `TestCodeShow_TildeAndAbsolutePathReadOnly` 钉着：
+	// `code show ~/x` / `code show /abs/x` 在允许根外也要能读）⇒ 不在允许根内也放行。
+	// ★ 系统目录闭集**照旧拒**（① 判在它之前）；写面**永不**开这一档（`fs write` 不传 ⇒ 逐字不变）。
+	readOnlyExplicitAbs bool
+	// face —— 判词示例行里的命令面（`fs read` / `fs write` / `code show` / `code find`）。
+	// ★ 只给人读，✗ 不参与任何判定。
+	face string
+}
+
+// fsToolResolveAllowedPath —— **四个命令族共用**的件路径解析：把用户给的路径解析成
 // (绝对路径, 机器面路径, 人面落点, 实际落点根, rc)。
 //
-// ★ 唯一的根判据入口（GAP-20261024-03 收尾）：`fs read` 与 `fs write` **都调这一个函数**，
-// 集合统统来自 `fsAllowedRoots`（仓根 ＋ 状态目录 ＋ 追加根 · 读面**不再**只认仓根一棵）。
-// 给 `--allow-sibling-repo` 时**口径逐字不变**（只开那一棵树 · 越界仍 2）—— 两个面同一条支。
+// ★ 唯一的根判据入口（GAP-20261024-03 收尾 + 本枚允许根单点）：`fs read` / `fs write` /
+// `code show`（含 `--batch`）/ `code find --path` **都调这一个函数**，集合统统来自
+// `fsAllowedRoots`（仓根 ＋ 状态目录 ＋ 追加根 · 读面**不再**只认仓根一棵）。
+// 给 `--allow-sibling-repo` 时**口径逐字不变**（只开那一棵树 · 越界仍 2）—— 四个面同一条支，
+// `code show` 族用的旗标与 `fs read` 同名同义同解析（✗ 不许另造第二套判据）。
 //
-// 判据顺序（三个面一条不落）：① 系统目录闭集先拒（读也不给例外）→ ② 允许根集合（未解析与
+// 判据顺序（各面一条不落）：① 系统目录闭集先拒（读也不给例外）→ ② 允许根集合（未解析与
 // 解析后两种形态**都要**在根内）→ ③ `..` 逃逸由落点判（出根即拒）。拒执判词同口径：
-// 「目标不在允许根内：<路径>（允许根: …）」。
-func fsToolResolveAllowedPath(inv *invocation, stderr io.Writer, root, sibName, sibRoot, raw string) (abs, rel, label, rootUsed string, rc int) {
+// 「目标不在允许根内：<路径>（允许根: …）」＋ **可照抄的下一行**（兄弟仓正门）。
+func fsToolResolveAllowedPath(inv *invocation, stderr io.Writer, root, sibName, sibRoot, raw string, opts ...fsResolveOpts) (abs, rel, label, rootUsed string, rc int) {
+	// 档位只有一格（可变参只为**不惊动**既有调用点：`fs read`/`fs write` 一行不改）。
+	o := fsResolveOpts{}
+	if len(opts) > 0 {
+		o = opts[0]
+	}
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		inv.setErr("usage", "path_required", "缺件路径")
@@ -435,6 +454,9 @@ func fsToolResolveAllowedPath(inv *invocation, stderr io.Writer, root, sibName, 
 		return a, r, fsToolLabel(sibName, r), sibRoot, exitOK
 	}
 	clean := filepath.Clean(filepath.FromSlash(s))
+	// ★ 判「调用方给的是不是**绝对路径**」必须看**输入**（不是 Join 之后的结果 —— 相对路径
+	//   `../Zerg-内部文档/x` 拼出来也是绝对路径，拿结果判会把整条 `..` 逃逸判据放掉）。
+	inputAbs := filepath.IsAbs(clean)
 	cand := clean
 	if !filepath.IsAbs(clean) {
 		cand = filepath.Clean(filepath.Join(root, clean))
@@ -479,14 +501,65 @@ func fsToolResolveAllowedPath(inv *invocation, stderr io.Writer, root, sibName, 
 		//（回读/回写都靠它 —— 相对形态离开了根就没有指代力）。
 		return cand, cand, cand, r, exitOK
 	}
+	// ③ 只读面的**遗留口径**（本枚收敛前 `code show` / `code find --path` 各自实现的那一条）：
+	//   绝对路径 = 显式指向那一件 ⇒ 只读放行（系统目录已在 ① 拒过；`..` 逃逸仍由落点判）。
+	//   ★ 写面（`fs write`）**不传** `readOnlyExplicitAbs` ⇒ 一个字节都不放行。
+	if o.readOnlyExplicitAbs && inputAbs {
+		return cand, filepath.ToSlash(cand), filepath.ToSlash(cand), "", exitOK
+	}
 	inv.setErr("usage", "path_outside_repo", "件不在允许根内")
 	fmt.Fprintf(stderr, "%s: 目标不在允许根内：%s（允许根: %s）⇒ 退码 2\n", progName, cand, fsAllowedRootsNote(root, "", roots))
 	if real != cand {
 		fmt.Fprintf(stderr, "  另：它的**解析后形态**是 %s —— 符号链接把落点带出了允许根（✗ 不跟链接出根）\n", real)
 	}
+	// ★ 判词改造（本枚 · B①）：不只报「不在允许根内」—— 点名旗标 + 给**一行可照抄**的真命令。
+	//   病灶：同一件事被实现三遍，`code show` 那一路连旗标都没有 ⇒ 调用方读完判词仍不知道下一步
+	//   （实测一轮 115 次调用、21 次失败后放弃）。
+	fmt.Fprintf(stderr, "下一步（照抄）：目标在**同级仓**里 ⇒ 加 `--allow-sibling-repo <仓名>`（只收仓名、✗ 不收路径；闭集：%s）\n",
+		strings.Join(fsToolSiblingRepos, " / "))
+	fmt.Fprintf(stderr, "  %s\n", fsResolveSiblingExample(o.face, root, cand))
 	fmt.Fprintf(stderr, "  追加根：`%s=<绝对路径>[%s<绝对路径>…]`（兼容旧名 `%s` · 只加不减 · 系统目录仍拒 · 默认集不缩）\n",
 		fsAllowedExtraRootsEnv, string(os.PathListSeparator), fsAllowedExtraRootsLegacyEnv)
 	return "", "", "", "", exitUsage
+}
+
+// fsResolveSiblingExample —— 拒执判词里那一行**可照抄**的兄弟仓命令（B① 的唯一产出点）。
+//
+// 落点真在某个兄弟仓的子树里（盘上路径段判得出）⇒ 直接把**兄弟仓内的那一截真相对路径**写进示例
+// （改 `<行>` 就能跑）；判不出 ⇒ 用 `<仓内相对路径>` 占位，仍照抄即可。
+// ★ 与解析口径逐字对齐：给了 `--allow-sibling-repo <仓名>` ⇒ 路径**相对兄弟仓根**（✗ 不带仓名前缀，
+//
+//	带了会拼成 `<兄弟仓>/<仓名>/…` 而「件不在」）；旗标本身**只收仓名**（✗ 不收路径）。
+func fsResolveSiblingExample(face, root, cand string) string {
+	name, inner := "", ""
+	for _, n := range fsToolSiblingRepos {
+		sr := filepath.Join(filepath.Dir(root), n)
+		if !pathWithinDir(sr, cand) {
+			continue
+		}
+		rl, err := filepath.Rel(sr, cand)
+		if err != nil {
+			continue
+		}
+		name, inner = n, filepath.ToSlash(rl)
+		if inner == "" {
+			inner = "."
+		}
+		break
+	}
+	if name == "" {
+		name, inner = fsToolSiblingRepos[0], "<仓内相对路径>"
+	}
+	switch face {
+	case "code show":
+		return fmt.Sprintf("%s code show %s:<行> --allow-sibling-repo %s", progName, inner, name)
+	case "code find":
+		return fmt.Sprintf("%s code find <正则> --path %s --allow-sibling-repo %s", progName, inner, name)
+	case "fs write":
+		return fmt.Sprintf("%s fs write %s --content <文本> --allow-sibling-repo %s", progName, inner, name)
+	default:
+		return fmt.Sprintf("%s fs read %s --allow-sibling-repo %s", progName, inner, name)
+	}
 }
 
 // fsToolSHA256 —— 整件 sha256（十六进制全长 · 审计与 `--json` 共用一处算法）。
@@ -556,7 +629,8 @@ func cmdFSRead(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	// ★ GAP-20261024-03 收尾：读面改走**写面那一个**解析函数（同一套允许根 · 系统目录与 `..` 照旧拒）。
-	abs, rel, label, base, rc := fsToolResolveAllowedPath(inv, stderr, root, sibName, sibRoot, inv.args[0])
+	abs, rel, label, base, rc := fsToolResolveAllowedPath(inv, stderr, root, sibName, sibRoot, inv.args[0],
+		fsResolveOpts{face: "fs read"})
 	if rc != exitOK {
 		return rc
 	}
@@ -1213,7 +1287,8 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ 与读面**同一个解析函数**（`fsToolResolveAllowedPath`）—— 根集合天然逐项相等。
 	// ★ 解析后的根恒取一次（`fsAllowedRealPath`）：`/tmp` 这类根本身就是符号链接
 	//（macOS `/tmp -> /private/tmp`），只拿未解析的 base 去比已解析的 parent 会误判。
-	abs, rel, label, base, rc := fsToolResolveAllowedPath(inv, stderr, root, sibName, sibRoot, inv.args[0])
+	abs, rel, label, base, rc := fsToolResolveAllowedPath(inv, stderr, root, sibName, sibRoot, inv.args[0],
+		fsResolveOpts{face: "fs write"})
 	if rc != exitOK {
 		return rc
 	}

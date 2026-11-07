@@ -394,5 +394,11 @@ func positionalArityGate(cmd *command, inv *invocation, stdout, stderr io.Writer
 			progName, strings.Join(quoted, " "), progName, strings.Join(cmd.path, " "), limit)
 	}
 	fmt.Fprintf(stderr, "See '%s %s --help'。\n", progName, strings.Join(cmd.path, " "))
+	// ★ 判词改造（本枚 · B②）：多余位置参数最常见的真因是**路径含空格被外壳切成两枚**
+	//   （实测 `<volume-path>` ⇒ `<volume-path>` + `项目/…`，同一轮对话连撞 4 次）。
+	//   只报「只收 n 个」= 调用方原地重试同一形状 ⇒ 这里给**可照抄的 argv 数组**。
+	fmt.Fprintf(stderr, "下一步：若某一枚本是**一个含空格的路径**（例 `<repo>-内部文档/README.md`）⇒ 它被外壳按空格切开了；改用 **argv 数组**（一枚路径 = 一个元素，✗ 不交给 shell 再分词）：\n")
+	fmt.Fprintf(stderr, "  照抄：[\"%s\", \"%s\", \"<repo>-内部文档/README.md\"]\n",
+		progName, strings.Join(cmd.path, "\", \""))
 	return exitUsage, true
 }

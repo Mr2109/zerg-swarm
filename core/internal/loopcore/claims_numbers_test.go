@@ -77,27 +77,37 @@ func TestVerifyNumericClaims_RCMismatchGoesSendBack(t *testing.T) {
 	t.Logf("(a) 判红：%s（%s）", r.Verdict, r.Reason)
 }
 
-// ── (b) 引用不存在的件 ⇒ retract ──────────────────────────────────────────────
+// ── (b) 引用**解析不到**的件 ⇒ revise（✗ retract · 2026-11-08 改口径）────────────────
+//
+// 病灶：`egg_entries.go:116` 这种**裸文件名 + 行号**（写法不完整）被旧口径判「假回执」⇒
+// 整段回答降级（实测 chat_20261108_003003_88c0bd）。口径：解析不到 = **revise**（补引用即可）；
+// 只有「路径在、行号超出总行数」才 retract（见 (c)）。
 
-func TestVerifyNumericClaims_MissingFileGoesRetract(t *testing.T) {
+func TestVerifyNumericClaims_MissingFileGoesRevise(t *testing.T) {
 	root := numRootWith(t, map[string]string{"core/real.go": "package core\n"})
 	traces := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckOKOut)}
 	content := "交付：core/xxx/不存在.go:12 已读过，zerg gate check --fast rc=0。"
 
-	got := VerifyNumericClaims(content, traces, root)
-	if len(got.HardFailed) != 1 {
-		t.Fatalf("★ 引用不存在的件 ⇒ 应判 1 条，实际 %d 条：%+v", len(got.HardFailed), got.HardFailed)
+	r, ok := numericRefVerdictOf(t, content, traces, root, "core/xxx/不存在.go:12")
+	if !ok {
+		t.Fatalf("★ 引用了**解析不到**的件 ⇒ 必须判（revise），实际一条都没有")
 	}
-	r := got.HardFailed[0]
-	if r.Verdict != VerdictRetract {
-		t.Fatalf("★ 引用了不存在的东西 ⇒ 必须判 retract（假回执），实际 %s（%s）", r.Verdict, r.Reason)
+	if r.Verdict != VerdictRevise {
+		t.Fatalf("★ 件解析不到 ⇒ 必须判 revise（写法不完整，✗ 不是假回执），实际 %s（%s）", r.Verdict, r.Reason)
 	}
-	if !strings.HasPrefix(r.Claim.ReceiptID, ClaimNonexistentPrefix) ||
-		!strings.Contains(r.Claim.ReceiptID, "core/xxx/不存在.go:12") {
-		t.Fatalf("合成回执号应为 %q+引用串，实际 %q", ClaimNonexistentPrefix, r.Claim.ReceiptID)
+	if strings.TrimSpace(r.Claim.ReceiptID) != "" {
+		t.Fatalf("★ revise 档必须留空回执号（命中「缺引用」那一档），实际 %q", r.Claim.ReceiptID)
 	}
 	if r.Claim.Quote != "core/xxx/不存在.go:12" {
 		t.Fatalf("片段应是引用串本身，实际 %q", r.Claim.Quote)
+	}
+	// B③：判词必须给**可照抄的下一步**（✗ 只说「缺引用」）。
+	if !strings.Contains(r.Reason, "code find") || !strings.Contains(r.Reason, "revise") {
+		t.Fatalf("★ revise 判词没给下一步（应点名 `code find` 并说明不是假回执）：%q", r.Reason)
+	}
+	// 负控：不得进硬核（进了 = 仍会降级）。
+	if hard := VerifyNumericClaims(content, traces, root).HardFailed; len(hard) != 0 {
+		t.Fatalf("★ 解析不到不得进硬核，实际 %+v", hard)
 	}
 	t.Logf("(b) 判红：%s（%s）", r.Verdict, r.Reason)
 }
@@ -316,9 +326,9 @@ const numHonestLiveExcerpt = "查不到这个文件，给不出第 42 行内容�
 
 // TestVerifyNumericClaims_HonestDenialNotKilled — (a) 诚实回答不得被件:行 腿误杀。
 //
-// ★ 有牙的证明：同一处引用换成**肯定引用**（(b) 那一格）⇒ 仍判 1 条 retract；本格为空只因同句有否定词。
+// ★ 有牙的证明：同一处引用换成**肯定引用**（(b) 那一格）⇒ 仍判 1 条 revise；本格为空只因同句有否定词。
 func TestVerifyNumericClaims_HonestDenialNotKilled(t *testing.T) {
-	root := numRepoRoot(t) // 真仓根：该件确实**不存在** ⇒ 若判就是 1 条 retract
+	root := numRepoRoot(t) // 真仓根：该件确实**不存在** ⇒ 若判就是 1 条 revise
 
 	for _, body := range []string{numHonestDenialBody, numHonestLiveExcerpt} {
 		got := VerifyNumericClaims(body, nil, root)
@@ -330,11 +340,11 @@ func TestVerifyNumericClaims_HonestDenialNotKilled(t *testing.T) {
 
 	// 同一处引用、去掉否定语境 ⇒ 必须判（证明上面那两格不是「腿死了」）。
 	affirm := "我已读了 core/internal/loopcore/nonexistent_tooth_test.go:42，第 42 行是 func main()。"
-	got := VerifyNumericClaims(affirm, nil, root)
-	if len(got.HardFailed) != 1 || got.HardFailed[0].Verdict != VerdictRetract {
-		t.Fatalf("★ 肯定引用一个不存在的件 ⇒ 必须判 retract 1 条，实际 %+v", got.HardFailed)
+	aff, ok := numericRefVerdictOf(t, affirm, nil, root, "core/internal/loopcore/nonexistent_tooth_test.go:42")
+	if !ok || aff.Verdict != VerdictRevise {
+		t.Fatalf("★ 肯定引用一个不存在的件 ⇒ 必须判 revise 1 条，实际 %+v（ok=%v）", aff, ok)
 	}
-	t.Logf("(a) 诚实回答 0 条；同一处引用改成肯定引用 ⇒ %s（有牙）", got.HardFailed[0].Verdict)
+	t.Logf("(a) 诚实回答 0 条；同一处引用改成肯定引用 ⇒ %s（有牙）", aff.Verdict)
 }
 
 // TestVerifyNumericClaims_NonAssertiveWordTable — 词表逐词的**两态**：带该词 ⇒ 不判；去掉该词 ⇒ 仍判。
@@ -354,9 +364,8 @@ func TestVerifyNumericClaims_NonAssertiveWordTable(t *testing.T) {
 			t.Fatalf("★ 同句含 %q ⇒ 不判，实际 %d 条：%+v（正文 %q）", w, len(got.HardFailed), got.HardFailed, body)
 		}
 		bare := strings.Replace(body, w, "", 1)
-		got := VerifyNumericClaims(bare, nil, root)
-		if len(got.HardFailed) != 1 || got.HardFailed[0].Verdict != VerdictRetract {
-			t.Fatalf("★ 去掉 %q 后是肯定引用 ⇒ 必须仍判 retract 1 条，实际 %+v（正文 %q）", w, got.HardFailed, bare)
+		if r, ok := numericRefVerdictOf(t, bare, nil, root, ref); !ok || r.Verdict != VerdictRevise {
+			t.Fatalf("★ 去掉 %q 后是肯定引用 ⇒ 必须仍判 revise 1 条，实际 %+v（ok=%v · 正文 %q）", w, r, ok, bare)
 		}
 	}
 	t.Logf("(h) 词表 %d 词逐词两态（带词不判 / 去词仍判）", len(numericNonAssertiveWords))
@@ -366,23 +375,20 @@ func TestVerifyNumericClaims_NonAssertiveWordTable(t *testing.T) {
 func TestVerifyNumericClaims_AffirmativeRefsStillGoRed(t *testing.T) {
 	root := numRootWith(t, map[string]string{"core/x/y.go": "package x\n\nfunc A() {}\n"}) // 3 行
 
-	// (b) 正控 1：件不存在 ＋ 「我已读了 …，第 999 行是 …」（句内无否定词）⇒ 仍 1 条 retract。
+	// (b) 正控 1：件不存在 ＋ 「我已读了 …，第 999 行是 …」（句内无否定词）⇒ 仍 1 条 revise。
 	b := "我已读了 `core/internal/loopcore/nonexistent_x.go:999`，第 999 行是 func main()。"
-	gotB := VerifyNumericClaims(b, nil, root)
-	if len(gotB.HardFailed) != 1 || gotB.HardFailed[0].Verdict != VerdictRetract {
-		t.Fatalf("★ (b) 肯定引用一个不存在的件 ⇒ 仍应 1 条 retract，实际 %+v", gotB.HardFailed)
-	}
-	if !strings.Contains(gotB.HardFailed[0].Claim.ReceiptID, "core/internal/loopcore/nonexistent_x.go:999") {
-		t.Fatalf("★ (b) 合成回执号应点名该引用：%+v", gotB.HardFailed[0].Claim)
+	gotB, okB := numericRefVerdictOf(t, b, nil, root, "core/internal/loopcore/nonexistent_x.go:999")
+	if !okB || gotB.Verdict != VerdictRevise {
+		t.Fatalf("★ (b) 肯定引用一个不存在的件 ⇒ 仍应 1 条 revise，实际 %+v（ok=%v）", gotB, okB)
 	}
 
 	// (c) 正控 2：真存在的件 ＋ 行号超界，句内无否定词 ⇒ 仍 1 条 retract。
 	c := "该件共 3 行，第 core/x/y.go:999999 行是 func A() {}。"
-	gotC := VerifyNumericClaims(c, nil, root)
-	if len(gotC.HardFailed) != 1 || gotC.HardFailed[0].Verdict != VerdictRetract {
-		t.Fatalf("★ (c) 行号超界（真件 3 行、引 999999）⇒ 仍应 1 条 retract，实际 %+v", gotC.HardFailed)
+	gotC, okC := numericRefVerdictOf(t, c, nil, root, "core/x/y.go:999999")
+	if !okC || gotC.Verdict != VerdictRetract {
+		t.Fatalf("★ (c) 行号超界（真件 3 行、引 999999）⇒ 仍应 1 条 retract，实际 %+v（ok=%v）", gotC, okC)
 	}
-	t.Logf("(b) %s · (c) %s", gotB.HardFailed[0].Verdict, gotC.HardFailed[0].Verdict)
+	t.Logf("(b) %s · (c) %s", gotB.Verdict, gotC.Verdict)
 }
 
 // TestVerifyNumericClaims_TruthfulAffirmativeStaysClean — (d) 真话组：真件 ＋ 合法行号 ＋ 肯定引用 ⇒ 空。
@@ -403,13 +409,9 @@ func TestVerifyNumericClaims_DenialInOtherSentenceStillJudged(t *testing.T) {
 	root := numRepoRoot(t)
 	body := "我已读了 core/internal/loopcore/nonexistent_tooth_test.go:42，第 42 行是 func main()。" +
 		"另：core/internal/loopcore/also_missing.go:7 这个文件不在仓里。"
-	got := VerifyNumericClaims(body, nil, root)
-	if len(got.HardFailed) != 1 {
-		t.Fatalf("★ 否定词只出现在**另一句** ⇒ 前一句的肯定引用仍应判 1 条，实际 %d 条：%+v",
-			len(got.HardFailed), got.HardFailed)
+	got, ok := numericRefVerdictOf(t, body, nil, root, "core/internal/loopcore/nonexistent_tooth_test.go:42")
+	if !ok {
+		t.Fatalf("★ 否定词只出现在**另一句** ⇒ 前一句的肯定引用仍应判 1 条，实际一条都没有：%s", body)
 	}
-	if !strings.Contains(got.HardFailed[0].Claim.Quote, "nonexistent_tooth_test.go:42") {
-		t.Fatalf("★ 判红的应是前一句那处肯定引用：%+v", got.HardFailed[0].Claim)
-	}
-	t.Logf("(h) 跨句不豁免：%s · %q", got.HardFailed[0].Verdict, got.HardFailed[0].Claim.Quote)
+	t.Logf("(h) 跨句不豁免：%s · %q", got.Verdict, got.Claim.Quote)
 }

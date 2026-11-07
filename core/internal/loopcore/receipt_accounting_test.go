@@ -101,10 +101,9 @@ func TestNumericFileRef_BareFileNameResolves(t *testing.T) {
 	if len(got.HardFailed) != 1 || got.HardFailed[0].Verdict != VerdictRetract {
 		t.Fatalf("★ 行号超界仍须判 retract，实际 %+v", got.HardFailed)
 	}
-	// 仓里压根没有这一件 ⇒ 仍判 retract
-	got = VerifyNumericClaims("结论：`无此件.go:1` 已读。", traces, root)
-	if len(got.HardFailed) != 1 || got.HardFailed[0].Verdict != VerdictRetract {
-		t.Fatalf("★ 件确实不存在仍须判 retract，实际 %+v", got.HardFailed)
+	// 仓里压根没有这一件 ⇒ **revise**（解析不到 · ✗ retract · 2026-11-08 改口径）；也不进硬核。
+	if r, ok := numericRefVerdictOf(t, "结论：`无此件.go:1` 已读。", traces, root, "无此件.go:1"); !ok || r.Verdict != VerdictRevise {
+		t.Fatalf("★ 件确实不存在 ⇒ 判 revise（解析不到），实际 %+v（ok=%v）", r, ok)
 	}
 }
 

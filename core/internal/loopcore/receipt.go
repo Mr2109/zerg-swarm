@@ -44,6 +44,9 @@ type Claim struct {
 	Text      string // 主张原文（如"我已改了 exec.go 的 TrimSpace"）
 	ReceiptID string // 引用的回执 ID（空 = 未引用）
 	Quote     string // 引用片段（应来自该回执原文）
+	// Hint — **可照抄的下一步**（可选）。只在 revise 两档拼进 Reason：调用方读完判词
+	// 就知道该怎么补，而不是原地重试同一形状（实测行引用解析不到时原地重试）。
+	Hint string
 }
 
 // ClaimVerdictResult — 单条裁决结果
@@ -77,6 +80,9 @@ func VerifyClaims(claims []Claim, receipts []Receipt) []ClaimVerdictResult {
 		case strings.TrimSpace(c.ReceiptID) == "":
 			res.Verdict = VerdictRevise
 			res.Reason = "缺引用：请给出依据（回执ID + 片段）"
+			if h := strings.TrimSpace(c.Hint); h != "" {
+				res.Reason += "；" + h
+			}
 		case func() bool { _, ok := byID[c.ReceiptID]; return !ok }():
 			res.Verdict = VerdictRetract
 			res.Reason = "引用了不存在的回执 → 撤回该主张"

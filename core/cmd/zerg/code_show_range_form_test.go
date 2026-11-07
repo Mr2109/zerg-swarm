@@ -15,7 +15,7 @@ import (
 func TestCodeShowDoubleColonRangeNamed(t *testing.T) {
 	var errb strings.Builder
 	inv := &invocation{}
-	_, _, rc := codeShowResolveOne(inv, &errb, "", "core/cmd/zerg/family_code.go:695:705", 3, false)
+	_, _, rc := codeShowResolveOne(inv, &errb, codeShowScope{}, "core/cmd/zerg/family_code.go:695:705", 3, false)
 
 	if rc != exitUsage {
 		t.Fatalf("双冒号区间应退 %d，实得 %d（stderr=%q）", exitUsage, rc, errb.String())
@@ -36,7 +36,7 @@ func TestCodeShowSingleLineUnaffected(t *testing.T) {
 	var errb strings.Builder
 	inv := &invocation{}
 	// 单行档不该被新那条拦下（它会往下走，因件不在而返回其它 rc，但不得是双冒号那条报话）
-	_, _, _ = codeShowResolveOne(inv, &errb, "", "core/cmd/zerg/family_code.go:695", 3, false)
+	_, _, _ = codeShowResolveOne(inv, &errb, codeShowScope{}, "core/cmd/zerg/family_code.go:695", 3, false)
 	if strings.Contains(errb.String(), "件:起-止") {
 		t.Fatalf("单行档被误判成区间误形：%q", errb.String())
 	}
