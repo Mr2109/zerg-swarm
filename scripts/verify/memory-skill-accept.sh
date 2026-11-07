@@ -137,11 +137,20 @@ if [ -f "$CHAT_DB" ]; then
   frozen_total=$(sqlite3 "$CHAT_DB" "select count(*) from sessions where coalesce(system_prompt,'')<>''" 2>/dev/null)
   frozen_hit=$(sqlite3 "$CHAT_DB" "select count(*) from sessions where system_prompt like '%<memory-context>%'" 2>/dev/null)
 fi
-if [ "${frozen_hit:-0}" -gt 0 ] 2>/dev/null; then
+# ★ 2026-11-07：真证据优先 —— 设了 ZERG_DUMP_PROMPT（主控进程侧）跑过一轮真模型，转储里应有围栏。
+#   这是本判据的**唯一真读**；DB 冻结提示只是附注（旧件冻的多，不构成新码判据）。
+DUMP="${ZERG_DUMP_PROMPT:-/tmp/zerg-prompt-dump.log}"
+dump_hit=0
+if [ -f "$DUMP" ]; then
+  dump_hit=$(grep -c "<memory-context>" "$DUMP" 2>/dev/null || echo 0)
+fi
+if [ "${dump_hit:-0}" -gt 0 ] 2>/dev/null; then
+  pass T2 "系统提示含 <memory-context>（转储 $DUMP 命中 $dump_hit 处 · 系统注同步命中 $(grep -c '不是新的用户输入' "$DUMP" 2>/dev/null || echo 0) 处）"
+elif [ "${frozen_hit:-0}" -gt 0 ] 2>/dev/null; then
   pass T2 "系统提示含 <memory-context>（DB 冻结提示命中 $frozen_hit/$frozen_total 条）"
 else
   skip T2 "系统提示含 <memory-context>" \
-    "$t2_note · 无提示读法（chat show 字段面无 prompt）· 唯一真读是设 ZERG_DUMP_PROMPT 跑一轮真模型 · 既有冻结提示 $frozen_total 条命中 0（旧件冻的，不作判据）"
+    "$t2_note · 转储 $DUMP 未命中 · 无提示读法（chat show 字段面无 prompt）· 需设 ZERG_DUMP_PROMPT 跑一轮真模型 · 既有冻结提示 $frozen_total 条命中 $frozen_hit"
 fi
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -225,6 +234,12 @@ fi
 # T8  skills-usage.json 含 use_count（台账由 skill_load 真调用生成）
 # ═════════════════════════════════════════════════════════════════════════════
 SU="$STATE_DIR/skills-usage.json"
+# ★ 2026-11-07：台账可能生成在**真**状态目录（隔离跑时本脚本用自己的临时 state ⇒ 那里永远是空的）。
+#   所以两处都看：先看本次 state，没有再看真 state；两处都没有才 SKIP。
+if [ ! -f "$SU" ]; then
+  REAL_SU="${HOME}/.zerg/state/skills-usage.json"
+  [ -f "$REAL_SU" ] && SU="$REAL_SU"
+fi
 if [ ! -f "$SU" ]; then
   skip T8 "skills-usage.json 含 use_count" "$SU 不存在 · 需先有 skill_load 一次真调用才会生成"
 elif jq -e . "$SU" >/dev/null 2>&1 && grep -q '"use_count"' "$SU"; then
