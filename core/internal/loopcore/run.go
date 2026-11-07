@@ -679,7 +679,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			// T1.3 观测（只数、不改行为）：本次调用是**成功的写类工具**吗？
 			// 三条件缺一不可 —— ① 没被隐藏（被系统挡下不算干活）② 执行无错（失败不算写成功）
 			// ③ 工具名在写类白名单里（闭集，见 behaviorobs.IsWriteTool；bash 不在其中 ⇒ 本信号取"写"的下界）。
-			if !hidden && execErr == nil && behaviorobs.IsWriteTool(tc.Name) {
+			// ★ 2026-11-07（GAP-20261107-16）：对话只有一个 `zerg` 工具，`fs write` / `dev edit`
+			//   是**子命令**而不是工具名 ⇒ 旧判据（只认工具名白名单）恒不成立，
+			//   实测写成功 10 次仍报「写成功 0 次」。模型自己会读这行统计，读到 0 更不敢下笔
+			//   （今天多轮空转的直接诱因之一）。补一条：`zerg` 调用的子命令是写面命令 ⇒ 同样算。
+			if !hidden && execErr == nil && (behaviorobs.IsWriteTool(tc.Name) || isWriteSubcommandCall(tc.Name, tc.Args)) {
 				writeOK++
 			}
 			// 耗时兜底（2026-09-17 实测：部分工具 d.Exec 不回耗时 ⇒ 轨迹里 Duration 恒空、观测面拿不到「工具耗了多久」）；空则用真实墙钟补，有值（bash 自带）则尊重原值。
