@@ -29,13 +29,24 @@ ZERG="./bin/zerg"
 command -v jq >/dev/null 2>&1 || { echo "✗ 缺 jq"; exit 2; }
 
 # ── 路径解析（与 Go 侧同一套口径，不另立第二个默认根）────────────────────────
-STATE_DIR="${ZERG_STATE_DIR:-$HOME/.zerg/state}"                       # statepath.Dir()
-CHAT_DB="${ZERG_CHAT_DB_PATH:-$HOME/.zerg-chat/chat.db}"               # chat_store 默认落点
-MEM_DIR="${ZERG_MEMORY_DIR:-$HOME/.zerg/memory}"                       # memory.Open("") 默认根
-SKILLS_DIR="${ZERG_SKILLS_DIR:-$ROOT/core/internal/agent/skills}"       # statepath.SkillsDir()
+# ★ 2026-11-07 修（实测：前三轮跑完在真库留了 7 条 accept-* 测试条目）：
+#   **写面默认落本次运行的临时目录**，✗ 不再往用户真库里塞测试条目。
+#   只读面（chat.db / 技能根）仍用真值 —— 那两处本来就只读。
+#   注意：本块必须在 TMPD 之后（下面紧跟 mktemp）。
+CHAT_DB="${ZERG_CHAT_DB_PATH:-$HOME/.zerg-chat/chat.db}"   # chat_store 默认落点（只读）
+SKILLS_DIR="${ZERG_SKILLS_DIR:-$ROOT/core/internal/agent/skills}"  # 技能根（只读）
 
 STAMP="accept-$(date +%Y%m%d-%H%M%S)-$$"
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/zerg-accept.XXXXXX")"
+RUN_STATE="$TMPD/state"
+RUN_MEM="$TMPD/memory"
+mkdir -p "$RUN_STATE" "$RUN_MEM"
+STATE_DIR="${ZERG_STATE_DIR:-$RUN_STATE}"        # statepath.Dir()
+MEM_DIR="${ZERG_MEMORY_DIR:-$RUN_MEM}"           # memory.Open("") 默认根（写面 ⇒ 临时）
+# ★ 必须导出：否则下面的 `./bin/zerg` 仍按默认真库走（本行是"不污染真库"的生效点）
+export ZERG_STATE_DIR="$STATE_DIR"
+export ZERG_MEMORY_DIR="$MEM_DIR"
+echo "== 写面露临时目录：state=${STATE_DIR} · memory=${MEM_DIR}（真库不动）"
 PASS=0; FAIL=0; SKIP=0
 ADDED_MEM=0
 SKILL_NAME="accept-tmp-$$"              # 技能名须过 ^[a-z0-9][a-z0-9-]{1,63}$
