@@ -1,0 +1,50 @@
+package chat
+
+// chat_tool_zergcmd_payload_test.go —— 载荷豁免面的判据（2026-11-07 扩）
+//
+// 病灶：`fs write --replace '[{"old":"a; b","new":"c"}]'` 的补丁内容里只要出现 `; | & < >`
+// （Go 代码里遍地都是），就被 zergCmdBannedSeqs 当 shell 元字符拒执 ⇒ 对话永远改不进 Go 件。
+// 执行面是 exec.Command 直调、不经 shell ⇒ 这些字符在 argv 里没有注入语义。
+//
+// 钉住四件事：
+//  ① `--replace` / `--content` 的值免扫 `; | & < >`（fs write 数据面）
+//  ② 载荷**之外**的 arg 仍要被扫（不许借载荷夹带）
+//  ③ `--replace-inline` 仍要求合法补丁 JSON（非法 ⇒ 退回全扫，原口径不松）
+//  ④ 反引号 / `$(` / 字面换行 任何位置恒禁
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestZergCmdPayloadExemptionFswrite(t *testing.T) {
+	// ① fs write --replace 的补丁里带 `; | > &` ⇒ 免扫
+	argv := []string{"zerg", "fs", "write", "core/a.go", "--replace", `[{"old":"if a; b {","new":"x > 0 && y | z"}]`, "--yes"}
+	if bad, _ := zergCmdBannedInArgv(argv); bad != "" {
+		t.Fatalf("载荷内的元字符不该拒执，实际拒于 %q", bad)
+	}
+	// ①b fs write --content 整段代码 ⇒ 免扫
+	argv2 := []string{"zerg", "fs", "write", "core/a.go", "--content", "if a; b { x > 0 }", "--yes"}
+	if bad, _ := zergCmdBannedInArgv(argv2); bad != "" {
+		t.Fatalf("--content 的值不该拒执，实际拒于 %q", bad)
+	}
+	// ② 载荷之外的 arg 仍被扫：--yes; 后面夹带命令
+	argv3 := []string{"zerg", "fs", "write", "core/a.go", "--replace", `[{"old":"a","new":"b"}]`, "--yes; rm -rf /"}
+	if bad, _ := zergCmdBannedInArgv(argv3); !strings.Contains(bad, ";") {
+		t.Fatalf("载荷外出现分号必须拒执，实际 bad=%q", bad)
+	}
+	// ③ --replace-inline 非法 JSON ⇒ 退回全扫（原口径不松）
+	argv4 := []string{"zerg", "dev", "edit", "--replace-inline", `not json; rm -rf /`}
+	if bad, _ := zergCmdBannedInArgv(argv4); !strings.Contains(bad, ";") {
+		t.Fatalf("--replace-inline 非法载荷必须退回全扫，实际 bad=%q", bad)
+	}
+	// ④ 反引号 / $( 恒禁（载荷里也一样）
+	for _, argv5 := range [][]string{
+		{"zerg", "fs", "write", "a.go", "--content", "echo `id`"},
+		{"zerg", "fs", "write", "a.go", "--content", "x $(id)"},
+	} {
+		if bad, _ := zergCmdBannedInArgv(argv5); bad == "" {
+			t.Fatalf("反引号 / $( 应恒禁：%v", argv5)
+		}
+	}
+}

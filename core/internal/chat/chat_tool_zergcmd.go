@@ -600,24 +600,36 @@ func zergCmdVerdict(cmd string) string {
 // **挡住代码载荷**：`dev edit --replace-inline` 的 JSON 里 `a; b`、`x > 0`、`a && b` 遍地都是
 // ⇒ 卵（对话）只能靠父代先备补丁件，自己备不了。
 //
-// 豁免面**只开一格**：紧跟 `--replace-inline`（含 `--replace-inline=`）且能解析成非空 `[{old,new}]`
-// 的那一段。反引号 / `$(` / 字面换行 **任何位置恒禁**（JSON 编码用不到它们）；载荷非法 ⇒ 退回全扫。
+// 豁免面（2026-11-07 扩）：`--replace-inline`（dev edit）+ `--replace` / `--content`（fs write）。
+// 后两个同样是**数据**：`fs write --replace '[{"old":"a; b","new":"c"}]'` 里的分号是代码内容，
+// 被 zergCmdBannedSeqs 挡掉就会出现「改 Go 代码时永远写不进」的死局
+// （实测 chat_20261107_202704_71d72f：patch 含 `;` `|` ⇒ 7 次 fs write 全拒）。
+// 执行面是 exec.Command 直调、不经 shell ⇒ 这些字符在 argv 里没有注入语义。
 const zergCmdPayloadFlag = "--replace-inline"
+
+// zergCmdPayloadFlags —— 所有「值是数据」的旗标（其值免扫 `; | & < >`）。
+var zergCmdPayloadFlags = map[string]bool{
+	zergCmdPayloadFlag: true,
+	"--replace":        true, // fs write 内联补丁（2026-11-07 新增内联形态）
+	"--content":        true, // fs write 整件内容
+}
 
 // zergCmdAlwaysBanned —— 载荷里也恒禁（不是「shell 元字符」问题，是「JSON 里根本用不到」）。
 var zergCmdAlwaysBanned = []string{"$(", "`"}
 
-// zergCmdPayloadAt —— 定位待豁免载荷：返回 (argv 下标, 载荷串, 是否有)。
-func zergCmdPayloadAt(argv []string) (int, string, bool) {
+// zergCmdPayloadAt —— 定位待豁免载荷：返回 (argv 下标, 载荷串, 旗标名, 是否有)。
+func zergCmdPayloadAt(argv []string) (int, string, string, bool) {
 	for i, a := range argv {
-		if a == zergCmdPayloadFlag && i+1 < len(argv) {
-			return i + 1, argv[i+1], true
+		if zergCmdPayloadFlags[a] && i+1 < len(argv) {
+			return i + 1, argv[i+1], a, true
 		}
-		if strings.HasPrefix(a, zergCmdPayloadFlag+"=") {
-			return i, strings.TrimPrefix(a, zergCmdPayloadFlag+"="), true
+		for f := range zergCmdPayloadFlags {
+			if strings.HasPrefix(a, f+"=") {
+				return i, strings.TrimPrefix(a, f+"="), f, true
+			}
 		}
 	}
-	return -1, "", false
+	return -1, "", "", false
 }
 
 // zergCmdPayloadLooksPatch —— 载荷是不是合法补丁 JSON（非空数组 · 每格 old 非空）。
@@ -643,8 +655,12 @@ func zergCmdPayloadLooksPatch(p string) bool {
 //	② 非载荷 arg 命中 `zergCmdBannedSeqs` ⇒ 拒；
 //	③ 载荷 arg：合法补丁 JSON ⇒ 免扫 `; | & < >`；非法 ⇒ **退回全扫**（不许"非法就不管"）。
 func zergCmdBannedInArgv(argv []string) (string, string) {
-	idx, payload, has := zergCmdPayloadAt(argv)
-	payloadOK := has && zergCmdPayloadLooksPatch(payload)
+	idx, payload, flag, has := zergCmdPayloadAt(argv)
+	// ③ 载荷免扫的判据（2026-11-07 扩）：
+	//   `--replace-inline` ⇒ 必须是合法补丁 JSON（原口径，防「非法就不管」）；
+	//   `--replace` / `--content` ⇒ 值本身就是数据（可能是一整段 Go 代码），不做形状校验，
+	//   因为执行面不经 shell，`; | & < >` 在 argv 里没有注入语义。
+	payloadOK := has && (flag != zergCmdPayloadFlag || zergCmdPayloadLooksPatch(payload))
 	for i, a := range argv {
 		for _, bad := range zergCmdAlwaysBanned {
 			if strings.Contains(a, bad) {
