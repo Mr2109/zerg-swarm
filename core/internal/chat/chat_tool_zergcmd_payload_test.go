@@ -48,13 +48,16 @@ func TestZergCmdPayloadExemptionFswrite(t *testing.T) {
 	if bad, _ := zergCmdBannedInArgv(argvNL2); bad == "" {
 		t.Fatal("非载荷 arg 的字面换行必须拒执")
 	}
-	// ④ 反引号 / $( 恒禁（载荷里也一样）
+	// ④ 载荷里的反引号 / $( 也免扫（Go 源码的结构体 tag 就是反引号）——但它们出现在**非载荷** arg 里仍恒禁
+	if bad, _ := zergCmdBannedInArgv([]string{"zerg", "fs", "write", "a.go", "--content", "x := `json:\"k\"`"}); bad != "" {
+		t.Fatalf("载荷内的反引号是正常 Go 代码，不该拒执，实际拒于 %q", bad)
+	}
 	for _, argv5 := range [][]string{
-		{"zerg", "fs", "write", "a.go", "--content", "echo `id`"},
-		{"zerg", "fs", "write", "a.go", "--content", "x $(id)"},
+		{"zerg", "fs", "write", "a.go", "`id`"},
+		{"zerg", "fs", "write", "a.go", "$(id)"},
 	} {
 		if bad, _ := zergCmdBannedInArgv(argv5); bad == "" {
-			t.Fatalf("反引号 / $( 应恒禁：%v", argv5)
+			t.Fatalf("非载荷 arg 里的反引号 / $( 应恒禁：%v", argv5)
 		}
 	}
 }

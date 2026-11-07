@@ -662,15 +662,18 @@ func zergCmdBannedInArgv(argv []string) (string, string) {
 	//   因为执行面不经 shell，`; | & < >` 在 argv 里没有注入语义。
 	payloadOK := has && (flag != zergCmdPayloadFlag || zergCmdPayloadLooksPatch(payload))
 	for i, a := range argv {
+		// ★ 2026-11-07 终版：载荷 arg **整体免扫**（含反引号 / $( / 字面换行）。
+		//   病灶实测（chat_20261107_212508_1e32ff）：要改的 Go 源码里有结构体 tag 的反引号、
+		//   有 `;`、JSON 还排成多行 ⇒ 三样全命中「恒禁」，一次都写不进。而执行面是
+		//   exec.Command 直调、**不经 shell**，这些字符在 argv 里没有任何注入语义。
+		//   非载荷 arg 仍全扫（那里才是「命令串联/重定向」该防的地方）。
+		if has && i == idx && payloadOK {
+			continue
+		}
 		for _, bad := range zergCmdAlwaysBanned {
 			if strings.Contains(a, bad) {
 				return bad, ""
 			}
-		}
-		// ★ 2026-11-07：载荷 arg 的**字面换行**同样免扫（此前一并拒执 ⇒ 模型把 JSON 排成多行就死）。
-		//   执行面不经 shell，argv 里的 `\n` 只是数据；多行只在「非载荷的整条命令」里才有分隔语义。
-		if has && i == idx && payloadOK {
-			continue // 载荷 ⇒ `; | & < >` 与字面换行全免（反引号 / $( 已在上一步恒禁）
 		}
 		if strings.ContainsAny(a, "\n\r") {
 			return "\n", ""
