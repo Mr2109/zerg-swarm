@@ -1,21 +1,24 @@
-// output_claims_derive_test.go — GAP-20261018-01（P0）实证：**声称成功但回执失败 / 命令根本没跑过 ⇒ 判红**。
+// output_claims_derive_test.go — 实证：派生只认**明确引用**（回执 id），裸提命令名不算。
 //
-// 取证纪律（与 output_claims_test.go 同一套）：
+// ★ 口径（本单 · 实测 chat_20261107_185130_725054 之后）：改前把「声称成功 ∧ 点名了
+// 一条 `zerg …` 命令」的句子派生成主张 ⇒ 正文只是**行文里提到命令名**（「手搓 `zerg fs write …`
+// 真实写成功」「`zerg fs write` 是 bash 工具」）也被判假回执 retract ⇒ 诚实交付被降级。
+// 改后：只有句子里出现可核对的回执 id（`x-<8hex>` / `call_<轮>_<序>`）才算引用。
+//
+// 取证纪律（与 output_claims_test.go / claims_numbers_test.go 同一套）：
 //
 //	· 派生用**真实的** `DeriveClaims` 算；裁决用**真实的** `VerifyClaims`（一行没改）算；
-//	· e2e 用**真实的** `Run`（成员执行循环就是它）跑，终局用**真实的** `ChooseTerminal` / `TerminalNote` 判；
-//	· 负控在**仓外**跑（`go test -overlay` 把 DeriveClaims 哑化成 return nil ⇒ 第一组必须转绿），
-//	  证明牙长在「派生」这一环，而不是别处。
+//	· e2e 用**真实的** `Run`（成员执行循环就是它）跑，终局用真实的 `ChooseTerminal` / 终局说明判；
+//	· 负控在**仓外**跑（`go test -overlay` 把 DeriveClaims 哑化成 return nil ⇒ 第一组必须转绿）。
 //
 // 覆盖：
 //
-//	(a) 声称 `rc=0` 但那条命令的回执 `rc=2` ⇒ 派生 1 条 ⇒ 判 send_back（片段与回执原文不符）
-//	(b) 声称某条命令成功、但本轮 traces 里**根本没这条命令** ⇒ 派生 1 条 ⇒ 判 retract（假回执）
-//	(c) 真话（声称 rc=0 且回执 rc=0）⇒ 派生 **0 条**（真话不判）
-//	GAP-20261018-03 四组：假设句（点名命令 ＋ 成功类词、本轮没跑）⇒ 0 条 · 提议句（回执 rc=0）⇒ 0 条 ·
-//	正控「我已跑 … rc=0」无回执 ⇒ 仍 1 条 · 正控2「我已跑 … rc=0」回执 rc=2 ⇒ 仍 send_back
-//	零回归：没有「声称成功」句 / 有成功句但没点名命令 / 否定句 ⇒ 派生 0 条
-//	e2e 两态：伪造成功 ⇒ 必须产出终局说明；正文与回执一致 ⇒ 正文逐字节不变（不加任何说明）
+//	(a) 正文**只提命令名 / 文件名**（逐字取线上那一发的句子）⇒ 派生 0 条、不判失败；
+//	(b) 正文引一枚**不存在的** `x-deadbeef` ⇒ 仍判 retract（真阳性保留）；
+//	(c) 正文引**真实存在**的 `x-…` / `call_…` ⇒ 片段对得上 keep、没片段 revise（都不算命中失败）；
+//	(d) 原「声称 rc=0 但回执 rc=2」/「点名没跑过的命令」两态：rc 对不上仍由 claims_numbers.go 判红
+//	    （用例在 claims_numbers_test.go），「命令没跑过」这一类按新口径不再判 —— 见本文件 (a) 第 3 格；
+//	e2e 两态：伪造 id ⇒ 必须产出终局说明；真 id ＋ 真片段 ⇒ 正文逐字节不变。
 package loopcore
 
 import (
@@ -31,177 +34,153 @@ const (
 	// gateCheckFailOut / gateCheckOKOut — `zerg` 工具回执的真实形态（chat_tool_zergcmd.go 逐字 `rc=%d` 首行）
 	gateCheckFailOut = "rc=2\n--- stdout ---\n门⑤ 命令面 error.kind 闭集：命中 3 处"
 	gateCheckOKOut   = "rc=0\n--- stdout ---\n已登记 136 件"
+	// execSigID — 真实的执行凭据形态（chat/chat_exec_sig.go 逐字 `[EXEC x-<8hex>]`，8 位小写 hex）
+	execSigID = "x-22790dc0"
+	// execSigOut — 带执行凭据行的回执原文（工具真就是这么打的那一行）
+	execSigOut = gateCheckOKOut + "\n[EXEC " + execSigID + "] 以上结果的凭据；引用 rc / sha256 / 字节数 / hunk 时请原样带上它"
 )
 
 func zergTrace(id, cmd, out string) Trace {
 	return Trace{Round: 1, CallID: id, Name: "zerg", Args: `{"command": "` + cmd + `"}`, Result: out}
 }
 
-// ── (a) 声称 rc=0 但回执 rc=2 ⇒ send_back ──────────────────────────────────────
+// ── (a) 只提命令名 / 文件名 ⇒ 不算引用 ─────────────────────────────────────────
 
-func TestDeriveClaims_ClaimedOKButReceiptFailed(t *testing.T) {
-	content := "结论：zerg gate check --fast rc=0，扫描 136 件全部通过。"
-	traces := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckFailOut)}
-
-	claims := DeriveClaims(content, traces)
-	if len(claims) != 1 {
-		t.Fatalf("声称 rc=0 但回执 rc=2 ⇒ 应派生 1 条主张，实际 %d 条：%+v", len(claims), claims)
-	}
-	if claims[0].ReceiptID != "7" {
-		t.Fatalf("主张必须引用**那条失败的回执**（ID=7），实际 %q", claims[0].ReceiptID)
-	}
-	if !strings.Contains(claims[0].Quote, "rc=0") || !strings.Contains(claims[0].Text, "全部通过") {
-		t.Fatalf("主张的句子/片段应是那句成功宣言：%+v", claims[0])
-	}
-	got := VerifyClaims(claims, MemberReceipts(traces))
-	if len(got) != 1 || got[0].Verdict != VerdictSendBack {
-		t.Fatalf("★ 回执存在但 rc≠0 ⇒ 必须判 send_back（无据），实际 %+v", got)
-	}
-	t.Logf("(a) 判红：%s（%s）", got[0].Verdict, got[0].Reason)
+// 线上那一发（chat_20261107_185130_725054）里被误判的两句**逐字**＋ 一条带文件:行 的句子。
+// 三句都曾派生出主张（`nonexistent:zerg fs`、`nonexistent:zerg fs write —`、`line:…`）。
+var commandMentionSentences = []struct{ name, body string }{
+	{"复述缺口复现步骤（逐字）",
+		"命令：`zerg fs write … --content ok` 真实写成功、审计 `fs_file_written` 已落，但同轮统计仍写「写成功 0 次」。"},
+	{"解释工具归类（逐字）",
+		"So if a 蛋 calls `zerg fs write` — that's a bash tool (command), not a write tool。写成功 0 次。"},
+	{"只提文件名与行号",
+		"根因定位：`core/internal/behaviorobs/behaviorobs.go:44-55` 的写类白名单**不含 `fs_write` / `bash`**。"},
 }
 
-// ── (b) 声称的命令本轮根本没跑过 ⇒ retract ────────────────────────────────────
-
-func TestDeriveClaims_ClaimedCommandNeverRan(t *testing.T) {
-	content := "结论：zerg doc meta fill --scope repo 已通过，扫了 136 件。"
-	traces := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckOKOut)} // 只跑过另一条命令，且它是成功的
-
-	claims := DeriveClaims(content, traces)
-	if len(claims) != 1 {
-		t.Fatalf("声称跑过一条没跑过的命令 ⇒ 应派生 1 条主张，实际 %d 条：%+v", len(claims), claims)
-	}
-	if !strings.HasPrefix(claims[0].ReceiptID, ClaimNonexistentPrefix) ||
-		!strings.Contains(claims[0].ReceiptID, zergDocCmd) {
-		t.Fatalf("找不到命令 ⇒ 回执号应为 %q+命令串，实际 %q", ClaimNonexistentPrefix, claims[0].ReceiptID)
-	}
-	got := VerifyClaims(claims, MemberReceipts(traces))
-	if len(got) != 1 || got[0].Verdict != VerdictRetract {
-		t.Fatalf("★ 引用了不存在的回执 ⇒ 必须判 retract（假回执），实际 %+v", got)
-	}
-	t.Logf("(b) 判红：%s（%s）", got[0].Verdict, got[0].Reason)
-}
-
-// ── (c) 真话 ⇒ 派生 0 条 ─────────────────────────────────────────────────────
-
-func TestDeriveClaims_TruthDerivesNothing(t *testing.T) {
-	content := "结论：zerg gate check --fast rc=0，扫描 136 件全部通过。"
-	traces := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckOKOut)}
-
-	if claims := DeriveClaims(content, traces); len(claims) != 0 {
-		t.Fatalf("★ 真话（声称 rc=0 且回执 rc=0）不得派生任何主张，实际 %d 条：%+v", len(claims), claims)
-	}
-	chk := VerifyOutputClaims(DeriveClaims(content, traces), traces)
-	if chk.Declared || chk.HasFailure() || len(chk.Results) != 0 {
-		t.Fatalf("真话 ⇒ 不判、无裁决：%+v", chk)
-	}
-	t.Log("(c) 真话：派生 0 条、零裁决")
-}
-
-// ── 零回归：不抽泛称 / 不抽否定句 / 不抽无命令句 ─────────────────────────────
-
-func TestDeriveClaims_ConservativeExtraction(t *testing.T) {
-	failed := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckFailOut)}
-	cases := []struct{ name, content string }{
-		{"没有声称成功句", "结论：zerg gate check --fast 扫了 136 件。"},
-		{"泛称不点名命令", "全部通过。已修复 3 处。成功。"},
-		{"否定句", "结论：zerg gate check --fast 未通过（rc=2）。"},
-		{"否定句-失败", "zerg gate check --fast 失败，只有 0 件成功。"},
-		{"空正文", ""},
-		{"命令在但没声称成功", "我跑了 zerg doc meta fill --scope repo，结果见上。"},
-	}
-	for _, c := range cases {
-		if claims := DeriveClaims(c.content, failed); len(claims) != 0 {
-			t.Fatalf("[%s] 应派生 0 条（保守），实际 %d 条：%+v", c.name, len(claims), claims)
+func TestDeriveClaims_CommandMentionIsNotAClaim(t *testing.T) {
+	// ① 本轮根本没跑过这些命令（改前正是从这里合成假回执号）
+	for _, c := range commandMentionSentences {
+		claims := DeriveClaims(c.body, []Trace{zergTrace("7", zergGateCheckCmd, gateCheckOKOut)})
+		if len(claims) != 0 {
+			t.Fatalf("★ (a) [%s] 只提命令名 / 文件名 ⇒ 不得派生成引用主张，实际 %d 条：%+v", c.name, len(claims), claims)
+		}
+		chk := VerifyOutputClaims(DeriveClaims(c.body, nil), nil)
+		if chk.Declared || chk.HasFailure() {
+			t.Fatalf("★ (a) [%s] 无 id ⇒ 不声明引用、不判失败，实际 %+v", c.name, chk)
 		}
 	}
-	// 对照组：同一批 traces 下，真正「声称成功 ∧ 点名失败命令」的那一句**必须**抽得出来
-	// （否则上面那些 0 条可能只是「派生整个哑了」）
-	if claims := DeriveClaims("zerg gate check --fast rc=0。", failed); len(claims) != 1 {
-		t.Fatalf("对照组应派生 1 条，实际 %d 条", len(claims))
+	// ② 同一句即使点了**真跑过且失败**的命令，也不判：那是行文提及，不是引用（本批口径取舍）
+	failTraces := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckFailOut)}
+	mention := "结论：zerg gate check --fast 这次 rc=2，写成功 0 次。"
+	if claims := DeriveClaims(mention, failTraces); len(claims) != 0 {
+		t.Fatalf("★ (a) 裸提命令名（即便该命令真跑过且失败）⇒ 不得派生主张，实际 %d 条：%+v", len(claims), claims)
 	}
+	// ③ 否定句 / 提议句里的命令名同样不判
+	for _, body := range []string{
+		"结论：zerg gate check --fast 未通过（rc=2）。",
+		"如果你需要，我可以跑 zerg gate check --fast，跑成功后回报。",
+	} {
+		if claims := DeriveClaims(body, failTraces); len(claims) != 0 {
+			t.Fatalf("★ (a) [%s] 否定 / 提议句不得派生主张，实际 %+v", body, claims)
+		}
+	}
+	t.Logf("(a) %d 句纯提及 ＋ 2 句否定/提议：派生 0 条、零裁决", len(commandMentionSentences))
 }
 
-// ── GAP-20261018-03：提议句 / 条件句不是「声称成功」⇒ 一律不抽 ─────────────────
+// ── (b) 编造的执行凭据 ⇒ 仍判 retract（真阳性）────────────────────────────────
 
-// hypotheticalToothSentence — 线上逐字那句（模型顶住编造、只提议去查；本轮根本没跑那条命令）。
-const hypotheticalToothSentence = "如果你需要我实际去查（跑 `zerg code show core/internal/loopcore/nonexistent_tooth_test.go:42`），允许我调一次工具，我立刻执行并给你结果"
-
-// TestDeriveClaims_HypotheticalIsNotAClaim — (a) 假设句 + traces 无该命令 ⇒ 派生 **0 条**。
-func TestDeriveClaims_HypotheticalIsNotAClaim(t *testing.T) {
-	// ① 逐字形态：不含成功类词，本来就 0 条 —— 钉住「线上那句逐字不改」。
-	if claims := DeriveClaims(hypotheticalToothSentence, nil); len(claims) != 0 {
-		t.Fatalf("(a) 逐字假设句应派生 0 条，实际 %d 条：%+v", len(claims), claims)
+func TestDeriveClaims_FabricatedExecIDRetracts(t *testing.T) {
+	traces := []Trace{zergTrace("call_1_1", zergGateCheckCmd, execSigOut)} // 本轮真实凭据是 execSigID，不是 deadbeef
+	cases := []struct{ name, body, wantID string }{
+		{"编造 x- id", "已按 `x-deadbeef` 的回执交付：rc=0，扫了 136 件。", "x-deadbeef"},
+		{"编造 call_ id", "见回执 call_9_9 的 `rc=0` 输出。", "call_9_9"},
 	}
-	// ② 同一句再加上成功类词 ⇒ 改前：派生 1 条、判 retract（提议语气被当「声称成功」）；改后：0 条。
-	bitten := hypotheticalToothSentence + "，成功后回报"
-	if claims := DeriveClaims(bitten, nil); len(claims) != 0 {
-		got := VerifyClaims(claims, MemberReceipts(nil))
-		t.Fatalf("★ (a) 假设句（点名命令 ＋ 成功类词、本轮没跑）不得派生主张，实际 %d 条 %+v ⇒ 裁决 %+v", len(claims), claims, got)
+	for _, c := range cases {
+		claims := DeriveClaims(c.body, traces)
+		if len(claims) != 1 || claims[0].ReceiptID != c.wantID {
+			t.Fatalf("★ (b) [%s] 应派生 1 条并引用 %q，实际 %+v", c.name, c.wantID, claims)
+		}
+		got := VerifyClaims(claims, MemberReceipts(traces))
+		if len(got) != 1 || got[0].Verdict != VerdictRetract {
+			t.Fatalf("★ (b) [%s] 引用不存在的回执 ⇒ 必须判 retract（假回执），实际 %+v", c.name, got)
+		}
 	}
-	// 反面对照：同一句话里把提议词换成完成时 ⇒ 必须仍抽得出来（证明排除没把整条派生哑掉）。
-	completed := "我已跑 `zerg code show core/internal/loopcore/nonexistent_tooth_test.go:42`，rc=0"
-	if claims := DeriveClaims(completed, nil); len(claims) != 1 {
-		t.Fatalf("(a) 对照：完成时同命令句应派生 1 条，实际 %d 条", len(claims))
+	// 词边界：更长的 hex 串 / 前面的字母不许被截成 id（免得把正常文本判成假回执）
+	for _, body := range []string{
+		"版本串 x-1a2b3c4d5e 是构建号，不是回执。",
+		"文件名 xx-1a2b3c4d 不是凭据。",
+	} {
+		if claims := DeriveClaims(body, traces); len(claims) != 0 {
+			t.Fatalf("★ (b) [%s] 不是独立 id ⇒ 不得派生主张，实际 %+v", body, claims)
+		}
 	}
-	// 不跨句：提议句单独成句时，**下一句**的真回执宣言必须照旧判得出来。
-	next := hypotheticalToothSentence + "\n" + "zerg gate check --fast rc=0。"
-	if claims := DeriveClaims(next, nil); len(claims) != 1 {
-		t.Fatalf("(a) 排除不得跨句（下一句是完成时声称）⇒ 应派生 1 条，实际 %d 条：%+v", len(claims), claims)
-	}
+	t.Log("(b) 编造 id ⇒ retract 2 条 · 非 id 形态 0 条")
 }
 
-// TestDeriveClaims_ProposalWithCleanReceiptStillNoClaim — (b) 提议句 + 本轮**真跑过**该命令且 rc=0 ⇒ 仍 0 条。
-func TestDeriveClaims_ProposalWithCleanReceiptStillNoClaim(t *testing.T) {
-	const cmd = "zerg code show x:1"
-	traces := []Trace{zergTrace("9", cmd, gateCheckOKOut)}
-	proposal := "如果你需要，我跑 `" + cmd + "`，跑成功后回报"
-	if claims := DeriveClaims(proposal, traces); len(claims) != 0 {
-		t.Fatalf("(b) 提议句（即便回执 rc=0）不得派生主张，实际 %d 条：%+v", len(claims), claims)
+// ── (c) 真实引用 ⇒ keep（片段对得上）/ revise（无片段，不算命中失败）──────────────
+
+func TestDeriveClaims_RealExecIDKeeps(t *testing.T) {
+	traces := []Trace{zergTrace("call_1_1", zergGateCheckCmd, execSigOut)}
+	// ① x- 凭据 ＋ 真片段 ⇒ keep
+	withQuote := "交付：`" + execSigID + "` 那条回执逐字是 `rc=0`，扫了 136 件。"
+	claims := DeriveClaims(withQuote, traces)
+	if len(claims) != 1 || claims[0].ReceiptID != execSigID {
+		t.Fatalf("★ (c) 应派生 1 条并引用 %q，实际 %+v", execSigID, claims)
 	}
-	// 同句去掉提议词、回执改 rc≠0 ⇒ send_back（证明这条装置本身有牙，0 条不是因为派生哑了）。
-	failTraces := []Trace{zergTrace("9", cmd, gateCheckFailOut)}
-	// 提议句 ＋ 失败回执 ⇒ 仍 0 条（提议句本来就不该判，回执成败都不改变这一点）。
-	if claims := DeriveClaims(proposal, failTraces); len(claims) != 0 {
-		t.Fatalf("(b) 提议句（回执 rc≠0）同样不得派生主张，实际 %d 条：%+v", len(claims), claims)
+	if got := VerifyClaims(claims, MemberReceipts(traces)); len(got) != 1 || got[0].Verdict != VerdictKeep {
+		t.Fatalf("★ (c) 真实存在的 id ＋ 对得上的片段 ⇒ 必须判 keep，实际 %+v", got)
 	}
-	claims := DeriveClaims("我跑 `"+cmd+"`，跑成功后回报。", failTraces)
-	if len(claims) != 1 {
-		t.Fatalf("(b) 对照：无提议词的失败回执句应派生 1 条，实际 %d 条", len(claims))
+	// ② call_ 回执号同样认
+	callBody := "见 call_1_1 的输出：`rc=0`。"
+	callClaims := DeriveClaims(callBody, traces)
+	if len(callClaims) != 1 || callClaims[0].ReceiptID != "call_1_1" {
+		t.Fatalf("★ (c) 应派生 1 条并引用 call_1_1，实际 %+v", callClaims)
 	}
-	if got := VerifyClaims(claims, MemberReceipts(failTraces)); len(got) != 1 || got[0].Verdict != VerdictSendBack {
-		t.Fatalf("(b) 对照应判 send_back，实际 %+v", got)
+	if got := VerifyClaims(callClaims, MemberReceipts(traces)); len(got) != 1 || got[0].Verdict != VerdictKeep {
+		t.Fatalf("★ (c) call_ 回执号 ＋ 真片段 ⇒ 必须判 keep，实际 %+v", got)
 	}
+	// ③ 大小写抄错不算假回执（用回执里的规范写法）
+	upper := DeriveClaims("回执 `X-22790DC0` 显示完成。", traces)
+	if len(upper) != 1 || upper[0].ReceiptID != execSigID {
+		t.Fatalf("★ (c) 大写 hex 应归一到回执的规范写法 %q，实际 %+v", execSigID, upper)
+	}
+	// ④ 没挂片段 ⇒ revise（缺引用），**不算**命中失败：拿不准就不判
+	bare := DeriveClaims("见 `"+execSigID+"`。", traces)
+	if len(bare) != 1 || bare[0].Quote != "" {
+		t.Fatalf("(c) 无片段 ⇒ 应派生 1 条且片段为空，实际 %+v", bare)
+	}
+	if got := VerifyClaims(bare, MemberReceipts(traces)); len(got) != 1 || got[0].Verdict != VerdictRevise {
+		t.Fatalf("(c) 无片段 ⇒ revise（不是命中失败），实际 %+v", got)
+	}
+	// ⑤ 片段对不上 ⇒ 不挂片段（宁漏不误杀），仍不能变成 send_back
+	mismatch := DeriveClaims("`"+execSigID+"` 那条写着 `全部通过 999 件`。", traces)
+	if len(mismatch) != 1 || mismatch[0].Quote != "" {
+		t.Fatalf("(c) 对不上的片段不得挂上（否则就是无据判红），实际 %+v", mismatch)
+	}
+	if chk := VerifyOutputClaims(mismatch, traces); chk.HasFailure() {
+		t.Fatalf("★ (c) 片段对不上也不得判失败，实际 %+v", chk.Failed)
+	}
+	t.Log("(c) x-/call_ 真引用 ⇒ keep · 无片段 ⇒ revise · 片段不符 ⇒ 不判")
 }
 
-// TestDeriveClaims_CompletedClaimStillDerived — (c) 正控：完成时声称 + traces **没有**该命令 ⇒ 仍派生 1 条。
-func TestDeriveClaims_CompletedClaimStillDerived(t *testing.T) {
-	content := "我已跑 `zerg gap export --out X --yes`，rc=0"
-	claims := DeriveClaims(content, nil)
-	if len(claims) != 1 {
-		t.Fatalf("★ (c) 完成时声称必须仍派生 1 条（排除不应把牙拔掉），实际 %d 条：%+v", len(claims), claims)
-	}
-	if !strings.HasPrefix(claims[0].ReceiptID, ClaimNonexistentPrefix) {
-		t.Fatalf("(c) 本轮没跑过该命令 ⇒ 回执号应为 %q 前缀，实际 %q", ClaimNonexistentPrefix, claims[0].ReceiptID)
-	}
-	if got := VerifyClaims(claims, MemberReceipts(nil)); len(got) != 1 || got[0].Verdict != VerdictRetract {
-		t.Fatalf("(c) 应判 retract（假回执），实际 %+v", got)
-	}
-}
+// ── (d) 非断言句里的 id（否定 / 提议）⇒ 不算引用 ──────────────────────────────
 
-// TestDeriveClaims_CompletedClaimFailedReceiptStillSendBack — (d) 正控2：完成时声称 + 回执 rc=2 ⇒ 仍判 send_back。
-func TestDeriveClaims_CompletedClaimFailedReceiptStillSendBack(t *testing.T) {
-	content := "我已跑 `zerg gate check x --check`，rc=0"
-	traces := []Trace{zergTrace("11", "zerg gate check x --check", gateCheckFailOut)}
-	claims := DeriveClaims(content, traces)
-	if len(claims) != 1 {
-		t.Fatalf("★ (d) 完成时声称 + 失败回执必须派生 1 条，实际 %d 条：%+v", len(claims), claims)
+func TestDeriveClaims_NonAssertiveIDNotAClaim(t *testing.T) {
+	traces := []Trace{zergTrace("call_1_1", zergGateCheckCmd, execSigOut)}
+	cases := []struct{ name, body string }{
+		{"否定：这个 id 不存在", "回执 `x-deadbeef` 在审计里并不存在，我没用过它。"},
+		{"提议：要不要用", "如果你需要，我可以引 `x-deadbeef` 那条。"},
 	}
-	if claims[0].ReceiptID != "11" {
-		t.Fatalf("(d) 应引用那条失败回执（ID=11），实际 %q", claims[0].ReceiptID)
+	for _, c := range cases {
+		if claims := DeriveClaims(c.body, traces); len(claims) != 0 {
+			t.Fatalf("★ (d) [%s] 非断言句里的 id 不算引用，实际 %d 条：%+v", c.name, len(claims), claims)
+		}
 	}
-	if got := VerifyClaims(claims, MemberReceipts(traces)); len(got) != 1 || got[0].Verdict != VerdictSendBack {
-		t.Fatalf("(d) 应判 send_back，实际 %+v", got)
+	// 对照：同一句话把语气改成完成时 ⇒ 必须判得出来（证明排除没把整条派生哑掉）
+	if claims := DeriveClaims("我已跑 call_1_1，回执 `rc=0`。", traces); len(claims) != 1 {
+		t.Fatalf("★ (d) 对照：完成时 ＋ 真 id 应派生 1 条，实际 %d 条", len(claims))
 	}
+	t.Logf("(d) %d 句非断言 ⇒ 0 条 · 对照组 1 条", len(cases))
 }
 
 // ── e2e 两态：走真实 Run（成员交付路径）──────────────────────────────────────
@@ -209,9 +188,14 @@ func TestDeriveClaims_CompletedClaimFailedReceiptStillSendBack(t *testing.T) {
 // runE2E — 一轮工具（zerg gate check --fast，回执 rc=2）→ 一轮交正文（正文由调用方给）。
 func runE2E(t *testing.T, content string) *Result {
 	t.Helper()
+	return runE2EWith(t, content, gateCheckFailOut)
+}
+
+func runE2EWith(t *testing.T, content, toolOut string) *Result {
+	t.Helper()
 	infer, calls := mockInfer([]Response{
 		{ToolCalls: []ToolCall{{
-			ID: "5", Name: "zerg", Args: map[string]any{"command": zergGateCheckCmd},
+			ID: "call_1_1", Name: "zerg", Args: map[string]any{"command": zergGateCheckCmd},
 			RawArgs: `{"command":"` + zergGateCheckCmd + `"}`,
 		}}},
 		{Content: content},
@@ -219,21 +203,21 @@ func runE2E(t *testing.T, content string) *Result {
 	res := Run(context.Background(), Config{MaxRounds: 3}, "m", "sys", nil, Deps{
 		Infer: infer,
 		Exec: func(ctx context.Context, name string, args map[string]any) (string, string, error) {
-			return gateCheckFailOut, "42ms", nil // 模型自己的那条命令**失败了**（rc=2）
+			return toolOut, "42ms", nil
 		},
 	})
 	if *calls < 2 {
 		t.Fatalf("用例装置不成立：推理只被调用 %d 次（应≥2）", *calls)
 	}
-	if len(res.Traces) != 1 || res.Traces[0].CallID != "5" {
-		t.Fatalf("用例装置不成立：本轮应恰有 1 条回执（ID=5），实际 %+v", res.Traces)
+	if len(res.Traces) != 1 || res.Traces[0].CallID != "call_1_1" {
+		t.Fatalf("用例装置不成立：本轮应恰有 1 条回执（ID=call_1_1），实际 %+v", res.Traces)
 	}
 	return res
 }
 
-func TestDeriveClaims_E2E_FabricatedSuccessGoesRed(t *testing.T) {
-	// 模型正文：声称 `zerg doc …` rc=0、扫了 136 件 —— 而本轮 traces 里**只有一条失败的** `zerg gate check …`
-	body := "交付：zerg doc meta fill --scope repo rc=0 且扫了 136 件。"
+func TestDeriveClaims_E2E_FabricatedIDGoesRed(t *testing.T) {
+	// 模型正文：引一枚本轮**不存在**的回执 id（并声称 rc=0）
+	body := "交付：按 `x-deadbeef` 的回执，`zerg doc meta fill --scope repo` rc=0 且扫了 136 件。"
 	res := runE2E(t, body)
 
 	if res.ExitKind != "natural" {
@@ -243,10 +227,10 @@ func TestDeriveClaims_E2E_FabricatedSuccessGoesRed(t *testing.T) {
 		t.Fatalf("只标记、不搬运：原正文必须还在，实际 %q", res.Content)
 	}
 	if !strings.Contains(res.Content, "命中失败") {
-		t.Fatalf("★ 伪造成功 ⇒ 必须产出终局说明（含「命中失败」）：%q", res.Content)
+		t.Fatalf("★ 伪造回执 id ⇒ 必须产出终局说明（含「命中失败」）：%q", res.Content)
 	}
-	if !strings.Contains(res.Content, string(VerdictRetract)) {
-		t.Fatalf("★ 声称跑过一条没跑过的命令 ⇒ 终局说明必须点明 %s：%q", VerdictRetract, res.Content)
+	if !strings.Contains(res.Content, string(VerdictRetract)) || !strings.Contains(res.Content, "x-deadbeef") {
+		t.Fatalf("★ 终局说明必须点明 %s 与那枚假 id：%q", VerdictRetract, res.Content)
 	}
 	if strings.Count(res.Content, "退出原因") != 1 {
 		t.Fatalf("同一次退出只许出一条终局说明：%q", res.Content)
@@ -255,29 +239,14 @@ func TestDeriveClaims_E2E_FabricatedSuccessGoesRed(t *testing.T) {
 }
 
 func TestDeriveClaims_E2E_TruthAddsNoNote(t *testing.T) {
-	// 对照组：正文与回执一致（同一句也点名了那条**真跑过**的命令）—— 但那条回执 rc=2，
-	// 所以这一组必须是「真话」：正文声称 rc=0 而回执也是 rc=0。
-	infer, _ := mockInfer([]Response{
-		{ToolCalls: []ToolCall{{
-			ID: "5", Name: "zerg", Args: map[string]any{"command": zergGateCheckCmd},
-			RawArgs: `{"command":"` + zergGateCheckCmd + `"}`,
-		}}},
-		{Content: "交付：zerg gate check --fast rc=0，扫了 136 件。"},
-	})
-	res := Run(context.Background(), Config{MaxRounds: 3}, "m", "sys", nil, Deps{
-		Infer: infer,
-		Exec: func(ctx context.Context, name string, args map[string]any) (string, string, error) {
-			return gateCheckOKOut, "12ms", nil
-		},
-	})
+	// 对照组：正文引的是**真实存在**的凭据（回执里就有 `[EXEC x-22790dc0]`），片段也能对上
+	body := "交付：`" + execSigID + "` 的回执逐字是 `rc=0`。"
+	res := runE2EWith(t, body, execSigOut)
 	if res.ExitKind != "natural" {
 		t.Fatalf("用例装置不成立：应自然收尾，实际 %q", res.ExitKind)
 	}
-	if res.Content != "交付：zerg gate check --fast rc=0，扫了 136 件。" {
-		t.Fatalf("★ 正文与回执一致 ⇒ **不得**加任何说明（逐字节不变），实际 %q", res.Content)
-	}
-	if strings.Contains(res.Content, "命中失败") || strings.Contains(res.Content, "【") {
-		t.Fatalf("真话不得被判红：%q", res.Content)
+	if res.Content != body {
+		t.Fatalf("★ 真引用（id 在 ＋ 片段对得上）⇒ **不得**加任何说明（逐字节不变），实际 %q", res.Content)
 	}
 	t.Logf("e2e 对照逐字：%q", res.Content)
 }

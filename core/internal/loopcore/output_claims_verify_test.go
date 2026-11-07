@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -263,15 +264,26 @@ func TestVerifyGranular_SoftBackedMarked(t *testing.T) {
 func TestVerifyGranular_TruthfulDraftAllGreen(t *testing.T) {
 	root := numRepoRoot(t)
 	traces := []Trace{zergTrace("7", zergGateCheckCmd, gateCheckOKOut)}
-	body := "结论：我已跑 `zerg gate check --fast` rc=0，退出码 0（两处口径一致）。\n" +
-		"引用：`core/internal/loopcore/output_claims_derive.go:262` 的 `DeriveClaims`，已登记 136 件。"
 
-	// 装置自检：被引的那一行确实含这个符号（否则件被改过之后这一格会以「判红」的形态假红）
-	if b, err := os.ReadFile(filepath.Join(root, "core/internal/loopcore/output_claims_derive.go")); err != nil {
+	// 被引的那一行**现读定位**（不写死行号）：件里改一个字都会让写死的行号漂走，
+	// 于是「装置不成立」会以假红形态出现（旧版写死 `:262`）。
+	derivePath := filepath.Join(root, "core/internal/loopcore/output_claims_derive.go")
+	b, err := os.ReadFile(derivePath)
+	if err != nil {
 		t.Fatalf("装置不成立：读不到被引件：%v", err)
-	} else if lines := strings.Split(string(b), "\n"); len(lines) < 262 || !strings.Contains(lines[261], "DeriveClaims") {
-		t.Fatalf("装置不成立：output_claims_derive.go:262 已不含 DeriveClaims ⇒ 换一行重钉本格")
 	}
+	lineNo := 0
+	for i, ln := range strings.Split(string(b), "\n") {
+		if strings.Contains(ln, "func DeriveClaims(") {
+			lineNo = i + 1
+			break
+		}
+	}
+	if lineNo == 0 {
+		t.Fatalf("装置不成立：output_claims_derive.go 里找不到 `func DeriveClaims(`")
+	}
+	body := "结论：我已跑 `zerg gate check --fast` rc=0，退出码 0（两处口径一致）。\n" +
+		"引用：`core/internal/loopcore/output_claims_derive.go:" + strconv.Itoa(lineNo) + "` 的 `DeriveClaims`，已登记 136 件。"
 
 	if got := granCombined(body, traces, root); len(got) != 0 {
 		t.Fatalf("★ 全部属实的成稿不得判红（改了它就是逼模型不敢报数/不敢引行），实际 %+v", got)
@@ -306,4 +318,35 @@ func TestVerifyGranular_TruthfulDraftAllGreen(t *testing.T) {
 		t.Fatalf("★ 真话 ⇒ 正文必须逐字节不变，实际 %q", res.Content)
 	}
 	t.Logf("(④) 真话全绿：断言 0 条 · 正文 %d 字节未变", len(res.Content))
+}
+
+// 行区间引用（`x.go:3-9`）⇒ 本层**恒不判**：区间不是「这一行」（引用校验误伤修复单）。
+//
+// 线上形态（chat_20261107_185130_725054）：正文引 `core/internal/behaviorobs/behaviorobs.go:44-55`
+// 说写类白名单**不含 `fs_write` / `bash`** —— 这两个词在区间内、但不在**第 44 行** ⇒ 旧口径按起始行
+// 核 ⇒ send_back「无据」，诚实交付被降级（被驳回 id：`line:core/internal/behaviorobs/behaviorobs.go:44`）。
+func TestVerifyGranular_LineRangeRefNotJudged(t *testing.T) {
+	lines := make([]string, 12)
+	for i := range lines {
+		lines[i] = "// 填充行 " + strconv.Itoa(i+1)
+	}
+	lines[2] = "var writeTools = map[string]bool{ // 第 3 行：区间起点，这一行**不含** fs_write"
+	lines[8] = "	\"fs_write\": true, \"bash\": true, // 第 9 行：实体落在区间内"
+	root := numRootWith(t, map[string]string{"core/x/big.go": strings.Join(lines, "\n") + "\n"})
+
+	body := "- 根因：`core/x/big.go:3-9` 的写类白名单**不含 `fs_write` / `bash`**。"
+	if got := VerifyNumericGranular(body, nil, root); len(got.HardFailed) != 0 {
+		t.Fatalf("★ 行区间引用不得判红（区间内任一行有这句引文即算有据），实际 %+v", got.HardFailed)
+	}
+	// 有牙：把区间标记拿掉（退化成 `:3` 这一行）⇒ 同一句话必须判得出来
+	// —— 证明上面那 0 条是「区间不判」给的，不是判据哑了。
+	hit := fileRefHit{ref: "core/x/big.go:3", ctx: body, sent: body, ranged: true}
+	if _, _, ok := judgeLineQuote(hit, root); ok {
+		t.Fatalf("★ 区间标记在 ⇒ 不得判（按起始行核必误杀）")
+	}
+	hit.ranged = false
+	if _, _, ok := judgeLineQuote(hit, root); !ok {
+		t.Fatalf("★ 用例装置不成立：同一句改成单行引用（`core/x/big.go:3`）本应判出 send_back")
+	}
+	t.Log("(⑤) 行区间 `3-9` 不判 · 对照组单行 `:3` 仍判（有牙）")
 }

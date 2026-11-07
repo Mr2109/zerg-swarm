@@ -1,38 +1,37 @@
-// output_claims_derive.go — GAP-20261018-01（P0）：把正文里「声称成功」的句子保守派生成引用主张。
+// output_claims_derive.go — 从正文派生「引用主张」：**只认明确引用**（回执 id），裸提命令名不算。
 //
-// 要治的病（本单前提，现读核实过）：run.go 顶部那道防伪回执 defer 早已完整接线
-// （`outputClaims()` 记忆化调 `VerifyOutputClaims` ✗ 命中失败 ⇒ `ApplyOutputClaimFacts` ＋ `ChooseTerminal`
-// ＋ `AppendTerminalNote`），但 `Deps.OutputClaims` **恒空**
-// （`grep -rn 'OutputClaims:' core --include='*.go' | grep -v _test` ⇒ 0 命中：从没人填）
-// ⇒ 四态裁决永远拿不到输入 ⇒「模型声称成功、工具回执却失败 / 那条命令根本没跑过」从来不会判红。
-// 本文件就是那个缺口的那一环：**从正文派生**主张，判定仍全部交既有 `VerifyClaims`（一行不改）。
+// 接线面（本文件只负责造主张，裁决一律交既有 `VerifyClaims`，一行不改）：run.go 顶部那道 defer
+// 调 `VerifyOutputClaims(DeriveClaims(正文, traces), traces)` ⇒ 命中失败 ⇒ `ApplyOutputClaimFacts`
+// ＋ `ChooseTerminal` ＋ `AppendTerminalNote`。
 //
-// 口径（**保守**：宁可漏判，不可误杀正常交付）：
+// ── 口径（引用校验误伤修复单 · 实测 chat_20261107_185130_725054 之后改）──
 //
-//	① 只抽**声称成功**的句子（标记闭集见 `claimSuccessMarkers`），且该句**点名了一条 `zerg …` 命令**；
-//	   没有点名命令的泛称（「全部通过」「已修复」）不抽 —— 没有回执可对，抽了只能判 revise（缺引用），白增噪声。
-//	② 否定句整句不抽（「未通过」「没成功」「失败」…）：它们不是「声称成功」。
-//	②b **非声称语气整句不抽**（GAP-20261018-03）：句中（**同一句内**）出现提议 / 将来 / 条件 / 请求许可词
-//	   （闭集见 `claimNonAssertiveMarkers`：`如果你` `如需` `允许我` `我可以` `我立刻` `将会` `下一步` `我打算` …）
-//	   ⇒ 该句不是「声称已发生」，**不抽**。血证形态：诚实模型顶住编造、只提议「如果你需要我实际去查（跑
-//	   `zerg code show …:42`），允许我调一次工具」—— 这种句子一旦同句带成功类词，就会被当成「声称该命令跑成功」
-//	   派生主张（该命令本轮没跑 ⇒ 判假回执 retract）。
-//	   **分寸**：同句另有完成时标记（`已跑` `跑过` `已执行` `已完成` …，见 `claimCompletionMarkers`）⇒ 以完成时为准，
-//	   照旧按声称成功处理（「我已跑 `zerg gap export --out X --yes`，rc=0」这类真回执不得被误伤）。
-//	③ 逐条去本轮 `traces` 里按**命令串**找那次真实调用（归一化 = 去首尾空白 + 折叠内部空白，见
-//	   `normalizeForMatch`；不改动命令内容）：
-//	   · 找到、且该回执 rc ≠ 0 ⇒ `Claim{ReceiptID: 该回执ID, Quote: 该句}`
-//	     ⇒ `VerifyClaims` 判 **send_back**（「片段与回执原文不符」——那条回执里根本没有这句成功宣言）；
-//	   · 找不到（模型报了个本轮根本没跑过的命令）⇒ `Claim{ReceiptID: "nonexistent:"+命令串, Quote: 该句}`
-//	     ⇒ 判 **retract**（「引用了不存在的回执」）；
-//	   · 找到且 rc=0 ⇒ **不生成 Claim**（真话不判）。
-//	     rc 判不出来（回执里既没有 `rc=N` 也没有 `[exit_code] N`）⇒ 也不生成（不猜）。
-//	④ 正文里没有「声称成功且点名命令」的句子 ⇒ 返回 nil ⇒ `VerifyOutputClaims` 的 `Declared=false`
-//	   ⇒ 产出口行为与接线前**逐字节一致**（零回归；既有 output_claims_test 的用例钉着这一条）。
+//	★ 只有**明确引用**才算 claim：句子里出现可核对的回执 id（闭集，见 `claimCitedReceiptID`）
+//	  ——`x-<8 位 hex>`（工具回执自打的执行凭据）/ `call_<轮>_<序>`（内核回执号）。
+//	**裸提命令名 / 文件名不构成引用**：改前把「声称成功 ∧ 点名了一条 `zerg …` 命令」的句子派生成
+//	`Claim{ReceiptID: "nonexistent:"+命令串}`（命令本轮没跑过）或引用该命令的回执（rc≠0）；而那类
+//	句子常常只是**行文里提到命令名**，并没有声称引用任何一条回执。实测那一发 3 条命中失败里 2 条
+//	全是这一形态（`nonexistent:zerg fs`、`nonexistent:zerg fs write —`：正文在复述缺口复现步骤
+//	「手搓 `zerg fs write …` 真实写成功」/ 解释「`zerg fs write` 是 bash 工具」）⇒ 诚实交付被降级。
 //
-// 为什么不判别的形态（本批**不**扩张判据面）：只有 {retract, send_back} 会被 `VerifyOutputClaims` 收作
-// 「命中失败」，而这两态**只能**由「有回执ID」或「ID 不存在」产出；`revise`（缺引用）按既有口径不算失败
-// （见 output_claims.go 文件头 ②）⇒ 泛称主张抽出来也改不了任何行为，故不抽。
+//	① 逐句扫 id（句界见 `splitClaimSentences`）；同一枚 id 只判一次（大小写不敏感）。
+//	② 否定 / 不存在 / 疑问 / 提议 / 将来 / 条件句里的 id **不算引用**（那是在说「这枚 id 不存在」
+//	   或在提议，不是在引用）—— 见 `claimsCitedSentence`（沿用 GAP-20261018-03/04 两张词表）。
+//	③ 回执集里有这枚 id ⇒ `Claim{回执ID: 该回执里的规范写法, Quote: 片段}`：
+//	   · 片段**只在确实出现在该回执原文里**时才挂（同句反引号片段，见 `citedQuoteInReceipt`）；
+//	     对不上就不挂 ⇒ `VerifyClaims` 落 **revise**（缺引用，不算命中失败）。宁漏不误杀：判「片段
+//	     不符」等于断言模型在编引文，而正文里的反引号常常只是行文强调（命令名、文件名、路径）。
+//	   · 片段对得上 ⇒ **keep**（有据）。
+//	④ 回执集里没有这枚 id ⇒ `Claim{字面 id, 空片段}` ⇒ 判 **retract**（假回执）。编造一个不存在的
+//	   `x-deadbeef` 照旧判红 —— 这是本批保留的真阳性。
+//	⑤ 正文里没有回执 id ⇒ 返回 nil ⇒ `Declared=false` ⇒ 产出口行为与接线前**逐字节一致**（零回归；
+//	   `output_claims_test.go` 的用例钉着这一条）。
+//
+// ── 不在本文件的两条腿（同一枚 `VerifyClaims`，各管一格）──
+//
+//	· `rc=N` / `退出码 N` 与真实 rc 对拍、`件:行` 的存在性与行号范围 ⇒ claims_numbers.go
+//	  （「声称跑过一条没跑过的命令」这一类，本口径下不再由派生判 —— 取舍见回报）；
+//	· 「引文是否真在所指的那一行」⇒ output_claims_verify.go。
 package loopcore
 
 import (
@@ -44,22 +43,31 @@ import (
 	"unicode/utf8"
 )
 
-// ClaimNonexistentPrefix — 「这条命令本轮**根本没跑过**」的合成回执号前缀。
+// ClaimNonexistentPrefix — 「引用了仓库里/本轮根本不存在的东西」的合成回执号前缀。
 //
-// 只做标记用：真实回执 ID 来自 `Trace.CallID`（工具生成的短号），不可能以此前缀开头；
-// 而 `VerifyClaims` 只看「这个 ID 在不在回执集里」⇒ 合成号必然判 retract（假回执）。
+// 只做标记用：真实回执 ID 来自 `Trace.CallID`（`call_<轮>_<序>`）或工具回执自打的 `x-<8hex>`，
+// 都不可能以此前缀开头；而 `VerifyClaims` 只看「这个 ID 在不在回执集里」⇒ 合成号必然判 retract。
+//
+// ★ 引用校验误伤修复后只剩 `件:行` 那一腿在用（claims_numbers.go）：正文派生**不再**把
+// 「点名了某条没跑过的命令」合成成假回执号（那会把纯提及当引用 ⇒ 误降级）。
 const ClaimNonexistentPrefix = "nonexistent:"
 
 var (
-	// claimSuccessMarkers — 声称成功类标记（闭集）。只认这几条；
-	// 「完成」「好了」「搞定」这类不算 —— 本单只治「假成功」，判宽了会误杀正常交付。
-	claimSuccessMarkers = []string{"rc=0", "已解", "已修复", "已通过", "全部通过", "成功"}
-	// claimNegationMarkers — 否定 / 失败词：句内出现任一条 ⇒ **整句不抽**（否定句不是「声称成功」）。
-	claimNegationMarkers = []string{"未", "没", "失败", "无法", "不通过", "不成功", "不能"}
+	// claimCitedReceiptID — 正文里**明确引用**的回执 id 形态（闭集，两种）：
+	//
+	//	· `x-<8 位 hex>` —— 工具回执正文自打的执行凭据（chat/chat_exec_sig.go 逐字
+	//	  `^\ [EXEC (x-[0-9a-f]{8})\]`；chat/chat_tool_zergcmd.go 那一行「引用 rc / sha256 / 字节数 /
+	//	  hunk 时请原样带上它」教模型引的就是它）。模型抄成大写 hex 也认（归一见 `citedClaim`），
+	//	  免得一个大小写照抄差异变成假回执 retract。
+	//	· `call_<轮>_<序>` —— 内核对内的回执号（run.go 逐字 `fmt.Sprintf("call_%d_%d", round, ti+1)`）。
+	//
+	// 命令名（`zerg fs write`）、文件名（`core/x/y.go`）、行号都**不是** id：它们没有唯一的对应回执，
+	// 拿它们当引用键必然误判（本文件头 实测形态）。
+	claimCitedReceiptID = regexp.MustCompile(`[xX]-[0-9a-fA-F]{8}|call_[0-9]+_[0-9]+`)
 
 	// claimNonAssertiveMarkers — 提议 / 将来 / 条件 / 请求许可语气（GAP-20261018-03 闭集）。
-	// 句内出现任一条 ⇒ 该句不是「声称已发生」⇒ 不抽（除非同句另有完成时标记，见下）。
-	// 只排除**非完成**语气：不列「已跑」「跑过」这类完成时词，否则会把真回执一起拔掉。
+	// 句内出现任一条 ⇒ 该句不是「已发生」的引用断言 ⇒ 不抽（除非同句另有完成时标记，见下）。
+	// 只排除**非完成**语气：不列「已跑」「跑过」这类完成时词，否则会把真引用一起拔掉。
 	claimNonAssertiveMarkers = []string{
 		"如果你", "如果需要", "如需", "若要", "要我", "你是要", "要不要", "是否需要",
 		"允许我", "我可以", "我立刻", "我可以立刻", "让我", "我这就",
@@ -67,7 +75,7 @@ var (
 		"将会", "将会执行", "下一步", "接下来我", "我打算", "我将",
 	}
 	// claimCompletionMarkers — 完成时语气（「已经真跑过」）：与非声称语气词**同句**出现时以它为准，
-	// 免得「我已跑 … rc=0，接下来我…」这类真回执被一句里的提议词误伤。
+	// 免得「我已跑 … 引 `x-…`，接下来我…」这类真引用被一句里的提议词误伤。
 	claimCompletionMarkers = []string{"已跑", "跑过", "已经跑", "已执行", "执行了", "已运行", "已完成"}
 
 	// claimZergRC — `zerg` 工具回执的首行形态（chat_tool_zergcmd.go 逐字 `fmt.Fprintf(&b, "rc=%d\n", rc)`）。
@@ -92,17 +100,6 @@ func splitClaimSentences(content string) []string {
 		}
 		return false
 	})
-}
-
-// claimsSuccess — 该句是否在**声称成功**：含闭集标记 ∧ 不含任何否定/失败词 ∧ **不是提议/将来/条件语气**。
-func claimsSuccess(sentence string) bool {
-	if !claimSentenceHas(sentence, claimSuccessMarkers) {
-		return false
-	}
-	if claimSentenceHas(sentence, claimNegationMarkers) {
-		return false
-	}
-	return !claimsNonAssertiveTone(sentence)
 }
 
 // claimSentenceHas — 该句是否含闭集里的任一条（纯子串判，闭集都很短）。
@@ -256,33 +253,71 @@ type claimCand struct {
 	t   Trace
 }
 
-// DeriveClaims — 从**定稿正文**里保守派生「声称成功」类主张（返回 nil = 一条都没有 ⇒ 不判）。
+// citedReceiptIDs — 该句里出现的**回执 id**（保序、去重；带词边界）。
 //
-// 纯函数：不读写任何全局状态、不改 traces。判定一律交既有 `VerifyClaims`（本函数只造三条入参字段）。
-func DeriveClaims(content string, traces []Trace) []Claim {
-	if strings.TrimSpace(content) == "" || !strings.Contains(content, "zerg") {
-		return nil // 连命令名都没提 ⇒ 不可能有「点名命令的声称成功句」（快路也是零回归的保证）
-	}
-	cs := make([]claimCand, 0, len(traces))
-	for _, t := range traces {
-		if cmd := traceZergCommand(t); cmd != "" {
-			cs = append(cs, claimCand{cmd: cmd, t: t})
+// 词边界：id 紧贴的字节不许是 ASCII 字母/数字 —— `xx-1a2b3c4d`（不是这枚 id）与
+// `x-1a2b3c4d5e`（比 8 位长）都不算。
+func citedReceiptIDs(sentence string) []string {
+	var out []string
+	seen := make(map[string]bool, 2)
+	for _, m := range claimCitedReceiptID.FindAllStringIndex(sentence, -1) {
+		if m[0] > 0 && isIDBoundaryByte(sentence[m[0]-1]) {
+			continue
 		}
+		if m[1] < len(sentence) && isIDBoundaryByte(sentence[m[1]]) {
+			continue
+		}
+		id := sentence[m[0]:m[1]]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
 	}
-	seen := make(map[string]bool, 8)
+	return out
+}
+
+// isIDBoundaryByte — 该字节是否让紧邻的 id「不是一个独立的 id」（ASCII 字母 / 数字）。
+func isIDBoundaryByte(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// claimsCitedSentence — 这一句里的 id 是否属**肯定引用**。
+//
+// 否定 / 不存在 / 疑问词（`numericNonAssertiveWords`）⇒ 不算：「回执 `x-…` 不存在」是在说 id 本身；
+// 提议 / 将来 / 条件语气（`claimNonAssertiveTone`）⇒ 也不算：「要不要用 `x-…`」不是引用。
+func claimsCitedSentence(s string) bool {
+	if claimSentenceHas(s, numericNonAssertiveWords) {
+		return false
+	}
+	return !claimsNonAssertiveTone(s)
+}
+
+// DeriveClaims — 从**定稿正文**里派生「引用主张」（返回 nil = 一条都没有 ⇒ 不判）。
+//
+// 只认**明确引用**（文件头口径）：句子里出现可核对的回执 id（`x-<8hex>` / `call_<轮>_<序>`），
+// 且不是否定句 / 提议句。裸提命令名 / 文件名 ⇒ 一条都不造（这正是本批要治的误伤）。
+//
+// 纯函数：不读写任何全局状态、不改 traces。判定一律交既有 `VerifyClaims`（本函数只造两条入参字段）。
+func DeriveClaims(content string, traces []Trace) []Claim {
+	if strings.TrimSpace(content) == "" || !claimCitedReceiptID.MatchString(content) {
+		return nil // 正文里一枚回执 id 都没有 ⇒ 没有引用载体 ⇒ 不造主张（零回归快路）
+	}
+	receipts := MemberReceipts(traces)
+	seen := make(map[string]bool, 4)
 	var out []Claim
 	for _, raw := range splitClaimSentences(content) {
 		s := strings.TrimSpace(raw)
-		if s == "" || seen[s] || !claimsSuccess(s) {
+		if s == "" || !claimsCitedSentence(s) {
 			continue
 		}
-		named := zergCommandInSentence(s)
-		if named == "" {
-			continue // 没点名命令的泛称 ⇒ 不抽（没有回执可对）
-		}
-		seen[s] = true
-		if c, ok := deriveOneClaim(s, named, cs); ok {
-			out = append(out, c)
+		for _, id := range citedReceiptIDs(s) {
+			key := strings.ToLower(id)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, citedClaim(s, id, receipts))
 		}
 	}
 	if len(out) == 0 {
@@ -291,36 +326,60 @@ func DeriveClaims(content string, traces []Trace) []Claim {
 	return out
 }
 
-// deriveOneClaim — 单句派生：命中失败才生成主张，真话/判不出来一律不生成。
-func deriveOneClaim(sentence, named string, cs []claimCand) (Claim, bool) {
-	ns := normalizeForMatch(sentence)
-	nn := normalizeForMatch(named)
-	matched := -1
-	seenOK := false
-	for i, c := range cs {
-		if !traceCommandHit(ns, nn, normalizeForMatch(c.cmd)) {
+// citedClaim — 单枚 id ⇒ 一条主张。
+//
+// 回执集里有这枚 id（大小写不敏感：模型把 hex 抄成大写不算假回执）⇒ 用回执里的规范写法 ＋ 片段；
+// 没有 ⇒ 字面 id ＋ 空片段 ⇒ `VerifyClaims` 判 retract（假回执）。
+func citedClaim(sentence, id string, receipts []Receipt) Claim {
+	c := Claim{Text: sentence, ReceiptID: id}
+	for _, r := range receipts {
+		if !strings.EqualFold(strings.TrimSpace(r.ID), id) {
 			continue
 		}
-		if matched < 0 {
-			matched = i
+		c.ReceiptID = r.ID
+		c.Quote = citedQuoteInReceipt(sentence, id, r.Output)
+		break
+	}
+	return c
+}
+
+// citedQuoteInReceipt — 同句反引号片段里，**确实出现在该回执原文**的那一处（保序取第一；没有 ⇒ 空）。
+//
+// 为什么先验一遍再挂：片段一旦对不上就是 send_back（「无据」），而正文里的反引号常常只是行文强调
+// （命令名 / 文件名 / 路径 / 结论式）。拿不准就不挂 ⇒ 落 revise（缺引用，不算命中失败）—— 与
+// `numericNonAssertiveWords` 那条「宁可漏判，不可误杀诚实交付」同一条纪律。
+func citedQuoteInReceipt(sentence, id, output string) string {
+	out := normalizeForMatch(output)
+	if out == "" {
+		return ""
+	}
+	for _, span := range backtickedSpans(sentence) {
+		if span == "" || strings.Contains(strings.ToLower(span), strings.ToLower(id)) {
+			continue // 引文就是这枚 id 本身
 		}
-		// rc=0（或 rc 判不出来 ⇒ 不猜）⇒ 这句话有据 ⇒ 不判
-		if rc, ok := traceExitCode(c.t); !ok || rc == 0 {
-			seenOK = true
+		if strings.Contains(out, normalizeForMatch(span)) {
+			return span
 		}
 	}
-	if matched < 0 {
-		// 本轮**没跑过**这条命令 ⇒ 合成一个不可能存在的回执号 ⇒ VerifyClaims 判 retract（假回执）
-		return Claim{Text: sentence, ReceiptID: ClaimNonexistentPrefix + named, Quote: sentence}, true
+	return ""
+}
+
+// backtickedSpans — 句子里所有反引号包起来的片段（保序；不配对的一律丢）。
+func backtickedSpans(sentence string) []string {
+	var out []string
+	for i := 0; i < len(sentence); {
+		j := strings.IndexByte(sentence[i:], '`')
+		if j < 0 {
+			break
+		}
+		open := i + j
+		k := strings.IndexByte(sentence[open+1:], '`')
+		if k < 0 {
+			break
+		}
+		closeAt := open + 1 + k
+		out = append(out, strings.TrimSpace(sentence[open+1:closeAt]))
+		i = closeAt + 1
 	}
-	if seenOK {
-		return Claim{}, false // 真话不判
-	}
-	c := cs[matched]
-	if strings.TrimSpace(c.t.CallID) == "" {
-		// 无 ID 的轨迹进不了回执集（MemberReceipts 不收）⇒ 引用不到 ⇒ 判不了，不猜。
-		return Claim{}, false
-	}
-	// 回执存在但 rc≠0 ⇒ 那句「成功」宣言不可能出现在该回执原文里 ⇒ VerifyClaims 判 send_back（无据）
-	return Claim{Text: sentence, ReceiptID: c.t.CallID, Quote: sentence}, true
+	return out
 }

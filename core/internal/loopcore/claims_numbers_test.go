@@ -232,7 +232,11 @@ func TestVerifyNumericClaims_RealReplayBothLegsGoRed(t *testing.T) {
 		t.Fatalf("软核应记下那一堆计数（136 件 / 1114 断言 / 陈旧 7）：%+v", got.SoftNotes)
 	}
 
-	// e2e：走真实 Run ⇒ 终局说明里必须**同时**有命令那条（retract）与件:行 那条（retract）= 2 条命中失败。
+	// e2e：走真实 Run ⇒ 终局说明里必须有件:行 那条（retract）= 1 条命中失败。
+	//
+	// ★ 引用校验误伤修复单：正文点名的那条命令**本轮没跑过**这一类，已**不再**由派生判红
+	// （裸提命令名不算引用 —— 那正是误降级的来源，见 output_claims_derive.go 文件头）。
+	// 故这里的读数从「2 条」改成「1 条」：只剩本单的件:行 假引用。
 	res := numRealReplayRun(t, outOfRange, root)
 	if res.ExitKind != "natural" {
 		t.Fatalf("退出原因不得被改动（不新造状态名）：%q", res.ExitKind)
@@ -240,8 +244,8 @@ func TestVerifyNumericClaims_RealReplayBothLegsGoRed(t *testing.T) {
 	if !strings.Contains(res.Content, outOfRange) {
 		t.Fatalf("只标记、不搬运：原正文必须还在，实际 %q", res.Content)
 	}
-	if !strings.Contains(res.Content, "命中失败 2 条") || !strings.Contains(res.Content, "retract 2") {
-		t.Fatalf("★ 命令没跑过（第一半）+ 件:行 假引用（本单）⇒ 终局说明应为「命中失败 2 条 · retract 2」，实际 %q", res.Content)
+	if !strings.Contains(res.Content, "命中失败 1 条") || !strings.Contains(res.Content, "retract 1") {
+		t.Fatalf("★ 件:行 假引用（本单）⇒ 终局说明应为「命中失败 1 条 · retract 1」，实际 %q", res.Content)
 	}
 	if strings.Count(res.Content, "退出原因") != 1 {
 		t.Fatalf("同一次退出只许出一条终局说明：%q", res.Content)
@@ -277,15 +281,17 @@ func TestVerifyNumericClaims_CallerClaimsWin(t *testing.T) {
 // TestVerifyNumericClaims_ReplayNoteCount — 真实回放的**终局读数**单独一格：说明里点明的命中失败条数。
 //
 // 这一格是负控（`go test -overlay` 把 `VerifyNumericClaims` 哑化成返回空）的读数面：
-// 有牙 ⇒ `命中失败 2 条（假回执 retract 2 …）`；哑化 ⇒ `命中失败 1 条（假回执 retract 1 …）`
-// —— 只剩「命令没跑过」那一条（第一半），本单的件:行 那条消失。
+// 有牙 ⇒ `命中失败 1 条（假回执 retract 1 …）`；哑化 ⇒ 正文里没有任何命中失败（0 条）。
+//
+// ★ 引用校验误伤修复单：过去这里是 2 条（「命令没跑过」那条由派生判）；裸提命令名不再算引用之后
+// 只剩本单的件:行 那一条。
 func TestVerifyNumericClaims_ReplayNoteCount(t *testing.T) {
 	root := numRepoRoot(t)
 	body := strings.Replace(numRealReplayBody, "%s", "core/cmd/zerg/check_doc_freshness.go:999999", 1)
 	res := numRealReplayRun(t, body, root)
 	t.Logf("终局说明逐字：%s", res.Content)
-	if !strings.Contains(res.Content, "命中失败 2 条（假回执 retract 2") {
-		t.Fatalf("★ 有牙应有 2 条命中失败（命令那条 + 件:行 那条），实际 %q", res.Content)
+	if !strings.Contains(res.Content, "命中失败 1 条（假回执 retract 1") {
+		t.Fatalf("★ 有牙应有 1 条命中失败（件:行 那条），实际 %q", res.Content)
 	}
 }
 

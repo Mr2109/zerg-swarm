@@ -31,6 +31,7 @@
 //	  一句话里另有远处的反引号（「…，它还调用了 `splitClaimSentences`」）不算对这一行的断言 ⇒ 不判。
 //	· 同句带否定 / 疑问 / 假设词（`numericNonAssertiveWords`，沿用 GAP-20261018-04 口径）⇒ 不判。
 //	· 件不存在 / 行号超界 ⇒ **本文件不判**（归 `claims_numbers.go` 的假引用那一格，免得同一条出两票）。
+//	· 引用是**行区间**（`x.go:44-55`）⇒ 不判：区间不是「这一行」，按起始行核必误杀（见 `isLineRangeRef`）。
 //	· 件读不了 / 不是普通件 / `root` 空 ⇒ 不判（判不出来就不猜）。
 //	· 软核**恒不碰产出正文**：只进结构体与事件载荷，谁都不许把它写进 `res.Content`。
 package loopcore
@@ -234,9 +235,14 @@ func quotedLineClaims(content, root string) ([]Claim, []Receipt) {
 
 // judgeLineQuote — 判一处引用上紧贴的引文：行上真有 ⇒ 不判；行上没有 ⇒ 造一条 send_back 主张。
 //
-// 件不存在 / 行号超界 / 读不了 / 同句非肯定引用 / 没有紧贴的标识符引文 ⇒ false（不判）。
+// 件不存在 / 行号超界 / 读不了 / 同句非肯定引用 / 没有紧贴的标识符引文 / 引用是**行区间**
+// （`x.go:44-55`）⇒ false（不判）。
 func judgeLineQuote(hit fileRefHit, root string) (Claim, Receipt, bool) {
 	if !numericRefIsAssertion(hit.sent, hit.ref) {
+		return Claim{}, Receipt{}, false
+	}
+	if hit.ranged {
+		// 行区间不是「这一行」：区间内任一行有这句引文即算有据，按起始行核必误杀（见 isLineRangeRef）。
 		return Claim{}, Receipt{}, false
 	}
 	i := strings.LastIndex(hit.ref, ":")

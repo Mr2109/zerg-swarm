@@ -376,9 +376,10 @@ func numericRCClaim(sentence string, cs []claimCand) (Claim, bool) {
 
 // fileRefHit — 一处 `文件:行` 引用及其所在行（所在行只作主张正文，参与判定）。
 type fileRefHit struct {
-	ref  string // 逐字引用串（`core/x/y.go:12`）
-	ctx  string // 引用所在的那一行（裁剪后；只作主张正文）
-	sent string // 与 ref **同句**的语境（带否定 / 疑问 / 假设词 ⇒ 不判，见 numericRefIsAssertion）
+	ref    string // 逐字引用串（`core/x/y.go:12`）
+	ctx    string // 引用所在的那一行（裁剪后；只作主张正文）
+	sent   string // 与 ref **同句**的语境（带否定 / 疑问 / 假设词 ⇒ 不判，见 numericRefIsAssertion）
+	ranged bool   // 引用是**行区间**（`x.go:44-55`）—— 不是「这一行」，引文那腿不判（见 judgeLineQuote）
 }
 
 // scanFileLineRefs — 扫出正文里所有 `文件:行` 引用（去重、保序）。
@@ -402,9 +403,10 @@ func scanFileLineRefs(content string) []fileRefHit {
 		}
 		seen[ref] = true
 		out = append(out, fileRefHit{
-			ref:  ref,
-			ctx:  lineAround(content, m[0]),
-			sent: sentenceAround(content, m[0]),
+			ref:    ref,
+			ctx:    lineAround(content, m[0]),
+			sent:   sentenceAround(content, m[0]),
+			ranged: isLineRangeRef(content, m[1]),
 		})
 	}
 	for _, m := range numericFileRefKnown.FindAllStringIndex(content, -1) {
@@ -414,6 +416,23 @@ func scanFileLineRefs(content string) []fileRefHit {
 		add(m)
 	}
 	return out
+}
+
+// isLineRangeRef — 这处 `件:行` 后面紧跟的是不是**另一个行号**（`44-55` / `44~55` / `44–55`）。
+//
+// 行区间不是「这一行」的断言：引文只要落在区间内即可（模型写「白名单在 `x.go:44-55`，不含 `bash`」
+// 时，`bash` 未必在**第 44 行**）。实测形态（chat_20261107_185130_725054）：正文引
+// `core/internal/behaviorobs/behaviorobs.go:44-55`，引文 `fs_write`/`bash` 在 55 行 ⇒ 旧口径按第 44 行
+// 核 ⇒ send_back 误判、真话被降级。故：区间引用**本层不判**（存在性仍由 `judgeFileLineRef` 按起始行核）。
+func isLineRangeRef(content string, end int) bool {
+	rest := content[end:]
+	for _, sep := range []string{"-", "~", "–", "—"} {
+		if strings.HasPrefix(rest, sep) {
+			t := rest[len(sep):]
+			return t != "" && t[0] >= '0' && t[0] <= '9'
+		}
+	}
+	return false
 }
 
 // insideURL — 该位置是否落在 `scheme://…` 里（URL 的 path:port 不是「件:行」引用）。
