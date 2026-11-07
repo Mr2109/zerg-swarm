@@ -606,6 +606,15 @@ func hfFindStateWord(c *command) string {
 	return "未开放"
 }
 
+func hfFindRelWord(rel int) string {
+	switch rel {
+	case hfRelFamily, hfRelBM25:
+		return "〔弱〕"
+	default:
+		return ""
+	}
+}
+
 // cmdHelpFind —— `zerg help --find <词>` 的命令面（人面唯一出口）。
 // 三态：有命中 rc=0（stdout 逐行命令）；无命中 rc=0（stderr 一行指路）；空词/缺参/互斥 rc=2。
 func cmdHelpFind(inv *invocation, stdout, stderr io.Writer) int {
@@ -651,6 +660,11 @@ func cmdHelpFind(inv *invocation, stdout, stderr io.Writer) int {
 		// ★ T67：行尾**固定两字段**（危险档 / 开放状态）—— 每行都在场，机器可切分。
 		// 只追加、不改现有正文（命令 · 描述 · 组名的相对次序与逐字文本一字不动）。
 		fields := hfFindFields(h.cmd)
+		// ★ T46（Mr2109 2026-11-08 拍板口径）：**只标「弱」**——档 4–5 行尾加〔弱〕；
+		// 档 0–3（强/中）一字不改；✗ 不加任何数字评分列（既有「✗ 不加评分列」仍有效）。
+		if rw := hfFindRelWord(h.rel); rw != "" {
+			fields += rw
+		}
 		// 组名（`cmdgroups.go` 是唯一真源）：命中行只给「命令 + 描述」时，用户还得再猜
 		// 「这块该找谁」；组名把两级发现与权限档接上（同组同档 ⇒ 一次授权覆盖一组）。
 		// 不在组表里 ⇒ 不加括号（**不猜**默认组；零组由判据件点名）。
