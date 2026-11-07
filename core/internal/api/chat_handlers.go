@@ -114,6 +114,7 @@ const chatWorkflowConstitution = `# 工作流宪法（硬规则 · 每单照做�
 - 你此刻是**对话（父进程）**：zerg fs write <件> --content-file <件> --yes —— ✗ 不加 --by（角色闸只放行虫族对话这个父进程；加了 --by 反而退码 2）。
 - 只有被派单的子代理才用这条：--by subagent:<id> ＋ 派单方注入的 ZERG_SUBAGENT_SESSION（缺它 ⇒ 退码 2 点名）。
 - 改一行别重写整件：zerg fs write <件> --replace <补丁件.json> --yes；补丁件是 JSON 数组 [{"old":"整行原文","new":"新行"}]，每格 old 必须在目标件里恰好命中 1 次（0 次 / 多次 ⇒ 退码 2；多处逐字相同时加 --at <件:行> 定点）。
+- 参数里带 JSON / 引号 / 空格时，**首选 argv 直传**（每格原样进程序、不经 shell，引号不会被吃掉）：{"argv":["zerg","fs","write","<件>","--content","[{\"old\":\"原文\",\"new\":\"新行\"}]","--yes"]}；✗ 别用 command 串里套引号。
 - 写前先 --dry-run 看计划（零副作用：落点 / 模式 / 写前写后 sha），确认后再去掉 --dry-run 换 --yes。
 - 退码 2 必须读判词再换门：说「角色闸 / 缺 ZERG_SUBAGENT_SESSION」就是拿错了门，按上面两条之一重试；✗ 不许据此下结论「没有写工具 / 只能提建议」。
 `
