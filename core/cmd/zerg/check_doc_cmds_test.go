@@ -292,6 +292,11 @@ func TestCheckDocCmdsDevdocsVersionSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("ZERG_DOCS_ALT", alt)
+	// ★ 本格要的是「`ZERG_DEVDOCS_ROOT` **不在场**」这一态（否则默认根会被外层 env 顶掉 ⇒ 判不到
+	//   「按 version.go 现算」）。`t.Setenv` 只能设不能撤 ⇒ 先用它**登记原值**（`t.Cleanup` 精确还原），
+	//   再 `os.Unsetenv` 真删 —— 裸删会把跑者/lane 的原值永久吞掉，污染同进程后续用例（同一写法见
+	//   `writeout_probe_test.go` / `cli_matrix_test.go` 的同名注释）。
+	t.Setenv("ZERG_DEVDOCS_ROOT", "")
 	os.Unsetenv("ZERG_DEVDOCS_ROOT")
 
 	// ① 正控：真源 9.9.9 ⇒ 默认根算成 v9.9.9 ⇒ 语料在场 ⇒ rc=0（旧口径会去 v2.5.13 ⇒ rc=2）

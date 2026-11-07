@@ -19,6 +19,13 @@ import (
 
 func TestFsResolveExpandsTildeToHome(t *testing.T) {
 	root := t.TempDir()
+	// ★ 环境隔离（hermetic）：本格判的是「`~` 展开成家目录 ＋ 该件落在允许根内 ⇒ 接受」。允许根里那
+	//   一枚「状态目录」现读 `ZERG_STATE_DIR`（`stateDirOf()` 每次调用都读 env）—— 跑者把它指到别处
+	//   （门禁 lane 就把它钉在 `<lane>/state`）时，`~/.zerg/state/…` 天然落在允许根之外 ⇒ 判据还没
+	//   开始判就被 rc=2 挡下（2026-11-08 实测假红）。钉回**默认**那一条（`$HOME/.zerg/state`，即
+	//   `stateDirOf()` 在 env 缺席时的取值）⇒ 判据面一字不改（仍判 tilde 展开 · 仍判不得出现 `仓根/~/`）。
+	home, _ := os.UserHomeDir()
+	t.Setenv("ZERG_STATE_DIR", filepath.Join(home, ".zerg", "state"))
 	inv := &invocation{path: []string{"fs", "write"}, kv: map[string][]string{}}
 	var errb bytes.Buffer
 
@@ -26,7 +33,6 @@ func TestFsResolveExpandsTildeToHome(t *testing.T) {
 	if rc != exitOK {
 		t.Fatalf("~/ 形态应被接受（退 0），实得 rc=%d · stderr=%s", rc, errb.String())
 	}
-	home, _ := os.UserHomeDir()
 	want := filepath.Join(home, ".zerg", "state", ".probe-tilde.txt")
 	if abs != want {
 		t.Fatalf("应展开为 %q，实得 %q", want, abs)

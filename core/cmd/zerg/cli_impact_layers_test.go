@@ -674,6 +674,20 @@ func TestImpactLayers_PubTreeEnvOrder(t *testing.T) {
 	const pubPinSec = 3600.0
 	t.Setenv("ZERG_REPO", impactNoDegradeRoot(t))
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
+	// ★ 环境隔离（hermetic · `task-1793011182751072000`）：本格只判「主名 → 别名 → 无」这一个次序，
+	//   **不许**被跑者进程里的残留旋钮左右。门禁分片器（`shard-go-test.sh --intra-pkg`）会把本包切成
+	//   N 组**并发**跑并 `-shuffle`，外层还会带进 `ZERG_PUBLIC_TREE`（门脚本自己就置它）与
+	//   `ZERG_STATE_DIR`（lane 注入）—— 判定口那两枚（仓根 / 状态目录）与产出树两枚已在下面逐格显式写入。
+	//   这里再把**别层**的旋钮清成「不在场」：它们不改 ⑥ 的判定，但被继承的坏值（指向黑洞的 ollama 地址 /
+	//   不存在的归档根 / 别处的 devdocs 根）会让别层在 ⑥ 之前白等或报错，抢走 ⑥ 的时间片 ——
+	//   那正是「单独跑绿、分片并发红」那条假红里**除降级之外**的第二个变量。
+	//   ★ 写法：`t.Setenv` 登记原值（`t.Cleanup` 精确还原）＋ `os.Unsetenv` 真删 —— `t.Setenv` 只能设不能撤；
+	//   本包**零** `t.Parallel()`（见 `check_cli_contract_test.go:249` 同行口径）⇒ `t.Setenv` 与 `t.Parallel`
+	//   的互斥不成立，无需退回「手工 `t.Cleanup` 恢复」那一档。
+	for _, k := range []string{"ZERG_OLLAMA", "ZERG_ARCHIVE_ROOT", "ZERG_ARCHIVE_DIR", "ZERG_DEVDOCS_ROOT", "ZERG_DOCS_ROOT"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
 	// 自造夹具产出树（仓外 · 不依赖任何写死的固定路径）。
 	pubTree := t.TempDir()
 	if err := os.WriteFile(filepath.Join(pubTree, "README.md"), []byte("laneB376 fixture\n"), 0o644); err != nil {
