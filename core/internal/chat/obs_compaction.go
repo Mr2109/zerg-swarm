@@ -396,6 +396,12 @@ func ObsCompactionResultJSON(session, payload string) {
 		// 失败事件会落成「tokens 0/0、result 空」的垃圾记录——看着像成功且压成 0。
 		Result     string `json:"result"`
 		FailReason string `json:"fail_reason"`
+		// ★ 2026-11-07：决策输入（三格）。缺了它们，「没压」只是一句无从下判断的结论。
+		Reason    string `json:"reason"`
+		Trigger   string `json:"trigger"`
+		Threshold int    `json:"threshold"`
+		Budget    int    `json:"budget"`
+		Usage     int    `json:"usage"`
 	}
 	if err := json.Unmarshal([]byte(payload), &m); err != nil {
 		return
@@ -407,6 +413,11 @@ func ObsCompactionResultJSON(session, payload string) {
 		TokensIn:  m.Before,
 		TokensOut: m.After,
 		Result:    m.Mechanism,
+		Reason:    m.Reason,
+		Trigger:   m.Trigger,
+		Threshold: m.Threshold,
+		Budget:    m.Budget,
+		Usage:     m.Usage,
 	}
 	if m.Result == "fail" {
 		rec.Result = "fail"

@@ -63,6 +63,26 @@ func resolveCompactBudget(cfg Config) int {
 	return avail
 }
 
+// resolveCompactWindow —— 压缩**目标窗口**的唯一解析点（2026-11-07）。
+//
+// 与 resolveCompactBudget 的分工（此前两者混为一个字段，正是「恒 result=none」的根因）：
+//
+//	resolveCompactBudget = **触发线**（可用窗口 × 比例）—— 回答「整史用量到没到该压」；
+//	resolveCompactWindow = **目标窗口**（可用窗口本身）—— 回答「压完的内容要塞进多大的窗口」，
+//	                        即 compress.Policy.Budget，与发送面 chatBudgetFor / CompactBudgetReadout
+//	                        的 budget 同一算式（ctx − system − tools − out − 余量）。
+//
+// 为什么不能拿触发线当 Policy.Budget：待压切片被 compactSumMaxTokens(32,000) 硬封顶，
+// 而 Policy 的比例闸（RotPct 0.5 / CompactPct 0.8）以 Budget 为分母 ⇒ 只要触发线 > 64,000
+// （ctx 超 ~128K 的模型恒成立），切片永远到不了线 ⇒ 每轮都「没压」，且读数看不出原因。
+func resolveCompactWindow(cfg Config) int {
+	if cfg.CompactWindow > 0 {
+		return cfg.CompactWindow
+	}
+	// 未显式给目标窗口 ⇒ 回落触发线（旧行为）；再不行回落默认预算。
+	return resolveCompactBudget(cfg)
+}
+
 // CompactLegacyEnv —— 回退开关（压缩·05 · 2026-11-04）。
 // 语义：=1 ⇒ **本次不压缩**（回到接入 compress 底座之前的行为），默认走新路。
 // 为什么要有：压缩改过口径后，线上若出现异常，必须能不改代码、不重编就切回来对照。
@@ -413,6 +433,38 @@ func compactSummaryFn(d Deps, model string) compress.SummarizerFunc {
 	}
 }
 
+// emitCompactNone —— 落一条「这次没压，为什么」的读数（2026-11-07）。
+//
+// 此前「没压」只有 result=none 一个事实，读侧无从判断是「没到线」「没段可压」还是
+// 「到了线但引擎退让」。这一条把 decision 的三个输入（usage/trigger/window）一起落盘，
+// 下次再出现「从不压缩」不必再翻代码反推。
+func emitCompactNone(d Deps, why string, usage, trigger, window int) {
+	if d.Events == nil {
+		return
+	}
+	// before/after 都写整史用量：没压过，历史读数就是它本身（切片未取 ⇒ 没有切片读数）。
+	payload, err := json.Marshal(map[string]any{
+		"result":    "none",
+		"reason":    why,
+		"before":    usage,
+		"after":     usage,
+		"mechanism": "none",
+		"trigger":   "none",
+		"threshold": trigger,
+		"budget":    window,
+		"usage":     usage,
+		// 对上层而言「没到线」与「到了线但没变化」是同一件事：历史不变 ⇒ 一律记空转。
+		"idle": true,
+	})
+	if err != nil {
+		return
+	}
+	// 与 Apply 空转同一条日志（有测试与运维脚本按这行抓「本轮没压」）。
+	log.Printf("♻️ 压缩空转 ⇒ 历史不变（before=%d, reason=%s, usage=%d threshold=%d budget=%d）",
+		usage, why, usage, trigger, window)
+	d.Events("compact_result", string(payload))
+}
+
 func compactMessagesViaCompress(ctx context.Context, cfg Config, model string, d Deps, msgs []map[string]any) ([]map[string]any, bool) {
 	return compactMessagesViaCompressMode(ctx, cfg, model, d, msgs, nil)
 }
@@ -429,8 +481,25 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 		}
 		return CompactToolResults(msgs, cfg.KeepRecent), true
 	}
-	budget := resolveCompactBudget(cfg)
-	pol := compress.DefaultPolicy(budget)
+	// ★ 2026-11-07（本单根因）：触发线与目标窗口是**两个量**，此前共用一个字段 ⇒ 恒不压。
+	//   trigger = 整史用量该不该压的线（可用窗口 × 比例，调用方传 chat.CompactThresholdFor）；
+	//   window  = 压缩引擎的 Policy.Budget（可用窗口本身，与发送面 chatBudgetFor 同一算式）。
+	trigger := resolveCompactBudget(cfg)
+	window := resolveCompactWindow(cfg)
+	usage := compactUsageTokens(msgs)
+	// 没到线就不压 —— 判据在**整史用量**上，不在 32K 的待压切片上：
+	// 切片被 compactSumMaxTokens 封顶，拿它比窗口线（RotPct 0.5 / CompactPct 0.8）恒不到线，
+	// 那正是「197 条 / 161K token 的会话每轮都 result=none」的机制性原因。
+	//
+	// ★ 2026-11-07：这道闸必须**无条件**生效——它判的是「整史用量过没过触发线」，
+	// 与调用方有没有显式给目标窗口无关。早先写成 `cfg.CompactWindow > 0 && usage < trigger`，
+	// 结果旧调用方（只给 CompactBudget、不给 CompactWindow）绕过此闸，
+	// 压缩提前到第 10 轮就触发（TestCompact10StepTaskSurvivesCompaction 断言②逮到）。
+	if rec == nil && usage < trigger {
+		emitCompactNone(d, "below_threshold", usage, trigger, window)
+		return msgs, false
+	}
+	pol := compress.DefaultPolicy(window)
 	if cfg.KeepRecent > 0 {
 		pol.KeepRecent = cfg.KeepRecent
 	}
@@ -442,8 +511,11 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 	// 之前把整段历史（143K token）全塞进摘要器 ⇒ 超时 + 保留率塌到 3%。
 	// ★ 压缩·06：先把上一轮的摘要摘出来，让它和本次中段一起重摘要 ⇒ 全表只留最新一份。
 	work, priors := splitPriorSummaries(msgs)
-	head, tail := splitTail(work, budget)
+	// 取段仍按**触发线**（tail 上限 = 触发线×20%）：这个口径与预压的镜像实现
+	// （compress_prewarm.go compactSummarizedSegment）必须逐字同构，改了它就等于改压缩算法 + 预压必不命中。
+	head, tail := splitTail(work, trigger)
 	if len(head) == 0 {
+		emitCompactNone(d, "no_head", usage, trigger, window)
 		return msgs, false
 	}
 	// #12f：再给摘要器一个硬上限 —— 只摘要最老的一段，其余逐字留着（多轮收敛）。
@@ -452,32 +524,35 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 		toSum = append(append([]map[string]any(nil), priors...), toSum...)
 	}
 	if len(toSum) == 0 {
+		emitCompactNone(d, "no_segments", usage, trigger, window)
 		return msgs, false
 	}
 	segs := msgsToSegments(toSum)
 	if d.Infer != nil {
-		total := 0
-		for _, sg := range segs {
-			total += compress.EstimateTokens(sg.Text)
-		}
-		if rec != nil {
-			// 预压模式：摘要器可用就**提前算**（不等用量 gate）。
-			// 为什么必须绕 gate：预压点（可用窗口×0.45）的 toSum 只到 gate 线以下，
-			// 照 gate 走的话预压永远算不出东西（那才是「预压了却永远未命中」的假实现）。
-			// 只绕「要不要算」这两条闸，**不碰**分段/剪枝/批组口径：
-			//   RotPct=0 ⇒ Apply 不早退；CompactPct=0 ⇒ Apply 与 SummaryEngine 的用量闸放行。
-			// 结果：预压交出的摘要 = 同 msgs 下真压所会交出的摘要（同分段、同剪枝、同批组）。
+		// 预压（rec != nil）与**已判过线**的真压（调用方给了目标窗口）走同一组「要不要算」的闸：
+		//   RotPct=0 ⇒ Apply 不因 ratio 早退；CompactPct=0 ⇒ 摘要引擎的用量闸放行。
+		// 真压此刻已用整史用量判过线（上面的 usage < trigger 闸）⇒ 切片不必再自证；
+		// 它被 compactSumMaxTokens(32,000) 硬封顶，拿 32K 去比 111K 的窗口线是必输的。
+		// 取段/剪枝/批组口径一字不动 ⇒ 与预压交出的摘要仍逐字相同（预压命中照样复用）。
+		// 没给窗口的旧调用方（CompactWindow==0）保持原口径：由切片自己撞 Apply 的闸。
+		if rec != nil || cfg.CompactWindow > 0 {
 			pol.Engine = "summary"
 			pol.RotPct = 0
 			pol.CompactPct = 0
-		} else if pol.CompactPct > 0 && float64(total) >= float64(budget)*pol.CompactPct {
-			pol.Engine = "summary"
+		} else {
+			total := 0
+			for _, sg := range segs {
+				total += compress.EstimateTokens(sg.Text)
+			}
+			if pol.CompactPct > 0 && float64(total) >= float64(trigger)*pol.CompactPct {
+				pol.Engine = "summary"
+			}
 		}
 	}
 	if d.Infer != nil {
 		// 摘要注入面：算法一字不动（原闭包逐字搬进 compactSummaryFn），
 		// 只是外面套一层「预压缓存」（压缩·14）——命中回放、未命中现场算。
-		pol.Summarize = wrapSummarizeWithPrewarm(rec, d.Session, model, budget, msgs, compactSummaryFn(d, model))
+		pol.Summarize = wrapSummarizeWithPrewarm(rec, d.Session, model, trigger, msgs, compactSummaryFn(d, model))
 	}
 
 	// 失败也要落观测面：此前 err != nil 与「空结果」两条路都 return 得干干净净，
@@ -506,6 +581,19 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 			"fallback":  res.Fallback,
 			"mechanism": res.Mechanism,
 			"dropped":   dropped,
+			// ★ 2026-11-07：三个决策输入 + 结论原因，别再让「没压」成为不可解释的事实。
+			"reason":    res.Reason,
+			"trigger":   string(res.Trigger),
+			"threshold": trigger,
+			"budget":    window,
+			"usage":     usage,
+		}
+		if payload["reason"] == "" {
+			if idle {
+				payload["reason"] = "no_change"
+			} else {
+				payload["reason"] = "compressed"
+			}
 		}
 		if idle {
 			payload["idle"] = true

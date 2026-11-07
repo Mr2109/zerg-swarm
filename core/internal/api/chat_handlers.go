@@ -1001,6 +1001,9 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		MaxRounds: chat.MaxToolRounds, WallClock: chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model), KeepRecent: 3,
 		CompactBudget: compactRo.Threshold,
+		// ★ 2026-11-07：目标窗口（可用窗口）与触发线分开传 —— compress.Policy.Budget 要的是
+		//   「压完要塞进多大的窗口」（与发送面 chatBudgetFor 同一算式），不是「何时该压」。
+		CompactWindow: compactRo.Avail,
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, PersistMsg: func(rec loopcore.PersistRecord) error {
 		// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
 		//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
@@ -1590,6 +1593,9 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		RoundTimeout:  chat.RoundTimeoutFor(se.Model),
 		KeepRecent:    3,
 		CompactBudget: compactRo.Threshold,
+		// ★ 2026-11-07：目标窗口（可用窗口）与触发线分开传 —— compress.Policy.Budget 要的是
+		//   「压完要塞进多大的窗口」（与发送面 chatBudgetFor 同一算式），不是「何时该压」。
+		CompactWindow: compactRo.Avail,
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
 		PersistMsg: func(rec loopcore.PersistRecord) error {

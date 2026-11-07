@@ -60,7 +60,12 @@ type Config struct {
 	WallClock     time.Duration // 总墙钟（对话 600s——0=不限）
 	RoundTimeout  time.Duration // 单轮推理限时（对话 120s——0=不限）
 	KeepRecent    int           // 上下文轻量化保留最近 N 条原文（不再一刀切压成 N 条）
-	CompactBudget int           // #11b：压缩目标窗口（token）；>0 时**优先**（只放宽不收紧）
+	CompactBudget int           // 压缩**触发线**（token）：整史用量 ≥ 它才真压（= 可用窗口 × 比例）
+	// CompactWindow —— 压缩**目标窗口**（token）= 发送面的可用窗口（ctx − system − tools − out − 余量）。
+	// ★ 2026-11-07：此前这两件事共用一个字段（CompactBudget），调用方把「触发线」传了进来，
+	//   压缩引擎又把它当「目标窗口」用 ⇒ 32K 的待压切片去比 111K 的窗口比例闸，恒不撞线、恒 result=none。
+	//   <=0 ⇒ 回落 CompactBudget（旧行为，别处调用方不受影响）。
+	CompactWindow int
 	// ★ 2026-11-04（压缩·02）：阈值按「可用窗口」算，而不是写死 32000。
 	//   ContextWindow = 模型上下文窗口（0 ⇒ 未知，按 compactDefaultBudget 当窗口）
 	//   FixedOverhead = system 提示 + 工具定义的 token（0 ⇒ 不扣）

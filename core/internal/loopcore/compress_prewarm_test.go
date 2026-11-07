@@ -26,6 +26,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/compress"
 )
 
 // prewarmReply —— 夹具摘要正文（每条臂同一个文本 ⇒ 命中/同步两条路的产物可直接比字节）。
@@ -46,6 +48,42 @@ func prewarmMessages() []map[string]any {
 
 func prewarmClone(msgs []map[string]any) []map[string]any {
 	return append([]map[string]any(nil), msgs...)
+}
+
+// prewarmNextRound —— 生产形态的「下一轮」：预压起在**预压带**那一刻，真压发生在之后的某一发请求上
+// （主循环每轮 append，历史一定又长了一轮）。
+//
+// 为什么夹具必须多走这一步：触发闸判的是「整史用量 ≥ 触发线」，而预压带 [0.45B, 0.5B)
+// 整段都在触发线**之下** ⇒ 同一份 msgs 不可能既「在预压带」又「撞线」。此前用例直接在
+// 预压带那同一份 msgs 上断言「撞线后应真的压了」——那是没有用量闸时的旧口径残留
+// （2026-11-07 该闸改成无条件生效后暴露）。
+//
+// 补的那条消息必须落进尾部（≤ 阈值×20% 且与末条合计不越上限）⇒ 段尾不动 ⇒ 键不变 ⇒ 必须命中。
+func prewarmNextRound(t *testing.T, msgs []map[string]any, cfg Config) []map[string]any {
+	t.Helper()
+	trigger := resolveCompactBudget(cfg)
+	used := compactUsageTokens(msgs)
+	if used >= trigger {
+		t.Fatalf("夹具不成立：预压带用量 %d 已 ≥ 触发线 %d", used, trigger)
+	}
+	tailCap := int(float64(trigger) * compactTailFraction)
+	lastTok := 0
+	if n := len(msgs); n > 0 {
+		lastTok = compress.EstimateTokens(bridgeContentText(msgs[n-1]["content"]))
+	}
+	room := tailCap - lastTok // 尾部还能塞多少（塞完末条仍留在尾部）
+	need := trigger - used + 1
+	if need > room || need <= 0 {
+		t.Fatalf("夹具不成立：越过触发线要 %d token，尾部只容得下 %d（会把段尾顶走）", need, room)
+	}
+	grown := append(prewarmClone(msgs), map[string]any{
+		"role":    "assistant",
+		"content": strings.Repeat("乙", need),
+	})
+	if got := compactUsageTokens(grown); got < trigger {
+		t.Fatalf("新增后应撞线：used=%d 触发线=%d", got, trigger)
+	}
+	return grown
 }
 
 // prewarmDeps —— 计数器式摘要器（count 记「模型被叫了几次」）。
@@ -128,7 +166,9 @@ func TestPrewarmHitWhenSegmentUnchanged(t *testing.T) {
 	}
 	buf.Reset() // 只留「撞线那一轮」的日志
 
-	out, ok := compactMessagesViaCompress(context.Background(), cfg, "m1", d, msgs)
+	// 撞线那一轮 = 预压之后历史又长了一轮（多一条落进尾部）⇒ 段未变。
+	grown := prewarmNextRound(t, msgs, cfg)
+	out, ok := compactMessagesViaCompress(context.Background(), cfg, "m1", d, grown)
 	if !ok {
 		t.Fatalf("撞线后应真的压了")
 	}
@@ -254,12 +294,15 @@ func TestPrewarmHitProductByteIdenticalToSync(t *testing.T) {
 				t.Fatalf("夹具不在预压带：used=%d 预压线=%d 阈值=%d",
 					used, compactPrewarmTokens(sh.cfg), resolveCompactBudget(sh.cfg))
 			}
-			msgsPre, msgsHit, msgsSync := prewarmDeepCopy(t, sh.msgs), prewarmDeepCopy(t, sh.msgs), prewarmDeepCopy(t, sh.msgs)
+			msgsPre := prewarmDeepCopy(t, sh.msgs)
 			var pcalls int64
 			dHit := prewarmDeps(t, "s-bytes", &pcalls, prewarmReply)
 			if !maybePrewarmCompaction(context.Background(), sh.cfg, "m1", dHit, msgsPre) {
 				t.Fatalf("预压未起（夹具不成立）")
 			}
+			// 撞线那一轮：历史又多了一条（落进尾部 ⇒ 段一字不动）⇒ 两条臂都在这一份上跑。
+			grown := prewarmNextRound(t, sh.msgs, sh.cfg)
+			msgsHit, msgsSync := prewarmDeepCopy(t, grown), prewarmDeepCopy(t, grown)
 			var hitEv []string
 			dHit.Events = func(ev, payload string) { hitEv = append(hitEv, ev+" "+payload) }
 			pre := atomic.LoadInt64(&pcalls)
@@ -401,7 +444,8 @@ func TestPrewarmExpiresAfterTTL(t *testing.T) {
 		t.Fatalf("过 TTL 不得再命中，实测状态 %v", st)
 	}
 	buf.Reset()
-	if _, ok := compactMessagesViaCompress(context.Background(), cfg, "m1", d, msgs); !ok {
+	// 过 TTL 之后的那一发：历史又长了一轮（落进尾部）⇒ 真压该在，但摘要必须重算。
+	if _, ok := compactMessagesViaCompress(context.Background(), cfg, "m1", d, prewarmNextRound(t, msgs, cfg)); !ok {
 		t.Fatalf("过 TTL 后仍应压缩")
 	}
 	// 过期原因已由上面那次直接 lookup 钉住（它顺手清掉了过期格），这里只管「一定要记未命中」。

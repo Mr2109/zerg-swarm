@@ -138,6 +138,15 @@ type ObsRecord struct {
 	FailReason   string `json:"fail_reason,omitempty"`
 	CounterReset bool   `json:"counter_reset,omitempty"`
 
+	// ── OBS-4 追加（2026-11-07）：压缩决策的**输入**（三格一起落，result=none 才可解释）──
+	// 此前 compact 事件只有 tokens_in/tokens_out/result：看到 result=none 也答不出
+	// 「是没到线、没段可压，还是到了线引擎让路」——只能翻代码反推。
+	Reason    string `json:"reason,omitempty"`    // below_threshold | no_head | no_segments | no_change | compressed | fallback 原因
+	Threshold int    `json:"threshold,omitempty"` // 本次判定用的**触发线**（token）= 可用窗口 × 比例
+	Budget    int    `json:"budget,omitempty"`    // 本次压缩的**目标窗口**（token）= compress.Policy.Budget
+	Usage     int    `json:"usage,omitempty"`     // 整史用量（token；与 threshold 同一估算器，可直接比）
+	Trigger   string `json:"trigger,omitempty"`   // none | pressure | overflow | manual（compress.Trigger 原值）
+
 	// OBS-3 工具专用
 	Tool       string `json:"tool,omitempty"`
 	DurText    string `json:"dur,omitempty"` // 工具耗时的原始文本（ToolTrace.Duration 是字符串）

@@ -12,6 +12,8 @@ package chat
 //
 // 预算不靠猜：先用同一夹具跑一遍「预算无限 ⇒ 不压缩」的基线，量出第 13 轮开头的历史 token，
 // 再把它当预算 ⇒ 触发点被钉在「第 12 轮工具调用之后」这一格上。
+// 量用量必须用生产同一把尺（loopcore.CompactUsageTokens = 触发判据的实现）：自己另数一套
+// （只数 content）会让预算偏小，触发点提前 —— 那是校准错，不是压缩回归。
 //
 // 断言四组：① 跑完（natural，无 error，14 条工具轨迹）② 压缩后仍拿得到早期关键事实
 // ③ 约束/待办未丢（且没有 constraint_lost 事件） ④ 有效压缩只发生一次。
@@ -24,7 +26,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Mr2109/zerg-swarm/core/internal/compress"
 	"github.com/Mr2109/zerg-swarm/core/internal/loopcore"
 )
 
@@ -172,16 +173,6 @@ func c10Flat(msgs []map[string]any) string {
 	return b.String()
 }
 
-func c10Tokens(msgs []map[string]any) int {
-	total := 0
-	for _, m := range msgs {
-		if s, ok := m["content"].(string); ok {
-			total += compress.EstimateTokens(s)
-		}
-	}
-	return total
-}
-
 func c10Copy(msgs []map[string]any) []map[string]any {
 	out := make([]map[string]any, len(msgs))
 	copy(out, msgs)
@@ -204,15 +195,26 @@ func TestCompact10StepTaskSurvivesCompaction(t *testing.T) {
 		t.Fatalf("基线形状不对：执行调用=%d（want %d）摘要调用=%d（want 0）",
 			base.execCalls, c10TotalRounds, base.sumCalls)
 	}
-	tokBefore := c10Tokens(base.requests[c10ToolRounds-1]) // 第 12 轮开头
-	tokAfter12 := c10Tokens(base.requests[c10ToolRounds])  // 第 13 轮开头 = 12 轮工具调用之后
+	// 校准的尺必须是**生产那一把**（loopcore.CompactUsageTokens）：触发判据
+	// （compactMessagesViaCompress 里的 usage<trigger 闸）踩的就是它。自己再数一遍
+	// content 会漏掉 reasoning 与 tool_calls —— 同一夹具下第 12 轮开头
+	// content-only=5,781 / 生产=6,034（差 253），预算因此比真值少 253，
+	// 第 10 轮开头（生产 5,900）就越过线 ⇒ 压缩提前两轮（2026-11-07 断言②逮到）。
+	// 这是**校准口径过期**，不是压缩行为回归：压缩本应发生在第 13 轮开头。
+	tokBefore := loopcore.CompactUsageTokens(base.requests[c10ToolRounds-1]) // 第 12 轮开头
+	tokAfter12 := loopcore.CompactUsageTokens(base.requests[c10ToolRounds])  // 第 13 轮开头 = 12 轮工具调用之后
 	if tokAfter12 <= tokBefore {
 		t.Fatalf("基线 token 未随轮次增长：第12轮=%d 第13轮=%d", tokBefore, tokAfter12)
 	}
 	// 预算取「第 12 轮开头 + 1」：第 12 轮不压、第 13 轮必压；
 	// 且 head（≈ 总量 − 20% 尾部）/ budget ≈ 0.88 ≥ CompactPct(0.8) ⇒ 走摘要引擎而不是纯剪枝。
 	budget := tokBefore + 1
-	t.Logf("[校准] 第12轮开头=%d token，第13轮开头=%d token ⇒ 预算=%d", tokBefore, tokAfter12, budget)
+	// 校准自检：预算必须把触发点钉在「12 轮工具调用之后」，提前到第 10 轮就不是本用例的形状。
+	if u10 := loopcore.CompactUsageTokens(base.requests[c10ToolRounds-3]); u10 >= budget {
+		t.Fatalf("[校准] 预算没钉住触发点：第10轮开头用量=%d ≥ 预算=%d（尺用错了？）", u10, budget)
+	}
+	t.Logf("[校准] 生产口径用量：第10轮开头=%d 第12轮开头=%d 第13轮开头=%d ⇒ 预算=%d",
+		loopcore.CompactUsageTokens(base.requests[c10ToolRounds-3]), tokBefore, tokAfter12, budget)
 
 	fx := &c10Fixture{}
 	res := c10Run(ctx, budget, fx)

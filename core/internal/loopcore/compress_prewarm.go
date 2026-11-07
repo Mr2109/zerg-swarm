@@ -311,13 +311,37 @@ func (s *compactPrewarmStore) reset() {
 // ── 阈值：唯一口径 ────────────────────────────────────────────────
 
 // compactUsageTokens —— 用量（与触发判据、预压判据同一把尺：compress.EstimateTokens）。
+//
+// ★ 2026-11-07：补齐 reasoning / tool_calls —— 与 chat.compactMessageTokens 逐项同形。
+// 此前只数 content ⇒ 两边算的不是同一个数：真机会话 content 91,640 token、
+// 加上思考与工具调用是 232,619 ⇒ 同一时刻 chat 判「该压」、这里判「没到线」。
+// 「同一段内容在哪个面都必须算出同一个数」是压缩·02 的硬口径，这里不该有第二个口径。
 func compactUsageTokens(msgs []map[string]any) int {
 	total := 0
 	for _, m := range msgs {
 		total += compress.EstimateTokens(bridgeContentText(m["content"]))
+		if r := bridgeString(m["reasoning"]); r != "" {
+			total += compress.EstimateTokens(r)
+		}
+		if tcs := bridgeToolCalls(m["tool_calls"]); len(tcs) > 0 {
+			if b, err := json.Marshal(tcs); err == nil {
+				total += compress.EstimateTokens(string(b))
+			}
+		}
 	}
 	return total
 }
+
+// CompactUsageTokens —— compactUsageTokens 的**导出钩子**（2026-11-07）。
+//
+// 为什么导出：触发判据的尺只能有一把。夹具/调用方若要「按生产口径校准预算」
+// （取某一轮开头的用量当触发线），必须调这里，而不是自己再数一遍 content
+// —— 自己数一遍正是 TestCompact10StepTaskSurvivesCompaction 校准偏小、
+// 压缩提前到第 10 轮的来源（content-only 比真口径少了 reasoning 与 tool_calls）。
+//
+// 导出的是**同一份实现**（本函数体只有一次调用），不存在第二个口径：
+// 要改口径，改 compactUsageTokens，本钩子自动跟随。
+func CompactUsageTokens(msgs []map[string]any) int { return compactUsageTokens(msgs) }
 
 // compactPrewarmTokens —— 预压起点（阈值线 × 0.45/0.5 = ×0.9）。
 func compactPrewarmTokens(cfg Config) int {
