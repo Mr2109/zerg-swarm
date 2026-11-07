@@ -79,6 +79,14 @@ type OutputClaimCheck struct {
 	Results []ClaimVerdictResult
 	// Failed — **命中失败**子集（闭集：{retract, send_back}）。
 	Failed []ClaimVerdictResult
+	// ValidIDs — 本轮**真实可引用**的回执 id（去重保序，上限 6 枚）。
+	//
+	// ★ GAP-20261107-09：判词只说「假回执 N 条」时，读它的模型/人无法判断该改哪一处；
+	// 实测一次字段级错误被放大成整场自我否定（chat_20261107_154559_c5cac8）。
+	// 回执 id 是低基数机器标识（`x-…`），不含成员自由文本 ⇒ 可以出现在判词里。
+	ValidIDs []string
+	// FailedIDs — 被驳回的引用 id（去重保序，上限 6 枚）——用来指名「只重写这几处」。
+	FailedIDs []string
 }
 
 // HasFailure — 是否有命中失败（假回执 / 无据）。
@@ -93,13 +101,45 @@ func VerifyOutputClaims(claims []Claim, traces []Trace) OutputClaimCheck {
 		return chk
 	}
 	chk.Results = VerifyClaims(claims, MemberReceipts(traces))
+	// ★ GAP-20261107-09：把「真实可引用」与「被驳回」的 id 记下来，供判词指名（低基数、非自由文本）。
+	chk.ValidIDs = uniqueIDs(fieldIDs(MemberReceipts(traces), func(r Receipt) string { return r.ID }), 6)
 	for _, r := range chk.Results {
 		switch r.Verdict {
 		case VerdictRetract, VerdictSendBack:
 			chk.Failed = append(chk.Failed, r)
 		}
 	}
+	// FailedIDs 必须在 Failed 填完之后取（顺序错了会永远是空）。
+	chk.FailedIDs = uniqueIDs(fieldIDs(chk.Failed, func(r ClaimVerdictResult) string { return r.Claim.ReceiptID }), 6)
 	return chk
+}
+
+// fieldIDs — 泛型取 id 列、丢掉空值（保持输入顺序）。
+func fieldIDs[T any](in []T, get func(T) string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if id := strings.TrimSpace(get(v)); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// uniqueIDs — 去重保序 + 上限截断（判词要短：多了人/模型都不看）。
+func uniqueIDs(in []string, limit int) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, id := range in {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 // ApplyOutputClaimFacts — 命中失败 ⇒ 把事实写进**既有事实位**（`TerminalInput` 不加字段）。
@@ -122,17 +162,34 @@ func ApplyOutputClaimFacts(chk OutputClaimCheck, in TerminalInput) (TerminalInpu
 	return in, true
 }
 
-// ClaimFailureDetail — 命中失败的**可行动说明**（低基数：只报条数与四态名）。
+// ClaimFailureDetail — 命中失败的**可行动说明**（低基数：条数 + 四态名 + 回执 id）。
 //
 // **不回显**主张原文与片段原文：那是成员产出的自由文本，可能夹带请求体原文、凭据或私有路径
 // （与 sendback_code.go 的观测出口同一条纪律）。四态名与条数已足够让读日志的人与统计脚本对齐。
+//
+// ★ GAP-20261107-09（2026-11-07 实测）：只给条数时，读判词的一方**无法做最小修正**——
+// 模型会把「一处引用对不上」升级成「我全编的、这个环境什么都查不到」，把真实取证一起作废。
+// 所以补两样**非自由文本**的东西：被驳回的引用 id、本轮真实可引用的回执 id，
+// 并明写「只重写这几处，其余结论照旧有效」（✗ 整段作废）。
 func ClaimFailureDetail(chk OutputClaimCheck) string {
 	if !chk.HasFailure() {
 		return ""
 	}
 	by := CountByVerdict(chk.Failed) // 既有汇总函数（receipt.go），不另造计数口径
-	return fmt.Sprintf("产出引用命中失败 %d 条（假回执 retract %d · 无据 send_back %d）；裁决共 %d 条 ⇒ 不得当完成交付，按拆小步重交",
+	base := fmt.Sprintf("产出引用命中失败 %d 条（假回执 retract %d · 无据 send_back %d）；裁决共 %d 条 ⇒ 不得当完成交付，按拆小步重交",
 		len(chk.Failed), by[string(VerdictRetract)], by[string(VerdictSendBack)], len(chk.Results))
+	// 指名面：只列 id（机器标识，不含成员文本），各自上限 6 枚，判词不膨胀。
+	var parts []string
+	if len(chk.FailedIDs) > 0 {
+		parts = append(parts, "被驳回的引用 id："+strings.Join(chk.FailedIDs, "、"))
+	}
+	if len(chk.ValidIDs) > 0 {
+		parts = append(parts, "本轮真实可引用的回执 id："+strings.Join(chk.ValidIDs, "、"))
+	} else {
+		parts = append(parts, "本轮**没有任何**真实回执 ⇒ 凡带引用的主张都无处可依，应改为不引用或如实说明未取证")
+	}
+	parts = append(parts, "修法：只重写对不上的那几处（其余结论照旧有效 · ✗ 不要整段作废）")
+	return base + "；" + strings.Join(parts, "；")
 }
 
 // AppendTerminalNote — 把终局说明附到产出正文（既有两处出口共用同一形态，免得两处写法漂移）。
