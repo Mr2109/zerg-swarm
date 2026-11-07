@@ -845,7 +845,23 @@ func zergCmdArgvFromList(v any) ([]string, string) {
 			out = append(out, s)
 		}
 	default:
-		return zergCmdRefuse("argv 必须是字符串数组（如 [\"zerg\",\"gap\",\"ls\"]），实得 %T", v)
+		// ★ 2026-11-08（GAP：chat_20261108_023859_76a39f 实测）：模型把**数组的 JSON 字符串**
+		// （形如 "[\"zerg\",\"code\",\"show\"]"）填进 argv —— 无歧义，按数组解析，✗ 不判失败。
+		// 这条不是「猜着改坏形态」：字符串内容本身就是合法 JSON 数组，解析结果唯一。
+		if s, ok := v.(string); ok {
+			trimmed := strings.TrimSpace(s)
+			if strings.HasPrefix(trimmed, "[") {
+				var decoded []any
+				if err := json.Unmarshal([]byte(trimmed), &decoded); err == nil {
+					return zergCmdArgvFromList(decoded)
+				}
+			}
+			return zergCmdRefuse("argv 必须是**数组**（如 [\"zerg\",\"gap\",\"ls\"]），实得 string。"+
+				"你传的是「整个数组的 JSON 字符串」——去掉最外层那对引号、让 argv 的值直接就是数组；"+
+				"若内容是非法 JSON 也照此形态重写。实得内容：%.120s", s)
+		}
+		return zergCmdRefuse("argv 必须是**数组**（如 [\"zerg\",\"gap\",\"ls\"]），实得 %T——"+
+			"✗ 别传字符串、✗ 别传对象；argv 的值要直接是一个字符串数组", v)
 	}
 	if len(out) == 0 {
 		return zergCmdRefuse("argv 是空数组——至少 [\"zerg\", <动作>]")
