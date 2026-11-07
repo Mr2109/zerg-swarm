@@ -1589,8 +1589,13 @@ func cmdCodeShowBatch(inv *invocation, stdout, stderr io.Writer, root string, ct
 	return listCmd(inv, stdout, stderr, []string{"path", "line", "text", "target"}, all)
 }
 
-// codeShowDefaultCtx —— `code show` 默认窗口半径（±3 行 = 「一眼看得到上下文」的最小面）。
-const codeShowDefaultCtx = 3
+// codeShowDefaultCtx —— `code show` 默认窗口半径（±25 行）。
+//
+// 为什么是 25 而不是 3（2026-11-07 实测）：默认 ±3 时，卵/对话读一个函数要来回爬十余次
+// （每轮只拿 7 行，一轮 ~15 秒），实测 57 轮 / 184 次工具调用仍没读完、更没写出。
+// 「读代码」的正确粒度是**一次给够上下文**，让模型不需要来回爬——这是构造上的防呆，
+// 不靠提示词要求它「别一行行读」（试过，两轮都没克制住）。看单行仍可用 `--ctx 0`。
+const codeShowDefaultCtx = 25
 
 // codeShowFileRowCap —— `code show <件>`（整件读）一页最多多少行（缺口 `GAP-20261001-59` · 本枚）。
 // 照 Hermes 侧 `read_file` 的 2000 行口径；超限**截断并自报**（不静默、不当全集）。

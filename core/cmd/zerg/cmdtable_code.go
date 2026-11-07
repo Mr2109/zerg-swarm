@@ -42,7 +42,7 @@ func cmdtable_code() []*command {
 			//   实测使用者按「`--offset` ＋ `<件:行>`」连撞三遍才摸到合法形态 ⇒ 帮助面必须把三条
 			//   正解一次摆齐，而不是让人从 usage 串里的 `<件:行 | 件:起-止 | 件>` 自己反推。
 			args: []string{
-				"① 单行    zerg code show core/go.mod:12                      # 第 12 行 ±3 行（--ctx <N> 改半径 · 0 = 只看这一行）",
+				"① 单行    zerg code show core/go.mod:12                      # 第 12 行 ±25 行（--ctx <N> 改半径 · 0 = 只看这一行）",
 				"② 区间    zerg code show core/go.mod:5-20                     # 5..20 行逐行（两端都含 · 不给 --ctx 就不外扩）",
 				"③ 整件    zerg code show core/cmd/zerg/family_code.go --offset 100 --limit 50   # 行窗口 100..149（件名**不带冒号** · 缺省上限 2000 行）",
 				"④ 长行    zerg code show README.md --full                   # 整件不裁（缺省一行 ≤ 200 字、行尾换 `…`）—— 被裁时命令面点名行号并给这一条（续读）",

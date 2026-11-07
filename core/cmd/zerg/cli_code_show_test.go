@@ -28,7 +28,7 @@ func TestCodeShow_NeighborhoodAndUsage(t *testing.T) {
 	}
 	mustWrite(t, filepath.Join(root, "aaa", "ten.txt"), sb.String())
 
-	// ── 正控①：第 5 行 ⇒ rc=0 · 邻域 = 第 2…8 行（默认 `±3`）· 该行原文在输出里。
+	// ── 正控①：第 5 行 ⇒ rc=0 · 默认 `±25` 大于本件 10 行 ⇒ 邻域 = 全件 · 该行原文在输出里。
 	rc, out, errb := execCase(t, bin, root, "code", "show", "aaa/ten.txt:5")
 	if rc != 0 {
 		t.Fatalf("在范围内 ⇒ 退 0，得到 %d · stderr=%s", rc, errb)
@@ -36,10 +36,10 @@ func TestCodeShow_NeighborhoodAndUsage(t *testing.T) {
 	if !strings.Contains(out, "LINE_xxxxx") {
 		t.Errorf("被点的那一行没出来：%q", out)
 	}
-	if !strings.Contains(out, "LINE_xx") || !strings.Contains(out, "LINE_xxxxxxxx") {
-		t.Errorf("邻域边界没出来（应含第 2 与第 8 行）：%q", out)
+	if !strings.Contains(out, "LINE_x\n") || !strings.Contains(out, "LINE_xxxxxxxxxx\n") {
+		t.Errorf("邻域边界没出来（应含第 1 与第 10 行）：%q", out)
 	}
-	if !strings.Contains(errb, "共 10 行") || !strings.Contains(errb, "窗口 ±3") {
+	if !strings.Contains(errb, "共 10 行") || !strings.Contains(errb, "窗口 ±25") {
 		t.Errorf("人面抬头没报「共 N 行 / 窗口」：%q", errb)
 	}
 
