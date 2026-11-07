@@ -73,6 +73,7 @@ func cmdtable_fs() []*command {
 			fields:  fsWriteFields,
 			examples: []string{
 				"zerg fs write notes/demo.md --content 'hi' --dry-run",
+				"zerg fs write notes/demo.md --replace '[{\"old\":\"hi\",\"new\":\"hello\"}]' --dry-run",
 			},
 			danger: &dangerSpec{dangerD2, "件路径（仓根相对 / 允许根内绝对：状态目录 / 追加根 / 兄弟仓）", "写/追加**一件**（落点须在允许根内：本仓工作树 / 状态目录 / 追加根 / 兄弟仓 · 同目录临时件 + rename 原子写 · 写后读回对拍 · 不等即按前态写回 · 父链不存在 ⇒ 真写档自动建 0o755）；审计先落 `<状态目录>/edit_audit.jsonl`（事件 `fs_file_written`）—— 可逆：按该审计行的 `fs_before_sha256` 恢复（件原本不在 ⇒ 删件）· 审计行可带 `--plan <计划 id>` 记计划件归因（缺省取 $ZERG_PLAN_ID）", "缺口 `GAP-20261017-10`（P0）· 同族 D2 写面先例 `script inventory sync`（--dry-run 零副作用 · 缺 --yes fail-closed · 写面进审计）· `GAP-20261024-03`（允许根含状态目录 · 自动建父目录不放宽写闸）", false, dangerScopeRepo},
 			opened: true,

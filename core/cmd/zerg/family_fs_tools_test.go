@@ -674,6 +674,150 @@ func TestFSWrite_ReplaceInPlace(t *testing.T) {
 	}
 }
 
+// ── 本枚：`--replace` 的**内联补丁**（值以 `[` 开头 ⇒ 直接当 JSON 数组 · ✗ 先造补丁件）────────
+//
+// 病灶（chat_20261107_194211 · 52 轮 214 次调用 **0 写入**）：模型把补丁内容算对了，却要先把补丁
+// **写成一件**；而补丁件必须落在允许根内，`/tmp` 不在根内 ⇒「造件」与「用件」互为前提 ——
+// 7 次 `fs write` 全死在「补丁件不在盘上」，而它一次都没造过件（造不出来）。
+//
+// 判据（每格都有相反面 · ✗ 禁恒绿）：
+//
+//	a. 内联 JSON 真写 ⇒ rc=0 · 读回 == 期望 · 盘上 sha256 **变了** · 审计 `fs_bytes` 对得上；
+//	b. `--dry-run` ＋ 内联 ⇒ rc=0 · 只打计划（模式写明定点替换 / 补丁源是内联）· 件逐字节不变 · 审计零增行；
+//	c. 多格内联 ⇒ 按序逐格生效（两处都改、差异行数 == 2）；
+//	d. 件路径不在盘上 ⇒ rc=2 · 仍含「补丁件不在盘上」，并**直接给可照抄的内联写法**
+//	   （含 `--replace '[{"old"` 与 `--dry-run`）—— ✗ 不再让人去造中间件；
+//	e. 内联 JSON 形态坏 ⇒ rc=2 · 判词点名「内联补丁」（形状错不许静默当 0 格）；
+//	f. 件路径档零回归：真补丁件仍 rc=0（既有 TestFSWrite_ReplaceInPlace 另判其全档）。
+func TestFSWrite_ReplaceInline(t *testing.T) {
+	repo, rel, orig := fsuoReplaceFixture(t)
+	abs := filepath.Join(repo, rel)
+	state := t.TempDir()
+	oldLine := "type=record（本行待改：old 必须在件里恰好命中 1 次）"
+	newLine := "type=record（本行已改：内联补丁只动这一行 · 2026-11-07）"
+
+	// 内联值 = 一枚**单行 JSON 数组**（就是模型手上那段内容；一个字节都不落盘）
+	patchB, merr := json.Marshal([]map[string]string{{"old": oldLine, "new": newLine}})
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	patch := string(patchB)
+	if !strings.HasPrefix(patch, "[") {
+		t.Fatalf("夹具的内联值必须带 `[` 前缀（判定靠它分档）：%q", patch)
+	}
+
+	// b. 干跑 ＋ 内联：零副作用（件逐字节不变 · 审计零增行）
+	audit0 := fsuoAuditLines(t, state)
+	beforeSHA := fsReadSHA(orig)
+	rc, out, errb := fsRunTest(t, repo, state, "write", rel, "--replace", patch, "--dry-run")
+	if rc != 0 {
+		t.Fatalf("内联补丁干跑 ⇒ rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
+	}
+	if !strings.Contains(out, "定点替换") || !strings.Contains(out, "内联 JSON") {
+		t.Errorf("计划件要点明「定点替换」且补丁源是「内联 JSON」：%q", out)
+	}
+	if b, _ := os.ReadFile(abs); string(b) != orig {
+		t.Fatalf("干跑零副作用：件被改了")
+	}
+	if n := fsuoAuditLines(t, state); n != audit0 {
+		t.Errorf("干跑零副作用：审计多出 %d 行", n-audit0)
+	}
+
+	// a. 真写：读回逐字节 == 期望 · 盘上 sha 变了 · 审计 fs_bytes 对得上
+	rc, out, errb = fsRunTest(t, repo, state, "write", rel, "--replace", patch, "--yes")
+	if rc != 0 {
+		t.Fatalf("内联补丁真写 ⇒ rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
+	}
+	want := strings.Replace(orig, oldLine, newLine, 1)
+	gotB, rerr := os.ReadFile(abs)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	got := string(gotB)
+	if got != want {
+		t.Fatalf("读回必须 == 「原文只换那一行」（逐字节）：got %d 字节 / want %d 字节", len(got), len(want))
+	}
+	if afterSHA := fsReadSHA(got); afterSHA == beforeSHA {
+		t.Errorf("盘上 sha256 必须变（内联补丁没真落盘）：%s", afterSHA)
+	}
+	if n := fsuoDiffLines(orig, got); n != 1 {
+		t.Errorf("与原文的差异行数必须 == 1：得 %d", n)
+	}
+	ab, aerr := os.ReadFile(filepath.Join(state, "edit_audit.jsonl"))
+	if aerr != nil {
+		t.Fatalf("真写要落审计：%v", aerr)
+	}
+	rows := fsToolSplitNonEmpty(string(ab))
+	var row map[string]any
+	if err := json.Unmarshal([]byte(rows[len(rows)-1]), &row); err != nil {
+		t.Fatalf("审计最后一行不是 JSON：%v", err)
+	}
+	if int(row["fs_bytes"].(float64)) != len(want) {
+		t.Errorf("审计 fs_bytes 要 == 写后大小 %d：得 %v", len(want), row["fs_bytes"])
+	}
+
+	// c. 多格内联：按序逐格生效（两处都改 · 差异行数 == 2 · 其余字节一个不动）
+	multiB, merr2 := json.Marshal([]map[string]string{
+		{"old": "filler-100 ——", "new": "filler-100-X ——"},
+		{"old": "filler-800 ——", "new": "filler-800-X ——"},
+	})
+	if merr2 != nil {
+		t.Fatal(merr2)
+	}
+	beforeMulti, _ := os.ReadFile(abs)
+	rc, _, errb = fsRunTest(t, repo, state, "write", rel, "--replace", string(multiB), "--yes")
+	if rc != 0 {
+		t.Fatalf("多格内联 ⇒ rc=0：rc=%d stderr=%q", rc, errb)
+	}
+	afterMulti, _ := os.ReadFile(abs)
+	if !strings.Contains(string(afterMulti), "filler-100-X ——") || !strings.Contains(string(afterMulti), "filler-800-X ——") {
+		t.Errorf("两格都要生效：%q", string(afterMulti))
+	}
+	if n := fsuoDiffLines(string(beforeMulti), string(afterMulti)); n != 2 {
+		t.Errorf("多格内联的差异行数必须 == 2（每格恰好一行）：得 %d", n)
+	}
+
+	// d. 件路径不在盘上 ⇒ rc=2 且**给出可照抄的内联写法**（本单的正题）
+	rc, _, errb = fsRunTest(t, repo, state, "write", rel, "--replace", "补丁/根本没有这件.json", "--yes")
+	if rc != 2 {
+		t.Fatalf("补丁件不在盘上 ⇒ rc=2：rc=%d stderr=%q", rc, errb)
+	}
+	if !strings.Contains(errb, "补丁件不在盘上") {
+		t.Errorf("判词要保留既有病灶句「补丁件不在盘上」：%q", errb)
+	}
+	if !strings.Contains(errb, `--replace '[{"old"`) {
+		t.Errorf("判词必须给出**可直接照抄**的内联写法（`--replace '[{\"old\"...}]'`）：%q", errb)
+	}
+	if !strings.Contains(errb, "--dry-run") {
+		t.Errorf("判词要给「先看计划」那一档（`--dry-run` 零副作用）：%q", errb)
+	}
+	if !strings.Contains(errb, rel) {
+		t.Errorf("内联示例要点名**本次的件**（照抄即跑）：%q", errb)
+	}
+	if b, _ := os.ReadFile(abs); string(b) != string(afterMulti) {
+		t.Errorf("被拒的那一格：件一个字节都不许动")
+	}
+
+	// e. 内联形态坏（以 `[` 开头但不是 `[{old,new}]`）⇒ rc=2 · 判词点名「内联补丁」
+	rc, _, errb = fsRunTest(t, repo, state, "write", rel, "--replace", `["不是对象"]`, "--yes")
+	if rc != 2 || !strings.Contains(errb, "内联补丁") {
+		t.Errorf("坏内联值 ⇒ rc=2 · 判词点名「内联补丁」：rc=%d stderr=%q", rc, errb)
+	}
+
+	// f. 件路径档零回归：真补丁件（仓内相对）仍 rc=0
+	if err := os.MkdirAll(filepath.Join(repo, "补丁"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fsuoWritePatch(t, filepath.Join(repo, "补丁", "回归.json"), "filler-300 ——", "filler-300-R ——")
+	rc, _, errb = fsRunTest(t, repo, state, "write", rel, "--replace", "补丁/回归.json", "--yes")
+	if rc != 0 {
+		t.Fatalf("件路径档零回归 ⇒ rc=0：rc=%d stderr=%q", rc, errb)
+	}
+	if b, _ := os.ReadFile(abs); !strings.Contains(string(b), "filler-300-R ——") {
+		t.Errorf("件路径档没生效：%v", string(b))
+	}
+}
+
 // TestFSWrite_ReplaceSiblingRepo —— 判据 ⑤：兄弟仓 ＋ `--replace`（给旗标能改真件；不给仍 2）。
 func TestFSWrite_ReplaceSiblingRepo(t *testing.T) {
 	repo, sib, rel := fsuoSynthRepoWithSibling(t)

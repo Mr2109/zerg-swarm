@@ -735,6 +735,15 @@ func fsPatchHintPath(base, spec string) (hint, note string) {
 	return alt, fmt.Sprintf("（%s 在允许根外 ⇒ `fs write` 落不了它；换根内相对路径 %s）", s, alt)
 }
 
+// fsReplaceInline —— `--replace` 的值是不是**内联 JSON 数组**（首字符 `[`）。
+//
+// 判定只用「值形状」，不 stat 盘：以 `[` 开头的值不可能是件路径（合法路径不以 `[` 起头），
+// 而补丁体的合法形态恒是 `[…]` ⇒ 两者**天然可分**，✗ 不需要「先看有没有这件、没有再当 JSON」那种
+// 二义回退（同一枚值两种解释 = 判据漂移）。
+func fsReplaceInline(spec string) bool {
+	return strings.HasPrefix(strings.TrimSpace(spec), "[")
+}
+
 // fsPatchSoleNew —— 从补丁件取「唯一一格的 new」（供 `--create` 新建件用）。
 //
 // 为什么单独一个函数：新建件没有「改前」，`applyReplacements` 那条「old 恰好命中 1 次」的闸
@@ -744,6 +753,11 @@ func fsPatchSoleNew(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return fsPatchSoleNewBytes(b)
+}
+
+// fsPatchSoleNewBytes —— 同 `fsPatchSoleNew`，补丁体已在手（内联档用 · 同一把尺）。
+func fsPatchSoleNewBytes(b []byte) ([]byte, error) {
 	var pl []struct {
 		Old string `json:"old"`
 		New string `json:"new"`
@@ -1281,47 +1295,80 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		replSpec := strings.TrimSpace(inv.flagVal("--replace"))
 		if replSpec == "" {
 			inv.setErr("usage", "replace_failed", "`--replace` 缺补丁件路径")
-			fmt.Fprintf(stderr, "%s: `--replace` 给了**空值** ⇒ 退码 2（要一枚补丁件路径：`[{\"old\":…,\"new\":…}]` · GAP-20261018-09）\n", progName)
+			fmt.Fprintf(stderr, "%s: `--replace` 给了**空值** ⇒ 退码 2（要补丁：内联 JSON 数组 `[{\"old\":…,\"new\":…}]`，或它的件路径 · GAP-20261018-09）\n", progName)
 			return exitUsage
 		}
-		// 补丁件路径口径 = `dev edit --replace` 那一套（**仓内相对按仓根** · 绝对路径按原样）；
-		// 兄弟仓模式下按**兄弟仓根**解析（写哪棵树就在哪棵树里找补丁件）。
-		replPath := devPathResolveFrom(base, replSpec)
-		// ★ D27：补丁件不在盘上 ⇒ **两步正解**（① 先造补丁件 · ② 再 --replace）。
-		//   实测只报 `no such file` 时，调用方既不知道该「先写补丁件」、也不知道补丁件该落在
-		//   允许根内还是仓外 ⇒ 原地重试同一个路径、连烧几轮预算。判在 `--create` 分叉**之前**（两支都要它）。
-		if st, serr := os.Stat(replPath); serr != nil || st.IsDir() {
-			why := "不在盘上"
-			if st != nil && st.IsDir() {
-				why = "是目录、不是件"
+		// ★ 2026-11-07（本枚 · 内联补丁）：值以 `[` 开头 ⇒ **直接当 JSON 数组**用（✗ stat 盘 · ✗ 先造件）。
+		//   病灶（chat_20261107_194211 · 52 轮 214 次调用 0 写入）：补丁件必须落在允许根内，
+		//   而对话面唯一能直写的仓外落点 `/tmp` 不在允许根内 ⇒「先造件」与「用它」互为前提，
+		//   模型 7 次 `fs write` 全死在同一句「补丁件不在盘上」。补丁内容它本来就有 —— 缺的只是
+		//   **一个不必落盘就能把内容递进来的入口**。
+		inline := fsReplaceInline(replSpec)
+		var replPath string
+		var replBody []byte
+		if inline {
+			replBody = []byte(replSpec)
+			// 计划件里只报形态与字节数（内联值可能几百字节 ⇒ 不把入参整段再念一遍）。
+			replaceNote = fmt.Sprintf("内联 JSON（%d 字节 · 值以 `[` 开头 ⇒ 直接当 JSON 数组解析 · ✗ 不落盘）", len(replSpec))
+		} else {
+			// 补丁件路径口径 = `dev edit --replace` 那一套（**仓内相对按仓根** · 绝对路径按原样）；
+			// 兄弟仓模式下按**兄弟仓根**解析（写哪棵树就在哪棵树里找补丁件）。
+			replPath = devPathResolveFrom(base, replSpec)
+		}
+		// ★ D27＋本枚：只有**件路径档**才 stat 盘 —— 内联档一个字节都不读盘。
+		//   判在 `--create` 分叉**之前**（两支都要它）。
+		if !inline {
+			if st, serr := os.Stat(replPath); serr != nil || st.IsDir() {
+				why := "不在盘上"
+				if st != nil && st.IsDir() {
+					why = "是目录、不是件"
+				}
+				inv.setErr("usage", "replace_failed", "补丁件不在盘上")
+				fmt.Fprintf(stderr, "%s: `--replace` 的**补丁件%s**：%s ⇒ 退码 2（一个字节都没写）\n", progName, why, replSpec)
+				// ★ 本枚：正解**先给内联写法**（一行照抄 · ✗ 不要求先造中间件）。旧文案把「先造补丁件」
+				//   当唯一正解，而造件又要先过允许根 ⇒ 那正是死循环本身。
+				fmt.Fprintf(stderr, "正解（照抄 · **不必先造补丁件**）：把补丁**内联**给 `--replace` —— 值以 `[` 开头就按 JSON 数组解析\n")
+				fmt.Fprintf(stderr, "    %s fs write '%s' --replace '[{\"old\":\"<原文片段>\",\"new\":\"<改后片段>\"}]' --yes\n", progName, rel)
+				fmt.Fprintf(stderr, "    先看计划（零副作用 · 一个字节都不写）就加 `--dry-run`；每格 `old` 须在件里**恰好命中 1 次**（0 次/多次 ⇒ 2 · 多次时用 `--at '<件>:<行>'` 定点）\n")
+				// 件路径档仍留着（补丁很大 / 同一份补丁要复用时才值当）—— 件须在允许根内，给可照抄的替身。
+				hint, note := fsPatchHintPath(base, replSpec)
+				fmt.Fprintf(stderr, "仍用件路径（补丁很大时才值当 · 件须在允许根内）：%s fs write '%s' --replace %s --yes\n", progName, rel, hint)
+				fmt.Fprintf(stderr, "    要造件则**要两步**：① 内联先写一件（%s fs write <根内补丁件.json> --content '<JSON数组>' --yes）；② 已有 JSON 件则 %s fs write <根内补丁件.json> --content-file <该件> --yes\n", progName, progName)
+				if note != "" {
+					fmt.Fprintf(stderr, "    %s\n", note)
+				}
+				return exitUsage
 			}
-			inv.setErr("usage", "replace_failed", "补丁件不在盘上")
-			fmt.Fprintf(stderr, "%s: `--replace` 的**补丁件%s**：%s ⇒ 退码 2（一个字节都没写）\n", progName, why, replSpec)
-			fmt.Fprintf(stderr, "缺的是①、不是② —— 要两步：\n")
-			hint, note := fsPatchHintPath(base, replSpec)
-			fmt.Fprintf(stderr, "  ① 先造补丁件（`[{\"old\":\"…\",\"new\":\"…\"}]` · 每格 `old` 恰好命中 1 次）：\n")
-			fmt.Fprintf(stderr, "     子代理/对话 ⇒ %s fs write %s --content-file <仓外JSON件> --by <谁> --yes\n", progName, hint)
-			fmt.Fprintf(stderr, "     父代调用方 ⇒ shell 直写仓外件（如 /tmp/补丁.json；父代不许 `fs write` 落仓）\n")
-			if note != "" {
-				fmt.Fprintf(stderr, "     %s\n", note)
-			}
-			fmt.Fprintf(stderr, "  ② 再替换   ⇒ %s fs write %s --replace %s --yes\n", progName, rel, hint)
-			return exitUsage
 		}
 		// ★ `--create`：新件没有「改前」⇒ 直接把补丁那一格的 new 当整件内容（不走定点替换）。
 		if !existed {
-			nb, nerr := fsPatchSoleNew(replPath)
+			var nb []byte
+			var nerr error
+			if inline {
+				nb, nerr = fsPatchSoleNewBytes(replBody)
+			} else {
+				nb, nerr = fsPatchSoleNew(replPath)
+			}
 			if nerr != nil {
 				inv.setErr("usage", "replace_failed", nerr.Error())
 				fmt.Fprintf(stderr, "%s: 新建件**拒执**：%v\n", progName, nerr)
 				return exitUsage
 			}
 			after = nb
-			replaceNote = replSpec
+			if !inline {
+				replaceNote = replSpec
+			}
 		} else {
 			// ★ D28：带上目标件的显示路径 ⇒ 多命中时判词能逐条给 `<件>:<行>`。
 			// ★ T26：`--at` 按格顺序传进去 ⇒ 给的格只改那一行。
-			replaced, rerr := applyReplacementsAt(before, replPath, rel, atVals)
+			// ★ 内联档与件路径档**同一把尺**（`applyReplacementsBody`）—— 只换补丁体的来源。
+			var replaced []byte
+			var rerr error
+			if inline {
+				replaced, rerr = applyReplacementsInline(before, replBody, rel, atVals)
+			} else {
+				replaced, rerr = applyReplacementsAt(before, replPath, rel, atVals)
+			}
 			if rerr != nil {
 				inv.setErr("usage", "replace_failed", rerr.Error())
 				fmt.Fprintf(stderr, "%s: 定点替换**拒执**：%v\n", progName, rerr)
@@ -1329,7 +1376,9 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 				return exitUsage
 			}
 			after = replaced
-			replaceNote = replSpec
+			if !inline {
+				replaceNote = replSpec
+			}
 		}
 	} else {
 		var payload []byte
@@ -1532,8 +1581,8 @@ func fsWriteRow(rel, result string, n int, beforeSHA, afterSHA string, appendMod
 
 // fsWritePrintPlan —— 计划件（干跑与「缺 --yes」两档**打印同一份** · 零副作用）。
 //
-// ★ GAP-20261018-09：`replaceNote` 非空 ⇒ 本次是**定点替换**（`--replace <补丁件>`）：
-// 计划件里明写补丁件与「每格 old 恰好命中 1 次」这把尺，并把「本次内容」那一行换掉
+// ★ GAP-20261018-09：`replaceNote` 非空 ⇒ 本次是**定点替换**（`--replace <补丁源>`）：
+// 计划件里明写补丁源（件路径 / 内联 JSON）与「每格 old 恰好命中 1 次」这把尺，并把「本次内容」那一行换掉
 // （替换模式没有「要写进去的新内容」，只有「在哪一版原文上改哪几处」）。
 func fsWritePrintPlan(out, stderr io.Writer, label, sibName, sibRoot string, existed, appendMode bool, parentNew bool, parentPath string, payloadN, afterN int, beforeSHA, afterSHA, auditPath string, dryRun bool, replaceNote string, planID string) {
 	head := "--yes 前的一次预览"
@@ -1555,7 +1604,7 @@ func fsWritePrintPlan(out, stderr io.Writer, label, sibName, sibRoot string, exi
 	fmt.Fprintf(out, "  既有件   : %s\n", map[bool]string{true: "在（append 时以它为基础）", false: "不在（新建）"}[existed])
 	if replaceNote != "" {
 		fmt.Fprintf(out, "  模式     : 定点替换（`--replace`）—— 在**盘上原文**上逐格替换，✗ 不需要先把全文读进上下文\n")
-		fmt.Fprintf(out, "  补丁件   : %s（每格 `old` 必须在目标件里**恰好命中 1 次**；0 次 / 多次 ⇒ 退码 2）\n", replaceNote)
+		fmt.Fprintf(out, "  补丁源   : %s（每格 `old` 必须在目标件里**恰好命中 1 次**；0 次 / 多次 ⇒ 退码 2）\n", replaceNote)
 	} else {
 		fmt.Fprintf(out, "  模式     : %s\n", map[bool]string{true: "追加（--append）", false: "整件覆盖"}[appendMode])
 		fmt.Fprintf(out, "  本次内容 : %d 字节\n", payloadN)

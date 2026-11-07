@@ -1730,12 +1730,29 @@ func applyReplacementsAt(before []byte, replacePath, label string, at []string) 
 	if err != nil {
 		return nil, fmt.Errorf("读不了替换件 %s：%v", replacePath, err)
 	}
+	return applyReplacementsBody(before, body, "替换件 "+replacePath, label, at)
+}
+
+// applyReplacementsInline —— 同 `applyReplacementsAt`（**同一把尺**），补丁体来自 `--replace` 的**内联值**
+// （值以 `[` 开头 ⇒ 直接当 JSON 数组，✗ 不要求先落一枚补丁件到盘上）。
+//
+// 病灶（对话实测 · chat_20261107_194211）：模型已经把补丁内容算对了，却要先把它写成一件——
+// 而补丁件必须落在允许根内，`/tmp` 不在根内 ⇒「造件」与「用件」互为前提，连烧 7 次 `fs write` 零写入。
+// 判据一位不动：内联只是**补丁体的来源**换了一处，解析后仍走 `applyReplacementsBody` 的同一条循环。
+func applyReplacementsInline(before, body []byte, label string, at []string) ([]byte, error) {
+	return applyReplacementsBody(before, body, "内联补丁（`--replace` 的值，以 `[` 开头 ⇒ 直接当 JSON 数组）", label, at)
+}
+
+// applyReplacementsBody —— 补丁**体**已在手的替换本体（文件档 / 内联档共用的唯一实现）。
+//
+// `what` 只进判词（文件档 = `替换件 <路径>`；内联档 = `内联补丁（…）`），判据与错误分支一条不另立。
+func applyReplacementsBody(before, body []byte, what, label string, at []string) ([]byte, error) {
 	var pairs []replacePair
 	if err := json.Unmarshal(body, &pairs); err != nil {
-		return nil, fmt.Errorf("替换件 %s 不是 `[{\"old\":…,\"new\":…}]`（或锚点形态 `[{\"anchor\":…,\"insert\":…}]`）形态：%v", replacePath, err)
+		return nil, fmt.Errorf("%s 不是 `[{\"old\":…,\"new\":…}]`（或锚点形态 `[{\"anchor\":…,\"insert\":…}]`）形态：%v", what, err)
 	}
 	if len(pairs) == 0 {
-		return nil, fmt.Errorf("替换件 %s 是空数组 —— 空替换 = 什么也不改 ⇒ 拒执（不给结论）", replacePath)
+		return nil, fmt.Errorf("%s 是空数组 —— 空替换 = 什么也不改 ⇒ 拒执（不给结论）", what)
 	}
 	// ★ GAP-20260927-386：锚点插入 = `old`/`new` 的**糖** —— 先原样展开成 `old`/`new`，
 	//   再走下面**同一条**「恰好命中 1 次」循环（✗ 不新造第二把尺、✗ 不另立 head 语义）。
