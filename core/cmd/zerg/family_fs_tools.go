@@ -418,6 +418,14 @@ func fsToolResolveAllowedPath(inv *invocation, stderr io.Writer, root, sibName, 
 		fmt.Fprintf(stderr, "%s: 要给一个件路径（仓根相对 / 允许根内绝对）；✗ 空串 ⇒ 退码 2\n", progName)
 		return "", "", "", "", exitUsage
 	}
+	// ★ `~/…` 先展开成家目录：本命令**不经 shell**，`~` 不会被展开（2026-11-07 实测）——
+	//   旧行为把 `~` 当字面目录名，接在仓根下 ⇒ 件落到 `<仓根>/~/.zerg/state/…`，
+	//   而回执与审计都记的是 `~/.zerg/state/…`（看着成功、盘上找不到；`<仓根>/~/` 自 11-05 起堆了一堆探针件）。
+	if s == "~" || strings.HasPrefix(s, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			s = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(s, "~"), "/"))
+		}
+	}
 	// 兄弟仓模式：口径**逐字不变**（只开那一棵兄弟树）。
 	if sibName != "" {
 		a, r, src := fsToolResolveSiblingPath(inv, stderr, root, sibName, sibRoot, raw)

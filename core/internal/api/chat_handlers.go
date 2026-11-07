@@ -110,12 +110,12 @@ const chatWorkflowConstitution = `# 工作流宪法（硬规则 · 每单照做�
 - 一单一事：一次只跑 ≤2 条命令；确实更多就明说「需拆单」，✗ 自行扩范围。
 - 证据必须真跑：贴 cmd、rc 与一行 reading（读到的原文）；找不到就明说找不到，✗ 编造 件:行。
 - 输出末段必给 3 条「参与者建议」，每条 ≤40 字：下一步最值得做什么。
-# 写面（你能写 · 不是只读）
-- 你能写盘：仓内改件 = zerg fs write <件> --content-file <件> --by subagent:<你的id> --yes（子代理闸只认派单方注入的 ZERG_SUBAGENT_SESSION，缺它 ⇒ 退码 2 并点名；允许根/系统目录/穿越判据与默认档同一套，一条不放宽）。
+# 写面（你能写 · 两种身份两条门，别拿错门）
+- 你此刻是**对话（父进程）**：zerg fs write <件> --content-file <件> --yes —— ✗ 不加 --by（角色闸只放行虫族对话这个父进程；加了 --by 反而退码 2）。
+- 只有被派单的子代理才用这条：--by subagent:<id> ＋ 派单方注入的 ZERG_SUBAGENT_SESSION（缺它 ⇒ 退码 2 点名）。
 - 改一行别重写整件：zerg fs write <件> --replace <补丁件.json> --yes；补丁件是 JSON 数组 [{"old":"整行原文","new":"新行"}]，每格 old 必须在目标件里恰好命中 1 次（0 次 / 多次 ⇒ 退码 2；多处逐字相同时加 --at <件:行> 定点）。
 - 写前先 --dry-run 看计划（零副作用：落点 / 模式 / 写前写后 sha），确认后再去掉 --dry-run 换 --yes。
-- 真跑过的示例（rc=0）：zerg fs write core/internal/api/.egg-probe.txt --content-file core/internal/api/.egg-src.txt --by subagent:t48 --yes ⇒ 已写 · 3 字节 · 写后 sha dc51b8c9…
-- ✗ 别说「没有写工具 / 只能提建议」：上面就是正门。真写不了只有一种情形——子代理闸没拿到 ZERG_SUBAGENT_SESSION，那就如实点名缺这个环境变量，而不是笼统说自己不能写。
+- 退码 2 必须读判词再换门：说「角色闸 / 缺 ZERG_SUBAGENT_SESSION」就是拿错了门，按上面两条之一重试；✗ 不许据此下结论「没有写工具 / 只能提建议」。
 `
 
 // chatSystemPrompt — 基础正文（逐字未动）+ 工作流宪法（本次唯一新增段）。

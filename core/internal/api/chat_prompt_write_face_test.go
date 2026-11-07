@@ -25,15 +25,19 @@ func TestSystemPromptTellsEggItCanWrite(t *testing.T) {
 		}
 	}
 
-	// ② 用法要件：三个旗标 + 子代理身份 + 干跑纪律，都在同一段里
+	// ② 用法要件：**两条道**各自成句（对话父进程 / 被派单的子代理）+ 干跑纪律
+	//
+	// 2026-11-07 修正：旧版只钉「--by subagent:<你的id>」这一条道，结果对话（父进程）
+	// 照做必 rc=2（缺 ZERG_SUBAGENT_SESSION）⇒ 两次各 30 分钟、0 写入。现在两条道都在提示里。
 	for _, kw := range []string{
-		"zerg fs write <件> --content-file <件> --by subagent:<你的id> --yes",
+		"zerg fs write <件> --content-file <件> --yes", // 对话（父进程）道
+		"--by subagent:<id>",                         // 子代理道
+		"ZERG_SUBAGENT_SESSION",
 		"--replace <补丁件.json>",
 		`[{"old":"整行原文","new":"新行"}]`,
 		"恰好命中 1 次",
 		"--dry-run",
-		"ZERG_SUBAGENT_SESSION",
-		"真跑过的示例",
+		"退码 2 必须读判词再换门",
 	} {
 		if !strings.Contains(p, kw) {
 			t.Errorf("系统提示缺写面要件 %q", kw)

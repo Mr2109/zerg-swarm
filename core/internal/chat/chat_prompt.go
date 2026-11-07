@@ -121,7 +121,7 @@ func ToolFormatForMachine(machine string) string {
 // ★ 为什么必须有它：冻结复用只比对 `model|format|rev|promptver`（见 promptFreezeKey），正文本身不参与比对。
 // 只改 chat_handlers.go 里的提示文本而不升本常量 ⇒ 老会话继续复用已冻结的旧提示 ——「改了等于没改」。
 // 改提示正文（尤其 chatWorkflowConstitution）必须同时改这里。
-const PromptRev = "rev-20261106-write-face"
+const PromptRev = "rev-20261107-write-face-two-lanes"
 
 // chatPromptVersion — 系统提示**装配**版本（不是正文）：
 // 记忆块围栏/系统注、分段拼装顺序这类改动不落在正文常量上，却同样改变模型看到的东西。
