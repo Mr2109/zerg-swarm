@@ -13,14 +13,19 @@ import (
 
 // Message — 对话消息
 type Message struct {
-	ID         int64  `json:"id"`
-	SessionID  string `json:"session_id"`
-	Role       string `json:"role"` // user / assistant / tool / system
-	Content    string `json:"content"`
-	Pruned     string `json:"pruned_content,omitempty"`
-	Reasoning  string `json:"reasoning,omitempty"`  // 思考内容（独立显示——Hermes 式）
-	ToolCalls  string `json:"tool_calls,omitempty"` // JSON 数组（工具调用）
-	ToolName   string `json:"tool_name,omitempty"`  // 工具消息的工具名
+	ID        int64  `json:"id"`
+	SessionID string `json:"session_id"`
+	Role      string `json:"role"` // user / assistant / tool / system
+	Content   string `json:"content"`
+	Pruned    string `json:"pruned_content,omitempty"`
+	Reasoning string `json:"reasoning,omitempty"`  // 思考内容（独立显示——Hermes 式）
+	ToolCalls string `json:"tool_calls,omitempty"` // JSON 数组（工具调用）
+	ToolName  string `json:"tool_name,omitempty"`  // 工具消息的工具名
+	// ★ 2026-11-07（GAP-20261107-12）：tool 消息 ↔ assistant 调用的**配对 id**。
+	//   过去只写在内存（loopcore 的 Meta["tool_call_id"]），落库适配层把它整袋丢了 ⇒ 历史重装时
+	//   assistant 侧没有 tool_calls、tool 侧没有 id，工具结果变成「孤儿」，只能靠 SanitizeMessages
+	//   按相邻条数猜配对；模型因此看不到稳定配对、退化成反复重读。与 ToolCalls 同一批补记账。
+	ToolCallID string `json:"tool_call_id,omitempty"`
 	Model      string `json:"model,omitempty"`
 	TokenCount int    `json:"token_count"`
 	Active     bool   `json:"active"`               // 上下文窗口内（Hermes 式）
@@ -46,10 +51,10 @@ func (s *ChatStore) AddMessage(m *Message) (int64, error) {
 		}
 	}
 	res, err := s.db.Exec(
-		`INSERT INTO messages(session_id, role, content, reasoning, tool_calls, tool_name,
+		`INSERT INTO messages(session_id, role, content, reasoning, tool_calls, tool_name, tool_call_id,
 		 model, token_count, active, compacted, image_path, timestamp, step_index, suspect)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.SessionID, m.Role, m.Content, m.Reasoning, m.ToolCalls, m.ToolName,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.SessionID, m.Role, m.Content, m.Reasoning, m.ToolCalls, m.ToolName, m.ToolCallID,
 		m.Model, m.TokenCount, boolToInt(m.Active), boolToInt(m.Compacted), m.ImagePath, m.Timestamp, m.StepIndex, m.Suspect,
 	)
 	if err != nil {
@@ -81,7 +86,7 @@ func (s *ChatStore) AddMessage(m *Message) (int64, error) {
 func (s *ChatStore) ListMessages(sessionID string) ([]*Message, error) {
 	rows, err := s.db.Query(
 		`SELECT id, session_id, role, content, COALESCE(pruned_content, ''), COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
-		        COALESCE(tool_name, ''), COALESCE(model, ''), token_count, active, compacted,
+		        COALESCE(tool_name, ''), COALESCE(tool_call_id, ''), COALESCE(model, ''), token_count, active, compacted,
 		        COALESCE(image_path, ''), timestamp, step_index
 		 FROM messages WHERE session_id = ? ORDER BY timestamp, id`,
 		sessionID,
@@ -100,7 +105,7 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 		var m Message
 		var active, compacted int
 		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.Pruned, &m.Reasoning, &m.ToolCalls,
-			&m.ToolName, &m.Model, &m.TokenCount, &active, &compacted, &m.ImagePath, &m.Timestamp, &m.StepIndex); err != nil {
+			&m.ToolName, &m.ToolCallID, &m.Model, &m.TokenCount, &active, &compacted, &m.ImagePath, &m.Timestamp, &m.StepIndex); err != nil {
 			return nil, fmt.Errorf("chat: 消息扫描失败: %w", err)
 		}
 		m.Active = active == 1
@@ -114,7 +119,7 @@ func scanMessages(rows *sql.Rows) ([]*Message, error) {
 func (s *ChatStore) ListMessagesByID(id int64) ([]*Message, error) {
 	rows, err := s.db.Query(
 		`SELECT id, session_id, role, content, COALESCE(pruned_content, ''), COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
-		        COALESCE(tool_name, ''), COALESCE(model, ''), token_count, active, compacted,
+		        COALESCE(tool_name, ''), COALESCE(tool_call_id, ''), COALESCE(model, ''), token_count, active, compacted,
 		        COALESCE(image_path, ''), timestamp, step_index
 		 FROM messages WHERE id = ? LIMIT 1`, id)
 	if err != nil {
@@ -128,7 +133,7 @@ func (s *ChatStore) ListMessagesByID(id int64) ([]*Message, error) {
 func (s *ChatStore) GetActiveMessages(sessionID string) ([]*Message, error) {
 	rows, err := s.db.Query(
 		`SELECT id, session_id, role, content, COALESCE(pruned_content, ''), COALESCE(reasoning, ''), COALESCE(tool_calls, ''),
-		        COALESCE(tool_name, ''), COALESCE(model, ''), token_count, active, compacted,
+		        COALESCE(tool_name, ''), COALESCE(tool_call_id, ''), COALESCE(model, ''), token_count, active, compacted,
 		        COALESCE(image_path, ''), timestamp, step_index, COALESCE(suspect, '')
 		 FROM messages WHERE session_id = ? AND active = 1 ORDER BY timestamp, id`,
 		sessionID,
@@ -143,7 +148,7 @@ func (s *ChatStore) GetActiveMessages(sessionID string) ([]*Message, error) {
 		var active, compacted int
 		// #08（2026-11-05）：带出 suspect —— 发送面据此把 summary_injection 摘要降级为引用块。
 		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &m.Pruned, &m.Reasoning, &m.ToolCalls,
-			&m.ToolName, &m.Model, &m.TokenCount, &active, &compacted, &m.ImagePath, &m.Timestamp, &m.StepIndex, &m.Suspect); err != nil {
+			&m.ToolName, &m.ToolCallID, &m.Model, &m.TokenCount, &active, &compacted, &m.ImagePath, &m.Timestamp, &m.StepIndex, &m.Suspect); err != nil {
 			return nil, fmt.Errorf("chat: 消息扫描失败: %w", err)
 		}
 		m.Active = active == 1

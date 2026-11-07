@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS messages (
     reasoning TEXT,
     tool_calls TEXT,
     tool_name TEXT,
+    -- tool_call_id —— 2026-11-07：tool 消息 ↔ assistant 调用的配对 id（与 tool_calls 内的 id 同值）
+    tool_call_id TEXT DEFAULT '',
     model TEXT,
     token_count INTEGER DEFAULT 0,
     active INTEGER DEFAULT 1,
@@ -296,6 +298,15 @@ func (s *ChatStore) init() error {
 	if !s.hasColumn("messages", "superseded") {
 		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN superseded INTEGER DEFAULT 0"); err != nil {
 			return fmt.Errorf("chat: 迁移 superseded 失败: %w", err)
+		}
+	}
+	// ★ 2026-11-07（GAP-20261107-12）：messages 加 tool_call_id —— tool 消息的配对 id。
+	//   落库适配层过去把 loopcore 的 Meta["tool_call_id"] 整袋丢了（tool_calls / tool_name 同样丢），
+	//   实测 chat_20261107_174744_a1340f：27 条 assistant 逐步行 tool_calls 全空、27 条 tool 行 tool_name 全空。
+	//   幂等：与 pruned_content / step_index / suspect / superseded 同一手法放在版本闸之外。
+	if !s.hasColumn("messages", "tool_call_id") {
+		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN tool_call_id TEXT DEFAULT ''"); err != nil {
+			return fmt.Errorf("chat: 迁移 tool_call_id 失败: %w", err)
 		}
 	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {

@@ -52,6 +52,7 @@ package loopcore
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -59,6 +60,17 @@ import (
 //
 // 只收有 ID 的轨迹：没有 ID 的回执**引用不到**（沿用铁律「无 id 的委派一律拒绝」同一纪律）。
 // `Result` 为空**照收**（见文件头 ③：剔掉会把「无据」误判成「假回执」）。
+//
+// ★ 2026-11-07（GAP-20261107-12）：**同一份结果登记两个可引用 ID**。
+//
+//	工具执行面在回执正文里自打了一行 `[EXEC x-<hex>] 以上结果的凭据；引用 rc / sha256 / 字节数 /
+//	hunk 时请原样带上它`（chat/chat_tool_zergcmd.go），模型于是**照这句话去引用 `x-…`**；
+//	而回执集过去只认内核对内的 `call_<轮>_<序>`（run.go 的空 ID 补齐）⇒ 模型引用的真实结果
+//	被判成「假回执 retract」。实测 chat_20261107_174744_a1340f：27 条真实回执，模型引用
+//	`x-22790dc0` 一类执行凭据，判词却报「没有任何真实回执」。
+//
+//	两个 ID 指向**同一条原文**（同一个 Tool/Output），所以裁决只有一种结果：片段命中 ⇒ keep，
+//	片段对不上 ⇒ send_back（无据）。不新开状态、不改执行口径、不加任何回执来源。
 func MemberReceipts(traces []Trace) []Receipt {
 	out := make([]Receipt, 0, len(traces))
 	for _, t := range traces {
@@ -68,8 +80,30 @@ func MemberReceipts(traces []Trace) []Receipt {
 		}
 		out = append(out, Receipt{ID: id, Tool: t.Name, Output: t.Result})
 	}
+	// 别名：正文里内核自打的执行凭据。同一条轨迹的两个 ID 都可用，重复的 ID 只登一次。
+	seen := make(map[string]struct{}, len(out)*2)
+	for _, r := range out {
+		seen[r.ID] = struct{}{}
+	}
+	for _, t := range traces {
+		m := claimExecIDPattern.FindStringSubmatch(t.Result)
+		if m == nil {
+			continue
+		}
+		id := m[1]
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, Receipt{ID: id, Tool: t.Name, Output: t.Result})
+	}
 	return out
 }
+
+// claimExecIDPattern — 工具回执正文里的**执行凭据 ID**（`[EXEC x-<hex>]`）。
+// 与 chat/chat_tool_zergcmd.go 生成 `x-` 的那一行同形；只认这一种带方括号的凭据行，
+// 正文里随便出现的 `x-…` 字样不会被当成回执。
+var claimExecIDPattern = regexp.MustCompile(`\[EXEC (x-[0-9A-Za-z]+)\]`)
 
 // OutputClaimCheck — 成员产出的引用命中校验结果（产出口的**唯一事实载体**，纯数据）。
 type OutputClaimCheck struct {
@@ -101,17 +135,26 @@ func VerifyOutputClaims(claims []Claim, traces []Trace) OutputClaimCheck {
 		return chk
 	}
 	chk.Results = VerifyClaims(claims, MemberReceipts(traces))
-	// ★ GAP-20261107-09：把「真实可引用」与「被驳回」的 id 记下来，供判词指名（低基数、非自由文本）。
-	chk.ValidIDs = uniqueIDs(fieldIDs(MemberReceipts(traces), func(r Receipt) string { return r.ID }), 6)
 	for _, r := range chk.Results {
 		switch r.Verdict {
 		case VerdictRetract, VerdictSendBack:
 			chk.Failed = append(chk.Failed, r)
 		}
 	}
-	// FailedIDs 必须在 Failed 填完之后取（顺序错了会永远是空）。
-	chk.FailedIDs = uniqueIDs(fieldIDs(chk.Failed, func(r ClaimVerdictResult) string { return r.Claim.ReceiptID }), 6)
+	// ★ GAP-20261107-09：把「真实可引用」与「被驳回」的 id 记下来，供判词指名（低基数、非自由文本）。
+	fillClaimIDs(&chk, traces)
 	return chk
+}
+
+// fillClaimIDs — 回执 id 记账（ValidIDs / FailedIDs）的**唯一**计算点。
+//
+// ★ GAP-20261107-12（2026-11-07 实测）：这两个字段过去只在「派生主张非空」那一支里填；
+// 派生为空时 `VerifyOutputClaims` 提前返回，随后 `mergeNumericClaims` 只把硬核失败并进
+// `Failed`、**不补这两个字段** ⇒ 判词一边报「假回执 retract 3」、一边说「本轮**没有任何**
+// 真实回执」，实际本轮有 27 条。所以并进硬核失败之后再算一次（同一口径、同一函数）。
+func fillClaimIDs(chk *OutputClaimCheck, traces []Trace) {
+	chk.ValidIDs = uniqueIDs(fieldIDs(MemberReceipts(traces), func(r Receipt) string { return r.ID }), 6)
+	chk.FailedIDs = uniqueIDs(fieldIDs(chk.Failed, func(r ClaimVerdictResult) string { return r.Claim.ReceiptID }), 6)
 }
 
 // fieldIDs — 泛型取 id 列、丢掉空值（保持输入顺序）。

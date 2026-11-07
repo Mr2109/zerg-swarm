@@ -127,7 +127,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				if w := gran.WarningPayload(); w != "" && d.Events != nil {
 					d.Events("output_claim_soft", w)
 				}
-				claimCheck = mergeNumericClaims(base, append(num.HardFailed, gran.HardFailed...))
+				claimCheck = mergeNumericClaims(base, append(num.HardFailed, gran.HardFailed...), res.Traces)
 				claimChecked = true
 				return claimCheck
 			}

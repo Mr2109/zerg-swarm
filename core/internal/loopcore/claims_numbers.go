@@ -196,13 +196,17 @@ func VerifyNumericClaims(content string, traces []Trace, root string) NumericCla
 // 并的是**已经过 `VerifyClaims` 的裁决结果**（同一枚裁决函数，不是第二套判据）：`Results` 追加、
 // `Failed` 追加；`Declared` 置真（有硬核失败就是「有引用载体」，否则 `HasFailure` 之外的观测面会误读成
 // 「本轮没有引用」）。无硬核失败 ⇒ **原样返回**（零回归：与接线前逐字节一致）。
-func mergeNumericClaims(base OutputClaimCheck, hard []ClaimVerdictResult) OutputClaimCheck {
+//
+// ★ GAP-20261107-12：traces 参与进来只为一件事——把 `ValidIDs/FailedIDs` 按**同一口径**
+// 补算一次。过去这一支只动 Results/Failed，判词于是「3 条假回执」＋「没有任何真实回执」同屏。
+func mergeNumericClaims(base OutputClaimCheck, hard []ClaimVerdictResult, traces []Trace) OutputClaimCheck {
 	if len(hard) == 0 {
 		return base
 	}
 	base.Declared = true
 	base.Results = append(base.Results, hard...)
 	base.Failed = append(base.Failed, hard...)
+	fillClaimIDs(&base, traces)
 	return base
 }
 
@@ -238,16 +242,84 @@ func numericHardClaims(content string, traces []Trace, root string) []Claim {
 	}
 
 	// ② 文件:行：逐条现读 root 下的真件（只判存在与行号范围）。
+	// ★ GAP-20261107-12：模型常照 `zerg code show <路径>` 的输出写**裸文件名**（`atlas_dead.go:664`），
+	// 而 `root+path` 精确拼不出件 ⇒ 过去一律判「假引用」。实测 chat_20261107_174744_a1340f 的
+	// 3 条 retract 全是这一形态（`atlas_dead.go:333/664`、`atlas_dead_level_test.go:42`，件真实存在）。
+	// 故：**只有裸文件名**（无 `/`）、精确拼不上时，才去仓里按 basename 找**唯一**命中；
+	// 唯一 ⇒ 按那一件核行号；多义或走查被截断 ⇒ **不判**（宁漏不误杀）；找不到 ⇒ 仍判假引用。
+	var bare *bareFileResolver
 	for _, hit := range scanFileLineRefs(content) {
 		if seen["file|"+hit.ref] {
 			continue
 		}
 		seen["file|"+hit.ref] = true
-		if c, ok := judgeFileLineRef(hit, root); ok {
+		if c, ok := judgeFileLineRefWithBare(hit, root, &bare); ok {
 			out = append(out, c)
 		}
 	}
 	return out
+}
+
+// bareFileResolver — 惰性建的「裸文件名 → 仓内唯一路径」解析器（一次核只走查一次仓）。
+// truncated=true 表示走查被上限截断 ⇒ 任何「找不到」都不算数（一律不判）。
+type bareFileResolver struct {
+	root      string
+	built     bool
+	byBase    map[string][]string
+	truncated bool
+}
+
+// resolve — 返回 (仓内路径, 是否可判)。第二值为 false ⇒ 多义/走查不全，调用方必须**不判**。
+func (r *bareFileResolver) resolve(base string) (string, bool) {
+	if !r.built {
+		r.built = true
+		r.byBase, r.truncated = indexBareFiles(r.root)
+	}
+	hits := r.byBase[base]
+	if len(hits) == 1 {
+		return hits[0], true
+	}
+	if len(hits) > 1 || r.truncated {
+		return "", false // 多义 / 走查不全 ⇒ 不判（保守）
+	}
+	return "", true // 确实没有这一件 ⇒ 可判为假引用
+}
+
+// indexBareFiles — 走查 root，按 basename 建索引。跳过依赖/构建/VCS 目录，带上限：
+// 走查一旦超限就标记 truncated（见 resolve：截断时不判「不存在」）。
+func indexBareFiles(root string) (map[string][]string, bool) {
+	const maxEntries = 200000
+	const maxDepth = 14
+	skip := map[string]bool{
+		".git": true, "node_modules": true, "vendor": true, ".venv": true, "venv": true,
+		"__pycache__": true, ".cache": true, "dist": true, "build": true, "target": true,
+	}
+	idx := make(map[string][]string, 512)
+	n := 0
+	truncated := false
+	rootDepth := len(strings.Split(filepath.ToSlash(filepath.Clean(root)), "/"))
+	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		n++
+		if n > maxEntries {
+			truncated = true
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			if p != root && skip[d.Name()] {
+				return filepath.SkipDir
+			}
+			if len(strings.Split(filepath.ToSlash(filepath.Clean(p)), "/"))-rootDepth > maxDepth {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		idx[d.Name()] = append(idx[d.Name()], p)
+		return nil
+	})
+	return idx, truncated
 }
 
 // numericRCClaim — 单句核 `rc=N`：只有「紧跟在该句点名的那条 zerg 命令之后」的那个 N 才算断言。
@@ -420,6 +492,37 @@ func judgeFileLineRef(hit fileRefHit, root string) (Claim, bool) {
 		return badRefClaim(hit), true // 行号超出总行数 ⇒ 也是假引用
 	}
 	return Claim{}, false
+}
+
+// judgeFileLineRefWithBare — `judgeFileLineRef` 的**裸文件名**兜底入口（见 numericHardClaims ②）。
+// 语义：只有「精确拼不上 ∧ 路径是裸文件名（无 `/`）」才走仓内 basename 唯一命中；其余逐字节沿用原判。
+func judgeFileLineRefWithBare(hit fileRefHit, root string, bare **bareFileResolver) (Claim, bool) {
+	i := strings.LastIndex(hit.ref, ":")
+	if i <= 0 {
+		return judgeFileLineRef(hit, root)
+	}
+	path := hit.ref[:i]
+	if strings.Contains(path, "/") || strings.TrimSpace(root) == "" ||
+		strings.Contains(path, "..") || filepath.IsAbs(path) {
+		return judgeFileLineRef(hit, root)
+	}
+	// 精确路径能拼上 ⇒ 原逻辑（不要因为重名件把已能解析的引用改判）。
+	if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil && !info.IsDir() {
+		return judgeFileLineRef(hit, root)
+	}
+	if *bare == nil {
+		*bare = &bareFileResolver{root: root}
+	}
+	full, judgeable := (*bare).resolve(path)
+	if !judgeable {
+		return Claim{}, false // 多义 / 走查不全 ⇒ 不判（宁漏不误杀）
+	}
+	if full == "" {
+		return badRefClaim(hit), true // 仓里确实没有这一件 ⇒ 仍是假引用
+	}
+	// ★ 传**绝对目录**：judgeFileLineRef 的 root 只用于 Join，若传相对目录会被按进程 CWD 解析
+	// （go test 的 CWD 是包目录），件就"不见了"——这本身也会造出假引用。
+	return judgeFileLineRef(hit, filepath.Dir(full))
 }
 
 // badRefClaim — 「引用了不存在的东西」的主张：合成一个不可能存在的回执号 ⇒ `VerifyClaims` 判 retract。

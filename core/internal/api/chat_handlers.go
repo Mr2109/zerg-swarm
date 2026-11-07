@@ -1007,10 +1007,7 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, PersistMsg: func(rec loopcore.PersistRecord) error {
 		// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
 		//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
-		_, err := h.store.AddMessage(&chat.Message{
-			SessionID: id, Role: rec.Role, Content: rec.Content,
-			Model: se.Model, Active: true, StepIndex: rec.Step, Timestamp: chatNow(),
-		})
+		_, err := h.store.AddMessage(messageFromPersist(id, rec, se.Model))
 		return err
 	}, MustSurvive: func() []string {
 		var o []string
@@ -1601,10 +1598,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		PersistMsg: func(rec loopcore.PersistRecord) error {
 			// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
 			//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
-			_, err := h.store.AddMessage(&chat.Message{
-				SessionID: id, Role: rec.Role, Content: rec.Content,
-				Model: se.Model, Active: true, StepIndex: rec.Step, Timestamp: chatNow(),
-			})
+			_, err := h.store.AddMessage(messageFromPersist(id, rec, se.Model))
 			return err
 		},
 		MustSurvive: func() []string {
@@ -2310,6 +2304,54 @@ func wrapObsDelta(timer *chat.ObsTimer, onDelta func(deltaType, text string)) fu
 // assistant 消息必须把思考放进 `reasoning_content`；否则 Qwen3 等官方模板在
 // "无 reasoning_content 且无标签"时会把整段思考当正文 ⇒ 模型照抄该口吻 ⇒ 正文污染、复读。
 // 证据：修复前实际请求体里历史 assistant 的键恒为 ['content','role']（27/27 条）。
+// messageFromPersist — 内核逐步落库记录 → chat.Message。
+//
+// ★ 2026-11-07（GAP-20261107-12）：过去这两个 PersistMsg 闭包只搬 role/content/step，
+//
+//	rec.Meta 里的 tool_calls / tool_call_id / tool_name **整袋丢掉**。后果（实测
+//	chat_20261107_174744_a1340f）：27 条 assistant 逐步行 tool_calls 全空、27 条 tool 行
+//	tool_name/tool_call_id 全空 ⇒ 历史重装时工具结果成孤儿，模型看不到稳定配对。
+//	记账字段一律原样搬运；执行逻辑不经过这里（命令怎么跑不变）。
+func messageFromPersist(id string, rec loopcore.PersistRecord, model string) *chat.Message {
+	m := &chat.Message{
+		SessionID: id, Role: rec.Role, Content: rec.Content,
+		Model: model, Active: true, StepIndex: rec.Step, Timestamp: chatNow(),
+	}
+	if len(rec.Meta) == 0 {
+		return m
+	}
+	if v, ok := rec.Meta["tool_calls"]; ok && v != nil {
+		if b, err := json.Marshal(v); err == nil && string(b) != "null" {
+			m.ToolCalls = string(b)
+		}
+	}
+	if s, ok := rec.Meta["tool_call_id"].(string); ok {
+		m.ToolCallID = s
+	}
+	if s, ok := rec.Meta["tool_name"].(string); ok {
+		m.ToolName = s
+	}
+	return m
+}
+
+// standardToolCalls — 从库里 tool_calls 列挑出**标准 OpenAI 形态**的调用（其余一律丢弃）。
+func standardToolCalls(arr []any) []any {
+	out := make([]any, 0, len(arr))
+	for _, v := range arr {
+		obj, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := obj["id"].(string)
+		fn, ok := obj["function"].(map[string]any)
+		if strings.TrimSpace(id) == "" || !ok || fn == nil {
+			continue
+		}
+		out = append(out, obj)
+	}
+	return out
+}
+
 func historyMsg(m *chat.Message) map[string]any {
 	content := m.Content
 	// #03：有剪枝版就发剪枝版；原文永远在库里（Content），不写回、不覆盖。
@@ -2320,8 +2362,29 @@ func historyMsg(m *chat.Message) map[string]any {
 	//   库里原文一字不动；模型看到的是「以下为摘要（未执行）」+ > 引用，不再是可执行指令。
 	content = chat.DegradeSummaryIfSuspect(m.Suspect, content)
 	out := map[string]any{"role": m.Role, "content": content}
+	// ★ 2026-11-07（GAP-20261107-12）：**配对记账**随历史一起发。
+	//   · tool 行带 tool_call_id ⇒ 不再被端点当孤儿丢掉/被 SanitizeMessages 按条数猜配；
+	//   · assistant 行带 tool_calls（库里存的就是 loopcore 造的那一份）⇒ 调用与结果同 id 可对。
+	//   只补字段，正文/剥残片逻辑一字未动；老库没有这些字段时行为与改动前逐字节一致。
+	if m.Role == "tool" {
+		if id := strings.TrimSpace(m.ToolCallID); id != "" {
+			out["tool_call_id"] = id
+		}
+		return out
+	}
 	if m.Role != "assistant" {
 		return out
+	}
+	if tc := strings.TrimSpace(m.ToolCalls); tc != "" && tc != "null" {
+		var arr []any
+		if json.Unmarshal([]byte(tc), &arr) == nil {
+			// ★ 只发**标准形态**（`{id, type:function, function:{name, arguments}}`）。
+			//   收尾那条 assistant 的 tool_calls 列存的是 `chat.ToolTrace`（给 UI 的轨迹），形态不同；
+			//   把它当调用发出去会让严格端点报「tool_calls 后面没跟 tool 消息」。形态不合 ⇒ 一个都不发。
+			if calls := standardToolCalls(arr); len(calls) > 0 {
+				out["tool_calls"] = calls
+			}
+		}
 	}
 	rc, clean := chat.SplitReasoningForHistory(m.Content, m.Reasoning)
 	// ★ 压缩·01（2026-11-05）：坏格式轮的正文残片**只在这里剥** —— 库里原文一字不动（存储/发送分离），
