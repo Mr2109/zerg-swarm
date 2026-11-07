@@ -61,7 +61,7 @@ const (
 // 返回的 Receipt 是**盘上事实**（Path=绝对落点 · Rel=展示路径 · 两枚 sha256 与写后字节数），
 // Source 原样取 meta.Source。出错时返回零值 Receipt + 错误：部分成功不被包装成回执，
 // 免得调用方拿一条半截结果去记账。
-func Apply(p Plan, meta Meta) (Receipt, error) {
+func apply(p Plan, meta Meta, withAudit bool) (Receipt, error) {
 	abs := strings.TrimSpace(p.Abs)
 	if abs == "" {
 		return Receipt{}, NewModifyErr("plan_path_missing", "Plan 缺绝对落点 ⇒ 一个字节都没动",
@@ -141,8 +141,10 @@ func Apply(p Plan, meta Meta) (Receipt, error) {
 		Outcome:   OutcomeOK,
 		Source:    meta.Source,
 	}
-	if err := AppendAudit(auditRC, meta); err != nil {
-		return Receipt{}, err
+	if withAudit {
+		if err := AppendAudit(auditRC, meta); err != nil {
+			return Receipt{}, err
+		}
 	}
 
 	// ④ 权限：沿用现有件（Plan.Mode 由 BuildPlan 从 os.Stat 抄来），新建缺省 0644。

@@ -1444,35 +1444,43 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "下一步：zerg doctor（看状态目录/审计落点）\n")
 		return exitBlocked
 	}
-	mode := os.FileMode(0o644)
-	if st, serr := os.Lstat(abs); serr == nil {
-		mode = st.Mode().Perm()
-	}
-	tmp := abs + fmt.Sprintf(".zergfs-tmp-%d", os.Getpid())
-	if err := os.WriteFile(tmp, after, mode); err != nil {
-		inv.setErr("failed", "write_failed", "临时件写不进")
-		fmt.Fprintf(stderr, "%s: 临时件写不进（%s）：%v ⇒ 一个字节都没落\n", progName, tmp, err)
-		return exitFail
-	}
-	if err := os.Rename(tmp, abs); err != nil {
-		_ = os.Remove(tmp)
-		inv.setErr("failed", "write_failed", "rename 落件失败")
-		fmt.Fprintf(stderr, "%s: rename 落件失败（%s）：%v ⇒ 临时件已删、目标件未动\n", progName, abs, err)
-		return exitFail
-	}
-	back, rerr := os.ReadFile(abs)
-	if rerr != nil || fsToolSHA256(back) != afterSHA {
-		// 写后读回对拍不等 ⇒ 逐字节写回前态（可证回滚）。
-		if existed {
-			_ = os.WriteFile(abs, before, mode)
-		} else {
-			_ = os.Remove(abs)
+	if os.Getenv("ZERG_FS_KERNEL") == "1" {
+		// ★ T6 薄壳（2026-11-07）：落件走 internal/write 内核；审计已在上面按既有形状落盘。
+		//   成功 ⇒ 继续往下走既有回执；失败 ⇒ 内核已写 stderr，按它的退码返回。
+		if rc := fsWriteKernel(inv, stderr, abs, after, by); rc != exitOK {
+			return rc
 		}
-		inv.setErr("failed", "readback_mismatch", "写后读回对拍不等 ⇒ 已回滚")
-		fmt.Fprintf(stderr, "%s: 写后读回对拍不等（现读 %s ≠ 期望 %s）⇒ 已按前态写回\n",
-			progName, fsToolSHA16(fsToolSHA256(back)), fsToolSHA16(afterSHA))
-		return exitFail
-	}
+	} else {
+		mode := os.FileMode(0o644)
+		if st, serr := os.Lstat(abs); serr == nil {
+			mode = st.Mode().Perm()
+		}
+		tmp := abs + fmt.Sprintf(".zergfs-tmp-%d", os.Getpid())
+		if err := os.WriteFile(tmp, after, mode); err != nil {
+			inv.setErr("failed", "write_failed", "临时件写不进")
+			fmt.Fprintf(stderr, "%s: 临时件写不进（%s）：%v ⇒ 一个字节都没落\n", progName, tmp, err)
+			return exitFail
+		}
+		if err := os.Rename(tmp, abs); err != nil {
+			_ = os.Remove(tmp)
+			inv.setErr("failed", "write_failed", "rename 落件失败")
+			fmt.Fprintf(stderr, "%s: rename 落件失败（%s）：%v ⇒ 临时件已删、目标件未动\n", progName, abs, err)
+			return exitFail
+		}
+		back, rerr := os.ReadFile(abs)
+		if rerr != nil || fsToolSHA256(back) != afterSHA {
+			// 写后读回对拍不等 ⇒ 逐字节写回前态（可证回滚）。
+			if existed {
+				_ = os.WriteFile(abs, before, mode)
+			} else {
+				_ = os.Remove(abs)
+			}
+			inv.setErr("failed", "readback_mismatch", "写后读回对拍不等 ⇒ 已回滚")
+			fmt.Fprintf(stderr, "%s: 写后读回对拍不等（现读 %s ≠ 期望 %s）⇒ 已按前态写回\n",
+				progName, fsToolSHA16(fsToolSHA256(back)), fsToolSHA16(afterSHA))
+			return exitFail
+		}
+	} // ← else：内联落件（默认路径，缺省即走这里）
 	inv.changed = boolPtr(true)
 	modeSuffix := ""
 	switch {
