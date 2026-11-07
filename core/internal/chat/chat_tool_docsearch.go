@@ -133,9 +133,9 @@ func docSearch(args map[string]any, workDir string) (string, error) {
 			}
 			if strings.Contains(strings.ToLower(ln), terms[0]) {
 				ln = strings.TrimSpace(ln)
-				if len(ln) > 150 {
-					ln = string([]rune(ln)[:150]) + "…"
-				}
+				// ★ 截断必须按 rune 计数（见 truncRunes 注释）：中文一行 60 字 = 180 字节，
+				//   旧码用 len(ln) 判字节、再 []rune(ln)[:150] 切 ⇒ 越界 panic 打死主控。
+				ln = truncRunes(ln, 150, "…")
 				if ln != "" {
 					snippets = append(snippets, "L"+itoa(i+1)+": "+ln)
 					matches++
@@ -144,9 +144,7 @@ func docSearch(args map[string]any, workDir string) (string, error) {
 		}
 		if len(snippets) == 0 { // 命中在文件但无命中行（罕见）——给首行
 			ln := strings.TrimSpace(lines[0])
-			if len(ln) > 100 {
-				ln = string([]rune(ln)[:100])
-			}
+			ln = truncRunes(ln, 100, "" /*首行不加省略号：旧观感不变*/)
 			snippets = append(snippets, ln)
 		}
 		rel := docSearchDisplayPath(fp)
