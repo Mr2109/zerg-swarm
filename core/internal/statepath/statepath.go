@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Dir — 状态目录（ZERG_STATE_DIR 覆盖 → 默认 ~/.zerg/state）
@@ -144,11 +146,21 @@ func isRepoRoot(dir string) bool {
 }
 
 // SkillsDir — CA（子端）技能目录：每个子目录一份 SKILL.md（v2.5.1 技能库）。
-// 解析顺序：ZERG_SKILLS_DIR → <仓库根>/core/internal/agent/skills（存在才用）→ 空串（不猜、不假装有）。
+// 解析顺序：ZERG_SKILLS_DIR（显式覆盖，测试/演练用）→ ~/.zerg/config.yaml 的 skills_dir
+//
+//	→ <仓库根>/core/internal/agent/skills（存在才用）→ 空串（不猜、不假装有）。
+//
 // 为什么不写死绝对路径：写死只在作者那台机器上成立，换机器/换安装位置就瞎（B1 环境无关化定案）。
-// 为什么不放进 ~/.zerg：技能是**随仓库发布**的文本资产，不是运行态状态。
+// 为什么要有配置文件这一层（2026-11-07 · Mr2109「给虫族一份技能」时拍定）：
+//
+//	只靠环境变量时，终端 / 主控(launchd) / UI / cron 各拿一套 ⇒ 同一个「技能根」在不同调用者眼里不一样
+//	（实测：终端看仓内 3 件、对话看用户库 20 件）。配置文件是**文件真源**，谁调都一致；
+//	环境变量保留为显式覆盖。
 func SkillsDir() string {
 	if d := strings.TrimSpace(os.Getenv("ZERG_SKILLS_DIR")); d != "" {
+		return d
+	}
+	if d := skillsDirFromConfig(); d != "" {
 		return d
 	}
 	root := WorkspaceRoot()
@@ -160,6 +172,53 @@ func SkillsDir() string {
 		return d
 	}
 	return ""
+}
+
+// userConfig — ~/.zerg/config.yaml 的**已登记键**（只认这些；其余键忽略，不报错）。
+type userConfig struct {
+	// SkillsDir — 技能根（绝对路径或 ~/ 前缀）。缺省/不存在 ⇒ 回落仓内默认。
+	SkillsDir string `yaml:"skills_dir"`
+}
+
+// ConfigFile — 用户配置文件路径（~/.zerg/config.yaml）。
+func ConfigFile() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".zerg", "config.yaml")
+}
+
+// skillsDirFromConfig — 从配置文件读 skills_dir；读不到/解析失败/目录不存在 ⇒ 空串（交给下一层）。
+func skillsDirFromConfig() string {
+	p := ConfigFile()
+	if p == "" {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	var c userConfig
+	if err := yaml.Unmarshal(b, &c); err != nil {
+		return "" // 坏配置不阻断；由调用方回落（告警留给 CLI 的 doctor 面）
+	}
+	d := strings.TrimSpace(c.SkillsDir)
+	if d == "" {
+		return ""
+	}
+	if strings.HasPrefix(d, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			d = filepath.Join(home, d[2:])
+		}
+	}
+	if !filepath.IsAbs(d) {
+		return "" // 相对路径不认（避免随 cwd 漂移）
+	}
+	if st, err := os.Stat(d); err != nil || !st.IsDir() {
+		return "" // 配了但目录不在 ⇒ 回落（不猜）
+	}
+	return d
 }
 
 // IssuesDir — 内部任务单（issue）目录：引擎写单与调度扫单的**唯一出口**。

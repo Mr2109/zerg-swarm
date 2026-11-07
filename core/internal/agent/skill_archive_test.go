@@ -384,6 +384,9 @@ func TestSkillArchive_RejectsEscapeAndBadNames(t *testing.T) {
 		t.Setenv("ZERG_STATE_DIR", t.TempDir())
 		t.Setenv("ZERG_SKILLS_DIR", "")
 		t.Setenv("ZERG_WORKSPACE", t.TempDir()) // 空工作区 ⇒ statepath.SkillsDir() 返回空串（不猜）
+		// ★ 2026-11-07：技能根新增「~/.zerg/config.yaml 的 skills_dir」这一层 ⇒ 必须把 HOME 也隔离，
+		//   否则跑在有配置的机器上会解析出用户真技能库，本子用例就验不到「解析不出来」。
+		t.Setenv("HOME", t.TempDir())
 		if _, err := PlanArchive(); err == nil {
 			t.Fatal("技能根解析不出来时必须报错，不许拿 cwd 之类猜一个根去动盘")
 		}
