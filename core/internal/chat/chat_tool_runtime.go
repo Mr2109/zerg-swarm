@@ -238,7 +238,14 @@ func SanitizeMessages(msgs []map[string]any) ([]map[string]any, []string) {
 	var out []map[string]any
 	var fixes []string
 	lastRole := ""
-	pendingToolCalls := false
+	// ★ 2026-11-07（GAP-20261107-10）两处修正：
+	//  ① 旧写法是 bool：一次 assistant 带 2 个并行 tool_calls 时，第一份结果就把 pending 清掉，
+	//     第二份被判「孤儿」丢弃 ⇒ 并行调用只剩一条回传。改成**计数**，声明几个就收几份。
+	//  ② 旧写法「孤儿 ⇒ 直接 continue」是**静默丢**：实测（chat_20261107_154559_c5cac8）
+	//     模型把命令写在 content 里（tool_calls 为空），系统照执行、结果全被判孤儿丢掉，
+	//     模型一条回传都没看见，最后自述「工具没执行、我展示的输出都是我编的」。
+	//     ⇒ 有内容的孤儿一律**保住**（并入上一条消息正文，标清是工具回传），只有空内容才丢。
+	pendingResults := 0
 	for _, m := range msgs {
 		role, _ := m["role"].(string)
 		content, _ := m["content"].(string)
@@ -248,15 +255,31 @@ func SanitizeMessages(msgs []map[string]any) ([]map[string]any, []string) {
 		}
 		switch role {
 		case "tool":
-			if !pendingToolCalls {
-				fixes = append(fixes, "丢弃孤立 tool 结果（无对应 assistant tool_calls）")
+			if pendingResults <= 0 {
+				if strings.TrimSpace(content) == "" {
+					fixes = append(fixes, "丢弃孤立 tool 结果（空内容）")
+					continue
+				}
+				note := "【工具回传·无配对调用】" + content
+				if len(out) > 0 {
+					prev, _ := out[len(out)-1]["content"].(string)
+					if prev != "" {
+						prev += "\n\n"
+					}
+					out[len(out)-1]["content"] = prev + note
+					fixes = append(fixes, "孤儿 tool 结果并入上一条消息（保住回传，不再静默丢）")
+					continue
+				}
+				out = append(out, map[string]any{"role": "user", "content": note})
+				lastRole = "user"
+				fixes = append(fixes, "孤儿 tool 结果转 user 承载（保住回传）")
 				continue
 			}
-			pendingToolCalls = false
+			pendingResults--
 		case "assistant":
-			pendingToolCalls = hasToolCalls
+			pendingResults = countToolCalls(m["tool_calls"])
 		default:
-			pendingToolCalls = false
+			pendingResults = 0
 		}
 		// 相邻同角色合并（assistant 带 tool_calls 或 tool 不合并）
 		if len(out) > 0 && role == lastRole && role != "tool" && !hasToolCalls {
@@ -275,6 +298,18 @@ func SanitizeMessages(msgs []map[string]any) ([]map[string]any, []string) {
 		lastRole = role
 	}
 	return out, fixes
+}
+
+// countToolCalls —— 一次 assistant 声明了几个工具调用（计数式配对用）。
+// 只认两种形态（解码后都是切片）；其它形态一律 0 ⇒ 后续结果按「孤儿」兜底保住，而不是丢。
+func countToolCalls(v any) int {
+	switch tc := v.(type) {
+	case []any:
+		return len(tc)
+	case []map[string]any:
+		return len(tc)
+	}
+	return 0
 }
 
 // ===== 全局错误桶（工具资产进化数据——跨对话持久——4.x 设计） =====
