@@ -667,11 +667,13 @@ func zergCmdBannedInArgv(argv []string) (string, string) {
 				return bad, ""
 			}
 		}
+		// ★ 2026-11-07：载荷 arg 的**字面换行**同样免扫（此前一并拒执 ⇒ 模型把 JSON 排成多行就死）。
+		//   执行面不经 shell，argv 里的 `\n` 只是数据；多行只在「非载荷的整条命令」里才有分隔语义。
+		if has && i == idx && payloadOK {
+			continue // 载荷 ⇒ `; | & < >` 与字面换行全免（反引号 / $( 已在上一步恒禁）
+		}
 		if strings.ContainsAny(a, "\n\r") {
 			return "\n", ""
-		}
-		if has && i == idx && payloadOK {
-			continue // 合法载荷 ⇒ `; | & < >` 全免
 		}
 		for _, bad := range zergCmdBannedSeqs {
 			if strings.Contains(a, bad) {

@@ -38,6 +38,16 @@ func TestZergCmdPayloadExemptionFswrite(t *testing.T) {
 	if bad, _ := zergCmdBannedInArgv(argv4); !strings.Contains(bad, ";") {
 		t.Fatalf("--replace-inline 非法载荷必须退回全扫，实际 bad=%q", bad)
 	}
+	// ④b 载荷里的**字面换行**也免扫（模型把 JSON 排成多行是自然写法）
+	argvNL := []string{"zerg", "fs", "write", "core/a.go", "--replace", "[\n  {\"old\":\"a; b\",\n   \"new\":\"c\"}\n]", "--yes"}
+	if bad, _ := zergCmdBannedInArgv(argvNL); bad != "" {
+		t.Fatalf("载荷内的字面换行不该拒执，实际拒于 %q", bad)
+	}
+	// ④c 非载荷 arg 里的换行仍拒（整条命令多行 = 串联语义）
+	argvNL2 := []string{"zerg", "fs", "write", "core/a.go\nzerg fs read x", "--yes"}
+	if bad, _ := zergCmdBannedInArgv(argvNL2); bad == "" {
+		t.Fatal("非载荷 arg 的字面换行必须拒执")
+	}
 	// ④ 反引号 / $( 恒禁（载荷里也一样）
 	for _, argv5 := range [][]string{
 		{"zerg", "fs", "write", "a.go", "--content", "echo `id`"},
