@@ -34,6 +34,23 @@ func RegisterChatExtraTools() {
 			},
 		})
 	}
+	// ★ 2026-11-08：结构化写工具（write_file / patch_file）—— 受控例外，不经虫族命令串。
+	//   执行面直连 internal/write（BuildPlan → Gate → Apply），闸与 `zerg fs write` 同一套；
+	//   这里只做「名字 → 执行器」的路由，✗ 别在这一层再加路径判据（两套判据必然分家）。
+	for _, def := range ChatFsWriteToolDefs() {
+		nm := def.Name
+		agent.RegisterExtraTool(agent.ExtraTool{
+			Name: nm,
+			Desc: def.Desc,
+			Fn: func(args map[string]any, workDir string) (string, error) {
+				res := ExecuteChatTool(nm, args, workDir)
+				if res.Error != "" {
+					return "", fmt.Errorf("%s", res.Error)
+				}
+				return res.Content, nil
+			},
+		})
+	}
 	// ★ GAP-20261017-09（2026-10-17）：对话工具面收窄成「只能用虫族命令」——`zerg` 是本对话唯一 CLI 工具。
 	// 为什么必须在这里注册：对话主路径走 agent 的 ec.ExecuteTool ⇒ 名字不在 AllTools 里会被
 	// resolveToolNameCoded 判「未知工具」（schema 由 BuildToolsParam / HermesToolDefs 出，这里只管执行路由）。

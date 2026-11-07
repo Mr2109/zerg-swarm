@@ -1157,8 +1157,7 @@ func parseXMLToolCalls(content string) []agent.ToolCall {
 		args := map[string]any{}
 		for _, p := range reParam.FindAllStringSubmatch(inner, -1) {
 			key := strings.TrimSpace(p[1])
-			val := strings.TrimSpace(p[2])
-			args[key] = val
+			args[key] = xmlToolParamValue(key, p[2])
 		}
 		if len(args) == 0 {
 			continue // 无参数——无效调用
@@ -1167,6 +1166,43 @@ func parseXMLToolCalls(content string) []agent.ToolCall {
 		out = append(out, agent.ToolCall{Name: name, Args: args, RawArgs: string(rawArgs), RawCall: m[0]})
 	}
 	return out
+}
+
+// xmlToolParamValue —— 一条 `<parameter=key>` 的取值。
+//
+// 2026-11-08（结构化写工具）：`content` / `old` / `new` 是**文件载荷**，逐字都要落盘 ——
+// 不能再走 TrimSpace（它会把行首缩进、行尾空格、件尾换行吃掉：patch 的 old 靠缩进逐字匹配，
+// 被削掉缩进就永远「未命中」）。这两个键只剥**标签换行约定**那一层：
+//
+//	<parameter=content>
+//	package p
+//	…
+//	</parameter>
+//
+// 标签后那个换行是**排版** ⇒ 去一个。`</parameter>` 前那个换行分两档说清：
+//   - content（整件）：**留着** —— 文件末尾的换行是内容的一部分（源码缺尾换行会被工具链挑刺）；
+//   - old / new（片段）：**去掉一个** —— 片段带尾换行会匹配不上「行内一段」，替换后也会多出一个空行。
+//
+// 其它参数（command / path / query …）保持旧行为（TrimSpace）—— 改它们会牵动既有解析测试。
+func xmlToolParamValue(key, raw string) string {
+	switch key {
+	case "content", "old", "new":
+		if strings.HasPrefix(raw, "\r\n") {
+			raw = raw[2:]
+		} else if strings.HasPrefix(raw, "\n") {
+			raw = raw[1:]
+		}
+		if key == "content" {
+			return raw
+		}
+		if strings.HasSuffix(raw, "\r\n") {
+			raw = raw[:len(raw)-2]
+		} else if strings.HasSuffix(raw, "\n") {
+			raw = raw[:len(raw)-1]
+		}
+		return raw
+	}
+	return strings.TrimSpace(raw)
 }
 
 // extractJSONObjects — 括号平衡提取字符串里的所有 JSON 对象（处理逗号分隔的多对象——坏格式兼容）

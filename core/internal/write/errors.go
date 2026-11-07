@@ -182,6 +182,27 @@ func PatchNoMatch(path string, matches int) *Error {
 		[]string{
 			"先重读 " + path + " 确认原文再改（✗ 凭记忆写 old）",
 			"或加长锚：old 多带几行上下文，直到能在该文件中唯一匹配",
+			"已知要改第几行：`zerg code show " + path + ":<行>` 看该行现文，再带 at=<行号> 重发（old 须是该行原文的一段）",
+		},
+	)
+}
+
+// PatchOldEmpty —— patch 的 Old 是空串：空模式在任何字节串里都「到处命中」 ⇒ 拒。
+//
+// 单独一格而不并进 PatchNoMatch：0 次匹配说的是「你写的 old 和盘上对不上」，
+// 空 old 说的是「你没给 old」——两条判词要的下一步完全不同（一条让人重读，一条让人补参数）。
+func PatchOldEmpty(path string) *Error {
+	return NewModifyErr(
+		"patch_old_empty",
+		"old 是空串，拒写（空模式会命中任意位置 —— 那是模糊替换）",
+		map[string]string{
+			"path": path,
+			"字段":   "old",
+			"收到":   "空",
+			"期望":   "要替换的那一小段原文（含缩进 · 逐字一致）",
+		},
+		[]string{
+			"给 old 填**要改的那一小段**原文（缩进逐字带上），要改整件就用 write_file",
 		},
 	)
 }
@@ -204,9 +225,54 @@ func PatchMultiMatch(path string, matches int, at int) *Error {
 		next = append(next, "或确认 at="+strconv.Itoa(at)+" 确实是目标行；若不对，改写 at 指向要改的那一处")
 	} else {
 		fields["at"] = "未给"
-		next = append(next, "或给 at 行号（原文件行号，从 1 起）指定要改的那一处")
+		next = append(next,
+			"或给 at 定点行（原文件行号 · 从 1 起）：先 `zerg code find '<old片段>'` 看行号，再带 at=<行号> 重发")
 	}
 	return NewModifyErr("patch_multi_match", "old 匹配到多处，无法确定改哪一处，文件未改动", fields, next)
+}
+
+// PatchAtOutOfRange —— 定点行档：at 超出该件的行数（行号按改前的件算）。
+//
+// 下一步必须是「先看行数/行号」而不是「再猜一个行号」：越界多半是拿旧版本的行号来改新文件。
+func PatchAtOutOfRange(path string, at, total int) *Error {
+	return NewModifyErr(
+		"patch_at_out_of_range",
+		"at 行号越界，文件未改动（行号按改前的件算 · 从 1 起）",
+		map[string]string{
+			"path": path,
+			"at":   strconv.Itoa(at),
+			"行数":   strconv.Itoa(total),
+			"字段":   "at",
+			"收到":   strconv.Itoa(at),
+			"期望":   "1 … " + strconv.Itoa(total),
+		},
+		[]string{
+			"先 `zerg code show " + path + ":<行>` 确认现在这一行是第几行（✗ 拿旧行号硬改）",
+			"或去掉 at：old 加长上下文到**整件唯一**也能改（两处逐字相同那一档除外）",
+		},
+	)
+}
+
+// PatchAtLineMismatch —— 定点行档：at 点的那一行里根本没有 old（内容与 old 不符）。
+//
+// 判词要把**该行现文**摆出来：不然调用方只会把同一个 old 再发一遍。
+func PatchAtLineMismatch(path string, at int, line, old string) *Error {
+	return NewModifyErr(
+		"patch_at_line_mismatch",
+		"at 点的那一行内容与 old 不符，文件未改动（✗ 不就近改一行）",
+		map[string]string{
+			"path": path,
+			"at":   strconv.Itoa(at),
+			"该行现文": clip(strings.TrimLeft(line, " 	"), 60),
+			"old":  clip(strings.TrimLeft(old, " 	"), 60),
+			"字段":   "old / at",
+			"期望":   "old 必须是 at 那一行里的**一段原文**",
+		},
+		[]string{
+			"先 `zerg code show " + path + ":" + strconv.Itoa(at) + "` 看该行现文，按现文重写 old",
+			"或把 at 换成真正含 old 的那一行（行号从 1 起）",
+		},
+	)
 }
 
 // newErr —— 统一装配：拷一份 Fields（防调用方事后改动影响已返回的错误）、去空串 Next。

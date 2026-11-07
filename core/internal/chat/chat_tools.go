@@ -90,7 +90,9 @@ type ChatToolDef struct {
 // ChatFaceToolDefs — 对话工具面（发给模型的 tools）的**唯一真源**。
 //
 // ★ 2026-11-04 拍板：对话工具面 = [zerg, doc_search]（doc_search 既有实现也有执行器，
-// 锁成单工具反而不符现状）。口径 = HermesToolDefs 定义表 ∩ 未撤下（chatPromptHidden）。
+// 锁成单工具反而不符现状）。★ 2026-11-08 增 [write_file, patch_file] —— 结构化写，参数即结构
+// （写意图不再被迫序列化进命令串；闸仍是 internal/write 那一套）。口径 = HermesToolDefs 定义表
+// ∩ 未撤下（chatPromptHidden）。
 // BuildToolsParam（chat 格式 tools 参数）· BuildHermesToolPrompt（<tools> 段）·
 // hermesToolNames（权威段文案）**全部从这里取** —— ✗ 别在任何一处再手抄清单
 // （两份清单必然分家：GAP-20261101-01 实测 <tools> 列着 doc_search、权威段却写「只有 zerg」）。
@@ -111,8 +113,8 @@ func ChatFaceToolDefs() []ChatToolDef {
 // ★ GAP-20261017-09（2026-10-17 用户口径「虫族对话 基于虫族 CLI 干活，只能使用虫族命令」）：
 // bash/read/write/edit/glob/grep/ls、引导器 tool_search/kb_search，以及二次收窄的
 // web_search/web_fetch/skill_load/zerg_overview **一律不再出**（见 chatForbiddenTools /
-// chatPromptExcluded）。★ 2026-11-04 起本函数不再现读 agent.AllTools()：真源与 <tools> 段
-// 是同一份 ChatFaceToolDefs()（＝ [zerg, doc_search]），✗ 别再各算一套。
+// chatForbiddenTools / chatPromptExcluded）。★ 2026-11-04 起本函数不再现读 agent.AllTools()：真源与 <tools> 段
+// 是同一份 ChatFaceToolDefs()（＝ [zerg, doc_search, write_file, patch_file]），✗ 别再各算一套。
 func BuildToolsParam() []map[string]any {
 	defs := ChatFaceToolDefs()
 	out := make([]map[string]any, 0, len(defs))
@@ -249,6 +251,9 @@ func zergOnlyPromptSection() string {
 	b.WriteString("- ✗ 宿主工具 bash / read / write / edit / glob / grep / ls 不在本对话（调了会被拒执）；" +
 		"✗ 旧引导器 web_search / web_fetch / skill_load / zerg_overview / tool_search / kb_search 也不在工具面——别调。" +
 		"要做什么一律走上面的 zerg 命令。\n")
+	b.WriteString("- **改文件 / 新建文件**：用 write_file（整件写：path + content 原文直传）或 patch_file（改一处：path + old + new，" +
+		"多处逐字相同时加 at=<行号>）——参数即结构，✗ 别把内容塞进 `zerg fs write --content` 的命令串里（引号/分号/反引号/换行全靠转义，必翻车）；" +
+		"改了代码要验：`zerg code show <件>` 复核落盘字节；要跑闸先 `zerg gate ls`，再 `zerg gate run <闸名>`。\n")
 	b.WriteString("- 要看文件 / 查系统 / 跑脚本 / 查账本：一律用 zerg 工具发虫族命令 —— " +
 		"**找命令用 zerg help --find <词>**（按说法检索整棵命令树，如 \"zerg help --find 看缺口\"；" +
 		"✗ 别整页读 zerg help —— 全树 126 KB，回给你的只有前 8000 字符的残片）、" +
@@ -300,6 +305,12 @@ func HermesToolDefs() []ChatToolDef {
 		{"zerg_overview", "虫族系统总览——最新架构/使用/状态/文档（系统任务/改代码/排障先调——无参全景——section=模块 下钻）", map[string]any{"section": map[string]any{"type": "string"}}, []string{}},
 		// P5-01 项目文档检索（v2.5.8——查文档先 doc_search——命中片段不全文读）
 		{"doc_search", "项目文档检索——关键词→docs 命中文件+片段（当前版优先——query 必填——scope 可选限定如 v2.5.9/常青——查文档先调本工具不 open 全文）", map[string]any{"query": map[string]any{"type": "string", "description": "关键词（空格分词——AND）"}, "scope": map[string]any{"type": "string", "description": "限定范围——如 v2.5.9/常青（默认全部）"}}, []string{"query"}},
+		// ★ 2026-11-08 结构化写工具（参数即结构 · 后端直连 internal/write）。
+		//   为什么破「只能跑虫族命令」这条口径：写意图此前只能塞进命令串/argv（--content "<JSON>"），
+		//   六条转义缺陷全出在这儿。⇒ 这两门是**受控例外**：不经 shell、不经命令串，
+		//   允许根/系统目录/身份判据与 `zerg fs write` 共用同一套内核闸（见 chat_tool_fswrite.go）。
+		//   L0 常驻：写文件是核心能力——要用时才发现，模型就会回到拼命令串那条老路。
+		ChatFsWriteToolDefs()[0], ChatFsWriteToolDefs()[1],
 	}
 }
 

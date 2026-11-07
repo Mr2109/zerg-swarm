@@ -265,19 +265,28 @@ func TestChatToolCallPathEndToEnd(t *testing.T) {
 	t.Logf("ExecuteTool(zerg) 读数：%.300q", res.Content)
 }
 
-// TestChatToolsParamHasZergAndDocSearch — 2026-11-04 拍板：对话工具面 = [zerg, doc_search]。
+// TestChatToolsParamHasZergAndDocSearch — 对话工具面契约锁（2026-11-04 收敛 · 2026-11-08 增写门）。
 //
-// 硬指标：BuildToolsParam() 必须**恰好两条**，顺序与 <tools> 段一致；✗ 不许出现第三项
-// （真源多出任何工具都会在这里红 ⇒ 逼人显式拍板，而不是悄悄改契约）。
+// 硬指标：BuildToolsParam() 必须**恰好这四条**，顺序与 <tools> 段一致：
+//
+//	[zerg, doc_search, write_file, patch_file]
+//
+// ✗ 不许出现第五项（真源多出任何工具都会在这里红 ⇒ 逼人显式拍板，而不是悄悄改契约）。
+// 为什么写门能进：写意图塞进命令串/argv 就必然回到引号/分号/反引号/换行那六条坑；
+// write_file / patch_file 是**受控例外**——参数即结构、后端直连 internal/write，
+// 闸（允许根/系统目录/身份）与 `zerg fs write` 同一套，见 chat_tool_fswrite.go。
 // web_search / web_fetch / skill_load / zerg_overview 仍撤下（2026-10-17 二次收窄不变）。
 func TestChatToolsParamHasZergAndDocSearch(t *testing.T) {
 	RegisterChatExtraTools() // 与 core 启动同构（否则读数会漏掉 chat 侧注册的件）
 	names := toolNameListOf(BuildToolsParam())
-	if len(names) != 2 {
-		t.Fatalf("对话工具面应恰 2 条 [%s doc_search]，实得 %d 条：%v（✗ 不许出现第三项）", ZergCmdToolName, len(names), names)
+	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName}
+	if len(names) != len(want) {
+		t.Fatalf("对话工具面应恰 %d 条 %v，实得 %d 条：%v（✗ 不许出现清单外的工具）", len(want), want, len(names), names)
 	}
-	if names[0] != ZergCmdToolName || names[1] != "doc_search" {
-		t.Fatalf("对话工具面应为 [%s doc_search]，实得 %v", ZergCmdToolName, names)
+	for i := range want {
+		if names[i] != want[i] {
+			t.Fatalf("对话工具面应为 %v，实得 %v（顺序也要稳——<tools> 段按此序印）", want, names)
+		}
 	}
 	prompt := BuildHermesToolPrompt(nil)
 	for _, bad := range []string{"web_search", "web_fetch", "skill_load", "zerg_overview"} {

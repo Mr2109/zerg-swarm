@@ -79,6 +79,9 @@ func executeChatToolInner(name string, args map[string]any, workDir string) Chat
 	// ── 虫族 CLI（GAP-20261017-09：对话唯一工具——只能跑 zerg 子命令）──
 	case ZergCmdToolName:
 		return res(ChatZergCommand(args, workDir))
+	// ── 结构化写（2026-11-08）：参数即结构，直连 internal/write ──
+	case WriteFileToolName, PatchFileToolName:
+		return ChatFsWriteTool(name, args, workDir)
 	// ── 记忆（乙批 2026-09-10——设计稿 §3.2/§3.3）──
 	case "memory":
 		// 写回跨会话记忆（条目制 + 预算 + 威胁扫描 + 出处分级）

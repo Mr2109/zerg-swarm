@@ -1,14 +1,15 @@
 package chat
 
-// chat_tool_face_unify_test.go — 对话工具面「单一真源」的牙（2026-11-04 拍板：面 = [zerg, doc_search]）
+// chat_tool_face_unify_test.go — 对话工具面「单一真源」的牙（2026-11-04 收敛 · 2026-11-08 增写门）
 //
 // 判据（各自可变异自证）：
 //  ① BuildToolsParam() 与工具面真源 ChatFaceToolDefs() **逐项相等**（名称/描述/schema 三格）——
-//     两个面同一个真源 ⇒ 不可能再「<tools> 列着 doc_search、tools 参数只有 zerg」；
-//  ② 恰好两项 [zerg, doc_search]（✗ 不许第三项——契约变更必须显式拍板）；
+//     两个面同一个真源 ⇒ 不可能再「<tools> 列着 X、tools 参数只有 zerg」；
+//  ② 恰好四项 [zerg, doc_search, write_file, patch_file]（✗ 不许第五项——契约变更必须显式拍板）；
 //  ③ doc_search **端到端可执行**：模型发 {name:"doc_search"} ⇒ agent.ExecuteTool 真路由到
 //     chat 执行器，并在临时文档根上真命中夹具 marker（不是「未知工具」，也不是空转）；
 //  ④ zerg 零回归：schema 逐字等于 ChatZergToolParam()，且真跑一条命令 rc=0。
+// ⑤ 写门也走 ExecuteTool 真路由（✗ 只认个名字：注册了但执行面不认 ⇒ 模型调了被拒）。
 
 import (
 	"context"
@@ -49,7 +50,7 @@ func TestChatToolsParamMatchesHermesFaceDefs(t *testing.T) {
 	}
 }
 
-// ② 恰好两项，且 <tools> 段与 tools 参数同一清单（第三项出现即红）。
+// ② 恰好四项，且 <tools> 段与 tools 参数同一清单（第五项出现即红）。
 func TestChatFaceExactlyZergAndDocSearch(t *testing.T) {
 	RegisterChatExtraTools()
 	var names []string
@@ -58,8 +59,9 @@ func TestChatFaceExactlyZergAndDocSearch(t *testing.T) {
 		nm, _ := fn["name"].(string)
 		names = append(names, nm)
 	}
-	if len(names) != 2 || names[0] != ZergCmdToolName || names[1] != "doc_search" {
-		t.Fatalf("对话工具面应恰 [%s doc_search]，实得 %v（✗ 不许出现第三项）", ZergCmdToolName, names)
+	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("对话工具面应恰 %v，实得 %v（✗ 不许出现清单外的工具）", want, names)
 	}
 	if got := toolsSectionNames(t, BuildHermesToolPrompt(nil)); !reflect.DeepEqual(got, names) {
 		t.Fatalf("<tools> 段与 tools 参数分家：%v ≠ %v", got, names)

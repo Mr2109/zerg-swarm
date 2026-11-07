@@ -39,6 +39,12 @@ var chatToolRegistry = []ChatToolMeta{
 	// → tool_search 发现不了、UI 资源库也不列（两处真相源漂移）。见 chat_tool_registry_l0_test.go 锁死。
 	{Name: "zerg_overview", Category: "系统", Keywords: []string{"总览", "全景", "系统概览", "架构", "overview"}, L0: true},
 	{Name: "doc_search", Category: "知识库", Keywords: []string{"文档", "项目文档", "查文档", "设计文档", "doc"}, L0: true},
+	// ★ 2026-11-08 结构化写工具（L0 常驻 · 写文件是核心能力，defer 了就等于逼模型回去拼命令串）。
+	//   注册表只管「可发现/可执行」；对话面是否出现由 chatPromptHidden 判（这两门不隐藏）。
+	//   执行面无 ChatGate 介入：它们的闸是 internal/write 的 Gate（允许根/系统目录/身份），
+	//   与 `zerg fs write` 同一道 —— ✗ 别在注册表这里再加一套路径判据。
+	{Name: WriteFileToolName, Category: "文件与代码", Keywords: []string{"写文件", "新建文件", "整件写", "save", "write"}, L0: true},
+	{Name: PatchFileToolName, Category: "文件与代码", Keywords: []string{"改文件", "改一行", "替换", "patch", "edit"}, L0: true},
 
 	// ═══ L1 deferred——首批实装 ═══
 	// 记忆体系（乙批 2026-09-10）——非常驻：tool_search 发现后调用（省每轮 schema 成本）

@@ -1,0 +1,339 @@
+// chat_tool_fswrite.go —— 对话的**结构化写工具**（write_file / patch_file）：参数即结构。
+//
+// 为什么要单独开这两门（2026-11-08 · 六条缺陷同源）：
+//
+//	模型此前只能把「写什么」塞进命令串或 argv（`zerg fs write --content "<整段 JSON>"`），
+//	于是引号、分号、反引号、换行、载荷豁免、argv/command 混用这六条坑全落在**字符串转义**上。
+//	根因不是转义没写对，而是意图（改这个件这一段）被迫先序列化成一段文本再反序列化。
+//	⇒ 这两门让 path/content/old/new/at 各占一个**独立参数**：不经 shell、不经命令串、
+//	  不经 JSON 兜一层字符串，模型吐什么字节就是什么字节（含缩进、分号、反引号、换行）。
+//
+// 与 `zerg fs write` 的关系（✗ 另造一套）：
+//
+//	后端**直连** internal/write —— BuildPlan → Gate → Apply，与 fs write 的内核档**同一套**
+//	允许根（仓根 / 状态目录）、系统目录闭集、符号链接、体积/二进制、身份来源判据，
+//	连回执字段（字节数 / 写前写后 sha / 审计落点）都照它的样子印。差别只有两处：
+//	  ① 审计由内核 Apply 写（Source=chat.write_file / chat.patch_file），不经 CLI 那份带
+//	     confirm/rollback_to 的 CLI 审计形状 —— 对话侧没有 `--yes`、也没有回滚指令要发；
+//	  ② 回执里多一行 rc，供模型像 CLI 一样按码分流。
+//
+// 旧通道不动：`zerg fs write` / `zerg dev edit` / argv 直传全在，本件只加门不拆门。
+package chat
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
+	zwrite "github.com/Mr2109/zerg-swarm/core/internal/write"
+)
+
+const (
+	// WriteFileToolName —— 整件写（新建或整件替换）。
+	WriteFileToolName = "write_file"
+	// PatchFileToolName —— 改一处（old 须恰命中 1 次；at 定点行）。
+	PatchFileToolName = "patch_file"
+)
+
+// ChatFsWriteToolNames —— 结构化写工具名（注册 / 执行 / 提示 / 测试共用这一处清单）。
+var ChatFsWriteToolNames = []string{WriteFileToolName, PatchFileToolName}
+
+// ChatFsWriteToolDefs —— 两门的工具定义（ChatFaceToolDefs 从这里取，✗ 别在别处再抄字段）。
+//
+// 描述写法沿用对话面既有纪律：第一句说「什么时候用」，括号里给**关键判据**，
+// 最后点名「下一步错了该走哪门」——小模型先看描述再决策，描述含糊它就去猜参数。
+func ChatFsWriteToolDefs() []ChatToolDef {
+	return []ChatToolDef{
+		{
+			Name: WriteFileToolName,
+			Desc: "写文件（整件）：参数 path + content 原文直传，新件直接建、旧件整件替换。" +
+				"要改一两处**别**用它（用 patch_file，省 token 也不碰别的行）。" +
+				"content 是件里该有的**全部字节**（含缩进/分号/反引号/换行，照常写，✗ 不要再套一层引号或 JSON 字符串）。" +
+				"可选 expect_sha256：写前摘要，与盘上现读不等 ⇒ 一个字节都不写（并发乐观锁）。" +
+				"回执给 字节数 / 写前写后 sha / 审计落点；rc≠0 按判词改参数，别原样重试。",
+			Props: map[string]any{
+				"path": map[string]any{
+					"type":        "string",
+					"description": "件路径：仓根相对（如 core/internal/chat/x.go）或允许根内绝对路径；~ 会展开",
+				},
+				"content": map[string]any{
+					"type":        "string",
+					"description": "整件新内容（原文直传 · 逐字落盘；空串 = 清空该件）",
+				},
+				"expect_sha256": map[string]any{
+					"type":        "string",
+					"description": "可选：写前 sha256（hex）。与盘上现读不等 ⇒ 拒写（防并发覆盖别人的改动）",
+				},
+			},
+			Required: []string{"path", "content"},
+		},
+		{
+			Name: PatchFileToolName,
+			Desc: "改文件的一处：old（原文片段）恰命中 1 次就地换成 new，其余字节一字不动。" +
+				"命中 0 次 / 多处 ⇒ 拒写并给判词（多处时用 at=<原文件行号> 定点行；行号从 1 起、按改前的件算）。" +
+				"old 要带**缩进逐字**照抄（从 code show 里复制），✗ 别手打空格数；" +
+				"要整件重写或新建用 write_file。回执同 write_file（字节数 / 写前写后 sha / 审计落点）。",
+			Props: map[string]any{
+				"path": map[string]any{
+					"type":        "string",
+					"description": "件路径：仓根相对或允许根内绝对路径（件必须已存在）",
+				},
+				"old": map[string]any{
+					"type":        "string",
+					"description": "要替换的原文片段（逐字一致 · 含缩进；整件恰命中 1 次，或配 at 只在该行命中 1 次）",
+				},
+				"new": map[string]any{
+					"type":        "string",
+					"description": "替换成什么（可以为空串 = 删掉这段；✗ 不要再写一遍 old）",
+				},
+				"at": map[string]any{
+					"type":        "integer",
+					"description": "可选：原文件行号（从 1 起 · 按改前的件算）。给了就只在这一行里找 old，用于消歧多处逐字相同的行",
+				},
+			},
+			Required: []string{"path", "old", "new"},
+		},
+	}
+}
+
+// ChatFsWriteTool —— 结构化写工具执行入口（name ∈ ChatFsWriteToolNames）。
+//
+// 返回的 Content/Error 都是**给人看也给模型看**的一段文本：成功 = 回执（与 fs write 同形），
+// 失败 = 「rc + 具名判词 + 下一步」——模型照判词改一个参数就能成，不必重读整个件来猜哪里错了。
+func ChatFsWriteTool(name string, args map[string]any, workDir string) ChatToolResult {
+	op, refuse := chatFsWriteOp(name, args)
+	if refuse != "" {
+		return ChatToolResult{Error: refuse}
+	}
+	root := chatFsWriteRoot(workDir)
+	if root == "" {
+		return ChatToolResult{Error: "rc=1 拒写[gate_root_missing]：不知道仓根（本轮的 workDir 为空）；" +
+			"下一步：① 在仓内重发（服务端按会话的仓根解析）；② ✗ 别改用 fs write 拼命令串绕开这一门"}
+	}
+	plan, err := zwrite.BuildPlan(op, root)
+	if err != nil {
+		return ChatToolResult{Error: chatFsWriteFailText(name, err)}
+	}
+	meta := chatFsWriteMeta(name)
+	if gerr := zwrite.Gate(plan, meta); gerr != nil {
+		// Gate 只判不写：这里一个字节都还没动（与 fs write 同一道闸）。
+		return ChatToolResult{Error: chatFsWriteFailText(name, gerr)}
+	}
+	// 父目录不存在 ⇒ 新建（只在 Gate 放行之后、且落点真在根内时才建）。
+	madeDir := ""
+	if dir := filepath.Dir(plan.Abs); dir != "" && dir != "." {
+		if _, stErr := os.Stat(dir); errors.Is(stErr, os.ErrNotExist) {
+			if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+				return ChatToolResult{Error: fmt.Sprintf(
+					"rc=1 写失败[mkdir_failed]：父目录建不出来（%v）；下一步：① 换一个已存在的目录；② 检查该路径是否可写（✗ 别再重试同一路径）",
+					mkErr)}
+			}
+			madeDir = dir
+		}
+	}
+	rc, aerr := zwrite.Apply(plan, meta)
+	if aerr != nil {
+		return ChatToolResult{Error: chatFsWriteFailText(name, aerr)}
+	}
+	return ChatToolResult{Content: chatFsWriteReceipt(name, plan, rc, madeDir)}
+}
+
+// chatFsWriteOp —— 参数 → 写内核的 Op（缺/错参数在这里就挡下，不惊动内核）。
+//
+// 参数从 args[k] 直接取，**原样**进 Op：✗ TrimSpace（写文件时行首缩进/行尾空格都是内容的一部分）。
+func chatFsWriteOp(name string, args map[string]any) (zwrite.Op, string) {
+	rawPath, ok := args["path"].(string)
+	if !ok || strings.TrimSpace(rawPath) == "" {
+		return zwrite.Op{}, "rc=2 拒写[arg_missing]：path 缺失或不是字符串；" +
+			"下一步：给 path（仓根相对如 core/internal/chat/x.go，或允许根内绝对路径）"
+	}
+	op := zwrite.Op{Path: chatFsExpandTilde(strings.TrimSpace(rawPath))}
+	switch name {
+	case WriteFileToolName:
+		content, ok := args["content"].(string)
+		if !ok {
+			return zwrite.Op{}, "rc=2 拒写[arg_missing]：content 缺失或不是字符串；" +
+				"下一步：把整件内容原文放进 content（✗ 别包成 JSON 字符串再转义；空文件给空串）"
+		}
+		op.Kind = zwrite.OpWrite
+		op.Content = []byte(content)
+		if s, isStr := args["expect_sha256"].(string); isStr {
+			op.ExpectSHA = strings.TrimSpace(s)
+		}
+	case PatchFileToolName:
+		old, okOld := args["old"].(string)
+		if !okOld {
+			return zwrite.Op{}, "rc=2 拒写[arg_missing]：old 缺失或不是字符串；" +
+				"下一步：old 填要替换的那一小段原文（含缩进 · 逐字照抄）；整件重写用 write_file"
+		}
+		newText, okNew := args["new"].(string)
+		if !okNew {
+			return zwrite.Op{}, "rc=2 拒写[arg_missing]：new 缺失或不是字符串（删掉这段就给空串 \"\"）；" +
+				"下一步：new 填替换后的原文，✗ 别把 old 再写一遍"
+		}
+		op.Kind = zwrite.OpPatch
+		op.Old = old
+		op.New = newText
+		op.At = chatFsWriteAt(args["at"])
+	default:
+		return zwrite.Op{}, fmt.Sprintf("rc=2 拒执[unknown_tool]：%q 不是结构化写工具（只认 %s / %s）",
+			name, WriteFileToolName, PatchFileToolName)
+	}
+	return op, ""
+}
+
+// chatFsExpandTilde —— `~/…` 展开成家目录（本工具不经 shell，`~` 不会被 shell 展开）。
+//
+// 口径与 `fsToolResolveAllowedPath` 一致：只有 `~` 与 `~/…` 两种形态；`~user` 不猜。
+// 为什么必须有：模型给 `~/.zerg/state/x` 时，若按字面拼在仓根下 ⇒ 件落到 `<仓根>/~/.…`，
+// 回执还写着 `~/.…`（看着成功、盘上找不到）—— 2026-11-07 在 CLI 侧踩过一次。
+func chatFsExpandTilde(p string) string {
+	if p != "~" && !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return p
+	}
+	return filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(p, "~"), "/"))
+}
+
+// chatFsWriteAt —— at 宽容取整数：模型有时把 12 写成 "12"（JSON 数字/字符串两种都收）。
+// 非法值一律 0（= 整件唯一匹配档）而不是猜一个行号：猜错行会把改动落到别处。
+func chatFsWriteAt(v any) int {
+	switch t := v.(type) {
+	case float64:
+		if t > 0 && t == float64(int(t)) {
+			return int(t)
+		}
+	case int:
+		if t > 0 {
+			return t
+		}
+	case string:
+		if n, err := strconv.Atoi(strings.TrimSpace(t)); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+// chatFsWriteRoot —— 本次写的根：workDir（调用方显式给的仓根）；空则回落到 statepath 的仓根探测。
+//
+// 为什么不用 cwd：cwd 是**进程**的，不是这次对话的；服务端并发会话共用进程，
+// 拿 cwd 当根会把 A 会话的写解析到 B 会话的仓。workDir 由 loopcore 逐轮传真仓根。
+func chatFsWriteRoot(workDir string) string {
+	if r := strings.TrimSpace(workDir); r != "" {
+		if abs, err := filepath.Abs(r); err == nil {
+			return abs
+		}
+		return r
+	}
+	return statepath.WorkspaceRoot()
+}
+
+// chatFsWriteMeta —— 回执/审计的来源面：对话是「父进程派发」（parent），不冒充 token/env。
+// Session 取 CLI 侧注入的会话号（ZERG_CHAT_SESSION）；拿不到就留空（审计照落，只是少了归属）。
+func chatFsWriteMeta(name string) zwrite.Meta {
+	sid := strings.TrimSpace(os.Getenv(zergChatSessionEnv))
+	actor := sid
+	if actor == "" {
+		actor = "chat"
+	}
+	return zwrite.Meta{
+		Source:      "chat." + name,
+		Actor:       actor,
+		ActorSource: "parent",
+		Session:     sid,
+	}
+}
+
+// chatFsWriteReceipt —— 成功回执：字段与 fs write 人面**同形**（已写 / 字节 / sha 前后 / 审计落点）。
+//
+// 多印两行全量 sha256：模型下次要带 expect_sha256 时直接抄，不必再 code show 一遍。
+func chatFsWriteReceipt(name string, plan zwrite.Plan, rc zwrite.Receipt, madeDir string) string {
+	label := rc.Rel
+	if label == "" {
+		label = plan.Abs
+	}
+	mode := "（整件写）"
+	if name == PatchFileToolName {
+		mode = "（定点替换）"
+		if plan.Op.At > 0 {
+			mode = fmt.Sprintf("（定点替换 · at=%d）", plan.Op.At)
+		}
+	}
+	if rc.Outcome == "already_applied" {
+		mode = "（盘上已是目标态 · 未落件、未记审计）"
+	}
+	var b strings.Builder
+	beforeShort := chatFsSHA16(rc.BeforeSHA)
+	if !plan.Existed {
+		beforeShort = "(新)"
+	}
+	fmt.Fprintf(&b, "rc=0 已写 %s · %d 字节 · sha %s → %s%s\n",
+		label, rc.Bytes, beforeShort, chatFsSHA16(rc.AfterSHA), mode)
+	fmt.Fprintf(&b, "写前 sha256 %s\n", chatFsWriteBeforeSHA(plan, rc))
+	fmt.Fprintf(&b, "写后 sha256 %s\n", chatFsSHA(rc.AfterSHA))
+	// 新建件 / 新建父目录要留痕：人看到「这个目录是这一笔创建的」，不必去猜是谁建的。
+	switch {
+	case !plan.Existed && madeDir != "":
+		fmt.Fprintf(&b, "新建 %s（父目录 %s 由本笔创建）\n", label, madeDir)
+	case !plan.Existed:
+		fmt.Fprintf(&b, "新建 %s\n", label)
+	}
+	if ap, err := zwrite.AuditPath(); err == nil {
+		fmt.Fprintf(&b, "审计落点 %s（事件 fs_file_written · 追加只写）\n", ap)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// chatFsWriteFailText —— 失败判词：rc + 具名码 + 内核判词（自带字段/期望/下一步）。
+//
+// rc 与 CLI 侧同口径：2 = 参数要改（modify）· 8 = 换门/前置不满足 · 1 = 稍后原样重试。
+// ✗ 不在这里重写判词——内核的 Fields/Next 已经说清哪个字段错、该给什么，重写必然分家。
+func chatFsWriteFailText(name string, err error) string {
+	var we *zwrite.Error
+	if errors.As(err, &we) {
+		rc := 2
+		switch we.Kind {
+		case zwrite.ErrRetry:
+			rc = 1
+		case zwrite.ErrSwitchTool:
+			rc = 8
+		}
+		return fmt.Sprintf("rc=%d 拒写 %s\n%s", rc, name, we.Error())
+	}
+	return fmt.Sprintf("rc=1 写失败 %s\n%v\n下一步：① 先确认该路径可读、父目录存在；② 原样重试一次；持续失败 ⇒ zerg doctor（看状态目录/审计落点）", name, err)
+}
+
+// chatFsWriteBeforeSHA —— 写前摘要：新建件标「空」而不是印空串的 sha256（e3b0c442…）。
+//
+// 为什么非要分这一档：那串 e3b0c442… 是**空字节**的摘要，看起来像真摘要 —— 模型会把它当
+// 乐观锁再带回来（下一笔必然不符），或者当成「这文件以前有内容」。新建就说新建。
+func chatFsWriteBeforeSHA(plan zwrite.Plan, rc zwrite.Receipt) string {
+	if !plan.Existed {
+		return "(空 · 件此前不存在)"
+	}
+	return chatFsSHA(rc.BeforeSHA)
+}
+
+// chatFsSHA —— 空摘要兜底（件在但摘要真取不到时，别印空白让人以为漏了一行）。
+func chatFsSHA(h string) string {
+	if strings.TrimSpace(h) == "" {
+		return "(空 · 摘要缺失)"
+	}
+	return h
+}
+
+// chatFsSHA16 —— 与 fs write 人面同一截法（前 16 位 hex）。
+func chatFsSHA16(h string) string {
+	if len(h) <= 16 {
+		return h
+	}
+	return h[:16]
+}

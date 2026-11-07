@@ -48,8 +48,12 @@ type Op struct {
 	// Old / New 仅 OpPatch 用：Old 必须**恰命中 1 次**，那就地换成 New。
 	Old string
 	New string
-	// At 是**原文件行号**（从 1 起，0 = 未给）：仅用于 OpPatch 歧义时消歧、以及
-	// PatchMultiMatch 的「下一步」措辞；本层的匹配计数不吃它（只认 Old 是否唯一）。
+	// At 是**原文件行号**（从 1 起，0 = 未给）：仅 OpPatch 用。
+	//
+	// ★ 2026-11-08（结构化写工具 patch_file）：At > 0 ⇒ **定点行档** —— 只在这一行上找 Old，
+	//   该行内 Old 恰命中 1 次才替换（行号越界 / 该行不含 Old / 该行内多处 ⇒ 一律拒，✗ 就近改一行）。
+	//   At == 0 ⇒ 原档一位不动：Old 在整件里恰命中 1 次才替换。
+	//   为什么需要它：两处**逐字相同**的行，Old 无论加多长都还是两处都中 ⇒「加长上下文」无解。
 	At int
 	// ExpectSHA 是调用方期望的**写前** sha256（hex）；本层只把它带进 Plan，比对归执行层。
 	ExpectSHA string
@@ -181,7 +185,11 @@ func planNextBytes(op Op, p Plan) ([]byte, error) {
 func planApplyPatch(before []byte, op Op, rel string) ([]byte, error) {
 	if op.Old == "" {
 		// 空 Old 在任何字节串里都「到处命中」，直接拒，不给「全件重写」的误用留口子。
-		return nil, fmt.Errorf("patch 的 Old 为空：%s", rel)
+		return nil, PatchOldEmpty(rel)
+	}
+	// ★ 定点行档（At > 0）：只在这一行上找 Old —— 与 `fs write --replace --at <件:行>` 同一把尺。
+	if op.At > 0 {
+		return planApplyPatchAt(before, op, rel)
 	}
 	s := string(before)
 	first, hits := planPatchHits(s, op.Old)
@@ -195,6 +203,38 @@ func planApplyPatch(before []byte, op Op, rel string) ([]byte, error) {
 		return out, nil
 	case 0:
 		return nil, PatchNoMatch(rel, 0)
+	default:
+		return nil, PatchMultiMatch(rel, hits, op.At)
+	}
+}
+
+// planApplyPatchAt —— 定点行档：只改第 At 行（1 起 · 行号按**改前**的件算）。
+//
+// 三道判据全在动字节之前（✗ 猜着改、✗ 就近改一行）：
+//
+//	① 行号在界内（行数按「逻辑行」算：件尾换行切出来的空元素不算一行）；
+//	② 该**行**内容含 Old（0 次 ⇒ 内容不符，不猜）；
+//	③ 该**行**内 Old 恰命中 1 次（多次 ⇒ 让调用方把 Old 收到这一行里唯一）。
+//
+// 与 `cmd/zerg` 的 `replaceAtLine` 同口径；差别只有计数用 planPatchHits（重叠也数，
+// 因为「aa 在 aaa 里」确实是两处可换 ⇒ 那是歧义）。
+func planApplyPatchAt(before []byte, op Op, rel string) ([]byte, error) {
+	lines := strings.Split(string(before), "\n")
+	total := len(lines)
+	if total > 1 && lines[total-1] == "" {
+		total--
+	}
+	if op.At > total {
+		return nil, PatchAtOutOfRange(rel, op.At, total)
+	}
+	ln := lines[op.At-1]
+	first, hits := planPatchHits(ln, op.Old)
+	switch hits {
+	case 1:
+		lines[op.At-1] = ln[:first] + op.New + ln[first+len(op.Old):]
+		return []byte(strings.Join(lines, "\n")), nil
+	case 0:
+		return nil, PatchAtLineMismatch(rel, op.At, ln, op.Old)
 	default:
 		return nil, PatchMultiMatch(rel, hits, op.At)
 	}
