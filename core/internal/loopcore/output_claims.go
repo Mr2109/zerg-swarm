@@ -223,11 +223,12 @@ func ClaimFailureDetail(chk OutputClaimCheck) string {
 		len(chk.Failed), by[string(VerdictRetract)], by[string(VerdictSendBack)], len(chk.Results))
 	// 指名面：只列 id（机器标识，不含成员文本），各自上限 6 枚，判词不膨胀。
 	var parts []string
+	parts = append(parts, "同一个回执 id 可以支撑多段叙述，只需引用一次即可；不必为每句话各配一个 id")
 	if len(chk.FailedIDs) > 0 {
 		parts = append(parts, "被驳回的引用 id："+strings.Join(chk.FailedIDs, "、"))
 	}
 	if len(chk.ValidIDs) > 0 {
-		parts = append(parts, "本轮真实可引用的回执 id："+strings.Join(chk.ValidIDs, "、"))
+		parts = append(parts, fmt.Sprintf("本轮全部可引用 id 如下（共 %d 个）：%s", len(chk.ValidIDs), strings.Join(chk.ValidIDs, "、")))
 	} else {
 		parts = append(parts, "本轮**没有任何**真实回执 ⇒ 凡带引用的主张都无处可依，应改为不引用或如实说明未取证")
 	}
