@@ -92,6 +92,7 @@ type InferResult struct {
 	ServedPort   string `json:"served_port,omitempty"`
 	ServedPid    string `json:"served_pid,omitempty"`
 	ServedPinned string `json:"pinned,omitempty"`
+	EmptyShells  bool
 }
 
 // servedIdentity 「谁在应答」五格的原样读数（全是字符串：端口/pid 也照上游原值抄，不解析、不猜）。
@@ -800,6 +801,9 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 	}
 	// 收尾：只保留**有名字**的调用（空壳增量是流式占位，不是真调用）；空 id 补一个稳定值。
 	res.ToolCalls = finishToolCalls(toolAcc)
+	// 空壳判定：发了 0 片空调（空壳增量）但一条有名字都没有 ⇒ 本轮空转，loopcore 据此补一次提示。
+	// 实际：len(toolAcc) > 0 且 len(res.ToolCalls) == 0
+	res.EmptyShells = len(toolAcc) > 0 && len(res.ToolCalls) == 0
 	// P4-45 适配器原则（Mr2109: 不同模型不同标准——适配器负责转换）
 	// example-35b-v2 训练格式 = XML 工具调用（模板要求 <tool_call><function=X><parameter=K>V</parameter></function></tool_call>）
 	// 模型输出 XML（正确行为）——系统只认 JSON tool_calls → 适配器补 XML→JSON 转换

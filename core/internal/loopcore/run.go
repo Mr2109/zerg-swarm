@@ -354,6 +354,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	//   gateFired  ：收尾闸真响过 ⇒ 交付正文才带内核统计后缀（正常交付不带）。
 	toolsNudged := false
 	gateFired := false
+	// emptyShellNudged —— 空壳兜底提示「同一会话只注入一次」（✗ 不每轮都加）。
+	emptyShellNudged := false
 	// writesOK —— 本程**成功**的写类工具累计次数（无进展判据与收尾统计同一口径）。
 	writesOK := 0
 	// C-2（2026-10-29）：**被闸下的稿**不再寄存在这里等尾巴补回（旧 planFallback）。
@@ -531,6 +533,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 
 		// 无工具调用
 		if len(result.ToolCalls) == 0 {
+			// 空壳兜底：模型发了 >0 片空调（空壳增量）但一条有名字都没有 ⇒ 补一次提示再跑一轮。
+			// 同一会话只补一次（emptyShellNudged），✗ 不每轮都加。
+			if result.EmptyShells && !emptyShellNudged {
+				emptyShellNudged = true
+				msgs = append(msgs, map[string]any{"role": "system", "content": "你上一条工具调用的 name 与参数都是空的，系统没有执行它。请重发一条带 name 与参数的调用。"})
+			}
 			// T1.3 观测（**一处覆盖本分支全部出口**：终结仲裁引导/坏格式重试/自然收尾/坏格式收尾）：
 			// 本轮工具调用数恒为 0 ⇒ 连续零调用轮数 +1、首次调用之前轮数 +1（由叶包累加）。
 			obsBehaviorRound(d.Session, round, 0, 0)

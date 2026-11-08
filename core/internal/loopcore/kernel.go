@@ -15,6 +15,7 @@ type Response struct {
 	ToolCalls   []ToolCall
 	Finish      string
 	TotalTokens int64
+	EmptyShells bool // 本轮收到 >0 条 tool_call 但一条有名字都没有
 }
 
 // ToolCall — 工具调用（内核自有）

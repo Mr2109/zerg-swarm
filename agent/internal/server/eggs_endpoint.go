@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -52,8 +53,13 @@ type servicesEgg struct {
 	// （主控据此派活儿 ⇒ 客户端 503/0 token）。两者放在同一张卡片上，读的人一眼看得出矛盾。
 	UnitState string `json:"unit_state,omitempty"`
 	Port      int    `json:"port,omitempty"`
-	PID       int    `json:"pid,omitempty"` // 引擎进程 pid（0 = 无进程句柄 ⇒ 缺席，不编）；`zerg agent engines` 的 pid 列
-	Inflight  int    `json:"inflight"`      // P2 在飞引用计数（唯一真源）
+	// StaleReason /eggs 双证未过时的落地理由（pid_dead / port_unreachable）：
+	// state 因「进程已死 / 端口连不上」被改成 stale 时，这一格说明为什么。
+	// ✗ 只改 state 不给原因 —— 消费侧据此把「假 ready」与「真 ready」分开。
+	// 缺席 = 本卵过了双证（state 即 ready）。
+	StaleReason string `json:"stale_reason,omitempty"`
+	PID         int    `json:"pid,omitempty"` // 引擎进程 pid（0 = 无进程句柄 ⇒ 缺席，不编）；`zerg agent engines` 的 pid 列
+	Inflight    int    `json:"inflight"`      // P2 在飞引用计数（唯一真源）
 	// Watchdog 活性看门狗判词/理由/窗口/工时增量（设计-活性看门狗 §6）；缺席 = 本卵没被看过。
 	Watchdog      *backend.WatchdogObservation `json:"watchdog,omitempty"`
 	IdleArmedS    *float64                     `json:"idle_armed_remaining_s"`   // null = 不在空窗计时中
@@ -211,6 +217,42 @@ func (s *Server) applyEggUnitLiveness(obs []backend.EggObservation, eggs []servi
 	return applyUnitLiveness(obs, eggs, s.agent.backends.UnitLiveness, s.noteUnitStateChange)
 }
 
+// applyEggPortLiveness /eggs 双证的第二证：进程真活着 + 端口真在听。
+//
+// 口径（2026-11-09）：自报 state=ready 不等于现场活着——真机出现过 state=ready ·
+// pid=僵尸 · 端口无响应，前端信「在跑」对话却 503。所以「在跑」必须双证：
+//   - 证一：`backend.PIDAlive(pid)`（pid<=0 或不在活 ⇒ 落 stale，stale_reason=pid_dead）。
+//   - 证二：对 `127.0.0.1:<port>` 再拨一次（800ms 上限），连不上 ⇒ 落 stale（stale_reason=port_unreachable）。
+//   - 两证都过才保留原 state；其余 state（loading/idle_armed/…）一律不动，只核「在跑」那一档。
+//   - 只改 State/StaleReason 两格，绝不删条目（与 applyUnitLiveness 同口径）。
+//
+// obs 与 eggs 必须同序同长（eggEntries 保证）。
+func applyEggPortLiveness(obs []backend.EggObservation, eggs []servicesEgg) {
+	if obs == nil || eggs == nil || len(obs) != len(eggs) {
+		return
+	}
+	const portDialTimeout = 800 * time.Millisecond
+	for i := range obs {
+		e := &eggs[i]
+		// 只核「在跑」这一档（ready 才算「声称在跑」，loading 等中间态不动）。
+		if e.State != "ready" {
+			continue
+		}
+		if e.PID <= 0 || !backend.PIDAlive(e.PID) {
+			e.State = "stale"
+			e.StaleReason = "pid_dead"
+			continue
+		}
+		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", e.Port), portDialTimeout)
+		if err != nil {
+			e.State = "stale"
+			e.StaleReason = "port_unreachable"
+			continue
+		}
+		_ = c.Close()
+	}
+}
+
 // noteUnitStateChange 单元活性的留痕（**只在变化时**打日志）。
 //
 // 为什么要去重：/eggs 会被主控心跳定期轮询，死卵如果每次轮询都打一行，日志会被冲掉
@@ -337,6 +379,10 @@ func (s *Server) handleEggs(w http.ResponseWriter, r *http.Request) {
 	// ②（2026-09-19）：输出前核 unit 活性 —— 单位不在活动 ⇒ state 落 dead/missing +
 	// unit_state 字段 + 看门狗 dead_unit 判词（记录保留，绝不静默删）。
 	s.applyEggUnitLiveness(obs, eggs)
+	// ②（2026-11-09）：再核「进程真活着 + 端口真在听」——自报 state=ready 不等于现场活着
+	// （真机出现过 state=ready · pid=僵尸 · 端口无响应 ⇒ 前端信「在跑」对话却 503）。
+	// 证不全 ⇒ state 落 stale + 补 stale_reason（pid_dead / port_unreachable），绝不静默报 ready。
+	applyEggPortLiveness(obs, eggs)
 	if eggs == nil {
 		eggs = []servicesEgg{}
 	}

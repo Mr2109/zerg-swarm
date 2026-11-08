@@ -133,6 +133,17 @@ var chatTurnCancels sync.Map
 // 批次D2(2026-09-10): 会话租约（单写者——同会话并发轮次拒绝）
 var chatSessionBusy sync.Map // sessionID -> struct{}
 
+// ChatActiveTurns 返回当前在飞的对话轮数（chatSessionBusy 的条目数）。
+// 只读快照：并发下可能瞬间过期，够 core restart 做前置判断即可。
+func ChatActiveTurns() int {
+	n := 0
+	chatSessionBusy.Range(func(_, _ any) bool {
+		n++
+		return true
+	})
+	return n
+}
+
 // 批次C2(2026-09-10): 插话 steer 存储（会话 id → 待挂载文本——挂下一次工具结果）
 var chatSteers sync.Map // sessionID -> *steerBox
 
@@ -243,6 +254,13 @@ func (h *ChatHandlers) RegisterChatRoutes(r chiRouter) {
 	r.Patch("/api/chat/messages/{mid}", h.EditMessage)             // P0 消息编辑（点击编辑——Hermes user-edit 借鉴）
 	// 搜索
 	r.Get("/api/chat/search", h.Search)
+	// 当前在飞的对话轮数（只读快照——core restart 做前置判断用）
+	r.Get("/api/internal/chat/active-turns", h.ActiveTurns)
+}
+
+// ActiveTurns 只读：{"active_turns": N}
+func (h *ChatHandlers) ActiveTurns(w http.ResponseWriter, r *http.Request) {
+	writeChatJSON(w, http.StatusOK, map[string]any{"active_turns": ChatActiveTurns()})
 }
 
 // chiRouter — chi 路由接口（避免 import chi 循环）
@@ -941,7 +959,8 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 			fin = "stop" // 空值兜底 ⇒ 保旧行为
 		}
 		kr := &loopcore.Response{Content: ir.Content, Reasoning: ir.Reasoning, Finish: fin,
-			TotalTokens: int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens)}
+			TotalTokens: int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens),
+			EmptyShells: ir.EmptyShells}
 		for _, tc := range ir.ToolCalls {
 			kr.ToolCalls = append(kr.ToolCalls, loopcore.ToolCall{ID: tc.ID, Name: tc.Name, Args: tc.Args, RawArgs: tc.RawArgs})
 		}
@@ -1575,6 +1594,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		kr := &loopcore.Response{
 			Content: ir.Content, Reasoning: ir.Reasoning, Finish: fin,
 			TotalTokens: int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens),
+			EmptyShells: ir.EmptyShells,
 		}
 		for _, tc := range ir.ToolCalls {
 			kr.ToolCalls = append(kr.ToolCalls, loopcore.ToolCall{ID: tc.ID, Name: tc.Name, Args: tc.Args, RawArgs: tc.RawArgs})

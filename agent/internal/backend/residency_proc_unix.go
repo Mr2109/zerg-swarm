@@ -47,3 +47,7 @@ func portAlive(port int) bool {
 	_ = c.Close()
 	return true
 }
+
+// PIDAlive 导出包装：给别的包做「进程真活着吗」判定用（residency_proc_unix.go 的
+// pidAlive 未导出；/eggs 等只读观测面要「在跑」双证就得借这一格）。口径与 pidAlive 一致。
+func PIDAlive(pid int) bool { return pidAlive(pid) }

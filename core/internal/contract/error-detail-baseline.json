@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1003,
-    "literal_sites": 2114,
+    "literals": 1004,
+    "literal_sites": 2115,
     "non_literals": 18,
     "non_literal_sites": 108,
-    "sites_total": 2222
+    "sites_total": 2223
   },
   "literals": [
     {
@@ -1424,6 +1424,12 @@
       "value": "chain_source_unreadable",
       "sites": [
         "core/cmd/zerg/family_publish_set.go:479"
+      ]
+    },
+    {
+      "value": "chat_in_flight",
+      "sites": [
+        "core/cmd/zerg/family_core_restart.go:513"
       ]
     },
     {

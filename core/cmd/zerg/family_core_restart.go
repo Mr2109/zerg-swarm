@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -503,6 +504,22 @@ func cmdCoreRestart(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	host := planHost()
 
+	// 在飞保护（GAP-20261109-01）：有对话在飞时重启会把它们掐断（客户端收 rc=8 stream_truncated），
+	// 那一轮产出全部丢失。读不到读数**不算**「没人在飞」——如实提示但放行（fail-open），
+	// 读到 >0 则拒执。--dry-run 也走这段，所以不重启也能验。
+	if n, ok := activeChatTurns(); ok {
+		if n > 0 {
+			msg := fmt.Sprintf("有 %d 轮对话在飞 ⇒ 拒绝重启（重启会把它们掐断，那一轮产出全丢）", n)
+			inv.setErr("blocked", "chat_in_flight", msg)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+			fmt.Fprintf(stderr, "  · 等它们跑完再试；先看计划件：%s core restart --dry-run\n", progName)
+			fmt.Fprintf(stderr, "error.kind=blocked · detail=chat_in_flight · retryable=true · remedy=wait\n")
+			return exitBlocked
+		}
+	} else {
+		fmt.Fprintf(stderr, "%s: 在飞读数取不到（只读接口没起/超时）⇒ 无法判断是否有对话在跑，按放行处理\n", progName)
+	}
+
 	// ① `--dry-run`：计划件 · 零副作用 —— 三态里**唯一会返回 0** 的那一态（§九 M3 C4）。
 	if inv.dryRun {
 		coreRestartPlan(inv, stdout)
@@ -654,4 +671,41 @@ func orX(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// activeChatTurns 读主控只读接口 GET /api/internal/chat/active-turns。
+// 返回值 ok=false 表示**读不到**（接口没起/超时/解码失败）——
+// 读不到 ≠ 没人在飞，调用方必须自己决定怎么处理，✗ 当成 0。
+func activeChatTurns() (int, bool) {
+	req, err := http.NewRequest("GET", "http://127.0.0.1:8580/api/internal/chat/active-turns", nil)
+	if err != nil {
+		return 0, false
+	}
+	c := &http.Client{Timeout: 3 * time.Second}
+	req.Header.Set("X-Auth-Token", resolveToken())
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	// 非 200 一律按「读不到」处理：主控在缺/错令牌时回的是 {"error":{...}}，
+	// 而解码到只有 ActiveTurns 一格的结构体**不会报错**（会安静地得到 0）——
+	// 那正好把「没读到」伪装成「没人在飞」，是本条最危险的一种错。
+	if resp.StatusCode != http.StatusOK {
+		return 0, false
+	}
+	// 用 map 判「这格到底在不在」：缺字段同样是读不到，✗ 当 0。
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return 0, false
+	}
+	raw, ok := body["active_turns"]
+	if !ok {
+		return 0, false
+	}
+	n, ok := raw.(float64)
+	if !ok {
+		return 0, false
+	}
+	return int(n), true
 }
