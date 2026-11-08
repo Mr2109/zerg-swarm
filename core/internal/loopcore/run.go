@@ -750,6 +750,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			contentJSON := mustJSON(content)
 			toolResp := fmt.Sprintf("<tool_response>\n{\"name\": \"%s\", \"content\": %s}\n</tool_response>", tc.Name, contentJSON)
+			// ★ 内核真回执 id 附在工具结果里，让模型可直接引用（不必自己编）；只对成功产出的结果追加。
+			toolResultContent := status + " " + toolResp
+			if execErr == nil {
+				toolResultContent += "\n[CALL " + tc.ID + "] 本条调用的内核回执 id；引用本结果时可一并给出。"
+			}
 			// ★ 2026-11-05（协议 · GAP-20261105-04）：assistant 回传必须带**标准 tool_calls**
 			//   `[{id, type:"function", function:{name, arguments}}]`，且 id 与紧随其后的 tool
 			//   消息同值配对 —— 否则严格端点（以及本仓 compress 的配对闸）把 tool 消息当孤儿
@@ -770,7 +775,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			msgs = append(msgs,
 				map[string]any{"role": "assistant", "content": assistantContent, "tool_calls": []any{toolCallEntry}},
-				map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": status + " " + toolResp},
+				map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": toolResultContent},
 			)
 			// ★ W8 / 压缩·12 方案 B：**逐步落库**（默认开）。每完成一条消息即落一行、带步骤号。
 			//   落库失败 ⇒ persistStep 已置 persist_failed 并报错 ⇒ 这里立刻整轮失败返回（不继续跑）。
@@ -779,7 +784,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}) {
 				return res
 			}
-			if !persistStep(round, "tool", status+" "+toolResp, map[string]any{
+			if !persistStep(round, "tool", toolResultContent, map[string]any{
 				"round": round, "tool_call_id": tc.ID, "tool_name": tc.Name,
 			}) {
 				return res
