@@ -35,6 +35,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -1585,6 +1587,11 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "%s: 临时件写不进（%s）：%v ⇒ 一个字节都没落\n", progName, tmp, err)
 			return exitFail
 		}
+		if lerr := lintGoSyntaxCLI(abs, after); lerr != nil {
+			_ = os.Remove(tmp)
+			fmt.Fprintf(stderr, "%s: 写后自检失败：%v ⇒ 目标件未动（退码 2）\n", progName, lerr)
+			return exitUsage
+		}
 		if err := os.Rename(tmp, abs); err != nil {
 			_ = os.Remove(tmp)
 			inv.setErr("failed", "write_failed", "rename 落件失败")
@@ -1977,4 +1984,16 @@ func fsRunClosureLine() string {
 		}
 	}
 	return strings.Join(out, " · ")
+}
+
+// lintGoSyntaxCLI —— 写面语法自检（GAP-20261108-06）：走内联落件这条道时也要拦。
+// .go 件在 rename 之前先解析；坏了就不 rename，rc=2 并把解析器原文回给调用方。
+func lintGoSyntaxCLI(path string, data []byte) error {
+	if !strings.HasSuffix(path, ".go") {
+		return nil
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), path, data, parser.AllErrors); err != nil {
+		return err
+	}
+	return nil
 }

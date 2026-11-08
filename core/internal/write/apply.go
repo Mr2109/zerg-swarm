@@ -27,6 +27,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -360,6 +362,9 @@ func applyAtomicWrite(abs string, data []byte, mode os.FileMode) error {
 			[]string{"稍后原样重试（瞬时 IO）；持续失败则查盘满/权限（`df -h`）"},
 		)
 	}
+	if err := lintGoSyntax(abs, data); err != nil {
+		return err
+	}
 	if err := os.Rename(tmp, abs); err != nil {
 		_ = os.Remove(tmp)
 		return NewRetryErr(
@@ -389,4 +394,15 @@ func applyRollback(abs string, p Plan, existed bool) error {
 		mode = os.FileMode(planDefaultMode)
 	}
 	return applyAtomicWrite(abs, p.Before, mode)
+}
+
+// lintGoSyntax —— 写后语法自检（GAP-20261108-06）：.go 件落盘前先解析，坏了就不许 rename。
+func lintGoSyntax(path string, data []byte) error {
+	if !strings.HasSuffix(path, ".go") {
+		return nil
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), path, data, parser.AllErrors); err != nil {
+		return fmt.Errorf("写后自检失败：%v", err)
+	}
+	return nil
 }

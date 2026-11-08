@@ -73,7 +73,9 @@ func TestFsWrite_SubagentViaWithSession(t *testing.T) {
 	state := t.TempDir()
 	rel := filepath.Join("core", "cmd", "zerg", "subagent-probe.go")
 	abs := filepath.Join(repo, rel)
-	const before, after = "旧内容\n", "新内容\n"
+	// 夹具内容必须是合法 Go：写面从 2026-11-08 起对 .go 件做语法自检
+	// （GAP-20261108-06），非法内容会被闸拦住，测的就变成闸而不是本用例要测的鉴权。
+	const before, after = "package main\n\n// 旧内容\n", "package main\n\n// 新内容\n"
 	fssgWrite(t, abs, before)
 
 	t.Setenv("ZERG_SUBAGENT_SESSION", "sess-gap-20261105-02")
@@ -128,14 +130,14 @@ func TestFsWrite_SubagentViaWithoutSession(t *testing.T) {
 	state := t.TempDir()
 	rel := filepath.Join("core", "cmd", "zerg", "subagent-probe.go")
 	abs := filepath.Join(repo, rel)
-	const before = "旧内容\n"
+	const before = "package main\n\n// 旧内容\n"
 	fssgWrite(t, abs, before)
 
 	// 空串 = 没注入（判据按 TrimSpace 非空）。
 	t.Setenv("ZERG_SUBAGENT_SESSION", "")
 
 	rc, out, errb := fsRunTest(t, repo, state, "write", rel,
-		"--content", "新内容", "--by", "subagent:egg-42", "--yes")
+		"--content", "package main\n\n// 新内容\n", "--by", "subagent:egg-42", "--yes")
 	if rc != 2 {
 		t.Fatalf("缺 session ⇒ rc=2：rc=%d stdout=%q stderr=%q", rc, out, errb)
 	}
@@ -206,14 +208,14 @@ func TestFsWrite_SubagentViaDefaultPathUnchanged(t *testing.T) {
 	state := t.TempDir()
 	rel := filepath.Join("core", "cmd", "zerg", "plain.go")
 	abs := filepath.Join(repo, rel)
-	fssgWrite(t, abs, "旧\n")
+	fssgWrite(t, abs, "package main\n\n// 旧\n")
 
 	// 环境里就算有人塞了 session，也不许把「没写 subagent:」的普通写升格成子代理档。
 	t.Setenv("ZERG_SUBAGENT_SESSION", "sess-should-be-ignored")
 	t.Setenv("ZERG_CHAT_SESSION", "chat-abc")
 
 	rc, out, errb := fsRunTest(t, repo, state, "write", rel,
-		"--content", "新\n", "--by", "老张", "--yes")
+		"--content", "package main\n\n// 新\n", "--by", "老张", "--yes")
 	if rc != 0 {
 		t.Fatalf("默认档写 ⇒ rc=0：rc=%d stdout=%q stderr=%q", rc, out, errb)
 	}
@@ -238,7 +240,7 @@ func TestFsWrite_SubagentViaDefaultPathUnchanged(t *testing.T) {
 	// ④b 自由文本里「含」subagent 但不在前缀位 ⇒ 仍走默认档（✗ 不许误触发）。
 	t.Setenv("ZERG_CHAT_SESSION", "")
 	rc, _, errb = fsRunTest(t, repo, state, "write", rel,
-		"--content", "再新\n", "--by", "外部 subagent 审核人", "--yes")
+		"--content", "package main\n\n// 再新\n", "--by", "外部 subagent 审核人", "--yes")
 	if rc != 0 {
 		t.Fatalf("非前缀位 ⇒ 默认档：rc=%d stderr=%q", rc, errb)
 	}
