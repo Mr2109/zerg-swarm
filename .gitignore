@@ -115,3 +115,12 @@ zerg-zero-hit-*/
 #   （`core/internal/agent/skill_archive.go` 把已归档技能挪到这里，只移不删）。
 #   登记层忽略即可；不删任何物理件。
 core/internal/agent/skills/.archive/
+
+# ★ 2026-11-09 追加（只登记，不动物理件）：仓根三处运行/构建残留
+#   target/        Rust/其他构建产物（实测 2.9G）
+#   task_ls.json   `task ls` 抓取快照
+#   补丁/           临时补丁件目录
+#   ⇒ 只让 git status 干净；目录与文件本身原样留着，清理与否另行拍板。
+/target/
+/task_ls.json
+/补丁/
