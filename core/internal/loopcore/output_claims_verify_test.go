@@ -341,11 +341,11 @@ func TestVerifyGranular_LineRangeRefNotJudged(t *testing.T) {
 	// 有牙：把区间标记拿掉（退化成 `:3` 这一行）⇒ 同一句话必须判得出来
 	// —— 证明上面那 0 条是「区间不判」给的，不是判据哑了。
 	hit := fileRefHit{ref: "core/x/big.go:3", ctx: body, sent: body, ranged: true}
-	if _, _, ok := judgeLineQuote(hit, root); ok {
+	if _, _, ok := judgeLineQuote(hit, root, nil); ok {
 		t.Fatalf("★ 区间标记在 ⇒ 不得判（按起始行核必误杀）")
 	}
 	hit.ranged = false
-	if _, _, ok := judgeLineQuote(hit, root); !ok {
+	if _, _, ok := judgeLineQuote(hit, root, nil); !ok {
 		t.Fatalf("★ 用例装置不成立：同一句改成单行引用（`core/x/big.go:3`）本应判出 send_back")
 	}
 	t.Log("(⑤) 行区间 `3-9` 不判 · 对照组单行 `:3` 仍判（有牙）")

@@ -23,6 +23,15 @@
 //	   「已取证」；找不到 ⇒ 标「未取证」并进 warning（`output_claim_soft` 事件）。**恒不判红、恒不进正文**：
 //	   这类数常引自缺口账 / 上下文 / 门的历史读数，一律判红会逼模型不敢报数（比漏判更坏）。
 //
+//	④ D 类「声称已核但无回执」（GAP-20261107-01）：句子里**明确声称做过核验动作**（`已定位` / `已读取` /
+//	   `已核对` / `逐字核对` / `已取证` …）＋ 一处具体的 `件:行`（该行真读得到）＋ **没有**紧贴的反引号引文
+//	   ＋ 本轮**无回执兜底**（无任何回执原文含这一行 / 句子没点真实回执 id）⇒ 一条 **revise** 级主张
+//	   （「未取证 · 缺回执」）。✗ **不判 retract / send_back**：那不是「假回执」，也不是「同一行内容不符」，
+//	   判红会把整轮降级；这里只是把「说了已核、其实没核」从**文本上看不出来**变成**看得出来的观测项**。
+//	   ★ 实测病灶（chat_20261108 那一类）：正文写「已定位 CHANGELOG.md:104（已用 zerg code show 逐字取证）」，
+//	   而本轮根本没有 `code show` 的回执 —— 上一版判据只在有反引号符号时核「符号是否在这一行」，
+//	   纯自然语言的「我核过了」一路走到 `return false` 静默放过。
+//
 // ── 保守边界（全部「拿不准就不判」；误杀的代价比漏判严重得多）──
 //
 //	· 引文只认**标识符形态**：`DeriveClaims` / `pkg.Fn` / `Fn(args)`。反引号里是命令（`zerg …`）、
@@ -33,6 +42,11 @@
 //	· 件不存在 / 行号超界 ⇒ **本文件不判**（归 `claims_numbers.go` 的假引用那一格，免得同一条出两票）。
 //	· 引用是**行区间**（`x.go:44-55`）⇒ 不判：区间不是「这一行」，按起始行核必误杀（见 `isLineRangeRef`）。
 //	· 件读不了 / 不是普通件 / `root` 空 ⇒ 不判（判不出来就不猜）。
+//	· ④ 只认**明确声称动作**的词（`lineVerifyActionWords`）；`见` / `参见` / `详见` / `参阅` / `参考` 这类
+//	  **引用**词不认 —— 那是指路，不是「我核过」。动词前紧贴否定字（`未` / `没` / `不` / `别`）⇒ 不判
+//	  （「未逐字核对」是在说实话，不是在声称）。动词与引用之间夹引用词（`已定位 3 处，详见 x.go:12`）⇒ 不判。
+//	· ④ 有回执兜底 ⇒ 不判：任一回执原文含这一行原文 / 句子点了**真实**回执 id（`回执 7` / `#x-…`）/
+//	  这一行本身太短（`}`、空行）判不出「读没读过」⇒ 一律按「有据」放过。
 //	· 软核**恒不碰产出正文**：只进结构体与事件载荷，谁都不许把它写进 `res.Content`。
 package loopcore
 
@@ -52,10 +66,13 @@ import (
 //	               同一结果类型 `ClaimVerdictResult`；调用方用既有 `mergeNumericClaims` 并进同一批）。
 //	SoftBacked   — 软核：在本轮回执原文里**找得到**的读数（「已取证」）。
 //	SoftUnbacked — 软核：回执里**找不到**的读数（「未取证」⇒ 只进 warning，✗ 不判红）。
+//	UnverifiedLines — ④ D 类：**声称已核但无回执**的 `件:行` 主张（裁决恒为 revise，✗ 不进 `HardFailed`）。
+//	                  只进 warning 事件（低基数：条数 + 引用串），✗ 不进正文、✗ 不降级。
 type NumericGranularCheck struct {
-	HardFailed   []ClaimVerdictResult
-	SoftBacked   []string
-	SoftUnbacked []string
+	HardFailed      []ClaimVerdictResult
+	SoftBacked      []string
+	SoftUnbacked    []string
+	UnverifiedLines []ClaimVerdictResult
 }
 
 const (
@@ -71,6 +88,35 @@ const (
 	numericSoftWarnTokens = 8
 	// numericSoftMaxTokens — 软核扫出的读数条数上限（防随正文长度膨胀；与 numericMaxSoftNotes 同量级）。
 	numericSoftMaxTokens = 32
+	// lineVerifyWindow — ④ 核验动词与 `件:行` 的**最大间距**（字符）：动词只管得住它身边的这处引用。
+	// 一句里「已核对 136 件（详见某某:12）」那种远处的引用不归它管 ⇒ 不判（误杀防线）。
+	lineVerifyWindow = 60
+	// lineEvidenceMinRunes — ④ 被判的那一行**至少要有这么多字**才算「能判读没读过」。
+	// `}` / 空行 / `}` 这种短行在任何回执里都能"找到"，拿它判「没读过」必误杀 ⇒ 直接按有据放过。
+	lineEvidenceMinRunes = 8
+)
+
+var (
+	// lineVerifyActionWords — ④ 的**动词表**（全仓唯一一份；GAP-20261107-01）。
+	//
+	// 只收**明确声称做过核验动作**的词：说这话的人是在主张「我已经看过/核过这一行」。
+	// ✗ **不收** `见` / `参见` / `详见` / `参阅` / `参考` 这类**引用**词 —— 「详见 x.go:12」只是指路，
+	// 没有声称任何动作，收进来会把一切正常引用判成未取证（实测那类句子占绝大多数）。
+	// ★ 只增不减要慎重：每加一个词，就多一类句子被判 revise（见文件头「保守边界」）。
+	lineVerifyActionWords = []string{
+		"已定位", "已读取", "已读", "已查阅", "已查看", "已看过", "已打开",
+		"已核对", "已核验", "已核实", "已核",
+		"逐字核对", "逐字取证", "已取证", "已比对",
+		"查过了", "已查过", "已查", "已扫过", "已扫", "已抽查",
+	}
+	// lineCiteOnlyWords — 动词与引用之间夹了这些词 ⇒ 那处引用是**指路**（不是动词的宾语）⇒ 不判。
+	lineCiteOnlyWords = []string{"详见", "参见", "参阅", "参考", "引用"}
+	// lineVerbNegation — 动词前**紧贴**这些字 ⇒ 否定（`未逐字核对` / `没核对过`）⇒ 不判。
+	lineVerbNegation = "未没不别勿"
+	// lineReceiptIDTag — ④ 句子里的「回执 id」写法（`回执 7` / `凭据 #x-22790dc0` / `receipt: 12`）。
+	lineReceiptIDTag = regexp.MustCompile(`(?:回执|凭据|receipt|Receipt)\s*[#：:]?\s*([0-9A-Za-z_][0-9A-Za-z_.-]*)`)
+	// lineReceiptIDHash — ④ 句子里的 `#<id>` 写法（`回执见 #x-22790dc0` / `#12`）。
+	lineReceiptIDHash = regexp.MustCompile(`#\s*((?:x-|call_)?[0-9A-Za-z][0-9A-Za-z_.-]*)`)
 )
 
 var (
@@ -98,7 +144,7 @@ func VerifyNumericGranular(content string, traces []Trace, root string) NumericG
 		return out
 	}
 	claims := exitWordClaims(content, traces)
-	quoted, lineReceipts := quotedLineClaims(content, root)
+	quoted, lineReceipts := quotedLineClaims(content, root, traces)
 	claims = append(claims, quoted...)
 	if len(claims) > 0 {
 		receipts := MemberReceipts(traces)
@@ -107,6 +153,10 @@ func VerifyNumericGranular(content string, traces []Trace, root string) NumericG
 			switch r.Verdict {
 			case VerdictRetract, VerdictSendBack:
 				out.HardFailed = append(out.HardFailed, r)
+			case VerdictRevise:
+				// ④「声称已核但无回执」：缺的是**回执**（不是假回执、也不是片段对不上）⇒ 只记观测项。
+				// ✗ 不进 HardFailed：判红的代价是整轮降级，而这类句子可能只是没贴回执 id。
+				out.UnverifiedLines = append(out.UnverifiedLines, r)
 			}
 		}
 	}
@@ -203,11 +253,13 @@ func exitWordClaim(sentence string, cs []claimCand) (Claim, bool) {
 
 // ── ② B 类 ③ 引文必须在所指的那一行 ──────────────────────────────────────────
 
-// quotedLineClaims — 逐处 `件:行` 判「同句紧贴的引文是否真在那一行」。
+// quotedLineClaims — 逐处 `件:行` 判「同句紧贴的引文是否真在那一行」，以及「是否声称已核却拿不出回执」。
 //
 // 返回 (主张集, 行证据回执集)：回执集只含**真被判红的那几行**的原文（不在行上才需要它去对片段）。
-func quotedLineClaims(content, root string) ([]Claim, []Receipt) {
-	if strings.TrimSpace(root) == "" || !strings.Contains(content, "`") {
+// 主张集里混有两档：引文对不上 ⇒ send_back（带真回执）；④ 声称已核但无回执 ⇒ revise（无回执）。
+// ★ 入口**不再**要求正文含反引号：④ 那一格判的正是**纯自然语言**的「我核过了」，它一个反引号都没有。
+func quotedLineClaims(content, root string, traces []Trace) ([]Claim, []Receipt) {
+	if strings.TrimSpace(root) == "" {
 		return nil, nil
 	}
 	var claims []Claim
@@ -215,7 +267,7 @@ func quotedLineClaims(content, root string) ([]Claim, []Receipt) {
 	seenClaim := make(map[string]bool, 4)
 	seenReceipt := make(map[string]bool, 4)
 	for _, hit := range scanFileLineRefs(content) {
-		c, rec, ok := judgeLineQuote(hit, root)
+		c, rec, ok := judgeLineQuote(hit, root, traces)
 		if !ok {
 			continue
 		}
@@ -234,10 +286,10 @@ func quotedLineClaims(content, root string) ([]Claim, []Receipt) {
 }
 
 // judgeLineQuote — 判一处引用上紧贴的引文：行上真有 ⇒ 不判；行上没有 ⇒ 造一条 send_back 主张。
+// 没有引文（纯自然语言）时再判 ④：**声称已核但本轮无回执** ⇒ 造一条 revise 主张。
 //
-// 件不存在 / 行号超界 / 读不了 / 同句非肯定引用 / 没有紧贴的标识符引文 / 引用是**行区间**
-// （`x.go:44-55`）⇒ false（不判）。
-func judgeLineQuote(hit fileRefHit, root string) (Claim, Receipt, bool) {
+// 件不存在 / 行号超界 / 读不了 / 同句非肯定引用 / 引用是**行区间**（`x.go:44-55`）⇒ false（不判）。
+func judgeLineQuote(hit fileRefHit, root string, traces []Trace) (Claim, Receipt, bool) {
 	if !numericRefIsAssertion(hit.sent, hit.ref) {
 		return Claim{}, Receipt{}, false
 	}
@@ -266,14 +318,162 @@ func judgeLineQuote(hit fileRefHit, root string) (Claim, Receipt, bool) {
 		Tool:   "file:line",
 		Output: line,
 	}
-	for _, frag := range quotedCodeFragments(hit.sent, hit.ref) {
+	frags := quotedCodeFragments(hit.sent, hit.ref)
+	for _, frag := range frags {
 		target := symbolTarget(frag)
 		if target == "" || strings.Contains(line, target) {
 			continue // 行上真有这个符号 ⇒ 有据，不判
 		}
 		return Claim{Text: hit.ctx, ReceiptID: rec.ID, Quote: frag}, rec, true
 	}
+	// ★ GAP-20261107-01：走到这里意味着**没有可核的引文**（纯自然语言的陈述）。上一版在此
+	// `return false` 静默放过 ⇒「已定位 CHANGELOG.md:104（已用 code show 逐字取证）」这类
+	// 「说了核过、其实没跑」的句子文本上看不出来。补这一道：声称动作 ∧ 无回执兜底 ⇒ revise。
+	if len(frags) == 0 {
+		if c, ok := claimedLineUnbacked(hit, line, traces); ok {
+			return c, Receipt{}, true // ReceiptID 留空 ⇒ VerifyClaims 判 **revise**（✗ retract/send_back）
+		}
+	}
 	return Claim{}, Receipt{}, false
+}
+
+// ── ④ 声称已核但无回执（GAP-20261107-01）─────────────────────────────────────
+
+// claimedLineUnbacked — 「这一行，我核过了」但本轮拿不出回执 ⇒ 一条 **revise** 级主张。
+//
+// 三道闸全过才判（任一不过 ⇒ 不判，宁可漏判）：
+//
+//	① 句子含**明确声称动作**的动词（`lineVerifyActionWords`），且动词紧贴这处引用（间距 ≤ lineVerifyWindow）、
+//	   动词前不紧贴否定字、动词与引用之间不夹引用词 —— 见 `lineVerifyVerb`；
+//	② 本轮**没有**回执兜底 —— 见 `lineEvidenceBacked`（回执原文含这一行 / 句子点了真实回执 id）；
+//	③ 主张带**可照抄的下一步**（Hint），revise 的判词才不是一句空话。
+func claimedLineUnbacked(hit fileRefHit, line string, traces []Trace) (Claim, bool) {
+	verb, ok := lineVerifyVerb(hit.sent, hit.ref)
+	if !ok {
+		return Claim{}, false
+	}
+	if lineEvidenceBacked(line, hit.sent, traces) {
+		return Claim{}, false
+	}
+	path := hit.ref
+	if i := strings.LastIndex(path, ":"); i > 0 {
+		path = path[:i]
+	}
+	return Claim{
+		Text:  hit.ctx,
+		Quote: hit.ref, // 片段就填这处引用本身：没有可抄的引文（这是「缺回执」而不是「片段不符」）
+		Hint: "本句声称已核（" + verb + "）" + hit.ref + " 但本轮没有对应回执 ⇒ 先跑 `zerg code show " + path +
+			"`" + "（或 `zerg code find <正则> --path <目录>`）取回回执，再引用它的 id；" +
+			"核不了就改成「未取证」（本条判 revise，✗ 不是假回执）",
+	}, true
+}
+
+// lineVerifyVerb — 句子里有没有**紧贴这处引用**的核验动词；有 ⇒ (该词, true)。
+//
+// 只认「明确声称动作」的词；四条误杀防线（逐条见 `claimedLineUnbacked` 的 ①）。
+func lineVerifyVerb(sent, ref string) (string, bool) {
+	if sent == "" || ref == "" {
+		return "", false
+	}
+	refAt := strings.Index(sent, ref)
+	if refAt < 0 {
+		return "", false // 定位不到这处引用 ⇒ 说不清动词管的是谁 ⇒ 不判
+	}
+	refEnd := refAt + len(ref)
+	for _, w := range lineVerifyActionWords {
+		for off := 0; off < len(sent); {
+			i := strings.Index(sent[off:], w)
+			if i < 0 {
+				break
+			}
+			i += off
+			off = i + len(w)
+			if verbNegated(sent, i) {
+				continue // `未逐字核对` / `没核对过` ⇒ 说实话，不是声称
+			}
+			var between string
+			switch {
+			case i+len(w) <= refAt:
+				between = sent[i+len(w) : refAt]
+			case refEnd <= i:
+				between = sent[refEnd:i]
+			default:
+				between = "" // 动词与引用相交 ⇒ 0 间距
+			}
+			if utf8.RuneCountInString(between) > lineVerifyWindow {
+				continue // 远处的动词管不着这处引用
+			}
+			if containsAny(between, lineCiteOnlyWords) {
+				continue // `已定位 3 处，详见 x.go:12` ⇒ 这处引用只是指路
+			}
+			return w, true
+		}
+	}
+	return "", false
+}
+
+// verbNegated — 动词前紧贴的字是不是否定字（`未` / `没` / `不` / `别`）。
+func verbNegated(sent string, at int) bool {
+	if at <= 0 {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(sent[:at])
+	return strings.ContainsRune(lineVerbNegation, r)
+}
+
+// containsAny — `s` 里是否含任一子串。
+func containsAny(s string, subs []string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// lineEvidenceBacked — 这一行在本轮回执里有没有兜底（有 ⇒ 不算「没核」，不判）。
+//
+// 三条任一条成立即算有据：
+//
+//	① 句子点了**真实**回执 id（`回执 7` / `#x-22790dc0` / 逐字出现长 id）—— 模型真引了哪条回执；
+//	② 任一回执原文含这一行的原文（`zerg code show` / `cat` / `rg` 的输出里就有这一行）—— 真读过；
+//	③ 这一行本身太短（不足 lineEvidenceMinRunes 字）⇒ 判不出「读没读过」⇒ 按有据放过。
+func lineEvidenceBacked(line, sent string, traces []Trace) bool {
+	if len(traces) == 0 {
+		return false // 本轮一条回执都没有 ⇒ 声称的动作无处可依
+	}
+	norm := normalizeForMatch(strings.TrimSpace(line))
+	if utf8.RuneCountInString(norm) < lineEvidenceMinRunes {
+		return true // ③ `}` / 空行：短到无法判读没读过
+	}
+	ids := lineReceiptIDsInText(sent)
+	for _, t := range traces {
+		id := strings.TrimSpace(t.CallID)
+		if id != "" {
+			if ids[id] {
+				return true // ① 句子点的就是这条真回执
+			}
+			if utf8.RuneCountInString(id) >= 4 && strings.Contains(sent, id) {
+				return true // ① 长 id 逐字出现（`x-22790dc0` / `call_3_1`）也就够指名了
+			}
+		}
+		if strings.Contains(normalizeForMatch(t.Result), norm) {
+			return true // ② 回执原文里就有这一行
+		}
+	}
+	return false
+}
+
+// lineReceiptIDsInText — 句子里的「回执 id」候选集（两种写法；逐字，不做模糊匹配）。
+func lineReceiptIDsInText(sent string) map[string]bool {
+	out := make(map[string]bool, 4)
+	for _, m := range lineReceiptIDTag.FindAllStringSubmatch(sent, -1) {
+		out[m[1]] = true
+	}
+	for _, m := range lineReceiptIDHash.FindAllStringSubmatch(sent, -1) {
+		out[m[1]] = true
+	}
+	return out
 }
 
 // readLineAt — 读该件的第 lineNo 行（1 起）；件不在 / 行超界 / 读不了 ⇒ false。
@@ -467,26 +667,33 @@ func numberBoundaryContains(s, num string) bool {
 func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 // numericSoftWarning — `output_claim_soft` 事件的载荷（低基数：计数 + 少量读数串）。
+//
+// UnverifiedLines / UnverifiedRefs 是 ④「声称已核但无回执」的条数与**引用串**（`件:行`：机器标识，
+// 无自由文本）⇒ 让「说了核过、其实没跑」在观测面上看得出来（GAP-20261107-01）。
 type numericSoftWarning struct {
-	Backed         int      `json:"soft_backed"`
-	Unbacked       int      `json:"soft_unbacked"`
-	BackedTokens   []string `json:"backed_tokens,omitempty"`
-	UnbackedTokens []string `json:"unbacked_tokens,omitempty"`
+	Backed          int      `json:"soft_backed"`
+	Unbacked        int      `json:"soft_unbacked"`
+	BackedTokens    []string `json:"backed_tokens,omitempty"`
+	UnbackedTokens  []string `json:"unbacked_tokens,omitempty"`
+	UnverifiedLines int      `json:"unverified_line_claims,omitempty"`
+	UnverifiedRefs  []string `json:"unverified_line_refs,omitempty"`
 }
 
-// WarningPayload — 软核 warning 的事件载荷（**没有未取证读数 ⇒ 空串** ⇒ 调用方不发事件）。
+// WarningPayload — 软核 warning 的事件载荷（**没有未取证读数与未取证引用 ⇒ 空串** ⇒ 调用方不发事件）。
 //
 // 只在「回执里对不上」时报警：已取证的读数不必惊动人，真话成稿因此**一个事件都不发**
 // （低基数 · 也免得每轮对话的机器面多出一格）。载荷带两类计数与少量读数串（都是 `数字+单位`，无自由文本）。
 func (c NumericGranularCheck) WarningPayload() string {
-	if len(c.SoftUnbacked) == 0 {
+	if len(c.SoftUnbacked) == 0 && len(c.UnverifiedLines) == 0 {
 		return ""
 	}
 	w := numericSoftWarning{
-		Backed:         len(c.SoftBacked),
-		Unbacked:       len(c.SoftUnbacked),
-		BackedTokens:   capTokens(c.SoftBacked),
-		UnbackedTokens: capTokens(c.SoftUnbacked),
+		Backed:          len(c.SoftBacked),
+		Unbacked:        len(c.SoftUnbacked),
+		BackedTokens:    capTokens(c.SoftBacked),
+		UnbackedTokens:  capTokens(c.SoftUnbacked),
+		UnverifiedLines: len(c.UnverifiedLines),
+		UnverifiedRefs:  capTokens(unverifiedLineRefs(c.UnverifiedLines)),
 	}
 	b, err := json.Marshal(w)
 	if err != nil {
@@ -501,4 +708,19 @@ func capTokens(in []string) []string {
 		return in
 	}
 	return in[:numericSoftWarnTokens]
+}
+
+// unverifiedLineRefs — ④ 的引用串（`件:行`）去重保序：载荷只列「哪几处被记为未取证」，不带自由文本。
+func unverifiedLineRefs(in []ClaimVerdictResult) []string {
+	var out []string
+	seen := make(map[string]bool, len(in))
+	for _, r := range in {
+		q := strings.TrimSpace(r.Claim.Quote)
+		if q == "" || seen[q] {
+			continue
+		}
+		seen[q] = true
+		out = append(out, q)
+	}
+	return out
 }
