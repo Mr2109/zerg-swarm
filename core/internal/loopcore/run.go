@@ -175,6 +175,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		if draftPending {
 			res.Content = AppendDraftKeptNote(res.Content)
 		}
+		// ★ 2026-11-08（Mr2109 拍板按 B）：思考溢进正文 ⇒ 打一枚「未成稿·推理溢出」标。
+		// 不做任何改写/删减（原文一字不动），只让「这不是交付」可见。
+		if LooksLikeReasoningOverflow(res.Content, res.Finish) {
+			res.Content = AppendReasoningOverflowNote(res.Content)
+		}
 	}()
 	nowFn := d.Now
 	if nowFn == nil {
