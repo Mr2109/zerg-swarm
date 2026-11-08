@@ -822,9 +822,10 @@ func TestPromptFormatFollowsMachineNotRuntime(t *testing.T) {
 	const jsonLine = "每次函数调用输出一个 JSON 对象"
 	const xmlLine = "每次函数调用写成 **XML**"
 	cases := []struct{ machine, want, notWant string }{
-		{"edge-node", jsonLine, xmlLine},   // 外部模板教 JSON
-		{"Mr2109", xmlLine, jsonLine}, // GGUF 自带模板 ⇒ XML
-		{"", xmlLine, jsonLine},     // 不钉机 ⇒ 与改前一致（XML）
+		// 2026-11-08：格式档位与机器无关（两台机模型/模板/权重实测全同）⇒ 一律 XML
+		{"edge-node", xmlLine, jsonLine},
+		{"Mr2109", xmlLine, jsonLine},
+		{"", xmlLine, jsonLine},
 	}
 	for _, tc := range cases {
 		se, err := s.CreateSessionPinned("example-35b-v2", "desktop", "", "fmt", tc.machine)
@@ -851,15 +852,17 @@ func TestPromptFormatRuntimeMachineWinsAndWarns(t *testing.T) {
 	log.SetOutput(&buf)
 	defer log.SetOutput(old)
 
-	rt := &ToolRuntime{ToolFormat: "xml_function"} // 旧态/错态：与 edge-node 的模板相反
+	// 2026-11-08 纠正：格式档位不再按机器名分（edge-node 与 Mr2109 的模型/模板/权重实测全同），
+	// 一律 xml_function ⇒ 此处「不一致」也推不出 json_in_tag。
+	rt := &ToolRuntime{ToolFormat: "json_in_tag"} // 旧态/错态：与本模型训练格式相反
 	got := PromptFormatRuntime(rt, "edge-node", "chat_test_fmt")
-	if got == nil || got.ToolFormat != "json_in_tag" {
-		t.Fatalf("应以 machine=edge-node 推出 json_in_tag，实得 %+v", got)
+	if got == nil || got.ToolFormat != "xml_function" {
+		t.Fatalf("格式档位应与机器无关（一律 xml_function），实得 %+v", got)
 	}
 	if !strings.Contains(buf.String(), "以机器为准") {
 		t.Errorf("rt 与 machine 不一致时没有告警；日志 = %q", buf.String())
 	}
-	if rt.ToolFormat != "xml_function" {
+	if rt.ToolFormat != "json_in_tag" {
 		t.Errorf("PromptFormatRuntime 改写了调用方 rt（%q）——渐进状态不该被动", rt.ToolFormat)
 	}
 }

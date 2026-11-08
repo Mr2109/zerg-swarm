@@ -108,11 +108,21 @@ func buildProgressInjection(sessionID string) string {
 }
 
 // toolFormatForMachine — 工具调用格式（事实源 = 引擎 chat template，不是模型名）。
-// 目前只 edge-node 挂了外部模板（教 JSON-in-tag）；其余走 XML。新增按需在此加一行。
+//
+// ★ 2026-11-08 纠正：这里曾按机器名硬分档（edge-node ⇒ json_in_tag，其余 xml_function），
+// 理由是「只 edge-node 挂了外部模板（教 JSON-in-tag）」。**该理由已不成立**，实测三格全同：
+//
+//	· 两台引擎 argv 逐字对照：都只有 --jinja，**都没有 --chat-template-file**
+//	  （Mr2109: llama.cpp 0.7.0/build 11669 · edge-node: build 10301）
+//	· /props 的 chat_template 同长度同 sha16（f55f52930aa8bf44，7828 字符）
+//	· 权重头 4MB sha256 逐字相同（d73d49ec…），尺寸 21,725,437,056 字节一致
+//
+// ⇒ 模型与模板都相同，格式档位就只能相同。按机器名分档会让 edge-node 收到**与训练格式相反**的
+// 指令（模板教 XML，提示却教 JSON-in-tag）——实测 edge-node 连续吐空 `<tool_call>` 壳与
+// `arguments` 双层嵌套，被「无进展」守卫掐死。
+// ⇒ 一律 xml_function。将来真要按模板分档，判据必须**从 /props 读模板**，✗ 不许按机器名猜。
 func ToolFormatForMachine(machine string) string {
-	if machine == "edge-node" {
-		return "json_in_tag"
-	}
+	_ = machine // 保留形参：调用点不必改，且将来按模板分档仍从这里出
 	return "xml_function"
 }
 
