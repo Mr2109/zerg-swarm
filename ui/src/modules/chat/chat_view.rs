@@ -3095,13 +3095,28 @@ fn tool_calls_to_md(tc: &str) -> String {
     };
     let mut md = String::new();
     for (i, call) in v.iter().enumerate() {
-        let name = call.get("name").and_then(|x| x.as_str()).unwrap_or("?");
+        // 库里 tool_calls 有两种形态并存（2026-11-08 实测最近 400 条：398 条 OpenAI 形态
+        // {"function":{"name","arguments"},"id","type"}，2 条自定义形态
+        // {"round","call_id","name","args","result"}）⇒ 两种都要吃：
+        // 顶层 name/args 缺失时回落到 function.name / function.arguments。
+        // ✗ 只用 unwrap_or("?")：那会让绝大多数行显示成「R1 ?」（GAP-20261108-04）。
+        let fnobj = call.get("function");
+        let name = call
+            .get("name")
+            .and_then(|x| x.as_str())
+            .or_else(|| fnobj.and_then(|f| f.get("name")).and_then(|x| x.as_str()))
+            .unwrap_or("?");
         let round = call
             .get("round")
             .and_then(|x| x.as_i64())
             .unwrap_or((i + 1) as i64);
         md.push_str(&format!("**R{}**  `{}`\n\n", round, name));
-        if let Some(args) = call.get("args").and_then(|x| x.as_str()) {
+        let args = call.get("args").and_then(|x| x.as_str()).or_else(|| {
+            fnobj
+                .and_then(|f| f.get("arguments"))
+                .and_then(|x| x.as_str())
+        });
+        if let Some(args) = args {
             if !args.is_empty() && args != "{}" {
                 md.push_str(&format!("```json\n{}\n```\n\n", args));
             }
@@ -3339,5 +3354,28 @@ mod session_activity_ts_tests {
             session_activity_ts(&json!({"id": "s9", "last_activity_at": "x"})),
             0.0
         );
+    }
+}
+
+#[cfg(test)]
+mod tool_calls_md_tests {
+    use super::tool_calls_to_md;
+
+    // GAP-20261108-04：库里两种形态并存，两种都必须渲染出工具名与参数。
+    #[test]
+    fn openai_shape_renders_name_and_args() {
+        let tc = r#"[{"function":{"arguments":"{\"command\":\"zerg version\"}","name":"zerg"},"id":"call_1_1","type":"function"}]"#;
+        let md = tool_calls_to_md(tc);
+        assert!(md.contains("`zerg`"), "OpenAI 形态没渲染出工具名：{md}");
+        assert!(md.contains("zerg version"), "OpenAI 形态没渲染出参数：{md}");
+        assert!(!md.contains("`?`"), "不该落成问号：{md}");
+    }
+
+    #[test]
+    fn custom_shape_still_renders() {
+        let tc = r#"[{"round":2,"call_id":"c1","name":"patch_file","args":"{\"path\":\"a\"}","result":"ok"}]"#;
+        let md = tool_calls_to_md(tc);
+        assert!(md.contains("**R2**"), "自定义形态丢了轮次：{md}");
+        assert!(md.contains("`patch_file`"), "自定义形态丢了工具名：{md}");
     }
 }
