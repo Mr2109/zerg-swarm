@@ -212,8 +212,8 @@ func (m *Manager) defaultPinConflict(model string) map[string]interface{} {
 
 	// 逐字点名：谁被驱逐、谁被拒、为什么、出路是什么。
 	// 这句话是验收判据的一部分（调用方/运维据此分辨「装不上」与「被默认模型挡住了」）。
-	msg := fmt.Sprintf("会驱逐钉住的默认模型 %s，拒装 %s（本机驻留上限=%d · pin 余 %.0fs）；要换：先 `zerg resource unpin`，或设 %s=off 关总闸后再装",
-		def, model, limit, remain, EnvDefaultPin)
+	msg := fmt.Sprintf("会驱逐钉住的默认模型 %s，拒装 %s（本机驻留上限=%d · pin 余 %.0fs）；要换：先 `zerg resource unpin`。客户端设 %s=off 无效（读的是主控进程自己的 env，非 CLI 那层）；要换：① 这台机就跑钉住的那枚 `zerg egg run <钉住名> --machine <机> --yes`；② 真要换先卸：`zerg agent unload <机> %s --confirm=<机> --yes` 再装",
+		def, model, limit, remain, EnvDefaultPin, model)
 	log.Printf("[backend] ✗ %s", msg)
 	return map[string]interface{}{
 		"ok":           false,

@@ -1618,11 +1618,11 @@ func eggAct(inv *invocation, stdout, stderr io.Writer, action string) int {
 }
 
 // eggStateAfter —— 写档的**后置读数**：`GET /api/models/{name}` 的 `status`（主控原话），
-// 且**只在主控点名的那台机 == 本次目标机**时才给值。
+// 且**只认本次目标机**：回读 `host` 必须 == 本次请求的 `machine`。
 //
 // 为什么不一味从 `/api/fleet/status` 的快照推：心跳有**暖机窗口**，装完立刻读快照可能差一拍 ——
 // 那一拍是**时序**不是**语义**（`projectEggs` 的上一条教训逐字讲过）⇒ 这里既不判红、也不装作
-// 读到了：取不到就把 `state` 留空 + 一句 `warnings[]`，复核交给 `zerg egg ls`。
+// 读到了：读不到目标机就把 `state` 留空 + 一句 `warnings[]`，复核交给 `zerg egg ls`。
 func eggStateAfter(inv *invocation, c *client, model, machine string, stderr io.Writer) string {
 	var detail jsonObj
 	if err := c.getJSON("/api/models/"+model, &detail); err != nil {
@@ -1632,9 +1632,9 @@ func eggStateAfter(inv *invocation, c *client, model, machine string, stderr io.
 		return ""
 	}
 	if h := cell(detail["host"]); h != "" && h != machine {
-		inv.warnf("主控 `GET /api/models/%s` 点名的机是 %q（不是本次目标 %q）⇒ `state` 不给结论", model, h, machine)
-		fmt.Fprintf(stderr, "%s: 主控点名的机是 %q（不是 %q）⇒ `state` 留空（**同一格不许两套词**）· 复核：`%s egg ls`\n",
-			progName, h, machine, progName)
+		inv.warnf("主控 `GET /api/models/%s` 回读的机是 %q（不是本次目标 %q）⇒ 目标机 %q 未回 ⇒ `state` 留空（回据缺失，不编）", model, h, machine, machine)
+		fmt.Fprintf(stderr, "%s: 后置读数读不到目标机（`GET /api/models/%s` 回读的是 %q，不是目标机 %q）⇒ 目标机 %q 未回 ⇒ `state` 留空（**回据缺失不冒充**）· 复核：`%s egg ls`\n",
+			progName, model, h, machine, machine, progName)
 		return ""
 	}
 	return cell(detail["status"])
