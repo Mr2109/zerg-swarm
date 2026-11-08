@@ -24,6 +24,7 @@ import (
 type client struct {
 	base       string
 	token      string
+	longOp     bool
 	stdinToken bool
 	hc         *http.Client
 }
@@ -60,6 +61,14 @@ func newClient() *client {
 			c.token = ""
 		}
 	}
+	return c
+}
+
+// newClientWithTimeout —— 慢操作（压缩/摘要）专用：默认 10s 装不下多次模型调用。
+func newClientWithTimeout(d time.Duration) *client {
+	c := newClient()
+	c.hc = &http.Client{Timeout: d}
+	c.longOp = true
 	return c
 }
 

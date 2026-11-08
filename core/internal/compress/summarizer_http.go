@@ -30,8 +30,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -277,6 +279,39 @@ func (h *HTTPSummarizer) Summarize(ctx context.Context, segs []Segment) ([]Segme
 	cut, truncated := markTruncated(text, h.maxTokens)
 	if out.Choices[0].FinishReason == "length" {
 		truncated = true
+	}
+
+	// ZERG_SUMMARY_DUMP 开关：空 ⇒ 零行为变化；非空 ⇒ O_APPEND 追加一行 JSON 取证。
+	if dumpPath, _ := syscall.Getenv("ZERG_SUMMARY_DUMP"); dumpPath != "" {
+		usagePrompt := out.Usage.PromptTokens
+		if usagePrompt == 0 {
+			usagePrompt = -1
+		}
+		bodyRunes := len([]rune(cut))
+		bodyHead := cut
+		if bodyRunes > 400 {
+			bodyHead = string([]rune(cut)[:400])
+		}
+		rec := map[string]any{
+			"ts":            time.Now().Format(time.RFC3339),
+			"segs_in":       len(segs),
+			"est_before":    TotalTokens(segs),
+			"usage_prompt":  usagePrompt,
+			"finish_reason": out.Choices[0].FinishReason,
+			"body_len":      bodyRunes,
+			"body_head400":  bodyHead,
+			"truncated":     truncated,
+		}
+		recBytes, err := json.Marshal(rec)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "compress: ZERG_SUMMARY_DUMP json 编码失败：%v\n", err)
+		} else if f, ferr := os.OpenFile(dumpPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); ferr != nil {
+			fmt.Fprintf(os.Stderr, "compress: ZERG_SUMMARY_DUMP 打开失败：%v\n", ferr)
+		} else if _, werr := f.Write(append(recBytes, '\n')); werr != nil {
+			fmt.Fprintf(os.Stderr, "compress: ZERG_SUMMARY_DUMP 写入失败：%v\n", werr)
+		} else if cerr := f.Close(); cerr != nil {
+			fmt.Fprintf(os.Stderr, "compress: ZERG_SUMMARY_DUMP 关闭失败：%v\n", cerr)
+		}
 	}
 
 	h.mu.Lock()

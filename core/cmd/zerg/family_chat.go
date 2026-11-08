@@ -2716,7 +2716,7 @@ func cmdChatCompact(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	apply := inv.yes && !inv.dryRun
 
-	c := newClient()
+	c := newClientWithTimeout(30 * time.Minute)
 	// 会话不存在 = 8（blocked）：写面命令 ✗ 不许把「压根没这个会话」读成「无需压缩」的假绿。
 	se, rc := chatReadSessionNF(inv, c, sid, stderr, exitCodeOf("blocked"))
 	if rc != exitOK {

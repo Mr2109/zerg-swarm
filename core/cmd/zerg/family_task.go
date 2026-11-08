@@ -596,7 +596,7 @@ func sendJSON(c *client, method, path, body string) (int, string, error) {
 		req.Header.Set("X-Auth-Token", c.token)
 	}
 	hc := c.hc // 读面（GET）：快反馈，逐字保持 10s（`client.go` 的 hc）
-	if method != http.MethodGet {
+	if !c.longOp && method != http.MethodGet {
 		hc = writeFaceClient // 写面（POST/PUT）：独立超时 60s（GAP-20261005-03）
 	}
 	resp, err := hc.Do(req)

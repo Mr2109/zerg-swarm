@@ -503,6 +503,26 @@ func CompactRequest(ctx context.Context, gatewayURL, authToken, sessionID, model
 		chatMsgs = append(chatMsgs, map[string]any{"role": m.Role, "content": m.Content})
 	}
 
+	chunks := splitForCompact(chatMsgs, compactChunkLimit)
+	if len(chunks) <= 1 {
+		return compactOnce(ctx, gatewayURL, authToken, sessionID, model, chatMsgs)
+	}
+	parts := make([]string, 0, len(chunks))
+	for _, ck := range chunks {
+		s, err := compactOnce(ctx, gatewayURL, authToken, sessionID, model, ck)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, s)
+	}
+	mergeMsgs := []map[string]any{
+		{"role": "system", "content": compactSystemPrompt},
+		{"role": "user", "content": "【分块摘要】下面是同一段历史的各块摘要。请合并成一份，吸收要点，✗ 逐块拼接：\n" + strings.Join(parts, "\n---\n")},
+	}
+	return compactOnce(ctx, gatewayURL, authToken, sessionID, model, mergeMsgs)
+}
+
+func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model string, chatMsgs []map[string]any) (string, error) {
 	payload, _ := json.Marshal(map[string]any{
 		"model":       model,
 		"messages":    chatMsgs,
@@ -532,7 +552,47 @@ func CompactRequest(ctx context.Context, gatewayURL, authToken, sessionID, model
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		fullResp, _ := io.ReadAll(resp.Body)
+		if j, jerr := json.Marshal(map[string]any{"payload": string(payload), "resp": string(fullResp)}); jerr == nil {
+			_ = os.WriteFile("/tmp/compact-400.json", j, 0o644)
+		}
+		// 降级重试：引擎在「消息数 × json_schema」上会拒（实测 400 Failed to initialize samplers）
+		// ⇒ 去掉 response_format 再试一次；成功则标注【降级】，✗ 静默当正常交付（不伪装受约束解码）。
+		if resp.StatusCode == http.StatusBadRequest {
+			p2, _ := json.Marshal(map[string]any{
+				"model":       model,
+				"messages":    chatMsgs,
+				"max_tokens":  3000,
+				"temperature": 0.3,
+			})
+			req2, err2 := http.NewRequestWithContext(ctx, "POST", gatewayURL+"/v1/chat/completions", bytes.NewReader(p2))
+			if err2 == nil {
+				req2.Header.Set("Content-Type", "application/json")
+				if authToken != "" {
+					req2.Header.Set("X-Auth-Token", authToken)
+				}
+				if resp2, err3 := (&http.Client{Timeout: 120 * time.Second}).Do(req2); err3 == nil {
+					defer resp2.Body.Close()
+					b2, _ := io.ReadAll(resp2.Body)
+					if resp2.StatusCode == http.StatusOK {
+						var obj2 struct {
+							Choices []struct {
+								Message struct {
+									Content string `json:"content"`
+								} `json:"message"`
+							} `json:"choices"`
+						}
+						if e2 := json.Unmarshal(b2, &obj2); e2 == nil && len(obj2.Choices) > 0 && obj2.Choices[0].Message.Content != "" {
+							s2 := strings.TrimSpace(obj2.Choices[0].Message.Content)
+							if len([]rune(s2)) >= 50 {
+								return "【降级】本节摘要由无约束解码生成（引擎 400 降级重试）\n" + s2, nil
+							}
+						}
+					}
+				}
+			}
+		}
+		b, _ := io.ReadAll(io.LimitReader(bytes.NewReader(fullResp), 1024))
 		return "", fmt.Errorf("chat: compaction returned %d: %s", resp.StatusCode, string(b))
 	}
 	raw, _ := io.ReadAll(resp.Body)
@@ -571,4 +631,31 @@ func CompactMessages(msgs []Message) (summarySrc []Message, compressIDs []int64)
 		compressIDs = append(compressIDs, msgs[i].ID)
 	}
 	return summarySrc, compressIDs
+}
+
+// splitForCompact 按条数切块；切点不落在 tool 上（tool 必须跟它前面的 assistant 同块）。
+const compactChunkLimit = 40
+
+func splitForCompact(msgs []map[string]any, limit int) [][]map[string]any {
+	if limit <= 0 || len(msgs) <= limit {
+		return [][]map[string]any{msgs}
+	}
+	var out [][]map[string]any
+	start := 0
+	for start < len(msgs) {
+		end := start + limit
+		if end >= len(msgs) {
+			end = len(msgs)
+		} else {
+			for end > start && fmt.Sprint(msgs[end]["role"]) == "tool" {
+				end--
+			}
+			if end == start {
+				end = start + limit
+			}
+		}
+		out = append(out, msgs[start:end])
+		start = end
+	}
+	return out
 }
