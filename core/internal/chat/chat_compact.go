@@ -601,7 +601,11 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens int `json:"prompt_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return "", fmt.Errorf("chat: failed to parse compaction response: %w", err)
@@ -610,6 +614,22 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 		return "", fmt.Errorf("chat: compaction returned an empty summary")
 	}
 	summary := strings.TrimSpace(obj.Choices[0].Message.Content)
+	if dumpPath := os.Getenv("ZERG_SUMMARY_DUMP"); dumpPath != "" {
+		rec := map[string]any{
+			"ts":            time.Now().Format(time.RFC3339),
+			"segs_in":       len(chatMsgs),
+			"usage_prompt":  obj.Usage.PromptTokens,
+			"finish_reason": obj.Choices[0].FinishReason,
+			"body_len":      len([]rune(summary)),
+			"body_head400":  head400(summary),
+		}
+		if b, err := json.Marshal(rec); err == nil {
+			if f, e := os.OpenFile(dumpPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); e == nil {
+				_, _ = f.Write(append(b, '\n'))
+				_ = f.Close()
+			}
+		}
+	}
 	if len([]rune(summary)) < 50 {
 		return "", fmt.Errorf("chat: summary too short (%d chars) — treated as failure", len([]rune(summary)))
 	}
@@ -658,4 +678,13 @@ func splitForCompact(msgs []map[string]any, limit int) [][]map[string]any {
 		start = end
 	}
 	return out
+}
+
+// head400 取字符串的前 400 个 rune（用于取证：避免 dump 件里塞入超长正文）。
+func head400(s string) string {
+	r := []rune(s)
+	if len(r) > 400 {
+		return string(r[:400])
+	}
+	return s
 }
