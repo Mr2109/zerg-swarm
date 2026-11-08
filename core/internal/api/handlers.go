@@ -12,6 +12,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"github.com/Mr2109/zerg-swarm/core/internal/store"
+	"github.com/Mr2109/zerg-swarm/core/internal/store/zdb"
 	"github.com/Mr2109/zerg-swarm/core/internal/subtask"
 	"log/slog"
 	"net/http"
@@ -168,9 +169,13 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		Type        string `json:"type"`     // internal/external
 		Priority    int    `json:"priority"` // 优先级（默认 internal）
-		Model       string `json:"model"`
-		Workdir     string `json:"workdir"`
-		Flow        string `json:"flow"` // v2.5.6: "zerg"=程序定量驱动新流程（空=旧 CA 流程）
+		// 任务性质（GAP-20261107-02）：闭集 实现/核查/负控/文档/废弃（真源 zdb.TaskKinds）。
+		// ★ CLI 侧 `--kind` 从 GAP-20261107-02 起就在发这个键；此前本结构没有该字段，
+		//   JSON 解码直接丢掉 ⇒ 库里 kind 恒空、人面恒印「未标」（实测 2026-11-08）。
+		Kind    string `json:"kind"`
+		Model   string `json:"model"`
+		Workdir string `json:"workdir"`
+		Flow    string `json:"flow"` // v2.5.6: "zerg"=程序定量驱动新流程（空=旧 CA 流程）
 		// v2.5.7 对话→任务集成: 来源对话/消息（UI"派任务"带——任务详情可回溯来源）
 		ParentSessionID string `json:"parent_session_id"`
 		ParentMessageID string `json:"parent_message_id"`
@@ -195,6 +200,16 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Description == "" {
 		writeErrorCode(w, http.StatusBadRequest, "MISSING_DESCRIPTION", "description 不能为空")
+		return
+	}
+	// 任务性质（GAP-20261107-02）：缺省落「实现」；给了就必须在闭集内（✗ 不静默纠正拼写、
+	// ✗ 不把非法值降级成空——空只代表 0005 之前的老行）。
+	taskKind := strings.TrimSpace(req.Kind)
+	if taskKind == "" {
+		taskKind = zdb.DefaultTaskKind
+	} else if !zdb.IsTaskKind(taskKind) {
+		writeErrorCode(w, http.StatusBadRequest, "INVALID_KIND",
+			"kind 只收 "+strings.Join(zdb.TaskKinds, "/")+"（收到 "+taskKind+"）")
 		return
 	}
 	// 提交来源（缺口 GAP-20261029-17）：唯一判定口 —— 显式自报 > parent_session_id ⇒ chat > unknown。
@@ -245,6 +260,7 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Priority:        priority,
 		Type:            taskType,
 		Status:          "queued",
+		Kind:            taskKind, // GAP-20261107-02：任务性质（缺省「实现」，老任务才为空）
 		Model:           req.Model,
 		Workdir:         req.Workdir,
 		Flow:            req.Flow, // v2.5.6: "zerg"=程序定量驱动新流程

@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
+	"github.com/Mr2109/zerg-swarm/core/internal/store/zdb"
 )
 
 // ---- 只读：单条任务的现状（`/api/tasks/{id}`）----
@@ -249,6 +250,14 @@ func taskSubmitBody(inv *invocation) (string, error) {
 	}
 	if inv.sliceID != "" {
 		body["slice_id"] = inv.sliceID
+	}
+	// 任务性质（GAP-20261107-02）：`--kind` ⇒ 体字段 `kind`。只收闭集五值（实现/核查/负控/文档/废弃），
+	// 缺省不下发（由 DB 落「实现」）；给了但不在闭集 ⇒ 点名退 2（✗ 不静默吞、✗ 不另抄五值）。
+	if k := strings.TrimSpace(inv.flagVal("--kind")); k != "" {
+		if !zdb.IsTaskKind(k) {
+			return "", fmt.Errorf("--kind 只收 实现/核查/负控/文档/废弃（给的是 %q）", k)
+		}
+		body["kind"] = k
 	}
 	if len(inv.dependsOn) > 0 {
 		body["depends_on"] = inv.dependsOn

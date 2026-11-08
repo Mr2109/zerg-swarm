@@ -277,8 +277,8 @@ func TestMigration_VersionPinnedAndIdempotentRerun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v != 4 {
-		t.Fatalf("首开 user_version 应为 4（0001+0002+0003+0004），实得 %d", v)
+	if v != 5 {
+		t.Fatalf("首开 user_version 应为 5（0001+0002+0003+0004+0005），实得 %d", v)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
@@ -289,8 +289,8 @@ func TestMigration_VersionPinnedAndIdempotentRerun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("重开（幂等重跑）失败: %v", err)
 	}
-	if v2, _ := db2.UserVersion(); v2 != 4 {
-		t.Fatalf("重开后 user_version 应为 4，实得 %d", v2)
+	if v2, _ := db2.UserVersion(); v2 != 5 {
+		t.Fatalf("重开后 user_version 应为 5，实得 %d", v2)
 	}
 	if n, _ := db2.CountTasks(); n != 0 {
 		t.Fatalf("重开不该动数据，tasks 行数=%d", n)
@@ -426,8 +426,8 @@ func TestState_0002_LegacyValueNormalization(t *testing.T) {
 		t.Fatalf("Open(旧库) 失败（0002 迁移没过）: %v", err)
 	}
 	defer db.Close()
-	if v, _ := db.UserVersion(); v != 4 {
-		t.Fatalf("旧库升到 user_version 应为 4，实得 %d", v)
+	if v, _ := db.UserVersion(); v != 5 {
+		t.Fatalf("旧库升到 user_version 应为 5，实得 %d", v)
 	}
 
 	want := map[string]string{
@@ -648,8 +648,8 @@ func TestMigration_0002_IdempotentRerun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v != 4 {
-			t.Fatalf("第 %d 次 Open 后 user_version 应为 4，实得 %d", i, v)
+		if v != 5 {
+			t.Fatalf("第 %d 次 Open 后 user_version 应为 5，实得 %d", i, v)
 		}
 		if i == 1 {
 			mustSubmit(t, db, Task{ID: "t-idem", SliceID: "slice-1"})

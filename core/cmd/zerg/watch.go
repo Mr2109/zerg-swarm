@@ -119,10 +119,10 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 	// 账上原生三格（`slice_id` 字符串 · `acceptance` 数组 · `done_evidence` 对象）：`--json` 面**直出**
 	// 账上原值（`["a","b"]` 而不是 `"a, b"`）；账上**没有**该键 ⇒ 键在、值 **null** ＋ stderr 一行缺值
 	// 告警（`GAP-20261029-06` 老口径：键集不随数据行变 · ✗ 编一个空串冒充「账上是空的」）。
-	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter", "submitter_ref", "slice_id", "acceptance", "done_evidence"}
+	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter", "submitter_ref", "slice_id", "acceptance", "done_evidence", "kind"}
 	// 表头面单列一格 `submitter_text`（旧件写「未迁移」）—— 与 `--json` 的 null 语义分开，互不冒充。
 	// 原生三格 **不进**表头：判据是长句数组、证据是嵌套对象，摊进一行表会毁掉可读性（要全值走 `--json`）。
-	display := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter_text", "submitter_ref"}
+	display := []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter_text", "submitter_ref", "kind_text"}
 	var row map[string]string
 	var raws map[string]string
 	for _, it := range asList(resp["tasks"]) {
@@ -132,6 +132,7 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		row = project(o, fields)
 		taskSubmitterProject(o, row)
+		taskKindProject(o, row)
 		taskNativeProject(o, row, []string{"slice_id", "acceptance", "done_evidence"})
 		raws = rawJSONCells(o, []string{"acceptance", "done_evidence"})
 		break
@@ -198,6 +199,18 @@ func taskNativeProject(o jsonObj, row map[string]string, keys []string) {
 			delete(row, k)
 		}
 	}
+}
+
+// taskKindProject —— `kind` 任务性质的表头投影（GAP-20261107-02 · 0005）。
+//
+// 表头面要「未标」而非空串：0005 之前落库的老行 `kind` 列 NULL ⇒ 载荷里没有该键或为空串，
+// 人面把空串收成「未标」，有值则原样落（✗ 不拿「未标」冒充一个真实性质值）。
+func taskKindProject(o jsonObj, row map[string]string) {
+	text := row["kind"]
+	if text == "" {
+		text = "未标"
+	}
+	row["kind_text"] = text
 }
 
 // taskBareNumericID —— 这串是不是「只给了 id 本体、没给 `task-` 前缀」（T75 的无前缀容忍）。

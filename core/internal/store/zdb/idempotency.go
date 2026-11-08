@@ -42,6 +42,13 @@ func (d *DB) SubmitTask(t Task, idemKey, fingerprint string) (SubmitResult, erro
 	if !IsTaskSubmitter(t.Submitter) {
 		return SubmitResult{}, fmt.Errorf("zdb: 提交来源 %q 不在闭集 %v 内", t.Submitter, TaskSubmitters)
 	}
+	// 任务性质（缺口 GAP-20261107-02 · 0005）：空串 ⇒ '实现'（✗ 不写 NULL —— NULL 只属 0005 旧行）。
+	if t.Kind == "" {
+		t.Kind = DefaultTaskKind
+	}
+	if !IsTaskKind(t.Kind) {
+		return SubmitResult{}, fmt.Errorf("zdb: 任务性质 %q 不在闭集 %v 内", t.Kind, TaskKinds)
+	}
 	ts := t.CreatedAt
 	if ts == 0 {
 		ts = nowUnix()
@@ -82,11 +89,11 @@ func (d *DB) SubmitTask(t Task, idemKey, fingerprint string) (SubmitResult, erro
 	}
 	// 建任务行 + 首条事件（同事务）。
 	if _, err := tx.Exec(`INSERT INTO tasks(
-            id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, idempotency_key, request_hash, created_at, updated_at, submitter, submitter_ref
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, idempotency_key, request_hash, created_at, updated_at, submitter, submitter_ref, kind
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.SliceID, nullStr(t.DependsOn), nullStr(t.ParentTaskID), nullStr(t.SessionID), nullStr(t.Model),
 		nullStr(t.Caller), t.State, nullStr(t.Descr), nullStr(t.CtxHash),
-		nullStr(idemKey), nullStr(fingerprint), ts, ts, nullStr(t.Submitter), nullStr(t.SubmitterRef)); err != nil {
+		nullStr(idemKey), nullStr(fingerprint), ts, ts, nullStr(t.Submitter), nullStr(t.SubmitterRef), t.Kind); err != nil {
 		tx.Rollback()
 		return SubmitResult{}, fmt.Errorf("zdb: 插任务失败: %w", err)
 	}

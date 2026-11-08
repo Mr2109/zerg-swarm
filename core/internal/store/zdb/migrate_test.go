@@ -253,8 +253,8 @@ func TestMigration_ClassDecision(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读内嵌迁移集失败: %v", err)
 	}
-	if max != 4 {
-		t.Fatalf("内嵌迁移集上限应为 4，实得 %d", max)
+	if max != 5 {
+		t.Fatalf("内嵌迁移集上限应为 5，实得 %d", max)
 	}
 	if isDestructiveMigration(migs[1]) {
 		t.Error("0001 是纯新增类（只 CREATE / 建索引）⇒ ✗ 不该判成破坏性（别把简单路也变复杂）")
@@ -333,8 +333,8 @@ func TestMigration_EmptyDB_GreenAndOnlyDestructiveSnapshots(t *testing.T) {
 	f := readFacts(t, p)
 	t.Logf("空库迁移后：user_version=%d · 表=%v · 行=%v · 外键违例=%d 行 · 态分布=%v",
 		f.UserVersion, f.Tables, f.Rows, f.FkViolations, f.StateDist)
-	if f.UserVersion != 4 {
-		t.Errorf("空库迁移后 user_version 应 4，实得 %d", f.UserVersion)
+	if f.UserVersion != 5 {
+		t.Errorf("空库迁移后 user_version 应 5，实得 %d", f.UserVersion)
 	}
 	if f.FkViolations != 0 {
 		t.Errorf("空库迁移后 foreign_key_check 应 0 行，实得 %d", f.FkViolations)
@@ -420,8 +420,8 @@ func TestMigration_NewRoute_OneEventRowGreen(t *testing.T) {
 	f := readFacts(t, p)
 	t.Logf("新路迁移后：user_version=%d · 表=%v · 行=%v · 外键违例=%d 行 · 态分布=%v",
 		f.UserVersion, f.Tables, f.Rows, f.FkViolations, f.StateDist)
-	if f.UserVersion != 4 {
-		t.Errorf("新路迁移后 user_version 应 4，实得 %d", f.UserVersion)
+	if f.UserVersion != 5 {
+		t.Errorf("新路迁移后 user_version 应 5，实得 %d", f.UserVersion)
 	}
 	if f.FkViolations != 0 {
 		t.Errorf("新路迁移后 foreign_key_check 应 0 行，实得 %d", f.FkViolations)
@@ -566,8 +566,8 @@ func TestMigration_MultiRowMultiTable_NormalizationReadings(t *testing.T) {
 	t.Logf("抄件迁移后：user_version=%d · 表=%v · 行=%v · 外键违例=%d 行 · 新态分布=%v",
 		after.UserVersion, after.Tables, after.Rows, after.FkViolations, after.StateDist)
 
-	if after.UserVersion != 4 {
-		t.Errorf("迁移后 user_version 应 4，实得 %d", after.UserVersion)
+	if after.UserVersion != 5 {
+		t.Errorf("迁移后 user_version 应 5，实得 %d", after.UserVersion)
 	}
 	if after.FkViolations != 0 {
 		t.Errorf("迁移后 foreign_key_check 应 0 行，实得 %d", after.FkViolations)
@@ -639,8 +639,8 @@ func TestMigration_SnapshotHardGate(t *testing.T) {
 	if sf := readFacts(t, sp); sf.UserVersion != 1 {
 		t.Errorf("前置快照应是**迁移前**态（user_version=1），实得 %d", sf.UserVersion)
 	}
-	if f := readFacts(t, p); f.UserVersion != 4 {
-		t.Errorf("迁移本体也应落定（user_version=4），实得 %d", f.UserVersion)
+	if f := readFacts(t, p); f.UserVersion != 5 {
+		t.Errorf("迁移本体也应落定（user_version=5），实得 %d", f.UserVersion)
 	}
 	t.Logf("① 快照读数：%s（mtime %v · uv=1 迁移前态 ＋ 侧车在位）", name, mtime)
 
@@ -725,8 +725,8 @@ func TestMigration_DrillRealCopy(t *testing.T) {
 	t.Logf("抄件迁移后：user_version=%d · 表=%v · 行=%v · 外键违例=%d 行 · 态分布=%v",
 		after.UserVersion, after.Tables, after.Rows, after.FkViolations, after.StateDist)
 
-	if after.UserVersion != 4 {
-		t.Errorf("抄件迁移后 user_version 应 4，实得 %d", after.UserVersion)
+	if after.UserVersion != 5 {
+		t.Errorf("抄件迁移后 user_version 应 5，实得 %d", after.UserVersion)
 	}
 	if after.FkViolations != 0 {
 		t.Errorf("抄件迁移后 foreign_key_check 应 0 行，实得 %d", after.FkViolations)

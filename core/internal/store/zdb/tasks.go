@@ -139,6 +139,10 @@ type Task struct {
 	// ★ 空串与 "unknown" 是**两件事**：前者是「这一笔早于本字段落地」，后者是「写入时确实判不出来」。
 	Submitter    string
 	SubmitterRef string
+	// 任务性质（缺口 GAP-20261107-02 · 0005 迁移新增列）：
+	//   实现 / 核查 / 负控 / 文档 / 废弃 —— 闭集 TaskKinds；
+	//   空串 = 0005 之前落库的旧行（列 NULL，未回溯）；写入面缺省落 '实现'。
+	Kind string
 }
 
 // TaskSubmitters —— 提交来源的**闭集**（缺口 GAP-20261029-17）。空串故意不在内：
@@ -148,6 +152,23 @@ var TaskSubmitters = []string{"human", "chat", "agent", "unknown"}
 // IsTaskSubmitter —— 是否闭集内的一档（写侧早退用；DB 侧另有 CHECK 兜底，✗ 不互相替代）。
 func IsTaskSubmitter(s string) bool {
 	for _, v := range TaskSubmitters {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+// TaskKinds —— 任务性质的**闭集**（缺口 GAP-20261107-02 · 0005 迁移新增列）。
+// 五值：实现 / 核查 / 负控 / 文档 / 废弃。空串故意不在内（= 0005 之前落库的旧行，列 NULL）。
+var TaskKinds = []string{"实现", "核查", "负控", "文档", "废弃"}
+
+// DefaultTaskKind —— 写入面缺省性质（新任务没给 ⇒ 落「实现」，✗ 不写 NULL —— NULL 只留给 0005 之前的旧行）。
+const DefaultTaskKind = "实现"
+
+// IsTaskKind —— 是否闭集内的一档（写侧早退用；DB 侧另有 CHECK 兜底，✗ 不互相替代）。
+func IsTaskKind(s string) bool {
+	for _, v := range TaskKinds {
 		if s == v {
 			return true
 		}
@@ -178,17 +199,24 @@ func (d *DB) InsertTask(t Task) error {
 	if !IsTaskSubmitter(t.Submitter) {
 		return fmt.Errorf("zdb: 提交来源 %q 不在闭集 %v 内", t.Submitter, TaskSubmitters)
 	}
+	// 任务性质（缺口 GAP-20261107-02 · 0005）：空串 ⇒ '实现'（✗ 不写 NULL —— NULL 只属 0005 旧行）。
+	if t.Kind == "" {
+		t.Kind = DefaultTaskKind
+	}
+	if !IsTaskKind(t.Kind) {
+		return fmt.Errorf("zdb: 任务性质 %q 不在闭集 %v 内", t.Kind, TaskKinds)
+	}
 	ts := t.CreatedAt
 	if ts == 0 {
 		ts = nowUnix()
 	}
 	_, err := d.db.Exec(`INSERT INTO tasks(
         id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, created_at, updated_at,
-        submitter, submitter_ref
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        submitter, submitter_ref, kind
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.SliceID, nullStr(t.DependsOn), nullStr(t.ParentTaskID), nullStr(t.SessionID),
 		nullStr(t.Model), nullStr(t.Caller), t.State, nullStr(t.Descr), nullStr(t.CtxHash), ts, ts,
-		nullStr(t.Submitter), nullStr(t.SubmitterRef))
+		nullStr(t.Submitter), nullStr(t.SubmitterRef), t.Kind)
 
 	if err != nil {
 		return fmt.Errorf("zdb: 插任务失败: %w", err)

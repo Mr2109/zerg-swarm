@@ -55,8 +55,8 @@ func TestTaskSubmitter_MigrationIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读 user_version 失败: %v", err)
 	}
-	if v != 4 {
-		t.Fatalf("迁移后 user_version 应 =4（0004__task_submitter），实得 %d", v)
+	if v != 5 {
+		t.Fatalf("迁移后 user_version 应 =5（0005__task_kind），实得 %d", v)
 	}
 	cols1 := taskColumns(t, d)
 	for _, c := range []string{"submitter", "submitter_ref"} {
@@ -78,7 +78,7 @@ func TestTaskSubmitter_MigrationIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("二跑读 user_version 失败: %v", err)
 	}
-	if v2 != 4 {
+	if v2 != 5 {
 		t.Fatalf("二跑后 user_version 仍应 =4，实得 %d", v2)
 	}
 	cols2 := taskColumns(t, d2)

@@ -37,7 +37,7 @@ func cmdtable_task() []*command {
 			opened:   true,
 			kind:     "TaskSubmit",
 			summary:  "提交任务、派活给队列（D2 写面 · 全旗标 ⇒ API 请求体逐条对上）",
-			usage:    "zerg task submit --desc <描述> [--model <模型>] [--priority <n>] [--slice-id <片>] [--depends-on <片>]… [--acceptance <判据>]… [--timeout <时长>] [--dry-run | --yes]",
+			usage:    "zerg task submit --desc <描述> [--model <模型>] [--priority <n>] [--slice-id <片>] [--depends-on <片>]… [--acceptance <判据>]… [--kind <实现|核查|负控|文档|废弃>] [--timeout <时长>] [--dry-run | --yes]",
 			arity:    "none",
 			args:     []string{"（旗标：--desc/--model/--priority/--slice-id/--depends-on/--acceptance）"},
 			endpoint: "POST /api/tasks",

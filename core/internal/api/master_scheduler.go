@@ -104,12 +104,15 @@ type DoneEvidence struct {
 }
 
 type Task struct {
-	ID          string       `json:"id"`                    // 任务 ID（唯一）
-	Description string       `json:"description"`           // 任务描述
-	Priority    TaskPriority `json:"priority"`              // 优先级（外部高/内部低）
-	Type        string       `json:"type"`                  // internal/external
-	Status      string       `json:"status"`                // queued/running/paused/done/failed/waiting_retry/cancelled（终态 done/failed/cancelled——见 IsTerminal）
-	FailReason  string       `json:"fail_reason,omitempty"` // 失败原因（确定性验证/执行失败——UI 显示）
+	ID          string       `json:"id"`          // 任务 ID（唯一）
+	Description string       `json:"description"` // 任务描述
+	Priority    TaskPriority `json:"priority"`    // 优先级（外部高/内部低）
+	Type        string       `json:"type"`        // internal/external
+	Status      string       `json:"status"`      // queued/running/paused/done/failed/waiting_retry/cancelled（终态 done/failed/cancelled——见 IsTerminal）
+	// 任务性质（GAP-20261107-02）：闭集 实现/核查/负控/文档/废弃。
+	// 空 ⇒ 0005 之前的老任务（人面印「未标」，✗ 不冒充真值）；新提交缺省落「实现」。
+	Kind       string `json:"kind"`
+	FailReason string `json:"fail_reason,omitempty"` // 失败原因（确定性验证/执行失败——UI 显示）
 	// 状态真源面（缺口 `GAP-20260926-18` 第一步 · 只读投影 · 2026-10-23 拍板）：
 	//   issue_status  = 台账件（真源）里的态，映射到状态机的 10 值；空 = 台账里没有这条
 	//   artifact_present = 方案 A：任务目录里有执行产物（报告/计划/结晶/work 非空）
