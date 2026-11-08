@@ -50,8 +50,10 @@ type ToolTrace struct {
 
 // chatToolCall — chat 格式工具调用（llama-server 响应）
 type chatToolCall struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
+	ID   string `json:"id"`
+	Type string `json:"type"`
+	// Index —— 流式分片的分组键（llama-server 会给；老服务端不给 ⇒ nil，按到达顺序各成一条）。
+	Index    *int `json:"index"`
 	Function struct {
 		Name      string `json:"name"`
 		Arguments string `json:"arguments"`

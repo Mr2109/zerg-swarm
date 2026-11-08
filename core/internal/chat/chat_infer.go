@@ -728,6 +728,8 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 	// T1.4 批量几何：llama.cpp 把 timings/usage/system_fingerprint 放在**末块**（实测），
 	// 这里只留**最后一条**"像几何"的块，流结束后统一解析（不逐块解析：省成本 + 只认最终几何）。
 	var geomTail []byte
+	// ★ 流式 tool_calls 的**累积器**（按 index 合并，收尾滤空壳）——见下方 D2 段注释。
+	var toolAcc []agent.ToolCall
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
@@ -786,16 +788,18 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 			}
 		}
 		// D2 流式 tool_calls（新版 llama-server 完整 JSON——非增量）
+		// ★ 2026-11-08：流里可能夹**空壳增量**（id/name/arguments 全空的占位，实测一轮 16 条）。
+		// 旧写法每片都 append ⇒ 库里落一串空调用：既执行不了、也不告警，还会污染后续历史装配。
+		// 现在按 `index` 合并（同 index 只保留一份、后到的非空字段覆盖），收尾再滤掉没有名字的。
 		for _, tc := range d.ToolCalls {
-			args := parseToolArgs(tc.Function.Arguments)
-			res.ToolCalls = append(res.ToolCalls, agent.ToolCall{
-				ID: tc.ID, Name: tc.Function.Name, Args: args, RawArgs: tc.Function.Arguments,
-			})
+			toolAcc = mergeToolCallDelta(toolAcc, tc, parseToolArgs)
 		}
 		if ev.Usage.CompletionTokens > 0 {
 			res.OutputTokens = ev.Usage.CompletionTokens
 		}
 	}
+	// 收尾：只保留**有名字**的调用（空壳增量是流式占位，不是真调用）；空 id 补一个稳定值。
+	res.ToolCalls = finishToolCalls(toolAcc)
 	// P4-45 适配器原则（Mr2109: 不同模型不同标准——适配器负责转换）
 	// example-35b-v2 训练格式 = XML 工具调用（模板要求 <tool_call><function=X><parameter=K>V</parameter></function></tool_call>）
 	// 模型输出 XML（正确行为）——系统只认 JSON tool_calls → 适配器补 XML→JSON 转换
