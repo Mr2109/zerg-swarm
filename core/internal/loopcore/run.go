@@ -750,11 +750,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			contentJSON := mustJSON(content)
 			toolResp := fmt.Sprintf("<tool_response>\n{\"name\": \"%s\", \"content\": %s}\n</tool_response>", tc.Name, contentJSON)
-			// ★ 内核真回执 id 附在工具结果里，让模型可直接引用（不必自己编）；只对成功产出的结果追加。
+			// ★ 2026-11-09 撤回：曾在成功结果末尾追加 `[CALL <tc.ID>]` 让模型引用真 id。
+			//   实测它会让 compact_10step 用例从「走摘要器」掉成「纯 mask」（每个工具结果多出的
+			//   字节改变了压缩判据的 token 形状）⇒ 该特性必须与测试校准一起落地，✗ 单独上。
+			//   见 GAP-20261109-02 的第二段（文案半已生效，真 id 可见性待与测试一起做）。
 			toolResultContent := status + " " + toolResp
-			if execErr == nil {
-				toolResultContent += "\n[CALL " + tc.ID + "] 本条调用的内核回执 id；引用本结果时可一并给出。"
-			}
 			// ★ 2026-11-05（协议 · GAP-20261105-04）：assistant 回传必须带**标准 tool_calls**
 			//   `[{id, type:"function", function:{name, arguments}}]`，且 id 与紧随其后的 tool
 			//   消息同值配对 —— 否则严格端点（以及本仓 compress 的配对闸）把 tool 消息当孤儿
