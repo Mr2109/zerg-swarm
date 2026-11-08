@@ -523,10 +523,26 @@ func CompactRequest(ctx context.Context, gatewayURL, authToken, sessionID, model
 }
 
 func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model string, chatMsgs []map[string]any) (string, error) {
+	// 按输入字符量给 max_tokens：合并调用输入短但内容长，写死 3000 会把尾巴切掉。
+	totalChars := 0
+	for _, m := range chatMsgs {
+		if s, ok := m["content"].(string); ok {
+			totalChars += len([]rune(s))
+		}
+	}
+	mt := totalChars / 2
+	// 下限 8000：思考型模型的 thinking token 也吃 max_tokens，实测 3000 会让合并调用
+	// 在写完之前就 length（于是摘要被打【截断】）。上限同值 ⇒ 等价于恒定 8000。
+	if mt < 8000 {
+		mt = 8000
+	}
+	if mt > 8000 {
+		mt = 8000
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"model":       model,
 		"messages":    chatMsgs,
-		"max_tokens":  3000,
+		"max_tokens":  mt,
 		"temperature": 0.3,
 		// 受约束解码（§九 M6 · §二十一 第 11 条）：摘要的形状是**固定六段**，
 		// 靠提示词约定等于把结构性输出押在模型心情上 ⇒ 在**实现面**用
@@ -545,7 +561,7 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 	}
 	// T1.6 传播：压缩调用（本地摘要模型）同样是这条链上的一跳 ⇒ 带 traceparent + 会话 baggage。
 	tracectx.Propagate(req.Header, nil, sessionID, tracectx.ReplayMarked())
-	client := &http.Client{Timeout: 120 * time.Second}
+	client := &http.Client{Timeout: compactCallTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("chat: compaction call failed: %w", err)
@@ -562,7 +578,7 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 			p2, _ := json.Marshal(map[string]any{
 				"model":       model,
 				"messages":    chatMsgs,
-				"max_tokens":  3000,
+				"max_tokens":  mt,
 				"temperature": 0.3,
 			})
 			req2, err2 := http.NewRequestWithContext(ctx, "POST", gatewayURL+"/v1/chat/completions", bytes.NewReader(p2))
@@ -571,7 +587,7 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 				if authToken != "" {
 					req2.Header.Set("X-Auth-Token", authToken)
 				}
-				if resp2, err3 := (&http.Client{Timeout: 120 * time.Second}).Do(req2); err3 == nil {
+				if resp2, err3 := (&http.Client{Timeout: compactCallTimeout}).Do(req2); err3 == nil {
 					defer resp2.Body.Close()
 					b2, _ := io.ReadAll(resp2.Body)
 					if resp2.StatusCode == http.StatusOK {
@@ -614,6 +630,9 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 		return "", fmt.Errorf("chat: compaction returned an empty summary")
 	}
 	summary := strings.TrimSpace(obj.Choices[0].Message.Content)
+	if obj.Choices[0].FinishReason == "length" {
+		summary = "【截断】本次调用触到 max_tokens 上限，摘要尾部可能缺失\n" + summary
+	}
 	if dumpPath := os.Getenv("ZERG_SUMMARY_DUMP"); dumpPath != "" {
 		rec := map[string]any{
 			"ts":            time.Now().Format(time.RFC3339),
@@ -655,6 +674,10 @@ func CompactMessages(msgs []Message) (summarySrc []Message, compressIDs []int64)
 
 // splitForCompact 按条数切块；切点不落在 tool 上（tool 必须跟它前面的 assistant 同块）。
 const compactChunkLimit = 40
+
+// compactCallTimeout —— 单次压缩调用的上限。实测 40 条块 prompt 可达 24k，
+// 蛋上跑一块超过 120 秒很常见；600 秒是「不赌它是快是慢」的余量。
+const compactCallTimeout = 600 * time.Second
 
 func splitForCompact(msgs []map[string]any, limit int) [][]map[string]any {
 	if limit <= 0 || len(msgs) <= limit {
