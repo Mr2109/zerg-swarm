@@ -476,7 +476,7 @@ func truncRunes(s string, n int) string {
 
 func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ `--where` 先解析、后取数：非法谓词在碰目标之前就退 2（✗ 不退化成「无条件查询」）。
-	fields := []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id"}
+	fields := []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id", "kind"}
 	clauses, werr := whereParse(inv.flagVals("--where"), fields)
 	if werr != nil {
 		inv.setErr("usage", "bad_flag_value", werr.Error())
@@ -493,7 +493,11 @@ func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 	rows := []map[string]string{}
 	for _, it := range asList(resp["tasks"]) {
 		if o := asObj(it); o != nil {
-			rows = append(rows, project(o, fields))
+			row := project(o, fields)
+			// GAP-20261107-02：kind_text —— 有值印值、空（0005 之前的老行）印「未标」，
+			// 与 task show 同一投影，✗ 两处各写一套。
+			taskKindProject(o, row)
+			rows = append(rows, row)
 		}
 	}
 	// GAP-20261102-07：等值过滤 + 分页（此前只登记了助手函数、漏了调用点）。
@@ -519,7 +523,7 @@ func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 			rows = rows[:lim]
 		}
 	}
-	return listCmd(inv, stdout, stderr, []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description"}, rows)
+	return listCmd(inv, stdout, stderr, []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description", "kind_text"}, rows)
 }
 
 // ---- model 族（只读：ls）----

@@ -1162,7 +1162,7 @@ func cmdSchedSet(inv *invocation, stdout, stderr io.Writer) int {
 // 末格 `has_acceptance` = 布尔投影（该任务验收非空）；✗ 不拖 `acceptance` 数组全文 —— 列表面不该长成一页。
 var taskLsFields = []string{"id", "status", "issue_status", "artifact_present", "status_conflict",
 	"conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id",
-	"submitter", "submitter_ref", "has_acceptance"}
+	"submitter", "submitter_ref", "has_acceptance", "kind"}
 
 // taskHasAcceptance —— `has_acceptance` 一格的判据：账上 acceptance **非空** ⇒ true。
 //
@@ -1362,6 +1362,7 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 		if o := asObj(it); o != nil {
 			row := project(o, taskLsFields)
 			taskSubmitterProject(o, row) // GAP-20261029-17：旧件摘键 ⇒ --json 出 null
+			taskKindProject(o, row)      // GAP-20261107-02：kind_text —— 空（老行）印「未标」
 			// has_acceptance：布尔两态恒在（缺键 / null / 空数组 ⇒ false，✗ 出 null / 空串）。
 			row["has_acceptance"] = strconv.FormatBool(taskHasAcceptance(o))
 			rows = append(rows, row)
@@ -1387,7 +1388,7 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 匹配 %d 条 · 本页 %d 条（offset=%d limit=%s）· has_more=%t\n",
 			progName, page.Total, len(page.Rows), page.Offset, limitWord, page.HasMore)
 	}
-	display := []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description"}
+	display := []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description", "kind_text"}
 	if inv.jsonGiven {
 		// 机读面：走**原行**（status 仍是英文原值）—— 中英并列只在人面。
 		// ★ `has_acceptance` 走 raw 行 ⇒ 直出**裸布尔** `true`/`false`（✗ 落成字符串 "true" ——
