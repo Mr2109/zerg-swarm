@@ -2289,6 +2289,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "只调 PlanCompact / 阈值读数（纯计算），不写库、不写盘；低于阈值一档断言历史原样不动",
       "备注": "GAP-20261107-11 压缩预算修复的判据件（预算>0 / 超阈值可压 / 未到线不压）"
+    },
+    {
+      "file": "core/cmd/zerg/flow_review.go",
+      "类": "写面（D2）· 有 dry-run 实现",
+      "语义": "dryrun.v1", "语义原述": "`flow review` 把「喂料件 → 模型审 → 写审查件」串成一条：落 verdict 审查件 + 起一次模型调用（真跑）。usage 串 `zerg flow review <计划件> [--model] [--host] [--out] [--json] --yes` 里 `--yes` 是硬前置、非可选；本件没有 --dry-run 实现，传 --dry-run 解析即退 2 —— 想「先看再跑」一律不满足，真跑必须带 --yes",
+      "零副作用判据": "不适用：本面没有 dry-run 出口，`--dry-run` 不在 usage 串内、解析即退 2；唯一零副作用形态 = 缺 --yes 时前置检查不通过、不写件不发网",
+      "备注": "门⑩/门78 补记：面① dryrun 落点原缺，本条登记「flow review 无 dry-run、真跑必须 --yes」这一事实"
     }
   ]
 }

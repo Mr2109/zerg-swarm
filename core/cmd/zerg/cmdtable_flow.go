@@ -32,8 +32,28 @@ func cmdtable_flow() []*command {
 			arity:   arityAny,
 			args:    []string{"计划件"},
 			fields:  []string{"path", "plan_id", "revision", "bytes", "sha256"},
+			danger: &dangerSpec{
+				dangerD2,
+				"输出件路径",
+				"写**一份喂料件**（`--out <件>` 落点；默认当前工作目录）",
+				"flow v0.7 §T5",
+				false,
+				dangerScopeUnknown, // 落点取决于 --out：可能在仓内、也可能在仓外
+			},
+			opened: true,
+			run:    cmdFlowReviewInput,
+		},
+		{
+			path:    []string{"flow", "review"},
+			kind:    "FlowReview",
+			summary: "起只读会话审一份计划：现算喂料件 → 模型只输出 JSON → 落审查件（交白卷落 unparsed · fail-closed）",
+			usage:   flowReviewUsage,
+			arity:   arityAny,
+			args:    []string{"计划件"},
+			fields:  []string{"path", "plan_id", "revision", "verdict", "session", "model", "machine"},
+			danger:  &dangerSpec{dangerD2, "计划件路径", "写**一份审查件**（<状态目录>/plan-reviews/<PLAN>.<rev>.json）+ 起一次真实模型调用", "T6c", false, dangerScopeUnknown},
 			opened:  true,
-			run:     cmdFlowReviewInput,
+			run:     cmdFlowReview,
 		},
 	}
 }

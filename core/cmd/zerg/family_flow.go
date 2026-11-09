@@ -249,7 +249,7 @@ func flowRevisionPath(parentPath, rev string) string {
 //  ② 回执只照抄（done/partial/not_run/running），✗ 推断「大概跑过了」；
 //  ③ 机检判词原样附上（✗ 摘成"都绿"这种结论）。
 
-const flowReviewInputUsage = "zerg flow review-input <计划件> [--receipt <回执件>] [--out <件>] [--json <字段>]"
+const flowReviewInputUsage = "zerg flow review-input <计划件> [--receipt <回执件>] [--out <件>] [--json <字段>] [--yes]"
 
 // cmdFlowReviewInput —— 生成审查喂料件（只读 · 零副作用，除 --out 落件）。
 func cmdFlowReviewInput(inv *invocation, stdout, stderr io.Writer) int {
@@ -431,7 +431,9 @@ func flowBuildReviewInput(planPath string, raw []byte, doc planCheckDoc, rcpt *p
 
 	fmt.Fprintf(&b, "## 4 机检判词（%d 条 · 原样）\n\n", len(findings))
 	if len(findings) == 0 {
-		b.WriteString("- 十九条全过（0 处判红）\n")
+		// ✗ 不能写「全过」：审查模型实测把它读成「计划已经跑通了」，与「无回执」撞成"矛盾"。
+		// 只陈述可核事实 —— 机检判的是**计划件本身**，与执行与否无关。
+		b.WriteString("- 机检十九条：**均未报红**（只判计划件本身；与是否执行过无关）\n")
 	} else {
 		for _, f := range findings {
 			fmt.Fprintf(&b, "- %s\n", f.line())

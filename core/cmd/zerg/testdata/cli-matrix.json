@@ -15620,6 +15620,22 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "arity=exact(1) ⇒ 不收多余位置参数 · 2 · 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "flow/review#缺件",
+   "command": "flow review",
+   "argv": ["flow", "review"],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "exact(1) ⇒ 不给计划件 · 2 · 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "flow/review#缺--yes",
+   "command": "flow review",
+   "argv": ["flow", "review", "/tmp/a.json", "--model", "m", "--machine", "x"],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "写面缺 --yes ⇒ 2（fail-closed · 零副作用）"
   }
  ],
  "tiers": {

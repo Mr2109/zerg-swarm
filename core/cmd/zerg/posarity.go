@@ -40,6 +40,7 @@ const posArityVariadic = -1
 // 0 = 不收位置参数；n>0 = 至多 n 个；负值 = 变长（本表一条也没有，变长一律走 exempt）。
 var posArityDecl = map[string]int{
 	"flow review-input": 1,
+	"flow review":       1,
 	// —— agent ——
 	"agent bench":   1,
 	"agent engines": 1,
