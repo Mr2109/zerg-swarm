@@ -860,6 +860,11 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	markdown := inv.hasFlag("--markdown") && !inv.jsonGiven && inv.tty
 
 	body := map[string]any{"content": prompt}
+	// ★ GAP-20261109-13：`--read-only` ⇒ 服务端置「只读会话」位并**持久化**，
+	//   此后每一轮执行侧都只放读取面工具（闸在 ExecContext，不在提示词）。
+	if inv.hasFlag("--read-only") {
+		body["read_only"] = true
+	}
 	if len(imgs) > 0 {
 		body["images"] = imgs
 	}
@@ -3507,6 +3512,11 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 	body := map[string]any{"content": prompt}
+	// ★ GAP-20261109-13：`--read-only` ⇒ 服务端置「只读会话」位并**持久化**，
+	//   此后每一轮执行侧都只放读取面工具（闸在 ExecContext，不在提示词）。
+	if inv.hasFlag("--read-only") {
+		body["read_only"] = true
+	}
 	// B0：`--no-tools` ⇒ 服务端按**无工具面**构建该会话的系统提示（只允许新会话）。
 	if inv.hasFlag("--no-tools") {
 		body["no_tools"] = true

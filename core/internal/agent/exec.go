@@ -37,6 +37,9 @@ type ExecContext struct {
 	Parent *Agent
 	// S10: 白名单目录（任务目录——结晶模式报告写入——validatePath 例外）
 	ExtraAllowDirs []string
+	// ReadOnly —— 只读会话（GAP-20261109-13）：为真时执行侧只放**读取面**工具，
+	// 写面工具一律当场拒（✗ 靠提示词自觉 —— 提示词管不住，闸才管得住）。
+	ReadOnly bool
 	// ── T1.2 观测（实现见 tool_decision.go）──
 	// Session: 会话 id（**只观测**；空 ⇒ 观测面无 trace/span 骨架——不编造 id）
 	// obs:     本次调用的判定作用域（工具名/参数摘要/是否已记拒绝）
@@ -1542,6 +1545,27 @@ func toolHelp(name string) ToolCallResult {
 	return ToolCallResult{Content: fmt.Sprintf("未知工具: %s（先 tool_search 搜索）", name)}
 }
 
+// agentReadOnlyTools —— 只读会话放行的工具（**闭集** · 单一真源）。
+//
+// 取舍口径：**能改盘/能起进程/能改自身状态的一律不放**。
+//
+//	· bash     ❌ 任意命令 ⇒ 可写盘、可起进程（只读审查要跑命令请用 read/glob/grep/ls）
+//	· write/edit/apply_patch ❌ 写面
+//	· spawn_agent ❌ 派出去的子代理不受本闸约束（等于开侧门）
+//	· todo     ❌ 会改本会话清单（状态面）
+//	· read/glob/grep/ls/web_search/web_fetch/screenshot ✅ 纯读
+var agentReadOnlyTools = []string{"read", "glob", "grep", "ls", "web_search", "web_fetch", "screenshot"}
+
+// agentReadOnlyTool —— 某个工具名是否在只读放行集里。
+func agentReadOnlyTool(name string) bool {
+	for _, t := range agentReadOnlyTools {
+		if t == name {
+			return true
+		}
+	}
+	return false
+}
+
 // ExecuteTool — 根据工具名路由到对应执行函数
 // 执行前过 gate 检查，返回 ToolCallResult
 func (ec *ExecContext) ExecuteTool(ctx context.Context, toolName string, args map[string]any, gate ToolGater) ToolCallResult {
@@ -1559,6 +1583,15 @@ func (ec *ExecContext) ExecuteTool(ctx context.Context, toolName string, args ma
 		// T1.2 观测：工具名不合法（未知/歧义）= 拒绝分支 ⇒ 记一条 deny
 		ec.obsDeny(denyReason)
 		return ToolCallResult{Error: rerr.Error()}
+	}
+	// ★ GAP-20261109-13：只读会话闸 —— 执行前把写面工具一律挡掉。
+	//   放在「名字规范化之后」：此刻 toolName 已是注册表真名，判据不会因大小写漂移漏判。
+	//   拒绝也落观测（obsDeny）⇒ 账上能看出「这一轮想写但被挡了」。
+	if ec.ReadOnly && !agentReadOnlyTool(toolName) {
+		ec.obsDeny("read_only")
+		return ToolCallResult{Error: fmt.Sprintf(
+			"只读会话：工具 %q 被拒（本会话只放读取面：%s —— 要写请另开一个会话）",
+			toolName, strings.Join(agentReadOnlyTools, " / "))}
 	}
 	// T1.2 观测：gate 包装（纯透传）——10 处工具内的 gate 拒绝由这一处集中落观测（判定不变）
 	if gate != nil {

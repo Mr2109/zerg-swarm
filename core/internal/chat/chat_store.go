@@ -78,7 +78,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     purge_after REAL,
     system_prompt TEXT,
     prompt_hash TEXT,
-    prompt_model TEXT
+    prompt_model TEXT,
+    -- read_only —— GAP-20261109-13：只读会话（执行侧只放读取面工具）
+    read_only INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_activity ON sessions(last_activity_at DESC);
 -- 注: idx_sessions_source/parent 在 init() 迁移后创建（旧表无新列时 CREATE INDEX 会失败——P4-32 实测坑）
@@ -216,6 +218,14 @@ func (s *ChatStore) init() error {
 			if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN parent_message_id INTEGER"); err != nil {
 				return fmt.Errorf("chat: 迁移 v3 parent_message_id 失败: %w", err)
 			}
+			// ★ 2026-11-09（GAP-20261109-13）：sessions 加 read_only —— 只读会话。
+			//   语义：**执行侧**按这一位只放读取面工具（ExecContext.ReadOnly）；✗ 只靠提示词。
+			//   幂等：与 superseded / tool_call_id 同一手法放在版本闸之外（version 仍是 v6）。
+			if !s.hasColumn("sessions", "read_only") {
+				if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0"); err != nil {
+					return fmt.Errorf("chat: 迁移 read_only 失败: %w", err)
+				}
+			}
 			if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {
 				return fmt.Errorf("chat: 迁移 v3 source 索引失败: %w", err)
 			}
@@ -309,6 +319,14 @@ func (s *ChatStore) init() error {
 			return fmt.Errorf("chat: 迁移 tool_call_id 失败: %w", err)
 		}
 	}
+	// ★ 2026-11-09（GAP-20261109-13）：sessions 加 read_only —— 只读会话。
+	//   语义：**执行侧**按这一位只放读取面工具（ExecContext.ReadOnly）；✗ 只靠提示词。
+	//   幂等：与 superseded / tool_call_id 同一手法放在版本闸之外（version 仍是 v6）。
+	if !s.hasColumn("sessions", "read_only") {
+		if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("chat: 迁移 read_only 失败: %w", err)
+		}
+	}
 	if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {
 		return fmt.Errorf("chat: 建 source 索引失败: %w", err)
 	}
@@ -393,4 +411,33 @@ func (s *ChatStore) backfillBadToolRounds() error {
 		log.Printf("🧹 坏格式轮已清理 %s · 第 %d 轮 · 因 %s", h.sessionID, s.assistantOrdinal(h.sessionID, h.id), h.why)
 	}
 	return nil
+}
+
+// SetSessionReadOnly —— 置/清「只读会话」位（GAP-20261109-13）。
+//
+// 语义：执行侧读这一位决定放不放写面工具（ExecContext.ReadOnly）。
+// 会话不存在 ⇒ 报错（✗ 静默建一条 0 行影响的假成功）。
+func (s *ChatStore) SetSessionReadOnly(sessionID string, on bool) error {
+	v := 0
+	if on {
+		v = 1
+	}
+	res, err := s.db.Exec("UPDATE sessions SET read_only = ? WHERE id = ?", v, sessionID)
+	if err != nil {
+		return fmt.Errorf("chat: 置只读位失败: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("chat: 会话 %s 不存在 ⇒ 无法置只读位", sessionID)
+	}
+	return nil
+}
+
+// SessionReadOnly —— 读「只读会话」位；读不到（会话不存在 / 列缺）= false（fail-open 于读取，
+// fail-closed 于执行：执行侧拿到 false 就是正常会话，只读闸靠**显式置位**才生效）。
+func (s *ChatStore) SessionReadOnly(sessionID string) bool {
+	var v int
+	if err := s.db.QueryRow("SELECT read_only FROM sessions WHERE id = ?", sessionID).Scan(&v); err != nil {
+		return false
+	}
+	return v != 0
 }

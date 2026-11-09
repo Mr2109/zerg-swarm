@@ -236,34 +236,37 @@ type zergCmdFamily struct {
 // `zerg help --json family,actions` 现读输出逐条对拍（族数 + 每族动作数），命令树一变就红。
 //
 // 序：见 zergCmdFamilyLess；改表照它找位（渲染时不再排序）。
+// ★ 2026-11-09：按 `zerg help --json family,actions` 现读整表重生成（70 族）。
+//
+//	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）。
 var zergCmdFamilies = []zergCmdFamily{
-	{"gap", 38},  // 2026-11-06 现读对拍补齐（36→38：gap idea dispatch / sync 未登记）
-	{"chat", 24}, // 2026-11-06 现读对拍补齐（+1：chat export 未登记 · 23→24）
+	{"gap", 38},
+	{"chat", 24},
 	{"agent", 22},
-	{"gate", 22}, // 2026-11-06 现读对拍补齐（+1：gate stats · 21→22）
-	{"egg", 19},  // 2026-11-05 现读对拍补齐（+2）
+	{"gate", 22},
+	{"egg", 19},
+	{"task", 15},
 	{"model", 14},
-	{"task", 14}, // 2026-11-04 现读对拍回落（别的族件加动作时漏登）
 	{"cocoon", 13},
-	{"code", 11}, // 2026-11-05 现读对拍补齐（+2：新命令 code py 等未登记） · 2026-11-05 现读对拍补齐（10→11）
+	{"code", 11},
 	{"core", 11},
 	{"dev", 10},
-	{"approve", 9}, // 2026-11-06 现读对拍补齐（7→9：approve plan / approve verify-plan 未登记）
+	{"approve", 9},
 	{"itask", 9},
-	{"publish", 9}, // 2026-11-04 现读对拍回落
-	{"skill", 9},   // 2026-11-07 本批补齐（5→9：skill save / pin / archive / restore 未登记）
-	{"repo", 8},    // 2026-11-05 现读对拍补齐（+1：新命令 repo objects 未登记） · 2026-11-05 现读对拍补齐（6→8）
+	{"publish", 9},
+	{"skill", 9},
+	{"repo", 8},
 	{"build", 6},
 	{"doc", 6},
-	{"work", 6}, // 2026-11-04 五原语迁族：work read/run/diff/revert · 2026-11-05 续：tmp list/tmp clean
-	{"fs", 5},   // 2026-11-05 现读对拍补齐（+1）
+	{"fs", 6},
+	{"work", 6},
 	{"sched", 5},
 	{"api", 4},
 	{"archive", 4},
 	{"compat", 4},
 	{"context", 4},
 	{"eval", 4},
-	{"memory", 4}, // 2026-11-07 本批新族登记（memory ls/show/add/rm）—— 缺整族 ⇒ 生成档摘要也不列它
+	{"memory", 4},
 	{"resource", 4},
 	{"sandbox", 4},
 	{"script", 4},
@@ -271,10 +274,10 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"calib", 3},
 	{"doctor", 3},
 	{"fleet", 3},
-	{"job", 3},  // 2026-11-04 后台任务通道：job start/status/result
-	{"plan", 3}, // 2026-11-06 现读对拍补齐（1→3：plan check / plan run 未登记）
+	{"job", 3},
+	{"plan", 3},
 	{"route", 3},
-	{"signer", 3}, // 2026-11-06 新族登记（signer keygen/show-signer/sign）—— 缺整族 ⇒ 生成档摘要也不列它
+	{"signer", 3},
 	{"swap", 3},
 	{"ui", 3},
 	{"web", 3},
@@ -289,13 +292,14 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"config", 1},
 	{"deploy", 1},
 	{"find", 1},
+	{"flow", 1},
 	{"impact", 1},
 	{"isolate-ro", 1},
 	{"ls-face", 1},
 	{"mcp", 1},
 	{"metrics", 1},
 	{"net", 1},
-	{"patch", 1}, // patch build（静态表此前漏登）
+	{"patch", 1},
 	{"plugin", 1},
 	{"port", 1},
 	{"propose", 1},

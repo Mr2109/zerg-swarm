@@ -974,6 +974,7 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		msgs = fixed
 	}
 	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
+	ec.ReadOnly = h.store.SessionReadOnly(id) // GAP-20261109-13：只读会话 ⇒ 执行侧只放读取面
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	execFn := func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
@@ -1324,6 +1325,8 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		Images      []string `json:"images"`        // P2 多图: data URL base64 数组（优先）
 		ReuseUserID int64    `json:"reuse_user_id"` // 批次C3: 重跑既有 user 消息（不新增——重生成用）
 		NoTools     bool     `json:"no_tools"`      // B0：无工具面会话（仅新会话首轮可用）
+		// ReadOnly —— GAP-20261109-13：只读会话（执行侧只放读取面工具；每次请求都可置/清）。
+		ReadOnly bool `json:"read_only"`
 		// Machine —— GAP-20261026-01：本轮钉哪台机（`chat send --host`）。空 = 按会话记录 `se.Machine`。
 		// ★ 只作用于**本轮**（随包 `X-Zerg-Machine`），✗ 不写会话记录 —— 一次性的意图就该一次性。
 		Machine string `json:"machine"`
@@ -1475,6 +1478,14 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		sysPrompt = h.store.SessionSystemPromptNoTools(id, chatSystemPromptResolved(), se.Model)
 	}
+	// ★ GAP-20261109-13：只读会话位 —— 只要本次请求带了 read_only 就置上（幂等），
+	//   此后**每一轮**都按会话位判（✗ 只作用首轮：--no-tools 的老毛病就是这样漏的）。
+	if req.ReadOnly {
+		if err := h.store.SetSessionReadOnly(id, true); err != nil {
+			writeChatError(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
 	gate := &chat.ChatGate{}
 	// P4-46 Hermes 模式: 不带 tools 字段（内核 Deps.Tools=nil——模板 XML 分支不渲染——模型输出 <tool_call>JSON</tool_call>）
 
@@ -1524,6 +1535,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	//   旧路 chat.MaybeCompact 保留为 legacy（ZERG_CHAT_COMPACT_LEGACY=1 时可回来对照）。
 
 	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
+	ec.ReadOnly = h.store.SessionReadOnly(id) // GAP-20261109-13：只读会话 ⇒ 执行侧只放读取面
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	var traces []chat.ToolTrace

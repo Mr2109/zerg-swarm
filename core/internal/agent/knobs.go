@@ -100,6 +100,7 @@ var knobs = []Knob{
 	{Name: "tokencap.outBudgetMinAvail", File: "core/internal/gateway/tokencap.go", Symbol: "outBudgetMinAvail", Expr: "512", Face: "无面", Note: "剩余输出空间硬下限（< 它 ⇒ 拒发；故意低于 minOutTokens 1024）"},
 	{Name: "tokencap.outBudgetRejectCodeOverCtx", File: "core/internal/gateway/tokencap.go", Symbol: "outBudgetRejectCodeOverCtx", Expr: "\"output_budget_prompt_over_ctx\"", Face: "无面", Note: "拒发错误码：提示已超上下文（经 TransformError 回给调用方）"},
 	{Name: "tokencap.outBudgetRejectCodeRemainder", File: "core/internal/gateway/tokencap.go", Symbol: "outBudgetRejectCodeRemainder", Expr: "\"output_budget_remainder_below_min\"", Face: "无面", Note: "拒发错误码：剩余输出额度不足"},
+	{Name: "gateway.routeAutoLoadEnv", File: "core/internal/gateway/egg_warmup.go", Symbol: "routeAutoLoadEnv", Expr: "\"ZERG_ROUTE_AUTOLOAD\"", Face: "无面", Note: "路由 pin 的目标机上卵是冷时按需孵一次（缺省开；off/0/false/no 关）"},
 }
 
 // Knobs — 回读旋钮表（导出 · 供命令/文档面消费）。
