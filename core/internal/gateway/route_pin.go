@@ -251,6 +251,13 @@ func (g *Gateway) routeToPinned(model, machine, source, missingMode string, requ
 	warmHost, warmWhy := g.warmCandidateFor(canon, machine)
 	switch ev {
 	case evAbsent:
+		// ★ 2026-11-09（Mr2109 P80「按需自动装载」）：本机那枚卵只是**冷**，不是没有 ——
+		//   先按需孵一次（幂等、成功后复核 ready），孵起来就照原 pin 走；
+		//   孵不动（不是卵 / 失败 / 超时）⇒ 维持下面原来的 fail-closed，语义一字节不变。
+		if g.autoHatchOnPin(canon, machine) {
+			log.Printf("🥚 route_pin: model=%s pin=%s evidence=absent（%s）⇒ 按需孵蛋到 ready，照 pin 放行", canon, machine, why)
+			break
+		}
 		if fallbackOn && warmHost != "" {
 			log.Printf("↩️ route_pin: model=%s pin=%s evidence=absent（%s）⇒ 按 %s 回落到 %s（%s）",
 				canon, machine, why, fallbackWhy, warmHost, warmWhy)
@@ -261,6 +268,13 @@ func (g *Gateway) routeToPinned(model, machine, source, missingMode string, requ
 	case evDeclared:
 		if warmHost != "" {
 			if !fallbackOn {
+				// ★ 2026-11-09（P80 真机那一格）：pin 到 Mr2109 时它的卵是冷的、而 edge-node 那枚热着 ⇒
+				//   旧行为一律 fail-closed「可改钉那台」，人看到的就是「每次做任务都要先手工 egg run」。
+				//   先按需孵本机那枚；孵到 ready 就照原 pin 走，孵不动才照旧 fail-closed。
+				if g.autoHatchOnPin(canon, machine) {
+					log.Printf("🥚 route_pin: model=%s pin=%s evidence=declared（%s）且别处有驻留 ⇒ 按需孵本机成功，照 pin 放行", canon, machine, why)
+					break
+				}
 				log.Printf("⛔ route_pin: model=%s pin=%s evidence=declared（%s）但 %s 有驻留（%s）⇒ fail-closed（缺省 fail；要回落给 `--on-missing fallback` 或设 %s=fallback）",
 					canon, machine, why, warmHost, warmWhy, pinUnavailableEnv)
 				return nil, &PinModelUnavailableError{Model: canon, Machine: machine, Source: source, Evidence: why, WarmHost: warmHost}

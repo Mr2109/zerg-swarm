@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -1407,6 +1408,86 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	return listCmd(inv, stdout, stderr, display, taskLsDisplayRows(page.Rows))
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// 只读：`task next`（队列「下一件」· 把取件顺序从记忆搬到盘上）
+// ══════════════════════════════════════════════════════════════════════════════
+//
+// 为什么要有它：取件顺序过去只活在使用者/助手的上下文里（「按优先级手写」），
+// 跑久了就飘 —— 同一时刻两处各按各的记性领件，谁先谁后没有盘上依据。
+// 本命令把这件事变成一次只读查询：状态 = queued，排序与主控
+// `TaskQueue.Less`（core/internal/api/master_scheduler.go:207-222）同序：
+// 优先级高者先 → 同优先级 created_at 早者先 → 再按 id 定序（保稳定）。
+//
+// ✗ 不做 `--claim`：`claimed_by` / `claimed_at` / `heartbeat_at`
+// 已被调度器占用（派发即写 master_scheduler.go:656-660、终态即清 :1784-1786），
+// 再拿它记「人领了这件」会与「主控正在跑这件」串成一套语义 —— 那是另一件事，
+// 要另立 picked_by/picked_at 才不会打架。
+func cmdTaskNext(inv *invocation, stdout, stderr io.Writer) int {
+	if bad := foreignFlag(inv, "--json"); bad != "" {
+		fmt.Fprintf(stderr, "未知旗标 %q（本命令可用：--json）⇒ 不执行\n", bad)
+		return exitUsage
+	}
+	c := newClient()
+	var resp jsonObj
+	if rc := fetchInv(inv, c, "/api/tasks", &resp, stderr); rc != exitOK {
+		return rc
+	}
+	type cand struct {
+		row map[string]string
+		pri int
+	}
+	cands := make([]cand, 0, 32)
+	for _, it := range asList(resp["tasks"]) {
+		o := asObj(it)
+		if o == nil {
+			continue
+		}
+		row := project(o, taskLsFields)
+		if strings.TrimSpace(row["status"]) != "queued" {
+			continue
+		}
+		taskSubmitterProject(o, row)
+		taskKindProject(o, row)
+		row["has_acceptance"] = strconv.FormatBool(taskHasAcceptance(o))
+		pri := 0
+		if v, err := strconv.ParseFloat(strings.TrimSpace(row["priority"]), 64); err == nil {
+			pri = int(v)
+		}
+		cands = append(cands, cand{row: row, pri: pri})
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		if cands[i].pri != cands[j].pri {
+			return cands[i].pri > cands[j].pri
+		}
+		if ci, cj := cands[i].row["created_at"], cands[j].row["created_at"]; ci != cj {
+			return ci < cj
+		}
+		return cands[i].row["id"] < cands[j].row["id"]
+	})
+	if len(cands) == 0 {
+		if inv.jsonGiven {
+			if rc := requireFields(inv, stderr); rc != exitOK {
+				return rc
+			}
+			return emitSelected(stdout, stderr, inv, inv.path, inv.fields, nil, nil)
+		}
+		fmt.Fprintf(stderr, "%s: 队列里没有 queued 任务 ⇒ 无件可领\n", progName)
+		return exitOK
+	}
+	row := cands[0].row
+	if inv.jsonGiven {
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+		return emitSelected(stdout, stderr, inv, inv.path, inv.fields, []map[string]string{row}, nil)
+	}
+	display := []string{"id", "status", "model", "machine", "priority", "created_at", "slice_id", "description", "kind_text"}
+	if d := row["description"]; d != "" {
+		row["description"] = truncRunes(d, 40)
+	}
+	return listCmd(inv, stdout, stderr, display, taskLsDisplayRows([]map[string]string{row}))
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

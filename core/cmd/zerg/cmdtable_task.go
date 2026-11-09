@@ -20,6 +20,16 @@ func cmdtable_task() []*command {
 			run:      cmdTaskLsPaged,
 		},
 		{
+			path:     []string{"task", "next"},
+			kind:     "TaskNext",
+			summary:  "看队列里接下来该领的那一件（只按账本排序：优先级高者先、同优先级早提交者先 · 只读不改状态）",
+			usage:    "zerg task next [--json <字段>]",
+			arity:    "none",
+			fields:   []string{"id", "status", "model", "machine", "priority", "created_at", "slice_id", "description", "has_acceptance"},
+			endpoint: "GET /api/tasks",
+			run:      cmdTaskNext,
+		},
+		{
 			path:     []string{"task", "show"},
 			kind:     "TaskShow",
 			summary:  "看单个任务（`--follow` 转发到 `zerg watch`；`--json slice_id,acceptance,done_evidence` 直出账上原值，无该键 ⇒ null）",

@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 69
 	cmdGroupsFrozenGroups   = 179
-	cmdGroupsFrozenCommands = 372 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）
+	cmdGroupsFrozenCommands = 373 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）
 )
 
 // cmdGroup —— 一条功能组。
@@ -231,7 +231,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "skill.obs", Family: "skill", Title: "查看与列举", Tier: "ro", Member: []string{"skill ls", "skill show"}},
 	{ID: "skill.mut", Family: "skill", Title: "变更与维护", Tier: "D2", Member: []string{"skill new", "skill edit", "skill rm", "skill save", "skill pin", "skill archive", "skill restore"}},
 	{ID: "swap.other", Family: "swap", Title: "换件（主控/子端/界面）", Tier: "D3", Member: []string{"swap core", "swap agent", "swap ui"}},
-	{ID: "task.obs", Family: "task", Title: "查看与列举", Tier: "ro", Member: []string{"task ls", "task show"}},
+	{ID: "task.obs", Family: "task", Title: "查看与列举", Tier: "ro", Member: []string{"task ls", "task next", "task show"}},
 	{ID: "task.run", Family: "task", Title: "执行与启动", Tier: "D2", Member: []string{"task submit"}},
 	{ID: "task.mut", Family: "task", Title: "变更与维护", Tier: "D3", Member: []string{"task cancel", "task done", "task move", "task terminate", "task rm", "task pause", "task resume", "task retry"}},
 	{ID: "task.ver", Family: "task", Title: "校验与体检", Tier: "ro", Member: []string{"task diff"}},

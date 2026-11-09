@@ -7,8 +7,11 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/shared/protocol"
 )
 
 // egg_warmup.go — 缺口 ⑤：冷卵自动孵（2026-09-19 Mr2109 批「开工」）。
@@ -114,6 +117,91 @@ func (g *Gateway) eggStateOn(model string, host string) (string, bool) {
 	return "", false
 }
 
+// routeAutoLoadEnv —— pin 目标机上那枚模型是「冷」时，是否**按需孵一次**再照原 pin 走。
+// 缺省开；逐字 `off`/`0`/`false`/`no` 关（关 = 回旧行为：声明有未驻留且别处有热机 ⇒ fail-closed）。
+// ★ 2026-11-09 Mr2109 P80：真机那一格是「Mr2109 的卵冷了、edge-node 那枚热着」⇒ 旧行为一律 503
+// 「可改钉那台」，人看到的就是「每次做任务都得先手工 egg run」。孵不动才维持 fail-closed。
+const routeAutoLoadEnv = "ZERG_ROUTE_AUTOLOAD"
+
+// routeAutoLoadWait —— 按需装载后等 ready 的上限（测试可改小；生产 = eggLoadTimeout）。
+var routeAutoLoadWait = eggLoadTimeout
+
+func routeAutoLoadAllowed() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(routeAutoLoadEnv))) {
+	case "off", "0", "false", "no":
+		return false
+	}
+	return true
+}
+
+// autoHatchOnPin —— pin 目标机上那枚模型没在跑时，按需把它装起来（P80）。
+//
+// ★ 2026-11-09 真机踩到的坑（第一版写错）：**不能拿 `/eggs` 判「这台机有没有这枚卵」** ——
+// 它是**活引擎清单**，引擎一停就回 `"eggs":[]`（实测 Mr2109 kill 之后正是这样）⇒ 第一版
+// `eggStateOn` 判 isEgg=false，开关根本没触发，503 照旧。
+// 现在口径：`/load` 才是装载入口（子端按自己的名录校验，不认识的模型快速拒），
+// 「是不是卵」交给 `/load` 答；这里只负责**叫它装 + 有界等 ready**：
+//
+//	· /eggs 已 ready ⇒ 直接 true（省一次写）；
+//	· 否则 POST /load ⇒ 轮询 /eggs 到 ready（上限 180s，与 eggLoadTimeout 同口径）；
+//	· 任何一步失败/超时 ⇒ false（调用方维持原 fail-closed，✗ 不冒充成功）。
+func (g *Gateway) autoHatchOnPin(model, host string) bool {
+	if !routeAutoLoadAllowed() {
+		return false
+	}
+	// ★ 回源开关（`ZERG_ROUTE_EVIDENCE_REFRESH=off`）关掉时**不拿 /eggs 当"已经 ready"的证据** ——
+	//   否则这条捷径会把那个开关整个绕过去（两条既有用例正是这么被掀翻的：
+	//   route_resident_refresh_test.go 的 ① 与 ③ 断言「refresh 关 ⇒ 仍 fail-closed」）。
+	//   关掉时直接走装载路径（写），装载后的 ready 复核仍要读 /eggs（不然判不了成败）。
+	if routeResidentRefreshEnabled() {
+		if st, ok := g.eggStateOn(model, host); ok && st == "ready" {
+			return true
+		}
+	}
+	if !g.postLoadOn(model, host) {
+		log.Printf("⚠️ route_pin: %s 在 %s 上按需装载被拒/失败 —— 维持 fail-closed", model, host)
+		return false
+	}
+	deadline := time.Now().Add(routeAutoLoadWait)
+	for time.Now().Before(deadline) {
+		if st, ok := g.eggStateOn(model, host); ok && st == "ready" {
+			log.Printf("🥚 route_pin: %s 在 %s 上按需装载完成（ready）", model, host)
+			return true
+		}
+		time.Sleep(time.Second)
+	}
+	log.Printf("⚠️ route_pin: %s 在 %s 上按需装载超时（%s）—— 维持 fail-closed", model, host, eggLoadTimeout)
+	return false
+}
+
+// postLoadOn —— 向子端发一次装载请求（`/load` · 与 `zerg egg run` 同一条路径）。
+func (g *Gateway) postLoadOn(model, host string) bool {
+	ip, port := g.fleetNode(host)
+	if ip == "" || port == 0 {
+		return false
+	}
+	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s:%d/load", ip, port),
+		strings.NewReader(fmt.Sprintf(`{"schema":%q,"model":%q}`, protocol.Schema, model)))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if g.authToken != "" {
+		req.Header.Set("X-Auth-Token", g.authToken)
+	}
+	resp, err := eggErrorClient(eggLoadTimeout).Do(req)
+	if err != nil {
+		log.Printf("⚠️ route_pin: /load for %s on %s failed: %v", model, host, err)
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("⚠️ route_pin: /load for %s on %s returned %d", model, host, resp.StatusCode)
+		return false
+	}
+	return true
+}
+
 // hatchEgg 向目标机发一次孵蛋（幂等：已装载时子端不会重起引擎），成功且复核 ready 才返回 true。
 func (g *Gateway) hatchEgg(model, host string) bool {
 	state, isEgg := g.eggStateOn(model, host)
@@ -129,7 +217,7 @@ func (g *Gateway) hatchEgg(model, host string) bool {
 	log.Printf("🥚 egg %s on %s is %q — hatching, then one retry", model, host, state)
 	ip, port := g.fleetNode(host)
 	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s:%d/load", ip, port),
-		strings.NewReader(fmt.Sprintf(`{"model":%q}`, model)))
+		strings.NewReader(fmt.Sprintf(`{"schema":%q,"model":%q}`, protocol.Schema, model)))
 	if err != nil {
 		return false
 	}

@@ -15545,6 +15545,30 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "子命令闭集 volume/size/file（fail-closed，GAP-20261109-08）⇒ 2 · 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "task/next#未知旗标",
+   "command": "task next",
+   "argv": [
+    "task",
+    "next",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 ⇒ 2（用法错先于取数）· 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "task/next#多余位置参数",
+   "command": "task next",
+   "argv": [
+    "task",
+    "next",
+    "extra"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "arity=none ⇒ 不收位置参数 · 2 · 执行前判 · stdout 零字节"
   }
  ],
  "tiers": {
