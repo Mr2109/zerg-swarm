@@ -43,8 +43,40 @@ var sudoWordRE = regexp.MustCompile(`(^|[^A-Za-z0-9_.\-])sudo([^A-Za-z0-9_\-]|$)
 //
 // 为什么**不区分**是不是子命令：`rules.yaml` 的 `terminal.args_deny` 是**子端侧**的第二道；
 // 命令面这一道是「人与 AI 只敲命令」的入口 —— 入口都不该收，才谈得上「一律不接受」。
+// narrativeFlags —— 只承载**人读叙述**的旗标：它们的值不参与执行，故不参与 sudo 词检。
+//
+// 为什么要有这份白名单（GAP-20261109-11）：销案证据 / 备注天然要如实写「用户亲手做了什么」，
+// 旧口径对**全部 argv** 做词检 ⇒ 一句如实的叙述会让整条命令被拒，只能改写成转述
+// （实测：写「由用户用提权命令删除该件」被拒，只能写「由用户删除」）。
+// 白名单只收**纯散文**旗标；可执行边界（`--repro-cmd` / `--verify-cmd` / `--cmd` / 位置参数）
+// 一律照旧拦 —— 那才是这道闸要挡的东西。
+var narrativeFlags = map[string]bool{
+	"--text":     true,
+	"--note":     true,
+	"--evidence": true,
+	"--symptom":  true,
+	"--handmade": true,
+	"--reason":   true,
+	"--title":    true,
+	"--why":      true,
+}
+
+// sudoRefusal —— 命令面这一道：**会被执行的参数位**里出现 `sudo` ⇒ 拒（退码 2）。
+// 叙述旗标的值跳过（见 narrativeFlags）；`--flag=值` 两种写法都认。
 func sudoRefusal(args []string) (string, bool) {
+	skipNext := false
 	for _, a := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if narrativeFlags[a] {
+			skipNext = true
+			continue
+		}
+		if i := strings.Index(a, "="); i > 0 && narrativeFlags[a[:i]] {
+			continue
+		}
 		if sudoWordRE.MatchString(a) {
 			return a, true
 		}
