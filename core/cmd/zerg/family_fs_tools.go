@@ -38,6 +38,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1735,6 +1736,15 @@ func fsRunSubAllowed(head string, rest []string) (bool, string) {
 			return true, ""
 		}
 	}
+	// ★ 2026-11-09（GAP-20261109-08）：`zerg` 的闭集只放 version/help，而 lane 做「测量类」任务
+	//   需要 `zerg fs inspect`（只读：卷类型/体积/权限/sha256）。这里开**唯一的二层口子**：
+	//   只认 `zerg fs inspect`，`zerg fs write` / `zerg fs run` 仍然到不了（✗ 不是「首词对了就全放」）。
+	if head == "zerg" && sub == "fs" {
+		if len(rest) >= 2 && rest[1] == "inspect" {
+			return true, ""
+		}
+		return false, "`zerg fs` 只放 `inspect`（只读测量面）；其它 fs 动作 ✗ 经 `fs run` 调"
+	}
 	return false, fmt.Sprintf("%q 的子命令 %q 不在闭集（%s）里", head, sub, strings.Join(allow, "|"))
 }
 
@@ -1996,4 +2006,137 @@ func lintGoSyntaxCLI(path string, data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// ── `fs inspect` 函数层（只加函数 · 不注册命令树）────────────────────────────────
+//
+// 本件给对话 lane 造一枚**内部函数** `cmdFSInspect`，给后续命令树用（GAP 的函数前置）。
+// 本轮不注册命令树、不改其它件、不跑整包测试。
+//
+// `cmdFSInspect` —— `zerg fs inspect <size|file> <路径>` 的行为定义：
+//
+// \t· `args[0]` = 子命令 · 闭集 {`size`, `file`, `volume`}（别的值 ⇒ 打一行错误到 stderr · 退码 2）
+// \t· `args[1]` = 路径 · 相对或绝对都收（相对按**当前工作目录**解析）
+// \t· `size`   —— 点是文件 ⇒ 输出该文件字节数；点是目录 ⇒ 递归累加所有普通文件字节数，并输出文件个数
+// \t· `file`   —— 输出 存在与否 / 字节数 / 权限位（八进制）/ mtime（RFC3339）/ sha256（仅文件）
+// \t· 输出一律 `key=value` 一行一项到 stdout（✗ 不 JSON 封装 · ✗ 不彩色）
+// \t· 路径不存在 ⇒ 都输出 `exists=false` · 退码 1（✗ 不报 0 冒充成功）
+// \t· 出错原因写 stderr · 退码 2
+//
+// ★ 退码 1 独立命名（与 `exitFail`=1 同值 · 表「路径不存在」意图）；退码 2 复用 `exitUsage`。
+const exitFSInspectAbsent = 1
+
+// cmdFSInspect —— 入口：先收口 arity 与子命令闭集，再解析路径，最后按子命令分派。
+func cmdFSInspect(inv *invocation, stdout, stderr io.Writer) int {
+	if len(inv.args) != 2 {
+		inv.setErr("usage", "bad_arity", "`fs inspect` 收一枚子命令 + 一枚路径")
+		fmt.Fprintf(stderr, "%s: `fs inspect` 收一枚子命令（`size`/`file`）+ 一枚路径（收到 %d 枚）⇒ 退码 2\n", progName, len(inv.args))
+		return exitUsage
+	}
+	sub := inv.args[0]
+	if sub != "size" && sub != "file" && sub != "volume" {
+		inv.setErr("usage", "bad_subcmd", "子命令不在闭集 {size,file,volume}")
+		fmt.Fprintf(stderr, "%s: 子命令 `%s` 不在闭集 {`size`,`file`,`volume`} ⇒ 退码 2\n", progName, sub)
+		return exitUsage
+	}
+	abs, err := filepath.Abs(inv.args[1])
+	if err != nil {
+		inv.setErr("usage", "bad_path", "路径解析失败")
+		fmt.Fprintf(stderr, "%s: 路径 `%s` 解析失败（%v）⇒ 退码 2\n", progName, inv.args[1], err)
+		return exitUsage
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		// 规格逐字：路径不存在 ⇒ 都输出 `exists=false` · 退码 1（✗ 不报 0 冒充成功）。
+		fmt.Fprintf(stdout, "exists=false\n")
+		return exitFSInspectAbsent
+	}
+	switch sub {
+	case "size":
+		return fsInspectSize(abs, st, stdout, stderr)
+	case "file":
+		return fsInspectFile(abs, st, stdout, stderr)
+	case "volume":
+		return fsInspectVolume(abs, st, stdout, stderr)
+	default:
+		inv.setErr("usage", "bad_subcmd", "子命令不在闭集 {size,file}")
+		fmt.Fprintf(stderr, "%s: 子命令 `%s` 不在闭集 {`size`,`file`} ⇒ 退码 2\n", progName, sub)
+		return exitUsage
+	}
+}
+
+// fsInspectSize —— `size` 落盘（只写 stdout）：文件 ⇒ `bytes=<n>`；目录 ⇒ 递归累加普通文件字节数，输出 `bytes=<n>` + `files=<m>`。
+func fsInspectSize(abs string, st os.FileInfo, out, stderr io.Writer) int {
+	if !st.IsDir() {
+		fmt.Fprintf(out, "bytes=%d\n", st.Size())
+		return exitOK
+	}
+	var total int64
+	var count int
+	walkErr := filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return ierr
+		}
+		total += info.Size()
+		count++
+		return nil
+	})
+	if walkErr != nil {
+		fmt.Fprintf(stderr, "%s: 目录遍历失败（%v）⇒ 退码 2\n", progName, walkErr)
+		return exitUsage
+	}
+	fmt.Fprintf(out, "bytes=%d\n", total)
+	fmt.Fprintf(out, "files=%d\n", count)
+	return exitOK
+}
+
+// fsInspectFile —— `file` 落盘（只写 stdout）：`exists` / `bytes` / `mode` / `mtime` +（仅文件）`sha256`。
+func fsInspectFile(abs string, st os.FileInfo, out, stderr io.Writer) int {
+	fmt.Fprintf(out, "exists=true\n")
+	fmt.Fprintf(out, "bytes=%d\n", st.Size())
+	fmt.Fprintf(out, "mode=%04o\n", st.Mode().Perm())
+	fmt.Fprintf(out, "mtime=%s\n", st.ModTime().Format(time.RFC3339))
+	if st.IsDir() {
+		return exitOK
+	}
+	body, rerr := os.ReadFile(abs)
+	if rerr != nil {
+		fmt.Fprintf(stderr, "%s: 读不动文件（%v）⇒ 退码 2\n", progName, rerr)
+		return exitUsage
+	}
+	fmt.Fprintf(out, "sha256=%s\n", fsToolSHA256(body))
+	return exitOK
+}
+
+// fsInspectVolume —— `volume` 落盘（只写 stdout）：syscall.Statfs(path, &st)，
+// 输出 `fs=<fstypename>` · `bsize=<st.Bsize>` · `blocks=<st.Blocks>` · `bfree=<st.Bfree>` ·
+// `total_bytes=<blocks*bsize>` · `free_bytes=<bfree*bsize>`。
+// 仅 darwin 有 `st.Fstypename`；其他平台 `fs=` 留空。
+func fsInspectVolume(abs string, st os.FileInfo, stdout, stderr io.Writer) int {
+	var s syscall.Statfs_t
+	if err := syscall.Statfs(abs, &s); err != nil {
+		fmt.Fprintf(stderr, "%s: 查不到该路径所在文件系统（%v）⇒ 退码 2\n", progName, err)
+		return exitUsage
+	}
+	var b []byte
+	for _, c := range s.Fstypename {
+		if c == 0 { // 定长数组尾部是 NUL，✗ 原样吐到输出里（实测会印成 apfs\0\0\0…）
+			break
+		}
+		b = append(b, byte(c))
+	}
+	fmt.Fprintf(stdout, "fs=%s\n", string(b))
+	fmt.Fprintf(stdout, "bsize=%d\n", s.Bsize)
+	fmt.Fprintf(stdout, "blocks=%d\n", s.Blocks)
+	fmt.Fprintf(stdout, "bfree=%d\n", s.Bfree)
+	fmt.Fprintf(stdout, "total_bytes=%d\n", int64(s.Blocks)*int64(s.Bsize))
+	fmt.Fprintf(stdout, "free_bytes=%d\n", int64(s.Bfree)*int64(s.Bsize))
+	return exitOK
 }

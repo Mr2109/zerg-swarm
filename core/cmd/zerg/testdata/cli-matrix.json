@@ -15520,6 +15520,31 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "未知旗标 = 用法错 · 执行前判，不读归档根"
+  },
+  {
+   "id": "fs/inspect#未知旗标",
+   "command": "fs inspect",
+   "argv": [
+    "fs",
+    "inspect",
+    "--nope"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 ⇒ 2（用法错先于环境判）· 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "fs/inspect#子命令不在闭集",
+   "command": "fs inspect",
+   "argv": [
+    "fs",
+    "inspect",
+    "nope",
+    "x"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "子命令闭集 volume/size/file（fail-closed，GAP-20261109-08）⇒ 2 · 执行前判 · stdout 零字节"
   }
  ],
  "tiers": {

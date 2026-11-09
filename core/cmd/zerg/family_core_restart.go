@@ -504,7 +504,44 @@ func cmdCoreRestart(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	host := planHost()
 
-	// 在飞保护（GAP-20261109-01）：有对话在飞时重启会把它们掐断（客户端收 rc=8 stream_truncated），
+	// ① 用法面先判（真跑才需要确认；`--dry-run` 不需要）—— 用法错必须**先于任何环境探测**：
+	//    ★ 2026-11-09 门禁实测：在飞保护原先排在确认校验之前，于是「有对话在飞」会把
+	//    「--confirm 给错 / 缺 --yes」这类用法错盖成 rc=8（blocked）⇒ 矩阵里那两条
+	//    `core/restart` 用例随「当时有没有 lane 在跑」时绿时红（同一份代码跑两遍两个结果）。
+	if !inv.dryRun {
+		// ② D3 确认档：`--confirm=<主机名>` 与 `--yes` **同时到**（`guard.go:22` 的档位定义 · §十二 P-014）。
+		if !inv.confirmGiven {
+			msg := fmt.Sprintf("`core restart` 是 D3 档（不可逆：停 + 起主控）——**缺确认 ⇒ 不执行**")
+			inv.setErr("usage", "confirm_required", msg)
+			guardMarkDecision(inv, guardDecisionApproval)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+			fmt.Fprintf(stderr, "要执行得给：--confirm=%s --yes\n", host)
+			fmt.Fprintf(stderr, "先看计划件：%s core restart --dry-run\n", progName)
+			fmt.Fprintf(stderr, "error.kind=usage · detail=confirm_required · retryable=false · remedy=fix_usage\n")
+			return exitUsage
+		}
+		if !devEditHostAccept(inv.confirm) {
+			msg := fmt.Sprintf("确认值不匹配目标（--confirm 给的是 %q，本机主机名是 %q）⇒ 不执行", inv.confirm, host)
+			inv.setErr("usage", "confirm_mismatch", msg)
+			guardMarkDecision(inv, guardDecisionBlock)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+			fmt.Fprintf(stderr, "`--confirm` 的值必须与目标**逐字相同**（§4.1 K7）—— 给错值一律拒绝，不许「当没给」\n")
+			return exitUsage
+		}
+		if !inv.yes {
+			// 三态：没带干跑旗标而只缺 `--yes` ⇒ **计划件 + rc=2**（fail-closed：从不提问，也不偷偷重启）。
+			coreRestartPlan(inv, stdout)
+			msg := fmt.Sprintf("`core restart` 是 D3 档 —— **缺 --yes ⇒ 不执行**")
+			inv.setErr("usage", "yes_required", msg)
+			guardMarkDecision(inv, guardDecisionApproval)
+			fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+			fmt.Fprintf(stderr, "确认档齐了才真跑：%s core restart --confirm=%s --yes\n", progName, host)
+			fmt.Fprintf(stderr, "error.kind=usage · detail=yes_required · retryable=false · remedy=fix_usage\n")
+			return exitUsage
+		}
+	}
+
+	// ③ 在飞保护（GAP-20261109-01）：有对话在飞时重启会把它们掐断（客户端收 rc=8 stream_truncated），
 	// 那一轮产出全部丢失。读不到读数**不算**「没人在飞」——如实提示但放行（fail-open），
 	// 读到 >0 则拒执。--dry-run 也走这段，所以不重启也能验。
 	if n, ok := activeChatTurns(); ok {
@@ -520,42 +557,11 @@ func cmdCoreRestart(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 在飞读数取不到（只读接口没起/超时）⇒ 无法判断是否有对话在跑，按放行处理\n", progName)
 	}
 
-	// ① `--dry-run`：计划件 · 零副作用 —— 三态里**唯一会返回 0** 的那一态（§九 M3 C4）。
+	// ④ `--dry-run`：计划件 · 零副作用 —— 三态里**唯一会返回 0** 的那一态（§九 M3 C4）。
 	if inv.dryRun {
 		coreRestartPlan(inv, stdout)
 		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态、未写审计）")
 		return exitOK
-	}
-
-	// ② D3 确认档：`--confirm=<主机名>` 与 `--yes` **同时到**（`guard.go:22` 的档位定义 · §十二 P-014）。
-	if !inv.confirmGiven {
-		msg := fmt.Sprintf("`core restart` 是 D3 档（不可逆：停 + 起主控）——**缺确认 ⇒ 不执行**")
-		inv.setErr("usage", "confirm_required", msg)
-		guardMarkDecision(inv, guardDecisionApproval)
-		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
-		fmt.Fprintf(stderr, "要执行得给：--confirm=%s --yes\n", host)
-		fmt.Fprintf(stderr, "先看计划件：%s core restart --dry-run\n", progName)
-		fmt.Fprintf(stderr, "error.kind=usage · detail=confirm_required · retryable=false · remedy=fix_usage\n")
-		return exitUsage
-	}
-	if !devEditHostAccept(inv.confirm) {
-		msg := fmt.Sprintf("确认值不匹配目标（--confirm 给的是 %q，本机主机名是 %q）⇒ 不执行", inv.confirm, host)
-		inv.setErr("usage", "confirm_mismatch", msg)
-		guardMarkDecision(inv, guardDecisionBlock)
-		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
-		fmt.Fprintf(stderr, "`--confirm` 的值必须与目标**逐字相同**（§4.1 K7）—— 给错值一律拒绝，不许「当没给」\n")
-		return exitUsage
-	}
-	if !inv.yes {
-		// 三态：没带干跑旗标而只缺 `--yes` ⇒ **计划件 + rc=2**（fail-closed：从不提问，也不偷偷重启）。
-		coreRestartPlan(inv, stdout)
-		msg := fmt.Sprintf("`core restart` 是 D3 档 —— **缺 --yes ⇒ 不执行**")
-		inv.setErr("usage", "yes_required", msg)
-		guardMarkDecision(inv, guardDecisionApproval)
-		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
-		fmt.Fprintf(stderr, "确认档齐了才真跑：%s core restart --confirm=%s --yes\n", progName, host)
-		fmt.Fprintf(stderr, "error.kind=usage · detail=yes_required · retryable=false · remedy=fix_usage\n")
-		return exitUsage
 	}
 
 	// ③ 真跑。先判分支：**本版只自动走定义一致那一支**（余下两支归换件入口 —— 不写第二份口径）。

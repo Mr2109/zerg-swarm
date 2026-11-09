@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 69
 	cmdGroupsFrozenGroups   = 179
-	cmdGroupsFrozenCommands = 371 // L24=T14：+4（memory ls / show / add / rm）
+	cmdGroupsFrozenCommands = 372 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）
 )
 
 // cmdGroup —— 一条功能组。
@@ -150,7 +150,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "fleet.log", Family: "fleet", Title: "日志与观测", Tier: "ro", Member: []string{"fleet logs"}},
 	{ID: "fleet.other", Family: "fleet", Title: "拓扑与投影", Tier: "D2", Member: []string{"fleet render", "fleet topology"}},
 	{ID: "fs.other", Family: "fs", Title: "读写与未纳管件", Tier: "D2", Member: []string{"fs unprotected", "fs read", "fs write"}},
-	{ID: "fs.ver", Family: "fs", Title: "校验与体检", Tier: "ro", Member: []string{"fs receipt"}},
+	{ID: "fs.ver", Family: "fs", Title: "校验与体检", Tier: "ro", Member: []string{"fs receipt", "fs inspect"}},
 	{ID: "fs.run", Family: "fs", Title: "执行与启动", Tier: "D3", Member: []string{"fs run"}},
 	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints", "gap view"}},
 	{ID: "gap.other", Family: "gap", Title: "录入 · 改档 · 导出 · 回填", Tier: "D2", Member: []string{"gap plan", "gap export-open", "gap set-state", "gap set-unit", "gap set-want", "gap note", "gap backfill-unit", "gap backfill-qid"}},

@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1004,
-    "literal_sites": 2115,
+    "literals": 1006,
+    "literal_sites": 2118,
     "non_literals": 18,
     "non_literal_sites": 108,
-    "sites_total": 2223
+    "sites_total": 2226
   },
   "literals": [
     {
@@ -699,6 +699,12 @@
       ]
     },
     {
+      "value": "bad_path",
+      "sites": [
+        "core/cmd/zerg/family_fs_tools.go:2044"
+      ]
+    },
+    {
       "value": "bad_payload",
       "sites": [
         "core/cmd/zerg/approval_key.go:422",
@@ -888,6 +894,13 @@
       "value": "bad_step",
       "sites": [
         "core/cmd/zerg/family_trace.go:133"
+      ]
+    },
+    {
+      "value": "bad_subcmd",
+      "sites": [
+        "core/cmd/zerg/family_fs_tools.go:2038",
+        "core/cmd/zerg/family_fs_tools.go:2062"
       ]
     },
     {

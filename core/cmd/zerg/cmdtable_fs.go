@@ -45,6 +45,15 @@ func cmdtable_fs() []*command {
 			fields:  []string{"path", "bytes", "kind"},
 			run:     cmdFSUnprotected,
 		},
+		{
+			path:    []string{"fs", "inspect"},
+			kind:    "FsInspect",
+			summary: "查看盘上事实（只读）：卷类型与容量 / 目录或文件的体积 / 单件权限与 sha256 —— 给「测量类」任务用，不开放任意 shell",
+			usage:   "zerg fs inspect <volume|size|file> <路径>",
+			arity:   "any",
+			args:    []string{"子命令（闭集 volume/size/file）", "路径（相对当前目录或绝对）"},
+			run:     cmdFSInspect,
+		},
 		// ---- GAP-20261017-10（P0 · 2026-10-17）：`fs` 族三条**正门** `read`/`write`/`run` -----------
 		// 动因（缺口正文逐字）：对话面要撤 `bash`/`read`/`write`/`edit`，而虫族 CLI **没有对应正门** ——
 		// `zerg run|exec|shell|sh` 四条全是未知命令（rc=2），`fs` 族只有 `unprotected` 一个动作

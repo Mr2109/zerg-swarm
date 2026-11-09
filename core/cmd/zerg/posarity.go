@@ -121,7 +121,10 @@ var posArityDecl = map[string]int{
 	// —— find ——
 	"find": 1,
 	// —— fs ——
-	"fs read": 1,
+	// `fs inspect` 收 **2** 枚位置参数（子命令 + 路径）：闭集 size/file/volume 由 handler 判，
+	// 这里只钉「必须有且只有两枚」—— 多给/少给都在闸上退 2，✗ 让 handler 先撞。
+	"fs inspect": 2,
+	"fs read":    1,
 	// —— gap ——
 	// `gap diff` 危险档（D2 · `--out` 写报告件）：handler 判 `len(inv.args) != 2`，
 	// decl 这一格让闸先判（多给第三枚 ⇒ 2 + 逐项点名，而不是让 handler 只说「要 2 枚」）。
