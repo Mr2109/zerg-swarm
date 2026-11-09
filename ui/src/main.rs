@@ -187,16 +187,19 @@ fn setup_fonts(ctx: &egui::Context) {
         }
     }
     // ★ 2026-11-09（用户报：UI 里 ⇒ ✗ ★ 显示成方框）：主字是 PingFang/STHeiti（CJK），
-    //   不含 Arrows(U+21D0+) / Dingbats(U+2700+) / Misc Symbols(U+2600+)；图标字体只覆盖 PUA，
-    //   于是这些符号退化成 tofu。⇒ 追加一个「符号」族到 Proportional 族**尾部**（不替换主字，
-    //   中文仍占第一位），走系统字体、不引入内嵌二进制。
-    //   实测存在的候选：/System/Library/Fonts/Apple Symbols.ttf（macOS，含 Dingbats+Misc Symbols）、
-    //   CJKSymbolsFallback.ttc、Symbol.ttf；Linux/Windows 各留一个备选。
+    //   不含 Arrows(U+21D0+) / Dingbats(U+2700+) / Misc Symbols(U+2600+)；图标字体只覆盖 PUA。
+    //   ★ 实测（fc-list :charset=<cp>）：`Apple Symbols.ttf` **没有** U+2717/U+21D2 —— 第一版选错，
+    //     用户重启后仍是方框。真正六个符号（✗ ⇒ ★ ● → ✔）全有的是
+    //     `/System/Library/Fonts/Supplemental/Arial Unicode.ttf`（23MB）⇒ 放第一顺位。
+    //   ★ 且要同时挂到 Proportional 与 Monospace 两族（正文/代码块都可能渲染这些符号）。
+    //   走系统字体、不内嵌二进制；找不到就静默跳过（✗ panic）。
     for path in [
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
         "/System/Library/Fonts/Apple Symbols.ttf",
         "/System/Library/Fonts/CJKSymbolsFallback.ttc",
         "/System/Library/Fonts/Symbol.ttf",
         "/usr/share/fonts/opentype/noto/NotoSansSymbols2-Regular.ttc",
+        "C:\\Windows\\Fonts\\arialuni.ttf",
         "C:\\Windows\\Fonts\\symbol.ttf",
     ] {
         if let Ok(bytes) = std::fs::read(path) {
@@ -204,11 +207,10 @@ fn setup_fonts(ctx: &egui::Context) {
                 "symbols".to_owned(),
                 std::sync::Arc::new(egui::FontData::from_owned(bytes)),
             );
-            let fam = fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default();
-            fam.push("symbols".to_owned());
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                let fam = fonts.families.entry(family).or_default();
+                fam.push("symbols".to_owned());
+            }
             break;
         }
     }
