@@ -366,6 +366,16 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 那一发推理一回来就立刻从 msgs 里剥掉（0 = 当前没有待送出的提示）。
 	forcedHintRound := 0
 
+	// ── GAP-20261109-10/12：正文闸与截断重跑的事实位 ──
+	// noTextStreak：连续「有工具调用但零正文」的轮数（任何一轮有正文即清零）。
+	// noTextNudged：本程已硬收口过一次（只一次，防死循环）。
+	// noToolsNext ：下一发**不带工具**（系统硬禁 —— 不是提示词里的一句请求）。
+	// truncRetried：零正文截断已补过一发「只交结论」。
+	noTextStreak := 0
+	noTextNudges := 0 // 已硬收口次数（上限 2：一次收口后仍空转就再来一次，✗ 无限）
+	noToolsNext := false
+	truncRetries := 0 // 已补轮次数（上限 2：补轮自己也可能被截断/报错）
+
 	// ★ 坏格式轮痕迹（2026-11-01 · 用户拍板）：模型吐坏格式（判「工具调用格式无效」）那一轮，
 	//   上下文里只会多出一条「格式无效」注入（坏输出本身从不入 msgs）。规则：下一轮一旦
 	//   真执行了工具调用，就把这些注入整段摘除，并把该轮 token 与轮次预算一并退还 ——
@@ -427,7 +437,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			deltaOnce = true
 			emit("delta", mustJSON(map[string]any{"type": deltaType, "text": text}))
 		}
-		result, err := d.callInfer(roundCtx, model, sysPrompt, reqMsgs, sink, d.Tools)
+		// 正文闸已判「跑偏」⇒ 这一发**真的不给工具**（d.Tools=nil 是循环里既有的"收尾轮不带工具"口径）。
+		toolsForRound := d.Tools
+		if noToolsNext {
+			toolsForRound = nil
+			noToolsNext = false // 只禁这一发
+		}
+		result, err := d.callInfer(roundCtx, model, sysPrompt, reqMsgs, sink, toolsForRound)
 		roundCtxErr := roundCtx.Err() // ★ 必须在 cancel() 之前取证：只有它 == DeadlineExceeded 才是「本层轮超时」
 		cancel()
 		if err != nil && isTimeout(err) {
@@ -530,6 +546,44 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			res.Reasoning = appendReasoning(res.Reasoning, result.Reasoning)
 		}
 		res.Usage.TotalTokens += result.TotalTokens
+
+		// ── GAP-20261109-10：正文闸（连续 K 轮只调工具不说话 ⇒ 硬收口）──
+		// 判的是「跑了很久却一句话没交付」，✗ 判「跑了多少轮」（轮次不设上限是有意的）。
+		// 与 final_answer_gate 互补：那道闸只在**终轮**判，空转根本走不到终轮。
+		if hasText := hasMeaningfulText(result.Content); !hasText && len(result.ToolCalls) > 0 {
+			noTextStreak++
+			if noTextStreak >= NoTextRoundLimit && noTextNudges < maxNoTextNudges {
+				noTextNudges++
+				noTextStreak = 0
+				noToolsNext = true
+				emit("loop_hint", mustJSON(map[string]any{"kind": "no_text_gate", "round": round, "limit": NoTextRoundLimit}))
+				msgs = append(msgs, noTextHintMsg())
+				continue
+			}
+		} else if hasText {
+			noTextStreak = 0
+		}
+
+		// ── GAP-20261109-12：finish_reason=length 且零正文 ⇒ 补一发「不许推理，只交结论」──
+		// 只补一次；补到就当场交付（否则交给后面既有的收尾路径照旧报 no_conclusion）。
+		// 条件里限定「本轮无工具调用」：截断在工具往返途中时不能把工具面掐掉（那会丢已完成的工作）。
+		if IsTruncatedFinish(result.Finish) && !hasMeaningfulText(result.Content) &&
+			len(result.ToolCalls) == 0 && truncRetries < maxTruncRetries {
+			truncRetries++
+			retryMsgs := append(append([]map[string]any(nil), msgs...), noReasoningHintMsg())
+			emit("loop_hint", mustJSON(map[string]any{"kind": "trunc_retry", "round": round}))
+			rctx := ctx
+			cancelRetry := func() {}
+			if cfg.RoundTimeout > 0 {
+				rctx, cancelRetry = context.WithTimeout(ctx, cfg.RoundTimeout)
+			}
+			if r2, e2 := d.callInfer(rctx, model, sysPrompt, retryMsgs, NoopDelta, nil); e2 == nil && hasMeaningfulText(r2.Content) {
+				res.Reasoning = appendReasoning(res.Reasoning, r2.Reasoning)
+				result = r2
+				deliver(result.Content, result.Finish)
+			}
+			cancelRetry()
+		}
 
 		// 无工具调用
 		if len(result.ToolCalls) == 0 {
