@@ -48,10 +48,15 @@ const (
 
 // subproc 单个模型的后端进程状态。
 type subproc struct {
-	proc    *exec.Cmd
-	port    int
-	model   string
-	entry   *registry.ModelEntry
+	proc  *exec.Cmd
+	port  int
+	model string
+	entry *registry.ModelEntry
+	// exited 引擎退出通道：spawn 后的**回收者** goroutine 独占 cmd.Wait()，结果投这里。
+	// nil = 本端没有本进程句柄（孵化路径）。★ 为什么必须有它：没人 Wait() 的子进程死后是
+	// 僵尸，而僵尸的 kill(pid,0) 仍然成功 ⇒ pidAlive 判「活着」⇒ 复用判定永远命中
+	// ⇒ `egg run` 回「已驻留」却不重起、对话 503（GAP-20261109-07 实机）。
+	exited  chan error
 	state   string // ready / loading / crashed / sleeping / idle_armed(空窗计时中) / draining
 	failCnt int    // 连续健康检查失败次数
 	// staleKills 判卡（重连）已用次数 —— 封顶 `max_stale_kills`（J5「有界」那一牙）。
@@ -627,6 +632,20 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 
 	pid := cmd.Process.Pid
 	log.Printf("[backend] 启动 %s: pid=%d, port=%d, model=%s", entry.Backend, pid, port, modelName)
+
+	// ★ 2026-11-09（GAP-20261109-07）：spawn 之后**必须有人 Wait()**。
+	//   没人回收 ⇒ 引擎一死就成僵尸，而僵尸的 kill(pid,0) 仍然成功 ⇒ pidAlive 判「活着」
+	//   ⇒ /load 的复用分支永远命中（「已驻留，直接复用」）⇒ egg run 不重起、对话 503。
+	//   这里起**唯一一个**回收者，独占 cmd.Wait()；stopSubproc 改等这条通道（✗ 不再二次 Wait）。
+	sp.exited = make(chan error, 1)
+	go func() {
+		werr := cmd.Wait()
+		select {
+		case sp.exited <- werr:
+		default:
+		}
+		m.onEngineExit(modelName, sp, pid, werr)
+	}()
 
 	// 等待健康检查通过
 	if err := m.waitForReady(sp); err != nil {
@@ -1347,10 +1366,17 @@ func (m *Manager) stopSubproc(sp *subproc) {
 		log.Printf("[backend] 信号 %v 发送失败: %v", plan.Signal, err)
 	}
 
-	done := make(chan error, 1)
-	go func() {
-		done <- sp.proc.Wait()
-	}()
+	// 回收者（spawn 后那个 goroutine）已独占 cmd.Wait()：有它就等它，✗ 再 Wait 一次会立刻回
+	// "wait: no child processes"（GAP-20261109-07）。
+	var done chan error
+	if sp.exited != nil {
+		done = sp.exited
+	} else {
+		done = make(chan error, 1)
+		go func() {
+			done <- sp.proc.Wait()
+		}()
+	}
 
 	select {
 	case err := <-done:
@@ -1362,11 +1388,38 @@ func (m *Manager) stopSubproc(sp *subproc) {
 	case <-time.After(plan.Grace):
 		log.Printf("[backend] 等待退出超时 (grace=%s)，发送 SIGKILL", plan.Grace)
 		sp.proc.Process.Kill()
-		sp.proc.Wait()
+		if sp.exited != nil {
+			<-sp.exited
+		} else {
+			sp.proc.Wait()
+		}
 	}
 
 	sp.proc = nil
 	sp.port = 0
+}
+
+// onEngineExit —— 引擎进程退出后的收尾（**只**由 spawn 后的回收者 goroutine 调用）。
+//
+// ★ 2026-11-09（GAP-20261109-07）这条方法的全部意义：让「进程死了」立刻反映到驻留表上。
+// 之前没人 Wait() ⇒ 僵尸留在进程表里 ⇒ pidAlive 判活 ⇒ /load 回「已驻留，直接复用」
+// ⇒ egg run 不重起、对话 503 直到人工改 egg-residency.json。
+// 现在：回收 ⇒ 进程表干净 ⇒ pid 不再活 ⇒ adoptLedgerResidentLocked 的 pidAlive 判死
+// ⇒ 下一次 /load 走真加载；/eggs 的 PIDAlive + 端口双证也会立刻报 stale。
+func (m *Manager) onEngineExit(modelName string, sp *subproc, pid int, err error) {
+	m.mu.Lock()
+	if cur, ok := m.procs[modelName]; ok && cur == sp {
+		delete(m.procs, modelName)
+	}
+	// 只把「本该活着」的态改判为 crashed；停机/收卵流程自己会把态写清楚（✗ 覆盖它们的结论）。
+	switch sp.state {
+	case StateReady, StateIdleArmed, StateLoading:
+		sp.state = StateCrashed
+	}
+	sp.proc = nil
+	sp.port = 0
+	m.mu.Unlock()
+	log.Printf("[backend] ⚠ 引擎进程已退出并回收（不再报 ready）: model=%s pid=%d err=%v", modelName, pid, err)
 }
 
 // 内部：健康检查（交替探测 /health 和 /v1/models）
