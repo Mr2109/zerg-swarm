@@ -522,6 +522,48 @@ func CompactRequest(ctx context.Context, gatewayURL, authToken, sessionID, model
 	return compactOnce(ctx, gatewayURL, authToken, sessionID, model, mergeMsgs)
 }
 
+// probeEngineNCtx 取引擎真实上下文窗口（llama-server 的 /props）。
+//
+// 取不到 ⇒ (0,false)：调用方沿用常数并标【预算未知】（✗ 拿默认值冒充真值）。
+func probeEngineNCtx(ctx context.Context, gatewayURL, authToken string) (int, bool) {
+	if strings.TrimSpace(gatewayURL) == "" {
+		return 0, false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, "GET", strings.TrimRight(gatewayURL, "/")+"/props", nil)
+	if err != nil {
+		return 0, false
+	}
+	if authToken != "" {
+		req.Header.Set("Authorization", "Bearer "+authToken)
+	}
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return 0, false
+	}
+	var props struct {
+		NCtx                      int `json:"n_ctx"`
+		DefaultGenerationSettings struct {
+			NCtx int `json:"n_ctx"`
+		} `json:"default_generation_settings"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&props); err != nil {
+		return 0, false
+	}
+	if props.DefaultGenerationSettings.NCtx > 0 {
+		return props.DefaultGenerationSettings.NCtx, true
+	}
+	if props.NCtx > 0 {
+		return props.NCtx, true
+	}
+	return 0, false
+}
+
 func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model string, chatMsgs []map[string]any) (string, error) {
 	// 按输入字符量给 max_tokens：合并调用输入短但内容长，写死 3000 会把尾巴切掉。
 	totalChars := 0
@@ -531,13 +573,34 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 		}
 	}
 	mt := totalChars / 2
-	// 下限 8000：思考型模型的 thinking token 也吃 max_tokens，实测 3000 会让合并调用
-	// 在写完之前就 length（于是摘要被打【截断】）。上限同值 ⇒ 等价于恒定 8000。
+	// 基准上限 8000：思考型模型的 thinking token 也吃 max_tokens，实测 3000 会让合并调用
+	// 在写完之前就 length（于是摘要被打【截断】）。
 	if mt < 8000 {
 		mt = 8000
 	}
 	if mt > 8000 {
 		mt = 8000
+	}
+
+	// ★ 2026-11-09（GAP-20261109-09 之后同一片现场 · GAP-20261109-03）：
+	//   上面的 8000 是**拍脑袋常数**，从不看引擎真实 n_ctx。实测连做四次大压缩
+	//   （每块 prompt 15k–24k tokens）之后引擎报 503。改为：
+	//     max_tokens = min(8000, n_ctx − 本次 prompt 估算 − 余量)
+	//   n_ctx 取不到 ⇒ 沿用 8000，并明确打一行「预算未知」（✗ 假装知道）。
+	if nCtx, ok := probeEngineNCtx(ctx, gatewayURL, authToken); ok {
+		promptEst := totalChars / 2 // 与输出侧同一套估算（中文≈1 字/token 的保守折算）
+		const reserve = 512         // 给 chat 模板 / 特殊 token 留余量
+		budget := nCtx - promptEst - reserve
+		if budget < 512 {
+			budget = 512 // 再小就没有摘要意义了；宁可短也别让引擎 400
+		}
+		if budget < mt {
+			log.Printf("[compact] 预算按引擎 n_ctx 收窄：n_ctx=%d prompt估算=%d ⇒ max_tokens %d → %d",
+				nCtx, promptEst, mt, budget)
+			mt = budget
+		}
+	} else {
+		log.Printf("[compact] ⚠ 预算未知：取不到引擎 n_ctx，沿用常数 max_tokens=%d（【预算未知】）", mt)
 	}
 	payload, _ := json.Marshal(map[string]any{
 		"model":       model,
