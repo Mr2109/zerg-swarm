@@ -186,6 +186,32 @@ fn setup_fonts(ctx: &egui::Context) {
             break;
         }
     }
+    // ★ 2026-11-09（用户报：UI 里 ⇒ ✗ ★ 显示成方框）：主字是 PingFang/STHeiti（CJK），
+    //   不含 Arrows(U+21D0+) / Dingbats(U+2700+) / Misc Symbols(U+2600+)；图标字体只覆盖 PUA，
+    //   于是这些符号退化成 tofu。⇒ 追加一个「符号」族到 Proportional 族**尾部**（不替换主字，
+    //   中文仍占第一位），走系统字体、不引入内嵌二进制。
+    //   实测存在的候选：/System/Library/Fonts/Apple Symbols.ttf（macOS，含 Dingbats+Misc Symbols）、
+    //   CJKSymbolsFallback.ttc、Symbol.ttf；Linux/Windows 各留一个备选。
+    for path in [
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "/System/Library/Fonts/CJKSymbolsFallback.ttc",
+        "/System/Library/Fonts/Symbol.ttf",
+        "/usr/share/fonts/opentype/noto/NotoSansSymbols2-Regular.ttc",
+        "C:\\Windows\\Fonts\\symbol.ttf",
+    ] {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "symbols".to_owned(),
+                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+            );
+            let fam = fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default();
+            fam.push("symbols".to_owned());
+            break;
+        }
+    }
     ctx.set_fonts(fonts);
     // v2.5.5 修复: 提高基础字号（14pt——Retina 上更清晰——默认 12pt 粗糙）
     // egui 0.36 API: global_style_mut（不是 set_style）
