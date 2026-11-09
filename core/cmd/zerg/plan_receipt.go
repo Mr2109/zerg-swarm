@@ -57,6 +57,8 @@ type planReceipt struct {
 	NotRun  []planReceiptStep `json:"not_run"`
 	// Running 不参与守恒（它不是第三段之外的新段，只是「此刻谁在跑」的一个标记）。
 	Running *planReceiptRunning `json:"running,omitempty"`
+	// Revision —— 这份回执属于哪一版（T5）：落盘路径也按它分文件，✗ 两版互相覆盖。
+	Revision string `json:"revision,omitempty"`
 }
 
 // planReceiptNew —— 起一份空回执（总步数在此定死 ⇒ 后续只能往三段里填，不能改 total）。
@@ -158,16 +160,29 @@ func planReceiptFileName(planID string) string {
 }
 
 // planReceiptPath —— 回执件位置（唯一取值口 · 写读两侧共用，✗ 各拼各的）。
-func planReceiptPath(planID string) string {
-	return filepath.Join(stateDirOf(), "plan-receipts", planReceiptFileName(planID))
+//
+// ★ 2026-11-09 T5 端到端验收实证：回执原来只按 `plan_id` 命名 ⇒ `flow append` 长出 r2 后，
+// r2 读到的是 r1 的回执，步数/步集对不上 ⇒ 续跑被拒（真跑读数见 flow-e2e）。
+// 版本位进键：r2 用 `<plan_id>.r2.json`，与 r1 互不覆盖；老件（无 revision）仍是 `<plan_id>.json`。
+func planReceiptPath(planID, revision string) string {
+	return filepath.Join(stateDirOf(), "plan-receipts", planReceiptPathBase(planID, revision))
+}
+
+// planReceiptPathBase —— 只出**文件名**（save 侧要 dir + name 两段，✗ 再拼一次目录）。
+func planReceiptPathBase(planID, revision string) string {
+	name := planReceiptFileName(planID)
+	if r := strings.TrimSpace(revision); r != "" {
+		name = strings.TrimSuffix(name, ".json") + "." + r + ".json"
+	}
+	return name
 }
 
 // planReceiptLoad —— 读回执（T2 续跑的唯一输入口）。
 //
 // 件不存在 ⇒ (nil, nil)（首跑，不是错误）；件坏了 ⇒ 交错误（fail-closed：
 // 回执读不出来就**不许**把「没有进度」当成「全部重跑」，那是拿幂等性赌博）。
-func planReceiptLoad(planID string) (*planReceipt, error) {
-	p := planReceiptPath(planID)
+func planReceiptLoad(planID, revision string) (*planReceipt, error) {
+	p := planReceiptPath(planID, revision)
 	b, err := os.ReadFile(p)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -187,8 +202,8 @@ func planReceiptLoad(planID string) (*planReceipt, error) {
 // 续跑只认这一个事实：有没跑完的步 ⇒ 允许再跑一次（记 kind=resume）；
 // 全 done ⇒ 视为已收口，同键再跑按「已消费」拒（防重放）。
 // 读不出来 / 没有回执 ⇒ false（不许把「未知」当「可续」）。
-func planReceiptResumable(planID string) bool {
-	r, err := planReceiptLoad(planID)
+func planReceiptResumable(planID, revision string) bool {
+	r, err := planReceiptLoad(planID, revision)
 	if err != nil || r == nil {
 		return false
 	}
@@ -200,8 +215,8 @@ func planReceiptResumable(planID string) bool {
 // 和 planReceiptLock 的区别：那把锁只护「落盘这一步」（毫秒级），挡不住两路同时执行；
 // 这把锁覆盖整个执行期，且**非阻塞** —— 抢不到就当场拒并点名，✗ 排队（排队会让第二路
 // 在别人跑完之后才动手，等于偷跑一次）。
-func planReceiptRunLock(planID string) (*os.File, error) {
-	path := planReceiptPath(planID) + ".run"
+func planReceiptRunLock(planID, revision string) (*os.File, error) {
+	path := planReceiptPath(planID, revision) + ".run"
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -295,8 +310,9 @@ func planReceiptLock(recPath string) (*os.File, error) {
 // 为什么这样起：`planReceiptSave` 要求守恒（三段之和 == total）。若按旧法「只写跑完的」，
 // 中途落盘必然不守恒 ⇒ 只能等收尾一次性写。把未跑的步先记成 not_run，守恒从第一秒就成立，
 // 于是每推进一步都能安全落盘 —— 崩溃后读到的就是真实进度（2026-11-09 T1）。
-func planReceiptNewProgress(planID string, ids []string) (*planReceipt, error) {
+func planReceiptNewProgress(planID, revision string, ids []string) (*planReceipt, error) {
 	r := planReceiptNew(planID, len(ids))
+	r.Revision = strings.TrimSpace(revision)
 	for _, id := range ids {
 		if err := planReceiptAdd(r, planReceiptNotRun, id, ""); err != nil {
 			return nil, err
@@ -363,7 +379,7 @@ func planReceiptSave(r *planReceipt) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, planReceiptFileName(r.PlanID))
+	path := filepath.Join(dir, planReceiptPathBase(r.PlanID, r.Revision))
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return "", err

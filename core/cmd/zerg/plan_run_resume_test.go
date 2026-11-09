@@ -133,7 +133,7 @@ func TestPlanRunResume_RunLockRejectsSecondLane(t *testing.T) {
 	f := planRunMakeFixture(t)
 	cmds := t2CmdsOf(t, f.planPath)
 
-	lock, err := planReceiptRunLock(f.planID)
+	lock, err := planReceiptRunLock(f.planID, "")
 	if err != nil {
 		t.Fatalf("抢锁失败：%v", err)
 	}

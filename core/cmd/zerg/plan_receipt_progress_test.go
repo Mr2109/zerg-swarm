@@ -46,7 +46,7 @@ func TestPlanReceiptProgress_SavesEachStep(t *testing.T) {
 	t1StateDir(t)
 	const pid = "PLAN-t1progress0001"
 
-	r, err := planReceiptNewProgress(pid, []string{"s1", "s2", "s3"})
+	r, err := planReceiptNewProgress(pid, "", []string{"s1", "s2", "s3"})
 	if err != nil {
 		t.Fatalf("起过程账失败：%v", err)
 	}
@@ -92,7 +92,7 @@ func TestPlanReceiptProgress_ConserveAtEverySave(t *testing.T) {
 	t1StateDir(t)
 	const pid = "PLAN-t1conserve0001"
 
-	r, err := planReceiptNewProgress(pid, []string{"a", "b", "c", "d"})
+	r, err := planReceiptNewProgress(pid, "", []string{"a", "b", "c", "d"})
 	if err != nil {
 		t.Fatalf("起过程账失败：%v", err)
 	}
@@ -140,7 +140,7 @@ func TestPlanReceiptProgress_LegacyReceiptStillReads(t *testing.T) {
 
 // ④ 凭空推进被拒：不在回执里的步 ⇒ 报错（✗ 静默新增一条）。
 func TestPlanReceiptMark_RejectsUnknownStep(t *testing.T) {
-	r, err := planReceiptNewProgress("PLAN-t1reject0001", []string{"s1"})
+	r, err := planReceiptNewProgress("PLAN-t1reject0001", "", []string{"s1"})
 	if err != nil {
 		t.Fatalf("起过程账失败：%v", err)
 	}

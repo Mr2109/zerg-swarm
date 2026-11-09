@@ -356,7 +356,7 @@ func TestPlanRunDryRunZeroSideEffects(t *testing.T) {
 		t.Fatal("干跑改了盘上的件（批件 / 计划件字节变了）")
 	}
 	for _, key := range []string{
-		"① 机检：十一条全过",
+		"① 机检：" + planCheckCountText(len(planCheckRules)) + "条全过",
 		"② 验签：过",
 		"③ 陈旧：1 件全相符",
 		"④ 消费：账上未见此 plan",
@@ -620,7 +620,7 @@ func TestPlanRunProducedPlanDryRunFourGates(t *testing.T) {
 	if rc != exitOK {
 		t.Fatalf("干跑 rc=%d（要 0）：%s%s", rc, so.String(), se.String())
 	}
-	for _, w := range []string{"① 机检：十一条全过", "② 验签：过", "③ 陈旧：1 件全相符", "④ 消费：账上未见"} {
+	for _, w := range []string{"① 机检：" + planCheckCountText(len(planCheckRules)) + "条全过", "② 验签：过", "③ 陈旧：1 件全相符", "④ 消费：账上未见"} {
 		if !strings.Contains(so.String(), w) {
 			t.Fatalf("四门读数缺 %q：\n%s", w, so.String())
 		}

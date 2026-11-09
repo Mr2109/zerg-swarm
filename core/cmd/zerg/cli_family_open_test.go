@@ -294,7 +294,13 @@ func TestHelpPrereq_EveryFamilyHasFirstScreenLine(t *testing.T) {
 		picks[fams[int(seed%uint32(len(fams)))]] = true
 	}
 	for f := range picks {
-		if page := familyHelpPageForTest(t, f); !strings.Contains(page, "\n前置：") {
+		page := familyHelpPageForTest(t, f)
+		// 与 ① 同口径：族名同时是主题名时 `help <名>` 出的是**主题页**（正文在前、动作在后），
+		// 那不是族页、按设计没有「前置：」行 ⇒ 跳过（① 已把全部真族页逐族核过）。
+		if !strings.HasPrefix(page, "zerg "+f+" —— 族级用法") {
+			continue
+		}
+		if !strings.Contains(page, "\n前置：") {
 			t.Errorf("抽中的族 `%s` 首屏没有「前置：」行：%q", f, page)
 		}
 	}

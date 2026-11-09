@@ -15569,6 +15569,33 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "arity=none ⇒ 不收位置参数 · 2 · 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "flow/append#缺stepfile",
+   "command": "flow append",
+   "argv": [
+    "flow",
+    "append",
+    "/tmp/no-such-plan.json",
+    "--yes"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "缺 `--step-file` ⇒ 2（用法错先于读件）· 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "flow/append#缺yes",
+   "command": "flow append",
+   "argv": [
+    "flow",
+    "append",
+    "/tmp/no-such-plan.json",
+    "--step-file",
+    "/tmp/no-such-steps.json"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "D2 写面缺 `--yes` ⇒ 2（fail-closed · 零副作用）· stdout 零字节"
   }
  ],
  "tiers": {

@@ -1014,6 +1014,7 @@ func init() {
 	commands = append(commands, cmdtable_api()...)
 	commands = append(commands, cmdtable_agent()...)
 	commands = append(commands, cmdtable_task()...)
+	commands = append(commands, cmdtable_flow()...)
 	commands = append(commands, cmdtable_model()...)
 	commands = append(commands, cmdtable_gate()...)
 	commands = append(commands, cmdtable_watch()...)
@@ -2324,7 +2325,9 @@ func valueFlagName(a string) string {
 		// 且门73 面④ 会把「只被实现件读、未登记」的新旗标判红（棘轮新增即红）。
 		// GAP-20261103-01：`patch build` 的四个取值旗标（未登记 ⇒ 退 2「未知旗标」）。
 		"--format", "--file", "--anchor-file", "--new-file", "--out", "--anchor-text", "--new-text",
-		"--where", "--offset", "--max-lines":
+		"--where", "--offset", "--max-lines",
+		// flow 族（T5）：追加的输入件与追加缘由。
+		"--step-file", "--note":
 		return a
 	}
 	// 自开发面旗标（批 E · T-57 起）：一族共用一张名字表 —— 值照收，语义在各自命令里判。

@@ -152,7 +152,8 @@ func TestHFIndexUsageGates(t *testing.T) {
 	// 6890 = 新族 `signer` 补上说明行后重冻（2026-11-06 —— 语料变了要重冻，口径未动）。
 	// 6970 = 2026-11-06 T46 在脚后加**一行** `--find` 指路（+80 字节 / +1 行）—— 这一趟是**故意的口径改动**
 	//   （缺口：`--find` 好用但首屏不提 ⇒ 新人发现不了）；照实记一笔，不是语料漂。
-	// 7100 = 新族 `memory` 补上说明行后重冻（2026-11-07 · 语料变了要重冻，口径未动）。
+	// 7219 = 新族 `flow` 补上说明行后重冻（2026-11-09 · 语料变了要重冻，口径未动）。
+	// 7100 → 7219：索引面多一行族说明（`flow`）+ 行首对齐 ⇒ 输出长 119 字节。
 	rc, out, _ := hfIndexRun(&invocation{})
 	if rc != exitOK {
 		t.Fatalf("正控 rc=%d（want 0）", rc)
@@ -160,8 +161,8 @@ func TestHFIndexUsageGates(t *testing.T) {
 	if got := strings.Count(out, "\n"); got != hfIndexLineCount(mustHFIndexRows()) {
 		t.Fatalf("正控行数 %d（want %d）", got, hfIndexLineCount(mustHFIndexRows()))
 	}
-	if len(out) != 7100 {
-		t.Fatalf("正控字节 %d（want 7100 —— 语料变了要重冻；要动索引面输出必须同时改本条与上面那行注释）", len(out))
+	if len(out) != 7219 {
+		t.Fatalf("正控字节 %d（want 7219 —— 语料变了要重冻；要动索引面输出必须同时改本条与上面那行注释）", len(out))
 	}
 }
 

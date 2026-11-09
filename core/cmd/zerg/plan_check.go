@@ -37,7 +37,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -86,6 +88,7 @@ var planCheckRules = []planCheckRule{
 	{16, "needs 只指向更小的步（✗ 自指 / ✗ 成环）"},
 	{17, "kind ∈ 闭集（V1 只收 cli）"},
 	{18, "产物声明可验（sha256 / 谓词）且路径不是系统生成物"},
+	{19, "追加只增不改：父件 hash 对得上，老步逐字不变"},
 }
 
 // planCheckMarks —— ①…⑳（只用于帮助正文的逐项编号；超过 20 条退回阿拉伯数字）。
@@ -169,16 +172,16 @@ type planCheckStep struct {
 	Why           string          `json:"why"`
 
 	// —— 以下为 T3 新增（提案者填）——
-	Outputs     map[string]planCheckOutput `json:"outputs"`
-	Needs       []int                      `json:"needs"`
-	Kind        string                     `json:"kind"`
-	Idempotent  *bool                      `json:"idempotent"`
-	Retries     *int                       `json:"retries"`
-	TimeoutSecs *int                       `json:"timeout_secs"`
+	Outputs     map[string]planCheckOutput `json:"outputs,omitempty"`
+	Needs       []int                      `json:"needs,omitempty"`
+	Kind        string                     `json:"kind,omitempty"`
+	Idempotent  *bool                      `json:"idempotent,omitempty"`
+	Retries     *int                       `json:"retries,omitempty"`
+	TimeoutSecs *int                       `json:"timeout_secs,omitempty"`
 
 	// —— 以下为 T3 新增（**系统侧注入** · ✗ 提案者填 · 由 amend/执行侧写入）——
-	ExpectSHA256   string `json:"expect_sha256"`
-	EvidenceSource string `json:"evidence_source"`
+	ExpectSHA256   string `json:"expect_sha256,omitempty"`
+	EvidenceSource string `json:"evidence_source,omitempty"`
 }
 
 // planCheckOutput —— 一格产物声明（flow v0.6 §D3+）。
@@ -187,7 +190,7 @@ type planCheckStep struct {
 // （exitcode-namespaces.json / check_exit_codes.go），产物内容谓词再叫它必撞语义。
 type planCheckOutput struct {
 	Path         string `json:"path"`
-	ExpectSHA256 string `json:"expect_sha256"`
+	ExpectSHA256 string `json:"expect_sha256,omitempty"`
 	TextContains string `json:"text_contains"`
 	MinBytes     *int   `json:"min_bytes"`
 }
@@ -197,7 +200,16 @@ type planCheckDoc struct {
 	Steps  []planCheckStep `json:"steps"`
 	// 计划级系统侧注入两格（T3）：总步数与签名版本；✗ 提案者填。
 	Total       *int   `json:"total"`
-	SigRevision string `json:"sig_revision"`
+	SigRevision string `json:"sig_revision,omitempty"`
+	// 追加链四格（T5）：本件是 r(N)，父件是 r(N-1)。
+	//   Revision      —— 本件版本（r1 / r2 …）
+	//   ParentPlan    —— 父件路径（只增不改的比对对象）
+	//   ParentDigest  —— 父件整件 sha256（64 位小写 hex）
+	//   RevisionNote  —— 这次追加为什么（人读 · 可空）
+	Revision     string `json:"revision,omitempty"`
+	ParentPlan   string `json:"parent_plan,omitempty"`
+	ParentDigest string `json:"parent_digest,omitempty"`
+	RevisionNote string `json:"revision_note,omitempty"`
 }
 
 // planCheckLoad —— 读件：三种形状归一到一个 `planCheckDoc`。
@@ -219,13 +231,22 @@ func planCheckLoad(b []byte) (planCheckDoc, error) {
 		Items  []planCheckDoc  `json:"items"`
 		// 计划级两格（T3）：✗ 在这里丢掉 —— 丢了上面那两条判据就永远看不到它们。
 		Total       *int   `json:"total"`
-		SigRevision string `json:"sig_revision"`
+		SigRevision string `json:"sig_revision,omitempty"`
+		// 追加链四格（T5）：同样必须在这里透传。
+		Revision     string `json:"revision,omitempty"`
+		ParentPlan   string `json:"parent_plan,omitempty"`
+		ParentDigest string `json:"parent_digest,omitempty"`
+		RevisionNote string `json:"revision_note,omitempty"`
 	}
 	if err := json.Unmarshal([]byte(trim), &raw); err != nil {
 		return planCheckDoc{}, err
 	}
 	if len(raw.Steps) > 0 || strings.TrimSpace(raw.PlanID) != "" {
-		return planCheckDoc{PlanID: raw.PlanID, Steps: raw.Steps, Total: raw.Total, SigRevision: raw.SigRevision}, nil
+		return planCheckDoc{
+			PlanID: raw.PlanID, Steps: raw.Steps, Total: raw.Total, SigRevision: raw.SigRevision,
+			Revision: raw.Revision, ParentPlan: raw.ParentPlan, ParentDigest: raw.ParentDigest,
+			RevisionNote: raw.RevisionNote,
+		}, nil
 	}
 	if len(raw.Items) > 0 {
 		return raw.Items[0], nil
@@ -858,6 +879,20 @@ func planCheckOutputRefMissing(checkCmd string, outs map[string]planCheckOutput)
 	return "（未命名产物）"
 }
 
+// planSHA256Of —— 整件 sha256（小写 hex · 与 plan_digest 的形态一致）。
+func planSHA256Of(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// planSameStepJSON —— 两步是否**逐字相同**（序列化后比字节；结构体字段序固定 ⇒ 稳定）。
+// ⑲ 用它比父件老步：比较的是「作者写下的内容」，✗ 语义等价。
+func planSameStepJSON(a, b planCheckStep) bool {
+	x, e1 := json.Marshal(a)
+	y, e2 := json.Marshal(b)
+	return e1 == nil && e2 == nil && string(x) == string(y)
+}
+
 // planSHA256Hex —— 是不是 64 位小写十六进制（sha256 的唯一合法形态；大写也不收，避免两套写法）。
 func planSHA256Hex(s string) bool {
 	s = strings.TrimSpace(s)
@@ -1182,6 +1217,52 @@ func planCheckFindings(doc planCheckDoc, roots map[string]bool) []planFinding {
 		}
 	}
 
+	// ⑲ 追加只增不改（T5）：带父件的本件必须 ——
+	//    a) 父件路径与 64 位 sha256 都给；b) 父件现值 hash == 声明（父件被改过就红）；
+	//    c) 父件的每一步在本件里**逐字不变**（同位置、同内容）。
+	//    这条是「计划可以长出来」的牙 —— 没有它，追加就能悄悄改掉已签过的步。
+	pp := strings.TrimSpace(doc.ParentPlan)
+	pd := strings.TrimSpace(doc.ParentDigest)
+	if pp != "" || pd != "" {
+		switch {
+		case pp == "":
+			add(19, 0, "parent_plan", "给了 parent_digest 就也要给 parent_plan", "（缺）",
+				"只有摘要没有父件路径 ⇒ 无从比对「只增不改」")
+		case pd == "":
+			add(19, 0, "parent_digest", "给了 parent_plan 就也要给 parent_digest", "（缺）",
+				"没有父件摘要 ⇒ 父件被换掉也看不出来")
+		case !planSHA256Hex(pd):
+			add(19, 0, "parent_digest", "64 位小写十六进制", pd, "摘要形态不对 ⇒ 永远对不上")
+		default:
+			b, err := os.ReadFile(pp)
+			if err != nil {
+				add(19, 0, "parent_plan", "父件读得出来", pp,
+					"父件读不出来（"+err.Error()+"）⇒ 无法证明只增不改")
+			} else if got := planSHA256Of(b); got != pd {
+				add(19, 0, "parent_digest", "与父件现值一致", planLedgerSHA16(pd)+"…",
+					"父件现值是 "+planLedgerSHA16(got)+"… ⇒ 父件被改过（或摘要写错），追加链断开")
+			} else {
+				pdoc, perr := planCheckLoad(b)
+				switch {
+				case perr != nil:
+					add(19, 0, "parent_plan", "父件是合法意图件", pp, "父件读不成意图件："+perr.Error())
+				case len(pdoc.Steps) > len(doc.Steps):
+					add(19, 0, "parent_plan", "父件步数 ≤ 本件步数",
+						fmt.Sprintf("父 %d 步 / 本 %d 步", len(pdoc.Steps), len(doc.Steps)),
+						"本件比父件还短 ⇒ 那不是追加，是把步删了")
+				default:
+					for i := range pdoc.Steps {
+						if !planSameStepJSON(pdoc.Steps[i], doc.Steps[i]) {
+							add(19, i+1, fmt.Sprintf("steps[%d]", i+1), "与父件逐字相同", "被改过",
+								"第 "+strconv.Itoa(i+1)+" 步与父件不一致 ⇒ 追加只许在末尾加步，✗ 改老步")
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Rule != out[j].Rule {
 			return out[i].Rule < out[j].Rule
@@ -1272,14 +1353,14 @@ func cmdPlanCheck(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, f.line())
 		}
 		if len(findings) == 0 {
-			fmt.Fprintln(stdout, "结论：十三条检查全过（0 处判红）")
+			fmt.Fprintf(stdout, "结论：%s条检查全过（0 处判红）\n", planCheckCountText(len(planCheckRules)))
 		} else {
 			fmt.Fprintf(stdout, "结论：%d 处判红（逐条点名步号与字段 —— 照着改即可）\n", len(findings))
 		}
 	}
 	if rc != exitOK {
 		inv.setErr("usage", "precheck_rejected",
-			fmt.Sprintf("十三条检查 %d 处判红（首处：%s）", len(findings), findings[0].line()))
+			fmt.Sprintf("%s条检查 %d 处判红（首处：%s）", planCheckCountText(len(planCheckRules)), len(findings), findings[0].line()))
 	}
 	return rc
 }

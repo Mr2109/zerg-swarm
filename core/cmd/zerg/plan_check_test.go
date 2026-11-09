@@ -226,8 +226,8 @@ func TestPlanCheckPositiveSample(t *testing.T) {
 	if rc != exitOK {
 		t.Fatalf("正样本 rc = %d（要 0）· stdout=%s · stderr=%s", rc, out.String(), errb.String())
 	}
-	if !strings.Contains(out.String(), "十三条检查全过") {
-		t.Errorf("正样本结论行没写「十一条检查全过」：%s", out.String())
+	if !strings.Contains(out.String(), planCheckCountText(len(planCheckRules))+"条检查全过") {
+		t.Errorf("正样本结论行没写「%s条检查全过」：%s", planCheckCountText(len(planCheckRules)), out.String())
 	}
 }
 

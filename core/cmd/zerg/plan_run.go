@@ -9,7 +9,7 @@ package main
 //
 // 治法（本件只做**编排**，判据一件不重写 —— 全部调现成函数；括号里是那条判据的出处）：
 //
-//	① 机检  planCheckLoad ＋ planCheckFindings（plan_check.go）—— 十一条任一判红 ⇒ rc=2，一步不跑；
+//	① 机检  planCheckLoad ＋ planCheckFindings（plan_check.go）—— 十九条任一判红 ⇒ rc=2，一步不跑；
 //	② 验签  approvalVerifyPlan（family_approval.go）—— 不过 ⇒ rc=2；
 //	③ 陈旧  planStaleCheck（plan_stale.go）—— 任一件已变 / 已不存在 ⇒ rc=2，一步不跑，**账一格不动**；
 //	④ 消费  planLedgerConsume（plan_ledger.go）—— already=true ⇒ rc=2「此计划已消费」；
@@ -96,6 +96,9 @@ type planRunDoc struct {
 	PlanID string        `json:"plan_id"`
 	Steps  []planRunStep `json:"steps"`
 	Items  []planRunDoc  `json:"items"`
+	// 版本位（T5）：消费账的键是 (plan_id, revision) —— 没有它，r1 与 r2 会互相顶替。
+	Revision    string `json:"revision"`
+	SigRevision string `json:"sig_revision"`
 }
 
 // planRunLoad —— 与 plan_check.go 同一套件形归一（包封取 items[0]；裸数组无 plan_id）。
@@ -386,7 +389,7 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 		execFn = planRunExecShell
 	}
 
-	// ① 机检：调 plan_check.go 的现成判据（✗ 在本件重写十一条）。
+	// ① 机检：调 plan_check.go 的现成判据（✗ 在本件重写十九条）。
 	raw, err := os.ReadFile(planPath)
 	if err != nil {
 		return planRunReject(stderr, "① 机检", fmt.Errorf("意图件 %q 读不出来：%v", planPath, err))
@@ -399,7 +402,7 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 		for _, f := range findings {
 			fmt.Fprintf(stderr, "  %s\n", f.line())
 		}
-		return planRunReject(stderr, "① 机检", fmt.Errorf("十一条检查 %d 处判红（首处：%s）", len(findings), findings[0].line()))
+		return planRunReject(stderr, "① 机检", fmt.Errorf("%s条检查 %d 处判红（首处：%s）", planCheckCountText(len(planCheckRules)), len(findings), findings[0].line()))
 	}
 	doc, err := planRunLoad(raw)
 	if err != nil {
@@ -426,8 +429,8 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	if fpr == "" {
 		fpr = "—"
 	}
-	fmt.Fprintf(stdout, "① 机检：十一条全过（0 处判红）\n② 验签：过（批者 %s · fpr %s · sig_sha %s）\n",
-		approver, fpr, planLedgerSHA16(sigSHA))
+	fmt.Fprintf(stdout, "① 机检：%s条全过（0 处判红）\n② 验签：过（批者 %s · fpr %s · sig_sha %s）\n",
+		planCheckCountText(len(planCheckRules)), approver, fpr, planLedgerSHA16(sigSHA))
 
 	// ③ 陈旧：逐件现算 sha256 —— 先判件还对不对，**再**谈账。不过 ⇒ 一步不跑，且账上一个字节都不写
 	// （✗ 让一次陈旧吃掉那枚批：件修好就该还能跑）。
@@ -445,8 +448,13 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	//
 	// ★ T5a：键是 (plan_id, revision)；同键已消费时，只有「回执未收口」（还有 not_run/partial）
 	// 才允许按 kind=resume 再记一行 —— 全 done 之后再跑就是重放，拒。
-	revision := "" // 计划件的版本位由 T5 引入；今天一律空 = 唯一版本（键退化成 plan_id，行为不变）
-	resumable := planReceiptResumable(planID)
+	// 版本位（T5）：优先取签名绑定的那一版（防件自吹），其次件自报的 revision；
+	// 两者都没有 ⇒ 空 = 唯一版本（老件行为不变，键退化成 plan_id）。
+	revision := strings.TrimSpace(doc.SigRevision)
+	if revision == "" {
+		revision = strings.TrimSpace(doc.Revision)
+	}
+	resumable := planReceiptResumable(planID, revision)
 	if opts.DryRun {
 		seen, err := planRunLedgerSeen(planID)
 		if err != nil {
@@ -494,13 +502,13 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	}
 
 	// 执行级锁：同一 plan 同时只许一路真跑（回执锁只护落盘，挡不住两路同时执行）。
-	runLock, lerr := planReceiptRunLock(planID)
+	runLock, lerr := planReceiptRunLock(planID, revision)
 	if lerr != nil {
 		return planRunReject(stderr, "⑤ 执行", lerr)
 	}
 	defer planLedgerUnlock(runLock)
 
-	prevRcpt, perr := planReceiptLoad(planID)
+	prevRcpt, perr := planReceiptLoad(planID, revision)
 	if perr != nil {
 		// 回执读不出来 ⇒ ✗ 当成「没跑过」（那会把已执行过的步再跑一遍）。
 		return planRunReject(stderr, "⑤ 执行", fmt.Errorf("过程账读不出来：%v", perr))
@@ -529,7 +537,7 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 			len(rcpt.Done), len(rcpt.Partial), len(rcpt.NotRun))
 	} else {
 		var rerr error
-		rcpt, rerr = planReceiptNewProgress(planID, ids)
+		rcpt, rerr = planReceiptNewProgress(planID, revision, ids)
 		if rerr != nil {
 			return planRunReject(stderr, "⑤ 执行", rerr)
 		}
