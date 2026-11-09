@@ -210,6 +210,11 @@ type planCheckDoc struct {
 	ParentPlan   string `json:"parent_plan,omitempty"`
 	ParentDigest string `json:"parent_digest,omitempty"`
 	RevisionNote string `json:"revision_note,omitempty"`
+	// 审查三格（T6b）：require_review 在**已签件**里 ⇒ 删掉审查件也绕不过。
+	RequireReview   bool   `json:"require_review,omitempty"`
+	ProposerSession string `json:"proposer_session,omitempty"`
+	ProposerModel   string `json:"proposer_model,omitempty"`
+	ProposerMachine string `json:"proposer_machine,omitempty"`
 }
 
 // planCheckLoad —— 读件：三种形状归一到一个 `planCheckDoc`。

@@ -15596,6 +15596,30 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "D2 写面缺 `--yes` ⇒ 2（fail-closed · 零副作用）· stdout 零字节"
+  },
+  {
+   "id": "flow/review-input#缺件",
+   "command": "flow review-input",
+   "argv": [
+    "flow",
+    "review-input"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "arity=exact(1) ⇒ 不给计划件 · 2 · 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "flow/review-input#多余位置参数",
+   "command": "flow review-input",
+   "argv": [
+    "flow",
+    "review-input",
+    "/tmp/a.json",
+    "extra"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "arity=exact(1) ⇒ 不收多余位置参数 · 2 · 执行前判 · stdout 零字节"
   }
  ],
  "tiers": {

@@ -24,5 +24,16 @@ func cmdtable_flow() []*command {
 			opened: true,
 			run:    cmdFlowAppend,
 		},
+		{
+			path:    []string{"flow", "review-input"},
+			kind:    "FlowReviewInput",
+			summary: "生成异体审查的喂料件：系统现算产物 sha256、照抄回执、原样附机检判词（只读 · 不含提案者自述）",
+			usage:   flowReviewInputUsage,
+			arity:   arityAny,
+			args:    []string{"计划件"},
+			fields:  []string{"path", "plan_id", "revision", "bytes", "sha256"},
+			opened:  true,
+			run:     cmdFlowReviewInput,
+		},
 	}
 }

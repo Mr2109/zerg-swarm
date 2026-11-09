@@ -56,8 +56,8 @@ const (
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
 	cmdGroupsFrozenFamilies = 70
-	cmdGroupsFrozenGroups   = 180
-	cmdGroupsFrozenCommands = 374 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）
+	cmdGroupsFrozenGroups   = 181
+	cmdGroupsFrozenCommands = 375 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）
 )
 
 // cmdGroup —— 一条功能组。
@@ -201,6 +201,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "plan.ver", Family: "plan", Title: "意图件校验", Tier: "ro", Member: []string{"plan check"}},
 	{ID: "plan.run", Family: "plan", Title: "执行已批计划", Tier: "D2", Member: []string{"plan run"}},
 	{ID: "flow.mut", Family: "flow", Title: "计划链追加", Tier: "D2", Member: []string{"flow append"}},
+	{ID: "flow.obs", Family: "flow", Title: "计划链只读面", Tier: "ro", Member: []string{"flow review-input"}},
 	{ID: "plugin.obs", Family: "plugin", Title: "查看与列举", Tier: "ro", Member: []string{"plugin ls"}},
 	{ID: "port.obs", Family: "port", Title: "查看与列举", Tier: "ro", Member: []string{"port ls"}},
 	{ID: "propose.obs", Family: "propose", Title: "查看与列举", Tier: "ro", Member: []string{"propose ls"}},

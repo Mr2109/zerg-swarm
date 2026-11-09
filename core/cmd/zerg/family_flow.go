@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -235,4 +236,257 @@ func flowRevisionPath(parentPath, rev string) string {
 		base = "plan"
 	}
 	return filepath.Join(dir, base+"."+rev+".json")
+}
+
+// ── T6a：异体审查的**喂料件**（系统侧现算 · 只陈述事实）────────────────────────────
+//
+// 为什么必须先有这一件（v0.5 §S2 原则）：审查者拿到的若是提案者的自述（"我做完了、符合计划"），
+// 它只会顺着点头。喂料件只写**盘上现在是什么**：声明是什么、现算是什么、回执记了什么、
+// 机检判了哪几条 —— 一处结论性措辞都不写，让审查者自己去判断。
+//
+// 三条硬线：
+//  ① 每个产物都**现算 sha256**（✗ 引提案者的数字）；
+//  ② 回执只照抄（done/partial/not_run/running），✗ 推断「大概跑过了」；
+//  ③ 机检判词原样附上（✗ 摘成"都绿"这种结论）。
+
+const flowReviewInputUsage = "zerg flow review-input <计划件> [--receipt <回执件>] [--out <件>] [--json <字段>]"
+
+// cmdFlowReviewInput —— 生成审查喂料件（只读 · 零副作用，除 --out 落件）。
+func cmdFlowReviewInput(inv *invocation, stdout, stderr io.Writer) int {
+	if len(inv.args) != 1 || strings.TrimSpace(inv.args[0]) == "" {
+		fmt.Fprintf(stderr, "%s: 用法：%s\n", progName, flowReviewInputUsage)
+		return flowAppendErr(inv, stderr, "flow review-input 要恰好一份计划件")
+	}
+	planPath, err := filepath.Abs(strings.TrimSpace(inv.args[0]))
+	if err != nil {
+		return flowAppendErr(inv, stderr, "计划件路径解析失败："+err.Error())
+	}
+	raw, err := os.ReadFile(planPath)
+	if err != nil {
+		return flowAppendErr(inv, stderr, "计划件读不出来："+err.Error())
+	}
+	doc, err := planCheckLoad(raw)
+	if err != nil {
+		return flowAppendErr(inv, stderr, "计划件不是合法意图件："+err.Error())
+	}
+	planID := strings.TrimSpace(doc.PlanID)
+	if planID == "" {
+		return flowAppendErr(inv, stderr, "计划件缺 plan_id —— 喂料件无从定身份")
+	}
+
+	// 回执：--receipt 显式给；否则按 (plan_id, revision) 推断（与 plan run 同一口径）。
+	var rcpt *planReceipt
+	if p := strings.TrimSpace(inv.flagVal("--receipt")); p != "" {
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return flowAppendErr(inv, stderr, "回执件读不出来："+rerr.Error())
+		}
+		var r planReceipt
+		if jerr := json.Unmarshal(b, &r); jerr != nil {
+			return flowAppendErr(inv, stderr, "回执件不是合法 JSON："+jerr.Error())
+		}
+		rcpt = &r
+	} else if r, rerr := planReceiptLoad(planID, flowRevisionOf(doc)); rerr == nil && r != nil {
+		rcpt = r
+	}
+
+	md := flowBuildReviewInput(planPath, raw, doc, rcpt, planCheckFindings(doc, planCommandRoots()))
+
+	if out := strings.TrimSpace(inv.flagVal("--out")); out != "" {
+		p, aerr := filepath.Abs(out)
+		if aerr != nil {
+			return flowAppendErr(inv, stderr, "落点解析失败："+aerr.Error())
+		}
+		if werr := os.WriteFile(p, []byte(md), 0o644); werr != nil {
+			return flowAppendErr(inv, stderr, "喂料件落盘失败："+werr.Error())
+		}
+		if inv.jsonGiven {
+			if rc := requireFields(inv, stderr); rc != exitOK {
+				return rc
+			}
+			return emitSelected(stdout, stderr, inv, inv.path, inv.fields, []map[string]string{{
+				"path": p, "plan_id": planID, "revision": flowRevisionOf(doc),
+				"bytes": strconv.Itoa(len(md)), "sha256": planSHA256Of([]byte(md)),
+			}}, nil)
+		}
+		fmt.Fprintf(stdout, "✓ 喂料件 ⇒ %s（%d 字节 · sha256 %s…）\n", p, len(md), planLedgerSHA16(planSHA256Of([]byte(md))))
+		return exitOK
+	}
+	if inv.jsonGiven {
+		if rc := requireFields(inv, stderr); rc != exitOK {
+			return rc
+		}
+		return emitSelected(stdout, stderr, inv, inv.path, inv.fields, []map[string]string{{
+			"path": "", "plan_id": planID, "revision": flowRevisionOf(doc),
+			"bytes": strconv.Itoa(len(md)), "sha256": planSHA256Of([]byte(md)),
+		}}, nil)
+	}
+	fmt.Fprint(stdout, md)
+	return exitOK
+}
+
+// flowBuildReviewInput —— 拼喂料件正文（纯函数 · 便于判据件直接喂夹具）。
+func flowBuildReviewInput(planPath string, raw []byte, doc planCheckDoc, rcpt *planReceipt, findings []planFinding) string {
+	var b strings.Builder
+	rev := flowRevisionOf(doc)
+	if rev == "" {
+		rev = "（未声明）"
+	}
+	fmt.Fprintf(&b, "# 审查喂料件 · %s · %s\n\n", doc.PlanID, rev)
+	b.WriteString("> 本件由系统现算生成：只陈述盘上事实（声明 / 现算 / 回执 / 机检判词），\n")
+	b.WriteString("> **不含提案者的任何自述**。审查者请据此独立判断。\n\n")
+
+	fmt.Fprintf(&b, "## 1 版本与身份\n\n")
+	fmt.Fprintf(&b, "- 计划件：`%s`\n", planPath)
+	fmt.Fprintf(&b, "- 计划件 sha256：`%s`\n", planSHA256Of(raw))
+	if p := strings.TrimSpace(doc.ParentPlan); p != "" {
+		fmt.Fprintf(&b, "- 父件：`%s`\n- 父件声明摘要：`%s`\n", p, doc.ParentDigest)
+		if pb, err := os.ReadFile(p); err == nil {
+			got := planSHA256Of(pb)
+			verdict := "✓ 与声明一致"
+			if got != strings.TrimSpace(doc.ParentDigest) {
+				verdict = "✗ 与声明不一致（父件已被改动）"
+			}
+			fmt.Fprintf(&b, "- 父件**现算**摘要：`%s` ⇒ %s\n", got, verdict)
+		} else {
+			fmt.Fprintf(&b, "- 父件**现算**摘要：✗ 读不出来（%v）\n", err)
+		}
+	} else {
+		b.WriteString("- 父件：无（这是首版）\n")
+	}
+	if doc.RequireReview {
+		b.WriteString("- 审查要求：**必须审过才跑**（require_review · 在已签件里）\n")
+	} else {
+		b.WriteString("- 审查要求：未声明（有审查件则按其判）\n")
+	}
+	if ps := strings.TrimSpace(doc.ProposerSession); ps != "" || strings.TrimSpace(doc.ProposerModel) != "" {
+		fmt.Fprintf(&b, "- 提案者（声明 · 未经系统核验）：会话 %s · 模型 %s · 机器 %s\n",
+			flowOrDash(doc.ProposerSession), flowOrDash(doc.ProposerModel), flowOrDash(doc.ProposerMachine))
+	} else {
+		b.WriteString("- 提案者：未声明（无法核验「审查者是否同一路」）\n")
+	}
+	b.WriteString("\n")
+
+	fmt.Fprintf(&b, "## 2 每一步（声明 vs 现算）\n\n")
+	for i, s := range doc.Steps {
+		n := i + 1
+		if s.Step != nil {
+			n = *s.Step
+		}
+		fmt.Fprintf(&b, "### 步 %d\n\n", n)
+		fmt.Fprintf(&b, "- 命令：`%s`\n", strings.TrimSpace(s.Cmd))
+		fmt.Fprintf(&b, "- 声明效果：%s · 期望退码：%s\n", flowOrDash(s.Effect), intOrDash(s.ExpectRC))
+		if deps := intsText(s.Needs); deps != "" {
+			fmt.Fprintf(&b, "- 依赖：%s\n", deps)
+		}
+		if chk := strings.TrimSpace(s.CheckCmd); chk != "" {
+			fmt.Fprintf(&b, "- 自检：`%s` · 期望退码 %s\n", chk, intOrDash(s.CheckExpectRC))
+		}
+		if len(s.Outputs) == 0 {
+			b.WriteString("- 产物：无声明\n")
+		} else {
+			b.WriteString("\n| 产物 | 路径 | 契约 sha256 | 盘上现算 | 判定 |\n|---|---|---|---|---|\n")
+			names := make([]string, 0, len(s.Outputs))
+			for k := range s.Outputs {
+				names = append(names, k)
+			}
+			sort.Strings(names)
+			for _, nm := range names {
+				o := s.Outputs[nm]
+				got, verdict := "—", "（未声明 sha256）"
+				if pb, err := os.ReadFile(strings.TrimSpace(o.Path)); err == nil {
+					got = planSHA256Of(pb)
+					if want := strings.ToLower(strings.TrimSpace(o.ExpectSHA256)); want != "" {
+						if got == want {
+							verdict = "✓ 相符"
+						} else {
+							verdict = "✗ 不符"
+						}
+					}
+				} else {
+					got, verdict = "✗ 读不出来", "✗ 产物不在盘上"
+				}
+				fmt.Fprintf(&b, "| %s | `%s` | `%s` | `%s` | %s |\n",
+					nm, o.Path, flowOrDash(o.ExpectSHA256), got, verdict)
+			}
+		}
+		b.WriteString("\n")
+	}
+
+	fmt.Fprintf(&b, "## 3 过程账（照抄 · ✗ 推断）\n\n")
+	if rcpt == nil {
+		b.WriteString("- 无回执：这一版**一次都没跑过**\n\n")
+	} else {
+		fmt.Fprintf(&b, "- done：%s\n", idsText(rcpt.Done))
+		fmt.Fprintf(&b, "- partial：%s\n", idsTextNotes(rcpt.Partial))
+		fmt.Fprintf(&b, "- not_run：%s\n", idsText(rcpt.NotRun))
+		if rcpt.Running != nil {
+			fmt.Fprintf(&b, "- running：%s（崩在飞 · 结果未确认）\n", rcpt.Running.ID)
+		} else {
+			b.WriteString("- running：无\n")
+		}
+		fmt.Fprintf(&b, "- 守恒：total=%d ⟷ done+partial+not_run=%d\n\n",
+			rcpt.Total, len(rcpt.Done)+len(rcpt.Partial)+len(rcpt.NotRun))
+	}
+
+	fmt.Fprintf(&b, "## 4 机检判词（%d 条 · 原样）\n\n", len(findings))
+	if len(findings) == 0 {
+		b.WriteString("- 十九条全过（0 处判红）\n")
+	} else {
+		for _, f := range findings {
+			fmt.Fprintf(&b, "- %s\n", f.line())
+		}
+	}
+	return b.String()
+}
+
+func flowOrDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "—"
+	}
+	return s
+}
+
+func intOrDash(p *int) string {
+	if p == nil {
+		return "—"
+	}
+	return strconv.Itoa(*p)
+}
+
+func intsText(v []int) string {
+	if len(v) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(v))
+	for _, n := range v {
+		parts = append(parts, strconv.Itoa(n))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func idsText(steps []planReceiptStep) string {
+	if len(steps) == 0 {
+		return "（无）"
+	}
+	parts := make([]string, 0, len(steps))
+	for _, s := range steps {
+		parts = append(parts, s.ID)
+	}
+	return strings.Join(parts, ", ")
+}
+
+func idsTextNotes(steps []planReceiptStep) string {
+	if len(steps) == 0 {
+		return "（无）"
+	}
+	parts := make([]string, 0, len(steps))
+	for _, s := range steps {
+		if strings.TrimSpace(s.Note) == "" {
+			parts = append(parts, s.ID)
+			continue
+		}
+		parts = append(parts, s.ID+"（"+s.Note+"）")
+	}
+	return strings.Join(parts, ", ")
 }

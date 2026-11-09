@@ -99,6 +99,8 @@ type planRunDoc struct {
 	// 版本位（T5）：消费账的键是 (plan_id, revision) —— 没有它，r1 与 r2 会互相顶替。
 	Revision    string `json:"revision"`
 	SigRevision string `json:"sig_revision"`
+	// 审查要求（T6b）：在已签件里声明 ⇒ 必须有审查件才许动手。
+	RequireReview bool `json:"require_review,omitempty"`
 }
 
 // planRunLoad —— 与 plan_check.go 同一套件形归一（包封取 items[0]；裸数组无 plan_id）。
@@ -455,6 +457,13 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 		revision = strings.TrimSpace(doc.Revision)
 	}
 	resumable := planReceiptResumable(planID, revision)
+
+	// ④' 审查闸（T6b）：必须排在 ④ 消费**之前** —— 批是一次性凭证，
+	// 先记账再拒跑等于把批烧掉（T6b 只读勘察点名的坏情况）。
+	// 闸只读：不取锁、不追账、不动盘。
+	if why, _ := planReviewGate(planID, revision, doc.RequireReview); why != "" {
+		return planRunReject(stderr, "④ 审查", errors.New(why))
+	}
 	if opts.DryRun {
 		seen, err := planRunLedgerSeen(planID)
 		if err != nil {
