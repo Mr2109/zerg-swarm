@@ -47,6 +47,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,9 @@ type planRunStep struct {
 	ExpectRC      *int   `json:"expect_rc"`
 	CheckCmd      string `json:"check_cmd"`
 	CheckExpectRC *int   `json:"check_expect_rc"`
+	// Outputs —— T4 产物契约：本步声明要产出的东西（path + 一种校验）。
+	// 复用 plan_check.go 的同名类型（同一包 · 一件两处读，✗ 各写一套）。
+	Outputs map[string]planCheckOutput `json:"outputs"`
 }
 
 // planRunDoc —— 执行侧的件视图（包封 `items` 里那枚 / 裸计划对象 / 裸步数组，三形都收）。
@@ -588,6 +592,16 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 				break
 			}
 		}
+		// ⑦' 产物闸（T4）：命令与自检都过了，还要验「声明的产物真的按契约落了盘」。
+		//    位置很要紧：必须在记 done **之前** —— 否则回执记了 done，续跑跳过这一步，
+		//    产物契约就再没人验（T4 只读勘察的原话：漏在这里）。
+		if why := planRunVerifyOutputs(s.Outputs); why != "" {
+			if !planRunReceiptAdd(stderr, rcpt, planReceiptPartial, id, why) {
+				return exitUsage
+			}
+			stopped = i
+			break
+		}
 		if !planRunReceiptAdd(stderr, rcpt, planReceiptDone, id, "") {
 			return exitUsage
 		}
@@ -620,6 +634,74 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	}
 	fmt.Fprintf(stdout, "✓ 全部 %d 步照计划落（%d 步带自检）\n", len(rcpt.Done), planRunCheckedSteps(doc))
 	return exitOK
+}
+
+// planRunVerifyOutputs —— T4 产物闸：本步声明的产物是否真的按契约落了盘。
+//
+// 返回空串 = 全过；否则回**一句人面原因**（✗ 只回 bool —— 出问题要说清是哪一个、差什么）。
+// 校验次序按「便宜到贵」：存在 → 下界字节 → 内容谓词 → sha256。
+func planRunVerifyOutputs(outs map[string]planCheckOutput) string {
+	if len(outs) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(outs))
+	for n := range outs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		o := outs[name]
+		p := strings.TrimSpace(o.Path)
+		if p == "" {
+			return "产物 " + name + " 没有声明 path"
+		}
+		if why := planForbiddenOutputPath(p); why != "" {
+			return "产物 " + name + " 的路径 " + p + " ⇒ " + why
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return "产物 " + name + " 不存在：" + p
+			}
+			return "产物 " + name + " 读不出来：" + err.Error()
+		}
+		if o.MinBytes != nil && len(b) < *o.MinBytes {
+			return fmt.Sprintf("产物 %s 只有 %d 字节（契约要求 ≥ %d）", name, len(b), *o.MinBytes)
+		}
+		if tc := strings.TrimSpace(o.TextContains); tc != "" && !strings.Contains(string(b), tc) {
+			return "产物 " + name + " 不含必备内容「" + tc + "」"
+		}
+		if want := strings.ToLower(strings.TrimSpace(o.ExpectSHA256)); want != "" {
+			sum := sha256.Sum256(b)
+			got := hex.EncodeToString(sum[:])
+			if got != want {
+				return fmt.Sprintf("产物 %s 的 sha256 不符（契约 %s · 实得 %s）",
+					name, planLedgerSHA16(want), planLedgerSHA16(got))
+			}
+		}
+	}
+	return ""
+}
+
+// planForbiddenOutputPath —— 产物路径**不许**落在系统自动生成的地方（机检 ⑱ 与执行侧共用一件）。
+//
+// 为什么：日志、临时件、pid 文件天然非空、天天变 —— 拿它们当产物，等于「随便什么都算做完」；
+// 这类产物永远绿，判据也就永远咬不住（v0.6 §D3+）。
+func planForbiddenOutputPath(p string) string {
+	clean := filepath.Clean(p)
+	low := strings.ToLower(clean)
+	base := filepath.Base(low)
+	if strings.Contains(low, string(filepath.Separator)+"logs"+string(filepath.Separator)) ||
+		strings.HasPrefix(low, "logs"+string(filepath.Separator)) {
+		return "落在日志目录里（日志谁跑都有，不证明这一步做了什么）"
+	}
+	if strings.Contains(base, ".tmp-") {
+		return "临时件命名（.tmp- · 写坏了的半截件）"
+	}
+	if base == "pid" || strings.HasSuffix(base, ".pid") || strings.HasPrefix(base, "pid.") {
+		return "pid 形态（进程号文件，天然非空）"
+	}
+	return ""
 }
 
 // planRunReceiptAdd —— 记一格**并即时落盘**（过程账）。

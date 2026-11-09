@@ -81,6 +81,11 @@ var planCheckRules = []planCheckRule{
 	{11, "cmd 不写 git（写面子命令判红）"},
 	{12, "退点与自检只走 zerg 只读面"},
 	{13, "只收具体值（✗ 占位符 / 假补丁）"},
+	{14, "判据不许恒真（✗ `true` / `echo ok` / `test 1 = 1`）"},
+	{15, "声明了产物就必须有引用它的判据"},
+	{16, "needs 只指向更小的步（✗ 自指 / ✗ 成环）"},
+	{17, "kind ∈ 闭集（V1 只收 cli）"},
+	{18, "产物声明可验（sha256 / 谓词）且路径不是系统生成物"},
 }
 
 // planCheckMarks —— ①…⑳（只用于帮助正文的逐项编号；超过 20 条退回阿拉伯数字）。
@@ -145,6 +150,12 @@ func planRCSetText() string {
 
 // planCheckStep —— 一步的**本文件自有**视图（✗ 不引用 planDoc：那条结构另有其在改的一路）。
 // 判「给了空值」与「没给」是两件事 ⇒ rollback / preconditions 收原始字节，其余可缺格收指针。
+//
+// ★ 2026-11-09 T3：10 格 → **18 格**（flow v0.5 §D1）。新加八格分两类：
+//   - 提案者填（六格）：outputs / needs / kind / idempotent / retries / timeout_secs
+//   - 系统侧注入（两格，✗ 提案者填）：expect_sha256 / evidence_source
+//
+// 另有两格是**计划级**（total / sig_revision），落在 planCheckDoc 上，不在此结构。
 type planCheckStep struct {
 	Step          *int            `json:"step"`
 	Cmd           string          `json:"cmd"`
@@ -156,11 +167,37 @@ type planCheckStep struct {
 	CheckCmd      string          `json:"check_cmd"`
 	CheckExpectRC *int            `json:"check_expect_rc"`
 	Why           string          `json:"why"`
+
+	// —— 以下为 T3 新增（提案者填）——
+	Outputs     map[string]planCheckOutput `json:"outputs"`
+	Needs       []int                      `json:"needs"`
+	Kind        string                     `json:"kind"`
+	Idempotent  *bool                      `json:"idempotent"`
+	Retries     *int                       `json:"retries"`
+	TimeoutSecs *int                       `json:"timeout_secs"`
+
+	// —— 以下为 T3 新增（**系统侧注入** · ✗ 提案者填 · 由 amend/执行侧写入）——
+	ExpectSHA256   string `json:"expect_sha256"`
+	EvidenceSource string `json:"evidence_source"`
+}
+
+// planCheckOutput —— 一格产物声明（flow v0.6 §D3+）。
+//
+// 为什么不叫 must_contain：那个词在仓里已是「退码契约」的意思
+// （exitcode-namespaces.json / check_exit_codes.go），产物内容谓词再叫它必撞语义。
+type planCheckOutput struct {
+	Path         string `json:"path"`
+	ExpectSHA256 string `json:"expect_sha256"`
+	TextContains string `json:"text_contains"`
+	MinBytes     *int   `json:"min_bytes"`
 }
 
 type planCheckDoc struct {
 	PlanID string          `json:"plan_id"`
 	Steps  []planCheckStep `json:"steps"`
+	// 计划级系统侧注入两格（T3）：总步数与签名版本；✗ 提案者填。
+	Total       *int   `json:"total"`
+	SigRevision string `json:"sig_revision"`
 }
 
 // planCheckLoad —— 读件：三种形状归一到一个 `planCheckDoc`。
@@ -180,12 +217,15 @@ func planCheckLoad(b []byte) (planCheckDoc, error) {
 		PlanID string          `json:"plan_id"`
 		Steps  []planCheckStep `json:"steps"`
 		Items  []planCheckDoc  `json:"items"`
+		// 计划级两格（T3）：✗ 在这里丢掉 —— 丢了上面那两条判据就永远看不到它们。
+		Total       *int   `json:"total"`
+		SigRevision string `json:"sig_revision"`
 	}
 	if err := json.Unmarshal([]byte(trim), &raw); err != nil {
 		return planCheckDoc{}, err
 	}
 	if len(raw.Steps) > 0 || strings.TrimSpace(raw.PlanID) != "" {
-		return planCheckDoc{PlanID: raw.PlanID, Steps: raw.Steps}, nil
+		return planCheckDoc{PlanID: raw.PlanID, Steps: raw.Steps, Total: raw.Total, SigRevision: raw.SigRevision}, nil
 	}
 	if len(raw.Items) > 0 {
 		return raw.Items[0], nil
@@ -751,7 +791,88 @@ func planSnapshotExpects(pre json.RawMessage) []planSnapshotExpect {
 	return out
 }
 
-// planCheckFindings —— 十三条检查的全部判词（定序：检查号升序，同号按步号）。
+// planAlwaysTrueReason —— ⑭ 判据是不是「恒真写法」；是 ⇒ 回原因，否则空串（T3）。
+//
+// 为什么不能只封字面闭集：`test 1 = 1`、`[ 1 = 1 ]`、`printf ok` 都不在闭集里，
+// 但它们的退码永远是 0 —— 判出来的绿与自己证明的那件事无关（这是 A 路复验打的那一枪）。
+func planAlwaysTrueReason(cmd string) string {
+	s := strings.TrimSpace(cmd)
+	if s == "" {
+		return "空命令"
+	}
+	if strings.HasPrefix(s, "#") {
+		return "只有注释"
+	}
+	// 复合命令（管道 / 分号 / 与或 / 子壳 / 换行）交别条与执行侧判；这里只判「单条恒真」。
+	for _, sep := range []string{"|", ";", "&&", "$(", "`", "\n"} {
+		if strings.Contains(s, sep) {
+			return ""
+		}
+	}
+	lower := strings.ToLower(s)
+	switch lower {
+	case "true", ":", "exit 0", "echo", "printf", "echo ok", "printf ok":
+		return "字面恒真写法「" + s + "」"
+	}
+	f := strings.Fields(lower)
+	// test 1 = 1 / test x -eq x / [ 1 = 1 ] 这类「自己跟自己比」。
+	if len(f) == 4 && (f[0] == "test" || f[0] == "[") && (f[2] == "=" || f[2] == "==" || f[2] == "-eq") {
+		if f[1] == f[3] {
+			return "字面自比恒真「" + s + "」"
+		}
+	}
+	if len(f) == 5 && f[0] == "[" && f[4] == "]" && (f[2] == "=" || f[2] == "==" || f[2] == "-eq") {
+		if f[1] == f[3] {
+			return "字面自比恒真「" + s + "」"
+		}
+	}
+	// echo / printf 打什么都只交回 0（单条形态）。
+	if len(f) > 0 && (f[0] == "echo" || f[0] == "printf") {
+		return "echo/printf 只交回 0，判不了任何东西"
+	}
+	return ""
+}
+
+// planCheckOutputRefMissing —— ⑮ 自检有没有引用本步产物；没引用 ⇒ 回一格产物名（报话用），引用了 ⇒ 空串。
+func planCheckOutputRefMissing(checkCmd string, outs map[string]planCheckOutput) string {
+	if len(outs) == 0 {
+		return ""
+	}
+	for name, o := range outs {
+		if name != "" && strings.Contains(checkCmd, name) {
+			return ""
+		}
+		if p := strings.TrimSpace(o.Path); p != "" && strings.Contains(checkCmd, p) {
+			return ""
+		}
+	}
+	// 全都没引用：挑一个名字报给作者看（定序 ⇒ 报话稳定）。
+	names := make([]string, 0, len(outs))
+	for n := range outs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	if len(names) > 0 {
+		return names[0]
+	}
+	return "（未命名产物）"
+}
+
+// planSHA256Hex —— 是不是 64 位小写十六进制（sha256 的唯一合法形态；大写也不收，避免两套写法）。
+func planSHA256Hex(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// planCheckFindings —— 十七条检查的全部判词（定序：检查号升序，同号按步号）。
 func planCheckFindings(doc planCheckDoc, roots map[string]bool) []planFinding {
 	var out []planFinding
 	add := func(rule, step int, field, expect, got, text string) {
@@ -947,6 +1068,79 @@ func planCheckFindings(doc planCheckDoc, roots map[string]bool) []planFinding {
 					fmt.Sprintf("[%d].expect=%q · %s", ex.Index, ex.Value, ph.Form),
 					"snapshot 的 expect 留着占位符「"+ph.Form+"」："+ph.Reason+
 						" ⇒ 取证没取到真值，改完无法证明「只动了它」")
+			}
+		}
+
+		// ⑭ 判据不许恒真（T3）：字面恒真与**逻辑恒真**都要拦。
+		//    只封字面闭集不够 —— `test 1 = 1` / `[ 1 = 1 ]` / `printf ok` 同样是「看起来判了、其实永远绿」。
+		for _, pair := range []struct{ field, cmd string }{
+			{"check_cmd", s.CheckCmd},
+			{"cmd", s.Cmd},
+		} {
+			if strings.TrimSpace(pair.cmd) == "" {
+				continue
+			}
+			if why := planAlwaysTrueReason(pair.cmd); why != "" {
+				add(14, pos, pair.field, "判据必须能真判（✗ 恒真写法）", why,
+					pair.field+"「"+strings.TrimSpace(pair.cmd)+"」恒真（"+why+
+						"）⇒ 它永远回绿，判出来的绿证明不了任何事")
+			}
+		}
+
+		// ⑮ 声明了产物 ⇒ 必须有一条引用它的判据（T3 + v0.6 §D3+）。
+		//    没有产物声明的步（老件）**不判**（向后兼容）：这一条的语义是「你声明了就得验」。
+		if len(s.Outputs) > 0 {
+			if strings.TrimSpace(s.CheckCmd) == "" {
+				add(15, pos, "check_cmd", "声明了 outputs 就必须有 check_cmd", "（缺）",
+					"本步声明了 "+fmt.Sprint(len(s.Outputs))+" 格产物却没有自检 ⇒ 产物做没做对无人验")
+			} else if key := planCheckOutputRefMissing(s.CheckCmd, s.Outputs); key != "" {
+				add(15, pos, "check_cmd", "自检须引用本步产物（"+key+"）", strings.TrimSpace(s.CheckCmd),
+					"自检既没提产物路径也没提产物名 ⇒ 它判的是别的东西，产物坏了照样绿")
+			}
+		}
+
+		// ⑯ needs 只许指向更小的步号（T3）：≥ 本步号即自指或指后，一律红；
+		//    因为只会指向更小号，成环在构造上不可能 ⇒ 这一条同时排掉环。
+		for _, dep := range s.Needs {
+			if dep <= 0 || dep >= pos {
+				add(16, pos, "needs", fmt.Sprintf("只许指向 < %d 的步号", pos), strconv.Itoa(dep),
+					"needs 指向了不小于本步的步号 ⇒ 依赖倒挂（自指或指后），拓扑序无从成立")
+			}
+		}
+
+		// ⑰ kind ∈ 闭集（T3）：V1 只收 cli；chat/human 尚未有产物与失败映射契约（v0.6 §三）。
+		if k := strings.ToLower(strings.TrimSpace(s.Kind)); k != "" && k != "cli" {
+			add(17, pos, "kind", "V1 只收 cli（chat/human 待契约，见 flow v0.6 §三）", k,
+				"kind="+k+" 的步在今天没有产物落盘与失败映射契约 ⇒ 真跑了也无从判它对不对")
+		}
+
+		// ⑱ 产物声明必须可验（T4）：三件事一次判 ——
+		//    a) path 非空；b) 路径不是系统生成物；c) 至少一种校验（sha256 / 内容谓词 / 下界字节）。
+		//    「只声明存在」等于没声明 —— 空文件也算存在，签过的契约就成了摆设。
+		outNames := make([]string, 0, len(s.Outputs))
+		for n := range s.Outputs {
+			outNames = append(outNames, n)
+		}
+		sort.Strings(outNames)
+		for _, n := range outNames {
+			o := s.Outputs[n]
+			if strings.TrimSpace(o.Path) == "" {
+				add(18, pos, "outputs."+n+".path", "非空路径", "（空）",
+					"产物 "+n+" 没有 path：声明了一件不知道在哪的东西")
+				continue
+			}
+			if why := planForbiddenOutputPath(o.Path); why != "" {
+				add(18, pos, "outputs."+n+".path", "不是系统生成物（日志 / 临时件 / pid）", o.Path, why)
+			}
+			hasSHA := strings.TrimSpace(o.ExpectSHA256) != ""
+			hasPred := strings.TrimSpace(o.TextContains) != "" || o.MinBytes != nil
+			if !hasSHA && !hasPred {
+				add(18, pos, "outputs."+n, "至少一种校验（expect_sha256 / text_contains / min_bytes）", "（都没有）",
+					"产物 "+n+" 只声明了路径：存在性证明不了内容对不对（空文件也「存在」）")
+			}
+			if hasSHA && !planSHA256Hex(o.ExpectSHA256) {
+				add(18, pos, "outputs."+n+".expect_sha256", "64 位小写十六进制", o.ExpectSHA256,
+					"sha256 形态不对 ⇒ 真产物永远对不上，闸门永远红或永远被绕过")
 			}
 		}
 	}
