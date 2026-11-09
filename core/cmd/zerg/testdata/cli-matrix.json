@@ -15636,6 +15636,22 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "写面缺 --yes ⇒ 2（fail-closed · 零副作用）"
+  },
+  {
+   "id": "flow/run#缺件",
+   "command": "flow run",
+   "argv": ["flow", "run"],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "不给计划件 ⇒ 2 · 执行前判 · stdout 零字节"
+  },
+  {
+   "id": "flow/run#件读不出来",
+   "command": "flow run",
+   "argv": ["flow", "run", "/tmp/zerg-no-such-plan.json"],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "计划件读不出来 ⇒ 2（执行前判 · 不起模型、不落件）"
   }
  ],
  "tiers": {

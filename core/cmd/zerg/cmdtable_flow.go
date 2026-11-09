@@ -55,5 +55,17 @@ func cmdtable_flow() []*command {
 			opened:  true,
 			run:     cmdFlowReview,
 		},
+		{
+			path:    []string{"flow", "run"},
+			kind:    "FlowRun",
+			summary: "一条命令走完整条流：审查件缺就现审 → 交回 plan run（机检/验签/陈旧/消费/执行全复用）",
+			usage:   flowRunUsage,
+			arity:   arityAny,
+			args:    []string{"计划件"},
+			fields:  []string{"plan_id", "plan_path", "sig_path", "mode", "status", "rc", "output"},
+			danger:  &dangerSpec{dangerD2, "计划件路径", "起一次只读会话现审（写审查件）+ 按已签计划逐步执行（每步 `/bin/sh -c`）", "T6d", false, dangerScopeUnknown},
+			opened:  true,
+			run:     cmdFlowRun,
+		},
 	}
 }

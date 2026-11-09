@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 70
 	cmdGroupsFrozenGroups   = 180
-	cmdGroupsFrozenCommands = 376 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）
+	cmdGroupsFrozenCommands = 377 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -200,7 +200,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "plan.root", Family: "plan", Title: "算计划意图件", Tier: "D2", Member: []string{"plan"}},
 	{ID: "plan.ver", Family: "plan", Title: "意图件校验", Tier: "ro", Member: []string{"plan check"}},
 	{ID: "plan.run", Family: "plan", Title: "执行已批计划", Tier: "D2", Member: []string{"plan run"}},
-	{ID: "flow.mut", Family: "flow", Title: "计划链追加", Tier: "D2", Member: []string{"flow append", "flow review", "flow review-input"}},
+	{ID: "flow.mut", Family: "flow", Title: "计划链追加 · 现审 · 整链执行", Tier: "D2", Member: []string{"flow append", "flow review", "flow review-input", "flow run"}},
 
 	{ID: "plugin.obs", Family: "plugin", Title: "查看与列举", Tier: "ro", Member: []string{"plugin ls"}},
 	{ID: "port.obs", Family: "port", Title: "查看与列举", Tier: "ro", Member: []string{"port ls"}},

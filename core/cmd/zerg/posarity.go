@@ -41,6 +41,7 @@ const posArityVariadic = -1
 var posArityDecl = map[string]int{
 	"flow review-input": 1,
 	"flow review":       1,
+	"flow run":          1,
 	// —— agent ——
 	"agent bench":   1,
 	"agent engines": 1,

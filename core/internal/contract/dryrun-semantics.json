@@ -2296,6 +2296,20 @@
       "语义": "dryrun.v1", "语义原述": "`flow review` 把「喂料件 → 模型审 → 写审查件」串成一条：落 verdict 审查件 + 起一次模型调用（真跑）。usage 串 `zerg flow review <计划件> [--model] [--host] [--out] [--json] --yes` 里 `--yes` 是硬前置、非可选；本件没有 --dry-run 实现，传 --dry-run 解析即退 2 —— 想「先看再跑」一律不满足，真跑必须带 --yes",
       "零副作用判据": "不适用：本面没有 dry-run 出口，`--dry-run` 不在 usage 串内、解析即退 2；唯一零副作用形态 = 缺 --yes 时前置检查不通过、不写件不发网",
       "备注": "门⑩/门78 补记：面① dryrun 落点原缺，本条登记「flow review 无 dry-run、真跑必须 --yes」这一事实"
+    },
+    {
+      "file": "core/cmd/zerg/flow_run.go",
+      "类": "写面（D2）· 有 dry-run 实现",
+      "语义": "dryrun.v1", "语义原述": "`flow run` 把「审查件缺就现审 → 交回 plan run」串成一条。usage 串 `zerg flow run <计划件> [--model] [--host] [--sig] [--json] --dry-run|--yes` 里 `--dry-run` 只读盘：判机检、报审查件在不在（缺则说明真跑会先起只读会话现审）、算批件落点，一不调模型、二不落件、三不消费批；真跑必须 --yes",
+      "零副作用判据": "干跑分支在起模型调用/落审查件/writeGuardYes/planRun 之前 return：不写审查件、不追加消费账、不逐步执行、不发网",
+      "备注": "T6d 新件登记：本面**有** dry-run 出口（与同族 flow review 相反），故语义记 dryrun.v1 而非「无出口」"
+    },
+    {
+      "file": "core/cmd/zerg/flow_run_test.go",
+      "类": "测试件（对拍）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "四格全是 in-process 调用 cmdFlowRun / 纯解析：不写审查件、不追加消费账；第③格带负控 —— 干跑若漏了 return，盘上会多出审查件或消费账行，用例即抓",
+      "备注": "T6d 判据件（缺参数 2 / 现审缺 --model·--host 2 / 干跑零副作用 0 / reject 拦到 1）"
     }
   ]
 }
