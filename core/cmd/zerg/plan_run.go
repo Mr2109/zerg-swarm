@@ -463,7 +463,26 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	}
 
 	// ⑤⑥ 逐步执行：命令 → 期望码；自检 → 自检期望码。不等即停（本步 partial，其后 not_run）。
-	rcpt := planReceiptNew(planID, len(doc.Steps))
+	//
+	// ★ 2026-11-09 T1（过程账）：起稿就把**全部步登记为 not_run** 并立即落盘，此后每推进
+	// 一步由 planRunReceiptAdd 再落一次 ⇒ 崩在任意一步，盘上的回执都是真实进度。
+	// 旧法只在收尾写一次（plan_run.go 原来的 522 行），崩溃后什么都看不到。
+	ids := make([]string, 0, len(doc.Steps))
+	for i := range doc.Steps {
+		n := i + 1
+		if doc.Steps[i].Step != nil {
+			n = *doc.Steps[i].Step
+		}
+		ids = append(ids, planRunStepID(doc.Steps[i], n))
+	}
+	rcpt, rerr := planReceiptNewProgress(planID, ids)
+	if rerr != nil {
+		return planRunReject(stderr, "⑤ 执行", rerr)
+	}
+	if _, serr := planReceiptSave(rcpt); serr != nil {
+		fmt.Fprintf(stderr, "✗ 过程账起稿落盘失败：%v ⇒ 不跑（没有过程账就不开工）\n", serr)
+		return exitFail
+	}
 	stopped := -1
 	for i := range doc.Steps {
 		s := doc.Steps[i]
@@ -535,10 +554,18 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	return exitOK
 }
 
-// planRunReceiptAdd —— 记账一格；失败（空 id / 重名 —— 件的步 id 写坏了）⇒ 点名并交回 false。
+// planRunReceiptAdd —— 记一格**并即时落盘**（过程账）。
+//
+// ★ 2026-11-09 T1：旧法只在收尾 save 一次 ⇒ 崩在半路就看不到进度。现在每推进一步就保存：
+// 起稿时全部步已登记为 `not_run`（守恒恒成立）⇒ 任何时刻落盘都合法。
+// 失败（空 id / 步未登记 —— 件的步 id 写坏了 / 落盘失败）⇒ 点名并交回 false（停手，✗ 假装跑过）。
 func planRunReceiptAdd(stderr io.Writer, r *planReceipt, seg, id, note string) bool {
-	if err := planReceiptAdd(r, seg, id, note); err != nil {
+	if err := planReceiptMark(r, id, seg, note); err != nil {
 		fmt.Fprintf(stderr, "✗ 回执记账失败（%s · 步 %q）：%v ⇒ 内部错误，本次不落回执\n", seg, id, err)
+		return false
+	}
+	if _, err := planReceiptSave(r); err != nil {
+		fmt.Fprintf(stderr, "✗ 过程账落盘失败（步 %q）：%v ⇒ 停手（✗ 假装跑过）\n", id, err)
 		return false
 	}
 	return true

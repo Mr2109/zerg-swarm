@@ -172,6 +172,65 @@ func planReceiptLock(recPath string) (*os.File, error) {
 	return planLedgerLock(strings.TrimSuffix(recPath, string(filepath.Ext(recPath))))
 }
 
+// planReceiptNewProgress —— **过程账初值**：全部步先登记为 not_run。
+//
+// 为什么这样起：`planReceiptSave` 要求守恒（三段之和 == total）。若按旧法「只写跑完的」，
+// 中途落盘必然不守恒 ⇒ 只能等收尾一次性写。把未跑的步先记成 not_run，守恒从第一秒就成立，
+// 于是每推进一步都能安全落盘 —— 崩溃后读到的就是真实进度（2026-11-09 T1）。
+func planReceiptNewProgress(planID string, ids []string) (*planReceipt, error) {
+	r := planReceiptNew(planID, len(ids))
+	for _, id := range ids {
+		if err := planReceiptAdd(r, planReceiptNotRun, id, ""); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
+
+// planReceiptMark —— 步级推进的唯一原语：把某一步从当前段迁到目标段。
+//
+// 语义严格：步必须已在回执里（✗ 凭空推进），迁移后三段仍无重复 ⇒ 守恒可继续成立。
+// 过程账每调一次就落一次盘（见 plan_run.go 的调用点），所以崩溃点前后的状态都可读。
+func planReceiptMark(r *planReceipt, id, seg, note string) error {
+	if r == nil {
+		return errors.New("receipt 为空指针 —— 没有可推进的回执")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("步 id 为空 —— 拒绝推进")
+	}
+	found := false
+	drop := func(in []planReceiptStep) []planReceiptStep {
+		out := in[:0]
+		for _, s := range in {
+			if s.ID == id {
+				found = true
+				continue
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	r.Done = drop(r.Done)
+	r.Partial = drop(r.Partial)
+	r.NotRun = drop(r.NotRun)
+	if !found {
+		return fmt.Errorf("步 %q 不在回执里（✗ 凭空推进 —— 过程账只许迁移已登记的步）", id)
+	}
+	step := planReceiptStep{ID: id, Note: strings.TrimSpace(note)}
+	switch strings.TrimSpace(seg) {
+	case planReceiptDone:
+		r.Done = append(r.Done, step)
+	case planReceiptPartial:
+		r.Partial = append(r.Partial, step)
+	case planReceiptNotRun:
+		r.NotRun = append(r.NotRun, step)
+	default:
+		return fmt.Errorf("未知回执段 %q（只收 %s / %s / %s）", seg, planReceiptDone, planReceiptPartial, planReceiptNotRun)
+	}
+	return nil
+}
+
 // planReceiptSave —— 守恒校验通过后落盘（临时件 + fsync + rename + **目录刷盘** ⇒ 半截件不会被
 // 读到，掉电也不会丢目录项），回执件绝对路径。
 //
