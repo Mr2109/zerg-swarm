@@ -124,3 +124,10 @@ core/internal/agent/skills/.archive/
 /target/
 /task_ls.json
 /补丁/
+
+# ★ 2026-11-09 追加（同上 · 只登记不动物理件）：仓根 `task ls` 转储残留
+#   .task-list.tsv / .task_queue.txt —— 2026-11-07 两次 `task ls --out` 落到仓根的 87KB 快照
+#   （内容即当时的队列全量）。未跟踪 ⇒ 会让制品身份恒带 `+dirty`（门74 变形），登记后 status 干净。
+#   ✗ 不删：要不要清、何时清另行拍板；内容仍在盘上可随时取用。
+/.task-list.tsv
+/.task_queue.txt
