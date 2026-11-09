@@ -29,7 +29,9 @@ type Sampler struct {
 	vramUsedGb     float64 // 真实显存占用（GB）；vramKnown=false 时无意义
 	vramTotalGb    float64 // 真实显存总量（GB）；vramKnown=false 时无意义
 	vramKnown      bool    // 该平台/该机器能否拿到显存（拿不到就不得冒充——见 vram.go）
-	lastUpdate     time.Time
+	// testInjected 单测注入过可用内存 ⇒ SampleNow() 不重采（保住内存闸的测试缝）。
+	testInjected bool
+	lastUpdate   time.Time
 }
 
 // DefaultSampler 全局采样器单例
@@ -82,6 +84,21 @@ func (s *Sampler) update() {
 	s.mu.Unlock()
 }
 
+// SampleNow 立即重采一次（✗ 等后台 5 秒 loop）。
+//
+// ★ 2026-11-09（GAP-20261109-09）：内存闸在「刚停过大引擎」时读到的可能是**停之前的旧值**
+// （StartLoop 每 5 秒才更新一次）⇒ 明明已经腾出来了，却被判 507。
+// 拒装前用它强制刷新，是这条缺口最直接的修法。
+func (s *Sampler) SampleNow() {
+	s.mu.RLock()
+	skip := s.testInjected
+	s.mu.RUnlock()
+	if skip {
+		return // 测试注入值优先（✗ 用真机读数覆盖测试缝）
+	}
+	s.update()
+}
+
 // MemAvailableGb 返回当前可用内存（GB），保留 1 位小数。
 func (s *Sampler) MemAvailableGb() float64 {
 	s.mu.RLock()
@@ -92,9 +109,12 @@ func (s *Sampler) MemAvailableGb() float64 {
 // SetMemAvailableForTest 仅测试注入可用内存（GB）——生产路径不调用。
 // 单测不跑 Sample() ⇒ memAvailableGb 恒 0，而内存闸 fail-closed 会把「0 可用」
 // 判成 507，使与内存无关的用例被误红。
+//
+// ★ 一旦注入，SampleNow() 就**不再重采**（否则注入值会被真机读数覆盖，闸的测试缝失效）。
 func (s *Sampler) SetMemAvailableForTest(gb float64) {
 	s.mu.Lock()
 	s.memAvailableGb = gb
+	s.testInjected = true
 	s.mu.Unlock()
 }
 
@@ -382,28 +402,42 @@ func readMacOSTotalMem() float64 {
 	return float64(val) / (1024 * 1024 * 1024)
 }
 
-// readMacOSAvailMem 通过 vm_stat 计算可用内存（free + inactive + speculative 页）
-// vm_stat 输出格式: "Pages free: 12345." 等
+// readMacOSAvailMem 通过 vm_stat 计算可用内存（free + inactive + speculative + purgeable 页）。
+//
+// ★ 2026-11-09（GAP-20261109-09）：原来只算前三种，漏掉 **purgeable**——而 purgeable 恰恰是
+// macOS 上**明确可回收**的那一类（内核随时能拿回去）。实测后果：刚停掉一枚大模型引擎后
+// 页缓存还没释放，内存闸把它算成「不可用」⇒ 立刻 `egg run` 回 507
+// （available 22.9G < required 27.6G），等十几秒原样重试才受理。
+// 另外页大小原先**写死 16384**（只对 Apple Silicon 成立）——改为从 vm_stat 表头解析。
 func readMacOSAvailMem() float64 {
 	out, err := exec.Command("/usr/bin/vm_stat").Output()
 	if err != nil {
 		return 0
 	}
-	free, inactive, speculative := uint64(0), uint64(0), uint64(0)
+	free, inactive, speculative, purgeable := uint64(0), uint64(0), uint64(0), uint64(0)
+	pageSize := 16384.0 // 缺省按 Apple Silicon；表头能读出来就覆盖
 	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
+		trimmed := strings.TrimSpace(line)
 		switch {
-		case strings.HasPrefix(line, "Pages free:"):
-			free = parseVMPages(line)
-		case strings.HasPrefix(line, "Pages inactive:"):
-			inactive = parseVMPages(line)
-		case strings.HasPrefix(line, "Pages speculative:"):
-			speculative = parseVMPages(line)
+		case strings.HasPrefix(trimmed, "Pages free:"):
+			free = parseVMPages(trimmed)
+		case strings.HasPrefix(trimmed, "Pages inactive:"):
+			inactive = parseVMPages(trimmed)
+		case strings.HasPrefix(trimmed, "Pages speculative:"):
+			speculative = parseVMPages(trimmed)
+		case strings.HasPrefix(trimmed, "Pages purgeable:"):
+			purgeable = parseVMPages(trimmed)
+		}
+		if idx := strings.Index(trimmed, "page size of "); idx >= 0 {
+			rest := trimmed[idx+len("page size of "):]
+			if sp := strings.Index(rest, " bytes"); sp > 0 {
+				if v, perr := strconv.ParseFloat(strings.TrimSpace(rest[:sp]), 64); perr == nil && v > 0 {
+					pageSize = v
+				}
+			}
 		}
 	}
-	// 页大小 16384 字节（Apple Silicon）
-	const pageSize = 16384.0
-	return float64(free+inactive+speculative) * pageSize / (1024 * 1024 * 1024)
+	return float64(free+inactive+speculative+purgeable) * pageSize / (1024 * 1024 * 1024)
 }
 
 // parseVMPages 从 "Pages free: 12345." 提取数字

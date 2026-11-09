@@ -341,15 +341,26 @@ func (m *Manager) Start(modelName string) (map[string]interface{}, error) {
 	//   现在：复用**不动** inflight —— inflight 的语义只有一种=正在被服务的推理请求数，
 	//   获取/释放全在 InferForward（acquire 转发前、release 响应体读完时）。
 	if sp, ok := m.procs[modelName]; ok && (sp.state == StateReady || sp.state == StateIdleArmed) {
-		if sp.state == StateIdleArmed {
-			log.Printf("[backend] 空窗取消（同模型 /load 复用）: model=%s 回 ready", modelName)
+		// ★ 2026-11-09（GAP-20261109-09 同一现场，竞态窗口）：
+		//   进程刚被杀、回收者还没跑完的这几毫秒里，复用分支照样把「已经死了」报成
+		//   「已驻留，直接复用」⇒ egg run 假成功、引擎永不重起（实测 12:08:12 这一秒内）。
+		//   ⇒ 复用前做一次**最短端口拨号**（200ms，本机）；不通就按未驻留处理，落到真加载。
+		//   代价：/load 是低频动作，一次本机握手可忽略。
+		if sp.proc != nil && sp.port > 0 && !portReachable(sp.port, 200*time.Millisecond) {
+			log.Printf("[backend] 复用判据未过：端口 %d 不通 ⇒ 按未驻留处理（✗ 不报已驻留）: model=%s", sp.port, modelName)
+			delete(m.procs, modelName)
+			sp.state = StateCrashed
+		} else {
+			if sp.state == StateIdleArmed {
+				log.Printf("[backend] 空窗取消（同模型 /load 复用）: model=%s 回 ready", modelName)
+			}
+			sp.lastUsed = time.Now()
+			sp.reqCount++
+			sp.state = StateReady
+			m.mu.Unlock()
+			log.Printf("[backend] 模型 %s 已驻留，直接复用 (port=%d)", modelName, sp.port)
+			return okResponse(modelName, entry.Backend, sp.port), nil
 		}
-		sp.lastUsed = time.Now()
-		sp.reqCount++
-		sp.state = StateReady
-		m.mu.Unlock()
-		log.Printf("[backend] 模型 %s 已驻留，直接复用 (port=%d)", modelName, sp.port)
-		return okResponse(modelName, entry.Backend, sp.port), nil
 	}
 
 	// 请求合并：该模型正在加载 → 等待同一加载槽
@@ -1256,11 +1267,13 @@ func (m *Manager) ensureMemoryForLocked(memRequiredGb, availGb float64) (bool, f
 	// 只卸够：缺口 = need - avail（不是模型总需求——旧实现传总量，等于多卸）
 	freed := m.evictForMemoryLocked(need - availGb)
 	have := availGb + freed
-	if have < need && freed > 0 {
-		// 腾退过但仍不够：归还可能还没被观测到（真机缺陷 17 附带）——短重采样再判一次。
-		// 有界（≤1.2s），调用方持锁但时长可控。
+	if have < need {
+		// ★ 2026-11-09（GAP-20261109-09）：这里的 availGb 可能**早于本次腾退**（腾退或刚被杀的
+		//   大引擎，页缓存回收都要一点时间），而后台采样是 5 秒一次的快照。
+		//   ⇒ 拒装前强制重采（有界：最多 3 秒），再判 —— 否则「刚关掉又说内存不够」。
 		for i := 0; i < 4 && have < need; i++ {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(750 * time.Millisecond)
+			monitor.DefaultSampler.SampleNow()
 			have = monitor.DefaultSampler.MemAvailableGb()
 		}
 	}
@@ -1269,7 +1282,13 @@ func (m *Manager) ensureMemoryForLocked(memRequiredGb, availGb float64) (bool, f
 
 // rejectInsufficientMemory 内存不足的拒装响应（507 insufficient memory——语义与既有实现一致）。
 func (m *Manager) rejectInsufficientMemory(have, need float64) map[string]interface{} {
-	return errResponse(507, "insufficient memory", fmt.Sprintf("available: %.1f GB, required: %.1f GB", have, need))
+	detail := fmt.Sprintf("available: %.1f GB, required: %.1f GB", have, need)
+	// ★ 2026-11-09（GAP-20261109-09）：缺口不大时，绝大多数是**刚停过引擎、页缓存还没回收**。
+	//   原样只回 available/required，使用者体感是「我刚关掉它，怎么又说内存不够」。
+	if have > 0 && have >= need*0.75 {
+		detail += "（缺口不大：多半是刚停过引擎、页暂未回收 —— 等 10–30 秒原样重试通常就够）"
+	}
+	return errResponse(507, "insufficient memory", detail)
 }
 
 // evictIfNeededLocked 驻留超限时按五档裁决淘汰（调用方需持锁）。
@@ -1397,6 +1416,19 @@ func (m *Manager) stopSubproc(sp *subproc) {
 
 	sp.proc = nil
 	sp.port = 0
+}
+
+// portReachable 本机端口能否握手（复用判据用）。
+//
+// ★ 为什么必须拨号：进程刚被杀、回收者还没跑完的几毫秒里，pid 还在、state 还是 ready，
+// 复用分支会把死的当活的回报「已驻留」⇒ egg run 假成功。拨号是这段时间里唯一可信的判据。
+func portReachable(port int, timeout time.Duration) bool {
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), timeout)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 // onEngineExit —— 引擎进程退出后的收尾（**只**由 spawn 后的回收者 goroutine 调用）。
