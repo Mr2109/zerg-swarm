@@ -45,7 +45,18 @@ type planLedgerRec struct {
 	FPR      string `json:"fpr"`
 	PrevSHA  string `json:"prev_sha"`
 	SHA      string `json:"sha"`
+	// ★ 2026-11-09 T5a：续跑与版本化两格。**必须在末位 + omitempty**：
+	// 旧行没有这两个键，omitempty 让它们逐字节复算出的哈希与当年一致 ⇒ 老账不会因为
+	// 这次改字段而「链断」（历史账是不可改写的证据，✗ 不许为加字段重算全账）。
+	Revision string `json:"revision,omitempty"` // 计划版本（旧件无此概念 ⇒ 空 = 唯一版本）
+	Kind     string `json:"kind,omitempty"`     // "" = 首次消费 · "resume" = 续跑
 }
+
+// 账行种类（Kind 的闭集；空串是「首次消费」，为兼容老行而保留为空）。
+const (
+	planLedgerKindFirst  = ""
+	planLedgerKindResume = "resume"
+)
 
 // planLedgerLineSHA —— 本行哈希：sha256(prev_sha + 本行 JSON)，其中「本行 JSON」是
 // **sha 位留空**的那一份（留空是为了让校验方能从盘上那一行原样复算，不必猜字段序）。
@@ -134,12 +145,19 @@ func planLedgerSHA16(s string) string {
 	return s[:16]
 }
 
-// planLedgerConsume —— 记账：这份计划**首次**被消费 ⇒ 追一行、回 already=false；
-// 账上已有同一 `plan_id` ⇒ 回 already=true 且**一个字节都不写**。
+// planLedgerConsume —— 记账（★ 2026-11-09 T5a：键从 `plan_id` 单列扩成 `(plan_id, revision)`，
+// 并区分「首次」与「续跑」两种消费）。
 //
-// 并发安全：读-判-追加整段持 `<账>.lock` 的独占锁。
-func planLedgerConsume(planID, sigSHA, approver, fpr string) (already bool, err error) {
+// 判定（整段持账锁，读-判-追加原子）：
+//   - 账上无同键 ⇒ 追加一行 kind=""（首次），回 already=false
+//   - 账上已有同键 且 allowResume=true ⇒ 追加一行 kind="resume"，回 already=false（续跑放行）
+//   - 账上已有同键 且 allowResume=false ⇒ 回 already=true，**一个字节都不写**（真重放，拒）
+//
+// allowResume 由调用方按**回执是否未收口**决定（planReceiptResumable）；账本件自己不读回执
+// （分层：账只管「被消费过几次」，进度是回执的事）。
+func planLedgerConsume(planID, revision string, allowResume bool, sigSHA, approver, fpr string) (already bool, err error) {
 	planID = strings.TrimSpace(planID)
+	revision = strings.TrimSpace(revision)
 	if planID == "" {
 		return false, errors.New("plan id 为空 —— 拒绝记账（空 id 会让所有空 id 互相顶替）")
 	}
@@ -154,9 +172,14 @@ func planLedgerConsume(planID, sigSHA, approver, fpr string) (already bool, err 
 	if err != nil {
 		return false, err
 	}
+	kind := planLedgerKindFirst
 	for _, r := range recs {
-		if r.PlanID == planID {
-			return true, nil
+		if r.PlanID == planID && strings.TrimSpace(r.Revision) == revision {
+			if !allowResume {
+				return true, nil
+			}
+			kind = planLedgerKindResume
+			break
 		}
 	}
 	prev := ""
@@ -170,6 +193,8 @@ func planLedgerConsume(planID, sigSHA, approver, fpr string) (already bool, err 
 		Approver: strings.TrimSpace(approver),
 		FPR:      strings.TrimSpace(fpr),
 		PrevSHA:  prev,
+		Revision: revision,
+		Kind:     kind,
 	}
 	rec.SHA = planLedgerLineSHA(prev, rec)
 	b, err := json.Marshal(rec)

@@ -298,7 +298,7 @@ func TestPlanRunStaleStops(t *testing.T) {
 // ── ⑤ 重复消费 ⇒ rc=2「此计划已消费」、一步不跑 ──────────────────────────────────────
 func TestPlanRunAlreadyConsumed(t *testing.T) {
 	f := planRunMakeFixture(t)
-	already, err := planLedgerConsume(f.planID, "deadbeef", "human", "SHA256:test")
+	already, err := planLedgerConsume(f.planID, "", false, "deadbeef", "human", "SHA256:test")
 	if err != nil || already {
 		t.Fatalf("预置消费失败：already=%v err=%v", already, err)
 	}
@@ -330,9 +330,12 @@ func TestPlanRunDryRunZeroSideEffects(t *testing.T) {
 	consumeCalls := 0
 
 	rc, out, _ := planRunRun(t, f, planRunOpts{
-		DryRun:  true,
-		Exec:    func(cmd string, stdout, stderr io.Writer) int { called++; return exitOK },
-		Consume: func(planID, sigSHA, approver, fpr string) (bool, error) { consumeCalls++; return false, nil },
+		DryRun: true,
+		Exec:   func(cmd string, stdout, stderr io.Writer) int { called++; return exitOK },
+		Consume: func(planID, revision string, allowResume bool, sigSHA, approver, fpr string) (bool, error) {
+			consumeCalls++
+			return false, nil
+		},
 	})
 	if rc != exitOK {
 		t.Fatalf("干跑四门全过该退 0，得到 %d", rc)
@@ -370,7 +373,7 @@ func TestPlanRunDryRunZeroSideEffects(t *testing.T) {
 func TestPlanRunStaleKeepsLedgerAndSignature(t *testing.T) {
 	f := planRunMakeFixture(t)
 	// 账上先有一行（别的计划）⇒ 账件**真存在**，「不变」才有得比。
-	if already, err := planLedgerConsume("PLAN-other0000ff", "cafe", "human", "SHA256:test"); err != nil || already {
+	if already, err := planLedgerConsume("PLAN-other0000ff", "", false, "cafe", "human", "SHA256:test"); err != nil || already {
 		t.Fatalf("预置账失败：already=%v err=%v", already, err)
 	}
 	ledgerPath := filepath.Join(f.stateDir, "plan-ledger.jsonl")
@@ -431,7 +434,7 @@ func TestPlanRunStaleKeepsLedgerAndSignature(t *testing.T) {
 // ── ⑧ 已消费 且 同时陈旧 ⇒ 报「已消费」（✗ 让「件陈了」盖住「已经跑过一遍」）──────────────
 func TestPlanRunAlreadyConsumedBeatsStale(t *testing.T) {
 	f := planRunMakeFixture(t)
-	if already, err := planLedgerConsume(f.planID, "deadbeef", "human", "SHA256:test"); err != nil || already {
+	if already, err := planLedgerConsume(f.planID, "", false, "deadbeef", "human", "SHA256:test"); err != nil || already {
 		t.Fatalf("预置消费失败：already=%v err=%v", already, err)
 	}
 	// 上一次动手把靶件改过 ⇒ 此刻既「已消费」又「已陈旧」，两种症状俱全。

@@ -49,6 +49,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const planRunUsage = "zerg plan run <件> --sig <批件> [--dry-run]"
@@ -72,7 +73,7 @@ type planRunOpts struct {
 	Stdout  io.Writer
 	Stderr  io.Writer
 	Verify  func(planPath, sigPath string) error
-	Consume func(planID, sigSHA, approver, fpr string) (already bool, err error)
+	Consume func(planID, revision string, allowResume bool, sigSHA, approver, fpr string) (already bool, err error)
 	Exec    planRunExecFunc
 }
 
@@ -436,26 +437,38 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	}
 	fmt.Fprintf(stdout, "③ 陈旧：%d 件全相符（现算 sha256）\n", len(snap))
 
-	// ④ 消费：真跑 ⇒ 记账（首次 only）；干跑 ⇒ 只看账（✗ 不追加、✗ 不建锁件）。
+	// ④ 消费：真跑 ⇒ 记账（首次 / 续跑两种）；干跑 ⇒ 只看账（✗ 不追加、✗ 不建锁件）。
+	//
+	// ★ T5a：键是 (plan_id, revision)；同键已消费时，只有「回执未收口」（还有 not_run/partial）
+	// 才允许按 kind=resume 再记一行 —— 全 done 之后再跑就是重放，拒。
+	revision := "" // 计划件的版本位由 T5 引入；今天一律空 = 唯一版本（键退化成 plan_id，行为不变）
+	resumable := planReceiptResumable(planID)
 	if opts.DryRun {
 		seen, err := planRunLedgerSeen(planID)
 		if err != nil {
 			return planRunReject(stderr, "④ 消费", fmt.Errorf("一次性账读不出来：%v", err))
 		}
-		if seen {
+		if seen && resumable {
+			fmt.Fprintf(stdout, "④ 消费：账上已有此 plan，但回执未收口（还有 not_run/partial）⇒ 真跑会按**续跑**记账\n")
+		} else if seen {
 			fmt.Fprintf(stdout, "④ 消费：账上**已有**这份计划（真跑会在此拒：此计划已消费）\n")
 			return planRunReject(stderr, "④ 消费", errors.New("此计划已消费（干跑只报不记；本次未追加任何行）"))
+		} else {
+			fmt.Fprintf(stdout, "④ 消费：账上未见此 plan（真跑会在此记一行；本次未消费）\n")
 		}
-		fmt.Fprintf(stdout, "④ 消费：账上未见此 plan（真跑会在此记一行；本次未消费）\n")
 	} else {
-		already, err := consume(planID, sigSHA, approver, fpr)
+		already, err := consume(planID, revision, resumable, sigSHA, approver, fpr)
 		if err != nil {
 			return planRunReject(stderr, "④ 消费", fmt.Errorf("记账失败：%v", err))
 		}
 		if already {
 			return planRunReject(stderr, "④ 消费", errors.New(planRunAlreadyMsg))
 		}
-		fmt.Fprintf(stdout, "④ 消费：首次（plan-ledger 已记 1 行）\n")
+		if resumable {
+			fmt.Fprintf(stdout, "④ 消费：续跑（plan-ledger 已记 1 行 · kind=resume）\n")
+		} else {
+			fmt.Fprintf(stdout, "④ 消费：首次（plan-ledger 已记 1 行）\n")
+		}
 	}
 
 	if opts.DryRun {
@@ -466,7 +479,7 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	//
 	// ★ 2026-11-09 T1（过程账）：起稿就把**全部步登记为 not_run** 并立即落盘，此后每推进
 	// 一步由 planRunReceiptAdd 再落一次 ⇒ 崩在任意一步，盘上的回执都是真实进度。
-	// 旧法只在收尾写一次（plan_run.go 原来的 522 行），崩溃后什么都看不到。
+	// ★ 2026-11-09 T2（续跑）：先抢执行级锁，再读回旧回执 —— 有回执就接着跑，没回执才起稿。
 	ids := make([]string, 0, len(doc.Steps))
 	for i := range doc.Steps {
 		n := i + 1
@@ -475,13 +488,51 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 		}
 		ids = append(ids, planRunStepID(doc.Steps[i], n))
 	}
-	rcpt, rerr := planReceiptNewProgress(planID, ids)
-	if rerr != nil {
-		return planRunReject(stderr, "⑤ 执行", rerr)
+
+	// 执行级锁：同一 plan 同时只许一路真跑（回执锁只护落盘，挡不住两路同时执行）。
+	runLock, lerr := planReceiptRunLock(planID)
+	if lerr != nil {
+		return planRunReject(stderr, "⑤ 执行", lerr)
 	}
-	if _, serr := planReceiptSave(rcpt); serr != nil {
-		fmt.Fprintf(stderr, "✗ 过程账起稿落盘失败：%v ⇒ 不跑（没有过程账就不开工）\n", serr)
-		return exitFail
+	defer planLedgerUnlock(runLock)
+
+	prevRcpt, perr := planReceiptLoad(planID)
+	if perr != nil {
+		// 回执读不出来 ⇒ ✗ 当成「没跑过」（那会把已执行过的步再跑一遍）。
+		return planRunReject(stderr, "⑤ 执行", fmt.Errorf("过程账读不出来：%v", perr))
+	}
+	rcpt := prevRcpt
+	if rcpt != nil {
+		if !planReceiptSameSteps(rcpt, ids) {
+			return planRunReject(stderr, "⑤ 执行", errors.New("现有过程账与本次计划的步对不上（计划被改过 / 回执串了另一份）⇒ 拒绝续跑"))
+		}
+		if rcpt.Running != nil {
+			crashID := rcpt.Running.ID
+			rcpt.Running = nil
+			if err := planReceiptMark(rcpt, crashID, planReceiptPartial,
+				"上次运行崩在此步（结果未确认 · 副作用可能已发生）"); err != nil {
+				return planRunReject(stderr, "⑤ 执行", err)
+			}
+			if _, serr := planReceiptSave(rcpt); serr != nil {
+				fmt.Fprintf(stderr, "✗ 崩溃步落账失败：%v\n", serr)
+				return exitFail
+			}
+			fmt.Fprintf(stdout, "⑤ 续跑：步 %q 上次崩在执行中 ⇒ 记 partial，停手待判（✗ 自动重跑）\n", crashID)
+			fmt.Fprintf(stderr, "✗ 上次执行崩在步 %q：命令可能已生效，不自动重跑 —— 请人判后再续\n", crashID)
+			return exitFail
+		}
+		fmt.Fprintf(stdout, "⑤ 续跑：读回过程账（done %d · partial %d · not_run %d）\n",
+			len(rcpt.Done), len(rcpt.Partial), len(rcpt.NotRun))
+	} else {
+		var rerr error
+		rcpt, rerr = planReceiptNewProgress(planID, ids)
+		if rerr != nil {
+			return planRunReject(stderr, "⑤ 执行", rerr)
+		}
+		if _, serr := planReceiptSave(rcpt); serr != nil {
+			fmt.Fprintf(stderr, "✗ 过程账起稿落盘失败：%v ⇒ 不跑（没有过程账就不开工）\n", serr)
+			return exitFail
+		}
 	}
 	stopped := -1
 	for i := range doc.Steps {
@@ -491,8 +542,25 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 			n = *s.Step
 		}
 		id := planRunStepID(s, n)
+		// ★ T2 续跑：过程账里已 done 的步直接跳过；已 partial 的步停手待判（✗ 自动重跑，
+		// 因为 V1 还没有 idempotent 位 —— 拿可能已生效的副作用再赌一次是错的）。
+		if planReceiptHas(rcpt, planReceiptDone, id) {
+			fmt.Fprintf(stdout, "第 %d 步 → 跳过（过程账已记 done）\n", n)
+			continue
+		}
+		if planReceiptHas(rcpt, planReceiptPartial, id) {
+			fmt.Fprintf(stdout, "第 %d 步 → 过程账记 partial（结果未确认）⇒ 停手待判（✗ 自动重跑）\n", n)
+			stopped = i
+			break
+		}
 		if s.ExpectRC == nil {
 			return planRunReject(stderr, "⑤ 执行", fmt.Errorf("第 %d 步缺 expect_rc（机检应已拦）", n))
+		}
+		// 执行前把「此刻在跑谁」落到盘上：崩了才知道是哪一步没等到结果。
+		rcpt.Running = &planReceiptRunning{ID: id, StartedAt: time.Now().UTC().Format(time.RFC3339)}
+		if _, serr := planReceiptSave(rcpt); serr != nil {
+			fmt.Fprintf(stderr, "✗ 过程账记「执行中」失败：%v ⇒ 不跑（崩了会查不出是谁）\n", serr)
+			return exitFail
 		}
 		got := execFn(strings.TrimSpace(s.Cmd), stdout, stderr)
 		fmt.Fprintf(stdout, "第 %d 步 → rc=%d（期望 %d）%s\n", n, got, *s.ExpectRC, planRunTick(got == *s.ExpectRC))
@@ -560,6 +628,8 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 // 起稿时全部步已登记为 `not_run`（守恒恒成立）⇒ 任何时刻落盘都合法。
 // 失败（空 id / 步未登记 —— 件的步 id 写坏了 / 落盘失败）⇒ 点名并交回 false（停手，✗ 假装跑过）。
 func planRunReceiptAdd(stderr io.Writer, r *planReceipt, seg, id, note string) bool {
+	// 任何终态迁移都意味着「这一步不再在飞」⇒ 顺手清掉 running 标记。
+	r.Running = nil
 	if err := planReceiptMark(r, id, seg, note); err != nil {
 		fmt.Fprintf(stderr, "✗ 回执记账失败（%s · 步 %q）：%v ⇒ 内部错误，本次不落回执\n", seg, id, err)
 		return false

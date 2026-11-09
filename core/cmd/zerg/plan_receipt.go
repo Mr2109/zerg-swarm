@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // 三段的名字（闭集 · ✗ 不发明第四段）。
@@ -36,6 +37,17 @@ type planReceiptStep struct {
 	Note string `json:"note,omitempty"`
 }
 
+// planReceiptRunning —— **正在执行的那一步**（T2 崩溃判据的唯一来源）。
+//
+// 为什么要它：进程被 kill 时，那一步既没写 done 也没写 partial，回执里它仍是 not_run ——
+// 续跑就会把它当「没跑过」再跑一遍，而它的命令其实可能已经改过盘了。
+// 执行前把 id 写进 running，任何终态迁移（done/partial）都清掉它；读回时 Running 非空
+// ⇒ 上次崩在飞 ⇒ 那一步记 partial 停手（✗ 自动重跑）。
+type planReceiptRunning struct {
+	ID        string `json:"id"`
+	StartedAt string `json:"started_at"`
+}
+
 // planReceipt —— 回执本体。三段一律初始化成空数组（空回执落盘也是 `[]`，不是 `null`）。
 type planReceipt struct {
 	PlanID  string            `json:"plan_id"`
@@ -43,6 +55,8 @@ type planReceipt struct {
 	Done    []planReceiptStep `json:"done"`
 	Partial []planReceiptStep `json:"partial"`
 	NotRun  []planReceiptStep `json:"not_run"`
+	// Running 不参与守恒（它不是第三段之外的新段，只是「此刻谁在跑」的一个标记）。
+	Running *planReceiptRunning `json:"running,omitempty"`
 }
 
 // planReceiptNew —— 起一份空回执（总步数在此定死 ⇒ 后续只能往三段里填，不能改 total）。
@@ -141,6 +155,110 @@ func planReceiptFileName(planID string) string {
 		name = "plan"
 	}
 	return name + ".json"
+}
+
+// planReceiptPath —— 回执件位置（唯一取值口 · 写读两侧共用，✗ 各拼各的）。
+func planReceiptPath(planID string) string {
+	return filepath.Join(stateDirOf(), "plan-receipts", planReceiptFileName(planID))
+}
+
+// planReceiptLoad —— 读回执（T2 续跑的唯一输入口）。
+//
+// 件不存在 ⇒ (nil, nil)（首跑，不是错误）；件坏了 ⇒ 交错误（fail-closed：
+// 回执读不出来就**不许**把「没有进度」当成「全部重跑」，那是拿幂等性赌博）。
+func planReceiptLoad(planID string) (*planReceipt, error) {
+	p := planReceiptPath(planID)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var r planReceipt
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("回执不是合法 JSON（%s）：%v", p, err)
+	}
+	return &r, nil
+}
+
+// planReceiptResumable —— 回执是否**未收口**（还有 not_run 或 partial）。
+//
+// 续跑只认这一个事实：有没跑完的步 ⇒ 允许再跑一次（记 kind=resume）；
+// 全 done ⇒ 视为已收口，同键再跑按「已消费」拒（防重放）。
+// 读不出来 / 没有回执 ⇒ false（不许把「未知」当「可续」）。
+func planReceiptResumable(planID string) bool {
+	r, err := planReceiptLoad(planID)
+	if err != nil || r == nil {
+		return false
+	}
+	return len(r.NotRun) > 0 || len(r.Partial) > 0
+}
+
+// planReceiptRunLock —— **执行级锁**（T2）：同一 plan 同时只许一路真跑。
+//
+// 和 planReceiptLock 的区别：那把锁只护「落盘这一步」（毫秒级），挡不住两路同时执行；
+// 这把锁覆盖整个执行期，且**非阻塞** —— 抢不到就当场拒并点名，✗ 排队（排队会让第二路
+// 在别人跑完之后才动手，等于偷跑一次）。
+func planReceiptRunLock(planID string) (*os.File, error) {
+	path := planReceiptPath(planID) + ".run"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("此计划正被另一路执行（%s 被占）", path)
+	}
+	return f, nil
+}
+
+// planReceiptHas —— 某步是否已在某一段里。
+func planReceiptHas(r *planReceipt, seg, id string) bool {
+	if r == nil {
+		return false
+	}
+	var list []planReceiptStep
+	switch seg {
+	case planReceiptDone:
+		list = r.Done
+	case planReceiptPartial:
+		list = r.Partial
+	case planReceiptNotRun:
+		list = r.NotRun
+	}
+	for _, s := range list {
+		if s.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// planReceiptSameSteps —— 回执里的步集合是否与本次计划的步集合完全一致。
+//
+// 不一致（计划被改过 / 回执串了另一份计划）⇒ 续跑拒：拿旧进度配新步骤，就是把
+// 「某步过了」错记到另一步头上。
+func planReceiptSameSteps(r *planReceipt, ids []string) bool {
+	if r == nil || len(r.Done)+len(r.Partial)+len(r.NotRun) != len(ids) {
+		return false
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	for _, list := range [][]planReceiptStep{r.Done, r.Partial, r.NotRun} {
+		for _, s := range list {
+			if !want[s.ID] {
+				return false
+			}
+			delete(want, s.ID)
+		}
+	}
+	return len(want) == 0
 }
 
 // planReceiptDirSyncForTest —— **测试注入点**（生产路径一律不设 ⇒ 走真目录刷盘）。

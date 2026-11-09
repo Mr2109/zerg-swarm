@@ -13,7 +13,7 @@ func TestPlanLedgerFirstAndDuplicate(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ZERG_STATE_DIR", dir)
 
-	already, err := planLedgerConsume("plan-t4a-a", "sigsha-aaa", "Mr2109", "fpr-1")
+	already, err := planLedgerConsume("plan-t4a-a", "", false, "sigsha-aaa", "Mr2109", "fpr-1")
 	if err != nil {
 		t.Fatalf("首次消费该成：%v", err)
 	}
@@ -21,7 +21,7 @@ func TestPlanLedgerFirstAndDuplicate(t *testing.T) {
 		t.Fatalf("首次消费不该回 already=true")
 	}
 
-	already, err = planLedgerConsume("plan-t4a-a", "sigsha-aaa", "Mr2109", "fpr-1")
+	already, err = planLedgerConsume("plan-t4a-a", "", false, "sigsha-aaa", "Mr2109", "fpr-1")
 	if err != nil {
 		t.Fatalf("重复消费该照常返回 already：%v", err)
 	}
@@ -30,7 +30,7 @@ func TestPlanLedgerFirstAndDuplicate(t *testing.T) {
 	}
 
 	// 另一份计划不受影响（一次性 ≠ 只许记一条）。
-	already, err = planLedgerConsume("plan-t4a-b", "sigsha-bbb", "Mr2109", "fpr-2")
+	already, err = planLedgerConsume("plan-t4a-b", "", false, "sigsha-bbb", "Mr2109", "fpr-2")
 	if err != nil || already {
 		t.Fatalf("另一份计划该记成首次：already=%v err=%v", already, err)
 	}
@@ -55,7 +55,7 @@ func TestPlanLedgerHashChain(t *testing.T) {
 	t.Setenv("ZERG_STATE_DIR", dir)
 
 	for _, id := range []string{"plan-c1", "plan-c2", "plan-c3"} {
-		if _, err := planLedgerConsume(id, "sig-"+id, "Mr2109", "fpr-c"); err != nil {
+		if _, err := planLedgerConsume(id, "", false, "sig-"+id, "Mr2109", "fpr-c"); err != nil {
 			t.Fatalf("记账失败 %s：%v", id, err)
 		}
 	}
@@ -100,14 +100,14 @@ func TestPlanLedgerHashChain(t *testing.T) {
 	} else if !strings.Contains(err.Error(), "哈希对不上") {
 		t.Fatalf("报话要点名哈希对不上，实得：%v", err)
 	}
-	if _, err := planLedgerConsume("plan-c4", "sig", "Mr2109", "fpr"); err == nil {
+	if _, err := planLedgerConsume("plan-c4", "", false, "sig", "Mr2109", "fpr"); err == nil {
 		t.Fatalf("坏账还在时不该允许续写")
 	}
 }
 
 func TestPlanLedgerEmptyIDRejected(t *testing.T) {
 	t.Setenv("ZERG_STATE_DIR", t.TempDir())
-	if _, err := planLedgerConsume("   ", "sig", "Mr2109", "fpr"); err == nil {
+	if _, err := planLedgerConsume("   ", "", false, "sig", "Mr2109", "fpr"); err == nil {
 		t.Fatalf("空 plan id 该被拒（否则所有空 id 互相顶替）")
 	}
 	if _, err := os.Stat(planLedgerPath()); !os.IsNotExist(err) {
