@@ -1425,8 +1425,8 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 // 再拿它记「人领了这件」会与「主控正在跑这件」串成一套语义 —— 那是另一件事，
 // 要另立 picked_by/picked_at 才不会打架。
 func cmdTaskNext(inv *invocation, stdout, stderr io.Writer) int {
-	if bad := foreignFlag(inv, "--json"); bad != "" {
-		fmt.Fprintf(stderr, "未知旗标 %q（本命令可用：--json）⇒ 不执行\n", bad)
+	if bad := foreignFlag(inv, "--json", "--claim"); bad != "" {
+		fmt.Fprintf(stderr, "未知旗标 %q（本命令可用：--json、--claim）⇒ 不执行\n", bad)
 		return exitUsage
 	}
 	c := newClient()
@@ -1477,6 +1477,42 @@ func cmdTaskNext(inv *invocation, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	row := cands[0].row
+	// ── --claim：把「谁在何时认领了这件」记进任务账（✗ 不改 status）───────────────
+	// 口径见 Task.ReservedBy/ReservedAt 的注释：Claimed* 是调度器「派发即写」（正在执行），
+	// 本档记的是「人领了但还没开始」—— 两件事，拆两对字段，✗ 混用会让审计读不准。
+	if inv.hasFlag("--claim") {
+		if !inv.yes {
+			fmt.Fprintf(stderr, "%s: `--claim` 会往任务账里记一笔（谁在何时认领了这件）：确认请加 `--yes`（缺 --yes 一律不写 · 退码 2）\n", progName)
+			return exitUsage
+		}
+		c2 := newClient()
+		st, body, err := postJSON(c2, "/api/tasks/"+row["id"]+"/claim", `{"by":"cli"}`)
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: 认领打不到主控：%v ⇒ 账未改\n", progName, err)
+			return exitFail
+		}
+		switch st {
+		case http.StatusOK:
+			outcome := "reserved"
+			var obj map[string]any
+			if json.Unmarshal([]byte(body), &obj) == nil {
+				if v, ok := obj["outcome"].(string); ok && v != "" {
+					outcome = v
+				}
+			}
+			fmt.Fprintf(stdout, "已认领 %s（by=cli，outcome=%s）· status 未改（仍是 queued）\n", row["id"], outcome)
+			return exitOK
+		case http.StatusNotFound:
+			fmt.Fprintf(stderr, "%s: 认领被拒：not_found（任务 %s）\n", progName, row["id"])
+			return exitFail
+		case http.StatusConflict:
+			fmt.Fprintf(stderr, "%s: 认领被拒：该任务当前状态不许认领（原文：%s）\n", progName, strings.TrimSpace(body))
+			return exitUsage
+		default:
+			fmt.Fprintf(stderr, "%s: 认领失败（HTTP %d）：%s\n", progName, st, strings.TrimSpace(body))
+			return exitFail
+		}
+	}
 	if inv.jsonGiven {
 		if rc := requireFields(inv, stderr); rc != exitOK {
 			return rc

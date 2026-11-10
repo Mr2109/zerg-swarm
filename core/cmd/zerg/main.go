@@ -1734,6 +1734,8 @@ func parseInvocation(args []string) (*invocation, error) {
 		// 与上面几枚同一种形态：全局布尔、谁用谁读 —— 不用的命令静默忽略。
 		case a == "--manifest-only":
 			inv.manifestOnly = true
+		case a == "--claim":
+			inv.kvSet(a, "true")
 		case a == "--dry-run":
 			inv.dryRun = true
 		// `--purge`（C1 · 虫茧生命周期 · 2026-10-20）：`cocoon close` 的**删树**档。
