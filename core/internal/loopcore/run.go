@@ -590,6 +590,15 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 
 		// 无工具调用
 		if len(result.ToolCalls) == 0 {
+			// 空壳观测（2026-11-10 · 空壳教学任务的 ③）：只要这轮是空壳就记一条，
+			// 放在 nudge 判断**之前** ⇒ 连续两次空壳会各记一条（统计退化频率要看真实发生次数，不是只看被提示过几次）。
+			if result.EmptyShells {
+				emit("empty_toolcalls", mustJSON(map[string]any{
+					"round":   round,
+					"session": d.Session,
+					"nudged":  emptyShellNudged,
+				}))
+			}
 			// 空壳兜底：模型发了 >0 片空调（空壳增量）但一条有名字都没有 ⇒ 补一次提示再跑一轮。
 			// 同一会话只补一次（emptyShellNudged），✗ 不每轮都加。
 			if result.EmptyShells && !emptyShellNudged {
