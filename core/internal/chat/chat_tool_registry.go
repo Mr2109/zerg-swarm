@@ -45,6 +45,13 @@ var chatToolRegistry = []ChatToolMeta{
 	//   与 `zerg fs write` 同一道 —— ✗ 别在注册表这里再加一套路径判据。
 	{Name: WriteFileToolName, Category: "文件与代码", Keywords: []string{"写文件", "新建文件", "整件写", "save", "write"}, L0: true},
 	{Name: PatchFileToolName, Category: "文件与代码", Keywords: []string{"改文件", "改一行", "替换", "patch", "edit"}, L0: true},
+	// T7：fs_* 三件（与 write_file/patch_file 同一实现、同一道根闸）也常驻 ——
+	// 常驻的理由不是「它们特殊」，而是**模型看不见就永远想不起来用**：描述在提示里，
+	// 参数是结构化 JSON（不必拼命令串，也就不会踩引号/空格）。三条都必须 L0，
+	// 否则 TestToolRegistryMatchesPromptDefs 会判「提示词有、注册表没有」。
+	{Name: FsWriteToolName, Category: "文件与代码", Keywords: []string{"写文件", "fs_write", "整件写", "结构化写"}, L0: true},
+	{Name: FsPatchToolName, Category: "文件与代码", Keywords: []string{"改文件", "fs_patch", "定点替换", "结构化改"}, L0: true},
+	{Name: FsReadToolName, Category: "文件与代码", Keywords: []string{"读文件", "fs_read", "看文件", "查看原文"}, L0: true},
 
 	// ═══ L1 deferred——首批实装 ═══
 	// 记忆体系（乙批 2026-09-10）——非常驻：tool_search 发现后调用（省每轮 schema 成本）

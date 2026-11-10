@@ -37,10 +37,19 @@ const (
 	WriteFileToolName = "write_file"
 	// PatchFileToolName —— 改一处（old 须恰命中 1 次；at 定点行）。
 	PatchFileToolName = "patch_file"
+	// FsWriteToolName / FsPatchToolName / FsReadToolName —— T7 要的 fs_* 命名（2026-11-11）。
+	// ★ 只**加别名**、不改旧名：旧名已在工具提示、判据与调用方里用着，改名会牵一片；
+	//   新名落进同一份清单 ⇒ 注册/执行/提示三处自动跟上（ChatFsWriteTool 内部分叉，调用方零改动）。
+	FsWriteToolName = "fs_write"
+	FsPatchToolName = "fs_patch"
+	FsReadToolName  = "fs_read"
 )
 
 // ChatFsWriteToolNames —— 结构化写工具名（注册 / 执行 / 提示 / 测试共用这一处清单）。
-var ChatFsWriteToolNames = []string{WriteFileToolName, PatchFileToolName}
+var ChatFsWriteToolNames = []string{
+	WriteFileToolName, PatchFileToolName,
+	FsWriteToolName, FsPatchToolName, FsReadToolName,
+}
 
 // ChatFsWriteToolDefs —— 两门的工具定义（ChatFaceToolDefs 从这里取，✗ 别在别处再抄字段）。
 //
@@ -97,7 +106,77 @@ func ChatFsWriteToolDefs() []ChatToolDef {
 			},
 			Required: []string{"path", "old", "new"},
 		},
+		{
+			Name: FsWriteToolName,
+			Desc: "读/写/改仓内文件的**结构化三件**之一（T7 别名：与 write_file 同一实现、同一道 Gate）。" +
+				"什么时候用：模型能结构化传参时优先用它 —— 参数是 JSON 字段，不必拼命令行串，也就不会踩引号/转义。",
+			Props: map[string]any{
+				"path":    map[string]any{"type": "string", "description": "件路径：仓根相对或允许根内绝对路径；越根一律拒"},
+				"content": map[string]any{"type": "string", "description": "整件新内容（原文直传 · 逐字落盘）"},
+			},
+			Required: []string{"path", "content"},
+		},
+		{
+			Name: FsPatchToolName,
+			Desc: "改仓内文件的一处（T7 别名：与 patch_file 同一实现、同一道 Gate）。" +
+				"什么时候用：只改一两段时用它 —— old 逐字照抄（含缩进），恰命中 1 次就地换成 new。",
+			Props: map[string]any{
+				"path": map[string]any{"type": "string", "description": "件路径：仓根相对或允许根内绝对路径；越根一律拒"},
+				"old":  map[string]any{"type": "string", "description": "要替换的原文片段（逐字一致 · 含缩进）"},
+				"new":  map[string]any{"type": "string", "description": "替换成什么（可为空串 = 删掉这段）"},
+			},
+			Required: []string{"path", "old", "new"},
+		},
+		{
+			Name: FsReadToolName,
+			Desc: "读仓内文件（T7 · 只读门）。什么时候用：要看某件原文时用它，**守与写面同一套根**（越根一律拒）。" +
+				"回执给 行数 / 字节数；超 64KB 只给前 64KB 并在回执里注明截断。",
+			Props: map[string]any{
+				"path": map[string]any{"type": "string", "description": "件路径：仓根相对（如 core/internal/chat/x.go）；越根一律拒"},
+			},
+			Required: []string{"path"},
+		},
 	}
+}
+
+// chatFsRead —— 结构化只读门（T7）：与写面**共用同一套根判定**（越根一律拒），但不过写闸。
+//
+// 为什么要单独一门：字符串工具面（`zerg fs read`）要拼命令串，模型常在引号/空格上翻车；
+// 结构化传参没有这层损耗。根判定必须与写面一致 —— 否则「读得到、写不了」会诱使模型绕道。
+func chatFsRead(args map[string]any, root string) ChatToolResult {
+	if root == "" {
+		return ChatToolResult{Error: "rc=1 拒读[gate_root_missing]：不知道仓根（本轮的 workDir 为空）；" +
+			"下一步：在仓内重发（服务端按会话的仓根解析）"}
+	}
+	raw, ok := args["path"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return ChatToolResult{Error: "rc=2 拒读[arg_missing]：path 缺失或不是字符串；" +
+			"下一步：给 path（仓根相对，如 core/internal/chat/x.go）"}
+	}
+	p := chatFsExpandTilde(strings.TrimSpace(raw))
+	abs := p
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(root, abs)
+	}
+	rel, err := filepath.Rel(root, filepath.Clean(abs))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return ChatToolResult{Error: fmt.Sprintf(
+			"rc=2 拒读[path_outside_root]：%q 落到仓根之外（根=%s）；下一步：改用仓根相对路径（✗ 别用 .. 越根）", raw, root)}
+	}
+	data, rerr := os.ReadFile(abs)
+	if rerr != nil {
+		return ChatToolResult{Error: fmt.Sprintf(
+			"rc=1 拒读[read_failed]：%v；下一步：① 先 zerg code find 确认路径存在；② ✗ 别用 .. 越根", rerr)}
+	}
+	const readLimit = 64 << 10
+	note := ""
+	if len(data) > readLimit {
+		note = fmt.Sprintf("\n（已截断：共 %d 字节，只给前 %d 字节；要看后面用 zerg code show --at 定位）", len(data), readLimit)
+		data = data[:readLimit]
+	}
+	lines := strings.Count(string(data), "\n") + 1
+	return ChatToolResult{Content: fmt.Sprintf("rc=0 已读 %s · %d 行 · %d 字节%s\n%s",
+		filepath.Clean(rel), lines, len(data), note, string(data))}
 }
 
 // ChatFsWriteTool —— 结构化写工具执行入口（name ∈ ChatFsWriteToolNames）。
@@ -105,6 +184,10 @@ func ChatFsWriteToolDefs() []ChatToolDef {
 // 返回的 Content/Error 都是**给人看也给模型看**的一段文本：成功 = 回执（与 fs write 同形），
 // 失败 = 「rc + 具名判词 + 下一步」——模型照判词改一个参数就能成，不必重读整个件来猜哪里错了。
 func ChatFsWriteTool(name string, args map[string]any, workDir string) ChatToolResult {
+	// 只读门（T7）：守**同一套根**，但不过写闸 —— 读不需要 BuildPlan/Apply。
+	if name == FsReadToolName {
+		return chatFsRead(args, chatFsWriteRoot(workDir))
+	}
 	op, refuse := chatFsWriteOp(name, args)
 	if refuse != "" {
 		return ChatToolResult{Error: refuse}
@@ -153,7 +236,7 @@ func chatFsWriteOp(name string, args map[string]any) (zwrite.Op, string) {
 	}
 	op := zwrite.Op{Path: chatFsExpandTilde(strings.TrimSpace(rawPath))}
 	switch name {
-	case WriteFileToolName:
+	case WriteFileToolName, FsWriteToolName:
 		content, ok := args["content"].(string)
 		if !ok {
 			return zwrite.Op{}, "rc=2 拒写[arg_missing]：content 缺失或不是字符串；" +
@@ -164,7 +247,7 @@ func chatFsWriteOp(name string, args map[string]any) (zwrite.Op, string) {
 		if s, isStr := args["expect_sha256"].(string); isStr {
 			op.ExpectSHA = strings.TrimSpace(s)
 		}
-	case PatchFileToolName:
+	case PatchFileToolName, FsPatchToolName:
 		old, okOld := args["old"].(string)
 		if !okOld {
 			return zwrite.Op{}, "rc=2 拒写[arg_missing]：old 缺失或不是字符串；" +

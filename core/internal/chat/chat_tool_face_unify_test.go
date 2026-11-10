@@ -59,7 +59,8 @@ func TestChatFaceExactlyZergAndDocSearch(t *testing.T) {
 		nm, _ := fn["name"].(string)
 		names = append(names, nm)
 	}
-	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName}
+	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName,
+		FsWriteToolName, FsPatchToolName, FsReadToolName} // T7：面从 4 件扩到 7 件（契约变更已拍板）
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("对话工具面应恰 %v，实得 %v（✗ 不许出现清单外的工具）", want, names)
 	}

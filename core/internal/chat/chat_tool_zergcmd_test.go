@@ -279,7 +279,8 @@ func TestChatToolCallPathEndToEnd(t *testing.T) {
 func TestChatToolsParamHasZergAndDocSearch(t *testing.T) {
 	RegisterChatExtraTools() // 与 core 启动同构（否则读数会漏掉 chat 侧注册的件）
 	names := toolNameListOf(BuildToolsParam())
-	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName}
+	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName,
+		FsWriteToolName, FsPatchToolName, FsReadToolName} // T7：面从 4 件扩到 7 件（契约变更已拍板）
 	if len(names) != len(want) {
 		t.Fatalf("对话工具面应恰 %d 条 %v，实得 %d 条：%v（✗ 不许出现清单外的工具）", len(want), want, len(names), names)
 	}

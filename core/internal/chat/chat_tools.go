@@ -313,6 +313,7 @@ func HermesToolDefs() []ChatToolDef {
 		//   允许根/系统目录/身份判据与 `zerg fs write` 共用同一套内核闸（见 chat_tool_fswrite.go）。
 		//   L0 常驻：写文件是核心能力——要用时才发现，模型就会回到拼命令串那条老路。
 		ChatFsWriteToolDefs()[0], ChatFsWriteToolDefs()[1],
+		ChatFsWriteToolDefs()[2], ChatFsWriteToolDefs()[3], ChatFsWriteToolDefs()[4],
 	}
 }
 
