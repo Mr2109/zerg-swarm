@@ -614,6 +614,37 @@ func TestPlanRunProducedPlanDryRunFourGates(t *testing.T) {
 		t.Fatalf("产侧快照不是落点的真 sha256：%+v（要 target=core:%s · expect=%s）", snaps, target, want)
 	}
 
+	// ◆ 2026-11-10 拍板：人签不再是硬前置，但**写面计划必须有 approve 审查件** ⇒ 本演示同批补一份。
+	{
+		var pid string
+		var pr struct {
+			Items []struct {
+				PlanID string `json:"plan_id"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &pr); err == nil && len(pr.Items) == 1 {
+			pid = pr.Items[0].PlanID
+		}
+		if pid == "" {
+			t.Fatalf("产件没有 plan_id，无法补审查件：%s", raw)
+		}
+		feedPath := filepath.Join(filepath.Dir(planPath), "feed.md")
+		feed := "# 喂料件\n\n## 1 版本与身份\n- 计划件：" + planPath + "\n"
+		if err := os.WriteFile(feedPath, []byte(feed), 0o644); err != nil {
+			t.Fatalf("落喂料件失败：%v", err)
+		}
+		rp := planReviewPath(pid, "")
+		if err := os.MkdirAll(filepath.Dir(rp), 0o755); err != nil {
+			t.Fatalf("建审查件目录失败：%v", err)
+		}
+		rb, _ := json.Marshal(planReview{PlanID: pid, Verdict: planReviewApprove,
+			Reasons:   []string{"演示用：单步不可逆风险已真实评估"},
+			InputPath: feedPath, InputDigest: planSHA256Of([]byte(feed))})
+		if err := os.WriteFile(rp, rb, 0o644); err != nil {
+			t.Fatalf("落审查件失败：%v", err)
+		}
+	}
+
 	var so, se strings.Builder
 	rc := planRun(planPath, sigPath, planRunOpts{DryRun: true, Stdout: &so, Stderr: &se, Exec: prNoExec(t)})
 	t.Logf("干跑 stdout：\n%s", so.String())

@@ -416,23 +416,56 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	}
 	fmt.Fprintf(stdout, "件：%s · plan_id=%s · 步数 %d%s\n", planPath, planID, len(doc.Steps), planRunMode(opts.DryRun))
 
-	// ② 验签：件 + 批件两件都在盘上，验过才往下走（✗ 不信件里 status 字面量 —— 那由本函数判）。
-	if err := verify(planPath, sigPath); err != nil {
-		return planRunReject(stderr, "② 验签", err)
+	// ② 签（可选）+ 审查（写面硬前置）—— 2026-11-10 人拍板：复合任务取消「人签」硬前置。
+	//
+	// 为什么取消：人签把「掰碎做」卡成「每个复合任务一次人签」，与「让系统自己工作」相悖。
+	// 替代的不是拆门，而是一道**机器**闸：写面计划（任一步 effect=write）必须有 verdict=approve
+	// 的审查件，且 input_digest 对得上喂料件（planReviewGate 内判）—— 模型审模型、不经人，也不是自证。
+	// 签仍可给：给了就照旧验、照旧记 sig_sha / 批者，只是不再必经。
+	revision := strings.TrimSpace(doc.SigRevision)
+	if revision == "" {
+		revision = strings.TrimSpace(doc.Revision)
 	}
-	sigSHA, err := planRunFileSHA(sigPath)
-	if err != nil {
-		return planRunReject(stderr, "② 验签", fmt.Errorf("批件 %s 读不出来（算不出 sig_sha）：%v", sigPath, err))
+	hasWrite := false
+	for _, s := range chkDoc.Steps {
+		if strings.EqualFold(strings.TrimSpace(s.Effect), "write") {
+			hasWrite = true
+			break
+		}
 	}
+
+	sigSHA := ""
 	approver, fpr := planRunApprovalMeta(raw)
+	if _, statErr := os.Stat(sigPath); statErr == nil {
+		if verr := verify(planPath, sigPath); verr != nil {
+			return planRunReject(stderr, "② 验签", verr)
+		}
+		s2, sErr := planRunFileSHA(sigPath)
+		if sErr != nil {
+			return planRunReject(stderr, "② 验签", fmt.Errorf("批件 %s 读不出来（算不出 sig_sha）：%v", sigPath, sErr))
+		}
+		sigSHA = s2
+	}
 	if approver == "" {
 		approver = "—"
 	}
 	if fpr == "" {
 		fpr = "—"
 	}
-	fmt.Fprintf(stdout, "① 机检：%s条全过（0 处判红）\n② 验签：过（批者 %s · fpr %s · sig_sha %s）\n",
-		planCheckCountText(len(planCheckRules)), approver, fpr, planLedgerSHA16(sigSHA))
+	needReview := doc.RequireReview || hasWrite
+	if why, _ := planReviewGate(planID, revision, needReview); why != "" {
+		return planRunReject(stderr, "② 审查", errors.New(why))
+	}
+	sigText := "无批件（2026-11-10 起不再是硬前置）"
+	if sigSHA != "" {
+		sigText = fmt.Sprintf("过（批者 %s · fpr %s · sig_sha %s）", approver, fpr, planLedgerSHA16(sigSHA))
+	}
+	reviewText := "未要求（本件无写面步 · 未声明 require_review）"
+	if needReview {
+		reviewText = "过（approve 审查件齐 · 见 plan-reviews）"
+	}
+	fmt.Fprintf(stdout, "① 机检：%s条全过（0 处判红）\n② 验签：%s\n② 审查：%s\n",
+		planCheckCountText(len(planCheckRules)), sigText, reviewText)
 
 	// ③ 陈旧：逐件现算 sha256 —— 先判件还对不对，**再**谈账。不过 ⇒ 一步不跑，且账上一个字节都不写
 	// （✗ 让一次陈旧吃掉那枚批：件修好就该还能跑）。
@@ -450,20 +483,9 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 	//
 	// ★ T5a：键是 (plan_id, revision)；同键已消费时，只有「回执未收口」（还有 not_run/partial）
 	// 才允许按 kind=resume 再记一行 —— 全 done 之后再跑就是重放，拒。
-	// 版本位（T5）：优先取签名绑定的那一版（防件自吹），其次件自报的 revision；
-	// 两者都没有 ⇒ 空 = 唯一版本（老件行为不变，键退化成 plan_id）。
-	revision := strings.TrimSpace(doc.SigRevision)
-	if revision == "" {
-		revision = strings.TrimSpace(doc.Revision)
-	}
+	// 版本位（T5）已在 ② 之前算好（审查闸也要用同一版）；此处只取续跑判定。
 	resumable := planReceiptResumable(planID, revision)
 
-	// ④' 审查闸（T6b）：必须排在 ④ 消费**之前** —— 批是一次性凭证，
-	// 先记账再拒跑等于把批烧掉（T6b 只读勘察点名的坏情况）。
-	// 闸只读：不取锁、不追账、不动盘。
-	if why, _ := planReviewGate(planID, revision, doc.RequireReview); why != "" {
-		return planRunReject(stderr, "④ 审查", errors.New(why))
-	}
 	if opts.DryRun {
 		seen, err := planRunLedgerSeen(planID)
 		if err != nil {
