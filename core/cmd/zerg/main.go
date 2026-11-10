@@ -2520,7 +2520,9 @@ func valueFlagName(a string) string {
 	//   **✗ 不进本表**：它们各写一条 `parseInvocation` 专用 `case`（门73 判据丙：布尔进名字表 =
 	//   值/无值两态不一致；同族先例 `--no-fallback` 的那次形态纠正）。
 	switch a {
-	case "--session", "--images", "--window", "--prompt-file", "--as":
+	case "--session", "--images", "--window", "--prompt-file", "--as",
+		// ★ 2026-11-10（task-1794117030891271000 · a 方案）：分批三旗标都是取值档
+		"--batch-from", "--batch-size", "--batch-start":
 		return a
 	}
 	// ★ 2026-10-17（本枚 · `chat ask` / `chat send` 机器面）：`--prompt-file <路径>`（提示整件从盘上读）

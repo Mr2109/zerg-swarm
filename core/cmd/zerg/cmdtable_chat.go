@@ -60,7 +60,7 @@ func cmdtable_chat() []*command {
 			path:    []string{"chat", "send"},
 			kind:    "ChatSend",
 			summary: "发消息进一个会话（写面 · SSE 流式 · `POST /api/chat/sessions/{id}/send`；`--json`/非 TTY/`--no-stream` ⇒ 非流式 · 接着说、追问提问都用它 · 单轮硬限 240 秒 · `--host <机名>` 把本轮钉到该机，该机没装该模型 ⇒ 缺省点名退 1 不换机；显式 `--on-missing fallback` 才换到确有驻留的机器并回显原因）",
-			usage:   "zerg chat send [--prompt-file <路径> | <提示> | -] [--session <id>] [--new] [--last] [--last-in-cwd] [--model 名] [--host <机名>] [--on-missing fail|fallback] [--images <路径>…] [--no-stream] [--markdown] [--wait] [--read-only] [--progress] [--resume] [--json <字段>] [--timeout <时长>]",
+			usage:   "zerg chat send [--prompt-file <路径> | <提示> | -] [--batch-from <清单件> [--batch-size N] [--batch-start K]] [--session <id>] [--new] [--last] [--last-in-cwd] [--model 名] [--host <机名>] [--on-missing fail|fallback] [--images <路径>…] [--no-stream] [--markdown] [--wait] [--read-only] [--progress] [--resume] [--json <字段>] [--timeout <时长>]",
 			arity:   "any",
 			args: []string{"`--on-missing fail|fallback`（只与 `--host` 同用）—— 作用对象：**`--host` 点名的那台机上没有该模型**（不是本机、不是别的机器）：`fail`（缺省 · 一个请求都不发，点名该机与装载它的机器）/ `fallback`（换到**确有驻留**的那台应答，并在回执写明「因何换机」）",
 				"提示（`-` = 从 stdin 读 · 与 `--prompt-file` 三选一 · 零 shell 解释 · §5.5 ③）",

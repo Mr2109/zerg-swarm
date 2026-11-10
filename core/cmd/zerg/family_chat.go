@@ -81,6 +81,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -704,6 +705,126 @@ func (t *chatTurn) reportReasoning() string {
 	return t.Reasoning.String()
 }
 
+// chatBatchReadItems —— 读清单件：一行一条，跳过空行与 `#` 起首行（其余逐字当一条提示）。
+func chatBatchReadItems(path string) ([]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		t := strings.TrimRight(line, "\r")
+		if strings.TrimSpace(t) == "" || strings.HasPrefix(strings.TrimSpace(t), "#") {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// chatBatchChildArgs —— 复刻本趟 argv，但摘掉三个分批旗标，并换成 `--prompt-file <本条>`。
+// 为什么走子进程：发送尾段（会话换血 / 检查点清理 / 流式渲染）都长在同一函数里，
+// 再写一条发送实现就是第二套口径；子进程调的是**同一条命令**，口径天然唯一。
+func chatBatchChildArgs(promptFile string) []string {
+	var out []string
+	skip := false
+	for _, a := range os.Args[1:] {
+		if skip {
+			skip = false
+			continue
+		}
+		switch {
+		case a == "--batch-from" || a == "--batch-size" || a == "--batch-start" || a == "--prompt-file":
+			skip = true
+			continue
+		case strings.HasPrefix(a, "--batch-from=") || strings.HasPrefix(a, "--batch-size=") ||
+			strings.HasPrefix(a, "--batch-start=") || strings.HasPrefix(a, "--prompt-file="):
+			continue
+		}
+		out = append(out, a)
+	}
+	return append(out, "--prompt-file", promptFile)
+}
+
+// chatSendBatch —— 分批发送的入口：ReadItems → 切片 → 逐条子进程发 → 印进度后停。
+//
+// 三态（✗ 只有这三态，别自造）：
+//
+//	· 单条失败（子进程 rc≠0）⇒ 立刻停，点名第 k 批第 j 条，✗ 不重试、✗ 不跳过继续
+//	· 清单读不到 / 0 条有效 ⇒ rc=2（不是 0，✗ 别把「没东西可发」当成功）
+//	· --batch-start 越过末条 ⇒ rc=2 并给出有效区间
+func chatSendBatch(inv *invocation, stdout, stderr io.Writer, listPath string) int {
+	size := 5
+	if v := strings.TrimSpace(inv.flagVal("--batch-size")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 20 {
+			return chatReportErr(inv, stderr, "usage", "batch_size_bad",
+				fmt.Sprintf("`--batch-size %s` 不合法：只收 1..20（缺省 5）", v), exitCodeOf("usage"))
+		}
+		size = n
+	}
+	items, err := chatBatchReadItems(listPath)
+	if err != nil {
+		return chatReportErr(inv, stderr, "usage", "batch_unreadable",
+			fmt.Sprintf("清单件读不到（%s）：%v ⇒ 一条都不发", listPath, err), exitCodeOf("usage"))
+	}
+	if len(items) == 0 {
+		return chatReportErr(inv, stderr, "usage", "batch_empty",
+			fmt.Sprintf("清单里没有有效条目（%s）：空行与 `#` 起首行不计", listPath), exitCodeOf("usage"))
+	}
+	start := 1
+	if v := strings.TrimSpace(inv.flagVal("--batch-start")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return chatReportErr(inv, stderr, "usage", "batch_start_bad",
+				fmt.Sprintf("`--batch-start %s` 不合法：只收 ≥1 的整数（1-based）", v), exitCodeOf("usage"))
+		}
+		if n > len(items) {
+			return chatReportErr(inv, stderr, "usage", "batch_start_overflow",
+				fmt.Sprintf("`--batch-start %d` 越过末条：共 %d 条（有效区间 1..%d）", n, len(items), len(items)),
+				exitCodeOf("usage"))
+		}
+		start = n
+	}
+	end := start + size - 1
+	if end > len(items) {
+		end = len(items)
+	}
+	batches := (len(items) + size - 1) / size
+	k := (start-1)/size + 1
+
+	for i := start; i <= end; i++ {
+		tmp, terr := os.CreateTemp("", "zerg-batch-*.txt")
+		if terr != nil {
+			return chatReportErr(inv, stderr, "failed", "batch_temp",
+				fmt.Sprintf("临时件建不出来：%v ⇒ 后续不发", terr), exitCodeOf("failed"))
+		}
+		_, werr := tmp.WriteString(items[i-1])
+		_ = tmp.Close()
+		if werr != nil {
+			_ = os.Remove(tmp.Name())
+			return chatReportErr(inv, stderr, "failed", "batch_temp_write",
+				fmt.Sprintf("临时件写不进：%v ⇒ 后续不发", werr), exitCodeOf("failed"))
+		}
+		cmd := exec.Command(os.Args[0], chatBatchChildArgs(tmp.Name())...)
+		cmd.Stdout, cmd.Stderr, cmd.Env = stdout, stderr, os.Environ()
+		runErr := cmd.Run()
+		_ = os.Remove(tmp.Name())
+		if runErr != nil {
+			fmt.Fprintf(stderr, "%s: 第 %d/%d 批第 %d 条失败（%v）⇒ 后续批次不发\n",
+				progName, k, batches, i-start+1, runErr)
+			return exitFail
+		}
+	}
+	fmt.Fprintf(stdout, "第 %d/%d 批 · 本批 %d 条 · 共 %d 条", k, batches, end-start+1, len(items))
+	if end < len(items) {
+		fmt.Fprintf(stdout, " · 下一批从第 %d 条起（--batch-start %d）\n", end+1, end+1)
+	} else {
+		fmt.Fprintln(stdout, " · 已是最后一批")
+	}
+	return exitOK
+}
+
 func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven && len(inv.fields) == 0 {
 		return requireFields(inv, stderr)
@@ -714,6 +835,19 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 			return rc
 		}
 	}
+	// ── 分批（--batch-from）：本趟只发「从 --batch-start 起的一批」 ──────────────
+	// 来源：整包派 30 条实测 43 轮 / 251 次调用 / 0 文件（超时）；改成「自己分批、每批 ≤5 条、
+	// 落盘后停」才稳定出活。此前这句只能写在提示里 —— 系统不认识「一批」是什么。
+	// 本档把它变成可机检的形态：清单件一行一条，系统自己切片、逐条按**同一条命令**发（子进程复用，
+	// ✗ 另写一条发送实现），每批发完停手并印出下一批的起条号。
+	if bf := strings.TrimSpace(inv.flagVal("--batch-from")); bf != "" {
+		if inv.hasFlag("--prompt-file") || len(inv.args) > 0 {
+			return chatReportErr(inv, stderr, "usage", "batch_with_prompt",
+				"`--batch-from` 与 `--prompt-file`／位置提示互斥（清单本身就是题源）", exitCodeOf("usage"))
+		}
+		return chatSendBatch(inv, stdout, stderr, bf)
+	}
+
 	// ★ `T44`：`--resume` 的**无题档** —— 提示源一个都不给时**不算缺题**（题取自检查点原文），
 	//   这样到点回执那一行 `zerg chat send --session <id> --resume --timeout 600` 才真的可照抄。
 	//   ✗ 不给 `--resume` ⇒ 这一段不进 ⇒ 旧面（缺题退 2 并点名三选一）逐字节不变。
