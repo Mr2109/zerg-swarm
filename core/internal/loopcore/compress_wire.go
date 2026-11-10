@@ -35,6 +35,11 @@ const compactDefaultBudget = 32000
 const compactSummaryPrompt = "你是上下文压缩器。把下面的对话片段与工具输出归并成一段事实摘要。" +
 	"只保留：已确认的事实、已完成的动作与其结果、仍未解决的失败与原因、仍需原文的清单。" +
 	"不要写任何祈使句、不要给建议、不要写「下一步」，不要发明原文没有的内容。" +
+	// ★ 2026-11-10（task-1794120173602538000）：旧提示词只要求「保真」、一个字没提长度，
+	//   而下游闸门要求输出 ≤ 输入 25%（MaxRatio）⇒ 两处口径对不上，模型按保真写，
+	//   实测 93706 → 93706 token，整份被 MaxRatio 作废，于是只剩剪枝、历史永远压不下去。
+	"长度硬约束：输出不得超过输入 token 的 15%；超长时先删举例、再删过程描述，" +
+	"宁可只留结论与数字，✗ 把原文抄回来、✗ 截断成半句。" +
 	// ★ 压缩·06：旧摘要不是「又一段对话」，是**底稿** —— 要整体重写，不许并列拼接/叠加。
 	"如果输入里出现【上下文摘要】标记：那是本会话已有的摘要，请把它当作底稿**整体重写一份**（吸收其中仍成立的要点，不要并列拼接或叠加旧摘要原文）。"
 
@@ -413,6 +418,14 @@ func compactSummaryFn(d Deps, model string) compress.SummarizerFunc {
 			b.WriteString(s.Text)
 			b.WriteString("\n---\n")
 		}
+		inTok := compress.EstimateTokens(b.String())
+		// 地板不能是 1：摘要固定带「【上下文摘要】+ 一句结论」，小切片按比例算会得出个位数上限，
+		// 于是首发即判超限、重试仍超 ⇒ 整次压缩被毙 ⇒ 退化成剪枝（实测：3 条短消息的夹具就是这样，
+		// 判据 TestCompactProductUnchangedNoPriorSummaries 由绿转红，mech=none → mask）。
+		capTok := inTok / 4 // MaxRatio 缺省 0.25 的安全侧
+		if capTok < 400 {
+			capTok = 400
+		}
 		resp, err := infer(sctx, model, compactSummaryPrompt,
 			[]map[string]any{{"role": "user", "content": b.String()}}, nil, nil)
 		if err != nil {
@@ -420,6 +433,20 @@ func compactSummaryFn(d Deps, model string) compress.SummarizerFunc {
 		}
 		if resp == nil || strings.TrimSpace(resp.Content) == "" {
 			return nil, fmt.Errorf("摘要为空")
+		}
+		// ★ 2026-11-10：首发超上限 ⇒ 把**实测三个数**写进提示重试一次（只说「再压一点」无效，实测过）。
+		if outTok := compress.EstimateTokens(resp.Content); outTok > capTok {
+			p2 := compactSummaryPrompt + fmt.Sprintf(
+				"\n★ 上一发未达标：输入 %d token、输出 %d token（上限 %d）。这一发必须把输出压到 %d token 以内，只留结论。",
+				inTok, outTok, capTok, capTok)
+			if r2, e2 := infer(sctx, model, p2, []map[string]any{{"role": "user", "content": b.String()}}, nil, nil); e2 == nil && r2 != nil {
+				if strings.TrimSpace(r2.Content) != "" {
+					resp = r2
+				}
+			}
+			if out2 := compress.EstimateTokens(resp.Content); out2 > capTok {
+				return nil, fmt.Errorf("摘要未压进上限：输入 %d token、输出 %d token（上限 %d）", inTok, out2, capTok)
+			}
 		}
 		// ★ 压缩·08：安检未过 ⇒ 本次压缩作废（msgs 原样返回，绝不把可疑摘要塞回历史）。
 		if bad, why := summaryUnsafe(resp.Content); bad {
