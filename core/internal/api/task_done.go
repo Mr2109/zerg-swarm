@@ -151,3 +151,39 @@ func (s *MasterScheduler) MarkTaskDone(taskID string, ev *DoneEvidence) (string,
 	s.mu.Unlock()
 	return "", fmt.Errorf("task %s not found", taskID)
 }
+
+// MarkTaskReserved 把一条 queued/paused 任务记为「已认领」（2026-11-10 · task next --claim）。
+// 只写 ReservedBy/ReservedAt，✗ 不改 status（七态是主控状态机，running 另有不可取消语义）。
+func (s *MasterScheduler) MarkTaskReserved(taskID, by string) (string, error) {
+	s.mu.Lock()
+	for _, t := range s.queue {
+		if t.ID != taskID {
+			continue
+		}
+		if t.Status != StatusQueued && t.Status != StatusPaused {
+			st := t.Status
+			s.mu.Unlock()
+			return "", fmt.Errorf("task %s status %s cannot be reserved (only queued/paused)", taskID, st)
+		}
+		if t.ReservedBy != "" {
+			outcome := "already_reserved"
+			s.mu.Unlock()
+			return outcome, nil
+		}
+		now := time.Now()
+		t.ReservedBy = by
+		t.ReservedAt = &now
+		if err := saveTasksForCancel(s.queue, s.running, s.history, s.waiting); err != nil {
+			s.mu.Unlock()
+			return "", fmt.Errorf("任务 %s 认领落盘失败（本次未提交）: %w", taskID, err)
+		}
+		s.mu.Unlock()
+		return "reserved", nil
+	}
+	if _, ok := s.history[taskID]; ok {
+		s.mu.Unlock()
+		return "not_found", nil
+	}
+	s.mu.Unlock()
+	return "not_found", nil
+}

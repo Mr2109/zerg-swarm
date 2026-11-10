@@ -1914,3 +1914,34 @@ func (h *Handlers) TaskDoneHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprintf(w, `{"schema":"zerg/v1","kind":"TaskDone","task_id":%q,"outcome":%q}`, taskID, outcome)
 }
+
+// TaskReserveHandler —— POST /api/tasks/{id}/claim（2026-11-10 · task next --claim）。
+// 只记「谁在何时认领」，✗ 不改 status。
+func (h *Handlers) TaskReserveHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	var body struct {
+		By string `json:"by"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	who := body.By
+	if who == "" {
+		who = "cli"
+	}
+	outcome, err := h.Scheduler.MarkTaskReserved(taskID, who)
+	switch {
+	case err == nil && outcome == "reserved":
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"schema":"zerg/v1","kind":"TaskClaim","task_id":%q,"outcome":%q}`, taskID, outcome)
+	case outcome == "already_reserved":
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"schema":"zerg/v1","kind":"TaskClaim","task_id":%q,"outcome":%q}`, taskID, outcome)
+	case err != nil:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprintf(w, `{"error":"task_refused","detail":%q}`, err.Error())
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		fmt.Fprintf(w, `{"error":"task_not_found","task_id":%q}`, taskID)
+	}
+}

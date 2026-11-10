@@ -425,6 +425,8 @@ func main() {
 	r.Post("/api/tasks/{id}/cancel", handlers.TaskCancelHandler)
 	// 2026-11-05 收口：done 写入面（缺口 GAP-20261027-01 · 设计-task-done写入面-20261104）
 	r.Post("/api/tasks/{id}/done", handlers.TaskDoneHandler)
+	// 2026-11-10 认领写入面（task next --claim）：只记「谁在何时认领」，✗ 不改 status
+	r.Post("/api/tasks/{id}/claim", handlers.TaskReserveHandler)
 	// R7 GAP-20260927-210 / GAP-20260929-26: 调度器控制面（状态 / 暂停派活 / 恢复 / 并发旋钮）
 	// 处理器在 core/internal/api/master_scheduler.go（SchedStateHandler 等四枚）。
 	r.Get("/api/sched", handlers.SchedStateHandler)

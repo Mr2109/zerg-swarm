@@ -184,6 +184,13 @@ type Task struct {
 	ClaimedAt   *time.Time `json:"claimed_at,omitempty"`   // 领取时刻（派发即写）
 	ClaimedBy   string     `json:"claimed_by,omitempty"`   // 领取者（本机主控单槽 ⇒ "local"）
 	HeartbeatAt *time.Time `json:"heartbeat_at,omitempty"` // 最近心跳（起跑/存活期刷新）
+	// ReservedBy / ReservedAt —— 人/壳领取的记账格（2026-11-10 · task next --claim）。
+	// 与上面 Claimed* 的分工：Claimed* 是调度器派发即写（语义＝正在执行），
+	// 本对是「我要做、但还没开始」的占位（语义＝已认领）⇒ 两者混用会让审计读不准。
+	// ✗ 不改 status（七态是主控状态机，running 另有「不可取消 / 走 terminate」语义）。
+	// omitempty ⇒ 旧件零值序列化形态不变。
+	ReservedBy string     `json:"reserved_by,omitempty"`
+	ReservedAt *time.Time `json:"reserved_at,omitempty"`
 	// WaitingSince 进入 waiting_retry 的时刻（30 分钟等待窗的**唯一**计时源）。
 	// ★ 不许拿 CompletedAt 顶替: 修后 CompletedAt 只在终态写、回队/挂起即清零，
 	//   拿它计时就会「一清零 ⇒ 立刻判超 30 分钟 ⇒ 整批弃件」。旧件无本字段 ⇒ 回退读 CompletedAt（见 sinceWaiting）。
