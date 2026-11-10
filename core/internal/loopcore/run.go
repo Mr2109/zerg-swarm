@@ -546,6 +546,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			res.Reasoning = appendReasoning(res.Reasoning, result.Reasoning)
 		}
 		res.Usage.TotalTokens += result.TotalTokens
+		if result.PromptTokens > 0 {
+			res.Usage.PromptTokens += result.PromptTokens // 引擎回报的真值（逐轮累加；0 表示该轮没回）
+		}
 
 		// ── GAP-20261109-10：正文闸（连续 K 轮只调工具不说话 ⇒ 硬收口）──
 		// 判的是「跑了很久却一句话没交付」，✗ 判「跑了多少轮」（轮次不设上限是有意的）。

@@ -959,8 +959,9 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 			fin = "stop" // 空值兜底 ⇒ 保旧行为
 		}
 		kr := &loopcore.Response{Content: ir.Content, Reasoning: ir.Reasoning, Finish: fin,
-			TotalTokens: int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens),
-			EmptyShells: ir.EmptyShells}
+			TotalTokens:  int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens),
+			PromptTokens: ir.InputTokens, // 引擎回报的真值（chat_infer.go: res.InputTokens = usage.prompt_tokens）
+			EmptyShells:  ir.EmptyShells}
 		for _, tc := range ir.ToolCalls {
 			kr.ToolCalls = append(kr.ToolCalls, loopcore.ToolCall{ID: tc.ID, Name: tc.Name, Args: tc.Args, RawArgs: tc.RawArgs})
 		}
@@ -1605,8 +1606,9 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		kr := &loopcore.Response{
 			Content: ir.Content, Reasoning: ir.Reasoning, Finish: fin,
-			TotalTokens: int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens),
-			EmptyShells: ir.EmptyShells,
+			TotalTokens:  int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens),
+			PromptTokens: ir.InputTokens, // 引擎回报的真值（同上）
+			EmptyShells:  ir.EmptyShells,
 		}
 		for _, tc := range ir.ToolCalls {
 			kr.ToolCalls = append(kr.ToolCalls, loopcore.ToolCall{ID: tc.ID, Name: tc.Name, Args: tc.Args, RawArgs: tc.RawArgs})
@@ -1811,9 +1813,15 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		kres.Content = nbody
 	}
+	// ★ 2026-11-10：内核现在会回 prompt_tokens（Usage.PromptTokens）⇒ 优先用它；
+	// 引擎没回（0）才回落总量，并在注释里标明这是回落口径（✗ 静默当成真 input）。
+	inTok := kres.Usage.PromptTokens
+	if inTok <= 0 {
+		inTok = int(kres.Usage.TotalTokens) // 回落：引擎未回报
+	}
 	result = &chat.InferResult{
 		Content: kres.Content, Reasoning: kres.Reasoning,
-		InputTokens: int(kres.Usage.TotalTokens), // 内核只回总量——落库按 input 计（output 在 done 事件单算）
+		InputTokens: inTok,
 	}
 	traces = traces[:0]
 	for _, tr := range kres.Traces {

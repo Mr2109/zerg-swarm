@@ -359,19 +359,29 @@ func estimateTokens(s string) int {
 	return compress.EstimateTokens(s)
 }
 
-// compactMessageTokens — 单条消息计入压缩阈值的 token 估算（内容 + 思考 + 工具调用）。
+// compactMessageTokens — 单条消息计入压缩阈值的 token 估算（内容 + 工具调用）。
 //
 // 触发判定（compactOverThreshold）与观测（T3.1 事件的 tokens_before/tokens_after）**共用**它
-// ⇒ 事件里的 token 数与阈值同一口径，可直接对照（"离阈值还有多远"不必再换算）。
+// ⇒ 事件里的 token 数与阈值同一口径，可直接对照（离阈值还有多远不必再换算）。
+//
+// ★ 2026-11-10（task-1794116303002373000）：不再计入 reasoning。
+// 阈值问的是「下一轮要重发多少」—— 思考流不重发（只存在于当轮响应里，历史带着也不会送回去），
+// 把它算进历史用量 ⇒ 每轮都高估，且高估量随思考长度漂移。
+// 思考量仍须可观测 ⇒ 走 compactReasoningTokens 单列（只供观测，不进判据）。
 func compactMessageTokens(m Message) int {
 	n := estimateTokens(m.Content)
-	if m.Reasoning != "" {
-		n += estimateTokens(m.Reasoning)
-	}
 	if m.ToolCalls != "" {
 		n += estimateTokens(m.ToolCalls)
 	}
 	return n
+}
+
+// compactReasoningTokens — 单条消息的思考流 token（只供观测，不进阈值判据）。
+func compactReasoningTokens(m Message) int {
+	if m.Reasoning == "" {
+		return 0
+	}
+	return estimateTokens(m.Reasoning)
 }
 
 // compactOverThreshold — token 估算超阈值（P4-39 含工具 JSON——2026-09-05 用 estimateTokens）

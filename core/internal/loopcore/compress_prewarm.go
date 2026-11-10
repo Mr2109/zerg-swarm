@@ -312,21 +312,29 @@ func (s *compactPrewarmStore) reset() {
 
 // compactUsageTokens —— 用量（与触发判据、预压判据同一把尺：compress.EstimateTokens）。
 //
-// ★ 2026-11-07：补齐 reasoning / tool_calls —— 与 chat.compactMessageTokens 逐项同形。
-// 此前只数 content ⇒ 两边算的不是同一个数：真机会话 content 91,640 token、
-// 加上思考与工具调用是 232,619 ⇒ 同一时刻 chat 判「该压」、这里判「没到线」。
-// 「同一段内容在哪个面都必须算出同一个数」是压缩·02 的硬口径，这里不该有第二个口径。
+// ★ 2026-11-07：补齐 tool_calls —— 与 chat.compactMessageTokens 逐项同形。
+// ★ 2026-11-10（task-1794116303002373000）：不再计 reasoning（与 chat 侧同批改）。
+// 阈值问的是「下一轮要重发多少」，思考流不重发 ⇒ 计进去只会让每轮都高估。
+// 思考量另走 compactReasoningTokensOf 单列（只供观测）。
 func compactUsageTokens(msgs []map[string]any) int {
 	total := 0
 	for _, m := range msgs {
 		total += compress.EstimateTokens(bridgeContentText(m["content"]))
-		if r := bridgeString(m["reasoning"]); r != "" {
-			total += compress.EstimateTokens(r)
-		}
 		if tcs := bridgeToolCalls(m["tool_calls"]); len(tcs) > 0 {
 			if b, err := json.Marshal(tcs); err == nil {
 				total += compress.EstimateTokens(string(b))
 			}
+		}
+	}
+	return total
+}
+
+// compactReasoningTokensOf —— 历史里思考流的 token 总量（只供观测/事件，不进阈值判据）。
+func compactReasoningTokensOf(msgs []map[string]any) int {
+	total := 0
+	for _, m := range msgs {
+		if r := bridgeString(m["reasoning"]); r != "" {
+			total += compress.EstimateTokens(r)
 		}
 	}
 	return total

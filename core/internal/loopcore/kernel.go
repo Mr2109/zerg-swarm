@@ -15,7 +15,11 @@ type Response struct {
 	ToolCalls   []ToolCall
 	Finish      string
 	TotalTokens int64
-	EmptyShells bool // 本轮收到 >0 条 tool_call 但一条有名字都没有
+	// PromptTokens —— 引擎**回报**的 prompt_tokens（本轮模型实收；0 ＝ 引擎没回，调用方须回落估算）。
+	// ★ 2026-11-10（task-1794116303002373000）：此前内核只留总量，压缩触发判据只能拿本地估算，
+	//   实测同一时刻三个数差得很远（干跑估算 152,724 / 运行期估算 97,677 / 模型实收 338,033 字节）⇒ 阈值失真。
+	PromptTokens int
+	EmptyShells  bool // 本轮收到 >0 条 tool_call 但一条有名字都没有
 }
 
 // ToolCall — 工具调用（内核自有）
@@ -166,6 +170,9 @@ type Result struct {
 	Finish    string
 	Usage     struct {
 		TotalTokens int64
+		// PromptTokens —— 引擎回报的 prompt_tokens 累计（0 ＝ 一次都没收到 ⇒ 调用方须回落估算）。
+		// ★ 2026-11-10（task-1794116303002373000）：落库面只认总量，压缩触发只能拿估算 ⇒ 阈值失真。
+		PromptTokens int
 	}
 	Traces   []Trace
 	ExitKind string // natural/bad_format/wall_clock/round_timeout/upstream_timeout/stream_broken/loopguard_escalate/empty_args/no_progress/max_rounds/lease_rejected/already_done/unknown
