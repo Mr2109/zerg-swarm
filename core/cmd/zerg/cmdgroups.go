@@ -69,7 +69,7 @@ type cmdGroup struct {
 	Member []string // 成员命令（空格分隔的全路径 · 每条命令在**全表**里只许出现一次）
 }
 
-// cmdGroupTable —— 唯一真源：68 族 → 177 组 → 361 条命令。
+// cmdGroupTable —— 唯一真源：70 族 → 180 组 → 377 条命令（2026-11-10 起由 `zerg gate check gen-cmd-groups --check` 逐字节对拍）。
 var cmdGroupTable = []cmdGroup{
 	{ID: "agent.obs", Family: "agent", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"agent ls", "agent show", "agent models", "agent logs", "agent engines", "agent slots"}},
 	{ID: "agent.probe", Family: "agent", Title: "连通性探测", Tier: "ro", Member: []string{"agent ping", "agent probe"}},

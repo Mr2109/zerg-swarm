@@ -413,12 +413,13 @@ func TestGateCheckGoEntryTableComplete(t *testing.T) {
 	//	`--check`/`--emit` · 表 scripts/gates/plan-bindings.json）—— 本批在 `gate_inproc_table.go`
 	//	新增一行真搬入口（`planBindingGateMain` 现读在盘 · `go test` 前已由本包编译背书）。
 	//	理由照上一条棘轮纪律：这个数字静默变大也要有人认账，必须能指出是哪一批加的。
+	// ★ 2026-11-10 `gen-cmd-groups` 新增一条闸 ⇒ 206→207；
 	// ★ 2026-11-06（T62 建议池私有面门）⇒ 205→206：
 	//	键 `check-gap-pool-private`（见 core/cmd/zerg/check_gap_pool_private.go · 判据 =
 	//	池号 `CAND-<8位>-<2位>` 与池私有路径不得进仓内/公开面 · 说明书 scripts/gates/check-gap-pool-private.md）。
 	//	理由同上：静默变大要有人认账。
-	if got := len(gateCheckGoEntry); got != 206 {
-		t.Fatalf("进程内 Go 表项数要 == 206，得到 %d", got)
+	if got := len(gateCheckGoEntry); got != 207 {
+		t.Fatalf("进程内 Go 表项数要 == 207，得到 %d", got)
 	}
 	// ★ 放宽（2026-10-07 退役批）：旧不变量「表键必在名录」⇒「表键 ⇒ 名录 **或** inproc 键 二者其一」。
 	//   退役件（py 已 `git rm`）只余 inproc 那一路（family_gate_check.go 的 inproc 兜底 ⇒ rc=0）；

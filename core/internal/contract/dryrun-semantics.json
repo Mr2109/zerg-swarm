@@ -2310,6 +2310,21 @@
       "语义": "dryrun.v1",
       "零副作用判据": "四格全是 in-process 调用 cmdFlowRun / 纯解析：不写审查件、不追加消费账；第③格带负控 —— 干跑若漏了 return，盘上会多出审查件或消费账行，用例即抓",
       "备注": "T6d 判据件（缺参数 2 / 现审缺 --model·--host 2 / 干跑零副作用 0 / reject 拦到 1）"
+    },
+    {
+      "file": "core/cmd/zerg/gen_cmd_groups.go",
+      "类": "生成器闸（只读 + 写生成件）· 有零写盘出口",
+      "语义": "dryrun.v1",
+      "语义原述": "`gen-cmd-groups --emit` 写生成件；`--print-only` 只打印将写什么、一字节不写。★ 干跑旗标不叫 --dry-run：父命令 `zerg gate check` 自己就吃 --dry-run，子件收不到（实测 --emit --dry-run 仍照写）",
+      "零副作用判据": "`--print-only` 分支在 os.WriteFile 之前 return；判据件第③格断言内容与 mtime 均不变",
+      "备注": "2026-11-10 物化：组映射（70 族/180 组/377 命令）从源码注释变成可对拍生成件"
+    },
+    {
+      "file": "core/cmd/zerg/gen_cmd_groups_test.go",
+      "类": "测试件（对拍）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "三格全是 in-process：emit→check 绿 / 追加一字节⇒rc=1 / --print-only 不改内容与 mtime",
+      "备注": "判据件与生成器同批落地（缺一则这闸是装饰）"
     }
   ]
 }
