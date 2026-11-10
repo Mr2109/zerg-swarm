@@ -474,10 +474,17 @@ func planRun(planPath, sigPath string, opts planRunOpts) int {
 		// 快照读不出来也算这一门不过 —— 同样先看账（已消费优先，见下）。
 		return planRunStaleOrConsumed(stderr, planID, fmt.Errorf("快照读不出来：%v", err))
 	}
-	if err := planStaleCheck(snap); err != nil {
-		return planRunStaleOrConsumed(stderr, planID, err)
+	if len(snap) == 0 && !hasWrite {
+		// ★ 2026-11-10 台账第 1 行（真实计划撞出来的）：只读计划没有落点、也就没有可核的快照。
+		// 陈旧门的语义是「核落点有没有被人改过」—— 对只读步它**不适用**；
+		// 拒跑只是把「范围未定义」当成了「不安全」。写面计划仍然 fail-closed（见下）。
+		fmt.Fprintf(stdout, "③ 陈旧：不适用（无写面步 · 未声明快照 ⇒ 无落点可核）\n")
+	} else {
+		if err := planStaleCheck(snap); err != nil {
+			return planRunStaleOrConsumed(stderr, planID, err)
+		}
+		fmt.Fprintf(stdout, "③ 陈旧：%d 件全相符（现算 sha256）\n", len(snap))
 	}
-	fmt.Fprintf(stdout, "③ 陈旧：%d 件全相符（现算 sha256）\n", len(snap))
 
 	// ④ 消费：真跑 ⇒ 记账（首次 / 续跑两种）；干跑 ⇒ 只看账（✗ 不追加、✗ 不建锁件）。
 	//
