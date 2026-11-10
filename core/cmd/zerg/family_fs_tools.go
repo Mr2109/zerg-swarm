@@ -775,6 +775,12 @@ type fsWriteAuditLine struct {
 	// 为什么单列而不复用 `by`：`by` 是自由文本（人写的「谁」），`actor` 是**机器可读的分派身份**
 	// —— 对账时要按它筛出「某个子代理写过的每一件」，靠自由文本筛不可靠。
 	Actor string `json:"actor,omitempty"`
+	// ActorSource —— 这次写入是**哪一类身份**放行的（T8 · 闭集 {parent, env, token}，
+	// 见 internal/write/gate.go:55）。为什么要单列：`by`/`actor` 说的是「谁」，
+	// 它说的是「凭什么是它」—— 例如人工放行（ZERG_WRITE_ALLOW=1）与虫族对话父进程
+	// 走同一个写面，不记这一格，审计里就分不出「对话写的」与「人手动写的」。
+	// omitempty ⇒ 无该档时老记录形状逐字节不变。
+	ActorSource string `json:"fs_actor_source,omitempty"`
 	// PlanID —— 这一笔写属于**哪份计划**（L1-T5）：取自 `--plan <plan_id>`，缺则 `$ZERG_PLAN_ID`。
 	//
 	// `omitempty` ⇒ 两处都不给时既有行 / 历史行**逐字节不变**（只增键，既有键不动）。
@@ -889,6 +895,24 @@ func fsSnapshotContent(b []byte) error {
 		return err
 	}
 	return os.Rename(name, dst)
+}
+
+// auditActorSource —— 这次写入的**身份来源**（T8）：闭集 {parent, env, token}。
+//
+// 口径（按角色闸 writeActorAllowed() 的四条放行路逐条对应，✗ 自造第四类）：
+//
+//	· 子代理正门（--by subagent:<id> + ZERG_SUBAGENT_SESSION）⇒ env（它是「派单方注入的凭据」那一类）
+//	· 人工放行（ZERG_WRITE_ALLOW=1）                ⇒ env（同上：都是外部注入的显式授权）
+//	· 虫族对话父进程 / 测试进程内直调               ⇒ parent（同进程内直调，没有外部凭据）
+//	· token 档目前**没有落地路径** ⇒ 本函数不返回它（闭集里留着，等真接上再用）
+func auditActorSource(isSubagent bool, by string) string {
+	if isSubagent || strings.HasPrefix(strings.TrimSpace(by), "subagent:") {
+		return "env"
+	}
+	if os.Getenv(writeActorAllowEnv) == "1" {
+		return "env"
+	}
+	return "parent"
 }
 
 // fsWriteAppendAudit —— 追加一行（`O_APPEND` · 历史行逐字节不变 · **失败即拒**）。
@@ -1558,11 +1582,12 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		At: time.Now().Format(time.RFC3339), Event: "fs_file_written", FsCmd: "fs write",
 		FsPath: rel, FsBefore: beforeSHA, FsAfter: afterSHA, FsBytes: len(after),
 		FsAppend: appendMode, FsExisted: existed, By: by, Confirm: "--yes",
-		RollbackTo: "把该件恢复成审计行里的 fs_before_sha256（不存在 ⇒ 删件）",
-		Session:    auditSessionID,
-		Actor:      subActor,
-		PlanID:     planTraceID(inv),
-		Sibling:    sibName, SiblingAt: sibRoot,
+		RollbackTo:  "把该件恢复成审计行里的 fs_before_sha256（不存在 ⇒ 删件）",
+		Session:     auditSessionID,
+		Actor:       subActor,
+		ActorSource: auditActorSource(isSubagent, by),
+		PlanID:      planTraceID(inv),
+		Sibling:     sibName, SiblingAt: sibRoot,
 	}
 	if err := fsWriteAppendAudit(auditPath, audit); err != nil {
 		inv.setErr("blocked", "audit_unwritable", "审计写不进 ⇒ 不写件")

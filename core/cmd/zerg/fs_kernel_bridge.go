@@ -29,10 +29,20 @@ func fsWriteKernel(inv *invocation, stderr io.Writer, abs string, after []byte, 
 	if err != nil {
 		return fsKernelErr(stderr, err)
 	}
+	// ★ T8（2026-11-10）：来源不再硬写 "parent"。
+	// 人工放行（ZERG_WRITE_ALLOW=1）与虫族对话父进程走**同一个写面**，硬写就分不出
+	// 「对话写的」与「人手动写的」。判据 = 与角色闸同一个函数 writeActorAllowed()：
+	// 它返回的第二个值就是理由串（「人工放行（…=1）」/「虫族对话（父进程 …）」/「测试进程（…）」）。
+	// 闭集 {parent, env, token} 见 internal/write/gate.go:55 —— ✗ 不在此自造第四类，
+	// 所以「测试进程」那一档仍记 parent（它不是独立来源，只是同进程内直调）。
+	actorSrc := "parent"
+	if _, why := writeActorAllowed(); strings.Contains(why, writeActorAllowEnv+"=1") {
+		actorSrc = "env"
+	}
 	meta := zwrite.Meta{
 		Source:      "cli",
 		Actor:       strings.TrimSpace(by),
-		ActorSource: "parent",
+		ActorSource: actorSrc,
 		PlanID:      planTraceID(inv),
 		Session:     strings.TrimSpace(os.Getenv("ZERG_CHAT_SESSION")),
 	}
