@@ -34,11 +34,16 @@ type CompactPlan struct {
 	Reason         string `json:"reason"`
 	FirstMiddleID  int64  `json:"first_middle_id,omitempty"`
 	FirstMiddleSHA string `json:"first_middle_sha256,omitempty"`
+	// Source 标 tokens_before 的来源口径：engine=引擎回报的 prompt_tokens，estimate=本地估算
+	Source string `json:"source,omitempty"` // engine|estimate
 }
 
 // PlanCompact — 只读先算。sysPrompt/toolsJSON 参与阈值里的固定开销（与真压缩口径一致）。
+//
+// source 口径：干跑无法取得引擎回报（纯读数、无会话上下文）⇒ p.Source 恒为 "estimate"，
+// 这是如实标注 tokens_before 为本地估算值，✗ 不冒充引擎回报的准数。
 func PlanCompact(msgs []*Message, model, sysPrompt, toolsJSON string) CompactPlan {
-	p := CompactPlan{MessagesBefore: len(msgs), MessagesAfter: len(msgs)}
+	p := CompactPlan{MessagesBefore: len(msgs), MessagesAfter: len(msgs), Source: "estimate"}
 	for _, m := range msgs {
 		if m == nil {
 			continue
