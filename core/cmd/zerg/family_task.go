@@ -1429,6 +1429,12 @@ func cmdTaskNext(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "未知旗标 %q（本命令可用：--json、--claim）⇒ 不执行\n", bad)
 		return exitUsage
 	}
+	// 本命令 arity=none：不收位置参数。显式判一次（✗ 依赖上层派发路径 ——
+	// 声成危险档后走的派发链与只读链不同，实测 `task next extra` 曾漏接成 rc=0）。
+	if len(inv.args) > 0 {
+		fmt.Fprintf(stderr, "%s: `task next` 不收位置参数（多给了 %q）⇒ 不执行\n", progName, inv.args[0])
+		return exitUsage
+	}
 	c := newClient()
 	var resp jsonObj
 	if rc := fetchInv(inv, c, "/api/tasks", &resp, stderr); rc != exitOK {
