@@ -119,7 +119,8 @@ type Deps struct {
 	// PersistMsg —— 逐条落库钩子（压缩·12 方案 B；nil = 不落，行为不变）。
 	// **默认开**；ZERG_LOOP_PERSIST=off 退回整轮批量（见 run.go loopPersistEnabled）。
 	// 返回 error ⇒ 内核对**同一条**重试一次，仍失败则整轮直接失败并报错（绝不静默吞）。
-	PersistMsg func(rec PersistRecord) error
+	PersistMsg   func(rec PersistRecord) error
+	PromptTokens int // 上一轮引擎回报的 prompt_tokens；0 ＝ 没有/未回报 ⇒ 判据须回落估算
 	// CWD —— 产出引用的**文件解析根**（第二半硬核 `文件:行` 用；口径见 claims_numbers.go）。
 	// 只读用途：判 root 下该件是否存在 + 行号是否超界，✗ 不写盘、✗ 不改任何状态。
 	// 空 ⇒ 只核 `rc=N`、不判文件引用（解析不了根就不猜；调用方零改动时行为与接线前一致）。

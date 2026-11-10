@@ -465,21 +465,23 @@ func compactSummaryFn(d Deps, model string) compress.SummarizerFunc {
 // 此前「没压」只有 result=none 一个事实，读侧无从判断是「没到线」「没段可压」还是
 // 「到了线但引擎退让」。这一条把 decision 的三个输入（usage/trigger/window）一起落盘，
 // 下次再出现「从不压缩」不必再翻代码反推。
-func emitCompactNone(d Deps, why string, usage, trigger, window int) {
+func emitCompactNone(d Deps, why string, usage, trigger, window int, source string, msgsCount int) {
 	if d.Events == nil {
 		return
 	}
 	// before/after 都写整史用量：没压过，历史读数就是它本身（切片未取 ⇒ 没有切片读数）。
 	payload, err := json.Marshal(map[string]any{
-		"result":    "none",
-		"reason":    why,
-		"before":    usage,
-		"after":     usage,
-		"mechanism": "none",
-		"trigger":   "none",
-		"threshold": trigger,
-		"budget":    window,
-		"usage":     usage,
+		"result":     "none",
+		"reason":     why,
+		"before":     usage,
+		"after":      usage,
+		"mechanism":  "none",
+		"trigger":    "none",
+		"threshold":  trigger,
+		"budget":     window,
+		"usage":      usage,
+		"source":     source,
+		"msgs_count": msgsCount,
 		// 对上层而言「没到线」与「到了线但没变化」是同一件事：历史不变 ⇒ 一律记空转。
 		"idle": true,
 	})
@@ -513,7 +515,13 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 	//   window  = 压缩引擎的 Policy.Budget（可用窗口本身，与发送面 chatBudgetFor 同一算式）。
 	trigger := resolveCompactBudget(cfg)
 	window := resolveCompactWindow(cfg)
+	engineTokens := d.PromptTokens
 	usage := compactUsageTokens(msgs)
+	source := "estimate"
+	if engineTokens > 0 {
+		usage = engineTokens
+		source = "engine"
+	}
 	// 没到线就不压 —— 判据在**整史用量**上，不在 32K 的待压切片上：
 	// 切片被 compactSumMaxTokens 封顶，拿它比窗口线（RotPct 0.5 / CompactPct 0.8）恒不到线，
 	// 那正是「197 条 / 161K token 的会话每轮都 result=none」的机制性原因。
@@ -523,7 +531,7 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 	// 结果旧调用方（只给 CompactBudget、不给 CompactWindow）绕过此闸，
 	// 压缩提前到第 10 轮就触发（TestCompact10StepTaskSurvivesCompaction 断言②逮到）。
 	if rec == nil && usage < trigger {
-		emitCompactNone(d, "below_threshold", usage, trigger, window)
+		emitCompactNone(d, "below_threshold", usage, trigger, window, source, len(msgs))
 		return msgs, false
 	}
 	pol := compress.DefaultPolicy(window)
@@ -542,7 +550,7 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 	// （compress_prewarm.go compactSummarizedSegment）必须逐字同构，改了它就等于改压缩算法 + 预压必不命中。
 	head, tail := splitTail(work, trigger)
 	if len(head) == 0 {
-		emitCompactNone(d, "no_head", usage, trigger, window)
+		emitCompactNone(d, "no_head", usage, trigger, window, source, len(msgs))
 		return msgs, false
 	}
 	// #12f：再给摘要器一个硬上限 —— 只摘要最老的一段，其余逐字留着（多轮收敛）。
@@ -551,7 +559,7 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 		toSum = append(append([]map[string]any(nil), priors...), toSum...)
 	}
 	if len(toSum) == 0 {
-		emitCompactNone(d, "no_segments", usage, trigger, window)
+		emitCompactNone(d, "no_segments", usage, trigger, window, source, len(msgs))
 		return msgs, false
 	}
 	segs := msgsToSegments(toSum)
