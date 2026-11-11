@@ -248,7 +248,11 @@ type zegEntry struct {
 	// LinkTarget —— ★ `GAP-20261018-05`：非空 ⇒ 该段**是符号链接**（`size=0`、无载荷字节，
 	// 语义等价 tar 的 `TypeSymlink='2'`）。**原样保留相对链名**（✗ 不 normalize 成绝对）。
 	LinkTarget string
-	src        string
+	// Role —— ★ E3：段所承担的角色（weights / engine / …）。空串 ⇒ 不落键（旧形态字节不变）。
+	Role string
+	// Bundled —— ★ E3：该段是否**实装载荷**。false 的零长段 = 「只登记不实装」（目录登记段）。
+	Bundled bool
+	src     string
 }
 
 // ---- 小工具（逐字照 py）---------------------------------------------------------------------
@@ -886,6 +890,67 @@ func zegCollectSymlinks(src string) (map[string]string, error) {
 	return links, nil
 }
 
+// zegRegistryFileName —— 源目录根的**登记清单**文件名（只声明、不带内容）。
+const zegRegistryFileName = "registry.json"
+
+// zegRegistryItem —— 清单里的一条：路径 + 角色（✗ 声明字节，字节只在实装时才有）。
+type zegRegistryItem struct {
+	Path string `json:"path"`
+	Role string `json:"role,omitempty"`
+}
+
+// zegMergeRegistry —— 把 `registry.json` 声明的段并入 entries。
+//
+// 语义（E3）：登记段 = `size=0` + 无载荷 + `bundled=false`；
+//
+//	· **不计入**数据区字节（零长，本来就无字节）
+//	· **计入**段表摘要（它在 entries 里 ⇒ TableSHA 会随增删变化）
+//
+// 三条纪律：① 清单文件本身不当载荷打包（它是描述）② 真实文件优先（同路径不覆盖）
+// ③ 解析失败即拒（✗ 静默忽略一份坏清单）。
+func zegMergeRegistry(src string, entries []*zegEntry) ([]*zegEntry, error) {
+	p := filepath.Join(src, zegRegistryFileName)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return entries, nil
+		}
+		return nil, err
+	}
+	var items []zegRegistryItem
+	if err := json.Unmarshal(b, &items); err != nil {
+		return nil, fmt.Errorf("%s 解析失败：%v", zegRegistryFileName, err)
+	}
+	out := make([]*zegEntry, 0, len(entries)+len(items))
+	for _, e := range entries {
+		if e.Path == zegRegistryFileName {
+			continue // ① 描述文件不入载荷
+		}
+		out = append(out, e)
+	}
+	have := make(map[string]bool, len(out))
+	for _, e := range out {
+		have[e.Path] = true
+	}
+	for _, it := range items {
+		rel := strings.TrimSpace(it.Path)
+		if rel == "" || have[rel] {
+			continue // ② 真实文件优先
+		}
+		have[rel] = true
+		out = append(out, &zegEntry{
+			Path:      rel,
+			Size:      0,
+			SHA256:    zegEmptySHA256,
+			Mode:      0o644,
+			MediaType: zegMediaTypeOfPath(rel),
+			Role:      it.Role,
+			Bundled:   false,
+		})
+	}
+	return out, nil
+}
+
 // zegCollectEntries —— 遍历源目录出条目（**顺序确定**：目录与文件都排序 · ✗ 与 py 逐字同构）。
 // py 的 `os.walk`：先把当前层 scandir 分成 dirs/files、**先出当前层全部文件**再按 dirs 序下钻；
 // 分类用 `entry.is_dir()`（**跟随符号链接**）；`followlinks=False` ⇒ 指向目录的符号链接**只入 dirs、
@@ -1465,6 +1530,12 @@ func zegPackV2Tree(src, egg string, align int, now string, engineDirs, libDirs [
 	if err != nil {
 		return nil, nil, err
 	}
+	// ★ E3：源目录根的 `registry.json` 声明「只登记不实装」的段（多架构蛋的目录面）。
+	// 这些段 size=0、无载荷、bundled=false；✗ 参与数据区字节（零长），但**计入**段表摘要。
+	entries, err = zegMergeRegistry(src, entries)
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(entries) == 0 && len(engineDirs) == 0 && len(libDirs) == 0 {
 		return nil, nil, fmt.Errorf("源目录里没有文件：%s", src)
 	}
@@ -1528,7 +1599,7 @@ func zegPackV2Tree(src, egg string, align int, now string, engineDirs, libDirs [
 	for _, e := range entries {
 		cur = zegV2AlignUp(cur, int64(align))
 		e.Off = cur
-		if e.LinkTarget != "" { // 链段：`size=0` ⇒ 只占对齐位、不拷载荷
+		if e.LinkTarget != "" || e.Size == 0 { // 链段 / 登记段：无载荷 ⇒ 只占对齐位、不拷
 			continue
 		}
 		in, oerr := os.Open(e.src)
@@ -1738,7 +1809,7 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 	for _, e := range appends {
 		cur = zegV2AlignUp(cur, slot.Align)
 		e.Off = cur
-		if e.LinkTarget != "" {
+		if e.LinkTarget != "" || e.Size == 0 { // 链段 / 登记段：无载荷
 			continue
 		}
 		in, oerr := os.Open(e.src)
@@ -1832,7 +1903,7 @@ func zegMarshalIndexVer(entries []*zegEntry, align int, now string, ver int, ctx
 	}
 	ej := make([]zegEntryJSON, 0, len(entries))
 	for _, e := range entries {
-		ej = append(ej, zegEntryJSON{Path: e.Path, Off: e.Off, Size: e.Size, SHA256: e.SHA256, Mode: e.Mode, MediaType: e.MediaType, LinkTarget: e.LinkTarget})
+		ej = append(ej, zegEntryJSON{Path: e.Path, Off: e.Off, Size: e.Size, SHA256: e.SHA256, Mode: e.Mode, MediaType: e.MediaType, LinkTarget: e.LinkTarget, Role: e.Role, Bundled: e.Bundled})
 	}
 	idx := zegIndexJSON{
 		Magic:     zegMagic,
@@ -1926,7 +1997,7 @@ func zegPack(src, egg string, align int, now string) ([]*zegEntry, error) {
 		off, _ := out.Seek(0, io.SeekCurrent)
 		e.Off = off
 		// ★ 链段没有载荷字节（`tar TypeSymlink='2'` 语义：`size=0`）⇒ 只占一个对齐位，不拷内容。
-		if e.LinkTarget != "" {
+		if e.LinkTarget != "" || e.Size == 0 { // 链段 / 登记段：无载荷
 			continue
 		}
 		in, oerr := os.Open(e.src)

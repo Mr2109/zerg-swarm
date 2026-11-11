@@ -203,6 +203,12 @@ func hgtMediaTypeGate(idx *zegIndex) ([]string, error) {
 		if _, known := closed[mt]; known {
 			continue
 		}
+		// ★ E3：登记段（size=0 + 未实装 + 有 role）**不是**「必需段缺失」，
+		// 而是「该档只登记、没装」——合法形态 ⇒ 降级为非必需（✗ 判 D6a 拒）。
+		if e.Size == 0 && !e.Bundled && strings.TrimSpace(e.Role) != "" {
+			notes = append(notes, fmt.Sprintf("%s（登记段 · 未实装）⇒ 非必需，跳过", e.Path))
+			continue
+		}
 		seg := zegSegOfPath(e.Path)
 		if hgtEssentialSeg(seg) {
 			return nil, zegTierRefuse("D6a", fmt.Sprintf(
