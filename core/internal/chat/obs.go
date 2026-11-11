@@ -123,6 +123,8 @@ type ObsRecord struct {
 
 	// OBS-1：只在 turn 记录里出现（嵌套 ⇒ 别的种类不带这些字段，也不丢 0）
 	Turn *TurnObs `json:"turn,omitempty"`
+	// ToolsOffered — 执行者视角第一手读数：本轮**实际发出**的工具个数（0 = 这一发没有工具面）
+	ToolsOffered *ToolsOfferedObs `json:"tools_offered,omitempty"`
 
 	// 丁：超时/回落留痕（turn 记录里出现）——不再靠翻日志才知道"回落给谁、为什么"
 	FailoverTo     string `json:"failover_to,omitempty"`
@@ -441,6 +443,24 @@ func (r *ObsRecord) fillTraceSkeleton() {
 }
 
 // obsWrite — 追加一行 JSONL（best-effort：失败只记日志，绝不外抛、绝不 panic）
+// ToolsOfferedObs —— 工具面读数块。
+type ToolsOfferedObs struct {
+	Count int `json:"count"` // 本轮真正塞进请求体的工具定义条数
+}
+
+// ObsToolsOffered —— 记录本轮发给模型的工具个数。
+// 为什么要这一格：模型屡次声称「工具被系统收回」，而全仓此前没有「这一发到底给了几个工具」
+// 的可读读数（只有含工具面的哈希指纹 —— 能证"变了"，证不了"几个"）。
+func ObsToolsOffered(session string, round, count int) {
+	if session == "" {
+		return
+	}
+	obsWrite(ObsRecord{
+		Kind: "tools_offered", Session: session, Round: round,
+		ToolsOffered: &ToolsOfferedObs{Count: count},
+	})
+}
+
 func obsWrite(rec ObsRecord) {
 	rec.fillTraceSkeleton() // T1.1：唯一写入口补骨架 ⇒ 每条记录都带 trace/span/parent（有会话时）
 	rec.fillSemconv()       // T6.1/T6.2：唯一写入口补标准字段 ⇒ error.type/semconv 版本/会话/工具/状态**构造性**成立
