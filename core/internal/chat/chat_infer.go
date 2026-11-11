@@ -372,9 +372,9 @@ func chatBudgetFor(model string, promptBytes int) (chatBudgetPlan, error) {
 			return p, fmt.Errorf("chat: 输出预算不足（ctx=%d 来源=%s prompt≈%d 安全余量=%d ⇒ 只剩 %d token，低于正文硬下限 %d）——本轮拒发，不静默截断",
 				ctx, src, p.PromptEst, reserve, avail, chatBodyFloorHardMin)
 		}
-		if p.MaxTokens > avail {
-			p.MaxTokens = avail
-		}
+		// ★ Mr2109 2026-11-11：有 ctx 就按可用窗口给足 —— 写死常数上限会把思考型模型的正文挤掉
+		//   （实测 example-35b-v2 在 4096/32768 档下连续三次「思考吃光额度、零落件」）。
+		p.MaxTokens = avail
 	}
 
 	thinkPlan := chatThinkCapFor(model)
