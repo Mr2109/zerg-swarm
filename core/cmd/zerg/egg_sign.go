@@ -559,7 +559,7 @@ func eggSignSelfTest(stdout, stderr io.Writer) int {
 	ok++
 
 	// ---------------- 负控 D：旧读端读到 bundle 槽 ⇒ 必拒；新读端 / 空槽两态
-	slot := eggSlotEncodeBundle([]byte(`{"mediaType":"application/vnd.dev.sigstore.bundle+json"}`))
+	slot := eggSlotEncodeBundle([]byte(fmt.Sprintf(`{"mediaType":"%s"}`, zegMediaSigstore)))
 	if rc, _ := eggSlotOldReaderVerdict(eggSlotV2Major-1, slot); rc == exitOK {
 		return eggSignSelfFail(stderr, fmt.Errorf("负控D 旧读端读到 bundle 槽竟放行"))
 	}

@@ -307,6 +307,10 @@ const (
 	zegMediaConfig = "application/vnd.oci.image.config.v1+json"
 	// zegMediaLayer —— OCI `layer` 档（引擎段 / 权重段：引擎二进制与依赖库 / 模型权重）。
 	zegMediaLayer = "application/vnd.oci.image.layer.v1.tar"
+	// zegMediaApproval —— 批（plan approval）的 DSSE `payloadType`（✗ 别动：与 core/cmd/zerg-approve/main.go 逐字同一串，参与 PAE）。
+	zegMediaApproval = "application/vnd.zerg.approval+json"
+	// zegMediaSigstore —— sigstore `bundle` 的 mediaType（逐段签名档）。
+	zegMediaSigstore = "application/vnd.dev.sigstore.bundle+json"
 )
 
 // zegSegMediaType —— `§9.1` **五段** → OCI 三档的**逐类映射表**（★ 本文件**唯一真源**：
@@ -333,11 +337,83 @@ var zegSegMediaType = []struct {
 // zegMediaTypeClosedSet —— `mediaType` **闭集**（取值 → OCI 类名）。★ 闭集外**不算已知类**：
 // 照 OCI 放行 ＋ 登记（见本段头注），✗ 不 error。
 func zegMediaTypeClosedSet() map[string]string {
-	m := make(map[string]string, len(zegSegMediaType))
+	m := make(map[string]string, len(zegSegMediaType)+2)
 	for _, r := range zegSegMediaType {
 		m[r.Media] = r.Class
 	}
+	// ★ 非段级 mediaType（plan approval / sigstore bundle）：有确定语义 ⇒ 入闭集
+	// （读端 `zegAuditIndexEntries` 据此把它们认作「已知类」而非 foreign/unknown）。
+	m[zegMediaApproval] = "config"
+	m[zegMediaSigstore] = "config"
 	return m
+}
+
+// ── 段类型英文枚举（E2b · 2026-11-11）────────────────────────────────────────
+//
+// 为什么要有它：中文常量 `zegSegEngine` 同时承担「类型标签」与「显示文本」两职，
+// 判断点散在 8 处，跨语言/拼写漂移发现不了。这里把**判断**统一到英文枚举，
+// 中文名降级为**显示**（`segDisplayName`），字节输出不变（✗ 改任何 JSON 键值）。
+const (
+	segKindContract = "contract" // 契约段
+	segKindRecipe   = "recipe"   // 配方段
+	segKindEngine   = "engine"   // 引擎段
+	segKindWeights  = "weights"  // 权重段
+)
+
+// segKindOf —— 路径 → 段类型枚举。★ 与 `zegSegOfPath` **同源同判**（✗ 另起一套规则）。
+func segKindOf(rel string) string {
+	switch zegSegOfPath(rel) {
+	case zegSegEngine:
+		return segKindEngine
+	case "权重段":
+		return segKindWeights
+	case "契约段":
+		return segKindContract
+	default:
+		return segKindRecipe
+	}
+}
+
+// segDisplayName —— 枚举 → 中文显示名（只给回执/显示用，✗ 参与判断）。
+func segDisplayName(kind string) string {
+	switch kind {
+	case segKindEngine:
+		return zegSegEngine
+	case segKindWeights:
+		return "权重段"
+	case segKindContract:
+		return "契约段"
+	default:
+		return "配方段"
+	}
+}
+
+// zegForeignMediaTypes —— 索引里出现、但**不在 mediaType 闭集内**的取值（去重、保序）。
+//
+// 用途：读端把「本机不认识的媒体类型」如实报出来（供 `egg info` / 回执读），
+// ✗ 改变 D6a/D6b 的拒绝/放行边界（必需段未知仍拒，那是孵化闸的事）。
+func zegForeignMediaTypes(idx *zegIndex) []string {
+	if idx == nil {
+		return nil
+	}
+	cs := zegMediaTypeClosedSet()
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range idx.Entries {
+		mt := e.MediaType
+		if mt == "" {
+			continue
+		}
+		if _, known := cs[mt]; known {
+			continue
+		}
+		if seen[mt] {
+			continue
+		}
+		seen[mt] = true
+		out = append(out, mt)
+	}
+	return out
 }
 
 // zegSegOfPath —— 段路径 → `§9.1` 五段之一（**写端与读端同一套**；✗ 不随平台/时间取值）。
@@ -1110,12 +1186,12 @@ func zegV2Inode(fi os.FileInfo) uint64 {
 func zegV2OrderEngineLast(entries []*zegEntry) []*zegEntry {
 	out := make([]*zegEntry, 0, len(entries))
 	for _, e := range entries {
-		if zegSegOfPath(e.Path) != zegSegEngine {
+		if segKindOf(e.Path) != segKindEngine {
 			out = append(out, e)
 		}
 	}
 	for _, e := range entries {
-		if zegSegOfPath(e.Path) == zegSegEngine {
+		if segKindOf(e.Path) == segKindEngine {
 			out = append(out, e)
 		}
 	}
@@ -1126,7 +1202,7 @@ func zegV2OrderEngineLast(entries []*zegEntry) []*zegEntry {
 func zegV2EngineAtTail(entries []zegEntryJSON) bool {
 	seen := false
 	for _, e := range entries {
-		if zegSegOfPath(e.Path) == zegSegEngine {
+		if segKindOf(e.Path) == segKindEngine {
 			seen = true
 			continue
 		}
@@ -1591,7 +1667,7 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 	var appends []*zegEntry
 	for _, e := range fresh {
 		old, ok := oldByPath[e.Path]
-		if zegSegOfPath(e.Path) != zegSegEngine {
+		if segKindOf(e.Path) != segKindEngine {
 			if !ok {
 				return nil, fmt.Errorf("升引擎只许改引擎段：源目录新增了非引擎段 %q（旧段表里没有）", e.Path)
 			}
@@ -1613,7 +1689,7 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 		if _, ok := freshByPath[old.Path]; ok {
 			continue
 		}
-		if zegSegOfPath(old.Path) != zegSegEngine {
+		if segKindOf(old.Path) != segKindEngine {
 			return nil, fmt.Errorf("升引擎只许改引擎段：非引擎段 %q 在源目录里没了 ⇒ 拒原地升级", old.Path)
 		}
 		rep.EnginesDropped = append(rep.EnginesDropped, old.Path)
@@ -1621,7 +1697,7 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 	// 段序：非引擎段照**旧表序**（偏移不动）· 引擎段按路径序排在最后。
 	ordered := make([]*zegEntry, 0, len(fresh))
 	for _, old := range oldIdx.Entries {
-		if zegSegOfPath(old.Path) == zegSegEngine {
+		if segKindOf(old.Path) == segKindEngine {
 			continue
 		}
 		if e, ok := freshByPath[old.Path]; ok {
@@ -1630,13 +1706,13 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 	}
 	engines := make([]*zegEntry, 0, len(fresh))
 	for _, e := range fresh {
-		if zegSegOfPath(e.Path) == zegSegEngine {
+		if segKindOf(e.Path) == segKindEngine {
 			engines = append(engines, e)
 		}
 	}
 	ordered = append(ordered, engines...)
 	for _, e := range oldIdx.Entries {
-		if zegSegOfPath(e.Path) != zegSegEngine {
+		if segKindOf(e.Path) != segKindEngine {
 			if end := e.Off + e.Size; end > rep.NonEngineEnd {
 				rep.NonEngineEnd = end
 			}
@@ -3379,7 +3455,7 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 		fmt.Fprintf(stdout, "已打包 %d 个文件 → %s（align=%d，%.1f KiB）\n", len(entries), a.b, eff, float64(fi.Size())/1024)
 		engines := 0
 		for _, e := range entries {
-			if zegSegOfPath(e.Path) == zegSegEngine {
+			if segKindOf(e.Path) == segKindEngine {
 				engines++
 			}
 		}

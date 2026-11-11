@@ -51,7 +51,7 @@ import (
 // DSSE 的 `payloadType` 与助手件 `core/cmd/zerg-approve/main.go` 逐字同一串
 // （它参与 PAE ⇒ 两边差一个字符，签名就全废）。
 const (
-	approvalPayloadType   = "application/vnd.zerg.approval+json"
+	approvalPayloadType   = zegMediaApproval
 	approvalStatementType = "https://in-toto.io/Statement/v1"
 	approvalPredicateType = "https://zerg.dev/attestation/plan-approval/v1"
 	approvalScopeAll      = "all"
