@@ -133,7 +133,8 @@ func ChatFsWriteToolDefs() []ChatToolDef {
 			Desc: "读仓内文件（T7 · 只读门）。什么时候用：要看某件原文时用它，**守与写面同一套根**（越根一律拒）。" +
 				"回执给 行数 / 字节数；超 64KB 只给前 64KB 并在回执里注明截断。",
 			Props: map[string]any{
-				"path": map[string]any{"type": "string", "description": "件路径：仓根相对（如 core/internal/chat/x.go）；越根一律拒"},
+				"path":  map[string]any{"type": "string", "description": "件路径：仓根相对（如 core/internal/chat/x.go）；越根一律拒"},
+				"query": map[string]any{"type": "string", "description": "可选：只回命中该子串的行（带行号）。想定位某一行时用它 —— 比整件读省，且行号可直接喂 patch_file 的 line"},
 			},
 			Required: []string{"path"},
 		},
@@ -169,6 +170,25 @@ func chatFsRead(args map[string]any, root string) ChatToolResult {
 		return ChatToolResult{Error: fmt.Sprintf(
 			"rc=1 拒读[read_failed]：%v；下一步：① 先 zerg code find 确认路径存在；② ✗ 别用 .. 越根", rerr)}
 	}
+	// ★ 结构解法：query 让「定位一行」一次到位 —— 不必整件读（16KB/几百行）再另开一次搜索。
+	// 回的是 `行号<TAB>原文`，模型可直接拿行号走 patch_file 的 line 模式。
+	if q, ok := args["query"].(string); ok && strings.TrimSpace(q) != "" {
+		needle := strings.TrimSpace(q)
+		var b strings.Builder
+		hit := 0
+		for i, ln := range strings.Split(string(data), "\n") {
+			if strings.Contains(ln, needle) {
+				hit++
+				fmt.Fprintf(&b, "%d\t%s\n", i+1, ln)
+			}
+		}
+		if hit == 0 {
+			return ChatToolResult{Error: fmt.Sprintf(
+				"rc=1 未命中[query_no_match]：%q 在 %s 里 0 处；下一步：① 换更短的关键词（只给标识符）② ✗ 别猜行号", needle, filepath.Clean(rel))}
+		}
+		return ChatToolResult{Content: fmt.Sprintf("rc=0 命中 %d 处（%s，共 %d 行；行号可直接喂 patch_file 的 line）\n%s",
+			hit, filepath.Clean(rel), strings.Count(string(data), "\n")+1, strings.TrimRight(b.String(), "\n"))}
+	}
 	const readLimit = 64 << 10
 	note := ""
 	if len(data) > readLimit {
@@ -193,7 +213,14 @@ func ChatFsWriteTool(name string, args map[string]any, workDir string) ChatToolR
 	// 这里给一条**不需要背原文**的路：给 line=<行号> + new，就从盘上读第 N 行当 old（逐字，含缩进），
 	// 再交给同一套 BuildPlan/Gate/Apply —— 只多一次读文件，省掉模型两三次瞎猜。
 	if name == PatchFileToolName || name == FsPatchToolName {
-		args = chatFsPatchFromLine(args, chatFsWriteRoot(workDir))
+		root0 := chatFsWriteRoot(workDir)
+		args = chatFsPatchFromLine(args, root0)
+		// ★ 结构解法之二：容忍空白差异。模型凭印象写 old 时，缩进/空格常与盘上不同 ⇒
+		// 整段不等却肉眼一样。这里按「逐行去缩进+压缩空格」归一化后比对，**唯一命中**才采用盘上原文
+		// （✗ 多处命中不猜，照常让内核报 patch_no_match —— 不引入歧义写）。
+		if old, ok := args["old"].(string); ok && strings.TrimSpace(old) != "" {
+			args = chatFsPatchFuzzy(args, root0, old)
+		}
 	}
 	op, refuse := chatFsWriteOp(name, args)
 	if refuse != "" {
@@ -206,7 +233,15 @@ func ChatFsWriteTool(name string, args map[string]any, workDir string) ChatToolR
 	}
 	plan, err := zwrite.BuildPlan(op, root)
 	if err != nil {
-		return ChatToolResult{Error: chatFsWriteFailText(name, err)}
+		text := chatFsWriteFailText(name, err)
+		// ★ 结构解法（不是提示词）：old 没命中时把**候选行号**写进判词 —— 失败即拿到答案，
+		// 模型下一发直接改用 line，不必再花一次调用去 grep 定位。
+		if strings.Contains(text, "patch_no_match") {
+			if hints := chatFsPatchHints(root, op.Path, op.Old, 5); hints != "" {
+				text += "\n候选行号：" + hints + "（可改用 line=<行号> + new，不必重写 old）"
+			}
+		}
+		return ChatToolResult{Error: text}
 	}
 	meta := chatFsWriteMeta(name)
 	if gerr := zwrite.Gate(plan, meta); gerr != nil {
@@ -352,6 +387,97 @@ func chatFsPatchFromLine(args map[string]any, root string) map[string]any {
 	if _, has := args["at"]; !has {
 		out["at"] = n
 	}
+	return out
+}
+
+// chatFsPatchHints —— old 未命中时给候选行号：按 old 的首个标识符扫件，取前 limit 条命中行。
+//
+// 为什么用「首标识符」而非整段：模型写 old 常见错法是缩进/空格/行尾不同，
+// 头部标识符（如 FsReadToolName）通常抄得对 ⇒ 用它定位最稳；整段比对反而一条不中。
+func chatFsPatchHints(root, rel, old string, limit int) string {
+	if strings.TrimSpace(old) == "" {
+		return ""
+	}
+	tok := ""
+	for _, f := range strings.Fields(old) {
+		if t := strings.TrimSpace(f); t != "" && t != "//" && t != "/*" && t != "*" {
+			tok = strings.Trim(t, `"'()[]{},:;`)
+			break
+		}
+	}
+	if len([]rune(tok)) < 3 {
+		return ""
+	}
+	abs := rel
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(root, abs)
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return ""
+	}
+	var nums []string
+	for i, ln := range strings.Split(string(data), "\n") {
+		if strings.Contains(ln, tok) {
+			nums = append(nums, strconv.Itoa(i+1))
+			if len(nums) >= limit {
+				break
+			}
+		}
+	}
+	if len(nums) == 0 {
+		return ""
+	}
+	return strings.Join(nums, "、")
+}
+
+// chatFsPatchFuzzy —— 空白容错：old 与盘上某行「归一化后相等」且唯一 ⇒ 用盘上原文替换 old（并带 at）。
+//
+// 为什么值得做：模型写 old 的错法九成是空白（缩进 2↔4 空格、tab↔空格、行尾多一个空格），
+// 整段逐字比必然 misses=0 ⇒ 它只能重读再改。归一化比对把这类「肉眼一样」的失败消掉，
+// 而唯一性要求保证不会改错行。
+func chatFsPatchFuzzy(args map[string]any, root, old string) map[string]any {
+	raw, ok := args["path"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return args
+	}
+	if _, hasLine := args["line"]; hasLine {
+		return args // 已给行号 ⇒ 走 line 模式，无需猜行
+	}
+	if _, hasAt := args["at"]; hasAt {
+		// ★ 显式给了 at 就是「我认定这一行」：容错在这里必须让位。
+		// 否则 at 指错行 / 越界也会被悄悄改到别的行上 —— 那是把 fail-closed 变成静默写错处。
+		return args
+	}
+	abs := chatFsExpandTilde(strings.TrimSpace(raw))
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(root, abs)
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return args
+	}
+	norm := func(x string) string { return strings.Join(strings.Fields(x), " ") }
+	want := norm(old)
+	if want == "" {
+		return args
+	}
+	lines := strings.Split(string(data), "\n")
+	hitIdx, hits := -1, 0
+	for i, ln := range lines {
+		if norm(ln) == want {
+			hitIdx, hits = i, hits+1
+		}
+	}
+	if hits != 1 {
+		return args // 0 处 ⇒ 没办法；多处 ⇒ 不猜（交给内核报错，模型该给 at/line）
+	}
+	out := make(map[string]any, len(args)+2)
+	for k, v := range args {
+		out[k] = v
+	}
+	out["old"] = lines[hitIdx]
+	out["at"] = hitIdx + 1
 	return out
 }
 
