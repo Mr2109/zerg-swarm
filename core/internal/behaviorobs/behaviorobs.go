@@ -65,8 +65,6 @@ type Fact struct {
 	Round     int    // 轮次（1 起，由内核给）
 	ToolCalls int    // 本轮工具调用数（含被拒/失败的调用——"想没想调"是模型侧事实）
 	WriteOK   int    // 本轮**成功**的写类工具数（判定层放行 + 执行无错 + 名字在白名单里）
-	// Tools —— 本轮**发给模型**的工具个数（0 = 这一发被硬禁/无工具面）。
-	Tools int
 }
 
 // Snapshot — 一轮结束后**派生**出的行为信号（写进 chat_obs.jsonl 的 behavior 块）。
@@ -83,8 +81,6 @@ type Snapshot struct {
 	WriteCallsThisTurn       int
 	TotalToolCalls           int
 	TotalWriteOK             int
-	// ToolsOffered —— 本轮发给模型的工具个数（执行者视角的第一手读数）
-	ToolsOffered int
 }
 
 // SessionFact — **会话收尾**的事实（由轮次循环在 Run 返回处上报）。
@@ -247,7 +243,6 @@ func EmitRound(f Fact) {
 	snap := Snapshot{
 		Session:                  f.Session,
 		Round:                    f.Round,
-		ToolsOffered:             f.Tools,
 		ToolCallsThisTurn:        st.toolCallsThisTurn,
 		TurnsWithoutToolCall:     st.turnsWithoutToolCall,
 		TurnsSinceLastWrite:      st.turnsSinceLastWrite,
