@@ -141,7 +141,30 @@ type zegEntryJSON struct {
 	// 语义等价 tar 的 `TypeSymlink='2'`：有该键 ⇒ 该段是链、`size=0`、无载荷字节。
 	// ★ `omitempty`：非链段不落键 ⇒ 旧形态的索引字节**逐字不变**（向后兼容 + 旧读端按可加面忽略）。
 	LinkTarget string `json:"linkTarget,omitempty"`
+	// Role —— ★ egg-v3-entry-keys：本段所属的 role（可加面键）。★ `omitempty`：空串
+	// 不落 JSON ⇒ 旧形态字节逐字不变（后向兼容）。
+	Role string `json:"role,omitempty"`
+	// Bundled —— ★ egg-v3-entry-keys：本段是否为 bundled。★ `omitempty`：false 不落键 ⇒
+	// 旧形态字节逐字不变；读端按「键存在且值为真」判定，缺键 ⇒ false（✗ 不把缺键当 true）。
+	Bundled bool `json:"bundled,omitempty"`
+	// Sources —— ★ egg-v3-entry-keys：该档的一个或多个下载源。★ `omitempty`：空不落键 ⇒
+	// 旧形态字节逐字不变（后向兼容）。
+	Sources []zegSourceJSON `json:"sources,omitempty"`
 }
+
+// zegSourceJSON —— 某一档的一个下载源。
+// origin 只取 local / upstream：local = 本地自己算的 sha；upstream = 抄自上游（防不了上游投毒）。
+type zegSourceJSON struct {
+	URL      string `json:"url"`
+	SHA256   string `json:"sha256,omitempty"`
+	Origin   string `json:"origin,omitempty"`
+	Revision string `json:"revision,omitempty"`
+}
+
+const (
+	zegOriginLocal    = "local"
+	zegOriginUpstream = "upstream"
+)
 
 type zegIndexJSON struct {
 	Magic     string         `json:"magic"`
