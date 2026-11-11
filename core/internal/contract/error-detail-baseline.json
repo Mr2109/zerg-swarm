@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1006,
-    "literal_sites": 2118,
+    "literals": 1007,
+    "literal_sites": 2119,
     "non_literals": 18,
     "non_literal_sites": 108,
-    "sites_total": 2226
+    "sites_total": 2227
   },
   "literals": [
     {
@@ -2187,6 +2187,12 @@
       "value": "engine_bin_unknown",
       "sites": [
         "core/cmd/zerg/family_agent_ops.go:720"
+      ]
+    },
+    {
+      "value": "engine_platform_missing",
+      "sites": [
+        "core/cmd/zerg/family_egg.go:1813"
       ]
     },
     {

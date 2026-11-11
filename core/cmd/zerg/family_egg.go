@@ -1805,6 +1805,19 @@ func cmdEggLand(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		return exitFail
 	}
+	// ★ E5：选层并入①校验 —— 蛋里有引擎段、但没有本机能跑的 ⇒ 拒落地（禁静默降级到别的后端）。
+	// 无引擎段的老蛋/纯权重蛋不受影响（放行 = 兼容地基）。
+	if idx, ierr := zegParseIndex(src); ierr == nil {
+		pk, all, perr := zegEggPickEngines(idx.Entries, zegEggEngineKey())
+		if perr != nil {
+			inv.setErr("failed", "engine_platform_missing", perr.Error())
+			fmt.Fprintf(stderr, "%s: %v ⇒ 拒落地\n", progName, perr)
+			return exitFail
+		}
+		if len(pk) > 0 {
+			fmt.Fprintf(stdout, "本机引擎段 %d 个（蛋内共 %d）：%v\n", len(pk), len(all), pk)
+		}
+	}
 	// ② 落地 —— **一律走 LandFile**（临时名 → 逐块校验 → 原子 rename）。
 	//   ★ 不许"源已在库内就跳过"：跳过会让 Blocks/Bytes/sha 全为 0 ⇒ Register 按半成品拒。
 	//   （源＝终名时 LandFile 自己也是安全的：先写 `<dst>.part` 再 rename 覆盖，源件全程只读打开。）
