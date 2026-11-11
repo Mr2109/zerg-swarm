@@ -2074,6 +2074,18 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 		return exitBlocked
 	}
 	task, where, idx := taskDoneFind(doc, id)
+	// ★ 全步 done 才许 task done（§17.2 第三片）：读任务件后、写证据前拒未完成的步
+	if task != nil {
+		if raw, mErr := json.Marshal(task); mErr == nil {
+			if sd, pErr := taskStepsParse(raw); pErr == nil {
+				if dgErr := taskStepsDoneGate(sd); dgErr != nil {
+					inv.setErr("usage", "steps_not_all_done", dgErr.Error())
+					fmt.Fprintf(stderr, "%s: %s（盘上账一字节未改）\n", progName, dgErr)
+					return exitUsage
+				}
+			}
+		}
+	}
 	status := taskDoneStr(task, "status")
 	ev := taskDoneEvidence{
 		Kind:       taskDoneKindManual,

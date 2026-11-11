@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -118,4 +119,39 @@ func countDone(steps []taskStep) int {
 		}
 	}
 	return n
+}
+
+// taskStepsDoneGate —— 全步 done 才许 task done。
+// 返回 (未完成步号切片, error)；error 非空 = 有步未做完（fail-closed）。
+// 规则：
+//   - len(d.Steps) == 0 ⇒ nil（老任务没有步清单，维持现状放行）
+//   - 有步且全部 Done==true ⇒ nil
+//   - 有步且有任一 Done==false ⇒ 返回错误，逐条点名未完成的步号与 do
+func taskStepsDoneGate(d taskStepsDoc) error {
+	if len(d.Steps) == 0 {
+		return nil
+	}
+	var undone []int
+	for _, s := range d.Steps {
+		if !s.Done {
+			undone = append(undone, s.N)
+		}
+	}
+	if len(undone) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("还有 %d 步未完成：", len(undone)))
+	for i, n := range undone {
+		if i > 0 {
+			b.WriteString("、")
+		}
+		for _, s := range d.Steps {
+			if s.N == n {
+				b.WriteString(fmt.Sprintf("N=%d（%s）", n, s.Do))
+				break
+			}
+		}
+	}
+	return errors.New(b.String() + " ⇒ 拒 task done")
 }

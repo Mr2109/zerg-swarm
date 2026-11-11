@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1008,
-    "literal_sites": 2120,
+    "literals": 1009,
+    "literal_sites": 2121,
     "non_literals": 18,
     "non_literal_sites": 108,
-    "sites_total": 2228
+    "sites_total": 2229
   },
   "literals": [
     {
@@ -6277,6 +6277,12 @@
       "value": "step_flag_not_readonly",
       "sites": [
         "core/cmd/zerg/family_gate_run_step.go:571"
+      ]
+    },
+    {
+      "value": "steps_not_all_done",
+      "sites": [
+        "core/cmd/zerg/family_task.go:2082"
       ]
     },
     {
