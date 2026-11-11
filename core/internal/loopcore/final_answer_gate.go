@@ -253,6 +253,12 @@ func IsToolsRequiredHint(m map[string]any) bool {
 }
 
 // appendGateStats — 交付正文后缀内核真实统计（**只在收尾闸真响过时**调用 ⇒ 正常交付不受影响）。
-func appendGateStats(content string, ev EvidenceStats) string {
-	return AppendTerminalNote(content, ev.Note())
+func appendGateStats(content string, ev EvidenceStats, kind, evidence string) string {
+	note := ev.Note()
+	if kind != "" {
+		// ★ Mr2109 2026-11-12：收尾时把**真实结束原因**一并落进正文 ——
+		//   否则模型只能猜（实测它编了「正文闸收回工具」，而系统一个字都没说）。
+		note += "\n" + ExitReasonLine(kind, evidence)
+	}
+	return AppendTerminalNote(content, note)
 }

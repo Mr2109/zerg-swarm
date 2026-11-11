@@ -678,7 +678,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				res.ExitKind = "natural"
 				if gateFired {
 					// GAP-20261105-01：交付正文后缀内核真实统计 ⇒「系统不让我干」这类自述无法成立。
-					res.Content = appendGateStats(res.Content, runEvidence(lastRoundSeen, startRound, len(res.Traces), writesOK))
+					res.Content = appendGateStats(res.Content, runEvidence(lastRoundSeen, startRound, len(res.Traces), writesOK), res.ExitKind, fmt.Sprintf("round %d", round))
 				}
 				return res
 			}
