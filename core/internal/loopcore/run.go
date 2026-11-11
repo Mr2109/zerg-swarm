@@ -564,15 +564,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			} else {
 				noTextStreak++
 			}
-			if noTextStreak >= NoTextRoundLimit && noTextNudges < maxNoTextNudges {
-				noTextNudges++
-				streak := noTextStreak
-				noTextStreak = 0
-				noToolsNext = true
-				emit("loop_hint", mustJSON(map[string]any{"kind": "no_text_gate", "round": round, "limit": NoTextRoundLimit}))
-				msgs = append(msgs, noTextHintMsgWithReason(streak))
-				continue
-			}
+			// ★ Mr2109 2026-11-12 拍板（方案 A）：**撤工具只由「重复调用」决定**。
+			//   正文闸退为观察面：只计数、不再撤工具、不再中断本轮
+			//   （实测反例：连续 25 轮读代码找位置 —— 有进展、只是不出声，却被告知"在空转"）。
+			//   真正的死循环由 progressGate 判（同工具+同参数、无写入、连续 NoProgressRoundLimit 轮）
+			//   ⇒ 走 no_progress 收尾并硬性给一次「只说结论」的终答。
+			_ = noTextNudges
+			_ = noToolsNext
 		} else if hasText {
 			noTextStreak = 0
 		}
