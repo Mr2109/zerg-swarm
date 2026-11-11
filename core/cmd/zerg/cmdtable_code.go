@@ -36,7 +36,7 @@ func cmdtable_code() []*command {
 			path:    []string{"code", "show"},
 			kind:    "CodeShow",
 			summary: "看某行源码长什么样（带 `件:行` · 只读；读这段代码不用手搓 `sed -n`/`awk`）· 只给件名 = 整件读（`--offset`/`--limit` 取行号窗口 · 硬上限 2000 行 · 真裁明报 `truncated=true total_lines=N`）",
-			usage:   "zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--out <件>] [--json <字段>]",
+			usage:   "zerg code show <件:行 | 件:起-止 | 件 | 件 --symbol <名>> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--out <件>] [--json <字段>]",
 			arity:   "any",
 			// ★ D26：三形态**并列示例**（`--help` 里每一行都可原样照抄）——
 			//   实测使用者按「`--offset` ＋ `<件:行>`」连撞三遍才摸到合法形态 ⇒ 帮助面必须把三条

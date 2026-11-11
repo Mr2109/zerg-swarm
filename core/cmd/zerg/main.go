@@ -2694,6 +2694,10 @@ func valueFlagName(a string) string {
 		// ★ 2026-11-04：`code find` 的 `--pat <正则>`（**可重复** · 多枚隐式 OR）——
 		//   病（5037 次真实调用的现读）：`code find 'a\|b'` 这一形在命令面被切成管道 ⇒ 88 次 rc=2 假阳性。
 		"--pat",
+		// ★ code 面按符号名取体：`code show <文件> --symbol <名>`（值旗标 · 只读）。
+		"--symbol",
+		// ★ E6d：`task step add/done` 的两枚值旗标。
+		"--do", "--n", "--check-cmd",
 		// ★ 批2 第一片（2-2）：`gap idea add|ls` 的 `--source <guard|gate|egg|human>`（四值闭集 · 逐字照
 		//   设计稿 §9.1 第 2 条）。名字表是本仓「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 新旗标等于不可用。
 		// ★ 批3 第一片（2026-09-28）：`gap assign` 的作业单六栏五枚旗标 + 回执路径一枚。

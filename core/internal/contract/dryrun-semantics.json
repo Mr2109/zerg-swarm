@@ -62,6 +62,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（P0 #232 第三面 2026-10-08 · 本件新增 `itask interval set` 四态真跑 ⇒ 命中行带 `--dry-run` 字面进扫描面）。它走的是既有的 `dryrun.v1` 一套语义（`--dry-run` ⇒ 计划件 · 零副作用），**不是第五套语义** —— 命中是**调用 argv / 对拍夹具串**（同 `writer_lock_test.go` · `family_impact_matrix_test.go` 先例：测试面，非语义站点）。"
     },
     {
+      "file": "core/cmd/zerg/approval_key.go",
+      "类": "`signer` 族的命令面（审批密钥三态：keygen 干跑只出计划 · show-signer 纯读公钥件 · sign 转调长寿助手）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`signer keygen --dry-run` ⇒ 退码 0 · stdout 只出计划四行（计划/落点/助手/授权判据）· **不生成 seed、不写钥匙串、不落公钥件**（在册 `approval.pub` 前后逐字不变）· 不打印 seed；缺 `--yes` 裸跑 ⇒ 退 2（`writeGuardYes` fail-closed）· `--dry-run` 与 `--yes` 同给 ⇒ 2（`dryRunYesConflict`）；`show-signer` 纯只读（`ReadFile` 公钥件 + 重算 FPR，件缺/不符 ⇒ 2）；`sign` 不吃干跑旗标，真签只在长寿助手侧发生、信封落 `<状态目录>/approvals/<plan_id>.sig`",
+      "备注": "L1-T2 新族落件：`--dry-run` 字样既在 `keygen` 的 usage 串也在实现体（`dryRunYesConflict` + `inv.dryRun` 计划件），按门⑩「出现即登记」进扫描面"
+    },
+    {
       "file": "core/cmd/zerg/check_affected_map_test.go",
       "类": "测试件（`check_affected_map.go` 的成对负控单测 · 测试面，非语义站点）：全件唯一命中行是 `afmStepIOOf` 命令解析格里的夹具串 `zerg help export --dry-run --out=/tmp/help.txt`（只当命令文本喂解析器，从不执行）",
       "语义": "dryrun.v1",
@@ -116,6 +123,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "纯只读 —— 默认档只读真源 jsonl（`os.ReadFile`）＋ `os.Stat` 判被点名件「在盘 / 已挂门」，不写任何落地件；唯一写动作局限于 `--self-test` 在 `os.MkdirTemp` 的**仓外夹具**里造合成树（跑完即删），真目标档一个字节都不写；不落盘 · 不删 · 不推 · 不调服务 · 不改 git 状态。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（命中 = `gsaR5Regression` 销案证据正文里那条 `zerg dev edit … --dry-run --json result` 实测样例）：命中是**引文**，不是第五套语义 —— 同 `scripts/gates/check-gap-state-vs-artifact.py`（py 侧同件已登记）的「字样引用」处置。"
+    },
+    {
+      "file": "core/cmd/zerg/check_gap_state_vs_artifact_test.go",
+      "类": "测试（对拍：判据的负控）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只在 `t.TempDir()` 里造合成证物件与假命令树：负控断言「写面无 dry-run ⇒ 判红」、正控断言「带 dry-run ⇒ 合格」，自己不跑任何写面、不碰状态目录。",
+      "备注": "门⑩ R1 登记：本件正文点名 `zerg fs write --path x` 的两种形态（无/有 dry-run），属测试面（argv 允许）。"
     },
     {
       "file": "core/cmd/zerg/check_help_shape.go",
@@ -363,6 +377,13 @@
       "备注": "缺口面 P0 之外（2026-09-21）"
     },
     {
+      "file": "core/cmd/zerg/cli_egg_doctor_test.go",
+      "类": "测试（对拍：计划件形态）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "计划件断言是纯读：`t.TempDir()` 造陈旧账，逐行断言计划件里的命令**一律以 `--dry-run` 结尾**（照抄即预览 · ✗ 自动执行）；本件不执行计划件里的任何一行。",
+      "备注": "T77 陈旧账计划件的回归牙（N 条不一致 ⇒ 计划件正好 N 行）。"
+    },
+    {
       "file": "core/cmd/zerg/cli_egg_slot_preflight_test.go",
       "类": "判据件（卵槽预检干跑面）",
       "语义": "dryrun.v1",
@@ -447,6 +468,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（本件出现 `--dry-run` 字样即进扫描面；它是同一套语义的测试侧，不另立语义）。原导出格 `--out` 裸给断言 rc=0，正是钉住了旧缺陷，本笔改为带 `--yes` 并补两条负控。"
     },
     {
+      "file": "core/cmd/zerg/cli_gate_run_since_test.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
       "file": "core/cmd/zerg/cli_impact_backfill_test.go",
       "类": "注释引用（非语义站点）",
       "语义": "dryrun.v1",
@@ -496,6 +524,13 @@
       "备注": "波① `T1a`：登记依据 = 门⑩ `R1 未登记件`（本件出现 `--dry-run` 字样即进扫描面；它是**同一套语义**的测试侧，不另立语义 —— 与 export_schema_test.go 同一条先例）"
     },
     {
+      "file": "core/cmd/zerg/cli_publish_pending_test.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
       "file": "core/cmd/zerg/cli_publish_run_paths_test.go",
       "类": "`publish run` 两路档（默认=逐提交镜像器 / `--legacy`=已弃用压平器）的计划件面判据（缺 GAP-20260926-22）",
       "语义": "dryrun.v1",
@@ -522,6 +557,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件只有命令表字面量（path/kind/summary/usage/fields/run 指针），零可执行逻辑；`--dry-run`、`--yes` 等只作为 usage 串出现，不读不写不执行；真语义站点仍在同族 family_*.go",
       "备注": "拆件补登记：门⑩ 按「出现 --dry-run 字样的件」判 R1 未登记，本件命中只因 usage 串里写了旗标名"
+    },
+    {
+      "file": "core/cmd/zerg/cmdtable_apply.go",
+      "类": "登记/声明面（命令表帮助文本）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只有 `usage` 串、零 run 实现：`zerg apply` 的用法串列出 `[--dry-run]`（D3 危险档 ⇒ 门73 面⑦ 要求必列），不读 argv、不解析旗标、不碰盘。",
+      "备注": "2026-11-07 门73 面⑦ 现读点名「声明未列 --dry-run|--yes」⇒ 补用法串（行为不变）；干跑语义的实现在 family_apply.go。"
     },
     {
       "file": "core/cmd/zerg/cmdtable_approve.go",
@@ -685,6 +727,13 @@
       "备注": "拆件补登记：门⑩ 按「出现 --dry-run 字样的件」判 R1 未登记，本件命中只因 usage 串里写了旗标名"
     },
     {
+      "file": "core/cmd/zerg/cmdtable_memory.go",
+      "类": "登记/声明面（命令表帮助文本）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只有 `usage`/示例串，零 run 实现、零写面：`memory add|rm` 的用法串写着 `[--dry-run | --yes]`（D2 三态缺省干跑）；干跑语义的实现在 `family_memory.go`，本件不碰盘。",
+      "备注": "登记依据 = 门78 面①：本批新命令 path `zerg memory ls|show|add|rm` 的命令表分件。"
+    },
+    {
       "file": "core/cmd/zerg/cmdtable_model.go",
       "类": "命令表声明件 · model 族（自 main.go 拆出 · GAP-20261011-03）",
       "语义": "dryrun.v1",
@@ -790,6 +839,13 @@
       "备注": "拆件补登记：门⑩ 按「出现 --dry-run 字样的件」判 R1 未登记，本件命中只因 usage 串里写了旗标名"
     },
     {
+      "file": "core/cmd/zerg/cmdtable_work.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
       "file": "core/cmd/zerg/cocoon_backend_test.go",
       "类": "判据件（虫茧后端选档）",
       "语义": "dryrun.v1",
@@ -880,6 +936,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（本件出现 `--dry-run`/`DryRun` 字样即进扫描面；它是**同一套语义**的测试侧，不另立语义）。"
     },
     {
+      "file": "core/cmd/zerg/exitcodes.go",
+      "类": "登记/声明面（帮助文本：档位词）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "帮助正文只把 dry-run 当「确认档三态」的词条来解释（与 `help dangerous` 同源），纯文本拼接：不读 argv、不解析旗标、不碰盘 ⇒ 零副作用。",
+      "备注": "门⑩ R1 登记：本件的 dry-run 字样只落在 `exitCodesHelpText` 的散文里（档位措辞消歧）。"
+    },
+    {
       "file": "core/cmd/zerg/export.go",
       "类": "命令面导出物（两档：默认真写一件 · 只读档 `--dry-run` 零副作用）",
       "语义": "dryrun.v1",
@@ -964,11 +1027,32 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（P0 #232 第四/第五面 2026-10-08 · 本件新增两条 D2 写面 ⇒ 命中行带 `--dry-run` 字面进扫描面）。走既有的 `dryrun.v1` 一套语义，**不是第五套语义**（同 `family_itask.go` / `family_sched.go` 先例）。"
     },
     {
+      "file": "core/cmd/zerg/family_approval.go",
+      "类": "计划批的签/验站点（签 = 只读待签件 ＋ 落 sig 件 ＋ 回写批块 · 验 = 纯只读复算 DSSE）· 干跑位点 = 件内 `dry_run` 原值透传",
+      "语义": "dryrun.v1",
+      "零副作用判据": "验面**纯只读**：复算 `plan_sha256`（剥批块）＋ 验 DSSE ＋ 校白名单/时效/次数，不写盘、不取 seed；签面**只写两处**：经 `approvalSignRunner` 调长寿助手取信封 ⇒ 落 `<状态目录>/approvals/<plan_id>.sig`，再把批块回写进计划件 —— 本件不调 `ed25519.Sign`、不建私钥；`dry_run` 一格只沿件里原值透传（`apply` 的 L3 靠它判干跑产出），本件不自造干跑态",
+      "备注": "L1-T3 新件：命中行是批块 `DryRun` 字段的读取/回写（`prevDry` 透传），不是旗标解析 ⇒ 按「签写 sig 件、验纯只读」的真实语义登记"
+    },
+    {
+      "file": "core/cmd/zerg/family_approval_test.go",
+      "类": "同族签/验的测试件（`t.TempDir()` 合成状态目录 ＋ 假 runner 注入 · `dry_run` 字样只作件内字段与断言文案）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "全部判据跑在 `t.TempDir()` 的合成状态目录里（`ZERG_STATE_DIR` / `ZERG_APPROVAL_SIG_DIR`）＋ `approvalSignRunner` 换成假 runner ⇒ 不碰钥匙串、不碰真盘；本件自己不执行任何写面、不解析任何旗标",
+      "备注": "L1-T3 新件：`DryRun: true` 只出现在合成计划件的字段与「批块弄丢了件原有 dry_run」那条断言里"
+    },
+    {
       "file": "core/cmd/zerg/family_approve.go",
       "类": "人签通道的干跑那一态（`approve new` / `approve rotate` / `approve keygen` 的 `--dry-run`）",
       "语义": "dryrun.v1",
       "零副作用判据": "`approve new --dry-run` ⇒ 退码 0 · stdout 只出**签前摘要两行**（人话摘要 + 待签字节的 sha256）· stderr 一行「只出计划面」；**不落批准件**（同目录件前后逐字不变）· 不落审计 · 不读口令 · 不动在册件；同件的 `approve rotate --dry-run`（撤销/覆盖）⇒ 退码 0 · 只出计划面（覆盖/轮换 + 退位位 + 审计事件名）· 不落退位件 · 不落审计 · 不读口令 · 旧件字节不变；同件的 `approve keygen --by <人名> --dry-run` ⇒ 退码 0 · stdout 只出**计划面**（首生成：落点两件；换钥：旧钥归档位 + 授权判据）+ stderr 一行「只出计划件 · 零副作用」· **不读口令 · 不生成钥 · 不落盘 · 不归档**（在册两枚件字节一个不动）；缺 `--yes` 裸跑（无 `--dry-run`）⇒ 退 2、不读口令（`writeGuardYes` fail-closed）。",
       "备注": "2.5.11 人签 D 批（D2 · `P16`/`M-12`）：本件此前**解析得出 `--dry-run` 却忽略它**（等于干跑会真签）⇒ D2 把这一态落成「只打摘要、一个字节不写」；`approve keygen` 同病更硬（`--dry-run` 会真走生成路）⇒ 2026-10-14 补实现（`dryRunYesConflict` + `--dry-run` 计划件 + `--yes` 走 `writeGuardYes`）"
+    },
+    {
+      "file": "core/cmd/zerg/family_approve_signoff.go",
+      "类": "`approve signoff` / `approve waiver` 的干跑那一态（D2 两张只增账）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`approve signoff task-x --by … --note … --dry-run` 与 `approve waiver judge-x --by … --reason … --ttl 7d --dry-run` ⇒ 退码 0 · stdout 只出计划件（动作/签核人/范围/理由/落点，豁免多起算与到期两行）· **判据账不建、不追加、一个字节不写**（跑前跑后 `ledger.jsonl` 不存在）；缺 `--yes` 裸跑 ⇒ 退 2 · 同样零字节；`--dry-run` 与 `--yes` 同给 ⇒ 2（`dryRunYesConflict`）",
+      "备注": "两条新命令同批落件：`--dry-run` 字样既在 usage 串也在实现体，按门⑩「出现即登记」进扫描面"
     },
     {
       "file": "core/cmd/zerg/family_archive.go",
@@ -1004,6 +1088,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "`zerg chat rm <id> --dry-run` ⇒ 退码 0 · 计划件走 **stdout**（不带 `--json` 那一档；给了 `--json` ⇒ 计划件走 stderr、stdout 只留六键包封）（动作 / 危险档 / 目标 / 请求 / 它会动 / 执行要 / 来源 逐格）＋ stderr 一行同义判词 · **零 HTTP**（✗ 不碰主控、✗ 不删会话、✗ 不改任何状态；实测两次读数逐字同）；**`J-5` 已实现（2026-10-17）**：`--dry-run --json` 档 ⇒ 六键包封走 stdout、人面计划件走 stderr（干跑支 `planOut := stdout; if inv.jsonGiven { planOut = stderr }` · 与真写档同走 `selectJSON` 一处出口）；`--dry-run` 与 `--yes` 同给 ⇒ 用法错（共享判定 `guard.go` 的 `dryRunYesConflict` · ✗ 不执行）",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（门78 面① 现读点名「`core/cmd/zerg/family_chat.go` 含 dry-run 语义但未登记」⇒ 缺）：本件现读**真读** `inv.dryRun` 并据此分行（`cmdChatRm`）。同族先例 = `family_egg.go` / `family_core_db.go`（命令面三态 · 真读 `inv.dryRun` ⇒ 按真站点登记）。★ ✗ 不造 `dryrun.v2`（并入既有 `id=dryrun.v1`）。★ 2026-10-17（T4 · 门面随动 · DEV-3019）。"
+    },
+    {
+      "file": "core/cmd/zerg/family_chat_compact_test.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
     },
     {
       "file": "core/cmd/zerg/family_cocoon_broker.go",
@@ -1110,6 +1201,20 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（`check-newcmd-followup` 面① 现读命中即红）。走既有的 `dryrun.v1` 一套语义（`--dry-run` ⇒ 计划件 + rc=0 · 缺 `--yes` ⇒ 计划件走 stderr + rc=2 · 零副作用），**不是第五套语义** —— 口径照同族写面先例 `core/cmd/zerg/family_model_put.go`。"
     },
     {
+      "file": "core/cmd/zerg/family_dev_rollback.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
+      "file": "core/cmd/zerg/family_dev_rollback_test.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
       "file": "core/cmd/zerg/family_dev_selftest.go",
       "类": "命令面干跑语义站点（`dev selftest --dry-run` / `dev test-local --dry-run` 两处 `if inv.dryRun` 分支：只出计划件，真跑档才 exec go）",
       "语义": "dryrun.v1",
@@ -1138,11 +1243,32 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（门78 `check-newcmd-followup` 面① 现读点名「`core/cmd/zerg/family_egg.go` 含 dry-run 语义但未登记」⇒ 缺）。本件**真读** `inv.dryRun` 并据此分行（三条写面各一分支）⇒ 属**真站点**（✗ 不是「字样引用」），并入既有的 `dryrun.v1` 一套语义，✗ 不新造 `dryrun.v2`。出处：卵开工 · 卵7① · 提案 DEV-2955。"
     },
     {
+      "file": "core/cmd/zerg/family_egg_doctor.go",
+      "类": "注释引用（计划件措辞）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只在注释里说明「体检不替你停」：它只**提议**一条 `shell uninstall` 的 dry-run 计划，自己不执行、不写状态目录（体检只读名册/ps/launchctl）。",
+      "备注": "注释档自证：唯一命中行 `:246` 是注释，代码位点零命中（门⑩ R5「注释引用」牙逐行取证）。"
+    },
+    {
+      "file": "core/cmd/zerg/family_egg_doctor_fix.go",
+      "类": "语义站点（计划件生成器）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`doctorFixCmd` 只拼一条**可照抄**的 dry-run 命令串写进计划件；本命令不执行其中任何一条（真修要人照抄去跑），计划件落固定名、不写状态目录、不动虫茧。",
+      "备注": "「修」的正门 = 出计划件 + 明标「本命令没有执行其中任何一条」。"
+    },
+    {
       "file": "core/cmd/zerg/family_egg_hatch_test.go",
       "类": "命令面测试件（`egg hatch` 输入判据的**拆句**对拍 · 测试面，非语义站点：本件只把 `dryRun` 布尔原样交给 `cmdEggHatch` 并断言干跑计划面，自身一行干跑分支都没有）",
       "语义": "dryrun.v1",
       "零副作用判据": "干跑用例 `ehRun([]string{\"Nemotron.egg\"}, nil, true)` ⇒ rc=0 · stdout 含「计划：孵化 Nemotron.egg」与「未给（真跑必填 --dst）」；干跑缺卵名那一态 rc=2 且只点名卵名。两态都止于 `eggStoreRoot` 之前的计划面 / 拒面 ⇒ 不落盘 · 不建目录 · 不碰卵库 · 不 exec · 不改 git 状态（测试件自身零写面）。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现读点名本件 ⇒ 命中行 = 两条用例名里的 `DryRun` 标识符：`TestEggHatchCLI_DryRunNeedsNoDst` / `…DryRunStillNeedsEggPath`）。它走既有的 `dryrun.v1` 一套语义（干跑 = 只出计划 · 零副作用），✗ 不是第五套语义；真站点的 `if inv.dryRun` 分支在 `core/cmd/zerg/family_egg.go` 已登记，本件只做**调用侧对拍** —— 同 `adopt_retire_test.go` / `family_fs_test.go` / `check_dryrun_yes_conflict_coverage_test.go` 先例：测试面，非语义站点。"
+    },
+    {
+      "file": "core/cmd/zerg/family_egg_test.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
     },
     {
       "file": "core/cmd/zerg/family_eggs_cocoons.go",
@@ -1242,6 +1368,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现读命中即红）：`--dry-run` 字样只出现在被断言的那一档（③）里，属既有 `dryrun.v1` 一套语义，**不是第五套语义**。"
     },
     {
+      "file": "core/cmd/zerg/family_gap_qid_backfill.go",
+      "类": "命令面三态（`gap backfill-qid` 的计划件 · 与 family_gap.go 的 `gap add|verify|backfill-unit` 同一套语义：`--dry-run` ⇒ 计划件走 stdout + rc=0；缺 `--yes` ⇒ 计划件走 stderr + rc=2；`--check` ⇒ 只读核对 + 守门，rc 0/1/14/8）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--check` / `--dry-run` 前后真源 `<状态目录>/zerg-cli-gaps.jsonl` 的 sha256 与 `edit_audit.jsonl` 行数**逐字不变**，且 `--check` 发完自校盘上字节未变（变了 ⇒ 内部错退 8 不给结论）；`--yes` 档逐条只加 `qid`/`qid_source` 两键，其余键名与值逐字节不变 · 行序不变 · 末行换行不变（写前逐行字段面对拍不过 ⇒ 拒写），审计进 `edit_audit.jsonl`；待改 0 行 ⇒ 一个字节不写、审计不落（幂等命中）。Go 判据 `TestGapBackfillQidCheckWritesNothing` / `TestGapBackfillQidIdempotentSecondRun` / `TestGapBackfillQidConflictRefuses` / `TestGapBackfillQidGuardBlocksNewGapWithoutQID` / `TestGapBackfillQidOnlyAddsTwoKeys` 现跑同判",
+      "备注": "缺口族（设计稿 `设计-qid启用-20261104.md` §9 表件唯一取号口 / §10 不许编 qid）；2026-11-05 落件同批并入本格（门78 `check-newcmd-followup` 面① 点名「含 dry-run 语义但未登记 ⇒ 缺」）"
+    },
+    {
       "file": "core/cmd/zerg/family_gap_regress_meta_test.go",
       "类": "命令面测试件（`gap regress --dry-run` / `--json` 两态的**消费者 / 对拍件** · 同族 meta 外写自发现面 `GAP-20261005-44`）",
       "语义": "dryrun.v1",
@@ -1275,6 +1408,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "`zerg gap set-state` / `zerg gap note` 的 `--dry-run` 那一态**只把计划件写进 stdout**（`gapStatePlanBlock` · rc=0）：调用方只**读**真源（`led.Lines` 的行数 = 只读），**不调**任何写面（写只在 `--yes` 分支之后）⇒ 真源 sha256 与审计行数跑前跑后逐字不变（判据件 `core/cmd/zerg/cli_gap_state_test.go` 现跑钉住）；缺 `--yes` 那一态同为零副作用（计划件走 stderr · 退 2）。本件不删件 / 不推 / 不造目录 / 不改 git 状态。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现跑命中即红）。口径照 `repo commit` / `doc meta fill` / `gap add` / `route` 四族先例（`--dry-run` ⇒ 计划件 stdout · 缺 `--yes` ⇒ 2 · `--yes` 才写），不是第五套语义。复核：`python3 scripts/gates/check-dryrun-semantics.py` ⇒ 现跑 == 登记 · rc=0。"
+    },
+    {
+      "file": "core/cmd/zerg/family_gap_suggestion.go",
+      "类": "写面（派活/回写）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`dispatch`/`sync` 带 `--dry-run` 只出计划（dispatch 打印将要 POST 的片/描述/验收；sync 打印每行 would=done|false）⇒ rc=0 且池件逐字不变；缺 `--yes`（非 dry-run）⇒ rc=2 不执行；`--yes` 才写。dry-run 分支在 gapPoolApply 之前 return：不 POST /api/tasks、不写池件、不建目录；只 stdout 计划行 + `changed=false`。",
+      "备注": "登记依据 = 门78（新命令随动总账）面①：`family_gap_suggestion.go` 由 T59 新命令 `gap idea dispatch`/`gap idea sync` 引入，含 `dryRun` 语义 ⇒ 按登记表口径逐面登记，✗ 不靠豁免。"
     },
     {
       "file": "core/cmd/zerg/family_gap_writeface_action_test.go",
@@ -1386,6 +1526,20 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现跑命中即红）：本件的命中是**引文**（件头注释提到门⑩ 的登记面），不是第五套语义。★ 与 `core/cmd/zerg/family_archive.go` 那条的区别：那件**有** `--dry-run` 档，本件**没有**。复核：`python3 scripts/gates/check-dryrun-semantics.py` ⇒ rc=0。"
     },
     {
+      "file": "core/cmd/zerg/family_memory.go",
+      "类": "写面 D2 三态（命令面实现件）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`memory add` / `memory rm` 带 `--dry-run`（本族缺省档）只打计划（add 打印将追加的正文与落点、rm 打印将删的条目 id 与落点）⇒ rc=0 且记忆件逐字不变；缺 `--yes`（非 dry-run）⇒ rc=2 不执行；`--yes` 才写。dry-run 分支在读面之后、写面之前 return：不 CreateTemp、不写记忆件、不追加审计行；只 stdout 计划行。`memory ls` / `memory show` 本无写面，`--dry-run` 对其不解析。",
+      "备注": "登记依据 = 门78（新命令随动总账）面①：本件由本批新命令 `memory add`/`memory rm` 引入，正文含 `dry-run` 语义 ⇒ 按登记表口径逐面登记，✗ 不靠豁免。"
+    },
+    {
+      "file": "core/cmd/zerg/family_memory_test.go",
+      "类": "测试（对拍：干跑零写）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`TestMemoryFamilyDryRunZeroWrite` 在 `t.TempDir()` 造记忆根与状态目录，`--dry-run` 跑完断言两目录都**不存在**（零写）；本件不写仓内件、不碰用户记忆根。",
+      "备注": "记忆族 ⑦ 判据（干跑零写）的回归牙。"
+    },
+    {
       "file": "core/cmd/zerg/family_mirror_public_native.go",
       "类": "命令面（发布面 · `publish/mirror-public.sh` 的 **Go 真身** · Go 真搬 · 同一套语义 · 接线在途）",
       "语义": "dryrun.v1",
@@ -1439,6 +1593,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件是**消费者 / 对拍件**：`mputRun` 进程内直调 `cmdModelPut`（第 87-88 行 `case \"--dry-run\": inv.dryRun = true` 只按 argv 置该位），断言干跑那一档 rc=0 且出计划件（零传输 · 替身夹具 `MPUT_STUB`）；真跑那一档只打替身（不真 ssh/rsync）；本测试件自身不碰真仓、不碰真状态目录。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现跑命中即红）：命中行是**调用 argv / 夹具串**（`--dry-run` 字面入参），不是第五套语义 —— 同 `adopt_retire_test.go` / `writer_lock_test.go` / `cli_agent_workers_test.go` 的「测试面，非语义站点」处置（上件伴生测试）。"
+    },
+    {
+      "file": "core/cmd/zerg/family_publish.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只出计划件与将执行的步骤清单，不写正式面、不调发布器；缺 `--yes` ⇒ 不执行",
+      "备注": "本次收口补登记"
     },
     {
       "file": "core/cmd/zerg/family_publish_accept_native.go",
@@ -1552,6 +1713,13 @@
       "备注": "门98 调用点粒度：writeGuardYes 在 cmdSkillNew/Edit/Rm 的**第一句**（设计稿 zerg-技能库设计稿-20261017.md §6.1 M2 段 · 提案 DEV-3028）"
     },
     {
+      "file": "core/cmd/zerg/family_skill_lifecycle_test.go",
+      "类": "测试（对拍：archive 三态）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`TestSkillCmdArchiveDryRun` 造临时技能树，`--dry-run` 后比较树 sha 前后**相同**（一个字节不动 · `.archive` 不建）；缺 `--yes` 断言 rc=2。夹具全在 `t.TempDir()`。",
+      "备注": "技能生命周期 ④ 判据（archive 干跑/缺 --yes/真跑）的回归牙。"
+    },
+    {
       "file": "core/cmd/zerg/family_swap_core.go",
       "类": "命令面三态（`swap core …` 的干跑计划件 · 与 guard.go 同一套语义）",
       "语义": "dryrun.v1",
@@ -1572,11 +1740,55 @@
       "零副作用判据": "`bin/zerg task submit --desc X --dry-run` ⇒ 退码 0 · stdout 只有计划件 + stderr 一行「（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）」· **不发任何 HTTP 请求**（真跑才 POST）· 不落盘不建目录；判据现跑：`zerg task submit --desc 合成 --slice-id S-1 --acceptance 判据 --dry-run` 前后 `git status --porcelain` 逐字不变。"
     },
     {
+      "file": "core/cmd/zerg/family_work_tmp.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "缺省干跑：逐件打「将删 / 跳过 + 原因」，零删除；`--yes` 才真删且删前逐件复核（已跟踪 / 被持有 ⇒ 跳过）",
+      "备注": "本次收口补登记"
+    },
+    {
+      "file": "core/cmd/zerg/family_work_tmp_test.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
+      "file": "core/cmd/zerg/flow_review.go",
+      "类": "写面（D2）· 有 dry-run 实现",
+      "语义": "dryrun.v1",
+      "语义原述": "`flow review` 把「喂料件 → 模型审 → 写审查件」串成一条：落 verdict 审查件 + 起一次模型调用（真跑）。usage 串 `zerg flow review <计划件> [--model] [--host] [--out] [--json] --yes` 里 `--yes` 是硬前置、非可选；本件没有 --dry-run 实现，传 --dry-run 解析即退 2 —— 想「先看再跑」一律不满足，真跑必须带 --yes",
+      "零副作用判据": "不适用：本面没有 dry-run 出口，`--dry-run` 不在 usage 串内、解析即退 2；唯一零副作用形态 = 缺 --yes 时前置检查不通过、不写件不发网",
+      "备注": "门⑩/门78 补记：面① dryrun 落点原缺，本条登记「flow review 无 dry-run、真跑必须 --yes」这一事实"
+    },
+    {
+      "file": "core/cmd/zerg/flow_run.go",
+      "类": "写面（D2）· 有 dry-run 实现",
+      "语义": "dryrun.v1",
+      "语义原述": "`flow run` 把「审查件缺就现审 → 交回 plan run」串成一条。usage 串 `zerg flow run <计划件> [--model] [--host] [--sig] [--json] --dry-run|--yes` 里 `--dry-run` 只读盘：判机检、报审查件在不在（缺则说明真跑会先起只读会话现审）、算批件落点，一不调模型、二不落件、三不消费批；真跑必须 --yes",
+      "零副作用判据": "干跑分支在起模型调用/落审查件/writeGuardYes/planRun 之前 return：不写审查件、不追加消费账、不逐步执行、不发网",
+      "备注": "T6d 新件登记：本面**有** dry-run 出口（与同族 flow review 相反），故语义记 dryrun.v1 而非「无出口」"
+    },
+    {
+      "file": "core/cmd/zerg/flow_run_test.go",
+      "类": "测试件（对拍）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "四格全是 in-process 调用 cmdFlowRun / 纯解析：不写审查件、不追加消费账；第③格带负控 —— 干跑若漏了 return，盘上会多出审查件或消费账行，用例即抓",
+      "备注": "T6d 判据件（缺参数 2 / 现审缺 --model·--host 2 / 干跑零副作用 0 / reject 拦到 1）"
+    },
+    {
       "file": "core/cmd/zerg/fusion_test.go",
       "类": "命令面测试件（T-59 的四层判据机检）",
       "语义": "dryrun.v1",
       "零副作用判据": "测试件本身不驱动写入（`t.TempDir()` + 进程内 `run`）；它**断言的**就是零副作用：`--dry-run` 时合成主控的推理端点调用数为 0、`plan` 前后工作目录快照逐字节相同。",
       "备注": "2026-09-20 批 E 登记（门⑩ 扫描面命中的测试件；不登记会被判成「又一套语义」——是扫描面口径，不是真语义分歧）"
+    },
+    {
+      "file": "core/cmd/zerg/gap_export_allclosed_test.go",
+      "类": "测试（对拍：只读替代）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "只断言 `gap export` 剩全闭时的提示里给了 `zerg gap export --dry-run` 这条只读替代；本件不跑导出、不写件（夹具在 `t.TempDir()`）。",
+      "备注": "门⑩ R1 登记：本件的 dry-run 字样只作被检文本实参（测试面）。"
     },
     {
       "file": "core/cmd/zerg/gap_verify_absent_test.go",
@@ -1614,6 +1826,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（键名里含 `dryrun` 字样 ⇒ 进扫描面）。★ 照 `scripts/gates/precommit-gates.sh` / `real-gates.sh` 同款处置：登记 + `类` 写清「不是语义站点」，既不丢覆盖也不混淆。★ 若这两个键名将来改掉该字样 ⇒ 本行变幽灵，门⑩ 会红（台账不许挂在空气上）。"
     },
     {
+      "file": "core/cmd/zerg/gate_ledger_accountability_test.go",
+      "类": "结转账可问责性的测试件（`dry_run` 字样只作 legacy / 新账 JSON 夹具字面与断言文案 · 本件不解析旗标）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只把两串 JSON 账行当被检文本喂给解析函数，构造成员/比值判据全在内存：不读盘、不写盘、不 exec、不解析任何旗标",
+      "备注": "`dry_run` 出现在 legacy 与 fresh 两条夹具字面里（对齐新账六格），按门⑩「出现即登记」并入 dryrun.v1"
+    },
+    {
       "file": "core/cmd/zerg/gate_run_subset.go",
       "类": "注释引用（非语义站点）",
       "语义": "dryrun.v1",
@@ -1626,6 +1845,21 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件是生成器（真跑子进程是本职：读 `bin/zerg help` / `help export` / `version`）；写面仅 `--emit` 的两篇 doc 产物（默认 `docs/zh|en/参考-命令行.md`，可 `--target` 追加生成区）、`--check` 只判 drift 不改仓；不碰服务 / 不占端口 / 不改 git 状态。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（M2 Go 真搬 ⇒ 列锚正则与 locale 模板带 `--dry-run` 字面进扫描面）：py 原件 `scripts/docs/gen-cli-reference.py` 已登记（「文档面：字样引用」），本件是其 Go 真搬 —— 同款处置。"
+    },
+    {
+      "file": "core/cmd/zerg/gen_cmd_groups.go",
+      "类": "生成器闸（只读 + 写生成件）· 有零写盘出口",
+      "语义": "dryrun.v1",
+      "语义原述": "`gen-cmd-groups --emit` 写生成件；`--print-only` 只打印将写什么、一字节不写。★ 干跑旗标不叫 --dry-run：父命令 `zerg gate check` 自己就吃 --dry-run，子件收不到（实测 --emit --dry-run 仍照写）",
+      "零副作用判据": "`--print-only` 分支在 os.WriteFile 之前 return；判据件第③格断言内容与 mtime 均不变",
+      "备注": "2026-11-10 物化：组映射（70 族/180 组/377 命令）从源码注释变成可对拍生成件"
+    },
+    {
+      "file": "core/cmd/zerg/gen_cmd_groups_test.go",
+      "类": "测试件（对拍）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "三格全是 in-process：emit→check 绿 / 追加一字节⇒rc=1 / --print-only 不改内容与 mtime",
+      "备注": "判据件与生成器同批落地（缺一则这闸是装饰）"
     },
     {
       "file": "core/cmd/zerg/gen_gap_ledger.go",
@@ -1675,6 +1909,20 @@
       "语义": "dryrun.v1",
       "零副作用判据": "危险动作逐条 usage 带 `[--dry-run]`；`zerg export --json` 的 danger 列逐条可见（改一条注册即现跑可见）",
       "备注": "注册表只是**字面**；行为在 guard.go（单源）"
+    },
+    {
+      "file": "core/cmd/zerg/plan_run.go",
+      "类": "计划执行段的干跑三态（四门真判 · 一步不跑 · 不消费签名 · 不落回执）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`plan run <件> --sig <批件> --dry-run` ⇒ 四门照判（机检/验签/消费**只看账不记账**/陈旧）· **不跑任何步**（零 `exec`）· **不消费签名**（不建锁件、不追加 `ledger.jsonl`）· **不落回执** · 结语只印「将要跑什么」＋结论；退码与真跑同一张表（四门任一不过 ⇒ 2，动手后对不上 ⇒ 1）",
+      "备注": "L1-T4b 新件：`--dry-run` 既在 usage 串也在实现体（`opts.DryRun` → `planRunDryVerdict`），按门⑩「出现即登记」进扫描面"
+    },
+    {
+      "file": "core/cmd/zerg/plan_run_test.go",
+      "类": "计划执行段干跑零副作用的测试件（`t.TempDir()` 合成状态目录 · 断言锁件/账/回执均不落）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`TestPlanRunDryRunZeroSideEffects` 等在 `t.TempDir()` 里造计划件与批件，干跑后现场断言账未追加、锁件不存在、回执无件、stdout 只出计划面；本件自己不执行任何写面",
+      "备注": "L1-T4b 新件：`DryRun: true` 只作 `planRunOpts` 入参与断言文案"
     },
     {
       "file": "core/cmd/zerg/repo_commit_matroot_test.go",
@@ -1733,6 +1981,20 @@
       "备注": "登记依据 = 门⑩ R1（现读命中 = 第 19 行夹具串）。测试面 ⇒ 同一套 dryrun.v1 的字面引用，**不是**第五套语义。"
     },
     {
+      "file": "core/cmd/zerg/task_step_cmd.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` ⇒ 只印计划件（将追加的 N / 将标的步与证据），不读写任务账、不落任何字节",
+      "备注": "`task step add` / `task step done` 的干跑面（E6d）"
+    },
+    {
+      "file": "core/cmd/zerg/task_submit_depends_on_test.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
       "file": "core/cmd/zerg/topics.go",
       "类": "登记面（只读帮助面真源）：`zerg help flags-consumed` 的「派发层替全体消费」旗标名单（`fcDispatchConsumedFlags`）",
       "语义": "dryrun.v1",
@@ -1773,6 +2035,27 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（测试断言串带 `--dry-run` 字面 ⇒ 进扫描面）。命中是**对拍夹具串**（钉「壳级确认盾不透传」这一口径），不是第五套语义 —— 同 `cli_route_test.go` / `cli_gap_state_test.go` 的「判据件 / 消费者」处置。"
     },
     {
+      "file": "core/internal/agent/skill_archive.go",
+      "类": "语义站点（技能库归档 · 只移不删）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`ApplyArchive(plan, dryRun=true)` 在第一处 `os.Rename` 之前 return（只回报「会移几件」）；`PlanArchive` 本就只算不碰盘 ⇒ 干跑零写、零建目录、零改台账。",
+      "备注": "L10-T10 新件：规划（纯算）与执行（可干跑）分开，`dryRun` 是唯一动作开关。"
+    },
+    {
+      "file": "core/internal/agent/skill_archive_test.go",
+      "类": "测试（对拍：归档干跑）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`TestSkillArchive_DryRunDoesNotTouchDisk` 在 `t.TempDir()` 造技能树，干跑前后逐件比较内容与路径（源不动、`.archive` 不存在）；本件不写仓内件。",
+      "备注": "`skill_archive.go` 的 ② 判据回归牙。"
+    },
+    {
+      "file": "core/internal/api/chat_compact_manual.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
+      "备注": "收口补登记（原登记面落后）"
+    },
+    {
       "file": "core/internal/api/chat_handlers.go",
       "类": "提示面文案（非语义站点）：系统提示「工作流宪法」里『写面命令先 `--dry-run` 预演再 `--yes` 落地』那条硬规则",
       "语义": "dryrun.v1",
@@ -1785,6 +2068,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件只做三件事：核 `chatPromptBody` 的 sha256 常量、核 `chatSystemPrompt` 的装配式、核宪法段关键字表（含 `--dry-run` / `--yes`）与行数 —— 不 exec 任何命令、不写盘；`--dry-run` 只作被断言的字串。",
       "备注": "登记依据 = 门⑩ R1（现读命中 = 第 42 行关键字表）。测试面 ⇒ 同一套 dryrun.v1 的断言侧，**不是**第五套语义。"
+    },
+    {
+      "file": "core/internal/api/chat_prompt_write_face_test.go",
+      "类": "测试（对拍：提示写面）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件把 dry-run 当**被检文本实参**（断言提示里教人先干跑再写）；只构造 invocation 与夹具提示串，不执行命令、不碰盘、不发网。",
+      "备注": "提示写面文案的回归牙（测试面 · argv 允许）。"
     },
     {
       "file": "core/internal/api/fleet_forget.go",
@@ -1820,6 +2110,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "现读为：本件第 52 行路由清单里 `{Name:\"forget_machine\", Desc:\"…（干跑 dry_run=true 只报计划；真删需 confirm=true；不在册再删幂等）\", Method:\"POST\", Path:\"/api/fleet/forget\"}`——本件是**只读路由登记表**，只**复述**干跑口径，不实现干跑、不 exec、不写盘。",
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现读命中即红）：`dry_run` 字样只出现在路由清单的 `Desc` 文本里，属既有 `dryrun.v1` 一套语义，**不是第五套语义**。"
+    },
+    {
+      "file": "core/internal/chat/chat_compact_budget_test.go",
+      "类": "测试件（对拍）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "只调 PlanCompact / 阈值读数（纯计算），不写库、不写盘；低于阈值一档断言历史原样不动",
+      "备注": "GAP-20261107-11 压缩预算修复的判据件（预算>0 / 超阈值可压 / 未到线不压）"
     },
     {
       "file": "core/internal/chat/chat_lifecycle.go",
@@ -2032,299 +2329,11 @@
       "备注": "与 sandbox 夹具同一口径"
     },
     {
-      "file": "core/cmd/zerg/family_gap_qid_backfill.go",
-      "类": "命令面三态（`gap backfill-qid` 的计划件 · 与 family_gap.go 的 `gap add|verify|backfill-unit` 同一套语义：`--dry-run` ⇒ 计划件走 stdout + rc=0；缺 `--yes` ⇒ 计划件走 stderr + rc=2；`--check` ⇒ 只读核对 + 守门，rc 0/1/14/8）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`--check` / `--dry-run` 前后真源 `<状态目录>/zerg-cli-gaps.jsonl` 的 sha256 与 `edit_audit.jsonl` 行数**逐字不变**，且 `--check` 发完自校盘上字节未变（变了 ⇒ 内部错退 8 不给结论）；`--yes` 档逐条只加 `qid`/`qid_source` 两键，其余键名与值逐字节不变 · 行序不变 · 末行换行不变（写前逐行字段面对拍不过 ⇒ 拒写），审计进 `edit_audit.jsonl`；待改 0 行 ⇒ 一个字节不写、审计不落（幂等命中）。Go 判据 `TestGapBackfillQidCheckWritesNothing` / `TestGapBackfillQidIdempotentSecondRun` / `TestGapBackfillQidConflictRefuses` / `TestGapBackfillQidGuardBlocksNewGapWithoutQID` / `TestGapBackfillQidOnlyAddsTwoKeys` 现跑同判",
-      "备注": "缺口族（设计稿 `设计-qid启用-20261104.md` §9 表件唯一取号口 / §10 不许编 qid）；2026-11-05 落件同批并入本格（门78 `check-newcmd-followup` 面① 点名「含 dry-run 语义但未登记 ⇒ 缺」）"
-    },
-    {
-      "file": "core/cmd/zerg/family_publish.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`--dry-run` 只出计划件与将执行的步骤清单，不写正式面、不调发布器；缺 `--yes` ⇒ 不执行",
-      "备注": "本次收口补登记"
-    },
-    {
-      "file": "core/cmd/zerg/family_work_tmp.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "缺省干跑：逐件打「将删 / 跳过 + 原因」，零删除；`--yes` 才真删且删前逐件复核（已跟踪 / 被持有 ⇒ 跳过）",
-      "备注": "本次收口补登记"
-    },
-    {
-      "file": "core/cmd/zerg/cli_gate_run_since_test.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/cli_publish_pending_test.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/cmdtable_work.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/family_chat_compact_test.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/family_dev_rollback.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/family_dev_rollback_test.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/family_egg_test.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/family_work_tmp_test.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/task_submit_depends_on_test.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/internal/api/chat_compact_manual.go",
-      "类": "语义站点",
-      "语义": "dryrun.v1",
-      "零副作用判据": "该件的 dry-run 分支只出计划/只读，缺 `--yes` 不执行；本次收口按现读补登记",
-      "备注": "收口补登记（原登记面落后）"
-    },
-    {
-      "file": "core/cmd/zerg/family_approve_signoff.go",
-      "类": "`approve signoff` / `approve waiver` 的干跑那一态（D2 两张只增账）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`approve signoff task-x --by … --note … --dry-run` 与 `approve waiver judge-x --by … --reason … --ttl 7d --dry-run` ⇒ 退码 0 · stdout 只出计划件（动作/签核人/范围/理由/落点，豁免多起算与到期两行）· **判据账不建、不追加、一个字节不写**（跑前跑后 `ledger.jsonl` 不存在）；缺 `--yes` 裸跑 ⇒ 退 2 · 同样零字节；`--dry-run` 与 `--yes` 同给 ⇒ 2（`dryRunYesConflict`）",
-      "备注": "两条新命令同批落件：`--dry-run` 字样既在 usage 串也在实现体，按门⑩「出现即登记」进扫描面"
-    },
-    {
-      "file": "core/cmd/zerg/approval_key.go",
-      "类": "`signer` 族的命令面（审批密钥三态：keygen 干跑只出计划 · show-signer 纯读公钥件 · sign 转调长寿助手）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`signer keygen --dry-run` ⇒ 退码 0 · stdout 只出计划四行（计划/落点/助手/授权判据）· **不生成 seed、不写钥匙串、不落公钥件**（在册 `approval.pub` 前后逐字不变）· 不打印 seed；缺 `--yes` 裸跑 ⇒ 退 2（`writeGuardYes` fail-closed）· `--dry-run` 与 `--yes` 同给 ⇒ 2（`dryRunYesConflict`）；`show-signer` 纯只读（`ReadFile` 公钥件 + 重算 FPR，件缺/不符 ⇒ 2）；`sign` 不吃干跑旗标，真签只在长寿助手侧发生、信封落 `<状态目录>/approvals/<plan_id>.sig`",
-      "备注": "L1-T2 新族落件：`--dry-run` 字样既在 `keygen` 的 usage 串也在实现体（`dryRunYesConflict` + `inv.dryRun` 计划件），按门⑩「出现即登记」进扫描面"
-    },
-    {
-      "file": "core/cmd/zerg/family_approval.go",
-      "类": "计划批的签/验站点（签 = 只读待签件 ＋ 落 sig 件 ＋ 回写批块 · 验 = 纯只读复算 DSSE）· 干跑位点 = 件内 `dry_run` 原值透传",
-      "语义": "dryrun.v1",
-      "零副作用判据": "验面**纯只读**：复算 `plan_sha256`（剥批块）＋ 验 DSSE ＋ 校白名单/时效/次数，不写盘、不取 seed；签面**只写两处**：经 `approvalSignRunner` 调长寿助手取信封 ⇒ 落 `<状态目录>/approvals/<plan_id>.sig`，再把批块回写进计划件 —— 本件不调 `ed25519.Sign`、不建私钥；`dry_run` 一格只沿件里原值透传（`apply` 的 L3 靠它判干跑产出），本件不自造干跑态",
-      "备注": "L1-T3 新件：命中行是批块 `DryRun` 字段的读取/回写（`prevDry` 透传），不是旗标解析 ⇒ 按「签写 sig 件、验纯只读」的真实语义登记"
-    },
-    {
-      "file": "core/cmd/zerg/family_approval_test.go",
-      "类": "同族签/验的测试件（`t.TempDir()` 合成状态目录 ＋ 假 runner 注入 · `dry_run` 字样只作件内字段与断言文案）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "全部判据跑在 `t.TempDir()` 的合成状态目录里（`ZERG_STATE_DIR` / `ZERG_APPROVAL_SIG_DIR`）＋ `approvalSignRunner` 换成假 runner ⇒ 不碰钥匙串、不碰真盘；本件自己不执行任何写面、不解析任何旗标",
-      "备注": "L1-T3 新件：`DryRun: true` 只出现在合成计划件的字段与「批块弄丢了件原有 dry_run」那条断言里"
-    },
-    {
-      "file": "core/cmd/zerg/gate_ledger_accountability_test.go",
-      "类": "结转账可问责性的测试件（`dry_run` 字样只作 legacy / 新账 JSON 夹具字面与断言文案 · 本件不解析旗标）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "本件只把两串 JSON 账行当被检文本喂给解析函数，构造成员/比值判据全在内存：不读盘、不写盘、不 exec、不解析任何旗标",
-      "备注": "`dry_run` 出现在 legacy 与 fresh 两条夹具字面里（对齐新账六格），按门⑩「出现即登记」并入 dryrun.v1"
-    },
-    {
-      "file": "core/cmd/zerg/plan_run.go",
-      "类": "计划执行段的干跑三态（四门真判 · 一步不跑 · 不消费签名 · 不落回执）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`plan run <件> --sig <批件> --dry-run` ⇒ 四门照判（机检/验签/消费**只看账不记账**/陈旧）· **不跑任何步**（零 `exec`）· **不消费签名**（不建锁件、不追加 `ledger.jsonl`）· **不落回执** · 结语只印「将要跑什么」＋结论；退码与真跑同一张表（四门任一不过 ⇒ 2，动手后对不上 ⇒ 1）",
-      "备注": "L1-T4b 新件：`--dry-run` 既在 usage 串也在实现体（`opts.DryRun` → `planRunDryVerdict`），按门⑩「出现即登记」进扫描面"
-    },
-    {
-      "file": "core/cmd/zerg/plan_run_test.go",
-      "类": "计划执行段干跑零副作用的测试件（`t.TempDir()` 合成状态目录 · 断言锁件/账/回执均不落）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`TestPlanRunDryRunZeroSideEffects` 等在 `t.TempDir()` 里造计划件与批件，干跑后现场断言账未追加、锁件不存在、回执无件、stdout 只出计划面；本件自己不执行任何写面",
-      "备注": "L1-T4b 新件：`DryRun: true` 只作 `planRunOpts` 入参与断言文案"
-    },
-    {
-      "file": "core/cmd/zerg/family_gap_suggestion.go",
-      "类": "写面（派活/回写）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`dispatch`/`sync` 带 `--dry-run` 只出计划（dispatch 打印将要 POST 的片/描述/验收；sync 打印每行 would=done|false）⇒ rc=0 且池件逐字不变；缺 `--yes`（非 dry-run）⇒ rc=2 不执行；`--yes` 才写。dry-run 分支在 gapPoolApply 之前 return：不 POST /api/tasks、不写池件、不建目录；只 stdout 计划行 + `changed=false`。",
-      "备注": "登记依据 = 门78（新命令随动总账）面①：`family_gap_suggestion.go` 由 T59 新命令 `gap idea dispatch`/`gap idea sync` 引入，含 `dryRun` 语义 ⇒ 按登记表口径逐面登记，✗ 不靠豁免。"
-    },
-    {
-      "file": "core/cmd/zerg/family_memory.go",
-      "类": "写面 D2 三态（命令面实现件）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`memory add` / `memory rm` 带 `--dry-run`（本族缺省档）只打计划（add 打印将追加的正文与落点、rm 打印将删的条目 id 与落点）⇒ rc=0 且记忆件逐字不变；缺 `--yes`（非 dry-run）⇒ rc=2 不执行；`--yes` 才写。dry-run 分支在读面之后、写面之前 return：不 CreateTemp、不写记忆件、不追加审计行；只 stdout 计划行。`memory ls` / `memory show` 本无写面，`--dry-run` 对其不解析。",
-      "备注": "登记依据 = 门78（新命令随动总账）面①：本件由本批新命令 `memory add`/`memory rm` 引入，正文含 `dry-run` 语义 ⇒ 按登记表口径逐面登记，✗ 不靠豁免。"
-    },
-    {
       "file": "scripts/verify/memory-skill-accept.sh",
       "类": "脚本侧（本批验收）",
       "语义": "dryrun.v1",
       "零副作用判据": "T13 对写面（`memory add` / `skill archive`）一律先 `--dry-run` 取计划：断言 rc=0 且记忆件 sha256／技能根目录件数逐字不变（计划只打印、一个字节不落盘）；T1/T3/T9/T12 的真跑条目只用 `mktemp -d` 与带本次戳的临时条目/临时技能名，`trap EXIT` 按戳删净。",
       "备注": "登记依据 = `TestRegistryFanout`：`scripts/**` 新 .sh 件含 `dry-run` 字样却不在本表 ⇒ 判红；本件是本批 14 件改造的可反复验收脚本（2026-11-07 补 T13 干跑零写，与真跑条目成对）。"
-    },
-    {
-      "file": "core/cmd/zerg/cmdtable_apply.go",
-      "类": "登记/声明面（命令表帮助文本）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "本件只有 `usage` 串、零 run 实现：`zerg apply` 的用法串列出 `[--dry-run]`（D3 危险档 ⇒ 门73 面⑦ 要求必列），不读 argv、不解析旗标、不碰盘。",
-      "备注": "2026-11-07 门73 面⑦ 现读点名「声明未列 --dry-run|--yes」⇒ 补用法串（行为不变）；干跑语义的实现在 family_apply.go。"
-    },
-    {
-      "file": "core/cmd/zerg/check_gap_state_vs_artifact_test.go",
-      "类": "测试（对拍：判据的负控）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "本件只在 `t.TempDir()` 里造合成证物件与假命令树：负控断言「写面无 dry-run ⇒ 判红」、正控断言「带 dry-run ⇒ 合格」，自己不跑任何写面、不碰状态目录。",
-      "备注": "门⑩ R1 登记：本件正文点名 `zerg fs write --path x` 的两种形态（无/有 dry-run），属测试面（argv 允许）。"
-    },
-    {
-      "file": "core/cmd/zerg/cli_egg_doctor_test.go",
-      "类": "测试（对拍：计划件形态）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "计划件断言是纯读：`t.TempDir()` 造陈旧账，逐行断言计划件里的命令**一律以 `--dry-run` 结尾**（照抄即预览 · ✗ 自动执行）；本件不执行计划件里的任何一行。",
-      "备注": "T77 陈旧账计划件的回归牙（N 条不一致 ⇒ 计划件正好 N 行）。"
-    },
-    {
-      "file": "core/cmd/zerg/cmdtable_memory.go",
-      "类": "登记/声明面（命令表帮助文本）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "本件只有 `usage`/示例串，零 run 实现、零写面：`memory add|rm` 的用法串写着 `[--dry-run | --yes]`（D2 三态缺省干跑）；干跑语义的实现在 `family_memory.go`，本件不碰盘。",
-      "备注": "登记依据 = 门78 面①：本批新命令 path `zerg memory ls|show|add|rm` 的命令表分件。"
-    },
-    {
-      "file": "core/cmd/zerg/exitcodes.go",
-      "类": "登记/声明面（帮助文本：档位词）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "帮助正文只把 dry-run 当「确认档三态」的词条来解释（与 `help dangerous` 同源），纯文本拼接：不读 argv、不解析旗标、不碰盘 ⇒ 零副作用。",
-      "备注": "门⑩ R1 登记：本件的 dry-run 字样只落在 `exitCodesHelpText` 的散文里（档位措辞消歧）。"
-    },
-    {
-      "file": "core/cmd/zerg/family_egg_doctor.go",
-      "类": "注释引用（计划件措辞）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "本件只在注释里说明「体检不替你停」：它只**提议**一条 `shell uninstall` 的 dry-run 计划，自己不执行、不写状态目录（体检只读名册/ps/launchctl）。",
-      "备注": "注释档自证：唯一命中行 `:246` 是注释，代码位点零命中（门⑩ R5「注释引用」牙逐行取证）。"
-    },
-    {
-      "file": "core/cmd/zerg/family_egg_doctor_fix.go",
-      "类": "语义站点（计划件生成器）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`doctorFixCmd` 只拼一条**可照抄**的 dry-run 命令串写进计划件；本命令不执行其中任何一条（真修要人照抄去跑），计划件落固定名、不写状态目录、不动虫茧。",
-      "备注": "「修」的正门 = 出计划件 + 明标「本命令没有执行其中任何一条」。"
-    },
-    {
-      "file": "core/cmd/zerg/family_memory_test.go",
-      "类": "测试（对拍：干跑零写）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`TestMemoryFamilyDryRunZeroWrite` 在 `t.TempDir()` 造记忆根与状态目录，`--dry-run` 跑完断言两目录都**不存在**（零写）；本件不写仓内件、不碰用户记忆根。",
-      "备注": "记忆族 ⑦ 判据（干跑零写）的回归牙。"
-    },
-    {
-      "file": "core/cmd/zerg/family_skill_lifecycle_test.go",
-      "类": "测试（对拍：archive 三态）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`TestSkillCmdArchiveDryRun` 造临时技能树，`--dry-run` 后比较树 sha 前后**相同**（一个字节不动 · `.archive` 不建）；缺 `--yes` 断言 rc=2。夹具全在 `t.TempDir()`。",
-      "备注": "技能生命周期 ④ 判据（archive 干跑/缺 --yes/真跑）的回归牙。"
-    },
-    {
-      "file": "core/cmd/zerg/gap_export_allclosed_test.go",
-      "类": "测试（对拍：只读替代）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "只断言 `gap export` 剩全闭时的提示里给了 `zerg gap export --dry-run` 这条只读替代；本件不跑导出、不写件（夹具在 `t.TempDir()`）。",
-      "备注": "门⑩ R1 登记：本件的 dry-run 字样只作被检文本实参（测试面）。"
-    },
-    {
-      "file": "core/internal/agent/skill_archive.go",
-      "类": "语义站点（技能库归档 · 只移不删）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`ApplyArchive(plan, dryRun=true)` 在第一处 `os.Rename` 之前 return（只回报「会移几件」）；`PlanArchive` 本就只算不碰盘 ⇒ 干跑零写、零建目录、零改台账。",
-      "备注": "L10-T10 新件：规划（纯算）与执行（可干跑）分开，`dryRun` 是唯一动作开关。"
-    },
-    {
-      "file": "core/internal/agent/skill_archive_test.go",
-      "类": "测试（对拍：归档干跑）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "`TestSkillArchive_DryRunDoesNotTouchDisk` 在 `t.TempDir()` 造技能树，干跑前后逐件比较内容与路径（源不动、`.archive` 不存在）；本件不写仓内件。",
-      "备注": "`skill_archive.go` 的 ② 判据回归牙。"
-    },
-    {
-      "file": "core/internal/api/chat_prompt_write_face_test.go",
-      "类": "测试（对拍：提示写面）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "本件把 dry-run 当**被检文本实参**（断言提示里教人先干跑再写）；只构造 invocation 与夹具提示串，不执行命令、不碰盘、不发网。",
-      "备注": "提示写面文案的回归牙（测试面 · argv 允许）。"
-    },
-    {
-      "file": "core/internal/chat/chat_compact_budget_test.go",
-      "类": "测试件（对拍）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "只调 PlanCompact / 阈值读数（纯计算），不写库、不写盘；低于阈值一档断言历史原样不动",
-      "备注": "GAP-20261107-11 压缩预算修复的判据件（预算>0 / 超阈值可压 / 未到线不压）"
-    },
-    {
-      "file": "core/cmd/zerg/flow_review.go",
-      "类": "写面（D2）· 有 dry-run 实现",
-      "语义": "dryrun.v1", "语义原述": "`flow review` 把「喂料件 → 模型审 → 写审查件」串成一条：落 verdict 审查件 + 起一次模型调用（真跑）。usage 串 `zerg flow review <计划件> [--model] [--host] [--out] [--json] --yes` 里 `--yes` 是硬前置、非可选；本件没有 --dry-run 实现，传 --dry-run 解析即退 2 —— 想「先看再跑」一律不满足，真跑必须带 --yes",
-      "零副作用判据": "不适用：本面没有 dry-run 出口，`--dry-run` 不在 usage 串内、解析即退 2；唯一零副作用形态 = 缺 --yes 时前置检查不通过、不写件不发网",
-      "备注": "门⑩/门78 补记：面① dryrun 落点原缺，本条登记「flow review 无 dry-run、真跑必须 --yes」这一事实"
-    },
-    {
-      "file": "core/cmd/zerg/flow_run.go",
-      "类": "写面（D2）· 有 dry-run 实现",
-      "语义": "dryrun.v1", "语义原述": "`flow run` 把「审查件缺就现审 → 交回 plan run」串成一条。usage 串 `zerg flow run <计划件> [--model] [--host] [--sig] [--json] --dry-run|--yes` 里 `--dry-run` 只读盘：判机检、报审查件在不在（缺则说明真跑会先起只读会话现审）、算批件落点，一不调模型、二不落件、三不消费批；真跑必须 --yes",
-      "零副作用判据": "干跑分支在起模型调用/落审查件/writeGuardYes/planRun 之前 return：不写审查件、不追加消费账、不逐步执行、不发网",
-      "备注": "T6d 新件登记：本面**有** dry-run 出口（与同族 flow review 相反），故语义记 dryrun.v1 而非「无出口」"
-    },
-    {
-      "file": "core/cmd/zerg/flow_run_test.go",
-      "类": "测试件（对拍）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "四格全是 in-process 调用 cmdFlowRun / 纯解析：不写审查件、不追加消费账；第③格带负控 —— 干跑若漏了 return，盘上会多出审查件或消费账行，用例即抓",
-      "备注": "T6d 判据件（缺参数 2 / 现审缺 --model·--host 2 / 干跑零副作用 0 / reject 拦到 1）"
-    },
-    {
-      "file": "core/cmd/zerg/gen_cmd_groups.go",
-      "类": "生成器闸（只读 + 写生成件）· 有零写盘出口",
-      "语义": "dryrun.v1",
-      "语义原述": "`gen-cmd-groups --emit` 写生成件；`--print-only` 只打印将写什么、一字节不写。★ 干跑旗标不叫 --dry-run：父命令 `zerg gate check` 自己就吃 --dry-run，子件收不到（实测 --emit --dry-run 仍照写）",
-      "零副作用判据": "`--print-only` 分支在 os.WriteFile 之前 return；判据件第③格断言内容与 mtime 均不变",
-      "备注": "2026-11-10 物化：组映射（70 族/180 组/377 命令）从源码注释变成可对拍生成件"
-    },
-    {
-      "file": "core/cmd/zerg/gen_cmd_groups_test.go",
-      "类": "测试件（对拍）",
-      "语义": "dryrun.v1",
-      "零副作用判据": "三格全是 in-process：emit→check 绿 / 追加一字节⇒rc=1 / --print-only 不改内容与 mtime",
-      "备注": "判据件与生成器同批落地（缺一则这闸是装饰）"
     }
   ]
 }

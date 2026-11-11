@@ -15692,6 +15692,30 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "一个位置参数缺 ⇒ 用法错 2（判在读任务库之前：不碰状态库、不写字节）"
+    },
+    {
+      "id": "task/step/add#缺参数",
+      "command": "task step add",
+      "argv": [
+        "task",
+        "step",
+        "add"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "缺任务 id / --do ⇒ 用法错 2（判在任何写盘之前）"
+    },
+    {
+      "id": "task/step/done#缺参数",
+      "command": "task step done",
+      "argv": [
+        "task",
+        "step",
+        "done"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "缺任务 id / --n ⇒ 用法错 2（判在任何写盘之前）"
     }
   ],
   "tiers": {

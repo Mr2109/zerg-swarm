@@ -1070,11 +1070,15 @@ func codeShowRun(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
 		return exitUsage
 	}
+	// ★ 按符号名取整段函数体（E6d 实测教训：只给行号窗口，模型找不到位置就把轮次烧光）。
+	if inv.hasFlag("--symbol") {
+		return codeShowSymbolRun(inv, stdout, stderr)
+	}
 	if !inv.hasFlag("--batch") {
 		if len(inv.args) == 0 || strings.TrimSpace(inv.args[0]) == "" {
 			inv.setErr("usage", "missing_target", "缺 <件:行>")
 			fmt.Fprintf(stderr, "%s: `code show` 要给 <件:行>（例：zerg code show core/cmd/zerg/main.go:100）或纯件名整件读\n", progName)
-			fmt.Fprintf(stderr, "用法：zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--out <件>] [--json <字段>]\n")
+			fmt.Fprintf(stderr, "用法：zerg code show <件:行 | 件:起-止 | 件> [--ctx <N>] [--symbol <名>] [--batch <件:行,…>] [--full] [--offset <N>] [--limit <M>] [--out <件>] [--json <字段>]\n")
 			return exitUsage
 		}
 	}

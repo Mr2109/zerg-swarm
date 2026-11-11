@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 70
 	cmdGroupsFrozenGroups   = 180
-	cmdGroupsFrozenCommands = 379 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 381 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -235,7 +235,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "swap.other", Family: "swap", Title: "换件（主控/子端/界面）", Tier: "D3", Member: []string{"swap core", "swap agent", "swap ui"}},
 	{ID: "task.obs", Family: "task", Title: "查看与列举", Tier: "D2", Member: []string{"task ls", "task steps", "task next", "task show"}},
 	{ID: "task.run", Family: "task", Title: "执行与启动", Tier: "D2", Member: []string{"task submit"}},
-	{ID: "task.mut", Family: "task", Title: "变更与维护", Tier: "D3", Member: []string{"task cancel", "task done", "task move", "task terminate", "task rm", "task pause", "task resume", "task retry"}},
+	{ID: "task.mut", Family: "task", Title: "变更与维护", Tier: "D3", Member: []string{"task cancel", "task done", "task move", "task terminate", "task rm", "task pause", "task resume", "task retry", "task step add", "task step done"}},
 	{ID: "task.ver", Family: "task", Title: "校验与体检", Tier: "ro", Member: []string{"task diff"}},
 	{ID: "task.other", Family: "task", Title: "git 面", Tier: "ro", Member: []string{"task git"}},
 	{ID: "task.log", Family: "task", Title: "日志与观测", Tier: "ro", Member: []string{"task logs"}},

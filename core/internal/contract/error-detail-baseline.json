@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1009,
-    "literal_sites": 2121,
+    "literals": 1018,
+    "literal_sites": 2130,
     "non_literals": 18,
     "non_literal_sites": 108,
-    "sites_total": 2229
+    "sites_total": 2238
   },
   "literals": [
     {
@@ -657,6 +657,12 @@
       ]
     },
     {
+      "value": "bad_n",
+      "sites": [
+        "core/cmd/zerg/task_step_cmd.go:197"
+      ]
+    },
+    {
       "value": "bad_n_predict",
       "sites": [
         "core/cmd/zerg/family_agent_ops.go:983"
@@ -907,6 +913,12 @@
       "value": "bad_subject_kind",
       "sites": [
         "core/cmd/zerg/family_dev.go:2423"
+      ]
+    },
+    {
+      "value": "bad_symbol",
+      "sites": [
+        "core/cmd/zerg/code_show_symbol.go:135"
       ]
     },
     {
@@ -3434,9 +3446,21 @@
       ]
     },
     {
+      "value": "missing_check",
+      "sites": [
+        "core/cmd/zerg/task_step_cmd.go:42"
+      ]
+    },
+    {
       "value": "missing_desc",
       "sites": [
         "core/cmd/zerg/family_task.go:480"
+      ]
+    },
+    {
+      "value": "missing_do",
+      "sites": [
+        "core/cmd/zerg/task_step_cmd.go:36"
       ]
     },
     {
@@ -3532,6 +3556,12 @@
       "value": "missing_message",
       "sites": [
         "core/cmd/zerg/family_repo_commit.go:89"
+      ]
+    },
+    {
+      "value": "missing_n",
+      "sites": [
+        "core/cmd/zerg/task_step_cmd.go:191"
       ]
     },
     {
@@ -6280,6 +6310,12 @@
       ]
     },
     {
+      "value": "step_not_found",
+      "sites": [
+        "core/cmd/zerg/task_step_cmd.go:275"
+      ]
+    },
+    {
       "value": "steps_not_all_done",
       "sites": [
         "core/cmd/zerg/family_task.go:2082"
@@ -6351,6 +6387,24 @@
       "value": "swap_failed",
       "sites": [
         "core/cmd/zerg/family_agent_deploy.go:679"
+      ]
+    },
+    {
+      "value": "symbol_not_found",
+      "sites": [
+        "core/cmd/zerg/code_show_symbol.go:164"
+      ]
+    },
+    {
+      "value": "symbol_parse_failed",
+      "sites": [
+        "core/cmd/zerg/code_show_symbol.go:152"
+      ]
+    },
+    {
+      "value": "symbol_with_line_target",
+      "sites": [
+        "core/cmd/zerg/code_show_symbol.go:146"
       ]
     },
     {

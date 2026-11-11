@@ -8,10 +8,11 @@ import (
 
 // taskStep —— 复合任务里的一步。
 type taskStep struct {
-	N     int    `json:"n"`     // 步号，从 1 起，正整数且唯一
-	Do    string `json:"do"`    // 这一步做什么（一句）
-	Check string `json:"check"` // 怎么验（一条可直接照抄的命令）
-	Done  bool   `json:"done"`
+	N        int    `json:"n"`     // 步号，从 1 起，正整数且唯一
+	Do       string `json:"do"`    // 这一步做什么（一句）
+	Check    string `json:"check"` // 怎么验（一条可直接照抄的命令）
+	Done     bool   `json:"done"`
+	Evidence string `json:"evidence,omitempty"` // 步级证据（`task step done` 存 · §17 第四片）
 }
 
 // taskStepsDoc —— 任务件的「步清单」部分（可嵌进任务 JSON）。
