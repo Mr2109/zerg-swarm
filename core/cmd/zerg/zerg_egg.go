@@ -1662,9 +1662,11 @@ func zegPackV2Tree(src, egg string, align int, now string, engineDirs, libDirs [
 
 // zegV2UpgradeReport —— 升引擎的读数（★ 验收要的「前面没被重写」证据全在这）。
 type zegV2UpgradeReport struct {
-	GenOld         int64
-	GenNew         int64
-	UUID           string
+	GenOld int64
+	GenNew int64
+	UUID   string
+	// SigStripped —— ★ E4：升级前是否抹掉了旧尾签块（有块才 true）。
+	SigStripped    bool
 	EnginesChanged []string
 	EnginesDropped []string
 	BytesAppended  int64
@@ -1711,12 +1713,23 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 	if err != nil {
 		return nil, err
 	}
+	// ★ E4：已签名蛋**直接追加会踩坏尾签块** —— 追加起点 alignUp(TableOff+TableLen)
+	// 正是尾块落点。做法：先抹旧尾块（幂等，无块零改动），升级完由调用方重签。
+	// ✗ 不自动重签：重签要过 cosign 与门禁，本函数只保证「文件形态正确」。
+	sigStripped := false
+	if _, hasBlock, serr := eggSigReadBlock(egg); serr == nil && hasBlock {
+		stripped, derr := eggSigStripBlock(egg)
+		if derr != nil {
+			return nil, derr
+		}
+		sigStripped = stripped
+	}
 	oldIdx, err := zegParseIndex(egg)
 	if err != nil {
 		return nil, err
 	}
 	rep := &zegV2UpgradeReport{
-		GenOld: slot.Gen, GenNew: slot.Gen, UUID: hex.EncodeToString(slot.UUID[:]),
+		GenOld: slot.Gen, GenNew: slot.Gen, UUID: hex.EncodeToString(slot.UUID[:]), SigStripped: sigStripped,
 		FileLenOld: slot.FileLen, FileLenNew: slot.FileLen, TableOffOld: slot.TableOff,
 		InodeBefore: zegV2Inode(fi0),
 	}
