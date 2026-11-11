@@ -1780,6 +1780,8 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 			payload, _ := json.Marshal(map[string]any{
 				"message_id": astID, "interrupted": true,
 				"out_chars": prog.outCharsCount(), "exit_kind": kres.ExitKind,
+				"delivery_verdict": kres.DeliveryVerdict, "delivery_reason": kres.DeliveryReason,
+				"delivery_line": kres.DeliveryLine,
 			})
 			writeSSE("done", string(payload))
 		} else {
