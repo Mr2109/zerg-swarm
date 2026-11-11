@@ -57,6 +57,8 @@ func dropMsgsAt(msgs []map[string]any, idx []int) []map[string]any {
 
 func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[string]any, d Deps) *Result {
 	res := &Result{}
+	// 交付判别用：本程写成功累计（defer 里要用，必须早于 defer 声明）
+	totalWritesOK := 0
 	// C-1/C-2（2026-10-29）：交付正文的两枚事实位 ＋ 唯一写入口。
 	// deliver —— 只有**模型真写出正文**的出口才调它（覆盖 = 新交付，草稿标与截断标随之重算）：
 	//   · draftPending=false：这一发写出了正文 ⇒ 先前被闸下的草稿已被它替换（不再是草稿）；
@@ -80,6 +82,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// Rounds 用本层的真实轮次计数（不猜：由轮次循环自己数）。
 	obsRound := 0
 	defer func() {
+		// ★ 交付判别（多视角合判）：内核退出原因 × 写盘行为 × 无据断言 —— 单看一路会两边都错：
+		//   natural 像成功、early_exit 只是怀疑、无据 2 条能被说成措辞问题。三路同指才判未交付。
+		vd := DeliveryVerdictOf(res.ExitKind, totalWritesOK > 0, totalWritesOK, countUnsupportedClaims(res.Content))
+		res.DeliveryVerdict, res.DeliveryReason, res.DeliveryLine = vd.Verdict, vd.Reason, vd.Line()
 		behaviorobs.EmitSession(behaviorobs.SessionFact{
 			Session:  d.Session,
 			Rounds:   obsRound,
@@ -920,6 +926,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		}
 		// GAP-20261105-01：本程写成功累计（口径 = 上面那三条件，一字不改）
 		writesOK += writeOK
+		totalWritesOK = writesOK
 		lastRoundWrote = writeOK > 0
 		// 【压缩·14】预压起点：**本轮所有 amend 都已落进 msgs 之后**再看用量（2026-11-05 挪位）。
 		// 为什么位在这里（原在 compact() 里、即 amend 之前）：预压算的是「撞线那一轮要被摘要的

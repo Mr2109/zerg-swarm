@@ -102,3 +102,28 @@ func itoa(n int) string {
 	}
 	return string(buf[i:])
 }
+
+// countUnsupportedClaims —— 从收尾正文里读「引用命中失败 N 条」。
+// 不重跑裁决：这条文字是系统自己写的（output_claims.go 的固定措辞），读它即读真值。
+func countUnsupportedClaims(content string) int {
+	const key = "引用命中失败 "
+	i := strings.Index(content, key)
+	if i < 0 {
+		return 0
+	}
+	rest := content[i+len(key):]
+	n := 0
+	seen := false
+	for _, r := range rest {
+		if r >= '0' && r <= '9' {
+			n = n*10 + int(r-'0')
+			seen = true
+			continue
+		}
+		break
+	}
+	if !seen {
+		return 0
+	}
+	return n
+}

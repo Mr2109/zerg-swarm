@@ -66,3 +66,18 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+// 无据条数从系统固定措辞里读（不重跑裁决）。
+func TestCountUnsupportedClaims(t *testing.T) {
+	cases := map[string]int{
+		"产出引用命中失败 2 条（假回执 retract 0 · 无据 send_back 2）": 2,
+		"产出引用命中失败 12 条（…）":                             12,
+		"没有这句话": 0,
+		"":      0,
+	}
+	for in, want := range cases {
+		if got := countUnsupportedClaims(in); got != want {
+			t.Fatalf("countUnsupportedClaims(%q)=%d，want %d", in, got, want)
+		}
+	}
+}

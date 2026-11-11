@@ -180,7 +180,11 @@ type Result struct {
 	// ExitReason —— 兜底回填（ExitKind 原本为空 = 未定）时**凭什么**判成这个终局。
 	// 空 = 循环内直接标的（证据明确，不需要解释）；非空 = 兜底判据；unknown 时即「为何判不出」。
 	ExitReason string
-	Err        string // 模型调用失败（重试后仍败）——非空=异常终止
+	// 交付判别（多视角合判：内核退出原因 × 写盘行为 × 无据断言）—— 不是单看一路就下结论
+	DeliveryVerdict string // delivered / partial / undelivered
+	DeliveryReason  string // ok / no_write / no_write_no_evidence / unsupported_claims / interrupted
+	DeliveryLine    string // 一行判词：三路读数并列
+	Err             string // 模型调用失败（重试后仍败）——非空=异常终止
 	// CheckpointErr —— T5.5：某一步的快照**没写成**（磁盘满/权限/刷盘失败）。
 	// 为什么不把它塞进 Err 让整轮失败：快照写不成不该改变循环的行为（它不是新的失败模式），
 	// 但也**绝不静默** —— 调用方据此知道"这个 run 的恢复点不成立"（并已同步发 checkpoint_failed 事件）。
