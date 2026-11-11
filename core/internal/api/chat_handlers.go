@@ -1914,6 +1914,10 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// ★ GAP-20261017-17：`content` 必给 —— `chat send --json content` 直接读这一格；
 	//   ✗ 别取 `result.Content`（那是含 reasoning 的原始串，与 messages 表里落的那一份不同源）。
 	donePayload := chatDonePayload(astID, se.Title, msgContent, msgReasoning, result)
+	// ★ 交付判（多视角合判）：三路读数并列下发 —— 调用方不必再靠肉眼识别假回执
+	donePayload["delivery_verdict"] = kres.DeliveryVerdict
+	donePayload["delivery_reason"] = kres.DeliveryReason
+	donePayload["delivery_line"] = kres.DeliveryLine
 	// P95 会话自动换血：把「换了」这件事原样回报给客户端（CLI 据此把本轮记到新会话名下）。
 	if rot != nil {
 		donePayload["rotated_from"] = rot.From
