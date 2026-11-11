@@ -621,7 +621,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			// T1.3 观测（**一处覆盖本分支全部出口**：终结仲裁引导/坏格式重试/自然收尾/坏格式收尾）：
 			// 本轮工具调用数恒为 0 ⇒ 连续零调用轮数 +1、首次调用之前轮数 +1（由叶包累加）。
-			obsBehaviorRound(d.Session, round, 0, 0)
+			obsBehaviorRound(d.Session, round, 0, 0, toolsForModel(d, noToolsNext))
 			// Terminator 仲裁（CA 契约判定/对话 nil=自然终止）
 			if d.Terminator != nil {
 				done, feedback := d.Terminator.OnNoToolCall(result)
@@ -892,7 +892,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					}
 					res.ExitKind = "loopguard_escalate"
 					// T1.3 观测：本轮确实执行过工具 ⇒ 照常上报（否则这条终局会在行为观测面留一个空档）
-					obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
+					obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK, toolsForModel(d, noToolsNext))
 					return res
 				}
 				msgs = append(msgs, map[string]any{"role": "user", "content": guide})
@@ -907,7 +907,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				}
 				res.ExitKind = "empty_args"
 				// T1.3 观测：同上——本轮执行过工具，不能因为提前收尾就少一轮信号
-				obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
+				obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK, toolsForModel(d, noToolsNext))
 				return res
 			}
 			// 重复搜索计数（同一 query ≥2 强制提示）
@@ -955,12 +955,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			res.ExitKind = "no_progress"
 			// T1.3 观测：本轮执行过工具 ⇒ 照常上报（与其它提前收尾同一口径）
-			obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
+			obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK, toolsForModel(d, noToolsNext))
 			return res
 		}
 		// T1.3 观测：本轮工具全部执行完 ⇒ 上报轮级行为信号（本轮几次调用 + 其中几次写成功）。
 		// 这是**每轮**都要落的一条：它让"跑到第几轮了、到目前为都没写过东西"在观测面直接可读。
-		obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
+		obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK, toolsForModel(d, noToolsNext))
 		// T5.5：**一步收尾**（本轮推理 + 本轮全部工具执行都完成了）⇒ 落这一份快照。
 		// 位置是语义的一部分：只在这一步的边界上落，绝不在步内落（半个状态不可执行也不可解释）。
 		completedStep = round
@@ -1079,9 +1079,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 //
 // 纪律（与 T1.2 的 toolobs.Emit 同源）：**只上报事实、没有任何返回值** ⇒ 结构上不可能因它改变循环行为；
 // 无会话（chat 侧一定给，CA 侧可能为空）时叶包忽略——行为信号按会话归因才有意义（不编造会话）。
-func obsBehaviorRound(session string, round, toolCalls, writeOK int) {
+func obsBehaviorRound(session string, round, toolCalls, writeOK, tools int) {
 	behaviorobs.EmitRound(behaviorobs.Fact{
-		Session: session, Round: round, ToolCalls: toolCalls, WriteOK: writeOK,
+		Session: session, Round: round, ToolCalls: toolCalls, WriteOK: writeOK, Tools: tools,
 	})
 }
 
@@ -1261,4 +1261,13 @@ func isUpstreamTimeoutErr(err error) bool {
 		strings.Contains(e, "i/o timeout") ||
 		strings.Contains(e, "tls handshake timeout") ||
 		strings.Contains(e, "gateway timeout")
+}
+
+// toolsForModel —— 本轮**实际发给模型**的工具个数（执行者视角第一手读数）。
+// withheld=true（noToolsNext）⇒ 这一发确实零工具面，必须如实记 0；✗ 别一律记 len(d.Tools)。
+func toolsForModel(d Deps, withheld bool) int {
+	if withheld {
+		return 0
+	}
+	return len(d.Tools)
 }

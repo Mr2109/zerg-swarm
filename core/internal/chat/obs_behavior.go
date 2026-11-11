@@ -44,6 +44,8 @@ type BehaviorObs struct {
 	WriteCallsThisTurn       int  `json:"write_calls_this_turn"`        // 本轮**成功**的写类工具数
 	TotalToolCalls           int  `json:"total_tool_calls"`             // 至今累计工具调用数
 	TotalWriteOK             int  `json:"total_write_ok"`               // 至今累计写类工具成功数
+	// ToolsOffered —— 本轮发给模型的工具个数（执行者视角第一手读数；0 = 这一发无工具面）
+	ToolsOffered int `json:"tools_offered"`
 }
 
 // BehaviorSessionObs — 会话级总结块（T1.3 e）。这里才出现 early_exit_suspected：
@@ -90,6 +92,7 @@ func ObsBehaviorRound(s behaviorobs.Snapshot) {
 			WriteCallsThisTurn:       s.WriteCallsThisTurn,
 			TotalToolCalls:           s.TotalToolCalls,
 			TotalWriteOK:             s.TotalWriteOK,
+			ToolsOffered:             s.ToolsOffered,
 		},
 	})
 }
