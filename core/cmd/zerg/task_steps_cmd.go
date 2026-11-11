@@ -1,0 +1,121 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// taskStepsParse —— 解析任务件 JSON 的 steps 段（§17 taskStepsDoc）。
+// 坏 JSON 返回错误（老任务 steps 为空不算错，见 TestTaskStepsParseEmpty）。
+func taskStepsParse(raw []byte) (taskStepsDoc, error) {
+	var d taskStepsDoc
+	if err := json.Unmarshal(raw, &d); err != nil {
+		return taskStepsDoc{}, fmt.Errorf("steps 段不是合法 JSON：%w", err)
+	}
+	return d, nil
+}
+
+// taskStepsRender —— 生成人类可读的步清单与进度文本。
+func taskStepsRender(d taskStepsDoc) string {
+	var b strings.Builder
+	doneCount := 0
+	for _, s := range d.Steps {
+		if s.Done {
+			doneCount++
+		}
+	}
+	total := len(d.Steps)
+	undone := total - doneCount
+	// 标题同时含 "done N" 与 "/ N" 两格（供断言与人类读数）。
+	fmt.Fprintf(&b, "任务 ·步骤 %d 条（done %d / %d 步，未 done %d）\n", total, doneCount, total, undone)
+	for _, s := range d.Steps {
+		tag := " ]"
+		if s.Done {
+			tag = "done"
+		}
+		fmt.Fprintf(&b, "  %d [%s] do=%s · check=%s\n", s.N, tag, s.Do, s.Check)
+	}
+	return b.String()
+}
+
+// cmdTaskSteps —— `zerg task steps <任务id> [--json]`（只读列步）。
+func cmdTaskSteps(inv *invocation, stdout, stderr io.Writer) int {
+	// ① 位置参数一枚：任务 id。
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task steps` 要一个任务 id（先 `zerg task ls`）\n", progName)
+		return exitUsage
+	}
+	if len(inv.args) > 1 {
+		inv.setErr("usage", "too_many_targets", "只收一个任务 id")
+		fmt.Fprintf(stderr, "%s: 只收一个任务 id，收到 %d 个\n", progName, len(inv.args))
+		return exitUsage
+	}
+	id := strings.TrimSpace(inv.args[0])
+
+	// ② 读任务件（复用任务库统一读入口）。
+	doc, _, err := taskDoneReadLedger()
+	if err != nil {
+		inv.setErr("blocked", "ledger_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不到任务账：%v\n", progName, err)
+		return exitBlocked
+	}
+	task, _, _ := taskDoneFind(doc, id)
+	if task == nil {
+		inv.setErr("blocked", "task_not_found", "任务不存在")
+		fmt.Fprintf(stderr, "%s: 账里没有任务 %q（`zerg task ls` 看现存 id）\n", progName, id)
+		return exitBlocked
+	}
+
+	// ③ 取出该任务本身序列化，喂给解析（只认其中的 steps 段）。
+	raw, err := json.Marshal(task)
+	if err != nil {
+		inv.setErr("upstream_error", "encode_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 任务序列化失败：%v\n", progName, err)
+		return exitFail
+	}
+	d, perr := taskStepsParse(raw)
+	if perr != nil {
+		inv.setErr("blocked", "steps_unparseable", perr.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, perr)
+		return exitBlocked
+	}
+
+	if len(d.Steps) == 0 {
+		fmt.Fprintf(stdout, "任务 %s 没有步清单（老任务，可 task step add 补）\n", id)
+		return exitOK
+	}
+
+	if inv.flagVal("--json") != "" {
+		out := map[string]any{
+			"id":         id,
+			"steps":      d.Steps,
+			"done_count": countDone(d.Steps),
+			"total":      len(d.Steps),
+		}
+		b, err := json.Marshal(out)
+		if err != nil {
+			inv.setErr("upstream_error", "encode_failed", err.Error())
+			fmt.Fprintf(stderr, "%s: JSON 序列化失败：%v\n", progName, err)
+			return exitFail
+		}
+		fmt.Fprintln(stdout, string(b))
+		return exitOK
+	}
+
+	fmt.Fprint(stdout, taskStepsRender(d))
+	return exitOK
+}
+
+// countDone —— 数出已 done 的步数（供 --json 与 render 共用）。
+func countDone(steps []taskStep) int {
+	n := 0
+	for _, s := range steps {
+		if s.Done {
+			n++
+		}
+	}
+	return n
+}

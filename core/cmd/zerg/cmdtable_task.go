@@ -203,5 +203,16 @@ func cmdtable_task() []*command {
 			endpoint: "POST /api/tasks/{id}/retry（控制层既有路由 · 命令面不新开一条路）",
 			run:      cmdTaskRetryGuarded,
 		},
+		{
+			path:     []string{"task", "steps"},
+			kind:     "TaskSteps",
+			summary:  "列任务的步清单与进度（只读）· 读任务件 steps 段 · 老任务（steps 为空）给提示补录 · `--json` 走机器面",
+			usage:    "zerg task steps <任务id> [--json]",
+			arity:    "any",
+			args:     []string{"任务 id"},
+			fields:   []string{"id", "steps", "done_count", "total"},
+			endpoint: "GET /api/tasks/{id}（取 steps 段）",
+			run:      cmdTaskSteps,
+		},
 	}
 }

@@ -57,8 +57,8 @@ func TestHelpFamilyDanger_JSONFace(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatalf("不是合法包封：%v · %q", err, out)
 	}
-	if env.Meta.Count != 15 {
-		t.Errorf("`task` 族应有 15 条动作（meta.count），得到 %d", env.Meta.Count)
+	if env.Meta.Count != 16 {
+		t.Errorf("`task` 族应有 16 条动作（E6b 加 task steps）（meta.count），得到 %d", env.Meta.Count)
 	}
 	byCmd := map[string]map[string]string{}
 	for _, it := range env.Items {

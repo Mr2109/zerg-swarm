@@ -15681,6 +15681,17 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "两枚位置参数缺一 ⇒ 用法错 2（判在任何真跑之前：不 stat 卵件、不起子进程、不写字节）"
+    },
+    {
+      "id": "task/steps#缺任务id",
+      "command": "task steps",
+      "argv": [
+        "task",
+        "steps"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "一个位置参数缺 ⇒ 用法错 2（判在读任务库之前：不碰状态库、不写字节）"
     }
   ],
   "tiers": {
