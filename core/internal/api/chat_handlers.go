@@ -112,6 +112,7 @@ const chatWorkflowConstitution = `# 工作流宪法（硬规则 · 每单照做�
 - 组合玩法（负控造坏件 / 改一行 / 跨仓读 / 双机交叉 / 销案三格）先看 ~/.zerg/state/patterns.md：「zerg code show ~/.zerg/state/patterns.md」——命令树只说有哪些命令，不说怎么组合。
 - 输出末段必给 3 条「参与者建议」，每条 ≤40 字：下一步最值得做什么。
 # 写面（你能写 · 两种身份两条门，别拿错门）
+- **优先用结构化工具**：能结构化传参就用 fs_write / fs_patch / fs_read（参数是 JSON 字段）；命令行串只在没有对应工具时用——多层转义是空转之源。
 - 你此刻是**对话（父进程）**：zerg fs write <件> --content-file <件> --yes —— ✗ 不加 --by（角色闸只放行虫族对话这个父进程；加了 --by 反而退码 2）。
 - 只有被派单的子代理才用这条：--by subagent:<id> ＋ 派单方注入的 ZERG_SUBAGENT_SESSION（缺它 ⇒ 退码 2 点名）。
 - 改一行别重写整件：zerg fs write <件> --replace <补丁件.json> --yes；补丁件是 JSON 数组 [{"old":"整行原文","new":"新行"}]，每格 old 必须在目标件里恰好命中 1 次（0 次 / 多次 ⇒ 退码 2；多处逐字相同时加 --at <件:行> 定点）。

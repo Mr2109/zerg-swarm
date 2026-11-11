@@ -51,11 +51,11 @@ func TestSystemPromptTellsEggItCanWrite(t *testing.T) {
 		}
 	}
 
-	// ④ 写面段 ≤7 行（常驻提示不膨胀；宪法段另有 ≤15 行总闸）
+	// ④ 写面段 ≤8 行（常驻提示不膨胀；宪法段另有 ≤15 行总闸）
 	//
-	// 2026-11-07 由 6 → 7：新增一条「参数带 JSON/引号时首选 argv 直传」——
-	// 实测模型在 command 串里套 JSON 被 shell 吃掉引号，重试 8 次；argv 形态能把这类事故归零。
-	// 总宪法仍 13 行（≤15），未突破真正的膨胀闸。
+	// 2026-11-11 由 7 → 8：新增一条「优先用结构化工具」硬规则（T10）；
+	// 实测命令行串多层转义是空转之源，结构化工具优先能归零这类事故。
+	// 总宪法仍 ≤15，未突破真正的膨胀闸。
 	i := strings.Index(p, "# 写面")
 	if i < 0 {
 		t.Fatalf("系统提示没有「# 写面」段")
@@ -67,8 +67,8 @@ func TestSystemPromptTellsEggItCanWrite(t *testing.T) {
 			lines++
 		}
 	}
-	if lines > 7 {
-		t.Fatalf("写面段 %d 行（上限 7）", lines)
+	if lines > 8 {
+		t.Fatalf("写面段 %d 行（上限 8）", lines)
 	}
 	t.Logf("【写面段全文 · %d 行】\n%s", lines, sec)
 }
