@@ -64,3 +64,36 @@ func TestChatWriteTools(t *testing.T) {
 		}
 	}
 }
+
+// TestChatWriteToolsLineMode —— `line` 模式（T11 实测出来的那条路）：
+// 只给 path + line + new，工具自己从盘上取第 N 行当 old ⇒ 改一行不必背原文。
+func TestChatWriteToolsLineMode(t *testing.T) {
+	root := t.TempDir()
+	if r := ChatFsWriteTool(FsWriteToolName, map[string]any{
+		"path": "b.txt", "content": "alpha\nbeta\ngamma\n",
+	}, root); r.Error != "" {
+		t.Fatalf("准备件失败：%s", r.Error)
+	}
+
+	// 第 2 行 beta → BETA，不给 old。
+	res := ChatFsWriteTool(FsPatchToolName, map[string]any{
+		"path": "b.txt", "line": 2, "new": "BETA",
+	}, root)
+	if res.Error != "" {
+		t.Fatalf("line 模式失败：%s", res.Error)
+	}
+	rd := ChatFsWriteTool(FsReadToolName, map[string]any{"path": "b.txt"}, root)
+	if rd.Error != "" || !strings.Contains(rd.Content, "BETA") {
+		t.Fatalf("line 模式没改到第 2 行：%q", rd.Content)
+	}
+	if strings.Contains(rd.Content, "beta") {
+		t.Fatalf("第 2 行没被替换干净：%q", rd.Content)
+	}
+
+	// 越界行号 ⇒ 不伪造、照常报错（fail-closed）。
+	if r := ChatFsWriteTool(FsPatchToolName, map[string]any{
+		"path": "b.txt", "line": 999, "new": "x",
+	}, root); r.Error == "" {
+		t.Errorf("越界行号竟然放行：%q", r.Content)
+	}
+}

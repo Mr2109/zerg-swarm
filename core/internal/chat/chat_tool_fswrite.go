@@ -93,7 +93,7 @@ func ChatFsWriteToolDefs() []ChatToolDef {
 				},
 				"old": map[string]any{
 					"type":        "string",
-					"description": "要替换的原文片段（逐字一致 · 含缩进；整件恰命中 1 次，或配 at 只在该行命中 1 次）",
+					"description": "要替换的原文片段（逐字一致 · 含缩进；整件恰命中 1 次，或配 at 只在该行命中 1 次）。**不想背原文就改给 line=<行号> + new**（工具从盘上读第 N 行当 old，逐字含缩进）",
 				},
 				"new": map[string]any{
 					"type":        "string",
@@ -122,7 +122,8 @@ func ChatFsWriteToolDefs() []ChatToolDef {
 				"什么时候用：只改一两段时用它 —— old 逐字照抄（含缩进），恰命中 1 次就地换成 new。",
 			Props: map[string]any{
 				"path": map[string]any{"type": "string", "description": "件路径：仓根相对或允许根内绝对路径；越根一律拒"},
-				"old":  map[string]any{"type": "string", "description": "要替换的原文片段（逐字一致 · 含缩进）"},
+				"old":  map[string]any{"type": "string", "description": "要替换的原文片段（逐字一致 · 含缩进）；不想背原文 ⇒ 省掉它，改给 line + new"},
+				"line": map[string]any{"type": "integer", "description": "可选：第 N 行（从 1 起）。给了就不必给 old —— 工具自己从盘上取那一行当 old"},
 				"new":  map[string]any{"type": "string", "description": "替换成什么（可为空串 = 删掉这段）"},
 			},
 			Required: []string{"path", "old", "new"},
@@ -187,6 +188,12 @@ func ChatFsWriteTool(name string, args map[string]any, workDir string) ChatToolR
 	// 只读门（T7）：守**同一套根**，但不过写闸 —— 读不需要 BuildPlan/Apply。
 	if name == FsReadToolName {
 		return chatFsRead(args, chatFsWriteRoot(workDir))
+	}
+	// ★ T11 实测：模型改一行时凭记忆写 old ⇒ patch_no_match 反复重试（一轮能烧 6 次调用）。
+	// 这里给一条**不需要背原文**的路：给 line=<行号> + new，就从盘上读第 N 行当 old（逐字，含缩进），
+	// 再交给同一套 BuildPlan/Gate/Apply —— 只多一次读文件，省掉模型两三次瞎猜。
+	if name == PatchFileToolName || name == FsPatchToolName {
+		args = chatFsPatchFromLine(args, chatFsWriteRoot(workDir))
 	}
 	op, refuse := chatFsWriteOp(name, args)
 	if refuse != "" {
@@ -303,6 +310,49 @@ func chatFsWriteAt(v any) int {
 		}
 	}
 	return 0
+}
+
+// chatFsPatchFromLine —— `line` 模式：把「第 N 行替换成 new」降级成内核已有的 old+at 形态。
+//
+// 为什么放在这一层而不是内核：内核只认「old 恰命中 1 次」的语义（那是它的正确性来源），
+// 「按行号取原文」是**调用方的便利**，不该污染内核判据。取不到（行号越界/读不到件）就原样返回，
+// 让下游照常报 patch_no_match/arg_missing —— ✗ 不在这里编造 old。
+func chatFsPatchFromLine(args map[string]any, root string) map[string]any {
+	if args == nil {
+		return args
+	}
+	if old, ok := args["old"].(string); ok && strings.TrimSpace(old) != "" {
+		return args // 已给 old ⇒ 走原路，line 只当消歧提示
+	}
+	n := chatFsWriteAt(args["line"])
+	if n <= 0 {
+		return args
+	}
+	raw, ok := args["path"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return args
+	}
+	abs := chatFsExpandTilde(strings.TrimSpace(raw))
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(root, abs)
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		return args
+	}
+	lines := strings.Split(string(data), "\n")
+	if n > len(lines) {
+		return args
+	}
+	out := make(map[string]any, len(args)+2)
+	for k, v := range args {
+		out[k] = v
+	}
+	out["old"] = lines[n-1] // 逐字（含缩进），✗ TrimSpace —— 行尾空格也是内容
+	if _, has := args["at"]; !has {
+		out["at"] = n
+	}
+	return out
 }
 
 // chatFsWriteRoot —— 本次写的根：workDir（调用方显式给的仓根）；空则回落到 statepath 的仓根探测。

@@ -80,7 +80,10 @@ func executeChatToolInner(name string, args map[string]any, workDir string) Chat
 	case ZergCmdToolName:
 		return res(ChatZergCommand(args, workDir))
 	// ── 结构化写（2026-11-08）：参数即结构，直连 internal/write ──
-	case WriteFileToolName, PatchFileToolName:
+	case WriteFileToolName, PatchFileToolName, FsWriteToolName, FsPatchToolName, FsReadToolName:
+		// ★ T11 实验抓到的真缺陷：T7 把 fs_* 加进了 ChatFsWriteToolNames 与 defs（工具面能看见），
+		// 但**执行派发只认两个旧名** ⇒ 模型真心调用时一律「未知工具」= 广告了却打不通。
+		// 名字真源是 ChatFsWriteToolNames，这里必须并列，✗ 再写第二份清单。
 		return ChatFsWriteTool(name, args, workDir)
 	// ── 记忆（乙批 2026-09-10——设计稿 §3.2/§3.3）──
 	case "memory":
