@@ -1,0 +1,104 @@
+package loopcore
+
+import "strings"
+
+// 交付判别 —— **多视角综合**，不靠单一读数下结论。
+//
+// 为什么要有（2026-11-12 实测）：四次施工任务全部 exit_kind=natural、wrote_ever=false、
+// total_write_ok=0，模型二十多轮只读不写就交卷，还编了一句「系统按正文闸收回工具」。
+// 单看任何一个视角都判不出来：
+//
+//	· 只看内核 ⇒ natural（"正常结束"，像是成功）
+//	· 只看行为账 ⇒ early_exit_suspected=true（怀疑，但不构成判决）
+//	· 只看引用闸 ⇒ 2 条无据（可以说成"措辞不严谨"）
+//
+// 三个视角**同时**指向"没落盘还硬交卷"，才判未交付。
+//
+// 视角口径（各自独立取数，互不代替）：
+//
+//	kernel   内核退出原因（natural/max_rounds/round_timeout/wall_clock/…）
+//	behavior 本会话是否**真的写过盘**（wroteEver）+ 写成功次数（writeOK）
+//	claims   收尾正文里**无据**的断言条数（引用闸口径）
+type DeliveryVerdict struct {
+	Verdict  string // delivered / undelivered / partial
+	Reason   string // 机器可读：ok / no_write_no_evidence / interrupted / unsupported_claims
+	Detail   string // 人读一行：三视角读数并列
+	HitViews []string
+}
+
+// DeliveryVerdictOf —— 三视角合判。**任一路缺失就如实说缺，不补零**。
+//
+// 判法（刻意保守：只有"多视角同时指向"才判未交付）：
+//  1. 非自然结束（max_rounds / round_timeout / wall_clock / loopguard_*）⇒ undelivered/interrupted
+//  2. natural + 没写过盘 + 有无据断言 ⇒ undelivered/no_write_no_evidence
+//  3. natural + 没写过盘 + 无无据断言 ⇒ partial（可能本就是只读任务：不判死，但要标）
+//  4. 写过盘 + 有无据断言 ⇒ partial（交了，但有话没证据）
+//  5. 写过盘 + 无无据断言 ⇒ delivered
+func DeliveryVerdictOf(exitKind string, wroteEver bool, writeOK, unsupportedClaims int) DeliveryVerdict {
+	v := DeliveryVerdict{HitViews: []string{"kernel"}}
+	var b strings.Builder
+	b.WriteString("kernel=" + orDash(exitKind))
+	if wroteEver {
+		b.WriteString(" · behavior=写盘过")
+	} else {
+		b.WriteString(" · behavior=零写盘")
+	}
+	if writeOK > 0 {
+		b.WriteString("(成功" + itoa(writeOK) + "次)")
+	}
+	b.WriteString(" · claims=无据" + itoa(unsupportedClaims) + "条")
+	v.Detail = b.String()
+
+	interrupted := exitKind != "" && exitKind != "natural"
+	switch {
+	case interrupted:
+		v.Verdict, v.Reason = "undelivered", "interrupted"
+		v.HitViews = append(v.HitViews, "kernel.exit")
+	case !wroteEver && unsupportedClaims > 0:
+		v.Verdict, v.Reason = "undelivered", "no_write_no_evidence"
+		v.HitViews = append(v.HitViews, "behavior", "claims")
+	case !wroteEver:
+		v.Verdict, v.Reason = "partial", "no_write"
+		v.HitViews = append(v.HitViews, "behavior")
+	case unsupportedClaims > 0:
+		v.Verdict, v.Reason = "partial", "unsupported_claims"
+		v.HitViews = append(v.HitViews, "claims")
+	default:
+		v.Verdict, v.Reason = "delivered", "ok"
+	}
+	return v
+}
+
+// VerdictLine —— 一行式判词（给回执与日志用）。
+func (v DeliveryVerdict) Line() string {
+	return "交付判=" + v.Verdict + "(" + v.Reason + ") · " + v.Detail + " · 依据视角=" + strings.Join(v.HitViews, "+")
+}
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
