@@ -176,8 +176,12 @@ func TestOutputClaims_NoClaimsOrEmptyOutputKeepsBehavior(t *testing.T) {
 			return memberExecOut, "1ms", nil
 		},
 	})
-	if !strings.Contains(res.Content, "（退出原因：max_rounds）") || strings.Contains(res.Content, "命中失败") {
-		t.Fatalf("无引用载体 ⇒ 非自然出口说明形态不得变：%q", res.Content)
+	// ★ 2026-11-12：非自然出口现在**同批带结束原因**（kind · 依据 · 责任面 · 建议）——
+	//   模型不必再从"手没了"推原因。所以这里钉的是「原因在、且仍无引用裁决」。
+	if !strings.Contains(res.Content, "退出原因：max_rounds") ||
+		!strings.Contains(res.Content, "责任面=") ||
+		strings.Contains(res.Content, "命中失败") {
+		t.Fatalf("非自然出口必须带结束原因，且不得引入引用裁决：%q", res.Content)
 	}
 
 	// ③-b 空产出（正文为空、零回执）：不崩、不加料。

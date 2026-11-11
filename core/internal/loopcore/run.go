@@ -980,12 +980,17 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		if round >= lastRound && len(result.ToolCalls) > 0 && !forcedOnce {
 			forcedOnce = true // 与 GAP-12 的补轮共用同一事实位：两者相加最多补一轮
 			res.ExitKind = "max_rounds"
+			// ★ Mr2109 2026-11-12（两路意见后修订）：收尾补轮是**唯一真正"撤工具就终止"的出口**，
+			//   它必须同批把真因交给模型 —— 否则模型只能从"手没了"推原因（实测三次编出"正文闸收回工具"）。
+			res.ExitReason = ExitReasonLine("max_rounds", fmt.Sprintf("round %d/%d · 收尾补轮只许文本", round, lastRound))
 			carry := result.Content // 本轮正文（过程）——补轮空产出时退回它，绝不比补之前更少
 			emit("loop_hint", mustJSON(map[string]any{"kind": "forced_text_only"}))
 			// 提示只加给**这一次请求的副本**，不写进可续跑的会话历史：max_rounds 是可续跑终局，
 			// 真被续跑时「不要再调工具」若留在历史里会毒化下一程（它那时正需要工具）。
 			closing := append([]map[string]any(nil), msgs...)
-			closing = append(closing, map[string]any{"role": "user", "content": ForcedTextOnlyHint})
+			// ★ 同批发：撤工具的理由 + 未完成项要求（模型看得见 ⇒ 不必猜）
+			closing = append(closing, map[string]any{"role": "user", "content": ForcedTextOnlyHint + "\n" + res.ExitReason +
+				"\n【必须】若仍有未完成事项，逐条列出（哪一步、卡在哪）；✗ 解释自己为什么被停 —— 停止原因以上面那行为准。"})
 			final, ferr := d.callInfer(ctx, model, sysPrompt, closing, NoopDelta, nil)
 			if ferr != nil {
 				res.Content = carry // 补轮失败 ⇒ 至少不丢本轮正文（不静默吞掉已有内容）
