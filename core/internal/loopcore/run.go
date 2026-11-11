@@ -374,6 +374,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	noTextStreak := 0
 	noTextNudges := 0 // 已硬收口次数（上限 2：一次收口后仍空转就再来一次，✗ 无限）
 	noToolsNext := false
+	// lastRoundWrote —— 上一轮是否有**成功的写类工具**（进展）。
+	// ★ 2026-11-11：施工类任务常常「读若干轮 → 写」，正文闸只认正文会把这类链误杀
+	//   （实测 E2/E3 两路都在写完前被撤工具）。有进展 ⇒ 该轮不算空转。
+	lastRoundWrote := false
 	truncRetries := 0 // 已补轮次数（上限 2：补轮自己也可能被截断/报错）
 
 	// ★ 坏格式轮痕迹（2026-11-01 · 用户拍板）：模型吐坏格式（判「工具调用格式无效」）那一轮，
@@ -554,13 +558,19 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// 判的是「跑了很久却一句话没交付」，✗ 判「跑了多少轮」（轮次不设上限是有意的）。
 		// 与 final_answer_gate 互补：那道闸只在**终轮**判，空转根本走不到终轮。
 		if hasText := hasMeaningfulText(result.Content); !hasText && len(result.ToolCalls) > 0 {
-			noTextStreak++
+			if lastRoundWrote {
+				// 上一轮真的写出了东西 ⇒ 这是「在干活」，不是空转（✗ 拿正文当唯一进展）。
+				noTextStreak = 0
+			} else {
+				noTextStreak++
+			}
 			if noTextStreak >= NoTextRoundLimit && noTextNudges < maxNoTextNudges {
 				noTextNudges++
+				streak := noTextStreak
 				noTextStreak = 0
 				noToolsNext = true
 				emit("loop_hint", mustJSON(map[string]any{"kind": "no_text_gate", "round": round, "limit": NoTextRoundLimit}))
-				msgs = append(msgs, noTextHintMsg())
+				msgs = append(msgs, noTextHintMsgWithReason(streak))
 				continue
 			}
 		} else if hasText {
@@ -912,6 +922,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		}
 		// GAP-20261105-01：本程写成功累计（口径 = 上面那三条件，一字不改）
 		writesOK += writeOK
+		lastRoundWrote = writeOK > 0
 		// 【压缩·14】预压起点：**本轮所有 amend 都已落进 msgs 之后**再看用量（2026-11-05 挪位）。
 		// 为什么位在这里（原在 compact() 里、即 amend 之前）：预压算的是「撞线那一轮要被摘要的
 		//   那一段」，取位错了连「同一份 msgs」都拿不到 ⇒ 必不中。

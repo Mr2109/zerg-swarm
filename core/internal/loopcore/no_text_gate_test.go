@@ -171,3 +171,55 @@ func TestTruncRetry_SecondChance(t *testing.T) {
 		t.Fatalf("第二次补轮的正文没被采用：%q", res.Content)
 	}
 }
+
+// ⑤ 有进展（写成功）⇒ 不判空转（2026-11-11）。
+//
+// 为什么加这一格：施工类任务天然「读若干轮 → 写」，正文闸只认正文会把这种链
+// 在写完之前掐断（实测 E2/E3 两路都是这么死的）。这里让每两轮有一次写成功，
+// 跑满 30 轮零正文，闸**不许**响。
+func TestNoTextGate_ProgressResetsStreak(t *testing.T) {
+	resp := make([]Response, 0, 32)
+	for i := 0; i < 30; i++ {
+		if i%2 == 0 {
+			resp = append(resp, Response{ToolCalls: []ToolCall{{
+				ID:   fmt.Sprintf("w%d", i),
+				Name: "zerg",
+				Args: map[string]any{"command": fmt.Sprintf("zerg fs write a%d.go", i)},
+			}}})
+			continue
+		}
+		resp = append(resp, noTextTool(i))
+	}
+	resp = append(resp, Response{Content: "结论：写完了"})
+
+	infer, steps := scriptInferSteps(resp)
+	d := Deps{Infer: infer, Exec: okExec, Tools: gateTools()}
+	Run(context.Background(), Config{MaxRounds: 0}, "m", "sys", nil, d)
+
+	for i, st := range *steps {
+		if len(st.tools) == 0 {
+			t.Fatalf("第 %d 发工具被撤了 —— 期间有成功写入，不该判空转", i+1)
+		}
+	}
+}
+
+// ⑥ 撤工具那一发必须**说明原因**（2026-11-11）。
+//
+// 没有这句时，模型只能看到空工具列表，回执写成「本轮没有工具可用」——
+// 父代无法判断是系统收回还是模型找借口（实测 E2a/E3a）。
+func TestNoTextGate_WithdrawExplained(t *testing.T) {
+	resp := make([]Response, 0, NoTextRoundLimit+2)
+	for i := 0; i < NoTextRoundLimit; i++ {
+		resp = append(resp, noTextTool(i))
+	}
+	resp = append(resp, Response{Content: "结论：被中断"})
+
+	infer, steps := scriptInferSteps(resp)
+	d := Deps{Infer: infer, Exec: okExec, Tools: gateTools()}
+	Run(context.Background(), Config{MaxRounds: 0}, "m", "sys", nil, d)
+
+	fired := (*steps)[NoTextRoundLimit]
+	if got := hintsIn(fired.msgs); !strings.Contains(got, "本次工具是被系统收回的") {
+		t.Fatalf("撤工具那一发没写原因，实得注入：%q", got)
+	}
+}

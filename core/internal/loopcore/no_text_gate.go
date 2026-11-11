@@ -20,6 +20,7 @@
 package loopcore
 
 import (
+	"fmt"
 	"unicode"
 )
 
@@ -54,6 +55,20 @@ const NoReasoningHint = "（【系统提示 · 不是用户的新要求】上一
 // noTextHintMsg —— 注入「先交正文」那一发（角色与 ForcedAnswerHint 同口径：user）。
 func noTextHintMsg() map[string]any {
 	return map[string]any{"role": "user", "content": NoTextHint}
+}
+
+// NoTextWithdrawSuffix —— 收回工具时**补一句原因**。
+//
+// 为什么必须写：撤工具是系统动作，模型那一发只看到一个空工具列表，
+// 于是把自己的中断解释成「本轮没有工具可以用」——父代看到的就是一句
+// 查不出归属的话（实测 E2a/E3a 两路都这样交回，看起来像模型在找借口）。
+// 写清原因后，它能如实转述「被正文闸收回」，父代才知道该修系统还是改任务。
+const NoTextWithdrawSuffix = "（**本次工具是被系统收回的**：原因 = 连续 %d 轮只调工具、正文为空，触发了正文闸。" +
+	"若任务尚未完成，请在回答结尾如实写一句「因系统按正文闸收回工具而中断」，✗ 谎称已完成或谎称没有工具。）"
+
+// noTextHintMsgWithReason —— 带原因的正文闸那一发（文字与 noTextHintMsg 同源，只多末尾一句）。
+func noTextHintMsgWithReason(streak int) map[string]any {
+	return map[string]any{"role": "user", "content": NoTextHint + fmt.Sprintf(NoTextWithdrawSuffix, streak)}
 }
 
 // noReasoningHintMsg —— 注入「只交结论」那一发。
