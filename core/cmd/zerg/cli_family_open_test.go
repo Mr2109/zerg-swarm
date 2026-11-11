@@ -153,8 +153,8 @@ func TestFamilyOpenCounts_EggWriteFaceIsOpen(t *testing.T) {
 	//   （透传型 · 零危险档 · 底层同一份 `zerg_egg.go`）⇒ 13 → 15 条 · 已开放 6 → 8。
 	// ★ 2026-11-05（`GAP-20261104-03` 后半）：`egg refresh-roster` 入树（D2 写面 · 缺省干跑 ·
 	//   `--yes` 才改名册）⇒ 17 → 18 条 · 已开放 8 不变 · 危险档 9 → 10。
-	if open != 9 || refused != 0 || danger != 10 {
-		t.Errorf("`egg` 族现算「已开放 %d · 拒执 %d · 危险档 %d」（要 9 / 0 / 10：`ls`+`show`+`info`+`verify`+`sign`+`doctor`+`pack`+`xfer` 已开放 · `run`+`stop`+`pin`+`unpin`+`gc`+`expand`+`release` 危险档；★ 2026-10-12 下架 `retire` ⇒ 5 → 4；★ 2026-10-15 卵族入口 +5 ⇒ 6 → 11；★ 2026-10-15 收口 DEV-2990 `egg sign` 入树 ⇒ 11 → 12 · 已开放 4 → 5；★ 2026-10-18 `egg doctor`（只读体检）入树 ⇒ 12 → 13 · 已开放 5 → 6；★ 2026-10-29 卵族归位 `egg pack`/`egg xfer` 迁入（透传）⇒ 13 → 15 · 已开放 6 → 8；★ 2026-11-05 `egg refresh-roster`（D2 · 干跑缺省）入树 ⇒ 危险档 9 → 10）",
+	if open != 10 || refused != 0 || danger != 10 {
+		t.Errorf("`egg` 族现算「已开放 %d · 拒执 %d · 危险档 %d」（要 10 / 0 / 10：`ls`+`show`+`info`+`verify`+`sign`+`doctor`+`pack`+`xfer` 已开放 · `engine-swap` 也算已开放 · `run`+`stop`+`pin`+`unpin`+`gc`+`expand`+`release` 危险档；★ 2026-10-12 下架 `retire` ⇒ 5 → 4；★ 2026-10-15 卵族入口 +5 ⇒ 6 → 11；★ 2026-10-15 收口 DEV-2990 `egg sign` 入树 ⇒ 11 → 12 · 已开放 4 → 5；★ 2026-10-18 `egg doctor`（只读体检）入树 ⇒ 12 → 13 · 已开放 5 → 6；★ 2026-10-29 卵族归位 `egg pack`/`egg xfer` 迁入（透传）⇒ 13 → 15 · 已开放 6 → 8；★ 2026-11-05 `egg refresh-roster`（D2 · 干跑缺省）入树 ⇒ 危险档 9 → 10）",
 			open, refused, danger)
 	}
 	line := helpFirstLineForTest(t, "egg")
@@ -162,8 +162,8 @@ func TestFamilyOpenCounts_EggWriteFaceIsOpen(t *testing.T) {
 	if m == nil {
 		t.Fatalf("`zerg help egg` 首行形状不认：%q", line)
 	}
-	if m[3] != "9" || m[4] != "0" || m[5] != "10" {
-		t.Errorf("`zerg help egg` 首行报「已开放 %s · 拒执 %s · 危险档 %s」（要 9 / 0 / 10 · 2026-10-18 `egg doctor` 入树 ⇒ 5 → 6；2026-10-29 卵族归位 pack/xfer ⇒ 6 → 8；2026-11-05 `egg refresh-roster` ⇒ 危险档 9 → 10）—— 「报数走唯一真源 `openedForRun`」这一条现读不成立：%q",
+	if m[3] != "10" || m[4] != "0" || m[5] != "10" {
+		t.Errorf("`zerg help egg` 首行报「已开放 %s · 拒执 %s · 危险档 %s」（要 10 / 0 / 10 · 2026-10-18 `egg doctor` 入树 ⇒ 5 → 6；2026-10-29 卵族归位 pack/xfer ⇒ 6 → 8；2026-11-05 `egg refresh-roster` ⇒ 危险档 9 → 10）—— 「报数走唯一真源 `openedForRun`」这一条现读不成立：%q",
 			m[3], m[4], m[5], line)
 	}
 }

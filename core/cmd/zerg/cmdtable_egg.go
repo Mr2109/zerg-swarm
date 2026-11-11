@@ -258,6 +258,16 @@ func cmdtable_egg() []*command {
 			fields:  []string{"egg", "key", "bundle", "argv", "rc", "verdict"},
 			run:     cmdEggSign,
 		},
+		// ---- E4（2026-11-11）：`egg upgrade` —— 把「升引擎」接进命令树 ----
+		// 位置参数两枚（✗ 不新增旗标 ⇒ 门73 旗标名表零改动）；语义全在 zegV2UpgradeEngine。
+		{
+			path:    []string{"egg", "engine-swap"},
+			summary: "换引擎段：只把变了的引擎段追加到尾部，数据区一字不动；有尾块则先抹掉（⇒ 已修改·未签名，补签用 egg sign）",
+			usage:   "zerg egg engine-swap <卵包.egg> <新引擎源目录>",
+			arity:   "any",
+			args:    []string{"卵包 .egg 件（必给）", "新引擎源目录（必给）"},
+			run:     cmdEggUpgrade,
+		},
 		{
 			path:    []string{"egg", "pin"},
 			summary: "钉住卵（别删这个 · 危险 D2 · 本版未开放）",

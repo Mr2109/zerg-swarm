@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 70
 	cmdGroupsFrozenGroups   = 180
-	cmdGroupsFrozenCommands = 377 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 378 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -141,7 +141,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "egg.obs", Family: "egg", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"egg ls", "egg show", "egg logs", "egg info"}},
 	{ID: "egg.run", Family: "egg", Title: "执行与启动", Tier: "D2", Member: []string{"egg land", "egg hatch", "egg run", "egg pack", "egg xfer", "egg expand"}},
 	{ID: "egg.ver", Family: "egg", Title: "校验与体检", Tier: "ro", Member: []string{"egg doctor", "egg verify"}},
-	{ID: "egg.mut", Family: "egg", Title: "变更与维护", Tier: "D3", Member: []string{"egg stop", "egg gc", "egg release", "egg sign", "egg pin", "egg unpin"}},
+	{ID: "egg.mut", Family: "egg", Title: "变更与维护", Tier: "D3", Member: []string{"egg stop", "egg gc", "egg release", "egg engine-swap", "egg sign", "egg pin", "egg unpin"}},
 	{ID: "egg.other", Family: "egg", Title: "名册刷新", Tier: "D2", Member: []string{"egg refresh-roster"}},
 	{ID: "eval.obs", Family: "eval", Title: "查看与列举", Tier: "ro", Member: []string{"eval ls", "eval show"}},
 	{ID: "eval.run", Family: "eval", Title: "执行与启动", Tier: "D2", Member: []string{"eval run"}},

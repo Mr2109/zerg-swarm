@@ -1804,6 +1804,12 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 	}
 	if len(appends) == 0 && len(rep.EnginesDropped) == 0 {
 		rep.Changed = false // 没变化 ⇒ 不动（gen 不增、零字节写）
+		// ★ 不许留空：零写也必须报**真实摘要**。两个空串相比恒等 ⇒ CLI 会印出「一字未动」的假绿。
+		h, herr := zegV2ShaRange(f, zegV2HeaderBytes, slot.FileLen-zegV2HeaderBytes)
+		if herr != nil {
+			return nil, herr
+		}
+		rep.DataSHABefore, rep.DataSHAAfter = h, h
 		return rep, nil
 	}
 	// ★ 证据面①：数据区 [8 KiB, 旧 file_len) 的摘要 —— **头不属于这一区**（头本来就要翻，那正是提交点）。
