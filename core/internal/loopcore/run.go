@@ -472,7 +472,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				emit("loop_hint", `{"kind":"round_timeout"}`)
 			}
 			msgs = append(msgs, map[string]any{"role": "user", "content": "（时间到——请立即把已获得的信息整理成最终回答——不要继续调用工具或推理——直接给出结论——信息不足就说明没找到——绝不编造。）"})
-			result, err = d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil) // 收尾轮不带工具（无增量消费者 ⇒ 显式 Noop，不再传裸 nil —— 见 delta.go）
+			result, err = d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, noToolsSignal()) // 收尾轮不带工具（无增量消费者 ⇒ 显式 Noop，不再传裸 nil —— 见 delta.go）
 		}
 		if err != nil {
 			// 瞬时故障重试（502/500——只在未流出 delta 时——防重复输出）
@@ -596,7 +596,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			if cfg.RoundTimeout > 0 {
 				rctx, cancelRetry = context.WithTimeout(ctx, cfg.RoundTimeout)
 			}
-			if r2, e2 := d.callInfer(rctx, model, sysPrompt, retryMsgs, NoopDelta, nil); e2 == nil && hasMeaningfulText(r2.Content) {
+			if r2, e2 := d.callInfer(rctx, model, sysPrompt, retryMsgs, NoopDelta, noToolsSignal()); e2 == nil && hasMeaningfulText(r2.Content) {
 				res.Reasoning = appendReasoning(res.Reasoning, r2.Reasoning)
 				result = r2
 				deliver(result.Content, result.Finish)
@@ -886,13 +886,14 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					emit("loop_hint", `{"kind":"loopguard_escalate"}`)
 					msgs = append(msgs, map[string]any{"role": "user", "content": guide})
 					// 收尾轮——不带工具让它总结
-					final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil)
+					final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, noToolsSignal())
 					if ferr == nil {
 						deliver(final.Content, final.Finish)
 						res.Reasoning = appendReasoning(res.Reasoning, final.Reasoning)
 						res.Usage.TotalTokens += final.TotalTokens
 					}
 					res.ExitKind = "loopguard_escalate"
+					res.ExitReason = ExitReasonLine("loopguard_escalate", "同工具同参数反复命中指纹守卫 ⇒ 收尾轮已撤工具")
 					// T1.3 观测：本轮确实执行过工具 ⇒ 照常上报（否则这条终局会在行为观测面留一个空档）
 					obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
 					return res
@@ -902,7 +903,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			if emptyArgsStreak >= 3 {
 				emit("loop_hint", `{"kind":"empty_args"}`)
 				msgs = append(msgs, map[string]any{"role": "user", "content": "（连续多次空参数调用。请把到目前为止获得的信息整理成最终回答——信息不足就说明没找到——绝不编造。）"})
-				final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil)
+				final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, noToolsSignal())
 				if ferr == nil {
 					deliver(final.Content, final.Finish)
 					res.Usage.TotalTokens += final.TotalTokens
@@ -1002,7 +1003,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			// ★ 同批发：撤工具的理由 + 未完成项要求（模型看得见 ⇒ 不必猜）
 			closing = append(closing, map[string]any{"role": "user", "content": ForcedTextOnlyHint + "\n" + res.ExitReason +
 				"\n【必须】若仍有未完成事项，逐条列出（哪一步、卡在哪）；✗ 解释自己为什么被停 —— 停止原因以上面那行为准。"})
-			final, ferr := d.callInfer(ctx, model, sysPrompt, closing, NoopDelta, nil)
+			final, ferr := d.callInfer(ctx, model, sysPrompt, closing, NoopDelta, noToolsSignal())
 			if ferr != nil {
 				res.Content = carry // 补轮失败 ⇒ 至少不丢本轮正文（不静默吞掉已有内容）
 				break
@@ -1266,3 +1267,8 @@ func isUpstreamTimeoutErr(err error) bool {
 		strings.Contains(e, "tls handshake timeout") ||
 		strings.Contains(e, "gateway timeout")
 }
+
+// noToolsSignal —— 「本轮不给工具」的**显式信号**。
+// 为什么不是 nil：对话模式的工具面写在系统提示里，nil/空参数与"照常有工具"无差别（两路查证已定案）；
+// api 侧见到本信号才会重建无工具系统提示（真撤），并落 tools_offered{withheld:true}。
+func noToolsSignal() []map[string]any { return []map[string]any{{"__no_tools__": true}} }
