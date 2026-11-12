@@ -445,19 +445,29 @@ func (r *ObsRecord) fillTraceSkeleton() {
 // obsWrite — 追加一行 JSONL（best-effort：失败只记日志，绝不外抛、绝不 panic）
 // ToolsOfferedObs —— 工具面读数块。
 type ToolsOfferedObs struct {
-	Count int `json:"count"` // 本轮真正塞进请求体的工具定义条数
+	Count    int  `json:"count"`              // 本轮真正塞进请求体的工具定义条数
+	Withheld bool `json:"withheld,omitempty"` // true = 本轮被**显式**撤掉工具面（重建了无工具系统提示）
 }
 
 // ObsToolsOffered —— 记录本轮发给模型的工具个数。
 // 为什么要这一格：模型屡次声称「工具被系统收回」，而全仓此前没有「这一发到底给了几个工具」
 // 的可读读数（只有含工具面的哈希指纹 —— 能证"变了"，证不了"几个"）。
 func ObsToolsOffered(session string, round, count int) {
+	obsWriteToolsOffered(session, round, count, false)
+}
+
+// ObsToolsWithheld —— 本轮**真的撤了**工具面（不是"参数为空"那种假撤）。
+func ObsToolsWithheld(session string, round int) {
+	obsWriteToolsOffered(session, round, 0, true)
+}
+
+func obsWriteToolsOffered(session string, round, count int, withheld bool) {
 	if session == "" {
 		return
 	}
 	obsWrite(ObsRecord{
 		Kind: "tools_offered", Session: session, Round: round,
-		ToolsOffered: &ToolsOfferedObs{Count: count},
+		ToolsOffered: &ToolsOfferedObs{Count: count, Withheld: withheld},
 	})
 }
 

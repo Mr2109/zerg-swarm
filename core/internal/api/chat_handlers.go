@@ -1560,7 +1560,20 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		onDelta func(deltaType, text string), toolsParam []map[string]any) (*loopcore.Response, error) {
 		n := atomic.AddInt64(&obsRound, 1)
 		// 执行者视角留档：本轮实际发出的工具个数（与下面的 ObservePromptCheck 同一份 tool 面）
-		// 工具面读数改由 chat_infer 在**请求体装配处**记（那里才知道这一发真给了几个）
+		// ★ 撤工具（2026-11-12）：内核发显式信号 __no_tools__ ⇒ 本轮重建**无工具系统提示**。
+		//   为什么不能只靠 tools 参数为空：对话模式它恒空，nil 置 nil = 空操作（两路查证已定案）。
+		sysForRound, toolsForRound, withheld := sysPrompt, toolsParam, false
+		if len(toolsParam) == 1 {
+			if v, ok := toolsParam[0]["__no_tools__"].(bool); ok && v {
+				sysForRound = chat.BuildTieredSystemPromptNoTools(chatSystemPromptResolved(), model, id)
+				toolsForRound, withheld = nil, true
+			}
+		}
+		if withheld {
+			chat.ObsToolsWithheld(id, int(n))
+		} else {
+			chat.ObsToolsOffered(id, int(n), len(chat.BuildToolsParam()))
+		}
 		// GAP-20261026-02：轮次边界 —— 先发 round 再发请求。客户端据此知道「模型这一轮真的开始了」，
 		// 而不是只能看到 delta（模型在想、一直不出字时屏幕上什么都没有）。
 		prog.nextRound()
@@ -1588,7 +1601,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		// 包一层之后必须保留该保护，否则非流式路径直接空指针 panic（2026-09-16 实测事故）。
 		// 第 ① 层（loopcore.callInfer 归一化）已保证内核不再传裸 nil；这里不依赖它 —— 兜底仍判 nil。
 		wrapped := wrapObsDelta(timer, onDelta)
-		ir, ierr := h.infer.InferStream(chat.WithPinMissing(chat.WithMachine(chat.WithSessionID(ctx, id), pinMachine), onMissing), model, sysPrompt, m, wrapped, toolsParam)
+		ir, ierr := h.infer.InferStream(chat.WithPinMissing(chat.WithMachine(chat.WithSessionID(ctx, id), pinMachine), onMissing), model, sysForRound, m, wrapped, toolsForRound)
 		if ir != nil {
 			// T1.4 批量几何：把上游响应里的 cache_n/prompt_n/cached_tokens/system_fingerprint…
 			// 写进本轮观测（拿不到 ⇒ ir.Geometry 为 nil ⇒ 字段缺席，不写 0）。

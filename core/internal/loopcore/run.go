@@ -450,7 +450,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// 正文闸已判「跑偏」⇒ 这一发**真的不给工具**（d.Tools=nil 是循环里既有的"收尾轮不带工具"口径）。
 		toolsForRound := d.Tools
 		if noToolsNext {
-			toolsForRound = nil
+			// ★ 2026-11-12（两路查证后）：nil 在对话模式**无差别**（d.Tools 本就 nil、工具在系统提示面）
+			//   ⇒ 撤工具改成**显式信号**，由调用方（api 层）据此重建本轮系统提示（去掉【工具面】段）。
+			toolsForRound = []map[string]any{{"__no_tools__": true}}
 			noToolsNext = false // 只禁这一发
 		}
 		result, err := d.callInfer(roundCtx, model, sysPrompt, reqMsgs, sink, toolsForRound)
