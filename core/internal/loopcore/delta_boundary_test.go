@@ -29,7 +29,10 @@ func scriptedDelta(calls *[]deltaCall, events *[]string, script []Response, errs
 		onDelta func(deltaType, text string), tools []map[string]any) (*Response, error) {
 		idx := i
 		i++
-		rec := deltaCall{idx: idx, toolsNil: tools == nil, deltaNil: onDelta == nil}
+		// 契约（2026-11-12 更新）：收尾轮 = **不带工具** —— nil 与显式撤工具信号同义。
+		// 为什么要把信号也算作收尾：对话模式的工具面写在系统提示里，nil 撤不掉（两路查证已定案）。
+		nilOrWithheld := tools == nil || (len(tools) == 1 && tools[0]["__no_tools__"] == true)
+		rec := deltaCall{idx: idx, toolsNil: nilOrWithheld, deltaNil: onDelta == nil}
 		if onDelta != nil {
 			before := len(*events)
 			onDelta("output", "chunk-"+strconv.Itoa(idx))

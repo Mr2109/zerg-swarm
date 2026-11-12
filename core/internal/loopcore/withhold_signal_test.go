@@ -42,12 +42,7 @@ func TestNoProgressFinalRoundSendsWithholdSignal(t *testing.T) {
 	last := seen[len(seen)-1]
 	// 实测刻画：loopguard_escalate 的收尾那一发**工具面为空**（[]，不是 nil）。
 	// ⚠ 待定缺口：这条路径也没发撤工具信号 —— 对话模式下"空"同样撤不掉（工具在提示面）。
-	if res.ExitKind == "loopguard_escalate" {
-		if len(last) != 0 {
-			t.Fatalf("loopguard 收尾发应为空工具面，实得 %v", last)
-		}
-		return
-	}
+	// 2026-11-12：loopguard 收尾发也发撤工具信号（与 no_progress 对齐）
 	if len(last) != 1 {
 		t.Fatalf("收尾那一发必须**只带一件**：显式撤工具信号，实得 %d 件：%v", len(last), last)
 	}

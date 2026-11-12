@@ -885,14 +885,17 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				if upgrade {
 					emit("loop_hint", `{"kind":"loopguard_escalate"}`)
 					msgs = append(msgs, map[string]any{"role": "user", "content": guide})
-					// 收尾轮——不带工具让它总结
-					final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil)
+					// 收尾轮——不带工具让它总结。
+					// ★ 2026-11-12：原来传 nil，但对话模式 nil 与"有工具"无差别（工具在提示面）
+					//   ⇒ 改传显式信号，api 侧据此重建无工具提示（真撤）。
+					final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, []map[string]any{{"__no_tools__": true}})
 					if ferr == nil {
 						deliver(final.Content, final.Finish)
 						res.Reasoning = appendReasoning(res.Reasoning, final.Reasoning)
 						res.Usage.TotalTokens += final.TotalTokens
 					}
 					res.ExitKind = "loopguard_escalate"
+					res.ExitReason = ExitReasonLine("loopguard_escalate", "同工具同参数反复命中指纹守卫 ⇒ 收尾轮已撤工具")
 					// T1.3 观测：本轮确实执行过工具 ⇒ 照常上报（否则这条终局会在行为观测面留一个空档）
 					obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
 					return res
