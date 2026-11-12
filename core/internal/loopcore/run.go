@@ -949,13 +949,15 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		if stalled {
 			emit("loop_hint", mustJSON(map[string]any{"kind": "no_progress", "idle_rounds": idleRounds}))
 			msgs = append(msgs, map[string]any{"role": "user", "content": NoProgressHint})
-			final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, nil)
+			// ★ 2026-11-12：原来传 nil（"不给工具"）在对话模式**无差别**（工具在系统提示面）⇒ 改传显式信号
+			final, ferr := d.callInfer(ctx, model, sysPrompt, msgs, NoopDelta, []map[string]any{{"__no_tools__": true}})
 			if ferr == nil {
 				deliver(final.Content, final.Finish)
 				res.Reasoning = appendReasoning(res.Reasoning, final.Reasoning)
 				res.Usage.TotalTokens += final.TotalTokens
 			}
 			res.ExitKind = "no_progress"
+			res.ExitReason = ExitReasonLine("no_progress", fmt.Sprintf("连续 %d 轮无新事实 · 收尾轮已撤工具", idleRounds))
 			// T1.3 观测：本轮执行过工具 ⇒ 照常上报（与其它提前收尾同一口径）
 			obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
 			return res
