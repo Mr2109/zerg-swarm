@@ -934,6 +934,18 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	inferAdapter := func(ctx context.Context, model, sysP string, m []map[string]any,
 		onDelta func(deltaType, text string), toolsParam []map[string]any) (*loopcore.Response, error) {
 		n := int(atomic.AddInt64(&obsRoundNS, 1))
+		// ★ 2026-11-12：本条（chat send 走的就是它）同样要能**真撤工具**：
+		//   内核发 [{__no_tools__:true}] ⇒ 本轮改用无工具系统提示（工具面在提示里，nil 撤不掉）。
+		if len(toolsParam) == 1 {
+			if v, ok := toolsParam[0]["__no_tools__"].(bool); ok && v {
+				sysP = chat.BuildTieredSystemPromptNoTools(chatSystemPromptResolved(), model, id)
+				chat.ObsToolsWithheld(id, n)
+			} else {
+				chat.ObsToolsOffered(id, n, len(chat.BuildToolsParam()))
+			}
+		} else {
+			chat.ObsToolsOffered(id, n, len(chat.BuildToolsParam()))
+		}
 		// T3.2/T3.3/T3.5（v2.5.10 批次三）：在**本次实际发给模型的提示**上落账 ——
 		// 约束保留率（constraint_check / 缺失时 constraint_missing_alert）+ 分段落账（四段 sha256/tokens
 		// + rendered_prefix_hash/template_hash）+ 时钟与种子（clock_iso/request_seed）+ 纯净度守卫。
