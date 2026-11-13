@@ -3702,6 +3702,11 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "#%s · 别名 %s · msg %s%s\n", sid, name, orDash(turn.MessageID),
 		map[bool]string{true: " · 本轮新建会话", false: ""}[created])
+	// 用本函数已有的 resumeWant（inv.resume），✗ 再读一次 --resume：
+	// 该读法会被门73「布尔反读面」算到共享函数所属的 `chat ask` 头上（usage 未列「--resume」）。
+	if autoResumeEligible(rc, inv.resume) {
+		fmt.Fprintf(stderr, "【自动续跑】撞墙钟(rc=11) ⇒ 可带续跑旗标重发一次（本片只提示，不自动重发）\n")
+	}
 	return rc
 }
 
@@ -3919,3 +3924,6 @@ func chatJoinNonEmpty(xs []string, sep string) string {
 	}
 	return strings.Join(out, sep)
 }
+
+// autoResumeEligible —— 撞墙钟(=exitTimeout 11) 且本次没带 --resume ⇒ 可自动续跑一次。
+func autoResumeEligible(rc int, hasResume bool) bool { return rc == exitTimeout && !hasResume }
