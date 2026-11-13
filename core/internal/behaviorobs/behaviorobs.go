@@ -42,7 +42,13 @@ import (
 //   - 因此 wrote_ever=false 是「写」的**下界**信号 ⇒ 结论只能叫「**怀疑**早退」（suspected），
 //     不是定论：命中只说明"没有任何一次被我们认得的写"，仍要人/上层看证据（git diff、产物时间戳）。
 var writeTools = map[string]bool{
-	"write":        true, // 写文件
+	"write": true, // 写文件
+	// ★ 2026-11-13：对话侧实际在用的写工具名是这四个（chat_tool_fswrite.go:37-44），
+	//   旧白名单一个都没有 ⇒ 实测写了 498 B 仍报「零写盘」，交付判因此误判。
+	"write_file":   true,
+	"patch_file":   true,
+	"fs_write":     true,
+	"fs_patch":     true,
 	"edit":         true, // 编辑/替换
 	"apply_patch":  true, // 打补丁
 	"copy_file":    true, // 复制（产出新文件）
