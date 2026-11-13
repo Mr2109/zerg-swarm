@@ -965,7 +965,16 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	resumeSid := sid
 	chatResumeBegin(resumeSid, checkpointTask)
 	defer chatResumeFinish()
-	wallclockSetTimeoutHook(func(d time.Duration) []string { return chatResumeOnTimeout(d) })
+	wallclockSetTimeoutHook(func(d time.Duration) []string {
+		lines := chatResumeOnTimeout(d)
+		if !inv.resume {
+			fmt.Fprint(stderr, resumeBanner(exitTimeout, sid))
+			c := exec.Command(os.Args[0], resumeArgsOnce(sid, "1800s")...)
+			c.Stdout, c.Stderr = stdout, stderr
+			c.Start() // ★ 只 Start 不 Wait：进程随时会被收走
+		}
+		return lines
+	})
 	defer wallclockSetTimeoutHook(nil)
 	// ★ GAP-20261026-01：续话档的钉机校验 —— 模型取自**会话记录**（与 `chat model` 读面同一份真值）。
 	// ✗ 不在壳里凭猜：读不到会话 ⇒ 由 `chatReadSessionNF` 照既有退码表收（8/2）。
@@ -3702,20 +3711,7 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stderr, "#%s · 别名 %s · msg %s%s\n", sid, name, orDash(turn.MessageID),
 		map[bool]string{true: " · 本轮新建会话", false: ""}[created])
-	// 用本函数已有的 resumeWant（inv.resume），✗ 再读一次 --resume：
-	// 该读法会被门73「布尔反读面」算到共享函数所属的 `chat ask` 头上（usage 未列「--resume」）。
-	if b := resumeBanner(rc, sid); b != "" {
-		fmt.Fprint(stderr, b)
-		c := exec.Command(os.Args[0], resumeArgsOnce(sid, "1800s")...)
-		c.Stdout, c.Stderr = stdout, stderr
-		if err := c.Run(); err != nil {
-			if ee, ok := err.(*exec.ExitError); ok {
-				rc = ee.ExitCode()
-			}
-		} else {
-			rc = 0
-		}
-	}
+
 	return rc
 }
 
