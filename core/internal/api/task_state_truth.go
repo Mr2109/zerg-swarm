@@ -65,17 +65,32 @@ func ledgerStatusByID() map[string]string {
 		return nil
 	}
 	out := map[string]string{}
+	// queue/running/waiting 是数组（[]any）；history 是对象（map[id]…）。两种形态都收：
+	// 数组逐元素取 id/status；对象逐取值取 id/status（值可能是 map[string]any 或 *Task）。
 	for _, part := range []string{"queue", "running", "waiting", "history"} {
-		list, _ := raw[part].([]any)
-		for _, it := range list {
-			o, _ := it.(map[string]any)
-			if o == nil {
-				continue
+		switch v := raw[part].(type) {
+		case []any:
+			for _, it := range v {
+				if o, _ := it.(map[string]any); o != nil {
+					if id, _ := o["id"].(string); id != "" {
+						if st, _ := o["status"].(string); st != "" {
+							out[id] = st
+						}
+					}
+				}
 			}
-			id, _ := o["id"].(string)
-			st, _ := o["status"].(string)
-			if id != "" && st != "" {
-				out[id] = st
+		case map[string]any:
+			for id, it := range v {
+				switch t := it.(type) {
+				case *Task:
+					if st := t.Status; st != "" {
+						out[id] = st
+					}
+				case map[string]any:
+					if st, _ := t["status"].(string); st != "" {
+						out[id] = st
+					}
+				}
 			}
 		}
 	}

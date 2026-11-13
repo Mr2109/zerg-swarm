@@ -153,3 +153,31 @@ func TestAnnotateTaskStateTruth(t *testing.T) {
 		t.Errorf("t3 无台账无产物，不该报矛盾（conflict=%v artifact=%v）", tasks[2].StatusConflict, tasks[2].ArtifactPresent)
 	}
 }
+
+// TestLedgerStatusReadsHistoryObject —— history 写成对象（map[id]*Task）而非数组时，
+// ledgerStatusByID 仍能把每条 id→status 读出来（缺口：旧实现 raw[part].([]any) 漏掉对象形态）。
+func TestLedgerStatusReadsHistoryObject(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", stateDir)
+
+	// 台账：history 写成 map[id]{status} 对象（与 tasks_persist.go 的 History map[string]*Task 同形）。
+	ledger := map[string]any{
+		"queue":   []any{},
+		"running": []any{},
+		"waiting": []any{},
+		"history": map[string]any{
+			"a1": map[string]any{"status": "done"},
+			"a2": map[string]any{"status": "failed"},
+		},
+	}
+	raw, _ := json.Marshal(ledger)
+	if err := os.WriteFile(filepath.Join(stateDir, "zerg-tasks.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := ledgerStatusByID()
+	for id, want := range map[string]string{"a1": "done", "a2": "failed"} {
+		if got[id] != want {
+			t.Errorf("ledgerStatusByID(%q)=%q，want %q（history 对象必须逐条读出）", id, got[id], want)
+		}
+	}
+}
