@@ -181,3 +181,43 @@ func TestLedgerStatusReadsHistoryObject(t *testing.T) {
 		}
 	}
 }
+
+// TestLedgerStatusNilWhenFileMissing —— 台账文件不存在 ⇒ ledgerStatusByID() 返回 nil（读不到 ⇒ nil，调用方照旧只出内存态）。
+func TestLedgerStatusNilWhenFileMissing(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", stateDir)
+
+	got := ledgerStatusByID()
+	if got != nil {
+		t.Errorf("台账文件不存在应返回 nil，实得 %q", got)
+	}
+}
+
+// TestLedgerStatusReadsArrayParts —— queue 写成数组、history 写成对象，两种形态都能取到 status。
+func TestLedgerStatusReadsArrayParts(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", stateDir)
+
+	ledger := map[string]any{
+		"queue": []any{
+			map[string]any{"id": "q1", "status": "queued"},
+			map[string]any{"id": "q2", "status": "queued"},
+		},
+		"running": []any{},
+		"waiting": []any{},
+		"history": map[string]any{
+			"h1": map[string]any{"status": "done"},
+			"h2": map[string]any{"status": "failed"},
+		},
+	}
+	raw, _ := json.Marshal(ledger)
+	if err := os.WriteFile(filepath.Join(stateDir, "zerg-tasks.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := ledgerStatusByID()
+	for id, want := range map[string]string{"q1": "queued", "q2": "queued", "h1": "done", "h2": "failed"} {
+		if got[id] != want {
+			t.Errorf("ledgerStatusByID(%q)=%q，want %q", id, got[id], want)
+		}
+	}
+}
