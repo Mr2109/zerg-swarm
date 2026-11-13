@@ -2,6 +2,7 @@ package loopcore
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -59,5 +60,33 @@ func TestNoProgressFinalRoundSendsWithholdSignal(t *testing.T) {
 	}
 	if res.ExitReason == "" {
 		t.Fatalf("收尾必须交代真因（否则模型只能猜）")
+	}
+}
+
+// 收尾轮 ExitReason 必带 no_progress 并交代「已撤工具」—— 模型得知道为什么最后一发没工具。
+func TestNoProgressExitReasonAnnouncesWithhold(t *testing.T) {
+	const rounds = 40
+	script := make([]Response, rounds)
+	for i := 0; i < rounds; i++ {
+		script[i] = toolRound("c1", "read", "path", "same.txt")
+	}
+	base := scriptedInfer(script, nil)
+	infer := func(ctx context.Context, model, sysPrompt string, msgs []map[string]any,
+		onDelta func(deltaType, text string), tools []map[string]any) (*Response, error) {
+		return base(ctx, model, sysPrompt, msgs, onDelta, tools)
+	}
+	exec := func(ctx context.Context, name string, args map[string]any) (string, string, error) {
+		return "ok", "1ms", nil
+	}
+	res := Run(context.Background(), Config{MaxRounds: 0}, "m1", "sys", nil,
+		Deps{Infer: infer, Exec: exec, Session: "sess-rr"})
+	if res.ExitKind != "no_progress" && res.ExitKind != "loopguard_escalate" {
+		t.Fatalf("期望 no_progress/loopguard 收尾，实得 %q", res.ExitKind)
+	}
+	if !strings.Contains(res.ExitReason, "收尾轮已撤工具") {
+		t.Fatalf("ExitReason 须交代收尾轮已撤工具，实得 %q", res.ExitReason)
+	}
+	if !strings.Contains(res.ExitReason, "no_progress") && !strings.Contains(res.ExitReason, "指纹守卫") {
+		t.Fatalf("ExitReason 须交代判据（no_progress 或 loopguard），实得 %q", res.ExitReason)
 	}
 }
