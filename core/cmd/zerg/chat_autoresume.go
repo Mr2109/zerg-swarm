@@ -23,8 +23,11 @@ func resumeArgsOnce(sid string, timeout string) []string {
 //
 // rc==exitTimeout 时返回一行【自动续跑】…（含会话 id），否则返回空串。
 func resumeBanner(rc int, sid string) string {
-	if rc != exitTimeout {
+	if !autoResumeEligible(rc, false) {
 		return ""
 	}
 	return fmt.Sprintf("【自动续跑】会话 %s 撞墙钟超时结束（exit %d）—— 自动续跑一次\n", sid, rc)
 }
+
+// autoResumeEligible —— 撞墙钟(=exitTimeout 11) 且本次没带 --resume ⇒ 可自动续跑一次。
+func autoResumeEligible(rc int, hasResume bool) bool { return rc == exitTimeout && !hasResume }

@@ -3929,6 +3929,3 @@ func chatJoinNonEmpty(xs []string, sep string) string {
 	}
 	return strings.Join(out, sep)
 }
-
-// autoResumeEligible —— 撞墙钟(=exitTimeout 11) 且本次没带 --resume ⇒ 可自动续跑一次。
-func autoResumeEligible(rc int, hasResume bool) bool { return rc == exitTimeout && !hasResume }
