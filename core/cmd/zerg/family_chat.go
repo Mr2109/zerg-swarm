@@ -1267,7 +1267,7 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 		// ★ 交付判（多视角合判）：内核退出原因 × 写盘行为 × 无据断言
 		//   不打印就只能靠人看正文 —— 几次假回执正是这样混过去的。
 		if dl := strings.TrimSpace(cell(o["delivery_line"])); dl != "" {
-			fmt.Fprintln(stdout, "【交付判】"+dl)
+			fmt.Fprint(stdout, verdictBanner(dl))
 		}
 		// P95 会话自动换血：服务端本轮已把会话换到新 id（缺席 = 没换）。
 		if v := strings.TrimSpace(cell(o["rotated_to"])); v != "" {
