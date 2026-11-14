@@ -661,7 +661,9 @@ type chatTurn struct {
 	Tools     []string
 	// Rounds —— 服务端 `round` 事件数（★ 只给续跑检查点记账用：撞墙钟那一刻「已经跑了几轮」）。
 	// ✗ 不参与任何既有输出/JSON 字段（`--progress` 的行仍由 `prog` 自己打）。
-	Rounds         int
+	Rounds int
+	// StartedAt —— 本趟开始时刻（只给【耗时】行用；✗ 进任何输出字段）
+	StartedAt      time.Time
 	SteerUndrained []string
 	InputTokens    string
 	OutputTokens   string
@@ -1188,7 +1190,7 @@ func chatReadSSE(r io.Reader, streaming, markdown bool, stdout, stderr io.Writer
 //
 //	`prog == nil` ⇒ 与 `chatReadSSE` 完全同一条路（✗ 不另开第二条读法）。
 func chatReadSSEProg(r io.Reader, streaming, markdown bool, stdout, stderr io.Writer, prog *chatProgressSink) (*chatTurn, error) {
-	turn := &chatTurn{prog: prog}
+	turn := &chatTurn{prog: prog, StartedAt: time.Now()}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	evName := ""
@@ -1268,6 +1270,17 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 		//   不打印就只能靠人看正文 —— 几次假回执正是这样混过去的。
 		if dl := strings.TrimSpace(cell(o["delivery_line"])); dl != "" {
 			fmt.Fprint(stdout, verdictBanner(dl))
+		}
+		// 【耗时】本趟多少秒、跑了几轮 —— 用来判断墙钟是否吃紧（父代 2026-11-14 补，原片 R1 超时未收尾）。
+		// ★ 走 stderr：stdout 被多处用例钉死（流式须与 delta 逐字相同、正文不许被动）——
+		//   元信息一律不进 stdout。
+		// ★ 只在开了进度面时打：进度关档用例要求 stderr 一字不写（TestChatProgressOffIsByteIdentical）。
+		if turn.prog != nil {
+			if n, ok := o["rounds"].(float64); ok {
+				fmt.Fprint(stderr, elapsedBanner(time.Since(turn.StartedAt), int(n)))
+			} else {
+				fmt.Fprint(stderr, elapsedBanner(time.Since(turn.StartedAt), 0))
+			}
 		}
 		// P95 会话自动换血：服务端本轮已把会话换到新 id（缺席 = 没换）。
 		if v := strings.TrimSpace(cell(o["rotated_to"])); v != "" {
