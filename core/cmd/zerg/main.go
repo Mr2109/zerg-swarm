@@ -2333,7 +2333,7 @@ func valueFlagName(a string) string {
 		"--format", "--file", "--anchor-file", "--new-file", "--out", "--anchor-text", "--new-text",
 		"--where", "--offset", "--max-lines",
 		// flow 族（T5）：追加的输入件与追加缘由。
-		"--step-file", "--note":
+		"--step-file", "--note", "--neg-file", "--neg-find", "--neg-replace":
 		return a
 	}
 	// 自开发面旗标（批 E · T-57 起）：一族共用一张名字表 —— 值照收，语义在各自命令里判。
@@ -2625,7 +2625,7 @@ func valueFlagName(a string) string {
 	}
 	// 测试作用域旗标（缺口面 P0-3 · 2026-09-21）：`dev test` 只跑相关那几个测的两枚旗标。
 	switch a {
-	case "--pkg", "--run":
+	case "--pkg", "--run", "--neg-file", "--neg-find", "--neg-replace":
 		return a
 	}
 	// 门禁解释/标定旗标（缺口面 P0-5/P0-8 · 2026-09-21）：矩阵导出落点与重复趟数。

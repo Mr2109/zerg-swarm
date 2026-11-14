@@ -887,6 +887,15 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 	if v := strings.TrimSpace(inv.flagVal("--run")); v != "" {
 		runPattern = v
 	}
+	if v := strings.TrimSpace(inv.flagVal("--neg-file")); v != "" {
+		os.Setenv("ZERG_NEG_FILE", v)
+	}
+	if v := strings.TrimSpace(inv.flagVal("--neg-find")); v != "" {
+		os.Setenv("ZERG_NEG_FIND", v)
+	}
+	if v := strings.TrimSpace(inv.flagVal("--neg-replace")); v != "" {
+		os.Setenv("ZERG_NEG_REPLACE", v)
+	}
 	if mode == "" {
 		switch {
 		case inv.hasFlag("--vet"):
