@@ -4,10 +4,10 @@ import "testing"
 
 func TestAutoResumeEligible(t *testing.T) {
 	cases := []struct {
-		rc          int
-		hasResume   bool
-		want        bool
-		desc        string
+		rc        int
+		hasResume bool
+		want      bool
+		desc      string
 	}{
 		{rc: 11, hasResume: false, want: true, desc: "撞墙钟且没带 --resume ⇒ 可续跑"},
 		{rc: 11, hasResume: true, want: false, desc: "撞墙钟但已带 --resume ⇒ 不再续跑"},
@@ -20,4 +20,3 @@ func TestAutoResumeEligible(t *testing.T) {
 		}
 	}
 }
-
