@@ -2175,13 +2175,18 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 		return listCmd(inv, stdout, stderr, []string{"id", "outcome", "done", "already_done", "anchor", "status"}, []map[string]string{row})
 	}
 
-	// ⑪ 唯一写者闸：主控在跑 ⇒ 拒执（不写它看不见的第二份真相）。
+	// ⑪ 唯一写者闸：主控在跑 ⇒ 拒执…
 	if taskDoneCoreLive() {
-		inv.setErr("blocked", "core_running", "主控在跑：账的唯一写者是主控，命令面不写第二份真相")
-		fmt.Fprintf(stderr, "%s: 主控在跑（%s 可连）⇒ **盘上一字节未改**（退 8 · core_running · §2.6 唯一写者）\n", progName, statepath.CoreBaseURL())
-		fmt.Fprintf(stderr, "  两条路：① 停主控 → 重跑本命令 → 再起主控（它从盘恢复就能看见 done）\n")
-		fmt.Fprintf(stderr, "          ② 等 `POST /api/tasks/{id}/done` 路由接上（本单禁动 zerg-core/main.go）\n")
-		return exitBlocked
+		evLine := fmt.Sprintf("cmd=%s · rc=%d · reading=%s", ev.After.Cmd, ev.After.RC, ev.After.Reading)
+		if ok, code, resp, err := settleTaskDoneViaCore(id, evLine); ok {
+			fmt.Fprintf(stdout, "%s: 已由主控结算 ← POST /api/tasks/%s/done\n%s\n", progName, id, strings.TrimSpace(resp))
+			return exitOK
+		} else {
+			inv.setErr("blocked", "core_running", fmt.Sprintf("主控在跑且 HTTP 结算失败（http=%d err=%v）：账的唯一写者是主控", code, err))
+			fmt.Fprintf(stderr, "%s: 主控在跑（%s 可连）⇒ **盘上一字节未改**（退 8 · core_running）\n", progName, statepath.CoreBaseURL())
+			fmt.Fprintf(stderr, "  HTTP 读数：code=%d err=%v resp=%s\n", code, err, strings.TrimSpace(resp))
+			return exitBlocked
+		}
 	}
 
 	// ⑫ 落账：改态 + 迁移 + **只加** done_evidence（不碰 closed_*）+ 一次整体落盘。
