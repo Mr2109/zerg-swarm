@@ -22,4 +22,3 @@ func negCtlApplyReplace(src, find, replace string) (string, error) {
 	}
 	return strings.Replace(src, find, replace, 1), nil
 }
-

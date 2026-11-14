@@ -842,7 +842,12 @@ func devDiffFileKnown(root, rel string) bool {
 //	   当前目录 ⇒ 工作树被污染（脏件会进提交、进门）。非 `...` 形态一律 `-o /dev/null`。
 //	③ **TMPDIR 指到不可用目录**（lane / env 残留）时 `go` 在 `creating work dir` 一步就失败 ⇒ 那是
 //	   **环境坏**、不是代码坏；本命令回落到系统临时根并出声，✗ 不让它冒充「编译不过」。
+//
+// lastNegCtlErr —— 负控环境变量有错时的原文（✗ 静默：由 cmdDevRun 打到 stderr）。
+var lastNegCtlErr string
+
 func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
+	lastNegCtlErr = ""
 	var mode, pkg string
 	var runPattern string
 	for i := 0; i < len(inv.args); i++ {
@@ -912,6 +917,9 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 		return exitBlocked
 	}
 
+	if lastNegCtlErr != "" {
+		fmt.Fprintf(stderr, "负控：%s\n", lastNegCtlErr)
+	}
 	env, tmpNote := devRunEnv()
 	if tmpNote != "" {
 		fmt.Fprintf(stderr, "%s: %s\n", progName, tmpNote)
@@ -1100,6 +1108,11 @@ func devRunGoArgs(mode, pkg, runPattern string) []string {
 		return append(args, pkg)
 	}
 	args := []string{"test", "-mod=mod", "-json"}
+	if ov, ovErr := negCtlOverlayArgs(); ovErr != nil {
+		lastNegCtlErr = ovErr.Error()
+	} else if len(ov) > 0 {
+		args = append(args, ov...)
+	}
 	if runPattern != "" {
 		args = append(args, "-run", runPattern)
 	}
