@@ -158,6 +158,8 @@ func main() {
 
 	// v2.5.7 对话模块（C1 存储 + C2 推理——借鉴 Hermes——Mr2109——顶部导航第一板块）
 	chatStore, chatErr := chat.OpenChatStore()
+	// T3e：对话推理器在 if 块内构造，但调度器注入在块外 ⇒ 用外层变量接住（nil = 无对话模块）
+	var chatInfer *chat.ChatInfer
 	// 乙批（2026-09-10）：把对话库注入记忆工具接线（session_search 用）
 	if chatErr == nil && chatStore != nil {
 		chat.SetWireStore(chatStore)
@@ -167,7 +169,7 @@ func main() {
 	} else {
 		chatLifecycle := chat.NewLifecycle(chatStore)
 		chatLifecycle.Start() // 90 天硬删定时（启动扫 + 每天 3 点）
-		chatInfer := chat.NewChatInfer(statepath.GatewayBaseURL(), cfg.Auth.Token)
+		chatInfer = chat.NewChatInfer(statepath.GatewayBaseURL(), cfg.Auth.Token)
 		chatHandlers := api.NewChatHandlers(chatStore, chatInfer)
 		chatHandlers.RegisterChatRoutes(r)
 		handlers.ChatStore = chatStore // v2.5.7 对话→任务: 总调度器 handler 可查来源对话内容（派任务带上下文）
@@ -357,6 +359,10 @@ func main() {
 	handlers.Scheduler = masterSched
 	// v2.5.5 T3: 注入对话库（建会话用）——与 chatStore 同源，避免 runChatTask 另开库
 	masterSched.SetChatStore(chatStore)
+	// v2.5.x T3e: 注入推理端（runChatTask 执行对话执行体用；nil 时置 failed）
+	if chatInfer != nil {
+		masterSched.SetChatInfer(chat.InferAdapter(chatInfer))
+	}
 
 	// v2.5.10 接线: 链路桥（internal/bridge）—— 进程级唯一实例，与调度器同寿命。
 	// 病灶: 包落了 16 用例全绿却**无生产调用点** = 死码（store 只推 LastSeen，没有任何

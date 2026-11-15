@@ -8,11 +8,13 @@ package api
 
 import (
 	"container/heap"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/Mr2109/zerg-swarm/core/internal/bridge"
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+	"github.com/Mr2109/zerg-swarm/core/internal/loopcore"
 	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"log"
@@ -294,6 +296,8 @@ type MasterScheduler struct {
 	// v2.5.x T6a: 会话并发控制 —— 零值按 2 处理（见 chatSlotFree）。
 	chatInflight      int
 	chatMaxConcurrent int
+	// v2.5.x T3e: 推理端（对话执行体的 Infer）。main 装配时经 SetChatInfer 注入一次；nil ⇒ runChatTask 直接置 failed。
+	chatInfer loopcore.Infer
 }
 
 // StoreReader 快照读取接口（注入——解耦——测试可 mock）
@@ -410,6 +414,13 @@ func (s *MasterScheduler) AttachBridge(b *bridge.Bridge) {
 func (s *MasterScheduler) SetChatStore(store *chat.ChatStore) {
 	s.mu.Lock()
 	s.chatStore = store
+	s.mu.Unlock()
+}
+
+// SetChatInfer 注入推理端（main 装配时调一次；nil ⇒ runChatTask 直接置 failed）。
+func (s *MasterScheduler) SetChatInfer(inf loopcore.Infer) {
+	s.mu.Lock()
+	s.chatInfer = inf
 	s.mu.Unlock()
 }
 
@@ -680,7 +691,7 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		}
 		// v2.5.x T6b: 会话槽位闸门——选到会话任务但槽位满则跳过（防饿死：continue 而非 return），
 		// 留待下一轮再判；计数由 runChatTask 的 defer chatInflight-- 负责回收。
-		if task.SessionID != "" && !s.chatSlotFree() {
+		if !s.chatTaskAdmissible(task) {
 			continue
 		}
 		// P1 优先权：把这次派发记入容量账（保留位的两本债靠它）。
@@ -785,6 +796,14 @@ func (s *MasterScheduler) chatSlotFree() bool {
 		maxConc = 2
 	}
 	return s.chatInflight < maxConc
+}
+
+// chatTaskAdmissible 报告某条任务这一轮能否被派发（会话任务还要有槽位）。
+func (s *MasterScheduler) chatTaskAdmissible(t *Task) bool {
+	if t.SessionID == "" {
+		return true
+	}
+	return s.chatSlotFree()
 }
 
 // decrementChatInflightLocked 回收一个会话槽位计数（runChatTask 的 defer 调它）。
@@ -2280,6 +2299,19 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	}
 	// ③ 会话是执行体——置 running（派发已标 running，此处确保态为 running 并落盘）。
 	task.applyStatus(StatusRunning, time.Now())
-	// 复用现有 saveTasksLocked 通路落盘（别自造持久化）。
+	inf := s.chatInfer
+	if inf == nil {
+		task.applyStatus("failed", time.Now())
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		return
+	}
+	msgs := []map[string]any{{"role": "user", "content": task.Description}}
+	cfg := loopcore.Config{MaxRounds: 10, WallClock: 600 * time.Second, RoundTimeout: 120 * time.Second}
+	kres := loopcore.Run(context.Background(), cfg, task.Model, "你是虫族执行体，完成给定任务。", msgs, loopcore.Deps{Infer: inf})
+	st, err := chatExitToTaskStatus(string(kres.ExitKind), kres.DeliveryVerdict == "delivered", false)
+	if err != nil {
+		st = "failed"
+	}
+	task.applyStatus(st, time.Now())
 	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 }

@@ -260,9 +260,41 @@ func TestMasterScheduler_SessionID(t *testing.T) {
 	s := NewMasterScheduler("/bin/echo", 2)
 	task := &Task{ID: "t1", Description: "test", Priority: PriorityInternal, SessionID: "sess-1"}
 	s.runTask(task)
-	// T3a 后：runChatTask 建会话并把态置 running（不再回落 queued）
-	if task.Status != "running" && task.Status != "queued" {
-		t.Fatalf("有 session_id 的任务应走 runChatTask（running/queued）——实际 %s", task.Status)
+	// T3a/T3e 后：runChatTask 建会话并置 running；本用例未注 ChatInfer ⇒ 走「无推理端 ⇒ failed」分支。
+	// 语义要守的是「不进进程分支」（态不再是 queued），而非具体终态。
+	if task.Status == "queued" || task.Status == "" {
+		t.Fatalf("有 session_id 的任务应走 runChatTask（不得仍为 queued）——实际 %s", task.Status)
 	}
 	t.Log("✅ 有 session_id 的任务不进进程分支（走 runChatTask）")
+}
+
+// TestChatTaskAdmissible_SlotFull — 会话槽位满：会话任务不可派发，非会话任务可派发。
+func TestChatTaskAdmissible_SlotFull(t *testing.T) {
+	s := NewMasterScheduler("/bin/echo", 2)
+	s.chatMaxConcurrent = 1
+	s.chatInflight = 1
+
+	sessionTask := &Task{ID: "s1", SessionID: "sess-1"}
+	plainTask := &Task{ID: "p1"}
+
+	if s.chatTaskAdmissible(sessionTask) {
+		t.Fatal("槽位满时会话任务应不可派发")
+	}
+	if !s.chatTaskAdmissible(plainTask) {
+		t.Fatal("槽位满时非会话任务应可派发")
+	}
+	t.Log("✅ 槽位满：会话任务 false、非会话任务 true")
+}
+
+// TestChatTaskAdmissible_SlotFree — 会话槽位空闲：会话任务可派发。
+func TestChatTaskAdmissible_SlotFree(t *testing.T) {
+	s := NewMasterScheduler("/bin/echo", 2)
+	s.chatInflight = 0
+
+	sessionTask := &Task{ID: "s1", SessionID: "sess-1"}
+
+	if !s.chatTaskAdmissible(sessionTask) {
+		t.Fatal("槽位空闲时会话任务应可派发")
+	}
+	t.Log("✅ 槽位空闲：会话任务 true")
 }
