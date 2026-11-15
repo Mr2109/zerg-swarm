@@ -131,6 +131,10 @@ type Task struct {
 
 	// worktree_error = 最近一次建树失败的原文（空 = 没失败过；给回执面看，✗ 只落日志）
 	WorktreeError string `json:"worktree_error,omitempty"`
+	// SessionID —— 该任务的执行会话（非空 ⇒ 派发走对话执行器，不走进程）
+	SessionID string `json:"session_id,omitempty"`
+	// Attempt —— 已重派次数（幂等键之一：task_id + attempt）
+	Attempt int `json:"attempt,omitempty"`
 
 	// ============ 正交标记面（2026-10-03 GAP-20261003-04 刀1 · T-06 · 设计 §O-9/§11.1）============
 	// 「态」与「结案标记」两层: 四条同生同灭——非空即已结案 · 清空即重开 · 覆盖式（非 write-once）。
