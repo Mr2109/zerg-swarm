@@ -129,6 +129,9 @@ type Task struct {
 	// worktree_exists = worktree_path 指向的目录是否存在（false = 树没建/已释放）
 	WorktreeExists bool `json:"worktree_exists"`
 
+	// worktree_error = 最近一次建树失败的原文（空 = 没失败过；给回执面看，✗ 只落日志）
+	WorktreeError string `json:"worktree_error,omitempty"`
+
 	// ============ 正交标记面（2026-10-03 GAP-20261003-04 刀1 · T-06 · 设计 §O-9/§11.1）============
 	// 「态」与「结案标记」两层: 四条同生同灭——非空即已结案 · 清空即重开 · 覆盖式（非 write-once）。
 	// 对 done/failed/cancelled 打标【不动 status】；对 queued/paused 先由 CancelTask 改态为 cancelled 再打标。
