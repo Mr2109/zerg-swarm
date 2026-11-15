@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Mr2109/zerg-swarm/core/internal/bridge"
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"log"
@@ -287,6 +288,8 @@ type MasterScheduler struct {
 	// 离线不产生 failed、不重派（见 internal/bridge/reconcile.go 的四类对齐）。
 	// nil ⇒ 未接线（sweepBridge 空转，零开销）。
 	bridge *bridge.Bridge
+	// v2.5.5 T3: 对话库（建会话用）——启动时经 SetChatStore 注入；nil ⇒ 惰性 OpenChatStore。
+	chatStore *chat.ChatStore
 }
 
 // StoreReader 快照读取接口（注入——解耦——测试可 mock）
@@ -395,6 +398,14 @@ func (s *MasterScheduler) startRecoveryLoop() {
 func (s *MasterScheduler) AttachBridge(b *bridge.Bridge) {
 	s.mu.Lock()
 	s.bridge = b
+	s.mu.Unlock()
+}
+
+// SetChatStore 注入对话库（main 装配时调一次；nil 时 runChatTask 走惰性 OpenChatStore）。
+// 与 bridge 同模式：显式接线把「谁拥有它」写清楚，避免构造期强开库（开库有 DDL）。
+func (s *MasterScheduler) SetChatStore(store *chat.ChatStore) {
+	s.mu.Lock()
+	s.chatStore = store
 	s.mu.Unlock()
 }
 
@@ -2209,7 +2220,31 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 	return true
 }
 
-// runChatTask — 复合任务：会话是执行体（T3 填实；此处最小桩，仅编译通过）。
+// runChatTask — 复合任务：会话是执行体（T3 填实：建会话 → 落 id → 置 running）。
+// ★ 只做到「建会话 + 落 id + 置 running」；✗ 发消息、✗ 读 SSE（下片）。
 func (s *MasterScheduler) runChatTask(task *Task) {
-	task.applyStatus("queued", time.Now())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// ② 有 session_id 直接用；没有就调用 chat store 建一个（模型取 task.Model、
+	//   父会话取 task.ParentSessionID、标题取 task.Description）。
+	if task.SessionID == "" {
+		store := s.chatStore
+		if store == nil {
+			store, _ = chat.OpenChatStore()
+		}
+		if store != nil {
+			se, err := store.CreateSession(task.Model, "agent", task.ParentSessionID, task.Description)
+			if err != nil {
+				log.Printf("⚠️ scheduler: task %s create session failed: %v", task.ID, err)
+			} else {
+				task.SessionID = se.ID
+			}
+		} else {
+			log.Printf("⚠️ scheduler: task %s chat store unavailable — running without session", task.ID)
+		}
+	}
+	// ③ 会话是执行体——置 running（派发已标 running，此处确保态为 running 并落盘）。
+	task.applyStatus(StatusRunning, time.Now())
+	// 复用现有 saveTasksLocked 通路落盘（别自造持久化）。
+	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 }
