@@ -1512,10 +1512,13 @@ type invocation struct {
 	dependsOn          []string
 	acceptance         []string
 	acceptanceDeclared bool
-	moveTo             string
-	to                 string
-	setPairs           []string // `--set k=v`（可重复；`model opts set` 用）
-	reset              bool     // `--reset`（`gateway breakers` 的重置开关）
+	// steps —— 复合任务步清单（`--step` 可重复 · 形如 do:/check:/done: 前缀，语义在命令里判）
+	steps         []string
+	stepsDeclared bool
+	moveTo        string
+	to            string
+	setPairs      []string // `--set k=v`（可重复；`model opts set` 用）
+	reset         bool     // `--reset`（`gateway breakers` 的重置开关）
 
 	// `--quick`：贵项跳过并记 SKIP（§十二 P-040）
 	quick bool
@@ -2828,6 +2831,12 @@ func (inv *invocation) setValueFlag(name, val string) {
 		inv.acceptanceDeclared = true
 		if val != "" {
 			inv.acceptance = append(inv.acceptance, val)
+		}
+	case "--step":
+		// 复合任务的步清单：可重复；同 `--acceptance` 三态（给了空 ⇒ declared 仍真）
+		inv.stepsDeclared = true
+		if val != "" {
+			inv.steps = append(inv.steps, val)
 		}
 	case "--to":
 		inv.to = val
