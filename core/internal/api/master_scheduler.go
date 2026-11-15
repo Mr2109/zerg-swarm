@@ -816,6 +816,10 @@ func (s *MasterScheduler) runTask(task *Task) {
 		s.runZergFlow(task)
 		return
 	}
+	if task.SessionID != "" {
+		s.runChatTask(task) // 复合任务：会话是执行体（T3 填实；此处先调同名桩）
+		return
+	}
 	// v2.5.5 T2: 内部任务建 worktree（隔离开发——任务 git 底座——Mr2109）
 	// 外部任务不建（独立 git 管理——后续方案）
 	worktreeDir := ""
@@ -2203,4 +2207,9 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 	exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "branch", "-D", branch).Run()
 	log.Printf("  stale %s had no report — cleaned up (task is dead)\n", branch)
 	return true
+}
+
+// runChatTask — 复合任务：会话是执行体（T3 填实；此处最小桩，仅编译通过）。
+func (s *MasterScheduler) runChatTask(task *Task) {
+	task.applyStatus("queued", time.Now())
 }

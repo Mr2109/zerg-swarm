@@ -252,3 +252,16 @@ func TestSanitizeID(t *testing.T) {
 	}
 	t.Log("✅ 任务 ID 清洗正常（git 分支名合法）")
 }
+
+// TestMasterScheduler_SessionID — 复合任务（有 session_id）走 runChatTask 而非进程分支。
+func TestMasterScheduler_SessionID(t *testing.T) {
+	isolateTasksFile(t)
+	isolateTaskRoot(t)
+	s := NewMasterScheduler("/bin/echo", 2)
+	task := &Task{ID: "t1", Description: "test", Priority: PriorityInternal, SessionID: "sess-1"}
+	s.runTask(task)
+	if task.Status != "queued" {
+		t.Fatalf("有 session_id 的任务应走 runChatTask（置 queued）——实际 %s", task.Status)
+	}
+	t.Log("✅ 有 session_id 的任务不进进程分支（走 runChatTask）")
+}
