@@ -94,14 +94,14 @@ type DoneReading struct {
 //
 // ★ kind 本版固定 `manual`：手报的完成**不进**自动化完成率的分母（不许刷绿 · §2.3）。
 type DoneEvidence struct {
-	Kind       string       `json:"kind"`
-	At         string       `json:"at"` // RFC3339 · UTC
-	Machine    string       `json:"machine"`
-	ExpectedRC int          `json:"expected_rc"`
-	Anchor     string       `json:"anchor"` // strong（含判据命令形片段）| weak（含 id / slice_id）
-	AnchorRequested string `json:"anchor_requested,omitempty"` // 请求时申报的锚等级（""=未请求/默认强）；落账须原样保留，✗ 不许静默升级成 strong
-	Before     *DoneReading `json:"before"` // 本版恒 null（§2.4 允许）
-	After      DoneReading  `json:"after"`
+	Kind            string       `json:"kind"`
+	At              string       `json:"at"` // RFC3339 · UTC
+	Machine         string       `json:"machine"`
+	ExpectedRC      int          `json:"expected_rc"`
+	Anchor          string       `json:"anchor"`                     // strong（含判据命令形片段）| weak（含 id / slice_id）
+	AnchorRequested string       `json:"anchor_requested,omitempty"` // 请求时申报的锚等级（""=未请求/默认强）；落账须原样保留，✗ 不许静默升级成 strong
+	Before          *DoneReading `json:"before"`                     // 本版恒 null（§2.4 允许）
+	After           DoneReading  `json:"after"`
 }
 
 type Task struct {

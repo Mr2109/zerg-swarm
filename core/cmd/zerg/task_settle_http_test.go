@@ -9,6 +9,7 @@ package main
 // 零真网、零外部状态。
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,7 +43,7 @@ func settleMaster(t *testing.T) *httptest.Server {
 // ① 200 且 body 含 "kind":"TaskDone" ⇒ ok=true。
 func TestSettleTaskDoneViaCoreOK(t *testing.T) {
 	settleMaster(t)
-	ok, code, _, err := settleTaskDoneViaCore("ok", "evidence-line")
+	ok, code, _, err := settleTaskDoneViaCore("ok", "evidence-line", "")
 	if !ok {
 		t.Errorf("期望 ok=true，实得 ok=false（code=%d err=%v)", code, err)
 	}
@@ -57,7 +58,7 @@ func TestSettleTaskDoneViaCoreOK(t *testing.T) {
 // ② 200 但 body 是别的（{"ok":true）⇒ ok=false（防「假监听也回 2xx」）。
 func TestSettleTaskDoneViaCoreWrongBody(t *testing.T) {
 	settleMaster(t)
-	ok, code, _, err := settleTaskDoneViaCore("other", "evidence-line")
+	ok, code, _, err := settleTaskDoneViaCore("other", "evidence-line", "")
 	if ok {
 		t.Errorf("期望 ok=false（body 不含 TaskDone），实得 ok=true")
 	}
@@ -72,7 +73,7 @@ func TestSettleTaskDoneViaCoreWrongBody(t *testing.T) {
 // ③ 500 ⇒ ok=false 且 err!=nil（>=400 即走 httpError 出口，非 nil）。
 func TestSettleTaskDoneViaCore500(t *testing.T) {
 	settleMaster(t)
-	ok, code, _, err := settleTaskDoneViaCore("servererr", "evidence-line")
+	ok, code, _, err := settleTaskDoneViaCore("servererr", "evidence-line", "")
 	if ok {
 		t.Errorf("期望 ok=false，实得 ok=true")
 	}
@@ -81,5 +82,26 @@ func TestSettleTaskDoneViaCore500(t *testing.T) {
 	}
 	if err == nil {
 		t.Errorf("期望 err!=nil（>=400 即 httpError），实得 nil")
+	}
+}
+
+// ④ ★ 弱锚结账：anchor=weak 时 body 须带 "anchor":"weak"，落账保留 weak（✗ 不许静默升级成 strong）。
+func TestSettleTaskDoneViaCoreSendsWeakAnchor(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/tasks/weak/done", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if anchor, ok := body["anchor"]; !ok || anchor != "weak" {
+			t.Errorf("body 缺 anchor=weak（实得 %+v)", body)
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"TaskDone","id":"weak"}`))
+	})
+	srv := httptest.NewServer(mux)
+	t.Setenv("ZERG_PORT", strings.TrimPrefix(srv.URL, "http://127.0.0.1:"))
+	ok, code, _, err := settleTaskDoneViaCore("weak", "cmd=zerg task ls · rc=0 · reading=todo", "weak")
+	if !ok || code != 200 || err != nil {
+		t.Fatalf("弱锚结算应成功：ok=%v code=%d err=%v", ok, code, err)
 	}
 }

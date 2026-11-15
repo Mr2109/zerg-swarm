@@ -2179,10 +2179,9 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 	if taskDoneCoreLive() {
 		evLine := fmt.Sprintf("cmd=%s · rc=%d · reading=%s", ev.After.Cmd, ev.After.RC, ev.After.Reading)
 		// ★ 弱锚结账新路：--expect≠0 时请求 weak（三格齐全、rc 合法即可放行），否则按现行判据。
-		anchorReq := ""
-		if expect != 0 {
-			anchorReq = "weak"
-		}
+		// ★ 主控侧最高只能给 weak 锚（它无从真跑客户端递来的 cmd）⇒ 一律请求 weak：
+		//   三格与 rc 仍由主控校验；reading 含任务号时主控自己也算出 weak，行为不变。
+		anchorReq := "weak"
 		if ok, code, resp, err := settleTaskDoneViaCore(id, evLine, anchorReq); ok {
 			fmt.Fprintf(stdout, "%s: 已由主控结算 ← POST /api/tasks/%s/done\n%s\n", progName, id, strings.TrimSpace(resp))
 			return exitOK
