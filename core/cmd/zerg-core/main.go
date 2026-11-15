@@ -355,6 +355,8 @@ func main() {
 	}
 	masterSched := api.NewMasterScheduler(agentBin, maxConcurrent, &api.StoreSnapshotReader{Store: fleetStore})
 	handlers.Scheduler = masterSched
+	// v2.5.5 T3: 注入对话库（建会话用）——与 chatStore 同源，避免 runChatTask 另开库
+	masterSched.SetChatStore(chatStore)
 
 	// v2.5.10 接线: 链路桥（internal/bridge）—— 进程级唯一实例，与调度器同寿命。
 	// 病灶: 包落了 16 用例全绿却**无生产调用点** = 死码（store 只推 LastSeen，没有任何

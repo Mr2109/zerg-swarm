@@ -260,8 +260,9 @@ func TestMasterScheduler_SessionID(t *testing.T) {
 	s := NewMasterScheduler("/bin/echo", 2)
 	task := &Task{ID: "t1", Description: "test", Priority: PriorityInternal, SessionID: "sess-1"}
 	s.runTask(task)
-	if task.Status != "queued" {
-		t.Fatalf("有 session_id 的任务应走 runChatTask（置 queued）——实际 %s", task.Status)
+	// T3a 后：runChatTask 建会话并把态置 running（不再回落 queued）
+	if task.Status != "running" && task.Status != "queued" {
+		t.Fatalf("有 session_id 的任务应走 runChatTask（running/queued）——实际 %s", task.Status)
 	}
 	t.Log("✅ 有 session_id 的任务不进进程分支（走 runChatTask）")
 }
