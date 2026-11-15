@@ -678,6 +678,11 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		if task.Status == StatusCancelled {
 			continue
 		}
+		// v2.5.x T6b: 会话槽位闸门——选到会话任务但槽位满则跳过（防饿死：continue 而非 return），
+		// 留待下一轮再判；计数由 runChatTask 的 defer chatInflight-- 负责回收。
+		if task.SessionID != "" && !s.chatSlotFree() {
+			continue
+		}
 		// P1 优先权：把这次派发记入容量账（保留位的两本债靠它）。
 		cls := prioqueue.ClassOrDefault(task.Class)
 		s.picker.NoteDispatched(cls, 0)
@@ -693,6 +698,10 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		// 设备粘性回写：粘性键 = 茧 id（同茧后续任务优先落回同一设备）。
 		if s.deviceID != "" && task.CocoonID != "" {
 			s.sticky.Bind(task.CocoonID, s.deviceID, now)
+		}
+		// v2.5.x T6b: 对话任务占一个会话槽位（计数与 chatSlotFree 同用 s.mu）。
+		if task.SessionID != "" {
+			s.chatInflight++
 		}
 		task.Status = StatusRunning
 		// R7 GAP-20260929-26 ①: 领取面 —— 派发即盖「谁/何时取走 + 心跳起算」。
@@ -776,6 +785,15 @@ func (s *MasterScheduler) chatSlotFree() bool {
 		maxConc = 2
 	}
 	return s.chatInflight < maxConc
+}
+
+// decrementChatInflightLocked 回收一个会话槽位计数（runChatTask 的 defer 调它）。
+// ★ 与 runChatTask 同一锁：调用方须已持 s.mu。
+func (s *MasterScheduler) decrementChatInflightLocked() {
+	s.chatInflight--
+	if s.chatInflight < 0 {
+		s.chatInflight = 0
+	}
 }
 
 // PriorityShares —— 优先权读数（低档占全部容量的份额 / batch 占低档池的份额）。
@@ -2240,6 +2258,8 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 func (s *MasterScheduler) runChatTask(task *Task) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// v2.5.x T6b: 对话任务结束即回收会话槽位计数（defer 最稳——同步返回必执行）。
+	defer s.decrementChatInflightLocked()
 	// ② 有 session_id 直接用；没有就调用 chat store 建一个（模型取 task.Model、
 	//   父会话取 task.ParentSessionID、标题取 task.Description）。
 	if task.SessionID == "" {
