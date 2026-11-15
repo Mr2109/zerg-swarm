@@ -290,6 +290,10 @@ type MasterScheduler struct {
 	bridge *bridge.Bridge
 	// v2.5.5 T3: 对话库（建会话用）——启动时经 SetChatStore 注入；nil ⇒ 惰性 OpenChatStore。
 	chatStore *chat.ChatStore
+
+	// v2.5.x T6a: 会话并发控制 —— 零值按 2 处理（见 chatSlotFree）。
+	chatInflight      int
+	chatMaxConcurrent int
 }
 
 // StoreReader 快照读取接口（注入——解耦——测试可 mock）
@@ -761,6 +765,17 @@ func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 	task := s.queue[idxOf[keep[d.Index]]]
 	heap.Remove(&s.queue, idxOf[keep[d.Index]])
 	return task, d.Reason
+}
+
+// chatSlotFree 报告是否还有空闲会话槽位（调用方须持 s.mu）。
+// v2.5.x T6a: 只加字段与判定，✗ 不改 prioPickLocked 选任务逻辑。
+// 并发上限默认 2：chatMaxConcurrent 为 0（零值）时按 2 处理。
+func (s *MasterScheduler) chatSlotFree() bool {
+	maxConc := s.chatMaxConcurrent
+	if maxConc == 0 {
+		maxConc = 2
+	}
+	return s.chatInflight < maxConc
 }
 
 // PriorityShares —— 优先权读数（低档占全部容量的份额 / batch 占低档池的份额）。
