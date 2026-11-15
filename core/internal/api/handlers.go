@@ -193,8 +193,12 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		//   就等于自己给自己发优先权）。
 		Class    string `json:"class"`
 		CocoonID string `json:"cocoon_id"`
+		// Steps 占位：另一路在加 Task.Steps，先声明本键（让严格解码不吃 steps —— 透传待合）。
+		Steps []map[string]any `json:"steps,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "INVALID_BODY", "请求体解析失败: "+err.Error())
 		return
 	}

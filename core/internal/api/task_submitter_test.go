@@ -162,3 +162,24 @@ func TestListTasks_SubmitterNullForLegacy(t *testing.T) {
 		t.Fatalf("旧件 submitter_ref 应为 null，实得 %q", got)
 	}
 }
+
+// TestSubmitTaskHandler_UnknownFieldRejected —— 未知键静默丢弃 ⇒ 严格解码后必须 400 点名（缺口钉死）。
+func TestSubmitTaskHandler_UnknownFieldRejected(t *testing.T) {
+	h := newTestHandlers()
+	h.Scheduler = newQueueTestScheduler(t, 0)
+
+	code, _, raw := submitForTest(t, h, `{"description":"带未知键","bogus_field":1}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("未知键应 400，实得 %d · %s", code, raw)
+	}
+	if !strings.Contains(raw, "INVALID_BODY") {
+		t.Fatalf("错因码应为 INVALID_BODY，实得 %s", raw)
+	}
+
+	h.Scheduler.mu.Lock()
+	n := len(h.Scheduler.queue)
+	h.Scheduler.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("未知键不许入队，实得队列 %d 笔", n)
+	}
+}
