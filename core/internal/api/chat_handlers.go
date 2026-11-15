@@ -1953,8 +1953,18 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		lastToolCmd = strings.TrimSpace(lst.Name + " " + lst.Args)
 	}
 	donePayload["cmd"] = lastToolCmd
-	donePayload["rc"] = 0
-	donePayload["reading"] = ""
+	donePayload["rc"] = 0 // 缺来源：ToolTrace 无 exit_code 字段、kres 亦无 rc（chat_handlers.go:1956）
+	reading := kres.DeliveryLine
+	if strings.TrimSpace(reading) == "" && len(traces) > 0 {
+		lines := strings.Split(traces[len(traces)-1].Result, "\n")
+		for i := len(lines) - 1; i >= 0; i-- {
+			if strings.TrimSpace(lines[i]) != "" {
+				reading = strings.TrimSpace(lines[i])
+				break
+			}
+		}
+	}
+	donePayload["reading"] = reading
 	// P95 会话自动换血：把「换了」这件事原样回报给客户端（CLI 据此把本轮记到新会话名下）。
 	if rot != nil {
 		donePayload["rotated_from"] = rot.From
