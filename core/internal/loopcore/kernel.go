@@ -209,4 +209,6 @@ type Trace struct {
 	Result   string `json:"result"`
 	Error    string `json:"error,omitempty"`
 	Duration string `json:"duration,omitempty"`
+	// ExitCode 工具真退码；无来源时恒 0（exec 层未捕获进程退出码，chat_handlers.go:1956 据此回读）。
+	ExitCode int `json:"exit_code,omitempty"`
 }

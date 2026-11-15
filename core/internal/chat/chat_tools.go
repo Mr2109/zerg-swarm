@@ -46,6 +46,8 @@ type ToolTrace struct {
 	Result   string `json:"result"`
 	Error    string `json:"error,omitempty"`
 	Duration string `json:"duration,omitempty"`
+	// ExitCode 工具真退码；无来源时恒 0（ToolCallResult 未捕获进程退出码，chat_handlers.go:1956 据此回读）。
+	ExitCode int `json:"exit_code,omitempty"`
 }
 
 // chatToolCall — chat 格式工具调用（llama-server 响应）

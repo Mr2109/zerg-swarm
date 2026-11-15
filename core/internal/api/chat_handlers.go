@@ -1953,7 +1953,11 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		lastToolCmd = strings.TrimSpace(lst.Name + " " + lst.Args)
 	}
 	donePayload["cmd"] = lastToolCmd
-	donePayload["rc"] = 0 // 缺来源：ToolTrace 无 exit_code 字段、kres 亦无 rc（chat_handlers.go:1956）
+	var lastToolRC int
+	if len(traces) > 0 {
+		lastToolRC = traces[len(traces)-1].ExitCode
+	}
+	donePayload["rc"] = lastToolRC // 来源：ToolTrace.ExitCode（chat_tools.go:49）；无来源时恒 0（ToolCallResult 未捕获进程退出码）
 	reading := kres.DeliveryLine
 	if strings.TrimSpace(reading) == "" && len(traces) > 0 {
 		lines := strings.Split(traces[len(traces)-1].Result, "\n")
