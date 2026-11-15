@@ -124,6 +124,10 @@ type Task struct {
 	ArtifactPresent bool   `json:"artifact_present"`
 	StatusConflict  bool   `json:"status_conflict,omitempty"`
 	ConflictReason  string `json:"conflict_reason,omitempty"`
+	// worktree_path = 任务工作树目录（内部任务 · 建在 <repo>/../zerg-wt/<branch>）；空 = 未建（外部任务/未建树）
+	WorktreePath string `json:"worktree_path"`
+	// worktree_exists = worktree_path 指向的目录是否存在（false = 树没建/已释放）
+	WorktreeExists bool `json:"worktree_exists"`
 
 	// ============ 正交标记面（2026-10-03 GAP-20261003-04 刀1 · T-06 · 设计 §O-9/§11.1）============
 	// 「态」与「结案标记」两层: 四条同生同灭——非空即已结案 · 清空即重开 · 覆盖式（非 write-once）。
@@ -1160,10 +1164,16 @@ func repoRootForWorktree(wtDir string) (string, error) {
 	return repo, nil
 }
 
+// worktreePathFor 计算任务工作树目录（<repo>/../zerg-wt/<branch>）——纯函数，无副作用
+// createWorktree 与只读观测面（worktree_path/worktree_exists）共用同一真源，✗ 不允许各自拼路径
+func worktreePathFor(repoDir, branch string) string {
+	return filepath.Join(filepath.Dir(repoDir), "zerg-wt", branch)
+}
+
 // createWorktree 建 git worktree（repo 同级——独立目录 + 分支）
 // v2.5.5 T2——任务 git 底座——内部任务隔离开发
 func createWorktree(repoDir, branch string) (string, error) {
-	wtDir := filepath.Join(filepath.Dir(repoDir), "zerg-wt", branch)
+	wtDir := worktreePathFor(repoDir, branch)
 	cmd := exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "add", wtDir, "-b", branch)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("worktree add failed: %v\n%s", err, tail(string(out), 300))

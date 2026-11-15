@@ -221,3 +221,50 @@ func TestLedgerStatusReadsArrayParts(t *testing.T) {
 		}
 	}
 }
+
+// TestWorktreeObservationFields —— 工作树观测面：worktree_path 命中既有真源、worktree_exists 按盘上判定
+func TestWorktreeObservationFields(t *testing.T) {
+	stateDir := t.TempDir()
+	taskRoot := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", stateDir)
+	t.Setenv("ZERG_TASK_ROOT", taskRoot)
+
+	// <repo>/../zerg-wt/<branch> 路径必须由 worktreePathFor 单真源给出
+	repo := filepath.Join(taskRoot, "repo")
+	branch := worktreeBranchFor("task-wt")
+	wantPath := worktreePathFor(repo, branch)
+
+	// 情况 1：树已建 → exists=true，且 path 走既有真源
+	wt := filepath.Join(wantPath, "wt")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tasks := []*Task{{ID: "task-wt", Type: "internal", Workdir: repo}}
+	annotateTaskStateTruth(tasks)
+	if tasks[0].WorktreePath != wantPath {
+		t.Errorf("worktree_path 须命中既有真源（实得 %q，want %q）", tasks[0].WorktreePath, wantPath)
+	}
+	if !tasks[0].WorktreeExists {
+		t.Errorf("worktree_path 指向目录存在 ⇒ exists=true，实得 %v", tasks[0].WorktreeExists)
+	}
+
+	// 情况 2：未建树 → path 命中真源、exists=false
+	tasks2 := []*Task{{ID: "task-nt", Type: "internal", Workdir: repo}}
+	annotateTaskStateTruth(tasks2)
+	if tasks2[0].WorktreePath != worktreePathFor(repo, worktreeBranchFor("task-nt")) {
+		t.Errorf("未建树时 path 仍须命中既有真源（实得 %q）", tasks2[0].WorktreePath)
+	}
+	if tasks2[0].WorktreeExists {
+		t.Errorf("未建树 ⇒ exists=false，实得 %v", tasks2[0].WorktreeExists)
+	}
+
+	// 情况 3：外部任务 ⇒ 不建树、path 空、exists=false
+	tasks3 := []*Task{{ID: "task-ext", Type: "external", Workdir: repo}}
+	annotateTaskStateTruth(tasks3)
+	if tasks3[0].WorktreePath != "" {
+		t.Errorf("外部任务 worktree_path 须为空，实得 %q", tasks3[0].WorktreePath)
+	}
+	if tasks3[0].WorktreeExists {
+		t.Errorf("外部任务 worktree_exists 须为 false，实得 %v", tasks3[0].WorktreeExists)
+	}
+}

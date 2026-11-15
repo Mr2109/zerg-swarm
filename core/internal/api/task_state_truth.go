@@ -140,6 +140,13 @@ func annotateTaskStateTruth(tasks []*Task) {
 		present, which := taskArtifactState(filepath.Join(root, sanitizeID(t.ID)))
 		t.ArtifactPresent = present
 
+		if t.Type == "internal" && t.Workdir != "" {
+			t.WorktreePath = worktreePathFor(t.Workdir, worktreeBranchFor(t.ID))
+			if _, err := os.Stat(t.WorktreePath); err == nil {
+				t.WorktreeExists = true
+			}
+		}
+
 		var why []string
 		if t.Status == "queued" && present {
 			why = append(why, "status=queued 但产物已在盘（"+which+"）")
