@@ -267,7 +267,20 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		body["acceptance"] = inv.acceptance // 显式空数组也发（与「没写」是两件事）
 	}
 	if inv.stepsDeclared {
-		body["steps"] = inv.steps // 复合任务步清单（do/check/done）· 同 acceptance 三态
+		// 复合任务步清单：CLI 收 `--step "do: 做甲"` 这种 `kind: 文本` 串，转成服务端要的对象数组
+		// （TaskStep{kind,text,done}）；无冒号 ⇒ kind=do、整串作文本。
+		steps := make([]map[string]any, 0, len(inv.steps))
+		for _, raw := range inv.steps {
+			kind, text := "do", raw
+			if k, v, ok := strings.Cut(raw, ":"); ok {
+				k = strings.TrimSpace(k)
+				if k == "do" || k == "check" || k == "done" {
+					kind, text = k, strings.TrimSpace(v)
+				}
+			}
+			steps = append(steps, map[string]any{"kind": kind, "text": text})
+		}
+		body["steps"] = steps
 	}
 	// 单卵时限（GAP-20260926-201 全通路）：`--timeout` ⇒ 体字段 `egg_max_s`（**秒**）。
 	// 不给 ⇒ **不下发**该键（子端回落 env）；给了但读不出 ⇒ 报错退 2（✗ 不静默回落默认）。
