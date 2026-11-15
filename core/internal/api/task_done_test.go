@@ -101,6 +101,38 @@ func TestMarkTaskDoneIdempotentWhenAlreadyDone(t *testing.T) {
 	}
 }
 
+// i) Steps 非空且有未完成步 ⇒ MarkTaskDone 必须返回错误（不许结账）。
+func TestMarkTaskDoneRejectsIncompleteSteps(t *testing.T) {
+	s := &MasterScheduler{
+		queue:   TaskQueue{{ID: "t1", Status: StatusQueued, Steps: []TaskStep{{Kind: "do", Text: "a", Done: true}, {Kind: "check", Text: "b", Done: false}}}},
+		running: make(map[string]*Task),
+		history: make(map[string]*Task),
+		waiting: make(map[string]*Task),
+	}
+	if _, err := s.MarkTaskDone("t1", &DoneEvidence{}); err == nil {
+		t.Fatal("有步未 done 却结成了 done")
+	}
+	if s.queue.Len() != 1 || s.queue[0].Status != StatusQueued {
+		t.Fatalf("拒收时不许改态/移出队列：len=%d status=%s", s.queue.Len(), s.queue[0].Status)
+	}
+}
+
+// j) Steps 全部 done ⇒ 照常结 done。
+func TestMarkTaskDoneAcceptsAllStepsDone(t *testing.T) {
+	s := &MasterScheduler{
+		queue:   TaskQueue{{ID: "t1", Status: StatusQueued, Steps: []TaskStep{{Kind: "do", Text: "a", Done: true}, {Kind: "check", Text: "b", Done: true}}}},
+		running: make(map[string]*Task),
+		history: make(map[string]*Task),
+		waiting: make(map[string]*Task),
+	}
+	if _, err := s.MarkTaskDone("t1", &DoneEvidence{}); err != nil {
+		t.Fatalf("全部 done 却报错：%v", err)
+	}
+	if s.queue.Len() != 0 {
+		t.Fatalf("全部 done 应移出队列：len=%d", s.queue.Len())
+	}
+}
+
 // h) ★ 五个拒因**逐条**都要带 `⇒ 合格样例：`（缺 evidence / 三格不齐 / rc 非整数 /
 // 弱证据源 / 定不住锚），且样例本身能过同一枚校验器（判据一行未改）。
 //

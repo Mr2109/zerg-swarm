@@ -216,7 +216,16 @@ type Task struct {
 	// 空 = 不是茧发的（普通任务，不参与粘性；不意味着惩罚）。
 	CocoonID string `json:"cocoon_id,omitempty"`
 
-	cmd *exec.Cmd // 运行中的 CA 进程（打断发信号用——非导出）
+	// Steps —— 复合任务步清单（do/check/done 前缀，语义见 core/cmd/zerg/task_steps.go）
+	Steps []TaskStep `json:"steps,omitempty"`
+	cmd   *exec.Cmd  // 运行中的 CA 进程（打断发信号用——非导出）
+}
+
+// TaskStep 复合任务的一步（do/check/done 前缀见 core/cmd/zerg/task_steps.go）。
+type TaskStep struct {
+	Kind string `json:"kind"` // 步类型前缀（do/check/done）
+	Text string `json:"text"` // 步描述
+	Done bool   `json:"done"` // 是否已完成
 }
 
 // TaskQueue 优先级队列（container/heap）

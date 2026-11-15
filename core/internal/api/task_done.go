@@ -133,6 +133,18 @@ func (s *MasterScheduler) MarkTaskDone(taskID string, ev *DoneEvidence) (string,
 			s.mu.Unlock()
 			return "", fmt.Errorf("task %s status %s cannot be done (only queued/paused)", taskID, st)
 		}
+		if len(t.Steps) > 0 {
+			done := 0
+			for _, st := range t.Steps {
+				if st.Done {
+					done++
+				}
+			}
+			if done < len(t.Steps) {
+				s.mu.Unlock()
+				return "", fmt.Errorf("有步未 done（%d/%d）⇒ 不许结账", done, len(t.Steps))
+			}
+		}
 		t.applyStatus(StatusDone, time.Now())
 		t.DoneEvidence = ev
 		s.queue = append(s.queue[:i], s.queue[i+1:]...)
