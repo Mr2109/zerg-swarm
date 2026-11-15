@@ -1945,6 +1945,11 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	donePayload["delivery_verdict"] = kres.DeliveryVerdict
 	donePayload["delivery_reason"] = kres.DeliveryReason
 	donePayload["delivery_line"] = kres.DeliveryLine
+	// T4(2026-11-15)：done 载荷补三格——本轮真跑命令(cmd)/真退码(rc)/关键一行(reading)；
+	// 本 handler 内无现成 cmd/rc 变量 ⇒ cmd 填空串、rc 填 0（结构先齐，CLI 据此落观测面）。
+	donePayload["cmd"] = ""
+	donePayload["rc"] = 0
+	donePayload["reading"] = ""
 	// P95 会话自动换血：把「换了」这件事原样回报给客户端（CLI 据此把本轮记到新会话名下）。
 	if rot != nil {
 		donePayload["rotated_from"] = rot.From
