@@ -2178,7 +2178,12 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 	// ⑪ 唯一写者闸：主控在跑 ⇒ 拒执…
 	if taskDoneCoreLive() {
 		evLine := fmt.Sprintf("cmd=%s · rc=%d · reading=%s", ev.After.Cmd, ev.After.RC, ev.After.Reading)
-		if ok, code, resp, err := settleTaskDoneViaCore(id, evLine); ok {
+		// ★ 弱锚结账新路：--expect≠0 时请求 weak（三格齐全、rc 合法即可放行），否则按现行判据。
+		anchorReq := ""
+		if expect != 0 {
+			anchorReq = "weak"
+		}
+		if ok, code, resp, err := settleTaskDoneViaCore(id, evLine, anchorReq); ok {
 			fmt.Fprintf(stdout, "%s: 已由主控结算 ← POST /api/tasks/%s/done\n%s\n", progName, id, strings.TrimSpace(resp))
 			return exitOK
 		} else {

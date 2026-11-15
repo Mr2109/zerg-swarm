@@ -38,7 +38,7 @@ var DoneEvidenceSamples = [3]string{
 }
 
 // ParseDoneEvidence 解析三格证据并判锚；错误文本直接面向人。
-func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
+func ParseDoneEvidence(raw, taskID, sliceID, anchorWant string) (*DoneEvidence, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil, fmt.Errorf("缺 evidence（三格必填：cmd=… · rc=… · reading=…）⇒ 合格样例：%s", DoneEvidenceSamples[0])
@@ -77,17 +77,22 @@ func ParseDoneEvidence(raw, taskID, sliceID string) (*DoneEvidence, error) {
 	case cmd != "" && strings.Contains(reading, firstEvidenceToken(cmd)):
 		anchor = "weak"
 	}
+	// ★ 新路「请求弱锚」：三格齐全、rc 合法的前提下，anchorWant=="weak" ⇒ 即便 reading 不含任务号/slice_id/cmd 形片段，也放行并标 weak（缺口弱锚结账）。
+	if anchor == "" && anchorWant == "weak" {
+		anchor = "weak"
+	}
 	if anchor == "" {
 		return nil, fmt.Errorf("证据定不住锚（reading 既不含任务 id / slice_id，也不含 cmd 的命令形片段）⇒ 合格样例：%s", DoneEvidenceSamples[2])
 	}
 	return &DoneEvidence{
-		Kind:       "manual",
-		At:         time.Now().UTC().Format(time.RFC3339),
-		Machine:    "core",
-		ExpectedRC: 0,
-		Anchor:     anchor,
-		Before:     nil,
-		After:      DoneReading{Cmd: cmd, RC: rc, Reading: reading},
+		Kind:            "manual",
+		At:              time.Now().UTC().Format(time.RFC3339),
+		Machine:         "core",
+		ExpectedRC:      0,
+		Anchor:          anchor,
+		AnchorRequested: anchorWant, // 落账须原样保留请求锚等级，✗ 不许静默升级成 strong
+		Before:          nil,
+		After:           DoneReading{Cmd: cmd, RC: rc, Reading: reading},
 	}, nil
 }
 
