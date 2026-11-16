@@ -2405,6 +2405,24 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	reportPath := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
 	prompt += "\n硬要求：把结论写成 " + reportPath + "（用 fs write 工具，绝对路径），"
 	prompt += "写完再收口；只给口头结论不算交付。\n"
+	// ★ 2026-11-16：长任务必须自带心跳 —— 内核墙钟 30m，而死信回收 10m 就判「心跳超时且进程已丢」
+	// ⇒ 任务每 10 分钟被重新派发一次，永远跑不完（实测同一条 11:18 与 11:28 各起一次）。
+	stopHB := make(chan struct{})
+	defer close(stopHB)
+	go func(id string) {
+		tk := time.NewTicker(60 * time.Second)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stopHB:
+				return
+			case <-tk.C:
+				s.mu.Lock()
+				s.touchHeartbeat(id)
+				s.mu.Unlock()
+			}
+		}
+	}(task.ID)
 	// T3g：优先走会话执行体（消息落库 + 与 chat 链路同一条内核路径）。
 	// A 方案：上层 ctx 必须 ≥ 内核墙钟（1800s），否则 120s 就把整轮砍了。
 	ctx, cancel := context.WithTimeout(context.Background(), 1860*time.Second)
@@ -2445,7 +2463,8 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	}
 	inf := s.chatInfer
 	if inf == nil {
-		task.applyStatus("failed", time.Now())
+		// 走统一收口：必须出 running 容器，否则任务永久挂在 running（用例已抓到）。
+		s.settleChatStatusLocked(task, "failed")
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 		return
 	}
