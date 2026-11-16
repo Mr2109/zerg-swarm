@@ -2326,8 +2326,10 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// ③ 会话是执行体——置 running（派发已标 running，此处确保态为 running 并落盘）。
 	task.applyStatus(StatusRunning, time.Now())
 	// T3g：优先走会话执行体（消息落库 + 与 chat 链路同一条内核路径）。
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
 	if run := s.chatRunner; run != nil {
-		kind, delivered, rerr := run(context.Background(), task.SessionID, task.Model, task.Description)
+		kind, delivered, rerr := run(ctx, task.SessionID, task.Model, task.Description)
 		if rerr != nil {
 			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
 		}
@@ -2347,7 +2349,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	}
 	msgs := []map[string]any{{"role": "user", "content": task.Description}}
 	cfg := loopcore.Config{MaxRounds: 10, WallClock: 600 * time.Second, RoundTimeout: 120 * time.Second}
-	kres := loopcore.Run(context.Background(), cfg, task.Model, "你是虫族执行体，完成给定任务。", msgs, loopcore.Deps{Infer: inf})
+	kres := loopcore.Run(ctx, cfg, task.Model, "你是虫族执行体，完成给定任务。", msgs, loopcore.Deps{Infer: inf})
 	st, err := chatExitToTaskStatus(string(kres.ExitKind), kres.DeliveryVerdict == "delivered", false)
 	if err != nil {
 		st = "failed"
