@@ -2464,12 +2464,8 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	reportPath := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
 	prompt += "\n硬要求：把结论写成 " + reportPath + "（用 fs write 工具，绝对路径），"
 	prompt += "写完再收口；只给口头结论不算交付。\n"
-	// 系统预检索（Mr2109：让系统帮模型快速找到内容，而不是让它自己翻）
-	acc := []string{}
-	if task.Acceptance != nil {
-		acc = *task.Acceptance
-	}
-	prompt += taskPrefetch(task.SliceID, task.Steps, acc)
+	// ★ 预检索**不在这里做**：它要扫仓（AHZ 慢盘，实测能把持锁段卡死 2.5 小时，
+	// 连 /api/sched/* 一起超时）。放到放锁之后、带 2s 预算执行（见下方 prefetchWithBudget）。
 	// ★ 2026-11-16：长任务必须自带心跳 —— 内核墙钟 30m，而死信回收 10m 就判「心跳超时且进程已丢」
 	// ⇒ 任务每 10 分钟被重新派发一次，永远跑不完（实测同一条 11:18 与 11:28 各起一次）。
 	stopHB := make(chan struct{})
@@ -2496,6 +2492,12 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		log.Printf("▶️ scheduler: chatTask start %s sid=%s model=%q promptLen=%d", task.ID, task.SessionID, task.Model, len(prompt))
 		s.mu.Unlock()
 		locked = false
+		// 预检索在**放锁后**做，且只给 2 秒：慢盘/大仓扫不完就放弃（宁可不 inject，不卡任务）。
+		acc := []string{}
+		if task.Acceptance != nil {
+			acc = *task.Acceptance
+		}
+		prompt += prefetchWithBudget(task.SliceID, task.Steps, acc, 2*time.Second)
 		ctx = chat.WithMachine(ctx, pick)
 		log.Printf("🖥️ scheduler: task %s 钉机 %s（双机轮转 #%d）", task.ID, pick, s.chatMachineTurn)
 		kind, delivered, content, rerr := run(ctx, task.SessionID, task.Model, prompt)

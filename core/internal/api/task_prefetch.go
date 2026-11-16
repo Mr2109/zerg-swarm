@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -19,6 +20,10 @@ import (
 //
 // 上限（防拖慢）：命中 ≤12 条 / 扫 ≤6000 件 / 单件 ≤256KB。
 func taskPrefetch(sliceID string, steps []TaskStep, acceptance []string) string {
+	return taskPrefetchUntil(sliceID, steps, acceptance, time.Now().Add(2*time.Second))
+}
+
+func taskPrefetchUntil(sliceID string, steps []TaskStep, acceptance []string, deadline time.Time) string {
 	kws := structuredKeywords(sliceID, steps, acceptance)
 	if len(kws) == 0 {
 		return ""
@@ -37,6 +42,9 @@ func taskPrefetch(sliceID string, steps []TaskStep, acceptance []string) string 
 	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info == nil {
 			return nil
+		}
+		if time.Now().After(deadline) {
+			return filepath.SkipAll // 预算到：不再扫（慢盘上这一步能省几分钟）
 		}
 		if info.IsDir() {
 			base := filepath.Base(path)
@@ -85,6 +93,19 @@ func taskPrefetch(sliceID string, steps []TaskStep, acceptance []string) string 
 		b.WriteString("- " + h.file + ":" + strconv.Itoa(h.line) + "  " + h.text + "\n")
 	}
 	return b.String()
+}
+
+// prefetchWithBudget —— 带硬预算的预检索：慢盘/大仓扫不完就**放弃**（返回空），绝不阻塞任务。
+// 2026-11-16 实测教训：无预算的 filepath.Walk 在 AHZ 卷上能把持锁段卡死 2.5 小时。
+func prefetchWithBudget(sliceID string, steps []TaskStep, acceptance []string, budget time.Duration) string {
+	ch := make(chan string, 1)
+	go func() { ch <- taskPrefetch(sliceID, steps, acceptance) }()
+	select {
+	case out := <-ch:
+		return out
+	case <-time.After(budget):
+		return ""
+	}
 }
 
 // structuredKeywords —— 只从结构化字段抽**标识符**（不猜自然语言）。
