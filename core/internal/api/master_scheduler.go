@@ -298,7 +298,8 @@ type MasterScheduler struct {
 	chatMaxConcurrent int
 	// chatRunner —— 会话执行体（T3g）：非 nil 时 runChatTask 走它（带消息落库），
 	// nil 时回落 chatInfer 直连路径。签名与 ChatHandlers.RunTurnCore 一致。
-	chatRunner func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, error)
+	chatMachineTurn int // 双机轮转计数
+	chatRunner      func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, error)
 	// v2.5.x T3e: 推理端（对话执行体的 Infer）。main 装配时经 SetChatInfer 注入一次；nil ⇒ runChatTask 直接置 failed。
 	chatInfer loopcore.Infer
 }
@@ -2320,7 +2321,10 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 // defaultChatTaskModel —— 任务没写 model 时的默认执行模型（2026-11-16 Mr2109 定：任务体=对话）。
 const defaultChatTaskModel = "example-35b-v2"
 
-// chatTaskReportName —— 任务报告文件名（执行器要求落盘的那份）。
+// chatTaskMachines —— 任务执行机轮转表（Mr2109 2026-11-16 定：双机并行调度）。
+// 两台机都要驻留同一模型（example-35b-v2）；按轮次轮流钉机，避免全压 edge-node 单槽。
+var chatTaskMachines = []string{"edge-node", "Mr2109"}
+
 const chatTaskReportName = "report.md"
 
 // taskWorkRoot —— 任务工作根。必须落在**写盘允许根**内（实测 /tmp 被闸拦：
@@ -2359,6 +2363,9 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 func (s *MasterScheduler) runChatTask(task *Task) {
 	s.mu.Lock()
 	locked := true
+	// 双机并行：按轮次挑一台（内层计数在锁内自增）
+	pick := chatTaskMachines[s.chatMachineTurn%len(chatTaskMachines)]
+	s.chatMachineTurn++
 	// ★ 2026-11-16：**长调用期间必须放锁** —— 原来整轮持锁 ⇒ /api/sched/* 全部超时
 	// （实测 sched set 打 60s 死）；这里用 locked 标记在长调用前后成对放/取。
 	defer func() {
@@ -2431,6 +2438,8 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		log.Printf("▶️ scheduler: chatTask start %s sid=%s model=%q promptLen=%d", task.ID, task.SessionID, task.Model, len(prompt))
 		s.mu.Unlock()
 		locked = false
+		ctx = chat.WithMachine(ctx, pick)
+		log.Printf("🖥️ scheduler: task %s 钉机 %s（双机轮转 #%d）", task.ID, pick, s.chatMachineTurn)
 		kind, delivered, content, rerr := run(ctx, task.SessionID, task.Model, prompt)
 		s.mu.Lock()
 		locked = true
