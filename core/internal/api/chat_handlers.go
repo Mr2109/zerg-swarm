@@ -2567,6 +2567,20 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 		},
 		Session: sessionID,           // 只用于观测
 		CWD:     loopcore.RepoRoot(), // 产出引用的文件解析根
+		// U1（2026-11-16）：执行器必须有工具面 —— 否则模型写不出报告，
+		// 每条任务都被验收判「假完成（报告文件不存在）」。
+		Tools: chat.BuildToolsParam(),
+		Exec: func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+			ec := agent.NewExecContext(chat.ChatToolsWorkDir)
+			tc := agent.ToolCall{ID: "kernel", Name: name, Args: targs}
+			start := time.Now()
+			res := ec.ExecuteTool(ctx, name, tc.Args, nil)
+			var eerr error
+			if res.Error != "" {
+				eerr = fmt.Errorf("%s", res.Error)
+			}
+			return res.Content, time.Since(start).String(), eerr
+		},
 	})
 
 	delivered := kres.DeliveryVerdict == "delivered"
