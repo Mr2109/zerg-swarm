@@ -2373,6 +2373,9 @@ func (s *MasterScheduler) reclaimStaleRunning() {
 }
 
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
+	// ★ 2026-11-16：**所有出口都要再派发一次**。重派分支原来只 heap.Push 就 return，
+	// 队列要等下一条外部事件（提交/取消）才动 —— 实测 19:08 重派后整整 1 小时零派发。
+	defer s.dispatchLocked()
 	// ★ 先出 running 容器：不管落哪个终态都必须释放槽位，
 	// 否则 maxConcurrent 被永久占住（实测：完成 2 分钟后仍不派发下一条）。
 	delete(s.running, task.ID)
