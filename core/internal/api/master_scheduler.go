@@ -2356,7 +2356,8 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 	}
 	// T3g：优先走会话执行体（消息落库 + 与 chat 链路同一条内核路径）。
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	// A 方案：上层 ctx 必须 ≥ 内核墙钟（1800s），否则 120s 就把整轮砍了。
+	ctx, cancel := context.WithTimeout(context.Background(), 1860*time.Second)
 	defer cancel()
 	if run := s.chatRunner; run != nil {
 		kind, delivered, rerr := run(ctx, task.SessionID, task.Model, prompt)
@@ -2382,7 +2383,9 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		return
 	}
 	msgs := []map[string]any{{"role": "user", "content": prompt}}
-	cfg := loopcore.Config{MaxRounds: 10, WallClock: 600 * time.Second, RoundTimeout: 120 * time.Second}
+	// A 方案（Mr2109 2026-11-16 定）：重任务单轮给足时间 —— 墙钟 30m / 单轮 5m，
+	// 配合 settleChatStatusLocked 的续跑重派形成「跑→部分→接着跑」。
+	cfg := loopcore.Config{MaxRounds: 40, WallClock: 1800 * time.Second, RoundTimeout: 300 * time.Second}
 	kres := loopcore.Run(ctx, cfg, task.Model, "你是虫族执行体，完成给定任务。", msgs, loopcore.Deps{Infer: inf})
 	lcKind := string(kres.ExitKind)
 	if strings.TrimSpace(lcKind) == "" && ctx.Err() != nil {

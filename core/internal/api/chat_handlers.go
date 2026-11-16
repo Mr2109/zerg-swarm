@@ -2545,9 +2545,9 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 
 	// 最小必要构造：Config 取对话默认值（MaxRounds 10 / WallClock 600s / RoundTimeout 120s）。
 	kres := loopcore.Run(runCtx, loopcore.Config{
-		MaxRounds:    10,
-		WallClock:    600 * time.Second,
-		RoundTimeout: 120 * time.Second,
+		MaxRounds:    40,                 // A 方案：重任务给足轮次
+		WallClock:    1800 * time.Second, // 30 分钟墙钟
+		RoundTimeout: 300 * time.Second,  // 单轮 5 分钟
 		KeepRecent:   3,
 	}, model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
