@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,12 +29,13 @@ import (
 type tracedMutex struct {
 	core sync.Mutex // 真正的互斥
 
-	st      sync.Mutex // 只保护下面这几个账本字段
-	seq     int64
-	owner   int64
-	site    string
-	since   time.Time
-	waiting map[int64]waitRec
+	st       sync.Mutex // 只保护下面这几个账本字段
+	seq      int64
+	owner    int64
+	ownerGid int64
+	site     string
+	since    time.Time
+	waiting  map[int64]waitRec
 }
 
 type waitRec struct {
@@ -55,10 +57,32 @@ func callerSite() string {
 	return fmt.Sprintf("%s:%d", file, line)
 }
 
+// goid 取当前 goroutine id（只解析 runtime.Stack 首行，代价小）。
+// 用途：抓「同一 goroutine 二次 Lock」——sync.Mutex 不可重入，这种写法会把整机锁死。
+func goid() int64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	s := string(buf[:n])
+	s = strings.TrimPrefix(s, "goroutine ")
+	if i := strings.IndexByte(s, ' '); i > 0 {
+		s = s[:i]
+	}
+	v, _ := strconv.ParseInt(s, 10, 64)
+	return v
+}
+
 func (m *tracedMutex) Lock() {
 	id := atomic.AddInt64(&tracedSeq, 1)
 	site := callerSite()
+	me := goid()
 	m.st.Lock()
+	// ★ 自锁检测（2026-11-16 三次同类事故）：同一 goroutine 二次 Lock ⇒ 立刻炸，
+	// 报出拿锁点，别让它静默锁死整机（实测把 Start() 锁死后 API 都起不来）。
+	if m.ownerGid == me {
+		ownerSite := m.site
+		m.st.Unlock()
+		panic("死锁：同一 goroutine 重复 Lock（已持有于 " + ownerSite + "，本次在 " + site + "）")
+	}
 	if m.waiting == nil {
 		m.waiting = map[int64]waitRec{}
 	}
@@ -69,13 +93,13 @@ func (m *tracedMutex) Lock() {
 
 	m.st.Lock()
 	delete(m.waiting, id)
-	m.owner, m.site, m.since = id, site, time.Now()
+	m.owner, m.ownerGid, m.site, m.since = id, me, site, time.Now()
 	m.st.Unlock()
 }
 
 func (m *tracedMutex) Unlock() {
 	m.st.Lock()
-	m.owner, m.site, m.since = 0, "", time.Time{}
+	m.owner, m.ownerGid, m.site, m.since = 0, 0, "", time.Time{}
 	m.st.Unlock()
 	m.core.Unlock()
 }

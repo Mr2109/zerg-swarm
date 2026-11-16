@@ -392,12 +392,11 @@ func (s *MasterScheduler) Start() {
 	}
 	go s.mu.watch("sched.mu")
 	// 启动即对账：盘上有任务目录、账上却没有 ⇒ 收回队列（Mr2109：任务不能消失）。
-	s.mu.Lock()
+	// ★ Start() 顶部已 Lock（非重入），这里**再加锁就是自锁死** —— 实测整机 API 起不来。
 	if n := s.reconcileTaskDirsLocked(); n > 0 {
 		log.Printf("🩹 scheduler: 启动对账收回 %d 条丢件", n)
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 	}
-	s.mu.Unlock()
 	restored := s.queue.Len()
 	s.dispatchLocked()
 	// ★ 2026-11-16：运行期守护 —— 任务 goroutine 无声死掉时槽位不释放（实测卡 2.5 小时、队列不动）。
