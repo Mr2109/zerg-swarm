@@ -154,6 +154,8 @@ func TestMasterScheduler_Priority(t *testing.T) {
 
 // TestMasterScheduler_SubmitAndQueue — 提交任务（echo 快速完成——验证状态流转不崩）
 func TestMasterScheduler_SubmitAndQueue(t *testing.T) {
+	// 本用例验老进程分支语义 ⇒ 用逃生门退回（默认已改走对话执行器）
+	t.Setenv("ZERG_TASK_EXEC", "process")
 	// v2.5.6 2026-08-28 测试隔离: 主控在跑会写 /tmp/zerg-tasks.json——测试切到临时文件（防恢复真实任务干扰）
 	// 待修补 #35: 统一走 isolateTasksFile（t.Cleanup 严格恢复）——不用手写 defer
 	isolateTasksFile(t)
@@ -181,6 +183,7 @@ func TestMasterScheduler_SubmitAndQueue(t *testing.T) {
 
 // TestMasterScheduler_ConcurrentLimit — 并发限制（maxConcurrent）
 func TestMasterScheduler_ConcurrentLimit(t *testing.T) {
+	t.Setenv("ZERG_TASK_EXEC", "process")
 	// 测试隔离（同 SubmitAndQueue）: 持久化文件切临时目录——不写/不读真机 /tmp/zerg-tasks.json
 	isolateTasksFile(t)
 	isolateTaskRoot(t)
@@ -302,6 +305,7 @@ func TestChatTaskAdmissible_SlotFree(t *testing.T) {
 // TestMasterScheduler_PartialExit — agent 退码 3（exitPartial：只跑子集且子集全绿）应判"待续"（waiting_retry），
 // 不是 failed；且 retry_count 不增（Mr2109 2026-11-16）。
 func TestMasterScheduler_PartialExit(t *testing.T) {
+	t.Setenv("ZERG_TASK_EXEC", "process")
 	isolateTasksFile(t)
 	isolateTaskRoot(t)
 

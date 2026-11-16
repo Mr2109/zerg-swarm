@@ -889,8 +889,11 @@ func (s *MasterScheduler) runTask(task *Task) {
 		s.runZergFlow(task)
 		return
 	}
-	if task.SessionID != "" {
-		s.runChatTask(task) // 复合任务：会话是执行体（T3 填实；此处先调同名桩）
+	// Mr2109 2026-11-16 定：任务体 = 虫族对话 ⇒ **一律**走对话执行器（不再按 session_id 是否为空分流）。
+	// 无 session_id 时 runChatTask 自己建会话；进程分支只留给 Flow=="zerg"（上文已拦）。
+	// 回退开关：ZERG_TASK_EXEC=process ⇒ 退回老的进程分支（出问题时的逃生门）。
+	if os.Getenv("ZERG_TASK_EXEC") != "process" {
+		s.runChatTask(task)
 		return
 	}
 	// v2.5.5 T2: 内部任务建 worktree（隔离开发——任务 git 底座——Mr2109）
