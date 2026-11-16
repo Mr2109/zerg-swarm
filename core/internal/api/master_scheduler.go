@@ -298,7 +298,7 @@ type MasterScheduler struct {
 	chatMaxConcurrent int
 	// chatRunner —— 会话执行体（T3g）：非 nil 时 runChatTask 走它（带消息落库），
 	// nil 时回落 chatInfer 直连路径。签名与 ChatHandlers.RunTurnCore 一致。
-	chatRunner func(ctx context.Context, sessionID, model, prompt string) (string, bool, error)
+	chatRunner func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, error)
 	// v2.5.x T3e: 推理端（对话执行体的 Infer）。main 装配时经 SetChatInfer 注入一次；nil ⇒ runChatTask 直接置 failed。
 	chatInfer loopcore.Infer
 }
@@ -436,7 +436,7 @@ func (s *MasterScheduler) SetChatStore(store *chat.ChatStore) {
 
 // SetChatInfer 注入推理端（main 装配时调一次；nil ⇒ runChatTask 直接置 failed）。
 // SetChatRunner 注入会话执行体（main 装配时调一次）。
-func (s *MasterScheduler) SetChatRunner(fn func(ctx context.Context, sessionID, model, prompt string) (string, bool, error)) {
+func (s *MasterScheduler) SetChatRunner(fn func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, error)) {
 	s.mu.Lock()
 	s.chatRunner = fn
 	s.mu.Unlock()
@@ -2320,6 +2320,20 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 // defaultChatTaskModel —— 任务没写 model 时的默认执行模型（2026-11-16 Mr2109 定：任务体=对话）。
 const defaultChatTaskModel = "example-35b-v2"
 
+// chatTaskReportName —— 任务报告文件名（执行器要求落盘的那份）。
+const chatTaskReportName = "report.md"
+
+// taskWorkRoot —— 任务工作根。必须落在**写盘允许根**内（实测 /tmp 被闸拦：
+// 「目标路径不在允许根内（允许根仅仓库与 ~/.zerg/state）」⇒ 模型写不出报告 ⇒ 永远 partial）。
+// 2026-11-16 改为 ~/.zerg/state/zerg-tasks（允许根内，模型与系统都能写）。
+func taskWorkRoot() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return filepath.Join(os.TempDir(), "zerg-tasks")
+	}
+	return filepath.Join(home, ".zerg", "state", "zerg-tasks")
+}
+
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	if st == "waiting_retry" {
 		task.Attempt++
@@ -2378,19 +2392,34 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			prompt += "- [" + st.Kind + "] " + st.Text + "\n"
 		}
 	}
+	// 交付硬要求：没落盘 = partial（实测 1479 字正文仍判 partial）⇒ 显式点名要写报告文件。
+	reportPath := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
+	prompt += "\n硬要求：把结论写成 " + reportPath + "（用 fs write 工具，绝对路径），"
+	prompt += "写完再收口；只给口头结论不算交付。\n"
 	// T3g：优先走会话执行体（消息落库 + 与 chat 链路同一条内核路径）。
 	// A 方案：上层 ctx 必须 ≥ 内核墙钟（1800s），否则 120s 就把整轮砍了。
 	ctx, cancel := context.WithTimeout(context.Background(), 1860*time.Second)
 	defer cancel()
 	if run := s.chatRunner; run != nil {
 		log.Printf("▶️ scheduler: chatTask start %s sid=%s model=%q promptLen=%d", task.ID, task.SessionID, task.Model, len(prompt))
-		kind, delivered, rerr := run(ctx, task.SessionID, task.Model, prompt)
-		log.Printf("⏹️ scheduler: chatTask done %s kind=%q delivered=%v err=%v", task.ID, kind, delivered, rerr)
+		kind, delivered, content, rerr := run(ctx, task.SessionID, task.Model, prompt)
 		if rerr != nil {
 			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
 			// 超时/中断没带出 exitKind ⇒ 归 round_timeout（映射到 waiting_retry），✗ 不许当 failed。
 			if strings.TrimSpace(kind) == "" {
 				kind = "round_timeout"
+			}
+		}
+		// 治本：交付物由**系统**落盘（不指望模型记得调写盘工具）。
+		// 有正文 ⇒ 写 report.md；写成功即视为已交付（delivered 由文件事实决定，不由模型行为决定）。
+		if strings.TrimSpace(content) != "" {
+			rp := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
+			_ = os.MkdirAll(filepath.Dir(rp), 0o755)
+			if werr := os.WriteFile(rp, []byte(content), 0o644); werr != nil {
+				log.Printf("⚠️ scheduler: task %s 报告落盘失败: %v", task.ID, werr)
+			} else {
+				delivered = true
+				log.Printf("📄 scheduler: task %s 系统代落盘报告 %s（%d 字节）", task.ID, rp, len(content))
 			}
 		}
 		st, merr := chatExitToTaskStatus(kind, delivered, false)
