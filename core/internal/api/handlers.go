@@ -194,7 +194,8 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Class    string `json:"class"`
 		CocoonID string `json:"cocoon_id"`
 		// Steps 占位：另一路在加 Task.Steps，先声明本键（让严格解码不吃 steps —— 透传待合）。
-		Steps []TaskStep `json:"steps,omitempty"`
+		Steps     []TaskStep `json:"steps,omitempty"`
+		SessionID string     `json:"session_id,omitempty"`
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -276,6 +277,7 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Class:           taskClass,    // P1 优先权（空 = cocoon，由队列侧兜）
 		CocoonID:        req.CocoonID, // 设备粘性键（空 = 不是茧发的任务）
 		Steps:           req.Steps,
+		SessionID:       req.SessionID,
 		CreatedAt:       time.Now(),
 	}
 	// B 项③ 片（单子）: 片字段落进任务（未声明片字段 ⇒ 全是零值，等价于没这一行）

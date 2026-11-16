@@ -266,6 +266,9 @@ func taskSubmitBody(inv *invocation) (string, error) {
 	if inv.acceptanceDeclared {
 		body["acceptance"] = inv.acceptance // 显式空数组也发（与「没写」是两件事）
 	}
+	if inv.session != "" {
+		body["session_id"] = inv.session
+	}
 	if inv.stepsDeclared {
 		// 复合任务步清单：CLI 收 `--step "do: 做甲"` 这种 `kind: 文本` 串，转成服务端要的对象数组
 		// （TaskStep{kind,text,done}）；无冒号 ⇒ kind=do、整串作文本。

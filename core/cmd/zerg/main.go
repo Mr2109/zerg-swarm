@@ -1509,6 +1509,7 @@ type invocation struct {
 	modelWant          string
 	priority           string
 	sliceID            string
+	session            string
 	dependsOn          []string
 	acceptance         []string
 	acceptanceDeclared bool
@@ -2327,7 +2328,7 @@ func valueFlagTakesNext(a string) bool {
 // valueFlagName 认「动作面旗标」的名字（**唯一真源**：解析与 `--k=v` 分派都读它）。
 func valueFlagName(a string) string {
 	switch a {
-	case "--desc", "--label", "--model", "--priority", "--slice-id", "--depends-on", "--acceptance", "--to", "--set",
+	case "--desc", "--label", "--model", "--priority", "--slice-id", "--session", "--depends-on", "--acceptance", "--to", "--set",
 		"--port",
 		// GAP-20261102-07：`task ls` 的等值过滤（可重复，AND）与分页。
 		// 名字表是唯一真源 —— 不登记就一律退 2「未知旗标」，
@@ -2823,8 +2824,9 @@ func (inv *invocation) setValueFlag(name, val string) {
 		inv.modelWant = val
 	case "--priority":
 		inv.priority = val
-	case "--slice-id":
+	case "--slice-id", "--session":
 		inv.sliceID = val
+		inv.session = val
 	case "--depends-on":
 		inv.dependsOn = append(inv.dependsOn, val)
 	case "--acceptance":
