@@ -543,10 +543,23 @@ impl ZergApp {
                         .collect();
                     let done: Vec<_> = list
                         .iter()
-                        .filter(|t| {
-                            let s = t.status.as_deref().unwrap_or("");
-                            s == "done" || s == "failed"
-                        })
+                        .filter(|t| t.status.as_deref() == Some("done"))
+                        .collect();
+                    // Mr2109: 失败任务单独成组（不再混入完成组）。
+                    // ★ 2026-11-16 R1 起失败态是 `retry`（可续跑），`failed` 只留存量 ⇒ 两态都归这组。
+                    let failed: Vec<_> = list
+                    	.iter()
+                    	.filter(|t| matches!(t.status.as_deref(), Some("retry") | Some("failed")))
+                    	.collect();
+                    // Mr2109: 人工审查任务单独成组
+                    let manual_review: Vec<_> = list
+                        .iter()
+                        .filter(|t| t.status.as_deref() == Some("manual_review"))
+                        .collect();
+                    // Mr2109: 取消任务单独成组
+                    let cancelled: Vec<_> = list
+                        .iter()
+                        .filter(|t| t.status.as_deref() == Some("cancelled"))
                         .collect();
                     // APP-A03: 其它未知状态兜底显示——任何状态都不许凭空消失
                     let others: Vec<_> = list
@@ -561,6 +574,8 @@ impl ZergApp {
                                     | "done"
                                     | "failed"
                                     | "waiting_retry"
+                                    | "manual_review"
+                                    | "cancelled"
                             )
                         })
                         .collect();
@@ -611,11 +626,7 @@ impl ZergApp {
                         }
                     });
                     let queued_count = queued.len();
-                    egui::CollapsingHeader::new(format!(
-                        "⏳ {}（{}）",
-                        t!("task.state_queued"),
-                        queued_count
-                    ))
+                    egui::CollapsingHeader::new(t!("task.group_queued", n = queued_count))
                     .id_salt("task_group_queued") // APP-A08: 稳定 id
                     .default_open(true)
                     .show(ui, |ui| {
@@ -635,6 +646,45 @@ impl ZergApp {
                                 self.task_row(ui, t);
                             }
                             if waiting_count == 0 {
+                                ui.weak(t!("common.none"));
+                            }
+                        });
+                    // Mr2109: 失败任务单独成组（不再混入完成组）
+                    let failed_count = failed.len();
+                    egui::CollapsingHeader::new(t!("task.group_failed", n = failed_count))
+                        .id_salt("task_group_failed") // APP-A08: 稳定 id
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for t in &failed {
+                                self.task_row(ui, t);
+                            }
+                            if failed_count == 0 {
+                                ui.weak(t!("common.none"));
+                            }
+                        });
+                    // Mr2109: 人工审查任务单独成组
+                    let review_count = manual_review.len();
+                    egui::CollapsingHeader::new(t!("task.group_manual_review", n = review_count))
+                        .id_salt("task_group_manual_review") // APP-A08: 稳定 id
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for t in &manual_review {
+                                self.task_row(ui, t);
+                            }
+                            if review_count == 0 {
+                                ui.weak(t!("common.none"));
+                            }
+                        });
+                    // Mr2109: 取消任务单独成组
+                    let cancelled_count = cancelled.len();
+                    egui::CollapsingHeader::new(t!("task.group_cancelled", n = cancelled_count))
+                        .id_salt("task_group_cancelled") // APP-A08: 稳定 id
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for t in &cancelled {
+                                self.task_row(ui, t);
+                            }
+                            if cancelled_count == 0 {
                                 ui.weak(t!("common.none"));
                             }
                         });
@@ -662,26 +712,22 @@ impl ZergApp {
                             .unwrap_or_else(|| t!("common.unknown_date").to_string());
                         by_date.entry(date).or_default().push(t);
                     }
-                    egui::CollapsingHeader::new(format!(
-                        "✅ {}（{}）",
-                        t!("task.state_done"),
-                        done_count
-                    ))
-                    .id_salt("task_group_done") // APP-A08: 稳定 id
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        if done_count == 0 {
-                            ui.weak(t!("common.none"));
-                        }
-                        // 日期分组（倒序——最新日期在上——BTreeMap 反序）
-                        let dates: Vec<String> = by_date.keys().rev().cloned().collect();
-                        for date in dates {
-                            let day_tasks = &by_date[&date];
-                            egui::CollapsingHeader::new(format!(
-                                "📅 {}（{}）",
-                                date,
-                                day_tasks.len()
-                            ))
+                    egui::CollapsingHeader::new(t!("task.group_done", n = done_count))
+                        .id_salt("task_group_done") // APP-A08: 稳定 id
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            if done_count == 0 {
+                                ui.weak(t!("common.none"));
+                            }
+                            // 日期分组（倒序——最新日期在上——BTreeMap 反序）
+                            let dates: Vec<String> = by_date.keys().rev().cloned().collect();
+                            for date in dates {
+                                let day_tasks = &by_date[&date];
+                                egui::CollapsingHeader::new(format!(
+                                    "📅 {}（{}）",
+                                    date,
+                                    day_tasks.len()
+                                ))
                             .id_salt(format!("task_day_{}", date)) // APP-A08: 按日期稳定 id
                             .default_open(false)
                             .show(ui, |ui| {
