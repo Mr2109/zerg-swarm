@@ -50,6 +50,8 @@ const (
 	StatusFailed       = "failed"        // 终态: 失败
 	StatusWaitingRetry = "waiting_retry" // 等环境恢复（可恢复——非终态）
 	StatusCancelled    = "cancelled"     // 终态: 已撤（本刀新增）
+	StatusRetry        = "retry"         // 失败待续（可续跑——非终态）
+	StatusManualReview = "manual_review" // 人工审（需人动——非终态）
 )
 
 // closedReasonSet 结案理由闭集（§11.5 定稿: 小闭集必填——superseded/obsolete/duplicate/abandoned + other 兜底）。

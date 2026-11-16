@@ -17,7 +17,8 @@ func TestChatExitToTaskStatus(t *testing.T) {
 		{"natural_delivered", "natural", true, false, "done", false},
 		{"timeout", "timeout", false, false, "waiting_retry", false},
 		{"no_progress", "no_progress", false, false, "waiting_retry", false},
-		{"bad_format", "bad_format", false, false, "failed", false},
+		// R1（Mr2109 2026-11-16）：格式坏不再判终态 failed，改为 retry（可续跑）。
+		{"bad_format", "bad_format", false, false, "retry", false},
 		{"interrupted", "natural", true, true, "paused", false},
 		{"unknown_kind_errors", "weird_kind", false, false, "", true},
 	}

@@ -12,7 +12,7 @@ import "fmt"
 //  2. delivered=true 且 exitKind=="natural" ⇒ "done"（自然交付）
 //  3. exitKind 含 timeout/超时 ⇒ "waiting_retry"（超时待重试）
 //  4. exitKind=="no_progress" ⇒ "waiting_retry"
-//  5. exitKind 含 bad_format/badformat ⇒ "failed"（格式坏，不可恢复）
+//  5. exitKind 含 bad_format/badformat ⇒ "retry"（格式坏——待续，可续跑）
 //  6. 其它未知 kind ⇒ 返回 error（绝不静默落成 done）
 
 func chatExitToTaskStatus(exitKind string, delivered bool, interrupted bool) (string, error) {
@@ -32,7 +32,7 @@ func chatExitToTaskStatus(exitKind string, delivered bool, interrupted bool) (st
 	case exitKind == "no_progress":
 		return "waiting_retry", nil
 	case containsKind(exitKind, "bad_format", "badformat"):
-		return "failed", nil
+		return "retry", nil
 	default:
 		return "", fmt.Errorf("chatExitToTaskStatus: 未知 exitKind %q（不允许默认 done）", exitKind)
 	}
