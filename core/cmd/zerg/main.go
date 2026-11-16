@@ -2824,9 +2824,13 @@ func (inv *invocation) setValueFlag(name, val string) {
 		inv.modelWant = val
 	case "--priority":
 		inv.priority = val
-	case "--slice-id", "--session":
+	case "--slice-id":
 		inv.sliceID = val
+	case "--session":
+		// chat 家族靠 inv.kv["--session"] 判「给过没有」（hasFlag/flagVal）⇒ 必须一并落 kv，
+		// 否则 `chat send --session X` 会误报 missing_session（2026-11-16 回归修复）。
 		inv.session = val
+		inv.kvSet("--session", val)
 	case "--depends-on":
 		inv.dependsOn = append(inv.dependsOn, val)
 	case "--acceptance":
