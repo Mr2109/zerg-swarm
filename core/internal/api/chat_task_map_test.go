@@ -42,7 +42,8 @@ func TestChatExitToTaskStatus(t *testing.T) {
 
 // 补充：deliver=true 但 kind 非 natural 且未中断 ⇒ 落未知 kind 报错（绝不默认 done）。
 func TestChatExitToTaskStatus_NonNaturalNoInterruptErrors(t *testing.T) {
-	if _, err := chatExitToTaskStatus("partial", true, false); err == nil {
+	// 注：partial 已明确映射为 waiting_retry（2026-11-16），故这里用真未知 kind。
+	if _, err := chatExitToTaskStatus("mystery_kind", true, false); err == nil {
 		t.Fatal("非自然交付且未中断：期望报错（不默认 done），实无报错")
 	}
 }

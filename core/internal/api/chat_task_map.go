@@ -23,6 +23,9 @@ func chatExitToTaskStatus(exitKind string, delivered bool, interrupted bool) (st
 		return "done", nil
 	case containsKind(exitKind, "timeout", "超时"):
 		return "waiting_retry", nil
+	case containsKind(exitKind, "partial"):
+		// partial run（只跑了子集且子集全绿）⇒ 步还没走完，待续，✗ 不当失败。
+		return "waiting_retry", nil
 	case exitKind == "no_progress":
 		return "waiting_retry", nil
 	case containsKind(exitKind, "bad_format", "badformat"):
