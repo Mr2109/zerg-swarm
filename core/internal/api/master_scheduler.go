@@ -2358,9 +2358,15 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 // ★ 只做到「建会话 + 落 id + 置 running」；✗ 发消息、✗ 读 SSE（下片）。
 func (s *MasterScheduler) runChatTask(task *Task) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	// v2.5.x T6b: 对话任务结束即回收会话槽位计数（defer 最稳——同步返回必执行）。
-	defer s.decrementChatInflightLocked()
+	locked := true
+	// ★ 2026-11-16：**长调用期间必须放锁** —— 原来整轮持锁 ⇒ /api/sched/* 全部超时
+	// （实测 sched set 打 60s 死）；这里用 locked 标记在长调用前后成对放/取。
+	defer func() {
+		s.decrementChatInflightLocked()
+		if locked {
+			s.mu.Unlock()
+		}
+	}()
 	// ② 有 session_id 直接用；没有就调用 chat store 建一个（模型取 task.Model、
 	//   父会话取 task.ParentSessionID、标题取 task.Description）。
 	if task.SessionID == "" {
@@ -2405,7 +2411,11 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	defer cancel()
 	if run := s.chatRunner; run != nil {
 		log.Printf("▶️ scheduler: chatTask start %s sid=%s model=%q promptLen=%d", task.ID, task.SessionID, task.Model, len(prompt))
+		s.mu.Unlock()
+		locked = false
 		kind, delivered, content, rerr := run(ctx, task.SessionID, task.Model, prompt)
+		s.mu.Lock()
+		locked = true
 		if rerr != nil {
 			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
 			// 超时/中断没带出 exitKind ⇒ 归 round_timeout（映射到 waiting_retry），✗ 不许当 failed。
@@ -2443,7 +2453,11 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// A 方案（Mr2109 2026-11-16 定）：重任务单轮给足时间 —— 墙钟 30m / 单轮 5m，
 	// 配合 settleChatStatusLocked 的续跑重派形成「跑→部分→接着跑」。
 	cfg := loopcore.Config{MaxRounds: 40, WallClock: 1800 * time.Second, RoundTimeout: 300 * time.Second}
+	s.mu.Unlock()
+	locked = false
 	kres := loopcore.Run(ctx, cfg, task.Model, "你是虫族执行体，完成给定任务。", msgs, loopcore.Deps{Infer: inf})
+	s.mu.Lock()
+	locked = true
 	lcKind := string(kres.ExitKind)
 	if strings.TrimSpace(lcKind) == "" && ctx.Err() != nil {
 		lcKind = "round_timeout" // 同上：超时不留空 kind，避免落 failed
