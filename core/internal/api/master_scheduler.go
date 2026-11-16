@@ -375,6 +375,20 @@ func (s *MasterScheduler) Start() {
 	s.started = true
 	// R7 GAP-20260927-210 ②: 载入持久化的并发上限/暂停位（首跑无件 ⇒ 保持构造参数给的默认）。
 	s.loadSchedConfigLocked()
+	// 启动清幽灵：上个实例遗留的 running 必然已死（本机进程不跨重启）
+	// ⇒ 全部收回队列重派，否则它会白占 maxConcurrent 槽位约 10 分钟（等心跳超时）。
+	if len(s.running) > 0 {
+		n := 0
+		for id, t := range s.running {
+			delete(s.running, id)
+			t.applyStatus(StatusQueued, time.Now())
+			t.Attempt = 0
+			heap.Push(&s.queue, t)
+			n++
+		}
+		log.Printf("🧹 scheduler: start — 回收幽灵 running %d 条（上个实例遗留）", n)
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+	}
 	restored := s.queue.Len()
 	s.dispatchLocked()
 	s.mu.Unlock()
@@ -2303,6 +2317,9 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 
 // settleChatStatusLocked —— 收口一条对话任务的终态（调用方持 s.mu）。
 // partial/waiting_retry 不算完结：attempt+1 后重新入队；3 次仍不完 ⇒ paused 转人工。
+// defaultChatTaskModel —— 任务没写 model 时的默认执行模型（2026-11-16 Mr2109 定：任务体=对话）。
+const defaultChatTaskModel = "example-35b-v2"
+
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	if st == "waiting_retry" {
 		task.Attempt++
@@ -2346,6 +2363,12 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 	}
 	// ③ 会话是执行体——置 running（派发已标 running，此处确保态为 running 并落盘）。
+	// ★ 2026-11-16：老任务没有 model ⇒ 网关回落配置默认 qwable-v1.q5_k_m（路由表里不存在）
+	// ⇒ 每次 502 秒失败。空 model 一律补默认模型，并在日志点名。
+	if strings.TrimSpace(task.Model) == "" {
+		task.Model = defaultChatTaskModel
+		log.Printf("🔧 scheduler: task %s 空 model ⇒ 用默认 %s", task.ID, defaultChatTaskModel)
+	}
 	task.applyStatus(StatusRunning, time.Now())
 	// prompt 含步骤：有步骤时附「按步执行」清单（回执点名每步）。
 	prompt := task.Description
@@ -2360,7 +2383,9 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1860*time.Second)
 	defer cancel()
 	if run := s.chatRunner; run != nil {
+		log.Printf("▶️ scheduler: chatTask start %s sid=%s model=%q promptLen=%d", task.ID, task.SessionID, task.Model, len(prompt))
 		kind, delivered, rerr := run(ctx, task.SessionID, task.Model, prompt)
+		log.Printf("⏹️ scheduler: chatTask done %s kind=%q delivered=%v err=%v", task.ID, kind, delivered, rerr)
 		if rerr != nil {
 			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
 			// 超时/中断没带出 exitKind ⇒ 归 round_timeout（映射到 waiting_retry），✗ 不许当 failed。
