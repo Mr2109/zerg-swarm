@@ -2413,7 +2413,11 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	prompt += "\n硬要求：把结论写成 " + reportPath + "（用 fs write 工具，绝对路径），"
 	prompt += "写完再收口；只给口头结论不算交付。\n"
 	// 系统预检索（Mr2109：让系统帮模型快速找到内容，而不是让它自己翻）
-	prompt += taskPrefetch(task.Description)
+	acc := []string{}
+	if task.Acceptance != nil {
+		acc = *task.Acceptance
+	}
+	prompt += taskPrefetch(task.SliceID, task.Steps, acc)
 	// ★ 2026-11-16：长任务必须自带心跳 —— 内核墙钟 30m，而死信回收 10m 就判「心跳超时且进程已丢」
 	// ⇒ 任务每 10 分钟被重新派发一次，永远跑不完（实测同一条 11:18 与 11:28 各起一次）。
 	stopHB := make(chan struct{})

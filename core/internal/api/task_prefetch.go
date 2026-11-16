@@ -13,12 +13,13 @@ import (
 //
 // 背景：执行器只给模型 `zerg` / `doc_search` / `write_file` / `patch_file` 四个工具，
 // 模型开局没有地图 ⇒ 一轮轮 `zerg code show` 整文件（实测单次回执 9.5K 字、单任务 100+ 轮）。
-// 这里在**系统侧**先按任务描述里的关键词扫一遍 Go 源，把「文件:行 + 该行原文」清单塞进首轮提示，
-// 让模型第一轮就能直接 `zerg code show <件:起-止>` 取片段，而不是先花十轮找位置。
+// 方案 A（Mr2109 2026-11-16 拍）：**不猜自然语言**，只用任务自带的结构化字段——
+// slice_id、steps[].Text 里反引号包住的串、acceptance[] 里的 ASCII 标识符。
+// 抽不出标识符 ⇒ **不注入**（宁缺勿滥，不拿猜测的噪声占上下文）。
 //
-// 成本上限（防拖慢）：最多 6000 个 .go 文件、单文件 256KB、命中 12 条、扫描 3 秒软上限。
-func taskPrefetch(desc string) string {
-	kws := prefetchKeywords(desc)
+// 上限（防拖慢）：命中 ≤12 条 / 扫 ≤6000 件 / 单件 ≤256KB。
+func taskPrefetch(sliceID string, steps []TaskStep, acceptance []string) string {
+	kws := structuredKeywords(sliceID, steps, acceptance)
 	if len(kws) == 0 {
 		return ""
 	}
@@ -79,52 +80,79 @@ func taskPrefetch(desc string) string {
 		return hits[i].line < hits[j].line
 	})
 	var b strings.Builder
-	b.WriteString("\n\n## 相关位置（系统预检索 · 直接 `zerg code show <件>:<起>-<止>` 取上下文，别整文件读）\n")
+	b.WriteString("\n\n## 相关位置（系统预检索 · 取自任务自带字段 · 直接 `zerg code show <件>:<起>-<止>` 取片段）\n")
 	for _, h := range hits {
 		b.WriteString("- " + h.file + ":" + strconv.Itoa(h.line) + "  " + h.text + "\n")
 	}
 	return b.String()
 }
 
-// prefetchKeywords —— 从任务描述里抽关键词（中文串取 2-4 字连续段，英文/标识符取长度≥4 的词）。
-func prefetchKeywords(desc string) []string {
+// structuredKeywords —— 只从结构化字段抽**标识符**（不猜自然语言）。
+func structuredKeywords(sliceID string, steps []TaskStep, acceptance []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(s string) {
 		s = strings.TrimSpace(s)
-		if len([]rune(s)) < 2 || seen[s] || len(out) >= 8 {
+		if !isIdentifierToken(s) || seen[s] || len(out) >= 8 {
 			return
 		}
 		seen[s] = true
 		out = append(out, s)
 	}
-	// 反引号 / 引号里的标识符优先（任务描述常写 `cmdTaskDone`、`runChatTask` 这类精确名）
-	for _, seg := range strings.FieldsFunc(desc, func(r rune) bool { return r == '`' || r == '"' || r == '「' || r == '」' }) {
-		if isIdentLike(seg) {
+	add(sliceID)
+	for _, st := range steps {
+		for _, seg := range quotedSegments(st.Text) {
 			add(seg)
 		}
 	}
-	for _, w := range strings.FieldsFunc(desc, func(r rune) bool {
-		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-')
-	}) {
-		if isIdentLike(w) {
-			add(w)
+	for _, a := range acceptance {
+		for _, tok := range identTokens(a) {
+			add(tok)
 		}
 	}
 	return out
 }
 
-func isIdentLike(s string) bool {
-	if len([]rune(s)) < 3 {
-		return false
-	}
-	hasLetter := false
-	for _, r := range s {
-		if unicode.IsLetter(r) || r == '_' {
-			hasLetter = true
+// quotedSegments —— 反引号/双引号包住的片段。
+func quotedSegments(s string) []string {
+	var out []string
+	for _, q := range []string{"`", "\""} {
+		parts := strings.Split(s, q)
+		for i := 1; i < len(parts); i += 2 {
+			out = append(out, parts[i])
 		}
 	}
-	return hasLetter
+	return out
+}
+
+// identTokens —— 从一段文本里挑「像标识符」的词。
+func identTokens(s string) []string {
+	var out []string
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool {
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.' || r == '/' || r == ':')
+	}) {
+		if isIdentifierToken(w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// isIdentifierToken —— 只看 ASCII 主体：≥4 个 ASCII 字母/数字/下划线，且不含非 ASCII（中文一律不猜）。
+func isIdentifierToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	ascii := 0
+	for _, r := range s {
+		if r > unicode.MaxASCII {
+			return false
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			ascii++
+		}
+	}
+	return ascii >= 4
 }
 
 func truncateRunes(s string, n int) string {
