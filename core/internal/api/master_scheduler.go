@@ -296,6 +296,9 @@ type MasterScheduler struct {
 	// v2.5.x T6a: 会话并发控制 —— 零值按 2 处理（见 chatSlotFree）。
 	chatInflight      int
 	chatMaxConcurrent int
+	// chatRunner —— 会话执行体（T3g）：非 nil 时 runChatTask 走它（带消息落库），
+	// nil 时回落 chatInfer 直连路径。签名与 ChatHandlers.RunTurnCore 一致。
+	chatRunner func(ctx context.Context, sessionID, model, prompt string) (string, bool, error)
 	// v2.5.x T3e: 推理端（对话执行体的 Infer）。main 装配时经 SetChatInfer 注入一次；nil ⇒ runChatTask 直接置 failed。
 	chatInfer loopcore.Infer
 }
@@ -418,6 +421,13 @@ func (s *MasterScheduler) SetChatStore(store *chat.ChatStore) {
 }
 
 // SetChatInfer 注入推理端（main 装配时调一次；nil ⇒ runChatTask 直接置 failed）。
+// SetChatRunner 注入会话执行体（main 装配时调一次）。
+func (s *MasterScheduler) SetChatRunner(fn func(ctx context.Context, sessionID, model, prompt string) (string, bool, error)) {
+	s.mu.Lock()
+	s.chatRunner = fn
+	s.mu.Unlock()
+}
+
 func (s *MasterScheduler) SetChatInfer(inf loopcore.Infer) {
 	s.mu.Lock()
 	s.chatInfer = inf
@@ -2315,6 +2325,20 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	}
 	// ③ 会话是执行体——置 running（派发已标 running，此处确保态为 running 并落盘）。
 	task.applyStatus(StatusRunning, time.Now())
+	// T3g：优先走会话执行体（消息落库 + 与 chat 链路同一条内核路径）。
+	if run := s.chatRunner; run != nil {
+		kind, delivered, rerr := run(context.Background(), task.SessionID, task.Model, task.Description)
+		if rerr != nil {
+			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
+		}
+		st, merr := chatExitToTaskStatus(kind, delivered, false)
+		if merr != nil {
+			st = "failed"
+		}
+		task.applyStatus(st, time.Now())
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		return
+	}
 	inf := s.chatInfer
 	if inf == nil {
 		task.applyStatus("failed", time.Now())

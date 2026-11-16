@@ -28,13 +28,13 @@ func TestSliceMount_DanglingDepErrorNamesEveryMissingID(t *testing.T) {
 	}
 
 	// ① 板上先挂真片 S1 —— 它是「存在的依赖」,后面不该出现在缺失名单里
-	if w := post(`{"description":"依赖片","slice_id":"S1","acceptance":["echo ok"]}`); w.Code != http.StatusAccepted {
+	if w := post(`{"description":"依赖片","slice_id":"S1","acceptance":["echo ok"],"steps":[{"kind":"do","text":"跑用例"}]}`); w.Code != http.StatusAccepted {
 		t.Fatalf("① 合法片 S1 应 202,实际 %d(body=%s)", w.Code, w.Body.String())
 	}
 	before := s.QueueLen()
 
 	// ② 同一次提交带多枚悬空(NOPE-A 重复写两次 ⇒ 只该点名一次)
-	w := post(`{"description":"多枚悬空","slice_id":"S9","depends_on":["S1","NOPE-A","NOPE-B","NOPE-A"],"acceptance":["echo ok"]}`)
+	w := post(`{"description":"多枚悬空","slice_id":"S9","depends_on":["S1","NOPE-A","NOPE-B","NOPE-A"],"acceptance":["echo ok"],"steps":[{"kind":"do","text":"跑用例"}]}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("② 悬空依赖必须 400,实际 %d(body=%s)", w.Code, w.Body.String())
 	}
@@ -74,7 +74,7 @@ func TestSliceMount_SingleDanglingStillNamesIt(t *testing.T) {
 	s := newSliceTestScheduler(t)
 	h := &Handlers{Scheduler: s}
 	req := httptest.NewRequest(http.MethodPost, "/api/tasks",
-		strings.NewReader(`{"description":"单枚悬空","slice_id":"S5","depends_on":["S1234"],"acceptance":["echo ok"]}`))
+		strings.NewReader(`{"description":"单枚悬空","slice_id":"S5","depends_on":["S1234"],"acceptance":["echo ok"],"steps":[{"kind":"do","text":"跑用例"}]}`))
 	w := httptest.NewRecorder()
 	h.SubmitTaskHandler(w, req)
 

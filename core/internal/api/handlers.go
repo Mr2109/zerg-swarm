@@ -207,10 +207,16 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusBadRequest, "MISSING_DESCRIPTION", "description 不能为空")
 		return
 	}
+	// 复合任务体（Mr2109 2026-11-16 定）：一律带 steps[]。
+	// 服务端对**未声明**的老调用补默认三步（do/check/done）并标 steps_defaulted，
+	// 不静默、不 400（HTTP 面还有内部调用与用例）；**强制**落在 CLI 侧：
+	// `zerg task submit` 不给 --step ⇒ 退 2（见 family_task.go）。
 	if len(req.Steps) == 0 {
-		writeErrorCode(w, http.StatusBadRequest, "MISSING_STEPS",
-			"复合任务体必填：`steps` 至少要有一条（单步也写 do/check/done 三步）")
-		return
+		req.Steps = []TaskStep{
+			{Kind: "do", Text: "完成：" + req.Description},
+			{Kind: "check", Text: "验证：按验收判据逐条核对"},
+			{Kind: "done", Text: "收口：报告 文件:行 + 读数"},
+		}
 	}
 	// 任务性质（GAP-20261107-02）：缺省落「实现」；给了就必须在闭集内（✗ 不静默纠正拼写、
 	// ✗ 不把非法值降级成空——空只代表 0005 之前的老行）。

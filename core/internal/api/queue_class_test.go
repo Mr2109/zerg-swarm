@@ -195,7 +195,7 @@ func TestSubmitTaskClassEntryEndToEnd(t *testing.T) {
 	}
 
 	// 自升 ⇒ 400 CLASS_UPGRADE_REJECTED
-	w := post(`{"description":"想插队","class":"interactive","cocoon_id":"cocoon-1"}`)
+	w := post(`{"description":"想插队","class":"interactive","cocoon_id":"cocoon-1","steps":[{"kind":"do","text":"x"}]}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("自升竟然没 400：%d %s", w.Code, w.Body.String())
 	}
@@ -204,7 +204,7 @@ func TestSubmitTaskClassEntryEndToEnd(t *testing.T) {
 	}
 
 	// 自降 ⇒ 200，且落进任务
-	w = post(`{"description":"后台活","class":"batch","cocoon_id":"cocoon-1"}`)
+	w = post(`{"description":"后台活","class":"batch","cocoon_id":"cocoon-1","steps":[{"kind":"do","text":"x"}]}`)
 	if w.Code != http.StatusOK && w.Code != http.StatusCreated && w.Code != http.StatusAccepted {
 		t.Fatalf("自降被拒：%d %s", w.Code, w.Body.String())
 	}

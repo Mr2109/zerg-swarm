@@ -2503,3 +2503,75 @@ func historyMsg(m *chat.Message) map[string]any {
 	}
 	return out
 }
+
+// RunTurnCore —— 供调度器（无 http）跑一轮：发一条用户消息并跑到结束。
+// 返回 exitKind（内核结束原因）、delivered（是否真交付）、err。
+// 最小必要构造：照抄 send 路径 loopcore.Run 的 Deps 装配，仅保留内核真正需要的
+// Infer / PersistMsg / MustSurvive，去掉 SSE·心跳·steer 等 http 层依赖（Exec 留 nil = 纯对话，
+// 模型无工具调用即自然收尾）。不依赖 se/sseMu/writeSSE/prog/ec/drainSteer 任一 http 字段。
+func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt string) (string, bool, error) {
+	// 系统提示：按会话冻结键取（nil rt ⇒ 按机器定格式 + 按会话冻结提示）。
+	sysPrompt := h.store.SessionSystemPrompt(sessionID, chatSystemPromptResolved(), model, nil)
+	// 本轮只发一条用户消息。
+	msgs := []map[string]any{{"role": "user", "content": prompt}}
+
+	// 最小 infer 适配：只走 Infer 主调 + 构造 loopcore.Response（无 SSE/观测）。
+	inferAdapter := func(ctx context.Context, model, sysP string, m []map[string]any,
+		onDelta func(deltaType, text string), toolsParam []map[string]any) (*loopcore.Response, error) {
+		ir, ierr := h.infer.Infer(chat.WithSessionID(ctx, sessionID), model, sysP, m)
+		if ierr != nil {
+			return nil, ierr
+		}
+		fin := ir.Finish // 上游收尾原因原值（length/tool_calls/stop…）
+		if fin == "" {
+			fin = "stop" // 空值兜底 ⇒ 保旧行为
+		}
+		kr := &loopcore.Response{
+			Content:      ir.Content,
+			Reasoning:    ir.Reasoning,
+			Finish:       fin,
+			TotalTokens:  int64(ir.InputTokens + ir.OutputTokens + ir.ReasoningTokens),
+			PromptTokens: ir.InputTokens,
+			EmptyShells:  ir.EmptyShells,
+		}
+		for _, tc := range ir.ToolCalls {
+			kr.ToolCalls = append(kr.ToolCalls, loopcore.ToolCall{ID: tc.ID, Name: tc.Name, Args: tc.Args, RawArgs: tc.RawArgs})
+		}
+		return kr, nil
+	}
+
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+
+	// 最小必要构造：Config 取对话默认值（MaxRounds 10 / WallClock 600s / RoundTimeout 120s）。
+	kres := loopcore.Run(runCtx, loopcore.Config{
+		MaxRounds:    10,
+		WallClock:    600 * time.Second,
+		RoundTimeout: 120 * time.Second,
+		KeepRecent:   3,
+	}, model, sysPrompt, msgs, loopcore.Deps{
+		Infer: inferAdapter,
+		PersistMsg: func(rec loopcore.PersistRecord) error {
+			_, err := h.store.AddMessage(messageFromPersist(sessionID, rec, model))
+			return err
+		},
+		// 压缩后必须仍在的约束（会话约束登记表）。
+		MustSurvive: func() []string {
+			var o []string
+			for _, c := range chat.SessionConstraints(sessionID) {
+				if c.MustSurvive && c.Canonical != "" {
+					o = append(o, c.Canonical)
+				}
+			}
+			return o
+		},
+		Session: sessionID,           // 只用于观测
+		CWD:     loopcore.RepoRoot(), // 产出引用的文件解析根
+	})
+
+	delivered := kres.DeliveryVerdict == "delivered"
+	if kres.Err != "" {
+		return kres.ExitKind, delivered, fmt.Errorf("%s", kres.Err)
+	}
+	return kres.ExitKind, delivered, nil
+}
