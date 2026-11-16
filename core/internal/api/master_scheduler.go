@@ -263,7 +263,7 @@ func (q *TaskQueue) Pop() interface{} {
 
 // MasterScheduler 主控总调度器
 type MasterScheduler struct {
-	mu             sync.Mutex
+	mu             tracedMutex           // 带持锁人账本（traced_mutex.go）；签名同 sync.Mutex，调用点零改动
 	queue          TaskQueue             // 优先级队列（外部高——内部低）
 	running        map[string]*Task      // 运行中任务
 	history        map[string]*Task      // v2.5.5 虫族UI: 已完成/失败任务历史（UI 列表显示——不丢）
@@ -390,6 +390,7 @@ func (s *MasterScheduler) Start() {
 		log.Printf("🧹 scheduler: start — 回收幽灵 running %d 条（上个实例遗留）", n)
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 	}
+	go s.mu.watch("sched.mu")
 	restored := s.queue.Len()
 	s.dispatchLocked()
 	// ★ 2026-11-16：运行期守护 —— 任务 goroutine 无声死掉时槽位不释放（实测卡 2.5 小时、队列不动）。
@@ -2460,6 +2461,17 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		log.Printf("🔧 scheduler: task %s 空 model ⇒ 用默认 %s", task.ID, defaultChatTaskModel)
 	}
 	task.applyStatus(StatusRunning, time.Now())
+	// ★ 复合任务兜底（Mr2109 2026-11-16 定：所有任务一律复合任务体）：
+	// submit 面已补默认三步，但队列里存量老任务 steps 为空 ⇒ 派发时同样补齐，
+	// 保证「每条跑起来的任务都带 steps」，不靠提示词、不靠模型自觉。
+	if len(task.Steps) == 0 {
+		task.Steps = []TaskStep{
+			{Kind: "do", Text: "完成：" + task.Description},
+			{Kind: "check", Text: "验证：按验收判据逐条核对"},
+			{Kind: "done", Text: "收口：报告 文件:行 + 读数"},
+		}
+		log.Printf("🧩 scheduler: task %s 无 steps ⇒ 系统补默认三步（复合任务兜底）", task.ID)
+	}
 	// prompt 含步骤：有步骤时附「按步执行」清单（回执点名每步）。
 	prompt := task.Description
 	if len(task.Steps) > 0 {
@@ -2486,9 +2498,10 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			case <-stopHB:
 				return
 			case <-tk.C:
-				s.mu.Lock()
+				// ★ 2026-11-16：**不要**在这里再加锁 —— touchHeartbeat 内部已 Lock，
+				// 这把锁不可重入，外面再 Lock 等于自杀：心跳协程第一次 tick（60s）就把 s.mu 永久占死，
+				// 全队列停摆、任务永远不结账（实测三次卡死全是这一处）。
 				s.touchHeartbeat(id)
-				s.mu.Unlock()
 			}
 		}
 	}(task.ID)
