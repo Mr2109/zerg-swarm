@@ -2301,6 +2301,25 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 	return true
 }
 
+// settleChatStatusLocked —— 收口一条对话任务的终态（调用方持 s.mu）。
+// partial/waiting_retry 不算完结：attempt+1 后重新入队；3 次仍不完 ⇒ paused 转人工。
+func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
+	if st == "waiting_retry" {
+		task.Attempt++
+		if task.Attempt < 3 {
+			delete(s.running, task.ID)
+			task.applyStatus(StatusQueued, time.Now())
+			heap.Push(&s.queue, task)
+			log.Printf("♻️ scheduler: task %s partial ⇒ 重派第 %d 次", task.ID, task.Attempt)
+			return
+		}
+		log.Printf("⏸️ scheduler: task %s 续跑 3 次仍未完 ⇒ 转人工（paused）", task.ID)
+		task.applyStatus("paused", time.Now())
+		return
+	}
+	task.applyStatus(st, time.Now())
+}
+
 // runChatTask — 复合任务：会话是执行体（T3 填实：建会话 → 落 id → 置 running）。
 // ★ 只做到「建会话 + 落 id + 置 running」；✗ 发消息、✗ 读 SSE（下片）。
 func (s *MasterScheduler) runChatTask(task *Task) {
@@ -2352,7 +2371,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		if merr != nil {
 			st = "failed"
 		}
-		task.applyStatus(st, time.Now())
+		s.settleChatStatusLocked(task, st)
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 		return
 	}
@@ -2373,6 +2392,6 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	if err != nil {
 		st = "failed"
 	}
-	task.applyStatus(st, time.Now())
+	s.settleChatStatusLocked(task, st)
 	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 }
