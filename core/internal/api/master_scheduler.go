@@ -724,10 +724,14 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		if task.Status == StatusCancelled {
 			continue
 		}
-		// v2.5.x T6b: 会话槽位闸门——选到会话任务但槽位满则跳过（防饿死：continue 而非 return），
-		// 留待下一轮再判；计数由 runChatTask 的 defer chatInflight-- 负责回收。
+		// v2.5.x T6b: 会话槽位闸门——选到会话任务但槽位满 ⇒ **放回队列**再退。
+		// ★ 2026-11-16 实测事故：原来这里 `continue`，而 prioPickLocked 已经把件**弹出**了，
+		// 于是「槽位满」= 静默丢件：队列 67→61、history 一条没增、done 不动（丢 9 条，无痕）。
+		// 现在放回并 break（槽位已满，本轮再挑也是白挑）。
 		if !s.chatTaskAdmissible(task) {
-			continue
+			heap.Push(&s.queue, task)
+			log.Printf("⏳ scheduler: task %s 会话槽位已满 ⇒ 放回队列（不丢件）", task.ID)
+			break
 		}
 		// P1 优先权：把这次派发记入容量账（保留位的两本债靠它）。
 		cls := prioqueue.ClassOrDefault(task.Class)

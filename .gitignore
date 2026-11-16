@@ -131,3 +131,11 @@ core/internal/agent/skills/.archive/
 #   ✗ 不删：要不要清、何时清另行拍板；内容仍在盘上可随时取用。
 /.task-list.tsv
 /.task_queue.txt
+
+# ★ 2026-11-16 净树：tmp 碎片 + core/_tmp_queued*.tsv + gate run ledger 副产物
+#   会话/派单/门跑产物（非源码、非制品）只登记进 gitignore ⇒ git status 干净
+#   物理件原样留在盘上，清不清另行拍板，不删。
+/tmp/
+core/_tmp_queued.tsv
+core/_tmp_queued_list.tsv
+scripts/gates/judge-run-ledger.jsonl
