@@ -2407,13 +2407,21 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		if settled {
 			return
 		}
+		// ★ 自己拿的锁必须自己还：解锁 defer 已在本 defer 之前跑过（后进先出），
+		// 这里再 Lock 而不 Unlock ⇒ 锁永久被占（实测 5 个 goroutine 等 19 分钟、队列停摆）。
+		acquired := false
 		if !locked {
 			s.mu.Lock()
 			locked = true
+			acquired = true
 		}
 		log.Printf("🛟 scheduler: task %s 未正常收口 ⇒ 兜底按 round_timeout 结账并释放槽位", task.ID)
 		s.settleChatStatusLocked(task, "round_timeout")
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		if acquired {
+			s.mu.Unlock()
+			locked = false
+		}
 	}()
 	// 双机并行：按轮次挑一台（内层计数在锁内自增）
 	pick := chatTaskMachines[s.chatMachineTurn%len(chatTaskMachines)]
