@@ -2335,6 +2335,9 @@ func taskWorkRoot() string {
 }
 
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
+	// ★ 先出 running 容器：不管落哪个终态都必须释放槽位，
+	// 否则 maxConcurrent 被永久占住（实测：完成 2 分钟后仍不派发下一条）。
+	delete(s.running, task.ID)
 	if st == "waiting_retry" {
 		task.Attempt++
 		if task.Attempt < 3 {
