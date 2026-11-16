@@ -497,6 +497,11 @@ func cmdTaskSubmit(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	// ★ 缺口 `GAP-20260926-31` 的真修点（`--acceptance -- <值…>`）。
 	taskSubmitBindDashDashAcceptance(inv, stderr)
+	if !inv.stepsDeclared {
+		inv.setErr("usage", "missing_steps", "复合任务体必填 --step：单步也写 do/check/done 三步")
+		fmt.Fprintf(stderr, "%s: `task submit` 缺 `--step` ⇒ **不提交**：%s\n", progName, "复合任务体必填 --step：单步也写 do/check/done 三步")
+		return exitUsage
+	}
 	body, err := taskSubmitBody(inv)
 	if err != nil {
 		inv.setErr("usage", "bad_flag_value", err.Error())
