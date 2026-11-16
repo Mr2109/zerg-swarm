@@ -1010,9 +1010,25 @@ func (s *MasterScheduler) runTask(task *Task) {
 	}
 
 	if err != nil {
-		task.applyStatus(StatusFailed, now)
-		log.Printf("🔄 scheduler: task %s failed: %v\n%s", task.ID, err, tail(string(out), 500))
-		task.RetryCount++
+		// 退码三档判定（Mr2109）: 0 → 正常结账；3 = exitPartial（只跑子集且子集全绿）→ 不判失败、不增 retry_count、待续；其它 → 现有失败路径
+		// exitPartial 定义见 core/cmd/zerg/main.go:39（main 包，本包引用字面 3）
+		var partialErr *exec.ExitError
+		if !errors.As(err, &partialErr) || partialErr.ExitCode() != 3 {
+			task.applyStatus(StatusFailed, now)
+			log.Printf("🔄 scheduler: task %s failed: %v\n%s", task.ID, err, tail(string(out), 500))
+			task.RetryCount++
+		} else {
+			// exitPartial（exit 3）：只跑子集且子集全绿 —— 不判失败、不增 retry_count、待续
+			task.applyStatus(StatusWaitingRetry, now)
+			task.FailReason = "partial run (only ran subset, subset all green) — waiting for continuation (retry_count untouched)"
+			s.waiting[task.ID] = task
+			if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+				log.Printf("⚠️ 任务落盘失败: %v\n", err)
+			}
+			log.Printf("⏳ scheduler: task %s partial(exit 3) ⇒ 待续，retry_count 不增", task.ID)
+			s.dispatchLocked()
+			return
+		}
 		// 2026-09-09(诊断 R3): 模型/后端类失败(exit 3=ReasonModelError——熔断/超时/实例挂死)
 		// 进 waiting_retry(环境恢复自动重派 30s 扫描)——不秒级热重试烧次数——治"卡 queued/秒 failed"连锁
 		if isBackendExit(err) && task.RetryCount <= 3 {

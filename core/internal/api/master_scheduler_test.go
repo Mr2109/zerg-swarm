@@ -298,3 +298,36 @@ func TestChatTaskAdmissible_SlotFree(t *testing.T) {
 	}
 	t.Log("✅ 槽位空闲：会话任务 true")
 }
+
+// TestMasterScheduler_PartialExit — agent 退码 3（exitPartial：只跑子集且子集全绿）应判"待续"（waiting_retry），
+// 不是 failed；且 retry_count 不增（Mr2109 2026-11-16）。
+func TestMasterScheduler_PartialExit(t *testing.T) {
+	isolateTasksFile(t)
+	isolateTaskRoot(t)
+
+	// 构造一个退出码 3 的可执行脚本（模拟 exitPartial）
+	dir := t.TempDir()
+	script := filepath.Join(dir, "exit3.sh")
+	src := "#!/bin/sh\nexit 3\n"
+	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
+		t.Fatalf("写退出脚本: %v", err)
+	}
+	s := NewMasterScheduler(script, 2)
+
+	task := &Task{ID: "partial-1", Description: "run subset"}
+	s.runTask(task)
+
+	if task.Status == "failed" {
+		t.Fatalf("退码 3（exitPartial）不应判 failed——实际 %s", task.Status)
+	}
+	if task.Status == "done" {
+		t.Fatalf("退码 3（exitPartial）应判待续（waiting_retry）非 done——实际 %s", task.Status)
+	}
+	if task.Status != "waiting_retry" {
+		t.Fatalf("退码 3（exitPartial）应判 waiting_retry——实际 %s", task.Status)
+	}
+	if task.RetryCount != 0 {
+		t.Fatalf("退码 3（exitPartial）不应增 retry_count——实际 %d", task.RetryCount)
+	}
+	t.Log("✅ 退码 3（exitPartial）⇒ 待续（waiting_retry），retry_count 不增")
+}
