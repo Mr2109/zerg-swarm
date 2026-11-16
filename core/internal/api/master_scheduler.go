@@ -392,6 +392,15 @@ func (s *MasterScheduler) Start() {
 	}
 	restored := s.queue.Len()
 	s.dispatchLocked()
+	// ★ 2026-11-16：运行期守护 —— 任务 goroutine 无声死掉时槽位不释放（实测卡 2.5 小时、队列不动）。
+	// 每 60s 扫一遍 running：心跳超过 6 分钟没更新的 ⇒ 判定已死，按 waiting_retry 收回重派。
+	go func() {
+		tk := time.NewTicker(60 * time.Second)
+		defer tk.Stop()
+		for range tk.C {
+			s.reclaimStaleRunning()
+		}
+	}()
 	s.mu.Unlock()
 	if restored > 0 {
 		log.Printf("▶️ scheduler: start — resuming %d restored queued task(s)", restored)
@@ -2338,6 +2347,30 @@ func taskWorkRoot() string {
 	return filepath.Join(home, ".zerg", "state", "zerg-tasks")
 }
 
+// reclaimStaleRunning —— 回收心跳超时仍留在 running 的任务（goroutine 已死、槽位没还）。
+func (s *MasterScheduler) reclaimStaleRunning() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	reclaimed := 0
+	for id, t := range s.running {
+		hb := t.HeartbeatAt
+		if hb == nil {
+			hb = t.ClaimedAt
+		}
+		if hb == nil || now.Sub(*hb) < 6*time.Minute {
+			continue
+		}
+		log.Printf("🧹 scheduler: task %s 心跳停在 %s（超 6 分钟）⇒ 判定已死，收回重派", id, hb.Format("15:04:05"))
+		s.settleChatStatusLocked(t, "waiting_retry")
+		reclaimed++
+	}
+	if reclaimed > 0 {
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		s.dispatchLocked()
+	}
+}
+
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ★ 先出 running 容器：不管落哪个终态都必须释放槽位，
 	// 否则 maxConcurrent 被永久占住（实测：完成 2 分钟后仍不派发下一条）。
@@ -2363,6 +2396,25 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 func (s *MasterScheduler) runChatTask(task *Task) {
 	s.mu.Lock()
 	locked := true
+	// ★ 治本（2026-11-16）：收口放 defer + recover —— 引擎中途被卸载时推理永久阻塞，
+	// 原来收口写在体内 ⇒ 走不到 ⇒ 槽位不还 ⇒ 队列停摆（实测 2.5 小时）。
+	// 任何路径（正常/超时/panic）退出都必须结账。
+	settled := false
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("💥 scheduler: task %s goroutine panic: %v", task.ID, r)
+		}
+		if settled {
+			return
+		}
+		if !locked {
+			s.mu.Lock()
+			locked = true
+		}
+		log.Printf("🛟 scheduler: task %s 未正常收口 ⇒ 兜底按 round_timeout 结账并释放槽位", task.ID)
+		s.settleChatStatusLocked(task, "round_timeout")
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+	}()
 	// 双机并行：按轮次挑一台（内层计数在锁内自增）
 	pick := chatTaskMachines[s.chatMachineTurn%len(chatTaskMachines)]
 	s.chatMachineTurn++
@@ -2473,6 +2525,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			st = "failed"
 		}
 		s.settleChatStatusLocked(task, st)
+		settled = true
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 		return
 	}
@@ -2501,5 +2554,6 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		st = "failed"
 	}
 	s.settleChatStatusLocked(task, st)
+	settled = true
 	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 }

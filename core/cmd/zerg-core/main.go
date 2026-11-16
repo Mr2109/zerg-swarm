@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	_ "net/http/pprof" // 本机调试口（127.0.0.1:6060）—— 卡住时看 goroutine 栈
 	"os"
 	"os/exec"
 	"os/signal"
@@ -411,6 +412,8 @@ func main() {
 		return meta.AIClass, true // 空串 ⇒ 老 meta ⇒ 调用侧按 cocoon 落（Q-F）
 	})
 	// 2026-09-13: 显式启动（派发恢复的排队任务 + 启动故障自愈扫描）——构造期不再自动执行任务
+	// 调试口：只监听回环，供「卡住时导出 goroutine 栈」用（go tool pprof http://127.0.0.1:6060/debug/pprof/goroutine?debug=2）
+	go func() { _ = http.ListenAndServe("127.0.0.1:6060", nil) }()
 	masterSched.Start()
 	fmt.Printf("🔄 Master scheduler started (two-level scheduling)\n")
 
