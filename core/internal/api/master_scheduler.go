@@ -2340,6 +2340,10 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		kind, delivered, rerr := run(ctx, task.SessionID, task.Model, prompt)
 		if rerr != nil {
 			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
+			// 超时/中断没带出 exitKind ⇒ 归 round_timeout（映射到 waiting_retry），✗ 不许当 failed。
+			if strings.TrimSpace(kind) == "" {
+				kind = "round_timeout"
+			}
 		}
 		st, merr := chatExitToTaskStatus(kind, delivered, false)
 		if merr != nil {
@@ -2358,7 +2362,11 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	msgs := []map[string]any{{"role": "user", "content": prompt}}
 	cfg := loopcore.Config{MaxRounds: 10, WallClock: 600 * time.Second, RoundTimeout: 120 * time.Second}
 	kres := loopcore.Run(ctx, cfg, task.Model, "你是虫族执行体，完成给定任务。", msgs, loopcore.Deps{Infer: inf})
-	st, err := chatExitToTaskStatus(string(kres.ExitKind), kres.DeliveryVerdict == "delivered", false)
+	lcKind := string(kres.ExitKind)
+	if strings.TrimSpace(lcKind) == "" && ctx.Err() != nil {
+		lcKind = "round_timeout" // 同上：超时不留空 kind，避免落 failed
+	}
+	st, err := chatExitToTaskStatus(lcKind, kres.DeliveryVerdict == "delivered", false)
 	if err != nil {
 		st = "failed"
 	}
