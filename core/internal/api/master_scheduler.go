@@ -2424,6 +2424,24 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ★ 先出 running 容器：不管落哪个终态都必须释放槽位，
 	// 否则 maxConcurrent 被永久占住（实测：完成 2 分钟后仍不派发下一条）。
 	delete(s.running, task.ID)
+	// ★ 2026-11-16：failed（非 cancelled/done）不算终态——置 StatusRetry、attempt+1 后重入队。
+	if st == "failed" {
+		task.Attempt++
+		if task.Attempt >= 3 {
+			log.Printf("🖐 scheduler: task %s 连续 %d 次失败 ⇒ 转人工审", task.ID, task.Attempt)
+			task.applyStatus(StatusManualReview, time.Now())
+			// ★ 必须入账：列表只读 queue/running/history 三处，
+			// 只改状态不入容器 ⇒ 这件在界面上又「消失」了（今天已经踩过一次）。
+			s.history[task.ID] = task
+			_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+			return
+		}
+		task.applyStatus(StatusRetry, time.Now())
+		ws := time.Now()
+		task.WaitingSince = &ws
+		heap.Push(&s.queue, task)
+		return
+	}
 	if st == "waiting_retry" {
 		task.Attempt++
 		if task.Attempt < 3 {
