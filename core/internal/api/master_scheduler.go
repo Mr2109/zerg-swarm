@@ -845,6 +845,31 @@ func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 		idxOf[i] = i
 	}
 	keep, blocked := prioqueue.EligibleBySlice(items, busy, s.sliceCapN)
+	// ★ R2b：退避闸门 —— 未到退避时刻的 retry 件这轮不选（留队列、不改状态）。
+	if len(keep) > 0 {
+		due := make([]int, 0, len(keep))
+		skipped := 0
+		for _, idx := range keep {
+			t := s.queue[idx]
+			if t.Status == StatusRetry && t.WaitingSince != nil {
+				d := time.Minute // attempt=1 ⇒ 1 分钟
+				if t.Attempt == 2 {
+					d = 5 * time.Minute // attempt=2 ⇒ 5 分钟
+				} else if t.Attempt > 1 {
+					d = 15 * time.Minute // 其余 ⇒ 15 分钟
+				}
+				if time.Since(*t.WaitingSince) < d {
+					skipped++
+					continue
+				}
+			}
+			due = append(due, idx)
+		}
+		keep = due
+		if skipped > 0 {
+			log.Printf("🧮 scheduler: 退避闸门挡下 %d 件未到退避时刻的 retry 件（本轮不选）", skipped)
+		}
+	}
 	if len(keep) == 0 {
 		// 全被片上限挡住 ⇒ 本轮不派（**不是错误**：等跑完自然松开；件状态不动）。
 		log.Printf("🧮 scheduler: 本轮无可派件 —— %d 件同 slice 已满上限 N=%d（排队不前插）", blocked, s.sliceCapN)
