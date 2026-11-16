@@ -391,6 +391,13 @@ func (s *MasterScheduler) Start() {
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 	}
 	go s.mu.watch("sched.mu")
+	// 启动即对账：盘上有任务目录、账上却没有 ⇒ 收回队列（Mr2109：任务不能消失）。
+	s.mu.Lock()
+	if n := s.reconcileTaskDirsLocked(); n > 0 {
+		log.Printf("🩹 scheduler: 启动对账收回 %d 条丢件", n)
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+	}
+	s.mu.Unlock()
 	restored := s.queue.Len()
 	s.dispatchLocked()
 	// ★ 2026-11-16：运行期守护 —— 任务 goroutine 无声死掉时槽位不释放（实测卡 2.5 小时、队列不动）。
@@ -398,8 +405,20 @@ func (s *MasterScheduler) Start() {
 	go func() {
 		tk := time.NewTicker(60 * time.Second)
 		defer tk.Stop()
+		tick := 0
 		for range tk.C {
 			s.reclaimStaleRunning()
+			// 每 5 分钟对账一次（盘面↔账面）——兜住任何未知路径的丢件。
+			tick++
+			if tick%5 == 0 {
+				s.mu.Lock()
+				if n := s.reconcileTaskDirsLocked(); n > 0 {
+					log.Printf("🩹 scheduler: 周期对账收回 %d 条丢件", n)
+					_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+					s.dispatchLocked()
+				}
+				s.mu.Unlock()
+			}
 		}
 	}()
 	s.mu.Unlock()
@@ -702,7 +721,15 @@ var saveTasksForCancel = saveTasksLocked
 // 2026-10-03 GAP-20261003-04 刀1（设计 §11.4 六步）: 拆成「锁内纯内存决策 + 锁外真拉起」两半——
 // spawn 是慢 IO，必须在锁外（CERT LCK09-J: 持锁不做阻塞 IO）。
 func (s *MasterScheduler) dispatchLocked() {
-	for _, task := range s.dispatchDecideLocked() {
+	pending := s.dispatchDecideLocked()
+	// ★ 2026-11-16：派发后**立即落盘**。原来只在结账时存，进程一重启，
+	// 已领走但没结账的任务盘上就没有了（实测丢 9 条的直接原因之一）。
+	if len(pending) > 0 {
+		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			log.Printf("🚨 scheduler: 派发后落盘失败（重启会丢件）: %v", err)
+		}
+	}
+	for _, task := range pending {
 		go s.runTask(task)
 	}
 }
@@ -715,13 +742,21 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		dispatchDecideProbe()
 	}
 	var pending []*Task
+	// ★ 守恒账（2026-11-16）：弹出数必须 = 派发数 + 放回数 + 入账移除数。
+	// 不相等 ⇒ 有件在派发路径上凭空消失（就是实测丢 9 条的形态），立刻报警。
+	popped, pushedBack, removed := 0, 0, 0
 	now := time.Now()
 	for len(s.queue) > 0 && len(s.running) < s.maxConcurrent {
 		task, reason := s.prioPickLocked(now)
 		if task == nil {
 			break
 		}
+		popped++
 		if task.Status == StatusCancelled {
+			// ★ 2026-11-16：取消件**必须入账**（history），不许弹出即丢 ——
+			// 原来这里裸 continue，件从队列消失且 history 无记录 = 无痕丢件。
+			s.history[task.ID] = task
+			removed++
 			continue
 		}
 		// v2.5.x T6b: 会话槽位闸门——选到会话任务但槽位满 ⇒ **放回队列**再退。
@@ -730,6 +765,7 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		// 现在放回并 break（槽位已满，本轮再挑也是白挑）。
 		if !s.chatTaskAdmissible(task) {
 			heap.Push(&s.queue, task)
+			pushedBack++
 			log.Printf("⏳ scheduler: task %s 会话槽位已满 ⇒ 放回队列（不丢件）", task.ID)
 			break
 		}
@@ -762,6 +798,10 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		s.running[task.ID] = task
 		log.Printf("🔄 scheduler: dispatching task %s (%s)", task.ID, task.Description)
 		pending = append(pending, task)
+	}
+	if popped != len(pending)+pushedBack+removed {
+		log.Printf("🚨 scheduler: 派发守恒破缺 —— 弹 %d ≠ 派 %d + 放回 %d + 入账移除 %d（有件凭空消失，必须修）",
+			popped, len(pending), pushedBack, removed)
 	}
 	return pending
 }
