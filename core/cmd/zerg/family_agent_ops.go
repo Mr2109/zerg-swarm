@@ -345,6 +345,8 @@ func cmdAgentReload(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ 真跑那一档：D2 fail-closed 确认档（`guard.go:211` 的 `writeGuardYes` · 唯一一处）——
 	//   缺 `--yes` ⇒ 退 2（**零请求** —— 还没走到下面那行 `agentChildDo`）。
 	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		// reload 专属：写面 guard 已印「缺 --yes ⇒ 不执行」与 error.kind=usage·yes_required，但没明说「未重载」—— 补一句可照抄的下一步，避免人被误导以为重载过了。
+		fmt.Fprintf(stderr, "%s: 未重载（缺 --yes 已 fail-closed）。照抄：%s agent reload %s --yes\n", progName, progName, machine)
 		return rc
 	}
 
