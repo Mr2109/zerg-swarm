@@ -52,7 +52,10 @@ var compactModelCtxs = map[string]int{
 	"example-35b": 262144,
 	"Qwen3.8-27B":    32768,
 	"qwen3.8-27b":    32768,
-	"gemma-12B":      8192,
+	// ★ 2026-11-17（Mr2109 定）：原来写的是 "gemma-12B": 8192 —— 全队没有这台模型（实读
+	// `zerg agent ls`：Mr2109 有 gemma-4-26B，edge-node 无 gemma 系），是条死常量。按实际部署改为
+	// gemma-4-26B = 262144（源：~/agent/agent_models.yaml:30 的 `-c 262144`）。
+	"gemma-4-26B": 262144,
 }
 
 // RegisterModelCtx — 注册模型上下文窗口（main 启动时从 fleet.yaml 调）

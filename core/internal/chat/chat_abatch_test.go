@@ -12,6 +12,9 @@ import (
 // newTestStore — 独立临时库（避开 /tmp 迁移路径，防测试互相污染）
 func newTestStore(t *testing.T) *ChatStore {
 	t.Helper()
+	// ★ 2026-11-17：产品注册表已按实际部署改写（gemma-12B 那条死常量换成了 gemma-4-26B=262144）。
+	// 但一批用例把 gemma-12B=8192 当夹具（要小窗口）⇒ 在测试进程内自行注册，生产表保持干净。
+	RegisterModelCtx("gemma-12B", 8192)
 	dir := t.TempDir()
 	t.Setenv("ZERG_CHAT_DB_PATH", filepath.Join(dir, "chat.db"))
 	st, err := OpenChatStore()

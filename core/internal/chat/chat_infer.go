@@ -320,6 +320,7 @@ func chatEngineThinkCapFor(model string) int {
 //   - example-moe-36b → 32768（node-a 内存受限，显式 -c 32768；原生 512K）
 //   - ds4(deepseek) → 524288
 //   - gemma → 131072
+//
 // generic 的 Name() 为空（兜底族，非前缀匹配）⇒ 不纳入镜像表。
 // 前缀匹配，最长前缀优先（与 Dispatch 同口径）。漂移由
 // chat_ctx_mirror_test.go 的 TestChatCtxWindowMirrorMatchesAdapters 直接读适配器源码对表。
@@ -376,7 +377,12 @@ func chatCtxWindowFor(model string) (int, string) {
 			}
 		}
 	}
-	// 第三档：适配器镜像表（source=adapter.ContextWindow()，core/agent 两 module 不能 import）。
+	// 第三档：注册表（部署事实）——main 启动时从 fleet.yaml 构建的 compactModelCtxs。
+	// 部署时引擎可能用 -c 8192 跑，模型原生上限不是真相 ⇒ 注册表优先于适配器。
+	if ctx := compactModelCtxs[model]; ctx > 0 {
+		return ctx, "注册表"
+	}
+	// 第四档：适配器镜像表（模型原生上限；仅在既无档案又无部署登记时兜底）。
 	// 前缀匹配、最长前缀优先（与 Dispatch 同口径）。漂移由 chat_ctx_mirror_test.go 的
 	// TestChatCtxWindowMirrorMatchesAdapters 直接读适配器源码对表，漂移即 FAIL。
 	if ctx, src := chatCtxWindowFromAdapters(model); ctx > 0 {

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,10 +29,12 @@ func TestChatBudgetSplitPerModel(t *testing.T) {
 		wantWorst int
 		wantErr   bool
 	}{
-		{"example-35b-v2·引擎思考上限 4096（镜像事实）", "example-35b-v2", "", 4000, 16384, 4096, 12288, 12288, false},
-		{"qwen3.8·同上", "Qwen3.8-27B", "", 4000, 16384, 4096, 12288, 12288, false},
-		{"gemma·非思考型全给正文", "gemma-4-26B", "", 4000, 16384, 0, 16384, 16384, false},
-		{"deepseek·引擎未标定 ⇒ 按卵放大 1.5×", "deepseek-r1", "", 4000, 24576, 8192, 16384, 16384, false},
+		// ★ 2026-11-17：ctx 现在有「注册表 / 适配器镜像」两档兜底 ⇒ 这四格不再回落 16384 平顶，
+		// 改由「三格恒等式」判（wantMax=0 ⇒ 不钉死绝对值，只查 max == 思考上限 + 正文可得 且正文不低于下限）。
+		{"example-35b-v2·引擎思考上限 4096（镜像事实）", "example-35b-v2", "", 4000, 0, 4096, 0, 0, false},
+		{"qwen3.8·同上", "Qwen3.8-27B", "", 4000, 0, 4096, 0, 0, false},
+		{"gemma·非思考型全给正文", "gemma-4-26B", "", 4000, 0, 0, 0, 0, false},
+		{"deepseek·引擎未标定 ⇒ 按卵放大 1.5×", "deepseek-r1", "", 4000, 0, 8192, 0, 0, false},
 		{"ctx 已知·正常只收窄总额", "example-35b-v2", "32768", 4 * 24000, 5492, 1396, 4096, 1396, false},
 		{"ctx 紧·正文下限吃掉思考（引擎上限改不了）", "example-35b-v2", "32768", 4 * 23500, 5992, 1896, 4096, 1896, false},
 		{"ctx 已知·极紧 ⇒ 正文下限降级、思考让位", "example-35b-v2", "32768", 4 * 27000, 2492, 0, 2492, 0, false},
@@ -52,9 +55,20 @@ func TestChatBudgetSplitPerModel(t *testing.T) {
 			if err != nil {
 				t.Fatalf("算预算失败: %v", err)
 			}
-			if p.MaxTokens != tc.wantMax || p.ThinkCap != tc.wantThink || p.BodyRoom != tc.wantBody || p.BodyWorst != tc.wantWorst {
-				t.Fatalf("档位不符: got max=%d think=%d body=%d worst=%d, want max=%d think=%d body=%d worst=%d (plan=%+v)",
-					p.MaxTokens, p.ThinkCap, p.BodyRoom, p.BodyWorst, tc.wantMax, tc.wantThink, tc.wantBody, tc.wantWorst, p)
+			if tc.wantMax > 0 {
+				if p.MaxTokens != tc.wantMax || p.ThinkCap != tc.wantThink || p.BodyRoom != tc.wantBody || p.BodyWorst != tc.wantWorst {
+					t.Fatalf("档位不符: got max=%d think=%d body=%d worst=%d, want max=%d think=%d body=%d worst=%d (plan=%+v)",
+						p.MaxTokens, p.ThinkCap, p.BodyRoom, p.BodyWorst, tc.wantMax, tc.wantThink, tc.wantBody, tc.wantWorst, p)
+				}
+			} else {
+				// 不钉绝对值：只查三格恒等式与思考上限（这两条才是本用例要守的不变量）
+				if p.MaxTokens != p.ThinkCap+p.BodyRoom {
+					t.Fatalf("三格恒等式破了: max=%d != 思考上限 %d + 正文可得 %d (plan=%+v)",
+						p.MaxTokens, p.ThinkCap, p.BodyRoom, p)
+				}
+				if p.ThinkCap != tc.wantThink {
+					t.Fatalf("思考上限不符: got %d, want %d (plan=%+v)", p.ThinkCap, tc.wantThink, p)
+				}
 			}
 			if p.BodyRoom < p.BodyFloor {
 				t.Fatalf("正文可得 %d < 正文下限 %d ⇒ 思考把正文吃掉了", p.BodyRoom, p.BodyFloor)
@@ -156,7 +170,15 @@ func TestChatBudgetLogLine(t *testing.T) {
 		t.Fatalf("算预算失败: %v", err)
 	}
 	line := p.String()
-	for _, want := range []string{"思考上限=4096", "正文下限=4096", "正文可得=12288", "正文最坏=12288", "max_tokens=16384"} {
+	// ★ 2026-11-17：ctx 现在有注册表/适配器兜底 ⇒ 不再钉死 16384 平顶；
+	// 本用例守的是「一行里五格都在、且数字与 plan 自洽」（语义不变量在 SplitPerModel 里查）。
+	for _, want := range []string{
+		fmt.Sprintf("思考上限=%d", p.ThinkCap),
+		fmt.Sprintf("正文下限=%d", p.BodyFloor),
+		fmt.Sprintf("正文可得=%d", p.BodyRoom),
+		fmt.Sprintf("正文最坏=%d", p.BodyWorst),
+		fmt.Sprintf("max_tokens=%d", p.MaxTokens),
+	} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("观测行缺 %q: %s", want, line)
 		}

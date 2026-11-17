@@ -86,6 +86,19 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		//   natural 像成功、early_exit 只是怀疑、无据 2 条能被说成措辞问题。三路同指才判未交付。
 		vd := DeliveryVerdictOf(res.ExitKind, totalWritesOK > 0, totalWritesOK, countUnsupportedClaims(res.Content))
 		res.DeliveryVerdict, res.DeliveryReason, res.DeliveryLine = vd.Verdict, vd.Reason, vd.Line()
+		// 非用户新要求收口：本轮未判定为 delivered 时，把这条判定**落进会话**（不是只改局部 msgs ——
+		// defer 里 append 到形参切片，函数返回后无人再读，等于空写）。
+		// 落库后下一轮历史里就有它，模型看得见自己的账；无 PersistMsg 时保持原行为不变。
+		if d.PersistVerdictNotice && res.DeliveryVerdict != "delivered" && d.PersistMsg != nil {
+			notice := "【内核判定 · 非用户新要求】本轮 delivered=" + res.DeliveryVerdict +
+				"，正文不作为最终交付。请基于已有证据继续，不得自判为完成。"
+			_ = d.PersistMsg(PersistRecord{
+				Round:   obsRound,
+				Role:    "system",
+				Content: notice,
+				Meta:    map[string]any{"kernel_notice": "delivery_verdict", "verdict": res.DeliveryVerdict},
+			})
+		}
 		behaviorobs.EmitSession(behaviorobs.SessionFact{
 			Session:  d.Session,
 			Rounds:   obsRound,

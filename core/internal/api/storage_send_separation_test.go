@@ -38,6 +38,9 @@ import (
 func sepStore(t *testing.T) *chat.ChatStore {
 	t.Helper()
 	t.Setenv("ZERG_CHAT_DB_PATH", filepath.Join(t.TempDir(), "chat.db"))
+	// ★ 2026-11-17：产品注册表已按部署事实改写（gemma-12B 死常量 → gemma-4-26B=262144）。
+	// 本文件的用例拿 gemma-12B 当「小窗口」夹具（要 8192 才测得动压缩）⇒ 测试内显式钉住窗口。
+	t.Setenv("ZERG_CHAT_CTX_TOKENS", "8192")
 	st, err := chat.OpenChatStore()
 	if err != nil {
 		t.Fatalf("打开隔离库失败: %v", err)
