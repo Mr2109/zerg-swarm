@@ -2123,6 +2123,9 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 			t.RetryCount = 0
 			t.FailReason = ""
 			heap.Push(&s.queue, t)
+			// ★ 2026-11-17：**改完必须落盘**。原来只推堆不存，进程一重启这批重试全丢
+			// （实测 49 条重试成功但 state 文件 mtime 一直没变）。
+			_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 			log.Printf("🔁 scheduler: task %s manually re-run (context menu — same ID)", taskID)
 			// 2026-09-09 修复（write v1.0.1 验收实证——卡 queued 10 分钟根因）:
 			// 只推堆不派发 → 无后续事件则永不执行——补派发
