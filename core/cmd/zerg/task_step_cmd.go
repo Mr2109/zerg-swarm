@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/api"
 )
 
 // cmdTaskStepAdd —— `zerg task step add <任务id> --do <一句> --check-cmd <一条命令> [--yes]`（第四片）。
@@ -199,11 +201,12 @@ func cmdTaskStepDone(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	// ④ --evidence 必填（三格证据），原样存入该步。
+	// ④ --evidence 必填（三格证据）：复用 ParseDoneEvidence 做同样的三格校验（cmd= / rc= / reading=），
+	//   缺格或 rc 不是整数 ⇒ 退码 2 并说明缺什么。步级把任务 id 当 taskID、步序号当 stepID 传进去。
 	evRaw := inv.flagVal("--evidence")
-	if strings.TrimSpace(evRaw) == "" {
-		inv.setErr("usage", "missing_evidence", "缺 --evidence（三格证据）")
-		fmt.Fprintf(stderr, "%s: `task step done` 缺 `--evidence` —— 要三格证据\n", progName)
+	if _, err := api.ParseDoneEvidence(evRaw, id, "", strconv.Itoa(n), ""); err != nil {
+		inv.setErr("usage", "bad_evidence", err.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, err)
 		return exitUsage
 	}
 

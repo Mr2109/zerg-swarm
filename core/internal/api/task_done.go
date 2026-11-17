@@ -38,7 +38,7 @@ var DoneEvidenceSamples = [3]string{
 }
 
 // ParseDoneEvidence 解析三格证据并判锚；错误文本直接面向人。
-func ParseDoneEvidence(raw, taskID, sliceID, anchorWant string) (*DoneEvidence, error) {
+func ParseDoneEvidence(raw, taskID, sliceID, stepID, anchorWant string) (*DoneEvidence, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil, fmt.Errorf("缺 evidence（三格必填：cmd=… · rc=… · reading=…）⇒ 合格样例：%s", DoneEvidenceSamples[0])
@@ -73,6 +73,8 @@ func ParseDoneEvidence(raw, taskID, sliceID, anchorWant string) (*DoneEvidence, 
 	case taskID != "" && strings.Contains(reading, taskID):
 		anchor = "weak"
 	case sliceID != "" && strings.Contains(reading, sliceID):
+		anchor = "weak"
+	case stepID != "" && strings.Contains(reading, stepID):
 		anchor = "weak"
 	case cmd != "" && strings.Contains(reading, firstEvidenceToken(cmd)):
 		anchor = "weak"

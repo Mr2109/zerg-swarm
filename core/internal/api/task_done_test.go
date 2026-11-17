@@ -12,7 +12,7 @@ import (
 
 // a) 合法三格（reading 含任务 id）⇒ 解得出、锚在。
 func TestParseDoneEvidenceAcceptsAnchoredReading(t *testing.T) {
-	ev, err := ParseDoneEvidence("cmd=zerg task ls --json · rc=0 · reading=task-123 已 done", "task-123", "", "")
+	ev, err := ParseDoneEvidence("cmd=zerg task ls --json · rc=0 · reading=task-123 已 done", "task-123", "", "", "")
 	if err != nil {
 		t.Fatalf("合法三格被拒：%v", err)
 	}
@@ -26,14 +26,14 @@ func TestParseDoneEvidenceAcceptsAnchoredReading(t *testing.T) {
 
 // b) 缺 reading ⇒ 拒。
 func TestParseDoneEvidenceRejectsMissingReading(t *testing.T) {
-	if _, err := ParseDoneEvidence("cmd=zerg task ls · rc=0", "task-123", "", ""); err == nil {
+	if _, err := ParseDoneEvidence("cmd=zerg task ls · rc=0", "task-123", "", "", ""); err == nil {
 		t.Fatal("缺 reading 却通过了")
 	}
 }
 
 // c) reading 定不住锚（既不含任务 id / slice_id，也不含 cmd 首词）⇒ 拒。
 func TestParseDoneEvidenceRejectsUnanchoredReading(t *testing.T) {
-	_, err := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=一切都好，已处理", "task-123", "slice-9", "")
+	_, err := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=一切都好，已处理", "task-123", "slice-9", "", "")
 	if err == nil {
 		t.Fatal("定不住锚却通过了 —— 自述式证据必须拒")
 	}
@@ -46,7 +46,7 @@ func TestParseDoneEvidenceRejectsUnanchoredReading(t *testing.T) {
 //
 //	原先「reading 含 cmd 首词 ⇒ strong」是纯文本判定，`--help` 的用法串也能冒充「跑过」。
 func TestParseDoneEvidenceCapsAtWeakStrongNeedsRun(t *testing.T) {
-	ev, err := ParseDoneEvidence("cmd=zerg task ls --json · rc=0 · reading=zerg 一条都没有", "", "", "")
+	ev, err := ParseDoneEvidence("cmd=zerg task ls --json · rc=0 · reading=zerg 一条都没有", "", "", "", "")
 	if err != nil {
 		t.Fatalf("只是封顶 weak，不该拒：%v", err)
 	}
@@ -61,7 +61,7 @@ func TestParseDoneEvidenceRejectsWeakSources(t *testing.T) {
 		"cmd=zerg task done --help · rc=0 · reading=zerg 用法",
 		"cmd=zerg gap show GAP-20261105-07 · rc=0 · reading=GAP-20261105-07 open",
 	} {
-		if _, err := ParseDoneEvidence(raw, "t1", "", ""); err == nil {
+		if _, err := ParseDoneEvidence(raw, "t1", "", "", ""); err == nil {
 			t.Fatalf("弱证据源被收下了：%s", raw)
 		}
 	}
@@ -75,7 +75,7 @@ func TestMarkTaskDoneRejectsNonQueuedStatus(t *testing.T) {
 		history: make(map[string]*Task),
 		waiting: make(map[string]*Task),
 	}
-	ev, _ := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=t1", "t1", "", "")
+	ev, _ := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=t1", "t1", "", "", "")
 	if _, err := s.MarkTaskDone("t1", ev); err == nil {
 		t.Fatal("running 状态被结成了 done")
 	}
@@ -155,7 +155,7 @@ func TestParseDoneEvidenceErrorTextCarriesSample(t *testing.T) {
 		t.Fatalf("拒因清单不该是 %d 条 —— ParseDoneEvidence 的拒因正好五个", len(cases))
 	}
 	for _, tc := range cases {
-		_, err := ParseDoneEvidence(tc.raw, "task-demo", "", "")
+		_, err := ParseDoneEvidence(tc.raw, "task-demo", "", "", "")
 		if err == nil {
 			t.Fatalf("%s：该拒却通过了", tc.name)
 		}
@@ -174,7 +174,7 @@ func TestParseDoneEvidenceErrorTextCarriesSample(t *testing.T) {
 	}
 	// 样例回跑同一枚校验器：每条都必须被接受（且锚不为空）。
 	for i, s := range DoneEvidenceSamples {
-		ev, err := ParseDoneEvidence(s, "task-demo", "", "")
+		ev, err := ParseDoneEvidence(s, "task-demo", "", "", "")
 		if err != nil {
 			t.Fatalf("样例%d 被同一枚校验器拒了：%s ⇒ %v", i+1, s, err)
 		}
@@ -186,7 +186,7 @@ func TestParseDoneEvidenceErrorTextCarriesSample(t *testing.T) {
 
 // g) ★ 弱锚结账新路：三格齐全、rc 合法，但 reading 不含任务号/slice_id/cmd 形片段 —— 请求 weak ⇒ 放行并标 weak。
 func TestParseDoneEvidenceAcceptsWeakWhenRequested(t *testing.T) {
-	ev, err := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=一切都好", "task-123", "", "weak")
+	ev, err := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=一切都好", "task-123", "", "", "weak")
 	if err != nil {
 		t.Fatalf("请求 weak 却遭拒：%v", err)
 	}
@@ -203,14 +203,14 @@ func TestParseDoneEvidenceAcceptsWeakWhenRequested(t *testing.T) {
 
 // h) 回归：不请求 weak（anchorWant 空）⇒ 定不住锚仍拒。
 func TestParseDoneEvidenceRejectsUnanchoredWhenNotRequested(t *testing.T) {
-	if _, err := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=一切都好", "task-123", "", ""); err == nil {
+	if _, err := ParseDoneEvidence("cmd=zerg task ls · rc=0 · reading=一切都好", "task-123", "", "", ""); err == nil {
 		t.Fatal("未请求 weak 却放行了 —— 其余判据不得松动")
 	}
 }
 
 // i) 即便请求 weak，rc 非整数 ⇒ 仍拒（rc 合法是弱锚放行的前置）。
 func TestParseDoneEvidenceWeakStillRejectsBadRC(t *testing.T) {
-	if _, err := ParseDoneEvidence("cmd=zerg task ls · rc=abc · reading=一切都好", "task-123", "", "weak"); err == nil {
+	if _, err := ParseDoneEvidence("cmd=zerg task ls · rc=abc · reading=一切都好", "task-123", "", "", "weak"); err == nil {
 		t.Fatal("rc 非整数却放行了")
 	}
 }

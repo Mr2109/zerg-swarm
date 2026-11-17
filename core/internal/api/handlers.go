@@ -1916,7 +1916,7 @@ func (h *Handlers) TaskDoneHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"bad_json","detail":"body 要 {\"evidence\":\"cmd=… · rc=… · reading=…\"}"}`, http.StatusBadRequest)
 		return
 	}
-	ev, err := ParseDoneEvidence(body.Evidence, taskID, "", body.Anchor)
+	ev, err := ParseDoneEvidence(body.Evidence, taskID, "", "", body.Anchor)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

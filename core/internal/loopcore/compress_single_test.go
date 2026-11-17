@@ -78,4 +78,3 @@ func TestCompactAllShortLowUsageNoTrigger(t *testing.T) {
 		t.Fatalf("短消息 + 低用量不该触发压缩")
 	}
 }
-
