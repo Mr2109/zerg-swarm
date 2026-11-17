@@ -2492,9 +2492,18 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		}
 		log.Printf("⏸️ scheduler: task %s 续跑 3 次仍未完 ⇒ 转人工（paused）", task.ID)
 		task.applyStatus("paused", time.Now())
+		s.history[task.ID] = task // ★ 不落 history ⇒ 对账当丢件收回、反复重跑
 		return
 	}
 	task.applyStatus(st, time.Now())
+	// ★ 2026-11-17（真因）：这里原先只改状态、**不入 history**，而函数开头已 delete(running, id)
+	// ⇒ 终态任务从四处容器全都消失；周期对账看见盘上目录在、账上无 ⇒ 当丢件收回重派，
+	// 于是「做完 → 消失 → 重跑」无限循环（今日实测 task-1790359791009656000 即此形状）。
+	switch st {
+	case StatusDone, StatusCancelled, "paused", StatusManualReview:
+		task.CompletedAt = time.Now()
+		s.history[task.ID] = task
+	}
 }
 
 // appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与
@@ -2751,6 +2760,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		st = "failed"
 	}
 	s.settleChatStatusLocked(task, st)
+	appendTaskRun(task, st, lcKind, kres.DeliveryVerdict == "delivered", kres.FirstRoundWroteFile, chatTaskDurSec(task))
 	settled = true
 	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 }

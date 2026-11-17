@@ -41,4 +41,3 @@ func TestAppendTaskRun_Append2Runs(t *testing.T) {
 	}
 	t.Logf("✅ appendTaskRun 追加两次 ⇒ 文件 2 行，每行可 json 解析，task_id 对得上")
 }
-
