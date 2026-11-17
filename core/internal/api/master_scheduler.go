@@ -301,7 +301,8 @@ type MasterScheduler struct {
 	// chatRunner —— 会话执行体（T3g）：非 nil 时 runChatTask 走它（带消息落库），
 	// nil 时回落 chatInfer 直连路径。签名与 ChatHandlers.RunTurnCore 一致。
 	chatMachineTurn int // 双机轮转计数
-	chatRunner      func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, error)
+	// C4a-2：第五格回带「首轮是否已写盘」（FirstRoundWroteFile），供「先拆解再动手」闸判断。
+	chatRunner func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, bool, error)
 	// v2.5.x T3e: 推理端（对话执行体的 Infer）。main 装配时经 SetChatInfer 注入一次；nil ⇒ runChatTask 直接置 failed。
 	chatInfer loopcore.Infer
 }
@@ -467,7 +468,7 @@ func (s *MasterScheduler) SetChatStore(store *chat.ChatStore) {
 
 // SetChatInfer 注入推理端（main 装配时调一次；nil ⇒ runChatTask 直接置 failed）。
 // SetChatRunner 注入会话执行体（main 装配时调一次）。
-func (s *MasterScheduler) SetChatRunner(fn func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, error)) {
+func (s *MasterScheduler) SetChatRunner(fn func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, bool, error)) {
 	s.mu.Lock()
 	s.chatRunner = fn
 	s.mu.Unlock()
@@ -2615,7 +2616,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		prompt += prefetchWithBudget(task.SliceID, task.Steps, acc, 2*time.Second)
 		ctx = chat.WithMachine(ctx, pick)
 		log.Printf("🖥️ scheduler: task %s 钉机 %s（双机轮转 #%d）", task.ID, pick, s.chatMachineTurn)
-		kind, delivered, content, rerr := run(ctx, task.SessionID, task.Model, prompt)
+		kind, delivered, content, firstRoundWrote, rerr := run(ctx, task.SessionID, task.Model, prompt)
 		s.mu.Lock()
 		locked = true
 		if rerr != nil {
@@ -2624,6 +2625,14 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			if strings.TrimSpace(kind) == "" {
 				kind = "round_timeout"
 			}
+		}
+		// C4a-2：首轮就写盘、且任务没有 steps（等于没先拆解）⇒ 本轮作废，按待续退回队列重派。
+		// 判据只用事实（firstRoundWrote 来自内核第 1 轮写类成功；steps 来自任务件），不猜语气。
+		skipDeliver := false
+		if firstRoundWrote && len(task.Steps) == 0 {
+			log.Printf("🧩 scheduler: task %s 首轮直接写盘且 steps 为空 ⇒ 作废重派（先拆解再动手）", task.ID)
+			skipDeliver = true
+			content = ""
 		}
 		// 治本：交付物由**系统**落盘（不指望模型记得调写盘工具）。
 		// 有正文 ⇒ 写 report.md；写成功即视为已交付（delivered 由文件事实决定，不由模型行为决定）。
@@ -2640,6 +2649,9 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		st, merr := chatExitToTaskStatus(kind, delivered, false)
 		if merr != nil {
 			st = "failed"
+		}
+		if skipDeliver {
+			st = StatusRetry // 规则被绕过：不判 done，也不判 failed —— 退回队列重派
 		}
 		s.settleChatStatusLocked(task, st)
 		settled = true

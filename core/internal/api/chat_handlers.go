@@ -2509,7 +2509,8 @@ func historyMsg(m *chat.Message) map[string]any {
 // 最小必要构造：照抄 send 路径 loopcore.Run 的 Deps 装配，仅保留内核真正需要的
 // Infer / PersistMsg / MustSurvive，去掉 SSE·心跳·steer 等 http 层依赖（Exec 留 nil = 纯对话，
 // 模型无工具调用即自然收尾）。不依赖 se/sseMu/writeSSE/prog/ec/drainSteer 任一 http 字段。
-func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt string) (string, bool, string, error) {
+// RunTurnCore —— 任务执行体的会话入口。回执五格：退出原因 / 是否已交付 / 正文 / 首轮是否已写盘（C4a-2）/ 错误。
+func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt string) (string, bool, string, bool, error) {
 	// 系统提示：按会话冻结键取（nil rt ⇒ 按机器定格式 + 按会话冻结提示）。
 	sysPrompt := h.store.SessionSystemPrompt(sessionID, chatSystemPromptResolved(), model, nil)
 	// 本轮只发一条用户消息。
@@ -2589,7 +2590,7 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 	delivered := kres.DeliveryVerdict == "delivered"
 	log.Printf("🔬 RunTurnCore: exit=%q verdict=%q contentLen=%d err=%q", kres.ExitKind, kres.DeliveryVerdict, len(kres.Content), kres.Err)
 	if kres.Err != "" {
-		return kres.ExitKind, delivered, kres.Content, fmt.Errorf("%s", kres.Err)
+		return kres.ExitKind, delivered, kres.Content, kres.FirstRoundWroteFile, fmt.Errorf("%s", kres.Err)
 	}
-	return kres.ExitKind, delivered, kres.Content, nil
+	return kres.ExitKind, delivered, kres.Content, kres.FirstRoundWroteFile, nil
 }
