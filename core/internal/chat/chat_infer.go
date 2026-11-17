@@ -313,7 +313,49 @@ func chatEngineThinkCapFor(model string) int {
 	return 0
 }
 
-// chatCtxWindowFor — 本模型的 ctx（0 = 未标定，**不猜**）。优先级：环境 > 档案(事实)。
+// chatCtxWindowFromAdapters — 镜像 adapter.ContextWindow() 的第三档（事实；0 = 无匹配，不猜）。
+//
+// 真源在 agent/internal/modeladapter/*.go 的 ContextWindow()（core 与 agent 两 module 不能 import）：
+//   - example-35b-v2 / qwen3 / qwen3.8-flash → 262144
+//   - example-moe-36b → 32768（node-a 内存受限，显式 -c 32768；原生 512K）
+//   - ds4(deepseek) → 524288
+//   - gemma → 131072
+// generic 的 Name() 为空（兜底族，非前缀匹配）⇒ 不纳入镜像表。
+// 前缀匹配，最长前缀优先（与 Dispatch 同口径）。漂移由
+// chat_ctx_mirror_test.go 的 TestChatCtxWindowMirrorMatchesAdapters 直接读适配器源码对表。
+func chatCtxWindowFromAdapters(model string) (int, string) {
+	if model == "" {
+		return 0, ""
+	}
+	m := strings.ToLower(model)
+	type entry struct {
+		name string
+		ctx  int
+	}
+	table := []entry{
+		{"qwen3.8-flash", 262144},
+		{"qwen3", 262144},
+		{"example-35b-v2", 262144},
+		{"example-moe-36b", 32768},
+		{"deepseek", 524288},
+		{"gemma", 131072},
+	}
+	best, bestLen, bestCtx := "", 0, 0
+	for _, e := range table {
+		if strings.HasPrefix(m, e.name) && len(e.name) > bestLen {
+			best, bestLen, bestCtx = e.name, len(e.name), e.ctx
+		}
+	}
+	if best == "" {
+		return 0, ""
+	}
+	if bestCtx > 0 {
+		return bestCtx, "适配器"
+	}
+	return 0, ""
+}
+
+// chatCtxWindowFor — 本模型的 ctx（0 = 未标定，**不猜**）。优先级：环境 > 档案(事实) > 适配器。
 // 档案字段 ctx_window 与 gateway 的取值口径同源（配置只算意图，档案才是事实）。
 func chatCtxWindowFor(model string) (int, string) {
 	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_CTX_TOKENS")); v != "" {
@@ -333,6 +375,12 @@ func chatCtxWindowFor(model string) (int, string) {
 				}
 			}
 		}
+	}
+	// 第三档：适配器镜像表（source=adapter.ContextWindow()，core/agent 两 module 不能 import）。
+	// 前缀匹配、最长前缀优先（与 Dispatch 同口径）。漂移由 chat_ctx_mirror_test.go 的
+	// TestChatCtxWindowMirrorMatchesAdapters 直接读适配器源码对表，漂移即 FAIL。
+	if ctx, src := chatCtxWindowFromAdapters(model); ctx > 0 {
+		return ctx, src
 	}
 	return 0, "未标定"
 }

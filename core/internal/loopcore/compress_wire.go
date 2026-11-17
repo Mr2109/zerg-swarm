@@ -27,6 +27,14 @@ import (
 // compactMinMsgs — 与改前一致的触发门槛：消息数超过这个数才考虑压缩。
 const compactMinMsgs = 30
 
+// compactSingleMsgChars — 单条工具回执正文长度阈值（字）。
+//
+// 为什么必须有：前两条判据（条数 / token 用量）都看「总量」，单条回执很长而总用量不高时
+// 永远不到线（实测：单次 code show 回执 9500 字，会话跑到 118 轮仍没压）。依据 ——
+// 今日 9500 字实测（单次 code show 回执）+ code show 2000 行硬限：单条回执撑满一个窗口，
+// 单条到线就压，别让会话被一条长回执拖着跑几百轮。
+const compactSingleMsgChars = 6000
+
 // compactDefaultBudget — 没给预算时的缺省窗口（token）。
 const compactDefaultBudget = 32000
 
@@ -200,6 +208,15 @@ func shouldCompact(msgs []map[string]any, cfg Config) bool {
 	}
 	if len(msgs) > compactMinMsgs {
 		return true
+	}
+	// 2026-11-17 加：单条回执过长也压。单条工具回执很长、总用量不高时，
+	// 前两条判据都不到线 ⇒ 跑上百轮不压（今日实测 9500 字 code show 回执跑 118 轮）。
+	for i := range msgs {
+		if bridgeString(msgs[i]["role"]) == "tool" {
+			if len([]rune(bridgeString(msgs[i]["content"]))) >= compactSingleMsgChars {
+				return true
+			}
+		}
 	}
 	// 用量与预压判据共用一把尺（compactUsageTokens 在 compress_prewarm.go）⇒
 	// 「0.45 起预压 / 0.5 触发」两个决定不会各拿各的算法。
