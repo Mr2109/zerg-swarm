@@ -45,7 +45,11 @@ func loadArchiveIndex() []ArchiveEntry {
 // GET /api/archive?q=<关键词>（q 空=全部）
 func (h *Handlers) ArchiveHandler(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("q")
-	entries := loadArchiveIndex()
+	// ★ 2026-11-17：空归档必须返回 []（不是 null）。
+	// 前端 ui/src/api.rs:727-730 按「entries 必须存在且是数组」判，nil 会被序列化成 null
+	// ⇒ UI 报红字「⚠ 归档: 响应缺少 entries 字段」。
+	entries := []ArchiveEntry{}
+	entries = append(entries, loadArchiveIndex()...)
 	if query != "" {
 		var filtered []ArchiveEntry
 		for _, e := range entries {

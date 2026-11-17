@@ -50,6 +50,11 @@ func RunTaskArchive() {
 			continue
 		}
 		if now.Sub(info.ModTime()) >= archiveAfter {
+			// ★ 2026-11-17：只归档 done（Mr2109 定：失败不算完成，不进归档）。
+			if st := taskStatusFromState(e.Name()); st != StatusDone {
+				log.Printf("⏭️ archive: 跳过 %s（状态 %q，不归档）", e.Name(), st)
+				continue
+			}
 			if archiveTaskDir(dirPath, e.Name()) {
 				archived++
 			}
@@ -77,6 +82,34 @@ func RunTaskArchive() {
 	if archived > 0 || deleted > 0 {
 		log.Printf("🗄️ task archive: %d archived + %d deleted (archive at 30 days / delete at 90 days — set by Lao Dao)\n", archived, deleted)
 	}
+}
+
+// taskStatusFromState 从任务账（zerg-tasks.json）按 id 查状态 —— 归档前判「是不是 done」。
+// 只读；账里没有这个 id ⇒ 返回空串（调用侧按「非 done」处理，宁可不归档也不误归）。
+func taskStatusFromState(taskID string) string {
+	buf, err := os.ReadFile(tasksReadPath())
+	if err != nil {
+		return ""
+	}
+	var data persistedTasks
+	if err := json.Unmarshal(buf, &data); err != nil {
+		return ""
+	}
+	if t, ok := data.History[taskID]; ok && t != nil {
+		return t.Status
+	}
+	for _, t := range data.Queue {
+		if t != nil && t.ID == taskID {
+			return t.Status
+		}
+	}
+	if t, ok := data.Running[taskID]; ok && t != nil {
+		return t.Status
+	}
+	if t, ok := data.Waiting[taskID]; ok && t != nil {
+		return t.Status
+	}
+	return ""
 }
 
 // archiveTaskDir 归档任务目录（tar.gz 压缩 + 索引 + 删活跃目录）
