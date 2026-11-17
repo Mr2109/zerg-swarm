@@ -168,11 +168,15 @@ type Hooks struct {
 
 // Result — 循环结果
 type Result struct {
-	Content   string
-	Reasoning string
-	ToolCalls []ToolCall
-	Finish    string
-	Usage     struct {
+	// FirstRoundWroteFile —— 本次运行的第 1 轮里是否有「写类工具调用成功」。
+	// 供上层判「有没有先拆解再动手」（C4 首轮只拆解闸）：首轮就写盘且 steps 未拆 ⇒ 作废重派。
+	// 口径与 totalWritesOK 同一个写类闭集（behaviorobs.IsWriteTool / isWriteSubcommandCall）。
+	FirstRoundWroteFile bool
+	Content             string
+	Reasoning           string
+	ToolCalls           []ToolCall
+	Finish              string
+	Usage               struct {
 		TotalTokens int64
 		// PromptTokens —— 引擎回报的 prompt_tokens 累计（0 ＝ 一次都没收到 ⇒ 调用方须回落估算）。
 		// ★ 2026-11-10（task-1794116303002373000）：落库面只认总量，压缩触发只能拿估算 ⇒ 阈值失真。

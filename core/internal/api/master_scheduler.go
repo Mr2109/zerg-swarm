@@ -2656,7 +2656,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	msgs := []map[string]any{{"role": "user", "content": prompt}}
 	// A 方案（Mr2109 2026-11-16 定）：重任务单轮给足时间 —— 墙钟 30m / 单轮 5m，
 	// 配合 settleChatStatusLocked 的续跑重派形成「跑→部分→接着跑」。
-	cfg := loopcore.Config{MaxRounds: 40, WallClock: 1800 * time.Second, RoundTimeout: 300 * time.Second}
+	cfg := loopcore.Config{MaxRounds: 0, WallClock: 1800 * time.Second, RoundTimeout: 300 * time.Second}
 	s.mu.Unlock()
 	locked = false
 	kres := loopcore.Run(ctx, cfg, task.Model, "你是虫族执行体，完成给定任务。", msgs, loopcore.Deps{Infer: inf})

@@ -946,6 +946,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		writesOK += writeOK
 		totalWritesOK = writesOK
 		lastRoundWrote = writeOK > 0
+		// C4：首轮（round==1）就有写类工具成功 ⇒ 记「没先拆解就动手」，上层据此判是否作废重派。
+		if round == 1 && writeOK > 0 {
+			res.FirstRoundWroteFile = true
+		}
 		// 【压缩·14】预压起点：**本轮所有 amend 都已落进 msgs 之后**再看用量（2026-11-05 挪位）。
 		// 为什么位在这里（原在 compact() 里、即 amend 之前）：预压算的是「撞线那一轮要被摘要的
 		//   那一段」，取位错了连「同一份 msgs」都拿不到 ⇒ 必不中。

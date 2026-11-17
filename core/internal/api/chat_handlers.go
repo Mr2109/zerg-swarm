@@ -2546,7 +2546,7 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 	// 最小必要构造：Config 取对话默认值（MaxRounds 10 / WallClock 600s / RoundTimeout 120s）。
 	log.Printf("🔎 RunTurnCore: model=%q sid=%s msgs=%d tools=%d", model, sessionID, len(msgs), len(chat.BuildToolsParam()))
 	kres := loopcore.Run(runCtx, loopcore.Config{
-		MaxRounds:    40,                 // A 方案：重任务给足轮次
+		MaxRounds:    0,                  // Mr2109 2026-11-17 定：任务执行器**不设轮数上限**，靠墙钟兜底
 		WallClock:    1800 * time.Second, // 30 分钟墙钟
 		RoundTimeout: 300 * time.Second,  // 单轮 5 分钟
 		KeepRecent:   3,
