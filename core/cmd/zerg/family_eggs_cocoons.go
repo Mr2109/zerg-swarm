@@ -1558,6 +1558,21 @@ func eggAct(inv *invocation, stdout, stderr io.Writer, action string) int {
 		return listCmd(inv, stdout, stderr, eggActDisplay, []map[string]string{row})
 	}
 
+	// ★ egg run 前置读数：先记一笔该模型**现在**的驻留 pid（用于下面比对「是不是真重启」）。
+	//   控制面 `/load` 对**已驻留**的模型只「重新认领」不重启（本缺口的症状）⇒ 回 ok 不等于新起。
+	var prePid int
+	if action == eggActLoad {
+		if a, ok := fleetAddrForMachine(machine); ok {
+			if facts, frc := agentEngineFacts(inv, a, io.Discard); frc == exitOK {
+				for _, f := range facts {
+					if f.Model == model && f.PID > prePid {
+						prePid = f.PID
+					}
+				}
+			}
+		}
+	}
+
 	// ⑥ 真跑：一条 POST（**唯一**写面出口 —— `postJSON` **不新开路径**）。
 	body := fmt.Sprintf("{\"machine\":%s,\"model\":%s}", jstr(machine), jstr(model))
 	if action == eggActUnload {
@@ -1596,6 +1611,38 @@ func eggAct(inv *invocation, stdout, stderr io.Writer, action string) int {
 	if action == eggActLoad && eggLoadWaitExplicit(inv) {
 		return eggWaitLoadReady(inv, c, respBody, eggID, model, machine, stdout, stderr)
 	}
+	// ★ egg run 后置比对（GAP 症状）：控制面回了 ok，比对「前后 pid」—— 没变 = 只重新认领、没真重启。
+	if action == eggActLoad && prePid > 0 {
+		if a, ok := fleetAddrForMachine(machine); ok {
+			if facts, frc := agentEngineFacts(inv, a, io.Discard); frc == exitOK {
+				for _, f := range facts {
+					if f.Model == model && f.PID == prePid {
+						fmt.Fprintf(stderr, "%s: %s 已驻留（复用 pid %d，未重启）—— 控制面 `load` 只重新认领了已在跑的引擎\n", progName, act, prePid)
+						fmt.Fprintf(stderr, "⇒ 要换引擎参数（后端/`--egg_max_s` 等）请先 `%s egg stop` 或 `%s agent restart`，再 `%s egg run`\n", progName, progName, progName)
+						return exitOK
+					}
+				}
+			}
+		}
+	}
+
+	// ★ egg stop 后置读数：控制面回了 unload + rc=0，**不代表进程真退了**（实测 pid 几小时没变）。
+	//   卸载后**再查一次该机引擎**（复用 `agentEngineFacts`）：该模型 pid 仍在 ⇒ 没真停，
+	//   stderr 点名 + 退 1（不是 0）；真退了才放行到下面的「已发 / ok」。
+	if action == eggActUnload {
+		if a, ok := fleetAddrForMachine(machine); ok {
+			if facts, frc := agentEngineFacts(inv, a, io.Discard); frc == exitOK && len(facts) > 0 {
+				for _, f := range facts {
+					if f.Model == model && f.PID > 0 {
+						fmt.Fprintf(stderr, "⚠ 未真停：%s 在 %s 上 pid %d 仍在（控制面回了 unload，但进程没退）\n", model, machine, f.PID)
+						fmt.Fprintf(stderr, "⇒ 控制面 `unload` 只受理、没把进程带走。复核：`%s agent engines` 或 `ps` 看 pid %d\n", progName, f.PID)
+						return exitFail
+					}
+				}
+			}
+		}
+	}
+
 	changed := true
 	inv.changed = &changed
 	// 后置读数：**只取主控自己的原话**，取不到就不给值（不编、也不装读到过）。
