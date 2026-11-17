@@ -2497,6 +2497,56 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	task.applyStatus(st, time.Now())
 }
 
+// appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与
+// zerg-tasks.json 同目录）。追加用 O_APPEND|O_CREATE，一行一条 JSON。写失败只打日志，
+// 绝不影响任务收口（收口优先级高于记账）。
+func appendTaskRun(task *Task, status string, exitKind string, delivered bool, firstRoundWrote bool, durSec int64) {
+	record := struct {
+		TaskID          string    `json:"task_id"`
+		SliceID         string    `json:"slice_id"`
+		Attempt         int       `json:"attempt"`
+		Status          string    `json:"status"`
+		ExitKind        string    `json:"exit_kind"`
+		Delivered       bool      `json:"delivered"`
+		FirstRoundWrote bool      `json:"first_round_wrote"`
+		DurationS       int64     `json:"duration_s"`
+		TS              time.Time `json:"ts"`
+	}{
+		TaskID:          task.ID,
+		SliceID:         task.SliceID,
+		Attempt:         task.Attempt,
+		Status:          status,
+		ExitKind:        exitKind,
+		Delivered:       delivered,
+		FirstRoundWrote: firstRoundWrote,
+		DurationS:       durSec,
+		TS:              time.Now().UTC(),
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		log.Printf("⚠️ scheduler: appendTaskRun marshal 失败: %v", err)
+		return
+	}
+	path := tasksWritePath() + ".jsonl"
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		log.Printf("⚠️ scheduler: appendTaskRun 打开 %s 失败: %v", path, err)
+		return
+	}
+	defer f.Close()
+	if _, err := f.Write(append(raw, '\n')); err != nil {
+		log.Printf("⚠️ scheduler: appendTaskRun 追加失败: %v", err)
+	}
+}
+
+// chatTaskDurSec 任务开始（claimed）到现在的秒数；未领取写 -1（供 appendTaskRun 用）。
+func chatTaskDurSec(task *Task) int64 {
+	if task.ClaimedAt == nil {
+		return -1
+	}
+	return int64(time.Since(*task.ClaimedAt).Seconds())
+}
+
 // runChatTask — 复合任务：会话是执行体（T3 填实：建会话 → 落 id → 置 running）。
 // ★ 只做到「建会话 + 落 id + 置 running」；✗ 发消息、✗ 读 SSE（下片）。
 func (s *MasterScheduler) runChatTask(task *Task) {
@@ -2673,6 +2723,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		s.settleChatStatusLocked(task, st)
 		settled = true
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		appendTaskRun(task, st, kind, delivered, firstRoundWrote, chatTaskDurSec(task))
 		return
 	}
 	inf := s.chatInfer
