@@ -40,6 +40,9 @@ func ccSetup(t *testing.T, n int, model string, body string) (*chat.ChatStore, s
 	dbPath := filepath.Join(dir, "chat.db")
 	t.Setenv("ZERG_CHAT_DB_PATH", dbPath)
 	t.Setenv("ZERG_STATE_DIR", dir)
+	// ★ 2026-11-17：ctx 现在有注册表/适配器兜底（gemma-12B 会拿到 131072）⇒ 压缩阈值被抬高，
+	// 40 条夹具不再越线。本文件测的是压缩预览逻辑，故显式钉一个小窗口（env 最高档，结果确定）。
+	t.Setenv("ZERG_CHAT_CTX_TOKENS", "8192")
 	st, err := chat.OpenChatStore()
 	if err != nil {
 		t.Fatalf("打开测试库失败：%v", err)

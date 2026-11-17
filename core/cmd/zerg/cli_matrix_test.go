@@ -481,6 +481,13 @@ func runCapture(argv ...string) (int, string, string) {
 // （`core/internal/api/routes.go` 的 `/api/tasks` POST）回 400 + **片语义码**，命令面必须
 // **逐字**把它打出来、**不替换**、**不吞**，退码从契约表取（400 = 用法错 `2`）。
 // 顺带钉住旗标 ↔ 请求体的映射（缺映射就会在这里露出来）。
+// withTaskSteps — 产品规则（2026-11-16 Mr2109 定）：`task submit` 必须带 --step（复合任务体）。
+// 本文件测的是 slice/acceptance 透传契约，与 steps 无关 ⇒ 统一补上三步，保持原用例意图。
+func withTaskSteps(argv ...string) []string {
+	return append(append([]string{}, argv...),
+		"--step", "do: 合成", "--step", "check: 合成", "--step", "done: 合成")
+}
+
 func TestCLIContractSubmitSliceCodesPassthrough(t *testing.T) {
 	seen := []string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -518,7 +525,7 @@ func TestCLIContractSubmitSliceCodesPassthrough(t *testing.T) {
 		{[]string{"task", "submit", "--desc", "合成", "--acceptance", "判据甲", "--yes"}, 0, "synthetic-task-1"},
 	}
 	for _, c := range cases {
-		rc, out, errb := runCapture(c.argv...)
+		rc, out, errb := runCapture(withTaskSteps(c.argv...)...)
 		if rc != c.wantRC {
 			t.Errorf("%v 退码 = %d（要 %d）· stderr=%s", c.argv, rc, c.wantRC, errb)
 		}
@@ -617,12 +624,12 @@ func TestCLIContractSubmitAcceptanceStates(t *testing.T) {
 		{"S4 有值", []string{"task", "submit", "--desc", "合成", "--acceptance", "判据甲", "--yes"}, `"acceptance":["判据甲"]`, ""},
 	}
 	for _, c := range cases {
-		if rc, out, errb := runCapture(c.argv...); rc != 0 {
+		if rc, out, errb := runCapture(withTaskSteps(c.argv...)...); rc != 0 {
 			t.Errorf("%s %v 退码 = %d（要 0）· stdout=%s stderr=%s", c.name, c.argv, rc, out, errb)
 		}
 	}
 	// S5 不给 `--acceptance`（无 slice 字段）：请求体里不该有 acceptance 键。
-	if rc, out, errb := runCapture("task", "submit", "--desc", "合成", "--yes"); rc != 0 {
+	if rc, out, errb := runCapture(withTaskSteps("task", "submit", "--desc", "合成", "--yes")...); rc != 0 {
 		t.Errorf("S5 退码 = %d（要 0）· stdout=%s stderr=%s", rc, out, errb)
 	}
 	if len(seen) != 4 {

@@ -2844,6 +2844,13 @@ func (inv *invocation) setValueFlag(name, val string) {
 		if val != "" {
 			inv.steps = append(inv.steps, val)
 		}
+		// ★ 2026-11-17 修：`--step` 是**两条命令共用**的名字 —— `task submit --step do:…`（可重复）
+		// 与 `trace --step N`（单个正整数）。这里只写 steps 不写 kv ⇒ `inv.flagVal("--step")` 恒空，
+		// trace 的「正整数」校验被静默绕过（实测 --step 0 / --step abc 都退 0）。补写 kv 保留单值读法。
+		if inv.kv == nil { // 测试路径可能没初始化 kv ⇒ 直接赋值会 panic（实测 cli_matrix_test:474）
+			inv.kv = map[string][]string{}
+		}
+		inv.kv["--step"] = append(inv.kv["--step"], val)
 	case "--to":
 		inv.to = val
 	case "--set":
