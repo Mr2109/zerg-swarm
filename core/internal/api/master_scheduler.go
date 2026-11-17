@@ -141,6 +141,9 @@ type Task struct {
 	// Attempt —— 已重派次数（幂等键之一：task_id + attempt）
 	Attempt int `json:"attempt,omitempty"`
 
+	// Notes —— 任务级经验（失败/教训，一条一条）；派发时拼进任务书，供后续轮次参考
+	Notes []string `json:"notes,omitempty"`
+
 	// ============ 正交标记面（2026-10-03 GAP-20261003-04 刀1 · T-06 · 设计 §O-9/§11.1）============
 	// 「态」与「结案标记」两层: 四条同生同灭——非空即已结案 · 清空即重开 · 覆盖式（非 write-once）。
 	// 对 done/failed/cancelled 打标【不动 status】；对 queued/paused 先由 CancelTask 改态为 cancelled 再打标。
@@ -2456,6 +2459,13 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ★ 2026-11-16：failed（非 cancelled/done）不算终态——置 StatusRetry、attempt+1 后重入队。
 	if st == "failed" {
 		task.Attempt++
+		// 任务级经验：记录本次失败（摘要取自 task.FailReason），供后续轮次参考
+		if summary := strings.TrimSpace(task.FailReason); summary != "" {
+			if n := len([]rune(summary)); n > 80 {
+				summary = string([]rune(summary)[:80])
+			}
+			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 次失败：%s", task.Attempt, summary))
+		}
 		if task.Attempt >= 3 {
 			log.Printf("🖐 scheduler: task %s 连续 %d 次失败 ⇒ 转人工审", task.ID, task.Attempt)
 			task.applyStatus(StatusManualReview, time.Now())
@@ -2579,6 +2589,13 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	reportPath := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
 	prompt += "\n硬要求：把结论写成 " + reportPath + "（用 fs write 工具，绝对路径），"
 	prompt += "写完再收口；只给口头结论不算交付。\n"
+	// 任务级经验：本任务此前失败/教训，供后续轮次参考（空则不追加）
+	if len(task.Notes) > 0 {
+		prompt += "\n## 本任务此前的教训\n"
+		for _, n := range task.Notes {
+			prompt += "- " + n + "\n"
+		}
+	}
 	// ★ 预检索**不在这里做**：它要扫仓（AHZ 慢盘，实测能把持锁段卡死 2.5 小时，
 	// 连 /api/sched/* 一起超时）。放到放锁之后、带 2s 预算执行（见下方 prefetchWithBudget）。
 	// ★ 2026-11-16：长任务必须自带心跳 —— 内核墙钟 30m，而死信回收 10m 就判「心跳超时且进程已丢」
