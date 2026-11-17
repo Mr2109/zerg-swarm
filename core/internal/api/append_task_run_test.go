@@ -3,19 +3,20 @@ package api
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
 // TestAppendTaskRun_Append2Runs 最小用例: appendTaskRun 两次后，文件应有 2 行，每行可 json 解析，task_id 对得上。
 func TestAppendTaskRun_Append2Runs(t *testing.T) {
-	// 隔离 tasksFile：appendTaskRun 写 tasksWritePath()+".jsonl"，与任务账同源同目录。
+	// 隔离 tasksFile：appendTaskRun 写「任务账同目录下的 zerg-runs.jsonl」。
 	isolateTasksFile(t)
 
 	task := &Task{ID: "run-a", SliceID: "slice-1", Attempt: 2}
 	appendTaskRun(task, "done", "delivered", true, true, 12)
 	appendTaskRun(task, "retry", "round_timeout", false, false, -1)
 
-	p := tasksWritePath() + ".jsonl"
+	p := filepath.Join(filepath.Dir(tasksWritePath()), "zerg-runs.jsonl")
 	raw, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatalf("读 zerg-runs.jsonl: %v", err)

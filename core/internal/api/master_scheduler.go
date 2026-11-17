@@ -2536,7 +2536,9 @@ func appendTaskRun(task *Task, status string, exitKind string, delivered bool, f
 		log.Printf("⚠️ scheduler: appendTaskRun marshal 失败: %v", err)
 		return
 	}
-	path := tasksWritePath() + ".jsonl"
+	// ★ 2026-11-17 修正：tasksWritePath() 返回的是 ".../zerg-tasks.json" 全路径，直接 + ".jsonl"
+	// 会叠成 zerg-tasks.json.jsonl（实测 12 条都写进了这个错名件）。改成同目录下的固定名。
+	path := filepath.Join(filepath.Dir(tasksWritePath()), "zerg-runs.jsonl")
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		log.Printf("⚠️ scheduler: appendTaskRun 打开 %s 失败: %v", path, err)
