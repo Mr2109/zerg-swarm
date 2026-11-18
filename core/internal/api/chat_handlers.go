@@ -2504,6 +2504,22 @@ func historyMsg(m *chat.Message) map[string]any {
 	return out
 }
 
+// chatKernelToolExec —— 内核执行工具的统一入口（★ 2026-11-18 抽出，纯去重）。
+//
+// RunTurnCore 里原本内联这段闭包；抽成函数只为让「对话面」与「任务面」共用同一份实现，
+// 避免日后一边改、一边漏（当前调度器经 chatRunner 也走 RunTurnCore，因此本来就带工具面）。
+func chatKernelToolExec(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
+	tc := agent.ToolCall{ID: "kernel", Name: name, Args: targs}
+	start := time.Now()
+	res := ec.ExecuteTool(ctx, name, tc.Args, nil)
+	var eerr error
+	if res.Error != "" {
+		eerr = fmt.Errorf("%s", res.Error)
+	}
+	return res.Content, time.Since(start).String(), eerr
+}
+
 // RunTurnCore —— 供调度器（无 http）跑一轮：发一条用户消息并跑到结束。
 // 返回 exitKind（内核结束原因）、delivered（是否真交付）、err。
 // 最小必要构造：照抄 send 路径 loopcore.Run 的 Deps 装配，仅保留内核真正需要的
@@ -2574,17 +2590,7 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 		// U1（2026-11-16）：执行器必须有工具面 —— 否则模型写不出报告，
 		// 每条任务都被验收判「假完成（报告文件不存在）」。
 		Tools: chat.BuildToolsParam(),
-		Exec: func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
-			ec := agent.NewExecContext(chat.ChatToolsWorkDir)
-			tc := agent.ToolCall{ID: "kernel", Name: name, Args: targs}
-			start := time.Now()
-			res := ec.ExecuteTool(ctx, name, tc.Args, nil)
-			var eerr error
-			if res.Error != "" {
-				eerr = fmt.Errorf("%s", res.Error)
-			}
-			return res.Content, time.Since(start).String(), eerr
-		},
+		Exec:  chatKernelToolExec,
 	})
 
 	delivered := kres.DeliveryVerdict == "delivered"
