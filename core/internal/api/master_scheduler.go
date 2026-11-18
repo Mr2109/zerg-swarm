@@ -274,6 +274,19 @@ func (s *TaskStep) normalize(n int) {
 	}
 }
 
+// defaultStepsFor —— 无 steps 的任务补默认三步（★ 2026-11-18：写成**真步**）。
+//
+// 为什么单独成函数：原先两处（提交面 handlers.go / 派发面这里）各自手写三段匿名 struct，
+// 且只填 kind/text ⇒ CLI 侧读到 n=0、do 空。现在统一走这里，带 N、do、check 三格，
+// 并有 TestDefaultStepsFor 钉住形状（N 连续、do 非空、check 可照抄）。
+func defaultStepsFor(id, desc string) []TaskStep {
+	return []TaskStep{
+		{N: 1, Kind: "do", Do: "完成：" + desc, Check: "zerg task diff " + id, Text: "完成：" + desc},
+		{N: 2, Kind: "check", Do: "验证：按验收判据逐条核对", Check: "zerg task steps " + id, Text: "验证：按验收判据逐条核对"},
+		{N: 3, Kind: "done", Do: "收口：报告 文件:行 + 读数", Check: "zerg task show " + id + " --json done_evidence", Text: "收口：报告 文件:行 + 读数"},
+	}
+}
+
 // normalizeTaskSteps —— 读入后归一化（幂等；✗ 不动 done/evidence）。
 func normalizeTaskSteps(t *Task) {
 	for i := range t.Steps {
@@ -2693,11 +2706,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// ★ 2026-11-18：兜底后 len(Steps) 恒非 0，C4a-2 的「没有步」判据必须看**兜底前**。
 	hadSteps := len(task.Steps) > 0
 	if len(task.Steps) == 0 {
-		task.Steps = []TaskStep{
-			{N: 1, Kind: "do", Do: "完成：" + task.Description, Text: "完成：" + task.Description},
-			{N: 2, Kind: "check", Do: "验证：按验收判据逐条核对", Check: "zerg task steps " + task.ID, Text: "验证：按验收判据逐条核对"},
-			{N: 3, Kind: "done", Do: "收口：报告 文件:行 + 读数", Check: "zerg task steps " + task.ID, Text: "收口：报告 文件:行 + 读数"},
-		}
+		task.Steps = defaultStepsFor(task.ID, task.Description)
 		log.Printf("🧩 scheduler: task %s 无 steps ⇒ 系统补默认三步（复合任务兜底）", task.ID)
 	}
 	normalizeTaskSteps(task)
