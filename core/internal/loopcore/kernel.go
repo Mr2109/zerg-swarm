@@ -77,6 +77,10 @@ type Config struct {
 	ContextWindow int
 	FixedOverhead int
 	WorkDir       string // 工具工作目录（ChatToolsWorkDir）
+	// MaxReadOnlyConcurrent —— 一轮内最多允许多少「只读工具调用」并发（2026-11-18·雏形）。
+	// 0=关，保持今天串行行为；>0=本轮只读工具调用最多这么多并发。
+	// ★ 本片只加字段，不接线（loop 里尚未读此字段）。
+	MaxReadOnlyConcurrent int
 }
 
 // PersistRecord — 逐步落库的一条记录（压缩·12 方案 B）。
