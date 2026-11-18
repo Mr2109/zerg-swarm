@@ -231,9 +231,54 @@ type Task struct {
 
 // TaskStep 复合任务的一步（do/check/done 前缀见 core/cmd/zerg/task_steps.go）。
 type TaskStep struct {
-	Kind string `json:"kind"` // 步类型前缀（do/check/done）
-	Text string `json:"text"` // 步描述
-	Done bool   `json:"done"` // 是否已完成
+	// ★ 2026-11-18：形状统一。CLI 侧（task_step_cmd.go）按 n/do/check/done/evidence 读写，
+	// 而服务端原先是 kind/text/done —— 两边字段名不同，CLI 写的 n/do/check 在服务端解码时
+	// 被当未知字段丢掉、再编码成空 kind/text，于是 `task steps` 显示三步空壳、`task step done --n 1`
+	// 报「步号 N=1 不存在」。现在服务端认 n/do/check，并保留 kind/text 兼容老件。
+	N        int    `json:"n"`                  // 步号（1 起；老件缺省 0 ⇒ 读入时归一化补号）
+	Kind     string `json:"kind,omitempty"`     // 步类型前缀（do/check/done）
+	Do       string `json:"do,omitempty"`       // 这一步做什么
+	Check    string `json:"check,omitempty"`    // 怎么验（命令原样）
+	Text     string `json:"text,omitempty"`     // 兼容老件：老 steps 只有 text
+	Done     bool   `json:"done"`               // 是否已完成
+	Evidence string `json:"evidence,omitempty"` // 结账证据三格
+}
+
+// Label —— 取人读的那一句（新件看 do，老件回落 text）。
+func (s TaskStep) Label() string {
+	if strings.TrimSpace(s.Do) != "" {
+		return s.Do
+	}
+	return s.Text
+}
+
+// normalize —— 老件补步号；调用方在**读入任务后**逐条跑一遍（见 normalizeTaskSteps）。
+func (s *TaskStep) normalize(n int) {
+	if s.N <= 0 {
+		s.N = n
+	}
+	if strings.TrimSpace(s.Do) == "" {
+		s.Do = s.Text
+	}
+	if strings.TrimSpace(s.Kind) == "" {
+		switch n {
+		case 1:
+			s.Kind = "do"
+		case 2:
+			s.Kind = "check"
+		case 3:
+			s.Kind = "done"
+		default:
+			s.Kind = "do"
+		}
+	}
+}
+
+// normalizeTaskSteps —— 读入后归一化（幂等；✗ 不动 done/evidence）。
+func normalizeTaskSteps(t *Task) {
+	for i := range t.Steps {
+		t.Steps[i].normalize(i + 1)
+	}
 }
 
 // TaskQueue 优先级队列（container/heap）
@@ -2509,6 +2554,17 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 // appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与
 // zerg-tasks.json 同目录）。追加用 O_APPEND|O_CREATE，一行一条 JSON。写失败只打日志，
 // 绝不影响任务收口（收口优先级高于记账）。
+// countStepsDone —— 数已结账的步（供执行事实账读「复合任务有没有按步走」）。
+func countStepsDone(steps []TaskStep) int {
+	n := 0
+	for _, s := range steps {
+		if s.Done {
+			n++
+		}
+	}
+	return n
+}
+
 func appendTaskRun(task *Task, status string, exitKind string, delivered bool, firstRoundWrote bool, durSec int64) {
 	record := struct {
 		TaskID          string    `json:"task_id"`
@@ -2518,6 +2574,8 @@ func appendTaskRun(task *Task, status string, exitKind string, delivered bool, f
 		ExitKind        string    `json:"exit_kind"`
 		Delivered       bool      `json:"delivered"`
 		FirstRoundWrote bool      `json:"first_round_wrote"`
+		StepsTotal      int       `json:"steps_total"` // ★ 2026-11-18：步账读数（复合任务到底按不按步走）
+		StepsDone       int       `json:"steps_done"`
 		DurationS       int64     `json:"duration_s"`
 		TS              time.Time `json:"ts"`
 	}{
@@ -2528,6 +2586,8 @@ func appendTaskRun(task *Task, status string, exitKind string, delivered bool, f
 		ExitKind:        exitKind,
 		Delivered:       delivered,
 		FirstRoundWrote: firstRoundWrote,
+		StepsTotal:      len(task.Steps),
+		StepsDone:       countStepsDone(task.Steps),
 		DurationS:       durSec,
 		TS:              time.Now().UTC(),
 	}
@@ -2630,20 +2690,23 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// ★ 复合任务兜底（Mr2109 2026-11-16 定：所有任务一律复合任务体）：
 	// submit 面已补默认三步，但队列里存量老任务 steps 为空 ⇒ 派发时同样补齐，
 	// 保证「每条跑起来的任务都带 steps」，不靠提示词、不靠模型自觉。
+	// ★ 2026-11-18：兜底后 len(Steps) 恒非 0，C4a-2 的「没有步」判据必须看**兜底前**。
+	hadSteps := len(task.Steps) > 0
 	if len(task.Steps) == 0 {
 		task.Steps = []TaskStep{
-			{Kind: "do", Text: "完成：" + task.Description},
-			{Kind: "check", Text: "验证：按验收判据逐条核对"},
-			{Kind: "done", Text: "收口：报告 文件:行 + 读数"},
+			{N: 1, Kind: "do", Do: "完成：" + task.Description, Text: "完成：" + task.Description},
+			{N: 2, Kind: "check", Do: "验证：按验收判据逐条核对", Check: "zerg task steps " + task.ID, Text: "验证：按验收判据逐条核对"},
+			{N: 3, Kind: "done", Do: "收口：报告 文件:行 + 读数", Check: "zerg task steps " + task.ID, Text: "收口：报告 文件:行 + 读数"},
 		}
 		log.Printf("🧩 scheduler: task %s 无 steps ⇒ 系统补默认三步（复合任务兜底）", task.ID)
 	}
+	normalizeTaskSteps(task)
 	// prompt 含步骤：有步骤时附「按步执行」清单（回执点名每步）。
 	prompt := task.Description
 	if len(task.Steps) > 0 {
 		prompt += "\n\n按步执行（每步做完在回执里点名）：\n"
 		for _, st := range task.Steps {
-			prompt += "- [" + st.Kind + "] " + st.Text + "\n"
+			prompt += "- [第" + strconv.Itoa(st.N) + "步/" + st.Kind + "] " + st.Label() + "\n"
 		}
 	}
 	// 交付硬要求：没落盘 = partial（实测 1479 字正文仍判 partial）⇒ 显式点名要写报告文件。
@@ -2707,7 +2770,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		// C4a-2：首轮就写盘、且任务没有 steps（等于没先拆解）⇒ 本轮作废，按待续退回队列重派。
 		// 判据只用事实（firstRoundWrote 来自内核第 1 轮写类成功；steps 来自任务件），不猜语气。
 		skipDeliver := false
-		if firstRoundWrote && len(task.Steps) == 0 {
+		if firstRoundWrote && !hadSteps {
 			log.Printf("🧩 scheduler: task %s 首轮直接写盘且 steps 为空 ⇒ 作废重派（先拆解再动手）", task.ID)
 			skipDeliver = true
 			content = ""

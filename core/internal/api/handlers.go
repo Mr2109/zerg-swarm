@@ -213,9 +213,9 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	// `zerg task submit` 不给 --step ⇒ 退 2（见 family_task.go）。
 	if len(req.Steps) == 0 {
 		req.Steps = []TaskStep{
-			{Kind: "do", Text: "完成：" + req.Description},
-			{Kind: "check", Text: "验证：按验收判据逐条核对"},
-			{Kind: "done", Text: "收口：报告 文件:行 + 读数"},
+			{N: 1, Kind: "do", Do: "完成：" + req.Description, Text: "完成：" + req.Description},
+			{N: 2, Kind: "check", Do: "验证：按验收判据逐条核对", Check: "zerg task show " + req.ID + " --json status", Text: "验证：按验收判据逐条核对"},
+			{N: 3, Kind: "done", Do: "收口：报告 文件:行 + 读数", Check: "zerg task steps " + req.ID, Text: "收口：报告 文件:行 + 读数"},
 		}
 	}
 	// 任务性质（GAP-20261107-02）：缺省落「实现」；给了就必须在闭集内（✗ 不静默纠正拼写、

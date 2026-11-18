@@ -15,6 +15,16 @@ func taskStepsParse(raw []byte) (taskStepsDoc, error) {
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return taskStepsDoc{}, fmt.Errorf("steps 段不是合法 JSON：%w", err)
 	}
+	// ★ 2026-11-18：老件兼容 —— 服务端老 steps 是 {kind,text,done}，没有 n/do。
+	// 不补这两格，`task steps` 就显示「0 [ ]] do= · check=」、`task step done --n 1` 报步号不存在。
+	for i := range d.Steps {
+		if d.Steps[i].N <= 0 {
+			d.Steps[i].N = i + 1
+		}
+		if strings.TrimSpace(d.Steps[i].Do) == "" {
+			d.Steps[i].Do = d.Steps[i].Text
+		}
+	}
 	return d, nil
 }
 

@@ -333,6 +333,18 @@ func (s *MasterScheduler) loadPersistedHistory() {
 		log.Printf("❌ 任务持久化文件损坏（%s · %d 字节）: %v —— 本次不恢复任何任务（件保留待查，未被覆盖）\n", readPath, len(buf), err)
 		return
 	}
+	// ★ 2026-11-18：读入即归一化步号（老件 steps 只有 kind/text、无 n ⇒ CLI 侧读成 n=0，
+	// 于是 `task step done --n 1` 报「步号 N=1 不存在」）。幂等，不动 done/evidence。
+	for _, t := range data.History {
+		if t != nil {
+			normalizeTaskSteps(t)
+		}
+	}
+	for _, t := range data.Queue {
+		if t != nil {
+			normalizeTaskSteps(t)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, t := range data.History {
