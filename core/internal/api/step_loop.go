@@ -109,15 +109,29 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		if st.Done && !st.Degraded {
 			continue
 		}
+		// ★ 2026-11-18：空壳步（Do 与 Check 都空）不是执行单元 —— 直接跳过。
+		// 成因：submit 会强制补 3 步、或历史件留下空壳；不跳过就会让它当"一回合"空跑，
+		// 并且会污染 steps_total / 收口闸的"全 done"判定（实测 6 步里 3 步是壳）。
+		if strings.TrimSpace(st.Label()) == "" && strings.TrimSpace(st.Check) == "" {
+			log.Printf("⏭️ scheduler: task %s 第 %d 步是空壳（Do/Check 皆空）⇒ 跳过", task.ID, st.N)
+			continue
+		}
 		key := fmt.Sprintf("%s#%d", task.ID, st.N)
-		take, _, kerr := stepKeyBegin(stepKeyRoot(task.ID), key, time.Now())
+		take, kstate, kerr := stepKeyBegin(stepKeyRoot(task.ID), key, time.Now())
 		if kerr != nil {
 			log.Printf("⚠️ scheduler: task %s 第 %d 步幂等键读失败：%v", task.ID, st.N, kerr)
 		} else if !take {
-			// 键说这步已 done（可能是上一个持有者跑完但状态没落）⇒ 不重复执行副作用
-			st.Done = true
-			log.Printf("🔑 scheduler: task %s 第 %d 步幂等键=done ⇒ 跳过重跑", task.ID, st.N)
-			continue
+			if kstate == StepKeyDone {
+				// 真已完成 ⇒ 不重复执行副作用
+				st.Done = true
+				log.Printf("🔑 scheduler: task %s 第 %d 步幂等键=done ⇒ 跳过重跑", task.ID, st.N)
+				continue
+			}
+			// ★ 2026-11-18 修：pending 不是「已完成」，是「上一次开始过、未必做完」。
+			// 原实现把 !take 一律当 done ⇒ 失败步在重试时被静默跳过（实测 23:45:48 两条假跳过）。
+			// 调度器对同一任务只有一个 goroutine，不存在并发持有者 ⇒ 直接接管（续租）。
+			log.Printf("🔑 scheduler: task %s 第 %d 步幂等键=pending ⇒ 接管续跑（不算完成）", task.ID, st.N)
+			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
 		}
 
 		// 每步新会话（D2/§3.2：同 session 跨步必爆上下文）
@@ -161,6 +175,19 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		preSHA := st.ArtifactSHA // 重跑前的基线（D3 用）
 		artifact := stepArtifactPath(task.ID, st.N)
 		sha, aerr := stepArtifactSHA(artifact)
+		// ★ 2026-11-19：模型写不出产物时，由系统落盘。
+		// 实测：`zerg fs write --content "多行"` 被工具面拒执（禁用字符：多行），
+		// 于是 10 条任务全部"没产物 ⇒ 停步"，而模型正文其实已经写好了。
+		// 这不是模型不做，是系统没给它一个能落盘的通道 —— 系统代落盘，内容仍归模型。
+		if sha == "" && strings.TrimSpace(content) != "" {
+			if werr := os.MkdirAll(filepath.Dir(artifact), 0o755); werr == nil {
+				body := "<!-- 系统代落盘：模型本轮正文（工具面拒绝了多行 fs write） -->\n\n" + content
+				if werr := os.WriteFile(artifact, []byte(body), 0o644); werr == nil {
+					log.Printf("💾 scheduler: task %s 第 %d 步产物由系统代写（%d 字）", task.ID, st.N, len([]rune(content)))
+					sha, aerr = stepArtifactSHA(artifact)
+				}
+			}
+		}
 		if aerr != nil {
 			log.Printf("⚠️ scheduler: task %s 第 %d 步产物哈希失败：%v", task.ID, st.N, aerr)
 		}
@@ -243,6 +270,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 	}
 	// 全过 ⇒ 清掉上一轮留下的停步标记与失败分类（否则账本一直显示"停在第3步"）
 	task.StopStep = 0
+	// 空壳步不算"没做完"：把它们标 done，让收口闸按真步判定
+	for i := range task.Steps {
+		if strings.TrimSpace(task.Steps[i].Label()) == "" && strings.TrimSpace(task.Steps[i].Check) == "" {
+			task.Steps[i].Done = true
+		}
+	}
 	for i := range task.Steps {
 		task.Steps[i].FailKind = ""
 	}

@@ -28,7 +28,13 @@ func fakeRun(body string) func(context.Context, string, string, string) (string,
 			_ = os.MkdirAll(filepath.Dir(m[1]), 0o755)
 			_ = os.WriteFile(m[1], []byte(body), 0o644)
 		}
-		return "natural", true, "ok", false, nil
+		// ★ 2026-11-19：系统会在「模型没写产物」时用正文代落盘 ⇒ body 为空时正文也必须为空，
+		// 否则测试桩的 "ok" 会被当产物写进去，"缺产物停步"的用例就测不到了。
+		content := "ok"
+		if body == "" {
+			content = ""
+		}
+		return "natural", true, content, false, nil
 	}
 }
 
@@ -147,6 +153,39 @@ func TestRunTaskStepsResumesFromFirstUndone(t *testing.T) {
 	kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, run)
 	if kind != "natural" || calls != 1 {
 		t.Fatalf("只应跑第 2 步一次：kind=%q calls=%d", kind, calls)
+	}
+}
+
+// TestRunTaskStepsRetryRerunsFailedStep —— 失败步在重试时必须重跑（幂等键 pending ≠ done）。
+//
+// 历史 bug：!take 一律当 done ⇒ 缺产物的步在第二次尝试被静默跳过，任务"看起来通过"实则没跑。
+func TestRunTaskStepsRetryRerunsFailedStep(t *testing.T) {
+	s := stepLoopFixture(t)
+	task := &Task{ID: "task-test-retry-rerun", Description: "重试重跑", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 1"},
+	}}
+
+	// 第一次：不写产物 ⇒ 失败停步（同时把幂等键写回 pending）
+	if kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun("")); kind != "partial" {
+		t.Fatalf("第一次应 partial：%q", kind)
+	}
+	if task.StopStep != 1 {
+		t.Fatalf("应停在第 1 步：%d", task.StopStep)
+	}
+
+	// 第二次：写产物 ⇒ 必须真的再跑一次并通过（不能被幂等键跳过）
+	calls := 0
+	base := fakeRun("第二次的产物")
+	run := func(c context.Context, a, b, d string) (string, bool, string, bool, error) {
+		calls++
+		return base(c, a, b, d)
+	}
+	kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, run)
+	if calls != 1 {
+		t.Fatalf("失败步重试必须重跑：实际调用 %d 次", calls)
+	}
+	if kind != "natural" || !task.Steps[0].Done {
+		t.Fatalf("重跑后应通过：kind=%q done=%v", kind, task.Steps[0].Done)
 	}
 }
 

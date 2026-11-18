@@ -33,7 +33,8 @@ var ErrStepCheckBudget = errors.New("step check 超时（归 budget，不计失�
 //
 // 为什么这么窄：这条命令是**模型写进任务件**的文本，会被系统真执行。
 // 只放「本仓自己的 CLI + 构建/测试/查看」四类只读或半只读入口。
-var stepCheckAllow = []string{"zerg ", "go ", "git ", "stat ", "test "}
+// `cd ` 是为了 `cd core && go build ./...` 这种跨目录判据（2026-11-19 实测需要）。
+var stepCheckAllow = []string{"zerg ", "go ", "git ", "stat ", "test ", "cd "}
 
 // stepCheckAllowed —— 白名单判定（空命令也拒）。
 func stepCheckAllowed(cmd string) (bool, string) {
