@@ -81,6 +81,10 @@ type Config struct {
 	// 0=关，保持今天串行行为；>0=本轮只读工具调用最多这么多并发。
 	// ★ 本片只加字段，不接线（loop 里尚未读此字段）。
 	MaxReadOnlyConcurrent int
+	// ── StepDriven（按步驱动 · P1 结构层）：这些字段空 = 未启用（零回归）；默认不接线。
+	StepN       int           `json:"-"` // 当前步号（1 起）
+	StepWallClock time.Duration `json:"-"` // 单步墙钟预算（0=不限）
+	ArtifactPath string        `json:"-"` // 当前步产物路径（供 D3 基线比对）
 }
 
 // PersistRecord — 逐步落库的一条记录（压缩·12 方案 B）。
@@ -191,6 +195,9 @@ type Result struct {
 	// ExitReason —— 兜底回填（ExitKind 原本为空 = 未定）时**凭什么**判成这个终局。
 	// 空 = 循环内直接标的（证据明确，不需要解释）；非空 = 兜底判据；unknown 时即「为何判不出」。
 	ExitReason string
+	// ── StepDriven（按步驱动 · P1 结构层）：这些字段空 = 未启用（零回归）；默认不接线。
+	StepDone       bool // 本步是否判 done（D16：本步 writeOK==0 ⇒ 不得 done）
+	StepDegraded   bool // 本步是否 degraded（partial）
 	// 交付判别（多视角合判：内核退出原因 × 写盘行为 × 无据断言）—— 不是单看一路就下结论
 	DeliveryVerdict string // delivered / partial / undelivered
 	DeliveryReason  string // ok / no_write / no_write_no_evidence / unsupported_claims / interrupted
