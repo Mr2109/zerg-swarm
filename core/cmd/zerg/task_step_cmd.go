@@ -436,3 +436,108 @@ func taskStepsSortN(steps []taskStep) []taskStep {
 	})
 	return out
 }
+
+// cmdTaskStepCheck —— `zerg task step check <任务id> --n <步号> --check-cmd <命令> [--confirm=... --yes]`。
+//
+// 为什么需要它：步一旦写进任务件，判据就**改不了** —— 只能重建整个任务（2026-11-18 一夜里
+// 因为这一点重建了 5+ 条）。这个动作只改该步的 check 字段，不动 do/done/evidence。
+func cmdTaskStepCheck(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task step check` 要一个任务 id\n", progName)
+		return exitUsage
+	}
+	id := strings.TrimSpace(inv.args[0])
+
+	nStr := strings.TrimSpace(inv.flagVal("--n"))
+	n, err := strconv.Atoi(nStr)
+	if nStr == "" || err != nil || n < 1 {
+		inv.setErr("usage", "bad_n", "--n 不是正整数")
+		fmt.Fprintf(stderr, "%s: `--n` 要给正整数步号\n", progName)
+		return exitUsage
+	}
+
+	check := strings.TrimSpace(inv.flagVal("--check-cmd"))
+	if check == "" {
+		inv.setErr("usage", "missing_check", "缺 --check-cmd")
+		fmt.Fprintf(stderr, "%s: 缺 `--check-cmd` —— 要一条能真跑的判据命令\n", progName)
+		return exitUsage
+	}
+	// 复用提交面同一套可机检校验（拒自然语言、拒弱证据源、拒裸列举）
+	if rejected, why := stepCheckMachinesafeRejects(check); rejected {
+		inv.setErr("usage", "check_not_machine_readable", why)
+		fmt.Fprintf(stderr, "%s: `--check` 不可机检：%s\n", progName, why)
+		return exitUsage
+	}
+
+	if !inv.dryRun {
+		host := taskDoneHost()
+		if !inv.confirmGiven || inv.confirm != host {
+			inv.setErr("usage", "confirm_mismatch", "--confirm 必须与本机短主机名逐字相同")
+			fmt.Fprintf(stderr, "%s: 本动作是 D3 档 —— 缺 --confirm=%s ⇒ 不执行\n", progName, host)
+			return exitUsage
+		}
+		if !inv.yes {
+			inv.setErr("usage", "yes_required", "D3 档缺 --yes ⇒ 不执行")
+			fmt.Fprintf(stderr, "%s: 缺 --yes ⇒ 不执行\n", progName)
+			return exitUsage
+		}
+	}
+
+	doc, _, err := taskDoneReadLedger()
+	if err != nil {
+		inv.setErr("blocked", "ledger_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不到任务账：%v\n", progName, err)
+		return exitBlocked
+	}
+	task, _, _ := taskDoneFind(doc, id)
+	if task == nil {
+		inv.setErr("blocked", "task_not_found", "任务不存在")
+		fmt.Fprintf(stderr, "%s: 账里没有任务 %q\n", progName, id)
+		return exitBlocked
+	}
+	raw, err := json.Marshal(task)
+	if err != nil {
+		inv.setErr("upstream_error", "encode_failed", err.Error())
+		return exitFail
+	}
+	d, perr := taskStepsParse(raw)
+	if perr != nil {
+		inv.setErr("blocked", "steps_unparseable", perr.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, perr)
+		return exitBlocked
+	}
+	hit := false
+	for i := range d.Steps {
+		if d.Steps[i].N == n {
+			d.Steps[i].Check = check
+			hit = true
+			break
+		}
+	}
+	if !hit {
+		inv.setErr("usage", "step_not_found", "步号不存在")
+		fmt.Fprintf(stderr, "%s: 任务 %s 没有第 %d 步（先 `zerg task steps %s`）\n", progName, id, n, id)
+		return exitUsage
+	}
+	task["steps"] = d.Steps
+	out, err := json.Marshal(doc)
+	if err != nil {
+		inv.setErr("upstream_error", "encode_failed", err.Error())
+		return exitFail
+	}
+	if err := taskDoneWriteAtomic(taskDoneLedgerPath(), out); err != nil {
+		inv.setErr("upstream_error", "write_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 落账失败（盘上仍是旧账）：%v\n", progName, err)
+		return exitFail
+	}
+	if inv.jsonGiven {
+		row := map[string]string{"id": id, "n": strconv.Itoa(n), "check": check}
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	fmt.Fprintf(stdout, "zerg task step check %s N=%d 判据已更新：%s\n", id, n, check)
+	return exitOK
+}
