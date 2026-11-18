@@ -405,6 +405,10 @@ type Item struct {
 	Enqueued time.Time // 入队时刻（老化量的唯一来源；零值 ⇒ 不老化）
 	Sticky   string    // 粘性键（茧 id）；空 = 无粘性（单设备/普通任务）
 	Slice    string    // 片 id（同 slice 保留位用）；空 = 不参与上限（普通任务）
+	// Priority —— 任务自带优先级（★ 2026-11-18 起参与得分）。
+	// 之前只算 Class.Weight + 老化，Task.Priority 完全没进 Picker ⇒ `--priority 110` 也排不到前面，
+	// `task move --to top` 同样无效（GAP-20261118-01 的根因）。
+	Priority int
 }
 
 // 决策原因（调用方拿它写审计/日志，✗ 不要自己再猜一遍）。
@@ -536,7 +540,7 @@ func (p *Picker) AgingScore(waited time.Duration) int {
 
 // scoreParts —— 得分的三项拆解（解释面与判定**同源**：Score 只把它们相加）。
 func (p *Picker) scoreParts(it Item, device string, now time.Time, sticky Sticky) (base, aging, aff int) {
-	base = it.Class.Weight()
+	base = it.Class.Weight() + it.Priority
 	if !it.Enqueued.IsZero() {
 		if w := now.Sub(it.Enqueued); w > 0 {
 			aging = p.AgingScore(w)

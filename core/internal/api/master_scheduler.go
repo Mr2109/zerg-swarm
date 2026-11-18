@@ -903,6 +903,7 @@ func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 			Enqueued: t.CreatedAt,
 			Sticky:   t.CocoonID,
 			Slice:    t.SliceID,
+			Priority: int(t.Priority),
 		}
 		idxOf[i] = i
 	}
