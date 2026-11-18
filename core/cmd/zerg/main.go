@@ -41,6 +41,7 @@ const (
 	exitBlocked     = 8   // 有 BLOCKED
 	exitResource    = 10  // 资源不足
 	exitTimeout     = 11  // 超时
+	exitUndelivered = 9   // 内核交付判非 delivered（partial/undelivered）—— 跑完了但没交付，✗ 与 0 混
 	exitUnreachable = 12  // 不可达（打不到主控）
 	exitConflict    = 14  // 冲突 / 被占
 	exitInterrupted = 130 // 人打断（Ctrl-C）

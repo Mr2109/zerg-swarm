@@ -679,6 +679,10 @@ type chatTurn struct {
 	// ServedHost —— `done.served_host`：「这一轮到底是哪台机应答的」（GAP-20261019-01 五格之一）。
 	// ★ 它是 `--on-missing fallback` 的**唯一**回显凭据 —— 换没换机只认这个，✗ 不拿"我发过请求"当证据。
 	ServedHost string
+	// DeliveryVerdict —— `done.delivery_verdict`（delivered / partial / undelivered）。
+	// ★ 2026-11-18：内核早就判了，但壳里只印一行判词、退码仍是 0 ⇒ 假回执靠「不看那行」混过去。
+	//   非 delivered 时退码改为 exitUndelivered（9），让脚本与 CI 也拦得住。
+	DeliveryVerdict string
 	// RotatedTo / RotateReason / RotateReading —— P95 会话自动换血：服务端本轮把会话换到了新 id
 	// （`done.rotated_to/rotate_reason/rotate_reading`）。缺席 ⇒ 没换（旧主控同样缺席 ⇒ 行为一字不变）。
 	RotatedTo     string
@@ -1059,6 +1063,12 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 	//   `chat show` 同源）⇒ 壳侧旁路采集「建议N：…」入候选池。✗ 不改 rc / 正文：失败只落
 	//   `<状态目录>/chat-suggest-errors/<会话>.jsonl`（回合照旧跑完）。
 	chatSuggestSweep(sid, turn.MessageID, turn.reportContent())
+	// ★ 2026-11-18：交付判非 delivered ⇒ 退码 9（不再退 0）。中断档不算（那是「没跑完」，不是「假回执」）。
+	undelivered := chatIsUndelivered(turn.Ended, turn.Interrupted, rc, turn.DeliveryVerdict)
+	if undelivered {
+		fmt.Fprintf(stderr, "%s: 本轮**未交付**（delivery_verdict=%s）⇒ 退码 %d；✗ 别把正文当成完成\n",
+			progName, turn.DeliveryVerdict, exitUndelivered)
+	}
 	row := map[string]string{
 		"session_id":       sid,
 		"message_id":       turn.MessageID,
@@ -1077,6 +1087,9 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 		if r := selectJSON(stdout, stderr, inv, inv.path, inv.fields, row); r != exitOK {
 			return r
 		}
+		if undelivered {
+			return exitUndelivered
+		}
 		return rc
 	}
 	if streaming {
@@ -1092,6 +1105,9 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout)
 		}
 		fmt.Fprintf(stderr, "#%s · msg %s\n", sid, orDash(turn.MessageID))
+	}
+	if undelivered {
+		return exitUndelivered
 	}
 	return rc
 }
@@ -1271,6 +1287,7 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 		if dl := strings.TrimSpace(cell(o["delivery_line"])); dl != "" {
 			fmt.Fprint(stdout, verdictBanner(dl))
 		}
+		turn.DeliveryVerdict = strings.TrimSpace(cell(o["delivery_verdict"]))
 		// 【耗时】本趟多少秒、跑了几轮 —— 用来判断墙钟是否吃紧（父代 2026-11-14 补，原片 R1 超时未收尾）。
 		// ★ 走 stderr：stdout 被多处用例钉死（流式须与 delta 逐字相同、正文不许被动）——
 		//   元信息一律不进 stdout。
@@ -3692,6 +3709,12 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 	chatLastWrite(sid, stderr)
 	// ★ T61：与 `chat send` 同一处旁路采集（`chat ask` 也是「发一轮」的主写面）。
 	chatSuggestSweep(sid, turn.MessageID, turn.reportContent())
+	// ★ 2026-11-18：交付判非 delivered ⇒ 退码 9（不再退 0）。中断档不算（那是「没跑完」，不是「假回执」）。
+	undelivered := chatIsUndelivered(turn.Ended, turn.Interrupted, rc, turn.DeliveryVerdict)
+	if undelivered {
+		fmt.Fprintf(stderr, "%s: 本轮**未交付**（delivery_verdict=%s）⇒ 退码 %d；✗ 别把正文当成完成\n",
+			progName, turn.DeliveryVerdict, exitUndelivered)
+	}
 	row := map[string]string{
 		"alias":            name,
 		"session_id":       sid,
@@ -3709,6 +3732,9 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven {
 		if r := selectJSON(stdout, stderr, inv, inv.path, inv.fields, row); r != exitOK {
 			return r
+		}
+		if undelivered {
+			return exitUndelivered
 		}
 		return rc
 	}

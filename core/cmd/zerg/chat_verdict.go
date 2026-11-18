@@ -14,3 +14,17 @@ func verdictBanner(line string) string {
 	}
 	return "【交付判】" + line + "\n"
 }
+
+// chatIsUndelivered —— 退码判据：本轮**跑完了但没交付**（★ 2026-11-18）。
+//
+// 为什么单独成函数：内核早就在 `done.delivery_verdict` 里判了 delivered/partial/undelivered，
+// 但壳里只印一行判词、退码仍是 0 ⇒ 假回执只靠「人不看那行」就能混过去（实测 C3c 就这样）。
+//
+// 四条同时成立才算：
+//   - 本轮正常结束（Ended）；
+//   - 不是中断档（中断是「没跑完」，✗ 不算假回执）；
+//   - 当前 rc 还是 0（别把已有错误码盖掉）；
+//   - verdict 非空且不是 delivered（空 = 旧主控，向后兼容，行为不变）。
+func chatIsUndelivered(ended, interrupted bool, rc int, verdict string) bool {
+	return ended && !interrupted && rc == exitOK && verdict != "" && verdict != "delivered"
+}

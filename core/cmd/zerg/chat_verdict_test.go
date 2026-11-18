@@ -19,3 +19,29 @@ func TestVerdictBanner(t *testing.T) {
 		t.Fatalf("应原样折行，实得 %q", got)
 	}
 }
+
+// TestChatIsUndelivered —— 退码判据：跑完但没交付 ⇒ true（退 9）；其余全 false。
+func TestChatIsUndelivered(t *testing.T) {
+	cases := []struct {
+		name        string
+		ended       bool
+		interrupted bool
+		rc          int
+		verdict     string
+		want        bool
+	}{
+		{"正常结束+partial ⇒ 未交付", true, false, exitOK, "partial", true},
+		{"正常结束+undelivered ⇒ 未交付", true, false, exitOK, "undelivered", true},
+		{"正常结束+delivered ⇒ 已交付", true, false, exitOK, "delivered", false},
+		{"正常结束+空 verdict（旧主控）⇒ 不加码", true, false, exitOK, "", false},
+		{"中断档 ⇒ 不算假回执", true, true, exitOK, "partial", false},
+		{"没跑完（Ended=false）⇒ 不算", false, false, exitOK, "partial", false},
+		{"已有错误码 ⇒ 不覆盖", true, false, exitTimeout, "partial", false},
+	}
+	for _, c := range cases {
+		if got := chatIsUndelivered(c.ended, c.interrupted, c.rc, c.verdict); got != c.want {
+			t.Errorf("%s: chatIsUndelivered(%v,%v,%d,%q) = %v，要 %v",
+				c.name, c.ended, c.interrupted, c.rc, c.verdict, got, c.want)
+		}
+	}
+}
