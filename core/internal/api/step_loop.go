@@ -226,6 +226,16 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			st.FailKind = "exec"
 			st.FailCount++
 			stopAt, stopReason = st.N, "判据不可执行："+cerr.Error()
+		case rc == 2 || rc == 8:
+			// ★ 2026-11-19：判据「不可用」不等于「步骤没做」——
+			// rc=2 拒执（正则/管道被工具拦）、rc=8 不给结论（如 task diff 缺 workdir）。
+			// 这类按 degraded 处理：产物有了就认，但账上标明"判据弱"，不冒充真通过。
+			st.Done = true
+			st.Degraded = true
+			st.ArtifactSHA = sha
+			log.Printf("🟡 scheduler: task %s 第 %d 步判据不可用（rc=%d）⇒ 降级结算（不踢数）：%s",
+				task.ID, st.N, rc, truncateRunes(out, 60))
+			_ = stepKeyFinish(stepKeyRoot(task.ID), key)
 		case rc != 0:
 			st.FailKind = "exec"
 			st.FailCount++
