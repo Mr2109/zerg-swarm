@@ -1,0 +1,261 @@
+package api
+
+// step_loop.go —— 「按步驱动」P5 主循环（终稿 §2 / §3 / §8）。
+//
+// 核心命题：任务执行 = 对 task.Steps 的顺序执行；每步是一次**独立回合**（新会话），
+// 带该步 Do（目标）+ Check（判据）；产物落盘 && check 通过 ⇒ done；否则停在本步、任务 retry。
+//
+// 与既有路径的关系：
+//   - 只在 ZERG_STEP_DRIVEN=on 且步不是空壳时启用（D12），否则 runChatTask 原路不动。
+//   - 锁的纪律由调用方（runChatTask）负责：本文件**不碰 s.mu**。
+//   - 绝不调用 settleChatStatusLocked（它 delete(running)+dispatch，步内调用会提前还槽）。
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+)
+
+// stepHeartbeatEvery —— 步内心跳间隔。必须 < StepWallClock/3（终稿 §4.2：600s ⇒ ≤200s）。
+const stepHeartbeatEvery = 90 * time.Second
+
+// stepCheckTimeout —— 单步判据命令的超时（超时归 budget，不计失败踢数）。
+const stepCheckTimeout = 600 * time.Second
+
+// stepArtifactPath —— 第 n 步的产物路径（D10：每步独立，末步才写 report.md）。
+func stepArtifactPath(taskID string, n int) string {
+	return filepath.Join(taskWorkRoot(), taskID, fmt.Sprintf("step-%d.md", n))
+}
+
+// stepKeyRoot —— 幂等键目录（每任务一处）。
+func stepKeyRoot(taskID string) string {
+	return filepath.Join(taskWorkRoot(), taskID)
+}
+
+// stepPrompt —— 单步回合的提示词（只给锚点：目标 / 判据 / 上一步产物路径 / 教训）。
+func stepPrompt(task *Task, idx int) string {
+	st := task.Steps[idx]
+	last := idx
+	var prev string
+	if last > 0 {
+		prev = stepArtifactPath(task.ID, task.Steps[last-1].N)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "第 %d/%d 步目标：%s\n", st.N, len(task.Steps), st.Label())
+	if strings.TrimSpace(st.Check) != "" {
+		fmt.Fprintf(&b, "本步判据：%s\n", st.Check)
+	}
+	if prev != "" {
+		fmt.Fprintf(&b, "上一步产物：%s（要引用就自己读，不要猜）\n", prev)
+	}
+	if len(task.Notes) > 0 {
+		b.WriteString("任务级教训：\n")
+		for _, n := range task.Notes {
+			fmt.Fprintf(&b, "- %s\n", n)
+		}
+	}
+	fmt.Fprintf(&b, "硬要求：产物写 %s（用 fs write，绝对路径，内容要能支撑本步判据）。\n", stepArtifactPath(task.ID, st.N))
+	if st.N < len(task.Steps) && idx+1 < len(task.Steps) {
+		b.WriteString("这不是最后一步：✗ 不要写 report.md。\n")
+	} else {
+		fmt.Fprintf(&b, "这是最后一步：另需汇总全部 step-*.md 写成 %s。\n",
+			filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName))
+	}
+	return b.String()
+}
+
+// runTaskSteps —— 逐 step 执行；返回五格与 runChatTask 的 chatRunner 完全同形。
+//
+// 结算纪律（终稿 §4.1）：
+//
+//	产物非空 + check 通过 ⇒ Done；产物在但 check 不可判 ⇒ Degraded；否则 FailCount++。
+//	任何一步没走完 ⇒ 返回 kind="partial"（映射到 waiting_retry），并把 StopStep 记进 task。
+func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func(context.Context, string, string, string) (string, bool, string, bool, error)) (string, bool, string, bool, error) {
+	// run 是可选回调（与 chatRunner 同源）：nil ⇒ 别硬调，直接当失败返回（保住 nil 语义）。
+	if run == nil {
+		return "failed", false, "", false, fmt.Errorf("runTaskSteps: 执行体为 nil（调度器未装配 chatRunner）")
+	}
+	var (
+		lastContent  string
+		firstWrote   bool
+		anyDelivered bool
+		stopAt       int
+		stopReason   string
+		useStore     = s.chatStore
+		stepSessions []string
+	)
+	if useStore == nil {
+		useStore, _ = chat.OpenChatStore()
+	}
+	startIdx := 0
+	for i := range task.Steps {
+		if !task.Steps[i].Done || task.Steps[i].Degraded {
+			startIdx = i
+			break
+		}
+		startIdx = i + 1
+	}
+
+	for i := startIdx; i < len(task.Steps); i++ {
+		st := &task.Steps[i]
+		if st.Done && !st.Degraded {
+			continue
+		}
+		key := fmt.Sprintf("%s#%d", task.ID, st.N)
+		take, _, kerr := stepKeyBegin(stepKeyRoot(task.ID), key, time.Now())
+		if kerr != nil {
+			log.Printf("⚠️ scheduler: task %s 第 %d 步幂等键读失败：%v", task.ID, st.N, kerr)
+		} else if !take {
+			// 键说这步已 done（可能是上一个持有者跑完但状态没落）⇒ 不重复执行副作用
+			st.Done = true
+			log.Printf("🔑 scheduler: task %s 第 %d 步幂等键=done ⇒ 跳过重跑", task.ID, st.N)
+			continue
+		}
+
+		// 每步新会话（D2/§3.2：同 session 跨步必爆上下文）
+		sid := ""
+		if useStore != nil {
+			title := fmt.Sprintf("%s · 第%d步", task.Description, st.N)
+			if se, err := useStore.CreateSession(task.Model, "agent", task.ParentSessionID, title); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步建会话失败：%v", task.ID, st.N, err)
+			} else {
+				sid = se.ID
+				stepSessions = append(stepSessions, sid)
+			}
+		}
+
+		// 步内心跳：防 reclaimStaleRunning（6 分钟）把半截步当死件回收
+		hbStop := make(chan struct{})
+		go func(p *TaskStep) {
+			tk := time.NewTicker(stepHeartbeatEvery)
+			defer tk.Stop()
+			for {
+				select {
+				case <-hbStop:
+					return
+				case now := <-tk.C:
+					p.HeartbeatAt = &now
+				}
+			}
+		}(st)
+
+		kind, delivered, content, fw, rerr := run(ctx, sid, task.Model, stepPrompt(task, i))
+		close(hbStop)
+		now := time.Now()
+		st.HeartbeatAt = &now
+		firstWrote = firstWrote || fw
+		anyDelivered = anyDelivered || delivered
+		if strings.TrimSpace(content) != "" {
+			lastContent = content
+		}
+
+		// 产物判定（D16：非空才算有产物）
+		preSHA := st.ArtifactSHA // 重跑前的基线（D3 用）
+		artifact := stepArtifactPath(task.ID, st.N)
+		sha, aerr := stepArtifactSHA(artifact)
+		if aerr != nil {
+			log.Printf("⚠️ scheduler: task %s 第 %d 步产物哈希失败：%v", task.ID, st.N, aerr)
+		}
+
+		if sha == "" {
+			st.FailKind = "exec"
+			st.FailCount++
+			stopAt, stopReason = st.N, "产物缺失或为空"
+			if rerr != nil && strings.Contains(rerr.Error(), "timeout") {
+				st.FailKind = "budget"
+			}
+			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
+			log.Printf("❌ scheduler: task %s 第 %d 步没产物 ⇒ 停在本步（kind=%q）", task.ID, st.N, kind)
+			break
+		}
+
+		// 判据（可空：无判据 ⇒ 只能 degraded）
+		if strings.TrimSpace(st.Check) == "" {
+			st.Done = true
+			st.Degraded = true
+			st.ArtifactSHA = sha
+			log.Printf("🟡 scheduler: task %s 第 %d 步无判据 ⇒ 降级结算（degraded）", task.ID, st.N)
+			if err := stepKeyFinish(stepKeyRoot(task.ID), key); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)
+			}
+			continue
+		}
+
+		rc, out, cerr := runStepCheck(st.Check, stepCheckTimeout)
+		switch {
+		case errors.Is(cerr, ErrStepCheckBudget):
+			st.FailKind = "budget"
+			stopAt, stopReason = st.N, "判据超时（归 budget，不计踢数）"
+			log.Printf("⏳ scheduler: task %s 第 %d 步判据超时 ⇒ 停在本步", task.ID, st.N)
+		case cerr != nil && rc < 0:
+			st.FailKind = "exec"
+			st.FailCount++
+			stopAt, stopReason = st.N, "判据不可执行："+cerr.Error()
+		case rc != 0:
+			st.FailKind = "exec"
+			st.FailCount++
+			stopAt, stopReason = st.N, fmt.Sprintf("判据不通过（rc=%d）", rc)
+			log.Printf("❌ scheduler: task %s 第 %d 步判据 rc=%d ⇒ 停（输出前 80 字：%s）",
+				task.ID, st.N, rc, truncateRunes(out, 80))
+		default:
+			st.Done = true
+			st.Degraded = false
+			// D3：重跑后产物变了 ⇒ 下游全作废（哈希不变则保留，不白跑）
+			if preSHA != "" && sha != preSHA {
+				if cleared := invalidateStaleDownstream(task, st.N); cleared > 0 {
+					log.Printf("🧹 scheduler: task %s 第 %d 步产物已变（%s→%s）⇒ 作废下游 %d 步",
+						task.ID, st.N, preSHA[:8], sha[:8], cleared)
+				}
+			}
+			st.ArtifactSHA = sha
+			if err := stepKeyFinish(stepKeyRoot(task.ID), key); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)
+			}
+			log.Printf("✅ scheduler: task %s 第 %d 步通过（rc=0 · sha=%s）", task.ID, st.N, sha[:8])
+		}
+		if stopAt != 0 {
+			break
+		}
+	}
+
+	if len(stepSessions) > 0 {
+		task.StepSessions = append(task.StepSessions, stepSessions...)
+	}
+	task.DegradedSteps = 0
+	for _, st := range task.Steps {
+		if st.Degraded {
+			task.DegradedSteps++
+		}
+	}
+	if stopAt != 0 {
+		task.StopStep = stopAt
+		task.Notes = append(task.Notes, fmt.Sprintf("停在第 %d 步：%s", stopAt, stopReason))
+		// partial ⇒ chatExitToTaskStatus 映射到 waiting_retry
+		return "partial", false, lastContent, firstWrote, nil
+	}
+	if n := len(task.Steps); n > 0 && task.Steps[n-1].Degraded {
+		task.TailDegraded = true
+	}
+	return "natural", true, lastContent, firstWrote, nil
+}
+
+// writeStepReportIfNeeded —— 末步汇总校验：report.md 必须存在且非空（D10 闸）。
+func writeStepReportIfNeeded(task *Task) bool {
+	p := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() || fi.Size() == 0 {
+		return false
+	}
+	return true
+}
+
+// itoaBanner —— 供日志用的小工具（避免多处 strconv 引用混乱）。
+func itoaBanner(n int) string { return strconv.Itoa(n) }

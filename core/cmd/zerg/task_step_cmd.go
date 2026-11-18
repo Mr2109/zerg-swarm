@@ -46,6 +46,13 @@ func cmdTaskStepAdd(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	// ③-1 check 可机检：拒自然语言 + 拒弱证据源（CLI 侧自写轻校验，不依赖 api 包）。
+	if rejected, why := stepCheckMachinesafeRejects(check); rejected {
+		inv.setErr("usage", "check_not_machine_readable", why)
+		fmt.Fprintf(stderr, "%s: `--check` 不可机检：%s —— 要一条能产出「非空产物 + 可断言」的命令\n", progName, why)
+		return exitUsage
+	}
+
 	// ④ 写面：确认档先于「碰账」，缺 --confirm / 缺 --yes 一律在读账之前判完。
 	if !inv.dryRun {
 		host := taskDoneHost()
@@ -373,6 +380,51 @@ func taskStepMarkDone(d *taskStepsDoc, n int, ev string) error {
 		return nil
 	}
 	return nil
+}
+
+// stepCheckMachinesafeRejects —— CLI 侧自写轻校验（不依赖 api 包）：
+// 拒自然语言（自己看看/自行检查/手动验…），拒弱证据源（--help / gap show / gap ls / ls / status）。
+// 返回 (rejected, why)。onlyMachinesafe 为真 ⇒ 仅接受「可机检、非空产物、可断言」的检查命令。
+func stepCheckMachinesafeRejects(check string) (bool, string) {
+	c := strings.ToLower(strings.TrimSpace(check))
+	if c == "" {
+		return true, "空判据"
+	}
+
+	// ① 自然语言 / 模糊说法 —— 不产出机器可读产物，一律拒。
+	for _, kw := range []string{
+		"自己看", "自行检", "手动检", "手动验", "自己验", "肉眼", "目测", "目视",
+		"随便看", "大致看", "大概", "看一眼", "看一下", "看下", "看看",
+		"检查一下", "验证一下", "看情况", "self",
+	} {
+		if strings.Contains(c, kw) {
+			return true, fmt.Sprintf("含自然语言/模糊说法 %q —— 不产出可机检产物", kw)
+		}
+	}
+
+	// ② 弱证据源（只证明"命令存在"，不证明"跑过"）。
+	if strings.Contains(c, "--help") || strings.HasSuffix(c, " -h") || strings.Contains(c, "help ") {
+		return true, "弱证据源：--help/help 不证明跑过"
+	}
+	if strings.HasPrefix(c, "gap show") || strings.HasPrefix(c, "zerg gap show") {
+		return true, "弱证据源：gap show 读的是账本自身，不证明判据真跑"
+	}
+	if (strings.HasPrefix(c, "gap ls") || strings.HasPrefix(c, "zerg gap ls")) && !strings.Contains(c, "--json") {
+		return true, "弱证据源：gap ls 裸列举（加 --json 才算可判）"
+	}
+
+	// ③ 纯列举（整条就是 ls / xxx status，且没有任何过滤或断言）。
+	hasFilter := strings.ContainsAny(c, "|") || strings.Contains(c, "&&") ||
+		strings.Contains(c, "grep") || strings.Contains(c, "--json") || strings.Contains(c, "wc ")
+	if !hasFilter {
+		if c == "ls" || strings.HasPrefix(c, "ls ") {
+			return true, "裸 ls 不产出可机检产物"
+		}
+		if strings.HasSuffix(c, " status") {
+			return true, "裸 status 不产出可机检产物"
+		}
+	}
+	return false, ""
 }
 
 // taskStepsSortN —— 按步号 N 升序（追加/标 done 后保持有序，供读回确认一致）。

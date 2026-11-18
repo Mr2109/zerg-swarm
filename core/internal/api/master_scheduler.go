@@ -224,6 +224,15 @@ type Task struct {
 	// 空 = 不是茧发的（普通任务，不参与粘性；不意味着惩罚）。
 	CocoonID string `json:"cocoon_id,omitempty"`
 
+	// StepDriven（按步驱动 · P1 结构层）：这些字段空 = 未启用（零回归）；默认不接线。
+	// ★ 全部 omitempty —— 仅当设计稿 §9 落点落位后才由后续片填。
+	CheckSnapshot   []string `json:"check_snapshot,omitempty"`   // 每步 check 基线快照（D4：每步比对）
+	DegradedSteps   int      `json:"degraded_steps,omitempty"`   // 累计降级步数（末步 degraded ⇒ tail_degraded）
+	StopStep        int      `json:"stop_step,omitempty"`        // 未全 done 时停在第 N 步（=0 未停）
+	StepSessions    []string `json:"step_sessions,omitempty"`    // 每步执行会话 ID（非进程派发）
+	MachineOverride string   `json:"machine_override,omitempty"` // 换机逃生（同机 2 次 schedule 失败）
+	TailDegraded    bool     `json:"tail_degraded,omitempty"`    // 末步 degraded（UI 显式标「未真完成」）
+
 	// Steps —— 复合任务步清单（do/check/done 前缀，语义见 core/cmd/zerg/task_steps.go）
 	Steps []TaskStep `json:"steps,omitempty"`
 	cmd   *exec.Cmd  // 运行中的 CA 进程（打断发信号用——非导出）
@@ -235,13 +244,20 @@ type TaskStep struct {
 	// 而服务端原先是 kind/text/done —— 两边字段名不同，CLI 写的 n/do/check 在服务端解码时
 	// 被当未知字段丢掉、再编码成空 kind/text，于是 `task steps` 显示三步空壳、`task step done --n 1`
 	// 报「步号 N=1 不存在」。现在服务端认 n/do/check，并保留 kind/text 兼容老件。
-	N        int    `json:"n"`                  // 步号（1 起；老件缺省 0 ⇒ 读入时归一化补号）
-	Kind     string `json:"kind,omitempty"`     // 步类型前缀（do/check/done）
-	Do       string `json:"do,omitempty"`       // 这一步做什么
-	Check    string `json:"check,omitempty"`    // 怎么验（命令原样）
-	Text     string `json:"text,omitempty"`     // 兼容老件：老 steps 只有 text
-	Done     bool   `json:"done"`               // 是否已完成
-	Evidence string `json:"evidence,omitempty"` // 结账证据三格
+	N           int        `json:"n"`                      // 步号（1 起；老件缺省 0 ⇒ 读入时归一化补号）
+	Kind        string     `json:"kind,omitempty"`         // 步类型前缀（do/check/done）
+	Do          string     `json:"do,omitempty"`           // 这一步做什么
+	Check       string     `json:"check,omitempty"`        // 怎么验（命令原样）
+	Text        string     `json:"text,omitempty"`         // 兼容老件：老 steps 只有 text
+	Done        bool       `json:"done"`                   // 是否已完成
+	Evidence    string     `json:"evidence,omitempty"`     // 结账证据三格
+	Degraded    bool       `json:"degraded,omitempty"`     // 本步是否降级（partial）
+	FailCount   int        `json:"fail_count,omitempty"`   // 累计失败次数（FailKind=exec && !Fatal）
+	FailKind    string     `json:"fail_kind,omitempty"`    // 失败分类（exec/manual_review/schedule）
+	Fatal       bool       `json:"fatal,omitempty"`        // 致命失败 => 直接 manual_review
+	HeartbeatAt *time.Time `json:"heartbeat_at,omitempty"` // 步内心跳（最后成功时刻）
+	SideEffect  bool       `json:"side_effect,omitempty"`  // 副作用步（幂等，不可重跑）
+	ArtifactSHA string     `json:"artifact_sha,omitempty"` // 本步产物哈希（D3 基线）
 }
 
 // Label —— 取人读的那一句（新件看 do，老件回落 text）。
@@ -2484,6 +2500,20 @@ func taskWorkRoot() string {
 	return filepath.Join(home, ".zerg", "state", "zerg-tasks")
 }
 
+// taskAliveAt —— 任务「最后一次证明自己活着」的时刻（★ 2026-11-18 P3）。
+//
+// 取任务级心跳与**各步心跳**的最大值：按步驱动时一步可能跑十几分钟，
+// 只看任务级心跳会把「正在跑第 N 步」误判成死件回收，回收后重派又让半截步重跑。
+func taskAliveAt(t *Task) *time.Time {
+	hb := t.HeartbeatAt
+	for _, st := range t.Steps {
+		if st.HeartbeatAt != nil && (hb == nil || st.HeartbeatAt.After(*hb)) {
+			hb = st.HeartbeatAt
+		}
+	}
+	return hb
+}
+
 // reclaimStaleRunning —— 回收心跳超时仍留在 running 的任务（goroutine 已死、槽位没还）。
 func (s *MasterScheduler) reclaimStaleRunning() {
 	s.mu.Lock()
@@ -2491,7 +2521,7 @@ func (s *MasterScheduler) reclaimStaleRunning() {
 	now := time.Now()
 	reclaimed := 0
 	for id, t := range s.running {
-		hb := t.HeartbeatAt
+		hb := taskAliveAt(t)
 		if hb == nil {
 			hb = t.ClaimedAt
 		}
@@ -2515,6 +2545,17 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ★ 先出 running 容器：不管落哪个终态都必须释放槽位，
 	// 否则 maxConcurrent 被永久占住（实测：完成 2 分钟后仍不派发下一条）。
 	delete(s.running, task.ID)
+	// ★ 2026-11-18（P4 收口闸）：步没走完就**不许 done**。
+	// 只在按步驱动开启（ZERG_STEP_DRIVEN=on）且不是空壳三步时生效 ⇒ 存量任务行为不变。
+	if st == StatusDone {
+		if blocked, stop := stepGateBlocksDone(task); blocked {
+			log.Printf("⛔ scheduler: task %s 步未走完（%d/%d）⇒ 不收 done，改 waiting_retry（停在第 %d 步）",
+				task.ID, countStepsDone(task.Steps), len(task.Steps), stop)
+			task.StopStep = stop
+			task.Notes = append(task.Notes, fmt.Sprintf("停在第 %d 步：步未完成，任务不收 done", stop))
+			st = "waiting_retry"
+		}
+	}
 	// ★ 2026-11-16：failed（非 cancelled/done）不算终态——置 StatusRetry、attempt+1 后重入队。
 	if st == "failed" {
 		task.Attempt++
@@ -2568,6 +2609,95 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 // appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与
 // zerg-tasks.json 同目录）。追加用 O_APPEND|O_CREATE，一行一条 JSON。写失败只打日志，
 // 绝不影响任务收口（收口优先级高于记账）。
+// stepDrivenEnabled —— 按步驱动开关（D12：默认 off，灰度用）。
+// 读法对齐 default_pin.go:92 的既有范式（TrimSpace + 小写字面量比对）。
+func stepDrivenEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZERG_STEP_DRIVEN"))) {
+	case "on", "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// stepsShellLike —— 空壳步（每步 Do 与 Check 都空）。
+// 存量任务多是这种兜底三步 ⇒ 按步驱动对其必须回落原路径，否则整批被打成 waiting_retry。
+func stepsShellLike(steps []TaskStep) bool {
+	for _, s := range steps {
+		if strings.TrimSpace(s.Do) != "" || strings.TrimSpace(s.Check) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// stepGateBlocksDone —— 收口闸判据：开步驱动 + 非空壳 + 有步未 done ⇒ 拦。
+// 返回 (是否拦, 停在第几步)。
+func stepGateBlocksDone(task *Task) (bool, int) {
+	if !stepDrivenEnabled() || len(task.Steps) == 0 || stepsShellLike(task.Steps) {
+		return false, 0
+	}
+	if countStepsDone(task.Steps) >= len(task.Steps) {
+		return false, 0
+	}
+	for i, s := range task.Steps {
+		if !s.Done {
+			return true, i + 1
+		}
+	}
+	return false, 0
+}
+
+// stepFailMax —— 各步 FailCount 的最大值（哪一步最顽固）。
+func stepFailMax(steps []TaskStep) int {
+	max := 0
+	for _, s := range steps {
+		if s.FailCount > max {
+			max = s.FailCount
+		}
+	}
+	return max
+}
+
+// stepFailKindAt —— 停步那一步的失败分类（没停步 ⇒ 首个非空分类，都没有 ⇒ 空）。
+func stepFailKindAt(task *Task) string {
+	if task.StopStep > 0 && task.StopStep <= len(task.Steps) {
+		return task.Steps[task.StopStep-1].FailKind
+	}
+	for _, s := range task.Steps {
+		if s.FailKind != "" {
+			return s.FailKind
+		}
+	}
+	return ""
+}
+
+// countStepReruns —— 有过失败记录的步数（近似「重跑次数」；一次失败=一次重跑）。
+func countStepReruns(steps []TaskStep) int {
+	n := 0
+	for _, s := range steps {
+		n += s.FailCount
+	}
+	return n
+}
+
+// invalidateStaleDownstream —— D3：重跑某步后产物变了 ⇒ 清空其后所有步的 done（线性链，不引 DAG）。
+//
+// 为什么不能无条件清：Argo 的默认语义是保留下游（重跑成本低）；但产物一变，下游就是 stale。
+// 折中：**哈希不变则保留，变了才作废**（Dagster 的 version/stale 语义）。
+func invalidateStaleDownstream(task *Task, n int) (cleared int) {
+	for i := range task.Steps {
+		if task.Steps[i].N <= n {
+			continue
+		}
+		if task.Steps[i].Done || task.Steps[i].Degraded {
+			task.Steps[i].Done = false
+			task.Steps[i].Degraded = false
+			cleared++
+		}
+	}
+	return cleared
+}
+
 // countStepsDone —— 数已结账的步（供执行事实账读「复合任务有没有按步走」）。
 func countStepsDone(steps []TaskStep) int {
 	n := 0
@@ -2581,17 +2711,24 @@ func countStepsDone(steps []TaskStep) int {
 
 func appendTaskRun(task *Task, status string, exitKind string, delivered bool, firstRoundWrote bool, durSec int64) {
 	record := struct {
-		TaskID          string    `json:"task_id"`
-		SliceID         string    `json:"slice_id"`
-		Attempt         int       `json:"attempt"`
-		Status          string    `json:"status"`
-		ExitKind        string    `json:"exit_kind"`
-		Delivered       bool      `json:"delivered"`
-		FirstRoundWrote bool      `json:"first_round_wrote"`
-		StepsTotal      int       `json:"steps_total"` // ★ 2026-11-18：步账读数（复合任务到底按不按步走）
-		StepsDone       int       `json:"steps_done"`
-		DurationS       int64     `json:"duration_s"`
-		TS              time.Time `json:"ts"`
+		TaskID          string `json:"task_id"`
+		SliceID         string `json:"slice_id"`
+		Attempt         int    `json:"attempt"`
+		Status          string `json:"status"`
+		ExitKind        string `json:"exit_kind"`
+		Delivered       bool   `json:"delivered"`
+		FirstRoundWrote bool   `json:"first_round_wrote"`
+		StepsTotal      int    `json:"steps_total"` // ★ 2026-11-18：步账读数（复合任务到底按不按步走）
+		StepsDone       int    `json:"steps_done"`
+		// ★ P6：步账六格 —— 降级/停步/失败分布/重跑次数，全部来自真实字段，不留假数
+		DegradedSteps int       `json:"degraded_steps"`
+		StopStep      int       `json:"stop_step"`
+		StepFailMax   int       `json:"step_fail_max"`
+		FailKind      string    `json:"fail_kind,omitempty"`
+		RerunCount    int       `json:"rerun_count"`
+		TailDegraded  bool      `json:"tail_degraded"`
+		DurationS     int64     `json:"duration_s"`
+		TS            time.Time `json:"ts"`
 	}{
 		TaskID:          task.ID,
 		SliceID:         task.SliceID,
@@ -2602,6 +2739,12 @@ func appendTaskRun(task *Task, status string, exitKind string, delivered bool, f
 		FirstRoundWrote: firstRoundWrote,
 		StepsTotal:      len(task.Steps),
 		StepsDone:       countStepsDone(task.Steps),
+		DegradedSteps:   task.DegradedSteps,
+		StopStep:        task.StopStep,
+		StepFailMax:     stepFailMax(task.Steps),
+		FailKind:        stepFailKindAt(task),
+		RerunCount:      countStepReruns(task.Steps),
+		TailDegraded:    task.TailDegraded,
 		DurationS:       durSec,
 		TS:              time.Now().UTC(),
 	}
@@ -2767,7 +2910,20 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		prompt += prefetchWithBudget(task.SliceID, task.Steps, acc, 2*time.Second)
 		ctx = chat.WithMachine(ctx, pick)
 		log.Printf("🖥️ scheduler: task %s 钉机 %s（双机轮转 #%d）", task.ID, pick, s.chatMachineTurn)
-		kind, delivered, content, firstRoundWrote, rerr := run(ctx, task.SessionID, task.Model, prompt)
+		// ★ 2026-11-18（P5）：按步驱动开时走逐步循环；否则原样单次 run（D12 回退）。
+		var kind, content string
+		var delivered, firstRoundWrote bool
+		var rerr error
+		if stepDrivenEnabled() && len(task.Steps) > 0 && !stepsShellLike(task.Steps) {
+			kind, delivered, content, firstRoundWrote, rerr = s.runTaskSteps(ctx, task, run)
+			// 末步汇总闸（D10）：说要 done，但 report.md 不存在或为空 ⇒ 不算交付
+			if rerr == nil && kind == "natural" && !writeStepReportIfNeeded(task) {
+				log.Printf("❌ scheduler: task %s 步全过但 report.md 缺失/为空 ⇒ 判 partial", task.ID)
+				kind, delivered = "partial", false
+			}
+		} else {
+			kind, delivered, content, firstRoundWrote, rerr = run(ctx, task.SessionID, task.Model, prompt)
+		}
 		s.mu.Lock()
 		locked = true
 		if rerr != nil {

@@ -22,7 +22,9 @@ func verdictBanner(line string) string {
 //
 // 四条同时成立才算：
 //   - 本轮正常结束（Ended）；
-//   - 不是中断档（中断是「没跑完」，✗ 不算假回执）；
+//   - ★ 2026-11-18 实测修正：中断档**也算未交付**。服务端把中断标成
+//     `undelivered(interrupted)`，此刻若退 0，脚本会把「没写出任何东西」当成功。
+//     原先写的「中断不算」是规则过窄，与实测冲突；以实测为准。
 //   - 当前 rc 还是 0（别把已有错误码盖掉）；
 //   - verdict 非空且不是 delivered（空 = 旧主控，向后兼容，行为不变）。
 func chatIsUndelivered(ended, interrupted bool, rc int, verdict string) bool {

@@ -136,9 +136,11 @@ func (s *MasterScheduler) MarkTaskDone(taskID string, ev *DoneEvidence) (string,
 			return "", fmt.Errorf("task %s status %s cannot be done (only queued/paused)", taskID, st)
 		}
 		if len(t.Steps) > 0 {
+			// ★ 2026-11-18（P4 口径统一）：与 settleChatStatusLocked 的收口闸同一判据。
+			// degraded 步也算已结算（D14：降级=该步成功，只是判据弱），不得因为它把任务判成"有步未 done"。
 			done := 0
 			for _, st := range t.Steps {
-				if st.Done {
+				if st.Done || st.Degraded {
 					done++
 				}
 			}

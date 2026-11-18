@@ -1,0 +1,157 @@
+package api
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// stepLoopFixture —— 隔离环境：HOME 与对话库都落临时目录（不碰真实状态）。
+func stepLoopFixture(t *testing.T) *MasterScheduler {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("ZERG_CHAT_DB_PATH", filepath.Join(home, "chat.db"))
+	t.Setenv("ZERG_STEP_DRIVEN", "on")
+	return &MasterScheduler{}
+}
+
+var artifactRE = regexp.MustCompile(`产物写 (\S+?)（`)
+
+// fakeRun —— 假执行体：按 prompt 里的产物路径写文件（内容由 body 决定；body 为空则不写）。
+func fakeRun(body string) func(context.Context, string, string, string) (string, bool, string, bool, error) {
+	return func(_ context.Context, _, _, prompt string) (string, bool, string, bool, error) {
+		if m := artifactRE.FindStringSubmatch(prompt); len(m) == 2 && body != "" {
+			_ = os.MkdirAll(filepath.Dir(m[1]), 0o755)
+			_ = os.WriteFile(m[1], []byte(body), 0o644)
+		}
+		return "natural", true, "ok", false, nil
+	}
+}
+
+// TestRunTaskStepsAllPass —— 两步都过：全 done、kind=natural、产物落盘。
+func TestRunTaskStepsAllPass(t *testing.T) {
+	s := stepLoopFixture(t)
+	task := &Task{ID: "task-test-pass", Description: "两步都过", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 1"},
+		{N: 2, Kind: "check", Do: "第二步", Check: "test 1 -eq 1"},
+	}}
+	kind, delivered, _, _, err := s.runTaskSteps(context.Background(), task, fakeRun("步骤产物内容"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind != "natural" || !delivered {
+		t.Fatalf("应 natural+delivered：kind=%q delivered=%v", kind, delivered)
+	}
+	if task.StopStep != 0 {
+		t.Fatalf("不应停步：StopStep=%d", task.StopStep)
+	}
+	for i, st := range task.Steps {
+		if !st.Done || st.Degraded {
+			t.Errorf("第 %d 步应 done 且非 degraded：%+v", i+1, st)
+		}
+		if st.ArtifactSHA == "" {
+			t.Errorf("第 %d 步缺 ArtifactSHA", i+1)
+		}
+	}
+	if len(task.StepSessions) != 2 {
+		t.Errorf("每步应各建一个会话：实际 %d", len(task.StepSessions))
+	}
+}
+
+// TestRunTaskStepsNoArtifactStops —— 不写产物 ⇒ 停在第 1 步、kind=partial、FailCount++。
+func TestRunTaskStepsNoArtifactStops(t *testing.T) {
+	s := stepLoopFixture(t)
+	task := &Task{ID: "task-test-noart", Description: "不写产物", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 1"},
+		{N: 2, Kind: "check", Do: "第二步", Check: "test 1 -eq 1"},
+	}}
+	kind, delivered, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun(""))
+	if kind != "partial" || delivered {
+		t.Fatalf("缺产物应 partial：kind=%q delivered=%v", kind, delivered)
+	}
+	if task.StopStep != 1 {
+		t.Fatalf("应停在第 1 步：%d", task.StopStep)
+	}
+	if task.Steps[0].FailCount != 1 || task.Steps[0].FailKind != "exec" {
+		t.Fatalf("失败应计数：%+v", task.Steps[0])
+	}
+	if task.Steps[1].Done {
+		t.Fatal("第 2 步不该被执行")
+	}
+}
+
+// TestRunTaskStepsCheckFails —— 产物在但判据不过 ⇒ 停本步、记 exec 失败。
+func TestRunTaskStepsCheckFails(t *testing.T) {
+	s := stepLoopFixture(t)
+	task := &Task{ID: "task-test-checkfail", Description: "判据不过", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 2"},
+	}}
+	kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun("有产物但判据不过"))
+	if kind != "partial" || task.StopStep != 1 || task.Steps[0].Done {
+		t.Fatalf("判据不过应停在 1 步且不 done：kind=%q stop=%d done=%v", kind, task.StopStep, task.Steps[0].Done)
+	}
+}
+
+// TestRunTaskStepsNoCheckDegrades —— 无判据 ⇒ 只算 degraded，不算真通过。
+func TestRunTaskStepsNoCheckDegrades(t *testing.T) {
+	s := stepLoopFixture(t)
+	task := &Task{ID: "task-test-degraded", Description: "无判据", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "第一步"},
+	}}
+	kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun("有产物"))
+	if kind != "natural" || !task.Steps[0].Done || !task.Steps[0].Degraded {
+		t.Fatalf("无判据应 done+degraded：kind=%q step=%+v", kind, task.Steps[0])
+	}
+	if task.DegradedSteps != 1 || !task.TailDegraded {
+		t.Fatalf("末步降级应记 DegradedSteps=1 且 TailDegraded：%d/%v", task.DegradedSteps, task.TailDegraded)
+	}
+}
+
+// TestRunTaskStepsResumesFromFirstUndone —— 已 done 的步不重跑（断点续跑幂等）。
+func TestRunTaskStepsResumesFromFirstUndone(t *testing.T) {
+	s := stepLoopFixture(t)
+	task := &Task{ID: "task-test-resume", Description: "续跑", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "已做", Check: "test 1 -eq 1", Done: true},
+		{N: 2, Kind: "do", Do: "没做", Check: "test 1 -eq 1"},
+	}}
+	calls := 0
+	base := fakeRun("续跑产物")
+	run := func(c context.Context, a, b, d string) (string, bool, string, bool, error) {
+		calls++
+		return base(c, a, b, d)
+	}
+	kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, run)
+	if kind != "natural" || calls != 1 {
+		t.Fatalf("只应跑第 2 步一次：kind=%q calls=%d", kind, calls)
+	}
+}
+
+// TestWriteStepReportIfNeeded —— 报告闸：缺失/空都判否。
+func TestWriteStepReportIfNeeded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	task := &Task{ID: "task-test-report"}
+	dir := filepath.Join(taskWorkRoot(), task.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if writeStepReportIfNeeded(task) {
+		t.Fatal("缺 report 应判否")
+	}
+	if err := os.WriteFile(filepath.Join(dir, chatTaskReportName), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if writeStepReportIfNeeded(task) {
+		t.Fatal("空 report 应判否")
+	}
+	if err := os.WriteFile(filepath.Join(dir, chatTaskReportName), []byte(strings.Repeat("内容", 10)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !writeStepReportIfNeeded(task) {
+		t.Fatal("非空 report 应判是")
+	}
+}
