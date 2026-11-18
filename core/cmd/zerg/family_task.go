@@ -281,7 +281,12 @@ func taskSubmitBody(inv *invocation) (string, error) {
 					kind, text = k, strings.TrimSpace(v)
 				}
 			}
-			steps = append(steps, map[string]any{"kind": kind, "text": text})
+			// ★ 2026-11-18：kind=check 的文本落到 check 字段（判据），否则步循环永远「无判据 ⇒ 降级」。
+			if kind == "check" {
+				steps = append(steps, map[string]any{"kind": kind, "text": text, "do": text, "check": text})
+			} else {
+				steps = append(steps, map[string]any{"kind": kind, "text": text, "do": text})
+			}
 		}
 		body["steps"] = steps
 	}

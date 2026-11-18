@@ -62,6 +62,26 @@ func TestRunTaskStepsAllPass(t *testing.T) {
 	}
 }
 
+// TestRunTaskStepsClearsStaleStopStep —— 上一轮失败留下的 StopStep/FailKind 在全过后必须清零。
+func TestRunTaskStepsClearsStaleStopStep(t *testing.T) {
+	s := stepLoopFixture(t)
+	task := &Task{ID: "task-test-stale-stop", Description: "清陈旧标记", StopStep: 3, Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "一", Check: "test 1 -eq 1", FailKind: "exec"},
+		{N: 2, Kind: "do", Do: "二", Check: "test 1 -eq 1"},
+	}}
+	if kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun("产物")); kind != "natural" {
+		t.Fatalf("应全过：%q", kind)
+	}
+	if task.StopStep != 0 {
+		t.Fatalf("全过后 StopStep 应为 0，实际 %d", task.StopStep)
+	}
+	for i, st := range task.Steps {
+		if st.FailKind != "" {
+			t.Errorf("第 %d 步 FailKind 未清：%q", i+1, st.FailKind)
+		}
+	}
+}
+
 // TestRunTaskStepsNoArtifactStops —— 不写产物 ⇒ 停在第 1 步、kind=partial、FailCount++。
 func TestRunTaskStepsNoArtifactStops(t *testing.T) {
 	s := stepLoopFixture(t)
