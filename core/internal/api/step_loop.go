@@ -166,6 +166,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			}
 		}(st)
 
+		// ★ G16（2026-11-20 Mr2109 拍板）：改码步的产物 = 仓库里真有改动（两态快照）。
+		// 动手前先记下仓内改动集，动手后再取一次比对 —— 模型写段正文不算交付。
+		var beforeDirty map[string]string
+		if !stepIsDocStep(st.Do) {
+			beforeDirty, _ = repoDirtySet(stepRepoRoot())
+		}
 		kind, delivered, content, fw, rerr := run(ctx, sid, task.Model, stepPrompt(task, i))
 		close(hbStop)
 		now := time.Now()
@@ -184,7 +190,9 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		// 实测：`zerg fs write --content "多行"` 被工具面拒执（禁用字符：多行），
 		// 于是 10 条任务全部"没产物 ⇒ 停步"，而模型正文其实已经写好了。
 		// 这不是模型不做，是系统没给它一个能落盘的通道 —— 系统代落盘，内容仍归模型。
-		if sha == "" && strings.TrimSpace(content) != "" {
+		// 改码步是否有真产物（仓库两态对比）；文档步恒真。
+		codeOK := stepCodeArtifactOK(st.Do, beforeDirty)
+		if sha == "" && strings.TrimSpace(content) != "" && codeOK {
 			if werr := os.MkdirAll(filepath.Dir(artifact), 0o755); werr == nil {
 				body := "<!-- 系统代落盘：模型本轮正文（工具面拒绝了多行 fs write） -->\n\n" + content
 				if werr := os.WriteFile(artifact, []byte(body), 0o644); werr == nil {
@@ -205,7 +213,9 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		}
 		// ★ 2026-11-19：**判据先于产物** —— 验证型步（只跑 go build/cargo test，不产文件）
 		// 不该被判「没产物」。判据 rc=0 就是这步做成了，产物只是旁证。
-		if sha == "" && strings.TrimSpace(st.Check) != "" {
+		// ★ 改码步例外：仓库没改动 ⇒ 判据过也不算完成（否则 `test 1 -eq 1` 这类恒过判据
+		// 会让"只写正文"的改码步判 done —— 今晚 4 次假完成就是这么来的）。
+		if sha == "" && strings.TrimSpace(st.Check) != "" && codeOK {
 			rc, out, cerr := runStepCheck(st.Check, stepCheckTimeout)
 			if cerr == nil && rc == 0 {
 				st.Done = true
@@ -223,6 +233,10 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			_ = cerr
 		}
 		if sha == "" {
+			if !codeOK && !stepIsDocStep(st.Do) {
+				task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步是改码步但仓库无改动 ⇒ 无产物")
+				log.Printf("🚫 scheduler: task %s 第 %d 步改码步仓库无改动 ⇒ 判无产物", task.ID, st.N)
+			}
 			// ★ 阶梯（Mr2109 2026-11-19 拍）：① 有产出 ⇒ 续跑；② 零产出第 1 次 ⇒ 原样重试；
 			//   ③ 零产出第 2 次 ⇒ 细分该步。判定只看事实（本轮正文是否为空），不看模型自述。
 			hasPartial := strings.TrimSpace(content) != ""
