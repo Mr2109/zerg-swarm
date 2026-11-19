@@ -102,7 +102,8 @@ func TestRunTaskStepsNoArtifactStops(t *testing.T) {
 	if task.StopStep != 1 {
 		t.Fatalf("应停在第 1 步：%d", task.StopStep)
 	}
-	if task.Steps[0].FailCount != 1 || task.Steps[0].FailKind != "exec" {
+	// FailKind=empty：阶梯第二档（零产出首次 ⇒ 原样重试）；有产出的那种记 "continue"。
+	if task.Steps[0].FailCount != 1 || task.Steps[0].FailKind != "empty" {
 		t.Fatalf("失败应计数：%+v", task.Steps[0])
 	}
 	if task.Steps[1].Done {

@@ -198,16 +198,32 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		}
 
 		if sha == "" {
-			// ★ 续跑：把本轮已产出的正文存进步，下次带着它继续（不是重头）
-			if strings.TrimSpace(content) != "" {
+			// ★ 阶梯（Mr2109 2026-11-19 拍）：① 有产出 ⇒ 续跑；② 零产出第 1 次 ⇒ 原样重试；
+			//   ③ 零产出第 2 次 ⇒ 细分该步。判定只看事实（本轮正文是否为空），不看模型自述。
+			hasPartial := strings.TrimSpace(content) != ""
+			if hasPartial {
 				st.Partial = truncateRunes(content, 8000)
-				log.Printf("↩️ scheduler: task %s 第 %d 步存续跑内容（%d 字）", task.ID, st.N, len([]rune(content)))
+				st.FailKind = "continue"
+				st.FailCount++
+				log.Printf("↩️ scheduler: task %s 第 %d 步有产出但未收口 ⇒ 存续跑内容（%d 字），下次接着做",
+					task.ID, st.N, len([]rune(content)))
+			} else {
+				st.FailKind = "empty"
+				st.FailCount++
+				log.Printf("🕳 scheduler: task %s 第 %d 步零产出（第 %d 次）", task.ID, st.N, st.FailCount)
 			}
-			st.FailKind = "exec"
-			st.FailCount++
 			stopAt, stopReason = st.N, "产物缺失或为空"
 			if rerr != nil && strings.Contains(rerr.Error(), "timeout") {
 				st.FailKind = "budget"
+			}
+			// ③ 零产出的第 2 次起 ⇒ 细分该步（受深度/总步数边界约束）
+			if !hasPartial && st.FailCount >= 2 {
+				if refined, rferr := s.refineStep(ctx, task, st); rferr != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步细分未成：%v（按原步重试）", task.ID, st.N, rferr)
+				} else if refined {
+					st.FailCount = 0
+					stopReason = "该步过重 ⇒ 已细分为子步"
+				}
 			}
 			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
 			log.Printf("❌ scheduler: task %s 第 %d 步没产物 ⇒ 停在本步（kind=%q）", task.ID, st.N, kind)

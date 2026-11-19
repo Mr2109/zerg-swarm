@@ -234,6 +234,8 @@ type Task struct {
 	TailDegraded    bool     `json:"tail_degraded,omitempty"`    // 末步 degraded（UI 显式标「未真完成」）
 	// Structure —— 评估回合的判定（★ 2026-11-19 Mr2109 定：普通/复合由对话决定）
 	Structure string `json:"structure,omitempty"` // simple | composite
+	// ForceComposite —— 评估判 simple 但连续零产出 ⇒ 下一轮评估强制给复合步（★ 阶梯第④档）
+	ForceComposite bool `json:"-"`
 
 	// Steps —— 复合任务步清单（do/check/done 前缀，语义见 core/cmd/zerg/task_steps.go）
 	Steps []TaskStep `json:"steps,omitempty"`
@@ -260,7 +262,9 @@ type TaskStep struct {
 	HeartbeatAt *time.Time `json:"heartbeat_at,omitempty"` // 步内心跳（最后成功时刻）
 	SideEffect  bool       `json:"side_effect,omitempty"`  // 副作用步（幂等，不可重跑）
 	// Partial —— 上次撞墙时已产出的正文（★ 2026-11-19 Mr2109 定：接着已完成内容续跑）
-	Partial     string `json:"partial,omitempty"`
+	Partial string `json:"partial,omitempty"`
+	// Depth —— 细分层级（0=原始步，1=子步，2=孙步；上限 refineMaxDepth）
+	Depth       int    `json:"depth,omitempty"`
 	ArtifactSHA string `json:"artifact_sha,omitempty"` // 本步产物哈希（D3 基线）
 }
 
@@ -2954,6 +2958,15 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			}
 		} else {
 			kind, delivered, content, firstRoundWrote, rerr = run(ctx, task.SessionID, task.Model, prompt)
+			// ★ 阶梯第④档：评估判 simple，却零产出（超时/部分）⇒ 说明"一次能交付"判错，
+			//   下一轮评估强制给复合步，而不是继续用同一句话重跑。
+			if strings.TrimSpace(content) == "" && task.Structure == "simple" &&
+				(kind == "round_timeout" || kind == "partial" || kind == "") {
+				task.ForceComposite = true
+				task.Structure = ""
+				task.Notes = append(task.Notes, "评估判 simple 但连续零产出 ⇒ 升级为复合（下次强制给步）")
+				log.Printf("⬆️ scheduler: task %s 升级为复合（simple 连续零产出）", task.ID)
+			}
 		}
 		s.mu.Lock()
 		locked = true

@@ -40,7 +40,10 @@ type PlanStep struct {
 // assessmentPrompt —— 评估回合的提示词（只给判定所需信息，不给答案）。
 func assessmentPrompt(task *Task) string {
 	var b strings.Builder
-	b.WriteString("你是任务规划器。**只做判断，不执行任何操作**（本回合没有任何工具）。\n\n")
+	b.WriteString("你是任务规划器。**只做判断，不执行任何操作**。\n\n")
+	if task.ForceComposite {
+		b.WriteString("⚠ 这个任务此前被判为「一次能交付」，但连续两次零产出跑不出来 ⇒ 本次必须 kind=\"composite\"，至少 2 步。\n\n")
+	}
 	fmt.Fprintf(&b, "任务描述：\n%s\n\n", strings.TrimSpace(task.Description))
 	if task.Acceptance != nil && len(*task.Acceptance) > 0 {
 		b.WriteString("验收判据：\n")
