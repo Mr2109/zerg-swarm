@@ -401,6 +401,9 @@ func stepCheckMachinesafeRejects(check string) (bool, string) {
 	}
 	// ⓪ 恒真判据：列举类命令（git diff/status/log、ls、zerg … show/ls/steps）必须带断言，
 	//    否则「没做也返回 0」（实测 tempdir 任务第 1 步 `git diff -- <件>` 空过判 done）。
+	if stepCheckBadTarget(check) {
+		return true, "判据指向 /tmp 下的文件（没人会往那儿写）—— 判据要指向仓内产物或 ~/.zerg/state 下的任务产物"
+	}
 	if stepCheckVacuous(check) {
 		return true, "恒真判据：列举类命令不带断言（要 grep -q / test -n / cmp 这类能失败的条件）"
 	}
@@ -755,4 +758,9 @@ func stepCheckVacuous(cmd string) bool {
 		return true
 	}
 	return false
+}
+
+// stepCheckBadTarget —— 与 api 包同口径：/tmp 下的具体文件不是验收对象（系统只写任务目录）。
+func stepCheckBadTarget(cmd string) bool {
+	return strings.Contains(strings.TrimSpace(cmd), "/tmp/")
 }

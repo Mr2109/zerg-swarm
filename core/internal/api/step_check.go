@@ -42,6 +42,16 @@ var stepCheckAllow = []string{"zerg ", "go ", "git ", "stat ", "test ", "cd "}
 // 而 `git diff -- path` **没有改动也返回 0** ⇒ 空过、任务判 done，可盘上一行都没改。
 // 规则：列举类命令（git diff/status/log、ls、zerg … show/ls/steps）必须带断言
 // （grep -q / test -n "$(…)" / [ … ] / -eq / -z），否则视为无判据。
+// stepCheckBadTarget —— 判据指向「没人会写的地方」⇒ 恒失败（如 /tmp/xxx-report.json）。
+//
+// ★ 2026-11-19 实测：压缩归属重构任务第 3 步判据 `test -s /tmp/compact-refactor-report.json`，
+// 而系统只把成果写到 ~/.zerg/state/zerg-tasks/<id>/，没人会去 /tmp 造这个文件 ⇒ 3 次全败转人工。
+func stepCheckBadTarget(cmd string) bool {
+	c := strings.TrimSpace(cmd)
+	// /tmp 下的具体文件：系统不往那儿写；只有 zerg 自己的临时件才可能出现（也不该当验收判据）
+	return strings.Contains(c, "/tmp/")
+}
+
 func stepCheckVacuous(cmd string) bool {
 	c := strings.TrimSpace(cmd)
 	if c == "" {
