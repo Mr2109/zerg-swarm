@@ -16,6 +16,10 @@ func JudgePatternViolation(cmd string) (string, bool) {
 		(!strings.Contains(c, "-v") || !strings.Contains(c, "grep")) {
 		return "test-not-run", true
 	}
+	// broad-suite 是"参考级"，要先于 vacuous 判：全仓测试不定位、不计绿。
+	if strings.Contains(c, "go test ./...") || strings.HasPrefix(strings.TrimSpace(c), "cargo test") {
+		return "broad-suite", true
+	}
 	if stepCheckBadTarget(c) {
 		return "bad-target-tmp", true
 	}
