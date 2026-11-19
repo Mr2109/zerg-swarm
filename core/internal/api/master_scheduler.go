@@ -2531,6 +2531,16 @@ func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check
 	if task == nil {
 		return nil, fmt.Errorf("账里没有任务 %s", taskID)
 	}
+	// ★ 新提交的任务，内存里的步号可能还是 0（服务端只在**读盘**时归一化）；
+	// 不补这一步 ⇒ `task step check` 会报「没有第 N 步」（实测本批 UI-队列分组任务）。
+	for i := range task.Steps {
+		if task.Steps[i].N == 0 {
+			task.Steps[i].N = i + 1
+		}
+		if task.Steps[i].Do == "" && task.Steps[i].Text != "" {
+			task.Steps[i].Do = task.Steps[i].Text
+		}
+	}
 	switch action {
 	case "add":
 		if strings.TrimSpace(do) == "" {
