@@ -36,6 +36,37 @@ var ErrStepCheckBudget = errors.New("step check 超时（归 budget，不计失�
 // `cd ` 是为了 `cd core && go build ./...` 这种跨目录判据（2026-11-19 实测需要）。
 var stepCheckAllow = []string{"zerg ", "go ", "git ", "stat ", "test ", "cd "}
 
+// stepCheckVacuous —— 判据「恒真」（跑了必返回 0，永远测不出没做）⇒ 不算判据。
+//
+// ★ 2026-11-19 实测：tempdir 任务第 1 步判据是 `git diff -- <5 个件>`，
+// 而 `git diff -- path` **没有改动也返回 0** ⇒ 空过、任务判 done，可盘上一行都没改。
+// 规则：列举类命令（git diff/status/log、ls、zerg … show/ls/steps）必须带断言
+// （grep -q / test -n "$(…)" / [ … ] / -eq / -z），否则视为无判据。
+func stepCheckVacuous(cmd string) bool {
+	c := strings.TrimSpace(cmd)
+	if c == "" {
+		return true
+	}
+	// 有断言就不算恒真
+	for _, assert := range []string{"grep -q", "grep -c", "test -n", "test -z", "test -s", "test -f",
+		"[ ", "-eq", "-ne", "-gt", "-lt", "$(", "wc -l", "cmp "} {
+		if strings.Contains(c, assert) {
+			return false
+		}
+	}
+	// 列举类开头 ⇒ 恒真
+	for _, v := range []string{"git diff", "git status", "git log", "git show", "ls ", "ls$"} {
+		if strings.HasPrefix(c, v) {
+			return true
+		}
+	}
+	if strings.HasPrefix(c, "zerg ") && (strings.Contains(c, " show") ||
+		strings.Contains(c, " ls") || strings.Contains(c, " steps") || strings.Contains(c, " status")) {
+		return true
+	}
+	return false
+}
+
 // stepCheckAllowed —— 白名单判定（空命令也拒）。
 func stepCheckAllowed(cmd string) (bool, string) {
 	t := strings.TrimSpace(cmd)

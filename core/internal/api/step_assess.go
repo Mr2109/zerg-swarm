@@ -191,8 +191,13 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 	}
 	steps := make([]TaskStep, 0, len(plan.Steps))
 	for i, ps := range plan.Steps {
+		ck := ps.Check
+		if stepCheckVacuous(ck) {
+			log.Printf("🟡 scheduler: 评估给的判据恒真（列举类无断言）⇒ 置空按无判据：%s", truncateRunes(ck, 50))
+			ck = ""
+		}
 		steps = append(steps, TaskStep{
-			N: i + 1, Kind: "do", Do: ps.Do, Check: ps.Check, Text: ps.Do,
+			N: i + 1, Kind: "do", Do: ps.Do, Check: ck, Text: ps.Do,
 		})
 	}
 	task.Steps = steps

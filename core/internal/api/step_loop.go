@@ -197,6 +197,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			log.Printf("⚠️ scheduler: task %s 第 %d 步产物哈希失败：%v", task.ID, st.N, aerr)
 		}
 
+		// ★ 恒真判据（git diff 裸用等）一律当「无判据」——它永远返回 0，测不出没做。
+		if strings.TrimSpace(st.Check) != "" && stepCheckVacuous(st.Check) {
+			task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步判据恒真（列举类无断言）⇒ 按无判据处理")
+			log.Printf("🟡 scheduler: task %s 第 %d 步判据恒真 ⇒ 按无判据降级：%s", task.ID, st.N, truncateRunes(st.Check, 50))
+			st.Check = ""
+		}
 		// ★ 2026-11-19：**判据先于产物** —— 验证型步（只跑 go build/cargo test，不产文件）
 		// 不该被判「没产物」。判据 rc=0 就是这步做成了，产物只是旁证。
 		if sha == "" && strings.TrimSpace(st.Check) != "" {

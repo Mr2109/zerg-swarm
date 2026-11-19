@@ -399,6 +399,11 @@ func stepCheckMachinesafeRejects(check string) (bool, string) {
 	if c == "" {
 		return true, "空判据"
 	}
+	// ⓪ 恒真判据：列举类命令（git diff/status/log、ls、zerg … show/ls/steps）必须带断言，
+	//    否则「没做也返回 0」（实测 tempdir 任务第 1 步 `git diff -- <件>` 空过判 done）。
+	if stepCheckVacuous(check) {
+		return true, "恒真判据：列举类命令不带断言（要 grep -q / test -n / cmp 这类能失败的条件）"
+	}
 
 	// ① 自然语言 / 模糊说法 —— 不产出机器可读产物，一律拒。
 	for _, kw := range []string{
@@ -726,4 +731,28 @@ func stepMutateViaMaster(inv *invocation, stdout, stderr io.Writer, id, action s
 	inv.setErr("usage", orDash(code), "控制面拒了这次步变更")
 	fmt.Fprintf(stderr, "%s: 主控拒绝步变更（http=%d）：%s\n", progName, status, strings.TrimSpace(body))
 	return true, exitFail
+}
+
+// stepCheckVacuous —— 与 api 包同口径（CLI 侧自写一份，避免依赖内部包语义漂移时静默不一致）。
+func stepCheckVacuous(cmd string) bool {
+	c := strings.TrimSpace(cmd)
+	if c == "" {
+		return true
+	}
+	for _, assert := range []string{"grep -q", "grep -c", "test -n", "test -z", "test -s", "test -f",
+		"[ ", "-eq", "-ne", "-gt", "-lt", "$(", "wc -l", "cmp "} {
+		if strings.Contains(c, assert) {
+			return false
+		}
+	}
+	for _, v := range []string{"git diff", "git status", "git log", "git show", "ls "} {
+		if strings.HasPrefix(c, v) {
+			return true
+		}
+	}
+	if strings.HasPrefix(c, "zerg ") && (strings.Contains(c, " show") ||
+		strings.Contains(c, " ls") || strings.Contains(c, " steps") || strings.Contains(c, " status")) {
+		return true
+	}
+	return false
 }
