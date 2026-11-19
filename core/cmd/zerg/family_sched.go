@@ -103,6 +103,34 @@ func cmdSchedResumeGuarded(inv *invocation, stdout, stderr io.Writer) int {
 }
 
 // cmdSchedSetGuarded —— `zerg sched set <N>` 的唯一执行门（N 校验先于干跑/确认档，照 `task cancel` 档序）。
+// cmdSchedOnceGuarded —— `sched once <N>`：跑满 N 条自动暂停（N=0 取消）。
+// ★ 2026-11-19 Mr2109 定：批次不该靠脚本 sleep 数数（脚本一断承诺就丢），计数要在服务端落盘。
+func cmdSchedOnceGuarded(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺条数 N")
+		fmt.Fprintf(stderr, "%s: `sched once` 要一个非负整数 N（如 `%s sched once 10`；0=取消）\n", progName, progName)
+		return exitUsage
+	}
+	n := strings.TrimSpace(inv.args[0])
+	if v, err := strconv.Atoi(n); err != nil || v < 0 {
+		inv.setErr("usage", "bad_flag_value", "条数要非负整数")
+		fmt.Fprintf(stderr, "%s: `sched once` 的 N 要非负整数（给的是 %q）\n", progName, inv.args[0])
+		return exitUsage
+	}
+	if inv.dryRun {
+		emitSchedPlan(stdout, stderr, "sched once", "/api/sched/once?count="+url.QueryEscape(n),
+			"再收口 "+n+" 条即自动暂停派活（0=取消）—— 可逆：`sched once 0` 或 `sched resume`")
+		return exitOK
+	}
+	if rc := schedConfirmGate(inv, stderr, "sched once"); rc != exitOK {
+		return rc
+	}
+	return schedPost(inv, stdout, stderr, "/api/sched/once?count="+url.QueryEscape(n))
+}
+
 func cmdSchedSetGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
 		return rc

@@ -64,6 +64,19 @@ func cmdtable_sched() []*command {
 			endpoint: "POST /api/sched/set?max=<N>",
 			run:      cmdSchedSetGuarded,
 		},
+		{
+			path:     []string{"sched", "once"},
+			kind:     "SchedOnce",
+			summary:  "跑满 N 条自动暂停：批次收口不受脚本生死影响（D2 写面 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · N=0 取消）",
+			usage:    "zerg sched once <N> [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"条数 N（非负整数 · 0=取消）"},
+			fields:   []string{"kind", "id", "status", "concurrency", "queued", "waiting_retry", "once_remaining"},
+			danger:   &dangerSpec{dangerD2, "本机名", "再收口 N 条即自动暂停派活（0=取消）—— 可逆：`sched once 0` 或 `sched resume`", "Mr2109 2026-11-19 定 · 批次靠脚本数数一断就丢承诺", true, dangerScopeRemote},
+			opened:   true,
+			endpoint: "POST /api/sched/once?count=<N>",
+			run:      cmdSchedOnceGuarded,
+		},
 		// ---- 批 B2（2026-10-20 · `zerg sched run`）：独立入口 `core/cmd/zerg-scheduler` 归入命令面 ----
 		// 源件 104 行 · 旗标五枚**逐字**保留（`--workdir` / `--container` / `--agent-bin` / `--dev` /
 		// `--repo`），只把 Go `flag` 的单横线写成双横线。★ 与上面四条的**分家**：`show|pause|resume|set`

@@ -15716,6 +15716,63 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "缺任务 id / --n ⇒ 用法错 2（判在任何写盘之前）"
+    },
+    {
+      "id": "task/run#缺任务id",
+      "command": "task run",
+      "argv": [
+        "task",
+        "run"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`task run` 至少一个任务 id —— 缺目标 = 用法错（执行前判，不碰主控、不挪任何队列）"
+    },
+    {
+      "id": "task/step/check#缺任务id",
+      "command": "task step check",
+      "argv": [
+        "task",
+        "step",
+        "check"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`task step check` 要任务 id —— 缺目标 = 用法错（执行前判，不读不写任务账）"
+    },
+    {
+      "id": "sched/once#缺条数",
+      "command": "sched once",
+      "argv": [
+        "sched",
+        "once"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`sched once` 要非负整数 N —— 缺目标 = 用法错（执行前判，不改派活纪律）"
+    },
+    {
+      "id": "gap/submit#缺GAPid",
+      "command": "gap submit",
+      "argv": [
+        "gap",
+        "submit"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`gap submit` 要至少一个 GAP id —— 缺目标 = 用法错（执行前判，不建任务、不写关联账）"
+    },
+    {
+      "id": "gap/open-tasks#未知旗标",
+      "command": "gap open-tasks",
+      "argv": [
+        "gap",
+        "open-tasks",
+        "--nosuchflag-zz"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不读缺口账"
     }
   ],
   "tiers": {

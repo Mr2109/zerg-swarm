@@ -360,6 +360,7 @@ type MasterScheduler struct {
 	maxConcurrent  int                   // 最大并发（**有效值** —— paused 时为 0；见 applySchedLocked）
 	configuredMax  int                   // 用户设定的并发上限（持久化真源 —— pause 不改它）
 	dispatchPaused bool                  // 暂停派活（一等开关 · 持久化 —— 与 maxConcurrent=0 等价但记住原值）
+	onceRemaining  int                   // `sched once --count N` 剩余条数（0=未设 · 持久化）
 	agentCmd       string                // CA 启动命令（zerg-agent 路径）
 	agentEnv       []string              // CA 环境变量（网关地址/token）
 	taskDirForCall string                // v2.5.6: 当前 zerg 流程任务目录（write_file 工具写文件用）
@@ -1824,6 +1825,9 @@ type persistedSched struct {
 	SavedAt        time.Time `json:"saved_at"`
 	MaxConcurrent  int       `json:"max_concurrent"`  // 用户设定的并发上限
 	DispatchPaused bool      `json:"dispatch_paused"` // 是否暂停派活
+	// OnceRemaining —— `sched once --count N` 的剩余条数（★ 2026-11-19 Mr2109 定）
+	// 0 = 未设。跨重启保留：重启不该白送人一次「跑满 N 条」的承诺。
+	OnceRemaining int `json:"once_remaining,omitempty"`
 }
 
 // applySchedLocked 由 configuredMax/dispatchPaused 派生**有效** maxConcurrent（调用方持锁）。
@@ -1838,7 +1842,8 @@ func (s *MasterScheduler) applySchedLocked() {
 // saveSchedConfigLocked 原子写调度器配置（调用方持锁）—— 同 tasks_persist.go 的落盘纪律
 // （同目录临时件 → fsync → rename → fsync 目录；失败返回 error，不静默吞）。
 func (s *MasterScheduler) saveSchedConfigLocked() error {
-	data := persistedSched{SavedAt: time.Now(), MaxConcurrent: s.configuredMax, DispatchPaused: s.dispatchPaused}
+	data := persistedSched{SavedAt: time.Now(), MaxConcurrent: s.configuredMax, DispatchPaused: s.dispatchPaused,
+		OnceRemaining: s.onceRemaining}
 	buf, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("调度器配置序列化失败: %w", err)
@@ -1907,12 +1912,55 @@ func (s *MasterScheduler) loadSchedConfigLocked() {
 	}
 	s.configuredMax = data.MaxConcurrent
 	s.dispatchPaused = data.DispatchPaused
+	s.onceRemaining = data.OnceRemaining
 	s.applySchedLocked()
 	pausedWord := "运行中"
 	if s.dispatchPaused {
 		pausedWord = "已暂停"
 	}
 	log.Printf("⚙️ 调度器配置已加载（%s）: 并发上限 %d · 派活%s · 有效并发 %d", readPath, s.configuredMax, pausedWord, s.maxConcurrent)
+}
+
+// SetOnce 设「跑满 N 条自动暂停」（N=0 取消）。★ 2026-11-19 Mr2109 定。
+//
+// 为什么在服务端计数、而不是让脚本自己数：脚本一断（重启/被杀）承诺就丢了；
+// 计数落盘 ⇒ 主控重启后仍然记得"还欠几条就暂停"。
+func (s *MasterScheduler) SetOnce(n int) error {
+	if n < 0 {
+		return fmt.Errorf("count 要非负整数（0=取消），给的是 %d", n)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onceRemaining = n
+	if err := s.saveSchedConfigLocked(); err != nil {
+		return err
+	}
+	log.Printf("🎯 scheduler: sched once 已设 —— 再收口 %d 条即自动暂停", n)
+	return nil
+}
+
+// consumeOnceLocked 每条任务收口时调用（调用方持锁）：数到位就自动暂停派活。
+// 只数「真结账」的收口（done / manual_review / cancelled）；waiting_retry/retry/queued 不算。
+func (s *MasterScheduler) consumeOnceLocked(st string) {
+	if s.onceRemaining <= 0 {
+		return
+	}
+	switch st {
+	case StatusDone, StatusManualReview, StatusCancelled:
+	default:
+		return
+	}
+	s.onceRemaining--
+	if s.onceRemaining == 0 {
+		s.dispatchPaused = true
+		s.applySchedLocked()
+		log.Printf("⏸️ scheduler: sched once 已满额 ⇒ 自动暂停派活")
+	} else {
+		log.Printf("🎯 scheduler: sched once 还剩 %d 条", s.onceRemaining)
+	}
+	if err := s.saveSchedConfigLocked(); err != nil {
+		log.Printf("⚠️ scheduler: sched once 计数落盘失败: %v", err)
+	}
 }
 
 // SchedClaim 一条在跑任务的领取面（claim/heartbeat 现读行）。
@@ -1928,6 +1976,7 @@ type SchedClaim struct {
 // SchedState 调度器状态快照（只读面 —— GAP-20260927-210 ② · GAP-20260929-26 ①）。
 type SchedState struct {
 	MaxConcurrent  int          `json:"max_concurrent"`  // 用户设定的并发上限
+	OnceRemaining  int          `json:"once_remaining"`  // `sched once` 剩余条数（0=未设）
 	EffectiveMax   int          `json:"effective_max"`   // 有效并发（paused ⇒ 0）
 	DispatchPaused bool         `json:"dispatch_paused"` // 是否已暂停派活
 	Running        int          `json:"running"`         // 在跑条数
@@ -1942,6 +1991,7 @@ func (s *MasterScheduler) SchedState() SchedState {
 	defer s.mu.Unlock()
 	st := SchedState{
 		MaxConcurrent:  s.configuredMax,
+		OnceRemaining:  s.onceRemaining,
 		EffectiveMax:   s.maxConcurrent,
 		DispatchPaused: s.dispatchPaused,
 		Running:        len(s.running),
@@ -2173,6 +2223,25 @@ func (h *Handlers) SchedSetHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.Scheduler.SetMaxConcurrent(n); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "SCHED_SET_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, h.Scheduler.SchedState())
+}
+
+// SchedOnceHandler POST /api/sched/once?count=<N> —— 跑满 N 条自动暂停（N=0 取消）。
+func (h *Handlers) SchedOnceHandler(w http.ResponseWriter, r *http.Request) {
+	countStr := strings.TrimSpace(r.URL.Query().Get("count"))
+	n, err := strconv.Atoi(countStr)
+	if countStr == "" || err != nil || n < 0 {
+		writeErrorCode(w, http.StatusBadRequest, "BAD_COUNT", "count 要非负整数（query: ?count=<N>）")
+		return
+	}
+	if h.Scheduler == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
+		return
+	}
+	if err := h.Scheduler.SetOnce(n); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "SCHED_ONCE_FAILED", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, h.Scheduler.SchedState())
@@ -2631,6 +2700,8 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		task.CompletedAt = time.Now()
 		s.history[task.ID] = task
 	}
+	// ★ sched once：数到位就自动暂停（只数真结账的收口）
+	s.consumeOnceLocked(st)
 }
 
 // appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与

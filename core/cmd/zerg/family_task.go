@@ -1181,6 +1181,64 @@ func cmdSchedSet(inv *invocation, stdout, stderr io.Writer) int {
 	return schedPost(inv, stdout, stderr, "/api/sched/set?max="+url.QueryEscape(n))
 }
 
+// cmdTaskRunGuarded —— `task run <id> [<id>…]`：立刻派这几条（★ 2026-11-19 Mr2109 定）。
+//
+// 语义（刻意保守，不新增队列语义）：
+//
+//	· 不改优先级、不改队列构成 —— 只是把这几件按**参数顺序**挪到队首（逆序 move top）；
+//	· 然后 `sched resume` 把派活打开（原本暂停也一并恢复：这是「立刻跑」的应有之义）；
+//	· 槽位满则它们仍在队首等槽位，回执里说明，不假装已在跑。
+func cmdTaskRunGuarded(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	ids := make([]string, 0, len(inv.args))
+	seen := map[string]bool{}
+	for _, a := range inv.args {
+		id := strings.TrimSpace(a)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task run` 要至少一个任务 id（先 `%s task ls --where status=queued`）\n", progName, progName)
+		return exitUsage
+	}
+	if inv.dryRun {
+		fmt.Fprintln(stdout, schedPlanHeader)
+		fmt.Fprintf(stdout, "  动作     : %s task run\n", progName)
+		fmt.Fprintf(stdout, "  危险档   : %s（可逆 —— 再 `task move --to bottom` 即回原序；要 --yes）\n", dangerD2)
+		fmt.Fprintf(stdout, "  目标     : %d 条 —— %s\n", len(ids), strings.Join(ids, " → "))
+		fmt.Fprintf(stdout, "  它会动   : ① 按参数顺序把这些件挪到队首 ② 打开派活（sched resume）\n")
+		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）")
+		return exitOK
+	}
+	if rc := guardedControlConfirmGate(inv, stderr, ids[0]); rc != exitOK {
+		return rc
+	}
+	// 逆序挪：最后挪的那件在最前 ⇒ 参数顺序 = 派发顺序
+	for i := len(ids) - 1; i >= 0; i-- {
+		path := "/api/tasks/" + url.PathEscape(ids[i]) + "/move?action=top"
+		status, body, err := postJSON(newClient(), path, "")
+		if err != nil || status >= 400 {
+			detail := errorCodeOf(body)
+			inv.setErr("usage", orDash(detail), "控制面拒了 task run")
+			fmt.Fprintf(stderr, "%s: %s ⇒ 失败（http=%d）：%s\n", progName, ids[i], status, strings.TrimSpace(body))
+			fmt.Fprintf(stderr, "已成功的 %d 条保持队首；未处理的不再继续（✗ 半途假装成功）\n", len(ids)-1-i)
+			return exitFail
+		}
+		fmt.Fprintf(stdout, "✅ %s 已置队首\n", ids[i])
+	}
+	if rc := schedPost(inv, stdout, stderr, "/api/sched/resume"); rc != exitOK {
+		return rc
+	}
+	fmt.Fprintf(stdout, "➡️ 已打开派活：这 %d 条按上面的顺序领槽位；槽位满则在队首等待\n", len(ids))
+	return exitOK
+}
+
 // ---- 只读：`task ls`（分页壳 · 缺口 `GAP-20261102-07` 第三步）----------------------------------
 //
 // ★ 落点说明（文件所有权窗口）：本笔只许动 task 族件 ⇒ 分页壳落在本件、命令表改指

@@ -448,6 +448,7 @@ func main() {
 	r.Get("/api/sched", handlers.SchedStateHandler)
 	r.Post("/api/sched/pause", handlers.SchedPauseHandler)
 	r.Post("/api/sched/resume", handlers.SchedResumeHandler)
+	r.Post("/api/sched/once", handlers.SchedOnceHandler)
 	r.Post("/api/sched/set", handlers.SchedSetHandler)
 	// v2.5.5 资源信任度（2026-08-21 Mr2109）: 加载资源状态表
 	api.LoadResourceTrust()

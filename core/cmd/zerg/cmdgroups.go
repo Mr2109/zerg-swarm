@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 70
 	cmdGroupsFrozenGroups   = 180
-	cmdGroupsFrozenCommands = 381 // L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 386 // 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -152,10 +152,10 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "fs.other", Family: "fs", Title: "读写与未纳管件", Tier: "D2", Member: []string{"fs unprotected", "fs read", "fs write"}},
 	{ID: "fs.ver", Family: "fs", Title: "校验与体检", Tier: "ro", Member: []string{"fs receipt", "fs inspect"}},
 	{ID: "fs.run", Family: "fs", Title: "执行与启动", Tier: "D3", Member: []string{"fs run"}},
-	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints", "gap view"}},
+	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints", "gap view", "gap open-tasks"}},
 	{ID: "gap.other", Family: "gap", Title: "录入 · 改档 · 导出 · 回填", Tier: "D2", Member: []string{"gap plan", "gap export-open", "gap set-state", "gap set-unit", "gap set-want", "gap note", "gap backfill-unit", "gap backfill-qid"}},
 	{ID: "gap.receipt", Family: "gap", Title: "回执三件", Tier: "D2", Member: []string{"gap receipt check", "gap receipt new", "gap receipt apply"}},
-	{ID: "gap.mut", Family: "gap", Title: "变更与维护", Tier: "D2", Member: []string{"gap add", "gap export", "gap assign", "gap project", "gap unproject"}},
+	{ID: "gap.mut", Family: "gap", Title: "变更与维护", Tier: "D2", Member: []string{"gap add", "gap export", "gap assign", "gap project", "gap unproject", "gap submit"}},
 	{ID: "gap.ver", Family: "gap", Title: "校验与体检", Tier: "D2", Member: []string{"gap verify", "gap verify-one", "gap regress", "gap reread", "gap diff"}},
 	{ID: "gap.judge", Family: "gap", Title: "判据指定", Tier: "D2", Member: []string{"gap judge set"}},
 	{ID: "gap.bulk", Family: "gap", Title: "批量改状态", Tier: "D2", Member: []string{"gap bulk set-state"}},
@@ -225,7 +225,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "sandbox.ver", Family: "sandbox", Title: "校验与体检", Tier: "ro", Member: []string{"sandbox verify", "sandbox test"}},
 	{ID: "sandbox.other", Family: "sandbox", Title: "负例控制", Tier: "ro", Member: []string{"sandbox negctl"}},
 	{ID: "sched.obs", Family: "sched", Title: "查看与列举", Tier: "ro", Member: []string{"sched show"}},
-	{ID: "sched.mut", Family: "sched", Title: "变更与维护", Tier: "D2", Member: []string{"sched pause", "sched resume", "sched set"}},
+	{ID: "sched.mut", Family: "sched", Title: "变更与维护", Tier: "D2", Member: []string{"sched pause", "sched resume", "sched set", "sched once"}},
 	{ID: "sched.run", Family: "sched", Title: "执行与启动", Tier: "ro", Member: []string{"sched run"}},
 	{ID: "script.obs", Family: "script", Title: "查看与列举", Tier: "ro", Member: []string{"script ls"}},
 	{ID: "script.inventory", Family: "script", Title: "脚本清单核对", Tier: "D2", Member: []string{"script inventory sync", "script inventory verify"}},
@@ -235,7 +235,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "swap.other", Family: "swap", Title: "换件（主控/子端/界面）", Tier: "D3", Member: []string{"swap core", "swap agent", "swap ui"}},
 	{ID: "task.obs", Family: "task", Title: "查看与列举", Tier: "D2", Member: []string{"task ls", "task steps", "task next", "task show"}},
 	{ID: "task.run", Family: "task", Title: "执行与启动", Tier: "D2", Member: []string{"task submit"}},
-	{ID: "task.mut", Family: "task", Title: "变更与维护", Tier: "D3", Member: []string{"task cancel", "task done", "task move", "task terminate", "task rm", "task pause", "task resume", "task retry", "task step add", "task step done"}},
+	{ID: "task.mut", Family: "task", Title: "变更与维护", Tier: "D3", Member: []string{"task cancel", "task done", "task move", "task terminate", "task rm", "task pause", "task resume", "task retry", "task step add", "task step done", "task step check", "task run"}},
 	{ID: "task.ver", Family: "task", Title: "校验与体检", Tier: "ro", Member: []string{"task diff"}},
 	{ID: "task.other", Family: "task", Title: "git 面", Tier: "ro", Member: []string{"task git"}},
 	{ID: "task.log", Family: "task", Title: "日志与观测", Tier: "ro", Member: []string{"task logs"}},
