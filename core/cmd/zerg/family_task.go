@@ -1219,9 +1219,9 @@ func cmdTaskRunGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	if rc := guardedControlConfirmGate(inv, stderr, ids[0]); rc != exitOK {
 		return rc
 	}
-	// 逆序挪：最后挪的那件在最前 ⇒ 参数顺序 = 派发顺序
+	// 逆序抬优先级：最后抬的那件分数最高 ⇒ 参数顺序 = 派发顺序（配 sched once N 正好按序跑 N 条）
 	for i := len(ids) - 1; i >= 0; i-- {
-		path := "/api/tasks/" + url.PathEscape(ids[i]) + "/move?action=top"
+		path := "/api/tasks/" + url.PathEscape(ids[i]) + "/move?action=next"
 		status, body, err := postJSON(newClient(), path, "")
 		if err != nil || status >= 400 {
 			detail := errorCodeOf(body)
@@ -1230,7 +1230,7 @@ func cmdTaskRunGuarded(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "已成功的 %d 条保持队首；未处理的不再继续（✗ 半途假装成功）\n", len(ids)-1-i)
 			return exitFail
 		}
-		fmt.Fprintf(stdout, "✅ %s 已置队首\n", ids[i])
+		fmt.Fprintf(stdout, "✅ %s 已抬到最前（priority 已抬到全队列之上）\n", ids[i])
 	}
 	if rc := schedPost(inv, stdout, stderr, "/api/sched/resume"); rc != exitOK {
 		return rc

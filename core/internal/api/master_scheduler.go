@@ -2316,6 +2316,27 @@ func (s *MasterScheduler) MoveTask(taskID, action string) error {
 	}
 	q := s.queue
 	switch action {
+	case "next":
+		// ★ 2026-11-19（Mr2109 实测暴露）：`top` 只是交换数组位置，而**派单按 Priority 打分**
+		// ⇒ 对派发毫无作用（实测置顶后照样派了 priority=99 的另一条）。
+		// `next` = 把优先级抬到「队列+在跑」的最高值之上 ⇒ 真能被选中。
+		maxP := 0
+		for _, t := range s.queue {
+			if int(t.Priority) > maxP {
+				maxP = int(t.Priority)
+			}
+		}
+		for _, t := range s.running {
+			if int(t.Priority) > maxP {
+				maxP = int(t.Priority)
+			}
+		}
+		q[idx].Priority = TaskPriority(maxP + 1)
+		heap.Fix(&s.queue, idx)
+		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			return fmt.Errorf("优先级落盘失败: %w", err)
+		}
+		log.Printf("⏫ scheduler: task %s priority → %d（action=next，真排到最前）", taskID, maxP+1)
 	case "top":
 		q[0], q[idx] = q[idx], q[0]
 		heap.Fix(&s.queue, 0)
