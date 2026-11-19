@@ -57,8 +57,19 @@ func TestApplyPlan(t *testing.T) {
 	if !applyPlan(task2, plan) {
 		t.Fatal("composite 应走步循环")
 	}
-	if len(task2.Steps) != 3 || task2.Steps[2].N != 3 || task2.Steps[1].Check == "" {
+	// 步数/步号照建；但「指向 /tmp」与「裸列举」两类判据按策略置空（G13/G14），
+	// 不是被丢步 —— 步还在，判据降级为「无判据」。
+	if len(task2.Steps) != 3 || task2.Steps[2].N != 3 {
 		t.Fatalf("重建不对：%+v", task2.Steps)
+	}
+	if task2.Steps[0].Check == "" {
+		t.Fatalf("go build 判据不该被置空：%+v", task2.Steps[0])
+	}
+	if task2.Steps[1].Check != "" {
+		t.Fatalf("/tmp 目标判据应置空（不可用），实得 %q", task2.Steps[1].Check)
+	}
+	if task2.Steps[2].Check != "" {
+		t.Fatalf("裸 git status 判据应置空（恒真），实得 %q", task2.Steps[2].Check)
 	}
 
 	// inherit ⇒ 沿用现有步，不被覆盖
