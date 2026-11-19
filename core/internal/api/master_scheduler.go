@@ -386,6 +386,9 @@ type MasterScheduler struct {
 	bridge *bridge.Bridge
 	// v2.5.5 T3: 对话库（建会话用）——启动时经 SetChatStore 注入；nil ⇒ 惰性 OpenChatStore。
 	chatStore *chat.ChatStore
+	// judgeLedger —— 判据账（P0·J1 根依赖）：write 侧只调度器持有唯一实例；CLI/HTTP 只读。
+	// nil ⇒ 未装配（RecordVerdict 不生效）。只写侧（MasterScheduler 持有唯一实例）；CLI/HTTP 经 ReadVerdicts 只读。
+	JudgeLedger *JudgeLedger
 
 	// v2.5.x T6a: 会话并发控制 —— 零值按 2 处理（见 chatSlotFree）。
 	chatInflight      int
@@ -2953,6 +2956,24 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ★ 2026-11-18（P4 收口闸）：步没走完就**不许 done**。
 	// 只在按步驱动开启（ZERG_STEP_DRIVEN=on）且不是空壳三步时生效 ⇒ 存量任务行为不变。
 	if st == StatusDone {
+		// ★ J4（2026-11-20）：判官闸 —— 灰度 ZERG_JUDGE=on 且账本已装配时，
+		// 本任务没有 pass 判决就不收 done。默认 off ⇒ 存量行为逐字不变。
+		if os.Getenv("ZERG_JUDGE") == "on" && s.JudgeLedger != nil {
+			passed := false
+			if rows, err := s.JudgeLedger.ReadVerdicts(); err == nil {
+				for _, r := range rows {
+					if r.Assertion.TargetID == task.ID && r.Verdict.Verdict == "pass" {
+						passed = true
+						break
+					}
+				}
+			}
+			if !passed {
+				task.Notes = append(task.Notes, "判官：本任务无 pass 判决 ⇒ 不收 done")
+				log.Printf("⚖️ scheduler: task %s 无判官 pass 判决 ⇒ 改 waiting_retry", task.ID)
+				st = "waiting_retry"
+			}
+		}
 		if blocked, stop := stepGateBlocksDone(task); blocked {
 			log.Printf("⛔ scheduler: task %s 步未走完（%d/%d）⇒ 不收 done，改 waiting_retry（停在第 %d 步）",
 				task.ID, countStepsDone(task.Steps), len(task.Steps), stop)
