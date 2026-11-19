@@ -91,9 +91,11 @@ func TestRunTaskStepsClearsStaleStopStep(t *testing.T) {
 // TestRunTaskStepsNoArtifactStops —— 不写产物 ⇒ 停在第 1 步、kind=partial、FailCount++。
 func TestRunTaskStepsNoArtifactStops(t *testing.T) {
 	s := stepLoopFixture(t)
+	// 判据故意不过：本用例测的是「缺产物 + 判据不过 ⇒ 停步」。
+	// （判据要是过的，按新语义就是「验证型步」直接结算 done，见 TestStepNoArtifactButCheckPasses）
 	task := &Task{ID: "task-test-noart", Description: "不写产物", Steps: []TaskStep{
-		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 1"},
-		{N: 2, Kind: "check", Do: "第二步", Check: "test 1 -eq 1"},
+		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 2"},
+		{N: 2, Kind: "check", Do: "第二步", Check: "test 1 -eq 2"},
 	}}
 	kind, delivered, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun(""))
 	if kind != "partial" || delivered {
@@ -162,8 +164,9 @@ func TestRunTaskStepsResumesFromFirstUndone(t *testing.T) {
 // 历史 bug：!take 一律当 done ⇒ 缺产物的步在第二次尝试被静默跳过，任务"看起来通过"实则没跑。
 func TestRunTaskStepsRetryRerunsFailedStep(t *testing.T) {
 	s := stepLoopFixture(t)
+	// 判据故意不过（同上去测重跑语义）
 	task := &Task{ID: "task-test-retry-rerun", Description: "重试重跑", Steps: []TaskStep{
-		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 1"},
+		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 2"},
 	}}
 
 	// 第一次：不写产物 ⇒ 失败停步（同时把幂等键写回 pending）
@@ -174,7 +177,9 @@ func TestRunTaskStepsRetryRerunsFailedStep(t *testing.T) {
 		t.Fatalf("应停在第 1 步：%d", task.StopStep)
 	}
 
-	// 第二次：写产物 ⇒ 必须真的再跑一次并通过（不能被幂等键跳过）
+	// 第二次：产物 + 判据改为通过 ⇒ 必须真的再跑一次并通过（不能被幂等键跳过）
+	// （判据得能过，否则测到的是「判据不过」而不是「重跑」）
+	task.Steps[0].Check = "test 1 -eq 1"
 	calls := 0
 	base := fakeRun("第二次的产物")
 	run := func(c context.Context, a, b, d string) (string, bool, string, bool, error) {
@@ -213,5 +218,23 @@ func TestWriteStepReportIfNeeded(t *testing.T) {
 	}
 	if !writeStepReportIfNeeded(task) {
 		t.Fatal("非空 report 应判是")
+	}
+}
+
+// TestStepNoArtifactButCheckPasses —— 验证型步（只跑命令不产文件）不该被判「没产物」。
+//
+// 实测病：tempdir 任务第 3 步是 go build/cargo test，永远写不出 step-3.md ⇒ 被判没产物、
+// 卡死重试。正确语义：判据 rc=0 即这步做成，产物只是旁证。
+func TestStepNoArtifactButCheckPasses(t *testing.T) {
+	s := &MasterScheduler{}
+	task := &Task{ID: "t-verify-step", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "跑验证命令", Check: "test 1 -eq 1"},
+	}}
+	kind, delivered, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun(""))
+	if kind != "natural" || !delivered {
+		t.Fatalf("判据过应结算成 natural/delivered：kind=%q delivered=%v", kind, delivered)
+	}
+	if !task.Steps[0].Done {
+		t.Fatalf("该步应 done：%+v", task.Steps[0])
 	}
 }

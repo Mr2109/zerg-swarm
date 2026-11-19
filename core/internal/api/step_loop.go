@@ -197,6 +197,25 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			log.Printf("⚠️ scheduler: task %s 第 %d 步产物哈希失败：%v", task.ID, st.N, aerr)
 		}
 
+		// ★ 2026-11-19：**判据先于产物** —— 验证型步（只跑 go build/cargo test，不产文件）
+		// 不该被判「没产物」。判据 rc=0 就是这步做成了，产物只是旁证。
+		if sha == "" && strings.TrimSpace(st.Check) != "" {
+			rc, out, cerr := runStepCheck(st.Check, stepCheckTimeout)
+			if cerr == nil && rc == 0 {
+				st.Done = true
+				st.Degraded = false
+				st.ArtifactSHA = ""
+				st.Partial = ""
+				task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步无产物但判据通过（验证型步）")
+				log.Printf("✅ scheduler: task %s 第 %d 步无产物但判据过 ⇒ 按判据结算", task.ID, st.N)
+				if err := stepKeyFinish(stepKeyRoot(task.ID), key); err != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)
+				}
+				continue
+			}
+			_ = out
+			_ = cerr
+		}
 		if sha == "" {
 			// ★ 阶梯（Mr2109 2026-11-19 拍）：① 有产出 ⇒ 续跑；② 零产出第 1 次 ⇒ 原样重试；
 			//   ③ 零产出第 2 次 ⇒ 细分该步。判定只看事实（本轮正文是否为空），不看模型自述。
