@@ -2287,7 +2287,10 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 		// ★ 2026-11-18：`retry` 与 `failed` 都是「非终态、可重跑」。
 		// 原实现只认 failed ⇒ 50 条 retry（待续）永远回不了队，`task retry` 一律 TASK_RETRY_FAILED
 		// （GAP-20261118-06 实测）。两者语义差别只是「有没有试过」，都要能回来。
-		if t.ID == taskID && (t.Status == "failed" || t.Status == "retry") {
+		// ★ 2026-11-19：`paused`（续跑 3 次仍未完 ⇒ 转人工）也是**非终态**，必须能回队。
+		// 实测：两条任务转人工后 `task retry`/`task resume` 全拒（一个只认 failed/retry，
+		// 一个只在 queue 里找）⇒ 任务困在 history，没有口子能救。
+		if t.ID == taskID && (t.Status == "failed" || t.Status == "retry" || t.Status == "paused") {
 			t.applyStatus(StatusQueued, time.Now())
 			t.RetryCount = 0
 			t.FailReason = ""
@@ -2296,6 +2299,8 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 			heap.Push(&s.queue, t)
 			// ★ 2026-11-17：**改完必须落盘**。原来只推堆不存，进程一重启这批重试全丢
 			// （实测 49 条重试成功但 state 文件 mtime 一直没变）。
+			// 从 history 摘掉（否则同一件同时在 queue 与 history，列表会出现两条）
+			delete(s.history, taskID)
 			_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 			log.Printf("🔁 scheduler: task %s manually re-run (context menu — same ID)", taskID)
 			// 2026-09-09 修复（write v1.0.1 验收实证——卡 queued 10 分钟根因）:
