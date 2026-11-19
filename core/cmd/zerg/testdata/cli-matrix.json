@@ -15773,6 +15773,18 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不读缺口账"
+    },
+    {
+      "id": "task/step/edit#缺任务id",
+      "command": "task step edit",
+      "argv": [
+        "task",
+        "step",
+        "edit"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`task step edit` 要任务 id —— 缺目标 = 用法错（执行前判，不读不写任务账）"
     }
   ],
   "tiers": {

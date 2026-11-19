@@ -541,3 +541,130 @@ func cmdTaskStepCheck(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "zerg task step check %s N=%d 判据已更新：%s\n", id, n, check)
 	return exitOK
 }
+
+// cmdTaskStepEdit —— `zerg task step edit <任务id> --n <步号> --do <新文本>`（D3）。
+//
+// ★ 语义（Mr2109 2026-11-19 拍）：**改 do ⇒ 该步 done/evidence 一律清空、structure_rev 自增**。
+// 目标变了，旧证据就不再对应当前目标；不清 = 制造「证据与目标不符」的假完成。
+func cmdTaskStepEdit(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task step edit` 要一个任务 id\n", progName)
+		return exitUsage
+	}
+	id := strings.TrimSpace(inv.args[0])
+
+	nStr := strings.TrimSpace(inv.flagVal("--n"))
+	n, err := strconv.Atoi(nStr)
+	if nStr == "" || err != nil || n < 1 {
+		inv.setErr("usage", "bad_n", "--n 不是正整数")
+		fmt.Fprintf(stderr, "%s: `--n` 要给正整数步号\n", progName)
+		return exitUsage
+	}
+
+	do := strings.TrimSpace(inv.flagVal("--do"))
+	if do == "" {
+		inv.setErr("usage", "missing_do", "缺 --do")
+		fmt.Fprintf(stderr, "%s: 缺 `--do` —— 要一句「这一步做什么」\n", progName)
+		return exitUsage
+	}
+
+	if inv.dryRun {
+		fmt.Fprintln(stdout, schedPlanHeader)
+		fmt.Fprintf(stdout, "  动作     : %s task step edit\n", progName)
+		fmt.Fprintf(stdout, "  危险档   : %s（改任务定义 ⇒ 该步 done/evidence 清空、结构版本 +1；要 --confirm=<任务id> --yes）\n", dangerD3)
+		fmt.Fprintf(stdout, "  目标     : %s 第 %d 步 → %q\n", id, n, do)
+		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未改盘上任务件）")
+		return exitOK
+	}
+	if !inv.confirmGiven || inv.confirm != id {
+		inv.setErr("usage", "confirm_mismatch", "--confirm 必须与任务 id 逐字相同")
+		fmt.Fprintf(stderr, "%s: 本动作是 D3 档 —— 缺 --confirm=%s ⇒ 不执行\n", progName, id)
+		return exitUsage
+	}
+	if !inv.yes {
+		inv.setErr("usage", "yes_required", "D3 档缺 --yes ⇒ 不执行")
+		fmt.Fprintf(stderr, "%s: 缺 --yes ⇒ 不执行\n", progName)
+		return exitUsage
+	}
+
+	doc, _, err := taskDoneReadLedger()
+	if err != nil {
+		inv.setErr("blocked", "ledger_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不到任务账：%v\n", progName, err)
+		return exitBlocked
+	}
+	task, _, _ := taskDoneFind(doc, id)
+	if task == nil {
+		inv.setErr("blocked", "task_not_found", "任务不存在")
+		fmt.Fprintf(stderr, "%s: 账里没有任务 %q\n", progName, id)
+		return exitBlocked
+	}
+	raw, err := json.Marshal(task)
+	if err != nil {
+		inv.setErr("upstream_error", "encode_failed", err.Error())
+		return exitFail
+	}
+	d, perr := taskStepsParse(raw)
+	if perr != nil {
+		inv.setErr("blocked", "steps_unparseable", perr.Error())
+		fmt.Fprintf(stderr, "%s: %v\n", progName, perr)
+		return exitBlocked
+	}
+	hit := false
+	cleared := false
+	for i := range d.Steps {
+		if d.Steps[i].N != n {
+			continue
+		}
+		if strings.TrimSpace(d.Steps[i].Do) == do {
+			hit = true
+			break
+		}
+		d.Steps[i].Do = do
+		d.Steps[i].Text = do
+		// 目标变了 ⇒ 旧证据作废（不清就是假完成）
+		if d.Steps[i].Done || strings.TrimSpace(d.Steps[i].Evidence) != "" {
+			cleared = true
+		}
+		d.Steps[i].Done = false
+		d.Steps[i].Evidence = ""
+		hit = true
+		break
+	}
+	if !hit {
+		inv.setErr("usage", "step_not_found", "步号不存在")
+		fmt.Fprintf(stderr, "%s: 任务 %s 没有第 %d 步（先 `zerg task steps %s`）\n", progName, id, n, id)
+		return exitUsage
+	}
+	task["steps"] = d.Steps
+	// 结构版本 +1（UI 靠它判断要不要重拉对话树）
+	rev := 0
+	if v, ok := task["structure_rev"].(float64); ok {
+		rev = int(v)
+	}
+	task["structure_rev"] = rev + 1
+	out, err := json.Marshal(doc)
+	if err != nil {
+		inv.setErr("upstream_error", "encode_failed", err.Error())
+		return exitFail
+	}
+	if err := taskDoneWriteAtomic(taskDoneLedgerPath(), out); err != nil {
+		inv.setErr("upstream_error", "write_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 落账失败（盘上仍是旧账）：%v\n", progName, err)
+		return exitFail
+	}
+	if inv.jsonGiven {
+		row := map[string]string{"id": id, "n": strconv.Itoa(n), "do": do, "structure_rev": strconv.Itoa(rev + 1)}
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, row)
+	}
+	note := ""
+	if cleared {
+		note = "（该步原 done/证据已清空）"
+	}
+	fmt.Fprintf(stdout, "zerg task step edit %s N=%d 已更新：%s%s · structure_rev=%d\n", id, n, do, note, rev+1)
+	return exitOK
+}
