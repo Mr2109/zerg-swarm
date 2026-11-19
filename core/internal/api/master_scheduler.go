@@ -236,6 +236,8 @@ type Task struct {
 	Structure string `json:"structure,omitempty"` // simple | composite
 	// ForceComposite —— 评估判 simple 但连续零产出 ⇒ 下一轮评估强制给复合步（★ 阶梯第④档）
 	ForceComposite bool `json:"-"`
+	// InterruptedByShutdown —— 本轮是被主控重启掐断的（⇒ 归队，不判失败）
+	InterruptedByShutdown bool `json:"-"`
 
 	// Steps —— 复合任务步清单（do/check/done 前缀，语义见 core/cmd/zerg/task_steps.go）
 	Steps []TaskStep `json:"steps,omitempty"`
@@ -2552,6 +2554,18 @@ func (s *MasterScheduler) reclaimStaleRunning() {
 }
 
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
+	// ★ 2026-11-19（Mr2109 定：重启后它归队）：进程被掐断（重启/关机/kill）不是任务的错。
+	// 判据是**本进程是否还在服役**这一事实，不是模型行为 ⇒ 直接放回队列，Attempt 不加、不判死。
+	if task.InterruptedByShutdown {
+		delete(s.running, task.ID)
+		task.InterruptedByShutdown = false
+		task.applyStatus(StatusQueued, time.Now())
+		heap.Push(&s.queue, task)
+		log.Printf("♻️ scheduler: task %s 因主控重启被掐断 ⇒ 归队（不判失败）", task.ID)
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		s.dispatchLocked()
+		return
+	}
 	// ★ 2026-11-16：**所有出口都要再派发一次**。重派分支原来只 heap.Push 就 return，
 	// 队列要等下一条外部事件（提交/取消）才动 —— 实测 19:08 重派后整整 1 小时零派发。
 	defer s.dispatchLocked()
@@ -2970,6 +2984,11 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 		s.mu.Lock()
 		locked = true
+		// ★ 主控正在退出（ctx 被 cancel）⇒ 本轮不是任务的错，标记归队（见 settleChatStatusLocked）。
+		if ctx.Err() != nil {
+			task.InterruptedByShutdown = true
+			log.Printf("♻️ scheduler: task %s 因主控退出被掐断 ⇒ 本轮归队", task.ID)
+		}
 		if rerr != nil {
 			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
 			// 超时/中断没带出 exitKind ⇒ 归 round_timeout（映射到 waiting_retry），✗ 不许当 failed。
