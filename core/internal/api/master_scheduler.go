@@ -389,6 +389,12 @@ type MasterScheduler struct {
 	// chatRunner —— 会话执行体（T3g）：非 nil 时 runChatTask 走它（带消息落库），
 	// nil 时回落 chatInfer 直连路径。签名与 ChatHandlers.RunTurnCore 一致。
 	chatMachineTurn int // 双机轮转计数
+	// ★ 2026-11-19（Mr2109 定：双机双路本意）：机器占用账 taskID → 钉的机器。
+	// 病：只按轮次 %N 轮转、不查占用 ⇒ 并发 2 时两路可能撞同一台**单槽引擎**
+	// （实测 …781000 被钉到已被占的 Mr2109，会话 0 条消息白等 30 分钟）。
+	// 治：挑机时先找**空闲**的那台；全忙才退化为最闲的一台。
+	machineMu         sync.Mutex
+	chatTaskMachineOf map[string]string
 	// C4a-2：第五格回带「首轮是否已写盘」（FirstRoundWroteFile），供「先拆解再动手」闸判断。
 	chatRunner func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, bool, error)
 	// v2.5.x T3e: 推理端（对话执行体的 Infer）。main 装配时经 SetChatInfer 注入一次；nil ⇒ runChatTask 直接置 failed。
@@ -2588,6 +2594,54 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 // defaultChatTaskModel —— 任务没写 model 时的默认执行模型（2026-11-16 Mr2109 定：任务体=对话）。
 const defaultChatTaskModel = "example-35b-v2"
 
+// pickChatMachineFor 挑一台执行机：**先找没活在跑的那台**，再退化为轮转/最闲。
+//
+// ★ 为什么不能只按轮次转：引擎是单槽的（llama-server 默认 -np 1），两路撞同一台
+// ⇒ 第二路请求堵在引擎队列里，连轮次都建不起来（会话 0 条消息），白等到墙钟。
+func (s *MasterScheduler) pickChatMachineFor(taskID string) string {
+	s.machineMu.Lock()
+	defer s.machineMu.Unlock()
+	if s.chatTaskMachineOf == nil {
+		s.chatTaskMachineOf = map[string]string{}
+	}
+	busy := map[string]int{}
+	for _, m := range s.chatTaskMachineOf {
+		busy[m]++
+	}
+	n := len(chatTaskMachines)
+	if n == 0 {
+		return ""
+	}
+	// ① 从轮次起点扫一圈，选第一台空闲的
+	for i := 0; i < n; i++ {
+		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
+		if busy[m] == 0 {
+			s.chatMachineTurn = (s.chatMachineTurn + i + 1) % n
+			s.chatTaskMachineOf[taskID] = m
+			return m
+		}
+	}
+	// ② 全忙 ⇒ 取最闲的（仍然要派人，不能因为忙就不派）
+	best, bestN := chatTaskMachines[s.chatMachineTurn%n], 1<<30
+	for i := 0; i < n; i++ {
+		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
+		if busy[m] < bestN {
+			best, bestN = m, busy[m]
+		}
+	}
+	s.chatMachineTurn = (s.chatMachineTurn + 1) % n
+	s.chatTaskMachineOf[taskID] = best
+	log.Printf("⚠️ scheduler: 所有执行机都已被占（%v）⇒ task %s 仍钉 %s（最闲）", busy, taskID, best)
+	return best
+}
+
+// releaseChatMachine 任务收口时释放占用（幂等：没占用就什么都不做）。
+func (s *MasterScheduler) releaseChatMachine(taskID string) {
+	s.machineMu.Lock()
+	defer s.machineMu.Unlock()
+	delete(s.chatTaskMachineOf, taskID)
+}
+
 // chatTaskMachines —— 任务执行机轮转表（Mr2109 2026-11-16 定：双机并行调度）。
 // 两台机都要驻留同一模型（example-35b-v2）；按轮次轮流钉机，避免全压 edge-node 单槽。
 var chatTaskMachines = []string{"edge-node", "Mr2109"}
@@ -2644,6 +2698,8 @@ func (s *MasterScheduler) reclaimStaleRunning() {
 }
 
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
+	// 释放执行机占用（占用感知挑机的另一半）
+	s.releaseChatMachine(task.ID)
 	// ★ 2026-11-19（Mr2109 定：重启后它归队）：进程被掐断（重启/关机/kill）不是任务的错。
 	// 判据是**本进程是否还在服役**这一事实，不是模型行为 ⇒ 直接放回队列，Attempt 不加、不判死。
 	if task.InterruptedByShutdown {
@@ -2926,9 +2982,8 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			locked = false
 		}
 	}()
-	// 双机并行：按轮次挑一台（内层计数在锁内自增）
-	pick := chatTaskMachines[s.chatMachineTurn%len(chatTaskMachines)]
-	s.chatMachineTurn++
+	// 双机并行：**占用感知**挑机（空闲优先，全忙取最闲）
+	pick := s.pickChatMachineFor(task.ID)
 	// ★ 2026-11-16：**长调用期间必须放锁** —— 原来整轮持锁 ⇒ /api/sched/* 全部超时
 	// （实测 sched set 打 60s 死）；这里用 locked 标记在长调用前后成对放/取。
 	defer func() {
