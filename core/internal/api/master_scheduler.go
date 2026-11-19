@@ -232,6 +232,8 @@ type Task struct {
 	StepSessions    []string `json:"step_sessions,omitempty"`    // 每步执行会话 ID（非进程派发）
 	MachineOverride string   `json:"machine_override,omitempty"` // 换机逃生（同机 2 次 schedule 失败）
 	TailDegraded    bool     `json:"tail_degraded,omitempty"`    // 末步 degraded（UI 显式标「未真完成」）
+	// Structure —— 评估回合的判定（★ 2026-11-19 Mr2109 定：普通/复合由对话决定）
+	Structure string `json:"structure,omitempty"` // simple | composite
 
 	// Steps —— 复合任务步清单（do/check/done 前缀，语义见 core/cmd/zerg/task_steps.go）
 	Steps []TaskStep `json:"steps,omitempty"`
@@ -257,7 +259,9 @@ type TaskStep struct {
 	Fatal       bool       `json:"fatal,omitempty"`        // 致命失败 => 直接 manual_review
 	HeartbeatAt *time.Time `json:"heartbeat_at,omitempty"` // 步内心跳（最后成功时刻）
 	SideEffect  bool       `json:"side_effect,omitempty"`  // 副作用步（幂等，不可重跑）
-	ArtifactSHA string     `json:"artifact_sha,omitempty"` // 本步产物哈希（D3 基线）
+	// Partial —— 上次撞墙时已产出的正文（★ 2026-11-19 Mr2109 定：接着已完成内容续跑）
+	Partial     string `json:"partial,omitempty"`
+	ArtifactSHA string `json:"artifact_sha,omitempty"` // 本步产物哈希（D3 基线）
 }
 
 // Label —— 取人读的那一句（新件看 do，老件回落 text）。
@@ -2197,10 +2201,15 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, t := range s.history {
-		if t.ID == taskID && t.Status == "failed" {
+		// ★ 2026-11-18：`retry` 与 `failed` 都是「非终态、可重跑」。
+		// 原实现只认 failed ⇒ 50 条 retry（待续）永远回不了队，`task retry` 一律 TASK_RETRY_FAILED
+		// （GAP-20261118-06 实测）。两者语义差别只是「有没有试过」，都要能回来。
+		if t.ID == taskID && (t.Status == "failed" || t.Status == "retry") {
 			t.applyStatus(StatusQueued, time.Now())
 			t.RetryCount = 0
 			t.FailReason = ""
+			// 重新排队 ⇒ 给它一轮新的重试预算（否则 attempt 已到 3 的任务一进去就转人工）
+			t.Attempt = 0
 			heap.Push(&s.queue, t)
 			// ★ 2026-11-17：**改完必须落盘**。原来只推堆不存，进程一重启这批重试全丢
 			// （实测 49 条重试成功但 state 文件 mtime 一直没变）。
@@ -2820,7 +2829,10 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	}()
 	// ② 有 session_id 直接用；没有就调用 chat store 建一个（模型取 task.Model、
 	//   父会话取 task.ParentSessionID、标题取 task.Description）。
-	if task.SessionID == "" {
+	// ★ 2026-11-18：按步驱动时**不建任务级会话** —— 步循环每步自建会话，
+	// 任务级那个从建出来到收尾没人用，结果是每次任务多一个空会话（实测 246 个，UI 里同一任务成对出现）。
+	willStepDrive := stepDrivenEnabled() && len(task.Steps) > 0 && !stepsShellLike(task.Steps)
+	if task.SessionID == "" && !willStepDrive {
 		store := s.chatStore
 		if store == nil {
 			store, _ = chat.OpenChatStore()
@@ -2864,6 +2876,11 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	}
 	// 交付硬要求：没落盘 = partial（实测 1479 字正文仍判 partial）⇒ 显式点名要写报告文件。
 	reportPath := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
+	// ★ 续跑（Mr2109 2026-11-19 定）：上次跑出来的报告还在 ⇒ 带着它继续，不重头。
+	if prev, perr := os.ReadFile(reportPath); perr == nil && strings.TrimSpace(string(prev)) != "" {
+		prompt += "\n## 上次已经产出的内容（**接着做，补完即可，不要重头重写**）\n"
+		prompt += truncateRunes(string(prev), 6000) + "\n"
+	}
 	prompt += "\n硬要求：把结论写成 " + reportPath + "（用 fs write 工具，绝对路径），"
 	prompt += "写完再收口；只给口头结论不算交付。\n"
 	// 任务级经验：本任务此前失败/教训，供后续轮次参考（空则不追加）
@@ -2914,7 +2931,21 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		var kind, content string
 		var delivered, firstRoundWrote bool
 		var rerr error
-		if stepDrivenEnabled() && len(task.Steps) > 0 && !stepsShellLike(task.Steps) {
+		// ★ 2026-11-19：步驱动开时，先跑「只读评估回合」——普通/复合、几步，由对话判定。
+		useSteps := stepDrivenEnabled() && len(task.Steps) > 0 && !stepsShellLike(task.Steps)
+		// 已有结构判定（本次或上次评估过）⇒ 不重复付一次评估回合
+		if stepDrivenEnabled() && strings.TrimSpace(task.Structure) == "" {
+			if plan, perr := s.assessTask(ctx, task); perr != nil {
+				log.Printf("⚠️ scheduler: task %s 评估回合失败：%v ⇒ 按现有步执行", task.ID, perr)
+				task.Notes = append(task.Notes, "评估回合失败："+perr.Error())
+			} else {
+				useSteps = applyPlan(task, plan)
+				if plan.Why != "" {
+					task.Notes = append(task.Notes, "评估："+plan.Kind+"（"+truncateRunes(plan.Why, 60)+"）")
+				}
+			}
+		}
+		if useSteps {
 			kind, delivered, content, firstRoundWrote, rerr = s.runTaskSteps(ctx, task, run)
 			// 末步汇总闸（D10）：说要 done，但 report.md 不存在或为空 ⇒ 不算交付
 			if rerr == nil && kind == "natural" && !writeStepReportIfNeeded(task) {

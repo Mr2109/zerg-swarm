@@ -15,6 +15,9 @@ import "github.com/Mr2109/zerg-swarm/core/internal/behaviorobs"
 // isReadOnlyToolCall —— 这次工具调用是不是「只读」调用。
 // 判据：!IsWriteTool(name) 且 !isWriteSubcommandCall(name, args) ⇒ true。
 // 空参 / 中文 / 未知工具名都不 panic（两条子判据都做了 nil 与类型断言防护）。
+// IsReadOnlyToolCall —— 导出给 api 包用（评估回合的只读执行口）。
+func IsReadOnlyToolCall(name string, args map[string]any) bool { return isReadOnlyToolCall(name, args) }
+
 func isReadOnlyToolCall(name string, args map[string]any) bool {
 	return !behaviorobs.IsWriteTool(name) && !isWriteSubcommandCall(name, args)
 }

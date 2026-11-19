@@ -56,6 +56,11 @@ func stepPrompt(task *Task, idx int) string {
 	if prev != "" {
 		fmt.Fprintf(&b, "上一步产物：%s（要引用就自己读，不要猜）\n", prev)
 	}
+	if strings.TrimSpace(st.Partial) != "" {
+		b.WriteString("\n上次这一步已经做到这里（**接着做，不要重头**）：\n")
+		b.WriteString(truncateRunes(st.Partial, 3000))
+		b.WriteString("\n\n")
+	}
 	if len(task.Notes) > 0 {
 		b.WriteString("任务级教训：\n")
 		for _, n := range task.Notes {
@@ -193,6 +198,11 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		}
 
 		if sha == "" {
+			// ★ 续跑：把本轮已产出的正文存进步，下次带着它继续（不是重头）
+			if strings.TrimSpace(content) != "" {
+				st.Partial = truncateRunes(content, 8000)
+				log.Printf("↩️ scheduler: task %s 第 %d 步存续跑内容（%d 字）", task.ID, st.N, len([]rune(content)))
+			}
 			st.FailKind = "exec"
 			st.FailCount++
 			stopAt, stopReason = st.N, "产物缺失或为空"
@@ -246,6 +256,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		default:
 			st.Done = true
 			st.Degraded = false
+			st.Partial = "" // 通过即清空续跑内容
 			// D3：重跑后产物变了 ⇒ 下游全作废（哈希不变则保留，不白跑）
 			if preSHA != "" && sha != preSHA {
 				if cleared := invalidateStaleDownstream(task, st.N); cleared > 0 {
