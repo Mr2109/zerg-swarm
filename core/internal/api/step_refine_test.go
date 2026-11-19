@@ -55,9 +55,11 @@ func TestRefineStepBoundaries(t *testing.T) {
 
 // TestLadderPartialIsContinue —— 有产出 ⇒ 记 continue（续跑），不是 empty（细分候选）。
 func TestLadderPartialIsContinue(t *testing.T) {
-	s := &MasterScheduler{}
+	s := stepLoopFixture(t) // 隔离状态目录：否则幂等键会从上一次跑留下（实测 task t-ladder 键=done）
+	// 判据故意不过：测的是「零产出 + 判据不过 ⇒ FailKind=empty，首次不细分」。
+	// （判据要是过的，按新语义就是验证型步直接 done —— 那是 TestStepNoArtifactButCheckPasses 的事）
 	task := &Task{ID: "t-ladder", Steps: []TaskStep{
-		{N: 1, Do: "第一步", Check: "test 1 -eq 1"},
+		{N: 1, Do: "第一步", Check: "test 1 -eq 2"},
 	}}
 	// 有正文但没写 artifact 的 run：系统代落盘会救它 ⇒ 走到 done。
 	// 这里测"零产出"那一侧：content 为空 ⇒ FailKind=empty，且第一次不细分。
