@@ -2520,6 +2520,28 @@ func chatKernelToolExec(ctx context.Context, name string, targs map[string]any) 
 	return res.Content, time.Since(start).String(), eerr
 }
 
+// destructiveGitRE —— 会改动工作区/git 状态的命令（任务车道一律禁）。
+var destructiveGitRE = regexp.MustCompile(`\bgit\s+(stash|checkout|reset|clean|revert|switch)\b`)
+
+// taskKernelToolExec —— 任务车道的执行口：在通用执行口外面加一道**禁改 git 状态**的闸。
+//
+// ★ 2026-11-19 实测事故：mirror 任务第 3 步自己跑了 `git stash`（想把树弄干净做验证），
+// 把自己的改动连工作区一起藏了 ⇒ 判据失败、连试 3 次转人工。任务只该读写文件与跑构建测试，
+// 不该复位/暂存整个仓库。
+func taskKernelToolExec(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+	for _, v := range targs {
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		if m := destructiveGitRE.FindString(s); m != "" {
+			log.Printf("⛔ scheduler: 任务车道拒执改 git 状态：%q", m)
+			return "", "", fmt.Errorf("任务车道禁止改 git 状态（%q）—— 只许读写文件、跑构建与测试；要复位代码请人来做", m)
+		}
+	}
+	return chatKernelToolExec(ctx, name, targs)
+}
+
 // RunTurnCore —— 供调度器（无 http）跑一轮：发一条用户消息并跑到结束。
 // 返回 exitKind（内核结束原因）、delivered（是否真交付）、err。
 // 最小必要构造：照抄 send 路径 loopcore.Run 的 Deps 装配，仅保留内核真正需要的
@@ -2590,7 +2612,7 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 		// U1（2026-11-16）：执行器必须有工具面 —— 否则模型写不出报告，
 		// 每条任务都被验收判「假完成（报告文件不存在）」。
 		Tools: chat.BuildToolsParam(),
-		Exec:  chatKernelToolExec,
+		Exec:  taskKernelToolExec,
 	})
 
 	delivered := kres.DeliveryVerdict == "delivered"

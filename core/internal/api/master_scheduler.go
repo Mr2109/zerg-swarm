@@ -1987,7 +1987,9 @@ func (s *MasterScheduler) consumeOnceLocked(taskID, st string) {
 		return
 	}
 	switch st {
-	case StatusDone, StatusManualReview, StatusCancelled:
+	case StatusDone, StatusManualReview, StatusCancelled, "paused":
+		// ★ paused（转人工）也算一条收口：否则本批 3 条里有 2 条转人工时 once 永远到不了 0，
+		//   调度器会继续吃队列（实测今天这批就是 3 条只结 2 条）。
 	default:
 		return
 	}
