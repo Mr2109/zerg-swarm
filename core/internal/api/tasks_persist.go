@@ -304,8 +304,14 @@ func (s *MasterScheduler) parkUnrecovered(t *Task, from string) {
 	case classTerminal:
 		// 原样保留——不改 status（覆写会丢「到底成没成」/退场语义——§O-8 / T-05）。
 	case classTransitional:
-		t.FailReason = "主控重启——运行中任务中断（未完成）"
-		t.applyStatus(StatusFailed, time.Now())
+		// ★ 2026-11-19（Mr2109 定：重启后它归队）：主控重启打断 ≠ 任务失败。
+		// 实测 …628000 就是在这里被判 failed 塞进 history，只能人工 task retry 拉回。
+		// 改为：放回队列重派，Attempt 不加，Notes 留痕（可复盘但不进失败账）。
+		t.Notes = append(t.Notes, "主控重启——任务中断，已归队重派")
+		t.applyStatus(StatusQueued, time.Now())
+		s.queue.Push(t)
+		log.Printf("♻️ 任务持久化恢复: %s 运行中被重启打断 ⇒ 归队（不判失败）", t.ID)
+		return
 	case classRecoverQueue, classRecoverWait:
 		log.Printf("⚠️ 任务持久化恢复: %s 分区项 %s 状态 %q 属可恢复集却落在非对应分区 —— 保守保留进 history（不派发、不跨分区重路由）\n", from, t.ID, t.Status)
 	default: // classUnknown
