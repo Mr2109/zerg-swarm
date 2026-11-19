@@ -236,6 +236,8 @@ type Task struct {
 	Structure string `json:"structure,omitempty"` // simple | composite
 	// ForceComposite —— 评估判 simple 但连续零产出 ⇒ 下一轮评估强制给复合步（★ 阶梯第④档）
 	ForceComposite bool `json:"-"`
+	// StructureRev —— 结构版本（步增删改/升级/细分都 +1）。UI 靠它判断要不要重拉对话树。
+	StructureRev int `json:"structure_rev,omitempty"`
 	// InterruptedByShutdown —— 本轮是被主控重启掐断的（⇒ 归队，不判失败）
 	InterruptedByShutdown bool `json:"-"`
 
@@ -2368,6 +2370,86 @@ func (s *MasterScheduler) MoveTask(taskID, action string) error {
 	}
 	log.Printf("↕️ scheduler: task %s reordered (%s)", taskID, action)
 	return nil
+}
+
+// MutateTaskStep —— 步的结构变更（add/check/edit）走**控制面**（★ 2026-11-19 修）。
+//
+// 病：CLI 直接改盘上任务件，而主控内存握着旧副本 ⇒ 下一次 saveTasksLocked 把盘上覆盖回去
+// （实测 7 步被判据齐全的任务，被覆盖回 5 步且判据全空）。真相在主控内存，写就必须经过它。
+//
+// 语义：edit 改 do ⇒ 该步 done/evidence 清空（目标变了，旧证据不再对应）；三者都 +structure_rev。
+func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check string) (*TaskStep, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var task *Task
+	if t, ok := s.running[taskID]; ok {
+		task = t
+	}
+	if task == nil {
+		for _, t := range s.queue {
+			if t.ID == taskID {
+				task = t
+				break
+			}
+		}
+	}
+	if task == nil {
+		if t, ok := s.waiting[taskID]; ok {
+			task = t
+		}
+	}
+	if task == nil {
+		if t, ok := s.history[taskID]; ok {
+			task = t
+		}
+	}
+	if task == nil {
+		return nil, fmt.Errorf("账里没有任务 %s", taskID)
+	}
+	switch action {
+	case "add":
+		if strings.TrimSpace(do) == "" {
+			return nil, fmt.Errorf("add 要 --do")
+		}
+		st := TaskStep{N: len(task.Steps) + 1, Kind: "do", Do: do, Text: do, Check: check}
+		task.Steps = append(task.Steps, st)
+		task.StructureRev++
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		return &task.Steps[len(task.Steps)-1], nil
+	case "check", "edit":
+		idx := -1
+		for i := range task.Steps {
+			if task.Steps[i].N == n {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, fmt.Errorf("任务 %s 没有第 %d 步", taskID, n)
+		}
+		if action == "check" {
+			if strings.TrimSpace(check) == "" {
+				return nil, fmt.Errorf("check 要 --check-cmd")
+			}
+			task.Steps[idx].Check = check
+		} else {
+			if strings.TrimSpace(do) == "" {
+				return nil, fmt.Errorf("edit 要 --do")
+			}
+			task.Steps[idx].Do = do
+			task.Steps[idx].Text = do
+			task.Steps[idx].Done = false
+			task.Steps[idx].Evidence = ""
+			task.Steps[idx].Degraded = false
+			task.Steps[idx].ArtifactSHA = ""
+			task.Steps[idx].Partial = ""
+		}
+		task.StructureRev++
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		return &task.Steps[idx], nil
+	default:
+		return nil, fmt.Errorf("未知动作 %q（add|check|edit）", action)
+	}
 }
 
 // DeleteTask 删除排队任务（queued 移除——done/failed 保留记录——2026-08-21 Mr2109右键功能）

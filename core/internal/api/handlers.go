@@ -1083,6 +1083,40 @@ func (h *Handlers) TaskMoveHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "action": action})
 }
 
+// TaskStepMutateHandler POST /api/tasks/{id}/step?action=add|check|edit&n=&do=&check=
+// —— 步的结构变更走控制面（真相在主控内存，写经过它才不会下次落盘被覆盖）。
+func (h *Handlers) TaskStepMutateHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	action := strings.TrimSpace(r.URL.Query().Get("action"))
+	if action != "add" && action != "check" && action != "edit" {
+		writeErrorCode(w, http.StatusBadRequest, "BAD_ACTION", "action 只收 add|check|edit")
+		return
+	}
+	if h.Scheduler == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
+		return
+	}
+	n := 0
+	if v := strings.TrimSpace(r.URL.Query().Get("n")); v != "" {
+		parsed, err := strconv.Atoi(v)
+		if err != nil || parsed < 1 {
+			writeErrorCode(w, http.StatusBadRequest, "BAD_N", "n 要正整数步号")
+			return
+		}
+		n = parsed
+	}
+	st, err := h.Scheduler.MutateTaskStep(taskID, action,
+		n, r.URL.Query().Get("do"), r.URL.Query().Get("check"))
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "TASK_STEP_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"ok": true, "task_id": taskID, "action": action,
+		"n": st.N, "do": st.Do, "check": st.Check,
+	})
+}
+
 // TaskPauseHandler 暂停/继续任务（右键功能——2026-08-21 Mr2109）
 // POST /api/tasks/{id}/pause?pause=true|false
 func (h *Handlers) TaskPauseHandler(w http.ResponseWriter, r *http.Request) {

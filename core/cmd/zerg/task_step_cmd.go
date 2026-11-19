@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,6 +75,13 @@ func cmdTaskStepAdd(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// ★ 控制面优先（主控在跑时真相在它内存里，改盘会被覆盖）
+	if handled, rc := stepMutateViaMaster(inv, stdout, stderr, id, "add", 0, do, check); handled {
+		if rc == exitOK {
+			fmt.Fprintf(stdout, "zerg task step add %s 已写入新步（控制面）：%s\n", id, do)
+		}
+		return rc
+	}
 	// ⑤ 读账、定位任务。
 	doc, _, err := taskDoneReadLedger()
 	if err != nil {
@@ -487,6 +496,13 @@ func cmdTaskStepCheck(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// ★ 控制面优先：主控在跑时真相在它内存里，直接改盘会被下一次落盘覆盖回去。
+	if handled, rc := stepMutateViaMaster(inv, stdout, stderr, id, "check", n, "", check); handled {
+		if rc == exitOK {
+			fmt.Fprintf(stdout, "zerg task step check %s N=%d 判据已更新（控制面）：%s\n", id, n, check)
+		}
+		return rc
+	}
 	doc, _, err := taskDoneReadLedger()
 	if err != nil {
 		inv.setErr("blocked", "ledger_unreadable", err.Error())
@@ -591,6 +607,12 @@ func cmdTaskStepEdit(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
+	if handled, rc := stepMutateViaMaster(inv, stdout, stderr, id, "edit", n, do, ""); handled {
+		if rc == exitOK {
+			fmt.Fprintf(stdout, "zerg task step edit %s N=%d 已更新（控制面）：%s（该步 done/证据已清空）\n", id, n, do)
+		}
+		return rc
+	}
 	doc, _, err := taskDoneReadLedger()
 	if err != nil {
 		inv.setErr("blocked", "ledger_unreadable", err.Error())
@@ -667,4 +689,41 @@ func cmdTaskStepEdit(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "zerg task step edit %s N=%d 已更新：%s%s · structure_rev=%d\n", id, n, do, note, rev+1)
 	return exitOK
+}
+
+// stepMutateViaMaster —— 步的结构变更优先走**控制面**（主控在跑时它是唯一真相）。
+//
+// 返回 handled=true 表示已由主控处理（rc 为最终退码）；handled=false 表示打不到主控，
+// 调用方回落到文件面（主控没在跑时，盘上任务件就是真相）。
+func stepMutateViaMaster(inv *invocation, stdout, stderr io.Writer, id, action string, n int, do, check string) (bool, int) {
+	q := url.Values{}
+	q.Set("action", action)
+	if n > 0 {
+		q.Set("n", strconv.Itoa(n))
+	}
+	if do != "" {
+		q.Set("do", do)
+	}
+	if check != "" {
+		q.Set("check", check)
+	}
+	path := "/api/tasks/" + url.PathEscape(id) + "/step?" + q.Encode()
+	status, body, err := postJSON(newClient(), path, "")
+	if err != nil {
+		var he *httpError
+		if !asHTTP(err, &he) {
+			return false, 0 // 连接失败 ⇒ 主控没跑，回落到文件面
+		}
+		status, body = he.status, he.body
+	}
+	if status == http.StatusOK {
+		return true, exitOK
+	}
+	if status == 0 || status == 404 && strings.Contains(body, "SCHEDULER_NOT_STARTED") {
+		return false, 0
+	}
+	code := errorCodeOf(body)
+	inv.setErr("usage", orDash(code), "控制面拒了这次步变更")
+	fmt.Fprintf(stderr, "%s: 主控拒绝步变更（http=%d）：%s\n", progName, status, strings.TrimSpace(body))
+	return true, exitFail
 }
