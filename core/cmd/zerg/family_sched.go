@@ -128,7 +128,21 @@ func cmdSchedOnceGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	if rc := schedConfirmGate(inv, stderr, "sched once"); rc != exitOK {
 		return rc
 	}
-	return schedPost(inv, stdout, stderr, "/api/sched/once?count="+url.QueryEscape(n))
+	// 名单（可选）：位置参数里 N 之后的那些 = 本批只跑这几条
+	//（用位置参数而不是新旗标：旗标要登记注册表，位置参数零成本）
+	var ids []string
+	for _, a := range inv.args[1:] {
+		for _, id := range strings.Split(a, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	path := "/api/sched/once?count=" + url.QueryEscape(n)
+	if len(ids) > 0 {
+		path += "&only=" + url.QueryEscape(strings.Join(ids, ","))
+	}
+	return schedPost(inv, stdout, stderr, path)
 }
 
 func cmdSchedSetGuarded(inv *invocation, stdout, stderr io.Writer) int {

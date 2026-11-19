@@ -354,15 +354,17 @@ func (q *TaskQueue) Pop() interface{} {
 
 // MasterScheduler 主控总调度器
 type MasterScheduler struct {
-	mu             tracedMutex           // 带持锁人账本（traced_mutex.go）；签名同 sync.Mutex，调用点零改动
-	queue          TaskQueue             // 优先级队列（外部高——内部低）
-	running        map[string]*Task      // 运行中任务
-	history        map[string]*Task      // v2.5.5 虫族UI: 已完成/失败任务历史（UI 列表显示——不丢）
-	waiting        map[string]*Task      // v2.5.6 故障自愈: 环境故障挂起任务（waiting_retry——机器恢复自动重派）
-	maxConcurrent  int                   // 最大并发（**有效值** —— paused 时为 0；见 applySchedLocked）
-	configuredMax  int                   // 用户设定的并发上限（持久化真源 —— pause 不改它）
-	dispatchPaused bool                  // 暂停派活（一等开关 · 持久化 —— 与 maxConcurrent=0 等价但记住原值）
-	onceRemaining  int                   // `sched once --count N` 剩余条数（0=未设 · 持久化）
+	mu             tracedMutex      // 带持锁人账本（traced_mutex.go）；签名同 sync.Mutex，调用点零改动
+	queue          TaskQueue        // 优先级队列（外部高——内部低）
+	running        map[string]*Task // 运行中任务
+	history        map[string]*Task // v2.5.5 虫族UI: 已完成/失败任务历史（UI 列表显示——不丢）
+	waiting        map[string]*Task // v2.5.6 故障自愈: 环境故障挂起任务（waiting_retry——机器恢复自动重派）
+	maxConcurrent  int              // 最大并发（**有效值** —— paused 时为 0；见 applySchedLocked）
+	configuredMax  int              // 用户设定的并发上限（持久化真源 —— pause 不改它）
+	dispatchPaused bool             // 暂停派活（一等开关 · 持久化 —— 与 maxConcurrent=0 等价但记住原值）
+	onceRemaining  int              // `sched once --count` 剩余条数（0=未设 · 持久化）
+	// onceOnly —— `sched once --only a,b,c` 的本批名单：非名单任务一律不派（空=不限）
+	onceOnly       map[string]bool
 	agentCmd       string                // CA 启动命令（zerg-agent 路径）
 	agentEnv       []string              // CA 环境变量（网关地址/token）
 	taskDirForCall string                // v2.5.6: 当前 zerg 流程任务目录（write_file 工具写文件用）
@@ -856,6 +858,12 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 			s.history[task.ID] = task
 			removed++
 			continue
+		}
+		// ★ 本批名单（sched once --only）：非名单任务一律不派，放回队列并结束本轮。
+		// 这样「只跑这几条」是 CLI 原生语义，不靠外部看门狗脚本。
+		if len(s.onceOnly) > 0 && !s.onceOnly[task.ID] {
+			heap.Push(&s.queue, task)
+			break
 		}
 		// v2.5.x T6b: 会话槽位闸门——选到会话任务但槽位满 ⇒ **放回队列**再退。
 		// ★ 2026-11-16 实测事故：原来这里 `continue`，而 prioPickLocked 已经把件**弹出**了，
@@ -1836,6 +1844,8 @@ type persistedSched struct {
 	// OnceRemaining —— `sched once --count N` 的剩余条数（★ 2026-11-19 Mr2109 定）
 	// 0 = 未设。跨重启保留：重启不该白送人一次「跑满 N 条」的承诺。
 	OnceRemaining int `json:"once_remaining,omitempty"`
+	// OnceOnly —— 本批名单（sched once --only）：重启也记得「只跑这几条」
+	OnceOnly []string `json:"once_only,omitempty"`
 }
 
 // applySchedLocked 由 configuredMax/dispatchPaused 派生**有效** maxConcurrent（调用方持锁）。
@@ -1850,8 +1860,13 @@ func (s *MasterScheduler) applySchedLocked() {
 // saveSchedConfigLocked 原子写调度器配置（调用方持锁）—— 同 tasks_persist.go 的落盘纪律
 // （同目录临时件 → fsync → rename → fsync 目录；失败返回 error，不静默吞）。
 func (s *MasterScheduler) saveSchedConfigLocked() error {
+	var only []string
+	for id := range s.onceOnly {
+		only = append(only, id)
+	}
+	sort.Strings(only)
 	data := persistedSched{SavedAt: time.Now(), MaxConcurrent: s.configuredMax, DispatchPaused: s.dispatchPaused,
-		OnceRemaining: s.onceRemaining}
+		OnceRemaining: s.onceRemaining, OnceOnly: only}
 	buf, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf("调度器配置序列化失败: %w", err)
@@ -1921,6 +1936,12 @@ func (s *MasterScheduler) loadSchedConfigLocked() {
 	s.configuredMax = data.MaxConcurrent
 	s.dispatchPaused = data.DispatchPaused
 	s.onceRemaining = data.OnceRemaining
+	if len(data.OnceOnly) > 0 {
+		s.onceOnly = map[string]bool{}
+		for _, id := range data.OnceOnly {
+			s.onceOnly[id] = true
+		}
+	}
 	s.applySchedLocked()
 	pausedWord := "运行中"
 	if s.dispatchPaused {
@@ -1933,13 +1954,25 @@ func (s *MasterScheduler) loadSchedConfigLocked() {
 //
 // 为什么在服务端计数、而不是让脚本自己数：脚本一断（重启/被杀）承诺就丢了；
 // 计数落盘 ⇒ 主控重启后仍然记得"还欠几条就暂停"。
-func (s *MasterScheduler) SetOnce(n int) error {
+func (s *MasterScheduler) SetOnce(n int, only []string) error {
 	if n < 0 {
 		return fmt.Errorf("count 要非负整数（0=取消），给的是 %d", n)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.onceRemaining = n
+	s.onceOnly = nil
+	if len(only) > 0 {
+		s.onceOnly = map[string]bool{}
+		for _, id := range only {
+			if id = strings.TrimSpace(id); id != "" {
+				s.onceOnly[id] = true
+			}
+		}
+		if n == 0 {
+			s.onceRemaining = len(s.onceOnly) // 只给名单没给条数 ⇒ 按名单条数
+		}
+	}
 	if err := s.saveSchedConfigLocked(); err != nil {
 		return err
 	}
@@ -1949,7 +1982,7 @@ func (s *MasterScheduler) SetOnce(n int) error {
 
 // consumeOnceLocked 每条任务收口时调用（调用方持锁）：数到位就自动暂停派活。
 // 只数「真结账」的收口（done / manual_review / cancelled）；waiting_retry/retry/queued 不算。
-func (s *MasterScheduler) consumeOnceLocked(st string) {
+func (s *MasterScheduler) consumeOnceLocked(taskID, st string) {
 	if s.onceRemaining <= 0 {
 		return
 	}
@@ -1957,6 +1990,10 @@ func (s *MasterScheduler) consumeOnceLocked(st string) {
 	case StatusDone, StatusManualReview, StatusCancelled:
 	default:
 		return
+	}
+	// 出本批名单（settle 即离开本批）
+	if len(s.onceOnly) > 0 {
+		delete(s.onceOnly, taskID)
 	}
 	s.onceRemaining--
 	if s.onceRemaining == 0 {
@@ -2248,7 +2285,11 @@ func (h *Handlers) SchedOnceHandler(w http.ResponseWriter, r *http.Request) {
 		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
 		return
 	}
-	if err := h.Scheduler.SetOnce(n); err != nil {
+	var only []string
+	if v := strings.TrimSpace(r.URL.Query().Get("only")); v != "" {
+		only = strings.Split(v, ",")
+	}
+	if err := h.Scheduler.SetOnce(n, only); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "SCHED_ONCE_FAILED", err.Error())
 		return
 	}
@@ -2944,7 +2985,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		s.history[task.ID] = task
 	}
 	// ★ sched once：数到位就自动暂停（只数真结账的收口）
-	s.consumeOnceLocked(st)
+	s.consumeOnceLocked(task.ID, st)
 }
 
 // appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与

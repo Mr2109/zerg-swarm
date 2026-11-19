@@ -67,10 +67,10 @@ func cmdtable_sched() []*command {
 		{
 			path:     []string{"sched", "once"},
 			kind:     "SchedOnce",
-			summary:  "跑满 N 条自动暂停：批次收口不受脚本生死影响（D2 写面 · 缺 `--confirm=<本机名>`/`--yes` ⇒ 2 · N=0 取消）",
-			usage:    "zerg sched once <N> [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
+			summary:  "跑满 N 条自动暂停；给任务 id 则**只跑这几条**（非名单任务不派）· D2 写面 · 缺 --confirm/--yes ⇒ 2",
+			usage:    "zerg sched once <N> [<任务id>…] [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
 			arity:    "any",
-			args:     []string{"条数 N（非负整数 · 0=取消）"},
+			args:     []string{"条数 N（非负整数 · 0=取消）", "本批任务 id（可选 · 只跑这几条）"},
 			fields:   []string{"kind", "id", "status", "concurrency", "queued", "waiting_retry", "once_remaining"},
 			danger:   &dangerSpec{dangerD2, "本机名", "再收口 N 条即自动暂停派活（0=取消）—— 可逆：`sched once 0` 或 `sched resume`", "Mr2109 2026-11-19 定 · 批次靠脚本数数一断就丢承诺", true, dangerScopeRemote},
 			opened:   true,
