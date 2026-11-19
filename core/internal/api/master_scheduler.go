@@ -859,8 +859,7 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 			removed++
 			continue
 		}
-		// ★ 本批名单（sched once --only）：非名单任务一律不派，放回队列并结束本轮。
-		// 这样「只跑这几条」是 CLI 原生语义，不靠外部看门狗脚本。
+		// 名单过滤已在 restrictQueueToOnceOnlyLocked 里完成；这里只做兜底断言。
 		if len(s.onceOnly) > 0 && !s.onceOnly[task.ID] {
 			heap.Push(&s.queue, task)
 			break
@@ -951,6 +950,20 @@ func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 		idxOf[i] = i
 	}
 	keep, blocked := prioqueue.EligibleBySlice(items, busy, s.sliceCapN)
+	// ★ 名单模式：只在**候选集合**里剔除名单外的件（不弹堆、不丢件、不卡整轮）。
+	// 原实现"挑到非名单件就 break"会让顶部非名单件把整轮派发卡死（实测 7 条名单任务一条都起不来）。
+	if len(s.onceOnly) > 0 {
+		filtered := keep[:0]
+		for _, idx := range keep {
+			if s.onceOnly[s.queue[idx].ID] {
+				filtered = append(filtered, idx)
+			}
+		}
+		if len(filtered) == 0 {
+			return nil, prioqueue.ReasonScore
+		}
+		keep = filtered
+	}
 	// ★ R2b：退避闸门 —— 未到退避时刻的 retry 件这轮不选（留队列、不改状态）。
 	if len(keep) > 0 {
 		due := make([]int, 0, len(keep))
