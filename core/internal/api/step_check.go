@@ -70,6 +70,14 @@ func stepCheckVacuous(cmd string) bool {
 			return true
 		}
 	}
+	// 【G14】go test -run <名> 而不断言用例真跑过 ⇒ 恒真。
+	// 实测：用例不存在时 `go test -run X` 输出 ok [no tests to run] 且 rc=0 ⇒ 空过判 done。
+	// 必须有 -v 且把 PASS 行筛出来（grep -q -- '--- PASS' / grep -c）。
+	if strings.Contains(c, "go test") && strings.Contains(c, "-run") {
+		if !strings.Contains(c, "-v") || !strings.Contains(c, "grep") {
+			return true
+		}
+	}
 	if strings.HasPrefix(c, "zerg ") && (strings.Contains(c, " show") ||
 		strings.Contains(c, " ls") || strings.Contains(c, " steps") || strings.Contains(c, " status")) {
 		return true

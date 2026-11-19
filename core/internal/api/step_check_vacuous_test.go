@@ -31,3 +31,29 @@ func TestStepCheckVacuous(t *testing.T) {
 		}
 	}
 }
+
+// TestStepCheckVacuousGoTestNoRun —— G14：go test -run 而不断言用例真跑过 ⇒ 恒真。
+//
+// 实测事故：判官层 J1 的判据写成 `go test -run TestJudgeLedger -count=1`，
+// 而 judge_ledger.go 根本不存在 ⇒ go test 输出 ok [no tests to run] 且 rc=0 ⇒ 三条任务全判 done。
+func TestStepCheckVacuousGoTestNoRun(t *testing.T) {
+	vacuous := []string{
+		"cd core && go test ./internal/api -run TestJudgeLedger -count=1",
+		"cd core && go test ./internal/api -run TestJudgeLedger -count=1 -v",
+		"go test ./pkg -run 'TestFoo'",
+	}
+	for _, c := range vacuous {
+		if !stepCheckVacuous(c) {
+			t.Errorf("用例不存在也 rc=0，应判恒真：%q", c)
+		}
+	}
+	strict := []string{
+		"cd core && go test ./internal/api -run '^TestJudgeLedger$' -count=1 -v 2>&1 | grep -q -- '--- PASS'",
+		"cd core && go test ./internal/api -count=1",
+	}
+	for _, c := range strict {
+		if stepCheckVacuous(c) {
+			t.Errorf("真断言不该判恒真：%q", c)
+		}
+	}
+}
