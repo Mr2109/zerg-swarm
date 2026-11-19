@@ -48,6 +48,7 @@ func refinePrompt(task *Task, st *TaskStep) string {
 要求：
 1. 子步按执行顺序，各自有独立产物与可跑判据；
 2. check 只许以 zerg / go / git / stat / test / cd 开头，不许自然语言，不许只写 ls/status；
+   判据**在仓根执行**（Go 模块根是 core/、Rust 是 ui/）⇒ 跑那里的命令要先 cd 进去（例：cd core && go build ./cmd/zerg）；
 3. 子步合起来必须覆盖原步的全部工作（只许拆，不许减）；
 4. 只输出 JSON，不要解释、不要代码块：
 {"steps":[{"do":"...","check":"..."}]}`)
