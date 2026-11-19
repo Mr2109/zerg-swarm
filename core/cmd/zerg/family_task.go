@@ -1239,6 +1239,55 @@ func cmdTaskRunGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
+// cmdTaskResetGuarded —— `task reset <id>`：完全重新跑（初始化后回队）。
+//
+// 与 retry/resume 的分界：那两个是「续」，本命令是「当它从没跑过」——
+// 清步进度与证据、清结构判定（让评估回合重判普通/复合与步数）、换新会话、
+// 工作目录改名备份（不删）。默认连结构一起清；`--keep-structure` 只清进度。
+func cmdTaskResetGuarded(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task reset` 要一个任务 id\n", progName)
+		return exitUsage
+	}
+	id := strings.TrimSpace(inv.args[0])
+	keep := strings.TrimSpace(inv.flagVal("--keep-structure")) != ""
+	if inv.dryRun {
+		fmt.Fprintln(stdout, schedPlanHeader)
+		fmt.Fprintf(stdout, "  动作     : %s task reset\n", progName)
+		fmt.Fprintf(stdout, "  危险档   : %s（不可逆：步进度/证据清空、工作目录改名备份；要 --confirm=<任务id> --yes）\n", dangerD3)
+		fmt.Fprintf(stdout, "  目标     : %s\n", id)
+		fmt.Fprintf(stdout, "  保留结构 : %v（false ⇒ 连步清单一起清，评估回合重判）\n", keep)
+		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用）")
+		return exitOK
+	}
+	if !inv.confirmGiven || inv.confirm != id {
+		inv.setErr("usage", "confirm_mismatch", "--confirm 必须与任务 id 逐字相同")
+		fmt.Fprintf(stderr, "%s: 本动作是 D3 档 —— 缺 --confirm=%s ⇒ 不执行\n", progName, id)
+		return exitUsage
+	}
+	if !inv.yes {
+		inv.setErr("usage", "yes_required", "D3 档缺 --yes ⇒ 不执行")
+		fmt.Fprintf(stderr, "%s: 缺 --yes ⇒ 不执行\n", progName)
+		return exitUsage
+	}
+	path := "/api/tasks/" + url.PathEscape(id) + "/reset"
+	if keep {
+		path += "?keep_structure=1"
+	}
+	status, body, err := postJSON(newClient(), path, "")
+	if err != nil || status >= 400 {
+		inv.setErr("usage", orDash(errorCodeOf(body)), "控制面拒了 reset")
+		fmt.Fprintf(stderr, "%s: reset 失败（http=%d）：%s\n", progName, status, strings.TrimSpace(body))
+		return exitFail
+	}
+	fmt.Fprintf(stdout, "🆕 %s 已完全重置并回队（保留结构=%v）—— 下次派发按全新任务跑\n", id, keep)
+	return exitOK
+}
+
 // ---- 只读：`task ls`（分页壳 · 缺口 `GAP-20261102-07` 第三步）----------------------------------
 //
 // ★ 落点说明（文件所有权窗口）：本笔只许动 task 族件 ⇒ 分页壳落在本件、命令表改指

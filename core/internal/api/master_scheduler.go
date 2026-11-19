@@ -2312,6 +2312,85 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 	return fmt.Errorf("task %s not found or not re-runnable", taskID)
 }
 
+// ResetTask —— **完全重新跑**（★ 2026-11-19 Mr2109 定）：把任务初始化成「从没跑过」，再进队列。
+//
+// 与 retry / resume 的分界：
+//
+//	· retry/resume = 续跑，步进度与证据全保留；
+//	· reset = 全新，清步进度、清结构判定（让评估回合重判普通/复合与步数）、换新会话、
+//	  工作目录改名备份（不删，可复盘；也避免旧产物让新判据误通过）。
+//
+// keepStructure=true 时只清进度、不重拆（步清单本身是对的，只是要重做）。
+func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var task *Task
+	if t, ok := s.running[taskID]; ok {
+		task = t
+	}
+	if task == nil {
+		for _, t := range s.queue {
+			if t.ID == taskID {
+				task = t
+				break
+			}
+		}
+	}
+	if task == nil {
+		if t, ok := s.waiting[taskID]; ok {
+			task = t
+		}
+	}
+	if task == nil {
+		if t, ok := s.history[taskID]; ok {
+			task = t
+		}
+	}
+	if task == nil {
+		return fmt.Errorf("账里没有任务 %s", taskID)
+	}
+	// ① 步进度全清
+	for i := range task.Steps {
+		task.Steps[i].Done = false
+		task.Steps[i].Evidence = ""
+		task.Steps[i].Partial = ""
+		task.Steps[i].Degraded = false
+		task.Steps[i].ArtifactSHA = ""
+		task.Steps[i].FailCount = 0
+		task.Steps[i].FailKind = ""
+	}
+	// ② 结构判定清空（除非要求保留）⇒ 评估回合会重判
+	if !keepStructure {
+		task.Steps = nil
+		task.Structure = ""
+	}
+	task.StructureRev++
+	// ③ 任务级计数与会话
+	task.Attempt = 0
+	task.RetryCount = 0
+	task.StopStep = 0
+	task.FailReason = ""
+	task.SessionID = ""
+	task.Notes = append(task.Notes, "已重置（完全重跑）")
+	delete(s.history, taskID)
+	delete(s.waiting, taskID)
+	task.applyStatus(StatusQueued, time.Now())
+	heap.Push(&s.queue, task)
+	// ④ 工作目录改名备份（不删）
+	if dir := filepath.Join(taskWorkRoot(), taskID); dir != "" {
+		if _, err := os.Stat(dir); err == nil {
+			bak := dir + ".reset-" + time.Now().Format("20060102-150405")
+			if err := os.Rename(dir, bak); err == nil {
+				log.Printf("📦 scheduler: task %s 工作目录已备份 → %s", taskID, filepath.Base(bak))
+			}
+		}
+	}
+	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+	log.Printf("🆕 scheduler: task %s 已完全重置（keepStructure=%v）⇒ 回队", taskID, keepStructure)
+	s.dispatchLocked()
+	return nil
+}
+
 // MoveTask 重排任务（置顶/置底/上移/下移——队列内——2026-08-21 Mr2109右键功能）
 // action: top/bottom/up/down
 func (s *MasterScheduler) MoveTask(taskID, action string) error {

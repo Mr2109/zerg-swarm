@@ -1117,6 +1117,21 @@ func (h *Handlers) TaskStepMutateHandler(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+// TaskResetHandler POST /api/tasks/{id}/reset[?keep_structure=1] —— 完全重新跑（初始化后回队）。
+func (h *Handlers) TaskResetHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	if h.Scheduler == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
+		return
+	}
+	keep := r.URL.Query().Get("keep_structure") == "1"
+	if err := h.Scheduler.ResetTask(taskID, keep); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "TASK_RESET_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "status": "queued", "keep_structure": keep})
+}
+
 // TaskPauseHandler 暂停/继续任务（右键功能——2026-08-21 Mr2109）
 // POST /api/tasks/{id}/pause?pause=true|false
 func (h *Handlers) TaskPauseHandler(w http.ResponseWriter, r *http.Request) {
