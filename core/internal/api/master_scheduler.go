@@ -316,6 +316,28 @@ func (s *TaskStep) normalize(n int) {
 	}
 }
 
+// ensureDefaultStepsLocked —— 无 steps 的任务补默认三步并**落盘**（D20）。
+//
+// 返回值 = 调用前是否已有 steps（调用方用它判「首轮是否先拆解」，C4a-2 判据）。
+// 为什么不只在内存：`task steps` 读的是盘上账，只在内存补 ⇒ CLI 仍答「没有步清单」，
+// 重启后步进度也对不上（实测日志写“系统补默认三步”，命令行却说没有）。
+func (s *MasterScheduler) ensureDefaultStepsLocked(task *Task) bool {
+	hadSteps := len(task.Steps) > 0
+	if !hadSteps {
+		task.Steps = defaultStepsFor(task)
+		log.Printf("🧩 scheduler: task %s 无 steps ⇒ 系统补默认三步（复合任务兜底）", task.ID)
+	}
+	normalizeTaskSteps(task)
+	if !hadSteps {
+		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			log.Printf("⚠️ scheduler: task %s 兜底步落盘失败: %v", task.ID, err)
+		} else {
+			log.Printf("💾 scheduler: task %s 兜底三步已落盘（%d 步）", task.ID, len(task.Steps))
+		}
+	}
+	return hadSteps
+}
+
 // defaultStepsFor —— 无 steps 的任务补默认三步（★ 2026-11-18：写成**真步**）。
 //
 // 为什么单独成函数：原先两处（提交面 handlers.go / 派发面这里）各自手写三段匿名 struct，
@@ -3581,12 +3603,8 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// submit 面已补默认三步，但队列里存量老任务 steps 为空 ⇒ 派发时同样补齐，
 	// 保证「每条跑起来的任务都带 steps」，不靠提示词、不靠模型自觉。
 	// ★ 2026-11-18：兜底后 len(Steps) 恒非 0，C4a-2 的「没有步」判据必须看**兜底前**。
-	hadSteps := len(task.Steps) > 0
-	if len(task.Steps) == 0 {
-		task.Steps = defaultStepsFor(task)
-		log.Printf("🧩 scheduler: task %s 无 steps ⇒ 系统补默认三步（复合任务兜底）", task.ID)
-	}
-	normalizeTaskSteps(task)
+	hadSteps := s.ensureDefaultStepsLocked(task)
+	_ = hadSteps
 	// prompt 含步骤：有步骤时附「按步执行」清单（回执点名每步）。
 	prompt := task.Description
 	if len(task.Steps) > 0 {
