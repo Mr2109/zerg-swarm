@@ -1744,6 +1744,12 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.kvSet(a, "true")
 		case a == "--dry-run":
 			inv.dryRun = true
+		// `--keep-structure`（G15 修复 · 2026-11-20）：`task reset` 的**保留结构**档。
+		// 病灶：帮助串里有它、名字表没登记 ⇒ 一律退 2「未知旗标」；而且实现读 flagVal
+		// （未走 kv ⇒ 永远读空，即便解析过去了也是 false）。
+		// 布尔 ⇒ 与 `--purge`/`--stats` 同一条路写进 kv；✗ 不进 valueFlagName（门73 判据丙）。
+		case a == "--keep-structure":
+			inv.kvSet(a, "true")
 		// `--purge`（C1 · 虫茧生命周期 · 2026-10-20）：`cocoon close` 的**删树**档。
 		// 布尔旗标**不进** `valueFlagName`（门73 判据丙：布尔按取值收会判形态不一致）⇒ 这里单列一条。
 		case a == "--purge":
