@@ -1745,6 +1745,53 @@ func createWorktree(repoDir, branch string) (string, error) {
 //	   （不 merge、不删分支；产物留在分支上可重发起，比悄悄并进去干净）。
 //	③ **先证明产物真进了 main，再删分支**：`git merge-base --is-ancestor <branch> main` 不过 ⇒
 //	   返回错误并**不删分支**（孤儿分支的成因从来不是「合并不上」，是「合并不上还照删」）。
+//
+// mergeScopeViolations —— 合回前的**越界检查**（片8）：树内的改动必须落在该任务声明的 scope_paths 里。
+//
+// 为什么要有：树隔离只保证「不和主干抢文件」，不保证「只改该改的」。
+// 一个跑歪的任务在树里可以改任何文件，合回时**一次性全部搬进主干** ⇒ 越界改动无拦。
+// 口径：changed = `git diff --name-only base..branch`；scope 取自树元数据 .zerg-tree.json。
+// 元数据缺失（老树/手工树）⇒ 不拦（不误杀），返回 nil。
+func mergeScopeViolations(wtDir, repoDir, base, branch string) []string {
+	metaPath := filepath.Join(wtDir, ".zerg-tree.json")
+	b, err := os.ReadFile(metaPath)
+	if err != nil {
+		return nil
+	}
+	var meta struct {
+		ScopePaths []string `json:"scope_paths"`
+	}
+	if json.Unmarshal(b, &meta) != nil || len(meta.ScopePaths) == 0 {
+		return nil
+	}
+	out, err := gitOut(repoDir, "diff", "--name-only", base+".."+branch)
+	if err != nil {
+		return nil
+	}
+	var bad []string
+	for _, f := range strings.Split(out, "\n") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		ok := false
+		for _, sp := range meta.ScopePaths {
+			sp = strings.Trim(strings.TrimSpace(sp), "/")
+			if sp == "" {
+				continue
+			}
+			if f == sp || strings.HasPrefix(f, sp+"/") {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			bad = append(bad, f)
+		}
+	}
+	return bad
+}
+
 func mergeWorktree(wtDir string) error {
 	repoDir, err := repoRootForWorktree(wtDir)
 	if err != nil {
@@ -1787,6 +1834,10 @@ func mergeWorktree(wtDir string) error {
 		return err
 	}
 	log.Printf("📨 merge request %s: branch=%s base_sha=%s head_sha=%s\n", mr.REQID, mr.Branch, mr.BaseSHA, mr.HeadSHA)
+	// 0″. ★ 片8：越界检查 —— 树内改动必须 ⊆ 该任务的 scope_paths，否则拒绝合回（树与分支都留着）
+	if bad := mergeScopeViolations(wtDir, repoDir, mr.BaseSHA, mr.Branch); len(bad) > 0 {
+		return fmt.Errorf("越界改动 %d 处（不在 scope_paths 内）⇒ 拒绝合回：%s", len(bad), strings.Join(bad, ", "))
+	}
 	// 1. 切回 main + merge 分支
 	cmd := exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "checkout", "main")
 	if out, err := cmd.CombinedOutput(); err != nil {

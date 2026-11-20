@@ -24,7 +24,7 @@ type ArchiveEntry struct {
 
 // loadArchiveIndex 读归档索引（index.jsonl——全部条目）
 func loadArchiveIndex() []ArchiveEntry {
-	var entries []ArchiveEntry
+	entries := []ArchiveEntry{} // ★ 初始化成空数组（nil 会序列化成 null，前端按「必须是数组」判 ⇒ 报「响应缺少 entries 字段」）
 	f, err := os.Open(archiveIndex)
 	if err != nil {
 		return entries
