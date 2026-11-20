@@ -212,7 +212,8 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	// 不静默、不 400（HTTP 面还有内部调用与用例）；**强制**落在 CLI 侧：
 	// `zerg task submit` 不给 --step ⇒ 退 2（见 family_task.go）。
 	if len(req.Steps) == 0 {
-		req.Steps = defaultStepsFor(req.ID, req.Description)
+		// 兜底三步不再自带恒真判据；这里没有 acceptance 可继承 ⇒ 判据留空，由产物判定兜住。
+		req.Steps = defaultStepsFor(&Task{ID: req.ID, Description: req.Description})
 	}
 	// 任务性质（GAP-20261107-02）：缺省落「实现」；给了就必须在闭集内（✗ 不静默纠正拼写、
 	// ✗ 不把非法值降级成空——空只代表 0005 之前的老行）。

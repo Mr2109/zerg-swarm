@@ -15,7 +15,7 @@ import (
 func TestDefaultStepsFor(t *testing.T) {
 	const id = "task-1790349128689104000"
 	const desc = "[Q-193] 技能瘦身：references 155 件 → 收口"
-	steps := defaultStepsFor(id, desc)
+	steps := defaultStepsFor(&Task{ID: id, Description: desc})
 
 	if len(steps) != 3 {
 		t.Fatalf("兜底步数 = %d，要 3", len(steps))
@@ -28,11 +28,10 @@ func TestDefaultStepsFor(t *testing.T) {
 		if strings.TrimSpace(s.Do) == "" {
 			t.Errorf("第 %d 步 do 为空（空壳步 ⇒ task steps 显示 do= 空白）", i+1)
 		}
-		if strings.TrimSpace(s.Check) == "" {
-			t.Errorf("第 %d 步 check 为空（没有可照抄的验证命令）", i+1)
-		}
-		if !strings.Contains(s.Check, id) {
-			t.Errorf("第 %d 步 check 不含任务 id：%q", i+1, s.Check)
+		// ★ 政策变更（2026-11-20）：兜底步**不许**再自带「zerg task diff/steps/show」这类
+		// 列举命令（恒真：无改动也 rc=0）。没有 acceptance 时判据就该留空，由产物判定兜住。
+		if strings.TrimSpace(s.Check) != "" && stepCheckVacuous(s.Check) {
+			t.Errorf("第 %d 步 check 是恒真判据：%q", i+1, s.Check)
 		}
 		if s.Kind != wantKinds[i] {
 			t.Errorf("第 %d 步 kind = %q，要 %q", i+1, s.Kind, wantKinds[i])

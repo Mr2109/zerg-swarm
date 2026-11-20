@@ -311,11 +311,22 @@ func (s *TaskStep) normalize(n int) {
 // 为什么单独成函数：原先两处（提交面 handlers.go / 派发面这里）各自手写三段匿名 struct，
 // 且只填 kind/text ⇒ CLI 侧读到 n=0、do 空。现在统一走这里，带 N、do、check 三格，
 // 并有 TestDefaultStepsFor 钉住形状（N 连续、do 非空、check 可照抄）。
-func defaultStepsFor(id, desc string) []TaskStep {
+func defaultStepsFor(task *Task) []TaskStep {
+	// 兜底三步不许带列举类恒真判据（zerg task diff/steps/show 无改动也 rc=0）。
+	// 第 2 步用任务书第一条验收命令；没有就留空，由产物判定兜住。
+	var acc string
+	if task.Acceptance != nil {
+		for _, c := range *task.Acceptance {
+			if strings.TrimSpace(c) != "" {
+				acc = strings.TrimSpace(c)
+				break
+			}
+		}
+	}
 	return []TaskStep{
-		{N: 1, Kind: "do", Do: "完成：" + desc, Check: "zerg task diff " + id, Text: "完成：" + desc},
-		{N: 2, Kind: "check", Do: "验证：按验收判据逐条核对", Check: "zerg task steps " + id, Text: "验证：按验收判据逐条核对"},
-		{N: 3, Kind: "done", Do: "收口：报告 文件:行 + 读数", Check: "zerg task show " + id + " --json done_evidence", Text: "收口：报告 文件:行 + 读数"},
+		{N: 1, Kind: "do", Do: "完成：" + task.Description, Text: "完成：" + task.Description},
+		{N: 2, Kind: "check", Do: "验证：按验收判据逐条核对", Check: acc, Text: "验证：按验收判据逐条核对"},
+		{N: 3, Kind: "done", Do: "收口：报告 文件:行 + 读数", Text: "收口：报告 文件:行 + 读数"},
 	}
 }
 
@@ -3295,7 +3306,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// ★ 2026-11-18：兜底后 len(Steps) 恒非 0，C4a-2 的「没有步」判据必须看**兜底前**。
 	hadSteps := len(task.Steps) > 0
 	if len(task.Steps) == 0 {
-		task.Steps = defaultStepsFor(task.ID, task.Description)
+		task.Steps = defaultStepsFor(task)
 		log.Printf("🧩 scheduler: task %s 无 steps ⇒ 系统补默认三步（复合任务兜底）", task.ID)
 	}
 	normalizeTaskSteps(task)
