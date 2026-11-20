@@ -290,10 +290,28 @@ func cmdGapIdeaDispatch(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %s 的 want/raw 都是空 ⇒ 无从建 task（拒收 · 池行不动）\n", progName, c.CID)
 		return exitBlocked
 	}
+	// ★ 派出去的任务必须能被判据闸接住（缺口：生成的空壳任务无 steps/无真判据，
+	//   派了也没法验收 ⇒ 只能人工补）。判据从建议正文抽反引号命令；抽不到就显式点名待补。
+	acc, accReal := gapIdeaAcceptanceFrom(desc)
+	if !accReal {
+		desc = desc + "【需人工补判据：建议原文未给可执行命令】"
+	}
+	steps := []map[string]any{
+		{"kind": "do", "text": gapIdeaStepText(desc), "do": gapIdeaStepText(desc)},
+	}
+	accList := []string{}
+	if accReal && strings.TrimSpace(acc) != "" {
+		steps = append(steps, map[string]any{"kind": "check", "text": acc, "do": "按判据核验", "check": acc})
+		accList = append(accList, acc)
+	}
+	// 抽不到判据 ⇒ acceptance 留空 + 描述已标「需人工补判据」：
+	// ✗ 不塞占位命令（空判据步会让步循环「看着有判据、实际没验」）。
 	payload := map[string]any{
 		"description":   desc,
 		"slice_id":      slice,
-		"acceptance":    []string{"zerg gap idea sync " + c.CID + " --yes 后池行 status=done 且带 close_evidence"},
+		"acceptance":    accList,
+		"priority":      50,
+		"steps":         steps,
 		"submitter":     "human",
 		"submitter_ref": c.CID,
 	}
@@ -582,4 +600,37 @@ func gapBoolText(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// gapIdeaAcceptanceFrom —— 从建议正文抽一条可执行验收命令。
+//
+// 优先取反引号包着的命令（zerg / go / cd / cargo 开头）；抽不到返回 real=false，
+// 由调用方在描述里标「需人工补判据」——不许给空壳任务还当完成。
+func gapIdeaAcceptanceFrom(desc string) (acc string, real bool) {
+	for i := 0; i < len(desc); i++ {
+		if desc[i] != 96 { // 反引号
+			continue
+		}
+		j := strings.IndexByte(desc[i+1:], 96)
+		if j < 0 {
+			break
+		}
+		cand := strings.TrimSpace(desc[i+1 : i+1+j])
+		for _, pre := range []string{"zerg ", "go ", "cd ", "cargo "} {
+			if strings.HasPrefix(cand, pre) {
+				return cand, true
+			}
+		}
+		i += j
+	}
+	return "", false
+}
+
+// gapIdeaStepText —— 生成的 do 步文本：建议正文压成一行、截断，便于任务面直读。
+func gapIdeaStepText(desc string) string {
+	d := strings.Join(strings.Fields(desc), " ")
+	if r := []rune(d); len(r) > 120 {
+		d = string(r[:120]) + "..."
+	}
+	return "按建议实施：" + d
 }
