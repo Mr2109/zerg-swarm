@@ -100,7 +100,7 @@ func TestGate_AfterToolRound_HintCarriesRealStats(t *testing.T) {
 	if !strings.Contains(h, ForcedAnswerHintSourceMark) {
 		t.Fatalf("已有证据时收尾闸被改坏了（没注入交答案提示）：%q", h)
 	}
-	for _, want := range []string{"本程 2 轮", "工具调用 1 次", "写成功 0 次"} {
+	for _, want := range []string{"本程 2 轮", "往返 1 次（工具调用）", "写成功 0 次", "输出 token", "耗时"} {
 		if !strings.Contains(h, want) {
 			t.Fatalf("收尾提示缺真实统计 %q：%q", want, h)
 		}
@@ -128,7 +128,7 @@ func TestGate_AfterWrite_StatsCountWrite(t *testing.T) {
 		t.Fatalf("应 3 发（写入→打算→结论），实得 %d", len(*calls))
 	}
 	h := hintsIn((*seen)[2])
-	for _, want := range []string{"工具调用 1 次", "写成功 1 次"} {
+	for _, want := range []string{"往返 1 次（工具调用）", "写成功 1 次"} {
 		if !strings.Contains(h, want) {
 			t.Fatalf("写成功没被如实统计（%q）：%q", want, h)
 		}

@@ -377,6 +377,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	emptyShellNudged := false
 	// writesOK —— 本程**成功**的写类工具累计次数（无进展判据与收尾统计同一口径）。
 	writesOK := 0
+	// ★ 建议-08：本程输出 token 累计 + 起始时刻（收尾统计用；上游不给 token 就恒 0）
+	tokensOut := 0
 	// C-2（2026-10-29）：**被闸下的稿**不再寄存在这里等尾巴补回（旧 planFallback）。
 	// 现在草稿一直留在 res.Content 里，下面两个事实位只记「它成没成稿 / 是不是被截断」。
 	// draftPending —— res.Content 目前是「被 forced_answer 判为打算」的草稿（未成稿）；
@@ -469,6 +471,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			noToolsNext = false // 只禁这一发
 		}
 		result, err := d.callInfer(roundCtx, model, sysPrompt, reqMsgs, sink, toolsForRound)
+		// 建议-08：累计本程输出 token（上游不给就是 0，✗ 不编造）
+		if err == nil && result != nil {
+			// 内核只留 Total/Prompt 两格 ⇒ 输出 = 总量 − 提示量（上游不给就跳过，✗ 不编造）
+			if out := int(result.TotalTokens) - result.PromptTokens; out > 0 {
+				tokensOut += out
+			}
+		}
 		roundCtxErr := roundCtx.Err() // ★ 必须在 cancel() 之前取证：只有它 == DeadlineExceeded 才是「本层轮超时」
 		cancel()
 		if err != nil && isTimeout(err) {
@@ -699,7 +708,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				res.ExitKind = "natural"
 				if gateFired {
 					// GAP-20261105-01：交付正文后缀内核真实统计 ⇒「系统不让我干」这类自述无法成立。
-					res.Content = appendGateStats(res.Content, runEvidence(lastRoundSeen, startRound, len(res.Traces), writesOK), res.ExitKind, fmt.Sprintf("round %d", round))
+					res.Content = appendGateStats(res.Content, runEvidence(lastRoundSeen, startRound, len(res.Traces), writesOK, tokensOut, int(time.Since(loopStart).Seconds())), res.ExitKind, fmt.Sprintf("round %d", round))
 				}
 				return res
 			}
@@ -707,7 +716,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				// ★ GAP-20261105-01：**先看本程证据**。一次工具都没执行过 ⇒ 不许喊「不要再调工具」
 				//   （喊了模型手里零事实，只能交白卷再把白卷解释成「系统不让我干」）。
 				//   只改这一格：已有证据时下面的闸逐字照旧。
-				ev := runEvidence(round, startRound, len(res.Traces), writesOK)
+				ev := runEvidence(round, startRound, len(res.Traces), writesOK, tokensOut, int(time.Since(loopStart).Seconds()))
 				// 只在**真的给了工具**时才要工具（工具面为空 ⇒ 要工具就是死路，退回原闸）。
 				if ev.ZeroTools() && !toolsNudged && len(d.Tools) > 0 {
 					toolsNudged = true

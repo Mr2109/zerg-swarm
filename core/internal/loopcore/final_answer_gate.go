@@ -199,6 +199,11 @@ type EvidenceStats struct {
 	Rounds    int // 本程已经跑过的轮数
 	ToolCalls int // 本程执行过的工具调用条数（= len(Traces)，含失败/被拒的调用）
 	WriteOK   int // 本程**成功**的写类工具次数（口径见 behaviorobs.IsWriteTool）
+	// ★ 建议-08：把「往返」与「生成成本」拆开量化 —— 混成一条数字说不清钱花在哪。
+	//   TokensOut = 各轮 output_tokens 累计（上游不给就恒 0，✗ 不编造）
+	//   ElapsedSec = 本程墙钟（秒）
+	TokensOut  int
+	ElapsedSec int
 }
 
 // ZeroTools — 本程一次工具都没执行过（「未取证」的充分条件）。
@@ -206,17 +211,18 @@ func (e EvidenceStats) ZeroTools() bool { return e.ToolCalls == 0 }
 
 // Note — 人面一句统计（逐字固定，单测钉着）。
 func (e EvidenceStats) Note() string {
-	return fmt.Sprintf("（内核统计：本程 %d 轮 / 工具调用 %d 次 / 写成功 %d 次 —— 此数为内核实测，非模型自述；"+
-		"「系统不让我调工具」这类说法一律以此数为准。）", e.Rounds, e.ToolCalls, e.WriteOK)
+	return fmt.Sprintf("（内核统计：本程 %d 轮 / 往返 %d 次（工具调用）/ 写成功 %d 次 / 输出 token %d / 耗时 %ds —— "+
+		"此数为内核实测，非模型自述；「系统不让我调工具」这类说法一律以此数为准。）",
+		e.Rounds, e.ToolCalls, e.WriteOK, e.TokensOut, e.ElapsedSec)
 }
 
 // runEvidence — 轮次循环里的取数口（唯一算法，避免两处各算一套）。
-func runEvidence(round, startRound, toolCalls, writeOK int) EvidenceStats {
+func runEvidence(round, startRound, toolCalls, writeOK, tokensOut, elapsedSec int) EvidenceStats {
 	r := round - startRound + 1
 	if r < 0 {
 		r = 0
 	}
-	return EvidenceStats{Rounds: r, ToolCalls: toolCalls, WriteOK: writeOK}
+	return EvidenceStats{Rounds: r, ToolCalls: toolCalls, WriteOK: writeOK, TokensOut: tokensOut, ElapsedSec: elapsedSec}
 }
 
 // ToolsRequiredMark — 「必须调工具」那一发的来源标注（与 ForcedAnswerHintSourceMark 不同：
