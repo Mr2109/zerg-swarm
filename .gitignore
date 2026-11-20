@@ -140,3 +140,5 @@ core/internal/agent/skills/.archive/
 core/_tmp_queued.tsv
 core/_tmp_queued_list.tsv
 scripts/gates/judge-run-ledger.jsonl
+# 工作树内自描述元数据（不落库：它描述的是本地树状态）
+.zerg-tree.json

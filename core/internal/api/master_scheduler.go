@@ -878,6 +878,12 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 	for len(s.queue) > 0 && len(s.running) < s.maxConcurrent {
 		task, reason := s.prioPickLocked(now)
 		if task == nil {
+			// ★ 缺口（2026-11-20 实测）：挑不动时原来直接 break、零日志 ⇒
+			//   「队列满、槽位空、任务不动」在日志里完全无声。回一声，点名原因。
+			if reason != "" {
+				log.Printf("⏸️ scheduler: 本轮挑不出任务（%s）· 队列 %d · 在跑 %d/%d",
+					reason, len(s.queue), len(s.running), s.maxConcurrent)
+			}
 			break
 		}
 		popped++
@@ -1191,13 +1197,17 @@ func (s *MasterScheduler) runTask(task *Task) {
 				_ = exec.Command("git", "-c", "core.quotepath=false", "branch", "-D", branch).Run()
 				wt2, err2 := createWorktree(repoDir, branch)
 				if err2 != nil {
+					_ = recordTreeBuild(filepath.Join(repoDir, "zerg-wt", branch), task.ID, branch, task.ScopePaths, false)
 					log.Printf("⚠️ scheduler: task %s worktree retry failed (continuing in original dir): %v", task.ID, err2)
 				} else {
 					worktreeDir = wt2
+					// ★ 片3 自评抓到的真 bug：重试成功分支原来没埋 ready ⇒ 这棵树永远停在 pending。
+					_ = recordTreeBuild(wt2, task.ID, branch, task.ScopePaths, true)
 					log.Printf("🌿 scheduler: task %s worktree retry succeeded: %s", task.ID, wt2)
 				}
 			} else {
 				worktreeDir = wt
+				_ = recordTreeBuild(worktreeDir, task.ID, branch, task.ScopePaths, true)
 				log.Printf("🌿 scheduler: task %s worktree created: %s", task.ID, wt)
 			}
 		} else {
@@ -3387,6 +3397,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 						branch := worktreeBranchFor(task.ID)
 						if wt, werr := createWorktree(repo, branch); werr != nil {
 							log.Printf("❌ scheduler: task %s 建树失败（不回落主干、不删分支）: %v", task.ID, werr)
+							_ = recordTreeBuild(repo, task.ID, branch, task.ScopePaths, false)
 						} else {
 							task.WorktreePath = wt
 							SetChatSessionWorkdir(task.SessionID, wt)
