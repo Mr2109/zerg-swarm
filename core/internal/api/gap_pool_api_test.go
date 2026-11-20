@@ -188,3 +188,25 @@ func gapItoa(n int) string {
 	}
 	return digits
 }
+
+// TestGapPoolHandlerEmptyFile —— 池件存在但空：total=0 / missing=false / lines 空。
+// 与缺件分支的区别只在 missing 一格（空件是「有池子、没内容」，不是「没池子」）。
+func TestGapPoolHandlerEmptyFile(t *testing.T) {
+	writeGapPoolFile(t, "zerg-cli-gap-candidates.jsonl", nil) // 空件
+	h := gapPoolFixture(t)
+
+	code, body := doGapPool(t, h, http.MethodGet, "/api/gap-pools/gap-candidates", "")
+	if code != http.StatusOK {
+		t.Fatalf("空池件应 200，实际 %d", code)
+	}
+	if got := body["total"].(float64); got != 0 {
+		t.Fatalf("total 应为 0，实际 %v", got)
+	}
+	if got := body["missing"].(bool); got != false {
+		t.Fatalf("空件 missing 应为 false（池子在、只是没内容），实际 %v", got)
+	}
+	lines, _ := body["lines"].([]interface{})
+	if len(lines) != 0 {
+		t.Fatalf("空件 lines 应空，实际 %d 行", len(lines))
+	}
+}
