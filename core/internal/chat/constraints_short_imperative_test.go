@@ -24,4 +24,3 @@ func TestConstraintShortImperative(t *testing.T) {
 		}
 	}
 }
-

@@ -238,13 +238,13 @@ type zergCmdFamily struct {
 // 序：见 zergCmdFamilyLess；改表照它找位（渲染时不再排序）。
 // ★ 2026-11-09：按 `zerg help --json family,actions` 现读整表重生成（70 族）。
 //
-//	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）。
+//	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）· task 22→25（task review / tree ls / tree gc）。
 var zergCmdFamilies = []zergCmdFamily{
 	{"gap", 40},
+	{"task", 25},
 	{"chat", 24},
 	{"agent", 22},
 	{"gate", 22},
-	{"task", 22},
 	{"egg", 20},
 	{"model", 14},
 	{"cocoon", 13},
