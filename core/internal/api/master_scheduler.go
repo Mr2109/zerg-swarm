@@ -143,6 +143,8 @@ type Task struct {
 
 	// Notes —— 任务级经验（失败/教训，一条一条）；派发时拼进任务书，供后续轮次参考
 	Notes []string `json:"notes,omitempty"`
+	// UserTerminated —— 用户显式终止（✗ 别归队：那不是主控重启掐断，是人不让跑了）
+	UserTerminated bool `json:"user_terminated,omitempty"`
 	// ScopePaths —— 允许改哪些路径（任务可改范围声明）。
 	// nil = 没写（与「给了空数组」是两件事）；[]string 解码天然分两态：
 	// 键缺省 ⇒ nil，`"scope_paths":[]` ⇒ 非空切片 ⇒ 读数面不合并。
@@ -1573,6 +1575,12 @@ func repoRootForWorktree(wtDir string) (string, error) {
 //   - scope_paths 为 nil ⇒ 不建树（只读类任务，行为与今日一致）。
 //   - scope_paths = []（显式空）⇒ 不建树（同 nil，二者都「没声明可改范围」）。
 //
+// taskChatCancel —— 任务执行体的取消句柄。
+//
+// 90 号病灶：terminate 只改任务账（status failed + 出 running），**没有给正在跑的那一轮推理发任何中止信号**
+// ⇒ 实测 19:52 terminate，19:57 该会话还在出第 70 条消息（继续吃引擎、继续写盘）。
+var taskChatCancel sync.Map
+
 // failOnWorktreeBuildLocked —— 建树失败的唯一出口（D9/D16 · Mr2109 定）。
 //
 // 纪律：**不删分支、不重建、不回落主干**——旧逻辑「强删同名分支重试一次」实测真触发过
@@ -1750,6 +1758,7 @@ func (s *MasterScheduler) TerminateTask(taskID string) error {
 	}
 	t.applyStatus(StatusFailed, time.Now())
 	t.FailReason = "用户手动终止（右键）"
+	t.UserTerminated = true // ★ 90：别让执行体的收口把它当「重启掐断」再塞回队列
 	// v2.5.6 修复（2026-08-28 实证）: 终止后必须删除 running + 派发下一个——
 	// 之前只标 failed 不删 running → 调度器认为并发满 → 排队任务永不派发（任务队列卡死）
 	delete(s.running, taskID)
@@ -1759,6 +1768,13 @@ func (s *MasterScheduler) TerminateTask(taskID string) error {
 	}
 	s.dispatchLocked()
 	s.mu.Unlock()
+	// ★ 90：先中止执行体（对话路是本进程里的 goroutine，没有子进程可杀）
+	if c, ok := taskChatCancel.Load(taskID); ok {
+		if cf, ok2 := c.(context.CancelFunc); ok2 {
+			cf()
+			log.Printf("🛑 scheduler: task %s 已中止执行体（context cancel）", taskID)
+		}
+	}
 	// 杀 CA 进程（SIGKILL——强制终止——2026-08-22 Mr2109）
 	s.killTaskProcess(taskID)
 	log.Printf("🛑 task %s stopped by user\n", taskID)
@@ -3129,7 +3145,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	s.releaseChatMachine(task.ID)
 	// ★ 2026-11-19（Mr2109 定：重启后它归队）：进程被掐断（重启/关机/kill）不是任务的错。
 	// 判据是**本进程是否还在服役**这一事实，不是模型行为 ⇒ 直接放回队列，Attempt 不加、不判死。
-	if task.InterruptedByShutdown {
+	if task.InterruptedByShutdown && !task.UserTerminated {
 		delete(s.running, task.ID)
 		task.InterruptedByShutdown = false
 		task.applyStatus(StatusQueued, time.Now())
@@ -3591,6 +3607,9 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// A 方案：上层 ctx 必须 ≥ 内核墙钟（1800s），否则 120s 就把整轮砍了。
 	ctx, cancel := context.WithTimeout(context.Background(), 1860*time.Second)
 	defer cancel()
+	// ★ 90：登记可取消句柄 —— TerminateTask 据此**真的**掐断这一轮（不只是改账）
+	taskChatCancel.Store(task.ID, cancel)
+	defer taskChatCancel.Delete(task.ID)
 	if run := s.chatRunner; run != nil {
 		log.Printf("▶️ scheduler: chatTask start %s sid=%s model=%q promptLen=%d", task.ID, task.SessionID, task.Model, len(prompt))
 		s.mu.Unlock()
@@ -3644,8 +3663,12 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		locked = true
 		// ★ 主控正在退出（ctx 被 cancel）⇒ 本轮不是任务的错，标记归队（见 settleChatStatusLocked）。
 		if ctx.Err() != nil {
-			task.InterruptedByShutdown = true
-			log.Printf("♻️ scheduler: task %s 因主控退出被掐断 ⇒ 本轮归队", task.ID)
+			if task.UserTerminated {
+				log.Printf("🛑 scheduler: task %s 执行体已被用户终止（不归队）", task.ID)
+			} else {
+				task.InterruptedByShutdown = true
+				log.Printf("♻️ scheduler: task %s 因主控退出被掐断 ⇒ 本轮归队", task.ID)
+			}
 		}
 		if rerr != nil {
 			log.Printf("⚠️ scheduler: task %s chat runner error: %v", task.ID, rerr)
