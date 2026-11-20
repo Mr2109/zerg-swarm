@@ -173,7 +173,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		// ★ G16（2026-11-20 Mr2109 拍板）：改码步的产物 = 仓库里真有改动（两态快照）。
 		// 动手前先记下仓内改动集，动手后再取一次比对 —— 模型写段正文不算交付。
 		var beforeDirty map[string]string
-		if !stepIsDocStep(st.Do) {
+		if !stepIsDocStepFor(*st) {
 			beforeDirty, _ = repoDirtySet(stepRepoRoot())
 		}
 		stepStart := time.Now()
@@ -244,7 +244,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			_ = cerr
 		}
 		if sha == "" {
-			if !codeOK && !stepIsDocStep(st.Do) {
+			if !codeOK && !stepIsDocStepFor(*st) {
 				task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步是改码步但仓库无改动 ⇒ 无产物")
 				log.Printf("🚫 scheduler: task %s 第 %d 步改码步仓库无改动 ⇒ 判无产物", task.ID, st.N)
 			}

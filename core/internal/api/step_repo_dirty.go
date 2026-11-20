@@ -65,12 +65,20 @@ func repoDirtySet(root string) (map[string]string, error) {
 // stepIsDocStep 文档步：交付物是 md/报告，不是代码改动。
 func stepIsDocStep(do string) bool {
 	d := strings.ToLower(do)
-	for _, k := range []string{"报告", "文档", "调研", "说明", "readme", ".md"} {
+	for _, k := range []string{"报告", "文档", "调研", "说明", "readme", ".md", "核对", "验收", "审查"} {
 		if strings.Contains(d, k) {
 			return true
 		}
 	}
 	return false
+}
+
+// stepIsDocStepFor 文档步：本步交付物是 md/报告，不是代码改动（按 TaskStep.Doc 与 OutputKind 判定）。
+func stepIsDocStepFor(st TaskStep) bool {
+	if st.Doc || strings.EqualFold(st.OutputKind, "doc") {
+		return true
+	}
+	return stepIsDocStep(st.Do)
 }
 
 // stepCodeArtifactOK 改码步是否真有产物：仓库改动集相对步开始前有新增或内容变化。

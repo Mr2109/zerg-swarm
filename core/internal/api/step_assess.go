@@ -25,16 +25,18 @@ import (
 
 // StepPlan —— 评估回合的判定结果。
 type StepPlan struct {
-	Kind    string     `json:"kind"`    // simple | composite
-	Inherit bool       `json:"inherit"` // true = 沿用任务现有步（已带判据，不必重拆）
-	Why     string     `json:"why"`
-	Steps   []PlanStep `json:"steps"`
+	Kind       string     `json:"kind"`    // simple | composite
+	Inherit    bool       `json:"inherit"` // true = 沿用任务现有步（已带判据，不必重拆）
+	Why        string     `json:"why"`
+	Steps      []PlanStep `json:"steps"`
+	OutputKind string     `json:"output_kind,omitempty"` // 沿用任务性质：code / doc（空 = 未声明，按 do 文本兜底）
 }
 
 // PlanStep —— 拆出来的一步。
 type PlanStep struct {
-	Do    string `json:"do"`
-	Check string `json:"check"`
+	Do         string `json:"do"`
+	Check      string `json:"check"`
+	OutputKind string `json:"output_kind,omitempty"` // 性质：code / doc（空 = 未声明，按 do 文本兜底）
 }
 
 // assessmentPrompt —— 评估回合的提示词（只给判定所需信息，不给答案）。
@@ -198,6 +200,7 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 		}
 		steps = append(steps, TaskStep{
 			N: i + 1, Kind: "do", Do: ps.Do, Check: ck, Text: ps.Do,
+			OutputKind: ps.OutputKind, Doc: strings.EqualFold(ps.OutputKind, "doc"),
 		})
 	}
 	task.Steps = steps

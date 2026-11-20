@@ -11,7 +11,7 @@ type judgePattern struct {
 
 // judgePatterns 判据模式库。每条都能在 30 秒内复现，不许写"大概/应该"。
 var judgePatterns = []judgePattern{
-	{ID: "vacuous-list", Match: "git diff/status/log、ls、zerg show/ls/steps 且无断言", Action: "reject", Since: "2026-11-19", Evidence: "git diff 无改动也 rc=0 ⇒ 空过判 done"},
+	{ID: "vacuous-list", Match: "git diff/status/log、ls、zerg show/ls/steps、zerg task diff/ls/show/steps 且无断言", Action: "reject", Since: "2026-11-19", Evidence: "git diff 无改动也 rc=0 ⇒ 空过判 done"},
 	{ID: "bad-target-tmp", Match: "断言目标在 /tmp 或仓外", Action: "reject", Since: "2026-11-19", Evidence: "临时目录被清理后判据变噪声"},
 	{ID: "test-not-run", Match: "go test -run 但无 -v 与 grep", Action: "reject", Since: "2026-11-19", Evidence: "用例不存在时 go test 输出 [no tests to run] 且 rc=0"},
 	{ID: "broad-suite", Match: "go test ./... 或裸 cargo test", Action: "reference", Since: "2026-11-20", Evidence: "全仓测试慢且不定位 ⇒ 只作参考，不计绿"},
@@ -27,4 +27,3 @@ func JudgePatternByID(id string) (judgePattern, bool) {
 	}
 	return judgePattern{}, false
 }
-

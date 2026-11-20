@@ -79,7 +79,9 @@ func stepCheckVacuous(cmd string) bool {
 		}
 	}
 	if strings.HasPrefix(c, "zerg ") && (strings.Contains(c, " show") ||
-		strings.Contains(c, " ls") || strings.Contains(c, " steps") || strings.Contains(c, " status")) {
+		strings.Contains(c, " ls") || strings.Contains(c, " steps") || strings.Contains(c, " status") ||
+		strings.Contains(c, " task diff") || strings.Contains(c, " task ls") ||
+		strings.Contains(c, " task show") || strings.Contains(c, " task steps")) {
 		return true
 	}
 	return false

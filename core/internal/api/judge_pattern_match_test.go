@@ -5,10 +5,11 @@ import "testing"
 // TestJudgePatternViolation —— 每条规则都有命中样本，且 id 必须是注册表里的。
 func TestJudgePatternViolation(t *testing.T) {
 	cases := map[string]string{
-		"git diff -- core/x.go":                                   "vacuous-list",
-		"test -s /tmp/x.json":                                     "bad-target-tmp",
-		"cd core && go test ./internal/api -run TestFoo -count=1":  "test-not-run",
-		"go build ./...":                                          "proxy-metric",
+		"git diff -- core/x.go": "vacuous-list",
+		"test -s /tmp/x.json":   "bad-target-tmp",
+		"cd core && go test ./internal/api -run TestFoo -count=1": "test-not-run",
+		"go build ./...": "proxy-metric",
+		"zerg task diff task-1795142084954726000": "vacuous-list",
 	}
 	for cmd, want := range cases {
 		got, hit := JudgePatternViolation(cmd)
@@ -28,4 +29,3 @@ func TestJudgePatternViolation(t *testing.T) {
 		t.Fatalf("带 -v|grep 的判据不该命中，得到 %s", id)
 	}
 }
-

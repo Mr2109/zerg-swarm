@@ -270,6 +270,10 @@ type TaskStep struct {
 	// Depth —— 细分层级（0=原始步，1=子步，2=孙步；上限 refineMaxDepth）
 	Depth       int    `json:"depth,omitempty"`
 	ArtifactSHA string `json:"artifact_sha,omitempty"` // 本步产物哈希（D3 基线）
+	// Doc 本步交付物是文档/md（不看 git diff）；由 StepPlan.output_kind 继承而来。
+	Doc bool `json:"doc,omitempty"`
+	// OutputKind 原样保存任务书/评估回合给的性质：code / doc。空 = 未声明，按 do 文本兜底。
+	OutputKind string `json:"output_kind,omitempty"`
 }
 
 // Label —— 取人读的那一句（新件看 do，老件回落 text）。
@@ -435,6 +439,9 @@ func NewMasterScheduler(agentCmd string, maxConcurrent int, store ...StoreReader
 		agentCmd:      agentCmd,
 		picker:        prioqueue.New(prioqueue.DefaultConfig()),
 		sticky:        prioqueue.Sticky{},
+		// ★ 判据账必须装配，否则 ZERG_JUDGE=on 时闸块整段被跳过（nil ⇒ 不阻断），
+		// 灰度就会「看着开着、实际一条判决都不写」—— 实测 2026-11-20 首轮灰度即此。
+		JudgeLedger: newJudgeLedger(""),
 	}
 	if len(store) > 0 {
 		s.store = store[0]
