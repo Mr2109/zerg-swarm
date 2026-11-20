@@ -42,7 +42,11 @@ func GetChatSessionWorkdir(sessionID string) string {
 
 // chatWorktreeBranchFor —— 会话 → 工作树分支名（chat-<会话号>，下划线换连字符）。
 func chatWorktreeBranchFor(sid string) string {
-	return "chat-" + strings.ReplaceAll(sid, "_", "-")
+	b := strings.ReplaceAll(sid, "_", "-")
+	if strings.HasPrefix(b, "chat-") { // 会话号本身已带 chat_ ⇒ ✗ 别再加一层（实测出过 chat-chat-…）
+		return b
+	}
+	return "chat-" + b
 }
 
 // isChatWriteTool —— 是否**写盘**工具（fs_read 不算）。

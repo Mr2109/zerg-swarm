@@ -1692,6 +1692,12 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		Hooks:   progHooks,
 		CWD:     loopcore.RepoRoot(), // 产出引用的文件解析根（`文件:行` 腿，见 claims_numbers.go）
 		Exec: func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+			// ★ 片7：写盘前按其会话补工作树（这条流式闭包原来也不建树）
+			if isChatWriteTool(name) && !ec.ReadOnly && GetChatSessionWorkdir(id) == "" {
+				if wt := ensureChatWorktree(id); wt != "" {
+					ec.WorkDir = wt
+				}
+			}
 			// GAP-20261026-02：工具期让位既有 tool_ping（3s 一次）——hb 在此期间不发，不抢同一条通道。
 			prog.setPhase("tool")
 			defer prog.setPhase("between")
@@ -2523,7 +2529,19 @@ func historyMsg(m *chat.Message) map[string]any {
 // RunTurnCore 里原本内联这段闭包；抽成函数只为让「对话面」与「任务面」共用同一份实现，
 // 避免日后一边改、一边漏（当前调度器经 chatRunner 也走 RunTurnCore，因此本来就带工具面）。
 func chatKernelToolExec(ctx context.Context, name string, targs map[string]any) (string, string, error) {
-	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
+	// ★ 片7 补漏：内核入口原来硬写全局 ChatToolsWorkDir —— 会话登记的工作树（以及懒建树）在这儿被绕开，
+	// 于是「对话改的仍是主干」。现在：会话有登记 ⇒ 用它；没有且这次是写盘工具 ⇒ 懒建树。
+	wd := chat.ChatToolsWorkDir
+	if sid, _ := targs["_session_id"].(string); sid != "" {
+		if w := GetChatSessionWorkdir(sid); w != "" {
+			wd = w
+		} else if isChatWriteTool(name) {
+			if wt := ensureChatWorktree(sid); wt != "" {
+				wd = wt
+			}
+		}
+	}
+	ec := agent.NewExecContext(wd)
 	tc := agent.ToolCall{ID: "kernel", Name: name, Args: targs}
 	start := time.Now()
 	res := ec.ExecuteTool(ctx, name, tc.Args, nil)
@@ -2626,7 +2644,18 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 		// U1（2026-11-16）：执行器必须有工具面 —— 否则模型写不出报告，
 		// 每条任务都被验收判「假完成（报告文件不存在）」。
 		Tools: chat.BuildToolsParam(),
-		Exec:  taskKernelToolExec,
+		// ★ 片7 补漏②：RunTurnCore 的执行口原来**不告诉工具「这是哪个会话」**，
+		// 于是 chatKernelToolExec 拿不到会话 ⇒ 树永远绕不过去（任务面同样受害）。
+		// 这里把 sessionID 注入 targs（与 chat_handlers 另两处同口径）。
+		Exec: func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+			if targs == nil {
+				targs = map[string]any{}
+			}
+			if _, ok := targs["_session_id"]; !ok {
+				targs["_session_id"] = sessionID
+			}
+			return taskKernelToolExec(ctx, name, targs)
+		},
 	})
 
 	delivered := kres.DeliveryVerdict == "delivered"
