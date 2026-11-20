@@ -263,6 +263,18 @@ func taskSubmitBody(inv *invocation) (string, error) {
 	if len(inv.dependsOn) > 0 {
 		body["depends_on"] = inv.dependsOn
 	}
+	// --paths <a,b>（可重复）⇒ scope_paths；显式空数组与「没给」是两件事。
+	if inv.hasFlag("--paths") {
+		paths := []string{}
+		for _, v := range inv.scopePaths {
+			for _, one := range strings.Split(v, ",") {
+				if x := strings.TrimSpace(one); x != "" {
+					paths = append(paths, x)
+				}
+			}
+		}
+		body["scope_paths"] = paths
+	}
 	if inv.acceptanceDeclared {
 		body["acceptance"] = inv.acceptance // 显式空数组也发（与「没写」是两件事）
 	}

@@ -1512,6 +1512,7 @@ type invocation struct {
 	sliceID            string
 	session            string
 	dependsOn          []string
+	scopePaths         []string
 	acceptance         []string
 	acceptanceDeclared bool
 	// steps —— 复合任务步清单（`--step` 可重复 · 形如 do:/check:/done: 前缀，语义在命令里判）
@@ -2500,7 +2501,7 @@ func valueFlagName(a string) string {
 	// 名册面旗标（波① `T1a` · `Q-099`：`model add` 往 `gateway/fleet.yaml` 写一条）。
 	// 与上面几排同一口径：值照收，语义在各自命令里判（`model add` 逐个校验）。
 	switch a {
-	case "--host", "--on-missing", "--backend", "--ctx", "--match", "--mem-gb", "--size-bytes", "--arch", "--mmproj", "--added", "--cmd":
+	case "--host", "--on-missing", "--backend", "--ctx", "--match", "--paths", "--mem-gb", "--size-bytes", "--arch", "--mmproj", "--added", "--cmd":
 		return a
 	}
 	// ★ 本单（缺失项 `GAP-20260927-172` 之正解 · E1 `fleet render`）：`--roster <名册件>` —— 真源名册
@@ -2834,6 +2835,8 @@ func (inv *invocation) setValueFlag(name, val string) {
 		inv.kvSet("--session", val)
 	case "--depends-on":
 		inv.dependsOn = append(inv.dependsOn, val)
+	case "--paths":
+		inv.scopePaths = append(inv.scopePaths, val)
 	case "--acceptance":
 		inv.acceptanceDeclared = true
 		if val != "" {

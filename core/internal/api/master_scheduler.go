@@ -142,7 +142,11 @@ type Task struct {
 	Attempt int `json:"attempt,omitempty"`
 
 	// Notes —— 任务级经验（失败/教训，一条一条）；派发时拼进任务书，供后续轮次参考
-	Notes []string `json:"notes,omitempty"`
+		Notes []string `json:"notes,omitempty"`
+		// ScopePaths —— 允许改哪些路径（任务可改范围声明）。
+		// nil = 没写（与「给了空数组」是两件事）；[]string 解码天然分两态：
+		// 键缺省 ⇒ nil，`"scope_paths":[]` ⇒ 非空切片 ⇒ 读数面不合并。
+		ScopePaths []string `json:"scope_paths"`
 
 	// ============ 正交标记面（2026-10-03 GAP-20261003-04 刀1 · T-06 · 设计 §O-9/§11.1）============
 	// 「态」与「结案标记」两层: 四条同生同灭——非空即已结案 · 清空即重开 · 覆盖式（非 write-once）。

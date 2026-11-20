@@ -165,10 +165,15 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// B 项③ 片（单子）最小 schema: slice_id / depends_on / owner / acceptance。
 		// **只在声明了片字段时**才过挂板校验（未声明 ⇒ 与改动前逐字节等价——现有任务零回归）。
 		SliceInput
-		ID          string `json:"id"`
-		Description string `json:"description"`
-		Type        string `json:"type"`     // internal/external
-		Priority    int    `json:"priority"` // 优先级（默认 internal）
+		// ScopePaths —— 允许改哪些路径（任务可改范围声明）。
+		// ★ 与 `SliceInput`（片 schema）正交：这是任务级字段，放在 anon 结构顶层。
+		//   用 *[]string 而非 []string：键缺省 ⇒ nil（「没给」）；
+		//   `"scope_paths":[]` ⇒ 非空切片（「给了空数组」）—— 两件事不合并，透传给 Task。
+		ScopePaths  *[]string `json:"scope_paths,omitempty"`
+		ID          string    `json:"id"`
+		Description string    `json:"description"`
+		Type        string    `json:"type"`     // internal/external
+		Priority    int       `json:"priority"` // 优先级（默认 internal）
 		// 任务性质（GAP-20261107-02）：闭集 实现/核查/负控/文档/废弃（真源 zdb.TaskKinds）。
 		// ★ CLI 侧 `--kind` 从 GAP-20261107-02 起就在发这个键；此前本结构没有该字段，
 		//   JSON 解码直接丢掉 ⇒ 库里 kind 恒空、人面恒印「未标」（实测 2026-11-08）。
@@ -281,12 +286,14 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		ParentMessageID: req.ParentMessageID,
 		Submitter:       submitter,    // GAP-20261029-17：是谁提交的（nil 只可能出现在旧件里）
 		SubmitterRef:    submitterRef, // 具体引用（chat 会话 id / agent id）
-		EggMaxS:         req.EggMaxS,  // GAP-20260926-201：透传（✗ 不丢）
-		Class:           taskClass,    // P1 优先权（空 = cocoon，由队列侧兜）
-		CocoonID:        req.CocoonID, // 设备粘性键（空 = 不是茧发的任务）
-		Steps:           req.Steps,
-		SessionID:       req.SessionID,
-		CreatedAt:       time.Now(),
+		// ScopePaths —— 允许改哪些路径（透传）。nil=没给、[]=给了空数组，两件事不合并。
+		ScopePaths: derefStrings(req.ScopePaths),
+		EggMaxS:    req.EggMaxS,  // GAP-20260926-201：透传（✗ 不丢）
+		Class:      taskClass,    // P1 优先权（空 = cocoon，由队列侧兜）
+		CocoonID:   req.CocoonID, // 设备粘性键（空 = 不是茧发的任务）
+		Steps:      req.Steps,
+		SessionID:  req.SessionID,
+		CreatedAt:  time.Now(),
 	}
 	// B 项③ 片（单子）: 片字段落进任务（未声明片字段 ⇒ 全是零值，等价于没这一行）
 	req.SliceInput.ApplyTo(task)
@@ -2009,4 +2016,12 @@ func (h *Handlers) TaskReserveHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprintf(w, `{"error":"task_not_found","task_id":%q}`, taskID)
 	}
+}
+
+// derefStrings 把「可空切片指针」还原成值：nil ⇒ nil（= 没给），非 nil ⇒ 原值（含空数组）。
+func derefStrings(p *[]string) []string {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
