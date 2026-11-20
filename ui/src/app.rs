@@ -783,14 +783,8 @@ impl ZergApp {
         let id = t.id.as_deref().unwrap_or("?");
         let desc = t.description.as_deref().unwrap_or("?");
         let status = t.status.as_deref().unwrap_or("?");
-        let color = match status {
-            "running" => egui::Color32::from_rgb(80, 180, 255),
-            "queued" => egui::Color32::from_rgb(240, 200, 80),
-            "waiting_retry" => egui::Color32::from_rgb(255, 170, 60), // APP-A03: 等待重试(环境故障挂起)
-            "done" => egui::Color32::from_rgb(80, 200, 120),
-            "failed" => egui::Color32::from_rgb(220, 80, 80),
-            _ => egui::Color32::GRAY,
-        };
+        // 状态 → 图标+颜色（单一真源 task_status_visual；✗ 别再各处各写一份 match）
+        let (status_icon, color) = task_status_visual(status);
         // 短 ID（末 6 位）
         let sid = short_id(id);
         // 复查任务标识（ref_task_id 非空 = 复查任务——前缀 🔍）
@@ -825,7 +819,10 @@ impl ZergApp {
         } else {
             color
         };
-        let text = format!("{} | {} | {} | {}", sid_display, desc_short, dur, ok);
+        let text = format!(
+            "{} {} | {} | {} | {}",
+            status_icon, sid_display, desc_short, dur, ok
+        );
         let selected = self
             .selected_task
             .as_ref()
@@ -3213,6 +3210,23 @@ fn lock_recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// APP-A16（2026-09-10 审计）: 按「字符」取尾 6 个——原来 `&id[id.len() - 6..]` 是字节下标，
 /// 后端若返回含中文/多字节的 id 就会切在字符中间 panic（'byte index is not a char boundary'）
 /// → 整个 UI 退出。本文件 429 行的 AI 截断早就做了 is_char_boundary 保护，此处统一。
+/// 任务状态 → (图标, 颜色)——**单一真源**。
+/// 原来只有五态有颜色，cancelled/paused/manual_review 全落灰色 ⇒ 队列里一片灰。
+/// 现在：paused=橙（要人管）· manual_review=紫（等人审）· cancelled=灰（已作废）。
+fn task_status_visual(status: &str) -> (&'static str, egui::Color32) {
+    match status {
+        "running" => ("🔄", egui::Color32::from_rgb(80, 180, 255)),
+        "queued" => ("⏳", egui::Color32::from_rgb(240, 200, 80)),
+        "waiting_retry" => ("🔁", egui::Color32::from_rgb(255, 170, 60)),
+        "paused" => ("⏸", egui::Color32::from_rgb(255, 170, 60)),
+        "manual_review" => ("👁", egui::Color32::from_rgb(175, 140, 245)),
+        "done" => ("✅", egui::Color32::from_rgb(80, 200, 120)),
+        "failed" => ("❌", egui::Color32::from_rgb(220, 80, 80)),
+        "cancelled" => ("🚫", egui::Color32::from_rgb(140, 140, 140)),
+        _ => ("•", egui::Color32::GRAY),
+    }
+}
+
 fn short_id(id: &str) -> &str {
     if id.chars().count() <= 6 {
         return id;
