@@ -159,6 +159,8 @@ pub struct ZergApp {
     cocoon_ctx: crate::modules::cocoon::CocoonCtx,
     /// C9 第 3 步：正在显示「安装指引」的**未装载茧** id（None = 没弹窗）——点平台卡「安装」时置位。
     cocoon_install_hint: Option<String>,
+    // UI-2：默认只看在途（done/cancelled 收进历史开关）
+    task_inflight_only: bool,
     // 选中的任务
     selected_task: Option<TaskInfo>,
     // 当前请求的任务 ID
@@ -245,6 +247,7 @@ impl ZergApp {
                 crate::modules::cocoon::host_token(),
             ),
             cocoon_install_hint: None,
+            task_inflight_only: true,
             selected_task: None,
             detail_id: String::new(),
             internal_tasks: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -524,6 +527,9 @@ impl ZergApp {
                 .id_salt("queue_scroll")
                 .max_height(avail_h)
                 .show(&mut cols[0], |ui| {
+                    // UI-2：默认只看在途；关掉它才展开「已完成 / 已取消」两组
+                    ui.checkbox(&mut self.task_inflight_only, t!("task.filter_inflight"));
+                    ui.separator();
                     let running: Vec<_> = list
                         .iter()
                         .filter(|t| t.status.as_deref() == Some("running"))
@@ -677,6 +683,7 @@ impl ZergApp {
                         });
                     // Mr2109: 取消任务单独成组
                     let cancelled_count = cancelled.len();
+                    if !self.task_inflight_only {   // UI-2：默认只看在途（历史收进开关）
                     egui::CollapsingHeader::new(t!("task.group_cancelled", n = cancelled_count))
                         .id_salt("task_group_cancelled") // APP-A08: 稳定 id
                         .default_open(true)
@@ -688,6 +695,7 @@ impl ZergApp {
                                 ui.weak(t!("common.none"));
                             }
                         });
+                    }
                     let others_count = others.len();
                     if others_count > 0 {
                         egui::CollapsingHeader::new(t!("task.group_others", n = others_count))
@@ -712,6 +720,7 @@ impl ZergApp {
                             .unwrap_or_else(|| t!("common.unknown_date").to_string());
                         by_date.entry(date).or_default().push(t);
                     }
+                    if !self.task_inflight_only {   // UI-2：默认只看在途（历史收进开关）
                     egui::CollapsingHeader::new(t!("task.group_done", n = done_count))
                         .id_salt("task_group_done") // APP-A08: 稳定 id
                         .default_open(false)
@@ -746,6 +755,7 @@ impl ZergApp {
                             });
                         }
                     });
+                    }
                 });
             // 右列——任务详情（ScrollArea 限制高度——独立 ID 防串扰）
             let avail_h2 = cols[1].available_height().max(200.0);
@@ -828,7 +838,12 @@ impl ZergApp {
             .as_ref()
             .map(|s| s.id.as_deref() == Some(id))
             .unwrap_or(false);
-        let resp = ui.selectable_label(selected, egui::RichText::new(text).color(final_color));
+        // UI-3：已取消的行加删除线（一眼区分"作废"与"失败"）
+        let mut rt = egui::RichText::new(text).color(final_color);
+        if status == "cancelled" {
+            rt = rt.strikethrough();
+        }
+        let resp = ui.selectable_label(selected, rt);
         if resp.clicked() {
             let id = t.id.clone().unwrap_or_default();
             self.selected_task = Some(t.clone());
