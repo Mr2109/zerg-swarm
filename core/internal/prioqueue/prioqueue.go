@@ -417,6 +417,9 @@ const (
 	ReasonReserved       = "reserved"        // 正向保留位：非交互件强制放行（防交互洪水）
 	ReasonReservedBatch  = "reserved_batch"  // 反向保留位：batch 强制放行（防 cocoon 洪水）
 	ReasonReservedCocoon = "reserved_cocoon" // 第二本反向账：cocoon 强制放行（防 batch 洪水）
+	// ReasonOnceOnlyEmpty —— `sched once --only` 名单还在、但名单成员一条都不满足候选条件。
+	// ✗ 不许再拿 ReasonScore 冒充（实测：名单失效时日志写「原因=score」，看着像正常挑不出人）。
+	ReasonOnceOnlyEmpty = "once_only_empty"
 )
 
 // Picker —— 有状态的决策器。状态只有「三本容量账 + 三本次数账（对照用）+ 一次保留轮轮转序」。

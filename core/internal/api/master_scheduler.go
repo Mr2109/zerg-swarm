@@ -964,6 +964,23 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 //
 // 复杂度：O(n) 选 + O(log n) 删。队列规模是几十到几百（不是百万级），这个代价换
 // 「判据可单测、读数可复现」是划算的；真要上万件再换成调度树。
+// onceOnlyAllGoneLocked —— 名单里的 id 是否**全部**已不在队列（调用方持 s.mu）。
+func (s *MasterScheduler) onceOnlyAllGoneLocked() bool {
+	if len(s.onceOnly) == 0 {
+		return false
+	}
+	inQueue := make(map[string]bool, len(s.queue))
+	for _, t := range s.queue {
+		inQueue[t.ID] = true
+	}
+	for id := range s.onceOnly {
+		if inQueue[id] {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 	if len(s.queue) == 0 {
 		return nil, ""
@@ -1005,9 +1022,21 @@ func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 			}
 		}
 		if len(filtered) == 0 {
-			return nil, prioqueue.ReasonScore
+			// ★ D19：名单成员**一条都不在队列** ⇒ 这张名单已失效。
+			// 实测代价：13:17 停到 19:00，队列 165 条静默不动、日志零输出（原因还被写成 score）。
+			if s.onceOnlyAllGoneLocked() {
+				log.Printf("🧹 scheduler: once 名单 %d 条全部已不在队列 ⇒ 自动清空（否则派发永久空转）", len(s.onceOnly))
+				s.onceOnly = nil
+				if err := s.saveSchedConfigLocked(); err != nil {
+					log.Printf("⚠️ 调度器配置落盘失败: %v", err)
+				}
+				// 名单已清 ⇒ 本轮按「无名单」继续挑（下面直接落到打分选择）
+			} else {
+				return nil, prioqueue.ReasonOnceOnlyEmpty
+			}
+		} else {
+			keep = filtered
 		}
-		keep = filtered
 	}
 	// ★ R2b：退避闸门 —— 未到退避时刻的 retry 件这轮不选（留队列、不改状态）。
 	if len(keep) > 0 {
