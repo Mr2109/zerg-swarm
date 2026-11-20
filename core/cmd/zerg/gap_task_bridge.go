@@ -140,6 +140,11 @@ func cmdGapSubmitGuarded(inv *invocation, stdout, stderr io.Writer) int {
 		if inv.sliceID != "" {
 			body["slice_id"] = inv.sliceID
 		}
+		// 片挂板校验（slice_schema）：slice_id 给了就必须显式声明 acceptance（缺失 ≠ 显式空）。
+		// 本命令原先不透传 ⇒ 任何带 --slice-id 的派活都会被 400 拒掉（池入队实测撞到）。
+		if inv.acceptanceDeclared {
+			body["acceptance"] = inv.acceptance
+		}
 		if inv.priority != "" {
 			var p int
 			if _, e := fmt.Sscanf(inv.priority, "%d", &p); e == nil {

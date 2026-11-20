@@ -166,7 +166,7 @@ func cmdtable_gap() []*command {
 			path:     []string{"gap", "submit"},
 			kind:     "GapSubmit",
 			summary:  "缺口派活：把指定缺口派成任务并入队（D2 写面 · 要 --confirm=<首个 GAP id>/--yes · 回写关联账）",
-			usage:    "zerg gap submit <GAP id> [<GAP id>…] [--slice-id <片>] [--priority <n>] [--dry-run | --confirm=<首个 GAP id> --yes]",
+			usage:    "zerg gap submit <GAP id> [<GAP id>…] [--slice-id <片>] [--acceptance <判据>]… [--priority <n>] [--dry-run | --confirm=<首个 GAP id> --yes]",
 			arity:    "any",
 			args:     []string{"GAP id（可多笔 · 顺序即派发顺序）"},
 			fields:   []string{"kind", "id", "status", "queued"},
