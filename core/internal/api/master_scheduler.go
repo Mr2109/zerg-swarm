@@ -1698,7 +1698,10 @@ func mergeWorktree(wtDir string) error {
 	if err := guardBaseSHA(repoDir, mr.BaseSHA); err != nil {
 		return err
 	}
-	cmd = exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "merge", "--no-edit", mr.Branch)
+	// 片5（Mr2109 2026-11-20 拍）：合回一律 `--no-ff` —— 每个任务树必须留一个**合并点**，
+	// 合并提交里带 REQ 号，查账/回溯时「这个任务整体改了什么」一眼可见（fast-forward 会抹掉这条边界）。
+	cmd = exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "merge", "--no-ff", "--no-edit",
+		"-m", fmt.Sprintf("merge %s: %s（任务树合回 · no-ff）", mr.REQID, mr.Branch), mr.Branch)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("merge %s failed (base_sha=%s): %v\n%s", mr.Branch, mr.BaseSHA, err, tail(string(out), 300))
 	}

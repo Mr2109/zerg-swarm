@@ -1,8 +1,8 @@
 {
   "generator": "publish/mirror-public.sh",
-  "last_mirrored_private_sha": "bbe4e8aed2ce834fe8c8b975d8895961e2728810",
-  "mirror_parent_sha": "9e8ce8458e236f285ef20e508ed3d07930c3a09d",
-  "mirrored_commits": 2306,
+  "last_mirrored_private_sha": "0b9554239c138ea793e433bb6a9d55f12983f93c",
+  "mirror_parent_sha": "8921ff3898e958692c8c8c717d7448487ef39baa",
+  "mirrored_commits": 2307,
   "note": "本仓为私有权威仓的过滤镜像：每笔提交与私有提交一一对应（trailer GitOrigin-RevId）。本文件记录镜像到哪一笔私有提交，不含任何私有内容；内容确定性、无时间戳。",
   "replace_rules_fingerprint": "90ae86981478db2140feb49e61d98205164583d12a6ea47f4533207e27706b76",
   "replace_rules_fingerprint_assets": {
