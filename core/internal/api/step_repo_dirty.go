@@ -1,8 +1,10 @@
 package api
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
@@ -35,7 +37,10 @@ func stepRepoRoot() string {
 // 这是「改码步有没有产物」的唯一判据：不看模型写了什么正文，看仓库里有没有多出/变了文件。
 // 排除任务工作根（step-N.md 就落在那儿）与状态目录，避免产物 md 自己把自己算成代码改动。
 func repoDirtySet(root string) (map[string]string, error) {
-	cmd := exec.Command("git", "-C", root, "status", "--porcelain=v1")
+	// ★ G18：`--ignored=matching` 让 **.gitignore 忽略区**也进快照。
+	// 不加它，改到忽略目录里的步会被判「无改动」⇒ 永远完不成（实测病灶）。
+	// 忽略区没有 git 状态可读 ⇒ 用 mtime+大小当值（改内容 ⇒ 值变）。
+	cmd := exec.Command("git", "-C", root, "status", "--porcelain=v1", "--ignored=matching")
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -57,7 +62,24 @@ func repoDirtySet(root string) (map[string]string, error) {
 		if stateRoot != "" && strings.HasPrefix(p, stateRoot) {
 			continue
 		}
+		if strings.HasPrefix(line, "!! ") {
+			// 忽略区目录级条目交给下面的 ls-files 逐文件补（目录 mtime 不随内部文件改动）
+			continue
+		}
 		set[p] = strings.TrimSpace(line[:2])
+	}
+	// ★ G18：忽略区**逐文件**进快照（git status 只给目录 ⇒ 看不��目录内的改动）。
+	// 用 ls-files -o -i（未跟踪且被忽略），取 mtime+大小当值：内容改了就变。
+	if ign, ierr := exec.Command("git", "-C", root, "ls-files", "-o", "-i", "--exclude-standard").Output(); ierr == nil {
+		for _, rel := range strings.Split(string(ign), "\n") {
+			rel = strings.TrimSpace(rel)
+			if rel == "" || len(set) >= 2000 {
+				continue
+			}
+			if fi, serr := os.Stat(filepath.Join(root, rel)); serr == nil && !fi.IsDir() {
+				set[rel] = fmt.Sprintf("ignored|%d|%d", fi.ModTime().UnixNano(), fi.Size())
+			}
+		}
 	}
 	return set, nil
 }
@@ -95,21 +117,23 @@ func stepIsDocStepFor(st TaskStep) bool {
 //
 // 文档步恒 true（保持原口径：认 step-N.md）。
 // 取不到 git 状态时返回 true（宁可放行也不误杀——真正的拦截交给判据）。
-func stepCodeArtifactOK(st TaskStep, before map[string]string) bool {
+// 返回值第二个是**降级原因**（G17）：取不到 git 状态时仍放行（宁可放行不误杀），
+// 但必须把原因交出去让调用方记账 —— ✗ 不许静默 return true（那样仓不可读时所有步都"有产物"）。
+func stepCodeArtifactOK(st TaskStep, before map[string]string) (bool, string) {
 	if stepIsDocStepFor(st) {
-		return true
+		return true, ""
 	}
 	after, err := repoDirtySet(stepRepoRoot())
 	if err != nil {
-		return true
+		return true, "取不到 git 状态 ⇒ 产物判定降级放行：" + err.Error()
 	}
 	if len(after) == 0 {
-		return false
+		return false, ""
 	}
 	for p, s := range after {
 		if old, ok := before[p]; !ok || old != s {
-			return true
+			return true, ""
 		}
 	}
-	return false
+	return false, ""
 }

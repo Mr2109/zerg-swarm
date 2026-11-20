@@ -9,13 +9,13 @@ func TestCheckStepNeedsNoDiff(t *testing.T) {
 
 	// ① 声明 check ⇒ 不需要 diff，直接算有产物
 	stCheck := TaskStep{N: 1, Kind: "check", Do: "test -f .zerg-tree.json", Check: "test -f .zerg-tree.json", OutputKind: "check"}
-	if !stepCodeArtifactOK(stCheck, before) {
+	if ok, _ := stepCodeArtifactOK(stCheck, before); !ok {
 		t.Fatalf("声明 check 的步不该要求仓库改动（实测误杀源头）")
 	}
 
 	// ② 声明 doc ⇒ 同样放行
 	stDoc := TaskStep{N: 2, Do: "写报告", OutputKind: "doc"}
-	if !stepCodeArtifactOK(stDoc, before) {
+	if ok, _ := stepCodeArtifactOK(stDoc, before); !ok {
 		t.Fatalf("声明 doc 的步不该要求仓库改动")
 	}
 
@@ -30,7 +30,7 @@ func TestCheckStepNeedsNoDiff(t *testing.T) {
 
 	// ④ 未声明 + do 文本是只读词 ⇒ 走关键词兜底，也应放行
 	stGuess := TaskStep{N: 4, Do: "核对判据读数"}
-	if !stepCodeArtifactOK(stGuess, before) {
+	if ok, _ := stepCodeArtifactOK(stGuess, before); !ok {
 		t.Fatalf("未声明但 do 是核对类，应走兜底放行")
 	}
 }
