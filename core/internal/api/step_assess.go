@@ -192,8 +192,8 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 	steps := make([]TaskStep, 0, len(plan.Steps))
 	for i, ps := range plan.Steps {
 		ck := ps.Check
-		if stepCheckVacuous(ck) || stepCheckBadTarget(ck) {
-			log.Printf("🟡 scheduler: 评估给的判据不可用（恒真或指向 /tmp）⇒ 置空按无判据：%s", truncateRunes(ck, 50))
+		if id, bad := JudgePatternViolation(ck); bad && (id == "vacuous-list" || id == "bad-target-tmp" || id == "test-not-run") {
+			log.Printf("🟡 scheduler: 评估给的判据命中规则 %s ⇒ 置空按无判据：%s", id, truncateRunes(ck, 50))
 			ck = ""
 		}
 		steps = append(steps, TaskStep{

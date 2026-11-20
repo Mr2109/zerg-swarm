@@ -43,7 +43,7 @@ func ParseDoneEvidence(raw, taskID, sliceID, stepID, anchorWant string) (*DoneEv
 	if s == "" {
 		return nil, fmt.Errorf("缺 evidence（三格必填：cmd=… · rc=… · reading=…）⇒ 合格样例：%s", DoneEvidenceSamples[0])
 	}
-	var cmd, rcStr, reading string
+	var cmd, rcStr, reading, kind string
 	for _, part := range strings.Split(s, "·") {
 		p := strings.TrimSpace(part)
 		switch {
@@ -53,6 +53,8 @@ func ParseDoneEvidence(raw, taskID, sliceID, stepID, anchorWant string) (*DoneEv
 			rcStr = strings.TrimSpace(strings.TrimPrefix(p, "rc="))
 		case strings.HasPrefix(p, "reading="):
 			reading = strings.TrimSpace(strings.TrimPrefix(p, "reading="))
+		case strings.HasPrefix(p, "kind="):
+			kind = strings.TrimSpace(strings.TrimPrefix(p, "kind="))
 		}
 	}
 	if cmd == "" || rcStr == "" || reading == "" {
@@ -61,6 +63,13 @@ func ParseDoneEvidence(raw, taskID, sliceID, stepID, anchorWant string) (*DoneEv
 	var rc int
 	if _, err := fmt.Sscanf(rcStr, "%d", &rc); err != nil {
 		return nil, fmt.Errorf("rc=%q 不是整数（rc 只收十进制整数：`0` / `1` / `2`，空值或 `abc` 一律不算证据）⇒ 合格样例：%s", rcStr, DoneEvidenceSamples[0])
+	}
+	// ★ 证据种类（缺口 J4）：现认 manual（客户端自述三格）/ judge（带判官 verdict）；
+	//   默认 manual，未声明即收；声明为其它非法值一律拒（防客户端凭空造种类）。
+	if kind == "" {
+		kind = "manual"
+	} else if kind != "manual" && kind != "judge" {
+		return nil, fmt.Errorf("未知证据种类 %q（只收 manual / judge）⇒ 合格样例：%s", kind, DoneEvidenceSamples[0])
 	}
 	// ★ 强锚**不在这里给**（缺口 GAP-20261105-07）：主控无从真跑客户端递来的 cmd ——
 	//   字符串里出现命令形片段只是自述，不是「跑过」⇒ 这一侧封顶 weak。
@@ -87,7 +96,7 @@ func ParseDoneEvidence(raw, taskID, sliceID, stepID, anchorWant string) (*DoneEv
 		return nil, fmt.Errorf("证据定不住锚（reading 既不含任务 id / slice_id，也不含 cmd 的命令形片段）⇒ 合格样例：%s", DoneEvidenceSamples[2])
 	}
 	return &DoneEvidence{
-		Kind:            "manual",
+		Kind:            kind,
 		At:              time.Now().UTC().Format(time.RFC3339),
 		Machine:         "core",
 		ExpectedRC:      0,

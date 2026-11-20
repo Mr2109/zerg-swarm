@@ -2960,6 +2960,9 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		// 本任务没有 pass 判决就不收 done。默认 off ⇒ 存量行为逐字不变。
 		if os.Getenv("ZERG_JUDGE") == "on" && s.JudgeLedger != nil {
 			passed := false
+			// ★ 撤（2026-11-20）：原接法让调度器按「步都 done」自己写一条 pass 再自己读，
+			// 那是 G13 明令禁止的自证（生成方＝验证方）。判决必须由**独立评估**产生，
+			// 在判官评估器接上之前，这里只读账、不写账。
 			if rows, err := s.JudgeLedger.ReadVerdicts(); err == nil {
 				for _, r := range rows {
 					if r.Assertion.TargetID == task.ID && r.Verdict.Verdict == "pass" {
