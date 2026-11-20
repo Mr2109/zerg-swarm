@@ -1483,7 +1483,13 @@ func sanitizeID(id string) string {
 // 另：`mergeWorktree` 现在连这个名字都不再收 —— 它从 worktree 目录名取（目录名就是分支名，
 // 见 `createWorktree` 的 `zerg-wt/<branch>` 布局），调用方**再也**传不进第二个名字。
 func worktreeBranchFor(taskID string) string {
-	return "task-" + sanitizeID(taskID)
+	id := sanitizeID(taskID)
+	// ★ 任务 id 本身已带 `task-` 前缀（task-1795…）⇒ 不再叠加，否则建成 task-task-…
+	//（实测树名 task-task-1795…：目录名、分支名、清理前缀三处都会跟着错）。
+	if strings.HasPrefix(id, "task-") {
+		return id
+	}
+	return "task-" + id
 }
 
 // mergeRequest —— 合并请求（§二十一 已红第 8 条判据③「合并请求带 `base_sha`」的落点）。
@@ -3426,6 +3432,21 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// ★ 2026-11-18：按步驱动时**不建任务级会话** —— 步循环每步自建会话，
 	// 任务级那个从建出来到收尾没人用，结果是每次任务多一个空会话（实测 246 个，UI 里同一任务成对出现）。
 	willStepDrive := stepDrivenEnabled() && len(task.Steps) > 0 && !stepsShellLike(task.Steps)
+	// ★ 片1b 修正：建树要按**任务**建，不能塞在「建会话」分支里 ——
+	// 步驱动任务（willStepDrive）不建会话 ⇒ 原位置永远走不到（实测探针 2 分钟跑完、树数 0）。
+	if shouldBuildWorktree(task) {
+		if repo := worktreeRepoRoot(); repo != "" {
+			branch := worktreeBranchFor(task.ID)
+			if wt, werr := createWorktree(repo, branch); werr != nil {
+				log.Printf("❌ scheduler: task %s 建树失败（不回落主干、不删分支）: %v", task.ID, werr)
+				_ = recordTreeBuild(repo, task.ID, branch, task.ScopePaths, false)
+			} else {
+				task.WorktreePath = wt
+				_ = recordTreeBuild(wt, task.ID, branch, task.ScopePaths, true)
+				log.Printf("🌿 scheduler: task %s 建树成功：%s", task.ID, wt)
+			}
+		}
+	}
 	if task.SessionID == "" && !willStepDrive {
 		store := s.chatStore
 		if store == nil {
@@ -3437,20 +3458,10 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 				log.Printf("⚠️ scheduler: task %s create session failed: %v", task.ID, err)
 			} else {
 				task.SessionID = se.ID
-				// ★ 片1b：任务体=对话也要有自己的树——登记「会话 → 工作树」，
-				// 让 chat_handlers 的 exec context 用树而不是仓根（默认路径才真正隔离）。
-				if shouldBuildWorktree(task) {
-					if repo := worktreeRepoRoot(); repo != "" {
-						branch := worktreeBranchFor(task.ID)
-						if wt, werr := createWorktree(repo, branch); werr != nil {
-							log.Printf("❌ scheduler: task %s 建树失败（不回落主干、不删分支）: %v", task.ID, werr)
-							_ = recordTreeBuild(repo, task.ID, branch, task.ScopePaths, false)
-						} else {
-							task.WorktreePath = wt
-							SetChatSessionWorkdir(task.SessionID, wt)
-							log.Printf("🌿 scheduler: task %s 会话 %s 在树内执行：%s", task.ID, task.SessionID, wt)
-						}
-					}
+				// ★ 片1b：会话建好后把「会话 → 树」登记上（树在 runChatTask 入口已按任务建好）。
+				if task.WorktreePath != "" {
+					SetChatSessionWorkdir(task.SessionID, task.WorktreePath)
+					log.Printf("🌿 scheduler: task %s 会话 %s 在树内执行：%s", task.ID, task.SessionID, task.WorktreePath)
 				}
 			}
 		} else {

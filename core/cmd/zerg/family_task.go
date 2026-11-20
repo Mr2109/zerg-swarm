@@ -264,7 +264,9 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		body["depends_on"] = inv.dependsOn
 	}
 	// --paths <a,b>（可重复）⇒ scope_paths；显式空数组与「没给」是两件事。
-	if inv.hasFlag("--paths") {
+	// ★ 判据用 inv.scopePaths（解析期累加值），✗ 不用 hasFlag：
+	//   --paths 只进了 scopePaths、没进 kv ⇒ hasFlag 恒 false，整段会被静默跳过（实测踩过）。
+	if len(inv.scopePaths) > 0 || inv.hasFlag("--paths") {
 		paths := []string{}
 		for _, v := range inv.scopePaths {
 			for _, one := range strings.Split(v, ",") {
