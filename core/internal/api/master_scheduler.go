@@ -2959,13 +2959,18 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		// ★ J4（2026-11-20）：判官闸 —— 灰度 ZERG_JUDGE=on 且账本已装配时，
 		// 本任务没有 pass 判决就不收 done。默认 off ⇒ 存量行为逐字不变。
 		if os.Getenv("ZERG_JUDGE") == "on" && s.JudgeLedger != nil {
+			// 独立评估（JudgeEvaluate 只读、重跑判据），调度器只负责把它记进账、并据此放行。
+			verdict, why := JudgeEvaluate(task)
+			aid := fmt.Sprintf("%s#%d", task.ID, task.Attempt+1)
+			_, _ = s.JudgeLedger.RecordVerdict(
+				Judge{ID: "settle_gate", Name: "收口闸", Scope: "done-evidence", Evidence: "judge"},
+				Assertion{Kind: "task", TargetID: task.ID, ID: aid},
+				Verdict{AssertionID: aid, Verdict: verdict, Detail: why},
+			)
 			passed := false
-			// ★ 撤（2026-11-20）：原接法让调度器按「步都 done」自己写一条 pass 再自己读，
-			// 那是 G13 明令禁止的自证（生成方＝验证方）。判决必须由**独立评估**产生，
-			// 在判官评估器接上之前，这里只读账、不写账。
 			if rows, err := s.JudgeLedger.ReadVerdicts(); err == nil {
 				for _, r := range rows {
-					if r.Assertion.TargetID == task.ID && r.Verdict.Verdict == "pass" {
+					if r.Assertion.TargetID == task.ID && r.Verdict.Verdict == JudgeVerdictPass {
 						passed = true
 						break
 					}

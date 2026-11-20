@@ -172,6 +172,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		if !stepIsDocStep(st.Do) {
 			beforeDirty, _ = repoDirtySet(stepRepoRoot())
 		}
+		stepStart := time.Now()
 		kind, delivered, content, fw, rerr := run(ctx, sid, task.Model, stepPrompt(task, i))
 		close(hbStop)
 		now := time.Now()
@@ -186,6 +187,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		preSHA := st.ArtifactSHA // 重跑前的基线（D3 用）
 		artifact := stepArtifactPath(task.ID, st.N)
 		sha, aerr := stepArtifactSHA(artifact)
+		// ★ 旧产物不算：重跑时上一轮留下的 step-N.md 会让 sha 非空 ⇒ 直接判有产物。
+		// 产物 mtime 必须晚于本步开始时刻（ArtifactFresh），否则按无产物处理。
+		if sha != "" && !ArtifactFresh(artifact, stepStart) {
+			log.Printf("🕒 scheduler: task %s 第 %d 步产物是旧件（mtime 早于本步开始）⇒ 按无产物处理", task.ID, st.N)
+			sha = ""
+		}
 		// ★ 2026-11-19：模型写不出产物时，由系统落盘。
 		// 实测：`zerg fs write --content "多行"` 被工具面拒执（禁用字符：多行），
 		// 于是 10 条任务全部"没产物 ⇒ 停步"，而模型正文其实已经写好了。
