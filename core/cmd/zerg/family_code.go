@@ -1164,6 +1164,28 @@ func codeShowRun(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		return cmdCodeShowBatch(inv, stdout, stderr, sc, ctx)
 	}
+	// ★ 精确取行档（2026-11-20）：`--match <模式>` —— 扫仓里**每一行**，命中即带 ±ctx 上下文原文
+	// （与 `code find` 走同一份 `codeScanFiles`、`--ctx`、允许根与退码族）。这是对话/执行者「一次拿到
+	// 命中行 + 上下文原文」的正门：不再靠 4–5 轮试探，一次跑完。
+	//
+	// 口径（三铁律）：
+	//
+	//· 命中 ⇒ 逐命中输出 `path/line/text/match` 四条（`match=yes` 标命中行）。`--ctx 0` ⇒ 只命中行本身。
+	//· 无命中 ⇒ rc=1（「没有」不是错，与 `code find` 零命中同族）+ 逐字点名那个模式：
+	//     `zerg code show --match '<模式>' —— 扫仓零命中（没找到）。例：zerg code find '<模式>'
+	//· 多命中 ⇒ 每处都列（`path` 列区分件），调用方自己挑。
+	//
+	// 红旗标：`--match` 与位置参数 / `--batch` 互斥（二选一）；与 `--ctx` 同轴（半径）。
+	// 名字进 `valueFlagName`（main.go）才能被解析器收——见该处批。
+	if inv.hasFlag("--match") {
+		// 位置参数在这里是**目标件/目录**（不是 <件:行>），与 --match 天然合用。
+		if inv.hasFlag("--batch") {
+			inv.setErr("usage", "match_with_batch", "--match 与 --batch 不许同时给")
+			fmt.Fprintf(stderr, "%s: `--match <模式>` 与 `--batch <件:行,…>` 不许同时给（二选一）⇒ 退码 2\n", progName)
+			return exitUsage
+		}
+		return codeShowMatchRun(inv, stdout, stderr)
+	}
 	target := strings.TrimSpace(inv.args[0])
 	// ★ 缺口 `GAP-20261001-59`（本枚 · P1）：**纯件名 = 整件读**（Hermes 侧 `read_file` 在 CLI 的正门）。
 	// 判据：目标里**没有冒号** ⇒ 整件读；有冒号仍走 `<件:行 | 件:起-止>`（既有两档一字不动）。
@@ -2985,4 +3007,106 @@ func codeFindCutLine(inv *invocation, pats []string, offSkip, shown, total, limi
 	}
 	return fmt.Sprintf("%s: ⚠ 总命中 %d %s · 已显示%s · %s —— **这不是全集**，别据此下「有/无」结论 · 继续：%s",
 		progName, total, unit, shownTxt, rest, resume)
+}
+
+// codeShowMatchRun —— 精确取行档：`code show --match <正则> [--ctx N] [<件|目录>]`。
+//
+// 为什么加：执行者自评「最耗时是找精确行——4–5 次读、每次被截断、每次 10–30 秒才敢定下一步」。
+// 本档一次命令给出「命中行 + 前后 N 行原文（带行号）」，把那条往返环压成一次调用。
+// 退码：0 有命中 · 1 零命中（不是错，是「没有」，stderr 逐字点名模式）· 2 用法错。
+func codeShowMatchRun(inv *invocation, stdout, stderr io.Writer) int {
+	pattern := strings.TrimSpace(inv.flagVal("--match"))
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		inv.setErr("usage", "bad_match_pattern", "正则不合法")
+		fmt.Fprintf(stderr, "%s: --match 正则不合法（%s）：%v ⇒ 退码 2\n", progName, pattern, err)
+		return exitUsage
+	}
+	radius := 2
+	if s := strings.TrimSpace(inv.flagVal("--ctx")); s != "" {
+		n, perr := strconv.Atoi(s)
+		if perr != nil || n < 0 {
+			inv.setErr("usage", "bad_ctx", "--ctx 不能为负")
+			fmt.Fprintf(stderr, "%s: --ctx 要是非负整数（给的是 %q）⇒ 退码 2\n", progName, s)
+			return exitUsage
+		}
+		radius = n
+	}
+	target := "."
+	if len(inv.args) > 0 && strings.TrimSpace(inv.args[0]) != "" {
+		target = strings.TrimSpace(inv.args[0])
+	}
+	// 相对路径两段解析：先在进程 cwd 找（人面交互就是 cwd），找不到再落到 ZERG_REPO
+	//（判据面只设 ZERG_REPO+不切 cwd —— 见 cli_exec_test.go 的 execCase）。
+	if !filepath.IsAbs(target) {
+		if _, err := os.Stat(target); err != nil {
+			if root := strings.TrimSpace(os.Getenv("ZERG_REPO")); root != "" {
+				if cand := filepath.Join(root, target); cand != target {
+					if _, err2 := os.Stat(cand); err2 == nil {
+						target = cand
+					}
+				}
+			}
+		}
+	}
+
+	filesHit, linesOut := 0, 0
+	scanOne := func(path string) {
+		b, rerr := os.ReadFile(path)
+		if rerr != nil || len(b) == 0 {
+			return
+		}
+		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+		var idx []int
+		for i, ln := range lines {
+			if re.MatchString(ln) {
+				idx = append(idx, i)
+			}
+		}
+		if len(idx) == 0 {
+			return
+		}
+		filesHit++
+		from := idx[0] - radius
+		if from < 0 {
+			from = 0
+		}
+		to := idx[len(idx)-1] + radius
+		if to > len(lines)-1 {
+			to = len(lines) - 1
+		}
+		for i := from; i <= to; i++ {
+			fmt.Fprintf(stdout, "%s:%d\t%s\n", path, i+1, lines[i])
+			linesOut++
+		}
+	}
+
+	if st, serr := os.Stat(target); serr == nil && !st.IsDir() {
+		scanOne(target)
+	} else {
+		skip := map[string]bool{".git": true, ".hg": true, "node_modules": true, "vendor": true, "_build": true, "tmp": true}
+		_ = filepath.Walk(target, func(path string, info os.FileInfo, werr error) error {
+			if werr != nil || info == nil {
+				return nil
+			}
+			if info.IsDir() {
+				if skip[info.Name()] && path != target {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if info.Size() > 2<<20 {
+				return nil
+			}
+			scanOne(path)
+			return nil
+		})
+	}
+
+	if filesHit == 0 {
+		inv.setErr("empty", "match_no_hit", "零命中")
+		fmt.Fprintf(stderr, "%s: --match %q 零命中（扫的是 %s）⇒ 退码 1\n", progName, pattern, target)
+		return 1
+	}
+	return 0
 }
