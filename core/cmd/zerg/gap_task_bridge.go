@@ -100,7 +100,7 @@ func cmdGapSubmitGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	led, err := readGapLedger()
 	if err != nil {
-		inv.setErr("unreadable", "gap_ledger_unreadable", err.Error())
+		inv.setErr("blocked", "gap_ledger_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 缺口账读不到：%v\n", progName, err)
 		return exitFail
 	}
@@ -191,7 +191,7 @@ func cmdGapSubmitGuarded(inv *invocation, stdout, stderr io.Writer) int {
 func cmdGapOpenTasks(inv *invocation, stdout, stderr io.Writer) int {
 	led, err := readGapLedger()
 	if err != nil {
-		inv.setErr("unreadable", "gap_ledger_unreadable", err.Error())
+		inv.setErr("blocked", "gap_ledger_unreadable", err.Error())
 		fmt.Fprintf(stderr, "%s: 缺口账读不到：%v\n", progName, err)
 		return exitFail
 	}

@@ -3104,7 +3104,7 @@ func codeShowMatchRun(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	if filesHit == 0 {
-		inv.setErr("empty", "match_no_hit", "零命中")
+		inv.setErr("blocked", "match_no_hit", "零命中")
 		fmt.Fprintf(stderr, "%s: --match %q 零命中（扫的是 %s）⇒ 退码 1\n", progName, pattern, target)
 		return 1
 	}

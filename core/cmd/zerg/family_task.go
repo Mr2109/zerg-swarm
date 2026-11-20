@@ -834,7 +834,7 @@ func cmdTaskReviewGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if status >= 400 {
 		code := errorCodeOf(respBody)
-		inv.setErr("rejected", code, "主控拒绝裁定")
+		inv.setErr("declaration_rejected", code, "主控拒绝裁定")
 		fmt.Fprintf(stderr, "%s: 主控拒绝裁定（http_%d）· code=%s\n", progName, status, orDash(code))
 		fmt.Fprintf(stderr, "主控原样响应: %s\n", strings.TrimSpace(respBody))
 		return exitUsage

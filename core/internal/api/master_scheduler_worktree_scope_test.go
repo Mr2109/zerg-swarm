@@ -166,14 +166,8 @@ func TestWorktreeBuild_RequestsWorkdirIgnored(t *testing.T) {
 
 // TestWorktreeRepoRoot_UsesZERGRepo —— worktreeRepoRoot 取 ZERG_REPO（派发方强制指向）。
 func TestWorktreeRepoRoot_UsesZERGRepo(t *testing.T) {
-	orig, had := os.LookupEnv("ZERG_REPO")
-	if had {
-		defer os.Setenv("ZERG_REPO", orig)
-	} else {
-		defer os.Unsetenv("ZERG_REPO")
-	}
 	dir := t.TempDir()
-	os.Setenv("ZERG_REPO", dir)
+	t.Setenv("ZERG_REPO", dir) // t.Setenv 自带复原（禁用裸 os.Setenv：会污染同包其它用例）
 	got := worktreeRepoRoot()
 	if got != filepath.Clean(dir) {
 		t.Fatalf("worktreeRepoRoot 应返回 ZERG_REPO——实际 %s", got)
