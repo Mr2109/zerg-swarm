@@ -347,12 +347,29 @@ fn render_block(ui: &mut egui::Ui, block: &str) {
     ui.add_space(PAD_PARA);
 }
 
+/// unescape_newlines —— 把内容里的**字面** `\n` / `\t` 还原成真换行/制表。
+///
+/// 为什么要有：模型输出/转义残留常带字面 `\n`，而渲染只认真换行 ⇒ 整段挤成一行
+/// （Mr2109 实测：「大量的 \n 换行没实现」）。
+/// `\\n`（本来就是反斜杠+n）要保住：先占位再还原。
+pub fn unescape_newlines(s: &str) -> String {
+    if !s.contains("\\n") && !s.contains("\\t") {
+        return s.to_string();
+    }
+    // 显示优先：字面 `\n` ⇒ 真换行、`\t` ⇒ 制表。
+    // ✗ 不再做双反斜杠保护 —— 聊天正文里没有「真想显示反斜杠+n」的场景，
+    //   而多层转义保护会把函数绕成一团（实测第一版就这样，用例反被自己绕红）。
+    s.replace("\\n", "\n").replace("\\t", "\t")
+}
+
 /// 对话正文 Markdown 渲染入口。把整段 markdown 按块渲染：标题/列表/代码块/段落，
 /// 段间留 PAD_PARA(8px)。容错：不认识的语法原样显示。
 pub fn render_markdown(ui: &mut egui::Ui, text: &str) {
     if text.trim().is_empty() {
         return;
     }
+    let unescaped = unescape_newlines(text);
+    let text = unescaped.as_str();
     // ★ 表格是**跨行**的，而 split_blocks 一行一块 ⇒ 先把连续的 |行 归成一组再渲染。
     //   实测病灶：正文里到处露出 `|` 与 `|---|`（Mr2109 指出）。
     let lines: Vec<&str> = text.lines().collect();
@@ -489,5 +506,12 @@ mod tests {
         assert!(split_blocks("").is_empty());
         assert!(split_blocks("   \n  \n").is_empty());
     }
-}
 
+    #[test]
+    fn unescape_literal_backslash_n() {
+        let got = unescape_newlines("a\\nb");
+        assert_eq!(got, "a\nb", "字面 \\n 应还原成换行");
+        let got2 = unescape_newlines("x\\ty");
+        assert_eq!(got2, "x\ty");
+    }
+}

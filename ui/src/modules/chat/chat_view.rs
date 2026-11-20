@@ -79,6 +79,11 @@ fn harden_breaks(s: &str) -> String {
 
 // ② <sup>/<sub> 上下标标签剥离（InlineHtml 不渲染——剥标签留内容）
 fn md_preprocess(s: &str) -> String {
+    // ★ 先把**字面** `\n` / `\t` 还原成真换行/制表（模型输出与转义残留常带）
+    //   —— 所有 CommonMarkViewer 路径都过这里（思考块/流式/工具轨迹），
+    //   只在 render_markdown 里做等于没做全（Mr2109 实测：`\n1`、`\n2` 原样露出）。
+    let s_unescaped = crate::markdown::unescape_newlines(s);
+    let s = s_unescaped.as_str();
     let mut out = String::with_capacity(s.len());
     let chars: Vec<char> = s.chars().collect();
     let n = chars.len();
