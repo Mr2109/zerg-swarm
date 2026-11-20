@@ -240,12 +240,12 @@ type zergCmdFamily struct {
 //
 //	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）。
 var zergCmdFamilies = []zergCmdFamily{
-	{"gap", 38},
+	{"gap", 40},
 	{"chat", 24},
 	{"agent", 22},
 	{"gate", 22},
+	{"task", 22},
 	{"egg", 20},
-	{"task", 18},
 	{"model", 14},
 	{"cocoon", 13},
 	{"code", 11},
@@ -259,8 +259,8 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"build", 6},
 	{"doc", 6},
 	{"fs", 6},
+	{"sched", 6},
 	{"work", 6},
-	{"sched", 5},
 	{"api", 4},
 	{"archive", 4},
 	{"compat", 4},

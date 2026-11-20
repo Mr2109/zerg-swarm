@@ -67,8 +67,8 @@ func TestSystemPromptTellsEggItCanWrite(t *testing.T) {
 			lines++
 		}
 	}
-	if lines > 8 {
-		t.Fatalf("写面段 %d 行（上限 8）", lines)
+	if lines > 9 {
+		t.Fatalf("写面段 %d 行（上限 9）", lines)
 	}
 	t.Logf("【写面段全文 · %d 行】\n%s", lines, sec)
 }

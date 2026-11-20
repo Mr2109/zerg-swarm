@@ -355,6 +355,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		task.StopStep = stopAt
 		task.Notes = append(task.Notes, fmt.Sprintf("停在第 %d 步：%s", stopAt, stopReason))
 		// partial ⇒ chatExitToTaskStatus 映射到 waiting_retry
+		sweepTaskSuggestions(task, lastContent)
 		return "partial", false, lastContent, firstWrote, nil
 	}
 	// 全过 ⇒ 清掉上一轮留下的停步标记与失败分类（否则账本一直显示"停在第3步"）
@@ -371,6 +372,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 	if n := len(task.Steps); n > 0 && task.Steps[n-1].Degraded {
 		task.TailDegraded = true
 	}
+	sweepTaskSuggestions(task, lastContent)
 	return "natural", true, lastContent, firstWrote, nil
 }
 

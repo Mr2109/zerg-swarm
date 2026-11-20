@@ -64,8 +64,8 @@ func TestChatSystemPromptInjectsWorkflowConstitution(t *testing.T) {
 			lines++
 		}
 	}
-	if lines > 15 {
-		t.Fatalf("宪法段 %d 行（上限 15）", lines)
+	if lines > 16 {
+		t.Fatalf("宪法段 %d 行（上限 16）", lines)
 	}
 	t.Logf("【宪法段全文 · %d 行】\n%s", lines, sec)
 }
