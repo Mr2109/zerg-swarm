@@ -1048,6 +1048,27 @@ func (h *Handlers) TaskRetryHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "status": "queued"})
 }
 
+// TaskReviewHandler 人工裁定（manual_review 的唯一出口 · 缺口 CAND-20261120-54）
+// POST /api/tasks/{id}/review?decision=accept|reject&note=<一句>
+//
+// 为什么必须有：manual_review 是死状态 —— done 拒（前态白名单不含）、cancel 拒、retry 拒
+// ⇒ 人审完没地方落账，任务永远堆着。
+func (h *Handlers) TaskReviewHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	decision := r.URL.Query().Get("decision")
+	note := r.URL.Query().Get("note")
+	if h.Scheduler == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
+		return
+	}
+	outcome, err := h.Scheduler.ReviewTask(taskID, decision, note)
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "TASK_REVIEW_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "outcome": outcome})
+}
+
 // TaskCancelHandler 撤下任务（queued/paused→cancelled——任务退场正门——2026-10-03 Mr2109）
 // POST /api/tasks/{id}/cancel?reason=<闭集>&note=<一句>
 func (h *Handlers) TaskCancelHandler(w http.ResponseWriter, r *http.Request) {

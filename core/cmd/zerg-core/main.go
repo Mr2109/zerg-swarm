@@ -431,6 +431,7 @@ func main() {
 	r.Get("/api/tasks/{id}", handlers.TaskDetailHandler)
 	// v2.5.5 任务操作（右键功能——2026-08-21 Mr2109）: 重跑/置顶置底/上移下移/删除
 	r.Post("/api/tasks/{id}/retry", handlers.TaskRetryHandler)
+	r.Post("/api/tasks/{id}/review", handlers.TaskReviewHandler) // 缺口 CAND-20261120-54：人工裁定出口
 	r.Post("/api/tasks/{id}/move", handlers.TaskMoveHandler)
 	r.Post("/api/tasks/{id}/pause", handlers.TaskPauseHandler)
 	r.Post("/api/tasks/{id}/terminate", handlers.TaskTerminateHandler)

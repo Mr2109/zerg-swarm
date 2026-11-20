@@ -1681,6 +1681,11 @@ func parseInvocation(args []string) (*invocation, error) {
 			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
 				inv.acceptWant = args[i]
+			} else {
+				// ★ 裸形（后面不是值）：`task review` 拿它当**布尔档**。
+				// ✗ 不改它族的取值语义（gap idea accept <值>）——只是多记一笔「给过」，
+				// 否则 task review --accept 会被那支静默吞掉（实测：报「二选一都没给」）。
+				inv.kvSet("--accept", "true")
 			}
 		case strings.HasPrefix(a, "--accept="):
 			inv.acceptWant = strings.TrimPrefix(a, "--accept=")
@@ -1749,6 +1754,11 @@ func parseInvocation(args []string) (*invocation, error) {
 		// （未走 kv ⇒ 永远读空，即便解析过去了也是 false）。
 		// 布尔 ⇒ 与 `--purge`/`--stats` 同一条路写进 kv；✗ 不进 valueFlagName（门73 判据丙）。
 		case a == "--keep-structure":
+			inv.kvSet(a, "true")
+		// `task review` 的两档裁定（布尔 · 二选一由命令自己判）——同 --purge 的路：写 kv，不进名字表
+		case a == "--accept":
+			inv.kvSet(a, "true")
+		case a == "--reject":
 			inv.kvSet(a, "true")
 		// `--purge`（C1 · 虫茧生命周期 · 2026-10-20）：`cocoon close` 的**删树**档。
 		// 布尔旗标**不进** `valueFlagName`（门73 判据丙：布尔按取值收会判形态不一致）⇒ 这里单列一条。

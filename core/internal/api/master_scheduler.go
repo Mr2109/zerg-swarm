@@ -1924,6 +1924,108 @@ func (s *MasterScheduler) RequeueTask(taskID string) error {
 // 返回: outcome ∈ 三值闭集（CancelOutcomeCancelled / AlreadyCancelled / AlreadyTerminal——§11.2）；
 // 真失败返 error 且 outcome 为空（找不到 / running / waiting_retry / 理由不在闭集 / 落盘失败）。
 // ★ 退码只答「命令能否执行」: 三种成功结局**都返 nil**，状态差异走 outcome 返回值（§11.2 铁律）。
+// ReviewTask —— 人工裁定的**唯一出口**（缺口 CAND-20261120-54）。
+//
+// 病根：manual_review 是死状态 —— done 拒（前态白名单只要 queued/paused/waiting_retry）、
+// cancel 拒（status manual_review cannot be cancelled）、retry 拒（not re-runnable）
+// ⇒ 人审完没地方落账，任务永远堆在 manual_review。
+//
+// 裁定两档：
+//
+//	accept ⇒ 落 done，证据 kind=manual（人签：谁、何时、附注）——人签不可代签，所以 kind 不冒充 judge
+//	reject ⇒ 落 cancelled（closed_reason=obsolete），备注进 closed_note
+//
+// dropCopiesLocked —— 把同一任务的所有副本从各容器里摘掉（调用方接着只放一份进 history）。
+//
+// 为什么必须：人工审件常在 queue 与 history 各有一份；只改其中一份再保存，
+// 保存侧的合并会把**另一份**的值盖回来 —— 实测 accept 后 status=done 而 done_evidence 变 null。
+func (s *MasterScheduler) dropCopiesLocked(taskID string) {
+	delete(s.running, taskID)
+	delete(s.waiting, taskID)
+	if len(s.queue) == 0 {
+		return
+	}
+	kept := make(TaskQueue, 0, len(s.queue))
+	for _, x := range s.queue {
+		if x == nil || x.ID == taskID {
+			continue
+		}
+		kept = append(kept, x)
+	}
+	s.queue = kept
+}
+
+func (s *MasterScheduler) ReviewTask(taskID, decision, note string) (string, error) {
+	decision = strings.TrimSpace(strings.ToLower(decision))
+	if decision != "accept" && decision != "reject" {
+		return "", fmt.Errorf("decision 只收 accept|reject（实得 %q）", decision)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var t *Task
+	if x := s.history[taskID]; x != nil {
+		t = x
+	} else if x := s.running[taskID]; x != nil {
+		t = x
+	} else {
+		for _, x := range s.queue {
+			if x != nil && x.ID == taskID {
+				t = x
+				break
+			}
+		}
+	}
+	if t == nil {
+		return "", fmt.Errorf("task %s not found", taskID)
+	}
+	if t.Status != StatusManualReview && t.Status != StatusPaused {
+		return "", fmt.Errorf("任务现态 %q 不是人工审（只收 manual_review / paused）", t.Status)
+	}
+
+	now := time.Now()
+	outcome := ""
+	if decision == "accept" {
+		t.applyStatus(StatusDone, now)
+		t.CompletedAt = now
+		reading := "人工裁定：通过"
+		if strings.TrimSpace(note) != "" {
+			reading += " · " + strings.TrimSpace(note)
+		} else {
+			reading += " · " + taskID
+		}
+		t.DoneEvidence = &DoneEvidence{
+			Kind:       "manual",
+			At:         now.UTC().Format(time.RFC3339),
+			Machine:    "local",
+			ExpectedRC: 0,
+			Anchor:     "manual-review · " + taskID,
+			After:      DoneReading{Cmd: "zerg task review --accept", RC: 0, Reading: reading},
+		}
+		s.dropCopiesLocked(taskID)
+		s.history[taskID] = t
+		outcome = "accepted"
+		log.Printf("✔️ scheduler: task %s 人工裁定通过（manual_review → done）", taskID)
+	} else {
+		t.applyStatus(StatusCancelled, now)
+		ca := now
+		t.ClosedAt = &ca
+		t.ClosedBy = closedByLocal
+		t.ClosedReason = "obsolete"
+		t.ClosedNote = strings.TrimSpace(note)
+		s.dropCopiesLocked(taskID)
+		s.history[taskID] = t
+		outcome = "rejected"
+		log.Printf("✖️ scheduler: task %s 人工裁定否决（manual_review → cancelled）", taskID)
+	}
+	s.trimHistoryLocked()
+	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+		return outcome, fmt.Errorf("裁定已生效但落盘失败: %w", err)
+	}
+	s.dispatchLocked()
+	return outcome, nil
+}
+
 func (s *MasterScheduler) CancelTask(taskID, reason, note string) (outcome string, err error) {
 	// ① 校验: 结案理由必须在闭集内（§11.5——闭集必填，落盘存字符串值）。
 	if !isClosedReason(reason) {

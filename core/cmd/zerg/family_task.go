@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -760,6 +761,92 @@ func taskCancelNotFound(body string) bool {
 // ★ 铁律：**状态差异走 stdout 结构化字段、不走退码**；★ **单 id 绝不给 8**（本函数不返回 exitBlocked）。
 // 与 `cmdTaskSubmit` 同形：互斥走**唯一**一处 `dryRunYesConflict`（本命令真判的互斥就这一条）；
 // 请求走 `postJSON`；主控失败码**逐字透传**不翻译。
+// cmdTaskReviewGuarded —— `task review`：人工裁定的**唯一出口**（缺口 CAND-20261120-54）。
+//
+// 病根：manual_review 是死状态 —— done/cancel/retry 三条路全拒 ⇒ 人审完没地方落账。
+// 本命令两档：--accept（落 done · 证据 kind=manual 人签）｜--reject（落 cancelled · closed_reason=obsolete）。
+func cmdTaskReviewGuarded(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task review` 要一个任务 id（先 `zerg task ls --status manual_review`）\n", progName)
+		return exitUsage
+	}
+	id := strings.TrimSpace(inv.args[0])
+	// ★ 用 hasFlag 而不是 flagVal：`--accept` 在名字表里是**取值旗标**（它族在用），
+	// 裸形给会被收成空值 ⇒ 拿 flagVal 判会把「给了 --accept」误判成「没给」。
+	accept := inv.hasFlag("--accept")
+	reject := inv.hasFlag("--reject")
+	if accept == reject { // 两个都给 / 都不给
+		inv.setErr("usage", "decision_required", "要 --accept 或 --reject 二选一")
+		fmt.Fprintf(stderr, "%s: `task review` 要 `--accept` 或 `--reject` **二选一**（都不给/都给 ⇒ 不执行）\n", progName)
+		return exitUsage
+	}
+	decision := "accept"
+	if reject {
+		decision = "reject"
+	}
+	note := strings.TrimSpace(inv.flagVal("--note"))
+	if inv.dryRun {
+		fmt.Fprintln(stdout, schedPlanHeader)
+		fmt.Fprintf(stdout, "  动作     : %s task review\n", progName)
+		fmt.Fprintf(stdout, "  危险档   : %s（要 --confirm=<任务id> --yes）\n", dangerD2)
+		fmt.Fprintf(stdout, "  目标     : %s\n", id)
+		fmt.Fprintf(stdout, "  裁定     : %s ⇒ %s\n", decision, map[string]string{"accept": "status=done（证据 kind=manual · 人签）", "reject": "status=cancelled（closed_reason=obsolete）"}[decision])
+		if note != "" {
+			fmt.Fprintf(stdout, "  附注     : %s\n", note)
+		}
+		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用）")
+		return exitOK
+	}
+	if !inv.confirmGiven || inv.confirm != id {
+		msg := fmt.Sprintf("确认值不匹配目标（--confirm 给的是 %q，目标是 %q）⇒ 不执行", inv.confirm, id)
+		if !inv.confirmGiven {
+			msg = fmt.Sprintf("`task review` 是 D2 档 —— **缺 --confirm=%s ⇒ 不执行**", id)
+		}
+		inv.setErr("usage", "confirm_mismatch", msg)
+		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+		return exitUsage
+	}
+	if !inv.yes {
+		inv.setErr("usage", "yes_required", "D2 档缺 --yes ⇒ 不执行")
+		fmt.Fprintf(stderr, "%s: `task review` 是 D2 档 —— **缺 --yes ⇒ 不执行**\n", progName)
+		fmt.Fprintf(stderr, "先看计划件：%s task review %s --%s --confirm=%s --dry-run\n", progName, id, decision, id)
+		return exitUsage
+	}
+	q := url.Values{}
+	q.Set("decision", decision)
+	if note != "" {
+		q.Set("note", note)
+	}
+	reqPath := "/api/tasks/" + url.PathEscape(id) + "/review?" + q.Encode()
+	status, respBody, err := postJSON(newClient(), reqPath, "")
+	var he *httpError
+	if err != nil && asHTTP(err, &he) {
+		status, respBody, err = he.status, he.body, nil
+	}
+	if err != nil {
+		inv.setErr("unreachable", "dial_failed", err.Error())
+		fmt.Fprintf(stderr, "%s: 裁定失败（打不到主控）：%v\n", progName, err)
+		return exitUnreachable
+	}
+	if status >= 400 {
+		code := errorCodeOf(respBody)
+		inv.setErr("rejected", code, "主控拒绝裁定")
+		fmt.Fprintf(stderr, "%s: 主控拒绝裁定（http_%d）· code=%s\n", progName, status, orDash(code))
+		fmt.Fprintf(stderr, "主控原样响应: %s\n", strings.TrimSpace(respBody))
+		return exitUsage
+	}
+	outcome := decision
+	if m := regexp.MustCompile(`"outcome"\s*:\s*"([^"]+)"`).FindStringSubmatch(respBody); len(m) == 2 {
+		outcome = m[1]
+	}
+	fmt.Fprintf(stdout, "%s\t%s\n", id, outcome)
+	return exitOK
+}
+
 func cmdTaskCancel(inv *invocation, stdout, stderr io.Writer) int {
 	// ① 两道确认档自相矛盾（`--dry-run` 与 `--yes` 同给）⇒ 用法错 2（本命令唯一的互斥真判）。
 	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {

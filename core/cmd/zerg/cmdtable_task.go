@@ -71,6 +71,20 @@ func cmdtable_task() []*command {
 			endpoint: "POST /api/tasks/{id}/cancel?reason=<闭集 5 值 必填>&note=<一句 可选>",
 			run:      cmdTaskCancel,
 		},
+		// ---- 缺口 CAND-20261120-54：`task review`（人工裁定的唯一出口 · manual_review 是死状态）----
+		{
+			path:     []string{"task", "review"},
+			kind:     "TaskReview",
+			summary:  "人工裁定（D2 写面 · `--accept|--reject` 二选一 + `--confirm=<任务 id>` + `--yes`）—— manual_review 的唯一出口",
+			usage:    "zerg task review <任务 id> --accept|--reject [--note <一句>] [--dry-run | --confirm=<任务 id> --yes]",
+			arity:    "any",
+			args:     []string{"任务 id"},
+			fields:   []string{"id", "outcome"},
+			danger:   &dangerSpec{dangerD2, "任务 id", "accept ⇒ 置 done（证据 kind=manual 人签）；reject ⇒ 置 cancelled（closed_reason=obsolete）", "缺口 CAND-20261120-54 · manual_review 是死状态（done/cancel/retry 全拒）", true, dangerScopeRemote},
+			opened:   true,
+			endpoint: "POST /api/tasks/{id}/review?decision=<accept|reject>&note=<一句 可选>",
+			run:      cmdTaskReviewGuarded,
+		},
 		// ---- 批 D · 缺口 GAP-20261027-01：`task done`（D3 写面 · 「做完」的正门 · **本版已开放**）----
 		// 与 `task cancel` 同形（D2）但升一档：D3 + `--confirm=<短主机名>` + `--yes` 同时到才落账。
 		// ★ 只落 `done_evidence` 七格，**不写 closed_***（closed_reason 闭集是「撤下」语义 —— 混用正是病根）。
