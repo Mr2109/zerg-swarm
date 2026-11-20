@@ -78,6 +78,12 @@ fn harden_breaks(s: &str) -> String {
 }
 
 // ② <sup>/<sub> 上下标标签剥离（InlineHtml 不渲染——剥标签留内容）
+/// ★ egui_commonmark 的能力边界（2026-11-21 事故后钉在这里，别再自研渲染器）：
+///   · 支持：标题 `#`/`##`/`###`、表格（GFM 管道表）、代码块、列表、引用、inline code/bold/italic
+///   · **不支持**：跨行合并单元格、对齐属性语法（`|:--:|` 只当分隔行）、脚注、HTML 块、定义列表
+///   · 已知坑：超长单元格不会自动折行 ⇒ 必须在气泡里设 max_width（见下方 set_max_width）
+///   · 历史：2026-11-20 自研 render_markdown 上线后排版失控（越界/内容看不见），
+///     当日回滚到 CommonMarkViewer —— 需要新语法时**先扩预处理**（本函数），不要另写渲染器。
 fn md_preprocess(s: &str) -> String {
     // ★ 先把**字面** `\n` / `\t` 还原成真换行/制表（模型输出与转义残留常带）
     //   —— 所有 CommonMarkViewer 路径都过这里（思考块/流式/工具轨迹），
