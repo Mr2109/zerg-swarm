@@ -3107,6 +3107,9 @@ func (s *MasterScheduler) reclaimStaleRunning() {
 }
 
 func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
+	// ★ 建议-02：任务路收口落池 —— 壳侧采集只覆盖「人用 CLI 跑对话」，
+	// 任务执行体是服务端起的会话，没有那层壳 ⇒ 建议一条都没进池。这里补上（异步，不占锁）。
+	defer func(t *Task) { go func() { _, _ = sinkTaskIdeas(t) }() }(task)
 	// 释放执行机占用（占用感知挑机的另一半）
 	s.releaseChatMachine(task.ID)
 	// ★ 2026-11-19（Mr2109 定：重启后它归队）：进程被掐断（重启/关机/kill）不是任务的错。
