@@ -636,11 +636,31 @@ impl ZergApp {
                     .id_salt("task_group_queued") // APP-A08: 稳定 id
                     .default_open(true)
                     .show(ui, |ui| {
-                        for t in &queued {
-                            self.task_row(ui, t);
-                        }
+                        // ⑧ 按 slice 分组折叠（只改显示，不动数据）：同一片的 N 条折在一起，
+                        // 队列 40+ 条时不用一条条翻。空 slice 归「未分片」。
                         if queued_count == 0 {
                             ui.weak(t!("common.none"));
+                        } else {
+                            let mut by_slice: std::collections::BTreeMap<String, Vec<&TaskInfo>> =
+                                std::collections::BTreeMap::new();
+                            for t in &queued {
+                                let sl = t
+                                    .slice_id
+                                    .clone()
+                                    .filter(|x| !x.trim().is_empty())
+                                    .unwrap_or_else(|| t!("task.no_slice").to_string());
+                                by_slice.entry(sl).or_default().push(*t);
+                            }
+                            for (slice, group) in by_slice {
+                                egui::CollapsingHeader::new(format!("📦 {}（{}）", slice, group.len()))
+                                    .id_salt(format!("queue_slice_{}", slice))
+                                    .default_open(group.len() <= 5)
+                                    .show(ui, |ui| {
+                                        for t in group {
+                                            self.task_row(ui, t);
+                                        }
+                                    });
+                            }
                         }
                     });
                     let waiting_count = waiting.len();

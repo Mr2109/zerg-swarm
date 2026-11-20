@@ -276,6 +276,9 @@ pub struct TaskInfo {
     pub created_at: Option<String>,
     #[serde(rename = "completed_at")]
     pub completed_at: Option<String>,
+    /// ⑧ 队列按片分组要用（服务端字段名 slice_id；老件可能没有 ⇒ Option）
+    #[serde(rename = "slice_id", default)]
+    pub slice_id: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
