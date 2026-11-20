@@ -19,6 +19,28 @@ func JudgeEvaluate(task *Task) (string, string) {
 	if task == nil {
 		return JudgeVerdictFail, "任务为空"
 	}
+	if len(task.Steps) == 0 {
+		// simple 任务没有步：回落到任务书声明的验收判据（acceptance）。
+		// 灰度实测：不回落的版本会把所有 simple 任务判「没有任何可跑判据」⇒ 永卡 waiting_retry。
+		if task.Acceptance == nil || len(*task.Acceptance) == 0 {
+			return JudgeVerdictFail, "任务没有步、也没有验收判据"
+		}
+		checkedAcc := 0
+		for _, ck := range *task.Acceptance {
+			if strings.TrimSpace(ck) == "" {
+				continue
+			}
+			rc, _, err := runStepCheck(ck, stepCheckTimeout)
+			checkedAcc++
+			if err != nil || rc != 0 {
+				return JudgeVerdictFail, fmt.Sprintf("验收判据未过（rc=%d）：%s", rc, truncateRunes(ck, 60))
+			}
+		}
+		if checkedAcc == 0 {
+			return JudgeVerdictFail, "验收判据全为空"
+		}
+		return JudgeVerdictPass, fmt.Sprintf("%d 条验收判据全绿", checkedAcc)
+	}
 	checked := 0
 	for i := range task.Steps {
 		st := &task.Steps[i]
