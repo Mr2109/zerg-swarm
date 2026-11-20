@@ -2580,11 +2580,8 @@ impl ChatView {
                         bottom: 4,
                     })
                     .show(ui, |ui| {
-                        // P4-23 Markdown 渲染（CommonMarkViewer——文档查看模式同款）
-                        let cache = msg_md_cache.entry(msg_id).or_default();
-                        CommonMarkViewer::new()
-                            .render_math_fn(Some(&render_math))
-                            .show(ui, cache, &md_preprocess_cached(content));
+                        // 对话正文 Markdown 排版渲染（标题/列表/代码块/段间距——Mr2109）
+                        crate::markdown::render_markdown(ui, content);
                     })
                     .response
                     .interact(egui::Sense::click());
@@ -2729,11 +2726,8 @@ impl ChatView {
                             bottom: 4,
                         })
                         .show(ui, |ui| {
-                            // P4-23 Markdown 渲染（CommonMarkViewer——文档查看模式同款）
-                            let cache = msg_md_cache.entry(msg_id).or_default();
-                            CommonMarkViewer::new()
-                                .render_math_fn(Some(&render_math))
-                                .show(ui, cache, &md_preprocess_cached(content));
+                            // 对话正文 Markdown 排版渲染（标题/列表/代码块/段间距——Mr2109）
+                            crate::markdown::render_markdown(ui, content);
                         })
                         .response
                         .interact(egui::Sense::click());

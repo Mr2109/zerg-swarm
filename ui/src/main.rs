@@ -4,6 +4,7 @@
 
 mod api;
 mod app;
+mod markdown; // 对话正文 Markdown 排版渲染（标题/列表/代码块/段间距——Mr2109）
 mod modules; // v2.5.6 虫茧模块系统（Mr2109 2026-08-29——注册表+顶部导航）
 
 // 多国语言（rust-i18n——默认中文——locales/ 目录）
