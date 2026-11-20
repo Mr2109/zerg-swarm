@@ -589,3 +589,15 @@ mod.tasks_group.desc: "AI task system — Task Queue / Internal Tasks (submodule
 mod.models_group.name: "Models"
 mod.models_group.desc: "Model management — Model Library / Model Registry (submodule tabs)"
 nav.no_submodules: "No submodules loaded"
+
+# ── idea pool / gap ledger (read-only, 2026-11-21) ──
+mod.gap_pools.name: "Idea pool"
+mod.gap_pools.desc: "Executors' suggestion pool and the formal gap ledger (read-only)"
+gap_pools.tab_candidates: "Ideas"
+gap_pools.tab_gaps: "Gap ledger"
+gap_pools.refresh: "Refresh"
+gap_pools.total: "items"
+gap_pools.loading: "Loading…"
+gap_pools.err: "Load failed"
+gap_pools.missing: "pool file missing"
+gap_pools.empty: "(empty)"

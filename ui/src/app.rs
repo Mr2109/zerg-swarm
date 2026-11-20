@@ -1389,6 +1389,7 @@ impl ZergApp {
             "tasks" => self.tasks_view(ui),
             "upgrade" => crate::modules::upgrade::ui(ui),
             "model-registry" => crate::modules::model_registry::ui(ui),
+            "gap-pools" => crate::modules::gap_pools::ui(ui),
             // 文件浏览器（阶段 1——2026-09-13 设计「文件浏览器虫茧」§4.1/§4.3）：
             // **薄壳箱**——真正实现是内建组件 ui/src/modules/filebrowse/（宿主通用文件浏览能力）。
             // 首版：顶部根选择器 + 第一栏目录/文件列表 + 第二栏选中文件内容预览（不做内嵌编辑器）。

@@ -10,6 +10,7 @@ pub mod chat; // v2.5.7 对话模块（Mr2109——完全借鉴 Hermes——第�
 pub mod cocoon; // 虫茧契约（C9 第 1 步——CocoonMeta 铭牌 + Cocoon::render 吊点 + 契约注册表）
 pub mod ferrite; // M3 Ferrite 重写 md 编辑器（Mr2109 2026-08-29）
 pub mod filebrowse;
+pub mod gap_pools; // 意见池/缺口账（只读页 · 2026-11-21）
 pub mod model_registry; // 模型登记库页（GET /api/models/registry——列表+卡片+空态）
 pub mod upgrade; // L2 自动升级页（2026-09-11）
 pub mod zerg_module; // 文件/目录浏览器**组件库**（阶段 1——2026-09-13 设计「文件浏览器虫茧」§4.1）
@@ -245,6 +246,19 @@ pub fn build_registry() -> ModuleRegistry {
         is_core: false,
         version: env!("CARGO_PKG_VERSION"),
         parent: Some("main-online"),
+        order: 30,
+        is_group: false,
+    });
+
+    // 意见池 / 缺口账（只读）——挂「任务」父组，排在内部任务之后
+    reg.register(ModuleManifest {
+        id: "gap-pools",
+        name_key: "mod.gap_pools.name",
+        icon: icon_text("inbox"),
+        desc_key: "mod.gap_pools.desc",
+        is_core: false,
+        version: env!("CARGO_PKG_VERSION"),
+        parent: Some("tasks-group"),
         order: 30,
         is_group: false,
     });

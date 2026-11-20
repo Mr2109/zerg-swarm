@@ -589,3 +589,15 @@ mod.tasks_group.desc: "AI 任务体系——任务队列 / 内部任务（子模
 mod.models_group.name: "模型"
 mod.models_group.desc: "模型管理——模型库 / 模型登记库（子模块页签）"
 nav.no_submodules: "子模块均未装载"
+
+# ── 意见池 / 缺口账（只读页 · 2026-11-21）──
+mod.gap_pools.name: "意见池"
+mod.gap_pools.desc: "执行者边干边报的建议池与正式缺口账（只读）"
+gap_pools.tab_candidates: "意见池"
+gap_pools.tab_gaps: "缺口账"
+gap_pools.refresh: "刷新"
+gap_pools.total: "条"
+gap_pools.loading: "读取中…"
+gap_pools.err: "读取失败"
+gap_pools.missing: "池件不存在"
+gap_pools.empty: "（空）"
