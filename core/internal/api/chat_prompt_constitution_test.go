@@ -46,7 +46,8 @@ func TestChatSystemPromptInjectsWorkflowConstitution(t *testing.T) {
 		"--dry-run", "--yes",
 		"一单一事", "≤2 条命令", "需拆单",
 		"rc", "reading", "找不到就明说找不到", "编造",
-		"3 条「参与者建议」", "≤40 字",
+		"3 条「参与者建议」", "建议1", "建议2", "建议3", "≤40 字",
+		"无前提", "无可说就写「无」",
 		"zerg code show", "zerg code find", "--limit",
 	} {
 		if !strings.Contains(chatWorkflowConstitution, kw) {
