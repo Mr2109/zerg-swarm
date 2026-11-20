@@ -1089,8 +1089,8 @@ func (h *Handlers) TaskMoveHandler(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) TaskStepMutateHandler(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "id")
 	action := strings.TrimSpace(r.URL.Query().Get("action"))
-	if action != "add" && action != "check" && action != "edit" {
-		writeErrorCode(w, http.StatusBadRequest, "BAD_ACTION", "action 只收 add|check|edit")
+	if action != "add" && action != "check" && action != "edit" && action != "done" {
+		writeErrorCode(w, http.StatusBadRequest, "BAD_ACTION", "action 只收 add|check|edit|done")
 		return
 	}
 	if h.Scheduler == nil {
@@ -1107,7 +1107,7 @@ func (h *Handlers) TaskStepMutateHandler(w http.ResponseWriter, r *http.Request)
 		n = parsed
 	}
 	st, err := h.Scheduler.MutateTaskStep(taskID, action,
-		n, r.URL.Query().Get("do"), r.URL.Query().Get("check"))
+		n, r.URL.Query().Get("do"), r.URL.Query().Get("check"), r.URL.Query().Get("evidence"))
 	if err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "TASK_STEP_FAILED", err.Error())
 		return

@@ -2539,7 +2539,7 @@ func (s *MasterScheduler) MoveTask(taskID, action string) error {
 // （实测 7 步被判据齐全的任务，被覆盖回 5 步且判据全空）。真相在主控内存，写就必须经过它。
 //
 // 语义：edit 改 do ⇒ 该步 done/evidence 清空（目标变了，旧证据不再对应）；三者都 +structure_rev。
-func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check string) (*TaskStep, error) {
+func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check, evidence string) (*TaskStep, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var task *Task
@@ -2587,6 +2587,26 @@ func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check
 		task.StructureRev++
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 		return &task.Steps[len(task.Steps)-1], nil
+	case "done":
+		// 步完成必须走控制面（G19）：只写盘的话主控内存不认，重启还会被内存覆盖。
+		idx := -1
+		for i := range task.Steps {
+			if task.Steps[i].N == n {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return nil, fmt.Errorf("任务 %s 没有第 %d 步", taskID, n)
+		}
+		task.Steps[idx].Done = true
+		if strings.TrimSpace(evidence) != "" {
+			task.Steps[idx].Evidence = evidence
+		}
+		task.Steps[idx].Degraded = false
+		task.StructureRev++
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		return &task.Steps[idx], nil
 	case "check", "edit":
 		idx := -1
 		for i := range task.Steps {

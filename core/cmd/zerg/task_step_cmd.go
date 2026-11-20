@@ -289,7 +289,16 @@ func cmdTaskStepDone(inv *invocation, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 
-	// ⑧ 真跑：标 done + 存证据。
+	// ⑧ 真跑：主控在跑 ⇒ 走控制面（G19：只写盘会被主控内存覆盖）；打不到主控才回落盘面。
+	if handled, rc := stepDoneViaMaster(inv, stdout, stderr, id, n, evRaw); handled {
+		if rc != exitOK {
+			return rc
+		}
+		fmt.Fprintf(stdout, "%s task step done %s N=%d 已标 done=true（控制面 · 证据已存入）\n", progName, id, n)
+		return exitOK
+	}
+
+	// ⑨ 回落：标 done + 存证据（主控未运行）。旧编号注释保持原样。
 	if err := taskStepMarkDone(&d, n, evRaw); err != nil {
 		inv.setErr("usage", "step_not_found", err.Error())
 		fmt.Fprintf(stderr, "%s: %s\n", progName, err)
@@ -703,6 +712,27 @@ func cmdTaskStepEdit(inv *invocation, stdout, stderr io.Writer) int {
 //
 // 返回 handled=true 表示已由主控处理（rc 为最终退码）；handled=false 表示打不到主控，
 // 调用方回落到文件面（主控没在跑时，盘上任务件就是真相）。
+// stepDoneViaMaster 步完成走控制面（G19）：只写盘会被主控内存认不得、重启还会被覆盖。
+// 返回 (handled, rc)：连不上主控 ⇒ handled=false，由调用方回落盘面。
+func stepDoneViaMaster(inv *invocation, stdout, stderr io.Writer, id string, n int, evidence string) (bool, int) {
+	q := url.Values{}
+	q.Set("action", "done")
+	q.Set("n", strconv.Itoa(n))
+	q.Set("evidence", evidence)
+	path := "/api/tasks/" + url.PathEscape(id) + "/step?" + q.Encode()
+	status, body, err := postJSON(newClient(), path, "")
+	if err != nil {
+		var he *httpError
+		if !asHTTP(err, &he) {
+			return false, 0 // 连不上 ⇒ 主控没跑，回落盘面
+		}
+		fmt.Fprintf(stderr, "%s: 主控拒绝步完成（http=%d）：%s\n", progName, status, strings.TrimSpace(string(body)))
+		return true, exitBlocked
+	}
+	_ = body
+	return true, exitOK
+}
+
 func stepMutateViaMaster(inv *invocation, stdout, stderr io.Writer, id, action string, n int, do, check string) (bool, int) {
 	q := url.Values{}
 	q.Set("action", action)
