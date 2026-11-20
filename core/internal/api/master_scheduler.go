@@ -1632,6 +1632,45 @@ func repoRootForWorktree(wtDir string) (string, error) {
 // ⇒ 实测 19:52 terminate，19:57 该会话还在出第 70 条消息（继续吃引擎、继续写盘）。
 var taskChatCancel sync.Map
 
+// hasDoneEvidence —— 结账证据是否**非空**（三格全空 = 没有证据）。
+func hasDoneEvidence(t *Task) bool {
+	if t == nil || t.DoneEvidence == nil {
+		return false
+	}
+	e := t.DoneEvidence
+	return strings.TrimSpace(e.After.Cmd) != "" &&
+		strings.TrimSpace(e.After.Reading) != "" &&
+		strings.TrimSpace(e.Anchor) != ""
+}
+
+// evidenceFromJudgePass —— 用判官 pass 判决**代为**结账证据。
+//
+// 为什么允许代为：simple 任务那一轮跑的就是验收判据本身，判官账里有 verdict=pass 与明细；
+// 但结账面过去没人写 done_evidence ⇒ 账上 done、证据空。这里把它补成可查的三格。
+// 只认「本次 attempt 的 pass 判决」，拿不到就返回 nil（调用方据此退回 waiting_retry）。
+func evidenceFromJudgePass(task *Task) *DoneEvidence {
+	if task == nil {
+		return nil
+	}
+	detail := ""
+	if len(task.Notes) > 0 {
+		detail = strings.TrimSpace(task.Notes[len(task.Notes)-1])
+	}
+	cmd := "judge:settle_gate"
+	reading := "判官 pass：" + task.ID
+	if detail != "" {
+		reading += "（" + detail + "）"
+	}
+	return &DoneEvidence{
+		Kind:       "judge",
+		At:         time.Now().UTC().Format(time.RFC3339),
+		Machine:    "local",
+		ExpectedRC: 0,
+		Anchor:     cmd + " · " + task.ID,
+		After:      DoneReading{Cmd: cmd, RC: 0, Reading: reading},
+	}
+}
+
 // failOnWorktreeBuildLocked —— 建树失败的唯一出口（D9/D16 · Mr2109 定）。
 //
 // 纪律：**不删分支、不重建、不回落主干**——旧逻辑「强删同名分支重试一次」实测真触发过
@@ -3238,6 +3277,18 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 			if !passed {
 				task.Notes = append(task.Notes, "判官：本任务无 pass 判决 ⇒ 不收 done")
 				log.Printf("⚖️ scheduler: task %s 无判官 pass 判决 ⇒ 改 waiting_retry", task.ID)
+				st = "waiting_retry"
+			} else if !hasDoneEvidence(task) {
+				// ★ 94：判官 pass 但结账证据空 ⇒ 用判决补三格（它本来就跑了判据）。
+				// 实测 task-1795175904153461000：status=done 而 done_evidence 为空，
+				// 账上完成了却拿不出「凭什么」。
+				task.DoneEvidence = evidenceFromJudgePass(task)
+				log.Printf("🧾 scheduler: task %s 由判官 pass 判决补结账证据（%s）", task.ID, task.DoneEvidence.After.Cmd)
+			}
+			// ★ 94 第二半：证据仍为空 ⇒ 不收 done（只有判官在开时才这么严——关时不动存量行为）。
+			if st == StatusDone && !hasDoneEvidence(task) {
+				task.Notes = append(task.Notes, "判官已 pass 但结账证据仍为空 ⇒ 不收 done")
+				log.Printf("⚖️ scheduler: task %s 结账证据为空 ⇒ 改 waiting_retry", task.ID)
 				st = "waiting_retry"
 			}
 		}
