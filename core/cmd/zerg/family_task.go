@@ -288,18 +288,37 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		// （TaskStep{kind,text,done}）；无冒号 ⇒ kind=do、整串作文本。
 		steps := make([]map[string]any, 0, len(inv.steps))
 		for _, raw := range inv.steps {
-			kind, text := "do", raw
+			kind, text, outKind := "do", raw, ""
 			if k, v, ok := strings.Cut(raw, ":"); ok {
 				k = strings.TrimSpace(k)
-				if k == "do" || k == "check" || k == "done" {
+				switch {
+				case k == "do" || k == "check" || k == "done":
 					kind, text = k, strings.TrimSpace(v)
+				// ★ D18（2026-11-20）：显式声明步性质 —— `--step "kind=doc: …"` / `kind=code: …`
+				//   只读验证/文档步声明后不再被当改码步要求 git diff（实测误杀源头）。
+				case strings.HasPrefix(k, "kind="):
+					switch strings.TrimSpace(strings.TrimPrefix(k, "kind=")) {
+					case "doc", "code":
+						outKind = strings.TrimSpace(strings.TrimPrefix(k, "kind="))
+						kind, text = "do", strings.TrimSpace(v)
+					case "check":
+						outKind, kind, text = "check", "check", strings.TrimSpace(v)
+					}
 				}
 			}
 			// ★ 2026-11-18：kind=check 的文本落到 check 字段（判据），否则步循环永远「无判据 ⇒ 降级」。
 			if kind == "check" {
-				steps = append(steps, map[string]any{"kind": kind, "text": text, "do": text, "check": text})
+				m := map[string]any{"kind": kind, "text": text, "do": text, "check": text}
+				if outKind != "" {
+					m["output_kind"] = outKind
+				}
+				steps = append(steps, m)
 			} else {
-				steps = append(steps, map[string]any{"kind": kind, "text": text, "do": text})
+				m := map[string]any{"kind": kind, "text": text, "do": text}
+				if outKind != "" {
+					m["output_kind"] = outKind
+				}
+				steps = append(steps, m)
 			}
 		}
 		body["steps"] = steps

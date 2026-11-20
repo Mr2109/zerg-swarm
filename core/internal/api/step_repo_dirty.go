@@ -83,7 +83,7 @@ func stepIsDocStepFor(st TaskStep) bool {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(st.OutputKind)) {
-	case "doc":
+	case "doc", "check": // check=只读验证步：交付物是判据读数，不是仓库改动
 		return true
 	case "code":
 		return false
