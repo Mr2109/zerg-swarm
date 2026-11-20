@@ -6793,7 +6793,8 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	// ② 缺 `--yes`（且非 `--dry-run`）：fail-closed rc=2，计划件走 stderr（同族写面口径）。
-	if !inv.dryRun && !inv.yes {
+	// ★ 建议-01（Mr2109 2026-11-20 定）：记一条建议**零摩擦** —— add 不再要 --yes（只写候选池、幂等、不进正式账）。
+	if false && !inv.dryRun && !inv.yes {
 		fmt.Fprintf(stderr, "%s: 缺 `--yes`（D2 档 · 本族写面口径）—— 落池面一个字节不写\n", progName)
 		fmt.Fprintf(stderr, "  池件     : %s（%s）\n", poolPath, gapPoolCountText(mustReadGapPoolQuiet()))
 		fmt.Fprintf(stderr, "  候选     : source=%s · status=pending · ttl_days=%d · fp=%s\n", cand.Source, cand.TTLDays, cand.FP)

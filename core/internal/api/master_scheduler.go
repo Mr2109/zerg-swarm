@@ -1718,7 +1718,44 @@ func worktreePathFor(repoDir, branch string) string {
 
 // createWorktree 建 git worktree（repo 同级——独立目录 + 分支）
 // v2.5.5 T2——任务 git 底座——内部任务隔离开发
+// 工作树数量闸（片10）：4 起告警、8 起拒绝 —— 树越多，编译越慢、磁盘与内存越吃紧。
+const (
+	worktreeWarnN = 4
+	worktreeMaxN  = 8
+)
+
+// countWorktrees —— 数 <repo>/../zerg-wt 下的树目录（不看是否有效；失效的也算占用，等 gc 收）。
+func countWorktrees(repoDir string) int {
+	ents, err := os.ReadDir(filepath.Join(filepath.Dir(repoDir), "zerg-wt"))
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range ents {
+		if e.IsDir() {
+			n++
+		}
+	}
+	return n
+}
+
+// worktreeCapErr —— 数量闸判定（纯函数，便于单测）：达到硬上限返回错误，告警线只记日志。
+func worktreeCapErr(n int) error {
+	if n >= worktreeMaxN {
+		return fmt.Errorf("工作树已达硬上限 %d 棵（现存 %d）—— 先清树（孤儿树 rc≠0 时会留，用 tree gc 或人工清）再建", worktreeMaxN, n)
+	}
+	return nil
+}
+
 func createWorktree(repoDir, branch string) (string, error) {
+	if n := countWorktrees(repoDir); true {
+		if err := worktreeCapErr(n); err != nil {
+			return "", err
+		}
+		if n >= worktreeWarnN {
+			log.Printf("⚠️ scheduler: 工作树 %d 棵（告警线 %d / 上限 %d）—— 清理后再多派任务", n, worktreeWarnN, worktreeMaxN)
+		}
+	}
 	wtDir := worktreePathFor(repoDir, branch)
 	cmd := exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "add", wtDir, "-b", branch)
 	if out, err := cmd.CombinedOutput(); err != nil {
