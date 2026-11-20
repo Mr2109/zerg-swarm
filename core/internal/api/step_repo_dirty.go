@@ -73,10 +73,20 @@ func stepIsDocStep(do string) bool {
 	return false
 }
 
-// stepIsDocStepFor 文档步：本步交付物是 md/报告，不是代码改动（按 TaskStep.Doc 与 OutputKind 判定）。
+// stepIsDocStepFor 文档步判定：**声明优先**，关键词只在未声明时兜底。
+//
+// 顺序不能反：B 路把「核对/验收/审查」加进关键词表后，若先按词判，
+// 一条显式声明为 code 的核对步会被词表覆盖成文档步 ⇒ 无 diff 也算交付（放空）。
+// 声明 code ⇒ 一律按改码步；声明 doc ⇒ 一律按文档步；空 ⇒ 才看 do 文本。
 func stepIsDocStepFor(st TaskStep) bool {
-	if st.Doc || strings.EqualFold(st.OutputKind, "doc") {
+	if st.Doc {
 		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(st.OutputKind)) {
+	case "doc":
+		return true
+	case "code":
+		return false
 	}
 	return stepIsDocStep(st.Do)
 }
@@ -85,8 +95,8 @@ func stepIsDocStepFor(st TaskStep) bool {
 //
 // 文档步恒 true（保持原口径：认 step-N.md）。
 // 取不到 git 状态时返回 true（宁可放行也不误杀——真正的拦截交给判据）。
-func stepCodeArtifactOK(do string, before map[string]string) bool {
-	if stepIsDocStep(do) {
+func stepCodeArtifactOK(st TaskStep, before map[string]string) bool {
+	if stepIsDocStepFor(st) {
 		return true
 	}
 	after, err := repoDirtySet(stepRepoRoot())

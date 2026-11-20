@@ -126,4 +126,45 @@ func TestStepArtifactTypingRegression(t *testing.T) {
 	}
 }
 
+// TestReviewStepNoArtifactStillFails —— 声明为 code 的「核对」步，没有仓库改动 ⇒ 不 done。
+// 防的是「把核对/验收/审查一律当文档步」的放宽被滥用：性质要看声明，不看词。
+func TestReviewStepNoArtifactStillFails(t *testing.T) {
+	repo := gitInitArtifactsFixture(t, "task-review-no-diff")
+	repoRootForStep = repo
+	t.Cleanup(func() { repoRootForStep = "" })
 
+	s := &MasterScheduler{}
+	task := &Task{ID: "task-review-no-diff", Description: "核对", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "按验收判据逐条核对", OutputKind: "code", Check: "test 1 -eq 1"},
+	}}
+	_, _, _, _, _ = s.runTaskSteps(context.Background(), task,
+		func(_ context.Context, _, _, _ string) (string, bool, string, bool, error) {
+			return "natural", true, "只写了核对结论，没改仓库", false, nil
+		})
+	if task.Steps[0].Done {
+		t.Fatalf("声明 code 的核对步无 diff 不该 done")
+	}
+}
+
+// TestExplicitDocStepSkipsDiff —— 声明 doc 的步不要求仓库改动（性质来自任务书，不靠 do 词）。
+func TestExplicitDocStepSkipsDiff(t *testing.T) {
+	repo := gitInitArtifactsFixture(t, "task-doc-declared")
+	repoRootForStep = repo
+	t.Cleanup(func() { repoRootForStep = "" })
+
+	s := &MasterScheduler{}
+	task := &Task{ID: "task-doc-declared", Description: "写说明", Steps: []TaskStep{
+		{N: 1, Kind: "do", Do: "整理结论", OutputKind: "doc", Check: "test 1 -eq 1"},
+	}}
+	_, _, _, _, _ = s.runTaskSteps(context.Background(), task,
+		func(_ context.Context, _, _, _ string) (string, bool, string, bool, error) {
+			return "natural", true, "结论正文", false, nil
+		})
+	st := task.Steps[0]
+	if !st.Done || st.Degraded {
+		t.Fatalf("声明 doc 的步应 done 且非 degraded，got done=%v deg=%v", st.Done, st.Degraded)
+	}
+	if _, err := os.Stat(stepArtifactPath("task-doc-declared", 1)); err != nil {
+		t.Fatalf("doc 步应代落盘 step-1.md：%v", err)
+	}
+}

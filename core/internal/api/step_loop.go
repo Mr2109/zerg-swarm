@@ -202,7 +202,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		// 于是 10 条任务全部"没产物 ⇒ 停步"，而模型正文其实已经写好了。
 		// 这不是模型不做，是系统没给它一个能落盘的通道 —— 系统代落盘，内容仍归模型。
 		// 改码步是否有真产物（仓库两态对比）；文档步恒真。
-		codeOK := stepCodeArtifactOK(st.Do, beforeDirty)
+		codeOK := stepCodeArtifactOK(*st, beforeDirty)
 		if sha == "" && strings.TrimSpace(content) != "" && codeOK {
 			if werr := os.MkdirAll(filepath.Dir(artifact), 0o755); werr == nil {
 				body := "<!-- 系统代落盘：模型本轮正文（工具面拒绝了多行 fs write） -->\n\n" + content
