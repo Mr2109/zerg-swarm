@@ -7867,7 +7867,12 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "\n  转换率   : %s\n", rate)
 	fmt.Fprintf(stdout, "  分母     : promoted / (promoted + expired + pending) = %d / (%d + %d + %d) = %d\n", prom, prom, exp, pend, denom)
-	fmt.Fprintf(stdout, "  （`merged` 不计入分母：本片没有它的产出者 · 面照样列出来）\n")
+	fmt.Fprintf(stdout, "  （`merged` 不计入分母：片没有它的产出者 · 面照样列出来）\n")
+	// ★ 死池预警（参与者建议3）：池里攒着而 nobody消费时，光看转换率不够醒目 ⇒ 直接报警。
+	if pend > 0 && prom == 0 {
+		fmt.Fprintf(stdout, "死池预警 : pending=%d 而 promoted=0 ⇒ 这个池子**只进不出**（记了没人派）\n", pend)
+	}
+	fmt.Fprintf(stdout, "死池占比 : %.2f（pending / 总行数 = %d / %d）\n", float64(pend)/float64(total), pend, total)
 	fmt.Fprintf(stdout, "  真源     : %s（**本面一字不碰** · 只读）\n", gapLedgerPath())
 	return exitOK
 }
