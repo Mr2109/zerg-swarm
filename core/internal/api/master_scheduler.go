@@ -1173,28 +1173,36 @@ func (s *MasterScheduler) runTask(task *Task) {
 		s.runChatTask(task)
 		return
 	}
-	// v2.5.5 T2: 内部任务建 worktree（隔离开发——任务 git 底座——Mr2109）
-	// 外部任务不建（独立 git 管理——后续方案）
+	// 2026-11-20：建树判据改为「任务声明了 scope_paths（非 nil 且非空）」——不看 Type=="internal"。
+	// 只读类任务（scope_paths 为 nil）不建树，行为与今日一致。
 	worktreeDir := ""
-	if task.Type == "internal" && task.Workdir != "" {
-		// v2.5.5 修复（2026-08-24）: 分支名去重——任务 ID 已含 task- 前缀——不再加
-		branch := worktreeBranchFor(task.ID)
-		wt, err := createWorktree(task.Workdir, branch)
-		if err != nil {
-			// v2.5.5 修复（2026-08-21 发现——重跑任务分支残留冲突）: 强删旧分支重试一次
-			log.Printf("⚠️ scheduler: task %s worktree create failed (clearing stale branch, retrying): %v", task.ID, err)
-			_ = exec.Command("git", "-c", "core.quotepath=false", "worktree", "remove", "--force", filepath.Join(task.Workdir, "zerg-wt", branch)).Run()
-			_ = exec.Command("git", "-c", "core.quotepath=false", "branch", "-D", branch).Run()
-			wt2, err2 := createWorktree(task.Workdir, branch)
-			if err2 != nil {
-				log.Printf("⚠️ scheduler: task %s worktree retry failed (continuing in original dir): %v", task.ID, err2)
+	if shouldBuildWorktree(task) {
+		// Workdir 由派发方强制指向仓根（worktreeRepoRoot）：请求方填的 Workdir 只当提示，
+		// 绝不当树根；task.Workdir 的其它用途（报告/产物路径，见下）仍读原值，勿动。
+		repoDir := worktreeRepoRoot()
+		if repoDir != "" {
+			// v2.5.5 修复（2026-08-24）: 分支名去重——任务 ID 已含 task- 前缀——不再加
+			branch := worktreeBranchFor(task.ID)
+			wt, err := createWorktree(repoDir, branch)
+			if err != nil {
+				// v2.5.5 修复（2026-08-21 发现——重跑任务分支残留冲突）: 强删旧分支重试一次
+				log.Printf("⚠️ scheduler: task %s worktree create failed (clearing stale branch, retrying): %v", task.ID, err)
+				_ = exec.Command("git", "-c", "core.quotepath=false", "worktree", "remove", "--force", filepath.Join(repoDir, "zerg-wt", branch)).Run()
+				_ = exec.Command("git", "-c", "core.quotepath=false", "branch", "-D", branch).Run()
+				wt2, err2 := createWorktree(repoDir, branch)
+				if err2 != nil {
+					log.Printf("⚠️ scheduler: task %s worktree retry failed (continuing in original dir): %v", task.ID, err2)
+				} else {
+					worktreeDir = wt2
+					log.Printf("🌿 scheduler: task %s worktree retry succeeded: %s", task.ID, wt2)
+				}
 			} else {
-				worktreeDir = wt2
-				log.Printf("🌿 scheduler: task %s worktree retry succeeded: %s", task.ID, wt2)
+				worktreeDir = wt
+				log.Printf("🌿 scheduler: task %s worktree created: %s", task.ID, wt)
 			}
 		} else {
-			worktreeDir = wt
-			log.Printf("🌿 scheduler: task %s worktree created: %s", task.ID, wt)
+			// 派发方无仓根可用（ZERG_REPO 未设且 cwd 非 git 仓）：记日志，用原 workdir 继续
+			log.Printf("⚠️ scheduler: task %s has scope_paths but no repo root for worktree; continuing in original dir", task.ID)
 		}
 	}
 
@@ -1551,6 +1559,29 @@ func repoRootForWorktree(wtDir string) (string, error) {
 		return "", fmt.Errorf("repoRootForWorktree: 反推不一致（--show-toplevel=%q · 反推=%q）⇒ 不猜、不合", top, repo)
 	}
 	return repo, nil
+}
+
+// shouldBuildWorktree —— 任务是否该建 git worktree 的判据（2026-11-20 定）。
+//
+//   - 任务声明了 scope_paths（非 nil 且非空）⇒ 建树（改码任务：在隔离的 worktree 里改，merge 回 main）。
+//   - scope_paths 为 nil ⇒ 不建树（只读类任务，行为与今日一致）。
+//   - scope_paths = []（显式空）⇒ 不建树（同 nil，二者都「没声明可改范围」）。
+func shouldBuildWorktree(task *Task) bool {
+	return len(task.ScopePaths) > 0
+}
+
+// worktreeRepoRoot —— worktree 仓根（派发方强制指向：ZERG_REPO 优先，回落 cwd 的 git 顶层）。
+// ★ 为什么必须有它：建树的树根一律由派发方定（task.Workdir 由请求方填，只当提示——绝不当树根）。
+// 口径：ZERG_REPO 显式给 ⇒ 用它；否则 git -C cwd rev-parse --show-toplevel；仍失败 ⇒ 返回空串
+// （调用方记日志、用原 workdir 继续——不猜一个「干净」的 repo）。纯函数，无副作用。
+func worktreeRepoRoot() string {
+	if r := strings.TrimSpace(os.Getenv("ZERG_REPO")); r != "" {
+		return filepath.Clean(r)
+	}
+	if top, err := gitOut(".", "rev-parse", "--show-toplevel"); err == nil && top != "" {
+		return filepath.Clean(top)
+	}
+	return ""
 }
 
 // worktreePathFor 计算任务工作树目录（<repo>/../zerg-wt/<branch>）——纯函数，无副作用
