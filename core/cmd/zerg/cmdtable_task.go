@@ -85,6 +85,28 @@ func cmdtable_task() []*command {
 			endpoint: "POST /api/tasks/{id}/review?decision=<accept|reject>&note=<一句 可选>",
 			run:      cmdTaskReviewGuarded,
 		},
+		// ---- 片9：工作树账面与清理（只读 + 孤儿清理）----
+		{
+			path:    []string{"task", "tree", "ls"},
+			kind:    "TaskTreeLs",
+			summary: "工作树账面（只读）：几棵、谁的、state、是不是孤儿（任务已不在 queue/running）",
+			usage:   "zerg task tree ls [--json <字段>]",
+			arity:   "none",
+			fields:  []string{"name", "task_id", "branch", "state", "orphan"},
+			danger:  &dangerSpec{dangerScopeReadOnly, "（无）", "只读树目录与 .zerg-tree.json，零写", "片9 · 缺口账 2026-11-20", false, dangerScopeReadOnly},
+			opened:  true,
+			run:     cmdTaskTreeLs,
+		},
+		{
+			path:    []string{"task", "tree", "gc"},
+			kind:    "TaskTreeGc",
+			summary: "清孤儿树（D2 写面）：只删「任务已不在 queue/running」的树，活任务的一棵不碰",
+			usage:   "zerg task tree gc [--dry-run | --yes]",
+			arity:   "none",
+			danger:  &dangerSpec{dangerD2, "（无 —— 清的是孤儿树）", "删树目录 + 注销 git worktree 注册；不删分支、不碰活任务", "片9 · D9/D16 不再自删 ⇒ 需要人工清理入口", true, dangerScopeOutRepo},
+			opened:  true,
+			run:     cmdTaskTreeGc,
+		},
 		// ---- 批 D · 缺口 GAP-20261027-01：`task done`（D3 写面 · 「做完」的正门 · **本版已开放**）----
 		// 与 `task cancel` 同形（D2）但升一档：D3 + `--confirm=<短主机名>` + `--yes` 同时到才落账。
 		// ★ 只落 `done_evidence` 七格，**不写 closed_***（closed_reason 闭集是「撤下」语义 —— 混用正是病根）。
