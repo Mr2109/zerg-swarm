@@ -498,6 +498,9 @@ func main() {
 	r.Get("/api/help", handlers.HelpHandler)
 	// v2.5.5 归档检索（2026-08-22 Mr2109补充）: 归档列表/检索
 	r.Get("/api/archive", handlers.ArchiveHandler)
+	// 2026-11-20 只读缺口面（给 UI）: 两个缺口池（执行者意见队列 + 缺口队列）
+	r.Get("/api/gap-pools", handlers.GapPoolHandler)
+	r.Get("/api/gap-pools/*", handlers.GapPoolHandler)
 	// v2.5.5 内部任务分类（2026-08-22 Mr2109补充）: 清单 + 手动执行
 	r.Get("/api/internal-tasks", handlers.InternalTasksHandler)
 	r.Post("/api/internal-tasks/{id}/run", handlers.InternalTaskRunHandler)
