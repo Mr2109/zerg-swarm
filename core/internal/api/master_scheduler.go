@@ -1191,25 +1191,15 @@ func (s *MasterScheduler) runTask(task *Task) {
 			branch := worktreeBranchFor(task.ID)
 			wt, err := createWorktree(repoDir, branch)
 			if err != nil {
-				// v2.5.5 修复（2026-08-21 发现——重跑任务分支残留冲突）: 强删旧分支重试一次
-				log.Printf("⚠️ scheduler: task %s worktree create failed (clearing stale branch, retrying): %v", task.ID, err)
-				_ = exec.Command("git", "-c", "core.quotepath=false", "worktree", "remove", "--force", filepath.Join(repoDir, "zerg-wt", branch)).Run()
-				_ = exec.Command("git", "-c", "core.quotepath=false", "branch", "-D", branch).Run()
-				wt2, err2 := createWorktree(repoDir, branch)
-				if err2 != nil {
-					_ = recordTreeBuild(filepath.Join(repoDir, "zerg-wt", branch), task.ID, branch, task.ScopePaths, false)
-					log.Printf("⚠️ scheduler: task %s worktree retry failed (continuing in original dir): %v", task.ID, err2)
-				} else {
-					worktreeDir = wt2
-					// ★ 片3 自评抓到的真 bug：重试成功分支原来没埋 ready ⇒ 这棵树永远停在 pending。
-					_ = recordTreeBuild(wt2, task.ID, branch, task.ScopePaths, true)
-					log.Printf("🌿 scheduler: task %s worktree retry succeeded: %s", task.ID, wt2)
-				}
-			} else {
-				worktreeDir = wt
-				_ = recordTreeBuild(worktreeDir, task.ID, branch, task.ScopePaths, true)
-				log.Printf("🌿 scheduler: task %s worktree created: %s", task.ID, wt)
+				// D9/D16（Mr2109 定）：建树失败 ⇒ 标 failed 收口，**不删分支、不重建、不回落主干**。
+				// 旧逻辑「强删同名分支重试一次」实测真的触发过（探针5：分支已存在 ⇒ 强删重建），
+				// 而上游 worktrunk 明确记着这类回滚删过用户自己的分支——不该存在。
+				s.failOnWorktreeBuildLocked(task, filepath.Join(repoDir, "zerg-wt", branch), err)
+				return
 			}
+			worktreeDir = wt
+			_ = recordTreeBuild(worktreeDir, task.ID, branch, task.ScopePaths, true)
+			log.Printf("🌿 scheduler: task %s worktree created: %s", task.ID, wt)
 		} else {
 			// 派发方无仓根可用（ZERG_REPO 未设且 cwd 非 git 仓）：记日志，用原 workdir 继续
 			log.Printf("⚠️ scheduler: task %s has scope_paths but no repo root for worktree; continuing in original dir", task.ID)
@@ -1582,6 +1572,28 @@ func repoRootForWorktree(wtDir string) (string, error) {
 //   - 任务声明了 scope_paths（非 nil 且非空）⇒ 建树（改码任务：在隔离的 worktree 里改，merge 回 main）。
 //   - scope_paths 为 nil ⇒ 不建树（只读类任务，行为与今日一致）。
 //   - scope_paths = []（显式空）⇒ 不建树（同 nil，二者都「没声明可改范围」）。
+//
+// failOnWorktreeBuildLocked —— 建树失败的唯一出口（D9/D16 · Mr2109 定）。
+//
+// 纪律：**不删分支、不重建、不回落主干**——旧逻辑「强删同名分支重试一次」实测真触发过
+// （探针5：分支已存在 ⇒ 强删重建），而上游 worktrunk 记着这类回滚删过用户自己的分支。
+// 失败即收口：标 failed + 写 FailReason + 进 history + 落盘，树元数据记 failed。
+func (s *MasterScheduler) failOnWorktreeBuildLocked(task *Task, wtDir string, cause error) {
+	_ = recordTreeBuild(wtDir, task.ID, worktreeBranchFor(task.ID), task.ScopePaths, false)
+	log.Printf("❌ scheduler: task %s worktree create failed（不删分支/不重建/不回落主干）: %v", task.ID, cause)
+	task.applyStatus(StatusFailed, time.Now())
+	task.FailReason = "建树失败（不删分支/不重建/不回落主干）: " + cause.Error()
+	delete(s.running, task.ID)
+	if s.history == nil {
+		s.history = map[string]*Task{}
+	}
+	s.history[task.ID] = task
+	s.trimHistoryLocked()
+	if perr := saveTasksLocked(s.queue, s.running, s.history); perr != nil {
+		log.Printf("⚠️ 任务落盘失败: %v", perr)
+	}
+}
+
 func shouldBuildWorktree(task *Task) bool {
 	return len(task.ScopePaths) > 0
 }
