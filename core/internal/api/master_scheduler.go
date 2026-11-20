@@ -411,11 +411,11 @@ type MasterScheduler struct {
 	dispatchPaused bool             // 暂停派活（一等开关 · 持久化 —— 与 maxConcurrent=0 等价但记住原值）
 	onceRemaining  int              // `sched once --count` 剩余条数（0=未设 · 持久化）
 	// onceOnly —— `sched once --only a,b,c` 的本批名单：非名单任务一律不派（空=不限）
-onceOnly map[string]bool
+	onceOnly map[string]bool
 	// MoveToTopOnce —— `task move --to top` 一次性内存标记（GAP-20261118-01）：
 	//   让 prioPickLocked 本轮把对应件高于一切优先级/时间排序先取；认领离队即删除、
 	//   回归常规排序。只活一次，与 Task 自带优先级互不干扰，也不落盘。
-	moveToTopOnce map[string]bool
+	moveToTopOnce  map[string]bool
 	agentCmd       string                // CA 启动命令（zerg-agent 路径）
 	agentEnv       []string              // CA 环境变量（网关地址/token）
 	taskDirForCall string                // v2.5.6: 当前 zerg 流程任务目录（write_file 工具写文件用）
@@ -2798,7 +2798,7 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 		// ★ 2026-11-19：`paused`（续跑 3 次仍未完 ⇒ 转人工）也是**非终态**，必须能回队。
 		// 实测：两条任务转人工后 `task retry`/`task resume` 全拒（一个只认 failed/retry，
 		// 一个只在 queue 里找）⇒ 任务困在 history，没有口子能救。
-		if t.ID == taskID && (t.Status == "failed" || t.Status == "retry" || t.Status == "paused") {
+		if t.ID == taskID && (t.Status == "failed" || t.Status == "retry" || t.Status == "paused" || t.Status == "waiting_retry") {
 			t.applyStatus(StatusQueued, time.Now())
 			t.RetryCount = 0
 			t.FailReason = ""
