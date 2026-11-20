@@ -227,7 +227,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		// ★ 改码步例外：仓库没改动 ⇒ 判据过也不算完成（否则 `test 1 -eq 1` 这类恒过判据
 		// 会让"只写正文"的改码步判 done —— 今晚 4 次假完成就是这么来的）。
 		if sha == "" && strings.TrimSpace(st.Check) != "" && codeOK {
-			rc, out, cerr := runStepCheck(st.Check, stepCheckTimeout)
+			rc, out, cerr := runStepCheckIn(task.WorktreePath, st.Check, stepCheckTimeout)
 			if cerr == nil && rc == 0 {
 				st.Done = true
 				st.Degraded = false
@@ -292,7 +292,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			continue
 		}
 
-		rc, out, cerr := runStepCheck(st.Check, stepCheckTimeout)
+		rc, out, cerr := runStepCheckIn(task.WorktreePath, st.Check, stepCheckTimeout)
 		switch {
 		case errors.Is(cerr, ErrStepCheckBudget):
 			st.FailKind = "budget"

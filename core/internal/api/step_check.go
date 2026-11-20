@@ -105,6 +105,12 @@ func stepCheckAllowed(cmd string) (bool, string) {
 //
 // timeout<=0 时用 600s 默认。超时 ⇒ rc=-1 且返回 ErrStepCheckBudget。
 func runStepCheck(cmd string, timeout time.Duration) (int, string, error) {
+	return runStepCheckIn("", cmd, timeout)
+}
+
+// runStepCheckIn —— 同上，但可指定工作目录（一任务一树时传 task.WorktreePath）。
+// dir 为空 ⇒ 沿用当前进程 cwd（旧行为不变）。
+func runStepCheckIn(dir, cmd string, timeout time.Duration) (int, string, error) {
 	if ok, why := stepCheckAllowed(cmd); !ok {
 		return -1, "", fmt.Errorf("判据命令被拒：%s", why)
 	}
@@ -112,6 +118,9 @@ func runStepCheck(cmd string, timeout time.Duration) (int, string, error) {
 		timeout = 600 * time.Second
 	}
 	c := exec.Command("/bin/sh", "-lc", cmd)
+	if dir != "" {
+		c.Dir = dir // ★ 片1b 最后一格：判据要在任务自己的树里跑，而不是仓根
+	}
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // 独立进程组 ⇒ 超时可整组杀
 	var sb strings.Builder
 	c.Stdout = &sb
