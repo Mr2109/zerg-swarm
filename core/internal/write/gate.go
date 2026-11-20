@@ -94,7 +94,11 @@ func Gate(p Plan, meta Meta) error {
 	if err := gateCheckContent(p); err != nil {
 		return err
 	}
-	// ⑥ 身份来源。
+	// ⑥ 工作目录：必须在任务工作树内（主干仓根拒；hotfix 通道留审计）。
+	if err := gateCheckWorktree(p, meta); err != nil {
+		return err
+	}
+	// ⑦ 身份来源。
 	return gateCheckActorSource(meta)
 }
 
