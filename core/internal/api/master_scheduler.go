@@ -243,7 +243,11 @@ type Task struct {
 
 	// Steps —— 复合任务步清单（do/check/done 前缀，语义见 core/cmd/zerg/task_steps.go）
 	Steps []TaskStep `json:"steps,omitempty"`
-	cmd   *exec.Cmd  // 运行中的 CA 进程（打断发信号用——非导出）
+	// PredecessorIDs —— 前置任务 id 清单（GAP-20261120-01）：派发任一前置不是 done
+	// ⇒ 整件放回队列不认领（靠判定不靠优先级碰运气）。空 = 无前置，零回归。
+	// ★ omitempty：老件无此格，落盘后 JSON 不冒一列（读数面口径一致）。
+	PredecessorIDs []string  `json:"predecessor_ids,omitempty"`
+	cmd            *exec.Cmd // 运行中的 CA 进程（打断发信号用——非导出）
 }
 
 // TaskStep 复合任务的一步（do/check/done 前缀见 core/cmd/zerg/task_steps.go）。
@@ -896,7 +900,15 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 			break
 		}
 		// P1 优先权：把这次派发记入容量账（保留位的两本债靠它）。
+		// 前置未就绪（依赖未 done）⇒ 放回队列，本轮不认领（靠判定不靠优先级碰运气）。
+		if s.depsBlocked(task) {
+			heap.Push(&s.queue, task)
+			pushedBack++
+			log.Printf("⏳ scheduler: task %s 前置未就绪（依赖未 done）⇒ 放回队列，本轮不认领", task.ID)
+			continue
+		}
 		cls := prioqueue.ClassOrDefault(task.Class)
+		cls = prioqueue.ClassOrDefault(task.Class)
 		s.picker.NoteDispatched(cls, 0)
 		if reason != prioqueue.ReasonScore {
 			// 保留位放行要留痕：不然"为什么它先走了"只能靠猜。
@@ -1041,6 +1053,32 @@ func (s *MasterScheduler) chatSlotFree() bool {
 		maxConc = 2
 	}
 	return s.chatInflight < maxConc
+}
+
+// depsBlocked 报告某任务是否因前置未 done 而不能认领（只看 status==done；查 queue/running/waiting/history 四处）。
+func (s *MasterScheduler) depsBlocked(t *Task) bool {
+	if len(t.DependsOn) == 0 {
+		return false
+	}
+	statusOf := func(id string) string {
+		for _, x := range s.queue {
+			if x.ID == id {
+				return x.Status
+			}
+		}
+		for _, m := range []map[string]*Task{s.running, s.waiting, s.history} {
+			if x, ok := m[id]; ok {
+				return x.Status
+			}
+		}
+		return ""
+	}
+	for _, dep := range t.DependsOn {
+		if statusOf(dep) != StatusDone {
+			return true
+		}
+	}
+	return false
 }
 
 // chatTaskAdmissible 报告某条任务这一轮能否被派发（会话任务还要有槽位）。
