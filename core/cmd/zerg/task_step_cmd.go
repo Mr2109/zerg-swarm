@@ -772,8 +772,13 @@ func stepCheckVacuous(cmd string) bool {
 	if c == "" {
 		return true
 	}
-	for _, assert := range []string{"grep -q", "grep -c", "test -n", "test -z", "test -s", "test -f",
-		"[ ", "-eq", "-ne", "-gt", "-lt", "$(", "wc -l", "cmp "} {
+	// `--json` 是仓里「可机判」的记号（与 ③ 的 hasFilter 同口径、与 ② 的 gap ls 口径一致）：
+	// 带 --json 就不算恒真列举 —— 否则 `zerg gap ls --json` 这类明明可判的判据会被误杀。
+	if strings.Contains(c, "--json") {
+		return false
+	}
+	for _, assert := range []string{"grep -q", "grep -c", "grep ", "test -n", "test -z", "test -s", "test -f",
+		"[ ", "-eq", "-ne", "-gt", "-lt", "$(", "wc ", "cmp "} {
 		if strings.Contains(c, assert) {
 			return false
 		}
