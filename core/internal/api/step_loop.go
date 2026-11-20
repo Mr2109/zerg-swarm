@@ -52,6 +52,9 @@ func stepPrompt(task *Task, idx int) string {
 	fmt.Fprintf(&b, "第 %d/%d 步目标：%s\n", st.N, len(task.Steps), st.Label())
 	if strings.TrimSpace(st.Check) != "" {
 		fmt.Fprintf(&b, "本步判据：%s\n", st.Check)
+		if !strings.Contains(st.Check, "|") {
+			fmt.Fprintf(&b, "自测命令（可直接跑）：%s\n", st.Check)
+		}
 	}
 	if prev != "" {
 		fmt.Fprintf(&b, "上一步产物：%s（要引用就自己读，不要猜）\n", prev)
@@ -67,7 +70,8 @@ func stepPrompt(task *Task, idx int) string {
 			fmt.Fprintf(&b, "- %s\n", n)
 		}
 	}
-	fmt.Fprintf(&b, "硬要求：产物写 %s（用 fs write，绝对路径，内容要能支撑本步判据）。\n", stepArtifactPath(task.ID, st.N))
+	b.WriteString("交付判定：改码步看仓库里是否真有改动（新增/修改文件），只写说明文字不算；文档步看 md 是否落盘。\n")
+	fmt.Fprintf(&b, "硬要求：交付要能被本步判据验到；产物写 %s（写说明就写在正文里，系统会代落盘——不必自己用 fs write 写多行，那条路会拒）。\n", stepArtifactPath(task.ID, st.N))
 	if st.N < len(task.Steps) && idx+1 < len(task.Steps) {
 		b.WriteString("这不是最后一步：✗ 不要写 report.md。\n")
 	} else {
@@ -313,6 +317,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			st.FailKind = "exec"
 			st.FailCount++
 			stopAt, stopReason = st.N, fmt.Sprintf("判据不通过（rc=%d）", rc)
+			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步判据未过（rc=%d）：%s", st.N, rc, truncateRunes(out, 400)))
 			log.Printf("❌ scheduler: task %s 第 %d 步判据 rc=%d ⇒ 停（输出前 80 字：%s）",
 				task.ID, st.N, rc, truncateRunes(out, 80))
 		default:
