@@ -551,6 +551,17 @@ func (s *MasterScheduler) Start() {
 		log.Printf("🩹 scheduler: 启动对账收回 %d 条丢件", n)
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 	}
+	// ★ 对话-卫生-2516：启动清空壳会话（零消息且创建超过 6h）——
+	// `chat new` 一建就落库，列表会被空壳灌满（实测曾 195/249）。异步做，不占启动锁。
+	go func() {
+		st, err := chat.OpenChatStore()
+		if err != nil || st == nil {
+			return
+		}
+		if n, perr := st.PruneEmptySessions(6 * 3600); perr == nil && n > 0 {
+			log.Printf("🧹 scheduler: 启动清空壳会话 %d 个（零消息 · 超过 6h）", n)
+		}
+	}()
 	restored := s.queue.Len()
 	s.dispatchLocked()
 	// ★ 2026-11-16：运行期守护 —— 任务 goroutine 无声死掉时槽位不释放（实测卡 2.5 小时、队列不动）。

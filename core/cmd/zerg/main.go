@@ -1755,6 +1755,9 @@ func parseInvocation(args []string) (*invocation, error) {
 		// 布尔 ⇒ 与 `--purge`/`--stats` 同一条路写进 kv；✗ 不进 valueFlagName（门73 判据丙）。
 		case a == "--keep-structure":
 			inv.kvSet(a, "true")
+		// `task tree gc --purge-branch`（布尔）—— 清孤儿树时连分支一起删
+		case a == "--purge-branch":
+			inv.kvSet(a, "true")
 		// `task review` 的两档裁定（布尔 · 二选一由命令自己判）——同 --purge 的路：写 kv，不进名字表
 		case a == "--accept":
 			inv.kvSet(a, "true")

@@ -140,7 +140,7 @@ func cmdTaskTreeGc(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, schedPlanHeader)
 		fmt.Fprintf(stdout, "  动作     : %s task tree gc\n", progName)
 		fmt.Fprintf(stdout, "  树根     : %s\n", root)
-		fmt.Fprintf(stdout, "  将清     : %d 棵孤儿树（活任务的一棵不碰）\n", len(cands))
+		fmt.Fprintf(stdout, "  将清     : %d 棵孤儿树（活任务的一棵不碰）· 删分支=%v\n", len(cands), inv.hasFlag("--purge-branch"))
 		for _, c := range cands {
 			fmt.Fprintf(stdout, "    - %s（state=%s）\n", c.Name, c.State)
 		}
@@ -157,6 +157,18 @@ func cmdTaskTreeGc(inv *invocation, stdout, stderr io.Writer) int {
 		// 先注销 git worktree（branches 由 .git 管），再删目录
 		_ = exec.Command("git", "-C", filepath.Dir(root), "worktree", "remove", "--force", c.Path).Run()
 		if err := os.RemoveAll(c.Path); err == nil {
+			// 可选：连分支一起删（默认**留着** —— 产物可能还在分支上，删了没法查）
+			if inv.hasFlag("--purge-branch") {
+				br := c.Branch
+				if br == "" {
+					br = c.Name
+				}
+				if out, berr := exec.Command("git", "-C", filepath.Dir(root), "branch", "-D", br).CombinedOutput(); berr != nil {
+					fmt.Fprintf(stderr, "%s: 删分支 %s 失败：%v %s\n", progName, br, berr, strings.TrimSpace(string(out)))
+				} else {
+					fmt.Fprintf(stdout, "   ↳ 分支 %s 已删\n", br)
+				}
+			}
 			removed++
 			fmt.Fprintf(stdout, "🧹 清掉 %s（task=%s state=%s）\n", c.Name, c.TaskID, c.State)
 		} else {

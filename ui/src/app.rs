@@ -543,10 +543,6 @@ impl ZergApp {
                         .collect();
                     // APP-A03（2026-09-10 审计）: 后端会产出 waiting_retry（环境故障挂起，机器恢复自动重派）
                     // 原实现三个分组都不含它 → 任务在界面凭空消失、右键不可达。补专门分组。
-                    let waiting: Vec<_> = list
-                        .iter()
-                        .filter(|t| t.status.as_deref() == Some("waiting_retry"))
-                        .collect();
                     let done: Vec<_> = list
                         .iter()
                         .filter(|t| t.status.as_deref() == Some("done"))
@@ -663,18 +659,6 @@ impl ZergApp {
                             }
                         }
                     });
-                    let waiting_count = waiting.len();
-                    egui::CollapsingHeader::new(t!("task.group_waiting", n = waiting_count))
-                        .id_salt("task_group_waiting_retry") // APP-A08: 稳定 id
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for t in &waiting {
-                                self.task_row(ui, t);
-                            }
-                            if waiting_count == 0 {
-                                ui.weak(t!("common.none"));
-                            }
-                        });
                     // Mr2109: 失败任务单独成组（不再混入完成组）
                     let failed_count = failed.len();
                     egui::CollapsingHeader::new(t!("task.group_failed", n = failed_count))
