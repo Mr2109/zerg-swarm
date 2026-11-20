@@ -162,6 +162,46 @@ var constraintMarkers = []string{
 	"绝不能", "永远不要", "一定要", "记住", "只能", "不要",
 }
 
+// imperativeStarters — 短指令开头动词（闭集）：不带标记词、但以动词开头的祈使短句也算约束。
+// 刻意不含「读/看/帮」等——这些后面常跟长宾语（「读一下这个文件的功能」），误报源。
+var imperativeStarters = []string{"改", "按", "先", "别", "不要", "用", "走", "加", "删", "换"}
+
+// shortImperativeMaxRunes — 短指令长度上限（超出不登记，防把长句当短命令）
+const shortImperativeMaxRunes = 30
+
+// isShortImperative — 无标记词但以动词开头的祈使短句是否算约束（召回优先，见文件头「精度边界」）。
+// 口径：长度落在 [min, 30]，且以 imperativeStarters 开头；或含「一下」且以清单动词开头。
+func isShortImperative(canonical string) bool {
+	runes := []rune(canonical)
+	if len(runes) < constraintSentenceMinRunes || len(runes) > shortImperativeMaxRunes {
+		return false
+	}
+	for _, p := range imperativeStarters {
+		if strings.HasPrefix(canonical, p) {
+			return true
+		}
+	}
+	// ★ 收尾（父代）：动词短语在**句中**也算 —— 「这个改成双路」主语在前，动词不在开头，
+	// 原判定只认开头 ⇒ 漏掉。这里按短语判，且**不再用「一下」**（它会把
+	// 「读一下这个文件的功能」这类叙述句误判成指令，判据当场抓到）。
+	for _, pat := range []string{"改成", "换成", "改为", "换为", "删掉", "加上", "去掉", "先别", "不要"} {
+		if strings.Contains(canonical, pat) {
+			return true
+		}
+	}
+	return false
+}
+
+// startsWithImperative — 是否以 imperativeStarters 中任一字开头
+func startsWithImperative(s string) bool {
+	for _, p := range imperativeStarters {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
 // constraintMarkersASCII — 英文硬约束标记词（小写后匹配）
 var constraintMarkersASCII = []string{"must", "never", "do not", "don't", "required", "mandatory"}
 
@@ -198,6 +238,9 @@ func isConstraintSentence(canonical string) bool {
 		if strings.Contains(canonical, m) {
 			return true
 		}
+	}
+	if isShortImperative(canonical) {
+		return true
 	}
 	return false
 }
