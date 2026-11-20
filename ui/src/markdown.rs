@@ -233,7 +233,9 @@ fn render_heading(ui: &mut egui::Ui, level: usize, text: &str) {
         2 => 18.0,
         _ => 15.0,
     };
-    ui.label(RichText::new(text).size(size).strong());
+    // ★ 剥掉 `###` 前缀再渲染 —— 原来直接把整行印出来，于是正文里到处是 `###`（Mr2109 实测指出的）
+    let body = text.trim_start().trim_start_matches('#').trim_start();
+    ui.label(RichText::new(body).size(size).strong());
 }
 
 fn render_list(ui: &mut egui::Ui, lines: &[&str]) {
@@ -269,11 +271,62 @@ fn render_paragraph(ui: &mut egui::Ui, lines: &[&str]) {
     }
 }
 
+/// is_table_block —— 是否整段是 Markdown 表格（首行含 |，第二行是 |---| 分隔行）。
+fn is_table_block(lines: &[&str]) -> bool {
+    if lines.len() < 2 {
+        return false;
+    }
+    let has_pipe = |l: &str| l.trim().starts_with('|') || l.trim().ends_with('|');
+    if !has_pipe(lines[0]) {
+        return false;
+    }
+    let sep = lines[1].trim();
+    sep.contains("---") && sep.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+}
+
+/// render_table —— 表格按**等宽列**渲染（不做横向滚动，不做富文本；先把 `|---|` 从正文里清掉）。
+fn render_table(ui: &mut egui::Ui, lines: &[&str]) {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if i == 1 && is_table_block(lines) {
+            continue; // 分隔行不渲染
+        }
+        let t = l.trim().trim_matches('|');
+        rows.push(t.split('|').map(|c| c.trim().to_string()).collect());
+    }
+    // 每列宽 = 该列最长内容（字符数，CJK 按 2 计宽）
+    let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut widths = vec![0usize; cols];
+    for r in &rows {
+        for (i, c) in r.iter().enumerate() {
+            let w: usize = c.chars().map(|ch| if ch as u32 > 0x2E80 { 2 } else { 1 }).sum();
+            widths[i] = widths[i].max(w);
+        }
+    }
+    for r in &rows {
+        let mut line = String::new();
+        for (i, c) in r.iter().enumerate() {
+            let w: usize = c.chars().map(|ch| if ch as u32 > 0x2E80 { 2 } else { 1 }).sum();
+            line.push_str(c);
+            if i + 1 < r.len() {
+                line.push_str(&" ".repeat(widths[i].saturating_sub(w) + 2));
+            }
+        }
+        ui.label(RichText::new(line).monospace());
+    }
+}
+
 fn render_block(ui: &mut egui::Ui, block: &str) {
     let lines: Vec<&str> = block.lines().collect();
 
     if is_code_block(block) {
         render_code_block(ui, block);
+        ui.add_space(PAD_PARA);
+        return;
+    }
+
+    if is_table_block(&lines) {
+        render_table(ui, &lines);
         ui.add_space(PAD_PARA);
         return;
     }
@@ -300,8 +353,32 @@ pub fn render_markdown(ui: &mut egui::Ui, text: &str) {
     if text.trim().is_empty() {
         return;
     }
-    for block in split_blocks(text) {
-        render_block(ui, block);
+    // ★ 表格是**跨行**的，而 split_blocks 一行一块 ⇒ 先把连续的 |行 归成一组再渲染。
+    //   实测病灶：正文里到处露出 `|` 与 `|---|`（Mr2109 指出）。
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i];
+        if l.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+        // 表格起点：本行含 |，下一行是分隔行
+        let is_table_start = l.contains('|')
+            && i + 1 < lines.len()
+            && lines[i + 1].contains("---")
+            && lines[i + 1].chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+        if is_table_start {
+            let start = i;
+            while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
+                i += 1;
+            }
+            let block = lines[start..i].join("\n");
+            render_block(ui, &block);
+            continue;
+        }
+        render_block(ui, l);
+        i += 1;
     }
 }
 
