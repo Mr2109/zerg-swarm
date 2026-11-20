@@ -117,8 +117,10 @@ func readTreeMeta(wtDir string) (TreeMeta, bool) {
 }
 
 // recordTreeBuild —— 工作树元数据收口（写面三态的唯一入口）。
-//  success（ok==true）：先 pending 后覆盖 ready（pending 永远不驻留）。
-//  failure（ok==false）：树已半建（目录在）⇒ failed；树没建出来（目录不在）⇒ 不写（归为可 prune）。
+//
+//	success（ok==true）：先 pending 后覆盖 ready（pending 永远不驻留）。
+//	failure（ok==false）：树已半建（目录在）⇒ failed；树没建出来（目录不在）⇒ 不写（归为可 prune）。
+//
 // ★ 绝不允许 pending 驻留为终态：ready/failed 必覆盖之。
 func recordTreeBuild(wtDir, taskID, branch string, scopePaths []string, ok bool) error {
 	if !ok {
@@ -131,3 +133,27 @@ func recordTreeBuild(wtDir, taskID, branch string, scopePaths []string, ok bool)
 	return markTreeReady(wtDir, taskID, branch, scopePaths)
 }
 
+// markTreeOrphan —— 把树元数据标成 orphan（保留其它字段；读不到就建一份最小的）。
+func markTreeOrphan(wtDir, reason string) error {
+	meta, ok := readTreeMeta(wtDir)
+	if !ok {
+		meta = TreeMeta{TaskID: filepath.Base(wtDir), Branch: filepath.Base(wtDir)}
+	}
+	meta.State = "orphan"
+	return writeTreeMeta(wtDir, meta)
+}
+
+// readTreeMetaState —— 取 (state, heartbeat)；读不到返回 ("", 零值)。
+func readTreeMetaState(wtDir string) (string, time.Time) {
+	m, ok := readTreeMeta(wtDir)
+	if !ok {
+		return "", time.Time{}
+	}
+	var hb time.Time
+	if m.Heartbeat != "" {
+		if t, perr := time.Parse(time.RFC3339, m.Heartbeat); perr == nil {
+			hb = t
+		}
+	}
+	return m.State, hb
+}

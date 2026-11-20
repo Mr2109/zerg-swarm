@@ -2939,10 +2939,57 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 		log.Printf("  stale %s merged back to main (task artifacts kept)\n", branch)
 		return true
 	}
-	exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "remove", "--force", wtDir).Run()
-	exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "branch", "-D", branch).Run()
-	log.Printf("  stale %s had no report — cleaned up (task is dead)\n", branch)
-	return true
+	// ★ 片4（D9/D16）：无报告**不再强清**——那会把用户/别路正在用的树连分支一起删掉
+	// （上游工具的血泪：旧回滚删过用户自己的分支）。改为标 orphan，等人/巡检处置。
+	_ = markTreeOrphan(wtDir, "no_report")
+	log.Printf("  stale %s 无报告 ⇒ 标 orphan（不删树、不删分支，等巡检/人工）\n", branch)
+	return false
+}
+
+// pruneOrphans —— 回收 orphan 树：三面交叉（元数据 state=orphan + 心跳超宽限 + 目录真在），
+// 删除走 rename 到 <.trash> 再延时清（✗ 不 rm -rf：误删事故太多）。
+//
+// dryRun=true 只报告不动物。返回 (命中数, 明细)。
+func pruneOrphans(repoDir string, dryRun bool) (int, []string) {
+	root := filepath.Join(filepath.Dir(repoDir), "zerg-wt")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0, nil
+	}
+	const grace = 7 * 24 * time.Hour
+	now := time.Now()
+	n := 0
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		state, hb := readTreeMetaState(dir)
+		if state != "orphan" {
+			continue
+		}
+		age := now.Sub(hb)
+		if hb.IsZero() || age < grace {
+			out = append(out, e.Name()+": 未过宽限期（"+age.Round(time.Hour).String()+" / 7d）")
+			continue
+		}
+		n++
+		if dryRun {
+			out = append(out, e.Name()+": 可回收（orphan · "+age.Round(time.Hour).String()+"）")
+			continue
+		}
+		trash := filepath.Join(filepath.Dir(repoDir), ".trash")
+		_ = os.MkdirAll(trash, 0o755)
+		dst := filepath.Join(trash, e.Name()+"-"+now.Format("20060102-150405"))
+		if rerr := os.Rename(dir, dst); rerr != nil {
+			out = append(out, e.Name()+": rename 进 .trash 失败（"+rerr.Error()+"）")
+			continue
+		}
+		_ = exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "prune", "-v").Run()
+		out = append(out, e.Name()+": 已移入 .trash → "+filepath.Base(dst))
+	}
+	return n, out
 }
 
 // settleChatStatusLocked —— 收口一条对话任务的终态（调用方持 s.mu）。
