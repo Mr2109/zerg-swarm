@@ -27,6 +27,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"encoding/json"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -397,7 +398,17 @@ func applyRollback(abs string, p Plan, existed bool) error {
 }
 
 // lintGoSyntax —— 写后语法自检（GAP-20261108-06）：.go 件落盘前先解析，坏了就不许 rename。
+//
+// ★ 2026-11-21 补 .json 分支：原来非 .go 一律 return nil ⇒ **坏 JSON 能直接进树**，
+//   只能等下游 build/门禁事后发现（实测 `fs write` 写坏 json rc=0 放行）。
+//   JSON 没有「部分合法」的中间态，用 json.Valid 一次判死即可。
 func lintGoSyntax(path string, data []byte) error {
+	if strings.HasSuffix(path, ".json") {
+		if !json.Valid(data) {
+			return fmt.Errorf("写后自检失败：%s 不是合法 JSON（%s）", filepath.Base(path), jsonSyntaxErrAt(data))
+		}
+		return nil
+	}
 	if !strings.HasSuffix(path, ".go") {
 		return nil
 	}
@@ -405,4 +416,26 @@ func lintGoSyntax(path string, data []byte) error {
 		return fmt.Errorf("写后自检失败：%v", err)
 	}
 	return nil
+}
+
+// jsonSyntaxErrAt —— 把 json.Valid 的布尔结论翻成「第几字节附近坏了」，给写者一个可定位的读数。
+// json 包不导出错误位置（Valid 只回 bool），退一步扫到第一个解析失败的前缀长度。
+func jsonSyntaxErrAt(data []byte) string {
+	var v any
+	if err := json.Unmarshal(data, &v); err == nil {
+		return "未知位置"
+	} else {
+		n := len(data)
+		// 前缀二分：找最短的非法前缀（够用即可，不求最小）
+		lo, hi := 0, n
+		for lo < hi {
+			mid := (lo + hi) / 2
+			if json.Valid(data[:mid]) {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		return fmt.Sprintf("首个不合法处约在第 %d 字节", lo)
+	}
 }
