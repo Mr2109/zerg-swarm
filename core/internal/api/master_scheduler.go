@@ -3230,8 +3230,46 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		task.CompletedAt = time.Now()
 		s.history[task.ID] = task
 	}
+	// ★ 片 simple绕树③（实测 task-1795179315008303000）：done 了、树还在、没人管。
+	// 纪律：done 且树存在 ⇒ 必须处置——能合回就合回（no-ff），合不回就**记孤儿账并挪名**，
+	// ✗ 不许留一棵没人认领的树。异步做（git 操作慢，不能占着 s.mu）。
+	if st == StatusDone && task.WorktreePath != "" {
+		go s.settleWorktreeAfterDone(task.ID, task.WorktreePath)
+	}
 	// ★ sched once：数到位就自动暂停（只数真结账的收口）
 	s.consumeOnceLocked(task.ID, st)
+}
+
+// settleWorktreeAfterDone —— 任务 done 之后处置它的工作树（片 simple绕树）。
+//
+// 三种结局都写日志，不留模糊地带：
+//
+//	· 合回成功 ⇒ 树与分支都已清（mergeWorktree 负责，--no-ff）
+//	· 报告只在状态目录 ⇒ 先补进树（mergeWorktree 要求树里有报告），再合
+//	· 合不回 ⇒ 树改名成 <树>-orphan 记孤儿账（✗ 不静默删除，产物还在）
+func (s *MasterScheduler) settleWorktreeAfterDone(taskID, wt string) {
+	if wt == "" {
+		return
+	}
+	if _, err := os.Stat(wt); err != nil {
+		return // 已经不在（复查路合过/清理过）
+	}
+	if _, err := os.Stat(filepath.Join(wt, "report.md")); err != nil {
+		src := filepath.Join(statepath.Dir(), "zerg-tasks", taskID, "report.md")
+		if b, rerr := os.ReadFile(src); rerr == nil {
+			_ = os.WriteFile(filepath.Join(wt, "report.md"), b, 0o644)
+		}
+	}
+	if err := mergeWorktree(wt); err != nil {
+		orphan := wt + "-orphan"
+		if rerr := os.Rename(wt, orphan); rerr == nil {
+			log.Printf("🧷 scheduler: task %s 合回失败 ⇒ 树转孤儿 %s：%v", taskID, orphan, err)
+		} else {
+			log.Printf("❌ scheduler: task %s 合回失败且转孤儿失败：%v / %v", taskID, err, rerr)
+		}
+		return
+	}
+	log.Printf("✅ scheduler: task %s 已合回主干（no-ff）并清树", taskID)
 }
 
 // appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与
