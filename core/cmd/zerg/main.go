@@ -2501,7 +2501,7 @@ func valueFlagName(a string) string {
 	// 名册面旗标（波① `T1a` · `Q-099`：`model add` 往 `gateway/fleet.yaml` 写一条）。
 	// 与上面几排同一口径：值照收，语义在各自命令里判（`model add` 逐个校验）。
 	switch a {
-	case "--host", "--on-missing", "--backend", "--ctx", "--match", "--paths", "--mem-gb", "--size-bytes", "--arch", "--mmproj", "--added", "--cmd":
+	case "--host", "--on-missing", "--backend", "--ctx", "--match", "--paths", "--into", "--mem-gb", "--size-bytes", "--arch", "--mmproj", "--added", "--cmd":
 		return a
 	}
 	// ★ 本单（缺失项 `GAP-20260927-172` 之正解 · E1 `fleet render`）：`--roster <名册件>` —— 真源名册

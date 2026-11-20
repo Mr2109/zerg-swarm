@@ -7727,7 +7727,16 @@ func cmdGapIdeaDiscard(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	nb := c
-	nb.Status = "expired"
+	// ★ 缺口（2026-11-20 实测）：discard 一律记 expired ⇒ 看不出这条建议被谁吸收，审计断链。
+	// 给 --into <任务id|片名> 时记 status=merged + merged_into（可追溯）；不给才走旧行为 expired。
+	// 注意：这里**不写** --reason 进池行（池行 schema 无该格，✗ 不许私加字段），理由走命令回执。
+	into := strings.TrimSpace(inv.flagVal("--into"))
+	if into != "" {
+		nb.Status = "merged"
+		nb.MergedInto = into
+	} else {
+		nb.Status = "expired"
+	}
 	if inv.dryRun {
 		inv.changed = boolPtr(false)
 		if inv.jsonGiven {
@@ -7738,7 +7747,7 @@ func cmdGapIdeaDiscard(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "（--dry-run 计划件 · 零副作用）\n")
 		fmt.Fprintf(stdout, "  池件     : %s（%d 条）\n", pb.Path, len(pb.Cands))
-		fmt.Fprintf(stdout, "  将置     : %s ⇒ status=expired（池行**不删** · 真源一字未动）\n", c.CID)
+		fmt.Fprintf(stdout, "  将置     : %s ⇒ status=%s（池行**不删** · 真源一字未动）\n", c.CID, nb.Status)
 		fmt.Fprintf(stderr, "（--dry-run：只出计划件 · 零副作用 —— 池件一个字节未写）\n")
 		return exitOK
 	}
@@ -7762,7 +7771,9 @@ func cmdGapIdeaDiscard(inv *invocation, stdout, stderr io.Writer) int {
 		if fc.Status != "pending" {
 			return nil, nil, nil, fmt.Errorf("锁内现读：%s 当前 status=%s ⇒ **只 `pending` 可作废**", fc.CID, fc.Status)
 		}
-		fc.Status = "expired"
+		// ★ 用 nb 的目标态（--into 时是 merged），✗ 不再硬编码 expired。
+		fc.Status = nb.Status
+		fc.MergedInto = nb.MergedInto
 		keep, arch, cerr := gapPoolSweepCompute(fresh, time.Now(), fi, fc)
 		if cerr != nil {
 			return nil, nil, nil, cerr
@@ -7783,7 +7794,7 @@ func cmdGapIdeaDiscard(inv *invocation, stdout, stderr io.Writer) int {
 			"pool_total": strconv.Itoa(poolTotal),
 		})
 	}
-	fmt.Fprintf(stdout, "已作废 %s · status=expired（池行**不删** · 池仍 %d 条）\n", nb.CID, poolTotal)
+	fmt.Fprintf(stdout, "已作废 %s · status=%s（池行**不删** · 池仍 %d 条）\n", nb.CID, nb.Status, poolTotal)
 	if nArch > 0 {
 		fmt.Fprintf(stdout, "  七日归档 : %d 条超期候选搬入 %s（非 add 侧 sweep · 缺口 `GAP-20260928-176`）\n",
 			nArch, gapPoolArchivePath(time.Now().Format("20060102")))
@@ -7822,11 +7833,14 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 		st[c.Status]++
 		src[c.Source]++
 	}
+	// ★ 缺口（2026-11-20 实测）：只看 promoted 会把 dispatched/done/merged 的已消费池子
+	// 报成 0.0000，死池预警误报。已消费 = 派出去（dispatched）+ 已结（done）+ 并入（merged）+ 入账（promoted）。
 	prom, exp, pend := st["promoted"], st["expired"], st["pending"]
-	denom := prom + exp + pend
+	consumed := prom + st["dispatched"] + st["done"] + st["merged"]
+	denom := consumed + exp + pend
 	rate := "n/a（分母 0）"
 	if denom > 0 {
-		rate = fmt.Sprintf("%.4f", float64(prom)/float64(denom))
+		rate = fmt.Sprintf("%.4f", float64(consumed)/float64(denom))
 	}
 	total := len(pb.Cands)
 	inv.changed = boolPtr(false)
@@ -7834,8 +7848,8 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 	inv.metaAddJSON("hits", strconv.Itoa(total))
 	inv.metaAddStr("pool_sha16", gapLsLedgerSHA16(pb.Path))
 	inv.metaAddStr("conversion", rate)
-	inv.metaAddStr("conversion_denominator", "promoted/(promoted+expired+pending)")
-	inv.metaAddJSON("conversion_numer_denom", fmt.Sprintf(`{"promoted":%d,"denominator":%d}`, prom, denom))
+	inv.metaAddStr("conversion_denominator", "consumed/(consumed+expired+pending) · consumed=promoted+dispatched+done+merged")
+	inv.metaAddJSON("conversion_numer_denom", fmt.Sprintf(`{"consumed":%d,"denominator":%d}`, consumed, denom))
 	rows := []map[string]string{}
 	for _, s := range gapIdeaStatusClosed {
 		rows = append(rows, map[string]string{"scope": "status", "key": s, "count": strconv.Itoa(st[s]), "share": gapIdeaShareText(st[s], total)})
@@ -7844,8 +7858,8 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 		rows = append(rows, map[string]string{"scope": "source", "key": s, "count": strconv.Itoa(src[s]), "share": gapIdeaShareText(src[s], total)})
 	}
 	rows = append(rows, map[string]string{
-		"scope": "conversion", "key": "promoted/(promoted+expired+pending)",
-		"count": strconv.Itoa(prom), "share": rate,
+		"scope": "conversion", "key": "consumed/(consumed+expired+pending)",
+		"count": strconv.Itoa(consumed), "share": rate,
 	})
 	if inv.jsonGiven {
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
@@ -7866,11 +7880,12 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s=%d", s, src[s])
 	}
 	fmt.Fprintf(stdout, "\n  转换率   : %s\n", rate)
-	fmt.Fprintf(stdout, "  分母     : promoted / (promoted + expired + pending) = %d / (%d + %d + %d) = %d\n", prom, prom, exp, pend, denom)
+	fmt.Fprintf(stdout, "  分母     : consumed / (consumed + expired + pending) = %d / (%d + %d + %d) = %d\n", consumed, consumed, exp, pend, denom)
+	fmt.Fprintf(stdout, "  已消费构成: promoted=%d · dispatched=%d · done=%d · merged=%d\n", prom, st["dispatched"], st["done"], st["merged"])
 	fmt.Fprintf(stdout, "  （`merged` 不计入分母：片没有它的产出者 · 面照样列出来）\n")
 	// ★ 死池预警（参与者建议3）：池里攒着而 nobody消费时，光看转换率不够醒目 ⇒ 直接报警。
-	if pend > 0 && prom == 0 {
-		fmt.Fprintf(stdout, "死池预警 : pending=%d 而 promoted=0 ⇒ 这个池子**只进不出**（记了没人派）\n", pend)
+	if pend > 0 && consumed == 0 {
+		fmt.Fprintf(stdout, "死池预警 : pending=%d 而已消费=0 ⇒ 这个池子**只进不出**（记了没人派）\n", pend)
 	}
 	fmt.Fprintf(stdout, "死池占比 : %.2f（pending / 总行数 = %d / %d）\n", float64(pend)/float64(total), pend, total)
 	fmt.Fprintf(stdout, "  真源     : %s（**本面一字不碰** · 只读）\n", gapLedgerPath())
