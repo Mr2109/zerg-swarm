@@ -988,7 +988,13 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		}
 		msgs = fixed
 	}
-	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
+	// ★ 片1b：任务体=对话时，该会话的工具工作目录可能被登记成工作树（一任务一树）。
+	// 未登记 ⇒ 回落全局默认（行为不变）。
+	chatWd := chat.ChatToolsWorkDir
+	if w := GetChatSessionWorkdir(id); w != "" {
+		chatWd = w
+	}
+	ec := agent.NewExecContext(chatWd)
 	ec.ReadOnly = h.store.SessionReadOnly(id) // GAP-20261109-13：只读会话 ⇒ 执行侧只放读取面
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
