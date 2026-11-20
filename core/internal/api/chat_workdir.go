@@ -1,6 +1,12 @@
 package api
 
-import "sync"
+import (
+	"log"
+	"strings"
+	"sync"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+)
 
 // chatWorkdirs —— 会话 ID → 该会话的工具工作目录（任务走工作树时非空）。
 //
@@ -32,4 +38,51 @@ func GetChatSessionWorkdir(sessionID string) string {
 		}
 	}
 	return ""
+}
+
+// chatWorktreeBranchFor —— 会话 → 工作树分支名（chat-<会话号>，下划线换连字符）。
+func chatWorktreeBranchFor(sid string) string {
+	return "chat-" + strings.ReplaceAll(sid, "_", "-")
+}
+
+// isChatWriteTool —— 是否**写盘**工具（fs_read 不算）。
+//
+// ✗ 别拿 chat.ChatFsWriteToolNames 当判据：那份清单是「结构化文件工具」（注册/派发共用），
+//
+//	里面含 FsReadToolName —— 拿它判写盘会让只读会话也去建树（判据实测抓到的就是这个）。
+func isChatWriteTool(name string) bool {
+	switch name {
+	case chat.WriteFileToolName, chat.PatchFileToolName, chat.FsWriteToolName, chat.FsPatchToolName:
+		return true
+	}
+	return false
+}
+
+// ensureChatWorktree —— 片7：对话路**懒创建**。
+//
+// 为什么要懒：对话可能只读（调研/问问题），一进会话就建树会白造一堆空树；
+// 而**要写盘时没有树**就等于直接改主干——今晚两路并行全靠人工配平改件，根因就在这里。
+// 规则：第一次调用写盘工具时建树并登记会话工作目录；之后同一会话复用。
+// 建树失败：只记日志、**不删分支、不回落主干**（回落＝回到撞文件老路），让写盘自己失败。
+func ensureChatWorktree(sid string) string {
+	if strings.TrimSpace(sid) == "" {
+		return ""
+	}
+	if wd := GetChatSessionWorkdir(sid); wd != "" {
+		return wd
+	}
+	repo := worktreeRepoRoot()
+	if repo == "" {
+		return ""
+	}
+	branch := chatWorktreeBranchFor(sid)
+	wt, err := createWorktree(repo, branch)
+	if err != nil {
+		log.Printf("❌ 对话 %s 懒建树失败（不删分支/不回落主干）: %v", sid, err)
+		return ""
+	}
+	_ = recordTreeBuild(wt, sid, branch, nil, true)
+	SetChatSessionWorkdir(sid, wt)
+	log.Printf("🌿 对话 %s 懒建树（首次写盘）：%s", sid, wt)
+	return wt
 }

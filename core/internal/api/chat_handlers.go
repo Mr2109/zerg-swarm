@@ -999,6 +999,13 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	execFn := func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+		// ★ 片7：对话路懒创建 —— 首次要**写盘**才建树（只读会话、只读工具一律不建）。
+		// 无树就写 = 直接改主干；今晚两路并行全靠人工配平改件，根因就在这。
+		if !ec.ReadOnly && isChatWriteTool(name) && GetChatSessionWorkdir(id) == "" {
+			if wt := ensureChatWorktree(id); wt != "" {
+				ec.WorkDir = wt
+			}
+		}
 		// ★ 2026-10-17 二次收窄（GAP-20261017-09）：撤下工具**执行面** fail-closed。
 		// agent 的 web_search / web_fetch 分支不查门（实测兑旧名直调会真联网）⇒ 由 chat 侧兜住。
 		if err := chat.ChatExecGuardFace(id, name, targs); err != nil {
