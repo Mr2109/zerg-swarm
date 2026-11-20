@@ -48,11 +48,19 @@ func mustWrite(t *testing.T, path, body string) {
 }
 
 // zergBinary 找真制品；找不到 ⇒ 交给调用方 Skip。
+//
+// ★ 缺口（2026-11-20 实测）：本族用例只认已编译的 bin/zerg ⇒ 改了源码没 make build 时，
+// 用例要么假红（新旗标报「未知旗标」）要么假绿（旧行为照样通过），白查一轮。
+// 这里加一道新鲜度闸：二进制比源码旧 ⇒ 直接 Fatalf 点名「先 make build」，✗ 不静默用旧件。
 func zergBinary(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join("..", "..", "..", "bin", "zerg")
 	if _, err := os.Stat(p); err != nil {
 		t.Skipf("bin/zerg 不在（本层不自己构建；构建走 zerg build all --only cli）：%v", err)
+	}
+	if newer, name := zergSourceNewerThan(p); newer {
+		t.Fatalf("bin/zerg 比源码旧（最新改动：%s）⇒ 先跑 `make build` 再跑用例；"+
+			"✗ 不拿旧二进制判源码行为（会假红/假绿）", name)
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -141,4 +149,33 @@ func TestCLIExecNoTTYNoPrompt(t *testing.T) {
 			}
 		}
 	}
+}
+
+// zergSourceNewerThan —— 有没有比 bin 更新的 Go 源码（只看 core/ 下的 .go，跳过 _test.go）。
+// 返回 (是否更新, 最新那件的相对路径)。
+func zergSourceNewerThan(binPath string) (bool, string) {
+	bi, err := os.Stat(binPath)
+	if err != nil {
+		return false, ""
+	}
+	binTime := bi.ModTime()
+	newest := binTime
+	name := ""
+	// 只看本命令族的源码（core/cmd/zerg 下的 .go）：api/chat 的改动由别的层判，
+	// 全 core 扫会把「与 CLI 无关的改动」也判成过期，噪声太大。
+	root := "."
+	_ = filepath.Walk(root, func(p string, info os.FileInfo, werr error) error {
+		if werr != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
+			name = p
+		}
+		return nil
+	})
+	return name != "", name
 }
