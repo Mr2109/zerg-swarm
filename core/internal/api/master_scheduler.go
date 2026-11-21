@@ -905,6 +905,28 @@ func (s *MasterScheduler) dispatchLocked() {
 // dispatchDecideLocked 派发的**纯内存决策**（调用方持锁）: 弹出可派发任务 → 标 running →
 // 记入 running 容器 → 返回待拉起清单。**不 spawn**（§11.4 步骤⑤: 只占位）。
 // 已 cancelled 的件（若因任何路径余留在 queue）跳过不派发（旧有防线，保留——2026-09-04）。
+// taskNeedsHumanDecision —— 任务书里是否显式要求「人拍板」。
+//
+// 口径：只看 description（任务书的正文），命中闭集里的词就算。**不做模糊推断**：
+// 写「须人拍 / 需人拍板 / 待拍 / 等人拍」才拦；普通「拍」字（如「拍板后开工」写在备注里）不算。
+// 为什么在派发口拦而不是在 submit 口拦：submit 时人可能还没写清（任务书后补），
+// 而派发是「机器真动手」那一刻，是最后也最可靠的一道。
+func taskNeedsHumanDecision(t *Task) bool {
+	if t == nil {
+		return false
+	}
+	if t.Status == StatusManualReview {
+		return false // 已在待审态，别重复搬
+	}
+	d := t.Description
+	for _, kw := range []string{"须人拍", "需人拍板", "等人拍", "待拍板", "待拍。"} {
+		if strings.Contains(d, kw) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 	if dispatchDecideProbe != nil {
 		dispatchDecideProbe()
@@ -947,6 +969,19 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 			pushedBack++
 			log.Printf("⏳ scheduler: task %s 会话槽位已满 ⇒ 放回队列（不丢件）", task.ID)
 			break
+		}
+		// ★ 须人拍 / 待拍（缺口 `GAP-20261118-xx`）：任务书里显式要求人拍板的件**不许自动派发**。
+		//   实测 `task-1790623992465285000` 自述「须人拍」，系统照常派发并自动判 done，
+		//   结论还是「前提不成立」——等于把人签的活当机器活干掉了。
+		//   命中 ⇒ 置 manual_review（有出口：`task review <id> --accept|--reject --note`），
+		//   移出 queue、入 history（守恒账的 removed 一格），且**不派发**。
+		if taskNeedsHumanDecision(task) {
+			task.applyStatus(StatusManualReview, now)
+			task.FailReason = "须人拍：任务书标注需人拍板 ⇒ 不自动派发，已置 manual_review（出口 task review --accept|--reject）"
+			s.history[task.ID] = task
+			removed++
+			log.Printf("✋ scheduler: task %s 标注须人拍 ⇒ 不派发，置 manual_review", task.ID)
+			continue
 		}
 		// P1 优先权：把这次派发记入容量账（保留位的两本债靠它）。
 		// 前置未就绪（依赖未 done）⇒ 放回队列，本轮不认领（靠判定不靠优先级碰运气）。
