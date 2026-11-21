@@ -21,7 +21,7 @@ func cmdtable_core() []*command {
 		{
 			path:     []string{"core", "logs"},
 			kind:     "CoreLogs",
-			summary:  "主控日志（`/api/logs` **路由没接** ⇒ 不给结论，退码 8）",
+			summary:  "主控日志（读 `/api/logs` · 若 404 先查主控进程是否旧于二进制 —— 换件后须重启）",
 			usage:    "zerg core logs [--json <字段>]",
 			fields:   []string{"available", "detail"},
 			endpoint: "GET /api/logs（处理器在 handlers.go:966 · 路由没接 ⇒ 现跑 404）",

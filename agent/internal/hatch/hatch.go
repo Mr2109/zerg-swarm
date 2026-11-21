@@ -82,6 +82,14 @@ type Spec struct {
 	// 库目录（`<EggRoot>/libs`）与 rocBLAS 数据目录的绑定由映射侧（backend hatch_spec.go）
 	// 经 `ExtraROBinds` 给出 —— 那两个落点不在本函数里算，避免两处各有一套落点规则。
 	EggRoot string
+	// EggMountMode —— true 表示这枚蛋是**直接挂载**孵化的（v3 EROFS 直挂，`egg_mode: mount`）。
+	//
+	// 为什么单立一个字段：直挂模式下内核把蛋挂成目录，但**空间里没有 $HOME**（宿主家目录没绑进来），
+	// 而 ROCm 把编译缓存写 `$HOME/.cache/comgr` —— 写不进去时 HIP 报的是
+	// `hipStreamCreateWithFlags: out of memory`（与显存无关，极难定位；edge-node 实测 GTT 零占用却 OOM）。
+	// 因此只有这条路需要在空间内补 HOME/XDG_CACHE_HOME。
+	// ★ 老路径（段表展开孵化）保持逐字不变 —— argv 基线用例钉着这一点。
+	EggMountMode bool
 	// EggLoaderDir 蛋内 loader 所在目录（宿主侧；如 `<EggRoot>/engine/lib`）。
 	//
 	// 非空 ⇒ 该目录**只读**落到空间的 `/lib64` 与 `/lib`，替掉配方 ① 里那两条 usrmerge 符号链接。
@@ -686,7 +694,35 @@ func BuildBwrapArgv(s Spec) ([]string, error) {
 	// ⑨ 入口 —— 有按卵环境变量 ⇒ **包装 exec**（不是 `--setenv`，见坑④）；
 	//     没有要下发的变量 ⇒ 直 exec，不加那层 sh（多一层会把 execve 失败的归因变含糊）。
 	argv = append(argv, "--")
-	if script, ok := execWrapperScript(s.Env); ok {
+	// ★ 沙箱内必须有可写 HOME（edge-node 真机 2026-11-22 实证）：ROCm 把编译好的内核缓存在
+	// `$HOME/.cache/comgr`。空间里 $HOME 指向宿主家目录（没绑进来）⇒ 缓存写不进去 ⇒
+	// HSA 初始化失败，而 HIP 把它**映射成 `hipStreamCreateWithFlags: out of memory`**
+	// （GTT 一点没占，极难定位）。实测：85GB 模型 0.35s 就 OOM；HOME 指到空间内 /tmp
+	// （上面 ⑤ 已 `--tmpfs /tmp`）后立刻能起：35s listening、GTT 62.9GB。
+	// 放在**沙箱层**而不是 Spec.Env：Spec.Env 只反映「卵声明面」，系统补的环境不该混进去。
+	envForSpace := s.Env
+	if s.EggMountMode {
+		need := false
+		if _, ok := envForSpace["HOME"]; !ok {
+			need = true
+		}
+		if _, ok := envForSpace["XDG_CACHE_HOME"]; !ok {
+			need = true
+		}
+		if need {
+			envForSpace = make(map[string]string, len(s.Env)+2)
+			for k, v := range s.Env {
+				envForSpace[k] = v
+			}
+			if _, ok := envForSpace["HOME"]; !ok {
+				envForSpace["HOME"] = "/tmp"
+			}
+			if _, ok := envForSpace["XDG_CACHE_HOME"]; !ok {
+				envForSpace["XDG_CACHE_HOME"] = "/tmp/.cache"
+			}
+		}
+	}
+	if script, ok := execWrapperScript(envForSpace); ok {
 		argv = append(argv, shPath, "-c", script, wrapperArg0, s.EnginePathInSpace)
 	} else {
 		argv = append(argv, s.EnginePathInSpace)

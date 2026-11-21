@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 70
 	cmdGroupsFrozenGroups   = 180
-	cmdGroupsFrozenCommands = 393 // 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 396 // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -138,7 +138,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "doc.site", Family: "doc", Title: "文档站构建", Tier: "ro", Member: []string{"doc site build"}},
 	{ID: "doctor.root", Family: "doctor", Title: "本机体检", Tier: "ro", Member: []string{"doctor"}},
 	{ID: "doctor.other", Family: "doctor", Title: "节点与守护体检", Tier: "ro", Member: []string{"doctor node", "doctor daemons"}},
-	{ID: "egg.obs", Family: "egg", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"egg ls", "egg show", "egg logs", "egg info"}},
+	{ID: "egg.obs", Family: "egg", Title: "查看 · 列举 · 日志", Tier: "ro", Member: []string{"egg ls", "egg show", "egg logs", "egg mount", "egg mounts", "egg unmount", "egg info"}},
 	{ID: "egg.run", Family: "egg", Title: "执行与启动", Tier: "D2", Member: []string{"egg land", "egg hatch", "egg run", "egg pack", "egg xfer", "egg expand"}},
 	{ID: "egg.ver", Family: "egg", Title: "校验与体检", Tier: "ro", Member: []string{"egg doctor", "egg verify"}},
 	{ID: "egg.mut", Family: "egg", Title: "变更与维护", Tier: "D3", Member: []string{"egg stop", "egg gc", "egg release", "egg engine-swap", "egg sign", "egg pin", "egg unpin"}},

@@ -1,0 +1,164 @@
+package eggpkg
+
+// mount_v3.go —— 蛋格式 v3 的**挂载模式**（设计稿 §11 第 3 步 · T4）。
+//
+// v2（段表）孵化 = `ExpandEgg` 把每段落盘成一棵树（95GB 蛋 ⇒ 盘上 190GB）。
+// v3（EROFS 单文件）= **不展开**，直接挂成目录给引擎用（零拷贝），落点目录就是挂载点。
+//
+// 本件只做两件事：
+//  1. 认蛋（`IsV3Egg`：magic ZEGG / ver=3 / layout=erofs-v3 / fsoffset 合法）；
+//  2. 挂/卸（走 setuid 助手 `zerg-egrmount`，本进程**不需要任何能力**）。
+//
+// 口径：挂载点必须由调用方给绝对路径；已挂着同一枚蛋 ⇒ 幂等返回（`Skipped=true`）。
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// 与 cmd/zerg 侧同名常量保持一致（两处都写死，故意不共享：子端与 CLI 可独立升级）。
+const (
+	v3FormatVersion = 3
+	v3LayoutName    = "erofs-v3"
+	v3MinFsOff      = int64(1) << 20
+)
+
+// v3Header —— v3 蛋头 + 索引里本件关心的字段。
+type v3Header struct {
+	FsOff       int64  `json:"fsoffset"`
+	PayloadSize int64  `json:"payload_size"`
+	Layout      string `json:"layout"`
+	Entries     []struct {
+		Path string `json:"path"`
+		Size int64  `json:"size"`
+	} `json:"entries"`
+}
+
+// IsV3Egg —— 读头判定；非 v3 返回 (false, nil)（不是错误：v2 蛋是合法输入，只是不走挂载路）。
+func IsV3Egg(eggPath string) (bool, *v3Header, error) {
+	f, err := os.Open(eggPath)
+	if err != nil {
+		return false, nil, err
+	}
+	defer f.Close()
+	pre := make([]byte, 32)
+	if _, err := f.ReadAt(pre, 0); err != nil {
+		return false, nil, fmt.Errorf("读蛋头失败: %w", err)
+	}
+	if string(pre[0:4]) != "ZEGG" {
+		return false, nil, fmt.Errorf("不是卵包（magic=%q）", pre[0:4])
+	}
+	if v := binary.LittleEndian.Uint32(pre[4:8]); v != v3FormatVersion {
+		return false, nil, nil // v1/v2：合法但不是 v3
+	}
+	idxLen := int64(binary.LittleEndian.Uint64(pre[16:24]))
+	if idxLen <= 0 || idxLen > 8<<20 {
+		return false, nil, fmt.Errorf("索引长度异常: %d", idxLen)
+	}
+	buf := make([]byte, idxLen)
+	if _, err := f.ReadAt(buf, 32); err != nil {
+		return false, nil, fmt.Errorf("读索引失败: %w", err)
+	}
+	var h v3Header
+	if err := json.Unmarshal(buf, &h); err != nil {
+		return false, nil, fmt.Errorf("索引解析失败: %w", err)
+	}
+	if h.Layout != v3LayoutName {
+		return false, nil, nil
+	}
+	if h.FsOff < v3MinFsOff || h.FsOff&(h.FsOff-1) != 0 {
+		return false, nil, fmt.Errorf("fsoffset=%d 非法（须 ≥1MiB 且 2 的幂）", h.FsOff)
+	}
+	return true, &h, nil
+}
+
+// EgrmountPath —— setuid 助手路径（`ZERG_EGRMOUNT` 可覆盖，测试与自定义安装位置用）。
+func EgrmountPath() string {
+	if v := strings.TrimSpace(os.Getenv("ZERG_EGRMOUNT")); v != "" {
+		return v
+	}
+	return "/usr/local/sbin/zerg-egrmount"
+}
+
+// MountEggV3 —— 把 v3 蛋挂到 mntDir，返回与 ExpandEgg 同形的结果（下游无需分支）。
+//
+// 幂等：mntDir 已经挂着同一枚蛋 ⇒ 直接返回 Skipped=true。
+func MountEggV3(eggPath, mntDir string, onProgress func(ExpandProgress)) (*ExpandResult, error) {
+	isV3, hdr, err := IsV3Egg(eggPath)
+	if err != nil {
+		return nil, fmt.Errorf("认蛋失败: %w", err)
+	}
+	if !isV3 {
+		return nil, fmt.Errorf("这枚蛋不是 v3（EROFS 镜像）⇒ 不能挂载孵化；`egg_mode: mount` 只对 v3 蛋有效")
+	}
+	if onProgress != nil {
+		onProgress(ExpandProgress{State: "mount", Egg: eggPath, Dst: mntDir})
+	}
+	if err := os.MkdirAll(mntDir, 0o755); err != nil {
+		return nil, fmt.Errorf("建挂载点失败: %w", err)
+	}
+	// 已挂着同一枚 ⇒ 幂等返回
+	if src, serr := statfsSource(mntDir); serr == nil && src == eggPath {
+		if onProgress != nil {
+			onProgress(ExpandProgress{State: "mount-skip", Egg: eggPath, Dst: mntDir})
+		}
+		return v3ExpandResult(eggPath, mntDir, hdr, true), nil
+	}
+	helper := EgrmountPath()
+	if _, serr := os.Stat(helper); serr != nil {
+		return nil, fmt.Errorf("找不到挂载助手 %s（需 setuid 安装：install -m 4755 zerg-egrmount %s；或设 ZERG_EGRMOUNT）", helper, helper)
+	}
+	out, merr := exec.Command(helper, "mount", eggPath, mntDir).CombinedOutput()
+	if merr != nil {
+		return nil, fmt.Errorf("挂载失败: %v · %s", merr, strings.TrimSpace(string(out)))
+	}
+	if src, serr := statfsSource(mntDir); serr != nil || src != eggPath {
+		_, _ = exec.Command(helper, "unmount", mntDir).CombinedOutput()
+		return nil, fmt.Errorf("挂后校验失败：SOURCE=%q（应为蛋件路径）", src)
+	}
+	if onProgress != nil {
+		onProgress(ExpandProgress{State: "mount-done", Egg: eggPath, Dst: mntDir, Gen: 1, SegmentsTotal: len(hdr.Entries)})
+	}
+	return v3ExpandResult(eggPath, mntDir, hdr, false), nil
+}
+
+// UnmountEggV3 —— 卸下（收卵时用；`cgroup.kill` 之后再调，见设计稿 §15.3）。
+func UnmountEggV3(mntDir string) error {
+	helper := EgrmountPath()
+	out, err := exec.Command(helper, "unmount", mntDir).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("卸载失败: %v · %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// v3ExpandResult —— 用索引条目拼出与 ExpandEgg 同形的结果（**不做 hash**：那是零拷贝的意义）。
+func v3ExpandResult(eggPath, mntDir string, hdr *v3Header, skipped bool) *ExpandResult {
+	var bytes int64
+	for _, e := range hdr.Entries {
+		bytes += e.Size
+	}
+	return &ExpandResult{
+		Egg:      eggPath,
+		Dst:      mntDir,
+		Skipped:  skipped,
+		Gen:      1,
+		Segments: len(hdr.Entries),
+		Files:    len(hdr.Entries),
+		Bytes:    bytes,
+	}
+}
+
+// statfsSource —— 取挂载点当前 SOURCE（`findmnt -no SOURCE`）；没挂 ⇒ 错误。
+func statfsSource(mnt string) (string, error) {
+	out, err := exec.Command("/usr/bin/findmnt", "-no", "SOURCE", filepath.Clean(mnt)).Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}

@@ -15882,6 +15882,45 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "未知旗标 ⇒ 拒执 2（执行前判，不扫任何脚本）"
+  },
+  {
+   "id": "egg/mount#未知旗标",
+   "command": "egg mount",
+   "argv": [
+    "egg",
+    "mount",
+    "x.egg",
+    "/mnt",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰文件系统、不落任何挂载"
+  },
+  {
+   "id": "egg/unmount#未知旗标",
+   "command": "egg unmount",
+   "argv": [
+    "egg",
+    "unmount",
+    "/mnt",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错 · 执行前判，不做 umount"
+  },
+  {
+   "id": "egg/mounts#未知旗标",
+   "command": "egg mounts",
+   "argv": [
+    "egg",
+    "mounts",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错 · 执行前判，不读账本"
   }
  ],
  "tiers": {

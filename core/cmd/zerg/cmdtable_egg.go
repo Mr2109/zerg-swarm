@@ -179,6 +179,37 @@ func cmdtable_egg() []*command {
 			run:     cmdEggVerify,
 		},
 		{
+			// ★ v3 直挂面（设计稿 §11 第 2 步 · T2）：v3 蛋 = 单个 EROFS 镜像，内核直接挂成目录，
+			// 零展开零拷贝。挂载选项恒为 `ro,directio,fsoffset=<包头>`（directio 不可省，§17.1）。
+			path:     []string{"egg", "mount"},
+			kind:     "Egg",
+			summary:  "把 v3 蛋挂成目录（内核 EROFS · ro,directio,fsoffset · 挂后三段校验）",
+			usage:    "zerg egg mount <蛋件> <挂载点>",
+			arity:    "any",
+			args:     []string{"v3 蛋件", "挂载点（必须为空目录）"},
+			endpoint: "",
+			run:      cmdEggMountInv,
+		},
+		{
+			path:     []string{"egg", "unmount"},
+			kind:     "Egg",
+			summary:  "卸载 v3 蛋的挂载点并从挂载账本销账",
+			usage:    "zerg egg unmount <挂载点>",
+			arity:    "any",
+			args:     []string{"挂载点"},
+			endpoint: "",
+			run:      cmdEggUnmountInv,
+		},
+		{
+			path:     []string{"egg", "mounts"},
+			kind:     "Egg",
+			summary:  "列已登记的蛋挂载并现时复核存活（只读）",
+			usage:    "zerg egg mounts",
+			arity:    "any",
+			endpoint: "",
+			run:      cmdEggMountsInv,
+		},
+		{
 			// ★ 2026-10-29（Mr2109 拍「卵不改名，改归属」）：卵的单文件封装工具从 `cocoon` 族**归位**到 `egg` 族
 			// —— 卵 = egg、虫茧 = cocoon，一对一。底层唯一实现仍是 `core/cmd/zerg/zerg_egg.go`
 			// （命令面只转发不翻译，连退码也不改写）；`cocoon pack` / `cocoon xfer` 留作别名（两个版本后下线）。

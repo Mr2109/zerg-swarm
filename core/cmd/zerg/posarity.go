@@ -209,6 +209,12 @@ var posArityExempt = map[string]string{
 	"archive hash": "目标可多枚（`archiveExpandTargets(inv.args)` 逐枚展开）（变长：按既有 `arity:\"any\"` 机制放行）",
 	// —— ask ——
 	"ask": "提示词按 `strings.Join(inv.args, \" \")` 拼接 —— 同上（变长：按既有 `arity:\"any\"` 机制放行）",
+	// —— egg mount 族（v3 直挂面 · 2026-11-22）——
+	// `mount` 收「蛋件 + 挂载点」两枚、`unmount` 收一枚、`mounts` 不收；
+	// 命令自己会点名校验（缺参/多参都 rc=2），本闸不数基数。
+	"egg mount":   "两枚位置参数（蛋件/挂载点），命令侧自己点名缺参或多参（变长：按既有 `arity:\"any\"` 机制放行）",
+	"egg unmount": "一枚位置参数（挂载点），命令侧自己点名（变长：按既有 `arity:\"any\"` 机制放行）",
+	"egg mounts":  "无位置参数，命令侧不读 inv.args（变长：按既有 `arity:\"any\"` 机制放行）",
 	// —— chat ——
 	"chat ask":    "提示词走 `chatPromptFromInv`（Join 全文）—— 同上（变长：按既有 `arity:\"any\"` 机制放行）",
 	"chat search": "查询词按 `strings.Join(inv.args, \" \")` 拼接（变长：按既有 `arity:\"any\"` 机制放行）",

@@ -1331,12 +1331,12 @@ var chsBaseline = chsBaselineSet{
 	//   ★ 危险表 +4 条里**只有 3 条属本笔**（`memory add` / `memory rm` / `skill archive`）；第 4 条 `skill save`
 	//   是**同树另一路在飞**的存量（`git diff` 见 `cmdtable_skill.go` 在同一命令树里现算，无法拆开 ——
 	//   两个数字含它，✗ 不算本笔）。`help config` 21 / 1748 一分未变（memory 族零配置项）。
-	"help --all": {HasLines: true, Lines: 667, HasBytes: true, Bytes: 377759}, // 2026-11-21：`gate caps`/`task review`/`task tree ls|gc` 等新 path + 危险面口径（只读条目移出危险表）⇒ `--emit-baseline` 现跑照抄（禁手写）
+	"help --all": {HasLines: true, Lines: 673, HasBytes: true, Bytes: 379119, HasLast: true, Last: "  update · version · wall · watch · web · work"}, // 2026-11-21：`gate caps`/`task review`/`task tree ls|gc` 等新 path + 危险面口径（只读条目移出危险表）⇒ `--emit-baseline` 现跑照抄（禁手写）
 	// ★ 2026-11-06 T46（`--find` 首屏可见）：裸 `help` 在「族级面」那行后多一行「按说法找命令：`zerg help --find <词>`…」
 	//   ⇒ 497 → 498 行 / 143421 → 143743 字节（末行不变 = 凭据那行）；两个数由现跑
 	//   `zerg gate check check-help-shape --emit-baseline --bin <新制品>` 取数**照抄**（禁手写）。
 	//   `help --all` / `help dangerous` / `help config` 三面**一分未变**（本单只动裸 `help` 与 `help --index`）。
-	"help":           {HasLines: true, Lines: 499, HasBytes: true, Bytes: 147485, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help":           {HasLines: true, Lines: 505, HasBytes: true, Bytes: 148845, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
 	"help dangerous": {HasLines: true, Lines: 171, HasBytes: true, Bytes: 65306, HasRows: true, Rows: 159, HasTail: true, Tail: "上表 159 条：**已开放 146 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }

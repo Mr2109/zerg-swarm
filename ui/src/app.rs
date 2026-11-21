@@ -3251,7 +3251,9 @@ fn task_status_visual(status: &str) -> (&'static str, egui::Color32) {
         "running" => ("🔄", egui::Color32::from_rgb(80, 180, 255)),
         "queued" => ("⏳", egui::Color32::from_rgb(240, 200, 80)),
         "waiting_retry" => ("🔁", egui::Color32::from_rgb(255, 170, 60)),
-        "paused" => ("⏸", egui::Color32::from_rgb(255, 170, 60)),
+        // ★ Mr2109 定（2026-11-22）：`paused` = 跑过但没成功 ⇒ 与 waiting_retry/failed 同一组
+        // 「🔁 失败 / 待续」，不许单列成另一组（否则暂停件一重排队，与首跑件在 UI 上又分不清了）。
+        "paused" => ("🔁", egui::Color32::from_rgb(255, 170, 60)),
         "manual_review" => ("👁", egui::Color32::from_rgb(175, 140, 245)),
         "done" => ("✅", egui::Color32::from_rgb(80, 200, 120)),
         "failed" => ("❌", egui::Color32::from_rgb(220, 80, 80)),

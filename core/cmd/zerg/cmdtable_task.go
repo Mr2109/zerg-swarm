@@ -157,12 +157,12 @@ func cmdtable_task() []*command {
 		{
 			path:     []string{"task", "logs"},
 			kind:     "TaskLogs",
-			summary:  "该任务的日志（`/api/logs/task/{id}` **路由没接** ⇒ 不给结论，退码 8）",
+			summary:  "该任务的日志（读 `/api/logs/task/{id}` · 主控进程比二进制旧时会 404 —— 换件后须重启主控）",
 			usage:    "zerg task logs <任务 id> [--json <字段>]",
 			arity:    "any",
 			args:     []string{"任务 id"},
 			fields:   []string{"id", "available", "detail"},
-			endpoint: "GET /api/logs/task/{id}（处理器在 handlers.go:966 · 路由没接 ⇒ 现跑 404）",
+			endpoint: "GET /api/logs/task/{id}（路由已在 main.go:501 注册 · 若 404 先查主控进程是否旧于二进制）",
 			run:      cmdTaskLogs,
 		},
 		{

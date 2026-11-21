@@ -3290,9 +3290,12 @@ type zegArgs struct {
 	// 件此前没有任何入口进蛋**（`--engine-dir` 只落 `engine/`）⇒ 真蛋被「具名拒孵」。语义与
 	// `--engine-dir` **逐条同源**（只收目录 · 撞名即拒 · 闭包缺件即失败 · mode 按安装语义归一）。
 	libDirs []string
+	// format —— ★ v3：`--format erofs`（别名 `v3`）⇒ 打**单个 EROFS 镜像**的蛋，孵化时内核直挂
+	// `-o ro,directio,fsoffset=1MiB`，零展开零拷贝（设计稿 §1/§11）。空串/v2 ⇒ 老段表路，逐字不变。
+	format string
 }
 
-var zegOpts = []string{"--align", "--engine-dir", "--libs-dir", "--rebuild-into", "--self-test", "--chunk-size", "--help", "--now", "--workers", "--update"}
+var zegOpts = []string{"--align", "--engine-dir", "--libs-dir", "--rebuild-into", "--self-test", "--format", "--chunk-size", "--help", "--now", "--workers", "--update"}
 
 // zegResolveOpt —— 精确命中优先；否则唯一前缀；多命中 ⇒ 歧义串；零命中 ⇒ ""。
 func zegResolveOpt(name string) (string, string) {
@@ -3396,6 +3399,17 @@ func zegParseArgv(argv []string) (*zegArgs, string) {
 					return nil, fmt.Sprintf("argument %s: expected one argument", name)
 				}
 				a.libDirs = append(a.libDirs, v)
+			case "--format":
+				v, ok := take()
+				if !ok {
+					return nil, fmt.Sprintf("argument %s: expected one argument", name)
+				}
+				switch v {
+				case "v2", "erofs", "v3":
+					a.format = v
+				default:
+					return nil, fmt.Sprintf("argument --format: 只认 v2|erofs|v3（给的是 %q）", v)
+				}
 			case "--rebuild-into":
 				v, ok := take()
 				if !ok {
@@ -3534,6 +3548,25 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 				rep.InodeBefore, rep.InodeAfter)
 			fmt.Fprintf(stdout, "  段表 %d → %d（file_len %d → %d · uuid=%s）\n",
 				rep.TableOffOld, rep.TableOffNew, rep.FileLenOld, rep.FileLenNew, rep.UUID)
+			return exitOK
+		}
+		if a.format == "erofs" || a.format == "v3" {
+			// ★ v3：一个 EROFS 镜像 + 1MiB 对齐偏移；孵化时内核直挂（设计稿 §19 已实测 exec/PROT_EXEC）。
+			if len(a.engineDirs) > 0 || len(a.libDirs) > 0 || a.update {
+				fmt.Fprintf(stderr, "%s: `--format erofs` 与 `--engine-dir/--libs-dir/--update` 互斥（v3 收的是整棵源目录）\n", zegProg)
+				return zegExitToolUsage
+			}
+			// ★ 缺省对齐是 **1MiB**（fsoffset 的硬要求），不是 v2 的 4KiB。
+			v3Align := int64(eff)
+			if !a.alignSet {
+				v3Align = zegV3MinAlign
+			}
+			msg, verr := zegPackV3(a.a, a.b, v3Align, a.nowVal)
+			if verr != nil {
+				fmt.Fprintf(stderr, "%s: %v\n", zegProg, verr)
+				return exitFail
+			}
+			fmt.Fprintln(stdout, msg)
 			return exitOK
 		}
 		entries, slot, err := zegPackV2Tree(a.a, a.b, a.align, a.nowVal, a.engineDirs, a.libDirs)

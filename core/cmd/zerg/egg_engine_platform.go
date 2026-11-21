@@ -57,9 +57,28 @@ func zegEggPickEngines(entries []zegEntryJSON, hostKey string) (picked, all []st
 		return nil, nil, nil // 无引擎段 ⇒ 老蛋/纯权重蛋，放行
 	}
 	if len(picked) == 0 {
+		// 老布局兜底：engine/bin/…（无平台标注）。v2 及其前的蛋都是这个形状，
+		// 且它**不含任何平台断言**，所以不是「降级到别的后端」⇒ 放行。
+		// 但有精确命中的平台段时绝不走到这里（上面已返回），禁混用。
+		if legacy := zegEggLegacyEngines(all); len(legacy) > 0 {
+			return legacy, all, nil
+		}
 		return nil, all, fmt.Errorf("本机 %s 无可用引擎；蛋内有 %v（禁静默降级到别的后端）", hostKey, all)
 	}
 	return picked, all, nil
+}
+
+// zegEggLegacyEngines —— 老布局 `engine/bin/…` 的引擎段（无平台键）。
+// 只在「没有任何精确命中的平台段」时兜底，不参与平台选择。
+func zegEggLegacyEngines(all []string) []string {
+	var out []string
+	for _, p := range all {
+		pp := strings.ReplaceAll(p, "\\", "/")
+		if strings.HasPrefix(pp, "engine/bin/") {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // zegEggPathKey 取 `engine/<key>/…` 里的 <key>；不是引擎段形状 ⇒ 空串。

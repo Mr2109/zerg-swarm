@@ -476,7 +476,7 @@ func truncRunes(s string, n int) string {
 
 func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ `--where` 先解析、后取数：非法谓词在碰目标之前就退 2（✗ 不退化成「无条件查询」）。
-	fields := []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id", "kind"}
+	fields := []string{"id", "status", "group", "attempt", "fail_reason", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id", "kind"}
 	clauses, werr := whereParse(inv.flagVals("--where"), fields)
 	if werr != nil {
 		inv.setErr("usage", "bad_flag_value", werr.Error())
@@ -508,6 +508,20 @@ func cmdTaskLs(inv *invocation, stdout, stderr io.Writer) int {
 			row["description"] = truncRunes(d, 40)
 		}
 	}
+	// ★ 归组（Mr2109 定 · 2026-11-22）：**跑过且未成功**（paused / waiting_retry / failed，
+	// 或 attempt>0 的重排队件）一律归「🔁 失败 / 待续」，只有从未跑过的才留「待跑」。
+	// 病：暂停件 retry 回队列后，状态与首跑件同为 queued ⇒ 人眼分不清（799 条实测）。
+	// 判「跑过」的证据用现成字段 attempt（重派次数，>0 即跑过）+ fail_reason（失败原因非空）。
+	for _, row := range rows {
+		row["group"] = taskGroupOf(row["status"], row["attempt"], row["fail_reason"])
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		ri, rj := taskGroupRank(rows[i]["group"]), taskGroupRank(rows[j]["group"])
+		if ri != rj {
+			return ri < rj
+		}
+		return rows[i]["created_at"] > rows[j]["created_at"]
+	})
 	rows = filterRowsByWhere(rows, clauses)
 	if v := strings.TrimSpace(inv.flagVal("--offset")); v != "" {
 		if off, err := strconv.Atoi(v); err == nil && off > 0 {

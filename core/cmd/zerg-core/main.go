@@ -498,6 +498,7 @@ func main() {
 	// v2.5.5 虫族UI: 资源库/日志/文档
 	r.Get("/api/resources/{type}", handlers.ResourcesHandler)
 	r.Get("/api/logs/{kind}", handlers.LogsHandler2)
+	r.Get("/api/logs/task/{id}", handlers.LogsHandler2)
 	// 2026-09-13（C9 第 4 步）：宿主只留**读/浏览**——文档界面 + 它的写后端（原
 	// docs_ops.go 的 mkdir/rename/delete/copy/save 五端点）**整块迁进文档茧**
 	// （独立仓 zerg-cocoon/文档，自带 Go 服务，端口默认 8610）⇒ 那五条 POST 路由已删。

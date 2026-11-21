@@ -205,6 +205,9 @@ func hatchSpecForWithProgress(entry *registry.ModelEntry, engineImpl string, por
 	//    不是从蛋孵化时照旧取宿主目录（逐字不变 —— 蛋相关分支一行都不走）。
 	if egg != nil {
 		spec.EggRoot = egg.Root
+		// ★ v3 直挂模式的标记（`egg_mode: mount`）：只有它需要在空间内补 HOME（ROCm COMGR 缓存），
+		// 老路径逐字不变（argv 基线用例钉着）。
+		spec.EggMountMode = strings.EqualFold(strings.TrimSpace(eggCustomString(entry, "egg_mode")), "mount")
 		spec.EggLoaderDir = egg.LoaderDir
 		spec.EggBinDir = egg.BinDir
 		spec.EnginePathInSpace = egg.EnginePath
@@ -1501,9 +1504,21 @@ func ensureEggExpandedWithProgress(eggID string, entry *registry.ModelEntry, onE
 			return nil, fmt.Errorf("卵 %s：蛋展开落点 %q 不是宿主绝对路径——拒孵（蛋展开目录必须能直接 stat）", eggID, dst)
 		}
 	}
-	res, err := eggpkg.ExpandEggWithProgress(eggFile, dst, onExpand)
-	if err != nil {
-		return nil, fmt.Errorf("卵 %s：蛋展开失败（%s → %s）——拒孵：%w", eggID, eggFile, dst, err)
+	// ★ v3 直挂（设计稿 §11 第 3 步）：`egg_mode: mount` ⇒ 不展开，内核把蛋挂成目录。
+	// 缺省（空/v2/expand）⇒ 老路逐字不变。
+	mode := strings.ToLower(strings.TrimSpace(eggCustomString(entry, "egg_mode")))
+	var res *eggpkg.ExpandResult
+	var err error
+	if mode == "mount" {
+		res, err = eggpkg.MountEggV3(eggFile, dst, onExpand)
+		if err != nil {
+			return nil, fmt.Errorf("卵 %s：蛋挂载失败（%s → %s）——拒孵：%w", eggID, eggFile, dst, err)
+		}
+	} else {
+		res, err = eggpkg.ExpandEggWithProgress(eggFile, dst, onExpand)
+		if err != nil {
+			return nil, fmt.Errorf("卵 %s：蛋展开失败（%s → %s）——拒孵：%w", eggID, eggFile, dst, err)
+		}
 	}
 	return res, nil
 }

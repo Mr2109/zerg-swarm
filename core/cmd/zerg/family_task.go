@@ -204,12 +204,12 @@ func cmdTaskLogs(inv *invocation, stdout, stderr io.Writer) int {
 		return listCmd(inv, stdout, stderr, []string{"id", "available", "detail"}, []map[string]string{row})
 	}
 	var he *httpError
-	if asHTTP(err, &he) && he.status == 404 {
-		inv.setErr("blocked", "logs_route_absent", "主控面 /api/logs/task/{id} 未注册（handler 在、路由没接）")
-		fmt.Fprintf(stderr, "%s: `/api/logs/task/%s` ⇒ **404**（处理器在 core/internal/api/handlers.go:966，路由没接）\n", progName, id)
-		fmt.Fprintf(stderr, "⇒ 任务维度的日志**拿不到**，不给结论（退码 8 · kind=blocked · retryable=true）\n")
+	if asHTTP(err, &he) && he.status == http.StatusNotFound {
+		inv.setErr("failed", "logs_route_absent", "主控面 /api/logs/task/{id} 未注册（处理器在、路由没接）")
+		fmt.Fprintf(stderr, "%s: `/api/logs/task/%s` ⇒ **404**（处理器在 core/internal/api/handlers.go:1278，路由没接）\n", progName, id)
+		fmt.Fprintf(stderr, "⇒ 任务维度的日志**拿不到**，不给结论（退码 2 · kind=failed）\n")
 		fmt.Fprintf(stderr, "不做的：不读本机文件顶替、不偷偷直连子端（§九 M20 O2）\n")
-		return exitBlocked
+		return exitFail
 	}
 	inv.setErr("failed", "logs_unreadable", err.Error())
 	fmt.Fprintf(stderr, "%s: 取任务日志失败：%v\n", progName, err)
@@ -1418,7 +1418,7 @@ func cmdTaskResetGuarded(inv *invocation, stdout, stderr io.Writer) int {
 // taskLsFields —— `task ls` 的取数投影列（与 `cmdtable_task.go` 的 `fields` 逐字同序）。
 // GAP-20261029-17：末两格 = 提交来源（human/chat/agent/unknown ＋ 会话/代理 id）。
 // 末格 `has_acceptance` = 布尔投影（该任务验收非空）；✗ 不拖 `acceptance` 数组全文 —— 列表面不该长成一页。
-var taskLsFields = []string{"id", "status", "issue_status", "artifact_present", "status_conflict",
+var taskLsFields = []string{"id", "status", "group", "attempt", "fail_reason", "issue_status", "artifact_present", "status_conflict",
 	"conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id",
 	"submitter", "submitter_ref", "has_acceptance", "kind"}
 
@@ -1619,6 +1619,10 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 	for _, it := range asList(resp["tasks"]) {
 		if o := asObj(it); o != nil {
 			row := project(o, taskLsFields)
+			row["group"] = taskGroupOf(row["status"], row["attempt"], row["fail_reason"])
+			// ★ 归组（Mr2109 定 · 2026-11-22）：跑过且未成功 ⇒ 「🔁 失败 / 待续」，
+			// 只有从未跑过的才留「待跑」；病是暂停件 retry 回队后与首跑件同为 queued。
+			row["group"] = taskGroupOf(row["status"], row["attempt"], row["fail_reason"])
 			taskSubmitterProject(o, row) // GAP-20261029-17：旧件摘键 ⇒ --json 出 null
 			taskKindProject(o, row)      // GAP-20261107-02：kind_text —— 空（老行）印「未标」
 			// has_acceptance：布尔两态恒在（缺键 / null / 空数组 ⇒ false，✗ 出 null / 空串）。
@@ -1634,6 +1638,10 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 	rows = filterRowsByWhere(rows, clauses)
+	// ★ 按组排序（Mr2109 定 · 2026-11-22）：失败/待续 → 待跑 → 完成 → 已撤销；同组内新的在前。
+	// 病：三组混在一张长表里，仅靠一列文字仍难分辨。
+	// 排序：**不动**原来的顺序语义（分页用例钉着 created_at 序）。
+	// 归组只做「多一列 + 可过滤」：`task ls --where group=…`。要看某组，用过滤，不靠重排。
 	page := taskLsPaginate(rows, limit, offset)
 	// ★ 三格读数：`count` 由信封框架按本页条数给；`total` / `has_more` 只在这里给。
 	inv.metaAddJSON("total", strconv.Itoa(page.Total))
@@ -1646,7 +1654,7 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 匹配 %d 条 · 本页 %d 条（offset=%d limit=%s）· has_more=%t\n",
 			progName, page.Total, len(page.Rows), page.Offset, limitWord, page.HasMore)
 	}
-	display := []string{"id", "status", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description", "kind_text"}
+	display := []string{"id", "status", "group", "attempt", "issue_status", "artifact_present", "model", "machine", "priority", "created_at", "description", "kind_text"}
 	if inv.jsonGiven {
 		// 机读面：走**原行**（status 仍是英文原值）—— 中英并列只在人面。
 		// ★ `has_acceptance` 走 raw 行 ⇒ 直出**裸布尔** `true`/`false`（✗ 落成字符串 "true" ——
@@ -1708,6 +1716,7 @@ func cmdTaskNext(inv *invocation, stdout, stderr io.Writer) int {
 			continue
 		}
 		row := project(o, taskLsFields)
+		row["group"] = taskGroupOf(row["status"], row["attempt"], row["fail_reason"])
 		if strings.TrimSpace(row["status"]) != "queued" {
 			continue
 		}
