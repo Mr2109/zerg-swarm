@@ -108,7 +108,7 @@ func cmdtable_fs() []*command {
 			summary: "跑命令：执行一条命令（D3：首词硬白名单 `zerg|go|git|make|npm|cargo` · 其余 rc=2 拒执 · argv 直投、不经 shell · `--cwd` 必须在仓内 · 超时缺省 120s · 输出超 64KB 截断并标注）",
 			usage:   "zerg fs run <命令…> [--cwd <目录>] [--timeout <秒>] [--json <字段>] [--dry-run | --yes]",
 			arity:   "any",
-			args:    []string{"命令与实参（首词只许 zerg/go/git/make/npm/cargo；子命令另有闭集：go `build|test|vet|fmt` · git `status|log|diff|show|cat-file|ls-files`）", "子命令自己的旗标写在 `--` 之后（例：`zerg fs run git log -- --oneline -3 --yes`）—— CLI 解析器把 `-` 开头的词当本命令旗标，`--` 之后一律原样转给子命令"},
+			args:    []string{"命令与实参（首词只许 zerg/go/git/make/npm/cargo/du；子命令另有闭集：go `build|test|vet|fmt` · git `status|log|diff|show|cat-file|ls-files`（worktree 只放 list · branch 只放 --list/-l/-a/-r/-v）· du 只放只读旗标）", "子命令自己的旗标写在 `--` 之后（例：`zerg fs run git log -- --oneline -3 --yes`）—— CLI 解析器把 `-` 开头的词当本命令旗标，`--` 之后一律原样转给子命令"},
 			fields:  fsRunFields,
 			danger:  &dangerSpec{dangerD3, "整条 argv（命令串）", "以本仓为工作目录**真起子进程**（argv 直投 · 不起 shell · 输出合流回显）；子命令闭集当场拒掉 `go run` / `git push` / `git reset --hard` 一类 —— 本命令**自己不写仓件、不落审计**（写不写由被跑的那条命令自己的危险档负责）", "缺口 `GAP-20261017-10`（P0）· 危险档最高档（D3）· fail-closed 硬白名单", false, dangerScopeUnknown},
 			opened:  true,

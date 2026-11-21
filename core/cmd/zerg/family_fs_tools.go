@@ -81,7 +81,9 @@ const (
 
 // fsRunHeadAllow —— `fs run` 的**首词硬白名单**（规格逐字六枚 · fail-closed：不在表里一律 rc=2）。
 // ★ 这是一张**闭集**：新增一枚 = 改规格，✗ 不许「顺手放行」。
-var fsRunHeadAllow = []string{"zerg", "go", "git", "make", "npm", "cargo"}
+// ★ 2026-11-21（Mr2109 拍）：加一枚 `du`（只读磁盘占用）—— 实验类任务要量体积，
+//   原来只能靠 `zerg fs inspect`（单件）量不动整棵树。
+var fsRunHeadAllow = []string{"zerg", "go", "git", "make", "npm", "cargo", "du"}
 
 // fsRunSubAllow —— 首词的**子命令闭集**（第二层 fail-closed）。
 //
@@ -98,10 +100,13 @@ var fsRunHeadAllow = []string{"zerg", "go", "git", "make", "npm", "cargo"}
 var fsRunSubAllow = map[string][]string{
 	"zerg":  {"version", "help"},
 	"go":    {"build", "test", "vet", "fmt"},
-	"git":   {"status", "log", "diff", "show", "cat-file", "ls-files"},
+	// ★ 2026-11-21（Mr2109 拍）：+worktree/+branch，但**只有只读形态**（见 fsRunSubAllowed 二层闸）
+	"git":   {"status", "log", "diff", "show", "cat-file", "ls-files", "worktree", "branch"},
 	"make":  {"-n", "--dry-run", "-C", "build", "test", "check", "vet", "fmt", "help", "--version"},
 	"npm":   {"ls", "test", "--version"},
 	"cargo": {"--version", "version", "check", "build", "test", "fmt", "tree"},
+	// `du`：只读磁盘占用。第二层只放**只读形态旗标**（值/路径在第 3 位起，不校验）。
+	"du":    {"-s", "-sh", "-h", "-a", "-k", "-m", "-c", "-x", "-d", "--max-depth"},
 }
 
 // fsToolRoot —— 三条正门共用的仓根解析（`repoRoot()` = 唯一真源）。
@@ -1755,6 +1760,29 @@ func fsRunSubAllowed(head string, rest []string) (bool, string) {
 		// 裸首词（如 `zerg`）：只许它在闭集里出现过的「无子命令」形态 —— 一律拒（fail-closed），
 		// 免得 `zerg` 裸跑落进全局帮助之外的分支。
 		return false, fmt.Sprintf("%q 后面必须跟闭集里的子命令（%s）", head, strings.Join(allow, "|"))
+	}
+	// ★ 2026-11-21（Mr2109 拍）：`du` 放行后**不看第 3 位**（它收的是路径，不是子命令）。
+	// 安全性由「首词 + 只读旗标」保证：du 本身不写盘。
+	if head == "du" {
+		return true, ""
+	}
+	// ★ 2026-11-21（Mr2109 拍）：`git worktree` / `git branch` 的**三层闸** ——
+	//   只放只读形态；add/remove/prune/move 会建删树，-d/-D/-m/-M 会改分支。
+	if head == "git" && sub == "worktree" {
+		if len(rest) >= 2 && rest[1] == "list" {
+			return true, ""
+		}
+		return false, "`git worktree` 只放 `list`（add/remove/prune/move 会建删树 ⇒ 拒）"
+	}
+	if head == "git" && sub == "branch" {
+		for _, t := range rest[1:] {
+			switch t {
+			case "--list", "-l", "-a", "-r", "-v", "-vv", "--all", "--remotes":
+			default:
+				return false, fmt.Sprintf("`git branch` 只放只读形态（--list/-l/-a/-r/-v），%q 不在内（-d/-D/-m/-M 会改分支 ⇒ 拒）", t)
+			}
+		}
+		return true, ""
 	}
 	for _, s := range allow {
 		if s == sub {
