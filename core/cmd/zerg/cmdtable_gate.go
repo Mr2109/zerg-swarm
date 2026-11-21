@@ -248,6 +248,17 @@ func cmdtable_gate() []*command {
 			run:      cmdGatePS,
 		},
 		{
+			path:     []string{"gate", "caps"},
+			kind:     "GateCaps",
+			summary:  "列判据及其旗标支持形态（只读 · 零 exec：静态扫 scripts/ 下脚本认哪些旗标）",
+			usage:    "zerg gate caps [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（不收位置参数）"},
+			fields:   gateCapsFields,
+			endpoint: "（只读：静态扫描 · 不执行任何判据）",
+			run:      cmdGateCaps,
+		},
+		{
 			path:     []string{"gate", "refresh"},
 			danger:   &dangerSpec{dangerD2, "（自动产出件）", "按依赖序重刷自动产出件（结转账 → 检查件注册表 → 受影响面 → 写盘点）并自跑验收（任一步非 0 ⇒ 本命令非 0）—— 产物皆可重生：再刷一次即原状", "family_gate_refresh.go:83-87（writeGuardYes）· cmdtable_gate.go:252-254 · T68 普查", false, dangerScopeRepo},
 			kind:     "GateRefresh",
