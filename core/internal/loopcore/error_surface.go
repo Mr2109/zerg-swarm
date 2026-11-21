@@ -1,6 +1,6 @@
 // error_surface.go — ExitKind 的统一错误外观层（surface）
 //
-// 只写：新增 classifyError(exitKind string) ErrorKind，把 run.go 产出的 14 种
+// 只写：新增 classifyError(exitKind string) ErrorKind，把 run.go 产出的 15 种
 // ExitKind 字面量归并为 {Layer, Code, Retryable} 三字段，供调用方按层处置。
 //
 // 纪律：
@@ -61,6 +61,10 @@ func classifyError(exitKind string) ErrorKind {
 	case "empty_args", "bad_format", "max_rounds":
 		return ErrorKind{LayerGuard, exitKind, true}
 	case "no_progress", "loopguard_escalate":
+		return ErrorKind{LayerGuard, exitKind, false}
+	// compression_exhausted（T5）：连压 2 次仍超上下文 ⇒ 循环防护层的终态。
+	// 不可续跑：同样的历史再跑一遍只会同样撞线，要解决得新开会话或缩短输入。
+	case "compression_exhausted":
 		return ErrorKind{LayerGuard, exitKind, false}
 
 	// ── LayerPersist：持久化/并发层 —— 写失败/被抢先可再试；已被完成不重来 ──

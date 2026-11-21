@@ -342,17 +342,36 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	}
 	// 上下文轻量化（#11b）：走 compress 底座（free 剪枝 / summary / guard 必留闸），
 	// 摘要器绑会话自己的模型（model + d.Infer）。压不了或压坏了 ⇒ 一行都不动（保持原样）。
-	compact := func() {
+	// 压缩尝试计数（T5）：成功压下来就清零；连压仍超到上限 ⇒ 终态（见闭包内注释）。
+	compactTries := 0
+	compactExhausted := false
+	compact := func() bool {
 		// #12c：条数或 token，谁先到就压（只判条数会漏掉「少条长文」）
 		// ★ 2026-11-05：预压**不在**这里（原在本闭包、amend 之前）。真压与预压的取位要分开：
 		//   真压看「条数或 token」谁先到；预压只看用量比例，且必须看到**本轮 amend 之后**的 msgs
 		//   —— 否则它算的那一段比撞线那一轮要压的那一段少一次追加，键必不中。调用位见本轮末尾。
+		if compactExhausted {
+			return false
+		}
 		if !shouldCompact(msgs, cfg) {
-			return
+			return false
 		}
 		if out, ok := compactMessagesViaCompress(ctx, cfg, model, d, msgs); ok {
 			msgs = out
 		}
+		// ★ P0 压缩终态（T5）：压完**仍超**才算一次失败尝试。
+		//   连压 compactMaxTries 次仍超 ⇒ 终态 compression_exhausted：
+		//   ① 不再反复摘要（每次摘要都是一次完整推理，白烧） ② **不动 transcript**
+		//   （不截断、不删消息；留全量给人工/新会话接手）。
+		var exhausted bool
+		compactTries, exhausted = compactTryVerdict(compactTries, shouldCompact(msgs, cfg))
+		if exhausted {
+			compactExhausted = true
+			log.Printf("⛔ 连压 %d 次仍超上下文 ⇒ 终态 compression_exhausted（transcript 原样保留 %d 条）",
+				compactTries, len(msgs))
+			return true
+		}
+		return false
 	}
 
 	loopStart := time.Now()
@@ -435,7 +454,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			emit("loop_hint", `{"kind":"wall_clock"}`)
 			break
 		}
-		compact()
+		if compact() { // 压缩已用尽 ⇒ 本程收口（不删 transcript）
+			res.ExitKind = "compression_exhausted"
+			emit("loop_hint", `{"kind":"compression_exhausted"}`)
+			break
+		}
 		// ── GAP-20261018-23：预算将尽 ⇒ **提前一轮**注入预算提示（不是最后一轮硬停）──
 		// 为什么提前：等到最后一轮才说「不要再调工具」，模型手里那一步常常刚开工（实测正是
 		// 「code find 做完就被要求收尾」）⇒ 提前一轮把「只剩两轮（含本轮）」告诉它，它才可能

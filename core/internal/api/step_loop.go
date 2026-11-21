@@ -104,13 +104,17 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 	if useStore == nil {
 		useStore, _ = chat.OpenChatStore()
 	}
-	startIdx := 0
-	for i := range task.Steps {
-		if !task.Steps[i].Done || task.Steps[i].Degraded {
-			startIdx = i
-			break
+	// ★ P0-8 断点续跑：起点 = 「任务账说 done」∪「跑账本说 ok」。
+	//   任务账会被 reset/落盘滞后抹掉，跑账本（<状态>/runs/<id>.jsonl）是旁证 ⇒ 取并集。
+	ledgerDone := taskRunDoneSteps(task.ID)
+	if len(ledgerDone) > 0 {
+		log.Printf("📒 scheduler: task %s %s", task.ID, taskRunLedgerLine(task.ID))
+	}
+	startIdx := resumeStartIdx(task.Steps, ledgerDone)
+	for i := 0; i < startIdx; i++ {
+		if !task.Steps[i].Done && ledgerDone[task.Steps[i].N] {
+			log.Printf("📒 scheduler: task %s 第 %d 步任务账没记但跑账本有 ⇒ 跳过（不重跑）", task.ID, task.Steps[i].N)
 		}
-		startIdx = i + 1
 	}
 
 	for i := startIdx; i < len(task.Steps); i++ {
@@ -345,6 +349,17 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 				log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)
 			}
 			log.Printf("✅ scheduler: task %s 第 %d 步通过（rc=0 · sha=%s）", task.ID, st.N, sha[:8])
+		}
+		// ★ P0-8：每步真通过就落一行跑账本（只追加）。失败/降级不落 ok=true，
+		//   只留痕，重派时仍按「没做完」处理。
+		if st.Done && !st.Degraded && !ledgerDone[st.N] {
+			if err := appendTaskRunStep(task.ID, taskRunRow{
+				Step: st.N, OK: true, SHA: st.ArtifactSHA,
+			}); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步跑账本落盘失败：%v", task.ID, st.N, err)
+			} else {
+				ledgerDone[st.N] = true
+			}
 		}
 		if stopAt != 0 {
 			break

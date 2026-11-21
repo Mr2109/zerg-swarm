@@ -194,6 +194,7 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 	steps := make([]TaskStep, 0, len(plan.Steps))
 	for i, ps := range plan.Steps {
 		ck := ps.Check
+		WarnDomainConflict(task, i+1, ps.Do, ck)
 		if id, bad := JudgePatternViolation(ck); bad && (id == "vacuous-list" || id == "bad-target-tmp" || id == "test-not-run") {
 			log.Printf("🟡 scheduler: 评估给的判据命中规则 %s ⇒ 置空按无判据：%s", id, truncateRunes(ck, 50))
 			ck = ""

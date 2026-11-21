@@ -1488,7 +1488,19 @@ func (s *MasterScheduler) runTask(task *Task) {
 	if os.Getenv("ZERG_SUBTASK") == "1" {
 		args = append(args, "-subtask")
 	}
-	cmd := exec.Command(s.agentCmd, args...)
+	// ★ P0-12（2026-11-21）：执行体必须挂**可取消上下文** ——
+	//   否则 terminate / 超时只能靠事后 SIGKILL 一个 pid，杀不掉它派生的子进程，
+	//   也拦不住「已决定终止但 exc 已完成、正在写盘」的窗口。
+	//   CommandContext 在 ctx 取消时由 os/exec 自动 Kill（含子进程组）。
+	procCtx, procCancel := context.WithCancel(context.Background())
+	taskProcCancel.Store(task.ID, procCancel)
+	defer func() {
+		procCancel()
+		taskProcCancel.Delete(task.ID)
+	}()
+	cmd := exec.CommandContext(procCtx, s.agentCmd, args...)
+	// 记下「可取消」这件事本身，供 TerminateTask 与事件面取证
+	log.Printf("🧷 scheduler: task %s 执行体已挂可取消上下文（pid 待起）", task.ID)
 	// v2.5.5 P1-2 修复: 日志写固定位置（默认 /tmp/zerg-ca-logs/）——防 worktree merge 后日志丢失
 	// 默认写 workdir/.zerg/logs（worktree 内）——merge 删 worktree——跟踪数据断
 	baseEnv := s.agentEnv
@@ -2190,10 +2202,28 @@ func (s *MasterScheduler) TerminateTask(taskID string) error {
 	//   否则 terminate 完会话照跑、还可能继续新建会话。
 	abortTaskSessions(taskID)
 	forgetTaskSessions(taskID)
+	// ★ P0-12：先走上下文取消（能带走子进程），再兜底 SIGKILL 具体 pid
+	s.abortTaskProcess(taskID)
 	// 杀 CA 进程（SIGKILL——强制终止——2026-08-22 Mr2109）
 	s.killTaskProcess(taskID)
 	log.Printf("🛑 task %s stopped by user\n", taskID)
 	return nil
+}
+
+// taskProcCancel —— taskID → 执行体的 context.CancelFunc（P0-12）。
+// 与 taskChatCancel（客户端对话轮）分开：一个杀进程，一个掐服务端轮。
+var taskProcCancel sync.Map
+
+// abortTaskProcess —— 取消某任务的执行体上下文（os/exec 会随之 Kill）。
+func (s *MasterScheduler) abortTaskProcess(taskID string) bool {
+	if c, ok := taskProcCancel.Load(taskID); ok {
+		if cf, ok2 := c.(context.CancelFunc); ok2 {
+			cf()
+			log.Printf("🛑 scheduler: task %s 执行体上下文已取消（CommandContext）", taskID)
+			return true
+		}
+	}
+	return false
 }
 
 // killTaskProcess 杀任务 CA 进程（SIGKILL——强制终止）
