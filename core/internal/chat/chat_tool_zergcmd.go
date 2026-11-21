@@ -238,10 +238,10 @@ type zergCmdFamily struct {
 // 序：见 zergCmdFamilyLess；改表照它找位（渲染时不再排序）。
 // ★ 2026-11-09：按 `zerg help --json family,actions` 现读整表重生成（70 族）。
 //
-//	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）· task 22→25（task review / tree ls / tree gc）。
+//	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）· task 22→25（task review / tree ls / tree gc）· 2026-11-21 task 25→26（task priority）。
 var zergCmdFamilies = []zergCmdFamily{
 	{"gap", 40},
-	{"task", 25},
+	{"task", 26},
 	{"chat", 24},
 	{"agent", 22},
 	{"gate", 22},
@@ -1019,10 +1019,10 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 	// 正文（`--- stdout ---` 之后的一切）先成串：签名行要插在它**之前**，而 sha 要覆盖到 stderr 段。
 	var body strings.Builder
 	body.WriteString("--- stdout ---\n")
-	body.WriteString(zergClipAt(stdout.String(), clipLimit))
+	body.WriteString(zergClipAtSpill(stdout.String(), clipLimit, execID, "stdout"))
 	if s := strings.TrimRight(stderr.String(), "\n"); s != "" {
 		body.WriteString("\n--- stderr ---\n")
-		body.WriteString(zergClipAt(s, clipLimit))
+		body.WriteString(zergClipAtSpill(s, clipLimit, execID, "stderr"))
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "rc=%d\n", rc)
@@ -1072,6 +1072,49 @@ func zergClipAt(s string, limit int) string {
 		"**不能**用这份残片做「计数」或「有没有」的结论，要么换能按 id 精确取的子命令，要么收窄条件重跑】\n",
 		limit, len(r), len(s)) +
 		string(r[:limit]) + "\n…" + zergCmdClipNote(len(s), len(r), limit)
+}
+
+// zergClipAtSpill —— 截断时**把全文落盘**并在残片提示里给路径（2026-11-21）。
+//
+// 病：残片只写「共 17804 字符」，模型想读全只能换命令重跑；实测多路对话因此空转，
+// 甚至拿残片下「有没有」的结论。落点选 `~/.zerg/state/chat-out/`（`fs read` 的允许根之一），
+// 于是模型能 `zerg fs read <该路径>` 分段取全文，不必重跑。
+// 落盘失败**不影响回包**（照旧只给残片，并在提示里写明「落盘失败」），✗ 不许因为写不了盘就让工具报错。
+func zergClipAtSpill(s string, limit int, execID, tag string) string {
+	s = strings.TrimRight(s, "\n")
+	if limit <= 0 {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	spillPath, spillErr := spillChatOutput(execID, tag, s)
+	head := fmt.Sprintf("【⚠ 输出**不完整**：只有前 %d 字符 / 共 %d 字符（%d 字节）——"+
+		"**不能**用这份残片做「计数」或「有没有」的结论】\n", limit, len(r), len(s))
+	if spillErr == "" {
+		head += fmt.Sprintf("【全文已落 %s（%d 字节）—— 用 `zerg fs read %s` 分段取，别重跑命令】\n",
+			spillPath, len(s), spillPath)
+	} else {
+		head += fmt.Sprintf("【全文落盘失败（%s）⇒ 只能换更窄的命令重跑】\n", spillErr)
+	}
+	return head + string(r[:limit]) + "\n…" + zergCmdClipNote(len(s), len(r), limit)
+}
+
+// spillChatOutput —— 把全文写进 `~/.zerg/state/chat-out/<execID>-<tag>.txt`，回（路径，错误串）。
+func spillChatOutput(execID, tag, body string) (string, string) {
+	if execID == "" {
+		execID = "noexec"
+	}
+	dir := filepath.Join(statepath.Dir(), "chat-out")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err.Error()
+	}
+	p := filepath.Join(dir, execID+"-"+tag+".txt")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		return "", err.Error()
+	}
+	return p, ""
 }
 
 // zergCmdVerbatimRead —— 这条命令是不是**显式点名要全文**（D01 的唯一判定口）。
