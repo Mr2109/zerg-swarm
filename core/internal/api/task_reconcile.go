@@ -17,7 +17,7 @@ import (
 	"container/heap"
 	"log"
 	"os"
-	"path/filepath"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -48,15 +48,13 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 		if known[id] {
 			continue
 		}
-		desc := "（盘上有任务目录、账上无记录 ⇒ 对账收回）"
-		if raw, rerr := os.ReadFile(filepath.Join(root, id, chatTaskReportName)); rerr == nil {
-			for _, ln := range strings.SplitN(string(raw), "\n", 8) {
-				if t := strings.TrimSpace(ln); t != "" && !strings.HasPrefix(t, "#") {
-					desc = "（对账收回 · 原报告首行）" + truncateRunes(t, 80)
-					break
-				}
-			}
-		}
+		// ★ 2026-11-21（缺口「对账收回造垃圾任务」）：**不再拿报告首行当描述**。
+		//   实测 74 条垃圾任务，描述形如「（对账收回 · 原报告首行）已收口。」—— 首行往往是
+		//   上一次收回时写进去的元信息，于是自我复制；而且这些件**直接入队会再跑一遍**，
+		//   跑完又生成新目录 ⇒ 越收越多。
+		//   现在：描述固定为可读的「盘上有目录、账上无记录」，点名条数；状态置 **paused**
+		//   （留着但不自动派发），由人 `task resume` 或 `task cancel` 二选一收口。
+		desc := fmt.Sprintf("（对账收回）盘上有任务目录 %s、账上无记录 —— 请核完 resume 或 cancel", id)
 		task := &Task{
 			ID:          id,
 			Description: desc,
@@ -69,11 +67,12 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 			},
 		}
 		task.CreatedAt = time.Now()
-		task.applyStatus(StatusQueued, time.Now())
+		// paused 而不是 queued：这些件的「活」本来就是人核，自动派发只会再造一轮垃圾。
+		task.applyStatus(StatusPaused, time.Now())
 		known[id] = true
 		heap.Push(&s.queue, task)
 		recovered++
-		log.Printf("🩹 scheduler: 盘上任务 %s 不在账上 ⇒ 已收回队列（任务不消失）", id)
+		log.Printf("🩹 scheduler: 盘上任务 %s 不在账上 ⇒ 已收回为 paused（不自动派发 · 请 resume 或 cancel）", id)
 	}
 	return recovered
 }
