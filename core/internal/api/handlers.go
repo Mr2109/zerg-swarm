@@ -1852,6 +1852,36 @@ func (h *Handlers) TasksHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tasks := h.Store.GetTasks()
+	// ★ 2026-11-22（UI 缺口 task-1795100955278893000）：`Store.GetTasks()` 只收**经 API 提交**的件；
+	// 调度器从 `~/.zerg/state/zerg-tasks.json` 恢复并认领的件没有镜像进 Store ⇒ UI 只显示一路在跑
+	// （实测 running 里两条，列表只有一条）。这里做**并集**：Store 已有的保留，再补调度器三张表里的。
+	// ✗ 不替换 Store（子端取任务仍走原路），只让 UI 看到全量。
+	if h.Scheduler != nil {
+		h.Scheduler.mu.Lock()
+		seen := make(map[string]bool, len(tasks))
+		for _, t := range tasks {
+			seen[t.ID] = true
+		}
+		add := func(t *Task) {
+			if t == nil || seen[t.ID] {
+				return
+			}
+			seen[t.ID] = true
+			tasks = append(tasks, store.TaskRequest{
+				ID: t.ID, Model: t.Model, Machine: t.Machine, Status: t.Status, CreatedAt: t.CreatedAt,
+			})
+		}
+		for _, t := range h.Scheduler.queue {
+			add(t)
+		}
+		for _, t := range h.Scheduler.running {
+			add(t)
+		}
+		for _, t := range h.Scheduler.history {
+			add(t)
+		}
+		h.Scheduler.mu.Unlock()
+	}
 
 	response := map[string]interface{}{
 		"tasks": tasks,

@@ -4210,7 +4210,17 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// 保证「每条跑起来的任务都带 steps」，不靠提示词、不靠模型自觉。
 	// ★ 2026-11-18：兜底后 len(Steps) 恒非 0，C4a-2 的「没有步」判据必须看**兜底前**。
 	hadSteps := s.ensureDefaultStepsLocked(task)
-	_ = hadSteps
+	// ★ 无步拒派（2026-11-22 · Mr2109 定）：存量老任务没有步清单时 `ensureDefaultStepsLocked`
+	// 会补三步**空壳**（Do/Check 全空）。空壳判据无从机检 ⇒ 跑一轮"看着做了、验收不了"、原样回队列，
+	// 形成「每次都能跑、永远不结账」的空转件（799 条队列实测里就有一条）。
+	// ⇒ 兜底前无步、兜底后仍是空壳：**停在这里**，派人话原因，不再浪费一轮。
+	if noUsableSteps(hadSteps, task.Steps) {
+		task.FailReason = "缺步清单：兜底三步是空壳（Do/Check 全空）⇒ 拒派。补齐办法：`zerg task step add <id> --do <做什么> --check-cmd <可机检命令>`，再 `zerg task retry <id>`"
+		task.applyStatus(StatusPaused, time.Now())
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		log.Printf("⛔ scheduler: task %s 无步清单（兜底为空壳）⇒ 拒派 · 转 paused", task.ID)
+		return
+	}
 	// prompt 含步骤：有步骤时附「按步执行」清单（回执点名每步）。
 	prompt := task.Description
 	if len(task.Steps) > 0 {
@@ -4391,4 +4401,15 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	appendTaskRun(task, st, lcKind, kres.DeliveryVerdict == "delivered", kres.FirstRoundWroteFile, chatTaskDurSec(task))
 	settled = true
 	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+}
+
+// noUsableSteps —— 派发前的「步清单可用」判据（纯函数，便于单测）。
+//
+// hadSteps=false 表示**兜底前**就没有步。此时若兜底出来的三步全是空壳（Do/Check 都空），
+// 这枚任务跑起来没有任何可机检的东西 ⇒ 应当拒派，而不是空转一轮再回队列。
+func noUsableSteps(hadSteps bool, steps []TaskStep) bool {
+	if hadSteps {
+		return false // 原生就有步：尊重它，哪怕写得粗
+	}
+	return len(steps) == 0 || stepsShellLike(steps)
 }
