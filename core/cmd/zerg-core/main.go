@@ -361,6 +361,26 @@ func main() {
 	handlers.Scheduler = masterSched
 	// v2.5.5 T3: 注入对话库（建会话用）——与 chatStore 同源，避免 runChatTask 另开库
 	masterSched.SetChatStore(chatStore)
+	// ★ 2026-11-21 任务终态 → 唤醒发起它的会话（Mr2109：「你在 Hermes 中，做的功能是虫族的」）。
+	//   病灶：任务跑完只改状态位，提交它的对话只能干等/轮询。
+	//   现在：终态事件落 <状态>/task-events.jsonl 之外，若该任务带 session_id，就往会话追加一条系统消息，
+	//   对话下一轮即可看到「任务 X 已结束」并自主继续（消息是**被动落库**，不自动触发推理）。
+	api.SetTaskTerminalNotify(func(ev api.TaskEvent) {
+		if ev.SessionID == "" {
+			return
+		}
+		note := "任务 " + ev.TaskID + " 已结束：" + ev.Status
+		if ev.Reason != "" {
+			note += "（" + ev.Reason + "）"
+		}
+		if _, err := chatStore.AddMessage(&chat.Message{
+			SessionID: ev.SessionID,
+			Role:      "system",
+			Content:   note,
+		}); err != nil {
+			log.Printf("⚠️ 任务终态唤醒会话失败 task=%s session=%s: %v", ev.TaskID, ev.SessionID, err)
+		}
+	})
 	// v2.5.x T3e: 注入推理端（runChatTask 执行对话执行体用；nil 时置 failed）
 	if chatInfer != nil {
 		masterSched.SetChatInfer(chat.InferAdapter(chatInfer))

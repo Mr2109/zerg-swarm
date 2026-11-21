@@ -3229,6 +3229,9 @@ func (t *Task) IsTerminal() bool {
 func (t *Task) applyStatus(status string, now time.Time) {
 	t.Status = status
 	if t.IsTerminal() {
+		// ★ 2026-11-21：终态收敛点唯一出口 —— 追加一条任务事件（best-effort，不影响收口）。
+		//   消费方：`tail -f <状态>/task-events.jsonl`（会话/UI/外部订阅者）。
+		emitTaskEvent(t, status, now)
 		if status == StatusCancelled {
 			// ★ 拍板（2026-10-21）: cancelled 是「退场」不是「完成」—— completed_at 一个字都不写；
 			//   残留值一并清零（否则「cancelled 必无 completed_at」这条读不出来；T5 只对 done/failed 有意义）。
@@ -3242,6 +3245,10 @@ func (t *Task) applyStatus(status string, now time.Time) {
 	t.CompletedAt = time.Time{}
 	if status == StatusWaitingRetry {
 		t.WaitingSince = &now
+		// ★ 2026-11-21：超时/局部失败落到 waiting_retry —— **不是终态**，但同样是「停了、需要人管」。
+		//   只在终态发事件 ⇒ 超时任务静默（今晚 edge-node 那两路就是这样没人知道）。
+		//   故非终态里只有它要发事件（paused 是人主动停，不刷）。
+		emitTaskEvent(t, status, now)
 		return
 	}
 	t.WaitingSince = nil
