@@ -177,10 +177,14 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// 任务性质（GAP-20261107-02）：闭集 实现/核查/负控/文档/废弃（真源 zdb.TaskKinds）。
 		// ★ CLI 侧 `--kind` 从 GAP-20261107-02 起就在发这个键；此前本结构没有该字段，
 		//   JSON 解码直接丢掉 ⇒ 库里 kind 恒空、人面恒印「未标」（实测 2026-11-08）。
-		Kind    string `json:"kind"`
-		Model   string `json:"model"`
-		Workdir string `json:"workdir"`
-		Flow    string `json:"flow"` // v2.5.6: "zerg"=程序定量驱动新流程（空=旧 CA 流程）
+		Kind string `json:"kind"`
+		// InitialStatus —— 建单时的初始状态（可空）。只收 "paused"：用于「判据待补 / 需人先看一眼」
+		// 这类**明知跑不了**的任务——建成就挂着、不排队、不空转（2026-11-21：78 条无判据任务
+		// 被派出去后必然失败再重试，队列空转就是这个来源）。其它值一律拒收，避免绕过队列语义。
+		InitialStatus string `json:"initial_status,omitempty"`
+		Model         string `json:"model"`
+		Workdir       string `json:"workdir"`
+		Flow          string `json:"flow"` // v2.5.6: "zerg"=程序定量驱动新流程（空=旧 CA 流程）
 		// v2.5.7 对话→任务集成: 来源对话/消息（UI"派任务"带——任务详情可回溯来源）
 		ParentSessionID string `json:"parent_session_id"`
 		ParentMessageID string `json:"parent_message_id"`
@@ -272,12 +276,22 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		id = fmt.Sprintf("task-%d", time.Now().UnixNano())
 	}
+	// 初始状态：默认 queued；只有显式 initial_status=paused 才挂着不排队（见字段注释）
+	startStatus := "queued"
+	if v := strings.TrimSpace(req.InitialStatus); v != "" {
+		if v != "paused" {
+			writeErrorCode(w, http.StatusBadRequest, "INVALID_INITIAL_STATUS",
+				"initial_status 只收 paused（收到 "+v+"）—— 其它状态由调度器自己流转")
+			return
+		}
+		startStatus = v
+	}
 	task := &Task{
 		ID:              id,
 		Description:     description,
 		Priority:        priority,
 		Type:            taskType,
-		Status:          "queued",
+		Status:          startStatus,
 		Kind:            taskKind, // GAP-20261107-02：任务性质（缺省「实现」，老任务才为空）
 		Model:           req.Model,
 		Workdir:         req.Workdir,

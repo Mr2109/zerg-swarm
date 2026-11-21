@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1616,7 +1617,20 @@ func eggAct(inv *invocation, stdout, stderr io.Writer, action string) int {
 		if a, ok := fleetAddrForMachine(machine); ok {
 			if facts, frc := agentEngineFacts(inv, a, io.Discard); frc == exitOK {
 				for _, f := range facts {
-					if f.Model == model && f.PID == prePid {
+					// ★ P0-14c：子端 `state` 已经是 dead/vanished 时，pid 只是**残留字段**——
+					//   那不是「可复用的幽灵」，而是「账本已判死、等重新装载」⇒ 不拦，继续走 load。
+					//   （edge-node 实测：杀掉进程后 /eggs 回 `state=dead pid=2162184`，旧逻辑据此一律 exitBlocked。）
+					if f.Model == model && f.PID == prePid && f.State != "dead" && f.State != "vanished" {
+						// ★ P0-14b：pid 没变**不等于**引擎活着。先拨端口：
+						//   通了才叫「已驻留」；拒连 ⇒ 幽灵引擎（edge-node 实测形态），必须按失败报。
+						if !eggEnginePortAlive(machine, f) {
+							fmt.Fprintf(stderr, "%s: %s 账本上有 pid %d，但引擎端口 %s 拒连 ⇒ **幽灵引擎**（复用不了）\n",
+								progName, model, prePid, eggEngineAddrText(machine, f))
+							fmt.Fprintf(stderr, "⇒ 控制面只认登记态、不探活。真恢复要走 `%s egg stop` → `%s egg run`，\n", progName, progName)
+							fmt.Fprintf(stderr, "   或在 %s 上 `pkill -9 -f llama-server` 后重跑 `%s egg run`\n", machine, progName)
+							inv.setErr("blocked", "ghost_engine", "pid 在但引擎端口拒连")
+							return exitBlocked
+						}
 						fmt.Fprintf(stderr, "%s: %s 已驻留（复用 pid %d，未重启）—— 控制面 `load` 只重新认领了已在跑的引擎\n", progName, act, prePid)
 						fmt.Fprintf(stderr, "⇒ 要换引擎参数（后端/`--egg_max_s` 等）请先 `%s egg stop` 或 `%s agent restart`，再 `%s egg run`\n", progName, progName, progName)
 						return exitOK
@@ -1634,6 +1648,12 @@ func eggAct(inv *invocation, stdout, stderr io.Writer, action string) int {
 			if facts, frc := agentEngineFacts(inv, a, io.Discard); frc == exitOK && len(facts) > 0 {
 				for _, f := range facts {
 					if f.Model == model && f.PID > 0 {
+						if !eggEnginePortAlive(machine, f) {
+							fmt.Fprintf(stderr, "⚠ 幽灵引擎：%s 在 %s 上 pid %d 仍在，但引擎端口 %s 已经拒连（进程退不干净）\n",
+								model, machine, f.PID, eggEngineAddrText(machine, f))
+							fmt.Fprintf(stderr, "⇒ 该 pid 只是僵尸；要彻底清掉请在 %s 上 `kill -9 %d`，再 `%s egg run`\n", machine, f.PID, progName)
+							return exitFail
+						}
 						fmt.Fprintf(stderr, "⚠ 未真停：%s 在 %s 上 pid %d 仍在（控制面回了 unload，但进程没退）\n", model, machine, f.PID)
 						fmt.Fprintf(stderr, "⇒ 控制面 `unload` 只受理、没把进程带走。复核：`%s agent engines` 或 `ps` 看 pid %d\n", progName, f.PID)
 						return exitFail
@@ -1850,4 +1870,33 @@ func cmdCocoonEgg(inv *invocation, stdout, stderr io.Writer) int {
 		tail = stripGlobalLeak(inv.orig[len(inv.path):])
 	}
 	return zergEggGateMain(stdout, stderr, append([]string{sub}, tail...))
+}
+
+// eggEnginePortAlive —— 该机上某个引擎的端口真在听吗（300ms 短拨号）。
+//
+// 为什么 CLI 也要探：控制面回的 `state=ready` 来自**子端账本**，只证明「登记过」。
+// edge-node 实测：pid 一直在、账本 ready、端口拒连 —— `egg run` 复用幽灵 pid、`egg stop` 杀不掉。
+// 判断「真活」必须自己拨一次。
+func eggEnginePortAlive(machine string, f agentEngineFact) bool {
+	if f.Port <= 0 {
+		return false
+	}
+	a, ok := fleetAddrForMachine(machine)
+	if !ok || a.Host == "" {
+		return false
+	}
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(a.Host, strconv.Itoa(f.Port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// eggEngineAddrText —— 出错时打印「ip:port」，拿不到 IP 就用机器名（不编）。
+func eggEngineAddrText(machine string, f agentEngineFact) string {
+	if a, ok := fleetAddrForMachine(machine); ok && a.Host != "" {
+		return net.JoinHostPort(a.Host, strconv.Itoa(f.Port))
+	}
+	return machine + ":" + strconv.Itoa(f.Port)
 }

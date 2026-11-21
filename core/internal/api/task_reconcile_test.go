@@ -55,3 +55,28 @@ func TestReconcileRecoveredIsPausedNotQueued(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// TestReconcileSkipsResetBackupDirs —— `task reset` 留档目录不许被当成孤儿任务。
+//
+// 病（2026-11-21 实测）：reset 把旧目录改名成 `<id>.reset-<yyyymmdd-hhmmss>`，
+// 对账器只看「task- 前缀 + 盘上有、账上无」⇒ 一次 reset 13 条就造出 3 条 paused 垃圾任务，
+// 11-19 的 reset 目录同样被回收过（历史 cancelled 里也能看到）。留档目录不是任务。
+func TestReconcileSkipsResetBackupDirs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s := newTestScheduler(t)
+
+	root := taskWorkRoot()
+	for _, name := range []string{"task-a.reset-20261121-152537", "task-b.reset-20261121-152536", "task-c.orphan"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+			t.Fatalf("建目录失败 %s: %v", name, err)
+		}
+	}
+	if n := s.reconcileTaskDirsLocked(); n != 0 {
+		t.Fatalf("留档目录不许回收，实得 %d 条", n)
+	}
+	for _, tk := range s.queue {
+		if strings.Contains(tk.ID, ".reset-") || strings.HasSuffix(tk.ID, ".orphan") {
+			t.Fatalf("留档/孤儿目录被造出任务：%s", tk.ID)
+		}
+	}
+}

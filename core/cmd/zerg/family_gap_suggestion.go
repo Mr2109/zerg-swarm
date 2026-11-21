@@ -315,6 +315,12 @@ func cmdGapIdeaDispatch(inv *invocation, stdout, stderr io.Writer) int {
 		"submitter":     "human",
 		"submitter_ref": c.CID,
 	}
+	// ★ 2026-11-21（Mr2109 定）：抽不到判据 ⇒ **建成就挂着 paused**，不排队、不空转。
+	//   实测代价：78 条这种任务被当正常件派出去，跑一步就判「无判据」失败、重试、再失败，
+	//   队列空转就是这么来的。补完判据后再 `task resume` 放行（记录不丢）。
+	if !accReal {
+		payload["initial_status"] = "paused"
+	}
 	bb, _ := json.Marshal(payload)
 	if inv.dryRun {
 		inv.changed = boolPtr(false)

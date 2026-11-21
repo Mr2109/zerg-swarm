@@ -657,6 +657,10 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 			res.Geometry = &g
 		}
 	}
+	// P0-7 记忆出站剥离(非流式):正文剥掉成对 <memory-context>…</memory-context> 标签
+	if res != nil {
+		res.Content = StripMemoryContextBlock(res.Content)
+	}
 	return res, perr
 }
 
@@ -881,6 +885,8 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 	}
 	res.OutputTokens = len([]rune(res.Content)) / 2
 	plan.logResult(res)
+	// P0-7 记忆出站剥离(流式):正文剥掉成对 <memory-context>…</memory-context> 标签
+	res.Content = StripMemoryContextBlock(res.Content)
 	return res, nil
 }
 

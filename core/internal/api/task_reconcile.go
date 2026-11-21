@@ -44,6 +44,13 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), "task-") {
 			continue
 		}
+		// ★ 2026-11-21：`task reset` 会把旧目录改名为 `<原id>.reset-<yyyymmdd-hhmmss>` 留档。
+		//   对账器原先把它当「盘上有目录、账上无记录」⇒ 每 reset 一次就造一条 paused 垃圾任务
+		//   （实测一次 reset 13 条任务 ⇒ 3 条垃圾；11-19 的 reset 目录同样被回收过）。
+		//   留档目录不是任务，跳过。同理 `.orphan` 是工作树孤儿账，也不是任务。
+		if strings.Contains(e.Name(), ".reset-") || strings.HasSuffix(e.Name(), ".orphan") {
+			continue
+		}
 		id := e.Name()
 		if known[id] {
 			continue

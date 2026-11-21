@@ -660,6 +660,8 @@ func cmdSkillNew(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: **回读对拍不一致**（%s）⇒ 报失败、不报成功\n", progName, doc)
 		return exitFail
 	}
+	// P0-5 改动账：建新件 = before 空、after 有值
+	_ = skillLedgerAppend("create", name, doc, "（新建：无前件）", shortSHA(skillBytesSHA(body)))
 	row["result"] = "created"
 	fmt.Fprintf(stderr, "%s: 已建 %s（%d 字节）· 审计 %s\n", progName, doc, len(body), auditPath)
 	return listCmd(inv, stdout, stderr, skillNewDisplay, []map[string]string{row})
@@ -812,6 +814,8 @@ func cmdSkillEdit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: **回读对拍不一致**（%s）⇒ 报失败、不报成功（备份在 %s）\n", progName, doc, backup)
 		return exitFail
 	}
+	// P0-5 改动账：编辑前后 sha 都在手（761 行算好）
+	_ = skillLedgerAppend("edit", name, doc, shortSHA(beforeSHA), shortSHA(afterSHA))
 	row["result"] = "updated"
 	fmt.Fprintf(stderr, "%s: 已改 %s（mode=%s · %d → %d 字节）· 备份 %s · 审计 %s\n",
 		progName, doc, mode, len(before), len(after), backup, auditPath)
@@ -987,6 +991,8 @@ func cmdSkillSave(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: **回读对拍不一致**（%s）⇒ 报失败、不报成功\n", progName, doc)
 		return exitFail
 	}
+	// P0-5 改动账：写面主路径（before/after 都是 sha256 原文）
+	_ = skillLedgerAppend("save", name, doc, beforeSHA, shortSHA(afterSHA))
 	row["result"] = result
 	fmt.Fprintf(stderr, "%s: 写后回读 %d 字节（%s · %s · %d 条警告）· 审计 %s\n",
 		progName, len(back), doc, result, len(warns), auditPath)
@@ -1074,6 +1080,8 @@ func cmdSkillRm(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: **挪完回读不到** %s ⇒ 报失败、不报成功\n", progName, trash)
 		return exitFail
 	}
+	// P0-5 改动账：删除 = after 标「（已删除）」
+	_ = skillLedgerAppend("rm", name, target, beforeSHA, "（已删除）")
 	row["result"] = "removed"
 	fmt.Fprintf(stderr, "%s: 已下架 %s（整目录在 %s · 可逆：挪回去即可）· 审计 %s\n", progName, target, trash, auditPath)
 	return listCmd(inv, stdout, stderr, skillRmDisplay, []map[string]string{row})
@@ -1371,4 +1379,43 @@ func cmdSkillRestore(inv *invocation, stdout, stderr io.Writer) int {
 	return listCmd(inv, stdout, stderr, skillRestoreDisplay, []map[string]string{{
 		"result": "restored", "name": name, "path": dst, "state": state,
 	}})
+}
+
+// skillLedgerAppend —— 技能改动账（P0-5）：每改一次技能就往
+// `<状态目录>/.skill_ledger.jsonl` 追加一行 before/after sha。
+//
+// 为什么另立账：`skill new/edit/save` 现在把 before/after sha 写在**审计件**里（按操作一次一条），
+// 但审计是「每次操作一个文件」，不能按**技能**回放改动史。要回答「这个 SKILL.md 被谁改过、
+// 改成什么」，必须有按技能聚合的流水。本账只追加、不改写、不删除（`chattr` 级只读靠权限外部保证）。
+//
+// 失败策略：**best-effort** —— 账写不进去不阻断写面（写面已有自己的回读对拍），只记日志。
+func skillLedgerAppend(op, name, path, beforeSHA, afterSHA string) error {
+	dir := strings.TrimSpace(statepath.Dir())
+	if dir == "" {
+		return errors.New("状态目录为空")
+	}
+	row := map[string]any{
+		"ts":         time.Now().Format(time.RFC3339),
+		"op":         op,
+		"name":       name,
+		"path":       path,
+		"before_sha": beforeSHA,
+		"after_sha":  afterSHA,
+		"actor":      "cli",
+		"pid":        os.Getpid(),
+	}
+	b, err := json.Marshal(row)
+	if err != nil {
+		return err
+	}
+	doc := filepath.Join(dir, ".skill_ledger.jsonl")
+	f, err := os.OpenFile(doc, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	return nil
 }

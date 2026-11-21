@@ -23,7 +23,9 @@ func TestEmitTaskEventWritesTerminalRow(t *testing.T) {
 
 	now := time.Date(2026, 11, 21, 14, 0, 0, 0, time.UTC)
 	// 终态三种 + waiting_retry（超时落这档，**不是终态但同样要通知**）
-	for _, st := range []string{StatusDone, StatusFailed, StatusCancelled, StatusWaitingRetry} {
+	// 全覆盖：除 queued/running（过程态，发了就是刷屏）外，**7 个状态一律发事件**
+	all := []string{StatusDone, StatusFailed, StatusCancelled, StatusWaitingRetry, StatusPaused, StatusRetry, StatusManualReview}
+	for _, st := range all {
 		tk := mk("task-"+st, st)
 		tk.applyStatus(st, now)
 	}
@@ -47,10 +49,10 @@ func TestEmitTaskEventWritesTerminalRow(t *testing.T) {
 		}
 		rows = append(rows, ev)
 	}
-	if len(rows) != 4 {
-		t.Fatalf("三终态 + waiting_retry 应各产一行（共 4），实得 %d：%+v", len(rows), rows)
+	if len(rows) != len(all) {
+		t.Fatalf("7 个状态应各产一行，实得 %d：%+v", len(rows), rows)
 	}
-	for i, st := range []string{StatusDone, StatusFailed, StatusCancelled, StatusWaitingRetry} {
+	for i, st := range all {
 		if rows[i].Status != st {
 			t.Errorf("第 %d 行状态应为 %s，实得 %s", i+1, st, rows[i].Status)
 		}

@@ -214,7 +214,25 @@ type TokenBudgetResult struct {
 // 不编一个额度，交回引擎自己的默认）。
 func ApplyTokenBudget(in TokenBudgetInput) TokenBudgetResult {
 	dyn, ctxUsed, promptEst := DynamicMaxTokens(in.Model, in.CtxWindow, EstimatePromptTokens(len(in.ForwardBody)))
+	// ★ P0-13（2026-11-21 Mr2109 拍「按推荐」= A 案）：
+	//   **token 数拿不准时不钳**。两种「拿不准」：
+	//     ① `in.CtxWindow <= 0` —— 卵没声明上下文，`DynamicMaxTokens` 借用默认窗（32768）算出来的
+	//        剩余额度是**猜的**；按猜的值钳调用方的 max_tokens，会把本来够用的请求压到很小；
+	//     ② `promptEst <= 0` —— 请求体估不出 token（空体/异常体），同样没有依据。
+	//   此时**跳过动态钳位**：调用方给了就原样放行、没给就按上限口径给满；
+	//   **但 fail-closed 的 `avail<=0 ⇒ 拒发` 一字不改**（拒发只跟上下文是否真超有关，与钳位是两件事）。
+	unknownTokens := in.CtxWindow <= 0 || promptEst <= 0
 	limit := ClampMaxTokens(RequestMaxTokens(in.ForwardBody), in.Cap, dyn)
+	if unknownTokens {
+		want := RequestMaxTokens(in.ForwardBody)
+		def := want
+		if def <= 0 {
+			def = in.Cap
+		}
+		limit = ClampMaxTokens(want, in.Cap, def)
+		log.Printf("🩺 adapter %s: token 数未知（ctx 声明=%d promptEst=%d）⇒ 跳过动态钳位（调用方=%d 上限=%d；拒发闸不受影响）",
+			in.Model, in.CtxWindow, promptEst, want, in.Cap)
+	}
 
 	res := TokenBudgetResult{Body: in.ForwardBody, Limit: limit, Dyn: dyn, CtxUsed: ctxUsed, PromptEst: promptEst}
 	if limit.Clamped {

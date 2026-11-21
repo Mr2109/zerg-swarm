@@ -8,8 +8,8 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1027,
-    "literal_sites": 2217,
+    "literals": 1028,
+    "literal_sites": 2218,
     "non_literals": 20,
     "non_literal_sites": 113,
     "sites_total": 2330
@@ -2785,6 +2785,12 @@
         "core/cmd/zerg/family_egg.go:1316",
         "core/cmd/zerg/family_egg.go:1389",
         "core/cmd/zerg/family_egg.go:1398"
+      ]
+    },
+    {
+      "value": "ghost_engine",
+      "sites": [
+        "core/cmd/zerg/family_eggs_cocoons.go:1631"
       ]
     },
     {

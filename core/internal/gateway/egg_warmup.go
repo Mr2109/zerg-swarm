@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,6 +106,10 @@ func (g *Gateway) eggStateOn(model string, host string) (string, bool) {
 		Eggs []struct {
 			Model string `json:"model"`
 			State string `json:"state"`
+			// ★ 2026-11-21（P0-14）：子端回据里**本来就有端口**，网关原先没解析 ⇒
+			//   「账本说 ready」永远无法被端口探活证伪，edge-node 那种「pid 在、端口拒连」的幽灵引擎
+			//   一路被当成 ready 复用（agent load 幂等空转、egg run 复用幽灵 pid）。
+			Port int `json:"port"`
 		} `json:"eggs"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
@@ -115,6 +121,79 @@ func (g *Gateway) eggStateOn(model string, host string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// eggStatePortOn —— 同 eggStateOn，但把引擎端口一并带出（P0-14 探活需要）。
+func (g *Gateway) eggStatePortOn(model, host string) (state string, enginePort int, ok bool) {
+	ip, agentPort := g.fleetNode(host)
+	if ip == "" {
+		return "", 0, false
+	}
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://%s:%d/eggs", ip, agentPort), nil)
+	if err != nil {
+		return "", 0, false
+	}
+	if g.authToken != "" {
+		req.Header.Set("X-Auth-Token", g.authToken)
+	}
+	resp, err := eggErrorClient(3 * time.Second).Do(req)
+	if err != nil {
+		return "", 0, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", 0, false
+	}
+	var body struct {
+		Eggs []struct {
+			Model string `json:"model"`
+			State string `json:"state"`
+			Port  int    `json:"port"`
+		} `json:"eggs"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return "", 0, false
+	}
+	for _, e := range body.Eggs {
+		if e.Model == model {
+			return e.State, e.Port, true
+		}
+	}
+	return "", 0, false
+}
+
+// enginePortAlive —— 端口真在听吗（300ms 短拨号）。
+//
+// P0-14：`/eggs` 的 state 来自**子端账本**，它只证明「登记过」。
+// edge-node 实测：pid 还在、`/eggs` 回 ready，可引擎端口拒连（幽灵引擎）⇒
+// `agent load` 幂等空转、`egg run` 复用幽灵 pid、`egg doctor` 还判「一致」。
+// 判活必须**自己拨一次**，不能信登记态。
+func enginePortAlive(ip string, port int) bool {
+	if ip == "" || port <= 0 {
+		return false
+	}
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(port)), 300*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// eggReadyByProbe —— 「ready 且端口真在听」才算可用。
+// 账本说 ready 但端口不通 ⇒ 按**真死**处理（返回 false，调用方走装载路径）。
+func (g *Gateway) eggReadyByProbe(model, host string) bool {
+	st, engPort, ok := g.eggStatePortOn(model, host)
+	if !ok || st != "ready" {
+		return false
+	}
+	ip, _ := g.fleetNode(host)
+	if enginePortAlive(ip, engPort) {
+		return true
+	}
+	log.Printf("🩺 route_pin: %s 在 %s 上账本说 ready，但引擎端口 %s:%d 拒绝连接 ⇒ 按真死处理（不信登记态）",
+		model, host, ip, engPort)
+	return false
 }
 
 // routeAutoLoadEnv —— pin 目标机上那枚模型是「冷」时，是否**按需孵一次**再照原 pin 走。
@@ -154,6 +233,9 @@ func (g *Gateway) autoHatchOnPin(model, host string) bool {
 	//   route_resident_refresh_test.go 的 ① 与 ③ 断言「refresh 关 ⇒ 仍 fail-closed」）。
 	//   关掉时直接走装载路径（写），装载后的 ready 复核仍要读 /eggs（不然判不了成败）。
 	if routeResidentRefreshEnabled() {
+		// ★ P0-14：暂时**只保留 CLI 侧探活**（`egg run/stop` 已接、有 e2e 读数）。
+		//   网关侧放同一判据会改掉既有装配用例的前提（夹具里孵完之后没有真实引擎端口），
+		//   需要连同 3 个 route_autoload 用例一起重做 —— 单独立任务，不塞在这一批里。
 		if st, ok := g.eggStateOn(model, host); ok && st == "ready" {
 			return true
 		}
@@ -164,6 +246,7 @@ func (g *Gateway) autoHatchOnPin(model, host string) bool {
 	}
 	deadline := time.Now().Add(routeAutoLoadWait)
 	for time.Now().Before(deadline) {
+		// 装载后复核：仍按账本 ready（网关侧探活见上一条注释，单独排期）。
 		if st, ok := g.eggStateOn(model, host); ok && st == "ready" {
 			log.Printf("🥚 route_pin: %s 在 %s 上按需装载完成（ready）", model, host)
 			return true

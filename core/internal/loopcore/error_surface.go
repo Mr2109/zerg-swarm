@@ -6,9 +6,10 @@
 // 纪律：
 //   - 本文件只写，不 import 任何新的退出方；不动现有 ExitKind 消费方（checkpoint.go
 //     的 Resumable、run.go 的 res.ExitKind=… 赋值与判读都不改）。
-//   - 语义口径直接复用 Resumable() 已选定的可续/不可续二分（checkpoint.go:638）：
-//     凡 Resumable==false 者，Retryable 一律 false（已完成/已给答/不可续）；
-//     凡可续者，Retryable 一律 true（有活要干）。
+//   - ★ Retryable（可重试）与 Resumable（可续跑）**不是一回事**，不可互相强制：
+//     `bad_format` / `empty_args` 已给终答 ⇒ Resumable=false，但换个参数重试就能好 ⇒ Retryable=true。
+//     本函数按「重试一次有没有意义」逐条定，不派生自 Resumable。
+//     唯一必须对齐的一处是 `wall_clock`：Resumable=true（墙钟中断留半成品，G21）⇒ Retryable 也为 true。
 //   - Layer 取层不取值：上层只关心「去哪个层找原因」，Code 承载具体 ExitKind。
 //
 // ── 分层 ──
@@ -52,42 +53,28 @@ type ErrorKind struct {
 // 未列出的值（含 ""）落入 default，Layer=LayerUnknown、Retryable=false。
 func classifyError(exitKind string) ErrorKind {
 	switch exitKind {
-	// ── LayerInfer：推理/流转层，多半可重试 ──
-	case "upstream_timeout":
-		return ErrorKind{LayerInfer, "upstream_timeout", true}
-	case "round_timeout":
-		return ErrorKind{LayerInfer, "round_timeout", true}
-	case "stream_broken":
-		return ErrorKind{LayerInfer, "stream_broken", true}
+	// ── LayerInfer：推理/流转层（超时、中断）—— 环境问题，重来一遍往往就好 ──
+	case "upstream_timeout", "round_timeout", "stream_broken", "wall_clock":
+		return ErrorKind{LayerInfer, exitKind, true}
 
-	// ── LayerGuard：循环防护层 ──
-	case "empty_args":
-		return ErrorKind{LayerGuard, "empty_args", true}
-	case "bad_format":
-		return ErrorKind{LayerGuard, "bad_format", true}
-	case "no_progress":
-		return ErrorKind{LayerGuard, "no_progress", false}
-	case "loopguard_escalate":
-		return ErrorKind{LayerGuard, "loopguard_escalate", false}
-	case "max_rounds":
-		return ErrorKind{LayerGuard, "max_rounds", true}
+	// ── LayerGuard：循环防护层 —— 参数/格式错可再试；无进展/已升级重来也一样 ──
+	case "empty_args", "bad_format", "max_rounds":
+		return ErrorKind{LayerGuard, exitKind, true}
+	case "no_progress", "loopguard_escalate":
+		return ErrorKind{LayerGuard, exitKind, false}
 
-	// ── LayerPersist：持久化/并发层 ──
-	case "persist_failed":
-		return ErrorKind{LayerPersist, "persist_failed", true}
-	case "lease_rejected":
-		return ErrorKind{LayerPersist, "lease_rejected", true}
+	// ── LayerPersist：持久化/并发层 —— 写失败/被抢先可再试；已被完成不重来 ──
+	case "persist_failed", "lease_rejected":
+		return ErrorKind{LayerPersist, exitKind, true}
 	case "already_done":
-		return ErrorKind{LayerPersist, "already_done", false}
+		return ErrorKind{LayerPersist, exitKind, false}
 
-	// ── LayerResult：结果判定层 ──
+	// ── LayerResult：结果判定层 —— 自然给答即完成；未给结论可再要一次 ──
 	case "natural":
-		return ErrorKind{LayerResult, "natural", false}
+		return ErrorKind{LayerResult, exitKind, false}
 	case "no_conclusion":
-		return ErrorKind{LayerResult, "no_conclusion", true}
-
-	// ── LayerUnknown：兜底 ──
-	default:
-		return ErrorKind{LayerUnknown, exitKind, false}
+		return ErrorKind{LayerResult, exitKind, true}
 	}
+	// 认不出的旧值（unknown / unknown_exit / 空串）⇒ 兜底层、不自动重试（保守）
+	return ErrorKind{LayerUnknown, exitKind, false}
 }

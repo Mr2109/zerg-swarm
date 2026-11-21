@@ -169,6 +169,15 @@ type Receipt struct {
 	ResultHash  string `json:"result_hash"`
 	SchemaValid bool   `json:"schema_valid"`
 	Truncated   bool   `json:"truncated"`
+	// ★ P0-1（2026-11-21）：交付判据 —— 「回执在」≠「活干完了」。
+	//
+	//	Delivered   —— 真交付了吗（产物/改动真的落地，不是只写了段正文）
+	//	DeliverFail —— 没交付的**原因**（禁止「既没交付、又不说为什么」）
+	//
+	// 收口（`Validate`）读它：宣称为 `ok` 却没有交付、且不给原因 ⇒ 判不合规。
+	// 这条堵的是「表面 done、内里空心」—— 今天 T4 那类任务/探针6 的同一个病。
+	Delivered   bool   `json:"delivered"`
+	DeliverFail string `json:"deliver_fail,omitempty"`
 	// ⑪ 出口（exit_code ＋ signal 可辨 SIGTERM / SIGKILL）
 	ExitCode int    `json:"exit_code"`
 	Signal   string `json:"signal"`
@@ -264,6 +273,14 @@ func ReceiptGroupNames() []string {
 //	⑫ 现场**只留指针**：三件都在，且 `diff_stat` 是**摘要**（✗ 不许把整篇 diff 塞进回执）
 //	⑬ 审计锚三件齐（`audit_seq` / `audit_hash` / `prev_hash`）
 //	⑭ 幂等两件齐（`idempotency_key` / `request_hash`）
+//
+// NewReceipt —— 新建回执的唯一构造口：`SchemaValid` **默认 true**。
+//
+// 为什么要有它：`SchemaValid` 是零值 false 的裸 bool，而生产代码里**从来没人给它赋值**
+// （全仓只有测试里写过 `SchemaValid: false`）⇒ 任何「收口读 schema_valid」的逻辑都会把
+// 每一份回执当成结构不合规。默认 true + 校验器显式置 false，才是它该有的方向。
+func NewReceipt() Receipt { return Receipt{SchemaValid: true} }
+
 func (r Receipt) Validate() []string {
 	var bad []string
 	add := func(f string) { bad = append(bad, f) }
@@ -312,6 +329,10 @@ func (r Receipt) Validate() []string {
 	}
 	if r.CreatedAt == "" {
 		add("created_at")
+	}
+	// ⑩ 交付判据（P0-1）：宣称 ok 就必须真交付；没交付必须给原因。
+	if r.State == "ok" && !r.Delivered && strings.TrimSpace(r.DeliverFail) == "" {
+		add("deliver_fail")
 	}
 	// ⑪ 出口可辨：信号必须是**能归档的形态**（信号名 `SIG*` 或信号号）——
 	// ✗ 不许把一段自由文本塞进 signal（那样"是不是 SIGKILL"就判不出来了）。

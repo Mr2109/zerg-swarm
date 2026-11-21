@@ -516,7 +516,83 @@ func NewMasterScheduler(agentCmd string, maxConcurrent int, store ...StoreReader
 	// 之前已有 goroutine 在改自己的 queue/running/history（无所有权交接、无停止手段），调用方把返回值
 	// 当作“刚构造好的静止对象”访问这些字段即为数据竞争。何时开始执行改由调用方显式 Start() 决定。
 	s.loadPersistedHistory()
+	// ★ 2026-11-21：加载完**立刻去重**。
+	//   入队侧已经改成 pushQueueLocked（同 id 先摘旧行），但历史文件里已经攒下的重复副本
+	//   不会被"下一次入队"顺手清掉 —— 实测重启后仍是 160 行 / 56 个 id，槽位与 queued 计数照旧失真。
+	//   加载去重保留**状态最靠后**的那份（终态 > 在跑 > 暂停 > 排队），并把 notes 合并。
+	s.dedupeQueueLocked()
 	return s
+}
+
+// dedupeQueueLocked —— 队列按 id 去重（加载期与需要时调用；调用方持 s.mu 或在构造期单线程）。
+func (s *MasterScheduler) dedupeQueueLocked() {
+	if len(s.queue) < 2 {
+		return
+	}
+	rank := func(st string) int {
+		switch st {
+		case StatusDone:
+			return 9
+		case StatusCancelled:
+			return 8
+		case StatusFailed:
+			return 7
+		case StatusManualReview:
+			return 6
+		case StatusRunning:
+			return 5
+		case StatusPaused:
+			return 4
+		case StatusWaitingRetry:
+			return 3
+		case StatusRetry:
+			return 2
+		}
+		return 1
+	}
+	best := make(map[string]*Task, len(s.queue))
+	order := make([]string, 0, len(s.queue))
+	for _, x := range s.queue {
+		if x == nil || x.ID == "" {
+			continue
+		}
+		cur, seen := best[x.ID]
+		if !seen {
+			best[x.ID] = x
+			order = append(order, x.ID)
+			continue
+		}
+		// 合并 notes（两份都可能有系统追加的说明）
+		merged := append([]string(nil), cur.Notes...)
+		for _, n := range x.Notes {
+			dup := false
+			for _, e := range merged {
+				if e == n {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				merged = append(merged, n)
+			}
+		}
+		if rank(x.Status) > rank(cur.Status) {
+			x.Notes = merged
+			best[x.ID] = x
+		} else {
+			cur.Notes = merged
+		}
+	}
+	if len(order) == len(s.queue) {
+		return
+	}
+	dropped := len(s.queue) - len(order)
+	s.queue = s.queue[:0]
+	for _, id := range order {
+		s.queue = append(s.queue, best[id])
+	}
+	heap.Init(&s.queue)
+	log.Printf("🧹 scheduler: 队列去重 —— 丢掉 %d 行重复副本，现 %d 条", dropped, len(s.queue))
 }
 
 // Start 显式启动调度器（所有权交接——调用方装配完成后调用一次）
@@ -542,7 +618,7 @@ func (s *MasterScheduler) Start() {
 			delete(s.running, id)
 			t.applyStatus(StatusQueued, time.Now())
 			t.Attempt = 0
-			heap.Push(&s.queue, t)
+			s.pushQueueLocked(t)
 			n++
 		}
 		log.Printf("🧹 scheduler: start — 回收幽灵 running %d 条（上个实例遗留）", n)
@@ -730,7 +806,7 @@ func (s *MasterScheduler) applyWaitingRecoveryLocked(expired, recovered []*Task)
 		}
 		delete(s.waiting, task.ID)
 		task.applyStatus(StatusQueued, time.Now())
-		heap.Push(&s.queue, task)
+		s.pushQueueLocked(task)
 		log.Printf("♻️ scheduler: task %s environment recovered — re-queued (awaiting re-dispatch)", task.ID)
 	}
 	// 有恢复——持久化 + 派发
@@ -780,7 +856,7 @@ func (s *MasterScheduler) Submit(task *Task) {
 	if task.Priority >= PriorityExternal {
 		s.pauseInternalsLocked()
 	}
-	heap.Push(&s.queue, task)
+	s.pushQueueLocked(task)
 	log.Printf("🔄 scheduler: task %s queued (%s — priority %d)", task.ID, task.Type, task.Priority)
 	// v2.5.5 持久化完整版: 任务提交即落盘（queued 任务重启恢复——不再丢——2026-08-20）
 	if err := saveTasksLocked(s.queue, s.running, s.history); err != nil {
@@ -870,7 +946,7 @@ func (s *MasterScheduler) pauseInternalsLocked() {
 			}
 			// 挂起任务重新入队（外部完——恢复时重派——重新执行）
 			task.applyStatus(StatusQueued, time.Now())
-			heap.Push(&s.queue, task)
+			s.pushQueueLocked(task)
 			delete(s.running, id)
 		}
 	}
@@ -935,6 +1011,12 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 	// ★ 守恒账（2026-11-16）：弹出数必须 = 派发数 + 放回数 + 入账移除数。
 	// 不相等 ⇒ 有件在派发路径上凭空消失（就是实测丢 9 条的形态），立刻报警。
 	popped, pushedBack, removed := 0, 0, 0
+	// ★ 2026-11-21 事故修复：前置未就绪的件**本轮先扣下**，等本轮挑完再放回。
+	//   原来这里 `heap.Push + continue` ⇒ prioPickLocked 每次又把同一件挑出来（它的评分仍是最高），
+	//   于是死循环：实测一条等 240h 的 cocoon 件把「前置未就绪」刷了 **109,683 行**，
+	//   调度循环不放锁、8580 起不来，主控整个不可用。
+	//   扣下再放回 ⇒ 同轮不会再被挑中，其它件能派；循环结束原样还回队列（不丢件）。
+	deferred := make([]*Task, 0, 4)
 	now := time.Now()
 	for len(s.queue) > 0 && len(s.running) < s.maxConcurrent {
 		task, reason := s.prioPickLocked(now)
@@ -957,7 +1039,7 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		}
 		// 名单过滤已在 restrictQueueToOnceOnlyLocked 里完成；这里只做兜底断言。
 		if len(s.onceOnly) > 0 && !s.onceOnly[task.ID] {
-			heap.Push(&s.queue, task)
+			s.pushQueueLocked(task)
 			break
 		}
 		// v2.5.x T6b: 会话槽位闸门——选到会话任务但槽位满 ⇒ **放回队列**再退。
@@ -965,7 +1047,7 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		// 于是「槽位满」= 静默丢件：队列 67→61、history 一条没增、done 不动（丢 9 条，无痕）。
 		// 现在放回并 break（槽位已满，本轮再挑也是白挑）。
 		if !s.chatTaskAdmissible(task) {
-			heap.Push(&s.queue, task)
+			s.pushQueueLocked(task)
 			pushedBack++
 			log.Printf("⏳ scheduler: task %s 会话槽位已满 ⇒ 放回队列（不丢件）", task.ID)
 			break
@@ -986,9 +1068,10 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		// P1 优先权：把这次派发记入容量账（保留位的两本债靠它）。
 		// 前置未就绪（依赖未 done）⇒ 放回队列，本轮不认领（靠判定不靠优先级碰运气）。
 		if s.depsBlocked(task) {
-			heap.Push(&s.queue, task)
+			// 扣下，本轮不再参与挑选（见函数开头 deferred 的注释：continue+Push 会死循环）
+			deferred = append(deferred, task)
 			pushedBack++
-			log.Printf("⏳ scheduler: task %s 前置未就绪（依赖未 done）⇒ 放回队列，本轮不认领", task.ID)
+			log.Printf("⏳ scheduler: task %s 前置未就绪（依赖未 done）⇒ 本轮扣下，挑完再放回", task.ID)
 			continue
 		}
 		cls := prioqueue.ClassOrDefault(task.Class)
@@ -1025,6 +1108,10 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		log.Printf("🚨 scheduler: 派发守恒破缺 —— 弹 %d ≠ 派 %d + 放回 %d + 入账移除 %d（有件凭空消失，必须修）",
 			popped, len(pending), pushedBack, removed)
 	}
+	// 前置未就绪的件原样还回队列（守恒账：弹出 = 派发 + 放回 + 入账移除）
+	for _, t := range deferred {
+		s.pushQueueLocked(t)
+	}
 	return pending
 }
 
@@ -1036,17 +1123,43 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 //
 // 复杂度：O(n) 选 + O(log n) 删。队列规模是几十到几百（不是百万级），这个代价换
 // 「判据可单测、读数可复现」是划算的；真要上万件再换成调度树。
-// onceOnlyAllGoneLocked —— 名单里的 id 是否**全部**已不在队列（调用方持 s.mu）。
+// onceOnlyAllGoneLocked —— 名单里的 id 是否**全部已结案**（调用方持 s.mu）。
+//
+// ★ 2026-11-21 事故修复：原实现只查 s.queue。而名单里的件被派出去之后就进了 s.running、
+//
+//	不在队列里了 ⇒ 两条任务一被领，「全部不在队列」立刻为真 ⇒ 名单被自动清空
+//	⇒ 调度器开始自由派发**名单外**的任务。实测：`sched once 2 <A> <B>` 之后跑起来的是
+//	A + 一个从没点名过的 C，正是「手动指定却跑了别的」的根因。
+//
+// 正确口径：只有**结案**（done / cancelled / failed / manual_review）才算 gone；
+// 还在 queue / running / waiting / history 里挂着非终态的，都算「本批还活着」。
 func (s *MasterScheduler) onceOnlyAllGoneLocked() bool {
 	if len(s.onceOnly) == 0 {
 		return false
 	}
-	inQueue := make(map[string]bool, len(s.queue))
-	for _, t := range s.queue {
-		inQueue[t.ID] = true
+	alive := func(id string) bool {
+		for _, t := range s.queue {
+			if t.ID == id {
+				return true
+			}
+		}
+		if _, ok := s.running[id]; ok {
+			return true
+		}
+		if _, ok := s.waiting[id]; ok {
+			return true
+		}
+		if t, ok := s.history[id]; ok {
+			switch t.Status {
+			case StatusDone, StatusCancelled, StatusFailed, StatusManualReview:
+				return false // 真结案
+			}
+			return true // 搬进 history 但非终态（paused 等）⇒ 还算本批
+		}
+		return false // 哪里都找不到 ⇒ 真没了
 	}
 	for id := range s.onceOnly {
-		if inQueue[id] {
+		if alive(id) {
 			return false
 		}
 	}
@@ -1467,7 +1580,7 @@ func (s *MasterScheduler) runTask(task *Task) {
 			// 之前换模型（nextModelForRetry）导致: 每次换模型→node-a 加载切换窗口→请求失败→熔断累计→node-a 误熔断
 			// 失败根因是系统（加载切换/超时）不是模型——换模型反而引入新失败点——保持原模型重跑（同配置同后端——恢复概率高）
 			task.FailReason = fmt.Sprintf("auto-retry %d after failure (same model %s — same ID)", task.RetryCount, task.Model)
-			heap.Push(&s.queue, task)
+			s.pushQueueLocked(task)
 			log.Printf("🔁 scheduler: task %s auto-retry after failure (attempt %d/3 — same model %s — same ID)", task.ID, task.RetryCount, task.Model)
 		} else {
 			task.FailReason = fmt.Sprintf("still failing after 3 retries: %v", err)
@@ -1517,7 +1630,7 @@ func (s *MasterScheduler) runTask(task *Task) {
 			if task.RetryCount <= 3 {
 				task.applyStatus(StatusQueued, now)
 				task.FailReason = fmt.Sprintf("auto-retry %d after validation failure (last: %s)", task.RetryCount, strings.Join(vres.Failures, "; "))
-				heap.Push(&s.queue, task)
+				s.pushQueueLocked(task)
 				log.Printf("🔁 scheduler: task %s auto-retry after validation failure (attempt %d/3 — same ID)", task.ID, task.RetryCount)
 			} else {
 				task.FailReason = fmt.Sprintf("still failing validation after 3 retries: %s", strings.Join(vres.Failures, "; "))
@@ -1697,6 +1810,60 @@ func repoRootForWorktree(wtDir string) (string, error) {
 // 90 号病灶：terminate 只改任务账（status failed + 出 running），**没有给正在跑的那一轮推理发任何中止信号**
 // ⇒ 实测 19:52 terminate，19:57 该会话还在出第 70 条消息（继续吃引擎、继续写盘）。
 var taskChatCancel sync.Map
+
+// taskLiveSessions —— taskID → 该任务**名下所有可能还在跑**的会话 id（含每步新建的会话）。
+//
+// 为什么要这张表：`taskChatCancel` 只掐得到**客户端 ctx**（发起请求的那一侧）。
+// 对话轮真正在**服务端** goroutine 里跑，按 session_id 登记在 `chatTurnCancels` 里，
+// 客户端断开并不会让它停 ⇒ 实测 terminate 之后同一 session 还在出第 70 条消息，
+// 任务转 paused 之后仍在建新会话（16:06–16:07 一分钟 5 个）。
+// 所以要按**会话**去掐服务端那一轮：terminate / 转 paused / 重排 时逐个 cancel。
+var taskLiveSessions sync.Map // taskID -> *sync.Map(sessionID -> struct{})
+
+// registerTaskSession 登记一个「属于该任务的会话」（每步新建会话后调用）。
+func registerTaskSession(taskID, sid string) {
+	if taskID == "" || sid == "" {
+		return
+	}
+	v, _ := taskLiveSessions.LoadOrStore(taskID, &sync.Map{})
+	v.(*sync.Map).Store(sid, struct{}{})
+}
+
+// forgetTaskSessions 任务彻底结束后清账（防表泄漏）。
+func forgetTaskSessions(taskID string) {
+	taskLiveSessions.Delete(taskID)
+}
+
+// abortTaskSessions 掐断该任务名下所有会话的**服务端在飞轮**，返回掐了几条。
+//
+// 只掐登记过服务端 cancel 的会话（chatTurnCancels 有值）；没在跑的会话 cancel 不存在 ⇒ 跳过。
+func abortTaskSessions(taskID string) int {
+	if taskID == "" {
+		return 0
+	}
+	v, ok := taskLiveSessions.Load(taskID)
+	if !ok {
+		return 0
+	}
+	n := 0
+	v.(*sync.Map).Range(func(k, _ any) bool {
+		sid, _ := k.(string)
+		if sid == "" {
+			return true
+		}
+		if c, ok2 := chatTurnCancels.Load(sid); ok2 {
+			if cf, ok3 := c.(context.CancelFunc); ok3 && cf != nil {
+				cf()
+				n++
+			}
+		}
+		return true
+	})
+	if n > 0 {
+		log.Printf("🛑 scheduler: task %s 已中止 %d 个在飞会话（服务端 cancel）", taskID, n)
+	}
+	return n
+}
 
 // hasDoneEvidence —— 结账证据是否**非空**（三格全空 = 没有证据）。
 func hasDoneEvidence(t *Task) bool {
@@ -2019,6 +2186,10 @@ func (s *MasterScheduler) TerminateTask(taskID string) error {
 			log.Printf("🛑 scheduler: task %s 已中止执行体（context cancel）", taskID)
 		}
 	}
+	// ★ 2026-11-21：客户端 ctx 之外，还要掐**服务端**在飞轮（按会话 cancel），
+	//   否则 terminate 完会话照跑、还可能继续新建会话。
+	abortTaskSessions(taskID)
+	forgetTaskSessions(taskID)
 	// 杀 CA 进程（SIGKILL——强制终止——2026-08-22 Mr2109）
 	s.killTaskProcess(taskID)
 	log.Printf("🛑 task %s stopped by user\n", taskID)
@@ -2480,6 +2651,32 @@ func (s *MasterScheduler) SetOnce(n int, only []string) error {
 	return nil
 }
 
+// pushQueueLocked —— **入队唯一入口**：同 id 已在队列 ⇒ 先摘掉旧行，再压入。
+//
+// 病灶（2026-11-21 实测）：全仓 41 处 `heap.Push(&s.queue, …)` 各自直接压、不查重。
+// 任务被「重派 / 放回 / 暂停后恢复」多次后，同一个 id 在队列里会出现 2–4 份
+// （实测 `queue` 167 行只对应 58 个 id）⇒ 派发计数、并发槽位、`sched show` 的 queued
+// 全部失真，还出现过「报 2/2 实际只跑 1 条」、同一任务被重复派发。
+// 从今往后入队只走这里；直接 heap.Push 视为缺陷。
+func (s *MasterScheduler) pushQueueLocked(t *Task) {
+	if t == nil {
+		return
+	}
+	if len(s.queue) > 0 {
+		kept := make([]*Task, 0, len(s.queue))
+		for _, x := range s.queue {
+			if x.ID != t.ID {
+				kept = append(kept, x)
+			}
+		}
+		if len(kept) != len(s.queue) {
+			s.queue = kept
+			heap.Init(&s.queue)
+		}
+	}
+	heap.Push(&s.queue, t)
+}
+
 // consumeOnceLocked 每条任务收口时调用（调用方持锁）：数到位就自动暂停派活。
 // 只数「真结账」的收口（done / manual_review / cancelled）；waiting_retry/retry/queued 不算。
 func (s *MasterScheduler) consumeOnceLocked(taskID, st string) {
@@ -2705,7 +2902,7 @@ func (s *MasterScheduler) reclaimDeadLettersAfter(timeout time.Duration) []strin
 		} else {
 			t.applyStatus(StatusQueued, now)
 			t.FailReason = fmt.Sprintf("死信回收：心跳超时 %s 且进程已丢 —— 回队重派（attempt %d/3）", timeout, t.RetryCount)
-			heap.Push(&s.queue, t)
+			s.pushQueueLocked(t)
 			log.Printf("♻️ scheduler: task %s dead-letter reclaim → re-queued (%s no heartbeat, attempt %d/3)", t.ID, timeout, t.RetryCount)
 		}
 		ids = append(ids, t.ID)
@@ -2839,7 +3036,7 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 			t.FailReason = ""
 			// 重新排队 ⇒ 给它一轮新的重试预算（否则 attempt 已到 3 的任务一进去就转人工）
 			t.Attempt = 0
-			heap.Push(&s.queue, t)
+			s.pushQueueLocked(t)
 			// ★ 2026-11-17：**改完必须落盘**。原来只推堆不存，进程一重启这批重试全丢
 			// （实测 49 条重试成功但 state 文件 mtime 一直没变）。
 			// 从 history 摘掉（否则同一件同时在 queue 与 history，列表会出现两条）
@@ -2918,7 +3115,7 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	delete(s.history, taskID)
 	delete(s.waiting, taskID)
 	task.applyStatus(StatusQueued, time.Now())
-	heap.Push(&s.queue, task)
+	s.pushQueueLocked(task)
 	// ④ 工作目录改名备份（不删）
 	if dir := filepath.Join(taskWorkRoot(), taskID); dir != "" {
 		if _, err := os.Stat(dir); err == nil {
@@ -3228,10 +3425,17 @@ func (t *Task) IsTerminal() bool {
 // 失败回队（queued）与挂起（waiting_retry）也带着完成时间落盘（存量 87 件 queued 带 completed_at）。
 func (t *Task) applyStatus(status string, now time.Time) {
 	t.Status = status
-	if t.IsTerminal() {
-		// ★ 2026-11-21：终态收敛点唯一出口 —— 追加一条任务事件（best-effort，不影响收口）。
-		//   消费方：`tail -f <状态>/task-events.jsonl`（会话/UI/外部订阅者）。
+	// ★ 2026-11-21：状态机**唯一出口**统一发事件（白名单式 —— 除 queued/running 外一律发）。
+	//
+	// 为什么不是「只在终态发」：实测漏过两次 ——
+	//   ① 超时落 `waiting_retry`（非终态）⇒ 卡住的任务静默；
+	//   ② `interrupted` 映射成 `paused`（`chat_task_map.go:20-21`）⇒ 被中断与「人主动停」同态，一概不发就漏。
+	//   `manual_review` 更是「需人动」，更不能静默。
+	// 宁可多发一条（消费方按 status/reason 过滤），也不静默丢 —— 只有 queued/running 属于过程态、发了就是刷屏。
+	if status != StatusQueued && status != StatusRunning {
 		emitTaskEvent(t, status, now)
+	}
+	if t.IsTerminal() {
 		if status == StatusCancelled {
 			// ★ 拍板（2026-10-21）: cancelled 是「退场」不是「完成」—— completed_at 一个字都不写；
 			//   残留值一并清零（否则「cancelled 必无 completed_at」这条读不出来；T5 只对 done/failed 有意义）。
@@ -3245,10 +3449,6 @@ func (t *Task) applyStatus(status string, now time.Time) {
 	t.CompletedAt = time.Time{}
 	if status == StatusWaitingRetry {
 		t.WaitingSince = &now
-		// ★ 2026-11-21：超时/局部失败落到 waiting_retry —— **不是终态**，但同样是「停了、需要人管」。
-		//   只在终态发事件 ⇒ 超时任务静默（今晚 edge-node 那两路就是这样没人知道）。
-		//   故非终态里只有它要发事件（paused 是人主动停，不刷）。
-		emitTaskEvent(t, status, now)
 		return
 	}
 	t.WaitingSince = nil
@@ -3551,7 +3751,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		delete(s.running, task.ID)
 		task.InterruptedByShutdown = false
 		task.applyStatus(StatusQueued, time.Now())
-		heap.Push(&s.queue, task)
+		s.pushQueueLocked(task)
 		log.Printf("♻️ scheduler: task %s 因主控重启被掐断 ⇒ 归队（不判失败）", task.ID)
 		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
 		s.dispatchLocked()
@@ -3625,6 +3825,8 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		if task.Attempt >= 3 {
 			log.Printf("🖐 scheduler: task %s 连续 %d 次失败 ⇒ 转人工审", task.ID, task.Attempt)
 			task.applyStatus(StatusManualReview, time.Now())
+			abortTaskSessions(task.ID)
+			forgetTaskSessions(task.ID)
 			// ★ 必须入账：列表只读 queue/running/history 三处，
 			// 只改状态不入容器 ⇒ 这件在界面上又「消失」了（今天已经踩过一次）。
 			s.history[task.ID] = task
@@ -3634,7 +3836,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		task.applyStatus(StatusRetry, time.Now())
 		ws := time.Now()
 		task.WaitingSince = &ws
-		heap.Push(&s.queue, task)
+		s.pushQueueLocked(task)
 		return
 	}
 	if st == "waiting_retry" {
@@ -3642,12 +3844,15 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		if task.Attempt < 3 {
 			delete(s.running, task.ID)
 			task.applyStatus(StatusQueued, time.Now())
-			heap.Push(&s.queue, task)
+			s.pushQueueLocked(task)
 			log.Printf("♻️ scheduler: task %s partial ⇒ 重派第 %d 次", task.ID, task.Attempt)
 			return
 		}
 		log.Printf("⏸️ scheduler: task %s 续跑 3 次仍未完 ⇒ 转人工（paused）", task.ID)
 		task.applyStatus("paused", time.Now())
+		// ★ 2026-11-21：转 paused 也要掐在飞轮 —— 「状态停了、会话还在写」是最危险的一种
+		abortTaskSessions(task.ID)
+		forgetTaskSessions(task.ID)
 		s.history[task.ID] = task // ★ 不落 history ⇒ 对账当丢件收回、反复重跑
 		return
 	}
@@ -3665,6 +3870,10 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ✗ 不许留一棵没人认领的树。异步做（git 操作慢，不能占着 s.mu）。
 	if st == StatusDone && task.WorktreePath != "" {
 		go s.settleWorktreeAfterDone(task.ID, task.WorktreePath)
+	}
+	// ★ 2026-11-21：终态收口时注销会话账（防表泄漏；paused 已在上面掐过）
+	if st == StatusDone || st == StatusFailed || st == StatusCancelled {
+		forgetTaskSessions(task.ID)
 	}
 	// ★ sched once：数到位就自动暂停（只数真结账的收口）
 	s.consumeOnceLocked(task.ID, st)

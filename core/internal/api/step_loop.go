@@ -152,6 +152,9 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			} else {
 				sid = se.ID
 				stepSessions = append(stepSessions, sid)
+				// ★ 2026-11-21：登记到任务账 —— terminate/暂停 时按会话掐服务端在飞轮
+				//   （只掐客户端 ctx 停不住服务端生成，实测 terminate 后会话仍在出消息）
+				registerTaskSession(task.ID, sid)
 			}
 		}
 
