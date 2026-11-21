@@ -433,6 +433,7 @@ func main() {
 	r.Post("/api/tasks/{id}/retry", handlers.TaskRetryHandler)
 	r.Post("/api/tasks/{id}/review", handlers.TaskReviewHandler) // 缺口 CAND-20261120-54：人工裁定出口
 	r.Post("/api/tasks/{id}/move", handlers.TaskMoveHandler)
+	r.Post("/api/tasks/{id}/priority", handlers.TaskPriorityHandler)
 	r.Post("/api/tasks/{id}/pause", handlers.TaskPauseHandler)
 	r.Post("/api/tasks/{id}/terminate", handlers.TaskTerminateHandler)
 	r.Post("/api/tasks/{id}/requeue", handlers.TaskRequeueHandler)

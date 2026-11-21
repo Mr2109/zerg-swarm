@@ -1092,6 +1092,31 @@ func (h *Handlers) TaskCancelHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "outcome": outcome})
 }
 
+// TaskPriorityHandler 改任务优先级（2026-11-21）
+// POST /api/tasks/{id}/priority?set=NN
+func (h *Handlers) TaskPriorityHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	raw := strings.TrimSpace(r.URL.Query().Get("set"))
+	if raw == "" {
+		writeErrorCode(w, http.StatusBadRequest, "MISSING_SET", "缺少 set 参数（0–100 的整数）")
+		return
+	}
+	p, err := strconv.Atoi(raw)
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "BAD_SET", "set 不是整数："+raw)
+		return
+	}
+	if h.Scheduler == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
+		return
+	}
+	if err := h.Scheduler.SetPriority(taskID, p); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "TASK_PRIORITY_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "priority": p})
+}
+
 // TaskMoveHandler 重排任务（置顶/置底/上移/下移——右键功能——2026-08-21 Mr2109）
 // POST /api/tasks/{id}/move?action=top|bottom|up|down
 func (h *Handlers) TaskMoveHandler(w http.ResponseWriter, r *http.Request) {

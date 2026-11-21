@@ -203,6 +203,19 @@ func cmdtable_task() []*command {
 			endpoint: "POST /api/tasks/{id}/move?action=top|bottom|up|down",
 			run:      cmdTaskMoveGuarded,
 		},
+		{
+			path:     []string{"task", "priority"},
+			kind:     "TaskPriority",
+			summary:  "改任务优先级：0–100（数字小=先派；D2 写面 · `--dry-run` 零副作用 · 缺 `--yes` ⇒ 2）",
+			usage:    "zerg task priority <任务 id> --priority <0-100> [--dry-run | --yes] [--json <字段>]",
+			arity:    "any",
+			args:     []string{"任务 id"},
+			fields:   []string{"task_id", "priority", "ok"},
+			danger:   &dangerSpec{dangerD2, "任务 id", "改这条任务在派发排序里的位置（同优先级内仍按提交时间）", "§三 D 族 · 缺口「task 族无改优先级动作」· 同族写面先例 task move（D2）", true, dangerScopeRemote},
+			opened:   true,
+			endpoint: "POST /api/tasks/{id}/priority?set=N",
+			run:      cmdTaskPriorityGuarded,
+		},
 		// ---- 危险动作：**未开放的那批只登记形状，不开放执行**（§6.2 批 1 零写操作）；
 		// ★ 例外（本刀）：`task terminate` 本版**已开放**（D3 写面 —— 确认档齐就真执行，见下条）。----
 		// 未开放的那批每条都过 cmdGuarded：`--dry-run` 出计划件（退码 0）；真跑一律拒执（退码 2 = 不给结论）。

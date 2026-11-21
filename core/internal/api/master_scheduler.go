@@ -2934,6 +2934,43 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	return nil
 }
 
+// SetPriority 改任务优先级（2026-11-21 · 缺口「task 族无改优先级动作」）。
+//
+// 病：priority 只能 submit 时填一次，填错只能 cancel 重提（白丢历史、留 cancelled 孤件）。
+// 口径：0–100；只对**在队**（含 paused）与**在跑**有效 —— 已终态（done/cancelled/failed）
+// 改优先级没有意义，直接拒（判词说清），而不是静默成功。
+// 落盘：与队列重排同一条路（saveTasksLocked），✗ 不造第二条写路径。
+func (s *MasterScheduler) SetPriority(taskID string, p int) error {
+	if p < 0 || p > 100 {
+		return fmt.Errorf("优先级 %d 超界（只收 0–100）", p)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.queue {
+		if t.ID == taskID {
+			t.Priority = TaskPriority(p)
+			heap.Fix(&s.queue, i)
+			if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+				return fmt.Errorf("优先级落盘失败: %w", err)
+			}
+			log.Printf("🎚️ scheduler: task %s priority → %d（在队）", taskID, p)
+			return nil
+		}
+	}
+	if t, ok := s.running[taskID]; ok {
+		t.Priority = TaskPriority(p)
+		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			return fmt.Errorf("优先级落盘失败: %w", err)
+		}
+		log.Printf("🎚️ scheduler: task %s priority → %d（在跑 · 生效于下次重排）", taskID, p)
+		return nil
+	}
+	if t, ok := s.history[taskID]; ok {
+		return fmt.Errorf("任务已终态（%s）⇒ 改优先级没有意义（要重跑先 task retry）", t.Status)
+	}
+	return fmt.Errorf("任务 %s 不在队列/在跑集合里（先 task show 核 id）", taskID)
+}
+
 // MoveTask 重排任务（置顶/置底/上移/下移——队列内——2026-08-21 Mr2109右键功能）
 // action: top/bottom/up/down
 func (s *MasterScheduler) MoveTask(taskID, action string) error {

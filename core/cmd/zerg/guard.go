@@ -856,6 +856,95 @@ func taskMoveActionOK(v string) bool {
 	return false
 }
 
+// cmdTaskPriorityGuarded —— `zerg task priority <任务 id> --priority <0-100>` 的唯一执行门（D2 · 2026-11-21）。
+//
+// 病：priority 只能 submit 时填一次，填错只能 cancel 重提（白丢历史、留 cancelled 孤件）。
+// 转发主控 `POST /api/tasks/{id}/priority?set=N`（主控内存=唯一真相，与 task move 同一条写路径）。
+func cmdTaskPriorityGuarded(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) < 1 || strings.TrimSpace(inv.args[0]) == "" {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task priority` 要一个任务 id（先 `%s task ls`）⇒ 退码 2\n", progName, progName)
+		return exitUsage
+	}
+	raw := strings.TrimSpace(inv.priority)
+	if raw == "" {
+		inv.setErr("usage", "missing_flag", "缺 --priority <0-100>")
+		fmt.Fprintf(stderr, "%s: `task priority` 要 `--priority <0-100>`（主控缺 set 回 MISSING_SET）\n", progName)
+		return exitUsage
+	}
+	p, perr := strconv.Atoi(raw)
+	if perr != nil || p < 0 || p > 100 {
+		inv.setErr("usage", "bad_flag_value", "优先级要在 0–100 之间")
+		fmt.Fprintf(stderr, "%s: `--priority` 只收 0–100 的整数，给的是 %q\n", progName, raw)
+		return exitUsage
+	}
+	id := strings.TrimSpace(inv.args[0])
+	path := "/api/tasks/" + url.PathEscape(id) + "/priority?set=" + url.QueryEscape(strconv.Itoa(p))
+	if inv.dryRun {
+		fmt.Fprintln(stdout, schedPlanHeader)
+		fmt.Fprintf(stdout, "  动作     : %s task priority\n", progName)
+		fmt.Fprintf(stdout, "  危险档   : %s（有影响但可逆 —— 再设回原值即回原态；要 --yes）\n", dangerD2)
+		fmt.Fprintf(stdout, "  目标     : 任务 %s → 优先级 %d（0–100 · 数字小=先派）\n", id, p)
+		fmt.Fprintf(stdout, "  请求     : POST %s%s\n", newClient().base, path)
+		fmt.Fprintf(stdout, "  它会动   : 改这条任务在派发排序里的位置（同优先级内仍按提交时间）\n")
+		fmt.Fprintf(stdout, "  授权判据 : 真跑要 `--yes`（%s 档）—— 干跑与真跑**同一张表**：缺它 ⇒ 退码 2（不执行）\n", dangerD2)
+		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）")
+		return exitOK
+	}
+	if rc := guardedControlConfirmGate(inv, stderr, id); rc != exitOK {
+		return rc
+	}
+	status, respBody, err := postJSON(newClient(), path, "")
+	if err != nil {
+		kind, detail := "unreachable", "dial_failed"
+		if he, ok := err.(*httpError); ok {
+			status, respBody = he.status, he.body
+			kind, detail = "upstream_error", fmt.Sprintf("http_%d", status)
+			if status == 401 || status == 403 {
+				kind, detail = "unauthenticated", fmt.Sprintf("http_%d", status)
+			} else if code := errorCodeOf(respBody); code != "" {
+				detail = code
+				switch code {
+				case "MISSING_SET", "BAD_SET", "TASK_PRIORITY_FAILED":
+					kind = "usage" // 目标不在 / 值非法 / 已终态 ⇒ 用法错 2
+				}
+			}
+		}
+		inv.setErr(kind, detail, fmt.Sprintf("控制面 %s 拒了这次请求", path))
+		fmt.Fprintf(stderr, "%s: POST %s%s ⇒ %v\n", progName, newClient().base, path, err)
+		fmt.Fprintf(stderr, "主控原样响应: %s\n", strings.TrimSpace(respBody))
+		fmt.Fprintf(stderr, "error.kind=%s · detail=%s · retryable=%t · remedy=%s\n",
+			kind, orDash(detail), retryableOf(kind), remedyOf(kind))
+		return codeOfKind(kind)
+	}
+	var resp jsonObj
+	if jerr := json.Unmarshal([]byte(respBody), &resp); jerr != nil {
+		inv.setErr("upstream_error", "bad_task_priority_payload", jerr.Error())
+		fmt.Fprintf(stderr, "%s: 主控回了 2xx 但响应体不是对象 ⇒ 不给结论（退码 1）\n", progName)
+		return exitFail
+	}
+	want := []string{"task_id", "priority", "ok"}
+	row := map[string]string{}
+	keys := []string{}
+	for _, k := range want {
+		if _, ok := resp[k]; ok {
+			keys = append(keys, k)
+			row[k] = cell(resp[k])
+		}
+	}
+	if len(keys) == 0 {
+		inv.setErr("blocked", "unexpected_payload", "载荷里没有期望的键（不给结论）")
+		fmt.Fprintf(stderr, "%s: %s 的载荷里没有期望的键（%v）⇒ 不给结论（退码 8）\n", progName, path, want)
+		return exitBlocked
+	}
+	ch := true
+	inv.changed = &ch
+	return listCmd(inv, stdout, stderr, keys, []map[string]string{row})
+}
+
 // cmdTaskMoveGuarded —— `zerg task move <任务 id> --to <位置>` 的唯一执行门（D2 · 确认档齐 ⇒
 // 真转发主控 `POST /api/tasks/{id}/move?action=<位置>`）。
 func cmdTaskMoveGuarded(inv *invocation, stdout, stderr io.Writer) int {

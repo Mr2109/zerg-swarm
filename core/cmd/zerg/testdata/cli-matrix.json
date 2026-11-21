@@ -15835,6 +15835,29 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "不认的契约主号 ⇒ 拒执 2（执行前判）"
+  },
+  {
+   "id": "task/priority#缺任务id",
+   "command": "task priority",
+   "argv": [
+    "task",
+    "priority"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "`task priority` 要任务 id —— 缺目标 = 用法错（执行前判，不读不写任务账）"
+  },
+  {
+   "id": "task/priority#缺--priority",
+   "command": "task priority",
+   "argv": [
+    "task",
+    "priority",
+    "task-1"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "缺 `--priority` = 用法错（执行前判，零副作用）"
   }
  ],
  "tiers": {
