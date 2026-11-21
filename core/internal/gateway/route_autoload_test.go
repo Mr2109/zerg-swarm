@@ -40,6 +40,23 @@ func autoloadFixture(t *testing.T, isEgg, flipOnLoad bool) (g *Gateway, loads *i
 	var mu sync.Mutex
 	state := "cold"
 	l := int32(0)
+	// ★ P0-14：网关现在对「ready」做端口探活 ⇒ 夹具必须提供一个**真在听**的引擎端口，
+	//   否则测的是「端到端探活」而不是「装配流程」，会把装配用例判成假红。
+	engLn, lnErr := net.Listen("tcp", "127.0.0.1:0")
+	if lnErr != nil {
+		t.Fatalf("夹具起引擎端口失败: %v", lnErr)
+	}
+	t.Cleanup(func() { _ = engLn.Close() })
+	go func() {
+		for {
+			c, err := engLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	engPort := engLn.Addr().(*net.TCPAddr).Port
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/eggs":
@@ -48,7 +65,13 @@ func autoloadFixture(t *testing.T, isEgg, flipOnLoad bool) (g *Gateway, loads *i
 				mu.Lock()
 				cur := state
 				mu.Unlock()
-				eggs = append(eggs, map[string]any{"model": "m", "state": cur})
+				// ★ 只在 ready 时才带 port：别处（路由/驻留判定）把「有 port」当「在跑」，
+				//   冷状态还带 port 会让「该孵」的用例直接走成「已驻留」。
+				egg := map[string]any{"model": "m", "state": cur}
+				if cur == "ready" {
+					egg["port"] = engPort
+				}
+				eggs = append(eggs, egg)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"eggs": eggs})
 		case r.Method == http.MethodPost && r.URL.Path == "/load":

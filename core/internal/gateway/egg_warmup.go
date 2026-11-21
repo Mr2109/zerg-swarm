@@ -233,10 +233,10 @@ func (g *Gateway) autoHatchOnPin(model, host string) bool {
 	//   route_resident_refresh_test.go 的 ① 与 ③ 断言「refresh 关 ⇒ 仍 fail-closed」）。
 	//   关掉时直接走装载路径（写），装载后的 ready 复核仍要读 /eggs（不然判不了成败）。
 	if routeResidentRefreshEnabled() {
-		// ★ P0-14：暂时**只保留 CLI 侧探活**（`egg run/stop` 已接、有 e2e 读数）。
-		//   网关侧放同一判据会改掉既有装配用例的前提（夹具里孵完之后没有真实引擎端口），
-		//   需要连同 3 个 route_autoload 用例一起重做 —— 单独立任务，不塞在这一批里。
-		if st, ok := g.eggStateOn(model, host); ok && st == "ready" {
+		// ★ P0-14（2026-11-21 接线）：不只看账本 state —— 必须「ready 且引擎端口真在听」。
+		//   账本说 ready 但端口拒连 = 幽灵引擎，按**未就绪**处理（继续往下走装载）。
+		//   夹具同步改：`route_autoload_test.go` 的假子端起一个真监听端口并把它写进 /eggs。
+		if g.eggReadyByProbe(model, host) {
 			return true
 		}
 	}
@@ -246,8 +246,9 @@ func (g *Gateway) autoHatchOnPin(model, host string) bool {
 	}
 	deadline := time.Now().Add(routeAutoLoadWait)
 	for time.Now().Before(deadline) {
-		// 装载后复核：仍按账本 ready（网关侧探活见上一条注释，单独排期）。
-		if st, ok := g.eggStateOn(model, host); ok && st == "ready" {
+		// 装载后复核：同样要过端口探活，否则「登记成功但引擎没起」（edge-node 幽灵 pid 那一类）
+		// 会被当成功返回，调用方随后拿到 502。
+		if g.eggReadyByProbe(model, host) {
 			log.Printf("🥚 route_pin: %s 在 %s 上按需装载完成（ready）", model, host)
 			return true
 		}
