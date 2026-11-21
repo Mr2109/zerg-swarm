@@ -933,7 +933,34 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 	if tmpNote != "" {
 		fmt.Fprintf(stderr, "%s: %s\n", progName, tmpNote)
 	}
+	// ★ 2026-11-21：测速两枚旗标（`--count` / `--test-timeout`）。
+	//   病：`work run` 原来固定不带 `-count`（go 会吃缓存 ⇒ 测速读到假的快）与 `-timeout`
+	//   （go test 默认 10m ⇒ 慢包被误杀）。两枚都只在**显式给了**才透传，默认行为一字不改。
+	countArg := strings.TrimSpace(inv.flagVal("--count"))
+	if countArg != "" {
+		if n, e := strconv.Atoi(countArg); e != nil || n <= 0 {
+			inv.setErr("usage", "bad_flag_value", "--count 只收正整数")
+			fmt.Fprintf(stderr, "%s: `--count` 只收正整数，给的是 %q ⇒ 退码 2\n", progName, countArg)
+			return exitUsage
+		}
+	}
+	testTimeoutArg := strings.TrimSpace(inv.flagVal("--test-timeout"))
+	if testTimeoutArg != "" {
+		if _, e := time.ParseDuration(testTimeoutArg); e != nil {
+			inv.setErr("usage", "bad_flag_value", "--test-timeout 要 Go 时长（如 20m）")
+			fmt.Fprintf(stderr, "%s: `--test-timeout` 要 Go 时长（例 20m / 90s），给的是 %q ⇒ 退码 2\n", progName, testTimeoutArg)
+			return exitUsage
+		}
+	}
 	goArgs := devRunGoArgs(mode, pkg, runPattern)
+	if mode == "test" {
+		if countArg != "" {
+			goArgs = append(goArgs[:len(goArgs)-1], "-count", countArg, goArgs[len(goArgs)-1])
+		}
+		if testTimeoutArg != "" {
+			goArgs = append(goArgs[:len(goArgs)-1], "-timeout", testTimeoutArg, goArgs[len(goArgs)-1])
+		}
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), devCheckTimeout)
 	defer cancel()

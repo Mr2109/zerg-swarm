@@ -2350,6 +2350,8 @@ func valueFlagTakesNext(a string) bool {
 func valueFlagName(a string) string {
 	switch a {
 	case "--desc", "--label", "--model", "--priority", "--slice-id", "--session", "--depends-on", "--acceptance", "--to", "--set",
+		// 2026-11-21：`work run` 的两枚测速旗标（原来只能手动补：go test 不加 -count 会吃缓存、不加 -timeout 默认 10m 会误杀）
+		"--count", "--test-timeout",
 		"--port",
 		// GAP-20261102-07：`task ls` 的等值过滤（可重复，AND）与分页。
 		// 名字表是唯一真源 —— 不登记就一律退 2「未知旗标」，
