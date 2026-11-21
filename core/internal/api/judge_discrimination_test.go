@@ -42,4 +42,3 @@ func TestJudgeBaselineGreenRejectsNotBlanket(t *testing.T) {
 		t.Fatalf("基线绿交付绿应判 unjudgeable，got %q", got)
 	}
 }
-

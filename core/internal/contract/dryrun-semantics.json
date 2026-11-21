@@ -1424,6 +1424,13 @@
       "备注": "登记依据 = 门⑩ `R1 未登记件`（现读命中即红）：`--dry-run` 字样只出现在被断言的那一档里，属既有 `dryrun.v1` 一套语义，**不是第五套语义**。"
     },
     {
+      "file": "core/cmd/zerg/family_gate_caps.go",
+      "类": "只读命令站点（无写面）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`zerg gate caps` 只做静态扫描（读判据件正文判 emit/verify 支持面），零 exec、零写盘、零网络；不需要 --dry-run 出口（没有任何可回滚的副作用）",
+      "备注": "2026-11-21 新命令随动登记：正文提到 `gate check --dry-run` 是**说明别人的命令不给件面**，不是本件实现"
+    },
+    {
       "file": "core/cmd/zerg/family_gate_check.go",
       "类": "实现站点：`zerg gate check` 转发壳的干跑档（壳级 `--dry-run` 全表干跑 · 写工具 `--dry-run` 计划件 · 与 guard.go 同一套三态）",
       "语义": "dryrun.v1",
@@ -1740,6 +1747,13 @@
       "零副作用判据": "`bin/zerg task submit --desc X --dry-run` ⇒ 退码 0 · stdout 只有计划件 + stderr 一行「（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）」· **不发任何 HTTP 请求**（真跑才 POST）· 不落盘不建目录；判据现跑：`zerg task submit --desc 合成 --slice-id S-1 --acceptance 判据 --dry-run` 前后 `git status --porcelain` 逐字不变。"
     },
     {
+      "file": "core/cmd/zerg/family_tree.go",
+      "类": "任务树清理（有 dry-run 实现）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只出计划件（打印将删的树与理由），不删目录、不删分支、不写状态账；真删须 `--yes`",
+      "备注": "`task tree gc` 的命令面"
+    },
+    {
       "file": "core/cmd/zerg/family_work_tmp.go",
       "类": "语义站点",
       "语义": "dryrun.v1",
@@ -1789,6 +1803,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "只断言 `gap export` 剩全闭时的提示里给了 `zerg gap export --dry-run` 这条只读替代；本件不跑导出、不写件（夹具在 `t.TempDir()`）。",
       "备注": "门⑩ R1 登记：本件的 dry-run 字样只作被检文本实参（测试面）。"
+    },
+    {
+      "file": "core/cmd/zerg/gap_task_bridge.go",
+      "类": "缺口转任务（有 dry-run 实现）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只打印将要建的任务与来源缺口，未执行、未建任何任务、未写队列账；真建须 `--yes`",
+      "备注": "`gap task` 桥接面"
     },
     {
       "file": "core/cmd/zerg/gap_verify_absent_test.go",
@@ -1972,6 +1993,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "`t38GapSeed` 把 `zerg gap verify-one --dry-run --<段>` 当 repro-cmd 交给 `gap add --yes` 存账（只落账 · 不跑那条串），本件没有 exec 它的一行；其余用例跑 `gap ls --out <件>` 与 `--json`，落点全在 `t.TempDir()` 合成的 `ZERG_STATE_DIR` 里 ⇒ 真仓前后零写。",
       "备注": "登记依据 = 门⑩ R1（现读命中 = `t38GapSeed` 第 57 行那一条 argv）。测试面 · 真站点是 `family_gap.go` 的 `gap add|verify`（已登记）⇒ 同一套 dryrun.v1，✗ 不另立。"
+    },
+    {
+      "file": "core/cmd/zerg/task_reset_keep_test.go",
+      "类": "测试件（对拍）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "用例进程内调命令函数，`--dry-run` 字样只作断言文案与环境夹具；不真跑命令、不写状态目录（用 t.TempDir）",
+      "备注": "2026-11-21 门⑩ R1 补登记：`task reset --keep-structure` 的干跑档断言"
     },
     {
       "file": "core/cmd/zerg/task_show_native_test.go",
@@ -2271,6 +2299,20 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件只**命名**门⑩ 那一步（`dryrun` 字样在本件的唯一出现处 = 门表里那行门名 `check-dryrun-semantics.py` + 并发注释里提到它），自身一行干跑逻辑都没有 —— 判据本体在 scripts/gates/check-dryrun-semantics.py；跑门表本身零副作用（原子进程 → 只读扫描 → 汇总退出码，不写仓内任何件）。",
       "备注": "★ 为什么要登进来（而不是把它排除掉）：本门 R1 的口径是「扫到的件逐件必须有落点」，按文件名排除会开一个**静默的洞**；登记 + `类` 写清「不是语义站点」，既不丢覆盖也不混淆（**照 `precommit-gates.sh` 同款处置**）。★ 若本件将来不再出现该字样 ⇒ 本行变幽灵，门⑩ 会红（台账不许挂在空气上）。"
+    },
+    {
+      "file": "scripts/gates/refresh-docs-selftest.sh",
+      "类": "脚本侧（门禁工具 · 有 dry-run 实现）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只打印两态自检计划并退 0：不造脏树、不执行 refresh-docs.sh（2026-11-21 补的真分支）",
+      "备注": "2026-11-21 门135/RegistryFanout 补登记：门禁脚本进公开标记表后须在干跑台账表态"
+    },
+    {
+      "file": "scripts/gates/refresh-docs.sh",
+      "类": "脚本侧（门禁工具 · 有 dry-run 实现）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只打印将刷新的四个文档页并退 0：不写任何页、不提交、不跑门禁链（2026-11-21 补的真分支，非注释）",
+      "备注": "2026-11-21 门135/RegistryFanout 补登记：门禁脚本进公开标记表后须在干跑台账表态"
     },
     {
       "file": "scripts/nightly-gate.sh",

@@ -82,7 +82,8 @@ const (
 // fsRunHeadAllow —— `fs run` 的**首词硬白名单**（规格逐字六枚 · fail-closed：不在表里一律 rc=2）。
 // ★ 这是一张**闭集**：新增一枚 = 改规格，✗ 不许「顺手放行」。
 // ★ 2026-11-21（Mr2109 拍）：加一枚 `du`（只读磁盘占用）—— 实验类任务要量体积，
-//   原来只能靠 `zerg fs inspect`（单件）量不动整棵树。
+//
+//	原来只能靠 `zerg fs inspect`（单件）量不动整棵树。
 var fsRunHeadAllow = []string{"zerg", "go", "git", "make", "npm", "cargo", "du"}
 
 // fsRunSubAllow —— 首词的**子命令闭集**（第二层 fail-closed）。
@@ -98,15 +99,15 @@ var fsRunHeadAllow = []string{"zerg", "go", "git", "make", "npm", "cargo", "du"}
 //	`npm`   —— 只开 `ls`/`test`（`npm install`/`publish` 一律拒）。
 //	`cargo` —— 只开 `--version`/`version`/`check`/`build`/`test`/`fmt`/`tree`（`publish`/`install` 拒）。
 var fsRunSubAllow = map[string][]string{
-	"zerg":  {"version", "help"},
-	"go":    {"build", "test", "vet", "fmt"},
+	"zerg": {"version", "help"},
+	"go":   {"build", "test", "vet", "fmt"},
 	// ★ 2026-11-21（Mr2109 拍）：+worktree/+branch，但**只有只读形态**（见 fsRunSubAllowed 二层闸）
 	"git":   {"status", "log", "diff", "show", "cat-file", "ls-files", "worktree", "branch"},
 	"make":  {"-n", "--dry-run", "-C", "build", "test", "check", "vet", "fmt", "help", "--version"},
 	"npm":   {"ls", "test", "--version"},
 	"cargo": {"--version", "version", "check", "build", "test", "fmt", "tree"},
 	// `du`：只读磁盘占用。第二层只放**只读形态旗标**（值/路径在第 3 位起，不校验）。
-	"du":    {"-s", "-sh", "-h", "-a", "-k", "-m", "-c", "-x", "-d", "--max-depth"},
+	"du": {"-s", "-sh", "-h", "-a", "-k", "-m", "-c", "-x", "-d", "--max-depth"},
 }
 
 // fsToolRoot —— 三条正门共用的仓根解析（`repoRoot()` = 唯一真源）。

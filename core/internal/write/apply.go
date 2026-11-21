@@ -25,9 +25,9 @@ package write
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"encoding/json"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -400,8 +400,9 @@ func applyRollback(abs string, p Plan, existed bool) error {
 // lintGoSyntax —— 写后语法自检（GAP-20261108-06）：.go 件落盘前先解析，坏了就不许 rename。
 //
 // ★ 2026-11-21 补 .json 分支：原来非 .go 一律 return nil ⇒ **坏 JSON 能直接进树**，
-//   只能等下游 build/门禁事后发现（实测 `fs write` 写坏 json rc=0 放行）。
-//   JSON 没有「部分合法」的中间态，用 json.Valid 一次判死即可。
+//
+//	只能等下游 build/门禁事后发现（实测 `fs write` 写坏 json rc=0 放行）。
+//	JSON 没有「部分合法」的中间态，用 json.Valid 一次判死即可。
 func lintGoSyntax(path string, data []byte) error {
 	if strings.HasSuffix(path, ".json") {
 		if !json.Valid(data) {

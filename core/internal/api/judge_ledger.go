@@ -349,4 +349,3 @@ func (h *Handlers) ReadVerdictsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"verdicts": rows})
 }
-

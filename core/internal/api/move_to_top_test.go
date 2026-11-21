@@ -53,4 +53,3 @@ func TestTaskMoveToTop(t *testing.T) {
 		t.Fatalf("只生效一次：第二次认领期望 c（优先级 30 常规排序），got %+v", second)
 	}
 }
-

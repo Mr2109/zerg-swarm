@@ -4,7 +4,7 @@
 // ── 字号 / 间距常量（2026-11-21 · 缺口「chat_view.rs 硬编码字号/间距收口」）────────────
 // 只收口**反复出现的同一批值**，值一字未改（纯可读性重构）：以后调版式改这里，不再全文件找魔法数。
 const FONT_GROUP: f32 = 10.0; // 队列分组标题
-const FONT_MONO: f32 = 12.0;  // 工具轨迹/代码等宽面
+const FONT_MONO: f32 = 12.0; // 工具轨迹/代码等宽面
 const SPACE_XS: f32 = 2.0;
 const SPACE_S: f32 = 3.0;
 const SPACE_SM: f32 = 4.0;
@@ -2532,10 +2532,12 @@ impl ChatView {
                     .size(FONT_GROUP),
             );
             ui.weak(
-                egui::RichText::new(t!("chat.footer_sessions", n = self.sessions.len())).size(FONT_GROUP),
+                egui::RichText::new(t!("chat.footer_sessions", n = self.sessions.len()))
+                    .size(FONT_GROUP),
             );
             ui.weak(
-                egui::RichText::new(t!("chat.footer_messages", n = self.messages.len())).size(FONT_GROUP),
+                egui::RichText::new(t!("chat.footer_messages", n = self.messages.len()))
+                    .size(FONT_GROUP),
             );
             if self.streaming {
                 ui.colored_label(
@@ -2606,12 +2608,12 @@ impl ChatView {
                         // 对话正文 Markdown 排版渲染（标题/列表/代码块/段间距——Mr2109）
                         // 回滚（2026-11-20 夜）：自研渲染排版失控（越界/看不见）⇒ 交回 egui_commonmark，
                         // 它本来支持标题/表格/代码块；`\n` 的还原已在 md_preprocess 里做了。
-                            // ★ 越界治理（A 路调研建议·把事故教训固化成约束）：内容区显式宽度上限。
-                            //   实测过一次「自研渲染越界/看不见」；这里是同一类症状的兜底。
-                            let avail_w = ui.available_width();
-                            if avail_w.is_finite() && avail_w > 0.0 {
-                                ui.set_max_width(avail_w);
-                            }
+                        // ★ 越界治理（A 路调研建议·把事故教训固化成约束）：内容区显式宽度上限。
+                        //   实测过一次「自研渲染越界/看不见」；这里是同一类症状的兜底。
+                        let avail_w = ui.available_width();
+                        if avail_w.is_finite() && avail_w > 0.0 {
+                            ui.set_max_width(avail_w);
+                        }
                         let cache = msg_md_cache.entry(msg_id * 10 + 3).or_default();
                         CommonMarkViewer::new()
                             .render_math_fn(Some(&render_math))

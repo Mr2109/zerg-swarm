@@ -32,4 +32,3 @@ func JudgePatternViolation(cmd string) (string, bool) {
 	}
 	return "", false
 }
-

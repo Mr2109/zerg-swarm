@@ -394,6 +394,10 @@ func TestDangerSideEffectScopeFace(t *testing.T) {
 		if c.danger == nil {
 			continue
 		}
+		// 只读条目（Scope=只读）不进 `help dangerous`（2026-11-21 口径）⇒ 计行数时也不计它
+		if c.danger.Level == dangerScopeReadOnly {
+			continue
+		}
 		nDanger++
 		if c.danger.Scope == "" {
 			t.Errorf("`zerg %s` 的副作用面为空（✗ 不得默认只读）", strings.Join(c.path, " "))

@@ -202,8 +202,11 @@ type EvidenceStats struct {
 	// ★ 建议-08：把「往返」与「生成成本」拆开量化 —— 混成一条数字说不清钱花在哪。
 	//   TokensOut = 各轮 output_tokens 累计（上游不给就恒 0，✗ 不编造）
 	//   ElapsedSec = 本程墙钟（秒）
-	TokensOut  int
-	ElapsedSec int
+	TokensOut int
+	// TokensUnknown — 上游整程没回过 usage ⇒ 输出 token **未知**（✗ 印 0 冒充「没输出」）。
+	//   2026-11-21 Mr2109 拍：主控侧估算只作参考，未知就显式写「未知」。
+	TokensUnknown bool
+	ElapsedSec    int
 }
 
 // ZeroTools — 本程一次工具都没执行过（「未取证」的充分条件）。
@@ -211,18 +214,23 @@ func (e EvidenceStats) ZeroTools() bool { return e.ToolCalls == 0 }
 
 // Note — 人面一句统计（逐字固定，单测钉着）。
 func (e EvidenceStats) Note() string {
-	return fmt.Sprintf("（内核统计：本程 %d 轮 / 往返 %d 次（工具调用）/ 写成功 %d 次 / 输出 token %d / 耗时 %ds —— "+
+	tok := fmt.Sprintf("输出 token %d", e.TokensOut)
+	if e.TokensUnknown {
+		tok = "输出 token 未知（上游未回 usage，不冒充 0）"
+	}
+	return fmt.Sprintf("（内核统计：本程 %d 轮 / 往返 %d 次（工具调用）/ 写成功 %d 次 / %s / 耗时 %ds —— "+
 		"此数为内核实测，非模型自述；「系统不让我调工具」这类说法一律以此数为准。）",
-		e.Rounds, e.ToolCalls, e.WriteOK, e.TokensOut, e.ElapsedSec)
+		e.Rounds, e.ToolCalls, e.WriteOK, tok, e.ElapsedSec)
 }
 
 // runEvidence — 轮次循环里的取数口（唯一算法，避免两处各算一套）。
-func runEvidence(round, startRound, toolCalls, writeOK, tokensOut, elapsedSec int) EvidenceStats {
+func runEvidence(round, startRound, toolCalls, writeOK, tokensOut, elapsedSec int, tokSeen bool) EvidenceStats {
 	r := round - startRound + 1
 	if r < 0 {
 		r = 0
 	}
-	return EvidenceStats{Rounds: r, ToolCalls: toolCalls, WriteOK: writeOK, TokensOut: tokensOut, ElapsedSec: elapsedSec}
+	return EvidenceStats{Rounds: r, ToolCalls: toolCalls, WriteOK: writeOK, TokensOut: tokensOut,
+		TokensUnknown: !tokSeen, ElapsedSec: elapsedSec}
 }
 
 // ToolsRequiredMark — 「必须调工具」那一发的来源标注（与 ForcedAnswerHintSourceMark 不同：

@@ -24,4 +24,3 @@ func TestJudgePatternsRegistry(t *testing.T) {
 		t.Fatalf("不存在的 id 不该取到")
 	}
 }
-

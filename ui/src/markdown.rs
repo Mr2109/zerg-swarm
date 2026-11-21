@@ -37,13 +37,10 @@ pub fn split_blocks(text: &str) -> Vec<&str> {
 
 /// 判定一个块是否为代码围栏块（``` 或 ~~~ 开头）。
 pub fn is_code_block(block: &str) -> bool {
-    block
-        .lines()
-        .next()
-        .map_or(false, |l| {
-            let t = l.trim_start();
-            t.starts_with("```") || t.starts_with("~~~")
-        })
+    block.lines().next().map_or(false, |l| {
+        let t = l.trim_start();
+        t.starts_with("```") || t.starts_with("~~~")
+    })
 }
 
 /// 判定一个块是否为列表块（含 `- ` / `* ` / `数字.` 开头的行）。
@@ -136,7 +133,10 @@ pub fn parse_inline(s: &str) -> Vec<Span> {
     macro_rules! flush {
         () => {
             if !plain.is_empty() {
-                out.push(Span { text: std::mem::take(&mut plain), ..Default::default() });
+                out.push(Span {
+                    text: std::mem::take(&mut plain),
+                    ..Default::default()
+                });
             }
         };
     }
@@ -154,7 +154,11 @@ pub fn parse_inline(s: &str) -> Vec<Span> {
                 if j + 1 < n {
                     flush!();
                     let body = chars[i + 2..j].iter().collect::<String>();
-                    out.push(Span { text: body, bold: true, ..Default::default() });
+                    out.push(Span {
+                        text: body,
+                        bold: true,
+                        ..Default::default()
+                    });
                     i = j + 2;
                     continue;
                 }
@@ -172,7 +176,11 @@ pub fn parse_inline(s: &str) -> Vec<Span> {
             if j < n {
                 flush!();
                 let body = chars[i + 1..j].iter().collect::<String>();
-                out.push(Span { text: body, italic: true, ..Default::default() });
+                out.push(Span {
+                    text: body,
+                    italic: true,
+                    ..Default::default()
+                });
                 i = j + 1;
                 continue;
             }
@@ -189,7 +197,11 @@ pub fn parse_inline(s: &str) -> Vec<Span> {
             if j < n {
                 flush!();
                 let body = chars[i + 1..j].iter().collect::<String>();
-                out.push(Span { text: body, monospace: true, ..Default::default() });
+                out.push(Span {
+                    text: body,
+                    monospace: true,
+                    ..Default::default()
+                });
                 i = j + 1;
                 continue;
             }
@@ -281,7 +293,10 @@ fn is_table_block(lines: &[&str]) -> bool {
         return false;
     }
     let sep = lines[1].trim();
-    sep.contains("---") && sep.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
+    sep.contains("---")
+        && sep
+            .chars()
+            .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'))
 }
 
 /// render_table —— 表格按**等宽列**渲染（不做横向滚动，不做富文本；先把 `|---|` 从正文里清掉）。
@@ -299,14 +314,20 @@ fn render_table(ui: &mut egui::Ui, lines: &[&str]) {
     let mut widths = vec![0usize; cols];
     for r in &rows {
         for (i, c) in r.iter().enumerate() {
-            let w: usize = c.chars().map(|ch| if ch as u32 > 0x2E80 { 2 } else { 1 }).sum();
+            let w: usize = c
+                .chars()
+                .map(|ch| if ch as u32 > 0x2E80 { 2 } else { 1 })
+                .sum();
             widths[i] = widths[i].max(w);
         }
     }
     for r in &rows {
         let mut line = String::new();
         for (i, c) in r.iter().enumerate() {
-            let w: usize = c.chars().map(|ch| if ch as u32 > 0x2E80 { 2 } else { 1 }).sum();
+            let w: usize = c
+                .chars()
+                .map(|ch| if ch as u32 > 0x2E80 { 2 } else { 1 })
+                .sum();
             line.push_str(c);
             if i + 1 < r.len() {
                 line.push_str(&" ".repeat(widths[i].saturating_sub(w) + 2));
@@ -332,7 +353,11 @@ fn render_block(ui: &mut egui::Ui, block: &str) {
     }
 
     if let Some(title) = parse_title(lines.first().copied().unwrap_or("")) {
-        render_heading(ui, title, lines.first().map(|l| l.trim_start()).unwrap_or(""));
+        render_heading(
+            ui,
+            title,
+            lines.first().map(|l| l.trim_start()).unwrap_or(""),
+        );
         ui.add_space(PAD_PARA);
         return;
     }
@@ -384,7 +409,9 @@ pub fn render_markdown(ui: &mut egui::Ui, text: &str) {
         let is_table_start = l.contains('|')
             && i + 1 < lines.len()
             && lines[i + 1].contains("---")
-            && lines[i + 1].chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+            && lines[i + 1]
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
         if is_table_start {
             let start = i;
             while i < lines.len() && lines[i].contains('|') && !lines[i].trim().is_empty() {
@@ -460,10 +487,7 @@ mod tests {
     fn list_item_prefixes() {
         assert_eq!(list_item_parts("- a"), ("•".to_string(), "a".to_string()));
         assert_eq!(list_item_parts("* a"), ("•".to_string(), "a".to_string()));
-        assert_eq!(
-            list_item_parts("1. a"),
-            ("1".to_string(), "a".to_string())
-        );
+        assert_eq!(list_item_parts("1. a"), ("1".to_string(), "a".to_string()));
         assert_eq!(
             list_item_parts("12. a"),
             ("12".to_string(), "a".to_string())
@@ -476,11 +500,20 @@ mod tests {
         // 实现会把片段间的空白也切成独立 span ⇒ 断言"含三种样式各一"而非固定条数
         assert!(r.len() >= 3, "至少三个片段：{}", r.len());
         // 按内容找片段（实现会在片段间插入空白 span，下标不稳）
-        let bold = r.iter().find(|x| x.text.contains("bold")).expect("缺粗体片段");
+        let bold = r
+            .iter()
+            .find(|x| x.text.contains("bold"))
+            .expect("缺粗体片段");
         assert!(bold.bold, "bold 片段应带粗体");
-        let ital = r.iter().find(|x| x.text.contains("it") && x.italic).expect("缺斜体片段");
+        let ital = r
+            .iter()
+            .find(|x| x.text.contains("it") && x.italic)
+            .expect("缺斜体片段");
         assert!(ital.italic);
-        let code = r.iter().find(|x| x.text.contains("c") && x.monospace).expect("缺行内代码片段");
+        let code = r
+            .iter()
+            .find(|x| x.text.contains("c") && x.monospace)
+            .expect("缺行内代码片段");
         assert!(code.monospace);
     }
 

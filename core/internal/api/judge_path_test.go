@@ -52,4 +52,3 @@ func TestArtifactStale(t *testing.T) {
 		t.Fatalf("新产物应算本 attempt 的产物")
 	}
 }
-

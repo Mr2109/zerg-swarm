@@ -550,9 +550,9 @@ impl ZergApp {
                     // Mr2109: 失败任务单独成组（不再混入完成组）。
                     // ★ 2026-11-16 R1 起失败态是 `retry`（可续跑），`failed` 只留存量 ⇒ 两态都归这组。
                     let failed: Vec<_> = list
-                    	.iter()
-                    	.filter(|t| matches!(t.status.as_deref(), Some("retry") | Some("failed")))
-                    	.collect();
+                        .iter()
+                        .filter(|t| matches!(t.status.as_deref(), Some("retry") | Some("failed")))
+                        .collect();
                     // Mr2109: 人工审查任务单独成组
                     let manual_review: Vec<_> = list
                         .iter()
@@ -629,26 +629,32 @@ impl ZergApp {
                     });
                     let queued_count = queued.len();
                     egui::CollapsingHeader::new(t!("task.group_queued", n = queued_count))
-                    .id_salt("task_group_queued") // APP-A08: 稳定 id
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        // ⑧ 按 slice 分组折叠（只改显示，不动数据）：同一片的 N 条折在一起，
-                        // 队列 40+ 条时不用一条条翻。空 slice 归「未分片」。
-                        if queued_count == 0 {
-                            ui.weak(t!("common.none"));
-                        } else {
-                            let mut by_slice: std::collections::BTreeMap<String, Vec<&TaskInfo>> =
-                                std::collections::BTreeMap::new();
-                            for t in &queued {
-                                let sl = t
-                                    .slice_id
-                                    .clone()
-                                    .filter(|x| !x.trim().is_empty())
-                                    .unwrap_or_else(|| t!("task.no_slice").to_string());
-                                by_slice.entry(sl).or_default().push(*t);
-                            }
-                            for (slice, group) in by_slice {
-                                egui::CollapsingHeader::new(format!("📦 {}（{}）", slice, group.len()))
+                        .id_salt("task_group_queued") // APP-A08: 稳定 id
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            // ⑧ 按 slice 分组折叠（只改显示，不动数据）：同一片的 N 条折在一起，
+                            // 队列 40+ 条时不用一条条翻。空 slice 归「未分片」。
+                            if queued_count == 0 {
+                                ui.weak(t!("common.none"));
+                            } else {
+                                let mut by_slice: std::collections::BTreeMap<
+                                    String,
+                                    Vec<&TaskInfo>,
+                                > = std::collections::BTreeMap::new();
+                                for t in &queued {
+                                    let sl = t
+                                        .slice_id
+                                        .clone()
+                                        .filter(|x| !x.trim().is_empty())
+                                        .unwrap_or_else(|| t!("task.no_slice").to_string());
+                                    by_slice.entry(sl).or_default().push(*t);
+                                }
+                                for (slice, group) in by_slice {
+                                    egui::CollapsingHeader::new(format!(
+                                        "📦 {}（{}）",
+                                        slice,
+                                        group.len()
+                                    ))
                                     .id_salt(format!("queue_slice_{}", slice))
                                     .default_open(group.len() <= 5)
                                     .show(ui, |ui| {
@@ -656,9 +662,9 @@ impl ZergApp {
                                             self.task_row(ui, t);
                                         }
                                     });
+                                }
                             }
-                        }
-                    });
+                        });
                     // Mr2109: 失败任务单独成组（不再混入完成组）
                     let failed_count = failed.len();
                     egui::CollapsingHeader::new(t!("task.group_failed", n = failed_count))
@@ -687,8 +693,12 @@ impl ZergApp {
                         });
                     // Mr2109: 取消任务单独成组
                     let cancelled_count = cancelled.len();
-                    if !self.task_inflight_only {   // UI-2：默认只看在途（历史收进开关）
-                    egui::CollapsingHeader::new(t!("task.group_cancelled", n = cancelled_count))
+                    if !self.task_inflight_only {
+                        // UI-2：默认只看在途（历史收进开关）
+                        egui::CollapsingHeader::new(t!(
+                            "task.group_cancelled",
+                            n = cancelled_count
+                        ))
                         .id_salt("task_group_cancelled") // APP-A08: 稳定 id
                         .default_open(true)
                         .show(ui, |ui| {
@@ -724,41 +734,44 @@ impl ZergApp {
                             .unwrap_or_else(|| t!("common.unknown_date").to_string());
                         by_date.entry(date).or_default().push(t);
                     }
-                    if !self.task_inflight_only {   // UI-2：默认只看在途（历史收进开关）
-                    egui::CollapsingHeader::new(t!("task.group_done", n = done_count))
-                        .id_salt("task_group_done") // APP-A08: 稳定 id
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            if done_count == 0 {
-                                ui.weak(t!("common.none"));
-                            }
-                            // 日期分组（倒序——最新日期在上——BTreeMap 反序）
-                            let dates: Vec<String> = by_date.keys().rev().cloned().collect();
-                            for date in dates {
-                                let day_tasks = &by_date[&date];
-                                egui::CollapsingHeader::new(format!(
-                                    "📅 {}（{}）",
-                                    date,
-                                    day_tasks.len()
-                                ))
-                            .id_salt(format!("task_day_{}", date)) // APP-A08: 按日期稳定 id
+                    if !self.task_inflight_only {
+                        // UI-2：默认只看在途（历史收进开关）
+                        egui::CollapsingHeader::new(t!("task.group_done", n = done_count))
+                            .id_salt("task_group_done") // APP-A08: 稳定 id
                             .default_open(false)
                             .show(ui, |ui| {
-                                for t in day_tasks {
-                                    self.task_row(ui, t);
-                                    // 复查任务排在执行任务下级（缩进——Mr2109 2026-08-20）
-                                    let ref_id = t.id.clone().unwrap_or_default();
-                                    for rv in &reviews {
-                                        if rv.ref_task_id.as_deref() == Some(ref_id.as_str()) {
-                                            ui.indent("review_indent", |ui| {
-                                                self.task_row(ui, rv);
-                                            });
+                                if done_count == 0 {
+                                    ui.weak(t!("common.none"));
+                                }
+                                // 日期分组（倒序——最新日期在上——BTreeMap 反序）
+                                let dates: Vec<String> = by_date.keys().rev().cloned().collect();
+                                for date in dates {
+                                    let day_tasks = &by_date[&date];
+                                    egui::CollapsingHeader::new(format!(
+                                        "📅 {}（{}）",
+                                        date,
+                                        day_tasks.len()
+                                    ))
+                                    .id_salt(format!("task_day_{}", date)) // APP-A08: 按日期稳定 id
+                                    .default_open(false)
+                                    .show(ui, |ui| {
+                                        for t in day_tasks {
+                                            self.task_row(ui, t);
+                                            // 复查任务排在执行任务下级（缩进——Mr2109 2026-08-20）
+                                            let ref_id = t.id.clone().unwrap_or_default();
+                                            for rv in &reviews {
+                                                if rv.ref_task_id.as_deref()
+                                                    == Some(ref_id.as_str())
+                                                {
+                                                    ui.indent("review_indent", |ui| {
+                                                        self.task_row(ui, rv);
+                                                    });
+                                                }
+                                            }
                                         }
-                                    }
+                                    });
                                 }
                             });
-                        }
-                    });
                     }
                 });
             // 右列——任务详情（ScrollArea 限制高度——独立 ID 防串扰）

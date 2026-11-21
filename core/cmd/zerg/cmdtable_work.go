@@ -19,9 +19,9 @@ func cmdtable_work() []*command {
 		{
 			path:    []string{"work", "run"},
 			summary: "跑测试/编译/检查并结构化报告：--test|--vet|--build（缺省 --test）、--pkg（缺省 ./...）、--run（go test 正则）。固定 core/ 模块根；build 只取判决（单包 -o /dev/null · 零制品）、vet 不带 -json（有诊断也退 0 = 假绿）、TMPDIR 不可用回落到系统临时根；失败只回最后 20 行 + FAIL 行；0 个用例必须报非绿。只问「编得过 / 类型面过」用 dev check --syntax，要跑用例才用本条 —— 不另开 dev build。",
-			usage:   "zerg work run [--test] [--vet] [--build] [--pkg <包>] [--run <正则>] [--count <n>] [--test-timeout <时长>] [--neg-file <件> --neg-find <原文> --neg-replace <改后>]",
+			usage:   "zerg work run [--test] [--vet] [--build] [--pkg <包>] [--run <正则>] [--repeat <n>] [--test-timeout <时长>] [--neg-file <件> --neg-find <原文> --neg-replace <改后>]",
 			arity:   "none",
-			args:    []string{"--test", "--vet", "--build", "--pkg", "--run", "--count", "--test-timeout", "--neg-file", "--neg-find", "--neg-replace"},
+			args:    []string{"--test", "--vet", "--build", "--pkg", "--run", "--repeat", "--test-timeout", "--neg-file", "--neg-find", "--neg-replace"},
 			run:     cmdDevRun,
 		},
 		// ---- work diff（看改动 · 默认 stat · E1 原语）----

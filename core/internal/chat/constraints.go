@@ -278,12 +278,16 @@ func constraintsFromMessages(msgs []*Message) []Constraint {
 // 不必每轮 read-modify-write。
 const (
 	// constraintRegMaxSessions — 会话数上限（长跑守护进程里会话无界，表必须有界；满则拒新会话登记）
-	constraintRegMaxSessions = 512
+	// 2026-11-21 起由 const 改 var：单测要把上限压到 2 才验得动淘汰路径（生产值仍 512，没人会改它）。
+	constraintRegMaxSessionsDefault = 512
 	// constraintRegMaxPerSession — 单会话约束数上限。**满了拒新、不挤老** ——
 	// 老约束恰是最该守的（会话开头的"必须/不要"，正是长对话里最先被压掉的），
 	// 用 LRU 把它们淘汰掉会把本文件要治的盲区重新造出来。
 	constraintRegMaxPerSession = 64
 )
+
+// constraintRegMaxSessions —— 会话数上限的**运行值**（默认 512；单测可压到 2 验淘汰路径）。
+var constraintRegMaxSessions = constraintRegMaxSessionsDefault
 
 // constraintRegistryFile — 登记表文件（statepath 每次调用解析 ⇒ 测试隔离友好）
 func constraintRegistryFile() string { return statepath.File("constraint_registry.json") }
@@ -372,8 +376,21 @@ func registerConstraintsLocked(sessionID string, add []Constraint) int {
 	m := loadConstraintRegistryLocked()
 	cur := m[sessionID]
 	if cur == nil && len(m) >= constraintRegMaxSessions {
-		log.Printf("⚠️ constraint_registry: 会话表已满(%d)，拒绝为 %s 新建登记（老会话优先）", constraintRegMaxSessions, sessionID)
-		return 0
+		// 2026-11-21：表满**不再拒新**，改为淘汰最老的一条（会话 id 内嵌 `chat_YYYYMMDD_HHMMSS_*` ⇒ 字典序即时间序）。
+		//   病灶：旧口径「老会话优先」= 表一旦满到 512，之后**所有新会话**的约束都不登记，
+		//   工具预算/边界全线失效，只有重启进程才能恢复（实测日志：`会话表已满(512)，拒绝为 … 新建登记`）。
+		oldest := ""
+		for sid := range m {
+			if oldest == "" || sid < oldest {
+				oldest = sid
+			}
+		}
+		if oldest != "" && oldest != sessionID {
+			delete(m, oldest)
+			log.Printf("♻️ constraint_registry: 表满(%d) ⇒ 淘汰最老会话 %s，给 %s 腾位（不再静默拒新）",
+				constraintRegMaxSessions, oldest, sessionID)
+			saveConstraintRegistryLocked(m) // 淘汰即刻落盘：后面即使本条一条也没加（dirty=false）也不会白腾
+		}
 	}
 	seen := make(map[string]struct{}, len(cur))
 	for _, c := range cur {

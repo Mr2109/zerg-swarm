@@ -70,27 +70,27 @@ func TestTaskStepMarkDoneIdempotent(t *testing.T) {
 func TestStepCheckMachinesafeRejects(t *testing.T) {
 	// 拒自然语言。
 	cases := map[string]bool{
-		"自己看看产物对不对":            true,
-		"自行检查是否成功":              true,
-		"手动验证一下":                 true,
-		"肉眼看看":                     true,
-		"大概看一眼输出":                 true,
-		"help 看用法":                  true,
-		"--help":                      true,
-		"gap show GAP-1":              true,
-		"gap ls 看缺口":                 true,
-		"ls":                          true,
-		"ls -la /tmp":                 true,
-		"看 status":                   true,
-		"task status":                 true,
-		"zerg core status":            true,
+		"自己看看产物对不对":        true,
+		"自行检查是否成功":         true,
+		"手动验证一下":           true,
+		"肉眼看看":             true,
+		"大概看一眼输出":          true,
+		"help 看用法":         true,
+		"--help":           true,
+		"gap show GAP-1":   true,
+		"gap ls 看缺口":       true,
+		"ls":               true,
+		"ls -la /tmp":      true,
+		"看 status":         true,
+		"task status":      true,
+		"zerg core status": true,
 		// 放行：可机检命令（带过滤/输出/断言）。
-		"zerg gap ls --json":          false,
-		"go test ./...":               false,
-		"ls -la && grep ok out.txt":   false,
-		"cat out.txt | wc -l":         false,
-		"zerg core restart":           false,
-		"zerg core reload":            false,
+		"zerg gap ls --json":        false,
+		"go test ./...":             false,
+		"ls -la && grep ok out.txt": false,
+		"cat out.txt | wc -l":       false,
+		"zerg core restart":         false,
+		"zerg core reload":          false,
 	}
 	for in, wantReject := range cases {
 		gotReject, why := stepCheckMachinesafeRejects(in)
@@ -106,4 +106,3 @@ func TestStepCheckMachinesafeRejectsCaseInsensitive(t *testing.T) {
 		t.Fatalf("自然语言应被拒，收到放行")
 	}
 }
-

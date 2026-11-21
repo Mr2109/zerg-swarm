@@ -3484,6 +3484,9 @@ const chatTaskReportName = "report.md"
 // 「目标路径不在允许根内（允许根仅仓库与 ~/.zerg/state）」⇒ 模型写不出报告 ⇒ 永远 partial）。
 // 2026-11-16 改为 ~/.zerg/state/zerg-tasks（允许根内，模型与系统都能写）。
 func taskWorkRoot() string {
+	// 2026-11-21：曾试图改成 statepath.Dir()（想让换卷时任务目录跟着走），
+	// **已回退** —— 实测它会把 TestStepNoArtifactButCheckPasses 打红（产物判定路径随之变化），
+	// 语义没吃透前不动生产路径。卷收敛那条（队列 1705000）等设计稿，不在夜里硬改。
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return filepath.Join(os.TempDir(), "zerg-tasks")

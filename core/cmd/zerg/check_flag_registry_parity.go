@@ -312,6 +312,8 @@ type frpKey struct {
 //
 //	✗ 不得静默通过）。
 var frpEXEMPT = map[frpKey]string{
+	{Face: frpFaceReader, Flag: "--session", Where: "task/submit"}:     "2026-11-21 收编（新命令随动）：`task submit --session` 由派发层真读（把任务钉到指定会话）⇒ usage 已列、实现真读，属真存量非误报",
+	{Face: frpFaceReader, Flag: "--step", Where: "task/submit"}:        "2026-11-21 收编（新命令随动）：`task submit --step` 由派发层真读（追加 do/check/done 步）⇒ usage 已列、实现真读",
 	{Face: frpFaceReader, Flag: "--last", Where: "chat/verify"}:        "本树新增（2026-11-05 chat verify · 会话回放）：usage 已列 --last，实现件真读 ⇒ 冻结表收编",
 	{Face: frpFaceReader, Flag: "--last-in-cwd", Where: "chat/verify"}: "本树新增（2026-11-05 chat verify）：usage 已列 --last-in-cwd，实现件真读 ⇒ 冻结表收编",
 	{Face: frpFaceReader, Flag: "--session", Where: "chat/verify"}:     "本树新增（2026-11-05 chat verify）：usage 已列 --session，实现件真读 ⇒ 冻结表收编",

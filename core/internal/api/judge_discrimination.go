@@ -39,4 +39,3 @@ func JudgeDiscrimination(baseline, delivered string) string {
 		return "red"
 	}
 }
-

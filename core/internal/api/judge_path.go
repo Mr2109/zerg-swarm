@@ -8,8 +8,10 @@ import (
 )
 
 // ArtifactPathAllowed 断言目标是否在允许范围：
-//   ① 仓内路径（相对仓根，不以 .. 开头，不是绝对路径指向仓外）
-//   ② 本任务工作目录 <taskWorkRoot>/<taskID>/
+//
+//	① 仓内路径（相对仓根，不以 .. 开头，不是绝对路径指向仓外）
+//	② 本任务工作目录 <taskWorkRoot>/<taskID>/
+//
 // 其它（/tmp、别任务目录、$HOME 任意位置）一律不许当证据。
 func ArtifactPathAllowed(taskID, path string) bool {
 	if strings.TrimSpace(path) == "" {
@@ -43,4 +45,3 @@ func ArtifactFresh(path string, since time.Time) bool {
 	}
 	return !st.ModTime().Before(since)
 }
-

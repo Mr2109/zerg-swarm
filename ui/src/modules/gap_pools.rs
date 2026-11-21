@@ -104,7 +104,12 @@ fn short(s: &str, max: usize) -> String {
 /// 一条池记录 → (cid, status, 正文, 时间)
 fn row_of(line: &str) -> (String, String, String, String) {
     let Ok(v) = serde_json::from_str::<Value>(line) else {
-        return (String::from("?"), String::new(), short(line, 90), String::new());
+        return (
+            String::from("?"),
+            String::new(),
+            short(line, 90),
+            String::new(),
+        );
     };
     let cid = v
         .get("cid")
@@ -169,9 +174,7 @@ pub fn ui(ui: &mut egui::Ui) {
                 .and_then(|v| v.get("total"))
                 .and_then(|x| x.as_i64())
         }) {
-            ui.label(
-                RichText::new(format!("{} {}", t!("gap_pools.total"), total)).weak(),
-            );
+            ui.label(RichText::new(format!("{} {}", t!("gap_pools.total"), total)).weak());
         }
     });
 

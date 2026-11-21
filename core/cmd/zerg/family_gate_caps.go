@@ -7,10 +7,11 @@
 // 逐条读脚本正文，看它 argparse 里认哪些旗标；进程内档（Go 实现）没有脚本可读 ⇒ 标 `(inproc)`。
 //
 // 口径（只读 · 零 exec）：
-//   emit   —— `--emit-baseline` > `--emit` > `-`
-//   verify —— `--check` > `--self-test` > `-`
-//   这是**静态扫描**，不是「真跑一遍看它收不收」：脚本里声明了但实际不认的，本命令看不出来
-//   （那种不一致由该判据自己的 `--self-test` 抓）。
+//
+//	emit   —— `--emit-baseline` > `--emit` > `-`
+//	verify —— `--check` > `--self-test` > `-`
+//	这是**静态扫描**，不是「真跑一遍看它收不收」：脚本里声明了但实际不认的，本命令看不出来
+//	（那种不一致由该判据自己的 `--self-test` 抓）。
 package main
 
 import (

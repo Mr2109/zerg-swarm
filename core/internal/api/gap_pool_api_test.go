@@ -74,6 +74,11 @@ func doGapPool(t *testing.T, h http.Handler, method, path, body string) (int, ma
 func TestGapPoolHandlerMissingFile(t *testing.T) {
 	h := gapPoolFixture(t)
 
+	// 2026-11-21：状态目录是**包级**临时目录（TestMain 设），同包别的用例可能已写过这个池件 ⇒
+	// 本用例要的是「件不存在」这一态，先把它删掉（临时目录，不影响真数据）。
+	if err := os.Remove(statepath.File("zerg-cli-gap-candidates.jsonl")); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("清池件失败: %v", err)
+	}
 	// gap-candidates 池件未被 setUp 创建 ⇒ 走 missing 分支。
 	code, body := doGapPool(t, h, http.MethodGet, "/api/gap-pools/gap-candidates", "")
 	if code != http.StatusOK {

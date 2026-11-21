@@ -25,4 +25,3 @@ func TestStepDoneViaControlPlane(t *testing.T) {
 		t.Fatalf("structure_rev 没自增（UI 靠它感知结构变化）")
 	}
 }
-

@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
@@ -591,13 +592,51 @@ func cdnInExclDirs(name string) bool {
 	return cdnContains(cdnExclDirs, name)
 }
 
-func cdnWalk(root string, targets []string, extraExcl []string) []cdnEntry {
+// cdnTrackedSet —— 版本化面（`git ls-files`）：判据的**对象**是入库件，不是草稿区。
+//
+// 2026-11-21 Mr2109 拍：`tmp/` 是草稿区（gitignore），扫它只会让每写一份设计稿就红一次；
+// 判据该管的是真正进了仓库的命名。第二参 false = git 取不到 ⇒ 调用方按「判不了」退 2（✗ 静默放大扫描面）。
+func cdnTrackedSet(root string) (map[string]bool, bool) {
+	out, err := exec.Command("git", "-C", root, "ls-files", "-z").Output()
+	if err != nil {
+		return nil, false
+	}
+	set := map[string]bool{}
+	for _, p := range strings.Split(string(out), "\x00") {
+		if p != "" {
+			set[p] = true
+		}
+	}
+	return set, true
+}
+
+// cdnTrackedDir —— 该目录下有没有版本化件（没有 ⇒ 整棵跳过）
+func cdnTrackedDir(rel string, tracked map[string]bool) bool {
+	pre := rel + "/"
+	for p := range tracked {
+		if strings.HasPrefix(p, pre) {
+			return true
+		}
+	}
+	return false
+}
+
+func cdnWalk(root string, targets []string, extraExcl []string, tracked map[string]bool) []cdnEntry {
 	out := []cdnEntry{}
 	seen := map[string]bool{}
 	exclPrefix := append(append([]string{}, cdnExclPrefix...), extraExcl...) // GAP-20260926-213c：--exclude-prefix 运行时追加（未登记）
 	add := func(rel, kind, ap string) {
 		if rel == "" || rel == "." || seen[rel] {
 			return
+		}
+		// 只认版本化面（tracked 为 nil = 取不到 git ⇒ 退回全树扫，口径降级已在调用方提示）
+		if tracked != nil {
+			if kind == "file" && !tracked[rel] {
+				return
+			}
+			if kind == "dir" && !cdnTrackedDir(rel, tracked) {
+				return
+			}
 		}
 		seen[rel] = true
 		out = append(out, cdnEntry{rel, kind, ap})
@@ -983,7 +1022,12 @@ type cdnReport struct {
 }
 
 func cdnRun(root string, targets []string, countFrozen bool, extraExcl []string, wantShapes bool) (*cdnReport, string) {
-	entries := cdnWalk(root, targets, extraExcl)
+	tracked, tok := cdnTrackedSet(root)
+	if !tok {
+		fmt.Fprintf(os.Stderr, "⚠ 取不到 `git ls-files`（root 不是版本化仓？）⇒ 退回全树扫（口径降级：草稿区也会进扫描面）\n")
+		tracked = nil
+	}
+	entries := cdnWalk(root, targets, extraExcl, tracked)
 	if len(entries) == 0 {
 		return nil, "扫描域为空（一个文件/目录都没有）"
 	}

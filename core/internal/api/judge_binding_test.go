@@ -31,4 +31,3 @@ func TestArtifactBinding(t *testing.T) {
 		t.Fatalf("文件不存在不该绑定成功")
 	}
 }
-

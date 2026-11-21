@@ -67,4 +67,3 @@ func TestJudgeSwitchMatrix(t *testing.T) {
 		}
 	})
 }
-

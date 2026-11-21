@@ -26,4 +26,3 @@ func ArtifactBound(taskID, inputSHA, path, want string) bool {
 	got, err := ArtifactFingerprint(taskID, inputSHA, path)
 	return err == nil && got == want
 }
-

@@ -37,30 +37,33 @@ const configPriorityLine = "旗标 > ZERG_* 环境变量 > 项目 .env > ~/.zerg
 //
 // 不带 `--all` 时**一个字节的旧行都不动**（只多一行指路，且那行不以「  zerg 」开头 ⇒ 不动上面那条等式）。
 func helpText(all bool) string {
+	// isDanger —— 只读条目**不算危险动作**（2026-11-21 · 门69 S4c）：`dangerSpec` 里 `Scope=只读`
+	// 的命令（如 `task tree ls`）没有确认档、也不该印 `--dry-run · --yes`；它走普通命令面。
+	isDanger := func(c *command) bool { return c.danger != nil && c.danger.Level != dangerScopeReadOnly }
 	var b strings.Builder
 	b.WriteString(progName + " —— 虫族命令面（唯一入口）· 形态 zerg <对象> <动作> [参数] [旗标] · 深度 ≤ 3 层\n\n")
 	b.WriteString("用法:\n")
 	b.WriteString("  zerg <对象> <动作> [参数] [旗标]\n")
 	for _, c := range catalog() {
-		if c.danger == nil {
+		if !isDanger(c) {
 			fmt.Fprintf(&b, "  %s\n", c.usage)
 		}
 	}
 	b.WriteString("\n命令（本版已开放 · 名字逐字来自命令树）:\n")
 	w := 0
 	for _, c := range catalog() {
-		if c.danger == nil && utf8.RuneCountInString(c.usage) > w {
+		if !isDanger(c) && utf8.RuneCountInString(c.usage) > w {
 			w = utf8.RuneCountInString(c.usage)
 		}
 	}
 	for _, c := range catalog() {
-		if c.danger == nil {
+		if !isDanger(c) {
 			fmt.Fprintf(&b, "  %-*s  %s\n", w, c.usage, c.summary)
 		}
 	}
 	nDanger, nOpen := 0, 0
 	for _, c := range catalog() {
-		if c.danger != nil {
+		if isDanger(c) {
 			nDanger++
 			if c.opened {
 				nOpen++
@@ -76,12 +79,12 @@ func helpText(all bool) string {
 		// `--all`：把危险档**逐条**列全（用法行逐字来自命令树；行数与危险档条数**恒等** —— 少一行由判据件抓）。
 		dw := 0
 		for _, c := range catalog() {
-			if c.danger != nil && utf8.RuneCountInString(c.usage) > dw {
+			if isDanger(c) && utf8.RuneCountInString(c.usage) > dw {
 				dw = utf8.RuneCountInString(c.usage)
 			}
 		}
 		for _, c := range catalog() {
-			if c.danger != nil {
+			if isDanger(c) {
 				fmt.Fprintf(&b, "  %-*s  %s\n", dw, c.usage, c.summary)
 			}
 		}

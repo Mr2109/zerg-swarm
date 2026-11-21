@@ -108,7 +108,7 @@ func TestTreeMeta_FourFieldsAndParseableHeartbeat(t *testing.T) {
 	}
 	for _, key := range []string{"task_id", "branch", "state", "heartbeat", "scope_paths"} {
 		if _, present := raw[key]; !present {
-	t.Fatalf(".zerg-tree.json 缺字段 %q——实际键：%v", key, tmKeysOf(raw))
+			t.Fatalf(".zerg-tree.json 缺字段 %q——实际键：%v", key, tmKeysOf(raw))
 		}
 	}
 
@@ -187,4 +187,3 @@ func TestTreeMeta_EndToEndReady(t *testing.T) {
 	t.Logf("✅ 端到端 ready：wt=%s", wt)
 	_ = filepath.Dir
 }
-

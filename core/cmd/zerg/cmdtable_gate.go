@@ -173,7 +173,7 @@ func cmdtable_gate() []*command {
 			path:     []string{"gate", "check"},
 			kind:     "GateCheck",
 			summary:  "跑一条检查、单条检查：跑一件检查脚本（脚本名 ⇒ `scripts/gates/*.py|*.sh` 保守解析 · 逐字透传退码与输出；不在册 ⇒ 拒并给可用名；件自身崩 ⇒ 8 不给结论；写工具件强制危险档，缺 `--yes` ⇒ 2）",
-			usage:    "zerg gate check <判据名> [--list-selfcases] [--dry-run | --yes] [子件参数…]",
+			usage:    "zerg gate check <判据名> [--list-selfcases] [--paths <路径段>…] [--dry-run | --yes] [子件参数…]",
 			arity:    "any",
 			args:     []string{"判据名（＝ scripts/gates/ 下件名去扩展名 · 逐字相同；✗ 不模糊匹配）", "子件旗标逐字透传（例：affected-steps 的 `--explain <件> [--json]` ＝ 只读解释「件 → 步」命中依据）；子件帮助走 `-h`（`--help` 是本族帮助）"},
 			endpoint: "",

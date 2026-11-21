@@ -38,4 +38,3 @@ func TestJudgeReplayRealCases(t *testing.T) {
 		t.Fatalf("反例 4：无判决不得 done")
 	}
 }
-

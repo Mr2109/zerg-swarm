@@ -370,9 +370,12 @@ func helpDangerous() string {
 	b.WriteString("  非交互：无 TTY **零提示词**、缺确认一律 **fail-closed**（不执行）\n")
 	b.WriteString("  副作用面（新增展示栏 · 闭集六值）：`只读`（真跑零写）/ `仓内写`（主仓工作树内）/ `仓外写`（主仓之外 · 状态目录 / 仓外台账 / 仓外落点）/ `远端写`（别的机器或控制面 · `ssh` · `rsync`）/ `系统写`（本机进程 / 端口 / launchd / 在跑制品）/ `不确定`（取不到 ⇒ 报不确定，**✗ 不得默认只读**）；跨多面取**最重**一格\n\n")
 	b.WriteString("清单（命令 · 档 · `--confirm` 的目标是什么 · 副作用面 · 它会动什么 · 出处）：\n")
+	// ★ 只读命令不进危险面（2026-11-21 门69 S4c 判红）：`危险动作清单` 讲的是**写面**，
+	//   只读条目（`dangerScopeReadOnly`，如 `task tree ls`）列在这里会印出 `--dry-run · --yes`
+	//   这种与实现不符的旗标串（它零写、也没有确认档）⇒ 一律跳过。
 	w := 0
 	for _, c := range catalog() {
-		if c.danger == nil {
+		if c.danger == nil || c.danger.Level == dangerScopeReadOnly {
 			continue
 		}
 		if n := displayWidth("zerg " + strings.Join(c.path, " ")); n > w {
@@ -380,7 +383,7 @@ func helpDangerous() string {
 		}
 	}
 	for _, c := range catalog() {
-		if c.danger == nil {
+		if c.danger == nil || c.danger.Level == dangerScopeReadOnly {
 			continue
 		}
 		name := "zerg " + strings.Join(c.path, " ")
@@ -403,8 +406,8 @@ func helpDangerous() string {
 	// 收口那句**按命令树现算**（不再一律写「全部拒执」：有真实现的已开放 ⇒ 逐条标）。
 	open, closed := 0, 0
 	for _, c := range catalog() {
-		if c.danger == nil {
-			continue
+		if c.danger == nil || c.danger.Level == dangerScopeReadOnly {
+			continue // 与上面两处同口径：只读条目不进表 ⇒ 也不进计数
 		}
 		if c.opened {
 			open++
@@ -531,7 +534,7 @@ func agentActGuarded(inv *invocation, stdout, stderr io.Writer, action string) i
 	// 位置参数：<机器名> <模型>（两枚都不许缺 / 不许空 —— 缺就 fail-closed，不猜）。
 	if len(inv.args) < 2 || strings.TrimSpace(inv.args[0]) == "" || strings.TrimSpace(inv.args[1]) == "" {
 		inv.setErr("usage", "missing_target", "要两个位置参数：<机器名> <模型>")
-		fmt.Fprintf(stderr, "%s: `%s` 要两个位置参数：`<机器名> <模型>`（例：%s %s Mr2109 deepseek-v4-flash）⇒ 退码 2\n",
+		fmt.Fprintf(stderr, "%s: `%s` 要两个位置参数：`<机器名> <模型>`（例：%s %s <机器名> deepseek-v4-flash）⇒ 退码 2\n",
 			progName, act, progName, act)
 		return exitUsage
 	}
