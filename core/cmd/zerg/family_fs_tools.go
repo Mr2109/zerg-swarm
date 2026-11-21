@@ -2179,14 +2179,7 @@ func fsInspectVolume(abs string, st os.FileInfo, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 查不到该路径所在文件系统（%v）⇒ 退码 2\n", progName, err)
 		return exitUsage
 	}
-	var b []byte
-	for _, c := range s.Fstypename {
-		if c == 0 { // 定长数组尾部是 NUL，✗ 原样吐到输出里（实测会印成 apfs\0\0\0…）
-			break
-		}
-		b = append(b, byte(c))
-	}
-	fmt.Fprintf(stdout, "fs=%s\n", string(b))
+	fmt.Fprintf(stdout, "fs=%s\n", statfsTypeName(s))
 	fmt.Fprintf(stdout, "bsize=%d\n", s.Bsize)
 	fmt.Fprintf(stdout, "blocks=%d\n", s.Blocks)
 	fmt.Fprintf(stdout, "bfree=%d\n", s.Bfree)

@@ -75,6 +75,14 @@ func eggStoreRoot(inv *invocation, stderr io.Writer) (string, string, int) {
 	if p := strings.TrimSpace(inv.flagVal("--root")); p != "" {
 		return p, "--root", exitOK
 	}
+	// ★ 2026-11-21 Mr2109：卵库根必须可配到大容量盘 —— 根盘只有 272G，
+	//   一枚 95GB 的蛋就把分区的可用空间吃穿（实测 no space left on device，
+	//   且 `eggstore` 拒绝「根是符号链接」⇒ 软链不是解法，只能用真目录 + 显式根）。
+	//   优先级：--root > ZERG_EGG_ROOT > ~/.zerg/eggs（与子端 hatch_spec 的 EnvEggRoot 同一变量，
+	//   一个变量同时管 CLI 与子端，不再两处真源）。
+	if p := strings.TrimSpace(os.Getenv("ZERG_EGG_ROOT")); p != "" {
+		return p, "环境变量 ZERG_EGG_ROOT", exitOK
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
 		msg := "卵库根解析不出来（既没给 `--root`、也取不到 HOME）⇒ 不给结论（退码 8）"

@@ -2006,6 +2006,10 @@ func createWorktree(repoDir, branch string) (string, error) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("worktree add failed: %v\n%s", err, tail(string(out), 300))
 	}
+	// ★ 试点 F：树内补兄弟仓软链（path 依赖写的是仓根视角，树里算会指丢）
+	if n := linkSiblingPathDeps(repoDir, wtDir); n > 0 {
+		log.Printf("🔗 scheduler: 树 %s 已补 %d 条兄弟仓软链", filepath.Base(wtDir), n)
+	}
 	return wtDir, nil
 }
 
