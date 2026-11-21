@@ -1,6 +1,18 @@
 //! 对话视图（v2.5.7——借鉴 Hermes 桌面 UI——Mr2109完全借鉴）
 //! 结构: 左侧会话列表 + 右侧消息流 + 底部输入框——思考分离显示（C5 完善）
 
+// ── 字号 / 间距常量（2026-11-21 · 缺口「chat_view.rs 硬编码字号/间距收口」）────────────
+// 只收口**反复出现的同一批值**，值一字未改（纯可读性重构）：以后调版式改这里，不再全文件找魔法数。
+const FONT_GROUP: f32 = 10.0; // 队列分组标题
+const FONT_MONO: f32 = 12.0;  // 工具轨迹/代码等宽面
+const SPACE_XS: f32 = 2.0;
+const SPACE_S: f32 = 3.0;
+const SPACE_SM: f32 = 4.0;
+const SPACE_M: f32 = 6.0;
+const SPACE_L: f32 = 8.0;
+const SPACE_XL: f32 = 20.0; // 空态/大段留白
+const SPACE_XXL: f32 = 40.0;
+
 use crate::modules::icons::icon_text; // P3 图标（iconflow——替换 emoji）
 use eframe::egui;
 use serde_json::Value;
@@ -1332,7 +1344,7 @@ impl ChatView {
                     .id_salt("pointer_window")
                     .max_height(480.0)
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(&text).monospace().size(12.0));
+                        ui.label(egui::RichText::new(&text).monospace().size(FONT_MONO));
                     });
             });
             if !open {
@@ -1368,7 +1380,7 @@ impl ChatView {
                 }
             }
         }
-        ui.add_space(4.0);
+        ui.add_space(SPACE_SM);
         let avail = ui.available_size();
         let sidebar_w = self.sidebar_w.clamp(140.0, avail.x * 0.5);
         ui.horizontal(|ui| {
@@ -1498,8 +1510,8 @@ impl ChatView {
             if items.is_empty() {
                 return;
             }
-            ui.weak(egui::RichText::new(group).size(10.0));
-            ui.add_space(2.0);
+            ui.weak(egui::RichText::new(group).size(FONT_GROUP));
+            ui.add_space(SPACE_XS);
             for s in items {
                 let id = s.get("id").and_then(|i| i.as_str()).unwrap_or("");
                 let title = s
@@ -1523,7 +1535,7 @@ impl ChatView {
                     egui::vec2(ui.available_width(), row_h),
                     egui::Sense::click(),
                 );
-                ui.add_space(3.0); // 队列间间距（Mr2109 2026-08-31——每个队列有点间距）
+                ui.add_space(SPACE_S); // 队列间间距（Mr2109 2026-08-31——每个队列有点间距）
                 let left = row_rect.left() + 4.0;
                 // 选中/悬停背景
                 if is_active {
@@ -1724,7 +1736,7 @@ impl ChatView {
                     pinned_items.clone(),
                 );
                 if !pinned_items.is_empty() && !normal_items.is_empty() {
-                    ui.add_space(6.0);
+                    ui.add_space(SPACE_M);
                 }
                 render_group(
                     ui,
@@ -1775,7 +1787,7 @@ impl ChatView {
         }
         // ★ UI 会话分页（GAP-20261029-07 另一半）：本页取满 ⇒ 给「加载更多」
         if sessions.len() >= Self::SESSIONS_PAGE as usize && !self.sessions_loading {
-            ui.add_space(4.0);
+            ui.add_space(SPACE_SM);
             if ui.button(t!("chat.load_more")).clicked() {
                 self.load_more_sessions(sessions.len());
             }
@@ -1787,21 +1799,21 @@ impl ChatView {
     /// 渲染右侧消息区
     fn render_messages(&mut self, ui: &mut egui::Ui) {
         if self.active_session.is_none() {
-            ui.add_space(40.0);
+            ui.add_space(SPACE_XXL);
             ui.centered_and_justified(|ui| {
                 ui.weak(t!("chat.start_hint"));
             });
             return;
         }
         if self.messages_loading && self.messages.is_empty() {
-            ui.add_space(20.0);
+            ui.add_space(SPACE_XL);
             ui.spinner();
             ui.weak(t!("common.loading_dots"));
             return;
         }
         // M13(2026-09-10 审计): 会话详情加载失败 → 明示 + 重试入口（原来失败后永久空白无提示）
         if self.session_load_failed && self.messages.is_empty() {
-            ui.add_space(20.0);
+            ui.add_space(SPACE_XL);
             ui.weak(t!("chat.load_messages_failed"));
             if ui
                 .button(t!("chat.reload_icon", icon = icon_text("arrows-clockwise")))
@@ -1818,7 +1830,7 @@ impl ChatView {
         // 错误提示
         if let Some(err) = self.send_error.clone() {
             ui.colored_label(egui::Color32::from_rgb(220, 80, 80), format!("⚠️ {}", err));
-            ui.add_space(4.0);
+            ui.add_space(SPACE_SM);
         }
         // M19(2026-09-10 审计): 缓存上限（长会话/多轮——原无上限单调增长）
         if self.msg_md_cache.len() > 512 {
@@ -1900,16 +1912,16 @@ impl ChatView {
                     |ui: &mut egui::Ui, i: usize, action: &mut Option<MsgAction>| -> usize {
                         if let Some(show) = timeline.get(i) {
                             if *show {
-                                ui.add_space(8.0);
+                                ui.add_space(SPACE_L);
                                 let ts = msgs[i]
                                     .get("timestamp")
                                     .and_then(|t| t.as_f64())
                                     .unwrap_or(0.0);
                                 ui.weak(
                                     egui::RichText::new(format!("── {} ──", format_time(ts)))
-                                        .size(10.0),
+                                        .size(FONT_GROUP),
                                 );
-                                ui.add_space(4.0);
+                                ui.add_space(SPACE_SM);
                             }
                         }
                         // 压缩·16：压缩边界分隔条——命中摘要行就整行渲染为分隔条 + 可展开摘要，
@@ -1958,9 +1970,9 @@ impl ChatView {
                         ui.horizontal(|ui| {
                             ui.label(icon_text("compress"));
                             ui.spinner();
-                            ui.weak(egui::RichText::new(t!("chat.compacting")).size(12.0));
+                            ui.weak(egui::RichText::new(t!("chat.compacting")).size(FONT_MONO));
                         });
-                        ui.add_space(4.0);
+                        ui.add_space(SPACE_SM);
                     }
                     // P4-35 工具执行中状态（tool_start 事件——"🔧 bash 执行中…"——等待有反馈）
                     if let Some(tool) = self.stream_tool.clone() {
@@ -1974,10 +1986,10 @@ impl ChatView {
                                     tool = tool,
                                     secs = self.stream_tool_elapsed
                                 ))
-                                .size(12.0),
+                                .size(FONT_MONO),
                             );
                         });
-                        ui.add_space(4.0);
+                        ui.add_space(SPACE_SM);
                     }
                     ui.horizontal_wrapped(|ui| {
                         ui.label(icon_text("robot"));
@@ -2048,7 +2060,7 @@ impl ChatView {
                                             "chat.thinking_secs",
                                             secs = format!("{:.0}", wait)
                                         ))
-                                        .size(12.0),
+                                        .size(FONT_MONO),
                                     );
                                 } else if self.stream_content.is_empty() {
                                     ui.spinner();
@@ -2066,7 +2078,7 @@ impl ChatView {
                                 }
                             });
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(SPACE_M);
                 }
             });
         // C7 消息操作执行（复制/重试/派单）——ScrollArea 外（P4-29 拆借结束后——无 &mut self 冲突）
@@ -2129,7 +2141,7 @@ impl ChatView {
                             "chat.generated_chars",
                             n = partial.chars().count()
                         ))
-                        .size(10.0),
+                        .size(FONT_GROUP),
                     );
                 }
                 if ui
@@ -2185,7 +2197,7 @@ impl ChatView {
                     ))
                     .size(11.0),
                 );
-                ui.weak(egui::RichText::new(t!("chat.format_label")).size(10.0));
+                ui.weak(egui::RichText::new(t!("chat.format_label")).size(FONT_GROUP));
                 if ui
                     .small_button("B")
                     .on_hover_text(t!("chat.md_bold"))
@@ -2517,13 +2529,13 @@ impl ChatView {
         ui.horizontal(|ui| {
             ui.weak(
                 egui::RichText::new(t!("app.version_line", version = env!("CARGO_PKG_VERSION")))
-                    .size(10.0),
+                    .size(FONT_GROUP),
             );
             ui.weak(
-                egui::RichText::new(t!("chat.footer_sessions", n = self.sessions.len())).size(10.0),
+                egui::RichText::new(t!("chat.footer_sessions", n = self.sessions.len())).size(FONT_GROUP),
             );
             ui.weak(
-                egui::RichText::new(t!("chat.footer_messages", n = self.messages.len())).size(10.0),
+                egui::RichText::new(t!("chat.footer_messages", n = self.messages.len())).size(FONT_GROUP),
             );
             if self.streaming {
                 ui.colored_label(
@@ -2612,7 +2624,7 @@ impl ChatView {
                     *editing_content = content.to_string();
                 }
                 ui.horizontal(|ui| {
-                    ui.weak(egui::RichText::new(time_label).size(12.0).weak());
+                    ui.weak(egui::RichText::new(time_label).size(FONT_MONO).weak());
                     // P0 hover 操作栏（渐显——Hermes 借鉴——hover 才显示）
                     if edit_click.hovered() {
                         if ui
@@ -2666,7 +2678,7 @@ impl ChatView {
                         .corner_radius(6.0)
                         .inner_margin(egui::Margin::same(6))
                         .show(ui, |ui| {
-                            ui.weak(egui::RichText::new(&label).size(12.0));
+                            ui.weak(egui::RichText::new(&label).size(FONT_MONO));
                         })
                         .response
                         .interact(egui::Sense::click());
@@ -2706,7 +2718,7 @@ impl ChatView {
                             .corner_radius(6.0)
                             .inner_margin(egui::Margin::same(6))
                             .show(ui, |ui| {
-                                ui.weak(egui::RichText::new(&tlabel).size(12.0));
+                                ui.weak(egui::RichText::new(&tlabel).size(FONT_MONO));
                             })
                             .response
                             .interact(egui::Sense::click());
@@ -2736,7 +2748,7 @@ impl ChatView {
                     ui.label(icon_text("robot"));
                     // P2 表情反应徽章（Hermes message-reactions 借鉴——消息角）
                     if let Some(emoji) = reactions.get(&msg_id) {
-                        ui.weak(egui::RichText::new(format!("{} ", emoji)).size(12.0));
+                        ui.weak(egui::RichText::new(format!("{} ", emoji)).size(FONT_MONO));
                     }
                     let bubble = egui::Frame::new()
                         .fill(egui::Color32::TRANSPARENT)
@@ -2789,7 +2801,7 @@ impl ChatView {
                             Some(msg_id)
                         };
                     }
-                    ui.weak(egui::RichText::new(time_label).size(12.0).weak());
+                    ui.weak(egui::RichText::new(time_label).size(FONT_MONO).weak());
                     // P2 表情选择（reacting 状态）
                     if *reacting_id == Some(msg_id) {
                         for e in ["👍", "❤️", "🔥", "🎉", "😂"] {
@@ -2886,7 +2898,7 @@ impl ChatView {
             }
             _ => {}
         }
-        ui.add_space(6.0);
+        ui.add_space(SPACE_M);
         action
     }
 
@@ -2929,7 +2941,7 @@ impl ChatView {
             }
         }
         if open.contains(&row_id) {
-            ui.add_space(4.0);
+            ui.add_space(SPACE_SM);
             egui::Frame::new()
                 .fill(ui.visuals().faint_bg_color)
                 .stroke(egui::Stroke::new(
@@ -2945,12 +2957,12 @@ impl ChatView {
                         .max_height(260.0)
                         .show(ui, |ui| {
                             ui.add(
-                                egui::Label::new(egui::RichText::new(body).size(12.0))
+                                egui::Label::new(egui::RichText::new(body).size(FONT_MONO))
                                     .wrap_mode(egui::TextWrapMode::Wrap),
                             );
                         });
                 });
-            ui.add_space(6.0);
+            ui.add_space(SPACE_M);
         } else {
             ui.add_space(10.0);
         }
