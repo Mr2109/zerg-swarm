@@ -9,6 +9,56 @@ package main
 // 纪律：本文件只放**命令表条目**（path/kind/summary/usage/fields/run…），不放实现逻辑。
 func cmdtable_egg() []*command {
 	return []*command{
+		// ★ 2026-11-22（§32/§31.4/§38.3）：蛋仓同步面 —— 导出/导入 history 包（只读 + 合并，冲突拒合）。
+		// ★ 2026-11-22：蛋仓回收（T32 缺口）—— 缺省干跑，`--yes` 才真删。
+		{
+			path:     []string{"egg", "repo-gc"},
+			kind:     "EggRepoGC",
+			opened:   true,
+			danger:   &dangerSpec{dangerD2, "蛋仓", "删除没有任何 ref 引用的 blob（先干跑列清单，`--yes` 才真删）", "T32 · 2026-11-22", false, dangerScopeOutRepo},
+			summary:  "回收蛋仓里未被任何 ref 引用的 blob（缺省干跑 · `--yes` 才删）",
+			usage:    "zerg egg repo-gc [--yes] [--json <字段>]",
+			fields:   []string{"action", "removed", "bytes", "repo"},
+			endpoint: "本地蛋仓（$ZERG_EGG_REPO 或 ~/.zerg/egg-repo）",
+			run:      cmdEggRepoGC,
+		},
+		{
+			path:     []string{"egg", "repo-export"},
+			kind:     "EggRepoExport",
+			opened:   true,
+			summary:  "把蛋仓的元数据（refs/commits/snapshots）导成一个可搬移的包（只读 · 不含 blob）",
+			usage:    "zerg egg repo-export <目标包> [--json <字段>]",
+			arity:    "any",
+			args:     []string{"目标包路径（例：/data/sync/eggs.bundle）"},
+			fields:   []string{"action", "records", "dst", "repo"},
+			endpoint: "本地蛋仓（$ZERG_EGG_REPO 或 ~/.zerg/egg-repo）",
+			run:      cmdEggRepoExport,
+		},
+		{
+			path:     []string{"egg", "repo-import"},
+			kind:     "EggRepoImport",
+			opened:   true,
+			summary:  "把 history 包并进本仓（幂等 · ref 冲突即拒，不覆盖）",
+			usage:    "zerg egg repo-import <包> [--json <字段>]",
+			arity:    "any",
+			args:     []string{"包路径（例：/data/sync/eggs.bundle）"},
+			fields:   []string{"action", "records", "src", "repo"},
+			endpoint: "本地蛋仓（$ZERG_EGG_REPO 或 ~/.zerg/egg-repo）",
+			run:      cmdEggRepoImport,
+		},
+		// ★ 2026-11-22（设计稿 §25/§36.3）：蛋内技能书 → 助理可读形态（MCP `skills/list` 同形）。
+		{
+			path:     []string{"egg", "describe"},
+			kind:     "EggDescribe",
+			opened:   true,
+			summary:  "打印蛋内技能书（读者是 AI 助理 · 形状对齐 MCP skills/list · 只读不挂载不执行）",
+			usage:    "zerg egg describe <蛋件路径> [--json <字段>]",
+			arity:    "any",
+			args:     []string{"蛋件路径（例：/data/models/zerg-eggs/x.egg）"},
+			fields:   []string{"action", "egg", "uri", "name", "summary", "sha256", "size", "overlay", "no_skill_book"},
+			endpoint: "本地蛋件（只读段表 extra.skill · 不走主控）",
+			run:      cmdEggDescribe,
+		},
 		// ---- 批 D · T-47 虫卵 / 虫茧两族（I / J 族 · §3.4 · §7.1 P6 · N4 硬占位表）----
 		{
 			path:     []string{"egg", "ls"},
@@ -215,7 +265,7 @@ func cmdtable_egg() []*command {
 			// （命令面只转发不翻译，连退码也不改写）；`cocoon pack` / `cocoon xfer` 留作别名（两个版本后下线）。
 			path:        []string{"egg", "pack"},
 			summary:     "把一棵源目录打成单文件卵包（`*.egg` · 底层 = `zerg_egg.go` 真搬体 · 命令面只转发不翻译）",
-			usage:       "zerg egg pack <源目录> <输出.egg> [--align <n>] [--chunk-size <n>] [--engine-dir <目录>] [--libs-dir <目录>] [--self-test]",
+			usage:       "zerg egg pack <源目录> <输出.egg> [--align <n>] [--chunk-size <n>] [--engine-dir <目录>] [--libs-dir <目录>] [--self-test] [--from-egg <旧蛋>]",
 			arity:       "any",
 			args:        []string{"源目录", "输出 .egg 件（旗标逐字来自真搬体 · 原样透传）"},
 			endpoint:    "",

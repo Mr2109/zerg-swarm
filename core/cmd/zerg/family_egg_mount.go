@@ -83,6 +83,17 @@ func zegMountLedgerWrite(recs []zegMountRecord) error {
 
 // zegV3ReadHeader —— 读 v3 蛋头，返回 fsoffset 与 payload 大小；非 v3 ⇒ 具名拒。
 func zegV3ReadHeader(eggPath string) (fsOff int64, payloadSize int64, err error) {
+	// ★ 2026-11-22（容器归一）：先按**新布局**（layout=3，v2 双槽头 + 尾段表）读；
+	// 槽 CRC 覆盖 image_off/len ⇒ 偏移可信。老式「32B 前缀 + 前部 JSON」蛋按回退路径读。
+	if off, ln, layout, ierr := zegEggImageInfo(eggPath); ierr == nil {
+		if layout == zegV3LayoutVer {
+			if off <= 0 || off%4096 != 0 {
+				return 0, 0, fmt.Errorf("镜像段偏移 %d 不是 4 KiB 对齐 ⇒ 拒挂", off)
+			}
+			return off, ln, nil
+		}
+	}
+	// —— 回退：老式 v3 前缀（兼容既有盘上的蛋）——
 	f, err := os.Open(eggPath)
 	if err != nil {
 		return 0, 0, fmt.Errorf("打不开蛋件 %s: %w", eggPath, err)

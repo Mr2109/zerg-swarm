@@ -111,6 +111,19 @@ type EggSegment struct {
 	Mode       uint32 `json:"mode"`
 	MediaType  string `json:"mediaType,omitempty"`
 	LinkTarget string `json:"linkTarget,omitempty"`
+	// ★ 2026-11-22（对拍绿）：写端自 egg-v3-entry-keys 起多了可加面键，
+	// 读端不认就会「A/B 键集不一致」⇒ 这里补齐（omitempty：空值不落键，老蛋字节不变）。
+	Role    string      `json:"role,omitempty"`
+	Bundled bool        `json:"bundled,omitempty"`
+	Sources []EggSource `json:"sources,omitempty"`
+}
+
+// EggSource —— 段的来源声明（与写端 zegSourceJSON 同形）。
+type EggSource struct {
+	URL      string `json:"url"`
+	SHA256   string `json:"sha256,omitempty"`
+	Origin   string `json:"origin,omitempty"`
+	Revision string `json:"revision,omitempty"`
 }
 
 // IsSymlink —— 该段是不是符号链接（`linkTarget` 非空即链 · 语义等价 tar 的 `TypeSymlink='2'`）。
@@ -145,6 +158,10 @@ type eggSlot struct {
 	Align    int64
 	UUID     [16]byte
 	TableSHA [32]byte
+	// ImageOff / ImageLen —— layout=3（v3 EROFS 镜像蛋）的镜像段偏移/长度；
+	// layout=2 恒 0。对拍要求与写端字段名集一致。
+	ImageOff int64
+	ImageLen int64
 	Slot     int
 }
 

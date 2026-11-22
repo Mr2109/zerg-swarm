@@ -54,6 +54,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -62,6 +63,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/eggrepo"
 	"unicode/utf8"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/modelreg"
@@ -1105,7 +1108,16 @@ const (
 	zegV2OffUUID     = 48
 	zegV2OffTableSHA = 64
 	zegV2OffCRC      = 96
-	zegV2CRCSpan     = 96
+	// ★ 2026-11-22：layout=3（v3 蛋）头槽扩展面 —— 镜像段偏移/长度**纳入 CRC 覆盖**，
+	// 不做"槽外无校验"的捷径（Mr2109：怕破坏判据就升级判据）。
+	zegV3LayoutVer   = 3
+	zegV3OffImageOff = 96
+	zegV3OffImageLen = 104
+	// ★ 2026-11-22（T08 实测暴露的完整性洞）：CRC 只覆盖前 112 字节时，槽内**填充区可被篡改**
+	// 而 verify 仍绿（实测改 offset 3000 通过）。⇒ v3 槽的 CRC 挪到槽末、覆盖整槽（除 CRC 自身）。
+	zegV3OffCRC  = zegV2SlotBytes - 4 // 4092
+	zegV3CRCSpan = zegV2SlotBytes - 4 // 覆盖 0..4092（含 image_off/image_len 与全部填充）
+	zegV2CRCSpan = 96
 	// zegV2FCNTLFullFsync —— Darwin 的 `F_FULLFSYNC`（`fsync` 在 macOS 上不保证落盘）。
 	// ★ 只在 `runtime.GOOS == "darwin"` 那一支用（Linux 无此常量 ⇒ ✗ 不写 `syscall.F_FULLFSYNC`）。
 	zegV2FCNTLFullFsync = 51
@@ -1120,6 +1132,10 @@ type zegV2Slot struct {
 	Align    int64
 	UUID     [16]byte
 	TableSHA [32]byte
+	// ImageOff/ImageLen —— layout=3 才有意义：EROFS 镜像段在蛋文件内的偏移与长度
+	// （即 `fsoffset` 的真源）。layout=2 时恒 0。
+	ImageOff int64
+	ImageLen int64
 	Slot     int
 }
 
@@ -1142,16 +1158,52 @@ func zegV2SlotEncode(s zegV2Slot) []byte {
 	return b
 }
 
+// zegV3SlotEncode —— 把槽编成 4096B 的 **layout=3**（v3 蛋）：在 v2 字段之后追加
+// `image_off / image_len`，并把 CRC 后移到 112 字节处、覆盖 0..112。
+//
+// 为什么必须升级而不是塞进 v2 的空白区：v2 的 CRC 只覆盖 0..96，塞在 96 之后不受校验 ⇒
+// 一个可被静默篡改的 fsoffset（挂错偏移 = 挂错文件系统）。宁可升版本，不留无校验区。
+func zegV3SlotEncode(s zegV2Slot) []byte {
+	b := make([]byte, zegV2SlotBytes)
+	copy(b[zegV2OffMagic:], zegMagic)
+	binary.LittleEndian.PutUint32(b[zegV2OffLayout:], uint32(zegV3LayoutVer))
+	binary.LittleEndian.PutUint64(b[zegV2OffGen:], uint64(s.Gen))
+	binary.LittleEndian.PutUint64(b[zegV2OffFileLen:], uint64(s.FileLen))
+	binary.LittleEndian.PutUint64(b[zegV2OffTableOff:], uint64(s.TableOff))
+	binary.LittleEndian.PutUint64(b[zegV2OffTableLen:], uint64(s.TableLen))
+	binary.LittleEndian.PutUint64(b[zegV2OffAlign:], uint64(s.Align))
+	copy(b[zegV2OffUUID:zegV2OffUUID+16], s.UUID[:])
+	copy(b[zegV2OffTableSHA:zegV2OffTableSHA+32], s.TableSHA[:])
+	binary.LittleEndian.PutUint64(b[zegV3OffImageOff:], uint64(s.ImageOff))
+	binary.LittleEndian.PutUint64(b[zegV3OffImageLen:], uint64(s.ImageLen))
+	binary.LittleEndian.PutUint32(b[zegV3OffCRC:], zegV2CRC32C(b[:zegV3CRCSpan]))
+	return b
+}
+
 // zegV2SlotDecode —— 解一个槽；magic / 布局主号 / crc 任一不符 ⇒ `(槽, false)`（**坏槽不参与择优**）。
 func zegV2SlotDecode(b []byte, slot int) (zegV2Slot, bool) {
 	var s zegV2Slot
 	if len(b) < zegV2SlotBytes || string(b[zegV2OffMagic:zegV2OffMagic+4]) != zegMagic {
 		return s, false
 	}
-	if binary.LittleEndian.Uint32(b[zegV2OffLayout:]) != uint32(zegV2LayoutVer) {
-		return s, false
-	}
-	if zegV2CRC32C(b[:zegV2CRCSpan]) != binary.LittleEndian.Uint32(b[zegV2OffCRC:]) {
+	layout := binary.LittleEndian.Uint32(b[zegV2OffLayout:])
+	switch layout {
+	case uint32(zegV2LayoutVer):
+		if zegV2CRC32C(b[:zegV2CRCSpan]) != binary.LittleEndian.Uint32(b[zegV2OffCRC:]) {
+			return s, false
+		}
+	case uint32(zegV3LayoutVer):
+		// layout=3：CRC 在槽末、覆盖整槽（判据升级）。
+		// ★ 兼容：早期 layout=3 蛋把 CRC 放在 112、只覆盖前 112 字节（T08 之前的形态）——
+		// 两种位置都认，否则老蛋直接读不出（实测 t5test.egg：v2_header_no_valid_slot）。
+		okNew := zegV2CRC32C(b[:zegV3CRCSpan]) == binary.LittleEndian.Uint32(b[zegV3OffCRC:])
+		okOld := zegV2CRC32C(b[:112]) == binary.LittleEndian.Uint32(b[112:])
+		if !okNew && !okOld {
+			return s, false
+		}
+		s.ImageOff = int64(binary.LittleEndian.Uint64(b[zegV3OffImageOff:]))
+		s.ImageLen = int64(binary.LittleEndian.Uint64(b[zegV3OffImageLen:]))
+	default:
 		return s, false
 	}
 	s.Gen = int64(binary.LittleEndian.Uint64(b[zegV2OffGen:]))
@@ -1326,8 +1378,8 @@ func zegV2ParseIndex(f *os.File) (*zegIndex, error) {
 		return nil, zegTierRefuse("D1", fmt.Sprintf("段表里的 magic=%q", raw.Magic),
 			hex.EncodeToString([]byte(raw.Magic)))
 	}
-	if raw.Version != zegV2LayoutVer {
-		return nil, fmt.Errorf("段表里的 version=%d ≠ %d（头与表不一致）", raw.Version, zegV2LayoutVer)
+	if raw.Version != zegV2LayoutVer && raw.Version != zegV3LayoutVer {
+		return nil, fmt.Errorf("段表里的 version=%d 既非 %d 也非 %d（头与表不一致）", raw.Version, zegV2LayoutVer, zegV3LayoutVer)
 	}
 	if raw.Align != slot.Align {
 		return nil, zegTierRefuse("D4", fmt.Sprintf("段表 align=%d ≠ 头槽 align=%d（同一条卵里两处 align 必须一致）", raw.Align, slot.Align))
@@ -1706,8 +1758,8 @@ func zegV2UpgradeEngine(egg, src, now string) (*zegV2UpgradeReport, error) {
 	if string(head[0:4]) != zegMagic {
 		return nil, zegTierRefuse("D1", "升引擎入口实读前 4B", hex.EncodeToString(head[0:4]))
 	}
-	if ver := binary.LittleEndian.Uint32(head[4:8]); ver != zegV2LayoutVer {
-		return nil, fmt.Errorf("升引擎只吃 v2 卵（本件 version=%d）—— v1 请先整件重打成 v2（✗ 按旧偏移原地改）", ver)
+	if ver := binary.LittleEndian.Uint32(head[4:8]); ver != zegV2LayoutVer && ver != zegV3LayoutVer {
+		return nil, fmt.Errorf("升引擎只吃 v2/v3 卵（本件 version=%d）—— v1 请先整件重打成 v2（✗ 按旧偏移原地改）", ver)
 	}
 	slot, err := zegV2PickSlot(f)
 	if err != nil {
@@ -2099,7 +2151,8 @@ func zegParseIndex(path string) (*zegIndex, error) {
 	switch ver {
 	case zegFormatVerV1:
 		return zegParseIndexV1(f, hdr)
-	case zegV2LayoutVer:
+	case zegV2LayoutVer, zegV3LayoutVer:
+		// layout=3 与 layout=2 段表结构相同，差别只在头槽扩展面（image_off/len）与 CRC 跨度。
 		return zegV2ParseIndex(f)
 	}
 	return nil, fmt.Errorf("格式版本不支持：%d", ver)
@@ -2392,7 +2445,7 @@ func zegCmdInfo(stdout io.Writer, path string) int {
 	// ★ 卵1④：签名槽位（改前无此行 · 改后恒打一行 · 未签名逐字印「未签名」）。
 	fmt.Fprintf(stdout, "  %s\n", eggSigSlotLine(path))
 	// ★ v2 面（设计稿 Q3）：版本/代际/卵唯一号/尾表落点/引擎段是否在尾 —— 逐条能读出才算数。
-	if idx.Layout == zegV2LayoutVer {
+	if idx.Layout == zegV2LayoutVer || idx.Layout == zegV3LayoutVer {
 		last := ""
 		if n := len(idx.Entries); n > 0 {
 			last = idx.Entries[n-1].Path
@@ -2401,7 +2454,11 @@ func zegCmdInfo(stdout io.Writer, path string) int {
 		if zegV2EngineAtTail(idx.Entries) {
 			atTail = "是"
 		}
-		fmt.Fprintf(stdout, "  ★ 布局=v2（段表化）  gen=%d  uuid=%s\n", idx.Gen, idx.UUID)
+		layoutName := "v2（段表化）"
+		if idx.Layout == zegV3LayoutVer {
+			layoutName = "v3（EROFS 镜像段）"
+		}
+		fmt.Fprintf(stdout, "  ★ 布局=%s  gen=%d  uuid=%s\n", layoutName, idx.Gen, idx.UUID)
 		fmt.Fprintf(stdout, "  段表=%d..%d（%d B · file_len=%d · 64 KiB 对齐落点）  table_sha256=%s\n",
 			idx.TableOff, idx.TableOff+idx.TableLen, idx.TableLen, idx.FileLen, zegShortSHA(idx.TableSHA))
 		fmt.Fprintf(stdout, "  引擎段在尾=%s（末段=%s）\n", atTail, last)
@@ -3078,7 +3135,7 @@ func zegV2SelfTest(stdout, stderr io.Writer) int {
 	if err != nil {
 		return zegSelfFail(stderr, fmt.Errorf("态① v2 卵读不回：%v", err))
 	}
-	if idx.Layout != zegV2LayoutVer || idx.Version != zegV2LayoutVer {
+	if (idx.Layout != zegV2LayoutVer && idx.Layout != zegV3LayoutVer) || (idx.Version != zegV2LayoutVer && idx.Version != zegV3LayoutVer) {
 		return zegSelfFail(stderr, fmt.Errorf("态① 读回的布局/主号=%d/%d（要 2/2）", idx.Layout, idx.Version))
 	}
 	if idx.Gen != 1 || slot.Gen != 1 || len(idx.UUID) != 32 {
@@ -3266,7 +3323,10 @@ func zegSelfFail(stderr io.Writer, err error) int {
 // ---- 命令行解析（复刻 argparse 的**常见面**）------------------------------------------------
 
 type zegArgs struct {
-	cmd         string
+	cmd string
+	// fromEgg —— G7 迁移：把**旧蛋挂成源**再重打（`--from-egg <旧.egg>`）。
+	// 迁移=重打包，不原地改格式（§38.4）。
+	fromEgg     string
 	a           string
 	b           string
 	align       int
@@ -3295,7 +3355,7 @@ type zegArgs struct {
 	format string
 }
 
-var zegOpts = []string{"--align", "--engine-dir", "--libs-dir", "--rebuild-into", "--self-test", "--format", "--chunk-size", "--help", "--now", "--workers", "--update"}
+var zegOpts = []string{"--align", "--engine-dir", "--libs-dir", "--rebuild-into", "--self-test", "--format", "--chunk-size", "--help", "--now", "--workers", "--update", "--from-egg"}
 
 // zegResolveOpt —— 精确命中优先；否则唯一前缀；多命中 ⇒ 歧义串；零命中 ⇒ ""。
 func zegResolveOpt(name string) (string, string) {
@@ -3367,6 +3427,12 @@ func zegParseArgv(argv []string) (*zegArgs, string) {
 				a.selfTest = true
 			case "--update":
 				a.update = true
+			case "--from-egg":
+				v, ok := take()
+				if !ok {
+					return nil, fmt.Sprintf("argument %s: expected one argument", name)
+				}
+				a.fromEgg = v
 			case "--align":
 				v, ok := take()
 				if !ok {
@@ -3561,12 +3627,28 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 			if !a.alignSet {
 				v3Align = zegV3MinAlign
 			}
-			msg, verr := zegPackV3(a.a, a.b, v3Align, a.nowVal)
+			src := a.a
+			if a.fromEgg != "" {
+				mnt, merr := zegMountOldEgg(a.fromEgg)
+				if merr != nil {
+					fmt.Fprintf(stderr, "%s: 迁移前置失败（挂旧蛋）：%v\n", zegProg, merr)
+					return exitFail
+				}
+				defer zegUmountOldEgg(mnt)
+				src = mnt
+				fmt.Fprintf(stdout, "  迁移源：%s（由 %s 挂出）\n", mnt, a.fromEgg)
+			}
+			msg, verr := zegPackV3(src, a.b, v3Align, a.nowVal)
 			if verr != nil {
 				fmt.Fprintf(stderr, "%s: %v\n", zegProg, verr)
 				return exitFail
 			}
 			fmt.Fprintln(stdout, msg)
+			// ★ G5 地基：打包成功后记进蛋仓（内容寻址 + 提交 + CAS 推进 main）。
+			// 失败**不算打包失败**（蛋已落盘），只告警 —— 仓是可重建的索引。
+			if repoErr := zegRepoRecord(a.b); repoErr != nil {
+				fmt.Fprintf(stderr, "%s: 蛋仓记账失败（蛋已生成，可稍后重记）：%v\n", zegProg, repoErr)
+			}
 			return exitOK
 		}
 		entries, slot, err := zegPackV2Tree(a.a, a.b, a.align, a.nowVal, a.engineDirs, a.libDirs)
@@ -3682,4 +3764,131 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 	}
 	fmt.Fprint(stdout, zegHelpText)
 	return zegExitToolUsage
+}
+
+// zegEggImageInfo —— 取「镜像段」信息（v3 layout=3）：fsoffset / 镜像长度 / 主号。
+//
+// 单一真源 = 头槽里的 `image_off/image_len`（受 CRC 覆盖），✗ 不再从 32B 前缀读偏移。
+// 调用方（CLI mount / 助手 / 子端）都应走这一处，避免三份读头口径漂移。
+func zegEggImageInfo(path string) (fsOff, imgLen int64, layout uint32, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer f.Close()
+	head := make([]byte, 8)
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return 0, 0, 0, fmt.Errorf("卵太短，读不满 8 字节头：%w", err)
+	}
+	if string(head[0:4]) != zegMagic {
+		return 0, 0, 0, fmt.Errorf("不是 zerg 卵（magic=%q）", head[0:4])
+	}
+	layout = binary.LittleEndian.Uint32(head[4:8])
+	if layout != zegV3LayoutVer {
+		return 0, 0, layout, fmt.Errorf("本件主号=%d，无镜像段（仅 layout=%d 有）", layout, zegV3LayoutVer)
+	}
+	slot, err := zegV2PickSlot(f)
+	if err != nil {
+		return 0, 0, layout, err
+	}
+	if slot.ImageLen <= 0 || slot.ImageOff <= 0 {
+		return 0, 0, layout, fmt.Errorf("头槽缺镜像段（image_off=%d image_len=%d）", slot.ImageOff, slot.ImageLen)
+	}
+	return slot.ImageOff, slot.ImageLen, layout, nil
+}
+
+// zegMarshalIndexVerExtra —— 段表序列化 + 顶层 `extra` 面（v3 技能书等）。
+//
+// 做法：先按既有写端出字节，再解成 map 补 `extra` 后重新序列化 —— 这样**不复制**段表结构，
+// 新增字段永远不会与主写端漂移（写端一改，这里自动跟）。
+func zegMarshalIndexVerExtra(entries []*zegEntry, align int, now string, ver int, ctxMax int, extra map[string]any) ([]byte, error) {
+	base, err := zegMarshalIndexVer(entries, align, now, ver, ctxMax)
+	if err != nil || len(extra) == 0 {
+		return base, err
+	}
+	var m map[string]any
+	if err := json.Unmarshal(base, &m); err != nil {
+		return nil, fmt.Errorf("段表回解失败（extra 面）: %w", err)
+	}
+	m["extra"] = extra
+	return json.Marshal(m)
+}
+
+// zegMountOldEgg —— 把旧蛋挂成目录当迁移源（只读、directio）。
+func zegMountOldEgg(egg string) (string, error) {
+	// ★ 助手只允许 `~/.zerg/mnt` 下的挂载点（白名单根）⇒ 临时目录必须建在里面（实测 /tmp 被拒）。
+	root := strings.TrimSpace(os.Getenv("ZERG_EGG_MNT_ROOT"))
+	if root == "" {
+		home, herr := os.UserHomeDir()
+		if herr != nil || home == "" {
+			return "", fmt.Errorf("算不出挂载根（无 HOME）")
+		}
+		root = filepath.Join(home, ".zerg", "mnt")
+	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	mnt, err := os.MkdirTemp(root, "zerg-mig-")
+	if err != nil {
+		return "", err
+	}
+	out, err := exec.Command(zegEgrmountHelper(), "mount", egg, mnt, "directio").CombinedOutput()
+	if err != nil {
+		os.RemoveAll(mnt)
+		return "", fmt.Errorf("%v（输出：%s）", err, strings.TrimSpace(string(out)))
+	}
+	return mnt, nil
+}
+
+// zegUmountOldEgg —— 卸下迁移源；失败只告警（源目录残留不影响成品蛋）。
+func zegUmountOldEgg(mnt string) {
+	if mnt == "" {
+		return
+	}
+	if out, err := exec.Command(zegEgrmountHelper(), "unmount", mnt).CombinedOutput(); err != nil { // 助手动词是 unmount（不是 umount）
+		fmt.Fprintf(os.Stderr, "%s: 卸迁移源失败（%v）：%s\n", zegProg, err, strings.TrimSpace(string(out)))
+	}
+	os.RemoveAll(mnt)
+}
+
+// zegRepoRecord —— 把刚打好的蛋记进蛋仓：blob（内容寻址）→ 提交 → CAS 推进 `main`。
+//
+// 仓根：`$ZERG_EGG_REPO`，缺省 `~/.zerg/egg-repo`。CAS 冲突时**不覆盖**（返回 ErrRefConflict），
+// 由上层决定重试或拒合（§38.3）。
+func zegRepoRecord(eggPath string) error {
+	root := strings.TrimSpace(os.Getenv("ZERG_EGG_REPO"))
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return fmt.Errorf("算不出蛋仓根（无 HOME）")
+		}
+		root = filepath.Join(home, ".zerg", "egg-repo")
+	}
+	repo, err := eggrepo.Open(root)
+	if err != nil {
+		return err
+	}
+	sum, size, err := repo.PutFile(eggPath)
+	if err != nil {
+		return err
+	}
+	refs, _ := repo.Refs()
+	parent := refs["main"]
+	// 幂等：main 指向的树里已有同一 blob ⇒ 不产新提交（同内容重复打包不该让提交数增长）。
+	if parent != "" {
+		if keep, ok := repo.TreeOf(parent); ok && keep["egg"] == sum {
+			return nil
+		}
+	}
+	// ★ 消息只由**内容摘要**决定（不带文件名）：同内容重复打包 ⇒ 同一提交，
+	// 蛋仓才可复算（§26）。目标文件名属构建产物细节，不该影响提交身份。
+	commit, err := repo.Commit(parent, "zerg-egg", fmt.Sprintf("pack blob %s (%d bytes)", sum[:12], size),
+		map[string]string{"egg": sum})
+	if err != nil {
+		return err
+	}
+	if err := repo.SetRefCAS("main", parent, commit); err != nil {
+		return fmt.Errorf("提交 %s 已写入，但 ref 推进被拒：%w", commit[:8], err)
+	}
+	return nil
 }

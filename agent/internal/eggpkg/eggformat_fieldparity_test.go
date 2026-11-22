@@ -726,8 +726,10 @@ func TestEggFieldParityNeg_BHeaderFieldOnly(t *testing.T) {
 func TestEggFieldParityNeg_BEntryKeyOnly(t *testing.T) {
 	root := eggSynthRepo(t, "nc-seg", map[string][][2]string{
 		"core/cmd/zerg/zerg_egg.go": {
-			{"\tLinkTarget string `json:\"linkTarget,omitempty\"`\n}\n\ntype zegIndexJSON struct {",
-				"\tLinkTarget string `json:\"linkTarget,omitempty\"`\n\tXattr      string `json:\"xattr,omitempty\"`\n}\n\ntype zegIndexJSON struct {"},
+			// ★ 2026-11-22：锚随写端结构升级（egg-v3-entry-keys 之后末字段是 sources，
+			// 其后紧跟 zegSourceJSON 注释，不再是 zegIndexJSON）。锚失效 ⇒ 负控静默失效，必须跟着改。
+			{"\tSources []zegSourceJSON `json:\"sources,omitempty\"`\n}\n\n// zegSourceJSON",
+				"\tSources []zegSourceJSON `json:\"sources,omitempty\"`\n\tXattr      string `json:\"xattr,omitempty\"`\n}\n\n// zegSourceJSON"},
 		},
 	})
 	red := eggRedCells(t, root)

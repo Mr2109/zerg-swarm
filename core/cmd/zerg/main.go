@@ -2360,6 +2360,8 @@ func valueFlagName(a string) string {
 		// 且门73 面④ 会把「只被实现件读、未登记」的新旗标判红（棘轮新增即红）。
 		// GAP-20261103-01：`patch build` 的四个取值旗标（未登记 ⇒ 退 2「未知旗标」）。
 		"--format", "--file", "--anchor-file", "--new-file", "--out", "--anchor-text", "--new-text",
+		// ★ 2026-11-22：`egg pack --from-egg <旧蛋>`（G7 迁移）—— 未登记 ⇒ 真给就退 2「未知旗标」。
+		"--from-egg",
 		"--where", "--offset", "--max-lines",
 		// flow 族（T5）：追加的输入件与追加缘由。
 		"--step-file", "--note", "--neg-file", "--neg-find", "--neg-replace":

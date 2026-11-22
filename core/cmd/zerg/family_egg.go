@@ -56,7 +56,7 @@ import (
 )
 
 // eggActions —— 卵库面五动作的闭集（用法错的报面与帮助共用这一份 ⇒ ✗ 不在第二处再判一次）。
-var eggActions = []string{"info", "verify", "gc", "expand", "release", "refresh-roster"}
+var eggActions = []string{"describe", "repo-export", "repo-import", "repo-gc", "info", "verify", "gc", "expand", "release", "refresh-roster"}
 
 // eggUsageErr —— 用法错的统一报面（K14：指出哪里错 ＋ 下一步；✗ 不在五处各写一遍）。
 func eggUsageErr(inv *invocation, stderr io.Writer, why string) {

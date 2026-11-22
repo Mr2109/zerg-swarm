@@ -318,6 +318,7 @@ func (m *Manager) hatchStartLocked(modelName string, entry *registry.ModelEntry,
 		return errResponse(500, "failed to start backend", err.Error()), nil
 	}
 	sp.Unit = unit
+	sp.eggMounted = spec.EggMountMode // v3 直挂：收卵时要卸挂载
 	log.Printf("[backend] 孵化单元已建: model=%s unit=%s port=%d 权重=%s 引擎=%s 工作目录=%s（空间内）可写绑定=%v",
 		modelName, unit, port, spec.WeightPath, spec.EnginePathInSpace, spec.WorkDir, spec.ExtraRWBinds)
 

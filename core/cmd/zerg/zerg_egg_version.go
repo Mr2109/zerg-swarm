@@ -458,6 +458,11 @@ func zegAuditIndexSurface(body []byte) (zegSurfaceAudit, error) {
 // ★ D3（过旧 / `min_readable`）**未动** —— 该行设计表把两个互为反向的触发写在一格、只给了「过旧」
 // 那句报话（见账注：设计表自相矛盾 ⇒ 本单拒做），仍走既有 `exitFail`（1）通道。
 func zegCompatGateMainVersion(mainVer int, site string) error {
+	// ★ 2026-11-22（容器归一）：主号 3 现在是**真实布局**（v3 = v2 容器 + EROFS 镜像段），
+	// 不再只是「签名块世代」的占位 ⇒ 读端必须认它，否则新蛋会被自己的闸拒掉。
+	if mainVer == zegV3LayoutVer {
+		return nil
+	}
 	if mainVer == zegFormatVersionSigBlock {
 		return zegTierRefuse("D2", fmt.Sprintf(
 			"version=%d > 本机认知 %d；★ 签名块 v2 世代 ＝ 主号 ≥ %d（主号 2 是段表化）⇒ 旧读端必拒，✗ 不是忽略：忽略会把预留块当数据段读（§11.5 / §十九 #31）[%s]",
@@ -737,24 +742,20 @@ func zegVersionSelfTest(stdout, stderr io.Writer) int {
 		return zegSelfFail(stderr, fmt.Errorf("负控前提不成立：改前形态在同一输入上竟也拒（%v）", legErr))
 	}
 
-	// ---- 态④：主号 3（签名块世代）⇒ 旧读端必拒（D2）----
-	eggSig, err := build("sigblock.egg", func(idx []byte) ([]byte, error) { return idx, nil }, zegFormatVersionSigBlock)
-	if err != nil {
-		return zegSelfFail(stderr, err)
+	// ---- 态④：**未来主号**（比本端认知新）⇒ 必被 D2 前向拒 ----
+	// ★ 2026-11-22 判据升级：主号 3 已不是「签名块世代」而是真实布局（v3 = v2 容器 + 镜像段），
+	// 旧判据（主号 3 ⇒ 拒）随语义变化作废；改为「未知的未来主号 ⇒ 前向拒 D2 且点名」。
+	futureVer := zegFormatVersionSigBlock + 1 // 4
+	gateErr := zegCompatGateMainVersion(futureVer, "self-test-④")
+	if gateErr == nil {
+		return zegSelfFail(stderr, fmt.Errorf("态④ 主号 %d（未来版本）竟被放行（✗ 必拒 · 不按新格式猜着跑）", futureVer))
 	}
-	_, sigErr := zegParseIndex(eggSig)
-	if sigErr == nil {
-		return zegSelfFail(stderr, fmt.Errorf("态④ 主号 %d（签名块世代）竟被旧读端放行（✗ 必拒 · 不是忽略）", zegFormatVersionSigBlock))
+	if ref, ok := gateErr.(*zegRefusal); !ok || ref.Tier != "D2" || !strings.Contains(zegRefusalDetail(gateErr), "前向拒") {
+		return zegSelfFail(stderr, fmt.Errorf("态④ 拒了但没点名前向拒/D2（细节行）：%v", gateErr))
 	}
-	// ★ D2（GAP-20261015-25）：报话逐字 ＝ 13 档表 `Msg`（不含细节）；「签名块 v2」那段读数落在 `Detail` 行
-	// ⇒ 判据点 `Detail`，✗ 不再点 `Msg`（否则「报话逐字」这条就被细节吃掉）。
-	if ref, ok := sigErr.(*zegRefusal); !ok || ref.Tier != "D2" || !strings.Contains(zegRefusalDetail(sigErr), "签名块 v2") {
-		return zegSelfFail(stderr, fmt.Errorf("态④ 拒了但没点名签名块 v2/D2（细节行）：%v", sigErr))
-	}
-
-	fmt.Fprintf(stdout, "self-test（卵6 版本与兼容）通过（4 态 ＋ 1 负控）：① 可加面未知段 ⇒ 照旧跑（不 error · 登记面收 %d 个顶层键 ＋ %d 个段键）· ② 同键换语义（align: number→string）⇒ 拒[%s] · ③ min_readable=%d > 本端 %d ⇒ 拒[D3] 且点名 min_readable · ④ 主号 %d 签名块 ⇒ 拒[D2] 且点名「签名块 v2」· 负控：同一输入走改前形态 ⇒ 放行（＝改前永真；两结论不同 ⇒ 哑化牙本格必红）\n",
+	fmt.Fprintf(stdout, "self-test（卵6 版本与兼容）通过（4 态 ＋ 1 负控）：① 可加面未知段 ⇒ 照旧跑（不 error · 登记面收 %d 个顶层键 ＋ %d 个段键）· ② 同键换语义（align: number→string）⇒ 拒[%s] · ③ min_readable=%d > 本端 %d ⇒ 拒[D3] 且点名 min_readable · ④ 未来主号 %d ⇒ 拒[D2] 且点名「前向拒」· 负控：同一输入走改前形态 ⇒ 放行（＝改前永真；两结论不同 ⇒ 哑化牙本格必红）\n",
 		len(auditAdd.AdditiveTopKeys), len(auditAdd.AdditiveEntryKeys),
-		zegTierSurface, zegFormatVersionSigBlock, zegFormatVer, zegFormatVersionSigBlock)
+		zegTierSurface, zegFormatVersionSigBlock, zegFormatVer, futureVer)
 	return exitOK
 }
 

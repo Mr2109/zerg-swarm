@@ -605,6 +605,11 @@ func eggMainWeightFile(root string) string {
 			if e.IsDir() {
 				continue
 			}
+			// ★ 2026-11-22（蛋内即唯一源）：`mmproj-*.gguf` 是视觉投影器，不是主权重 ——
+			// 让它参与"唯一 *.gguf"的判定会把带视觉的蛋判成"多个候选"（example-35b-v2-1.5 实测）。
+			if strings.HasPrefix(strings.ToLower(e.Name()), "mmproj-") {
+				continue
+			}
 			if strings.HasSuffix(strings.ToLower(e.Name()), ".gguf") {
 				found = append(found, filepath.Join(root, sub, e.Name()))
 			}
@@ -694,7 +699,11 @@ func eggWiringForWithProgress(eggID string, entry *registry.ModelEntry, engineIm
 		// 探一层平台键目录（只有一层引擎目录时取它）—— 老布局逐字不变。
 		loader = filepath.Join(root, eggEngineSubdir, "lib")
 		if st, serr := os.Stat(loader); serr != nil || !st.IsDir() {
+			// v3：`engine/<平台键>/lib`；有的专用构建（ROCm 的 k2 构建）把 .so 放在 **bin/** 里，
+			// 没有 lib/ 这一层 ⇒ 再兜一层 bin（2026-11-22 gemma 实测：`engine/lib 读不到`）。
 			if alt := eggEngineKeyedPath(root, "lib"); alt != "" {
+				loader = alt
+			} else if alt := eggEngineKeyedPath(root, "bin"); alt != "" {
 				loader = alt
 			}
 		}
@@ -2042,6 +2051,14 @@ func mergeEngineArgs(adapterArgs, eggArgs []string) []string {
 //	- `MmapMaxCount int`：**不建议**照现在的形态加 —— `vm.max_map_count` 是**机器级 sysctl**、
 //	  不是按进程的 rlimit，单元里下发不了；要真生效得配一条机器级前置校验（拿
 //	  `/proc/sys/vm/max_map_count` 与声明值比，不够就拒孵），那是另一件事，得先拍板。
+
+// unmountEggMount —— 收卵后卸下 v3 直挂（幂等）。未挂载时助手会返回错误，由调用方记日志即可。
+func unmountEggMount(eggID string) error {
+	if strings.TrimSpace(eggID) == "" {
+		return nil
+	}
+	return eggpkg.UnmountEggV3(eggMountDir(eggID))
+}
 
 // eggMountDir —— v3 直挂的挂载点（`$ZERG_EGG_MNT_ROOT` 或 `~/.zerg/mnt` 下的 `<卵名>`）。
 //

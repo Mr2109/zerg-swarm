@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,6 +40,50 @@ type v3Header struct {
 	} `json:"entries"`
 }
 
+// parseLayout3 —— 解「新布局」蛋头（layout=3：v2 双槽头 + 尾段表 + 镜像段）。
+//
+// 与 core 侧同一判据：槽 CRC（Castagnoli）覆盖 0..112，含 image_off/image_len；
+// 取 gen 更大的那个槽（提交点）。ok=false 表示不是新布局（可能是老式 32B 前缀蛋）。
+func parseLayout3(f *os.File) (*v3Header, bool, error) {
+	const (
+		slotBytes = 4096
+		offImage  = 96
+		offImgLen = 104
+		// ★ 2026-11-22：与 core 同源 —— layout=3 的 CRC 在槽末，覆盖整槽（填充区也纳入）。
+		offCRC = slotBytes - 4
+		span   = slotBytes - 4
+	)
+	crcTab := crc32.MakeTable(crc32.Castagnoli)
+	var best *v3Header
+	var bestGen uint64
+	for i := 0; i < 2; i++ {
+		buf := make([]byte, slotBytes)
+		if _, err := f.ReadAt(buf, int64(i*slotBytes)); err != nil {
+			return nil, false, nil
+		}
+		if string(buf[0:4]) != "ZEGG" || binary.LittleEndian.Uint32(buf[4:8]) != 3 {
+			return nil, false, nil
+		}
+		if crc32.Checksum(buf[:span], crcTab) != binary.LittleEndian.Uint32(buf[offCRC:]) {
+			continue // 这一代写坏了：试另一槽
+		}
+		gen := binary.LittleEndian.Uint64(buf[8:16])
+		imgOff := int64(binary.LittleEndian.Uint64(buf[offImage:]))
+		imgLen := int64(binary.LittleEndian.Uint64(buf[offImgLen:]))
+		if imgOff <= 0 || imgLen <= 0 || imgOff%4096 != 0 {
+			continue
+		}
+		if best == nil || gen > bestGen {
+			bestGen = gen
+			best = &v3Header{FsOff: imgOff, PayloadSize: imgLen, Layout: "erofs-v3"}
+		}
+	}
+	if best == nil {
+		return nil, false, fmt.Errorf("layout=3 但两个头槽都不通过 CRC ⇒ 蛋已损坏，拒挂")
+	}
+	return best, true, nil
+}
+
 // IsV3Egg —— 读头判定；非 v3 返回 (false, nil)（不是错误：v2 蛋是合法输入，只是不走挂载路）。
 func IsV3Egg(eggPath string) (bool, *v3Header, error) {
 	f, err := os.Open(eggPath)
@@ -53,7 +98,14 @@ func IsV3Egg(eggPath string) (bool, *v3Header, error) {
 	if string(pre[0:4]) != "ZEGG" {
 		return false, nil, fmt.Errorf("不是卵包（magic=%q）", pre[0:4])
 	}
-	if v := binary.LittleEndian.Uint32(pre[4:8]); v != v3FormatVersion {
+	if v := binary.LittleEndian.Uint32(pre[4:8]); v == 3 {
+		// 先试新布局（v2 容器 + 镜像段）；不是则继续按老式前缀解析。
+		if h, ok, perr := parseLayout3(f); perr != nil {
+			return false, nil, perr
+		} else if ok {
+			return true, h, nil
+		}
+	} else if v != v3FormatVersion {
 		return false, nil, nil // v1/v2：合法但不是 v3
 	}
 	idxLen := int64(binary.LittleEndian.Uint64(pre[16:24]))

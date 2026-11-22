@@ -15921,6 +15921,106 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "未知旗标 = 用法错 · 执行前判，不读账本"
+  },
+  {
+   "id": "egg/repo-export#未知旗标",
+   "command": "egg repo-export",
+   "argv": [
+    "egg",
+    "repo-export",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "egg/repo-export#不认的契约主号",
+   "command": "egg repo-export",
+   "argv": [
+    "egg",
+    "repo-export",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "egg/repo-import#未知旗标",
+   "command": "egg repo-import",
+   "argv": [
+    "egg",
+    "repo-import",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "egg/repo-import#不认的契约主号",
+   "command": "egg repo-import",
+   "argv": [
+    "egg",
+    "repo-import",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "egg/describe#未知旗标",
+   "command": "egg describe",
+   "argv": [
+    "egg",
+    "describe",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "egg/describe#不认的契约主号",
+   "command": "egg describe",
+   "argv": [
+    "egg",
+    "describe",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "egg/repo-gc#未知旗标",
+   "command": "egg repo-gc",
+   "argv": [
+    "egg",
+    "repo-gc",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "egg/repo-gc#不认的契约主号",
+   "command": "egg repo-gc",
+   "argv": [
+    "egg",
+    "repo-gc",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
   }
  ],
  "tiers": {

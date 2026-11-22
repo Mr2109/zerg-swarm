@@ -116,12 +116,15 @@ var posArityDecl = map[string]int{
 	// —— core ——
 	"core daemon": 1,
 	// —— egg ——
-	"egg doctor": 0,
-	"egg info":   1,
-	"egg logs":   1,
-	"egg show":   1,
-	"egg sign":   3,
-	"egg verify": 1,
+	"egg doctor":      0,
+	"egg info":        1,
+	"egg describe":    1,
+	"egg repo-export": 1,
+	"egg repo-import": 1,
+	"egg logs":        1,
+	"egg show":        1,
+	"egg sign":        3,
+	"egg verify":      1,
 	// —— eval ——
 	"eval run-all": 2,
 	"eval show":    1,

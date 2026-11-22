@@ -189,11 +189,12 @@ func TestZergEggTierGap25D9D2D7(t *testing.T) {
 		}
 	})
 
-	// ============ D2 · 前向拒（主号 3 = 签名块世代）============
-	t.Run("D2/主号3签名块世代", func(t *testing.T) {
-		egg := zegGap25Write(t, dir, "d2-v3.egg", zegGap25Egg{
-			PrefixVer: zegFormatVersionSigBlock, BodyVer: zegFormatVersionSigBlock,
-			Body: zegGap25Body(zegFormatVersionSigBlock, ""),
+	// ============ D2 · 前向拒（未知的**未来**主号；3 已改为真实布局）============
+	t.Run("D2/未来主号前向拒", func(t *testing.T) {
+		future := zegFormatVersionSigBlock + 1
+		egg := zegGap25Write(t, dir, "d2-future.egg", zegGap25Egg{
+			PrefixVer: future, BodyVer: future,
+			Body: zegGap25Body(future, ""),
 		})
 		var o, e bytes.Buffer
 		rc := zergEggGateMain(&o, &e, []string{"info", egg})
@@ -203,7 +204,7 @@ func TestZergEggTierGap25D9D2D7(t *testing.T) {
 			t.Fatalf("D2 改后不达标：%v\n整段输出：%s", err, out)
 		}
 		// 读数不丢：版本、主号、签名块 v2 世代、判在前缀 —— 全在细节行。
-		for _, frag := range []string{"签名块 v2", fmt.Sprintf("version=%d", zegFormatVersionSigBlock), "[前缀]"} {
+		for _, frag := range []string{"前向拒", fmt.Sprintf("version=%d", future), "[前缀]"} {
 			if !strings.Contains(out, frag) {
 				t.Fatalf("D2 细节行缺读数 %q（✗ 对表 ≠ 丢诊断）：%s", frag, out)
 			}

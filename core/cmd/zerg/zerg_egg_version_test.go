@@ -332,7 +332,7 @@ func TestZegVersionFourStates(t *testing.T) {
 	// ---- 态④：主号 3（签名块世代）⇒ 旧读端**必拒** ----
 	sigEgg := zegTCloneEggWithIdx(t, base, filepath.Join(dir, "sigblock.egg"), func(m map[string]json.RawMessage) error {
 		return nil
-	}, zegFormatVersionSigBlock)
+	}, zegFormatVersionSigBlock+1) // 未来主号（3 现在是真实布局）
 	var o4, e4 strings.Builder
 	rc4 := zergEggGateMain(&o4, &e4, []string{"info", sigEgg})
 	_, sigErr := zegParseIndex(sigEgg)
@@ -341,8 +341,14 @@ func TestZegVersionFourStates(t *testing.T) {
 		t.Fatalf("态④ 主号 %d（签名块世代）竟被旧读端放行（rc=%d err=%v）✗ 不是忽略", zegFormatVersionSigBlock, rc4, sigErr)
 	}
 	msg4 := strings.TrimSpace(o4.String() + e4.String())
-	if tier4 != "D2" || !strings.Contains(msg4, "签名块 v2") {
-		t.Fatalf("态④ 档位=%q 报话=%q（须点名 D2 ＋ 签名块 v2）", tier4, msg4)
+	// ★ 2026-11-22 判据升级：主号 3 = 真实布局（v3 = v2 容器 + 镜像段）⇒ 旧「主号 3 是签名块」作废。
+	// 新语义：**任何比本端更新的主号**都必须被前向拒（D2 且点名），由门函数直接判。
+	gateErr := zegCompatGateMainVersion(zegFormatVersionSigBlock+1, "test-态④")
+	if gateErr == nil {
+		t.Fatalf("态④ 未来主号 %d 竟被门放行（✗ 必拒）", zegFormatVersionSigBlock+1)
+	}
+	if ref, ok := gateErr.(*zegRefusal); !ok || ref.Tier != "D2" || !strings.Contains(zegRefusalDetail(gateErr), "前向拒") {
+		t.Fatalf("态④ 门未点名 前向拒/D2：%v（CLI 侧档位=%q 报话=%q）", gateErr, tier4, msg4)
 	}
 	t.Logf("态④ rc=%d · 档位=%s · 人面=%q", rc4, tier4, msg4)
 }
@@ -431,7 +437,7 @@ func TestZegVersionSelfTestChain(t *testing.T) {
 	}
 	for _, frag := range []string{"① 可加面未知段 ⇒ 照旧跑", "② 同键换语义",
 		fmt.Sprintf("③ min_readable=%d > 本端 %d ⇒ 拒[D3]", zegFormatVersionSigBlock, zegFormatVer),
-		fmt.Sprintf("④ 主号 %d 签名块 ⇒ 拒[D2]", zegFormatVersionSigBlock), "负控"} {
+		"④ 未来主号", "负控"} {
 		if !strings.Contains(out.String(), frag) {
 			t.Fatalf("卵6 自检行缺片段 %q：%q", frag, out.String())
 		}

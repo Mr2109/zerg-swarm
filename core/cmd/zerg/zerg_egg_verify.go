@@ -417,7 +417,7 @@ func zegvReadPhys(f *os.File, fi os.FileInfo) (zegvPhys, error) {
 	// ★ v2（段表化）：头是 8 KiB 双槽、段表在文件尾 ⇒ ↙
 	//   ① 前缀摘要取**整个 8 KiB 头**（两槽都在内 ⇒ 任一代提交都改它，✗ 只看 32 B 会漏掉槽 1 的翻转）；
 	//   ② 索引摘要取**尾表字节**（`table_off/table_len` 由「crc 有效且 gen 最大」那个槽给）。
-	if int(binary.LittleEndian.Uint32(prefix[4:8])) == zegV2LayoutVer {
+	if v := int(binary.LittleEndian.Uint32(prefix[4:8])); v == zegV2LayoutVer || v == zegV3LayoutVer {
 		head := make([]byte, zegV2HeaderBytes)
 		if _, err := f.ReadAt(head, 0); err != nil {
 			return p, err
@@ -751,6 +751,9 @@ func zegvVerifyEntry(stdout io.Writer, path, rebuildInto string, workers int) (z
 		zegvNote(stdout, "未启用（取不到缓存目录 ⇒ %s） ⇒ 并行全量重校（W=%d · D=%d B%s）", zegvCacheEnv+" 未设且无用户缓存目录", w, dataBytes, zegvProbeTail(hashGBps))
 	}
 	probs := zegvVerifyParallel(f, idx.Entries, idx.Align, sizeFile, w)
+	// ★ 2026-11-22（T08 实测暴露）：坏槽会被静默忽略（只用有效槽）——那是**崩溃安全**语义，
+	// 不等于「没被改」。带 magic 却 CRC 不过的槽必须报出来，否则改一个填充字节仍绿。
+	probs = append(zegvBadSlotProblems(f), probs...)
 	res.Problems = probs
 	res.Index = idx
 	if rebuildInto != "" {
@@ -1059,4 +1062,46 @@ func zegvHasSHA256Problem(probs []string) bool {
 		}
 	}
 	return false
+}
+
+// zegvBadSlotProblems —— 找「带 ZEGG magic 但 CRC 不过」的头槽（可能是篡改或写坏）。
+//
+// 为什么单独判：`zegV2PickSlot` 按设计只用有效槽（崩溃安全），因此单靠它**【永远】发现不了**
+// 「新槽被改坏、静默回落到旧槽」这种情况——verify 必须把坏槽本身作为问题报出来。
+func zegvBadSlotProblems(f *os.File) []string {
+	head := make([]byte, 2*zegV2SlotBytes)
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return nil
+	}
+	var out []string
+	for i := 0; i < 2; i++ {
+		buf := head[i*zegV2SlotBytes : (i+1)*zegV2SlotBytes]
+		if string(buf[0:4]) != zegMagic {
+			continue // 空槽（未写那一代）不算坏
+		}
+		// ★ 只对「真有头槽」的布局判：layout 2/3。v1 蛋（version=1）用 32B 前缀，
+		// 前 4 字节同样是 ZEGG —— 不按布局分流就会把 v1 蛋误判成坏槽（实测 12 条误伤）。
+		layout := int(binary.LittleEndian.Uint32(buf[4:8]))
+		if layout != zegV2LayoutVer && layout != zegV3LayoutVer {
+			continue
+		}
+		crcOff := zegV2OffCRC
+		if layout == zegV3LayoutVer {
+			crcOff = zegV3OffCRC
+		}
+		allZero := true
+		for _, bb := range buf[crcOff : crcOff+4] {
+			if bb != 0 {
+				allZero = false
+				break
+			}
+		}
+		if allZero {
+			continue
+		}
+		if _, ok := zegV2SlotDecode(buf, i); !ok {
+			out = append(out, fmt.Sprintf("头槽 %d 带 magic 但 crc 不过（疑被篡改；verify 已回落到另一槽，但完整性不成立）", i))
+		}
+	}
+	return out
 }

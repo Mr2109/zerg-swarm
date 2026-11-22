@@ -153,7 +153,7 @@ func probeReadyFor(entry *registry.ModelEntry, modelName string, port int, eggDi
 			return err
 		}
 	}
-	return probeInference(port, servedModelOf(entry, modelName), probeTimeout())
+	return probeInferencePath(port, probePathFor(entry), servedModelOf(entry, modelName), probeTimeout())
 }
 
 // stopPlanFor 取该模型的停机计划：声明了引擎 ⇒ 按引擎定义（信号名/优雅期/停机命令）；

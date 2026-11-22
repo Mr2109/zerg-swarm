@@ -41,7 +41,28 @@ func probeTimeout() time.Duration {
 // 为什么不能只看 /health 与 /v1/models：那两个只证明"HTTP 活着"，
 // 而今天的事故恰恰是"模型装好了、端口也应答、但一生成就 rocm prefill failed"。
 // 所以判据必须是**一次真实生成**：HTTP 200 **且** 至少带回一个 choice。
+// defaultProbePath 缺省探针路径。**协议方言应由卵声明**（`egg_probe_endpoint`），
+// 不许在控制面里硬编码 —— 这是 §23「判定权不下放、但方言显式化」的那一条。
+const defaultProbePath = "/v1/chat/completions"
+
+// probePathFor 取该卵声明的探针路径；未声明则用缺省。
+func probePathFor(entry *registry.ModelEntry) string {
+	if p := strings.TrimSpace(eggCustomString(entry, "egg_probe_endpoint")); p != "" {
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
+		return p
+	}
+	return defaultProbePath
+}
+
+// probeInference 缺省方言的快捷入口（调用方没有 entry 时用）。
 func probeInference(port int, model string, timeout time.Duration) error {
+	return probeInferencePath(port, defaultProbePath, model, timeout)
+}
+
+// probeInferencePath 功能预检（可指定协议方言路径）。
+func probeInferencePath(port int, path, model string, timeout time.Duration) error {
 	payload := map[string]interface{}{
 		"model":       model,
 		"max_tokens":  1,
@@ -52,7 +73,7 @@ func probeInference(port int, model string, timeout time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("构造预检请求失败: %w", err)
 	}
-	url := fmt.Sprintf("http://127.0.0.1:%d/v1/chat/completions", port)
+	url := fmt.Sprintf("http://127.0.0.1:%d%s", port, path)
 	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("构造预检请求失败: %w", err)
@@ -180,4 +201,24 @@ func servedModelOf(entry *registry.ModelEntry, rosterName string) string {
 		}
 	}
 	return rosterName
+}
+
+// isResourceShortage —— 判断功能预检失败是否属「资源不足」一类（可降档重试）。
+//
+// 依据：ROCm 侧真实报错形态（`rocm prefill failed`、`failed to allocate`、`HSA_STATUS_ERROR_OUT_OF_RESOURCES`、
+// `GGML_ASSERT(... out of memory)`）；纯协议错误（schema/404）不降档。
+func isResourceShortage(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := strings.ToLower(err.Error())
+	for _, k := range []string{
+		"out of memory", "out_of_resources", "failed to allocate", "alloc failed",
+		"prefill failed", "gtt", "hsa_status_error", "ggml_assert",
+	} {
+		if strings.Contains(m, k) {
+			return true
+		}
+	}
+	return false
 }

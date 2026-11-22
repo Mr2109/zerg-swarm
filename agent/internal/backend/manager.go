@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"encoding/json"
@@ -69,6 +70,16 @@ type subproc struct {
 	// 收卵判据就是它：非空 ⇒ 调 Hatcher.Collect（幂等），空 ⇒ 走既有进程句柄路径。
 	// 它与 proc 是两种互斥形态：孵化路径没有本端进程句柄（proc 恒 nil），裸 exec 路径没有单元名。
 	Unit string
+	// epoch 就绪代：每次「等就绪」自增；停机/替换时也自增 ⇒ 旧观测作废。
+	// ★ 2026-11-22（判据级缺陷）：原先没有代的概念，旧实例的 health 会短路新实例的
+	// warmup ⇒ 回执「已加载」但新单元还没起来（假已加载）。
+	epoch atomic.Uint64
+	// readyEpoch 最后一次确认 ready 时的代（观测面用：ready_epoch < epoch ⇒ 正在重起）。
+	readyEpoch atomic.Uint64
+	// eggMounted v3 直挂（`egg_mode: mount`）的卵：收卵时必须卸挂载。
+	// ★ 2026-11-22（判据级缺陷）：原先收卵只 collectUnit 不卸挂载 ⇒ 挂载永久泄漏
+	// （`UnmountEggV3` 在生产代码零调用，实测确认）。
+	eggMounted bool
 	// enclosureVerified 孵化后的封闭性**实读核验**是否通过（§6.9 三态里的「通过」）。
 	//
 	// 只有拿到 /proc/<pid>/mountinfo 且判定通过才是 true；**「读不到」与「读到不符」都是 false**
@@ -689,6 +700,13 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	// 判据必须是一次**真实生成**（max_tokens=1）：只看 /health 只能证明端口活。
 	if probeErr := probeReadyFor(entry, modelName, port, eggDirNow); probeErr != nil {
 		log.Printf("[backend] 功能预检未通过: model=%s port=%d: %v", modelName, port, probeErr)
+		// ★ G12（§38.8）：资源不足类失败 ⇒ **降一档重起一次**（M3 ②，此前只留了纯函数没有钩子）。
+		if isResourceShortage(probeErr) && m.retryDowngraded(sp, modelName, entry, port, eggDirNow, cmdPath, execArgs) {
+			log.Printf("[backend] ✓ 降档重试后可用: model=%s port=%d", modelName, port)
+			sp.failCnt = 0
+			sp.state = StateReady
+			return okResponse(modelName, entry.Backend, port), nil
+		}
 		// 设计 §11 M3 ③：明确报错 + **归还**（停掉本端起的进程），绝不对外声称已就绪。
 		m.stopSubproc(sp)
 		sp.state = StateCrashed
@@ -1112,6 +1130,15 @@ func (m *Manager) hatchPrecheckLocked(modelName string, entry *registry.ModelEnt
 	if !hatchEnabled() || entry == nil {
 		return nil
 	}
+	// ★ 2026-11-22：v3 直挂蛋先过**宿主预检**（内核/fsoffset、GTT 旋钮、kfd 拓扑）。
+	// 目的：把「装不上/挂了也跑不动」变成**孵之前**的可读拒绝，而不是起引擎后崩。
+	if strings.EqualFold(strings.TrimSpace(eggCustomString(entry, "egg_mode")), "mount") {
+		if iss := checkHostReqs(true); len(iss) > 0 {
+			log.Printf("[backend] ✗ 宿主预检不通过（拒孵 %s）：%s", modelName, HostReqSummary(iss))
+			return errResponse(507, "host requirement unmet", HostReqSummary(iss))
+		}
+		log.Printf("[backend] ✓ 宿主预检通过: %s", modelName)
+	}
 	if dec := registry.ValidateEggDeclaration(modelName, entry); !dec.OK() {
 		return errResponse(502, "egg declaration rejected", dec.ErrorString())
 	}
@@ -1357,6 +1384,8 @@ func (m *Manager) stopSubproc(sp *subproc) {
 	if sp == nil {
 		return
 	}
+	// ★ 2026-11-22：停机即作废「在飞的就绪判定」（epoch++），避免旧探活把新实例判成 ready。
+	sp.epoch.Add(1)
 	// P2（§7.7 修补 3）：真正动手前的观测钩子——此刻调用方应已在锁内置 draining 并出锁。
 	if m.stopHook != nil {
 		m.stopHook(sp)
@@ -1365,6 +1394,16 @@ func (m *Manager) stopSubproc(sp *subproc) {
 	// 没有本端进程句柄可发信号。开关关时 sp.Unit 恒空 ⇒ 这段与既有句柄路径互不干扰。
 	if sp.Unit != "" {
 		m.collectUnit(sp.Unit)
+		// ★ 2026-11-22：先收单元再卸挂载。挂载是内核对象，单元停了它还在，
+		// 不卸就会一直占着挂载点与页缓存（L4 可卸载 / L5 无残留）。
+		if sp.eggMounted {
+			if uerr := unmountEggMount(sp.model); uerr != nil {
+				log.Printf("[backend] ⚠ 收卵后卸载蛋挂载失败: model=%s mnt=%s: %v", sp.model, eggMountDir(sp.model), uerr)
+			} else {
+				log.Printf("[backend] 收卵后已卸载蛋挂载: model=%s mnt=%s", sp.model, eggMountDir(sp.model))
+			}
+			sp.eggMounted = false
+		}
 		sp.proc = nil
 		sp.port = 0
 		return
@@ -1497,13 +1536,23 @@ func (m *Manager) healthCheck(sp *subproc) bool {
 //	   （真机实测 120.16s）才回「等待后端就绪超时」，失败原因不可归因。
 //	   探不到单元状态（非 Linux / systemctl 不在）⇒ **不下结论**，继续按 ① 等（与既有行为一致）。
 func (m *Manager) waitForReady(sp *subproc) error {
+	// 本轮判定的「代」：只要代变了（停机/被替换/重起），本轮的观测一律作废。
+	myEpoch := sp.epoch.Add(1)
 	const timeout = 120 * time.Second
 	deadline := time.Now().Add(timeout)
 	interval := 2 * time.Second
 	probeLogged := false
 
 	for time.Now().Before(deadline) {
+		if sp.epoch.Load() != myEpoch {
+			return fmt.Errorf("实例已被替换（epoch %d→%d），本轮就绪判定作废", myEpoch, sp.epoch.Load())
+		}
 		if m.healthCheck(sp) {
+			// 探活期间可能已被替换：只有代没变，才认这次 ready。
+			if sp.epoch.Load() != myEpoch {
+				return fmt.Errorf("实例已被替换（epoch %d→%d），本轮就绪判定作废", myEpoch, sp.epoch.Load())
+			}
+			sp.readyEpoch.Store(myEpoch)
 			return nil
 		}
 		if sp.proc != nil && sp.proc.ProcessState != nil {
@@ -1684,4 +1733,44 @@ func readMacOSRss(pid int) float64 {
 		return 0
 	}
 	return kb / 1024 / 1024
+}
+
+// retryDowngraded —— M3 ②：资源不足时把上下文/专家缓存各降一档，**重起一次**并重跑就绪+功能预检。
+// 返回 true 表示第二次可用（调用方按就绪返回）；false 表示已放弃（调用方走原失败路径）。
+func (m *Manager) retryDowngraded(sp *subproc, modelName string, entry *registry.ModelEntry, port int, eggDir, cmdPath string, args []string) bool {
+	na, ok := downgradeArgs(args)
+	if !ok {
+		log.Printf("[backend] 降档不可行（参数里没有可降项）: model=%s", modelName)
+		return false
+	}
+	log.Printf("[backend] ⚠ 降档重试一次: model=%s args=%v", modelName, na)
+	m.stopSubproc(sp)
+	cmd := exec.Command(cmdPath, na...)
+	sp.proc = cmd
+	sp.exited = make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		log.Printf("[backend] ✗ 降档重起失败: %v", err)
+		return false
+	}
+	pid := cmd.Process.Pid
+	go func() {
+		werr := cmd.Wait()
+		select {
+		case sp.exited <- werr:
+		default:
+		}
+		m.onEngineExit(modelName, sp, pid, werr)
+	}()
+	sp.engineArgv = engineArgvOf(cmdPath, na)
+	if err := m.waitForReady(sp); err != nil {
+		log.Printf("[backend] ✗ 降档后就绪检查失败: %v", err)
+		m.stopSubproc(sp)
+		return false
+	}
+	if err := probeReadyFor(entry, modelName, port, eggDir); err != nil {
+		log.Printf("[backend] ✗ 降档后功能预检仍失败: %v", err)
+		m.stopSubproc(sp)
+		return false
+	}
+	return true
 }

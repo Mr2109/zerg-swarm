@@ -203,7 +203,7 @@ func ValidateEggDeclaration(name string, entry *ModelEntry) EggDeclarationResult
 				displayName(name), DefaultIdleUnloadSeconds))
 		}
 	} else {
-		res.Fatal = append(res.Fatal, envReqFatalReasons(name, entry.EnvReq)...)
+		res.Fatal = append(res.Fatal, envReqFatalReasons(name, entry.EnvReq, strings.TrimSpace(entry.Egg) != "")...)
 	}
 
 	// ===== 3) idle_unload_s：空窗收走阈值（§4.3 第九项 / §13 Q21）=====
@@ -257,13 +257,16 @@ func ValidateEggDeclaration(name string, entry *ModelEntry) EggDeclarationResult
 }
 
 // envReqFatalReasons 环境需求的必填项检查（缺必填项 ⇒ 报错，不许静默跑缺省值）。
-func envReqFatalReasons(name string, req *EnvReq) []string {
+func envReqFatalReasons(name string, req *EnvReq, eggDeclared bool) []string {
 	var missing []string
-	if len(req.Weights) == 0 {
-		missing = append(missing, "权重路径（weights）——卵只挂它自己声明的权重，孵化器不许猜路径")
+	// ★ 2026-11-22（Mr2109 定：蛋内即唯一源）：声明了 `egg` 的条目，权重随蛋交付 ⇒
+	// `weights` **不再是必填**（留着就要求宿主侧还有一份源件，等于强制"蛋+源"双份）。
+	// 未声明 egg 的条目（宿主权重直跑）仍必须显式给 weights —— 孵化器不替卵挑路径。
+	if len(req.Weights) == 0 && !eggDeclared {
+		missing = append(missing, "权重路径（weights）——未声明卵（egg）时必须显式给；卵条目随蛋交付、可省")
 	}
-	if len(req.LibPaths) == 0 {
-		missing = append(missing, "库路径与版本（lib_paths）——库按卵给，不许「全机一套」")
+	if len(req.LibPaths) == 0 && !eggDeclared {
+		missing = append(missing, "库路径与版本（lib_paths）——库按卵给，不许「全机一套」（卵条目由蛋内 libs/ 提供、可省）")
 	}
 	if req.MemlockKB <= 0 {
 		missing = append(missing, "RLIMIT_MEMLOCK 限额（memlock_kb）——给不足直接崩，不是变慢")

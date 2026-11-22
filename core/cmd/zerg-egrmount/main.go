@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/Mr2109/zerg-swarm/core/internal/eggrounds"
+	"hash/crc32"
 	"os"
 	"os/exec"
 	"os/user"
@@ -212,6 +213,12 @@ func readV3Header(egg string) (int64, error) {
 		return 0, err
 	}
 	defer f.Close()
+	// ★ 2026-11-22（容器归一）：新布局（layout=3，v2 双槽头）优先；槽 CRC 覆盖 image_off。
+	if off, ok, nerr := layout3ImageOff(f); nerr != nil {
+		return 0, nerr
+	} else if ok {
+		return off, nil
+	}
 	pre := make([]byte, 32)
 	if _, err := f.ReadAt(pre, 0); err != nil {
 		return 0, fmt.Errorf("读前缀失败: %w", err)
@@ -377,4 +384,43 @@ func rootOK(p string) bool {
 		return false
 	}
 	return !PathHasSymlink(p)
+}
+
+// layout3ImageOff —— 解新布局（layout=3）头槽里的镜像段偏移。
+// ok=false ⇒ 不是新布局（按老式 32B 前缀继续读）。
+func layout3ImageOff(f *os.File) (int64, bool, error) {
+	const (
+		slotBytes = 4096
+		offImage  = 96
+		// ★ 2026-11-22：与 core 同源 —— layout=3 的 CRC 在槽末，覆盖整槽。
+		offCRC = slotBytes - 4
+		span   = slotBytes - 4
+	)
+	tab := crc32.MakeTable(crc32.Castagnoli)
+	var best, bestGen int64
+	found := false
+	for i := 0; i < 2; i++ {
+		buf := make([]byte, slotBytes)
+		if _, err := f.ReadAt(buf, int64(i*slotBytes)); err != nil {
+			return 0, false, nil
+		}
+		if string(buf[0:4]) != "ZEGG" || binary.LittleEndian.Uint32(buf[4:8]) != 3 {
+			return 0, false, nil
+		}
+		if crc32.Checksum(buf[:span], tab) != binary.LittleEndian.Uint32(buf[offCRC:]) {
+			continue
+		}
+		gen := int64(binary.LittleEndian.Uint64(buf[8:16]))
+		off := int64(binary.LittleEndian.Uint64(buf[offImage:]))
+		if off <= 0 || off%4096 != 0 {
+			continue
+		}
+		if !found || gen > bestGen {
+			found, bestGen, best = true, gen, off
+		}
+	}
+	if !found {
+		return 0, false, fmt.Errorf("layout=3 但两槽都不过 CRC ⇒ 蛋已损坏，拒挂")
+	}
+	return best, true, nil
 }

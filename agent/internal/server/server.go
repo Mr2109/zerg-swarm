@@ -50,6 +50,8 @@ type Server struct {
 	// /eggs 被主控心跳定期轮询 ⇒ 死卵只在**状态变化**时留一行日志（不然刷屏，等于看不见）。
 	unitStateLogMu sync.Mutex
 	unitStateLog   map[string]string
+	// jobs 在飞推理任务登记表（G1 显式取消 · `X-Zerg-Job`）。
+	jobs *jobRegistry
 }
 
 // Agent 应用核心，持有所有状态。
@@ -121,7 +123,7 @@ func NewServer(agent *Agent) *Server {
 	// 启动期先把「令牌没配」喊出来（见 auth_token.go）：此后所有请求都会 401，
 	// ✗ 不让进程「看着正常、其实谁都进不来/或旧版谁都进得来」。
 	warnIfTokenUnconfigured(agent)
-	return &Server{agent: agent, events: newEventHub()}
+	return &Server{agent: agent, events: newEventHub(), jobs: newJobRegistry()}
 }
 
 // Start 启动推理队列 worker 和 HTTP 服务器。
@@ -145,6 +147,8 @@ func (s *Server) Start(host string, port int) error {
 	s.mux.HandleFunc("/ready", s.handleReady)
 	s.mux.HandleFunc("/load", s.handleLoad)
 	s.mux.HandleFunc("/infer", s.handleInfer)
+	// ★ G1：显式取消入口（`POST /infer/cancel?job=<id>`）。
+	s.mux.HandleFunc("/infer/cancel", s.handleInferCancel)
 	s.mux.HandleFunc("/unload", s.handleUnload)
 	s.mux.HandleFunc("/pin", s.handlePin)
 	s.mux.HandleFunc("/unpin", s.handleUnpin)
@@ -190,6 +194,15 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 	// 乙-2（排队可见，2026-09-17 Mr2109 拍「都做」）：把「我接到 → 我真正开始干活」的耗时回给上游。
 	// 为什么放在响应头：对**流式与非流式都成立**（头在首字节前发出），上游一拿到就能算出排队时长。
 	// 语义：这是**子端侧的等待**（含解析、等槽位/在途请求）；排队 ≠ 推理 ⇒ 只用于观测，不进任何时限。
+	// ★ G1：登记任务并把 id 回给调用方（头在首字节前发出，流式/非流式都成立）。
+	ctx, cancelJob := context.WithCancel(r.Context())
+	jobID := s.jobs.start(cancelJob)
+	defer func() {
+		s.jobs.finish(jobID)
+		cancelJob()
+	}()
+	w.Header().Set("X-Zerg-Job", jobID)
+	r = r.WithContext(ctx)
 	inferT0 := time.Now() // 乙-2：排队计时起点（进门即记）
 	// ★ 缺口 `GAP-20261010-16`（剩余面）：窗口计数的记账点在**进门处**（认证已过、还没读体）——
 	//   「最近 N 分钟请求数」的口径是**本端收到几次 `/infer`**，✗ 不是 active_requests
@@ -370,11 +383,16 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 // 读出错（含客户端断开导致的写失败）如实返回，由调用方记日志——不静默吞掉。
 func copyFlush(w http.ResponseWriter, r io.Reader) (int64, error) {
 	f, _ := w.(http.Flusher)
+	// ★ G1 空闲超时：每次写前把写截止时间推到 now+idle。客户端长时间不读（或已失联）时，
+	// 写会超时返回 ⇒ 本轮取消，不再挂着占槽位。背压是**结构性的**：这里没有中间队列，
+	// 读多少写多少，引擎侧被 TCP 窗口直接压住（不存在无界缓冲）。
+	rc := http.NewResponseController(w)
 	buf := make([]byte, 32*1024)
 	var total int64
 	for {
 		n, rerr := r.Read(buf)
 		if n > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(streamIdleTimeout()))
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				return total, werr
 			}
@@ -1315,4 +1333,14 @@ func portListenersBrief(port int) string {
 		return "（占位进程未自报：lsof 无匹配）"
 	}
 	return "（占位进程 " + strings.Join(names, " · ") + "）"
+}
+
+// streamIdleTimeout —— 流式空闲上限（`ZERG_STREAM_IDLE_S`，缺省 30s）。
+func streamIdleTimeout() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("ZERG_STREAM_IDLE_S")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return 30 * time.Second
 }
