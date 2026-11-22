@@ -216,18 +216,18 @@ func TestEggFile_ExpandThenBwrapArgv(t *testing.T) {
 	for _, want := range [][]string{
 		{"--ro-bind", filepath.Join(root, "engine"), "/engine"},
 		{"--ro-bind", filepath.Join(root, "libs"), "/libs"},
-		{"--ro-bind", filepath.Join(root, "engine", "lib"), "/lib64"},
-		{"--ro-bind", filepath.Join(root, "engine", "lib"), "/lib"},
 		{"--ro-bind", filepath.Join(root, "sysroot", "bin"), "/bin"},
+		// ★ 2026-11-22 实测：loader 落点归宿主，蛋内库走 LD_LIBRARY_PATH（绑到 /lib64 会 EACCES）
+		{"--ro-bind", "/usr", "/usr"},
+		{"--setenv", "LD_LIBRARY_PATH", filepath.Join(root, "engine", "lib")},
 	} {
 		if !argvHas(argv, want...) {
 			t.Fatalf("argv 里没有 %v（前 60 元素：%v）", want, argv[:min(60, len(argv))])
 		}
 	}
-	// 蛋模式一条宿主系统路径都不挂（GAP-20261018-11）：/usr 与 usrmerge 的 /bin /sbin 链接全退场。
-	if argvHas(argv, "--ro-bind", "/usr", "/usr") ||
-		argvHas(argv, "--symlink", "usr/bin", "/bin") || argvHas(argv, "--symlink", "usr/sbin", "/sbin") {
-		t.Fatalf("蛋模式仍挂着宿主 /usr（或它的 usrmerge 别名）⇒ libc 会解析到宿主那件：%v", argv)
+	// `/bin` `/sbin` 仍必须由蛋提供：不许出现宿主 usrmerge 的这两个别名。
+	if argvHas(argv, "--symlink", "usr/bin", "/bin") || argvHas(argv, "--symlink", "usr/sbin", "/sbin") {
+		t.Fatalf("蛋模式仍挂着宿主 /bin 别名 ⇒ /bin 必须来自蛋的 sysroot：%v", argv)
 	}
 	if spec.EnginePathInSpace != "/engine/bin/llama-server" {
 		t.Fatalf("EnginePathInSpace=%q", spec.EnginePathInSpace)

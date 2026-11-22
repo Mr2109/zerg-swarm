@@ -10,7 +10,8 @@ package main
 //
 // 允许的动作（其余一律拒）：
 //
-//	zerg-egrmount mount   <蛋件> <挂载点>     —— 只读 erofs 直挂：`-o ro,directio,fsoffset=<包头>`
+//	zerg-egrmount mount   <蛋件> <挂载点> [directio] —— 只读 erofs 直挂：`-o ro,fsoffset=<包头>`
+//	                               （`directio` 默认关：实测 rocBLAS 读 TensileLibrary.dat 报 Illegal seek）
 //	zerg-egrmount unmount <挂载点>            —— 只卸**登记过**的蛋挂载
 //
 // 校验（任何一条不过 ⇒ 拒，rc=1，且**不落任何挂载**）：
@@ -28,6 +29,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/eggrounds"
 	"os"
 	"os/exec"
 	"os/user"
@@ -52,11 +54,11 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "mount":
-		if len(os.Args) != 4 {
+		if len(os.Args) != 4 && len(os.Args) != 5 {
 			usage()
 			os.Exit(2)
 		}
-		err = doMount(os.Args[2], os.Args[3])
+		err = doMount(os.Args[2], os.Args[3], os.Args[4:]...)
 	case "unmount":
 		if len(os.Args) != 3 {
 			usage()
@@ -118,6 +120,11 @@ func AllowedMountRoot() string {
 	if err != nil {
 		return ""
 	}
+	// ★ 2026-11-22 治本：根集合的**唯一真源**是 root 拥有的 /etc/zerg/eggs.conf
+	//（env 一律不读 —— 提权后把边界交给调用者就是洞）。读不到该文件 ⇒ 回落老行为。
+	if c := eggrounds.Load(h); rootOK(c.MntRoot) {
+		return c.MntRoot
+	}
 	return filepath.Join(h, ".zerg", "mnt")
 }
 
@@ -132,6 +139,13 @@ func AllowedEggRoots() []string {
 		}
 	}
 	if h, err := CallerHome(); err == nil {
+		// ★ 2026-11-22 治本：配置里的多个卵库根（/data/models/zerg-eggs 这类大盘）一律纳入，
+		// 每个都过体检；配置缺失 ⇒ 只剩家目录那条（老行为）。
+		for _, r := range eggrounds.Load(h).EggRoots {
+			if rootOK(r) {
+				roots = append(roots, r)
+			}
+		}
 		roots = append(roots, filepath.Join(h, ".zerg", "eggs"))
 	}
 	return roots
@@ -254,7 +268,7 @@ func validateMountPoint(mnt string) error {
 	return nil
 }
 
-func doMount(egg, mnt string) error {
+func doMount(egg, mnt string, opts ...string) error {
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("未以 root 运行（setuid 位没生效？）")
 	}
@@ -280,7 +294,17 @@ func doMount(egg, mnt string) error {
 	// ★ `nosuid,nodev` 不是可选项：没有它，攻击者可以构造一枚带 setuid 二进制/设备节点的
 	// 镜像、挂上来再执行 ⇒ 等同 root 提权。directio 省 cache，nosuid/nodev 断提权，缺一不可。
 	flags := uintptr(syscall.MS_RDONLY | syscall.MS_NOSUID | syscall.MS_NODEV)
-	data := fmt.Sprintf("directio,fsoffset=%d", fsOff)
+	// ★ 2026-11-22 真机实测（v3 真蛋首跑）：`directio` 下 rocBLAS 读 `TensileLibrary.dat` 报
+	// `Illegal seek`（它对库文件做非顺序读/随机 seek），引擎起来后立刻死掉。
+	// ⇒ `directio` 从**默认**降为**显式选项**（argv 第三位 `directio`）：只省 page cache，
+	// 对真推理是错误选择；不带它时权重会多占一份 page cache（512MB 实测 Δ=1024MB vs 514MB）。
+	opt := ""
+	for _, o := range opts {
+		if o == "directio" {
+			opt = "directio,"
+		}
+	}
+	data := fmt.Sprintf("%sfsoffset=%d", opt, fsOff)
 	if err := syscall.Mount(eggAbs, mntAbs, "erofs", flags, data); err != nil {
 		return fmt.Errorf("mount(2) 失败: %v（erofs 模块在？CAP_SYS_ADMIN 有？）", err)
 	}
@@ -295,7 +319,7 @@ func doMount(egg, mnt string) error {
 		_ = syscall.Unmount(mntAbs, 0)
 		return fmt.Errorf("校验失败：statfs magic=0x%X（应为 0xE0F5E1E2）", uint32(st.Type))
 	}
-	fmt.Printf("已挂载 %s → %s（fsoffset=%d · ro · directio）\n", eggAbs, mntAbs, fsOff)
+	fmt.Printf("已挂载 %s → %s（fsoffset=%d · ro%s）\n", eggAbs, mntAbs, fsOff, map[bool]string{true: " · directio", false: ""}[opt != ""])
 	return nil
 }
 
@@ -341,4 +365,16 @@ func findmntSource(mnt string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// rootOK 白名单根的体检：存在、是目录、非世界可写、路径无符号链接。
+func rootOK(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
+	fi, err := os.Stat(p)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o002 != 0 {
+		return false
+	}
+	return !PathHasSymlink(p)
 }

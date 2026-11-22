@@ -613,7 +613,38 @@ func eggMainWeightFile(root string) string {
 	if len(found) == 1 {
 		return found[0]
 	}
+	// ★ 2026-11-22（蛋 v3 真机）：多片 GGUF（`<键>-00001-of-00004.gguf` …）是**一组**，
+	// 不是"多个候选"。此时取**首片**（`-00001-of-`），llama.cpp 会按同族命名自动收其余片。
+	// 判据：所有 *.gguf 同属一个分片组（同键 + 同 `-of-000NN`）且存在 00001 片；否则仍拒（不替卵挑）。
+	if first := firstShardOfSingleGroup(found); first != "" {
+		return first
+	}
 	return ""
+}
+
+// firstShardOfSingleGroup —— 若 found 里的 *.gguf 恰好构成**一个**分片组，返回其首片。
+func firstShardOfSingleGroup(found []string) string {
+	if len(found) < 2 {
+		return ""
+	}
+	re := regexp.MustCompile(`^(.*)-(\d{5})-of-(\d{5})\.gguf$`)
+	var key, total string
+	var first string
+	for _, p := range found {
+		m := re.FindStringSubmatch(filepath.Base(p))
+		if m == nil {
+			return "" // 有非分片命名的 gguf ⇒ 说不清哪片是主权重 ⇒ 拒
+		}
+		if key == "" {
+			key, total = m[1], m[3]
+		} else if m[1] != key || m[3] != total {
+			return "" // 多组混放 ⇒ 拒
+		}
+		if m[2] == "00001" {
+			first = p
+		}
+	}
+	return first
 }
 
 // eggWiringForWithProgress 同 eggWiringFor，额外把展开进度回调透给 `ensureEggExpandedWithProgress`
@@ -659,7 +690,14 @@ func eggWiringForWithProgress(eggID string, entry *registry.ModelEntry, engineIm
 	// ① loader 目录（默认 <root>/engine/lib）：必须是目录，且**真的含 loader**
 	loader := strings.TrimSpace(eggCustomString(entry, eggKeyLoaderDir))
 	if loader == "" {
+		// ★ v3 蛋布局是 `engine/<平台键>/lib`（v2 是 `engine/lib`）。先按老布局找，找不到再
+		// 探一层平台键目录（只有一层引擎目录时取它）—— 老布局逐字不变。
 		loader = filepath.Join(root, eggEngineSubdir, "lib")
+		if st, serr := os.Stat(loader); serr != nil || !st.IsDir() {
+			if alt := eggEngineKeyedPath(root, "lib"); alt != "" {
+				loader = alt
+			}
+		}
 	} else {
 		loader = expandTilde(loader)
 		if !filepath.IsAbs(loader) {
@@ -796,6 +834,12 @@ func eggWiringForWithProgress(eggID string, entry *registry.ModelEntry, engineIm
 	roc := rocRaw
 	if roc == "" {
 		roc = filepath.Join(root, eggEngineSubdir, "rocblas")
+		// ★ 2026-11-22：v3 布局是 `engine/<平台键>/rocblas`（v2 是 `engine/rocblas`）。
+		if st, serr := os.Stat(roc); serr != nil || !st.IsDir() {
+			if alt := eggEngineKeyedPath(root, "rocblas"); alt != "" {
+				roc = alt
+			}
+		}
 	} else {
 		roc = expandTilde(roc)
 		if !filepath.IsAbs(roc) {
@@ -874,14 +918,18 @@ func eggFindExecutable(root, base string) (string, error) {
 	}
 	add(filepath.Join(engineRoot, base))
 	for _, e := range ents {
-		if e.IsDir() {
-			add(filepath.Join(engineRoot, e.Name(), base))
+		if !e.IsDir() {
+			continue
 		}
+		// v2 布局：engine/<目录基名>/<可执行件>
+		add(filepath.Join(engineRoot, e.Name(), base))
+		// v3 布局：engine/<平台键>/bin/<可执行件>（2026-11-22 实测缺口：只搜两层时找不到）
+		add(filepath.Join(engineRoot, e.Name(), eggBinSubdir, base))
 	}
 	switch len(hits) {
 	case 0:
-		return "", fmt.Errorf("蛋内找不到引擎可执行件 %q（找过 %s/ 与 %s/*/）——拒孵：打包时 `--engine-dir` 没把引擎目录收进来",
-			base, eggEngineSubdir, eggEngineSubdir)
+		return "", fmt.Errorf("蛋内找不到引擎可执行件 %q（找过 %s/ 与 %s/*/ 与 %s/*/%s/）——拒孵：打包时 `--engine-dir` 没把引擎目录收进来",
+			base, eggEngineSubdir, eggEngineSubdir, eggEngineSubdir, eggBinSubdir)
 	case 1:
 		rel, rerr := filepath.Rel(root, hits[0])
 		if rerr != nil {
@@ -1510,7 +1558,10 @@ func ensureEggExpandedWithProgress(eggID string, entry *registry.ModelEntry, onE
 	var res *eggpkg.ExpandResult
 	var err error
 	if mode == "mount" {
-		res, err = eggpkg.MountEggV3(eggFile, dst, onExpand)
+		// ★ v3 直挂的挂载点**不是**展开落点（`dst` 在卵库里，setuid 助手只允许挂到 ~/.zerg/mnt）：
+		// 用专门的挂载根，按卵名分目录。2026-11-22 实测：拿 dst 当挂载点 ⇒ 助手拒
+		// 「挂载点不在允许的根下」，主控只看到笼统的 hatch spec unavailable。
+		res, err = eggpkg.MountEggV3(eggFile, eggMountDir(eggID), onExpand)
 		if err != nil {
 			return nil, fmt.Errorf("卵 %s：蛋挂载失败（%s → %s）——拒孵：%w", eggID, eggFile, dst, err)
 		}
@@ -1991,3 +2042,46 @@ func mergeEngineArgs(adapterArgs, eggArgs []string) []string {
 //	- `MmapMaxCount int`：**不建议**照现在的形态加 —— `vm.max_map_count` 是**机器级 sysctl**、
 //	  不是按进程的 rlimit，单元里下发不了；要真生效得配一条机器级前置校验（拿
 //	  `/proc/sys/vm/max_map_count` 与声明值比，不够就拒孵），那是另一件事，得先拍板。
+
+// eggMountDir —— v3 直挂的挂载点（`$ZERG_EGG_MNT_ROOT` 或 `~/.zerg/mnt` 下的 `<卵名>`）。
+//
+// 必须落在 setuid 助手允许的根内，否则挂载会被助手拒（实测：拿展开落点当挂载点 ⇒ 拒）。
+func eggMountDir(eggID string) string {
+	root := strings.TrimSpace(os.Getenv("ZERG_EGG_MNT_ROOT"))
+	if root == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return filepath.Join(os.TempDir(), "zerg-mnt", safeEggDirName(eggID))
+		}
+		root = filepath.Join(home, ".zerg", "mnt")
+	}
+	return filepath.Join(root, safeEggDirName(eggID))
+}
+
+// eggEngineKeyedPath —— 蛋内 `engine/<平台键>/<sub>` 的探测（v3 布局）。
+//
+// 只在老布局 `engine/<sub>` 不存在时用；`engine/` 下**恰好一个**目录且其下含 `<sub>` 才算命中，
+// 多目录（多平台）不猜 —— 让上层按卵声明的 `egg_loader_dir` 指定。
+func eggEngineKeyedPath(root, sub string) string {
+	engRoot := filepath.Join(root, eggEngineSubdir)
+	ents, err := os.ReadDir(engRoot)
+	if err != nil {
+		return ""
+	}
+	var hit string
+	n := 0
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		n++
+		p := filepath.Join(engRoot, e.Name(), sub)
+		if st, serr := os.Stat(p); serr == nil && st.IsDir() {
+			hit = p
+		}
+	}
+	if n == 1 && hit != "" {
+		return hit
+	}
+	return ""
+}

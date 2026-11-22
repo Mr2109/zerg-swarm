@@ -188,18 +188,24 @@ func TestBuildBwrapArgv_EggRootMounts(t *testing.T) {
 	has := func(s string) bool { return strings.Contains(joined, s) }
 	for _, want := range []string{
 		"--ro-bind\n" + eggRoot + "/engine\n/engine",
-		"--ro-bind\n" + eggLoader + "\n/lib64",
-		"--ro-bind\n" + eggLoader + "\n/lib",
 		"--ro-bind\n" + eggRoot + "/sysroot/bin\n/bin",
+		// ★ 2026-11-22：loader 落点归宿主，蛋内库走 LD_LIBRARY_PATH（见文件头实测依据）
+		"--ro-bind\n/usr\n/usr",
+		"--symlink\nusr/lib\n/lib",
+		"--symlink\nusr/lib64\n/lib64",
+		"--setenv\nLD_LIBRARY_PATH\n" + eggLoader,
 	} {
 		if !has(want) {
 			t.Errorf("蛋孵化缺绑定 %q（实得：%s）", want, joined)
 		}
 	}
-	// usrmerge 的两条库链接**必须退场**（留着就是两套 /lib 落点，谁盖谁说不清）
-	for _, gone := range []string{"--symlink\nusr/lib\n/lib\n", "--symlink\nusr/lib64\n/lib64\n"} {
+	// ★ 2026-11-22：蛋内库**不再**绑到 /lib64 / /lib（实测 execvp EACCES / 单元 126）
+	for _, gone := range []string{
+		"--ro-bind\n" + eggLoader + "\n/lib64",
+		"--ro-bind\n" + eggLoader + "\n/lib\n",
+	} {
 		if has(gone) {
-			t.Errorf("蛋孵化时仍出现 usrmerge 库链接 %q —— /lib 与 /lib64 必须由蛋提供", gone)
+			t.Errorf("蛋孵化仍把蛋内 lib 绑到 %q —— 实测会让 execve 返回 EACCES（见文件头）", gone)
 		}
 	}
 	// 其余配方一字不动
@@ -212,14 +218,14 @@ func TestBuildBwrapArgv_EggRootMounts(t *testing.T) {
 			t.Errorf("蛋孵化把配方其余部分改坏了：缺 %q", keep)
 		}
 	}
-	// 宿主系统路径一条都不挂（GAP-20261018-11 的机器判据）：/usr 与两条 usrmerge 别名全退场。
+	// ★ 2026-11-22 口径修正：`/usr` **必须**在（loader/libc 由宿主提供，实测唯一可跑形态）；
+	//  `/bin` `/sbin` 仍由蛋的 sysroot 提供（不许出现 usr/bin 别名，否则「谁提供 /bin」两说）。
 	for _, gone := range []string{
-		"--ro-bind\n/usr\n/usr",
 		"--symlink\nusr/bin\n/bin",
 		"--symlink\nusr/sbin\n/sbin",
 	} {
 		if has(gone) {
-			t.Errorf("蛋模式仍出现宿主系统路径 %q —— 空间里的 libc 会解析到宿主那件（假自包含）", gone)
+			t.Errorf("蛋模式仍出现宿主 /bin 别名 %q —— /bin 必须来自蛋的 sysroot", gone)
 		}
 	}
 	// 宿主构建目录不得再出现在 /engine 上（换源的关键判据）
@@ -282,7 +288,13 @@ func TestSpec_ValidateEggPairing(t *testing.T) {
 
 // ═══ 蛋模式的真自包含判据（GAP-20261018-11/12）═══════════════════════════════════════
 //
-// liveEggArgv 改后**蛋模式**的真机 argv（44 个元素，一行一个；空行不是元素）。
+// liveEggArgv 改后**蛋模式**的真机 argv（50 个元素，一行一个；空行不是元素）。
+//
+// ★ 2026-11-22 变更（v3 直挂真机，edge-node）：`/lib64` `/lib` 由**蛋**改回**宿主 usrmerge**，蛋内库改走
+// `LD_LIBRARY_PATH`。依据（实测）：把蛋内 `engine/lib` 绑到 `/lib64` 后，内核按 `PT_INTERP`
+// 打不开解释器 ⇒ `execvp: Permission denied`、单元 status=126（连 `ld-linux` 自身都起不来）；
+// 同一枚 PIE 件在「宿主 loader + `LD_LIBRARY_PATH=蛋内 lib`」下正常输出 `version: …`。
+// ⇒ 44 → 50（-6 旧的两条库绑定，+12 三条 usrmerge/一条 setenv）。
 //
 // ★ 来源（edge-node，2026-10-18 真机实测）：`cocoon pack` 打一枚带 `sysroot/bin/sh` 的夹具蛋 →
 // `eggpkg.ExpandEgg` 真展开到 `/tmp/egg7verify/expanded` → 本包 `BuildBwrapArgv(liveEggSpec(root))`
@@ -303,11 +315,17 @@ const liveEggArgv = `--ro-bind
 /tmp/egg7verify/expanded/sysroot/bin
 /bin
 --ro-bind
-/tmp/egg7verify/expanded/engine/lib
-/lib64
---ro-bind
-/tmp/egg7verify/expanded/engine/lib
+/usr
+/usr
+--symlink
+usr/lib
 /lib
+--symlink
+usr/lib64
+/lib64
+--setenv
+LD_LIBRARY_PATH
+/tmp/egg7verify/expanded/engine/lib
 --proc
 /proc
 --dev
@@ -368,9 +386,9 @@ func TestBuildBwrapArgv_LiveX3EggBaselineUnchanged(t *testing.T) {
 			t.Fatalf("蛋模式 argv[%d] 与真机基线不同：\n  实得 %q\n  基线 %q", i, argv[i], want[i])
 		}
 	}
-	// 自证这条基线自己就是「真自包含」形态：一条宿主系统路径都不挂。
-	if strings.Contains("\n"+liveEggArgv+"\n", "\n--ro-bind\n/usr\n/usr\n") {
-		t.Fatal("冻住的蛋模式基线里仍含 `--ro-bind /usr /usr` —— 冻的是一份假自包含")
+	// 自证基线是**实测可跑形态**：宿主 loader 在（/usr 挂上）、蛋内库走 LD_LIBRARY_PATH。
+	if !strings.Contains("\n"+liveEggArgv+"\n", "\n--ro-bind\n/usr\n/usr\n") {
+		t.Fatal("冻住的蛋模式基线缺 `--ro-bind /usr /usr` —— 实测该形态 execve 会 EACCES")
 	}
 }
 

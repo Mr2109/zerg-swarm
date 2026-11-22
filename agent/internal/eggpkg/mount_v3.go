@@ -102,6 +102,13 @@ func MountEggV3(eggPath, mntDir string, onProgress func(ExpandProgress)) (*Expan
 	if err := os.MkdirAll(mntDir, 0o755); err != nil {
 		return nil, fmt.Errorf("建挂载点失败: %w", err)
 	}
+	// 已挂着**别的**蛋（同名的旧蛋/上一版）⇒ 先卸再挂：这个挂载点是我们自管的
+	// （`~/.zerg/mnt/<卵名>`），不卸会撞「挂载点非空 ⇒ 拒」（实测：换蛋后第一次必撞）。
+	if src, serr := statfsSource(mntDir); serr == nil && src != eggPath {
+		if uerr := UnmountEggV3(mntDir); uerr != nil {
+			return nil, fmt.Errorf("挂载点被旧蛋占用且卸不掉（源 %s）：%w", src, uerr)
+		}
+	}
 	// 已挂着同一枚 ⇒ 幂等返回
 	if src, serr := statfsSource(mntDir); serr == nil && src == eggPath {
 		if onProgress != nil {
@@ -113,6 +120,9 @@ func MountEggV3(eggPath, mntDir string, onProgress func(ExpandProgress)) (*Expan
 	if _, serr := os.Stat(helper); serr != nil {
 		return nil, fmt.Errorf("找不到挂载助手 %s（需 setuid 安装：install -m 4755 zerg-egrmount %s；或设 ZERG_EGRMOUNT）", helper, helper)
 	}
+	// ★ 2026-11-22 换蛋提速：**默认不带 `directio`**。directio 绕过 page cache ⇒ 每次冷启都要把
+	// 整枚蛋从盘上重读（90G ≈ 30s）；留着 page cache 后同一枚蛋第二次装载基本只剩 HIP 上传。
+	// 助手仍支持第三位 `directio` 作为显式选项（冷档案蛋、内存吃紧时用）。
 	out, merr := exec.Command(helper, "mount", eggPath, mntDir).CombinedOutput()
 	if merr != nil {
 		return nil, fmt.Errorf("挂载失败: %v · %s", merr, strings.TrimSpace(string(out)))

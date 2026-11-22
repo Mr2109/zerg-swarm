@@ -136,8 +136,6 @@ func TestEggHatch_MountsComeFromExpandedEgg(t *testing.T) {
 	for _, want := range [][]string{
 		{"--ro-bind", filepath.Join(root, "engine"), "/engine"},
 		{"--ro-bind", filepath.Join(root, "libs"), "/libs"},
-		{"--ro-bind", filepath.Join(root, "engine", "lib"), "/lib64"},
-		{"--ro-bind", filepath.Join(root, "engine", "lib"), "/lib"},
 		{"--ro-bind", filepath.Join(root, "engine", "rocblas"), "/opt/rocm/lib/rocblas"},
 		{"--ro-bind", filepath.Join(root, "sysroot", "bin"), "/bin"},
 	} {
@@ -145,9 +143,13 @@ func TestEggHatch_MountsComeFromExpandedEgg(t *testing.T) {
 			t.Errorf("缺绑定 %v（实得 argv：%v）", want, argv)
 		}
 	}
-	// 蛋模式**一条宿主系统路径都不挂**（GAP-20261018-11「假自包含」）：/usr 与两条 usrmerge 别名退场。
-	if argvHas(argv, "--ro-bind", "/usr", "/usr") {
-		t.Errorf("蛋模式仍在挂宿主 /usr ⇒ libc 会解析到宿主那件（假自包含）：%v", argv)
+	// ★ 2026-11-22 口径修正（edge-node 真机实测）：`/usr` **必须**在 —— loader/libc 由宿主提供是唯一
+	// 可跑形态（把蛋内 lib 绑到 /lib64 会让 execve 返回 EACCES、单元 status=126）。
+	if !argvHas(argv, "--ro-bind", "/usr", "/usr") {
+		t.Errorf("蛋模式缺宿主 /usr ⇒ 实测 execve 会 EACCES：%v", argv)
+	}
+	if !argvHas(argv, "--setenv", "LD_LIBRARY_PATH", filepath.Join(root, "engine", "lib")) {
+		t.Errorf("蛋模式缺 LD_LIBRARY_PATH=蛋内 lib：蛋内库不会被搜到：%v", argv)
 	}
 	if argvHas(argv, "--symlink", "usr/bin", "/bin") || argvHas(argv, "--symlink", "usr/sbin", "/sbin") {
 		t.Errorf("蛋模式不该再有 usrmerge 的 /bin /sbin 链接（指向已不存在的 /usr）：%v", argv)
@@ -158,9 +160,11 @@ func TestEggHatch_MountsComeFromExpandedEgg(t *testing.T) {
 			t.Errorf("蛋孵化时宿主引擎目录不该出现在 argv 里：%q", a)
 		}
 	}
-	// usrmerge 的 /lib /lib64 链接必须退场（两套落点会打架）
-	if argvHas(argv, "--symlink", "usr/lib", "/lib") || argvHas(argv, "--symlink", "usr/lib64", "/lib64") {
-		t.Errorf("/lib 与 /lib64 必须由蛋提供，不该再有 usrmerge 链接：%v", argv)
+	// ★ 2026-11-22：`/lib` `/lib64` 现在**就是**宿主 usrmerge 链接（loader 落点归宿主）；
+	// 蛋内 lib 只许出现在 LD_LIBRARY_PATH 里，不许再直接绑到这两个落点。
+	if argvHas(argv, "--ro-bind", filepath.Join(root, "engine", "lib"), "/lib64") ||
+		argvHas(argv, "--ro-bind", filepath.Join(root, "engine", "lib"), "/lib") {
+		t.Errorf("蛋内 lib 不许再绑到 /lib64|/lib（实测 execve EACCES）：%v", argv)
 	}
 	// 包封契约：映射产物要过 hatch.Spec.Validate（否则真孵化在 Validate 就拒了）
 	if err := spec.Validate(); err != nil {

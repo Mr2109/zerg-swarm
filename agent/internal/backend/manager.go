@@ -346,7 +346,13 @@ func (m *Manager) Start(modelName string) (map[string]interface{}, error) {
 		//   「已驻留，直接复用」⇒ egg run 假成功、引擎永不重起（实测 12:08:12 这一秒内）。
 		//   ⇒ 复用前做一次**最短端口拨号**（200ms，本机）；不通就按未驻留处理，落到真加载。
 		//   代价：/load 是低频动作，一次本机握手可忽略。
-		if sp.proc != nil && sp.port > 0 && !portReachable(sp.port, 200*time.Millisecond) {
+		// ★ 2026-11-22 真机（第三次同一族缺陷）：探活原条件 `sp.proc != nil` 只覆盖**裸起**路径；
+		// **孵化路径** `sp.proc` 恒 nil（引擎是 systemd 单元里的进程）⇒ 探活被整个跳过 ⇒
+		// 单元早没了也回「已驻留，直接复用」，`egg run` 假成功、引擎永不重起。
+		// 实测：CLI 回 `load 已加载` 2.1s，同时 `systemctl status zerg-qwen2-5-3b` = Unit could not be found。
+		// ⇒ 判据改成**只看端口**（两条路径的 port 都在 sp 上，语义一致）。
+		probeAlive := (sp.proc != nil || sp.Unit != "") && sp.port > 0
+		if probeAlive && !portReachable(sp.port, 200*time.Millisecond) {
 			log.Printf("[backend] 复用判据未过：端口 %d 不通 ⇒ 按未驻留处理（✗ 不报已驻留）: model=%s", sp.port, modelName)
 			delete(m.procs, modelName)
 			sp.state = StateCrashed

@@ -27,6 +27,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/agent/internal/registry"
@@ -193,6 +194,14 @@ func (m *Manager) defaultPinConflict(model string) map[string]interface{} {
 	if sp == nil || sp.state == StateCrashed || sp.state == StateDraining {
 		return nil // 没驻留 / 已经不服务了 ⇒ 没有「会被驱逐」的对象
 	}
+	// ★ 2026-11-22 真机缺口：账本里留着的「幽灵驻留」（进程已死、端口已断）同样不是
+	// 「会被驱逐的对象」——否则一次没退干净的卸载会让该机**永久拒装任何其它模型**
+	// （实测：stop 返回 ok、端口已拒连，但 m.procs 条目还在 ⇒ 换蛋全被 409 挡住，
+	// 且 `resource unpin` 也解不开，因为钉住的是驻留表而不是 pin 位）。
+	if !residentAliveLocked(m, sp) {
+		log.Printf("[backend] ⚠ 默认模型 %s 是幽灵驻留（进程已不在）⇒ 不算驱逐对象，放行本次装载", def)
+		return nil
+	}
 	if m.registry == nil {
 		return nil
 	}
@@ -280,4 +289,38 @@ func (si ServedInfo) PinnedHeaderValue() string {
 		return fmt.Sprintf("pinned:%d", int(si.PinRemainS))
 	}
 	return ""
+}
+
+// procAliveLocked 驻留条目对应的进程是否真的还活着（信号 0 探测；调用方持锁）。
+//
+// 只判「进程存在」，不判端口/服务状态 —— 本函数的用途是**不把死进程当驻留**，
+// 端口是否在听由 health/ready 那套判据负责（§九 M3：缺 ≠ 未加载，但死进程 ≠ 驻留）。
+func residentAliveLocked(m *Manager, sp *subproc) bool {
+	if sp == nil {
+		return false
+	}
+	// 口径：**只有"确知已死"才判幽灵**；查不到就当仍在驻留（fail-closed —— 宁可拦，
+	// 不可把真在服务的默认模型当成死的放走）。
+	//   ① 裸 exec 路径：有本端进程句柄 ⇒ 信号 0 探活；
+	//   ② 孵化路径：本端无句柄（sp.proc 恒 nil），活口是 enginePID ⇒ 有 pid 就探它；
+	//   ③ 两者都没有（夹具/中间态）⇒ 不知道 ⇒ 按活着处理。
+	if sp.proc != nil {
+		if sp.proc.Process == nil {
+			return true
+		}
+		return sp.proc.Process.Signal(syscall.Signal(0)) == nil
+	}
+	if sp.enginePID > 0 {
+		return pidAliveCheap(sp.enginePID)
+	}
+	return true
+}
+
+// pidAliveCheap 信号 0 探活（只看进程在不在）。
+func pidAliveCheap(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil || p == nil {
+		return false
+	}
+	return p.Signal(syscall.Signal(0)) == nil
 }

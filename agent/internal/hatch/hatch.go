@@ -612,7 +612,17 @@ func BuildBwrapArgv(s Spec) ([]string, error) {
 	// **从蛋孵化**：改成蛋内 loader 目录的只读绑定 —— `PT_INTERP` 的绝对落点由蛋提供，宿主 `/usr`
 	// 在空间里有没有都不影响 exec（这是「空根也能起」的那一半）。
 	if s.EggLoaderDir != "" {
-		argv = append(argv, "--ro-bind", s.EggLoaderDir, "/lib64", "--ro-bind", s.EggLoaderDir, "/lib")
+		// ★ 2026-11-22 真机实测（v3 直挂首跑）：把**蛋内 lib 当成 `/lib64`** 会让 execve 返回
+		// EACCES —— 蛋内 `ld-linux-x86-64.so.2` 被绑到 `/lib64` 后，内核按 `PT_INTERP` 打开
+		// 解释器失败，连 `ld-linux` 自身都起不来（`bwrap: execvp …: Permission denied`，
+		// 单元 status=126）。同一枚 PIE 件在「宿主 loader + `LD_LIBRARY_PATH=蛋内 lib`」下
+		// 正常输出 `version: …` ⇒ 落点必须留给宿主工具链，蛋内库只走搜索路径。
+		argv = append(argv,
+			"--ro-bind", "/usr", "/usr",
+			"--symlink", "usr/lib", "/lib",
+			"--symlink", "usr/lib64", "/lib64",
+			"--setenv", "LD_LIBRARY_PATH", s.EggLoaderDir,
+		)
 	} else {
 		argv = append(argv, "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64")
 	}

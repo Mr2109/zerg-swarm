@@ -4,7 +4,7 @@ package main
 //
 // 口径（全部写死，来自实测）：
 //   - 只认 **v3 蛋**（头 `ver=3` + 索引 `layout=erofs-v3`）；v2 段表蛋没有镜像可挂 ⇒ 明确拒，提示用 `egg hatch`
-//   - 挂载选项恒为 `ro,directio,fsoffset=<索引里的 fsoffset>`：
+//   - 挂载选项恒为 `ro,directio,nosuid,nodev,fsoffset=<索引里的 fsoffset>`：
 //     · `ro` 本身等价于 erofs 的只读语义（§15.3）
 //     · **`directio` 不可省** —— 512MB 实测：不加 ⇒ page cache 2×（1024MB），加 ⇒ 1×（514MB）（§17.1）
 //     · `fsoffset` 必须与打包时一致（1MiB 对齐）
@@ -166,13 +166,27 @@ func zegEggMountWithIO(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	// nosuid,nodev 与 directio 同为硬要求：断掉「镜像里放 setuid 二进制再执行」的提权路。
-	opts := fmt.Sprintf("ro,directio,nosuid,nodev,fsoffset=%d", fsOff)
-	cmd := exec.Command("mount", "-t", "erofs", "-o", opts, eggAbs, mntAbs)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		fmt.Fprintf(stderr, "%s: 挂载失败: %v · %s\n", zegEggMountProg, err, strings.TrimSpace(string(out)))
-		fmt.Fprintf(stderr, "  提示：内核态 erofs 挂载需要 CAP_SYS_ADMIN（设计稿 §5 P1）；无权限时请用 setuid 助手 zerg-egrmount\n")
-		return 1
+	// ★ 2026-11-22 真机实测：`directio` **必须关**（v3 真蛋首跑：rocBLAS 读 `TensileLibrary.dat`
+	// 报 `Illegal seek`，引擎起来即死）。代价是权重多占一份 page cache（512MB 实测 Δ=1024MB
+	// vs 514MB），但正确性优先。需要省 cache 的场景走助手显式选项 `mount <蛋> <点> directio`。
+	// ★ 2026-11-22：默认不带 `directio`（换蛋提速；见 agent/internal/eggpkg/mount_v3.go 同批注释）
+	opts := fmt.Sprintf("ro,nosuid,nodev,fsoffset=%d", fsOff)
+	// ★ 2026-11-22 治本：**优先走 setuid 助手**（与 agent 同一条实现、同一份白名单）。
+	// 原实现直接 exec `mount(8)`：普通用户必然 `必须以超级用户身份使用 mount`（exit 32），
+	// 而且白名单口径与助手不一致 —— 同一天里同一个蛋"agent 能挂、CLI 挂不了"就是这么来的。
+	if hp := zegEgrmountHelper(); hp != "" {
+		if out, herr := exec.Command(hp, "mount", eggAbs, mntAbs).CombinedOutput(); herr != nil {
+			fmt.Fprintf(stderr, "%s: 助手挂载失败: %v · %s\n", zegEggMountProg, herr, strings.TrimSpace(string(out)))
+			return 1
+		}
+	} else {
+		cmd := exec.Command("mount", "-t", "erofs", "-o", opts, eggAbs, mntAbs)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			fmt.Fprintf(stderr, "%s: 挂载失败: %v · %s\n", zegEggMountProg, err, strings.TrimSpace(string(out)))
+			fmt.Fprintf(stderr, "  提示：内核态 erofs 挂载需要 CAP_SYS_ADMIN（设计稿 §5 P1）；无权限时请用 setuid 助手 zerg-egrmount\n")
+			return 1
+		}
 	}
 	// 校验一：SOURCE 必须是蛋件路径
 	if src, ferr := zegFindmntSource(mntAbs); ferr != nil || src != eggAbs {
@@ -210,7 +224,14 @@ func zegEggUnmountWithIO(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "zerg egg unmount: %v\n", err)
 		return 1
 	}
-	out, uerr := exec.Command("umount", mntAbs).CombinedOutput()
+	// ★ 2026-11-22：卸载同样优先走助手（与挂载同一条实现；普通用户不需要 root）。
+	var out []byte
+	var uerr error
+	if hp := zegEgrmountHelper(); hp != "" {
+		out, uerr = exec.Command(hp, "unmount", mntAbs).CombinedOutput()
+	} else {
+		out, uerr = exec.Command("umount", mntAbs).CombinedOutput()
+	}
 	if uerr != nil {
 		fmt.Fprintf(stderr, "zerg egg unmount: 卸载失败: %v · %s\n", uerr, strings.TrimSpace(string(out)))
 		fmt.Fprintf(stderr, "  若是 EBUSY：先停掉引用它的进程（孵化器先 cgroup.kill 再卸载，设计稿 §15.3）\n")
@@ -275,4 +296,20 @@ func cmdEggUnmountInv(inv *invocation, stdout, stderr io.Writer) int {
 
 func cmdEggMountsInv(inv *invocation, stdout, stderr io.Writer) int {
 	return zegEggMountsWithIO(stdout, stderr)
+}
+
+// zegEgrmountHelper —— setuid 助手的落点（`$ZERG_EGRMOUNT` 覆盖，缺省 /usr/local/sbin/zerg-egrmount）。
+//
+// 返回空串 = 本机没有助手（macOS 开发机常态）⇒ 调用方回落 `mount(8)`（要 root）。
+func zegEgrmountHelper() string {
+	if v := strings.TrimSpace(os.Getenv("ZERG_EGRMOUNT")); v != "" {
+		if fi, err := os.Stat(v); err == nil && !fi.IsDir() {
+			return v
+		}
+	}
+	const def = "/usr/local/sbin/zerg-egrmount"
+	if fi, err := os.Stat(def); err == nil && !fi.IsDir() {
+		return def
+	}
+	return ""
 }
