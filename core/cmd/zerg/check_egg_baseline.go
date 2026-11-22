@@ -111,18 +111,19 @@ func checkEggBaselineGateMain(stdout, stderr io.Writer, argv []string) int {
 		fmt.Fprintf(stderr, "check-egg-baseline: %s 下一枚 .egg 都没有 ⇒ 判不了\n", root)
 		return 2
 	}
-	fmt.Fprintf(stdout, "%-36s %-8s %-8s %s\n", "蛋", "可加载", "有契约", "可卸载")
+	fmt.Fprintf(stdout, "%-34s %-7s %-7s %-7s %s\n", "蛋", "可加载", "有契约", "可执行", "可卸载")
 	bad := 0
 	for _, egg := range eggs {
 		name := filepath.Base(egg)
 		mnt, err := zegMountOldEgg(egg)
 		if err != nil {
-			fmt.Fprintf(stdout, "%-36s %-8s %-8s %s\n", name, "✗", "-", "-")
+			fmt.Fprintf(stdout, "%-34s %-7s %-7s %-7s %s\n", name, "✗", "-", "-", "-")
 			fmt.Fprintf(stdout, "    └ 挂载失败：%v\n", err)
 			bad++
 			continue
 		}
 		cname, hasC := cebHasContract(mnt)
+		engOK, engWhy := cebEngineProbe(mnt)
 		zegUmountOldEgg(mnt)
 		residue := cebStillMounted(mnt)
 		okM, okU := "✓", "✓"
@@ -136,8 +137,14 @@ func checkEggBaselineGateMain(stdout, stderr io.Writer, argv []string) int {
 		if hasC {
 			cCol = "✓(" + cname + ")"
 		}
-		fmt.Fprintf(stdout, "%-36s %-8s %-8s %s\n", name, okM, cCol, okU)
-		if !hasC || residue {
+		eCol := "✗"
+		if engOK {
+			eCol = "✓"
+		} else if engWhy != "" {
+			eCol = "－" // 无引擎的小蛋（测试蛋）：不判，也不当通过
+		}
+		fmt.Fprintf(stdout, "%-34s %-7s %-7s %-7s %s\n", name, okM, cCol, eCol, okU)
+		if !hasC || residue || (engWhy == "" && !engOK) {
 			bad++
 		}
 	}
@@ -148,4 +155,79 @@ func checkEggBaselineGateMain(stdout, stderr io.Writer, argv []string) int {
 	}
 	fmt.Fprintf(stdout, "⇒ rc=0：%d/%d 枚底线 L1 全过\n", len(eggs), len(eggs))
 	return 0
+}
+
+// cebEngineProbe —— L2：蛋内引擎是否可执行（不需要 GPU，只看结构）。
+//
+//	判据：`engine/<平台键>/` 下有可执行件（`bin/*` 或 `run.sh`）**且**能找到 loader
+//	      （`ld-linux*` / `ld-musl*`，在 `engine/lib`、`engine/<平台键>/lib` 或 `engine/<平台键>/bin` 下）。
+//	      ★ 2026-11-23 加严：`bin/` 里有可执行文件 ≠ 能跑 —— gemma 那枚蛋收的是编译树（`bin/` 有
+//	      `libggml*.so`，但既无 `lib/` 也无 loader），旧判据把它判成“通过”，实际孵化直接 ENOENT。
+//	      只判“有可执行件”是假绿；loader 是 PT_INTERP 的落点，缺它 exec 必然失败。
+//	无 `engine/` 目录 ⇒ 返回 why≠""
+//	（典型是“只有权重”的小蛋/测试蛋）⇒ 本项记为「不适用」，
+//	✗ 不当通过（“没有引擎”与“引擎坏了”必须能区分）。
+func cebEngineProbe(mnt string) (bool, string) {
+	engDir := filepath.Join(mnt, "engine")
+	ents, err := os.ReadDir(engDir)
+	if err != nil || len(ents) == 0 {
+		return false, "no-engine"
+	}
+	exeOK := false
+	for _, d := range ents {
+		if !d.IsDir() {
+			continue
+		}
+		p := filepath.Join(engDir, d.Name())
+		for _, rel := range []string{"run.sh", "bin"} {
+			q := filepath.Join(p, rel)
+			if rel == "bin" {
+				bins, err := os.ReadDir(q)
+				if err != nil {
+					continue
+				}
+				for _, b := range bins {
+					if fi, err := b.Info(); err == nil && !b.IsDir() && fi.Mode()&0o111 != 0 {
+						exeOK = true
+					}
+				}
+				continue
+			}
+			if fi, err := os.Stat(q); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+				exeOK = true
+			}
+		}
+	}
+	if !exeOK {
+		return false, ""
+	}
+	if !cebHasLoader(engDir) {
+		return false, "no-loader"
+	}
+	return true, ""
+}
+
+// cebHasLoader —— engine/ 下（两层以内）是否存在 loader（`ld-linux*` / `ld-musl*`）。
+func cebHasLoader(engDir string) bool {
+	var walk func(dir string, depth int) bool
+	walk = func(dir string, depth int) bool {
+		if depth > 2 {
+			return false
+		}
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return false
+		}
+		for _, e := range ents {
+			n := e.Name()
+			if strings.HasPrefix(n, "ld-linux") || strings.HasPrefix(n, "ld-musl") {
+				return true
+			}
+			if e.IsDir() && walk(filepath.Join(dir, n), depth+1) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(engDir, 0)
 }

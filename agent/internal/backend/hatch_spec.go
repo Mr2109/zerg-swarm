@@ -714,6 +714,11 @@ func eggWiringForWithProgress(eggID string, entry *registry.ModelEntry, engineIm
 		}
 	}
 	loader = filepath.Clean(loader)
+	if os.Getenv("ZERG_DEBUG_LOADER") != "" {
+		libAlt := eggEngineKeyedPath(root, "lib")
+		binAlt := eggEngineKeyedPath(root, "bin")
+		log.Printf("[debug-loader] egg=%s root=%s loader=%s libAlt=%q binAlt=%q", eggID, root, loader, libAlt, binAlt)
+	}
 	if st, err := os.Stat(loader); err != nil {
 		return nil, fmt.Errorf("卵 %s：蛋内 loader 目录 %s 读不到（%v）——拒孵（PT_INTERP 写死 /lib64/ld-linux-*.so.2，"+
 			"这个目录要落到 /lib64；没有它 exec 直接 ENOENT）", eggID, loader, err)

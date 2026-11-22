@@ -1538,7 +1538,7 @@ func (m *Manager) healthCheck(sp *subproc) bool {
 func (m *Manager) waitForReady(sp *subproc) error {
 	// 本轮判定的「代」：只要代变了（停机/被替换/重起），本轮的观测一律作废。
 	myEpoch := sp.epoch.Add(1)
-	const timeout = 120 * time.Second
+	timeout := hatchReadyTimeout(os.Getenv)
 	deadline := time.Now().Add(timeout)
 	interval := 2 * time.Second
 	probeLogged := false
@@ -1580,6 +1580,37 @@ func (m *Manager) waitForReady(sp *subproc) error {
 		time.Sleep(interval)
 	}
 	return fmt.Errorf("等待后端就绪超时 (%s)", timeout)
+}
+
+// EnvHatchReadyTimeout 就绪等待上限（秒）。缺省 120s 不变；大蛋（90G 级权重读盘就超两分钟）须显式放宽。
+//
+// 为什么不是「按模型大小自动算」：权重字节数推不出真机加载时间（盘速、page cache、引擎初始化都参与），
+// 自动推算只会把「慢」换成「猜」。给一个显式出口、默认值不动，谁遇到大模型谁把它调大。
+const EnvHatchReadyTimeout = "ZERG_HATCH_READY_TIMEOUT_S"
+
+// hatchReadyTimeout 解析就绪等待上限：未设置 / 空 / 非法 / ≤0 ⇒ 缺省 120s（配置错误一律不放宽判据）；
+// 合法值夹在 [10s, 3600s]。
+func hatchReadyTimeout(getenv func(string) string) time.Duration {
+	const def = 120 * time.Second
+	if getenv == nil {
+		return def
+	}
+	raw := strings.TrimSpace(getenv(EnvHatchReadyTimeout))
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return def
+	}
+	d := time.Duration(n) * time.Second
+	if d < 10*time.Second {
+		return 10 * time.Second
+	}
+	if d > 3600*time.Second {
+		return 3600 * time.Second
+	}
+	return d
 }
 
 // EnvPortPool 子端专用端口区间（如 "9400-9999"）。未设置时用默认 9000-9999。

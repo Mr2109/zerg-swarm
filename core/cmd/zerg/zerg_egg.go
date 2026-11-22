@@ -3923,6 +3923,12 @@ func zegSubtreeOfEgg(eggPath string) map[string]string {
 
 func zegRepoRecord(eggPath string, subtree map[string]string) error {
 	root := strings.TrimSpace(os.Getenv("ZERG_EGG_REPO"))
+	// ★ 2026-11-22（实测教训）：蛋仓记账会把**整枚蛋**复制进 blobs/ ⇒ 每打一枚就多一份
+	//   （实测清出 196G 全是这种副本）。批量重打时用 `ZERG_EGG_REPO=off` 关掉记账；
+	//   蛋本身才是真源，仓只是可重建的索引。
+	if root == "off" || root == "no" || root == "none" || root == "0" {
+		return nil
+	}
 	if root == "" {
 		home, err := os.UserHomeDir()
 		if err != nil || home == "" {
