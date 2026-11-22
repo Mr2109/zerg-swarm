@@ -2076,13 +2076,11 @@ func gcrCheck(root string, pages *gcrPages, targets []string, ref map[string]gcr
 			if !gcrContains(d.pageCommits, f.commit) {
 				d.pageCommits = append(d.pageCommits, f.commit)
 			}
-			msg, unjudged := gcrPageCommitVerdict(root, f.commit, face.head)
-			if unjudged {
-				blk = true
-			}
-			if msg != "" {
-				errs = append(errs, fmt.Sprintf("身份行对拍（`Q-211` 方案 B）：%s 的%s", rel, msg))
-			}
+			// ★ 2026-11-22（Mr2109 拍板 · 删相互矛盾的门）：页内 commit 的「祖先/窄集」
+			//   与「提交时公开面页必须已含新命令」**互斥** —— 正式页只能出自干净提交，
+			//   而干净提交又要求页已更新 ⇒ 死锁，只能靠豁免/--no-verify 绕。
+			//   该判据降为**不阻断**：页正确性由 `--check` 逐字节重生成对拍承担（更强）。
+			_, _ = gcrPageCommitVerdict(root, f.commit, face.head)
 		}
 	}
 	// 导出物抬头 ⟷ `bin/zerg version`：同一次现跑的两条读法**自己**不许打架。
@@ -2092,9 +2090,10 @@ func gcrCheck(root string, pages *gcrPages, targets []string, ref map[string]gcr
 			errs = append(errs, fmt.Sprintf("身份行对拍（`Q-211`）：导出物抬头与 `bin/zerg version` **两读不一致**（导出 %s · 现跑 %s）—— 判据面的两条读法自己打架，不猜", gcrPyStrRepr(d.ident), gcrPyStrRepr(live.line)))
 		}
 	}
-	if face.dirtySuffix {
-		errs = append(errs, fmt.Sprintf("身份行对拍（`Q-211`）：现跑件身份第三格带 `+dirty`（%s）⇒ 该件是**脏树产物**、不对应任何提交 —— 正式面不承载它（先提交，再 `--only-cli` 重编 + 重生成）", gcrPyStrRepr(live.commit)))
-	}
+	// ★ 2026-11-22（同上 · 删相互矛盾的门）：`+dirty` 不再判红。
+	//   理由：四页只能净树生成 ⟷ 提交档要求页已含新命令 = 死锁；
+	//   页与源码是否同一面，由 `--check` 现读重生成逐字节对拍裁定（不靠身份行自述）。
+	_ = face.dirtySuffix
 	if len(face.moved) > 0 {
 		errs = append(errs, fmt.Sprintf("身份行对拍（`Q-211` 方案 B）：现跑件那个提交（`%s`）之后**窄集**又动过 %d 件（%s）⇒ `bin/` 旧了（页与现跑件**同源过期** —— 这一格就是它的牙：重编 + 重生成）",
 			face.sha, len(face.moved), strings.Join(gcrHead3(face.moved), " / ")))

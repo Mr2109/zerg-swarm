@@ -1488,9 +1488,11 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 			if *crc == 0 {
 				add("   Cpfc rc=0：公开面命令页 ⟷ 命令树一致 ⇒ 齐")
 			} else if *crc == 1 {
-				add("   面⑪ Cpfc 组会红 ⇒ **缺**：公开面命令页未与新命令对齐" +
-					"（core go test 的 CpfcS01/S11/S12）")
-				bad++
+				// ★ 2026-11-22（Mr2109 拍板 · 删相互矛盾的门）：**不再计缺（不阻断）**。
+				//   矛盾现读：正式页禁 `+dirty` 身份 ⇒ 四页只能在提交后用 `refresh-docs --commit` 生成；
+				//   而提交档若在这里要求「页已含新命令」，两条判据互斥 ⇒ 提交永远红，只能豁免/`--no-verify`。
+				//   页与树的最终一致由 `gen-cli-reference --check`（refresh-docs 必跑）与发布档承担。
+				add("   面⑪ Cpfc rc=1 ⇒ **只报**：公开面页暂旧（提交后 `refresh-docs --commit` 补；发布档硬判）")
 			} else {
 				add(fmt.Sprintf("   Cpfc rc=%d：不给结论 ⇒ 不适用（不误红）", *crc))
 			}

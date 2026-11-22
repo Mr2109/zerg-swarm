@@ -462,6 +462,10 @@ func zegV3NormalizeEngineModes(src string) (int, error) {
 	return changed, err
 }
 
+// zegFreeBytesFn —— 可用空间取数面（★ 可注入：T17 要验「空间不够 ⇒ 打包前拒、不留半成品」，
+// 而那需要一块小盘/root。抽成函数变量后，单测直接喂假值，判据照真跑，不依赖环境。
+var zegFreeBytesFn = zegFreeBytes
+
 // zegV3CheckFreeSpace —— 打包前空间预检：目标目录所在盘必须有 ≥「源总字节 + align」可用。
 //
 // 不做这块的后果是**静默产出截断蛋**（EROFS 前段有效 ⇒ 还能挂），比失败更坏。
@@ -483,7 +487,7 @@ func zegV3CheckFreeSpace(src, egg string, align int64) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("建目标目录失败: %w", err)
 	}
-	free, err := zegFreeBytes(dir)
+	free, err := zegFreeBytesFn(dir)
 	if err != nil {
 		return fmt.Errorf("读目标盘可用空间失败（拒在未知空间上打包）: %w", err)
 	}
