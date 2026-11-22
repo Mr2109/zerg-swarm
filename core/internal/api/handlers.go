@@ -286,6 +286,20 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		startStatus = v
 	}
+	// ★ 2026-11-23（Mr2109 定）：**任务底层就是对话轮次 ⇒ 未指定模型时跟随"对话默认模型"**。
+	//
+	// 语义两条，缺一不可：
+	//   ① 任务**显式指定**了模型（`--model` / `model:` 键）⇒ 原样用，绝不覆盖（指定优先）；
+	//   ② 没指定 ⇒ 取对话默认（`<状态目录>/chat-default-model.json` > env > 网关 live > 内置），
+	//      并把"这名字是谁给的"打进日志 —— 否则"任务用哪个模型跑的"在外部无法分辨。
+	//
+	// 为什么不再留空：空 model 到执行侧只能靠猜，而猜错的表现是"任务回答与预期模型不符"，比报错难查。
+	taskModel := strings.TrimSpace(req.Model)
+	if taskModel == "" {
+		m, src := defaultChatModelResolved()
+		taskModel = m
+		slog.Info("任务未指定模型 ⇒ 跟随对话默认", "model", m, "source", src)
+	}
 	task := &Task{
 		ID:              id,
 		Description:     description,
@@ -293,7 +307,7 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Type:            taskType,
 		Status:          startStatus,
 		Kind:            taskKind, // GAP-20261107-02：任务性质（缺省「实现」，老任务才为空）
-		Model:           req.Model,
+		Model:           taskModel,
 		Workdir:         req.Workdir,
 		Flow:            req.Flow, // v2.5.6: "zerg"=程序定量驱动新流程
 		ParentSessionID: req.ParentSessionID,

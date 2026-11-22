@@ -13,6 +13,7 @@ package backend
 import (
 	"bytes"
 	"log"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +23,21 @@ import (
 
 // startPinManager 造一个「Qwen 已 ready 驻留」的管理器（注册表里另有 Other 可被点名）。
 // Start/StartExplicit 走「已驻留直接复用」这条不打进程的真路径。
+//
+// ★ 2026-11-23：机器级默认模型已删除（原 dpinRegistry/dpinManager 随 default_pin_test.go 一起删），
+// 这里改为本地夹具注册表 + 直接构造 Manager —— 只有 start-pin（显式启动 60s 保护）还需要它。
 func startPinManager(t *testing.T, pinUntil time.Time) *Manager {
 	t.Helper()
-	reg := dpinRegistry(t, "") // 无默认模型 ⇒ 不被默认模型长 pin / 拒装逻辑干扰
+	yp := t.TempDir() + "/agent_models.yaml"
+	yaml := "Qwen:\n  backend: llama-server\n  file: /tmp/Qwen.gguf\n" +
+		"Other:\n  backend: llama-server\n  file: /tmp/Other.gguf\n"
+	if err := os.WriteFile(yp, []byte(yaml), 0o644); err != nil {
+		t.Fatalf("写夹具注册表失败: %v", err)
+	}
+	reg, err := registry.New(yp)
+	if err != nil {
+		t.Fatalf("加载夹具注册表失败: %v", err)
+	}
 	procs := map[string]*subproc{
 		"Qwen": {
 			model:    "Qwen",
@@ -35,7 +48,12 @@ func startPinManager(t *testing.T, pinUntil time.Time) *Manager {
 			pinUntil: pinUntil,
 		},
 	}
-	return dpinManager(reg, "", procs)
+	return &Manager{
+		procs:          procs,
+		loading:        make(map[string]*loadWaiter),
+		eggMaxOverride: make(map[string]time.Duration),
+		registry:       reg,
+	}
 }
 
 // pinOf 读某模型的 pin 截止时刻与 pinStart 标记（测试观测用）。

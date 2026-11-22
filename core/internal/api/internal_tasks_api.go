@@ -90,10 +90,13 @@ func (h *Handlers) InternalTaskRunHandler(w http.ResponseWriter, r *http.Request
 		Type:        "internal",
 		Priority:    5,
 		Status:      "queued",
-		Model:       "Qwen3.8-27B", // 内部任务模型池第一个（自动触发走轮换——手动执行固定测试）
-		Flow:        "zerg",        // v2.5.6: 新流程（状态机——方案/选定/执行/封闭）
-		SkillKey:    found.ID,      // v2.5.6: skill 归属=任务独属（def.ID）
-		CreatedAt:   time.Now(),
+		// ★ 2026-11-23（Mr2109 定）：删掉写死的模型名 —— 内部任务同样跟随"对话默认模型"
+		//   （<状态目录>/chat-default-model.json > env > 网关 live > 内置）。
+		//   原先这里硬编码 Qwen3.8-27B：换默认模型时任务仍用旧名，且没有任何人看见。
+		Model:     defaultChatModel(),
+		Flow:      "zerg",   // v2.5.6: 新流程（状态机——方案/选定/执行/封闭）
+		SkillKey:  found.ID, // v2.5.6: skill 归属=任务独属（def.ID）
+		CreatedAt: time.Now(),
 	}
 	h.Scheduler.Submit(task)
 	writeJSON(w, http.StatusOK, map[string]interface{}{

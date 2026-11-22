@@ -247,10 +247,8 @@ func (m *Manager) PatrolResidency() []ResidencyRecord {
 		return nil
 	}
 	now := time.Now()
-	// ★ 缺口 GAP-20261019-01（TTL 续期）：默认模型的 pin 在这里续 —— 复用本函数既有的
-	//   **2 秒级巡检**（`residencyPatrolMin` 的节流在下面），**不新起常驻 goroutine**。
-	//   位置在 ledgerDisabled 判定之前：账本关掉不等于保护停掉（保护另有总闸 ZERG_DEFAULT_PIN）。
-	m.renewDefaultPin(now)
+	// ★ 2026-11-23：机器级默认模型已删除（全系统只有一个对话默认模型，见 core 的
+	//   chat-default-model.json）⇒ 这里不再续任何「默认模型 pin」。本函数只管账本。
 	if residencyDisabled() {
 		return nil
 	}

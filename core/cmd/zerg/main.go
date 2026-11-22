@@ -434,6 +434,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			inv.unknown = append(inv.unknown, f)
 		}
 	}
+	// ★ 2026-11-23：`--clear` 同样在解析面上户口（`chat default --clear`）⇒ 别族真给要退 2「未知旗标」，
+	//   ✗ 不许静默吞（与上面 `--on`/`--off` 一条形状、同一个收口点）。
+	if inv.hasFlag("--clear") && !usageDeclaresFlag(cmd, "--clear") {
+		inv.unknown = append(inv.unknown, "--clear")
+	}
 	// ★ 同一条数据驱动收口（缺口 `GAP-20261010-20` · 2026-10-17）：`--fail-on-hit` 在解析面刚上户口
 	//   （`parseInvocation` 专用 case）⇒ **全族共用**；若不在此收口，别族（usage 未列它的命令）真给它
 	//   会从「未知旗标 2」退化成**静默吞**（硬约束⑤：既有命令的退码与输出一字不动）。
@@ -2161,6 +2166,11 @@ func parseInvocation(args []string) (*invocation, error) {
 		case a == "--on":
 			inv.kvSet(a, "true")
 		case a == "--off":
+			inv.kvSet(a, "true")
+		// ★ 2026-11-23：`chat default --clear`（清对话默认模型）—— 布尔形态，与 `--on`/`--off` 同一种：
+		//   写进 `inv.kv` 让 `flagGiven`/`hasFlag` 看得见，✗ 不落 `inv.unknown`（那会退化成「未知旗标 2」）。
+		//   用法串（`zerg chat default … [--clear]`）与本表**必须同改**（门73 ⑧裸形态面）。
+		case a == "--clear":
 			inv.kvSet(a, "true")
 		// ★ 本单（Mr2109「甲案」仓内半 · 缺口 GAP-20260927-234「守卫 literal-text」）：`dev edit --literal-text`
 		//   —— **声明口**（布尔）：声明「本次命令行含**字面文本**（写文档 / 写夹具时引用的命令字面），**不是要执行的命令**」。

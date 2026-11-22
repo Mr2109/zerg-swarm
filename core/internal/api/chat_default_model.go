@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Mr2109/zerg-swarm/core/internal/chatdefault"
 	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
@@ -60,6 +61,14 @@ func resetDefaultChatModelCache() {
 }
 
 func defaultChatModelResolved() (model, source string) {
+	// ① 文件：`<状态目录>/chat-default-model.json`（Mr2109 2026-11-23 定：运行时可改，唯一真源）
+	//
+	// 为什么排在最前：这是**人能改、且改完立刻生效**的那一格。env 要重启主控才换、
+	// 网关 live 只反映"此刻挂着的"、内置兜底更是兜底 —— 三级都不能当"默认"本身。
+	// 读侧按 mtime+size 失效 ⇒ 写文件后**下一条对话请求**即用新值，不用重启任何进程。
+	if s, ok := chatdefault.Read(); ok {
+		return s.Model, "file:" + chatdefault.Path()
+	}
 	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_DEFAULT_MODEL")); v != "" {
 		return v, "env:ZERG_CHAT_DEFAULT_MODEL"
 	}

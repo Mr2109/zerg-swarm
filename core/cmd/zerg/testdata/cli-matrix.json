@@ -16021,6 +16021,30 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "chat/default#缺 --yes",
+   "command": "chat default",
+   "argv": [
+    "chat",
+    "default",
+    "SomeModel-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "写面缺 --yes ⇒ 2（D2 纪律：不确认不写）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "chat/default#未知旗标",
+   "command": "chat default",
+   "argv": [
+    "chat",
+    "default",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
   }
  ],
  "tiers": {

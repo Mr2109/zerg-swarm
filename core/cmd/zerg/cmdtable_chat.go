@@ -225,6 +225,22 @@ func cmdtable_chat() []*command {
 			run:      cmdChatModel,
 		},
 		{
+			// ★ 2026-11-23（Mr2109 定）：**全系统只有一个对话默认模型**，落状态目录 json，运行时可改。
+			//   同时删掉 agent 侧「机器级默认模型」（default_pin / 注册表 default: true）——
+			//   "本机默认一个、edge-node 默认另一个"这种概念不再存在。
+			path:     []string{"chat", "default"},
+			danger:   &dangerSpec{dangerD2, "模型名", "设对话默认模型（写 `<状态目录>/chat-default-model.json` · 写完立刻生效、不用重启主控 · 可逆：--clear 或再设一次）", "family_chat_default.go（缺 --yes ⇒ 2）· 同族先例 chat model（D2）", false, dangerScopeOutRepo},
+			kind:     "ChatDefault",
+			opened:   true,
+			summary:  "看/设对话默认模型（无参=读并报来源 file/env/unset · 给模型名=写（需 --yes）· --clear 清除 · 写后回读确认 · 改完下一条对话即生效，✗ 不用重启主控）",
+			usage:    "zerg chat default [<模型名>] [--clear] [--json <字段>] [--yes]",
+			arity:    "any",
+			args:     []string{"模型名（省略 = 只看；与 --clear 二选一）"},
+			fields:   chatDefaultFields,
+			endpoint: "本机文件 <状态目录>/chat-default-model.json（不经服务端 · 原子写 tmp→rename + 回读）",
+			run:      cmdChatDefault,
+		},
+		{
 			path:     []string{"chat", "regenerate"},
 			kind:     "ChatRegenerate",
 			summary:  "回卷到末条用户消息（`POST /{id}/regenerate` 软删其后消息 —— 端点**不重跑**，重跑接着 `chat send`）",
