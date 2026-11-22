@@ -3629,14 +3629,32 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 			}
 			src := a.a
 			if a.fromEgg != "" {
-				mnt, merr := zegMountOldEgg(a.fromEgg)
-				if merr != nil {
-					fmt.Fprintf(stderr, "%s: 迁移前置失败（挂旧蛋）：%v\n", zegProg, merr)
-					return exitFail
+				// ★ 2026-11-22（B 方案）：v2 蛋**解不开挂载**（只有 v3 能直挂）⇒ 先按段表解包到临时目录；
+				//   v3 仍走挂载。两条路都汇到同一个 src，下游打包逻辑一字不改。
+				if lay, lerr := zegEggLayoutOf(a.fromEgg); lerr == nil && lay == 2 {
+					tmp, terr := os.MkdirTemp("", "zerg-v2x-")
+					if terr != nil {
+						fmt.Fprintf(stderr, "%s: 迁移前置失败（建临时目录）：%v\n", zegProg, terr)
+						return exitFail
+					}
+					defer os.RemoveAll(tmp)
+					cnt, xerr := zegExtractV2(a.fromEgg, tmp)
+					if xerr != nil {
+						fmt.Fprintf(stderr, "%s: 迁移前置失败（v2 解包）：%v\n", zegProg, xerr)
+						return exitFail
+					}
+					src = tmp
+					fmt.Fprintf(stdout, "  迁移源：%s（由 %s 按 v2 段表解出 %d 件）\n", tmp, a.fromEgg, cnt)
+				} else {
+					mnt, merr := zegMountOldEgg(a.fromEgg)
+					if merr != nil {
+						fmt.Fprintf(stderr, "%s: 迁移前置失败（挂旧蛋）：%v\n", zegProg, merr)
+						return exitFail
+					}
+					defer zegUmountOldEgg(mnt)
+					src = mnt
+					fmt.Fprintf(stdout, "  迁移源：%s（由 %s 挂出）\n", mnt, a.fromEgg)
 				}
-				defer zegUmountOldEgg(mnt)
-				src = mnt
-				fmt.Fprintf(stdout, "  迁移源：%s（由 %s 挂出）\n", mnt, a.fromEgg)
 			}
 			msg, verr := zegPackV3(src, a.b, v3Align, a.nowVal)
 			if verr != nil {

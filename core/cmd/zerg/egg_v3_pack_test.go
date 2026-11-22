@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/binary"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +41,7 @@ func TestZegPackV3_SmallEgg(t *testing.T) {
 	src := t.TempDir()
 	zegV3MustMk(t, filepath.Join(src, "engine", "linux-amd64-rocm", "bin"))
 	zegV3MustWrite(t, filepath.Join(src, "engine", "linux-amd64-rocm", "bin", "llama-server"), "#!/bin/sh\necho ok\n")
+	zegV3MustMk(t, filepath.Join(src, "models")) // ★ 本机装了 erofs-utils 后本用例首次真跑：此前缺这行（一直 skip 掩盖了）
 	zegV3MustWrite(t, filepath.Join(src, "models", "tiny.gguf"), "GGUF-fake")
 	egg := filepath.Join(t.TempDir(), "small.egg")
 
@@ -61,20 +61,27 @@ func TestZegPackV3_SmallEgg(t *testing.T) {
 	if v := binary.LittleEndian.Uint32(raw[4:8]); v != 3 {
 		t.Fatalf("版本应为 3，实得 %d", v)
 	}
-	align := int64(binary.LittleEndian.Uint64(raw[8:16]))
-	idxLen := int64(binary.LittleEndian.Uint64(raw[16:24]))
-	if align != 1<<20 {
-		t.Fatalf("align 应为 1MiB，实得 %d", align)
-	}
-	var idx zegV3IndexJSON
-	if err := json.Unmarshal(raw[32:32+idxLen], &idx); err != nil {
+	// ★ 2026-11-22：本用例原先按**草案头部布局**读（raw[8:16]=align、raw[32:]=索引），
+	//   而真实 v3 是槽式头（toff/tlen 在 24/32、数据区自 fsoffset 起）。
+	//   以前本机没装 erofs-utils ⇒ 本用例一直 skip，草案口径的错读因此没被暴露。
+	//   现在改为**走生产解析器**判（同一真源，不再自造头部读法）。
+	idx, err := zegParseIndex(egg)
+	if err != nil {
 		t.Fatalf("索引解析失败: %v", err)
 	}
-	if idx.Layout != zegV3Layout || idx.FsOff != align {
-		t.Fatalf("索引不符: layout=%q fsoffset=%d", idx.Layout, idx.FsOff)
+	if idx.Version != 3 {
+		t.Fatalf("索引 version 应为 3，实得 %d", idx.Version)
 	}
-	if int64(len(raw)) != align+idx.PayloadSize {
-		t.Fatalf("文件长度 %d ≠ align(%d)+payload(%d)", len(raw), align, idx.PayloadSize)
+	if idx.Align != 1<<20 {
+		t.Fatalf("align 应为 1MiB，实得 %d", idx.Align)
+	}
+	// ★ v3 段表**只登记镜像段**（文件清单在 `extra.image.files`，不在段表里）——
+	//   这是容器归一的既定形状：段 = 一条 `image.erofs`（role=image、size>0）。
+	if len(idx.Entries) != 1 || idx.Entries[0].Path != "image.erofs" || idx.Entries[0].Role != "image" {
+		t.Fatalf("段表应为单条 image.erofs(role=image)，实得 %+v", idx.Entries)
+	}
+	if idx.Entries[0].Size <= 0 {
+		t.Fatalf("镜像段 size 应 >0，实得 %d", idx.Entries[0].Size)
 	}
 }
 

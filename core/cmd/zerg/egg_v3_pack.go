@@ -218,7 +218,11 @@ func zegPackV3(src, egg string, align int64, now string) (string, error) {
 	if st, err := os.Stat(src); err != nil || !st.IsDir() {
 		return "", fmt.Errorf("源目录不存在或不是目录：%s（%v）⇒ 拒打包（✗ 不打空蛋）", src, err)
 	}
-	if align <= 0 {
+	// ★ 只有 0 = 「没给 ⇒ 用默认」；负数必须拒（此前 `align<=0` 把 -1 也吞成默认 ⇒ 用例判红）。
+	if align < 0 {
+		return "", fmt.Errorf("align 不能为负（实得 %d）", align)
+	}
+	if align == 0 {
 		align = zegV3MinAlign
 	}
 	if !zegIsPow2(align) || align < zegV3MinAlign {
