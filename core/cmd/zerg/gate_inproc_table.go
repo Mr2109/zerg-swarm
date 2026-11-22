@@ -17,6 +17,7 @@ var gateCheckGoEntry = map[string]func(stdout, stderr io.Writer, argv []string) 
 	"baseline-ratchet":                      baselineRatchetGateMain,
 	"bench-summary":                         benchSummaryGateMain,
 	"check-affected-map":                    checkAffectedMapGateMain,
+	"check-egg-baseline":                    checkEggBaselineGateMain,
 	"check-affected-reprove":                checkAffectedReproveGateMain,
 	"check-agentd-unit-default":             checkAgentdUnitDefaultGateMain,
 	"check-ai-direct-edits":                 aidirecteditsGateMain,

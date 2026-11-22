@@ -339,6 +339,7 @@ func zegPackV3(src, egg string, align int64, now string) (string, error) {
 		"largest":     zegV3LargestEntry(entries),
 		"prefetch":    "none", // 显式声明「本蛋不预取」，避免运维误以为有温启动
 	}
+	extra["tree"] = zegV3Tree(entries)
 	extra["image"] = map[string]any{
 		"fsoffset":    imgOff,
 		"size":        imgStat.Size(),
@@ -347,6 +348,7 @@ func zegPackV3(src, egg string, align int64, now string) (string, error) {
 		"entry_count": len(entries),
 		"files":       entries,
 	}
+
 	segs := []*zegEntry{{
 		Path:   "image.erofs",
 		Off:    imgOff,
@@ -585,4 +587,65 @@ func zegV3LargestEntry(entries []zegEntryJSON) map[string]any {
 		return nil
 	}
 	return map[string]any{"path": best.Path, "size": best.Size}
+}
+
+// zegV3Tree —— §26 蛋的 git 树化：按 model/engine/sysroot/contract 分桶算子树摘要。
+//
+//	为什么要它：整枚蛋当一个 blob ⇒ 换一个引擎文件也要重存整枚（4.3G 起），
+//	「模型 blob 天然共享」这条收益就永远拿不到。分桶后每棵子树的 sha 只随本桶变，
+//	升级引擎只增 engine 子树，模型桶的 sha 原样不动（可被上层按 sha 复用）。
+//	物理仍是单文件 EROFS（§24），这里是**逻辑树**：路径 + 大小 + 内容 sha 三元组、
+//	字典序、路径统一 `/`（§28.1 身份哈希规范化）。
+func zegV3Tree(entries []zegEntryJSON) map[string]any {
+	buckets := map[string][]zegEntryJSON{}
+	for _, e := range entries {
+		top := strings.SplitN(strings.TrimPrefix(e.Path, "./"), "/", 2)[0]
+		// 蛋内目录既有单数也有复数（`models/`／`engine/` 是现役布局）⇒ 归一到同一桶，
+		// 否则模型桶恒空、所有重量级内容都落进 other，「换引擎只动 engine」就不成立。
+		switch top {
+		case "model", "models":
+			buckets["model"] = append(buckets["model"], e)
+		case "engine", "engines":
+			buckets["engine"] = append(buckets["engine"], e)
+		case "sysroot", "sysroots":
+			buckets["sysroot"] = append(buckets["sysroot"], e)
+		case "contract", "contracts":
+			buckets["contract"] = append(buckets["contract"], e)
+		default:
+			// ★ 根级技能书 = 契约（§25）：`SKILL.md` / `skill.json` / `skill.vN.json` 归 contract 桶，
+			//   否则「只升级技能书」会被记成 other 变更，说不清是契约升级还是杂项变动。
+			base := strings.ToLower(strings.SplitN(strings.TrimPrefix(e.Path, "./"), "/", 2)[0])
+			if strings.HasSuffix(base, ".md") && strings.HasPrefix(base, "skill") || base == "contract.json" {
+				buckets["contract"] = append(buckets["contract"], e)
+			} else {
+				buckets["other"] = append(buckets["other"], e)
+			}
+		}
+	}
+	out := map[string]any{"schema": "zerg/tree.v1"}
+	var totalFiles int
+	var totalBytes int64
+	for _, name := range []string{"model", "engine", "sysroot", "contract", "other"} {
+		list := buckets[name]
+		sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
+		h := sha256.New()
+		var bytes int64
+		for _, e := range list {
+			fmt.Fprintf(h, "%s\x00%d\x00%s\n", strings.TrimPrefix(e.Path, "./"), e.Size, e.SHA256)
+			bytes += e.Size
+		}
+		sub := map[string]any{"count": len(list), "bytes": bytes}
+		if len(list) > 0 {
+			sub["sha256"] = fmt.Sprintf("%x", h.Sum(nil))
+		}
+		out[name] = sub
+		totalFiles += len(list)
+		totalBytes += bytes
+	}
+	out["meta"] = map[string]any{
+		"total_files": totalFiles,
+		"total_bytes": totalBytes,
+		"layout":      zegV3LayoutVer,
+	}
+	return out
 }

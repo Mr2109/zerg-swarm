@@ -3646,7 +3646,7 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 			fmt.Fprintln(stdout, msg)
 			// ★ G5 地基：打包成功后记进蛋仓（内容寻址 + 提交 + CAS 推进 main）。
 			// 失败**不算打包失败**（蛋已落盘），只告警 —— 仓是可重建的索引。
-			if repoErr := zegRepoRecord(a.b); repoErr != nil {
+			if repoErr := zegRepoRecord(a.b, zegSubtreeOfEgg(a.b)); repoErr != nil {
 				fmt.Fprintf(stderr, "%s: 蛋仓记账失败（蛋已生成，可稍后重记）：%v\n", zegProg, repoErr)
 			}
 			return exitOK
@@ -3855,7 +3855,55 @@ func zegUmountOldEgg(mnt string) {
 //
 // 仓根：`$ZERG_EGG_REPO`，缺省 `~/.zerg/egg-repo`。CAS 冲突时**不覆盖**（返回 ErrRefConflict），
 // 由上层决定重试或拒合（§38.3）。
-func zegRepoRecord(eggPath string) error {
+
+// zegSubtreeOfEgg —— 从成品蛋里读回 §26 子树摘要（`extra.tree` 的 model/engine/sysroot/contract/other）。
+//
+//	为什么读回而不是打包时直传：`zegPackV3` 的返回值被多处调用（含测试），不动它的签名；
+//	子树摘要已经在蛋里了，读回是同一真源，且天然校验「写进去的确实能读出来」。
+//	任何读取失败都返回空表（不阻断记账：蛋已落盘，仓是索引不是真相源）。
+func zegSubtreeOfEgg(eggPath string) map[string]string {
+	out := map[string]string{}
+	f, err := os.Open(eggPath)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	hdr := make([]byte, 40)
+	if _, err := f.ReadAt(hdr, 0); err != nil {
+		return out
+	}
+	toff := int64(binary.LittleEndian.Uint64(hdr[24:32]))
+	tlen := int64(binary.LittleEndian.Uint64(hdr[32:40]))
+	if toff <= 0 || tlen <= 0 || tlen > 64<<20 {
+		return out
+	}
+	buf := make([]byte, tlen)
+	if _, err := f.ReadAt(buf, toff); err != nil {
+		return out
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(buf, &doc); err != nil {
+		return out
+	}
+	extra, ok := doc["extra"].(map[string]any)
+	if !ok {
+		return out
+	}
+	tree, ok := extra["tree"].(map[string]any)
+	if !ok {
+		return out
+	}
+	for _, name := range []string{"model", "engine", "sysroot", "contract", "other"} {
+		if sub, ok := tree[name].(map[string]any); ok {
+			if sha, ok := sub["sha256"].(string); ok && sha != "" {
+				out[name] = sha
+			}
+		}
+	}
+	return out
+}
+
+func zegRepoRecord(eggPath string, subtree map[string]string) error {
 	root := strings.TrimSpace(os.Getenv("ZERG_EGG_REPO"))
 	if root == "" {
 		home, err := os.UserHomeDir()
@@ -3882,8 +3930,15 @@ func zegRepoRecord(eggPath string) error {
 	}
 	// ★ 消息只由**内容摘要**决定（不带文件名）：同内容重复打包 ⇒ 同一提交，
 	// 蛋仓才可复算（§26）。目标文件名属构建产物细节，不该影响提交身份。
-	commit, err := repo.Commit(parent, "zerg-egg", fmt.Sprintf("pack blob %s (%d bytes)", sum[:12], size),
-		map[string]string{"egg": sum})
+	tree := map[string]string{"egg": sum}
+	// ★ §26：子树摘要一并入树 —— 换引擎只让 engine 的 sha 变，model/sysroot/contract 原样，
+	//   上层据此可判断「这次重打算不算模型变更」，也是将来按子树复用 blob 的键。
+	for k, v := range subtree {
+		if k != "" && v != "" {
+			tree[k] = v
+		}
+	}
+	commit, err := repo.Commit(parent, "zerg-egg", fmt.Sprintf("pack blob %s (%d bytes)", sum[:12], size), tree)
 	if err != nil {
 		return err
 	}
