@@ -15,7 +15,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/Mr2109/zerg-swarm/agent/internal/eggpkg"
+	"github.com/Mr2109/zerg-swarm/shared/eggpkg"
 )
 
 func main() {

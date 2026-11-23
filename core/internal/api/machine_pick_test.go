@@ -27,7 +27,7 @@ func TestPickChatMachineAvoidsBusy(t *testing.T) {
 	if d != a && d != "" {
 		t.Logf("释放 %s 后新任务钉 %s（期望优先拿空的 %s）", a, d, a)
 	}
-	if got := s.chatTaskMachineOf["t2"]; got != b {
+	if got := s.chatTaskMachineOf["t2"].Machine; got != b {
 		t.Fatalf("占用账被写坏：t2 期望 %s 得到 %s", b, got)
 	}
 }

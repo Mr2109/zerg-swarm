@@ -42,6 +42,16 @@ func cmdtable_task() []*command {
 			endpoint: "GET /api/tasks",
 			run:      cmdTaskShow,
 		},
+		{
+			path:     []string{"task", "workspace"},
+			kind:     "TaskWorkspace",
+			summary:  "给这条任务一个独立工作目录（`<状态目录>/tasks/<id>/` · 已存在则直接打印 · 幂等 · GAP-20261110-01）",
+			usage:    "zerg task workspace <任务 id> [--dry-run]",
+			arity:    "any",
+			args:     []string{"任务 id"},
+			endpoint: "GET /api/tasks",
+			run:      cmdTaskWorkspace,
+		},
 		// ---- 批 D · T-44 `task` 族全动作面（§三 D 族 · 12 个动作名一个不差）----
 		{
 			path:     []string{"task", "submit"},
@@ -216,6 +226,18 @@ func cmdtable_task() []*command {
 			opened:   true,
 			endpoint: "POST /api/tasks/{id}/priority?set=N",
 			run:      cmdTaskPriorityGuarded,
+		},
+		{
+			path:     []string{"task", "reopen"},
+			kind:     "TaskReopen",
+			summary:  "done 改判回 queued（必须带 --why；服务端 POST /api/tasks/{id}/reopen · GAP-20261118-04）",
+			usage:    "zerg task reopen <任务 id> --why <理由> [--dry-run | --yes]",
+			arity:    "any",
+			args:     []string{"任务 id"},
+			danger:   &dangerSpec{dangerD2, "任务 id", "把已 done 的任务改判回队列（可能立刻被派发并占机器）", "§三 D 族 · 缺口 GAP-20261118-04", true, dangerScopeRemote},
+			opened:   true,
+			endpoint: "POST /api/tasks/{id}/reopen",
+			run:      cmdTaskReopen,
 		},
 		// ---- 危险动作：**未开放的那批只登记形状，不开放执行**（§6.2 批 1 零写操作）；
 		// ★ 例外（本刀）：`task terminate` 本版**已开放**（D3 写面 —— 确认档齐就真执行，见下条）。----

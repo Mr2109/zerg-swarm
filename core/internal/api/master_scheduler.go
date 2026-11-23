@@ -452,7 +452,7 @@ type MasterScheduler struct {
 	// （实测 …781000 被钉到已被占的 Mr2109，会话 0 条消息白等 30 分钟）。
 	// 治：挑机时先找**空闲**的那台；全忙才退化为最闲的一台。
 	machineMu         sync.Mutex
-	chatTaskMachineOf map[string]string
+	chatTaskMachineOf map[string]machineLease
 	// C4a-2：第五格回带「首轮是否已写盘」（FirstRoundWroteFile），供「先拆解再动手」闸判断。
 	chatRunner func(ctx context.Context, sessionID, model, prompt string) (string, bool, string, bool, error)
 	// v2.5.x T3e: 推理端（对话执行体的 Infer）。main 装配时经 SetChatInfer 注入一次；nil ⇒ runChatTask 直接置 failed。
@@ -3053,6 +3053,39 @@ func (s *MasterScheduler) PauseTask(taskID string, pause bool) error {
 	return fmt.Errorf("task %s is not in the queue", taskID)
 }
 
+// ReopenTask —— done（终态）改判回 queued（GAP-20261118-04）。
+//
+// 为什么不复用 RetryTask：RetryTask 只认 failed/retry/paused/waiting_retry（非终态回队），
+// 而 done 是**吸收态**（IsTerminal）。改判不是「重试」，是「人把结论推翻了」⇒ 单开一条口子，
+// 且必须带 why（人签语义：谁推翻、凭什么），why 落 FailReason 供审计。
+func (s *MasterScheduler) ReopenTask(taskID, why string) error {
+	why = strings.TrimSpace(why)
+	if why == "" {
+		return fmt.Errorf("改判必须给理由（why 为空 ⇒ 拒执）")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.history {
+		if t.ID != taskID {
+			continue
+		}
+		if t.Status != StatusDone {
+			return fmt.Errorf("只有 done 能改判（现 status=%s）", t.Status)
+		}
+		t.applyStatus(StatusQueued, time.Now())
+		t.Attempt = 0
+		t.RetryCount = 0
+		t.FailReason = "人工改判（done→queued）：" + why
+		delete(s.history, taskID)
+		s.pushQueueLocked(t)
+		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		log.Printf("↩ scheduler: task %s 改判回队（why=%s）", taskID, why)
+		s.dispatchLocked()
+		return nil
+	}
+	return fmt.Errorf("history 里没有任务 %s", taskID)
+}
+
 // RetryTask 重跑任务（failed→queued——同 ID——RetryCount 重置——2026-08-21 Mr2109右键功能）
 func (s *MasterScheduler) RetryTask(taskID string) error {
 	s.mu.Lock()
@@ -3671,30 +3704,137 @@ const defaultChatTaskModel = "example-35b-v2"
 //
 // ★ 为什么不能只按轮次转：引擎是单槽的（llama-server 默认 -np 1），两路撞同一台
 // ⇒ 第二路请求堵在引擎队列里，连轮次都建不起来（会话 0 条消息），白等到墙钟。
-func (s *MasterScheduler) pickChatMachineFor(taskID string) string {
+// pickChatMachineFor 见下方 pickChatMachineForModel（热机优先的唯一实现）。
+
+// machineLease —— 任务→机器的**短时租约**（不是终身绑定）。
+//
+// ★ 2026-11-23（Mr2109 定，原话：「不是终身绑定，我们是基于 kv 短时绑定」）：
+//   - 一次运行**期间**不换机（引擎冷热、临时文件、上下文都在这台上）；
+//   - 租约带 TTL（`chatMachineLeaseTTL`），**每次派发续期**；空闲超时即失效 ⇒ 下次按热机/空闲重挑；
+//   - 终态（done/failed/cancelled）立刻释放，不占坑。
+type machineLease struct {
+	Machine  string
+	ExpireAt time.Time
+}
+
+// chatMachineLeaseTTL —— 租约时长。取 20 分钟：大于单轮墙钟（5m）与小步节奏，
+// 小于「一条任务被搁置」的时间尺度 —— 搁置后就该重新择优，而不是永远钉死一台。
+//
+// 可配：`ZERG_CHAT_MACHINE_LEASE_S`（缺省 1200s，夹 [60, 7200]）—— 不用重编就能调。
+var chatMachineLeaseTTL = chatMachineLeaseTTLFromEnv(os.Getenv)
+
+// EnvChatMachineLease 租约时长的环境变量名。
+const EnvChatMachineLease = "ZERG_CHAT_MACHINE_LEASE_S"
+
+func chatMachineLeaseTTLFromEnv(getenv func(string) string) time.Duration {
+	const def = 20 * time.Minute
+	if getenv == nil {
+		return def
+	}
+	v := strings.TrimSpace(getenv(EnvChatMachineLease))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		log.Printf("⚠️ %s=%q 非法（要正整数秒）⇒ 用缺省 %s", EnvChatMachineLease, v, def)
+		return def
+	}
+	d := time.Duration(n) * time.Second
+	if d < 60*time.Second {
+		d = 60 * time.Second
+	}
+	if d > 7200*time.Second {
+		d = 7200 * time.Second
+	}
+	return d
+}
+
+// pickChatMachineForTask —— 带**短时租约**的挑机：租约未过期 ⇒ 沿用（并续期）；
+// 过期/无租约 ⇒ 按「空闲优先」重挑并起租。
+//
+// ★ 注意口径（Mr2109 2026-11-23 澄清）：这里的机器只决定**推理端点**（`X-Zerg-Machine`）；
+//
+//	工具执行与写盘恒定在主控本机（仓、`~/.zerg/state` 都在这边）⇒ 不需要「改码任务只跑本机」这类限制。
+//
+// machineWarm —— 这台机**此刻真驻留**了该模型吗（按调度器可见的机器快照）。
+//
+// ★ 2026-11-23（Mr2109 定「谁加载了这个模型就接那台」）：挑机以前只看「轮转+空闲」，
+//
+//	完全不看哪台真跑着这个模型 ⇒ 实测两条任务都被钉到 Mr2109，而 Mr2109 上 llama-server 一个都没有
+//	（GPU 利用率 0%、94xx 端口空），全程没有一次真推理。判据只能是**驻留快照**，不是声明清单。
+func (s *MasterScheduler) machineWarm(machine, model string) bool {
+	if s.store == nil || machine == "" || model == "" {
+		return false
+	}
+	snap := s.store.MachineSnapshot(machine)
+	if snap == nil || !snap.Healthy {
+		return false
+	}
+	// Model = 当前加载（= 真驻留）；Models 只是声明，声明有 ≠ 能服务。
+	return strings.EqualFold(strings.TrimSpace(snap.Model), strings.TrimSpace(model))
+}
+
+// pickChatMachineForModel —— 带「热机优先」的挑机：① 驻留了该模型且空闲 ② 任意空闲
+// ③ 驻留但忙（仍要派人）④ 最闲。租约未过期则沿用（一次运行不换机）。
+func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
 	s.machineMu.Lock()
 	defer s.machineMu.Unlock()
 	if s.chatTaskMachineOf == nil {
-		s.chatTaskMachineOf = map[string]string{}
+		s.chatTaskMachineOf = map[string]machineLease{}
 	}
-	busy := map[string]int{}
-	for _, m := range s.chatTaskMachineOf {
-		busy[m]++
+	now := time.Now()
+	if l, ok := s.chatTaskMachineOf[taskID]; ok && now.Before(l.ExpireAt) && l.Machine != "" {
+		l.ExpireAt = now.Add(chatMachineLeaseTTL)
+		s.chatTaskMachineOf[taskID] = l
+		log.Printf("📌 scheduler: task %s 租约内沿用 %s（剩 %s，已续期）", taskID, l.Machine, time.Until(l.ExpireAt).Round(time.Second))
+		return l.Machine
 	}
 	n := len(chatTaskMachines)
 	if n == 0 {
 		return ""
 	}
-	// ① 从轮次起点扫一圈，选第一台空闲的
+	busy := map[string]int{}
+	for _, l := range s.chatTaskMachineOf {
+		if now.Before(l.ExpireAt) && l.Machine != "" {
+			busy[l.Machine]++
+		}
+	}
+	take := func(m, why string) string {
+		s.chatTaskMachineOf[taskID] = machineLease{Machine: m, ExpireAt: now.Add(chatMachineLeaseTTL)}
+		if why != "" {
+			log.Printf("🔥 scheduler: task %s 钉 %s（%s）", taskID, m, why)
+		}
+		return m
+	}
+	// ① 驻留 + 空闲（从轮次起点扫，保持分散）
+	for i := 0; i < n; i++ {
+		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
+		if busy[m] == 0 && s.machineWarm(m, model) {
+			s.chatMachineTurn = (s.chatMachineTurn + i + 1) % n
+			return take(m, "该机已驻留 "+model+" 且空闲")
+		}
+	}
+	// ② 任意空闲
 	for i := 0; i < n; i++ {
 		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
 		if busy[m] == 0 {
 			s.chatMachineTurn = (s.chatMachineTurn + i + 1) % n
-			s.chatTaskMachineOf[taskID] = m
-			return m
+			if !s.machineWarm(m, model) {
+				log.Printf("🧊 scheduler: task %s 钉 %s（空闲，但该机未驻留 %s ⇒ 需冷启）", taskID, m, model)
+			}
+			return take(m, "")
 		}
 	}
-	// ② 全忙 ⇒ 取最闲的（仍然要派人，不能因为忙就不派）
+	// ③ 驻留但忙 ⇒ 仍钉驻留那台（模型热的价值大于等空闲）
+	for i := 0; i < n; i++ {
+		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
+		if s.machineWarm(m, model) {
+			s.chatMachineTurn = (s.chatMachineTurn + i + 1) % n
+			return take(m, "已驻留但忙（热机优先于空闲冷机）")
+		}
+	}
+	// ④ 全忙 ⇒ 最闲
 	best, bestN := chatTaskMachines[s.chatMachineTurn%n], 1<<30
 	for i := 0; i < n; i++ {
 		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
@@ -3703,9 +3843,32 @@ func (s *MasterScheduler) pickChatMachineFor(taskID string) string {
 		}
 	}
 	s.chatMachineTurn = (s.chatMachineTurn + 1) % n
-	s.chatTaskMachineOf[taskID] = best
 	log.Printf("⚠️ scheduler: 所有执行机都已被占（%v）⇒ task %s 仍钉 %s（最闲）", busy, taskID, best)
-	return best
+	return take(best, "")
+}
+
+func (s *MasterScheduler) pickChatMachineFor(taskID string) string {
+	return s.pickChatMachineForModel(taskID, "")
+}
+
+// pickChatMachineForTask —— 兼容旧调用（无模型信息 ⇒ 等价于纯空闲挑选）。
+func (s *MasterScheduler) pickChatMachineForTask(taskID, prev string) string {
+	return s.pickChatMachineForModel(taskID, "")
+}
+
+// InferMachineOf —— 这条任务**此刻真在推理**的机器（活租约；无租约/已过期 ⇒ ""）。
+//
+// ★ 2026-11-23（Mr2109 定）：UI 要能一眼看到「正在推理的机器」。唯一可信来源是调度器的活租约
+//
+//	（= 这一轮真发出去的那台），不是模型声明表（声明表只有第一台，会把显示写死成错的）。
+func (s *MasterScheduler) InferMachineOf(taskID string) string {
+	s.machineMu.Lock()
+	defer s.machineMu.Unlock()
+	l, ok := s.chatTaskMachineOf[taskID]
+	if !ok || l.Machine == "" || !time.Now().Before(l.ExpireAt) {
+		return ""
+	}
+	return l.Machine
 }
 
 // releaseChatMachine 任务收口时释放占用（幂等：没占用就什么都不做）。
@@ -3713,6 +3876,19 @@ func (s *MasterScheduler) releaseChatMachine(taskID string) {
 	s.machineMu.Lock()
 	defer s.machineMu.Unlock()
 	delete(s.chatTaskMachineOf, taskID)
+}
+
+// renewChatMachineLease —— 非终态收口时续租到满额（「这一轮还在跑」）。
+// 没有租约就什么都不做（不是所有任务都走过挑机）。
+func (s *MasterScheduler) renewChatMachineLease(taskID string) {
+	s.machineMu.Lock()
+	defer s.machineMu.Unlock()
+	l, ok := s.chatTaskMachineOf[taskID]
+	if !ok || l.Machine == "" {
+		return
+	}
+	l.ExpireAt = time.Now().Add(chatMachineLeaseTTL)
+	s.chatTaskMachineOf[taskID] = l
 }
 
 // chatTaskMachines —— 任务执行机轮转表（Mr2109 2026-11-16 定：双机并行调度）。
@@ -3778,6 +3954,12 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// 任务执行体是服务端起的会话，没有那层壳 ⇒ 建议一条都没进池。这里补上（异步，不占锁）。
 	defer func(t *Task) { go func() { _, _ = sinkTaskIdeas(t) }() }(task)
 	// 释放执行机占用（占用感知挑机的另一半）
+	//
+	// ★ 2026-11-23（Mr2109 定：**短时租约绑定**，不是终身绑定）：
+	//   租约只覆盖「一次运行」。运行一收口（paused/failed/round_timeout/done…）就该释放，
+	//   否则 paused 的任务会把机器按 20 分钟租约白占着（实测：两路任务全被挤到 Mr2109，
+	//   edge-node 明明驻留着模型也没接活）。⇒ 这里**无条件释放**；运行期间的「不换机」由
+	//   租约在 run 内不过期来保证（run 中不会走到 settle）。
 	s.releaseChatMachine(task.ID)
 	// ★ 2026-11-19（Mr2109 定：重启后它归队）：进程被掐断（重启/关机/kill）不是任务的错。
 	// 判据是**本进程是否还在服役**这一事实，不是模型行为 ⇒ 直接放回队列，Attempt 不加、不判死。
@@ -4146,8 +4328,11 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			locked = false
 		}
 	}()
-	// 双机并行：**占用感知**挑机（空闲优先，全忙取最闲）
-	pick := s.pickChatMachineFor(task.ID)
+	// 双机并行：**占用感知**挑机（空闲优先，全忙取最闲）；★ 短时租约内沿用（只决定推理端点）
+	pick := s.pickChatMachineForModel(task.ID, task.Model) // ★ 热机优先（谁驻留发给谁）
+	if pick != "" && task.Machine != pick {
+		task.Machine = pick // 记账用（随下一次 saveTasksLocked 持久化）
+	}
 	// ★ 2026-11-16：**长调用期间必须放锁** —— 原来整轮持锁 ⇒ /api/sched/* 全部超时
 	// （实测 sched set 打 60s 死）；这里用 locked 标记在长调用前后成对放/取。
 	defer func() {
@@ -4187,6 +4372,10 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 				log.Printf("⚠️ scheduler: task %s create session failed: %v", task.ID, err)
 			} else {
 				task.SessionID = se.ID
+				// ★ 2026-11-23（UI 对话树）：父会话同样挂到任务名下（step_n 留 0 = 父）
+				if err := store.SetSessionParentTask(se.ID, task.ID); err != nil {
+					log.Printf("⚠️ scheduler: task %s 父会话挂任务失败：%v", task.ID, err)
+				}
 				// ★ 片1b：会话建好后把「会话 → 树」登记上（树在 runChatTask 入口已按任务建好）。
 				if task.WorktreePath != "" {
 					SetChatSessionWorkdir(task.SessionID, task.WorktreePath)
@@ -4412,4 +4601,19 @@ func noUsableSteps(hadSteps bool, steps []TaskStep) bool {
 		return false // 原生就有步：尊重它，哪怕写得粗
 	}
 	return len(steps) == 0 || stepsShellLike(steps)
+}
+
+// machineLeaseOf —— 读该任务当前未过期的钉机（读面：只查不续期、不落盘、不挑机）。
+// 没有租约 / 已过期 / 机器名为空 ⇒ 返回空串（调用方保留记录原值，✗ 编一台假的）。
+func (s *MasterScheduler) machineLeaseOf(taskID string) string {
+	if s == nil || taskID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.chatTaskMachineOf[taskID]
+	if !ok || l.Machine == "" || !time.Now().Before(l.ExpireAt) {
+		return ""
+	}
+	return l.Machine
 }

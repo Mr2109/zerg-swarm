@@ -449,9 +449,11 @@ func main() {
 	r.Get("/api/tasks", handlers.ListTasksHandler)
 	// v2.5.5 虫族UI: 任务详情（点击任务看全部数据——含跟踪）
 	r.Get("/api/tasks/{id}", handlers.TaskDetailHandler)
+	r.Get("/api/tasks/{id}/conversations", handlers.TaskConversationsHandler) // UI 对话树（父 + 各步）
 	// v2.5.5 任务操作（右键功能——2026-08-21 Mr2109）: 重跑/置顶置底/上移下移/删除
 	r.Post("/api/tasks/{id}/retry", handlers.TaskRetryHandler)
 	r.Post("/api/tasks/{id}/review", handlers.TaskReviewHandler) // 缺口 CAND-20261120-54：人工裁定出口
+	r.Post("/api/tasks/{id}/reopen", handlers.TaskReopenHandler) // GAP-20261118-04：done 改判回队（必须带 why）
 	r.Post("/api/tasks/{id}/move", handlers.TaskMoveHandler)
 	r.Post("/api/tasks/{id}/priority", handlers.TaskPriorityHandler)
 	r.Post("/api/tasks/{id}/pause", handlers.TaskPauseHandler)

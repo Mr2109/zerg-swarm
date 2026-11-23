@@ -1875,7 +1875,7 @@ mod view_tests {
         if let Ok(mut d) = DATA.lock() {
             *d = Some(Ok(v.clone()));
         }
-        let mut out = ctx.run_ui(Default::default(), |ui| super::ui(ui));
+        let mut out = ctx.run_ui(Default::default(), super::ui);
         out.textures_delta.clear();
     }
 

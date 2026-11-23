@@ -1554,7 +1554,125 @@ func toolHelp(name string) ToolCallResult {
 //	· spawn_agent ❌ 派出去的子代理不受本闸约束（等于开侧门）
 //	· todo     ❌ 会改本会话清单（状态面）
 //	· read/glob/grep/ls/web_search/web_fetch/screenshot ✅ 纯读
-var agentReadOnlyTools = []string{"read", "glob", "grep", "ls", "web_search", "web_fetch", "screenshot"}
+//	· fs_read/doc_search/tool_search/skill_load ✅ 纯读（★ GAP-20261123-05：对话侧真工具名是
+//	  fs_read/doc_search，不在白名单里 ⇒ 只读档把**读工具也全拒了**，实测调研路一个字节都读不到；
+//	  只读档因此退化成「全拒」。zerg 仍不放：它能写（fs write 等子命令））
+var agentReadOnlyTools = []string{"read", "glob", "grep", "ls", "web_search", "web_fetch", "screenshot",
+	"fs_read", "doc_search", "tool_search", "skill_load"}
+
+// agentReadOnlyZergVerbs —— 只读会话里 `zerg` 工具放行的**子命令**闭集（GAP-20261123-02/03）。
+//
+// 口径：只放「读」的子命令；凡能写盘 / 派活 / 改配置 / 装蛋的一律不在表内。
+// 判据不看提示词、只看命令串本身 ⇒ 模型换个说法也绕不过去。
+var agentReadOnlyZergVerbs = [][]string{
+	{"web", "search"}, {"web", "fetch"}, {"web", "engines"},
+	{"code", "show"}, {"code", "find"},
+	{"task", "show"}, {"task", "ls"},
+	{"gap", "ls"},
+	{"chat", "ls"}, {"chat", "show"}, {"chat", "export"},
+	{"status"}, {"version"}, {"help"},
+}
+
+// agentReadOnlyZergVerbsText —— 报话用的可读形式。
+func agentReadOnlyZergVerbsText() string {
+	var out []string
+	for _, v := range agentReadOnlyZergVerbs {
+		out = append(out, strings.Join(v, " "))
+	}
+	return strings.Join(out, " / ")
+}
+
+// zergValueFlags —— 要吃掉后一个 token 的旗标（判动词前缀时跳过它们，避免把旗标值当动词）。
+var zergValueFlags = map[string]bool{
+	"--json": true, "--limit": true, "--offset": true, "--page": true, "--category": true,
+	"--categories": false, "--engine": true, "--lang": true, "--safesearch": true,
+	"--time-range": true, "--timeout": true, "--max-bytes": true, "--session": true,
+	"--where": true, "--grep": true, "--path": true, "--faces": true, "--since": true,
+}
+
+// zergCommandIsReadOnly —— 该 zerg 命令串是否**只读**：动词前缀命中闭集 + 不含 shell 元字符。
+//
+// 元字符一律拒：只读会话里允许 `web search x`，绝不允许 `web search x; rm -rf …`。
+func zergCommandIsReadOnly(cmd string) bool {
+	c := strings.TrimSpace(cmd)
+	if c == "" {
+		return false
+	}
+	for _, bad := range []string{";", "|", "&", ">", "<", "$", "`", "\n", "\r"} {
+		if strings.Contains(c, bad) {
+			return false
+		}
+	}
+	f := strings.Fields(c)
+	// ★ J8（2026-11-23）：路径穿越一律拒 —— `code show ../../etc/passwd` 之类
+	//   在只读档里仍是「读」，但它越出白名单根；含 `..` 的 token 直接判非只读。
+	for _, t := range f {
+		if strings.Contains(t, "..") {
+			return false
+		}
+	}
+	var verbs []string
+	for i := 0; i < len(f); i++ {
+		t := f[i]
+		if t == "zerg" || t == "sudo" {
+			continue
+		}
+		if strings.HasPrefix(t, "-") {
+			if zergValueFlags[t] {
+				i++ // 跳过旗标值
+			}
+			continue
+		}
+		verbs = append(verbs, t)
+		if len(verbs) == 2 {
+			break
+		}
+	}
+	if len(verbs) == 0 {
+		return false
+	}
+	for _, allow := range agentReadOnlyZergVerbs {
+		if len(allow) <= len(verbs) {
+			ok := true
+			for k := range allow {
+				if allow[k] != verbs[k] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// capReadOnlyWebFetch —— 只读会话里把 `zerg web fetch` 的输出限长（缺 `--max-bytes` 时补上）。
+//
+// 为什么：只读会话不能写文件（`--out` 用不了），而 `web fetch` 默认把整篇正文回给模型；
+// 一篇 200 KB 的文档就足以把上下文吃穿 ⇒ 压缩耗尽、整轮未交付（实测）。
+// 上限取 20000 字节：够读摘要与正文主体，又不至于一轮吃掉半窗。
+const readOnlyWebFetchMaxBytes = 20000
+
+func capReadOnlyWebFetch(cmd string) (string, bool) {
+	f := strings.Fields(cmd)
+	if len(f) < 3 {
+		return cmd, false
+	}
+	if f[0] == "zerg" {
+		f = f[1:]
+	}
+	if len(f) < 3 || f[0] != "web" || f[1] != "fetch" {
+		return cmd, false
+	}
+	for _, t := range f {
+		if t == "--max-bytes" || strings.HasPrefix(t, "--max-bytes=") {
+			return cmd, false
+		}
+	}
+	return cmd + fmt.Sprintf(" --max-bytes %d", readOnlyWebFetchMaxBytes), true
+}
 
 // agentReadOnlyTool —— 某个工具名是否在只读放行集里。
 func agentReadOnlyTool(name string) bool {
@@ -1588,10 +1706,37 @@ func (ec *ExecContext) ExecuteTool(ctx context.Context, toolName string, args ma
 	//   放在「名字规范化之后」：此刻 toolName 已是注册表真名，判据不会因大小写漂移漏判。
 	//   拒绝也落观测（obsDeny）⇒ 账上能看出「这一轮想写但被挡了」。
 	if ec.ReadOnly && !agentReadOnlyTool(toolName) {
-		ec.obsDeny("read_only")
-		return ToolCallResult{Error: fmt.Sprintf(
-			"只读会话：工具 %q 被拒（本会话只放读取面：%s —— 要写请另开一个会话）",
-			toolName, strings.Join(agentReadOnlyTools, " / "))}
+		// ★ GAP-20261123-02/03：zerg 工具能写也能读（`web search` / `code show` / `task show` …），
+		//   一刀拒会把只读档变成「连联网检索都进不去」。改为**子命令级白名单**：命中放行，其余照拒。
+		if toolName == "zerg" {
+			if cmd, ok := args["command"].(string); ok && zergCommandIsReadOnly(cmd) {
+				// ★ GAP-20261123-04 附带：只读会话里 `web fetch` 必须限长。
+				//   实测一篇 203 KB 网页（正文 3.8 万字）一次就把上下文吃穿，随后模型想落盘又被只读档拒 ⇒ 直接 compression_exhausted。
+				//   只读档不许写文件，所以不能靠 `--out`；统一在闸里补 `--max-bytes`。
+				if capped, changed := capReadOnlyWebFetch(cmd); changed {
+					args["command"] = capped
+					ec.obsSetTool("zerg:ro:cap")
+				} else {
+					ec.obsSetTool("zerg:ro")
+				}
+			} else {
+				ec.obsDeny("read_only")
+				return ToolCallResult{Error: fmt.Sprintf(
+					"只读会话：zerg 子命令被拒（只放只读子命令：%s —— 要写请另开一个会话）",
+					agentReadOnlyZergVerbsText())}
+			}
+		} else {
+			ec.obsDeny("read_only")
+			return ToolCallResult{Error: fmt.Sprintf(
+				"只读会话：工具 %q 被拒（本会话只放读取面：%s —— 要写请另开一个会话）",
+				toolName, strings.Join(agentReadOnlyTools, " / "))}
+		}
+	}
+	// ★ 中枢 T4.2（2026-11-23）：凭据类路径默认拒读 —— 只读面工具带路径时先过凭据闸。
+	//   白名单 `~/.zerg/brain-read-allow.txt`（人签）可放行；判失败一律不放行（fail-closed）。
+	if deny, msg, _ := CredentialReadGate(toolName, args); deny {
+		ec.obsDeny("credential_path")
+		return ToolCallResult{Error: msg}
 	}
 	// T1.2 观测：gate 包装（纯透传）——10 处工具内的 gate 拒绝由这一处集中落观测（判定不变）
 	if gate != nil {

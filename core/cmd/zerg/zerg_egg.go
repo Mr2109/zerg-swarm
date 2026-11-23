@@ -64,7 +64,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Mr2109/zerg-swarm/core/internal/chunkxfer"
 	"github.com/Mr2109/zerg-swarm/core/internal/eggrepo"
+	"github.com/Mr2109/zerg-swarm/shared/eggpkg"
 	"unicode/utf8"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/modelreg"
@@ -2217,69 +2219,14 @@ func zegParseIndexV1(f *os.File, hdr []byte) (*zegIndex, error) {
 
 // zegXfer —— 按块可续传地把一枚卵拷到目标（§13.2）。返回 (写入块数, 总块数)。
 func zegXfer(w io.Writer, src, dst string, chunkSize int, quiet bool) (int, int, error) {
-	fi, err := os.Stat(src)
+	res, err := chunkxfer.Copy(src, dst, chunkxfer.Options{ChunkSize: int64(chunkSize), Resume: true})
 	if err != nil {
-		return 0, 0, err
-	}
-	total := fi.Size()
-	nChunks := int((total + int64(chunkSize) - 1) / int64(chunkSize))
-	wrote := 0
-	if _, err := os.Stat(dst); err != nil {
-		if f, cerr := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o644); cerr == nil {
-			f.Close()
-		}
-	}
-	fs, err := os.Open(src)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer fs.Close()
-	fd, err := os.OpenFile(dst, os.O_RDWR, 0o644)
-	if err != nil {
-		return 0, 0, err
-	}
-	defer fd.Close()
-	for i := 0; i < nChunks; i++ {
-		off := int64(i) * int64(chunkSize)
-		want := int64(chunkSize)
-		if total-off < want {
-			want = total - off
-		}
-		if _, err := fs.Seek(off, io.SeekStart); err != nil {
-			return 0, 0, err
-		}
-		data := make([]byte, want)
-		if _, err := io.ReadFull(fs, data); err != nil {
-			return 0, 0, err
-		}
-		h := sha256.Sum256(data)
-		var got []byte
-		if dfi, derr := fd.Stat(); derr == nil && dfi.Size() >= off+want {
-			if _, err := fd.Seek(off, io.SeekStart); err == nil {
-				buf := make([]byte, want)
-				if _, rerr := io.ReadFull(fd, buf); rerr == nil {
-					got = buf
-				}
-			}
-		}
-		gh := sha256.Sum256(got)
-		if gh != h {
-			if _, err := fd.Seek(off, io.SeekStart); err != nil {
-				return 0, 0, err
-			}
-			if _, err := fd.Write(data); err != nil {
-				return 0, 0, err
-			}
-			wrote++
-		}
-	}
-	if err := fd.Truncate(total); err != nil {
 		return 0, 0, err
 	}
 	if !quiet {
-		fmt.Fprintf(w, "xfer：%d/%d 块需写（其余已就绪）⇒ %s\n", wrote, nChunks, dst)
+		fmt.Fprintf(w, "xfer：%d/%d 块需写（其余已就绪）⇒ %s\n", res.Written, res.Chunks, dst)
 	}
-	return wrote, nChunks, nil
+	return int(res.Written), int(res.Chunks), nil
 }
 
 // ---- 校验 -----------------------------------------------------------------------------------
@@ -3638,13 +3585,15 @@ func zergEggGateMain(stdout, stderr io.Writer, argv []string) int {
 						return exitFail
 					}
 					defer os.RemoveAll(tmp)
-					cnt, xerr := zegExtractV2(a.fromEgg, tmp)
+					// ★ 2026-11-23（zegExtractV2 去重）：解包实现收归 shared/eggpkg，
+					//   core 只保留「规格读端」zegParseIndex（格式真源），不再自带第二份解包器。
+					xr, xerr := eggpkg.ExpandEgg(a.fromEgg, tmp)
 					if xerr != nil {
 						fmt.Fprintf(stderr, "%s: 迁移前置失败（v2 解包）：%v\n", zegProg, xerr)
 						return exitFail
 					}
 					src = tmp
-					fmt.Fprintf(stdout, "  迁移源：%s（由 %s 按 v2 段表解出 %d 件）\n", tmp, a.fromEgg, cnt)
+					fmt.Fprintf(stdout, "  迁移源：%s（由 %s 按段表解出 %d 件）\n", tmp, a.fromEgg, xr.Files+xr.Symlinks)
 				} else {
 					mnt, merr := zegMountOldEgg(a.fromEgg)
 					if merr != nil {

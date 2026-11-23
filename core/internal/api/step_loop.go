@@ -49,7 +49,10 @@ func stepPrompt(task *Task, idx int) string {
 		prev = stepArtifactPath(task.ID, task.Steps[last-1].N)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "第 %d/%d 步目标：%s\n", st.N, len(task.Steps), st.Label())
+	// ★ 2026-11-23（GAP-20261120-01）：措辞里必须带**任务 ID** —— 原来只写「第 N/M 步」，
+	//   任何会话读到都以为是自己的任务（实测：改码会话把「第 3/3 步收口」当自己的活、去读别人的 step-2.md）。
+	//   ✗ 不改注入内容本身（步目标/判据/上一步产物照旧），只在归属上点名。
+	fmt.Fprintf(&b, "任务 %s 的第 %d/%d 步目标：%s\n", task.ID, st.N, len(task.Steps), st.Label())
 	if strings.TrimSpace(st.Check) != "" {
 		fmt.Fprintf(&b, "本步判据：%s\n", st.Check)
 		if !strings.Contains(st.Check, "|") {
@@ -73,10 +76,10 @@ func stepPrompt(task *Task, idx int) string {
 	b.WriteString("交付判定：改码步看仓库里是否真有改动（新增/修改文件），只写说明文字不算；文档步看 md 是否落盘。\n")
 	fmt.Fprintf(&b, "硬要求：交付要能被本步判据验到；产物写 %s（写说明就写在正文里，系统会代落盘——不必自己用 fs write 写多行，那条路会拒）。\n", stepArtifactPath(task.ID, st.N))
 	if st.N < len(task.Steps) && idx+1 < len(task.Steps) {
-		b.WriteString("这不是最后一步：✗ 不要写 report.md。\n")
+		fmt.Fprintf(&b, "这不是任务 %s 的最后一步：✗ 不要写 report.md。\n", task.ID)
 	} else {
-		fmt.Fprintf(&b, "这是最后一步：另需汇总全部 step-*.md 写成 %s。\n",
-			filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName))
+		fmt.Fprintf(&b, "这是任务 %s 的最后一步：另需汇总全部 step-*.md 写成 %s。\n",
+			task.ID, filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName))
 	}
 	return b.String()
 }
@@ -156,6 +159,13 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			} else {
 				sid = se.ID
 				stepSessions = append(stepSessions, sid)
+				// ★ 2026-11-23（UI 对话树）：挂到任务名下 + 记步号 ⇒ 树可查、可按步折叠
+				if err := useStore.SetSessionParentTask(sid, task.ID); err != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步写 parent_task_id 失败：%v", task.ID, st.N, err)
+				}
+				if err := useStore.SetSessionStep(sid, st.N); err != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步写 step_n 失败：%v", task.ID, st.N, err)
+				}
 				// ★ 2026-11-21：登记到任务账 —— terminate/暂停 时按会话掐服务端在飞轮
 				//   （只掐客户端 ctx 停不住服务端生成，实测 terminate 后会话仍在出消息）
 				registerTaskSession(task.ID, sid)

@@ -53,3 +53,92 @@ func TestChatDefaultFileRoundTrip(t *testing.T) {
 		t.Fatalf("空模型名应被拒")
 	}
 }
+
+// T5：主/子两档互不覆盖。
+func TestLaneIndependent(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", dir)
+
+	if err := SetLane("main", "A"); err != nil {
+		t.Fatalf("SetLane main 失败: %v", err)
+	}
+	if err := SetLane("sub", "B"); err != nil {
+		t.Fatalf("SetLane sub 失败: %v", err)
+	}
+
+	m, err := GetLane("main")
+	if err != nil || m != "A" {
+		t.Fatalf("GetLane main 期望 A, got=%q err=%v", m, err)
+	}
+	s, err := GetLane("sub")
+	if err != nil || s != "B" {
+		t.Fatalf("GetLane sub 期望 B, got=%q err=%v", s, err)
+	}
+}
+
+// T5：旧单键件向后兼容——旧件只有 model ⇒ sub 兜底取 model，main 空。
+func TestLegacySingleKeyCompat(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", dir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	p := filepath.Join(dir, FileName)
+	if err := os.WriteFile(p, []byte(`{"model":"X"}`), 0o644); err != nil {
+		t.Fatalf("写旧件失败: %v", err)
+	}
+
+	got, err := GetEffective("sub")
+	if err != nil || got != "X" {
+		t.Fatalf("GetEffective(sub) 期望 X, got=%q err=%v", got, err)
+	}
+	m, err := GetLane("main")
+	if err != nil {
+		t.Fatalf("GetLane main 不应报错: %v", err)
+	}
+	if m != "" {
+		t.Fatalf("GetLane main 期望空串, got=%q", m)
+	}
+}
+
+// T5：旧件读进再写一次，model 字段仍在（不许被抹掉）。
+func TestLegacyReadBackward(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", dir)
+	p := filepath.Join(dir, FileName)
+	if err := os.WriteFile(p, []byte(`{"model":"X"}`), 0o644); err != nil {
+		t.Fatalf("写旧件失败: %v", err)
+	}
+
+	// 写一个 lane，触发整件重写。
+	if err := SetLane("sub", "B"); err != nil {
+		t.Fatalf("SetLane 失败: %v", err)
+	}
+
+	s, ok := Read()
+	if !ok {
+		t.Fatalf("重写后读不回文件")
+	}
+	if s.Model != "X" {
+		t.Fatalf("model 字段被抹掉: 期望 X, got=%q", s.Model)
+	}
+	if s.Sub != "B" {
+		t.Fatalf("sub 未写入: got=%q", s.Sub)
+	}
+}
+
+// T5：非法 lane 拒绝。
+func TestSetLaneRejectsBadLane(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", dir)
+
+	if err := SetLane("brain", "X"); err == nil {
+		t.Fatalf("非法 lane brain 应报错")
+	}
+	if _, err := GetLane("brain"); err == nil {
+		t.Fatalf("GetLane 非法应报错")
+	}
+	if _, err := GetEffective("brain"); err == nil {
+		t.Fatalf("GetEffective 非法应报错")
+	}
+}

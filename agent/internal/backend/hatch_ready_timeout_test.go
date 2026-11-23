@@ -13,10 +13,10 @@ func TestHatchReadyTimeout(t *testing.T) {
 		raw  string
 		want time.Duration
 	}{
-		{"未设置 ⇒ 默认 120s", "", 120 * time.Second},
-		{"非法 ⇒ 默认 120s", "abc", 120 * time.Second},
-		{"零 ⇒ 默认 120s", "0", 120 * time.Second},
-		{"负数 ⇒ 默认 120s", "-5", 120 * time.Second},
+		{"未设置 ⇒ 默认 120s", "", 600 * time.Second},
+		{"非法 ⇒ 默认 120s", "abc", 600 * time.Second},
+		{"零 ⇒ 默认 120s", "0", 600 * time.Second},
+		{"负数 ⇒ 默认 120s", "-5", 600 * time.Second},
 		{"过小 ⇒ 夹到 10s", "3", 10 * time.Second},
 		{"合法 ⇒ 原样", "900", 900 * time.Second},
 		{"过大 ⇒ 夹到 3600s", "99999", 3600 * time.Second},
@@ -33,7 +33,7 @@ func TestHatchReadyTimeout(t *testing.T) {
 }
 
 func TestHatchReadyTimeoutNilGetter(t *testing.T) {
-	if got := hatchReadyTimeout(nil); got != 120*time.Second {
+	if got := hatchReadyTimeout(nil); got != 600*time.Second {
 		t.Fatalf("nil getter got=%v want=120s", got)
 	}
 }

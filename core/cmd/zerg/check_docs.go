@@ -189,7 +189,11 @@ const (
 var cdocLink = regexp.MustCompile(`\]\(([^)#` + cdocWS + `]+)(#[^)]*)?\)`)
 
 // cdocSkipDirs —— py `:41` 的 `dirs[:]` 过滤集（**保序**过滤，不下钻）。
-var cdocSkipDirs = []string{".git", "target", "node_modules", "vendor"}
+// ★ 2026-11-23：加 `dist`（构建/预览产物目录）—— 原实现只排 .git/target/node_modules/vendor，
+//
+//	于是脏树上 `gen-cli-reference --emit` 落进 dist/pending-docs/ 的**生成页**也被当成双语对去判，
+//	报「标题层级不一致」这种改不动的红（生成物每次重出）。生成物不进判据面 = 与门① 的硬排除口径同一条。
+var cdocSkipDirs = []string{".git", "target", "node_modules", "vendor", "dist"}
 
 // cdocFindings —— 一条 err/warn（py 三元组 `(code, 相对路径, 消息)`，**切片保插入序**）。
 type cdocFindings struct {

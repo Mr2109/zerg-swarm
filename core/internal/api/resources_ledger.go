@@ -151,10 +151,10 @@ func (h *Handlers) machineView(snap *store.FleetSnapshot, inputs []fitInput) Res
 	}
 	// 统一内存平台（显存即内存，§3.1）：如实标注——vram_known=false 但"装得下吗"仍可判定（按内存口径）
 	mv.VramUnified = snap.VramUnified
-	// GPU 利用率：macOS（含 Apple Silicon）平台上该采样无意义（ioreg 恒 0）⇒ 整键不出现，
-	// ✗ 不把「不可得」印成假 0（GAP-20260925-34 剩面①）。判据 = 主控配置 fleet 段的 os。
-	// fail-open：配置缺机器 / os 空 ⇒ machineIsMacOS=false ⇒ 原口径（>0 才出）。
-	if snap.GpuPct > 0 && !h.machineIsMacOS(snap.Machine) {
+	// GPU 利用率：**只按数据判**（2026-11-23 GAP-20261118-02 实测推翻「ioreg 恒 0」的前提：
+	// Mr2109 推理期间读到 71%→53%→95%、结束回 0）⇒ 有读数（>0）就照实透出，不再按平台剔除。
+	// 读不到 ⇒ 不出键（✗ 不印假 0）。
+	if snap.GpuPct > 0 {
 		gp := snap.GpuPct
 		mv.GpuPct = &gp
 	}

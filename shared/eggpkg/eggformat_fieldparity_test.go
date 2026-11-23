@@ -657,8 +657,8 @@ func eggSynthRepo(t *testing.T, name string, edits map[string][][2]string) strin
 	t.Helper()
 	root := filepath.Join(t.TempDir(), name)
 	files := map[string]string{
-		"agent/internal/eggpkg/eggpkg.go":   filepath.Join("agent", "internal", "eggpkg", "eggpkg.go"),
-		"agent/internal/eggpkg/expand.go":   filepath.Join("agent", "internal", "eggpkg", "expand.go"),
+		"agent/internal/eggpkg/eggpkg.go":   filepath.Join("shared", "eggpkg", "eggpkg.go"),
+		"agent/internal/eggpkg/expand.go":   filepath.Join("shared", "eggpkg", "expand.go"),
 		"core/cmd/zerg/zerg_egg.go":         filepath.Join("core", "cmd", "zerg", "zerg_egg.go"),
 		"core/cmd/zerg/zerg_egg_version.go": filepath.Join("core", "cmd", "zerg", "zerg_egg_version.go"),
 	}

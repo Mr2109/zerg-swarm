@@ -99,6 +99,7 @@ type IntentPlanSpec struct {
 	CapabilityVocabSrc  string            `json:"capability_vocab_source"`
 	CapabilityDecidable []string          `json:"capability_decidable"`
 	CapabilityCounter   string            `json:"capability_counter_rule"`
+	Risks               []string          `json:"risk_values"`
 }
 
 // IntentPlan —— 解出意图件真源（解不动 / 任一把闭集为空 ⇒ 报错，不吞 —— 空闭集 = 消费侧无从判）。
@@ -119,6 +120,25 @@ func IntentPlan() (*IntentPlanSpec, error) {
 	return &s, nil
 }
 
+// CommandTicket —— 指挥件（task.submit 那一类）：动作 + 为什么做（why）+ 证据（evidence）。
+type CommandTicket struct {
+	Action   string
+	Why      string
+	Evidence string
+}
+
+// ValidateCommandTicket 判一条指挥件：why 与 evidence 都不得缺（缺一条 ⇒ 被拒）。
+// 指挥件不许无因无据 —— §十八.3-3。
+func ValidateCommandTicket(t CommandTicket) error {
+	if strings.TrimSpace(t.Why) == "" {
+		return fmt.Errorf("contract: 指挥件缺 why（动作 %q）", t.Action)
+	}
+	if strings.TrimSpace(t.Evidence) == "" {
+		return fmt.Errorf("contract: 指挥件缺 evidence（动作 %q）", t.Action)
+	}
+	return nil
+}
+
 // Has 判一个值在不在闭集里（**精确相等**，不做大小写折叠、不做前缀匹配）。
 func Has(set []string, v string) bool {
 	for _, s := range set {
@@ -127,6 +147,19 @@ func Has(set []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// FieldIDOf 查一个语义件字段名对应的 F 编号（F1–F9）—— 读侧用，写侧照它映射。
+func FieldIDOf(field string) (string, bool) {
+	for name, id := range map[string]string{
+		"action": "F1", "target": "F2", "scope": "F3", "preconditions": "F4",
+		"expected": "F5", "rollback": "F6", "evidence": "F7", "risk": "F8", "budget": "F9",
+	} {
+		if name == field {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // ModelIDMapEntry —— 一条 id 映射（能力快照 id ↔ 路由表 id）。

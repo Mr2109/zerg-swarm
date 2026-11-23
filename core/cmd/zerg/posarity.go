@@ -143,6 +143,8 @@ var posArityDecl = map[string]int{
 	"gap plan":          1,
 	"gap receipt check": 1,
 	"gap show":          1,
+	// —— ledger ——
+	// 两命令全走 flag、不收位置参数（arity=none）；decl 这一格让 posarity 闸先认「本闸管它」。
 	// —— gate ——
 	"gate baseline show": 1,
 	"gate explain":       1,
@@ -178,10 +180,11 @@ var posArityDecl = map[string]int{
 	"skill restore": 1, // L19=T10：只吸收一件已归档技能名（`inv.args[0]`）
 	"skill show":    1,
 	// —— task ——
-	"task diff": 1,
-	"task git":  1,
-	"task logs": 1,
-	"task show": 1,
+	"task diff":      1,
+	"task git":       1,
+	"task logs":      1,
+	"task show":      1,
+	"task workspace": 1,
 	// —— repo ——
 	"repo objects": 1,
 	// —— trace ——

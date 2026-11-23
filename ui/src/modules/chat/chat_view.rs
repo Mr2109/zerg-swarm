@@ -311,6 +311,9 @@ pub struct ChatView {
     pub send_error: Option<String>,
     // 异步句柄
     sessions_pending: Option<api::SharedResult<Vec<Value>>>,
+    /// ★ 2026-11-23（用户实测：后开的对话在列表里看不见）：上次自动刷新列表的时刻。
+    /// 列表原来只在打开/动作后拉一次 ⇒ 每 3 秒自刷一次（空闲也靠 request_repaint_after 驱动）。
+    last_sessions_refresh: std::time::Instant,
     /// 下一页是**追加**还是**替换**（GAP-20261029-07：UI 分页）
     sessions_append: bool,
     session_pending: Option<api::SharedResult<Value>>,
@@ -335,6 +338,10 @@ pub struct ChatView {
     models: Vec<String>,
     models_pending: Option<api::SharedResult<Vec<String>>>,
     model_update_pending: Option<(String, api::SharedResult<Value>)>, // M12: (旧模型, 请求)——失败回滚用
+    // ★ 对话默认模型（2026-11-23）：唯一真源 = <状态目录>/chat-default-model.json，与 CLI 同源
+    default_model: Option<String>,
+    default_fetch_pending: Option<api::SharedResult<Value>>,
+    default_set_pending: Option<api::SharedResult<Value>>,
     // C5 思考折叠（消息 id → 展开）
     thinking_open: std::collections::HashSet<i64>,
     tools_open: std::collections::HashSet<i64>, // 2026-09-10: 工具调用独立折叠（与思考分开）
@@ -454,6 +461,7 @@ impl ChatView {
             sending: false,
             send_error: None,
             sessions_pending: None,
+            last_sessions_refresh: std::time::Instant::now(),
             sessions_append: false,
             session_pending: None,
             abort_pending: None,
@@ -473,6 +481,9 @@ impl ChatView {
             models: Vec::new(),
             models_pending: None,
             model_update_pending: None,
+            default_model: None,
+            default_fetch_pending: None,
+            default_set_pending: None,
             thinking_open: std::collections::HashSet::new(),
             tools_open: std::collections::HashSet::new(),
             search_query: String::new(),
@@ -522,6 +533,7 @@ impl ChatView {
         };
         v.refresh_sessions();
         v.models_pending = Some(api::fetch_available_models_async());
+        v.default_fetch_pending = Some(api::fetch_chat_default_model_async());
         v
     }
 
@@ -587,6 +599,12 @@ impl ChatView {
         self.compact_log_pending = Some(api::fetch_chat_compact_log_async(
             self.active_session.clone().unwrap_or_default(),
         ));
+    }
+
+    /// 设为对话默认模型（★ 2026-11-23：与 CLI `zerg chat default` 写同一份 json）
+    pub fn set_default_model(&mut self) {
+        let m = self.current_model.clone();
+        self.default_set_pending = Some(api::set_chat_default_model_async(Some(m)));
     }
 
     /// 切换模型（C5 胶囊——更新会话模型）
@@ -1002,22 +1020,19 @@ impl ChatView {
         if let Some(p) = self.compact_log_pending.take() {
             let done = lock_recover(&p).clone();
             if let Some(res) = done {
-                match res {
-                    Ok(v) => {
-                        // 防跨会话回执串台：端点回带 session_id，必须等于当前会话
-                        let sid_ok = v.get("session_id").and_then(|x| x.as_str())
-                            == self.active_session.as_deref();
-                        if sid_ok {
-                            self.compact_log = v
-                                .get("items")
-                                .and_then(|i| i.as_array())
-                                .cloned()
-                                .unwrap_or_default();
-                        }
+                if let Ok(v) = res {
+                    // 防跨会话回执串台：端点回带 session_id，必须等于当前会话
+                    let sid_ok = v.get("session_id").and_then(|x| x.as_str())
+                        == self.active_session.as_deref();
+                    if sid_ok {
+                        self.compact_log = v
+                            .get("items")
+                            .and_then(|i| i.as_array())
+                            .cloned()
+                            .unwrap_or_default();
                     }
-                    // 只读面读不到 ⇒ 不打扰用户：分隔条不出现，消息渲染照旧
-                    Err(_) => {}
                 }
+                // 只读面读不到 ⇒ 不打扰用户：分隔条不出现，消息渲染照旧
             } else {
                 self.compact_log_pending = Some(p);
             }
@@ -1073,6 +1088,33 @@ impl ChatView {
                 }
             } else {
                 self.models_pending = Some(p);
+            }
+        }
+        // ★ 对话默认模型：读/写结果（2026-11-23）
+        if let Some(p) = self.default_fetch_pending.take() {
+            let done = lock_recover(&p).clone();
+            match done {
+                Some(Ok(v)) => {
+                    self.default_model = v
+                        .get("model")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string());
+                }
+                Some(Err(e)) => self.send_error = Some(e),
+                None => self.default_fetch_pending = Some(p),
+            }
+        }
+        if let Some(p) = self.default_set_pending.take() {
+            let done = lock_recover(&p).clone();
+            match done {
+                Some(Ok(v)) => {
+                    self.default_model = v
+                        .get("model")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string());
+                }
+                Some(Err(e)) => self.send_error = Some(e),
+                None => self.default_set_pending = Some(p),
             }
         }
         // C5 模型切换结果
@@ -1326,6 +1368,16 @@ impl ChatView {
     /// 渲染对话视图（主区）
     pub fn render(&mut self, ui: &mut egui::Ui) {
         self.poll();
+        // ★ 2026-11-23（用户实测反馈）：会话列表只在打开时拉一次 ⇒ 后开的对话（含 CLI 起的两路）
+        //   在列表里看不见。改为每 3 秒自动刷新一次；request_repaint_after 保证空闲时也会走到这里。
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(3));
+        if self.last_sessions_refresh.elapsed() >= std::time::Duration::from_secs(3)
+            && self.sessions_pending.is_none()
+        {
+            self.last_sessions_refresh = std::time::Instant::now();
+            self.refresh_sessions();
+        }
         // 丙批补（2026-09-10）：被压缩原文窗口（召回指针回跳结果）
         if let Some(text) = self.pointer_text.clone() {
             let mut open = true;
@@ -1512,6 +1564,16 @@ impl ChatView {
             }
             ui.weak(egui::RichText::new(group).size(FONT_GROUP));
             ui.add_space(SPACE_XS);
+            // ★ T8（2026-11-23）：主对话在上、子对话在下 —— 先按 kind 稳定排序（main=0）。
+            let mut items = items;
+            items.sort_by_key(|x| {
+                if x.get("kind").and_then(|k| k.as_str()) == Some("main") {
+                    0
+                } else {
+                    1
+                }
+            });
+            let mut last_kind_hdr = String::new();
             for s in items {
                 let id = s.get("id").and_then(|i| i.as_str()).unwrap_or("");
                 let title = s
@@ -1525,6 +1587,22 @@ impl ChatView {
                 } else {
                     title.clone()
                 };
+                // T8：按会话种类分栏 + 每行徽标（kind 缺省 sub）
+                let kind = s.get("kind").and_then(|k| k.as_str()).unwrap_or("sub");
+                let row_badge = if kind == "main" { "[主]" } else { "[子]" };
+                if kind != last_kind_hdr.as_str() {
+                    last_kind_hdr = kind.to_string();
+                    ui.add_space(3.0);
+                    ui.label(
+                        egui::RichText::new(if kind == "main" {
+                            "主对话"
+                        } else {
+                            "子对话"
+                        })
+                        .strong()
+                        .size(11.0),
+                    );
+                }
                 let ts = session_activity_ts(s);
                 let age = format_age(ts, now_secs);
                 let abs = format_abs_time(ts);
@@ -1582,7 +1660,27 @@ impl ChatView {
                         self.renaming_id = None;
                     }
                 }
-                let mut title_text = label.to_string();
+                let mut title_text = if kind != "main" {
+                    let machine = s
+                        .get("machine")
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let step_n = s.get("step_n").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let m_disp = if machine.is_empty() {
+                        "—".to_string()
+                    } else {
+                        machine
+                    };
+                    let step_disp = if step_n > 0 {
+                        format!(" · 步{}", step_n)
+                    } else {
+                        String::new()
+                    };
+                    format!("{} {} · {}{}", row_badge, label, m_disp, step_disp)
+                } else {
+                    format!("{} {}", row_badge, label)
+                };
                 // 字体度量精确截断（egui galley 测量——中英文混排宽度准确）
                 let measured = ui.fonts_mut(|f| {
                     f.layout_no_wrap(title_text.clone(), title_font.clone(), title_color)
@@ -1717,13 +1815,14 @@ impl ChatView {
                 });
             }
         };
-        let mut pinned_items: Vec<&Value> = Vec::new();
-        let mut normal_items: Vec<&Value> = Vec::new();
+        let mut main_items: Vec<&Value> = Vec::new();
+        let mut sub_items: Vec<&Value> = Vec::new();
         for s in &sessions {
-            if is_pinned_for(s) {
-                pinned_items.push(s);
+            let kind = s.get("kind").and_then(|k| k.as_str()).unwrap_or("sub");
+            if kind == "main" {
+                main_items.push(s);
             } else {
-                normal_items.push(s);
+                sub_items.push(s);
             }
         }
         egui::ScrollArea::vertical()
@@ -1732,16 +1831,16 @@ impl ChatView {
             .show(ui, |ui| {
                 render_group(
                     ui,
-                    &t!("chat.group_pinned", icon = icon_text("push-pin")),
-                    pinned_items.clone(),
+                    &t!("chat.group_main", icon = icon_text("message-circle")),
+                    main_items.clone(),
                 );
-                if !pinned_items.is_empty() && !normal_items.is_empty() {
+                if !main_items.is_empty() && !sub_items.is_empty() {
                     ui.add_space(SPACE_M);
                 }
                 render_group(
                     ui,
-                    &t!("chat.group_sessions", icon = icon_text("message-circle")),
-                    normal_items.clone(),
+                    &t!("chat.group_sub", icon = icon_text("message-circle")),
+                    sub_items.clone(),
                 );
             });
         if let Some((pid, pin)) = pinned {
@@ -2313,6 +2412,8 @@ impl ChatView {
             let models = self.models.clone();
             let cur = self.current_model.clone();
             let mut new_model: Option<String> = None;
+            let default_model = self.default_model.clone();
+            let mut set_default_clicked = false;
             let mut resp_out: Option<egui::Response> = None;
             let mut stop_clicked = false;
             let mut send_clicked = false;
@@ -2412,6 +2513,28 @@ impl ChatView {
                                             })
                                             .response
                                             .on_hover_text(t!("chat.current_model", model = cur));
+                                        // ★ 设为对话默认（2026-11-23 · 与 CLI `zerg chat default` 同源）：
+                                        //   当前模型已是默认 ⇒ 只显示「默认」小标；否则给一个按钮。
+                                        if default_model.as_deref() == Some(cur.as_str()) {
+                                            ui.label(
+                                                egui::RichText::new("默认").small().weak(),
+                                            )
+                                            .on_hover_text(format!(
+                                                "对话默认模型 = {}（改动立即生效，不需重启）",
+                                                cur
+                                            ));
+                                        } else if ui
+                                            .add(egui::Button::new(
+                                                egui::RichText::new("设为默认").small(),
+                                            ))
+                                            .on_hover_text(format!(
+                                                "把 {} 设为对话默认模型（写 chat-default-model.json）",
+                                                cur
+                                            ))
+                                            .clicked()
+                                        {
+                                            set_default_clicked = true;
+                                        }
                                     },
                                 );
                             });
@@ -2427,6 +2550,9 @@ impl ChatView {
             // 模型切换（闭包外执行——避免嵌套 &mut self）
             if let Some(nm) = new_model {
                 self.switch_model(nm);
+            }
+            if set_default_clicked {
+                self.set_default_model();
             }
             if let Some(resp) = &resp_out {
                 if resp.has_focus() {

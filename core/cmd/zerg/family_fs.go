@@ -40,6 +40,21 @@
 //
 // ★ 退码 2 与 `repo status`（那里读不到 ⇒ `exitBlocked` 8）**不同档**：本件是**判据核心**，
 // 照本仓既有 `exitUsage = 2 // 用法错 / 不给结论` 的口径用 2；命令面接入时取哪一档**待拍**（待定项）。
+//
+// ★ 退码扩档（3–7）—— 仅 `fs push` / `fs pull` 使用；既有三态 0/1/2 语义**不变**。
+//
+// 码 | 含义         | 触发
+// ---|-------------|-----
+//
+//	3 | 白名单越界   | 源或目标不在允许根（仓根 / 状态目录 / ZERG_FS_XFER_ROOTS）；盘上零改动
+//	4 | 校验失败     | 块 sha256 或整件 sha256 不符；目标件不落 / 保留原值
+//	5 | 磁盘满       | ENOSPC（写入阶段）
+//	6 | 鉴权失败     | 令牌缺失 / 不符
+//	7 | 目标被占     | flock 未取到（已有另一路在传）
+//
+// ★ 3–7 仅 `fs push/pull` 使用；既有三态（0 判据跑通无未保护件 / 1 点名未保护件 /
+//
+//	2 不给结论）语义不变。
 package main
 
 import (
@@ -58,6 +73,15 @@ import (
 
 // fsUnprotectedDefaultTop —— 体量面降序取前 N（用户 2026-10-15 拍定 **50**）。
 const fsUnprotectedDefaultTop = 50
+
+// fs push/pull 退码（扩档 · 仅 fs push/pull 使用 · 既有三态 0/1/2 语义不变）
+const (
+	exitWhitelist    = 3 // 白名单越界：源/目标不在允许根；盘上零改动
+	exitVerifyFailed = 4 // 校验失败：块/整件 sha256 不符；目标件不落/保留原值
+	exitDiskFull     = 5 // 磁盘满：ENOSPC（写入阶段）
+	exitAuthFailed   = 6 // 鉴权失败：令牌缺失/不符
+	exitOccupied     = 7 // 目标被占：flock 未取到（已有另一路在传）
+)
 
 // fsUnprotectedExcludeDirs —— 显式排除的首段目录（用户拍定 `bin/` · `dist/` · `.git/`）。
 //

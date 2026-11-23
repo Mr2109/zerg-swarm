@@ -80,7 +80,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     prompt_hash TEXT,
     prompt_model TEXT,
     -- read_only —— GAP-20261109-13：只读会话（执行侧只放读取面工具）
-    read_only INTEGER NOT NULL DEFAULT 0
+    read_only INTEGER NOT NULL DEFAULT 0,
+    -- step_n —— 任务执行的**第几步**会话（0 = 父会话/非任务会话）；对话树按它排序
+    step_n INTEGER NOT NULL DEFAULT 0,
+    -- kind —— 会话种类（sub = 子会话/任务步；默认 sub = 普通对话）
+    kind TEXT NOT NULL DEFAULT 'sub'
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_activity ON sessions(last_activity_at DESC);
 -- 注: idx_sessions_source/parent 在 init() 迁移后创建（旧表无新列时 CREATE INDEX 会失败——P4-32 实测坑）
@@ -276,6 +280,22 @@ func (s *ChatStore) init() error {
 	if !s.hasColumn("messages", "pruned_content") {
 		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN pruned_content TEXT"); err != nil {
 			return fmt.Errorf("chat: 迁移 pruned_content 失败: %w", err)
+		}
+	}
+	// ★ 2026-11-23（task-1795069760561803000 · UI 对话树）：sessions 加 step_n。
+	//   一个任务 = 一条父会话 + 每步一条子会话；step_n 记「第几步」，树按它排。
+	//   ★ 必须在**版本闸之外**：老库 version 已等于 schemaVersion，闸内分支根本不进
+	//   （第一版写在 v<3 里，实测新库直接报 `no such column: step_n`）。
+	if !s.hasColumn("sessions", "step_n") {
+		if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN step_n INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("chat: 迁移 step_n 失败: %w", err)
+		}
+	}
+	// ★ 2026-11-23（T1 数据面地基）：sessions 加 kind —— 会话种类（sub = 子会话/任务步）。
+	//   放版本闸之外：老库 version 已等于 schemaVersion，闸内分支不进来；按列存在性判、幂等。
+	if !s.hasColumn("sessions", "kind") {
+		if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'sub'"); err != nil {
+			return fmt.Errorf("chat: 迁移 kind 失败: %w", err)
 		}
 	}
 	// ★ 2026-11-05（压缩·12 方案 B）：messages 加 step_index —— loop 逐步落库的步骤号。

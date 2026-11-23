@@ -40,7 +40,7 @@ func cmdtable_chat() []*command {
 			path:     []string{"chat", "new"},
 			kind:     "ChatNew",
 			summary:  "新建一个对话会话（人类正门的起手式 · `POST /api/chat/sessions` · §5.1 第 1 行）",
-			usage:    "zerg chat new [--model 名] [--title 题] [--source 名] [--machine <机>] [--json <字段>]",
+			usage:    "zerg chat new [--model 名] [--title 题] [--source 名] [--machine <机>] [--kind main|sub] [--json <字段>]",
 			arity:    "none",
 			fields:   chatNewFields,
 			endpoint: "POST /api/chat/sessions",

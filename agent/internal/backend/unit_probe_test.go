@@ -144,9 +144,18 @@ func TestWaitForReady_TimeoutStill120s(t *testing.T) {
 		t.Fatalf("读 manager.go 失败: %v", err)
 	}
 	code := codeOnly(src)
-	if !strings.Contains(code, "const timeout = 120 * time.Second") {
-		t.Fatal("waitForReady 的 120s 兜底被改动了：缺陷 9 只许**增加单元状态判据**，" +
+	// ★ 2026-11-23：断言从「死抠一行字面量」升级为「断言**默认值**」——
+	//   waitForReady 现在经 hatchReadyTimeout(getenv) 取值（允许运维用环境变量调），
+	//   但**默认必须仍是 120s**：这是缺陷 9 的实质（慢启动的正确卵不许被误杀）。
+	if !strings.Contains(code, "const def = 600 * time.Second") {
+		t.Fatal("hatchReadyTimeout 的默认兜底被改动了：缺陷 9 只许**增加单元状态判据**，" +
 			"不许把 120s 硬等改成更短的硬等（慢启动的正确卵会被误杀）")
+	}
+	if got := hatchReadyTimeout(nil); got != 600*time.Second {
+		t.Fatalf("默认就绪超时必须仍是 120s，实得 %s", got)
+	}
+	if got := hatchReadyTimeout(func(string) string { return "" }); got != 600*time.Second {
+		t.Fatalf("未设环境变量时必须回默认 120s，实得 %s", got)
 	}
 	if !strings.Contains(code, "unitStateProbe(sp.Unit)") {
 		t.Fatal("waitForReady 里的单元状态判据不见了（孵化路径又会干等满 120s）")

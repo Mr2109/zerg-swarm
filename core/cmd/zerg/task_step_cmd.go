@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -503,8 +504,10 @@ func cmdTaskStepCheck(inv *invocation, stdout, stderr io.Writer) int {
 		host := taskDoneHost()
 		if !inv.confirmGiven || inv.confirm != host {
 			inv.setErr("usage", "confirm_mismatch", "--confirm 必须与本机短主机名逐字相同")
-			fmt.Fprintf(stderr, "%s: 本动作是 D3 档 —— 缺 --confirm=%s ⇒ 不执行\n", progName, host)
-			return exitUsage
+			if !d3InteractiveConfirm(progName, host, os.Stdin, d3StdinIsTTY(), stderr) {
+				return exitUsage
+			}
+			inv.confirm, inv.confirmGiven = host, true
 		}
 		if !inv.yes {
 			inv.setErr("usage", "yes_required", "D3 档缺 --yes ⇒ 不执行")
@@ -615,8 +618,10 @@ func cmdTaskStepEdit(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if !inv.confirmGiven || inv.confirm != id {
 		inv.setErr("usage", "confirm_mismatch", "--confirm 必须与任务 id 逐字相同")
-		fmt.Fprintf(stderr, "%s: 本动作是 D3 档 —— 缺 --confirm=%s ⇒ 不执行\n", progName, id)
-		return exitUsage
+		if !d3InteractiveConfirm(progName, id, os.Stdin, d3StdinIsTTY(), stderr) {
+			return exitUsage
+		}
+		inv.confirm, inv.confirmGiven = id, true
 	}
 	if !inv.yes {
 		inv.setErr("usage", "yes_required", "D3 档缺 --yes ⇒ 不执行")

@@ -2371,3 +2371,65 @@ pub fn task_root() -> std::path::PathBuf {
     let base = std::env::var("ZERG_TMP_DIR").unwrap_or_else(|_| "/tmp".to_string());
     std::path::PathBuf::from(base).join("zerg-tasks")
 }
+
+// ═══════════ 对话默认模型（2026-11-23：UI 与 CLI 同源）═══════════════════════
+//
+// 口径：唯一真源 = `<状态目录>/chat-default-model.json`（CLI `zerg chat default` 写同一份）。
+// 这里只做「读当前值」与「设为默认/清除」，不在 UI 侧存第二份。
+
+/// 读当前对话默认模型（GET /api/chat/default-model）
+pub fn fetch_chat_default_model_async() -> SharedResult<Value> {
+    let out: SharedResult<Value> = Arc::new(Mutex::new(None));
+    let out2 = out.clone();
+    runtime().spawn(async move {
+        let client = http_client_json();
+        let url = format!("{}/api/chat/default-model", api_base());
+        let resp = client
+            .get(&url)
+            .header("X-Auth-Token", api_token())
+            .send()
+            .await;
+        match resp {
+            Ok(r) => match json_body(r).await {
+                Ok(v) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(v)),
+                Err(e) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(e)),
+            },
+            Err(e) => {
+                *out2.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Err(t!("err.request", err = e).to_string()))
+            }
+        }
+    });
+    out
+}
+
+/// 设为对话默认 / 清除（POST /api/chat/default-model）
+pub fn set_chat_default_model_async(model: Option<String>) -> SharedResult<Value> {
+    let out: SharedResult<Value> = Arc::new(Mutex::new(None));
+    let out2 = out.clone();
+    runtime().spawn(async move {
+        let client = http_client_json();
+        let url = format!("{}/api/chat/default-model", api_base());
+        let body = match model {
+            Some(m) => serde_json::json!({ "model": m }),
+            None => serde_json::json!({ "clear": true }),
+        };
+        let resp = client
+            .post(&url)
+            .header("X-Auth-Token", api_token())
+            .json(&body)
+            .send()
+            .await;
+        match resp {
+            Ok(r) => match json_body(r).await {
+                Ok(v) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(v)),
+                Err(e) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(e)),
+            },
+            Err(e) => {
+                *out2.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some(Err(t!("err.request", err = e).to_string()))
+            }
+        }
+    });
+    out
+}

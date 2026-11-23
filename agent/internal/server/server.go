@@ -161,6 +161,9 @@ func (s *Server) Start(host string, port int) error {
 	s.mux.HandleFunc("/hatch", s.handleHatch)
 	// P7 批 2：SSE 只读事件流（状态迁移 + 排队深度 + ETA）
 	s.mux.HandleFunc("/events", s.handleEvents)
+	// T2：子端 /fs/put · /fs/get 文件块传输（白名单 fs_write/patch/write/patch_file）
+	s.mux.HandleFunc("/fs/put", s.handleFSPut)
+	s.mux.HandleFunc("/fs/get", s.handleFSGET)
 
 	// 启动推理队列 worker（多路：单 worker 时一个孤儿请求会把后面全部堵住 —— 2026-10-25 实测排队 3.7 分钟）
 	workers := inferWorkers()
@@ -389,14 +392,22 @@ func copyFlush(w http.ResponseWriter, r io.Reader) (int64, error) {
 	rc := http.NewResponseController(w)
 	buf := make([]byte, 32*1024)
 	var total int64
+	// ★ GAP-20261122-01（2026-11-23）：起始先给一次截止 —— 第一次写就可能被冻结的客户端卡住，
+	//   那时还没有「上一次成功写」可依，没有这一步就等于首包无上限。
+	_ = rc.SetWriteDeadline(time.Now().Add(streamIdleTimeout()))
 	for {
 		n, rerr := r.Read(buf)
 		if n > 0 {
-			_ = rc.SetWriteDeadline(time.Now().Add(streamIdleTimeout()))
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				return total, werr
 			}
 			total += int64(n)
+			// ★ 只在**这次写成功**之后才顺延：基准是「客户端真的收下了这一片」。
+			//   旧实现把截止点在「上游出片」时顺延 ⇒ 上游持续吐 SSE、客户端冻结也照样 n>0，
+			//   截止时刻被无限推后 ⇒ 空闲超时形同虚设（实测 SIGSTOP 45s 不断连接）。
+			//   改后：客户端不读 ⇒ 内核发送缓冲塞满 ⇒ 下一次写阻塞 ⇒ 在「上次成功写 + idle」
+			//   处超时报错 ⇒ 本轮取消，不再占槽位（背压仍是结构性的，无中间队列）。
+			_ = rc.SetWriteDeadline(time.Now().Add(streamIdleTimeout()))
 			if f != nil {
 				f.Flush()
 			}

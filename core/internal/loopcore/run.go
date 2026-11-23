@@ -364,7 +364,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		//   ① 不再反复摘要（每次摘要都是一次完整推理，白烧） ② **不动 transcript**
 		//   （不截断、不删消息；留全量给人工/新会话接手）。
 		var exhausted bool
-		compactTries, exhausted = compactTryVerdict(compactTries, shouldCompact(msgs, cfg))
+		// ★ GAP-20261123-05：终态只认「用量仍超预算」，不认条数/单条闸（否则单条长回执会把它judge死）
+		compactTries, exhausted = compactTryVerdict(compactTries, compactOverBudget(msgs, cfg))
 		if exhausted {
 			compactExhausted = true
 			log.Printf("⛔ 连压 %d 次仍超上下文 ⇒ 终态 compression_exhausted（transcript 原样保留 %d 条）",

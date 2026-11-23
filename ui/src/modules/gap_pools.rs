@@ -67,9 +67,7 @@ fn start(pool: Pool) {
 /// 每帧把异步结果搬进 data（失败不静默：错误原文要显示出来）。
 fn pump() {
     let ready = with(|st| {
-        let Some(slot) = st.slot.as_ref() else {
-            return None;
-        };
+        let slot = st.slot.as_ref()?;
         let got = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         got
     });

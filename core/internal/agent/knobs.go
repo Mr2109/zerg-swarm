@@ -101,6 +101,11 @@ var knobs = []Knob{
 	{Name: "tokencap.outBudgetRejectCodeOverCtx", File: "core/internal/gateway/tokencap.go", Symbol: "outBudgetRejectCodeOverCtx", Expr: "\"output_budget_prompt_over_ctx\"", Face: "无面", Note: "拒发错误码：提示已超上下文（经 TransformError 回给调用方）"},
 	{Name: "tokencap.outBudgetRejectCodeRemainder", File: "core/internal/gateway/tokencap.go", Symbol: "outBudgetRejectCodeRemainder", Expr: "\"output_budget_remainder_below_min\"", Face: "无面", Note: "拒发错误码：剩余输出额度不足"},
 	{Name: "gateway.routeAutoLoadEnv", File: "core/internal/gateway/egg_warmup.go", Symbol: "routeAutoLoadEnv", Expr: "\"ZERG_ROUTE_AUTOLOAD\"", Face: "无面", Note: "路由 pin 的目标机上卵是冷时按需孵一次（缺省开；off/0/false/no 关）"},
+	// ── 2026-11-23 新增三枚（压缩预算 / 冷启等待 / 任务黏机租约）──
+	{Name: "gateway.routeAutoLoadWaitEnv", File: "core/internal/gateway/egg_warmup.go", Symbol: "routeAutoLoadWaitEnv", Expr: "\"ZERG_ROUTE_AUTOLOAD_WAIT_S\"", Face: "无面", Note: "冷启后等 ready 的上限（秒；缺省 600，夹 60–3600）"},
+	{Name: "gateway.dispatchLeaseEnv", File: "core/internal/gateway/gateway.go", Symbol: "dispatchLeaseEnv", Expr: "\"ZERG_ROUTE_DISPATCH_LEASE_S\"", Face: "无面", Note: "派发后视为「忙」的窗口（秒；缺省 90，夹 5–900）——子端心跳滞后期间挡同刻并发"},
+	{Name: "api.EnvTaskCompactBudget", File: "core/internal/api/chat_task_budget.go", Symbol: "EnvTaskCompactBudget", Expr: "\"ZERG_CHAT_COMPACT_BUDGET\"", Face: "无面", Note: "任务路径压缩预算显式覆盖（正整数 token；缺省=可用窗口一半）"},
+	{Name: "api.EnvChatMachineLease", File: "core/internal/api/master_scheduler.go", Symbol: "EnvChatMachineLease", Expr: "\"ZERG_CHAT_MACHINE_LEASE_S\"", Face: "无面", Note: "任务→机器短时租约时长（秒；缺省 1200，夹 60–7200）"},
 }
 
 // Knobs — 回读旋钮表（导出 · 供命令/文档面消费）。

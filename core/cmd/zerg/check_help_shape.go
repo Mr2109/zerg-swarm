@@ -1331,13 +1331,13 @@ var chsBaseline = chsBaselineSet{
 	//   ★ 危险表 +4 条里**只有 3 条属本笔**（`memory add` / `memory rm` / `skill archive`）；第 4 条 `skill save`
 	//   是**同树另一路在飞**的存量（`git diff` 见 `cmdtable_skill.go` 在同一命令树里现算，无法拆开 ——
 	//   两个数字含它，✗ 不算本笔）。`help config` 21 / 1748 一分未变（memory 族零配置项）。
-	"help --all": {HasLines: true, Lines: 681, HasBytes: true, Bytes: 383486, HasLast: true, Last: "  update · version · wall · watch · web · work"}, // 2026-11-21：`gate caps`/`task review`/`task tree ls|gc` 等新 path + 危险面口径（只读条目移出危险表）⇒ `--emit-baseline` 现跑照抄（禁手写）
+	"help --all": {HasLines: true, Lines: 691, HasBytes: true, Bytes: 390501, HasLast: true, Last: "  ui · update · version · wall · watch · web · work"}, // 2026-11-21：`gate caps`/`task review`/`task tree ls|gc` 等新 path + 危险面口径（只读条目移出危险表）⇒ `--emit-baseline` 现跑照抄（禁手写）
 	// ★ 2026-11-06 T46（`--find` 首屏可见）：裸 `help` 在「族级面」那行后多一行「按说法找命令：`zerg help --find <词>`…」
 	//   ⇒ 497 → 498 行 / 143421 → 143743 字节（末行不变 = 凭据那行）；两个数由现跑
 	//   `zerg gate check check-help-shape --emit-baseline --bin <新制品>` 取数**照抄**（禁手写）。
 	//   `help --all` / `help dangerous` / `help config` 三面**一分未变**（本单只动裸 `help` 与 `help --index`）。
-	"help":           {HasLines: true, Lines: 511, HasBytes: true, Bytes: 150465, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
-	"help dangerous": {HasLines: true, Lines: 173, HasBytes: true, Bytes: 65899, HasRows: true, Rows: 161, HasTail: true, Tail: "上表 161 条：**已开放 148 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
+	"help":           {HasLines: true, Lines: 517, HasBytes: true, Bytes: 150465, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help dangerous": {HasLines: true, Lines: 177, HasBytes: true, Bytes: 67045, HasRows: true, Rows: 165, HasTail: true, Tail: "上表 165 条：**已开放 152 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }
 
@@ -2567,7 +2567,19 @@ func checkHelpShapeGateMain(stdout, stderr io.Writer, argv []string) int {
 		fmt.Fprintf(stdout, "  %s\n", o)
 	}
 	cfg := faces["help config"]
-	bad := chsJudge(faces["help --all"], faces["help"], faces["help dangerous"], cmds, bl, &cfg)
+	// ★ 治本（2026-11-24）：族级段判据的「现算」真源 = **命令树**（chsTreeUsage），
+	//   不再是测试矩阵 `testdata/cli-matrix.json`。病：矩阵只是测试用例集，命令加了而矩阵没跟
+	//   ⇒ 族集合与 help 渲染面（来自 catalog()）天然漂移，S1/S3 长期假红。矩阵只用于「用法覆盖率」。
+	// 命令树 ⇒ 与矩阵同形（`<族> <动作> …`，去掉前导 `zerg `）。
+	treeCmds := make([]string, 0, len(tree))
+	for _, u := range tree {
+		t := strings.TrimSpace(u[0])
+		t = strings.TrimPrefix(t, "zerg ")
+		if t != "" {
+			treeCmds = append(treeCmds, t)
+		}
+	}
+	bad := chsJudge(faces["help --all"], faces["help"], faces["help dangerous"], treeCmds, bl, &cfg)
 	// 闸A【逐字覆盖】· 闸B【无重复】：本轮新增的两条真鉴别力闸（进退码）。
 	bad = append(bad, chsUsageCover(faces["help --all"], tree)...)
 	bad = append(bad, chsDupScan("help --all", faces["help --all"])...)

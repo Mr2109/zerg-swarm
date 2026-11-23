@@ -550,6 +550,8 @@ type cpfcData struct {
 	hasTreeTot bool
 }
 
+var cpfcVersionBannerRe = regexp.MustCompile(`^\d+\.\d+\.\d+`)
+
 func cpfcBlockedLines(blocks []string, tail string) []string {
 	out := make([]string, 0, len(blocks)+1)
 	for _, b := range blocks {
@@ -729,6 +731,12 @@ func cpfcJudge(root, zerg string, selfExempt bool) (int, []string, *cpfcData) {
 			segs = append(segs, t)
 		}
 		path := strings.Join(segs, " ")
+		// ★ 面⑪ 治本（2026-11-24）：页面顶部的**版本横幅**（`zerg 2.5.16 <sha> <时刻>`）不是命令，
+		//   它是生成器写的身份行。辨认口径：首段是 semver（`^\d+\.\d+\.\d+`）⇒ 跳过，不判「不存在的命令」。
+		//   ✗ 不是放宽判据：真正的命令路径不可能以版本号开头（命令树里没有这种首段）。
+		if cpfcVersionBannerRe.MatchString(path) {
+			continue
+		}
 		// ★ GAP-20260927-86：首词是 `-`/`[` 的串（R1 守卫只认 `<`）⇒ segs 为空 ⇒ path 得空串（非 None）。
 		//   登记为「判不了」并 continue（照本门 flagFace 的 `or None` 归口 + 「判不了 ⇒ rc=2」先例）。
 		if path == "" {
@@ -1132,6 +1140,7 @@ type cpfcArgs struct {
 	selfTest      bool
 	noSelfTest    bool
 	readOnlyCount bool
+	refresh       bool // --refresh：重写公开面页读数（面⑪ 治本 · 2026-11-24）
 }
 
 func cpfcArgError(stderr io.Writer, msg string) int {
@@ -1180,7 +1189,7 @@ func cpfcParseArgs(stdout, stderr io.Writer, argv []string) (cpfcArgs, int, bool
 				case "--json":
 					a.json = val
 				}
-			case "--self-test", "--no-self-test", "--read-only-count":
+			case "--self-test", "--no-self-test", "--read-only-count", "--refresh":
 				if hasVal {
 					return a, cpfcArgError(stderr, "argument "+name+": ignored explicit argument '"+val+"'"), true
 				}
@@ -1189,6 +1198,8 @@ func cpfcParseArgs(stdout, stderr io.Writer, argv []string) (cpfcArgs, int, bool
 					a.selfTest = true
 				case "--no-self-test":
 					a.noSelfTest = true
+				case "--refresh":
+					a.refresh = true
 				default:
 					a.readOnlyCount = true
 				}
@@ -1315,6 +1326,10 @@ func checkPublicFaceCommandsGateMain(stdout, stderr io.Writer, argv []string) in
 			fmt.Fprintln(stdout, l)
 		}
 		return src
+	}
+
+	if a.refresh {
+		return cpfcRefreshRun(a.root, a.zerg, stderr)
 	}
 
 	r, lines, data := cpfcJudge(a.root, a.zerg, true)

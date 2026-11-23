@@ -165,6 +165,8 @@ pub struct ZergApp {
     selected_task: Option<TaskInfo>,
     // 当前请求的任务 ID
     detail_id: String,
+    // ★ 2026-11-23（UI 对话树）：步会话懒加载的消息缓存（session_id → 请求句柄）
+    conv_msgs: std::collections::HashMap<String, api::SharedResult<serde_json::Value>>,
     // 内部任务清单（Mr2109 2026-08-22）
     internal_tasks: std::sync::Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>,
     last_it_fetch: std::time::Instant,
@@ -249,6 +251,7 @@ impl ZergApp {
             cocoon_install_hint: None,
             task_inflight_only: true,
             selected_task: None,
+            conv_msgs: std::collections::HashMap::new(),
             detail_id: String::new(),
             internal_tasks: std::sync::Arc::new(std::sync::Mutex::new(None)),
             last_it_fetch: std::time::Instant::now(),
@@ -846,9 +849,19 @@ impl ZergApp {
         } else {
             color
         };
+        // ★ 2026-11-23（Mr2109）：正在跑的任务，**最先**要看到「推理在这台机器上」，所以贴在行首。
+        let machine_tag = if status == "running" {
+            t.machine
+                .as_deref()
+                .filter(|m| !m.is_empty() && *m != "本机")
+                .map(|m| format!("[推理机 {}] ", m))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let text = format!(
-            "{} {} | {} | {} | {}",
-            status_icon, sid_display, desc_short, dur, ok
+            "{} {}{} | {} | {} | {}",
+            status_icon, machine_tag, sid_display, desc_short, dur, ok
         );
         let selected = self
             .selected_task
@@ -1020,11 +1033,120 @@ impl ZergApp {
         ui.add_space(4.0);
         if let Some(t) = &self.selected_task {
             ui.label(format!("ID: {}", t.id.as_deref().unwrap_or("?")));
+            // ★ 2026-11-23（Mr2109）：「正在推理的机器」放到**最上面**，一眼可见。
+            if let Some(detail) = lock_recover(&self.task_detail).clone() {
+                let live = detail
+                    .get("infer_machine")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                if !live.is_empty() {
+                    ui.label(
+                        egui::RichText::new(format!("推理机: {}", live))
+                            .strong()
+                            .color(egui::Color32::from_rgb(120, 200, 120)),
+                    );
+                }
+            }
             ui.label(format!(
                 "{}: {}",
                 t!("task.desc"),
                 t.description.as_deref().unwrap_or("?")
             ));
+            // ★ 2026-11-23（UI 对话树 · task-1795069760561803000）：
+            //   父会话 + 各步会话，默认只显示一行标题（折叠），点开才懒加载该会话的消息。
+            if let Some(detail) = lock_recover(&self.task_detail).clone() {
+                if let Some(conv) = detail.get("conversations") {
+                    let rows: Vec<serde_json::Value> = std::iter::once(
+                        conv.get("parent")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                    )
+                    .chain(
+                        conv.get("steps")
+                            .and_then(|s| s.as_array())
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                    .filter(|v| !v.is_null())
+                    .collect();
+                    if !rows.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new("对话树").strong());
+                        for row in rows {
+                            let sid = row
+                                .get("session_id")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let step_n = row.get("step_n").and_then(|x| x.as_i64()).unwrap_or(0);
+                            let cnt = row
+                                .get("message_count")
+                                .and_then(|x| x.as_i64())
+                                .unwrap_or(0);
+                            let title = if step_n > 0 {
+                                format!("第 {} 步 · {} 条消息", step_n, cnt)
+                            } else {
+                                format!("父会话 · {} 条消息", cnt)
+                            };
+                            let key = sid.clone();
+                            ui.collapsing(title, |ui| {
+                                if sid.is_empty() {
+                                    ui.label("（无会话 id）");
+                                    return;
+                                }
+                                if !self.conv_msgs.contains_key(&key) {
+                                    self.conv_msgs.insert(
+                                        key.clone(),
+                                        api::fetch_chat_session_async(key.clone()),
+                                    );
+                                }
+                                let ready = self
+                                    .conv_msgs
+                                    .get(&key)
+                                    .map(|p| lock_recover(p).clone())
+                                    .unwrap_or(None);
+                                match ready {
+                                    Some(Ok(v)) => {
+                                        let msgs = v
+                                            .get("messages")
+                                            .and_then(|m| m.as_array())
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        if msgs.is_empty() {
+                                            ui.label("（暂无消息）");
+                                        }
+                                        for m in msgs.iter().take(200) {
+                                            let role = m
+                                                .get("role")
+                                                .and_then(|x| x.as_str())
+                                                .unwrap_or("?");
+                                            let body = m
+                                                .get("content")
+                                                .and_then(|x| x.as_str())
+                                                .unwrap_or("");
+                                            let short: String = body.chars().take(400).collect();
+                                            ui.label(
+                                                egui::RichText::new(format!("{}: {}", role, short))
+                                                    .small(),
+                                            );
+                                        }
+                                    }
+                                    Some(Err(e)) => {
+                                        ui.label(
+                                            egui::RichText::new(format!("加载失败: {}", e))
+                                                .small()
+                                                .color(egui::Color32::from_rgb(220, 120, 120)),
+                                        );
+                                    }
+                                    None => {
+                                        ui.label("加载中…");
+                                    }
+                                }
+                            });
+                        }
+                    }
+                }
+            }
             ui.label(format!(
                 "{}: {}",
                 t!("task.type"),

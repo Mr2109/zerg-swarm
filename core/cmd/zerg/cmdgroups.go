@@ -55,9 +55,9 @@ const (
 
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
-	cmdGroupsFrozenFamilies = 70
-	cmdGroupsFrozenGroups   = 180
-	cmdGroupsFrozenCommands = 401 // ★ 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenFamilies = 71
+	cmdGroupsFrozenGroups   = 183
+	cmdGroupsFrozenCommands = 408 // ★ 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -152,6 +152,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "fs.other", Family: "fs", Title: "读写与未纳管件", Tier: "D2", Member: []string{"fs unprotected", "fs read", "fs write"}},
 	{ID: "fs.ver", Family: "fs", Title: "校验与体检", Tier: "ro", Member: []string{"fs receipt", "fs inspect"}},
 	{ID: "fs.run", Family: "fs", Title: "执行与启动", Tier: "D3", Member: []string{"fs run"}},
+	{ID: "fs.xfer", Family: "fs", Title: "跨机回传（分块 · 续传 · 白名单）", Tier: "D2", Member: []string{"fs push", "fs pull", "fs xfer gc"}},
 	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints", "gap view", "gap open-tasks"}},
 	{ID: "gap.other", Family: "gap", Title: "录入 · 改档 · 导出 · 回填", Tier: "D2", Member: []string{"gap plan", "gap export-open", "gap set-state", "gap set-unit", "gap set-want", "gap note", "gap backfill-unit", "gap backfill-qid"}},
 	{ID: "gap.receipt", Family: "gap", Title: "回执三件", Tier: "D2", Member: []string{"gap receipt check", "gap receipt new", "gap receipt apply"}},
@@ -252,6 +253,8 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "work.run", Family: "work", Title: "执行与启动", Tier: "ro", Member: []string{"work run"}},
 	{ID: "work.ver", Family: "work", Title: "校验与体检", Tier: "ro", Member: []string{"work diff"}},
 	{ID: "work.tmp", Family: "work", Title: "临时件", Tier: "D3", Member: []string{"work tmp list", "work tmp clean"}},
+	{ID: "ledger.core", Family: "ledger", Title: "待签账（人签面）", Tier: "ro", Member: []string{"ledger add", "ledger list"}},
+	{ID: "task.lifecycle", Family: "task", Title: "任务改判与工作区", Tier: "D2", Member: []string{"task reopen", "task workspace"}},
 }
 
 // cmdGroupByPath —— 命令全路径 → 组下标；第二返回值 = **冲突清单**（同一路径落在多组 · 升序去重）。

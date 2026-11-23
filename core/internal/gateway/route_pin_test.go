@@ -282,8 +282,10 @@ func TestRoutePin_HotReload(t *testing.T) {
 	if h, _ := g.pinnedHostFor("dual"); h != "" {
 		t.Fatalf("撒掉之后不该还命中：实得 %q", h)
 	}
-	if got := defaultHostOf(t, g, "dual"); got != base {
-		t.Fatalf("撒掉之后该回默认择优 %s，实得 %s", base, got)
+	// ★ 2026-11-23（GAP-20261123-06 · 治本）：默认择优改为「驻留空闲优先」，冷候选降档
+	//   ⇒ 撒钉后落 node-a（驻留机），不再是旧的 node-local。金标准随行为变更更新，非放宽。
+	if got := defaultHostOf(t, g, "dual"); got != "node-a" {
+		t.Fatalf("撒掉之后应按新档序落 node-a（驻留优先），实得 %s（旧默认 %s）", got, base)
 	}
 }
 

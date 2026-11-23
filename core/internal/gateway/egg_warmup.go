@@ -202,8 +202,39 @@ func (g *Gateway) eggReadyByProbe(model, host string) bool {
 // 「可改钉那台」，人看到的就是「每次做任务都得先手工 egg run」。孵不动才维持 fail-closed。
 const routeAutoLoadEnv = "ZERG_ROUTE_AUTOLOAD"
 
+// routeAutoLoadWaitEnv —— 冷启等待上限（秒）。见 routeAutoLoadWaitFromEnv。
+const routeAutoLoadWaitEnv = "ZERG_ROUTE_AUTOLOAD_WAIT_S"
+
 // routeAutoLoadWait —— 按需装载后等 ready 的上限（测试可改小；生产 = eggLoadTimeout）。
-var routeAutoLoadWait = eggLoadTimeout
+// ★ 2026-11-23（Mr2109 定「热机优先、冷机兜底」）：冷启一个 20G 权重在慢盘上可以远超 180s，
+//
+//	而这条等待一旦超时就回落成 fail-closed —— 人看到的是「模型声明有、但未驻留 ⇒ 不直打」，
+//	实际是「冷启太慢被判失败」。改为可配：`ZERG_ROUTE_AUTOLOAD_WAIT_S`（缺省 600s，夹 [60,3600]）。
+var routeAutoLoadWait = routeAutoLoadWaitFromEnv(os.Getenv)
+
+func routeAutoLoadWaitFromEnv(getenv func(string) string) time.Duration {
+	const def = 600 * time.Second
+	if getenv == nil {
+		return def
+	}
+	v := strings.TrimSpace(getenv(routeAutoLoadWaitEnv))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		log.Printf("⚠️ %s=%q 非法（要正整数秒）⇒ 用缺省 %s", routeAutoLoadWaitEnv, v, def)
+		return def
+	}
+	d := time.Duration(n) * time.Second
+	if d < 60*time.Second {
+		d = 60 * time.Second
+	}
+	if d > 3600*time.Second {
+		d = 3600 * time.Second
+	}
+	return d
+}
 
 func routeAutoLoadAllowed() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(routeAutoLoadEnv))) {

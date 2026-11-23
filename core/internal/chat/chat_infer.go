@@ -691,6 +691,12 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 		"messages":  msgsAll,
 		"stream":    true,
 		"reasoning": map[string]any{"effort": reasoningEffortChat},
+		// ★ 2026-11-23（GAP-20261110-03）：流式也必须带 usage。
+		//   llama-server（OpenAI 兼容）默认**不**在流里发 usage —— 必须显式请求：
+		//   stream_options.include_usage=true ⇒ 末尾多一枚独立 chunk（choices 为空、带 usage）。
+		//   下面的流解析（本件 820/1056 行）本来就在等这枚 chunk，缺的只是这一句请求。
+		//   ✗ 不加它 ⇒ 压缩触发只能靠本地估算，与引擎真实 token 数长期对不上。
+		"stream_options": map[string]any{"include_usage": true},
 	}
 	// 输出预算（思考/正文分账）等 tools 拼完后按整个请求体算 —— 同 Infer，见 chatBudgetFor。
 	// 批次B(2026-09-10): 带 session_id（同 Infer——粘性缓存/LLMLingua 对对话生效）
@@ -822,6 +828,15 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 		if err := json.Unmarshal([]byte(payload), &ev); err != nil {
 			continue
 		}
+		// ★ 2026-11-23（GAP-20261110-03 第二刀）：usage 只在**末尾独立 chunk**（choices 为空）里来，
+		//   必须在 `len(choices)==0 ⇒ continue` **之前**收下 —— 原来那行 continue 把它整块吞掉
+		//   （实测：请求已带 include_usage、引擎也回了 usage 行，但 output_tokens 恒 0）。
+		if ev.Usage.PromptTokens > 0 {
+			res.InputTokens = ev.Usage.PromptTokens
+		}
+		if ev.Usage.CompletionTokens > 0 {
+			res.OutputTokens = ev.Usage.CompletionTokens
+		}
 		if len(ev.Choices) == 0 {
 			continue
 		}
@@ -852,9 +867,6 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 		// 现在按 `index` 合并（同 index 只保留一份、后到的非空字段覆盖），收尾再滤掉没有名字的。
 		for _, tc := range d.ToolCalls {
 			toolAcc = mergeToolCallDelta(toolAcc, tc, parseToolArgs)
-		}
-		if ev.Usage.CompletionTokens > 0 {
-			res.OutputTokens = ev.Usage.CompletionTokens
 		}
 	}
 	// 收尾：只保留**有名字**的调用（空壳增量是流式占位，不是真调用）；空 id 补一个稳定值。

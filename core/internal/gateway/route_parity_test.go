@@ -127,11 +127,15 @@ func routeParityFingerprint(t *testing.T) []string {
 // 打印出来逐字粘在这里；改动落回后再跑一次 ⇒ 两跑逐行相同 ⇒ 用例绿。
 //
 // ★ 金标准**只许在「默认择优那一段真的改了」时更新**（那一天必然是一次明说的行为变更）。
+// ★ 2026-11-23 行为变更（GAP-20261123-06 · Mr2109 令「不要最省事 要治本」）：
+//
+//	① 冷候选（声明有、未驻留）不再被前置过滤丢弃；② 档序 热闲0<冷闲+5<热忙+10<冷忙+15；
+//	③ 派发后 90s 内视为忙（挡心跳滞后的同刻并发）。⇒ 默认择优段按上述变更重取金标准。
 const routeParityGolden = `双候选#0 => node-local:8100 http://127.0.0.1:8100/infer
-双候选#1 => node-local:8100 http://127.0.0.1:8100/infer
+双候选#1 => node-a:8100 http://<cluster-ip>:8100/infer
 双候选#2 => node-local:8100 http://127.0.0.1:8100/infer
 双候选#3 => node-local:8100 http://127.0.0.1:8100/infer
-三候选#0 => node-local:8100 http://127.0.0.1:8100/infer
+三候选#0 => node-b:8100 http://<cluster-ip>:8100/infer
 三候选#1 => node-local:8100 http://127.0.0.1:8100/infer
 三候选#2 => node-local:8100 http://127.0.0.1:8100/infer
 三候选#3 => node-local:8100 http://127.0.0.1:8100/infer
@@ -145,9 +149,9 @@ const routeParityGolden = `双候选#0 => node-local:8100 http://127.0.0.1:8100/
 熔断跳过#0 => node-a:8100 http://<cluster-ip>:8100/infer
 熔断跳过#1 => node-a:8100 http://<cluster-ip>:8100/infer
 熔断跳过#2 => node-a:8100 http://<cluster-ip>:8100/infer
-熔断跳过#三候选 => node-a:8100 http://<cluster-ip>:8100/infer
+熔断跳过#三候选 => node-b:8100 http://<cluster-ip>:8100/infer
 排除本机#0 => node-local:8100 http://127.0.0.1:8100/infer
-排除本机#1 => node-local:8100 http://127.0.0.1:8100/infer
+排除本机#1 => node-a:8100 http://<cluster-ip>:8100/infer
 排除本机#2 => node-local:8100 http://127.0.0.1:8100/infer`
 
 // TestRouteDefault_ABParity —— 未命中显式指定时，行为与改动前**逐字一致**。

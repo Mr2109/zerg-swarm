@@ -425,6 +425,29 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	// ── 加载前内存预算预判（Mr2109 定）：注册表 mem_gb 直接判断，起进程前 fail-closed ──
+	// 放在**任何**资源判据/淘汰/收卵之前（缺陷 19 同处）——绝不先动状态再拒。
+	//   - 注册表没申报 mem_gb（拿不到预算）⇒ 跳过错判，只记一行 warn（没有预算信息不拦）；
+	//   - 需要 > 可用 × 0.9 ⇒ 拒起：不启进程、不改任何状态，指明可用出路。
+	if entry.MemGB > 0 {
+		avail := monitor.DefaultSampler.MemAvailableGb()
+		if entry.MemGB > avail*0.9 {
+			gap := entry.MemGB - avail
+			var suggest string
+			if victims := m.evictVictimsLocked(entry.MemGB - avail); len(victims) > 0 {
+				suggest = fmt.Sprintf("可先卸 %s 腾内存（或换更大内存的机）", strings.Join(victims, "、"))
+			} else {
+				suggest = "无可卸载驻留，需换更大内存的机"
+			}
+			log.Printf("[backend] ✗ 拒起 %s：内存预算不足（%s）", modelName, suggest)
+			return errResponse(507, "insufficient memory",
+				fmt.Sprintf("需要 %.1f GB · 可用 %.1f GB · 缺口 %.1f GB（%s）",
+					entry.MemGB, avail, gap, suggest)), nil
+		}
+	} else {
+		log.Printf("[backend] ⚠ 未申报内存预算（entry.MemGB=0）⇒ 跳过加载前预判: model=%s", modelName)
+	}
+
 	// ── 占位冲突处置（缺陷 19）：必须在**任何资源判据/淘汰之前**做 ──
 	if old, exists := m.procs[modelName]; exists {
 		// ① 卡死的 draining 自愈：卵还活着（Unit 非空）⇒ **放回复用**，不打断服务。
@@ -1580,7 +1603,11 @@ const EnvHatchReadyTimeout = "ZERG_HATCH_READY_TIMEOUT_S"
 // hatchReadyTimeout 解析就绪等待上限：未设置 / 空 / 非法 / ≤0 ⇒ 缺省 120s（配置错误一律不放宽判据）；
 // 合法值夹在 [10s, 3600s]。
 func hatchReadyTimeout(getenv func(string) string) time.Duration {
-	const def = 120 * time.Second
+	// ★ 2026-11-23（GAP-20261122-05）：默认 120s → 600s。
+	//   90G 级大蛋读权重就要几分钟，120s 必死（实测回「等待后端就绪超时 (2m0s)」，权重还没读完就被杀）。
+	//   ✗ 不缩短：注释里那条「慢不等于死」仍然成立，这只是把「慢」的上限放到不误杀大蛋的位置。
+	//   运维仍可用 ZERG_HATCH_READY_TIMEOUT（秒）覆盖，闭区间 10s–3600s 不变。
+	const def = 600 * time.Second
 	if getenv == nil {
 		return def
 	}

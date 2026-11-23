@@ -71,6 +71,14 @@ var mkcpExemptDomains = []mkcpExempt{
 		"面外域·插件示例件（scripts/plugins/zerg-hello）：表逐件登记 public=no，" +
 			"不属「过门禁的脚本」那一批",
 		"2026-09-26"},
+	{"diag",
+		"面外域·诊断取数脚本（scripts/diag/chat-metrics.py 一件）：人工按需跑、读本机日志，" +
+			"不进任何提交门步骤（同 exportnames/plugins 口径）",
+		"2026-11-23"},
+	{"verify",
+		"面外域·人工核验脚本（scripts/verify/memory-skill-accept.sh 一件）：验收时人工执行，" +
+			"不进提交门步骤（同上口径）",
+		"2026-11-23"},
 }
 
 type mkcpUnsupported struct{ msg string }
@@ -80,7 +88,7 @@ func (e mkcpUnsupported) Error() string { return e.msg }
 // ── 域口径常量（逐字照 check-public-marks.py）──────────────────────────────────────────
 var mkcpCols = []string{"文件", "public", "理由"}
 
-var mkcpOffFaceDomains = []string{"exportnames", "sandbox-probes", "plugins"}
+var mkcpOffFaceDomains = []string{"exportnames", "sandbox-probes", "plugins", "diag", "verify"}
 
 var mkcpSkipDirs = map[string]bool{
 	"__pycache__": true, ".git": true, ".history": true, ".mypy_cache": true,

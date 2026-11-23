@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Mr2109/zerg-swarm/agent/internal/eggpkg"
 	"github.com/Mr2109/zerg-swarm/agent/internal/hatch"
 	"github.com/Mr2109/zerg-swarm/agent/internal/monitor"
 	"github.com/Mr2109/zerg-swarm/agent/internal/registry"
+	"github.com/Mr2109/zerg-swarm/shared/eggpkg"
 )
 
 // TestHatchLockSplit_TwoStates —— 锁剖分两态。

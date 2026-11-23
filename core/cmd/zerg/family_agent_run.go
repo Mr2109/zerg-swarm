@@ -318,6 +318,10 @@ func agentRunExitCode(reason agent.TerminateReason) int {
 // agentRunRow —— 结果面的一格（`--json` 的 `items[0]`；字段名 = 命令树 `fields:` 逐字同源）。
 func agentRunRow(cfg agentRunCfg, res agent.LoopResult, logDir string, rc int, took time.Duration) map[string]string {
 	ok := "false"
+	summary := res.Content
+	if summary == "" {
+		summary = "—"
+	}
 	if res.Reason == agent.ReasonComplete {
 		ok = "true"
 	}
@@ -326,7 +330,7 @@ func agentRunRow(cfg agentRunCfg, res agent.LoopResult, logDir string, rc int, t
 		"status":      string(res.Reason),
 		"turns":       strconv.Itoa(res.Turns),
 		"tokens":      strconv.FormatInt(res.Tokens, 10),
-		"summary":     res.Content,
+		"summary":     summary,
 		"workdir":     cfg.workDir,
 		"logs":        logDir,
 		"exit_code":   strconv.Itoa(rc),

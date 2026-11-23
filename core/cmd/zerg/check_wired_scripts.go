@@ -1735,6 +1735,14 @@ var cwsWhitelist = []cwsWLEntry{
 	{"volume-ready-exec.test.sh", "零命令位引用（登记 · 非死件 · 新口径）：volume-ready-exec.sh 的三条自测（测试面伴生件，非判据），由 ops/CI 手工以 `bash scripts/ops/volume-ready-exec.test.sh` 命令位触发，仓内无闸/脚本以命令位调用；非 go build 输入，无 add_step 收它。活件保留。", "2026-10-24"},
 	{"nightly-gate.sh", "零命令位引用（登记 · 非死件 · 新口径）：夜间全量门调度件（`T-05`）。**真调度方在仓外** —— 每夜 06:00 由 launchd/LaunchAgent 触发 · 时刻以 `~/Library/LaunchAgents/com.zerg.nightly-gate.plist` 为准（启动面不在仓内：`deploy/` 无 plist、仓内零命令位调用；声明面 = `scripts/公开标记.tsv` 本件行），故引用面（`git ls-files`）恒为 0。**结构上也不该**成为同步门步：① 本件 = 全量 `precommit-gates.sh` ＋ core/agent 两棵 module 各一遍 `go test ./... -count=1`（真仓小时级）⇒ 挂 `add_step` ＝ 每次提交都真跑全量；② 它与父门探**同一把门实例锁**（`${ZERG_GATE_LOCK_DIR:-$TMPDIR}/zerg-gate-instance/gate-run.lock`）⇒ 父门锁内调用 = 自锁（等满 `ZERG_NIGHTLY_WAIT_MAX` 记 rc=75 ⇒ 恒红）。★ 同批依门①/门76 先例登记（`scripts/gates/gate-coverage.config.json` 2026-10-27 同件已登记 · 本表是第二处）。件本身未入库（未跟踪），入库后引用面仍为 0。", "2026-10-27"},
 	{"determinism-lint.sh", "零命令位引用（登记 · 非死件 · 新口径）：确定性体检工装（`T-09` · 静态盘点尺）；扫 `core/**/*_test.go` 的裸墙钟（`time.Now(` / `time.Sleep(` · 剥注释与字符串 · `determinism-lint:allow` 记 WAIVED），只读、零子进程、无红/绿判据 ⇒ **不是门**，`add_step` 收它属语义错位（每次提交全树扫一遍存量债）。判据绑本仓测试件与基线件，公开树无此面。★ 同批依门①/门76 先例登记（`scripts/gates/gate-coverage.config.json` 2026-10-27 同件已登记）；件未入库（未跟踪），入库后引用面仍为 0。", "2026-10-27"},
+	// ★ 2026-11-23（中枢收口）：7 只零命令位引用件登记（逐条理由 + 日期；均为「按需/人工跑的工装」）。
+	{"probe_first_token.py", "零命令位引用（登记 · 非死件 · 新口径）：中枢 T9 判据探针（本机流式首包实测）；需 llama-server 在跑才出读数，人工按需执行 ⇒ 零引用。活件保留。", "2026-11-23"},
+	{"run_baseline.py", "零命令位引用（登记 · 非死件 · 新口径）：中枢 T10.3 能力基线读数跑器（20 题 × N 次真推理）；按需人工跑，不进提交门 ⇒ 零引用。活件保留。", "2026-11-23"},
+	{"chat-metrics.py", "零命令位引用（登记 · 非死件 · 新口径）：对话指标取数脚本（读本机日志/csv 出汇总）；人工按需跑 ⇒ 零引用。活件保留。", "2026-11-23"},
+	{"intent_find_eval.py", "零命令位引用（登记 · 非死件 · 新口径）：命令发现评测（需现编 core/zerg 与本地会话样本）；结果落 state，按需复跑 ⇒ 零引用。活件保留。", "2026-11-23"},
+	{"refresh-docs.sh", "零命令位引用（登记 · 非死件 · 新口径）：CLI 参考页刷新器（脏树上只写 dist/pending-docs）；人工在干净树执行并提交 ⇒ 零引用。活件保留。", "2026-11-23"},
+	{"refresh-docs-selftest.sh", "零命令位引用（登记 · 非死件 · 新口径）：上面那支刷新器的自检夹具；人工/由 refresh-docs 流程调用 ⇒ 零命令位字面。活件保留。", "2026-11-23"},
+	{"memory-skill-accept.sh", "零命令位引用（登记 · 非死件 · 新口径）：记忆/技能改写的人工验收脚本；验收时人工执行 ⇒ 零引用。活件保留。", "2026-11-23"},
 }
 
 var cwsSuggest = map[string]cwsSuggestT{

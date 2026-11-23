@@ -241,24 +241,24 @@ type zergCmdFamily struct {
 //	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）· task 22→25（task review / tree ls / tree gc）· 2026-11-21 task 25→26（task priority）。
 var zergCmdFamilies = []zergCmdFamily{
 	{"gap", 40},
-	{"task", 26},
-	{"chat", 24},
+	{"task", 28},
+	{"egg", 27},
+	{"chat", 25},
 	{"gate", 23},
 	{"agent", 22},
-	{"egg", 20},
 	{"model", 14},
 	{"cocoon", 13},
 	{"code", 11},
 	{"core", 11},
 	{"dev", 10},
 	{"approve", 9},
+	{"fs", 9},
 	{"itask", 9},
 	{"publish", 9},
 	{"skill", 9},
 	{"repo", 8},
 	{"build", 6},
 	{"doc", 6},
-	{"fs", 6},
 	{"sched", 6},
 	{"work", 6},
 	{"api", 4},
@@ -285,6 +285,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"audit", 2},
 	{"gateway", 2},
 	{"help", 2},
+	{"ledger", 2},
 	{"wall", 2},
 	{"ai", 1},
 	{"apply", 1},
@@ -455,7 +456,7 @@ func zergCmdFamilySummaryStatic() string {
 }
 
 // zergCmdDescHead — 引言与硬约束段（工具面唯一的工具、首词、禁用元字符、已被撤下的工具、技能正门）
-const zergCmdDescHead = "跑一条虫族命令（虫族 CLI —— 对话里唯一能跑命令的工具；另一个工具 doc_search 只查项目文档）。" +
+const zergCmdDescHead = "跑一条虫族命令（虫族 CLI；doc_search 只查文档）。" +
 	"【硬约束】command 的首词必须逐字 zerg（如 \"zerg version\"、\"zerg gap ls\"、" +
 	"\"zerg code show core/internal/chat/chat_tools.go:69\"）；不许管道/重定向/串联/命令替换" +
 	"（; | & < > $( 反引号 与多行 一律 rc=2 拒执）；宿主工具 bash/read/write/edit/glob/grep/ls 与" +
@@ -593,7 +594,10 @@ func zergCmdVerdict(cmd string) string {
 		return zergCmdRefusalHead + fmt.Sprintf("（首词必须逐字 %q——实得 %q）", ZergCmdWord, got)
 	}
 	if bad, hint := zergCmdBannedOnRaw(s); bad != "" {
-		return zergCmdRefusalHead + fmt.Sprintf("（命中禁用字符 %q——不许管道/重定向/串联/命令替换/多行%s）", bad, hint)
+		// ★ 2026-11-23：实测最常踩的是「用 shell 拼文件正文」——`zerg fs write … --content '含反引号/多行'`
+		//   一律被这道闸拒（模型随后判定「写不出产物」→ 任务 paused）。拒执要给**可执行的下一步**：
+		//   写文件改用结构化工具（内容原样传参，不过 shell）。
+		return zergCmdRefusalHead + fmt.Sprintf("（命中禁用字符 %q——不许管道/重定向/串联/命令替换/多行%s）⇒ 写文件请改用 `fs_write` / `fs_patch` 工具（内容原样传参、不过 shell）", bad, hint)
 	}
 	return ""
 }

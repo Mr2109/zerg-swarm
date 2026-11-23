@@ -246,6 +246,8 @@ func (h *ChatHandlers) RegisterChatRoutes(r chiRouter) {
 	r.Get("/api/chat/sessions/{id}/messages", h.ListMessages)
 	r.Get("/api/chat/sessions/{id}/window", h.ChatWindowHandler)               // 丙批补: 召回指针回到原文（窗口）
 	r.Get("/api/chat/sessions/{id}/compact-log", h.ChatCompactLogHandler)      // 压缩·04: 压缩边界快照（只读审计面）
+	r.Get("/api/chat/default-model", h.GetChatDefaultModel)                    // 对话默认模型（UI 与 CLI 同源）
+	r.Post("/api/chat/default-model", h.SetChatDefaultModel)                   // 设置/清除（运行时可改）
 	r.Post("/api/chat/sessions/{id}/compact-reset", h.ChatCompactResetHandler) // 丙批补: 重置压缩冷却/硬熔断
 	r.Post("/api/chat/sessions/{id}/compact", h.ChatCompactHandler)            // 压缩·15: 手动压缩（干跑缺省 · 只动发送面）
 	r.Post("/api/chat/sessions/{id}/send", h.SendMessage)
@@ -317,6 +319,8 @@ func (h *ChatHandlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 		Title           string `json:"title"`
 		// Machine —— 钉哪台机跑（空 = 不钉）。★ 2026-10-31 Mr2109 定：对话要能指定设备模型。
 		Machine string `json:"machine"`
+		// Kind —— 会话种类（main|sub，空 = sub）。★ 中枢 T1：主对话唯一，全库最多一条。
+		Kind string `json:"kind"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if req.Model == "" {
@@ -325,8 +329,12 @@ func (h *ChatHandlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 	if req.Source == "" {
 		req.Source = "desktop"
 	}
-	se, err := h.store.CreateSessionPinned(req.Model, req.Source, req.ParentSessionID, req.Title, req.Machine)
+	se, err := h.store.CreateSessionKind(req.Model, req.Source, req.ParentSessionID, req.Title, req.Machine, req.Kind)
 	if err != nil {
+		if errors.Is(err, chat.ErrMainSessionExists) {
+			writeChatError(w, http.StatusConflict, err) // 409：已有一条主对话
+			return
+		}
 		writeChatError(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -996,6 +1004,11 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	}
 	ec := agent.NewExecContext(chatWd)
 	ec.ReadOnly = h.store.SessionReadOnly(id) // GAP-20261109-13：只读会话 ⇒ 执行侧只放读取面
+	// ★ 中枢 T5（2026-11-23）：主对话（kind=main）**恒只读** —— 脑「写恒零」在执行侧落地，
+	//   不依赖会话上那个可置可清的 read_only 位（否则一次 SetSessionReadOnly(false) 就能解锁脑）。
+	if h.store.SessionKind(id) == "main" {
+		ec.ReadOnly = true
+	}
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	execFn := func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
@@ -1046,7 +1059,14 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	//   ctx 档案/环境 > 注册表、system 本会话冻结提示、tools 本包 BuildToolsParam、
 	//   out 发送面 max_tokens 上限。判定点打一行 📐（算不出则 ⚠️ 降级行）。
 	compactRo := chat.CompactThresholdFor(se.Model, sysPrompt, "")
-	kres := loopcore.Run(r.Context(), loopcore.Config{
+	// ★ GAP-20261123-06：服务器侧单轮墙钟。客户端断开/超时若没被感知（长流式写、
+	//   上游请求已发出），handler 会一直挂着 ⇒ chatSessionBusy 的 defer 永不执行，
+	//   `active-turns` 只增不减、`core restart` 被僵尸 entry 永久拦住。
+	//   这里给整轮一个硬上限（默认 45 分钟 · ZERG_CHAT_TURN_MAX 可覆盖）：到点 ctx 取消，
+	//   引擎返回 ⇒ 既有 defer 必清租约。✗ 不改客户端既有 --timeout 语义。
+	turnCtx, turnCancel := context.WithTimeout(r.Context(), chatTurnMaxWall())
+	defer turnCancel()
+	kres := loopcore.Run(turnCtx, loopcore.Config{
 		MaxRounds: chat.MaxToolRounds, WallClock: chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model), KeepRecent: 3,
 		CompactBudget: compactRo.Threshold,
@@ -1543,7 +1563,8 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 
 	// C4a 上下文压缩（P4-39 T5: SSE 先行——压缩过程可见——Hermes TurnActivityIndicator "compacting"）
 	// 批次B(2026-09-10): 运行中轮次注册取消（abort 端点 + 断连部分落库）
-	runCtx, runCancel := context.WithCancel(r.Context())
+	// ★ GAP-20261123-06：同上——取消 + **硬上限**双保险（原来只有 WithCancel，没有上限）。
+	runCtx, runCancel := context.WithTimeout(r.Context(), chatTurnMaxWall())
 	chatTurnCancels.Store(id, runCancel)
 	defer func() { chatTurnCancels.Delete(id); runCancel() }()
 	// 批次D1(2026-09-10): 消息不变式守卫（角色交替 + tool 配对——修复记录进日志）
@@ -1564,6 +1585,11 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 
 	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
 	ec.ReadOnly = h.store.SessionReadOnly(id) // GAP-20261109-13：只读会话 ⇒ 执行侧只放读取面
+	// ★ 中枢 T5（2026-11-23）：主对话（kind=main）**恒只读** —— 脑「写恒零」在执行侧落地，
+	//   不依赖会话上那个可置可清的 read_only 位（否则一次 SetSessionReadOnly(false) 就能解锁脑）。
+	if h.store.SessionKind(id) == "main" {
+		ec.ReadOnly = true
+	}
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	var traces []chat.ToolTrace
@@ -2616,11 +2642,31 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 
 	// 最小必要构造：Config 取对话默认值（MaxRounds 10 / WallClock 600s / RoundTimeout 120s）。
 	log.Printf("🔎 RunTurnCore: model=%q sid=%s msgs=%d tools=%d", model, sessionID, len(msgs), len(chat.BuildToolsParam()))
+	// ★ 2026-11-23（Mr2109 定）：**任务路径也必须按模型窗口算压缩预算**。
+	//
+	// 病：对话路径（HandleChat*）一直传 `CompactBudget/CompactWindow`，而这条任务路径没传 ⇒
+	//   loopcore 落到缺省 `compactDefaultBudget=32000`。实测：262K 窗口的 example-35b-v2-1.5 在任务里只用
+	//   32K（12%），提示+工具面几轮撞线，连压 2 次仍超 ⇒ 11 轮就 `compression_exhausted`，
+	//   29 条任务全部“跑不动”，看着像模型不行，其实是预算给错了。
+	//
+	// 口径（Mr2109 拍板）：**预算 = 可用窗口的一半**（可用 = ctx − system − tools − 输出预留 − 安全余量）。
+	//   一半是折中：预算太小 ⇒ 压缩频繁（每次压缩都是一次完整推理，更慢且丢信息）；
+	//   预算太大 ⇒ prefill 更长。半窗能让常规任务几乎不触发压缩。
+	//   `ZERG_CHAT_COMPACT_BUDGET`（正整数 token）显式覆盖，运维可临时收紧/放宽。
+	compactRo := chat.CompactThresholdFor(model, sysPrompt, "")
+	taskBudget, taskAvail := taskCompactBudget(model, sysPrompt, os.Getenv)
+	if compactRo.Avail <= 0 {
+		taskAvail = compactRo.Avail
+	}
+	log.Printf("📐 RunTurnCore 压缩预算: ctx=%d 固定开销=%d 可用=%d ⇒ 预算=%d（半窗 · env 覆盖=%q）",
+		compactRo.Ctx, compactRo.Ctx-taskAvail, taskAvail, taskBudget, os.Getenv(EnvTaskCompactBudget))
 	kres := loopcore.Run(runCtx, loopcore.Config{
-		MaxRounds:    0,                  // Mr2109 2026-11-17 定：任务执行器**不设轮数上限**，靠墙钟兜底
-		WallClock:    1800 * time.Second, // 30 分钟墙钟
-		RoundTimeout: 300 * time.Second,  // 单轮 5 分钟
-		KeepRecent:   3,
+		MaxRounds:     0,                  // Mr2109 2026-11-17 定：任务执行器**不设轮数上限**，靠墙钟兜底
+		WallClock:     1800 * time.Second, // 30 分钟墙钟
+		RoundTimeout:  300 * time.Second,  // 单轮 5 分钟
+		KeepRecent:    3,
+		CompactBudget: taskBudget,      // 触发线（半窗）
+		CompactWindow: compactRo.Avail, // 压完要塞进的目标窗口
 	}, model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
 		// C5：本轮未 delivered 时把内核判定落进会话，下一轮模型看得见自己的账。
@@ -2664,4 +2710,17 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 		return kres.ExitKind, delivered, kres.Content, kres.FirstRoundWroteFile, fmt.Errorf("%s", kres.Err)
 	}
 	return kres.ExitKind, delivered, kres.Content, kres.FirstRoundWroteFile, nil
+}
+
+// chatTurnMaxWall —— 单轮的服务器侧墙钟上限（GAP-20261123-06 兜底）。
+// 默认 45 分钟（≥ CLI 默认 --timeout 25m，不至于把正常长轮掐掉）；
+// ZERG_CHAT_TURN_MAX 可覆盖（10m / 90m 之类），非法值忽略并回落默认（✗ 不因环境变量写错就无上限）。
+func chatTurnMaxWall() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_TURN_MAX")); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+		log.Printf("⚠ chat: ZERG_CHAT_TURN_MAX=%q 解析失败（要 10m/90m 之类）⇒ 回落默认 45m", v)
+	}
+	return 45 * time.Minute
 }

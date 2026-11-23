@@ -24,6 +24,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,9 +39,31 @@ const (
 	// resumeStaleAfter 续驻件的最长寿命：超龄不续（防一份陈年快照把早已下线的模型又拉起来）。
 	resumeStaleAfter = 15 * time.Minute
 	// resumeAttempts / resumeRetryGap 有界重试（见件头第 2 条口径）。
-	resumeAttempts = 6
+	// ★ GAP-20261123-09（2026-11-23）：6 次×10s 太短 —— 实测换 agent 后引擎全掉，
+	//   续驻在 60 秒内放弃，而蛋展开/权重加载动辄几分钟（96GB 蛋顺序读就要 ~27s，加载更久）
+	//   ⇒ 整机模型在续驻放弃后一直 503。放到 30 次×10s（最长 5 分钟），仍是有界重试。
+	resumeAttempts = 30
 	resumeRetryGap = 10 * time.Second
+
+	// ★ GAP-20261123-09 第二层（2026-11-23）：**换件后必保引擎**。
+	//   主循环失败即放弃是本次实测的病灶：蛋展开/权重加载可能比 5 分钟更久（96GB 蛋），
+	//   一旦主循环用完预算，这台机就永久缺这几个模型（只剩一句「请跑 zerg model start」）。
+	//   这里再加一层**后台补偿**：每 resumeLongGap 试一轮，最多 resumeLongRounds 轮（默认 60×60s=1h），
+	//   回来一枚销一枚；全部回来才清快照 —— 换件后不需要人再手工拉起。
+	resumeLongRounds = 60
 )
+
+// resumeLongGap 后台补偿的轮间隔（变量而非常量：单测要把它压到毫秒级）。
+var resumeLongGap = 60 * time.Second
+
+// resumeSyncEvery —— 快照写回间隔（见 main.go 里那条 goroutine 的理由）。
+var resumeSyncEvery = 10 * time.Second
+
+// resumeStartFn 拉起单枚引擎的接缝（默认真调 backend；单测替换它即可不碰真进程）。
+var resumeStartFn = func(m *backend.Manager, name string) (map[string]any, error) { return m.Start(name) }
+
+// resumeLongBudget 后台补偿的总时长（供判据与日志用）。
+func resumeLongBudget() time.Duration { return time.Duration(resumeLongRounds) * resumeLongGap }
 
 // resumeDoc 落盘形状（件头带 schema 与生成时刻 —— 读端只认 schema）。
 type resumeDoc struct {
@@ -188,6 +211,7 @@ func resumeEngines(m *backend.Manager) int {
 	}
 	logx.Infof("main", "换件续驻：开始续驻上一代引擎", "count", len(engines))
 	ok := 0
+	var pending []backend.ResidentEngine
 	for _, e := range engines {
 		name := strings.TrimSpace(e.Model)
 		if name == "" {
@@ -196,11 +220,17 @@ func resumeEngines(m *backend.Manager) int {
 		reason := "未尝试"
 		done := false
 		for attempt := 1; attempt <= resumeAttempts; attempt++ {
-			resp, err := m.Start(name)
+			resp, err := resumeStartFn(m, name)
 			if err == nil && respOK(resp) {
-				done = true
-				logx.Infof("main", "换件续驻完成：已重新驻留", "model", name, "port", resp["port"], "attempt", attempt)
-				break
+				// ★ 2026-11-23（续驻假成功）：Start 回 ok 只说明**受理了**，实测 edge-node 上
+				//   进程随后就死、日志却写「续驻完成 port=9000」，整机模型实际一个都没起来。
+				//   ⇒ 以**真探通 /health** 作为成功判据；探不通就当失败，继续重试/进补偿。
+				if port := resumePortOf(resp); port > 0 && resumeHealthProbe(port, resumeHealthWait) {
+					done = true
+					logx.Infof("main", "换件续驻完成：引擎已探通", "model", name, "port", port, "attempt", attempt)
+					break
+				}
+				reason = "启动回执 ok，但 /health 未通（进程可能随后就死）"
 			}
 			if err == nil && alreadyResident(m, name) {
 				done = true
@@ -217,9 +247,14 @@ func resumeEngines(m *backend.Manager) int {
 			ok++
 			continue
 		}
-		msg := fmt.Sprintf("⚠ 换件续驻失败：已卸载：%s，请跑 zerg model start %s（原因：%s）", name, name, reason)
+		msg := fmt.Sprintf("⚠ 换件续驻：%s 本轮未回来（原因：%s）⇒ 转后台补偿（每 %s 一轮，共 %s）",
+			name, reason, resumeLongGap, resumeLongBudget())
 		fmt.Fprintln(os.Stderr, msg)
-		logx.Errorf("main", msg)
+		logx.Warnf("main", "换件续驻转后台补偿", "model", name, "reason", reason)
+		pending = append(pending, e)
+	}
+	if len(pending) > 0 && !resumeDisabled() {
+		go resumeCompensate(m, pending)
 	}
 	if ok < len(engines) {
 		fmt.Fprintf(os.Stderr, "⚠ 换件续驻：%d/%d 枚已重新驻留（其余见上行的 zerg model start 命令）\n", ok, len(engines))
@@ -228,4 +263,76 @@ func resumeEngines(m *backend.Manager) int {
 		clearResumeSnapshot()
 	}
 	return ok
+}
+
+// resumeCompensate —— 后台补偿：把主循环没拉回来的引擎按轮次继续拉，回来一枚销一枚。
+// 全部回来 ⇒ 清快照（与主循环同一口径）；预算用完仍没全回来 ⇒ 逐枚明写「请跑 zerg model start」。
+func resumeCompensate(m *backend.Manager, pending []backend.ResidentEngine) {
+	left := map[string]backend.ResidentEngine{}
+	for _, e := range pending {
+		left[strings.TrimSpace(e.Model)] = e
+	}
+	for round := 1; round <= resumeLongRounds; round++ {
+		time.Sleep(resumeLongGap)
+		for name := range left {
+			if name == "" {
+				delete(left, name)
+				continue
+			}
+			resp, err := resumeStartFn(m, name)
+			if err == nil && respOK(resp) {
+				if port := resumePortOf(resp); port > 0 && resumeHealthProbe(port, resumeHealthWait) {
+					logx.Infof("main", "换件续驻补偿：引擎已探通", "model", name, "port", port, "round", round)
+					delete(left, name)
+					continue
+				}
+			}
+			if round == resumeLongRounds {
+				msg := fmt.Sprintf("⚠ 换件续驻补偿用尽：%s 仍没回来，请跑 zerg model start %s", name, name)
+				fmt.Fprintln(os.Stderr, msg)
+				logx.Errorf("main", msg)
+			}
+		}
+		if len(left) == 0 {
+			clearResumeSnapshot()
+			logx.Infof("main", "换件续驻补偿完成：全部引擎已回来", "round", round)
+			return
+		}
+	}
+}
+
+// resumeHealthWait —— 续驻「探通」的等待上限（llama-server 起进程到能应答要几秒到几十秒）。
+var resumeHealthWait = 90 * time.Second
+
+// resumeHealthProbe —— 探针接缝（单测可替换；默认真打本机 /health）。
+var resumeHealthProbe = func(port int, wait time.Duration) bool { return resumeHealthy(port, wait) }
+
+// resumePortOf —— 从 Start 回执里取端口（JSON 数字解出来是 float64）。
+func resumePortOf(resp map[string]any) int {
+	if resp == nil {
+		return 0
+	}
+	switch v := resp["port"].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	}
+	return 0
+}
+
+// resumeHealthy —— 真探 /health（200 才算活着）。
+func resumeHealthy(port int, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	url := fmt.Sprintf("http://127.0.0.1:%d/health", port)
+	for time.Now().Before(deadline) {
+		if resp, err := http.Get(url); err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == 200 {
+				return true
+			}
+		}
+		time.Sleep(2 * time.Second)
+	}
+	return false
 }

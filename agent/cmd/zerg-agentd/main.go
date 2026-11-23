@@ -175,7 +175,17 @@ func main() {
 
 	// 换件续驻②：上一代退出前记下的在跑引擎（engine-resume.json）⇒ 后台逐枚重新驻留。
 	// 装载是阻塞的（35B ≈ 分钟级），放 goroutine：HTTP 已就绪、不挡心跳/观测面。
-	go resumeEngines(backendMgr)
+	go func() {
+		// 先续驻（读旧快照），**再**开写回 —— 顺序不能反，否则写回会先把旧快照覆盖成空。
+		resumeEngines(backendMgr)
+		// ★ 2026-11-23（Mr2109 定）：快照时刻等于现实（断电/卡死/kill -9 也不丢）。
+		//   每 resumeSyncEvery 写回一次「此刻真正在跑」⇒ 重启前是什么，重启后就是什么。
+		t := time.NewTicker(resumeSyncEvery)
+		defer t.Stop()
+		for range t.C {
+			saveResumeSnapshot(backendMgr.ResidentEngines())
+		}
+	}()
 
 	// 优雅退出：捕获 SIGTERM / SIGINT
 	sigCh := make(chan os.Signal, 1)

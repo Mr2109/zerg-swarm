@@ -28,7 +28,12 @@ const FileName = "chat-default-model.json"
 
 // Stored 文件内容：模型名 + 审计三格（谁、何时、来源）。
 type Stored struct {
-	Model     string `json:"model"`
+	// Model 旧单键（向后兼容）：语义= sub 的兜底。旧件只有此键。
+	Model string `json:"model"`
+	// Main 主对话默认模型（T5 新增）；空=未设。
+	Main string `json:"main,omitempty"`
+	// Sub 子对话默认模型（T5 新增）；空=未设。
+	Sub       string `json:"sub,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 	UpdatedBy string `json:"updated_by,omitempty"`
 	Note      string `json:"note,omitempty"`
@@ -94,6 +99,139 @@ func Model() string {
 		return s.Model
 	}
 	return ""
+}
+
+// readStored 直接读盘（绕过进程内缓存），用于 SetLane 写后读回校验。
+func readStored() (Stored, bool) {
+	p := Path()
+	if p == "" {
+		return Stored{}, false
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return Stored{}, false
+	}
+	var s Stored
+	if err := json.Unmarshal(b, &s); err != nil {
+		return Stored{}, false
+	}
+	s.Main = strings.TrimSpace(s.Main)
+	s.Sub = strings.TrimSpace(s.Sub)
+	s.Model = strings.TrimSpace(s.Model)
+	return s, true
+}
+
+// lanes 是 lane 的闭集。
+var lanes = map[string]bool{"main": true, "sub": true}
+
+// Lane 返回 lane 名（trim）。非法 lane ⇒ 空串。
+func Lane(lane string) string {
+	lane = strings.TrimSpace(lane)
+	if !lanes[lane] {
+		return ""
+	}
+	return lane
+}
+
+// GetLane 读指定 lane 的值；空则返回空串（绝不把另一 lane 冒充过来）。
+func GetLane(lane string) (string, error) {
+	if Lane(lane) == "" {
+		return "", fmt.Errorf("非法 lane: %q（仅 main|sub）", lane)
+	}
+	s, ok := readStored()
+	if !ok {
+		return "", nil
+	}
+	switch lane {
+	case "main":
+		return s.Main, nil
+	case "sub":
+		return s.Sub, nil
+	}
+	return "", fmt.Errorf("非法 lane: %q", lane)
+}
+
+// GetEffective 返回 lane 实际生效的模型名：
+//   - main 空 ⇒ 回落到 sub；
+//   - sub 空 ⇒ 回落到旧单键 model。
+func GetEffective(lane string) (string, error) {
+	l := Lane(lane)
+	if l == "" {
+		return "", fmt.Errorf("非法 lane: %q（仅 main|sub）", lane)
+	}
+	s, ok := readStored()
+	if !ok {
+		return "", nil
+	}
+	if l == "main" {
+		if s.Main != "" {
+			return s.Main, nil
+		}
+		if s.Sub != "" {
+			return s.Sub, nil
+		}
+		return s.Model, nil
+	}
+	// sub
+	if s.Sub != "" {
+		return s.Sub, nil
+	}
+	return s.Model, nil
+}
+
+// SetLane 写指定 lane 的模型名（原子写 + 写后读回校验）。
+// lane 空名/非法名均拒写。空模型名也拒写。
+func SetLane(lane string, model string) error {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return fmt.Errorf("模型名不能为空")
+	}
+	l := Lane(lane)
+	if l == "" {
+		return fmt.Errorf("非法 lane: %q（仅 main|sub）", lane)
+	}
+	p := Path()
+	if p == "" {
+		return fmt.Errorf("状态目录不可用")
+	}
+	cur, _ := readStored()
+	switch l {
+	case "main":
+		cur.Main = model
+	case "sub":
+		cur.Sub = model
+	}
+	// model 保留（旧件不抹）
+	cur.Model = strings.TrimSpace(cur.Model)
+	if cur.UpdatedAt == "" {
+		cur.UpdatedAt = time.Now().Format(time.RFC3339)
+	}
+	cur.UpdatedBy = "lane"
+	b, err := json.MarshalIndent(cur, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	mu.Lock()
+	cacheOK = false
+	mu.Unlock()
+	// 回读确认
+	got, ok := readStored()
+	if !ok {
+		return fmt.Errorf("写后读不回")
+	}
+	want, _ := GetLane(l)
+	if want != got.Sub && want != got.Main {
+		return fmt.Errorf("写后回读不符：期望 lane=%q 值=%q，读到 main=%q sub=%q", l, want, got.Main, got.Sub)
+	}
+	return nil
 }
 
 // Write 原子写（tmp → rename），并在写后回读确认。

@@ -40,9 +40,9 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Mr2109/zerg-swarm/agent/internal/eggpkg"
 	"github.com/Mr2109/zerg-swarm/agent/internal/hatch"
 	"github.com/Mr2109/zerg-swarm/agent/internal/registry"
+	"github.com/Mr2109/zerg-swarm/shared/eggpkg"
 )
 
 // egg7Sampler 空间内取样脚本（只用 dash 内建：空根里没有 cat/ls/grep —— 这正是蛋模式的定义）。

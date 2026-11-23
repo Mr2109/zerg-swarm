@@ -330,11 +330,11 @@ func cnsfSplitArgs(tail string) []string {
 // cnsfStripLineComment —— py `re.split(r"\s#\s", line, maxsplit=1)[0]`（最左「空白+#+空白」三元组的前缀）。
 func cnsfStripLineComment(line string) string {
 	rs := []rune(line)
-	for i := 0; i+2 < len(rs)+1 && i+2 <= len(rs)-0; i++ {
-		if i+2 >= len(rs)+1 {
-			break
-		}
-		if i+2 <= len(rs) && cnsfIsPySpace(rs[i]) && rs[i+1] == '#' && cnsfIsPySpace(rs[i+2]) {
+	// ★ 2026-11-23 修 panic：原条件 `i+2 <= len(rs)` 允许 i+2 == len(rs)，
+	//   紧接着 rs[i+2] 就越界（实测 `index out of range [9] with length 9`）。
+	//   三元组要求 i、i+1、i+2 三个下标都有效 ⇒ 必须 `i+2 < len(rs)`。
+	for i := 0; i+2 < len(rs); i++ {
+		if cnsfIsPySpace(rs[i]) && rs[i+1] == '#' && cnsfIsPySpace(rs[i+2]) {
 			return string(rs[:i])
 		}
 	}

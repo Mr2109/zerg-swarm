@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 )
 
 // zegEggLayoutOf —— 读头判布局（1=v1 前缀 / 2=v2 段表 / 3=v3 镜像）。
@@ -30,67 +29,4 @@ func zegEggLayoutOf(eggPath string) (int, error) {
 		return 0, fmt.Errorf("不是蛋件（magic=%q）", string(h[0:4]))
 	}
 	return int(binary.LittleEndian.Uint32(h[4:8])), nil
-}
-
-// zegExtractV2 —— 把 v2 蛋的段逐段写到 dir（保留相对路径、权限与符号链接）。
-//
-//	路径安全与链接判定复用 core 既有判据：`zegRefusePath`（拒 `..`/绝对/怪字符）+ 段的 `LinkTarget`。
-func zegExtractV2(eggPath, dir string) (int, error) {
-	idx, err := zegParseIndex(eggPath)
-	if err != nil {
-		return 0, fmt.Errorf("解析段表失败: %w", err)
-	}
-	if idx.Version != 2 {
-		return 0, fmt.Errorf("本解包器只吃 v2（现读 version=%d）", idx.Version)
-	}
-	if len(idx.Entries) == 0 {
-		return 0, fmt.Errorf("段表 0 条（空蛋）")
-	}
-	f, err := os.Open(eggPath)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-
-	n := 0
-	for _, e := range idx.Entries {
-		if err := zegRefusePath(e.Path); err != nil {
-			return n, fmt.Errorf("段路径被拒（%s）: %w", e.Path, err)
-		}
-		dst := filepath.Join(dir, filepath.FromSlash(e.Path))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			return n, err
-		}
-		// 符号链接段：size=0、无载荷 ⇒ 只建链（绝对链一律拒：会把落点绑死在宿主路径上）
-		if e.LinkTarget != "" {
-			if filepath.IsAbs(e.LinkTarget) {
-				return n, fmt.Errorf("段 %s 是绝对符号链接（%s）⇒ 拒", e.Path, e.LinkTarget)
-			}
-			_ = os.Remove(dst)
-			if err := os.Symlink(e.LinkTarget, dst); err != nil {
-				return n, fmt.Errorf("建符号链接 %s 失败: %w", e.Path, err)
-			}
-			n++
-			continue
-		}
-		if e.Role == "image" {
-			continue // v3 才有；v2 不会出现
-		}
-		out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-		if err != nil {
-			return n, err
-		}
-		if _, err := io.CopyN(out, io.NewSectionReader(f, e.Off, e.Size), e.Size); err != nil {
-			out.Close()
-			return n, fmt.Errorf("写 %s 失败: %w", e.Path, err)
-		}
-		if err := out.Close(); err != nil {
-			return n, err
-		}
-		if e.Mode != 0 {
-			_ = os.Chmod(dst, os.FileMode(e.Mode))
-		}
-		n++
-	}
-	return n, nil
 }

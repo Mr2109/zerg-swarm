@@ -1079,6 +1079,7 @@ func init() {
 	commands = append(commands, cmdtable_mcp()...)
 	commands = append(commands, cmdtable_fs()...)
 	commands = append(commands, cmdtable_atlas()...)
+	commands = append(commands, cmdtable_ledger()...)
 	commands = append(commands, cmdtable_skill()...)
 	commands = append(commands, cmdtable_memory()...)
 	// 群级只读（§十二 `P-066`）：这些命令「无目标 = 读全群」是**定义**，不是遗漏。
@@ -1796,6 +1797,9 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.kvSet("--index", "true")
 		case a == "--all":
 			inv.all = true
+		case a == "--overdue":
+			// ★ 2026-11-23（待签账 CLI）：`ledger list --overdue` 只列逾期项（布尔，写进 kv 让派发层看得见）。
+			inv.kvSet("--overdue", "true")
 		case a == "--fast":
 			inv.fast = true
 		// ★ D24（edge-node 实测 · 2026-11-06）：`gap ls` 的两条**读数档**布尔旗标 —— `--count-only`
@@ -2365,6 +2369,8 @@ func valueFlagName(a string) string {
 		//   ⇒ 同一旗标两形态冲突；`--count` 让给布尔那枚，取值这枚改名后语义也更准）
 		"--repeat", "--test-timeout",
 		"--port",
+		// 2026-11-24：`fs push/pull` 的令牌文件（旧口径要 ZERG_TOKEN 环境变量；给一条文件面更好用）
+		"--token-file",
 		// GAP-20261102-07：`task ls` 的等值过滤（可重复，AND）与分页。
 		// 名字表是唯一真源 —— 不登记就一律退 2「未知旗标」，
 		// 且门73 面④ 会把「只被实现件读、未登记」的新旗标判红（棘轮新增即红）。
@@ -2475,6 +2481,8 @@ func valueFlagName(a string) string {
 	// ★ 本排是名字表「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 新旗标等于不可用。
 	switch a {
 	case "--interval", "--silent-threshold", "--limit", "--find",
+		// ★ 2026-11-23（待签账 CLI）：`ledger add` 的四段必填旗标 + 可选 id；`ledger list` 的 --overdue 是布尔，走专用 case。
+		"--need", "--how", "--blocks", "--due", "--id",
 		// ★ 2026-10-29 联网正门 W1：`zerg web search` 的六个参数旗标（不登记 = 一律「未知旗标」rc=2）
 		"--category", "--engine", "--time-range", "--lang", "--safesearch", "--page", "--faces",
 		// ★ 2026-10-29 联网正门 W4：fetch 的字节上限（取值）

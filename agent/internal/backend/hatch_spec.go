@@ -57,11 +57,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Mr2109/zerg-swarm/agent/internal/eggpkg"
 	"github.com/Mr2109/zerg-swarm/agent/internal/hatch"
 	"github.com/Mr2109/zerg-swarm/agent/internal/modeladapter"
 	"github.com/Mr2109/zerg-swarm/agent/internal/monitor"
 	"github.com/Mr2109/zerg-swarm/agent/internal/registry"
+	"github.com/Mr2109/zerg-swarm/shared/eggpkg"
 )
 
 // ── 空间内路径约定（与 hatch 包 BuildBwrapArgv 的挂载点一一对应；改这里要同步改那边）──
@@ -1548,7 +1548,18 @@ func ensureEggExpandedWithProgress(eggID string, entry *registry.ModelEntry, onE
 		return nil, fmt.Errorf("卵 %s：蛋件路径 %q 不是宿主绝对路径——拒孵（相对路径会随 cwd 漂，蛋会“时有时无”）", eggID, raw)
 	}
 	if st, err := os.Stat(eggFile); err != nil {
-		return nil, fmt.Errorf("卵 %s：蛋件 %s 读不到（%v）——拒孵（声明了蛋却拿不到，不退回宿主挂载）", eggID, eggFile, err)
+		// ★ GAP-20261123-09（2026-11-23）：裸名蛋件的解析根**不止一个**。
+		//   实测：注册表写 `egg: example-35b-v2-1_5-35b-v3.egg`（裸名）⇒ 解析成 ~/.zerg/eggs/<名>，
+		//   而蛋库实际在 /data/models/zerg-eggs ⇒ 一次 stat 就判死；换 agent 后整机模型全起不来。
+		//   这里按「解析根 → /data/models/zerg-eggs → /var/lib/zerg/eggs」逐个找，找到就用并在 stderr 记来源。
+		//   ✗ 不放宽「声明了蛋却拿不到 ⇒ 拒孵」：全都找不到时，报错里**列出找过的每个路径**。
+		if alt, ok := findEggFileElsewhere(raw); ok {
+			eggFile = alt
+			fmt.Fprintf(os.Stderr, "%s: 蛋件不在声明根，已从 %s 找到（多根解析 · GAP-20261123-09）\n", eggID, filepath.Dir(alt))
+		} else {
+			return nil, fmt.Errorf("卵 %s：蛋件 %s 读不到（%v）——拒孵（声明了蛋却拿不到，不退回宿主挂载；找过：%s）",
+				eggID, eggFile, err, strings.Join(eggCandidateFiles(raw), " · "))
+		}
 	} else if !st.Mode().IsRegular() {
 		return nil, fmt.Errorf("卵 %s：蛋件 %s 不是普通文件——拒孵", eggID, eggFile)
 	}
@@ -2106,4 +2117,42 @@ func eggEngineKeyedPath(root, sub string) string {
 		return hit
 	}
 	return ""
+}
+
+// eggAltRoots —— 解析根之外的**本机蛋库约定根**（按序尝试）。做成变量只为可判：单测可替换。
+var eggAltRoots = []string{"/data/models/zerg-eggs", "/var/lib/zerg/eggs"}
+
+// eggCandidateFiles —— 裸名蛋件可能所在的绝对路径（按优先级；第一格永远是解析根，旧口径不变）。
+// 多根的存在理由见 ensureEggExpandedWithProgress 里的 GAP-20261123-09 注释。
+func eggCandidateFiles(raw string) []string {
+	first := filepath.Clean(expandTilde(raw))
+	out := []string{first}
+	base := filepath.Base(first)
+	for _, r := range eggAltRoots {
+		p := filepath.Join(r, base)
+		dup := false
+		for _, q := range out {
+			if q == p {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// findEggFileElsewhere —— 在候选路径里找第一个存在的普通文件（第一格＝解析根，已确认读不到）。
+func findEggFileElsewhere(raw string) (string, bool) {
+	for i, p := range eggCandidateFiles(raw) {
+		if i == 0 {
+			continue
+		}
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			return p, true
+		}
+	}
+	return "", false
 }

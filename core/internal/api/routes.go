@@ -42,6 +42,7 @@ var routeTable = []routeEntry{
 	{Name: "list_tasks", Desc: "查看任务队列（所有状态）", Method: "GET", Path: "/api/tasks"},
 	{Name: "task_detail", Desc: "任务详情（状态/报告/轮次）", Method: "GET", Path: "/api/tasks/{id}"},
 	{Name: "task_retry", Desc: "重跑任务（failed→queued）", Method: "POST", Path: "/api/tasks/{id}/retry"},
+	{Name: "task_reopen", Desc: "done 改判回队（必须带 why）", Method: "POST", Path: "/api/tasks/{id}/reopen"},
 	{Name: "task_pause", Desc: "暂停/继续排队任务", Method: "POST", Path: "/api/tasks/{id}/pause"},
 	{Name: "task_move", Desc: "重排任务（置顶/上移/下移）", Method: "POST", Path: "/api/tasks/{id}/move"},
 	{Name: "task_priority", Desc: "改任务优先级（0–100 · 在队/在跑）", Method: "POST", Path: "/api/tasks/{id}/priority"},

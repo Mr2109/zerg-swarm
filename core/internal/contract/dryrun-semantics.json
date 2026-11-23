@@ -2376,6 +2376,54 @@
       "语义": "dryrun.v1",
       "零副作用判据": "T13 对写面（`memory add` / `skill archive`）一律先 `--dry-run` 取计划：断言 rc=0 且记忆件 sha256／技能根目录件数逐字不变（计划只打印、一个字节不落盘）；T1/T3/T9/T12 的真跑条目只用 `mktemp -d` 与带本次戳的临时条目/临时技能名，`trap EXIT` 按戳删净。",
       "备注": "登记依据 = `TestRegistryFanout`：`scripts/**` 新 .sh 件含 `dry-run` 字样却不在本表 ⇒ 判红；本件是本批 14 件改造的可反复验收脚本（2026-11-07 补 T13 干跑零写，与真跑条目成对）。"
+    },
+    {
+      "file": "core/cmd/zerg/family_fs_push.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只打印计划件（src/dst/bytes/块数），零网络零落盘"
+    },
+    {
+      "file": "core/cmd/zerg/family_fs_pull.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只打印计划件，零网络零落盘"
+    },
+    {
+      "file": "core/cmd/zerg/family_fs_gc.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只列出将被清的 `.part*`，不删"
+    },
+    {
+      "file": "core/cmd/zerg/family_task_reopen.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 出计划，不改库"
+    },
+    {
+      "file": "core/cmd/zerg/family_task_workspace.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "`--dry-run` 只出计划目录树，不建目录"
+    },
+    {
+      "file": "core/cmd/zerg/family_task_workspace_test.go",
+      "类": "测试面",
+      "语义": "dryrun.v1",
+      "零副作用判据": "判据件：干跑三态（有/无/非法）断言零副作用"
+    },
+    {
+      "file": "core/cmd/zerg/fs_gc_test.go",
+      "类": "测试面",
+      "语义": "dryrun.v1",
+      "零副作用判据": "判据件：dry-run 保留、无 --yes 拒执、真跑才删"
+    },
+    {
+      "file": "core/cmd/zerg/fs_push_test.go",
+      "类": "测试面",
+      "语义": "dryrun.v1",
+      "零副作用判据": "判据件：dry-run 退 0 且不改源件、无 .part 残留"
     }
   ]
 }

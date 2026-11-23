@@ -23,6 +23,42 @@ func cmdtable_fs() []*command {
 			run:     cmdPatchBuild,
 		},
 
+		// ---- T3b（2026-11-24）：`fs pull` 跨机拉取单件（设计稿 v0.4 §4）--------------
+		{
+			path:    []string{"fs", "pull"},
+			danger:  &dangerSpec{dangerD2, "（本机落点）", "从另一台机器分块拉取单件并原子落到本机白名单内 —— 会覆盖同名落点；可重拉覆盖", "family_fs_pull.go · v0.4 §4", false, dangerScopeRemote},
+			kind:    "FsPull",
+			opened:  true,
+			summary: "跨机拉取单件：分块 32 MiB · 本机落点白名单 · 逐块 sha 核对（不符退 4）· `.part` 后原子 rename · D2 档",
+			usage:   "zerg fs pull <机器>:<远端路径> <本机落点> [--port N] [--token-file <件>] [--dry-run | --yes]",
+			arity:   "any",
+			args:    []string{"<机器>:<远端路径>", "本机落点"},
+			run:     cmdFSPull,
+		},
+		// ---- T7（2026-11-24）：`fs xfer gc` 清 `.part` 孤儿（设计稿 v0.4 §10.2）------
+		{
+			path:    []string{"fs", "xfer", "gc"},
+			danger:  &dangerSpec{dangerD2, "（状态目录）", "清掉无锁持有且超 TTL 的 `.part`/`.part.manifest`/`.part.lock`；可逆：被清的只是未完成的传输残留", "family_fs_gc.go · v0.4 §10.2", false, dangerScopeOutRepo},
+			kind:    "FsXferGc",
+			opened:  true,
+			summary: "清跨机传输残留：`.part` + manifest + lock（孤儿判据 = 无锁持有 且 mtime 超 TTL；默认 30m）",
+			usage:   "zerg fs xfer gc [<目录>] [--ttl 30m] [--dry-run | --yes]",
+			arity:   "any",
+			args:    []string{"目录（缺省状态目录）"},
+			run:     cmdFSXferGc,
+		},
+		// ---- T3a（2026-11-24）：`fs push` 跨机推送单件（设计稿 v0.4 §4）--------------
+		{
+			path:    []string{"fs", "push"},
+			danger:  &dangerSpec{dangerD2, "（远端落点）", "把本机件分块推到另一台机器并落盘 —— 会写对端白名单内的件；可重推覆盖", "family_fs_push.go · 设计稿 v0.4 §4", true, dangerScopeRemote},
+			kind:    "FsPush",
+			opened:  true,
+			summary: "跨机推送单件：分块 32 MiB · 本机源双向白名单 · 逐块 sha 核对（不符退 4）· D2 档",
+			usage:   "zerg fs push <本机件> <机器>:<远端路径> [--port N] [--token-file <件>] [--dry-run | --yes]",
+			arity:   "any",
+			args:    []string{"本机源件", "<机器>:<远端路径>"},
+			run:     cmdFSPush,
+		},
 		// ---- F37（2026-10-15）：`fs` 族（乙档 · 用户已拍 · 族名照账面 want 逐字）----------------
 		// ★ 本笔**只接 `fs unprotected` 一条**（`hidden-faces` 半归 F44 ⇒ ✗ 不碰 `family_fs.go`）。
 		// 族名与子动作名照账面三条 want 原文（`GAP-20260927-223`/`-224`/`-225` 的 ③ 长线逐字写

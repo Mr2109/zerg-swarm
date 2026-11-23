@@ -37,8 +37,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Mr2109/zerg-swarm/agent/internal/eggpkg"
 	"github.com/Mr2109/zerg-swarm/agent/internal/hatch"
+	"github.com/Mr2109/zerg-swarm/shared/eggpkg"
 )
 
 // TestEgg8GPUVisibleInEmptyRoot —— 空根里 `--list-devices` 必须列出 `ROCm0`。

@@ -2053,6 +2053,14 @@ func fsRunClosureLine() string {
 // lintGoSyntaxCLI —— 写面语法自检（GAP-20261108-06）：走内联落件这条道时也要拦。
 // .go 件在 rename 之前先解析；坏了就不 rename，rc=2 并把解析器原文回给调用方。
 func lintGoSyntaxCLI(path string, data []byte) error {
+	// ★ 2026-11-23（GAP-20261110-04）：不是只有 .go 才该自检。
+	//   `.json` 坏件以前能直接进树，只能等下游 build/运行才发现（写面是最便宜的拦截点）。
+	if strings.HasSuffix(path, ".json") {
+		if !json.Valid(data) {
+			return fmt.Errorf("JSON 语法不合法（%d 字节）—— 拒落件，目标件未动", len(data))
+		}
+		return nil
+	}
 	if !strings.HasSuffix(path, ".go") {
 		return nil
 	}

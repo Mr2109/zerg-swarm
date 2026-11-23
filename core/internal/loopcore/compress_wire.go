@@ -223,6 +223,22 @@ func shouldCompact(msgs []map[string]any, cfg Config) bool {
 	return compactUsageTokens(msgs) >= resolveCompactBudget(cfg)
 }
 
+// compactOverBudget —— 终态判据：**只看用量是否真的超过预算**（GAP-20261123-05）。
+//
+// 为什么不能用 shouldCompact 当终态判据：shouldCompact 是「要不要压」的触发闸，里面还含
+// 「条数 > compactMinMsgs」与「单条工具回执 ≥ compactSingleMsgChars」两条**非用量**判据。
+// 实测病态：一轮 fs_read 读进 15 KB 稿 ⇒ 单条回执闸命中 ⇒ shouldCompact 恒 true，
+// 而压缩器按用量算 (9330 < 预算 109837) 判「below_threshold」⇒ 压缩空转、历史不变 ⇒
+// 两次即被判 `compression_exhausted`（上下文只用了 3.6%，26 万窗口形同虚设）。
+// ⇒ 终态必须回答「压完之后用量还超不超」，这一问只有用量能答。
+func compactOverBudget(msgs []map[string]any, cfg Config) bool {
+	budget := resolveCompactBudget(cfg)
+	if budget <= 0 {
+		return false
+	}
+	return compactUsageTokens(msgs) >= budget
+}
+
 // compactTailFraction —— 逐字尾部的硬上限：占预算的 20%（照 Hermes 的
 // TAIL_MAX_CONTEXT_FRACTION）。为什么必须有：尾部不封顶 ⇒ 「受保护的尾部」就是整发请求，
 // 每次压缩总结几行、什么都没腾出来（Hermes 源码注释原话，本地 27B 实测踩过）。

@@ -376,15 +376,28 @@ func (h *Handlers) ListTasksHandler(w http.ResponseWriter, r *http.Request) {
 		addTask(t)
 	}
 	h.Scheduler.mu.Unlock()
-	// v2.5.6 任务详情补设备（Mr2109 2026-08-27——UI 显示跑的设备——按模型所在机器推算）
+	// ★ 2026-11-23（Mr2109：「UI 正在执行的任务，最先要看到推理机器名」）：
+	//   这里以前用 `modelMachineMap` 把 **每条任务的 Machine 一律覆盖** 成「模型声明所在的机器」，
+	//   于是真在两台机之间调度时，列表永远显示第一台（实测：任务钉 edge-node 真跑、列表写 Mr2109）。
+	//   现在口径：① 运行中且有活租约 ⇒ 用**活的推理机**（唯一可信）；
+	//            ② 否则只在 Machine 为空时用声明表推一台（不覆盖已有读数）。
+	//   ★ 一律写进**副本**，不改调度器持有的真任务对象（以前这里是就地改，等于把展示值写成了数据）。
+	out := make([]*Task, 0, len(tasks))
 	machineOf := h.modelMachineMap()
 	for _, t := range tasks {
-		if m, ok := machineOf[t.Model]; ok {
-			t.Machine = m
-		} else if t.Machine == "" {
-			t.Machine = "本机"
+		cp := *t
+		if live := h.Scheduler.InferMachineOf(t.ID); live != "" {
+			cp.Machine = live
+		} else if cp.Machine == "" {
+			if m, ok := machineOf[cp.Model]; ok {
+				cp.Machine = m
+			} else {
+				cp.Machine = "本机"
+			}
 		}
+		out = append(out, &cp)
 	}
+	tasks = out
 	// ★ 缺口 `GAP-20260926-18` 第一步：补状态真源三格（只读 · 不碰写路径）
 	annotateTaskStateTruth(tasks)
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -437,9 +450,16 @@ func (h *Handlers) TaskDetailHandler(w http.ResponseWriter, r *http.Request) {
 		"submitter":     task.Submitter,
 		"submitter_ref": task.SubmitterRef,
 	}
-	// v2.5.6 详情补设备（Mr2109 2026-08-27——UI 显示跑的设备——按模型所在机器推算）
+	// v2.5.6 详情补设备（Mr2109 2026-08-27）；★ 2026-11-23 起「活的推理机」优先
 	{
-		machine := task.Machine
+		live := ""
+		if h.Scheduler != nil {
+			live = h.Scheduler.InferMachineOf(task.ID)
+		}
+		machine := live
+		if machine == "" {
+			machine = task.Machine
+		}
 		if machine == "" {
 			if m, ok := h.modelMachineMap()[task.Model]; ok {
 				machine = m
@@ -448,6 +468,29 @@ func (h *Handlers) TaskDetailHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		detail["machine"] = machine
+		detail["infer_machine"] = live // 空 = 此刻没有在推理（UI 据此显示「—」而不是假的机器名）
+	}
+	// ★ 2026-11-23（task-1795069760561803000 · UI 对话树）：详情里直接带「父会话 + 各步会话」骨架，
+	//   UI 不必再发第二条请求；消息本体仍由点开某一行后再懒加载（/api/chat/sessions/{sid}/messages）。
+	if h.ChatStore != nil {
+		if rows, err := h.ChatStore.ListTaskConversations(task.ID); err == nil {
+			var parent any = nil
+			steps := make([]any, 0, len(rows))
+			for i, row := range rows {
+				if i == 0 {
+					parent = row
+					continue
+				}
+				steps = append(steps, row)
+			}
+			detail["conversations"] = map[string]any{
+				"parent": parent,
+				"steps":  steps,
+				"count":  len(rows),
+			}
+		} else {
+			detail["conversations"] = map[string]any{"parent": nil, "steps": []any{}, "count": 0, "error": err.Error()}
+		}
 	}
 	// 跟踪数据（events.jsonl 解析——轮次/工具/token）
 	trace := parseTaskTrace(task.ID)
@@ -1076,6 +1119,29 @@ func (h *Handlers) TaskRetryHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "status": "queued"})
 }
 
+// TaskReopenHandler —— done 改判回 queued（GAP-20261118-04 的唯一出口）
+// POST /api/tasks/{id}/reopen?why=<一句>
+//
+// 为什么单开：done 是吸收态（IsTerminal），retry/cancel 都不覆盖它；
+// 而「结论被人推翻」是真实需求（实测要改一条已 done 的机器归属）。改判必须带 why（人签语义）。
+func (h *Handlers) TaskReopenHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	why := strings.TrimSpace(r.URL.Query().Get("why"))
+	if why == "" {
+		writeErrorCode(w, http.StatusBadRequest, "REOPEN_WHY_REQUIRED", "改判必须给 why=<理由>（人签语义：谁推翻、凭什么）")
+		return
+	}
+	if h.Scheduler == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
+		return
+	}
+	if err := h.Scheduler.ReopenTask(taskID, why); err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "TASK_REOPEN_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "status": StatusQueued, "why": why})
+}
+
 // TaskReviewHandler 人工裁定（manual_review 的唯一出口 · 缺口 CAND-20261120-54）
 // POST /api/tasks/{id}/review?decision=accept|reject&note=<一句>
 //
@@ -1464,8 +1530,12 @@ func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) 
 		if h.Bridge != nil {
 			v.Link = string(h.Bridge.State(name))
 		}
-		if !h.machineIsMacOS(name) {
-			gp := snap.GpuPct
+		// ★ 2026-11-23（GAP-20261118-02 · 实测推翻旧拍板的前提）：
+		//   旧口径「macOS ⇒ gpu_pct 整键剔除」建立在「ioreg Device Utilization % 恒 0」之上。
+		//   实测（Mr2109 推理期间每 2s 采样）：71% → 53% → 95%，生成结束回 0 ⇒ 该键真实可用。
+		//   改为**只按数据判**：有读数（≥0）就照实透出；读不到（<0，子端报 -1）才不出键（CLI 示 n/a）。
+		//   平台属性不再参与 —— ✗ 不假造 0，也不再一律藏掉真值。
+		if gp := snap.GpuPct; gp >= 0 {
 			v.GpuPct = &gp
 		}
 		out[name] = v
@@ -1897,6 +1967,13 @@ func (h *Handlers) TasksHandler(w http.ResponseWriter, r *http.Request) {
 		h.Scheduler.mu.Unlock()
 	}
 
+	// ★ GAP（task ls 的 machine 列不随钉机更新 · 2026-11-23）：
+	// 任务记录里的 Machine 是建任务时的占位（master_scheduler 写死 "local"），
+	// 真实钉机只活在调度器内存租约表里（chatTaskMachineOf · 带 TTL）。
+	// ⇒ 列出时叠加「未过期租约」那一台，让 machine 列跟着钉机走；
+	//    租约过期 / 没有租约 ⇒ 保留记录值（宁可显示占位也不编一台机器）。
+	overlayTaskMachines(tasks, h.Scheduler)
+
 	response := map[string]interface{}{
 		"tasks": tasks,
 		"count": len(tasks),
@@ -2128,4 +2205,17 @@ func derefStrings(p *[]string) []string {
 		return nil
 	}
 	return *p
+}
+
+// overlayTaskMachines —— 把「未过期的钉机租约」叠到任务列表的 machine 列上（GAP · 只读，不续期不落盘）。
+// 抽成函数是为了可判：单测直接喂合成 tasks + 合成租约表，不必起 HTTP。
+func overlayTaskMachines(tasks []store.TaskRequest, s *MasterScheduler) {
+	if s == nil {
+		return
+	}
+	for i := range tasks {
+		if m := s.machineLeaseOf(tasks[i].ID); m != "" {
+			tasks[i].Machine = m
+		}
+	}
 }

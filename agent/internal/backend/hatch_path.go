@@ -32,11 +32,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Mr2109/zerg-swarm/agent/internal/eggpkg"
 	"github.com/Mr2109/zerg-swarm/agent/internal/enclosure"
 	"github.com/Mr2109/zerg-swarm/agent/internal/hatch"
 	"github.com/Mr2109/zerg-swarm/agent/internal/monitor"
 	"github.com/Mr2109/zerg-swarm/agent/internal/registry"
+	"github.com/Mr2109/zerg-swarm/shared/eggpkg"
 )
 
 // EnvHatch 孵化路径的开关（**默认关**；见文件头语义）。

@@ -499,7 +499,7 @@ func chatImagesToDataURLs(inv *invocation, mimes []string, stderr io.Writer) ([]
 // ---- `chat new` --------------------------------------------------------------------------
 
 // chatNewFields —— `--json` 可取字段（§5.4 · 字段名**逐字取服务端载荷键**）。
-var chatNewFields = []string{"session_id", "title", "model", "source", "created_at", "machine"}
+var chatNewFields = []string{"session_id", "title", "model", "source", "created_at", "machine", "kind"}
 
 func cmdChatNew(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven && len(inv.fields) == 0 {
@@ -519,6 +519,14 @@ func cmdChatNew(inv *invocation, stdout, stderr io.Writer) int {
 	//   之后每一轮转发都带 `X-Zerg-Machine`，网关按它选机（不钉 ⇒ 不发头，走默认择优）。
 	if v := strings.TrimSpace(inv.flagVal("--machine")); v != "" {
 		body["machine"] = v
+	}
+	// ★ 中枢 T1：`--kind main|sub`（主对话唯一；空=sub）。没有这个入口，主对话根本建不出来。
+	if v := strings.TrimSpace(inv.flagVal("--kind")); v != "" {
+		if v != "main" && v != "sub" {
+			fmt.Fprintf(stderr, "%s: --kind 只接受 main|sub（实得 %q）⇒ 退码 2\n", progName, v)
+			return exitUsage
+		}
+		body["kind"] = v
 	}
 	b, _ := json.Marshal(body)
 	var resp jsonObj
@@ -555,7 +563,7 @@ func cmdChatNew(inv *invocation, stdout, stderr io.Writer) int {
 
 // chatLsFields —— `--json` 可取字段（§5.4）。
 var chatLsFields = []string{"session_id", "title", "model", "machine", "source", "created_at",
-	"last_activity_at", "message_count", "input_tokens", "output_tokens", "reasoning_tokens",
+	"last_activity_at", "message_count", "input_tokens", "output_tokens", "reasoning_tokens", "kind",
 	"pinned", "archived"}
 
 func cmdChatLs(inv *invocation, stdout, stderr io.Writer) int {
@@ -605,6 +613,7 @@ func cmdChatLs(inv *invocation, stdout, stderr io.Writer) int {
 			"input_tokens":     cell(o["input_tokens"]),
 			"output_tokens":    cell(o["output_tokens"]),
 			"reasoning_tokens": cell(o["reasoning_tokens"]),
+			"kind":             cell(o["kind"]), // 中枢 T1：主/子（缺省 sub）——UI 分栏与徽标靠它
 			"pinned":           cell(o["pinned"]),
 			"archived":         cell(o["archived"]),
 		}

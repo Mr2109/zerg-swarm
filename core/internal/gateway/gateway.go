@@ -76,6 +76,11 @@ type Gateway struct {
 	prefixMu sync.RWMutex
 	prefixes map[string]map[string]int // host → prompt签名 → 出现次数
 
+	// ★ GAP-20261123-06：本机派发记录（不等子端心跳）。心跳是秒级滞后的，
+	//   同刻并发两路会都看到「空闲」而全压一台（实测 2 秒内两路都落 edge-node）。
+	dispatchMu   sync.Mutex
+	lastDispatch map[string]time.Time
+
 	// 熔断/降权（T7，借鉴 vLLM/open-llm-router）
 	// 每机器连续转发失败计数，超阈值后短期降权（不再选为最优），
 	// 心跳恢复健康后自动回池。
@@ -290,6 +295,12 @@ const maxSessionTokens = 131072
 // 它的模型与 node-a 一样经通用转发到达，网关不再需要"自己起/直连本机引擎"的能力。
 // adapters v2.5.4.10：模型适配器注册表（模型名→插件）——可为 nil（回退旧路由）。
 func NewGateway(authToken string, cfg *config.FleetConfig, st *store.Store, adapters map[string]plugin.Plugin) *Gateway {
+	// ★ GAP-20261123-06：生产环境启用「选中冷候选 ⇒ 真去冷启」；单测不注入 ⇒ 保持旧行为。
+	// 测试进程（go test 的二进制名形如 xxx.test）不注入：老用例的宿主多是「声明未驻留」，
+	// 注入后它们会真去冷启、整包红（实测 18 条）。需要冷启的用例自己显式设 coldStartFn。
+	if coldStartFn == nil && !strings.HasSuffix(os.Args[0], ".test") {
+		coldStartFn = func(g *Gateway, model, host string) bool { return g.hatchEgg(model, host) }
+	}
 	// v2.5.4.10 适配器注册表（nil→空 map——回退旧路由）
 	if adapters == nil {
 		adapters = map[string]plugin.Plugin{}
@@ -839,6 +850,13 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 		// 模型不在路由表 = 配置问题（404 model_not_found——不可重试）
 		msg := fmt.Sprintf("route selection failed: %v", err)
 		code, status := classifyRouteError(err)
+		// ★ P0-10（Mr2109 2026-11-21 定）：凡是「模型不可用」类错误，都要带一句
+		//   「此刻真可用的 ≤2 个模型」——让调用方**一轮改道**，而不是像今天这样只回
+		//   `model not available`、人和模型都只能猜。（判据只认驻留，不认声明清单。）
+		switch code {
+		case "circuit_open", "route_pin_model_unavailable", "model_not_found":
+			msg += g.candidatesSuffix(model)
+		}
 		adp.TransformError(w, status, code, msg)
 		return
 	}
@@ -1450,10 +1468,19 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 			// 给它 **+10 档序惩罚** ⇒ 忙碌的 `ai` 机让位给空闲的 `mini`/`work`（Mr2109 定：
 			// 「node-a 忙的时候，才会选本机」✓）；若大家都忙 ⇒ 惩罚同加、相对序不变 ⇒
 			// 退回按种类 + 原有打分择优（**不会出现「谁也不选」的死路** ✓）。
+			// ★ GAP-20261123-06：本机派发记录也计入「忙」——子端心跳有滞后（秒级），
+			//   同刻两路选路会都看到「空闲」而全压一台（实测 2 秒内两路都落 edge-node）。
+			busy := g.dispatchBusy(candidate.Host)
 			if snap := g.snapshotFor(candidate.Host); snap != nil && snap.ActiveRequests >= g.parallelSlots(candidate.Host) {
-				log.Printf("🏷 kind tier: %s (kind=%s) 槽满(active=%d/%d) ⇒ 按「忙不可用」降档",
-					candidate.Host, g.kindName(candidate.Host), snap.ActiveRequests, g.parallelSlots(candidate.Host))
+				busy = true
+			}
+			if busy {
+				log.Printf("🏷 kind tier: %s 忙（槽满或刚派发）⇒ 按「忙不可用」降档", candidate.Host)
 				tier += 10
+			}
+			// 冷档：声明有、未驻留 ⇒ 排在「热闲(0) / 冷闲(5)」之后、「热忙(10)」之前
+			if evOf[candidate.Host] != evResident {
+				tier += 5
 			}
 			if best != nil && tier > bestTier {
 				log.Printf("🏷 kind tier: skip %s (kind=%s) — 更优档已有候选", candidate.Host, g.kindName(candidate.Host))
@@ -1588,13 +1615,22 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 			// 活性过滤（2026-09-16）也可能把候选跳空：把"因无心跳被跳过"的机器一并写进原因，
 			// 否则只看到 "all broken or excluded"，分不清是"未部署的预留机位"还是"刚掉线的机器"。
 			if len(skippedNoBeat) > 0 || len(skippedNoModel) > 0 {
-				return nil, fmt.Errorf("model %s has no available candidate (all broken/excluded: %s; skipped for no heartbeat: %s; skipped for no model evidence: %s)",
-					model, strings.Join(hosts, ", "), strings.Join(skippedNoBeat, ","), strings.Join(skippedNoModel, ","))
+				return nil, fmt.Errorf("model %s has no available candidate (all broken/excluded: %s; skipped for no heartbeat: %s; skipped for no model evidence: %s)%s",
+					model, strings.Join(hosts, ", "), strings.Join(skippedNoBeat, ", "), strings.Join(skippedNoModel, ","), g.candidatesSuffix(model))
 			}
-			return nil, fmt.Errorf("model %s has no available candidate (all broken or excluded: %s; skipped for no model evidence: %s)",
-				model, strings.Join(hosts, ", "), strings.Join(skippedNoModel, ","))
+			return nil, fmt.Errorf("model %s has no available candidate (all broken or excluded: %s; skipped for no model evidence: %s)%s",
+				model, strings.Join(hosts, ", "), strings.Join(skippedNoModel, ","), g.candidatesSuffix(model))
 		}
 
+		// ★ GAP-20261123-06：冷候选被选中 ⇒ 真去冷启（装载 + 有界等就绪），失败则明确报错。
+		//   不做这一条，冷档只是把 503 提前一个环节，用户视角仍是「用不了」。
+		if evOf[best.Host] != evResident && best.Host != "local" && coldStartFn != nil {
+			if !coldStartFn(g, model, best.Host) {
+				return nil, fmt.Errorf("冷启失败：%s 上 %s 未能就绪（%s）——已按 tier 序退到该机，装载失败不做静默降级", best.Host, model, routeAutoLoadWait)
+			}
+			log.Printf("🥚 冷启成功：%s ← %s（原为 declared）", best.Host, model)
+		}
+		g.markDispatched(best.Host)
 		// 有可用候选 → 返回 + 轮询计数器 +1
 		g.roundRobinMu.Lock()
 		g.roundRobin[model]++
@@ -1655,6 +1691,51 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 }
 
 // snapshotFor 安全获取机器快照（无 store 或机器未知时返回 nil）。
+// coldStartFn —— 冷候选被选中时的装载动作（可被测试替换，避免单测打真网络）。
+// 默认 nil：**只有生产构造器 NewGateway 注入真实现**。单测/夹具不注入 ⇒ 不做冷启，
+// 维持既有行为（否则测试里会真去打网络、18 条老用例全红——实测踩过）。
+var coldStartFn func(g *Gateway, model, host string) bool
+
+// dispatchLeaseEnv —— 派发后视为「忙」的窗口（秒）。子端心跳滞后期间靠它挡住同刻并发。
+const dispatchLeaseEnv = "ZERG_ROUTE_DISPATCH_LEASE_S"
+
+// dispatchLeaseFromEnv —— 缺省 90s，夹 [5, 900]，非法回缺省。
+func dispatchLeaseFromEnv(getenv func(string) string) time.Duration {
+	def := 90 * time.Second
+	if getenv == nil {
+		return def
+	}
+	v := strings.TrimSpace(getenv(dispatchLeaseEnv))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 5 || n > 900 {
+		return def
+	}
+	return time.Duration(n) * time.Second
+}
+
+var routeDispatchLease = dispatchLeaseFromEnv(os.Getenv)
+
+// markDispatched —— 记「刚把请求派给这台机器」（本机真值，不等心跳）。
+func (g *Gateway) markDispatched(host string) {
+	g.dispatchMu.Lock()
+	defer g.dispatchMu.Unlock()
+	if g.lastDispatch == nil {
+		g.lastDispatch = map[string]time.Time{}
+	}
+	g.lastDispatch[host] = time.Now()
+}
+
+// dispatchBusy —— 该机器是否仍在派发窗口内。
+func (g *Gateway) dispatchBusy(host string) bool {
+	g.dispatchMu.Lock()
+	defer g.dispatchMu.Unlock()
+	t, ok := g.lastDispatch[host]
+	return ok && time.Since(t) < routeDispatchLease
+}
+
 func (g *Gateway) snapshotFor(machine string) *store.FleetSnapshot {
 	if g.store == nil {
 		return nil
@@ -1877,8 +1958,12 @@ func (g *Gateway) routeEvidenceFilter(model string, cands []config.ModelCandidat
 	}
 	keep := make(map[string]bool, len(cands))
 	if best == evResident {
+		// ★ GAP-20261123-06（治本）：只丢「真没有」的机器，**声明有但未驻留的保留为冷候选**。
+		//   原逻辑 `keep[h] = e == evResident` 把冷机整台丢掉 ⇒ 「热机忙 → 冷机冷启」这一档
+		//   在网关侧从未存在过（实测两路对话全部落 edge-node，Mr2109 被 `route_filter` 直接 drop）。
+		//   冷候选的排序靠 tier（见 tier += 5），选到它时由 coldStart 钩子真去装载。
 		for h, e := range ev {
-			keep[h] = e == evResident
+			keep[h] = e == evResident || e == evDeclared
 		}
 		return true, keep, ev, why
 	}

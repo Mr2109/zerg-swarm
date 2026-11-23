@@ -44,7 +44,13 @@ type Session struct {
 	// ★ 2026-10-31 Mr2109 定：对话要能指定设备模型；全局 route pin 一个模型只能钉一台，
 	//   会话级这一层才能「A 会话跑 Mr2109、B 会话跑 edge-node」。
 	Machine string `json:"machine,omitempty"`
+	// Kind —— 会话种类：`main`（主对话，唯一）/ `sub`（子对话，多个）。缺省 `sub`。
+	// ★ 2026-11-23 中枢：主对话是脑的壳，只读；子对话是手。全库最多一条 main。
+	Kind string `json:"kind,omitempty"`
 }
+
+// ErrMainSessionExists —— 已有主对话时再建 main 会话的错误（fail-closed 的具名原因）。
+var ErrMainSessionExists = errors.New("chat: 已存在主对话（kind=main 全库最多一条）")
 
 // CreateSession — 新建会话（P4-32: 新格式 ID chat_YYYYMMDD_HHMMSS_6hex——ULID 思想 + CSPRNG 随机后缀）
 // source: 会话来源（desktop/cron/agent/api……）; parentSessionID: 压缩分裂谱系/分支父会话
@@ -57,16 +63,39 @@ func (s *ChatStore) CreateSession(model, source, parentSessionID, title string) 
 //
 //	改签名会把一整批不相干的判据一起改红；这里只多一个参数、老调用点零改动。
 func (s *ChatStore) CreateSessionPinned(model, source, parentSessionID, title, machine string) (*Session, error) {
+	return s.CreateSessionKind(model, source, parentSessionID, title, machine, "sub")
+}
+
+// CreateSessionKind —— 建会话并指定 kind（闭集 `main`|`sub`，空 = sub）。
+//
+// ★ 唯一性：`main` 全库最多一条。判在**插入之前**、且查库出错也**不放行**（fail-closed）——
+// 宁可建不出，也不许静默建出第二条主对话。
+func (s *ChatStore) CreateSessionKind(model, source, parentSessionID, title, machine, kind string) (*Session, error) {
+	if kind == "" {
+		kind = "sub"
+	}
+	if kind != "main" && kind != "sub" {
+		return nil, fmt.Errorf("chat: 未知会话 kind %q（闭集 main|sub）", kind)
+	}
+	if kind == "main" {
+		var n int
+		if err := s.db.QueryRow("SELECT COUNT(*) FROM sessions WHERE kind = 'main'").Scan(&n); err != nil {
+			return nil, fmt.Errorf("chat: 查主对话失败（fail-closed ⇒ 不建）: %w", err)
+		}
+		if n > 0 {
+			return nil, ErrMainSessionExists
+		}
+	}
 	id := NewSessionID()
 	t := now()
 	_, err := s.db.Exec(
-		"INSERT INTO sessions(id, title, model, created_at, last_activity_at, source, parent_session_id, machine) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		id, title, model, t, t, source, parentSessionID, machine,
+		"INSERT INTO sessions(id, title, model, created_at, last_activity_at, source, parent_session_id, machine, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		id, title, model, t, t, source, parentSessionID, machine, kind,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("chat: failed to create session: %w", err)
 	}
-	return &Session{ID: id, Title: title, Model: model, CreatedAt: t, LastActivityAt: t, Source: source, ParentSessionID: parentSessionID, Machine: machine}, nil
+	return &Session{ID: id, Title: title, Model: model, CreatedAt: t, LastActivityAt: t, Source: source, ParentSessionID: parentSessionID, Machine: machine, Kind: kind}, nil
 }
 
 // NewSessionID — 生成会话 ID（chat_YYYYMMDD_HHMMSS_6hex——CSPRNG 随机后缀防预测）
@@ -88,7 +117,7 @@ func (s *ChatStore) ListSessionsArchived(limit int, offset int, includeArchived 
 		`SELECT id, title, model, created_at, last_activity_at, message_count,
 		        input_tokens, output_tokens, reasoning_tokens, pinned, archived,
 		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, ''),
-		        COALESCE(machine, '')
+		        COALESCE(machine, ''), COALESCE(kind, 'sub')
 		 FROM sessions WHERE (archived = 0 OR ?) ORDER BY last_activity_at DESC LIMIT ? OFFSET ?`,
 		includeArchived, limit, offset,
 	)
@@ -102,7 +131,7 @@ func (s *ChatStore) ListSessionsArchived(limit int, offset int, includeArchived 
 		var pinned, archived int
 		if err := rows.Scan(&se.ID, &se.Title, &se.Model, &se.CreatedAt, &se.LastActivityAt,
 			&se.MessageCount, &se.InputTokens, &se.OutputTokens, &se.ReasoningTokens,
-			&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine); err != nil {
+			&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine, &se.Kind); err != nil {
 			return nil, fmt.Errorf("chat: failed to scan sessions: %w", err)
 		}
 		se.Pinned = pinned == 1
@@ -120,12 +149,12 @@ func (s *ChatStore) GetSession(id string) (*Session, error) {
 		`SELECT id, title, model, created_at, last_activity_at, message_count,
 		        input_tokens, output_tokens, reasoning_tokens, pinned, archived,
 		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, ''),
-		        COALESCE(machine, '')
+		        COALESCE(machine, ''), COALESCE(kind, 'sub')
 		 FROM sessions WHERE id = ?`,
 		id,
 	).Scan(&se.ID, &se.Title, &se.Model, &se.CreatedAt, &se.LastActivityAt,
 		&se.MessageCount, &se.InputTokens, &se.OutputTokens, &se.ReasoningTokens,
-		&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine)
+		&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine, &se.Kind)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("chat: session not found: %s", id)
 	}
@@ -189,6 +218,26 @@ func (s *ChatStore) TouchSession(id string, inputTokens, outputTokens, reasoning
 		return fmt.Errorf("chat: failed to update session activity: %w", err)
 	}
 	return nil
+}
+
+// SetSessionParentTask —— 把会话挂到任务名下（UI 对话树按它查询）。
+//
+// ★ 2026-11-23（task-1795069760561803000）：`parent_task_id` 列一直在，但**从来没人写** ——
+//
+//	于是 `/api/tasks/{id}/conversations` 永远返回空树（看着像"没实现"，其实是没接线）。
+func (s *ChatStore) SetSessionParentTask(id, taskID string) error {
+	_, err := s.db.Exec("UPDATE sessions SET parent_task_id = ? WHERE id = ?", taskID, id)
+	return err
+}
+
+// SetSessionStep —— 标记这条会话是「任务的第几步」（0 = 父会话/普通会话）。
+//
+// ★ 2026-11-23（task-1795069760561803000）：UI 要能按「父会话 + N 步子会话」显示对话树；
+//
+//	每步一个新会话（D2/§3.2：同 session 跨步必爆上下文），靠 step_n 排序与折叠。
+func (s *ChatStore) SetSessionStep(id string, stepN int) error {
+	_, err := s.db.Exec("UPDATE sessions SET step_n = ? WHERE id = ?", stepN, id)
+	return err
 }
 
 // SetSessionPinned — 固定/取消固定
@@ -354,4 +403,13 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// SessionKind —— 该会话的种类（`main`|`sub`，查不到/出错按 `sub`）。中枢 T5：主对话恒只读要用它。
+func (s *ChatStore) SessionKind(id string) string {
+	var kind string
+	if err := s.db.QueryRow("SELECT kind FROM sessions WHERE id = ?", id).Scan(&kind); err != nil || kind == "" {
+		return "sub"
+	}
+	return kind
 }
