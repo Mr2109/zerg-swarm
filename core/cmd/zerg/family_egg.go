@@ -1189,6 +1189,11 @@ func cmdEggVerify(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	// ★ 机器面：转发体的人面观测行走 `io.Discard` ⇒ ✗ 不许污染 stdout 的 JSON 包封。
+	// ★ GAP-20261122-02（2026-11-24）：`--baseline` = 底四件（可加载/有契约/可卸载；L2/L3 显式 SKIP）。
+	//   走同一份判据核心 `checkEggBaselineGateMain`，✗ 不另写一套；不需仓根 ⇒ 宿主上可直接跑。
+	if inv.flagGiven("--baseline") {
+		return checkEggBaselineGateMain(stdout, stderr, []string{"--egg", p})
+	}
 	out := stdout
 	if inv.jsonGiven {
 		out = io.Discard

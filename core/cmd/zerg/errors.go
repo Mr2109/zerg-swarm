@@ -38,6 +38,7 @@ type errorKindRow struct {
 // §十二 `P-129`：回滚成功 = `1` + `kind=ROLLED_BACK` 那一族）。
 var errorKinds = []errorKindRow{
 	{"already_in_state", 0, false, "none", "已在该状态（**成功码内的语义**，不是错误码 —— §九 M4 / 调研-M4 §5.2）", "调研-M4 §5.2"},
+	{"force_unverified", 0, false, "none", "越证据闸派活（人签 · 已写 `idea_audit.jsonl` 留痕；成功路径上的警示态，不是错误码）", "设计-意见转任务-v0.6 §2 补件2"},
 	{"failed", 1, false, "read_logs", "一般失败（跑到了、没成功）", "§九 M7 · §4.1 K3"},
 	{"declaration_rejected", 1, false, "fix_declaration", "声明认不得（跑到了、被拒了 ⇒ 不是用法错）", "§十二 P-030（= 1）"},
 	{"declaration_stale", 1, true, "reload_or_force", "声明已改、运行态未同步（该重读声明或重建）", "调研-M4 §5.2"},

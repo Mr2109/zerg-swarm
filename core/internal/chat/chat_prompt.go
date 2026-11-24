@@ -59,6 +59,12 @@ func buildTiered(base, model, sessionID string, rt *ToolRuntime, withTools bool)
 	}
 	if withTools {
 		vol += BuildHermesToolPrompt(rt)
+		// ★ 2026-11-24（v0.7 采集面扩容）：教模型怎么提意见 —— 全仓此前「建议」零命中，
+		//   全靠自发习惯 ⇒ 捞进池的只有一句话，二阶无从下手（实测 2 条因此落 undetermined）。
+		//   与工具面同生同灭（无工具面的会话不写建议模板）；≤200 字节，别压爆工具面。
+		vol += "\n\n# 提建议\n提建议带全信息（有就写，没有别编）：\n" +
+			"建议N：<现象>〔锚=<件:行>｜面=<六面之一>｜复现=<命令>〕\n" +
+			"猜的锚或复现不要写。\n"
 	}
 	// ★ E4（2026-11-04）：进度最小集注入 —— 拼到 **vol**（按会话冻结块），
 	//   不拼 stable（stable 跨会话共用，拼进去会污染所有会话的前缀缓存）。

@@ -10,6 +10,7 @@
 use egui::RichText;
 use rust_i18n::t; // 文件级导入——否则 t!() 报 cannot find macro
 use serde_json::Value;
+use std::borrow::Cow;
 use std::sync::Mutex;
 
 use crate::api::{self, SharedResult};
@@ -39,6 +40,10 @@ struct St {
     pool: Pool,
     slot: Option<SharedResult<Value>>,
     data: Option<Result<Value, String>>,
+    offset: usize,
+    limit: usize,
+    total: Option<i64>,
+    loading_more: bool,
 }
 
 static ST: Mutex<Option<St>> = Mutex::new(None);
@@ -50,6 +55,10 @@ fn with<R>(f: impl FnOnce(&mut St) -> R) -> R {
             pool: Pool::Candidates,
             slot: None,
             data: None,
+            offset: 0,
+            limit: 200,
+            total: None,
+            loading_more: false,
         });
     }
     f(g.as_mut().unwrap())
@@ -61,10 +70,23 @@ fn start(pool: Pool) {
     with(|st| {
         st.data = None;
         st.slot = Some(slot);
+        st.offset = 0;
+        st.total = None;
+        st.loading_more = false;
+    });
+}
+
+/// 分页取数（offset/limit 由 UI 传）——同族 fetch_gap_pool_async。
+fn start_at(pool: Pool, offset: usize, limit: usize) {
+    let slot = api::fetch_gap_pool_async_at(pool.id(), offset, limit);
+    with(|st| {
+        st.slot = Some(slot);
+        st.loading_more = true;
     });
 }
 
 /// 每帧把异步结果搬进 data（失败不静默：错误原文要显示出来）。
+/// 追加模式：把新页 lines 接到已有 data 的 lines 后面。
 fn pump() {
     let ready = with(|st| {
         let slot = st.slot.as_ref()?;
@@ -73,9 +95,62 @@ fn pump() {
     });
     if let Some(res) = ready {
         with(|st| {
-            st.data = Some(res);
+            let more = st.loading_more;
+            match res {
+                Ok(v) => {
+                    if let Some(total) = v.get("total").and_then(|x| x.as_i64()) {
+                        st.total = Some(total);
+                    }
+                    if more {
+                        if let Some(Ok(ref mut data)) = st.data {
+                            if let Some(existing) =
+                                data.get_mut("lines").and_then(|x| x.as_array_mut())
+                            {
+                                let new_lines: Vec<Value> = v
+                                    .get("lines")
+                                    .and_then(|x| x.as_array())
+                                    .map(|arr| {
+                                        arr.iter()
+                                            .filter_map(|x| {
+                                                x.as_str().map(|s| Value::String(s.to_string()))
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                existing.extend(new_lines);
+                            }
+                        }
+                    } else {
+                        st.data = Some(Ok(v));
+                    }
+                    st.offset += st.limit;
+                    st.loading_more = false;
+                }
+                Err(e) => {
+                    st.data = Some(Err(e));
+                    st.loading_more = false;
+                }
+            }
             st.slot = None;
         });
+    }
+}
+
+/// 状态中文化（未知值前缀「未映射:」，绝不直接显示英文原值）。
+fn status_zh(s: &str) -> Cow<'static, str> {
+    match s {
+        "pending" => Cow::Borrowed("待处理"),
+        "queued" => Cow::Borrowed("排队中"),
+        "in-progress" | "in_progress" | "running" => Cow::Borrowed("进行中"),
+        "done" => Cow::Borrowed("已完成"),
+        "failed" => Cow::Borrowed("失败"),
+        "cancelled" => Cow::Borrowed("已取消"),
+        "superseded" => Cow::Borrowed("已替代"),
+        "duplicate" => Cow::Borrowed("重复"),
+        "obsolete" => Cow::Borrowed("已过时"),
+        "abandoned" => Cow::Borrowed("已放弃"),
+        "blocked" => Cow::Borrowed("受阻"),
+        _ => Cow::Owned(format!("未映射:{}", s)),
     }
 }
 
@@ -111,25 +186,21 @@ fn row_of(line: &str) -> (String, String, String, String) {
     };
     let cid = v
         .get("cid")
-        .or_else(|| v.get("id"))
         .and_then(|x| x.as_str())
         .unwrap_or("?")
         .to_string();
     let status = v
         .get("status")
-        .or_else(|| v.get("state"))
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .to_string();
     let body = v
-        .get("want")
-        .or_else(|| v.get("symptom"))
+        .get("body")
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .to_string();
     let when = v
-        .get("created_at")
-        .or_else(|| v.get("found_at"))
+        .get("when")
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .chars()
@@ -163,6 +234,9 @@ pub fn ui(ui: &mut egui::Ui) {
             with(|st| {
                 st.slot = None;
                 st.data = None;
+                st.offset = 0;
+                st.total = None;
+                st.loading_more = false;
             });
         }
         if let Some(total) = with(|st| {
@@ -227,7 +301,9 @@ pub fn ui(ui: &mut egui::Ui) {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(cid).monospace().weak());
                             if !status.is_empty() {
-                                ui.label(RichText::new(&status).color(status_color(&status)));
+                                ui.label(
+                                    RichText::new(status_zh(&status)).color(status_color(&status)),
+                                );
                             }
                             ui.label(short(&body, 140));
                             if !when.is_empty() {
@@ -236,6 +312,46 @@ pub fn ui(ui: &mut egui::Ui) {
                         });
                     }
                 });
+
+            // ── 翻页：加载更多 ──
+            let (offset, total, loading) = with(|st| (st.offset, st.total, st.loading_more));
+            if loading {
+                ui.label(RichText::new(t!("gap_pools.loading_more").to_string()).weak());
+            } else if let Some(total) = total {
+                if (offset as i64) < total {
+                    if ui.button(t!("gap_pools.load_more").to_string()).clicked() {
+                        with(|st| {
+                            start_at(st.pool, st.offset, st.limit);
+                        });
+                    }
+                    ui.label(RichText::new(format!("已加载 {} / {}", lines.len(), total)).weak());
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::status_zh;
+
+    #[test]
+    fn test_status_zh() {
+        // 11 条映射
+        assert_eq!(status_zh("pending"), "待处理");
+        assert_eq!(status_zh("queued"), "排队中");
+        assert_eq!(status_zh("in-progress"), "进行中");
+        assert_eq!(status_zh("in_progress"), "进行中");
+        assert_eq!(status_zh("running"), "进行中");
+        assert_eq!(status_zh("done"), "已完成");
+        assert_eq!(status_zh("failed"), "失败");
+        assert_eq!(status_zh("cancelled"), "已取消");
+        assert_eq!(status_zh("superseded"), "已替代");
+        assert_eq!(status_zh("duplicate"), "重复");
+        assert_eq!(status_zh("obsolete"), "已过时");
+        assert_eq!(status_zh("abandoned"), "已放弃");
+        assert_eq!(status_zh("blocked"), "受阻");
+        // 1 个未知值
+        assert_eq!(status_zh("whatever"), "未映射:whatever");
     }
 }

@@ -761,7 +761,7 @@ func taskCancelNotFound(body string) bool {
 // ★ 铁律：**状态差异走 stdout 结构化字段、不走退码**；★ **单 id 绝不给 8**（本函数不返回 exitBlocked）。
 // 与 `cmdTaskSubmit` 同形：互斥走**唯一**一处 `dryRunYesConflict`（本命令真判的互斥就这一条）；
 // 请求走 `postJSON`；主控失败码**逐字透传**不翻译。
-// cmdTaskReviewGuarded —— `task review`：人工裁定的**唯一出口**（缺口 CAND-20261120-54）。
+// cmdTaskReviewGuarded —— `task review`：人工裁定的**唯一出口**（缺口 建议池）。
 //
 // 病根：manual_review 是死状态 —— done/cancel/retry 三条路全拒 ⇒ 人审完没地方落账。
 // 本命令两档：--accept（落 done · 证据 kind=manual 人签）｜--reject（落 cancelled · closed_reason=obsolete）。

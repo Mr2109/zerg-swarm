@@ -1142,7 +1142,7 @@ func (h *Handlers) TaskReopenHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "status": StatusQueued, "why": why})
 }
 
-// TaskReviewHandler 人工裁定（manual_review 的唯一出口 · 缺口 CAND-20261120-54）
+// TaskReviewHandler 人工裁定（manual_review 的唯一出口 · 缺口 建议池）
 // POST /api/tasks/{id}/review?decision=accept|reject&note=<一句>
 //
 // 为什么必须有：manual_review 是死状态 —— done 拒（前态白名单不含）、cancel 拒、retry 拒

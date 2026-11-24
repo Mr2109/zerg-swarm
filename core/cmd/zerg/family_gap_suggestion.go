@@ -278,6 +278,24 @@ func cmdGapIdeaDispatch(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "  `status` 闭集：%s\n", gapClosedText(gapIdeaStatusClosed))
 		return exitUsage
 	}
+	// ★ 2026-11-24（意见→任务 · 三阶证据闸）：只有核证为 `verified` 的条目才许派活。
+	//   无 verdict（从未核过）/ `unsubstantiated` / `undetermined` 一律拒 —— 假意见不许直接变任务。
+	//   越闸唯一路子 = `--force`（人签档，写 `idea_audit.jsonl` 留痕）。
+	if c.Verdict != "verified" {
+		if !inv.force {
+			inv.setErr("usage", "not_verified", "条目未经核证为属实")
+			fmt.Fprintf(stderr, "%s: %s 的核证结论 = %q ⇒ **只有 `verified` 可派活**（拒收 · 用法错 2 · 任务队列零新增）\n", progName, c.CID, c.Verdict)
+			fmt.Fprintf(stderr, "  下一步 : zerg gap idea apply %s --verdict <verified|unsubstantiated|undetermined> --evidence 'E2:<命令>:<rc>:<读数>' --yes\n", c.CID)
+			fmt.Fprintf(stderr, "  越闸   : 加 `--force`（人签档 · 留痕 `idea_audit.jsonl`）\n")
+			return exitUsage
+		}
+		if aerr := gapIdeaAuditForce(c.CID, slice); aerr != nil {
+			inv.setErr("blocked", "audit_unwritable", aerr.Error())
+			fmt.Fprintf(stderr, "%s: 越闸留痕写不进 ⇒ 拒派（%v）\n", progName, aerr)
+			return exitBlocked
+		}
+		fmt.Fprintf(stderr, "%s: ⚠ %s 未核证为属实，按 `--force` 越闸派活（已留痕）\n", progName, c.CID)
+	}
 	if rc := gapFrontJSONFields(inv, stderr, gapIdeaDispatchFields); rc != exitOK {
 		return rc
 	}

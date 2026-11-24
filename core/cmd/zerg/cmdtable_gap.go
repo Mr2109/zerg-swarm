@@ -616,6 +616,47 @@ func cmdtable_gap() []*command {
 			endpoint: "",
 			run:      cmdGapIdeaDispatch,
 		},
+		// ★ 2026-11-24（意见→任务 · 三阶核证）：`apply` 把核证结论与证据写回池行。
+		{
+			path:    []string{"gap", "idea", "apply"},
+			kind:    "GapIdeaApply",
+			summary: "写核证结论：把二阶核实结果与证据写回池行（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：`verified` 必带证据三格 `E1|E2|E3:cmd:rc:reading`；`unsubstantiated` 必带 `--why`；`undetermined` 必带续期日（缺省 +7d）。旧行不回写（只替换目标行）",
+			usage:   "zerg gap idea apply <cid> --verdict <verified|unsubstantiated|undetermined> [--evidence 'E1|E2|E3:cmd:rc:reading'] [--why <句>] [--retry-after +<N>d|RFC3339] [--dry-run | --yes] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"候选 id（**恰好一条**）"},
+			fields:  gapIdeaApplyFields,
+			danger: &dangerSpec{
+				Level:  dangerD2,
+				Target: "候选池件（`<状态目录>/zerg-cli-gap-candidates.jsonl`）点名那一行",
+				Effect: "只改点名那一行的核证四键（`verdict`/`evidence`/`retry_after`/`verified_at`）；其余行逐字节不动（读回对拍）",
+				Source: "`设计-意见转任务-v0.6-20261124.md` §2 补件1（已定稿）",
+				Scope:  dangerScopeOutRepo,
+			},
+			opened:   true,
+			endpoint: "",
+			run:      cmdGapIdeaApply,
+		},
+		// ★ 2026-11-24（意见→任务 · 二阶出片）：`triage` 把 pending 条目按来源分片，落状态目录。
+		//   零副作用：只读池件、只写 triage 目录（不调 gapPoolApply）。
+		{
+			path:    []string{"gap", "idea", "triage"},
+			kind:    "GapIdeaTriage",
+			summary: "出核证片：把 `pending` 候选按 `source` 分组、3 条/片，落 `<状态目录>/triage/<日期>/`（写盘但**零副作用**：池件一个字节不写 · `--dry-run` 只打印计划 · 缺 `--yes` ⇒ 2）",
+			usage:   "zerg gap idea triage [--limit <N>] [--source <guard|gate|egg|human>] [--dry-run | --yes] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"（无位置参数：全部走旗标）"},
+			fields:  gapIdeaTriageFields,
+			danger: &dangerSpec{
+				Level:  dangerD2,
+				Target: "`<状态目录>/triage/<日期>/` 下的新片件",
+				Effect: "只新建 triage 片文件；池件、缺口账、任务板**一个字节不动**（可逆：删片目录）",
+				Source: "`设计-意见转任务-v0.6-20261124.md` §2 补件1（已定稿）",
+				Scope:  dangerScopeOutRepo,
+			},
+			opened:   true,
+			endpoint: "",
+			run:      cmdGapIdeaTriage,
+		},
 		{
 			path:     []string{"gap", "idea", "sync"},
 			kind:     "GapIdeaSync",

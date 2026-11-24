@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1028,
-    "literal_sites": 2218,
+    "literals": 1033,
+    "literal_sites": 2224,
     "non_literals": 20,
     "non_literal_sites": 113,
-    "sites_total": 2330
+    "sites_total": 2336
   },
   "literals": [
     {
@@ -822,6 +822,12 @@
       ]
     },
     {
+      "value": "bad_retry_after",
+      "sites": [
+        "core/cmd/zerg/family_gap.go:7404"
+      ]
+    },
+    {
       "value": "bad_root",
       "sites": [
         "core/cmd/zerg/family_doc.go:118"
@@ -1067,6 +1073,12 @@
         "core/cmd/zerg/family_gap.go:6720",
         "core/cmd/zerg/family_gap.go:6741",
         "core/cmd/zerg/family_gap.go:6761"
+      ]
+    },
+    {
+      "value": "bad_verdict",
+      "sites": [
+        "core/cmd/zerg/family_gap.go:7373"
       ]
     },
     {
@@ -1519,6 +1531,12 @@
       "value": "child_unreachable",
       "sites": [
         "core/cmd/zerg/family_agent_ops.go:230"
+      ]
+    },
+    {
+      "value": "claim_as_evidence",
+      "sites": [
+        "core/cmd/zerg/family_gap.go:7430"
       ]
     },
     {
@@ -4312,6 +4330,12 @@
       ]
     },
     {
+      "value": "not_verified",
+      "sites": [
+        "core/cmd/zerg/family_gap_suggestion.go:286"
+      ]
+    },
+    {
       "value": "not_wired",
       "sites": [
         "core/cmd/zerg/ui_start.go:445"
@@ -6888,6 +6912,13 @@
         "core/cmd/zerg/family_publish.go:203",
         "core/cmd/zerg/family_publish.go:212",
         "core/cmd/zerg/family_publish.go:219"
+      ]
+    },
+    {
+      "value": "triage_unwritable",
+      "sites": [
+        "core/cmd/zerg/family_gap_triage.go:144",
+        "core/cmd/zerg/family_gap_triage.go:191"
       ]
     },
     {

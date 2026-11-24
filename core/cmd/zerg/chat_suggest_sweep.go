@@ -58,6 +58,10 @@ type chatSuggestItem struct {
 	Raw  string
 	Want string
 	FP   string
+	// v0.7 主张面（提交者自报；缺省空）
+	Anchor string
+	Impact string
+	Repro  string
 }
 
 // chatSuggestTrimLine —— 行首列表记号 / 引用号 / 加粗记号不是正文，先削掉（最多两层：`- **建议1：…`）。
@@ -100,9 +104,55 @@ func chatSuggestParse(content string) (items []chatSuggestItem, bad []string) {
 			bad = append(bad, t)
 			continue
 		}
-		items = append(items, chatSuggestItem{Raw: t, Want: want, FP: gapSuggestionFP(want, "")})
+		sym, anc, imp, rep := chatSuggestClauseParse(want)
+		// v0.7：现象取自尾段前那句；无尾段 ⇒ sym == want（老格式 FP 逐字不变）。
+		items = append(items, chatSuggestItem{Raw: t, Want: sym, FP: gapSuggestionFP(sym, ""), Anchor: anc, Impact: imp, Repro: rep})
 	}
 	return items, bad
+}
+
+// chatSuggestImpactClosed —— 影响面六值闭集（与 `gapImpactClosed` 同源 `family_gap.go:171`）。
+var chatSuggestImpactClosed = gapImpactClosed
+
+// chatSuggestClauseParse —— 解析 `建议N：<现象>〔锚=<件:行>｜面=<六值>｜复现=<命令>〕` 的尾段。
+// 返回 (现象, 锚, 面, 复现)。无尾段 / 尾段未闭合 ⇒ 三格全空、现象原文照回（**绝不丢行**）。
+// `面` 不在六值闭集 ⇒ 该格留空（整行仍收）。
+func chatSuggestClauseParse(s string) (symptom, anchor, impact, repro string) {
+	s = strings.TrimSpace(s)
+	i := strings.Index(s, "〔")
+	if i < 0 {
+		return s, "", "", ""
+	}
+	j := strings.LastIndex(s, "〕")
+	if j < i {
+		return s, "", "", "" // 未闭合 ⇒ 视为无尾段
+	}
+	symptom = strings.TrimSpace(s[:i])
+	body := s[i+len("〔") : j]
+	body = strings.ReplaceAll(body, "｜", "|")
+	for _, seg := range strings.Split(body, "|") {
+		seg = strings.TrimSpace(seg)
+		k, v, ok := strings.Cut(seg, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		switch k {
+		case "锚":
+			anchor = v
+		case "面":
+			if gapIn(chatSuggestImpactClosed, v) {
+				impact = v
+			}
+		case "复现":
+			repro = v
+		}
+	}
+	if symptom == "" {
+		symptom = strings.TrimSpace(s) // 尾段前没内容 ⇒ 退回整行，别产出空条目
+	}
+	return symptom, anchor, impact, repro
 }
 
 // chatSuggestApply —— 一次锁内把这一轮的候选写进池（幂等键与 `gap idea add` 同口径：`(source, fp)`）。
@@ -154,6 +204,9 @@ func chatSuggestApply(sid, msgID string, items []chatSuggestItem) error {
 				Source: chatSuggestSource, Raw: it.Raw, Want: it.Want,
 				CreatedAt: gapNow(), TTLDays: gapPoolTTLDays, Status: "pending",
 				FP: it.FP, Origin: origin, Seen: &one,
+				// v0.7 主张面：提交者自报的锚/面/复现 —— 只是主张，✗ 不是核证证据。
+				ClaimedAnchor: it.Anchor, ClaimedImpact: it.Impact, ClaimedRepro: it.Repro,
+				ClaimedBy: "egg",
 			}
 			cand.CID = gapPoolNextCID(known, day) // 号不复用：基线含本批已排的行
 			known = append(known, cand)

@@ -240,7 +240,7 @@ type zergCmdFamily struct {
 //
 //	本次补齐：新族 flow(1) · task 14→15（task next）· fs 5→6（fs inspect）· task 22→25（task review / tree ls / tree gc）· 2026-11-21 task 25→26（task priority）。
 var zergCmdFamilies = []zergCmdFamily{
-	{"gap", 40},
+	{"gap", 42},
 	{"task", 28},
 	{"egg", 27},
 	{"chat", 25},
@@ -511,7 +511,7 @@ const zergCmdDescFindFirst = "【找命令 ⇒ \"zerg help --find <词>\"（✗ 
 // zergCmdDescExamples — ③ 三条起手式（照着发就能跑）
 const zergCmdDescExamples = "【三条起手式】① \"zerg help --find 看缺口 --limit 5\"（按说法找命令——不是整页读 help）；" +
 	"② \"zerg gap show GAP-20261017-11\"（按 id 取单条全文——不是 ls）；" +
-	"③ \"zerg code find 'zergCmdToolDesc' --path core\"（按正则找件与行，再用 code show 取上下文）。"
+	"③ \"zerg code find 'zergCmdToolDesc' --path core\"（按正则找件与行）。"
 
 // zergCmdDescFinish — ④ 交答案纪律（GAP-20261017-12 的提示词面）
 //
@@ -520,7 +520,7 @@ const zergCmdDescExamples = "【三条起手式】① \"zerg help --find 看缺�
 // 这一段只做**先手引导**（软约束）；硬闸在 loopcore 的 natural 前置闸（同类收尾会被要求重答一次）。
 const zergCmdDescFinish = "【任务完成 ⇒ 直接交答案·✗ 不要再调工具】证据够了就停手，正文直接写结论" +
 	"（是什么 / 在哪 / 有没有 / 结论）；✗ 写「让我再看…／我打算…／下一步去查…」**不算完成**——" +
-	"那是过程不是交付；结论照任务要求的形状给（要几行就给几行）。"
+	"那是过程不是交付；结论按任务要求给形状。"
 
 // zergCmdToolDesc — zerg 工具描述（对话工具面唯一工具）：硬约束 ＋ 命令树族清单摘要 ＋
 // 「先 --find 找命令」纪律 ＋ 三条起手式 ＋ 交答案纪律。

@@ -100,15 +100,19 @@ func TestGapPoolHandlerMissingFile(t *testing.T) {
 	}
 }
 
-// TestGapPoolHandlerTail20 — 池件有 100 行：total=100、missing=false、lines 取最近 20 行原文。
-func TestGapPoolHandlerTail20(t *testing.T) {
+// TestGapPoolHandlerPaging — 池件 100 行：默认窗口 [0,200) 全回；offset/limit 可切片；越界回空。
+// ★ 2026-11-24（任务「UI 意见池显示不全」）：原口径「尾 20 行」已废 —— 改为 offset/limit 分页 +
+//
+//	每条固定四字段（cid/status/body/when）。
+func TestGapPoolHandlerPaging(t *testing.T) {
 	lines := make([]string, 100)
 	for i := range lines {
-		lines[i] = "payload-" + gapItoa(i)
+		lines[i] = `{"cid":"c-` + gapItoa(i) + `","status":"pending","symptom":"第 ` + gapItoa(i) + ` 条","created_at":"2026-11-24"}`
 	}
 	writeGapPoolFile(t, "zerg-cli-gap-candidates.jsonl", lines)
-
 	h := gapPoolFixture(t)
+
+	// ① 默认：offset=0 limit=200 ⇒ 100 条全回，四字段齐。
 	code, body := doGapPool(t, h, http.MethodGet, "/api/gap-pools/gap-candidates", "")
 	if code != http.StatusOK {
 		t.Fatalf("有池件应 200，实际 %d", code)
@@ -116,25 +120,48 @@ func TestGapPoolHandlerTail20(t *testing.T) {
 	if got := body["total"].(float64); got != 100 {
 		t.Fatalf("total 应为 100，实际 %v", got)
 	}
-	if got := body["missing"].(bool); got != false {
-		t.Fatalf("missing 应为 false(0)，实际 %v", got)
+	if got := body["limit"].(float64); got != 200 {
+		t.Fatalf("缺省 limit 应为 200，实际 %v", got)
 	}
 	gotLines, _ := body["lines"].([]interface{})
-	if len(gotLines) != 20 {
-		t.Fatalf("lines 应取最近 20 行，实际 %d", len(gotLines))
+	if len(gotLines) != 100 {
+		t.Fatalf("默认窗口应回 100 条（不再截尾 20），实际 %d", len(gotLines))
 	}
-	// 取尾 20 行 ⇒ 首行是 payload-80，末行是 payload-99。
-	first := gotLines[0].(string)
-	last := gotLines[19].(string)
-	if first != "payload-80" {
-		t.Fatalf("lines 首行应 payload-80，实际 %q", first)
+	rec0, _ := gotLines[0].(map[string]interface{})
+	for _, k := range []string{"cid", "status", "body", "when"} {
+		if _, ok := rec0[k]; !ok {
+			t.Fatalf("每条应含固定字段 %q，实得 %v", k, rec0)
+		}
 	}
-	if last != "payload-99" {
-		t.Fatalf("lines 末行应 payload-99，实际 %q", last)
+
+	// ② 分页窗口：offset=90 limit=20 ⇒ 回 10 条，首条 c-90。
+	code, body = doGapPool(t, h, http.MethodGet, "/api/gap-pools/gap-candidates?offset=90&limit=20", "")
+	if code != http.StatusOK {
+		t.Fatalf("分页应 200，实际 %d", code)
+	}
+	gotLines, _ = body["lines"].([]interface{})
+	if len(gotLines) != 10 {
+		t.Fatalf("offset=90 limit=20 应回 10 条，实际 %d", len(gotLines))
+	}
+	first, _ := gotLines[0].(map[string]interface{})
+	if first["cid"] != "c-90" {
+		t.Fatalf("窗口首条应 c-90，实际 %v", first["cid"])
+	}
+
+	// ③ 越界：offset=9999 ⇒ 200 + 空 lines + total 如实（不 500）。
+	code, body = doGapPool(t, h, http.MethodGet, "/api/gap-pools/gap-candidates?offset=9999&limit=20", "")
+	if code != http.StatusOK {
+		t.Fatalf("越界 offset 应 200（不 500），实际 %d", code)
+	}
+	gotLines, _ = body["lines"].([]interface{})
+	if len(gotLines) != 0 {
+		t.Fatalf("越界 offset 应回空，实际 %d", len(gotLines))
+	}
+	if got := body["total"].(float64); got != 100 {
+		t.Fatalf("越界时 total 仍应 100，实际 %v", got)
 	}
 }
 
-// TestGapPoolHandlerLimitZero — ?limit=0 全量返回（total 与 lines 等长）。
 func TestGapPoolHandlerLimitZero(t *testing.T) {
 	lines := []string{"a", "b", "c"}
 	writeGapPoolFile(t, "zerg-cli-gaps.jsonl", lines)

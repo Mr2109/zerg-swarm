@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 71
 	cmdGroupsFrozenGroups   = 183
-	cmdGroupsFrozenCommands = 408 // ★ 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 410 // ★ 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -161,7 +161,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "gap.judge", Family: "gap", Title: "判据指定", Tier: "D2", Member: []string{"gap judge set"}},
 	{ID: "gap.bulk", Family: "gap", Title: "批量改状态", Tier: "D2", Member: []string{"gap bulk set-state"}},
 	{ID: "gap.assign", Family: "gap", Title: "派单与归属", Tier: "ro", Member: []string{"gap assign ls"}},
-	{ID: "gap.idea", Family: "gap", Title: "想法池", Tier: "D2", Member: []string{"gap idea ls", "gap idea add", "gap idea show", "gap idea promote", "gap idea discard", "gap idea stats", "gap idea sweep", "gap idea dispatch", "gap idea sync"}},
+	{ID: "gap.idea", Family: "gap", Title: "想法池", Tier: "D2", Member: []string{"gap idea ls", "gap idea add", "gap idea show", "gap idea promote", "gap idea discard", "gap idea stats", "gap idea sweep", "gap idea dispatch", "gap idea sync", "gap idea apply", "gap idea triage"}},
 	{ID: "gate.obs", Family: "gate", Title: "查看与列举", Tier: "D2", Member: []string{"gate ls", "gate show", "gate results", "gate red", "gate stats", "gate ps", "gate matrix", "gate caps"}},
 	{ID: "gate.run", Family: "gate", Title: "执行与启动", Tier: "ro", Member: []string{"gate run", "gate bench"}},
 	{ID: "gate.other", Family: "gate", Title: "查找 · 摘要 · 回收", Tier: "D3", Member: []string{"gate find", "gate self-test-summary", "gate reap"}},

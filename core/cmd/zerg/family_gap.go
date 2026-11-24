@@ -55,6 +55,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	// ★ 批1 第一片：件面三键的「入库件清单」**只经既有 A1 出口**取（`gitpaths.List` · FaceTracked）；
 	// 本文件不另写一套 `git ls-files` 的 argv（族件已有该口子 ⇒ 复用，见 `gapTrackedFiles`）。
@@ -6244,6 +6245,19 @@ type gapCandidate struct {
 	// ---- T61（2026-11-06 · 壳侧采集 `chat_suggest_sweep.go`）：两枚新键（`omitempty` ⇒ 老行逐字节不变）----
 	Origin  string `json:"origin,omitempty"`  // 采集出处 `<session_id>#<message_id>`（壳侧扫出来的行才有这一格）
 	Trusted bool   `json:"trusted,omitempty"` // 蛋显式 `gap idea add` 过这一条（壳侧合并同 fp 时置真；✗ 自述不算）
+	// ---- T1（2026-11-24 · 池行核证字段）：4 枚，全部 `omitempty` ⇒ 老行逐字节不变 ----
+	// verdict 留空 = 从未核过（✗ 不许自动记 `undetermined` 给 expired+未核行）；
+	// evidence 走 `E1|E2|E3:cmd:rc:reading`（`verified` 专用，见 gapApplyEvidenceParse）；
+	// retry_after / verified_at 同 `omitempty` ⇒ 非对应态的行一个字节不动。
+	Verdict    string `json:"verdict,omitempty"`     // 核证结论：`verified`/`unsubstantiated`/`undetermined`（`cmdGapIdeaApply` 写）
+	Evidence   string `json:"evidence,omitempty"`    // 核证证据串：`E1|E2|E3:cmd:rc:reading`（`verified` 态）
+	RetryAfter string `json:"retry_after,omitempty"` // 待判定续期日（RFC3339Nano · `undetermined` 态）
+	VerifiedAt string `json:"verified_at,omitempty"` // 核写时刻（RFC3339Nano）
+	// ---- v0.7（2026-11-24 · 采集面扩容）：主张面四枚。与核证面物理分开、互不认（`dispatch` 闸只认核证面）。 ----
+	ClaimedAnchor string `json:"claimed_anchor,omitempty"`
+	ClaimedImpact string `json:"claimed_impact,omitempty"`
+	ClaimedRepro  string `json:"claimed_repro,omitempty"`
+	ClaimedBy     string `json:"claimed_by,omitempty"`
 }
 
 // gapCloseEvidence —— 池行的关闭证据：`{cmd,rc,sha16}`（现跑命令回执，✗ 不收自述）。
@@ -7278,6 +7292,231 @@ var gapIdeaShowFields = []string{"cid", "source", "raw", "unit", "created_at", "
 	"want", "why", "anchor", "seen", "merged_into", "task_id", "close_evidence",
 	"gate_step", "log_path", "rc"}
 
+// ---- 三阶核证（2026-11-24 · 设计 v0.6 §2 补件1 · 只读+沙箱之外的「核写」唯一入口）----
+
+// gapIdeaVerdictClosed —— 核证结论三值闭集（`verified` 才可进 `dispatch`）。
+var gapIdeaVerdictClosed = []string{"verified", "unsubstantiated", "undetermined"}
+
+// gapIdeaApplyFields —— `gap idea apply` 的 `--json` 可取字段。
+var gapIdeaApplyFields = []string{"cid", "verdict", "evidence", "retry_after", "status", "pool_total"}
+
+// gapEvidenceParse —— 解析核证证据串 `E1|E2|E3:cmd:rc:reading`（四段，`:` 分隔）。
+// 三档语义：E1 静态定位（件:行）；E2 现成命令输出；E3 沙箱复现（最可信）。
+// ✗ 不许只写「我看过了」——`reading` 少于 10 字即视为空话。
+func gapEvidenceParse(s string) (string, error) {
+	parts := strings.SplitN(strings.TrimSpace(s), ":", 4)
+	if len(parts) != 4 {
+		return "", fmt.Errorf("证据格式 = `E1|E2|E3:cmd:rc:reading`（四段 `:` 分隔）")
+	}
+	tier := strings.TrimSpace(parts[0])
+	if tier != "E1" && tier != "E2" && tier != "E3" {
+		return "", fmt.Errorf("证据档只认 E1（静态件:行）/ E2（命令输出）/ E3（沙箱复现）")
+	}
+	cmd := strings.TrimSpace(parts[1])
+	if cmd == "" {
+		return "", fmt.Errorf("证据第二格 `cmd` 不能为空")
+	}
+	rc := strings.TrimSpace(parts[2])
+	if _, err := strconv.Atoi(rc); err != nil {
+		return "", fmt.Errorf("证据第三格 `rc` 必须是整数")
+	}
+	reading := strings.TrimSpace(parts[3])
+	if utf8.RuneCountInString(reading) < 10 {
+		return "", fmt.Errorf("证据第四格 `reading` 至少 10 字（要能看出读到了什么）")
+	}
+	return tier + ":" + cmd + ":" + rc + ":" + reading, nil
+}
+
+// gapRetryAfterParse —— `undetermined` 的续期日：`+7d` 或 RFC3339；缺省 +7d。
+func gapRetryAfterParse(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Now().Add(7 * 24 * time.Hour).Format(time.RFC3339), nil
+	}
+	if strings.HasPrefix(s, "+") && strings.HasSuffix(s, "d") {
+		n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(s, "+"), "d"))
+		if err != nil || n <= 0 {
+			return "", fmt.Errorf("`--retry-after` 增量写法只认 `+<N>d`（N>0）")
+		}
+		return time.Now().Add(time.Duration(n) * 24 * time.Hour).Format(time.RFC3339), nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Format(time.RFC3339), nil
+	}
+	return "", fmt.Errorf("`--retry-after` 只认 `+<N>d` 或 RFC3339 时刻")
+}
+
+// cmdGapIdeaApply —— 二阶核写：把一条候选的核证结论与证据写回池行。
+// 铁律：`verified` 必带证据三格；`unsubstantiated` 必带理由；`undetermined` 必带续期日；
+// 旧行不回写（只替换目标 cid 那一行，其余行逐字节照抄）。
+func cmdGapIdeaApply(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		inv.setErr("usage", "json_fields_required", "--json 不给字段")
+		fmt.Fprintf(stderr, "%s: `--json` 要给逗号分隔的字段\n", progName)
+		fmt.Fprintf(stderr, "可选字段: %s\n", strings.Join(gapIdeaApplyFields, ","))
+		return exitUsage
+	}
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	cid, rc := gapIdeaArityOne(inv, stderr, "apply")
+	if rc != exitOK {
+		return rc
+	}
+	verdict := strings.TrimSpace(inv.flagVal("--verdict"))
+	if verdict == "" {
+		inv.setErr("usage", "missing_required", "缺 --verdict")
+		fmt.Fprintf(stderr, "%s: `gap idea apply` 缺必填 `--verdict <%s>`\n", progName, strings.Join(gapIdeaVerdictClosed, "|"))
+		return exitUsage
+	}
+	if !gapIn(gapIdeaVerdictClosed, verdict) {
+		inv.setErr("usage", "bad_verdict", "verdict 不在闭集")
+		fmt.Fprintf(stderr, "%s: `--verdict %s` 不在闭集 —— 只认 %s\n", progName, verdict, gapClosedText(gapIdeaVerdictClosed))
+		return exitUsage
+	}
+	ev := ""
+	why := strings.TrimSpace(inv.flagVal("--why"))
+	retry := ""
+	switch verdict {
+	case "verified":
+		raw := inv.flagVal("--evidence")
+		if strings.TrimSpace(raw) == "" {
+			inv.setErr("usage", "missing_required", "verified 缺 --evidence")
+			fmt.Fprintf(stderr, "%s: `--verdict verified` 必须给证据：`--evidence 'E1|E2|E3:cmd:rc:reading'`（无证据不许判属实）\n", progName)
+			return exitUsage
+		}
+		norm, perr := gapEvidenceParse(raw)
+		if perr != nil {
+			inv.setErr("usage", "bad_evidence", perr.Error())
+			fmt.Fprintf(stderr, "%s: 证据不合格：%v ⇒ 池行一个字节不写\n", progName, perr)
+			return exitUsage
+		}
+		ev = norm
+	case "unsubstantiated":
+		if why == "" {
+			inv.setErr("usage", "missing_required", "unsubstantiated 缺 --why")
+			fmt.Fprintf(stderr, "%s: 判「不属实」必须写 `--why <为什么不成立>`\n", progName)
+			return exitUsage
+		}
+	case "undetermined":
+		norm, perr := gapRetryAfterParse(inv.flagVal("--retry-after"))
+		if perr != nil {
+			inv.setErr("usage", "bad_retry_after", perr.Error())
+			fmt.Fprintf(stderr, "%s: %v ⇒ 池行一个字节不写\n", progName, perr)
+			return exitUsage
+		}
+		retry = norm
+	}
+	if !inv.dryRun && !inv.yes {
+		inv.setErr("usage", "yes_required", "缺 --yes")
+		fmt.Fprintf(stderr, "%s: 缺 `--yes`（本族写面口径）—— 池件一个字节不写\n", progName)
+		fmt.Fprintf(stderr, "  将做 : 池行 %s 写 verdict=%s\n", cid, verdict)
+		return exitUsage
+	}
+	pb, erc, ok := gapReadPoolOrDie(inv, stderr)
+	if !ok {
+		return erc
+	}
+	idx, crc := gapIdeaCandBy(inv, pb, stderr, "apply")
+	if crc != exitOK {
+		return crc
+	}
+	c0 := pb.Cands[idx]
+	// ★ K9（v0.7）：主张不许冒充证据 —— 证据第二格 `cmd` 与池行 `claimed_anchor` 逐字相同 ⇒ 拒。
+	//   理由：提交者自报的锚是「主张」，核证必须给**独立**证据（命令输出 / 沙箱复现）。
+	if verdict == "verified" && strings.TrimSpace(c0.ClaimedAnchor) != "" {
+		// 锚形如 `件:行`，本身就含 `:` ⇒ 不能用分段比较（分段必然切碎锚），改整串包含判定。
+		if strings.Contains(ev, strings.TrimSpace(c0.ClaimedAnchor)) {
+			inv.setErr("usage", "claim_as_evidence", "主张被当作证据")
+			fmt.Fprintf(stderr, "%s: 证据 `cmd` 与提交者自报的 `claimed_anchor`（%s）逐字相同 ⇒ **主张不许冒充证据**（拒收 · 池行零改动）\n", progName, c0.ClaimedAnchor)
+			fmt.Fprintf(stderr, "  请给独立证据：先跑一条命令，把**退出码与输出读数**填进三格\n")
+			return exitUsage
+		}
+	}
+	if inv.dryRun {
+		fmt.Fprintf(stdout, "[dry-run] 将把 %s 写为 verdict=%s（池件不动）\n", c0.CID, verdict)
+		return exitOK
+	}
+	now := gapNow()
+	written := ""
+	_, werr := gapPoolApply(func(fresh gapPool) (mainL, archL, newL []string, err error) {
+		i := gapPoolIndexOf(fresh, c0.CID)
+		if i < 0 {
+			return nil, nil, nil, fmt.Errorf("锁内现读池子里找不到 %s（并发改动）", c0.CID)
+		}
+		lineNo := i
+		if len(fresh.No) == len(fresh.Cands) && fresh.No[i] > 0 {
+			lineNo = fresh.No[i] - 1
+		}
+		if lineNo < 0 || lineNo >= len(fresh.Lines) {
+			return nil, nil, nil, fmt.Errorf("行号越界（cid=%s lineNo=%d lines=%d）", c0.CID, lineNo, len(fresh.Lines))
+		}
+		c := fresh.Cands[i]
+		c.Verdict = verdict
+		c.Evidence = ev
+		c.RetryAfter = retry
+		c.VerifiedAt = now
+		if verdict == "unsubstantiated" {
+			c.Why = why
+		}
+		b, merr := json.Marshal(c)
+		if merr != nil {
+			return nil, nil, nil, merr
+		}
+		out := append([]string{}, fresh.Lines...)
+		out[lineNo] = string(b)
+		written = c.CID
+		return out, nil, nil, nil
+	})
+	if werr != nil {
+		inv.setErr("blocked", "pool_unwritable", werr.Error())
+		fmt.Fprintf(stderr, "%s: 池件写不进（退码 8）：%v\n", progName, werr)
+		return exitBlocked
+	}
+	if inv.jsonGiven {
+		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, map[string]string{
+			"cid": written, "verdict": verdict, "evidence": ev, "retry_after": retry,
+			"status": c0.Status, "pool_total": strconv.Itoa(len(pb.Cands)),
+		})
+	}
+	fmt.Fprintf(stdout, "已核写 %s：verdict=%s\n", written, verdict)
+	if ev != "" {
+		fmt.Fprintf(stdout, "  证据 : %s\n", ev)
+	}
+	if retry != "" {
+		fmt.Fprintf(stdout, "  续期 : %s（到期由 `idea sweep` 重排）\n", retry)
+	}
+	return exitOK
+}
+
+// gapIdeaAuditForce —— `dispatch --force` 越闸留痕（自建件 · 不碰既有 edit_audit.jsonl）。
+// 一行一 JSON：`{when,cid,kind,by,slice,reason}`。
+func gapIdeaAuditForce(cid, slice string) error {
+	p := filepath.Join(stateDirOf(), "idea_audit.jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	rec := map[string]string{
+		"when":   gapNow(),
+		"cid":    cid,
+		"kind":   "force_unverified",
+		"by":     "human",
+		"slice":  slice,
+		"reason": "--force 越证据闸（人签）",
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write(append(b, '\n'))
+	return err
+}
+
 // gapIdeaPromoteFields —— `gap idea promote` 的 `--json` 可取字段（正式账那一格的 `id` = `gap_id`）。
 var gapIdeaPromoteFields = []string{"cid", "source", "status", "gap_id", "fp", "ledger_lines", "pool_total"}
 
@@ -7843,6 +8082,24 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 	if denom > 0 {
 		rate = fmt.Sprintf("%.4f", float64(consumed)/float64(denom))
 	}
+	// ★ 2026-11-24（v0.6 §2 补件1）：**核证率**——只增不改，旧「转换率」口径一字不动。
+	//   分母 = 已核过（verified+unsubstantiated+undetermined），不含从未核过的行。
+	vr, ur, ir := 0, 0, 0
+	for _, c := range pb.Cands {
+		switch c.Verdict {
+		case "verified":
+			vr++
+		case "unsubstantiated":
+			ur++
+		case "undetermined":
+			ir++
+		}
+	}
+	vden := vr + ur + ir
+	vrate := "n/a（分母 0）"
+	if vden > 0 {
+		vrate = fmt.Sprintf("%.4f", float64(vr)/float64(vden))
+	}
 	total := len(pb.Cands)
 	inv.changed = boolPtr(false)
 	inv.metaAddJSON("total", strconv.Itoa(total))
@@ -7851,6 +8108,9 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 	inv.metaAddStr("conversion", rate)
 	inv.metaAddStr("conversion_denominator", "consumed/(consumed+expired+pending) · consumed=promoted+dispatched+done+merged")
 	inv.metaAddJSON("conversion_numer_denom", fmt.Sprintf(`{"consumed":%d,"denominator":%d}`, consumed, denom))
+	inv.metaAddStr("verify_rate", vrate)
+	inv.metaAddStr("verify_denominator", "verified/(verified+unsubstantiated+undetermined)")
+	inv.metaAddJSON("verify_numer_denom", fmt.Sprintf(`{"verified":%d,"denominator":%d}`, vr, vden))
 	rows := []map[string]string{}
 	for _, s := range gapIdeaStatusClosed {
 		rows = append(rows, map[string]string{"scope": "status", "key": s, "count": strconv.Itoa(st[s]), "share": gapIdeaShareText(st[s], total)})
@@ -7861,6 +8121,10 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 	rows = append(rows, map[string]string{
 		"scope": "conversion", "key": "consumed/(consumed+expired+pending)",
 		"count": strconv.Itoa(consumed), "share": rate,
+	})
+	rows = append(rows, map[string]string{
+		"scope": "verify", "key": "verified/(verified+unsubstantiated+undetermined)",
+		"count": strconv.Itoa(vr), "share": vrate,
 	})
 	if inv.jsonGiven {
 		return selectJSONList(stdout, stderr, inv, inv.path, inv.fields, rows)
@@ -7884,6 +8148,10 @@ func cmdGapIdeaStats(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  分母     : consumed / (consumed + expired + pending) = %d / (%d + %d + %d) = %d\n", consumed, consumed, exp, pend, denom)
 	fmt.Fprintf(stdout, "  已消费构成: promoted=%d · dispatched=%d · done=%d · merged=%d\n", prom, st["dispatched"], st["done"], st["merged"])
 	fmt.Fprintf(stdout, "  （`merged` 不计入分母：片没有它的产出者 · 面照样列出来）\n")
+	// ★ 2026-11-24（v0.6 §2 补件1）：核证率 —— 与上面「转换率」并列、只增不改。
+	fmt.Fprintf(stdout, "  核证分布 : verified=%d · unsubstantiated=%d · undetermined=%d（未核=%d）\n", vr, ur, ir, total-vden)
+	fmt.Fprintf(stdout, "  核证率   : %s\n", vrate)
+	fmt.Fprintf(stdout, "  核证分母 : verified / (verified + unsubstantiated + undetermined) = %d / %d\n", vr, vden)
 	// ★ 死池预警（参与者建议3）：池里攒着而 nobody消费时，光看转换率不够醒目 ⇒ 直接报警。
 	if pend > 0 && consumed == 0 {
 		fmt.Fprintf(stdout, "死池预警 : pending=%d 而已消费=0 ⇒ 这个池子**只进不出**（记了没人派）\n", pend)

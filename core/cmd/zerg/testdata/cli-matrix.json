@@ -16127,6 +16127,46 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "任务 id 必填 ⇒ 缺即退 2 · 不建目录"
+    },
+    {
+      "id": "gap/idea/apply#缺--verdict",
+      "command": "gap idea apply",
+      "argv": [
+        "gap",
+        "idea",
+        "apply",
+        "cand-example"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "核证结论必填 · **执行前判**：缺 --verdict ⇒ 退 2、池件一个字节不读不写（校验先于 gapReadPoolOrDie）"
+    },
+    {
+      "id": "gap/idea/apply#verified缺证据",
+      "command": "gap idea apply",
+      "argv": [
+        "gap",
+        "idea",
+        "apply",
+        "cand-example",
+        "--verdict",
+        "verified"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`verified` 必带证据三格（无证据不许判属实）· **执行前判**：缺 --evidence ⇒ 退 2、池件零改动"
+    },
+    {
+      "id": "gap/idea/triage#缺--yes",
+      "command": "gap idea triage",
+      "argv": [
+        "gap",
+        "idea",
+        "triage"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "本面写盘（片文件）⇒ 缺 --yes 且非 --dry-run **执行前判** 退 2；池件一个字节不写"
     }
   ],
   "tiers": {

@@ -81,7 +81,7 @@ func cmdtable_task() []*command {
 			endpoint: "POST /api/tasks/{id}/cancel?reason=<闭集 5 值 必填>&note=<一句 可选>",
 			run:      cmdTaskCancel,
 		},
-		// ---- 缺口 CAND-20261120-54：`task review`（人工裁定的唯一出口 · manual_review 是死状态）----
+		// ---- 缺口 建议池：`task review`（人工裁定的唯一出口 · manual_review 是死状态）----
 		{
 			path:     []string{"task", "review"},
 			kind:     "TaskReview",
@@ -90,7 +90,7 @@ func cmdtable_task() []*command {
 			arity:    "any",
 			args:     []string{"任务 id"},
 			fields:   []string{"id", "outcome"},
-			danger:   &dangerSpec{dangerD2, "任务 id", "accept ⇒ 置 done（证据 kind=manual 人签）；reject ⇒ 置 cancelled（closed_reason=obsolete）", "缺口 CAND-20261120-54 · manual_review 是死状态（done/cancel/retry 全拒）", true, dangerScopeRemote},
+			danger:   &dangerSpec{dangerD2, "任务 id", "accept ⇒ 置 done（证据 kind=manual 人签）；reject ⇒ 置 cancelled（closed_reason=obsolete）", "缺口 建议池 · manual_review 是死状态（done/cancel/retry 全拒）", true, dangerScopeRemote},
 			opened:   true,
 			endpoint: "POST /api/tasks/{id}/review?decision=<accept|reject>&note=<一句 可选>",
 			run:      cmdTaskReviewGuarded,

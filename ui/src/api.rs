@@ -999,6 +999,23 @@ pub fn fetch_gap_pool_async(pool: &str) -> SharedResult<Value> {
     out
 }
 
+/// 分页拉取缺口池（只读面）：offset/limit 由 UI 传（后端缺省 limit=200、上限 1000）
+pub fn fetch_gap_pool_async_at(pool: &str, offset: usize, limit: usize) -> SharedResult<Value> {
+    let out: SharedResult<Value> = Arc::new(Mutex::new(None));
+    let out2 = out.clone();
+    let path = format!(
+        "/api/gap-pools/{}/?offset={}&limit={}",
+        urlencode_path(pool),
+        offset,
+        limit
+    );
+    runtime().spawn(async move {
+        let result = sync_get_public(&path).await;
+        *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+    });
+    out
+}
+
 /// 异步拉取资源库（模型）
 // 未接线（计划：资源库（模型/工具）——本函数是给 UI 用的 `SharedResult` 槽版本，接上即可与对话模块同一套轮询）；
 // 如需即接线，见同族已连线点 app.rs 现有 `fetch_resources_blocking(rt).await` 的三个调用点（资源库轮询 + 应用栅格）。

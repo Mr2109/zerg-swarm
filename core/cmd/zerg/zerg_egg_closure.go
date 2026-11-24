@@ -458,6 +458,102 @@ func zegClosureHasAnyName(present map[string]string, names []string) bool {
 	return false
 }
 
+// ---- egg layout 自检：engine/<基名>/ 内必须齐备 bin 与 lib --------------------------------------
+
+// zegEngineLayoutGate —— pack 侧的 egg layout 自检（卵沙箱第 3 步）：
+// `--engine-dir <目录>` 整树收成蛋内 `engine/<基名>/…`，而孵化器硬要求
+// `engine/<基名>/` 下**齐备 `bin` 与 `lib` 两个目录**（`lib` 映射到 `/lib64` 供 PT_INTERP 用；
+// `bin` 是 loader / 包装入口）；`rocblas` 更好但不强制。
+//
+// ★ 为什么必须在打包侧提前具名拒：按直觉传 `--engine-dir .../bin --libs-dir .../lib` 打出的蛋，
+// 展开 88G、到装载阶段才被拒（「蛋内 loader 目录 …/engine/lib 读不到 ⇒ 拒孵」），白走 6 分钟。
+// 本检在**写第一个字节之前**（闭包自检同位置）就按目录基名核对落点：缺 `bin` 报 `缺 bin`、
+// 缺 `lib` 报 `缺 lib`，并告诉用户怎么传参；退用法错（exitUsage=2），**不写任何蛋件**
+// （`--dry-run` 同样报——这是参数语义错，不是运行时错）。`rocblas` 缺不报。
+//
+// 入参 = 已经收进蛋的段（含 `--engine-dir` 整棵树落的 `engine/<基名>/…` 段）；
+// 判定 = 每个 `engine/<基名>/` 必须同时含 `bin` 与 `lib` 两个目录。
+func zegEngineLayoutGate(entries []*zegEntry) error {
+	type dirSet struct {
+		hasBin  bool
+		hasLib  bool
+		hasRb   bool
+		missing []string // 按落点排序的缺项，报话用
+	}
+	sets := make(map[string]*dirSet)
+	for _, e := range entries {
+		p := e.Path
+		const root = "engine/"
+		if !strings.HasPrefix(p, root) {
+			continue
+		}
+		rest := strings.TrimPrefix(p, root) // 形如 `<基名>/…`
+		// 取 `<基名>` 这一段（不含更深层）—— 落在 `engine/<基名>/bin/…` 才认作 bin。
+		slash := strings.IndexByte(rest, '/')
+		if slash < 0 {
+			continue // 顶层文件，不是 engine/<基名>/ 落点
+		}
+		base := rest[:slash]
+		tail := rest[slash+1:]
+		ds := sets[base]
+		if ds == nil {
+			ds = &dirSet{}
+			sets[base] = ds
+		}
+		switch tail {
+		case "bin", "lib", "rocblas":
+			switch tail {
+			case "bin":
+				ds.hasBin = true
+			case "lib":
+				ds.hasLib = true
+			case "rocblas":
+				ds.hasRb = true
+			}
+			continue
+		}
+		// 更深层路径：只有当 `tail` 的第一段恰是 bin/lib/rocblas 时才归到该目录。
+		second := tail
+		if i := strings.IndexByte(tail, '/'); i >= 0 {
+			second = tail[:i]
+		}
+		switch second {
+		case "bin":
+			ds.hasBin = true
+		case "lib":
+			ds.hasLib = true
+		case "rocblas":
+			ds.hasRb = true
+		}
+	}
+
+	if len(sets) == 0 {
+		return nil // 没给 engine-dir（或给的目录没落进 engine/）⇒ 不要求本检（行为与旧档一致）
+	}
+
+	var missing []string
+	for _, ds := range sets {
+		if !ds.hasBin {
+			missing = append(missing, "bin")
+		}
+		if !ds.hasLib {
+			missing = append(missing, "lib")
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	// 排序让报话稳定。
+	sort.Strings(missing)
+
+	var why strings.Builder
+	why.WriteString("engine/ 下缺 " + strings.Join(missing, " 与 ") + " —— 孵化器要求 engine/<基名>/ 齐备 bin 与 lib：")
+	why.WriteString("`lib` 映射到 /lib64 供 PT_INTERP 用，`bin` 是 loader / 包装入口；")
+	why.WriteString("缺 ⇒ 真蛋到装载阶段才被拒（「蛋内 loader 目录 …/engine/lib 读不到 ⇒ 拒孵」），白走 6 分钟。")
+	why.WriteString("请用 --engine-dir <含 bin/ 与 lib/ 的父目录>（把 bin 与 lib 放进同一棵树），或用 --libs-dir 单独指定 lib 目录。")
+	return fmt.Errorf("%s", why.String())
+}
+
 // zegClosureGate —— pack 侧的唯一调用点：审计 ⇒ 缺件即返回具名错误（✗ 不写半截蛋）。
 func zegClosureGate(entries []*zegEntry) (*zegClosureReport, error) {
 	rep, err := zegClosureAudit(entries)

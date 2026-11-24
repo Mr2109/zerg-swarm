@@ -196,6 +196,16 @@ func TestGapIdeaDispatch(t *testing.T) {
 	}
 	cid := t59Pool(t, state)[0]["cid"].(string)
 
+	// ★ 2026-11-24（三阶证据闸）：**未核证**（无 verdict）⇒ 2，且池行不动。
+	if rc, _, e := t59Run(t, "gap", "idea", "dispatch", cid, "--slice-id", "建议闭环", "--yes"); rc != 2 {
+		t.Fatalf("未核证 dispatch rc=%d（want 2）· %s", rc, e)
+	}
+	// 核证为 verified（带证据三格）后才有资格派活。
+	if rc, _, e := t59Run(t, "gap", "idea", "apply", cid, "--verdict", "verified",
+		"--evidence", "E2:echo t59:0:判据用的人造证据读数", "--yes"); rc != 0 {
+		t.Fatalf("前置 apply rc=%d · %s", rc, e)
+	}
+
 	// 缺 --yes ⇒ 2 且池行不动。
 	if rc, _, _ := t59Run(t, "gap", "idea", "dispatch", cid, "--slice-id", "建议闭环"); rc != 2 {
 		t.Fatalf("缺 --yes rc=%d（want 2）", rc)
@@ -243,6 +253,11 @@ func TestGapIdeaSync(t *testing.T) {
 		t.Fatalf("前置 add rc=%d · %s", rc, e)
 	}
 	cid := t59Pool(t, state)[0]["cid"].(string)
+	// ★ 2026-11-24（三阶证据闸）：派活前必须先核证为 verified。
+	if rc, _, e := t59Run(t, "gap", "idea", "apply", cid, "--verdict", "verified",
+		"--evidence", "E2:echo t59:0:判据用的人造证据读数", "--yes"); rc != 0 {
+		t.Fatalf("前置 apply rc=%d · %s", rc, e)
+	}
 	if rc, _, e := t59Run(t, "gap", "idea", "dispatch", cid, "--slice-id", "建议闭环", "--yes"); rc != 0 {
 		t.Fatalf("前置 dispatch rc=%d · %s", rc, e)
 	}
@@ -295,6 +310,11 @@ func TestGapIdeaSync(t *testing.T) {
 	}
 	if cid2 == "" {
 		t.Fatalf("没找到第二行")
+	}
+	// ★ 三阶证据闸：第二行同样要先核证才能派。
+	if rc, _, e := t59Run(t, "gap", "idea", "apply", cid2, "--verdict", "verified",
+		"--evidence", "E2:echo t59:0:判据用的人造证据读数", "--yes"); rc != 0 {
+		t.Fatalf("第二行 apply rc=%d · %s", rc, e)
 	}
 	if rc, _, e := t59Run(t, "gap", "idea", "dispatch", cid2, "--slice-id", "建议闭环", "--yes"); rc != 0 {
 		t.Fatalf("第二行 dispatch rc=%d · %s", rc, e)

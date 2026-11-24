@@ -1797,6 +1797,9 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.kvSet("--index", "true")
 		case a == "--all":
 			inv.all = true
+		case a == "--baseline":
+			// ★ 2026-11-24（GAP-20261122-02）：`egg verify --baseline` = 底四件（可加载/有契约/可卸载）。
+			inv.kvSet("--baseline", "true")
 		case a == "--overdue":
 			// ★ 2026-11-23（待签账 CLI）：`ledger list --overdue` 只列逾期项（布尔，写进 kv 让派发层看得见）。
 			inv.kvSet("--overdue", "true")
@@ -2724,6 +2727,9 @@ func valueFlagName(a string) string {
 		// ★ T59（2026-11-06 · 建议闭环）：`gap idea add` 的三枚新名字 —— `--want`（要什么）/
 		//   `--why`（为什么）/ `--anchor`（锚 `<件:行>`，进 fp）。名字表是唯一真源 ⇒ 不登记即不可用。
 		"--want", "--why", "--anchor",
+		// ★ 2026-11-24（意见→任务 · 三阶核证）：`--verdict`（结论闭集三值）/ `--retry-after`
+		//   （`undetermined` 续期日）。`--evidence` 早已在本表 ⇒ 只续两枚新名字；不登记即「未知旗标 2」。
+		"--verdict", "--retry-after",
 		// ★ T65（2026-11-06）：`gap idea add` 的 `--ttl-days <N>`（缺省 7 保旧行为；设计稿 §5 建议行用 30）。
 		"--ttl-days",
 		"--want-argv", "--prio", "--repro-cmd", "--verify-cmd", "--text", "--retract",

@@ -2283,7 +2283,7 @@ func (s *MasterScheduler) RequeueTask(taskID string) error {
 // 返回: outcome ∈ 三值闭集（CancelOutcomeCancelled / AlreadyCancelled / AlreadyTerminal——§11.2）；
 // 真失败返 error 且 outcome 为空（找不到 / running / waiting_retry / 理由不在闭集 / 落盘失败）。
 // ★ 退码只答「命令能否执行」: 三种成功结局**都返 nil**，状态差异走 outcome 返回值（§11.2 铁律）。
-// ReviewTask —— 人工裁定的**唯一出口**（缺口 CAND-20261120-54）。
+// ReviewTask —— 人工裁定的**唯一出口**（缺口 建议池）。
 //
 // 病根：manual_review 是死状态 —— done 拒（前态白名单只要 queued/paused/waiting_retry）、
 // cancel 拒（status manual_review cannot be cancelled）、retry 拒（not re-runnable）

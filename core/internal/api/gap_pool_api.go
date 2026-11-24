@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"encoding/json"
 	"net/http"
 	"os"
 	"strconv"
@@ -41,43 +42,101 @@ var gapPools = []gapPool{
 //	total    — 该池全部条数（行数）
 //	missing  — 池件不存在（total 必为 0）
 //	path     — 池件绝对路径（不存在也给，便于定位
-//	lines    — 最近 20 行逐行原文（未 truncate；缺省只回 20，?limit=0 则全量）
+//	offset   — 本次返回的起始偏移（缺省 0）
+//	limit    — 本次返回的条数上限（缺省 200，硬顶 1000）
+//	lines    — 分页窗口 [offset, offset+limit) 内逐条固定字段记录（缺省只回 20）
 type gapPoolResponse struct {
-	Pool    string   `json:"pool"`
-	Total   int      `json:"total"`
-	Missing bool     `json:"missing"`
-	Path    string   `json:"path"`
-	Lines   []string `json:"lines"`
+	Pool    string          `json:"pool"`
+	Total   int             `json:"total"`
+	Missing bool            `json:"missing"`
+	Path    string          `json:"path"`
+	Offset  int             `json:"offset"`
+	Limit   int             `json:"limit"`
+	Lines   []gapPoolRecord `json:"lines"`
 }
 
-// readPoolTail 读池件尾部 N 行（N<=0 = 全量）。
-// 返回：全部行数、最近 min(N,total) 行、文件是否存在的标记。
-func readPoolTail(absPath string, n int) (total int, tail []string, missing bool) {
+// gapPoolRecord 单条固定字段（前端不再靠 or_else 猜 want/symptom/created_at/found_at）。
+// body 取 raw/symptom/issue/text 任一，when 取 created_at/found_at/when 任一。
+type gapPoolRecord struct {
+	CID    string `json:"cid"`
+	Status string `json:"status"`
+	Body   string `json:"body"`
+	When   string `json:"when"`
+}
+
+// jsonFieldStr 取 JSON 值里的一枚字段为字符串：字符串值原样返回，非字符串值退回原字节 trimmed。
+func jsonFieldStr(v json.RawMessage) string {
+	var s string
+	if err := json.Unmarshal(v, &s); err == nil {
+		return s
+	}
+	return strings.TrimSpace(string(v))
+}
+
+// parseGapRecord 把池件一行 JSON 解析成统一四键（cid/status/body/when）。
+// 字段名随池子漂移：body 优先 raw/symptom/issue/text，when 优先 created_at/found_at/when。
+func parseGapRecord(raw []byte) gapPoolRecord {
+	var obj map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &obj)
+	var g gapPoolRecord
+	if v, ok := obj["cid"]; ok {
+		g.CID = jsonFieldStr(v)
+	}
+	if v, ok := obj["status"]; ok {
+		g.Status = jsonFieldStr(v)
+	}
+	for _, k := range []string{"raw", "symptom", "issue", "text"} {
+		if v, ok := obj[k]; ok {
+			g.Body = jsonFieldStr(v)
+			break
+		}
+	}
+	for _, k := range []string{"created_at", "found_at", "when"} {
+		if v, ok := obj[k]; ok {
+			g.When = jsonFieldStr(v)
+			break
+		}
+	}
+	return g
+}
+
+// readPoolTail 读池件：全部行数 + 分页窗口 [offset, offset+limit) 内的固定字段记录 + 文件是否存在标记。
+// offset 越界（≥ total）⇒ 返回空记录（total 仍如实），不报 missing/500。
+// 空行不计入 total。
+func readPoolTail(absPath string, offset, limit int) (total int, recs []gapPoolRecord, missing bool) {
 	f, err := os.Open(absPath)
 	if err != nil {
-		return 0, []string{}, true
+		return 0, []gapPoolRecord{}, true
 	}
 	defer f.Close()
 
-	var all []string
+	var all []gapPoolRecord
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
-		all = append(all, line)
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		all = append(all, parseGapRecord([]byte(line)))
 	}
 	if err := scanner.Err(); err != nil {
 		// 读到一半出错：仍把已读的算进去（partial read），不算 missing。
 		missing = false
 	}
 	total = len(all)
-	tail = []string{}
-	if n <= 0 || n >= total {
-		tail = append(tail, all...)
-		return total, tail, false
+	if offset >= total {
+		return total, []gapPoolRecord{}, false
 	}
-	tail = append(tail, all[total-n:]...)
-	return total, tail, false
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	recs = all[offset:end]
+	if recs == nil {
+		recs = []gapPoolRecord{}
+	}
+	return total, recs, false
 }
 
 // GapPoolHandler 导出包装：main.go 的路由注册要用导出名。
@@ -106,7 +165,7 @@ func (h *Handlers) gapPoolHandler(w http.ResponseWriter, r *http.Request) {
 		var summaries []poolSummary
 		for _, p := range gapPools {
 			abs := statepath.File(p.file)
-			total, _, missing := readPoolTail(abs, 0)
+			total, _, missing := readPoolTail(abs, 0, 0)
 			summaries = append(summaries, poolSummary{Pool: p.name, Total: total, Missing: missing})
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -128,19 +187,33 @@ func (h *Handlers) gapPoolHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	abs := statepath.File(target.file)
-	n := 20
+	// ★ 2026-11-24（任务「UI 意见池显示不全」）：原写死 n=20 ⇒ UI 只看到几十条。
+	//   改分页：offset/limit（limit 缺省 200、上限 1000），回执带 offset/limit/total 三格；
+	//   每条为固定四字段（cid/status/body/when），前端不再靠 or_else 猜字段。
+	limit := 200
 	if v := r.URL.Query().Get("limit"); v != "" {
-		if parsed, err := strconv.Atoi(v); err == nil {
-			n = parsed
+		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
+			limit = parsed
 		}
 	}
-	total, lines, missing := readPoolTail(abs, n)
+	if limit > 1000 {
+		limit = 1000
+	}
+	offset := 0
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
+			offset = parsed
+		}
+	}
+	total, recs, missing := readPoolTail(abs, offset, limit)
 	resp := gapPoolResponse{
 		Pool:    target.name,
 		Total:   total,
 		Missing: missing,
 		Path:    abs,
-		Lines:   lines,
+		Offset:  offset,
+		Limit:   limit,
+		Lines:   recs,
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

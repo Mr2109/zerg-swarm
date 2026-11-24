@@ -1607,6 +1607,12 @@ func zegPackV2Tree(src, egg string, align int, now string, engineDirs, libDirs [
 			entries = append(entries, ee...)
 		}
 	}
+	// ★ egg layout 自检（本单核心）：engine/<基名>/ 内必须齐备 bin 与 lib ——
+	// 孵化器硬要求 engine/lib（映射到 /lib64 供 PT_INTERP）与 engine/bin（loader 入口）。
+	// 缺哪个报哪个 + 告诉用户怎么传参；退用法错（2），不写任何蛋件（--dry-run 同样报，这是参数语义错）。
+	if err := zegEngineLayoutGate(entries); err != nil {
+		return nil, nil, err
+	}
 	// ★ 库目录（卵沙箱第 6 步）：段路径 `libs/<基名>/…` ⇒ backend 从蛋孵化时整棵落到空间 /libs。
 	// 与引擎目录**同一套规则**（只收目录 / 撞名即拒 / mode 安装语义归一 / 闭包缺件即失败）。
 	if len(libDirs) > 0 {
@@ -1631,6 +1637,12 @@ func zegPackV2Tree(src, egg string, align int, now string, engineDirs, libDirs [
 	// ★ 闭包自检（本单核心）：缺件 ⇒ 具名拒，且**在落盘之前**（✗ 不产半截蛋）。
 	if _, gerr := zegClosureGate(entries); gerr != nil {
 		return nil, nil, gerr
+	}
+	// ★ egg layout 自检（本单核心）：engine/<基名>/ 内必须齐备 bin 与 lib ——
+	// 孵化器硬要求 engine/lib（映射到 /lib64 供 PT_INTERP）与 engine/bin（loader 入口）。
+	// 缺哪个报哪个 + 告诉用户怎么传参；退用法错（2），不写任何蛋件（--dry-run 同样报，这是参数语义错）。
+	if err := zegEngineLayoutGate(entries); err != nil {
+		return nil, nil, err
 	}
 	entries = zegV2OrderEngineLast(entries)
 	var uuid [16]byte

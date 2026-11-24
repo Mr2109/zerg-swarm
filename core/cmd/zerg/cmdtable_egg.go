@@ -222,7 +222,7 @@ func cmdtable_egg() []*command {
 			path:    []string{"egg", "verify"},
 			kind:    "EggVerify",
 			summary: "校验一枚卵包（模型包）：分段并行算 sha256 并复用按内容寻址的缓存（判定逻辑在 `zerg_egg_verify.go`，命令层不另写一套）",
-			usage:   "zerg egg verify <卵包.egg> [--json <字段>]",
+			usage:   "zerg egg verify <卵包.egg> [--baseline] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"卵包 .egg 件"},
 			fields:  []string{"action", "path", "size_bytes", "segments", "data_bytes", "align", "cache_hit", "problem_count", "problems", "verdict"},

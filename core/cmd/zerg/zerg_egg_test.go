@@ -801,19 +801,26 @@ func TestZergEggEngineClosureSysroot(t *testing.T) {
 	// 源目录：权重/配方（无动态件）—— 打蛋的「正常内容」。
 	write(filepath.Join(src, "recipe.json"), []byte("{\"n_gpu_layers\": 99}\n"), 0o644)
 	write(filepath.Join(src, "weights.gguf"), []byte("GGUF-fake\n"), 0o644)
+	// ★ 2026-11-24：engine 布局口径 = `engine/<基名>/{bin,lib}`（缺任一即拒）⇒ 夹具按新布局铺。
+	engBin, engLib := filepath.Join(eng, "bin"), filepath.Join(eng, "lib")
+	for _, d := range []string{engBin, engLib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// 引擎目录：exe NEEDED 里含 soname `libggml.so.0`（真件只有 libggml.so.0.1 ＋ 一条相对链）
-	write(filepath.Join(eng, "llama-server"), zegSynthELF([]string{
+	write(filepath.Join(engBin, "llama-server"), zegSynthELF([]string{
 		"libggml.so.0", "libstdc++.so.6", zegClosureLibc, zegClosureLibm,
 	}), 0o775) // ★ 构建树的 0775：负控②
-	write(filepath.Join(eng, "libggml.so.0.1"), zegSynthELF([]string{zegClosureLibc}), 0o775)
-	if err := os.Symlink("libggml.so.0.1", filepath.Join(eng, "libggml.so.0")); err != nil {
+	write(filepath.Join(engLib, "libggml.so.0.1"), zegSynthELF([]string{zegClosureLibc}), 0o775)
+	if err := os.Symlink("libggml.so.0.1", filepath.Join(engLib, "libggml.so.0")); err != nil {
 		t.Fatal(err)
 	}
-	write(filepath.Join(eng, "libstdc++.so.6"), []byte("synth-stdcxx"), 0o755)
+	write(filepath.Join(engLib, "libstdc++.so.6"), []byte("synth-stdcxx"), 0o755)
 	// 恒必带三件（真闭包里它们来自 /lib/x86_64-linux-gnu，这里由构建脚本显式交进来）
-	write(filepath.Join(eng, zegClosureLibc), []byte("synth-libc"), 0o755)
-	write(filepath.Join(eng, zegClosureLibm), []byte("synth-libm"), 0o755)
-	write(filepath.Join(eng, "ld-linux-x86-64.so.2"), []byte("synth-loader"), 0o755)
+	write(filepath.Join(engLib, zegClosureLibc), []byte("synth-libc"), 0o755)
+	write(filepath.Join(engLib, zegClosureLibm), []byte("synth-libm"), 0o755)
+	write(filepath.Join(engLib, "ld-linux-x86-64.so.2"), []byte("synth-loader"), 0o755)
 
 	run := func(argv ...string) (int, string, string) {
 		var so, se strings.Builder
@@ -836,7 +843,7 @@ func TestZergEggEngineClosureSysroot(t *testing.T) {
 	if rc != exitOK {
 		t.Fatalf("态① info rc=%d out=%q err=%q", rc, out, errS)
 	}
-	for _, frag := range []string{"engine/bin/libggml.so.0 ", "engine/bin/ld-linux-x86-64.so.2", "seg=引擎段"} {
+	for _, frag := range []string{"lib/libggml.so.0 ", "lib/ld-linux-x86-64.so.2", "seg=引擎段"} {
 		if !strings.Contains(out, frag) {
 			t.Fatalf("态① info 缺 %q（.so 段没落进引擎段？）：%q", frag, out)
 		}
@@ -856,7 +863,7 @@ func TestZergEggEngineClosureSysroot(t *testing.T) {
 		if !zegModeSafeSet[e.Mode] {
 			t.Fatalf("负控② 蛋内段 %q 的 mode=%#o 不在安全子集（归一没生效 / 子集被放宽）", e.Path, e.Mode)
 		}
-		if e.Path == "engine/bin/libggml.so.0.1" || e.Path == "engine/bin/llama-server" {
+		if strings.HasSuffix(e.Path, "lib/libggml.so.0.1") || strings.HasSuffix(e.Path, "bin/llama-server") {
 			seen775++
 			if e.Mode != 0o755 {
 				t.Fatalf("负控② 来源 0775 的可执行段 %q 归一成 %#o（要 0755）", e.Path, e.Mode)
@@ -869,7 +876,7 @@ func TestZergEggEngineClosureSysroot(t *testing.T) {
 
 	// ---- 态② 抽掉被 NEEDED 的 libggml.so.0（链）⇒ 名点名拒 ----
 	bad := filepath.Join(dir, "bad.egg")
-	if err := os.Remove(filepath.Join(eng, "libggml.so.0")); err != nil {
+	if err := os.Remove(filepath.Join(engLib, "libggml.so.0")); err != nil {
 		t.Fatal(err)
 	}
 	rc, out, errS = run("pack", src, bad, "--engine-dir", eng)
@@ -888,7 +895,7 @@ func TestZergEggEngineClosureSysroot(t *testing.T) {
 	}
 
 	// ---- 态③ 抽掉 loader ⇒ 点名 ld-linux* ----
-	if err := os.Remove(filepath.Join(eng, "ld-linux-x86-64.so.2")); err != nil {
+	if err := os.Remove(filepath.Join(engLib, "ld-linux-x86-64.so.2")); err != nil {
 		t.Fatal(err)
 	}
 	rc, _, errS = run("pack", src, filepath.Join(dir, "noloader.egg"), "--engine-dir", eng)
@@ -942,20 +949,29 @@ func TestZergEggEngineClosureGPU(t *testing.T) {
 	write(filepath.Join(src, "recipe.json"), []byte("{\"n_gpu_layers\": 99}\n"), 0o644)
 	write(filepath.Join(src, "weights.gguf"), []byte("GGUF-fake\n"), 0o644)
 
+	// ★ 2026-11-24：engine 布局口径 = `engine/<基名>/{bin,lib}`（缺任一即拒）⇒ 夹具按新布局铺。
+	gpuBin, gpuLib := filepath.Join(gpu, "bin"), filepath.Join(gpu, "lib")
+	cpuBin, cpuLib := filepath.Join(cpu, "bin"), filepath.Join(cpu, "lib")
+	for _, d := range []string{gpuBin, gpuLib, cpuBin, cpuLib} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// GPU 引擎：exe NEEDED 里有 HIP 运行时；HIP 自己 NEEDED 里**没有** COMGR（真件就是 dlopen 拿它）。
-	write(filepath.Join(gpu, "llama-server"), zegSynthELF([]string{
+	write(filepath.Join(gpuBin, "llama-server"), zegSynthELF([]string{
 		zegClosureHIPPrefix + ".7", zegClosureLibc, zegClosureLibm,
 	}), 0o755)
-	write(filepath.Join(gpu, zegClosureHIPPrefix+".7"), zegSynthELF([]string{zegClosureLibc}), 0o755)
-	write(filepath.Join(gpu, zegClosureLibc), []byte("synth-libc"), 0o755)
-	write(filepath.Join(gpu, zegClosureLibm), []byte("synth-libm"), 0o755)
-	write(filepath.Join(gpu, "ld-linux-x86-64.so.2"), []byte("synth-loader"), 0o755)
+	write(filepath.Join(gpuLib, zegClosureHIPPrefix+".7"), zegSynthELF([]string{zegClosureLibc}), 0o755)
+	write(filepath.Join(gpuLib, zegClosureLibc), []byte("synth-libc"), 0o755)
+	write(filepath.Join(gpuLib, zegClosureLibm), []byte("synth-libm"), 0o755)
+	write(filepath.Join(gpuLib, "ld-linux-x86-64.so.2"), []byte("synth-loader"), 0o755)
 
 	// 纯 CPU 引擎：同名 exe 但不碰 HIP（负控③）。
-	write(filepath.Join(cpu, "llama-server"), zegSynthELF([]string{zegClosureLibc, zegClosureLibm}), 0o755)
-	write(filepath.Join(cpu, zegClosureLibc), []byte("synth-libc"), 0o755)
-	write(filepath.Join(cpu, zegClosureLibm), []byte("synth-libm"), 0o755)
-	write(filepath.Join(cpu, "ld-linux-x86-64.so.2"), []byte("synth-loader"), 0o755)
+	write(filepath.Join(cpuBin, "llama-server"), zegSynthELF([]string{zegClosureLibc, zegClosureLibm}), 0o755)
+	write(filepath.Join(cpuLib, zegClosureLibc), []byte("synth-libc"), 0o755)
+	write(filepath.Join(cpuLib, zegClosureLibm), []byte("synth-libm"), 0o755)
+	write(filepath.Join(cpuLib, "ld-linux-x86-64.so.2"), []byte("synth-loader"), 0o755)
 
 	run := func(argv ...string) (int, string, string) {
 		var so, se strings.Builder
