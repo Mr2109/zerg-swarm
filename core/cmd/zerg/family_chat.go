@@ -840,7 +840,12 @@ func chatSendBatch(inv *invocation, stdout, stderr io.Writer, listPath string) i
 	return exitOK
 }
 
-func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
+func cmdChatSend(inv *invocation, stdout, stderr io.Writer) (rc int) {
+	// ★ 2026-11-25（GAP-20261125-09）：续跑**自己**退出时把结局写回登记件同一条。
+	//   父进程只负责登记 pid；结局必须由本进程在退出时写，否则「跑完/被杀」永远无人知道。
+	if inv.resume {
+		defer func() { _ = chatResumeMarkOutcome(os.Getpid(), rc) }()
+	}
 	if inv.jsonGiven && len(inv.fields) == 0 {
 		return requireFields(inv, stderr)
 	}
@@ -986,7 +991,16 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) int {
 			fmt.Fprint(stderr, resumeBanner(exitTimeout, sid))
 			c := exec.Command(os.Args[0], resumeArgsOnce(sid, "1800s")...)
 			c.Stdout, c.Stderr = stdout, stderr
-			c.Start() // ★ 只 Start 不 Wait：进程随时会被收走
+			if err := c.Start(); err != nil {
+				fmt.Fprintf(stderr, "【自动续跑】起不来：%v\n", err)
+			} else {
+				fmt.Fprintf(stderr, "【自动续跑】已起 pid=%d 会话 %s 超时 1800s —— 父进程不等它\n", c.Process.Pid, sid)
+				// ★ 登记（GAP-20261125-09）：把 pid / 会话 / 超时 / 父 pid 落进 chat-resumes/<pid>.json，
+				//   结局由续跑自己在退出时写回同一条。登记失败**不许**影响续跑本身。
+				if rerr := chatResumeRegister(c.Process.Pid, sid, 1800*time.Second, os.Getpid()); rerr != nil {
+					fmt.Fprintf(stderr, "【自动续跑】登记失败：%v（跑照跑，只是这一趟脱管）\n", rerr)
+				}
+			}
 		}
 		return lines
 	})

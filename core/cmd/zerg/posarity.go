@@ -187,6 +187,7 @@ var posArityDecl = map[string]int{
 	"task workspace": 1,
 	// —— repo ——
 	"repo objects": 1,
+	"repo log":     1,
 	// —— trace ——
 	"trace": 1,
 	// —— watch ——

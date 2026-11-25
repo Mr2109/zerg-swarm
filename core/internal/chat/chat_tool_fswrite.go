@@ -77,6 +77,16 @@ func ChatFsWriteToolDefs() []ChatToolDef {
 					"type":        "string",
 					"description": "可选：写前 sha256（hex）。与盘上现读不等 ⇒ 拒写（防并发覆盖别人的改动）",
 				},
+				// ★ 2026-11-25：缩水闸的确认位。整件覆盖会让行数降 50% 以上时，
+				//   第一次调用会被拒（回执里给原/新行数与降幅）；确要这样写 ⇒ 重发并置 true。
+				"confirm_shrink": map[string]any{
+					"type":        "boolean",
+					"description": "确认整件覆盖导致的**行数骤降**（>50%）。首调被拒后，确有意重写才置 true 重发；不置 = 命令无效（一个字节不写）",
+				},
+				"shrink_reason": map[string]any{
+					"type":        "string",
+					"description": "可选：配合 confirm_shrink 的一句话理由（落审计）",
+				},
 			},
 			Required: []string{"path", "content"},
 		},
@@ -242,6 +252,22 @@ func ChatFsWriteTool(name string, args map[string]any, workDir string) ChatToolR
 			}
 		}
 		return ChatToolResult{Error: text}
+	}
+	// ★ 2026-11-25（实测事故 · 3984 行 → 99 行）：整件覆盖的**缩水闸**。
+	//   病灶：模型把整件 content 写成"伪造 stub"（2881 字节）覆盖掉 3984 行真代码，
+	//   而当时**没有任何一道闸**看得见"行数量级崩了"。这里只加一件事：
+	//   目标件已存在且新内容行数 < 原行数的一半 ⇒ **不写**，把两个数字回给模型，让它确认一次。
+	if op.Kind == zwrite.OpWrite {
+		if oldN, newN, hit := chatFsShrinkCheck(plan.Abs, op.Content); hit {
+			if ok, _ := args["confirm_shrink"].(bool); !ok {
+				pct := 100 - (newN * 100 / oldN)
+				return ChatToolResult{Error: fmt.Sprintf(
+					"rc=2 拒写[shrink_guard]：整件覆盖会让 `%s` 从 **%d 行** 变成 **%d 行**（降 %d%%）。\n"+
+						"下一步（二选一）：① 确有意图整件重写 ⇒ 原样重发，并带 `confirm_shrink=true`、`shrink_reason=\"<一句话为什么>\"`；"+
+						"② 只是改几处 ⇒ 改用 `patch_file`（带 old 或 line=<行号>）。✗ 不要换别的工具绕开这道闸。",
+					op.Path, oldN, newN, pct)}
+			}
+		}
 	}
 	meta := chatFsWriteMeta(name)
 	if gerr := zwrite.Gate(plan, meta); gerr != nil {
@@ -595,4 +621,46 @@ func chatFsSHA16(h string) string {
 		return h
 	}
 	return h[:16]
+}
+
+// chatFsShrinkCheck —— 整件覆盖的缩水判定（2026-11-25 · 实测事故 3984→99）。
+//
+// 只在三条件同时成立时返回 hit：
+//
+//	· 目标件**已存在**（新建不拦）
+//	· 原文件 ≥ 10 行（小文件不拦，防误伤夹具/短件）
+//	· 新内容行数 * 2 < 原行数（即降幅 > 50%）
+//
+// 返回原/新行数，供判词把**具体数字**回给模型（要它自己确认一次）。
+func chatFsShrinkCheck(abs string, content []byte) (oldLines, newLines int, hit bool) {
+	old, err := os.ReadFile(abs)
+	if err != nil {
+		return 0, 0, false
+	}
+	oldLines = chatLineCount(old)
+	if oldLines < 10 {
+		return 0, 0, false
+	}
+	newLines = chatLineCount(content)
+	if newLines*2 < oldLines {
+		return oldLines, newLines, true
+	}
+	return 0, 0, false
+}
+
+// chatLineCount —— 行数（以 \n 计；末行无换行也算一行）。与 BuildPlan 的写盘口径一致即可。
+func chatLineCount(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+	n := 0
+	for _, c := range b {
+		if c == '\n' {
+			n++
+		}
+	}
+	if b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
 }

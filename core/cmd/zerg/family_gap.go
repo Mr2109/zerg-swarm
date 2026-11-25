@@ -3914,6 +3914,11 @@ func gapAddUsageConfirm(inv *invocation, stderr io.Writer, in gapAddInput, sympt
 		inv.setErr("usage", "verify_cmd_unresolved", why)
 		fmt.Fprintf(stderr, "%s: `--verify-cmd` 解析不到命令树：%s\n", progName, why)
 		fmt.Fprintf(stderr, "  v1.3 §七 规矩 2：判据必须能在命令树里解析到（解析面 = 命令树，门⑪ `T1` 保证它与矩阵 `command` 列同尺）\n")
+		// ★ 2026-11-25（实测：J 路三次尝试全被拒、最后 17 分钟空转）：能力 `--verify-absent` 早就有，
+		//   可这条回执**一个字都没提**它 ⇒ 执行者只能猜。回执必须把出路给到「照抄」级。
+		fmt.Fprintf(stderr, "  若这条缺口正是「`%s` **还不存在**」⇒ 加 `--verify-absent` 重发（判据方向反过来：现读必须解析不到才算合法入账）：\n", verifyCmd)
+		fmt.Fprintf(stderr, "    zerg gap add --symptom \"<原症状>\" --handmade \"<原手搓>\" --repro-cmd \"<原复现>\" --verify-cmd \"%s\" --verify-absent --impact %s --want-family %s --want-action %s --prio %s --yes\n",
+			verifyCmd, impact, wantFam, wantAct, prio)
 		return gapRecord{}, exitUsage
 	}
 	// ★ 缺口 `GAP-20261013-14`（本枚 · 现跑预检）：上面两道**静态**闸（样板值 / 解析面）都不真跑 ⇒
@@ -4209,6 +4214,23 @@ func gapJudgeOne(led gapLedger, idx int) gapVerdict {
 	r := led.Recs[idx]
 	v := gapVerdict{Idx: idx, ID: r.ID, Judge: r.VerifyCmd, Before: r.State, After: r.State}
 	rc, out, why := gapRunJudge(r.VerifyCmd)
+	// ★ 2026-11-25（缺口 `GAP-20261125-08` 自指实证）：`--verify-absent` 在**加账**时被认、
+	//   在**验账**时被无视 —— 这类账的判据按定义**不在命令树里**，老路径必然在第 4217 行早退成
+	//   「判据不可跑」⇒ 账能立、永远不能销。两处对不上是缺陷，不是设计代价。
+	//   修法：语义反转 —— 解析不到 = 还没人做（保持原状态）；解析得到 = 命令已存在 ⇒ 已解。
+	if r.VerifyAbsent {
+		if r.State == gapStWontDo {
+			v.After = gapStWontDo
+			return v
+		}
+		if why != "" {
+			v.JudgeRC, v.Out = 2, "仍不存在（符合预期）："+why
+			return v // After 保持原状态（仍缺）
+		}
+		v.JudgeRC, v.Out = rc, out
+		v.After = gapStSolved
+		return v
+	}
 	if why != "" {
 		v.Err = why
 		return v

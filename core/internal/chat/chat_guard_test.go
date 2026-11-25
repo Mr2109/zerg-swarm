@@ -14,18 +14,30 @@ import (
 )
 
 func TestSanitizeMessages(t *testing.T) {
-	// ①a 孤立 tool **有内容** ⇒ 并入上一条消息正文，标清是工具回传
+	// ①a chatToolPairGuard：孤立 tool 结果（无配对）⇒ 从会话正文丢弃，不并入、不新增
 	msgs := []map[string]any{
 		{"role": "user", "content": "hi"},
 		{"role": "tool", "content": "孤儿结果"},
 		{"role": "assistant", "content": "答"},
 	}
 	out, fixes := SanitizeMessages(msgs)
-	if len(out) != 2 || len(fixes) == 0 {
-		t.Fatalf("孤立 tool 应并入上一条而非新增: out=%d fixes=%v", len(out), fixes)
+	if len(out) != 2 {
+		t.Fatalf("无配对 tool 应被丢弃，只剩 user+assistant: out=%d len(fixes)=%v", len(out), fixes)
 	}
-	if got, _ := out[0]["content"].(string); !strings.Contains(got, "【工具回传·无配对调用】孤儿结果") {
-		t.Fatalf("孤儿结果必须保住并标明来源，实际正文=%q", got)
+	for _, m := range out {
+		c, _ := m["content"].(string)
+		if strings.Contains(c, "【工具回传·无配对调用】") || strings.Contains(c, "孤儿结果") {
+			t.Fatalf("无配对 tool 不得进入会话正文: %q", c)
+		}
+	}
+	found := false
+	for _, f := range fixes {
+		if strings.Contains(f, "chatToolPairGuard") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应产生 chatToolPairGuard 修复记录: %v", fixes)
 	}
 
 	// ①b 孤立 tool **空内容** ⇒ 丢

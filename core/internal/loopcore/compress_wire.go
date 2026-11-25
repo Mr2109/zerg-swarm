@@ -796,6 +796,12 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 	// ★ S2.1/D2（2026-11-24）：按 token 规划压缩 —— head 分批摘要、tail 原样保留。
 	// 只接管 summary 引擎；free 路径与「摘要器未注入」的降级行为一个字不动。
 	// 任何一批失败 ⇒ ApplyPlanned 返回错误 ⇒ 下面 emitFail 并原样返回历史（lossless，绝不半残）。
+	// GAP-20261125-02：此刻起进入一次性压缩 apply —— 期间不发轮内事件 ⇒ 心跳停摆，但后台在算摘要。
+	// 先通知调用方标记「压缩中」（OnCompactStart），让 `zerg chat turns` 把它和真卡死区分开；
+	// 收尾由 compact_result 经 Events→lease.beat() 清回。
+	if d.OnCompactStart != nil {
+		d.OnCompactStart()
+	}
 	var res compress.Result
 	var err error
 	// ★ 主路：按 token 规划压缩（D2）。规划失败或没压动 ⇒ 退回旧整体压缩（保证不倒退）。

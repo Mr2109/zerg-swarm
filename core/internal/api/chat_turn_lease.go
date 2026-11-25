@@ -53,6 +53,9 @@ type turnLease struct {
 	mu         sync.Mutex
 	cancel     context.CancelFunc
 	softLogged atomic.Bool
+	// compacting —— 本轮是否正在跑上下文压缩（心跳会停，但后台在算摘要）。
+	// 供 TurnLeaseSnapshotAt 把「正在压缩」与「真卡死」区分开（GAP-20261125-02）。
+	compacting atomic.Bool
 }
 
 var chatLeases sync.Map // sessionID -> *turnLease
@@ -142,6 +145,9 @@ func (l *turnLease) beat() {
 	}
 	l.lastBeat.Store(time.Now().UnixNano())
 	l.softLogged.Store(false)
+	// 有事件进来 ⇒ 本轮在动，不再是「压缩中途」（压缩是一次性 apply，期间无事件；
+	// compact_result 即是收尾信号，清回 false。真卡死则永远到不了这里）。
+	l.compacting.Store(false)
 }
 
 // release —— 正常收工：关 done 并摘掉租约（幂等）。
@@ -159,6 +165,30 @@ func (l *turnLease) fresh(now time.Time) bool {
 		return false
 	}
 	return now.Sub(time.Unix(0, l.lastBeat.Load())) <= leaseSoftWindow()
+}
+
+// markCompacting —— 标记本轮是否正在跑上下文压缩（GAP-20261125-02）。
+// 压缩是一次性 apply：期间不发轮内事件 ⇒ 心跳停摆但后台在算摘要。
+// 设 true ⇒ TurnLeaseSnapshotAt 把 stalled 改报 compacting，避免与真卡死混淆；
+// 下一次 beat()（compact_result 触发）会把心跳复位、这里由调用方在压缩收尾后清回 false。
+func (l *turnLease) markCompacting(v bool) {
+	if l == nil {
+		return
+	}
+	l.compacting.Store(v)
+}
+
+// MarkSessionCompacting —— 按会话 id 标「本轮正在压缩」（无在飞租约 ⇒ 静默）。
+//
+// ★ 2026-11-25（GAP-20261125-02 的接线）：压缩是一次性 apply，期间不发轮内事件 ⇒ 心跳停摆，
+// 而 `chat turns` 原先把它与真卡死报成同一个「停滞」。压前标 true、收尾（compact_result 触发
+// beat）后标 false —— 没有这一层接线，`turnLease.compacting` 永远是 false，状态词也就永远不出现。
+func MarkSessionCompacting(id string, v bool) {
+	if v0, ok := chatLeases.Load(id); ok {
+		if l, ok := v0.(*turnLease); ok {
+			l.markCompacting(v)
+		}
+	}
 }
 
 // ---- 消费面（重启闸 / 派发上限共用） ----
@@ -207,12 +237,20 @@ func TurnLeaseSnapshotAt(now time.Time) []map[string]any {
 		case idle > leaseHardWindow():
 			state = "dead"
 		}
-		out = append(out, map[string]any{
+		entry := map[string]any{
 			"session":     k.(string),
 			"started_at":  l.startedAt.Format(time.RFC3339),
 			"last_beat_s": int(idle.Seconds()),
 			"state":       state,
-		})
+		}
+		// GAP-20261125-02：正在压缩的轮次心跳停摆但后台在算摘要。
+		compressing := l.compacting.Load()
+		entry["compacting"] = compressing
+		// stalled 期间若正在压 ⇒ 改报 compacting，与真卡死区分（dead 不受影响）。
+		if state == "stalled" && compressing {
+			entry["state"] = "compacting"
+		}
+		out = append(out, entry)
 		return true
 	})
 	return out

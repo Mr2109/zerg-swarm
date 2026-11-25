@@ -255,24 +255,14 @@ func SanitizeMessages(msgs []map[string]any) ([]map[string]any, []string) {
 		}
 		switch role {
 		case "tool":
+			// ★ chatToolPairGuard：入口级配对闸——未配对的 tool_response 不许进会话正文。
+			// 边界就两条：① 正常配对的回路不受影响（pendingResults>0 时走下方 pendingResults--，回执原样保留）；
+			//   ② 仅当本轮响应里没有对应的 assistant 工具调用（pendingResults<=0）才从此处进：
+			//      空内容 ⇒ 直接丢弃；有内容 ⇒ 同样丢弃/隔离出对话正文（只日志留痕可查）。
+			//      ✗ 不再并入上一条消息正文——那正是 GAP-20261125-10 要治的「伪回执污染会话正文」。
 			if pendingResults <= 0 {
-				if strings.TrimSpace(content) == "" {
-					fixes = append(fixes, "丢弃孤立 tool 结果（空内容）")
-					continue
-				}
-				note := "【工具回传·无配对调用】" + content
-				if len(out) > 0 {
-					prev, _ := out[len(out)-1]["content"].(string)
-					if prev != "" {
-						prev += "\n\n"
-					}
-					out[len(out)-1]["content"] = prev + note
-					fixes = append(fixes, "孤儿 tool 结果并入上一条消息（保住回传，不再静默丢）")
-					continue
-				}
-				out = append(out, map[string]any{"role": "user", "content": note})
-				lastRole = "user"
-				fixes = append(fixes, "孤儿 tool 结果转 user 承载（保住回传）")
+				log.Printf("🛡️ chatToolPairGuard: 丢弃无配对 tool_response（本轮无对应 assistant 工具调用）")
+				fixes = append(fixes, "chatToolPairGuard: 丢弃无配对 tool_response")
 				continue
 			}
 			pendingResults--

@@ -63,6 +63,10 @@ type chatResumeCheckpoint struct {
 	TimeoutSec  int      `json:"timeout_sec"`
 	TimedOutAt  string   `json:"timed_out_at"`
 	ResumeCmd   string   `json:"resume_cmd"`
+	// ★ 2026-11-25：撞墙钟时机械抽取的接续文档路径（`chat_handoff.go`）。
+	HandoffPath string `json:"handoff_path,omitempty"`
+	// HandoffCalls —— 本轮真跑过的工具调用（只在内存里攒，不落检查点；落盘的是它抽出来的 md）。
+	HandoffCalls []chatHandoffCall `json:"-"`
 }
 
 // chatResumeMu / chatResumeLive —— 本趟正在跑的那一轮（nil = 不在跑 ⇒ 观察/落盘都是空操作）。
@@ -120,6 +124,8 @@ func chatResumeObserve(turn *chatTurn) {
 	body := turn.Output.String()
 	chatResumeLive.OutputChar = utf8.RuneCountInString(body)
 	chatResumeLive.OutputTail = chatResumeTail(body)
+	// ★ 2026-11-25：顺手攒「真跑过什么」——撞墙钟时靠它出接续文档（只留最近 chatHandoffKeep 条）。
+	chatResumeLive.HandoffCalls = chatHandoffCollect(turn.Tools) // 快照重算（✗ 不再接 prev：会成倍重复）
 }
 
 // chatResumeToolStats —— 从 `turn.Tools`（`{"name":…,"status":"start"}` 与 `{"name":…,"args":…,"result":…}` 两种形态）
@@ -183,11 +189,32 @@ func chatResumeOnTimeout(d time.Duration) []string {
 	cp.TodoSummary = chatResumeTodoSummary(cp)
 	cp.ResumeCmd = chatResumeCommand(cp.SessionID, cp.TimeoutSec)
 
+	// ★ 2026-11-25：先落接续文档（机械抽取 · 不依赖模型 · 永远有产出），再落检查点。
+	//   顺序有意为之：文档是续跑的起点，检查点只是索引；文档落不成也要让检查点带上"没落成"。
+	handoffLine := ""
+	if hp, herr := chatHandoffWrite(cp.SessionID, cp.HandoffCalls, &cp); herr != nil {
+		handoffLine = fmt.Sprintf("  ⇒ 接续文档**没落成**（%v）—— 本轮进展只在会话库里（`zerg chat show %s`）", herr, cp.SessionID)
+	} else {
+		cp.HandoffPath = hp
+		handoffLine = "  ⇒ 接续文档（机械抽取）：" + hp
+		// ★ 第 2 层（2026-11-25）：撞钟后补一轮**无工具**收口（`chat ask --no-tools --read-only`），
+		//   只答 NEXT/RISK/DONE 三行并追加成 ⑤ —— 机械抽取给不出「下一步」，这一层补的就是它。
+		//   预算独立（90s）且失败不抛：⑤ 缺席不影响机械文档与续跑。
+		if ans, aerr := chatHandoffAskRound(cp.SessionID, cp.Prompt, hp, chatHandoffAskBudget); aerr != nil {
+			handoffLine += "\n  ⇒ 收口轮：跳过（" + aerr.Error() + "）—— 机械文档照用"
+		} else if werr := chatHandoffAppendModel(hp, ans); werr != nil {
+			handoffLine += "\n  ⇒ 收口轮：答了但落盘失败（" + werr.Error() + "）"
+		} else {
+			handoffLine += "\n  ⇒ 收口轮（无工具 · 机制禁写）：已并入文档 ⑤"
+		}
+	}
+
 	if err := chatResumeWrite(&cp); err != nil {
 		return []string{fmt.Sprintf("  ⇒ 续跑检查点**没落成**（%v）—— 本轮进展只在会话库里（`zerg chat show %s`）；修好落点后可 `--resume` 重试",
 			err, cp.SessionID)}
 	}
 	return []string{
+		handoffLine,
 		"  ⇒ 检查点已落：" + chatResumePath(cp.SessionID) + "（" + cp.DoneSummary + "）",
 		"  ⇒ 续跑（可照抄）：" + cp.ResumeCmd,
 	}
@@ -312,5 +339,13 @@ func chatResumeCompose(cp *chatResumeCheckpoint, task string) string {
 	if task == "" {
 		return chatResumePreamble(cp)
 	}
-	return chatResumePreamble(cp) + "\n\n—— 原任务原文（供你对照，别当新题重做一遍）——\n" + task
+	out := chatResumePreamble(cp) + "\n\n—— 原任务原文（供你对照，别当新题重做一遍）——\n" + task
+	// ★ 2026-11-25：接续文档（机械抽取）放在最后、原文照贴 —— 续跑的第一件事是看「上一轮真跑过什么」，
+	//   而不是从头再读一遍源码（实测：没有这份东西，续跑 30 分钟又在读同一批件）。
+	if h := chatHandoffExcerpt(cp.HandoffPath, chatHandoffPromptMax); h != "" {
+		out += "\n\n—— 上一轮撞钟前的《接续文档》（机械抽取 · 只写跑过的东西 · 不是模型的自我总结）——\n" +
+			"用法：① 里的读数可直接照抄复跑；② 是已经被碰过的件；③ 是空的（别当「没有下一步」）；" +
+			"④ 是报错过的动作 —— **先看 ④ 再动手**，别在同一个坑里再摔一次。\n\n" + h
+	}
+	return out
 }

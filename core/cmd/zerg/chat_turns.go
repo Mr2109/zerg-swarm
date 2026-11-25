@@ -20,7 +20,7 @@ import (
 )
 
 // chatTurnsFields —— `--json` 可取字段（逐字对齐服务端载荷键）。
-var chatTurnsFields = []string{"session", "started_at", "last_beat_s", "state"}
+var chatTurnsFields = []string{"session", "started_at", "last_beat_s", "state", "compacting"}
 
 // chatStateCN —— 把服务端 state 摊成中文（壳里只翻译，不判定）。
 func chatStateCN(s string) string {
@@ -29,6 +29,9 @@ func chatStateCN(s string) string {
 		return "运行中"
 	case "stalled":
 		return "停滞"
+	case "compacting":
+		// ★ 2026-11-25（GAP-20261125-02）：心跳停摆但后台在算摘要 —— 与真卡死分开报。
+		return "压缩中"
 	case "dead":
 		return "已死"
 	default:
@@ -63,6 +66,7 @@ func cmdChatTurns(inv *invocation, stdout, stderr io.Writer) int {
 			"started_at":  cell(o["started_at"]),
 			"last_beat_s": cell(o["last_beat_s"]),
 			"state":       chatStateCN(asStr(o["state"])),
+			"compacting":  cell(o["compacting"]),
 		}
 		// 已跑时长：started_at 到现在的墙钟时长（started_at 缺失 ⇒ 空串）。
 		if sa := asStr(o["started_at"]); sa != "" {

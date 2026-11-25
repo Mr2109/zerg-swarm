@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"log"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,13 +43,9 @@ func GetChatSessionWorkdir(sessionID string) string {
 	return ""
 }
 
-// chatWorktreeBranchFor —— 会话 → 工作树分支名（chat-<会话号>，下划线换连字符）。
+// chatWorktreeBranchFor —— 会话 → 工作树分支名（委托统一命名函数，前缀只在 `worktreeBranchName` 一处拼）。
 func chatWorktreeBranchFor(sid string) string {
-	b := strings.ReplaceAll(sid, "_", "-")
-	if strings.HasPrefix(b, "chat-") { // 会话号本身已带 chat_ ⇒ ✗ 别再加一层（实测出过 chat-chat-…）
-		return b
-	}
-	return "chat-" + b
+	return worktreeBranchName(worktreeKindChat, sid)
 }
 
 // isChatWriteTool —— 是否**写盘**工具（fs_read 不算）。
@@ -69,6 +67,29 @@ func isChatWriteTool(name string) bool {
 // 而**要写盘时没有树**就等于直接改主干——今晚两路并行全靠人工配平改件，根因就在这里。
 // 规则：第一次调用写盘工具时建树并登记会话工作目录；之后同一会话复用。
 // 建树失败：只记日志、**不删分支、不回落主干**（回落＝回到撞文件老路），让写盘自己失败。
+// ensureChatWorktreeOrErr —— **fail-closed** 版：建不出树就返错，✗ 不许静默回落主树。
+//
+// ★ 2026-11-25（实证事故）：主控 cwd 不在仓内 + ZERG_REPO 未设 ⇒ 取根失败 ⇒ 旧实现 return ""
+//
+//	而调用方把空串当成"没树也能写" ⇒ 写盘落到主树。当晚 4 路并行互相覆盖就是这个默认值造成的。
+//	现在：有写意图且无树 ⇒ 直接拒（错误文本点名原因与出路），✗ 不再"悄悄写主树"。
+//	逃生门：`ZERG_WORKTREE_OPTIONAL=1` 显式声明"这台机器就是直写主树"（仅供无仓环境），默认关。
+func ensureChatWorktreeOrErr(sid string) (string, error) {
+	if wt := ensureChatWorktree(sid); wt != "" {
+		return wt, nil
+	}
+	if os.Getenv("ZERG_WORKTREE_OPTIONAL") == "1" {
+		return "", nil // 显式放弃隔离（调用方继续用默认 workdir）
+	}
+	repo := worktreeRepoRoot()
+	why := "取不到仓根（ZERG_REPO 未设 且 从可执行件上溯也没找到 .git）"
+	if repo != "" {
+		why = "建树失败（看服务端日志 `❌ 对话 … 懒建树失败`）或工作树已达上限"
+	}
+	return "", fmt.Errorf("rc=2 拒写[worktree_required]：本会话没有独立工作树 ⇒ **拒绝写盘**（%s）。"+
+		"下一步：① 设 ZERG_REPO=<仓根> 后重启主控；② 或显式设 ZERG_WORKTREE_OPTIONAL=1 放弃隔离（会直写主树，✗ 并发时会互相覆盖）", why)
+}
+
 func ensureChatWorktree(sid string) string {
 	if strings.TrimSpace(sid) == "" {
 		return ""

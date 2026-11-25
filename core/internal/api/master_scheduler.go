@@ -1717,13 +1717,34 @@ func sanitizeID(id string) string {
 // 另：`mergeWorktree` 现在连这个名字都不再收 —— 它从 worktree 目录名取（目录名就是分支名，
 // 见 `createWorktree` 的 `zerg-wt/<branch>` 布局），调用方**再也**传不进第二个名字。
 func worktreeBranchFor(taskID string) string {
-	id := sanitizeID(taskID)
-	// ★ 任务 id 本身已带 `task-` 前缀（task-1795…）⇒ 不再叠加，否则建成 task-task-…
-	//（实测树名 task-task-1795…：目录名、分支名、清理前缀三处都会跟着错）。
-	if strings.HasPrefix(id, "task-") {
-		return id
+	return worktreeBranchName(worktreeKindTask, taskID)
+}
+
+// 工作树种类（★ 前缀只在这一处拼，✗ 不许任务侧/会话侧各写一份 —— 实测两边各漂过一次）。
+const (
+	worktreeKindTask = "task"
+	worktreeKindChat = "chat"
+)
+
+// worktreeBranchName —— 统一分支命名：`kind` 决定前缀，`id` 已带同前缀就不再叠加。
+//
+//	task-<任务id>   （任务 id 本身常带 `task-` 前缀 ⇒ 不叠加，否则建成 task-task-…）
+//	chat-<会话id>   （会话号形如 chat_20261125_… ⇒ 下划线换连字符；已带 chat- 也不再叠加）
+func worktreeBranchName(kind, id string) string {
+	sid := sanitizeID(id)
+	switch kind {
+	case worktreeKindChat:
+		b := strings.ReplaceAll(sid, "_", "-")
+		if strings.HasPrefix(b, "chat-") {
+			return b
+		}
+		return "chat-" + b
+	default:
+		if strings.HasPrefix(sid, "task-") {
+			return sid
+		}
+		return "task-" + sid
 	}
-	return "task-" + id
 }
 
 // mergeRequest —— 合并请求（§二十一 已红第 8 条判据③「合并请求带 `base_sha`」的落点）。
@@ -1952,7 +1973,31 @@ func worktreeRepoRoot() string {
 	if top, err := gitOut(".", "rev-parse", "--show-toplevel"); err == nil && top != "" {
 		return filepath.Clean(top)
 	}
+	// ★ 2026-11-25（实证事故）：主控常从**非仓目录**启动（实测 cwd=<volume-path>），
+	//   而 ZERG_REPO 又没设 ⇒ 这里返空 ⇒ 对话懒建树**静默**返回 "" ⇒ 写盘回落主树（今晚 4 路互相覆盖）。
+	//   兜底：从**可执行件**所在目录上溯找 `.git`（与 CLI 侧取根同法），✗ 不猜一个「干净」的 repo。
+	if exe, err := os.Executable(); err == nil {
+		if root := findGitRootUpward(filepath.Dir(exe)); root != "" {
+			return root
+		}
+	}
 	return ""
+}
+
+// findGitRootUpward —— 从 start 逐级上溯，找到含 `.git` 的目录就返回它（找不到返空串）。
+// 纯函数（只读文件系统），供 worktreeRepoRoot 的兜底用。
+func findGitRootUpward(start string) string {
+	dir := filepath.Clean(start)
+	for {
+		if st, err := os.Stat(filepath.Join(dir, ".git")); err == nil && (st.IsDir() || st.Mode().IsRegular()) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // worktreePathFor 计算任务工作树目录（<repo>/../zerg-wt/<branch>）——纯函数，无副作用

@@ -1095,7 +1095,11 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		// ★ 片7：对话路懒创建 —— 首次要**写盘**才建树（只读会话、只读工具一律不建）。
 		// 无树就写 = 直接改主干；今晚两路并行全靠人工配平改件，根因就在这。
 		if !ec.ReadOnly && isChatWriteTool(name) && GetChatSessionWorkdir(id) == "" {
-			if wt := ensureChatWorktree(id); wt != "" {
+			wt, werr := ensureChatWorktreeOrErr(id)
+			if werr != nil {
+				return "", "", werr // ★ fail-closed：建不出树就拒写，✗ 不许回落主树（2026-11-25 事故）
+			}
+			if wt != "" {
 				ec.WorkDir = wt
 			}
 		}
@@ -1171,6 +1175,8 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	},
 		// ★ 2026-11-25：压缩成功 ⇒ 落一行 compact-log 边界快照（此前 loopcore 路径从不写 ⇒ 恒 0 行）。
 		// pre_fingerprint 用「会话+压前用量」构造（本路径拿不到逐消息集合；指纹只作边界标识，不参与复算）。
+		// ★ 压缩开始 ⇒ 标「压缩中」（否则 chat turns 把压缩中报成停滞；GAP-20261125-02）。
+		OnCompactStart: func() { MarkSessionCompacting(id, true) },
 		OnCompactDone: func(before, after int, mechanism string) {
 			_ = h.store.InsertCompactSnapshot(chat.CompactSnapshot{
 				SessionID:      id,
@@ -1829,6 +1835,8 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 			return err
 		},
 		// ★ 2026-11-25：压缩成功 ⇒ 落一行 compact-log 边界快照（此入口此前不写 ⇒ 恒 0 行）。
+		// ★ 压缩开始 ⇒ 标「压缩中」（否则 chat turns 把压缩中报成停滞；GAP-20261125-02）。
+		OnCompactStart: func() { MarkSessionCompacting(id, true) },
 		OnCompactDone: func(before, after int, mechanism string) {
 			_ = h.store.InsertCompactSnapshot(chat.CompactSnapshot{
 				SessionID:      id,
@@ -1855,7 +1863,11 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		Exec: func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
 			// ★ 片7：写盘前按其会话补工作树（这条流式闭包原来也不建树）
 			if isChatWriteTool(name) && !ec.ReadOnly && GetChatSessionWorkdir(id) == "" {
-				if wt := ensureChatWorktree(id); wt != "" {
+				wt, werr := ensureChatWorktreeOrErr(id)
+				if werr != nil {
+					return "", "", werr // ★ fail-closed：建不出树就拒写，✗ 不许回落主树（2026-11-25 事故）
+				}
+				if wt != "" {
 					ec.WorkDir = wt
 				}
 			}
@@ -2698,7 +2710,12 @@ func chatKernelToolExec(ctx context.Context, name string, targs map[string]any) 
 		if w := GetChatSessionWorkdir(sid); w != "" {
 			wd = w
 		} else if isChatWriteTool(name) {
-			if wt := ensureChatWorktree(sid); wt != "" {
+			// ★ fail-closed（2026-11-25）：建不出树 ⇒ 拒写，✗ 不许用全局主干目录顶替。
+			wt, werr := ensureChatWorktreeOrErr(sid)
+			if werr != nil {
+				return "", "", werr
+			}
+			if wt != "" {
 				wd = wt
 			}
 		}
@@ -2812,6 +2829,8 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 			return err
 		},
 		// ★ 2026-11-25：压缩成功 ⇒ 落一行 compact-log 边界快照（任务执行入口，此前不写）。
+		// ★ 压缩开始 ⇒ 标「压缩中」（否则 chat turns 把压缩中报成停滞；GAP-20261125-02）。
+		OnCompactStart: func() { MarkSessionCompacting(sessionID, true) },
 		OnCompactDone: func(before, after int, mechanism string) {
 			_ = h.store.InsertCompactSnapshot(chat.CompactSnapshot{
 				SessionID:      sessionID,

@@ -1297,6 +1297,11 @@ func gapTwoStateGate(inv *invocation, id, stateWant, cmdLabel, ledgerPath string
 		fmt.Fprintf(stderr, "    ✗ %s\n", m)
 	}
 	fmt.Fprintf(stderr, "  两态读数形态 : --before-read \"cmd=<命令> · rc=<真退码> · reading=<关键读数一行>\" · --after-read 同形（改前/改后**成对**）\n")
+	// ★ 2026-11-25（实测：J 路被这条拒了两次、只能猜参数，最后空转 17 分钟）：只给形态不给整条命令，
+	//   执行者就得自己拼。这里按**它刚才那条命令**的 id 拼一整条可照抄的。
+	fmt.Fprintf(stderr, "  照抄这条（尖括号换成你的真实读数）：\n")
+	fmt.Fprintf(stderr, "    zerg gap %s %s --state 已解 --evidence \"<一句话>\" --before-read \"cmd=<判据命令> · rc=<改前真退码> · reading=<改前关键读数>\" --after-read \"cmd=<同一条> · rc=<改后真退码> · reading=<改后关键读数>\" --yes\n",
+		cmdLabel, id)
 	fmt.Fprintf(stderr, "  取证命令     : 白名单 = `git show` / `git log` / `git diff` / `stat` / `shasum` / `wc` / `ls` / `jq`（只读 · 禁管道/重定向/写旗标 · 三格形态不变 · GAP-20261104-01）\n")
 	fmt.Fprintf(stderr, "  生效面       : 新账（号内日期 ≥ %s）强制 · 存量账豁免**仅当两段真没给**（给了值却形态不符 ⇒ 拒收 · GAP-20260929-17）（设计稿 §11.5 两态对拍 · 共用闸取自缺口 `GAP-20260928-195`）\n", gapTwoStateDateMin)
 	fmt.Fprintf(stderr, "  真源         : %s（%d 行 · **本发一个字节未改**、审计一行未落 —— 闸在「审计先落盘」之前）\n",

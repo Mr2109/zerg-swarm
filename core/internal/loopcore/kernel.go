@@ -123,6 +123,10 @@ type Deps struct {
 	// 病态：loopcore 压缩路径成功但从不写 compact_snapshots ⇒ `chat compact-log` 恒 0 行，
 	// 用"有没有边界"判断压没压过 = 不可信（真机实测压成功仍 0 行）。
 	OnCompactDone func(before, after int, mechanism string)
+	// OnCompactStart —— 压缩真正开始前回调（可 nil）。GAP-20261125-02：压缩是一次性
+	// apply，期间不发轮内事件 ⇒ 心跳停摆，调用侧据此把租约标记为「压缩中」，
+	// 让 `zerg chat turns` 把它和真卡死区分开。压缩收尾（compact_result）后调用方清回。
+	OnCompactStart func()
 	// ── B 项⑥（B6）成员产出引用命中校验（接线与口径见 output_claims.go）──
 	// OutputClaims —— 交付轮给出的**引用/断言**（{主张, 依据=回执ID, 片段}），在产出的那一刻逐条过既有裁决。
 	// 空 = 本轮**没有引用载体** ⇒ 产出口不判引用、行为与接线前逐字节一致（现网全部如此 ⇒ 零回归）。
