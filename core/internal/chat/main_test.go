@@ -21,6 +21,15 @@ import (
 // 形制照同仓先例 internal/agent/tool_uses_test.go:117-139 func TestMain：
 // 先尝试进程内改环境，再用带临时状态目录重执行自身兜底，跑完 RemoveAll。
 func TestMain(m *testing.M) {
+	// ★ 2026-11-24：**测试夹具统一在这里注册**。
+	//   产品注册表已按实际部署改写（chat_compact.go 里 gemma-12B 那条死常量已换成 gemma-4-26B），
+	//   但一批用例仍把 gemma-12B=8192 当"小窗口"夹具。原先是某一条用例顺手注册的
+	//   ⇒ 单跑其它用例（-run 过滤）时注册不存在，ctx 掉到适配器镜像 131072，判据**假红**。
+	//   放 TestMain：所有用例共同可见、与执行顺序无关，生产注册表不受影响。
+	RegisterModelCtx("gemma-12B", 8192)
+	// ★ 判据不许读本机真部署件（否则换台机器/换个 yaml 结果就变）：钉死到不存在的路径，
+	//   引擎思考上限统一走「策略/镜像」确定口径，具体数值由各用例自己注入。
+	os.Setenv("ZERG_AGENT_MODELS_YAML", "/nonexistent/agent_models.yaml")
 	if os.Getenv("ZERG_TEST_STATE_ISOLATED") == "1" {
 		os.Exit(m.Run())
 	}

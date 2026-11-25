@@ -345,6 +345,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 压缩尝试计数（T5）：成功压下来就清零；连压仍超到上限 ⇒ 终态（见闭包内注释）。
 	compactTries := 0
 	compactExhausted := false
+	hardPruned := false // 降级裁剪只做一次（做成循环会反复丢上下文）
 	compact := func() bool {
 		// #12c：条数或 token，谁先到就压（只判条数会漏掉「少条长文」）
 		// ★ 2026-11-05：预压**不在**这里（原在本闭包、amend 之前）。真压与预压的取位要分开：
@@ -367,8 +368,28 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// ★ GAP-20261123-05：终态只认「用量仍超预算」，不认条数/单条闸（否则单条长回执会把它judge死）
 		compactTries, exhausted = compactTryVerdict(compactTries, compactOverBudget(msgs, cfg))
 		if exhausted {
+			// ★ 降级（GAP-20261124-04 / Hermes「不可压缩地板」口径）：摘要压不下来时，
+			//   先**硬裁旧工具回执**（保留最近 6 条 + 全部 user/assistant 结论），再判终态。
+			//   实测 285KB 会话里大半是可丢的 fs_read / code show 输出；直接判死等于把会话报废。
+			if !hardPruned && compactDegradeEnabled() {
+				hardPruned = true
+				before := len(msgs)
+				msgs = hardPruneToolResults(msgs, 6)
+				cfg.LastPromptTokens = 0 // 真值已过期（msgs 变了）⇒ 回退估算
+				if !compactOverBudget(msgs, cfg) {
+					compactTries = 0
+					log.Printf("✂ 降级裁剪成功（%d 条 → 工具回执只留最近 6 条）⇒ 不再判死", before)
+					return true
+				}
+				log.Printf("✂ 降级裁剪后仍超预算（%d 条）⇒ 继续判终态", len(msgs))
+			} else if !hardPruned {
+				// Mr2109 2026-11-24 定：**默认关闭**。当前主线是测压缩本身 ——
+				// 压不下去就要让它报错（compression_exhausted），方便查"为什么压不动"；
+				// 自动裁剪会把病因盖住。要救急时置 ZERG_COMPACT_DEGRADE=on。
+				log.Printf("⛔ 压不动且降级裁剪已关闭（ZERG_COMPACT_DEGRADE=on 可临时开启）⇒ 直接判终态")
+			}
 			compactExhausted = true
-			log.Printf("⛔ 连压 %d 次仍超上下文 ⇒ 终态 compression_exhausted（transcript 原样保留 %d 条）",
+			log.Printf("⛔ 连压 %d 次仍超上下文（含降级裁剪）⇒ 终态 compression_exhausted（transcript 原样保留 %d 条）",
 				compactTries, len(msgs))
 			return true
 		}
@@ -860,7 +881,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				}
 			}
 			res.Traces = append(res.Traces, Trace{Round: round, CallID: tc.ID, Name: tc.Name, Args: argsJSON, Result: content, Error: errStr(execErr), Duration: dur})
-			emit("tool", mustJSON(map[string]any{"name": tc.Name, "args": argsJSON, "result": truncateStr(content, 300)}))
+			// ★ 2026-11-25（B1 治本）：事件面补 rc / exit_code / error 三个结构化字段。
+			// 为什么必须补：S1「连续出错」此前只能靠「同名同参数」猜 —— 工具失败与成功在事件里长得一样，
+			// 判进去就是编证据（违反"无证据不落库"）。同参数 + 同错误 = 确定卡死；同参数不同结果 = 可能在试探。
+			// 数据来源已在作用域内：execErr（执行错误）、Trace.Error/ExitCode（同源结构体，kernel.go:238-241）。
+			emit("tool", mustJSON(toolEventPayload(tc.Name, argsJSON, content, execErr)))
 			if d.OnToolResult != nil {
 				d.OnToolResult(tc, content, execErr)
 			}
@@ -1322,4 +1347,26 @@ func isUpstreamTimeoutErr(err error) bool {
 		strings.Contains(e, "i/o timeout") ||
 		strings.Contains(e, "tls handshake timeout") ||
 		strings.Contains(e, "gateway timeout")
+}
+
+// toolEventPayload —— `tool` 事件的结构化载荷（2026-11-25 · B1 治本）。
+//
+// 为什么单独抽出来：S1「连续出错」此前只能靠「同名同参数」猜（工具成功与失败在事件里长得一样），
+// 补了 rc / error / exit_code 之后才能区分「同参数 + 同错误 = 确定卡死」与「同参数但结果不同 = 在试探」。
+// 抽成纯函数是为了有判据（事件面字段一旦丢，detector 就退回猜）。
+func toolEventPayload(name, argsJSON, content string, execErr error) map[string]any {
+	rc := 0
+	exitCode := 0 // exec 层未捕获真实退码时恒 0（与 Trace.ExitCode 注释同口径）
+	if execErr != nil {
+		rc = 1
+		exitCode = -1 // -1 = 未知，绝不与「成功(0)」混同
+	}
+	return map[string]any{
+		"name":      name,
+		"args":      argsJSON,
+		"result":    truncateStr(content, 300),
+		"rc":        rc,
+		"error":     errStr(execErr),
+		"exit_code": exitCode,
+	}
 }

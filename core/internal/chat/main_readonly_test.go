@@ -5,8 +5,10 @@ import (
 	"testing"
 )
 
-// 中枢 T5 判据：主对话恒只读 —— 盘上有 kind=main 的会话，
-// `SessionKind` 必须如实报 main（api 层据此强制 ReadOnly=true），且不可被 read_only 位绕过。
+// 判据：`SessionKind` 必须如实报 main/sub/回落 sub。
+// ★ 2026-11-24 注意：api 层「main ⇒ 强制 ReadOnly」已被推翻（脑应具备一切权限），
+//
+//	本判据只校验 kind 读取本身与 read_only 位的独立性，不再代表"恒只读"。
 func TestSessionKindReportsMain(t *testing.T) {
 	t.Setenv("ZERG_CHAT_DB_PATH", filepath.Join(t.TempDir(), "chat.db"))
 	st, err := OpenChatStore()

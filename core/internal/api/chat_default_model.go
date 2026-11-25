@@ -99,3 +99,20 @@ func defaultChatModelResolved() (model, source string) {
 	})
 	return defaultChatModelCache.model, defaultChatModelCache.source
 }
+
+// mainChatModel —— **主对话（脑）**的默认模型。
+//
+// ★ 2026-11-24 Mr2109 定（测试期）：**主对话与子对话默认同一个模型**（example-35b-v2），
+//
+//	用来验证「同一模型下，主/子两侧的表现与派发链路」。此前 v0.4 曾定主对话独占 120B。
+//
+// 口径：`ZERG_CHAT_MAIN_MODEL` 显式给了就用它；没给 ⇒ **跟子对话默认同一个**
+//
+//	（不是写死一个名字，因为子对话默认本身可由 `zerg chat default` 改）。
+//	这样「想分开」只需设一个 env，「想统一」什么都不用做 —— 默认值是最不容易出错的那个。
+func mainChatModel() string {
+	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_MAIN_MODEL")); v != "" {
+		return v
+	}
+	return defaultChatModel()
+}

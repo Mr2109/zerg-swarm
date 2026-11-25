@@ -446,24 +446,37 @@ func cmdCoreStatus(inv *invocation, stdout, stderr io.Writer) int {
 	return listCmd(inv, stdout, stderr, display, []map[string]string{row})
 }
 
-// cmdCoreLogs —— `zerg core logs`：**路由没接 ⇒ 不给结论**（与 `task logs` 同一档）。
+// cmdCoreLogs —— `zerg core logs`：读 `/api/core/logs`（主控最近日志，只读面）。
+// 路由已接（cmd/zerg-core/main.go:237 · GET /api/core/logs）；handler 读到什么报什么，
+// 不吞错、不冒充「没有日志」（§九 M20 O2）。
 func cmdCoreLogs(inv *invocation, stdout, stderr io.Writer) int {
 	c := newClient()
-	_, respBody, err := sendJSON(c, "GET", "/api/logs", "")
+	_, respBody, err := sendJSON(c, "GET", "/api/core/logs", "")
 	var he *httpError
-	if asHTTP(err, &he) && he.status == 404 {
-		inv.setErr("blocked", "logs_route_absent", "主控面 /api/logs 未注册（handler 在、路由没接）")
-		fmt.Fprintf(stderr, "%s: `/api/logs` ⇒ **404**（处理器在 core/internal/api/handlers.go:966，路由没接）\n", progName)
-		fmt.Fprintf(stderr, "⇒ 主控日志**拿不到**，不给结论（退码 8 · kind=blocked · retryable=true）\n")
-		fmt.Fprintf(stderr, "不做的：不读 /tmp 文件顶替（§九 M20 O2）\n")
-		return exitBlocked
+	if asHTTP(err, &he) {
+		switch he.status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			inv.setErr("unauthenticated", "auth_required", fmt.Sprintf("主控 %s 拒绝访问（http_%d）", he.path, he.status))
+			fmt.Fprintf(stderr, "%s: 未认证（主控 %s 返回 http_%d）· 请备好令牌\n", progName, he.path, he.status)
+			return exitAuth
+		case http.StatusNotFound:
+			inv.setErr("failed", "logs_route_absent", fmt.Sprintf("主控面 %s 未注册（handler 在、路由没接）", he.path))
+			fmt.Fprintf(stderr, "%s: `%s` ⇒ **%d**（handler 在 core/internal/api/control.go:824，路由没接）\n", progName, he.path, he.status)
+			fmt.Fprintf(stderr, "⇒ 主控日志**拿不到**，不给结论（退码 2 · kind=failed）\n")
+			fmt.Fprintf(stderr, "不做的：不读 /tmp 文件顶替（§九 M20 O2）\n")
+			return exitFail
+		default:
+			inv.setErr("failed", "logs_unreadable", fmt.Sprintf("主控 %s 返回 http_%d：", he.path, he.status)+strings.TrimSpace(respBody))
+			fmt.Fprintf(stderr, "%s: 取主控日志失败（%s ⇒ http_%d）\n%s\n", progName, he.path, he.status, strings.TrimSpace(respBody))
+			return exitFail
+		}
 	}
 	if err != nil {
 		inv.setErr("unreachable", "dial_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: 打不到主控：%v\n", progName, err)
 		return exitUnreachable
 	}
-	fmt.Fprintf(stderr, "%s: /api/logs 有响应（%s）—— 载荷形状未定案，本版只回原样\n", progName, firstLine(respBody))
+	fmt.Fprintf(stderr, "%s: 主控日志（%s）\n%s\n", progName, firstLine(respBody), respBody)
 	return exitOK
 }
 

@@ -25,6 +25,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // PromptHash — 提示哈希（验收①"10 轮不变"与命中率版本基线的共同口径）
@@ -59,12 +60,13 @@ func buildTiered(base, model, sessionID string, rt *ToolRuntime, withTools bool)
 	}
 	if withTools {
 		vol += BuildHermesToolPrompt(rt)
-		// ★ 2026-11-24（v0.7 采集面扩容）：教模型怎么提意见 —— 全仓此前「建议」零命中，
-		//   全靠自发习惯 ⇒ 捞进池的只有一句话，二阶无从下手（实测 2 条因此落 undetermined）。
-		//   与工具面同生同灭（无工具面的会话不写建议模板）；≤200 字节，别压爆工具面。
-		vol += "\n\n# 提建议\n提建议带全信息（有就写，没有别编）：\n" +
-			"建议N：<现象>〔锚=<件:行>｜面=<六面之一>｜复现=<命令>〕\n" +
-			"猜的锚或复现不要写。\n"
+		// ★ 2026-11-25（Mr2109 定）：**不设条数，不凑数**。
+		//   旧模板单列「# 提建议」一节 ⇒ 默认每轮都要产出建议 ⇒ 模型凑数（"建议1/2/3"碎片，
+		//   实测同一条回复被拆成 6 条）。改为：只在**真遇到障碍**时记一条，没遇到就不写。
+		//   0 条是常态；宁缺勿滥。与工具面同生同灭；≤200 字节，别压爆工具面。
+		vol += "\n\n# 遇到障碍才记（没遇到就别写，0 条是常态）\n" +
+			"形式：障碍：<现象>〔证据=<命令或件:行>｜面=<六面之一，不确定就留空>〕\n" +
+			"没有证据的不要写；猜的锚不要写。\n"
 	}
 	// ★ E4（2026-11-04）：进度最小集注入 —— 拼到 **vol**（按会话冻结块），
 	//   不拼 stable（stable 跨会话共用，拼进去会污染所有会话的前缀缓存）。
@@ -149,14 +151,45 @@ const PromptRev = "rev-20261120-symbol-first"
 const chatPromptVersion = "20261107a"
 
 // promptFreezeKeyWith — 冻结键的纯函数形态（版本作入参 ⇒ 可单测「版本变则键变」）。
+// ★ 2026-11-23/24：工具面指纹也在这里拼 —— 两个入口必须同源，
+// 否则「按版本算的键」与「实际冻结键」会漂开（判据当场红，改一次就漏一次）。
 func promptFreezeKeyWith(model, fmtTag, ver string) string {
-	return model + "|" + fmtTag + "|" + PromptRev + "|" + ver
+	return model + "|" + fmtTag + "|" + PromptRev + "|" + ver + "|tf:" + toolFaceTag()
 }
 
-// promptFreezeKey — 冻结键：模型 + 工具调用格式 + 提示正文版本 + 提示装配版本。
-// 任一变化都必须重建（模型切换 / edge-node 换模板 / 本版注入工作流宪法 / 本版记忆块围栏）。
+// promptFreezeKey — 冻结键：模型 + 工具调用格式 + 提示正文版本 + 提示装配版本 + **工具面指纹**。
+// 任一变化都必须重建（模型切换 / edge-node 换模板 / 本版注入工作流宪法 / 本版记忆块围栏 / 工具面增减）。
+//
+// ★ GAP-20261124-03（2026-11-24 实测）：<tools> 段是**冻结在提示里**的。工具面一增长
+// （如新增 chat_dispatch），老会话仍复用旧提示 ⇒ 模型按旧 <tools> 判断"没有这个工具"，
+// 转去瞎猜 CLI 命令，烧满单轮 240s 墙钟后超时（现场：3 轮 0 工具调用 1805 字全是猜；
+// 同一提示下新建会话一次就派成功）。⇒ 工具面指纹必须进冻结键，否则**每加一个工具，
+// 所有老对话静默降级成"瞎猜"**（不报错、不提示，只是变慢变笨）。
 func promptFreezeKey(model, fmtTag string) string {
 	return promptFreezeKeyWith(model, fmtTag, chatPromptVersion)
+}
+
+// toolFaceTag — 当前工具面（名 + 描述 + 参数 schema）的 sha256 前 12 位。
+//
+// 为什么用"名+描述"而不是只算名字：描述改了同样会改变模型行为（它按描述决定用不用），
+// 而描述改动同样需要重建提示。
+//
+// 进程内算一次后缓存：工具面在启动注册完后就不再变（RegisterChatExtraTools 只在启动跑）。
+var toolFaceTagOnce sync.Once
+var toolFaceTagVal string
+
+func toolFaceTag() string {
+	toolFaceTagOnce.Do(func() {
+		b, err := json.Marshal(BuildToolsParam())
+		if err != nil {
+			// 序列化失败 ⇒ 用固定串（绝不复用旧提示：宁可每轮重建，也不让模型看不见工具）
+			toolFaceTagVal = "unmarshalable"
+			return
+		}
+		sum := sha256.Sum256(b)
+		toolFaceTagVal = hex.EncodeToString(sum[:])[:12]
+	})
+	return toolFaceTagVal
 }
 
 // SessionSystemPrompt — 取会话系统提示：首次构建即落库，同会话后续轮原样复用（字节稳定）

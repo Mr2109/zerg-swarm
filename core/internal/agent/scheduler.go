@@ -551,12 +551,11 @@ func (s *Scheduler) handleSuccess(issuePath string) {
 		return
 	}
 
-	// verified → waiting_review（C4：验收通过——等脑确认复查——不自动 done）
-	newContent, err = TransitionIssue(newContent, StatusVerified, StatusWaitReview)
-	if err != nil {
-		// 兼容：verified→waiting_review 不支持则保持 verified
-		log.Printf("⚠️ failed to mark waiting_review %s: %v (staying verified)", issuePath, err)
-	}
+	// ★ 2026-11-25（Mr2109 拍）：**取消「自动进入复查」**。
+	// 旧行为是 verified ⇒ waiting_review（"验收通过——等脑确认复查——不自动 done"），
+	// 源码注释自陈：这条流转是无人认领的队列 —— 自动生成、没人消费，堆成"大量待开工"。
+	// 现改为：verified 即终态，结案与否由证据（回执/判据）决定，不再排队等人工确认。
+	// 保留下面的 WriteIssueDoc：任务成功后状态仍必须写回（删它会丢状态，scheduler_test 有时序断言）。
 
 	if newContent != content {
 		if err := WriteIssueDoc(issuePath, newContent); err != nil {

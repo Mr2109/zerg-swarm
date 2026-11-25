@@ -66,6 +66,12 @@ type Config struct {
 	RoundTimeout  time.Duration // 单轮推理限时（对话 120s——0=不限）
 	KeepRecent    int           // 上下文轻量化保留最近 N 条原文（不再一刀切压成 N 条）
 	CompactBudget int           // 压缩**触发线**（token）：整史用量 ≥ 它才真压（= 可用窗口 × 比例）
+	// LastPromptTokens —— **上一轮引擎回的 prompt_tokens**（真值，GAP-20261124-04）。
+	// ★ 为什么必须用真值：本地估算（EstimateTokens）在中文/工具回执混排时实测少算一半以上
+	//   （同一会话估值 226663、压缩器量到 104625、阈值 109589 ⇒ 永远 below_threshold 空转 ⇒
+	//   连压 2 次后 compression_exhausted，285KB 会话报废）。
+	//   0 = 未知（首轮 / provider 不报 usage）⇒ 回退估算。
+	LastPromptTokens int
 	// CompactWindow —— 压缩**目标窗口**（token）= 发送面的可用窗口（ctx − system − tools − out − 余量）。
 	// ★ 2026-11-07：此前这两件事共用一个字段（CompactBudget），调用方把「触发线」传了进来，
 	//   压缩引擎又把它当「目标窗口」用 ⇒ 32K 的待压切片去比 111K 的窗口比例闸，恒不撞线、恒 result=none。
@@ -113,6 +119,10 @@ type Deps struct {
 	Hooks        Hooks            // 渐进式常驻/错误桶钩子（可零值——chat 包适配注入）
 	Terminator   Terminator       // 终止仲裁（可 nil——nil=模型无工具调用即自然终止）
 	OnToolResult OnToolResult     // 工具结果钩子（可 nil——CA 侧产出验证）
+	// OnCompactDone —— 压缩成功后回调（可 nil）。2026-11-25：让会话侧能落一行 compact-log 快照。
+	// 病态：loopcore 压缩路径成功但从不写 compact_snapshots ⇒ `chat compact-log` 恒 0 行，
+	// 用"有没有边界"判断压没压过 = 不可信（真机实测压成功仍 0 行）。
+	OnCompactDone func(before, after int, mechanism string)
 	// ── B 项⑥（B6）成员产出引用命中校验（接线与口径见 output_claims.go）──
 	// OutputClaims —— 交付轮给出的**引用/断言**（{主张, 依据=回执ID, 片段}），在产出的那一刻逐条过既有裁决。
 	// 空 = 本轮**没有引用载体** ⇒ 产出口不判引用、行为与接线前逐字节一致（现网全部如此 ⇒ 零回归）。

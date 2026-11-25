@@ -2,14 +2,20 @@ package chat
 
 import "testing"
 
-// TestSuggestTemplatePresent —— 带工具面的提示必须含「提建议」模板（v0.7 采集面扩容）。
+// TestSuggestTemplatePresent —— 带工具面的提示必须含「遇到障碍才记」模板（2026-11-25 改）。
+//
+// 为什么改：旧模板单列「# 提建议」一节 ⇒ 默认每轮都要产出建议 ⇒ 模型凑数
+// （实测同一条回复被拆成 6 条「建议N」碎片）。Mr2109 定：不设条数，遇到了才记，没遇到就过。
 func TestSuggestTemplatePresent(t *testing.T) {
 	got := BuildTieredSystemPrompt("base", "m1", "s1", &ToolRuntime{})
-	if !suggestHas(got, "提建议带全信息") {
-		t.Fatal("带工具面的提示缺「提建议」模板")
+	if !suggestHas(got, "遇到障碍才记") {
+		t.Fatal("带工具面的提示缺「遇到障碍才记」模板")
 	}
-	if !suggestHas(got, "建议N：<现象>") {
-		t.Fatal("模板格式行缺失")
+	if !suggestHas(got, "0 条是常态") {
+		t.Fatal("模板必须写明「0 条是常态」（否则模型仍会凑数）")
+	}
+	if suggestHas(got, "建议N：") {
+		t.Fatal("旧「建议N」编号形态不该再出现（会诱导凑数）")
 	}
 }
 

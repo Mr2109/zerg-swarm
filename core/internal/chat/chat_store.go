@@ -274,9 +274,15 @@ func (s *ChatStore) init() error {
 			return fmt.Errorf("chat: 迁移 machine 失败: %w", err)
 		}
 	}
-	// ★ 2026-11-01（#03 存储面/发送面分离）：messages 加 pruned_content。
-	//   剪枝只写这一列，content 永远保原文 —— 库是证据面，压缩只改「发给模型的那一份」。
-	//   幂等：老库 version 已等于 schemaVersion，所以放在版本闸之外。
+	// ★ 2026-11-25（GAP-20261124-04 治本）：sessions 加 last_prompt_tokens —— 本轮 prompt 用量。
+	//   覆盖写（TouchSession 里 `last_prompt_tokens = ?`），与会话级终身累计的 input_tokens 区分。
+	//   幂等：放版本闸之外（version 仍是 v6）；老库照样加列。
+	//   回填口径：迁移后存量行值为 0（表示「未知」⇒ loopcore 走估算），✗ 不猜历史值。
+	if !s.hasColumn("sessions", "last_prompt_tokens") {
+		if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN last_prompt_tokens INTEGER DEFAULT 0"); err != nil {
+			return fmt.Errorf("chat: 迁移 last_prompt_tokens 失败: %w", err)
+		}
+	}
 	if !s.hasColumn("messages", "pruned_content") {
 		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN pruned_content TEXT"); err != nil {
 			return fmt.Errorf("chat: 迁移 pruned_content 失败: %w", err)
@@ -460,4 +466,36 @@ func (s *ChatStore) SessionReadOnly(sessionID string) bool {
 		return false
 	}
 	return v != 0
+}
+
+// CountChildSessions —— 某主对话下已派出多少条子对话（派发上限用）。
+// 只数 kind='sub' 且 parent_session_id = parentID 的行。
+func (s *ChatStore) CountChildSessions(parentID string) (int, error) {
+	var n int
+	err := s.db.QueryRow(
+		"SELECT COUNT(*) FROM sessions WHERE kind = 'sub' AND parent_session_id = ?",
+		parentID,
+	).Scan(&n)
+	return n, err
+}
+
+// ListChildSessions —— 某主对话下已派出的子对话（按建时升序）。
+// 判据用：验证 parent_session_id 真的落对了（树才不会断）。只取判据需要的几列。
+func (s *ChatStore) ListChildSessions(parentID string) ([]*Session, error) {
+	rows, err := s.db.Query(
+		"SELECT id, title, model, kind, parent_session_id, COALESCE(machine,'') FROM sessions "+
+			"WHERE kind = 'sub' AND parent_session_id = ? ORDER BY created_at ASC", parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Session
+	for rows.Next() {
+		var se Session
+		if err := rows.Scan(&se.ID, &se.Title, &se.Model, &se.Kind, &se.ParentSessionID, &se.Machine); err != nil {
+			return nil, err
+		}
+		out = append(out, &se)
+	}
+	return out, rows.Err()
 }

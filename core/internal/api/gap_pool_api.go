@@ -60,8 +60,10 @@ type gapPoolResponse struct {
 type gapPoolRecord struct {
 	CID    string `json:"cid"`
 	Status string `json:"status"`
-	Body   string `json:"body"`
-	When   string `json:"when"`
+	// SolvedAt —— 已解时刻（缺口账有；UI 按「已解超过一个月」分到归档组）
+	SolvedAt string `json:"solved_at,omitempty"`
+	Body     string `json:"body"`
+	When     string `json:"when"`
 }
 
 // jsonFieldStr 取 JSON 值里的一枚字段为字符串：字符串值原样返回，非字符串值退回原字节 trimmed。
@@ -82,14 +84,27 @@ func parseGapRecord(raw []byte) gapPoolRecord {
 	if v, ok := obj["cid"]; ok {
 		g.CID = jsonFieldStr(v)
 	}
+	// ★ 2026-11-24（Mr2109：「缺口账看不出每条的状态」）：
+	//   两个池的字段名不同 —— 意见池是 `status`（pending/dispatched/…），
+	//   缺口账是 `state`（仍缺/已解/不做）。旧码只读 `status` ⇒ 缺口账每一行状态恒空。
+	//   先 status，缺了退 state（两边都认，前端只拿一个 `status` 字段）。
 	if v, ok := obj["status"]; ok {
 		g.Status = jsonFieldStr(v)
+	}
+	if strings.TrimSpace(g.Status) == "" {
+		if v, ok := obj["state"]; ok {
+			g.Status = jsonFieldStr(v)
+		}
 	}
 	for _, k := range []string{"raw", "symptom", "issue", "text"} {
 		if v, ok := obj[k]; ok {
 			g.Body = jsonFieldStr(v)
 			break
 		}
+	}
+	// ★ 2026-11-24：缺口账的"已解时间"用于归档分组（超过一个月 ⇒ 归档）
+	if v, ok := obj["solved_at"]; ok {
+		g.SolvedAt = jsonFieldStr(v)
 	}
 	for _, k := range []string{"created_at", "found_at", "when"} {
 		if v, ok := obj[k]; ok {
@@ -146,15 +161,25 @@ func (h *Handlers) GapPoolHandler(w http.ResponseWriter, r *http.Request) {
 	h.gapPoolHandler(w, r)
 }
 
+// gapPoolNameFromPath —— 从请求路径取池名。
+//
+// ★ 2026-11-24 实测：UI 的分页请求写成 `/api/gap-pools/gaps/?offset=…`（多一个尾斜杠），
+// 旧码只剥前缀 ⇒ 池名成了 `gaps/`，与 `gaps` 不等 ⇒ 404 POOL_UNKNOWN ⇒ **界面显示为空**。
+// ⇒ 前后尾斜杠一律去掉（任何客户端写法都能命中）；纯 `/api/gap-pools` 返回空串（走概要分支）。
+func gapPoolNameFromPath(p string) string {
+	if p == "/api/gap-pools" || p == "/api/gap-pools/" {
+		return ""
+	}
+	if strings.HasPrefix(p, "/api/gap-pools/") {
+		p = p[len("/api/gap-pools/"):]
+	}
+	return strings.Trim(p, "/")
+}
+
 // gapPoolHandler 统一缺口池端点：GET /api/gap-pools/<poolName>
 // 由 main.go 启动时按 gapPools 注册；前端无需记池件名，用 name 取即可。
 func (h *Handlers) gapPoolHandler(w http.ResponseWriter, r *http.Request) {
-	name := r.URL.Path
-	if strings.HasPrefix(name, "/api/gap-pools/") {
-		name = name[len("/api/gap-pools/"):]
-	} else if name == "/api/gap-pools" {
-		name = ""
-	}
+	name := gapPoolNameFromPath(r.URL.Path)
 	if name == "" {
 		// 兜底：直接 GET /api/gap-pools 列出全部池的概要（各一个 total+missing）。
 		type poolSummary struct {

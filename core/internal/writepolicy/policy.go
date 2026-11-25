@@ -1,14 +1,16 @@
 // Package writepolicy 实现中枢 T7 第三段：写入权限策略。
 //
-// 核心判定：脑（主对话）"写恒零"——所有对记忆/技能/代码的实质改写都必须由
-// 子对话执行；主对话只能发指挥件（WTicket）。批量写或改"已拍板"的记忆需人签。
+// 核心判定（2026-11-24 Mr2109 推翻旧口径「脑写恒零」）：**脑应具备一切权限** ——
+// 纯思考最容易产生幻觉和瞎编，能力才是抗幻觉的药。
+// 安全不靠"不给能力"，而靠**影响面**：worktree 隔离 + fs receipt 留痕 + dev rollback + 合流人签。
+// ⇒ 主对话与子对话写入权限**同级**；只有批量写或改「已拍板」的内容才要人签。
 package writepolicy
 
 // Actor 标识发起写入请求的主体。
 type Actor string
 
 const (
-	// ActorMain 主对话 / 脑——只允许发指挥件，禁止直接写。
+	// ActorMain 主对话 / 脑——与子对话同级可写（2026-11-24 推翻"写恒零"）。
 	ActorMain Actor = "main"
 	// ActorSub 子对话——执行脑的指挥件。
 	ActorSub Actor = "sub"
@@ -49,15 +51,12 @@ type Verdict struct {
 func Judge(r Request) Verdict {
 	switch r.Actor {
 	case ActorMain:
-		// 主对话"写恒零"：除指挥件外一律拒。
-		switch r.Kind {
-		case WTicket:
-			return Verdict{Allow: true, Why: "指挥件：主对话只发指挥件，不直接写"}
-		case WMemory, WSkill, WCode:
-			return Verdict{Allow: false, Why: "写恒零：主对话不得直接写入，请交给子对话执行"}
-		default:
-			return Verdict{Allow: false, Why: "写恒零：主对话不得直接写入，请交给子对话执行"}
+		// ★ 2026-11-24：脑可写（推翻"写恒零"）。风险分级与子对话一致：
+		//   批量写入、或改「已拍板」的内容 ⇒ 要人签；其余自决（Mr2109 定：能自己决断的不打扰人）。
+		if r.Batch || r.ChangesDecided {
+			return Verdict{Allow: true, NeedHuman: true, Why: "人签：批量写入或改已拍板内容需人签确认"}
 		}
+		return Verdict{Allow: true, Why: "脑可写：非批量、非已拍板内容自决"}
 
 	case ActorSub:
 		switch r.Kind {

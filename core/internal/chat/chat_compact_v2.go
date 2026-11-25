@@ -554,11 +554,64 @@ func compactAppendJournal(rec compactJournalRecord) {
 	}
 }
 
-// compactMiddleSegment — 计算待压缩中间段（首 CompactProtectFirstN + 尾 CompactProtectLastN 保留）
-func compactMiddleSegment(msgs []*Message) ([]Message, []int64) {
+// compactMiddleSegment — 计算待压缩中间段：首 CompactProtectFirstN 条保留，
+// 尾段按 **token 预算**（tailTokens）从尾累加保留；tailTokens<=0 ⇒ 回落旧口径（尾 CompactProtectLastN 条）。
+func compactMiddleSegment(msgs []*Message, tailTokens int) ([]Message, []int64) {
 	n := len(msgs)
-	start := CompactProtectFirstN
+	// ★ 2026-11-25：首段也按 token 预算（首条必留）——旧「首 3 条」无上限，
+	// 一条 13 万 token 的巨型消息会把整本预算吃掉（实测 J1 因此不达标）。
+	headTok := 0
+	if tailTokens > 0 {
+		headTok = tailTokens
+		if headTok > 10_000 {
+			headTok = 10_000
+		}
+	}
+	start := compactHeadStart(msgs, headTok)
 	end := n - CompactProtectLastN
+	if tailTokens > 0 {
+		// ★ 尾段预算再受「历史总量一半」约束：否则短会话（总量 9k < 下限 10k）会被整本保护、
+		//   永远压不动——那又是一次「少而小 ⇒ 不可压」。任何会话至少留一半可压。
+		total := 0
+		for _, m := range msgs {
+			total += compactMessageTokens(*m)
+		}
+		if half := total / 2; half > 0 && tailTokens > half {
+			tailTokens = half
+		}
+	}
+	if tailTokens > 0 {
+		acc := 0
+		end = n
+		for end > start+1 {
+			tok := compactMessageTokens(*msgs[end-1])
+			if acc+tok > tailTokens {
+				break
+			}
+			acc += tok
+			end--
+		}
+		if end >= n {
+			end = n - 1 // 尾段至少留最后一条（不许把「最近一轮」也压掉）
+		}
+	}
+	// ★ 2026-11-25：布局合法性 —— 摘要（assistant）后面必须接非 assistant。
+	// 否则重建后会以连续 ≤2 条 assistant 结尾，上游直接 400：
+	//   "Cannot have 2 or more assistant messages at the end of the list"（实测真压就栽在这）。
+	// 做法：把尾段起点往前挪，直到 tail 的第一条不是 assistant（多留几条原文，宁多勿非法）。
+	if end > n {
+		end = n
+	}
+	// ① 中段最后一条（msgs[end-1]）不能是 assistant —— 摘要请求以 assistant 结尾会被引擎 400 拒收。
+	for end > start+1 && msgs[end-1].Role == "assistant" {
+		end--
+	}
+	// ② 只处理一种布局：尾段恰好 1 条且是 assistant ⇒ 摘要(assistant)与它相邻，重建后结尾两条 assistant。
+	//    ✗ 不要写成「尾首是 assistant 就一路往前挪」——那会把约束消息也移出中段，
+	//    导致「守卫应回滚」类判据失前提（实测撞 3 条）。
+	if end == n-1 && n-1 >= start+1 && msgs[n-1].Role == "assistant" {
+		end = n - 2
+	}
 	if start >= end {
 		return nil, nil // 没得压
 	}
@@ -698,7 +751,13 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 	// compactThresholdReadout 用保守下限代算并告警，**✗ 按 0 算**（那正是旧算式的错）。
 	fixedSys, fixedTools := s.resolveCompactOverheadFor(sessionID, opts)
 	ro := CompactThresholdFor(model, fixedSys, fixedTools) // 每次判定一行 🧮（含告警）
-	if !compactOverThresholdPtrWithOverhead(msgs, ro.Threshold) {
+	// ★ 2026-11-25 治本：加入引擎真值。实测 last_prompt_tokens=125,537 已超阈值 109,587，
+	//   但本地只估 msgs（≈54k）⇒ 连续 below_threshold，压缩永不触发。真值取自会话行（覆盖写）。
+	promptTruth := 0
+	if se, serr := s.GetSession(sessionID); serr == nil && se != nil {
+		promptTruth = se.LastPromptTokens
+	}
+	if !compactOverThresholdWithTruth(msgs, ro.Threshold, promptTruth) {
 		return false, nil
 	}
 
@@ -721,7 +780,7 @@ func (s *ChatStore) MaybeCompact(ctx context.Context, sessionID, model string, m
 		compactStateMu.Unlock()
 	}
 
-	src, ids := compactMiddleSegment(msgs)
+	src, ids := compactMiddleSegment(msgs, CompactTailTokens(model))
 	if len(src) == 0 || len(ids) == 0 {
 		return false, nil
 	}

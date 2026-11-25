@@ -9,23 +9,37 @@ func TestJudge(t *testing.T) {
 		wantAllow     bool
 		wantNeedHuman bool
 	}{
+		// ★ 2026-11-24 翻转：脑可写（推翻"写恒零"）——非批量自决
 		{
-			name:          "main+memory 拒",
+			name:          "main+memory 允许且 !NeedHuman",
 			req:           Request{Actor: ActorMain, Kind: WMemory},
-			wantAllow:     false,
+			wantAllow:     true,
 			wantNeedHuman: false,
 		},
 		{
-			name:          "main+skill 拒",
+			name:          "main+skill 允许且 !NeedHuman",
 			req:           Request{Actor: ActorMain, Kind: WSkill},
-			wantAllow:     false,
+			wantAllow:     true,
 			wantNeedHuman: false,
 		},
 		{
-			name:          "main+code 拒",
+			name:          "main+code 允许且 !NeedHuman",
 			req:           Request{Actor: ActorMain, Kind: WCode},
-			wantAllow:     false,
+			wantAllow:     true,
 			wantNeedHuman: false,
+		},
+		// 批量 / 已拍板 ⇒ 人签（Mr2109 定：能自决的不打扰人，重大事件才签）
+		{
+			name:          "main+code(批量) 允许且 NeedHuman",
+			req:           Request{Actor: ActorMain, Kind: WCode, Batch: true},
+			wantAllow:     true,
+			wantNeedHuman: true,
+		},
+		{
+			name:          "main+memory(已拍板) 允许且 NeedHuman",
+			req:           Request{Actor: ActorMain, Kind: WMemory, ChangesDecided: true},
+			wantAllow:     true,
+			wantNeedHuman: true,
 		},
 		{
 			name:          "main+ticket 允许",

@@ -2,6 +2,7 @@ package api
 
 import (
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -89,4 +90,100 @@ func ensureChatWorktree(sid string) string {
 	SetChatSessionWorkdir(sid, wt)
 	log.Printf("🌿 对话 %s 懒建树（首次写盘）：%s", sid, wt)
 	return wt
+}
+
+// ── 合流人签 · 只读摘要（2026-11-24 · 设计-主对话树 v0.6 §六）───────────────
+//
+// ★ 本系统**不做自动合流**：合流是不可逆动作（Mr2109 口径属「重大事件」），
+//   由人执行 git merge。系统只负责把「看清楚」的成本降到最低：
+//   分支名 + 改了哪些件 + 增删行数 + 领先主干几笔提交。
+//
+// 为什么不做"小改动自动合"：判断"什么算小"本身靠猜，猜错就等于静默把坏东西放进主干。
+
+// WtFile 一件改动。
+type WtFile struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Binary  bool   `json:"binary,omitempty"`
+}
+
+// WtSummary 会话工作树相对主干的只读摘要。
+type WtSummary struct {
+	HasTree      bool     `json:"has_tree"`
+	Branch       string   `json:"branch"`
+	Base         string   `json:"base"`          // 主干分支名
+	AheadCommits int      `json:"ahead_commits"` // 领先主干几笔提交
+	Files        []WtFile `json:"files"`
+	TotalAdded   int      `json:"total_added"`
+	TotalRemoved int      `json:"total_removed"`
+}
+
+// parseNumstat 解析 `git diff --numstat` 输出。
+// 格式：`<added>	<removed>	<path>`；二进制件是 `-	-	<path>`。
+// 解析不了的行走空件（不猜），保证"数不出来就不显示"而不是瞎报。
+func parseNumstat(out string) []WtFile {
+	var files []WtFile
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		f := WtFile{Path: parts[2]}
+		if parts[0] == "-" || parts[1] == "-" {
+			f.Binary = true
+			files = append(files, f)
+			continue
+		}
+		a, errA := strconv.Atoi(parts[0])
+		r, errR := strconv.Atoi(parts[1])
+		if errA != nil || errR != nil {
+			continue
+		}
+		f.Added, f.Removed = a, r
+		files = append(files, f)
+	}
+	return files
+}
+
+// WorktreeSummary 取某会话工作树的只读摘要（无树 ⇒ HasTree=false，不报错）。
+func WorktreeSummary(sid string) WtSummary {
+	wd := GetChatSessionWorkdir(sid)
+	if wd == "" {
+		return WtSummary{}
+	}
+	out := WtSummary{HasTree: true}
+	if b, err := gitOut(wd, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
+		out.Branch = strings.TrimSpace(b)
+	}
+	if b, err := gitOut(wd, "symbolic-ref", "--short", "HEAD"); err == nil {
+		_ = b // 分支名上面已取；此处保留避免未来换实现时漏取
+	}
+	// 主干分支名：从仓根取
+	if repo := worktreeRepoRoot(); repo != "" {
+		if b, err := gitOut(repo, "symbolic-ref", "--short", "HEAD"); err == nil {
+			out.Base = strings.TrimSpace(b)
+		}
+	}
+	// 未提交改动
+	if ns, err := gitOut(wd, "diff", "--numstat", "HEAD"); err == nil {
+		out.Files = parseNumstat(ns)
+		for _, f := range out.Files {
+			out.TotalAdded += f.Added
+			out.TotalRemoved += f.Removed
+		}
+	}
+	// 领先主干几笔提交
+	if out.Base != "" {
+		if c, err := gitOut(wd, "rev-list", "--count", out.Base+"..HEAD"); err == nil {
+			if n, err2 := strconv.Atoi(strings.TrimSpace(c)); err2 == nil {
+				out.AheadCommits = n
+			}
+		}
+	}
+	return out
 }

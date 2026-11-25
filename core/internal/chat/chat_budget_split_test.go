@@ -22,6 +22,7 @@ func TestChatBudgetSplitPerModel(t *testing.T) {
 		name      string
 		model     string
 		ctxEnv    string
+		capEnv    string // 可选：钉死思考上限（验"切分算法"的用例用，与"上限来源"解耦）
 		promptB   int
 		wantMax   int
 		wantThink int
@@ -31,17 +32,24 @@ func TestChatBudgetSplitPerModel(t *testing.T) {
 	}{
 		// ★ 2026-11-17：ctx 现在有「注册表 / 适配器镜像」两档兜底 ⇒ 这四格不再回落 16384 平顶，
 		// 改由「三格恒等式」判（wantMax=0 ⇒ 不钉死绝对值，只查 max == 思考上限 + 正文可得 且正文不低于下限）。
-		{"example-35b-v2·引擎思考上限 4096（镜像事实）", "example-35b-v2", "", 4000, 0, 4096, 0, 0, false},
-		{"qwen3.8·同上", "Qwen3.8-27B", "", 4000, 0, 4096, 0, 0, false},
-		{"gemma·非思考型全给正文", "gemma-4-26B", "", 4000, 0, 0, 0, 0, false},
-		{"deepseek·引擎未标定 ⇒ 按卵放大 1.5×", "deepseek-r1", "", 4000, 0, 8192, 0, 0, false},
-		{"ctx 已知·正常只收窄总额", "example-35b-v2", "32768", 4 * 24000, 5492, 1396, 4096, 1396, false},
-		{"ctx 紧·正文下限吃掉思考（引擎上限改不了）", "example-35b-v2", "32768", 4 * 23500, 5992, 1896, 4096, 1896, false},
-		{"ctx 已知·极紧 ⇒ 正文下限降级、思考让位", "example-35b-v2", "32768", 4 * 27000, 2492, 0, 2492, 0, false},
-		{"提示超窗 ⇒ 拒发（fail-closed）", "example-35b-v2", "32768", 4 * 30000, 0, 0, 0, 0, true},
+		// ★ 2026-11-24 口径（Mr2109 定）：思考上限 = **ctx 的 10%**（262144→26214；524288→52428）。
+		{"example-35b-v2·思考上限 = ctx 的 10%", "example-35b-v2", "", "", 4000, 0, 26214, 0, 0, false},
+		{"qwen3.8·同上（ctx 已按部署纠正为 262144）", "Qwen3.8-27B", "", "", 4000, 0, 26214, 0, 0, false},
+		{"gemma·非思考型全给正文", "gemma-4-26B", "", "", 4000, 0, 0, 0, 0, false},
+		{"deepseek·ctx 524288 ⇒ 上限 52428", "deepseek-r1", "", "", 4000, 0, 52428, 0, 0, false},
+		// 以下四例验的是「上限与正文下限怎么互相让位」⇒ 上限钉死，与来源解耦
+		{"ctx 已知·正常只收窄总额", "example-35b-v2", "32768", "4096", 4 * 24000, 5492, 1396, 4096, 1396, false},
+		{"ctx 紧·正文下限吃掉思考（引擎上限改不了）", "example-35b-v2", "32768", "4096", 4 * 23500, 5992, 1896, 4096, 1896, false},
+		{"ctx 已知·极紧 ⇒ 正文下限降级、思考让位", "example-35b-v2", "32768", "4096", 4 * 27000, 2492, 0, 2492, 0, false},
+		{"提示超窗 ⇒ 拒发（fail-closed）", "example-35b-v2", "32768", "4096", 4 * 30000, 0, 0, 0, 0, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.capEnv != "" {
+				t.Setenv("ZERG_ENGINE_THINK_CAP", tc.capEnv)
+			} else {
+				t.Setenv("ZERG_ENGINE_THINK_CAP", "")
+			}
 			if tc.ctxEnv != "" {
 				t.Setenv("ZERG_CHAT_CTX_TOKENS", tc.ctxEnv)
 			}
@@ -126,9 +134,21 @@ func TestChatEngineThinkCapMirrorMatchesAdapters(t *testing.T) {
 		if perr != nil {
 			t.Fatalf("%s 的 --reasoning-budget 值不可解析: %q", tc.file, m[1])
 		}
-		if got := chatEngineThinkCapFor(tc.model); got != want {
-			t.Fatalf("镜像漂移：%s ⇒ 思考上限记 %d，适配器声明 %d ⇒ 正文可得被记大 %d token",
-				tc.model, got, want, want-got)
+		got := chatEngineThinkCapFor(tc.model)
+		// ★ 2026-11-24 口径变更（Mr2109 定）：思考上限 = **模型最大上下文的 10%**。
+		//   ⇒ 常量镜像退为「ctx 未知时」的兜底；已知 ctx 时以 10% 为准（可被环境/部署注册表覆盖）。
+		if ctx, _ := chatCtxWindowFor(tc.model); ctx > 0 {
+			if wantPolicy := ctx / 10; got != wantPolicy {
+				t.Fatalf("统一口径（ctx 的 10%%）未生效：%s ⇒ 记 %d，应为 %d（ctx=%d）",
+					tc.model, got, wantPolicy, ctx)
+			}
+			if got > want {
+				t.Logf("提示：%s 的 10%% 口径(%d) > 适配器常量(%d) ⇒ 上限放宽，由部署注册表压回", tc.model, got, want)
+			}
+			continue
+		}
+		if got != want {
+			t.Fatalf("镜像漂移（ctx 未知，走兜底）：%s ⇒ 记 %d，适配器声明 %d", tc.model, got, want)
 		}
 	}
 }

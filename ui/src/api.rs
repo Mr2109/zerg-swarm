@@ -1004,7 +1004,7 @@ pub fn fetch_gap_pool_async_at(pool: &str, offset: usize, limit: usize) -> Share
     let out: SharedResult<Value> = Arc::new(Mutex::new(None));
     let out2 = out.clone();
     let path = format!(
-        "/api/gap-pools/{}/?offset={}&limit={}",
+        "/api/gap-pools/{}?offset={}&limit={}",
         urlencode_path(pool),
         offset,
         limit
@@ -1058,13 +1058,13 @@ pub fn fetch_chat_sessions_async(limit: u32, offset: u32) -> SharedResult<Vec<Va
 }
 
 /// 新建会话（异步）
-pub fn create_chat_session_async(model: String) -> SharedResult<Value> {
+pub fn create_chat_session_async(model: String, kind: String) -> SharedResult<Value> {
     let out: SharedResult<Value> = Arc::new(Mutex::new(None));
     let out2 = out.clone();
     runtime().spawn(async move {
         let client = http_client_json();
         let url = format!("{}/api/chat/sessions", api_base());
-        let body = serde_json::json!({"model": model, "source": "desktop"});
+        let body = serde_json::json!({"model": model, "source": "desktop", "kind": kind});
         let resp = client
             .post(&url)
             .header("X-Auth-Token", api_token())
@@ -1349,6 +1349,22 @@ pub fn fetch_chat_session_async(session_id: String) -> SharedResult<Value> {
     let out2 = out.clone();
     runtime().spawn(async move {
         let res = sync_get_public(&format!("/api/chat/sessions/{}", session_id)).await;
+        *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+    });
+    out
+}
+
+/// 合流人签：本会话工作树只读摘要（`GET /api/chat/sessions/{id}/worktree`）
+///
+/// 返回 `{has_tree, branch, base, ahead_commits, files:[{path,added,removed,binary}],
+/// total_added, total_removed}`。
+/// ★ 系统**只呈现、不合流** —— 合流是不可逆动作，由人执行 git merge。
+/// 读不到（老后端无此端点 / 无树）⇒ Err 或 has_tree=false，调用方按「无树」处理。
+pub fn fetch_chat_worktree_async(session_id: String) -> SharedResult<Value> {
+    let out: SharedResult<Value> = Arc::new(Mutex::new(None));
+    let out2 = out.clone();
+    runtime().spawn(async move {
+        let res = sync_get_public(&format!("/api/chat/sessions/{}/worktree", session_id)).await;
         *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
     });
     out

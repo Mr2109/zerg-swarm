@@ -6,6 +6,7 @@ mod api;
 mod app;
 mod markdown; // 对话正文 Markdown 排版渲染（标题/列表/代码块/段间距——Mr2109）
 mod modules; // v2.5.6 虫茧模块系统（Mr2109 2026-08-29——注册表+顶部导航）
+mod theme; // 设计令牌收口（Mr2109 2026-11-24·临时加——验测试用，接线由 Mr2109 定）
 
 // 多国语言（rust-i18n——默认中文——locales/ 目录）
 // fallback 方向 = en（设计稿 §7-7 拍板 2026-09-11）：不支持的系统语言回落英文，
@@ -94,6 +95,9 @@ fn main() -> eframe::Result<()> {
             setup_fonts(&cc.egui_ctx);
             // P4-26 图片加载器（svg loader——数学公式 KaTeX SVG 渲染用）
             egui_extras::install_image_loaders(&cc.egui_ctx);
+            // 设计令牌收口（theme.rs）：暗/亮两套同时注册，跟随系统切换。
+            // 只覆盖颜色（panel/window/link 三处），不动字号/间距/圆角。
+            theme::apply(&cc.egui_ctx);
             Ok(Box::new(app::ZergApp::new()))
         }),
     )

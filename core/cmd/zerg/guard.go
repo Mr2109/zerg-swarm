@@ -229,6 +229,27 @@ func writeGuardYes(inv *invocation, stderr io.Writer) int {
 	return exitUsage
 }
 
+// machineHasResidentModel —— 该机快照里**真的有**这个模型在跑吗（GAP-20261125-05）。
+//
+// 为什么不能只看 `models`：`models` 是**声明**清单（能装哪些），不代表已驻留。
+// 实测病态：卸载后 `models` 仍含该模型、`model` 格为空、`backend_state=idle` ⇒ 旧逻辑报
+// 「已在该状态」⇒ `agent load` 永远装不上、也永不冷启（只能手工起引擎，而手工起的不被路由认）。
+// 真驻留判据：`model` 格（当前在跑的模型）等于目标，且它在声明清单里。
+func machineHasResidentModel(o jsonObj, model string) bool {
+	if o == nil || strings.TrimSpace(model) == "" {
+		return false
+	}
+	if cell(o["model"]) != model {
+		return false
+	}
+	for _, m := range asList(o["models"]) {
+		if cell(m) == model {
+			return true
+		}
+	}
+	return false
+}
+
 // probeStateConflict —— 「已在该状态」的只读探测（§九 M4 幂等语义 · §十二 `P-031` 幂等优先）。
 //
 // 为什么在这一层：M4 要的是**先算差再动手**；`agent load <机> <模型>` 的目标机上该模型已在
@@ -256,10 +277,7 @@ func probeStateConflict(inv *invocation, cmd *command, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
 		return exitUsage, true
 	}
-	for _, m := range asList(o["models"]) {
-		if cell(m) != model {
-			continue
-		}
+	if machineHasResidentModel(o, model) {
 		// 已经在装载态 —— 分两档（§九 M4 §5.2 的硬规矩 + §十二 `P-031` 幂等优先）：
 		//   ① **幂等重跑**（没给任何「重建」旗标）：退 **0**、`changed=false`、明说「已在该状态」
 		//      —— **不许**退 1/2（「已存在」不是错）。
@@ -1184,6 +1202,25 @@ func cmdTaskRetryGuarded(inv *invocation, stdout, stderr io.Writer) int {
 
 const portPrecheckZergProcPrefix = "zerg-agent"
 
+// isZergFamilyProc —— 端口属主是不是「本族」进程。
+//
+// ★ 2026-11-25 修（GAP-20261125-04）：macOS 的 `lsof` **COMMAND 列截断到 9 字符**，
+//
+//	本族进程会显示成 `zerg-agen`；原来只做 `HasPrefix(实测名, "zerg-agent")` ⇒ 恒 false
+//	⇒ 把自家的 zerg-agentd 判成「非本族占用」⇒ `agent load` 被自己的进程挡住（退码 14）。
+//	修法：双向前缀匹配（名字被截断时，用常量去匹配实测名）。
+func isZergFamilyProc(name string) bool {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return false
+	}
+	if strings.HasPrefix(n, portPrecheckZergProcPrefix) {
+		return true
+	}
+	// 被截断（lsof 9 字符上限）：实测名是常量的前缀且足够长，才认
+	return len(n) >= 8 && strings.HasPrefix(portPrecheckZergProcPrefix, n)
+}
+
 // portOwner —— 一个 LISTEN 属主（pid + 进程名，取自 lsof 的 COMMAND/PID 两列）。
 type portOwner struct{ PID, Process string }
 
@@ -1304,7 +1341,7 @@ func agentLoadPortPrecheck(inv *invocation, machine string, stderr io.Writer) in
 	}
 	foreign := []string{}
 	for _, o := range owners {
-		if !strings.HasPrefix(o.Process, portPrecheckZergProcPrefix) {
+		if !isZergFamilyProc(o.Process) {
 			foreign = append(foreign, o.PID+"("+o.Process+")")
 		}
 	}

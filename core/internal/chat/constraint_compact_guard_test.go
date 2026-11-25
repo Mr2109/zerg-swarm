@@ -153,6 +153,9 @@ func TestCompactGuardKeepsConstraintEntries(t *testing.T) {
 }
 
 // ② 无约束：压缩覆盖范围与旧口径逐条相同，且不出现守卫日志
+// isLastIdx —— 是否为最后一条（尾段至少留一条的判据用）。
+func isLastIdx(i, n int) bool { return i == n-1 }
+
 func TestCompactGuardNoConstraintZeroChange(t *testing.T) {
 	st := newGuardStore(t)
 	se, err := st.CreateSession("gemma-12B", "desktop", "", "约束守卫②")
@@ -171,19 +174,35 @@ func TestCompactGuardNoConstraintZeroChange(t *testing.T) {
 		t.Fatalf("无约束 ⇒ 照旧压: did=%v err=%v", did, cerr)
 	}
 	active := guardActiveIDs(t, st, se.ID)
-	// 首 3 + 尾 20 保留 + 本次摘要 1 条；中间 17 条全部归档（与旧口径逐条相同）
-	wantActive := CompactProtectFirstN + CompactProtectLastN + 1
-	if len(active) != wantActive {
-		t.Fatalf("无约束时压缩覆盖范围应与旧口径一致：活动 %d 条，期望 %d 条", len(active), wantActive)
+	// ★ 2026-11-25：尾段已按 token 预算保（不再固定 20 条）⇒ 「零改动」的判据改为
+	// **与当前策略算出的切点一致**（守卫不得额外吞掉或放过多余消息），不再钉死旧条数。
+	_, wantSum := compactMiddleSegment(msgs, CompactTailTokens("gemma-12B"))
+	if len(wantSum) == 0 {
+		t.Fatal("夹具应在当前策略下可压（否则本用例测不到东西）")
 	}
-	for _, idx := range []int{0, 1, 2, 20, 39} {
+	wantActive := len(msgs) - len(wantSum) + 1 // 保留段 + 1 条摘要
+	if len(active) != wantActive {
+		t.Fatalf("无约束时压缩覆盖范围应与策略切点一致：活动 %d 条，期望 %d 条（压 %d 条）",
+			len(active), wantActive, len(wantSum))
+	}
+	// 首段 3 条与最后一条必在活动面
+	for _, idx := range []int{0, 1, 2, len(ids) - 1} {
 		if _, ok := active[ids[idx]]; !ok {
 			t.Fatalf("保护段消息 #%d 不该被归档", ids[idx])
 		}
 	}
-	for _, idx := range []int{3, 10, 19} {
-		if _, ok := active[ids[idx]]; ok {
-			t.Fatalf("中间段消息 #%d 应被归档（零行为变化）", ids[idx])
+	// 策略判定的中段必须全部归档（守卫既不许多压也不许少压）
+	inSum := map[int64]bool{}
+	for _, id := range wantSum {
+		inSum[id] = true
+	}
+	for i, id := range ids {
+		_, alive := active[id]
+		if inSum[id] && alive {
+			t.Fatalf("策略中段消息 #%d（索引 %d）应被归档，却还在活动面", id, i)
+		}
+		if !inSum[id] && i >= CompactProtectFirstN && !alive && !isLastIdx(i, len(ids)) {
+			t.Fatalf("保留段消息 #%d（索引 %d）被多压了（守卫不该改变范围）", id, i)
 		}
 	}
 	if strings.Contains(buf.String(), "🔒 压缩保留约束") {

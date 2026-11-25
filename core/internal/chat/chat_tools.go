@@ -109,6 +109,14 @@ func ChatFaceToolDefs() []ChatToolDef {
 		}
 		out = append(out, d)
 	}
+	// ★ 2026-11-24 Mr2109 拍板：工具面 **7 → 8 件**，加 `chat_dispatch`（脑派发子对话）。
+	//
+	// 为什么值得破"恰 7 件"这条契约：派发是**脑的本职**（子对话只能由它派，I2），
+	// 不是"绕过虫族命令去干杂活"。它不写文件，只建 kind=sub 会话；能不能派由执行侧
+	// （api.SetDispatchHook）判：只认 kind=main、每 main ≤3 路、parent 必须指向该 main。
+	//
+	// 工具面对所有对话可见、执行侧按会话种类拦 —— 与 read_only 的分层同款（可见 ≠ 可执行）。
+	out = append(out, ChatDispatchToolDefs()...)
 	return out
 }
 

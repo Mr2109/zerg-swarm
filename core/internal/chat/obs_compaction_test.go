@@ -128,6 +128,16 @@ func mustOneEvent(t *testing.T, lines []compactObsLine, event string) compactObs
 }
 
 // assertIDPartition — 集合不变式：不重叠 + 并集 = 原集合（口径见 compactObsFactsOf）
+// obsContainsID —— 有序 id 列表里是否含某 id（二分即可，量小直接遍历）。
+func obsContainsID(list []int64, id int64) bool {
+	for _, v := range list {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
 func assertIDPartition(t *testing.T, cp *CompactionObs, all []int64) {
 	t.Helper()
 	kept := map[int64]bool{}
@@ -269,8 +279,14 @@ func TestCompactObsSuccessPair(t *testing.T) {
 	if cp.MessagesBefore != n {
 		t.Errorf("messages_before=%d，期望 %d", cp.MessagesBefore, n)
 	}
-	if cp.MessagesAfter == nil || *cp.MessagesAfter != n-7+1 {
-		t.Errorf("messages_after 应为 %d（30-7 软归档 + 1 条摘要）；实得 %v", n-7+1, cp.MessagesAfter)
+	// ★ 2026-11-25：中段条数由 token 预算决定 ⇒ 不再写死 7，按事件自报的 summarized 集合推算，
+	// 并与库里的真实归档状态对账（下面 assertIDPartition + 归档一致性）。
+	sumN := len(cp.SummarizedIDs)
+	if sumN == 0 {
+		t.Fatal("本次压缩应至少压掉一条")
+	}
+	if cp.MessagesAfter == nil || *cp.MessagesAfter != n-sumN+1 {
+		t.Errorf("messages_after 应为 %d（%d-%d + 1 条摘要）；实得 %v", n-sumN+1, n, sumN, cp.MessagesAfter)
 	}
 	if cp.Depth != 1 {
 		t.Errorf("首次压缩 compaction_depth 应为 1，实得 %d", cp.Depth)
@@ -284,8 +300,18 @@ func TestCompactObsSuccessPair(t *testing.T) {
 	if cp.LatencyMS == nil {
 		t.Error("completed 必须带 latency_ms")
 	}
-	if cp.TurnsSummarized != 3 {
-		t.Errorf("被压段（索引 3..9，角色交替）里 user 应为 3 条，实得 %d", cp.TurnsSummarized)
+	// user 条数改为从库里按 id 数（角色交替是夹具约定，不许写死 3）。
+	// ★ 必须是 ListMessages（**含已归档**）：压缩成功后中段已被归档，GetActiveMessages 里看不到。
+	wantTurns := 0
+	if all, err := st.ListMessages(se.ID); err == nil {
+		for _, m := range all {
+			if m.Role == "user" && obsContainsID(cp.SummarizedIDs, m.ID) {
+				wantTurns++
+			}
+		}
+	}
+	if cp.TurnsSummarized != wantTurns {
+		t.Errorf("turns_summarized=%d，按被压段里真实 user 条数应为 %d", cp.TurnsSummarized, wantTurns)
 	}
 	// started 不得带终态才知道的量（缺席=未知，不许写 0 顶替）
 	if sc := started.Compaction; sc.TokensAfter != nil || sc.MessagesAfter != nil ||
@@ -420,9 +446,11 @@ func TestCompactObsNothingWhenNotCompacting(t *testing.T) {
 	st, _ := newCompactStore(t)
 	ctx := context.Background()
 
-	// A) 消息数不足（10 条长消息）——token 虽超阈值也不压
-	seA, _ := st.CreateSession("gemma-12B", "desktop", "", "T3.1 反例A 条数不足")
-	compactSeed(t, st, seA.ID, 10, strings.Repeat("测", 300))
+	// A) **token 不足**（10 条短消息）——不压。
+	// ★ 2026-11-25：旧口径「条数不足 ⇒ 不压」已被 token 尾段策略取代：条数少但有料（10×300 字）
+	//   现在**应当**可压。要构造「不压」的反例，只能靠 token 真的没到线。
+	seA, _ := st.CreateSession("gemma-12B", "desktop", "", "T3.1 反例A token不足")
+	compactSeed(t, st, seA.ID, 10, "hi")
 	if did, err := st.MaybeCompact(ctx, seA.ID, "gemma-12B", compactActive(t, st, seA.ID), nil,
 		func(context.Context, []map[string]any) (string, error) { return obsStructuredSummary(), nil }, false); did || err != nil {
 		t.Fatalf("A 不应压缩：did=%v err=%v", did, err)
@@ -519,8 +547,9 @@ func TestCompactObsKeptSummarizedPartition(t *testing.T) {
 	const n = 31                                                  // 首 3 + 尾 20 保护 ⇒ 中间段 = 索引 3..10（8 条）
 	ids := compactSeed(t, st, se.ID, n, strings.Repeat("测", 140)) // 31×200=6200 token > 4096 阈值
 
-	wantSummarized := ids[CompactProtectFirstN : n-CompactProtectLastN]
-	wantKept := append(append([]int64{}, ids[:CompactProtectFirstN]...), ids[n-CompactProtectLastN:]...)
+	// ★ 2026-11-25：尾段保护已从「条数」改为「token 预算」⇒ 中段切点不再可由条数推出。
+	// 本判据改为验**结构不变量**（策略无关），不再钉死具体切点：
+	//   · 首 3 条与最后 1 条必在 kept；· summarized 连续；· 两者不重叠且并集=全集（assertIDPartition）。
 
 	if did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", compactActive(t, st, se.ID), nil,
 		func(context.Context, []map[string]any) (string, error) { return obsStructuredSummary(), nil }, false); err != nil || !did {
@@ -528,12 +557,34 @@ func TestCompactObsKeptSummarizedPartition(t *testing.T) {
 	}
 	cp := mustOneEvent(t, readCompactObsLines(t), obsEventCompactionCompleted).Compaction
 
-	// 小固定集：事件给的集合 == 按保护段算出来的集合
-	if got, want := obsSortedIDs(cp.SummarizedIDs), obsSortedIDs(wantSummarized); !obsSameIDs(got, want) {
-		t.Errorf("summarized_message_ids=%v，期望 %v", got, want)
+	// 结构不变量（策略无关）
+	sum := obsSortedIDs(cp.SummarizedIDs)
+	kept := obsSortedIDs(cp.KeptIDs)
+	if len(sum) == 0 {
+		t.Fatal("应压掉至少一条（否则本用例无意义）")
 	}
-	if got, want := obsSortedIDs(cp.KeptIDs), obsSortedIDs(wantKept); !obsSameIDs(got, want) {
-		t.Errorf("kept_message_ids=%v，期望 %v", got, want)
+	// ① 首 3 条必在 kept
+	for i := 0; i < CompactProtectFirstN; i++ {
+		if !obsContainsID(kept, ids[i]) {
+			t.Errorf("首段第 %d 条 %d 不在 kept（首段必须保护）", i+1, ids[i])
+		}
+	}
+	// ② 最后 1 条必在 kept（最近一轮原文必须保留）
+	if !obsContainsID(kept, ids[n-1]) {
+		t.Errorf("最后一条 %d 不在 kept（尾段至少留一条）", ids[n-1])
+	}
+	// ③ summarized 必须连续
+	for i := 1; i < len(sum); i++ {
+		if sum[i] != sum[i-1]+1 {
+			t.Errorf("summarized 不连续：%d 后接 %d", sum[i-1], sum[i])
+			break
+		}
+	}
+	// ④ summarized 里不许出现首段
+	for i := 0; i < CompactProtectFirstN; i++ {
+		if obsContainsID(sum, ids[i]) {
+			t.Errorf("首段第 %d 条被压掉（违反保护）", i+1)
+		}
 	}
 	// 不重叠 + 并集 = 原集合
 	assertIDPartition(t, cp, ids)
@@ -559,10 +610,10 @@ func TestCompactObsKeptSummarizedPartition(t *testing.T) {
 			t.Errorf("被压缩消息 #%d 应归档（active=%v compacted=%v）", m.ID, m.Active, m.Compacted)
 		}
 	}
-	// turns_summarized：段内 user 条数（compactSeed 角色交替，偶数索引=user）
+	// turns_summarized：按事件自报的 summarized 集合去库里数 user 条数（切点已由 token 决定，不许按索引推）
 	wantTurns := 0
-	for i := CompactProtectFirstN; i < n-CompactProtectLastN; i++ {
-		if i%2 == 0 {
+	for _, m := range all {
+		if m.Role == "user" && obsContainsID(cp.SummarizedIDs, m.ID) {
 			wantTurns++
 		}
 	}

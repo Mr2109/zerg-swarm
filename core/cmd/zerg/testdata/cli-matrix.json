@@ -16167,6 +16167,18 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "本面写盘（片文件）⇒ 缺 --yes 且非 --dry-run **执行前判** 退 2；池件一个字节不写"
+    },
+    {
+      "id": "chat/turns#未知旗标",
+      "command": "chat turns",
+      "argv": [
+        "chat",
+        "turns",
+        "--nope"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "未知旗标 ⇒ 用法错 rc=2（执行前判：不碰主控、不碰网络、不碰租约面 ⇒ 无主控环境里也是同一条退码）"
     }
   ],
   "tiers": {

@@ -304,6 +304,36 @@ func chatThinkCapFor(model string) int {
 // ★ 漂移的代价（本文件曾写 256，适配器早已是 4096）：账上「正文可得」= max−256，引擎却能吃 4096
 // ⇒ 紧 ctx 下正文实际比账面少 3840 token，正是 GAP-20261029-12 的形状（思考吃预算、正文被截）。
 func chatEngineThinkCapFor(model string) int {
+	// ★ 2026-11-24 治本：**先读部署事实**，常量镜像只当兜底。
+	//   实测落差：Mr2109 上 example-35b-v2 引擎 `--reasoning-budget 16384`，镜像曾是 4096
+	//   ⇒ 正文额度多算 12288 token ⇒ 思考吃光正文、finish=length、0 落件。
+	if v := strings.TrimSpace(os.Getenv("ZERG_ENGINE_THINK_CAP")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	ensureEngineThinkCapsLoaded()
+	if n, ok := LookupEngineThinkCap(model); ok {
+		return n
+	}
+	// ★ Mr2109 2026-11-24 定（统一口径）：**思考上限 = 该模型最大上下文的 10%**。
+	//   依据：主流四家（Anthropic budget_tokens < max_tokens；Qwen3 官方示例思考占输出 50%；
+	//   Gemini 硬截断到上限即返回截断/空输出；llama.cpp --reasoning-budget 是硬截断采样器）
+	//   没有任何一家给"整窗"——给整窗等于数学上保证正文为空。
+	//   10% 对 262144 窗口 = 26214，是实测 P99(6111) 的 4.3 倍、max(8552) 的 3 倍 ⇒ 宽裕且留足正文。
+	// ★ 但**非思考型**模型不给思考额度（gemma 这类没有 reasoning 通道，给了等于白扣正文）：
+	//   先看族别，思考族才按 10% 给。
+	// 「是不是思考型」= 计划档认它 **或** 适配器给它声明过上限（如 k2：镜像有、计划表没有）。
+	if chatThinkCapFor(model) > 0 || chatEngineThinkCapMirror(model) > 0 {
+		if ctx, _ := chatCtxWindowFor(model); ctx > 0 {
+			return ctx / 10
+		}
+	}
+	return chatEngineThinkCapMirror(model)
+}
+
+// chatEngineThinkCapMirror — 适配器声明的引擎思考上限（**兜底常量**，只在 ctx 未知时用）。
+func chatEngineThinkCapMirror(model string) int {
 	m := strings.ToLower(model)
 	for _, k := range []string{"example-35b-v2", "qwen3.8", "k2"} {
 		if strings.Contains(m, k) {

@@ -56,11 +56,14 @@ type ControlHandlers struct {
 
 // NewControlHandlers 创建控制处理器。
 func NewControlHandlers(token string, cfg *config.FleetConfig) *ControlHandlers {
-	return &ControlHandlers{
-		Token:  token,
-		Fleet:  cfg.Fleet,
-		Models: cfg.Models,
+	// ★ 2026-11-25：`cfg == nil` 时不许 panic（实测 TestCoreLogs_WithLogs 直接 SIGSEGV 在 cfg.Models）。
+	// 构造函数对空依赖应当是"零值可用"，不是崩溃 —— 调用方漏注依赖是配置问题，不是进程该炸的理由。
+	h := &ControlHandlers{Token: token}
+	if cfg != nil {
+		h.Fleet = cfg.Fleet
+		h.Models = cfg.Models
 	}
+	return h
 }
 
 // SetConfigSource 注入口（缺口 GAP-20260925-42）：让本处理器与主控的 `Handlers.Config`
@@ -820,7 +823,11 @@ func (h *ControlHandlers) CoreStatusHandler(w http.ResponseWriter, r *http.Reque
 }
 
 // CoreLogsHandler 处理 GET /api/core/logs——主控最近日志。
-// 从本地日志文件 /tmp/zerg-core.log 读取尾部 N 行（不存在则返回空）。
+// 只读面，走 /api/core/status 那组路由（cmd/zerg-core/main.go:236-237）：与 CoreStatusHandler 同一套 AuthMiddleware 鉴权，
+// 同属「主控自身查询面」，只读、GET —— 挂这一组即与既有接口鉴权口径一致。
+//
+// §九 M20 O2：不许吞错 —— 读不到日志**不得**冒充「没有日志」返回 200 + 空数组。
+// 日志文件不存在/不可读一律回明确错误（4xx/5xx + 错误码 + path），让调用方能区分「真没日志」与「拿不到」。
 func (h *ControlHandlers) CoreLogsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeErrorCode(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "仅支持 GET 方法")
@@ -829,8 +836,10 @@ func (h *ControlHandlers) CoreLogsHandler(w http.ResponseWriter, r *http.Request
 	logPath := filepath.Join(statepath.RuntimeLogDir(), "zerg-core.log")
 	lines, err := tailFile(logPath, 200)
 	if err != nil {
-		// 日志文件不存在不算错误，返回空
-		writeJSON(w, http.StatusOK, map[string]interface{}{"logs": []string{}, "path": logPath})
+		// 读不到日志 = 明确错误，不冒充「没有日志」。
+		// 文件不存在（ENOENT）与权限不足（EACCES）同样回 500 —— 因为「拿不到」绝不能伪装成「空」，
+		// 否则 UI/CLI 会误判主控健康、漏掉真正的故障（§九 M20 O2 fail-closed）。
+		writeErrorCode(w, http.StatusInternalServerError, "LOGS_UNREADABLE", "读不到主控日志："+err.Error()+"（path="+logPath+"）")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"logs": lines, "path": logPath})

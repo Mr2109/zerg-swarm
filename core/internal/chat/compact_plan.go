@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 )
 
 // CompactPlan — 一次手动压缩的「先算」结果（人面/机器面共用）。
@@ -36,6 +37,16 @@ type CompactPlan struct {
 	FirstMiddleSHA string `json:"first_middle_sha256,omitempty"`
 	// Source 标 tokens_before 的来源口径：engine=引擎回报的 prompt_tokens，estimate=本地估算
 	Source string `json:"source,omitempty"` // engine|estimate
+	// ★ 2026-11-25 诊断三格：尾预算到底取了多大、实际保了几条、压了几条。
+	// 为什么要有：尾段改 token 口径后，实测释放量只有预期的 1/4，光看 before/after 定位不了
+	// 是「预算取错」还是「切点算错」。
+	TailTokens int `json:"tail_tokens"`
+	// LayoutTail —— 压缩后消息列表**最后 6 个角色**（user/assistant/tool …）。
+	// 为什么要有：真压被上游 400 拒过（"Cannot have 2 or more assistant messages at the end"），
+	// 而主控日志面读不到 ⇒ 把关键的那一段角色序列直接放进试运行输出。
+	LayoutTail string `json:"layout_tail"`
+	SrcCount   int    `json:"src_count"`
+	KeptCount  int    `json:"kept_count"`
 }
 
 // PlanCompact — 只读先算。sysPrompt/toolsJSON 参与阈值里的固定开销（与真压缩口径一致）。
@@ -56,7 +67,8 @@ func PlanCompact(msgs []*Message, model, sysPrompt, toolsJSON string) CompactPla
 		p.Reason = "未达压缩阈值（条数/token 都还没到线）"
 		return p
 	}
-	src, ids := compactMiddleSegment(msgs)
+	tailTok := CompactTailTokens(model)
+	src, ids := compactMiddleSegment(msgs, tailTok)
 	if len(src) == 0 || len(ids) == 0 {
 		p.Reason = "保护段（首 " + strconv.Itoa(CompactProtectFirstN) + " 条 + 尾 " +
 			strconv.Itoa(CompactProtectLastN) + " 条）占满，没有可压的中段"
@@ -70,6 +82,22 @@ func PlanCompact(msgs []*Message, model, sysPrompt, toolsJSON string) CompactPla
 		p.Reason = "可压中段没有可省的内容（原文已是空/极短）"
 		return p
 	}
+	p.TailTokens = tailTok
+	{
+		roles := make([]string, 0, 8)
+		for i := 0; i < len(msgs) && i < 3; i++ {
+			roles = append(roles, msgs[i].Role)
+		}
+		roles = append(roles, "assistant(摘要)")
+		for i := len(msgs) - 6; i < len(msgs); i++ {
+			if i >= 0 {
+				roles = append(roles, msgs[i].Role)
+			}
+		}
+		p.LayoutTail = strings.Join(roles, ",")
+	}
+	p.SrcCount = len(src)
+	p.KeptCount = len(msgs) - len(src)
 	p.Compressible = true
 	p.MessagesAfter = len(msgs) - len(src) + 1 // 中段 k 条 → 1 条摘要行
 	p.TokensFreed = freed

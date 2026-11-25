@@ -341,5 +341,16 @@ func cmdtable_chat() []*command {
 			endpoint: "PATCH /api/chat/messages/{mid}",
 			run:      cmdChatEdit,
 		},
+		{
+			path:     []string{"chat", "turns"},
+			kind:     "ChatTurns",
+			summary:  "对话轮次只读快照（`GET /api/internal/chat/turns` · 逐条列出会话 / 已跑时长 / 最后心跳 / 状态；状态 running/stalled/dead 取自我端租约心跳，**只读快照，不取消任何轮次**）",
+			usage:    "zerg chat turns [--json <字段>]",
+			arity:    "none",
+			args:     nil,
+			fields:   chatTurnsFields,
+			endpoint: "GET /api/internal/chat/turns",
+			run:      cmdChatTurns,
+		},
 	}
 }

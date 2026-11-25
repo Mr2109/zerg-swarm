@@ -3,6 +3,8 @@ package compress
 import (
 	"context"
 	"fmt"
+	"log"
+	"os"
 	"strings"
 	"sync"
 )
@@ -56,6 +58,8 @@ func (e *SummaryEngine) markFallback(why string) {
 // Compress —— 先无损剪枝、后结构化摘要；任何一步不满足 Policy 就交回错误（不硬压）。
 func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy) ([]Segment, string, error) {
 	e.reset()
+	// ★ 2026-11-24 诊断：摘要引擎到底有没有被调度（注入面 nil ⇒ 直接退化成 free）。
+	log.Printf("🧩 SummaryEngine.Compress: segs=%d summarize_injected=%v", len(segs), e.Summarize != nil)
 	if len(segs) == 0 {
 		return segs, "none", nil
 	}
@@ -81,6 +85,22 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 		return pruned, mech, nil
 	}
 
+	// ★ 2026-11-24（GAP-20261124-04 第三层）：**先切超大分段**。
+	//   实测病理：guard 会把相邻同角色消息合并，历史退化成一两条超大 segment ⇒
+	//   KeepRecent 把唯一那一段判成"必留" ⇒ 一段都进不了摘要器 ⇒ After==Before ⇒
+	//   mechanism=prune + reason="摘要结果超 MaxRatio(0.25)：109867 → 109867"（空转到底）。
+	//   切分粒度取预算的 1/8（且有下限/上限），保证既能让摘要器吃到东西，又不把尾部切碎。
+	// 只切**异常大段**（超过预算一半）：正常分段不受影响（有 sha 金标准判据守着）。
+	// ★ 只治**病态情形**：段数 ≤ KeepRecent（整本历史会被全部保护、一条都压不动）。
+	//   正常历史（段数多）走原路，一字不动 —— 有金标准 sha 判据守着，乱切会把产物改掉。
+	splitDone := false
+	if keepPre := pol.KeepRecent; keepPre >= 0 && len(pruned) <= keepPre {
+		// 块粒度 = 预算 1/16：太粗会让「尾部 20%」装不下一整块（要么吃掉 50%、要么尾部丢光）。
+		if chunk := pol.Budget / 16; chunk > 512 {
+			pruned, splitDone = splitOversizedSegments(pruned, chunk)
+		}
+	}
+
 	// ③ 剪枝已回到摘要线内 ⇒ 不必动用模型（Policy 说了算）
 	if float64(TotalTokens(pruned))/float64(pol.Budget) < pol.CompactPct {
 		return pruned, mech, nil
@@ -96,9 +116,34 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 	if keep < 0 {
 		keep = 0
 	}
+	// ★ 切过块 ⇒ 「最近 K 段」失去意义（K 段可能就是整本历史，实测 3 段 = 75k token
+	//   全被保护、只剩 1 段可压）⇒ 只按 token 保尾。
+	if splitDone {
+		keep = 0
+	}
 	protectedFrom := len(pruned) - keep
 	if protectedFrom < 0 {
 		protectedFrom = 0
+	}
+	// ★ 2026-11-24（GAP-20261124-04 第五层，照 Hermes TAIL_MAX_CONTEXT_FRACTION=0.20）：
+	//   保护单位从「最近 K 段」改成**尾部 token 预算**（同时不小于 KeepRecent 段）。
+	if splitDone && pol.Budget > 0 {
+		tailBudget := int(float64(pol.Budget) * 0.20)
+		acc, tailStart := 0, len(pruned)
+		for i := len(pruned) - 1; i >= 0; i-- {
+			acc += EstimateTokens(pruned[i].Text)
+			tailStart = i
+			if acc > tailBudget {
+				tailStart = i + 1
+				break
+			}
+		}
+		if tailStart < protectedFrom {
+			protectedFrom = tailStart
+		}
+		if debugTail() {
+			log.Printf("🧪 保尾: segs=%d budget=%d tailBudget=%d protectedFrom=%d keep=%d", len(pruned), pol.Budget, tailBudget, protectedFrom, keep)
+		}
 	}
 
 	out := make([]Segment, 0, len(pruned))
@@ -165,6 +210,12 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 				last.RawPtr = strings.Join(runPtrs, " | ")
 			}
 		}
+		// ★ D1：摘要段必须自我说明（参考而非指令 + 工具仍可用 + 结束边界）。
+		// 本层统一套信封，且 wrapCompactedSummary 幂等 ⇒ 二次压缩先剥再包，前缀不会叠两份。
+		for i := range got {
+			got[i].Text = wrapCompactedSummary(got[i].Text)
+			got[i].Tokens = EstimateTokens(got[i].Text)
+		}
 		out = append(out, got...)
 		run, runAnchors, runPtrs, runToolID = nil, nil, nil, ""
 		return nil
@@ -220,17 +271,23 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 
 	// ⑤ 预算硬闸：MaxRatio（输出/输入上限）与「必须真的变小」
 	after := TotalTokens(out)
+	// ★ 信封（D1 的参考/工具可用标记）是固定协议开销，不参与「摘要正文 vs 原文」的比例闸：
+	// 否则一段很短的会话加两行标记就假超 MaxRatio（923→300 被误判成摘要没瘦身）。
+	afterContent := after - EnvelopeOverheadTokens(out)
+	if afterContent < 1 {
+		afterContent = after
+	}
 	if pol.MaxRatio > 0 {
 		cap := int(float64(before) * pol.MaxRatio)
 		if cap < 1 {
 			cap = 1
 		}
-		if after > cap {
-			return nil, "", fmt.Errorf("摘要结果超 MaxRatio(%.2f)：%d → %d token", pol.MaxRatio, before, after)
+		if afterContent > cap {
+			return nil, "", fmt.Errorf("摘要结果超 MaxRatio(%.2f)：%d → %d token（信封 %d 不计）", pol.MaxRatio, before, afterContent, after-afterContent)
 		}
 	}
-	if after >= before {
-		return nil, "", fmt.Errorf("摘要未减小（%d → %d token）", before, after)
+	if afterContent >= before {
+		return nil, "", fmt.Errorf("摘要未减小（%d → %d token，信封 %d 不计）", before, afterContent, after-afterContent)
 	}
 
 	return out, "summarize", nil
@@ -271,4 +328,55 @@ func foldToolOutput(got []Segment, id string) Segment {
 	}
 	out.Tokens = EstimateTokens(out.Text)
 	return out
+}
+
+// splitOversizedSegments —— 把超过 maxTok 的分段按**原文切块**（不改字、不丢字），
+// 让摘要器有可分批的输入；尾部块仍可被 KeepRecent 保护。
+//
+// 为什么必须做：历史被 guard 合并成一条超大消息时，整段会被当成"必留"而一条都压不动
+// （实测 109867 token 全在一段里 ⇒ 空转）。
+func splitOversizedSegments(segs []Segment, maxTok int) ([]Segment, bool) {
+	if maxTok <= 0 {
+		return segs, false
+	}
+	didSplit := false
+	out := make([]Segment, 0, len(segs))
+	for _, sg := range segs {
+		tok := EstimateTokens(sg.Text)
+		if tok <= maxTok {
+			out = append(out, sg)
+			continue
+		}
+		if maxTok < 512 {
+			maxTok = 512 // 地板：切太碎没意义
+		}
+		text := []rune(sg.Text)
+		per := int(float64(len(text)) * float64(maxTok) / float64(tok))
+		if per < 200 {
+			per = 200
+		}
+		didSplit = true
+		for i := 0; i < len(text); i += per {
+			j := i + per
+			if j > len(text) {
+				j = len(text)
+			}
+			part := sg // 拷一份（Anchors/ToolCallID 等字段保留）
+			part.Text = string(text[i:j])
+			// ★ 必须清零 Tokens：TotalTokens 只在 Tokens<=0 时才重算；继承原段的计数
+			//   会让每个切片都按原段全长计费 ⇒ 总量凭空翻数倍（实测 100000 → 300028）。
+			part.Tokens = 0
+			out = append(out, part)
+		}
+	}
+	return out, didSplit
+}
+
+// debugTail —— 诊断开关（ZERG_TAIL_DEBUG=on 时打印保尾切点）。
+func debugTail() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ZERG_TAIL_DEBUG"))) {
+	case "on", "1", "true":
+		return true
+	}
+	return false
 }

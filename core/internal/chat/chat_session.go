@@ -35,11 +35,16 @@ type Session struct {
 	InputTokens     int     `json:"input_tokens"`
 	OutputTokens    int     `json:"output_tokens"`
 	ReasoningTokens int     `json:"reasoning_tokens"`
-	Pinned          bool    `json:"pinned"`
-	Archived        bool    `json:"archived"`
-	ParentTaskID    string  `json:"parent_task_id,omitempty"`
-	Source          string  `json:"source"`
-	ParentSessionID string  `json:"parent_session_id,omitempty"`
+	// LastPromptTokens —— 本轮（最近一轮）prompt 用量，覆盖写（不是终身累计）。
+	// ★ 2026-11-25（GAP-20261124-04 治本）：与 input_tokens 的"终身累计"区分——
+	//   会话级用量累加容易累计过线误判压缩耗尽，故新增本列存「本轮真值」，loopcore 用它触发压缩。
+	//   老行/未知为 0（loopcore 走估算）。
+	LastPromptTokens int    `json:"last_prompt_tokens"`
+	Pinned           bool   `json:"pinned"`
+	Archived         bool   `json:"archived"`
+	ParentTaskID     string `json:"parent_task_id,omitempty"`
+	Source           string `json:"source"`
+	ParentSessionID  string `json:"parent_session_id,omitempty"`
 	// Machine —— 本会话钉在哪台机器上跑（空 = 不钉，走默认择优）。
 	// ★ 2026-10-31 Mr2109 定：对话要能指定设备模型；全局 route pin 一个模型只能钉一台，
 	//   会话级这一层才能「A 会话跑 Mr2109、B 会话跑 edge-node」。
@@ -77,15 +82,10 @@ func (s *ChatStore) CreateSessionKind(model, source, parentSessionID, title, mac
 	if kind != "main" && kind != "sub" {
 		return nil, fmt.Errorf("chat: 未知会话 kind %q（闭集 main|sub）", kind)
 	}
-	if kind == "main" {
-		var n int
-		if err := s.db.QueryRow("SELECT COUNT(*) FROM sessions WHERE kind = 'main'").Scan(&n); err != nil {
-			return nil, fmt.Errorf("chat: 查主对话失败（fail-closed ⇒ 不建）: %w", err)
-		}
-		if n > 0 {
-			return nil, ErrMainSessionExists
-		}
-	}
+	// ★ 2026-11-24 Mr2109 定（设计-主对话树 v0.3）：主对话**可有多条** —— 每个「方向」一条。
+	//   旧口径「全库最多一条 main」已拆掉；父子归属改由 parent_session_id 表达：
+	//   main 的 parent 为空，sub 的 parent 必须指向派它的 main（T4 强制）。
+	//   历史 ErrMainSessionExists 保留（外部仍 errors.Is 引用它），但不再由条数触发。
 	id := NewSessionID()
 	t := now()
 	_, err := s.db.Exec(
@@ -117,7 +117,7 @@ func (s *ChatStore) ListSessionsArchived(limit int, offset int, includeArchived 
 		`SELECT id, title, model, created_at, last_activity_at, message_count,
 		        input_tokens, output_tokens, reasoning_tokens, pinned, archived,
 		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, ''),
-		        COALESCE(machine, ''), COALESCE(kind, 'sub')
+		        COALESCE(machine, ''), COALESCE(kind, 'sub'), last_prompt_tokens
 		 FROM sessions WHERE (archived = 0 OR ?) ORDER BY last_activity_at DESC LIMIT ? OFFSET ?`,
 		includeArchived, limit, offset,
 	)
@@ -131,7 +131,7 @@ func (s *ChatStore) ListSessionsArchived(limit int, offset int, includeArchived 
 		var pinned, archived int
 		if err := rows.Scan(&se.ID, &se.Title, &se.Model, &se.CreatedAt, &se.LastActivityAt,
 			&se.MessageCount, &se.InputTokens, &se.OutputTokens, &se.ReasoningTokens,
-			&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine, &se.Kind); err != nil {
+			&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine, &se.Kind, &se.LastPromptTokens); err != nil {
 			return nil, fmt.Errorf("chat: failed to scan sessions: %w", err)
 		}
 		se.Pinned = pinned == 1
@@ -149,12 +149,12 @@ func (s *ChatStore) GetSession(id string) (*Session, error) {
 		`SELECT id, title, model, created_at, last_activity_at, message_count,
 		        input_tokens, output_tokens, reasoning_tokens, pinned, archived,
 		        COALESCE(parent_task_id, ''), COALESCE(source, 'desktop'), COALESCE(parent_session_id, ''),
-		        COALESCE(machine, ''), COALESCE(kind, 'sub')
+		        COALESCE(machine, ''), COALESCE(kind, 'sub'), last_prompt_tokens
 		 FROM sessions WHERE id = ?`,
 		id,
 	).Scan(&se.ID, &se.Title, &se.Model, &se.CreatedAt, &se.LastActivityAt,
 		&se.MessageCount, &se.InputTokens, &se.OutputTokens, &se.ReasoningTokens,
-		&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine, &se.Kind)
+		&pinned, &archived, &se.ParentTaskID, &se.Source, &se.ParentSessionID, &se.Machine, &se.Kind, &se.LastPromptTokens)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("chat: session not found: %s", id)
 	}
@@ -204,15 +204,19 @@ func (s *ChatStore) UpdateSessionModel(id, model string) error {
 }
 
 // TouchSession — 会话活动（更新 last_activity_at + 消息计数 + token 累计）
+// TouchSession —— 记一次轮的用量。★ 2026-11-25：`last_prompt_tokens` 只在 inputTokens>0 时覆盖写。
+// 病态：部分引擎回执只给 total（PromptTokens=0）⇒ 原来会把真值覆盖成 0，
+// 压缩判定随即回落"只估历史"，实测出现过 127,022 → 0。
 func (s *ChatStore) TouchSession(id string, inputTokens, outputTokens, reasoningTokens int) error {
 	_, err := s.db.Exec(
 		`UPDATE sessions SET last_activity_at = ?,
 		 message_count = message_count + 1,
 		 input_tokens = input_tokens + ?,
 		 output_tokens = output_tokens + ?,
-		 reasoning_tokens = reasoning_tokens + ?
+		 reasoning_tokens = reasoning_tokens + ?,
+		 last_prompt_tokens = CASE WHEN ? > 0 THEN ? ELSE last_prompt_tokens END
 		 WHERE id = ?`,
-		now(), inputTokens, outputTokens, reasoningTokens, id,
+		now(), inputTokens, outputTokens, reasoningTokens, inputTokens, inputTokens, id,
 	)
 	if err != nil {
 		return fmt.Errorf("chat: failed to update session activity: %w", err)

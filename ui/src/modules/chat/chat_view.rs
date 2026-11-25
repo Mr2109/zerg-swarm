@@ -296,6 +296,8 @@ pub struct ChatView {
     // 会话列表
     pub sessions: Vec<Value>,
     sessions_loading: bool,
+    /// 会话列表错误（**成功必须清**：否则一次瞬时失败会永久挂在界面上）
+    sessions_err: Option<String>,
     // 当前会话
     pub active_session: Option<String>,
     pub messages: Vec<Value>,
@@ -332,6 +334,19 @@ pub struct ChatView {
     stream_tool: Option<String>,
     stream_compacting: bool,
     stream_tool_elapsed: usize,
+    /// S4 状态条用：最近一次「心跳秒数」推进到哪个值
+    hb_elapsed_seen: usize,
+    /// S4 状态条用：上面那个值出现的时刻（秒，取自 ui.input time）
+    hb_seen_at: f64,
+    /// S5 右栏抽屉：默认关（设计 v0.4 §〇：细节是辅助，不常驻）
+    drawer_open: bool,
+    /// S7 暂停提示：暂停后提醒「已完成部分保留，写下要改什么」，发出下一条即清
+    paused_hint: bool,
+    /// 合流人签：本会话工作树摘要（只读；点开抽屉时拉一次）
+    wt_pending: Option<api::SharedResult<Value>>,
+    wt_summary: Option<Value>,
+    /// 工作树摘要取数失败（老后端无此端点 / 网络错）——**必须落终态**，不许永远「读取中…」
+    wt_failed: bool,
     stream_started: f64,
     // C5 模型胶囊（当前模型 + 可用列表 + 切换）
     pub current_model: String,
@@ -453,6 +468,7 @@ impl ChatView {
         let mut v = Self {
             sessions: Vec::new(),
             sessions_loading: false,
+            sessions_err: None,
             active_session: None,
             messages: Vec::new(),
             messages_loading: false,
@@ -475,6 +491,13 @@ impl ChatView {
             stream_reasoning: String::new(),
             stream_tool: None,
             stream_tool_elapsed: 0,
+            hb_elapsed_seen: 0,
+            hb_seen_at: 0.0,
+            drawer_open: false,
+            paused_hint: false,
+            wt_pending: None,
+            wt_summary: None,
+            wt_failed: false,
             stream_compacting: false,
             stream_started: 0.0,
             current_model: "example-35b-v2".to_string(), // 默认对话模型（Mr2109）
@@ -566,8 +589,13 @@ impl ChatView {
 
     /// 新建会话
     pub fn new_session(&mut self) {
-        // P4-10 用当前模型创建（不写死）
-        self.create_pending = Some(api::create_chat_session_async(self.current_model.clone()));
+        // ★ 2026-11-24 Mr2109 定：「新会话」只能是**主对话**（我与虫族交流的地方）。
+        //   子对话由脑自动派出（I2），人不能手建子对话。
+        //   模型留空 ⇒ 后端按「主对话默认模型」填（120B），不与子对话的全局默认混用。
+        self.create_pending = Some(api::create_chat_session_async(
+            String::new(),
+            "main".to_string(),
+        ));
     }
 
     /// 打开会话（加载消息）
@@ -770,6 +798,17 @@ impl ChatView {
         }
     }
 
+    /// S7 暂停并改道（最小版，先不做「自动续跑」）
+    ///
+    /// 语义（设计 v0.4 §四·五，取自 B 路调研）：
+    ///   · 冻结本轮 —— 已生成的产出后端已落库，不会丢；
+    ///   · **不自动续跑** —— 续跑要人再发一条指令（网络核证：自动续跑的 diff 对齐无现成范式）；
+    ///   · 把「要改什么」交回输入框，人写完再发，这条消息自然带着改道指令。
+    pub fn pause(&mut self) {
+        self.stop();
+        self.paused_hint = true;
+    }
+
     /// M14/M23(2026-09-10 审计): 队列续发（两处共用：流正常结束 + 用户点停止后的延时）。
     /// M23: 不覆盖用户草稿——发完把草稿还原回输入框。
     /// 返回是否已发出下一条。
@@ -941,7 +980,8 @@ impl ChatView {
                 self.sessions_loading = false;
                 match res {
                     Ok(list) => {
-                        // 追加页只拼到尾部；替换页才整体换掉（✗ 混用会把已载入的丢掉）
+                        self.sessions_err = None; // ★ 成功即清（旧实现不清 ⇒ 一次瞬时失败永久显示）
+                                                  // 追加页只拼到尾部；替换页才整体换掉（✗ 混用会把已载入的丢掉）
                         if self.sessions_append {
                             self.sessions.extend(list);
                         } else {
@@ -959,7 +999,9 @@ impl ChatView {
                             }
                         }
                     }
-                    Err(e) => self.send_error = Some(t!("chat.err_sessions", err = e).to_string()),
+                    Err(e) => {
+                        self.sessions_err = Some(t!("chat.err_sessions", err = e).to_string());
+                    }
                 }
             } else {
                 self.sessions_pending = Some(p);
@@ -1035,6 +1077,14 @@ impl ChatView {
                 // 只读面读不到 ⇒ 不打扰用户：分隔条不出现，消息渲染照旧
             } else {
                 self.compact_log_pending = Some(p);
+            }
+        }
+        // 合流人签：工作树摘要回来
+        if let Some(p) = self.wt_pending.take() {
+            match lock_recover(&p).clone() {
+                Some(Ok(v)) => self.wt_summary = Some(v),
+                // 失败也要落终态：否则界面永远停在「读取中…」（目验发现）
+                Some(Err(_)) | None => self.wt_failed = true,
             }
         }
         // 会话详情
@@ -1365,6 +1415,12 @@ impl ChatView {
         }
     }
 
+    /// 去掉标题里的轻量 Markdown 记号（`**` / `__` / 反引号）。
+    /// 会话标题由 CLI 生成，常带 `**加粗**`；侧栏列表是纯文本，不去掉就会露出星号。
+    fn strip_md_marks(s: &str) -> String {
+        s.replace("**", "").replace("__", "").replace('`', "")
+    }
+
     /// 渲染对话视图（主区）
     pub fn render(&mut self, ui: &mut egui::Ui) {
         self.poll();
@@ -1432,9 +1488,146 @@ impl ChatView {
                 }
             }
         }
+        // ── 右栏抽屉（S5）：默认不渲染；点 ▤ 打开、Esc 关闭；只读元信息，不假装有产物预览 ──
+        if self.drawer_open {
+            let mut keep_open = true;
+            let sid = self.active_session.clone().unwrap_or_default();
+            let meta = self
+                .sessions
+                .iter()
+                .find(|s| s.get("id").and_then(|x| x.as_str()) == Some(sid.as_str()))
+                .cloned();
+            egui::Panel::right("chat_detail_drawer")
+                .resizable(false)
+                .default_size(320.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong("细节");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("✕").on_hover_text("关闭（Esc）").clicked() {
+                                keep_open = false;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    match meta {
+                        Some(m) => {
+                            let g = |k: &str| {
+                                m.get(k)
+                                    .map(|v| v.to_string().trim_matches('"').to_string())
+                                    .unwrap_or_default()
+                            };
+                            let ttl = g("title");
+                            ui.label(format!(
+                                "标题：{}",
+                                if ttl.is_empty() {
+                                    "（无标题）"
+                                } else {
+                                    &ttl
+                                }
+                            ));
+                            ui.label(format!("模型：{}", g("model")));
+                            ui.label(format!("机器：{}", g("machine")));
+                            ui.label(format!("消息数：{}", g("message_count")));
+                            ui.label(format!("种类：{}", g("kind")));
+                            ui.add_space(SPACE_SM);
+                            // ── 合流人签（只读）：本会话工作树 vs 主干 ──
+                            ui.separator();
+                            ui.strong("本会话工作树");
+                            if self.wt_summary.is_none()
+                                && self.wt_pending.is_none()
+                                && !self.wt_failed
+                            {
+                                self.wt_pending = Some(api::fetch_chat_worktree_async(sid.clone()));
+                                ui.ctx()
+                                    .request_repaint_after(std::time::Duration::from_millis(400));
+                            }
+                            match self.wt_summary.as_ref() {
+                                Some(v) => {
+                                    let has = v
+                                        .get("has_tree")
+                                        .and_then(|x| x.as_bool())
+                                        .unwrap_or(false);
+                                    if !has {
+                                        ui.weak(
+                                            "本次会话还没写过盘（没有工作树），改动直接落在主干。",
+                                        );
+                                    } else {
+                                        let br =
+                                            v.get("branch").and_then(|x| x.as_str()).unwrap_or("?");
+                                        let base =
+                                            v.get("base").and_then(|x| x.as_str()).unwrap_or("?");
+                                        let ahead = v
+                                            .get("ahead_commits")
+                                            .and_then(|x| x.as_i64())
+                                            .unwrap_or(0);
+                                        let fa = v
+                                            .get("total_added")
+                                            .and_then(|x| x.as_i64())
+                                            .unwrap_or(0);
+                                        let fr = v
+                                            .get("total_removed")
+                                            .and_then(|x| x.as_i64())
+                                            .unwrap_or(0);
+                                        let nf = v
+                                            .get("files")
+                                            .and_then(|x| x.as_array())
+                                            .map(|a| a.len())
+                                            .unwrap_or(0);
+                                        ui.label(format!(
+                                            "分支 {} · 领先 {} {} 笔",
+                                            br, base, ahead
+                                        ));
+                                        ui.label(format!("改了 {} 件 · +{}/−{}", nf, fa, fr));
+                                        if let Some(arr) = v.get("files").and_then(|x| x.as_array())
+                                        {
+                                            for f in arr.iter().take(8) {
+                                                let path = f
+                                                    .get("path")
+                                                    .and_then(|x| x.as_str())
+                                                    .unwrap_or("?");
+                                                let a = f
+                                                    .get("added")
+                                                    .and_then(|x| x.as_i64())
+                                                    .unwrap_or(0);
+                                                let r = f
+                                                    .get("removed")
+                                                    .and_then(|x| x.as_i64())
+                                                    .unwrap_or(0);
+                                                ui.weak(format!("  {} +{}/−{}", path, a, r));
+                                            }
+                                        }
+                                        ui.add_space(SPACE_XS);
+                                        ui.weak("合流由人执行 git merge（系统不合流：不可逆动作）");
+                                    }
+                                }
+                                None => {
+                                    if self.wt_failed {
+                                        ui.weak("取不到（主控可能是旧版本，未重启带此端点）");
+                                    } else {
+                                        ui.weak("读取中…");
+                                    }
+                                }
+                            }
+                            ui.add_space(SPACE_SM);
+                            ui.weak("产物预览 / diff 在 S6 落地后接进来");
+                        }
+                        None => {
+                            ui.weak("（未选中会话）");
+                        }
+                    }
+                });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                keep_open = false;
+            }
+            self.drawer_open = keep_open;
+        }
+
         ui.add_space(SPACE_SM);
         let avail = ui.available_size();
-        let sidebar_w = self.sidebar_w.clamp(140.0, avail.x * 0.5);
+        // 设计-UI工作台 v0.4 §〇：侧栏是辅助 ⇒ 默认可收成 44px 图标轨，需要才展宽。
+        const SIDEBAR_RAIL_W: f32 = 44.0;
+        let sidebar_w = self.sidebar_w.clamp(SIDEBAR_RAIL_W, avail.x * 0.5);
         ui.horizontal(|ui| {
             // ── 左侧会话列表 ──
             let (srect, _) =
@@ -1449,13 +1642,14 @@ impl ChatView {
             let sep_resp = ui.separator().interact(egui::Sense::drag());
             if sep_resp.dragged() {
                 let delta = sep_resp.drag_delta().x;
-                self.sidebar_w = (self.sidebar_w + delta).clamp(140.0, avail.x * 0.5);
+                self.sidebar_w = (self.sidebar_w + delta).clamp(SIDEBAR_RAIL_W, avail.x * 0.5);
             }
             if sep_resp.hovered() || sep_resp.dragged() {
                 ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::ResizeHorizontal);
             }
             // ── 右侧消息区 ──
-            let main_w = (avail.x - self.sidebar_w - 16.0).max(300.0);
+            // 用 clamped 的 sidebar_w（旧码用 self.sidebar_w，拖到 0.5 以上时主区会被多减）
+            let main_w = (avail.x - sidebar_w - 16.0).max(300.0);
             let (mrect, _) =
                 ui.allocate_exact_size(egui::vec2(main_w, avail.y), egui::Sense::hover());
             // 消息区间隙（Mr2109 2026-09-01 定）：左 10 / 右 20（分割线紧贴——右边多留白）
@@ -1474,7 +1668,36 @@ impl ChatView {
     }
 
     /// 渲染左侧会话列表
+    /// 侧栏窄态：44px 图标轨。点 ▸ 展宽回完整列表。
+    fn render_sidebar_rail(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            if ui.button("▸").on_hover_text("展开会话列表").clicked() {
+                self.sidebar_w = 200.0;
+            }
+            ui.add_space(SPACE_SM);
+            if ui
+                .button(icon_text("plus"))
+                .on_hover_text(t!("chat.new_session", icon = ""))
+                .clicked()
+            {
+                self.new_session();
+            }
+            if ui
+                .button(icon_text("arrows-clockwise"))
+                .on_hover_text(t!("action.refresh"))
+                .clicked()
+            {
+                self.refresh_sessions();
+            }
+        });
+    }
+
     fn render_sidebar(&mut self, ui: &mut egui::Ui) {
+        // 窄态（图标轨）：只留 展开 / 新建 / 刷新。
+        if ui.available_width() < 120.0 {
+            self.render_sidebar_rail(ui);
+            return;
+        }
         ui.horizontal(|ui| {
             if ui
                 .button(t!("chat.new_session", icon = icon_text("plus")))
@@ -1489,10 +1712,35 @@ impl ChatView {
             {
                 self.refresh_sessions();
             }
+            // 打开右栏细节抽屉
+            if ui.button("▤").on_hover_text("细节（右栏抽屉）").clicked() {
+                self.drawer_open = !self.drawer_open;
+            }
+            // 收起成图标轨（左向箭头）
+            if ui
+                .button("◂")
+                .on_hover_text("收起侧栏（只留图标）")
+                .clicked()
+            {
+                self.sidebar_w = 44.0; // = render() 里的 SIDEBAR_RAIL_W（窄到图标轨）
+            }
         });
         ui.separator();
         // 会话搜索框（C6——FTS5——输入即搜）
         let mut do_search = false;
+        // 列表错误：明示 + 给重试入口（不能只弹一次 toast 就完事）
+        if let Some(err) = self.sessions_err.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    egui::Color32::from_rgb(250, 180, 60),
+                    egui::RichText::new(format!("⚠ {}", err)).size(9.0),
+                );
+                if ui.small_button("重试").clicked() {
+                    self.sessions_err = None;
+                    self.refresh_sessions();
+                }
+            });
+        }
         ui.horizontal(|ui| {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.search_query)
@@ -1558,263 +1806,275 @@ impl ChatView {
         let mut rename_commit: Option<(String, String)> = None;
         let streaming_now = self.streaming;
         let active_sid = self.active_session.clone();
-        let mut render_group = |ui: &mut egui::Ui, group: &str, items: Vec<&Value>| {
-            if items.is_empty() {
-                return;
-            }
-            ui.weak(egui::RichText::new(group).size(FONT_GROUP));
-            ui.add_space(SPACE_XS);
-            // ★ T8（2026-11-23）：主对话在上、子对话在下 —— 先按 kind 稳定排序（main=0）。
-            let mut items = items;
-            items.sort_by_key(|x| {
-                if x.get("kind").and_then(|k| k.as_str()) == Some("main") {
-                    0
-                } else {
-                    1
+        let mut render_group =
+            |ui: &mut egui::Ui, group: &str, items: Vec<&Value>, is_main: bool| {
+                if items.is_empty() {
+                    return;
                 }
-            });
-            let mut last_kind_hdr = String::new();
-            for s in items {
-                let id = s.get("id").and_then(|i| i.as_str()).unwrap_or("");
-                let title = s
-                    .get("title")
-                    .and_then(|t| t.as_str())
-                    .map(|x| x.to_string())
-                    .unwrap_or_else(|| t!("chat.untitled_session").to_string());
-                let is_active = active_sid.as_deref() == Some(id);
-                let label = if title.is_empty() {
-                    t!("chat.untitled_session").to_string()
-                } else {
-                    title.clone()
-                };
-                // T8：按会话种类分栏 + 每行徽标（kind 缺省 sub）
-                let kind = s.get("kind").and_then(|k| k.as_str()).unwrap_or("sub");
-                let row_badge = if kind == "main" { "[主]" } else { "[子]" };
-                if kind != last_kind_hdr.as_str() {
-                    last_kind_hdr = kind.to_string();
-                    ui.add_space(3.0);
-                    ui.label(
-                        egui::RichText::new(if kind == "main" {
-                            "主对话"
-                        } else {
-                            "子对话"
-                        })
-                        .strong()
-                        .size(11.0),
-                    );
+                // ★ 2026-11-24 Mr2109：不写「方向：」「主对话」「子对话」这类字 ——
+                //   靠**样式**分级（主对话更实、子对话缩进弱化），文字标注多余。
+                //   group 非空时才画（只留给「未归属」这类必须解释的分组）。
+                if !group.is_empty() {
+                    ui.weak(egui::RichText::new(group).size(FONT_GROUP));
+                    ui.add_space(SPACE_XS);
                 }
-                let ts = session_activity_ts(s);
-                let age = format_age(ts, now_secs);
-                let abs = format_abs_time(ts);
-                let running = streaming_now && is_active;
-                // P4-7 会话行（Mr2109 2026-08-31）：单行左对齐——不显示模型行——hover 显示标题+模型+建立时间
-                let row_h = 24.0;
-                let (row_rect, row_resp) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), row_h),
-                    egui::Sense::click(),
-                );
-                ui.add_space(SPACE_S); // 队列间间距（Mr2109 2026-08-31——每个队列有点间距）
-                let left = row_rect.left() + 4.0;
-                // 选中/悬停背景
-                if is_active {
-                    ui.painter()
-                        .rect_filled(row_rect, 4.0, ui.visuals().selection.bg_fill);
-                } else if row_resp.hovered() {
-                    ui.painter().rect_filled(
-                        row_rect,
-                        4.0,
-                        ui.visuals().widgets.hovered.weak_bg_fill,
-                    );
-                }
-                // 运行状态点（生成中 ● 色点）
-                if running {
-                    ui.painter().circle_filled(
-                        egui::pos2(left - 7.0, row_rect.top() + 7.0),
-                        3.5,
-                        egui::Color32::from_rgb(250, 180, 60),
-                    );
-                }
-                // 标题（P4-9 painter 绝对坐标左对齐 + 字体度量精确截断——保证贴左不居中）
-                let age_w = if !age.is_empty() { 42.0 } else { 4.0 };
-                let title_w = (row_rect.width() - 12.0 - age_w - 6.0).max(30.0);
-                let title_font = egui::FontId::proportional(12.0);
-                let title_color = ui.visuals().text_color();
-                // P4-10 行内重命名（TextEdit 替换标题）
-                let is_renaming = self.renaming_id.as_deref() == Some(id);
-
-                if is_renaming {
-                    let te = egui::TextEdit::singleline(&mut self.rename_text)
-                        .desired_width(title_w)
-                        .font(egui::TextStyle::Body);
-                    let r = ui.put(
-                        egui::Rect::from_min_size(
-                            egui::pos2(left, row_rect.top() + 2.0),
-                            egui::vec2(title_w, 18.0),
-                        ),
-                        te,
-                    );
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        rename_commit = Some((id.to_string(), self.rename_text.trim().to_string()));
-                    }
-                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        self.renaming_id = None;
-                    }
-                }
-                let mut title_text = if kind != "main" {
-                    let machine = s
-                        .get("machine")
-                        .and_then(|m| m.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let step_n = s.get("step_n").and_then(|v| v.as_i64()).unwrap_or(0);
-                    let m_disp = if machine.is_empty() {
-                        "—".to_string()
+                // ★ T8（2026-11-23）：主对话在上、子对话在下 —— 先按 kind 稳定排序（main=0）。
+                let mut items = items;
+                items.sort_by_key(|x| {
+                    if x.get("kind").and_then(|k| k.as_str()) == Some("main") {
+                        0
                     } else {
-                        machine
-                    };
-                    let step_disp = if step_n > 0 {
-                        format!(" · 步{}", step_n)
-                    } else {
-                        String::new()
-                    };
-                    format!("{} {} · {}{}", row_badge, label, m_disp, step_disp)
-                } else {
-                    format!("{} {}", row_badge, label)
-                };
-                // 字体度量精确截断（egui galley 测量——中英文混排宽度准确）
-                let measured = ui.fonts_mut(|f| {
-                    f.layout_no_wrap(title_text.clone(), title_font.clone(), title_color)
-                        .size()
-                        .x
+                        1
+                    }
                 });
-                if measured > title_w {
-                    let mut lo = 0usize;
-                    let mut hi = label.chars().count();
-                    while lo < hi {
-                        let mid = (lo + hi).div_ceil(2);
-                        let t: String = label.chars().take(mid).collect();
-                        let w = ui.fonts_mut(|f| {
-                            f.layout_no_wrap(t, title_font.clone(), title_color)
-                                .size()
-                                .x
-                        });
-                        if w <= title_w - 12.0 {
-                            lo = mid;
-                        } else {
-                            hi = mid - 1;
+                for s in items {
+                    let id = s.get("id").and_then(|i| i.as_str()).unwrap_or("");
+                    let title = s
+                        .get("title")
+                        .and_then(|t| t.as_str())
+                        .map(|x| x.to_string())
+                        .unwrap_or_else(|| t!("chat.untitled_session").to_string());
+                    let is_active = active_sid.as_deref() == Some(id);
+                    let label = if title.is_empty() {
+                        t!("chat.untitled_session").to_string()
+                    } else {
+                        // 标题由 CLI 写入，常带 `**加粗**`；列表行是纯文本 ⇒ 星号会原样露出（目验发现）
+                        Self::strip_md_marks(&title)
+                    };
+                    // T8：按会话种类分栏 + 每行徽标（kind 缺省 sub）
+                    let kind = s.get("kind").and_then(|k| k.as_str()).unwrap_or("sub");
+                    // ★ 2026-11-24 Mr2109：`[主]`/`[子]` 前缀也去掉 —— 字号/颜色/缩进已经分得很清楚，
+                    //   前缀是重复信息（"使用者用多了还需要你标注吗"）。kind 仍用于排序与折叠判断。
+                    let ts = session_activity_ts(s);
+                    let age = format_age(ts, now_secs);
+                    let abs = format_abs_time(ts);
+                    let running = streaming_now && is_active;
+                    // P4-7 会话行（Mr2109 2026-08-31）：单行左对齐——不显示模型行——hover 显示标题+模型+建立时间
+                    let row_h = 24.0;
+                    let (row_rect, row_resp) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), row_h),
+                        egui::Sense::click(),
+                    );
+                    ui.add_space(SPACE_S); // 队列间间距（Mr2109 2026-08-31——每个队列有点间距）
+                    let left = row_rect.left() + 4.0;
+                    // 选中/悬停背景
+                    if is_active {
+                        ui.painter()
+                            .rect_filled(row_rect, 4.0, ui.visuals().selection.bg_fill);
+                    } else if row_resp.hovered() {
+                        ui.painter().rect_filled(
+                            row_rect,
+                            4.0,
+                            ui.visuals().widgets.hovered.weak_bg_fill,
+                        );
+                    }
+                    // 运行状态点（生成中 ● 色点）
+                    if running {
+                        ui.painter().circle_filled(
+                            egui::pos2(left - 7.0, row_rect.top() + 7.0),
+                            3.5,
+                            egui::Color32::from_rgb(250, 180, 60),
+                        );
+                    }
+                    // 标题（P4-9 painter 绝对坐标左对齐 + 字体度量精确截断——保证贴左不居中）
+                    let age_w = if !age.is_empty() { 42.0 } else { 4.0 };
+                    let title_w = (row_rect.width() - 12.0 - age_w - 6.0).max(30.0);
+                    // 层级靠样式：主对话 13px 正常色（更实），子对话 12px 弱化色（更淡）
+                    let title_font = egui::FontId::proportional(if is_main { 13.0 } else { 12.0 });
+                    let title_color = if is_main {
+                        ui.visuals().text_color()
+                    } else {
+                        ui.visuals().weak_text_color()
+                    };
+                    // P4-10 行内重命名（TextEdit 替换标题）
+                    let is_renaming = self.renaming_id.as_deref() == Some(id);
+
+                    if is_renaming {
+                        let te = egui::TextEdit::singleline(&mut self.rename_text)
+                            .desired_width(title_w)
+                            .font(egui::TextStyle::Body);
+                        let r = ui.put(
+                            egui::Rect::from_min_size(
+                                egui::pos2(left, row_rect.top() + 2.0),
+                                egui::vec2(title_w, 18.0),
+                            ),
+                            te,
+                        );
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            rename_commit =
+                                Some((id.to_string(), self.rename_text.trim().to_string()));
+                        }
+                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            self.renaming_id = None;
                         }
                     }
-                    let mut out: String = label.chars().take(lo).collect();
-                    out.push('…');
-                    title_text = out;
-                }
-                if !is_renaming {
-                    ui.painter().text(
-                        egui::pos2(left, row_rect.top() + 2.0),
-                        egui::Align2::LEFT_TOP,
-                        title_text,
-                        title_font,
-                        title_color,
-                    );
-                }
-                // 相对时间（右侧对齐）
-                if !age.is_empty() {
-                    ui.painter().text(
-                        egui::pos2(row_rect.right() - 4.0, row_rect.top() + 7.0),
-                        egui::Align2::RIGHT_TOP,
-                        age,
-                        egui::FontId::proportional(10.0),
-                        ui.visuals().weak_text_color(),
-                    );
-                }
-                if row_resp.clicked() {
-                    selected = Some(id.to_string());
-                }
-                // P4-7 hover 显示详细内容：标题 + 调用模型 + 建立时间（Mr2109 2026-08-31）
-                // P4-32 加 source 显示（desktop/cron/agent——Hermes source 对齐）
-                let model = s.get("model").and_then(|t| t.as_str()).unwrap_or("");
-                let source = s
-                    .get("source")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("desktop");
-                let source_label: String = match source {
-                    "cron" => t!("chat.source_cron").to_string(),
-                    "agent" => t!("chat.source_agent").to_string(),
-                    "api" => t!("chat.source_api").to_string(),
-                    _ => t!("chat.source_desktop").to_string(),
-                };
-                let hover_text = if !model.is_empty() {
-                    t!(
-                        "chat.session_tip_model",
-                        label = label,
-                        source = source_label,
-                        model = short_model(model),
-                        time = abs
-                    )
-                    .to_string()
-                } else {
-                    t!(
-                        "chat.session_tip",
-                        label = label,
-                        source = source_label,
-                        time = abs
-                    )
-                    .to_string()
-                };
-                row_resp.clone().on_hover_text(hover_text);
-                row_resp.context_menu(|ui| {
-                    // P4-33 右键菜单：复制ID / 重命名 / 置顶 / 归档 / 删除
-                    if ui
-                        .button(t!("chat.copy_id", icon = icon_text("copy")))
-                        .clicked()
+                    // ★ 2026-11-24（Mr2109 定）：**派出去没开工**要能被看见 ——
+                    //   子对话刚建出来是 0 条消息，界面上原本和"跑完了"长得一样（静默状态）。
+                    //   只在子对话且 0 条消息时打标记；跑起来（有消息）就自动消失。
+                    let pending_mark = if kind != "main"
+                        && s.get("message_count").and_then(|v| v.as_i64()).unwrap_or(0) == 0
                     {
-                        ui.ctx().copy_text(id.to_string());
-                        ui.close();
-                    }
-                    // P4-10 重命名（行内编辑）
-                    if ui
-                        .button(t!("action.rename_icon", icon = icon_text("pencil-simple")))
-                        .clicked()
-                    {
-                        renaming = Some((id.to_string(), label.to_string()));
-                        ui.close();
-                    }
-                    if ui
-                        .button(if is_pinned_for(s) {
-                            t!("chat.unpin", icon = icon_text("push-pin")).to_string()
+                        "待开工 · "
+                    } else {
+                        ""
+                    };
+                    let mut title_text = if kind != "main" {
+                        let machine = s
+                            .get("machine")
+                            .and_then(|m| m.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let step_n = s.get("step_n").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let m_disp = if machine.is_empty() {
+                            "—".to_string()
                         } else {
-                            t!("action.pin_icon", icon = icon_text("push-pin")).to_string()
-                        })
-                        .clicked()
-                    {
-                        pinned = Some((id.to_string(), !is_pinned_for(s)));
-                        ui.close();
+                            machine
+                        };
+                        let step_disp = if step_n > 0 {
+                            format!(" · 步{}", step_n)
+                        } else {
+                            String::new()
+                        };
+                        format!("{}{}{}{}", pending_mark, label, m_disp, step_disp)
+                    } else {
+                        format!("{}{}", pending_mark, label)
+                    };
+                    // 字体度量精确截断（egui galley 测量——中英文混排宽度准确）
+                    let measured = ui.fonts_mut(|f| {
+                        f.layout_no_wrap(title_text.clone(), title_font.clone(), title_color)
+                            .size()
+                            .x
+                    });
+                    if measured > title_w {
+                        // ★ 截断必须从 **title_text**（含「待开工 · 」等前缀）重建 ——
+                        //   旧码从 `label` 重建，前缀会在截断时被整段丢掉（2026-11-24 实测）。
+                        let mut lo = 0usize;
+                        let mut hi = title_text.chars().count();
+                        while lo < hi {
+                            let mid = (lo + hi).div_ceil(2);
+                            let t: String = title_text.chars().take(mid).collect();
+                            let w = ui.fonts_mut(|f| {
+                                f.layout_no_wrap(t, title_font.clone(), title_color)
+                                    .size()
+                                    .x
+                            });
+                            if w <= title_w - 12.0 {
+                                lo = mid;
+                            } else {
+                                hi = mid - 1;
+                            }
+                        }
+                        let mut out: String = title_text.chars().take(lo).collect();
+                        out.push('…');
+                        title_text = out;
                     }
-                    if ui
-                        .button(t!("action.archive", icon = icon_text("archive")))
-                        .clicked()
-                    {
-                        archived = Some(id.to_string());
-                        ui.close();
+                    if !is_renaming {
+                        ui.painter().text(
+                            egui::pos2(left, row_rect.top() + 2.0),
+                            egui::Align2::LEFT_TOP,
+                            title_text,
+                            title_font,
+                            title_color,
+                        );
                     }
-                    if ui
-                        .button(format!("{} {}", icon_text("trash"), t!("action.delete")))
-                        .clicked()
-                    {
-                        deleted = Some(id.to_string());
-                        ui.close();
+                    // 相对时间（右侧对齐）
+                    if !age.is_empty() {
+                        ui.painter().text(
+                            egui::pos2(row_rect.right() - 4.0, row_rect.top() + 7.0),
+                            egui::Align2::RIGHT_TOP,
+                            age,
+                            egui::FontId::proportional(10.0),
+                            ui.visuals().weak_text_color(),
+                        );
                     }
-                    // v2.5.7 对话→任务集成: 派任务（整个对话为任务来源——后端附最后用户请求）
-                    if ui
-                        .button(t!("chat.delegate_task", icon = icon_text("rocket-launch")))
-                        .clicked()
-                    {
-                        delegate_sid = Some((id.to_string(), label.to_string()));
-                        ui.close();
+                    if row_resp.clicked() {
+                        selected = Some(id.to_string());
                     }
-                });
-            }
-        };
+                    // P4-7 hover 显示详细内容：标题 + 调用模型 + 建立时间（Mr2109 2026-08-31）
+                    // P4-32 加 source 显示（desktop/cron/agent——Hermes source 对齐）
+                    let model = s.get("model").and_then(|t| t.as_str()).unwrap_or("");
+                    let source = s
+                        .get("source")
+                        .and_then(|t| t.as_str())
+                        .unwrap_or("desktop");
+                    let source_label: String = match source {
+                        "cron" => t!("chat.source_cron").to_string(),
+                        "agent" => t!("chat.source_agent").to_string(),
+                        "api" => t!("chat.source_api").to_string(),
+                        _ => t!("chat.source_desktop").to_string(),
+                    };
+                    let hover_text = if !model.is_empty() {
+                        t!(
+                            "chat.session_tip_model",
+                            label = label,
+                            source = source_label,
+                            model = short_model(model),
+                            time = abs
+                        )
+                        .to_string()
+                    } else {
+                        t!(
+                            "chat.session_tip",
+                            label = label,
+                            source = source_label,
+                            time = abs
+                        )
+                        .to_string()
+                    };
+                    row_resp.clone().on_hover_text(hover_text);
+                    row_resp.context_menu(|ui| {
+                        // P4-33 右键菜单：复制ID / 重命名 / 置顶 / 归档 / 删除
+                        if ui
+                            .button(t!("chat.copy_id", icon = icon_text("copy")))
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(id.to_string());
+                            ui.close();
+                        }
+                        // P4-10 重命名（行内编辑）
+                        if ui
+                            .button(t!("action.rename_icon", icon = icon_text("pencil-simple")))
+                            .clicked()
+                        {
+                            renaming = Some((id.to_string(), label.to_string()));
+                            ui.close();
+                        }
+                        if ui
+                            .button(if is_pinned_for(s) {
+                                t!("chat.unpin", icon = icon_text("push-pin")).to_string()
+                            } else {
+                                t!("action.pin_icon", icon = icon_text("push-pin")).to_string()
+                            })
+                            .clicked()
+                        {
+                            pinned = Some((id.to_string(), !is_pinned_for(s)));
+                            ui.close();
+                        }
+                        if ui
+                            .button(t!("action.archive", icon = icon_text("archive")))
+                            .clicked()
+                        {
+                            archived = Some(id.to_string());
+                            ui.close();
+                        }
+                        if ui
+                            .button(format!("{} {}", icon_text("trash"), t!("action.delete")))
+                            .clicked()
+                        {
+                            deleted = Some(id.to_string());
+                            ui.close();
+                        }
+                        // v2.5.7 对话→任务集成: 派任务（整个对话为任务来源——后端附最后用户请求）
+                        if ui
+                            .button(t!("chat.delegate_task", icon = icon_text("rocket-launch")))
+                            .clicked()
+                        {
+                            delegate_sid = Some((id.to_string(), label.to_string()));
+                            ui.close();
+                        }
+                    });
+                }
+            };
         let mut main_items: Vec<&Value> = Vec::new();
         let mut sub_items: Vec<&Value> = Vec::new();
         for s in &sessions {
@@ -1829,19 +2089,58 @@ impl ChatView {
             .id_salt("chat_sidebar")
             .auto_shrink(false)
             .show(ui, |ui| {
-                render_group(
-                    ui,
-                    &t!("chat.group_main", icon = icon_text("message-circle")),
-                    main_items.clone(),
-                );
-                if !main_items.is_empty() && !sub_items.is_empty() {
+                // ── 树形侧栏（2026-11-24 Mr2109 定 · 设计-主对话树 v0.4 §〇）──
+                // 「哪个主对话产生的子对话，就排在哪个主对话的下面」。
+                // 归属靠 parent_session_id（硬关系），不靠列表排序猜。
+                let mut placed: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                for m in &main_items {
+                    let mid = m
+                        .get("id")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+
+                    let kids: Vec<&Value> = sub_items
+                        .iter()
+                        .filter(|s| {
+                            s.get("parent_session_id").and_then(|x| x.as_str())
+                                == Some(mid.as_str())
+                        })
+                        .copied()
+                        .collect();
+                    // 主对话行（恒在最上，不可折叠掉自己）
+                    // 抬头 = **方向名**（Mr2109 2026-11-24）：多个方向时靠它区分，不写"主对话"这种类型名
+                    render_group(ui, "", vec![*m], true);
+                    if !kids.is_empty() {
+                        for k in &kids {
+                            if let Some(kid) = k.get("id").and_then(|x| x.as_str()) {
+                                placed.insert(kid.to_string());
+                            }
+                        }
+                        egui::CollapsingHeader::new(format!("{}", kids.len()))
+                            .id_salt(("kids_hdr", mid.clone()))
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                ui.indent(("kids_indent", mid.clone()), |ui| {
+                                    render_group(ui, "", kids.clone(), false);
+                                });
+                            });
+                    }
                     ui.add_space(SPACE_M);
                 }
-                render_group(
-                    ui,
-                    &t!("chat.group_sub", icon = icon_text("message-circle")),
-                    sub_items.clone(),
-                );
+                // 历史孤儿：早期手建的 sub（parent 为空或 parent 不是现有主对话）⇒ 单列，不猜归属
+                let orphans: Vec<&Value> = sub_items
+                    .iter()
+                    .filter(|s| {
+                        let id = s.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                        !placed.contains(id)
+                    })
+                    .copied()
+                    .collect();
+                if !orphans.is_empty() {
+                    render_group(ui, "未归属", orphans, false);
+                }
             });
         if let Some((pid, pin)) = pinned {
             // M09(2026-09-10 审计): 不再发起即刷新（竞态）——poll 成功后刷新
@@ -1903,6 +2202,28 @@ impl ChatView {
                 ui.weak(t!("chat.start_hint"));
             });
             return;
+        }
+        // ── 顶部状态条（S4）── 作用域 = **本会话**（不含其他子对话：界面不假装知道它们的死活）
+        // 只填能算准的两态：
+        //   在跑 = 有工具正在执行（stream_tool 有值）
+        //   卡住 = 心跳 8 秒没推进（tool_ping 每 2s 推进 stream_tool_elapsed）
+        // 「需你 / 完成」在 F1（中枢侧信号）就绪前恒 0 且不显示 —— 宁可留白，不许编。
+        {
+            let now = ui.input(|i| i.time);
+            let running = self.stream_tool.is_some();
+            if !running || self.hb_elapsed_seen != self.stream_tool_elapsed {
+                self.hb_elapsed_seen = self.stream_tool_elapsed;
+                self.hb_seen_at = now;
+            }
+            let stuck = super::status_bar::is_stuck(running, Some(self.hb_seen_at), now);
+            let summary = super::status_bar::StatusSummary {
+                needs_you: 0,
+                running: u8::from(running && !stuck) as usize,
+                stuck: u8::from(stuck) as usize,
+                done: 0,
+            };
+            super::status_bar::draw(ui, &summary);
+            ui.separator();
         }
         if self.messages_loading && self.messages.is_empty() {
             ui.add_space(SPACE_XL);
@@ -2637,6 +2958,7 @@ impl ChatView {
             }
             // 回车发送（行内发送钮同效）
             if enter && !streaming {
+                self.paused_hint = false;
                 send_clicked = true;
             }
             // 行内停止/发送处理
@@ -2670,6 +2992,14 @@ impl ChatView {
                     egui::Color32::from_rgb(250, 180, 60),
                     egui::RichText::new(t!("chat.generating")).size(9.0),
                 );
+                // S7 暂停：只是「停下来交回人」，比 Stop 让人敢按（不丢已完成产出）
+                if ui
+                    .small_button("⏸ 暂停")
+                    .on_hover_text("暂停本轮：已完成的部分保留，不自动续跑；写下要改什么再发")
+                    .clicked()
+                {
+                    self.pause();
+                }
             } else {
                 ui.weak(
                     egui::RichText::new(t!("chat.ready", icon = icon_text("circle-check")))
@@ -2687,6 +3017,15 @@ impl ChatView {
                 );
             });
         });
+        if self.paused_hint {
+            ui.weak(
+                egui::RichText::new(
+                    "已暂停 · 已完成的部分都保留着 · 在输入框写下要改什么再发送（不会自动续跑）",
+                )
+                .size(9.0)
+                .color(egui::Color32::from_rgb(250, 180, 60)),
+            );
+        }
     }
 
     /// 渲染单条消息（气泡——C5 思考可折叠——C7 hover 操作——D4 时间显示）
@@ -2858,17 +3197,54 @@ impl ChatView {
                             }
                         }
                         if topen {
-                            // P4-50 工具调用轨迹 MD 渲染（Mr2109: 密密麻麻JSON不适合人类看——转MD表格+代码块）
-                            egui::Frame::new()
-                                .fill(ui.visuals().extreme_bg_color)
-                                .corner_radius(6.0)
-                                .inner_margin(egui::Margin::same(6))
-                                .show(ui, |ui| {
-                                    let cache = msg_md_cache.entry(msg_id * 10 + 2).or_default();
-                                    CommonMarkViewer::new()
-                                        .render_math_fn(Some(&render_math))
-                                        .show(ui, cache, &tool_calls_to_md(tc));
-                                });
+                            // S6 产物 diff-first：结果是 unified diff ⇒ 顶部一行摘要，正文默认折叠。
+                            // 非 diff 保持原样（不硬套），判据见 diff_card 模块注释（实测误判率 1/8 → 0）。
+                            let md = tool_calls_to_md(tc);
+                            let summary = super::diff_card::summarize(&md);
+                            match summary {
+                                Some(d) => {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.strong(d.headline());
+                                        for f in d.files.iter().take(3) {
+                                            ui.weak(format!(
+                                                "{} ",
+                                                f.path.rsplit('/').next().unwrap_or(&f.path)
+                                            ));
+                                        }
+                                    });
+                                    egui::CollapsingHeader::new("完整 diff")
+                                        .id_salt(("diff_body", msg_id))
+                                        .default_open(false)
+                                        .show(ui, |ui| {
+                                            egui::Frame::new()
+                                                .fill(ui.visuals().extreme_bg_color)
+                                                .corner_radius(6.0)
+                                                .inner_margin(egui::Margin::same(6))
+                                                .show(ui, |ui| {
+                                                    let cache = msg_md_cache
+                                                        .entry(msg_id * 10 + 2)
+                                                        .or_default();
+                                                    CommonMarkViewer::new()
+                                                        .render_math_fn(Some(&render_math))
+                                                        .show(ui, cache, &md);
+                                                });
+                                        });
+                                }
+                                None => {
+                                    // P4-50 工具调用轨迹 MD 渲染（Mr2109: 密密麻麻JSON不适合人类看——转MD表格+代码块）
+                                    egui::Frame::new()
+                                        .fill(ui.visuals().extreme_bg_color)
+                                        .corner_radius(6.0)
+                                        .inner_margin(egui::Margin::same(6))
+                                        .show(ui, |ui| {
+                                            let cache =
+                                                msg_md_cache.entry(msg_id * 10 + 2).or_default();
+                                            CommonMarkViewer::new()
+                                                .render_math_fn(Some(&render_math))
+                                                .show(ui, cache, &md);
+                                        });
+                                }
+                            }
                         }
                     }
                 }
@@ -3543,5 +3919,19 @@ mod tool_calls_md_tests {
         let md = tool_calls_to_md(tc);
         assert!(md.contains("**R2**"), "自定义形态丢了轮次：{md}");
         assert!(md.contains("`patch_file`"), "自定义形态丢了工具名：{md}");
+    }
+
+    #[test]
+    fn strip_md_marks_removes_bold_and_code() {
+        assert_eq!(
+            super::ChatView::strip_md_marks("任务：**代码落地** · 把六条设计落到 ui"),
+            "任务：代码落地 · 把六条设计落到 ui"
+        );
+        assert_eq!(super::ChatView::strip_md_marks("`code` 修复"), "code 修复");
+        assert_eq!(super::ChatView::strip_md_marks("普通标题"), "普通标题");
+        assert_eq!(
+            super::ChatView::strip_md_marks("__粗__ 与 **粗**"),
+            "粗 与 粗"
+        );
     }
 }

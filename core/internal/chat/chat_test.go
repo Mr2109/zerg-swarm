@@ -40,13 +40,19 @@ func TestChatCompact(t *testing.T) {
 // TestCompactTriggerTokens — P4-39 三档阈值（压缩·02 后 = 降级路径：可用窗口 × 50%）
 func TestCompactTriggerTokens(t *testing.T) {
 	// 不带参 = 降级路径：system 取保守下限 5,120；tools 取真工具面；out/余量按 ctx 取真值。
+	// ★ 2026-11-24：本用例要用「小窗口」夹具（gemma-12B=8192），必须**自己注册**。
+	//   原来靠 chat_abatch_test.go 里那条用例的副作用 ⇒ 单跑本用例时注册不存在，
+	//   ctx 掉到适配器镜像 131072，判据假红（用例之间不许有隐式顺序依赖）。
+	RegisterModelCtx("gemma-12B", 8192)
 	tools := estimateTokens(CompactFixedOverheadToolsJSON())
 	cases := []struct {
 		model string
 		ctx   int
 	}{
 		{"example-35b-v2", 262144},
-		{"Qwen3.8-27B", 32768},
+		// ★ 2026-11-24：按部署注册表（~/agent/agent_models.yaml 的 `-c 262144`）纠正，
+		//   旧值 32768 是过期部署残留（窗口记小 ⇒ 压缩过早触发）。
+		{"Qwen3.8-27B", 262144},
 		{"gemma-12B", 8192},
 		{"unknown-model", 262144}, // 未注册 ⇒ 默认 262144（带 ⚠️）
 	}

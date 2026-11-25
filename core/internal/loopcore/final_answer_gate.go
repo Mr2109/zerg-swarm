@@ -46,14 +46,19 @@ const ForcedAnswerHintRole = "user"
 
 // ForcedAnswerHint — 「只交答案」那一轮注入的消息（逐字固定，单测钉着它）。
 // 与既有收尾提示（timeout / empty_args / bad_format）同一口吻：只许写事实与结论，不编造。
-// 文案四条含义（不调工具 / 给结论 / 报白不编 / 禁「下一步打算」）一字不减，只换掉会误导的
-// 表述与来源归属（GAP-20261018-06）。
-const ForcedAnswerHint = "（" + ForcedAnswerHintSourceMark + "本轮请不要再调工具。" +
-	"请把**已经拿到的事实与结论**直接用中文写出来——几行即可，" +
-	"每行说清「是哪一条 / 我跑了哪条命令 / 结果是什么 / 结论是什么」；" +
+// ★ 2026-11-25 改口径（Mr2109 定）：**不再一刀切禁工具**。
+//
+//	旧文案「本轮请不要再调工具」把"还想接着干"与"只说不做"当成同一件事 —— 实测常态是：
+//	模型上一句写了「让我先看看…」（判定为 plan）⇒ 闸注入「别再调工具」⇒ 模型照办 ⇒
+//	分析做完、代码 0 行（连续两路 0 写盘即此成因）。
+//	新口径：只允许两件事 —— **写盘落件** 或 **交结论**；仍禁「下一步打算」，仍要求报白不编。
+const ForcedAnswerHint = "（" + ForcedAnswerHintSourceMark + "本轮**停止「只说不做」**——只允许两件事：" +
+	"① **写盘落件**（写文件/改代码）；② 直接交出结论。" +
+	"能落件就先落件（有一半工作没落地时，先把它写下来）；确实无处可落，再写清楚：" +
+	"「是哪一条 / 我跑了哪条命令 / 结果是什么 / 结论是什么」；" +
 	"信息确实不足就直说没查到，绝不编造。✗ 不要写「下一步打算 / 让我再查 / 我先把…做起来」——那不是交付。）"
 
-// forcedAnswerHintMsg — 构造注入消息（角色与正文的唯一出处 ⇒ 单测只需钉这一处）。
+// forcedAnswerHintMsg —— 注入的那条消息（role + content）。
 func forcedAnswerHintMsg() map[string]any {
 	return map[string]any{"role": ForcedAnswerHintRole, "content": ForcedAnswerHint}
 }

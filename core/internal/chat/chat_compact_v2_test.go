@@ -159,8 +159,10 @@ func TestCompactThresholdTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	compactSeed(t, st, se.ID, 30, strings.Repeat("测", 300))
+	msgsPre := compactActive(t, st, se.ID)
+	_, wantMid := compactMiddleSegment(msgsPre, CompactTailTokens("gemma-12B"))
 	sumCalls := 0
-	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", compactActive(t, st, se.ID),
+	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgsPre,
 		nil, func(context.Context, []map[string]any) (string, error) { sumCalls++; return "达阈值摘要", nil }, false)
 	if err != nil || !did {
 		t.Fatalf("达阈值应触发压缩: did=%v err=%v", did, err)
@@ -171,10 +173,13 @@ func TestCompactThresholdTrigger(t *testing.T) {
 	if compactFindSummary(t, st, se.ID) == nil {
 		t.Fatalf("压缩后应存在摘要消息")
 	}
-	// 中间段 = 索引 3..9（首 3 + 尾 20）——被压缩消息应失活
+	// ★ 2026-11-25：尾段按 token 预算保 ⇒ 被压条数由策略决定，不写死 7
 	active := compactActive(t, st, se.ID)
-	if len(active) != 30-7+1 { // 30 - 7 被归档 + 1 摘要
-		t.Fatalf("压缩后活动消息数应为 %d，实得 %d", 30-7+1, len(active))
+	if len(wantMid) == 0 {
+		t.Fatal("夹具应在当前策略下可压")
+	}
+	if len(active) != 30-len(wantMid)+1 {
+		t.Fatalf("压缩后活动消息数应为 %d（30 − 压 %d + 1），实得 %d", 30-len(wantMid)+1, len(wantMid), len(active))
 	}
 	t.Logf("✓ 阈值到达: 30 条超阈值 → 压缩中间段 7 条，活动窗口 %d 条", len(active))
 }
@@ -237,9 +242,10 @@ func TestCompactLinguaFallbackToLLM(t *testing.T) {
 			sumCalls := 0
 			sum := func(_ context.Context, msgs []map[string]any) (string, error) {
 				sumCalls++
-				want := 30 - CompactProtectFirstN - CompactProtectLastN // 中间段 7 条
-				if len(msgs) != want {
-					return "", fmt.Errorf("摘要输入条数应为 %d，实得 %d", want, len(msgs))
+				// ★ 2026-11-25：中间段条数由 token 尾段预算决定 ⇒ 不写死 7；
+				// 这里只守「确实压了一部分」（非空且少于全量）。
+				if len(msgs) == 0 || len(msgs) >= 30 {
+					return "", fmt.Errorf("摘要输入应是被压中段（非空且 <30），实得 %d", len(msgs))
 				}
 				return "LLM 结构化摘要正文", nil
 			}
@@ -452,13 +458,22 @@ func TestCompactJournalAndPointer(t *testing.T) {
 	t0 := time.Unix(1_800_000_000, 0)
 	useCompactClock(t, t0)
 
-	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", compactActive(t, st, se.ID),
+	msgsPreJ := compactActive(t, st, se.ID) // 压前快照（压后中段已归档，算不出来）
+	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgsPreJ,
 		nil, func(context.Context, []map[string]any) (string, error) { return "召回指针摘要正文", nil }, false)
 	if err != nil || !did {
 		t.Fatalf("压缩应成功: did=%v err=%v", did, err)
 	}
 
-	wantFrom, wantTo := ids[CompactProtectFirstN], ids[len(ids)-CompactProtectLastN-1]
+	// ★ 2026-11-25：中段切点由 token 尾段预算决定 ⇒ 用策略算出应有的 from/to，不按固定 20 条推。
+	var wantFrom, wantTo int64
+	if mid, _ := compactMiddleSegment(msgsPreJ, CompactTailTokens("gemma-12B")); len(mid) > 0 {
+		wantFrom, wantTo = mid[0].ID, mid[len(mid)-1].ID
+		// 首段之后第一条必是中段起点（保护段不许被压）
+		if wantFrom != ids[CompactProtectFirstN] {
+			t.Fatalf("中段起点 %d 应为首段之后第一条 %d", wantFrom, ids[CompactProtectFirstN])
+		}
+	}
 
 	// 摘要尾部指针
 	sumMsg := compactFindSummary(t, st, se.ID)
@@ -602,8 +617,9 @@ func TestCompactByTokens_Under30MessagesStillCompacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	compactSeed(t, st, se.ID, 26, longCN)
+	msgs26 := compactActive(t, st, se.ID) // 压前快照：供后面按策略算被压条数
 	sumCalls := 0
-	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", compactActive(t, st, se.ID),
+	did, err := st.MaybeCompact(context.Background(), se.ID, "gemma-12B", msgs26,
 		nil, func(context.Context, []map[string]any) (string, error) { sumCalls++; return "少于30条摘要", nil }, false)
 	if err != nil || !did {
 		t.Fatalf("26 条（< %d）超阈值应触发压缩: did=%v err=%v", CompactMinMessages, did, err)
@@ -614,9 +630,13 @@ func TestCompactByTokens_Under30MessagesStillCompacts(t *testing.T) {
 	if compactFindSummary(t, st, se.ID) == nil {
 		t.Fatal("压缩后应存在摘要消息（摘要区在）")
 	}
-	// 26 − 3 被归档 + 1 摘要 = 24 条活动（首 3 + 尾 20 + 摘要 ⇒ 仍能继续对话）
-	if active := compactActive(t, st, se.ID); len(active) != 26-3+1 {
-		t.Fatalf("压缩后活动消息数应为 %d，实得 %d", 26-3+1, len(active))
+	// ★ 2026-11-25：活动数 = 总条数 − 被压条数 + 1（被压条数由 token 尾段预算决定，不写死）
+	_, wantSum := compactMiddleSegment(msgs26, CompactTailTokens("gemma-12B"))
+	if len(wantSum) == 0 {
+		t.Fatal("夹具应在当前策略下可压")
+	}
+	if active := compactActive(t, st, se.ID); len(active) != 26-len(wantSum)+1 {
+		t.Fatalf("压缩后活动消息数应为 %d（26 − 压 %d + 1），实得 %d", 26-len(wantSum)+1, len(wantSum), len(active))
 	}
 	t.Logf("✓ 端到端: 26 条 ⇒ 压中间 3 条 + 摘要 1 条 ⇒ 活动 24 条（首 %d + 尾 %d + 摘要）",
 		CompactProtectFirstN, CompactProtectLastN)
@@ -693,16 +713,18 @@ func TestCompactTriggerTokensOverhead(t *testing.T) {
 	if got := CompactTriggerTokensWithOverhead("gemma-12B", "", overheadASCII(6000)); got != CompactMinWindow {
 		t.Fatalf("只有工具定义 6000 ⇒ 阈值也应落到 %d，实得 %d", CompactMinWindow, got)
 	}
-	// ④ 32K 模型：32768 − 1000 − 1000 − 4096(out) − 1024(余量) = 25648 ⇒ 阈值 12824
+	// ④ 大窗模型：★ 2026-11-24 按部署注册表纠正 —— Qwen3.8-27B 的引擎是 `-c 262144`
+	//   （~/agent/agent_models.yaml:48），旧值 32768 是过期部署残留。
+	//   ⇒ 算式按 262144 复算：可用 = ctx − 固定 2000 − 输出预留 − 安全余量；阈值 = 可用 × 0.5（夹边界）。
 	ctx, fixed, budget, threshold := CompactBudgetReadout("Qwen3.8-27B", overheadASCII(1000), overheadASCII(1000))
-	if ctx != 32768 || fixed != 2000 {
+	if ctx != 262144 || fixed != 2000 {
 		t.Fatalf("读数不符：ctx=%d fixed=%d", ctx, fixed)
 	}
-	if want := 32768 - 2000 - compactOutputReserve(32768) - CompactSafetyMarginTokens; budget != want {
+	if want := 262144 - 2000 - compactOutputReserve(262144) - CompactSafetyMarginTokens; budget != want {
 		t.Fatalf("可用窗口 %d ≠ %d（ctx−fixed−out−余量）", budget, want)
 	}
-	if want := wantThreshold(32768, 1000, 1000); threshold != want {
-		t.Fatalf("32K 模型阈值 %d ≠ %d", threshold, want)
+	if want := wantThreshold(262144, 1000, 1000); threshold != want {
+		t.Fatalf("大窗模型阈值 %d ≠ %d", threshold, want)
 	}
 	t.Logf("✓ 四量：gemma %d（旧 %d）；Qwen ctx=%d fixed=%d avail=%d 阈值=%d",
 		CompactTriggerTokens("gemma-12B"), 8192/2, ctx, fixed, budget, threshold)
@@ -731,7 +753,10 @@ func TestCompactBudgetOverheadFloor(t *testing.T) {
 
 // TestShouldCompactWithOverhead — 判据接线两态：同一批消息，给不给 system 开销结论相反。
 func TestShouldCompactWithOverhead(t *testing.T) {
-	const model = "Qwen3.8-27B"   // ctx 32768；降级阈值 ≈ 10K
+	// ★ 2026-11-24：Qwen3.8-27B 的真实部署已是 `-c 262144`（~/agent/agent_models.yaml:48），
+	//   下面这些用例要的是**32K 小窗**夹具 ⇒ 用 ctx 环境变量钉死，别指望模型常量是 32768。
+	t.Setenv("ZERG_CHAT_CTX_TOKENS", "32768")
+	const model = "Qwen3.8-27B"   // 32K 夹具（见上方说明）
 	msgs := overheadMsgs(32, 250) // 32 条 × 250 = 8000 token（≥ 极低拦截线 6）
 
 	base := CompactTriggerTokensWithOverhead(model, "", "")
@@ -768,6 +793,9 @@ func TestShouldCompactWithOverhead(t *testing.T) {
 
 // TestMaybeCompactWithFixedOverhead — 单一入口真正吃 WithFixedOverhead（含观测行四量）。
 func TestMaybeCompactWithFixedOverhead(t *testing.T) {
+	// ★ 2026-11-24：Qwen3.8-27B 的真实部署已是 `-c 262144`（~/agent/agent_models.yaml:48），
+	//   下面这些用例要的是**32K 小窗**夹具 ⇒ 用 ctx 环境变量钉死，别指望模型常量是 32768。
+	t.Setenv("ZERG_CHAT_CTX_TOKENS", "32768")
 	st, _ := newCompactStore(t)
 	const model = "Qwen3.8-27B"
 	se, err := st.CreateSession(model, "desktop", "", "固定开销会话")
@@ -891,14 +919,19 @@ func TestCompactMarginKnob(t *testing.T) {
 
 // TestCompactThresholdAvailableWindow — ① 有 system+tools 时阈值必须小于旧值（ctx×ratio）。
 func TestCompactThresholdAvailableWindow(t *testing.T) {
-	const model = "Qwen3.8-27B" // ctx 32768
+	// ★ 2026-11-24：Qwen3.8-27B 的真实部署已是 `-c 262144`（~/agent/agent_models.yaml:48），
+	//   下面这些用例要的是**32K 小窗**夹具 ⇒ 用 ctx 环境变量钉死，别指望模型常量是 32768。
+	t.Setenv("ZERG_CHAT_CTX_TOKENS", "32768")
+	const model = "Qwen3.8-27B" // 32K 夹具
 	sys, tools := overheadASCII(6000), overheadASCII(2000)
 	r := CompactThresholdFor(model, sys, tools)
 	if r.Ctx != 32768 || r.System != 6000 || r.Tools != 2000 ||
 		r.Out != compactOutputReserve(32768) || r.Margin != CompactSafetyMarginTokens || r.Ratio != 0.5 {
 		t.Fatalf("读数构成不符: %+v", r)
 	}
-	if r.CtxSrc != "注册表" || r.SystemSrc != "会话提示" || r.ToolsSrc != "调用方" {
+	// ★ 2026-11-24：本用例用 ZERG_CHAT_CTX_TOKENS 钉住 32K 夹具 ⇒ ctx 来源是「环境」
+	//   （环境 > 档案 > 注册表 > 适配器，这是既有优先级，不是本用例要验的面）。
+	if r.CtxSrc != "环境" || r.SystemSrc != "会话提示" || r.ToolsSrc != "调用方" {
 		t.Fatalf("来源标签不符: ctx=%s system=%s tools=%s", r.CtxSrc, r.SystemSrc, r.ToolsSrc)
 	}
 	wantAvail := 32768 - 6000 - 2000 - r.Out - r.Margin
@@ -951,6 +984,9 @@ func TestCompactThresholdZeroOverhead(t *testing.T) {
 
 // TestCompactThresholdUnknownFloor — ③ 算不出 system/tools ⇒ 保守下限 + 告警（✗ 按 0）。
 func TestCompactThresholdUnknownFloor(t *testing.T) {
+	// ★ 2026-11-24：Qwen3.8-27B 的真实部署已是 `-c 262144`（~/agent/agent_models.yaml:48），
+	//   下面这些用例要的是**32K 小窗**夹具 ⇒ 用 ctx 环境变量钉死，别指望模型常量是 32768。
+	t.Setenv("ZERG_CHAT_CTX_TOKENS", "32768")
 	orig := compactToolsJSONResolver
 	defer func() { compactToolsJSONResolver = orig }()
 	compactToolsJSONResolver = func() string { return "" } // 造「工具定义算不出」

@@ -214,11 +214,16 @@ func TestForcedAnswerHintWording(t *testing.T) {
 	if strings.Contains(ForcedAnswerHint, "停手") {
 		t.Fatalf("注入文案仍含「停手」（会被读成用户下达的命令）：%q", ForcedAnswerHint)
 	}
-	// 含义四条：不调工具 / 给结论 / 报白不编 / 禁「下一步打算」——改写文案不许把它们丢掉。
-	for _, want := range []string{"不要再调工具", "已经拿到的事实与结论", "直说没查到", "不要写「下一步打算"} {
+	// ★ 2026-11-25 新口径（Mr2109 定）：不再一刀切禁工具，改为「要么落件、要么结论」。
+	// 保留不动的含义：报白不编 / 禁「下一步打算」。
+	for _, want := range []string{"写盘落件", "交出结论", "直说没查到", "不要写「下一步打算"} {
 		if !strings.Contains(ForcedAnswerHint, want) {
 			t.Fatalf("文案改丢了含义 %q：%q", want, ForcedAnswerHint)
 		}
+	}
+	// 反例：旧的「不要再调工具」必须消失 —— 它正是"分析完、代码 0 行"的成因。
+	if strings.Contains(ForcedAnswerHint, "不要再调工具") {
+		t.Fatalf("文案仍含「不要再调工具」（该口径已废）：%q", ForcedAnswerHint)
 	}
 	// 角色：保留 user（依据见常量注释 —— 上游 system 须唯一在开头，中途插 system 无兼容保证）。
 	if ForcedAnswerHintRole != "user" {

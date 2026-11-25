@@ -280,6 +280,7 @@ func TestTestFilesNoRawOsSetenv(t *testing.T) {
 // 函数」内的裸 os.Setenv ⇒ 照样红）⇒ 基线只收「进程级隔离」这一种形状。
 var cenkTestenvBaseline = map[string]int{
 	"cmd/zerg/cli_gate_run_step_test.go":              1, // init()：分片锁域（进程级）
+	"internal/chat/main_test.go":                      1, // TestMain：整包模型名册路径（T-less 例外 · 形制照 internal/agent 先例）
 	"internal/api/master_scheduler_test.go":           1, // TestMain：整包状态目录
 	"internal/loopcore/slice_state_isolation_test.go": 1, // TestMain：整包状态目录
 	"internal/memory/memory_testmain_test.go":         3, // TestMain：整包状态目录 + 记忆根（存取成对 · 退出即还原）

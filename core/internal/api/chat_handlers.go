@@ -132,19 +132,8 @@ var progressiveEnabled = os.Getenv("ZERG_PROGRESSIVE") == "1"
 // 客户端断连时部分结果落库——会话 id → CancelFunc）
 var chatTurnCancels sync.Map
 
-// 批次D2(2026-09-10): 会话租约（单写者——同会话并发轮次拒绝）
-var chatSessionBusy sync.Map // sessionID -> struct{}
-
-// ChatActiveTurns 返回当前在飞的对话轮数（chatSessionBusy 的条目数）。
-// 只读快照：并发下可能瞬间过期，够 core restart 做前置判断即可。
-func ChatActiveTurns() int {
-	n := 0
-	chatSessionBusy.Range(func(_, _ any) bool {
-		n++
-		return true
-	})
-	return n
-}
+// 批次D2(2026-09-10) → 2026-11-25 治本：会话租约改为「租约 + 心跳 + 看门狗」，
+// 定义与判据统一在 chat_turn_lease.go（ChatActiveTurns / FreshTurnLease 共用同一新鲜度判据）。
 
 // 批次C2(2026-09-10): 插话 steer 存储（会话 id → 待挂载文本——挂下一次工具结果）
 var chatSteers sync.Map // sessionID -> *steerBox
@@ -227,7 +216,74 @@ func NewChatHandlers(store *chat.ChatStore, infer *chat.ChatInfer) *ChatHandlers
 	if err := loopcore.InitCompactPath(); err != nil {
 		os.Exit(2)
 	}
-	return &ChatHandlers{store: store, infer: infer, rotator: chat.NewRotator(store)}
+	// ★ 压缩·规划（2026-11-24）：压缩规划开关同样在启动时判死 —— 非法值拒启（不默默回落）。
+	// 正常档由 InitCompactPlan 打一行：`[chat] compact 规划=plan|legacy（ZERG_COMPACT_PLAN=…）`；
+	// 非法档它已打出「规划=拒启（…非法值…）⇒ 拒绝启动」⇒ 这里只负责把进程退掉（rc=2）。
+	if err := loopcore.InitCompactPlan(); err != nil {
+		os.Exit(2)
+	}
+	// ★ 会话租约阈值启动校验（2026-11-25）：非法值拒启，不默默回落。
+	if err := InitTurnLease(); err != nil {
+		os.Exit(2)
+	}
+	h := &ChatHandlers{store: store, infer: infer, rotator: chat.NewRotator(store)}
+	installChatDispatchHook(store)
+	return h
+}
+
+// installChatDispatchHook —— 把「派发落库」接进 chat 包的 chat_dispatch 工具。
+//
+// 三道闸（都在这里判，因为只有这里数得到库）：
+//
+//	① 只有 kind=main 能派（子对话不能再派子对话）
+//	② 每条主对话 ≤ ChatDispatchMaxPerMain（默认 3）路
+//	③ 建出的子对话 parent_session_id 必须指向该 main（树不会断）
+//
+// 子对话用**子对话默认模型**（全局默认），不吃主对话的 120B（v0.4 §〇·二）。
+//
+// 抽成独立函数是为了可判：判据直接调它，不必构造 ChatHandlers 整套。
+func installChatDispatchHook(store *chat.ChatStore) {
+	//   三道闸：①只有 main 能派 ②每 main ≤3 路 ③子对话 parent 必须指向该 main。
+	chat.SetDispatchHook(func(mainID, title, goal, slice, machine string) (string, error) {
+		if store.SessionKind(mainID) != "main" {
+			return "", fmt.Errorf("只有主对话能派发（当前会话 kind=%s）—— 子对话不能再派子对话",
+				store.SessionKind(mainID))
+		}
+		// ★ 2026-11-24 语义修正（实测暴露）：原判「历史累计 ≤3」⇒ 一条主对话派满 3 次就**永久**派不出
+		//   新的（哪怕那 3 路早已收工），主对话的「继续派」能力被自己的账卡死。
+		//   本闸的用意是防跑飞 ⇒ 应判**同时在飞**：只数此刻真有一轮在跑的子对话。
+		kids, err := store.ListChildSessions(mainID)
+		if err != nil {
+			return "", fmt.Errorf("数子对话失败（fail-closed ⇒ 不派）: %w", err)
+		}
+		inflight := 0
+		for _, k := range kids {
+			if FreshTurnLease(k.ID) {
+				inflight++
+			}
+		}
+		if inflight >= chat.ChatDispatchMaxPerMain {
+			return "", fmt.Errorf("这条主对话此刻已有 %d 路在跑（并发上限 %d）⇒ 拒派；等一路回来再派",
+				inflight, chat.ChatDispatchMaxPerMain)
+		}
+		// 子对话用**子对话默认模型**（全局默认），不吃主对话专用的模型；
+		// ★ 2026-11-24 实测（T2 派发分流那次）：machine 留空 ⇒ 路由器自己挑机 ⇒
+		//   挑中一台"模型声明有、实际没驻留（要冷启）"的机器 ⇒ 注入 502 白投、子会话空跑。
+		//   ⇒ **继承派它的主对话所在机器**（父子同机；主对话没钉机才留空）。
+		// 点名机器优先（跨机并行）；没点名才继承主对话所在机器。
+		parentMachine := strings.TrimSpace(machine)
+		if parentMachine == "" {
+			if parent, err := store.GetSession(mainID); err == nil {
+				parentMachine = parent.Machine
+			}
+		}
+		se, err := store.CreateSessionKind(defaultChatModel(), "dispatch", mainID,
+			fmt.Sprintf("%s〔%s〕", title, slice), parentMachine, "sub")
+		if err != nil {
+			return "", err
+		}
+		return se.ID, nil
+	})
 }
 
 // RegisterChatRoutes — 注册 /api/chat/* 路由
@@ -245,6 +301,7 @@ func (h *ChatHandlers) RegisterChatRoutes(r chiRouter) {
 	// 消息 + 对话
 	r.Get("/api/chat/sessions/{id}/messages", h.ListMessages)
 	r.Get("/api/chat/sessions/{id}/window", h.ChatWindowHandler)               // 丙批补: 召回指针回到原文（窗口）
+	r.Get("/api/chat/sessions/{id}/worktree", h.ChatWorktreeSummary)           // 合流人签：本会话工作树只读摘要
 	r.Get("/api/chat/sessions/{id}/compact-log", h.ChatCompactLogHandler)      // 压缩·04: 压缩边界快照（只读审计面）
 	r.Get("/api/chat/default-model", h.GetChatDefaultModel)                    // 对话默认模型（UI 与 CLI 同源）
 	r.Post("/api/chat/default-model", h.SetChatDefaultModel)                   // 设置/清除（运行时可改）
@@ -260,11 +317,26 @@ func (h *ChatHandlers) RegisterChatRoutes(r chiRouter) {
 	r.Get("/api/chat/search", h.Search)
 	// 当前在飞的对话轮数（只读快照——core restart 做前置判断用）
 	r.Get("/api/internal/chat/active-turns", h.ActiveTurns)
+	// 对话轮次全量只读快照（会话 / 已跑 / 最后心跳 / 状态）
+	r.Get("/api/internal/chat/turns", h.TurnsSnapshot)
+}
+
+// ChatWorktreeSummary 合流人签（只读）：本会话工作树相对主干的摘要。
+//
+// ★ 只呈现、不合流 —— 合流是不可逆动作，由人执行 git merge。
+func (h *ChatHandlers) ChatWorktreeSummary(w http.ResponseWriter, r *http.Request) {
+	id := chiURLParam(r, "id")
+	writeChatJSON(w, http.StatusOK, WorktreeSummary(id))
 }
 
 // ActiveTurns 只读：{"active_turns": N}
 func (h *ChatHandlers) ActiveTurns(w http.ResponseWriter, r *http.Request) {
 	writeChatJSON(w, http.StatusOK, map[string]any{"active_turns": ChatActiveTurns()})
+}
+
+// TurnsSnapshot 只读：{"turns":[{session,started_at,last_beat_s,state}]}——不取消任何轮次。
+func (h *ChatHandlers) TurnsSnapshot(w http.ResponseWriter, r *http.Request) {
+	writeChatJSON(w, http.StatusOK, map[string]any{"turns": TurnLeaseSnapshot()})
 }
 
 // chiRouter — chi 路由接口（避免 import chi 循环）
@@ -324,15 +396,22 @@ func (h *ChatHandlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	if req.Model == "" {
-		req.Model = defaultChatModel()
+		// ★ 主对话与子对话各有一枚默认（v0.4 §〇·二）：main ⇒ 120B；其余 ⇒ 全局默认
+		if req.Kind == "main" {
+			req.Model = mainChatModel()
+		} else {
+			req.Model = defaultChatModel()
+		}
 	}
 	if req.Source == "" {
 		req.Source = "desktop"
 	}
 	se, err := h.store.CreateSessionKind(req.Model, req.Source, req.ParentSessionID, req.Title, req.Machine, req.Kind)
 	if err != nil {
+		// ★ 2026-11-24：main 可有多条（设计-主对话树 v0.3）⇒ 这条 409 分支不再由「条数」触发，
+		//   仅保留兼容（若将来别处重新启用唯一性，这里仍有正确响应）。
 		if errors.Is(err, chat.ErrMainSessionExists) {
-			writeChatError(w, http.StatusConflict, err) // 409：已有一条主对话
+			writeChatError(w, http.StatusConflict, err)
 			return
 		}
 		writeChatError(w, http.StatusInternalServerError, err)
@@ -869,16 +948,18 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 批次D2(2026-09-10): 会话租约（最前置——拒绝请求零副作用）
-	if _, loaded := chatSessionBusy.LoadOrStore(id, struct{}{}); loaded {
+	lease, ok := acquireTurnLease(id)
+	if !ok {
 		writeChatError(w, http.StatusConflict, fmt.Errorf("chat: a turn is already running in this session (wait or stop it first)"))
 		return
 	}
-	defer chatSessionBusy.Delete(id)
+	defer lease.release()
 	// P95 会话自动换血（同 /send 同一判定；阈值内零副作用，失败不切）。
 	rot := h.rotateTurn(id, false)
 	if rot != nil {
-		chatSessionBusy.LoadOrStore(rot.To, struct{}{})
-		defer chatSessionBusy.Delete(rot.To)
+		if l2, ok2 := acquireTurnLease(rot.To); ok2 {
+			defer l2.release()
+		}
 		id = rot.To
 		if ns, gerr := h.store.GetSession(id); gerr == nil {
 			se = ns
@@ -1004,11 +1085,10 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	}
 	ec := agent.NewExecContext(chatWd)
 	ec.ReadOnly = h.store.SessionReadOnly(id) // GAP-20261109-13：只读会话 ⇒ 执行侧只放读取面
-	// ★ 中枢 T5（2026-11-23）：主对话（kind=main）**恒只读** —— 脑「写恒零」在执行侧落地，
-	//   不依赖会话上那个可置可清的 read_only 位（否则一次 SetSessionReadOnly(false) 就能解锁脑）。
-	if h.store.SessionKind(id) == "main" {
-		ec.ReadOnly = true
-	}
+	// ★ 2026-11-24 Mr2109 推翻中枢 T5「脑写恒零」（设计-主对话树 v0.6）：
+	//   脑**应具备一切权限** —— 纯思考最容易产生幻觉和瞎编，能力才是抗幻觉的药。
+	//   安全改由「影响面」保障：每会话一棵 worktree 隔离 + fs receipt 留痕 + dev rollback + 合并人签。
+	//   ⇒ 原 `if kind=="main" { ec.ReadOnly = true }` 已拆；只读位仍可用（人可手动设），但不再对 main 强制。
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	execFn := func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
@@ -1060,16 +1140,26 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	//   out 发送面 max_tokens 上限。判定点打一行 📐（算不出则 ⚠️ 降级行）。
 	compactRo := chat.CompactThresholdFor(se.Model, sysPrompt, "")
 	// ★ GAP-20261123-06：服务器侧单轮墙钟。客户端断开/超时若没被感知（长流式写、
-	//   上游请求已发出），handler 会一直挂着 ⇒ chatSessionBusy 的 defer 永不执行，
+	//   上游请求已发出），handler 会一直挂着 ⇒ 租约的 release 永不执行（2026-11-25 已由
+	//   心跳+看门狗收尸兜住：心跳停 > hard ⇒ cancel + 摘租约），
 	//   `active-turns` 只增不减、`core restart` 被僵尸 entry 永久拦住。
 	//   这里给整轮一个硬上限（默认 45 分钟 · ZERG_CHAT_TURN_MAX 可覆盖）：到点 ctx 取消，
 	//   引擎返回 ⇒ 既有 defer 必清租约。✗ 不改客户端既有 --timeout 语义。
 	turnCtx, turnCancel := context.WithTimeout(r.Context(), chatTurnMaxWall())
 	defer turnCancel()
+	lease.setCancel(turnCancel) // 看门狗收尸时用它退场
 	kres := loopcore.Run(turnCtx, loopcore.Config{
 		MaxRounds: chat.MaxToolRounds, WallClock: chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model), KeepRecent: 3,
 		CompactBudget: compactRo.Threshold,
+		// ★ GAP-20261124-04：触发用量用**引擎上轮回据**（真值），不再用本地估算。
+		// ★ 2026-11-25 修（治本前的最小步）：**绝不能**把 se.InputTokens 当本轮用量 ——
+		// 它是会话「终身累计」（chat_session.go 里 `input_tokens = input_tokens + ?`），
+		// 只增不减 ⇒ 一旦累计过线，压缩成功后仍判「还超」⇒ 连判 2 次 ⇒ 误报 compression_exhausted
+		// （实测：真实历史 58,074，累计 194,757，阈值 109,587 ⇒ 压完照样报废）。
+		// ★ 2026-11-25（GAP-20261124-04 治本）：last_prompt_tokens 已作为每轮覆盖写的真值回填到
+		// 每轮**覆盖写**，再回填到这里。
+		LastPromptTokens: se.LastPromptTokens,
 		// ★ 2026-11-07：目标窗口（可用窗口）与触发线分开传 —— compress.Policy.Budget 要的是
 		//   「压完要塞进多大的窗口」（与发送面 chatBudgetFor 同一算式），不是「何时该压」。
 		CompactWindow: compactRo.Avail,
@@ -1078,20 +1168,33 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
 		_, err := h.store.AddMessage(messageFromPersist(id, rec, se.Model))
 		return err
-	}, MustSurvive: func() []string {
-		var o []string
-		for _, c := range chat.SessionConstraints(id) {
-			if c.MustSurvive && c.Canonical != "" {
-				o = append(o, c.Canonical)
+	},
+		// ★ 2026-11-25：压缩成功 ⇒ 落一行 compact-log 边界快照（此前 loopcore 路径从不写 ⇒ 恒 0 行）。
+		// pre_fingerprint 用「会话+压前用量」构造（本路径拿不到逐消息集合；指纹只作边界标识，不参与复算）。
+		OnCompactDone: func(before, after int, mechanism string) {
+			_ = h.store.InsertCompactSnapshot(chat.CompactSnapshot{
+				SessionID:      id,
+				At:             float64(time.Now().Unix()),
+				TriggerReason:  "token_budget",
+				PreFingerprint: fmt.Sprintf("loopcore:%s:%d:%s", id, before, mechanism),
+				TokensUsed:     after,
+				TokensAvail:    compactRo.Avail,
+			})
+		}, MustSurvive: func() []string {
+			var o []string
+			for _, c := range chat.SessionConstraints(id) {
+				if c.MustSurvive && c.Canonical != "" {
+					o = append(o, c.Canonical)
+				}
 			}
-		}
-		return o
-	}, Exec: execFn, Hooks: progHooks, Session: id, CWD: loopcore.RepoRoot(), Events: func(event, payload string) {
-		// #12：压缩读数落观测面（非流式路径原本没有 Events ⇒ 事件会凭空消失）
-		if event == "compact_result" {
-			chat.ObsCompactionResultJSON(id, payload)
-		}
-	}}) // T1.2: Session 只供观测
+			return o
+		}, Exec: execFn, Hooks: progHooks, Session: id, CWD: loopcore.RepoRoot(), Events: func(event, payload string) {
+			lease.beat() // 执行者心跳：每有一次轮内事件就证明「这一轮还活着」
+			// #12：压缩读数落观测面（非流式路径原本没有 Events ⇒ 事件会凭空消失）
+			if event == "compact_result" {
+				chat.ObsCompactionResultJSON(id, payload)
+			}
+		}}) // T1.2: Session 只供观测
 	if kres.Err != "" {
 		// 换血首轮失败：交接头要留着（新会话不能空着），只删本轮正文所在的独立行。
 		if rot == nil {
@@ -1136,7 +1239,21 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		writeChatError(w, http.StatusInternalServerError, err)
 		return
 	}
-	_ = h.store.TouchSession(id, int(kres.Usage.TotalTokens), 0, 0)
+	// ★ 2026-11-25 修（压缩用量口径）：原来把 **TotalTokens 当输入量**、输出/推理全传 0 ⇒
+	//   ① input_tokens 记的是 in+out，② last_prompt_tokens 从来拿不到真值（实测两列长期为 0），
+	//   ③ 压缩判定只能回落"只估历史"，每轮少算 system 提示 + 工具 schema（实测差 6.4 万 token）。
+	// 现在：输入 = 引擎 prompt_tokens（含 system + tools + 历史）；输出 = total − prompt。
+	// ★ 兜底：部分引擎回执只给 total（PromptTokens=0）—— 此时按 total 记输入，
+	//   否则会把"真值"覆盖写成 0（实测出现过 127k → 0 的覆盖），压缩判定又回落到估算。
+	inTok := kres.Usage.PromptTokens
+	if inTok == 0 {
+		inTok = int(kres.Usage.TotalTokens)
+	}
+	outTok := 0
+	if tt := int(kres.Usage.TotalTokens); tt > inTok {
+		outTok = tt - inTok
+	}
+	_ = h.store.TouchSession(id, inTok, outTok, 0)
 	if se.Title == "" {
 		title := autoTitle(req.Content)
 		_ = h.store.UpdateSessionTitle(id, title)
@@ -1411,18 +1528,20 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 批次D2(2026-09-10): 会话租约——最前置检查（不落库、不动历史；被拒请求零副作用）
-	if _, loaded := chatSessionBusy.LoadOrStore(id, struct{}{}); loaded {
+	lease, ok := acquireTurnLease(id)
+	if !ok {
 		writeChatError(w, http.StatusConflict, fmt.Errorf("chat: a turn is already running in this session (wait or stop it first)"))
 		return
 	}
-	defer chatSessionBusy.Delete(id)
+	defer lease.release()
 	// ★ P95 会话自动换血（task-1793899372328337000）：轮次入口判阈值。超了 ⇒ 就地开新会话，
 	// 交接头已作为新会话首条消息落库；本轮正文接在它后面（同一条消息，不产生连续两条 user）。
 	// 阈值内零副作用；失败 ⇒ 不切、stderr 一行、原会话继续（见 rotateTurn）。
 	rot := h.rotateTurn(id, req.ReuseUserID > 0)
 	if rot != nil {
-		chatSessionBusy.LoadOrStore(rot.To, struct{}{}) // 新会话本轮也占租约（同 defer 释放）
-		defer chatSessionBusy.Delete(rot.To)
+		if l2, ok2 := acquireTurnLease(rot.To); ok2 { // 新会话本轮也占租约（同 defer 释放）
+			defer l2.release()
+		}
 		id = rot.To
 		if ns, gerr := h.store.GetSession(id); gerr == nil {
 			se = ns // 新会话沿用旧会话的 model/machine/title（CreateSessionPinned 已抄）
@@ -1585,11 +1704,8 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 
 	ec := agent.NewExecContext(chat.ChatToolsWorkDir)
 	ec.ReadOnly = h.store.SessionReadOnly(id) // GAP-20261109-13：只读会话 ⇒ 执行侧只放读取面
-	// ★ 中枢 T5（2026-11-23）：主对话（kind=main）**恒只读** —— 脑「写恒零」在执行侧落地，
-	//   不依赖会话上那个可置可清的 read_only 位（否则一次 SetSessionReadOnly(false) 就能解锁脑）。
-	if h.store.SessionKind(id) == "main" {
-		ec.ReadOnly = true
-	}
+	// ★ 2026-11-24 Mr2109 推翻「脑写恒零」（设计-主对话树 v0.6）：脑应具备一切权限。
+	//   安全改由影响面保障（worktree 隔离 + fs receipt 留痕 + dev rollback + 合流人签）。
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	var traces []chat.ToolTrace
@@ -1693,6 +1809,14 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		RoundTimeout:  chat.RoundTimeoutFor(se.Model),
 		KeepRecent:    3,
 		CompactBudget: compactRo.Threshold,
+		// ★ GAP-20261124-04：触发用量用**引擎上轮回据**（真值），不再用本地估算。
+		// ★ 2026-11-25 修（治本前的最小步）：**绝不能**把 se.InputTokens 当本轮用量 ——
+		// 它是会话「终身累计」（chat_session.go 里 `input_tokens = input_tokens + ?`），
+		// 只增不减 ⇒ 一旦累计过线，压缩成功后仍判「还超」⇒ 连判 2 次 ⇒ 误报 compression_exhausted
+		// （实测：真实历史 58,074，累计 194,757，阈值 109,587 ⇒ 压完照样报废）。
+		// ★ 2026-11-25（GAP-20261124-04 治本）：last_prompt_tokens 已作为每轮覆盖写的真值回填到
+		// 每轮**覆盖写**，再回填到这里。
+		LastPromptTokens: se.LastPromptTokens,
 		// ★ 2026-11-07：目标窗口（可用窗口）与触发线分开传 —— compress.Policy.Budget 要的是
 		//   「压完要塞进多大的窗口」（与发送面 chatBudgetFor 同一算式），不是「何时该压」。
 		CompactWindow: compactRo.Avail,
@@ -1703,6 +1827,17 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 			//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
 			_, err := h.store.AddMessage(messageFromPersist(id, rec, se.Model))
 			return err
+		},
+		// ★ 2026-11-25：压缩成功 ⇒ 落一行 compact-log 边界快照（此入口此前不写 ⇒ 恒 0 行）。
+		OnCompactDone: func(before, after int, mechanism string) {
+			_ = h.store.InsertCompactSnapshot(chat.CompactSnapshot{
+				SessionID:      id,
+				At:             float64(time.Now().Unix()),
+				TriggerReason:  "token_budget",
+				PreFingerprint: fmt.Sprintf("loopcore:%s:%d:%s", id, before, mechanism),
+				TokensUsed:     after,
+				TokensAvail:    compactRo.Avail,
+			})
 		},
 		MustSurvive: func() []string {
 			var o []string
@@ -1807,6 +1942,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 			return res.content, res.dur, res.err
 		},
 		Events: func(event, payload string) {
+			lease.beat() // 执行者心跳（同一判据：事件即进展）
 			if event == "delta" {
 				// GAP-20261026-02：同一份分片同时进传输层草稿 —— 客户端已经看见的字节，
 				// 服务端在中断出口必须还留得住（否则就是「屏幕上有一段、库里什么都没有」）。
@@ -2674,6 +2810,17 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 		PersistMsg: func(rec loopcore.PersistRecord) error {
 			_, err := h.store.AddMessage(messageFromPersist(sessionID, rec, model))
 			return err
+		},
+		// ★ 2026-11-25：压缩成功 ⇒ 落一行 compact-log 边界快照（任务执行入口，此前不写）。
+		OnCompactDone: func(before, after int, mechanism string) {
+			_ = h.store.InsertCompactSnapshot(chat.CompactSnapshot{
+				SessionID:      sessionID,
+				At:             float64(time.Now().Unix()),
+				TriggerReason:  "token_budget",
+				PreFingerprint: fmt.Sprintf("loopcore:%s:%d:%s", sessionID, before, mechanism),
+				TokensUsed:     after,
+				TokensAvail:    compactRo.Avail,
+			})
 		},
 		// 压缩后必须仍在的约束（会话约束登记表）。
 		MustSurvive: func() []string {

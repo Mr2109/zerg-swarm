@@ -111,9 +111,7 @@ fn pump() {
                                     .and_then(|x| x.as_array())
                                     .map(|arr| {
                                         arr.iter()
-                                            .filter_map(|x| {
-                                                x.as_str().map(|s| Value::String(s.to_string()))
-                                            })
+                                            .map(|x| Value::String(line_to_string(x)))
                                             .collect()
                                     })
                                     .unwrap_or_default();
@@ -150,6 +148,10 @@ fn status_zh(s: &str) -> Cow<'static, str> {
         "obsolete" => Cow::Borrowed("已过时"),
         "abandoned" => Cow::Borrowed("已放弃"),
         "blocked" => Cow::Borrowed("受阻"),
+        // ★ 缺口账用 state 三值（中文），与意见池的英文 status 不同 —— 不再显示「未映射:仍缺」
+        "仍缺" => Cow::Borrowed("仍缺"),
+        "已解" => Cow::Borrowed("已解"),
+        "不做" => Cow::Borrowed("不做"),
         _ => Cow::Owned(format!("未映射:{}", s)),
     }
 }
@@ -160,6 +162,10 @@ fn status_color(s: &str) -> egui::Color32 {
         "promoted" | "accepted" => egui::Color32::from_rgb(70, 160, 90),
         "merged" => egui::Color32::from_rgb(70, 130, 200),
         "expired" | "discarded" => egui::Color32::from_gray(130),
+        // 缺口账三值：仍缺要最醒目（未解决）、已解绿、不做灰
+        "仍缺" => egui::Color32::from_rgb(220, 120, 60),
+        "已解" => egui::Color32::from_rgb(70, 160, 90),
+        "不做" => egui::Color32::from_gray(130),
         _ => egui::Color32::from_gray(170),
     }
 }
@@ -172,6 +178,68 @@ fn short(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     out.push('…');
     out
+}
+
+/// 池回执的单条 → 可解析的 JSON 文本。
+///
+/// ★ 2026-11-24 实测：后端把 `lines` 从「JSON 字符串数组」改成了「对象数组」
+/// （cid/status/body/when 四字段）。UI 仍按 `as_str()` 取 ⇒ 全部落空 ⇒ **页面空白**。
+/// ⇒ 这里两种形态都吃：对象用 to_string 还原成 JSON 文本，字符串原样。
+/// 服务端不必回退成字符串数组（那是把"结构化"退回"让前端自己猜"）。
+fn line_to_string(v: &Value) -> String {
+    if let Some(s) = v.as_str() {
+        return s.to_string();
+    }
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+/// 缺口账单条的「已解时刻」（意见池没有 ⇒ 空）。
+fn solved_at_of(line: &str) -> String {
+    serde_json::from_str::<Value>(line)
+        .ok()
+        .and_then(|v| {
+            v.get("solved_at")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_default()
+}
+
+/// `YYYY-MM-DD` → 距 1970 的天数（民用历算法；解析不了返回 None，绝不猜）。
+fn days_from_date(d: &str) -> Option<i64> {
+    let date = d.split('T').next().unwrap_or(d);
+    let mut it = date.split('-');
+    let y: i64 = it.next()?.parse().ok()?;
+    let m: i64 = it.next()?.parse().ok()?;
+    let day: i64 = it.next()?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let y2 = if m <= 2 { y - 1 } else { y };
+    let era = if y2 >= 0 { y2 } else { y2 - 399 } / 400;
+    let yoe = y2 - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146097 + doe - 719468)
+}
+
+/// 今天距 1970 的天数（本机时钟）。
+fn today_days() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    secs / 86400
+}
+
+/// 归档判定（Mr2109 2026-11-24 定）：**已解时间超过一个月 ⇒ 归档**。
+/// 解不出来（无 solved_at / 格式怪）⇒ 不归档（宁可留在「已解」组，也不把它藏起来）。
+fn is_archived(solved_at: &str, now_days: i64) -> bool {
+    match days_from_date(solved_at) {
+        Some(d) => now_days - d > 30,
+        None => false,
+    }
 }
 
 /// 一条池记录 → (cid, status, 正文, 时间)
@@ -283,11 +351,7 @@ pub fn ui(ui: &mut egui::Ui) {
             let lines: Vec<String> = v
                 .get("lines")
                 .and_then(|x| x.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                        .collect()
-                })
+                .map(|arr| arr.iter().map(line_to_string).collect())
                 .unwrap_or_default();
             if lines.is_empty() {
                 ui.label(RichText::new(t!("gap_pools.empty").to_string()).weak());
@@ -296,20 +360,58 @@ pub fn ui(ui: &mut egui::Ui) {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    // ★ 2026-11-24 Mr2109 定：缺口账**按状态分组**展示，顺序固定：
+                    //   仍缺 → 已立项 → 已解 → 归档 → 不做；
+                    //   其中「已解时间超过一个月」的并入「归档」。
+                    //   意见池保持原样（它的状态种类多，分组反而增加噪音）。
+                    let now_days = today_days();
+                    // 行 = (cid, status, body, when)；抽别名避免 clippy type_complexity
+                    type GapRow = (String, String, String, String);
+                    let mut groups: Vec<(&str, Vec<GapRow>)> = vec![
+                        ("仍缺", vec![]),
+                        ("已立项", vec![]),
+                        ("已解", vec![]),
+                        ("归档", vec![]),
+                        ("不做", vec![]),
+                    ];
                     for line in &lines {
                         let (cid, status, body, when) = row_of(line);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(cid).monospace().weak());
-                            if !status.is_empty() {
-                                ui.label(
-                                    RichText::new(status_zh(&status)).color(status_color(&status)),
-                                );
-                            }
-                            ui.label(short(&body, 140));
-                            if !when.is_empty() {
-                                ui.label(RichText::new(when).weak());
-                            }
-                        });
+                        let gi = match status.as_str() {
+                            "仍缺" => 0,
+                            "已立项" => 1,
+                            "不做" => 4,
+                            "已解" if is_archived(&solved_at_of(line), now_days) => 3,
+                            "已解" => 2,
+                            // 认不出的状态：仍展示（并入已解组尾），不隐藏
+                            _ => 2,
+                        };
+                        groups[gi].1.push((cid, status, body, when));
+                    }
+                    for (title, rows) in &groups {
+                        if rows.is_empty() {
+                            continue;
+                        }
+                        ui.add_space(3.0);
+                        ui.label(
+                            RichText::new(format!("{} · {}", title, rows.len()))
+                                .strong()
+                                .size(11.0),
+                        );
+                        for (cid, status, body, when) in rows {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(cid).monospace().weak());
+                                if !status.is_empty() {
+                                    ui.label(
+                                        RichText::new(status_zh(status))
+                                            .color(status_color(status)),
+                                    );
+                                }
+                                ui.label(short(body, 140));
+                                if !when.is_empty() {
+                                    ui.label(RichText::new(when).weak());
+                                }
+                            });
+                        }
                     }
                 });
 
@@ -333,7 +435,7 @@ pub fn ui(ui: &mut egui::Ui) {
 
 #[cfg(test)]
 mod tests {
-    use super::status_zh;
+    use super::{days_from_date, is_archived, line_to_string, row_of, status_zh};
 
     #[test]
     fn test_status_zh() {
@@ -353,5 +455,61 @@ mod tests {
         assert_eq!(status_zh("blocked"), "受阻");
         // 1 个未知值
         assert_eq!(status_zh("whatever"), "未映射:whatever");
+    }
+
+    #[test]
+    fn line_to_string_handles_object_and_string() {
+        use serde_json::json;
+        // 对象形态（后端现在的写法）
+        let obj =
+            json!({"cid":"g1","status":"pending","body":"一条建议","when":"2026-11-24T10:00:00Z"});
+        let s = line_to_string(&obj);
+        let (cid, status, body, when) = row_of(&s);
+        assert_eq!(cid, "g1");
+        assert_eq!(status, "pending");
+        assert_eq!(body, "一条建议");
+        assert_eq!(when, "2026-11-24");
+
+        // 字符串形态（旧写法，仍要兼容）
+        let raw = json!("{\"cid\":\"g2\",\"status\":\"done\",\"body\":\"旧形态\"}");
+        let s2 = line_to_string(&raw);
+        let (cid2, status2, body2, _) = row_of(&s2);
+        assert_eq!(cid2, "g2");
+        assert_eq!(status2, "done");
+        assert_eq!(body2, "旧形态");
+    }
+
+    #[test]
+    fn gap_state_values_are_mapped() {
+        // 缺口账用中文 state 三值，必须原样给出、不许落进「未映射:」
+        assert_eq!(status_zh("仍缺").as_ref(), "仍缺");
+        assert_eq!(status_zh("已解").as_ref(), "已解");
+        assert_eq!(status_zh("不做").as_ref(), "不做");
+        // 真未知才打「未映射:」前缀
+        assert!(status_zh("weird").starts_with("未映射:"));
+    }
+
+    #[test]
+    fn archive_rule_is_one_month() {
+        // 2026-11-24 为今天
+        let today = days_from_date("2026-11-24").unwrap();
+        // 刚解（1 天内）⇒ 不归档
+        assert!(!is_archived("2026-11-24T19:38:00.16977+08:00", today));
+        // 30 天前 ⇒ 仍在「已解」（规则是"超过一个月"）
+        assert!(!is_archived("2026-10-25T00:00:00Z", today));
+        // 超过一个月 ⇒ 归档
+        assert!(is_archived("2026-10-20T00:00:00Z", today));
+        // 解不出来 ⇒ 不归档（绝不把它藏起来）
+        assert!(!is_archived("", today));
+        assert!(!is_archived("垃圾", today));
+    }
+
+    #[test]
+    fn days_from_date_basics() {
+        assert_eq!(days_from_date("1970-01-01"), Some(0));
+        assert_eq!(
+            days_from_date("2026-11-24").unwrap() - days_from_date("2026-10-25").unwrap(),
+            30
+        );
     }
 }

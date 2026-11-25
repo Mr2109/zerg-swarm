@@ -50,8 +50,11 @@ const (
 var compactModelCtxs = map[string]int{
 	"example-35b-v2": 262144,
 	"example-35b": 262144,
-	"Qwen3.8-27B":    32768,
-	"qwen3.8-27b":    32768,
+	// ★ 2026-11-24 实读部署注册表纠正：~/agent/agent_models.yaml 的 Qwen3.8-27B 是
+	//   `-c 262144 --reasoning-budget 26214` 起的（原写 32768 是旧部署残留）。
+	//   窗口记小 8 倍 ⇒ 压缩触发线被压到 ~16k，长任务会被过早压缩、丢上下文。
+	"Qwen3.8-27B": 262144,
+	"qwen3.8-27b": 262144,
 	// ★ 2026-11-17（Mr2109 定）：原来写的是 "gemma-12B": 8192 —— 全队没有这台模型（实读
 	// `zerg agent ls`：Mr2109 有 gemma-4-26B，edge-node 无 gemma 系），是条死常量。按实际部署改为
 	// gemma-4-26B = 262144（源：~/agent/agent_models.yaml:30 的 `-c 262144`）。
@@ -283,6 +286,18 @@ func compactOverThresholdPtrWithOverhead(msgs []*Message, trigger int) bool {
 		out[i] = *m
 	}
 	return compactOverThresholdWithOverhead(out, trigger)
+}
+
+// compactOverThresholdWithTruth — 判定"是否超阈值"，**同时**看引擎真值与本地估算。
+//
+// 2026-11-25 实测病态：同一轮引擎报 prompt_tokens=125,537（已超阈值 109,587），
+// 但本函数此前只看 msgs 估算（≈54k）⇒ 连续 below_threshold，压缩永远不触发。
+// 真值优先：真值 ≥ 阈值即判超（含 system 提示 + 工具 schema，估算拿不到这部分）。
+func compactOverThresholdWithTruth(msgs []*Message, trigger, promptTokens int) bool {
+	if trigger > 0 && promptTokens >= trigger {
+		return true
+	}
+	return compactOverThresholdPtrWithOverhead(msgs, trigger)
 }
 
 // CompactTriggerTokensWithOverhead — 对外入口：扣固定开销后的触发阈值（供观测/测试直接读）。
@@ -731,16 +746,152 @@ func compactOnce(ctx context.Context, gatewayURL, authToken, sessionID, model st
 	return summary, nil
 }
 
+// CompactTailTokens —— 尾段保护预算（token）：clamp(ctx×2.5%, 10_000, 25_000)，且 ≤ ctx/2。
+//
+// 为什么要按 token 而不是按条数（2026-11-25 · 实测）：条数口径下「尾 20 条」在长会话里
+// 可能就是 15 万 token ⇒ 尾段把整本历史保护住，压完仍超目标 ⇒ 永远 compression_exhausted
+// （实测 194757 token 的历史连跑 8 轮全 exhausted、compact-log 0 行）。
+// ctx 取不到 ⇒ 返回 0，调用方回落条数口径（无信息就不假装知道）。
+func CompactTailTokens(model string) int {
+	ctx, _ := chatCtxWindowFor(model)
+	if ctx <= 0 {
+		// ★ 取不到 ctx 也要按 token 保尾：回落到**下限 10k**（并受 total/2 约束），
+		//   ✗ 不许返回 0 —— 那会掉回「尾 20 条」，在长会话里就是 14 万 token 全被保护
+		//   （实测：197813 token 的会话只释放 53432，J1 不达标）。
+		return 10_000
+	}
+	t := int(float64(ctx) * 0.025)
+	if t < 10_000 {
+		t = 10_000
+	}
+	if t > 25_000 {
+		t = 25_000
+	}
+	if t > ctx/2 {
+		t = ctx / 2
+	}
+	return t
+}
+
+// CompactHeadTokens —— 首段保护预算（token）：首条**永远保留**，第 2 条起只在预算内保留。
+//
+// 为什么首段也要有上限（2026-11-25 实测）：旧口径「首 3 条」无 token 上限，一条 13 万 token 的
+// 巨型消息就吃掉整本预算 ⇒ 197,813 的会话压完仍有 144,381（J1 要求 ≤ 98,906），照样超。
+// 取值与尾段同量级：有 ctx 用 clamp(ctx×2.5%,5k,10k)，取不到用 10k。
+func CompactHeadTokens(model string) int {
+	ctx, _ := chatCtxWindowFor(model)
+	if ctx <= 0 {
+		return 10_000
+	}
+	t := int(float64(ctx) * 0.025)
+	if t < 5_000 {
+		t = 5_000
+	}
+	if t > 10_000 {
+		t = 10_000
+	}
+	return t
+}
+
+// compactHeadStart —— 首段保留到第几条：首条必留，之后按 token 预算。
+// headTokens<=0 ⇒ 回落到旧口径（保留前 CompactProtectFirstN 条）。
+func compactHeadStart(msgs []*Message, headTokens int) int {
+	n := len(msgs)
+	if n == 0 {
+		return 0
+	}
+	if headTokens <= 0 {
+		s := CompactProtectFirstN
+		if s > n {
+			s = n
+		}
+		return s
+	}
+	// ★ 首条也受预算约束：单条就超预算 ⇒ 它进中段（否则 13 万 token 的巨块永远压不动）。
+	//   只有「放得进预算」的首条才是真正的任务陈述，才谈得上必留。
+	if compactMessageTokens(*msgs[0]) > headTokens {
+		return 0
+	}
+	start := 1 // 首条在预算内 ⇒ 必留
+	acc := compactMessageTokens(*msgs[0])
+	for start < CompactProtectFirstN && start < n {
+		tok := compactMessageTokens(*msgs[start])
+		if acc+tok > headTokens {
+			break
+		}
+		acc += tok
+		start++
+	}
+	return start
+}
+
 // CompactMessages — 计算压缩后的消息布局（返回: 摘要文本 + 需压缩的消息 id 集合）
 // 规则（Hermes 借鉴）: 首 3 条 + 尾 20 条保留——中间生成摘要
 func CompactMessages(msgs []Message) (summarySrc []Message, compressIDs []int64) {
+	return CompactMessagesWithTail(msgs, 0)
+}
+
+// CompactMessagesWithTail —— 同上，但尾段按 token 预算保留（tailTokens<=0 ⇒ 回落条数口径）。
+// 生产路径用 token 口径（CompactTailTokens）；旧调用方靠 tailTokens=0 保持原行为。
+func CompactMessagesWithTail(msgs []Message, tailTokens int) (summarySrc []Message, compressIDs []int64) {
 	n := len(msgs)
-	if n <= CompactProtectFirstN+CompactProtectLastN+1 {
+	// ★ token 口径下「条数少」不再等于「没得压」：21 条也可能有 19 万 token。
+	// 只有回落条数口径（tailTokens<=0）时才用条数闸。
+	if tailTokens <= 0 && n <= CompactProtectFirstN+CompactProtectLastN+1 {
 		return nil, nil // 没得压
 	}
-	// 中间段 = [firstN, n-lastN)
+	headTok := 0
+	if tailTokens > 0 {
+		headTok = tailTokens
+		if headTok > 10_000 {
+			headTok = 10_000
+		}
+	}
 	start := CompactProtectFirstN
+	if start > n {
+		start = n
+	}
+	if headTok > 0 {
+		if compactMessageTokens(msgs[0]) > headTok {
+			start = 0 // 首条超预算 ⇒ 允许进中段（否则巨型首条永远压不动）
+		} else {
+			start = 1 // 首条在预算内 ⇒ 必留
+			acc := compactMessageTokens(msgs[0])
+			for start < CompactProtectFirstN && start < n {
+				tok := compactMessageTokens(msgs[start])
+				if acc+tok > headTok {
+					break
+				}
+				acc += tok
+				start++
+			}
+		}
+	}
 	end := n - CompactProtectLastN
+	if tailTokens > 0 {
+		total := 0
+		for _, m := range msgs {
+			total += compactMessageTokens(m)
+		}
+		if half := total / 2; half > 0 && tailTokens > half {
+			tailTokens = half
+		}
+	}
+	if tailTokens > 0 {
+		acc := 0
+		end = n
+		for end > start+1 {
+			tok := compactMessageTokens(msgs[end-1])
+			if acc+tok > tailTokens {
+				break
+			}
+			acc += tok
+			end--
+		}
+		if end >= n {
+			end = n - 1
+		}
+	}
 	for i := start; i < end; i++ {
 		summarySrc = append(summarySrc, msgs[i])
 		compressIDs = append(compressIDs, msgs[i].ID)

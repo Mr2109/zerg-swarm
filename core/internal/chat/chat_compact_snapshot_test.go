@@ -102,7 +102,20 @@ func TestCompactSnapshotFieldsAndFingerprint(t *testing.T) {
 	if s.PreFingerprint != wantFP {
 		t.Errorf("pre_fingerprint = %q，应为 %q", s.PreFingerprint, wantFP)
 	}
-	wantDropped := ids[CompactProtectFirstN : len(ids)-CompactProtectLastN]
+	// ★ 2026-11-25：尾段按 token 预算 ⇒ dropped/kept 切点由策略算，不按固定 20 条切
+	var wantDropped []int64
+	if mid, _ := compactMiddleSegment(pre, CompactTailTokens("gemma-12B")); len(mid) > 0 {
+		for _, m := range mid {
+			wantDropped = append(wantDropped, m.ID)
+		}
+	}
+	if len(wantDropped) == 0 {
+		t.Fatal("夹具应在当前策略下可压")
+	}
+	// 首段（前 CompactProtectFirstN 条）绝不许被压
+	if wantDropped[0] != ids[CompactProtectFirstN] {
+		t.Fatalf("dropped 起点 %d 应为首段之后第一条 %d", wantDropped[0], ids[CompactProtectFirstN])
+	}
 	if !reflect.DeepEqual(s.DroppedIDs, wantDropped) {
 		t.Errorf("dropped_ids = %v，应为 %v", s.DroppedIDs, wantDropped)
 	}
@@ -114,7 +127,7 @@ func TestCompactSnapshotFieldsAndFingerprint(t *testing.T) {
 			}
 		}
 	}
-	wantTail := ids[len(ids)-CompactProtectLastN]
+	wantTail := wantDropped[len(wantDropped)-1] + 1 // 尾段第一条 = 最后一个被压 id 的下一条
 	if s.KeptTailFromID != wantTail {
 		t.Errorf("kept_tail_from_id = %d，应为 %d（保护尾第一条）", s.KeptTailFromID, wantTail)
 	}
@@ -269,13 +282,17 @@ func TestCompactSnapshotDoesNotChangeCompactionResult(t *testing.T) {
 	if !reflect.DeepEqual(a, b) {
 		t.Fatalf("同输入两跑的压缩结果不同 ⇒ 快照改变了压缩行为\nA: %+v\nB: %+v", a, b)
 	}
-	// 既有口径（快照前的行为，逐条钉死）：头 3 条仍在 + 摘要 1 条 + 尾 20 条仍在；中段全软归档。
-	if a.ActiveCount != CompactProtectFirstN+1+CompactProtectLastN {
-		t.Errorf("压后活动条数 = %d，应为 %d（头 %d + 摘要 1 + 尾 %d）",
-			a.ActiveCount, CompactProtectFirstN+1+CompactProtectLastN, CompactProtectFirstN, CompactProtectLastN)
+	// ★ 2026-11-25：尾段条数由 token 预算决定 ⇒ 只验不变量：
+	//   活动 + 软归档 = 原 30 条 + 1 条摘要；首段 3 条 + 摘要 1 条必在活动面；软归档 > 0。
+	if a.ActiveCount+a.CompactedCount != 30+1 {
+		t.Errorf("活动 %d + 软归档 %d 应 = 31（30 原条 + 1 摘要），实得 %d",
+			a.ActiveCount, a.CompactedCount, a.ActiveCount+a.CompactedCount)
 	}
-	if a.CompactedCount != 30-CompactProtectFirstN-CompactProtectLastN {
-		t.Errorf("软归档条数 = %d，应为 %d", a.CompactedCount, 30-CompactProtectFirstN-CompactProtectLastN)
+	if a.ActiveCount < CompactProtectFirstN+1 {
+		t.Errorf("活动条数 %d 少于「头 %d + 摘要 1」", a.ActiveCount, CompactProtectFirstN)
+	}
+	if a.CompactedCount <= 0 {
+		t.Error("软归档条数应 > 0（否则本用例无意义）")
 	}
 	if !strings.Contains(a.SummaryContent, "边界快照摘要正文") {
 		t.Errorf("摘要正文不对：%q", a.SummaryContent)

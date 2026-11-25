@@ -51,6 +51,17 @@ func RegisterChatExtraTools() {
 			},
 		})
 	}
+	// ★ 2026-11-24：脑派发子对话（chat_dispatch）—— 子对话只能由脑派出（I2）。
+	//   它不写文件，只建 kind=sub 会话；落库实现由 api 层用 SetDispatchHook 注入。
+	for _, def := range ChatDispatchToolDefs() {
+		agent.RegisterExtraTool(agent.ExtraTool{
+			Name: def.Name,
+			Desc: def.Desc,
+			Fn: func(args map[string]any, workDir string) (string, error) {
+				return ExecuteChatDispatch(args)
+			},
+		})
+	}
 	// ★ GAP-20261017-09（2026-10-17）：对话工具面收窄成「只能用虫族命令」——`zerg` 是本对话唯一 CLI 工具。
 	// 为什么必须在这里注册：对话主路径走 agent 的 ec.ExecuteTool ⇒ 名字不在 AllTools 里会被
 	// resolveToolNameCoded 判「未知工具」（schema 由 BuildToolsParam / HermesToolDefs 出，这里只管执行路由）。

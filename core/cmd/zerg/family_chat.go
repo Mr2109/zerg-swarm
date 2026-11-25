@@ -2883,6 +2883,7 @@ func chatClip(s string, n int) string {
 var chatCompactFields = []string{
 	"session_id", "dry_run", "compacted", "messages_before", "messages_after",
 	"tokens_before", "tokens_after", "tokens_freed", "reason",
+	"tail_tokens", "src_count", "kept_count", "layout_tail",
 	"readback_id", "readback_sha256", "readback_unchanged",
 }
 
@@ -2945,6 +2946,10 @@ func cmdChatCompact(inv *invocation, stdout, stderr io.Writer) int {
 		"tokens_after":    cell(plan["tokens_after"]),
 		"tokens_freed":    cell(plan["tokens_freed"]),
 		"reason":          cell(plan["reason"]),
+		"tail_tokens":     cell(plan["tail_tokens"]),
+		"src_count":       cell(plan["src_count"]),
+		"kept_count":      cell(plan["kept_count"]),
+		"layout_tail":     cell(plan["layout_tail"]),
 	}
 	if !apply {
 		row["dry_run"] = "true"

@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 71
 	cmdGroupsFrozenGroups   = 183
-	cmdGroupsFrozenCommands = 410 // ★ 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 411 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -103,7 +103,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "calib.run", Family: "calib", Title: "执行与启动", Tier: "D2", Member: []string{"calib run"}},
 	{ID: "chat.root", Family: "chat", Title: "开会话（根动作）", Tier: "ro", Member: []string{"chat"}},
 	{ID: "chat.mut", Family: "chat", Title: "会话生命周期与编辑", Tier: "D2", Member: []string{"chat new", "chat abort", "chat steer", "chat rm", "chat regenerate", "chat rename", "chat pin", "chat compact", "chat edit"}},
-	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show", "chat export"}},
+	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show", "chat export", "chat turns"}},
 	{ID: "chat.run", Family: "chat", Title: "执行与启动", Tier: "ro", Member: []string{"chat send", "chat ask"}},
 	{ID: "chat.ver", Family: "chat", Title: "校验与体检", Tier: "ro", Member: []string{"chat verify"}},
 	{ID: "chat.alias", Family: "chat", Title: "会话别名", Tier: "ro", Member: []string{"chat alias set", "chat alias ls", "chat alias rm"}},
