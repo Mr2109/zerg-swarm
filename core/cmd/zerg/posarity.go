@@ -188,6 +188,10 @@ var posArityDecl = map[string]int{
 	// —— repo ——
 	"repo objects": 1,
 	"repo log":     1,
+	// —— worktree（只读面）——
+	// `ls` 不收位置参数；`diff` 只收一枚（会话 id 或树名）。
+	"worktree ls":   0,
+	"worktree diff": 1,
 	// —— trace ——
 	"trace": 1,
 	// —— watch ——

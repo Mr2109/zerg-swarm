@@ -1092,6 +1092,17 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	ec.AgentName = "chat"
 	ec.Session = id // T1.2 观测：把会话透给工具判定事件（只观测；有会话才落 trace/span 骨架）
 	execFn := func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
+		// ★ 会话写旗标闸（工作树隔离第 ④ 步 · 设计稿 2026-11-25 §4/§5 · Mr2109 拍：push 一律拒、commit 放行）：
+		//   有树的子会话里，push（任何分支）/ merge→main / checkout main / reset 主干 一律拒执；
+		//   commit / add / reset(本分支) 放行。无树主会话整道短路 —— 行为与今天一致。
+		if GetChatSessionWorkdir(id) != "" {
+			argv := argStrings(targs)
+			if sessionWriteGateBlocks(argv) {
+				return "", "", fmt.Errorf("rc=2 拒执[session_write_flag_blocked]：子会话没有合并主树/外发权限（action=%s）——"+
+					" 在你的工作树里 commit 可以，push/merge 到主干不行；要合流请交主控人签",
+					strings.Join(sessionRepoWriteHits(argv), ","))
+			}
+		}
 		// ★ 片7：对话路懒创建 —— 首次要**写盘**才建树（只读会话、只读工具一律不建）。
 		// 无树就写 = 直接改主干；今晚两路并行全靠人工配平改件，根因就在这。
 		if !ec.ReadOnly && isChatWriteTool(name) && GetChatSessionWorkdir(id) == "" {
@@ -2889,4 +2900,100 @@ func chatTurnMaxWall() time.Duration {
 		log.Printf("⚠ chat: ZERG_CHAT_TURN_MAX=%q 解析失败（要 10m/90m 之类）⇒ 回落默认 45m", v)
 	}
 	return 45 * time.Minute
+}
+
+// ── 会话写旗标闸（工作树隔离第 ④ 步）────────────────────────────────────────
+//
+// 有树的子会话：命中 write-flag 黑名单且目标指向远端/主干 ⇒ 拒执（rc=2），根本不下发。
+//   - push：任何情况都拒（不分分支）——本仓含公开仓，一次误 push ≈ 对外发布。
+//   - merge：拒（合并即动主干）。
+//   - checkout / reset：仅当参数点名 main/master/origin/* 时拒。
+//     commit / add / reset(本分支) 落在自家分支 ⇒ 不命中目标语义 ⇒ 放行；无树主会话整道短路。
+//
+// ★ hit-list 与 tokenizer 复刻 cmd/zerg/family_repo.go 的 repoWriteWords/repoWriteHits；
+//
+//	internal 包无法 import cmd（main 包），故在此自留一份保守清单并标注同源关系。
+var sessionWriteFlagWords = []string{
+	"add", "commit", "push", "stage", "amend", "tag", "fetch", "pull", "clone",
+	"merge", "rebase", "reset", "revert", "checkout", "restore", "clean", "rm",
+	"mv", "apply", "stash", "update-index", "write-tree", "hash-object", "gc",
+	"prune", "repack", "unlock", "commit-tree", "symbolic-ref-set", "config-set",
+}
+
+func sessionRepoWriteHits(orig []string) []string {
+	var hits []string
+	for _, tok := range orig {
+		t := strings.TrimSpace(tok)
+		if t == "" || t == "--" {
+			continue
+		}
+		name := strings.ToLower(strings.Split(strings.TrimLeft(t, "-"), "=")[0])
+		if name == "" {
+			continue
+		}
+		if !strings.HasPrefix(t, "-") && strings.ContainsAny(t, "/.,") {
+			continue
+		}
+		for _, w := range sessionWriteFlagWords {
+			if name == w {
+				hits = append(hits, t)
+				break
+			}
+		}
+	}
+	return hits
+}
+
+// argStrings —— 取 targs 顶层/一层嵌套的 string 值（repo 参数多为单字符串）。
+func argStrings(targs map[string]any) []string {
+	var out []string
+	for _, v := range targs {
+		switch s := v.(type) {
+		case string:
+			out = append(out, s)
+		case map[string]any:
+			for _, vv := range s {
+				if ss, ok := vv.(string); ok {
+					out = append(out, ss)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// sessionWriteGateBlocks —— 该不该拒：**按 argv 里的写词判，不按工具名判**。
+//
+// ★ 实测教训（本片自测抓到的）：工具名恒为 `zerg`/`fs_*`，`push` 藏在**参数**里；
+//
+//	早先那版拿 `name == "push"` 判 ⇒ push 永远拦不住（闸是空的）。现在：
+//	· 命中 push / merge ⇒ 一律拒（push 不分分支；merge 即动主干）
+//	· 命中 checkout / reset / rebase / restore ⇒ 仅当参数点名 main/master/origin 才拒
+//	· 其余写词（commit/add/…）⇒ 放行（自保）
+func sessionWriteGateBlocks(argv []string) bool {
+	hits := sessionRepoWriteHits(argv)
+	if len(hits) == 0 {
+		return false
+	}
+	needMain := false
+	for _, h := range hits {
+		n := strings.ToLower(strings.Split(strings.TrimLeft(strings.TrimSpace(h), "-"), "=")[0])
+		switch n {
+		case "push", "merge":
+			return true
+		case "checkout", "reset", "rebase", "restore":
+			needMain = true
+		}
+	}
+	if !needMain {
+		return false
+	}
+	for _, a := range argv {
+		p := strings.Trim(strings.ToLower(a), "-")
+		switch p {
+		case "main", "master", "origin/main", "origin/master", "origin":
+			return true
+		}
+	}
+	return false
 }

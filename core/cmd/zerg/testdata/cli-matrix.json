@@ -16364,6 +16364,80 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "给了 --json 不给字段 ⇒ 2 + stdout 0 字节（§4.1 K2 甲档 · 码**取自退码表** `usage`）"
+  },
+  {
+   "id": "worktree/ls#未知旗标",
+   "command": "worktree ls",
+   "argv": [
+    "worktree",
+    "ls",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "worktree/ls#不认的契约主号",
+   "command": "worktree ls",
+   "argv": [
+    "worktree",
+    "ls",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "worktree/ls#--json 不给字段",
+   "command": "worktree ls",
+   "argv": [
+    "worktree",
+    "ls",
+    "--json"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "给了 --json 不给字段 ⇒ 2 + stdout 0 字节（§4.1 K2 甲档 · 码**取自退码表** `usage`）"
+  },
+  {
+   "id": "worktree/diff#未知旗标",
+   "command": "worktree diff",
+   "argv": [
+    "worktree",
+    "diff",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "worktree/diff#不认的契约主号",
+   "command": "worktree diff",
+   "argv": [
+    "worktree",
+    "diff",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "worktree/diff#--json 不给字段",
+   "command": "worktree diff",
+   "argv": [
+    "worktree",
+    "diff",
+    "--json"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "给了 --json 不给字段 ⇒ 2 + stdout 0 字节（§4.1 K2 甲档 · 码**取自退码表** `usage`）"
   }
  ],
  "tiers": {

@@ -1034,6 +1034,7 @@ func init() {
 	commands = append(commands, cmdtable_web()...)
 	commands = append(commands, cmdtable_registry()...)
 	commands = append(commands, cmdtable_repo()...)
+	commands = append(commands, cmdtable_worktree()...)
 	commands = append(commands, cmdtable_audit()...)
 	commands = append(commands, cmdtable_ui()...)
 	commands = append(commands, cmdtable_doc()...)
