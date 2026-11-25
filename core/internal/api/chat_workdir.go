@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,6 +103,15 @@ func ensureChatWorktree(sid string) string {
 		return ""
 	}
 	branch := chatWorktreeBranchFor(sid)
+	// ★ 2026-11-26（重启后认领）：`chatWorkdirs` 是**内存** sync.Map ⇒ 主控一重启就空了，
+	//   而树还在盘上。此时若直接 createWorktree，`git worktree add -b <branch>` 会因**分支已存在**失败
+	//   ⇒ 我加的 fail-closed 会把旧会话全部拒写（今晚重启后所有既有会话都中招）。
+	//   正解：先认领既有树（不重建、不删分支），认领不了才建新树。
+	if dir := worktreePathFor(repo, branch); isValidWorktreeDir(dir) {
+		SetChatSessionWorkdir(sid, dir)
+		log.Printf("🌿 对话 %s 认领既有工作树（重启后不重建）：%s", sid, dir)
+		return dir
+	}
 	wt, err := createWorktree(repo, branch)
 	if err != nil {
 		log.Printf("❌ 对话 %s 懒建树失败（不删分支/不回落主干）: %v", sid, err)
@@ -207,4 +217,17 @@ func WorktreeSummary(sid string) WtSummary {
 		}
 	}
 	return out
+}
+
+// isValidWorktreeDir —— 该目录是不是一棵**可用的**工作树（有 .git 指针件）。
+//
+// 为什么只判 `.git`：`git worktree add` 建出来的目录里，`.git` 是一个**文件**（指向主仓的
+// worktrees/<name>），与普通仓库的 `.git` 目录不同；本函数两种都认（目录也算），
+// 因为主仓本身也可能被当成"既有树"来认领。
+func isValidWorktreeDir(dir string) bool {
+	if strings.TrimSpace(dir) == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil && st != nil
 }

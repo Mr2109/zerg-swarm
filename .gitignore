@@ -142,3 +142,6 @@ core/_tmp_queued_list.tsv
 scripts/gates/judge-run-ledger.jsonl
 # 工作树内自描述元数据（不落库：它描述的是本地树状态）
 .zerg-tree.json
+
+# 门禁运行台账：每跑一门就追加一行（append-only 运行态）⇒ 不许进版本库，否则 pre-commit 必然死循环（GAP-20261126-01）
+scripts/gates/judge-run-ledger.jsonl
