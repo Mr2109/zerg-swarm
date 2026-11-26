@@ -1621,6 +1621,12 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.fields = splitFields(strings.TrimPrefix(a, "--json="))
 		case a == "--plain":
 			inv.plain = true
+		case a == "--oneline" || a == "--oneline=":
+			// 2026-11-26：`repo log --oneline[=false]`（门73 面⑧ 零豁免 ⇒ 必须在解析面真认）。
+			// 裸形 = 只出 `<short sha> <subject>`；`=false` = 四段含完整 sha。收值与否交给命令读 kv。
+			inv.kvSet("--oneline", "true")
+		case strings.HasPrefix(a, "--oneline="):
+			inv.kvSet("--oneline", strings.TrimPrefix(a, "--oneline="))
 		case a == "--with-evidence":
 			// 布尔档（见 `invocation.withEvidence` 的注释）：把 `[EXEC …]` / `[SIG …]` 两行
 			// 取证头原样显示出来（默认档滤掉 · 只过滤读面，库内原文一字不动）。

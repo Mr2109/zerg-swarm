@@ -148,15 +148,19 @@ func cmdtable_repo() []*command {
 		// 为什么在 repo 族：只读历史视图与 `repo diff` / `repo wip ls` 同族，两侧判据一条不放宽。
 		// 只读牙：`gitRunNoLock`（`--no-optional-locks`）+ `repoWriteWords` 写旗标一律拒 2；绝不代跑任何 git 写子命令。
 		{
-			path:     []string{"repo", "log"},
-			kind:     "RepoLog",
-			summary:  "**只读历史面**（缺口 `GAP-20261125-08`）：`git log` 的只读替身 —— 缺省人面 `<short sha> <subject>`（逐条一行 · 与 `git log --oneline` 同观感）；`--oneline=false` 出四段含完整 sha；`--json` 逐条一格（`sha`/`author`/`date`/`subject`）· `--max-lines` 截行数（缺省 20 · 截断照实说 · 退码仍 0）· `--since`/`--until`/`--author`/`--grep`/`-- <路径…>` 透传到 git · 只读：`--no-optional-locks` · 写旗标一律拒 2 · 绝不 commit/push/checkout/reset · 读得着退 0（0 条也是真读数）· 不是 git 仓或读不动退 2/8",
-			usage:    "zerg repo log [--root <仓根>] [--oneline=false] [--max-lines <N>] [--since <时长|RFC3339>] [--until <时长|RFC3339>] [--author <词>] [--grep <词>] [--all] [--merges] [--first-parent] [-- <路径…>] [--json <字段>]",
-			arity:    "any",
-			args:     []string{"（透传：`-- <路径…>` 限定路径；不给 ⇒ 全仓）"},
-			fields:   repoLogFields,
-			endpoint: "",
-			run:      cmdRepoLog,
+			path:    []string{"repo", "log"},
+			kind:    "RepoLog",
+			summary: "**只读历史面**（缺口 `GAP-20261125-08`）：`git log` 的只读替身 —— 缺省人面 `<short sha> <subject>`（逐条一行 · 与 `git log --oneline` 同观感）；`--oneline=false` 出四段含完整 sha；`--json` 逐条一格（`sha`/`author`/`date`/`subject`）· `--max-lines` 截行数（缺省 20 · 截断照实说 · 退码仍 0）· `--since`/`--until`/`--author`/`--grep`/`-- <路径…>` 透传到 git · 只读：`--no-optional-locks` · 写旗标一律拒 2 · 绝不 commit/push/checkout/reset · 读得着退 0（0 条也是真读数）· 不是 git 仓或读不动退 2/8",
+			usage:   "zerg repo log [--root <仓根>] [--oneline=false] [--max-lines <N>] [--since <时长|RFC3339>] [--until <时长|RFC3339>] [--author <词>] [--grep <词>] [--all] [--merges] [--first-parent] [-- <路径…>] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"（透传：`-- <路径…>` 限定路径；不给 ⇒ 全仓）"},
+			// ★ 2026-11-26：本命令把 --since/--until/--author/--grep/--all/--merges/--first-parent
+			//   逐字交 git log（白名单式 foreignFlag），本树本就不逐个登记 ⇒ 按门73「透传型命令不计」
+			//   在命令表**显式声明**（判据读的就是这一位，不是注释）。
+			passthrough: true,
+			fields:      repoLogFields,
+			endpoint:    "",
+			run:         cmdRepoLog,
 		},
 	}
 }
