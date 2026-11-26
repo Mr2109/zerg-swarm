@@ -53,6 +53,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const gppProg = "check-gap-pool-private"
@@ -116,7 +117,12 @@ func gppIsDir(p string) bool {
 
 // gppScanRoot —— 扫一棵树；返回「扫到的件数」与命中。走读序确定（每层 sorted）。
 func gppScanRoot(root string) (files int, hits []gppHit, err error) {
-	err = filepath.Walk(root, func(p string, info os.FileInfo, werr error) error {
+	// ── 2026-11-26 P1-C：先收集候选件，再**多协程读**（原单线程逐件读 22473 件要 65s）──
+	//   判据不变：跳过规则、8KB 头判二进制、池号/池私有路径两条正则逐行照旧；
+	//   只把「读+匹配」并行化，结果最后统一排序 ⇒ 输出与串行版逐字相同。
+	type cand struct{ rel, abs string }
+	var cands []cand
+	walkErr := filepath.Walk(root, func(p string, info os.FileInfo, werr error) error {
 		if werr != nil {
 			return werr
 		}
@@ -138,37 +144,77 @@ func gppScanRoot(root string) (files int, hits []gppHit, err error) {
 		if !info.Mode().IsRegular() || info.Size() > gppFileSizeCap || gppAllow[rel] {
 			return nil
 		}
-		body, rerr := os.ReadFile(p)
-		if rerr != nil {
-			return rerr // 读不动 ⇒ 交回调用方判「不给结论」，✗ 静默当绿
-		}
-		head := body
-		if len(head) > 8<<10 {
-			head = head[:8<<10]
-		}
-		if strings.IndexByte(string(head), 0) >= 0 {
-			return nil // 二进制件跳过
-		}
-		files++
-		isTest := strings.HasSuffix(rel, "_test.go")
-		for i, line := range strings.Split(string(body), "\n") {
-			if !isTest && gppCIDRe.MatchString(line) {
-				hits = append(hits, gppHit{File: rel, Line: i + 1, Kind: "cid", Text: gppClip(line)})
-				continue
-			}
-			if strings.Contains(line, gppPoolPathFrag) {
-				hits = append(hits, gppHit{File: rel, Line: i + 1, Kind: "path", Text: gppClip(line)})
-			}
-		}
+		cands = append(cands, cand{rel: rel, abs: p})
 		return nil
 	})
+	if walkErr != nil {
+		return 0, nil, walkErr
+	}
+
+	const workers = 16
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		firstErr error
+		nFiles   int
+	)
+	ch := make(chan cand)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			local := []gppHit{}
+			nf := 0
+			for c := range ch {
+				body, rerr := os.ReadFile(c.abs)
+				if rerr != nil {
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = rerr // 读不动 ⇒ 交回调用方判「不给结论」，✗ 静默当绿
+					}
+					mu.Unlock()
+					continue
+				}
+				head := body
+				if len(head) > 8<<10 {
+					head = head[:8<<10]
+				}
+				if strings.IndexByte(string(head), 0) >= 0 {
+					continue // 二进制件跳过
+				}
+				nf++
+				isTest := strings.HasSuffix(c.rel, "_test.go")
+				for i, line := range strings.Split(string(body), "\n") {
+					if !isTest && gppCIDRe.MatchString(line) {
+						local = append(local, gppHit{File: c.rel, Line: i + 1, Kind: "cid", Text: gppClip(line)})
+						continue
+					}
+					if strings.Contains(line, gppPoolPathFrag) {
+						local = append(local, gppHit{File: c.rel, Line: i + 1, Kind: "path", Text: gppClip(line)})
+					}
+				}
+			}
+			mu.Lock()
+			hits = append(hits, local...)
+			nFiles += nf
+			mu.Unlock()
+		}()
+	}
+	for _, c := range cands {
+		ch <- c
+	}
+	close(ch)
+	wg.Wait()
+	if firstErr != nil {
+		return 0, nil, firstErr
+	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].File != hits[j].File {
 			return hits[i].File < hits[j].File
 		}
 		return hits[i].Line < hits[j].Line
 	})
-	return files, hits, err
+	return nFiles, hits, nil
 }
 
 func gppClip(s string) string {

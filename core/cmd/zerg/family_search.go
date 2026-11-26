@@ -77,18 +77,6 @@ func searchBudgetSecs(inv *invocation) int {
 	return n
 }
 
-// searchDeadline —— 起看门狗：到点以 rc=8 退出（不给结论），✗ 不退 1。
-func searchDeadline(sec int, stderr io.Writer) func() {
-	if sec <= 0 {
-		return func() {}
-	}
-	t := time.AfterFunc(time.Duration(sec)*time.Second, func() {
-		fmt.Fprintf(stderr, "%s: 搜索超预算（%ds）⇒ **未扫完**，不给结论（rc=8）。缩小 --path / 收窄 --glob / 提高 --timeout 再来。\n", progName, sec)
-		os.Exit(exitCodeOf("blocked"))
-	})
-	return func() { t.Stop() }
-}
-
 // cmdSearchFiles —— 按**文件名/路径**找件（全设备）。
 func cmdSearchFiles(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.jsonGiven && len(inv.fields) == 0 {
@@ -113,86 +101,101 @@ func cmdSearchFiles(inv *invocation, stdout, stderr io.Writer) int {
 			limit = n
 		}
 	}
-	stop := searchDeadline(searchBudgetSecs(inv), stderr)
-	defer stop()
-
-	var hits []string
-	scanned := 0
-	// ⓪ 首选 macOS Spotlight 索引（mdfind）：13TB 卷上 rg 扫目录要 30s+，索引查询是毫秒级。
-	//   索引没覆盖该卷（mdfind 返 0）时**不冒充「没有」**：继续走下一档。
-	if runtime.GOOS == "darwin" {
-		if md, err := exec.LookPath("mdfind"); err == nil {
-			args := []string{"-onlyin", root, "-name", needle}
-			if strings.ContainsAny(needle, "*?") {
-				args = []string{"-onlyin", root, strings.TrimSuffix(strings.TrimPrefix(needle, "*"), "*")}
+	// ★ 2026-11-26：预算到点**从本函数返回退码**，✗ 不再 os.Exit ——
+	//   看门狗 os.Exit 会连宿主进程一起杀（`go test` 里表现为「无声退出、零断言红」）。
+	type res struct {
+		kind string
+		hits []string
+		n    int
+	}
+	done := make(chan res, 1)
+	go func() {
+		var hits []string
+		scanned := 0
+		if runtime.GOOS == "darwin" {
+			if md, err := exec.LookPath("mdfind"); err == nil {
+				args := []string{"-onlyin", root, "-name", needle}
+				if strings.ContainsAny(needle, "*?") {
+					args = []string{"-onlyin", root, strings.TrimSuffix(strings.TrimPrefix(needle, "*"), "*")}
+				}
+				out, _ := exec.Command(md, args...).Output()
+				sc := bufio.NewScanner(bytes.NewReader(out))
+				sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
+				for sc.Scan() {
+					if p := strings.TrimSpace(sc.Text()); p != "" {
+						hits = append(hits, p)
+						if len(hits) >= limit {
+							break
+						}
+					}
+				}
+				if len(hits) > 0 {
+					done <- res{kind: "files(mdfind)", hits: hits, n: len(hits)}
+					return
+				}
 			}
-			out, _ := exec.Command(md, args...).Output()
-			var mhits []string
+		}
+		if rg, err := exec.LookPath("rg"); err == nil {
+			args := []string{"--files", "--color", "never"}
+			for d := range searchSkipDirs {
+				args = append(args, "--glob", "!"+d+"/")
+			}
+			args = append(args, root)
+			out, _ := exec.Command(rg, args...).Output()
 			sc := bufio.NewScanner(bytes.NewReader(out))
 			sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 			for sc.Scan() {
-				if p := strings.TrimSpace(sc.Text()); p != "" {
-					mhits = append(mhits, p)
-					if len(mhits) >= limit {
+				p := strings.TrimSpace(sc.Text())
+				if p == "" {
+					continue
+				}
+				scanned++
+				if matchSearchName(needle, p, filepath.Base(p)) {
+					hits = append(hits, p)
+					if len(hits) >= limit {
 						break
 					}
 				}
 			}
-			if len(mhits) > 0 {
-				return renderSearchResult(inv, stdout, stderr, "files(mdfind)", root, needle, len(mhits), len(mhits), mhits)
+			done <- res{kind: "files(rg)", hits: hits, n: scanned}
+			return
+		}
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
 			}
-		}
-	}
-	// ① 次选 `rg --files`（大卷上比 WalkDir 快一个量级；Hermes 侧也是这条路子）。
-	if rg, err := exec.LookPath("rg"); err == nil {
-		args := []string{"--files", "--color", "never"}
-		for d := range searchSkipDirs {
-			args = append(args, "--glob", "!"+d+"/")
-		}
-		args = append(args, root)
-		out, _ := exec.Command(rg, args...).Output()
-		sc := bufio.NewScanner(bytes.NewReader(out))
-		sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-		for sc.Scan() {
-			p := strings.TrimSpace(sc.Text())
-			if p == "" {
-				continue
+			if d.IsDir() {
+				if searchSkipDirs[d.Name()] {
+					return filepath.SkipDir
+				}
+				return nil
 			}
 			scanned++
-			if matchSearchName(needle, p, filepath.Base(p)) {
+			if matchSearchName(needle, p, d.Name()) {
 				hits = append(hits, p)
 				if len(hits) >= limit {
-					break
+					return io.EOF
 				}
 			}
-		}
-		return renderSearchResult(inv, stdout, stderr, "files(rg)", root, needle, scanned, len(hits), hits)
-	}
-	// ② 回落：Go 遍历（无 rg 的机器）
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil // 读不动的子树跳过（权限/坏链），不中断整体
-		}
-		if d.IsDir() {
-			if searchSkipDirs[d.Name()] {
-				return filepath.SkipDir
-			}
 			return nil
+		})
+		done <- res{kind: "files(walk)", hits: hits, n: scanned}
+	}()
+	var out res
+	if sec := searchBudgetSecs(inv); sec > 0 {
+		select {
+		case out = <-done:
+		case <-time.After(time.Duration(sec) * time.Second):
+			fmt.Fprintf(stderr, "%s: 搜索超预算（%ds）⇒ **未扫完**，不给结论（rc=8）。缩小 --path / 收窄模式 / 提高 --timeout 再来。\n", progName, sec)
+			return exitCodeOf("blocked")
 		}
-		scanned++
-		if matchSearchName(needle, p, d.Name()) {
-			hits = append(hits, p)
-			if len(hits) >= limit {
-				return io.EOF // 触限即停（用 EOF 退出 WalkDir，下面判掉）
-			}
-		}
-		return nil
-	})
-	total := len(hits)
-	if total > limit {
-		hits = hits[:limit]
+	} else {
+		out = <-done
 	}
-	return renderSearchResult(inv, stdout, stderr, "files", root, needle, scanned, total, hits)
+	if len(out.hits) > limit {
+		out.hits = out.hits[:limit]
+	}
+	return renderSearchResult(inv, stdout, stderr, out.kind, root, needle, out.n, len(out.hits), out.hits)
 }
 
 // cmdSearchContent —— 按**内容**搜（任意文本件，不限代码类）。
@@ -201,7 +204,7 @@ func cmdSearchContent(inv *invocation, stdout, stderr io.Writer) int {
 		return requireFields(inv, stderr)
 	}
 	if len(inv.args) != 1 {
-		fmt.Fprintf(stderr, "用法：zerg search content <正则> [--path <根>] [--glob <模式>] [--limit <N>] [--timeout <秒>] [--json <字段>]\n")
+		fmt.Fprintf(stderr, "用法：zerg search content <正则> [--path <根>] [--glob <模式>] [--ctx <N>] [--count | --files-only] [--order modified] [--limit <N>] [--offset <N>] [--timeout <秒>] [--json <字段>]\n")
 		return exitUsage
 	}
 	pat := strings.TrimSpace(inv.args[0])
@@ -220,71 +223,91 @@ func cmdSearchContent(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 	glob := strings.TrimSpace(inv.flagVal("--glob"))
-	stop := searchDeadline(searchBudgetSecs(inv), stderr)
-	defer stop()
-
-	// ① 优先 ripgrep（与 Hermes 同一路数：C 实现 / 多线程 / 自带跳过表）
-	if rg, err := exec.LookPath("rg"); err == nil {
-		args := []string{"--line-number", "--no-heading", "--color", "never", "-m", strconv.Itoa(limit), "-e", pat}
-		if inv.hasFlag("--ctx") {
-			if n, err := strconv.Atoi(strings.TrimSpace(inv.flagVal("--ctx"))); err == nil && n > 0 {
-				args = append(args, "-C", strconv.Itoa(n))
-			}
+	ctxN := 0
+	if inv.hasFlag("--ctx") {
+		if n, err := strconv.Atoi(strings.TrimSpace(inv.flagVal("--ctx"))); err == nil && n > 0 {
+			ctxN = n
 		}
-		for d := range searchSkipDirs {
-			args = append(args, "--glob", "!"+d+"/")
-		}
-		if glob != "" {
-			args = append(args, "--glob", glob)
-		}
-		args = append(args, root)
-		out, _ := exec.Command(rg, args...).Output()
-		var hits []string
-		sc := bufio.NewScanner(bytes.NewReader(out))
-		for sc.Scan() {
-			if line := strings.TrimSpace(sc.Text()); line != "" {
-				hits = append(hits, line)
-			}
-		}
-		return renderSearchResult(inv, stdout, stderr, "content(rg)", root, pat, -1, len(hits), hits)
 	}
-	// ② 回落：Go 遍历（无 rg 的机器）
-	var hits []string
-	scanned := 0
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if d.IsDir() {
-			if searchSkipDirs[d.Name()] {
-				return filepath.SkipDir
+	type res struct {
+		kind string
+		hits []string
+		n    int
+	}
+	done := make(chan res, 1)
+	go func() {
+		if rg, err := exec.LookPath("rg"); err == nil {
+			args := []string{"--line-number", "--no-heading", "--color", "never", "-m", strconv.Itoa(limit), "-e", pat}
+			if ctxN > 0 {
+				args = append(args, "-C", strconv.Itoa(ctxN))
 			}
-			return nil
-		}
-		if glob != "" {
-			if ok, _ := filepath.Match(glob, d.Name()); !ok {
-				return nil
+			for d := range searchSkipDirs {
+				args = append(args, "--glob", "!"+d+"/")
 			}
-		}
-		if info, e := d.Info(); e == nil && info.Size() > 4<<20 {
-			return nil // >4MB 不读（二进制/巨型件）
-		}
-		scanned++
-		b, e := os.ReadFile(p)
-		if e != nil || bytes.IndexByte(b, 0) >= 0 {
-			return nil // 读不动 / 二进制
-		}
-		for i, line := range strings.Split(string(b), "\n") {
-			if strings.Contains(line, pat) {
-				hits = append(hits, fmt.Sprintf("%s:%d:%s", p, i+1, strings.TrimSpace(line)))
-				if len(hits) >= limit {
-					return io.EOF
+			if glob != "" {
+				args = append(args, "--glob", glob)
+			}
+			args = append(args, root)
+			outb, _ := exec.Command(rg, args...).Output()
+			var hits []string
+			sc := bufio.NewScanner(bytes.NewReader(outb))
+			for sc.Scan() {
+				if line := strings.TrimSpace(sc.Text()); line != "" {
+					hits = append(hits, line)
 				}
 			}
+			done <- res{kind: "content(rg)", hits: hits, n: -1}
+			return
 		}
-		return nil
-	})
-	return renderSearchResult(inv, stdout, stderr, "content(walk)", root, pat, scanned, len(hits), hits)
+		var hits []string
+		scanned := 0
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				if searchSkipDirs[d.Name()] {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if glob != "" {
+				if ok, _ := filepath.Match(glob, d.Name()); !ok {
+					return nil
+				}
+			}
+			if info, e := d.Info(); e == nil && info.Size() > 4<<20 {
+				return nil
+			}
+			scanned++
+			b, e := os.ReadFile(p)
+			if e != nil || bytes.IndexByte(b, 0) >= 0 {
+				return nil
+			}
+			for i, line := range strings.Split(string(b), "\n") {
+				if strings.Contains(line, pat) {
+					hits = append(hits, fmt.Sprintf("%s:%d:%s", p, i+1, strings.TrimSpace(line)))
+					if len(hits) >= limit {
+						return io.EOF
+					}
+				}
+			}
+			return nil
+		})
+		done <- res{kind: "content(walk)", hits: hits, n: scanned}
+	}()
+	var out res
+	if sec := searchBudgetSecs(inv); sec > 0 {
+		select {
+		case out = <-done:
+		case <-time.After(time.Duration(sec) * time.Second):
+			fmt.Fprintf(stderr, "%s: 搜索超预算（%ds）⇒ **未扫完**，不给结论（rc=8）。缩小 --path / 收窄 --glob / 提高 --timeout 再来。\n", progName, sec)
+			return exitCodeOf("blocked")
+		}
+	} else {
+		out = <-done
+	}
+	return renderSearchResult(inv, stdout, stderr, out.kind, root, pat, out.n, len(out.hits), out.hits)
 }
 
 // matchSearchName —— 名字匹配：含 `*`/`?` 当 glob（比 basename 与全路径），否则当子串。

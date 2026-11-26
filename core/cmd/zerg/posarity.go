@@ -188,9 +188,7 @@ var posArityDecl = map[string]int{
 	// —— repo ——
 	"repo objects": 1,
 	// "repo log" 已改判透传型（passthrough: true · 旗标逐字交 git）⇒ 位置参数不按本表判。
-	// —— search（2026-11-26 新族）——
-	"search files":   1,
-	"search content": 1,
+	// —— search（2026-11-26 新族）：arity 已在命令表声明 exact(1) ⇒ 此处**不登记**（登记即两处打架）。
 	// worktree merge 是 exact(1)：位置参数 = 会话 id 或树名（2026-11-26 与 arity 同步登记）
 	"worktree merge": 1,
 	// —— worktree（只读面）——

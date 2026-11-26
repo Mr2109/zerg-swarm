@@ -59,6 +59,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -83,6 +84,9 @@ var (
 	cnfHelpShapeRel = cnfPyJoin("core", "cmd", "zerg", "check_help_shape.go")
 	cnfCpfcRel      = cnfPyJoin("core", "cmd", "zerg", "check_public_face_commands.go")
 )
+
+// cnfTimingOn —— --timing 时逐段打耗时到 stderr（纯观测）；缺省关 ⇒ 输出逐字不变。
+var cnfTimingOn bool
 
 const cnfSchema = "newcmd-followup-baseline/1"
 
@@ -1012,6 +1016,17 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 		fmt.Fprintln(stderr, "⚠ 判据内部异常路径：按新口径 fail-closed ⇒ rc=2（不给结论）")
 		return 2, nil
 	}
+	// ── 2026-11-26 P1-A：分层计时（--timing）—— 纯观测，不改任何判据与输出面 ──
+	//   只往 stderr 打行；不开 --timing 时代码走同一路径、零输出差异。
+	tmStart := time.Now()
+	lap := func(name string) {
+		if !cnfTimingOn {
+			return
+		}
+		now := time.Now()
+		fmt.Fprintf(stderr, "[timing] %-16s %6dms\n", name, now.Sub(tmStart).Milliseconds())
+		tmStart = now
+	}
 
 	tree, mForms, got := cnfParseTree(root)
 	if !got {
@@ -1033,6 +1048,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 		return 2, []string{fmt.Sprintf("[不给结论] 解析漏读：块内 `path: []string{` 命中 %d 处 ⟷ 解析出 %d 条 ⇒ rc=2"+
 			"（漏读的集合不许当基线）", mForms, nPaths)}
 	}
+	lap("① 取树+解析")
 
 	base, bok := cnfLoadJSON(root, cnfOwnBaselineRel)
 	if !bok || base == nil {
@@ -1083,6 +1099,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 	exb0, exb1, ebok := cnfLoadExcludesB(root)
 	kinds, kiok := cnfLoadKinds(root)
 	excodes, exok := cnfLoadExitcodes(root)
+	lap("② 载入登记件")
 	if dryNull {
 		return 2, []string{fmt.Sprintf("[不给结论] dryrun 登记件 `件` 为显式 null（py 于 `for e in doc.get('件',[])` 裸回溯）⇒ 本件 fail-closed：rc=2（不给结论）· %s", cnfDryrunRegRel)}
 	}
@@ -1145,6 +1162,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 		return 2, []string{fmt.Sprintf("[不给结论] `exitcode-namespaces.json` 的 `namespaces` 或 `namespaces[].table` 为显式 null（py 于该两处裸回溯）⇒ 本件 fail-closed：rc=2（不给结论）· %s", cnfNamespacesRel)}
 	}
 	docsTexts := cnfLoadDocs(root)
+	lap("③ docs 语种面")
 
 	faceWord := "新增 0 条 ⇒ 面⑤ 取数面未跑（不许把 0 当空转）"
 	recWord := "未取"
@@ -1206,6 +1224,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 			}
 		}
 		add(fmt.Sprintf("   面① dryrun 落点：%s —— %s", cnfOKWord(f1ok), strings.Join(f1note, " · ")))
+		lap("面① dryrun")
 		if !f1ok {
 			bad++
 		}
@@ -1239,6 +1258,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 			sfx = "（需 ≥1 格 且 全非 0）"
 		}
 		add(fmt.Sprintf("   面② cli-matrix must-fail：%s —— 命中 %d 格（want_rc=%s）%s", cnfOKWord(f2ok), len(mine), rcStr, sfx))
+		lap("面② 矩阵")
 		if !f2ok {
 			bad++
 		}
@@ -1274,6 +1294,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 			}
 		}
 		add(fmt.Sprintf("   面④ 标记表+两器排除：%s —— %s", cnfOKWord(f4ok), strings.Join(f4note, " · ")))
+		lap("面④ 标记表")
 		if !f4ok {
 			bad++
 		}
@@ -1312,6 +1333,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 			}
 		}
 		add(fmt.Sprintf("   面⑤ 门73 旗标名表：%s —— %s", cnfOKWord(f5ok), strings.Join(f5note, " · ")))
+		lap("面⑤ 旗标名表")
 		if !f5ok {
 			bad++
 		}
@@ -1500,6 +1522,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 	} else {
 		add("── 面⑩/面⑪：新增 0 条 ⇒ 无需随动（不跑取数面：门69 `BASELINE` / Cpfc counts）")
 	}
+	lap("面⑩⑪ 公开面")
 
 	if len(newPaths) == 0 {
 		add(fmt.Sprintf("新增 0 条 ⇒ 十一面无需随动（本读数可分辨「没跑」：上有现读 %d 条 / %d 处 path 形态与两面扫描件数行）", nPaths, mForms))
@@ -1509,6 +1532,7 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 		return 1, L
 	}
 	add(fmt.Sprintf("⇒ rc=0：新增 path 逐面齐（面①–⑪）/ 计数齐 / 解析自证齐（%d 条 ⟷ %d 处）", nPaths, mForms))
+	lap("收尾")
 	return 0, L
 }
 
@@ -2185,6 +2209,8 @@ func checkNewcmdFollowupGateMain(stdout, stderr io.Writer, argv []string) int {
 			emit = true
 		case a == "--self-test":
 			selfTest = true
+		case a == "--timing":
+			cnfTimingOn = true
 		case a == "--list-faces":
 			listFaces = true
 		case a == "--root":

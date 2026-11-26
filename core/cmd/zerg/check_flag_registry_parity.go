@@ -443,7 +443,6 @@ var frpEXEMPT = map[frpKey]string{
 // ★ 与 frpEXEMPT 分开：EXEMPT 是「判据口径误报/冻结存量」（64 条冻结不许涨），这张表是
 // 「归属不可精确 ⇒ 降档」的临时档 —— 第二轮把派发切分做深或修 usage 后，应当逐条清空。
 var frpReportOnlyEXEMPT = map[frpKey]string{
-	{Face: frpFaceNoUsage, Flag: "--only", Where: "build/release"}:             "v1.7.0 收窄派发层归属后新浮出的存量真缺列：cmdBuildPassthrough 同时服务 build/all / build/release，`--only` 只在 all 支有意义而 release 的 usage 未列 ⇒ 第一轮只报告（人拍：新报出的存量先入棘轮 · 第二轮转红）",
 	{Face: frpFaceBoolRead, Flag: "--sync-build-info", Where: "build/release"}: "v1.7.0 收窄派发层归属后新浮出的存量真缺列：buildSyncBILevelGuard 读 `--sync-build-info`，release 的 usage 只由 all 支顶账 ⇒ 第一轮只报告（第二轮转红）",
 }
 
@@ -1686,6 +1685,43 @@ var frpFlagField = map[string]string{
 	"--strict": "strict", "--wide": "wide",
 }
 
+// frpCallRE —— 粗取「函数名(」形态的调用点（够用即可：只用于跟一层调用，不做语义分析）。
+var frpCallRE = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]*)\(`)
+
+// frpReadInOneLevelCalls —— run: 件正文里调到的函数，其定义件是否读到该旗标。
+// 只跟一层；只认字面 `"--flag"` 与 `inv.<字段>` 两种读法（与主判据同口径）。
+func frpReadInOneLevelCalls(srcs []frpSrc, funcFile map[string]string, impl, body, f string) bool {
+	if body == "" {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, m := range frpCallRE.FindAllStringSubmatch(body, -1) {
+		name := m[1]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		fn, ok := funcFile[name]
+		if !ok || fn == impl {
+			continue
+		}
+		for _, s := range srcs {
+			if s.Name != fn {
+				continue
+			}
+			if strings.Contains(s.Body, "\""+f+"\"") {
+				return true
+			}
+			if fld, ok2 := frpFlagField[f]; ok2 &&
+				regexp.MustCompile(`inv\.`+regexp.QuoteMeta(fld)+`\b`).MatchString(s.Body) {
+				return true
+			}
+			break
+		}
+	}
+	return false
+}
+
 func frpReaderFace(root string) ([]frpNoReader, error) {
 	srcs, err := frpPkgSources(root)
 	if err != nil {
@@ -1731,6 +1767,14 @@ func frpReaderFace(root string) ([]frpNoReader, error) {
 				continue
 			}
 			if fld, ok := frpFlagField[f]; ok && regexp.MustCompile(`inv\.`+regexp.QuoteMeta(fld)+`\b`).MatchString(body) {
+				continue
+			}
+			// ── 2026-11-26（P1 · 治本）：跟**一层调用**，不扩豁免 ──
+			//   真因：run: 件常常只转手给同包共用 resolver（gap 四命令的取值表、worktree 的取根助手），
+			//   旗标字面在**被调件**里 ⇒ 面④ 只看 run: 件正文就会把「真能读」判成「没读」。
+			//   口径：只跟一层（run: 件正文里出现的函数名 → 其定义件），不跟调用图、不跟接口/反射；
+			//   判据不放松：被调件里仍要出现 `"--flag"` 字面或 `inv.<字段>` 读。
+			if frpReadInOneLevelCalls(srcs, funcFile, impl, body, f) {
 				continue
 			}
 			tag := impl

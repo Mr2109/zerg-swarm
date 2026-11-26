@@ -136,9 +136,13 @@ func repoLogGitArgs(inv *invocation) []string {
 			args = append(args, "--grep", s)
 		}
 	}
-	args = append(args, inv.flagVals("--all")...)
-	args = append(args, inv.flagVals("--merges")...)
-	args = append(args, inv.flagVals("--first-parent")...)
+	// 2026-11-26：三枚是**裸形态布尔**（git 侧 `--all` / `--merges` / `--first-parent` 都不带值）。
+	//   旧写法 flagVals 会把裸形态的 "true" 当值拼进 argv（`... %n%s true --`）⇒ git rc=128 拿空历史。
+	for _, f := range []string{"--all", "--merges", "--first-parent"} {
+		if inv.hasFlag(f) {
+			args = append(args, f)
+		}
+	}
 	args = append(args, "--")
 	args = append(args, inv.args...)
 	return args

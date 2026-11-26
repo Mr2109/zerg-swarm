@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -395,11 +396,15 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	//   对话工具 120s 就会被杀，等于「发出去了但没有结论」。这里加看门狗：
 	//   超预算 ⇒ 打一行说清「扫到预算为止、未扫完」，以 **rc=8（不给结论）** 退出，
 	//   ✗ 绝不退 1（那是「真的没有」）。可用 `--budget <秒>` 调，`0` = 不限。
+	//   ★ 2026-11-26：到点**置旗标**（不 os.Exit）—— 看门狗 os.Exit 会连宿主进程一起杀
+	//   （`go test` 里表现为「无声退出、零断言红」，本仓踩过一次）。扫描回调见到旗标即收工，
+	//   由调用点在 walk 结束后返回 rc=8。
+	budgetHit := int32(0)
 	if sec := codeFindBudgetSecs(inv); sec > 0 {
-		time.AfterFunc(time.Duration(sec)*time.Second, func() {
-			fmt.Fprintf(stderr, "%s: 扫描超预算（%ds）⇒ **未扫完**，不给结论（rc=8）。缩小 --path / 加 --glob / 提高 --timeout 再来（--timeout 0 = 不限）。\n", progName, sec)
-			os.Exit(exitCodeOf("blocked"))
+		tm := time.AfterFunc(time.Duration(sec)*time.Second, func() {
+			atomic.StoreInt32(&budgetHit, 1)
 		})
+		defer tm.Stop()
 	}
 	// ★ 缺口 `GAP-20261008-01`（本枚 · P1）：**`\|` 交替形态 ⇒ 显式出声拒绝**（fail-closed）。
 	//
@@ -662,6 +667,10 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 	// ★ T19：本跑**已越过** `--offset` 的命中数（不给 `--offset` 时恒 0 ⇒ 下面两支的 `continue` 永不触发）。
 	skippedMatches := 0
 	walkErr := filepath.Walk(base, func(p string, info os.FileInfo, err error) error {
+		// ★ 预算到点 ⇒ 回调收工（由调用点返 rc=8 并说清「未扫完」）
+		if atomic.LoadInt32(&budgetHit) == 1 {
+			return io.EOF
+		}
 		if err != nil {
 			return nil // 读不动的子树跳过（只读面不许因为一件读不到就整命令失败）
 		}
@@ -787,6 +796,12 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		return nil
 	})
+	if atomic.LoadInt32(&budgetHit) == 1 {
+		// ★ 2026-11-26：预算到点（旗标由看门狗置）⇒ rc=8「不给结论」，✗ 不退 1、✗ 不 os.Exit。
+		inv.setErr("blocked", "search_budget", "扫描超预算")
+		fmt.Fprintf(stderr, "%s: 扫描超预算（%ds）⇒ **未扫完**，不给结论（rc=8）。缩小 --path / 加 --glob / 提高 --timeout 再来（--timeout 0 = 不限）。\n", progName, codeFindBudgetSecs(inv))
+		return exitCodeOf("blocked")
+	}
 	if walkErr != nil {
 		inv.setErr("blocked", "walk_failed", "扫不动")
 		fmt.Fprintf(stderr, "%s: 扫不动（%v）⇒ 不给结论（退码 8）\n", progName, walkErr)

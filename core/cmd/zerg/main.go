@@ -1628,6 +1628,12 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.kvSet("--oneline", "true")
 		case strings.HasPrefix(a, "--oneline="):
 			inv.kvSet("--oneline", strings.TrimPrefix(a, "--oneline="))
+		// ★ 2026-11-26（P1 · 门73 面⑧）：两枚布尔裸旗标**各自成 case**（不走下面并列条件臂）——
+		//   面⑧ 的取数只认 `case … a == "--flag"` 形态，并列臂里它看不见 ⇒ 会把「已生效」判成「未登记」。
+		case isRepoLogArgv(inv.orig) && a == "--first-parent":
+			inv.kvSet(a, "true")
+		case isRepoLogArgv(inv.orig) && a == "--merges":
+			inv.kvSet(a, "true")
 		// ★ 2026-11-26：`repo log` 的透传旗标只在**本命令**生效 —— 按 argv 判命令，
 		//   不给全局臂（全局臂会把 `gap verify --all` 从 rc=2 放成 rc=8，实测过）。
 		case isRepoLogArgv(inv.orig) && (a == "--since" || a == "--until" || a == "--author" ||

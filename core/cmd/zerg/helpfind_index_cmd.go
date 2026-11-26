@@ -37,6 +37,7 @@ import (
 var hfIndexFamDesc = map[string]string{
 	// 2026-11-26：worktree 族（只读面 + 合流面）入索引
 	"worktree":   "工作树隔离：ls/diff 只读看树，merge 把会话工作树合回主干（人签）",
+	"search":     "全设备搜索：files 按名（mac 走 Spotlight 索引）/ content 按内容（rg 优先）；超预算说「未扫完」不给结论",
 	"agent":      "管子端机器：列有哪些机器、几台、某台什么状态什么情况、活没活着、装…",
 	"ai":         "跟模型说话：向茧内 AI 通道发一条或多条请求、批量跑、看逐跳耗时",
 	"api":        "起 REST 接口服务、列接口清单和路径表、看能力面、看接口用法",

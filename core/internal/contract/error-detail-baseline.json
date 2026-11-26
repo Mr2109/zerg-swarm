@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1036,
-    "literal_sites": 2247,
+    "literals": 1037,
+    "literal_sites": 2248,
     "non_literals": 20,
     "non_literal_sites": 114,
-    "sites_total": 2361
+    "sites_total": 2362
   },
   "literals": [
     {
@@ -5932,6 +5932,12 @@
       "value": "seal_ledger_unreadable",
       "sites": [
         "core/cmd/zerg/family_gate_seal_verify.go:119"
+      ]
+    },
+    {
+      "value": "search_budget",
+      "sites": [
+        "core/cmd/zerg/family_code.go:801"
       ]
     },
     {
