@@ -26,5 +26,15 @@ func cmdtable_worktree() []*command {
 			fields:  worktreeDiffFields,
 			run:     cmdWorktreeDiff,
 		},
+		{
+			path:    []string{"worktree", "merge"},
+			kind:    "WorktreeMerge",
+			summary: "**工作树合流**：把某条会话的工作树合进主干（--no-ff 留可回溯的合并提交）—— 前置：树干净且领先主干 > 0；冲突即停不自动解；`--dry-run` 只算不合",
+			usage:   "zerg worktree merge <会话|树名> [--dry-run] [--json <字段>]",
+			arity:   "exact1",
+			args:    []string{"会话 id（chat_…）或树名（chat-…）"},
+			fields:  worktreeDiffFields,
+			run:     cmdWorktreeMerge,
+		},
 	}
 }

@@ -203,3 +203,99 @@ func orZero(s string) string {
 	}
 	return s
 }
+
+// chatWorktreeBranchForName —— `chat_20261126_004002_9a2c8d` → `chat-20261126-004002-9a2c8d`。
+// 命名只在一处拼（与 core/internal/api 的 worktreeBranchName 同形），✗ 别在调用点手拼。
+func chatWorktreeBranchForName(sid string) string {
+	s := strings.TrimPrefix(strings.TrimSpace(sid), "chat_")
+	return "chat-" + strings.ReplaceAll(s, "_", "-")
+}
+
+// worktreeDryRun —— 判 `--dry-run`（全局旗标）。
+//
+// ★ 教训（2026-11-26 实测踩到）：只用 `inv.hasFlag("--dry-run")` 判不到 —— 该旗标被全局解析器
+//
+//	收走，命令里拿到的是**无横线**形态或根本不落 inv ⇒ 预演变成真合（把 main 合脏了一次，已回滚）。
+//	故三路都认：带横线 · 不带横线 · 原始 argv 里出现（宁可多认，✗ 不许把「预演」误判成「真合」）。
+func worktreeDryRun(inv *invocation) bool {
+	if inv.hasFlag("--dry-run") || inv.hasFlag("dry-run") {
+		return true
+	}
+	for _, a := range os.Args[1:] {
+		if a == "--dry-run" {
+			return true
+		}
+	}
+	return false
+}
+
+// cmdWorktreeMerge —— `zerg worktree merge <会话|树名> [--dry-run]`：把某条会话的工作树**合进主干**。
+//
+// 为什么要有它（2026-11-26 拍）：工作树的产出只有在**主树**上才算数；没有合流手段时，
+// 子会话写完只能人工抄进主树（④ 那次就是这么干的），闸口形同虚设。
+//
+// 铁律：
+//   - 只许**主树会话/人**调用；子会话里调会被 chat 层写旗标闸先拒（merge→主干已拦）
+//   - 前置：树干净（dirty=0）且领先主干 > 0；否则拒执并说明（✗ 不自动 stash/清理）
+//   - 冲突即停：`git merge` 非零 ⇒ 报冲突件，**不自动解**、不回滚（留现场给人）
+//   - `--dry-run`：只算不合
+func cmdWorktreeMerge(inv *invocation, stdout, stderr io.Writer) int {
+	if inv.jsonGiven && len(inv.fields) == 0 {
+		return requireFields(inv, stderr)
+	}
+	if len(inv.args) == 0 {
+		fmt.Fprintf(stderr, "%s: 要给会话 id（chat_…）或树名（chat-…）\n", progName)
+		return exitUsage
+	}
+	repo, rc := repoReadRoot(inv, "工作树合并面", stderr)
+	if rc != exitOK {
+		return rc
+	}
+	name := strings.TrimSpace(inv.args[0])
+	if sid := sessionFromTreeName(name); sid != "" {
+		name = sid
+	}
+	branch := name
+	if strings.HasPrefix(name, "chat_") {
+		branch = chatWorktreeBranchForName(name)
+	}
+	dir := filepath.Join(worktreeRootDir(repo), branch)
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		fmt.Fprintf(stderr, "%s: 没有这棵树（%s）—— 用 `zerg worktree ls` 看有哪些\n", progName, dir)
+		return exitUsage
+	}
+	if dirty := strings.TrimSpace(gitTree(dir, "status", "--porcelain")); dirty != "" {
+		n := len(strings.Split(dirty, "\n"))
+		fmt.Fprintf(stderr, "%s: 拒合[worktree_dirty]：%s 还有 %d 件未提交的改动 —— 先在该树里 commit（✗ 不自动 stash）\n", progName, branch, n)
+		return exitFail
+	}
+	base := strings.TrimSpace(gitTree(repo, "rev-parse", "--abbrev-ref", "HEAD"))
+	if base == "" {
+		base = "main"
+	}
+	ahead, _ := strconv.Atoi(strings.TrimSpace(gitTree(repo, "rev-list", "--count", base+".."+branch)))
+	if ahead <= 0 {
+		fmt.Fprintf(stderr, "%s: 拒合[worktree_empty]：%s 相对 %s 领先 0 笔 —— 没有内容可合\n", progName, branch, base)
+		return exitFail
+	}
+	stat := strings.TrimSpace(gitTree(repo, "diff", "--numstat", base+"..."+branch))
+	if worktreeDryRun(inv) {
+		fmt.Fprintf(stdout, "预演（✗ 未合）：%s → %s · 将合入 %d 笔\n", branch, base, ahead)
+		if stat != "" {
+			fmt.Fprintln(stdout, stat)
+		}
+		return exitOK
+	}
+	msg := fmt.Sprintf("merge(worktree): %s → %s（工作树合流 · 人签）", branch, base)
+	out, err := gitRunNoLock(repo, "merge", "--no-ff", "-m", msg, branch)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: 合流失败[worktree_merge_conflict]：%v\n%s\n", progName, err, out)
+		fmt.Fprintf(stderr, "现场留在主树，请人工看 `git status`（✗ 不自动解冲突、不回滚）\n")
+		return exitFail
+	}
+	fmt.Fprintf(stdout, "已合流：%s → %s · %d 笔\n", branch, base, ahead)
+	if stat != "" {
+		fmt.Fprintln(stdout, stat)
+	}
+	return exitOK
+}
