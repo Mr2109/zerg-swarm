@@ -2445,6 +2445,20 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件只在注释里提到 `--dry-run`（坐标缺失同样报），无干跑分支 ⇒ 不是语义站点",
       "备注": "蛋闭合校验（上一批未提交件）"
+    },
+    {
+      "file": "core/cmd/zerg/cmdtable_worktree.go",
+      "类": "命令表条目",
+      "语义": "dryrun.v1",
+      "零副作用判据": "干跑只打印计划（worktree merge --dry-run 只算将合入几笔，不动 HEAD、不建 merge 提交）",
+      "备注": "2026-11-26 摘除自动复查同批新增（worktree 族登记）"
+    },
+    {
+      "file": "core/cmd/zerg/family_worktree.go",
+      "类": "命令实现",
+      "语义": "dryrun.v1",
+      "零副作用判据": "--dry-run 三态：只读 ahead/behind + 树干净判，不符即拒；符合只打印预演结果（✗ 不 merge、✗ 不 stash、✗ 不删树）",
+      "备注": "2026-11-26 摘除自动复查同批新增（合流唯一入口 = 人签）"
     }
   ]
 }

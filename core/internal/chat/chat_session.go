@@ -234,6 +234,21 @@ func (s *ChatStore) SetSessionParentTask(id, taskID string) error {
 	return err
 }
 
+// GetSessionParentTask —— 读「这条会话属于哪个任务」（`parent_task_id`；空串 = 普通会话）。
+//
+// ★ 2026-11-26（设计稿 v0.3 §10.6）：`SetSessionParentTask` 一直只有写侧、**没有读侧** ——
+// 于是 `ensureChatWorktree` 想知道「我是不是任务里的手」时无从查起，只能一律建 chat 树。
+// 补这个 getter 是「任务树归任务、任务内对话共用」片1 的唯一前提：判别 = 读一个已有的值。
+// 查不到行（会话不存在）返回空串 + err，由调用侧决定 fail-closed 还是按普通会话走。
+func (s *ChatStore) GetSessionParentTask(id string) (string, error) {
+	var taskID string
+	err := s.db.QueryRow("SELECT COALESCE(parent_task_id, '') FROM sessions WHERE id = ?", id).Scan(&taskID)
+	if err != nil {
+		return "", err
+	}
+	return taskID, nil
+}
+
 // SetSessionStep —— 标记这条会话是「任务的第几步」（0 = 父会话/普通会话）。
 //
 // ★ 2026-11-23（task-1795069760561803000）：UI 要能按「父会话 + N 步子会话」显示对话树；

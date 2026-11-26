@@ -124,16 +124,9 @@ func cmdtable_repo() []*command {
 			endpoint: "",
 			run:      cmdRepoDiff,
 		},
-		{
-			path:    []string{"repo", "log"},
-			kind:    "RepoLog",
-			summary: "**只读历史面**（缺口 GAP-20261125-08）：`git log` 的只读替身 —— 缺省 `<short sha> <subject>` 逐条一行；`--oneline=false` 出四段（含完整 sha）；`--since/--until/--author/--grep/--all` 透传；`--max-lines` 截人面行数。只读：写旗标（commit/push/checkout/reset 一类）一律拒 2，绝不代跑写子命令",
-			usage:   "zerg repo log [--root <仓根>] [--oneline=false] [--max-lines <N>] [--since <时长|RFC3339>] [--until <时长|RFC3339>] [--author <词>] [--grep <词>] [--all] [--json <字段>] [-- <路径>…]",
-			arity:   "any",
-			args:    []string{"`--` 之后的路径透传给 git（✗ 别用写旗标）"},
-			fields:  repoLogFields,
-			run:     cmdRepoLog,
-		},
+		// ★ 2026-11-26：此处原有一条 `repo log` 重复登记（与下方 GAP-20261125-08 那条同 path），
+		//   两处 usage 不一致 ⇒ gen-cli-reference 报「help 与命令树 usage 不同」并拒绝生成。
+		//   已删旧条目，只保留下方那条（并补 `--root`）。
 		// ---- S1-a（2026-11-05 · 任务 `task-1793210400610113000`）：`repo wip ls` —— **只读 WIP 清单面**
 		// 为什么在 repo 族：`dev` 被钉成「只增改环 · 读环一条都不新增」（dev_proposal_test.go 的
 		// TestDevFamilyIsACHangedOnlyRingNoNewReadCommands ＋ stage_gate.go 的 devFamilyClosureForGate）
@@ -158,7 +151,7 @@ func cmdtable_repo() []*command {
 			path:     []string{"repo", "log"},
 			kind:     "RepoLog",
 			summary:  "**只读历史面**（缺口 `GAP-20261125-08`）：`git log` 的只读替身 —— 缺省人面 `<short sha> <subject>`（逐条一行 · 与 `git log --oneline` 同观感）；`--oneline=false` 出四段含完整 sha；`--json` 逐条一格（`sha`/`author`/`date`/`subject`）· `--max-lines` 截行数（缺省 20 · 截断照实说 · 退码仍 0）· `--since`/`--until`/`--author`/`--grep`/`-- <路径…>` 透传到 git · 只读：`--no-optional-locks` · 写旗标一律拒 2 · 绝不 commit/push/checkout/reset · 读得着退 0（0 条也是真读数）· 不是 git 仓或读不动退 2/8",
-			usage:    "zerg repo log [--oneline=false] [--max-lines <N>] [--since <时长|RFC3339>] [--until <时长|RFC3339>] [--author <词>] [--grep <词>] [--all] [--merges] [--first-parent] [-- <路径…>] [--json <字段>]",
+			usage:    "zerg repo log [--root <仓根>] [--oneline=false] [--max-lines <N>] [--since <时长|RFC3339>] [--until <时长|RFC3339>] [--author <词>] [--grep <词>] [--all] [--merges] [--first-parent] [-- <路径…>] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"（透传：`-- <路径…>` 限定路径；不给 ⇒ 全仓）"},
 			fields:   repoLogFields,

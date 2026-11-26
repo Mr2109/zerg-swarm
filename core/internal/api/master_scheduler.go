@@ -175,22 +175,23 @@ type Task struct {
 	SubmitterRef *string `json:"submitter_ref"`
 	RefWorktree  string  `json:"ref_worktree,omitempty"` // 关联 worktree（复查用）
 	ReplanCount  int     `json:"replan_count,omitempty"` // 重做次数（阶段3 Replan 循环——上限 3）
-	ReviewCount  int     `json:"review_count,omitempty"` // 复查次数（阶段3——上限 5）
-	RetryCount   int     `json:"retry_count,omitempty"`  // 自动重跑次数（失败自动重跑——上限 3——Mr2109 2026-08-20）
-	Model        string  `json:"model"`                  // 派发用模型
-	Workdir      string  `json:"workdir"`                // 工作区
+	// PendingMerge —— 2026-11-26（摘除自动合回）：done 且有工作树 ⇒ true（「待合流」）。
+	//   合流唯一入口 = CLI `zerg worktree merge`（人签）。任务完成 ≠ 已合入。
+	PendingMerge bool   `json:"pending_merge,omitempty"`
+	RetryCount   int    `json:"retry_count,omitempty"` // 自动重跑次数（失败自动重跑——上限 3——Mr2109 2026-08-20）
+	Model        string `json:"model"`                 // 派发用模型
+	Workdir      string `json:"workdir"`               // 工作区
 	// EggMaxS 单卵时限（秒 · GAP-20260926-201 全通路）：CLI `--timeout` ⇒ `/api/tasks` 体 ⇒
 	// 落进任务（主控**透传** · ✗ 不丢）。空 = 未设（回落子端 env `ZERG_EGG_MAX_S`）。
-	EggMaxS           string    `json:"egg_max_s,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
-	CompletedAt       time.Time `json:"completed_at"`                  // v2.5.5 虫族UI: 完成时间（耗时计算）
-	Checkpoint        string    `json:"checkpoint"`                    // 检查点（打断恢复用——.zerg/logs/<ID>/checkpoint.json）
-	IssuePath         string    `json:"issue_path"`                    // v2.5.5 P1-3: 任务单路径（idle_detector 建的任务区 *.md——落点见 statepath.IssuesDir()；完成时更新状态）
-	Flow              string    `json:"flow,omitempty"`                // v2.5.6: 执行流程（"zerg"=程序定量驱动新流程——空=旧 CA 流程）
-	Machine           string    `json:"machine,omitempty"`             // v2.5.6: 执行设备（模型所在机器——handlers 按 modelMachineMap 推算——UI 详情显示）
-	SkillKey          string    `json:"skill_key,omitempty"`           // v2.5.6: skill 归属 key（内部任务=def.ID——独属 skill；空=外部任务按类型共享）
-	ExtraEnv          []string  `json:"extra_env,omitempty"`           // S6: 任务级 env 透传（rework 续作——ZERG_TASK_DIR/ZERG_REVIEW_NOTE）
-	ReviewFailedCount int       `json:"review_failed_count,omitempty"` // S7: 复查自身失败重派次数（上限 2）
+	EggMaxS     string    `json:"egg_max_s,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	CompletedAt time.Time `json:"completed_at"`        // v2.5.5 虫族UI: 完成时间（耗时计算）
+	Checkpoint  string    `json:"checkpoint"`          // 检查点（打断恢复用——.zerg/logs/<ID>/checkpoint.json）
+	IssuePath   string    `json:"issue_path"`          // v2.5.5 P1-3: 任务单路径（idle_detector 建的任务区 *.md——落点见 statepath.IssuesDir()；完成时更新状态）
+	Flow        string    `json:"flow,omitempty"`      // v2.5.6: 执行流程（"zerg"=程序定量驱动新流程——空=旧 CA 流程）
+	Machine     string    `json:"machine,omitempty"`   // v2.5.6: 执行设备（模型所在机器——handlers 按 modelMachineMap 推算——UI 详情显示）
+	SkillKey    string    `json:"skill_key,omitempty"` // v2.5.6: skill 归属 key（内部任务=def.ID——独属 skill；空=外部任务按类型共享）
+	ExtraEnv    []string  `json:"extra_env,omitempty"` // S6: 任务级 env 透传（rework 续作——ZERG_TASK_DIR/ZERG_REVIEW_NOTE）
 	// ============ B 项③ 片（单子）最小 schema（2026-09-18）============
 	// 术语（设计-任务模块骨架 v1.0 §0.2）: 任务(mission_id) → 片/单子(slice_id) → 步。
 	// 片 = 单子（同一实体）；本组字段**只在声明了片字段的任务上**生效——全 omitempty
@@ -329,7 +330,7 @@ func (s *MasterScheduler) ensureDefaultStepsLocked(task *Task) bool {
 	}
 	normalizeTaskSteps(task)
 	if !hadSteps {
-		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+		if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 			log.Printf("⚠️ scheduler: task %s 兜底步落盘失败: %v", task.ID, err)
 		} else {
 			log.Printf("💾 scheduler: task %s 兜底三步已落盘（%d 步）", task.ID, len(task.Steps))
@@ -429,8 +430,11 @@ type MasterScheduler struct {
 	deviceID string            // 本队列服务的设备 id（ZERG_SCHED_DEVICE）；空 = 单设备 ⇒ 粘性不生效
 	// queue-aging / queue-reserve 的进程级旋钮（启动时解析一次；运行期不再读 env，
 	// 否则同一个进程里两次派发可能用的是两套数）。
-	queueKnobs prioqueue.QueueKnobs
-	sliceCapN  int // 同 slice 最多同时在跑几件（0 = 不限）；超出的留在队列（不前插）
+	// ★ 2026-11-26（25-06）：持久化路径**随实例快照**——后台 goroutine 只写自己这份，
+	// 不再读包级 tasksFile（否则测试夹具改全局时，别的用例遗留的 runTask 会把真实任务写进夹具文件）。
+	persistPath string
+	queueKnobs  prioqueue.QueueKnobs
+	sliceCapN   int // 同 slice 最多同时在跑几件（0 = 不限）；超出的留在队列（不前插）
 	// bridge 链路桥（v2.5.10 接线）: 只判可达性，**不碰任务态** ——
 	// 离线不产生 failed、不重派（见 internal/bridge/reconcile.go 的四类对齐）。
 	// nil ⇒ 未接线（sweepBridge 空转，零开销）。
@@ -496,6 +500,7 @@ func NewMasterScheduler(agentCmd string, maxConcurrent int, store ...StoreReader
 	// queue-aging / queue-reserve：两枚 env 旋钮，缺省 30 s / 4，**0 = 关**。
 	// 非法值不静默改数：回落缺省并逐条打进日志（否则运维以为关掉了，其实还开着）。
 	s.queueKnobs = prioqueue.ParseQueueKnobs(os.Getenv)
+	s.persistPath = tasksWritePath() // 构造期快照：此后本实例的落盘只认这一条路径
 	s.picker = prioqueue.New(s.queueKnobs.Config())
 	s.sliceCapN = s.queueKnobs.ReserveN
 	for _, w := range s.queueKnobs.Warnings {
@@ -622,14 +627,14 @@ func (s *MasterScheduler) Start() {
 			n++
 		}
 		log.Printf("🧹 scheduler: start — 回收幽灵 running %d 条（上个实例遗留）", n)
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 	}
 	go s.mu.watch("sched.mu")
 	// 启动即对账：盘上有任务目录、账上却没有 ⇒ 收回队列（Mr2109：任务不能消失）。
 	// ★ Start() 顶部已 Lock（非重入），这里**再加锁就是自锁死** —— 实测整机 API 起不来。
 	if n := s.reconcileTaskDirsLocked(); n > 0 {
 		log.Printf("🩹 scheduler: 启动对账收回 %d 条丢件", n)
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 	}
 	// ★ 对话-卫生-2516：启动清空壳会话（零消息且创建超过 6h）——
 	// `chat new` 一建就落库，列表会被空壳灌满（实测曾 195/249）。异步做，不占启动锁。
@@ -658,7 +663,7 @@ func (s *MasterScheduler) Start() {
 				s.mu.Lock()
 				if n := s.reconcileTaskDirsLocked(); n > 0 {
 					log.Printf("🩹 scheduler: 周期对账收回 %d 条丢件", n)
-					_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+					_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 					s.dispatchLocked()
 				}
 				s.mu.Unlock()
@@ -811,7 +816,7 @@ func (s *MasterScheduler) applyWaitingRecoveryLocked(expired, recovered []*Task)
 	}
 	// 有恢复——持久化 + 派发
 	if len(s.queue) > 0 {
-		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+		if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 			log.Printf("⚠️ 任务落盘失败: %v\n", err)
 		}
 		s.dispatchLocked()
@@ -859,7 +864,7 @@ func (s *MasterScheduler) Submit(task *Task) {
 	s.pushQueueLocked(task)
 	log.Printf("🔄 scheduler: task %s queued (%s — priority %d)", task.ID, task.Type, task.Priority)
 	// v2.5.5 持久化完整版: 任务提交即落盘（queued 任务重启恢复——不再丢——2026-08-20）
-	if err := saveTasksLocked(s.queue, s.running, s.history); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history); err != nil {
 		log.Printf("⚠️ 任务落盘失败: %v\n", err)
 	}
 	s.dispatchLocked()
@@ -969,7 +974,7 @@ func (s *MasterScheduler) dispatchLocked() {
 	// ★ 2026-11-16：派发后**立即落盘**。原来只在结账时存，进程一重启，
 	// 已领走但没结账的任务盘上就没有了（实测丢 9 条的直接原因之一）。
 	if len(pending) > 0 {
-		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+		if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 			log.Printf("🚨 scheduler: 派发后落盘失败（重启会丢件）: %v", err)
 		}
 	}
@@ -1564,7 +1569,7 @@ func (s *MasterScheduler) runTask(task *Task) {
 			task.applyStatus(StatusWaitingRetry, now)
 			task.FailReason = "partial run (only ran subset, subset all green) — waiting for continuation (retry_count untouched)"
 			s.waiting[task.ID] = task
-			if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 				log.Printf("⚠️ 任务落盘失败: %v\n", err)
 			}
 			log.Printf("⏳ scheduler: task %s partial(exit 3) ⇒ 待续，retry_count 不增", task.ID)
@@ -1577,7 +1582,7 @@ func (s *MasterScheduler) runTask(task *Task) {
 			task.applyStatus(StatusWaitingRetry, now)
 			task.FailReason = fmt.Sprintf("model/backend unavailable (attempt %d — %v) — waiting for environment recovery to auto-retry", task.RetryCount, err)
 			s.waiting[task.ID] = task
-			if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 				log.Printf("⚠️ 任务落盘失败: %v\n", err)
 			}
 			log.Printf("⏳ scheduler: task %s backend unavailable — moved to wait queue (auto re-dispatch on recovery — attempt %d/3)", task.ID, task.RetryCount)
@@ -1601,22 +1606,8 @@ func (s *MasterScheduler) runTask(task *Task) {
 	} else {
 		task.applyStatus(StatusDone, now)
 		log.Printf("🔄 scheduler: task %s done", task.ID)
-		// v2.5.5 任务git全生命周期（阶段2——设计-20260820）: 复查任务完成 → 决策（通过/打回）
-		if task.Type == "review" {
-			s.handleReviewDoneLocked(task)
-			// 复查任务本身不进确定性验证（复查是判断——不是执行）
-			// 终态才留档: history 与 queue/running/waiting 是**互不相交**的分区（落盘只一份）
-			s.history[task.ID] = task
-			s.trimHistoryLocked()
-			if err := saveTasksLocked(s.queue, s.running, s.history); err != nil {
-				log.Printf("⚠️ 任务落盘失败: %v\n", err)
-			}
-			if task.IssuePath != "" {
-				updateIssueStatus(task.IssuePath, task.Status)
-			}
-			s.dispatchLocked()
-			return
-		}
+		// ★ 2026-11-26（Mr2109 拍板·摘除自动复查）：`type=review` 分支随功能删除。
+		//   执行任务完成后直接走确定性验证 → 收口；不再派生复查任务、不再等复查裁决。
 		// v2.5.5 任务git全生命周期（阶段1——设计-20260820）: 确定性验证执行结果
 		// 机器检查（git diff/报告/产物）——不过直接 failed（不浪费复查——治假完成）
 		reportPath := FindTaskReport(workdir)
@@ -1650,9 +1641,10 @@ func (s *MasterScheduler) runTask(task *Task) {
 			}
 		} else {
 			log.Printf("✅ scheduler: task %s deterministic validation passed (%d checks)", task.ID, len(vres.Checks))
-			// v2.5.5 任务git全生命周期（阶段2——设计-20260820）: 自动派复查任务（跨家族模型 B）
-			// 复查决定通过/打回——不是执行完直接 done（Mr2109: 成功与否由复查模型决定）
-			s.submitReviewTaskLocked(task, reportPath, worktreeDir)
+			// ★ 2026-11-26（摘除自动复查）：确定性验证通过即收口为 done。
+			//   合流不再自动发生——done + 有树 ⇒ pending_merge，由人签 `zerg worktree merge`。
+			task.applyStatus(StatusDone, time.Now())
+			s.history[task.ID] = task
 		}
 	}
 	// v2.5.5 P1-5 补: 任务状态落盘（重启后保留——UI 早上能看到所有任务）
@@ -1661,7 +1653,7 @@ func (s *MasterScheduler) runTask(task *Task) {
 		s.history[task.ID] = task
 		s.trimHistoryLocked()
 	}
-	if err := saveTasksLocked(s.queue, s.running, s.history); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history); err != nil {
 		log.Printf("⚠️ 任务落盘失败: %v\n", err)
 	}
 	// v2.5.5 P1-3: 更新任务单状态（任务单文件——idle_detector 建的任务区 *.md）
@@ -1953,7 +1945,7 @@ func (s *MasterScheduler) failOnWorktreeBuildLocked(task *Task, wtDir string, ca
 	}
 	s.history[task.ID] = task
 	s.trimHistoryLocked()
-	if perr := saveTasksLocked(s.queue, s.running, s.history); perr != nil {
+	if perr := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history); perr != nil {
 		log.Printf("⚠️ 任务落盘失败: %v", perr)
 	}
 }
@@ -2123,85 +2115,6 @@ func mergeScopeViolations(wtDir, repoDir, base, branch string) []string {
 	return bad
 }
 
-func mergeWorktree(wtDir string) error {
-	repoDir, err := repoRootForWorktree(wtDir)
-	if err != nil {
-		return err
-	}
-	// P1-1 验证: 报告文件存在（内部任务——防假完成）
-	// v2.5.5 P1-6 修复: 只认任务报告名（internal-task-report.md 等）——不认 README.md（worktree 自带项目文件——误判）
-	reportExists := false
-	entries, _ := os.ReadDir(wtDir)
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := strings.ToLower(e.Name())
-		// 任务报告文件名（明确匹配——不是任何 .md——README.md 不算）
-		if name == "internal-task-report.md" || name == "internal-health-report.md" ||
-			name == "report.md" || name == "result.md" ||
-			(strings.HasSuffix(name, ".md") && strings.Contains(name, "report")) {
-			reportExists = true
-			break
-		}
-	}
-	if !reportExists {
-		return fmt.Errorf("worktree has no task report file (P1-1 anti fake-completion) — task produced no report — not merging")
-	}
-	// 0. 先提交 worktree 未跟踪/未提交改动（任务产物——CA 可能只写没 commit）
-	// v2.5.5 测试发现: CA 写文件没 commit——merge 丢产物 + remove 拒绝（未跟踪文件）
-	addCmd := exec.Command("git", "-C", wtDir, "-c", "core.quotepath=false", "add", "-A")
-	if out, err := addCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("worktree add -A failed: %v\n%s", err, tail(string(out), 300))
-	}
-	commitCmd := exec.Command("git", "-C", wtDir, "-c", "core.quotepath=false", "-c", "user.email=zerg@local", "-c", "user.name=Zerg AI", "commit", "-m", "task: 任务产物（worktree 自动提交）")
-	if out, err := commitCmd.CombinedOutput(); err != nil {
-		// 没有改动（commit 失败——nothing to commit）不算错——继续
-		log.Printf("   (worktree has no new changes — skipping commit — %s)\n", tail(string(out), 80))
-	}
-	// 0′. 合并请求（判据③）：分支名从目录名取 + base_sha = 现在的 main
-	mr, err := newMergeRequest(repoDir, wtDir)
-	if err != nil {
-		return err
-	}
-	log.Printf("📨 merge request %s: branch=%s base_sha=%s head_sha=%s\n", mr.REQID, mr.Branch, mr.BaseSHA, mr.HeadSHA)
-	// 0″. ★ 片8：越界检查 —— 树内改动必须 ⊆ 该任务的 scope_paths，否则拒绝合回（树与分支都留着）
-	if bad := mergeScopeViolations(wtDir, repoDir, mr.BaseSHA, mr.Branch); len(bad) > 0 {
-		return fmt.Errorf("越界改动 %d 处（不在 scope_paths 内）⇒ 拒绝合回：%s", len(bad), strings.Join(bad, ", "))
-	}
-	// 1. 切回 main + merge 分支
-	cmd := exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "checkout", "main")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("checkout main failed: %v\n%s", err, tail(string(out), 300))
-	}
-	// 1′. 乐观锁：切回 main 之后**再核一次** base_sha（切之前可能已被并发写）
-	if err := guardBaseSHA(repoDir, mr.BaseSHA); err != nil {
-		return err
-	}
-	// 片5（Mr2109 2026-11-20 拍）：合回一律 `--no-ff` —— 每个任务树必须留一个**合并点**，
-	// 合并提交里带 REQ 号，查账/回溯时「这个任务整体改了什么」一眼可见（fast-forward 会抹掉这条边界）。
-	cmd = exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "merge", "--no-ff", "--no-edit",
-		"-m", fmt.Sprintf("merge %s: %s（任务树合回 · no-ff）", mr.REQID, mr.Branch), mr.Branch)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("merge %s failed (base_sha=%s): %v\n%s", mr.Branch, mr.BaseSHA, err, tail(string(out), 300))
-	}
-	// 1″. 先证明真进了 main（product 上了 main 才允许删分支）
-	if _, err := gitOut(repoDir, "merge-base", "--is-ancestor", mr.Branch, "main"); err != nil {
-		return fmt.Errorf("merge %s 报成功但 %s 不是 main 的祖先 ⇒ **不删分支**（孤儿分支就是这么来的）：%v", mr.REQID, mr.Branch, err)
-	}
-	// 2. 删 worktree + 分支
-	cmd = exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "remove", "--force", wtDir)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("worktree remove failed: %v\n%s", err, tail(string(out), 300))
-	}
-	cmd = exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "branch", "-d", mr.Branch)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("branch -d failed: %v\n%s", err, tail(string(out), 300))
-	}
-	log.Printf("✅ merge %s 完成：%s → main（产物已确证在 main 上，分支已删）\n", mr.REQID, mr.Branch)
-	return nil
-}
-
 // PauseRunning 挂起运行中任务（外部高优来——打断内部）——v2.5.5 已并入 Submit（pauseInternalsLocked）
 // 保留兼容（外部显式调用）
 func (s *MasterScheduler) PauseRunning(exceptID string) {
@@ -2235,7 +2148,7 @@ func (s *MasterScheduler) TerminateTask(taskID string) error {
 	// 之前只标 failed 不删 running → 调度器认为并发满 → 排队任务永不派发（任务队列卡死）
 	delete(s.running, taskID)
 	s.history[taskID] = t
-	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		log.Printf("⚠️ 任务落盘失败: %v\n", err)
 	}
 	s.dispatchLocked()
@@ -2301,7 +2214,7 @@ func (s *MasterScheduler) RequeueTask(taskID string) error {
 	// 2026-10-03 GAP-20261003-04 刀1（T-10 · §O-7③）: 补一次 saveTasksLocked——
 	// 同件 TerminateTask 调了它而本函数漏调。「迁移」与「落盘」是两个可被漏调的独立步骤:
 	// 只改内存不落盘 ⇒ 重启后盘上仍是 running ⇒ 恢复分区把它标 failed，续作丢失。
-	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		log.Printf("⚠️ 任务落盘失败: %v\n", err)
 	}
 	s.mu.Unlock()
@@ -2423,7 +2336,7 @@ func (s *MasterScheduler) ReviewTask(taskID, decision, note string) (string, err
 		log.Printf("✖️ scheduler: task %s 人工裁定否决（manual_review → cancelled）", taskID)
 	}
 	s.trimHistoryLocked()
-	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		return outcome, fmt.Errorf("裁定已生效但落盘失败: %w", err)
 	}
 	s.dispatchLocked()
@@ -2986,7 +2899,7 @@ func (s *MasterScheduler) reclaimDeadLettersAfter(timeout time.Duration) []strin
 		}
 		ids = append(ids, t.ID)
 	}
-	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		log.Printf("⚠️ 任务落盘失败: %v\n", err)
 	}
 	s.dispatchLocked()
@@ -3123,7 +3036,7 @@ func (s *MasterScheduler) ReopenTask(taskID, why string) error {
 		t.FailReason = "人工改判（done→queued）：" + why
 		delete(s.history, taskID)
 		s.pushQueueLocked(t)
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		log.Printf("↩ scheduler: task %s 改判回队（why=%s）", taskID, why)
 		s.dispatchLocked()
 		return nil
@@ -3153,7 +3066,7 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 			// （实测 49 条重试成功但 state 文件 mtime 一直没变）。
 			// 从 history 摘掉（否则同一件同时在 queue 与 history，列表会出现两条）
 			delete(s.history, taskID)
-			_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+			_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 			log.Printf("🔁 scheduler: task %s manually re-run (context menu — same ID)", taskID)
 			// 2026-09-09 修复（write v1.0.1 验收实证——卡 queued 10 分钟根因）:
 			// 只推堆不派发 → 无后续事件则永不执行——补派发
@@ -3237,7 +3150,7 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 			}
 		}
 	}
-	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+	_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 	log.Printf("🆕 scheduler: task %s 已完全重置（keepStructure=%v）⇒ 回队", taskID, keepStructure)
 	s.dispatchLocked()
 	return nil
@@ -3259,7 +3172,7 @@ func (s *MasterScheduler) SetPriority(taskID string, p int) error {
 		if t.ID == taskID {
 			t.Priority = TaskPriority(p)
 			heap.Fix(&s.queue, i)
-			if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 				return fmt.Errorf("优先级落盘失败: %w", err)
 			}
 			log.Printf("🎚️ scheduler: task %s priority → %d（在队）", taskID, p)
@@ -3268,7 +3181,7 @@ func (s *MasterScheduler) SetPriority(taskID string, p int) error {
 	}
 	if t, ok := s.running[taskID]; ok {
 		t.Priority = TaskPriority(p)
-		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+		if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 			return fmt.Errorf("优先级落盘失败: %w", err)
 		}
 		log.Printf("🎚️ scheduler: task %s priority → %d（在跑 · 生效于下次重排）", taskID, p)
@@ -3314,7 +3227,7 @@ func (s *MasterScheduler) MoveTask(taskID, action string) error {
 		}
 		q[idx].Priority = TaskPriority(maxP + 1)
 		heap.Fix(&s.queue, idx)
-		if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+		if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 			return fmt.Errorf("优先级落盘失败: %w", err)
 		}
 		log.Printf("⏫ scheduler: task %s priority → %d（action=next，真排到最前）", taskID, maxP+1)
@@ -3406,7 +3319,7 @@ func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check
 		st := TaskStep{N: len(task.Steps) + 1, Kind: "do", Do: do, Text: do, Check: check}
 		task.Steps = append(task.Steps, st)
 		task.StructureRev++
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		return &task.Steps[len(task.Steps)-1], nil
 	case "done":
 		// 步完成必须走控制面（G19）：只写盘的话主控内存不认，重启还会被内存覆盖。
@@ -3426,7 +3339,7 @@ func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check
 		}
 		task.Steps[idx].Degraded = false
 		task.StructureRev++
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		return &task.Steps[idx], nil
 	case "check", "edit":
 		idx := -1
@@ -3457,7 +3370,7 @@ func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check
 			task.Steps[idx].Partial = ""
 		}
 		task.StructureRev++
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		return &task.Steps[idx], nil
 	default:
 		return nil, fmt.Errorf("未知动作 %q（add|check|edit）", action)
@@ -3678,13 +3591,11 @@ func cleanupOneStaleWorktree(repoDir, wtDir, branch string) bool {
 		}
 	}
 	if reportExists {
-		if err := mergeWorktree(wtDir); err != nil {
-			log.Printf("  stale %s merge failed — forcing cleanup: %v\n", branch, err)
-			exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "remove", "--force", wtDir).Run()
-			exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "branch", "-D", branch).Run()
-			return true
-		}
-		log.Printf("  stale %s merged back to main (task artifacts kept)\n", branch)
+		// ★ 2026-11-26（摘除自动合回）：残留清理**不再"先合再删"**——合流只认人签。
+		//   这里只做残件清理：删树删分支（本就是 stale 路径的语义）。
+		log.Printf("  stale %s 清理（不合回——合流由人签 zerg worktree merge）\n", branch)
+		exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "remove", "--force", wtDir).Run()
+		exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "branch", "-D", branch).Run()
 		return true
 	}
 	// ★ 片4（D9/D16）：无报告**不再强清**——那会把用户/别路正在用的树连分支一起删掉
@@ -3989,7 +3900,7 @@ func (s *MasterScheduler) reclaimStaleRunning() {
 		reclaimed++
 	}
 	if reclaimed > 0 {
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		s.dispatchLocked()
 	}
 }
@@ -4014,7 +3925,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		task.applyStatus(StatusQueued, time.Now())
 		s.pushQueueLocked(task)
 		log.Printf("♻️ scheduler: task %s 因主控重启被掐断 ⇒ 归队（不判失败）", task.ID)
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		s.dispatchLocked()
 		return
 	}
@@ -4091,7 +4002,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 			// ★ 必须入账：列表只读 queue/running/history 三处，
 			// 只改状态不入容器 ⇒ 这件在界面上又「消失」了（今天已经踩过一次）。
 			s.history[task.ID] = task
-			_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+			_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 			return
 		}
 		task.applyStatus(StatusRetry, time.Now())
@@ -4129,8 +4040,10 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ★ 片 simple绕树③（实测 task-1795179315008303000）：done 了、树还在、没人管。
 	// 纪律：done 且树存在 ⇒ 必须处置——能合回就合回（no-ff），合不回就**记孤儿账并挪名**，
 	// ✗ 不许留一棵没人认领的树。异步做（git 操作慢，不能占着 s.mu）。
+	// ★ 2026-11-26（摘除自动合回）：done 且树存在不再自动处置（不合并、不判孤儿、不删树）。
+	//   树原样保留 ⇒ 标记 pending_merge，由人签 `zerg worktree merge` 合流。
 	if st == StatusDone && task.WorktreePath != "" {
-		go s.settleWorktreeAfterDone(task.ID, task.WorktreePath)
+		task.PendingMerge = true
 	}
 	// ★ 2026-11-21：终态收口时注销会话账（防表泄漏；paused 已在上面掐过）
 	if st == StatusDone || st == StatusFailed || st == StatusCancelled {
@@ -4138,38 +4051,6 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	}
 	// ★ sched once：数到位就自动暂停（只数真结账的收口）
 	s.consumeOnceLocked(task.ID, st)
-}
-
-// settleWorktreeAfterDone —— 任务 done 之后处置它的工作树（片 simple绕树）。
-//
-// 三种结局都写日志，不留模糊地带：
-//
-//	· 合回成功 ⇒ 树与分支都已清（mergeWorktree 负责，--no-ff）
-//	· 报告只在状态目录 ⇒ 先补进树（mergeWorktree 要求树里有报告），再合
-//	· 合不回 ⇒ 树改名成 <树>-orphan 记孤儿账（✗ 不静默删除，产物还在）
-func (s *MasterScheduler) settleWorktreeAfterDone(taskID, wt string) {
-	if wt == "" {
-		return
-	}
-	if _, err := os.Stat(wt); err != nil {
-		return // 已经不在（复查路合过/清理过）
-	}
-	if _, err := os.Stat(filepath.Join(wt, "report.md")); err != nil {
-		src := filepath.Join(statepath.Dir(), "zerg-tasks", taskID, "report.md")
-		if b, rerr := os.ReadFile(src); rerr == nil {
-			_ = os.WriteFile(filepath.Join(wt, "report.md"), b, 0o644)
-		}
-	}
-	if err := mergeWorktree(wt); err != nil {
-		orphan := wt + "-orphan"
-		if rerr := os.Rename(wt, orphan); rerr == nil {
-			log.Printf("🧷 scheduler: task %s 合回失败 ⇒ 树转孤儿 %s：%v", taskID, orphan, err)
-		} else {
-			log.Printf("❌ scheduler: task %s 合回失败且转孤儿失败：%v / %v", taskID, err, rerr)
-		}
-		return
-	}
-	log.Printf("✅ scheduler: task %s 已合回主干（no-ff）并清树", taskID)
 }
 
 // appendTaskRun 一次任务收口只增不改地追加一行 JSON 到 <state>/zerg-runs.jsonl（与
@@ -4367,7 +4248,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 		log.Printf("🛟 scheduler: task %s 未正常收口 ⇒ 兜底按 round_timeout 结账并释放槽位", task.ID)
 		s.settleChatStatusLocked(task, "round_timeout")
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		if acquired {
 			s.mu.Unlock()
 			locked = false
@@ -4451,7 +4332,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	if noUsableSteps(hadSteps, task.Steps) {
 		task.FailReason = "缺步清单：兜底三步是空壳（Do/Check 全空）⇒ 拒派。补齐办法：`zerg task step add <id> --do <做什么> --check-cmd <可机检命令>`，再 `zerg task retry <id>`"
 		task.applyStatus(StatusPaused, time.Now())
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		log.Printf("⛔ scheduler: task %s 无步清单（兜底为空壳）⇒ 拒派 · 转 paused", task.ID)
 		return
 	}
@@ -4603,7 +4484,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 		s.settleChatStatusLocked(task, st)
 		settled = true
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		appendTaskRun(task, st, kind, delivered, firstRoundWrote, chatTaskDurSec(task))
 		return
 	}
@@ -4611,7 +4492,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	if inf == nil {
 		// 走统一收口：必须出 running 容器，否则任务永久挂在 running（用例已抓到）。
 		s.settleChatStatusLocked(task, "failed")
-		_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 		return
 	}
 	msgs := []map[string]any{{"role": "user", "content": prompt}}
@@ -4634,7 +4515,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	s.settleChatStatusLocked(task, st)
 	appendTaskRun(task, st, lcKind, kres.DeliveryVerdict == "delivered", kres.FirstRoundWroteFile, chatTaskDurSec(task))
 	settled = true
-	_ = saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+	_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 }
 
 // noUsableSteps —— 派发前的「步清单可用」判据（纯函数，便于单测）。

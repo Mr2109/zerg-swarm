@@ -55,9 +55,9 @@ const (
 
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
-	cmdGroupsFrozenFamilies = 71
-	cmdGroupsFrozenGroups   = 183
-	cmdGroupsFrozenCommands = 411 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenFamilies = 72
+	cmdGroupsFrozenGroups   = 184
+	cmdGroupsFrozenCommands = 418 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -103,7 +103,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "calib.run", Family: "calib", Title: "执行与启动", Tier: "D2", Member: []string{"calib run"}},
 	{ID: "chat.root", Family: "chat", Title: "开会话（根动作）", Tier: "ro", Member: []string{"chat"}},
 	{ID: "chat.mut", Family: "chat", Title: "会话生命周期与编辑", Tier: "D2", Member: []string{"chat new", "chat abort", "chat steer", "chat rm", "chat regenerate", "chat rename", "chat pin", "chat compact", "chat edit"}},
-	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show", "chat export", "chat turns"}},
+	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show", "chat export", "chat turns", "chat events", "chat handoffs", "chat resumes"}},
 	{ID: "chat.run", Family: "chat", Title: "执行与启动", Tier: "ro", Member: []string{"chat send", "chat ask"}},
 	{ID: "chat.ver", Family: "chat", Title: "校验与体检", Tier: "ro", Member: []string{"chat verify"}},
 	{ID: "chat.alias", Family: "chat", Title: "会话别名", Tier: "ro", Member: []string{"chat alias set", "chat alias ls", "chat alias rm"}},
@@ -212,8 +212,8 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "publish.run", Family: "publish", Title: "执行与启动", Tier: "D3", Member: []string{"publish run"}},
 	{ID: "publish.ver", Family: "publish", Title: "校验与体检", Tier: "ro", Member: []string{"publish verify"}},
 	{ID: "registry.mut", Family: "registry", Title: "变更与维护", Tier: "ro", Member: []string{"registry sync"}},
-	{ID: "worktree.ro", Family: "worktree", Title: "工作树（只读）", Tier: "ro", Member: []string{"worktree ls", "worktree diff"}},
-	{ID: "repo.obs", Family: "repo", Title: "查看与列举", Tier: "ro", Member: []string{"repo status", "repo diff", "repo wip ls"}},
+	{ID: "worktree.ro", Family: "worktree", Title: "工作树（只读）", Tier: "ro", Member: []string{"worktree ls", "worktree diff", "worktree merge"}},
+	{ID: "repo.obs", Family: "repo", Title: "查看与列举", Tier: "ro", Member: []string{"repo status", "repo diff", "repo wip ls", "repo log"}},
 	{ID: "repo.other", Family: "repo", Title: "脏树 · 差异 · 提交", Tier: "D2", Member: []string{"repo uncommitted", "repo diffstat", "repo commit"}},
 	{ID: "repo.ver", Family: "repo", Title: "校验与体检", Tier: "ro", Member: []string{"repo doctor", "repo objects"}},
 	{ID: "resource.obs", Family: "resource", Title: "查看与列举", Tier: "ro", Member: []string{"resource ls"}},

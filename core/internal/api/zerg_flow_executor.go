@@ -1041,7 +1041,7 @@ func (s *MasterScheduler) finishTask(task *Task, err error) {
 			log.Printf("⏳ scheduler: task %s suspended on environment failure (waiting_retry): %v", task.ID, err)
 			s.waiting[task.ID] = task
 			// 持久化（重启不丢——恢复调度器继续处理）
-			if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+			if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 				log.Printf("⚠️ 任务落盘失败: %v\n", err)
 			}
 			s.dispatchLocked()
@@ -1067,11 +1067,9 @@ func (s *MasterScheduler) finishTask(task *Task, err error) {
 			log.Printf("❌ scheduler: task %s failed deterministic validation (fake-completion blocked): %s", task.ID, strings.Join(vres.Failures, "; "))
 		} else {
 			log.Printf("✅ scheduler: task %s deterministic validation passed (%d checks) — sending to review", task.ID, len(vres.Checks))
-			// ② 跨家族模型复查（模型复查）——复查任务完成时 handleReviewDoneLocked 决策
-			// 执行任务状态: 待复查（复查通过才 done——Mr2109: 成功与否由复查模型决定）
-			task.applyStatus("reviewing", now)
+			// ★ 2026-11-26（摘除自动复查）：确定性验证通过即 done，不再置 reviewing、不再派生复查。
+			task.applyStatus(StatusDone, now)
 			s.history[task.ID] = task
-			s.submitReviewTaskLocked(task, reportPath, "")
 		}
 	}
 	// v2.5.6 修复: 收尾后继续派发（下一个任务）

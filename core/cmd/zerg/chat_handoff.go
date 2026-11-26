@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -320,6 +321,13 @@ func chatHandoffAppendModel(docPath, answer string) error {
 func chatHandoffAskRound(sid, task, docPath string, budget time.Duration) (string, error) {
 	if strings.TrimSpace(docPath) == "" {
 		return "", fmt.Errorf("没有接续文档路径")
+	}
+	// ★ 2026-11-26（25-06 连带）：**测试态不得发起收口轮**。
+	//   本函数用 os.Args[0] 起子进程；在 `go test` 下 os.Args[0] 是测试二进制，
+	//   带着 "chat ask ..." 参数再跑一次 ⇒ 递归执行整个测试包 ⇒ 门禁被拖死
+	//   （实测 TestChatResumeTimeoutLandsCheckpoint 单跑 90s+ 才 timeout，门禁 600s 未完）。
+	if strings.HasSuffix(os.Args[0], ".test") || flag.Lookup("test.v") != nil {
+		return "", fmt.Errorf("测试态不发起收口轮（os.Args[0] 是测试二进制）")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget+15*time.Second)
 	defer cancel()

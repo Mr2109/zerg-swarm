@@ -1263,6 +1263,24 @@ func gapTwoStateGate(inv *invocation, id, stateWant, cmdLabel, ledgerPath string
 	//   （只读 · 只报告 · **分层展示** ⇒ ✗ 不取消原有「脏不脏」信号 —— 口径见本函数上方那一节）。
 	headTier := gapHeadTierForGate(ledgerPath, id)
 	inv.metaAddStr("head_tier", headTier)
+	// ★★ GAP-20261126-06（2026-11-26 拍 · **注释为准**）：`前提不成立` 是例外通道，免两态。
+	//
+	// 实证：注释（family_gap_state.go:87）写着「例外通道 ⇒ 证据点名可现读之物即可」，
+	// 但实现里两态闸不看这一档 ⇒ 点名了 `wallclock.go:39` 仍被「新账拿不出两态」拒收。
+	// 这一档治的是「能力本来就在、从来没变过」——结构上**不可能**有「同一条命令改前/改后」，
+	// 硬求两态只会逼人编读数（正是本缺口记的病）。
+	//
+	// ★ 豁免两态 ≠ 豁免证据：锚点闸（gapPremiseAnchorWhy）照走，空证据仍拒。
+	if stateWant == gapStSolved && strings.TrimSpace(inv.flagVal("--solved-kind")) == gapSolvedKindPremiseInvalid {
+		if why := strings.TrimSpace(gapPremiseAnchorWhy(inv)); why != "" {
+			inv.setErr("usage", "premise_anchor_missing", "前提不成立须点名可现读之物")
+			fmt.Fprintf(stderr, "%s: `gap %s` **销案拒收** —— %s\n", progName, id, why)
+			return exitUsage
+		}
+		inv.metaAddStr("premise_anchor", "ok")
+		fmt.Fprintf(stderr, "%s: 前提不成立 ⇒ 免两态（锚点已现读核过）\n", progName)
+		return exitOK
+	}
 	// ★ GAP-20260928-196（甲）：自动跑那两条（`--before-cmd`/`--after-cmd`）**跑不起来** ⇒ **判不了**
 	//   （退码 8 · 该族既有档）—— 真源一个字节未改、审计一行未落；✗ 绝不当 0 用。
 	if pair == "判不了" {

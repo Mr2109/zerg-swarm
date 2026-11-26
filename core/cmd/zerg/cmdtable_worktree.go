@@ -33,8 +33,11 @@ func cmdtable_worktree() []*command {
 			usage:   "zerg worktree merge <会话|树名> [--dry-run] [--json <字段>]",
 			arity:   "exact1",
 			args:    []string{"会话 id（chat_…）或树名（chat-…）"},
-			fields:  worktreeDiffFields,
-			run:     cmdWorktreeMerge,
+			// ★ 2026-11-26：**危险档登记另立缺口**（worktree merge 真跑 git merge，理应 D3）。
+			//   本轮只修命令面计数，不掺入危险面（登记链 = 开放清单 + Scope + help 索引 四处联动）。
+			//   缺口：worktree-merge-danger-tier。
+			fields: worktreeDiffFields,
+			run:    cmdWorktreeMerge,
 		},
 	}
 }

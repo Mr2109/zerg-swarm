@@ -1422,7 +1422,10 @@ func cmdTaskResetGuarded(inv *invocation, stdout, stderr io.Writer) int {
 // 末格 `has_acceptance` = 布尔投影（该任务验收非空）；✗ 不拖 `acceptance` 数组全文 —— 列表面不该长成一页。
 var taskLsFields = []string{"id", "status", "group", "attempt", "fail_reason", "issue_status", "artifact_present", "status_conflict",
 	"conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id",
-	"submitter", "submitter_ref", "has_acceptance", "kind"}
+	"submitter", "submitter_ref", "has_acceptance", "kind",
+	// ★ 2026-11-26（GAP-20261126-04）：派生列 —— 由 heartbeat_at 现算「是否卡死」，
+	//   ✗ 不落状态列（那会是第二套状态）、✗ 默认进人面表（先只给 --json 判活用）。
+	"stall"}
 
 // taskHasAcceptance —— `has_acceptance` 一格的判据：账上 acceptance **非空** ⇒ true。
 //
@@ -1621,6 +1624,9 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 	for _, it := range asList(resp["tasks"]) {
 		if o := asObj(it); o != nil {
 			row := project(o, taskLsFields)
+			// ★ GAP-20261126-04 接线：心跳读数早就有（heartbeat_at），缺的是**过期判定**。
+			//   这里只往行里塞一格派生值，✗ 不加新状态列、✗ 不动默认人面列（要看用 --json stall）。
+			row["stall"] = taskStallNoteISO(row["status"], cell(o["heartbeat_at"]), timeNowFn())
 			row["group"] = taskGroupOf(row["status"], row["attempt"], row["fail_reason"])
 			// ★ 归组（Mr2109 定 · 2026-11-22）：跑过且未成功 ⇒ 「🔁 失败 / 待续」，
 			// 只有从未跑过的才留「待跑」；病是暂停件 retry 回队后与首跑件同为 queued。
@@ -1816,7 +1822,8 @@ func cmdTaskNext(inv *invocation, stdout, stderr io.Writer) int {
 // 本命令的四条口径（逐条对设计稿）：
 //
 //	① 前态白名单 §2.2：queued / paused / waiting_retry → done；running ⇒ `in_flight`；
-//	   reviewing ⇒ `awaiting_review`；failed ⇒ `state_failed`（先 retry）；cancelled ⇒ `state_cancelled`；
+//	   failed ⇒ `state_failed`（先 retry）；cancelled ⇒ `state_cancelled`；
+//	   （2026-11-26 摘除自动复查：`reviewing`/`awaiting_review` 两条分支已随功能删除）
 //	   已是 done ⇒ 幂等（**同指纹 0 变** · 异指纹 2 = `evidence_conflict`）。
 //	② 三格证据 §2.4：cmd / rc / reading 逐格必填（**复用缺口销案那套** `gapTwoStateParse`，
 //	   不另造第二套解析）；rc 必须 = `--expect`（默认 0）⇒ 不符 `evidence_rc_mismatch`，**一字节不落账**。
@@ -2181,8 +2188,6 @@ func taskDonePreState(task map[string]any, ev taskDoneEvidence) (string, string)
 		return "done", ""
 	case "running":
 		return "", "in_flight"
-	case "reviewing":
-		return "", "awaiting_review"
 	case "failed":
 		return "", "state_failed"
 	case "cancelled":
@@ -2206,8 +2211,6 @@ func taskDoneRejectText(detail, id, status string) string {
 		return fmt.Sprintf("账里没有任务 %q（`zerg task ls` 看现存 id）", id)
 	case "in_flight":
 		return "任务**在飞**（status=running）—— 本版不给 done：等它自己跑完落 done；要中止走 `zerg task terminate`（另立账）"
-	case "awaiting_review":
-		return "任务**在复查中**（status=reviewing）—— 先让复查收口（批准 / 打回），不在这里抢跑"
 	case "state_failed":
 		return "任务已是 failed —— 先 `zerg task retry` 重跑；真做完了再 done（不许把 failed 直接涂成 done）"
 	case "state_cancelled":

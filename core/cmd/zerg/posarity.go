@@ -190,9 +190,6 @@ var posArityDecl = map[string]int{
 	"repo log":     1,
 	// —— worktree（只读面）——
 	// `ls` 不收位置参数；`diff` 只收一枚（会话 id 或树名）。
-	"worktree ls":    0,
-	"worktree diff":  1,
-	"worktree merge": 1,
 	// —— trace ——
 	"trace": 1,
 	// —— watch ——
@@ -215,6 +212,9 @@ var posArityDecl = map[string]int{
 //
 // 桶外的条目 = 存量欠账（本版没数清），必须写明为什么；棘轮只许把它挪进 decl。
 var posArityExempt = map[string]string{
+	// —— chat（2026-11-26）：轮次/接续/恢复三面是只读快照，位置参数原样转给内部查询（变长）
+	"chat events":   "只读快照：可选会话 id 作过滤，不给即全量（变长：按既有 arity:\"any\" 机制放行）",
+	"chat handoffs": "只读快照：接续文档清单，可选会话 id 过滤（变长：同上）",
 	// —— ai ——
 	"ai chat": "提示词按 `strings.Join(inv.args, \" \")` 拼接 —— 未加引号的多词提示是合法输入（变长：按既有 `arity:\"any\"` 机制放行）",
 	// —— archive ——

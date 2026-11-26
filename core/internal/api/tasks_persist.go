@@ -136,7 +136,18 @@ func normalizeTaskTime(t *Task, now time.Time) {
 //	   内存已改而盘上仍旧值（静默分叉，无从察觉）。
 //	② 落盘改为**原子替换** —— 原先 os.WriteFile 直写目标路径：崩溃/断电会留下半文件或 0 字节；
 //	   现改为「同目录临时件写全 → fsync 文件 → rename 覆盖 → fsync 目录」。
+//
+// saveTasksLocked — 按**当前包级路径**落盘（测试与 CLI 种子用；后台 goroutine 请用 saveTasksLockedAt）。
 func saveTasksLocked(queue TaskQueue, running map[string]*Task, history map[string]*Task, waiting ...map[string]*Task) error {
+	return saveTasksLockedAt(tasksWritePath(), queue, running, history, waiting...)
+}
+
+// saveTasksLockedAt — 按**调用者给定的 path** 落盘。
+// ★ 2026-11-26（25-06 根因修复）：调度器构造时快照 tasksWritePath() 到 s.persistPath，
+// 后台 goroutine 一律走本函数。原先所有人读包级 tasksFile ⇒ 测试夹具一改全局，
+// 别的用例遗留的 runTask/runChatTask 就会把真实任务写进夹具文件（实测 7.6KB 覆盖种子，
+// -shuffle 下三条 cancel 夹具必红）。
+func saveTasksLockedAt(path string, queue TaskQueue, running map[string]*Task, history map[string]*Task, waiting ...map[string]*Task) error {
 	// 完整版（2026-08-20）: history + queue + running 都存——重启不丢任何任务
 	data := persistedTasks{
 		SavedAt: time.Now(),
@@ -212,7 +223,10 @@ func saveTasksLocked(queue TaskQueue, running map[string]*Task, history map[stri
 		return fmt.Errorf("任务持久化序列化失败: %w", err)
 	}
 	// 写只写新路径（统一状态目录）——旧 /tmp 路径永不写（2026-09-18）
-	dst := tasksWritePath()
+	dst := path
+	if dst == "" {
+		dst = tasksWritePath() // 兜底：未指定仍按当前包级路径
+	}
 	dir := filepath.Dir(dst)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("任务持久化目录不可用（%s）: %w", dir, err)
@@ -320,6 +334,48 @@ func (s *MasterScheduler) parkUnrecovered(t *Task, from string) {
 	s.history[t.ID] = t
 }
 
+// dropReviewTasks —— 从盘上恢复的数据里摘掉自动复查任务的残留（type=review 或 id 前缀 review-task-）。
+// 返回被丢弃的 id（供日志；调用方不再落盘这些件）。
+func dropReviewTasks(data *persistedTasks) []string {
+	var ids []string
+	isReview := func(t *Task) bool {
+		if t == nil {
+			return false
+		}
+		return t.Type == "review" || strings.HasPrefix(t.ID, "review-task-")
+	}
+	for id, t := range data.History {
+		if isReview(t) {
+			ids = append(ids, id)
+			delete(data.History, id)
+		}
+	}
+	for id, t := range data.Running {
+		if isReview(t) {
+			ids = append(ids, id)
+			delete(data.Running, id)
+		}
+	}
+	for id, t := range data.Waiting {
+		if isReview(t) {
+			ids = append(ids, id)
+			delete(data.Waiting, id)
+		}
+	}
+	kept := data.Queue[:0]
+	for _, t := range data.Queue {
+		if isReview(t) {
+			if t != nil {
+				ids = append(ids, t.ID)
+			}
+			continue
+		}
+		kept = append(kept, t)
+	}
+	data.Queue = kept
+	return ids
+}
+
 // loadPersistedHistory 加载历史任务 + 恢复排队（启动时调）
 func (s *MasterScheduler) loadPersistedHistory() {
 	// 读路径：新（统一状态目录）优先；新缺失 + 旧 /tmp 在 ⇒ 读旧一次（2026-09-18 迁移兼容）
@@ -339,6 +395,12 @@ func (s *MasterScheduler) loadPersistedHistory() {
 		log.Printf("❌ 任务持久化文件损坏（%s · %d 字节）: %v —— 本次不恢复任何任务（件保留待查，未被覆盖）\n", readPath, len(buf), err)
 		return
 	}
+	// ★ 2026-11-26（Mr2109 拍板·摘除自动复查）：盘上残留的复查任务**直接丢弃**。
+	//   不归档、不转普通任务；只把 id 打进日志（可追溯，不留副本）。
+	if ids := dropReviewTasks(&data); len(ids) > 0 {
+		log.Printf("🧹 摘除自动复查：丢弃 %d 条历史复查任务 %v（按拍板直接丢弃，不留副本）\n", len(ids), ids)
+	}
+
 	// ★ 2026-11-18：读入即归一化步号（老件 steps 只有 kind/text、无 n ⇒ CLI 侧读成 n=0，
 	// 于是 `task step done --n 1` 报「步号 N=1 不存在」）。幂等，不动 done/evidence。
 	for _, t := range data.History {

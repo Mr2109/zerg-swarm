@@ -761,7 +761,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				}
 				return res
 			}
-			if need, why := NeedsForcedAnswer(result.Content); need {
+			// ★★ GAP-20261126-07：本闸**设计前提是"本轮零工具调用"**（见 final_answer_gate.go:132 注释），
+			//   但实现丢了这个前提 ⇒ 只读片"本轮只有工具调用、正文为空"也命中 `empty`
+			//   ⇒ 注入「不要再调工具」把正在干活的一轮按停（实测 2 次只读定位零写盘）。
+			//   这里把设计前提补回：**本轮有工具调用 ⇒ 不进闸**（判据在闸内一字不动）。
+			if need, why := NeedsForcedAnswer(result.Content); need && len(result.ToolCalls) == 0 {
 				// ★ GAP-20261105-01：**先看本程证据**。一次工具都没执行过 ⇒ 不许喊「不要再调工具」
 				//   （喊了模型手里零事实，只能交白卷再把白卷解释成「系统不让我干」）。
 				//   只改这一格：已有证据时下面的闸逐字照旧。

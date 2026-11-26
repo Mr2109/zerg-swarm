@@ -76,6 +76,9 @@ func TestWorktreeBuild_HasScopePaths(t *testing.T) {
 	t.Setenv("ZERG_REPO", repoDir)
 
 	s := NewMasterScheduler(passScript(t), 2)
+	// ★ 2026-11-26（25-06）：本用例会派生后台 runTask/复查链；返回前必须收尾，
+	// 否则 goroutine 在本用例 TempDir 被清掉后仍落盘 ⇒ `TempDir RemoveAll cleanup: unlinkat` 红。
+	t.Cleanup(func() { drainDispatchedWork(t, s) })
 	task := &Task{
 		ID:          "task-wt-scope-1",
 		Description: "do work",
@@ -104,6 +107,9 @@ func TestWorktreeBuild_ScopeNil(t *testing.T) {
 	t.Setenv("ZERG_REPO", repoDir)
 
 	s := NewMasterScheduler(passScript(t), 2)
+	// ★ 2026-11-26（25-06）：本用例会派生后台 runTask/复查链；返回前必须收尾，
+	// 否则 goroutine 在本用例 TempDir 被清掉后仍落盘 ⇒ `TempDir RemoveAll cleanup: unlinkat` 红。
+	t.Cleanup(func() { drainDispatchedWork(t, s) })
 	task := &Task{
 		ID:          "task-wt-scope-nil",
 		Description: "do work",
@@ -143,6 +149,9 @@ func TestWorktreeBuild_RequestsWorkdirIgnored(t *testing.T) {
 	initRepoWithCommit(t, requestedRepo)
 
 	s := NewMasterScheduler(passScript(t), 2)
+	// ★ 2026-11-26（25-06）：本用例会派生后台 runTask/复查链；返回前必须收尾，
+	// 否则 goroutine 在本用例 TempDir 被清掉后仍落盘 ⇒ `TempDir RemoveAll cleanup: unlinkat` 红。
+	t.Cleanup(func() { drainDispatchedWork(t, s) })
 	task := &Task{
 		ID:          "task-wt-wrong-wdir",
 		Description: "do work",
