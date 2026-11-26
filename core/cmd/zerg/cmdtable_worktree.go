@@ -4,6 +4,7 @@ package main
 //
 // 纪律同其他族：本文件只放**命令表条目**，实现逻辑在 family_worktree.go。
 // 两条都是只读（Tier ro）：✗ 不写、不删、不合并 — 只把「谁有树 / 改了哪些件」摊开给人看。
+//   唯独 `worktree merge` 例外：它真跑 git merge --no-ff 合流主干 ⇒ D3（GAP-20261126-10 已收）。
 func cmdtable_worktree() []*command {
 	return []*command{
 		{
@@ -33,11 +34,15 @@ func cmdtable_worktree() []*command {
 			usage:   "zerg worktree merge <会话|树名> [--dry-run] [--json <字段>]",
 			arity:   "exact(1)",
 			args:    []string{"会话 id（chat_…）或树名（chat-…）"},
-			// ★ 2026-11-26：**危险档登记另立缺口**（worktree merge 真跑 git merge，理应 D3）。
-			//   本轮只修命令面计数，不掺入危险面（登记链 = 开放清单 + Scope + help 索引 四处联动）。
-			//   缺口：worktree-merge-danger-tier。
+			// ★ GAP-20261126-10 已收：worktree merge 真跑 git merge --no-ff 合流主干（改主干历史、不可逆）
+			//   ⇒ 登记 D3 + 确认档闸（writeGuardYes，落 family_worktree.go:cmdWorktreeMerge）。
 			fields: worktreeDiffFields,
+			danger: &dangerSpec{dangerD3, "主干",
+				"把某条会话的工作树经 git merge --no-ff 合进主干（改主干历史、不可逆 · 不留回退件）",
+				"缺口 GAP-20261126-10 · 同族先例 agent deploy/restart（D3）", true, dangerScopeRepo},
+			opened: true,
 			run:    cmdWorktreeMerge,
 		},
 	}
 }
+

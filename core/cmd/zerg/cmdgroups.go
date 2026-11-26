@@ -212,7 +212,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "publish.run", Family: "publish", Title: "执行与启动", Tier: "D3", Member: []string{"publish run"}},
 	{ID: "publish.ver", Family: "publish", Title: "校验与体检", Tier: "ro", Member: []string{"publish verify"}},
 	{ID: "registry.mut", Family: "registry", Title: "变更与维护", Tier: "ro", Member: []string{"registry sync"}},
-	{ID: "worktree.ro", Family: "worktree", Title: "工作树（只读）", Tier: "ro", Member: []string{"worktree ls", "worktree diff", "worktree merge"}},
+	{ID: "worktree.ro", Family: "worktree", Title: "工作树", Tier: "D3", Member: []string{"worktree ls", "worktree diff", "worktree merge"}},
 	{ID: "repo.obs", Family: "repo", Title: "查看与列举", Tier: "ro", Member: []string{"repo status", "repo diff", "repo wip ls", "repo log"}},
 	{ID: "repo.other", Family: "repo", Title: "脏树 · 差异 · 提交", Tier: "D2", Member: []string{"repo uncommitted", "repo diffstat", "repo commit"}},
 	{ID: "repo.ver", Family: "repo", Title: "校验与体检", Tier: "ro", Member: []string{"repo doctor", "repo objects"}},

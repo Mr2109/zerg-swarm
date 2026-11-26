@@ -286,6 +286,10 @@ func cmdWorktreeMerge(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		return exitOK
 	}
+	// ★ GAP-20261126-10：D3 不可逆（改主干历史）⇒ 确认档闸 fail-closed（缺 --yes 拒执）
+	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		return rc
+	}
 	msg := fmt.Sprintf("merge(worktree): %s → %s（工作树合流 · 人签）", branch, base)
 	out, err := gitRunNoLock(repo, "merge", "--no-ff", "-m", msg, branch)
 	if err != nil {
