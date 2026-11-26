@@ -33,7 +33,12 @@ func TestMain(m *testing.M) {
 	if os.Getenv("ZERG_TEST_STATE_ISOLATED") == "1" {
 		os.Exit(m.Run())
 	}
-	if os.Getenv("ZERG_STATE_DIR") == "" {
+	// ★ 2026-11-26（实测事故）：**无条件隔离**。原条件是 `ZERG_STATE_DIR == ""` 才隔离，
+	//   而本机 shell / 工具链常带着 ZERG_STATE_DIR=~/.zerg/state 跑 go test
+	//   ⇒ 夹具会话（父会话/步会话/普通会话/别的任务）直接写进**真实会话库**
+	//   ⇒ UI 里 100 条有 83 条是 0 消息「待开工」垃圾（按秒成批、每秒 5 条 = 一次测试跑）。
+	//   这里改为：无论外部是否设了，都重执行自身并覆盖为临时目录。
+	{
 		d, err := os.MkdirTemp("", "zerg-chat-test-state-")
 		if err == nil {
 			// 兜底：带环境重执行自身，确保包初始化期就能看到隔离目录

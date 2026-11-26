@@ -4,7 +4,8 @@ package main
 //
 // 纪律同其他族：本文件只放**命令表条目**，实现逻辑在 family_worktree.go。
 // 两条都是只读（Tier ro）：✗ 不写、不删、不合并 — 只把「谁有树 / 改了哪些件」摊开给人看。
-//   唯独 `worktree merge` 例外：它真跑 git merge --no-ff 合流主干 ⇒ D3（GAP-20261126-10 已收）。
+//
+//	唯独 `worktree merge` 例外：它真跑 git merge --no-ff 合流主干 ⇒ D3（GAP-20261126-10 已收）。
 func cmdtable_worktree() []*command {
 	return []*command{
 		{
@@ -32,7 +33,7 @@ func cmdtable_worktree() []*command {
 			kind:    "WorktreeMerge",
 			summary: "**工作树合流**：把某条会话的工作树合进主干（--no-ff 留可回溯的合并提交）—— 前置：树干净且领先主干 > 0；冲突即停不自动解；`--dry-run` 只算不合",
 			usage:   "zerg worktree merge <会话|树名> [--dry-run] [--json <字段>]",
-			arity:   "exact(1)",
+			arity:   "any",
 			args:    []string{"会话 id（chat_…）或树名（chat-…）"},
 			// ★ GAP-20261126-10 已收：worktree merge 真跑 git merge --no-ff 合流主干（改主干历史、不可逆）
 			//   ⇒ 登记 D3 + 确认档闸（writeGuardYes，落 family_worktree.go:cmdWorktreeMerge）。
@@ -45,4 +46,3 @@ func cmdtable_worktree() []*command {
 		},
 	}
 }
-
