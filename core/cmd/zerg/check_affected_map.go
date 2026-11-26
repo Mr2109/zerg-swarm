@@ -2910,6 +2910,32 @@ func afmBuildMapErr(root string) (afmJV, error) {
 		}
 	}
 	undeclared := afmUndeclaredScripts(root, scanGlobs, declared)
+	// ★ GAP-20261126-03（零步脚本件的**正门声明**）：`scripts/gates/zero-step-scripts.json`
+	//   里登记了「路径 → 为什么不该挂门」的件 ⇒ emit 自动补一条 `steps: []` 的合法条目。
+	//   为什么必须走 emit：声明表是**现读生成的产物**，手改会被 ④′ 判「伪造 provenance」；
+	//   而零步件不被任何步引用 ⇒ 旧 emit 永不写它 ⇒ U1 棘轮只升不降、必然越顶。
+	//   防呆：没登记/理由为空的件**仍算未声明**（✗ 一句「人工工具」就把真该上门的脚本抹掉）。
+	if zs, okz := afmZeroStepRegistry(root); okz {
+		kept := undeclared[:0]
+		for _, u := range undeclared {
+			why := strings.TrimSpace(zs[u])
+			if why == "" {
+				kept = append(kept, u)
+				continue
+			}
+			entries = append(entries, afmObj(
+				afmKP{afmK("pattern"), afmStr(u)},
+				afmKP{afmK("kind"), afmStr("literal")},
+				afmKP{afmK("face"), afmStr("scripts-zero-step")},
+				afmKP{afmK("steps"), afmArr()},
+				afmKP{afmK("zero_step"), afmBool(true)},
+				afmKP{afmK("why_not_on_gate"), afmStr(why)},
+				afmKP{afmK("evidence"), afmStr("零步件：无门步引用 · 理由见零步登记表")},
+			))
+			declared[u] = true
+		}
+		undeclared = kept
+	}
 	sample := undeclared
 	if len(sample) > 20 {
 		sample = sample[:20]
@@ -4684,4 +4710,35 @@ func checkAffectedMapGateMain(stdout, stderr io.Writer, argv []string) int {
 	}
 	fmt.Fprint(stderr, afmUsageLine)
 	return 2
+}
+
+// afmZeroStepRegistry —— 现读 `scripts/gates/zero-step-scripts.json`（零步脚本件的正门登记）。
+//
+// 返回 path→理由。读不到 / 形状不对 ⇒ false（调用方**不改行为**：全部仍算未声明，fail-closed）。
+// 为什么单独一件：理由必须**人写、可审**，✗ 写死在代码里（否则等于“声明即合法”，门形同虚设）。
+func afmZeroStepRegistry(root string) (map[string]string, bool) {
+	p := filepath.Join(root, "scripts", "gates", "zero-step-scripts.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, false
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return nil, false
+	}
+	raw, ok := v["scripts"]
+	if !ok {
+		return nil, false
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]string, len(m))
+	for k, vv := range m {
+		if s, ok := vv.(string); ok {
+			out[k] = s
+		}
+	}
+	return out, true
 }
