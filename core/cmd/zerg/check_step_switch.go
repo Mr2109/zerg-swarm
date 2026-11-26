@@ -165,15 +165,49 @@ func sswReadExcluded(path string) ([]string, bool) {
 //	表件文本里没有 `FAST_STEPS` 数组 ⇒ 返回 nil（合成夹具逐字退回旧行为 · ✗ 不误伤）。
 //	双向都判：① 默认集阻断步不在「快档 ∪ 声明位」⇒ 静默排除；② 声明位写了不该写的
 //	（同时在快档里 ⇒ 冗余；不是默认集 tri 步 ⇒ 失指）⇒ 必有一处过时。
+//
+// sswFastExpanded —— 快档成员集合；组名（`scripts/gates/step-groups.tsv`）展开成其成员。
+//
+//	★ 2026-11-27（组步能力）：装置允许 `FAST_STEPS` 写组名 ⇒ 本判据必须同样展开，
+//	  否则「组成员」会被误判成「不在快档」= 丙面假红。root 为空 ⇒ 不读 tsv（自检合成夹具走旧路径）。
+func sswFastExpanded(tsvPath string, fast []string) map[string]bool {
+	set := map[string]bool{}
+	for _, f := range fast {
+		set[f] = true
+	}
+	if tsvPath == "" {
+		return set
+	}
+	b, err := os.ReadFile(tsvPath)
+	if err != nil {
+		return set
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.Split(line, "\t")
+		if len(parts) < 2 {
+			continue
+		}
+		if set[parts[0]] {
+			set[parts[1]] = true
+		}
+	}
+	return set
+}
+
 func sswTierDiff(text string, steps []sswStep, exclNames []string) []string {
+	return sswTierDiffAt("", text, steps, exclNames)
+}
+
+// sswTierDiffAt —— 同 sswTierDiff，但可按仓根展开「组步」（真跑用 · 自检仍走 sswTierDiff）。
+func sswTierDiffAt(tsvPath, text string, steps []sswStep, exclNames []string) []string {
 	fast := sswParseFastSteps(text)
 	if len(fast) == 0 {
 		return nil
 	}
-	fastSet := map[string]bool{}
-	for _, f := range fast {
-		fastSet[f] = true
-	}
+	fastSet := sswFastExpanded(tsvPath, fast)
 	exclSet := map[string]bool{}
 	for _, e := range exclNames {
 		exclSet[e] = true
@@ -546,7 +580,7 @@ func stepSwitchGateMain(stdout, stderr io.Writer, argv []string) int {
 	var tierBad []string
 	if len(fast) > 0 {
 		exclNames, _ = sswReadExcluded(sswPyJoin(filepath.Dir(fileVal), "fast-excluded.txt"))
-		tierBad = sswTierDiff(text, steps, exclNames)
+		tierBad = sswTierDiffAt(sswPyJoin(filepath.Dir(fileVal), "step-groups.tsv"), text, steps, exclNames)
 	}
 	if len(bad) > 0 || len(tierBad) > 0 {
 		fmt.Fprintf(stdout, "✗ 步名↔档位↔严格旗标：违例 %d 条（扫到 add_step %d 条 · 默认集 tri %d · tri-report %d）\n", len(bad)+len(tierBad), nall, tri, rep)
