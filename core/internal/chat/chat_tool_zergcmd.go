@@ -287,6 +287,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"gateway", 2},
 	{"help", 2},
 	{"ledger", 2},
+	{"search", 2}, // 2026-11-26 新族：全设备搜索 files / content
 	{"wall", 2},
 	{"ai", 1},
 	{"apply", 1},

@@ -140,7 +140,7 @@ func ToolFormatForMachine(machine string) string {
 // 只改 chat_handlers.go 里的提示文本而不升本常量 ⇒ 老会话继续复用已冻结的旧提示 ——「改了等于没改」。
 // 改提示正文（尤其 chatWorkflowConstitution）必须同时改这里。
 // 2026-11-26：基础正文补「精读纪律」三条（先精取 / 计数只用精取面 / 截断摘要可判规模）。
-const PromptRev = "rev-20261126-precise-read"
+const PromptRev = "rev-20261126-search-gateway" // 2026-11-26：再补「全设备搜索正门」一条
 
 // chatPromptVersion — 系统提示**装配**版本（不是正文）：
 // 记忆块围栏/系统注、分段拼装顺序这类改动不落在正文常量上，却同样改变模型看到的东西。

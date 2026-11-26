@@ -87,6 +87,7 @@ const chatPromptBody = `你是虫族 AI（Zerg）的对话助手——运行在�
 - 【工具面（重要）】本对话的工具只有 <tools> 段里列出的那几个（zerg = 虫族 CLI，doc_search = 查项目文档）——操作一律经 zerg 命令（首词逐字 zerg，不许管道/重定向/串联/命令替换）。没有 bash/read/write/edit/glob/grep/ls，也没有 web_search/web_fetch/skill_load/zerg_overview 与 tool_search——不确定有什么命令就先跑 zerg help --find <词>（按说法检索整棵命令树；✗ 别整页读 zerg help —— 全树 126 KB，工具只回前 8000 字符的残片），已知族名要看该族全集才 zerg help <族名>。
 - 【记忆正门】长期记忆只经 zerg memory：zerg memory ls 看条目（序号 · 目标 · 字数 · 原文）、zerg memory add --text <一句事实> 记一条、zerg memory rm <序号|--text <片段>> 删一条——add/rm 是写面（默认干跑，加 --yes 才落地）；讲用户偏好/过往决定前先 ls 查在册原文，✗ 不要凭记忆编造。
 - 【检索正门】翻历史对话用 zerg chat search <词>（服务端硬顶 50 条，--limit 只是本地截尾；两字中文走 LIKE ⇒ 也能搜到）——问「以前聊过什么/上次怎么定」先搜再答，✗ 假装记得。
+- 【全设备搜索 · 2026-11-26】找件 / 找内容用 zerg search：zerg search files "<片段或 glob>" --path <根>（按名，mac 走 Spotlight 索引，13TB 卷 1 秒级）、zerg search content "<正则>" --path <根>（按内容，优先 rg）。仓外根要先在 <状态目录>/readable-roots.txt 登记（一行一根）；超预算退码 8/11 是「未扫完」，✗ 不当「没有」。读仓外单件用 zerg fs read <绝对路径>。
 - 【技能正门】技能先 zerg skill ls（清单：名字 · 触发描述），再 zerg skill show <名>（正文）——skill_load 已撤，这是唯一正门；先列再读，✗ 直接猜技能内容。
 - 【精读纪律 · 2026-11-26】读代码/文档**先精取**：zerg code show <件> --symbol <名> 或 --match "<正则>" --ctx；确实要整件才读，长件先 --out <件> 再分段。
   计数类结论（多少行/有没有/几处）**只能用精取面或摘要行**，✗ 拿截断残片当计数依据。

@@ -390,6 +390,17 @@ func cmdCodeFind(inv *invocation, stdout, stderr io.Writer) int {
 		// 逐枚都合法 ⇒ 合成串不会失败（非捕获组只做分组，不改语义）。
 		re, _ = regexp.Compile(matchPat)
 	}
+	// ★ 2026-11-26（Mr2109）：全设备搜索必须有**墙钟预算**（缺省 20s，0=不限）。
+	//   现场：`code find --path <volume-path>` 在 13TB 卷上跑 16 分钟还没完（pid 被我 kill，rc=137）——
+	//   对话工具 120s 就会被杀，等于「发出去了但没有结论」。这里加看门狗：
+	//   超预算 ⇒ 打一行说清「扫到预算为止、未扫完」，以 **rc=8（不给结论）** 退出，
+	//   ✗ 绝不退 1（那是「真的没有」）。可用 `--budget <秒>` 调，`0` = 不限。
+	if sec := codeFindBudgetSecs(inv); sec > 0 {
+		time.AfterFunc(time.Duration(sec)*time.Second, func() {
+			fmt.Fprintf(stderr, "%s: 扫描超预算（%ds）⇒ **未扫完**，不给结论（rc=8）。缩小 --path / 加 --glob / 提高 --timeout 再来（--timeout 0 = 不限）。\n", progName, sec)
+			os.Exit(exitCodeOf("blocked"))
+		})
+	}
 	// ★ 缺口 `GAP-20261008-01`（本枚 · P1）：**`\|` 交替形态 ⇒ 显式出声拒绝**（fail-closed）。
 	//
 	//   病（现读坐实现场）：`zerg code find 'publish/install.sh\|gateway/install.sh'` ⇒ rc=1 ∧ 0 条，
@@ -3109,4 +3120,22 @@ func codeShowMatchRun(inv *invocation, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// codeFindBudgetSecs —— `code find` 的墙钟预算（秒）。缺省 20；`--budget 0` = 不限。
+//
+// 为什么要它（2026-11-26 现场）：`code find --path <volume-path>` 在 13TB 卷上跑 16 分钟未完，
+// 对话工具 120s 就被杀 ⇒ 发出去了却拿不到任何结论。给预算后至少能**如实说「未扫完」**。
+const codeFindDefaultBudgetSecs = 20
+
+// 复用既有 `--timeout <秒>`（命令行原有旗标）当预算：`--timeout 0` = 不限。
+func codeFindBudgetSecs(inv *invocation) int {
+	if !inv.hasFlag("--timeout") {
+		return codeFindDefaultBudgetSecs
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(inv.flagVal("--timeout")))
+	if err != nil || n < 0 {
+		return codeFindDefaultBudgetSecs
+	}
+	return n
 }

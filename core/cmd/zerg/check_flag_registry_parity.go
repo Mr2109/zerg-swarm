@@ -791,12 +791,24 @@ func frpParseFaces(root string) ([]string, map[string]bool, []frpRow, map[string
 	//   `--count`/`--files-only`/`--ignore-case`（main.go:1607/1612/1633/1794 实读）——
 	//   这些旗标派发层**真收**（实跑 rc=0），门却说没上户口 ⇒ 面⑧ 会假红。按 case 行补全。
 	//   ★ 口径不变：仍只认 `case` 子句里的 `a == "…"` 全等比较（✗ 不扫 if / ✗ 前缀匹配）。
-	for _, line := range strings.Split(seg, "\n") {
-		t := strings.TrimLeft(line, " 	")
+	// ★ 2026-11-26（GAP-20261126-12 收窄口子之一）：`case` 子句折行的情形。
+	//   实测 `case isRepoLogArgv(inv.orig) && (a == "--since" || a == "--until" || …` 第二行
+	//   不以 `case ` 开头 ⇒ 续行里的字面全被漏掉（`--merges` / `--first-parent` 因此假红）。
+	//   口径不变：仍只认 `a == "--flag"` 全等比较，仅把「同一 case 子句（到 `:` 为止）」视为一行。
+	lines := strings.Split(seg, "\n")
+	for i := 0; i < len(lines); i++ {
+		t := strings.TrimLeft(lines[i], " 	")
 		if !strings.HasPrefix(t, "case ") {
 			continue
 		}
-		for _, m := range frpEqLitRE.FindAllStringSubmatch(t, -1) {
+		clause := t
+		for j := i; j < len(lines) && !strings.HasSuffix(strings.TrimSpace(lines[j]), ":"); j++ {
+			if j > i {
+				clause += " " + strings.TrimLeft(lines[j], " 	")
+			}
+			i = j
+		}
+		for _, m := range frpEqLitRE.FindAllStringSubmatch(clause, -1) {
 			D[m[1]] = true
 		}
 	}

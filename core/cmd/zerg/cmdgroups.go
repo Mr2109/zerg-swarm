@@ -55,9 +55,9 @@ const (
 
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
-	cmdGroupsFrozenFamilies = 72
-	cmdGroupsFrozenGroups   = 184
-	cmdGroupsFrozenCommands = 418 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenFamilies = 73  // 2026-11-26 search 族入树
+	cmdGroupsFrozenGroups   = 185 // 2026-11-26 search.all 入组表
+	cmdGroupsFrozenCommands = 420 // 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -151,6 +151,8 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "fleet.other", Family: "fleet", Title: "拓扑与投影", Tier: "D2", Member: []string{"fleet render", "fleet topology"}},
 	{ID: "fs.other", Family: "fs", Title: "读写与未纳管件", Tier: "D2", Member: []string{"fs unprotected", "fs read", "fs write"}},
 	{ID: "fs.ver", Family: "fs", Title: "校验与体检", Tier: "ro", Member: []string{"fs receipt", "fs inspect"}},
+	// —— search（2026-11-26 新族 · 全设备搜索）——
+	{ID: "search.all", Family: "search", Title: "全设备搜索（按名 / 按内容）", Tier: "ro", Member: []string{"search files", "search content"}},
 	{ID: "fs.run", Family: "fs", Title: "执行与启动", Tier: "D3", Member: []string{"fs run"}},
 	{ID: "fs.xfer", Family: "fs", Title: "跨机回传（分块 · 续传 · 白名单）", Tier: "D2", Member: []string{"fs push", "fs pull", "fs xfer gc"}},
 	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints", "gap view", "gap open-tasks"}},

@@ -280,7 +280,40 @@ func fsAllowedExtraRoots() []fsExtraRootEntry {
 			out = append(out, fsExtraRootEntry{Env: name, Value: p})
 		}
 	}
+	// ★ 2026-11-26（Mr2109）：追加根再加一个**文件面** —— <state>/readable-roots.txt（一行一根）。
+	//   为什么：对话里要读仓外源码（如 Hermes），但服务是 launchd 起的，改 env 要动 plist 且重启才生效；
+	//   文件面可以热改（下一发就生效），也便于人面审计「到底放开了哪些根」。
+	//   口径不变：只加不减 · 系统目录闭集仍然先判（放进 /etc 也白设）。
+	// 文件面：<state>/readable-roots.txt（一行一根 · # 注释 · 空行跳过）
+	if p := fsReadableRootsFilePath(); p != "" {
+		if b, err := os.ReadFile(p); err == nil {
+			for _, line := range strings.Split(string(b), "\n") {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.HasPrefix(line, "#") {
+					continue
+				}
+				out = append(out, fsExtraRootEntry{Env: fsReadableRootsFile, Value: line})
+			}
+		}
+	}
 	return out
+}
+
+// fsReadableRootsFile —— 可读根文件（与 env 并列的第二个来源）。
+const fsReadableRootsFile = "readable-roots.txt"
+
+// fsReadableRootsFilePath —— <state>/readable-roots.txt（状态目录解析不到 ⇒ 空）。
+// 状态目录口径与全仓一致：ZERG_STATE_DIR 优先，否则 ~/.zerg/state。
+func fsReadableRootsFilePath() string {
+	d := strings.TrimSpace(os.Getenv("ZERG_STATE_DIR"))
+	if d == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		d = filepath.Join(home, ".zerg", "state")
+	}
+	return filepath.Join(d, fsReadableRootsFile)
 }
 
 // fsAllowedSystemDirs —— 系统目录闭集（绝对前缀 · 未解析与解析后两种形态都比）。

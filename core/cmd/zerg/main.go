@@ -1079,6 +1079,7 @@ func init() {
 	commands = append(commands, cmdtable_fleet()...)
 	commands = append(commands, cmdtable_mcp()...)
 	commands = append(commands, cmdtable_fs()...)
+	commands = append(commands, cmdtable_search()...)
 	commands = append(commands, cmdtable_atlas()...)
 	commands = append(commands, cmdtable_ledger()...)
 	commands = append(commands, cmdtable_skill()...)
@@ -2394,6 +2395,8 @@ func valueFlagName(a string) string {
 		//   ⇒ 同一旗标两形态冲突；`--count` 让给布尔那枚，取值这枚改名后语义也更准）
 		"--repeat", "--test-timeout",
 		"--port",
+		// 2026-11-26：`search` 族的三枚取值旗标（照 Hermes search_files 的三态/排序面）。
+		"--order", "--ctx",
 		// 2026-11-24：`fs push/pull` 的令牌文件（旧口径要 ZERG_TOKEN 环境变量；给一条文件面更好用）
 		"--token-file",
 		// GAP-20261102-07：`task ls` 的等值过滤（可重复，AND）与分页。
