@@ -31,7 +31,7 @@ func cmdtable_worktree() []*command {
 			kind:    "WorktreeMerge",
 			summary: "**工作树合流**：把某条会话的工作树合进主干（--no-ff 留可回溯的合并提交）—— 前置：树干净且领先主干 > 0；冲突即停不自动解；`--dry-run` 只算不合",
 			usage:   "zerg worktree merge <会话|树名> [--dry-run] [--json <字段>]",
-			arity:   "exact1",
+			arity:   "exact(1)",
 			args:    []string{"会话 id（chat_…）或树名（chat-…）"},
 			// ★ 2026-11-26：**危险档登记另立缺口**（worktree merge 真跑 git merge，理应 D3）。
 			//   本轮只修命令面计数，不掺入危险面（登记链 = 开放清单 + Scope + help 索引 四处联动）。

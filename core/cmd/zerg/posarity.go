@@ -188,6 +188,8 @@ var posArityDecl = map[string]int{
 	// —— repo ——
 	"repo objects": 1,
 	"repo log":     1,
+	// worktree merge 是 exact(1)：位置参数 = 会话 id 或树名（2026-11-26 与 arity 同步登记）
+	"worktree merge": 1,
 	// —— worktree（只读面）——
 	// `ls` 不收位置参数；`diff` 只收一枚（会话 id 或树名）。
 	// —— trace ——
@@ -215,6 +217,7 @@ var posArityExempt = map[string]string{
 	// —— chat（2026-11-26）：轮次/接续/恢复三面是只读快照，位置参数原样转给内部查询（变长）
 	"chat events":   "只读快照：可选会话 id 作过滤，不给即全量（变长：按既有 arity:\"any\" 机制放行）",
 	"chat handoffs": "只读快照：接续文档清单，可选会话 id 过滤（变长：同上）",
+	"worktree diff": "只读面：位置参数是会话 id 或树名，arity 声明为 any（命令树那一格就是 any）⇒ 按既有 any 机制放行",
 	// —— ai ——
 	"ai chat": "提示词按 `strings.Join(inv.args, \" \")` 拼接 —— 未加引号的多词提示是合法输入（变长：按既有 `arity:\"any\"` 机制放行）",
 	// —— archive ——

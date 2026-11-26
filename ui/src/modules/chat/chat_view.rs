@@ -1911,10 +1911,26 @@ impl ChatView {
                     // ★ 2026-11-24（Mr2109 定）：**派出去没开工**要能被看见 ——
                     //   子对话刚建出来是 0 条消息，界面上原本和"跑完了"长得一样（静默状态）。
                     //   只在子对话且 0 条消息时打标记；跑起来（有消息）就自动消失。
+                    // ★ 2026-11-26（Mr2109 拍板 C 档 · 空转治本）：
+                    //   0 消息 + 距上次活动 > 10 分钟 ⇒ 「未开工 · 可清理」，否则仍是「待开工 · 」。
+                    //   字段全部来自后端会话元数据（chat_session.go:33 last_activity_at · :34 message_count），
+                    //   前端只做展示判定，不写状态（清理动作落后端）。
                     let pending_mark = if kind != "main"
                         && s.get("message_count").and_then(|v| v.as_i64()).unwrap_or(0) == 0
                     {
-                        "待开工 · "
+                        let last = s
+                            .get("last_activity_at")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs_f64())
+                            .unwrap_or(0.0);
+                        if last > 0.0 && now - last > 600.0 {
+                            "未开工 · 可清理 · "
+                        } else {
+                            "待开工 · "
+                        }
                     } else {
                         ""
                     };
