@@ -679,7 +679,10 @@ type chatTurn struct {
 	ReasonTokens   string
 	Interrupted    bool
 	Err            string
-	Ended          bool
+	// ExitKind —— 服务端给的结局档（GAP-20261123-04 片2）。只用来判「压缩耗尽 ⇒ 续跑一次」，
+	// ✗ 不进既有 JSON 字段、✗ 不改任何退码。
+	ExitKind string
+	Ended    bool
 	// FinalContent —— `done.content`（★ GAP-20261017-17：服务端落库的**同一份**正文，reasoning 已剥离）；
 	// 空 = 旧主控 / `interrupted` 档没给该字段 ⇒ 回落逐帧 `delta` 拼串（向后兼容）。
 	FinalContent string
@@ -1311,6 +1314,8 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 			fmt.Fprint(stdout, verdictBanner(dl))
 		}
 		turn.DeliveryVerdict = strings.TrimSpace(cell(o["delivery_verdict"]))
+		// ★ GAP-20261123-04 片2：服务端把结局档一并给出（旧主控不给 ⇒ 空串，等价于「不续跑」）。
+		turn.ExitKind = strings.TrimSpace(cell(o["exit_kind"]))
 		// 【耗时】本趟多少秒、跑了几轮 —— 用来判断墙钟是否吃紧（父代 2026-11-14 补，原片 R1 超时未收尾）。
 		// ★ 走 stderr：stdout 被多处用例钉死（流式须与 delta 逐字相同、正文不许被动）——
 		//   元信息一律不进 stdout。
@@ -3753,6 +3758,21 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 	turn, rc := chatPostTurn(inv, newClient(), sid, string(bb), streaming, false, stdout, stderr)
 	if turn == nil {
 		return rc // 打不到 / 租约冲突 / 服务端判失败 —— 码由 `chatPostTurn` 给（模型失败 = 1）
+	}
+	// ★ GAP-20261123-04 片2：压缩耗尽 ⇒ **自动续跑一次**（Mr2109 2026-11-26 令「按你的顺序继续」）。
+	//   只在服务端明说 compression_exhausted 时做；只做一次（不递归）——续跑再耗尽就如实报未交付，
+	//   ✗ 不许拿「我已经尽力」当结论。续跑题面只要求用已有证据收口，不再去读新大件。
+	if turn.ExitKind == "compression_exhausted" {
+		fmt.Fprintf(stderr, "%s: 本轮撞压缩终态（compression_exhausted）⇒ 自动续跑一次（服务端已落检查点）\n", progName)
+		cont, _ := json.Marshal(map[string]any{
+			"content": "上一轮因上下文压缩耗尽中断。请用**【已经取到】**的证据直接给结论；不要再读新的大文件、不要重新取证。若证据不足，就如实说缺什么。",
+		})
+		if t2, rc2 := chatPostTurn(inv, newClient(), sid, string(cont), streaming, false, stdout, stderr); t2 != nil {
+			turn, rc = t2, rc2
+			if turn.ExitKind == "compression_exhausted" {
+				fmt.Fprintf(stderr, "%s: 续跑后仍撞压缩终态 ⇒ 如实报未交付（检查点已留在 chat-checkpoints），不再续跑\n", progName)
+			}
+		}
 	}
 	chatLastWrite(sid, stderr)
 	// ★ T61：与 `chat send` 同一处旁路采集（`chat ask` 也是「发一轮」的主写面）。

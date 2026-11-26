@@ -59,8 +59,9 @@ func TestTruncateUTF8Boundary(t *testing.T) {
 			if c.limit-len(pre) > 3 {
 				t.Errorf("前缀 %d 字节，比 limit %d 少了 %d 字节（退过头）", len(pre), c.limit, c.limit-len(pre))
 			}
-			if !strings.HasSuffix(got, strconv.Itoa(len(c.src))+" bytes total)") {
-				t.Errorf("提示尾应为字节口径 %d bytes total：%q", len(c.src), got)
+			// 2026-11-26：摘要行改为「N bytes total · M lines · sha256=…」⇒ 不再以 `bytes total)` 收尾。
+			if !strings.Contains(got, strconv.Itoa(len(c.src))+" bytes total · ") {
+				t.Errorf("摘要应为字节口径 %d bytes total · 行数 · sha：%q", len(c.src), got)
 			}
 			if !strings.HasPrefix(c.src, pre) {
 				t.Errorf("前缀不是源串的真前缀：%q", pre)
@@ -100,7 +101,8 @@ func TestTruncateASCIIUnchanged(t *testing.T) {
 	if want := s[:100]; truncPrefixOf(t, got) != want {
 		t.Errorf("ASCII 前缀应与旧实现逐字同：got %q want %q", truncPrefixOf(t, got), want)
 	}
-	if !strings.HasSuffix(got, "\n...(output truncated — 300 bytes total)") {
-		t.Errorf("ASCII 提示尾不对：%q", got)
+	// 2026-11-26：截断尾段改为「一行计数 + 尾 N 行原文」⇒ 不再以单行结尾，只钉计数前缀。
+	if !strings.Contains(got, "\n...(output truncated — 300 bytes total · ") {
+		t.Errorf("ASCII 截断摘要不对：%q", got)
 	}
 }

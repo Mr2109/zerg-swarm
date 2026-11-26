@@ -347,6 +347,10 @@
     {
       "file": "pending_decisions.jsonl",
       "reason": "append-only JSONL 待签账台账（每行一条 PendingDecision）。追加式本身即跨版本：旧行新版照读；无对象信封、不该整体重写 ⇒ 版本化不适用。"
+    },
+    {
+      "file": "chat-aliases.json",
+      "reason": "对话别名表（JSON 映射）。2026-11-26 起 chat_checkpoint.go 只借用它的**父目录**作旁路落点（<state>/chat-checkpoints/），不读、不解析、不改它的内容 ⇒ 与它的 schema 无耦合。"
     }
   ]
 }

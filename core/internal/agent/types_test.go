@@ -307,11 +307,12 @@ func TestTruncate_Short(t *testing.T) {
 func TestTruncate_Long(t *testing.T) {
 	long := strings.Repeat("a", 300)
 	got := truncate(long, 100)
-	if !strings.Contains(got, "...(output truncated — 300 bytes total)") {
+	if !strings.Contains(got, "...(output truncated — 300 bytes total · ") { // 2026-11-26 起带行数/sha 摘要
 		t.Errorf("expected truncation suffix, got %q", got)
 	}
-	// truncated output = prefix + suffix (suffix itself ~38 chars) — relaxed to limit+60
-	if len(got) > 100+60 {
+	// 2026-11-26：摘要行带「字节 · 行数 · sha256」⇒ 单行摘要本身约 80 字符 ——
+	//   预算写成 limit + 120（前缀仍严格 ≤ limit，由上面的前缀断言钉住）。
+	if len(got) > 100+120 {
 		t.Errorf("truncated output too long: %d chars", len(got))
 	}
 }

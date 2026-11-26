@@ -50,9 +50,11 @@ type ExecContext struct {
 // NewExecContext — 创建执行上下文
 func NewExecContext(workDir string) *ExecContext {
 	ec := &ExecContext{
-		WorkDir:   workDir,
-		Timeout:   120 * time.Second, // v2.5：30s→120s（评测/长命令——Codex bash 对齐）
-		OutputMax: 16000,             // v2.5：2000→16000（读长文件——Codex 对齐——模型需完整代码）
+		WorkDir: workDir,
+		Timeout: 120 * time.Second, // v2.5：30s→120s（评测/长命令——Codex bash 对齐）
+		// ★ 2026-11-26（Mr2109 定）：不再写死 16000 —— 改为**最大上下文的 15%**
+		//   （见 tool_output_budget.go：floor 16000 · ceiling 150000 · 可 env 覆盖）。
+		OutputMax: toolOutputMaxDefault(),
 	}
 	// S11d: 任务目录白名单统一注入（ZERG_TASK_DIR——所有 CA 通用）
 	// 场景: ①结晶任务报告写入 ②复查任务读被复查任务的报告——都需要跨 workdir 访问任务目录
@@ -1568,7 +1570,12 @@ var agentReadOnlyZergVerbs = [][]string{
 	{"web", "search"}, {"web", "fetch"}, {"web", "engines"},
 	{"code", "show"}, {"code", "find"},
 	{"task", "show"}, {"task", "ls"},
-	{"gap", "ls"},
+	{"gap", "ls"}, {"gap", "show"},
+	// ★ 2026-11-26（缺口 23-02 实证）：只读会话里连**判据本身**都跑不了 ——
+	//   实测 A2 路要 `zerg gate check check-flag-registry-parity` 被拒（允许面不含 gate check），
+	//   取证路当场断在守卫上。以下四条都是纯读、零写盘、零起进程。
+	{"gate", "check"},
+	{"chat", "turns"}, {"chat", "resumes"}, {"chat", "events"}, {"chat", "handoffs"},
 	{"chat", "ls"}, {"chat", "show"}, {"chat", "export"},
 	{"status"}, {"version"}, {"help"},
 }

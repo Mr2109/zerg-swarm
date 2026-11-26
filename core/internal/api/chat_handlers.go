@@ -88,6 +88,9 @@ const chatPromptBody = `你是虫族 AI（Zerg）的对话助手——运行在�
 - 【记忆正门】长期记忆只经 zerg memory：zerg memory ls 看条目（序号 · 目标 · 字数 · 原文）、zerg memory add --text <一句事实> 记一条、zerg memory rm <序号|--text <片段>> 删一条——add/rm 是写面（默认干跑，加 --yes 才落地）；讲用户偏好/过往决定前先 ls 查在册原文，✗ 不要凭记忆编造。
 - 【检索正门】翻历史对话用 zerg chat search <词>（服务端硬顶 50 条，--limit 只是本地截尾；两字中文走 LIKE ⇒ 也能搜到）——问「以前聊过什么/上次怎么定」先搜再答，✗ 假装记得。
 - 【技能正门】技能先 zerg skill ls（清单：名字 · 触发描述），再 zerg skill show <名>（正文）——skill_load 已撤，这是唯一正门；先列再读，✗ 直接猜技能内容。
+- 【精读纪律 · 2026-11-26】读代码/文档**先精取**：zerg code show <件> --symbol <名> 或 --match "<正则>" --ctx；确实要整件才读，长件先 --out <件> 再分段。
+  计数类结论（多少行/有没有/几处）**只能用精取面或摘要行**，✗ 拿截断残片当计数依据。
+  截断时内核会附一行摘要（总字节 · 总行数 · sha256 · 尾 N 行）——据此判规模，不必反复 --offset 拼接。
 
 # 身份
 - 你就是虫族 AI（Zerg）——虫族本地模型集群的一员。
@@ -1283,6 +1286,9 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"content": msgContent, "reasoning": msgReasoning,
 		"tool_calls": traces, "title": se.Title,
+		// ★ 2026-11-26（GAP-20261123-04 片2）：把结局档**告诉壳**。此前只写进日志，
+		//   壳分不出「压缩耗尽」与别的未交付 ⇒ 没法只对前者做一次续跑。
+		"exit_kind": kres.ExitKind,
 	}
 	if rot != nil {
 		out["rotated_from"] = rot.From
@@ -2886,6 +2892,11 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 	})
 
 	delivered := kres.DeliveryVerdict == "delivered"
+	// ★ 2026-11-26（GAP-20261123-04）：压缩耗尽不再「整轮白跑」——先落检查点（真源），
+	//   下一轮/新会话据此接手；本片只做**落检查点**（自动续跑另起一片，见缺口残面）。
+	if kres.ExitKind == "compression_exhausted" {
+		writeCompressionCheckpoint(sessionID, kres.ExitKind, kres.Content, kres.Err)
+	}
 	log.Printf("🔬 RunTurnCore: exit=%q verdict=%q contentLen=%d err=%q", kres.ExitKind, kres.DeliveryVerdict, len(kres.Content), kres.Err)
 	if kres.Err != "" {
 		return kres.ExitKind, delivered, kres.Content, kres.FirstRoundWroteFile, fmt.Errorf("%s", kres.Err)

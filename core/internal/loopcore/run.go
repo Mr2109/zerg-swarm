@@ -5,6 +5,8 @@ package loopcore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -863,7 +865,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			// 重复调用提示（2026-09-17 实测：模型反复读同一文件/同一段代码 ⇒ 轮数被「找东西」吃光）
 			// 只做提示、不改结果内容；第 2 次起提示，避免噪声。
 			if n := seenCalls[callKey]; n > 1 && execErr == nil {
-				content = fmt.Sprintf("【提示】本轮第 %d 次完全相同的调用（前次已执行，结果同上）：请换一种做法（换命令/换参数/换文件）再试。这不表示收工——该落的件、该跑的验证仍须完成，不要就此交结论。\n%s", n, content)
+				// ★ 2026-11-26（Mr2109 采纳报告建议3 · 降级为不阻断）：旧文案只喊「换一种做法」，
+				//   把一次正当的复现（再跑一遍同一判据确认）也说成错。改为**带上结果指纹**：
+				//   模型可直接采信/直接判定「结果没变」，不必再换路子重跑。
+				sum := sha256.Sum256([]byte(content))
+				content = fmt.Sprintf("【提示】本轮第 %d 次完全相同的调用 · 结果指纹 sha256=%s（与前次一致即同一读数）。\n  只是复核 ⇒ 直接采信这个读数，✗ 别为「换做法」再跑一遍；要新证据就换命令/参数/文件。这不表示收工——该落的件、该跑的验证仍须完成。\n%s",
+					n, hex.EncodeToString(sum[:])[:16], content)
 			}
 			if d.Hooks.RecordOutcome != nil && tc.Name != "tool_search" {
 				if execErr != nil {

@@ -221,7 +221,10 @@ func truncate(s string, limit int) string {
 	for cut > 0 && s[cut]&0xC0 == 0x80 { // 0x80==续字节 ⇒ 正落在字符中间，退到起始
 		cut--
 	}
-	return s[:cut] + fmt.Sprintf("\n...(output truncated — %d bytes total)", len(s))
+	// ★ 2026-11-26（Mr2109 采纳「截断必带摘要」）：残片不能用来答「有没有/多少」——
+	//   截断处补一段**结构化摘要**（总行数 / 总字节 / sha256 前缀 / 尾 20 行），
+	//   模型据此即可判定规模与尾段，不必再反复 `--offset` 拼接。
+	return s[:cut] + truncationSummary(s)
 }
 
 // containsTool 已废弃（2026-08-13——已用导出版 ContainsTools——见 chat.go）

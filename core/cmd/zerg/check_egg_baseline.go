@@ -148,7 +148,10 @@ func checkEggBaselineGateMain(stdout, stderr io.Writer, argv []string) int {
 			bad++
 		}
 	}
-	fmt.Fprintf(stdout, "── L2（引擎可执行 / DT_NEEDED）× L3（真推理）× ── 需宿主与 GPU ⇒ **SKIP**（✗ 不当 PASS）\n")
+	// ★ 2026-11-26（GAP-20261122-02 收窄）：原先这一行无条件写「L2×L3 SKIP」，但 L2 的**结构面**
+	//   （engine/<平台键>/ 有可执行件 + loader 在）早已逐枚判过（见上表 `引擎` 列）——
+	//   那行字与实际读数不符，会让人以为引擎根本没判。改为如实分档。
+	fmt.Fprintf(stdout, "── L2 结构面（引擎件 + loader）已在 `引擎` 列逐枚判 · 未判：DT_NEEDED 命中（需 ELF 解析）× L3 真推理（需宿主+GPU）──\n")
 	if bad > 0 {
 		fmt.Fprintf(stdout, "⇒ rc=1：%d/%d 枚底线 L1 不过\n", bad, len(eggs))
 		return 1

@@ -40,7 +40,9 @@ func TestDedupeHintAllowsContinuing(t *testing.T) {
 	if hit == "" {
 		t.Fatalf("第 2 次相同调用必须出现重复提示，实测未出现（traces=%d）", len(res.Traces))
 	}
-	for _, want := range []string{"请换一种做法", "这不表示收工", "该落的件、该跑的验证仍须完成"} {
+	// 2026-11-26：文案改为「带结果指纹 + 复核可直接采信」（不再只说「请换一种做法」）——
+	// 判据随之换成新口径的三要素：指纹、复核可采信、不表示收工。
+	for _, want := range []string{"结果指纹 sha256=", "直接采信这个读数", "这不表示收工", "该落的件、该跑的验证仍须完成"} {
 		if !strings.Contains(hit, want) {
 			t.Errorf("提示缺正向要素 %q，实得：%s", want, hit)
 		}

@@ -24,6 +24,11 @@ func TestZergCommandReadOnlyGate(t *testing.T) {
 		"zerg help chat",
 		"zerg --json id status",      // 全局旗标在前
 		"zerg web search x --page 2", // 旗标带值
+		// ★ 2026-11-26（缺口 23-02 实证）：判据面本身是纯读 —— 取证路要能在只读会话里跑门。
+		"zerg gate check check-flag-registry-parity",
+		"zerg gap show GAP-20261126-09",
+		"zerg chat turns",
+		"zerg chat resumes",
 	}
 	for _, c := range allow {
 		if !zergCommandIsReadOnly(c) {
@@ -41,6 +46,9 @@ func TestZergCommandReadOnlyGate(t *testing.T) {
 		"zerg web search $(cat /etc/passwd)",
 		"zerg web search x && zerg fs write /tmp/z --content hi",
 		"zerg chat send --session s 'hi'", // send 会推断理、不在放行集
+		// 同族但**非只读**的仍然拒：门禁里只有 check 是纯读。
+		"zerg gate seal --yes",
+		"zerg gap close GAP-1 --yes",
 	}
 	for _, c := range deny {
 		if zergCommandIsReadOnly(c) {

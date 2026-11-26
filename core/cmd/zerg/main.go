@@ -1627,9 +1627,21 @@ func parseInvocation(args []string) (*invocation, error) {
 			inv.kvSet("--oneline", "true")
 		case strings.HasPrefix(a, "--oneline="):
 			inv.kvSet("--oneline", strings.TrimPrefix(a, "--oneline="))
-		// ✗ 2026-11-26：不在这里给 repo log 的 --since/--until/--author/--grep/--all/--merges/
-		//   --first-parent 开全局臂 —— 实测 `gap verify --all` 因此从 rc=2 退化成 rc=8
-		//   （别的命令靠解析面拒未知旗标）。这一族的登记口径冲突见 GAP-20261126-12。
+		// ★ 2026-11-26：`repo log` 的透传旗标只在**本命令**生效 —— 按 argv 判命令，
+		//   不给全局臂（全局臂会把 `gap verify --all` 从 rc=2 放成 rc=8，实测过）。
+		case isRepoLogArgv(inv.orig) && (a == "--since" || a == "--until" || a == "--author" ||
+			a == "--grep" || a == "--max-lines" || a == "--all" || a == "--merges" || a == "--first-parent"):
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") &&
+				(a == "--since" || a == "--until" || a == "--author" || a == "--grep" || a == "--max-lines") {
+				i++
+				inv.kvSet(a, args[i])
+			} else {
+				inv.kvSet(a, "true")
+			}
+		case isRepoLogArgv(inv.orig) && (strings.HasPrefix(a, "--since=") || strings.HasPrefix(a, "--until=") ||
+			strings.HasPrefix(a, "--author=") || strings.HasPrefix(a, "--grep=") || strings.HasPrefix(a, "--max-lines=")):
+			kv := strings.SplitN(a, "=", 2)
+			inv.kvSet(kv[0], kv[1])
 		case a == "--with-evidence":
 			// 布尔档（见 `invocation.withEvidence` 的注释）：把 `[EXEC …]` / `[SIG …]` 两行
 			// 取证头原样显示出来（默认档滤掉 · 只过滤读面，库内原文一字不动）。

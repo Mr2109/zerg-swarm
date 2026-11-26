@@ -23,7 +23,7 @@ import (
 // 历史：原值 53da830c… 钉的是「加工作流宪法前的 chatPromptBody」（那次 diff 只许多出宪法段）。
 // 2026-11-07 有意改基础正文：在【工具面】后补三条正门（记忆/检索/技能），故重钉。
 // 改正文必须同时改这里 + 升 chat.PromptRev，否则老会话复用冻结提示 ⇒ 改了等于没改。
-const chatPromptBodySHA256 = "5dde0532559aae8f93829d10195bcfebbfea883a1ac60c7e936f9e66785a80cc"
+const chatPromptBodySHA256 = "3da2fb9fc0f36aba9ea8c8a1e32ad166ee4ccb4bf425bcd7ce161d21758d4e68"
 
 // ①+③：新会话提示含宪法；宪法段 ≤15 行且只出现一次；基础正文逐字未动。
 func TestChatSystemPromptInjectsWorkflowConstitution(t *testing.T) {
