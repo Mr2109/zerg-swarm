@@ -39,6 +39,9 @@ const nearSuggestMax = 3
 var nearSpellingAlias = map[string][]string{
 	"list":   {"ls"},
 	"remove": {"rm"},
+	// 2026-11-26（GAP-20261125-08）：执行者想查历史会敲 `zerg git log` —— git 是**动作**不是族，
+	// 真名是 `repo log`（只读）。编辑距离判不出（git↔repo 差 3 步）⇒ 登记一条，让误写即指真名。
+	"git": {"repo"},
 }
 
 // nearSuggestHint —— 固定指引行（逐字）：指向「按说法检索」的正门 `zerg help --find <词>`。
