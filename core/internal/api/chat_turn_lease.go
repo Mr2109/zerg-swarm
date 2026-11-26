@@ -46,9 +46,12 @@ const (
 type turnLease struct {
 	sessionID string
 	startedAt time.Time
-	lastBeat  atomic.Int64 // unix nano
-	done      chan struct{}
-	closeOnce sync.Once
+	lastBeat  atomic.Int64 // unix nano（心跳：轮内任一事件）
+	// lastProgress —— 上一条**消息落库**的时刻（unix nano）。判「在干活」看它，判「活着」看心跳。
+	// 两路停滞的现场：心跳每秒都在走（思考片段也算事件），progress 却停在 15/33 分钟前。
+	lastProgress atomic.Int64
+	done         chan struct{}
+	closeOnce    sync.Once
 
 	mu         sync.Mutex
 	cancel     context.CancelFunc
@@ -127,6 +130,7 @@ func acquireTurnLease(id string) (*turnLease, bool) {
 	}
 	l := &turnLease{sessionID: id, startedAt: now, done: make(chan struct{})}
 	l.lastBeat.Store(now.UnixNano())
+	l.lastProgress.Store(now.UnixNano())
 	chatLeases.Store(id, l)
 	return l, true
 }
@@ -136,6 +140,19 @@ func (l *turnLease) setCancel(c context.CancelFunc) {
 	l.mu.Lock()
 	l.cancel = c
 	l.mu.Unlock()
+}
+
+// markTurnProgress —— 轮内**落了一条消息**（工具结果 / 助手正文）⇒ 记一次「真进展」。
+//
+// 为什么要与 beat 分开（GAP-20261126-09 片3）：今天两路停滞（15 分钟 / 33 分钟）期间
+// **心跳一直在走**（模型在吐思考片段，每个片段都算事件），但一条消息都没落地 ——
+// 人面当时只写「运行中」，等于报平安。判「活着」看心跳，判「在干活」只能看消息推进。
+func markTurnProgress(id string) {
+	if v, ok := chatLeases.Load(id); ok {
+		if l, ok := v.(*turnLease); ok {
+			l.lastProgress.Store(time.Now().UnixNano())
+		}
+	}
 }
 
 // beat —— 执行者打心跳（轮内任一进度点调用）。
@@ -237,10 +254,22 @@ func TurnLeaseSnapshotAt(now time.Time) []map[string]any {
 		case idle > leaseHardWindow():
 			state = "dead"
 		}
+		// 进展初值为 0（本轮还没落过消息）⇒ 回落心跳：不能把「刚起的一轮」误判成空转。
+		progBase := l.lastProgress.Load()
+		if progBase == 0 {
+			progBase = l.lastBeat.Load()
+		}
+		prog := now.Sub(time.Unix(0, progBase))
+		// ★ 2026-11-26（GAP-20261126-09 片3）：心跳在走、消息却不落地 ⇒ **空转**（不是「运行中」）。
+		//   阈值 5 分钟与任务面 taskStallThreshold 同口径。判词只在服务端产出，壳里不二次判。
+		if state == "running" && prog > 5*time.Minute {
+			state = "idle"
+		}
 		entry := map[string]any{
 			"session":     k.(string),
 			"started_at":  l.startedAt.Format(time.RFC3339),
 			"last_beat_s": int(idle.Seconds()),
+			"progress_s":  int(prog.Seconds()),
 			"state":       state,
 		}
 		// GAP-20261125-02：正在压缩的轮次心跳停摆但后台在算摘要。

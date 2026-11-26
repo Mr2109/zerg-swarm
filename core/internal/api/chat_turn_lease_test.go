@@ -93,3 +93,28 @@ func TestTurnLeaseSnapshotShape(t *testing.T) {
 		t.Errorf("stale 会话 state = %q，want stalled", bySession["sess-stale"])
 	}
 }
+
+// TestTurnLeaseSnapshotIdle —— ★ 2026-11-26（GAP-20261126-09 片3）：心跳在走、消息却长时间不落地
+// ⇒ 必须报 idle（空转），不许继续报 running。现场：两路停滞 15 / 33 分钟，心跳每秒都在走。
+func TestTurnLeaseSnapshotIdle(t *testing.T) {
+	const id = "fx-idle-lease"
+	now := time.Now()
+	seedFreshLease(t, id, now) // 心跳 = now（fresh），进展另行塞旧值
+	if v, ok := chatLeases.Load(id); ok {
+		v.(*turnLease).lastProgress.Store(now.Add(-6 * time.Minute).UnixNano())
+	}
+	rows := TurnLeaseSnapshotAt(now)
+	for _, r := range rows {
+		if r["session"] != id {
+			continue
+		}
+		if got := r["state"]; got != "idle" {
+			t.Fatalf("心跳刚过但 6 分钟无消息 ⇒ 应判 idle（空转），实得 %v", got)
+		}
+		if _, ok := r["progress_s"]; !ok {
+			t.Fatalf("快照必须带 progress_s（否则人面分不出「在干活」与「空转」）")
+		}
+		return
+	}
+	t.Fatalf("快照里没有 %s", id)
+}

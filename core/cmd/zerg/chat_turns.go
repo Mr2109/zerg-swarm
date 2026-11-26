@@ -29,6 +29,9 @@ func chatStateCN(s string) string {
 		return "运行中"
 	case "stalled":
 		return "停滞"
+	case "idle":
+		// ★ 2026-11-26（GAP-20261126-09 片3）：心跳在走（进程活着）但 5 分钟没有一条消息落地。
+		return "空转（无产出）"
 	case "compacting":
 		// ★ 2026-11-25（GAP-20261125-02）：心跳停摆但后台在算摘要 —— 与真卡死分开报。
 		return "压缩中"

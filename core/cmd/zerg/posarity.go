@@ -187,7 +187,7 @@ var posArityDecl = map[string]int{
 	"task workspace": 1,
 	// —— repo ——
 	"repo objects": 1,
-	"repo log":     1,
+	// "repo log" 已改判透传型（passthrough: true · 旗标逐字交 git）⇒ 位置参数不按本表判。
 	// worktree merge 是 exact(1)：位置参数 = 会话 id 或树名（2026-11-26 与 arity 同步登记）
 	"worktree merge": 1,
 	// —— worktree（只读面）——
@@ -218,6 +218,7 @@ var posArityExempt = map[string]string{
 	"chat events":   "只读快照：可选会话 id 作过滤，不给即全量（变长：按既有 arity:\"any\" 机制放行）",
 	"chat handoffs": "只读快照：接续文档清单，可选会话 id 过滤（变长：同上）",
 	"worktree diff": "只读面：位置参数是会话 id 或树名，arity 声明为 any（命令树那一格就是 any）⇒ 按既有 any 机制放行",
+	"repo log":      "只读历史面：`-- <路径…>` 之后是变长路径（逐字交 git log）⇒ 位置参数上限无法数，按 any 机制放行（2026-11-26）",
 	// —— ai ——
 	"ai chat": "提示词按 `strings.Join(inv.args, \" \")` 拼接 —— 未加引号的多词提示是合法输入（变长：按既有 `arity:\"any\"` 机制放行）",
 	// —— archive ——

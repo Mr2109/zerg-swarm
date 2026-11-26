@@ -3661,7 +3661,25 @@ var chatAskFields = []string{"alias", "session_id", "created_session", "message_
 	"content", "reasoning", "title", "interrupted",
 	"input_tokens", "output_tokens", "reasoning_tokens"}
 
-func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
+func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
+	// ★ GAP-20261126-09 片1：本函数有 11 处 return（会话没建起来之前的用法错也算），
+	//   逐处补必漏 ⇒ 用**一个** defer 收尾。记录失败只提示，绝不影响退码。
+	started := time.Now()
+	lrec := laneExitRecord{
+		StartedAt: started.Format(time.RFC3339),
+		StartedBy: laneExitStartedBy(),
+	}
+	if h, err := os.Hostname(); err == nil {
+		lrec.Host = h
+	}
+	defer func() {
+		lrec.EndedAt = laneExitNow()
+		lrec.ElapsedMS = time.Since(started).Milliseconds()
+		lrec.ExitCode = rc
+		lrec.Kind = laneExitKindOf(rc, false)
+		recordLaneExit(lrec, stderr)
+		notifyLaneStarter(lrec, stderr) // 片2：回投启动者（旁路，失败不改退码）
+	}()
 	if inv.jsonGiven && len(inv.fields) == 0 {
 		return requireFields(inv, stderr) // K2 甲档（全族一致：给 --json 就得说字段）
 	}
@@ -3717,6 +3735,8 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) int {
 					sid, name, chatAliasPath(), err), exitCodeOf("blocked"))
 		}
 	}
+	// 会话已经定下来（新建或续上）⇒ 从这一刻起「这一路」有身份了（结局记录要用）。
+	lrec.SessionID, lrec.Alias = sid, name
 	body := map[string]any{"content": prompt}
 	// ★ GAP-20261109-13：`--read-only` ⇒ 服务端置「只读会话」位并**持久化**，
 	//   此后每一轮执行侧都只放读取面工具（闸在 ExecContext，不在提示词）。

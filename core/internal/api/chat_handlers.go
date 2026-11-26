@@ -1182,6 +1182,10 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
 		//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
 		_, err := h.store.AddMessage(messageFromPersist(id, rec, se.Model))
+		if err == nil {
+			// ★ 2026-11-26（GAP-20261126-09 片3）：真落了一条消息 ⇒ 记一次进展（`chat turns` 靠它分「在干活」与「空转」）。
+			markTurnProgress(id)
+		}
 		return err
 	},
 		// ★ 2026-11-25：压缩成功 ⇒ 落一行 compact-log 边界快照（此前 loopcore 路径从不写 ⇒ 恒 0 行）。

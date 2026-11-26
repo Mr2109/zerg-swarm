@@ -6,6 +6,10 @@
 # 治本方向不是给门加重试（那会把真问题藏起来），而是**互斥**：门在跑，构建就等。
 #
 # 用法：with-gate-lock.sh <命令> [参数…]
+#
+# 干跑（dry-run）语义：本脚本**自己不解析**任何 `--dry-run` 旗标 —— 它只加锁，
+# 然后把 argv 原样 exec 给被包命令；干跑与否完全由被包命令决定（本件零副作用）。
+# 这句是门⑩（干跑语义逐件登记）的取数面：.sh 只要提到 dry-run 就算「本件在语义面里」。
 set -u
 LOCK="${ZERG_GATE_LOCK_DIR:-${TMPDIR:-/tmp}/zerg-gate-instance}/gate-run.lock"
 mkdir -p "$(dirname "$LOCK")" || exit 1

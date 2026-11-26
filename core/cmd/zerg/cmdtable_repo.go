@@ -154,13 +154,11 @@ func cmdtable_repo() []*command {
 			usage:   "zerg repo log [--root <仓根>] [--oneline=false] [--max-lines <N>] [--since <时长|RFC3339>] [--until <时长|RFC3339>] [--author <词>] [--grep <词>] [--all] [--merges] [--first-parent] [-- <路径…>] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"（透传：`-- <路径…>` 限定路径；不给 ⇒ 全仓）"},
-			// ★ 2026-11-26：本命令把 --since/--until/--author/--grep/--all/--merges/--first-parent
-			//   逐字交 git log（白名单式 foreignFlag），本树本就不逐个登记 ⇒ 按门73「透传型命令不计」
-			//   在命令表**显式声明**（判据读的就是这一位，不是注释）。
-			passthrough: true,
-			fields:      repoLogFields,
-			endpoint:    "",
-			run:         cmdRepoLog,
+			// ✗ 不用 passthrough：那会连带关掉「未知旗标拒执」（`repo log --nosuchflag` 变 rc=0）。
+			//   改为在解析面逐枚登记（main.go parseInvocation 的 repo log 臂），拒执链一字不动。
+			fields:   repoLogFields,
+			endpoint: "",
+			run:      cmdRepoLog,
 		},
 	}
 }
