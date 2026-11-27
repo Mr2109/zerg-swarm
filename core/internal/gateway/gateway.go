@@ -887,18 +887,32 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	//   ★ 口径：`require_approval` 在没有审批通道时**按拒处理**（与 CA 的 bash 侧逐字同口径：
 	//     「需要审批且无审批通道 ⇒ 本轮不执行」）—— 绝不当放行。
 	if hasTools && g.gate != nil {
+		// ★ 2026-11-27 治本（缺口：一只工具被拦 ⇒ 整发 403）：
+		//   原逻辑「遍历整张工具表，任一非 allow 就 403 整发」。实测代价：Hermes 主对话的工具表恒定包含
+		//   delegate_task / memory / cronjob_manage 等被 block 的工具 ⇒ `hermes chat --provider zerg
+		//   -m example-35b-v2` 首发即 403，UI 还把它显示成「API 密钥被拒绝」，排查方向被带偏。
+		//   现在：**把被拦的工具从工具表里摘掉**，请求照发 —— 模型看不见就调不到，权限语义不变，
+		//   但不再连坐整发。只有「摘不掉」（body 解析失败）才退回 403。
+		var blockedNames []string
 		for _, toolName := range adapter.ExtractToolNames(forwardBody) {
-			decision := g.gate.Check(toolName, "", "agent")
-			if decision.Action == control.ActionAllow {
-				continue
+			if d := g.gate.Check(toolName, "", "agent"); d.Action != control.ActionAllow {
+				blockedNames = append(blockedNames, toolName)
+				log.Printf("🔒 M3 control[strip]: tool %s → %s (%s) — 从工具表摘掉（不再整发 403）",
+					toolName, d.Action, d.Message)
 			}
-			log.Printf("🔒 M3 control[enforce]: tool %s → %s (%s) — **blocked**（强制档 · 不是观察档）",
-				toolName, decision.Action, decision.Message)
-			adp.TransformError(w, http.StatusForbidden, "control_blocked",
-				fmt.Sprintf("工具 %s 被控制层拦下（action=%s · rule=%s）：%s —— 放行要改 %s 的 rules.yaml（默认档已是 block，必须显式列全）",
-					toolName, decision.Action, decision.Rule, decision.Message,
-					"core/internal/control"))
-			return
+		}
+		if len(blockedNames) > 0 {
+			stripped, err := stripToolsByName(forwardBody, blockedNames)
+			if err != nil {
+				adp.TransformError(w, http.StatusForbidden, "control_blocked",
+					fmt.Sprintf("工具 %v 被控制层拦下，且工具表摘不掉（%v）—— 放行要改 %s 的 rules.yaml",
+						blockedNames, err, "core/internal/control"))
+				return
+			}
+			forwardBody = stripped
+			hasTools = adapter.ContainsTools(forwardBody)
+			log.Printf("🔒 M3 control[strip]: 摘掉 %d 只被拦工具 %v ⇒ 请求照发（tools=%v）",
+				len(blockedNames), blockedNames, hasTools)
 		}
 	}
 
@@ -1626,7 +1640,35 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 		//   不做这一条，冷档只是把 503 提前一个环节，用户视角仍是「用不了」。
 		if evOf[best.Host] != evResident && best.Host != "local" && coldStartFn != nil {
 			if !coldStartFn(g, model, best.Host) {
-				return nil, fmt.Errorf("冷启失败：%s 上 %s 未能就绪（%s）——已按 tier 序退到该机，装载失败不做静默降级", best.Host, model, routeAutoLoadWait)
+				// ★ 2026-11-27 治本（缺口：冷启失败不换机）：原逻辑一台冷启失败就整发 502。
+				//   实测 edge-node 未就绪（10m0s）⇒ 即便 Mr2109 早就驻留着同一枚模型，整发依然失败，
+				//   调用方（Hermes / zerg chat）看到的就是「模型用不了」。
+				//   现在：冷启失败先退到**已驻留**的其它候选（不再跨机冷启，避免又等一个 10 分钟）；
+				//   一台已驻留的都没有，才如实报错。降级只跨「已就绪」，绝不静默换模型。
+				failedHost := best.Host
+				for i := range models {
+					c := &models[i]
+					if c.Host == failedHost || c.Host == "local" || g.isTripped(c.Host) {
+						continue
+					}
+					if evOf[c.Host] != evResident {
+						continue
+					}
+					if gerr := g.gateRoute(model, c.Host, required); gerr != nil {
+						continue
+					}
+					log.Printf("⚠ 冷启失败（%s 上 %s 未就绪）⇒ 退到已驻留候选 %s", failedHost, model, c.Host)
+					g.markDispatched(c.Host)
+					ip, port := getNode(c.Host)
+					return &RouteResult{
+						Host:  c.Host,
+						Port:  port,
+						URL:   fmt.Sprintf("http://%s:%d/infer", ip, port),
+						File:  c.File,
+						MemGB: int(c.MemGb),
+					}, nil
+				}
+				return nil, fmt.Errorf("冷启失败：%s 上 %s 未能就绪（%s）——已按 tier 序退到该机；且机群内无其它已驻留候选可退（不做静默降级）", failedHost, model, routeAutoLoadWait)
 			}
 			log.Printf("🥚 冷启成功：%s ← %s（原为 declared）", best.Host, model)
 		}
@@ -2767,4 +2809,56 @@ func keysOf(schema []plugin.OptionDef) []string {
 		out = append(out, d.Key)
 	}
 	return out
+}
+
+// stripToolsByName —— 从 OpenAI 兼容请求体里摘掉指定名字的工具（2026-11-27 · 控制层连坐治本）。
+//
+// 口径：只动 `tools` 数组与被摘工具相关的 `tool_choice`；其余字段逐字保留（解析→重编码会重排键序，
+// 语义不变）。工具表为空或 body 不是对象 ⇒ 原样返回 body（由调用方决定是否报错）。
+func stripToolsByName(body []byte, names []string) ([]byte, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(body, &m); err != nil {
+		return nil, err
+	}
+	raw, ok := m["tools"]
+	if !ok {
+		return body, nil
+	}
+	var tools []map[string]any
+	if err := json.Unmarshal(raw, &tools); err != nil {
+		return nil, err
+	}
+	drop := make(map[string]bool, len(names))
+	for _, n := range names {
+		drop[n] = true
+	}
+	kept := make([]map[string]any, 0, len(tools))
+	for _, t := range tools {
+		name := ""
+		if fn, ok := t["function"].(map[string]any); ok {
+			if s, ok := fn["name"].(string); ok {
+				name = s
+			}
+		}
+		if name == "" || !drop[name] {
+			kept = append(kept, t)
+		}
+	}
+	nb, err := json.Marshal(kept)
+	if err != nil {
+		return nil, err
+	}
+	m["tools"] = nb
+	// tool_choice 若点名了被摘掉的工具 ⇒ 回到 auto（否则上游报「未知工具」）
+	if rawTC, ok := m["tool_choice"]; ok {
+		var tc map[string]any
+		if json.Unmarshal(rawTC, &tc) == nil {
+			if fn, ok := tc["function"].(map[string]any); ok {
+				if s, ok := fn["name"].(string); ok && drop[s] {
+					m["tool_choice"] = json.RawMessage(`"auto"`)
+				}
+			}
+		}
+	}
+	return json.Marshal(m)
 }

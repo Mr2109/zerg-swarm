@@ -88,3 +88,47 @@ func TestDispatchLeaseDoesNotBypassCapabilityGate(t *testing.T) {
 		t.Fatal("派发记录不得绕过能力硬门")
 	}
 }
+
+// 判据（2026-11-27 · 冷启失败不换机 ⇒ 治本）：
+// 实测病态：edge-node 上 example-35b-v2 冷启 10 分钟未就绪，**即便 node-a 早驻留着同一枚**，
+// 整发仍返回 502「冷启失败」。调用方（Hermes / zerg chat）看到的就是「模型用不了」。
+// 现在：冷启失败 ⇒ 退到已驻留候选；一台驻留的都没有才报错。
+func TestColdStartFailureFallsBackToResident(t *testing.T) {
+	g := evTestGateway(t,
+		// node-a：驻留但忙（单槽 active=1 ⇒ 打分降权，选择器会先挑冷机）
+		store.HeartbeatRequest{Machine: "node-a", Resident: []resources.ResidentEntry{resident("m", 20, 0, true, 0)}, Healthy: true, ActiveRequests: 1},
+		// node-b：只声明、未驻留 ⇒ 会被当冷候选挑中，且我们让它冷启失败
+		store.HeartbeatRequest{Machine: "node-b", Healthy: true, ActiveRequests: 0, Models: []string{"m"}},
+	)
+	t.Setenv("ZERG_ROUTE_PIN_UNAVAILABLE", "")
+	coldStartFn = func(_ *Gateway, _, host string) bool {
+		if host != "node-b" {
+			t.Fatalf("前置：应先去冷启 node-b，实际 %s", host)
+		}
+		return false // 模拟「冷启 10 分钟未就绪」
+	}
+	defer func() { coldStartFn = nil }()
+
+	res, err := g.pickRoute("m", "", "")
+	if err != nil {
+		t.Fatalf("冷启失败时应退到已驻留候选，实际报错: %v", err)
+	}
+	if res.Host != "node-a" {
+		t.Fatalf("应退到已驻留的 node-a，实际 %s", res.Host)
+	}
+}
+
+// 反向探针：冷启失败且**没有任何已驻留候选** ⇒ 必须如实报错（不许静默发明一台）。
+func TestColdStartFailureNoResidentStillErrors(t *testing.T) {
+	g := evTestGateway(t,
+		store.HeartbeatRequest{Machine: "node-a", Healthy: true, Models: []string{"m"}},
+		store.HeartbeatRequest{Machine: "node-b", Healthy: true, Models: []string{"m"}},
+	)
+	t.Setenv("ZERG_ROUTE_PIN_UNAVAILABLE", "")
+	coldStartFn = func(_ *Gateway, _, _ string) bool { return false }
+	defer func() { coldStartFn = nil }()
+
+	if _, err := g.pickRoute("m", "", ""); err == nil {
+		t.Fatal("全冷且冷启全失败时必须报错，不许返回候选")
+	}
+}
