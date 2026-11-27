@@ -460,6 +460,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 终止器最后一句反馈（"继续/补一轮"时给的话）——收尾兜底判不出具体终局时作证据带上，
 	// 否则「被判不出」这件事永远看不出是谁把它留在了循环里。
 	var lastTermMsg string
+	// ★ 2026-11-27（对话空转治本 · 整轮工具回执无刹车）：单次回执早有限额（8000 字符 + 落盘），
+	//   但**整轮累计**没人管 —— 实测一路 33 轮 × ~9.5KB ⇒ 上下文与输出额度一起被吃光，
+	//   模型只剩思辨自语、撞 finish=length。这里按字符记累计，超预算后只留片段并点名收口。
+	toolCharsUsed := 0
+	turnBudgetNudged := false
 	for round := startRound; round <= lastRound; round++ {
 		lastRoundSeen = round
 		// executedIDs 本**轮**已执行过的 tool_call_id（★ 2026-10-31）。
@@ -906,6 +911,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			if assistantContent == "" {
 				assistantContent = fmt.Sprintf("<tool_call>\n{\"name\": \"%s\", \"arguments\": %s}\n</tool_call>", tc.Name, argsJSON)
 			}
+			// 整轮累计预算：超了就只留片段（见 toolCharsUsed 声明处）
+			toolCharsUsed += len([]rune(content))
+			if toolCharsUsed > turnToolBudgetChars {
+				content = clipByTurnBudget(content, toolCharsUsed)
+			}
 			status := "[失败]"
 			if execErr != nil {
 				if ffp.In(execErr.Error()) {
@@ -945,6 +955,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				map[string]any{"role": "assistant", "content": assistantContent, "tool_calls": []any{toolCallEntry}},
 				map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": toolResultContent},
 			)
+			// 预算用尽 ⇒ 只催一次收口（不进 reqMsgs 之外的历史改动，后续照原样跑）
+			if toolCharsUsed > turnToolBudgetChars && !turnBudgetNudged {
+				turnBudgetNudged = true
+				msgs = append(msgs, map[string]any{"role": "user", "content": turnBudgetNudgeMsg})
+				emit("loop_hint", `{"kind":"turn_tool_budget_exhausted"}`)
+			}
 			// ★ W8 / 压缩·12 方案 B：**逐步落库**（默认开）。每完成一条消息即落一行、带步骤号。
 			//   落库失败 ⇒ persistStep 已置 persist_failed 并报错 ⇒ 这里立刻整轮失败返回（不继续跑）。
 			if !persistStep(round, "assistant", assistantContent, map[string]any{
@@ -1380,4 +1396,32 @@ func toolEventPayload(name, argsJSON, content string, execErr error) map[string]
 		"error":     errStr(execErr),
 		"exit_code": exitCode,
 	}
+}
+
+// ── 整轮工具回执预算（2026-11-27 · 对话空转治本）────────────────────────────
+//
+// 病（实测 chat_20261127_023413_ef21eb）：一路跑 33 轮、transcript 166KB、单次回执 ~9.5K 字符，
+// 上下文与输出额度一起被采集吃光 ⇒ 模型只剩思辨自语、finish=length、零交付。
+// 单次限额（chat 侧 8000 字符 + 落盘）管不住**累计**，所以在循环层加一道整轮刹车：
+//
+//	· 累计 ≤ turnToolBudgetChars ⇒ 原样透传（行为不变）
+//	· 超过 ⇒ 本条回执只留前 turnToolHardClipChars，并附一行「已用 X/Y」
+//	· 首次超过 ⇒ 追加一条收口提示（只一次，不刷屏）
+//
+// 为什么是 40K：实测一路 33 轮 × 9.5K ≈ 313K；40K ≈ 4~5 条满额回执，够做完一个小任务。
+const (
+	turnToolBudgetChars   = 40000
+	turnToolHardClipChars = 1500
+	turnBudgetNudgeMsg    = "（整轮工具回执预算已用尽：后续回执只给片段。**现在必须收口** —— 用已有证据给最终结论，≤15 行；读不到的就写「未取证」，✗ 不要再采集。）"
+)
+
+// clipByTurnBudget —— 把超额回执压成片段（保留头部，点名已用多少）。
+func clipByTurnBudget(s string, used int) string {
+	r := []rune(s)
+	head := r
+	if len(r) > turnToolHardClipChars {
+		head = r[:turnToolHardClipChars]
+	}
+	return fmt.Sprintf("【⚠ 整轮工具回执已用 %d / %d 字符：本次只给前 %d 字符】\n%s\n…（其余略）",
+		used, turnToolBudgetChars, len(head), string(head))
 }

@@ -188,7 +188,12 @@ var posArityDecl = map[string]int{
 	// —— repo ——
 	"repo objects": 1,
 	// "repo log" 已改判透传型（passthrough: true · 旗标逐字交 git）⇒ 位置参数不按本表判。
-	// —— search（2026-11-26 新族）：arity 已在命令表声明 exact(1) ⇒ 此处**不登记**（登记即两处打架）。
+	// —— search（2026-11-26 新族 · 2026-11-27 修正）——
+	// ★ 曾把 arity 写成 exact(1) 塞进命令表：本版命令表闭集只有 none/any，exact(n) 必须由本表登记
+	//   （main.go:998）。两处都写 ⇒ main 判「读不到」并退 8，实测 `zerg search files …` 直接拒执。
+	//   现在：命令表不声明，基数只在本表落账一处。
+	"search files":   1,
+	"search content": 1,
 	// worktree merge 是 exact(1)：位置参数 = 会话 id 或树名（2026-11-26 与 arity 同步登记）
 	"worktree merge": 1,
 	// —— worktree（只读面）——

@@ -1577,6 +1577,11 @@ var agentReadOnlyZergVerbs = [][]string{
 	{"gate", "check"},
 	{"chat", "turns"}, {"chat", "resumes"}, {"chat", "events"}, {"chat", "handoffs"},
 	{"chat", "ls"}, {"chat", "show"}, {"chat", "export"},
+	// ★ 2026-11-27（实测 · 缺口「只读档列不了目录」）：i18n / 引用核查这类活第一步就是列件，
+	//   而放行面里既没有 `fs read` 也没有 `search files` —— 一路实测只能猜：「本任务需文件清单为基，
+	//   当前只读会话拿不到，建议开非只读会话」。以下四条全是纯读（零写盘、零起进程）：
+	{"fs", "read"}, {"fs", "inspect"},
+	{"search", "files"}, {"search", "content"},
 	{"status"}, {"version"}, {"help"},
 }
 
