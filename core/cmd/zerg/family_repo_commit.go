@@ -121,6 +121,22 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		// `--removed` 模式（缺口 `GAP-20261009-17`）：**只撤跟踪** —— 临时索引 = HEAD ＋ 点名件的删除态。
 		return repoCommitRemoved(inv, stdout, stderr, removed, message)
 	}
+	// ★ GAP-20261128-06（实测 2026-11-28）：**`--file` 路径不认 `--waive`，静默忽略比报错更坏。**
+	//
+	// 病灶：`--waive` 的判定逻辑只写在 `repoCommitOnly`（本文件 1718-1790 · `--only` 路径）。
+	// 走 `--file`（默认模式）时 waive 变量被解析、被校验有无 `--reason`，然后**再没人看它** ——
+	// 命令不生效、不报错、不提示，用户以为豁免已过，实际门里那一步照样红、照样不提交。
+	// 实测代价：2026-11-28 连续三次提交被同一个假红拦下，前两次都在排查「waive 为什么没用」。
+	// ⇒ 不认就**明说**：拒执并点名该换哪条路径（豁免不许挂在空气上）。
+	if len(waive) > 0 {
+		inv.setErr("usage", "waive_unsupported_in_file_mode",
+			"`--waive` 只在 `--only` 模式生效，`--file`/`--removed` 模式不支持")
+		fmt.Fprintf(stderr, "%s: `--waive %s` **在本模式不生效** ⇒ **拒执**（退码 2）\n", progName, strings.Join(waive, " · "))
+		fmt.Fprintf(stderr, "  口径：`--waive` 的判定与「点名的步名 ⟷ 结果表状态列」对拍只实现在 `--only` 路径（`Q-104` 甲案）。\n")
+		fmt.Fprintf(stderr, "  ✗ 不许静默忽略：给了例外旗标却不判定，会让「以为放过了、其实没放过」—— 比直接报错难查得多（GAP-20261128-06）。\n")
+		fmt.Fprintf(stderr, "  下一步：把 `--file <件>…` 换成 `--only <路径>…`（语义相同：逐个点名，禁 `git add -A`）。\n")
+		return exitUsage
+	}
 	if len(files) == 0 {
 		inv.setErr("usage", "missing_file", "缺件名清单")
 		fmt.Fprintf(stderr, "%s: `repo commit` 要逐个 `--file <件>` —— **禁 `git add -A`**（§九 M3 纪律：按文件名暂存）\n", progName)
