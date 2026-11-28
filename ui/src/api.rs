@@ -1102,6 +1102,11 @@ pub struct ChatStreamState {
     pub done: bool,
     pub cancelled: bool,
     pub error: Option<String>,
+    // ★ GAP-20261128-02：时间预算闸的人读提示。
+    // 为什么需要：`time_budget_*` 事件带六字段（remaining/est/floor/samples/rounds_done），
+    // 但以前这里把整个 `loop_hint` 静默吞掉 ⇒ 六字段等于白落，运维无法复算判定依据。
+    // 与 CLI 的 family_chat.go 三个 case 同源同义（那边打到 stderr，这边存进状态供 UI 读）。
+    pub budget_hint: Option<String>,
     pub steer_undrained: Vec<String>, // C2: 未被工具边界消费的插话（客户端排队续发）
     // A09/A08 备选（2026-09-10）：流式任务句柄——join 用于回读 panic 原因；abort 句柄可克隆，
     // 供停止时立即断流（不与 join 的所有权冲突：观察者拿走 join，停止仍能 abort）
@@ -1109,6 +1114,39 @@ pub struct ChatStreamState {
     pub abort: Option<tokio::task::AbortHandle>,
 }
 pub type SharedChatStream = Arc<Mutex<ChatStreamState>>;
+
+/// budget_hint_from —— 从 `loop_hint` 的负载造一条人读提示（纯函数，可单测）。
+///
+/// ★ GAP-20261128-02：`time_budget_*` 事件带六字段（remaining/est/floor/samples/rounds_done），
+/// 但客户端以前把整个 `loop_hint` 静默吞掉 ⇒ 六字段等于白落，运维无法复算判定依据。
+/// 这里把「它到底按什么数判的」变成一句话存进状态。
+///
+/// 返回 None 表示这个 kind 不该显示（其它 loop_hint kind 一律不动）。
+pub fn budget_hint_from(v: &serde_json::Value) -> Option<String> {
+    let kind = v.get("kind").and_then(|x| x.as_str())?;
+    let num = |k: &str| v.get(k).and_then(|x| x.as_i64()).unwrap_or(-1);
+    match kind {
+        "time_budget_warn" => Some(format!(
+            "时间将尽 · 剩 {}s < 预估 {}s×2（已跑 {} 轮）",
+            num("remaining_s"),
+            num("est_s"),
+            num("rounds_done")
+        )),
+        "time_budget_exhausted" => Some(format!(
+            "时间耗尽 · 剩 {}s < 预估 {}s + 底 {}s（{} 轮 / {} 样本）",
+            num("remaining_s"),
+            num("est_s"),
+            num("floor_s"),
+            num("rounds_done"),
+            num("samples")
+        )),
+        "time_budget_skipped" => Some(format!(
+            "预算闸未启用（{}）",
+            v.get("why").and_then(|x| x.as_str()).unwrap_or("?")
+        )),
+        _ => None,
+    }
+}
 
 /// A09 备选（2026-09-10）：流式任务 panic 上报槽——仅 panic 记录（正常结束/用户停止不记）
 static STREAM_PANIC: Mutex<Option<String>> = Mutex::new(None);
@@ -1270,7 +1308,14 @@ pub fn chat_send_stream_async(
                                             // 未消费白名单（✗ 不静默吞）：契约 13 类里已登记、本客户端暂不驱动任何状态
                                             Some("retry") => {}
                                             Some("retry_done") => {}
-                                            Some("loop_hint") => {}
+                                            Some("loop_hint") => {
+                                                // ★ GAP-20261128-02：以前整个静默吞 ⇒ 六字段丢失。
+                                                // 造串逻辑抽在 budget_hint_from（纯函数，单测钉着）。
+                                                if let Some(h) = budget_hint_from(&v) {
+                                                    st.budget_hint = Some(h);
+                                                }
+                                            }
+                                            Some("round_start") => {}   // 进度事件（GAP-20261127-08），暂不驱动 UI 状态
                                             Some("resume") => {}
                                             Some("checkpoint_failed") => {}
                                             // 契约外的未知事件名：出声，✗ 不静默吞
@@ -2465,4 +2510,75 @@ pub fn set_chat_default_model_async(model: Option<String>) -> SharedResult<Value
         }
     });
     out
+}
+
+#[cfg(test)]
+mod api_budget_hint_tests {
+    use super::*;
+
+    /// GAP-20261128-02：六字段必须变成人读串，且每个数都要在里面（运维能复算）。
+    #[test]
+    fn budget_hint_carries_all_numbers() {
+        let v = serde_json::json!({
+            "kind": "time_budget_exhausted",
+            "remaining_s": 90, "est_s": 180, "floor_s": 120,
+            "rounds_done": 12, "samples": 11
+        });
+        let h = budget_hint_from(&v).expect("exhausted 必须有提示串");
+        for want in ["90", "180", "120", "12", "11", "时间耗尽"] {
+            assert!(h.contains(want), "提示串应含 {want}，实际：{h}");
+        }
+    }
+
+    /// warn 也要带三个数。
+    #[test]
+    fn budget_hint_warn_has_numbers() {
+        let v = serde_json::json!({
+            "kind": "time_budget_warn", "remaining_s": 420, "est_s": 200, "rounds_done": 7
+        });
+        let h = budget_hint_from(&v).expect("warn 必须有提示串");
+        for want in ["420", "200", "7", "时间将尽"] {
+            assert!(h.contains(want), "提示串应含 {want}，实际：{h}");
+        }
+    }
+
+    /// skipped 要带原因。
+    #[test]
+    fn budget_hint_skipped_has_why() {
+        let v = serde_json::json!({"kind": "time_budget_skipped", "why": "wall_clock_zero"});
+        let h = budget_hint_from(&v).expect("skipped 必须有提示串");
+        assert!(h.contains("wall_clock_zero"), "实际：{h}");
+    }
+
+    /// 其它 loop_hint kind 一律不动（不许被新逻辑吃掉）。
+    #[test]
+    fn budget_hint_ignores_other_kinds() {
+        for k in [
+            "wall_clock",
+            "round_timeout",
+            "tools_required",
+            "forced_text_only",
+        ] {
+            let v = serde_json::json!({"kind": k});
+            assert!(budget_hint_from(&v).is_none(), "kind={k} 不该产出预算提示");
+        }
+    }
+
+    /// 缺字段不许 panic，显示 -1（未知）而不是崩。
+    #[test]
+    fn budget_hint_missing_fields_no_panic() {
+        let v = serde_json::json!({"kind": "time_budget_exhausted"});
+        let h = budget_hint_from(&v).expect("kind 在就该出串");
+        assert!(h.contains("-1"), "缺字段应显示 -1（未知），实际：{h}");
+    }
+
+    /// round_start 无 kind 字段 ⇒ 不产出（GAP-20261128-03 白名单语义）。
+    #[test]
+    fn round_start_not_budget_hint() {
+        let v = serde_json::json!({"round": 3, "remaining_s": 100});
+        assert!(
+            budget_hint_from(&v).is_none(),
+            "round_start 不该被当成预算提示"
+        );
+    }
 }

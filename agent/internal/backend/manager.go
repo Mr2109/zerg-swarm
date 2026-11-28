@@ -751,19 +751,44 @@ func (m *Manager) Stop() map[string]interface{} {
 	return okResponse("", "", 0)
 }
 
-// State 返回主状态（有 ready 进程即 ready，否则 idle）。
+// State 返回主状态（有 ready 进程即 ready；loading 次之；idle_armed 再次；否则 idle）。
+//
+// ★ GAP-20261127-06（P0）：idle_armed（空窗计时中）**也是活的、能服务**，必须显式上报。
+// 历史：2026-09-15 修过 IsHealthy()（见该函数注释「漏掉它会出现卵在空窗里 ⇒ health=false」），
+// 但同一个口径没同步到 State()，它继续把 idle_armed 塌成 idle，导致：
+//   - 心跳 backend_state 恒为 "idle"，主控面板看不出「引擎在卡上待命」
+//   - 与 IsHealthy()（把 idle_armed 算健康）口径相反，同一台机器"健康但不 ready"
+//   - 三台机器静置一个空窗周期后全部从 ready 掉成 idle（生产实测）
+//
+// 修法：显式返回 StateIdleArmed，不改变既有优先级（ready 立即返回，最高）。
 func (m *Manager) State() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, sp := range m.procs {
-		if sp.state == StateReady {
-			return StateReady
-		}
-		if sp.state == StateLoading {
-			return StateLoading
+	// 优先级数值：ready(3) > loading(2) > idle_armed(1) > 其余(0→落 idle)。
+	// 必须用数值比较而不是「只在 best==idle 时才更新」——后者在 map 随机遍历下
+	// 会让先遇到的 idle_armed 挡住后来的 loading（单测 TestStateSemantics_LoadingBeatsIdleArmed 抓到的）。
+	rank := func(s string) int {
+		switch s {
+		case StateReady:
+			return 3
+		case StateLoading:
+			return 2
+		case StateIdleArmed:
+			return 1
+		default: // idle / crashed / draining / sleeping：都不提升主状态投影
+			return 0
 		}
 	}
-	return StateIdle
+	best := StateIdle
+	bestRank := 0
+	for _, sp := range m.procs {
+		r := rank(sp.state)
+		if r > bestRank {
+			bestRank = r
+			best = sp.state
+		}
+	}
+	return best
 }
 
 // CurrentModel 返回当前加载的模型名（驻留列表中最新的）。

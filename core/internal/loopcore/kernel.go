@@ -61,8 +61,12 @@ type EventSink func(event, payload string)
 
 // Config — 循环配置
 type Config struct {
-	MaxRounds     int           // 最大轮数（对话 10）
-	WallClock     time.Duration // 总墙钟（对话 600s——0=不限）
+	MaxRounds int           // 最大轮数（对话 10）
+	WallClock time.Duration // 总墙钟（对话 600s——0=不限）
+	// BudgetFloor —— 时间预算闸的安全底：剩余墙钟 < 本轮预估 + 此值 ⇒ 不开新轮、转收尾。
+	// 零值 = 闸不启用（安全侧默认：新增调用方不传就不会被闸介入）。
+	// 上限须 < RoundTimeoutFor(model)，否则「留给最后一轮的时间」比一整轮还长（逻辑错）。
+	BudgetFloor   time.Duration
 	RoundTimeout  time.Duration // 单轮推理限时（对话 120s——0=不限）
 	KeepRecent    int           // 上下文轻量化保留最近 N 条原文（不再一刀切压成 N 条）
 	CompactBudget int           // 压缩**触发线**（token）：整史用量 ≥ 它才真压（= 可用窗口 × 比例）

@@ -1355,7 +1355,7 @@ func chatHandleEvent(turn *chatTurn, evName, data string, streaming, markdown bo
 	case "tool":
 		turn.Tools = append(turn.Tools, chatToolCallJSON(o))
 		turn.prog.line(evName, o)
-	case "tool_ping", "compacting", "compact_done", "retry", "retry_done", "loop_hint", "resume", "checkpoint_failed":
+	case "tool_ping", "compacting", "compact_done", "retry", "retry_done", "loop_hint", "resume", "checkpoint_failed", "round_start":
 		// ★ 这九类**首版只在人面报一行进度**（§7.3/§8.2 的进度面）：正文只由 `delta{output}` 组装。
 		//   ★ 与「未消费事件必须显式登记」（§7.10 第 4 条）同一方向：**列名在此**，✗ 不落 `_ => {}` 静默。
 		if msg := chatProgressLine(evName, o); msg != "" {
@@ -1383,11 +1383,35 @@ func chatProgressLine(evName string, o jsonObj) string {
 	case "retry_done":
 		return "… 重试成功"
 	case "loop_hint":
+		switch cell(o["kind"]) {
+		case "time_budget_warn":
+			return fmt.Sprintf("⚠ 时间将尽 剩 %ss < 预估 %ss×2（已跑 %s 轮）",
+				cell(o["remaining_s"]), cell(o["est_s"]), cell(o["rounds_done"]))
+		case "time_budget_exhausted":
+			return fmt.Sprintf("⚠ 时间耗尽 剩 %ss < 预估 %ss + 底 %ss（已跑 %s 轮 / 样本 %s）",
+				cell(o["remaining_s"]), cell(o["est_s"]), cell(o["floor_s"]),
+				cell(o["rounds_done"]), cell(o["samples"]))
+		case "time_budget_skipped":
+			return fmt.Sprintf("… 预算闸未启用（%s）", cell(o["why"]))
+		}
 		return fmt.Sprintf("⚠ 环提示 %s", cell(o["kind"]))
 	case "resume":
 		return fmt.Sprintf("… 从第 %s 步续跑", cell(o["from_step"]))
 	case "checkpoint_failed":
 		return fmt.Sprintf("⚠ 检查点失败 %s", cell(o["step"]))
+	case "round_start":
+		// 进度可见（GAP-20261127-08）：让人看到「第几轮 / 已用多久 / 墙钟还剩多少」。
+		// rounds_cap=0 表示无轮数上限（此时不要显示「N/N」，否则会误导成「快到头了」）。
+		round := cell(o["round"])
+		capStr := cell(o["rounds_cap"])
+		tail := ""
+		if rem := cell(o["remaining_s"]); rem != "" && rem != "-1" {
+			tail = fmt.Sprintf(" · 墙钟剩 %ss", rem)
+		}
+		if capStr == "" || capStr == "0" {
+			return fmt.Sprintf("… 第 %s 轮%s", round, tail)
+		}
+		return fmt.Sprintf("… 第 %s/%s 轮%s", round, capStr, tail)
 	}
 	return ""
 }

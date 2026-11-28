@@ -88,4 +88,5 @@ func init() {
 	Register(&K2Horizon{})   // 2026-09-08 IFM example-moe-36b（example-moe-36b 架构——需 llama.cpp IFM fork）
 	Register(&DS4{})
 	Register(&Gemma{})
+	Register(&Inkling{}) // 2026-11-27 Inkling-2-Mini（inkling2_loop —— Strata shape 引擎，只吃端口一个参数）
 }

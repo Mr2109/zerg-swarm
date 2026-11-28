@@ -147,6 +147,9 @@ func ForcedTextOnlyNote() string {
 	return "（补轮仍请求工具调用 ⇒ 不再执行、也不再补轮，按已拿到的内容收尾 · " + ForcedTextOnlyMark + "）"
 }
 
+// forcedTextOnlyEmptyNote —— 「末轮只发了工具调用、没有结论」那一句如实说明（唯一出处）。
+const forcedTextOnlyEmptyNote = "（末轮只发出了工具调用、没有给出结论；工具结果已附在上一轮，详见工具轨迹。）"
+
 // forcedTextOnlyContent — 补轮仍请求工具时交付正文怎么取：优先补轮的正文，其次本轮正文，
 // 最后给一句**如实**的说明（不编造结论）。判据只有「有没有正文」这一件本层可知的事实。
 func forcedTextOnlyContent(closing, carry string) string {
@@ -156,7 +159,29 @@ func forcedTextOnlyContent(closing, carry string) string {
 	if strings.TrimSpace(carry) != "" {
 		return carry
 	}
-	return "（末轮只发出了工具调用、没有给出结论；工具结果已附在上一轮，详见工具轨迹。）"
+	return forcedTextOnlyEmptyNote
+}
+
+// forcedTextOnlyContentWithReasoning —— GAP-20261128-01：旧函数的超集，多认一档 Reasoning。
+//
+// 症状：思考型模型（example-35b-v2 / qwen3.8 / k2 —— `chatEngineThinkCapFor` 镜像那三个）实测常见
+// 「正文空、思考区有结论」；收尾轮尤其容易这样 —— 模型在 reasoning 里把结论写完了，
+// 而 forcedTextOnlyContent 只看 Content ⇒ 交付变空。
+//
+// 优先级：补轮正文 > 本轮正文 > **Reasoning** > 如实说明。
+// 为什么 Reasoning 排在两个正文之后：它是过程性内容，能被正文替代就该被替代；
+// 但在「两者都空」时，它比「交白卷」强得多。
+func forcedTextOnlyContentWithReasoning(closing, carry, reasoning string) string {
+	if strings.TrimSpace(closing) != "" {
+		return closing
+	}
+	if strings.TrimSpace(carry) != "" {
+		return carry
+	}
+	if strings.TrimSpace(reasoning) != "" {
+		return reasoning
+	}
+	return forcedTextOnlyEmptyNote
 }
 
 // NeedsForcedAnswer — 本轮正文是否**不算交付**（"", why 为空 = 算交付）。

@@ -2000,10 +2000,16 @@ func worktreePathFor(repoDir, branch string) string {
 
 // createWorktree 建 git worktree（repo 同级——独立目录 + 分支）
 // v2.5.5 T2——任务 git 底座——内部任务隔离开发
-// 工作树数量闸（片10）：4 起告警、8 起拒绝 —— 树越多，编译越慢、磁盘与内存越吃紧。
+// 工作树数量闸（片10）：20 起告警、30 起拒绝 —— 树越多，编译越慢、磁盘与内存越吃紧。
+//
+// ★ 2026-11-28 Mr2109 拍：8 → 30。理由：三路并行调研/开工是常态（每路一棵树），
+//
+//	8 棵一满就全部退 worktree_required ⇒ 对话路连新文件都写不了（实测三路各撞 20~32 轮）。
+//	磁盘实测 AHZ 余 19 TiB，30 棵 × 250M ≈ 7.5G，不是瓶颈；真正的代价是并行编译抢 CPU。
+//	清树仍靠 mtime 淘汰，✗ 不要因为上限抬高就不清。
 const (
-	worktreeWarnN = 4
-	worktreeMaxN  = 8
+	worktreeWarnN = 20
+	worktreeMaxN  = 30
 )
 
 // countWorktrees —— 数 <repo>/../zerg-wt 下的树目录（不看是否有效；失效的也算占用，等 gc 收）。

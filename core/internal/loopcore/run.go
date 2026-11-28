@@ -399,6 +399,19 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	}
 
 	loopStart := time.Now()
+	// ── 时间预算闸（设计稿 v0.9 · 方案 S = RFC 6298 SRTT 三行公式）──
+	// 目的：墙钟到点前主动判断「再来一轮来不及」⇒ 不开新轮、转体面收尾。
+	// 零值 = 闸不启用（cfg.BudgetFloor <= 0 ⇒ bs == nil，全部判断短路）。
+	// 已知边界：本闸防不了「当前这一轮本身」跑超 —— 那是 RoundTimeoutFor 的职责。
+	bs := newBudgetState(cfg.BudgetFloor)
+	budgetExhausted := false
+	budgetReason := ""
+	var prevRoundStart time.Time // 上一轮起点（用于轮末 observe；零值 = 还没有上一轮）
+	if cfg.WallClock <= 0 {
+		emit("loop_hint", `{"kind":"time_budget_skipped","why":"wall_clock_zero"}`)
+	} else if bs == nil {
+		emit("loop_hint", `{"kind":"time_budget_skipped","why":"floor_zero"}`)
+	}
 	seenCalls := map[string]int{}
 	// ★ 无进展判据（2026-11-04）：轮次不设上限后，真正的闸在这里
 	pg := newProgressGate() // 本轮「同工具+同参数」出现次数（治重复劳动：实测 15 轮里同一份设计稿被读 6 次）
@@ -477,11 +490,67 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		executedIDs := map[string]struct{}{}
 		roundCallKeys := make([]string, 0, 4) // 本轮用过的「同工具+同参数」键（喂无进展判据）
 		obsRound = round                      // T1.3：本层真实轮次（会话级结论用它当 Rounds，不猜）
+		// ★ 时间预算闸：先把**上一轮**的实际耗时喂给估计器（本轮起点之前）。
+		// 放在轮首而不是轮末 —— 轮末有多处 break（墙钟/压缩/闸自己），漏一处就少一个样本。
+		if !prevRoundStart.IsZero() && bs != nil {
+			bs.observe(time.Since(prevRoundStart))
+		}
+		prevRoundStart = time.Now()
+		// ★ 进度可见（GAP-20261127-08）：每轮起点给客户端一个可读脉搏。
+		// 动机：长任务跑到第 13、14 轮时，客户端只看到「还在转」，不知道在第几轮、
+		// 还剩多少时间预算 ⇒ 观感与「连接不上」无法区分。这一条不改变任何控制流，
+		// 只是把「现在第几轮 / 已用多久 / 墙钟还剩多少」如实播出去。
+		// 无轮数上限时 lastRound 是 int 最大值（哨兵）⇒ 播 0，让客户端按「无上限」显示。
+		{
+			roundsCap := maxRounds
+			if roundsCap <= 0 {
+				roundsCap = 0
+			}
+			elapsedS := int(time.Since(loopStart).Seconds())
+			remainS := -1
+			if cfg.WallClock > 0 {
+				remainS = int((cfg.WallClock - time.Since(loopStart)).Seconds())
+				if remainS < 0 {
+					remainS = 0
+				}
+			}
+			emit("round_start", mustJSON(map[string]any{
+				"round":        round,
+				"start_round":  startRound,
+				"rounds_cap":   roundsCap, // 0 = 无轮数上限
+				"elapsed_s":    elapsedS,
+				"wall_clock_s": int(cfg.WallClock.Seconds()),
+				"remaining_s":  remainS, // -1 = 未设墙钟
+			}))
+		}
 		// 墙钟
 		if cfg.WallClock > 0 && time.Since(loopStart) > cfg.WallClock {
 			res.ExitKind = "wall_clock"
 			emit("loop_hint", `{"kind":"wall_clock"}`)
 			break
+		}
+		// ── 时间预算闸（设计稿 v0.9）：剩余 < 本轮预估 + 安全底 ⇒ 不开新轮、转收尾 ──
+		// 为什么要它：墙钟是「到点硬掐」，手里那一步只做了一半；这一条在还有余量时
+		// 就判断「再来一轮来不及」，把已完成的说清楚、未完成的列出来，正常返回。
+		// 预估用 RFC 6298 的 SRTT（见 budget.go）：n=1 就能用，且不会被一次异常慢轮永久污染。
+		if bs != nil && cfg.WallClock > 0 {
+			remaining := cfg.WallClock - time.Since(loopStart)
+			if est := bs.estimate(); est > 0 && remaining < est+cfg.BudgetFloor {
+				budgetExhausted = true
+				budgetReason = fmt.Sprintf("剩余 %ds < 本轮预估 %ds + 安全底 %ds",
+					int(remaining.Seconds()), int(est.Seconds()), int(cfg.BudgetFloor.Seconds()))
+				res.ExitKind = "time_budget_exhausted"
+				res.ExitReason = ExitReasonLine("time_budget_exhausted", budgetReason)
+				emit("loop_hint", mustJSON(map[string]any{
+					"kind":        "time_budget_exhausted",
+					"remaining_s": int(remaining.Seconds()),
+					"est_s":       int(est.Seconds()),
+					"floor_s":     int(cfg.BudgetFloor.Seconds()),
+					"samples":     bs.samples,
+					"rounds_done": round - startRound,
+				}))
+				break
+			}
 		}
 		if compact() { // 压缩已用尽 ⇒ 本程收口（不删 transcript）
 			res.ExitKind = "compression_exhausted"
@@ -1121,9 +1190,41 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			deliver(final.Content, final.Finish)
 			if len(final.ToolCalls) > 0 {
 				// 补轮仍请求工具 ⇒ **不执行、不再补**（否则就是死循环）⇒ 正文退回已有内容并标明原因
-				res.Content = AppendTerminalNote(forcedTextOnlyContent(final.Content, carry), ForcedTextOnlyNote())
+				res.Content = AppendTerminalNote(forcedTextOnlyContentWithReasoning(final.Content, carry, final.Reasoning), ForcedTextOnlyNote())
 			}
 			break
+		}
+	}
+	if budgetExhausted {
+		// ── GAP-20261128-04：闸触发 ⇒ 不开新轮，但**补一次收尾推理**让人拿到完整交付 ──
+		// 与 max_rounds 收尾轮（run.go:1169）同构，**两处关键差异**：
+		//   ① 提示语用 ForcedAnswerHint（保留工具能力），不是 ForcedTextOnlyHint ——
+		//      2026-11-25 Mr2109 已否决「一刀切禁工具」（实测后果：连续两路 0 写盘）；
+		//   ② 提示语带 EvidenceStats（内核口径台账：轮数/工具数/写成功数/token/耗时），
+		//      让「已完成什么」有可核的数字垫底，而不是全靠模型自述。
+		carry := res.Content // 本轮正文（可能为空）—— 补轮空产出时退回它，绝不比补之前更少
+		ev := runEvidence(lastRoundSeen, startRound, len(res.Traces), writesOK,
+			tokensOut, int(time.Since(loopStart).Seconds()), tokSeen)
+		emit("loop_hint", mustJSON(map[string]any{"kind": "forced_text_only"}))
+		closing := append([]map[string]any(nil), msgs...)
+		hint := forcedAnswerHintMsgWithStats(ev)
+		hint["content"] = hint["content"].(string) + "\n" + res.ExitReason +
+			"\n【必须】逐条列出：① 已完成什么 ② 还差什么（哪一步、卡在哪）。✗ 解释自己为什么被停 —— 停止原因以上面那行为准。"
+		closing = append(closing, hint)
+
+		if final, ferr := d.callInfer(ctx, model, sysPrompt, closing, NoopDelta, nil); ferr != nil {
+			// 收尾轮失败 ⇒ 至少不丢已有正文（不静默吞）
+			res.Content = AppendTerminalNote(carry, "（收尾轮调用失败："+ferr.Error()+" · "+budgetReason+"）")
+		} else {
+			res.Usage.TotalTokens += final.TotalTokens
+			res.Reasoning = appendReasoning(res.Reasoning, final.Reasoning)
+			deliver(final.Content, final.Finish)
+			if len(final.ToolCalls) > 0 {
+				// 收尾轮仍请求工具 ⇒ 不执行、不再补（否则死循环）⇒ 退回已有正文并标因
+				res.Content = AppendTerminalNote(forcedTextOnlyContentWithReasoning(final.Content, carry, final.Reasoning), ForcedTextOnlyNote())
+			} else {
+				res.Content = final.Content
+			}
 		}
 	}
 	if res.ExitKind == "" {

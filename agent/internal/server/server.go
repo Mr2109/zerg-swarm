@@ -292,13 +292,23 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 	// 等待结果：**秒数只用于排队期**（排队中没有可观察的推进 ⇒ 时间兜底）；
 	// 一旦 worker 出队开始执行（startedCh 收到信号），就不再计时，执行期活性交看门狗按证据判。
 	var res inferResult
+	keepaliveStarted := false // ★ 保活模式已发过 SSE 头 ⇒ 后续绝不能再 WriteHeader（写了就是重复写头）
 	select {
 	case res = <-resultCh:
 	case <-startedCh:
 		logx.Infof("infer", "出队", "model", model, "queued_ms", time.Since(inferT0).Milliseconds())
 		// 乙-2：出队那一刻 = 排队结束 ⇒ 在此设排队时长（幂等；放"结果到手后"✗ 会把推理也算进排队）
 		w.Header().Set("X-Zerg-Queued-Ms", strconv.FormatInt(time.Since(inferT0).Milliseconds(), 10))
-		res = <-resultCh // 执行期：无时长上限（真卡死由看门狗判死；客户端断开由 ctx 取消）
+		if stream {
+			// ★ 执行期保活（GAP-20261127-07）：流式请求等 worker 结果期间必须持续给客户端字节。
+			// 实测（2026-11-27 生产）：26K token 的 prefill 要 76 秒，引擎在这 76 秒里连响应头都不发
+			// ⇒ 本端 res <- resultCh 阻塞 ⇒ 上游主控 client.Do() 同样阻塞 ⇒ 客户端零字节 76 秒
+			// ⇒ 判定「连接不上」。治本：先等 2s（快请求不改变语义），仍无结果才切保活模式：
+			// 立刻发 SSE 头 + 每 5s 一帧 `: keepalive`（SSE 注释帧，合规客户端一律忽略但连接不解。
+			res, keepaliveStarted = s.waitResultWithKeepalive(w, resultCh)
+		} else {
+			res = <-resultCh // 非流式：无时长上限（真卡死由看门狗判死；客户端断开由 ctx 取消）
+		}
 	case <-time.After(s.inferWaitTimeout()):
 		logx.Warnf("infer", "排队超时⇒503", "model", model, "waited_s", int(s.inferWaitTimeout().Seconds()))
 		// 排队上限到达：明确告知"可稍后重试"，并让客户端知道等多久合理（不静默、不硬截断）。
@@ -315,6 +325,11 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 	}
 	{
 		if res.err != nil {
+			if keepaliveStarted {
+				// 头已发（200 + SSE）⇒ 不能再改状态码，把失败作为 SSE 错误事件交给客户端。
+				writeSSEError(w, "inference failed", res.err)
+				return
+			}
 			writeInferError(w, 500, "inference failed", res.err)
 			return
 		}
@@ -357,7 +372,11 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 			// 关在这里而不是 worker 里：所有权已随结果转过来，读完/出错都要还连接。
 			defer res.stream.Close()
 			w.Header().Set("Cache-Control", "no-cache")
-			w.WriteHeader(res.status)
+			// ★ 保活模式已经把 200 + SSE 头发出去过了 ⇒ 这里绝不能再写一次头（重复写头会被 Go 忽略并打警告，
+			//   更糟的是把真实的 res.status 丢掉）。保活路径下客户端收到的就是「200 + 若干 : keepalive + 真事件」。
+			if !keepaliveStarted {
+				w.WriteHeader(res.status)
+			}
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
@@ -379,44 +398,201 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// waitResultWithKeepalive —— 流式请求「执行期等结果」阶段的保活闸（GAP-20261127-07）。
+//
+// 背景（2026-11-27 生产实测）：请求出队后，worker 要等引擎把 prefill 跑完才会拿到 resp.Body，
+// 26K token 的 prefill 在 PC01 上要 76 秒，这 76 秒里引擎连 HTTP 响应头都不发
+// ⇒ 本端 res <- resultCh 一直阻塞 ⇒ 上游主控的 client.Do() 同样阻塞 ⇒ 客户端零字节 76 秒
+// ⇒ Hermes 对话判「连接不上」。
+//
+// 做法：先等 fastPathGrace（快请求走原路径，语义零变化）；仍无结果则切「保活模式」：
+//   - 立刻写出 SSE 头（200 + text/event-stream）+ 标记头 X-Zerg-Keepalive: 1
+//   - 每 keepaliveInterval 写一帧 `: keepalive\n\n`（SSE 注释帧：合规客户端一律忽略，但连接不解）
+//   - 拿到真结果即返回，并告诉调用方「头已发过」（第二个返回值），让它不要重复 WriteHeader
+//
+// 红线：
+//   - 写保活帧失败（客户端已断开）⇒ 立即返回 499 结果，让调用方走「client gone」收尾，
+//     绝不继续空转占槽位。
+//   - 保活帧只是注释行，不掺任何业务数据；正文仍由 copyFlush 原样透传，不缓冲、不改写。
+func (s *Server) waitResultWithKeepalive(w http.ResponseWriter, resultCh <-chan inferResult) (inferResult, bool) {
+	entryT := time.Now()
+	logx.Infof("infer", "保活闸进入", "grace_s", int(keepaliveFastPathGrace.Seconds()), "interval_s", int(keepaliveInterval.Seconds()))
+	// 快路径：一小段时间内拿到结果就完全不改变行为（覆盖绝大多数短请求）。
+	select {
+	case res := <-resultCh:
+		logx.Infof("infer", "保活闸快路径命中", "after_ms", time.Since(entryT).Milliseconds(), "status", res.status)
+		return res, false
+	case <-time.After(keepaliveFastPathGrace):
+		logx.Infof("infer", "保活闸宽限期到", "after_ms", time.Since(entryT).Milliseconds())
+	}
+
+	f, ok := w.(http.Flusher)
+	if !ok {
+		// 不支持 Flush 的 ResponseWriter（极少数中间件包装）⇒ 退回原来的阻塞语义，不硬造保活。
+		logx.Warnf("infer", "保活闸放弃⇒ResponseWriter 不支持 Flush", "type", fmt.Sprintf("%T", w))
+		return <-resultCh, false
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Zerg-Keepalive", "1") // 让上游/排障一眼看出「这个响应开头是保活，不是真事件」
+	w.WriteHeader(http.StatusOK)
+	f.Flush()
+
+	logx.Infof("infer", "保活开闸", "after_ms", keepaliveFastPathGrace.Milliseconds(), "interval_s", int(keepaliveInterval.Seconds()))
+
+	ticker := time.NewTicker(keepaliveInterval)
+	defer ticker.Stop()
+	start := time.Now()
+	for {
+		select {
+		case res := <-resultCh:
+			logx.Infof("infer", "保活收尾", "total_s", int(time.Since(start).Seconds()))
+			return res, true
+		case <-ticker.C:
+			if _, werr := w.Write([]byte(": keepalive\n\n")); werr != nil {
+				// 客户端已断开：如实上抛 499，由调用方按「client gone」收尾（不占槽位、不计失败）。
+				logx.Warnf("infer", "保活写失败⇒客户端已断", "err", werr.Error(), "elapsed_s", int(time.Since(start).Seconds()))
+				return inferResult{status: 499, body: []byte(`{"error":"client gone"}`)}, true
+			}
+			f.Flush()
+		}
+	}
+}
+
+// writeSSEError —— 头已按 SSE 发出后的错误收尾：把失败作为一条 SSE 事件交给客户端。
+//
+// 为什么需要：保活模式已经把 200 写死了，此刻 worker 才回失败，改状态码已不可能
+// （HTTP 头不可回滚）。硬丢弃等于让客户端永远等不到解释；所以发一条显式的错误事件，
+// 让客户端能区分「真失败」与「还在算」。格式与 OpenAI 错误体同形，外层包成 data: 帧。
+func writeSSEError(w http.ResponseWriter, msg string, err error) {
+	detail := ""
+	if err != nil {
+		detail = err.Error()
+	}
+	payload := map[string]interface{}{
+		"error": map[string]interface{}{
+			"message": msg,
+			"detail":  detail,
+			"type":    "inference_error",
+		},
+	}
+	b, _ := json.Marshal(payload)
+	if _, werr := w.Write([]byte("event: error\ndata: " + string(b) + "\n\n")); werr != nil {
+		log.Printf("[server] SSE 错误帧写入失败: %v", werr)
+	}
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// 保活节奏：2 秒宽限期（快请求零影响）+ 5 秒心跳（远小于任何常见 30s/60s/120s 客户端超时）。
+const (
+	keepaliveFastPathGrace = 2 * time.Second
+	keepaliveInterval      = 5 * time.Second
+)
+
 // copyFlush 边读边写边 Flush：每读到一块就立刻交给客户端，绝不等读完再发。
 //
 // 这是「流式真的流式」的执行件：上游每吐一个 SSE 事件，本端就 Flush 一次
 // ⇒ 客户端首字节约等于预填充（prefill）耗时，而不是整段生成的总时长。
 // 读出错（含客户端断开导致的写失败）如实返回，由调用方记日志——不静默吞掉。
+//
+// ★ GAP-20261127-07（2026-11-27 生产实测定位）：**首轮 prefill 期间引擎一个字节都不吐**。
+// 实测 26K token 的 prefill 要 76 秒，而引擎在这 76 秒里既不发响应头也不发首块数据
+// ⇒ 本函数在 r.Read 上阻塞 76 秒 ⇒ 客户端零字节 76 秒 ⇒ 判「连接不上」。
+// 注意：卡点**不在**等 resultCh（那条 14ms 就有结果了，引擎早早回了响应头），
+// 而在读完响应头之后、等**首块正文**这一段。所以保活必须落在这里。
+//
+// 做法：把阻塞的 r.Read 挪进后台 goroutine，主循环用 select 同时听「新数据」与「心跳」；
+// 心跳到点时写一帧 SSE 注释 `: keepalive`（合规客户端一律忽略，但链路持续有字节）。
+// 上游正常吐数据时 ticker 很少命中，几乎零额外开销。
 func copyFlush(w http.ResponseWriter, r io.Reader) (int64, error) {
 	f, _ := w.(http.Flusher)
 	// ★ G1 空闲超时：每次写前把写截止时间推到 now+idle。客户端长时间不读（或已失联）时，
 	// 写会超时返回 ⇒ 本轮取消，不再挂着占槽位。背压是**结构性的**：这里没有中间队列，
 	// 读多少写多少，引擎侧被 TCP 窗口直接压住（不存在无界缓冲）。
 	rc := http.NewResponseController(w)
-	buf := make([]byte, 32*1024)
 	var total int64
 	// ★ GAP-20261122-01（2026-11-23）：起始先给一次截止 —— 第一次写就可能被冻结的客户端卡住，
 	//   那时还没有「上一次成功写」可依，没有这一步就等于首包无上限。
 	_ = rc.SetWriteDeadline(time.Now().Add(streamIdleTimeout()))
+
+	// 读 goroutine：只在后台搬运字节，不做任何写。
+	// 边界：消费方退出时关 done ⇒ 本 goroutine 不再往 ch 里塞（避免卡死在满 channel 上泄漏）；
+	// 底层 r 由调用方 defer Close（见 handleInfer），Close 会让 r.Read 返回错误 ⇒ 本 goroutine 自然退出。
+	type readChunk struct {
+		data []byte
+		err  error
+	}
+	ch := make(chan readChunk, 4)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, rerr := r.Read(buf)
+			if n > 0 {
+				// 必须复制：buf 要复用，交出切片后本 goroutine 会立刻继续读下一块。
+				cp := make([]byte, n)
+				copy(cp, buf[:n])
+				select {
+				case ch <- readChunk{data: cp}:
+				case <-done:
+					return
+				}
+			}
+			if rerr != nil {
+				select {
+				case ch <- readChunk{err: rerr}:
+				case <-done:
+				}
+				return
+			}
+		}
+	}()
+
+	ticker := time.NewTicker(keepaliveInterval)
+	defer ticker.Stop()
+
 	for {
-		n, rerr := r.Read(buf)
-		if n > 0 {
-			if _, werr := w.Write(buf[:n]); werr != nil {
+		select {
+		case c, ok := <-ch:
+			if !ok {
+				return total, nil
+			}
+			if c.err != nil {
+				if c.err == io.EOF {
+					return total, nil
+				}
+				return total, c.err
+			}
+			if len(c.data) > 0 {
+				if _, werr := w.Write(c.data); werr != nil {
+					return total, werr
+				}
+				total += int64(len(c.data))
+				// ★ 只在**这次写成功**之后才顺延：基准是「客户端真的收下了这一片」。
+				//   旧实现把截止点在「上游出片」时顺延 ⇒ 上游持续吐 SSE、客户端冻结也照样 n>0，
+				//   截止时刻被无限推后 ⇒ 空闲超时形同虚设（实测 SIGSTOP 45s 不断连接）。
+				//   改后：客户端不读 ⇒ 内核发送缓冲塞满 ⇒ 下一次写阻塞 ⇒ 在「上次成功写 + idle」
+				//   处超时报错 ⇒ 本轮取消，不再占槽位（背压仍是结构性的，无中间队列）。
+				_ = rc.SetWriteDeadline(time.Now().Add(streamIdleTimeout()))
+				if f != nil {
+					f.Flush()
+				}
+			}
+		case <-ticker.C:
+			// ★ 保活：上游（引擎）在 prefill 期间长时间不吐数据时，给客户端一帧 SSE 注释。
+			// 写失败 = 客户端已断 ⇒ 如实返回，由调用方按 client gone 收尾，不空转占槽位。
+			if _, werr := w.Write([]byte(": keepalive\n\n")); werr != nil {
 				return total, werr
 			}
-			total += int64(n)
-			// ★ 只在**这次写成功**之后才顺延：基准是「客户端真的收下了这一片」。
-			//   旧实现把截止点在「上游出片」时顺延 ⇒ 上游持续吐 SSE、客户端冻结也照样 n>0，
-			//   截止时刻被无限推后 ⇒ 空闲超时形同虚设（实测 SIGSTOP 45s 不断连接）。
-			//   改后：客户端不读 ⇒ 内核发送缓冲塞满 ⇒ 下一次写阻塞 ⇒ 在「上次成功写 + idle」
-			//   处超时报错 ⇒ 本轮取消，不再占槽位（背压仍是结构性的，无中间队列）。
 			_ = rc.SetWriteDeadline(time.Now().Add(streamIdleTimeout()))
 			if f != nil {
 				f.Flush()
 			}
-		}
-		if rerr != nil {
-			if rerr == io.EOF {
-				return total, nil
-			}
-			return total, rerr
 		}
 	}
 }

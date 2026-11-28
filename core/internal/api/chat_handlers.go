@@ -1170,6 +1170,10 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 	kres := loopcore.Run(turnCtx, loopcore.Config{
 		MaxRounds: chat.MaxToolRounds, WallClock: chat.WallClockFor(se.Model),
 		RoundTimeout: chat.RoundTimeoutFor(se.Model), KeepRecent: 3,
+		// ★ 时间预算闸（设计稿 v0.9）：安全底取单轮限时的一半 ——
+		// 既保证「留给收尾轮的时间」够用，又必 < RoundTimeoutFor（否则「预留」比一整轮还长，逻辑错）。
+		// 普通模型 60s / 思考型（example-35b-v2·qwen3.8·k2）300s，随模型自动缩放。
+		BudgetFloor:   chat.RoundTimeoutFor(se.Model) / 2,
 		CompactBudget: compactRo.Threshold,
 		// ★ GAP-20261124-04：触发用量用**引擎上轮回据**（真值），不再用本地估算。
 		// ★ 2026-11-25 修（治本前的最小步）：**绝不能**把 se.InputTokens 当本轮用量 ——
@@ -1832,9 +1836,11 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	//   不再「流式传空串 ⇒ tools 漏扣」。
 	compactRo := chat.CompactThresholdFor(se.Model, sysPrompt, "")
 	kres := loopcore.Run(runCtx, loopcore.Config{
-		MaxRounds:     chat.MaxToolRounds,
-		WallClock:     chat.WallClockFor(se.Model),
-		RoundTimeout:  chat.RoundTimeoutFor(se.Model),
+		MaxRounds:    chat.MaxToolRounds,
+		WallClock:    chat.WallClockFor(se.Model),
+		RoundTimeout: chat.RoundTimeoutFor(se.Model),
+		// ★ 时间预算闸（设计稿 v0.9）：与非流式路径同一口径 —— 安全底 = 单轮限时的一半。
+		BudgetFloor:   chat.RoundTimeoutFor(se.Model) / 2,
 		KeepRecent:    3,
 		CompactBudget: compactRo.Threshold,
 		// ★ GAP-20261124-04：触发用量用**引擎上轮回据**（真值），不再用本地估算。
@@ -2089,7 +2095,19 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// P4-48 最终回答质量检测: content 是推理文本（英文推理开头/无中文——example-35b-v2 通病）→ 重试一次"请用中文直接回答"
 	if !isChineseAnswer(result.Content) && len(traces) > 0 {
 		// T3.5：这条提醒是**代码注入进提示**的字串 ⇒ 必须过纯净度守卫（提醒里漏 now()/随机数是可判定的）
-		reminder := "（你的上一条输出是思考过程——不是回答。请用中文直接回答用户的问题——基于已获取的工具结果——简洁总结。）"
+		//
+		// ★ GAP-20261127-04：不许预设「已有工具结果」。
+		// 病灶：旧文案无条件写「基于已获取的工具结果」，但 `len(traces) > 0` 只证明**调过工具**，
+		// 不证明**拿到了结果** —— 工具全报错时（`tr.Error != ""`），模型会去找不存在的证据 ⇒
+		// 反复自问为什么看不到结果 ⇒ 元思考空转烧光预算（实测一类）。
+		// ⇒ 按「有没有**成功**回执」分两句：有就据实说，没有就让它说清失败、别硬编。
+		okTraces := 0
+		for _, tr := range traces {
+			if tr.Error == "" {
+				okTraces++
+			}
+		}
+		reminder := chineseRetryReminder(okTraces)
 		cur = append(cur, map[string]any{"role": "user", "content": reminder})
 		var retryRes *chat.InferResult
 		// P4-50 重试轮也限时（模型可能继续绕——不答中文——60s 截断）
@@ -3012,4 +3030,20 @@ func sessionWriteGateBlocks(argv []string) bool {
 		}
 	}
 	return false
+}
+
+// chineseRetryReminder —— 「英文推理 → 请用中文直接回答」那一发的提示文案（纯函数，可单测）。
+//
+// ★ GAP-20261127-04：不许预设「已有工具结果」。
+// 调用点条件只保证「调过工具」（`len(traces) > 0`），**不保证拿到了结果** ——
+// 工具全报错时若还说「基于已获取的工具结果」，模型会去找不存在的证据 ⇒
+// 反复自问为什么看不到 ⇒ 元思考空转烧光预算。
+//
+// okTraces = 有**成功**回执（`Error == ""`）的工具调用条数。
+func chineseRetryReminder(okTraces int) string {
+	if okTraces > 0 {
+		return "（你的上一条输出是思考过程——不是回答。请用中文直接回答用户的问题——基于已获取的工具结果——简洁总结。）"
+	}
+	// 零成功回执：让它说清失败，别硬编（也不许反复自问）。
+	return "（你的上一条输出是思考过程——不是回答。请用中文直接回答用户的问题——本轮工具调用均未成功、没有可用回执；请如实说明「工具报错、未取到证据」，不要猜、也不要反复自问。简洁总结。）"
 }

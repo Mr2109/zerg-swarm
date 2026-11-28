@@ -28,6 +28,9 @@ const (
 	TerminalResume           TerminalState = "resume"            // 保存状态续跑：落检查点，下次继续
 	TerminalAbortCompensated TerminalState = "abort_compensated" // 带补偿中止：登记不可逆改动，可回滚
 	TerminalEscalate         TerminalState = "escalate"          // 升级给人：带摘要与建议
+	// TerminalDone — 第五态「已完成」：任务真做完、无剩余工作、无需人判断 ⇒ 自然结束
+	// 区别于其余四终局（全是「没做完」出口）：有回执的步 > 0 且 HasRemainingWork==false
+	TerminalDone TerminalState = "done"
 )
 
 // TerminalInput — 决定四终局所需的事实（全部来自观测/回执，不猜）
@@ -49,6 +52,13 @@ func ChooseTerminal(in TerminalInput) (TerminalState, string) {
 		return TerminalDegrade, "已完成的步 > 0 且仍有可独立完成的部分 ⇒ 降级：做完能做的，如实标注未覆盖部分"
 	case in.CompletedSteps > 0 && in.Checkpointable:
 		return TerminalResume, "有进展且有明确待办 ⇒ 落检查点后保存状态续跑"
+	case in.CompletedSteps > 0 && !in.NeedsHumanJudgment:
+		// 第五态「已完成」：有回执的步 > 0、**没声明剩余工作**、无需人判断 ⇒ 自然结束。
+		// ★ 为什么排在 Checkpointable **之后**（2026-11-28 实测）：`Checkpointable=true` 是调用方
+		//   明确说「这里可以接着跑」—— 比 `HasRemainingWork=false`（只是「没声明有剩余」，
+		//   可能是不知道）更强的信号。反过来会打破既有语义（terminal_test.go 那条
+		//   `{CompletedSteps:1, Checkpointable:true} ⇒ resume` 立刻红）。
+		return TerminalDone, "已完成的步 > 0、无剩余工作、无需人判断 ⇒ 任务已完成"
 	case in.NeedsHumanJudgment:
 		return TerminalEscalate, "卡在需要人的判断 ⇒ 升级给人：附状态摘要与建议下一步"
 	default:
@@ -63,6 +73,7 @@ func TerminalNote(st TerminalState, detail string) string {
 		TerminalResume:           "【已保存，可续跑】",
 		TerminalAbortCompensated: "【带补偿中止】",
 		TerminalEscalate:         "【已升级给人】",
+		TerminalDone:             "【已完成】",
 	}[st]
 	if prefix == "" {
 		prefix = "【已结束】"
