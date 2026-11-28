@@ -154,6 +154,20 @@ func TestCLIExecNoTTYNoPrompt(t *testing.T) {
 // zergSourceNewerThan —— 有没有比 bin 更新的 Go 源码（只看 core/ 下的 .go，跳过 _test.go）。
 // 返回 (是否更新, 最新那件的相对路径)。
 func zergSourceNewerThan(binPath string) (bool, string) {
+	// ★ GAP-20261128-07（实测 2026-11-28）：**物化索引树里 mtime 判据恒假**。
+	//
+	// 提交闸把仓物化到同级 `.zerg-gate-idx-*` 后跑本包（日志 `_rootfp.log` 的 `仓根=` 即物化树），
+	// 而物化时**不保 mtime** ⇒ 树里每件 `.go` 的 mtime 都是物化时刻 ⇒「源码比 bin 新」必成立。
+	// 实测后果：本闸在门里 66 条用例全红（全报「bin/zerg 比源码旧（zerg_egg_version.go）」），
+	// 而 bin=11-28 08:52 实际**晚于**源最新件 11-22 17:06（判据取反）；同一包在主树实跑 ok 496.886s 全绿。
+	// ⇒ 物化树不是主树，那里比 mtime 无参考意义：直接放行（真新鲜度由主树那条判）。
+	// 同款病灶与正解见 `check_artifact_source_parity.go:16-19`（门74 已改看内容指纹、不看 mtime）。
+	//
+	// ★ 这里用字面量而非 `matRootPrefix`：本文件是 `package zerg_test`（外部测试包），
+	//   而那个常量在 `package main` ⇒ 不可见（实测 undefined 编译失败）。
+	if abs, aerr := filepath.Abs(binPath); aerr == nil && strings.Contains(abs, ".zerg-gate-idx-") {
+		return false, ""
+	}
 	bi, err := os.Stat(binPath)
 	if err != nil {
 		return false, ""
