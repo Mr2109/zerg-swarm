@@ -104,9 +104,9 @@ func FindTaskReport(workdir string) string {
 	}
 	// 注意: 不回退共享路径（/tmp/internal-task-report.md——毒源——2026-08-21 发现）
 	// 共享路径会被多任务覆盖——误读旧报告=假完成误过——宁可失败也不读共享
-	// v2.5.5 修复（2026-08-24 Mr2109——C 毒源）: 去掉 docs/issues 回退
+	// v2.5.5 修复（2026-08-24 Mr2109——C 毒源）: 去掉 Zerg-内部文档/issues 回退
 	// 之前回退到 workdir/docs/issues/（任务单报告）——但 workdir 可能是 repo（内部任务 worktree 场景）
-	// → 读到仓库内其他任务的 docs/issues/*.md（任务单≠执行报告）——假完成误过——毒源！
+	// → 读到仓库内其他任务的 Zerg-内部文档/issues/*.md（任务单≠执行报告）——假完成误过——毒源！
 	// 执行报告只认: 任务目录 internal-task-report.md（FindTaskReport 前两层已覆盖）
 	return ""
 }

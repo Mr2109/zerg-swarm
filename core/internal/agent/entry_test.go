@@ -357,13 +357,13 @@ func TestTransitionIssue_IllegalTransition(t *testing.T) {
 	}
 }
 
-// --- 14. 落点 = 内部任务单目录（**不是**仓内 docs/issues）---
+// --- 14. 落点 = 内部任务单目录（**不是**仓内 Zerg-内部文档/issues）---
 
 // TestSubmitTask_WritesToConfiguredIssuesDirNotRepo —— §二十一 已红第 14 条（批 C · T-36）后的契约：
-// 派单落在 `statepath.IssuesDir()`（状态目录下），**不再**按 CWD 写仓内 `docs/issues`。
+// 派单落在 `statepath.IssuesDir()`（状态目录下），**不再**按 CWD 写仓内 `Zerg-内部文档/issues`。
 //
-// 这条测试原来叫 `TestSubmitTask_WriteToIssuesDir`，断言的是「路径里含 docs/issues」——那正是已红的形态
-// （按 CWD 选址 ⇒ 谁在主仓根下派一单，主仓的 docs/issues 就被造回来）。T-36 把它改成**成对**两格：
+// 这条测试原来叫 `TestSubmitTask_WriteToIssuesDir`，断言的是「路径里含 Zerg-内部文档/issues」——那正是已红的形态
+// （按 CWD 选址 ⇒ 谁在主仓根下派一单，主仓的 Zerg-内部文档/issues 就被造回来）。T-36 把它改成**成对**两格：
 //
 //	① 单子在配置的落点里（正控）；
 //	② CWD 下**没有** docs/issues（负控 = 已红的形态不得复现）。
@@ -396,6 +396,6 @@ func TestSubmitTask_WritesToConfiguredIssuesDirNotRepo(t *testing.T) {
 	}
 	// ② 负控：CWD（= 假主仓）下不得出现 docs/issues
 	if _, serr := os.Stat(filepath.Join(tmpDir, "docs", "issues")); serr == nil {
-		t.Errorf("CWD 下又被造出 docs/issues —— 已红第 14 条的形态复现了：%s", filepath.Join(tmpDir, "docs", "issues"))
+		t.Errorf("CWD 下又被造出 Zerg-内部文档/issues —— 已红第 14 条的形态复现了：%s", filepath.Join(tmpDir, "docs", "issues"))
 	}
 }

@@ -1,7 +1,7 @@
 // family_review.go —— `zerg review`（脑确认复查 · **归入命令面** · 批 B3）。
 //
 // 源件 = 独立入口 `core/cmd/zerg-review/main.go`（178 行 · 位置参数两枚 + 一枚动作 + 一枚旗标
-// `-repo`）。本件是那一件的**逐面搬**：读 `docs/issues/<id>.md` → 判状态必须是 `waiting_review`
+// `-repo`）。本件是那一件的**逐面搬**：读 `Zerg-内部文档/issues/<id>.md` → 判状态必须是 `waiting_review`
 // → `approve`（分支 merge 回 main ＋ issue → done）/ `reject`（丢分支 ＋ issue → retry）/
 // `list`（列在等脑确认的单）。
 //
@@ -24,7 +24,7 @@
 //	· `reject`：有分支才丢（`git checkout main` + `git branch -D <分支>`），然后
 //	  `waiting_review → retry` 并写回 issue。
 //	· 状态流转一律走 `agent.TransitionIssue`（唯一真源；本件不自造状态机）。
-//	· `list`：逐件读 `docs/issues/*.md`，只列正文含 `- **状态**: waiting_review` 的，
+//	· `list`：逐件读 `Zerg-内部文档/issues/*.md`，只列正文含 `- **状态**: waiting_review` 的，
 //	  格式 `  <id>: <任务>`；一件没有 ⇒ `  (no tasks awaiting approval)`。
 //
 // 退码（真源 = `exitcodes.go` 的表；本文件不写死数字）：
@@ -227,7 +227,7 @@ func reviewRun(inv *invocation, cfg reviewCfg, stdout, stderr io.Writer) int {
 
 // reviewListWaiting —— 源件 `listWaiting` 的逐字搬（表头 / 行格式 / 空档判词全同）。
 //
-// 唯一差别：`docs/issues/` **不存在** ⇒ 照源件出「no tasks awaiting approval」并退 0
+// 唯一差别：`Zerg-内部文档/issues/` **不存在** ⇒ 照源件出「no tasks awaiting approval」并退 0
 // （没有任务目录 = 没有在等的单，这是真话）；其余读错（权限等）⇒ 判词 + 退 1（读不到不许当健康）。
 func reviewListWaiting(inv *invocation, workDir string, stdout, stderr io.Writer) int {
 	dir := filepath.Join(workDir, reviewIssuesDir)

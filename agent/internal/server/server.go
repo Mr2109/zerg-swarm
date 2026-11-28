@@ -300,7 +300,7 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 		// 乙-2：出队那一刻 = 排队结束 ⇒ 在此设排队时长（幂等；放"结果到手后"✗ 会把推理也算进排队）
 		w.Header().Set("X-Zerg-Queued-Ms", strconv.FormatInt(time.Since(inferT0).Milliseconds(), 10))
 		if stream {
-			// ★ 执行期保活（GAP-20261127-07）：流式请求等 worker 结果期间必须持续给客户端字节。
+			// ★ 执行期保活（2026-11-27 生产实测）：流式请求等 worker 结果期间必须持续给客户端字节。
 			// 实测（2026-11-27 生产）：26K token 的 prefill 要 76 秒，引擎在这 76 秒里连响应头都不发
 			// ⇒ 本端 res <- resultCh 阻塞 ⇒ 上游主控 client.Do() 同样阻塞 ⇒ 客户端零字节 76 秒
 			// ⇒ 判定「连接不上」。治本：先等 2s（快请求不改变语义），仍无结果才切保活模式：
@@ -398,7 +398,7 @@ func (s *Server) handleInfer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// waitResultWithKeepalive —— 流式请求「执行期等结果」阶段的保活闸（GAP-20261127-07）。
+// waitResultWithKeepalive —— 流式请求「执行期等结果」阶段的保活闸（2026-11-27）。
 //
 // 背景（2026-11-27 生产实测）：请求出队后，worker 要等引擎把 prefill 跑完才会拿到 resp.Body，
 // 26K token 的 prefill 在 PC01 上要 76 秒，这 76 秒里引擎连 HTTP 响应头都不发
@@ -499,7 +499,7 @@ const (
 // ⇒ 客户端首字节约等于预填充（prefill）耗时，而不是整段生成的总时长。
 // 读出错（含客户端断开导致的写失败）如实返回，由调用方记日志——不静默吞掉。
 //
-// ★ GAP-20261127-07（2026-11-27 生产实测定位）：**首轮 prefill 期间引擎一个字节都不吐**。
+// ★ 2026-11-27（生产实测定位）：**首轮 prefill 期间引擎一个字节都不吐**。
 // 实测 26K token 的 prefill 要 76 秒，而引擎在这 76 秒里既不发响应头也不发首块数据
 // ⇒ 本函数在 r.Read 上阻塞 76 秒 ⇒ 客户端零字节 76 秒 ⇒ 判「连接不上」。
 // 注意：卡点**不在**等 resultCh（那条 14ms 就有结果了，引擎早早回了响应头），

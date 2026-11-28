@@ -1340,7 +1340,7 @@ var chsBaseline = chsBaselineSet{
 	//   `zerg gate check check-help-shape --emit-baseline --bin <新制品>` 取数**照抄**（禁手写）。
 	//   `help --all` / `help dangerous` / `help config` 三面**一分未变**（本单只动裸 `help` 与 `help --index`）。
 	"help":           {HasLines: true, Lines: 535, HasBytes: true, Bytes: 158582, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
-	"help dangerous": {HasLines: true, Lines: 180, HasBytes: true, Bytes: 68021, HasRows: true, Rows: 168, HasTail: true, Tail: "上表 168 条：**已开放 155 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
+	"help dangerous": {HasLines: true, Lines: 180, HasBytes: true, Bytes: 68031, HasRows: true, Rows: 168, HasTail: true, Tail: "上表 168 条：**已开放 155 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }
 

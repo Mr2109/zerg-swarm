@@ -2,7 +2,7 @@
 //
 // 落点 = `package main`（**内部**）：判据要直接读命令树真源（`commands` / `CommandInfoOfForTest`）
 // 与解析面入口（`reviewParse`），并要能对**合成盘面**逐字节判「动没动盘」。
-// 全部合成盘面（`t.TempDir()` 当工作目录与仓库）：不碰真 `~/.zerg/state`、不碰真 `docs/issues/`、
+// 全部合成盘面（`t.TempDir()` 当工作目录与仓库）：不碰真 `~/.zerg/state`、不碰真 `Zerg-内部文档/issues/`、
 // 不碰本仓的 git（每个仓库都是测试里 `git init` 出来的临时仓）。
 //
 // 本件钉住的四格（任务单 §三 B3 的「判据件至少」）：

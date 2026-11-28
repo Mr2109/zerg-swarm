@@ -223,9 +223,9 @@ func skillsDirFromConfig() string {
 
 // IssuesDir — 内部任务单（issue）目录：引擎写单与调度扫单的**唯一出口**。
 // 解析顺序：ZERG_ISSUES_DIR → <ZERG_STATE_DIR>/issues（默认 ~/.zerg/state/issues/）。
-// 显式覆盖 = 唯一来源，**不退旧**：即便该路径不存在也原样返回（不 stat、不回退仓内 docs/issues）——
+// 显式覆盖 = 唯一来源，**不退旧**：即便该路径不存在也原样返回（不 stat、不回退仓内 Zerg-内部文档/issues）——
 // 口径照 idle_persist.go 的 idleReadPath：覆盖即「我已指定唯一来源」；不猜、不假装有。
-// 为什么不默认放仓内：docs/issues/ 随 git 走、要评审要归档，而任务单是**运行态活数据**；
+// 为什么不默认放仓内：Zerg-内部文档/issues/ 随 git 走、要评审要归档，而任务单是**运行态活数据**；
 // 放统一状态目录才随 ZERG_STATE_DIR 一起可迁、第二实例天然隔离（B1 环境无关化定案）。
 func IssuesDir() string {
 	if d := strings.TrimSpace(os.Getenv("ZERG_ISSUES_DIR")); d != "" {

@@ -428,7 +428,7 @@ func TestScanIssuesEmptyDir(t *testing.T) {
 	workDir := newTestWorkDir(t)
 	createTestWorkersConfig(t, workDir, 2)
 
-	// 不创建 docs/issues/ 目录
+	// 不创建 Zerg-内部文档/issues/ 目录
 	s := NewScheduler(workDir)
 	s.SetRunner(func(path string) int { return 0 }) // mock——不启动真实 agent
 	issues, err := s.ScanIssues()

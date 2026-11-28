@@ -9,7 +9,7 @@ package agent
 //
 // 旧文件不搬不删不改: T1 用「旧目录条目逐字不变」钉住（dirFileNames 复用 state_paths_migrate_test.go）。
 // 隔离纪律: 一律 t.Setenv（ZERG_STATE_DIR/ZERG_WORKSPACE 指向 t.TempDir()）——
-// 不碰真机 ~/.zerg/state、不碰仓内 docs/issues、不依赖 /tmp 真目录、不写死绝对路径。
+// 不碰真机 ~/.zerg/state、不碰仓内 Zerg-内部文档/issues、不依赖 /tmp 真目录、不写死绝对路径。
 
 import (
 	"fmt"

@@ -57,7 +57,7 @@ func cmdtable_memory() []*command {
 			// 树里不标 D2 会让 `zerg help` 与运行时判词「是 D2 档」两处打架。
 			danger: &dangerSpec{dangerD2, "（记忆条目）",
 				"向 `<记忆根>/<scope>/MEMORY.md|USER.md` 追加一整条（memory 包原子写 · 预算 2200/1375 · 超了整批不落 ⇒ 要同批腾位）",
-				"设计稿 docs/01-设计/设计-虫族记忆体系.md §3.2（逐条防呆表 · 超预算整批拒）· 同族先例 skill new（D2）",
+				"设计稿 Zerg-内部文档/01-设计/设计-虫族记忆体系.md §3.2（逐条防呆表 · 超预算整批拒）· 同族先例 skill new（D2）",
 				false, dangerScopeOutRepo},
 			opened: true,
 			run:    cmdMemoryAdd,
@@ -76,7 +76,7 @@ func cmdtable_memory() []*command {
 			fields: []string{"result", "index", "scope", "target", "chars", "usage", "entry_count", "text"},
 			danger: &dangerSpec{dangerD2, "（记忆条目）",
 				"从 `<记忆根>/<scope>/MEMORY.md|USER.md` 删掉一整条（memory 包原子写 · **无自动备份** ⇒ 审计先落盘、删后回读核对条数）",
-				"设计稿 docs/01-设计/设计-虫族记忆体系.md §3.2（逐条防呆表 · 匹配歧义即拒）· 同族先例 skill rm（D2）",
+				"设计稿 Zerg-内部文档/01-设计/设计-虫族记忆体系.md §3.2（逐条防呆表 · 匹配歧义即拒）· 同族先例 skill rm（D2）",
 				false, dangerScopeOutRepo}, // 落点 = `~/.zerg/memory`（仓外）；`ZERG_MEMORY_DIR` 可改，但仍在仓外
 			opened: true,
 			run:    cmdMemoryRm,

@@ -5,7 +5,7 @@ import (
 )
 
 // ActionModelRouter 动作级路由表：不同动作 → 不同模型。
-// 设计参考 docs/规划-v2.3编排能力升级.md 第二节。
+// 设计参考 Zerg-内部文档/项目文档/v2.3/规划-v2.3编排能力升级.md 第二节。
 //
 // 阶段 B MVP：代码常量，后续可迁移到 fleet.yaml 配置。
 type ActionModelRouter struct {

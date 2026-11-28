@@ -8,8 +8,8 @@
 
 ## 用法
 ```bash
-zerg doc index-gen docs/项目文档/v2.5.8        # 生成/覆盖该目录 INDEX.md
-zerg doc index-gen docs/项目文档/v2.5.9 --out /tmp/idx.md   # 输出到指定路径
+zerg doc index-gen Zerg-内部文档/项目文档/v2.5.8        # 生成/覆盖该目录 INDEX.md
+zerg doc index-gen Zerg-内部文档/项目文档/v2.5.9 --out /tmp/idx.md   # 输出到指定路径
 ```
 ★ **2026-09-19「项目文档」二次分家批2（说明书同步 · 工具代码零改动）**：上面的示例路径是**仓内**口径；
 该目录已随**批3**（2026-09-19 已落盘）移入同级仓外目录 `Zerg-内部文档/项目文档/`（工作树之外）⇒ 请按**新位置**传参，例如

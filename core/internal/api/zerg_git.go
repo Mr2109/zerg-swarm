@@ -1,6 +1,6 @@
 // Package api - v2.5.6 程序定量驱动 Agent: Zerg-Git（适合虫族的 git 用法）
 // 传统 git 存储引擎保留——虫族用法（每轮 commit/结构化 message/时间线）
-// 2026-08-25 Mr2109——设计 docs/01-设计/设计-程序定量驱动Agent-20260824.md 12 章
+// 2026-08-25 Mr2109——设计 Zerg-内部文档/项目文档/v2.5.6/设计-程序定量驱动Agent-20260824.md 12 章
 package api
 
 import (

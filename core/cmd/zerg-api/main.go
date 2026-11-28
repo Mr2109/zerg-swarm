@@ -25,7 +25,7 @@ import (
 
 func main() {
 	port := flag.Int("port", 8083, "监听端口")
-	workDir := flag.String("workdir", ".", "工作目录（有任务单目录 docs/issues/ 的目录）")
+	workDir := flag.String("workdir", ".", "工作目录（有任务单目录 Zerg-内部文档/issues/ 的目录）")
 	flag.Parse()
 
 	token := os.Getenv("ZERG_API_TOKEN")

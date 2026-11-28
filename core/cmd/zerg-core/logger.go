@@ -1,7 +1,7 @@
 package main
 
 // logger.go — 结构化日志系统（slog + lumberjack 轮转）。
-// 检阅报告（docs/检阅报告-代码日志.md）L2 实施：
+// 检阅报告（Zerg-内部文档/项目文档/v2.4/检阅报告-代码日志.md）L2 实施：
 //   - log/slog 标准库：分级（DEBUG/INFO/WARN/ERROR）、JSON 结构化
 //   - lumberjack：按大小轮转（50MB）、保留 5 份、7 天、gzip 压缩
 //   - 环境变量：ZERG_LOG_LEVEL（debug/info/warn/error）、ZERG_LOG_STDOUT=1（同时输出终端）

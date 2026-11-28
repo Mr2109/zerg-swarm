@@ -1,6 +1,6 @@
 package agent
 
-// sysmetrics.go — v2.5.4.9 机器级指标采样（CA 全量追踪——设计文档 docs/设计-CA跟踪程序.md）
+// sysmetrics.go — v2.5.4.9 机器级指标采样（CA 全量追踪——设计文档 Zerg-内部文档/项目文档/v2.5.5/设计-CA跟踪程序.md）
 // 每轮采样: 本机 CPU/内存/磁盘读写 + node-a GPU/CPU/内存（agent 状态接口）
 // 记录到 sysmetrics.jsonl（zerg-trace 时间线视图联动分析瓶颈）
 

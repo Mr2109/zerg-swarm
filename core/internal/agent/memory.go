@@ -1,7 +1,7 @@
 package agent
 
 // memory.go — 虫族 v2.5 Agent 私有记忆（Files 即索引——热冷分离 + BM25 式搜索）
-// 设计：docs/设计-v2.5-替代Codex-v2.md 十六记忆
+// 设计：Zerg-内部文档/项目文档/v2.5.0/设计-v2.5-替代Codex-v2.md 十六记忆
 // 实现：2026-08-13（Codex 连续 high demand 失败——我直接写）
 
 import (

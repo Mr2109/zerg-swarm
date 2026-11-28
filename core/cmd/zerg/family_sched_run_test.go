@@ -4,7 +4,7 @@
 // 所以「起 → 停」那一趟走实现的同一入口 `schedRunServe`（`cmdSchedRun` 只多一层信号 ctx）；
 // 用法面 / 命令树面走**外部**入口 `run`（`package main_test` 用的同一件）。
 // 全部合成盘面（`t.TempDir()` 当工作目录）：不碰真 `~/.zerg/state`、不起 `zerg-scheduler` 二进制、
-// 不派任何任务（工作目录里没有 `docs/issues/` ⇒ 一轮扫空）。
+// 不派任何任务（工作目录里没有 `Zerg-内部文档/issues/` ⇒ 一轮扫空）。
 //
 // 本件钉住的四格（任务单 §三 B2 的「判据件至少」）：
 //

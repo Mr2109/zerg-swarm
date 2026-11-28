@@ -10,7 +10,7 @@
 //	zerg api serve [--port <端口>] [--workdir <目录>] [--insecure]
 //
 //	--port <端口>     监听端口（源件缺省 8083；`0` = 由系统分配 —— 与源件 `:0` 同义）
-//	--workdir <目录>  工作目录（含 `docs/issues/` 的那个目录 · 源件缺省 `.`）
+//	--workdir <目录>  工作目录（含 `Zerg-内部文档/issues/` 的那个目录 · 源件缺省 `.`）
 //	--insecure        允许无令牌运行（**会打横幅** · 只在可信本机网络用）
 //
 // 鉴权：环境变量 `ZERG_API_TOKEN` —— 有则要求 `Authorization: Bearer <令牌>`；无则**拒启**

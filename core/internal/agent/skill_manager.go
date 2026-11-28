@@ -1,7 +1,7 @@
 package agent
 
 // skill_manager.go — v2.5.1 CA 接入 skill（P1——Claude Code SKILL.md 标准）
-// 设计：docs/设计-v2.5.1-CA接入skill-MCP.md
+// 设计：Zerg-内部文档/项目文档/v2.5.1/设计-v2.5.1-CA接入skill-MCP.md
 // 机制：启动扫描技能目录（name+description 注入系统提示）——skill_load 工具触发读正文
 
 import (

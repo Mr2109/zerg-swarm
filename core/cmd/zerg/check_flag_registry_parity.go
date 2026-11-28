@@ -790,7 +790,7 @@ func frpParseFaces(root string) ([]string, map[string]bool, []frpRow, map[string
 	//   `--count`/`--files-only`/`--ignore-case`（main.go:1607/1612/1633/1794 实读）——
 	//   这些旗标派发层**真收**（实跑 rc=0），门却说没上户口 ⇒ 面⑧ 会假红。按 case 行补全。
 	//   ★ 口径不变：仍只认 `case` 子句里的 `a == "…"` 全等比较（✗ 不扫 if / ✗ 前缀匹配）。
-	// ★ 2026-11-26（GAP-20261126-12 收窄口子之一）：`case` 子句折行的情形。
+	// ★ 2026-11-26（2026-11-26 收窄口子之一）：`case` 子句折行的情形。
 	//   实测 `case isRepoLogArgv(inv.orig) && (a == "--since" || a == "--until" || …` 第二行
 	//   不以 `case ` 开头 ⇒ 续行里的字面全被漏掉（`--merges` / `--first-parent` 因此假红）。
 	//   口径不变：仍只认 `a == "--flag"` 全等比较，仅把「同一 case 子句（到 `:` 为止）」视为一行。

@@ -1,7 +1,7 @@
 package control
 
 // gate.go — 虫族 v2.4 M3 集中控制层：工具调用拦截三态决策（2026-08-13）
-// 设计文档：docs/设计-M3集中控制层.md
+// 设计文档：Zerg-内部文档/项目文档/v2.4/设计-M3集中控制层.md
 // 借鉴：Agent Control（集中控制层）+ MCP Guard（allow/block/require_approval 三态）
 
 import (

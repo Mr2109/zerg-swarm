@@ -1,7 +1,7 @@
 package agent
 
 // mcp_manager.go — v2.5.1 CA 接入 MCP（P0——mark3labs/mcp-go——codegraph 首接）
-// 设计：docs/设计-v2.5.1-CA接入skill-MCP.md
+// 设计：Zerg-内部文档/项目文档/v2.5.1/设计-v2.5.1-CA接入skill-MCP.md
 // 架构：CA 作为 MCP 客户端——连 codegraph serve（stdio）——工具动态注册
 
 import (

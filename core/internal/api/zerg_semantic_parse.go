@@ -1,6 +1,6 @@
 // Package api - v2.5.6 程序定量驱动 Agent: 语义解析器（Semantic Parse）
 // 模型自然语言 → 结构化动作（任务工具核心——模型轻松表达——程序精准执行）
-// 2026-08-27 Mr2109——设计 docs/01-设计/设计-程序定量驱动Agent-20260824.md 21 章
+// 2026-08-27 Mr2109——设计 Zerg-内部文档/项目文档/v2.5.6/设计-程序定量驱动Agent-20260824.md 21 章
 // 2026-08-28 动作库扩充（Mr2109——补动作：patch/append/read/search/git/done/answer——10 种）
 package api
 

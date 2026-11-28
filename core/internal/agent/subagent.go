@@ -3,7 +3,7 @@ package agent
 // subagent.go — 虫族 v2.5 子 Agent 委托
 // 设计：子 agent 隔离父上下文，返回精简摘要，避免 token 爆炸
 // 内置三类型：Explore（探索）/ Plan（规划）/ General（通用）
-// 对齐：设计文档 docs/设计-v2.5-替代Codex-v2.md 第十七章
+// 对齐：设计文档 Zerg-内部文档/项目文档/v2.5.0/设计-v2.5-替代Codex-v2.md 第十七章
 
 import (
 	"context"

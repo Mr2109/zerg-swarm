@@ -2,7 +2,7 @@ package loopcore
 
 import "strings"
 
-// run_writecount.go —— 「写成功次数」的子命令判据（2026-11-07 · GAP-20261107-16）
+// run_writecount.go —— 「写成功次数」的子命令判据（2026-11-07）
 //
 // 为什么要有：对话只有**一个** `zerg` 工具，`fs write` / `dev edit` 是它的**子命令**，
 // 不在 behaviorobs.IsWriteTool 的工具名白名单里 ⇒ 旧判据恒为假，

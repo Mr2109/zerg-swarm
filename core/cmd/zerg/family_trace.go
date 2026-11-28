@@ -1,6 +1,6 @@
 // family_trace.go —— `zerg trace`（CA 全量追踪 · **归入命令面** · 批 B1）。
 //
-// 源件 = 独立入口 `core/cmd/zerg-trace/main.go`（设计：`docs/设计-CA跟踪程序.md` v3 · 2026-08-15）。
+// 源件 = 独立入口 `core/cmd/zerg-trace/main.go`（设计：`Zerg-内部文档/项目文档/v2.5.5/设计-CA跟踪程序.md` v3 · 2026-08-15）。
 // 本件的分析函数是那一件的**逐面搬**：读 `events.jsonl` + `sysmetrics.jsonl`，出四种视图
 // （时间线 / 某轮明细 / token 分析 / 错误清单）＋ JSON 面 ＋ 实时尾随。
 //

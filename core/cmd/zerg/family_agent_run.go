@@ -19,7 +19,7 @@
 //	--max-turns <N>      最大循环轮数（缺省 = 唯一真源 `agent.DefaultMaxTurns`）
 //	--tools <子集>       工具子集（逗号分隔 · MCP 合并后统一过滤）
 //	--mcp <spec>         MCP 服务器（`name:cmd|arg…` 或 HTTP 型 `name:http|url|token`）
-//	--auto-issue         重试耗尽仍失败 ⇒ 写 `docs/issues/`（错误自愈 P0）
+//	--auto-issue         重试耗尽仍失败 ⇒ 写 `Zerg-内部文档/issues/`（错误自愈 P0）
 //	--subtask            子任务结晶模式（拆解轮 + 阶段执行 + 结晶链）
 //	--retry <N>          失败自动重试次数（源件缺省 1）
 //	--state <件>         断连恢复：存在则续跑（跑完回写）

@@ -1,7 +1,7 @@
 package agent
 
 // issue_tracker.go — v2.5.1 错误自愈闭环 P0：失败挂单（SWE-bench 格式）
-// 设计：docs/设计-错误自愈闭环.md
+// 设计：Zerg-内部文档/项目文档/v2.5.3/设计-错误自愈闭环.md
 // 职责：失败分类 → 写任务区 <issuesDir>/instance_id.md（错误入工作流非知识库；
 // 旧目录 docs/issues/ 已于 2026-09-19 分家至 Zerg-内部文档/issues/）
 
@@ -183,7 +183,7 @@ func CreateIssue(workDir string, task string, reason TerminateReason, retryCount
 	//
 	// ★ 2026-09-20 批 C · T-36 改（§二十一 已红第 14 条）：原来是
 	//   `filepath.Join(workDir, "docs", "issues")` + **无条件** `MkdirAll` —— 主仓已按分家纪律
-	//   退役 `docs/issues`（`AGENTS.md:42`），而只要**跑一次挂单路径**就会把它造回主仓。
+	//   退役 `Zerg-内部文档/issues`（`AGENTS.md:42`），而只要**跑一次挂单路径**就会把它造回主仓。
 	//   现在：① 落点不在仓内（在状态目录下）；② 在这个目录上 `MkdirAll` 是安全的（它不是工作树）。
 	//   `workDir` 参数**保留但不再用于选址**（调用方签名不变；留它是为了不惊动调用方与历史日志）。
 	_ = workDir // 选址不再看它（见上）；签名保留 = 调用方零改动

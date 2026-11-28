@@ -1400,7 +1400,7 @@ func chatProgressLine(evName string, o jsonObj) string {
 	case "checkpoint_failed":
 		return fmt.Sprintf("⚠ 检查点失败 %s", cell(o["step"]))
 	case "round_start":
-		// 进度可见（GAP-20261127-08）：让人看到「第几轮 / 已用多久 / 墙钟还剩多少」。
+		// 进度可见（2026-11-27）：让人看到「第几轮 / 已用多久 / 墙钟还剩多少」。
 		// rounds_cap=0 表示无轮数上限（此时不要显示「N/N」，否则会误导成「快到头了」）。
 		round := cell(o["round"])
 		capStr := cell(o["rounds_cap"])

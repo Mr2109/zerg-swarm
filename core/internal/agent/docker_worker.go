@@ -75,7 +75,7 @@ func (dw *DockerWorker) SetCmdRunner(fn func(ctx context.Context, name string, a
 
 // RunDev — C4 开发模式：容器内双目录挂载——开发仓库(/workspace) + 任务区(/tasks)
 // repoDir: 开发仓库路径（宿主机——纯代码——git管理——容器内 /workspace）
-// workDir: 任务区路径（宿主机——docs/issues/——容器内 /tasks）
+// workDir: 任务区路径（宿主机——Zerg-内部文档/issues/——容器内 /tasks）
 // task: 开发任务描述
 // branch: 分支名（如 task-<id>）
 // 返回: exitCode（0=成功）, error

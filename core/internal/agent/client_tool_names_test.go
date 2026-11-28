@@ -229,7 +229,7 @@ func TestClientToolNames_LiveHermesToolsAreRegistered(t *testing.T) {
 		return
 	}
 	forms := []*regexp.Regexp{
-		regexp.MustCompile(`name="([a-z_]{3,40})"`),                 // 形态一 name="…"
+		regexp.MustCompile(`\bname="([a-z_]{3,40})"`),               // 形态一 name="…"
 		regexp.MustCompile(`"name"\s*:\s*"([a-z][a-z0-9_]{2,40})"`), // 形态二 "name": "…"
 	}
 	declared := map[string]bool{}

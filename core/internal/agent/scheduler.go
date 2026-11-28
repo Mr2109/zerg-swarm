@@ -230,7 +230,7 @@ func (s *Scheduler) retryLimit() int {
 // 扫描面（2026-09-19「内部任务单目录可配」）:
 //   - ZERG_ISSUES_DIR 显式设置 ⇒ **只扫** statepath.IssuesDir()（唯一来源，旧目录完全不看、不 stat）；
 //   - 未显式设置 ⇒ statepath.IssuesDir() ∪ 旧目录 <workDir>/docs/issues（人类手写单照旧被派 = 读旧一次；
-//     生产里 workDir 即仓库根，故旧目录就是仓内 docs/issues/）。
+//     生产里 workDir 即仓库根，故旧目录就是仓内 Zerg-内部文档/issues/）。
 //
 // 三条既有语义一字未改: **非递归**（只读顶层 .md）· 只取 open/queued · 要求粗体 `- **状态**: `。
 func (s *Scheduler) ScanIssues() ([]ParsedIssue, error) {

@@ -126,13 +126,13 @@ func internalTaskDefs() []InternalTask {
 			{
 				ID:          "kb-digest",
 				Description: "任务经验自动入库——知识库沉淀",
-				Template:    "提炼经验入库。工作区=项目core。要求: 1. 读最近任务报告(docs/issues/ 或 .zerg/logs/) 2. 提炼经验教训(现象/根因/修复/教训) 3. 写入知识库(kb_add——learned域——用MCP工具knowledge_kb) 4. 报告到 internal-task-report.md(入库记录) 5. 贴输出。注意: 真读真提炼——每条经验结构化",
+				Template:    "提炼经验入库。工作区=项目core。要求: 1. 读最近任务报告(Zerg-内部文档/issues/ 或 .zerg/logs/) 2. 提炼经验教训(现象/根因/修复/教训) 3. 写入知识库(kb_add——learned域——用MCP工具knowledge_kb) 4. 报告到 internal-task-report.md(入库记录) 5. 贴输出。注意: 真读真提炼——每条经验结构化",
 				Cooldown:    24 * time.Hour,
 			},
 			{
 				ID:          "capture-fix",
 				Description: "排障经验结构化——capture_fix",
-				Template:    "结构化排障经验。工作区=项目core。要求: 1. 读最近修复记录(git log 或 docs/issues/) 2. 提炼排障过程(现象/根因/修复/教训) 3. 结构化写入 knowledge 4. 报告到 internal-task-report.md 5. 贴输出。注意: 真读真提炼——知识库可检索",
+				Template:    "结构化排障经验。工作区=项目core。要求: 1. 读最近修复记录(git log 或 Zerg-内部文档/issues/) 2. 提炼排障过程(现象/根因/修复/教训) 3. 结构化写入 knowledge 4. 报告到 internal-task-report.md 5. 贴输出。注意: 真读真提炼——知识库可检索",
 				Cooldown:    24 * time.Hour,
 			},
 			{
@@ -167,7 +167,7 @@ func internalTaskDefs() []InternalTask {
 // IdleDetector 空闲检测器——定时检查外部任务队列 + 资源空闲
 type IdleDetector struct {
 	mu            sync.Mutex
-	issueDir      string                                   // 任务单目录（docs/issues/）
+	issueDir      string                                   // 任务单目录（Zerg-内部文档/issues/）
 	lastTriggered map[string]time.Time                     // 任务类型 → 上次触发时间（冷却）
 	externalQueue func() int                               // 外部任务队列长度（注入——测试用）
 	resourceIdle  func() bool                              // 资源是否空闲（注入——node-a GPU idle）

@@ -1315,7 +1315,7 @@ pub fn chat_send_stream_async(
                                                     st.budget_hint = Some(h);
                                                 }
                                             }
-                                            Some("round_start") => {}   // 进度事件（GAP-20261127-08），暂不驱动 UI 状态
+                                            Some("round_start") => {}   // 进度事件（2026-11-27），暂不驱动 UI 状态
                                             Some("resume") => {}
                                             Some("checkpoint_failed") => {}
                                             // 契约外的未知事件名：出声，✗ 不静默吞

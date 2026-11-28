@@ -50,7 +50,7 @@ func TestIssuesDir_DefaultDerivedFromStateDir(t *testing.T) {
 func TestIssuesDir_NoGuess(t *testing.T) {
 	t.Setenv("ZERG_STATE_DIR", filepath.Join(t.TempDir(), "state"))
 
-	// ① 显式指向不存在的路径 ⇒ 原样返回（不 stat、不建目录、绝不回退仓内 docs/issues）
+	// ① 显式指向不存在的路径 ⇒ 原样返回（不 stat、不建目录、绝不回退仓内 Zerg-内部文档/issues）
 	missing := filepath.Join(t.TempDir(), "nope", "issues")
 	t.Setenv("ZERG_ISSUES_DIR", missing)
 	if got := IssuesDir(); got != missing {
@@ -61,7 +61,7 @@ func TestIssuesDir_NoGuess(t *testing.T) {
 	t.Setenv("ZERG_ISSUES_DIR", "")
 	def := filepath.ToSlash(IssuesDir())
 	if strings.HasSuffix(def, "/docs/issues") {
-		t.Fatalf("默认值不得落在仓内旧目录 docs/issues: %s", def)
+		t.Fatalf("默认值不得落在仓内旧目录 Zerg-内部文档/issues: %s", def)
 	}
 	// ★ 2026-09-23 波B（设计-CI适配-v1.1 §五 第二批 #1 · §八 待拍 2 裁定）：
 	//   旧形态「不以 /tmp/ 开头」在 Linux runner（TMPDIR 未设 ⇒ t.TempDir() 自身就落在 /tmp 下）**恒假**

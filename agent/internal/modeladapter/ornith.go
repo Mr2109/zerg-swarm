@@ -10,7 +10,7 @@ import (
 )
 
 // Ornith example-35b 适配器（基于 Qwen 3.5）。
-// 特性（调研结论 docs/调研-example-35b-v2工具调用根因.md）：
+// 特性（调研结论 Zerg-内部文档/项目文档/v2.0.0/调研-example-35b-v2工具调用根因.md）：
 //   - 工具调用是 Qwen 风格 XML（<tool_call>），需 --jinja + 外部 chat template 解析
 //   - GGUF 内嵌模板是旧版（raise_exception bug，system 非首条 400）→ 必须外部模板覆盖
 //   - 需 --chat-template-kwargs：enable_thinking / preserve_thinking / auto_disable_thinking_with_tools:false

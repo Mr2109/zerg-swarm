@@ -1,6 +1,6 @@
 // Package api - v2.5.6 程序定量驱动 Agent: task.jsonl 数据层
 // Zerg-FS: 单文件 JSONL——包罗一切——每轮一行——git diff 友好
-// 2026-08-25 Mr2109——设计 docs/01-设计/设计-程序定量驱动Agent-20260824.md
+// 2026-08-25 Mr2109——设计 Zerg-内部文档/项目文档/v2.5.6/设计-程序定量驱动Agent-20260824.md
 package api
 
 import (

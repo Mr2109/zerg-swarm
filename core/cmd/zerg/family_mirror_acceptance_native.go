@@ -543,7 +543,7 @@ func mirrorAcceptanceNative(root string, stdout, stderr io.Writer, argv []string
 		badLines = append(badLines, ln)
 	}
 	_ = accWrite(wlBad, strings.Join(badLines, "\n"))
-	if !regexp.MustCompile(`(?m)^docs/项目文档/$`).MatchString(string(mustRead(wlBad))) {
+	if !regexp.MustCompile(`(?m)^Zerg-内部文档/项目文档/$`).MatchString(string(mustRead(wlBad))) {
 		a.bad("B2 临时白名单构造失败")
 	}
 	faceLog := filepath.Join(a.base, "face.log")

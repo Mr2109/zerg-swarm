@@ -68,7 +68,7 @@ var docSiteBuildHelpLines = []string{
 	"#",
 	"# 为什么是「导出树」而不是 exclude_docs：exclude_docs 把跨面链降成 INFO",
 	"#   （不红，但产物里那条 <a href> 仍然写着 ⇒ 读者 404、门禁给绿）。导出树让跨面链",
-	"#   **硬失败**。依据 docs/调研/调研-文档分块落地-分面与规范.md A2.1/A2.2。",
+	"#   **硬失败**。依据 Zerg-内部文档/调研/调研-文档分块落地-分面与规范.md A2.1/A2.2。",
 	"#",
 	"# 用法：",
 	"#   docs/site/export-and-build.sh              # 构建（跨面链/断链只告警；rc = mkdocs 的 rc）",

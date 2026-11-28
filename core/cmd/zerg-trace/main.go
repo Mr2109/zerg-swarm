@@ -1,5 +1,5 @@
 // zerg-trace — CA 全量追踪（读 events.jsonl + sysmetrics.jsonl——时间线/每轮/token/错误/机器指标）
-// 设计: docs/设计-CA跟踪程序.md（v3 定稿——2026-08-15）
+// 设计: Zerg-内部文档/项目文档/v2.5.5/设计-CA跟踪程序.md（v3 定稿——2026-08-15）
 package main
 
 import (

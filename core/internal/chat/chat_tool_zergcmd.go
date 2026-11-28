@@ -1099,8 +1099,29 @@ func zergClipAtSpill(s string, limit int, execID, tag string) string {
 	head := fmt.Sprintf("【⚠ 输出**不完整**：只有前 %d 字符 / 共 %d 字符（%d 字节）——"+
 		"**不能**用这份残片做「计数」或「有没有」的结论】\n", limit, len(r), len(s))
 	if spillErr == "" {
-		head += fmt.Sprintf("【全文已落 %s（%d 字节）—— 用 `zerg fs read %s` 分段取，别重跑命令】\n",
-			spillPath, len(s), spillPath)
+		// ★ GAP-20261127-05（2026-11-28 重开后的修法）：**给到行的命令，不给概念**。
+		//
+		// 病灶实测（三次）：模型拿到「用 `zerg fs read <路径>` 分段取」这句话**不会走** ——
+		// live-A/B/C 三路都在这卡死（清单 500 行被 8000 窗反复截断，预算烧光、0 写盘）。
+		// 它不缺「知道有个办法」，缺「现在该敲哪一行」。
+		// ⇒ 这里直接算出**分段数与第一段的具体 argv**；并明说「再撞一次同一个窗」，
+		//   否则它会拿 `zerg fs read <全路径>` 一次读全 ⇒ 又撞 8000 窗 ⇒ 又回到原点。
+		// ★ 用**行**不用字符：`fs read --offset` 的单位是行，而本层截断单位是字符
+		//   ⇒ 直接给 `--offset 8000` 是错的（会把行号当字符用）。
+		totalLines := strings.Count(s, "\n") + 1
+		const segLines = 200
+		segs := (totalLines + segLines - 1) / segLines
+		if segs < 1 {
+			segs = 1
+		}
+		head += fmt.Sprintf("【全文已落 %s（%d 字节 · %d 行）】\n", spillPath, len(s), totalLines)
+		head += fmt.Sprintf("【✗ 别拿 `zerg fs read %s` 一次读全 —— 会再撞同一个 8000 窗】\n", spillPath)
+		head += fmt.Sprintf("【下一条直接跑（第 1/%d 段）：zerg fs read %s --offset 1 --limit %d】\n",
+			segs, spillPath, segLines)
+		if segs > 1 {
+			head += fmt.Sprintf("【读完接第 2 段：--offset %d --limit %d …（共 %d 段）】\n",
+				segLines+1, segLines, segs)
+		}
 	} else {
 		head += fmt.Sprintf("【全文落盘失败（%s）⇒ 只能换更窄的命令重跑】\n", spillErr)
 	}
