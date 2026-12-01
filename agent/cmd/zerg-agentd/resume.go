@@ -94,7 +94,16 @@ func resumePath() string {
 	return filepath.Join(d, "engine-resume.json")
 }
 
-// saveResumeSnapshot 退出前落盘「现在跑着哪几枚」。0 枚 ⇒ 不写（顺手清掉上一趟的旧件）。
+// saveResumeSnapshot 落盘「现在跑着哪几枚」。0 枚 ⇒ 不写（顺手清掉上一趟的旧件）。
+//
+// ★ 2026-11-29 更正（GAP-20261129-06）：本注释原写「**退出前**落盘」，与实现不符 ——
+// 它其实被两个地方调用：
+//
+//	· `main.go` 的 `resumeSyncEvery` ticker（**周期**写，Mr2109 2026-11-23 定：断电/kill -9 不丢）
+//	· `main.go` 的退出路径（SIGTERM 后再写一次）
+//
+// 周期性写本身没问题，问题在**写之前没验活**：账本接管的引擎死了也会被写进去。
+// 现在 ticker 里先 `ReapAdoptedDead()` 再调本函数，进来的都是拨号通的。
 func saveResumeSnapshot(engines []backend.ResidentEngine) {
 	p := resumePath()
 	if p == "" {

@@ -197,3 +197,61 @@ func TestEggLsLoadingScopedToMachineAndModel(t *testing.T) {
 		t.Errorf("没有在装那一枚要照旧落 `未加载`：%q", stdout)
 	}
 }
+
+// ---- (C) 后置读数的**来源**（GAP-20261129-07）------------------------------------------
+//
+// 病（pc01 实测两次）：后置读数读 `GET /api/models/{name}` 并拿它的 `host` 与目标机对拍，
+// 而那个接口回答的是「模型注册在谁那儿」⇒ `host` 恒为主控记录那台 ⇒ 非 Mr2109 机器必然对不上
+// ⇒ `state` 永远留空。**装成功了却报告没装上。**
+//
+// 正确来源是 `/api/resources/ledger` 的 `machines[].resident[]`（目标机自己的驻留账本）。
+
+// 正控：目标机账本里有这条驻留（state=ready）⇒ 后置读数给出 ready，且**不再碰** `/api/models/{name}`。
+//
+// ★ 这条测试的**故意设计**：routes 里**不给** `/api/models/Egg-A`。
+// 旧实现靠它（会 404 ⇒ 报「读不到」）；新实现压根不该请求它 ⇒ 不给也能过。
+// 这就是「换源」的直接判据，比断言文案更硬。
+func TestEggRunPostReadUsesTargetLedger(t *testing.T) {
+	srv := newSyntheticMaster(t, map[string]string{
+		"/api/fleet/models":     eggWaitFleetJSON,
+		"/api/control/load":     eggWaitLoadAccepted,
+		"/api/resources/ledger": `{"count":1,"machines":[{"machine":"Mr2109","resident":[{"alias":"Egg-A","state":"ready"}]}]}`,
+		"/api/core/status":      `{"ok":true,"load_tasks":[{"task_id":"T1","machine":"Mr2109","model":"Egg-A","phase":"accepted"}]}`,
+	})
+	defer srv.Close()
+
+	rc, stdout, stderr := runEggCmd(t, "egg", "run", "Egg-A@Mr2109", "--no-wait", "--yes")
+	if rc != 0 {
+		t.Fatalf("退码 = %d（要 0）· stderr=%s", rc, stderr)
+	}
+	all := stdout + stderr
+	if strings.Contains(all, "回读的是") {
+		t.Errorf("账本里有这条驻留 ⇒ 不许再报「回读的是 Mr2109」：%s", all)
+	}
+	if !strings.Contains(stdout, "ready") {
+		t.Errorf("后置读数必须把账本里的 state 报出来（ready）· stdout=%s", stdout)
+	}
+}
+
+// 负控：账本上**有这台机但没有这条驻留** ⇒ `state` 必须留空并出声，
+// ✗ 不许编一个 state，也 ✗ 不许把「没有」说成「就绪」。
+func TestEggRunPostReadAbsentKeepsStateEmpty(t *testing.T) {
+	srv := newSyntheticMaster(t, map[string]string{
+		"/api/fleet/models":     eggWaitFleetJSON,
+		"/api/control/load":     eggWaitLoadAccepted,
+		"/api/resources/ledger": `{"count":1,"machines":[{"machine":"Mr2109","resident":[]}]}`,
+		"/api/core/status":      `{"ok":true,"load_tasks":[{"task_id":"T1","machine":"Mr2109","model":"Egg-A","phase":"accepted"}]}`,
+	})
+	defer srv.Close()
+
+	rc, _, stderr := runEggCmd(t, "egg", "run", "Egg-A@Mr2109", "--no-wait", "--yes")
+	if rc != 0 {
+		t.Fatalf("受理成功就该退 0（读数缺失不改退码）· rc=%d stderr=%s", rc, stderr)
+	}
+	if !strings.Contains(stderr, "没有") && !strings.Contains(stderr, "留空") {
+		t.Errorf("账本上没有这条 ⇒ 必须出声说明并留空：stderr=%s", stderr)
+	}
+	if strings.Contains(stderr, "回读的是") {
+		t.Errorf("新实现不该再报「回读的是 Mr2109」（那是旧接口的病）：stderr=%s", stderr)
+	}
+}

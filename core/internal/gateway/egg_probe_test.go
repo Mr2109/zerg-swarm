@@ -41,13 +41,22 @@ func TestEnginePortAlive(t *testing.T) {
 	}
 }
 
-// TestEggReadyByProbe_RejectsGhostEngine —— 账本说 ready、端口却拒连 ⇒ 必须判「不可用」。
+// TestEggReadyByProbe_TrustsSubendState —— 2026-11-29（GAP-20261129-08 第二处）重定的契约。
 //
-// 事故（2026-11-21 edge-node 实测）：引擎 pid 还在、`/eggs` 回 state=ready，但引擎端口连接被拒。
-// 网关原先只信 state ⇒ 一路把它当 ready 复用：`agent load` 幂等空转、`egg run` 复用幽灵 pid、
-// `egg doctor` 拿账本自校还判「一致」，只有人肉 stop+run 才能恢复。
-func TestEggReadyByProbe_RejectsGhostEngine(t *testing.T) {
-	// 拿一个确定没人听的端口：先 listen 再关掉
+// 旧契约（本用例原名 RejectsGhostEngine）：主控**自己拨一次**引擎端口，拨不通就判死。
+// 它要求「主控能拨到引擎端口」，而引擎只绑 127.0.0.1（pc01 实测 `rustingstrata LISTEN 127.0.0.1:9000`）
+// ⇒ 跨机拨必然失败 ⇒ 健康引擎被判成幽灵 ⇒ route_pin 每次回落装载路径。
+//
+// 防幽灵的能力没丢，它已经下沉到**唯一能拨通的地方**：
+//
+//	agent/internal/server/eggs_endpoint.go 的 applyEggPortLiveness
+//	  · pid 不活 ⇒ state=stale (pid_dead)
+//	  · 本机拨 127.0.0.1:<port> 不通 ⇒ state=stale (port_unreachable)
+//
+// 所以 `state=ready` 本身就是「pid 活 + 端口通」的双证结论，主控只需信它。
+// 本用例改成锁**新契约**，同时把「非 ready 必须判不可用」这条牙保住。
+func TestEggReadyByProbe_TrustsSubendState(t *testing.T) {
+	// 造一个确定没人听的端口：先 listen 再关掉
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -55,66 +64,42 @@ func TestEggReadyByProbe_RejectsGhostEngine(t *testing.T) {
 	deadPort := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/eggs" {
-			w.WriteHeader(404)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"eggs": []map[string]any{
-				{"model": "ghost-model", "state": "ready", "port": deadPort},
-			},
-		})
-	}))
-	defer srv.Close()
-
-	u := strings.TrimPrefix(srv.URL, "http://")
-	i := strings.LastIndex(u, ":")
-	g := &Gateway{
-		config: &config.FleetConfig{Fleet: map[string]config.FleetNode{
-			"node-a": {Host: u[:i], Port: atoi(u[i+1:])},
-		}},
-		authToken: "t",
-		client:    &http.Client{Timeout: 5 * time.Second},
-	}
-
-	if g.eggReadyByProbe("ghost-model", "node-a") {
-		t.Fatal("账本 ready 但引擎端口拒连 ⇒ 必须判不可用（否则继续复用幽灵引擎）")
-	}
-
-	// 对照：端口真在听时应当 true
-	live, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer live.Close()
-	go func() {
-		for {
-			c, err := live.Accept()
-			if err != nil {
+	mkGateway := func(state string) *Gateway {
+		port := deadPort
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/eggs" {
+				w.WriteHeader(404)
 				return
 			}
-			_ = c.Close()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"eggs": []map[string]any{
+					{"model": "m1", "state": state, "port": port},
+				},
+			})
+		}))
+		t.Cleanup(srv.Close)
+		u := strings.TrimPrefix(srv.URL, "http://")
+		i := strings.LastIndex(u, ":")
+		return &Gateway{
+			config: &config.FleetConfig{Fleet: map[string]config.FleetNode{
+				"node-a": {Host: u[:i], Port: atoi(u[i+1:])},
+			}},
+			authToken: "t",
+			client:    &http.Client{Timeout: 5 * time.Second},
 		}
-	}()
-	livePort := live.Addr().(*net.TCPAddr).Port
-	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"eggs": []map[string]any{{"model": "live-model", "state": "ready", "port": livePort}},
-		})
-	}))
-	defer srv2.Close()
-	u2 := strings.TrimPrefix(srv2.URL, "http://")
-	i2 := strings.LastIndex(u2, ":")
-	g2 := &Gateway{
-		config: &config.FleetConfig{Fleet: map[string]config.FleetNode{
-			"node-a": {Host: u2[:i2], Port: atoi(u2[i2+1:])},
-		}},
-		authToken: "t",
-		client:    &http.Client{Timeout: 5 * time.Second},
 	}
-	if !g2.eggReadyByProbe("live-model", "node-a") {
-		t.Fatal("端口真在听时应当判可用")
+
+	// ① state=ready ⇒ 可用。**即使主控自己拨这个端口拨不通**（正是跨机绑定回环的场景）
+	if !mkGateway("ready").eggReadyByProbe("m1", "node-a") {
+		t.Fatal("state=ready 已含子端双证（pid + 本机回环探通）⇒ 必须判可用；" +
+			"主控再拨远端端口既多余、又必然失败（GAP-20261129-08）")
+	}
+
+	// ② 牙：非 ready（stale/loading/空）⇒ 一律不可用
+	for _, st := range []string{"stale", "loading", ""} {
+		if mkGateway(st).eggReadyByProbe("m1", "node-a") {
+			t.Fatalf("state=%q 必须判不可用（不可用要判死这条牙不许丢）", st)
+		}
 	}
 }
 

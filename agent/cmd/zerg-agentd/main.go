@@ -183,6 +183,15 @@ func main() {
 		t := time.NewTicker(resumeSyncEvery)
 		defer t.Stop()
 		for range t.C {
+			// ★ 2026-11-29（GAP-20261129-06）：**先探活，再快照**。
+			//
+			//   账本接管的引擎（proc==nil）没有 Wait() 回收者 ⇒ onEngineExit 永不触发
+			//   ⇒ 进程死了 state 仍 ready ⇒ 快照照写 ⇒ 假 ready 一直报到下次真探测为止
+			//   （pc01 实测 66 分钟）。这里每个 tick 拨一次端口：死了就地改判 crashed，
+			//   之后 ResidentEngines() 自然不再收它，快照也就不再记死引擎。
+			//
+			//   保留周期写本身是 Mr2109 2026-11-23 定的（切断电/kill -9 也不丢），此处不动它。
+			backendMgr.ReapAdoptedDead(300 * time.Millisecond)
 			saveResumeSnapshot(backendMgr.ResidentEngines())
 		}
 	}()

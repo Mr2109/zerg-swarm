@@ -690,10 +690,26 @@ func cmdAgentDeploy(inv *invocation, stdout, stderr io.Writer) int {
 			progName, agentRestartSSHTarget(machine, a.Host), agentRestartRemoteShell(machine, a))
 	}
 	restartErr := agentDeployRestartFn(machine, a)
-	if restartErr == nil {
+	restartOK := restartErr == nil
+	if restartOK {
 		restarted = "true"
 	} else {
-		fmt.Fprintf(stderr, "%s: ⚠ 重启动作报错：%v（身份面继续核 —— 没重启的话新件不会在跑）\n", progName, restartErr)
+		// ★★ 2026-11-29（GAP-20261129-09）：把「文件已换、进程仍是旧的」这个中间态**点名**。
+		//
+		// 旧文案是「⚠ 重启动作报错：%v（身份面继续核 —— 没重启的话新件不会在跑）」——
+		// 它把真因（**重启失败**）藏在一句括注里，而结论面报出来的是「身份没跟上」，
+		// 读的人会以为「是件不对」，实际是「件换了但进程没换」（pc01 2026-11-29 实测复现）。
+		//
+		// Linux 上 restart 走 `systemctl restart`，需要目标机放通 polkit 免密；
+		// edge-node 放通过、pc01 没有 ⇒ 同一条命令换 edge-node 成功、换 pc01 失败。这里把可照抄的补救命令给出来。
+		fmt.Fprintf(stderr, "%s: ✗ ④ 重启失败：%v\n", progName, restartErr)
+		fmt.Fprintf(stderr, "%s:   当前状态 = **文件已换成新件，但进程仍是旧的**（新件不会生效）\n", progName)
+		if !agentAddrIsLocal(a) {
+			fmt.Fprintf(stderr, "%s:   手工补救（目标机有免密 sudo 时，照抄即可）：\n", progName)
+			fmt.Fprintf(stderr, "%s:     ssh %s 'sudo -n systemctl restart %s-agent.service'\n",
+				progName, agentRestartSSHTarget(machine, a.Host), machine)
+			fmt.Fprintf(stderr, "%s:   原因：Linux 的 restart 依赖目标机放通 polkit 免密（部分节点已放通、部分未放通）\n", progName)
+		}
 	}
 
 	// ── 换后身份核对（判据以直读子端为准）──
@@ -711,6 +727,11 @@ func cmdAgentDeploy(inv *invocation, stdout, stderr io.Writer) int {
 		"audit":   auditPath,
 	}
 	finalRC := exitOK
+	if !restartOK && (verdict == "verified" || verdict == "sha_only") {
+		// 重启虽然报错，但身份核对证明**进程确实已经是新件**（例如目标机上早已是同一件、或它自己先重启了）
+		// ⇒ 不因此降 rc，但必须说清「这次成功不是靠 restart 达成的」，免得下次误以为重启链路是好的。
+		fmt.Fprintf(stderr, "%s:   注：上面那次重启失败了，但身份已自证是新件 ⇒ 本次仍判成功（**重启链路本身仍是坏的**）\n", progName)
+	}
 	switch verdict {
 	case "verified":
 		fmt.Fprintf(stderr, "%s: ✓ 身份跟上 —— %s（code_sha=%s · code_digest=%s）\n", progName, why, self.SHA, self.Digest)

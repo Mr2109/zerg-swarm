@@ -1334,12 +1334,16 @@ var chsBaseline = chsBaselineSet{
 	// ★ 2026-11-25（新增 `chat turns` 一条 path）：`help --all` 693→695 行 / 393492→394079 字节；
 	//   裸 `help` 517→519 行 / 152076→152663 字节；危险档面（179/67685·167 条）与 `help config`（21/1748）
 	//   一分未变（本命令零危险档）。四格均由现跑 `--emit-baseline` 取数照抄。
-	"help --all": {HasLines: true, Lines: 713, HasBytes: true, Bytes: 401582, HasLast: true, Last: "  ui · update · version · wall · watch · web · work"}, // 2026-11-21：`gate caps`/`task review`/`task tree ls|gc` 等新 path + 危险面口径（只读条目移出危险表）⇒ `--emit-baseline` 现跑照抄（禁手写）
+	// ★ 2026-11-29（新增 `code context` 一条 path）：`help --all` 713→715 行 / 401582→402132 字节；
+	//   裸 `help` 535→537 行 / 158582→159132 字节。两个数由现跑
+	//   `zerg gate check check-help-shape --emit-baseline --bin ./bin/zerg` 取数**照抄**（禁手写）。
+	//   危险档面（180/68031·168 条）与 `help config`（21/1748）一分未变（本命令零危险档、零配置项）。
+	"help --all": {HasLines: true, Lines: 715, HasBytes: true, Bytes: 402132, HasLast: true, Last: "  ui · update · version · wall · watch · web · work"}, // 2026-11-21：`gate caps`/`task review`/`task tree ls|gc` 等新 path + 危险面口径（只读条目移出危险表）⇒ `--emit-baseline` 现跑照抄（禁手写）
 	// ★ 2026-11-06 T46（`--find` 首屏可见）：裸 `help` 在「族级面」那行后多一行「按说法找命令：`zerg help --find <词>`…」
 	//   ⇒ 497 → 498 行 / 143421 → 143743 字节（末行不变 = 凭据那行）；两个数由现跑
 	//   `zerg gate check check-help-shape --emit-baseline --bin <新制品>` 取数**照抄**（禁手写）。
 	//   `help --all` / `help dangerous` / `help config` 三面**一分未变**（本单只动裸 `help` 与 `help --index`）。
-	"help":           {HasLines: true, Lines: 535, HasBytes: true, Bytes: 158582, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
+	"help":           {HasLines: true, Lines: 537, HasBytes: true, Bytes: 159132, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},
 	"help dangerous": {HasLines: true, Lines: 180, HasBytes: true, Bytes: 68031, HasRows: true, Rows: 168, HasTail: true, Tail: "上表 168 条：**已开放 155 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 13 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"},
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }

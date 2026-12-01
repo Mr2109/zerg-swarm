@@ -221,7 +221,7 @@ func gtmBuild(src string) (string, int, int, int) {
 		"## 工具自身文档（履历）",
 		"",
 		"每个工具的**版本、能力、参数、注意事项**写在 `tools/<name>.md`（履历），",
-		"与注册表、工具简介三者应保持一致——这是本项目的硬约定（见 `docs/design/工具升级规范.md`）。",
+		"与注册表、工具简介三者应保持一致——这是本项目的硬约定（见 `docs/skills/tool-upgrade-rules.md`）。",
 		"",
 		"## 安全相关",
 		"",

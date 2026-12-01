@@ -20,7 +20,6 @@ import (
 	"net/http"
 	_ "net/http/pprof" // 本机调试口（127.0.0.1:6060）—— 卡住时看 goroutine 栈
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -798,31 +797,18 @@ func resolveFleetYAML() string {
 
 // 监看面板（B4）——goroutine 启动，8581 端口
 
-// collectGpuPct 本机 GPU 使用率（macOS Apple Silicon：ioreg gpu-perf-tgt-utilization——无需root）
-func collectGpuPct() float64 {
-	out, err := exec.Command("ioreg", "-l").Output()
-	if err != nil {
-		return -1
-	}
-	// 找 gpu-perf-tgt-utilization = <46 00 00 00>（hex little-endian uint32——0-100 百分比）
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.Contains(line, "gpu-perf-tgt-utilization") {
-			// 提取 <46000000>
-			start := strings.Index(line, "<")
-			end := strings.Index(line, ">")
-			if start >= 0 && end > start {
-				hexStr := strings.ReplaceAll(line[start+1:end], " ", "")
-				if len(hexStr) >= 2 {
-					val, err := strconv.ParseInt(hexStr[:2], 16, 32)
-					if err == nil {
-						return float64(val)
-					}
-				}
-			}
-		}
-	}
-	return -1
-}
+// collectGpuPct 本机 GPU 使用率（macOS Apple Silicon）。
+//
+// ★★ 2026-11-28 删除。原实现 `exec.Command("ioreg", "-l")` 是**全量 IO Registry 导出**
+// （实测 45,469 行 / 0.82s，`ps` 里 /usr/sbin/ioreg 常驻 80–90% CPU），只为从中捞一行
+// `gpu-perf-tgt-utilization`。而本函数**没有任何调用点**（`grep -rn collectGpuPct` 只命中定义本身）
+// ⇒ 是死代码 + 潜在性能黑洞：将来谁把它接上线，就是每采一次烧 0.82s。
+//
+// ⇒ 真要用 GPU 使用率，抄同仓 `agent/internal/monitor/mem.go:243` 的正确形态：
+//
+//	ioreg -r -d 1 -k PerformanceStatistics      // 42 行 / 0.01s，82 倍差距
+//
+// ✗ 再回到 `ioreg -l` 全量。需要时按上面的形态重建，别恢复成 `-l`。
 
 // parseEnvFloat 读一个十进制浮点环境变量（资源管理器观测面的引擎参数用）。
 // 未设置 / 空白 / 非法 / <=0 一律返回 0——0 表示"未提供"，估算侧会回退常量并标 estimated=true，

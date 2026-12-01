@@ -1569,6 +1569,15 @@ var agentReadOnlyTools = []string{"read", "glob", "grep", "ls", "web_search", "w
 var agentReadOnlyZergVerbs = [][]string{
 	{"web", "search"}, {"web", "fetch"}, {"web", "engines"},
 	{"code", "show"}, {"code", "find"},
+	// ★ 2026-11-29（缺口 GAP-20261129-10 · P0）：code 族 11 条动作里 9 条是纯读，原先只放行
+	//   show/find ⇒ 模型想「反查谁在调这个函数」「这行谁改的」「改前改后差什么」时无工具可用，
+	//   只能自己 grep 拼（实测：一路在只读会话里用 code find 双正则拼调用点，还拼漏了）。
+	//   以下 9 条全部零写盘：
+	//     · callers / json / audit-readings / const-dup / denom-recount / py —— 纯读扫描
+	//     · blame / diff / git-two-way —— 起 git **短命**子进程（不是常驻），只读
+	{"code", "callers"}, {"code", "blame"}, {"code", "diff"}, {"code", "json"},
+	{"code", "audit-readings"}, {"code", "const-dup"}, {"code", "denom-recount"},
+	{"code", "git-two-way"}, {"code", "py"},
 	{"task", "show"}, {"task", "ls"},
 	{"gap", "ls"}, {"gap", "show"},
 	// ★ 2026-11-26（缺口 23-02 实证）：只读会话里连**判据本身**都跑不了 ——
@@ -1600,6 +1609,11 @@ var zergValueFlags = map[string]bool{
 	"--categories": false, "--engine": true, "--lang": true, "--safesearch": true,
 	"--time-range": true, "--timeout": true, "--max-bytes": true, "--session": true,
 	"--where": true, "--grep": true, "--path": true, "--faces": true, "--since": true,
+	// ★ 2026-11-29（GAP-20261129-10）：code 族的吃值旗标补齐 —— 旗标写在动词**前面**时
+	//   （`code callers --path core/ CurrentModel`），不登记就会把旗标值当成第二个动词
+	//   ⇒ 前缀匹配失败 ⇒ 明明只读却被误拒。以下都是「吃一个值」的旗标。
+	"--glob": true, "--func": true, "--match": true, "--ctx": true,
+	"--batch": true, "--root": true, "--out": true,
 }
 
 // zergCommandIsReadOnly —— 该 zerg 命令串是否**只读**：动词前缀命中闭集 + 不含 shell 元字符。

@@ -64,12 +64,30 @@ func TestSampler_VramKnownPassthrough(t *testing.T) {
 	}
 }
 
-// TestSampleVram_NoFabricationOnDarwin —— macOS（Apple Silicon 统一内存）**不得编造**显存，必须 ok=false。
-func TestSampleVram_NoFabricationOnDarwin(t *testing.T) {
+// TestSampleVram_DarwinReadsRealInUse —— 2026-11-29（GAP-20261129-13）重定的口径。
+//
+// 旧契约（本用例原名 NoFabricationOnDarwin）：macOS 一律 ok=false。
+// 它的意图是对的（**不得拿系统内存冒充显存**），但代价是把「没有独立 VRAM 额度」
+// 误推成了「读不到占用」——实测 ioreg 里 `In use system memory` 就是真显存占用。
+//
+// 新契约（两条，都不许退化）：
+//
+//	① 能读到 ⇒ ok=true，读数来自 ioreg 的 In use（不是 RSS、不是系统可用内存）
+//	② 防冒充的牙仍在：used 不得接近 total（真显存占用正常 0.5~40 GB 量级；
+//	   若 used ≈ hw.memsize 就说明有人拿「系统总内存」当显存报了）
+func TestSampleVram_DarwinReadsRealInUse(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("仅在 macOS 上验证统一内存平台不编造显存")
+		t.Skip("仅在 macOS 上验证统一内存下的显存口径")
 	}
-	if _, _, ok := sampleVram(); ok {
-		t.Fatal("macOS 无独立显存额度，sampleVram 必须返回 ok=false（不得拿内存冒充显存）")
+	used, total, ok := sampleVram()
+	if !ok {
+		t.Fatal("macOS 应能读到显存占用（ioreg In use system memory）；" +
+			"ok=false 说明读数链断了（GAP-20261129-13 已修，不要再回到一律未知）")
+	}
+	if total > 0 && used > total*0.95 {
+		t.Fatalf("used(%.1fGB) 接近 total(%.1fGB) ⇒ 疑似拿系统内存冒充显存（这条牙不许丢）", used, total)
+	}
+	if used < 0 {
+		t.Fatalf("显存占用不该为负：%.2f", used)
 	}
 }

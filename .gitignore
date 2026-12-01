@@ -12,6 +12,9 @@ app/dist/
 data/*
 !data/README.md
 core/internal/agent/设计-*.md
+# 2026-11-29：`go build ./cmd/zerg-core` 若在本目录执行会产出这份 33 MB 的 Mach-O，
+# 已被误留在工作树一天（git status 里显示成未跟踪件）。与 bin/zerg-core 同理，属产物。
+core/zerg-core
 core/zerg-scheduler
 cmd/zerg-scheduler/zerg-scheduler
 core/zerg-api

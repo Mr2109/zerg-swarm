@@ -253,6 +253,8 @@ var posArityExempt = map[string]string{
 	"job start": "`--` 之后的命令逐字转发（`args := inv.args`）（变长：按既有 `arity:\"any\"` 机制放行）",
 	// —— publish ——
 	"publish set": "仓内路径可多枚（`for _, a := range inv.args`）（变长：按既有 `arity:\"any\"` 机制放行）",
+	// —— code（2026-11-29）：位置参数与 `--symbol` 两收，至多一枚
+	"code context": "符号名可省（`--symbol` 两收）⇒ 位置参数至多 1 枚（变长：按既有 `arity:\"any\"` 机制放行）",
 }
 
 // posAritySlotRule —— 「给了这枚旗标，第 1 个位置槽就作废」的逐条规则（`GAP-20261029-11` 残留那一路）。

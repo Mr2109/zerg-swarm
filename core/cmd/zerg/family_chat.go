@@ -945,7 +945,9 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) (rc int) {
 			return chatReportErr(inv, stderr, "usage", "new_and_session_conflict",
 				"`--new`（新开一个会话）与 `--session`/`--last`/`--last-in-cwd` 不许同给", exitCodeOf("usage"))
 		}
-		id, rc := chatCreateSession(inv, stderr)
+		// ★ `--machine` 在**本 handler** 读（见 chatNewSessionCall 的 2026-12-01 注）⇒ 门73 归属正确。
+		pinMachine := strings.TrimSpace(inv.flagVal("--machine"))
+		id, rc := chatCreateSession(inv, stderr, pinMachine)
 		if rc != exitOK {
 			return rc
 		}
@@ -3747,8 +3749,10 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 	}
 	created := false
 	if !found {
+		// ★ `--machine` 在**本 handler** 读（见 chatNewSessionCall 的 2026-12-01 注）⇒ 门73 归属正确。
+		pinMachine := strings.TrimSpace(inv.flagVal("--machine"))
 		id, rc := chatNewSessionCall(inv, stderr,
-			fmt.Sprintf("别名 %q 还没有会话 ⇒ 新建", name))
+			fmt.Sprintf("别名 %q 还没有会话 ⇒ 新建", name), pinMachine)
 		if rc != exitOK {
 			return rc
 		}
@@ -3849,20 +3853,38 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 // ---- 小工具（本件内共享；✗ 不引第三方库）----------------------------------------------------
 
 // chatCreateSession —— 建会话（`chat send --new` 用；`chat new` 走 `cmdChatNew` —— **同一处**请求体）。
-func chatCreateSession(inv *invocation, stderr io.Writer) (string, int) {
-	return chatNewSessionCall(inv, stderr, "`--new` 已建会话")
+func chatCreateSession(inv *invocation, stderr io.Writer, pinMachine string) (string, int) {
+	return chatNewSessionCall(inv, stderr, "`--new` 已建会话", pinMachine)
 }
 
 // chatNewSessionCall —— 建会话的**唯一**实现（`label` 只影响人面那一行 · 请求体与校验一处不分叉）。
-func chatNewSessionCall(inv *invocation, stderr io.Writer, label string) (string, int) {
+func chatNewSessionCall(inv *invocation, stderr io.Writer, label, pinMachine string) (string, int) {
 	body := map[string]any{"source": chatSourceCLI}
 	if v := strings.TrimSpace(inv.modelWant); v != "" {
 		body["model"] = v
 	}
 	// ★ GAP-20261026-01：`chat send --new --host <机>` —— 建会话那一刻就把机器写上
 	//   （与 `chat new --machine` 同一个请求体字段；之后每轮转发都带 `X-Zerg-Machine`）。
-	if v := strings.TrimSpace(inv.flagVal("--host")); v != "" {
-		body["machine"] = v
+	//
+	// ★ 2026-11-29（实测发现）：**`chat ask --machine <机>` 原本被完全忽略** ——
+	//   这里只查 `--host`，而 `chat ask` 的旗标名是 `--machine`（同族两套名）。
+	//   实测：`chat ask --as x --machine Mr2109` ⇒ 会话 machine 存空 ⇒ 请求仍打到
+	//   路由器挑的那台（pc01 一分钟 28 条，Mr2109 零条）。
+	//
+	// ★ 2026-12-01（门73 归属治本）：`--machine` 的读取**上移到命令 handler**
+	//   （`cmdChatAsk` / `cmdChatSend`）⇒ 由 `pinMachine` 承接。
+	//   理由：本函数不是命令 handler，门73 按调用链上溯追不到具体命令 ⇒ 把读取
+	//   归到**族根** `zerg chat` ⇒ 面⑤ 报「--machine · zerg chat」；而族根用法串
+	//   本就不该列子命令旗标 ⇒ 只能靠扩冻结表转绿，那被棘轮上限（92 条）挡住。
+	//   上移后读取点天然落在 handler 内，归属正确（`chat ask` / `chat send` 的
+	//   用法串都已有 `[--machine <机>]`）。`--host` 仍留在此处（`chat send --new`
+	//   专用，归属另有一条冻结表条目）。
+	pin := strings.TrimSpace(pinMachine)
+	if pin == "" {
+		pin = strings.TrimSpace(inv.flagVal("--host"))
+	}
+	if pin != "" {
+		body["machine"] = pin
 	}
 	b, _ := json.Marshal(body)
 	var resp jsonObj

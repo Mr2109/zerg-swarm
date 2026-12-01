@@ -25,6 +25,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"encoding/json"
@@ -425,50 +426,26 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// ── 加载前内存预算预判（Mr2109 定）：注册表 mem_gb 直接判断，起进程前 fail-closed ──
-	// 放在**任何**资源判据/淘汰/收卵之前（缺陷 19 同处）——绝不先动状态再拒。
-	//   - 注册表没申报 mem_gb（拿不到预算）⇒ 跳过错判，只记一行 warn（没有预算信息不拦）；
-	//   - 需要 > 可用 × 0.9 ⇒ 拒起：不启进程、不改任何状态，指明可用出路。
-	if entry.MemGB > 0 {
-		avail := monitor.DefaultSampler.MemAvailableGb()
-		if entry.MemGB > avail*0.9 {
-			gap := entry.MemGB - avail
-			var suggest string
-			if victims := m.evictVictimsLocked(entry.MemGB - avail); len(victims) > 0 {
-				suggest = fmt.Sprintf("可先卸 %s 腾内存（或换更大内存的机）", strings.Join(victims, "、"))
-			} else {
-				suggest = "无可卸载驻留，需换更大内存的机"
-			}
-			log.Printf("[backend] ✗ 拒起 %s：内存预算不足（%s）", modelName, suggest)
-			return errResponse(507, "insufficient memory",
-				fmt.Sprintf("需要 %.1f GB · 可用 %.1f GB · 缺口 %.1f GB（%s）",
-					entry.MemGB, avail, gap, suggest)), nil
-		}
-	} else {
-		log.Printf("[backend] ⚠ 未申报内存预算（entry.MemGB=0）⇒ 跳过加载前预判: model=%s", modelName)
-	}
+	// ══════════════════════════════════════════════════════════════════════════
+	// ★ 2026-11-29 重排（GAP-20261129-01）：判据顺序改成
+	//     ① 引擎声明（cmd: 必带） → ② 卵声明格式 → ③ 占位冲突处置 → ④ 内存预检
+	//   病：原顺序是「内存预检(428) → 占位冲突(451) → 引擎声明(471) → 卵声明(500)」，
+	//   而这三块的注释**逐字都写着**「放在一切裁决之前」：
+	//     · 428 「放在**任何**资源判据/淘汰/收卵之前」—— 它自己是资源判据，却排在最前
+	//     · 451 「必须在**任何**资源判据/淘汰之前做」—— 被 428 拦住 ⇒ draining 复用永远走不到
+	//     · 491 「卵声明校验排在一切算账与裁决之前」—— 被 428/451 拦住
+	//   后果：卵声明写错（缺 cmd: / schema_version 不对）、或 draining 卡死该复用，
+	//   用户看到的都是「内存不够」⇒ 被引到完全错误的方向。
+	//   4 条测试恒红：TestEggDeclaration_FormatJudgedBeforeAccounts /
+	//   TestDefect19_PlaceholderMustNotOverwriteEntry / TestNonMainline_MissingCmdRejected。
+	//   ★ 内存预检的判据本身一个字没动（entry.MemGB > avail*0.9），只挪位置。
+	// ══════════════════════════════════════════════════════════════════════════
 
-	// ── 占位冲突处置（缺陷 19）：必须在**任何资源判据/淘汰之前**做 ──
-	if old, exists := m.procs[modelName]; exists {
-		// ① 卡死的 draining 自愈：卵还活着（Unit 非空）⇒ **放回复用**，不打断服务。
-		//    真机形态就是它：赢了权的那个请求被挡/失败，没人接手收卵 ⇒ 状态卡在 draining、
-		//    /load 再点名时既不复用也不收，最后被同名孵化搞成孤儿。
-		if old.state == StateDraining && old.Unit != "" {
-			old.state = StateReady
-			old.lastUsed = time.Now()
-			old.reqCount++
-			log.Printf("[backend] 卡死 draining 自愈（%s）：卵还活着 ⇒ 放回 ready 并发复用 (port=%d)（缺陷 19）",
-				modelName, old.port)
-			return okResponse(modelName, entry.Backend, old.port), nil
-		}
-		// ② 其它在途状态（loading/crashed 等）⇒ 先收干净再孵，账本里绝不出现两个同名卵。
-		log.Printf("[backend] 同名占位冲突（%s，旧条目 state=%s unit=%q）⇒ 先收干净再孵（缺陷 19）",
-			modelName, old.state, old.Unit)
-		m.stopSubproc(old)
-		delete(m.procs, modelName)
-	}
+	// 批 2 开关（纯环境读，无状态、无锁）：本函数里所有「孵化专属」动作都看它。
+	// 开关**关** ⇒ 下面每一段孵化专属代码都跳过，doStart 的代码路径与孵化器落地前逐字一致。
+	hatchMode := hatchEnabled()
 
-	// P1 接线（最先做）：适配器声明「本架构必须由非主线引擎承载」⇒ 卵声明必须带 cmd:
+	// ① P1 接线（最先做）：适配器声明「本架构必须由非主线引擎承载」⇒ 卵声明必须带 cmd:
 	// （专用 fork + 包装脚本含 env 处理），缺失即拒孵（502 语义），绝不静默退回主线
 	// llama-server。放在一切裁决之前：声明校验属于「孵化前校验」（设计 §6.8.4），
 	// 不该被内存采样/端口等因素抢先返回别的错误码。
@@ -481,14 +458,7 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 			fmt.Sprintf("model %s requires a non-mainline engine (cmd: field in the egg manifest); refusing to silently fall back to the mainline llama-server", modelName)), nil
 	}
 
-	// M10「身份一致直接复用基线服务」已随 P4 退场清理删除（设计 §10.2 F1 / 附录 C·C2）：
-	// 卵之外无引擎（§1.3）——子端之外的推理进程不是后端，不再登记复用。
-
-	// 批 2 开关（纯环境读，无状态、无锁）：本函数里所有「孵化专属」动作都看它。
-	// 开关**关** ⇒ 下面每一段孵化专属代码都跳过，doStart 的代码路径与孵化器落地前逐字一致。
-	hatchMode := hatchEnabled()
-
-	// P1 接线（§6.8.4「先判格式，再算账」）：**卵声明校验排在一切算账与裁决之前** ——
+	// ② P1 接线（§6.8.4「先判格式，再算账」）：**卵声明校验排在一切算账与裁决之前** ——
 	// 先判格式（认不认得这枚卵的声明），再算账（淘汰、内存预检、双闸门 GTT/内存账）。
 	// 与上面「非主线引擎必须带 cmd:」同一处口径：声明类错误不该被内存采样 / 端口 / 账读不到
 	// 抢先返回别的错误码（拒因必须可归因），也不该为了一枚格式就不对的卵去驱逐在孵的卵。
@@ -508,6 +478,51 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 		if w := dec.WarningString(); w != "" {
 			log.Printf("[backend] ⚠ 卵声明告警（照孵，但必须报出去）%s：%s", modelName, w)
 		}
+	}
+
+	// ③ 占位冲突处置（缺陷 19）：必须在**任何资源判据/淘汰之前**做 ——
+	// 否则「draining 卡死但卵还活着」这种该复用的情况会先被内存判据拒掉。
+	if old, exists := m.procs[modelName]; exists {
+		// ① 卡死的 draining 自愈：卵还活着（Unit 非空）⇒ **放回复用**，不打断服务。
+		//    真机形态就是它：赢了权的那个请求被挡/失败，没人接手收卵 ⇒ 状态卡在 draining、
+		//    /load 再点名时既不复用也不收，最后被同名孵化搞成孤儿。
+		if old.state == StateDraining && old.Unit != "" {
+			old.state = StateReady
+			old.lastUsed = time.Now()
+			old.reqCount++
+			log.Printf("[backend] 卡死 draining 自愈（%s）：卵还活着 ⇒ 放回 ready 并发复用 (port=%d)（缺陷 19）",
+				modelName, old.port)
+			return okResponse(modelName, entry.Backend, old.port), nil
+		}
+		// ② 其它在途状态（loading/crashed 等）⇒ 先收干净再孵，账本里绝不出现两个同名卵。
+		log.Printf("[backend] 同名占位冲突（%s，旧条目 state=%s unit=%q）⇒ 先收干净再孵（缺陷 19）",
+			modelName, old.state, old.Unit)
+		m.stopSubproc(old)
+		delete(m.procs, modelName)
+	}
+
+	// ④ ── 加载前内存预算预判（Mr2109 定）：注册表 mem_gb 直接判断，起进程前 fail-closed ──
+	// 放在**任何**淘汰/收卵之前（缺陷 19 同处）——绝不先动状态再拒。
+	//   - 注册表没申报 mem_gb（拿不到预算）⇒ 跳过错判，只记一行 warn（没有预算信息不拦）；
+	//   - 需要 > 可用 × 0.9 ⇒ 拒起：不启进程、不改任何状态，指明可用出路。
+	// ★ 判据本身未改（GAP-20261129-01 只挪位置）：entry.MemGB > avail*0.9。
+	if entry.MemGB > 0 {
+		avail := monitor.DefaultSampler.MemAvailableGb()
+		if entry.MemGB > avail*0.9 {
+			gap := entry.MemGB - avail
+			var suggest string
+			if victims := m.evictVictimsLocked(entry.MemGB - avail); len(victims) > 0 {
+				suggest = fmt.Sprintf("可先卸 %s 腾内存（或换更大内存的机）", strings.Join(victims, "、"))
+			} else {
+				suggest = "无可卸载驻留，需换更大内存的机"
+			}
+			log.Printf("[backend] ✗ 拒起 %s：内存预算不足（%s）", modelName, suggest)
+			return errResponse(507, "insufficient memory",
+				fmt.Sprintf("需要 %.1f GB · 可用 %.1f GB · 缺口 %.1f GB（%s）",
+					entry.MemGB, avail, gap, suggest)), nil
+		}
+	} else {
+		log.Printf("[backend] ⚠ 未申报内存预算（entry.MemGB=0）⇒ 跳过加载前预判: model=%s", modelName)
 	}
 
 	// 静态预检（缺陷 18 的**通用**形态，2026-09-15 生产复验补）：**任何**为腾地方而收卵
@@ -792,13 +807,19 @@ func (m *Manager) State() string {
 }
 
 // CurrentModel 返回当前加载的模型名（驻留列表中最新的）。
+//
+// ★ 2026-11-29（GAP-20261127-06 的残留）：原来只认 `StateReady`，而同一个文件上面
+// `State()`（758 行）在 11-27 就修成「idle_armed 也是活的、能服务」了 —— **同一个口径漏了这里**。
+// 现象：Mr2109 上 llama-server 在跑、吃 28 GB、agentd 自己起的，状态 idle_armed ⇒
+// 本函数返回空串 ⇒ 心跳 model 为空 ⇒ UI 上那台机显示「模型: （空）」，看着像空机。
+// 口径照 `resume_snapshot.go:25`：ready / idle_armed / sleeping 且 port>0 —— 都算在跑。
 func (m *Manager) CurrentModel() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var newest string
 	var newestTime time.Time
 	for _, sp := range m.procs {
-		if sp.state == StateReady {
+		if sp.state == StateReady || sp.state == StateIdleArmed || sp.state == StateSleeping {
 			if newest == "" || sp.lastUsed.After(newestTime) {
 				newest = sp.model
 				newestTime = sp.lastUsed
@@ -1521,6 +1542,22 @@ func portReachable(port int, timeout time.Duration) bool {
 // 现在：回收 ⇒ 进程表干净 ⇒ pid 不再活 ⇒ adoptLedgerResidentLocked 的 pidAlive 判死
 // ⇒ 下一次 /load 走真加载；/eggs 的 PIDAlive + 端口双证也会立刻报 stale。
 func (m *Manager) onEngineExit(modelName string, sp *subproc, pid int, err error) {
+	// ★★ 2026-11-29（GAP-20261129-12）：先解析**死因**再动状态。
+	//
+	// 病：此前这里只把 `cmd.Wait()` 的 error 原样 `err=%v` 打出来，于是现场看到的是
+	//   `err=waitid: no child processes` —— 那句话只说明「回收时子进程已经不在了」，
+	//   对「它是自己退的、还是被谁杀的、退出码多少」**一个字都没有**。
+	//   pc01 2026-11-29 12:46 就是这样：引擎打了完整收尾统计（说明收到 SIGTERM/SIGINT
+	//   走的是规范退出），agentd 只记 `process_vanished`，事后完全无法定位信号来源。
+	//
+	// 现在补两样（都是**只读、不改变行为**）：
+	//   ① 退出码 / 信号名 —— 从 `*exec.ExitError` 的 `WaitStatus` 取（Go 侧唯一可靠的死因证据）
+	//   ② 一条结构化日志 —— `exit=<code|signal>` 可直接 grep，配合时间戳缩小嫌疑范围
+	//
+	// 拿不到更上游的「谁发的信号」是 Go 的固有限制（`cmd.Wait()` 会吃掉 sender）；
+	// 要拿发送方 PID 得改用 `unix.Waitid` 原生循环 —— 那是独立任务（风险大），不在本次。
+	exitDesc, exitCode, exitSignal := engineExitCause(err)
+
 	m.mu.Lock()
 	if cur, ok := m.procs[modelName]; ok && cur == sp {
 		delete(m.procs, modelName)
@@ -1533,7 +1570,104 @@ func (m *Manager) onEngineExit(modelName string, sp *subproc, pid int, err error
 	sp.proc = nil
 	sp.port = 0
 	m.mu.Unlock()
-	log.Printf("[backend] ⚠ 引擎进程已退出并回收（不再报 ready）: model=%s pid=%d err=%v", modelName, pid, err)
+	log.Printf("[backend] ⚠ 引擎进程已退出并回收（不再报 ready）: model=%s pid=%d cause=%s exit=%d signal=%q err=%v",
+		modelName, pid, exitDesc, exitCode, exitSignal, err)
+}
+
+// engineExitCause —— 把 `cmd.Wait()` 的 error 翻成可读死因 + 退出码 + 信号名。
+//
+// 三种情形：
+//
+//	err == nil                ⇒ 自己正常退出（退出码 0）
+//	*exec.ExitError + 有信号   ⇒ 被信号终止（signal="killed"/"terminated"/…）
+//	*exec.ExitError + 无信号   ⇒ 正常退出但码非 0
+//	其它（含 waitid: no child processes）⇒ 无法判定，原样保留错误串
+//
+// 为什么值得单独抽函数：它只做**解释**，不做决策 —— 调用方拿它只写日志/账本，
+// 所以跨平台差异（darwin/linux 的 WaitStatus 同形）不影响既有行为。
+func engineExitCause(err error) (desc string, code int, signal string) {
+	if err == nil {
+		return "exited(0)", 0, ""
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		if ws, ok := ee.Sys().(syscall.WaitStatus); ok {
+			if ws.Signaled() {
+				return "signaled", -1, ws.Signal().String()
+			}
+			return "exited", ws.ExitStatus(), ""
+		}
+		return "exited", ee.ExitCode(), ""
+	}
+	return "unknown", -1, ""
+}
+
+// ReapAdoptedDead —— 清理「账本接管但进程已经死了」的驻留条目。
+//
+// ★ 2026-11-29（GAP-20261129-06）这条方法的全部意义：
+//
+//	`onEngineExit` 只由 spawn 后的回收者 goroutine 调用（见上一条注释）。而 agentd 重启后
+//	从账本接管的引擎 `proc == nil` ⇒ **没有 Wait() goroutine** ⇒ 进程死了没人知道 ⇒
+//	`state` 一直停在 ready ⇒ `ResidentEngines()` 照写进快照 ⇒ UI/CLI 报假 ready。
+//
+//	pc01 实测：02:10:08 agentd 重启（引擎同 cgroup 被杀），直到 03:16:39 才被回收 ——
+//	**假 ready 持续 66 分钟**，期间 `egg ls` 报「已加载」、`agent ls` 报 ready。
+//
+// 判据只认**拨号**（`portReachable`）：账本接管时手上没有可 Wait 的句柄，拨号是唯一可信的事实。
+// 只处理 `proc == nil` 的条目 —— 有 proc 的由 Wait 回收者负责，这里不越界抢它的活。
+func (m *Manager) ReapAdoptedDead(timeout time.Duration) int {
+	if m == nil {
+		return 0
+	}
+	type cand struct {
+		name string
+		port int
+	}
+	// ① 锁内只收集候选（别在锁里做网络 IO，拨号可能耗到 timeout）
+	m.mu.Lock()
+	cands := make([]cand, 0, len(m.procs))
+	for name, sp := range m.procs {
+		if sp == nil || sp.port <= 0 || sp.proc != nil {
+			continue
+		}
+		switch sp.state {
+		case StateReady, StateIdleArmed, StateSleeping:
+			cands = append(cands, cand{name: name, port: sp.port})
+		}
+	}
+	m.mu.Unlock()
+	if len(cands) == 0 {
+		return 0
+	}
+	// ② 锁外拨号
+	dead := make(map[string]int, len(cands))
+	for _, c := range cands {
+		if !portReachable(c.port, timeout) {
+			dead[c.name] = c.port
+		}
+	}
+	if len(dead) == 0 {
+		return 0
+	}
+	// ③ 回锁改判（逐项复核：期间可能已被别处换过，端口也须仍是探测时那个）
+	m.mu.Lock()
+	for name, port := range dead {
+		sp, ok := m.procs[name]
+		if !ok || sp == nil || sp.proc != nil || sp.port != port {
+			continue
+		}
+		switch sp.state {
+		case StateReady, StateIdleArmed, StateSleeping, StateLoading:
+			sp.state = StateCrashed
+		}
+		sp.port = 0
+		sp.enginePID = 0
+	}
+	m.mu.Unlock()
+	for name := range dead {
+		log.Printf("[backend] ⚠ 账本接管条目拨号不通 ⇒ 改判 crashed（不再报 ready）: model=%s", name)
+	}
+	return len(dead)
 }
 
 // 内部：健康检查（交替探测 /health 和 /v1/models）

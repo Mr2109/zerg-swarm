@@ -11,6 +11,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -303,5 +304,40 @@ func TestPhase2_StreamFinished_NotJudgedAfterEOF(t *testing.T) {
 	}
 	if obs := m.waitVerdict(t, "m", WatchdogStuckNoProgress, time.Second); obs != nil {
 		t.Fatalf("正文已读完（EOF）⇒ 绝不能判死：%+v", *obs)
+	}
+}
+
+// ⑦ 回归（2026-11-29 pc01 实测误杀）：**三个证据源全都读不到时，绝不得判死**。
+//
+// 病：`eggCPUUsecFunc` 对非孵化路径（`sp.Unit==""`，如 pc01 上 agentd 直接 spawn 的
+// rustingstrata）返回 error ⇒ curCPU 恒 0 ⇒ heartbeatAdv 只能靠「出字节」；而 48K token 的
+// 长 prefill 阶段本来就不产 token 字节、`/slots` 也读不到 ⇒ 三个源全空 ⇒ 10 秒判死。
+// 实测现场：13:48:43 判死 → 13:48:46 引擎仍以 1013 tok/s 预填充 → 13:49:16 请求成功。
+//
+// 与测试⑤的区别：⑤ 是「/slots 不可读 **但 CPU 一直涨**」；本用例是「**CPU 也不可读**」——
+// 那才是 pc01 的真形态，也是 ③ 那条判死此前唯一没被守住的组合。
+func TestPhase2_AllEvidenceUnreadable_MustNotJudge(t *testing.T) {
+	phase2Env(t)
+	srv := sseEngineSlots(func(int) string { return "" }, "") // /slots 不可读，正文只有保活
+	defer srv.Close()
+
+	m, _, done := wireTestManager(t, portOf17(t, srv.URL), func(*subproc) func() (uint64, error) {
+		// ★ CPU 工时也读不到（等价于 sp.Unit=="" 的非孵化路径）
+		return func() (uint64, error) {
+			return 0, errors.New("该卵没有单元名（非孵化路径）⇒ 读不到单元工时")
+		}
+	})
+	defer done()
+
+	reqBody := []byte(`{"model":"m","stream":true}`)
+	resp, err := m.InferForward(context.Background(), "m", "/v1/chat/completions", reqBody)
+	if err != nil {
+		t.Fatalf("阶段一（等头）不该失败：%v", err)
+	}
+	defer resp.Body.Close()
+
+	// 跑满远超判死门槛（DEAD_FLAT 2 × SAMPLE 0.01 = 20ms ⇒ 这里 700ms，35 倍余量）
+	if obs := m.waitVerdict(t, "m", WatchdogStuckCPUStalled, 700*time.Millisecond); obs != nil {
+		t.Fatalf("三个证据源全不可读时判死 = 误杀长 prefill（pc01 2026-11-29 实测）：%+v", *obs)
 	}
 }

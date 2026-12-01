@@ -10,7 +10,7 @@
 > Design principle: **there are no weak models, only incomplete systems.**
 > When a model fails a task, drifts off format, or breaks a tool call, we blame the **system** first
 > (prompt design, parsing layer, guardrails, feedback protocol) — never the model.
-> This principle shapes much of the project (see the [Format Feedback Protocol](docs/design/格式反馈协议-FFP.md), in Chinese).
+> This principle shapes much of the project (the Format Feedback Protocol is a design doc, kept in the private tree and not shipped with the public one).
 
 ---
 
@@ -60,7 +60,7 @@
 - **Multiple engines**: any OpenAI-compatible backend can be plugged in; nothing is bound to a single engine.
 - **Autonomous tasks**: hand it a natural-language task → agent loop (tool calls + feedback + retries + circuit breaker) → a report.
 - **Tool system**: file read/write/edit, shell (with a deletion-scope gate), search, screenshot OCR, media processing, knowledge base, subtask decomposition … 135 registered tools.
-- **Memory**: two scopes (global + per agent) with budgets, compression, and recall pointers (see [记忆体系](docs/design/记忆体系.md), in Chinese).
+- **Memory**: two scopes (global + per agent) with budgets, compression, and recall pointers (see 记忆体系 — a design doc, kept private and not shipped publicly).
 - **Desktop workbench**: streaming chat, Markdown rendering, task panel, cluster/model status, logs, document browsing.
 - **Command line**: the routine actions each have a single command — hot-reload the config (`zerg config reload`, effective immediately, no controller restart); register a model in the registry (`zerg model add`); a read-only projection of the egg face (`zerg egg ls` / `zerg egg show`, the egg × device matrix with host / model / state).
 

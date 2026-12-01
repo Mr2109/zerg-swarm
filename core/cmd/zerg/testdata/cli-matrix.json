@@ -16497,6 +16497,29 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "位置参数必给（正则）· 执行前判：不扫盘、不起 rg（2026-11-26 新族）"
+    },
+    {
+      "id": "code/context#缺符号",
+      "command": "code context",
+      "argv": [
+        "code",
+        "context"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "缺符号名 = 用法错（§4.1 K14 四件套）· 执行前判，不扫仓、不读件"
+    },
+    {
+      "id": "code/context#零命中",
+      "command": "code context",
+      "argv": [
+        "code",
+        "context",
+        "NoSuchSymbolZZZ"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "符号查不到 ⇒ 不给结论（退码 2 = 不替使用者猜）· 与 missing_symbol 同档"
     }
   ],
   "tiers": {

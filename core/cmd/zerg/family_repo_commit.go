@@ -809,8 +809,18 @@ func discardMaterialized(dir string) {
 // 旧形态是 `fill` 全程跑完、**返回之后**调用方才登记 ⇒ 中间那最长 6m58s 是**裸窗口**。
 // ★ 失败面两条都收：`fill` 出错 ⇒ `discardMaterialized`（摘登记 + 摘树，绝不留半棵树）。
 func materializeInto(root string, fill func(dir string) error) (string, error) {
-	dir, err := os.MkdirTemp(filepath.Dir(root), ".zerg-gate-idx-*")
-	if err != nil {
+	// ★ 2026-11-30 治本（迁移后提交慢 · 实测 602s / 25m 墙钟）：
+	//   原 `os.MkdirTemp(filepath.Dir(root), ".zerg-gate-idx-*")` **每次门跑都给一棵新路径的树**
+	//   ⇒ Go 构建缓存按「源码绝对路径 + 内容哈希」索引 ⇒ 路径每次都变 ⇒ **缓存永不命中**
+	//   ⇒ 每次 `core: 受影响包 go test` 都全量重编译（实测：测试本身 294s，编译另占 ~300s）。
+	//   改为**固定路径**：同一棵树下只编改动的包，其余命中 GOCACHE。
+	//   并发安全性：`gate-run.lock`（scripts/gates/precommit-gates.sh:850 同一把锁）保证同一时刻只有一趟门，
+	//   固定路径不会与另一趟打架；旧树先 RemoveAll 再 Mkdir ⇒ 内容仍来自本次索引，不会残留上一趟的件。
+	dir := filepath.Join(filepath.Dir(root), ".zerg-gate-idx-stable")
+	if err := os.RemoveAll(dir); err != nil {
+		return "", err
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		return "", err
 	}
 	setActiveMatRoot(dir)
@@ -1701,7 +1711,28 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 			progName, fresInfo.ReuseID, short16(fresInfo.ReuseFP), fresInfo.ReuseDir)
 	} else {
 		perf.gateStart()
-		matRoot, mErr := materializeIndex(root)
+		// ★ 治本（2026-12-01 · 实测：提交恒红 · 门①/⑩/73 全点名新件）：
+		//   `--only` 模式**不 add**（`git commit --only` 只走 pathspec）⇒ 真索引里没有本笔件
+		//   ⇒ `materializeIndex`（读**真索引**）物化出来的树 = **HEAD 的旧内容**
+		//   ⇒ 门看不见本笔新增件（skeleton/workface/budget 三包、usage 里的 `--machine`）
+		//   ⇒ 恒判红 ⇒ 提交永远落不了地 ⇒ 死循环（新件进不了 HEAD ⇒ 门永远看不见新件）。
+		//   改：物化**临时索引**（`read-tree HEAD` + `add` 本笔件）⇒ 门看到的就是「这一笔提交后是什么样」。
+		//   与 2110 行（删除路径）同一条机制 `materializeTempIndex` —— 只写临时索引，真索引一字不改。
+		tmpIdx := filepath.Join(root, ".git", fmt.Sprintf("zerg-only-index-%d", os.Getpid()))
+		defer os.Remove(tmpIdx)
+		if _, e := gitRunIndex(root, tmpIdx, "read-tree", "HEAD"); e != nil {
+			inv.setErr("failed", "tmp_index_failed", e.Error())
+			fmt.Fprintf(stderr, "%s: 造不了临时索引（read-tree HEAD）：%v ⇒ 不提交\n", progName, e)
+			return exitFail
+		}
+		if len(matched) > 0 {
+			if _, e := gitRunIndex(root, tmpIdx, append([]string{"add", "--"}, matched...)...); e != nil {
+				inv.setErr("failed", "tmp_index_failed", e.Error())
+				fmt.Fprintf(stderr, "%s: 临时索引加不进本笔件：%v ⇒ 不提交\n", progName, e)
+				return exitFail
+			}
+		}
+		matRoot, mErr := materializeTempIndex(root, tmpIdx)
 		if mErr != nil {
 			// ★ 信号面收尾把物化子进程停掉 ⇒ 与改前同一条判词：人打断 = `130`（§九 M8），
 			//   不报「物化失败 · 退码 8」（那不是失败，是有人在打断这一趟）。

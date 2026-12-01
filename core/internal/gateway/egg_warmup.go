@@ -183,17 +183,24 @@ func enginePortAlive(ip string, port int) bool {
 // eggReadyByProbe —— 「ready 且端口真在听」才算可用。
 // 账本说 ready 但端口不通 ⇒ 按**真死**处理（返回 false，调用方走装载路径）。
 func (g *Gateway) eggReadyByProbe(model, host string) bool {
-	st, engPort, ok := g.eggStatePortOn(model, host)
+	st, _, ok := g.eggStatePortOn(model, host)
 	if !ok || st != "ready" {
 		return false
 	}
-	ip, _ := g.fleetNode(host)
-	if enginePortAlive(ip, engPort) {
-		return true
-	}
-	log.Printf("🩺 route_pin: %s 在 %s 上账本说 ready，但引擎端口 %s:%d 拒绝连接 ⇒ 按真死处理（不信登记态）",
-		model, host, ip, engPort)
-	return false
+	// ★★ 2026-11-29（GAP-20261129-08 第二处 · 与 DEV-3334 同口径）：**信子端 state，不拨远端端口**。
+	//
+	// 病：原来这里从**主控侧**拨 `机器IP:引擎端口`，而引擎只绑 `127.0.0.1`
+	//   （pc01 实测 `rustingstrata LISTEN 127.0.0.1:9000`）⇒ 健康的引擎必然拨不通
+	//   ⇒ 被判「真死」⇒ route_pin 每次回落装载路径（幂等空转、蛋 run 假失败）。
+	//
+	// 为什么现在可以不再拨：子端 `/eggs` 的 state 本身已经是**双证**结论 ——
+	//   `agent/internal/server/eggs_endpoint.go` 的 `applyEggPortLiveness`
+	//   （2026-11-09 `473b33455` 引入：pid 活着 **且** 本机 127.0.0.1 探通）。
+	//   子端在本机拨回环是通的，主控跨机拨绑定回环的端口永远不通 ⇒
+	//   这层拨号不但多余，还是「幽灵引擎已解决之后仍误判」的根。
+	//
+	// 防幽灵引擎的能力没有丢：它在**子端**（那才是唯一能拨通 127.0.0.1 的地方）。
+	return true
 }
 
 // routeAutoLoadEnv —— pin 目标机上那枚模型是「冷」时，是否**按需孵一次**再照原 pin 走。

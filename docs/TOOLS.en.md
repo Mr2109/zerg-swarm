@@ -210,7 +210,7 @@ Calling convention: the model first checks whether the prompt already carries th
 ## Per-tool documentation (résumé)
 
 Each tool's **version, capabilities, parameters and caveats** are written in `tools/<name>.md` (its résumé),
-and should stay consistent with the registry and the tool blurb — a hard convention in this project (see `docs/design/工具升级规范.md`).
+and should stay consistent with the registry and the tool blurb — a hard convention in this project (the tool-upgrade convention is a design doc, kept in the private tree and not shipped publicly).
 
 ## Security
 

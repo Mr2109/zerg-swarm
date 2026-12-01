@@ -2466,6 +2466,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本脚本只加锁并 exec 被包命令，自身不写盘/不删/不推；干跑语义由被包命令决定",
       "备注": "2026-11-26 登记（门78 面② 要求 .sh 在件[] 表态）"
+    },
+    {
+      "file": "scripts/gates/check-agent-unit.sh",
+      "类": "真站点（无 --dry-run：本脚本本身零写盘）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本脚本零写盘 —— 只跑 `go test ./internal/backend/`（测试沙箱在 TMPDIR）与读 `scripts/`，不写仓内任何件；无 `--dry-run` 旗标（`--list` / `--self-test` 是只读面）。复算判据：跑前后 `git status --porcelain` 无仓内改动",
+      "备注": "2026-11-29 登记：新增门 check-agent-unit（GAP-20261129-01 连带 —— 命令树原缺「跑 agent 单测」的门，任何以 agent 单测为判据的缺口立不了账）"
     }
   ]
 }

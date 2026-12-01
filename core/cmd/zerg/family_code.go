@@ -14,6 +14,9 @@ package main
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -1100,6 +1103,12 @@ func codeShowRun(inv *invocation, stdout, stderr io.Writer) int {
 	if inv.hasFlag("--symbol") {
 		return codeShowSymbolRun(inv, stdout, stderr)
 	}
+	// ★ 2026-11-29（设计稿 v0.3 §4.2）：`--outline` 只出骨架（符号名+行号+签名），
+	//   不出正文。排队位与 `--symbol` 同级（都在「要整件」这一档之前）——
+	//   它俩都是「按文件而不是按行号」取，且都只读。
+	if inv.outline {
+		return codeShowOutlineRun(inv, stdout, stderr)
+	}
 	if !inv.hasFlag("--batch") {
 		if len(inv.args) == 0 || strings.TrimSpace(inv.args[0]) == "" {
 			inv.setErr("usage", "missing_target", "缺 <件:行>")
@@ -1935,7 +1944,23 @@ func cmdCodeCallers(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		rowCap = n
 	}
-	// 定义行形态：`func <名>(` 或 `func (recv) <名>(`；调用行形态：`<名>(`（词边界）。
+	// ★★ 2026-11-29（GAP-20261129-11）：**改走语法树**，不再用正则逐行猜。
+	//
+	// 旧实现是两条正则（`^\s*func (recv)? <名>(` 判定义、`\b<名>\s*\(` 判调用），
+	// 于是三种东西全被算成「调用」：
+	//	· 真调用        `m.CurrentModel()`          ⇒ 该算 ✓
+	//	· 接口方法声明  `\tCurrentModel() string`    ⇒ 被算 ✗（`\b名(` 命中，又不是 func 开头）
+	//	· 注释提及      `// …CurrentModel()…`       ⇒ 被算 ✗（同上）
+	//  ⇒ 现在：Go 件走语法树（def/call）；非 Go 件只报 `mention`（不算调用点）。
+	// 实测 `CurrentModel` 报 10 条，真调用只有 5 条 —— 一半是噪音，而「改签名前要拿全
+	// 调用点」这件事上，噪音会让模型以为改完了、漏掉真调用就编译不过。
+	//
+	// 新判据（语法树天然正确）：
+	//	role=def  ⇐ `*ast.FuncDecl` 且 `Name.Name == name`（method 的 Name 同名，覆盖 `func (m *T) X()`）
+	//	role=call ⇐ `*ast.CallExpr` 且 `Fun` 是 `*ast.SelectorExpr`（`m.X()`）或 `*ast.Ident`（裸 `X()`）
+	//	自动排除  ⇐ 注释（不进 AST 节点）、接口方法声明（`InterfaceType.Methods` 里的 Field，不是 CallExpr）
+	//
+	// 非 .go 件仍走文本扫（保守：别因为不是 Go 就整类丢掉）。
 	defRe := regexp.MustCompile(`^\s*func\s*(\([^)]*\)\s*)?` + regexp.QuoteMeta(name) + `\s*\(`)
 	callRe := regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\s*\(`)
 	rows := []map[string]string{}
@@ -1973,25 +1998,72 @@ func cmdCodeCallers(inv *invocation, stdout, stderr io.Writer) int {
 			rel = p
 		}
 		rel = filepath.ToSlash(rel)
-		for i, ln := range strings.Split(string(b), "\n") {
-			if !callRe.MatchString(ln) {
-				continue
-			}
+		lines := strings.Split(string(b), "\n")
+		addRow := func(lineNo int, role string) {
 			hits++
 			if len(rows) >= rowCap {
-				continue
+				return
 			}
-			role := "call"
-			if defRe.MatchString(ln) {
-				role = "def"
+			txt := ""
+			if lineNo-1 >= 0 && lineNo-1 < len(lines) {
+				txt = codeTextCell(inv, lines[lineNo-1])
 			}
 			rows = append(rows, map[string]string{
 				"path": rel,
-				"line": strconv.Itoa(i + 1),
+				"line": strconv.Itoa(lineNo),
 				"role": role,
-				"text": codeTextCell(inv, ln),
+				"text": txt,
 			})
 		}
+
+		if !strings.HasSuffix(p, ".go") {
+			// ★ 2026-11-29（Mr2109 定）：非 Go 件**不做调用点判定**，只报「提及」。
+			//
+			// 理由：`code callers` 问的是「这个 **Go 函数**被谁调了」。Rust/Python 里
+			// 出现同名只可能是注释、字符串、或者另一个语言的同名函数 —— 都不是这个 Go 函数的调用。
+			// 把它算成 `call` 会让调用点列表带噪音（实测 `ui/src/app.rs:1607` 一行注释被算成调用）。
+			//
+			// 但**也不能静默丢掉**（Mr2109：「涉及到 调用非 Go 报告就行」）⇒ 用 `role=mention`
+			// 单独列出，读的人一眼能分清「真调用」与「别处提到这个名字」。
+			for i, ln := range lines {
+				if !callRe.MatchString(ln) {
+					continue
+				}
+				addRow(i+1, "mention")
+			}
+			return nil
+		}
+
+		// Go 件：语法树判定（真调用 / 真定义，注释与声明天然不算）。
+		fset := token.NewFileSet()
+		af, perr := parser.ParseFile(fset, p, b, parser.ParseComments)
+		if perr != nil {
+			// 解析失败不静默丢：退回文本判据并记一行（否则「语法树化」会把坏件变成假阴性）。
+			for i, ln := range lines {
+				if !callRe.MatchString(ln) {
+					continue
+				}
+				role := "call"
+				if defRe.MatchString(ln) {
+					role = "def"
+				}
+				addRow(i+1, role)
+			}
+			return nil
+		}
+		ast.Inspect(af, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.FuncDecl:
+				if node.Name != nil && node.Name.Name == name {
+					addRow(fset.Position(node.Name.Pos()).Line, "def")
+				}
+			case *ast.CallExpr:
+				if codeCallFunIs(node.Fun, name) {
+					addRow(fset.Position(node.Pos()).Line, "call")
+				}
+			}
+			return true
+		})
 		return nil
 	})
 	if walkErr != nil {
@@ -3153,4 +3225,31 @@ func codeFindBudgetSecs(inv *invocation) int {
 		return codeFindDefaultBudgetSecs
 	}
 	return n
+}
+
+// codeCallFunIs —— 判断 `CallExpr.Fun` 是否就是名为 name 的调用目标。
+//
+// 覆盖四种形态（其余一律不算）：
+//
+//	m.X()          ⇒ *ast.SelectorExpr（Sel.Name == name）
+//	X()            ⇒ *ast.Ident（Name == name）
+//	X[T]()         ⇒ *ast.IndexExpr / *ast.IndexListExpr（泛型实例化，递归看 X）
+//	(X)()          ⇒ *ast.ParenExpr（递归看内层）
+//
+// ★ 为什么不认「裸名出现在别的表达式里」：`interface{ X() string }` 里的 X 是 Field，
+// 根本不是 CallExpr ⇒ 天然排除；注释同理。这正是换成语法树要买的那笔账。
+func codeCallFunIs(fun ast.Expr, name string) bool {
+	switch f := fun.(type) {
+	case *ast.SelectorExpr:
+		return f.Sel != nil && f.Sel.Name == name
+	case *ast.Ident:
+		return f.Name == name
+	case *ast.IndexExpr:
+		return codeCallFunIs(f.X, name)
+	case *ast.IndexListExpr:
+		return codeCallFunIs(f.X, name)
+	case *ast.ParenExpr:
+		return codeCallFunIs(f.X, name)
+	}
+	return false
 }

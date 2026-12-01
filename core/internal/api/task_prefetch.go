@@ -1,8 +1,12 @@
 package api
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -87,9 +91,23 @@ func taskPrefetchUntil(sliceID string, steps []TaskStep, acceptance []string, de
 		}
 		return hits[i].line < hits[j].line
 	})
+	// ★ 2026-11-29（设计稿 v1.0 §2.1 落点A · 切片5 增强）：
+	//   原来的输出只有「件:行 + 原文」，模型拿到还得自己判断这一行属于哪个函数、
+	//   然后翻整件（实测这就是它扑向 code show 整件读的起点）。
+	//   现在把**所在符号**标出来：模型据此可以直接 `zerg code context --symbol <名>`，
+	//   一次拿到函数全文 + 调用点 + 类型定义（这三段就是「工作面」）。
+	//
+	//   为什么只标符号名、不直接注入全文：定稿落点A 的口径是「注入 + 标注」，不是灌正文 ——
+	//   灌正文会让 prompt 体积随命中数线性膨胀，与「宁可少给」冲突。
 	var b strings.Builder
-	b.WriteString("\n\n## 相关位置（系统预检索 · 取自任务自带字段 · 直接 `zerg code show <件>:<起>-<止>` 取片段）\n")
+	b.WriteString("\n\n## 相关位置（系统预检索 · 取自任务自带字段）\n")
+	b.WriteString("取片段：`zerg code show <件>:<起>-<止>`　取工作面：`zerg code context --symbol <名>`\n")
 	for _, h := range hits {
+		sym := enclosingSymbol(h.file, h.line)
+		if sym != "" {
+			b.WriteString("- " + h.file + ":" + strconv.Itoa(h.line) + "  〔在 " + sym + " 内〕  " + h.text + "\n")
+			continue
+		}
 		b.WriteString("- " + h.file + ":" + strconv.Itoa(h.line) + "  " + h.text + "\n")
 	}
 	return b.String()
@@ -184,20 +202,131 @@ func truncateRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-// detectRepoRoot —— 仓根（优先当前工作目录向上找 go.mod，其次固定 AHZ 路径）。
+// detectRepoRoot —— 仓根。三路找，任何一路命中即可，全不中返回空（安全降级）。
+//
+//	① 当前工作目录向上找（服务/worktree 里跑时最先命中）
+//	② 本文件编译期路径向上找（`runtime.Caller(0)`；跨机部署时该路径不存在 ⇒ 自然跳过）
+//	③ 可执行文件所在目录向上找（装在 <repo>/bin/ 下时命中）
+//
+// ★ 2026-11-29：去掉原来的第三个分支「固定 <volume-path>
+// 换台机器就永远返回空；而且它是**静默**的（调用方拿到 "" 只退化成不带符号标注，
+// 没人会发现仓根根本没找到）。现在三路都失败才返回空，且不再有任何本机绝对路径。
 func detectRepoRoot() string {
-	if wd, err := os.Getwd(); err == nil {
-		for d := wd; d != "/" && d != "."; d = filepath.Dir(d) {
+	probe := func(start string) string {
+		if start == "" {
+			return ""
+		}
+		for d := start; d != "/" && d != "." && d != ""; d = filepath.Dir(d) {
+			// 命中 `<d>/core/go.mod` ⇒ d 就是仓根（仓里 core/ 是一个子模块）
 			if _, err := os.Stat(filepath.Join(d, "core", "go.mod")); err == nil {
 				return d
 			}
+			// 命中 `<d>/go.mod`：若 d 本身叫 core（= 站在 core 里），仓根是它的父目录。
+			// ★ 这一条不能省：测试在 core/internal/api 下跑，向上第一处 go.mod 就是 core/go.mod，
+			//   直接返回 d 会把「core」当成仓根，拼出的路径变成 core/agent/... 而全落空。
 			if _, err := os.Stat(filepath.Join(d, "go.mod")); err == nil {
+				if filepath.Base(d) == "core" {
+					return filepath.Dir(d)
+				}
 				return d
 			}
 		}
+		return ""
 	}
-	if _, err := os.Stat("<repo>/core/go.mod"); err == nil {
-		return "<repo>"
+	// ① 工作目录
+	if wd, err := os.Getwd(); err == nil {
+		if r := probe(wd); r != "" {
+			return r
+		}
+	}
+	// ② 本文件编译期路径
+	if _, thisFile, _, ok := runtime.Caller(0); ok {
+		if r := probe(filepath.Dir(thisFile)); r != "" {
+			return r
+		}
+	}
+	// ③ 可执行件目录
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err2 := filepath.EvalSymlinks(exe); err2 == nil {
+			exe = resolved
+		}
+		if r := probe(filepath.Dir(exe)); r != "" {
+			return r
+		}
 	}
 	return ""
+}
+
+// enclosingSymbol —— 给「件:行」，返回包含该行的函数名（`Type.Method` 或裸函数名）。
+//
+// 用途：让预检索的命中点能直接对接 `zerg code context --symbol <名>`。
+// 解析失败/不在任何函数体内（如包级 var/const）就返回空 —— 空不等于错，
+// 渲染层据此退化成不带符号标注的普通指针。
+//
+// 只 parse 单个文件（调用方已按 ≤12 条命中、单件 ≤256KB 限制过），代价可忽略。
+func enclosingSymbol(relFile string, line int) string {
+	root := detectRepoRoot()
+	if root == "" {
+		return ""
+	}
+	abs := filepath.Join(root, filepath.FromSlash(relFile))
+	src, err := os.ReadFile(abs)
+	if err != nil {
+		return ""
+	}
+	fset := token.NewFileSet()
+	// ★ parser.ParseComments 必需：不带它 `fd.Doc` 恒为 nil，
+	//   紧贴函数的说明注释就落不进该函数的行范围（实测 manager.go:815 就是这么漏的）。
+	f, perr := parser.ParseFile(fset, abs, src, parser.ParseComments)
+	if perr != nil {
+		return ""
+	}
+	for _, d := range f.Decls {
+		fd, ok := d.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		start := fset.Position(fd.Pos()).Line
+		// ★ 2026-11-29：把**紧贴其上的 doc 注释**也算进该函数的范围。
+		//
+		// 理由：`code callers` / `code show` 报的位置常落在 `func` 上一行的注释上
+		// （实测 manager.go 的 CurrentModel：816 是 func 行、815 是它的说明行），
+		// 而模型拿到的是 815。只按 `FuncDecl.Pos()` 算，这类命中会返回空 —— 空=不标注，
+		// 模型就丢了「该去 code context --symbol Manager.CurrentModel」这条线。
+		if fd.Doc != nil {
+			if d := fset.Position(fd.Doc.Pos()).Line; d < start {
+				start = d
+			}
+		}
+		end := fset.Position(fd.End()).Line
+		if line < start || line > end {
+			continue
+		}
+		name := fd.Name.Name
+		if fd.Recv != nil && len(fd.Recv.List) > 0 {
+			if t := recvTypeName(fd.Recv.List[0].Type); t != "" {
+				name = t + "." + name
+			}
+		}
+		return name
+	}
+	return ""
+}
+
+// recvTypeName —— `*Manager` / `Manager` ⇒ `Manager`。
+func recvTypeName(e ast.Expr) string {
+	for {
+		switch t := e.(type) {
+		case *ast.StarExpr:
+			e = t.X
+		case *ast.Ident:
+			return t.Name
+		case *ast.IndexExpr: // 泛型 receiver：Box[T]
+			e = t.X
+		case *ast.IndexListExpr:
+			e = t.X
+		default:
+			return ""
+		}
+	}
 }

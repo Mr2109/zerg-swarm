@@ -240,7 +240,21 @@ func sampleGpuPct() float64 {
 // PerformanceStatistics["Device Utilization %"]（真实 GPU 占用；同一份 ioreg 里就有）。
 // 取不到该键 ⇒ 返回 -1（"无数据"，不冒充常数）。
 func sampleMacOSGpuPct() float64 {
-	out, err := exec.Command("/usr/sbin/ioreg", "-r", "-d", "1", "-k", "PerformanceStatistics").Output()
+	// ★★ 2026-11-29（实测抓到的真 bug）：**参数必须是 `-c IOAccelerator`，不能用 `-k PerformanceStatistics`**。
+	//
+	// 现场（Mr2109 · example-35b-v2 长生成中，同一时刻两组参数并采）：
+	//	-k PerformanceStatistics   89 → 0  → 0  → 0     ← 负载中突然归零（返回的是**缓存快照**）
+	//	-c IOAccelerator           86 → 79 → 85 → 93    ← 实时节点，稳定给真值
+	// 原始输出也印证：`-k` 那份里 `"Device Utilization %"=0`，而同一份里
+	// `"In use system memory"=27.4 GB` 却有值 ⇒ 不是读不到，是读到**旧值**。
+	//
+	// 后果：`zerg agent ls` 的 gpu_pct 在真跑推理时也常显示 0%（用户实看），
+	// 与「GPU 没在算」无法区分 —— 正是本函数注释里 GAP-20260925-34 要治的假绿，
+	// 只是换了个形态（不是「恒为常数」而是「间歇归零」）。
+	//
+	// `-c <class>` 按类限定（递归取该类实例）⇒ 读的是当时真值；同族 `readMacOSVram`
+	// 也用这个参数，两处口径从此一致。
+	out, err := exec.Command("/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator").Output()
 	if err != nil {
 		return -1
 	}
@@ -320,15 +334,23 @@ func readLinuxGpuTemp() (float64, bool) {
 // readMacOSGpuTemp 读取 macOS GPU 温度。
 // Apple Silicon 不公开 GPU 温度传感器；powermetrics 需 root。
 // 尽力而为：读不到返回 0。
+//
+// ★★ 2026-11-28 删掉了一次**纯浪费**的 ioreg 调用（实测：本机心跳约 6s 一次，
+// 每次烧掉 0.82s / 45,469 行，user+sys 各占一半，`ps` 里 /usr/sbin/ioreg 常驻
+// 80–90% CPU）。原实现：
+//
+//	out, err := exec.Command("/usr/sbin/ioreg", "-l").Output()
+//	if err != nil { return 0 }
+//	_ = out          // 读进内存就扔
+//	return 0         // 无论读没读到，都是 0
+//
+// ⇒ 结果从未被使用 ⇒ 这次子进程调用对返回值毫无影响，删了行为一字节不变。
+// ★ 同仓 mem.go:243 采「使用率」用的是正确形态
+// （`ioreg -r -d 1 -k PerformanceStatistics`，42 行 / 0.01s，82 倍差距）；
+// 要在这里恢复温度采集，也请用那个带过滤的形态，✗ 再回到 `-l` 全量。
 func readMacOSGpuTemp() float64 {
-	// 尝试 ioreg 读 AppleClCD / GPU 相关传感器（部分机型可用）
-	out, err := exec.Command("/usr/sbin/ioreg", "-l").Output()
-	if err != nil {
-		return 0
-	}
-	// Apple Silicon 通常没有公开的 GPU 温度 key，这里尝试常见的
-	// "temperature" 相关 key（如 Ambient / CPU die，尽力而为）
-	_ = out
+	// Apple Silicon 无公开 GPU 温度 key（实测 `ioreg -l` 全量里也找不到可用的）。
+	// 保留函数是为了调用点不用改；真要采温度须先解决「无传感器」这个前提。
 	return 0
 }
 

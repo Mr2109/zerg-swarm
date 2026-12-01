@@ -107,8 +107,16 @@ func buildExpandFixture(t *testing.T) (src, engBin, engLib, libsBin string) {
 	}
 	write(filepath.Join(src, "sysroot", "bin", "sh"), shBody, 0o755)
 
-	// 引擎目录（基名 = bin ⇒ 蛋内 engine/bin/…）
-	engBin = filepath.Join(sep, "eng", "bin")
+	// ★ 2026-11-29（GAP-20261129-03）：**统一基名**，与真蛋一致。
+	//
+	// 真蛋结构是 `engine/<基名>/bin` + `engine/<基名>/lib`（实测 pc01 example-35b-v2-egg：
+	// `engine/linux-amd64/` 下同时有 bin 与 lib）。本夹具原先造了 `engine/bin` 与
+	// `engine/lib` 两棵**不同基名**的树，而打蛋判据（zerg_egg_closure.go:535-542）
+	// 按基名分组后每组都缺另一个 ⇒ 恒报「engine/ 下缺 bin 与 bin 与 lib 与 lib」。
+	//
+	// 判据是对的（真蛋符合）⇒ 错的是夹具，这里把 bin 与 lib 放进同一个基名目录。
+	engRoot := filepath.Join(sep, "eng", "linux-amd64")
+	engBin = filepath.Join(engRoot, "bin")
 	mk(engBin)
 	realExe := buildRealEngine(t, base)
 	body, rerr := os.ReadFile(realExe)
@@ -118,8 +126,8 @@ func buildExpandFixture(t *testing.T) (src, engBin, engLib, libsBin string) {
 	write(filepath.Join(engBin, "llama-server"), body, 0o755)
 	write(filepath.Join(engBin, "libggml.so"), []byte("stub-ggml"), 0o644)
 
-	// loader 目录（基名 = lib ⇒ 蛋内 engine/lib/…，backend 缺省拿它落 /lib64 与 /lib）
-	engLib = filepath.Join(sep, "eng", "lib")
+	// loader 目录：与 bin **同基名**（蛋内 engine/linux-amd64/lib/…）
+	engLib = filepath.Join(engRoot, "lib")
 	mk(engLib)
 	write(filepath.Join(engLib, "ld-linux-x86-64.so.2"), []byte("stub-loader"), 0o644)
 	write(filepath.Join(engLib, "libc.so.6"), []byte("stub-libc"), 0o644)
@@ -133,6 +141,9 @@ func buildExpandFixture(t *testing.T) (src, engBin, engLib, libsBin string) {
 	libsBin = filepath.Join(sep, "libs", "bin")
 	mk(libsBin)
 	write(filepath.Join(libsBin, "libggml.so.0.1"), []byte("real-ggml-0.1"), 0o644)
+	// engLib 与 engBin 同属一个基名目录：调用处只传 --engine-dir <基名目录>，
+	// loader 由打包器从该目录的 lib/ 收（真蛋即如此），故 engLib 不再单独传参。
+	_ = engLib
 	if err := os.Symlink("libggml.so.0.1", filepath.Join(libsBin, "libggml.so.0")); err != nil {
 		t.Fatal(err)
 	}
@@ -155,10 +166,11 @@ func TestEggFile_ExpandThenBwrapArgv(t *testing.T) {
 	if st, err := os.Stat(binZerg); err != nil || st.IsDir() {
 		t.Skipf("缺 %s（制品未重编）⇒ 跳过（本用例要真写端打蛋）", binZerg)
 	}
-	src, engBin, engLib, libsBin := buildExpandFixture(t)
+	src, engBin, _, libsBin := buildExpandFixture(t) // engLib 与 engBin 同属一个基名目录，不再单独传
 	eggPath := filepath.Join(t.TempDir(), "small.egg")
+	// ★ 一个 --engine-dir 指向**基名目录**（其下有 bin/ 与 lib/），符合真蛋布局。
 	pack := exec.Command(binZerg, "cocoon", "pack", src, eggPath, "--align", "4096",
-		"--engine-dir", engBin, "--engine-dir", engLib, "--libs-dir", libsBin)
+		"--engine-dir", filepath.Dir(engBin), "--libs-dir", libsBin)
 	pack.Env = os.Environ()
 	if out, err := pack.CombinedOutput(); err != nil {
 		// ★ 2026-10-24（C2 收口）：原先这里对「引擎闭包自检失败」显式跳过（当时判成 `--libs-dir`
@@ -187,8 +199,8 @@ func TestEggFile_ExpandThenBwrapArgv(t *testing.T) {
 	}
 	// 展开面：三件必在（引擎可执行 / loader / 三级链的实件）＋ 完整凭据
 	for _, rel := range []string{
-		"engine/bin/llama-server",
-		"engine/lib/ld-linux-x86-64.so.2",
+		"engine/linux-amd64/bin/llama-server",
+		"engine/linux-amd64/lib/ld-linux-x86-64.so.2",
 		"libs/bin/libggml.so.0.1",
 		".complete",
 	} {
@@ -202,7 +214,7 @@ func TestEggFile_ExpandThenBwrapArgv(t *testing.T) {
 	if got, rerr := os.Readlink(filepath.Join(wantRoot, "libs", "bin", "libggml.so.0")); rerr != nil || got != "libggml.so.0.1" {
 		t.Fatalf("第二跳链名 %q（要 libggml.so.0.1，err=%v）", got, rerr)
 	}
-	exe := filepath.Join(wantRoot, "engine", "bin", "llama-server")
+	exe := filepath.Join(wantRoot, "engine", "linux-amd64", "bin", "llama-server")
 	if fi, serr := os.Stat(exe); serr != nil || fi.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("展开后的引擎不可执行：%v / %v", fi, serr)
 	}
@@ -219,7 +231,7 @@ func TestEggFile_ExpandThenBwrapArgv(t *testing.T) {
 		{"--ro-bind", filepath.Join(root, "sysroot", "bin"), "/bin"},
 		// ★ 2026-11-22 实测：loader 落点归宿主，蛋内库走 LD_LIBRARY_PATH（绑到 /lib64 会 EACCES）
 		{"--ro-bind", "/usr", "/usr"},
-		{"--setenv", "LD_LIBRARY_PATH", filepath.Join(root, "engine", "lib")},
+		{"--setenv", "LD_LIBRARY_PATH", filepath.Join(root, "engine", "linux-amd64", "lib")},
 	} {
 		if !argvHas(argv, want...) {
 			t.Fatalf("argv 里没有 %v（前 60 元素：%v）", want, argv[:min(60, len(argv))])
@@ -229,8 +241,8 @@ func TestEggFile_ExpandThenBwrapArgv(t *testing.T) {
 	if argvHas(argv, "--symlink", "usr/bin", "/bin") || argvHas(argv, "--symlink", "usr/sbin", "/sbin") {
 		t.Fatalf("蛋模式仍挂着宿主 /bin 别名 ⇒ /bin 必须来自蛋的 sysroot：%v", argv)
 	}
-	if spec.EnginePathInSpace != "/engine/bin/llama-server" {
-		t.Fatalf("EnginePathInSpace=%q", spec.EnginePathInSpace)
+	if spec.EnginePathInSpace != "/engine/linux-amd64/bin/llama-server" {
+		t.Fatalf("EnginePathInSpace=%q（要 /engine/linux-amd64/bin/llama-server）", spec.EnginePathInSpace)
 	}
 	t.Logf("④ argv 片段：--ro-bind %s/engine /engine · %s/libs /libs · %s/engine/lib /lib64|/lib · 引擎 %s",
 		root, root, root, spec.EnginePathInSpace)

@@ -1432,7 +1432,8 @@ type invocation struct {
 	noFast bool
 	// `--full`（缺口 `GAP-20260927-09` · 2026-09-27 父代理现场补）：`code find`/`code show` 的
 	// **不截断**档 —— 此前 `truncateDisplay(…, 200)` 把长行尾巴在**人面与机器面一起**切掉。
-	full bool
+	full    bool
+	outline bool // `--outline`：只出骨架（`code show`）
 	// `A3` 波纹卡片的两档（§4.1 · `R9` 已拍「分两档」；`R38` 拍定：与 `--json` **不是同一条** ——
 	// 前者只决定**内容与裁剪**（条数 / 全文），后者只做**字段投影**；两者可叠加，都不改六键包封）。
 	forModel     bool
@@ -1850,6 +1851,12 @@ func parseInvocation(args []string) (*invocation, error) {
 		// `--full`（缺口 `GAP-20260927-09`）：长行**不截断**。与上面几枚同一种形态 —— 全局布尔、
 		// 谁用谁读，不用的命令静默忽略；★ 它必须在本表「上户口」，否则派单里写着 `--full` 会
 		// 一律退 2「未知旗标」= 命令等于不可用（`:2508` 那条教训的原话）。
+		// `--outline`（2026-11-29 · 设计稿 v0.3 §4.2）：`code show <文件> --outline` 只出骨架
+		// （符号名 + 行号 + 签名），供模型先看地图再按行号取片段。全文进上下文会撑爆预算、
+		// 退而截断又让模型「看不到自己读过什么」（2026-11-28 夜四路零写盘全死在这）。
+		// ★ 布尔旗标 ⇒ 在本开关上户口，✗ 不进 valueFlagName（那张表只收取值旗标 · 门73 面③）。
+		case a == "--outline":
+			inv.outline = true
 		case a == "--full":
 			inv.full = true
 		// `--last`（2026-09-23 · 缺口 `Q-111`/`B-8`）：`gate results` 读**最近一趟**现成的门禁产物。
@@ -2782,6 +2789,8 @@ func valueFlagName(a string) string {
 		"--pat",
 		// ★ code 面按符号名取体：`code show <文件> --symbol <名>`（值旗标 · 只读）。
 		"--symbol",
+		// ★ 2026-11-29：`--outline` 是**布尔**旗标 ⇒ ✗ 不进本表（本表是取值旗标名表），
+		//   改在下方开关里 `case a == "--outline"` 上户口（门73 面③：布尔 case 即登记）。
 		// ★ E6d：`task step add/done` 的两枚值旗标。
 		"--do", "--n", "--check-cmd",
 		// ★ 批2 第一片（2-2）：`gap idea add|ls` 的 `--source <guard|gate|egg|human>`（四值闭集 · 逐字照

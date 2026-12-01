@@ -303,7 +303,11 @@ func (r *chatREPL) pickSession() int {
 		fmt.Fprintf(r.err, "%s: 续接会话 %s\n", progName, id)
 		return exitOK
 	}
-	id, rc := chatCreateSession(r.inv, r.err)
+	// ★ 2026-12-01：`--machine` 在**调用点**读（与 cmdChatAsk / cmdChatSend 同规）——
+	//   交互会话也要能钉机；不在 chatNewSessionCall 内部读，以免门73 把归属
+	//   fallback 到族根 `zerg chat`（那句用法串不该列子命令旗标）。
+	pinMachine := strings.TrimSpace(r.inv.flagVal("--machine"))
+	id, rc := chatCreateSession(r.inv, r.err, pinMachine)
 	if rc != exitOK {
 		return rc
 	}

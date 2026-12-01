@@ -378,7 +378,11 @@ func TestGapFamily_BoilerplateRejected(t *testing.T) {
 	}
 
 	// 负控：真判据放行 ⇒ 0 能进（非样板 verify ＋ 非样板 repro）
-	rc, out, errb := gapRun(t, base("go test ./... -run X", "zerg gate check check-verify-cmd-real --dry-run")...)
+	// ★ 2026-11-29（GAP-20261129-05）：样本名原先用 `check-verify-cmd-real` —— **那是个不存在的
+	//   脚本名**。以前能过，是因为 `resolve` 对 `gate check <任意名>` 只认到 2 段 `gate check`，
+	//   参数不再校验；现在 `gapJudgeArgv` 补了「实体必须真在盘」那一档，假名被正确拒掉了。
+	//   本测试的意图是「**真判据**放行」，所以样本必须换成真件 —— 断言与意图一字不动。
+	rc, out, errb := gapRun(t, base("go test ./... -run X", "zerg gate check check-dangling-refs --dry-run")...)
 	if rc != 0 {
 		t.Fatalf("真判据要放行 ⇒ 0，得到 %d · %s · %s", rc, out, errb)
 	}

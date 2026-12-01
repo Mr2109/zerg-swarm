@@ -1014,9 +1014,22 @@ func gapJudgeArgv(cmdStr string) ([]string, string) {
 	if len(fields) == 0 {
 		return nil, "只有 `zerg` 前缀、没有命令名"
 	}
-	cmd, _ := resolve(fields)
+	cmd, rest := resolve(fields)
 	if cmd == nil {
 		return nil, fmt.Sprintf("命令树里没有 %q 这一条", strings.Join(fields, " "))
+	}
+	// ★ 缺口 `GAP-20261129-05`（2026-11-29 · 本枚）：**`gate check <名>` 的实体在参数里** ——
+	//   `resolve` 对 3 段 `["gate","check","check-agent-unit-tests"]` 找不到 3 段命令，
+	//   会**退化**到 2 段 `["gate","check"]`（这一步本身是对的：gate check 确实是「命令 + 参数」），
+	//   于是 `rest=["check-agent-unit-tests"]`、`cmd != nil` ⇒ **任何名字都被判「已在命令树里」**。
+	//   病：`--verify-absent` 对 `zerg gate check check-agent-unit` / `…-tests` 一律报「已在命令树」，
+	//   但 `scripts/gates/` 下根本没有这两个件 ⇒ 任何 `check-agent-*` 形状的新门都立不了账（判据面盲区）。
+	//   治：参数是**实体名**（不以 `-` 开头）的命令，必须再验该实体真在册 —— 口径与
+	//   `family_gate_check.go` 的 `gateRosterInterpOf`（`os.Stat` 取 mode）**同一套**，✗ 不另造名录。
+	if len(cmd.path) == 2 && cmd.path[0] == "gate" && cmd.path[1] == "check" && len(rest) > 0 {
+		if name := rest[0]; !strings.HasPrefix(name, "-") && !gapGateScriptOnDisk(name) {
+			return nil, fmt.Sprintf("命令树里没有 `gate check %s` 这个检查（scripts/ 子树里现读无此件）", name)
+		}
 	}
 	// 自递归闸（设计稿没说、但会栈溢出）：判据不许是写这一族自己的那两条。
 	if name := strings.Join(cmd.path, " "); name == "gap add" || name == "gap verify" {

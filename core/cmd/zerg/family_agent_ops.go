@@ -1742,13 +1742,20 @@ func agentRestartSSHTarget(machine, host string) string {
 
 // agentRestartRemoteShell —— 远端那一支要跑的**远端命令**（经 ssh 落到那台机上 · 只重启、✗ 不提权/不喂口令）。
 //
-//	· edge-node（linux/ubuntu）⇒ `systemctl restart edge-node-agent.service`（**既有 polkit 免密格**：只授 g01 × 该 unit × restart）；
+//	· linux/ubuntu ⇒ `systemctl restart <机名>-agent.service`（**既有 polkit 免密格**：只授该 unit × restart）；
 //	· 其它（macOS · 用户域 launchctl · B 口径）⇒ 先 `launchctl kickstart -k gui/$(id -u)/<标签>`，
 //	  失败**回落** `kill`（`launchd` 的 `KeepAlive=true` 随即重起 —— 与账内手搓口径一致）。
+//
+// ★ 2026-11-29 修（GAP-20261129-04 第二面）：原来这里**写死** `edge-node-agent.service`，
+// 对**任何** linux 机器都返回 edge-node 的 unit 名。`agent deploy pc01 --dry-run` 实测拼出的是
+// `ssh pc01@<worker-ip> 'systemctl restart edge-node-agent.service'` —— 在 pc01 上 restart 一个
+// 不存在的 unit（pc01 的真 unit 是 `pc01-agent.service`，见 systemd ExecStart 逐字）。
+// 命名规律已实测两台：edge-node ⇒ edge-node-agent.service、pc01 ⇒ pc01-agent.service ⇒ 按机名推。
+// （将来若有机器不按这个规律，应在 `updates.nodes` 给它加 `service:` 字段覆盖 —— ✗ 别再写死一台。）
 func agentRestartRemoteShell(machine string, a agentAddr) string {
 	switch strings.ToLower(strings.TrimSpace(a.OS)) {
 	case "linux", "ubuntu", "debian", "centos", "fedora", "rhel":
-		return "systemctl restart edge-node-agent.service"
+		return fmt.Sprintf("systemctl restart %s-agent.service", machine)
 	}
 	return fmt.Sprintf(
 		"launchctl kickstart -k gui/$(id -u)/%s 2>/dev/null || pkill -TERM -f -- \"--machine %s\"",
@@ -1778,7 +1785,7 @@ func agentRestartPlan(machine string, a agentAddr, stdout io.Writer) {
 		fmt.Fprintf(stdout, "  出口语句 : launchctl kickstart -k %s\n", agentRestartTarget(machine))
 	} else {
 		fmt.Fprintf(stdout, "  将走分支 : %s（远端 · §十五.4 例外清单 **%s 远端子端重启** —— 经 ssh、只做重启、✗ 不提权/不喂口令）\n", branch, agentRestartExceptionID)
-		fmt.Fprintf(stdout, "  例外登记 : %s（edge-node 走既有 polkit 免密格 `systemctl restart edge-node-agent.service` · mini 走用户域 `launchctl`）\n", agentRestartExceptionID)
+		fmt.Fprintf(stdout, "  例外登记 : %s（linux 走既有 polkit 免密格 `systemctl restart %s-agent.service` · macOS 走用户域 `launchctl`）\n", agentRestartExceptionID, machine)
 		fmt.Fprintf(stdout, "  将执行   : %s\n", agentRestartRemoteInvocation(machine, a))
 	}
 	fmt.Fprintf(stdout, "  就绪判据 : 重启后轮询 %s/status ⇒ HTTP 200（最长 %v）\n", agentChildBase(a), agentRestartReadyWait)

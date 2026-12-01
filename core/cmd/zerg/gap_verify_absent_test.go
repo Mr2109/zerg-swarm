@@ -79,6 +79,15 @@ func TestGapAddVerifyAbsent(t *testing.T) {
 		t.Errorf("〔丙〕拒词要点名「解析不到命令树」（stderr=%q）", errC)
 	}
 	t.Logf("〔丙〕rc=2 逐字：%q", gapVATestFirstLine(errC))
+
+	// 〔丁〕前缀陷阱：名字是某条真命令的**前缀**，但本身不存在 ⇒ 必须 rc=0（能入账）
+	//     病：`check-agent-unit` 曾被 `check-agentd-unit-default` 前缀命中，导致任何 check-agent-* 都立不了账。
+	argvD := append(append([]string{}, base...), "--verify-cmd", "zerg gate check check-agent-unit-tests", "--verify-absent")
+	rcD, outD, errD := gapVerifyAbsentRun(t, argvD...)
+	if rcD != 0 {
+		t.Fatalf("〔丁〕前缀陷阱：命令名不存在（只是某真命令前缀）必须 rc=0（实测 rc=%d · stderr=%q）", rcD, errD)
+	}
+	t.Logf("〔丁〕rc=0 · 计划面=%q", gapVATestFirstLine(outD))
 }
 
 func gapVATestFirstLine(s string) string {

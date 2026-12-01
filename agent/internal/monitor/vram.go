@@ -7,13 +7,15 @@
 // 平台口径：
 //   - Linux + AMD ROCm：rocm-smi --showmeminfo vram（node-a 的情形）
 //   - Linux + NVIDIA：  nvidia-smi --query-gpu=memory.used,memory.total
-//   - macOS Apple Silicon：统一内存、无独立显存额度 → 一律 ok=false（不编造）
+//   - macOS Apple Silicon：统一内存、无独立显存**额度**，但**占用可读** ⇒
+//     ioreg IOAccelerator 的 `In use system memory`（used 真值）+ `hw.memsize`（可寻址上限）
 package monitor
 
 import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -53,8 +55,82 @@ func sampleVram() (float64, float64, bool) {
 	if used, total, ok := readNvidiaVram(); ok {
 		return used, total, true
 	}
-	// macOS（Apple Silicon）统一内存：无独立显存额度，如实返回"未知"。
+	// ★ 2026-11-29（GAP-20261129-13）：macOS **读得到**，别再直接返回「未知」。
+	//
+	// 原注释写「统一内存平台、无独立显存额度 → 一律 ok=false（不编造）」。前半句对
+	// （Apple Silicon 确实没有独立 VRAM 这一说），但后半句把它推成了「读不到占用」——
+	// 实测 `ioreg -r -d 1 -w 0 -c IOAccelerator`（14 ms / 42 行）里就有：
+	//   "In use system memory"  = 1,899,630,592  (1.90 GB)  ← 显存占用，真值
+	//   "Alloc system memory"   = 31,589,826,560 (29.4 GB)  ← 已分配
+	// 因此「没有独立额度」≠「没有占用可读」。这里给 used（真值）与 total（统一内存总量）。
+	if runtime.GOOS == "darwin" {
+		if usedGb, totalGb, ok := readMacOSVram(); ok {
+			return usedGb, totalGb, true
+		}
+	}
 	return 0, 0, false
+}
+
+// readMacOSVram —— macOS 统一内存下的显存口径（占用 + 总量），无需 root、约 14 ms。
+//
+// 判据来源（实测 M4 Max · 2026-11-29）：
+//
+//	ioreg -r -d 1 -w 0 -c IOAccelerator     ⇒ 42 行（对比 `ioreg -l` = 45,459 行）
+//	"In use system memory"=1899630592        ⇒ 1.90 GB（显存占用）
+//	"Alloc system memory"=31589826560        ⇒ 29.4 GB（已分配）
+//
+// total 口径：Apple Silicon 的 GPU 可寻址**全部统一内存** ⇒ 取 `hw.memsize` 作总量。
+// 这不是编造「独显额度」，而是统一内存架构下「显存可寻址上限」的真实含义；
+// 拿不到 `hw.memsize` 时 total 报 0（心跳侧见 total<=0 就不出 vram_total_gb / vram_free_gb，
+// 只报 used —— 见 heartbeat.go 的 `if totalGb, okTotal := ...` 分支）。
+func readMacOSVram() (usedGb, totalGb float64, ok bool) {
+	out, err := exec.Command("/usr/sbin/ioreg", "-r", "-d", "1", "-w", "0", "-c", "IOAccelerator").Output()
+	if err != nil {
+		return 0, 0, false
+	}
+	const gib = float64(1 << 30)
+	var usedB uint64
+	found := false
+	for _, line := range strings.Split(string(out), "\n") {
+		k := strings.Index(line, `"In use system memory"=`)
+		if k < 0 {
+			continue
+		}
+		rest := line[k+len(`"In use system memory"=`):]
+		// 值后面可能跟 `,` 或 `}` 或空格 ⇒ 截到第一个非数字
+		end := 0
+		for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+			end++
+		}
+		if end == 0 {
+			continue
+		}
+		if v, perr := strconv.ParseUint(rest[:end], 10, 64); perr == nil {
+			usedB = v
+			found = true
+		}
+	}
+	if !found {
+		return 0, 0, false
+	}
+	totalGb = 0
+	if bs, okm := readSysctlHwMemsize(); okm {
+		totalGb = float64(bs) / gib
+	}
+	return float64(usedB) / gib, totalGb, true
+}
+
+// readSysctlHwMemsize —— 系统总内存字节数（`sysctl -n hw.memsize`）。
+func readSysctlHwMemsize() (uint64, bool) {
+	out, err := exec.Command("/usr/sbin/sysctl", "-n", "hw.memsize").Output()
+	if err != nil {
+		return 0, false
+	}
+	v, perr := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
+	if perr != nil || v == 0 {
+		return 0, false
+	}
+	return v, true
 }
 
 // readRocmVram 通过 rocm-smi 读 AMD 显存（node-a 的 ROCm 情形）。

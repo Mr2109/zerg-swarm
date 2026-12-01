@@ -478,6 +478,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	//   模型只剩思辨自语、撞 finish=length。这里按字符记累计，超预算后只留片段并点名收口。
 	toolCharsUsed := 0
 	turnBudgetNudged := false
+	// ★ 2026-11-29（拆墙补门）：预算分池把只读工具排除出记账后，`seenCalls[callKey]`
+	//   挡不住「换参数反复读同一文件」—— 键是 `工具名|完整参数`，换 `--ctx 15` → `--ctx 16`
+	//   就是两次不同调用。实测一条路因此跑了 85 轮零写盘、撞预算 0 次（墙没了，也没门）。
+	//   这里按**文件路径**另行计数（见 file_spin.go），同一文件第 3 次起提示一次。
+	fileReads := map[string]int{}
 	for round := startRound; round <= lastRound; round++ {
 		lastRoundSeen = round
 		// executedIDs 本**轮**已执行过的 tool_call_id（★ 2026-10-31）。
@@ -921,6 +926,16 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				content = fmt.Sprintf("【系统】工具 %s 本对话已隐藏（连续 3 次执行失败）。请换其他工具或 tool_search 搜索替代。", tc.Name)
 			default:
 				content, dur, execErr = d.Exec(ctx, tc.Name, tc.Args)
+				// ★ 2026-11-29（设计稿 v0.3 §8 步 3 · 清单透传）：大只读回执换成骨架清单。
+				//   位置很讲究：**必须在记账（toolCharsUsed）之前** —— 换完更短，记账也少，
+				//   等于「既不占上下文、也不吃预算」，双赢。
+				//   判据全在 receipt_skeleton.go：只换「整件读一个仓内源码文件且 > 8000 字符」，
+				//   带 offset/limit 的（模型明确要某段）不换，抽不出骨架的（非源码件）不换。
+				if execErr == nil {
+					if nc, replaced := maybeSkeletonizeReceipt("", tc.Name, tc.Args, content); replaced {
+						content = nc
+					}
+				}
 			}
 			// T1.3 观测（只数、不改行为）：本次调用是**成功的写类工具**吗？
 			// 三条件缺一不可 —— ① 没被隐藏（被系统挡下不算干活）② 执行无错（失败不算写成功）
@@ -945,6 +960,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				sum := sha256.Sum256([]byte(content))
 				content = fmt.Sprintf("【提示】本轮第 %d 次完全相同的调用 · 结果指纹 sha256=%s（与前次一致即同一读数）。\n  只是复核 ⇒ 直接采信这个读数，✗ 别为「换做法」再跑一遍；要新证据就换命令/参数/文件。这不表示收工——该落的件、该跑的验证仍须完成。\n%s",
 					n, hex.EncodeToString(sum[:])[:16], content)
+			}
+			// ★ 2026-11-29（拆墙补门 · file_spin.go）：按**文件**计数的打转提示。
+			//   与上面的 seenCalls 分工：那条管「一模一样的调用」（带 sha256 指纹），
+			//   这条管「同一个文件换参数反复读」—— 后者是只读不再记账之后新露出的口子。
+			//   只提示、不阻断、不改结果内容（与上面那条同性质）。
+			if p, n, warn := noteFileRead(fileReads, tc.Name, tc.Args); warn && execErr == nil {
+				content = fileSpinWarn(p, n) + "\n" + content
 			}
 			if d.Hooks.RecordOutcome != nil && tc.Name != "tool_search" {
 				if execErr != nil {
@@ -980,10 +1002,23 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			if assistantContent == "" {
 				assistantContent = fmt.Sprintf("<tool_call>\n{\"name\": \"%s\", \"arguments\": %s}\n</tool_call>", tc.Name, argsJSON)
 			}
-			// 整轮累计预算：超了就只留片段（见 toolCharsUsed 声明处）
-			toolCharsUsed += len([]rune(content))
-			if toolCharsUsed > turnToolBudgetChars {
-				content = clipByTurnBudget(content, toolCharsUsed)
+			// 整轮累计预算：**只对「写类」工具记账**（2026-11-29 · 预算分池 · 设计稿 v0.3 §4.9）
+			//
+			// 病（2026-11-28 夜四路 0 写盘实录）：所有工具回执共用一个 40000 池 ⇒
+			// 模型「先看骨架、再取片段」这两步就把预算吃光，**还没动手就被迫收口** ⇒ 零交付。
+			// 更要命的是 clipByTurnBudget 会连**单次层造出来的「全文路径」指针**一起截掉
+			//（单次层 >8000 字符已落盘并给路径，累计层又把它剪成前 1500 字符）⇒ 模型不知道全文在哪。
+			// 这正是 Cline issue #13263 的同源坑（硬截断 ⇒ 读了等于没读）。
+			//
+			// 治：只读工具（read / code show / code find / grep …）**幂等、无副作用**，
+			// 记进预算只会饿死「采集」这一步，不防任何真·空转 ⇒ **不记账**。
+			// 写类工具与有副作用的子命令照旧记账（真空转的形态是「反复写不进去」，该刹）。
+			// 打转另由 seenCalls 兜（见上方「重复调用提示」），那里还给 sha256 指纹，比字数更准。
+			if shouldChargeTurnBudget(tc.Name, tc.Args) {
+				toolCharsUsed += len([]rune(content))
+				if toolCharsUsed > turnToolBudgetChars {
+					content = clipByTurnBudget(content, toolCharsUsed)
+				}
 			}
 			status := "[失败]"
 			if execErr != nil {

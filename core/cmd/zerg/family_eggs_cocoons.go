@@ -1626,8 +1626,10 @@ func eggAct(inv *invocation, stdout, stderr io.Writer, action string) int {
 						if !eggEnginePortAlive(machine, f) {
 							fmt.Fprintf(stderr, "%s: %s 账本上有 pid %d，但引擎端口 %s 拒连 ⇒ **幽灵引擎**（复用不了）\n",
 								progName, model, prePid, eggEngineAddrText(machine, f))
-							fmt.Fprintf(stderr, "⇒ 控制面只认登记态、不探活。真恢复要走 `%s egg stop` → `%s egg run`，\n", progName, progName)
-							fmt.Fprintf(stderr, "   或在 %s 上 `pkill -9 -f llama-server` 后重跑 `%s egg run`\n", machine, progName)
+							fmt.Fprintf(stderr, "⇒ 子端已判该引擎不活（state=%s，双证没过：pid 或本机端口）。真恢复：`%s egg stop` → `%s egg run`，\n",
+								orDash(f.State), progName, progName)
+							fmt.Fprintf(stderr, "   或 `%s agent restart %s` 让子端重新认领。✗ 别用 `pkill -f` 通配杀引擎——会打死同机别的引擎\n",
+								progName, machine)
 							inv.setErr("blocked", "ghost_engine", "pid 在但引擎端口拒连")
 							return exitBlocked
 						}
@@ -1684,27 +1686,72 @@ func eggAct(inv *invocation, stdout, stderr io.Writer, action string) int {
 	return listCmd(inv, stdout, stderr, eggActDisplay, []map[string]string{row})
 }
 
-// eggStateAfter —— 写档的**后置读数**：`GET /api/models/{name}` 的 `status`（主控原话），
-// 且**只认本次目标机**：回读 `host` 必须 == 本次请求的 `machine`。
+// eggStateAfter —— 写档的**后置读数**：读**目标机自己的驻留账本**。
 //
-// 为什么不一味从 `/api/fleet/status` 的快照推：心跳有**暖机窗口**，装完立刻读快照可能差一拍 ——
-// 那一拍是**时序**不是**语义**（`projectEggs` 的上一条教训逐字讲过）⇒ 这里既不判红、也不装作
-// 读到了：读不到目标机就把 `state` 留空 + 一句 `warnings[]`，复核交给 `zerg egg ls`。
+// ★ 2026-11-29 换源（GAP-20261129-07）。原来读 `GET /api/models/{name}` 的 `status`，
+// 并拿 `host` 与目标机对拍 —— 那个接口回答的是「**这个模型注册在谁那儿**」，`host` 天然是
+// 主控记录里的那台（实测恒为 Mr2109）⇒ 对**任何非 Mr2109 的机器**都必然对不上 ⇒ `state` 永远留空。
+// 后果不是「读不到」，是「**装成功了却说没装**」：pc01 两次真装好（后端 9000 在监听、
+// `agent ls` 报 ready、`egg ls` 报已加载），而 `egg run` 自己两次都说「目标机未回」。
+//
+// 目标机上「跑没跑」只有一个可信来源：`/api/resources/ledger` 的 `machines[].resident[]`
+// —— 与 `eggSlotPreflight`（同文件 :1234）是**同一份口径**，这里复用它，✗ 不另算一套。
+//
+// 仍然保留诚实原则：读不到 / 账本里没有这条 ⇒ `state` 留空 + 一句 warn，复核交给 `zerg egg ls`。
+// （心跳有暖机窗口，装完立刻读可能差一拍 —— 那一拍是**时序**不是**语义**。）
 func eggStateAfter(inv *invocation, c *client, model, machine string, stderr io.Writer) string {
-	var detail jsonObj
-	if err := c.getJSON("/api/models/"+model, &detail); err != nil {
-		inv.warnf("装/卸之后回读 `GET /api/models/%s` 读不到（%v）⇒ `state` 不给结论（留空，不编一个）", model, err)
-		fmt.Fprintf(stderr, "%s: 后置读数读不到（`GET /api/models/%s`：%v）⇒ `state` 留空（**不编**）· 复核：`%s egg ls`\n",
-			progName, model, err, progName)
+	st, found, err := ledgerResidentState(c, machine, model)
+	if err != nil {
+		inv.warnf("装/卸之后读目标机账本 `/api/resources/ledger` 失败（%v）⇒ `state` 不给结论（留空，不编一个）", err)
+		fmt.Fprintf(stderr, "%s: 后置读数读不到目标机账本（`/api/resources/ledger`：%v）⇒ `state` 留空（**不编**）· 复核：`%s egg ls`\n",
+			progName, err, progName)
 		return ""
 	}
-	if h := cell(detail["host"]); h != "" && h != machine {
-		inv.warnf("主控 `GET /api/models/%s` 回读的机是 %q（不是本次目标 %q）⇒ 目标机 %q 未回 ⇒ `state` 留空（回据缺失，不编）", model, h, machine, machine)
-		fmt.Fprintf(stderr, "%s: 后置读数读不到目标机（`GET /api/models/%s` 回读的是 %q，不是目标机 %q）⇒ 目标机 %q 未回 ⇒ `state` 留空（**回据缺失不冒充**）· 复核：`%s egg ls`\n",
-			progName, model, h, machine, machine, progName)
+	if !found {
+		inv.warnf("目标机 %q 的账本上没有 %q 这条驻留 ⇒ `state` 留空（回据缺失，不编）", machine, model)
+		fmt.Fprintf(stderr, "%s: 后置读数：目标机 %q 的 `/api/resources/ledger` 上没有 %q 这条驻留 ⇒ `state` 留空（**回据缺失不冒充**）· 复核：`%s egg ls`\n",
+			progName, machine, model, progName)
 		return ""
 	}
-	return cell(detail["status"])
+	return st
+}
+
+// ledgerResidentState —— 查「某台机账本上这条模型驻留的 state」。
+//
+// 返回 (state, 账本里有没有这条, 读账本的错)。三个返回值必须分开：
+// 「读不到账本」与「账本里没有这条」是两件事，混成一个空串会把两种病因印成同一句话。
+//
+// 读法照抄 `eggSlotPreflight`：`machines` 现读是**数组**，对象形态也认（同一格不许两套读法）。
+func ledgerResidentState(c *client, machine, model string) (string, bool, error) {
+	var ledger jsonObj
+	if err := c.getJSON("/api/resources/ledger", &ledger); err != nil {
+		return "", false, err
+	}
+	self := ledgerMachinePage(ledger, machine)
+	if self == nil {
+		return "", false, nil // 账本里没有这台机（没心跳/刚起）⇒ 当作没这条
+	}
+	for _, it := range asList(self["resident"]) {
+		o := asObj(it)
+		if o == nil || cell(o["alias"]) != model {
+			continue
+		}
+		return cell(o["state"]), true, nil
+	}
+	return "", false, nil
+}
+
+// ledgerMachinePage —— 从 ledger 里取某台机的那一页（数组优先、对象形态也认）。
+func ledgerMachinePage(ledger jsonObj, machine string) jsonObj {
+	for _, it := range asList(ledger["machines"]) {
+		if o := asObj(it); o != nil && cell(o["machine"]) == machine {
+			return o
+		}
+	}
+	if o := asObj(asObj(ledger["machines"])[machine]); o != nil {
+		return o
+	}
+	return nil
 }
 
 // ---- 卵面：主控装载登记表（缺口 `GAP-20260925-44` 的「异步查询 / 就绪等待」两段落点）---------------
@@ -1872,25 +1919,27 @@ func cmdCocoonEgg(inv *invocation, stdout, stderr io.Writer) int {
 	return zergEggGateMain(stdout, stderr, append([]string{sub}, tail...))
 }
 
-// eggEnginePortAlive —— 该机上某个引擎的端口真在听吗（300ms 短拨号）。
+// eggEnginePortAlive —— 该机上某个引擎**真活着**吗。
 //
-// 为什么 CLI 也要探：控制面回的 `state=ready` 来自**子端账本**，只证明「登记过」。
-// edge-node 实测：pid 一直在、账本 ready、端口拒连 —— `egg run` 复用幽灵 pid、`egg stop` 杀不掉。
-// 判断「真活」必须自己拨一次。
+// ★ 2026-11-29 换判据（GAP-20261129-08）。旧实现在这里从 CLI 拨
+// `fleetAddrForMachine(machine)` 给的**远端机器 IP** + 引擎端口（300ms）当第二证 ——
+// 但引擎按设计只绑 `127.0.0.1`：pc01 实测 `rustingstrata LISTEN 127.0.0.1:9000`
+// （本机回环通、`<worker-ip>:9000` 不通）⇒ 从 CLI 侧拨**必然拒连**
+// ⇒ 健康引擎被判「幽灵引擎」，还建议用户 `pkill -9`（照做就杀掉正在服务的引擎，11:01 实测）。
+//
+// 正路：**信子端的结论**。子端 `/eggs` 早已做过同一件事，而且用的是**正确视角** ——
+// `agent/internal/server/eggs_endpoint.go:230 applyEggPortLiveness`（2026-11-09 `473b33455`）：
+// `backend.PIDAlive(pid)` + 对**本机** `127.0.0.1:<port>` 拨号（800ms，子端就在引擎本机），
+// 任何一项不过就把 state 改成 `stale` 并记 `StaleReason=pid_dead|port_unreachable`。
+// 三台 agentd 都是 c3028554c ⇒ 该判据都在。
+//
+// ⇒ `f.State == "ready"` 已经等于「进程活着 ∧ 端口在本机在听」。
+// CLI 再做一次二次否定，只会用错地址把结论推翻。
+//
+// 保留函数名与签名（两处调用点不变），只换判据。
 func eggEnginePortAlive(machine string, f agentEngineFact) bool {
-	if f.Port <= 0 {
-		return false
-	}
-	a, ok := fleetAddrForMachine(machine)
-	if !ok || a.Host == "" {
-		return false
-	}
-	c, err := net.DialTimeout("tcp", net.JoinHostPort(a.Host, strconv.Itoa(f.Port)), 300*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	_ = c.Close()
-	return true
+	_ = machine // 判据已不需机器地址（信子端结论）；签名不动以免两处调用点漂移
+	return f.State == "ready"
 }
 
 // eggEngineAddrText —— 出错时打印「ip:port」，拿不到 IP 就用机器名（不编）。

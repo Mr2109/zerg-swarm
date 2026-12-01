@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 73  // 2026-11-26 search 族入树
 	cmdGroupsFrozenGroups   = 185 // 2026-11-26 search.all 入组表
-	cmdGroupsFrozenCommands = 420 // 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 421 // 2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -116,7 +116,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "cocoon.log", Family: "cocoon", Title: "日志与观测", Tier: "ro", Member: []string{"cocoon logs"}},
 	{ID: "cocoon.ver", Family: "cocoon", Title: "校验与体检", Tier: "ro", Member: []string{"cocoon verify"}},
 	{ID: "code.other", Family: "code", Title: "找码与读数复核", Tier: "ro", Member: []string{"code find", "code callers", "code denom-recount", "code git-two-way", "code audit-readings", "code const-dup", "code py", "code json"}},
-	{ID: "code.obs", Family: "code", Title: "查看与列举", Tier: "ro", Member: []string{"code show", "code blame"}},
+	{ID: "code.obs", Family: "code", Title: "查看与列举", Tier: "ro", Member: []string{"code show", "code blame", "code context"}},
 	{ID: "code.ver", Family: "code", Title: "校验与体检", Tier: "ro", Member: []string{"code diff"}},
 	{ID: "compat.obs", Family: "compat", Title: "查看与列举", Tier: "ro", Member: []string{"compat list"}},
 	{ID: "compat.ver", Family: "compat", Title: "校验与体检", Tier: "ro", Member: []string{"compat check"}},

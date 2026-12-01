@@ -36,6 +36,15 @@ import (
 func autoloadFixture(t *testing.T, isEgg, flipOnLoad bool) (g *Gateway, loads *int32) {
 	t.Helper()
 	t.Setenv(routepin.EnvPath, t.TempDir()+"/route_pins.json")
+	// ★ 2026-11-28（GAP：环境依赖型假红）：把两个开关**钉在缺省值**上。
+	//   病征：本机 launchd 里有 `ZERG_ROUTE_AUTOLOAD=off`（早先为防自动孵驱逐钉住模型而设），
+	//   所有从 launchd 继承的子进程（go test、git hook）都带这个 off ⇒ `routeAutoLoadAllowed()`
+	//   首行即 false ⇒ `autoHatchOnPin` 不发 /load ⇒ loads=0 ⇒ 两个用例恒红，且 **0.00s**
+	//   （没走到轮询），看起来像"实现回归"，实为环境泄漏。
+	//   ⇒ 夹具必须自己钉住环境：依赖外部默认值的测试，机器一改环境就红，那是测试的漏洞。
+	//   反向用例（③ SwitchOff）在它自己体内再 t.Setenv(..., "off") 覆盖，顺序无影响。
+	t.Setenv(routeAutoLoadEnv, "")
+	t.Setenv(routeResidentRefreshEnv, "")
 
 	var mu sync.Mutex
 	state := "cold"

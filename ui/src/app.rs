@@ -48,6 +48,39 @@ pub(crate) fn trust_display(code: &str) -> String {
     }
 }
 
+/// backend_state_display —— 把后端状态码译成人话（纯函数，可测）。
+///
+/// ★ 2026-11-29（Mr2109：「idle_armed ready 应该显示中文 英文才用这个」）：
+///   界面原来直接把 `backend_state` 的内部串打出来（`idle_armed` / `ready` / `sleeping`），
+///   用户原话「我没法完全看明白清楚」。7 个状态码见 `agent/internal/backend/manager.go:41-45`
+///   与 `p2_lifecycle.go:38-41`。
+///
+/// 与 `trust_display` 同一风格：**认不出的原样显示**（缺就缺，不假装成「未知」）；
+/// 但包一层「未知（原串）」—— 因为对内是诊断线索、对外不能漏裸内部串。
+/// 空串那一支是「缺字段 / 旧件」的兜底，显示「未知」。
+pub(crate) fn backend_state_display(state: &str) -> String {
+    match state {
+        BSTATE_IDLE => t!("cluster.state_idle").to_string(),
+        BSTATE_LOADING => t!("cluster.state_loading").to_string(),
+        BSTATE_READY => t!("cluster.state_ready").to_string(),
+        BSTATE_IDLE_ARMED => t!("cluster.state_idle_armed").to_string(),
+        BSTATE_SLEEPING => t!("cluster.state_sleeping").to_string(),
+        BSTATE_CRASHED => t!("cluster.state_crashed").to_string(),
+        BSTATE_DRAINING => t!("cluster.state_draining").to_string(),
+        "" => t!("cluster.state_unknown").to_string(),
+        other => format!("{}（{}）", t!("cluster.state_unknown"), other),
+    }
+}
+
+/// 后端状态码常量（与 `agent/internal/backend` 的 State* 逐字对齐）。
+pub(crate) const BSTATE_IDLE: &str = "idle";
+pub(crate) const BSTATE_LOADING: &str = "loading";
+pub(crate) const BSTATE_READY: &str = "ready";
+pub(crate) const BSTATE_IDLE_ARMED: &str = "idle_armed";
+pub(crate) const BSTATE_SLEEPING: &str = "sleeping";
+pub(crate) const BSTATE_CRASHED: &str = "crashed";
+pub(crate) const BSTATE_DRAINING: &str = "draining";
+
 /// 资源库表格的一行 —— (名称, 版本, 状态码, 次数, 故障, 时间, 简介)。
 /// 元组顺序与 `build_resource_rows` 返回的字段一一对应（排序 / 渲染按下标取用）。
 pub(crate) type ResourceRow = (String, String, String, i64, i64, String, String);
@@ -1556,44 +1589,134 @@ impl ZergApp {
                         ui.separator();
                         // 机器列表（dict——local/node-b/node-a）
                         if let Some(machines) = r.get("machines").and_then(|m| m.as_object()) {
-                            for (name, mv) in machines {
-                                let model = mv.get("model").and_then(|n| n.as_str()).unwrap_or("—");
-                                let mem_avail = mv
-                                    .get("mem_available_gb")
-                                    .and_then(|n| n.as_f64())
-                                    .unwrap_or(0.0);
-                                let mem_total = mv
-                                    .get("mem_total_gb")
-                                    .and_then(|n| n.as_f64())
-                                    .unwrap_or(0.0);
-                                let load = mv.get("load").and_then(|n| n.as_f64()).unwrap_or(0.0);
-                                let gpu = mv
-                                    .get("gpu_used_gb")
-                                    .and_then(|n| n.as_f64())
-                                    .unwrap_or(0.0);
-                                let healthy_m =
-                                    mv.get("healthy").and_then(|n| n.as_bool()).unwrap_or(true);
-                                let color = if healthy_m {
-                                    egui::Color32::from_rgb(80, 200, 120)
-                                } else {
-                                    egui::Color32::from_rgb(220, 80, 80)
-                                };
-                                ui.label(egui::RichText::new(format!("📊 {}", name)).color(color));
-                                ui.indent(name, |ui| {
-                                    ui.label(t!("cluster.machine_model", model = model));
-                                    ui.label(t!(
-                                        "cluster.machine_mem",
-                                        avail = format!("{:.0}", mem_avail),
-                                        total = format!("{:.0}", mem_total)
-                                    ));
-                                    ui.label(t!(
-                                        "cluster.machine_load",
-                                        load = format!("{:.2}", load),
-                                        gpu = format!("{:.1}", gpu)
-                                    ));
-                                });
-                                ui.separator();
-                            }
+                            // ★ 2026-11-29（Mr2109：「界面太浪费」）：改网格卡片。
+                            //   原来是每台机竖着占 9 行 + separator，三台机就把宽度用光、右边全空。
+                            //   现在每台机一张 ui.group 卡片（固定宽 220），horizontal_wrapped 并排，
+                            //   窗口窄了自动换行成多行网格。
+                            //   220 的来由：卡片 8 行，最宽是 sha 两行（中文标签 + 8 位 hex ≈ 180px 内容
+                            //   + 左右内边距）⇒ 200 会挤压换行、240 在窄窗浪费；220 在 ~480px 窗口正好并排 2 张。
+                            ui.horizontal_wrapped(|ui| {
+                                for (name, mv) in machines {
+                                    // ★ 2026-11-29（Mr2109 目验：pc01 那行显示空白）：空值要说话。
+                                    //   pc01 空机时心跳里 model 是空串（不是 null）⇒ 只 unwrap_or 兜不住，
+                                    //   界面上就是一条「模型: 」，看不出是"空闲"还是"读错了"。
+                                    // ★ 2026-11-29 二次修（Mr2109 问「未装蛋？」）：空 model 有两种，
+                                    //   原先把两种都写成「（空闲）」是错的 ——
+                                    //     backend_state=idle  + model 空 ⇒ **正常**（本来就没加载任何模型）
+                                    //     backend_state=ready + model 空 ⇒ **异常**（装了但报不出名字，
+                                    //        正是 2026-11-29 修的 CurrentModel() 只认 StateReady 那个 bug 的形态）
+                                    //   把病显示成「空闲」，等于让缺陷隐形。所以分开写。
+                                    let bs_raw = mv
+                                        .get("backend_state")
+                                        .and_then(|n| n.as_str())
+                                        .unwrap_or("");
+                                    let model_raw =
+                                        mv.get("model").and_then(|n| n.as_str()).unwrap_or("");
+                                    let model = if model_raw.trim().is_empty() {
+                                        if bs_raw == BSTATE_IDLE || bs_raw == "" {
+                                            "—" // 没加载模型，正常态；用破折号而不是「空闲」免得与状态栏重复
+                                        } else {
+                                            "（异常：已加载但报不出模型名）"
+                                        }
+                                    } else {
+                                        model_raw
+                                    };
+                                    let mem_avail = mv
+                                        .get("mem_available_gb")
+                                        .and_then(|n| n.as_f64())
+                                        .unwrap_or(0.0);
+                                    let mem_total = mv
+                                        .get("mem_total_gb")
+                                        .and_then(|n| n.as_f64())
+                                        .unwrap_or(0.0);
+                                    let load =
+                                        mv.get("load").and_then(|n| n.as_f64()).unwrap_or(0.0);
+                                    let gpu = mv
+                                        .get("gpu_used_gb")
+                                        .and_then(|n| n.as_f64())
+                                        .unwrap_or(0.0);
+                                    let healthy_m =
+                                        mv.get("healthy").and_then(|n| n.as_bool()).unwrap_or(true);
+                                    let backend_state = mv
+                                        .get("backend_state")
+                                        .and_then(|n| n.as_str())
+                                        .unwrap_or("—");
+                                    let active_reqs = mv
+                                        .get("active_requests")
+                                        .and_then(|n| n.as_u64())
+                                        .unwrap_or(0);
+                                    let gpu_pct = mv.get("gpu_pct").and_then(|n| n.as_f64());
+                                    let code_sha =
+                                        mv.get("code_sha").and_then(|n| n.as_str()).unwrap_or("—");
+                                    let origin_sha = mv
+                                        .get("origin_sha")
+                                        .and_then(|n| n.as_str())
+                                        .unwrap_or("—");
+                                    let pct_s = match gpu_pct {
+                                        Some(v) if v >= 0.0 => format!("{:.0}%", v),
+                                        _ => "—".to_string(),
+                                    };
+                                    let sha_short = code_sha.chars().take(8).collect::<String>();
+                                    // ★ 2026-11-29：origin_sha 原来显全长（12 位），跟上面 8 位的「版本」两行长度不一、观感乱。
+                                    //   统一截 8 位（前 8 位足够区分提交，全值要看得走 CLI）。
+                                    let origin_short =
+                                        origin_sha.chars().take(8).collect::<String>();
+                                    let color = if healthy_m {
+                                        egui::Color32::from_rgb(80, 200, 120)
+                                    } else {
+                                        egui::Color32::from_rgb(220, 80, 80)
+                                    };
+                                    ui.group(|ui| {
+                                        ui.set_width(220.0);
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!("📊 {}", name))
+                                                    .color(color)
+                                                    .strong(),
+                                            );
+                                            ui.label(t!("cluster.machine_model", model = model));
+                                            ui.label(t!(
+                                                "cluster.machine_mem",
+                                                avail = format!("{:.0}", mem_avail),
+                                                total = format!("{:.0}", mem_total)
+                                            ));
+                                            ui.label(t!(
+                                                "cluster.machine_load",
+                                                load = format!("{:.2}", load),
+                                                gpu = format!("{:.1}", gpu)
+                                            ));
+                                            ui.label(t!(
+                                                "cluster.machine_backend",
+                                                state = backend_state_display(backend_state)
+                                            ));
+                                            let active_color = if active_reqs > 0 {
+                                                egui::Color32::from_rgb(255, 165, 0)
+                                            } else {
+                                                color
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(t!(
+                                                    "cluster.machine_active",
+                                                    n = active_reqs
+                                                ))
+                                                .color(active_color),
+                                            );
+                                            ui.label(t!(
+                                                "cluster.machine_gpupct",
+                                                pct = pct_s.to_string()
+                                            ));
+                                            ui.label(t!(
+                                                "cluster.machine_origin",
+                                                sha = origin_short.to_string()
+                                            ));
+                                            ui.label(t!(
+                                                "cluster.machine_sha",
+                                                sha = sha_short.to_string()
+                                            ));
+                                        });
+                                    });
+                                }
+                            });
                         }
                     });
                 } else {

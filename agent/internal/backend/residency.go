@@ -209,19 +209,30 @@ func pinState(sp *subproc, now time.Time) (bool, float64) {
 //
 // 本项于本次验收才实现（取证：此前只有 pin 的 TTL，没有任何"空闲到期自动卸载"的路径——
 // residency.go 只有 Pin/Unpin/pinState，manager.go 无回收循环）。
-// 默认秒数由Mr2109 2026-09-13 拍板定为 **300 秒**（DefaultIdleTTL）；ZERG_MODEL_TTL_S 可覆盖，设 0 即关闭。
+// ★ 2026-11-29（Mr2109 改口径）：默认值从 **300 秒改为 0 = 不自动卸载**。
+//
+// 原口径（2026-09-13 拍「300 秒」）是「空闲就把显存让出来」；实测代价是
+// **蛋会在跑到一半的观察窗口里凭空消失**，且与「引擎崩溃」在现场完全同形
+// （引擎收到 SIGTERM ⇒ 打 `stopped` + 完整收尾统计 ⇒ agentd 记 `process_vanished`），
+// 两次都得靠人工反推才查得出是 TTL（pc01 2026-11-29 12:46 / 14:16）。
+//
+// 新口径（Mr2109 2026-11-29 明令）：「加载蛋，不要自动关闭，**除非**要加载另一个蛋」——
+// 即**卸载只由「加载新蛋需要腾地方」触发**（`evictForMemoryLocked` / `evictOtherKindsLocked`），
+// 不由「空闲超时」触发。
+//
+// 想恢复旧行为：显式设 `ZERG_MODEL_TTL_S=<秒>`（edge-node 一直是 0，pc01 没设过 ⇒ 才反复掉蛋）。
 
 // EnvModelTTL 是驻留模型空闲 TTL 的配置项名（环境变量，单位：秒）。
 const EnvModelTTL = "ZERG_MODEL_TTL_S"
 
-// DefaultIdleTTL 是空闲 TTL 的默认值：**300 秒**（Mr2109 2026-09-13 拍板「300 秒」）。
+// DefaultIdleTTL 是空闲 TTL 的默认值：**0 = 不启用**（Mr2109 2026-11-29 定）。
 //
-// 语义：驻留模型连续空闲（无在飞请求、非加载中、pin 未生效）超过该时长即被卸载，把显存让出来；
-// 想关掉就把 ZERG_MODEL_TTL_S 显式设成 0（逃生门），不要在代码里改这个常量。
-const DefaultIdleTTL = 300 * time.Second
+// 语义（启用时）：驻留模型连续空闲（无在飞请求、非加载中、pin 未生效）超过该时长即被卸载。
+// 缺省 0 ⇒ **永不由空闲触发卸载**；显存让位改由「加载新蛋时的内存驱逐」负责。
+const DefaultIdleTTL = 0 * time.Second
 
 // resolveIdleTTLFromEnv 解析空闲 TTL（纯函式，便于测试注入 getenv）。
-// 缺省/空（含 getenv 为 nil，即读不到环境）→ DefaultIdleTTL（300 秒）；
+// 缺省/空（含 getenv 为 nil，即读不到环境）→ DefaultIdleTTL（现为 0 = 不启用）；
 // 非法（非数字/负数）→ 记日志并回落 0（不启用）——配错时钟宁可不卸，也不按猜出来的数字卸。
 func resolveIdleTTLFromEnv(getenv func(string) string) time.Duration {
 	if getenv == nil {

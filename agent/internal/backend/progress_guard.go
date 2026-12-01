@@ -208,6 +208,24 @@ func (g *progressGuard) run(
 				flatBoth = 0
 				continue
 			}
+			// ★★ 2026-11-29（pc01 实测误杀）：三个证据源**全都读不到**时不判死。
+			//
+			// 病：pc01 上 example-35b-v2 是 agentd 直接 spawn 的（sp.Unit==""）⇒
+			//   `eggCPUUsecFunc` 读不到 cgroup 工时（返回 error）⇒ curCPU 恒 0 ⇒
+			//   heartbeatAdv 只能靠「出字节」；而 48K token 的**长 prefill 阶段本来就不产
+			//   token 字节**、`/slots` 的 n_prompt_tokens_processed 也读不到（engineNow=0）
+			//   ⇒ 三个源全空 ⇒ 10 秒（deadFlat=2）就被判死。
+			// 实测：13:48:43 判死，13:48:46 引擎仍以 1013 tok/s 预填充、13:49:16 请求成功完成。
+			//
+			// 契约本来就写着（watchdog_wire.go:50）：「任何一步失败 ⇒ 走 degraded，绝不因
+			// 缺读数误杀」，但 ③ 这条判死此前**没有**遵守它（`progressReadable` 只喂给了 ④）。
+			//
+			// 判据：cpu 与 engine 是两个**结构性读数源**（它们的「可用性」有明确信号）；
+			//   content 是字节真值（0 是合法状态，不能当「读不到」）。
+			//   ⇒ 两个结构性源都不可用、且迄今从未出过字节 ⇒ 读不到 ≠ 没推进 ⇒ 跳过本轮。
+			if cpuErr != nil && !engineOK && lastContent == 0 {
+				continue
+			}
 			// ③ 真停摆（提前判死）：两把钟**双双冻结**。
 			if !heartbeatAdv {
 				flatBoth++

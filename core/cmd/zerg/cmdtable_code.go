@@ -36,7 +36,7 @@ func cmdtable_code() []*command {
 			path:    []string{"code", "show"},
 			kind:    "CodeShow",
 			summary: "看某行源码长什么样（带 `件:行` · 只读；读这段代码不用手搓 `sed -n`/`awk`）· 只给件名 = 整件读（`--offset`/`--limit` 取行号窗口 · 硬上限 2000 行 · 真裁明报 `truncated=true total_lines=N`）",
-			usage:   "zerg code show <件:行 | 件:起-止 | 件 | 件 --symbol <名>> [--ctx <N>] [--batch <件:行,…>] [--full] [--match <正则>] [--offset <N>] [--limit <M>] [--out <件>] [--json <字段>]",
+			usage:   "zerg code show <件:行 | 件:起-止 | 件 | 件 --symbol <名>> [--ctx <N>] [--batch <件:行,…>] [--full] [--match <正则>] [--offset <N>] [--limit <M>] [--out <件>] [--outline] [--json <字段>]",
 			arity:   "any",
 			// ★ D26：三形态**并列示例**（`--help` 里每一行都可原样照抄）——
 			//   实测使用者按「`--offset` ＋ `<件:行>`」连撞三遍才摸到合法形态 ⇒ 帮助面必须把三条
@@ -82,6 +82,20 @@ func cmdtable_code() []*command {
 		// ---- 码面 R5 四枚（缺口 `GAP-20260927-235/236/237` · `GAP-20260928-30` · 2026-10-04）----
 		// 实现件已落（`family_code.go` / `family_h.go`）⇒ 本处只做**命令树登记**（同一批 code 族）。
 		// ★ 新命令 ⇒ 同批随动：cli-matrix must-fail 格 ＋ cli-contract-baseline ＋ 门69 两半（详见收口单）。
+		{
+			// ★ 2026-11-29（设计稿-定向供料 v1.0 §2.4）：一次给「工作面」——
+			//   函数全文 + 调用点（已过滤接口声明/注释噪音）+ 出口。
+			//   存在的理由：改一个函数现在要 4 轮去「找」，而找是机械劳动，不该花模型的推理空间。
+			path:     []string{"code", "context"},
+			kind:     "CodeContext",
+			summary:  "给工作面：函数全文 + 调用点（已过滤噪音）+ 取更多出口（只读 · 一次给出改一个函数所需的上下文）",
+			usage:    "zerg code context <符号> | --symbol <符号> [--json <字段>]",
+			arity:    "any",
+			args:     []string{"符号名（与 --symbol 两收 · 后者优先 · 支持全限定如 Manager.CurrentModel）"},
+			fields:   []string{},
+			endpoint: "",
+			run:      cmdCodeContext,
+		},
 		{
 			path:     []string{"code", "callers"},
 			kind:     "CodeCallers",
