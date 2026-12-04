@@ -313,7 +313,13 @@ func doMount(egg, mnt string, opts ...string) error {
 	}
 	data := fmt.Sprintf("%sfsoffset=%d", opt, fsOff)
 	if err := syscall.Mount(eggAbs, mntAbs, "erofs", flags, data); err != nil {
-		return fmt.Errorf("mount(2) 失败: %v（erofs 模块在？CAP_SYS_ADMIN 有？）", err)
+		// ★ 老内核兜底（实测 Ubuntu 6.8 报 `erofs: Unknown parameter 'fsoffset'`）：
+		// 内核不认偏移挂载参数时，把蛋件按偏移绑到 loop 设备再常规挂 erofs。
+		// 语义不变（只读 · nosuid · nodev），容器/宿主都无需换内核。
+		if lerr := mountViaLoop(eggAbs, mntAbs, fsOff, flags); lerr != nil {
+			return fmt.Errorf("mount(2) 失败: %v（erofs 模块在？CAP_SYS_ADMIN 有？）· loop 兜底: %v", err, lerr)
+		}
+		return nil
 	}
 	// 挂后校验：SOURCE 必须是蛋件；magic 必须 erofs（0xE0F5E1E2）。
 	src, err := findmntSource(mntAbs)
@@ -348,6 +354,10 @@ func doUnmount(mnt string) error {
 	src, err := findmntSource(mntAbs)
 	if err != nil {
 		return fmt.Errorf("该挂载点没挂着东西（或 findmnt 不可用）: %v", err)
+	}
+	// loop 兜底挂载时 SOURCE 是 /dev/loopN ⇒ 用内核记录的 backing_file 还原成蛋件路径再判归属。
+	if bf, e := loopBackingFile(src); e == nil && bf != "" {
+		src = bf
 	}
 	ok := false
 	for _, r := range AllowedEggRoots() {

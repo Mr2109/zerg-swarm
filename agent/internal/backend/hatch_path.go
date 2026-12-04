@@ -185,6 +185,16 @@ var hatchGateRead = func() (float64, float64, error) {
 	}
 	v := hatchVitalsSnapshot()
 	if !v.Gtt.Ok {
+		// ★ 2026-12-04 pc01 真机（双 RTX 2060S · Ubuntu 6.8）：NVIDIA 宿主没有 amdgpu 的
+		// GTT 账（没有 /sys/module/ttm），但 CUDA 蛋照样要孵。此时把「标定预算」当上限、
+		// 剩余按全额算，并在日志里写明走了哪条账 —— 不许静默放行，也不许把能干活的机器挡死。
+		if _, nvErr := os.Stat("/dev/nvidiactl"); nvErr == nil {
+			if !v.Mem.Ok {
+				return 0, 0, fmt.Errorf("本机读不到内存账（MemAvailable）——账读不到就不放行")
+			}
+			log.Printf("[backend] 本机无 GTT 账（NVIDIA 宿主）⇒ 以标定预算 %.1f GB 为显存上限", budget)
+			return budget, v.Mem.AvailGb, nil
+		}
 		return 0, 0, fmt.Errorf("本机读不到全局 GTT（非 Linux 或 sysfs 不可读）——账读不到就不放行")
 	}
 	if !v.Mem.Ok {

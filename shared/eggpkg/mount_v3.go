@@ -162,7 +162,7 @@ func MountEggV3(eggPath, mntDir string, onProgress func(ExpandProgress)) (*Expan
 		}
 	}
 	// 已挂着同一枚 ⇒ 幂等返回
-	if src, serr := statfsSource(mntDir); serr == nil && src == eggPath {
+	if src, serr := statfsSource(mntDir); serr == nil && eggSourceMatches(src, eggPath) {
 		if onProgress != nil {
 			onProgress(ExpandProgress{State: "mount-skip", Egg: eggPath, Dst: mntDir})
 		}
@@ -179,7 +179,7 @@ func MountEggV3(eggPath, mntDir string, onProgress func(ExpandProgress)) (*Expan
 	if merr != nil {
 		return nil, fmt.Errorf("挂载失败: %v · %s", merr, strings.TrimSpace(string(out)))
 	}
-	if src, serr := statfsSource(mntDir); serr != nil || src != eggPath {
+	if src, serr := statfsSource(mntDir); serr != nil || !eggSourceMatches(src, eggPath) {
 		_, _ = exec.Command(helper, "unmount", mntDir).CombinedOutput()
 		return nil, fmt.Errorf("挂后校验失败：SOURCE=%q（应为蛋件路径）", src)
 	}
@@ -187,6 +187,24 @@ func MountEggV3(eggPath, mntDir string, onProgress func(ExpandProgress)) (*Expan
 		onProgress(ExpandProgress{State: "mount-done", Egg: eggPath, Dst: mntDir, Gen: 1, SegmentsTotal: len(hdr.Entries)})
 	}
 	return v3ExpandResult(eggPath, mntDir, hdr, false), nil
+}
+
+// eggSourceMatches —— 挂载源是否就是这枚蛋件。
+// 直挂时 SOURCE 是蛋件路径本身；老内核走 loop 兜底时 SOURCE 是 /dev/loopN，
+// 此时用内核记录的 backing_file 还原成蛋件路径再比（实测 Ubuntu 6.8 不支持 fsoffset）。
+func eggSourceMatches(src, eggPath string) bool {
+	src = strings.TrimSpace(src)
+	if src == eggPath {
+		return true
+	}
+	if !strings.HasPrefix(src, "/dev/loop") {
+		return false
+	}
+	b, err := os.ReadFile("/sys/block/" + strings.TrimPrefix(src, "/dev/") + "/loop/backing_file")
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(b)) == eggPath
 }
 
 // UnmountEggV3 —— 卸下（收卵时用；`cgroup.kill` 之后再调，见设计稿 §15.3）。

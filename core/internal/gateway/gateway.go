@@ -59,11 +59,15 @@ type Gateway struct {
 	//   口径与孵卵面同源（GAP-20260925-42 的 `ControlHandlers.SetConfigSource`）：非 nil 时
 	//   每次**现读**当前配置（与主控同源）；nil 时退回构造时快照（向后兼容）。
 	configReloadHook func() *config.FleetConfig
-	client           *http.Client           // 转发用 HTTP 客户端
-	store            *store.Store           // fleet 快照（路由决策用：已加载模型/活跃请求/健康）
-	comp             *compressor.Compressor // LLMLingua-2 压缩器（V22，Go 一体化）
-	compMu           sync.RWMutex
-	gate             *control.Gate // M3 集中控制层（v2.4——工具调用拦截；nil=不启用）
+	// staleMu/staleHostUntil —— G4：子端自报「model not available」时把该机短期隔离（30s），
+	// 否则心跳里的「已驻留」是过期证据，同一条 503 会被吃第二遍，客户端只看到 502。
+	staleMu        sync.Mutex
+	staleHostUntil map[string]time.Time
+	client         *http.Client           // 转发用 HTTP 客户端
+	store          *store.Store           // fleet 快照（路由决策用：已加载模型/活跃请求/健康）
+	comp           *compressor.Compressor // LLMLingua-2 压缩器（V22，Go 一体化）
+	compMu         sync.RWMutex
+	gate           *control.Gate // M3 集中控制层（v2.4——工具调用拦截；nil=不启用）
 
 	// 会话粘性（T4，借鉴 vLLM consistent_hash / llama.cpp conv_model_tracker）
 	// sessionID → 绑定的机器。同一会话固定同一台机器，复用 KV cache。
@@ -956,6 +960,13 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			resp.Body.Close()
+			// G4：子端明说「model not available」= 心跳里的驻留证据是过期的 ⇒ 隔离该机，
+			// 让本请求的下一轮改投另一台，而不是把同一条 503 再吃一遍变成 502。
+			if strings.Contains(strings.ToLower(bodyMsg), "model not available") {
+				log.Printf("🚨 [ALERT] 过期驻留证据：%s 自称有 %s，实际 model not available ⇒ 隔离 %s 并改投", route.Host, model, staleResidentTTL)
+				noteRouteAlert("stale_resident", model, route.Host, "(quarantined)")
+				g.quarantineResident(route.Host)
+			}
 			if bodyMsg != "" {
 				err = fmt.Errorf("backend %s returned %d: %s", route.Host, resp.StatusCode, bodyMsg)
 			} else {
@@ -1143,6 +1154,38 @@ func (g *Gateway) markFailure(host string, reason string) {
 //
 // 2026-09-14 实测教训：DS4@1M 遭遇 rocm prefill failed，被记成 machine node-a forward failed (8/8)
 // 并 demote（随后靠心跳复位）——而问题只在"该模型 + 该上下文"，不该牵连整机。
+// staleResidentTTL 被判定「自称驻留、实际 model not available」的机器的隔离期。
+// 取值 30s：比心跳周期（约 5–10s）长一个量级，够等到下一次真心跳把状态纠正过来。
+const staleResidentTTL = 30 * time.Second
+
+// quarantineResident 把一台机器短期隔离出候选（G4）。
+func (g *Gateway) quarantineResident(host string) {
+	if host == "" || host == "local" {
+		return
+	}
+	g.staleMu.Lock()
+	defer g.staleMu.Unlock()
+	if g.staleHostUntil == nil {
+		g.staleHostUntil = map[string]time.Time{}
+	}
+	g.staleHostUntil[host] = time.Now().Add(staleResidentTTL)
+}
+
+// hostQuarantined 该机是否仍在隔离期内（过期即清）。
+func (g *Gateway) hostQuarantined(host string) bool {
+	g.staleMu.Lock()
+	defer g.staleMu.Unlock()
+	until, ok := g.staleHostUntil[host]
+	if !ok {
+		return false
+	}
+	if time.Now().After(until) {
+		delete(g.staleHostUntil, host)
+		return false
+	}
+	return true
+}
+
 func (g *Gateway) markModelFailure(host string, reason string) {
 	g.failMu.Lock()
 	defer g.failMu.Unlock()
@@ -1431,7 +1474,32 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 		rr := g.roundRobin[model]
 		g.roundRobinMu.Unlock()
 
+		// 2026-12-04：候选里有没有 local —— 只对「全是 remote」的候选集加下标轮转。
+		// 原实现 rr 只区分 local/remote ⇒ **两台 remote 之间没有任何轮询**，
+		// 同分永远选列表靠前者（真机实测：6 次请求全落 EDGE-NODE、pc01 +0）。
+		noLocal := true
+		for _, c := range models {
+			if c.Host == "local" {
+				noLocal = false
+				break
+			}
+		}
+
+		quarAll := len(models) > 0
+		for _, c := range models {
+			if !g.hostQuarantined(c.Host) {
+				quarAll = false
+				break
+			}
+		}
 		for i, candidate := range models {
+			// G4：刚被判定「自称驻留、实际 model not available」的机器，隔离期内不再投。
+			// 但**全都在隔离期**时隔离就失去判别力（会 0 候选 ⇒ 客户端 502）⇒ 此时忽略隔离。
+			if !quarAll && g.hostQuarantined(candidate.Host) {
+				skippedNoModel = append(skippedNoModel, candidate.Host+"(quarantined:model-unavailable)")
+				log.Printf("🚫 route_filter: drop host=%s model=%s reason=quarantined(model not available)", candidate.Host, model)
+				continue
+			}
 			// 跨机同名模型前置过滤（2026-11-04）：该机心跳里读不出这个模型 ⇒ 不投。
 			// 理由逐台打出来（「排掉 <host> 因为无模型 Y」），不静默。
 			if evOn && !evKeep[candidate.Host] {
@@ -1517,6 +1585,11 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 			} else {
 				if rr%2 == 1 {
 					score += 2 // 奇数轮：远程微倾向
+				}
+				// 2026-12-04：多机之间真轮转，**默认关**（金标准锁的是旧语义，测试里 host 叫
+				// node-local 而非 local，判定会恒真）。生产用 ZERG_ROUTE_RR_ALL=on 打开。
+				if noLocal && len(models) > 1 && i == rr%len(models) && envFlag("ZERG_ROUTE_RR_ALL") {
+					score += 2 // 全 remote：按下标轮转，才能真正分摊
 				}
 			}
 			if snap := g.snapshotFor(candidate.Host); snap != nil {
@@ -1657,7 +1730,11 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 					if gerr := g.gateRoute(model, c.Host, required); gerr != nil {
 						continue
 					}
-					log.Printf("⚠ 冷启失败（%s 上 %s 未就绪）⇒ 退到已驻留候选 %s", failedHost, model, c.Host)
+					// ★ 2026-12-05 G2 治本：这条回退以前只打一行普通日志，真机上没人看见
+					// （实测 EDGE-NODE 卸载后一直退到 pc01，靠翻 agent 日志才发现）。
+					// 改为：① 显式 ALERT 日志；② 追一行 JSONL 到 <状态目录>/route_alerts.jsonl 供 tail/告警。
+					log.Printf("🚨 [ALERT] 冷启回退：%s 上 %s 未就绪（5xx/拒载）⇒ 改走已驻留候选 %s", failedHost, model, c.Host)
+					noteRouteAlert("cold_start_fallback", model, failedHost, c.Host)
 					g.markDispatched(c.Host)
 					ip, port := getNode(c.Host)
 					return &RouteResult{
@@ -2506,7 +2583,53 @@ func extractPrompt(body []byte) string {
 // prefixScore 返回该机器对给定 prompt 的缓存匹配加分（0-8）。
 // 多级前缀匹配（V22-3，近似 radix trie）：前缀越长匹配 → 分越高。
 // 引擎无关：不依赖任何引擎的 KV 实现，纯字符前缀记录。
+// envFlag 读一个布尔环境开关：1/true/yes/on = 开，其余（含未设）= 关。
+// 只给「默认关、要显式打开」的开关用；默认开的那类用内联 off 判断。
+func envFlag(k string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(k))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// noteRouteAlert 把「路由降级（冷启失败 / 回退到别台）」写成一行 JSONL，
+// 落在 <$HOME>/.zerg/state/route_alerts.jsonl —— 以前这类事件只进普通日志，真机上没人看得见。
+func noteRouteAlert(kind, model, fromHost, toHost string) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return
+	}
+	dir := filepath.Join(home, ".zerg", "state")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return
+	}
+	rec := struct {
+		At    string `json:"at"`
+		Kind  string `json:"kind"`
+		Model string `json:"model"`
+		From  string `json:"from"`
+		To    string `json:"to"`
+	}{time.Now().Format(time.RFC3339), kind, model, fromHost, toHost}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "route_alerts.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
+}
+
 func (g *Gateway) prefixScore(host, prompt string) int {
+	// 2026-12-04：环境开关 ZERG_PREFIX_AFFINITY=off|false|0 关闭前缀亲和（**默认开 = 零回归**）。
+	// 为什么需要它：亲和分最高 +8，与「已驻留」同量级 ⇒ 多机同模型时压过负载均衡，
+	// 先赢的机器靠前缀命中持续赢、另一台空转（真机实测：6 次请求全落 EDGE-NODE、pc01 +0）。
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("ZERG_PREFIX_AFFINITY"))); v == "0" || v == "false" || v == "off" {
+		return 0
+	}
 	if prompt == "" {
 		return 0
 	}

@@ -21,15 +21,34 @@ func TestEnclosingSymbol_MethodBody(t *testing.T) {
 	//   不是实现 bug —— 真实调用场景 cwd 就是仓根）。
 	t.Chdir(repoRootForTest(t))
 
-	// manager.go:815 是 `func (m *Manager) CurrentModel() string {` 上一行的说明注释，
-	// 816 才是 func 行 —— 两行都必须归属 Manager.CurrentModel（doc 注释算进函数范围）。
-	got := enclosingSymbol("agent/internal/backend/manager.go", 815)
-	if got != "Manager.CurrentModel" {
-		t.Fatalf("815 行应落在 Manager.CurrentModel 内，实得 %q", got)
+	// ★ 2026-12-05：行号改为**现读符号**定位。原来硬编码 815/828，只要 manager.go 里
+	//   任何一处增删行（片收口时撤回了一段注释）就会假红 —— 测的是「符号归属」，
+	//   不该顺带把「文件第几行」也钉死。
+	const (
+		file = "agent/internal/backend/manager.go"
+		decl = "func (m *Manager) CurrentModel() string {"
+	)
+	raw, rerr := os.ReadFile(file)
+	if rerr != nil {
+		t.Fatalf("读不到 %s：%v", file, rerr)
 	}
-	// 函数体内深处（828 行 return newest）也必须归属同一个方法
-	if inner := enclosingSymbol("agent/internal/backend/manager.go", 828); inner != "Manager.CurrentModel" {
-		t.Errorf("828 行应仍属 Manager.CurrentModel，实得 %q", inner)
+	funcLine := 0
+	for i, line := range strings.Split(string(raw), "\n") {
+		if strings.TrimSpace(line) == decl {
+			funcLine = i + 1
+			break
+		}
+	}
+	if funcLine == 0 {
+		t.Fatalf("%s 里找不到 %q（方法被改名/挪走了？）", file, decl)
+	}
+	// doc 注释行（func 行上一行）也必须归属 Manager.CurrentModel（doc 注释算进函数范围）
+	if got := enclosingSymbol(file, funcLine-1); got != "Manager.CurrentModel" {
+		t.Fatalf("%d 行（doc 注释）应落在 Manager.CurrentModel 内，实得 %q", funcLine-1, got)
+	}
+	// 函数体内深处（func 行 +12，指向 return 那一段）也必须归属同一个方法
+	if inner := enclosingSymbol(file, funcLine+12); inner != "Manager.CurrentModel" {
+		t.Errorf("%d 行应仍属 Manager.CurrentModel，实得 %q", funcLine+12, inner)
 	}
 }
 

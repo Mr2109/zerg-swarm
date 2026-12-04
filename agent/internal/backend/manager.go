@@ -508,6 +508,15 @@ func (m *Manager) doStart(modelName string, entry *registry.ModelEntry) (map[str
 	// ★ 判据本身未改（GAP-20261129-01 只挪位置）：entry.MemGB > avail*0.9。
 	if entry.MemGB > 0 {
 		avail := monitor.DefaultSampler.MemAvailableGb()
+		// ★ 2026-12-05 G1 治本：卸载/收卵刚发生的那几秒，MemAvailable 还停在旧值
+		// （页缓存与匿名页回收有延迟）⇒ 断言一次就拒，真机形态是「unload 后立刻 load
+		// 被 507 拒掉，模型再也起不来，主控只能退到别的机器」。这里给 3 次 × 800ms 的重估
+		// 窗口；判据本身不变（entry.MemGB > avail*0.9），只是不在瞬时读数上做终审。
+		// ★ 2026-12-05：阻塞式等待已撤回。原写法在**持锁**状态下 sleep（60×1s）重估内存，
+		// 会把并发 /load 全部堵死（TestStart_ConcurrentLoads_NoSelfDeadlock 当场 30s 超时），
+		// 真机上同样会冻结整个装载面。正确做法在调用侧（异步装载任务）重试，这里只做一次判定。
+		// 真因是「unload 后账本仍报在驻留」（G3）⇒ 那条修好后，这条滞留窗口基本不再出现。
+
 		if entry.MemGB > avail*0.9 {
 			gap := entry.MemGB - avail
 			var suggest string
@@ -834,8 +843,21 @@ func (m *Manager) CurrentBackend() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, sp := range m.procs {
-		if sp.state == StateReady && sp.entry != nil {
-			return sp.entry.Backend
+		// 口径同 CurrentModel()/CurrentPort()（GAP-20261202-01 残留）：ready / idle_armed /
+		// sleeping 且 entry 在 —— 都算在跑；只认 StateReady 会让空窗期引擎漏报后端名。
+		if (sp.state == StateReady || sp.state == StateIdleArmed || sp.state == StateSleeping) && sp.entry != nil {
+			if sp.entry.Backend != "" {
+				return sp.entry.Backend
+			}
+			// 退路：名册无显式 `backend:` 时，从 engine_impl 取后端类型段
+			// （如 "homebrew/llama-server" → "llama-server"）—— 与 HeartbeatRequest
+			// 的「后端名称（如 llama-server）」契约对齐。两者皆空 ⇒ 如实缺席。
+			if sp.entry.EngineImpl != "" {
+				if i := strings.LastIndex(sp.entry.EngineImpl, "/"); i >= 0 {
+					return sp.entry.EngineImpl[i+1:]
+				}
+				return sp.entry.EngineImpl
+			}
 		}
 	}
 	return ""
@@ -846,7 +868,10 @@ func (m *Manager) CurrentPort() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, sp := range m.procs {
-		if sp.state == StateReady {
+		// 口径照 resume_snapshot.go:25 / CurrentModel()（GAP-20261202-01 残留）：
+		// ready / idle_armed / sleeping 且 port>0 —— 都算在跑。只认 StateReady 会让
+		// 空窗期的引擎漏报端口（/status port 变 None，与 GAP-20261127-06 同类口径漏）。
+		if (sp.state == StateReady || sp.state == StateIdleArmed || sp.state == StateSleeping) && sp.port > 0 {
 			return sp.port
 		}
 	}

@@ -13,6 +13,7 @@ package backend
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -81,18 +82,25 @@ func checkHostReqs(needGPU bool) []HostReqIssue {
 	}
 	var out []HostReqIssue
 
-	// ① 内核版本（fsoffset）
+	// ① 内核版本：**不再当硬拦**。
+	// 2026-12-04 真机实测（pc01 · Ubuntu 6.8）：`mount -t erofs -o fsoffset=` 报
+	// `erofs: Unknown parameter 'fsoffset'`，但 `zerg-egrmount` 已加 loop+offset 兜底
+	// （losetup -o <fsoffset> 再常规挂 erofs，挂后按 backing_file 反查）⇒ 老内核照样能孵。
+	// 留着拦只会把能干活的机器挡在门外，故降为日志级信息（读不到内核版本也不拦）。
 	if kv, err := readKernelVersion(); err != nil {
-		out = append(out, HostReqIssue{Code: CodeHostKernelTooOld, Detail: "读不到内核版本：" + err.Error()})
+		log.Printf("[hostreq] 读不到内核版本（不拦）：%v", err)
 	} else if !kv.atLeast(6, 16) {
-		out = append(out, HostReqIssue{
-			Code:   "kernel",
-			Detail: fmt.Sprintf("内核 %s < 6.16，EROFS fsoffset 直挂不可用", kv),
-			Fix:    "升级内核到 ≥6.16（或改用段表蛋）",
-		})
+		log.Printf("[hostreq] 内核 %s < 6.16 ⇒ 走 loop 兜底挂载（非阻塞）", kv)
 	}
 
 	if !needGPU {
+		return out
+	}
+
+	// ②③④ 是 **ROCm（hip-halo）专属**：NVIDIA 宿主既没有 /dev/kfd，也没有 ttm 的
+	// pages_limit（GTT 概念属 amdgpu）⇒ 照它们判会把 CUDA 蛋误判成「宿主不合格」。
+	// 有 NVIDIA 设备就直接跳过这四项（真机：pc01 双 2060S 被这四条全挡）。
+	if _, err := os.Stat("/dev/nvidiactl"); err == nil {
 		return out
 	}
 

@@ -54,6 +54,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -168,7 +169,54 @@ type Spec struct {
 
 // defaultDevices 缺省设备：KFD（计算接口）+ 渲染节点（缓冲分配/映射）。
 // 注意：**默认 `--dev /dev` 看不到 GPU**（node-a 实测），必须显式绑定这两个。
-func defaultDevices() []string { return []string{"/dev/kfd", "/dev/dri/renderD128"} }
+func defaultDevices() []string {
+	// ★ 口径：这里是**配方**（与写盘/测试兼容的规范列表），是否真的存在由 runtimeDevices 判定。
+	// 曾经的错法是把过滤塞进这里 —— 在 macOS 上跑单测会让列表变空，当场把基线配方打红。
+	// KFD/renderD128 是 ROCm 的计算+渲染节点；nvidia* 是 CUDA 宿主必需（`--dev /dev` 不含它们）。
+	return []string{
+		"/dev/kfd", "/dev/dri/renderD128",
+		"/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia1",
+		"/dev/nvidia-uvm", "/dev/nvidia-uvm-tools",
+	}
+}
+
+// runtimeDevices 把配方收敛成**本机真实存在**的设备节点（2026-12-04 pc01 双 RTX 2060S 实证）：
+//   - ROCm 节点（/dev/kfd、renderD128）在 NVIDIA 宿主上不存在，原样 --dev-bind 会让 bwrap 报
+//     `Can't find source path /dev/kfd: No such file or directory`，整枚蛋起不来；
+//   - 反过来 `--dev /dev` 又只给最小 /dev，**不含 nvidia 节点** ⇒ 沙箱里 nvidia-smi 失联。
+//
+// 非 Linux（macOS 开发机跑单测）不做过滤：那里没有 /dev/kfd 是必然，过滤只会把基线打红。
+func runtimeDevices(base []string) []string {
+	if runtime.GOOS != "linux" {
+		return base
+	}
+	out := make([]string, 0, len(base)+4)
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		if _, err := os.Stat(p); err != nil {
+			log.Printf("[hatch] 宿主没有 %s ⇒ 不绑", p)
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, p := range base {
+		add(p)
+	}
+	// 多卡：nvidia0/nvidia1 之外还有卡时补上（按需、存在才绑）。
+	if _, err := os.Stat("/dev/nvidiactl"); err == nil {
+		if extra, _ := filepath.Glob("/dev/nvidia[0-9]*"); len(extra) > 0 {
+			sort.Strings(extra)
+			for _, p := range extra {
+				add(p)
+			}
+		}
+	}
+	return out
+}
 
 // Validate 声明校验（fail-closed：缺一律报错，绝不静默补默认值）。
 func (s Spec) Validate() error {
@@ -690,7 +738,7 @@ func BuildBwrapArgv(s Spec) ([]string, error) {
 	// ⑥ GPU：**必须显式**（默认 --dev 看不到）
 	devices := s.Devices
 	if len(devices) == 0 {
-		devices = defaultDevices()
+		devices = runtimeDevices(defaultDevices())
 	}
 	for _, d := range devices {
 		argv = append(argv, "--dev-bind", d, d)
