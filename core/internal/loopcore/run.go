@@ -61,6 +61,16 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	res := &Result{}
 	// 交付判别用：本程写成功累计（defer 里要用，必须早于 defer 声明）
 	totalWritesOK := 0
+	// ★ 2026-12-04（GAP-20261203-01 · P0）第四路「仓内落件」：写成功里落点在仓**内**的次数。
+	// 必须与上一格分开记 —— 写到 scratch / 任务目录 / state 文件不算落件，不能顶数。
+	repoWritesOK := 0
+	// 第四路的证据面：仓内落件的**路径清单**（收口拿它填 `deliver_evidence`；✗ 自报不许顶数）。
+	repoWrites := []string{}
+	// 落点解析用的仓根：调用方给了就用调用方的，否则走 RepoRoot()（认不出 ⇒ 空 ⇒ 第四路不判，不猜）。
+	repoRoot := d.CWD
+	if repoRoot == "" {
+		repoRoot = RepoRoot()
+	}
 	// C-1/C-2（2026-10-29）：交付正文的两枚事实位 ＋ 唯一写入口。
 	// deliver —— 只有**模型真写出正文**的出口才调它（覆盖 = 新交付，草稿标与截断标随之重算）：
 	//   · draftPending=false：这一发写出了正文 ⇒ 先前被闸下的草稿已被它替换（不再是草稿）；
@@ -86,8 +96,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	defer func() {
 		// ★ 交付判别（多视角合判）：内核退出原因 × 写盘行为 × 无据断言 —— 单看一路会两边都错：
 		//   natural 像成功、early_exit 只是怀疑、无据 2 条能被说成措辞问题。三路同指才判未交付。
-		vd := DeliveryVerdictOf(res.ExitKind, totalWritesOK > 0, totalWritesOK, countUnsupportedClaims(res.Content))
+		requireRepo := d.RequireRepoDelivery || claimsAssertRepoDelivery(res.Content, repoRoot)
+		vd := DeliveryVerdictOfViews(res.ExitKind, totalWritesOK, repoWritesOK, countUnsupportedClaims(res.Content), requireRepo)
 		res.DeliveryVerdict, res.DeliveryReason, res.DeliveryLine = vd.Verdict, vd.Reason, vd.Line()
+		res.RepoWritesOK = repoWritesOK
+		res.RepoWrites = repoWrites
 		// 非用户新要求收口：本轮未判定为 delivered 时，把这条判定**落进会话**（不是只改局部 msgs ——
 		// defer 里 append 到形参切片，函数返回后无人再读，等于空写）。
 		// 落库后下一轮历史里就有它，模型看得见自己的账；无 PersistMsg 时保持原行为不变。
@@ -946,6 +959,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			//   （今天多轮空转的直接诱因之一）。补一条：`zerg` 调用的子命令是写面命令 ⇒ 同样算。
 			if !hidden && execErr == nil && (behaviorobs.IsWriteTool(tc.Name) || isWriteSubcommandCall(tc.Name, tc.Args)) {
 				writeOK++
+				// 第四路：这一发的落点解析到仓内才算落件（口径见 repo_delivery.go；解析不出 ⇒ 不猜）
+				if p := writePathOf(tc.Args, repoRoot); pathInsideRepo(p, repoRoot) {
+					repoWritesOK++
+					repoWrites = append(repoWrites, strings.TrimPrefix(p, repoRoot+"/"))
+				}
 			}
 			// 耗时兜底（2026-09-17 实测：部分工具 d.Exec 不回耗时 ⇒ 轨迹里 Duration 恒空、观测面拿不到「工具耗了多久」）；空则用真实墙钟补，有值（bash 自带）则尊重原值。
 			if dur == "" {

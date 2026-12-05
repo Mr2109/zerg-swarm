@@ -1115,10 +1115,7 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) (rc int) {
 		if r := selectJSON(stdout, stderr, inv, inv.path, inv.fields, row); r != exitOK {
 			return r
 		}
-		if undelivered {
-			return exitUndelivered
-		}
-		return rc
+		return chatExitForDelivery(undelivered, rc)
 	}
 	if streaming {
 		fmt.Fprintf(stderr, "\n#%s · msg %s · in %s / out %s / think %s\n",
@@ -1134,10 +1131,7 @@ func cmdChatSend(inv *invocation, stdout, stderr io.Writer) (rc int) {
 		}
 		fmt.Fprintf(stderr, "#%s · msg %s\n", sid, orDash(turn.MessageID))
 	}
-	if undelivered {
-		return exitUndelivered
-	}
-	return rc
+	return chatExitForDelivery(undelivered, rc)
 }
 
 // chatPostTurn —— 打一轮并**按同一套事件读法**收尾（流式逐字上 stdout / 非流式攒着一次出）。
@@ -3780,6 +3774,11 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 	if inv.hasFlag("--no-tools") {
 		body["no_tools"] = true
 	}
+	// ★ GAP-20261203-01 第四路「声明触发」：调用方显式声明本轮必须在仓内落件 ⇒ 服务端置内核位。
+	// 只作用**本轮**（一次性意图，同 `--machine`）⇒ ✗ 不写会话记录；本轮零落件就是未交付（码 9）。
+	if inv.hasFlag("--require-repo-delivery") {
+		body["require_repo_delivery"] = true
+	}
 	bb, _ := json.Marshal(body)
 	// 流式**必须显式要**（默认只出成稿；`--json`/非 TTY ⇒ 恒非流式，同 §7.5 口径）。
 	streaming := inv.hasFlag("--stream") && !inv.jsonGiven && inv.tty
@@ -3829,10 +3828,7 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 		if r := selectJSON(stdout, stderr, inv, inv.path, inv.fields, row); r != exitOK {
 			return r
 		}
-		if undelivered {
-			return exitUndelivered
-		}
-		return rc
+		return chatExitForDelivery(undelivered, rc)
 	}
 	if !streaming {
 		// ★ 正文即结果：stdout **只有**成稿（进度/落点一律 stderr · §5.5 ②）。
@@ -3847,7 +3843,7 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 	fmt.Fprintf(stderr, "#%s · 别名 %s · msg %s%s\n", sid, name, orDash(turn.MessageID),
 		map[bool]string{true: " · 本轮新建会话", false: ""}[created])
 
-	return rc
+	return chatExitForDelivery(undelivered, rc)
 }
 
 // ---- 小工具（本件内共享；✗ 不引第三方库）----------------------------------------------------

@@ -1531,6 +1531,10 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		// 闭集：""/"fail"（缺省 · fail-closed）/ "fallback"（换到确有驻留的那台，回执点名原因）。
 		// ★ 坏值在服务端也拒（400）：命令面已退 2，但别的调用方不该把网关切到未定义态。
 		OnMissing string `json:"on_missing"`
+		// RequireRepoDelivery —— GAP-20261203-01 第四路「声明触发」：调用方显式声明本轮必须在仓内落件。
+		// 只作用于**本轮**（同 `Machine` 的一次性语义）⇒ 本轮零仓内落件就是未交付（`no_repo_delivery`）。
+		// ✗ 不靠猜：内核只认显式路径参数与显式声明，解析不出就不算落件。
+		RequireRepoDelivery bool `json:"require_repo_delivery"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Content) == "" {
 		writeChatError(w, http.StatusBadRequest, errOrMsg(err, "消息内容为空"))
@@ -1856,6 +1860,8 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		CompactWindow: compactRo.Avail,
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
+		// 第四路「声明触发」（GAP-20261203-01）：本轮调用方显式要求仓内落件 ⇒ 零落件就是未交付。
+		RequireRepoDelivery: req.RequireRepoDelivery,
 		PersistMsg: func(rec loopcore.PersistRecord) error {
 			// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
 			//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。

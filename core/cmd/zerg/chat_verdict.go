@@ -27,6 +27,19 @@ func verdictBanner(line string) string {
 //     原先写的「中断不算」是规则过窄，与实测冲突；以实测为准。
 //   - 当前 rc 还是 0（别把已有错误码盖掉）；
 //   - verdict 非空且不是 delivered（空 = 旧主控，向后兼容，行为不变）。
+//
+// chatExitForDelivery —— 未交付退码的**唯一**出口（GAP-20261205-02 · 2026-12-05）。
+//
+// 之前 `chat ask` 只在 `--json` 分支里 return 9，非 json 路径打印「⇒ 退码 9」后落到 `return rc`
+// ⇒ 实退 0（两次实测：只读会话、零写盘、判词 partial，打印 9 实退 0）。`chat send` 路径成立 ⇒
+// 两处各写一份退码 = 分叉。 ⇒ 退码只准走这一处。
+func chatExitForDelivery(undelivered bool, rc int) int {
+	if undelivered {
+		return exitUndelivered
+	}
+	return rc
+}
+
 func chatIsUndelivered(ended, interrupted bool, rc int, verdict string) bool {
 	return ended && !interrupted && rc == exitOK && verdict != "" && verdict != "delivered"
 }

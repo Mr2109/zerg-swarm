@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,5 +126,99 @@ func TestStepKeyThreeStates(t *testing.T) {
 	// 键文件名不得含路径穿越
 	if p := stepKeyPath(root, "../../etc/passwd"); strings.Contains(p, "..") {
 		t.Fatalf("键路径未转义：%s", p)
+	}
+}
+
+// TestNormalizeAcceptance —— 自然语言『存在/不存在』归一为 test 命令；白命令原样透传；其余拒。
+func TestNormalizeAcceptance(t *testing.T) {
+	cases := []struct {
+		in      string
+		wantCmd string
+		wantWhy string
+	}{
+		{"/tmp/f2slow.txt 存在", "test -e /tmp/f2slow.txt", ""},
+		{"/tmp/x 不存在", "test ! -e /tmp/x", ""},
+		{"  /tmp/y 存在 ", "test -e /tmp/y", ""},   // 带空白先 trim
+		{"test -f /tmp/z", "test -f /tmp/z", ""}, // 白命令原样透传
+		{"zerg task show a", "zerg task show a", ""},
+		{"", "", "非白命令且非『…存在』句式"},     // 空串不匹配任何后缀
+		{"存在", "", "路径空"},             // 归一后路径空
+		{"代码能跑", "", "非白命令且非『…存在』句式"}, // 不可机检
+	}
+	for _, c := range cases {
+		cmd, why := normalizeAcceptance(c.in)
+		if cmd != c.wantCmd || why != c.wantWhy {
+			t.Errorf("normalizeAcceptance(%q) = (%q,%q)；want (%q,%q)", c.in, cmd, why, c.wantCmd, c.wantWhy)
+		}
+	}
+}
+
+// TestAcceptGate —— 真跑验收判据：不过/不可机检⇒false，全绿⇒true，无验收⇒不拦（存量）。
+func TestAcceptGate(t *testing.T) {
+	// 无 acceptance ⇒ 不拦（存量行为）。
+	noAcc := &Task{ID: "t0"}
+	if pass, _ := acceptGate(noAcc); !pass {
+		t.Errorf("无验收判据应不拦，实际 false")
+	}
+
+	// 构造一个会过的 acceptance：先建一个临时文件，判据『<file> 存在』。
+	dir := t.TempDir()
+	p := filepath.Join(dir, "probe.txt")
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	acc := []string{fmt.Sprintf("%s 存在", p)}
+	passTask := &Task{ID: "t1", Acceptance: &acc}
+	if pass, why := acceptGate(passTask); !pass {
+		t.Errorf("应全绿，实际 false：%s", why)
+	}
+
+	// 构造一个会失败的 acceptance：指向不存在的文件。
+	miss := []string{"/tmp/does-not-exist-zerg-gap-probe 存在"}
+	failTask := &Task{ID: "t2", Acceptance: &miss}
+	if pass, _ := acceptGate(failTask); pass {
+		t.Errorf("产物不存在应判未过，实际 true")
+	}
+
+	// 不可机检的判据 ⇒ 拒。
+	bad := []string{"代码能跑"}
+	badTask := &Task{ID: "t3", Acceptance: &bad}
+	if pass, _ := acceptGate(badTask); pass {
+		t.Errorf("不可机检判据应拒，实际 true")
+	}
+}
+
+// TestSettleAcceptanceGate —— 收口真跑：done 任务若有验收判据且不过 ⇒ 不落 done、不写假证据（GAP-20261201-02）。
+// 直接经 settleChatStatusLocked 验整条收口链，不认 acceptGate 单测。
+// 注：不过验收后任务会走既有「waiting_retry ⇒ 重派（最多 3 次转 paused）」机制，
+// 所以终态可能是 queued / paused —— 唯一硬要求是**不得落 done、不得写 done_evidence**。
+func TestSettleAcceptanceGate(t *testing.T) {
+	s := newTestScheduler(t)
+	miss := []string{"/tmp/does-not-exist-zerg-settle-probe 存在"}
+	task := &Task{ID: "task-settle-acc-1", Acceptance: &miss}
+	s.running[task.ID] = task
+	s.settleChatStatusLocked(task, "done")
+	if task.Status == "done" {
+		t.Fatalf("验收未过不得落 done，实得 %s", task.Status)
+	}
+	if task.DoneEvidence != nil {
+		t.Fatalf("验收未过不得写 done_evidence，实得 %+v", task.DoneEvidence)
+	}
+
+	// 反例的另一半：验收**真过** ⇒ 落 done 且写 done_evidence（证据面不再全 null）。
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "product.txt")
+	if err := os.WriteFile(probe, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ok := []string{fmt.Sprintf("%s 存在", probe)}
+	okTask := &Task{ID: "task-settle-acc-2", Acceptance: &ok}
+	s.running[okTask.ID] = okTask
+	s.settleChatStatusLocked(okTask, "done")
+	if okTask.Status != "done" {
+		t.Fatalf("验收通过应落 done，实得 %s", okTask.Status)
+	}
+	if !hasDoneEvidence(okTask) {
+		t.Fatalf("验收通过应写 done_evidence，实得 %+v", okTask.DoneEvidence)
 	}
 }

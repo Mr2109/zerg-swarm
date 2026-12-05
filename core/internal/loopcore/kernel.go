@@ -123,6 +123,10 @@ type Deps struct {
 	Hooks        Hooks            // 渐进式常驻/错误桶钩子（可零值——chat 包适配注入）
 	Terminator   Terminator       // 终止仲裁（可 nil——nil=模型无工具调用即自然终止）
 	OnToolResult OnToolResult     // 工具结果钩子（可 nil——CA 侧产出验证）
+	// RequireRepoDelivery —— 调用方**声明**「本轮交付物必须是落到仓内的件」（GAP-20261203-01 · 2026-12-04）。
+	// 空 = 不声明 ⇒ 第四路只由「完成态落件自报 + 仓内路径」触发，行为与三路版逐字一致（零回归）。
+	// 为什么由调用方声明而不是内核猜：猜会造红（门里纪律：无客观口径强做 = 造假红）。
+	RequireRepoDelivery bool
 	// OnCompactDone —— 压缩成功后回调（可 nil）。2026-11-25：让会话侧能落一行 compact-log 快照。
 	// 病态：loopcore 压缩路径成功但从不写 compact_snapshots ⇒ `chat compact-log` 恒 0 行，
 	// 用"有没有边界"判断压没压过 = 不可信（真机实测压成功仍 0 行）。
@@ -198,11 +202,16 @@ type Result struct {
 	// 供上层判「有没有先拆解再动手」（C4 首轮只拆解闸）：首轮就写盘且 steps 未拆 ⇒ 作废重派。
 	// 口径与 totalWritesOK 同一个写类闭集（behaviorobs.IsWriteTool / isWriteSubcommandCall）。
 	FirstRoundWroteFile bool
-	Content             string
-	Reasoning           string
-	ToolCalls           []ToolCall
-	Finish              string
-	Usage               struct {
+	// RepoWritesOK —— 写成功里**落点在仓内**的次数（第四路读数，GAP-20261203-01 · 2026-12-04）。
+	// 与写成功总数分开记：写到 scratch / 任务目录 / state 文件不算落件（口径见 repo_delivery.go）。
+	RepoWritesOK int
+	// RepoWrites —— 仓内落件的相对路径清单（收口用它填 `deliver_evidence`；✗ 自报不许顶数）。
+	RepoWrites []string
+	Content    string
+	Reasoning  string
+	ToolCalls  []ToolCall
+	Finish     string
+	Usage      struct {
 		TotalTokens int64
 		// PromptTokens —— 引擎回报的 prompt_tokens 累计（0 ＝ 一次都没收到 ⇒ 调用方须回落估算）。
 		// ★ 2026-11-10（task-1794116303002373000）：落库面只认总量，压缩触发只能拿估算 ⇒ 阈值失真。
@@ -218,7 +227,7 @@ type Result struct {
 	StepDegraded bool // 本步是否 degraded（partial）
 	// 交付判别（多视角合判：内核退出原因 × 写盘行为 × 无据断言）—— 不是单看一路就下结论
 	DeliveryVerdict string // delivered / partial / undelivered
-	DeliveryReason  string // ok / no_write / no_write_no_evidence / unsupported_claims / interrupted
+	DeliveryReason  string // ok / no_write / no_write_no_evidence / unsupported_claims / interrupted / no_repo_delivery（第四路 · GAP-20261203-01）
 	DeliveryLine    string // 一行判词：三路读数并列
 	Err             string // 模型调用失败（重试后仍败）——非空=异常终止
 	// CheckpointErr —— T5.5：某一步的快照**没写成**（磁盘满/权限/刷盘失败）。

@@ -164,7 +164,7 @@ func cmdtable_chat() []*command {
 			path:     []string{"chat", "ask"},
 			kind:     "ChatAsk",
 			summary:  "问一次模型、一问一答：一次进一次出（`--as <名>` 有别名就续上、没有就新建并登记；默认只把成稿正文打上 stdout · 不走流式 · 不用再 `show` · 适合脚本里问）",
-			usage:    "zerg chat ask --as <名> [--prompt-file <路径> | <题> | -] [--machine <机>] [--stream] [--no-tools] [--read-only] [--progress] [--json <字段>] [--timeout <时长>]",
+			usage:    "zerg chat ask --as <名> [--prompt-file <路径> | <题> | -] [--machine <机>] [--stream] [--no-tools] [--read-only] [--require-repo-delivery] [--progress] [--json <字段>] [--timeout <时长>]",
 			arity:    "any",
 			args:     []string{"提示（与 `--prompt-file` 三选一 · `-` = 从 stdin 读）"},
 			fields:   chatAskFields,

@@ -115,6 +115,13 @@ func main() {
 	// 铁律：无模块模型拒绝调用——启动时暴露配置问题（接入时发现而非运行才失败）
 	validateModels(cfg)
 
+	// 批次 A（2026-12-02 Mr2109 定）：选路权重启动校验——越界即启动失败并点名
+	// 与上面 validateModels 同一范式：接入时发现，不留到运行才失败。
+	// 缺省不写 config/route_weights.yaml ⇒ 走编译期默认（零回归）。
+	if issues := gateway.ValidateRouteWeights(gateway.LoadRouteWeights("")); len(issues) > 0 {
+		log.Fatalf("❌ config/route_weights.yaml 校验失败：\n  %s", strings.Join(issues, "\n  "))
+	}
+
 	// 3c（2026-09-16）：本机后端（localback）初始化与"自收养本机已跑模型"已删 —— 本机角色退役后
 	// 本机 = 名为 node-local 的普通子端，由 launchd 托管、经心跳上报；主控不再自己起/接管引擎。
 	// 初始化存储和处理器

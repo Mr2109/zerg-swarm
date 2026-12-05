@@ -570,6 +570,9 @@ func TestHgtHatchWiringTiers(t *testing.T) {
 		saved := hgtMachineWallVersion
 		hgtMachineWallVersion = func() (string, bool) { return "2.0.0", true }
 		defer func() { hgtMachineWallVersion = saved }()
+		savedP := hfePrecheck
+		hfePrecheck = hfeHealthySamples // ★ D12 是正路（不该吃宿主盘）：喂健康合成样本（见 hatch_from_egg.go helper）
+		defer func() { hfePrecheck = savedP }()
 
 		// 卵侧声明最低版：v1 布局的段表直接补一格可加面键（✗ 不走写端 —— 写端不置该键）。
 		patched := hgtPatchIndexKey(t, dir, egg, "wall_min_version", `"1.4.0"`)

@@ -185,6 +185,7 @@ type Task struct {
 	// 落进任务（主控**透传** · ✗ 不丢）。空 = 未设（回落子端 env `ZERG_EGG_MAX_S`）。
 	EggMaxS     string    `json:"egg_max_s,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`          // GAP-20261201-01：末次修改时间（= 末次 state 状态变更，镜像 DB updated_at）
 	CompletedAt time.Time `json:"completed_at"`        // v2.5.5 虫族UI: 完成时间（耗时计算）
 	Checkpoint  string    `json:"checkpoint"`          // 检查点（打断恢复用——.zerg/logs/<ID>/checkpoint.json）
 	IssuePath   string    `json:"issue_path"`          // v2.5.5 P1-3: 任务单路径（idle_detector 建的任务区 *.md——落点见 statepath.IssuesDir()；完成时更新状态）
@@ -855,6 +856,11 @@ func (s *MasterScheduler) Submit(task *Task) {
 	// v2.5.5 虫族UI: 任务创建时间（UI 显示执行时长用——之前是零值）
 	if task.CreatedAt.IsZero() {
 		task.CreatedAt = time.Now()
+	}
+	// GAP-20261201-01：updated_at 镜像 DB InsertTask 落库口径（updated_at = created_at）——
+	//   任务入队即有「末次修改时间」，永不出现 0001-01-01 零值（恢复件 / 旧件统一回落 created_at）。
+	if task.UpdatedAt.IsZero() {
+		task.UpdatedAt = task.CreatedAt
 	}
 	// v2.5.5 打断/恢复: 外部任务提交——打断内部任务（内部让路——外部立即执行）
 	// 内部任务挂起（SIGUSR1 存 checkpoint 退出）→ 重新入队（外部完恢复续接）
@@ -3456,6 +3462,9 @@ func (t *Task) IsTerminal() bool {
 // 失败回队（queued）与挂起（waiting_retry）也带着完成时间落盘（存量 87 件 queued 带 completed_at）。
 func (t *Task) applyStatus(status string, now time.Time) {
 	t.Status = status
+	// GAP-20261201-01：改态唯一入口统一刷新「末次修改时间」镜像 DB SetState（events.go:86 每次改态刷 updated_at）。
+	//   与 CreatedAt/CompletedAt 同模式，且不引入新计数/熔断（原不变式文档已锁死，不踩）。
+	t.UpdatedAt = now
 	// ★ 2026-11-21：状态机**唯一出口**统一发事件（白名单式 —— 除 queued/running 外一律发）。
 	//
 	// 为什么不是「只在终态发」：实测漏过两次 ——
@@ -3944,6 +3953,25 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 	// ★ 2026-11-18（P4 收口闸）：步没走完就**不许 done**。
 	// 只在按步驱动开启（ZERG_STEP_DRIVEN=on）且不是空壳三步时生效 ⇒ 存量任务行为不变。
 	if st == StatusDone {
+		// ★ GAP-20261201-02：验收判据**无条件执行**（不再只在 ZERG_JUDGE 灰度开时）。
+		// 任务声明了 acceptance 就必须真跑判据（acceptGate 归一『…存在』句式后 test 校验）；
+		// 过不了就没收 done（改 waiting_retry 重派），验收通过即写 done_evidence（证据面不再全 null，
+		// §2.5 kind=manual 不进自动化完成率分母）。无 acceptance 的任务保持存量行为（不拦）。
+		if task.Acceptance != nil && len(*task.Acceptance) > 0 {
+			if pass, why := acceptGate(task); pass {
+				task.DoneEvidence = &DoneEvidence{
+					Kind:   "manual",
+					At:     time.Now().UTC().Format(time.RFC3339),
+					Anchor: "acceptance-gate",
+					After:  DoneReading{Cmd: "acceptance: " + strings.Join(*task.Acceptance, " · "), RC: 0, Reading: why},
+				}
+				log.Printf("✅ scheduler: task %s 验收 %d 条全绿（%s）⇒ 收 done", task.ID, len(*task.Acceptance), truncateRunes(why, 60))
+			} else {
+				task.Notes = append(task.Notes, "验收未过 ⇒ 不收 done："+why)
+				log.Printf("⚠️ scheduler: task %s 验收未过（%s）⇒ 改 waiting_retry", task.ID, why)
+				st = "waiting_retry"
+			}
+		}
 		// ★ J4（2026-11-20）：判官闸 —— 灰度 ZERG_JUDGE=on 且账本已装配时，
 		// 本任务没有 pass 判决就不收 done。默认 off ⇒ 存量行为逐字不变。
 		if os.Getenv("ZERG_JUDGE") == "on" && s.JudgeLedger != nil {

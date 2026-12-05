@@ -17,6 +17,7 @@ type EngineLive struct {
 	EggID    string `json:"egg_id"`           // 注册表卵名
 	State    string `json:"state"`            // ready/loading/crashed/idle_armed/draining/sleeping
 	PID      int    `json:"pid,omitempty"`    // 引擎进程 pid；0 ⇒ 缺席
+	Port     int    `json:"port,omitempty"`   // 引擎监听端口（与子端同格，来源 sp.port）；0 ⇒ 缺席
 	Inflight int    `json:"inflight"`         // 在飞引用计数（>0 = 此刻在算）
 	FailN    int    `json:"fail_n,omitempty"` // 连续失败计数（非窗口计数）
 	// ── 最近一次看门狗观测（子端侧 nil = 还没被看过 ⇒ 四格缺席）──

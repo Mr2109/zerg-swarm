@@ -69,6 +69,44 @@ func DeliveryVerdictOf(exitKind string, wroteEver bool, writeOK, unsupportedClai
 	return v
 }
 
+// DeliveryVerdictOfViews —— 四视角合判（GAP-20261203-01 · 2026-12-04 加第四路）。
+//
+// 与三路版的差别只有一处：写面读数分两格 —— `toolWritesOK`（工具写成功次数，语义不变）
+// 与 `repoWritesOK`（其中**落到仓内**的次数）。`requireRepoDelivery` 由**调用方声明**
+// （题面/任务要求落件到仓）⇒ 仓内落件为 0 就判红，✗ 不许拿「写到别处的成功」顶数。
+// 调用方没声明（只读型 / 交付物就是正文）⇒ 第四路不参与判决 ⇒ 行为与三路版逐字一致（零回归）。
+func DeliveryVerdictOfViews(exitKind string, toolWritesOK, repoWritesOK, unsupportedClaims int, requireRepoDelivery bool) DeliveryVerdict {
+	v := DeliveryVerdict{HitViews: []string{"kernel"}}
+	var b strings.Builder
+	b.WriteString("kernel=" + orDash(exitKind))
+	b.WriteString(" · tool写=" + itoa(toolWritesOK))
+	b.WriteString(" · repo落件=" + itoa(repoWritesOK))
+	b.WriteString(" · claims=无据" + itoa(unsupportedClaims) + "条")
+	v.Detail = b.String()
+
+	interrupted := exitKind != "" && exitKind != "natural"
+	switch {
+	case interrupted:
+		v.Verdict, v.Reason = "undelivered", "interrupted"
+		v.HitViews = append(v.HitViews, "kernel.exit")
+	case requireRepoDelivery && repoWritesOK == 0:
+		v.Verdict, v.Reason = "undelivered", "no_repo_delivery"
+		v.HitViews = append(v.HitViews, "behavior", "repo")
+	case toolWritesOK == 0 && unsupportedClaims > 0:
+		v.Verdict, v.Reason = "undelivered", "no_write_no_evidence"
+		v.HitViews = append(v.HitViews, "behavior", "claims")
+	case toolWritesOK == 0:
+		v.Verdict, v.Reason = "partial", "no_write"
+		v.HitViews = append(v.HitViews, "behavior")
+	case unsupportedClaims > 0:
+		v.Verdict, v.Reason = "partial", "unsupported_claims"
+		v.HitViews = append(v.HitViews, "claims")
+	default:
+		v.Verdict, v.Reason = "delivered", "ok"
+	}
+	return v
+}
+
 // VerdictLine —— 一行式判词（给回执与日志用）。
 func (v DeliveryVerdict) Line() string {
 	return "交付判=" + v.Verdict + "(" + v.Reason + ") · " + v.Detail + " · 依据视角=" + strings.Join(v.HitViews, "+")

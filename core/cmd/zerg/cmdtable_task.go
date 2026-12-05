@@ -40,7 +40,7 @@ func cmdtable_task() []*command {
 			usage:    "zerg task show <任务 id> [--follow] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"任务 id"},
-			fields:   []string{"id", "status", "model", "machine", "priority", "created_at", "description", "submitter", "submitter_ref", "slice_id", "acceptance", "done_evidence"},
+			fields:   []string{"id", "status", "model", "machine", "priority", "created_at", "updated_at", "description", "submitter", "submitter_ref", "slice_id", "acceptance", "done_evidence"},
 			endpoint: "GET /api/tasks",
 			run:      cmdTaskShow,
 		},

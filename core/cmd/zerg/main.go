@@ -626,7 +626,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// ★ 2026-10-17（本枚）：`chat ask` / `chat send` 机器面 —— 两枚取值（`--prompt-file` / `--as`）
 		//   与一枚布尔（`--stream`）同样「全族共用」⇒ 不在此收口，别族真给它们会从「未知旗标 2」
 		//   退化成**静默吞**（硬约束⑤）。归 `chat send` 与 `chat ask` 两条（usage 已列它们）。
-		"--prompt-file", "--as", "--stream", "--no-tools", "--progress", "--read-only"} {
+		"--prompt-file", "--as", "--stream", "--no-tools", "--progress", "--read-only",
+		// ★ 2026-12-05（GAP-20261203-01 第四路声明触发）：布尔档，归 `chat ask`（usage 已列）。
+		"--require-repo-delivery"} {
 		if inv.hasFlag(f) && !usageDeclaresFlag(cmd, f) {
 			inv.unknown = append(inv.unknown, f)
 		}
@@ -2076,6 +2078,10 @@ func parseInvocation(args []string) (*invocation, error) {
 		// ★ GAP-20261109-13：`chat send` / `chat ask --read-only` —— 布尔档（只读会话：执行侧只放读取面）。
 		//   ✗ 不进 `valueFlagName`（那是取值旗标名表 · 门73 判据丙）；单列一条 case（门73 取数面按 case 逐条读）。
 		case a == "--read-only":
+			inv.kvSet(a, "true")
+		// ★ GAP-20261203-01（第四路声明触发）：`chat ask --require-repo-delivery` —— 布尔档（本轮要求在仓内落件）。
+		//   ✗ 不进 `valueFlagName`（那是取值旗标名表 · 门73 判据丙）；单列一条 case（门73 取数面按 case 逐条读）。
+		case a == "--require-repo-delivery":
 			inv.kvSet(a, "true")
 		// ★ 批 B1（2026-10-20 · `zerg trace` 归入命令面）：三枚**布尔**旗标 ——
 		//   `--live`（实时尾随）/ `--tokens`（token 分析视图）/ `--errors`（错误清单视图）。

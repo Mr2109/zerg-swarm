@@ -178,6 +178,11 @@ type Receipt struct {
 	// 这条堵的是「表面 done、内里空心」—— 今天 T4 那类任务/探针6 的同一个病。
 	Delivered   bool   `json:"delivered"`
 	DeliverFail string `json:"deliver_fail,omitempty"`
+	// DeliverEvidence —— 交付的**独立证据**（落件路径 / unified diff 指纹）。
+	// ★ 2026-12-05（Mr2109 拍板）：自报 `Delivered=true` 不许顶数 —— 收口口径「回执在 ≠ 活干完」
+	// 之前只要求「没交付必须给原因」，自报交付一路无证据要求 ⇒ 2026-12-03 两路（45+ 次工具全只读、
+	// 仓内零落件）照样 delivered(ok)。⇒ 自报必须对得上证据字段（由收口从第四路 `RepoWrites` 填）。
+	DeliverEvidence string `json:"deliver_evidence,omitempty"`
 	// ⑪ 出口（exit_code ＋ signal 可辨 SIGTERM / SIGKILL）
 	ExitCode int    `json:"exit_code"`
 	Signal   string `json:"signal"`
@@ -333,6 +338,11 @@ func (r Receipt) Validate() []string {
 	// ⑩ 交付判据（P0-1）：宣称 ok 就必须真交付；没交付必须给原因。
 	if r.State == "ok" && !r.Delivered && strings.TrimSpace(r.DeliverFail) == "" {
 		add("deliver_fail")
+	}
+	// ★ 2026-12-05（Mr2109 拍板）：自报交付必须有独立证据 ⇒ `deliver_evidence` 缺 = 不合规。
+	// 只读/无落件的自报（2026-12-03 两路的形态）在这里被拦：回执在 ≠ 活干完。
+	if r.State == "ok" && r.Delivered && strings.TrimSpace(r.DeliverEvidence) == "" {
+		add("deliver_evidence")
 	}
 	// ⑪ 出口可辨：信号必须是**能归档的形态**（信号名 `SIG*` 或信号号）——
 	// ✗ 不许把一段自由文本塞进 signal（那样"是不是 SIGKILL"就判不出来了）。

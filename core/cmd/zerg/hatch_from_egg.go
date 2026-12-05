@@ -186,6 +186,10 @@ type hfeOptions struct {
 	Store     *eggstore.Store
 	Stdout    io.Writer
 	Workers   int
+	// Precheck —— 水线预检的**本地注入位**（2026-12-05 拍板 · 正态不吃宿主盘）。
+	// 空 ⇒ 走包级唯一入口 `hfePrecheck`（真运行时照旧真读真盘）；正态自检必须在这里注入，
+	// ✗ 不许靠全局换入（全局被负控/隔离档/并发换回真读 ⇒ 正态被宿主盘打成拒孵，门禁红且非确定）。
+	Precheck func(*eggstore.Store, string, string) (eggstore.Precheck, error)
 }
 
 // ─────────────────────────── 注入点（照本包既有体例：包级 var ＋ 默认真实现）────────────
@@ -202,6 +206,18 @@ var (
 		return st.PrecheckHatch(imagePath, nodePath)
 	}
 )
+
+// hfeHealthySamples —— 正态确定性样本（缺口账 2026-12-04：自测正态不该吃宿主盘 —— 宿主盘到
+// 高水线/硬线 ⇒ 正态被盘判拒、门禁红，实测 rc=1「imagefs 已用 90.66% ≥ 高水线 85%」）。
+// ★ 判据入口仍是 `EvalWaterline`（唯一判据入口 · 真运行时照旧真读真盘，✗ 不改判据层语义）；
+//
+//	只是**测试正态**喂合成健康数字（space.go 既定面：「Sample 纯数值样本 ⇒ 确定性复算，不依赖真盘」）。
+//	负控②（哑化②水线判据）照旧证「水线拒在②门手里」⇒ 与正态注入不冲突。
+func hfeHealthySamples(*eggstore.Store, string, string) (eggstore.Precheck, error) {
+	return eggstore.EvalWaterline(eggstore.DefaultWaterline,
+		eggstore.Sample{Label: "imagefs", Bsize: 4096, Blocks: 1000, Bavail: 900, Files: 1000, Ffree: 900},
+		eggstore.Sample{Label: "nodefs", Bsize: 4096, Blocks: 1000, Bavail: 900, Files: 1000, Ffree: 900}, nil), nil
+}
 
 // hatchFromEgg —— 「从单文件孵」的唯一入口：给定一枚 `.egg` ⇒ ① 校验 → ② 门 → ③ 展开 → ④ 交接。
 //
@@ -271,7 +287,11 @@ func hatchFromEgg(opts hfeOptions) (hfeHandoff, error) {
 	if err := eggstore.CheckHatchable(opts.EggName, e.State); err != nil {
 		return h, &hfeRefusal{Stage: hfeStageState, Reason: err.Error()}
 	}
-	pre, perr := hfePrecheck(st, opts.ImagePath, opts.NodePath)
+	pc := hfePrecheck // 唯一判据入口（真运行时照旧真读真盘）
+	if opts.Precheck != nil {
+		pc = opts.Precheck // 正态自检的本地注入（不吃宿主盘 · 不吃被换入的全局）
+	}
+	pre, perr := pc(st, opts.ImagePath, opts.NodePath)
 	if perr != nil {
 		return h, &hfeRefusal{Stage: hfeStageWaterline, Reason: perr.Error()}
 	}
@@ -466,7 +486,8 @@ func hfeSelfTestIn(dir string, out, errOut io.Writer) int {
 		{Name: "态①·正常卵 ⇒ 一路走到「交给孵化器」（✗ 不真拉起推理）", Run: func() error {
 			dst := filepath.Join(dir, "exp", "good.egg")
 			h, err := hatchFromEgg(hfeOptions{EggPath: goodEgg, EggName: "good", RefID: "r1",
-				Dst: dst, ImagePath: dir, NodePath: dir, Store: st, Stdout: io.Discard, Workers: 2})
+				Dst: dst, ImagePath: dir, NodePath: dir, Store: st, Stdout: io.Discard, Workers: 2,
+				Precheck: hfeHealthySamples}) // ★ 本地注入（不吃宿主盘 · 不吃被别处换入的全局）
 			if err != nil {
 				return fmt.Errorf("正常卵本该走到交接，却被拒：%v", err)
 			}
@@ -541,6 +562,9 @@ func hfeSelfTestIn(dir string, out, errOut io.Writer) int {
 				return zegvVerifyResult{}, nil // 哑化：恒报「无问题」
 			}
 			defer func() { hfeVerify = saved }()
+			savedP := hfePrecheck
+			hfePrecheck = hfeHealthySamples // ★ 正路不吃宿主盘（见上方 helper）
+			defer func() { hfePrecheck = savedP }()
 			dst := filepath.Join(dir, "exp", "bad-nc.egg")
 			h, err := hatchFromEgg(hfeOptions{EggPath: badEgg, EggName: "bad", RefID: "r5",
 				Dst: dst, ImagePath: dir, NodePath: dir, Store: st, Stdout: io.Discard, Workers: 2})

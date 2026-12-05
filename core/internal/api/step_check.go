@@ -277,3 +277,71 @@ func stepKeyBegin(root, key string, now time.Time) (take bool, state string, err
 func stepKeyFinish(root, key string) error {
 	return stepKeyWrite(root, key, StepKeyDone)
 }
+
+// acceptGate —— 逐条真跑任务声明的验收判据（acceptance）。
+//
+// 判据可以是两类：
+//   - shell 命令（白名单：zerg/go/git/stat/test/cd 开头）⇒ 直接跑（复用 runStepCheck 白名单+超时+budget）
+//   - 自然语言『<路径> 存在 / 不存在』⇒ 归一为 test 命令后跑（normalizeAcceptance）
+//
+// 全部通过 ⇒ (true,「N 条全绿」)；任一条不过 / 不可机检 / 全空 ⇒ (false, 第一条失败原因)。
+// 无 acceptance ⇒ (true,「无验收判据」)（存量行为：不拦）。
+//
+// ★ 落点 GAP-20261201-02：任务件声明的 acceptance 过去只在 ZERG_JUDGE 灰度时跑，
+//
+//	默认 off ⇒ 验收判据从不执行 ⇒ 假完成照样 done。现在**无条件**执行。
+func acceptGate(task *Task) (bool, string) {
+	if task == nil || task.Acceptance == nil || len(*task.Acceptance) == 0 {
+		return true, "无验收判据"
+	}
+	checked := 0
+	for _, raw := range *task.Acceptance {
+		ck := strings.TrimSpace(raw)
+		if ck == "" {
+			continue
+		}
+		cmd, why := normalizeAcceptance(ck)
+		if why != "" {
+			return false, fmt.Sprintf("判据不可机检（%s）：%s", why, truncateRunes(ck, 50))
+		}
+		rc, out, err := runStepCheck(cmd, 60*time.Second)
+		checked++
+		if err != nil || rc != 0 {
+			return false, fmt.Sprintf("判据未过 rc=%d（%s）%s", rc, truncateRunes(cmd, 60), truncateRunes(strings.TrimSpace(out), 80))
+		}
+	}
+	if checked == 0 {
+		return false, "验收判据全为空"
+	}
+	return true, fmt.Sprintf("%d 条全绿", checked)
+}
+
+// normalizeAcceptance —— 把『<路径> 存在 / 不存在』归一为 test 命令（白名单可跑）。
+// 其余非白名单文本一律返回（「，为何不可机检）⇒ acceptGate 据此判未过。
+//
+// 为什么做这一步：验收判据常写自然语言（『/tmp/f2slow.txt 存在』），而 runStepCheck 是
+// deny-by-default 白名单（只收命令）。不归一就一律「不可机检」拒收，等于变相把 acceptance 作废。
+func normalizeAcceptance(ck string) (string, string) {
+	t := strings.TrimSpace(ck)
+	// 白命令可直接跑（不进 shell 拼接注入，原样透传）。
+	for _, p := range stepCheckAllow {
+		if strings.HasPrefix(t, p) {
+			return t, ""
+		}
+	}
+	// 『…存在 / 不存在』⇒ test -e / test ! -e。先匹配更长的『不存在』，否则『不存在』会被『存在』抢先命中。
+	for _, suf := range []string{"不存在", "存在"} {
+		if strings.HasSuffix(t, suf) {
+			path := strings.TrimSuffix(t, suf)
+			path = strings.TrimSpace(path)
+			if path == "" {
+				return "", "路径空"
+			}
+			if suf == "存在" {
+				return "test -e " + path, ""
+			}
+			return "test ! -e " + path, ""
+		}
+	}
+	return "", "非白命令且非『…存在』句式"
+}

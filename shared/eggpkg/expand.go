@@ -56,8 +56,18 @@ import (
 const (
 	// eggMagicV2 —— 头槽里的 magic（与 v1 的 `Magic` 同一个四字节串，布局主号区分两代）。
 	eggMagicV2 = "ZEGG"
-	// eggLayoutV2 —— v2 布局主号（v1 = 1：32 字节前缀 ＋ 变长索引；本件**只认** v2）。
+	// eggLayoutV2 —— v2 布局主号（v1 = 1：32 字节前缀 ＋ 变长索引；本件认 v2 与 v3）。
 	eggLayoutV2 = 2
+	// eggLayoutV3 —— v3 布局主号（EROFS 镜像蛋：v2 双槽头 + 尾段表 + 镜像段）。
+	// ★ 与写端 `zegV3LayoutVer` 对齐；CRC 挪到槽末并覆盖整槽（判据升级）。
+	eggLayoutV3 = 3
+	// eggV3OffImageOff / eggV3OffImageLen —— v3 槽里的镜像段偏移/长度（与写端 zegV3OffImageOff/Len 对齐）。
+	eggV3OffImageOff = 96
+	eggV3OffImageLen = 104
+	// eggV3OffCRC / eggV3CRCSpan —— v3 的 CRC 在槽末（4092），覆盖 0..4092（含填充区）。
+	// ★ 2026-11-22（T08 实测暴露的完整性洞）：只覆盖前 112 字节时槽内填充区可被篡改而 verify 仍绿。
+	eggV3OffCRC  = eggSlotBytes - 4 // 4092
+	eggV3CRCSpan = eggSlotBytes - 4 // 覆盖 0..4092
 	// eggHeaderBytes / eggSlotBytes —— 固定头 8 KiB ＝ 双槽 × 4 KiB。
 	eggHeaderBytes = 8 << 10
 	eggSlotBytes   = 4 << 10
@@ -174,10 +184,23 @@ func eggDecodeSlot(b []byte, slot int) (eggSlot, bool) {
 	if len(b) < eggSlotBytes || string(b[eggOffMagic:eggOffMagic+4]) != eggMagicV2 {
 		return s, false
 	}
-	if binary.LittleEndian.Uint32(b[eggOffLayout:]) != uint32(eggLayoutV2) {
-		return s, false
-	}
-	if eggCRC32C(b[:eggCRCSpan]) != binary.LittleEndian.Uint32(b[eggOffCRC:]) {
+	switch binary.LittleEndian.Uint32(b[eggOffLayout:]) {
+	case uint32(eggLayoutV2):
+		if eggCRC32C(b[:eggCRCSpan]) != binary.LittleEndian.Uint32(b[eggOffCRC:]) {
+			return s, false
+		}
+	case uint32(eggLayoutV3):
+		// layout=3：CRC 在槽末、覆盖整槽（与写端 zegV3SlotEncode 对齐）。
+		// ★ 兼容：早期 layout=3 蛋把 CRC 放在 112、只覆盖前 112 字节 —— 两种位置都认，
+		// 否则老蛋直接读不出（实测 v2_header_no_valid_slot）。
+		okNew := eggCRC32C(b[:eggV3CRCSpan]) == binary.LittleEndian.Uint32(b[eggV3OffCRC:])
+		okOld := eggCRC32C(b[:112]) == binary.LittleEndian.Uint32(b[112:])
+		if !okNew && !okOld {
+			return s, false
+		}
+		s.ImageOff = int64(binary.LittleEndian.Uint64(b[eggV3OffImageOff:]))
+		s.ImageLen = int64(binary.LittleEndian.Uint64(b[eggV3OffImageLen:]))
+	default:
 		return s, false
 	}
 	s.Gen = int64(binary.LittleEndian.Uint64(b[eggOffGen:]))

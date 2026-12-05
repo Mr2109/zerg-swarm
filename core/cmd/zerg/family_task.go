@@ -281,8 +281,15 @@ func taskSubmitBody(inv *invocation) (string, error) {
 	if inv.acceptanceDeclared {
 		body["acceptance"] = inv.acceptance // 显式空数组也发（与「没写」是两件事）
 	}
+	// ★ GAP-20261201-02（2026-12-01 修）：字段名曾发 "session_id"，而服务端
+	//   SubmitTaskHandler 只认 `parent_session_id`（handlers.go:189）⇒ `--session`
+	//   被静默丢弃（实测：任务落盘后 parent_session_id 恒空 ⇒ UI「本会话步进度」
+	//   找不到任务）。改发服务端认的那个键。
+	//
+	//   口径：这格是**父**会话（任务由哪个会话派来），不是任务自己的执行会话
+	//   —— Task 结构里两者并存（SessionID = 执行会话 · ParentSessionID = 父会话）。
 	if inv.session != "" {
-		body["session_id"] = inv.session
+		body["parent_session_id"] = inv.session
 	}
 	if inv.stepsDeclared {
 		// 复合任务步清单：CLI 收 `--step "do: 做甲"` 这种 `kind: 文本` 串，转成服务端要的对象数组

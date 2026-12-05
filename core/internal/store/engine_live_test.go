@@ -14,7 +14,7 @@ func TestHeartbeat_DecodeAndCarryEngines(t *testing.T) {
 	payload := []byte(`{
 		"machine":"node-a","backend_state":"ready","model":"example-35b","active_requests":2,"healthy":true,
 		"engines":[
-			{"egg_id":"example-35b","state":"ready","pid":4242,"inflight":2,"fail_n":1,
+			{"egg_id":"example-35b","state":"ready","pid":4242,"port":9400,"inflight":2,"fail_n":1,
 			 "verdict":"extended","reason":"窗口无输出但工时在涨","last_output_ago_s":12.5,"cpu_usage_usec_delta":900000},
 			{"egg_id":"gemma-4-12B","state":"ready","pid":4243,"inflight":0,"verdict":"ok"}
 		],
@@ -28,6 +28,7 @@ func TestHeartbeat_DecodeAndCarryEngines(t *testing.T) {
 		t.Fatalf("engines 应解出 2 项，实得 %d", len(req.Engines))
 	}
 	if req.Engines[0].EggID != "example-35b" || req.Engines[0].Inflight != 2 ||
+		req.Engines[0].Port != 9400 ||
 		req.Engines[0].Verdict != "extended" || req.Engines[0].LastOutputAgoS != 12.5 ||
 		req.Engines[0].CPUUsecDelta != 900000 || req.Engines[0].FailN != 1 {
 		t.Fatalf("engines[0] 字段未如实解出: %+v", req.Engines[0])
@@ -49,6 +50,9 @@ func TestHeartbeat_DecodeAndCarryEngines(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"verdict":"extended"`) {
 		t.Fatalf("序列化后的快照缺 engines 判词: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"port":9400`) {
+		t.Fatalf("序列化后的快照缺 engines[].port（主控 EngineLive 未同步 Port 字段）: %s", raw)
 	}
 }
 
