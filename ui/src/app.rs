@@ -1552,7 +1552,82 @@ impl ZergApp {
         match eff.as_str() {
             "chat" => {
                 // v2.5.7 对话模块（Mr2109——完全借鉴 Hermes——第一板块）
-                self.chat_view.render(ui);
+                // ★ F1（2026-12-01）：状态条的「需你」= 任务队列里**等人工介入**的条数。
+                //   口径（后端已有状态闭集，本处只统计不新造）：
+                //     paused / blocked / waiting_review / waiting_retry
+                //   ⇒ 前三类是「卡住等人」（暂停/阻塞/待审），waiting_retry 是「环境故障等人/等恢复」。
+                //
+                // ★ 24 小时窗口（Mr2109 2026-12-01 定）：只算 created_at 在 24h 内的。
+                //   理由：停了一整天还没人管 ⇒ 本质已凉（被顶掉/提任务的人自己忘了），
+                //         混进来只是噪音 —— 状态条要说「现在该看什么」，不是「历史欠账」。
+                //   历史条数**不丢**：另给 stale_paused 走悬停提示（信息在，只是不吵）。
+                //
+                //   为何按 created_at 而非「变 paused 的时间」：后端 TaskInfo 只有
+                //   created_at / completed_at，**没有 updated_at**（实测 task show 全字段确认）。
+                //   按 created_at 的属性：老任务今天才暂停 ⇒ 会被漏掉。当前 34 条 paused 全是
+                //   8-12 天前创建 ⇒ 此近似与真实意图一致；等后端补 updated_at 再换（已记缺口）。
+                let (needs_you, needs_you_stale) = {
+                    let g = lock_recover(&self.tasks);
+                    match g.as_ref() {
+                        None => (0usize, 0usize), // 读不到队列 ⇒ 留白，不编
+                        Some(v) => {
+                            let now = chrono::Utc::now();
+                            let mut fresh = 0usize;
+                            let mut stale = 0usize;
+                            for t in v.iter() {
+                                let waiting = matches!(
+                                    t.status.as_deref(),
+                                    Some("paused")
+                                        | Some("blocked")
+                                        | Some("waiting_review")
+                                        | Some("waiting_retry")
+                                );
+                                if !waiting {
+                                    continue;
+                                }
+                                let is_fresh = t
+                                    .created_at
+                                    .as_deref()
+                                    .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                                    .map(|d| (now - d.with_timezone(&chrono::Utc)).num_hours() < 24)
+                                    .unwrap_or(false);
+                                if is_fresh {
+                                    fresh += 1;
+                                } else {
+                                    stale += 1;
+                                }
+                            }
+                            (fresh, stale)
+                        }
+                    }
+                };
+                // ★ F2（2026-12-01）：本会话当前任务的步进度。
+                //   口径（调研定稿 2026-12-01）：
+                //     分母 = 任务的 steps.len()  —— 后端 TaskStep.Done 由人/代码写，模型改不了；
+                //            defaultStepsFor 兜底三步 do/check/done，提交时定、跑起来不改。
+                //     分子 = steps 里 done=true 的条数。
+                //   只在**本会话派生且正在跑**的任务上取（status=running），
+                //   取不到 ⇒ (0,0) ⇒ UI 不画这一格（宁可不画，不编分母）。
+                //   为何只认 running：queued 的任务还没动，显示 0/3 只会让人以为卡住了。
+                let (step_done, step_total) = {
+                    let g = lock_recover(&self.tasks);
+                    let sid = self.chat_view.active_session.clone();
+                    match (g.as_ref(), sid.as_deref()) {
+                        (Some(v), Some(sid)) if !sid.is_empty() => v
+                            .iter()
+                            .rev()
+                            .find(|t| {
+                                t.parent_session_id.as_deref() == Some(sid)
+                                    && t.status.as_deref() == Some("running")
+                            })
+                            .and_then(|t| t.steps.as_ref())
+                            .map(|st| (st.iter().filter(|x| x.done).count(), st.len()))
+                            .unwrap_or((0, 0)),
+                        _ => (0, 0),
+                    }
+                };
+                self.chat_view
+                    .render(ui, needs_you, needs_you_stale, step_done, step_total);
             }
             "tasks" => self.tasks_view(ui),
             "upgrade" => crate::modules::upgrade::ui(ui),

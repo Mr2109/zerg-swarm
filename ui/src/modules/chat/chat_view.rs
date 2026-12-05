@@ -342,6 +342,15 @@ pub struct ChatView {
     drawer_open: bool,
     /// S7 暂停提示：暂停后提醒「已完成部分保留，写下要改什么」，发出下一条即清
     paused_hint: bool,
+    /// F1（2026-12-01）：等人工介入的任务数（app 层按任务队列算好传进来）。
+    /// 口径：status ∈ {paused, blocked, waiting_review, waiting_retry} ∩ created_at 24h 内。
+    needs_you: usize,
+    /// 24 小时窗口外的历史暂停条数 —— 不进状态条主数字，只走悬停提示（信息不丢、不吵人）。
+    needs_you_stale: usize,
+    /// F2（2026-12-01）：本会话当前任务的步进度（分母来自后端 steps，提交时冻结）。
+    /// step_total == 0 ⇒ 没有可信分母 ⇒ UI 不画这一格（调研铁律③：没分母不许渲染 X/Y）。
+    step_done: usize,
+    step_total: usize,
     /// 合流人签：本会话工作树摘要（只读；点开抽屉时拉一次）
     wt_pending: Option<api::SharedResult<Value>>,
     wt_summary: Option<Value>,
@@ -495,6 +504,10 @@ impl ChatView {
             hb_seen_at: 0.0,
             drawer_open: false,
             paused_hint: false,
+            needs_you: 0,
+            needs_you_stale: 0,
+            step_done: 0,
+            step_total: 0,
             wt_pending: None,
             wt_summary: None,
             wt_failed: false,
@@ -1422,7 +1435,23 @@ impl ChatView {
     }
 
     /// 渲染对话视图（主区）
-    pub fn render(&mut self, ui: &mut egui::Ui) {
+    /// ★ F1（2026-12-01）：`needs_you` 由 app 层按任务队列算好传进来 ——
+    ///   本模块只画，不猜（「宁可留白，不许编」的落地形态）。
+    ///   口径：后端状态 ∈ {paused, blocked, waiting_review, waiting_retry} 的任务数。
+    pub fn render(
+        &mut self,
+        ui: &mut egui::Ui,
+        needs_you: usize,
+        needs_you_stale: usize,
+        step_done: usize,
+        step_total: usize,
+    ) {
+        // ★ F1/F2（2026-12-01）：存进字段 —— 状态条那段的绘制在**另一个函数**里
+        //   （不共用 render 的形参域），走字段比串形参稳。
+        self.needs_you = needs_you;
+        self.needs_you_stale = needs_you_stale;
+        self.step_done = step_done;
+        self.step_total = step_total;
         self.poll();
         // ★ 2026-11-23（用户实测反馈）：会话列表只在打开时拉一次 ⇒ 后开的对话（含 CLI 起的两路）
         //   在列表里看不见。改为每 3 秒自动刷新一次；request_repaint_after 保证空闲时也会走到这里。
@@ -2220,10 +2249,11 @@ impl ChatView {
             return;
         }
         // ── 顶部状态条（S4）── 作用域 = **本会话**（不含其他子对话：界面不假装知道它们的死活）
-        // 只填能算准的两态：
+        // 三态来源（每条都在盘上可查）：
         //   在跑 = 有工具正在执行（stream_tool 有值）
         //   卡住 = 心跳 8 秒没推进（tool_ping 每 2s 推进 stream_tool_elapsed）
-        // 「需你 / 完成」在 F1（中枢侧信号）就绪前恒 0 且不显示 —— 宁可留白，不许编。
+        //   需你 = app 层按任务队列算好传进来（F1 · 2026-12-01 接线）
+        // 「完成」仍恒 0：本会话的「算完成」缺一个权威口径 ⇒ 宁可留白，不许编。
         {
             let now = ui.input(|i| i.time);
             let running = self.stream_tool.is_some();
@@ -2233,12 +2263,14 @@ impl ChatView {
             }
             let stuck = super::status_bar::is_stuck(running, Some(self.hb_seen_at), now);
             let summary = super::status_bar::StatusSummary {
-                needs_you: 0,
+                needs_you: self.needs_you,
+                step_done: self.step_done,
+                step_total: self.step_total,
                 running: u8::from(running && !stuck) as usize,
                 stuck: u8::from(stuck) as usize,
                 done: 0,
             };
-            super::status_bar::draw(ui, &summary);
+            super::status_bar::draw(ui, &summary, self.needs_you_stale);
             ui.separator();
         }
         if self.messages_loading && self.messages.is_empty() {

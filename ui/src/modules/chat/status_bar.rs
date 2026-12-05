@@ -15,17 +15,29 @@ pub struct StatusSummary {
     pub running: usize,   // 在跑
     pub stuck: usize,     // 卡住（系统出问题，与会上面那个严格区分）
     pub done: usize,      // 完成
+    /// F2（2026-12-01）：本会话当前任务的步进度。
+    /// ★ 分子 step_done / 分母 step_total —— 分母来自后端 steps（提交时冻结，模型改不了）。
+    /// ★ step_total == 0 ⇒ 没有可信分母 ⇒ 不画这一格（调研铁律：没分母不许渲染 X/Y）。
+    pub step_done: usize,
+    pub step_total: usize,
 }
 
 impl StatusSummary {
     /// 四态总数（供参考）。
+    /// ★ 步进度不计入计数：它是**同一路任务的内部进度**，不是第五种态
+    ///   （计进来会让「在跑 1」和「步 1/3」叠成 2，语义就混了）。
     pub fn total(&self) -> usize {
         self.needs_you + self.running + self.stuck + self.done
     }
 
-    /// 四态全为零 = 无人待命、无任务在跑/卡住/完成。
+    /// 有没有任何东西可画（含步进度）—— all_quiet 的判据用它。
+    pub fn is_empty(&self) -> bool {
+        self.total() == 0 && self.step_total == 0
+    }
+
+    /// 什么都没有可画 = 无人待命、无任务在跑/卡住/完成、也没有步进度。
     pub fn all_quiet(&self) -> bool {
-        self.total() == 0
+        self.is_empty()
     }
 }
 
@@ -40,6 +52,13 @@ pub fn summary_text(s: &StatusSummary) -> Vec<(String, bool)> {
         (format!("需你 {}", s.needs_you), true, s.needs_you),
         (format!("卡住 {}", s.stuck), true, s.stuck),
         (format!("在跑 {}", s.running), false, s.running),
+        // F2：步进度 —— 只有分母可信（>0）才画。
+        // ★ 文案必须带标签「步」：不能和上面的计数共用语义（调研铁律③）。
+        (
+            format!("步 {}/{}", s.step_done, s.step_total),
+            false,
+            u8::from(s.step_total > 0) as usize,
+        ),
         (format!("完成 {}", s.done), false, s.done),
     ]
     .into_iter()
@@ -49,14 +68,22 @@ pub fn summary_text(s: &StatusSummary) -> Vec<(String, bool)> {
 }
 
 /// 渲染：一行、不换行、不撑高（高度 ≤ 一行文本）。
-pub fn draw(ui: &mut egui::Ui, s: &StatusSummary) {
+/// `stale` = 24 小时窗口外的历史暂停条数（Mr2109 2026-12-01 定：不进主数字，只走悬停）。
+pub fn draw(ui: &mut egui::Ui, s: &StatusSummary, stale: usize) {
     // 全零时显示「一切正常」（弱化），不许什么都不画。
     if s.all_quiet() {
+        let hover = if stale > 0 {
+            format!(
+                "24 小时内无需你 / 卡住 / 在跑 的任务\n另有 {stale} 条 24 小时前的历史暂停（已不计入）"
+            )
+        } else {
+            "暂无需你 / 卡住 / 在跑 / 完成 的任务".to_string()
+        };
         let _ = ui
             .add(egui::Label::new(
                 egui::RichText::new("一切正常").color(NEUTRAL).small(),
             ))
-            .on_hover_text("暂无需你 / 卡住 / 在跑 / 完成 的任务");
+            .on_hover_text(hover);
         return;
     }
 
@@ -73,6 +100,12 @@ pub fn draw(ui: &mut egui::Ui, s: &StatusSummary) {
             let color = if *highlight { WARN } else { NEUTRAL };
             let rt = egui::RichText::new(text.clone()).color(color).small();
             let _ = ui.add(egui::Label::new(rt).sense(egui::Sense::hover()));
+        }
+        if stale > 0 {
+            // 悬停补一句历史欠账 —— 主数字只说「现在」，历史不丢。
+            let _ = ui
+                .add(egui::Label::new(egui::RichText::new("").small()).sense(egui::Sense::hover()))
+                .on_hover_text(format!("另有 {stale} 条 24 小时前的历史暂停（已不计入）"));
         }
     });
     ui.style_mut().wrap_mode = prev_wrap;

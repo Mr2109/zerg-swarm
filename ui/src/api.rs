@@ -260,6 +260,25 @@ pub async fn ai_prompt_blocking(model: &str, prompt: &str) -> Result<String, Str
 /// 共享异步结果（tokio spawn + Mutex——每帧轮询）
 pub type SharedResult<T> = Arc<Mutex<Option<Result<T, String>>>>;
 
+/// F2（2026-12-01）：任务步的镜像 —— 后端 `TaskStep`（master_scheduler.go:261）的子集。
+/// 只取画进度要用的四格；其余（check/evidence/partial…）UI 不读就不镜像，
+/// 免得「声明了却没人用」变成下一个死字段。
+#[derive(Deserialize, Debug, Clone, Default)]
+pub struct TaskStepInfo {
+    /// 步号（1 起）
+    #[serde(default)]
+    pub n: i64,
+    /// 步类型前缀 do/check/done
+    #[serde(default)]
+    pub kind: String,
+    /// 是否已完成
+    #[serde(default)]
+    pub done: bool,
+    /// 本步是否降级（partial）—— 降级步在进度里要能看出来，不然「3/3」是假的
+    #[serde(default)]
+    pub degraded: bool,
+}
+
 #[derive(Deserialize, Debug, Clone, Default)]
 pub struct TaskInfo {
     pub id: Option<String>,
@@ -279,6 +298,13 @@ pub struct TaskInfo {
     /// ⑧ 队列按片分组要用（服务端字段名 slice_id；老件可能没有 ⇒ Option）
     #[serde(rename = "slice_id", default)]
     pub slice_id: Option<String>,
+    /// F2（2026-12-01）：任务步（后端 `json:"steps"` · omitempty ⇒ 老件没有 = None）。
+    /// 分母只能来自这里 —— 后端 `TaskStep.Done` 是人/代码写的，模型改不了（调研结论②）。
+    #[serde(default)]
+    pub steps: Option<Vec<TaskStepInfo>>,
+    /// F2：派本任务的会话 id —— 状态条只显示「本会话」那一路的进度，不显示别人的。
+    #[serde(rename = "parent_session_id", default)]
+    pub parent_session_id: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
