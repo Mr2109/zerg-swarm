@@ -91,7 +91,7 @@ func TestTTL_InflightAndLoadingNotReaped(t *testing.T) {
 }
 
 // 反例：TTL 显式设成 0（关闭）→ TTL 回收是空操作（逃生门：不想让空闲卸载生效时用它）。
-// 注：默认值已由Mr2109 2026-09-13 定为 300 秒（DefaultIdleTTL），所以"关"必须显式表达。
+// 注：DefaultIdleTTL 现值 = 0（不启用），Mr2109 2026-11-29 定（覆盖 2026-09-13 的 300 秒拍板）。所以"启用"必须显式表达。
 func TestTTL_ExplicitZeroDisables(t *testing.T) {
 	now := ttlNow()
 	m := newEvictTestManager(3, map[string]*subproc{
@@ -115,7 +115,7 @@ func TestTTL_EnvParse(t *testing.T) {
 		env  string
 		want time.Duration
 	}{
-		{"", DefaultIdleTTL}, // 缺省 = 300 秒（Mr2109 2026-09-13 拍板）
+		{"", DefaultIdleTTL}, // 缺省 = DefaultIdleTTL = 0（不启用；Mr2109 2026-11-29 定，覆盖 2026-09-13）
 		{"300", 300 * time.Second},
 		{" 600 ", 600 * time.Second},
 		{"0", 0},

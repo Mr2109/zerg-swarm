@@ -150,8 +150,10 @@ type Manager struct {
 	machine     string
 	maxResident int // 驻留上限（<=0 视为默认单槽；见 EnvMaxResident / SetMaxResident）
 	// idleTTL 空闲 TTL（《设计-资源管理器》§3.3(c) 触发①）：某驻留模型空闲（无在飞请求、
-	// 非加载中、pin 未生效）持续超过它即卸载。缺省 = DefaultIdleTTL（300 秒，Mr2109 2026-09-13 拍板）；
-	// ZERG_MODEL_TTL_S 覆盖，设 0 = 关闭；<=0 一律视为未启用。
+	// 非加载中、pin 未生效）持续超过它即卸载。缺省 = DefaultIdleTTL = **0（不启用）**
+	// —— Mr2109 2026-11-29 定（本注释按代码为准回填，2026-12-05：原「300 秒」是 2026-09-13 拍板，
+	// 已被 11-29 的定覆盖；缺省 0 ⇒ 永不由空闲触发卸载，显存让位由加载新蛋时的内存驱逐负责）。
+	// ZERG_MODEL_TTL_S 覆盖（显式设秒数才启用），设 0 = 关闭；<=0 一律视为未启用。
 	idleTTL time.Duration
 	// reaperStop 后台 TTL 回收循环的停止信号（nil = 未启动）。读写都在 m.mu 下。
 	reaperStop chan struct{}
@@ -196,7 +198,7 @@ type Manager struct {
 const defaultReapInterval = 30 * time.Second
 
 // NewManager 创建后端管理器。驻留上限取自 ZERG_MAX_RESIDENT（默认单槽，Q1）；
-// 空闲 TTL 取自 ZERG_MODEL_TTL_S（缺省 300 秒，见 DefaultIdleTTL；设 0 关闭）。TTL 启用时同时启动后台回收循环。
+// 空闲 TTL 取自 ZERG_MODEL_TTL_S（缺省 = DefaultIdleTTL = 0（不启用），Mr2109 2026-11-29 定；显式设秒数才启用，设 0 关闭）。TTL 启用时同时启动后台回收循环。
 func NewManager(reg *registry.Registry, machine string) *Manager {
 	m := &Manager{
 		procs:          make(map[string]*subproc),
