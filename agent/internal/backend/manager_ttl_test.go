@@ -109,7 +109,7 @@ func TestTTL_ExplicitZeroDisables(t *testing.T) {
 	}
 }
 
-// 配置解析：缺省/空=默认 300 秒；正数=秒；0=关闭；非法（非数字/负数）=关闭（不静默接受怪值）。
+// 配置解析：缺省/空=DefaultIdleTTL（现值 0 ⇒ 不启用；2026-11-29 定）；正数=秒；0=关闭；非法（非数字/负数）=关闭（不静默接受怪值）。
 func TestTTL_EnvParse(t *testing.T) {
 	cases := []struct {
 		env  string
@@ -133,7 +133,7 @@ func TestTTL_EnvParse(t *testing.T) {
 	}
 }
 
-// 接线：缺省 = DefaultIdleTTL（300 秒，Mr2109 2026-09-13 拍板）；ZERG_MODEL_TTL_S 可覆盖；设 0 = 关闭。
+// 接线：缺省 = DefaultIdleTTL（现值 0 ⇒ 不启用；2026-11-29 定）；ZERG_MODEL_TTL_S 可覆盖；显式 0 = 关闭。
 func TestTTL_WiredThroughNewManager(t *testing.T) {
 	t.Setenv(EnvMaxResident, "")
 	t.Setenv(EnvModelTTL, "")
