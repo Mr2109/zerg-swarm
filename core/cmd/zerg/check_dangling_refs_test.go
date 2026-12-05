@@ -208,7 +208,7 @@ func TestCheckDanglingRefsGatePort(t *testing.T) {
 		}
 		// 成对：合格表 ⇒ 0 条
 		p3 := filepath.Join(d, "ok.json")
-		if err := os.WriteFile(p3, []byte(`{"entries":[{"file":"a.py","ref_prefix":"docs`+`/","class":"ledger","reason":"有意保留","date":"2026-09-22"}]}`), 0o644); err != nil {
+		if err := os.WriteFile(p3, []byte(`{"entries":[{"file":"a.py","ref_prefix":"docs/zh`+`/","class":"ledger","reason":"有意保留","date":"2026-09-22"}]}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if _, bad3 := cdrLoadRegistry(p3); len(bad3) != 0 {

@@ -30,6 +30,9 @@ func writePathOf(args map[string]any, root string) string {
 		p = strings.TrimSpace(pathFromArgv(args))
 	}
 	if p == "" {
+		p = writeSubcommandPositionalPath(args)
+	}
+	if p == "" {
 		return ""
 	}
 	if strings.HasPrefix(p, "/") {
@@ -42,7 +45,8 @@ func writePathOf(args map[string]any, root string) string {
 	if root == "" {
 		return p
 	}
-	return root + "/" + p
+	// `..` 必须被清算：仓外的位置参数不许因为字面前缀被算成仓内落件
+	return filepath.Clean(root + "/" + p)
 }
 
 // pathInsideRepo —— 落点是否在仓根之内（绝对路径逐字符前缀，不猜）。
@@ -57,6 +61,55 @@ func pathInsideRepo(p, root string) bool {
 // writeTargetsInsideRepo —— 这次写类调用的落点是否在仓内。
 func writeTargetsInsideRepo(args map[string]any, root string) bool {
 	return pathInsideRepo(writePathOf(args, root), root)
+}
+
+// writeSubcommandPositionalPath —— zerg 写面动作的目标件是**第一个位置参数**（不是命名旗标）：
+// `zerg fs write <件> ...` / `zerg dev edit --proposal … --file <件>`（后者靠 --file）。
+// 只认这两个写面动作 ⇒ 读面（code show 等）的位置参数不算落件（✗ 不猜）。
+func writeSubcommandPositionalPath(args map[string]any) string {
+	toks := zergArgvTokens(args)
+	if len(toks) < 2 || toks[0] != "zerg" {
+		return ""
+	}
+	act := toks[1]
+	if act == "fs" && len(toks) > 2 && toks[2] == "write" && len(toks) > 3 {
+		return toks[3]
+	}
+	if act == "dev" && len(toks) > 2 && toks[2] == "edit" {
+		for i := 3; i < len(toks); i++ {
+			if toks[i] == "--file" && i+1 < len(toks) {
+				return toks[i+1]
+			}
+		}
+	}
+	return ""
+}
+
+// zergArgvTokens —— 把一次 zerg 调用还原成 token 序列：command 串、argv 数组、argv 的 **JSON 串**
+// 三种形态都认（2026-12-05 活面实测：工具面把 argv 传成 JSON 字符串 ⇒ 旧的两分支落空，写类调用被当非写）。
+func zergArgvTokens(args map[string]any) []string {
+	var toks []string
+	if s, ok := args["command"].(string); ok && strings.TrimSpace(s) != "" {
+		toks = strings.Fields(s)
+	} else if s, ok := args["argv"].(string); ok {
+		for _, tk := range strings.Fields(s) {
+			tk = strings.Trim(tk, "[]\",'")
+			if tk != "" {
+				toks = append(toks, tk)
+			}
+		}
+	}
+	switch argv := args["argv"].(type) {
+	case []any:
+		for _, v := range argv {
+			if s, ok := v.(string); ok {
+				toks = append(toks, s)
+			}
+		}
+	case []string:
+		toks = append(toks, argv...)
+	}
+	return toks
 }
 
 // strField —— args 里某个字符串字段（取不到 ⇒ 空串，不猜）。

@@ -625,6 +625,12 @@ func cdrClassify(ctx *cdrCtx, fileRel, ref, lineText string) (string, string) {
 	if why, _, date, form, ok := cdrRegistryHit(ctx, fileRel, ref); ok {
 		return "已登记", fmt.Sprintf("登记表·%s：%s（%s）", form, why, date)
 	}
+	// ① 客观判据（2026-12-05 · GAP-20261128-08）：源件是测试件（`*_test.go`）或 testdata/ 内 ⇒
+	// 假路径是判据自喂的靶子（不该存在）⇒ ledger；✗ 不许按活指路要求「改指向」。
+	lowFile := strings.ToLower(fileRel)
+	if strings.HasSuffix(lowFile, "_test.go") || strings.Contains(lowFile, "/testdata/") {
+		return "ledger", "测试件/夹具树内的假路径（判据自喂靶子）"
+	}
 	if cdrStrIn(cdrFixtureRefs, ref) {
 		return "ledger", "夹具/探针里的假路径"
 	}
@@ -858,18 +864,39 @@ func cdrRefExists(ctx *cdrCtx, ref string) bool {
 		}
 		return cdrExists(cdrPyJoin(ctx.docsRoot, strings.TrimRight(ref[len(cdrXrepoPrefix):], "/")))
 	}
+	// ② 分家前缀（2026-12-05 · GAP-20261128-08）：存在性照旧判主仓根（主仓没那一层 ⇒ 仍判悬空、仍报）；
+	// 分家前缀的落点另按文仓根解析（cdrXrepoTreeOf）⇒ 建议改指文仓。✗ 不许把文仓里的目标当成主仓有件。
 	if strings.HasPrefix(ref, cdrXBarePrefix) {
 		if ctx.docsRoot == "" {
 			return false
 		}
 		return cdrExists(cdrPyJoin(ctx.docsRoot, strings.TrimRight(ref, "/")))
 	}
-	return cdrExists(cdrPyJoin(ctx.root, strings.TrimRight(ref, "/")))
+	if cdrExists(cdrPyJoin(ctx.root, strings.TrimRight(ref, "/"))) {
+		return true
+	}
+	return false
+	// ③ 发布面根（2026-12-05 · GAP-20261128-08）：存在性照旧判主仓根；发布面（publish/docs/<X>）只当**落点**（cdrXrepoTreeOf）⇒ 建议改指发布面。
+}
+
+// cdrSplitPrefixes —— 分家（2026-09-19）时搬到文仓（Zerg-内部文档）的前缀闭集：主仓 `docs/` 下不再有这些目录。
+var cdrSplitPrefixes = map[string]bool{
+	"01-设计": true, "02-调研": true, "03-评审": true, "03-计划": true,
+	"调研": true, "notes": true, "其他": true, "档案": true,
 }
 
 // cdrXrepoTreeOf —— 跨仓引用的落点：在**文仓树**（Zerg-内部文档；归档树按同名形）里找现落点。
 func cdrXrepoTreeOf(ctx *cdrCtx, rel string) []string {
 	out := []string{}
+	if strings.HasPrefix(rel, "docs/") {
+		segs := strings.Split(strings.TrimRight(rel, "/"), "/")
+		if len(segs) >= 2 && cdrSplitPrefixes[segs[1]] && ctx.docsRoot != "" && cdrExists(cdrPyJoin(ctx.docsRoot, rel[len("docs/"):])) {
+			return []string{cdrDocsTreeName + "/" + rel[len("docs/"):]} // 分家前缀 ⇒ 落点 = 文仓根
+		}
+		if ctx.root != "" && cdrExists(cdrPyJoin(cdrPyJoin(ctx.root, "publish"), "docs/"+rel[len("docs/"):])) {
+			return []string{"publish/docs/" + rel[len("docs/"):]} // 发布面 ⇒ 落点（只报告 · 不改存在性）
+		}
+	}
 	if strings.HasPrefix(rel, cdrXrepoPrefix) {
 		sub := rel[len(cdrXrepoPrefix):]
 		for _, pair := range [][2]string{{cdrDocsTreeName, ctx.docsRoot}, {cdrArchTreeName, ctx.archRoot}} {
@@ -1358,7 +1385,13 @@ func cdrLoadRegistry(path string) (*cdrOM, []string) {
 		}
 		if cdrOMGetStr(eom, cdrKeyRef, "") == "" && cdrOMGetStr(eom, cdrKeyRefPrefix, "") == "" {
 			bad = append(bad, tag+" 既没 `ref` 也没 `ref_prefix` —— **整件豁免 = 洗白**，不批"+
-				"（机读件也请写 `ref_prefix: \"docs"+"/\"`）")
+				"（只有两种合规形态：具体 ref，或比扫描面更具体的前缀，如 `docs/zh/`）")
+		}
+		pre := cdrOMGetStr(eom, cdrKeyRefPrefix, "")
+		// ★ 边界（2026-12-05 · GAP-20261128-08）：本门只扫 `docs/…` 类 ⇒ `ref_prefix: "docs/"` 对那一件
+		// 等于把该件全部引文一笔勾掉 = 换名的整件豁免。合规形态只有两种：具体 ref，或比扫描面更具体的前缀。
+		if pre == "docs"+"/" {
+			bad = append(bad, tag+" `ref_prefix` = 扫描面本身（`docs"+"/`）⇒ 与整件豁免同性质（换名洗白），不批")
 		}
 		if cdrOMGetStr(eom, cdrKeyReason, "") == "" {
 			bad = append(bad, tag+" 缺 `reason`（只给路径的登记 = 无记录的洗白）")

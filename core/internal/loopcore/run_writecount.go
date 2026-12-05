@@ -36,6 +36,15 @@ func isWriteSubcommandCall(name string, args map[string]any) bool {
 			b.WriteByte(' ')
 		}
 	}
+	if s, ok := args["argv"].(string); ok {
+		for _, tk := range strings.Fields(s) {
+			tk = strings.Trim(tk, "[]\",'")
+			if tk != "" {
+				b.WriteString(tk)
+				b.WriteByte(' ')
+			}
+		}
+	}
 	c := " " + b.String()
 	return strings.Contains(c, " fs write ") ||
 		strings.Contains(c, " dev edit ") ||

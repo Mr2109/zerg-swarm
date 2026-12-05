@@ -9,6 +9,8 @@
 //	① 从 `edit_audit.jsonl` 读该件**审计末行 `after`** = 真前态 sha（P）；
 //	② 造前态：把 P 对应的内容**回盘**（`--pre <件>=<仓外前态件>` 或 `git show HEAD:<件>` 里与 P
 //	   逐字相符的那一份）· 无审计行 ⇒ **空前态**（`mv` 出仓 —— ✗ 不删）；
+//	   ★ 2026-12-05（`GAP-20261205-08`）：无审计行时取数优先级 = `--pre`（显式交底的改前整件）→ git HEAD → 空；
+//	   只有三样都没有才算真新件（把已有内容的件记成空前态 = 回退口径判它「新建」⇒ 拒退）。
 //	③ 调**既有** `dev edit --from <仓外改后件>` 正门净零重落（✗ 不另造第二套审计写入）；
 //	④ 核 sha 逐字同（落定后件 sha == 补正前盘上 sha）并**断言审计新增一行**（该件末行 after == D）；
 //	⑤ 任一步失败即停 —— 且**恢复原盘上内容**，✗ 不留半成品坏态。
@@ -244,9 +246,28 @@ func cmdDevReclaim(inv *invocation, stdout, stderr io.Writer) int {
 		preBytesCell := ""
 		switch {
 		case !hasLine:
-			preAbsent = true
-			preSource = "（无审计行 ⇒ 空前态）"
-			preBytesCell = "0"
+			// ★ 2026-12-05（GAP-20261205-08）：无审计行时取数优先级 = `--pre`（显式交底的改前整件）
+			// → git HEAD → 空。把已有内容的件记成「空前态」会让回退口径判它「新建」⇒ 拒退（回退 = 删件），
+			// 而看管档里真前态明明在。只有三样都没有才算真新件。
+			if p, ok := preMap[fileRel]; ok {
+				b, rerr3 := os.ReadFile(p)
+				if rerr3 != nil {
+					inv.setErr("usage", "pre_unreadable", rerr3.Error())
+					fmt.Fprintf(stderr, "%s: 读不了 `--pre` 前态件 %s：%v ⇒ 拒执（退码 2 · 判不了不给结论）\n", progName, p, rerr3)
+					return exitUsage
+				}
+				if len(b) == 0 {
+					inv.setErr("usage", "pre_unresolvable", "前态件是空件")
+					fmt.Fprintf(stderr, "%s: **拒执** —— `--pre` 件 %s 是空件（空 = 不知道，不是前态）⇒ 不给结论（退码 2）\n", progName, p)
+					return exitUsage
+				}
+				P = sha256Of(b)
+				preBytes, preSource, preBytesCell = b, "仓外前态件 "+p+"（无审计行 ⇒ 前态取 --pre 现读）", fmt.Sprintf("%d", len(b))
+			} else {
+				preAbsent = true
+				preSource = "（无审计行且无 --pre ⇒ 空前态）"
+				preBytesCell = "0"
+			}
 		default:
 			if p, ok := preMap[fileRel]; ok {
 				b, rerr2 := os.ReadFile(p)
