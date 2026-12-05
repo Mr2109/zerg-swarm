@@ -1705,8 +1705,12 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				return nil, fmt.Errorf("model %s has no available candidate (all broken/excluded: %s; skipped for no heartbeat: %s; skipped for no model evidence: %s)%s",
 					model, strings.Join(hosts, ", "), strings.Join(skippedNoBeat, ", "), strings.Join(skippedNoModel, ","), g.candidatesSuffix(model))
 			}
-			return nil, fmt.Errorf("model %s has no available candidate (all broken or excluded: %s; skipped for no model evidence: %s)%s",
+			msg := fmt.Sprintf("model %s has no available candidate (all broken or excluded: %s; skipped for no model evidence: %s)%s",
 				model, strings.Join(hosts, ", "), strings.Join(skippedNoModel, ","), g.candidatesSuffix(model))
+			if hint := g.residentHints("", 3); hint != "" {
+				msg += "。现驻件（点名可走）：" + hint
+			}
+			return nil, errors.New(msg)
 		}
 
 		// ★ GAP-20261123-06：冷候选被选中 ⇒ 真去冷启（装载 + 有界等就绪），失败则明确报错。
@@ -1745,7 +1749,12 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 						MemGB: int(c.MemGb),
 					}, nil
 				}
-				return nil, fmt.Errorf("冷启失败：%s 上 %s 未能就绪（%s）——已按 tier 序退到该机；且机群内无其它已驻留候选可退（不做静默降级）", failedHost, model, routeAutoLoadWait)
+				// ★ GAP-20261205-11：失败串尾附「现驻件」建议（只读快照 · 一台驻留都没有则不加那句）。
+				msg := fmt.Sprintf("冷启失败：%s 上 %s 未能就绪（%s）——已按 tier 序退到该机；且机群内无其它已驻留候选可退（不做静默降级）", failedHost, model, routeAutoLoadWait)
+				if hint := g.residentHints(failedHost, 3); hint != "" {
+					msg += "。现驻件（点名可走）：" + hint
+				}
+				return nil, errors.New(msg)
 			}
 			log.Printf("🥚 冷启成功：%s ← %s（原为 declared）", best.Host, model)
 		}
