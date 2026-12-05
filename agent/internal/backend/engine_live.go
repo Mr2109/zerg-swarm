@@ -23,6 +23,7 @@ type EngineLive struct {
 	EggID    string `json:"egg_id"`           // 注册表卵名（=驻留键，真 egg_id）
 	State    string `json:"state"`            // ready/loading/crashed/idle_armed/draining/sleeping
 	PID      int    `json:"pid,omitempty"`    // 引擎进程 pid；0 ⇒ 缺席
+	Port     int    `json:"port,omitempty"`   // 引擎监听端口（子端 /eggs 同格，来源 sp.port）；0 ⇒ 缺席
 	Inflight int    `json:"inflight"`         // 在飞引用计数（>0 = 此刻在算）
 	FailN    int    `json:"fail_n,omitempty"` // 连续失败计数（健康检查失败或看门狗判死；成功即清零 —— 非窗口计数）
 	// ── 以下来自该卵最近一次看门狗观测（设计-活性看门狗 §6；nil = 还没被看过）──
@@ -48,6 +49,7 @@ func (m *Manager) EngineLiveStates() []EngineLive {
 			EggID:    name,
 			State:    sp.state,
 			PID:      enginePIDOf(sp),
+			Port:     sp.port,
 			Inflight: sp.inflight,
 			FailN:    sp.failCnt,
 		}

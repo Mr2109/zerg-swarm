@@ -29,6 +29,8 @@ import (
 // backendSource 心跳需要的后端事实来源（接口便于测试注入假值）。
 type backendSource interface {
 	CurrentModel() string
+	CurrentBackend() string
+	CurrentPort() int
 	RegistryNames() []string
 	State() string
 	BackendRssGb() float64
@@ -309,6 +311,16 @@ func (r *Runner) buildBody() map[string]interface{} {
 	// active_requests：真实在飞请求计数。没有来源就不出现——绝不写死 0（旧行为已修）。
 	if r.active != nil {
 		body["active_requests"] = r.active.ActiveRequests()
+	}
+
+	// port / backend：主后端监听端口与后端类型（GAP-20261202-01 —— 此前这两格从不随心跳
+	// 上报，⇒ 主控 FleetSnapshot.Port/Backend 恒为 nil，/api/fleet/status 丢端口、缺 backend；
+	// 与子端 /eggs 同源口径一致）。无就绪引擎 ⇒ 该两格缺席（绝不写死 0/""）。
+	if p := r.backend.CurrentPort(); p > 0 {
+		body["port"] = p
+	}
+	if b := r.backend.CurrentBackend(); b != "" {
+		body["backend"] = b
 	}
 
 	// gpu_used_gb：真实显存占用。拿不到显存 → 该字段**缺席** + vram_known=false；

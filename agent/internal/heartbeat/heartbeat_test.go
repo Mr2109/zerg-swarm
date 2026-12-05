@@ -14,6 +14,8 @@ import (
 
 type fakeBackend struct {
 	model    string
+	backend  string
+	port     int
 	names    []string
 	state    string
 	rssGb    float64
@@ -22,6 +24,8 @@ type fakeBackend struct {
 }
 
 func (f *fakeBackend) CurrentModel() string                     { return f.model }
+func (f *fakeBackend) CurrentBackend() string                   { return f.backend }
+func (f *fakeBackend) CurrentPort() int                         { return f.port }
 func (f *fakeBackend) RegistryNames() []string                  { return f.names }
 func (f *fakeBackend) State() string                            { return f.state }
 func (f *fakeBackend) BackendRssGb() float64                    { return f.rssGb }
