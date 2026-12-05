@@ -1389,10 +1389,84 @@ func hatchDevices(entry *registry.ModelEntry, cardIdx int, cardKnown bool) []str
 	if nodes := declaredDeviceNodes(entry); len(nodes) > 0 {
 		return nodes
 	}
+	// ★ 多卡（2026-12-03 · pc02 双 Radeon VII 实测暴露）
+	//
+	// 原来只认单卡 ⇒ 孵化器沙箱里只绑 renderD128，ROCm 在沙箱内看到 0 张卡：
+	//   ggml_cuda_init: failed to initialize ROCm: no ROCm-capable device is detected
+	// 这是**静默降级**的一种：只要 `--device ROCm0,ROCm1` 里第二张卡不在，
+	// 引擎要么报 invalid device 起不来、要么只用一张（性能腰斩但日志只有一行）。
+	// 实测：沙箱里绑 128 ⇒ 0 张；绑 128+129 ⇒ ROCm0 + ROCm1 都在。
+	//
+	// 因此新增一层：卵清单 cmd 里若出现 `--device ROCm0,ROCm1`（或 `-dev`、或 `=` 连写），
+	// 就按声明的卡号逐个展开 render 节点。优先级：显式 `/dev/...` > cmd 卡号列表 > 单卡号 > nil。
+	if nodes := cmdDeviceNodes(entry); len(nodes) > 0 {
+		return nodes
+	}
 	if cardKnown {
 		return []string{kfdNode, renderNode(cardIdx)}
 	}
 	return nil
+}
+
+// cmdDeviceNodes 从卵清单 cmd 的 `--device` / `-dev` 里取卡号列表，展开成设备节点。
+//
+// 认的形态：`--device ROCm0,ROCm1`、`--device=ROCm0,ROCm1`、`-dev 0,1`（裸数字）。
+// 全项都解析不出卡号 ⇒ nil（交上层回落，绝不因为解析不出就拒孵）。
+// 返回含前置 `/dev/kfd`，去重且保声明顺序。
+func cmdDeviceNodes(entry *registry.ModelEntry) []string {
+	if entry == nil || strings.TrimSpace(string(entry.Cmd)) == "" {
+		return nil
+	}
+	items := splitArgvItems(strings.Fields(string(entry.Cmd)))
+	var out []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	for _, it := range items {
+		switch it.key {
+		case "--device", "-dev":
+		default:
+			continue
+		}
+		// tokens[0] 是旗标原文（`--device=ROCm0,ROCm1` 时值与它同在一个 token）；
+		// tokens[1:] 是紧随其后的值 token（`-dev 0,1` 形态）。
+		vals := append([]string{it.tokens[0]}, it.tokens[1:]...)
+		for _, raw := range vals {
+			val := raw
+			if i := strings.Index(val, "="); i >= 0 {
+				val = val[i+1:]
+			} else if val == it.tokens[0] {
+				continue // 旗标本身没有值（值在后续 token 里）
+			}
+			for _, part := range strings.Split(val, ",") {
+				if idx := cardIdxFromROCm(part); idx >= 0 {
+					add(renderNode(idx))
+				}
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return append([]string{kfdNode}, out...)
+}
+
+// cardIdxFromROCm 把 `ROCm0` / `0` 解成 0；解不出（负数、非数字、无号）⇒ -1。
+func cardIdxFromROCm(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return -1
+	}
+	s = strings.TrimPrefix(s, "ROCm")
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 0 {
+		return -1
+	}
+	return n
 }
 
 // declaredDeviceNodes env_req.devices 里显式声明的设备节点（/dev/...；去重、保持声明顺序）。

@@ -202,33 +202,60 @@ func sampleGpuTemp() float64 {
 // sampleGpuPct 采样 GPU 使用率 %（B4 v2）。
 //   - Linux（AMD ROCm）: rocm-smi --showuse，解析 GPU use（%）
 //   - macOS: ioreg PerformanceStatistics["Device Utilization %"]（真实占用，无需 root）
+//
+// ★ 多卡口径（2026-12-03 · 双卡机实测暴露）：
+//
+//	双卡机（pc02 2×Radeon VII / pc01 2×RTX2060S）原来**只取第一张卡**——
+//	rocm 分支遇到第一个含 "%" 的行就 return、nvidia 分支 Sscanf 只解第一段。
+//	后果：一张在算一张闲时，面板报的是「闲的那张」或恒为卡 0，与显存字段
+//	（vram.go 取最后一张）口径不一致，同一台机会出现「利用率 95% 但显存 2 GB」。
+//	⇒ 现口径：**取所有卡里的最大值**（语义 = 这台机有没有在算）。
+//
+// ★ 路径（2026-12-03）：`rocm-smi` 装在 /opt/rocm/bin 且不在 systemd 用户的 PATH 里
+// （24.04 + ROCm 6.2 实测）⇒ 裸名 exec 必失败、gpu_pct 恒 n/a。改为
+// **绝对路径优先、裸名兜底**，与 vram.go 的 readRocmVram 同口径。
 func sampleGpuPct() float64 {
-	out, err := exec.Command("rocm-smi", "--showuse").Output()
+	var out []byte
+	var err error
+	for _, cmd := range []string{"/opt/rocm/bin/rocm-smi", "rocm-smi"} {
+		out, err = exec.Command(cmd, "--showuse").Output()
+		if err == nil {
+			break
+		}
+	}
 	if err != nil {
-		// 尝试 nvidia-smi（NVIDIA GPU）
+		// 尝试 nvidia-smi（NVIDIA GPU）—— 多卡取最大
 		out, err = exec.Command("nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits").Output()
 		if err != nil {
 			// macOS Apple Silicon：ioreg gpu-perf-tgt-utilization
 			return sampleMacOSGpuPct()
 		}
-		var pct float64
-		if _, err := fmt.Sscanf(strings.TrimSpace(string(out)), "%f", &pct); err == nil {
-			return pct
+		best := -1.0
+		for _, line := range strings.Split(string(out), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var pct float64
+			if _, err := fmt.Sscanf(line, "%f", &pct); err == nil && pct > best {
+				best = pct
+			}
 		}
-		return -1
+		return best
 	}
-	// rocm-smi 输出形如: "GPU use (%): 35.0%" 或 "GPU use: 35.0%"
+	// rocm-smi 输出形如: "GPU[0]  : GPU use (%): 35.0"（多卡多行）⇒ 取最大
+	best := -1.0
 	for _, line := range strings.Split(string(out), "\n") {
 		line = strings.TrimSpace(line)
-		// 匹配 "35.0%" 或 "35.0"
+		// 匹配 "35.0%"
 		if strings.Contains(line, "%") {
 			var pct float64
-			if _, err := fmt.Sscanf(line[strings.LastIndex(line, ":")+1:], "%f", &pct); err == nil {
-				return pct
+			if _, err := fmt.Sscanf(line[strings.LastIndex(line, ":")+1:], "%f", &pct); err == nil && pct > best {
+				best = pct
 			}
 		}
 	}
-	return -1
+	return best
 }
 
 // sampleMacOSGpuPct macOS（Apple Silicon / Intel）GPU **真实**利用率 %（无需 root）。

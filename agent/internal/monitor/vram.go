@@ -214,6 +214,12 @@ func readUintFile(path string) uint64 {
 // parseRocmVram 解析 rocm-smi 显存输出，返回 (usedBytes, totalBytes)。
 // 先匹配 "VRAM Total Used Memory (B)"，再匹配 "VRAM Total Memory (B)"
 // （后者是前者子串，故必须先长后短匹配，避免把 used 当 total）。
+//
+// ★ 多卡累加（2026-12-03 · 双卡机实测暴露）：原来 `used = val` 是**覆盖**，
+// 多卡机上循环到最后一位就覆盖前面的 ⇒ pc02（2×Radeon VII 各 ~11.5 GB 已用）
+// 只报 10.8 GB，pc01（2×RTX2060S 各 7.2 GB）只报 7.2 GB。用户拿这个数判
+// 「还能不能再装一个模型」会得出相反结论（真实已用 23 GB / 14.4 GB，不是 11/7）。
+// ⇒ 现口径：**同类键累加**（这台机的总已用 / 总容量），与 mem.go 的 pct 取最大互补。
 func parseRocmVram(out string) (uint64, uint64) {
 	var used, total uint64
 	for _, line := range strings.Split(out, "\n") {
@@ -232,16 +238,23 @@ func parseRocmVram(out string) (uint64, uint64) {
 		}
 		switch {
 		case strings.Contains(key, "VRAM Total Used Memory"):
-			used = val
+			used += val
 		case strings.Contains(key, "VRAM Total Memory"):
-			total = val
+			total += val
 		}
 	}
 	return used, total
 }
 
 // readNvidiaVram 通过 nvidia-smi 读 NVIDIA 显存（MiB → GB）。
-// 输出形如："1234, 24576"（memory.used, memory.total）。
+// 输出形如（单卡一行，多卡多行）：
+//
+//	7342, 8192
+//	7341, 8192
+//
+// ★ 多卡累加（2026-12-03 · pc01 双 RTX2060S 实测暴露）：原来只取 `SplitN(..., 2)[0]` 第一行，
+// 双卡机只报单卡 ⇒ pc01 面板 7.2 GB（真值 14.4 GB），与 ROCm 分支同病。
+// ⇒ 现口径：**所有行累加**（这台机的总已用 / 总容量），与 parseRocmVram 一致。
 func readNvidiaVram() (float64, float64, bool) {
 	out, err := exec.Command("nvidia-smi",
 		"--query-gpu=memory.used,memory.total",
@@ -249,16 +262,35 @@ func readNvidiaVram() (float64, float64, bool) {
 	if err != nil {
 		return 0, 0, false
 	}
-	line := strings.TrimSpace(strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0])
-	parts := strings.Split(line, ",")
-	if len(parts) < 2 {
-		return 0, 0, false
+	return nvidiaVramFrom(string(out))
+}
+
+// nvidiaVramFrom 解析 nvidia-smi csv 输出 → (usedGb, totalGb, ok)。
+// 抽出来只为可测：多卡累加的判据钉在 vram_multicard_test.go。
+func nvidiaVramFrom(out string) (float64, float64, bool) {
+	var usedMiB, totalMiB float64
+	rows := 0
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, ",")
+		if len(parts) < 2 {
+			continue
+		}
+		u, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		t, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		usedMiB += u
+		totalMiB += t
+		rows++
 	}
-	used, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-	total, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-	if err1 != nil || err2 != nil || total <= 0 {
+	if rows == 0 || totalMiB <= 0 {
 		return 0, 0, false
 	}
 	const mib = 1024.0
-	return used / mib, total / mib, true
+	return usedMiB / mib, totalMiB / mib, true
 }
