@@ -1744,12 +1744,73 @@ impl ZergApp {
                                     ui.group(|ui| {
                                         ui.set_width(220.0);
                                         ui.vertical(|ui| {
-                                            ui.label(
-                                                egui::RichText::new(format!("📊 {}", name))
-                                                    .color(color)
-                                                    .strong(),
-                                            );
-                                            ui.label(t!("cluster.machine_model", model = model));
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(format!("📊 {}", name))
+                                                        .color(color)
+                                                        .strong(),
+                                                );
+                                                let locked_model = mv
+                                                    .get("locked_model")
+                                                    .and_then(|n| n.as_str())
+                                                    .unwrap_or("");
+                                                let is_locked = !locked_model.is_empty();
+                                                let lock_icon = if is_locked { "🔓" } else { "🔒" };
+                                                if ui.button(lock_icon).clicked() {
+                                                    let m = name.clone();
+                                                    let cur_model = model.to_string();
+                                                    let new_locked = !is_locked;
+                                                    let perr = self.poll_err.clone();
+                                                    api::runtime().spawn(async move {
+                                                        if let Err(e) =
+                                                            api::fleet_lock_blocking(&m, new_locked, &cur_model).await
+                                                        {
+                                                            *lock_recover(&perr) =
+                                                                Some(format!("模型锁: {e}"));
+                                                        }
+                                                    });
+                                                }
+                                            });
+                                            // 模型可点击更换（模型下拉 → POST /api/control/load）
+                                            let mut pick: Option<String> = None;
+                                            let pairs = models_by_host_cache()
+                                                .lock()
+                                                .ok()
+                                                .and_then(|g| g.clone())
+                                                .and_then(|r| r.ok())
+                                                .unwrap_or_default();
+                                            let mut cands: Vec<String> = pairs
+                                                .iter()
+                                                .filter(|(h, _)| h.as_str() == name.as_str())
+                                                .map(|(_, m)| m.clone())
+                                                .collect();
+                                            if cands.is_empty() {
+                                                cands = all_models_cache()
+                                                    .lock()
+                                                    .ok()
+                                                    .and_then(|g| g.clone())
+                                                    .and_then(|r| r.ok())
+                                                    .unwrap_or_default();
+                                            }
+                                            egui::ComboBox::from_id_salt(format!("model_sel_{}", name))
+                                                .selected_text(model.to_string())
+                                                .width(150.0)
+                                                .show_ui(ui, |ui| {
+                                                    for cand in &cands {
+                                                        if ui.selectable_label(cand == model, cand).clicked() {
+                                                            pick = Some(cand.clone());
+                                                        }
+                                                    }
+                                                });
+                                            if let Some(newm) = pick {
+                                                let mm = name.clone();
+                                                let perr = self.poll_err.clone();
+                                                api::runtime().spawn(async move {
+                                                    if let Err(e) = api::fleet_load_blocking(&mm, &newm).await {
+                                                        *lock_recover(&perr) = Some(format!("切模型: {e}"));
+                                                    }
+                                                });
+                                            }
                                             ui.label(t!(
                                                 "cluster.machine_mem",
                                                 avail = format!("{:.0}", mem_avail),
@@ -1780,14 +1841,38 @@ impl ZergApp {
                                                 "cluster.machine_gpupct",
                                                 pct = pct_s.to_string()
                                             ));
-                                            ui.label(t!(
-                                                "cluster.machine_origin",
-                                                sha = origin_short.to_string()
-                                            ));
-                                            ui.label(t!(
-                                                "cluster.machine_sha",
-                                                sha = sha_short.to_string()
-                                            ));
+                                            // 2026-12-07：同源 ⇒ 只显一行（源提交==版本时两行完全重复）；
+                                            // 异源 ⇒ 两行都显，这正是混版本的唯一鉴别信号。
+                                            let same_origin = mv
+                                                .get("same_origin")
+                                                .and_then(|n| n.as_bool())
+                                                .unwrap_or(origin_short == sha_short);
+                                            if same_origin {
+                                                ui.label(t!(
+                                                    "cluster.machine_sha_same",
+                                                    sha = sha_short.to_string()
+                                                ));
+                                            } else {
+                                                ui.label(t!(
+                                                    "cluster.machine_origin",
+                                                    sha = origin_short.to_string()
+                                                ));
+                                                ui.label(t!(
+                                                    "cluster.machine_sha",
+                                                    sha = sha_short.to_string()
+                                                ));
+                                            }
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                                // 2026-12-07：拆输入(预填)/输出(生成) —— ↑输入 ↓输出
+                                                let in_tps = mv.get("input_tokens_per_sec").and_then(|n| n.as_f64()).unwrap_or(0.0);
+                                                let out_tps = mv.get("output_tokens_per_sec").and_then(|n| n.as_f64()).unwrap_or(0.0);
+                                                let tps_s = if in_tps > 0.0 || out_tps > 0.0 {
+                                                    format!("↑{:.0} ↓{:.1} tok/s", in_tps, out_tps)
+                                                } else {
+                                                    "—".to_string()
+                                                };
+                                                ui.label(egui::RichText::new(tps_s).size(11.0).weak());
+                                            });
                                         });
                                     });
                                 }
@@ -4220,4 +4305,17 @@ mod resource_rows_tests {
         assert_eq!(rows[0].1, "-");
         assert_eq!(rows[0].6, "-");
     }
+}
+
+// all_models_cache —— 全局可用模型名（首次取 /api/fleet/models，之后复用；异步填充）
+fn all_models_cache() -> api::SharedResult<Vec<String>> {
+    static C: std::sync::OnceLock<api::SharedResult<Vec<String>>> = std::sync::OnceLock::new();
+    C.get_or_init(api::fetch_available_models_async).clone()
+}
+
+// models_by_host_cache —— (host, model) 列表（首次取，之后复用）
+fn models_by_host_cache() -> Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>> {
+    static C: std::sync::OnceLock<Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>>> =
+        std::sync::OnceLock::new();
+    C.get_or_init(api::fleet_models_by_host_async).clone()
 }

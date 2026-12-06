@@ -50,7 +50,8 @@ type HeartbeatRequest struct {
 	Unmanaged []resources.UnmanagedProcess `json:"unmanaged,omitempty"`
 	// 引擎实时态（GAP-20260925-45）：子端上报的每枚引擎在飞/看门狗判词/输出停滞等实时事实。
 	// 缺省 = 该机器未上报（旧读者忽略），非空时原样透传。
-	Engines []EngineLive `json:"engines,omitempty"`
+	Engines       []EngineLive `json:"engines,omitempty"`
+	RequestSource string       `json:"request_source,omitempty"`
 }
 
 // HeartbeatResponse 心跳响应。
@@ -83,6 +84,8 @@ type FleetSnapshot struct {
 	// 代码身份（自动升级 L3）：机群版本矩阵——混版机群必须看得见
 	CodeVersion string `json:"code_version,omitempty"`
 	CodeSHA     string `json:"code_sha,omitempty"`
+	// RequestSource —— 在飞请求来源（GAP-20261207-02）：子端 /status 原样透传（空 = 无在飞）。
+	RequestSource string `json:"request_source,omitempty"`
 	// VersionMismatch —— 混版裁决（§二十一 已红第 1 条 · T-23）：本机版本号与主控不同 ⇒ true。
 	// 口径与算法在 `core/internal/api/fleet_health.go`（**唯一实现处**）；本字段由
 	// StatusHandler 在**响应副本**上写，不改仓里存的那份（共享指针就地改 = 数据竞争）。
@@ -183,6 +186,7 @@ func (s *Store) ReceiveHeartbeat(req HeartbeatRequest) *HeartbeatResponse {
 	snap.GpuPct = req.GpuPct
 	snap.CodeVersion = req.CodeVersion // L3：记住子端自报身份
 	snap.CodeSHA = req.CodeSHA
+	snap.RequestSource = req.RequestSource
 	snap.OriginSHA = req.OriginSHA // 同源判定可比键（GAP-20261013-09）：逐字透传（缺就留空）
 	// 资源账本新增字段（§3.1）：逐项透传，旧字段不动
 	snap.VramKnown = req.VramKnown

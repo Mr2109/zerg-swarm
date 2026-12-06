@@ -30,7 +30,7 @@ func RegisterChatExtraTools() {
 				if res.Error != "" {
 					return "", fmt.Errorf("%s", res.Error)
 				}
-				return res.Content, nil
+				return annotateToolResult(res.Content), nil
 			},
 		})
 	}
@@ -47,7 +47,7 @@ func RegisterChatExtraTools() {
 				if res.Error != "" {
 					return "", fmt.Errorf("%s", res.Error)
 				}
-				return res.Content, nil
+				return annotateToolResult(res.Content), nil
 			},
 		})
 	}
@@ -73,7 +73,7 @@ func RegisterChatExtraTools() {
 			if res.Error != "" {
 				return "", fmt.Errorf("%s", res.Error)
 			}
-			return res.Content, nil
+			return annotateToolResult(res.Content), nil
 		},
 	})
 }

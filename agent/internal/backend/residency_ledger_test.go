@@ -14,6 +14,7 @@ package backend
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,12 +126,22 @@ func TestPatrolResidencyVanishedWritesEvent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("事件件必须落盘（%s）：%v", evPath, err)
 	}
-	line := strings.TrimSpace(string(b))
-	if line == "" {
+	lines := resEventLines(t, evPath)
+	if len(lines) == 0 {
 		t.Fatalf("事件件是空的 ⇒ 等于只沉了日志（本缺口原现象）")
 	}
+	line := ""
+	for _, l := range lines {
+		if strings.Contains(l, `"reason":"`+ResidencyReasonProcessVanished+`"`) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatalf("事件件里没有 vanished 那一行（实得 %d 行）：%v", len(lines), lines)
+	}
 	var ev map[string]interface{}
-	if err := json.Unmarshal([]byte(strings.Split(line, "\n")[0]), &ev); err != nil {
+	if err := json.Unmarshal([]byte(line), &ev); err != nil {
 		t.Fatalf("事件行不是合法 JSON：%v · %q", err, line)
 	}
 	for _, k := range []string{"time", "egg", "model", "pid", "last_seen", "reason"} {
@@ -199,4 +210,56 @@ func TestPatrolResidencyUnknownPidIsNotJudged(t *testing.T) {
 	if !strings.Contains(recs[0].Detail, "pid 未知") {
 		t.Fatalf("「不判」的理由要留痕（Detail 里说明 pid 未知）：%q", recs[0].Detail)
 	}
+}
+
+// ⑤ 事件件自足（GAP-20261206-01）：落账那一刻就有一行 loaded ⇒ vanished 永远有前一行可追。
+//
+// 真机铁证（2026-12-05）：pid 81105 在事件件里只有一行 vanished（13:30:05Z），主账本却有
+// loaded_at=13:29:42Z —— 事件件追不出「它什么时候被装上」，于是「被谁停的」也无从对起。
+func TestResidencyEventsLoadedBeforeVanished(t *testing.T) {
+	ledger := resTestLedger(t)
+	m := &Manager{procs: map[string]*subproc{}, loading: map[string]*loadWaiter{}}
+	sl := resTestSleeper(t)
+	pid := sl.pid
+
+	m.procs["egg-l"] = &subproc{model: "egg-l", state: StateReady, enginePID: pid, port: 0}
+	m.PatrolResidency()
+
+	evPath := ledger + ".events.jsonl"
+	lines := resEventLines(t, evPath)
+	if len(lines) != 1 {
+		t.Fatalf("落账那一刻事件件必须恰好一行（实得 %d）：%v", len(lines), lines)
+	}
+	if !strings.Contains(lines[0], `"state":"loaded"`) || !strings.Contains(lines[0], fmt.Sprintf(`"pid":%d`, pid)) {
+		t.Fatalf("首行必须是带 pid 的 loaded 行：%q", lines[0])
+	}
+
+	sl.kill(t)
+	delete(m.procs, "egg-l")
+	resForcePatrol(m)
+	m.PatrolResidency()
+
+	lines = resEventLines(t, evPath)
+	if len(lines) != 2 {
+		t.Fatalf("vanished 之后事件件应恰两行（loaded + vanished · 实得 %d）：%v", len(lines), lines)
+	}
+	if !strings.Contains(lines[0], `"state":"loaded"`) || !strings.Contains(lines[1], `"state":"vanished"`) {
+		t.Fatalf("顺序必须 loaded 在前、vanished 在后（vanished 要有前一行可追）：%v", lines)
+	}
+}
+
+// resEventLines 读事件件为行列表（空件 ⇒ 空列表；读不到 ⇒ 判红）。
+func resEventLines(t *testing.T, path string) []string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读事件件失败（%s）：%v", path, err)
+	}
+	var out []string
+	for _, ln := range strings.Split(string(b), "\n") {
+		if s := strings.TrimSpace(ln); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

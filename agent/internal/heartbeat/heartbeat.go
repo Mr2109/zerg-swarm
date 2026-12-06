@@ -359,6 +359,12 @@ func (r *Runner) buildBody() map[string]interface{} {
 		}
 	}
 
+	// 在飞来源（GAP-20261207-02）：只有真拿得到才写，无在飞/无来源 ⇒ 不写该键。
+	if rs, ok := r.active.(interface{ RequestSource() string }); ok {
+		if v := rs.RequestSource(); v != "" {
+			body["request_source"] = v
+		}
+	}
 	return body
 }
 

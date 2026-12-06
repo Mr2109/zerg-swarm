@@ -430,6 +430,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	pg := newProgressGate() // 本轮「同工具+同参数」出现次数（治重复劳动：实测 15 轮里同一份设计稿被读 6 次）
 	emptyArgsStreak := 0
 	badFormatStreak := 0
+	bareToolHinted := false
 	searchStreak := map[string]int{}
 	guard := loopguardNew()
 
@@ -769,6 +770,21 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			cancelRetry()
 		}
 
+		// GAP-20261207-01（2026-12-07）：模型吐「缺函数名」的 <tool_call><parameter=...> 时，
+		// 按工具 schema 唯一认领（参数名全落在某工具声明内且候选唯一）；多义/零候选 ⇒ 不认，交原判定。
+		// 为什么不猜：认错工具会执行错的活；宁可判坏格式也不能错跑。
+		if len(result.ToolCalls) == 0 && len(d.Tools) > 0 && strings.Contains(result.Content, "<tool_call>") {
+			if calls := repairBareXMLToolCalls(result.Content, d.Tools); len(calls) > 0 {
+				result.ToolCalls = calls
+				result.Content = stripBareXMLToolCalls(result.Content)
+				emit("bare_toolcall_repaired", mustJSON(map[string]any{
+					"round": round,
+					"n":     len(calls),
+					"name":  calls[0].Name,
+				}))
+			}
+		}
+
 		// 无工具调用
 		if len(result.ToolCalls) == 0 {
 			// 空壳观测（2026-11-10 · 空壳教学任务的 ③）：只要这轮是空壳就记一条，
@@ -801,6 +817,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					return res
 				}
 				continue // 引导消息已追加——继续循环
+			}
+			// GAP-20261207-01 续治（2026-12-07）：裸 <parameter=> 若**多义**认领不了（如 parameter=command
+			// 同时匹配多个工具），不要立刻判死 —— 先教一次正确格式（每会话一次），把形制错误当教学而非失败。
+			if strings.Contains(result.Content, "<tool_call>") && !bareToolHinted && hasBareParameterTag(result.Content) {
+				bareToolHinted = true
+				msgs = append(msgs, map[string]any{"role": "system", "content": "你上一条工具调用缺函数名。请严格用这种格式重发：\n<tool_call>\n<function=工具名>\n<parameter=参数名>值</parameter>\n</function>\n</tool_call>"})
+				continue
 			}
 			if strings.Contains(result.Content, "<tool_call>") {
 				// ★ 2026-11-04 治本：坏格式独立计数（不碰轮次预算）+ 停的条件是「无进展」而不是「第 3 次」。

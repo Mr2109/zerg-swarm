@@ -594,6 +594,9 @@ func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// GAP-20261207-03：受理即打「换装中」标记 —— 后台换模期间该机不许加锁（TTL 到点自动失效）。
+	markSwitching(req.Machine)
+
 	// 本机角色（localback）已于 2026-09-16 退役（Mr2109 拍：所有可推理的计算机都是子端）。
 	// ⚠ 必须**显式拒绝**：三处注入已改传 nil ⇒ 若还走进老分支（h.LocalBack.LoadModel）就是
 	// 空指针 panic（崩溃比报错糟得多）。本机 = 名为 node-local 的普通子端，照远程子端走。

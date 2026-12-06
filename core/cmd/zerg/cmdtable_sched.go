@@ -21,7 +21,7 @@ func cmdtable_sched() []*command {
 			usage:    "zerg sched show [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（不收位置参数）"},
-			fields:   []string{"kind", "id", "status", "model", "concurrency", "queued", "waiting_retry", "claimed_by", "claimed_at", "heartbeat_at"},
+			fields:   []string{"kind", "id", "status", "model", "concurrency", "queued", "paused", "waiting_retry", "claimed_by", "claimed_at", "heartbeat_at"},
 			endpoint: "GET /api/sched",
 			run:      cmdSchedShow,
 		},

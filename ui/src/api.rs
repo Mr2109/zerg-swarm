@@ -561,6 +561,84 @@ pub async fn task_delete_blocking(id: &str) -> Result<(), String> {
     }
 }
 
+// fleet_lock_blocking 模型锁（POST /api/fleet/lock）
+pub async fn fleet_lock_blocking(machine: &str, locked: bool, model: &str) -> Result<(), String> {
+    let client = http_client_json();
+    let url = format!("{}/api/fleet/lock", api_base());
+    let body = serde_json::json!({"machine": machine, "locked": locked, "model": model});
+    let resp = client
+        .post(&url)
+        .header("X-Auth-Token", api_token())
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", resp.status()))
+    }
+}
+
+// fleet_models_by_host_async —— (host, model) 列表（设备卡片按机过滤下拉用）
+pub fn fleet_models_by_host_async() -> Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>> {
+    let out: Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>> =
+        Arc::new(Mutex::new(None));
+    let out2 = out.clone();
+    runtime().spawn(async move {
+        let res = sync_get_public("/api/fleet/models").await;
+        let mut rows: Vec<(String, String)> = Vec::new();
+        match res {
+            Ok(v) => {
+                let arr = if let Some(a) = v.as_array() {
+                    a.clone()
+                } else if let Some(ms) = v.get("models").and_then(|x| x.as_array()) {
+                    ms.clone()
+                } else {
+                    vec![]
+                };
+                for item in arr {
+                    let host = item.get("host").and_then(|x| x.as_str()).unwrap_or("");
+                    let id = item
+                        .get("id")
+                        .and_then(|x| x.as_str())
+                        .or_else(|| item.get("name").and_then(|x| x.as_str()))
+                        .unwrap_or("");
+                    if host.is_empty() || id.is_empty() {
+                        continue;
+                    }
+                    let pair = (host.to_string(), id.to_string());
+                    if !rows.contains(&pair) {
+                        rows.push(pair);
+                    }
+                }
+                *out2.lock().unwrap() = Some(Ok(rows));
+            }
+            Err(e) => *out2.lock().unwrap() = Some(Err(e)),
+        }
+    });
+    out
+}
+
+// fleet_load_blocking 切模型（POST /api/control/load）—— 设备卡片点模型名换装
+pub async fn fleet_load_blocking(machine: &str, model: &str) -> Result<(), String> {
+    let client = http_client_json();
+    let url = format!("{}/api/control/load", api_base());
+    let body = serde_json::json!({"machine": machine, "model": model});
+    let resp = client
+        .post(&url)
+        .header("X-Auth-Token", api_token())
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", resp.status()))
+    }
+}
+
 // task_pause_blocking 暂停/继续任务（右键——queued→paused / paused→queued）
 pub async fn task_pause_blocking(id: &str, pause: bool) -> Result<(), String> {
     let client = http_client_json();

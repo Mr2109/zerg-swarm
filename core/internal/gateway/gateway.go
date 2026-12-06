@@ -160,6 +160,8 @@ type Gateway struct {
 	// env ZERG_ROUTE_EVIDENCE_REFRESH=off 关）。零值可用。
 	eggProbeMu    sync.Mutex
 	eggProbeCache map[string]eggProbeEntry
+	// rateWin —— token 速率窗口（近 60s 均值 · 单 4 后半）：请求成功且拿到 usage 时 Add 一次。
+	rateWin *RateWindow
 }
 
 // setRequestTimeout — 模型级超时覆盖（适配器声明——Qwen3.8 120s/Nemotron 60s）
@@ -369,6 +371,7 @@ func NewGateway(authToken string, cfg *config.FleetConfig, st *store.Store, adap
 		// 丙批 N4 / C2：前缀命中率闭环（窗口 50 次 / 10 分钟——见 prefix_cache.go）
 		// C2：带跨重启持久化（statepath ~/.zerg/state/prefix_cache.json + 节流写）
 		prefixCache: newPrefixCachePersistent(defaultPrefixWindowN, defaultPrefixWindowDur),
+		rateWin:     &RateWindow{},
 	}
 	// v2.5.6 适配器覆盖配置恢复（启动重放——2026-08-27 Mr2109）
 	g.loadAdapterOverrides()
@@ -869,6 +872,7 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	// 本机那一台（名为 node-local）与 node-a 同形，一律走下面的通用转发（子端负责装载与推理）。
 
 	log.Printf("📍 routed to: %s:%d", route.Host, route.Port)
+	genStart := time.Now() // token 速率计时起点（本次生成）
 
 	// 会话粘性：记录绑定（仅非 local 机器）
 	if sessionID != "" && route.Host != "local" {
@@ -1063,6 +1067,9 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	if g.prefixCache != nil && len(respBody) > 0 {
 		g.recordPrefixCache(model, forwardBody, respBody)
 	}
+	if g.rateWin != nil && len(respBody) > 0 {
+		g.recordRate(route.Host, respBody, time.Since(genStart))
+	}
 	// 丙批 N4 补齐（2026-09-10）：流式响应也采样——tee 只留尾部窗口，响应结束后取末块 timings/usage
 	var usageTee *sseUsageTee
 	if g.prefixCache != nil && adapter.IsStreamResponse(resp) {
@@ -1073,6 +1080,9 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	if g.prefixCache != nil && usageTee != nil {
 		if ub := usageTee.UsageJSON(); len(ub) > 0 {
 			g.recordPrefixCache(model, forwardBody, ub)
+			if g.rateWin != nil {
+				g.recordRate(route.Host, ub, time.Since(genStart))
+			}
 		}
 	}
 }
@@ -1398,6 +1408,11 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				if c.Host == bound {
 					// 机器健康才复用，否则放行重新路由
 					if snap := g.snapshotFor(bound); snap != nil && snap.Healthy {
+						// 🔒 锁校验：绑定机被锁给别的模型 ⇒ 放弃绑定、重新路由。
+						if !lockAllows(model, bound) {
+							log.Printf("🔒 session affinity: session=%s bound to %s but locked to another model, re-routing", sessionID, bound)
+							break affinity
+						}
 						// 能力硬门槛（待修补 #11）：粘性不能绕过按目标引擎的必需能力判定——
 						// 绑定机器的引擎没被证过支持就重新路由（绝不静默降级）。
 						if gerr := g.gateRoute(model, bound, required); gerr != nil {
@@ -1506,6 +1521,12 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				skippedNoModel = append(skippedNoModel, fmt.Sprintf("%s(%s)", candidate.Host, evOf[candidate.Host]))
 				log.Printf("🚫 route_filter: drop host=%s model=%s evidence=%s reason=%s",
 					candidate.Host, model, evOf[candidate.Host], evWhy[candidate.Host])
+				continue
+			}
+			// 🔒 设备模型锁（设计-设备模型锁定-v0.5 §5.1）：锁定机只服务锁定的模型。
+			if !lockAllows(model, candidate.Host) {
+				skippedNoModel = append(skippedNoModel, candidate.Host+"(locked)")
+				log.Printf("🔒 route_filter: drop host=%s model=%s reason=locked", candidate.Host, model)
 				continue
 			}
 			// 熔断（T7）：连续失败 >= 阈值 的机器跳过（降权/摘除）
@@ -1702,9 +1723,15 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 			// 活性过滤（2026-09-16）也可能把候选跳空：把"因无心跳被跳过"的机器一并写进原因，
 			// 否则只看到 "all broken or excluded"，分不清是"未部署的预留机位"还是"刚掉线的机器"。
 			if len(skippedNoBeat) > 0 || len(skippedNoModel) > 0 {
+				// GAP-20261207-07：全候选不可用也要告警（判据14「冷启成功或告警」两态都成立）。
+				noteRouteAlert("no_candidate", model, "", "")
+				log.Printf("🚨 [ALERT] 无可用候选：%s ⇒ 候选 %s（无心跳: %s / 无模型证据: %s）",
+					model, strings.Join(hosts, ","), strings.Join(skippedNoBeat, ","), strings.Join(skippedNoModel, ","))
 				return nil, fmt.Errorf("model %s has no available candidate (all broken/excluded: %s; skipped for no heartbeat: %s; skipped for no model evidence: %s)%s",
 					model, strings.Join(hosts, ", "), strings.Join(skippedNoBeat, ", "), strings.Join(skippedNoModel, ","), g.candidatesSuffix(model))
 			}
+			noteRouteAlert("no_candidate", model, "", "")
+			log.Printf("🚨 [ALERT] 无可用候选：%s ⇒ 候选 %s", model, strings.Join(hosts, ","))
 			msg := fmt.Sprintf("model %s has no available candidate (all broken or excluded: %s; skipped for no model evidence: %s)%s",
 				model, strings.Join(hosts, ", "), strings.Join(skippedNoModel, ","), g.candidatesSuffix(model))
 			if hint := g.residentHints("", 3); hint != "" {
@@ -1726,6 +1753,9 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				for i := range models {
 					c := &models[i]
 					if c.Host == failedHost || c.Host == "local" || g.isTripped(c.Host) {
+						continue
+					}
+					if !lockAllows(model, c.Host) {
 						continue
 					}
 					if evOf[c.Host] != evResident {
@@ -2993,4 +3023,24 @@ func stripToolsByName(body []byte, names []string) ([]byte, error) {
 		}
 	}
 	return json.Marshal(m)
+}
+
+// TokensPerSec —— 某机近 60s 的 token 速率均值（无样本 ⇒ 0）。单 4：/api/fleet/status 用。
+func (g *Gateway) TokensPerSec(host string) float64 {
+	if g == nil || g.rateWin == nil || host == "" {
+		return 0
+	}
+	if r, ok := g.rateWin.Sample(host, time.Minute); ok {
+		return r
+	}
+	return 0
+}
+
+// TokensPerSecSplit —— 输入（预填）/输出（生成）两路速率（近 60s）；无样本 ⇒ ok=false（不返回 0 假值）。
+func (g *Gateway) TokensPerSecSplit(host string) (inRate, outRate float64, inOK, outOK bool) {
+	if g == nil || g.rateWin == nil || host == "" {
+		return 0, 0, false, false
+	}
+	outRate, inRate, outOK, inOK = g.rateWin.SampleSplit(host, time.Minute)
+	return inRate, outRate, inOK, outOK
 }

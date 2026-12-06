@@ -22,6 +22,7 @@ type ModelCandidate struct {
 	// 此前该键不被结构体认识 ⇒ 解析时丢弃 ⇒ V005 误判「文件路径为空」（flint-int4-egg 实证）。
 	Egg   string  `yaml:"egg,omitempty"`
 	MemGb float64 `yaml:"mem_gb"`
+	TokPerSec float64 `yaml:"tok_per_sec,omitempty"`
 
 	// ═══ GAP-20261014-68：`mem_gb` 的口径必须能申报（加性键 · 旧条目一字不改 · ✗ 不翻红既有条）═══
 	// 同一个字段名 `mem_gb` 两侧装两种账：**本侧**（主控 `gateway/fleet.yaml`）= 占用/需求声明

@@ -9,6 +9,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/contract"
 	"github.com/Mr2109/zerg-swarm/core/internal/gateway"
+	"github.com/Mr2109/zerg-swarm/core/internal/modellock"
 	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"github.com/Mr2109/zerg-swarm/core/internal/store"
@@ -112,6 +113,22 @@ func writeErrorCodeKeep(w http.ResponseWriter, status int, code, message string,
 			"message": redactedMessageKeep(message, keep...), // 先脱敏、再编码
 		},
 	})
+}
+
+// inferKind —— 按 description 正则推断任务性质（派发前回填用）。
+// 命中「实现/修复/补齐」⇒ 实现；「调研/量化/报告」⇒ 核查；「待拍/须人拍」⇒ 待拍；缺省空。
+// 闭集外（如「待拍」）由调用方决定是否落库——本函数只负责推断，不校验闭集。
+func inferKind(desc string) string {
+	if strings.Contains(desc, "实现") || strings.Contains(desc, "修复") || strings.Contains(desc, "补齐") {
+		return "实现"
+	}
+	if strings.Contains(desc, "调研") || strings.Contains(desc, "量化") || strings.Contains(desc, "报告") {
+		return "核查"
+	}
+	if strings.Contains(desc, "待拍") || strings.Contains(desc, "须人拍") {
+		return "核查" // ✗ 返回「待拍」：不在 zdb.TaskKinds 闭集（实现/核查/负控/文档/废弃）⇒ 会被提交校验拒
+	}
+	return ""
 }
 
 // taskSubmitterSet —— 提交来源闭集（缺口 GAP-20261029-17）。
@@ -228,7 +245,12 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	// ✗ 不把非法值降级成空——空只代表 0005 之前的老行）。
 	taskKind := strings.TrimSpace(req.Kind)
 	if taskKind == "" {
-		taskKind = zdb.DefaultTaskKind
+		// 派发前按 description 正则回填（已有值不覆盖）；推断不出 ⇒ 落缺省「实现」。
+		if inferred := inferKind(req.Description); inferred != "" {
+			taskKind = inferred
+		} else {
+			taskKind = zdb.DefaultTaskKind
+		}
 	} else if !zdb.IsTaskKind(taskKind) {
 		writeErrorCode(w, http.StatusBadRequest, "INVALID_KIND",
 			"kind 只收 "+strings.Join(zdb.TaskKinds, "/")+"（收到 "+taskKind+"）")
@@ -1357,6 +1379,9 @@ func skillDescription(skillPath string) string {
 // GET /api/logs（主控日志 tail）+ GET /api/logs/task/{id} + GET /api/logs/agent/{machine}
 func (h *Handlers) LogsHandler2(w http.ResponseWriter, r *http.Request) {
 	kind := chi.URLParam(r, "kind")
+	if kind == "" {
+		kind = "main"
+	}
 	limit := 200
 	if l := r.URL.Query().Get("limit"); l != "" {
 		fmt.Sscanf(l, "%d", &limit)
@@ -1504,6 +1529,14 @@ type statusMachineView struct {
 	// Link 链路态（online/offline/unknown）—— bridge 判的，与子端自报的 `healthy` **正交**。
 	// ★ 无 omitempty: 读数面不许静默少格；未接线/没见过心跳 ⇒ `unknown`（缺 ≠ 离线）。
 	Link string `json:"link"`
+	// 设备模型锁（设计-设备模型锁定-v0.5 §4.4）：无锁 ⇒ 整键不出现。
+	LockedModel string `json:"locked_model,omitempty"`
+	LockedUntil string `json:"locked_until,omitempty"`
+	// token 速率（单 4）：近 60s 均值；无样本 ⇒ 0（键恒在，UI 好判空）。
+	// 2026-12-07：拆两路 —— 输入(预填)/输出(生成)各有真值；旧键保留（输出口径）兼容老调用。
+	TokensPerSec       float64 `json:"tokens_per_sec"`
+	InputTokensPerSec  float64 `json:"input_tokens_per_sec"`
+	OutputTokensPerSec float64 `json:"output_tokens_per_sec"`
 }
 
 // machineIsMacOS 按主控配置的平台事实判定某台机是否 macOS（GAP-20260925-34 剩面①）。
@@ -1522,11 +1555,30 @@ func (h *Handlers) machineIsMacOS(machine string) bool {
 // projectStatusMachines 把带版本裁决的快照副本翻成响应投影：macOS 机的 gpu_pct 整键不出现。
 func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) map[string]*statusMachineView {
 	out := make(map[string]*statusMachineView, len(snaps))
+	lockTab, _ := modellock.Load(modellock.Path()) // 坏件 ⇒ 不出锁字段（读侧已告警）
 	for name, snap := range snaps {
 		if snap == nil {
 			continue
 		}
 		v := &statusMachineView{FleetSnapshot: snap, Link: string(bridge.LinkUnknown)}
+		if h.Gateway != nil {
+			v.TokensPerSec = h.Gateway.TokensPerSec(name)
+			if inR, outR, inOK, outOK := h.Gateway.TokensPerSecSplit(name); inOK || outOK {
+				if inOK {
+					v.InputTokensPerSec = inR
+				}
+				if outOK {
+					v.OutputTokensPerSec = outR
+					v.TokensPerSec = outR
+				}
+			}
+		}
+		if lockTab != nil {
+			if lm, until, ok := modellock.Lookup(lockTab, name); ok {
+				v.LockedModel = lm
+				v.LockedUntil = until
+			}
+		}
 		if h.Bridge != nil {
 			v.Link = string(h.Bridge.State(name))
 		}

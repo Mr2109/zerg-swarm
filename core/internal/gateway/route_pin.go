@@ -214,6 +214,9 @@ func (g *Gateway) routeToPinned(model, machine, source, missingMode string, requ
 			break
 		}
 	}
+	if !lockAllows(canon, machine) {
+		return nil, fmt.Errorf("显式指定机器（%s）：%s 已锁定给其它模型 ⇒ 拒执（先解锁或改指一台）", source, machine)
+	}
 	if cand == nil {
 		// ★ 2026-11-05（任务「--host 缺模型时自动回落没做」）：`--host` 点名的那台**压根不是**
 		//   这个模型的候选时，旧行为是一律 fail-closed（连"别处有没有"都不看）。显式 fallback 档下

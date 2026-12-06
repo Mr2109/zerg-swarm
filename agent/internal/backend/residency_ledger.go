@@ -64,6 +64,9 @@ const (
 
 // 事件原因的取值（`reason` 一格 · 闭集写死，机读侧按它分类）。
 const (
+	// ResidencyReasonLoaded 事件件补的「装载/首次观测」行（GAP-20261206-01）：
+	// 让 vanished / released 永远有前一行可追（事件件自足：loaded → released|vanished）。
+	ResidencyReasonLoaded = "loaded"
 	// ResidencyReasonProcessVanished 进程没了 —— 本件的头号判词。
 	ResidencyReasonProcessVanished = "process_vanished"
 	// ResidencyReasonPortClosed 进程还在，但它该在听的端口不听了（半死：比整条掉了更隐蔽）。
@@ -293,6 +296,7 @@ func (m *Manager) PatrolResidency() []ResidencyRecord {
 			}
 			m.residency[name] = rec
 			dirty = true
+			m.recordResidencyLoaded(*rec)
 			log.Printf("[backend] 驻留账本：记一枚卵 egg=%s pid=%d port=%d unit=%s（首次观测到 %s）",
 				name, lv.pid, lv.port, orDash(lv.unit), orDash(lv.state))
 			continue
@@ -391,6 +395,19 @@ func (m *Manager) markResidencyReleased(name, why string) {
 	rec.Detail = strings.TrimSpace(why)
 	m.residencyEmitLocked(*rec, ResidencyReasonReleased, why)
 	m.residencySaveLocked()
+}
+
+// recordResidencyLoaded —— 事件件补一行「装载/首次观测」（GAP-20261206-01）。
+//
+// 为什么：事件件原先只有 released / vanished 两类行，**没有 loaded** ⇒ 追一枚卵的来历时
+// 只看得见「它没了」，看不见「它什么时候被装上」。真机铁证（2026-12-05）：pid 81105 在
+// 事件件里只有一行 vanished（13:30:05Z），主账本却有 loaded_at=13:29:42Z —— 两侧对不上，
+// 「被谁停的」也无从对起。这一行让事件件自足：loaded → (released|vanished)。
+// ★ 只追加事件、不改账本字段语义；✗ 不重拉、✗ 不删记录（与 PatrolResidency 同口径）。
+func (m *Manager) recordResidencyLoaded(rec ResidencyRecord) {
+	detail := fmt.Sprintf("首次观测到活进程（pid=%d port=%d unit=%s）⇒ 事件件补一行 loaded，让 vanished/released 有前一行可追",
+		rec.PID, rec.Port, orDash(rec.Unit))
+	m.residencyEmitLocked(rec, ResidencyReasonLoaded, detail)
 }
 
 // ∎ 落盘 / 读盘（失败一律「降级但不静默改判」：读不到当空账，写不进只记一次日志）

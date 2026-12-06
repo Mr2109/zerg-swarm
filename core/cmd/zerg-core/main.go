@@ -196,6 +196,10 @@ func main() {
 	// POST /api/fleet/forget - 从运行态名册摘掉一台机（干跑 dry_run=true 只报计划；真删需 confirm=true；复用 store.Forget）
 	r.Post("/api/fleet/forget", handlers.FleetForgetHandler)
 
+	// 设备模型锁（设计-设备模型锁定-v0.5）：写锁 / 读锁列表
+	r.Post("/api/fleet/lock", handlers.FleetLockHandler)
+	r.Get("/api/fleet/locks", handlers.FleetLocksHandler)
+
 	// GET /api/fleet/status - 集群状态
 	r.Get("/api/fleet/status", handlers.StatusHandler)
 
@@ -367,6 +371,16 @@ func main() {
 	handlers.Scheduler = masterSched
 	// v2.5.5 T3: 注入对话库（建会话用）——与 chatStore 同源，避免 runChatTask 另开库
 	masterSched.SetChatStore(chatStore)
+	// 设备模型锁（设计-设备模型锁定-v0.5 §5.3）：任务执行机 = 模型注册表 ∩ 名册 ∩ 锁
+	masterSched.SetFleetConfig(func() *config.FleetConfig { return handlers.Config })
+	// 对话任务并发上限（Mr2109 2026-12-06：四台要 4 路；缺省 4，可用 ZERG_CHAT_MAX_CONCURRENT 覆盖）
+	chatConc := 4
+	if v := strings.TrimSpace(os.Getenv("ZERG_CHAT_MAX_CONCURRENT")); v != "" {
+		if n, perr := strconv.Atoi(v); perr == nil && n > 0 {
+			chatConc = n
+		}
+	}
+	masterSched.SetChatMaxConcurrent(chatConc)
 	// ★ 2026-11-21 任务终态 → 唤醒发起它的会话（Mr2109：「你在 Hermes 中，做的功能是虫族的」）。
 	//   病灶：任务跑完只改状态位，提交它的对话只能干等/轮询。
 	//   现在：终态事件落 <状态>/task-events.jsonl 之外，若该任务带 session_id，就往会话追加一条系统消息，
@@ -462,6 +476,7 @@ func main() {
 	r.Post("/api/tasks/{id}/reopen", handlers.TaskReopenHandler) // GAP-20261118-04：done 改判回队（必须带 why）
 	r.Post("/api/tasks/{id}/move", handlers.TaskMoveHandler)
 	r.Post("/api/tasks/{id}/priority", handlers.TaskPriorityHandler)
+	r.Post("/api/tasks/{id}/model", handlers.TaskModelHandler) // GAP-20261206-04：改派发模型
 	r.Post("/api/tasks/{id}/pause", handlers.TaskPauseHandler)
 	r.Post("/api/tasks/{id}/terminate", handlers.TaskTerminateHandler)
 	r.Post("/api/tasks/{id}/requeue", handlers.TaskRequeueHandler)
@@ -505,6 +520,7 @@ func main() {
 	r.Get("/api/tasks/{id}/diff", handlers.TaskDiffHandler)
 	// v2.5.5 虫族UI: 资源库/日志/文档
 	r.Get("/api/resources/{type}", handlers.ResourcesHandler)
+	r.Get("/api/logs", handlers.LogsHandler2)
 	r.Get("/api/logs/{kind}", handlers.LogsHandler2)
 	r.Get("/api/logs/task/{id}", handlers.LogsHandler2)
 	// 2026-09-13（C9 第 4 步）：宿主只留**读/浏览**——文档界面 + 它的写后端（原

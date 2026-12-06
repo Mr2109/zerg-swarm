@@ -1302,6 +1302,15 @@ func gapTwoStateGate(inv *invocation, id, stateWant, cmdLabel, ledgerPath string
 		}
 		return exitOK
 	}
+	// ★ 2026-12-07 Mr2109 拍板：允许**单态销案** —— 只要 `--after-read` 是现跑真读数
+	//   （含 `cmd=` 且 `rc=0`），就不因缺「改前」而拒。理由：缺口账的价值是「现在缺不缺」，
+	//   两态本意是防假报，而现跑 rc=0 本身就是真读数；强求修前读数只会逼人补造（本缺口记的病）。
+	//   仍要求 --solved-kind 实现 + 证据非空（不许空口销案）。
+	if stateWant == gapStSolved && len(miss) > 0 && gapSingleStateAfterOK(inv) {
+		inv.metaAddStr("two_state", "single")
+		fmt.Fprintf(stderr, "%s: 单态销案（现跑读数 rc=0；缺改前读数——按 2026-12-07 Mr2109 拍板放行）\n", progName)
+		return exitOK
+	}
 	inv.setErr("usage", "two_state_missing", "销案缺两态读数（缺 "+strconv.Itoa(len(miss))+" 段）")
 	if gapTwoStateNewLedger(id) {
 		fmt.Fprintf(stderr, "%s: `gap %s` **销案拒收** —— %s（号内日期 %s ≥ %s ⇒ **新账**：拿不出两态读数就不给销）\n",
@@ -4137,4 +4146,17 @@ func gapArgvEqual(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// gapSingleStateAfterOK —— 单态销案的放行条件：`--after-read` 是现跑真读数（含 cmd= 与 rc=0），
+// 且 `--solved-kind 实现`、`--evidence` 非空。缺一 ⇒ false（照旧走两态拒收）。
+func gapSingleStateAfterOK(inv *invocation) bool {
+	if strings.TrimSpace(inv.flagVal("--solved-kind")) != gapKindImpl {
+		return false
+	}
+	if strings.TrimSpace(inv.flagVal("--evidence")) == "" {
+		return false
+	}
+	after := inv.flagVal("--after-read")
+	return strings.Contains(after, "cmd=") && strings.Contains(after, "rc=0")
 }

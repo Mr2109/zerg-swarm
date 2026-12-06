@@ -778,7 +778,7 @@ func cmdTaskReviewGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	if len(inv.args) == 0 {
 		inv.setErr("usage", "missing_target", "缺任务 id")
-		fmt.Fprintf(stderr, "%s: `task review` 要一个任务 id（先 `zerg task ls --status manual_review`）\n", progName)
+		fmt.Fprintf(stderr, "%s: `task review` 要一个任务 id（先 `zerg task ls --where status=manual_review`）\n", progName)
 		return exitUsage
 	}
 	id := strings.TrimSpace(inv.args[0])
@@ -1203,6 +1203,7 @@ func schedStateRows(resp jsonObj) []map[string]string {
 		"model":         "",
 		"concurrency":   cell(resp["effective_max"]) + "/" + cell(resp["max_concurrent"]),
 		"queued":        cell(resp["queued"]),
+		"paused":        cell(resp["paused"]),
 		"waiting_retry": cell(resp["waiting_retry"]),
 		"claimed_by":    "",
 		"claimed_at":    "",
@@ -1217,6 +1218,7 @@ func schedStateRows(resp jsonObj) []map[string]string {
 		r["kind"] = "claimed"
 		r["concurrency"] = ""
 		r["queued"] = ""
+		r["paused"] = ""
 		r["waiting_retry"] = ""
 		rows = append(rows, r)
 	}
@@ -1226,7 +1228,7 @@ func schedStateRows(resp jsonObj) []map[string]string {
 // renderSchedState 渲染一份调度器状态载荷（show / pause / resume / set 共用出口）。
 func renderSchedState(inv *invocation, stdout, stderr io.Writer, resp jsonObj) int {
 	return listCmd(inv, stdout, stderr,
-		[]string{"kind", "id", "status", "model", "concurrency", "queued", "waiting_retry",
+		[]string{"kind", "id", "status", "model", "concurrency", "queued", "paused", "waiting_retry",
 			"claimed_by", "claimed_at", "heartbeat_at"},
 		schedStateRows(resp))
 }
@@ -2544,4 +2546,47 @@ func taskDonePreStateNote(outcome, reject string) string {
 		return "⇒ 真跑是幂等（同指纹 0 变）"
 	}
 	return "⇒ 可转 done"
+}
+
+// cmdTaskRm —— D3 删除任务（2026-12-07 · Mr2109 拍：开 D3 清账）。
+// 口径：队列里的任务照旧删；**历史里只删终结态**（done/failed/cancelled），服务端删前先归档。
+func cmdTaskRm(inv *invocation, stdout, stderr io.Writer) int {
+	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
+		return rc
+	}
+	if len(inv.args) == 0 {
+		inv.setErr("usage", "missing_target", "缺任务 id")
+		fmt.Fprintf(stderr, "%s: `task rm` 要一个任务 id（先 `%s task ls`）\n", progName, progName)
+		return exitUsage
+	}
+	id := inv.args[0]
+	if inv.dryRun {
+		fmt.Fprintln(stdout, "计划件（--dry-run · 零副作用 —— 未执行、未改任何状态）")
+		fmt.Fprintf(stdout, "  动作     : %s task rm %s\n", progName, id)
+		fmt.Fprintf(stdout, "  危险档   : %s（不可逆 · 服务端删前归档到 <状态目录>/task-archive-<日期>.jsonl）\n", dangerD3)
+		fmt.Fprintf(stdout, "  真跑需   : --confirm=%s --yes\n", id)
+		return exitOK
+	}
+	if !inv.confirmGiven || inv.confirm != id {
+		msg := fmt.Sprintf("确认值不匹配目标（--confirm 给的是 %q，目标是 %q）⇒ 不执行", inv.confirm, id)
+		if !inv.confirmGiven {
+			msg = fmt.Sprintf("`task rm` 是 D3 档 —— **缺 --confirm=%s ⇒ 不执行**", id)
+		}
+		inv.setErr("usage", "confirm_mismatch", msg)
+		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+		return exitUsage
+	}
+	status, body, err := sendJSON(newClient(), http.MethodDelete, "/api/tasks/"+id, "")
+	if err != nil {
+		inv.setErr("blocked", "unreachable", err.Error())
+		fmt.Fprintf(stderr, "%s: 删除失败：%v\n", progName, err)
+		return exitBlocked
+	}
+	if status != http.StatusOK {
+		inv.setErr("failed", "task_delete_failed", body)
+		fmt.Fprintf(stderr, "%s: 删除被拒（HTTP %d）：%s\n", progName, status, body)
+		return exitCodeOf("failed")
+	}
+	fmt.Fprintf(stdout, "%s\tdeleted\ttrue\n", id)
+	return exitOK
 }

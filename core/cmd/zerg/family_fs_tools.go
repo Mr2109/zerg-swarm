@@ -2094,6 +2094,13 @@ func lintGoSyntaxCLI(path string, data []byte) error {
 		}
 		return nil
 	}
+	// ★ 2026-12-06（任务 1795235109250541000 · GAP-20261110-04 补齐）：`.yaml/.yml` 同口径自检。
+	if strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml") {
+		if err := yamlParse(data); err != nil {
+			return fmt.Errorf("YAML 语法不合法（%d 字节）：%v —— 拒落件，目标件未动", len(data), err)
+		}
+		return nil
+	}
 	if !strings.HasSuffix(path, ".go") {
 		return nil
 	}

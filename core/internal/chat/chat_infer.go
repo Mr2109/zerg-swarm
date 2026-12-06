@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/agent"
@@ -31,6 +32,10 @@ type ChatInfer struct {
 	GatewayURL string // http://127.0.0.1:8082
 	AuthToken  string // X-Auth-Token
 	client     *http.Client
+
+	// noWriteBeat — 连续无写盘轮数（按会话 ID 分桶，带锁）
+	noWriteMu   sync.Mutex
+	noWriteBeat map[string]int
 }
 
 // NewChatInfer — 创建推理器
@@ -42,6 +47,7 @@ func NewChatInfer(gatewayURL, authToken string) *ChatInfer {
 	return &ChatInfer{
 		GatewayURL: gatewayURL,
 		AuthToken:  authToken,
+		noWriteBeat: make(map[string]int),
 		// ⚠ 这里**不许**再写死 http.Client.Timeout：单轮时长的唯一真源是**按卵推导**
 		//（loopcore 每轮用 chat.RoundTimeoutFor(model) 包 roundCtx；网关侧首 token 闸同表）。
 		// 写死 120s 就是第二个、且更短的真相 ⇒ 思考型长轮必被它先掐死：
@@ -261,6 +267,8 @@ const (
 	// chatBodyFloorHardMin — 硬下限：连这一格都装不下就**拒发**（与 max(ctx−prompt, 1024) 同口径）。
 	// 4096 是**正常态**的正文预留；ctx 真紧时可降级到 1024~4096（日志点名），低于 1024 一律拒发。
 	chatBodyFloorHardMin = 1024
+	// noWriteBeatAfter — 连续无写盘轮数阈值：达到即在系统提示尾部追加硬指令（先落件再验证）。
+	noWriteBeatAfter = 8
 )
 
 // chatBudgetPlan — 一轮输出的三格账（改前只有「max_tokens」一格，且各模型同值）。
@@ -568,6 +576,8 @@ func (p chatBudgetPlan) logResult(res *InferResult) {
 
 func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, msgs []map[string]any,
 	tools ...[]map[string]any) (*InferResult, error) {
+	// 先落件再验证硬节拍：按本轮工具面更新连续无写盘计数，达阈值则注入硬指令。
+	sysPrompt = c.applyNoWriteBeat(ctx, sysPrompt, tools...)
 	// 组装 messages：system + 历史消息（chat 格式——字符串 content）
 	msgsAll := make([]map[string]any, 0, len(msgs)+1)
 	msgsAll = append(msgsAll, map[string]any{"role": "system", "content": sysPrompt})
@@ -702,6 +712,8 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 // assistant 消息有 bug（output 空——实测）——chat 格式流式历史兼容 + reasoning_content 思考分离
 func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt string, msgs []map[string]any,
 	onDelta func(deltaType, text string), tools ...[]map[string]any) (*InferResult, error) {
+	// 先落件再验证硬节拍：按本轮工具面更新连续无写盘计数，达阈值则注入硬指令。
+	sysPrompt = c.applyNoWriteBeat(ctx, sysPrompt, tools...)
 	// P4-47 Hermes 规范: 温度 0.0（采样方差破坏 tool_call 内 JSON——fast.io 官方: Any sampling variance above zero can corrupt the JSON structure inside tool_call tags）
 	// P4-48 收尾轮温度: tools 里带 "__temp__" 特殊项 → 覆盖（收尾轮 0.3——最终回答多样性——工具轮恒 0.0）
 	toolTemp := 0.0
@@ -1799,4 +1811,61 @@ func firstN(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+// writeToolNames — 写面工具名（命中任一 ⇒ 本轮算「有写盘」）。
+// 覆盖：zerg fs write / zerg dev edit / patch_file / write_file / fs_write / fs_patch。
+var writeToolNames = map[string]bool{
+	"fs_write":   true,
+	"fs_patch":   true,
+	"write_file": true,
+	"patch_file": true,
+}
+
+// hasWriteTool — 本轮工具面里有没有写面工具（tools 是 chat 格式 []map[string]any）。
+func hasWriteTool(tools ...[]map[string]any) bool {
+	for _, group := range tools {
+		for _, t := range group {
+			name, _ := t["name"].(string)
+			if writeToolNames[name] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// applyNoWriteBeat — 「先落件再验证」硬节拍：
+//   - 本轮有写面工具 ⇒ 计数清零，原样返回 sysPrompt；
+//   - 本轮无写面工具 ⇒ 计数+1；达到 noWriteBeatAfter 时在系统提示尾部追加硬指令。
+//
+// 会话 ID 从 ctx 取（SessionIDFromCtx）；空 ID 用 "" 作桶键（单会话退化）。
+func (c *ChatInfer) applyNoWriteBeat(ctx context.Context, sysPrompt string, tools ...[]map[string]any) string {
+	sid := SessionIDFromCtx(ctx)
+
+	c.noWriteMu.Lock()
+	defer c.noWriteMu.Unlock()
+
+	if c.noWriteBeat == nil {
+		c.noWriteBeat = make(map[string]int)
+	}
+
+	if hasWriteTool(tools...) {
+		delete(c.noWriteBeat, sid)
+		return sysPrompt
+	}
+
+	c.noWriteBeat[sid]++
+	n := c.noWriteBeat[sid]
+	if n >= noWriteBeatAfter {
+		return sysPrompt + fmt.Sprintf("\n\n【硬节拍】你已连续 %d 轮只读——本轮必须先用 zerg fs write 或 patch 落一个文件，再做验证。", n)
+	}
+	return sysPrompt
+}
+
+// noWriteBeatCount — 测试/观测用：取某会话当前连续无写盘轮数（带锁）。
+func (c *ChatInfer) noWriteBeatCount(sid string) int {
+	c.noWriteMu.Lock()
+	defer c.noWriteMu.Unlock()
+	return c.noWriteBeat[sid]
 }

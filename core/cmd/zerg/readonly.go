@@ -1219,6 +1219,9 @@ func doctorItemsRaw(inv *invocation) []map[string]string {
 	items = append(items, doctorSignatureItem())
 	items = append(items, doctorDigestDialectItem())
 
+	// ⑩ TCC 权限（macOS 隐私保护目录可读性）
+	items = append(items, doctorTCCItem())
+
 	return items
 }
 

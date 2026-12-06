@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"github.com/Mr2109/zerg-swarm/core/internal/bridge"
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/loopcore"
 	"github.com/Mr2109/zerg-swarm/core/internal/prioqueue"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
@@ -418,13 +419,14 @@ type MasterScheduler struct {
 	//   让 prioPickLocked 本轮把对应件高于一切优先级/时间排序先取；认领离队即删除、
 	//   回归常规排序。只活一次，与 Task 自带优先级互不干扰，也不落盘。
 	moveToTopOnce  map[string]bool
-	agentCmd       string                // CA 启动命令（zerg-agent 路径）
-	agentEnv       []string              // CA 环境变量（网关地址/token）
-	taskDirForCall string                // v2.5.6: 当前 zerg 流程任务目录（write_file 工具写文件用）
-	pingMu         sync.Mutex            // v2.5.6 故障自愈: 模型探活缓存锁
-	pingCache      map[string]pingResult // v2.5.6 模型探活结果缓存（10s——排队任务不重复 ping）
-	store          StoreReader           // v2.5.6 ping 三级漏斗: 快照读取（第1级——快照优先——0ms）
-	started        bool                  // 2026-09-13 并发修复: 是否已显式 Start（构造期不执行任务——防重复启动后台循环）
+	agentCmd       string                     // CA 启动命令（zerg-agent 路径）
+	agentEnv       []string                   // CA 环境变量（网关地址/token）
+	fleetCfgSource func() *config.FleetConfig // 设备模型锁（v0.5）：任务执行机 = 注册表 ∩ 名册 ∩ 锁；nil ⇒ 静态表
+	taskDirForCall string                     // v2.5.6: 当前 zerg 流程任务目录（write_file 工具写文件用）
+	pingMu         sync.Mutex                 // v2.5.6 故障自愈: 模型探活缓存锁
+	pingCache      map[string]pingResult      // v2.5.6 模型探活结果缓存（10s——排队任务不重复 ping）
+	store          StoreReader                // v2.5.6 ping 三级漏斗: 快照读取（第1级——快照优先——0ms）
+	started        bool                       // 2026-09-13 并发修复: 是否已显式 Start（构造期不执行任务——防重复启动后台循环）
 	// ============ P1 优先权（queue-class / queue-aging / queue-device-affinity）============
 	picker   *prioqueue.Picker // class 三档 + 老化 30s + 保留位 4 的决策器（判据全在 prioqueue 包）
 	sticky   prioqueue.Sticky  // 茧 id → 设备（设备粘性；单设备时为空表，零开销）
@@ -711,6 +713,22 @@ func (s *MasterScheduler) AttachBridge(b *bridge.Bridge) {
 func (s *MasterScheduler) SetChatStore(store *chat.ChatStore) {
 	s.mu.Lock()
 	s.chatStore = store
+	s.mu.Unlock()
+}
+
+// SetChatMaxConcurrent 设对话任务并发上限（0 ⇒ 保持原零值语义=2）。
+// 2026-12-06（Mr2109）：四台设备要 4 路循环，而 chatSlotFree 的零值默认 2 会把并发硬砍到 2。
+func (s *MasterScheduler) SetChatMaxConcurrent(n int) {
+	s.mu.Lock()
+	s.chatMaxConcurrent = n
+	s.mu.Unlock()
+}
+
+// SetFleetConfig 注入 fleet 配置源（main 装配时调一次；nil ⇒ 任务执行机退回静态 chatTaskMachines）。
+// 传函数而不是值：配置热换件后调度器读到的是最新表，不用重启。
+func (s *MasterScheduler) SetFleetConfig(src func() *config.FleetConfig) {
+	s.mu.Lock()
+	s.fleetCfgSource = src
 	s.mu.Unlock()
 }
 
@@ -1308,12 +1326,19 @@ func (s *MasterScheduler) chatSlotFree() bool {
 	return s.chatInflight < maxConc
 }
 
-// depsBlocked 报告某任务是否因前置未 done 而不能认领（只看 status==done；查 queue/running/waiting/history 四处）。
+// depsBlocked 报告任务前置依赖是否未就绪（调用方持锁）。
+//
+// ★ GAP-20261205-12（2026-12-05 实测）：`task submit --depends-on <片>` 的官方口径是**片号**
+// （提交侧按片表 taskSubmitBoard / 调度侧 sliceBoardLocked 校验），而本函数原先只按任务 id
+// 逐字比对 ⇒ 片号永远匹配不到任务 id ⇒ 依赖永远判「未就绪」，件被永久扣下（实证：
+// task-1795020760894866000 依赖片 chat-empty-clean-v2，该片任务早已 done，仍被扣）。
+// 口径：先按任务 id 解（命中即用任务现态）；未命中再按片号解（片内任一任务 done ⇒ 该片完成）；
+// 两者都解不到 ⇒ 悬空依赖，照旧阻塞。片内只有 cancelled/queued/running 而无 done ⇒ 仍阻塞。
 func (s *MasterScheduler) depsBlocked(t *Task) bool {
 	if len(t.DependsOn) == 0 {
 		return false
 	}
-	statusOf := func(id string) string {
+	statusOfTask := func(id string) string {
 		for _, x := range s.queue {
 			if x.ID == id {
 				return x.Status
@@ -1326,10 +1351,41 @@ func (s *MasterScheduler) depsBlocked(t *Task) bool {
 		}
 		return ""
 	}
-	for _, dep := range t.DependsOn {
-		if statusOf(dep) != StatusDone {
-			return true
+	// statusOfSlice —— 片号解：返回该片内是否有 done（found=片在账上）。
+	statusOfSlice := func(slice string) (done bool, found bool) {
+		visit := func(x *Task) {
+			if x == nil || x.SliceID != slice {
+				return
+			}
+			found = true
+			if x.Status == StatusDone {
+				done = true
+			}
 		}
+		for _, x := range s.queue {
+			visit(x)
+		}
+		for _, m := range []map[string]*Task{s.running, s.waiting, s.history} {
+			for _, x := range m {
+				visit(x)
+			}
+		}
+		return done, found
+	}
+	for _, dep := range t.DependsOn {
+		if st := statusOfTask(dep); st != "" {
+			if st != StatusDone {
+				return true
+			}
+			continue
+		}
+		if done, found := statusOfSlice(dep); found {
+			if !done {
+				return true
+			}
+			continue
+		}
+		return true // 悬空依赖（既非任务 id 也非片号）
 	}
 	return false
 }
@@ -1516,7 +1572,9 @@ func (s *MasterScheduler) runTask(task *Task) {
 	// 默认写 workdir/.zerg/logs（worktree 内）——merge 删 worktree——跟踪数据断
 	baseEnv := s.agentEnv
 	if len(baseEnv) == 0 {
-		baseEnv = os.Environ()
+		// Q-186（Mr2109 2026-12-06 拍）：不再整份继承宿主环境——ZERG_* 只放路径类白名单，
+		// 其余（ROUTE_PINS/SUBTASK/TASK_DIR/SESSION*/PIN*）一律丢，防子代理被宿主态带跑。
+		baseEnv = filterAgentEnv(os.Environ())
 	}
 	// Hermes 协议转正（2026-09-08——C3 实测: 原生 tools 字段畸形 arguments→空参数归零——
 	// 外部 CA 任务一律 Hermes 化(XML 模板工具——不带 tools 字段)——Mr2109确认——与内核转正同线）
@@ -2723,14 +2781,16 @@ type SchedClaim struct {
 
 // SchedState 调度器状态快照（只读面 —— GAP-20260927-210 ② · GAP-20260929-26 ①）。
 type SchedState struct {
-	MaxConcurrent  int          `json:"max_concurrent"`  // 用户设定的并发上限
-	OnceRemaining  int          `json:"once_remaining"`  // `sched once` 剩余条数（0=未设）
-	EffectiveMax   int          `json:"effective_max"`   // 有效并发（paused ⇒ 0）
-	DispatchPaused bool         `json:"dispatch_paused"` // 是否已暂停派活
-	Running        int          `json:"running"`         // 在跑条数
-	Queued         int          `json:"queued"`          // 队列条数
-	WaitingRetry   int          `json:"waiting_retry"`   // 等环境恢复条数
-	Claimed        []SchedClaim `json:"claimed"`         // 在跑条目的领取面
+	MaxConcurrent  int            `json:"max_concurrent"`           // 用户设定的并发上限
+	OnceRemaining  int            `json:"once_remaining"`           // `sched once` 剩余条数（0=未设）
+	EffectiveMax   int            `json:"effective_max"`            // 有效并发（paused ⇒ 0）
+	DispatchPaused bool           `json:"dispatch_paused"`          // 是否已暂停派活
+	Running        int            `json:"running"`                  // 在跑条数
+	Queued         int            `json:"queued"`                   // 队列条数（含 paused —— 与 task ls 口径对齐）
+	Paused         int            `json:"paused"`                   // 队列中 paused 条数（Queued 的子集）
+	WaitingRetry   int            `json:"waiting_retry"`            // 等环境恢复条数
+	Claimed        []SchedClaim   `json:"claimed"`                  // 在跑条目的领取面
+	QueueByModel   map[string]int `json:"queue_by_model,omitempty"` // 队列按模型计数（排除 paused）
 }
 
 // SchedState 取调度器状态快照（只读 · 加锁一拍）。
@@ -2746,6 +2806,7 @@ func (s *MasterScheduler) SchedState() SchedState {
 		Queued:         len(s.queue),
 		WaitingRetry:   len(s.waiting),
 		Claimed:        []SchedClaim{},
+		QueueByModel:   map[string]int{},
 	}
 	for id, t := range s.running {
 		c := SchedClaim{ID: id, Status: t.Status, Model: t.Model, ClaimedBy: t.ClaimedBy}
@@ -2756,6 +2817,15 @@ func (s *MasterScheduler) SchedState() SchedState {
 			c.HeartbeatAt = t.HeartbeatAt.UTC().Format(time.RFC3339)
 		}
 		st.Claimed = append(st.Claimed, c)
+	}
+	for _, t := range s.queue {
+		if t.Status == "paused" {
+			st.Paused++
+			continue
+		}
+		if t.Model != "" {
+			st.QueueByModel[t.Model]++
+		}
 	}
 	sort.Slice(st.Claimed, func(i, j int) bool { return st.Claimed[i].ID < st.Claimed[j].ID })
 	return st
@@ -3370,16 +3440,23 @@ func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check
 			}
 			task.Steps[idx].Check = check
 		} else {
-			if strings.TrimSpace(do) == "" {
-				return nil, fmt.Errorf("edit 要 --do")
+			// GAP-20261206-05（Mr2109 2026-12-06）：edit 同时收 --check-cmd——
+			// 只改判据（do 为空）时**不动 done/证据**；只改 do 时照旧清进度。
+			if strings.TrimSpace(do) == "" && strings.TrimSpace(check) == "" {
+				return nil, fmt.Errorf("edit 要 --do 或 --check-cmd")
 			}
-			task.Steps[idx].Do = do
-			task.Steps[idx].Text = do
-			task.Steps[idx].Done = false
-			task.Steps[idx].Evidence = ""
-			task.Steps[idx].Degraded = false
-			task.Steps[idx].ArtifactSHA = ""
-			task.Steps[idx].Partial = ""
+			if strings.TrimSpace(do) != "" {
+				task.Steps[idx].Do = do
+				task.Steps[idx].Text = do
+				task.Steps[idx].Done = false
+				task.Steps[idx].Evidence = ""
+				task.Steps[idx].Degraded = false
+				task.Steps[idx].ArtifactSHA = ""
+				task.Steps[idx].Partial = ""
+			}
+			if strings.TrimSpace(check) != "" {
+				task.Steps[idx].Check = check
+			}
 		}
 		task.StructureRev++
 		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
@@ -3401,7 +3478,51 @@ func (s *MasterScheduler) DeleteTask(taskID string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("task %s is not queued (only queued tasks can be deleted)", taskID)
+	// ② 终结态历史（2026-12-07 · Mr2109 拍：开 D3 清账）——先归档、再从历史删；非终结态拒删。
+	ht, ok := s.history[taskID]
+	if !ok {
+		return fmt.Errorf("task %s 不在队列也不在历史里", taskID)
+	}
+	switch ht.Status {
+	case StatusDone, StatusFailed, StatusCancelled:
+	default:
+		return fmt.Errorf("task %s 状态 %s 不是终结态（只允许删 done/failed/cancelled）", taskID, ht.Status)
+	}
+	if err := archiveDeletedTask(ht); err != nil {
+		return fmt.Errorf("归档失败（未删除）：%w", err)
+	}
+	delete(s.history, taskID)
+	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+		return fmt.Errorf("删除后落盘失败：%w", err)
+	}
+	log.Printf("🗑️ scheduler: task %s deleted（终结态 · 已归档）", taskID)
+	return nil
+}
+
+// archiveDeletedTask —— 删前归档到 <状态目录>/task-archive-<日期>.jsonl（一条一行）。
+// 为什么要归档：D3 不可逆，留副本才能事后追「这活当初怎么结的」。
+func archiveDeletedTask(t *Task) error {
+	if t == nil {
+		return fmt.Errorf("空任务")
+	}
+	dir := statepath.Dir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f := filepath.Join(dir, "task-archive-"+time.Now().Format("20060102")+".jsonl")
+	b, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	fh, err := os.OpenFile(f, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer fh.Close()
+	if _, err := fh.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	return fh.Sync()
 }
 
 // copyReportToTaskDir 复制 worktree 报告到任务目录（merge 后报告保留——2026-08-21 Mr2109发现修复）
@@ -3761,7 +3882,17 @@ func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
 		log.Printf("📌 scheduler: task %s 租约内沿用 %s（剩 %s，已续期）", taskID, l.Machine, time.Until(l.ExpireAt).Round(time.Second))
 		return l.Machine
 	}
-	n := len(chatTaskMachines)
+	machines := chatTaskMachines
+	if s.fleetCfgSource != nil {
+		if cfg := s.fleetCfgSource(); cfg != nil && model != "" {
+			if ms := machinesForModel(cfg, model); len(ms) > 0 {
+				machines = ms
+			} else {
+				log.Printf("⚠️ scheduler: 模型 %s 无可用执行机（锁/名册全剔）⇒ 按静态表兜底", model)
+			}
+		}
+	}
+	n := len(machines)
 	if n == 0 {
 		return ""
 	}
@@ -3771,6 +3902,15 @@ func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
 			busy[l.Machine]++
 		}
 	}
+	// 2026-12-06（Mr2109 实测：四台只有两路在算）：租约只在步切换刷新、步间会过期 ⇒
+	// 只看租约会把「同一台真在跑」的并发算丢 ⇒ 每次挑到第一台热机（Mr2109），pc02 空转。
+	// 以运行账补一遍真实占用（在跑任务的 machine 才是真相）。
+	for id, rt := range s.running {
+		if id == taskID || rt.Machine == "" {
+			continue
+		}
+		busy[rt.Machine]++
+	}
 	take := func(m, why string) string {
 		s.chatTaskMachineOf[taskID] = machineLease{Machine: m, ExpireAt: now.Add(chatMachineLeaseTTL)}
 		if why != "" {
@@ -3778,17 +3918,25 @@ func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
 		}
 		return m
 	}
-	// ① 驻留 + 空闲（从轮次起点扫，保持分散）
+	// ① 驻留 + 空闲：多机同分时**按字母序取并留日志**（Q-213：可解释偏好面，替代隐式轮转）
+	var warmIdle []string
 	for i := 0; i < n; i++ {
-		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
+		m := machines[(s.chatMachineTurn+i)%n]
 		if busy[m] == 0 && s.machineWarm(m, model) {
-			s.chatMachineTurn = (s.chatMachineTurn + i + 1) % n
-			return take(m, "该机已驻留 "+model+" 且空闲")
+			warmIdle = append(warmIdle, m)
 		}
+	}
+	if len(warmIdle) > 0 {
+		sort.Strings(warmIdle)
+		if len(warmIdle) > 1 {
+			log.Printf("🎯 scheduler: task %s 多机同分（%s）⇒ 按字母序取 %s", taskID, strings.Join(warmIdle, ","), warmIdle[0])
+		}
+		s.chatMachineTurn = (s.chatMachineTurn + 1) % n
+		return take(warmIdle[0], "该机已驻留 "+model+" 且空闲")
 	}
 	// ② 任意空闲
 	for i := 0; i < n; i++ {
-		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
+		m := machines[(s.chatMachineTurn+i)%n]
 		if busy[m] == 0 {
 			s.chatMachineTurn = (s.chatMachineTurn + i + 1) % n
 			if !s.machineWarm(m, model) {
@@ -3797,18 +3945,24 @@ func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
 			return take(m, "")
 		}
 	}
-	// ③ 驻留但忙 ⇒ 仍钉驻留那台（模型热的价值大于等空闲）
+	// ③ 驻留但忙 ⇒ 选**最闲**的驻留机（原先取第一台 ⇒ 全压 Mr2109、pc02 空转）
+	bestWarm, bestWarmN := "", 1<<30
 	for i := 0; i < n; i++ {
-		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
-		if s.machineWarm(m, model) {
-			s.chatMachineTurn = (s.chatMachineTurn + i + 1) % n
-			return take(m, "已驻留但忙（热机优先于空闲冷机）")
+		m := machines[(s.chatMachineTurn+i)%n]
+		if !s.machineWarm(m, model) {
+			continue
+		}
+		if busy[m] < bestWarmN {
+			bestWarm, bestWarmN = m, busy[m]
 		}
 	}
+	if bestWarm != "" {
+		return take(bestWarm, "已驻留但忙 ⇒ 取最闲驻留机")
+	}
 	// ④ 全忙 ⇒ 最闲
-	best, bestN := chatTaskMachines[s.chatMachineTurn%n], 1<<30
+	best, bestN := machines[s.chatMachineTurn%n], 1<<30
 	for i := 0; i < n; i++ {
-		m := chatTaskMachines[(s.chatMachineTurn+i)%n]
+		m := machines[(s.chatMachineTurn+i)%n]
 		if busy[m] < bestN {
 			best, bestN = m, busy[m]
 		}

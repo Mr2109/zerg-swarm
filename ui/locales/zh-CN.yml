@@ -65,6 +65,7 @@ cluster.machine_backend: "  后端: %{state}"
 cluster.machine_active: "  在飞: %{n} 个请求"
 cluster.machine_gpupct: "  GPU 占用: %{pct}"
 cluster.machine_sha: "  版本: %{sha}"
+cluster.machine_sha_same: "  版本: %{sha}（源同）"
 cluster.machine_origin: "  源提交: %{sha}"
 # ★ 2026-11-29：backend_state 的 7 个人话译名（Mr2109：「idle_armed ready 应该显示中文 英文才用这个」）。
 #   内部串只在 app.rs 的 match 分支里出现，用户永远看到这里的中文。

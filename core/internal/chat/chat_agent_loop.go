@@ -62,12 +62,23 @@ func CompactToolResults(msgs []map[string]any, keepRecent int) []map[string]any 
 			toolCount--
 			content, _ := m["content"].(string)
 			if len([]rune(content)) > 100 {
-				// 旧工具结果 → 一行摘要（保留 call_id 关联——模型知道可重调工具拿全量）
-				short := string([]rune(content)[:80]) + "…"
+				// P1-工具-1（对标 Hermes · 2026-12-06）：旧工具结果不再压成一行——
+				// 全文落 <状态目录>/spillover/<sha1>.txt，正文留预览 1500 字 + 路径。
+				r := []rune(content)
+				preview := content
+				if len(r) > 1500 {
+					preview = string(r[:1500]) + "…"
+				}
+				var body string
+				if p, err := spillToolResult(content); err == nil {
+					body = fmt.Sprintf("<persisted-output>%s\n[完整结果已落盘：%s · 可用 zerg work read 或 cat 读取]</persisted-output>", preview, p)
+				} else {
+					body = fmt.Sprintf("<persisted-output>%s[落盘失败：%v]</persisted-output>", preview, err)
+				}
 				out = append(out, map[string]any{
 					"role":         "tool",
 					"tool_call_id": m["tool_call_id"],
-					"content":      fmt.Sprintf("[工具结果已压缩——如需完整结果请重新调用该工具] %s", short),
+					"content":      body,
 				})
 				continue
 			}
