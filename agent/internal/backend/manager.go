@@ -143,9 +143,13 @@ type loadWaiter struct {
 
 // Manager 后端管理器，线程安全。多模型驻留 + 五档裁决淘汰（Q1/Q2）。
 type Manager struct {
-	mu          sync.Mutex
-	procs       map[string]*subproc    // model → subproc（多模型驻留）
-	loading     map[string]*loadWaiter // model → 正在加载的等待组（请求合并）
+	mu      sync.Mutex
+	procs   map[string]*subproc    // model → subproc（多模型驻留）
+	loading map[string]*loadWaiter // model → 正在加载的等待组（请求合并）
+	// exitCodes —— 06-01（2026-12-07）：回收者拿到的**真实退出码**，等巡检写驻留账本时取走。
+	// 为什么放内存而不直接写账本：账本行由巡检（pid 不在活）时写，两处不在一起；
+	// 没有这一格，rc=0 正常退出与崩溃都只能记成 process_vanished（无法区分）。
+	exitCodes   map[string]int
 	registry    *registry.Registry
 	machine     string
 	maxResident int // 驻留上限（<=0 视为默认单槽；见 EnvMaxResident / SetMaxResident）
@@ -1596,6 +1600,11 @@ func (m *Manager) onEngineExit(modelName string, sp *subproc, pid int, err error
 	}
 	sp.proc = nil
 	sp.port = 0
+	// 06-01：把真实退码留给巡检写账本时取走（model 维度；被下一次回收覆盖前有效）。
+	if m.exitCodes == nil {
+		m.exitCodes = map[string]int{}
+	}
+	m.exitCodes[modelName] = exitCode
 	m.mu.Unlock()
 	log.Printf("[backend] ⚠ 引擎进程已退出并回收（不再报 ready）: model=%s pid=%d cause=%s exit=%d signal=%q err=%v",
 		modelName, pid, exitDesc, exitCode, exitSignal, err)

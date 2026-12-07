@@ -582,8 +582,7 @@ pub async fn fleet_lock_blocking(machine: &str, locked: bool, model: &str) -> Re
 
 // fleet_models_by_host_async —— (host, model) 列表（设备卡片按机过滤下拉用）
 pub fn fleet_models_by_host_async() -> Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>> {
-    let out: Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>> =
-        Arc::new(Mutex::new(None));
+    let out: Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>> = Arc::new(Mutex::new(None));
     let out2 = out.clone();
     runtime().spawn(async move {
         let res = sync_get_public("/api/fleet/models").await;
@@ -2560,27 +2559,42 @@ pub fn task_root() -> std::path::PathBuf {
 // 这里只做「读当前值」与「设为默认/清除」，不在 UI 侧存第二份。
 
 /// 读当前对话默认模型（GET /api/chat/default-model）
+///
+/// ★ 2026-12-07 真机缺陷：UI 与主控由 launchd 同时拉起，UI 先起时这条请求会撞
+/// 「error sending request」（连接尚未被主控接住），而调用方把错误直接塞进
+/// `send_error` ⇒ 每次开 UI 都弹一条红条「⚠ 请求失败」。这条读是**非关键读**：
+/// 这里加短退避重试（最多 5 次，共约 4s），仍失败也只是回到「未设默认」，
+/// 不再让启动竞态升级成全局错误横幅（调用方同步改成不把它当 send_error）。
 pub fn fetch_chat_default_model_async() -> SharedResult<Value> {
     let out: SharedResult<Value> = Arc::new(Mutex::new(None));
     let out2 = out.clone();
     runtime().spawn(async move {
         let client = http_client_json();
         let url = format!("{}/api/chat/default-model", api_base());
-        let resp = client
-            .get(&url)
-            .header("X-Auth-Token", api_token())
-            .send()
-            .await;
-        match resp {
-            Ok(r) => match json_body(r).await {
-                Ok(v) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(v)),
-                Err(e) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(e)),
-            },
-            Err(e) => {
-                *out2.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(Err(t!("err.request", err = e).to_string()))
+        let mut last_err: Option<String> = None;
+        for attempt in 0..5u32 {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(300 * attempt as u64)).await;
+            }
+            match client
+                .get(&url)
+                .header("X-Auth-Token", api_token())
+                .send()
+                .await
+            {
+                Ok(r) => match json_body(r).await {
+                    Ok(v) => {
+                        *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(v));
+                        return;
+                    }
+                    Err(e) => last_err = Some(e),
+                },
+                Err(e) => last_err = Some(t!("err.request", err = e).to_string()),
             }
         }
+        *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(
+            last_err.unwrap_or_else(|| t!("err.request", err = "?").to_string())
+        ));
     });
     out
 }

@@ -1163,7 +1163,10 @@ impl ChatView {
                         .and_then(|x| x.as_str())
                         .map(|s| s.to_string());
                 }
-                Some(Err(e)) => self.send_error = Some(e),
+                // ★ 2026-12-07：这条读**不是关键路径**（拿不到就是「未设默认」）。
+                // 启动竞态/主控繁忙时不许把它升级成全局红条「⚠ 请求失败」——
+                // 重试已在 api 层做过 5 轮，仍失败就静默留空，下一轮交互会自愈。
+                Some(Err(_e)) => {}
                 None => self.default_fetch_pending = Some(p),
             }
         }

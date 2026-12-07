@@ -1114,7 +1114,7 @@ func devRunReportTest(inv *invocation, stdout, stderr io.Writer, pkg, runPattern
 		return exitFail
 	}
 
-	fmt.Fprintf(stdout, "%s: 通过（跑了 %d 个用例）\n", progName, runCount)
+	fmt.Fprint(stdout, devRunPassLine(progName, runCount, runPattern))
 	return exitOK
 }
 
@@ -1316,4 +1316,15 @@ func cmdDevRevert(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "%s: %s 已恢复至 %s\n", progName, file, sha)
 	return exitOK
+}
+
+// devRunPassLine —— `work run --test` 的通过行（2026-12-07 · GAP-20261207-15）。
+//
+// 为什么带 `--run`：原输出只有「通过（跑了 N 个用例）」，六条不同用例的输出 sha256 逐字相同
+// ⇒ 批量跑测时父代分不出**跑的是哪一条**（误传错 --run 也长得一样）。
+func devRunPassLine(progName string, runCount int, runPattern string) string {
+	if r := strings.TrimSpace(runPattern); r != "" {
+		return fmt.Sprintf("%s: 通过（跑了 %d 个用例 · --run %s）\n", progName, runCount, r)
+	}
+	return fmt.Sprintf("%s: 通过（跑了 %d 个用例）\n", progName, runCount)
 }

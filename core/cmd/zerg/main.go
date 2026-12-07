@@ -1072,6 +1072,7 @@ func init() {
 	commands = append(commands, cmdtable_archive()...)
 	commands = append(commands, cmdtable_compat()...)
 	commands = append(commands, cmdtable_config()...)
+	commands = append(commands, cmdtable_failures()...)
 	commands = append(commands, cmdtable_gap()...)
 	commands = append(commands, cmdtable_metrics()...)
 	commands = append(commands, cmdtable_trace()...)

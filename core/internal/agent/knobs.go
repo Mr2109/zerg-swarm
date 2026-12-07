@@ -51,6 +51,7 @@ var knobs = []Knob{
 	{Name: "gateway.circuitCooldown", File: "core/internal/gateway/gateway.go", Symbol: "circuitCooldown", Expr: "30 * time.Second", Face: "无面", Note: "熔断自动恢复冷却"},
 	{Name: "gateway.circuitFailThreshold", File: "core/internal/gateway/gateway.go", Symbol: "circuitFailThreshold", Expr: "8", Face: "无面", Note: "熔断失败阈值"},
 	{Name: "gateway.healthyTripLimit", File: "core/internal/gateway/gateway.go", Symbol: "healthyTripLimit", Expr: "10", Face: "无面", Note: "健康跳闸上限"},
+	{Name: "gateway.staleResidentTTL", File: "core/internal/gateway/gateway.go", Symbol: "staleResidentTTL", Expr: "30 * time.Second", Face: "无面", Note: "「自称驻留、实际 model not available」机器的隔离期（2026-12-07 补登记）"},
 	{Name: "gateway.startupGrace", File: "core/internal/gateway/gateway.go", Symbol: "startupGrace", Expr: "30 * time.Second", Face: "无面", Note: "启动宽限"},
 	{Name: "gateway.sessionTTL", File: "core/internal/gateway/gateway.go", Symbol: "sessionTTL", Expr: "30 * time.Minute", Face: "无面", Note: "会话 TTL"},
 	{Name: "gateway.maxSessionBindings", File: "core/internal/gateway/gateway.go", Symbol: "maxSessionBindings", Expr: "512", Face: "无面", Note: "绑定表硬上限（O-7）"},

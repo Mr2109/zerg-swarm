@@ -300,6 +300,26 @@ func compactUsageFor(msgs []map[string]any, cfg Config) int {
 	return compactUsageTokens(msgs)
 }
 
+// compactUsageAfterIdle —— 「空转一次之后」引擎自报数还算不算数（2026-12-08 假死修）。
+//
+// 病（实测 00:06）：一轮 fs_read/code show 回执 15 KB ⇒ shouldCompact 的单条闸命中 ⇒
+// 真去压；压缩器按用量判 below_threshold ⇒ 不动历史（返回 ok=false）。可终态判据用的是
+// **引擎上一轮自报的 LastPromptTokens**（旧窗、大数）⇒ 判「仍超」⇒ 第二次即
+// compression_exhausted，而实际用量只有预算的 3%。两套口径互不知情，会话白死。
+//
+// 判据：压缩器**刚刚拿这份 msgs 实测过**（它就是这轮说不超的）⇒ 估算在预算内时，
+// 引擎旧数作废（返回 0，让 compactUsageFor 回落估算）；估算仍在预算外则保留旧数，
+// 免得把真溢出当成没事。
+func compactUsageAfterIdle(cfg Config, msgs []map[string]any) int {
+	if cfg.LastPromptTokens <= 0 {
+		return cfg.LastPromptTokens
+	}
+	if compactUsageTokens(msgs) < resolveCompactBudget(cfg) {
+		return 0
+	}
+	return cfg.LastPromptTokens
+}
+
 // compactOverBudget —— 终态判据：**只看用量是否真的超过预算**（GAP-20261123-05）。
 //
 // 为什么不能用 shouldCompact 当终态判据：shouldCompact 是「要不要压」的触发闸，里面还含

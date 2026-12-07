@@ -28,6 +28,7 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
 	"github.com/Mr2109/zerg-swarm/core/internal/contract"
+	"github.com/Mr2109/zerg-swarm/core/internal/failures"
 	"github.com/Mr2109/zerg-swarm/core/internal/loopcore"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
@@ -2222,6 +2223,31 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	payload, _ := json.Marshal(donePayload)
 	writeSSE("done", string(payload))
+
+	// T7（2026-12-07）：对话「未交付」⇒ 给**父任务**写一条失败事实。
+	// 判据抽在 recordChatUndelivered 里，便于单测直接钉（不靠跑真对话）。
+	recordChatUndelivered(se.ParentTaskID, kres.DeliveryVerdict, kres.DeliveryReason)
+}
+
+// recordChatUndelivered —— 对话未交付 ⇒ 父任务收一条失败事实。
+//
+// 口径（三选一，别放宽）：
+//   - 只记 `undelivered`（`partial` 不记，避免灌水）；
+//   - 必须有 `ParentTaskID`（没有消费方就不记）；
+//   - 写失败只告警不阻断（账本是旁路，不许把主流程带崩）。
+func recordChatUndelivered(parentTaskID, verdict, reason string) {
+	if verdict != "undelivered" || parentTaskID == "" {
+		return
+	}
+	if err := failures.Record(failures.Facts{
+		Subject:  parentTaskID,
+		Kind:     "undelivered",
+		Basis:    "api/chat_handlers.go:recordChatUndelivered",
+		Evidence: strings.TrimSpace(reason),
+		Action:   "report",
+	}); err != nil {
+		log.Printf("⚠ 失败事实写入失败（不阻断 · task=%s）：%v", parentTaskID, err)
+	}
 }
 
 // ─────────── 搜索 ───────────
@@ -2452,7 +2478,7 @@ func (p *chatTurnProgress) emitHeartbeat() {
 		"out_chars":         p.outChars,
 		"last_event":        p.lastEvent,
 		"last_event_age_ms": nowT.Sub(p.lastEventAt).Milliseconds(),
-		"stalled":           ageMS >= chatProgressStallMS,
+		"stalled":           ageMS >= chatStallMSFor(p.phase),
 	})
 	sink := p.sink
 	p.mu.Unlock()

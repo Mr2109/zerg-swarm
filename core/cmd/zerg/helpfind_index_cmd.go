@@ -35,6 +35,8 @@ import (
 // ★ 为什么是常量而不是嵌入件：本面**零依赖**（见件头 ①）。加族时本表缺一行 ⇒ 渲染落
 // `hfIndexDescFallback` 并在 stderr 明告（**不静默**、也不因此退 2 —— 索引本身仍然成立）。
 var hfIndexFamDesc = map[string]string{
+	// 2026-12-07：failures 族入索引（失败事实的读取面 = `zerg failures ls`）
+	"failures": "失败事实：列账（按 kind/subject/时间收窄）、去重折叠、坏行计数 —— 只读，真源 <状态目录>/zerg-failures.jsonl",
 	// 2026-11-26：worktree 族（只读面 + 合流面）入索引
 	"worktree":   "工作树隔离：ls/diff 只读看树，merge 把会话工作树合回主干（人签）",
 	"search":     "全设备搜索：files 按名（mac 走 Spotlight 索引）/ content 按内容（rg 优先）；超预算说「未扫完」不给结论",

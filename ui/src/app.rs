@@ -1755,15 +1755,18 @@ impl ZergApp {
                                                     .and_then(|n| n.as_str())
                                                     .unwrap_or("");
                                                 let is_locked = !locked_model.is_empty();
-                                                let lock_icon = if is_locked { "🔓" } else { "🔒" };
+                                                let lock_icon =
+                                                    if is_locked { "🔓" } else { "🔒" };
                                                 if ui.button(lock_icon).clicked() {
                                                     let m = name.clone();
                                                     let cur_model = model.to_string();
                                                     let new_locked = !is_locked;
                                                     let perr = self.poll_err.clone();
                                                     api::runtime().spawn(async move {
-                                                        if let Err(e) =
-                                                            api::fleet_lock_blocking(&m, new_locked, &cur_model).await
+                                                        if let Err(e) = api::fleet_lock_blocking(
+                                                            &m, new_locked, &cur_model,
+                                                        )
+                                                        .await
                                                         {
                                                             *lock_recover(&perr) =
                                                                 Some(format!("模型锁: {e}"));
@@ -1792,22 +1795,34 @@ impl ZergApp {
                                                     .and_then(|r| r.ok())
                                                     .unwrap_or_default();
                                             }
-                                            egui::ComboBox::from_id_salt(format!("model_sel_{}", name))
-                                                .selected_text(model.to_string())
-                                                .width(150.0)
-                                                .show_ui(ui, |ui| {
+                                            egui::ComboBox::from_id_salt(format!(
+                                                "model_sel_{}",
+                                                name
+                                            ))
+                                            .selected_text(model.to_string())
+                                            .width(150.0)
+                                            .show_ui(
+                                                ui,
+                                                |ui| {
                                                     for cand in &cands {
-                                                        if ui.selectable_label(cand == model, cand).clicked() {
+                                                        if ui
+                                                            .selectable_label(cand == model, cand)
+                                                            .clicked()
+                                                        {
                                                             pick = Some(cand.clone());
                                                         }
                                                     }
-                                                });
+                                                },
+                                            );
                                             if let Some(newm) = pick {
                                                 let mm = name.clone();
                                                 let perr = self.poll_err.clone();
                                                 api::runtime().spawn(async move {
-                                                    if let Err(e) = api::fleet_load_blocking(&mm, &newm).await {
-                                                        *lock_recover(&perr) = Some(format!("切模型: {e}"));
+                                                    if let Err(e) =
+                                                        api::fleet_load_blocking(&mm, &newm).await
+                                                    {
+                                                        *lock_recover(&perr) =
+                                                            Some(format!("切模型: {e}"));
                                                     }
                                                 });
                                             }
@@ -1862,17 +1877,33 @@ impl ZergApp {
                                                     sha = sha_short.to_string()
                                                 ));
                                             }
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                                // 2026-12-07：拆输入(预填)/输出(生成) —— ↑输入 ↓输出
-                                                let in_tps = mv.get("input_tokens_per_sec").and_then(|n| n.as_f64()).unwrap_or(0.0);
-                                                let out_tps = mv.get("output_tokens_per_sec").and_then(|n| n.as_f64()).unwrap_or(0.0);
-                                                let tps_s = if in_tps > 0.0 || out_tps > 0.0 {
-                                                    format!("↑{:.0} ↓{:.1} tok/s", in_tps, out_tps)
-                                                } else {
-                                                    "—".to_string()
-                                                };
-                                                ui.label(egui::RichText::new(tps_s).size(11.0).weak());
-                                            });
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Min),
+                                                |ui| {
+                                                    // 2026-12-07：拆输入(预填)/输出(生成) —— ↑输入 ↓输出
+                                                    let in_tps = mv
+                                                        .get("input_tokens_per_sec")
+                                                        .and_then(|n| n.as_f64())
+                                                        .unwrap_or(0.0);
+                                                    let out_tps = mv
+                                                        .get("output_tokens_per_sec")
+                                                        .and_then(|n| n.as_f64())
+                                                        .unwrap_or(0.0);
+                                                    let tps_s = if in_tps > 0.0 || out_tps > 0.0 {
+                                                        format!(
+                                                            "↑{:.0} ↓{:.1} tok/s",
+                                                            in_tps, out_tps
+                                                        )
+                                                    } else {
+                                                        "—".to_string()
+                                                    };
+                                                    ui.label(
+                                                        egui::RichText::new(tps_s)
+                                                            .size(11.0)
+                                                            .weak(),
+                                                    );
+                                                },
+                                            );
                                         });
                                     });
                                 }

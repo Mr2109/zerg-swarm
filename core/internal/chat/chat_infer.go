@@ -45,8 +45,8 @@ func NewChatInfer(gatewayURL, authToken string) *ChatInfer {
 	// 不影响任何转发语义；网关**之后**的真实推理节点在本进程不可知 ⇒ 不猜（见 obs_semconv.go）。
 	ObsSetInferEndpoint(gatewayURL)
 	return &ChatInfer{
-		GatewayURL: gatewayURL,
-		AuthToken:  authToken,
+		GatewayURL:  gatewayURL,
+		AuthToken:   authToken,
 		noWriteBeat: make(map[string]int),
 		// ⚠ 这里**不许**再写死 http.Client.Timeout：单轮时长的唯一真源是**按卵推导**
 		//（loopcore 每轮用 chat.RoundTimeoutFor(model) 包 roundCtx；网关侧首 token 闸同表）。
@@ -1711,6 +1711,11 @@ func toolCallFromArgs(name string, args map[string]any, rawCall string) agent.To
 // parseTextToolCalls — 从正文取工具调用（GAP-20261017-14）。
 // 返回 calls（可空）· rest（剥掉已认出调用后的正文）· broken（有「像调用但解不出」的残片）。
 func parseTextToolCalls(content string, face *toolFace) ([]agent.ToolCall, string, bool) {
+	// 形态 E（2026-12-07 · 实测死法）：`<tool_call>` **只开不闭**（ME 路真跑撞到，5 次即整轮失败、正文全丢）。
+	// 必须在取 spans 之前判：未闭合时 spans 可能非空，会先掉进下面的形态 C 而走不到补救。
+	if calls, rest, ok := repairUnclosedToolCall(content); ok {
+		return calls, rest, false
+	}
 	spans := toolCallSpans(content)
 	if len(spans) == 0 {
 		// 形态 D（GAP-20261018-08）：XML 风格 `<invoke name="x"><parameter name="k">v</parameter></invoke>`
@@ -1868,4 +1873,26 @@ func (c *ChatInfer) noWriteBeatCount(sid string) int {
 	c.noWriteMu.Lock()
 	defer c.noWriteMu.Unlock()
 	return c.noWriteBeat[sid]
+}
+
+// repairUnclosedToolCall —— 形态 E：`<tool_call>` 只开不闭时的**最小**补救（2026-12-07）。
+//
+// 为什么做：真跑实测（ME 路）模型吐出完整 `<function=zerg>` ＋ 闭合的 `<parameter=…>`，
+// 只差一个 `</tool_call>` ⇒ 被当坏格式；连撞 5 次后整轮 `tool_call_parse_failed`，正文全丢。
+// 为什么只补标签：参数/函数名一律不猜 —— 缺任一完整要素就返回 ok=false，交回 bad_format 阶梯。
+func repairUnclosedToolCall(content string) ([]agent.ToolCall, string, bool) {
+	i := strings.LastIndex(content, "<tool_call>")
+	if i < 0 || strings.Contains(content[i:], "</tool_call>") {
+		return nil, content, false
+	}
+	tail := content[i:]
+	if !strings.Contains(tail, "<function=") || !strings.Contains(tail, "</parameter>") {
+		return nil, content, false
+	}
+	repaired := content + "\n</tool_call>"
+	calls := parseXMLToolCalls(repaired)
+	if len(calls) == 0 {
+		return nil, content, false
+	}
+	return calls, strings.TrimSpace(stripXMLToolCalls(repaired)), true
 }

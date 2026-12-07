@@ -7,6 +7,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/failures"
 	"log"
 	"os"
 	"os/exec"
@@ -595,7 +596,10 @@ func (s *Scheduler) handleFailure(issuePath string, exitCode int, stderr string)
 
 	// 重试次数 ≥ maxRetries → 死信
 	if retryCount >= s.retryLimit() {
-		newContent, terr := CanDead(content, StatusRunning)
+		// ★ 2026-12-07（Q5 · GAP-20261207-14）：这两格原先**零产生点**（事实面只有设计稿有它）。
+		//   重试耗尽与落死信是两个不同事实 ⇒ 各记一条（dedupe_key 含 kind，不会互相折叠）。
+		recordRetryExhausted(issuePath, retryCount, s.retryLimit(), "agent/scheduler.go:597")
+		newContent, terr := CanDead(content, issue.Status)
 		if terr != nil {
 			log.Printf("⚠️ failed to mark dead %s: %v", issuePath, terr)
 		} else {
@@ -605,6 +609,7 @@ func (s *Scheduler) handleFailure(issuePath string, exitCode int, stderr string)
 				}
 			}
 		}
+		recordDeadLetter(issuePath, "agent/scheduler.go:614")
 		log.Printf("📛 dead letter: %s (retries %d reached limit %d)", issuePath, retryCount, s.retryLimit())
 		return
 	}
@@ -617,7 +622,7 @@ func (s *Scheduler) handleFailure(issuePath string, exitCode int, stderr string)
 	if existed && time.Since(lastTime) < s.cooldown() {
 		// 冷却中——但先查死信（重试 ≥ maxRetries → dead——不受冷却影响——防无限循环）
 		if retryCount >= s.retryLimit() {
-			newContent, terr := CanDead(content, StatusRunning)
+			newContent, terr := CanDead(content, issue.Status) // ✗ 不传常量：终态守卫必须看到真实状态（GAP-20261207-12）
 			if terr != nil {
 				log.Printf("⚠️ failed to mark dead during cooldown %s: %v", issuePath, terr)
 			} else if newContent != content {
@@ -625,6 +630,8 @@ func (s *Scheduler) handleFailure(issuePath string, exitCode int, stderr string)
 					log.Printf("⚠️ failed to write dead letter during cooldown %s: %v", issuePath, err)
 				}
 			}
+			recordRetryExhausted(issuePath, retryCount, s.retryLimit(), "agent/scheduler.go:628")
+			recordDeadLetter(issuePath, "agent/scheduler.go:629")
 			log.Printf("📛 dead letter during cooldown: %s (retries %d reached limit %d — preventing infinite loop)", issuePath, retryCount, s.retryLimit())
 			return
 		}
@@ -819,4 +826,24 @@ func (s *Scheduler) MaxWorkers() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.maxWorkers
+}
+
+// recordRetryExhausted / recordDeadLetter —— Q5（2026-12-07）：把「重试耗尽」与「落死信」
+// 落成失败事实（此前这两格只有设计稿有，代码零产生点）。写失败只日志、不阻断调度。
+func recordRetryExhausted(issuePath string, retries, limit int, basis string) {
+	_ = failures.Record(failures.Facts{
+		Subject:  filepath.Base(issuePath),
+		Kind:     "retry_exhausted",
+		Basis:    basis,
+		Evidence: fmt.Sprintf("retries %d >= limit %d", retries, limit),
+	})
+}
+
+func recordDeadLetter(issuePath, basis string) {
+	_ = failures.Record(failures.Facts{
+		Subject:  filepath.Base(issuePath),
+		Kind:     "dead_letter",
+		Basis:    basis,
+		Evidence: "marked dead（需人工处置：修前提后重派或销单）",
+	})
 }

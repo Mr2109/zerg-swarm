@@ -20,8 +20,8 @@ type ModelCandidate struct {
 	File    string `yaml:"file"`
 	// Egg 蛋形态部署（与 File 二选一）：蛋自包含权重+运行时，fleet 里写 `egg: "X.egg"`。
 	// 此前该键不被结构体认识 ⇒ 解析时丢弃 ⇒ V005 误判「文件路径为空」（flint-int4-egg 实证）。
-	Egg   string  `yaml:"egg,omitempty"`
-	MemGb float64 `yaml:"mem_gb"`
+	Egg       string  `yaml:"egg,omitempty"`
+	MemGb     float64 `yaml:"mem_gb"`
 	TokPerSec float64 `yaml:"tok_per_sec,omitempty"`
 
 	// ═══ GAP-20261014-68：`mem_gb` 的口径必须能申报（加性键 · 旧条目一字不改 · ✗ 不翻红既有条）═══
@@ -59,6 +59,13 @@ type ModelCandidate struct {
 	Description string   `yaml:"description,omitempty"`  // 模型描述
 	Added       string   `yaml:"added,omitempty"`        // 接入日期
 	Verified    bool     `yaml:"verified,omitempty"`     // 验证状态
+
+	// ═══ 2026-12-08（GAP-20261208-fleet-stale）：声明但**未下载到本机** ═══
+	// 病：三条模型（example-35b / Nemotron-3.5-Lightning / Nanbeige4.3-33B）的 Mr2109 候选
+	// 文件已不在盘上（应在未挂载的 BXC），而 V006 只认「不存在 = Fatal」⇒ 全量测试恒红，
+	// 提交被一条与本事无关的数据漂移卡住。处置取「补齐保留」：记录不删，标 `installed: false`，
+	// V006 对这类候选降为 Warn（声明未装 · 只报不杀），装上后把这枚键删掉即恢复严格校验。
+	Installed *bool `yaml:"installed,omitempty"`
 
 	// ═══ GAP-20261003-21：verified 三态与内容锚 —— 消费者侧【加性】承载 ═══
 	// 旧 `Verified bool` 只能表达两态；判据 G 要的第三态 `reported`（仅声明）＋ `verified_where`

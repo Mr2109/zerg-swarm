@@ -112,6 +112,8 @@ type ResidencyRecord struct {
 	PortLive   bool   `json:"port_live"`
 	Reason     string `json:"reason,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+	// ExitCode —— 06-01：回收者拿到的真实退出码（nil = 未取到，✗ 用 0 冒充「正常退出」）。
+	ExitCode *int `json:"exit_code,omitempty"`
 }
 
 // residencyEvent 事件件的一行（JSONL · **追加写**，一事一行，永不改写）。
@@ -130,6 +132,7 @@ type residencyEvent struct {
 	LastSeen string `json:"last_seen,omitempty"`
 	Reason   string `json:"reason"`
 	Detail   string `json:"detail,omitempty"`
+	ExitCode *int   `json:"exit_code,omitempty"` // 06-01：见 ResidencyRecord.ExitCode
 }
 
 // residencyLedgerDoc 落盘形状（件头带 schema 与生成时刻 —— 读端只认 schema）。
@@ -347,6 +350,12 @@ func (m *Manager) PatrolResidency() []ResidencyRecord {
 		rec.DetectedAt = rt
 		rec.PortLive = false
 		rec.Detail = fmt.Sprintf("进程 pid=%d 已不在活；最后见到活着的时刻=%s", rec.PID, orDash(rec.LastSeen))
+		// 06-01：回收者若已拿到真实退码，就落进这一行 —— rc=0 与崩溃从此可分。
+		if code, ok := m.exitCodes[rec.Model]; ok {
+			c := code
+			rec.ExitCode = &c
+			delete(m.exitCodes, rec.Model)
+		}
 		dirty = true
 		m.residencyEmitLocked(*rec, ResidencyReasonProcessVanished, rec.Detail)
 		log.Printf("[backend] ⚠ 卵进程静默消失: egg=%s pid=%d port=%d last_seen=%s reason=%s（**只留证、不重拉**）",
@@ -393,6 +402,12 @@ func (m *Manager) markResidencyReleased(name, why string) {
 	rec.Reason = ResidencyReasonReleased
 	rec.DetectedAt = rfc3339(now)
 	rec.Detail = strings.TrimSpace(why)
+	// 06-01：主动卸载同样带退码（若回收者已拿到）—— released 也可能是被信号停的，别丢证据。
+	if code, ok := m.exitCodes[name]; ok {
+		c := code
+		rec.ExitCode = &c
+		delete(m.exitCodes, name)
+	}
 	m.residencyEmitLocked(*rec, ResidencyReasonReleased, why)
 	m.residencySaveLocked()
 }
@@ -510,6 +525,7 @@ func (m *Manager) residencyEmitLocked(rec ResidencyRecord, reason, detail string
 		LastSeen: rec.LastSeen,
 		Reason:   reason,
 		Detail:   detail,
+		ExitCode: rec.ExitCode,
 	}
 	b, err := json.Marshal(ev)
 	if err != nil {
@@ -539,6 +555,7 @@ func ResidencyEventLine(rec ResidencyRecord, reason, detail string, at time.Time
 	b, err := json.Marshal(residencyEvent{
 		Time: rfc3339(at), Egg: rec.EggID, Model: rec.Model, PID: rec.PID, Port: rec.Port,
 		Unit: rec.Unit, State: rec.State, LastSeen: rec.LastSeen, Reason: reason, Detail: detail,
+		ExitCode: rec.ExitCode,
 	})
 	if err != nil {
 		return ""

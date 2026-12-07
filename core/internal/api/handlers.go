@@ -42,6 +42,10 @@ type Handlers struct {
 	Bridge *bridge.Bridge
 	// v2.5.7 对话→任务集成: 来源对话内容查询（派任务带上下文——main.go 对话模块就绪后注入）
 	ChatStore *chat.ChatStore
+	// DisableFleetPull —— 关掉「主控主动拉 /status」（测试用：默认 false = 开）。
+	// 为什么需要开关：单测的名册里那台机可能是假地址，真拨号会把用例拖成 0.7s 超时且依赖网络。
+	DisableFleetPull bool
+
 	// 模型目录根覆盖（GET /api/models/registry 用）。空 = 标准解析
 	// （ZERG_MODELS_DIR 优先，缺省 ~/.zerg/models）——测试注入 t.TempDir() 用。
 	ModelsDir string
@@ -1377,6 +1381,8 @@ func skillDescription(skillPath string) string {
 
 // LogsHandler2 日志 API（v2.5.5 虫族UI: 主控/任务/机器日志）
 // GET /api/logs（主控日志 tail）+ GET /api/logs/task/{id} + GET /api/logs/agent/{machine}
+// 2026-12-07（GAP-20261207-05）：裸 /api/logs 已在 main.go:523 注册到本 handler；
+// kind 缺省（URLParam 无 "kind"）⇒ 走下方 kind == "" 分支 = "main"（主控日志 tail）。
 func (h *Handlers) LogsHandler2(w http.ResponseWriter, r *http.Request) {
 	kind := chi.URLParam(r, "kind")
 	if kind == "" {
@@ -1526,6 +1532,18 @@ func (h *Handlers) HeartbeatHandler(w http.ResponseWriter, r *http.Request) {
 type statusMachineView struct {
 	*store.FleetSnapshot
 	GpuPct *float64 `json:"gpu_pct,omitempty"`
+	// Stale —— 06-05（2026-12-07）：快照已过期（超过 machineStaleTTL 没收到心跳）。
+	// 为什么必须有：快照是**最后一次心跳的覆盖值**，子端不发了也不会清零 ⇒
+	// `active_requests` 会一直挂着旧值（实测假 ready 持续 66 分钟）。
+	// 口径：只在过期时出 `true`；未过期整键不出现（✗ 默认 false 会把"没判"说成"不算过期"）。
+	Stale bool `json:"stale,omitempty"`
+	// NeverReported —— Q9（2026-12-07 · Mr2109 报「mini-node-1 没显示在设备列表」）：
+	// 名册里有、但**一次心跳都没上报过**的机。为什么必须有：设备列表原先只投影「上报过的机」
+	// ⇒ 任何一台掉线/没起来都表现为「从列表里消失」，看着像被删了（mini-node-1 实测：活得好好的，
+	// 只是它到主控的本地网络被挡，45,121 次心跳失败后整行不见）。
+	NeverReported bool `json:"never_reported,omitempty"`
+	// Pulled —— Q9 第二批：本行读数来自**主控主动拉**（该机心跳推不上来，但主控能连它）。
+	Pulled bool `json:"pulled,omitempty"`
 	// Link 链路态（online/offline/unknown）—— bridge 判的，与子端自报的 `healthy` **正交**。
 	// ★ 无 omitempty: 读数面不许静默少格；未接线/没见过心跳 ⇒ `unknown`（缺 ≠ 离线）。
 	Link string `json:"link"`
@@ -1552,6 +1570,19 @@ func (h *Handlers) machineIsMacOS(machine string) bool {
 	return strings.EqualFold(strings.TrimSpace(node.OS), "macos")
 }
 
+// machineStaleTTL —— 06-05：机器快照的有效期。
+//
+// 取值依据（✗ 拍脑袋）：子端心跳缺省 **5s/次**（`agent/internal/heartbeat/heartbeat.go:105`），
+// 这里取 **12 次未到 = 60s** ⇒ 偶发丢一两次心跳不会误判过期，而实测那起「假 ready 66 分钟」
+// 在 1 分钟内就会被标 stale。
+const machineStaleTTL = 60 * time.Second
+
+// machineStale —— 该快照是否已过期（超过 machineStaleTTL 没收到心跳）。
+func machineStale(snap *store.FleetSnapshot, now time.Time) bool {
+	// 判据只有一份：store.SnapshotStale（StaleMachines 用的也是它）。
+	return store.SnapshotStale(snap, machineStaleTTL, now)
+}
+
 // projectStatusMachines 把带版本裁决的快照副本翻成响应投影：macOS 机的 gpu_pct 整键不出现。
 func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) map[string]*statusMachineView {
 	out := make(map[string]*statusMachineView, len(snaps))
@@ -1561,6 +1592,10 @@ func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) 
 			continue
 		}
 		v := &statusMachineView{FleetSnapshot: snap, Link: string(bridge.LinkUnknown)}
+		// 06-05：过期快照标 stale（不改其读数 —— 读数面如实，只是打上"这是旧值"）。
+		if machineStale(snap, time.Now()) {
+			v.Stale = true
+		}
 		if h.Gateway != nil {
 			v.TokensPerSec = h.Gateway.TokensPerSec(name)
 			if inR, outR, inOK, outOK := h.Gateway.TokensPerSecSplit(name); inOK || outOK {
@@ -1591,6 +1626,42 @@ func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) 
 			v.GpuPct = &gp
 		}
 		out[name] = v
+	}
+	// ★ Q9（2026-12-07 · Mr2109 报「mini-node-1 没显示在设备列表」）：名册 ∪ 心跳 ——
+	//   名册里有、但**一次心跳都没来**的机也要出现（标 never_reported + stale），✗ 整行消失。
+	//   口径：只补名册里有的机（✗ 凭空造机）；读数一律留空（✗ 编 0 冒充「空闲」）。
+	//   现场：mini-node-1 活得好好的（/status 200、8 个模型 ready），但它到主控的本地网络被挡，
+	//   45,121 次心跳失败 ⇒ 原先整行不见，看着像被删了。
+	if h.Config != nil {
+		for name := range h.Config.Fleet {
+			if name == "" {
+				continue
+			}
+			if _, ok := out[name]; ok {
+				continue
+			}
+			// 先试「拉」：心跳推不上来的机，主控多半能连（mini-node-1 现场：主控→mini-node-1:8101 通，
+			// 反向心跳恒 EHOSTUNREACH）⇒ 拉到就出真实读数，拉不到才退 never_reported。
+			if h.DisableFleetPull {
+				out[name] = &statusMachineView{FleetSnapshot: &store.FleetSnapshot{Machine: name}, Link: string(bridge.LinkUnknown), Stale: true, NeverReported: true}
+				continue
+			}
+			if snap := h.pullStationStatus(name, h.Config.Fleet[name]); snap != nil {
+				out[name] = &statusMachineView{
+					FleetSnapshot: snap,
+					Link:          string(bridge.LinkUnknown),
+					Stale:         true, // 没有心跳 ⇒ 读数虽新也不能当"实时"
+					Pulled:        true,
+				}
+				continue
+			}
+			out[name] = &statusMachineView{
+				FleetSnapshot: &store.FleetSnapshot{Machine: name},
+				Link:          string(bridge.LinkUnknown),
+				Stale:         true,
+				NeverReported: true,
+			}
+		}
 	}
 	return out
 }
@@ -1629,6 +1700,10 @@ func (h *Handlers) StatusHandler(w http.ResponseWriter, r *http.Request) {
 		totalMemAvailable += snap.MemAvailableGb
 		totalMemTotal += snap.MemTotalGb
 		totalGPUUsed += snap.GpuUsedGb
+		// 06-05：过期快照的 active_requests 是**旧值**（子端不发心跳就不会清零）⇒ 不计入实时总数。
+		if machineStale(snap, time.Now()) {
+			continue
+		}
 		totalActive += snap.ActiveRequests
 	}
 

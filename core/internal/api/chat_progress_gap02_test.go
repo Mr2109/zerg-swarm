@@ -144,14 +144,18 @@ func TestChatProgressHeartbeatFacts(t *testing.T) {
 		t.Fatalf("工具期仍发了 %d 帧（hb 必须让位 tool_ping）", n1-n0)
 	}
 
-	// 切回 model：先停到 >90s 无进展，再等一帧 ⇒ stalled=true。
+	// 切回 model：先停到 >「该 phase 的阈值」无进展，再等一帧 ⇒ stalled=true。
+	// ★ 2026-12-07（T6）：阈值已按 phase 分档（round=450 s / tool=1200 s）⇒
+	//   这里不再写死 91 s，改为从 chatStallMSFor 取，调档时测试自动跟随。
+	stallMS := chatStallMSFor("model")
+	idle := time.Duration(stallMS+1000) * time.Millisecond
 	p.mu.Lock()
-	p.lastProgress = base.Add(100*time.Second - 91*time.Second)
+	p.lastProgress = base.Add(-idle)
 	p.mu.Unlock()
 	p.setPhase("between")
 	p.setPhase("model")
 	p.mu.Lock()
-	p.lastProgress = base.Add(-91 * time.Second)
+	p.lastProgress = base.Add(-idle)
 	p.mu.Unlock()
 	stalled := waitFor(t, c, func(f g02Frame) bool {
 		var b map[string]any
@@ -163,8 +167,8 @@ func TestChatProgressHeartbeatFacts(t *testing.T) {
 	}, 2*time.Second)
 	var sb map[string]any
 	_ = json.Unmarshal([]byte(stalled.Data), &sb)
-	if age, _ := sb["progress_age_ms"].(float64); age < 90000 {
-		t.Fatalf("stalled=true 但 progress_age_ms=%v（< 90000）", sb["progress_age_ms"])
+	if age, _ := sb["progress_age_ms"].(float64); age < float64(stallMS) {
+		t.Fatalf("stalled=true 但 progress_age_ms=%v（< %d）", sb["progress_age_ms"], stallMS)
 	}
 }
 

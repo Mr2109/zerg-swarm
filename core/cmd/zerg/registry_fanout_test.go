@@ -98,8 +98,15 @@ func TestRegistryFanout(t *testing.T) {
 		if !marks[s] {
 			missing[s+"|公开标记"] = true
 		}
+		// ★ 2026-12-07：只有当脚本**真的提到干跑令牌**时才要求登记 dryrun 台账。
+		//   否则与门⑩ 打架：门⑩ 只扫「含 dry-run 字样的件」，而 scripts/ops-tools/*.sh 不含
+		//   ⇒ 登记了它报「幽灵」（件已消失/不在扫描面），不登记这里又报「未表态」，两边都不可能绿。
+		//   口径改成看事实（件里有没有那个令牌），不按扩展名一刀切。
 		if strings.HasSuffix(s, ".sh") && !dry[s] {
-			missing[s+"|干跑语义"] = true
+			if b, rerr := os.ReadFile(filepath.Join(repoRoot, s)); rerr == nil &&
+				(strings.Contains(string(b), "dry-run") || strings.Contains(string(b), "dry_run")) {
+				missing[s+"|干跑语义"] = true
+			}
 		}
 	}
 

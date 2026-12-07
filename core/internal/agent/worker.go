@@ -247,7 +247,7 @@ func (w *Worker) handleFailure(issuePath, content string, exitCode int) (int, er
 
 	// 重试次数 ≥ maxRetryBeforeDead → 死信
 	if retryCount >= maxRetryBeforeDead {
-		deadContent, terr := CanDead(newContent, statusRunning)
+		deadContent, terr := CanDead(newContent, issue.Status) // ✗ 不传常量：终态守卫必须看到真实状态（GAP-20261207-12）
 		if terr != nil {
 			log.Printf("⚠️ failed to mark dead %s: %v", issuePath, terr)
 		} else {

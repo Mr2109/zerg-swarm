@@ -39,4 +39,3 @@ func TestAnnotateToolResult(t *testing.T) {
 		t.Fatalf("failed 标注缺失: %q", got)
 	}
 }
-

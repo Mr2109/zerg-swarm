@@ -23,4 +23,3 @@ func TestInferKind(t *testing.T) {
 		}
 	}
 }
-

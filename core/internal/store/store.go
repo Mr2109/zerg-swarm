@@ -352,6 +352,17 @@ func (s *Store) Forget(machine string) bool {
 	return true
 }
 
+// SnapshotStale —— 单条快照是否已过期（`StaleMachines` 与 API 投影**共用同一判据**，
+// 避免两处各写一份阈值/比较方向后漂移）。
+//
+// 口径：从未见过心跳（LastSeen 为零值）**不**算过期 —— 那是「不知道」，由 link=unknown 表达。
+func SnapshotStale(snap *FleetSnapshot, ttl time.Duration, now time.Time) bool {
+	if snap == nil || snap.LastSeen.IsZero() {
+		return false
+	}
+	return snap.LastSeen.Before(now.Add(-ttl))
+}
+
 // StaleMachines 返回「过期」机器名：最后心跳早于 now-ttl 者（GAP-20260925-29 ②：
 // 名册**连过期机制都没有** —— 挂着的条目不会自证 stale，只能靠人眼看 LastSeen）。
 //
@@ -360,10 +371,9 @@ func (s *Store) Forget(machine string) bool {
 func (s *Store) StaleMachines(ttl time.Duration, now time.Time) []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	cutoff := now.Add(-ttl)
 	var out []string
 	for name, snap := range s.snapshots {
-		if snap.LastSeen.Before(cutoff) {
+		if SnapshotStale(snap, ttl, now) {
 			out = append(out, name)
 		}
 	}

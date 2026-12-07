@@ -20,10 +20,15 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
-var chatEventsFields = []string{"ts", "kind", "session", "summary"}
+var chatEventsFields = []string{"ts", "kind", "session", "summary", "rc", "duration_ms", "end_reason"}
 
 // chatEventSummaryKeys —— 摘要里优先展示的键（先命中先显示，最多 3 个）。
+//
+// ★ 2026-12-07（T2 收尾）：把终局与收尾原因提到最前 —— 记录顶层本来就有
+// `zerg.terminal`（completed/failed/cancelled/incomplete）与 `end_reason`，
+// 之前摘要只看 round ⇒ 「零交付」在 events 里看不出来（GAP-20261207-11）。
 var chatEventSummaryKeys = []string{
+	"zerg.terminal", "end_reason", "zerg.verdict",
 	"reason", "decision", "rc", "tokens_used", "tokens_avail", "threshold",
 	"round", "tool", "queued_ms", "first_byte_ms", "total_ms", "output_tokens",
 }
@@ -78,12 +83,28 @@ func cmdChatEvents(inv *invocation, stdout, stderr io.Writer) int {
 			continue
 		}
 		total++
-		rows = append(rows, map[string]string{
+		row := map[string]string{
 			"ts":      cell(o["ts"]),
 			"kind":    gotKind,
 			"session": gotSid,
 			"summary": chatEventSummary(o),
-		})
+		}
+		// 摊平 turn 子对象字段到顶层（缺就不写）。
+		if turn, ok := o["turn"].(map[string]any); ok {
+			if v := cell(turn["rc"]); v != "" {
+				row["rc"] = v
+			}
+			for _, key := range []string{"duration_ms", "total_ms"} {
+				if v := cell(turn[key]); v != "" {
+					row["duration_ms"] = v
+					break
+				}
+			}
+			if v := cell(turn["end_reason"]); v != "" {
+				row["end_reason"] = v
+			}
+		}
+		rows = append(rows, row)
 	}
 	// 只保留最后 limit 条（事件件是追加式，最新的在末尾）
 	if len(rows) > limit {

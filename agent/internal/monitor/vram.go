@@ -153,6 +153,52 @@ func readRocmVram() (float64, float64, bool) {
 	return rocmVramFrom(string(out), "/sys/class/drm")
 }
 
+// VramSnapshot 真实显存口径的**只读快照**（不启 goroutine、不落盘）。
+//
+// ok=false = 该机器读不到显存（未知）⇒ 调用方必须回落到 GTT 账，✗ 拿 0 冒充。
+// ★ ROCm/NVIDIA 下 used **已含 GTT 折叠**（rocmVramFrom 的单源口径），
+// 因此独显机器上它才是「GPU 真占用」，而全局 GTT 恒 ~0（2026-12-07 pc02 实测：
+// 权重 27.05 GiB 全在 VRAM，GTT 只有 0.05 GiB）。
+//
+// ★★★ 2026-12-07 真机回归（pc01）：本函数在**闸门持锁路径**上被调用，原先直接走
+// `sampleVram()` 的首选分支 ⇒ 每次都要 exec `rocm-smi --showmeminfo vram`。
+// rocm-smi 在多卡机上常要 1–3 s、偶发挂住 ⇒ 子端 m.mu 被占住，**心跳整段停摆**
+// （实测：孵化单元一建，心跳日志从此不再出现，同机日志上报照常 ⇒ 不是网络问题）。
+// ⇒ 闸门这条路径**只许读 sysfs**（纯文件读，微秒级、不可能挂），exec 一律不许进。
+// sysfs 读不到才回落到既有 sampleVram（macOS/NVIDIA 等平台口径）。
+func VramSnapshot() (usedGb, totalGb float64, ok bool) {
+	if u, t, okSys := vramFromSysfs(); okSys {
+		return u, t, true
+	}
+	return sampleVram()
+}
+
+// vramFromSysfs 直接读 /sys/class/drm/card*/device/mem_info_{vram_used,vram_total}。
+// 纯文件读、无子进程 —— 闸门路径专用（见 VramSnapshot 的回归说明）。
+func vramFromSysfs() (usedGb, totalGb float64, ok bool) {
+	glob := func(pat string) []string {
+		paths, _ := filepath.Glob(pat)
+		return paths
+	}
+	usedPaths := glob("/sys/class/drm/card*/device/mem_info_vram_used")
+	totalPaths := glob("/sys/class/drm/card*/device/mem_info_vram_total")
+	if len(totalPaths) == 0 {
+		return 0, 0, false
+	}
+	var usedB, totalB uint64
+	for _, p := range usedPaths {
+		usedB += readUintFile(p)
+	}
+	for _, p := range totalPaths {
+		totalB += readUintFile(p)
+	}
+	if totalB == 0 {
+		return 0, 0, false
+	}
+	const gib = float64(1 << 30)
+	return float64(usedB) / gib, float64(totalB) / gib, true
+}
+
 // rocmVramFrom —— `rocm-smi` 输出 ＋ GTT 根目录 → (usedGb, totalGb, ok)。
 //
 // ★ 单源口径（`Q-214` · 2026-09-26）：**used / total 必须由同一次折叠算出**（`used = VRAM used

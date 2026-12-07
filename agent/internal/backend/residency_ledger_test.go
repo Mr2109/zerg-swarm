@@ -122,8 +122,7 @@ func TestPatrolResidencyVanishedWritesEvent(t *testing.T) {
 
 	// 事件件：**结构化一行**（不只日志）—— 缺口单点名的五格都在。
 	evPath := ledger + ".events.jsonl"
-	b, err := os.ReadFile(evPath)
-	if err != nil {
+	if _, err := os.ReadFile(evPath); err != nil {
 		t.Fatalf("事件件必须落盘（%s）：%v", evPath, err)
 	}
 	lines := resEventLines(t, evPath)

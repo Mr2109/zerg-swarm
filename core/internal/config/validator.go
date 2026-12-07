@@ -46,7 +46,15 @@ type ValidationResult struct {
 
 // HasFatal 检查是否存在 Fatal 级别错误
 func (r ValidationResult) HasFatal() bool {
-	return len(r.Errors) > 0
+	// ★ 2026-12-08 修：原实现 `return len(r.Errors) > 0` ⇒ 把 Warn 也算致命，
+	//   使「installed: false 降为 Warn」形同虚设（实测：三条声明未装仍判 3 个致命）。
+	//   判据只认 FatalLevel；Warn 由调用方自行决定是否打日志。
+	for _, e := range r.Errors {
+		if e.Level == FatalLevel {
+			return true
+		}
+	}
+	return false
 }
 
 // KnownFamilies 已知模型家族列表
@@ -250,12 +258,19 @@ func Validate(name string, candidate ModelCandidate) ValidationResult {
 
 	// ===== V006: file 本地存在性（仅本机子端时检查；3c：host 名 local → node-local）=====
 	// 口径不变：只有"跑在主控这台机器上"的候选才能由主控直接 stat；远程机由子端自己核。
+	// ★ 2026-12-08：`installed: false` ⇒ 已明示「声明但未下载」，降为 Warn（只报不杀）。
 	if candidate.File != "" && candidate.Host == "Mr2109" {
 		if _, err := os.Stat(candidate.File); os.IsNotExist(err) {
+			lvl := FatalLevel
+			msg := "文件不存在：" + candidate.File
+			if candidate.Installed != nil && !*candidate.Installed {
+				lvl = WarnLevel
+				msg = "声明未装（installed: false · 文件不在本机，装上后删键即恢复严格校验）：" + candidate.File
+			}
 			errs = append(errs, ValidationError{
 				Field:   "file",
-				Level:   FatalLevel,
-				Message: "文件不存在：" + candidate.File,
+				Level:   lvl,
+				Message: msg,
 			})
 		}
 	}

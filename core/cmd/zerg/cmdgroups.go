@@ -55,9 +55,9 @@ const (
 
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
-	cmdGroupsFrozenFamilies = 73  // 2026-11-26 search 族入树
-	cmdGroupsFrozenGroups   = 185 // 2026-11-26 search.all 入组表
-	cmdGroupsFrozenCommands = 421 // 2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenFamilies = 74  // 2026-12-07 failures 族入树（失败事实读取面）
+	cmdGroupsFrozenGroups   = 186 // 2026-12-07 failures.obs 入组表
+	cmdGroupsFrozenCommands = 426 // 2026-12-07：+1（failures ls = 失败账本读取面） 2026-12-07：+4（route lock/unlock/locks · task set-model = 设备模型锁定面）；2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -155,6 +155,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "search.all", Family: "search", Title: "全设备搜索（按名 / 按内容）", Tier: "ro", Member: []string{"search files", "search content"}},
 	{ID: "fs.run", Family: "fs", Title: "执行与启动", Tier: "D3", Member: []string{"fs run"}},
 	{ID: "fs.xfer", Family: "fs", Title: "跨机回传（分块 · 续传 · 白名单）", Tier: "D2", Member: []string{"fs push", "fs pull", "fs xfer gc"}},
+	{ID: "failures.obs", Family: "failures", Title: "查看", Tier: "ro", Member: []string{"failures ls"}},
 	{ID: "gap.obs", Family: "gap", Title: "查看与列举", Tier: "ro", Member: []string{"gap ls", "gap status", "gap show", "gap hints", "gap view", "gap open-tasks"}},
 	{ID: "gap.other", Family: "gap", Title: "录入 · 改档 · 导出 · 回填", Tier: "D2", Member: []string{"gap plan", "gap export-open", "gap set-state", "gap set-unit", "gap set-want", "gap note", "gap backfill-unit", "gap backfill-qid"}},
 	{ID: "gap.receipt", Family: "gap", Title: "回执三件", Tier: "D2", Member: []string{"gap receipt check", "gap receipt new", "gap receipt apply"}},
@@ -223,8 +224,8 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "resource.mut", Family: "resource", Title: "变更与维护", Tier: "D2", Member: []string{"resource pin", "resource unpin"}},
 	{ID: "review.root", Family: "review", Title: "脑确认复查", Tier: "ro", Member: []string{"review"}},
 	{ID: "root.root", Family: "root", Title: "印仓根", Tier: "ro", Member: []string{"root"}},
-	{ID: "route.mut", Family: "route", Title: "变更与维护", Tier: "D2", Member: []string{"route pin", "route unpin"}},
-	{ID: "route.obs", Family: "route", Title: "查看与列举", Tier: "ro", Member: []string{"route ls"}},
+	{ID: "route.mut", Family: "route", Title: "变更与维护", Tier: "D2", Member: []string{"route lock", "route pin", "route unpin", "route unlock"}},
+	{ID: "route.obs", Family: "route", Title: "查看与列举", Tier: "ro", Member: []string{"route locks", "route ls"}},
 	{ID: "sandbox.probe", Family: "sandbox", Title: "连通性探测", Tier: "ro", Member: []string{"sandbox probe"}},
 	{ID: "sandbox.ver", Family: "sandbox", Title: "校验与体检", Tier: "ro", Member: []string{"sandbox verify", "sandbox test"}},
 	{ID: "sandbox.other", Family: "sandbox", Title: "负例控制", Tier: "ro", Member: []string{"sandbox negctl"}},
@@ -239,7 +240,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "swap.other", Family: "swap", Title: "换件（主控/子端/界面）", Tier: "D3", Member: []string{"swap core", "swap agent", "swap ui"}},
 	{ID: "task.obs", Family: "task", Title: "查看与列举", Tier: "D2", Member: []string{"task ls", "task steps", "task next", "task show", "task tree ls"}},
 	{ID: "task.run", Family: "task", Title: "执行与启动", Tier: "D2", Member: []string{"task submit"}},
-	{ID: "task.mut", Family: "task", Title: "变更与维护", Tier: "D3", Member: []string{"task cancel", "task done", "task move", "task terminate", "task rm", "task pause", "task resume", "task retry", "task step add", "task step done", "task step check", "task step edit", "task run", "task reset", "task review", "task tree gc", "task priority"}},
+	{ID: "task.mut", Family: "task", Title: "变更与维护", Tier: "D3", Member: []string{"task cancel", "task done", "task move", "task terminate", "task rm", "task pause", "task resume", "task retry", "task step add", "task step done", "task step check", "task step edit", "task run", "task reset", "task review", "task tree gc", "task priority", "task set-model"}},
 	{ID: "task.ver", Family: "task", Title: "校验与体检", Tier: "ro", Member: []string{"task diff"}},
 	{ID: "task.other", Family: "task", Title: "git 面", Tier: "ro", Member: []string{"task git"}},
 	{ID: "task.log", Family: "task", Title: "日志与观测", Tier: "ro", Member: []string{"task logs"}},

@@ -242,13 +242,13 @@ type zergCmdFamily struct {
 var zergCmdFamilies = []zergCmdFamily{
 	{"gap", 42},
 	{"chat", 29},
-	{"task", 28},
+	{"task", 29},
 	{"egg", 27},
 	{"gate", 23},
 	{"agent", 22},
 	{"model", 14},
 	{"cocoon", 13},
-	{"code", 11},
+	{"code", 12},
 	{"core", 11},
 	{"dev", 10},
 	{"approve", 9},
@@ -259,6 +259,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"skill", 9},
 	{"build", 6},
 	{"doc", 6},
+	{"route", 6},
 	{"sched", 6},
 	{"work", 6},
 	{"api", 4},
@@ -277,7 +278,6 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"fleet", 3},
 	{"job", 3},
 	{"plan", 3},
-	{"route", 3},
 	{"signer", 3},
 	{"swap", 3},
 	{"ui", 3},
@@ -287,7 +287,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"gateway", 2},
 	{"help", 2},
 	{"ledger", 2},
-	{"search", 2}, // 2026-11-26 新族：全设备搜索 files / content
+	{"search", 2},
 	{"wall", 2},
 	{"ai", 1},
 	{"apply", 1},
@@ -295,6 +295,7 @@ var zergCmdFamilies = []zergCmdFamily{
 	{"ci", 1},
 	{"config", 1},
 	{"deploy", 1},
+	{"failures", 1},
 	{"find", 1},
 	{"impact", 1},
 	{"isolate-ro", 1},
@@ -691,12 +692,22 @@ func zergCmdBannedInArgv(argv []string) (string, string) {
 		}
 		for _, bad := range zergCmdBannedSeqs {
 			if strings.Contains(a, bad) {
-				return bad, zergCmdPayloadHint(has, payloadOK)
+				hint := zergCmdPayloadHint(has, payloadOK)
+				if hint == "" && bad == "|" {
+					hint = pipeAltHint
+				}
+				return bad, hint
 			}
 		}
 	}
 	return "", ""
 }
+
+// pipeAltHint —— `|` 被拒时的**替代写法**（2026-12-07 · Q3a）。
+//
+// 病灶：判词只说「不豁免」，读方不知道该改成什么 ⇒ 反复试同一条（MD 路两次、LD 曾因此打转 36 轮）。
+// 三条都是实测可用的正路：拆两次 / 转义 / 多值命令逐枚给（`code find --pat`）。
+const pipeAltHint = "（`|` 会被当管道 ⇒ 三条替代：① 拆成两次调用 ② 写 `\\|` 转义 ③ 多值命令用 `--pat` 逐枚给）"
 
 // zergCmdPayloadHint —— 拒执时补一句：本发里那枚载荷到底算不算合法（人面看得见为什么没豁免）。
 func zergCmdPayloadHint(has, ok bool) string {

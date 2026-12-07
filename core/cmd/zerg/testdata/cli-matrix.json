@@ -16520,6 +16520,132 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "符号查不到 ⇒ 不给结论（退码 2 = 不替使用者猜）· 与 missing_symbol 同档"
+    },
+    {
+      "argv": [
+        "route",
+        "lock",
+        "--nosuchflag-zz"
+      ],
+      "command": "route lock",
+      "id": "route/lock#未知旗标",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：未知旗标 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "route",
+        "lock",
+        "--schema",
+        "zerg/v9"
+      ],
+      "command": "route lock",
+      "id": "route/lock#不认的契约主号",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：不认的契约主号 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "route",
+        "unlock",
+        "--nosuchflag-zz"
+      ],
+      "command": "route unlock",
+      "id": "route/unlock#未知旗标",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：未知旗标 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "route",
+        "unlock",
+        "--schema",
+        "zerg/v9"
+      ],
+      "command": "route unlock",
+      "id": "route/unlock#不认的契约主号",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：不认的契约主号 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "route",
+        "locks",
+        "--nosuchflag-zz"
+      ],
+      "command": "route locks",
+      "id": "route/locks#未知旗标",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：未知旗标 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "route",
+        "locks",
+        "--schema",
+        "zerg/v9"
+      ],
+      "command": "route locks",
+      "id": "route/locks#不认的契约主号",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：不认的契约主号 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "task",
+        "set-model",
+        "--nosuchflag-zz"
+      ],
+      "command": "task set-model",
+      "id": "task/set-model#未知旗标",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：未知旗标 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "task",
+        "set-model",
+        "--schema",
+        "zerg/v9"
+      ],
+      "command": "task set-model",
+      "id": "task/set-model#不认的契约主号",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-07 新增命令同批补 must-fail）：不认的契约主号 ⇒ 2 · stdout 0 字节。读数由现跑派生（两遍一致）。"
+    },
+    {
+      "argv": [
+        "failures",
+        "ls",
+        "--limit",
+        "0"
+      ],
+      "command": "failures ls",
+      "id": "failures/ls#--limit 非正整数",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "防呆：`--limit 0` 会让「一页硬顶」变成空页，读方会误判「账里没事实」⇒ 必须 rc=2 并点名，✗ 静默返回空"
+    },
+    {
+      "argv": [
+        "failures",
+        "ls",
+        "--since",
+        "nope"
+      ],
+      "command": "failures ls",
+      "id": "failures/ls#--since 取值不合法",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "`--since` 两档（RFC3339 / 时长）都不合 ⇒ 拒执 rc=2；✗ 退化成「不过滤」（那样会把旧事实当新事实）"
     }
   ],
   "tiers": {

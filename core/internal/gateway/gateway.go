@@ -1059,7 +1059,11 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// 丙批 N4：前缀命中率闭环——解析上游缓存计量（非流式响应才缓冲；流式交给适配器直通，不破坏 SSE）
-	if g.prefixCache != nil && respBody == nil && !adapter.IsStreamResponse(resp) {
+	// ★ 2026-12-07（GAP-20261207-09）：缓冲条件从「prefixCache 有值」改成「prefixCache 或 rateWin 任一有值」。
+	//   原写法把**速率录音**绑在 prefixCache 上 ⇒ 没配前缀缓存时 recordRate 一次都不跑，
+	//   面板「输入/输出 tok/s」恒 0（真机形态：pc01/edge-node 输入恒 0）。两条采样互不依赖，必须各自判。
+	needBody := g.prefixCache != nil || g.rateWin != nil
+	if needBody && respBody == nil && !adapter.IsStreamResponse(resp) {
 		respBody, _ = io.ReadAll(resp.Body)
 		resp.Body.Close()
 		resp.Body = io.NopCloser(bytes.NewReader(respBody))
@@ -1067,20 +1071,27 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 	if g.prefixCache != nil && len(respBody) > 0 {
 		g.recordPrefixCache(model, forwardBody, respBody)
 	}
+	// ★ 2026-12-07（Q1 定案 · N1 勘查 · 二版）：整段 respBody **含末块 timings**（extractTimingsSSE 兜底命中），
+	//   是真值来源 ⇒ 只要它被缓冲了就由这里记，下面 tee **不再重复记**（否则同一请求两笔）：
+	//   第一版写成「流式一律不记」⇒ 把好的那笔掐了，只剩 tee 的 usage 回退（实测 out 1.1 t/s）。
 	if g.rateWin != nil && len(respBody) > 0 {
 		g.recordRate(route.Host, respBody, time.Since(genStart))
 	}
 	// 丙批 N4 补齐（2026-09-10）：流式响应也采样——tee 只留尾部窗口，响应结束后取末块 timings/usage
+	// ★ 同上：tee 的挂载条件同样改为「任一采样面有值」，否则流式请求的速率永远记不到。
 	var usageTee *sseUsageTee
-	if g.prefixCache != nil && adapter.IsStreamResponse(resp) {
+	if needBody && adapter.IsStreamResponse(resp) {
 		usageTee = newSSEUsageTee(resp.Body)
 		resp.Body = usageTee
 	}
 	adp.TransformResponse(w, resp, r, body)
-	if g.prefixCache != nil && usageTee != nil {
+	if usageTee != nil {
 		if ub := usageTee.UsageJSON(); len(ub) > 0 {
-			g.recordPrefixCache(model, forwardBody, ub)
-			if g.rateWin != nil {
+			if g.prefixCache != nil {
+				g.recordPrefixCache(model, forwardBody, ub)
+			}
+			// ★ Q1 二版：整段已记过（respBody 非空）⇒ 这里跳过，避免同一请求两笔样本。
+			if g.rateWin != nil && len(respBody) == 0 {
 				g.recordRate(route.Host, ub, time.Since(genStart))
 			}
 		}
@@ -1507,6 +1518,7 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				break
 			}
 		}
+		var scored []routeCand // GAP-20261207-06：同档同分按 TokPerSec 加权随机（循环外裁决）
 		for i, candidate := range models {
 			// G4：刚被判定「自称驻留、实际 model not available」的机器，隔离期内不再投。
 			// 但**全都在隔离期**时隔离就失去判别力（会 0 候选 ⇒ 客户端 502）⇒ 此时忽略隔离。
@@ -1665,12 +1677,30 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				}
 			}
 			// 同分取列表靠前者（fleet.yaml 顺序即配置优先级）
+			// ★ GAP-20261207-06：同档同分的候选还要**按吞吐加权随机**（原先靠前者先被压满）。
+			// 先把每个候选收进 scored，循环外统一裁决；这里仍保留既有 best 逻辑作兜底。
+			scored = append(scored, routeCand{cand: candidate, tier: tier, score: score, memGB: int(candidate.MemGb)})
 			if score > bestScore {
 				bestScore = score
 				best = &candidate
 				bestMemGB = int(candidate.MemGb)
 			}
 			_ = i
+		}
+
+		// ★ GAP-20261207-06：同档同分的候选按 TokPerSec 加权随机（见 route_weighted.go）。
+		// **默认关**（ZERG_ROUTE_WEIGHTED=1 才启用）：既有三条判定用例
+		// （TestRoutePin_RequestCannotPersist / TestRouteEvidence_NoSnapshots_LegacyBehaviour /
+		// TestRouteDefault_ABParity）钉的是「同分取配置顺序」，一改就红 ⇒ 新行为必须走开关，
+		// 关着时逐字回到原逻辑（零回归）。
+		if routeWeightedEnabled() && len(scored) > 1 {
+			if picked, ok := pickWeightedByScore(scored, nil); ok {
+				log.Printf("⚖️ weighted route: %d 个候选按吞吐加权 ⇒ %s（tok/s=%.1f）",
+					len(scored), picked.cand.Host, picked.cand.TokPerSec)
+				pc := picked.cand
+				best = &pc
+				bestMemGB = picked.memGB
+			}
 		}
 
 		// v2.5.5 #9 修复：所有候选都被熔断/排除时——返回明确错误（不兜底空 URL）
@@ -2539,9 +2569,13 @@ func extractUsageTokensFromBytes(body []byte) int {
 	if err := json.Unmarshal(body, &obj); err != nil {
 		return 0
 	}
+	// ★ 2026-12-07（GAP-20261207-10 真因 · 插桩实证）：原取 `total_tokens` 当输出 token ——
+	//   而它**含提示词**：一份 343B 的 usage 里 total=10729（prompt 10k+ / completion 15），
+	//   除上 1.38s 得 7780 t/s，把面板拉到 6329 t/s（引擎真值 45）。⇒ 只认 `completion_tokens`；
+	//   没有这一格就**不记**（宁缺勿错：拿混合数冒充 decode 才是面板骗人的根）。
 	if usage, ok := obj["usage"].(map[string]interface{}); ok {
-		if total, ok := usage["total_tokens"].(float64); ok {
-			return int(total)
+		if comp, ok := usage["completion_tokens"].(float64); ok && comp > 0 {
+			return int(comp)
 		}
 	}
 	return 0

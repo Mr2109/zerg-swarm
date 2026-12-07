@@ -184,23 +184,49 @@ var hatchGateRead = func() (float64, float64, error) {
 			EnvGttBudgetGb)
 	}
 	v := hatchVitalsSnapshot()
-	if !v.Gtt.Ok {
-		// ★ 2026-12-04 pc01 真机（双 RTX 2060S · Ubuntu 6.8）：NVIDIA 宿主没有 amdgpu 的
-		// GTT 账（没有 /sys/module/ttm），但 CUDA 蛋照样要孵。此时把「标定预算」当上限、
-		// 剩余按全额算，并在日志里写明走了哪条账 —— 不许静默放行，也不许把能干活的机器挡死。
-		if _, nvErr := os.Stat("/dev/nvidiactl"); nvErr == nil {
-			if !v.Mem.Ok {
-				return 0, 0, fmt.Errorf("本机读不到内存账（MemAvailable）——账读不到就不放行")
-			}
-			log.Printf("[backend] 本机无 GTT 账（NVIDIA 宿主）⇒ 以标定预算 %.1f GB 为显存上限", budget)
-			return budget, v.Mem.AvailGb, nil
-		}
-		return 0, 0, fmt.Errorf("本机读不到全局 GTT（非 Linux 或 sysfs 不可读）——账读不到就不放行")
-	}
 	if !v.Mem.Ok {
 		return 0, 0, fmt.Errorf("本机读不到内存账（MemAvailable）——账读不到就不放行")
 	}
-	return budget - v.Gtt.UsedGb(), v.Mem.AvailGb, nil
+	// ★ GPU 账真源（2026-12-07 pc02 实测）：独显机器上权重落在 **VRAM**（Radeon VII 实测
+	// 峰值 27.05 GiB），而全局 GTT 恒 ~0.05 GiB ⇒ 只读 GTT 会让闸门对真正的 GPU 占用全盲，
+	// 还按一条与本机无关的账拒装（真机形态：「GTT 账不够 30.9 < 31.6」，而 VRAM 只用 84%）。
+	// 口径改成「真显存（含 GTT 折叠）与全局 GTT 取较大者」；预算沿用
+	// ZERG_MACHINE_GTT_BUDGET_GB，各机标定成自己的 GPU 上限（NVIDIA 分支早就这么用）。
+	vramUsed, vramOk := hatchVramUsed()
+	used, acct := gpuUsedGbForGate(v.Gtt, vramUsed, vramOk)
+	if acct == "" {
+		// ★ 2026-12-04 pc01 真机（双 RTX 2060S · Ubuntu 6.8）：NVIDIA 宿主没有 amdgpu 的
+		// GTT 账（没有 /sys/module/ttm），但 CUDA 蛋照样要孵。此时把「标定预算」当上限、剩余按
+		// 全额算，并在日志里写明走了哪条账 —— 不许静默放行，也不许把能干活的机器挡死。
+		if _, nvErr := os.Stat("/dev/nvidiactl"); nvErr == nil {
+			log.Printf("[backend] 本机读不到 GPU 账（NVIDIA 宿主）⇒ 以标定预算 %.1f GB 为显存上限", budget)
+			return budget, v.Mem.AvailGb, nil
+		}
+		return 0, 0, fmt.Errorf("本机读不到全局 GTT / 显存账（非 Linux 或 sysfs 不可读）——账读不到就不放行")
+	}
+	log.Printf("[backend] GPU 账口径=%s 已用 %.1f GB / 预算 %.1f GB（内存可用 %.1f GB）",
+		acct, used, budget, v.Mem.AvailGb)
+	return budget - used, v.Mem.AvailGb, nil
+}
+
+// hatchVramUsed 真实显存占用的只读快照（GB；ROCm/NVIDIA 下已含 GTT 折叠）。
+// 抽成变量是为了可测：单测注入确定的读数，不必依赖开发机的 GPU。
+var hatchVramUsed = func() (float64, bool) {
+	usedGb, _, ok := monitor.VramSnapshot()
+	return usedGb, ok
+}
+
+// gpuUsedGbForGate 选 GPU 账的「已用」：真显存与全局 GTT **取较大者**（保守口径，绝不少报）。
+// acct 为空串 ⇒ 两样都读不到（调用方必须 fail-closed，✗ 按 0 已用放行）。
+func gpuUsedGbForGate(gtt monitor.GttSample, vramUsedGb float64, vramOk bool) (float64, string) {
+	best, acct := 0.0, ""
+	if gtt.Ok {
+		best, acct = gtt.UsedGb(), "全局GTT"
+	}
+	if vramOk && vramUsedGb > best {
+		best, acct = vramUsedGb, "真显存(VRAM+GTT)"
+	}
+	return best, acct
 }
 
 // hatchGateLocked 孵化前的双闸门 + 实测档案（调用方需持锁；与既有内存预检同一处判）。

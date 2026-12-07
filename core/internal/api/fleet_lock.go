@@ -11,6 +11,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -128,13 +129,57 @@ func (h *Handlers) FleetLockHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.auditFleetLock(machine, lockedModel, req.Locked, until)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	resp := map[string]interface{}{
 		"ok":           true,
 		"machine":      machine,
 		"model":        lockedModel,
 		"locked":       req.Locked,
 		"locked_until": until,
-	})
+	}
+	// ★ 判据16「孤岛有界」之「锁前只剩 1 台可跑 ⇒ 明确警告」（设计 v0.5 §8 / §12 L207/L266）。
+	// 只**告知**不拦：锁是人的偏好，硬拦会把人挡在门外；点名剩余台数让人自己决定。
+	if req.Locked && lockedModel != "" {
+		if n := h.runnableMachinesForModel(lockedModel, tab); n >= 0 {
+			resp["runnable_machines"] = n
+			if n <= 1 {
+				resp["warn"] = fmt.Sprintf("模型 %s 锁定后仅剩 %d 台可跑 —— 该分区成单点（判据16 孤岛上限）", lockedModel, n)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// runnableMachinesForModel 算「锁表生效后，这个模型还剩几台机可跑」。
+//
+// 口径：候选 = Config.Models[model] 里的 host 集合；被锁给**别的模型**的机不计入；
+// 被锁给**本模型**的机照常计入（锁给它自己不是排它）。
+// 返回 -1 = 名册里查不到该模型（不猜、不出警告）。
+func (h *Handlers) runnableMachinesForModel(model string, tab *modellock.Table) int {
+	cands, ok := h.Config.Models[model]
+	if !ok || len(cands) == 0 {
+		return -1
+	}
+	lockedToOther := map[string]bool{}
+	if tab != nil {
+		for _, l := range tab.Locks {
+			m := strings.TrimSpace(l.Machine)
+			lm := strings.TrimSpace(l.Model)
+			if m != "" && lm != "" && !strings.EqualFold(lm, model) {
+				lockedToOther[strings.ToLower(m)] = true
+			}
+		}
+	}
+	n := 0
+	seen := map[string]bool{}
+	for _, c := range cands {
+		host := strings.ToLower(strings.TrimSpace(c.Host))
+		if host == "" || seen[host] || lockedToOther[host] {
+			continue
+		}
+		seen[host] = true
+		n++
+	}
+	return n
 }
 
 // FleetLocksHandler 处理 GET /api/fleet/locks（只读列表；坏件时 degraded=true 且空列表）。

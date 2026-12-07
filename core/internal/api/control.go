@@ -595,7 +595,9 @@ func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// GAP-20261207-03：受理即打「换装中」标记 —— 后台换模期间该机不许加锁（TTL 到点自动失效）。
-	markSwitching(req.Machine)
+	// ★ 2026-12-07 修正：标记必须**等前置检查全过**再打。原先打在这里（模型未部署 / 机器不存在
+	//   等**未受理**路径之前）⇒ 失败的请求也会把该机挡 3 分钟（生产误挡加锁；测试里则污染
+	//   后续 fleet_lock 用例，全量时 4 条齐红）。真正的打点见下方 `taskID := …` 之前。
 
 	// 本机角色（localback）已于 2026-09-16 退役（Mr2109 拍：所有可推理的计算机都是子端）。
 	// ⚠ 必须**显式拒绝**：三处注入已改传 nil ⇒ 若还走进老分支（h.LocalBack.LoadModel）就是
@@ -629,6 +631,8 @@ func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
 		loadBody["egg_max_s"] = req.EggMaxS
 	}
 	body, _ := json.Marshal(loadBody)
+	// ★ 受理点：前置检查（模型已部署 / 机器存在 / 非退役本机）全过才打「换装中」标记。
+	markSwitching(req.Machine)
 	taskID := newLoadTaskID(req.Machine, req.Model)
 	started := time.Now()
 	h.addLoadTask(&loadTaskRec{
@@ -639,7 +643,10 @@ func (h *ControlHandlers) LoadHandler(w http.ResponseWriter, r *http.Request) {
 	// 结果到了就当场据实回（成功补 accepted…；失败原样透传且**不**回 accepted ⇒ 负控）。
 	resCh := make(chan loadResult, 1)
 	go func() {
-		resCh <- h.dispatchLoad(node, req.Machine, req.Model, body, taskID, loadHatchPatience(req.EggMaxS))
+		res := h.dispatchLoad(node, req.Machine, req.Model, body, taskID, loadHatchPatience(req.EggMaxS))
+		// 装载结束（成功或失败）⇒ 立刻解除「换装中」，不让 TTL 兜底（那会把该机白挡 3 分钟）。
+		clearSwitching(req.Machine)
+		resCh <- res
 	}()
 	var res loadResult
 	select {

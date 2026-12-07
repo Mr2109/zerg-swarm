@@ -2791,6 +2791,11 @@ type SchedState struct {
 	WaitingRetry   int            `json:"waiting_retry"`            // 等环境恢复条数
 	Claimed        []SchedClaim   `json:"claimed"`                  // 在跑条目的领取面
 	QueueByModel   map[string]int `json:"queue_by_model,omitempty"` // 队列按模型计数（排除 paused）
+	// OldestWaitByModel 该模型分区里最老一条已等待秒数（排除 paused；判据16 孤岛有界要用）。
+	// ★ 2026-12-07（判据16）：数据源是 Task.CreatedAt —— 实测它只在首次入队写一次、
+	//   pause/retry 都不重置（Q13 取证），所以不会被重试刷新而失真。
+	//   0 = 该模型没有排队（键不出现）；缺键 ≠ 0 秒，调用方别把两者混用。
+	OldestWaitByModel map[string]int `json:"oldest_wait_by_model,omitempty"`
 }
 
 // SchedState 取调度器状态快照（只读 · 加锁一拍）。
@@ -2798,15 +2803,16 @@ func (s *MasterScheduler) SchedState() SchedState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := SchedState{
-		MaxConcurrent:  s.configuredMax,
-		OnceRemaining:  s.onceRemaining,
-		EffectiveMax:   s.maxConcurrent,
-		DispatchPaused: s.dispatchPaused,
-		Running:        len(s.running),
-		Queued:         len(s.queue),
-		WaitingRetry:   len(s.waiting),
-		Claimed:        []SchedClaim{},
-		QueueByModel:   map[string]int{},
+		MaxConcurrent:     s.configuredMax,
+		OnceRemaining:     s.onceRemaining,
+		EffectiveMax:      s.maxConcurrent,
+		DispatchPaused:    s.dispatchPaused,
+		Running:           len(s.running),
+		Queued:            len(s.queue),
+		WaitingRetry:      len(s.waiting),
+		Claimed:           []SchedClaim{},
+		QueueByModel:      map[string]int{},
+		OldestWaitByModel: map[string]int{},
 	}
 	for id, t := range s.running {
 		c := SchedClaim{ID: id, Status: t.Status, Model: t.Model, ClaimedBy: t.ClaimedBy}
@@ -2818,6 +2824,7 @@ func (s *MasterScheduler) SchedState() SchedState {
 		}
 		st.Claimed = append(st.Claimed, c)
 	}
+	oldest := map[string]time.Time{} // 每个模型最早入队时刻（判据16）
 	for _, t := range s.queue {
 		if t.Status == "paused" {
 			st.Paused++
@@ -2825,6 +2832,17 @@ func (s *MasterScheduler) SchedState() SchedState {
 		}
 		if t.Model != "" {
 			st.QueueByModel[t.Model]++
+			// CreatedAt 零值 = 老件无时间戳 ⇒ 不参与最老计算（不拿 0 冒充「等了很久」）
+			if !t.CreatedAt.IsZero() {
+				if cur, ok := oldest[t.Model]; !ok || t.CreatedAt.Before(cur) {
+					oldest[t.Model] = t.CreatedAt
+				}
+			}
+		}
+	}
+	for m, at := range oldest {
+		if sec := int(time.Since(at).Seconds()); sec > 0 {
+			st.OldestWaitByModel[m] = sec
 		}
 	}
 	sort.Slice(st.Claimed, func(i, j int) bool { return st.Claimed[i].ID < st.Claimed[j].ID })
@@ -3492,7 +3510,15 @@ func (s *MasterScheduler) DeleteTask(taskID string) error {
 		return fmt.Errorf("归档失败（未删除）：%w", err)
 	}
 	delete(s.history, taskID)
-	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+	// ★ 2026-12-07（05-05 同类 · 25-06 根因）：这里原用包级 `saveTasksLocked`，
+	//   它每次现读包级 `tasksFile` —— 测试夹具一改全局，删除任务的落盘就会写到**别处**
+	//   （-shuffle 下随机红）。改为实例构造期快照的 `s.persistPath`，与后台 goroutine 同口径。
+	persistPath := s.persistPath
+	if persistPath == "" {
+		// 字面量构造（测试/CLI 种子）没有快照 ⇒ 回退当前包级路径（与旧行为一致）。
+		persistPath = tasksWritePath()
+	}
+	if err := saveTasksLockedAt(persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		return fmt.Errorf("删除后落盘失败：%w", err)
 	}
 	log.Printf("🗑️ scheduler: task %s deleted（终结态 · 已归档）", taskID)

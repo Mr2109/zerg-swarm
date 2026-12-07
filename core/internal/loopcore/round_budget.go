@@ -21,6 +21,7 @@
 package loopcore
 
 import (
+	"encoding/json"
 	"os"
 	"strconv"
 	"strings"
@@ -126,6 +127,14 @@ func withoutTransientHints(msgs []map[string]any) []map[string]any {
 // 用内容哈希会把"稳定可复现的读"误判成进展，反而放过真正的原地打转。
 const NoProgressRoundLimit = 6
 
+// NoProgressFamilyRoundLimit —— **第二触发条件**（T5 · 2026-12-07）：
+// 「同一工具族、连续 N 轮、一次都没写成功」也判空转。
+//
+// 为什么需要它：`ObserveRound` 原判据的键是「同工具 + **参数原文**」——模型每轮把
+// offset/limit/path 略改一点就都是"新键"，idle 永远清零（实测某会话 64 轮 / 127 次调用
+// 零交付，这条判据一次都没响）。补一族级计数，才能抓住"换着参数反复读同一类东西"。
+const NoProgressFamilyRoundLimit = 4
+
 // NoProgressHint — 停滞收尾时注入的那一发（逐字固定，单测钉着）。
 const NoProgressHint = "（【系统提示 · 无进展】最近若干轮里，工具调用全是此前做过的同一件事（同工具、同参数），也没有任何写入成功 —— 可以判定原地打转了。" +
 	"请立刻停止再开新步骤，把已经拿到的事实整理成最终回答：做了什么 / 得到了什么 / 卡在哪 / 下一步该怎么做。信息不足就直说没查到，绝不编造。）"
@@ -134,14 +143,109 @@ const NoProgressHint = "（【系统提示 · 无进展】最近若干轮里，�
 type progressGate struct {
 	seen map[string]struct{}
 	idle int
+	// T5：族级计数 —— 连续「同一工具族 + 零写入」的轮数（第二触发条件）。
+	lastFamily string
+	familyIdle int
 }
 
 func newProgressGate() *progressGate { return &progressGate{seen: map[string]struct{}{}} }
+
+// toolFamilyOf — 从 callKey（`工具名|参数JSON`）取工具族：取 `_` 之前的前缀（fs_read → fs）。
+// 无下划线的工具名整名即族（如 `zerg` / `todo`）。
+// toolTargetOf —— 从 callKey 的参数里取「目标」（path/file/target/cmd）。
+//
+// 为什么族级判据需要它（实测回归 2026-12-07）：只按工具族算，会把「每轮读**不同文件**」
+// 的正当探索当成原地打转（W9 读 f1..f12、无文本闸 25 轮读代码被掐 —— 都是误杀）。
+// 打转的真形态是「**同一目标**反复读、一次不写」（例：同一文件换 offset/query 读了 34 轮）。
+func toolTargetOf(callKey string) string {
+	i := strings.IndexByte(callKey, '|')
+	if i < 0 || i+1 >= len(callKey) {
+		return ""
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(callKey[i+1:]), &args); err != nil {
+		return ""
+	}
+	for _, k := range []string{"path", "file", "target", "cmd"} {
+		if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	// ★ 2026-12-07（MN 审计发现）：`zerg` 单工具面走 `command`（字符串）或 `argv`（数组）——
+	//   这两种形态原先取不到目标 ⇒ 族级判据整条不生效（round_budget.go:236 要求 tgt != ""），
+	//   而「一遍遍敲稍微改一点的 zerg 命令」正是最会打转的那类会话（实测 LD 36 轮/45 次调用）。
+	//   取「动词 + 首个非旗标实参」当目标：既能把同一条命令的重复认出来，也不会把换命令当空转。
+	for _, k := range []string{"command", "argv"} {
+		if s := targetFromCommandArg(args[k]); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// targetFromCommandArg —— 从 `command`（字符串）或 `argv`（数组/JSON 数组字符串）取族级目标。
+// 规则：丢掉前导 `zerg`（工具自身名）与所有 `-旗标`，取前两个实参（动词 + 第一个参数）。
+func targetFromCommandArg(v any) string {
+	var parts []string
+	switch x := v.(type) {
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return ""
+		}
+		var arr []any
+		if json.Unmarshal([]byte(s), &arr) == nil {
+			parts = argvToStrings(arr)
+		} else {
+			parts = strings.Fields(s)
+		}
+	case []any:
+		parts = argvToStrings(x)
+	}
+	// ★ 取**三**个非旗标 token：动词对 + 首个实参（通常是路径/文件名）。
+	//   只取两个会把 `zerg code show a.go` 与 `… b.go` 折叠成同一目标 ⇒ 每轮读不同文件的正当探索
+	//   被误判空转（实测把 TestNoTextGate_PunctuationPadding 打红）。
+	out := make([]string, 0, 3)
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "zerg" || strings.HasPrefix(p, "-") {
+			continue
+		}
+		out = append(out, p)
+		if len(out) == 3 {
+			break
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+func argvToStrings(arr []any) []string {
+	out := make([]string, 0, len(arr))
+	for _, e := range arr {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func toolFamilyOf(callKey string) string {
+	name := callKey
+	if i := strings.IndexByte(name, '|'); i >= 0 {
+		name = name[:i]
+	}
+	if i := strings.IndexByte(name, '_'); i > 0 {
+		name = name[:i]
+	}
+	return name
+}
 
 // ObserveRound — 吃本轮的工具键与写成功次数，回（是否已达停滞上限, 当前连续空转轮数）。
 func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
 	if writeOK > 0 {
 		p.idle = 0
+		p.lastFamily = "" // T5：写盘是进展，族级计数一并清零
+		p.familyIdle = 0
 		for _, k := range keys {
 			p.seen[k] = struct{}{}
 		}
@@ -163,5 +267,40 @@ func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
 	} else {
 		p.idle++
 	}
-	return p.idle >= NoProgressRoundLimit, p.idle
+	// T5 第二触发条件：**只在"本轮出现了新键"时**计族级空转。
+	// 为什么：精确重复（老键老参数）由上面的轮级 idle 负责（阈值 6），族级只管
+	// 「每轮都在换参数、但同属一族」这种把 idle 永远清零的形态 —— 两档各管一段，不互相抢。
+	if !fresh {
+		p.lastFamily = ""
+		p.familyIdle = 0
+	} else {
+		fam, tgt := "", ""
+		sameFam := true
+		for _, k := range keys {
+			f, t := toolFamilyOf(k), toolTargetOf(k)
+			if fam == "" {
+				fam, tgt = f, t
+				continue
+			}
+			if f != fam || t != tgt {
+				sameFam = false
+				break
+			}
+		}
+		// 目标为空（参数里没有 path/file/target/cmd）⇒ 不按族级判，交给轮级 idle。
+		key := fam + "\x00" + tgt
+		if sameFam && fam != "" && tgt != "" {
+			if p.lastFamily == key {
+				p.familyIdle++
+			} else {
+				p.lastFamily = key
+				p.familyIdle = 1
+			}
+		} else {
+			p.lastFamily = ""
+			p.familyIdle = 0
+		}
+	}
+	stalled := p.idle >= NoProgressRoundLimit || p.familyIdle >= NoProgressFamilyRoundLimit
+	return stalled, p.idle
 }

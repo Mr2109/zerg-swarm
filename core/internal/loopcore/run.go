@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/behaviorobs"
+	"github.com/Mr2109/zerg-swarm/core/internal/failures"
 	"github.com/Mr2109/zerg-swarm/core/internal/ffp"
 	"github.com/Mr2109/zerg-swarm/core/internal/retry"
 	"github.com/Mr2109/zerg-swarm/core/internal/toolobs"
@@ -99,6 +100,17 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		requireRepo := d.RequireRepoDelivery || claimsAssertRepoDelivery(res.Content, repoRoot)
 		vd := DeliveryVerdictOfViews(res.ExitKind, totalWritesOK, repoWritesOK, countUnsupportedClaims(res.Content), requireRepo)
 		res.DeliveryVerdict, res.DeliveryReason, res.DeliveryLine = vd.Verdict, vd.Reason, vd.Line()
+		// T1：**只记最终失败**（undelivered）。partial 不记 —— 它包含「只读任务天然零写盘」
+		// 这类**不是失败**的情形，入账会灌水（口径见设计稿 §3.1 / OTel「已处理的不记为错」）。
+		if res.DeliveryVerdict == "undelivered" {
+			_ = failures.Record(failures.Facts{
+				Subject:  d.Session,
+				Kind:     "undelivered",
+				Basis:    "loopcore/run.go:100",
+				Evidence: vd.Detail,
+				Action:   "按判据继续，不得自判为完成",
+			})
+		}
 		res.RepoWritesOK = repoWritesOK
 		res.RepoWrites = repoWrites
 		// 非用户新要求收口：本轮未判定为 delivered 时，把这条判定**落进会话**（不是只改局部 msgs ——
@@ -374,6 +386,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		}
 		if out, ok := compactMessagesViaCompress(ctx, cfg, model, d, msgs); ok {
 			msgs = out
+		} else {
+			// ★ 2026-12-08 假死修：压缩器这一轮**没动历史**（它自报 below_threshold/无段可压）⇒
+			//   引擎上一轮自报的 LastPromptTokens 已过期（实测：压缩器 usage=7592，
+			//   引擎旧数却仍按旧窗判「超」⇒ 连压 2 次判 compression_exhausted，上下文只用了 3%）。
+			//   两套口径里，压缩器刚刚实测过这一份 msgs ⇒ 以它为准：估算在预算内就作废旧数。
+			//   （仍在预算外则保留旧数，避免把真溢出当成没事。）
+			cfg.LastPromptTokens = compactUsageAfterIdle(cfg, msgs)
 		}
 		// ★ P0 压缩终态（T5）：压完**仍超**才算一次失败尝试。
 		//   连压 compactMaxTries 次仍超 ⇒ 终态 compression_exhausted：
@@ -1385,9 +1404,28 @@ func isTimeout(err error) bool {
 	return strings.Contains(e, "context deadline") || strings.Contains(e, "超时")
 }
 
+// isTransient —— 判定「可重试的瞬时故障」。
+//
+// ★ 2026-12-07（T4）：原只认 "500"/"502" ⇒ 429/503/超时这类**最典型的瞬时故障反而被判永久失败**，
+// 等于把该重试的当死信。这里扩到：5xx 常见码 + 429 + 超时/连接类文案（大小写不敏感）。
+// ⚠ 边界：用子串匹配 "500" 会命中 "1500ms" 这类数字串 —— 保持与旧实现同风格（旧实现也是子串），
+//
+//	若要更严，后续改成解析 HTTP 状态码 / 错误类型断言（不在本片范围）。
 func isTransient(err error) bool {
-	e := err.Error()
-	return strings.Contains(e, "502") || strings.Contains(e, "500")
+	if err == nil {
+		return false
+	}
+	e := strings.ToLower(err.Error())
+	for _, mark := range []string{
+		"500", "502", "503", "504", "429",
+		"timeout", "deadline exceeded", "connection reset", "connection refused",
+		"unexpected eof", "broken pipe", "超时",
+	} {
+		if strings.Contains(e, mark) {
+			return true
+		}
+	}
+	return false
 }
 
 func errStr(err error) string {

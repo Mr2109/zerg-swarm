@@ -26,7 +26,13 @@ func TestEggProfile_GpuMemKind(t *testing.T) {
 		t.Fatalf("未申报 kind（v1 老档案）应放行（兼容读），实得：%v", err)
 	}
 
-	base.GpuMemKind = "vram"
+	// 独显：权重落 VRAM（2026-12-07 pc02 实测 VRAM 27.05 GiB / GTT 0.05 GiB）⇒ 必须能申报。
+	base.GpuMemKind = GpuMemKindVram
+	if err := base.Validate(); err != nil {
+		t.Fatalf("独显 vram 账应放行，实得：%v", err)
+	}
+
+	base.GpuMemKind = "shared"
 	err := base.Validate()
 	if err == nil {
 		t.Fatal("非法 kind 必须拒 —— 否则'哪种账'就含糊了")
