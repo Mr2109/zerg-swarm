@@ -77,6 +77,41 @@ func appendTaskRunStep(taskID string, row taskRunRow) error {
 
 // taskRunDoneSteps —— 读账本，返回「已确认完成」的步号集合（ok=true 的那些）。
 // 文件不存在 = 没跑过（返回空 map，不报错）。
+// taskRunDoneStepsSince —— 同 taskRunDoneSteps，但**只认不早于 since 的行**（2026-12-08 · Q2′）。
+//
+// 病（实测 `go test -count=2` 不加 shuffle 即红 6 条）：账本按 `<id>.jsonl` 一文件、只按 step 号
+// 判"跑过"，与**是哪一次提交**无关 ⇒ 同 id 任务被重提/重跑时，上一轮的账行把本轮第 1 步判成
+// "已跑过"直接跳过（日志：`任务账没记但跑账本有 ⇒ 跳过`），于是本步 Done=false、会话 0 个。
+// 判据：账行的 ts 早于本任务 created_at ⇒ 不属本轮，忽略（无 ts 的旧行按"属本轮"处理，向后兼容）。
+func taskRunDoneStepsSince(taskID string, since time.Time) map[int]bool {
+	out := map[int]bool{}
+	if taskID == "" {
+		return out
+	}
+	f, err := os.Open(taskRunLedgerPath(taskID))
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		var row taskRunRow
+		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
+			continue
+		}
+		if !since.IsZero() && row.TS != "" {
+			if ts, err := time.Parse(time.RFC3339, row.TS); err == nil && ts.Before(since) {
+				continue // 上一轮的行
+			}
+		}
+		if row.OK && row.Step > 0 {
+			out[row.Step] = true
+		}
+	}
+	return out
+}
+
 func taskRunDoneSteps(taskID string) map[int]bool {
 	out := map[int]bool{}
 	if taskID == "" {

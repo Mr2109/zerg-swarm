@@ -172,6 +172,7 @@ mod tests {
             running: 2,
             stuck: 3,
             done: 4,
+            ..Default::default()
         };
         assert_eq!(s.total(), 10);
     }
@@ -184,6 +185,7 @@ mod tests {
             running: 2,
             stuck: 3,
             done: 4,
+            ..Default::default()
         };
         let items = summary_text(&s);
         assert_eq!(items.len(), 4);
@@ -217,6 +219,7 @@ mod tests {
             running: 0,
             stuck: 1,
             done: 2,
+            ..Default::default()
         };
         let items = summary_text(&s);
         let joined: Vec<String> = items.iter().map(|(t, _)| t.clone()).collect();

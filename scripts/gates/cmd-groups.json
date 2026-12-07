@@ -1,8 +1,8 @@
 {
   "schema": "zerg/cmd-groups/1",
-  "families": 70,
-  "groups": 180,
-  "commands": 377,
+  "families": 74,
+  "groups": 186,
+  "commands": 426,
   "table": [
     {
       "id": "agent.obs",
@@ -337,7 +337,11 @@
       "members": [
         "chat ls",
         "chat show",
-        "chat export"
+        "chat export",
+        "chat turns",
+        "chat events",
+        "chat handoffs",
+        "chat resumes"
       ]
     },
     {
@@ -377,6 +381,7 @@
       "tier": "D2",
       "members": [
         "chat model",
+        "chat default",
         "chat archive"
       ]
     },
@@ -476,7 +481,8 @@
       "tier": "ro",
       "members": [
         "code show",
-        "code blame"
+        "code blame",
+        "code context"
       ]
     },
     {
@@ -697,7 +703,13 @@
         "egg ls",
         "egg show",
         "egg logs",
-        "egg info"
+        "egg mount",
+        "egg mounts",
+        "egg unmount",
+        "egg info",
+        "egg describe",
+        "egg repo-export",
+        "egg repo-import"
       ]
     },
     {
@@ -711,7 +723,8 @@
         "egg run",
         "egg pack",
         "egg xfer",
-        "egg expand"
+        "egg expand",
+        "egg repo-gc"
       ]
     },
     {
@@ -733,6 +746,7 @@
         "egg stop",
         "egg gc",
         "egg release",
+        "egg engine-swap",
         "egg sign",
         "egg pin",
         "egg unpin"
@@ -825,12 +839,42 @@
       ]
     },
     {
+      "id": "search.all",
+      "family": "search",
+      "title": "全设备搜索（按名 / 按内容）",
+      "tier": "ro",
+      "members": [
+        "search files",
+        "search content"
+      ]
+    },
+    {
       "id": "fs.run",
       "family": "fs",
       "title": "执行与启动",
       "tier": "D3",
       "members": [
         "fs run"
+      ]
+    },
+    {
+      "id": "fs.xfer",
+      "family": "fs",
+      "title": "跨机回传（分块 · 续传 · 白名单）",
+      "tier": "D2",
+      "members": [
+        "fs push",
+        "fs pull",
+        "fs xfer gc"
+      ]
+    },
+    {
+      "id": "failures.obs",
+      "family": "failures",
+      "title": "查看",
+      "tier": "ro",
+      "members": [
+        "failures ls"
       ]
     },
     {
@@ -843,7 +887,8 @@
         "gap status",
         "gap show",
         "gap hints",
-        "gap view"
+        "gap view",
+        "gap open-tasks"
       ]
     },
     {
@@ -883,7 +928,8 @@
         "gap export",
         "gap assign",
         "gap project",
-        "gap unproject"
+        "gap unproject",
+        "gap submit"
       ]
     },
     {
@@ -940,7 +986,9 @@
         "gap idea stats",
         "gap idea sweep",
         "gap idea dispatch",
-        "gap idea sync"
+        "gap idea sync",
+        "gap idea apply",
+        "gap idea triage"
       ]
     },
     {
@@ -955,7 +1003,8 @@
         "gate red",
         "gate stats",
         "gate ps",
-        "gate matrix"
+        "gate matrix",
+        "gate caps"
       ]
     },
     {
@@ -1419,6 +1468,17 @@
       ]
     },
     {
+      "id": "worktree.ro",
+      "family": "worktree",
+      "title": "工作树",
+      "tier": "D3",
+      "members": [
+        "worktree ls",
+        "worktree diff",
+        "worktree merge"
+      ]
+    },
+    {
       "id": "repo.obs",
       "family": "repo",
       "title": "查看与列举",
@@ -1426,7 +1486,8 @@
       "members": [
         "repo status",
         "repo diff",
-        "repo wip ls"
+        "repo wip ls",
+        "repo log"
       ]
     },
     {
@@ -1502,8 +1563,10 @@
       "title": "变更与维护",
       "tier": "D2",
       "members": [
+        "route lock",
         "route pin",
-        "route unpin"
+        "route unpin",
+        "route unlock"
       ]
     },
     {
@@ -1512,6 +1575,7 @@
       "title": "查看与列举",
       "tier": "ro",
       "members": [
+        "route locks",
         "route ls"
       ]
     },
@@ -1560,7 +1624,8 @@
       "members": [
         "sched pause",
         "sched resume",
-        "sched set"
+        "sched set",
+        "sched once"
       ]
     },
     {
@@ -1640,11 +1705,13 @@
       "id": "task.obs",
       "family": "task",
       "title": "查看与列举",
-      "tier": "ro",
+      "tier": "D2",
       "members": [
         "task ls",
+        "task steps",
         "task next",
-        "task show"
+        "task show",
+        "task tree ls"
       ]
     },
     {
@@ -1669,7 +1736,17 @@
         "task rm",
         "task pause",
         "task resume",
-        "task retry"
+        "task retry",
+        "task step add",
+        "task step done",
+        "task step check",
+        "task step edit",
+        "task run",
+        "task reset",
+        "task review",
+        "task tree gc",
+        "task priority",
+        "task set-model"
       ]
     },
     {
@@ -1819,6 +1896,26 @@
       "members": [
         "work tmp list",
         "work tmp clean"
+      ]
+    },
+    {
+      "id": "ledger.core",
+      "family": "ledger",
+      "title": "待签账（人签面）",
+      "tier": "ro",
+      "members": [
+        "ledger add",
+        "ledger list"
+      ]
+    },
+    {
+      "id": "task.lifecycle",
+      "family": "task",
+      "title": "任务改判与工作区",
+      "tier": "D2",
+      "members": [
+        "task reopen",
+        "task workspace"
       ]
     }
   ]

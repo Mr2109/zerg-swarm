@@ -131,6 +131,8 @@ pub struct ZergApp {
     locale: String,
     // 数据（异步——自己管理）
     tasks: Arc<Mutex<Option<Vec<TaskInfo>>>>,
+    // Q4：调度器状态（按模型排队数 + 最老等待）
+    sched: Arc<Mutex<Option<api::SchedState>>>,
     // 任务已加载（区分"拉取中"vs"暂无任务"）
     tasks_loaded: bool,
     online_result: Arc<Mutex<Option<bool>>>,
@@ -169,6 +171,7 @@ pub struct ZergApp {
     // 触发计时
     last_ping: f64,
     last_tasks: f64,
+    last_sched: f64,
     last_git: f64,
     last_logs: f64,
     last_res: f64,
@@ -236,6 +239,7 @@ impl ZergApp {
             hud_hidden: false,
             locale: crate::detect_locale(), // 决策②：prefs → 系统语言 → en
             tasks: Arc::new(Mutex::new(None)),
+            sched: Arc::new(Mutex::new(None)),
             tasks_loaded: false,
             online_result: Arc::new(Mutex::new(None)),
             poll_err: Arc::new(Mutex::new(None)),
@@ -263,6 +267,7 @@ impl ZergApp {
             split_it: load_layout_ratio("split_it", 0.36),
             last_ping: 0.0,
             last_tasks: 0.0,
+            last_sched: 0.0,
             last_git: 0.0,
             last_logs: 0.0,
             last_res: 0.0,
@@ -378,6 +383,16 @@ impl ZergApp {
                         *lock_recover(&perr) = None;
                     }
                     Err(e) => *lock_recover(&perr) = Some(t!("task.list_err", err = e).to_string()),
+                }
+            });
+        }
+        // Q4：在线后拉调度器状态（3s——与任务同拍，按模型排队数/最老等待）
+        if self.online && now - self.last_sched > 3.0 {
+            self.last_sched = now;
+            let store = self.sched.clone();
+            api::runtime().spawn(async move {
+                if let Ok(v) = api::fetch_sched_blocking().await {
+                    *lock_recover(&store) = Some(v);
                 }
             });
         }
@@ -664,6 +679,21 @@ impl ZergApp {
                         }
                     });
                     let queued_count = queued.len();
+                    // Q4：按模型排队数 + 最老等待（快照一次，避免闭包里再借 self）
+                    let sched_snapshot: Vec<(String, i64, i64)> = lock_recover(&self.sched)
+                        .as_ref()
+                        .map(|sc| {
+                            let mut v: Vec<(String, i64, i64)> = sc
+                                .queue_by_model
+                                .iter()
+                                .map(|(m, n)| {
+                                    (m.clone(), *n, *sc.oldest_wait_by_model.get(m).unwrap_or(&0))
+                                })
+                                .collect();
+                            v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                            v
+                        })
+                        .unwrap_or_default();
                     egui::CollapsingHeader::new(t!("task.group_queued", n = queued_count))
                         .id_salt("task_group_queued") // APP-A08: 稳定 id
                         .default_open(true)
@@ -673,6 +703,31 @@ impl ZergApp {
                             if queued_count == 0 {
                                 ui.weak(t!("common.none"));
                             } else {
+                                // Q4：按模型分区排队数（最老一条已等多久）
+                                if !sched_snapshot.is_empty() {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(t!("task.queue_by_model"))
+                                                .small()
+                                                .weak(),
+                                        );
+                                        for (m, n, wait) in &sched_snapshot {
+                                            let short = m.rsplit('/').next().unwrap_or(m);
+                                            let name = if short.trim().is_empty() {
+                                                t!("task.no_model").to_string()
+                                            } else {
+                                                short.to_string()
+                                            };
+                                            let txt = if *wait > 0 {
+                                                format!("{} ×{} · {}", name, n, fmt_wait(*wait))
+                                            } else {
+                                                format!("{} ×{}", name, n)
+                                            };
+                                            ui.label(egui::RichText::new(txt).small());
+                                        }
+                                    });
+                                    ui.separator();
+                                }
                                 let mut by_slice: std::collections::BTreeMap<
                                     String,
                                     Vec<&TaskInfo>,
@@ -4349,4 +4404,15 @@ fn models_by_host_cache() -> Arc<Mutex<Option<Result<Vec<(String, String)>, Stri
     static C: std::sync::OnceLock<Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>>> =
         std::sync::OnceLock::new();
     C.get_or_init(api::fleet_models_by_host_async).clone()
+}
+
+/// Q4：把秒数写成人类可读（45s / 5m / 2h）
+fn fmt_wait(secs: i64) -> String {
+    if secs < 60 {
+        format!("{}s", secs)
+    } else if secs < 3600 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{}h", secs / 3600)
+    }
 }

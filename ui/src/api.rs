@@ -387,6 +387,29 @@ pub async fn fetch_tasks_blocking() -> Result<Vec<TaskInfo>, String> {
     Ok(resp.tasks.unwrap_or_default())
 }
 
+/// 调度器状态（Q4：按模型排队数 + 最老等待·只读镜像 `SchedState`）
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SchedState {
+    #[serde(default)]
+    pub queued: i64,
+    #[serde(default)]
+    pub running: i64,
+    #[serde(default)]
+    pub dispatch_paused: bool,
+    /// 队列按模型计数（排除 paused）；缺键 = 该模型没排队
+    #[serde(default)]
+    pub queue_by_model: std::collections::HashMap<String, i64>,
+    /// 该模型分区最老一条已等待秒数（缺键 ≠ 0 秒）
+    #[serde(default)]
+    pub oldest_wait_by_model: std::collections::HashMap<String, i64>,
+}
+
+/// 拉调度器状态（blocking）
+pub async fn fetch_sched_blocking() -> Result<SchedState, String> {
+    let v = sync_get_public("/api/sched").await?;
+    serde_json::from_value(v).map_err(|e| e.to_string())
+}
+
 /// 任务详情（blocking——app 内 spawn 用）
 pub async fn fetch_task_detail_blocking(id: String) -> Result<Value, String> {
     let path = format!("/api/tasks/{}", id);

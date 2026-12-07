@@ -96,7 +96,15 @@ func ensureChatWorktree(sid string) string {
 		return ""
 	}
 	if wd := GetChatSessionWorkdir(sid); wd != "" {
-		return wd
+		// ★ 2026-12-08（Q2′ 随机红根因）：`chatWorkdirs` 是进程级映射，而树在临时/被清理的目录里
+		//   会被删掉 ⇒ 第二轮（或重启后换了根）拿到的是**指向不存在目录**的陈旧映射，
+		//   调用方 stat 立刻失败（实测：`go test -count=2` 不加 shuffle 就红 6 条）。
+		//   判据：映射存在但树不在盘 ⇒ 作废映射，走下面的「认领/重建」。
+		if st, err := os.Stat(wd); err == nil && st.IsDir() {
+			return wd
+		}
+		SetChatSessionWorkdir(sid, "")
+		log.Printf("♻️ 对话 %s 的工作树映射已失效（树不在盘）：%s ⇒ 重建", sid, wd)
 	}
 	repo := worktreeRepoRoot()
 	if repo == "" {

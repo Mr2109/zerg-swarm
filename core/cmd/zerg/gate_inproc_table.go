@@ -195,6 +195,7 @@ var gateCheckGoEntry = map[string]func(stdout, stderr io.Writer, argv []string) 
 	"build-apps":                            gatewayBuildGateMain,
 	"gen-cli-reference":                     genCliReferenceGateMain,
 	"gen-cmd-groups":                        genCmdGroupsGateMain,
+	"gen-chat-families":                     genChatFamiliesGateMain,
 	"gen-gap-ledger":                        genGapLedgerGateMain,
 	"gen-glossary-exports":                  genGlossaryExportsGateMain,
 	"gen-mirror-public-pyblocks":            mpPyblocksGenGateMain,

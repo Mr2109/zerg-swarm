@@ -109,7 +109,8 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 	}
 	// ★ P0-8 断点续跑：起点 = 「任务账说 done」∪「跑账本说 ok」。
 	//   任务账会被 reset/落盘滞后抹掉，跑账本（<状态>/runs/<id>.jsonl）是旁证 ⇒ 取并集。
-	ledgerDone := taskRunDoneSteps(task.ID)
+	// ★ 2026-12-08（Q2′）：只认**本轮之后**的账行 —— 同 id 重提不得被上一轮的账判成已跑。
+	ledgerDone := taskRunDoneStepsSince(task.ID, task.CreatedAt)
 	if len(ledgerDone) > 0 {
 		log.Printf("📒 scheduler: task %s %s", task.ID, taskRunLedgerLine(task.ID))
 	}
