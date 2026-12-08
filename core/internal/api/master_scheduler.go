@@ -2848,6 +2848,9 @@ type SchedState struct {
 	WaitingRetry   int            `json:"waiting_retry"`            // 等环境恢复条数
 	Claimed        []SchedClaim   `json:"claimed"`                  // 在跑条目的领取面
 	QueueByModel   map[string]int `json:"queue_by_model,omitempty"` // 队列按模型计数（排除 paused）
+	// IslandWarn —— 判据16「孤岛上限」的**告警**面（2026-12-08 Mr2109 拍：阈值 600s · 只告警不阻断）。
+	// 每条形如 `<模型>: 最老等待 <N>s > 600s`；空 = 无孤岛超限。✗ 不改派单行为。
+	IslandWarn []string `json:"island_warn,omitempty"`
 	// OldestWaitByModel 该模型分区里最老一条已等待秒数（排除 paused；判据16 孤岛有界要用）。
 	// ★ 2026-12-07（判据16）：数据源是 Task.CreatedAt —— 实测它只在首次入队写一次、
 	//   pause/retry 都不重置（Q13 取证），所以不会被重试刷新而失真。
@@ -2890,21 +2893,44 @@ func (s *MasterScheduler) SchedState() SchedState {
 		if t.Model != "" {
 			st.QueueByModel[t.Model]++
 			// CreatedAt 零值 = 老件无时间戳 ⇒ 不参与最老计算（不拿 0 冒充「等了很久」）
-			if !t.CreatedAt.IsZero() {
-				if cur, ok := oldest[t.Model]; !ok || t.CreatedAt.Before(cur) {
-					oldest[t.Model] = t.CreatedAt
+			// ★ 2026-12-08（对抗复核反例）：`CreatedAt` 只在**首次入队**写一次，
+			//   retry / 重新入队**不重置** ⇒ 老任务一重新排队就报「最老等待 700s」（假孤岛）。
+			//   取 `max(CreatedAt, UpdatedAt)`：`UpdatedAt` = 末次状态变化 ⇒ 排队中即「本次入队时刻」。
+			at := t.CreatedAt
+			if t.UpdatedAt.After(at) {
+				at = t.UpdatedAt
+			}
+			if !at.IsZero() {
+				if cur, ok := oldest[t.Model]; !ok || at.Before(cur) {
+					oldest[t.Model] = at
 				}
 			}
 		}
 	}
+	// ★ 判据16「孤岛上限」（2026-12-08 拍板：阈值 600s · **只告警不阻断**）：
+	//   某模型分区里最老一条已等待超阈值 ⇒ 记一条告警（进状态面 + 服务端日志各一行），
+	//   ✗ 不动派单、✗ 不改任务状态。口径：`OldestWaitByModel` 算出来就必须有人消费，
+	//   否则它就是死读数（本族今天已经踩过一次：`d.failed` 算了没人用）。
+	var warnModels []string
 	for m, at := range oldest {
 		if sec := int(time.Since(at).Seconds()); sec > 0 {
 			st.OldestWaitByModel[m] = sec
+			if sec > islandWaitWarnSec {
+				warnModels = append(warnModels, fmt.Sprintf("%s: 最老等待 %ds > %ds", m, sec, islandWaitWarnSec))
+			}
 		}
+	}
+	if len(warnModels) > 0 {
+		sort.Strings(warnModels)
+		st.IslandWarn = warnModels
+		log.Printf("[孤岛上限] %s（判据16 · 只告警不阻断）", strings.Join(warnModels, " · "))
 	}
 	sort.Slice(st.Claimed, func(i, j int) bool { return st.Claimed[i].ID < st.Claimed[j].ID })
 	return st
 }
+
+// islandWaitWarnSec —— 判据16「孤岛上限」告警阈值（秒）。2026-12-08 Mr2109 拍：**只告警不阻断**。
+const islandWaitWarnSec = 600
 
 // PauseDispatch 暂停派活（一等入口 —— 缺口 GAP-20260927-210 ①）。
 // 只把**有效并发**置 0（不再起新的）；在跑的进程一动不动（要停在跑的 ⇒ TerminateTask）。
@@ -4109,6 +4135,13 @@ const chatTaskReportName = "report.md"
 // 「目标路径不在允许根内（允许根仅仓库与 ~/.zerg/state）」⇒ 模型写不出报告 ⇒ 永远 partial）。
 // 2026-11-16 改为 ~/.zerg/state/zerg-tasks（允许根内，模型与系统都能写）。
 func taskWorkRoot() string {
+	// ★ 2026-12-08（实测缺口）：本函数此前**不读** `ZERG_TASK_ROOT`，而测试隔离助手
+	// `isolateTaskRoot` 正是靠设它来隔离 ⇒ 隔离一直没生效，测试任务目录写进真机
+	// `~/.zerg/state/zerg-tasks`（与真任务互相污染）。同仓 `statepath.TaskRoot()` 读这个变量，
+	// 两处口径本该同源。★ 只补读取：缺省路径**一字不动**（✗ 借机改生产落点）。
+	if d := strings.TrimSpace(os.Getenv("ZERG_TASK_ROOT")); d != "" {
+		return d
+	}
 	// 2026-11-21：曾试图改成 statepath.Dir()（想让换卷时任务目录跟着走），
 	// **已回退** —— 实测它会把 TestStepNoArtifactButCheckPasses 打红（产物判定路径随之变化），
 	// 语义没吃透前不动生产路径。卷收敛那条（队列 1705000）等设计稿，不在夜里硬改。

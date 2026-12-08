@@ -2292,11 +2292,21 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("usage", "evidence_weak_source", why)
 		fmt.Fprintf(stderr, "%s: 拒收这条证据（退 2 · evidence_weak_source）—— %s\n", progName, why)
 		fmt.Fprintf(stderr, "  要的是「判据**真跑**的 rc + 读数」，不是缺口账自述、也不是旗标存在性（一字节未落账）\n")
+		printNomination(stderr,
+			"把 cmd 换成**判据本体**（真跑读数会变的那条，如 `zerg gap ls --state 仍缺`）",
+			"要说明旗标存在，用 `<命令> --json <字段>` 的真值，✗ 用 `--help` 的存在性",
+			evidenceShapeNomination,
+		)
 		return exitUsage
 	}
 	if gotRC != expect {
 		inv.setErr("usage", "evidence_rc_mismatch", "证据里的 rc 与期望退码不一致")
 		fmt.Fprintf(stderr, "%s: 证据里的 rc=%d ≠ 期望退码 %d ⇒ 这条证据**不算数**（退 2 · evidence_rc_mismatch · 一字节未落账）\n", progName, gotRC, expect)
+		printNomination(stderr,
+			fmt.Sprintf("把证据里的 rc 改成**真跑退码** %d（先自己跑一遍那条命令）", gotRC),
+			"换成一条真能回 0 的判据命令（如 `zerg gap ls --state 仍缺`）",
+			evidenceShapeNomination,
+		)
 		return exitUsage
 	}
 	var run taskDoneRun
@@ -2311,11 +2321,21 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("usage", "evidence_run_rc_mismatch", run.Why)
 		fmt.Fprintf(stderr, "%s: 真跑与证据不符（退 2 · evidence_run_rc_mismatch）—— %s\n", progName, run.Why)
 		fmt.Fprintf(stderr, "（盘上账一字节未改）\n")
+		printNomination(stderr,
+			"先自己跑一遍 `cmd=` 里那条命令，把**真实退码**填进证据",
+			"命令里别带管道（`|` 会被拆开，`-c` 之类成了主命令的未知旗标）",
+			"要么换成一条本来就回 0 的判据命令",
+		)
 		return exitUsage
 	case "reading_mismatch":
 		inv.setErr("usage", "evidence_run_reading_mismatch", run.Why)
 		fmt.Fprintf(stderr, "%s: 真跑与证据不符（退 2 · evidence_run_reading_mismatch）—— %s\n", progName, run.Why)
 		fmt.Fprintf(stderr, "（盘上账一字节未改）\n")
+		printNomination(stderr,
+			"把 reading 改成**真跑输出的逐字子串**（从输出里整段复制，别改写、别解释）",
+			"若要锚任务，就让 reading 里含任务 id 或 cmd 的命令片段",
+			"先干跑看闸怎么说：同一条命令加 `--dry-run`（零副作用）",
+		)
 		return exitUsage
 	}
 

@@ -26,6 +26,20 @@ var (
 	reBareParam = regexp.MustCompile(`(?s)<parameter=([^>]+)>(.*?)</parameter>`)
 )
 
+// HasOrphanToolCloseTag —— 正文里有**闭标签却没有 `<tool_call>` 开标签**（2026-12-08 实测形态）。
+//
+// 为什么要有它：修复器（`repairBareXMLToolCalls` 要求完整开闭对、`repairUnclosedToolCall` 要求
+// `strings.LastIndex(content,"<tool_call>")>=0`）**都以前置开标签为条件** ⇒ 只有闭标签的残片
+// 被当成普通正文 ⇒ 本轮「没有工具调用」⇒ `roundCallKeys` 空 ⇒ 判无进展 ⇒ 连续两轮同输出直接判死
+// （今晚 6 次复现，lane 全空手）。检出它才能把「格式坏的调用」与「真的没调工具」分开。
+func HasOrphanToolCloseTag(content string) bool {
+	if strings.Contains(content, "<tool_call>") {
+		return false
+	}
+	return strings.Contains(content, "</tool_call>") ||
+		(strings.Contains(content, "</function>") && strings.Contains(content, "</parameter>"))
+}
+
 // repairBareXMLToolCalls —— 把「缺函数名」的工具块按 schema 认领。无法唯一认领 ⇒ nil（不动原文）。
 func repairBareXMLToolCalls(content string, tools []map[string]any) []ToolCall {
 	if len(tools) == 0 || !strings.Contains(content, "<tool_call>") {

@@ -5,15 +5,17 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
-// atlasStateDir 返回 ~/.zerg/state/atlas，不创建目录。
+// atlasStateDir 返回 <状态根>/atlas，不创建目录。
+//
+// ★ 2026-12-08：改用 statepath.Dir()（唯一真源，认 ZERG_STATE_DIR）。
+// 改前是硬编码 `~/.zerg/state/atlas` —— 一旦有人用 ZERG_STATE_DIR 隔离（测试、换机），
+// atlas 仍写回家目录 ⇒ **同一状态双份**，且隔离测试会污染真机状态盘。
 func atlasStateDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".zerg", "state", "atlas")
+	return filepath.Join(statepath.Dir(), "atlas")
 }
 
 // atlasAtomicWrite 原子写入文件。

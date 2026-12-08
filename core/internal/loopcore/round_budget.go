@@ -111,6 +111,7 @@ func DropRoundBudgetWarnHints(msgs []map[string]any) ([]map[string]any, int) {
 func withoutTransientHints(msgs []map[string]any) []map[string]any {
 	out, _ := DropForcedAnswerHints(msgs)
 	out, _ = DropRoundBudgetWarnHints(out)
+	out, _ = DropOrphanToolCloseHints(out)
 	return out
 }
 
@@ -136,6 +137,47 @@ const NoProgressRoundLimit = 6
 const NoProgressFamilyRoundLimit = 4
 
 // NoProgressHint — 停滞收尾时注入的那一发（逐字固定，单测钉着）。
+// OrphanToolCloseMark —— 残片格式反馈的**来源标注**（剥法只按它认，✗ 不按正文猜）。
+const OrphanToolCloseMark = "【系统提示 · 工具调用格式】"
+
+// orphanToolCloseHint —— 残片（只有闭标签、没有 `<tool_call>` 开标签）时回给模型的**格式反馈**（只回一次）。
+// 依据：2026-12-08 实测 9 次 lane 空手，致死链 = 残片 → 无调用被解析 → roundCallKeys 空 → no_progress。
+// 生命周期与预算提示同一纪律：**只服务注入它的那一发请求**，快照/续跑前必须剥掉（见 withoutTransientHints）。
+const orphanToolCloseHint = "（" + OrphanToolCloseMark + "你刚才那轮只输出了**闭合标签**" +
+	"（`</parameter>` / `</function>` / `</tool_call>`），缺少开头的 `<tool_call>` ⇒ 系统没解析到任何工具调用。" +
+	"请用**完整包裹**重发一次：\n<tool_call>\n<function=工具名>\n<parameter=参数名>值</parameter>\n</function>\n</tool_call>）"
+
+// orphanToolCloseMsg —— 构造注入消息（角色与正文唯一出处）。
+func orphanToolCloseMsg() map[string]any {
+	return map[string]any{"role": ForcedAnswerHintRole, "content": orphanToolCloseHint}
+}
+
+// IsOrphanToolCloseHint —— 一条消息是不是本闸注入的残片反馈（只按来源标注认）。
+func IsOrphanToolCloseHint(m map[string]any) bool {
+	if role, _ := m["role"].(string); role != ForcedAnswerHintRole {
+		return false
+	}
+	c, _ := m["content"].(string)
+	return strings.Contains(c, OrphanToolCloseMark)
+}
+
+// DropOrphanToolCloseHints —— 剥掉残片反馈，返回**新切片**与剥掉的条数。
+func DropOrphanToolCloseHints(msgs []map[string]any) ([]map[string]any, int) {
+	dropped := 0
+	out := make([]map[string]any, 0, len(msgs))
+	for _, m := range msgs {
+		if IsOrphanToolCloseHint(m) {
+			dropped++
+			continue
+		}
+		out = append(out, m)
+	}
+	if dropped == 0 {
+		return msgs, 0
+	}
+	return out, dropped
+}
+
 const NoProgressHint = "（【系统提示 · 无进展】最近若干轮里，工具调用全是此前做过的同一件事（同工具、同参数），也没有任何写入成功 —— 可以判定原地打转了。" +
 	"请立刻停止再开新步骤，把已经拿到的事实整理成最终回答：做了什么 / 得到了什么 / 卡在哪 / 下一步该怎么做。信息不足就直说没查到，绝不编造。）"
 

@@ -329,6 +329,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	msgs, _ = DropForcedAnswerHints(msgs)
 	// GAP-20261018-23：预算提示同属「只服务一发请求」的注入件 —— 历史里的残留一律剥净。
 	msgs, _ = DropRoundBudgetWarnHints(msgs)
+	// ★ 2026-12-09：残片格式反馈同属「只服务一发请求」⇒ 历史残留一律剥净。
+	msgs, _ = DropOrphanToolCloseHints(msgs)
 
 	// ── T5.5 每步快照（粒度 = 步：一轮收尾后的完整状态；步内不落盘）──
 	// 只在"过了前置门"之后接线：落败者/已完成者上面就返回了，一步都不写。
@@ -457,6 +459,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 实测（chat_20261017_152630_13f8d2）：工具方向全对、exit_kind=natural，正文却是「下一步打算」。
 	// forcedOnce 是「已经补过一轮」的事实位 —— 补过之后**一律照旧收尾**，绝不在收尾处造死循环。
 	forcedOnce := false
+	// ★ 2026-12-09：残片（只有闭标签）只回一次格式反馈，防死循环。
+	orphanToolNudged := false
 	// GAP-20261105-01（P0）：两个新事实位 ——
 	//   toolsNudged：本程已经给过「必须调工具」那一发（只给一次，防死循环）；
 	//   gateFired  ：收尾闸真响过 ⇒ 交付正文才带内核统计后缀（正常交付不带）。
@@ -518,6 +522,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	fileReads := map[string]int{}
 	for round := startRound; round <= lastRound; round++ {
 		lastRoundSeen = round
+		// ★ 2026-12-08（Mr2109 拍板 · 优雅停 · 检查点① 轮边界）：
+		//   改前取消只能靠「当前那次上游调用失败」被动传导 ⇒ 一轮里连跑多个工具时要等整轮走完才生效。
+		//   这里每轮开头主动看一眼：被取消就干净收尾（已产出的正文照常落库，不烂在半句上）。
+		if ctx.Err() != nil {
+			emit("turn_aborted", mustJSON(map[string]any{"at": "round_boundary", "round": round}))
+			break
+		}
 		// executedIDs 本**轮**已执行过的 tool_call_id（★ 2026-10-31）。
 		// 为什么必须有它：同一发响应里模型偶尔会把**同一条工具调用**重复发出 2~4 份（实测），
 		// 而下面的执行循环对每一项都无条件 d.Exec —— 结果是同一条 `fs write` 真的写 4 遍
@@ -792,6 +803,18 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// GAP-20261207-01（2026-12-07）：模型吐「缺函数名」的 <tool_call><parameter=...> 时，
 		// 按工具 schema 唯一认领（参数名全落在某工具声明内且候选唯一）；多义/零候选 ⇒ 不认，交原判定。
 		// 为什么不猜：认错工具会执行错的活；宁可判坏格式也不能错跑。
+		// ★ 2026-12-08（定因用 · 临时探针）：S2X/S4X/S5X 三路正文里带完整 `<tool_call>` 块、工具面也给了
+		//   （`tools_offered.count=8`），但 `bare_toolcall_repaired` 事件一次都没出现 ⇒ 守卫三格中至少一格
+		//   与预期不符。这里把三格实测值打出来，复现一次即可定死（定完删掉本段）。
+		if len(result.ToolCalls) == 0 && strings.Contains(result.Content, "<tool_call>") {
+			emit("bare_toolcall_probe", mustJSON(map[string]any{
+				"round":  round,
+				"tools":  len(d.Tools),
+				"calls":  len(result.ToolCalls),
+				"hasTag": strings.Contains(result.Content, "<tool_call>"),
+				"argvOk": func() bool { _, ok := soleToolFor([]string{"argv"}, toolProps(d.Tools)); return ok }(),
+			}))
+		}
 		if len(result.ToolCalls) == 0 && len(d.Tools) > 0 && strings.Contains(result.Content, "<tool_call>") {
 			if calls := repairBareXMLToolCalls(result.Content, d.Tools); len(calls) > 0 {
 				result.ToolCalls = calls
@@ -802,6 +825,17 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					"name":  calls[0].Name,
 				}))
 			}
+		}
+
+		// ★ 2026-12-09（Mr2109 报「lane 空手」· 实测 6 次）：**只有闭标签、没有 `<tool_call>` 开标签**的残片。
+		//   两个修复器（repairBareXMLToolCalls / repairUnclosedToolCall）都以前置开标签为条件 ⇒
+		//   它既不被修复、也不被当成调用 ⇒ 一路走到「无工具调用」⇒ 连续两轮同输出即判无进展死掉。
+		//   这里先认出来，回一轮**格式反馈**（不计空转、不算交付，只回一次）。
+		if len(result.ToolCalls) == 0 && len(d.Tools) > 0 && HasOrphanToolCloseTag(result.Content) && !orphanToolNudged {
+			orphanToolNudged = true
+			emit("loop_hint", mustJSON(map[string]any{"kind": "orphan_tool_close", "round": round}))
+			msgs = append(msgs, orphanToolCloseMsg())
+			continue
 		}
 
 		// 无工具调用
@@ -940,6 +974,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// T1.3 观测：本轮**成功**的写类工具计数（只数、不改行为；判据 = 判定层没挡 + 执行无错 + 名字在写类白名单）
 		writeOK := 0
 		for ti, tc := range result.ToolCalls {
+			// ★ 2026-12-08（Mr2109 拍板 · 优雅停 · 检查点② 工具边界）：
+			//   一轮里模型可能一次发多条工具；只在轮边界检查的话，叫停要等**整轮**跑完才生效，
+			//   长命令（全量测试/bwrap）期间形同无效。这里每件工具执行前都看一眼。
+			if ctx.Err() != nil {
+				emit("turn_aborted", mustJSON(map[string]any{"at": "tool_boundary", "round": round, "index": ti}))
+				break
+			}
 			// ★ 2026-10-31：同一发响应里重复出现的 tool_call_id 只执行一次。
 			//   ✗ 不是「去重后就当成功」：跳过的那份**不产生任何执行结果**，只发一条观测事件，
 			//   让「模型重复发了」这件事在轨迹里看得见（否则它会静默消失，变成查不出的少执行）。
@@ -1261,7 +1302,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// 终局口径不变：轮次预算确实用尽了 ⇒ 仍记 max_rounds（补轮吃的就是最后一轮预算，不虚报 natural）。
 		// ★ 探针（2026-11-04）：查 max_rounds 到底怎么触发的（只打日志，不改行为）。
 		log.Printf("[roundprobe] round=%d lastRound=%d maxRounds=%d startRound=%d toolcalls=%d", round, lastRound, maxRounds, startRound, len(result.ToolCalls))
-		if round >= lastRound && len(result.ToolCalls) > 0 && !forcedOnce {
+		if round >= lastRound && len(result.ToolCalls) > 0 && !forcedOnce && ctx.Err() == nil {
 			forcedOnce = true // 与 GAP-12 的补轮共用同一事实位：两者相加最多补一轮
 			res.ExitKind = "max_rounds"
 			// ★ Mr2109 2026-11-12（两路意见后修订）：收尾补轮是**唯一真正"撤工具就终止"的出口**，

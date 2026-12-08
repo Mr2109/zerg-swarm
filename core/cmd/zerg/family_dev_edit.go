@@ -1448,6 +1448,11 @@ func emitDevEditPlan(stdout, stderr io.Writer, row map[string]string, prop *prop
 	}
 	if blocked {
 		fmt.Fprintf(stderr, "%s: `dev edit` 是 D3 档（改仓内件）——**缺 `--confirm=<本机名>` 或 `--yes` ⇒ 不执行**（退码 2）\n", progName)
+		printNomination(stderr,
+			"补确认重发：zerg dev edit <件> --content-file <新件> --confirm=<本机名> --yes",
+			"先看计划（零副作用）：同一条命令加 --dry-run",
+			"不确定本机名：zerg agent ls 看第一列，或 `hostname -s`",
+		)
 		return exitOK
 	}
 	fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未写任何文件）")

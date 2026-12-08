@@ -127,6 +127,53 @@ func cmdDevTestScoped(inv *invocation, stdout, stderr io.Writer) int {
 	step := fmt.Sprintf("%s: go %s", modDir, strings.Join(args, " "))
 	fmt.Fprintf(stderr, "%s: %s ⇒ %s（rc=%d · %.1fs · 日志 %s）\n",
 		progName, step, verdict, rc, time.Since(start).Seconds(), logPath)
+	firstRC, firstVerdict := rc, verdict
+	// ★ 2026-12-08（任务面「建议1」）：`--run <目标>` 只跑匹配到的用例 ⇒ **同包其它步漏测**。
+	//   第一趟绿了再补一趟**该包全量**（不带 -run），两趟合并判红。
+	//   关掉：`ZERG_DEV_TEST_PKG_FULL=0`（如整包跑一次要 8 分钟、只想要最小回路时）。
+	fullRC, fullPath := -1, ""
+	//   默认**关**（既有 P0 判据 `cli_dev_test_scoped_test.go` 钉着「只跑命中那一个 ⇒ 退 0」的契约，
+	//   擅自改默认会把那条判据翻红 = 擅改既有口径）；门/需要防漏测时显式开：`ZERG_DEV_TEST_PKG_FULL=1`。
+	if rc == 0 && runRE != "" && testsArg != "./..." && strings.TrimSpace(os.Getenv("ZERG_DEV_TEST_PKG_FULL")) == "1" {
+		fullArgs := []string{"test", testsArg, "-count=1"}
+		fullPath = filepath.Join(logDir, "02-go-test-full.log")
+		ff, ferr := os.Create(fullPath)
+		if ferr == nil {
+			fcmd := exec.Command("go", fullArgs...)
+			fcmd.Dir = abs
+			fcmd.Stdout, fcmd.Stderr = ff, ff
+			fstart := time.Now()
+			ferr2 := fcmd.Run()
+			_ = ff.Close()
+			fullRC = 0
+			if ferr2 != nil {
+				if ee, ok := ferr2.(*exec.ExitError); ok {
+					fullRC = ee.ExitCode()
+				} else {
+					fullRC = 1
+				}
+			}
+			fverdict := "PASS"
+			if fullRC != 0 {
+				fverdict = "FAIL"
+			}
+			fmt.Fprintf(stderr, "%s: %s: go %s（该包全量 · 防漏测同包其它步）⇒ %s（rc=%d · %.1fs · 日志 %s）\n",
+				progName, modDir, strings.Join(fullArgs, " "), fverdict, fullRC, time.Since(fstart).Seconds(), fullPath)
+			if fullRC != 0 {
+				if b, err := os.ReadFile(fullPath); err == nil {
+					tail := string(b)
+					if len(tail) > 4000 {
+						tail = tail[len(tail)-4000:]
+					}
+					fmt.Fprintln(stderr, "── 全量日志尾（原样）──")
+					fmt.Fprint(stderr, tail)
+				}
+				// 全量红 ⇒ 整体判红（`--run` 绿也不算过：同包其它步坏了）。
+				verdict = "FAIL"
+				rc = fullRC
+			}
+		}
+	}
 	if rc != 0 {
 		// 红的时候把**日志尾巴**原样贴出（判据要的是原文，不是「失败了」三个字）。
 		if b, err := os.ReadFile(logPath); err == nil {
@@ -139,10 +186,21 @@ func cmdDevTestScoped(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 	rows := []map[string]string{
-		{"step": step, "verdict": verdict, "rc": fmt.Sprintf("%d", rc), "log_path": logPath},
-		{"step": "合计", "verdict": verdict, "rc": fmt.Sprintf("%d", rc),
-			"log_path": fmt.Sprintf("1 步 · %s · 日志目录 %s", verdict, logDir)},
+		{"step": step, "verdict": firstVerdict, "rc": fmt.Sprintf("%d", firstRC), "log_path": logPath},
 	}
+	if fullRC >= 0 {
+		fv := "PASS"
+		if fullRC != 0 {
+			fv = "FAIL"
+		}
+		rows = append(rows, map[string]string{
+			"step":    fmt.Sprintf("%s: go test %s -count=1（该包全量）", modDir, testsArg),
+			"verdict": fv, "rc": fmt.Sprintf("%d", fullRC), "log_path": fullPath,
+		})
+	}
+	rows = append(rows, map[string]string{
+		"step": "合计", "verdict": verdict, "rc": fmt.Sprintf("%d", rc),
+		"log_path": fmt.Sprintf("%d 步 · %s · 日志目录 %s", len(rows), verdict, logDir)})
 	if r := listCmd(inv, stdout, stderr, []string{"step", "verdict", "rc", "log_path"}, rows); r != exitOK {
 		return r
 	}

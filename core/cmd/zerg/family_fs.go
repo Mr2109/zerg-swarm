@@ -61,6 +61,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"io"
 	"os"
 	"os/exec"
@@ -537,7 +538,7 @@ func cmdPatchBuild(inv *invocation, stdout, stderr io.Writer) int {
 		return exitFail
 	}
 	if out == "" {
-		out = filepath.Join(os.Getenv("HOME"), ".zerg", "state", "patches",
+		out = filepath.Join(statepath.Dir(), "patches",
 			fmt.Sprintf("%s-%s.json", time.Now().Format("20060102-150405"), filepath.Base(file)))
 	}
 	if inv.dryRun {

@@ -58,7 +58,7 @@ func TestSaveTasksLocked_SuccessIsAtomicAndParseable(t *testing.T) {
 	dst, dir := atomicTestPaths(t)
 
 	hist := map[string]*Task{"t-ok": {ID: "t-ok", Status: "done", Model: "m", CreatedAt: time.Now()}}
-	if err := saveTasksLocked(TaskQueue{}, map[string]*Task{}, hist, map[string]*Task{}); err != nil {
+	if err := saveTasksLockedAt(dst, TaskQueue{}, map[string]*Task{}, hist, map[string]*Task{}); err != nil {
 		t.Fatalf("A: 正常落盘必须返回 nil，实得 %v", err)
 	}
 	if got := tmpLeftovers(t, dir); len(got) != 0 {
@@ -82,11 +82,11 @@ func TestSaveTasksLocked_OverwriteReplacesWholeFile(t *testing.T) {
 	dst, dir := atomicTestPaths(t)
 
 	first := map[string]*Task{"t-old": {ID: "t-old", Status: "done", Model: "m", CreatedAt: time.Now()}}
-	if err := saveTasksLocked(TaskQueue{}, map[string]*Task{}, first, map[string]*Task{}); err != nil {
+	if err := saveTasksLockedAt(dst, TaskQueue{}, map[string]*Task{}, first, map[string]*Task{}); err != nil {
 		t.Fatalf("前置落盘失败: %v", err)
 	}
 	second := map[string]*Task{"t-new": {ID: "t-new", Status: "failed", Model: "m", CreatedAt: time.Now()}}
-	if err := saveTasksLocked(TaskQueue{}, map[string]*Task{}, second, map[string]*Task{}); err != nil {
+	if err := saveTasksLockedAt(dst, TaskQueue{}, map[string]*Task{}, second, map[string]*Task{}); err != nil {
 		t.Fatalf("覆盖落盘失败: %v", err)
 	}
 	buf, err := os.ReadFile(dst)
@@ -119,7 +119,7 @@ func TestSaveTasksLocked_UnwritableDirReturnsError(t *testing.T) {
 	dst := filepath.Join(blocker, "sub", "zerg-tasks.json") // blocker 是文件 ⇒ 建目录必失败
 	setTasksPaths(t, dst, filepath.Join(dir, "legacy-never-used.json"))
 
-	err := saveTasksLocked(TaskQueue{}, map[string]*Task{},
+	err := saveTasksLockedAt(dst, TaskQueue{}, map[string]*Task{},
 		map[string]*Task{"t-x": {ID: "t-x", Status: "done", Model: "m", CreatedAt: time.Now()}},
 		map[string]*Task{})
 	if err == nil {

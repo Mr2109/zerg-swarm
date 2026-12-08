@@ -185,7 +185,7 @@ func TestCancelFxF1AtomicNoTornWrite(t *testing.T) {
 
 	// 旧完整状态 A: 空队列 + 一条 history。
 	histA := map[string]*Task{"fx1-seed": {ID: "fx1-seed", Status: StatusDone, Model: "m", Workdir: "/tmp", CreatedAt: time.Now()}}
-	if err := saveTasksLocked(TaskQueue{}, map[string]*Task{}, histA, map[string]*Task{}); err != nil {
+	if err := saveTasksLockedAt(dst, TaskQueue{}, map[string]*Task{}, histA, map[string]*Task{}); err != nil {
 		t.Fatalf("预置旧完整状态失败: %v", err)
 	}
 	bufA, err := os.ReadFile(dst)
@@ -203,7 +203,7 @@ func TestCancelFxF1AtomicNoTornWrite(t *testing.T) {
 		t.Fatalf("打开旧 inode 失败: %v", err)
 	}
 	defer oldFD.Close()
-	if err := saveTasksLocked(fxBigQueue(1, 4000), map[string]*Task{}, histA, map[string]*Task{}); err != nil {
+	if err := saveTasksLockedAt(dst, fxBigQueue(1, 4000), map[string]*Task{}, histA, map[string]*Task{}); err != nil {
 		t.Fatalf("覆盖写失败: %v", err)
 	}
 	gotOld, err := io.ReadAll(oldFD)
@@ -255,7 +255,7 @@ func TestCancelFxF1AtomicNoTornWrite(t *testing.T) {
 	go func() {
 		defer close(done)
 		for r := 2; r < 2+rounds; r++ {
-			_ = saveTasksLocked(fxBigQueue(r, nPerRound), map[string]*Task{}, seedHist(), map[string]*Task{})
+			_ = saveTasksLockedAt(dst, fxBigQueue(r, nPerRound), map[string]*Task{}, seedHist(), map[string]*Task{})
 		}
 	}()
 	var samples, torn, unknown int
@@ -324,7 +324,7 @@ func TestCancelFxF3CancelRestartNoDuplicate(t *testing.T) {
 	s.mu.Unlock()
 
 	// 预置盘上初始队列（模拟「上一次检查点已落盘」）: 传副本避免 drain 扰动 s.queue 的堆序。
-	if err := saveTasksLocked(append(TaskQueue{}, s.queue...), s.running, s.history, s.waiting); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, append(TaskQueue{}, s.queue...), s.running, s.history, s.waiting); err != nil {
 		t.Fatalf("预置盘上初始队列失败: %v", err)
 	}
 
@@ -396,7 +396,7 @@ func TestCancelFxF4ExactlyOneSavePerTransition(t *testing.T) {
 	orig := saveTasksForCancel
 	saveTasksForCancel = func(q TaskQueue, r map[string]*Task, h map[string]*Task, w ...map[string]*Task) error {
 		count++
-		return saveTasksLocked(q, r, h, w...)
+		return saveTasksLockedAt(s.persistPath, q, r, h, w...)
 	}
 	defer func() { saveTasksForCancel = orig }()
 
@@ -481,7 +481,7 @@ func TestCancelFxF5CrashBeforeDispatchKeepsFinalOnDisk(t *testing.T) {
 	initQ := TaskQueue{}
 	heap.Push(&initQ, &Task{ID: "fx5-victim", Description: "待撤", Status: StatusQueued, Priority: PriorityExternal, Model: "m", CreatedAt: time.Now()})
 	heap.Push(&initQ, &Task{ID: "fx5-follower", Description: "下一个", Status: StatusQueued, Priority: PriorityInternal, Model: "m", CreatedAt: time.Now()})
-	if err := saveTasksLocked(initQ, map[string]*Task{}, map[string]*Task{}, map[string]*Task{}); err != nil {
+	if err := saveTasksLockedAt(dst, initQ, map[string]*Task{}, map[string]*Task{}, map[string]*Task{}); err != nil {
 		t.Fatalf("预置初始状态失败: %v", err)
 	}
 

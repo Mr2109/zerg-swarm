@@ -525,6 +525,8 @@ func cdnExemptRowFor(rel, rule, kind string, pairKey *[2]string, stem, base stri
 				return row
 			}
 		case "reserved":
+			// ★ 2026-12-09：docs/ 内的目录说明不靠本分支放行，改走 B04 的**逐路径**豁免 ——
+			//   按文件名整类放宽会连带放过 `docs/en/README.md`（它在 nav 里 · 是真页面）。
 			if kind == "file" && cdnContains(row.paths, base) && !strings.HasPrefix(rel, "docs/") {
 				return row
 			}

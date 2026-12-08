@@ -15,6 +15,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"io"
 	"os"
 	"os/exec"
@@ -36,11 +37,8 @@ type zegMountRecord struct {
 }
 
 func zegMountLedgerPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".zerg", "state", "egg-mounts.json"), nil
+	// ★ 2026-12-08：改走 statepath.File（认 ZERG_STATE_DIR）——硬编码家目录会让隔离测试写真机盘。
+	return statepath.File("egg-mounts.json"), nil
 }
 
 func zegMountLedgerRead() ([]zegMountRecord, error) {

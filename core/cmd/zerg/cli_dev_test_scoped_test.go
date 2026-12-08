@@ -24,6 +24,9 @@ func synthGoModule(t *testing.T, root string) {
 }
 
 func TestDevTestScoped_GreenAndRed(t *testing.T) {
+	// 本判据钉的是「只跑命中那一个 ⇒ 两行」。补全量档（`ZERG_DEV_TEST_PKG_FULL=1`）会多一行
+	// ⇒ 这里显式清空，免得开发机环境变量把这条判据带红（S66X 2026-12-08 提）。
+	t.Setenv("ZERG_DEV_TEST_PKG_FULL", "")
 	bin := zergBinary(t)
 	root := syntheticRepo(t, "exit 0\n")
 	synthGoModule(t, root)

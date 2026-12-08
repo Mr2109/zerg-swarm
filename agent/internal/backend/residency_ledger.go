@@ -345,18 +345,36 @@ func (m *Manager) PatrolResidency() []ResidencyRecord {
 			dirty = true
 			continue
 		}
-		rec.State = ResidencyStateVanished
-		rec.Reason = ResidencyReasonProcessVanished
+		// ★ 2026-12-08（GAP-20261206-01 · Mr2109 拍）：**规范退出不记 vanished**。
+		//   闭集口径（只此一条，✗ 别扩）：回收者拿到的真实退码 **rc=0** ⇒ 记 `released`
+		//   （reason=`released`，语义是「进程自己正常退的」，不是「掉线」）；其余（rc≠0 / 拿不到退码）
+		//   一律 `vanished` —— 拿不到就照旧只留证、不猜。这样「正常让出 vs 被硬杀」在台账里可分辨。
+		code, hasCode := m.exitCodes[rec.Model]
+		// ★ loading 期 exit(0) ≠ 正常让出（起不来也是 0）⇒ 一律按 vanished 记，并沿用既有 reason。
+		loadingFail := m.exitLoadingFail[rec.Model]
+		if loadingFail {
+			delete(m.exitLoadingFail, rec.Model)
+		}
+		graceful := hasCode && code == 0 && !loadingFail
 		rec.DetectedAt = rt
 		rec.PortLive = false
 		rec.Detail = fmt.Sprintf("进程 pid=%d 已不在活；最后见到活着的时刻=%s", rec.PID, orDash(rec.LastSeen))
-		// 06-01：回收者若已拿到真实退码，就落进这一行 —— rc=0 与崩溃从此可分。
-		if code, ok := m.exitCodes[rec.Model]; ok {
+		if hasCode {
 			c := code
 			rec.ExitCode = &c
 			delete(m.exitCodes, rec.Model)
 		}
 		dirty = true
+		if graceful {
+			rec.State = ResidencyStateReleased
+			rec.Reason = ResidencyReasonReleased
+			rec.Detail += " · 退码 rc=0（规范退出）"
+			m.residencyEmitLocked(*rec, ResidencyReasonReleased, rec.Detail)
+			log.Printf("[backend] 卵进程优雅退出: egg=%s pid=%d rc=0 ⇒ 记 released（不是掉线）", rec.EggID, rec.PID)
+			continue
+		}
+		rec.State = ResidencyStateVanished
+		rec.Reason = ResidencyReasonProcessVanished
 		m.residencyEmitLocked(*rec, ResidencyReasonProcessVanished, rec.Detail)
 		log.Printf("[backend] ⚠ 卵进程静默消失: egg=%s pid=%d port=%d last_seen=%s reason=%s（**只留证、不重拉**）",
 			rec.EggID, rec.PID, rec.Port, orDash(rec.LastSeen), ResidencyReasonProcessVanished)

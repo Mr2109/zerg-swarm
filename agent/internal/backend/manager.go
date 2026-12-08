@@ -149,10 +149,14 @@ type Manager struct {
 	// exitCodes —— 06-01（2026-12-07）：回收者拿到的**真实退出码**，等巡检写驻留账本时取走。
 	// 为什么放内存而不直接写账本：账本行由巡检（pid 不在活）时写，两处不在一起；
 	// 没有这一格，rc=0 正常退出与崩溃都只能记成 process_vanished（无法区分）。
-	exitCodes   map[string]int
-	registry    *registry.Registry
-	machine     string
-	maxResident int // 驻留上限（<=0 视为默认单槽；见 EnvMaxResident / SetMaxResident）
+	exitCodes map[string]int
+	// exitLoadingFail —— 该模型是**在 loading 阶段**退出的（2026-12-08 · 对抗复核 S24X 指出）：
+	//   引擎起不来时也可能 exit(0)，若只看退码就会把「起不来」洗成「正常让出」（released）。
+	//   这里单独留一格，巡检写账时据此把 loading 期退出一律挡在 released 之外。
+	exitLoadingFail map[string]bool
+	registry        *registry.Registry
+	machine         string
+	maxResident     int // 驻留上限（<=0 视为默认单槽；见 EnvMaxResident / SetMaxResident）
 	// idleTTL 空闲 TTL（《设计-资源管理器》§3.3(c) 触发①）：某驻留模型空闲（无在飞请求、
 	// 非加载中、pin 未生效）持续超过它即卸载。缺省 = DefaultIdleTTL = **0（不启用）**
 	// —— Mr2109 2026-11-29 定（本注释按代码为准回填，2026-12-05：原「300 秒」是 2026-09-13 拍板，
@@ -1607,6 +1611,7 @@ func (m *Manager) onEngineExit(modelName string, sp *subproc, pid int, err error
 		delete(m.procs, modelName)
 	}
 	// 只把「本该活着」的态改判为 crashed；停机/收卵流程自己会把态写清楚（✗ 覆盖它们的结论）。
+	wasLoading := sp.state == StateLoading
 	switch sp.state {
 	case StateReady, StateIdleArmed, StateLoading:
 		sp.state = StateCrashed
@@ -1618,6 +1623,14 @@ func (m *Manager) onEngineExit(modelName string, sp *subproc, pid int, err error
 		m.exitCodes = map[string]int{}
 	}
 	m.exitCodes[modelName] = exitCode
+	// ★ 2026-12-08：loading 期退出单列一格 —— 引擎「起不来」也可能 exit(0)，
+	//   只看退码会把它洗成 released（对抗复核反例：spawn 后端口未就绪即 exit(0)）。
+	if wasLoading {
+		if m.exitLoadingFail == nil {
+			m.exitLoadingFail = map[string]bool{}
+		}
+		m.exitLoadingFail[modelName] = true
+	}
 	m.mu.Unlock()
 	log.Printf("[backend] ⚠ 引擎进程已退出并回收（不再报 ready）: model=%s pid=%d cause=%s exit=%d signal=%q err=%v",
 		modelName, pid, exitDesc, exitCode, exitSignal, err)

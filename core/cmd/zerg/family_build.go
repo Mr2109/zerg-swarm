@@ -484,6 +484,11 @@ func cmdBuildPassthrough(inv *invocation, stdout, stderr io.Writer) int {
 		msg := fmt.Sprintf("%s 是 %s 档 —— **缺 --yes ⇒ 不执行**", gateSubject, gateLevel)
 		inv.setErr("usage", "yes_required", msg)
 		fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+		printNomination(stderr,
+			"补 `--yes` 重发同一条命令（先确认改的是哪个件/哪一步）",
+			"先看计划：同一条命令加 `--dry-run`（零副作用）",
+			"不确定当前档位：`zerg help dangerous` 看三档定义",
+		)
 		return exitUsage
 	}
 	root := repoRoot()

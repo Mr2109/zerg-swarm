@@ -47,8 +47,12 @@ func fsXferRoots() []string {
 		}
 	}
 	var roots []string
-	// 状态目录：~/.zerg/state（回退到 $HOME/.zerg/state）。
-	if h, err := os.UserHomeDir(); err == nil {
+	// 状态目录：`ZERG_STATE_DIR` 优先，缺省 ~/.zerg/state。
+	// ★ 2026-12-08：改前只认家目录 ⇒ 用 ZERG_STATE_DIR 隔离（测试/换机）时这里仍指老盘，判「不在允许路径内」。
+	// agent 是独立模块，Go 的 internal 规则不许它 import `core/internal/statepath` ⇒ 就地同口径（与 backend/residencyStateDir 一致）。
+	if d := strings.TrimSpace(os.Getenv("ZERG_STATE_DIR")); d != "" {
+		roots = append(roots, d)
+	} else if h, err := os.UserHomeDir(); err == nil {
 		roots = append(roots, filepath.Join(h, ".zerg", "state"))
 	}
 	// 仓根：从当前工作目录反推最近含 .zerg/state 的祖先。

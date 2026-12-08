@@ -402,6 +402,25 @@ pub struct SchedState {
     /// 该模型分区最老一条已等待秒数（缺键 ≠ 0 秒）
     #[serde(default)]
     pub oldest_wait_by_model: std::collections::HashMap<String, i64>,
+    // ── 以下 7 格 2026-12-08 补齐：后端 `SchedState` 共 12 个字段，本镜像此前只有 5 个
+    //   ⇒ 新增字段永远上不了面（例：`island_warn` 是判据16 的告警面，UI 里零命中）。
+    //   ★ 这是**手写镜像**（不是自动生成）：后端加字段时两处必须同改，改完跑 `cargo build`。
+    #[serde(default)]
+    pub max_concurrent: i64,
+    #[serde(default)]
+    pub once_remaining: i64,
+    /// 有效并发（paused 时归 0）
+    #[serde(default)]
+    pub effective_max: i64,
+    #[serde(default)]
+    pub paused: i64,
+    #[serde(default)]
+    pub waiting_retry: i64,
+    #[serde(default)]
+    pub claimed: Vec<serde_json::Value>,
+    /// 判据16「孤岛上限」告警（600s · 只告警不阻断）：形如 `["m: 最老等待 660s > 600s"]`
+    #[serde(default)]
+    pub island_warn: Vec<String>,
 }
 
 /// 拉调度器状态（blocking）

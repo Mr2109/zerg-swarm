@@ -694,6 +694,11 @@ impl ZergApp {
                             v
                         })
                         .unwrap_or_default();
+                    // 判据16「孤岛上限」告警（后端 600s · 只告警不阻断）：快照一次再渲染
+                    let island_warn: Vec<String> = lock_recover(&self.sched)
+                        .as_ref()
+                        .map(|sc| sc.island_warn.clone())
+                        .unwrap_or_default();
                     egui::CollapsingHeader::new(t!("task.group_queued", n = queued_count))
                         .id_salt("task_group_queued") // APP-A08: 稳定 id
                         .default_open(true)
@@ -726,6 +731,14 @@ impl ZergApp {
                                             ui.label(egui::RichText::new(txt).small());
                                         }
                                     });
+                                    // ★ 判据16：某模型最老等待超 600s ⇒ 醒目一行（只提示，不阻断）
+                                    for w in &island_warn {
+                                        ui.label(
+                                            egui::RichText::new(format!("⚠ {}", w))
+                                                .small()
+                                                .color(egui::Color32::from_rgb(255, 193, 7)),
+                                        );
+                                    }
                                     ui.separator();
                                 }
                                 let mut by_slice: std::collections::BTreeMap<

@@ -184,7 +184,7 @@ func TestTasksPersist_WriteOnlyToStateFile_LegacyUntouched(t *testing.T) {
 
 	sumBefore, mtimeBefore := fileSHA256(t, legacy), fileMtime(t, legacy)
 
-	saveTasksLocked(TaskQueue{}, map[string]*Task{}, map[string]*Task{
+	saveTasksLockedAt(filepath.Join(stateDir, "zerg-tasks.json"), TaskQueue{}, map[string]*Task{}, map[string]*Task{
 		"h1": {ID: "h1", Description: "写新路径", Status: "done", Model: "test-model", CreatedAt: time.Now()},
 	})
 
@@ -258,7 +258,7 @@ func TestTasksPersist_MigrationReadThenWrite_HistoryNotLost(t *testing.T) {
 
 	sumBefore := fileSHA256(t, legacy)
 	s := NewMasterScheduler("", 1)
-	saveTasksLocked(s.queue, s.running, s.history, s.waiting)
+	saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 
 	buf, err := os.ReadFile(filepath.Join(stateDir, "zerg-tasks.json"))
 	if err != nil {

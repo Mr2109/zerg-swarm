@@ -430,7 +430,7 @@ func (a *Agent) callModel(ctx context.Context, sysPrompt string, tools []ToolDef
 		// v2.5.5 冷启动标记：首轮（turnCount==1）请求 = 冷启动（加载+首推理）——后续轮 = 热
 		coldStart := a.turnCount == 1
 		a.logger.LogEvent(string(EventModelCall), "info", "model_call_ok", "",
-			sysPrompt, map[string]any{"body_bytes": len(raw), "status": resp.StatusCode, "tokens": usage, "cold_start": coldStart},
+			sysPrompt, map[string]any{"body_bytes": len(raw), "sys_prompt_bytes": len(sysPrompt), "status": resp.StatusCode, "tokens": usage, "cold_start": coldStart},
 			"", "", time.Since(start).String())
 	}
 	if perr != nil {

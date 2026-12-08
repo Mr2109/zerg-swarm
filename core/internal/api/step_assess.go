@@ -61,7 +61,7 @@ func assessmentPrompt(task *Task) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString(`判定要求：
+	fmt.Fprintf(&b, `判定要求：
 1. 若一件事一次就能交付（单点改动、单条结论），kind="simple"，steps 留空数组。
 2. 若需要多段独立交付（各自有产物与判据），kind="composite"，给出 %d 步以内、按执行顺序的步骤。
 3. 判据命令**在仓根执行**：本仓 Go 模块根是 core/、Rust 是 ui/ ⇒ 要跑那里的命令必须先 cd 进去（例：cd core && go build ./cmd/zerg）。
@@ -69,9 +69,12 @@ func assessmentPrompt(task *Task) string {
    check 只许以 zerg / go / git / stat / test / cd 开头；不许写「自己看看」「大概」这类自然语言，
    不许只写 ls / status 这种纯列举。收口步的 check 可用 test -s <报告绝对路径>。
 5. 若任务现有步骤已经够用（每步都有 do 与 check），可返回 inherit=true 表示沿用它，不必重拆。
+6. **改码类**任务倾向按「改码 → 编译 → 跑测」切成 3 步：第一步 do=改哪一处（check 用 zerg code find <新符号>），
+   第二步 do=编译（check 用 cd core && go build ./...），第三步 do=跑相关用例（check 用 cd core && go test ./<包> -run <用例> -count=1）。
+   三块各自有产物与判据 ⇒ 中间的失败不会被裹进同一格里。
 
 只输出一个 JSON 对象，不要任何解释文字、不要 markdown 代码块：
-{"kind":"simple|composite","inherit":false,"why":"一句理由","steps":[{"do":"...","check":"..."}]}`)
+{"kind":"simple|composite","inherit":false,"why":"一句理由","steps":[{"do":"...","check":"..."}]}`, refineMaxSteps)
 	return b.String()
 }
 

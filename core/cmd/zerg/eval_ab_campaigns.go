@@ -53,6 +53,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"io"
 	"math"
 	"net/http"
@@ -915,7 +916,7 @@ func evalABCampaignsGateMain(stdout, stderr io.Writer, argv []string) int {
 		return 1
 	}
 	tok := strings.TrimSpace(string(tokenBytes)) // py `.read().strip()`
-	state := filepath.Join(home, ".zerg", "state", "chat_obs.jsonl")
+	state := statepath.File("chat_obs.jsonl")
 	outPath := filepath.Join(home, ".zerg", "egg-profiles", "ab-campaigns.json")
 	runsStr := eabcDefaultRuns
 	if v, ok := os.LookupEnv(eabcEnvRuns); ok {

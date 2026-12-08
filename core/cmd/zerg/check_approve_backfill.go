@@ -107,6 +107,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 	"io"
 	"os"
 	"path/filepath"
@@ -618,13 +619,8 @@ func cafbStateDirOf(given string) string {
 
 // cafbDefaultBackupDir —— py `default_backup_dir()`：`join(expanduser("~"), ".zerg", "state", "gate-backups")`。
 func cafbDefaultBackupDir() string {
-	home := os.Getenv("HOME")
-	if home == "" {
-		if h, err := os.UserHomeDir(); err == nil {
-			home = h
-		}
-	}
-	return cafbPyJoin(home, ".zerg", "state", "gate-backups")
+	// ★ 2026-12-08：改走 statepath.Dir()（认 ZERG_STATE_DIR）。
+	return filepath.Join(statepath.Dir(), "gate-backups")
 }
 
 // cafbInside —— py `_inside`：`abspath` 后 `path == root or path.startswith(root + os.sep)`。

@@ -52,7 +52,7 @@ func TestInvariantI1I3_RequeuedTaskCarriesNoCompletionStamp(t *testing.T) {
 	heap.Push(&s.queue, task)
 	s.history[task.ID] = task // 旧 runTask 无条件入档 ⇒ 同一指针落在两个容器里
 
-	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		t.Fatalf("落盘失败: %v", err)
 	}
 	data := readPersistedForTest(t)
@@ -138,7 +138,7 @@ func TestInvariantI1_TerminalKeepsStamp(t *testing.T) {
 	task := &Task{ID: "inv-done-1", Status: StatusDone, Model: "m", CreatedAt: done.Add(-time.Minute), CompletedAt: done}
 	s.history[task.ID] = task
 
-	if err := saveTasksLocked(s.queue, s.running, s.history, s.waiting); err != nil {
+	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		t.Fatalf("落盘失败: %v", err)
 	}
 	data := readPersistedForTest(t)
