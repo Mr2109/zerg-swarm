@@ -2501,6 +2501,20 @@
       "语义": "dryrun.v1",
       "零副作用判据": "T13 对写面（`memory add` / `skill archive`）一律先 `--dry-run` 取计划：断言 rc=0 且记忆件 sha256／技能根目录件数逐字不变（计划只打印、一个字节不落盘）；T1/T3/T9/T12 的真跑条目只用 `mktemp -d` 与带本次戳的临时条目/临时技能名，`trap EXIT` 按戳删净。",
       "备注": "登记依据 = `TestRegistryFanout`：`scripts/**` 新 .sh 件含 `dry-run` 字样却不在本表 ⇒ 判红；本件是本批 14 件改造的可反复验收脚本（2026-11-07 补 T13 干跑零写，与真跑条目成对）。"
+    },
+    {
+      "file": "core/cmd/zerg/sync_derivations.go",
+      "类": "判据面",
+      "语义": "dryrun.v1",
+      "零副作用判据": "默认 `--dry-run`：只打印面表与将跑的命令，不 exec 子命令、不写任何件；`--yes` 才逐面真跑（单面失败不牵连）",
+      "备注": "2026-12-08 SD-01..14：d5a/d7 接线后干跑仍是默认档"
+    },
+    {
+      "file": "core/cmd/zerg/sync_derivations_test.go",
+      "类": "测试面",
+      "语义": "dryrun.v1",
+      "零副作用判据": "只调 `syncDerivationsGateMain` 且只传 `--dry-run` / `--no-sync` / `-h`：不 exec 子命令、不写盘",
+      "备注": "真跑档会 exec 子命令（拿外部状态）⇒ 不属单元测试范围（件头注释逐字）"
     }
   ]
 }

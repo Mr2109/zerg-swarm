@@ -11,11 +11,12 @@ func cmdtable_failures() []*command {
 			path:    []string{"failures", "ls"},
 			kind:    "FailuresList",
 			summary: "列失败事实（只读）· 真源 `<状态目录>/zerg-failures.jsonl` · 可按 kind/subject 收窄、`--since` 只看新账、`--limit` 一页硬顶（缺省 50）· 坏行跳过并计数（✗ 因一行坏掉整份账）",
-			usage:   "zerg failures ls [--kind <k>…] [--subject <子串>] [--since <RFC3339|持续时间如 24h>] [--limit <N>] [--count-only]",
+			usage:   "zerg failures ls [--kind <k>…] [--subject <子串>] [--since <RFC3339|持续时间如 24h>] [--limit <N>] [--count-only] [--json <字段>…]",
 			examples: []string{
 				"zerg failures ls   # 最近 50 条（新→旧）· 首行给「账内 N 条 · 显示 M 条 · 坏行 B」",
 				"zerg failures ls --kind undelivered --since 24h   # 只看近一天未交付",
 			},
+			fields:        []string{"at", "dedupe_key", "kind", "subject", "basis", "action", "evidence"},
 			endpoint:      "",
 			groupReadOnly: true,
 			run:           cmdFailuresLs,

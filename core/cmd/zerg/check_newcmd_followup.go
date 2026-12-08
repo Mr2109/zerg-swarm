@@ -1009,6 +1009,148 @@ func cnfOKWord(b bool) string {
 	return "缺"
 }
 
+// cnfFace1Dryrun —— 面①：dry-run 落点（实现件含 dry-run 语义但未登记 ⇒ 缺）。
+//
+// 纯判定：只吃 root/impls/dryreg，只吐 (ok, notes)；报告行与计数留在调用方（那边有 add/lap/bad++ 副作用）。
+// ★ 2026-12-08（SD-12）：从 cnfAnalyse 的 inline 段原样抽出 —— 判词、条件、行序一字未改。
+func cnfFace1Dryrun(root string, impls []string, dryreg map[string]bool) (bool, []string) {
+	ok := true
+	notes := []string{}
+	if len(impls) == 0 {
+		ok = false
+		notes = append(notes, "实现件未定位 ⇒ 缺（判不了）")
+		return ok, notes
+	}
+	for _, f := range impls {
+		has := false
+		if src, err := cnfReadText(cnfPyJoin(root, f)); err == nil {
+			has = cnfDryrunRE.MatchString(src)
+		}
+		if has && !dryreg[f] {
+			ok = false
+			notes = append(notes, fmt.Sprintf("%s 含 dry-run 语义但未登记 ⇒ 缺", f))
+		} else if has {
+			notes = append(notes, fmt.Sprintf("%s 已登记 ⇒ 齐", f))
+		} else {
+			notes = append(notes, fmt.Sprintf("%s 无 dry-run 语义 ⇒ 不适用（无落点）", f))
+		}
+	}
+	return ok, notes
+}
+
+// cnfFace4Markers —— 面④：标记表表态 + 两器排除（public=no 缺侧甲 ⇒ 两器都发）。
+//
+// 纯判定：只吃 impls/marks/exa/exb0/exb1，只吐 (ok, notes)；报告行与计数留在调用方。
+// ★ 2026-12-08（SD-12）：从 cnfAnalyse inline 段原样抽出 —— 判词、条件、行序一字未改。
+func cnfFace4Markers(impls []string, marks map[string]string, exa, exb0, exb1 []string) (bool, []string) {
+	ok := true
+	notes := []string{}
+	if len(impls) == 0 {
+		ok = false
+		notes = append(notes, "实现件未定位 ⇒ 缺")
+	}
+	for _, f := range impls {
+		pub, hit := marks[f]
+		if !hit {
+			ok = false
+			notes = append(notes, fmt.Sprintf("%s 不在标记表 ⇒ 缺", f))
+			continue
+		}
+		if pub == "no" {
+			a := excludesRulesMatch(f, exa)
+			b := cnfExcluded(f, exb0, exb1)
+			if !a {
+				ok = false
+				notes = append(notes, fmt.Sprintf("%s public=no 但缺侧甲 ⇒ 两器都发（缺）", f))
+			} else {
+				bw := "未排除"
+				if b {
+					bw = "已排除"
+				}
+				notes = append(notes, fmt.Sprintf("%s public=no · 侧甲已排除（侧乙=%s）⇒ 齐", f, bw))
+			}
+		} else {
+			notes = append(notes, fmt.Sprintf("%s public=%s ⇒ 齐", f, pub))
+		}
+	}
+	return ok, notes
+}
+
+// cnfFace5Flags —— 面⑤：门73 旗标名表（用法串里"取值形态"的旗标必须都在解析面认得）。
+//
+// 纯判定：只吃 path/usages/recognized，只吐 (ok, notes)；报告行与计数留在调用方。
+// ★ 2026-12-08（SD-12）：从 cnfAnalyse inline 段原样抽出 —— 判词、条件、行序一字未改。
+func cnfFace5Flags(p string, usages map[string]cnfUsage, recognized map[string]bool) (bool, []string) {
+	ok := true
+	notes := []string{}
+	u, present := usages[p]
+	if present && u.passthru {
+		notes = append(notes, "透传型命令 ⇒ 不适用（旗标逐字交被包脚本 · 门73 同口径）")
+	} else if !present {
+		ok = false
+		notes = append(notes, "用法串未定位 ⇒ 缺（判不了）")
+	} else {
+		recognizedHits, ghosts := []string{}, []string{}
+		for _, m := range cnfFlagRE.FindAllStringSubmatchIndex(u.usage, -1) {
+			flag := u.usage[m[2]:m[3]]
+			pos := utf8.RuneCountInString(u.usage[:m[1]])
+			if cnfValueForm(u.usage, pos) {
+				if recognized[flag] {
+					recognizedHits = append(recognizedHits, flag)
+				} else {
+					ghosts = append(ghosts, flag)
+				}
+			}
+		}
+		if len(ghosts) > 0 {
+			ok = false
+			for _, g := range cnfDedupOrdered(ghosts) {
+				notes = append(notes, fmt.Sprintf("%s 取值形态但解析面不认 ⇒ 缺（真给退 2「未知旗标」= 命令不可用）", g))
+			}
+		}
+		if len(recognizedHits) == 0 && len(ghosts) == 0 {
+			notes = append(notes, "用法串无取值形态旗标 ⇒ 不适用（无落点）")
+		} else if ok {
+			notes = append(notes, fmt.Sprintf("%s 均在 valueFlagName∪parseInvocation ⇒ 齐", strings.Join(cnfDedupOrdered(recognizedHits), "、")))
+		}
+	}
+	return ok, notes
+}
+
+// cnfFace2Matrix —— 面②：cli-matrix 的 must-fail 格（要 ≥1 格，且命中的格 want_rc 全非 0）。
+//
+// 纯判定 + 取读数字串；wantBad=true 表示有 case 的 want_rc 读不出来 —— 调用方必须 `return crash()`
+// （与原 inline 里那条早退同义：这里不改控制流，只把「该不该崩」当返回值交回去）。
+// ★ 2026-12-08（SD-12）：从 cnfAnalyse inline 段原样抽出 —— 判词、条件、行序一字未改。
+func cnfFace2Matrix(mine []interface{}, maxExamples int) (ok bool, rcStr, sfx string, wantBad bool) {
+	ok = len(mine) > 0
+	if ok {
+		for _, c := range mine {
+			w := cnfCaseWantRC(c)
+			if !w.ok {
+				return false, "", "", true
+			}
+			if w.v == 0 {
+				ok = false
+				break
+			}
+		}
+	}
+	rcStrs := []string{}
+	for _, c := range cnfHead(mine, maxExamples) {
+		rcStrs = append(rcStrs, cnfPyStr(cnfCaseRaw(c, "want_rc")))
+	}
+	rcStr = strings.Join(rcStrs, ",")
+	if rcStr == "" {
+		rcStr = "-"
+	}
+	sfx = ""
+	if !ok {
+		sfx = "（需 ≥1 格 且 全非 0）"
+	}
+	return ok, rcStr, sfx, false
+}
+
 func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) {
 	L := []string{}
 	add := func(s string) { L = append(L, s) }
@@ -1202,27 +1344,8 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 		}
 		add(fmt.Sprintf("── 新增 path：`zerg %s`（run=%s · 实现件 %s）", p, fnOr, implOr))
 
-		// 面① dryrun 落点
-		f1ok, f1note := true, []string{}
-		if len(impls) == 0 {
-			f1ok = false
-			f1note = append(f1note, "实现件未定位 ⇒ 缺（判不了）")
-		} else {
-			for _, f := range impls {
-				has := false
-				if src, err := cnfReadText(cnfPyJoin(root, f)); err == nil {
-					has = cnfDryrunRE.MatchString(src)
-				}
-				if has && !dryreg[f] {
-					f1ok = false
-					f1note = append(f1note, fmt.Sprintf("%s 含 dry-run 语义但未登记 ⇒ 缺", f))
-				} else if has {
-					f1note = append(f1note, fmt.Sprintf("%s 已登记 ⇒ 齐", f))
-				} else {
-					f1note = append(f1note, fmt.Sprintf("%s 无 dry-run 语义 ⇒ 不适用（无落点）", f))
-				}
-			}
-		}
+		// 面① dryrun 落点（判定体已抽到 cnfFace1Dryrun）
+		f1ok, f1note := cnfFace1Dryrun(root, impls, dryreg)
 		add(fmt.Sprintf("   面① dryrun 落点：%s —— %s", cnfOKWord(f1ok), strings.Join(f1note, " · ")))
 		lap("面① dryrun")
 		if !f1ok {
@@ -1231,31 +1354,10 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 
 		mine := cnfCasesFor(cases, p)
 
-		// 面② cli-matrix must-fail
-		f2ok := len(mine) > 0
-		if f2ok {
-			for _, c := range mine {
-				w := cnfCaseWantRC(c)
-				if !w.ok {
-					return crash()
-				}
-				if w.v == 0 {
-					f2ok = false
-					break
-				}
-			}
-		}
-		rcStrs := []string{}
-		for _, c := range cnfHead(mine, maxExamples) {
-			rcStrs = append(rcStrs, cnfPyStr(cnfCaseRaw(c, "want_rc")))
-		}
-		rcStr := strings.Join(rcStrs, ",")
-		if rcStr == "" {
-			rcStr = "-"
-		}
-		sfx := ""
-		if !f2ok {
-			sfx = "（需 ≥1 格 且 全非 0）"
+		// 面② cli-matrix must-fail（判定体已抽到 cnfFace2Matrix；want_rc 读不出来 ⇒ 仍走 crash）
+		f2ok, rcStr, sfx, f2bad := cnfFace2Matrix(mine, maxExamples)
+		if f2bad {
+			return crash()
 		}
 		add(fmt.Sprintf("   面② cli-matrix must-fail：%s —— 命中 %d 格（want_rc=%s）%s", cnfOKWord(f2ok), len(mine), rcStr, sfx))
 		lap("面② 矩阵")
@@ -1263,75 +1365,16 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 			bad++
 		}
 
-		// 面④ 标记表 + 两器
-		f4ok, f4note := true, []string{}
-		if len(impls) == 0 {
-			f4ok = false
-			f4note = append(f4note, "实现件未定位 ⇒ 缺")
-		}
-		for _, f := range impls {
-			pub, ok := marks[f]
-			if !ok {
-				f4ok = false
-				f4note = append(f4note, fmt.Sprintf("%s 不在标记表 ⇒ 缺", f))
-				continue
-			}
-			if pub == "no" {
-				a := excludesRulesMatch(f, exa)
-				b := cnfExcluded(f, exb0, exb1)
-				if !a {
-					f4ok = false
-					f4note = append(f4note, fmt.Sprintf("%s public=no 但缺侧甲 ⇒ 两器都发（缺）", f))
-				} else {
-					bw := "未排除"
-					if b {
-						bw = "已排除"
-					}
-					f4note = append(f4note, fmt.Sprintf("%s public=no · 侧甲已排除（侧乙=%s）⇒ 齐", f, bw))
-				}
-			} else {
-				f4note = append(f4note, fmt.Sprintf("%s public=%s ⇒ 齐", f, pub))
-			}
-		}
+		// 面④ 标记表 + 两器（判定体已抽到 cnfFace4Markers）
+		f4ok, f4note := cnfFace4Markers(impls, marks, exa, exb0, exb1)
 		add(fmt.Sprintf("   面④ 标记表+两器排除：%s —— %s", cnfOKWord(f4ok), strings.Join(f4note, " · ")))
 		lap("面④ 标记表")
 		if !f4ok {
 			bad++
 		}
 
-		// 面⑤ 门73 旗标名表
-		f5ok, f5note := true, []string{}
-		u, present := usages[p]
-		if present && u.passthru {
-			f5note = append(f5note, "透传型命令 ⇒ 不适用（旗标逐字交被包脚本 · 门73 同口径）")
-		} else if !present {
-			f5ok = false
-			f5note = append(f5note, "用法串未定位 ⇒ 缺（判不了）")
-		} else {
-			recognizedHits, ghosts := []string{}, []string{}
-			for _, m := range cnfFlagRE.FindAllStringSubmatchIndex(u.usage, -1) {
-				flag := u.usage[m[2]:m[3]]
-				pos := utf8.RuneCountInString(u.usage[:m[1]])
-				if cnfValueForm(u.usage, pos) {
-					if recognized[flag] {
-						recognizedHits = append(recognizedHits, flag)
-					} else {
-						ghosts = append(ghosts, flag)
-					}
-				}
-			}
-			if len(ghosts) > 0 {
-				f5ok = false
-				for _, g := range cnfDedupOrdered(ghosts) {
-					f5note = append(f5note, fmt.Sprintf("%s 取值形态但解析面不认 ⇒ 缺（真给退 2「未知旗标」= 命令不可用）", g))
-				}
-			}
-			if len(recognizedHits) == 0 && len(ghosts) == 0 {
-				f5note = append(f5note, "用法串无取值形态旗标 ⇒ 不适用（无落点）")
-			} else if f5ok {
-				f5note = append(f5note, fmt.Sprintf("%s 均在 valueFlagName∪parseInvocation ⇒ 齐", strings.Join(cnfDedupOrdered(recognizedHits), "、")))
-			}
-		}
+		// 面⑤ 门73 旗标名表（判定体已抽到 cnfFace5Flags）
+		f5ok, f5note := cnfFace5Flags(p, usages, recognized)
 		add(fmt.Sprintf("   面⑤ 门73 旗标名表：%s —— %s", cnfOKWord(f5ok), strings.Join(f5note, " · ")))
 		lap("面⑤ 旗标名表")
 		if !f5ok {
@@ -1462,6 +1505,9 @@ func cnfAnalyse(root string, maxExamples int, stderr io.Writer) (int, []string) 
 	}
 
 	// 面③ 计数（全局一格）
+	// ★ 2026-12-08（SD-12）：**本面不抽函数** —— 它的"判定"就是 7 行里的两个整数比对
+	//   （基线 commands/mustfail_cases ⟷ 现读 nPaths/nCases），抽成函数要回传 6 个值（含两个 interface{}），
+	//   可读性比 inline 更差、也没有生成器可复用的余量。面①/②/④/⑤ 已抽（各带"输出逐字节不变"实测）。
 	nCases := len(cases)
 	bcv, _, _ := cnfDictGet(cbase, "commands")
 	bmv, _, _ := cnfDictGet(cbase, "mustfail_cases")

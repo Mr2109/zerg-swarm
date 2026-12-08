@@ -1775,6 +1775,16 @@ impl ZergApp {
                                         .get("active_requests")
                                         .and_then(|n| n.as_u64())
                                         .unwrap_or(0);
+                                    // GAP-20261206-05（2026-12-08）：主控早就会给 `stale`（快照超过 60s 没心跳），
+                                    // 但 UI 一处没读 ⇒ 卡片照画最后一次心跳的旧 `active_requests`
+                                    // （实测「在飞 1 个请求」而 GPU 恒 0%）。过期就显示「—」，不拿旧值充实时。
+                                    let snapshot_stale =
+                                        mv.get("stale").and_then(|n| n.as_bool()).unwrap_or(false);
+                                    let active_disp = if snapshot_stale {
+                                        "—".to_string()
+                                    } else {
+                                        active_reqs.to_string()
+                                    };
                                     let gpu_pct = mv.get("gpu_pct").and_then(|n| n.as_f64());
                                     let code_sha =
                                         mv.get("code_sha").and_then(|n| n.as_str()).unwrap_or("—");
@@ -1895,7 +1905,9 @@ impl ZergApp {
                                                 "cluster.machine_backend",
                                                 state = backend_state_display(backend_state)
                                             ));
-                                            let active_color = if active_reqs > 0 {
+                                            let active_color = if snapshot_stale {
+                                                egui::Color32::GRAY
+                                            } else if active_reqs > 0 {
                                                 egui::Color32::from_rgb(255, 165, 0)
                                             } else {
                                                 color
@@ -1903,7 +1915,7 @@ impl ZergApp {
                                             ui.label(
                                                 egui::RichText::new(t!(
                                                     "cluster.machine_active",
-                                                    n = active_reqs
+                                                    n = active_disp.clone()
                                                 ))
                                                 .color(active_color),
                                             );

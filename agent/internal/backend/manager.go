@@ -1541,10 +1541,23 @@ func (m *Manager) stopSubproc(sp *subproc) {
 	case <-time.After(plan.Grace):
 		log.Printf("[backend] 等待退出超时 (grace=%s)，发送 SIGKILL", plan.Grace)
 		sp.proc.Process.Kill()
-		if sp.exited != nil {
-			<-sp.exited
-		} else {
-			sp.proc.Wait()
+		// ★ GAP-20261208-03（2026-12-08）：SIGKILL 之后**必须有界等待**。
+		//   旧写法 `<-sp.exited` / `sp.proc.Wait()` 无超时 —— 进程卡在 D 状态、或子进程仍占着
+		//   管道让 Wait 收不齐时，这里**永不返回**，而控制面早已回了 unload ⇒ 表现为
+		//   「egg stop 说停成功、进程却还在」。判据：等 10s 仍未回收就如实报 pid，不阻塞调用方。
+		done2 := make(chan struct{}, 1)
+		go func() {
+			if sp.exited != nil {
+				<-sp.exited
+			} else {
+				sp.proc.Wait()
+			}
+			done2 <- struct{}{}
+		}()
+		select {
+		case <-done2:
+		case <-time.After(10 * time.Second):
+			log.Printf("[backend] SIGKILL 后 10s 仍未回收（pid=%d）—— 不阻塞调用方，需人工核查该进程", sp.proc.Process.Pid)
 		}
 	}
 

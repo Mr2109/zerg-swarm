@@ -328,6 +328,37 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	defer removeActiveMaterialized()
 	// ★ 改1（同指纹复用 · 2026-11-05）：fresInfo 已判「同指纹 + 阻断步全 PASS + 结果件在盘」⇒
 	//   本笔**直接引用**那一趟，不重跑快速档；审计写「复用 R-xxxx · 指纹」。复用不成立 ⇒ 现跑（下面这条老路）。
+	// ★ SD-10（2026-12-08 · 设计稿《提交门减负》§3.4）：**提交前自动补齐派生面**。
+	//   病：8 处派生面里 4 处早有生成器，但没人知道该跑哪条 ⇒ 2026-12-07 一夜 19 次被门挡回。
+	//   处置：跑一次 `gate check sync-derivations --yes`（它自己逐面执行、单面失败不牵连）。
+	//   ★ 不阻断：派生面红由门自己判（这里只把读数打给人看），否则等于又加一道门。
+	//   旁路：`ZERG_NO_SYNC=1`（设计稿原写 `--no-sync` 旗标；新旗标要同批改用法串/旗标对拍表/门73
+	//   名表四处，本轮先用 env 旁路，旗标随下一版补 —— 已在任务清单 SD-10 里记明偏离）。
+	if os.Getenv("ZERG_NO_SYNC") != "1" && !inv.dryRun {
+		// ★ 2026-12-08（回归修复）：**只对本仓跑**。
+		//   病：提交类用例在**夹具仓**（t.TempDir()）里真跑 `repo commit`，而这条默认 sync 一旦在
+		//   夹具里执行，就会去跑 d2/d6/d8 的重生成命令、d5a/d7 的真写面 ⇒ 单个用例跑成 25 分钟超时
+		//   （实测 `go test ./cmd/zerg` 卡在第 12 步，子进程 `zerg.test gate check sync-derivations --yes`）。
+		//   判据：本仓才有 `scripts/gates/precommit-gates.sh`（夹具仓没有）⇒ 缺它就不补，并明说跳过的理由。
+		// ★ 2026-12-08 第二道：**正在 `go test` 里就别跑**（`os.Args[0]` 以 `.test` 结尾）。
+		//   实测只有第一道不够：门禁会把整仓物化到 `.zerg-gate-idx-stable/`，那棵树里
+		//   `scripts/gates/precommit-gates.sh` 是**在的** ⇒ 用例里的 `repo commit` 照样触发重生成
+		//   （单个用例从秒级涨到 20+ 分钟、还写了物化树外的文件）。
+		if strings.HasSuffix(os.Args[0], ".test") {
+			fmt.Fprintf(stderr, "%s: 跳过派生面补齐（正在 go test 里：%s）\n", progName, filepath.Base(os.Args[0]))
+		} else if _, statErr := os.Stat(filepath.Join(root, "scripts", "gates", "precommit-gates.sh")); statErr != nil {
+			fmt.Fprintf(stderr, "%s: 跳过派生面补齐（不是本仓：缺 scripts/gates/precommit-gates.sh）\n", progName)
+		} else if self, err := os.Executable(); err == nil {
+			fmt.Fprintf(stderr, "%s: 先补齐派生面（sync-derivations · 不阻断）\n", progName)
+			syncCmd := exec.Command(self, "gate", "check", "sync-derivations", "--yes")
+			syncCmd.Stdout = stderr
+			syncCmd.Stderr = stderr
+			if err := syncCmd.Run(); err != nil {
+				fmt.Fprintf(stderr, "%s: 派生面补齐未全绿（%v）—— 不阻断，由门自己判\n", progName, err)
+			}
+		}
+	}
+
 	reuse := fresInfo.Reuse && fast
 	gtRC := exitOK
 	if reuse {
@@ -1754,6 +1785,36 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 			return exitFail
 		}
 		fmt.Fprint(stderr, gtOut)
+
+		// ★ SD-13（2026-12-08 · 设计稿 §4.2 B 案）：门报 `undefined: X` ⇒ 把**提供 X 的已改动件**
+		//   补进**临时索引**（只给门看 · `git commit --only` 的 paths 不含它们 ⇒ 不进本笔），再跑一次。
+		//   为什么需要：`--only` 的临时索引 = `HEAD` ＋ 点名件；点名件引用了同一批里另一个未点名的
+		//   新符号时（实测 `store.SnapshotStale`），门照旧看不到那件 ⇒ 编译红，且报错指向调用方行号。
+		//   只补一次、只补 Go 源里能定位到定义者的件 —— 定位不到就让门照旧红（fail-closed，不猜）。
+		if gtRC != exitOK {
+			adds := commitClosureAdds(root, matched, gtOut)
+			if len(adds) == 0 {
+				if syms := ccUndefinedSymbols(gtOut); len(syms) > 0 {
+					fmt.Fprintf(stderr,
+						"%s: 门报缺符号，但**定位不到提供者**（缺的符号：%s）—— 是本笔少点名了定义它的件？`--only` 只把点名件放进临时索引，未点名件按 HEAD 旧内容参与构建\n",
+						progName, strings.Join(syms, " · "))
+				}
+			}
+			if len(adds) > 0 {
+				if _, e := gitRunIndex(root, tmpIdx, append([]string{"add", "--"}, adds...)...); e == nil {
+					if mr2, e2 := materializeTempIndex(root, tmpIdx); e2 == nil {
+						fmt.Fprintf(stderr,
+							"%s: 门报缺符号 ⇒ 已把「提供者」补进**临时索引**（只给门看，不进本笔提交）：%s\n",
+							progName, strings.Join(adds, " · "))
+						matRoot = mr2
+						if rc2, out2, e3 := runFastGateCapture(root, matRoot, logDir, !inv.noFast); e3 == nil {
+							gtRC, gtOut = rc2, out2
+							fmt.Fprint(stderr, gtOut)
+						}
+					}
+				}
+			}
+		}
 	}
 	if gtRC != exitOK {
 		// ★ `GAP-20260927-132` ④（2026-10-06）：豁免的**成立判据**改读 `<logDir>/results.tsv` 的**状态列**
