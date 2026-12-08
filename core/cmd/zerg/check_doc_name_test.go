@@ -303,6 +303,9 @@ func cdnRunGolden(t *testing.T, tag string, plant func(good, bad, fx string)) in
 // TestCheckDocNameGatePort_GoldenInternalized —— A 态（真仓 · 退役 py 不在盘）金标自证
 // （✗ 不 Skip · 逐格真断言 · ✗ 不放宽为「只判非空」）。
 func TestCheckDocNameGatePort_GoldenInternalized(t *testing.T) {
+	// 2026-12-08：金标准钉的是**默认输出**。门禁跑时 precommit 会注入 ZERG_STEP_RESULT=1（门自报），
+	//   这里显式清掉 ⇒ 用例对环境免疫（✗ 依赖外部 env）。
+	t.Setenv("ZERG_STEP_RESULT", "")
 	repo := cdnRepoRoot(t) // 哨兵：锚 Go 半在盘 ⇒ fail-closed（✗ 不留 Skip）
 	cdnClearDevdocsEnv(t)
 	if py := filepath.Join(repo, filepath.FromSlash(cdnRetiredPyRel)); cdnIsRegular(py) {
@@ -321,6 +324,9 @@ func TestCheckDocNameGatePort_GoldenInternalized(t *testing.T) {
 // 同一套金标逐字同命中（✗ 不 Skip）。证 py 在/不在盘都不改判据结论（内化彻底 · 将来若有人让
 // Go 半重新去读 py，B 态当场分家）。
 func TestCheckDocNameGatePort_GoldenTwoStates(t *testing.T) {
+	// 2026-12-08：金标准钉的是**默认输出**。门禁跑时 precommit 会注入 ZERG_STEP_RESULT=1（门自报），
+	//   这里显式清掉 ⇒ 用例对环境免疫（✗ 依赖外部 env）。
+	t.Setenv("ZERG_STEP_RESULT", "")
 	cdnRepoRoot(t) // 哨兵锚 Go 半（✗ 不留 Skip）
 	cdnClearDevdocsEnv(t)
 	if n := cdnRunGolden(t, "A夹具无py", nil); n != 0 {
@@ -359,6 +365,9 @@ var cdnSelfTestGolden = "check-doc-name 自检（成对负控三层：好件必�
 
 // TestCheckDocNameGatePort_SelfTestGolden —— `--self-test` 逐字金标（✗ 不 Skip）。
 func TestCheckDocNameGatePort_SelfTestGolden(t *testing.T) {
+	// 2026-12-08：金标准钉的是**默认输出**。门禁跑时 precommit 会注入 ZERG_STEP_RESULT=1（门自报），
+	//   这里显式清掉 ⇒ 用例对环境免疫（✗ 依赖外部 env）。
+	t.Setenv("ZERG_STEP_RESULT", "")
 	rc, out, errb := cdnRunGate([]string{"--self-test"})
 	if rc != 0 {
 		t.Fatalf("--self-test rc=%d（要 0）\n%s", rc, out)

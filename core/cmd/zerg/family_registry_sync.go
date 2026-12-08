@@ -8,6 +8,9 @@
 //
 //	本命令**只补能由「件本身」推出来的那一面** ——
 //	  ① `scripts/公开标记.tsv` 缺行 ⇒ 补一行（第 2 列缺省 `no`；第 3 列逐字写「自动补登 · 待人工确认用途」）；
+//	     ★ 2026-12-08 收紧：**只补「git 已跟踪或已暂存」的件** —— 未跟踪件（临时件/探针件）一律不补登、只报一行。
+//	     根因：`repo commit` 跑门前自动 `gate check sync-derivations`（SD-10）含本命令 ⇒ 临时件会被静默写进表里，
+//	     件一删就成**悬空登记**，下一道门当场红。读不到 git 面（非 git 仓/无 git）⇒ 退回旧口径并在输出里照旧补。
 //	  ② `core/internal/contract/` 的干跑语义表里 `.sh` 缺条目 ⇒ **一律不补**，只在输出里列为「需人写」。
 //
 //	为什么②不补：干跑语义是**判断**（这一件有没有干跑站点 · 零副作用的判据是什么），
@@ -38,6 +41,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -69,6 +73,9 @@ type rsPlan struct {
 	DryRows   int // 干跑语义表现有条目数
 	AddMarks  []string
 	NeedHuman []string
+	// SkipUntracked —— 盘上有、但 **git 既不跟踪也未暂存** 的件：✗ 不补登（临时件/探针件一律不合法化），
+	// 只在人面与肉机器面各报一行，让人自己 `git add` 或删掉。
+	SkipUntracked []string
 }
 
 // rsMarkLine —— 自动补登的那一行（列间 TAB；第 3 列逐字固定）。
@@ -181,6 +188,35 @@ func rsReadDryrun(root string) (map[string]bool, int, error) {
 }
 
 // rsBuildPlan —— 纯计算：现读三面 ⇒ 将补的行 ＋ 需人写的件。不写盘、不建目录。
+// rsGitKnown —— 仓里「已跟踪 ∪ 已暂存」的相对路径集（`/` 分隔，与 rsScanScripts 同口径）。
+//
+// 第二个返回值 = 读得到 git 面吗（仓不是 git 仓 / 没有 git 二进制 ⇒ false ⇒ 调用方退回旧口径并出声）。
+// ★ 2026-12-08（实测）：`repo commit` 跑门前会自动 `gate check sync-derivations --yes`（SD-10），
+// 它内含本命令 ⇒ 只要人在 `scripts/` 里放个**未跟踪**的临时件再跑一次提交门，就会被静默写进
+// `scripts/公开标记.tsv`（第 3 列「自动补登 · 待人工确认用途」）；临时件一删，表里就留下**悬空登记**
+// （点名了盘上没有的件），下一道门当场红。⇒ 只补「已跟踪或已暂存」的件；未跟踪件一律不补、只报。
+func rsGitKnown(root string) (map[string]bool, bool) {
+	known := map[string]bool{}
+	ok := false
+	for _, args := range [][]string{
+		{"ls-files", "-z"},                        // 已跟踪
+		{"diff", "--cached", "--name-only", "-z"}, // 已暂存（新增件在提交前一定先进暂存区）
+	} {
+		c := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := c.Output()
+		if err != nil {
+			continue
+		}
+		ok = true
+		for _, s := range strings.Split(string(out), "\x00") {
+			if s != "" {
+				known[s] = true
+			}
+		}
+	}
+	return known, ok
+}
+
 func rsBuildPlan(root string) (*rsPlan, error) {
 	scripts, err := rsScanScripts(root)
 	if err != nil {
@@ -195,6 +231,7 @@ func rsBuildPlan(root string) (*rsPlan, error) {
 		return nil, fmt.Errorf("读 core/internal/contract/dryrun-semantics.json 失败：%w", err)
 	}
 	p := &rsPlan{Root: root, Scripts: len(scripts), MarkRows: markRows, DryRows: dryRows}
+	known, knownOK := rsGitKnown(root)
 	for _, s := range scripts {
 		if strings.HasSuffix(s, ".sh") {
 			p.Sh++
@@ -202,6 +239,11 @@ func rsBuildPlan(root string) (*rsPlan, error) {
 			p.Py++
 		}
 		if !marks[s] {
+			// ★ 未跟踪且未暂存 ⇒ **不补登**（临时件/探针件不许被自动合法化）；读不到 git 面 ⇒ 退回旧口径。
+			if knownOK && !known[s] {
+				p.SkipUntracked = append(p.SkipUntracked, s)
+				continue
+			}
 			p.AddMarks = append(p.AddMarks, rsMarkLine(s))
 		}
 		// ② 语义面：**只列不补**（硬约束）。
@@ -326,6 +368,13 @@ func cmdRegistrySync(inv *invocation, stdout, stderr io.Writer) int {
 			verb, len(plan.AddMarks), rsDefaultPublic, rsAutoNote)
 		for _, ln := range plan.AddMarks {
 			fmt.Fprintf(stdout, "    + %s\n", ln)
+		}
+	}
+	if len(plan.SkipUntracked) > 0 {
+		fmt.Fprintf(stdout, "  未跟踪件：**%d 件不补登**（git 既不跟踪也未暂存 ⇒ 临时件不许被自动写进登记表；要登记请先 `git add`，不要就删）\n",
+			len(plan.SkipUntracked))
+		for _, f := range plan.SkipUntracked {
+			fmt.Fprintf(stdout, "    ~ %s\n", f)
 		}
 	}
 	if len(plan.NeedHuman) == 0 {

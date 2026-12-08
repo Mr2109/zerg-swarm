@@ -1876,7 +1876,8 @@ func cdnPrintHelp(w io.Writer) {
 }
 
 // checkDocNameGateMain —— 真搬入口（已接线：`gateCheckGoEntry["check-doc-name"]` 分派）。
-func checkDocNameGateMain(stdout, stderr io.Writer, argv []string) int {
+// docNameGateRun —— 原 `checkDocNameGateMain` 主体（2026-12-08 拆出，供外层包一层自报）。
+func docNameGateRun(stdout, stderr io.Writer, argv []string) int {
 	a, perr := cdnParseArgs(argv)
 	if a != nil && a.help {
 		cdnPrintHelp(stdout)
@@ -2061,4 +2062,30 @@ func cdnCountMd(docRoot string) int {
 	}
 	rec(docRoot)
 	return n
+}
+
+// checkDocNameGateMain —— 门入口（2026-12-08 · P1 试点）：跑完追加一行机器可读结论。
+//
+// 为什么加：设计稿《门禁失败即结论》§3.1 要求每个门自报 cause/why/degraded，
+// 否则闸只能记 `UNCLASSIFIED`，人还得读日志。这里**只追加一行 stdout**，不改 rc、不改任何既有文本。
+func checkDocNameGateMain(stdout, stderr io.Writer, argv []string) int {
+	rc := docNameGateRun(stdout, stderr, argv)
+	// ★ 只在**门禁跑**时自报（precommit 给每步注入 `ZERG_STEP_RESULT=1`）：
+	//   平常调用（含金标准用例）输出逐字不变 —— `check_doc_name_test.go` 三处 golden 连 stderr 都钉空。
+	if strings.TrimSpace(os.Getenv("ZERG_STEP_RESULT")) == "" {
+		return rc
+	}
+	for _, a := range argv {
+		if a == "-h" || a == "--help" {
+			return rc // 帮助面不自报（否则帮助输出被污染）
+		}
+	}
+	cause, why := "", "只报告/通过：未命中可整改项"
+	if rc != 0 {
+		cause, why = "DOC_NAMING", "命名/术语不合规命中（逐条见上）"
+	}
+	// ★ 走 **stderr**：stdout 有金标准用例（`check_doc_name_test.go` 三处 golden 逐字钉着），
+	//   加一行就判「输出漂移」。stderr 同样进该步日志（`precommit-gates.sh` 两者都重定向），抓得到。
+	fmt.Fprintf(stderr, "ZERG_STEP_RESULT {\"step\":\"docs-name\",\"rc\":%d,\"cause\":\"%s\",\"why\":\"%s\",\"degraded\":false}\n", rc, cause, why)
+	return rc
 }

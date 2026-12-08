@@ -1003,20 +1003,30 @@ func gapByOf(inv *invocation) string {
 // gapJudgeArgv —— 把一条 `verify_cmd` 解析成 argv（**先剥 `zerg` 前缀，再拿命令树解析**）。
 // 解析面 = `main.go` 的命令树（门⑪ `T1` 保证它与 `cli-matrix.json` 的 `command` 列**逐字同尺**：
 // 「每条命令至少一条 case」+「不许有幽灵」）。返回空 why = 解析通过。
-func gapJudgeArgv(cmdStr string) ([]string, string) {
+// gapJudgeArgvKind —— 与 gapJudgeArgv 同一套判据，另交「不合格**类别**」kind：
+//
+//	""      ＝ 合格
+//	"tree"  ＝ 命令树里没有（真·解析失败）
+//	"write" ＝ 解析得到，但落在写面 / 危险档 / 透传 / 自递归 / 假旗标
+//
+// ★ 2026-12-08（治本）：只为**判词准确**。旧调用点把 `gapWriteFaceWhy` 的判词也印在「解析不到命令树」
+// 这个标签底下，实测 `zerg repo commit --json log_dir` 的真因是「写面（commit）无 --dry-run」（`commit`
+// 在 `repo` 族里是危险档），而回执说的是命令树 ⇒ 三条执行路（R2 / Q2 / R13）全部去挖命令树、挖空。
+// 判词必须点名真因，否则执行者被自己的工具误导。✗ 改判据本身：本函数与 gapJudgeArgv 逐条同源。
+func gapJudgeArgvKind(cmdStr string) ([]string, string, string) {
 	fields := gapCmdFields(cmdStr)
 	if len(fields) == 0 {
-		return nil, "空命令"
+		return nil, "空命令", "tree"
 	}
 	if filepath.Base(fields[0]) == progName {
 		fields = fields[1:]
 	}
 	if len(fields) == 0 {
-		return nil, "只有 `zerg` 前缀、没有命令名"
+		return nil, "只有 `zerg` 前缀、没有命令名", "tree"
 	}
 	cmd, rest := resolve(fields)
 	if cmd == nil {
-		return nil, fmt.Sprintf("命令树里没有 %q 这一条", strings.Join(fields, " "))
+		return nil, fmt.Sprintf("命令树里没有 %q 这一条", strings.Join(fields, " ")), "tree"
 	}
 	// ★ 缺口 `GAP-20261129-05`（2026-11-29 · 本枚）：**`gate check <名>` 的实体在参数里** ——
 	//   `resolve` 对 3 段 `["gate","check","check-agent-unit-tests"]` 找不到 3 段命令，
@@ -1028,15 +1038,15 @@ func gapJudgeArgv(cmdStr string) ([]string, string) {
 	//   `family_gate_check.go` 的 `gateRosterInterpOf`（`os.Stat` 取 mode）**同一套**，✗ 不另造名录。
 	if len(cmd.path) == 2 && cmd.path[0] == "gate" && cmd.path[1] == "check" && len(rest) > 0 {
 		if name := rest[0]; !strings.HasPrefix(name, "-") && !gapGateScriptOnDisk(name) {
-			return nil, fmt.Sprintf("命令树里没有 `gate check %s` 这个检查（scripts/ 子树里现读无此件）", name)
+			return nil, fmt.Sprintf("命令树里没有 `gate check %s` 这个检查（scripts/ 子树里现读无此件）", name), "tree"
 		}
 	}
 	// 自递归闸（设计稿没说、但会栈溢出）：判据不许是写这一族自己的那两条。
 	if name := strings.Join(cmd.path, " "); name == "gap add" || name == "gap verify" {
-		return nil, fmt.Sprintf("判据 %q 是**本族自己的写命令** ⇒ 拒收（自递归：判据要跑得起来才有意义）", name)
+		return nil, fmt.Sprintf("判据 %q 是**本族自己的写命令** ⇒ 拒收（自递归：判据要跑得起来才有意义）", name), "write"
 	}
 	if why := gapWriteFaceWhy(cmdStr); why != "" {
-		return nil, why
+		return nil, why, "write"
 	}
 	// 档（本枚 · `GAP-20260927-245`）：余下 token 的旗标（`--xxx`）须在**旗标注册表**里 —— 与
 	// 「解析得到吗」「写面」「自递归」并列的**第四档**：命令名对、不在写面、也非自递归，但判据里混着
@@ -1045,9 +1055,16 @@ func gapJudgeArgv(cmdStr string) ([]string, string) {
 	// ★ 真源 = 命令面**唯一那张**旗标注册表（`main.go` 的 `parseInvocation`：`valueFlagName` 一族 ∪
 	//   各专用 case）—— 与门73 `check-flag-registry-parity` 判据面③「解析面」**逐字同表**（✗ 不自造第二套）。
 	if bad := gapJudgeUnknownFlag(fields); bad != "" {
-		return nil, fmt.Sprintf("判据里的旗标 %q 不在旗标注册表里（`main.go` 的 `valueFlagName` ∪ 各专用 case 之全集）⇒ 拒收（假旗标不许混进判据）", bad)
+		return nil, fmt.Sprintf("判据里的旗标 %q 不在旗标注册表里（`main.go` 的 `valueFlagName` ∪ 各专用 case 之全集）⇒ 拒收（假旗标不许混进判据）", bad), "write"
 	}
-	return fields, ""
+	return fields, "", ""
+}
+
+// gapJudgeArgv —— 旧签名（`fields, why`）的薄壳：判据与 gapJudgeArgvKind **逐条同源**，
+// 只是不交类别 ⇒ 存量 7 个调用点一字不动。
+func gapJudgeArgv(cmdStr string) ([]string, string) {
+	f, why, _ := gapJudgeArgvKind(cmdStr)
+	return f, why
 }
 
 // gapJudgeUnknownFlag —— 判据里**第一枚不在旗标注册表里**的长形旗标（没有 ⇒ 空串）。
@@ -3915,18 +3932,26 @@ func gapAddUsageConfirm(inv *invocation, stderr io.Writer, in gapAddInput, sympt
 		fmt.Fprintf(stderr, "  换一条**有鉴别力**的判据：`zerg code find <真符号>`（修没修真会翻 rc）/ `<命令> --json <新字段>`（修前「未知字段」rc=2、修后 rc=0）⇒ 拒收 2（缺口 `GAP-20261021-07`）\n")
 		return gapRecord{}, exitUsage
 	}
-	if _, why := gapJudgeArgv(verifyCmd); in.VerifyAbsent {
+	_, jWhy, jKind := gapJudgeArgvKind(verifyCmd)
+	if in.VerifyAbsent {
 		// ★ 缺口 `GAP-20260925-03`（本枚）：反向判据 —— 现读**必须**解析不到才算合法入账。
-		if why == "" {
+		if jWhy == "" {
 			inv.setErr("usage", "verify_absent_but_present", verifyCmd)
 			fmt.Fprintf(stderr, "%s: `--verify-absent` 说「这条命令应当不存在」，但现读它**已在命令树里**：%s\n", progName, verifyCmd)
 			fmt.Fprintf(stderr, "  两种可能：① 该缺口已修 ⇒ 换普通判据（指向修好后的证据面，如 `zerg code find <真符号>`）；② path 写错了 ⇒ 逐字改\n")
 			return gapRecord{}, exitUsage
 		}
-	} else if why != "" {
-		inv.setErr("usage", "verify_cmd_unresolved", why)
-		fmt.Fprintf(stderr, "%s: `--verify-cmd` 解析不到命令树：%s\n", progName, why)
-		fmt.Fprintf(stderr, "  v1.3 §七 规矩 2：判据必须能在命令树里解析到（解析面 = 命令树，门⑪ `T1` 保证它与矩阵 `command` 列同尺）\n")
+	} else if jWhy != "" {
+		inv.setErr("usage", "verify_cmd_unresolved", jWhy)
+		// ★ 2026-12-08（治本）：判词必须点名**真因**。旧版把写面/危险档/假旗标的判词也印在
+		// 「解析不到命令树」这个标签下（实测 `zerg repo commit --json log_dir` 的真因是
+		// 「写面（commit）无 --dry-run」，回执却指命令树）⇒ 执行者被自己的工具指去挖错方向。
+		if jKind == "write" {
+			fmt.Fprintf(stderr, "%s: `--verify-cmd` **解析得到**，但这条命令落在写面/危险档上（**不是**解析不到命令树）：%s\n", progName, jWhy)
+			fmt.Fprintf(stderr, "  出路：① 换一条只读判据（`zerg code find <真符号>` / `<命令> --json <新字段>`）；② 该命令若有 `--dry-run` 就加上；③ 它本来就没有 `--dry-run` ⇒ 它当不了判据，别在它身上打磨\n")
+			return gapRecord{}, exitUsage
+		}
+		fmt.Fprintf(stderr, "%s: `--verify-cmd` 解析不到命令树：%s\n", progName, jWhy)
 		// ★ 2026-11-25（实测：J 路三次尝试全被拒、最后 17 分钟空转）：能力 `--verify-absent` 早就有，
 		//   可这条回执**一个字都没提**它 ⇒ 执行者只能猜。回执必须把出路给到「照抄」级。
 		fmt.Fprintf(stderr, "  若这条缺口正是「`%s` **还不存在**」⇒ 加 `--verify-absent` 重发（判据方向反过来：现读必须解析不到才算合法入账）：\n", verifyCmd)
@@ -10030,8 +10055,13 @@ func cmdGapJudgeSet(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "  换一条**有鉴别力**的判据：`zerg code find <真符号>`（修没修真会翻 rc）/ `<命令> --json <新字段>`（修前「未知字段」rc=2、修后 rc=0）⇒ 拒收 2（同 `gap add` 的现拿现读闸）\n")
 		return exitUsage
 	}
-	if _, why := gapJudgeArgv(verifyWant); why != "" {
+	if _, why, kind := gapJudgeArgvKind(verifyWant); why != "" {
 		inv.setErr("usage", "verify_cmd_unresolved", why)
+		if kind == "write" {
+			fmt.Fprintf(stderr, "%s: `--verify-cmd` **解析得到**，但落在写面/危险档上（**不是**解析不到命令树）：%s\n", progName, why)
+			fmt.Fprintf(stderr, "  出路：换只读判据、或给该命令加 `--dry-run`；它本来没有 `--dry-run` ⇒ 它当不了判据\n")
+			return exitUsage
+		}
 		fmt.Fprintf(stderr, "%s: `--verify-cmd` 解析不到命令树：%s\n", progName, why)
 		fmt.Fprintf(stderr, "  v1.3 §七 规矩 2：判据必须能在命令树里解析到（解析面 = 命令树，门⑪ `T1` 保证它与矩阵 `command` 列同尺）\n")
 		return exitUsage
