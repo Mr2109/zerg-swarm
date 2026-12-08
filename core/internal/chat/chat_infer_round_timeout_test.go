@@ -97,7 +97,9 @@ func TestRoundBudgetOrdering(t *testing.T) {
 		if g > 0 && rt < g {
 			t.Errorf("%s：单轮限时 %s < 首 token 闸 %s ⇒ 闸还没到就被掐（自相矛盾）", m, rt, g)
 		}
-		if wc < rt {
+		// 2026-12-08 Mr2109 定「放开预算」⇒ WallClockFor 返回 0（0 = 不设墙钟 = ∞），
+		// 此时「墙钟 ≥ 单轮」由 ∞ 平凡满足；仍钉住「非 0 时必须 ≥ 单轮」。
+		if wc > 0 && wc < rt {
 			t.Errorf("%s：墙钟 %s < 单轮 %s", m, wc, rt)
 		}
 	}

@@ -279,11 +279,17 @@ func TestRepoCommitPrunesStaleLogDirs(t *testing.T) {
 	root := fakeGateRepo(t, "0")
 	// 在 fakeGateRepo 之后钉：上一步也会给 `ZERG_TMP_ROOT` 一个临时根，这里覆盖成本用例指定的那一个。
 	t.Setenv("ZERG_TMP_ROOT", tmp)
+	// ★ 2026-12-08（P0/T3）：日志落点已从系统临时区迁到 `<state>/gates/` ⇒ 状态目录与预置目录都要跟着搬。
+	t.Setenv("ZERG_STATE_DIR", tmp)
 	if err := os.WriteFile(filepath.Join(root, "p.txt"), []byte("p\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	gateDir := filepath.Join(tmp, "gates")
+	if err := os.MkdirAll(gateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	mk := func(name string, age time.Duration) string {
-		p := filepath.Join(tmp, name)
+		p := filepath.Join(gateDir, name)
 		if err := os.MkdirAll(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -293,7 +299,8 @@ func TestRepoCommitPrunesStaleLogDirs(t *testing.T) {
 		}
 		return p
 	}
-	stale := mk("zerg-repo-commit-20200101-000000.000000000-OLD", 48*time.Hour)
+	// ★ 保留 TTL 已从 24h 改为 30 天（2026-12-08 拍板）⇒ 过窗样本取 31 天前
+	stale := mk("zerg-repo-commit-20200101-000000.000000000-OLD", 31*24*time.Hour)
 	inWindow := mk("zerg-repo-commit-20990101-000000.000000000-FRESH", 0)
 	notOurs := mk("zerg-gate-bench-not-ours", 48*time.Hour)
 

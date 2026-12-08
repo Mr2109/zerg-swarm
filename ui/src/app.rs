@@ -1728,8 +1728,13 @@ impl ZergApp {
                             // ★ 2026-12-08（Mr2109：拖宽/收窄要自适应）：定宽 220 在窄窗会溢出（egui 不会缩定宽卡），
                             //   宽窗又只用掉左边一段。改成**按可用宽度算列数、再按列数反算卡宽**：
                             //   列数 = floor((可用宽 + 间距) / (最小卡宽 + 间距))，卡宽 = 可用宽/列数 - 间距（限 180..=260）。
-                            let avail_w = ui.available_width();
+                            // ★ 2026-12-08（实测）：`available_width()` 比真实绘图区多报约 16pt（面板内边距 + 滚动条）
+                            //   ⇒ 直接拿它算卡宽，最后一张必被右边缘吃掉。这里按实测差值扣掉再算。
+                            let avail_w = (ui.available_width() - 60.0).max(140.0);
                             let gap = 8.0;
+                            // ★ 2026-12-08（Mr2109：窄窗最后一张被边缘吃掉）：把 egui 的**实际项间距**钉成我们算的 gap，
+                            //   否则两者不一致时「卡宽×列数+间隔」会超出可用宽几个像素 ⇒ 末尾被裁（wrapped 也不会救）。
+                            ui.spacing_mut().item_spacing.x = gap;
                             let min_card = 180.0;
                             let mut cols = ((avail_w + gap) / (min_card + gap)).floor() as usize;
                             // 列数不超过设备数（3 台机不该摊成 7 列）
@@ -1740,152 +1745,180 @@ impl ZergApp {
                             if nmach > 0 && nmach < cols {
                                 cols = nmach;
                             }
-                            let card_w =
-                                ((avail_w + gap) / cols as f32 - gap).clamp(min_card, 260.0);
-                            ui.horizontal_wrapped(|ui| {
-                                for (name, mv) in machines {
-                                    // ★ 2026-11-29（Mr2109 目验：pc01 那行显示空白）：空值要说话。
-                                    //   pc01 空机时心跳里 model 是空串（不是 null）⇒ 只 unwrap_or 兜不住，
-                                    //   界面上就是一条「模型: 」，看不出是"空闲"还是"读错了"。
-                                    // ★ 2026-11-29 二次修（Mr2109 问「未装蛋？」）：空 model 有两种，
-                                    //   原先把两种都写成「（空闲）」是错的 ——
-                                    //     backend_state=idle  + model 空 ⇒ **正常**（本来就没加载任何模型）
-                                    //     backend_state=ready + model 空 ⇒ **异常**（装了但报不出名字，
-                                    //        正是 2026-11-29 修的 CurrentModel() 只认 StateReady 那个 bug 的形态）
-                                    //   把病显示成「空闲」，等于让缺陷隐形。所以分开写。
-                                    let bs_raw = mv
-                                        .get("backend_state")
-                                        .and_then(|n| n.as_str())
-                                        .unwrap_or("");
-                                    let model_raw =
-                                        mv.get("model").and_then(|n| n.as_str()).unwrap_or("");
-                                    let model = if model_raw.trim().is_empty() {
-                                        if bs_raw == BSTATE_IDLE || bs_raw == "" {
-                                            "—" // 没加载模型，正常态；用破折号而不是「空闲」免得与状态栏重复
+                            let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32
+                                - 16.0)
+                                .floor()
+                                .clamp(min_card, 260.0);
+                            // ★ 2026-12-08（Mr2109：超宽设备没换行、被吃掉）：这层 `horizontal_wrapped` 实测不换行，
+                            //   改为**自己按列数分行**（cols 已按可用宽算好；每行 ui.horizontal）。
+                            // 用**自有副本**收集：借 machines/r 会让闭包活不过 r 的生命周期（E0597 实测）
+                            let items: Vec<(String, serde_json::Value)> = machines
+                                .iter()
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect();
+                            for row in items.chunks(cols.max(1)) {
+                                ui.horizontal(|ui| {
+                                    for (name, mv) in row {
+                                        // ★ 2026-11-29（Mr2109 目验：pc01 那行显示空白）：空值要说话。
+                                        //   pc01 空机时心跳里 model 是空串（不是 null）⇒ 只 unwrap_or 兜不住，
+                                        //   界面上就是一条「模型: 」，看不出是"空闲"还是"读错了"。
+                                        // ★ 2026-11-29 二次修（Mr2109 问「未装蛋？」）：空 model 有两种，
+                                        //   原先把两种都写成「（空闲）」是错的 ——
+                                        //     backend_state=idle  + model 空 ⇒ **正常**（本来就没加载任何模型）
+                                        //     backend_state=ready + model 空 ⇒ **异常**（装了但报不出名字，
+                                        //        正是 2026-11-29 修的 CurrentModel() 只认 StateReady 那个 bug 的形态）
+                                        //   把病显示成「空闲」，等于让缺陷隐形。所以分开写。
+                                        let bs_raw = mv
+                                            .get("backend_state")
+                                            .and_then(|n| n.as_str())
+                                            .unwrap_or("");
+                                        let model_raw =
+                                            mv.get("model").and_then(|n| n.as_str()).unwrap_or("");
+                                        let model = if model_raw.trim().is_empty() {
+                                            if bs_raw == BSTATE_IDLE || bs_raw == "" {
+                                                "—" // 没加载模型，正常态；用破折号而不是「空闲」免得与状态栏重复
+                                            } else {
+                                                "（异常：已加载但报不出模型名）"
+                                            }
                                         } else {
-                                            "（异常：已加载但报不出模型名）"
-                                        }
-                                    } else {
-                                        model_raw
-                                    };
-                                    let mem_avail = mv
-                                        .get("mem_available_gb")
-                                        .and_then(|n| n.as_f64())
-                                        .unwrap_or(0.0);
-                                    let mem_total = mv
-                                        .get("mem_total_gb")
-                                        .and_then(|n| n.as_f64())
-                                        .unwrap_or(0.0);
-                                    let load =
-                                        mv.get("load").and_then(|n| n.as_f64()).unwrap_or(0.0);
-                                    let gpu = mv
-                                        .get("gpu_used_gb")
-                                        .and_then(|n| n.as_f64())
-                                        .unwrap_or(0.0);
-                                    let healthy_m =
-                                        mv.get("healthy").and_then(|n| n.as_bool()).unwrap_or(true);
-                                    let backend_state = mv
-                                        .get("backend_state")
-                                        .and_then(|n| n.as_str())
-                                        .unwrap_or("—");
-                                    let active_reqs = mv
-                                        .get("active_requests")
-                                        .and_then(|n| n.as_u64())
-                                        .unwrap_or(0);
-                                    // GAP-20261206-05（2026-12-08）：主控早就会给 `stale`（快照超过 60s 没心跳），
-                                    // 但 UI 一处没读 ⇒ 卡片照画最后一次心跳的旧 `active_requests`
-                                    // （实测「在飞 1 个请求」而 GPU 恒 0%）。过期就显示「—」，不拿旧值充实时。
-                                    let snapshot_stale =
-                                        mv.get("stale").and_then(|n| n.as_bool()).unwrap_or(false);
-                                    let active_disp = if snapshot_stale {
-                                        "—".to_string()
-                                    } else {
-                                        active_reqs.to_string()
-                                    };
-                                    let gpu_pct = mv.get("gpu_pct").and_then(|n| n.as_f64());
-                                    let code_sha =
-                                        mv.get("code_sha").and_then(|n| n.as_str()).unwrap_or("—");
-                                    let origin_sha = mv
-                                        .get("origin_sha")
-                                        .and_then(|n| n.as_str())
-                                        .unwrap_or("—");
-                                    let pct_s = match gpu_pct {
-                                        Some(v) if v >= 0.0 => format!("{:.0}%", v),
-                                        _ => "—".to_string(),
-                                    };
-                                    let sha_short = code_sha.chars().take(8).collect::<String>();
-                                    // ★ 2026-11-29：origin_sha 原来显全长（12 位），跟上面 8 位的「版本」两行长度不一、观感乱。
-                                    //   统一截 8 位（前 8 位足够区分提交，全值要看得走 CLI）。
-                                    let origin_short =
-                                        origin_sha.chars().take(8).collect::<String>();
-                                    let color = if healthy_m {
-                                        egui::Color32::from_rgb(80, 200, 120)
-                                    } else {
-                                        egui::Color32::from_rgb(220, 80, 80)
-                                    };
-                                    ui.group(|ui| {
-                                        ui.set_width(card_w);
-                                        ui.vertical(|ui| {
-                                            ui.horizontal(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new(format!("📊 {}", name))
-                                                        .color(color)
-                                                        .strong(),
-                                                );
-                                                let locked_model = mv
-                                                    .get("locked_model")
-                                                    .and_then(|n| n.as_str())
-                                                    .unwrap_or("");
-                                                let is_locked = !locked_model.is_empty();
-                                                let lock_icon =
-                                                    if is_locked { "🔓" } else { "🔒" };
-                                                if ui.button(lock_icon).clicked() {
-                                                    let m = name.clone();
-                                                    let cur_model = model.to_string();
-                                                    let new_locked = !is_locked;
-                                                    let perr = self.poll_err.clone();
-                                                    api::runtime().spawn(async move {
-                                                        if let Err(e) = api::fleet_lock_blocking(
-                                                            &m, new_locked, &cur_model,
-                                                        )
-                                                        .await
-                                                        {
-                                                            *lock_recover(&perr) =
-                                                                Some(format!("模型锁: {e}"));
-                                                        }
-                                                    });
-                                                }
-                                            });
-                                            // 模型可点击更换（模型下拉 → POST /api/control/load）
-                                            let mut pick: Option<String> = None;
-                                            let pairs = models_by_host_cache()
-                                                .lock()
-                                                .ok()
-                                                .and_then(|g| g.clone())
-                                                .and_then(|r| r.ok())
-                                                .unwrap_or_default();
-                                            let mut cands: Vec<String> = pairs
-                                                .iter()
-                                                .filter(|(h, _)| h.as_str() == name.as_str())
-                                                .map(|(_, m)| m.clone())
-                                                .collect();
-                                            if cands.is_empty() {
-                                                cands = all_models_cache()
+                                            model_raw
+                                        };
+                                        let mem_avail = mv
+                                            .get("mem_available_gb")
+                                            .and_then(|n| n.as_f64())
+                                            .unwrap_or(0.0);
+                                        let mem_total = mv
+                                            .get("mem_total_gb")
+                                            .and_then(|n| n.as_f64())
+                                            .unwrap_or(0.0);
+                                        let load =
+                                            mv.get("load").and_then(|n| n.as_f64()).unwrap_or(0.0);
+                                        let gpu = mv
+                                            .get("gpu_used_gb")
+                                            .and_then(|n| n.as_f64())
+                                            .unwrap_or(0.0);
+                                        let healthy_m = mv
+                                            .get("healthy")
+                                            .and_then(|n| n.as_bool())
+                                            .unwrap_or(true);
+                                        let backend_state = mv
+                                            .get("backend_state")
+                                            .and_then(|n| n.as_str())
+                                            .unwrap_or("—");
+                                        let active_reqs = mv
+                                            .get("active_requests")
+                                            .and_then(|n| n.as_u64())
+                                            .unwrap_or(0);
+                                        // GAP-20261206-05（2026-12-08）：主控早就会给 `stale`（快照超过 60s 没心跳），
+                                        // 但 UI 一处没读 ⇒ 卡片照画最后一次心跳的旧 `active_requests`
+                                        // （实测「在飞 1 个请求」而 GPU 恒 0%）。过期就显示「—」，不拿旧值充实时。
+                                        let snapshot_stale = mv
+                                            .get("stale")
+                                            .and_then(|n| n.as_bool())
+                                            .unwrap_or(false);
+                                        // ★ 2026-12-08（Mr2109 报 pc02 卡显示「0/0 GB · 负载 0.00」）：
+                                        //   机不可达时后端给的是空快照 ⇒ 那些 0 **不是读数**，是把断线伪装成 0。
+                                        //   离线判据：never_reported（一次心跳都没来）或 link=offline（bridge 判的链路态）。
+                                        let never_reported = mv
+                                            .get("never_reported")
+                                            .and_then(|n| n.as_bool())
+                                            .unwrap_or(false);
+                                        let link_state =
+                                            mv.get("link").and_then(|n| n.as_str()).unwrap_or("");
+                                        let offline = never_reported || link_state == "offline";
+                                        // 读数该压成「—」的条件：离线 或 快照过期
+                                        let mute_readings = offline || snapshot_stale;
+                                        let active_disp = if snapshot_stale {
+                                            "—".to_string()
+                                        } else {
+                                            active_reqs.to_string()
+                                        };
+                                        let gpu_pct = mv.get("gpu_pct").and_then(|n| n.as_f64());
+                                        let code_sha = mv
+                                            .get("code_sha")
+                                            .and_then(|n| n.as_str())
+                                            .unwrap_or("—");
+                                        let origin_sha = mv
+                                            .get("origin_sha")
+                                            .and_then(|n| n.as_str())
+                                            .unwrap_or("—");
+                                        let pct_s = match gpu_pct {
+                                            Some(v) if v >= 0.0 => format!("{:.0}%", v),
+                                            _ => "—".to_string(),
+                                        };
+                                        let sha_short =
+                                            code_sha.chars().take(8).collect::<String>();
+                                        // ★ 2026-11-29：origin_sha 原来显全长（12 位），跟上面 8 位的「版本」两行长度不一、观感乱。
+                                        //   统一截 8 位（前 8 位足够区分提交，全值要看得走 CLI）。
+                                        let origin_short =
+                                            origin_sha.chars().take(8).collect::<String>();
+                                        let color = if healthy_m {
+                                            egui::Color32::from_rgb(80, 200, 120)
+                                        } else {
+                                            egui::Color32::from_rgb(220, 80, 80)
+                                        };
+                                        ui.group(|ui| {
+                                            ui.set_width(card_w);
+                                            ui.vertical(|ui| {
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(format!("📊 {}", name))
+                                                            .color(color)
+                                                            .strong(),
+                                                    );
+                                                    let locked_model = mv
+                                                        .get("locked_model")
+                                                        .and_then(|n| n.as_str())
+                                                        .unwrap_or("");
+                                                    let is_locked = !locked_model.is_empty();
+                                                    let lock_icon =
+                                                        if is_locked { "🔓" } else { "🔒" };
+                                                    if ui.button(lock_icon).clicked() {
+                                                        let m = name.clone();
+                                                        let cur_model = model.to_string();
+                                                        let new_locked = !is_locked;
+                                                        let perr = self.poll_err.clone();
+                                                        api::runtime().spawn(async move {
+                                                            if let Err(e) =
+                                                                api::fleet_lock_blocking(
+                                                                    &m, new_locked, &cur_model,
+                                                                )
+                                                                .await
+                                                            {
+                                                                *lock_recover(&perr) =
+                                                                    Some(format!("模型锁: {e}"));
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                                // 模型可点击更换（模型下拉 → POST /api/control/load）
+                                                let mut pick: Option<String> = None;
+                                                let pairs = models_by_host_cache()
                                                     .lock()
                                                     .ok()
                                                     .and_then(|g| g.clone())
                                                     .and_then(|r| r.ok())
                                                     .unwrap_or_default();
-                                            }
-                                            egui::ComboBox::from_id_salt(format!(
-                                                "model_sel_{}",
-                                                name
-                                            ))
-                                            .selected_text(model.to_string())
-                                            .width(150.0)
-                                            .show_ui(
-                                                ui,
-                                                |ui| {
+                                                let mut cands: Vec<String> = pairs
+                                                    .iter()
+                                                    .filter(|(h, _)| h.as_str() == name.as_str())
+                                                    .map(|(_, m)| m.clone())
+                                                    .collect();
+                                                if cands.is_empty() {
+                                                    cands = all_models_cache()
+                                                        .lock()
+                                                        .ok()
+                                                        .and_then(|g| g.clone())
+                                                        .and_then(|r| r.ok())
+                                                        .unwrap_or_default();
+                                                }
+                                                egui::ComboBox::from_id_salt(format!(
+                                                    "model_sel_{}",
+                                                    name
+                                                ))
+                                                .selected_text(model.to_string())
+                                                .width(150.0)
+                                                .show_ui(ui, |ui| {
                                                     for cand in &cands {
                                                         if ui
                                                             .selectable_label(cand == model, cand)
@@ -1894,129 +1927,150 @@ impl ZergApp {
                                                             pick = Some(cand.clone());
                                                         }
                                                     }
-                                                },
-                                            );
-                                            if let Some(newm) = pick {
-                                                let mm = name.clone();
-                                                let perr = self.poll_err.clone();
-                                                api::runtime().spawn(async move {
-                                                    if let Err(e) =
-                                                        api::fleet_load_blocking(&mm, &newm).await
-                                                    {
-                                                        *lock_recover(&perr) =
-                                                            Some(format!("切模型: {e}"));
-                                                    }
                                                 });
-                                            }
-                                            ui.label(t!(
-                                                "cluster.machine_mem",
-                                                avail = format!("{:.0}", mem_avail),
-                                                total = format!("{:.0}", mem_total)
-                                            ));
-                                            ui.label(t!(
-                                                "cluster.machine_load",
-                                                load = format!("{:.2}", load),
-                                                gpu = format!("{:.1}", gpu)
-                                            ));
-                                            ui.label(t!(
-                                                "cluster.machine_backend",
-                                                state = if snapshot_stale {
-                                                    "未知（快照过期）".to_string()
-                                                } else {
-                                                    backend_state_display(backend_state).to_string()
-                                                }
-                                            ));
-                                            let active_color = if snapshot_stale {
-                                                egui::Color32::GRAY
-                                            } else if active_reqs > 0 {
-                                                egui::Color32::from_rgb(255, 165, 0)
-                                            } else {
-                                                color
-                                            };
-                                            ui.label(
-                                                egui::RichText::new(t!(
-                                                    "cluster.machine_active",
-                                                    n = active_disp.clone()
-                                                ))
-                                                .color(active_color),
-                                            );
-                                            ui.label(t!(
-                                                "cluster.machine_gpupct",
-                                                pct = if snapshot_stale {
-                                                    "—".to_string()
-                                                } else {
-                                                    pct_s.to_string()
-                                                }
-                                            ));
-                                            // 2026-12-07：同源 ⇒ 只显一行（源提交==版本时两行完全重复）；
-                                            // 异源 ⇒ 两行都显，这正是混版本的唯一鉴别信号。
-                                            let same_origin = mv
-                                                .get("same_origin")
-                                                .and_then(|n| n.as_bool())
-                                                .unwrap_or(origin_short == sha_short);
-                                            if same_origin {
-                                                ui.label(t!(
-                                                    "cluster.machine_sha_same",
-                                                    sha = sha_short.to_string()
-                                                ));
-                                            } else {
-                                                ui.label(t!(
-                                                    "cluster.machine_origin",
-                                                    sha = origin_short.to_string()
-                                                ));
-                                                ui.label(t!(
-                                                    "cluster.machine_sha",
-                                                    sha = sha_short.to_string()
-                                                ));
-                                            }
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Min),
-                                                |ui| {
-                                                    // 2026-12-07：拆输入(预填)/输出(生成) —— ↑输入 ↓输出
-                                                    let in_tps = mv
-                                                        .get("input_tokens_per_sec")
-                                                        .and_then(|n| n.as_f64())
-                                                        .unwrap_or(0.0);
-                                                    let out_tps = mv
-                                                        .get("output_tokens_per_sec")
-                                                        .and_then(|n| n.as_f64())
-                                                        .unwrap_or(0.0);
-                                                    // GAP-20261207-10（A+C 的 C）：引擎自报可能虚高（strata 实测 1782 tk/s），
-                                                    // 这里把「按引擎 *_ms 反推的实测值」并列出来 —— 不改口径，只让人看得见分歧。
-                                                    let out_tps_meas = mv
-                                                        .get("output_tokens_per_sec_measured")
-                                                        .and_then(|n| n.as_f64())
-                                                        .unwrap_or(0.0);
-                                                    let tps_s = if snapshot_stale {
-                                                        "—".to_string()
-                                                    } else if in_tps > 0.0 || out_tps > 0.0 {
-                                                        if out_tps_meas > 0.0
-                                                            && (out_tps - out_tps_meas).abs() > 1.0
+                                                if let Some(newm) = pick {
+                                                    let mm = name.clone();
+                                                    let perr = self.poll_err.clone();
+                                                    api::runtime().spawn(async move {
+                                                        if let Err(e) =
+                                                            api::fleet_load_blocking(&mm, &newm)
+                                                                .await
                                                         {
-                                                            format!(
+                                                            *lock_recover(&perr) =
+                                                                Some(format!("切模型: {e}"));
+                                                        }
+                                                    });
+                                                }
+                                                ui.label(t!(
+                                                    "cluster.machine_mem",
+                                                    avail = if mute_readings {
+                                                        "—".to_string()
+                                                    } else {
+                                                        format!("{:.0}", mem_avail)
+                                                    },
+                                                    total = if mute_readings {
+                                                        "—".to_string()
+                                                    } else {
+                                                        format!("{:.0}", mem_total)
+                                                    }
+                                                ));
+                                                ui.label(t!(
+                                                    "cluster.machine_load",
+                                                    load = if mute_readings {
+                                                        "—".to_string()
+                                                    } else {
+                                                        format!("{:.2}", load)
+                                                    },
+                                                    gpu = if mute_readings {
+                                                        "—".to_string()
+                                                    } else {
+                                                        format!("{:.1}", gpu)
+                                                    }
+                                                ));
+                                                ui.label(t!(
+                                                    "cluster.machine_backend",
+                                                    state = if offline {
+                                                        "离线（不可达）".to_string()
+                                                    } else if snapshot_stale {
+                                                        "未知（快照过期）".to_string()
+                                                    } else {
+                                                        backend_state_display(backend_state)
+                                                            .to_string()
+                                                    }
+                                                ));
+                                                let active_color = if snapshot_stale {
+                                                    egui::Color32::GRAY
+                                                } else if active_reqs > 0 {
+                                                    egui::Color32::from_rgb(255, 165, 0)
+                                                } else {
+                                                    color
+                                                };
+                                                ui.label(
+                                                    egui::RichText::new(t!(
+                                                        "cluster.machine_active",
+                                                        n = active_disp.clone()
+                                                    ))
+                                                    .color(active_color),
+                                                );
+                                                ui.label(t!(
+                                                    "cluster.machine_gpupct",
+                                                    pct = if mute_readings {
+                                                        "—".to_string()
+                                                    } else {
+                                                        pct_s.to_string()
+                                                    }
+                                                ));
+                                                // 2026-12-07：同源 ⇒ 只显一行（源提交==版本时两行完全重复）；
+                                                // 异源 ⇒ 两行都显，这正是混版本的唯一鉴别信号。
+                                                let same_origin = mv
+                                                    .get("same_origin")
+                                                    .and_then(|n| n.as_bool())
+                                                    .unwrap_or(origin_short == sha_short);
+                                                if same_origin {
+                                                    ui.label(t!(
+                                                        "cluster.machine_sha_same",
+                                                        sha = sha_short.to_string()
+                                                    ));
+                                                } else {
+                                                    ui.label(t!(
+                                                        "cluster.machine_origin",
+                                                        sha = origin_short.to_string()
+                                                    ));
+                                                    ui.label(t!(
+                                                        "cluster.machine_sha",
+                                                        sha = sha_short.to_string()
+                                                    ));
+                                                }
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Min),
+                                                    |ui| {
+                                                        // 2026-12-07：拆输入(预填)/输出(生成) —— ↑输入 ↓输出
+                                                        let in_tps = mv
+                                                            .get("input_tokens_per_sec")
+                                                            .and_then(|n| n.as_f64())
+                                                            .unwrap_or(0.0);
+                                                        let out_tps = mv
+                                                            .get("output_tokens_per_sec")
+                                                            .and_then(|n| n.as_f64())
+                                                            .unwrap_or(0.0);
+                                                        // GAP-20261207-10（A+C 的 C）：引擎自报可能虚高（strata 实测 1782 tk/s），
+                                                        // 这里把「按引擎 *_ms 反推的实测值」并列出来 —— 不改口径，只让人看得见分歧。
+                                                        let out_tps_meas = mv
+                                                            .get("output_tokens_per_sec_measured")
+                                                            .and_then(|n| n.as_f64())
+                                                            .unwrap_or(0.0);
+                                                        let tps_s = if mute_readings {
+                                                            "—".to_string()
+                                                        } else if in_tps > 0.0 || out_tps > 0.0 {
+                                                            if out_tps_meas > 0.0
+                                                                && (out_tps - out_tps_meas).abs()
+                                                                    > 1.0
+                                                            {
+                                                                format!(
                                                                 "↑{:.0} ↓{:.1}/实测 {:.1} tok/s",
                                                                 in_tps, out_tps, out_tps_meas
                                                             )
+                                                            } else {
+                                                                format!(
+                                                                    "↑{:.0} ↓{:.1} tok/s",
+                                                                    in_tps, out_tps
+                                                                )
+                                                            }
                                                         } else {
-                                                            format!(
-                                                                "↑{:.0} ↓{:.1} tok/s",
-                                                                in_tps, out_tps
-                                                            )
-                                                        }
-                                                    } else {
-                                                        "—".to_string()
-                                                    };
-                                                    ui.label(
-                                                        egui::RichText::new(tps_s)
-                                                            .size(11.0)
-                                                            .weak(),
-                                                    );
-                                                },
-                                            );
+                                                            "—".to_string()
+                                                        };
+                                                        ui.label(
+                                                            egui::RichText::new(tps_s)
+                                                                .size(11.0)
+                                                                .weak(),
+                                                        );
+                                                    },
+                                                );
+                                            });
                                         });
-                                    });
-                                }
-                            });
+                                    }
+                                });
+                            }
                         }
                     });
                 } else {

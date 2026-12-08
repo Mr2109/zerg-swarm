@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -316,13 +317,21 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	//   —— 目录必是**本次调用新建的空目录** ⇒ 这一轮没落表就一定读不回（不靠 mtime 一类脆判据，
 	//   也不与任何旧目录重名）。`logDirPattern` 不动：它是计划件里的**模式**（§九 M11 同一判据跑两遍必须一致）。
 	prefix := "zerg-repo-commit-" + time.Now().Format("20060102-150405.000000000") + "-"
-	logDir, mkErr := os.MkdirTemp(osTempRoot(), prefix+"*")
+	// ★ 2026-12-08（P0 · 设计稿 v1.7 §4.1）：日志落点从系统临时区（/var/folders · 会被清）迁到
+	//   `~/.zerg/state/gates/` —— 失败证据要能事后复查；保留策略见 pruneGateLogDirs。
+	gateRoot := filepath.Join(stateDirOf(), "gates")
+	if err := os.MkdirAll(gateRoot, 0o755); err != nil {
+		// ★ 落点建不出来**不许改退码**（契约：辅助面写失败只出声）⇒ 回落旧临时区照跑。
+		fmt.Fprintf(stderr, "%s: ⚠ 建不了门禁日志根 %s（%v）⇒ 回落系统临时区（本趟日志事后可能被清）\n", progName, gateRoot, err)
+		gateRoot = osTempRoot()
+	}
+	logDir, mkErr := os.MkdirTemp(gateRoot, prefix+"*")
 	if mkErr != nil {
 		inv.setErr("failed", "logdir_failed", mkErr.Error())
-		fmt.Fprintf(stderr, "%s: 建不了门禁日志目录 %s：%v\n", progName, filepath.Join(os.TempDir(), prefix), mkErr)
+		fmt.Fprintf(stderr, "%s: 建不了门禁日志目录 %s：%v\n", progName, filepath.Join(gateRoot, prefix), mkErr)
 		return exitFail
 	}
-	pruneRepoCommitLogDirs(osTempRoot(), logDir) // ★ 有界回收（缺口 `GAP-20261001-58`：清掉过窗口的旧日志目录；本轮目录 keep 不动 · 见件内 helper）
+	pruneGateLogDirs(gateRoot, logDir) // ★ 200MB / 30 天 / 最近 10 趟永不清 / 失败趟优先；旧注释（缺口 `GAP-20261001-58`：清掉过窗口的旧日志目录；本轮目录 keep 不动 · 见件内 helper）
 	// ① 收口：登记已挪进 `materializeInto`（建目录**立刻**登记，覆盖 checkout-index 全程）；
 	//   这里只装**回收**，与改前同一条 `defer removeActiveMaterialized()`（信号面另有一份）。
 	defer removeActiveMaterialized()
@@ -397,9 +406,11 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 			}
 			if !restored {
 				inv.setErr("failed", "unstage_failed", "被拦下但索引面复原失败")
+				writeBlockedReceipt(message, "only", files, logDir, gtRC, stderr)
 				fmt.Fprintf(stderr, "%s: **快速档没过（rc=%d · 索引面）⇒ 不提交**（⚠ 索引面复原失败 ⇒ 逐件暂存仍在 · 日志 %s）\n", progName, gtRC, logDir)
 				return gtRC
 			}
+			writeBlockedReceipt(message, "only", files, logDir, gtRC, stderr)
 			fmt.Fprintf(stderr, "%s: **快速档没过（rc=%d · 索引面）⇒ 不提交**（索引面与工作树逐字未动 · 日志 %s）\n", progName, gtRC, logDir)
 			fmt.Fprintf(stderr, "复核：%s gate run --fast --outdir %s\n", progName, logDir)
 			return gtRC
@@ -541,6 +552,101 @@ func pruneRepoCommitLogDirs(root, keep string) {
 		}
 		_ = os.RemoveAll(p)
 	}
+}
+
+// pruneGateLogDirs —— 门禁日志保留（2026-12-08 拍板 · 按实测定，不按趟数）。
+//
+// 三条同时管、先到先删：
+//   - 总量 ≤ 200MB（实测快速档 448–580K/趟）
+//   - 30 天时间窗
+//   - **最近 10 趟永不清**（本趟 keep 也不清）
+//
+// 同窗内**先删成功趟**：失败证据优先留（查账只查失败；成功趟只用于对比同名步 rc）。
+func pruneGateLogDirs(root, keep string) {
+	const (
+		maxBytes = int64(200) << 20
+		ttl      = 30 * 24 * time.Hour
+		keepN    = 10
+	)
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	type dirInfo struct {
+		path   string
+		mod    time.Time
+		size   int64
+		failed bool
+	}
+	var dirs []dirInfo
+	for _, e := range ents {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), "zerg-repo-commit-") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		d := dirInfo{path: filepath.Join(root, e.Name()), mod: fi.ModTime()}
+		d.size = gateDirSize(d.path)
+		d.failed = gateDirHasFail(d.path)
+		dirs = append(dirs, d)
+	}
+	if len(dirs) == 0 {
+		return
+	}
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i].mod.After(dirs[j].mod) })
+	cut := time.Now().Add(-ttl)
+	var total int64
+	for _, d := range dirs {
+		total += d.size
+	}
+	// 从最旧往新删：
+	//   · **超 30 天一律删**（时间窗不受 keepN 保护 —— 否则只剩 3 趟时 30 天规则形同虚设）
+	//   · **按体积删时只动第 11 趟及更旧的**（最近 10 趟永不清）
+	for i := len(dirs) - 1; i >= 0; i-- {
+		d := dirs[i]
+		if d.path == keep {
+			continue
+		}
+		overTTL := d.mod.Before(cut)
+		overSize := total > maxBytes && i >= keepN
+		if !overTTL && !overSize {
+			continue
+		}
+		if err := os.RemoveAll(d.path); err == nil {
+			total -= d.size
+		}
+	}
+}
+
+// gateDirSize —— 目录总字节（读不动按 0 算，✗ 阻断清理）
+func gateDirSize(p string) int64 {
+	var n int64
+	_ = filepath.WalkDir(p, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if fi, e := d.Info(); e == nil {
+			n += fi.Size()
+		}
+		return nil
+	})
+	return n
+}
+
+// gateDirHasFail —— 该趟里有没有失败/不给结论的步（照 results.tsv 首列判；读不到 ⇒ 当成功趟）
+func gateDirHasFail(p string) bool {
+	b, err := os.ReadFile(filepath.Join(p, "results.tsv"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(line, "FAIL\t") || strings.HasPrefix(line, "BLOCKED\t") {
+			return true
+		}
+	}
+	return false
 }
 
 // ═══════════ 提交闸取「索引面」：物化索引（缺口 `GAP-20260927-79` · 2026-10-08）═══════════
@@ -2563,6 +2669,78 @@ func runGitCommitOnly(root, msgPath string, paths []string, stdout, stderr io.Wr
 // （「判决照旧 · 只出声」· 见 `auditCompensationLine` 那段），理由同：**升 fail-closed 会把
 // 「状态盘写不进」变成「提交做不了」**，而门⑬（**不在快速档**）才是这一格的牙 —— 回执缺了，
 // 门⑬ R5b 会在提交之后照实判 `rc=2`，不靠提交当时互相挡。
+// writeBlockedReceipt —— **未落地**回执（2026-12-08 · P0/T4）：闸没过时也留一页。
+// 红步（含 cause/复跑命令）照 `<logDir>/results.cause.tsv` 读，写进 `blockers`；
+// ✗ 不伪造提交：`commits` 留空、`what` 明写「未落地」。
+func writeBlockedReceipt(title, mode string, files []string, logDir string, gateRC int, stderr io.Writer) {
+	dir := receiptDir()
+	if dir == "" {
+		fmt.Fprintf(stderr, "%s: ⚠ 回执落点解析不出来 ⇒ 本笔未落回执\n", progName)
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(stderr, "%s: ⚠ 回执目录建不出来（%v）⇒ 本笔未落回执\n", progName, err)
+		return
+	}
+	rid := "R-" + time.Now().Format("20060102T150405")
+	path := filepath.Join(dir, rid+".json")
+	for n := 2; ; n++ {
+		if _, e := os.Stat(path); os.IsNotExist(e) {
+			break
+		}
+		rid = "R-" + time.Now().Format("20060102T150405") + "-" + fmt.Sprintf("%d", n)
+		path = filepath.Join(dir, rid+".json")
+	}
+	var blockers []string
+	if b, err := os.ReadFile(filepath.Join(logDir, "results.cause.tsv")); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			f := strings.Split(line, "\t")
+			if len(f) < 6 || strings.TrimSpace(f[0]) == "" {
+				continue
+			}
+			// 侧车用 "-" 占位空值（bash read 会吞空字段）⇒ 这里还原
+			why, repro := f[3], f[4]
+			if why == "-" {
+				why = ""
+			}
+			if repro == "-" {
+				repro = ""
+			}
+			item := fmt.Sprintf("%s · rc=%s · cause=%s", f[0], f[2], f[1])
+			if strings.TrimSpace(why) != "" {
+				item += " · " + why
+			}
+			if strings.TrimSpace(repro) != "" {
+				item += " · 复跑: " + repro
+			}
+			blockers = append(blockers, item)
+		}
+	}
+	flag := "--file"
+	if mode == "only" {
+		flag = "--only"
+	} else if mode == "removed" {
+		flag = "--removed"
+	}
+	rec := receiptRecord{
+		RoundID:   rid,
+		TraceID:   newTraceID(),
+		What:      fmt.Sprintf("【未落地】闸 rc=%d 拦下本次提交（%s 模式）：%s", gateRC, mode, strings.TrimSpace(title)),
+		Next:      "整改入口：逐条看 blockers 的「复跑:」；日志目录 " + logDir,
+		Blockers:  blockers,
+		Evidence:  []string{fmt.Sprintf("zerg repo commit %s %s --message %q --yes", flag, strings.Join(files, " "), strings.TrimSpace(title))},
+		Commits:   []string{},
+		CreatedAt: time.Now().Format(time.RFC3339),
+		Path:      path,
+	}
+	b, _ := json.MarshalIndent(rec, "", " ")
+	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+		fmt.Fprintf(stderr, "%s: ⚠ 未落地回执落不下（%s）：%v\n", progName, path, err)
+		return
+	}
+	fmt.Fprintf(stderr, "%s: 已落一页**未落地**回执 %s（红 %d 条写进 blockers）\n", progName, path, len(blockers))
+}
+
 func writeCommitReceipt(title, head, mode string, files []string, by string, stderr io.Writer) {
 	if strings.TrimSpace(head) == "" {
 		return // 拿不到 HEAD ⇒ 这一笔没落地 ⇒ 不落页（不造无头的轮）

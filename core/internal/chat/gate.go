@@ -106,15 +106,11 @@ func RoundTimeoutFor(model string) time.Duration {
 // WallClockFor — 整任务墙钟（2026-11-05 改：普通 30 分钟 · 思考型 60 分钟）。
 // 只放宽：且**始终 ≥ 单轮限时**（RoundTimeoutFor），避免「闸还没到就被掐」。
 func WallClockFor(model string) time.Duration {
-	// 2026-11-05 Mr2109 定：**普通模型 30 分钟、思考型 1 小时**（原写死 600s / 思考型 1800s）。
-	// 实测依据：600s 的库内自清洁活跑到 623s 被截，只落检查点、一行没交 ⇒ 上限太短。
-	// 不变式：始终 ≥ 单轮限时（RoundTimeoutFor），避免「闸还没到就被掐」。
-	base := 1800 * time.Second
-	if thinkingFloorSec(model) > 0 {
-		base = 3600 * time.Second
-	}
-	if rt := RoundTimeoutFor(model); rt > base {
-		base = rt
-	}
-	return base
+	// ★ 2026-12-08 Mr2109 定：**放开预算 · 不要墙钟** ⇒ 一律返回 0（0 = 不限）。
+	//   前口径（2026-11-05）：普通模型 30 分钟、思考型 1 小时 —— 实测会掐掉长活（跑到第 19 轮被截）。
+	//   0 的语义在 loopcore 已就绪：`WallClock==0` ⇒ 不硬掐（run.go:571 的 `cfg.WallClock > 0` 守卫），
+	//   `remaining_s` 播 -1（客户端不显示「墙钟剩」），时间预算闸（`cfg.WallClock > 0` 才启用）随之不生效。
+	//   仍有 `MaxToolRounds` 这一层轮数上限兜底 ⇒ 不是完全无界。
+	_ = model
+	return 0
 }
