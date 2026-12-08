@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,6 +58,30 @@ func TestFleetLockRoundTrip(t *testing.T) {
 	}
 	if len(tab.Locks) != 0 {
 		t.Fatalf("解锁后应无行，得到 %d", len(tab.Locks))
+	}
+}
+
+// TestFleetLockIslandMarker 钉住判据16「孤岛上限」的可机检面：
+// 锁定后仅剩 1 台可跑 ⇒ 响应必须带 island=true（布尔读数）+ runnable_machines=1，
+// 且仍 200 不拒（是否拒由人拍，本轮只做「可见」）。
+func TestFleetLockIslandMarker(t *testing.T) {
+	h, _ := newLockTestHandlers(t) // 名册里 qwen4-35b 只有 Mr2109 一台候选
+	rec := doLock(t, h, `{"machine":"Mr2109","model":"qwen4-35b","locked":true}`)
+	if rec.Code != 200 {
+		t.Fatalf("孤岛锁定仍应 200（只标不拒），得到 %d：%s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("响应非 JSON：%v", err)
+	}
+	if v, ok := resp["island"].(bool); !ok || !v {
+		t.Fatalf("应带机检键 island=true，实得 %#v", resp["island"])
+	}
+	if n, ok := resp["runnable_machines"].(float64); !ok || n != 1 {
+		t.Fatalf("runnable_machines 应为 1，实得 %#v", resp["runnable_machines"])
+	}
+	if w, ok := resp["warn"].(string); !ok || w == "" {
+		t.Fatalf("warn 人读面不应丢，实得 %#v", resp["warn"])
 	}
 }
 

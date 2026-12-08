@@ -751,7 +751,17 @@ func eggInfoItemOf(e eggstore.Egg, refs int, decl eggDeclIndex) eggInfoItem {
 	row["references_count"] = strconv.Itoa(len(rs))
 	row["references_ok"] = strconv.FormatBool(decl.OK)
 	row["references_basis"] = decl.Basis
+	// ★ 2026-12-08（GAP-20261208-04 · 第二段）：名册行带 `machine` 而本机 stat 不到 ⇒
+	//   这枚蛋不在本机，**不是「盘上缺件」**（旧实现一律按本机路径判 ⇒ pc02 的蛋明明 ready 也报缺）。
+	//   本机既读不到、名册又没写 machine 的，才维持 missing。
+	if e.Machine != "" && !d.Exists {
+		row["exists"] = "remote"
+		row["verdict"] = "remote"
+		row["machine"] = e.Machine
+	}
 	switch {
+	case e.Machine != "" && !d.Exists:
+		// 远端行：verdict 已在上方置 remote，这里不再被后续 case 降级
 	case !d.Exists:
 		row["verdict"] = "missing"
 	case !d.OK:
@@ -1059,9 +1069,13 @@ func eggInfoRoster(inv *invocation, stdout, stderr io.Writer, st *eggstore.Store
 		if !it.Ident.OK {
 			bad++
 		}
+		pathCell := orX(it.Row["path"], "（空）")
+		if it.Row["exists"] == "remote" {
+			pathCell = pathCell + " ← 在 " + orX(it.Row["machine"], "别的机") + "（本机不判）"
+		}
 		fmt.Fprintf(stdout, "%-24s %-10s %-6s %-6s %-10s %-6d %s\n",
 			it.Row["egg"], it.Row["state"], it.Row["complete"], it.Row["refs"],
-			eggIdentityCell(it.Ident), len(it.Refs), orX(it.Row["path"], "（空）"))
+			eggIdentityCell(it.Ident), len(it.Refs), pathCell)
 	}
 	if len(extras) > 0 {
 		fmt.Fprintf(stdout, "名册外  : %d 枚被模型配置引用、名册里却没有（★ 按名册清理会误删正在用的蛋 —— 模型随即 503 / `egg_expand_failed`）\n", len(extras))

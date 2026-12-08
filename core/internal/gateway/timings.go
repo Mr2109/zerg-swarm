@@ -22,6 +22,9 @@ type rateTimings struct {
 	InGen     time.Duration
 	OutTokens int
 	OutGen    time.Duration
+	// OutGenMS —— **实测**侧：引擎报的 predicted_ms（无则 0）。只用于面板并列显示，
+	// 不参与 OutGen 的口径（口径仍以引擎自报 per_second 优先）。
+	OutGenMS time.Duration
 }
 
 // extractTimings 从响应体（非流式整包 / 流式末块）取 timings。
@@ -45,17 +48,22 @@ func extractTimings(body []byte) (rateTimings, bool) {
 		return extractTimingsSSE(body)
 	}
 	tm := obj.Timings
-	if tm.PromptN > 0 && tm.PromptMS > 0 {
+	// GAP-20261207-09：引擎可能只给 prompt_n + prompt_per_second（无 prompt_ms，strata 实测）。
+	// 旧门槛要求 PromptMS>0 ⇒ 输入 token 恒 0；耗时允许由后面的 prompt_per_second 分支回填。
+	if tm.PromptN > 0 && (tm.PromptMS > 0 || tm.PromptPerSecond > 0) {
 		t.InTokens = int(tm.PromptN)
-		t.InGen = time.Duration(tm.PromptMS * float64(time.Millisecond))
+		if tm.PromptMS > 0 {
+			t.InGen = time.Duration(tm.PromptMS * float64(time.Millisecond))
+		}
 	}
 	if t.InTokens > 0 && tm.PromptPerSecond > 0 {
-		// ★ 引擎自报的每秒值优先（投机解码下 n÷ms 可能与之不一致；以引擎口径为准）。
+		// ★ 引擎自报的每秒值优先（投机解码下 n÷ms 可能与之不一致；以引擎口径为准 —— 有用例 TestExtractTimingsPrefersPerSecond 钉住）。
 		t.InGen = time.Duration(float64(t.InTokens) / tm.PromptPerSecond * float64(time.Second))
 	}
 	if tm.PredictedN > 0 && tm.PredictedMS > 0 {
 		t.OutTokens = int(tm.PredictedN)
 		t.OutGen = time.Duration(tm.PredictedMS * float64(time.Millisecond))
+		t.OutGenMS = t.OutGen // 实测侧留档（不被 per_second 覆盖）
 	}
 	if t.OutTokens > 0 && tm.PredictedPerSec > 0 {
 		t.OutGen = time.Duration(float64(t.OutTokens) / tm.PredictedPerSec * float64(time.Second))
@@ -98,9 +106,12 @@ func extractTimingsSSE(body []byte) (rateTimings, bool) {
 		}
 		var t rateTimings
 		tm := obj.Timings
-		if tm.PromptN > 0 && tm.PromptMS > 0 {
+		// GAP-20261207-09（SSE 末块同病）：同非流式路径的门槛放宽。
+		if tm.PromptN > 0 && (tm.PromptMS > 0 || tm.PromptPerSecond > 0) {
 			t.InTokens = int(tm.PromptN)
-			t.InGen = time.Duration(tm.PromptMS * float64(time.Millisecond))
+			if tm.PromptMS > 0 {
+				t.InGen = time.Duration(tm.PromptMS * float64(time.Millisecond))
+			}
 		}
 		// ★ 引擎自报的 `prompt_per_second` 优先（投机解码下 n÷ms 与它可能不一致；以引擎口径为准）。
 		if t.InTokens > 0 && tm.PromptPerSecond > 0 {
@@ -128,6 +139,9 @@ func (g *Gateway) recordRate(host string, body []byte, elapsed time.Duration) {
 	if t, ok := extractTimings(body); ok {
 		rateDebug(host, "timings", len(body), t.InTokens, t.InGen, t.OutTokens, t.OutGen, elapsed)
 		g.rateWin.AddSplit(host, t.InTokens, t.InGen, t.OutTokens, t.OutGen)
+		if t.OutGenMS > 0 {
+			g.rateWin.AddMeasuredOut(host, t.OutTokens, t.OutGenMS)
+		}
 		return
 	}
 	if tok := extractUsageTokensFromBytes(body); tok > 0 && elapsed > 0 {

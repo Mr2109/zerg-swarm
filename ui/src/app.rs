@@ -1725,6 +1725,23 @@ impl ZergApp {
                             //   窗口窄了自动换行成多行网格。
                             //   220 的来由：卡片 8 行，最宽是 sha 两行（中文标签 + 8 位 hex ≈ 180px 内容
                             //   + 左右内边距）⇒ 200 会挤压换行、240 在窄窗浪费；220 在 ~480px 窗口正好并排 2 张。
+                            // ★ 2026-12-08（Mr2109：拖宽/收窄要自适应）：定宽 220 在窄窗会溢出（egui 不会缩定宽卡），
+                            //   宽窗又只用掉左边一段。改成**按可用宽度算列数、再按列数反算卡宽**：
+                            //   列数 = floor((可用宽 + 间距) / (最小卡宽 + 间距))，卡宽 = 可用宽/列数 - 间距（限 180..=260）。
+                            let avail_w = ui.available_width();
+                            let gap = 8.0;
+                            let min_card = 180.0;
+                            let mut cols = ((avail_w + gap) / (min_card + gap)).floor() as usize;
+                            // 列数不超过设备数（3 台机不该摊成 7 列）
+                            if cols == 0 {
+                                cols = 1;
+                            }
+                            let nmach = machines.len();
+                            if nmach > 0 && nmach < cols {
+                                cols = nmach;
+                            }
+                            let card_w =
+                                ((avail_w + gap) / cols as f32 - gap).clamp(min_card, 260.0);
                             ui.horizontal_wrapped(|ui| {
                                 for (name, mv) in machines {
                                     // ★ 2026-11-29（Mr2109 目验：pc01 那行显示空白）：空值要说话。
@@ -1807,7 +1824,7 @@ impl ZergApp {
                                         egui::Color32::from_rgb(220, 80, 80)
                                     };
                                     ui.group(|ui| {
-                                        ui.set_width(220.0);
+                                        ui.set_width(card_w);
                                         ui.vertical(|ui| {
                                             ui.horizontal(|ui| {
                                                 ui.label(
@@ -1903,7 +1920,11 @@ impl ZergApp {
                                             ));
                                             ui.label(t!(
                                                 "cluster.machine_backend",
-                                                state = backend_state_display(backend_state)
+                                                state = if snapshot_stale {
+                                                    "未知（快照过期）".to_string()
+                                                } else {
+                                                    backend_state_display(backend_state).to_string()
+                                                }
                                             ));
                                             let active_color = if snapshot_stale {
                                                 egui::Color32::GRAY
@@ -1921,7 +1942,11 @@ impl ZergApp {
                                             );
                                             ui.label(t!(
                                                 "cluster.machine_gpupct",
-                                                pct = pct_s.to_string()
+                                                pct = if snapshot_stale {
+                                                    "—".to_string()
+                                                } else {
+                                                    pct_s.to_string()
+                                                }
                                             ));
                                             // 2026-12-07：同源 ⇒ 只显一行（源提交==版本时两行完全重复）；
                                             // 异源 ⇒ 两行都显，这正是混版本的唯一鉴别信号。
@@ -1956,11 +1981,28 @@ impl ZergApp {
                                                         .get("output_tokens_per_sec")
                                                         .and_then(|n| n.as_f64())
                                                         .unwrap_or(0.0);
-                                                    let tps_s = if in_tps > 0.0 || out_tps > 0.0 {
-                                                        format!(
-                                                            "↑{:.0} ↓{:.1} tok/s",
-                                                            in_tps, out_tps
-                                                        )
+                                                    // GAP-20261207-10（A+C 的 C）：引擎自报可能虚高（strata 实测 1782 tk/s），
+                                                    // 这里把「按引擎 *_ms 反推的实测值」并列出来 —— 不改口径，只让人看得见分歧。
+                                                    let out_tps_meas = mv
+                                                        .get("output_tokens_per_sec_measured")
+                                                        .and_then(|n| n.as_f64())
+                                                        .unwrap_or(0.0);
+                                                    let tps_s = if snapshot_stale {
+                                                        "—".to_string()
+                                                    } else if in_tps > 0.0 || out_tps > 0.0 {
+                                                        if out_tps_meas > 0.0
+                                                            && (out_tps - out_tps_meas).abs() > 1.0
+                                                        {
+                                                            format!(
+                                                                "↑{:.0} ↓{:.1}/实测 {:.1} tok/s",
+                                                                in_tps, out_tps, out_tps_meas
+                                                            )
+                                                        } else {
+                                                            format!(
+                                                                "↑{:.0} ↓{:.1} tok/s",
+                                                                in_tps, out_tps
+                                                            )
+                                                        }
                                                     } else {
                                                         "—".to_string()
                                                     };

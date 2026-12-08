@@ -17,10 +17,15 @@ const rateBucketCount = 30
 type rateBucket struct {
 	Start  int64 // 桶起点（Unix 秒，对齐到 10s）
 	Tokens int   // 输出（decode）token
-	Nanos  int64 // decode 耗时累计
+	Nanos  int64 // decode 耗时累计（引擎自报 per_second 换算出来的那一侧）
 	// 输入侧（预填）：两格同时非零才算样本。
 	InTokens int
 	InNanos  int64
+	// ★ 2026-12-08（GAP-20261207-10 · A+C 的 C）：**实测侧**（用引擎报的 *_ms 反推）。
+	// 为什么要它：口径仍是「引擎自报 per_second 优先」（有用例钉住），但引擎自报可能虚高
+	// （strata 实测 1782 tk/s）⇒ 面板必须能同时看到「引擎说的」与「按 ms 算的」，否则无从判断谁在撒谎。
+	MeasTokens int
+	MeasNanos  int64
 }
 
 type hostRate struct {
@@ -82,6 +87,60 @@ func (w *RateWindow) AddSplit(host string, inTokens int, inGen time.Duration, ou
 func (w *RateWindow) Sample(host string, window time.Duration) (rate float64, ok bool) {
 	outRate, _, outOK, _ := w.SampleSplit(host, window)
 	return outRate, outOK
+}
+
+// AddMeasuredOut —— 记一条**实测侧**输出样本（tokens + 引擎报的 *_ms 耗时）。
+// 与 AddSplit 并行存在：引擎自报口径不动，这里只多记一份「按 ms 反推」的账。
+func (w *RateWindow) AddMeasuredOut(host string, tokens int, gen time.Duration) {
+	if w == nil || host == "" || tokens <= 0 || gen <= 0 {
+		return
+	}
+	now := time.Now().Unix()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	h := w.hosts[host]
+	if h == nil {
+		h = &hostRate{}
+		w.hosts[host] = h
+	}
+	idx := int((now / rateBucketSec) % rateBucketCount)
+	start := now - now%rateBucketSec
+	b := &h.buckets[idx]
+	if b.Start != start {
+		*b = rateBucket{Start: start}
+	}
+	b.MeasTokens += tokens
+	b.MeasNanos += gen.Nanoseconds()
+}
+
+// SampleMeasuredOut —— 实测侧输出速率（近 window），无样本 ⇒ ok=false。
+func (w *RateWindow) SampleMeasuredOut(host string, window time.Duration) (rate float64, ok bool) {
+	if w == nil || host == "" {
+		return 0, false
+	}
+	if window <= 0 {
+		window = 60 * time.Second
+	}
+	cutoff := time.Now().Unix() - int64(window/time.Second)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	h := w.hosts[host]
+	if h == nil {
+		return 0, false
+	}
+	var tok int
+	var ns int64
+	for _, b := range h.buckets {
+		if b.Start == 0 || b.Start+rateBucketSec <= cutoff {
+			continue
+		}
+		tok += b.MeasTokens
+		ns += b.MeasNanos
+	}
+	if tok > 0 && ns > 0 {
+		return float64(tok) / (float64(ns) / 1e9), true
+	}
+	return 0, false
 }
 
 // SampleSplit —— 返回输出速率与输入速率（各自独立判 ok）。

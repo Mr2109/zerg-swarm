@@ -3070,6 +3070,17 @@ func (g *Gateway) TokensPerSec(host string) float64 {
 	return 0
 }
 
+// TokensPerSecMeasured —— **实测侧**输出速率（按引擎报的 predicted_ms 反推 · 近 60s）。
+//
+// GAP-20261207-10（A+C 的 C）：引擎自报的 per_second 可能虚高（strata 实测 1782 tk/s），
+// 而口径仍是「自报优先」⇒ 面板必须能并列看到这一格，才知道谁在撒谎。
+func (g *Gateway) TokensPerSecMeasured(host string) (rate float64, ok bool) {
+	if g == nil || g.rateWin == nil || host == "" {
+		return 0, false
+	}
+	return g.rateWin.SampleMeasuredOut(host, time.Minute)
+}
+
 // TokensPerSecSplit —— 输入（预填）/输出（生成）两路速率（近 60s）；无样本 ⇒ ok=false（不返回 0 假值）。
 func (g *Gateway) TokensPerSecSplit(host string) (inRate, outRate float64, inOK, outOK bool) {
 	if g == nil || g.rateWin == nil || host == "" {

@@ -914,6 +914,14 @@ func (s *MasterScheduler) SubmitSlice(task *Task) error {
 		emitSliceMount(task, serr) // 拒绝放行 —— 每次挂板尝试恰好一条事件
 		return serr
 	}
+	// GAP-20261205-12：悬空依赖在提交时就拒收（否则它在运行期会永久阻塞、且无人知道为什么）。
+	s.mu.Lock()
+	bad := s.danglingDepsLocked(task)
+	s.mu.Unlock()
+	if len(bad) > 0 {
+		return fmt.Errorf("悬空依赖：%s（既不是任务 id 也不是片号 ⇒ 该任务会永久卡在『前置未就绪』）",
+			strings.Join(bad, " · "))
+	}
 	s.Submit(task) // 放行（放行事件由 Submit 打——同一次尝试只有一条）
 	return nil
 }
@@ -1100,7 +1108,11 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 			// 扣下，本轮不再参与挑选（见函数开头 deferred 的注释：continue+Push 会死循环）
 			deferred = append(deferred, task)
 			pushedBack++
-			log.Printf("⏳ scheduler: task %s 前置未就绪（依赖未 done）⇒ 本轮扣下，挑完再放回", task.ID)
+			if bad := s.danglingDepsLocked(task); len(bad) > 0 {
+				log.Printf("⚠ scheduler: task %s 的依赖是**悬空**的（%s）—— 既非任务 id 也非片号，该任务会永久扣下", task.ID, strings.Join(bad, " · "))
+			} else {
+				log.Printf("⏳ scheduler: task %s 前置未就绪（依赖未 done）⇒ 本轮扣下，挑完再放回", task.ID)
+			}
 			continue
 		}
 		cls := prioqueue.ClassOrDefault(task.Class)
@@ -1388,6 +1400,51 @@ func (s *MasterScheduler) depsBlocked(t *Task) bool {
 		return true // 悬空依赖（既非任务 id 也非片号）
 	}
 	return false
+}
+
+// danglingDepsLocked —— 列出「既不是任务 id、也不是账上片号」的依赖（调用方持锁）。
+//
+// GAP-20261205-12（2026-12-08）：`depsBlocked` 遇到这种依赖直接 `return true`（永久阻塞、无告警），
+// 实测队列会就此卡死而人只能翻代码。这里只做**只读判定**：不改返回语义、不加字段、不拍阈值。
+func (s *MasterScheduler) danglingDepsLocked(t *Task) []string {
+	if len(t.DependsOn) == 0 {
+		return nil
+	}
+	knownTask := func(id string) bool {
+		for _, x := range s.queue {
+			if x.ID == id {
+				return true
+			}
+		}
+		for _, m := range []map[string]*Task{s.running, s.waiting, s.history} {
+			if _, ok := m[id]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	knownSlice := func(slice string) bool {
+		for _, x := range s.queue {
+			if x.SliceID == slice {
+				return true
+			}
+		}
+		for _, m := range []map[string]*Task{s.running, s.waiting, s.history} {
+			for _, x := range m {
+				if x.SliceID == slice {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	var bad []string
+	for _, dep := range t.DependsOn {
+		if !knownTask(dep) && !knownSlice(dep) {
+			bad = append(bad, dep)
+		}
+	}
+	return bad
 }
 
 // chatTaskAdmissible 报告某条任务这一轮能否被派发（会话任务还要有槽位）。

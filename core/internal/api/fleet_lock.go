@@ -142,6 +142,9 @@ func (h *Handlers) FleetLockHandler(w http.ResponseWriter, r *http.Request) {
 		if n := h.runnableMachinesForModel(lockedModel, tab); n >= 0 {
 			resp["runnable_machines"] = n
 			if n <= 1 {
+				// ★ 判据16 可机检面：island=true 是布尔读数（机检判据），warn 只给人看。
+				// 只标不拒：是否拒由人拍（设计 v0.5 §8/§12），本轮只做「可见」。
+				resp["island"] = true
 				resp["warn"] = fmt.Sprintf("模型 %s 锁定后仅剩 %d 台可跑 —— 该分区成单点（判据16 孤岛上限）", lockedModel, n)
 			}
 		}

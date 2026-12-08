@@ -1555,6 +1555,9 @@ type statusMachineView struct {
 	TokensPerSec       float64 `json:"tokens_per_sec"`
 	InputTokensPerSec  float64 `json:"input_tokens_per_sec"`
 	OutputTokensPerSec float64 `json:"output_tokens_per_sec"`
+	// OutputTokensPerSecMeasured —— 实测侧（按引擎 predicted_ms 反推）；无样本 ⇒ 省略整键。
+	// GAP-20261207-10：与 OutputTokensPerSec 并列，用来暴露「引擎自报虚高」。
+	OutputTokensPerSecMeasured float64 `json:"output_tokens_per_sec_measured,omitempty"`
 }
 
 // machineIsMacOS 按主控配置的平台事实判定某台机是否 macOS（GAP-20260925-34 剩面①）。
@@ -1598,6 +1601,9 @@ func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) 
 		}
 		if h.Gateway != nil {
 			v.TokensPerSec = h.Gateway.TokensPerSec(name)
+			if mr, mok := h.Gateway.TokensPerSecMeasured(name); mok {
+				v.OutputTokensPerSecMeasured = mr
+			}
 			if inR, outR, inOK, outOK := h.Gateway.TokensPerSecSplit(name); inOK || outOK {
 				if inOK {
 					v.InputTokensPerSec = inR

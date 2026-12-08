@@ -1642,8 +1642,11 @@ func unescapeJSONString(s string) string {
 //
 // ★ 名字取自模型自述（与格式3 同一条口径）⇒ 不认识的名字由执行层拒，不在这里猜归属。
 var (
-	reXMLInvoke  = regexp.MustCompile(`(?s)<invoke\s+name="([^"<>]{1,64})"\s*>(.*?)</invoke>`)
-	reXMLInvokeP = regexp.MustCompile(`(?s)<parameter\s+name="([^"<>]{1,64})"\s*>(.*?)</parameter>`)
+	// GAP-20261207-13 / 08-01（2026-12-08）：属性等号两侧与闭标签内侧都可能带空白
+	// （实测 strata 吐 `<invoke name = "zerg">…</invoke >`）⇒ 只松这两处空白，
+	// 四道闸（独立成行 / 非栅栏 / 闭合 / 参数非空）一律不动。
+	reXMLInvoke  = regexp.MustCompile(`(?s)<invoke\s+name\s*=\s*"([^"<>]{1,64})"\s*>(.*?)</invoke\s*>`)
+	reXMLInvokeP = regexp.MustCompile(`(?s)<parameter\s+name\s*=\s*"([^"<>]{1,64})"\s*>(.*?)</parameter\s*>`)
 	reToolNameID = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
 )
 

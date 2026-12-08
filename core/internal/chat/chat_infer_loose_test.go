@@ -313,3 +313,19 @@ func TestXMLInvokeCalls_EntityUnescape(t *testing.T) {
 		t.Errorf("实体还原错: %q", got)
 	}
 }
+
+// GAP-20261207-13 / 08-01（2026-12-08）：属性等号两侧与闭标签内侧带空白时也必须识别。
+// 实测形态（strata）：`<invoke name = "zerg"><parameter name = "command">…</parameter ></invoke >`
+func TestXMLInvokeWhitespaceAroundEquals(t *testing.T) {
+	content := "先说明一句。\n" +
+		"<invoke name = \"zerg\">\n" +
+		"<parameter name = \"command\">zerg version</parameter >\n" +
+		"</invoke >\n"
+	calls, _, hit := parseXMLInvokeCalls(content)
+	if !hit || len(calls) != 1 {
+		t.Fatalf("带空白的 XML 应被识别为 1 个调用，实得 hit=%v calls=%d", hit, len(calls))
+	}
+	if calls[0].Name != "zerg" {
+		t.Fatalf("工具名应解析为 zerg，实得 %q", calls[0].Name)
+	}
+}

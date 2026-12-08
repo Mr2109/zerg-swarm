@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +31,18 @@ type Egg struct {
 	Blocks    int       `json:"blocks"`
 	AddedAt   time.Time `json:"added_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	Machine   string    `json:"machine,omitempty"`
+	RelPath   string    `json:"rel_path,omitempty"`
+}
+
+// ResolvePath 按本机视角解析卵路径：
+//   - 本机行（Machine == localMachine）：用 localRoot + RelPath
+//   - 远端行或老行（Machine 为空 / 不匹配）：回原 Path
+func (e Egg) ResolvePath(localMachine, localRoot string) string {
+	if e.Machine == localMachine && e.RelPath != "" {
+		return filepath.Join(localRoot, e.RelPath)
+	}
+	return e.Path
 }
 
 // Validate 名册行的形状闸（非法值即错；半成品**不进名册**由调用方在落地上游保证）。
