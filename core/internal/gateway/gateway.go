@@ -3081,6 +3081,15 @@ func (g *Gateway) TokensPerSecMeasured(host string) (rate float64, ok bool) {
 	return g.rateWin.SampleMeasuredOut(host, time.Minute)
 }
 
+// TokenTotals —— 该机**进程启动以来**的累计输入/输出 token（面板「累计计数」格用）。
+// 与 TokensPerSecSplit 并列：那个是近 60s 速率，这个是单调累计；无样本 ⇒ ok=false。
+func (g *Gateway) TokenTotals(host string) (in, out int64, ok bool) {
+	if g == nil || g.rateWin == nil || host == "" {
+		return 0, 0, false
+	}
+	return g.rateWin.TotalsSplit(host)
+}
+
 // TokensPerSecSplit —— 输入（预填）/输出（生成）两路速率（近 60s）；无样本 ⇒ ok=false（不返回 0 假值）。
 func (g *Gateway) TokensPerSecSplit(host string) (inRate, outRate float64, inOK, outOK bool) {
 	if g == nil || g.rateWin == nil || host == "" {

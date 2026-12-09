@@ -90,6 +90,9 @@ type InferResult struct {
 	// 收尾原因：上游 chat completions 的 choices[].finish_reason 原值（length/tool_calls/stop…）；
 	// 本结构只承载原值（上游不给就留空），"空 ⇒ stop" 的兜底在消费侧（api/chat_handlers.go）。
 	Finish string `json:"finish_reason,omitempty"`
+	// BudgetBoosted —— 本轮曾因「思考吃光额度（finish=length 且正文空）」**加额重试过 1 次**。
+	// 2026-12-09 Mr2109 拍：只重试一次、受 ctx 钳制；重试过就留痕，否则事后查不出慢/贵的原因。
+	BudgetBoosted bool `json:"budget_boosted,omitempty"`
 	// ── 「谁在应答」五格（缺口 GAP-20261019-01）────────────────────────────────
 	// 来源 = 子端 `/infer` 的响应头 X-Zerg-Served-*（经网关透传；流式由 CopySSE 单独抄）。
 	// 纪律与 Geometry 同：**缺席就留空，不编造**（取不到 = 如实缺席）。
@@ -437,6 +440,22 @@ func chatBudgetReserve(ctx int) int {
 	return 2048
 }
 
+// ctxKeyBudgetBoost —— 「本轮是加额重试」的载体（值 = 倍数，正常 1）。
+type ctxKeyBudgetBoost struct{}
+
+// ctxBudgetBoost —— 读倍数；未设 ⇒ 1（**零值语义，绝不影响正常请求**）。
+func ctxBudgetBoost(ctx context.Context) int {
+	if v, ok := ctx.Value(ctxKeyBudgetBoost{}).(int); ok && v > 1 {
+		return v
+	}
+	return 1
+}
+
+// withBudgetBoost —— 派生一个「加额」ctx（只用于重试那一发）。
+func withBudgetBoost(ctx context.Context, mult int) context.Context {
+	return context.WithValue(ctx, ctxKeyBudgetBoost{}, mult)
+}
+
 // chatBudgetFor — 算出本轮的「思考上限 / 正文下限 / max_tokens」。
 //
 // 规则（顺序即优先级）：
@@ -630,7 +649,20 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 	if berr != nil {
 		return nil, berr
 	}
-	body["max_tokens"] = plan.MaxTokens
+	body["max_tokens"] = plan.MaxTokens * ctxBudgetBoost(ctx)
+	// ★ 2026-12-09：加额重试的放大值也要受**同一套上限**钳制（宁可放弃重试，不许超窗）。
+	if b := ctxBudgetBoost(ctx); b > 1 {
+		mt := body["max_tokens"].(int)
+		if plan.Ctx > 0 {
+			if lim := plan.Ctx - plan.PromptEst - chatBudgetReserve(plan.Ctx); mt > lim && lim > 0 {
+				mt = lim
+			}
+		}
+		if mt > chatBudgetOutCeiling {
+			mt = chatBudgetOutCeiling
+		}
+		body["max_tokens"] = mt
+	}
 	plan.logf()
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -700,6 +732,15 @@ func (c *ChatInfer) Infer(ctx context.Context, model string, sysPrompt string, m
 	// P0-7 记忆出站剥离(非流式):正文剥掉成对 <memory-context>…</memory-context> 标签
 	if res != nil {
 		res.Content = StripMemoryContextBlock(res.Content)
+	}
+	// ★ 2026-12-09：非流式同样只重试一次（与 InferStream 同一判据、同一上限）
+	if perr == nil && res != nil && res.Finish == "length" && strings.TrimSpace(res.Content) == "" && ctxBudgetBoost(ctx) < 2 {
+		if r2, e2 := c.Infer(withBudgetBoost(ctx, 2), model, sysPrompt, msgs, tools...); e2 == nil && r2 != nil {
+			if strings.TrimSpace(r2.Content) != "" || r2.Finish != "length" {
+				r2.BudgetBoosted = true
+				return r2, nil
+			}
+		}
 	}
 	return res, perr
 }
@@ -778,7 +819,20 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 	if berr != nil {
 		return nil, berr
 	}
-	body["max_tokens"] = plan.MaxTokens
+	body["max_tokens"] = plan.MaxTokens * ctxBudgetBoost(ctx)
+	// ★ 2026-12-09：加额重试的放大值也要受**同一套上限**钳制（宁可放弃重试，不许超窗）。
+	if b := ctxBudgetBoost(ctx); b > 1 {
+		mt := body["max_tokens"].(int)
+		if plan.Ctx > 0 {
+			if lim := plan.Ctx - plan.PromptEst - chatBudgetReserve(plan.Ctx); mt > lim && lim > 0 {
+				mt = lim
+			}
+		}
+		if mt > chatBudgetOutCeiling {
+			mt = chatBudgetOutCeiling
+		}
+		body["max_tokens"] = mt
+	}
 	plan.logf()
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -940,6 +994,18 @@ func (c *ChatInfer) InferStream(ctx context.Context, model string, sysPrompt str
 	res.OutputTokens = len([]rune(res.Content)) / 2
 	plan.logResult(res)
 	// P0-7 记忆出站剥离(流式):正文剥掉成对 <memory-context>…</memory-context> 标签
+	// ★ 2026-12-09（Mr2109 拍「思考吃光额度就加额重试」）：**只重试一次**。
+	//   判据：上游 finish_reason=length 且正文为空（思考把额度吃光）⇒ 用 boost ctx 再发一发；
+	//   受 ctx/上限钳制（见上面 max_tokens 那处），重试成功才采纳，仍失败就照原样如实返回。
+	//   重试那一发 **onDelta 传 nil**（不把重复思考再喷给界面），只取最终结果。
+	if res != nil && res.Finish == "length" && strings.TrimSpace(res.Content) == "" && ctxBudgetBoost(ctx) < 2 {
+		if r2, e2 := c.InferStream(withBudgetBoost(ctx, 2), model, sysPrompt, msgs, nil, tools...); e2 == nil && r2 != nil {
+			if strings.TrimSpace(r2.Content) != "" || r2.Finish != "length" {
+				r2.BudgetBoosted = true
+				return r2, nil
+			}
+		}
+	}
 	res.Content = StripMemoryContextBlock(res.Content)
 	return res, nil
 }
@@ -1219,11 +1285,47 @@ func (a *toolArgs) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// toolCallBlock —— 一块工具调用的原文（含开闭标签）与内文。
+type toolCallBlock struct{ raw, inner string }
+
+// splitToolCallBlocks —— 按 `<tool_call>` 切块，**块内跳过「落在参数值里」的闭标签**。
+//
+// 为什么不用非贪婪正则（`(?s)<tool_call>(.*?)</tool_call>`）：参数值里会出现字面闭标签 ——
+// 实测 S138X@pc01 的命令串就带着 `'</tool_call>'`，正则在参数中间截断 ⇒ 块成残片 ⇒ 解析失败 ⇒
+// 连续两轮同输出 ⇒ 判 bad_format 死（lane 空手）。判据：候选前缀里 `<parameter=` 多于 `</parameter>`
+// ⇒ 这个闭标签在参数内，跳过它找下一个；参数都闭合了才认。
+func splitToolCallBlocks(content string) []toolCallBlock {
+	const open, closeTag = "<tool_call>", "</tool_call>"
+	var out []toolCallBlock
+	rest := content
+	for {
+		i := strings.Index(rest, open)
+		if i < 0 {
+			return out
+		}
+		body := rest[i+len(open):]
+		pos := 0
+		for {
+			k := strings.Index(body[pos:], closeTag)
+			if k < 0 {
+				return out // 未闭合：留给 Unclosed 修复器
+			}
+			k += pos
+			cand := body[:k]
+			if strings.Count(cand, "<parameter=") <= strings.Count(cand, "</parameter>") {
+				out = append(out, toolCallBlock{raw: open + cand + closeTag, inner: cand})
+				rest = body[k+len(closeTag):]
+				break
+			}
+			pos = k + len(closeTag) // 闭标签在参数值内 ⇒ 跳过，继续找
+		}
+	}
+}
+
 func parseXMLToolCalls(content string) []agent.ToolCall {
 	var out []agent.ToolCall
-	reCall := regexp.MustCompile(`(?s)<tool_call>(.*?)</tool_call>`)
-	for _, m := range reCall.FindAllStringSubmatch(content, -1) {
-		inner := strings.TrimSpace(m[1])
+	for _, m := range splitToolCallBlocks(content) {
+		inner := strings.TrimSpace(m.inner)
 		// 格式1: 单个 Hermes JSON 对象
 		var obj struct {
 			Name      string   `json:"name"`
@@ -1237,7 +1339,7 @@ func parseXMLToolCalls(content string) []agent.ToolCall {
 			}
 			// 空 arguments 不跳过——无参数工具合法（task_list/fleet_status）——参数有效性由执行层判断
 			rawArgs, _ := json.Marshal(obj.Arguments)
-			out = append(out, agent.ToolCall{Name: name, Args: map[string]any(obj.Arguments), RawArgs: string(rawArgs), RawCall: m[0]})
+			out = append(out, agent.ToolCall{Name: name, Args: map[string]any(obj.Arguments), RawArgs: string(rawArgs), RawCall: m.raw})
 			continue
 		}
 		// 格式2: 多对象（逗号分隔/数组——括号平衡逐个提取）
@@ -1261,7 +1363,7 @@ func parseXMLToolCalls(content string) []agent.ToolCall {
 					continue
 				}
 				rawArgs, _ := json.Marshal(o2.Arguments)
-				out = append(out, agent.ToolCall{Name: name, Args: map[string]any(o2.Arguments), RawArgs: string(rawArgs), RawCall: m[0]})
+				out = append(out, agent.ToolCall{Name: name, Args: map[string]any(o2.Arguments), RawArgs: string(rawArgs), RawCall: m.raw})
 				parsedAny = true
 			}
 			if parsedAny {
@@ -1285,7 +1387,7 @@ func parseXMLToolCalls(content string) []agent.ToolCall {
 			continue // 无参数——无效调用
 		}
 		rawArgs, _ := json.Marshal(args)
-		out = append(out, agent.ToolCall{Name: name, Args: args, RawArgs: string(rawArgs), RawCall: m[0]})
+		out = append(out, agent.ToolCall{Name: name, Args: args, RawArgs: string(rawArgs), RawCall: m.raw})
 	}
 	return out
 }
@@ -1849,6 +1951,11 @@ func hasWriteTool(tools ...[]map[string]any) bool {
 //
 // 会话 ID 从 ctx 取（SessionIDFromCtx）；空 ID 用 "" 作桶键（单会话退化）。
 func (c *ChatInfer) applyNoWriteBeat(ctx context.Context, sysPrompt string, tools ...[]map[string]any) string {
+	// ★ 2026-12-09（T26X 复核）：**加额重试那一发不走硬节拍** ——
+	//   节拍是「连续无写盘轮数」的计数，重试同一轮再记一次会把它算成两轮（假加速触发硬指令）。
+	if ctxBudgetBoost(ctx) > 1 {
+		return sysPrompt
+	}
 	sid := SessionIDFromCtx(ctx)
 
 	c.noWriteMu.Lock()

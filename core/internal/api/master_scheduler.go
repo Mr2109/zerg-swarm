@@ -1044,6 +1044,12 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 	if dispatchDecideProbe != nil {
 		dispatchDecideProbe()
 	}
+	// ★ 2026-12-09（Mr2109 拍 N=3）：孤岛到上限 ⇒ 本轮**一件都不派**。
+	//   只停派、不清孤岛：清孤岛要人判（可能是长任务而非真孤岛）。
+	if n := s.islandCountLocked(time.Now()); n >= IslandLimit {
+		log.Printf("🛑 scheduler: 孤岛已达上限 %d/%d ⇒ 本轮停止派新活（排队最久 > %ds；清孤岛需人工）", n, IslandLimit, islandWaitWarnSec)
+		return nil
+	}
 	var pending []*Task
 	// ★ 守恒账（2026-11-16）：弹出数必须 = 派发数 + 放回数 + 入账移除数。
 	// 不相等 ⇒ 有件在派发路径上凭空消失（就是实测丢 9 条的形态），立刻报警。
@@ -2931,6 +2937,34 @@ func (s *MasterScheduler) SchedState() SchedState {
 
 // islandWaitWarnSec —— 判据16「孤岛上限」告警阈值（秒）。2026-12-08 Mr2109 拍：**只告警不阻断**。
 const islandWaitWarnSec = 600
+
+// IslandLimit —— 判据16「孤岛上限」的**硬线**（2026-12-08 Mr2109 拍：N=3）。
+//
+// 口径：排队已等 > islandWaitWarnSec 的件算「孤岛」（发起者可能已走、位子却占着）。
+// 累计到 IslandLimit ⇒ **本轮停止派新活**（不是杀孤岛，只是不再往里塞），
+// 这样正常件永远有位子、故障被显性化。✗ 不要把它做成「自动清理」——清理要人判。
+const IslandLimit = 3
+
+// islandCountLocked —— 当前孤岛件数（调用方持锁；paused 不计）。
+func (s *MasterScheduler) islandCountLocked(now time.Time) int {
+	n := 0
+	for _, t := range s.queue {
+		if t.Status == "paused" {
+			continue
+		}
+		at := t.CreatedAt
+		if t.UpdatedAt.After(at) {
+			at = t.UpdatedAt
+		}
+		if at.IsZero() {
+			continue
+		}
+		if now.Sub(at) > islandWaitWarnSec*time.Second {
+			n++
+		}
+	}
+	return n
+}
 
 // PauseDispatch 暂停派活（一等入口 —— 缺口 GAP-20260927-210 ①）。
 // 只把**有效并发**置 0（不再起新的）；在跑的进程一动不动（要停在跑的 ⇒ TerminateTask）。

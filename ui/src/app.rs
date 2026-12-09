@@ -115,6 +115,22 @@ pub(crate) fn build_resource_rows(items: &[serde_json::Value]) -> Vec<ResourceRo
 }
 
 /// 取可缺字段的字符串值：缺失 / 非字符串 / 空串 ⇒ 占位「-」（✗ 不回落任何伪造值）。
+/// fmt_token_total —— 累计 token 的单位换算（Mr2109 定：过万换「万」、过亿换「亿」）。
+///
+/// 口径：<1万 ⇒ 原数；≥1万 且 <1亿 ⇒ 「{:.2}万」（去掉尾随 0）；≥1亿 ⇒ 「{:.2}亿」。
+/// 为什么不做千分位：卡片宽度固定，中文单位比逗号更省地方且一眼可读。
+fn fmt_token_total(n: i64) -> String {
+    const WAN: i64 = 10_000;
+    const YI: i64 = 100_000_000;
+    if n.abs() >= YI {
+        format!("{:.2}亿", n as f64 / YI as f64)
+    } else if n.abs() >= WAN {
+        format!("{:.2}万", n as f64 / WAN as f64)
+    } else {
+        n.to_string()
+    }
+}
+
 fn resource_field(item: &serde_json::Value, key: &str) -> String {
     match item.get(key).and_then(|v| v.as_str()) {
         Some(s) if !s.trim().is_empty() => s.to_string(),
@@ -1942,6 +1958,7 @@ impl ZergApp {
                                                     }
                                                 });
                                                 if let Some(newm) = pick {
+                                                    load_pending_mark(name.as_str(), &newm);
                                                     let mm = name.clone();
                                                     let perr = self.poll_err.clone();
                                                     api::runtime().spawn(async move {
@@ -1953,6 +1970,26 @@ impl ZergApp {
                                                                 Some(format!("切模型: {e}"));
                                                         }
                                                     });
+                                                }
+                                                // 「装载中…」态（慢机冷启时如实显示，不让它看着像失败）
+                                                let models_csv = mv
+                                                    .get("models")
+                                                    .and_then(|v| v.as_str())
+                                                    .unwrap_or("");
+                                                if let Some((pm, secs)) =
+                                                    load_pending_state(name.as_str(), models_csv)
+                                                {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "装载中… {}s（{}）",
+                                                            secs, pm
+                                                        ))
+                                                        .size(11.0)
+                                                        .weak()
+                                                        .color(egui::Color32::from_rgb(
+                                                            255, 165, 0,
+                                                        )),
+                                                    );
                                                 }
                                                 ui.label(t!(
                                                     "cluster.machine_mem",
@@ -2046,6 +2083,16 @@ impl ZergApp {
                                                             .get("output_tokens_per_sec")
                                                             .and_then(|n| n.as_f64())
                                                             .unwrap_or(0.0);
+                                                        // ★ 2026-12-09（Mr2109 定「速率与累计计数都要」）：
+                                                        //   后端已加 input_tokens_total / output_tokens_total（进程启动以来单调累计）。
+                                                        let in_tot = mv
+                                                            .get("input_tokens_total")
+                                                            .and_then(|n| n.as_i64())
+                                                            .unwrap_or(0);
+                                                        let out_tot = mv
+                                                            .get("output_tokens_total")
+                                                            .and_then(|n| n.as_i64())
+                                                            .unwrap_or(0);
                                                         // GAP-20261207-10（A+C 的 C）：引擎自报可能虚高（strata 实测 1782 tk/s），
                                                         // 这里把「按引擎 *_ms 反推的实测值」并列出来 —— 不改口径，只让人看得见分歧。
                                                         let out_tps_meas = mv
@@ -2070,12 +2117,28 @@ impl ZergApp {
                                                                 )
                                                             }
                                                         } else {
-                                                            "—".to_string()
+                                                            // ★ 2026-12-09（Mr2109 报「卡片不显示输入输出 token」）：
+                                                            //   空闲时旧版显示「—」，与「离线/快照过期」（mute_readings）**同符号**，
+                                                            //   用户无法区分「没数据」与「速率就是 0」。⇒ 空闲照实显示 0。
+                                                            format!(
+                                                                "↑{:.0} ↓{:.1} tok/s",
+                                                                in_tps, out_tps
+                                                            )
                                                         };
                                                         ui.label(
                                                             egui::RichText::new(tps_s)
                                                                 .size(11.0)
                                                                 .weak(),
+                                                        );
+                                                        // 累计计数（速率格左边一列；right_to_left 布局 ⇒ 后加的显示在更左）
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "Σ ↑{} ↓{}",
+                                                                fmt_token_total(in_tot),
+                                                                fmt_token_total(out_tot)
+                                                            ))
+                                                            .size(11.0)
+                                                            .weak(),
                                                         );
                                                     },
                                                 );
@@ -4527,6 +4590,40 @@ fn models_by_host_cache() -> Arc<Mutex<Option<Result<Vec<(String, String)>, Stri
     C.get_or_init(api::fleet_models_by_host_async).clone()
 }
 
+// load_pending —— 「装载中」态（2026-12-09 Mr2109：pc01 冷启慢，点完两秒没结果看着像失败）。
+//
+// 口径：点「加载蛋/换模型」时登记 machine→(model, 开始时刻)；**模型真出现在该机 models 列表**
+// 或超过 300s ⇒ 自动清除。只影响显示，不改任何请求行为（已受理 ≠ 已完成，UI 要如实说「在装」）。
+fn load_pending() -> &'static Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>
+{
+    static P: std::sync::OnceLock<
+        Mutex<std::collections::HashMap<String, (String, std::time::Instant)>>,
+    > = std::sync::OnceLock::new();
+    P.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn load_pending_mark(machine: &str, model: &str) {
+    if let Ok(mut g) = load_pending().lock() {
+        g.insert(
+            machine.to_string(),
+            (model.to_string(), std::time::Instant::now()),
+        );
+    }
+}
+
+/// 该机是否仍在装：返回 (模型名, 已等秒数)。已就绪 / 超时 ⇒ 清掉并返回 None。
+fn load_pending_state(machine: &str, models_csv: &str) -> Option<(String, u64)> {
+    let mut g = load_pending().lock().ok()?;
+    let (model, since) = g.get(machine)?.clone();
+    let el = since.elapsed().as_secs();
+    let loaded = models_csv.split(';').any(|m| m.trim() == model);
+    if loaded || el > 300 {
+        g.remove(machine);
+        return None;
+    }
+    Some((model, el))
+}
+
 /// Q4：把秒数写成人类可读（45s / 5m / 2h）
 fn fmt_wait(secs: i64) -> String {
     if secs < 60 {
@@ -4535,5 +4632,22 @@ fn fmt_wait(secs: i64) -> String {
         format!("{}m", secs / 60)
     } else {
         format!("{}h", secs / 3600)
+    }
+}
+
+#[cfg(test)]
+mod token_total_unit_tests {
+    use super::fmt_token_total;
+
+    /// 单位换算口径（Mr2109 定）：过万换「万」、过亿换「亿」，万以下原样。
+    #[test]
+    fn switches_unit_at_wan_and_yi() {
+        assert_eq!(fmt_token_total(0), "0");
+        assert_eq!(fmt_token_total(9999), "9999");
+        assert_eq!(fmt_token_total(10_000), "1.00万");
+        assert_eq!(fmt_token_total(32_581), "3.26万");
+        assert_eq!(fmt_token_total(99_999_999), "10000.00万");
+        assert_eq!(fmt_token_total(100_000_000), "1.00亿");
+        assert_eq!(fmt_token_total(123_456_789), "1.23亿");
     }
 }

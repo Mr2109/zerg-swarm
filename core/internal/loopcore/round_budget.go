@@ -137,6 +137,51 @@ const NoProgressRoundLimit = 6
 const NoProgressFamilyRoundLimit = 4
 
 // NoProgressHint — 停滞收尾时注入的那一发（逐字固定，单测钉着）。
+// looksLikeToolCallAttempt —— 正文里的 `<tool_call>` 是否**真的在试图调用**（而非在讲 XML）。
+//
+// 依据（2026-12-09 实测 S144X@edge-node）：lane 被问「这类标签怎么触发」，模型在**回答里逐字引用**
+// `<tool_call>` / `</parameter></function>` ⇒ 被记成「坏格式」5 次 ⇒ 判死。那不是坏调用，是文档。
+// 判据：真调用一定有 `<function=` 或 `<parameter=`；纯引用两者皆无 ⇒ 走正常文本路径。
+func looksLikeToolCallAttempt(content string) bool {
+	if strings.Contains(content, "<function=") || strings.Contains(content, "<parameter=") {
+		return true
+	}
+	// 第三种真实形态：Hermes JSON 形态 `<tool_call>{"name":"zerg",...}`（既有用例 TestBadFormat_… 钉着它）
+	if i := strings.Index(content, "<tool_call>"); i >= 0 {
+		rest := strings.TrimSpace(content[i+len("<tool_call>"):])
+		if strings.HasPrefix(rest, "{") {
+			return true
+		}
+	}
+	return false
+}
+
+// badFormatEscalationHint —— 坏格式**连续两轮完全一致**时，判死之前给出的**点名纠正**。
+//
+// 依据（2026-12-09 实测）：S131X/S138X 在不同机器上吐同一段残片（`<tool_call>` 在、`<function=…>`
+// 那一行不在），系统连续两轮记「格式无效」后直接判 `bad_format` 收工 —— 模型从未被告知**缺哪一行**。
+// 这函数只做一件事：按观测到的缺陷指名要求，并在只有一个工具时直接把工具名给出（消歧，不留猜测）。
+func badFormatEscalationHint(content string, tools []map[string]any) string {
+	var b strings.Builder
+	b.WriteString("上一轮你的工具调用仍解析不出。**这不是「再试一次」，是缺了一行**：\n")
+	switch {
+	case !strings.Contains(content, "<tool_call>"):
+		b.WriteString("· 你的输出里没有开标签 `<tool_call>`（只出现了闭合标签）。\n")
+	case !strings.Contains(content, "<function="):
+		b.WriteString("· 你的 `<tool_call>` 里**缺 `<function=工具名>` 这一行**（参数不能直接跟在 `<tool_call>` 后面）。\n")
+	}
+	if n := len(tools); n == 1 {
+		if fn, _ := tools[0]["function"].(map[string]any); fn != nil {
+			if name, _ := fn["name"].(string); name != "" {
+				b.WriteString("· 本程只提供一个工具，它的名字就是 `" + name + "` —— 照抄它。\n")
+			}
+		}
+	}
+	b.WriteString("照这个形状逐字重发（三行都不能少）：\n")
+	b.WriteString("<tool_call>\n<function=工具名>\n<parameter=参数名>值</parameter>\n</function>\n</tool_call>")
+	return b.String()
+}
+
 // OrphanToolCloseMark —— 残片格式反馈的**来源标注**（剥法只按它认，✗ 不按正文猜）。
 const OrphanToolCloseMark = "【系统提示 · 工具调用格式】"
 

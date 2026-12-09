@@ -11,12 +11,38 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
 
 // Dir — 状态目录（ZERG_STATE_DIR 覆盖 → 默认 ~/.zerg/state）
+//
+// ★ 2026-12-09（任务 1795230134491705000 的降级处置）：**不强制同卷** —— 66 处调用点是热路径，
+// 跨卷是既定架构（卷选择收敛那版已确认硬判会误伤），所以改为**首次访问时告警一次**：
+// 状态目录与当前工作目录不同卷 ⇒ log 一行，指出跨卷 rename 非原子、半截件风险。
+// 只告警、不改变任何返回值（fail-open 于此，真正的原子性由各写入点自己负责）。
 func Dir() string {
+	d := dirRaw()
+	warnCrossVolumeOnce.Do(func() { warnIfCrossVolume(d) })
+	return d
+}
+
+var warnCrossVolumeOnce sync.Once
+
+// warnIfCrossVolume —— 首次访问时判一次卷；判不出（fail-closed 语义在 SameVolume 内）⇒ 不告警。
+func warnIfCrossVolume(dir string) {
+	wd, err := os.Getwd()
+	if err != nil || wd == "" {
+		return
+	}
+	if !SameVolume(dir, wd) {
+		log.Printf("⚠ 状态目录 %s 与当前工作目录 %s **不同卷**：跨卷 rename 非原子，落件可能出现半截件（本告警每进程一次）", dir, wd)
+	}
+}
+
+// dirRaw —— 纯路径计算（无副作用，Dir 的骨架；测试与告警都走它，避免递归）。
+func dirRaw() string {
 	if d := os.Getenv("ZERG_STATE_DIR"); d != "" {
 		return d
 	}

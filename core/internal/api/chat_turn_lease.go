@@ -223,6 +223,23 @@ func ChatActiveTurns() int {
 	return n
 }
 
+// ChatTurnSessions —— 当前**新鲜**的对话轮所属会话 id（2026-12-09 · 「在飞恒 0」修法用）。
+//
+// 为什么需要：对话轮跑在**主控**里（loopcore 在 zerg-core），不经过 agent 的 handleInferRequest
+// ⇒ 子端心跳上报的 active_requests 恒 0，卡片上「在飞」看不到正在跑的对话。
+// 这里把主控自己知道的在飞轮交出去，由 fleet 面按机聚合后与子端自报取 max（不重复计数）。
+func ChatTurnSessions() []string {
+	now := time.Now()
+	var out []string
+	chatLeases.Range(func(_, v any) bool {
+		if l, ok := v.(*turnLease); ok && l.fresh(now) {
+			out = append(out, l.sessionID)
+		}
+		return true
+	})
+	return out
+}
+
 // FreshTurnLease —— 该会话当前是否有**新鲜**租约（派发上限用同一判据）。
 func FreshTurnLease(id string) bool {
 	v, ok := chatLeases.Load(id)

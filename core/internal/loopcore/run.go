@@ -461,6 +461,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	forcedOnce := false
 	// ★ 2026-12-09：残片（只有闭标签）只回一次格式反馈，防死循环。
 	orphanToolNudged := false
+	// ★ 2026-12-09（实测 S138X 在 pc01 仍死）：坏格式连击「输出相同」时**先纠一次**再判死。
+	badFormatEscalated := false
 	// GAP-20261105-01（P0）：两个新事实位 ——
 	//   toolsNudged：本程已经给过「必须调工具」那一发（只给一次，防死循环）；
 	//   gateFired  ：收尾闸真响过 ⇒ 交付正文才带内核统计后缀（正常交付不带）。
@@ -878,7 +880,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				msgs = append(msgs, map[string]any{"role": "system", "content": "你上一条工具调用缺函数名。请严格用这种格式重发：\n<tool_call>\n<function=工具名>\n<parameter=参数名>值</parameter>\n</function>\n</tool_call>"})
 				continue
 			}
-			if strings.Contains(result.Content, "<tool_call>") {
+			if strings.Contains(result.Content, "<tool_call>") && looksLikeToolCallAttempt(result.Content) {
 				// ★ 2026-11-04 治本：坏格式独立计数（不碰轮次预算）+ 停的条件是「无进展」而不是「第 3 次」。
 				// 旧写法给 lastRound++ 顺延预算，无上限时 MaxInt 溢出成负数 ⇒ 每轮都判预算用尽 ⇒ 谎报 max_rounds。
 				badFormatStreak++
@@ -888,7 +890,21 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				}
 				noProgress := snippet == lastBadSnippet
 				lastBadSnippet = snippet
-				if badFormatStreak >= 5 || (noProgress && badFormatStreak >= 2) {
+				// ★ 2026-12-09（实测 S138X/S131X：同一残片连续两轮完全一致 ⇒ 直接判 bad_format 死，lane 空手）：
+				//   模型不是「不想修」，是**没被告知缺什么**。判死之前先纠一次，纠正信息指名缺件：
+				//   · 缺 `<function=…>` 行 ⇒ 明说「必须在 <tool_call> 下一行写 <function=工具名>」；
+				//   · 有闭标签无开标签 ⇒ 明说「你的 <tool_call> 开标签没输出」。
+				//   只纠一次（badFormatEscalated 事实位）⇒ 纠后仍重复才按原判据判死，不造死循环。
+				if noProgress && badFormatStreak >= 2 && !badFormatEscalated {
+					badFormatEscalated = true
+					msgs = append(msgs, map[string]any{"role": "user", "content": badFormatEscalationHint(result.Content, d.Tools)})
+					badNoteIdx = append(badNoteIdx, len(msgs)-1)
+					if lastRound < int(^uint(0)>>1) {
+						lastRound++
+					}
+					continue
+				}
+				if badFormatStreak >= 5 || (noProgress && badFormatStreak >= 2 && badFormatEscalated) {
 					reason := fmt.Sprintf("工具调用解析失败 %d 次；最后一次输出片段：%s", badFormatStreak, snippet)
 					if noProgress {
 						reason += "；连续两轮输出相同 ⇒ 判定无进展"
@@ -1291,6 +1307,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			res.Usage.TotalTokens -= badRoundTokens
 			badNoteIdx, badRoundTokens, badFormatStreak = nil, 0, 0
 		}
+
+		// ★ 2026-12-09（两态判据实测抓出）：残片格式反馈同样**只服务一发** ——
+		//   成功一轮后必须剥净，否则下一轮模型会再看到「你上次格式坏了」，等于把已修的错当成仍在错。
+		msgs, _ = DropOrphanToolCloseHints(msgs)
 
 		// ── GAP-20261017-13（P0）：末轮带了工具调用 ⇒ **不能就此收工**，必须再给一次「只说结论」的机会 ──
 		// 症状（实测两次）：末轮 content 带 tool call ⇒ 工具执行完循环就到头了 ⇒ 模型**再无轮次**写结论，

@@ -208,5 +208,17 @@ func (m *Manager) stopByPID(pid int, entry *registry.ModelEntry) {
 	if pidAlive(pid) {
 		log.Printf("[backend] 接管进程 pid=%d 等待退出超时（grace=%s），发送 SIGKILL", pid, plan.Grace)
 		_ = p.Kill()
+		// ★ 2026-12-09（GAP-20261208-03 剩余面 · T11X 复核）：SIGKILL 之后**必须有界等待**。
+		//   旧写法 kill 完立刻返回 ⇒ 控制面早已回 unload，台账/调用方看到 ok，进程可能还在（D 状态
+		//   或子进程占管道）⇒ 表现为「egg stop 说停了、进程却活着」。这里等 10s，仍不消失就**如实报 pid**。
+		killDeadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(killDeadline) {
+			if !pidAlive(pid) {
+				log.Printf("[backend] 接管进程 pid=%d SIGKILL 后已退出", pid)
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		log.Printf("[backend] ⚠ 接管进程 pid=%d SIGKILL 后 10s 仍未退出 —— 台账会继续显示该 pid，需人工核查", pid)
 	}
 }

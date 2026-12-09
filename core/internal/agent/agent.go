@@ -429,6 +429,12 @@ func (a *Agent) callModel(ctx context.Context, sysPrompt string, tools []ToolDef
 		}
 		// v2.5.5 冷启动标记：首轮（turnCount==1）请求 = 冷启动（加载+首推理）——后续轮 = 热
 		coldStart := a.turnCount == 1
+		// ★ 2026-12-09（任务 1795246494580277000）：sysPrompt 占比要**可读可算** ——
+		//   事件流（events.jsonl）只在任务日志目录里且不一定落地，这里同时打一行到进程日志兜底。
+		if len(raw) > 0 {
+			log.Printf("📏 model_call: sys_prompt_bytes=%d body_bytes=%d ratio=%.1f%%",
+				len(sysPrompt), len(raw), 100*float64(len(sysPrompt))/float64(len(raw)))
+		}
 		a.logger.LogEvent(string(EventModelCall), "info", "model_call_ok", "",
 			sysPrompt, map[string]any{"body_bytes": len(raw), "sys_prompt_bytes": len(sysPrompt), "status": resp.StatusCode, "tokens": usage, "cold_start": coldStart},
 			"", "", time.Since(start).String())

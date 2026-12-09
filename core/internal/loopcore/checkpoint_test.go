@@ -153,6 +153,13 @@ func TestCheckpoint_ResumeStopsAtSameStepAfterKill(t *testing.T) {
 		t.Fatalf("状态必须完整（2 条轨迹 / 4 条消息）：traces=%d messages=%d",
 			len(snap.State.Traces), len(snap.State.Messages))
 	}
+	// ★ 2026-12-09（S145X/S159X 两路意见）：不靠条数硬编码判「剥净」，按**来源标注**逐条判 ——
+	//   再加任何一次性注入提示，这条断言都不必跟着改数。
+	for _, m := range snap.State.Messages {
+		if IsOrphanToolCloseHint(m) {
+			t.Fatalf("快照里仍残留残片格式反馈（续跑会带毒）：%v", m)
+		}
+	}
 	if snap.VersionMarker.Schema != CheckpointSchema || snap.VersionMarker.Kernel == "" {
 		t.Fatalf("版本标记必须随快照存下（F13）：%+v", snap.VersionMarker)
 	}

@@ -36,6 +36,10 @@ type hostRate struct {
 type RateWindow struct {
 	mu    sync.Mutex
 	hosts map[string]*hostRate
+	// ★ 2026-12-09（Mr2109 定「速率与累计计数都要」）：环形桶只覆盖 5 分钟，撑不出「累计」。
+	//   这里另记**进程启动以来的单调累计**（token 数，不含耗时），与速率窗口互不影响。
+	totIn  map[string]int64
+	totOut map[string]int64
 }
 
 // Add —— 旧口径：只记输出（tokens>0、gen>0、host 非空才记）。
@@ -81,6 +85,28 @@ func (w *RateWindow) AddSplit(host string, inTokens int, inGen time.Duration, ou
 		b.InTokens += inTokens
 		b.InNanos += inGen.Nanoseconds()
 	}
+	// 累计口径：只要拿到 token 数就记账（与耗时是否合法无关 —— 计数不需要耗时）。
+	if w.totIn == nil {
+		w.totIn, w.totOut = map[string]int64{}, map[string]int64{}
+	}
+	if inTokens > 0 {
+		w.totIn[host] += int64(inTokens)
+	}
+	if outTokens > 0 {
+		w.totOut[host] += int64(outTokens)
+	}
+}
+
+// TotalsSplit —— 该机**进程启动以来**的累计 token（输入/输出）；没有样本 ⇒ ok=false。
+// 与 SampleSplit 的区别：那个是近 60s 速率，这个是单调累计（面板同时显示两者）。
+func (w *RateWindow) TotalsSplit(host string) (in, out int64, ok bool) {
+	if w == nil || host == "" {
+		return 0, 0, false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	in, out = w.totIn[host], w.totOut[host]
+	return in, out, in > 0 || out > 0
 }
 
 // Sample —— 输出侧速率（tok/s）。窗口 <=0 按 60s；无样本 ⇒ ok=false（不返回 0 假值）。

@@ -1558,6 +1558,29 @@ type statusMachineView struct {
 	// OutputTokensPerSecMeasured —— 实测侧（按引擎 predicted_ms 反推）；无样本 ⇒ 省略整键。
 	// GAP-20261207-10：与 OutputTokensPerSec 并列，用来暴露「引擎自报虚高」。
 	OutputTokensPerSecMeasured float64 `json:"output_tokens_per_sec_measured,omitempty"`
+	// ★ 2026-12-09（Mr2109 定「速率＋累计计数都要」）：进程启动以来的累计 token（单调）。
+	// 键**无 omitempty**：无样本时为 0（缺 ≠ 0），面板据此区分「没有」与「真是 0」。
+	InputTokensTotal  int64 `json:"input_tokens_total"`
+	OutputTokensTotal int64 `json:"output_tokens_total"`
+}
+
+// chatTurnsOnMachine —— 主控侧「正在跑的对话轮」按机计数（会话记录的 machine 字段为准）。
+// 无 ChatStore / 取不到会话 ⇒ 不计入（宁少不编）。
+func (h *Handlers) chatTurnsOnMachine(machine string) int {
+	if h == nil || h.ChatStore == nil || machine == "" {
+		return 0
+	}
+	n := 0
+	for _, sid := range ChatTurnSessions() {
+		sess, err := h.ChatStore.GetSession(sid)
+		if err != nil || sess == nil {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(sess.Machine), machine) {
+			n++
+		}
+	}
+	return n
 }
 
 // machineIsMacOS 按主控配置的平台事实判定某台机是否 macOS（GAP-20260925-34 剩面①）。
@@ -1595,6 +1618,12 @@ func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) 
 			continue
 		}
 		v := &statusMachineView{FleetSnapshot: snap, Link: string(bridge.LinkUnknown)}
+		// ★ 2026-12-09（Mr2109 报「对话派活时在飞恒 0」）：对话轮在主控里跑，不经过子端
+		//   handleInferRequest ⇒ 子端自报的 active_requests 看不到它。这里把主控侧在飞轮按机聚合，
+		//   与自报值**取 max**（不是相加：同一请求若两条路都记了也只算一个）。
+		if n := h.chatTurnsOnMachine(name); n > 0 && n > v.ActiveRequests {
+			v.ActiveRequests = n
+		}
 		// 06-05：过期快照标 stale（不改其读数 —— 读数面如实，只是打上"这是旧值"）。
 		if machineStale(snap, time.Now()) {
 			v.Stale = true
@@ -1603,6 +1632,10 @@ func (h *Handlers) projectStatusMachines(snaps map[string]*store.FleetSnapshot) 
 			v.TokensPerSec = h.Gateway.TokensPerSec(name)
 			if mr, mok := h.Gateway.TokensPerSecMeasured(name); mok {
 				v.OutputTokensPerSecMeasured = mr
+			}
+			// 累计计数（与速率并列；无样本时保持 0，键恒在）。
+			if inT, outT, tOK := h.Gateway.TokenTotals(name); tOK {
+				v.InputTokensTotal, v.OutputTokensTotal = inT, outT
 			}
 			if inR, outR, inOK, outOK := h.Gateway.TokensPerSecSplit(name); inOK || outOK {
 				if inOK {
