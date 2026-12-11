@@ -1,0 +1,347 @@
+package api
+
+// step_check.go —— 「按步驱动」P2 新叶子（终稿 §4.3 / §9 落点 15/16/17）。
+//
+// 三个纯能力，都不改既有行为（只有被 runStepsLoop 调用才生效）：
+//   runStepCheck   —— 真跑一条判据命令：deny-by-default 白名单 + 整组 SIGKILL + 超时归 budget
+//   stepArtifactSHA—— 产物 sha256（空文件返回空串，供 D3「哈希不变则保留下游」）
+//   stepKeyState   —— 幂等键三态（pending/done + 租约时间戳），供 D13 防重复副作用
+//
+// 纪律来源（终稿终审）：
+//   - B-R1/R3：判据必须指向本步产物，不能只靠 rc；产物为空不得算通过 ⇒ SHA 空串即「没产物」。
+//   - B-矛盾3：键必须能「接管」——pending 且租约过期时允许重跑，否则 reclaim 误杀会永久死锁。
+//   - 调研6：超时后必须杀进程组，否则孤儿进程继续写盘、污染下一次判定。
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// ErrStepCheckBudget —— 判据命令自身超时（不是模型失败 ⇒ 调用方必须归 FailKind=budget，不计踢数）。
+var ErrStepCheckBudget = errors.New("step check 超时（归 budget，不计失败踢数）")
+
+// stepCheckAllow —— 判据命令白名单（deny-by-default：不在表内一律拒）。
+//
+// 为什么这么窄：这条命令是**模型写进任务件**的文本，会被系统真执行。
+// 只放「本仓自己的 CLI + 构建/测试/查看」四类只读或半只读入口。
+// `cd ` 是为了 `cd core && go build ./...` 这种跨目录判据（2026-11-19 实测需要）。
+var stepCheckAllow = []string{"zerg ", "go ", "git ", "stat ", "test ", "cd "}
+
+// stepCheckVacuous —— 判据「恒真」（跑了必返回 0，永远测不出没做）⇒ 不算判据。
+//
+// ★ 2026-11-19 实测：tempdir 任务第 1 步判据是 `git diff -- <5 个件>`，
+// 而 `git diff -- path` **没有改动也返回 0** ⇒ 空过、任务判 done，可盘上一行都没改。
+// 规则：列举类命令（git diff/status/log、ls、zerg … show/ls/steps）必须带断言
+// （grep -q / test -n "$(…)" / [ … ] / -eq / -z），否则视为无判据。
+// stepCheckBadTarget —— 判据指向「没人会写的地方」⇒ 恒失败（如 /tmp/xxx-report.json）。
+//
+// ★ 2026-11-19 实测：压缩归属重构任务第 3 步判据 `test -s /tmp/compact-refactor-report.json`，
+// 而系统只把成果写到 ~/.zerg/state/zerg-tasks/<id>/，没人会去 /tmp 造这个文件 ⇒ 3 次全败转人工。
+func stepCheckBadTarget(cmd string) bool {
+	c := strings.TrimSpace(cmd)
+	// /tmp 下的具体文件：系统不往那儿写；只有 zerg 自己的临时件才可能出现（也不该当验收判据）
+	return strings.Contains(c, "/tmp/")
+}
+
+func stepCheckVacuous(cmd string) bool {
+	c := strings.TrimSpace(cmd)
+	if c == "" {
+		return true
+	}
+	// 有断言就不算恒真
+	for _, assert := range []string{"grep -q", "grep -c", "test -n", "test -z", "test -s", "test -f",
+		"[ ", "-eq", "-ne", "-gt", "-lt", "$(", "wc -l", "cmp "} {
+		if strings.Contains(c, assert) {
+			return false
+		}
+	}
+	// 列举类开头 ⇒ 恒真
+	for _, v := range []string{"git diff", "git status", "git log", "git show", "ls ", "ls$"} {
+		if strings.HasPrefix(c, v) {
+			return true
+		}
+	}
+	// 【G14】go test -run <名> 而不断言用例真跑过 ⇒ 恒真。
+	// 实测：用例不存在时 `go test -run X` 输出 ok [no tests to run] 且 rc=0 ⇒ 空过判 done。
+	// 必须有 -v 且把 PASS 行筛出来（grep -q -- '--- PASS' / grep -c）。
+	if strings.Contains(c, "go test") && strings.Contains(c, "-run") {
+		if !strings.Contains(c, "-v") || !strings.Contains(c, "grep") {
+			return true
+		}
+	}
+	if strings.HasPrefix(c, "zerg ") && (strings.Contains(c, " show") ||
+		strings.Contains(c, " ls") || strings.Contains(c, " steps") || strings.Contains(c, " status") ||
+		strings.Contains(c, " task diff") || strings.Contains(c, " task ls") ||
+		strings.Contains(c, " task show") || strings.Contains(c, " task steps")) {
+		return true
+	}
+	return false
+}
+
+// stepCheckAllowed —— 白名单判定（空命令也拒）。
+func stepCheckAllowed(cmd string) (bool, string) {
+	t := strings.TrimSpace(cmd)
+	if t == "" {
+		return false, "空判据命令"
+	}
+	for _, p := range stepCheckAllow {
+		if strings.HasPrefix(t, p) {
+			return true, ""
+		}
+	}
+	return false, "不在白名单（只收 zerg/go/git/stat/test 开头）"
+}
+
+// runStepCheck 真跑一条判据命令，返回退出码与输出（截断到 2000 字节）。
+//
+// timeout<=0 时用 600s 默认。超时 ⇒ rc=-1 且返回 ErrStepCheckBudget。
+func runStepCheck(cmd string, timeout time.Duration) (int, string, error) {
+	return runStepCheckIn("", cmd, timeout)
+}
+
+// runStepCheckIn —— 同上，但可指定工作目录（一任务一树时传 task.WorktreePath）。
+// dir 为空 ⇒ 沿用当前进程 cwd（旧行为不变）。
+func runStepCheckIn(dir, cmd string, timeout time.Duration) (int, string, error) {
+	if ok, why := stepCheckAllowed(cmd); !ok {
+		return -1, "", fmt.Errorf("判据命令被拒：%s", why)
+	}
+	if timeout <= 0 {
+		timeout = 600 * time.Second
+	}
+	c := exec.Command("/bin/sh", "-lc", cmd)
+	if dir != "" {
+		c.Dir = dir // ★ 片1b 最后一格：判据要在任务自己的树里跑，而不是仓根
+	}
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // 独立进程组 ⇒ 超时可整组杀
+	var sb strings.Builder
+	c.Stdout = &sb
+	c.Stderr = &sb
+
+	if err := c.Start(); err != nil {
+		return -1, "", fmt.Errorf("判据命令起不来：%w", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+
+	select {
+	case err := <-done:
+		rc := 0
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				rc = ee.ExitCode()
+			} else {
+				return -1, sb.String(), err
+			}
+		}
+		return rc, stepCheckClip(sb.String()), nil
+	case <-time.After(timeout):
+		// 整组杀：负 pid = 进程组
+		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		<-done
+		return -1, stepCheckClip(sb.String()), ErrStepCheckBudget
+	}
+}
+
+// stepCheckClip —— 输出截断到 2000 rune（复用 task_prefetch.go 的 truncateRunes，补省略号）。
+func stepCheckClip(s string) string {
+	out := truncateRunes(s, 2000)
+	if len(out) < len(s) {
+		return out + "…（截断）"
+	}
+	return out
+}
+
+// stepArtifactSHA —— 产物文件的 sha256（十六进制）。
+//
+// 三条语义（D16）：
+//   - 文件不存在 ⇒ 返回 ""、err=nil（调用方据此判「没产物」）
+//   - 空文件     ⇒ 返回 ""（**空产物不得算通过**，防 B-R3 哈希伪造）
+//   - 正常文件   ⇒ 64 位十六进制
+func stepArtifactSHA(path string) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if fi.IsDir() {
+		return "", fmt.Errorf("产物路径是目录：%s", path)
+	}
+	if fi.Size() == 0 {
+		return "", nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// ── 幂等键（D13）──
+
+// StepKeyState —— 键的三态。空串 = 从未见过。
+const (
+	StepKeyNone    = ""
+	StepKeyPending = "pending" // 已开始、未必完成（进程若死在这里 ⇒ 允许接管）
+	StepKeyDone    = "done"    // 已完成（重跑必须拒）
+)
+
+// stepKeyLease —— 租约时长：pending 超过这个时间被视为「持有者已死」，允许接管。
+const stepKeyLease = 15 * time.Minute
+
+type stepKeyRecord struct {
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+}
+
+// stepKeyPath —— 键文件路径（键名做最小转义，防路径穿越）。
+func stepKeyPath(root, key string) string {
+	safe := strings.NewReplacer("/", "_", "\\", "_", "..", "_").Replace(key)
+	return filepath.Join(root, ".stepkeys", safe+".json")
+}
+
+// stepKeyState 读取键状态；不存在 ⇒ StepKeyNone。
+func stepKeyState(root, key string) (string, time.Time, error) {
+	raw, err := os.ReadFile(stepKeyPath(root, key))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return StepKeyNone, time.Time{}, nil
+		}
+		return "", time.Time{}, err
+	}
+	var rec stepKeyRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		// 半截文件：当作没见过（宁可重跑一次，也不要永久卡死）
+		return StepKeyNone, time.Time{}, nil
+	}
+	return rec.State, rec.At, nil
+}
+
+// stepKeyWrite 落键（pending 起跑写、done 完成写）。写失败即报错，绝不静默。
+func stepKeyWrite(root, key, state string) error {
+	p := stepKeyPath(root, key)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(stepKeyRecord{State: state, At: time.Now().UTC()})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, raw, 0o644)
+}
+
+// stepKeyBegin —— 首跑/重跑前的闸（D13 + 终审 B-矛盾3）。
+//
+// 返回值 take bool = 是否允许执行：
+//   - 没见过            ⇒ 允许，并写 pending（**首跑也写**，防 B-R4 首跑重复副作用）
+//   - pending 且已过期  ⇒ 允许接管（上一个持有者死了，不清键）
+//   - pending 未过期    ⇒ 拒（可能正在执行）
+//   - done              ⇒ 拒（已完成，重跑会重复副作用）
+func stepKeyBegin(root, key string, now time.Time) (take bool, state string, err error) {
+	st, at, err := stepKeyState(root, key)
+	if err != nil {
+		return false, "", err
+	}
+	switch st {
+	case StepKeyDone:
+		return false, st, nil
+	case StepKeyPending:
+		if now.Sub(at) < stepKeyLease {
+			return false, st, nil
+		}
+		if err := stepKeyWrite(root, key, StepKeyPending); err != nil {
+			return false, st, err
+		}
+		return true, StepKeyPending, nil
+	default:
+		if err := stepKeyWrite(root, key, StepKeyPending); err != nil {
+			return false, st, err
+		}
+		return true, StepKeyPending, nil
+	}
+}
+
+// stepKeyFinish —— 步成功收口：pending ⇒ done。
+func stepKeyFinish(root, key string) error {
+	return stepKeyWrite(root, key, StepKeyDone)
+}
+
+// acceptGate —— 逐条真跑任务声明的验收判据（acceptance）。
+//
+// 判据可以是两类：
+//   - shell 命令（白名单：zerg/go/git/stat/test/cd 开头）⇒ 直接跑（复用 runStepCheck 白名单+超时+budget）
+//   - 自然语言『<路径> 存在 / 不存在』⇒ 归一为 test 命令后跑（normalizeAcceptance）
+//
+// 全部通过 ⇒ (true,「N 条全绿」)；任一条不过 / 不可机检 / 全空 ⇒ (false, 第一条失败原因)。
+// 无 acceptance ⇒ (true,「无验收判据」)（存量行为：不拦）。
+//
+// ★ 落点 GAP-20261201-02：任务件声明的 acceptance 过去只在 ZERG_JUDGE 灰度时跑，
+//
+//	默认 off ⇒ 验收判据从不执行 ⇒ 假完成照样 done。现在**无条件**执行。
+func acceptGate(task *Task) (bool, string) {
+	if task == nil || task.Acceptance == nil || len(*task.Acceptance) == 0 {
+		return true, "无验收判据"
+	}
+	checked := 0
+	for _, raw := range *task.Acceptance {
+		ck := strings.TrimSpace(raw)
+		if ck == "" {
+			continue
+		}
+		cmd, why := normalizeAcceptance(ck)
+		if why != "" {
+			return false, fmt.Sprintf("判据不可机检（%s）：%s", why, truncateRunes(ck, 50))
+		}
+		rc, out, err := runStepCheck(cmd, 60*time.Second)
+		checked++
+		if err != nil || rc != 0 {
+			return false, fmt.Sprintf("判据未过 rc=%d（%s）%s", rc, truncateRunes(cmd, 60), truncateRunes(strings.TrimSpace(out), 80))
+		}
+	}
+	if checked == 0 {
+		return false, "验收判据全为空"
+	}
+	return true, fmt.Sprintf("%d 条全绿", checked)
+}
+
+// normalizeAcceptance —— 把『<路径> 存在 / 不存在』归一为 test 命令（白名单可跑）。
+// 其余非白名单文本一律返回（「，为何不可机检）⇒ acceptGate 据此判未过。
+//
+// 为什么做这一步：验收判据常写自然语言（『/tmp/f2slow.txt 存在』），而 runStepCheck 是
+// deny-by-default 白名单（只收命令）。不归一就一律「不可机检」拒收，等于变相把 acceptance 作废。
+func normalizeAcceptance(ck string) (string, string) {
+	t := strings.TrimSpace(ck)
+	// 白命令可直接跑（不进 shell 拼接注入，原样透传）。
+	for _, p := range stepCheckAllow {
+		if strings.HasPrefix(t, p) {
+			return t, ""
+		}
+	}
+	// 『…存在 / 不存在』⇒ test -e / test ! -e。先匹配更长的『不存在』，否则『不存在』会被『存在』抢先命中。
+	for _, suf := range []string{"不存在", "存在"} {
+		if strings.HasSuffix(t, suf) {
+			path := strings.TrimSuffix(t, suf)
+			path = strings.TrimSpace(path)
+			if path == "" {
+				return "", "路径空"
+			}
+			if suf == "存在" {
+				return "test -e " + path, ""
+			}
+			return "test ! -e " + path, ""
+		}
+	}
+	return "", "非白命令且非『…存在』句式"
+}

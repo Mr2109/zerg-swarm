@@ -1,0 +1,35 @@
+{
+  "schema": "zerg/intent-plan/v1",
+  "note": "§十八.3-3 意图 schema（Plan 对象）的四闭集与必备字段真源；消费侧（apply）按它判，生产侧（plan）按它产。不许在别处再抄一份。",
+  "envelope_schema": "zerg/v1",
+  "envelope_kinds": ["Plan"],
+  "fields": ["action", "target", "scope", "preconditions", "expected", "rollback", "evidence", "risk", "budget"],
+  "field_ids": {
+    "action": "F1",
+    "target": "F2",
+    "scope": "F3",
+    "preconditions": "F4",
+    "expected": "F5",
+    "rollback": "F6",
+    "evidence": "F7",
+    "risk": "F8",
+    "budget": "F9"
+  },
+  "extra_fields": ["plan_id", "plan_digest", "approval", "status"],
+  "approval_fields": ["status", "statement_sha256", "fpr", "scope", "issued_at", "expires_at", "max_runs", "runs"],
+  "approval_statuses": ["none", "approved", "expired", "consumed"],
+  "approval_rule": "approval 是**包封里的附加段**（✗ 不动 F1–F7）：`status` 为判头，缺 `status` 或缺整个 `approval` 键 ⇒ 一律读作「未批」（老件读得进 · 退码 0 · ✗ 报错）；`dry_run`/`by` 为旧档兼容两格。",
+  "target_kinds": ["model", "agent", "core", "task", "chat", "memory", "skill"],
+  "actions": ["model.start", "model.stop", "agent.load", "agent.unload", "core.reload", "task.submit", "chat.turn", "memory.write", "skill.update"],
+  "statuses": ["proposed", "approved", "superseded", "applied"],
+  "risk_values": ["low", "high"],
+  "risk_rule": "判定：不可逆 / 触网 / 触凭据 ⇒ high；其余 ⇒ low。",
+  "budget_rule": "可选整数，token 上限。",
+  "error_kinds": ["usage", "failed", "conflict", "not_found", "unsupported", "unreachable", "timeout", "insufficient_resource", "blocked", "unauthenticated"],
+  "layers": ["L1_schema", "L2_reference", "L3_dry_run", "L4_human"],
+  "layer_rule": "四层按序判（L1→L2→L3→L4）；任一层不过 ⇒ 后续层**不跑**（§十八.3-3 判据③）。",
+  "capability_vocab_source": "core/internal/modelreg/schema.go CapabilityNames（18 值闭集 · §十八.3-4 词表真源）",
+  "capability_decidable": ["text", "vision", "tools", "embedding", "rerank"],
+  "capability_counter_rule": "词表外 ⇒ 2（usage）；在词表但无候选 ⇒ 1（failed）—— 一律**不新增码**（§十八.3-4 · 调研-R2:466）。"
+}
+

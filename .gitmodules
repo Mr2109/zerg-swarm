@@ -1,0 +1,6 @@
+[submodule "vendor/searxng"]
+	path = vendor/searxng
+	url = https://github.com/searxng/searxng.git
+[submodule "vendor/rtk"]
+	path = vendor/rtk
+	url = https://github.com/rtk-ai/rtk.git

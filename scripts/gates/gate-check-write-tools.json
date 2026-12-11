@@ -1,0 +1,9 @@
+{
+  "schema": "gate-check-write-tools/1",
+  "generated_by": "zerg gate check check-writer-guard --emit",
+  "head": "46f5bb9d",
+  "count": 0,
+  "regex": "^#\\s*zerg-class:\\s*(read|write)\\s+(D0|D2|D3)\\s*$",
+  "_口径": "名录收写工具 · 强制危险档的分类台账（派生真值表 · 供机检与人读）。真值来自每件自己头部的一行声明（#zerg-class: write D2|D3）—— 与 core/cmd/zerg/main.go 的 dangerSpec 同形状（分类是条目自带的字段，不是外挂名单）。本件由 scripts/gates/check-writer-guard.py 的 G0/G1 双向差集机检；.json 不进 gate check 名录（只收 .py/.sh）也不进脚本清单台账。head = 生成时刻 HEAD 短 sha（只作留痕，机检不比它）。",
+  "items": []
+}

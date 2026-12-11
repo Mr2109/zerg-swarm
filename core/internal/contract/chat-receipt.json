@@ -1,0 +1,18 @@
+{
+  "schema": "zerg/chat-receipt/v1",
+  "note": "子对话回执契约的真源（只新增，不改既有 Go 件）。子代理交付验收的形状：五个必填字段 + 三条 rules。",
+  "required_fields": ["done", "artifacts", "rc", "evidence_ptr", "one_line"],
+  "field_semantics": [
+    {"field": "done", "type": "bool", "desc": "是否完成"},
+    {"field": "artifacts", "type": "[]string", "desc": "落的件（绝对路径或仓内相对路径）"},
+    {"field": "rc", "type": "int", "desc": "最后一条命令的退码（没有跑命令填 0）"},
+    {"field": "evidence_ptr", "type": "string", "desc": "证据指针（rc 输出/日志/盘上读数的定位串）"},
+    {"field": "one_line", "type": "string", "desc": "≤120 字的一句话结论"}
+  ],
+  "rules": [
+    "缺任一必填字段 ⇒ 判未交付",
+    "done=true 但 artifacts 为空 ⇒ 判未交付",
+    "one_line 超 120 字 ⇒ 截断并标 truncated"
+  ]
+}
+

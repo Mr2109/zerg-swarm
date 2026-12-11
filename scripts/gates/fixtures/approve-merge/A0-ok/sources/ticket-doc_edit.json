@@ -1,0 +1,10 @@
+{
+ "tool": "doc_edit",
+ "approver": "Mr2109",
+ "approved_at": "2026-09-23T03:06:09+08:00",
+ "scope": "*",
+ "note": "A0 正控夹具（来源机由 --machine 显式给）",
+ "sig_alg": "ed25519",
+ "key_id": "8b69ad95939df5cf",
+ "sig": "（A0 夹具 · 不是真签）"
+}

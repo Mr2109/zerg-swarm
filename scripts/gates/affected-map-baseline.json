@@ -1,0 +1,11 @@
+{
+  "_口径": "affected-map 棘轮（只许变好）：上限类只许下调、下限类只许上调；任何方向的反向调整都要在缺口账写理由 · 由 check-affected-map --check 现读比对",
+  "schema": "affected-map-baseline/1",
+  "undeclared_max": 0,
+  "files_min": 233,
+  "steps_min": 291,
+  "steps_uncovered_max": 0,
+  "_取数": "2026-11-06 现读新生成的 scripts/gates/affected-map.json：未声明**脚本件现读 28**（不是表自述）· files=197 条目 · steps 合计 228 · 无条目步**现读 0**（227 步 − files 步名 213 − A/B 声明 15）。两态读数（GAP-20261101-11 补映射前 → 后）：undeclared 32 → 28 · files 181 → 197 · steps 211 → 228 · steps_with_edge 196 → 212 · 无条目步 31 → 0（其中 15 条走 _unmapped_steps 的 A/B 声明：A 1 真抽到件 · B 14 纯内联）。",
+  "_判据": "U1 未声明件**现读盘面**（gate-coverage.config.json 的 scan.script_globs 展开 − 表 kind=literal 条目）> undeclared_max ⇒ 红；U2 files 条目 < files_min ⇒ 红（条目被删）；U3 steps 合计 < steps_min ⇒ 红（步映射被删）；U4 无条目步（**步表现读**（precommit-gates.sh 的 add_step）− files[].steps 点到过的步名 − 合格 A/B 声明，现算）> steps_uncovered_max ⇒ 红（新步没接进映射）。steps 元素读不出步名 ⇒ 判不了 rc=2（不拿半份读数冒充全量）。无基线 ⇒ 0（首次上线前不拦）。",
+  "_上调理由": "2026-11-05 GAP-20261101-11：closure:1 补了两条机械路径——(a) 步命令的**执行位**（分号串联 / `||` / `$(…)` / 环境变量前缀之后）都算，不再只认命令开头；(b) id 不在 inproc 表时按 `zerg gate check` **同一把尺**（gateCheckRoster：scripts/ 递归 · .py/.sh ＋ 无后缀活门）唯一命中 ⇒ 认该件为实现件。后果：closure 边 165 → 181（ambiguous 0）、有入边步 196 → 212、无条目步 31 → 15；执行件随步骤边进表 6 个（scripts/gates/{all,check-build-cocoon-optin,real-gates,redaction-probes}.sh ＋ scripts/docs/edit-assert ＋ scripts/gates/mutate-scan）；其中前 4 件原本未声明 ⇒ 本侧 undeclared −4。同期并行会话在盘上新增 4 件（scripts/sandbox/test-{fleet,relay,setup}-sandbox.sh、scripts/gates/two-states-gate-mutate.py）⇒ 净 32 → 28（两态都按当轮现读，不掩饰他路变化）。故把上限/下限**收紧到实测值**（不是放宽）：undeclared_max 31 → 28 · files_min 177 → 196 · steps_min 207 → 227 · 新增 steps_uncovered_max=15。剩余 15 条无条目步是人工档：release B1/B6/B7a/B7b/B8/B12/B14/B16/B17 共 9 条（命令是 `git status`/`codesign`/`sha256` 内联循环，无单一实现件）＋ 3 条语法巡查（`for f in scripts/*.py` 之类，实现就是内联循环）＋ 门137（`zerg atlas dead`，不是 gate check）＋ 门82（内联 git config 链）—— 都不存在可机械唯一判定的实现件，不在本轮口径内，且已被 U4 棘轮锁住只减不增。"
+}

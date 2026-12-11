@@ -1,0 +1,74 @@
+# 公开 CI 归绿（分档：开发机只告警 / 公开制品阻断）—— **新增件 · 只产件、不接线**
+#
+# 真源（逐字）：`Zerg-docs/项目文档/v2.5.11/任务清单-缺口收口-20260923.md:67-69`（`T10`）
+#   判据 ① 开发机档：`source_sha`/`dirty` **只告警**（rc 不拦）
+#        ② 公开制品档：**必须阻断**（`source_sha != HEAD` 或 `dirty != false` ⇒ 红）
+#        ③ 三条缺项照原样登记（① 人面看不见 ② `warnings[]` 恒空 ③ attestation 未出）
+#   落点：`.github/workflows/` + `scripts/gates/` · 依赖：无（`R-25` attestation 按兵不动 ✓ 不引）
+#
+# 本件的**状态**（照实 ✗）
+#   · **未接线**：本件**只** `workflow_dispatch` 触发 —— 不随 push / 不随 tag ⇒
+#     即使将来随公开树落地，也**不会自己跑起来**、不会自己红（`workflow_dispatch` = 人手点）。
+#   · 本件**未**进 `publish/ci/`（那两件是发布时被镜像成公开树 `.github/workflows/*` 的真源，
+#     映射处逐字见 `publish/mirror-public-lib.py:264-265`：`publish/ci/` ⇒ `.github/workflows/<件名>`），
+#     **未**进两器（`DROP_EXACT` / `EXCLUDES`），**未**进 `scripts/公开标记.tsv`（表 = 单写入者 · 波④收口）。
+#   · 要真能跑，需要波④/人签先做三件（本件**不自作主张**）：① 把本件与
+#     `scripts/gates/check-manifest-freshness-profile.py`、`scripts/gates/check-public-ci-green.py`
+#     登记进 `scripts/公开标记.tsv`（`public=no` 或 `yes` 由其裁）；② 决定本件落点
+#     （留在 `.github/workflows/` 还是并入 `publish/ci/`）；③ 给出清单件来源
+#     （公开树**没有 `dist/`** ⇒ `manifest.json` 只能来自构建产物通道）。
+#
+# 口径（三条 · 与设计稿一致）
+#   · **不挂门禁到 `Release（全产物）`**：那是**纯产物通道**（设计-CI适配-v1.1 §六 注意二 / §八 第⑩条裁定）。
+#   · **`uses:` 一律钉全长 commit SHA**（`publish/ci/*.yml` 抬头的规矩；下面那枚照抄私有面同值）。
+#   · **顶层最小权限**：顶层只 `contents: read`（`R-25` 按兵不动 ⇒ **不许**出现 `id-token` / `attestations`）。
+name: 公开 CI 归绿（分档 · 未接线）
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: 清单件路径（公开树没有 dist/ ⇒ 由构建产物通道提供）
+        required: false
+        default: dist/manifest.json
+
+permissions:
+  contents: read
+
+jobs:
+  green-profile:
+    name: 公开 CI 归绿（开发机只告警 / 公开制品阻断）
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 取源码（钉全长 SHA）
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: 件在场自检（缺件**不给结论**，不静默放绿）
+        run: |
+          set -u
+          miss=0
+          for f in scripts/gates/check-manifest-freshness-profile.py \
+                   scripts/gates/check-public-ci-green.py; do
+            if [ -f "$f" ]; then echo "✓ $f"; else echo "✗ 缺件：$f"; miss=1; fi
+          done
+          if [ "$miss" -ne 0 ]; then
+            echo "⇒ 缺件 ⇒ 不给结论（rc=2）：本件未接线，需要在场件（见本件抬头「状态」三条）"
+            exit 2
+          fi
+
+      - name: 开发机档（**只告警** · rc 不拦 —— 分档判在脚本里，单一口径）
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          python3 scripts/gates/check-manifest-freshness-profile.py --profile dev --manifest "$MANIFEST"
+
+      - name: 公开制品档（**必须阻断** · `source_sha != HEAD` 或 `dirty != false` ⇒ 红）
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          python3 scripts/gates/check-manifest-freshness-profile.py --profile public \
+            --release-head "${{ github.sha }}" --manifest "$MANIFEST"
+
+      - name: 三条缺项照原样登记（仅登记 · 不修 ✗）
+        run: |
+          python3 scripts/gates/check-public-ci-green.py --json gaps,gaps_missing

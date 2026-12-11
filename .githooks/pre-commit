@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# pre-commit —— 提交闸的**出口②**（2026-09-20 承接项「门禁挂出口 + must-fail 补齐」）
+#
+# 为什么要有这个文件
+# ------------------
+# 门禁不靠「谁记得」，它靠「**你非从这儿过**」——力量来自**挂在必经之路上**，与记性无关。
+# 对 AI 尤其如此：当天踩的坑（双重转义 · 注册表截断 · 预探测设计被证伪 · 行数断言算错）
+# **全部是脚本当场拦下的**，没有一条靠「记住」。
+#   出口① 只写在文档里（"提交前请跑门禁"） ✗ 靠自觉 ⇒ 等于没有
+#   出口② **git hook（本文件）**             ✓ 敲 commit 自动跑 ⇒ 不通过提交不了
+#   出口③ 唯一出口动作内建                    ✓✓ `scripts/build/zerg-swap-core.sh`（不过门禁不换件）
+#
+# 挂法（一次性 · 本地配置 · hook 随仓走但要人跑这一句才生效）
+# ------------------------------------------------------------
+#     git config core.hooksPath .githooks
+#   （git 默认只读 `.git/hooks/`；`.githooks/` 是**版本化的** hook 目录 ⇒ 换机/克隆后重跑这一句。
+#    撤销：`git config --unset core.hooksPath`）
+#
+# 跑什么（为什么是「快速档」）
+# --------------------------
+#   `scripts/gates/precommit-gates.sh --fast` = 全量里**便宜（实测 ≤2s）且与「刚改的东西」直接相关**
+#   的那批步（**步数与耗时一律以现跑为准 · ✗ 不写死** —— `--fast` 的输出行现印 `FAST_STEPS N 步`）。
+#   全量步数同样**以现跑为准**（`--list` 里现印「共 **N** 步」）⇒ 每次提交都跑不现实
+#   （跑不动 ⇒ 人就会绕过去 ⇒ 门禁等于没有）。★ 全量档**不在本 hook 的提交链上**（本 hook 只跑快速档）：
+#   它靠人手动 / 命令面的全量档出口（`repo commit` 的 `--no-fast`）/ 发布前 / CI 跑：
+#     bash scripts/gates/precommit-gates.sh
+#   快速档**故意不含**：go test / -race · ui clippy+test · mutate-scan · edit-assert · tags ·
+#   freshness D2/D3 与 i18n-drift（后两者当前是 BLOCKED ⇒ 挂进来会让每次提交都被拦，那不是严格，是把闸废掉）。
+#
+# 口径（三条）
+# ----------
+#   ① **只看真退出码**：rc=0 放行 · rc=1 拦住（有失败项）· rc=2 **也拦住**（不给结论 ≠ 绿）；
+#   ② 不通过时打印日志目录（一步一文件）与复核命令 —— 不吞证据；
+#   ③ 绕行必须**显式**：`git commit --no-verify`（留给人事急用；**别**把它写进任何脚本）。
+set -u
+
+# ── 剥掉泄漏的 git 索引面（2026-10-09 · 门①/门82 只在提交钩子面假红的根因）──────────────────
+#   `git commit --only <路径…>` 会把 `GIT_INDEX_FILE` 指到它自己的**临时索引**
+#   （`<仓>/.git/next-index-<pid>.lock`）并**泄进本钩子** ⇒ 下面的物化树与门步里凡读
+#   `git ls-files` 的（门① 覆盖 / 门82 hooksPath）就取到**非暂存面**（更糟：那段临时索引还会被
+#   本趟 `go test` 的夹具改写）⇒ 假红。闸取的是**本仓暂存索引面** ⇒ 这里把泄漏的
+#   `GIT_INDEX_FILE` / `GIT_DIR` / `GIT_WORK_TREE` 逐字剥掉（只留 git 默认发现的索引面）。
+#   ★ 与出口①（`core/cmd/zerg/family_repo_commit.go` 的 `gateEnv` → `stripGitIndexFace`）**同规同批**。
+# ★ 治本（2026-12-01 · 实测：`--only` 提交恒红 · 门①/⑩/73 全点名新件）：
+#   `git commit --only <路径…>` 会把 `GIT_INDEX_FILE` 指到它自己的**临时索引** ——
+#   那正好是「HEAD + 本笔件」＝**提交后是什么样**。下面的物化就该用**它**。
+#   旧形态直接剥掉 ⇒ 物化退回默认索引（= HEAD 旧内容）⇒ 门看不见本笔新增件 ⇒ 恒红 ⇒ 死循环。
+#   改：剥之前先存进 `SAVED_COMMIT_IDX`；**环境里照旧剥干净**（门禁内部仍不见任何索引面，
+#   `stripGitIndexFace` 那条卫生约束一字不改），只在下面那一条 `checkout-index` 上显式指回去。
+SAVED_COMMIT_IDX="${GIT_INDEX_FILE:-}"
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
+
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+  echo "pre-commit: 不在 git 仓内 ⇒ 放行（本 hook 只管本仓的提交）"
+  exit 0
+}
+# ── 重入闸（GAP-20261123-01）────────────────────────────────────────────────
+#   病：本钩子跑门禁期间，若门禁内部任一步触发 `git` 写动作（提交/amend/工作树清理），
+#   会**再次进入本钩子** ⇒ 再起一层同名门禁 ⇒ 撞 gate-run.lock 自锁（整趟挂住）。
+#   修法：本钩子起门禁时导出 ZERG_IN_PRECOMMIT=1；已经在该标记里再被调用 ⇒ 直接放行。
+#   ★ 只拦「门禁内部再触发的那一层」；人手工 commit 不带标记 ⇒ 照旧跑闸，保护不减。
+if [ "${ZERG_IN_PRECOMMIT:-}" = "1" ]; then
+  echo "pre-commit: 嵌套提交（门禁内部触发的 git 写动作）⇒ 跳过重复跑闸（外层已在跑）"
+  exit 0
+fi
+
+# ── 面⑪ 治本（2026-11-24）：公开面 counts 自动重生 ────────────────────────────
+#   病：`publish/docs/CLI.*.md` 把命令树读数静态写死，只能「提交后 refresh-docs」重生
+#       ⇒ 任何新增命令，pre-commit 必然先红一次（鸡生蛋）。
+#   治法：跑门前先 `--refresh`（用门自己算的三格读数，原子重写页面三处锚点），
+#       并把改动并入本次提交 —— 顺序铁律「先重生成 → 再判门 → 再 git add 该页」。
+#   ✗ 不许放宽门判据来凑绿：refresh 只写页面，门仍然逐字对拍。
+# ★ 2026-12-10（门⑦ R2 归零 · Mr2109 拍板）：原来这里两步（gen-cli-reference --emit 与
+#   check-public-face-commands --refresh）+ 拷贝/删横幅/git diff 检查，已**整段搬进**
+#   `zerg repo commit`（`core/cmd/zerg/family_repo_commit.go` 的 regenPublicFacePages）。
+#   自举铁律：提交闸不许依赖它自己守的东西 ⇒ 本 hook **零 zerg 调用**。
+
+GATE="${REPO_ROOT}/scripts/gates/precommit-gates.sh"
+if [ ! -f "${GATE}" ]; then
+  # 缺件**不给结论**：不许静默放绿（与 precheck 同一口径）
+  echo "pre-commit: ✗ 找不到 ${GATE} ⇒ 缺件不许静默放绿，本次提交请人工确认后再来（或 --no-verify 显式绕行）"
+  exit 1
+fi
+
+# ── 物化索引面（缺口 `GAP-20260927-79` · 2026-10-08）──────────────────────────────
+#   提交闸对**工作树**取证而非**索引面** ⇒ 未跟踪件 / 未暂存件会替提交者变绿（假绿）。
+#   修法：把当前索引物化到**仓外同级**临时目录（`git checkout-index -a -f`），再以
+#   `ZERG_GATE_REPO_ROOT` 指过去跑闸（`precommit-gates.sh:196` 的**专用旋钮** ⇒ 闸脚本一行不改）。
+#   ★ 明确**排除 `git archive HEAD`**：HEAD ≠ 索引 ⇒ 对 HEAD 取证同样会给假绿。
+#   ★ 物化树补一枚 `.git` 符号链接（指向真仓 `.git`）：门82（hooksPath 挂载链）等**依赖 .git**
+#     的步在物化树里跑 —— 没有 `.git` 时 `git config --local core.hooksPath` 读不到 ⇒ 判红（实测）。
+#     门禁步全体只读 ⇒ 只读共享真 `.git`。物化失败 ⇒ **不给结论**（不许静默回落到工作树面）。
+#   ★ 同理补一枚 `bin` 符号链接：`bin/zerg` 不被 git 跟踪 ⇒ 物化树里没有它，而
+#     `cli-matrix` 两档格按「仓根有没有 bin/」定档、缺口账导出器的在盘守卫拿 `<root>/bin/zerg`
+#     ⇒ 缺它则整包测试与门跑假红（实测 · 2026-10-08）。门禁步只读 ⇒ 只读共享真 `bin/`。
+MAT_ROOT="$(mktemp -d "$(dirname "${REPO_ROOT}")/.zerg-precommit-idx.XXXXXX" 2>/dev/null)" || {
+  echo "pre-commit: ✗ 建不了索引物化目录 ⇒ 不给结论（不许静默回落到工作树面）"
+  exit 2
+}
+# 自回收：先摘 `.git` 链接再删目录（`rm -rf` 不跟链，显式摘更稳）。
+cleanup_mat() { rm -f "${MAT_ROOT}/.git" "${MAT_ROOT}/bin" 2>/dev/null; rm -rf "${MAT_ROOT}" 2>/dev/null; }
+trap 'cleanup_mat' EXIT INT TERM HUP
+# ★ 治本（2026-12-01）：`git commit --only` 给了临时索引（= HEAD + 本笔件 = 提交后的样子）
+#   ⇒ 物化**它**；没有（普通 commit，件已在真索引里）⇒ 物化默认索引，行为与改前一致。
+if [ -n "${SAVED_COMMIT_IDX}" ] && [ -f "${SAVED_COMMIT_IDX}" ]; then
+  MAT_CHECKOUT=(env "GIT_INDEX_FILE=${SAVED_COMMIT_IDX}" git -C "${REPO_ROOT}" checkout-index -a -f --prefix="${MAT_ROOT}/")
+else
+  MAT_CHECKOUT=(git -C "${REPO_ROOT}" checkout-index -a -f --prefix="${MAT_ROOT}/")
+fi
+if ! "${MAT_CHECKOUT[@]}" ; then
+  echo "pre-commit: ✗ 物化索引失败 ⇒ 不给结论（不许静默回落到工作树面）"
+  exit 2
+fi
+ln -s "${REPO_ROOT}/.git" "${MAT_ROOT}/.git" 2>/dev/null || true
+[ -d "${REPO_ROOT}/bin" ] && ln -s "${REPO_ROOT}/bin" "${MAT_ROOT}/bin" 2>/dev/null || true
+
+OUT="${ZERG_PRECOMMIT_OUT:-${TMPDIR:-/tmp}/zerg-precommit-$(date +%Y%m%d-%H%M%S)}"
+echo "── pre-commit（出口② · 快速档 · 仓根 ${REPO_ROOT} · **索引面** ${MAT_ROOT}）──"
+echo "   日志一步一文件：${OUT}"
+
+# ★ 破环口（GAP-20261027-05 · 2026-10-27）：`zerg repo commit` 已经把**同一索引面**的快速档
+#   跑完并通过，并把那次日志目录写成单次通行证。核到「文件在 ∧ 内容 == 本次 OUT ∧ 写入 ≤600s」
+#   就跳过重复跑；任何一条不满足 ⇒ 照旧自己跑（fail-closed：宁可多跑一趟，不可漏跑）。
+#   为什么需要：钩子不认 `--waive` ⇒ 人签例外在钩子面前失效；且每笔提交白跑一趟。
+if [ -n "${ZERG_PRECOMMIT_PASS:-}" ] && [ -f "${ZERG_PRECOMMIT_PASS}" ]; then
+  # 通行证格式（2026-11-03 起）：`<treeSHA><TAB><日志目录>`
+  # 旧格式（只有日志目录、无 TAB）一律视为**无效** ⇒ 照旧自己跑（fail-closed）。
+  PASS_RAW="$(cat "${ZERG_PRECOMMIT_PASS}" 2>/dev/null || true)"
+  PASS_SHA="${PASS_RAW%%	*}"
+  PASS_OUT="${PASS_RAW#*	}"
+  PASS_MTIME="$(stat -f %m "${ZERG_PRECOMMIT_PASS}" 2>/dev/null || echo 0)"
+  PASS_AGE=$(( $(date +%s) - PASS_MTIME ))
+  # 自己这一侧的索引面指纹 —— 与命令面 `git write-tree` 同源同口径。
+  CUR_SHA="$(git write-tree 2>/dev/null || true)"
+  if [ -n "${PASS_SHA}" ] && [ "${PASS_SHA}" != "${PASS_RAW}" ] \
+     && [ -n "${CUR_SHA}" ] && [ "${PASS_SHA}" = "${CUR_SHA}" ] \
+     && [ "${PASS_AGE}" -ge 0 ] && [ "${PASS_AGE}" -le 600 ]; then
+    rm -f "${ZERG_PRECOMMIT_PASS}"
+    echo "✓ pre-commit：命令面已跑过**同一索引面**（树 ${PASS_SHA:0:12} · ${PASS_AGE}s 前）⇒ 本钩子不再重复跑"
+    exit 0
+  fi
+  # 指纹不一致 = 索引面变了（别人又暂存了东西 / 命令面那趟不是这个树）⇒ 必须重跑。
+  if [ -n "${PASS_SHA}" ] && [ -n "${CUR_SHA}" ] && [ "${PASS_SHA}" != "${CUR_SHA}" ]; then
+    echo "⚠ pre-commit：通行证指纹 ${PASS_SHA:0:12} 与当前索引面 ${CUR_SHA:0:12} 不一致 ⇒ 重跑本钩子（fail-closed）"
+  fi
+fi
+
+ZERG_IN_PRECOMMIT=1 ZERG_GATE_REPO_ROOT="${MAT_ROOT}" bash "${GATE}" --fast --outdir "${OUT}"
+rc=$?
+if [ "${rc}" -eq 0 ]; then
+  echo "✓ pre-commit 通过（快速档 rc=0）⇒ 放行本次提交"
+  exit 0
+fi
+echo
+echo "✗ pre-commit **拦下本次提交**（快速档 rc=${rc}）—— 逐条看上面报红/不给结论的步骤"
+echo "   复核（同一条命令）：bash scripts/gates/precommit-gates.sh --fast --outdir ${OUT}"
+#   全量步数**现算**：走闸脚本自带的**机读面** `--list --json`（单对象 `{"count":N,…}`）取 `count` ——
+#   ✗ 不再从人类可读输出里正则抠「共 N 步」：那种解析**文案一字变就静默失效**（GAP-20260927-213）。
+#   取不出 / 形态漂移 / 闸非零退 ⇒ FULL_N 置空，下面**响亮**回落（带 rc），✗ 不静默取 0。
+FULL_JSON="$(bash "${GATE}" --list --json 2>/dev/null)"; FULL_RC=$?
+FULL_N=""
+if [ "${FULL_RC}" -eq 0 ]; then
+  case "${FULL_JSON}" in
+    *'"count":'*) FULL_N="${FULL_JSON#*\"count\":}"; FULL_N="${FULL_N%%[!0-9]*}" ;;
+  esac
+  case "${FULL_N}" in
+    '' | *[!0-9]*) FULL_N="" ;;
+  esac
+fi
+if [ -n "${FULL_N}" ]; then
+  echo "   全量档（提交前最后一道 · 现算 ${FULL_N} 步）：bash scripts/gates/precommit-gates.sh"
+else
+  echo "   全量档（提交前最后一道 · 步数以现跑为准 · ⚠ 机读面读数失败 rc=${FULL_RC}）：bash scripts/gates/precommit-gates.sh"
+fi
+echo "   急事绕行（**显式**，会被 git 记在命令历史里）：git commit --no-verify"
+exit 1

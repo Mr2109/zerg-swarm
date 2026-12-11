@@ -1,0 +1,2257 @@
+{
+ "schema": "dangling-refs-registry/1",
+ "_what": "check-dangling-refs.py（主仓悬空引用 `docs/… 指向不存在`）的**豁免/登记表**。写进表 = `有意保留`（ledger 类：机读清单/基线台账记的是**当时**的路径，改了就是改史）⇒ 输出里标 `已登记`，**不计命中**，但**照样逐条打印**（豁免 ≠ 隐藏）。",
+ "_forms": "三种登记形态，**整件豁免（既不给 ref 也不给 ref_prefix）= 洗白 ⇒ 脚本 rc=2 拒**：① `ref` 逐处（这一件里的这一条引文）；② `ref_prefix` 前缀（这一件里以该前缀开头的全部引文；前缀外照旧算命中 —— 不许越界）；③ 每条必须带 `reason` + `date`（缺任一 ⇒ rc=2，与 `scripts/docs/doc-freshness.config.json` 的 `_allowlist_note` 同口径）。★ 2026-12-05 边界（`GAP-20261128-08`）：前缀必须**比扫描面本身更具体** —— 本门只扫 `docs/…` 类，`ref_prefix: \"docs/\"` 对那一件等于把该件全部引文一笔勾掉 = 换名的整件豁免 ⇒ rc=2 拒；测试件/testdata 内的假路径由 §口径① 客观分类，不需要登记。",
+ "_why_live_not_here": "**活指路（live）不进本表** —— 它们的处置是「改指真源现落点」，不是豁免（口径先例：提交 `a9768d97` 的 7 件 19 处）。本表只收「该保留」的那些。",
+ "_scope_note": "本批（2.5.11 第 3 项前半续）只登记 Top 6 件 + live 前 6 件（并集 12 件）里的 ledger 类；其余件的 ledger 存量仍以「命中」形式留在本门清单里（只报告档），逐批收。 2026-10-05（GAP-20261005-18）：本门扩判**跨仓引用**（`Zerg-docs/…` / 裸 `项目文档/…`，判文仓根）⇒ 同批把该面上**既有**的占位/夹具/举例/记录项逐处登记（36 条）。",
+ "entries": [
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref_prefix": "docs/01-设计/",
+   "class": "ledger",
+   "reason": "设计稿族：本处是**告警清单与改名台账**（「可改面 N5×5…」「唯一 live FAIL = …」「`git mv` 已落地（2026-09-18 22:2x）」）—— 记的是当时的命中与动作。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref_prefix": "docs/调研/",
+   "class": "ledger",
+   "reason": "调研稿/子报告族：本处为「原列四项之一已迁出仓」的清单与「作业日志是记录」的条目说明。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref_prefix": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "冻结归档族（17 套快照）：本处是冻结区清单与「只报不计退码」的判据说明。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref_prefix": "docs/issues/",
+   "class": "ledger",
+   "reason": "引擎数据 issues 族（已迁 `Zerg-docs/issues/`）：本处为迁址记录。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref": "docs/thunderbolt",
+   "class": "ledger",
+   "reason": "N5 告警清单里的前缀条目（`docs/thunderbolt`）—— 自带保留注，**本项红线：不改**（记当时告警数）。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref": "docs/.history",
+   "class": "ledger",
+   "reason": "排除域（EXCL）清单里的目录名条目 —— 判据数据，不是指路。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref": "docs/.obsidian",
+   "class": "ledger",
+   "reason": "同上：排除域清单里的目录名条目。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref": "docs/INDEX.md",
+   "class": "ledger",
+   "reason": "「已按建议路径落地」的收尾记录（真入口今天 = `docs/index-nav.md`）—— 记当时动作。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref": "docs/新目录-20260918/",
+   "class": "ledger",
+   "reason": "N7 用例的样例目录名（夹具）。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref": "docs/虫族文档/",
+   "class": "ledger",
+   "reason": "主树镜像副本条目（2026-09-19 退役）：记当时。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-freshness.md",
+   "ref_prefix": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "冻结归档族：本处是**当时的命中读数**（「`docs/项目文档/v2.5.10/INDEX.md`：红 · drift ……」）与登记条目 —— 记当时，不改。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-freshness.md",
+   "ref_prefix": "docs/02-调研/",
+   "class": "ledger",
+   "reason": "调研稿族（已迁 `Zerg-docs/02-调研/`）：本处为「外部引用域 170 条全落在 `docs/02-调研/raw/`」的历史统计。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-freshness.md",
+   "ref_prefix": "docs/调研/",
+   "class": "ledger",
+   "reason": "调研稿/子报告族：本处为「原 `docs/调研/multi-agent-源码` 已删除 ⇒ 条目删除」与「只有 1 条生效」的登记记录。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-freshness.md",
+   "ref": "docs/INDEX.md",
+   "class": "ledger",
+   "reason": "当时 D1 命中读数「文件不存在 45（18 个不同目标）：17 条是 `docs/INDEX.md`」—— 记当时（真入口 = `docs/index-nav.md`）。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-doc-freshness.md",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "「原第二项 `docs/issues/` 已于 2026-09-19 分家至 `Zerg-docs/` ⇒ 不再有该区」—— 判据说明/记当时。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-dangling-refs.md",
+   "ref": "docs/01-设计/设计-文档体系-v1.0.md",
+   "class": "ledger",
+   "reason": "说明书「本批落地账」里点的是**本批的缺口**（`docs/zh/参考-版本与锚.md` 那 56 处规范出处指向它）—— 记的是「超 `dev_edit` 批准范围 ⇒ 只报不改」，不是指路；等范围签宽后改指。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-dangling-refs.md",
+   "ref": "docs/a.md",
+   "class": "ledger",
+   "reason": "说明书里举例用的假件名（「夹具/探针里的假路径」那一格的例子）。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "scripts/gates/check-dangling-refs.md",
+   "ref": "docs/issues",
+   "class": "ledger",
+   "reason": "说明书「未覆盖形态」里举的运行期路径树示例（`filepath.Join(workDir, \"docs\", \"issues\")`）。",
+   "date": "2026-09-22"
+  },
+  {
+   "file": "AGENTS.md",
+   "ref": "Zerg-docs/项目文档/v",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为指路措辞「真源」；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "CHANGELOG.md",
+   "ref": "Zerg-docs/项目文档/v",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_anchor_uniqueness.go",
+   "ref": "项目文档/件.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_anchor_uniqueness_test.go",
+   "ref": "项目文档/件.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为夹具/探针里的假路径；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_gap_ledger_face.go",
+   "ref": "项目文档/vX/账.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为夹具/探针里的假路径；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "Zerg-docs/01-设计/旧文.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为代码/数据里的字串（判据常量 · 配置值 · 夹具键值）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources_test.go",
+   "ref": "Zerg-docs/01-设计/旧文.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为代码/数据里的字串（判据常量 · 配置值 · 夹具键值）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/decision_records_test.go",
+   "ref": "Zerg-docs/01-设计/决策记录/NNNN-",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_dev_edit.go",
+   "ref": "Zerg-docs/x.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references.go",
+   "ref": "Zerg-docs/Zerg-归档",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/internal/chat/chat_docs_root_test.go",
+   "ref": "项目文档/%s/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/internal/chat/chat_tool_docsearch.go",
+   "ref": "项目文档/vX.Y.Z/x.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为记录当时事实的措辞「历史」；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/internal/contract/decision-records.json",
+   "ref": "Zerg-docs/01-设计/决策记录/NNNN-",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为机读件（清单/基线容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/internal/contract/reap.json",
+   "ref": "Zerg-docs/archive/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为机读件（清单/基线容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/internal/contract/registry.json",
+   "ref": "Zerg-docs/01-设计/契约变更/NNNN-",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为机读件（清单/基线容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "docs/site/nav.md",
+   "ref": "项目文档/v2.5.10/变更-v2.5.9.md",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为代码/数据里的字串（判据常量 · 配置值 · 夹具键值）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "docs/skills/code-quality.md",
+   "ref": "Zerg-docs/项目文档/vX.Y.Z/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "Zerg-docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为表格式清单/台账行；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "publish/private-paths.txt",
+   "ref": "Zerg-docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为机读件（清单/基线容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "Zerg-docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为夹具/探针里的假路径；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-freshness.md",
+   "ref": "Zerg-docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为夹具/探针里的假路径；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "Zerg-docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为夹具/探针里的假路径；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-name.md",
+   "ref": "Zerg-docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "GAP-20261005-18 跨仓面登记（原仅判裸 `docs/…` ⇒ 此面从未登记）：该项为默认：正文/注释里的路径引用（非记录性容器）；属占位/夹具/举例/记录当时事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref_prefix": "Zerg-docs/",
+   "class": "ledger",
+   "reason": "**本表自身**：表里逐处记的**被登记引文原文**（含跨仓 `Zerg-docs/…` 形态）—— 是判据数据，改它 = 改判据（与同件 `docs/` 前缀登记同规）。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref_prefix": "项目文档/",
+   "class": "ledger",
+   "reason": "同上：本表数据里的裸跨仓形态（`项目文档/…`）。",
+   "date": "2026-10-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref_prefix": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "记录当时事实的措辞「冻结」：本处是件头注释「（`docs/项目文档/*` 冻结档已随分家移出工作树；`--scope wide` 现读同为 39 篇 / 0 锚）」，记的是**分家后**的既成事实，非活指路 ⇒ 保留不改史。",
+   "date": "2026-10-12"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary_test.go",
+   "ref_prefix": "docs/zh/sub",
+   "class": "ledger",
+   "reason": "运行期路径（拼接首段是变量 · 运行期根 ≠ 仓根）：本处是测试用例里的**运行期**路径实参 `--paths docs/zh/sub`，不由仓根解析 ⇒ 记运行时事实，不改。",
+   "date": "2026-10-12"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "Zerg-docs/01-设计/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/01-设计/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/02-调研/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/03-评审/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref": "docs/Agent模块.md",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref": "docs/INDEX.md",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/issues/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/新目录-20260918/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref": "docs/模块Agent说明.md",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref": "docs/模块A说明.md",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref": "docs/混用目录",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/混用目录/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref": "docs/设计-模块v2.1.md",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/调研/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name_test.go",
+   "ref_prefix": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "本件是 check_doc_name 的自检夹具：全部引用都在 `cdnWrite(t, filepath.Join(root, \"docs/…\"), …)` 与期望表 map 里，用来在临时根下**造出**待检查的假件（含 `docs/混用目录/`、缺序号、扩展名混用等负控情形）—— 路径从不存在、也不该存在。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref": "docs/INDEX.md",
+   "class": "ledger",
+   "reason": "本件内嵌自检夹具：引用全部出现在 `cdfMkroot(map[string]string{\"docs/a.md\": …})` 与 `\"spec_doc\": \"docs/设计.md\"` 这类**夹具根构造**里，用于在临时目录造链接语料（好链/坏链/空格/外链/行号越界等负控）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref": "docs/a.md",
+   "class": "ledger",
+   "reason": "本件内嵌自检夹具：引用全部出现在 `cdfMkroot(map[string]string{\"docs/a.md\": …})` 与 `\"spec_doc\": \"docs/设计.md\"` 这类**夹具根构造**里，用于在临时目录造链接语料（好链/坏链/空格/外链/行号越界等负控）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref": "docs/b.md",
+   "class": "ledger",
+   "reason": "本件内嵌自检夹具：引用全部出现在 `cdfMkroot(map[string]string{\"docs/a.md\": …})` 与 `\"spec_doc\": \"docs/设计.md\"` 这类**夹具根构造**里，用于在临时目录造链接语料（好链/坏链/空格/外链/行号越界等负控）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref": "docs/nope.md",
+   "class": "ledger",
+   "reason": "本件内嵌自检夹具：引用全部出现在 `cdfMkroot(map[string]string{\"docs/a.md\": …})` 与 `\"spec_doc\": \"docs/设计.md\"` 这类**夹具根构造**里，用于在临时目录造链接语料（好链/坏链/空格/外链/行号越界等负控）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref_prefix": "docs/v1/",
+   "class": "ledger",
+   "reason": "本件内嵌自检夹具：引用全部出现在 `cdfMkroot(map[string]string{\"docs/a.md\": …})` 与 `\"spec_doc\": \"docs/设计.md\"` 这类**夹具根构造**里，用于在临时目录造链接语料（好链/坏链/空格/外链/行号越界等负控）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref": "docs/规范不存在.md",
+   "class": "ledger",
+   "reason": "本件内嵌自检夹具：引用全部出现在 `cdfMkroot(map[string]string{\"docs/a.md\": …})` 与 `\"spec_doc\": \"docs/设计.md\"` 这类**夹具根构造**里，用于在临时目录造链接语料（好链/坏链/空格/外链/行号越界等负控）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref": "docs/设计.md",
+   "class": "ledger",
+   "reason": "本件内嵌自检夹具：引用全部出现在 `cdfMkroot(map[string]string{\"docs/a.md\": …})` 与 `\"spec_doc\": \"docs/设计.md\"` 这类**夹具根构造**里，用于在临时目录造链接语料（好链/坏链/空格/外链/行号越界等负控）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/CLI.zh-CN.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/INDEX.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/MODELS.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/QWEN38_FLASH_NEXT.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/SSD_STREAMING.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/STRIX_HALO.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/X",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/X.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/bridge_api_doc.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/description",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/docindex.json",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/index.json",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/issues",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref_prefix": "docs/issues/",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref_prefix": "docs/thunderbolt/",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref_prefix": "docs/ui/",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref_prefix": "docs/v1.0.2/",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/x.en.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/x.md",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/testdata/skills-refs-baseline.json",
+   "ref": "docs/xx",
+   "class": "ledger",
+   "reason": "机读基线清单：每行是「skill 引用件|被引用的仓内路径」，记的是**当时**扫出的引用集合（含已退役的 `docs/MODELS.md` / `docs/issues/archive-internal-20260906/` 等）。改它就是改史 ⇒ 按登记表 `_what` 口径归 ledger。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary.go",
+   "ref_prefix": "docs/en/",
+   "class": "ledger",
+   "reason": "词表检查的内嵌自检夹具：引用全部是 `terms(\"docs/zh/a.md\", …)` / `terms(\"docs/en/a.md\", …)` 的**第一个实参**（夹具页路径）+ `chglFmOK` 里的 `translation_of: docs/x.md` 示例 frontmatter，用于在内存里验 T2 命中/豁免规则。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary.go",
+   "ref": "docs/x.md",
+   "class": "ledger",
+   "reason": "词表检查的内嵌自检夹具：引用全部是 `terms(\"docs/zh/a.md\", …)` / `terms(\"docs/en/a.md\", …)` 的**第一个实参**（夹具页路径）+ `chglFmOK` 里的 `translation_of: docs/x.md` 示例 frontmatter，用于在内存里验 T2 命中/豁免规则。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary.go",
+   "ref_prefix": "docs/zh/",
+   "class": "ledger",
+   "reason": "词表检查的内嵌自检夹具：引用全部是 `terms(\"docs/zh/a.md\", …)` / `terms(\"docs/en/a.md\", …)` 的**第一个实参**（夹具页路径）+ `chglFmOK` 里的 `translation_of: docs/x.md` 示例 frontmatter，用于在内存里验 T2 命中/豁免规则。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref_prefix": "docs/.obsidian/",
+   "class": "ledger",
+   "reason": "本件是门脚本的读者向说明文，引用都在**变更沿革与规则表**里：写明「原 `docs/02-调研/raw/` 与 `docs/issues/` 两条**已删**」「`docs/虫族文档/` 已随镜像退役」「`docs/项目文档/v<X>/` 是他版快照」—— 记的是当时的目录事实与排除规则，改成今天路径就篡改了沿革。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref_prefix": "docs/01-设计/",
+   "class": "ledger",
+   "reason": "本件是门脚本的读者向说明文，引用都在**变更沿革与规则表**里：写明「原 `docs/02-调研/raw/` 与 `docs/issues/` 两条**已删**」「`docs/虫族文档/` 已随镜像退役」「`docs/项目文档/v<X>/` 是他版快照」—— 记的是当时的目录事实与排除规则，改成今天路径就篡改了沿革。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref_prefix": "docs/02-调研/",
+   "class": "ledger",
+   "reason": "本件是门脚本的读者向说明文，引用都在**变更沿革与规则表**里：写明「原 `docs/02-调研/raw/` 与 `docs/issues/` 两条**已删**」「`docs/虫族文档/` 已随镜像退役」「`docs/项目文档/v<X>/` 是他版快照」—— 记的是当时的目录事实与排除规则，改成今天路径就篡改了沿革。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref_prefix": "docs/issues/",
+   "class": "ledger",
+   "reason": "本件是门脚本的读者向说明文，引用都在**变更沿革与规则表**里：写明「原 `docs/02-调研/raw/` 与 `docs/issues/` 两条**已删**」「`docs/虫族文档/` 已随镜像退役」「`docs/项目文档/v<X>/` 是他版快照」—— 记的是当时的目录事实与排除规则，改成今天路径就篡改了沿革。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref_prefix": "docs/zh/",
+   "class": "ledger",
+   "reason": "本件是门脚本的读者向说明文，引用都在**变更沿革与规则表**里：写明「原 `docs/02-调研/raw/` 与 `docs/issues/` 两条**已删**」「`docs/虫族文档/` 已随镜像退役」「`docs/项目文档/v<X>/` 是他版快照」—— 记的是当时的目录事实与排除规则，改成今天路径就篡改了沿革。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref_prefix": "docs/虫族文档/",
+   "class": "ledger",
+   "reason": "本件是门脚本的读者向说明文，引用都在**变更沿革与规则表**里：写明「原 `docs/02-调研/raw/` 与 `docs/issues/` 两条**已删**」「`docs/虫族文档/` 已随镜像退役」「`docs/项目文档/v<X>/` 是他版快照」—— 记的是当时的目录事实与排除规则，改成今天路径就篡改了沿革。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref_prefix": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "本件是门脚本的读者向说明文，引用都在**变更沿革与规则表**里：写明「原 `docs/02-调研/raw/` 与 `docs/issues/` 两条**已删**」「`docs/虫族文档/` 已随镜像退役」「`docs/项目文档/v<X>/` 是他版快照」—— 记的是当时的目录事实与排除规则，改成今天路径就篡改了沿革。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_approve_ci.go",
+   "ref": "docs/项目文档/v2.5.11",
+   "class": "ledger",
+   "reason": "跨行拼接：Zerg- 在上一行字符串末尾（形如 “仓同级 `Zerg-” + 字面换行），本行的 docs/项目文档/v2.5.11 是其续行 ⇒ 运行时拼成 Zerg-docs/项目文档/v2.5.11（正确落点）。门按行内字面判、看不到上一行前缀 ⇒ 误判为悬空。★ 2026-11-28 实测：照门建议改成 Zerg-docs/… 会让运行时拼成 Zerg-Zerg-docs/…，把帮助面改坏 —— TestCacsHelp_GoldenSHA256 当场红（1113≠1108 字节）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_approve_ci_test.go",
+   "ref": "docs/项目文档/v2.5.11",
+   "class": "ledger",
+   "reason": "跨行拼接：Zerg- 在上一行字符串末尾（形如 “仓同级 `Zerg-” + 字面换行），本行的 docs/项目文档/v2.5.11 是其续行 ⇒ 运行时拼成 Zerg-docs/项目文档/v2.5.11（正确落点）。门按行内字面判、看不到上一行前缀 ⇒ 误判为悬空。★ 2026-11-28 实测：照门建议改成 Zerg-docs/… 会让运行时拼成 Zerg-Zerg-docs/…，把帮助面改坏 —— TestCacsHelp_GoldenSHA256 当场红（1113≠1108 字节）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_approve_closedset.go",
+   "ref": "docs/项目文档/v2.5.11",
+   "class": "ledger",
+   "reason": "跨行拼接：Zerg- 在上一行字符串末尾（形如 “仓同级 `Zerg-” + 字面换行），本行的 docs/项目文档/v2.5.11 是其续行 ⇒ 运行时拼成 Zerg-docs/项目文档/v2.5.11（正确落点）。门按行内字面判、看不到上一行前缀 ⇒ 误判为悬空。★ 2026-11-28 实测：照门建议改成 Zerg-docs/… 会让运行时拼成 Zerg-Zerg-docs/…，把帮助面改坏 —— TestCacsHelp_GoldenSHA256 当场红（1113≠1108 字节）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_slice.go",
+   "ref": "docs/01-设计/切片合同-模板.md:1",
+   "class": "ledger",
+   "reason": "**改写示例**：本处是「含糊措辞 → 具体写法」的示范文本（`例：\\`docs/01-设计/切片合同-模板.md:1\\``），路径是**示范写法**不是可点的引用 —— 读者要照着改成自己那一件的路径。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_slice.go",
+   "ref": "docs/01-设计/切片合同-模板.md",
+   "class": "ledger",
+   "reason": "**改写示例**：本处是「含糊措辞 → 具体写法」的示范文本（`例：\\`docs/01-设计/切片合同-模板.md:1\\``），路径是**示范写法**不是可点的引用 —— 读者要照着改成自己那一件的路径。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name.go",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "**沿革说明**：本句在讲「原来叫什么、何时搬走」（形如「`docs/项目文档/` 已于 2026-09-26 分家至仓外 `Zerg-docs/项目文档/`」）。把它改成新名，就等于说「原来就叫新名」⇒ 篡改历史。★ 实测：改了会破黄金读数（TestCheckDocNameGatePort_Golden* 逐字比对门输出）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_name.go",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "**沿革说明**：本句在讲「原来叫什么、何时搬走」（形如「`docs/项目文档/` 已于 2026-09-26 分家至仓外 `Zerg-docs/项目文档/`」）。把它改成新名，就等于说「原来就叫新名」⇒ 篡改历史。★ 实测：改了会破黄金读数（TestCheckDocNameGatePort_Golden* 逐字比对门输出）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta.go",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "**沿革说明**：本句在讲「原来叫什么、何时搬走」（形如「`docs/项目文档/` 已于 2026-09-26 分家至仓外 `Zerg-docs/项目文档/`」）。把它改成新名，就等于说「原来就叫新名」⇒ 篡改历史。★ 实测：改了会破黄金读数（TestCheckDocNameGatePort_Golden* 逐字比对门输出）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta.go",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "**沿革说明**：本句在讲「原来叫什么、何时搬走」（形如「`docs/项目文档/` 已于 2026-09-26 分家至仓外 `Zerg-docs/项目文档/`」）。把它改成新名，就等于说「原来就叫新名」⇒ 篡改历史。★ 实测：改了会破黄金读数（TestCheckDocNameGatePort_Golden* 逐字比对门输出）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "docs/项目文档/v2.5.10/",
+   "class": "ledger",
+   "reason": "**沿革说明**：本句在讲「原来叫什么、何时搬走」（形如「`docs/项目文档/` 已于 2026-09-26 分家至仓外 `Zerg-docs/项目文档/`」）。把它改成新名，就等于说「原来就叫新名」⇒ 篡改历史。★ 实测：改了会破黄金读数（TestCheckDocNameGatePort_Golden* 逐字比对门输出）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness_test.go",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/good/a-good.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/bad/bad-type.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/shapes/s-empty-list.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/shapes/s-null.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/shapes/s-missing.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/skills/warn.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/blk/b.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_meta_test.go",
+   "ref": "docs/nofm/x.md",
+   "class": "ledger",
+   "reason": "**测试夹具**：路径在 t.TempDir() 造出来的临时仓里，**不存在也不该存在**（用来验「好件/坏件/空/缺字段」等判据分支）。",
+   "date": "2026-11-28"
+  },
+  {
+   "file": "core/cmd/zerg/family_gap.go",
+   "ref": "Zerg-docs/项目文档/v2.5.13/缺口总账-20260925.md#",
+   "class": "ledger",
+   "reason": "例·锚形态（真源文件在盘；`#` 是锚位占位）⇒ 假红该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/precommit-gates.sh",
+   "ref": "docs/pub/tools/slice",
+   "class": "ledger",
+   "reason": "历史指路 · Zerg-docs 现查无落点 ⇒ 留白待核（其余 5 处已真改指 Zerg-docs/docs-gate）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg-core/main.go",
+   "ref": "docs/CONFIGURATION",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：运行时提示文字——指公开仓版式（公开仓 docs/CONFIGURATION 在；主仓侧三树无是版式差）",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_ai_direct_edits_test.go",
+   "ref": "docs/a.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_ai_direct_edits_test.go",
+   "ref": "docs/b.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_anchor_uniqueness.go",
+   "ref": "docs/件.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是W-45 夹具串（写 TMPDIR 的假目标）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_anchor_uniqueness.go",
+   "ref": "docs/没有这件.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是W-45 夹具串（写 TMPDIR 的假目标）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_anchor_uniqueness_test.go",
+   "ref": "docs/件.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_anchor_uniqueness_test.go",
+   "ref": "docs/没有这件.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_freshness.go",
+   "ref": "docs/其他/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是targets_glob 夹具 JSON（生成面形态）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_number_live.go",
+   "ref": "docs/tree.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是正则片段＋wantSub 夹具串（形态描述）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_number_live.go",
+   "ref": "docs/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是正则片段＋wantSub 夹具串（形态描述）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_docs_orphans_links.go",
+   "ref": "docs/NOPE.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是T11 夹具（写 TMPDIR 的假 README）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary_test.go",
+   "ref": "docs/en/b4.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径（与词表已登记 6 处同族）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary_test.go",
+   "ref": "docs/en/good.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径（与词表已登记 6 处同族）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary_test.go",
+   "ref": "docs/zh/bad.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径（与词表已登记 6 处同族）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary_test.go",
+   "ref": "docs/zh/good.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径（与词表已登记 6 处同族）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary_test.go",
+   "ref": "docs/zh/空",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径（与词表已登记 6 处同族）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_glossary_test.go",
+   "ref": "docs/没有这份.tsv",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径（与词表已登记 6 处同族）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_i18n_drift_test.go",
+   "ref": "docs/en/s.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是七条夹具串（被扫面假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_i18n_drift_test.go",
+   "ref": "docs/en/t.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是七条夹具串（被扫面假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_i18n_drift_test.go",
+   "ref": "docs/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是七条夹具串（被扫面假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_i18n_drift_test.go",
+   "ref": "docs/zh/s.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是七条夹具串（被扫面假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_i18n_drift_test.go",
+   "ref": "docs/zh/t.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是七条夹具串（被扫面假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_links_lychee.go",
+   "ref": "docs/ALSO-NEVER.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具（README 假链接＋反引号路径反例）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_links_lychee.go",
+   "ref": "docs/NEVER-A-FILE.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具（README 假链接＋反引号路径反例）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_links_lychee.go",
+   "ref": "docs/NOPE.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具（README 假链接＋反引号路径反例）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_mainrepo_md_test.go",
+   "ref": "docs/gone.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_mainrepo_md_test.go",
+   "ref": "docs/zh/a.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "docs/.obsidian/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具＋隐藏目录形态描述（docs/.obsidian/ 是判据面说明）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "docs/zh/活文档.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具＋隐藏目录形态描述（docs/.obsidian/ 是判据面说明）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具＋隐藏目录形态描述（docs/.obsidian/ 是判据面说明）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "docs/项目文档/v",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具＋隐藏目录形态描述（docs/.obsidian/ 是判据面说明）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "docs/项目文档/v9.9.8",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具＋隐藏目录形态描述（docs/.obsidian/ 是判据面说明）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources.go",
+   "ref": "docs/项目文档/v9.9.8/变更-v9.9.8.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具＋隐藏目录形态描述（docs/.obsidian/ 是判据面说明）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources_test.go",
+   "ref": "docs/zh/活文档.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources_test.go",
+   "ref": "docs/项目文档/v9.9.8",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_version_sources_test.go",
+   "ref": "docs/项目文档/v9.9.8/变更-v9.9.8.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_fs_tools_test.go",
+   "ref": "docs/big.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_repo_commit.go",
+   "ref": "docs/x",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：注释举例句（`docs/x` 是「别人暂存」场景举例）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_write_receipt_test.go",
+   "ref": "docs/receipt-probe.txt",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是三处夹具串（回执探针假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_write_receipt_test.go",
+   "ref": "docs/tamper.txt",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是三处夹具串（回执探针假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_write_receipt_test.go",
+   "ref": "docs/twice.txt",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是三处夹具串（回执探针假路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references.go",
+   "ref": "docs/不存在.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具（写 TMPDIR 假 README/notes）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references.go",
+   "ref": "docs/真件.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具（写 TMPDIR 假 README/notes）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references.go",
+   "ref": "docs/调研/旧稿.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是夹具（写 TMPDIR 假 README/notes）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references_test.go",
+   "ref": "docs/不存在.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references_test.go",
+   "ref": "docs/档案/旧档.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references_test.go",
+   "ref": "docs/真件.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/who_references_test.go",
+   "ref": "docs/调研/旧稿.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证夹具（该保留）：本处是用例正文里的假路径。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/agent/docs_issues_not_recreated_test.go",
+   "ref": "docs/issues",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：断言本体（测试断言旧路径不得再被创建——引文即被检对象，改指会弱化断言）⇒ 该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/compress/eval/samples_memory.go",
+   "ref": "docs/en/glossary.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：eval 样本语料（记忆样本内的引用是语料内容，不是活指路）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/compress/eval/samples_memory.go",
+   "ref": "docs/en/ruler.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：eval 样本语料（记忆样本内的引用是语料内容，不是活指路）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/compress/eval/samples_memory.go",
+   "ref": "docs/zh/adr-011.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：eval 样本语料（记忆样本内的引用是语料内容，不是活指路）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/compress/eval/samples_memory.go",
+   "ref": "docs/zh/导出-设计.md#决策账",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：eval 样本语料（记忆样本内的引用是语料内容，不是活指路）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/compress/eval/samples_representation.go",
+   "ref": "docs/notes/draft-%03d.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：eval 样本语料（draft-%03d 是格式占位）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/compress/eval/samples_trajectory.go",
+   "ref": "docs/zh/导出-设计.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：eval 样本语料。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/en/_drafts/README.md",
+   "ref": "docs/01-设计/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：规则举例路径（镜像路径规则示例）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/en/_drafts/README.md",
+   "ref": "docs/en/_drafts/架构-总览.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：规则举例路径（镜像路径规则示例）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/index-nav.md",
+   "ref": "docs/docindex.json",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：生成物＋形态举例（index.json/docindex.json 是 doc-index-gen 生成物不落源树；vX.Y.Z 是模式示例；108 行已真改指真源现落点）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/index-nav.md",
+   "ref": "docs/index.json",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：生成物＋形态举例（index.json/docindex.json 是 doc-index-gen 生成物不落源树；vX.Y.Z 是模式示例；108 行已真改指真源现落点）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/index-nav.md",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：生成物＋形态举例（index.json/docindex.json 是 doc-index-gen 生成物不落源树；vX.Y.Z 是模式示例；108 行已真改指真源现落点）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/index-nav.md",
+   "ref": "docs/项目文档/vX.Y.Z",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：生成物＋形态举例（index.json/docindex.json 是 doc-index-gen 生成物不落源树；vX.Y.Z 是模式示例；108 行已真改指真源现落点）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/site/nav.md",
+   "ref": "docs/skills/code-quality",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：基名列举（无 .md 后缀的列举，目标都在且以 .md 存在）⇒ 形态假红该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/site/nav.md",
+   "ref": "docs/常青/开发标准流程",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：基名列举（无 .md 后缀的列举，目标都在且以 .md 存在）⇒ 形态假红该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/site/nav.md",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：基名列举（无 .md 后缀的列举，目标都在且以 .md 存在）⇒ 形态假红该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/site/nav.md",
+   "ref": "docs/项目文档/v2.5.10/13-模块-对话chat-20260831.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：基名列举（无 .md 后缀的列举，目标都在且以 .md 存在）⇒ 形态假红该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/site/nav.md",
+   "ref": "docs/项目文档/v2.5.10/INDEX.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：基名列举（无 .md 后缀的列举，目标都在且以 .md 存在）⇒ 形态假红该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/site/nav.md",
+   "ref": "docs/项目文档/v2.5.9/变更-v2.5.9.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：基名列举（无 .md 后缀的列举，目标都在且以 .md 存在）⇒ 形态假红该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/skills/tool-upgrade-checklist.md",
+   "ref": "docs/01-设计/设计-",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：路径模式（设计稿命名模板占位）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/skills/tool-upgrade-checklist.md",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：路径模式（设计稿命名模板占位）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/skills/tool-upgrade.md",
+   "ref": "docs/01-设计/设计-",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：路径模式（设计稿命名模板占位）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/design/工具升级规范.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/en/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/thunderbolt/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/zh/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/甲方资料/a.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/虫族文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/设计稿/a.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/README-private.md",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：自证叙事＋映射规则描述（⑥⑦ 自证列表与 map_path 规则里的假想路径）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/CONFIGURATION.en.md",
+   "ref": "docs/usage",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：历史叙事（docs/usage 讲过去状态 · 现不可核对 ⇒ 留白该保留）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/mirror-acceptance.sh",
+   "ref": "docs/01-设计/y.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：镜像映射规则文本（落点在公开仓侧，主仓三树无是版式差）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/mirror-acceptance.sh",
+   "ref": "docs/X",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：镜像映射规则文本（落点在公开仓侧，主仓三树无是版式差）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/mirror-acceptance.sh",
+   "ref": "docs/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：镜像映射规则文本（落点在公开仓侧，主仓三树无是版式差）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/mirror-acceptance.sh",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：镜像映射规则文本（落点在公开仓侧，主仓三树无是版式差）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/mirror-acceptance.sh",
+   "ref": "docs/项目文档/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：镜像映射规则文本（落点在公开仓侧，主仓三树无是版式差）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/issues",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/issues/1086",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/调研/multi-agent-源码",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.0.0",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.1",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.2",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.3",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.4",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.0",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.1",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.10/13-模块-对话chat-20260831.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.2",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.3",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.4",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.5",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.6",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.7",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.8",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/v2.5.9",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/docs/doc-freshness.config.json",
+   "ref": "docs/项目文档/现行/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**机读件（清单/基线容器）**：本件里出现的每一个 `docs/…` 都是**数据值** —— `frozen_versions`（17 套快照冻结列，`_frozen_note` 明写「只登记不判红」）、`external_domain_paths`、`allowlist` 的 `file_glob`。改这些数据 = 改判据（口径：只改 `baseline` 那一个数字往下调，其余须拍板）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：仓内前缀定义（本门「先仓内、缺则仓外」的映射语义要求 docs/ 形态；thunderbolt 族已归档不可核对）⇒ 该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/thunderbolt/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：仓内前缀定义（本门「先仓内、缺则仓外」的映射语义要求 docs/ 形态；thunderbolt 族已归档不可核对）⇒ 该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/虫族文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：仓内前缀定义（本门「先仓内、缺则仓外」的映射语义要求 docs/ 形态；thunderbolt 族已归档不可核对）⇒ 该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：仓内前缀定义（本门「先仓内、缺则仓外」的映射语义要求 docs/ 形态；thunderbolt 族已归档不可核对）⇒ 该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：仓内前缀定义（本门「先仓内、缺则仓外」的映射语义要求 docs/ 形态；thunderbolt 族已归档不可核对）⇒ 该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/项目文档/现行/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：仓内前缀定义（本门「先仓内、缺则仓外」的映射语义要求 docs/ 形态；thunderbolt 族已归档不可核对）⇒ 该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-version-sources.md",
+   "ref": "docs/调研/multi-agent-源码/learn-claude-code/web/src/app/favicon.ico",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：归档源树历史事实（learn-claude-code 源在 Zerg-归档 · 卷未挂载不可核对）⇒ 留白该保留。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/.history",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/.obsidian",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/.obsidian/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/Agent模块.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/CONFIGURATION",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/INDEX.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/MODELS.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/QWEN38_FLASH_NEXT.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/SSD_STREAMING.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/STRIX_HALO.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/X",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/X.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/a.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/b.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/bad/bad-type.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/blk/b.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/bridge_api_doc.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/description",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/docindex.json",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/en/a.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/good/a-good.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/index.json",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/issues",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/issues/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/issues/archive-internal-20260906/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/nofm/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/nope.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/pub/tools/slice",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/shapes/s-empty-list.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/shapes/s-missing.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/shapes/s-null.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/skills/warn.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/thunderbolt",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/thunderbolt/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/ui/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/usage",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/v1.0.2/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/v1/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/x",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/x.en.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/xx",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/zh/a.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/zh/sub",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/新目录-20260918/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/模块Agent说明.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/模块A说明.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/混用目录/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/虫族文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/规范不存在.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/设计-模块v2.1.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/设计.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/调研/multi-agent-源码",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/项目文档/v",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/项目文档/v2.5.10/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/项目文档/v2.5.10/INDEX.md",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/dangling-refs-registry.json",
+   "ref": "docs/项目文档/v2.5.11",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：**本表自身**：表里逐条记的就是**被登记的引文原文**（判据的真源）—— 与 `scripts/公开标记.tsv` 自身不进公开面同规；这里出现的每一个 `docs/…` 都是**数据**（`ref` / `ref_prefix` 字段值），改它 = 改判据。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "tools/doc_search.md",
+   "ref": "docs/项目文档/",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：扫描面模式描述（v* 是 glob，不是文件）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "tools/doc_search.md",
+   "ref": "docs/项目文档/v",
+   "class": "ledger",
+   "reason": "逐条存证（2026-12-05 由通用前缀格展开）：扫描面模式描述（v* 是 glob，不是文件）。",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_approve_ci.go",
+   "ref": "项目文档/vX.Y.Z",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：运行时提示里的版本占位形态（`vX.Y.Z`）⇒ 不是路径引用",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_number_live.go",
+   "ref": "项目文档/v",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：正则模式串（`项目文档/v([0-9]+\\.[0-9]+\\.[0-9]+)/`）⇒ 不是路径引用",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_doc_number_live.go",
+   "ref": "项目文档/v9.9.9/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：自检夹具的用例正文（期望串）⇒ 不该存在",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_fs_tools.go",
+   "ref": "项目文档/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：帮助面用法示例（`x.md` = 占位）⇒ 不该存在",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/internal/loopcore/claims_numbers.go",
+   "ref": "Zerg-docs/项目文档/x.md",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：注释里的形态示例（占位）⇒ 不该存在",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/en/参考-版本与锚.md",
+   "ref": "docs/docindex.json",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：文档面写明待建（未建之物）⇒ 不该存在（生成时才有）",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/en/参考-版本与锚.md",
+   "ref": "docs/redirects.tsv",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：文档面写明待建（未建之物）⇒ 不该存在（生成时才有）",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/zh/参考-版本与锚.md",
+   "ref": "docs/docindex.json",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：文档面写明待建（未建之物）⇒ 不该存在（生成时才有）",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "docs/zh/参考-版本与锚.md",
+   "ref": "docs/redirects.tsv",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：文档面写明待建（未建之物）⇒ 不该存在（生成时才有）",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/evals/_archive/v25_benchmark.py",
+   "ref": "docs/api.md",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：归档脚本里的任务描述（要求 agent 新建的文件名）⇒ 不是指路",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/evals/_archive/v25_complex_tasks.py",
+   "ref": "docs/api.md",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：归档脚本里的任务描述（要求 agent 新建的文件名）⇒ 不是指路",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/evals/_archive/v25_real_tasks.py",
+   "ref": "docs/api_doc.md",
+   "class": "ledger",
+   "reason": "逐条存证（15 处 live 定去向）：归档脚本里的任务描述（要求 agent 新建的文件名）⇒ 不是指路",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/README.md",
+   "ref": "docs/QUICKSTART.en.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/README.md",
+   "ref": "docs/CONFIGURATION.en.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/README.zh-CN.md",
+   "ref": "docs/QUICKSTART.zh-CN.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/TOOLS.en.md",
+   "ref": "docs/TOOLS.zh-CN.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/TOOLS.en.md",
+   "ref": "docs/TOOLS.en.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/TOOLS.zh-CN.md",
+   "ref": "docs/TOOLS.zh-CN.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/docs/TOOLS.zh-CN.md",
+   "ref": "docs/TOOLS.en.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "publish/mirror-acceptance.sh",
+   "ref": "docs/CLI.zh-CN.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_docs_orphans_links.go",
+   "ref": "docs/QUICKSTART.en.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/check_links_lychee.go",
+   "ref": "docs/QUICKSTART.en.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/gen_tools_md.go",
+   "ref": "docs/TOOLS.zh-CN.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/gen_tools_md.go",
+   "ref": "docs/TOOLS.en.md",
+   "class": "ledger",
+   "reason": "发布面站内路径（相对发布根）⇒ 真身在 `publish/docs/…`（现读在）；门按主仓根解析 ⇒ 假红 ⇒ 存证不改",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/调研/multi-agent-源码/",
+   "class": "ledger",
+   "reason": "当时记录：该树 2026-09-19 按用户令从主仓删除（先 cp -a 到 Zerg-docs）⇒ 本处记的是历史动作，不是活指路",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/调研/",
+   "class": "ledger",
+   "reason": "当时记录 + 条件句（「源树若回到 docs/调研/ 请把该条加回 EXCL_PREFIX」）⇒ 不是活指路",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/02-调研/",
+   "class": "ledger",
+   "reason": "§B2 表里给「或」的目录（门不判）⇒ 形态描述，不是活指路",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "scripts/gates/check-doc-meta.md",
+   "ref": "docs/03-评审/",
+   "class": "ledger",
+   "reason": "§B2 表里给「或」的目录（门不判）⇒ 形态描述，不是活指路",
+   "date": "2026-12-05"
+  },
+  {
+   "file": "core/cmd/zerg/family_gap_open_view_test.go",
+   "ref_prefix": "GAP-20261104-",
+   "class": "ledger",
+   "reason": "用例注释引用当日缺口号（快照面 `gap view` 回归的出处）；那两个号已随账目归档、不在在册集 ⇒ 记当时号，不该改（改了就丢掉出处）",
+   "date": "2026-12-10"
+  }
+ ],
+ "_batch_20261205": "2026-12-05 第二批：发布面站内路径 12 条 + check-doc-meta 3 条（当时记录/门不判的形态描述）；另 1 条 `docs/01-设计/`→`Zerg-docs/01-设计/` 按改指向落件（不入表）"
+}

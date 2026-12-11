@@ -1,0 +1,484 @@
+package api
+
+// step_loop.go —— 「按步驱动」P5 主循环（终稿 §2 / §3 / §8）。
+//
+// 核心命题：任务执行 = 对 task.Steps 的顺序执行；每步是一次**独立回合**（新会话），
+// 带该步 Do（目标）+ Check（判据）；产物落盘 && check 通过 ⇒ done；否则停在本步、任务 retry。
+//
+// 与既有路径的关系：
+//   - 只在 ZERG_STEP_DRIVEN=on 且步不是空壳时启用（D12），否则 runChatTask 原路不动。
+//   - 锁的纪律由调用方（runChatTask）负责：本文件**不碰 s.mu**。
+//   - 绝不调用 settleChatStatusLocked（它 delete(running)+dispatch，步内调用会提前还槽）。
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+)
+
+// stepHeartbeatEvery —— 步内心跳间隔。必须 < StepWallClock/3（终稿 §4.2：600s ⇒ ≤200s）。
+const stepHeartbeatEvery = 90 * time.Second
+
+// stepCheckTimeout —— 单步判据命令的超时（超时归 budget，不计失败踢数）。
+const stepCheckTimeout = 600 * time.Second
+
+// stepArtifactPath —— 第 n 步的产物路径（D10：每步独立，末步才写 report.md）。
+func stepArtifactPath(taskID string, n int) string {
+	return filepath.Join(taskWorkRoot(), taskID, fmt.Sprintf("step-%d.md", n))
+}
+
+// stepKeyRoot —— 幂等键目录（每任务一处）。
+func stepKeyRoot(taskID string) string {
+	return filepath.Join(taskWorkRoot(), taskID)
+}
+
+// stepPrompt —— 单步回合的提示词（只给锚点：目标 / 判据 / 上一步产物路径 / 教训）。
+func stepPrompt(task *Task, idx int) string {
+	st := task.Steps[idx]
+	last := idx
+	var prev string
+	if last > 0 {
+		prev = stepArtifactPath(task.ID, task.Steps[last-1].N)
+	}
+	var b strings.Builder
+	// ★ 2026-11-23（GAP-20261120-01）：措辞里必须带**任务 ID** —— 原来只写「第 N/M 步」，
+	//   任何会话读到都以为是自己的任务（实测：改码会话把「第 3/3 步收口」当自己的活、去读别人的 step-2.md）。
+	//   ✗ 不改注入内容本身（步目标/判据/上一步产物照旧），只在归属上点名。
+	fmt.Fprintf(&b, "任务 %s 的第 %d/%d 步目标：%s\n", task.ID, st.N, len(task.Steps), st.Label())
+	if strings.TrimSpace(st.Check) != "" {
+		fmt.Fprintf(&b, "本步判据：%s\n", st.Check)
+		if !strings.Contains(st.Check, "|") {
+			fmt.Fprintf(&b, "自测命令（可直接跑）：%s\n", st.Check)
+		}
+	}
+	if prev != "" {
+		fmt.Fprintf(&b, "上一步产物：%s（要引用就自己读，不要猜）\n", prev)
+	}
+	if strings.TrimSpace(st.Partial) != "" {
+		b.WriteString("\n上次这一步已经做到这里（**接着做，不要重头**）：\n")
+		b.WriteString(truncateRunes(st.Partial, 3000))
+		b.WriteString("\n\n")
+	}
+	if len(task.Notes) > 0 {
+		b.WriteString("任务级教训：\n")
+		for _, n := range task.Notes {
+			fmt.Fprintf(&b, "- %s\n", n)
+		}
+	}
+	b.WriteString("交付判定：改码步看仓库里是否真有改动（新增/修改文件），只写说明文字不算；文档步看 md 是否落盘。\n")
+	fmt.Fprintf(&b, "产物写 %s（说明/结论写在正文里，系统会代落盘）。\n", stepArtifactPath(task.ID, st.N))
+	b.WriteString("硬要求：**真的动手** —— 该改的文件必须用写盘工具真改掉（先定位再改），改完自己跑一次判据；" +
+		"只产出说明文字 = 本步判失败，系统不会替你写代码，也不会代你改仓。\n")
+	if st.N < len(task.Steps) && idx+1 < len(task.Steps) {
+		fmt.Fprintf(&b, "这不是任务 %s 的最后一步：✗ 不要写 report.md。\n", task.ID)
+	} else {
+		fmt.Fprintf(&b, "这是任务 %s 的最后一步：另需汇总全部 step-*.md 写成 %s。\n",
+			task.ID, filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName))
+	}
+	return b.String()
+}
+
+// stepRequireWorktree —— 生产 true：没有任务级工作树就拒跑（GAP-20261209-15）。
+// 单测直接调 runTaskSteps、不带树 ⇒ TestMain 里置 false（只影响测试，运行时恒 true）。
+var stepRequireWorktree = true
+
+// runTaskSteps —— 逐 step 执行；返回五格与 runChatTask 的 chatRunner 完全同形。
+//
+// 结算纪律（终稿 §4.1）：
+//
+//	产物非空 + check 通过 ⇒ Done；产物在但 check 不可判 ⇒ Degraded；否则 FailCount++。
+//	任何一步没走完 ⇒ 返回 kind="partial"（映射到 waiting_retry），并把 StopStep 记进 task。
+func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func(context.Context, string, string, string) (string, bool, string, bool, error)) (string, bool, string, bool, error) {
+	// ★ 2026-12-09：任务身份进 ctx —— 额度闸包在 Infer 层，只有 ctx 能把它带下去。
+	ctx = WithQuotaCallInfo(ctx, task.ID, task.Machine, task.SessionID)
+	// run 是可选回调（与 chatRunner 同源）：nil ⇒ 别硬调，直接当失败返回（保住 nil 语义）。
+	if run == nil {
+		return "failed", false, "", false, fmt.Errorf("runTaskSteps: 执行体为 nil（调度器未装配 chatRunner）")
+	}
+	var (
+		lastContent  string
+		firstWrote   bool
+		anyDelivered bool
+		stopAt       int
+		stopReason   string
+		useStore     = s.chatStore
+		stepSessions []string
+	)
+	if useStore == nil {
+		useStore, _ = chat.OpenChatStore()
+	}
+	// ★ P0-8 断点续跑：起点 = 「任务账说 done」∪「跑账本说 ok」。
+	//   任务账会被 reset/落盘滞后抹掉，跑账本（<状态>/runs/<id>.jsonl）是旁证 ⇒ 取并集。
+	// ★ 2026-12-08（Q2′）：只认**本轮之后**的账行 —— 同 id 重提不得被上一轮的账判成已跑。
+	ledgerDone := taskRunDoneStepsSince(task.ID, task.CreatedAt)
+	if len(ledgerDone) > 0 {
+		log.Printf("📒 scheduler: task %s %s", task.ID, taskRunLedgerLine(task.ID))
+	}
+	startIdx := resumeStartIdx(task.Steps, ledgerDone)
+	for i := 0; i < startIdx; i++ {
+		if !task.Steps[i].Done && ledgerDone[task.Steps[i].N] {
+			log.Printf("📒 scheduler: task %s 第 %d 步任务账没记但跑账本有 ⇒ 跳过（不重跑）", task.ID, task.Steps[i].N)
+		}
+	}
+
+	// ★ GAP-20261209-10（2026-12-09 实测）：**任务级单树**。
+	// 病：每步建新会话 ⇒ 各自懒建工作树（chat-<ts>-<rand>）⇒ 第 2 步看不见第 1 步的改动，
+	//     多步任务就算每步都成功也拼不起来。
+	// 治：整条任务只建一棵（~/zerg-wt/task-<id>），所有步复用；步末提交一次。
+	if strings.TrimSpace(task.WorktreePath) == "" || !dirIsDir(task.WorktreePath) {
+		if tree, terr := EnsureTaskWorktree(task.ID); terr != nil {
+			log.Printf("⚠️ scheduler: task %s 建任务级工作树失败（各步回落实例默认工作目录）：%v", task.ID, terr)
+		} else {
+			task.WorktreePath = tree
+			log.Printf("🌳 scheduler: task %s 任务级单树 = %s", task.ID, tree)
+		}
+	}
+
+	// ★ GAP-20261209-15（2026-12-09 实测）：**没有任务树就一步都不跑**。
+	//   实测事故：探针任务的写盘落到了**主仓**，把未提交的真件 `step_worktree.go` 覆盖成 3 行。
+	//   口径：任务的一切写盘只允许在任务树里；建不出树 ⇒ 本任务直接 failed（fail-closed），
+	//   ✗ 不许「回落到主仓照跑」—— 那等于让任务改人正在改的代码。
+	if stepRequireWorktree && strings.TrimSpace(task.WorktreePath) == "" {
+		msg := fmt.Sprintf("任务 %s 没有任务级工作树（EnsureTaskWorktree 失败）⇒ 拒跑：任务写盘不许落主仓", task.ID)
+		log.Printf("⛔ scheduler: %s", msg)
+		return "failed", false, "", false, fmt.Errorf("%s", msg)
+	}
+
+	for i := startIdx; i < len(task.Steps); i++ {
+		st := &task.Steps[i]
+		if st.Done && !st.Degraded {
+			continue
+		}
+		// ★ 2026-11-18：空壳步（Do 与 Check 都空）不是执行单元 —— 直接跳过。
+		// 成因：submit 会强制补 3 步、或历史件留下空壳；不跳过就会让它当"一回合"空跑，
+		// 并且会污染 steps_total / 收口闸的"全 done"判定（实测 6 步里 3 步是壳）。
+		if strings.TrimSpace(st.Label()) == "" && strings.TrimSpace(st.Check) == "" {
+			log.Printf("⏭️ scheduler: task %s 第 %d 步是空壳（Do/Check 皆空）⇒ 跳过", task.ID, st.N)
+			continue
+		}
+		key := fmt.Sprintf("%s#%d", task.ID, st.N)
+		take, kstate, kerr := stepKeyBegin(stepKeyRoot(task.ID), key, time.Now())
+		if kerr != nil {
+			log.Printf("⚠️ scheduler: task %s 第 %d 步幂等键读失败：%v", task.ID, st.N, kerr)
+		} else if !take {
+			if kstate == StepKeyDone {
+				// 真已完成 ⇒ 不重复执行副作用
+				st.Done = true
+				log.Printf("🔑 scheduler: task %s 第 %d 步幂等键=done ⇒ 跳过重跑", task.ID, st.N)
+				continue
+			}
+			// ★ 2026-11-18 修：pending 不是「已完成」，是「上一次开始过、未必做完」。
+			// 原实现把 !take 一律当 done ⇒ 失败步在重试时被静默跳过（实测 23:45:48 两条假跳过）。
+			// 调度器对同一任务只有一个 goroutine，不存在并发持有者 ⇒ 直接接管（续租）。
+			log.Printf("🔑 scheduler: task %s 第 %d 步幂等键=pending ⇒ 接管续跑（不算完成）", task.ID, st.N)
+			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
+		}
+
+		// 每步新会话（D2/§3.2：同 session 跨步必爆上下文）
+		sid := ""
+		if useStore != nil {
+			title := fmt.Sprintf("%s · 第%d步", task.Description, st.N)
+			if se, err := useStore.CreateSession(task.Model, "agent", task.ParentSessionID, title); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步建会话失败：%v", task.ID, st.N, err)
+			} else {
+				sid = se.ID
+				stepSessions = append(stepSessions, sid)
+				// ★ 2026-11-23（UI 对话树）：挂到任务名下 + 记步号 ⇒ 树可查、可按步折叠
+				if err := useStore.SetSessionParentTask(sid, task.ID); err != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步写 parent_task_id 失败：%v", task.ID, st.N, err)
+				}
+				if err := useStore.SetSessionStep(sid, st.N); err != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步写 step_n 失败：%v", task.ID, st.N, err)
+				}
+				// ★ 2026-11-21：登记到任务账 —— terminate/暂停 时按会话掐服务端在飞轮
+				//   （只掐客户端 ctx 停不住服务端生成，实测 terminate 后会话仍在出消息）
+				registerTaskSession(task.ID, sid)
+				// ★ GAP-20261209-10/15：把这一步的会话**钉到任务级单树**；钉不上 ⇒ 本任务直接 failed。
+				//   ✗ 不许「钉不上就各自建树/落主仓」—— 实测那样会把主仓未提交件写坏。
+				if wt := strings.TrimSpace(task.WorktreePath); wt != "" {
+					if rerr := RegisterChatWorkdir(sid, wt); rerr != nil {
+						msg := fmt.Sprintf("任务 %s 第 %d 步钉树失败 ⇒ 拒跑（写盘不许落主仓）：%v", task.ID, st.N, rerr)
+						log.Printf("⛔ scheduler: %s", msg)
+						return "failed", false, "", false, fmt.Errorf("%s", msg)
+					}
+				} else if stepRequireWorktree {
+					return "failed", false, "", false, fmt.Errorf("任务 %s 第 %d 步无任务树 ⇒ 拒跑", task.ID, st.N)
+				}
+			}
+		}
+
+		// 步内心跳：防 reclaimStaleRunning（6 分钟）把半截步当死件回收
+		hbStop := make(chan struct{})
+		go func(p *TaskStep) {
+			tk := time.NewTicker(stepHeartbeatEvery)
+			defer tk.Stop()
+			for {
+				select {
+				case <-hbStop:
+					return
+				case now := <-tk.C:
+					p.HeartbeatAt = &now
+				}
+			}
+		}(st)
+
+		// ★ G16（2026-11-20 Mr2109 拍板）：改码步的产物 = 仓库里真有改动（两态快照）。
+		// 动手前先记下仓内改动集，动手后再取一次比对 —— 模型写段正文不算交付。
+		var beforeDirty map[string]string
+		// ★ GAP-20261209-06：快照取在**会话工作树**（写盘落点），没有树才回落主仓。
+		if !stepIsDocStepFor(*st) {
+			beforeDirty, _ = repoDirtySet(stepRepoRootForSession(sid))
+		}
+		stepStart := time.Now()
+		kind, delivered, content, fw, rerr := run(ctx, sid, task.Model, stepPrompt(task, i))
+		close(hbStop)
+		// ★ GAP-20261209-10：步末把树里的改动提交一次 —— 不提交则下一步的「两态快照」看不出前一步的账，
+		//   收尾合流也没有可读的提交面。空改动不产生空提交（CommitTaskWorktree 返回 false）。
+		if wt := strings.TrimSpace(task.WorktreePath); wt != "" {
+			if submitted, cerr := CommitTaskWorktree(wt, fmt.Sprintf("zerg(%s) 第%d步", task.ID, st.N)); cerr != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步提交失败：%v", task.ID, st.N, cerr)
+			} else if submitted {
+				log.Printf("📌 scheduler: task %s 第 %d 步已提交到任务树", task.ID, st.N)
+			}
+		}
+		now := time.Now()
+		st.HeartbeatAt = &now
+		firstWrote = firstWrote || fw
+		anyDelivered = anyDelivered || delivered
+		if strings.TrimSpace(content) != "" {
+			lastContent = content
+		}
+
+		// 产物判定（D16：非空才算有产物）
+		preSHA := st.ArtifactSHA // 重跑前的基线（D3 用）
+		artifact := stepArtifactPath(task.ID, st.N)
+		sha, aerr := stepArtifactSHA(artifact)
+		// ★ 旧产物不算：重跑时上一轮留下的 step-N.md 会让 sha 非空 ⇒ 直接判有产物。
+		// 产物 mtime 必须晚于本步开始时刻（ArtifactFresh），否则按无产物处理。
+		if sha != "" && !ArtifactFresh(artifact, stepStart) {
+			log.Printf("🕒 scheduler: task %s 第 %d 步产物是旧件（mtime 早于本步开始）⇒ 按无产物处理", task.ID, st.N)
+			sha = ""
+		}
+		// ★ 2026-11-19：模型写不出产物时，由系统落盘。
+		// 实测：`zerg fs write --content "多行"` 被工具面拒执（禁用字符：多行），
+		// 于是 10 条任务全部"没产物 ⇒ 停步"，而模型正文其实已经写好了。
+		// 这不是模型不做，是系统没给它一个能落盘的通道 —— 系统代落盘，内容仍归模型。
+		// 改码步是否有真产物（仓库两态对比）；文档步恒真。
+		codeOK, codeWhy := stepCodeArtifactOKAt(*st, beforeDirty, stepRepoRootForSession(sid))
+		if codeWhy != "" {
+			// ★ G17：降级放行必须留痕（否则仓不可读时所有步都"有产物"，谁也查不出）
+			log.Printf("🟡 scheduler: task %s 第 %d 步 %s", task.ID, st.N, codeWhy)
+			st.Degraded = true
+			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步降级：%s", st.N, codeWhy))
+		}
+		if sha == "" && strings.TrimSpace(content) != "" && codeOK {
+			if werr := os.MkdirAll(filepath.Dir(artifact), 0o755); werr == nil {
+				body := "<!-- 系统代落盘：模型本轮正文（工具面拒绝了多行 fs write） -->\n\n" + content
+				if werr := os.WriteFile(artifact, []byte(body), 0o644); werr == nil {
+					log.Printf("💾 scheduler: task %s 第 %d 步产物由系统代写（%d 字）", task.ID, st.N, len([]rune(content)))
+					sha, aerr = stepArtifactSHA(artifact)
+				}
+			}
+		}
+		if aerr != nil {
+			log.Printf("⚠️ scheduler: task %s 第 %d 步产物哈希失败：%v", task.ID, st.N, aerr)
+		}
+
+		// ★ 恒真判据（git diff 裸用等）一律当「无判据」——它永远返回 0，测不出没做。
+		if strings.TrimSpace(st.Check) != "" && stepCheckVacuous(st.Check) {
+			task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步判据恒真（列举类无断言）⇒ 按无判据处理")
+			log.Printf("🟡 scheduler: task %s 第 %d 步判据恒真 ⇒ 按无判据降级：%s", task.ID, st.N, truncateRunes(st.Check, 50))
+			st.Check = ""
+		}
+		// ★ 2026-11-19：**判据先于产物** —— 验证型步（只跑 go build/cargo test，不产文件）
+		// 不该被判「没产物」。判据 rc=0 就是这步做成了，产物只是旁证。
+		// ★ 改码步例外：仓库没改动 ⇒ 判据过也不算完成（否则 `test 1 -eq 1` 这类恒过判据
+		// 会让"只写正文"的改码步判 done —— 今晚 4 次假完成就是这么来的）。
+		// ★ GAP-20261209-06 同源：写盘落在会话工作树，判据也必须在同一棵树里跑，
+		//   否则「改在工作树、判据在主仓」⇒ 步永远判不过。回填一次并持久化到任务账。
+		if task.WorktreePath == "" {
+			if wt := GetChatSessionWorkdir(sid); wt != "" {
+				task.WorktreePath = wt
+			}
+		}
+		if sha == "" && strings.TrimSpace(st.Check) != "" && codeOK {
+			rc, out, cerr := runStepCheckIn(task.WorktreePath, st.Check, stepCheckTimeout)
+			if cerr == nil && rc == 0 {
+				st.Done = true
+				st.Degraded = false
+				st.ArtifactSHA = ""
+				st.Partial = ""
+				task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步无产物但判据通过（验证型步）")
+				log.Printf("✅ scheduler: task %s 第 %d 步无产物但判据过 ⇒ 按判据结算", task.ID, st.N)
+				if err := stepKeyFinish(stepKeyRoot(task.ID), key); err != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)
+				}
+				continue
+			}
+			_ = out
+			_ = cerr
+		}
+		if sha == "" {
+			if !codeOK && !stepIsDocStepFor(*st) {
+				task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步是改码步但仓库无改动 ⇒ 无产物")
+				log.Printf("🚫 scheduler: task %s 第 %d 步改码步仓库无改动 ⇒ 判无产物", task.ID, st.N)
+			}
+			// ★ 阶梯（Mr2109 2026-11-19 拍）：① 有产出 ⇒ 续跑；② 零产出第 1 次 ⇒ 原样重试；
+			//   ③ 零产出第 2 次 ⇒ 细分该步。判定只看事实（本轮正文是否为空），不看模型自述。
+			hasPartial := strings.TrimSpace(content) != ""
+			if hasPartial {
+				st.Partial = truncateRunes(content, 8000)
+				st.FailKind = "continue"
+				st.FailCount++
+				log.Printf("↩️ scheduler: task %s 第 %d 步有产出但未收口 ⇒ 存续跑内容（%d 字），下次接着做",
+					task.ID, st.N, len([]rune(content)))
+			} else {
+				st.FailKind = "empty"
+				st.FailCount++
+				log.Printf("🕳 scheduler: task %s 第 %d 步零产出（第 %d 次）", task.ID, st.N, st.FailCount)
+			}
+			stopAt, stopReason = st.N, "产物缺失或为空"
+			if rerr != nil && strings.Contains(rerr.Error(), "timeout") {
+				st.FailKind = "budget"
+			}
+			// ③ 零产出的第 2 次起 ⇒ 细分该步（受深度/总步数边界约束）
+			if !hasPartial && st.FailCount >= 2 {
+				if refined, rferr := s.refineStep(ctx, task, st); rferr != nil {
+					log.Printf("⚠️ scheduler: task %s 第 %d 步细分未成：%v（按原步重试）", task.ID, st.N, rferr)
+				} else if refined {
+					st.FailCount = 0
+					stopReason = "该步过重 ⇒ 已细分为子步"
+				}
+			}
+			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
+			log.Printf("❌ scheduler: task %s 第 %d 步没产物 ⇒ 停在本步（kind=%q）", task.ID, st.N, kind)
+			break
+		}
+
+		// 判据（可空：无判据 ⇒ 只能 degraded）
+		if strings.TrimSpace(st.Check) == "" {
+			st.Done = true
+			st.Degraded = true
+			st.ArtifactSHA = sha
+			log.Printf("🟡 scheduler: task %s 第 %d 步无判据 ⇒ 降级结算（degraded）", task.ID, st.N)
+			if err := stepKeyFinish(stepKeyRoot(task.ID), key); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)
+			}
+			continue
+		}
+
+		rc, out, cerr := runStepCheckIn(task.WorktreePath, st.Check, stepCheckTimeout)
+		switch {
+		case errors.Is(cerr, ErrStepCheckBudget):
+			st.FailKind = "budget"
+			stopAt, stopReason = st.N, "判据超时（归 budget，不计踢数）"
+			log.Printf("⏳ scheduler: task %s 第 %d 步判据超时 ⇒ 停在本步", task.ID, st.N)
+		case cerr != nil && rc < 0:
+			st.FailKind = "exec"
+			st.FailCount++
+			stopAt, stopReason = st.N, "判据不可执行："+cerr.Error()
+		case rc == 2 || rc == 8 || rc == 12:
+			// ★ 2026-11-19：判据「不可用」不等于「步骤没做」——
+			// rc=2 拒执（正则/管道被工具拦）、rc=8 不给结论（如 task diff 缺 workdir）、
+			// rc=12 打不到主控（重启窗口/鉴权）——三者都是判据侧环境问题。
+			// 这类按 degraded 处理：产物有了就认，但账上标明"判据弱"，不冒充真通过。
+			st.Done = true
+			st.Degraded = true
+			st.ArtifactSHA = sha
+			log.Printf("🟡 scheduler: task %s 第 %d 步判据不可用（rc=%d）⇒ 降级结算（不踢数）：%s",
+				task.ID, st.N, rc, truncateRunes(out, 60))
+			_ = stepKeyFinish(stepKeyRoot(task.ID), key)
+		case rc != 0:
+			st.FailKind = "exec"
+			st.FailCount++
+			stopAt, stopReason = st.N, fmt.Sprintf("判据不通过（rc=%d）", rc)
+			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步判据未过（rc=%d）：%s", st.N, rc, truncateRunes(out, 400)))
+			log.Printf("❌ scheduler: task %s 第 %d 步判据 rc=%d ⇒ 停（输出前 80 字：%s）",
+				task.ID, st.N, rc, truncateRunes(out, 80))
+		default:
+			st.Done = true
+			st.Degraded = false
+			st.Partial = "" // 通过即清空续跑内容
+			// D3：重跑后产物变了 ⇒ 下游全作废（哈希不变则保留，不白跑）
+			if preSHA != "" && sha != preSHA {
+				if cleared := invalidateStaleDownstream(task, st.N); cleared > 0 {
+					log.Printf("🧹 scheduler: task %s 第 %d 步产物已变（%s→%s）⇒ 作废下游 %d 步",
+						task.ID, st.N, preSHA[:8], sha[:8], cleared)
+				}
+			}
+			st.ArtifactSHA = sha
+			if err := stepKeyFinish(stepKeyRoot(task.ID), key); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)
+			}
+			log.Printf("✅ scheduler: task %s 第 %d 步通过（rc=0 · sha=%s）", task.ID, st.N, sha[:8])
+		}
+		// ★ P0-8：每步真通过就落一行跑账本（只追加）。失败/降级不落 ok=true，
+		//   只留痕，重派时仍按「没做完」处理。
+		if st.Done && !st.Degraded && !ledgerDone[st.N] {
+			if err := appendTaskRunStep(task.ID, taskRunRow{
+				Step: st.N, OK: true, SHA: st.ArtifactSHA,
+			}); err != nil {
+				log.Printf("⚠️ scheduler: task %s 第 %d 步跑账本落盘失败：%v", task.ID, st.N, err)
+			} else {
+				ledgerDone[st.N] = true
+			}
+		}
+		if stopAt != 0 {
+			break
+		}
+	}
+
+	if len(stepSessions) > 0 {
+		task.StepSessions = append(task.StepSessions, stepSessions...)
+	}
+	task.DegradedSteps = 0
+	for _, st := range task.Steps {
+		if st.Degraded {
+			task.DegradedSteps++
+		}
+	}
+	if stopAt != 0 {
+		task.StopStep = stopAt
+		task.Notes = append(task.Notes, fmt.Sprintf("停在第 %d 步：%s", stopAt, stopReason))
+		// partial ⇒ chatExitToTaskStatus 映射到 waiting_retry
+		sweepTaskSuggestions(task, lastContent)
+		return "partial", false, lastContent, firstWrote, nil
+	}
+	// 全过 ⇒ 清掉上一轮留下的停步标记与失败分类（否则账本一直显示"停在第3步"）
+	task.StopStep = 0
+	// 空壳步不算"没做完"：把它们标 done，让收口闸按真步判定
+	for i := range task.Steps {
+		if strings.TrimSpace(task.Steps[i].Label()) == "" && strings.TrimSpace(task.Steps[i].Check) == "" {
+			task.Steps[i].Done = true
+		}
+	}
+	for i := range task.Steps {
+		task.Steps[i].FailKind = ""
+	}
+	if n := len(task.Steps); n > 0 && task.Steps[n-1].Degraded {
+		task.TailDegraded = true
+	}
+	sweepTaskSuggestions(task, lastContent)
+	return "natural", true, lastContent, firstWrote, nil
+}
+
+// writeStepReportIfNeeded —— 末步汇总校验：report.md 必须存在且非空（D10 闸）。
+func writeStepReportIfNeeded(task *Task) bool {
+	p := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() || fi.Size() == 0 {
+		return false
+	}
+	return true
+}
+
+// itoaBanner —— 供日志用的小工具（避免多处 strconv 引用混乱）。
+func itoaBanner(n int) string { return strconv.Itoa(n) }

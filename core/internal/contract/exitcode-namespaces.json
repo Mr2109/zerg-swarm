@@ -1,0 +1,362 @@
+{
+  "schema": "zerg/exitcodes-namespaces/v1",
+  "_purpose": "退码命名空间登记表（§二十一 已红第 4 条 · 开工单 T-26）——把「同数字两义」从口头口径变成机器可判：每个命名空间自己的码逐条登记，跨命名空间的撞号逐条落判，自留区外的号单独登记。判定器 = scripts/gates/check-exit-codes.py（门⑨）。",
+  "_authority": "命令面主表 = core/cmd/zerg/exitcodes.go（**唯一真源**；`zerg help exit-codes` 是它的自描述面）。本件是**登记表**，不是第二张表：它只登记「谁用了哪个号、怎么落判」，不另立语义。",
+  "_policy": "占号纪律（core/cmd/zerg/exitcodes.go 的 exitcodePolicy 逐字）：只在 3–63 自留区取号；每号必须写明语义与可重试性；**禁止同数字两义**。",
+  "_scan_rule": "声明面用码的取法：Go 件扫 `os.Exit(<N>)` / `exit<Name> = <N>` / `exitCode = <N>`；脚本扫 `exit <N>`（**函数里的 `return <N>` 是布尔返回，不算退码** —— 除外单独登记的那三处）。",
+  "namespaces": [
+    {
+      "id": "cli",
+      "kind": "命令面（对外唯一契约面）",
+      "owner": "core/cmd/zerg/exitcodes.go",
+      "scan": "go-table",
+      "table": [0, 1, 2, 3, 4, 8, 9, 10, 11, 12, 14, 130],
+      "reserved": [],
+      "note": "`9` = 交付未达（delivery_verdict=partial，正文出了但不算交付）；`14` = 冲突/被占（**不许**再用 `507`）；`10/11/12/14` 由批 B · T-10 从「已挂号」转启用；`130`（`interrupted` · 人打断 Ctrl-C · 默认只退订、不取消）**同批转启用**——本 CLI 主动捕获 SIGINT 并退 `130`（落点 `core/cmd/zerg/main.go` 的 `exitInterrupted` + `os.Exit(exitInterrupted)`），与惯例 `128+2`（`128` 基 + 信号号 `2`）是同一件事 ⇒ 它早已是**启用行为**，此前误挂在「已挂号、尚未启用」段，本次只对齐标注、零行为变更；`reserved` 现读为空。 ★ `3`（`partial_ok`）由 D15 / 《设计-门禁部分趟-v0.7-20261004》§五 启用：部分趟**只跑子集且子集全绿 · 不覆盖全量**（0/1/2 之外 ⇒ 不会被误读成全量绿）；**不可重试**。"
+    },
+    {
+      "id": "cli.blocked-priority",
+      "kind": "命令面 · **前置缺件**命名空间（**缺件优先于参数校验**）",
+      "owner": "core/cmd/zerg/family_build.go · family_build_show.go · family_gate_run.go（只读面：`bin/` 与 `scripts/gates/precommit-gates.sh` 的缺件分支）",
+      "scan": "go-table",
+      "table": [8],
+      "note": "落点 = 设计-CI适配-v1.1 §五 第五批（v1.1 第⑥条裁定「在退码表里把『缺件优先于参数校验』登记成独立命名空间」）+ §十三 M2（契约矩阵分档）。**同一个号、同一个语义**（就是命令面主表的 `8` = 不给结论），这里把它**单独立一枚**是因为它是一类**跨命令的先后次序规矩**：公开树缺 `bin/`（publish/whitelist.txt 不含）、缺 `scripts/gates/precommit-gates.sh`（publish-public.sh 的 EXCLUDES）、缺 `scripts/calib/*` 与 `scripts/evals/compare.py` ⇒ CLI **先撞缺件**（退 8）或「门禁最小入口不在」（退 2），**走不到**参数校验 ⇒ 同一格在两棵树里读数真的不同（本机档 1/2 · 公开面档 8）。⇒ 契约矩阵按档记两个读数（core/cmd/zerg/testdata/cli-matrix.json 的 `tiers` 段 + `cases[].want_rc_public`），**不许互相覆盖**。『缺件 ⇒ 8』语义保：宁可拒绝，不可猜；**不许**为了一道门禁往公开面塞空 `bin/`。"
+    },
+    {
+      "id": "zerg-compat",
+      "kind": "组件自有码空间",
+      "owner": "core/cmd/zerg-compat/main.go",
+      "scan": "go",
+      "declared": { "0": "ok", "1": "迁移/校验失败", "2": "有待迁移文件", "3": "有高于本机认知的 schema（拒回滚）", "4": "用法错误" },
+      "note": "回滚前置校验②（状态可读性）就靠 `3` 判「有更高版本 schema ⇒ 拒回滚」（已红第 7 条）。"
+    },
+    {
+      "id": "zerg-model",
+      "kind": "组件自有码空间",
+      "owner": "core/cmd/zerg-model/main.go",
+      "scan": "go",
+      "declared": { "0": "成功", "3": "参数/环境错误", "4": "引擎不可达" },
+      "note": "`3`/`4` 与命令面 `4` = 未认证 **撞号**（见 collisions）；值面对齐属 `P-013` ⑨ 的拍板项。"
+    },
+    {
+      "id": "zerg-agent",
+      "kind": "组件自有码空间",
+      "owner": "core/cmd/zerg-agent/main.go",
+      "scan": "go",
+      "declared": { "0": "成功", "1": "启动参数错", "2": "任务失败", "3": "模型错误", "4": "可重试（MaxTurns/Blocked/Budget）" },
+      "note": "`4 = 可重试` 与命令面 `4` = 未认证 **撞号**（`P-013` ⑤ 点名 · 调研-M7:377）。"
+    },
+    {
+      "id": "zerg-agentd",
+      "kind": "组件自有码空间（**子端守护进程** · 独立模块 agent/ 的常驻件）",
+      "owner": "agent/cmd/zerg-agentd/main.go",
+      "scan": "go",
+      "declared": { "2": "用法错（令牌走 argv = 硬失败，拒绝启动）", "8": "缺令牌 / 未配置共享令牌（拒绝启动，**不假装健康**）" },
+      "note": "★ **为何今天才入表**：本件过去不在 `sites` ⇒ 门⑨ 看不见它（门只判**单命名空间内**两义，见本表 `collisions[2].verdict`）；现读两处 `os.Exit` = `:69`（令牌走 argv ⇒ 2）与 `:77`（拿不到令牌 ⇒ 8）。★ **与命令面的差异逐字**：命令面 `『缺令牌 ⇒ 退码 4』那一行（core/cmd/zerg/exitcodes.go）` 写「缺令牌 ⇒ 退码 `4`（未认证）」；子端同一件事退 `8`。这条差异**不是在册设计外的漏码**，而是命令面自描述面 `zerg help exit-codes` 的「一份口径（防误读）」（`『一份口径（防误读）』那句（core/cmd/zerg/exitcodes.go）` 逐字：组件的自有码空间与命令面这张表**不是同一张表** …… 值面对齐要先给它们的自有语义重新取号，属 `P-013` 的拍板项）所覆盖的**已签差异** ⇒ 只报告、不阻断，见 `signed_differences`。★ 值面对齐属 `P-013`（`GAP-20260928-71`），**不许就地改任何既有码的数值**。"
+    },
+    {
+      "id": "zerg-swap-core.sh",
+      "kind": "脚本自有码空间（换件）",
+      "owner": "scripts/build/zerg-swap-core.sh",
+      "scan": "sh",
+      "declared": { "0": "换件成功", "1": "不成功（未动生产 / **回滚成功** 两支，靠 error.kind 分辨）", "2": "用法错", "3": "回滚也失败（需人工 · error.kind=ROLLBACK_FAILED）" },
+      "note": "批 B ④ 已把「回滚成功」从 `2` 收敛到 `1` + `error.kind=ROLLED_BACK`（`P-129` 的唯一说法）。★ 2026-10-09（退场批-换件三件-20261009 · `DEV-2055`/`GAP-20261008-16`）：本件（脚本壳）已登记退场 ⇒ 码空间由 **Go 真身** `core/cmd/zerg/family_swap_core.go` 承载；`check_exit_codes.go` 的 `cecRetireGoHalf` 三段式回退腿（件缺席 ∧ Go 真身在盘 ⇒ 读 Go 半里的同一说法 · 两半皆缺才 fail-closed）保本命名空间照旧可判。`sites` 条目按 `pack-release.sh` / `build-all.sh` 先例**保留**（件路径即命名空间键 · 件离盘后由同一回退腿解析）。"
+    },
+    {
+      "id": "zerg-upgrade.sh",
+      "kind": "脚本自有码空间（升级器）",
+      "owner": "scripts/build/zerg-upgrade.sh",
+      "scan": "sh",
+      "declared": { "0": "成功", "1": "失败（无回滚 / 已回滚成功两支，靠 error.kind 分辨）", "2": "无需升级", "3": "拒绝（有在途任务）", "4": "校验不通过（未动文件）", "5": "**回滚也失败**（error.kind=ROLLBACK_FAILED · 需人工介入）" },
+      "note": "回滚路径（重启 + 验签 + 写回执）由批 C 的 **T-28** 落地（`--rollback` 段：验签 codesign --verify · 重启 launchctl/$STARTCORE/systemctl · 回执 $RECEIPTS/rollback-<ts>.json；成功 ⇒ 退码 1 + kind 行）；说法由 **T-26** 定。`5` 是本件 T-28 新取的自有号（自留区 3–63 内）。"
+    },
+    {
+      "id": "precommit-gates.sh",
+      "kind": "脚本自有码空间（门禁）",
+      "owner": "scripts/gates/precommit-gates.sh",
+      "scan": "sh",
+      "declared": { "0": "全绿", "1": "有失败项", "2": "**不给结论**（用法错/前置缺件/自检不过/有步骤报 BLOCKED）" },
+      "internal": { "3": "脚本内部异常码（自检/内部错误）—— 不对命令面承诺，出现在步骤表里一律按 FAIL 计", "127": "命令不存在（跑不起来）—— 同上，按 FAIL 计", "142": "单步**超时**标记（`--timeout` 到点 · `to_wrap` 那个内嵌 perl 时限包装器的 SIGALRM 分支 = 128+SIGALRM）—— 先按 TERM→宽限→KILL 收完整棵子进程树才退；只作**该步自己的 rc** 进 `_judge` 归因（→ FAIL 或 BLOCKED），**不进**本脚本的退出码、命令面也从不转出它；与 `nightly-gate.sh` 的 canonical 超时码 142 同义（两件同一件事、同一个号）" },
+      "note": "命令面**直通**：`zerg gate run` / `gate self-test` 把 0/1 原样转出（`exitcodeGatePass` + `gateExitLine` 逐字取自本件头注释里以「# 退出码：」起头的那一行）。★ **唯一一格归一（`GAP-20260928-152` · 2026-10-23）**：本件的 `2` = **不给结论**，而命令面的 `2` = **用法错** ⇒ `gate run` / `gate self-test` 把本件的 `2` 折成命令面的 `8`（`blocked` · 不给结论），命令面的 `2` 只给「命令面在 exec 之前就拒」的用法错（未知旗标 / 步名不在 / 值域不认 / 组合不合法）。归一只有一处实现：`core/cmd/zerg/gate.go` 的 `gateScriptRC`。本件自己的码值一字未动。★ **2026-10-27（门⑨ 退码表红 · 本件）**：自检夹具要喂非 0 码给被测件，原先直写成被扫形态 ⇒ 门⑨ 读成「本件用了未登记的退码」。处置走**改写夹具**而非堆白名单：夹具改经 `fx_exit` 拼串 ⇒ 源码里不再出现「`exit` ＋ 空格 ＋ 数字」这一形态，运行时拼出的那串逐字等于改前 ⇒ 夹具输入用的 7 / 8 / 11 / 101 / 255 **不占号、不登记**（连带撤掉原本要给的 `8` / `11` 撞号签字：本件从未把这两个号当对外退码用，只是夹具在借号）；本件真码只多出一个上表 `internal` 的 **142**（步骤超时）。"
+    },
+    {
+      "id": "all.sh",
+      "kind": "脚本自有码空间（门面统一入口）",
+      "owner": "scripts/gates/all.sh",
+      "scan": "sh",
+      "declared": { "0": "全绿", "1": "有门红（逐门点名）", "8": "判不了（缺件 / 读不到四数）" },
+      "note": "普查入表（laneEH · 2026-09-28）：本件自述（头注释里以「# 退出码：」起头的那一行）逐字「退出码：0 全绿 · 1 有门红（逐门点名）· 8 判不了（缺件 / 读不到四数 —— 不许当绿）」。本件 8 与命令面 8 = blocked 同号并存 ⇒ 逐条见 signed_differences。"
+    },
+    {
+      "id": "real-gates.sh",
+      "kind": "脚本自有码空间（真跑档）",
+      "owner": "scripts/gates/real-gates.sh",
+      "scan": "sh",
+      "declared": { "0": "跑到的都绿", "1": "有门真跑非 0（逐门点名）", "8": "判不了（缺件 / 一只都没跑 / --only 点到不在真跑面的门）" },
+      "internal": { "124": "单只门超时标记（--timeout）—— 也是非 0、进总 rc" },
+      "note": "普查入表（laneEH · 2026-09-28）：本件自述第 19 行逐字「退出码：0 跑到的都绿 · 1 有门真跑非 0（逐门点名）· 8 判不了（缺件 / 一只都没跑 / --only 点到不在真跑面的门）」，第 20 行「rc=124 表示这一只超时（--timeout）—— 也是非 0，也进总 rc」。8 与命令面 8 同号 ⇒ 逐条见 signed_differences；124 为件内单只标记，按 internal 记。"
+    },
+    {
+      "id": "pack-release.sh",
+      "kind": "脚本自有码空间（打包器）",
+      "owner": "scripts/build/pack-release.sh",
+      "scan": "sh",
+      "declared": { "0": "成功", "8": "不给结论（前置不在：制品目录不在 / 无制品）" },
+      "note": "普查入表（laneEH · 2026-09-28）：本件现读第 101 行逐字注释「前置（不在 ⇒ 退 8 · 不给结论，与门禁族「rc=2 不给结论」同口径）」、第 105 行「⇒ 不给结论（退 8）」⇒ 本件的 8 = 不给结论（与命令面 2 同义不同号），却又与命令面 8 = blocked 同号 ⇒ 同号不同义并存，逐条见 signed_differences。"
+    },    {
+      "id": "build-all.sh",
+      "kind": "脚本自有码空间（全量构建档）",
+      "owner": "scripts/build/build-all.sh",
+      "scan": "sh",
+      "declared": { "0": "全绿", "64": "用法错：未知参数 / --only-* 互斥 / --dist 与 --only-agentd 互斥" },
+      "note": "入表（2026-09-28 父代理 · 拍板「按建议」）：64 在自留区（3–63）外 ⇒ 逐条见 out_of_range；与 zerg-upgrade.sh 同形同义（都是用法错）。"
+    },
+    {
+      "id": "mirror-cn.sh",
+      "kind": "脚本自有码空间（国内镜像推送 · Gitee）",
+      "owner": "publish/mirror-cn.sh",
+      "scan": "sh",
+      "declared": { "2": "用法错：未知参数 / 缺 --remote 或 --out", "3": "非快进 ⇒ 拒绝推送（Gitee 禁强推铁律）" },
+      "note": "入表（2026-09-28 父代理 · 拍板「按建议」）：命令面主表里没有 3 ⇒ 本件 3 不与命令面同号；与 collisions 里 zerg-model/zerg-compat 的 3 也不同源（本件 = 拒推）。"
+    },
+    {
+      "id": "mirror-public.sh",
+      "kind": "脚本自有码空间（公开镜像推送）",
+      "owner": "publish/mirror-public.sh",
+      "scan": "sh",
+      "declared": { "1": "缺件/缺工具（缺 lib、缺 python3、缺 git）", "2": "用法错：未知参数 / 不是 git 仓 / --out 落在私有仓", "3": "--push 被双重保险拦下（需 --push 且 ZERG_MIRROR_ALLOW_PUSH=1）", "4": "换史第三重不过（远端 tip ≠ --expect-old）⇒ 拒执（一个字节都不推）", "5": "推送后读回复核不过（ls-remote 读不到 / 远端现值 ≠ 意图 tip）⇒ 拒给结论（推送未达预期）" },
+      "note": "入表（2026-09-28 父代理 · 拍板「按建议」）：3 = 推送保险，不是用法错 ⇒ 不与命令面同号；命令面主表里没有 3。★ 2026-10-11 补登 `5`（DEV-2461 家族 · 推送后读回复核段新取号 · 自留区 3–63 内）：语义＝**推送已发出但读回复核不过** ⇒ 既不冒充成功（0）也不冒充失败（1），落「拒给结论」那一类；触发点是 `publish/mirror-public.sh` 的 `ls-remote` 读回比对段。★ 2026-10-22 P6-1 落仓补登 `4`：换史第三重（`--expect-old` ≠ 远端 main 现值）⇒ 拒执，壳 `:411` 与本 Go 真身同用；此前只在主表 `4`（未认证）与 `collisions` 的 `4` 上兜底、语义无明文。"
+    }
+  ],
+  "collisions": [
+    {
+      "number": 2,
+      "cli": "用法错（`GAP-20260928-152` 起命令面的 2 **只**给这一义；「不给结论」归 8）",
+      "here": "zerg-compat = 有待迁移文件；zerg-upgrade.sh = 无需升级；**precommit-gates.sh = 不给结论**（经 `zerg gate run` 归命令面 8）",
+      "verdict": "跨命名空间撞号，**各自空间内不两义** ⇒ 判红的条件是「同一命名空间内两义」，不是「同数字出现在两处」。命令面只原样转出组件的码，不做映射（§6.1）—— **唯一例外**：门禁脚本的 `2`（不给结论）经 `gate run` / `gate self-test` 归命令面 `8`（`gateScriptRC`），使「参数写错（2）」与「脚本自身不给结论（8）」可分（`GAP-20260928-152` · A 组 2026-10-13 拍板「不改既有退码值」）。",
+      "trigger": "值面对齐（给组件自有语义重新取号）＝ 走 §九 M16 `V0–V7` 提案 + 人批；批 B 代拍决议③ 明写**不做**、只记欠账（待办 E7 的三条触发条件）。"
+    },
+    {
+      "number": 3,
+      "cli": "部分趟独有（`partial_ok`）· 只跑子集且子集全绿 · **不覆盖全量**（0/1/2 之外 ⇒ 不会被误读成全量绿）",
+      "here": "zerg-model = 参数/环境错误；zerg-compat = 有更高版本 schema",
+      "verdict": "**硬前置已清（据 D15 / 《设计-门禁部分趟-v0.7-20261004》§五 (B) 改判）**：cli **现占用** `3`（`partial_ok`）；两件各自的 `3` 与命令面 `3` 语义不同（一为参数/环境错、一为拒回滚），是**组件自有码空间** ⇒ 属**已签差异**——即命令面自描述面 `zerg help exit-codes` 的「一份口径（防误读）」所覆盖（组件自有码空间与命令面**不是同一张表**；值面对齐要先给它们的自有语义重新取号，属 `P-013` 的拍板项）。⇒ 本条由「自留区未占用；命令面主表里无 3 ⇒ 取到 `3` 之前必须先清这一对」改判为「cli 现占用 `3`；组件自有号属已签差异」；**组件自有号的数值一字不动**（重取号仍属 `P-013` ⑨ · E7 拍板项）。",
+      "trigger": "组件自有号重取号（值面对齐）＝ 走 `P-013` ⑨ · E7 拍板；拍板前禁就地改码（`GAP-20260928-71`）。"
+    },
+    {
+      "number": 4,
+      "cli": "未认证（缺令牌/令牌不对；403 与之并码 · kind 分家）",
+      "here": "zerg-compat = 用法错误；zerg-model = 引擎不可达；zerg-agent = 可重试",
+      "verdict": "**硬撞号**（已红第 4 条点名最要紧的一条）：AI 看到 `4` 判不出「没令牌」还是「敲错了」。四件的 `4` 各有语义，命令面只转出、不翻译。",
+      "trigger": "同上。落判逐条在《开工记录-批A-20260920.md》T-04 ⑨ 表。"
+    },
+    {
+      "number": 1,
+      "cli": "一般失败（跑到了、没成功）",
+      "here": "zerg-agent = 启动参数错；zerg-swap-core.sh = 不成功（含回滚成功支）；zerg-upgrade.sh = 失败（含已回滚支）",
+      "verdict": "**同义**（都是「跑了但没成功」）⇒ 不构成两义；差别只在枝节（`error.kind` 行分辨）。三件都必须给 kind 行，否则调用方分不清两支（T-28 落 upgrade 那条）。",
+      "trigger": "T-28（回滚路径的 kind 行）。"
+    }
+  ],
+  "out_of_range": [
+    {
+      "owner": "scripts/build/zerg-upgrade.sh 与 scripts/build/build-all.sh",
+      "code": 64,
+      "meaning": "未知参数（用法错）—— 两件同形同义（zerg-upgrade.sh 一处；build-all.sh 三处：未知参数 / --only-* 互斥 / --dist 与 --only-agentd 互斥）",
+      "verdict": "**越界**：占号纪律写「只在 3–63 自留区取号」，`64` 在区外。**不许就地改**：本件自己的 `2` 已被「无需升级」占着，把用法错改成 `2` 会在**同一命名空间内**造出第二个两义（正是 T-26 要治的病）。",
+      "trigger": "与 `collisions` 同一批拍板（`P-013` ⑨ · E7）——重新取号要按组件自有语义整段搬，不是单点改一个数字。",
+      "registered_by": "T-26（本件）；新出现任何自留区外的号 ⇒ 门⑨ 立即红。"
+    }
+  ],
+  "signed_differences": [
+    {
+      "site": "agent/cmd/zerg-agentd/main.go",
+      "code": 8,
+      "cli_code": 4,
+      "reason": "已签差异：子端守护与命令面**不是同一张表**。现读 `agent/cmd/zerg-agentd/main.go:77` 拿不到令牌 `os.Exit(8)`（拒绝启动），而命令面 `『缺令牌 ⇒ 退码 4』那一行（core/cmd/zerg/exitcodes.go）` 同一件事退 `4`（未认证）。命令面自描述面 `zerg help exit-codes` 的「一份口径（防误读）」（`『一份口径（防误读）』那句（core/cmd/zerg/exitcodes.go）`）逐字写着：**组件的自有码空间**与命令面这张表**不是同一张表** —— 命令面只把它们**原样转出**；值面对齐要先给它们的自有语义重新取号，属 `P-013` 的拍板项 ⇒ 这一对并存是**已签差异**（不是漏登、不是本门该拦的病）。",
+      "signed_by": "『一份口径（防误读）』那句（core/cmd/zerg/exitcodes.go）（`zerg help exit-codes` 自描述面）· 差集登记逐条在《开工记录-批A-20260920.md》T-04 节",
+      "trigger": "值面对齐（把子端的 8 与命令面的 4 收敛成一码）＝ 走 `P-013` 拍板；在拍板前**禁就地改码**（`GAP-20260928-71`）。"
+    },
+    {
+      "site": "scripts/gates/all.sh",
+      "code": 8,
+      "cli_code": 8,
+      "reason": "普查签字（laneEH · 2026-09-28 · 签字人 assistant）：本件自述（头注释里以「# 退出码：」起头的那一行）逐字「退出码：0 全绿 · 1 有门红（逐门点名）· 8 判不了（缺件 / 读不到四数 —— 不许当绿）」。这是门禁脚本族的自有码空间，与命令面这张表不是同一张表（『一份口径（防误读）』那句（core/cmd/zerg/exitcodes.go） 逐字「组件的自有码空间与命令面这张表不是同一张表……值面对齐……属 P-013 的拍板项」）⇒ 本件 8 与命令面 8 = blocked 同号并存，属已签差异，只报告不阻断。",
+      "signed_by": "assistant（laneEH 普查 · 待 Mr2109 拍板）",
+      "trigger": "值面对齐（本件 8 与命令面 8 / 门禁族 2 收敛成一码）＝ 走 P-013 拍板（连带 GAP-20260928-46 的 2-vs-8 未归一口径）；拍板前禁就地改码。"
+    },
+    {
+      "site": "scripts/gates/real-gates.sh",
+      "code": 8,
+      "cli_code": 8,
+      "reason": "普查签字（laneEH · 2026-09-28 · 签字人 assistant）：本件自述第 19 行逐字「退出码：0 跑到的都绿 · 1 有门真跑非 0（逐门点名）· 8 判不了（缺件 / 一只都没跑 / --only 点到不在真跑面的门）」。与 all.sh 同族的脚本自有码空间，8 与命令面 8 = blocked 同号并存 ⇒ 已签差异，只报告不阻断。",
+      "signed_by": "assistant（laneEH 普查 · 待 Mr2109 拍板）",
+      "trigger": "值面对齐 ＝ 走 P-013 拍板（连带 GAP-20260928-46）；拍板前禁就地改码。"
+    },
+    {
+      "site": "scripts/build/pack-release.sh",
+      "code": 8,
+      "cli_code": 8,
+      "reason": "普查签字（laneEH · 2026-09-28 · 签字人 assistant）：本件现读第 101 行逐字注释「前置（不在 ⇒ 退 8 · 不给结论，与门禁族「rc=2 不给结论」同口径）」与第 105 行「⇒ 不给结论（退 8）」⇒ 本件 8 = 不给结论（与命令面 2 = 不给结论同义不同号），又与命令面 8 = blocked 同号 ⇒ 同号不同义并存，属已签差异，只报告不阻断。",
+      "signed_by": "assistant（laneEH 普查 · 待 Mr2109 拍板）",
+      "trigger": "值面对齐（本件 8 收敛到命令面 2）＝ 走 P-013 拍板；拍板前禁就地改码。"
+    },    {
+      "site": "scripts/build/build-all.sh",
+      "code": 64,
+      "cli_code": 2,
+      "trigger": "自留区外的号（命令面主表无 64）",
+      "reason": "签字（2026-09-28 Mr2109 拍板按助手建议记入）：本件是构建脚本自有码空间，64 与命令面「用法错」同义但取了自留区外的号，与 zerg-upgrade.sh 同形 ⇒ 只报告不阻断。",
+      "signed_by": "assistant"
+    },
+    {
+      "site": "publish/mirror-cn.sh",
+      "code": 3,
+      "cli_code": 3,
+      "trigger": "命令面主表里无 3",
+      "reason": "签字（2026-09-28 Mr2109 拍板按助手建议记入）：本件 3 = 非快进拒绝推送（Gitee 禁强推铁律），是脚本自有码空间 ⇒ 只报告不阻断。",
+      "signed_by": "assistant"
+    },
+    {
+      "site": "publish/mirror-public.sh",
+      "code": 3,
+      "cli_code": 3,
+      "trigger": "命令面主表里无 3",
+      "reason": "签字（2026-09-28 Mr2109 拍板按助手建议记入）：本件 3 = --push 被双重保险拦下（需 --push 且 ZERG_MIRROR_ALLOW_PUSH=1），是脚本自有码空间 ⇒ 只报告不阻断。",
+      "signed_by": "assistant"
+    }
+  ],
+  "sites": [
+    "core/cmd/zerg-compat/main.go",
+    "core/cmd/zerg-model/main.go",
+    "core/cmd/zerg-agent/main.go",
+    "agent/cmd/zerg-agentd/main.go",
+    "scripts/gates/precommit-gates.sh",
+    "scripts/build/zerg-swap-core.sh",
+    "scripts/build/zerg-upgrade.sh",
+    "scripts/gates/all.sh",
+    "scripts/gates/real-gates.sh",
+    "scripts/build/pack-release.sh",
+    "scripts/build/build-all.sh",
+    "publish/mirror-cn.sh",
+    "publish/mirror-public.sh"
+  ],
+  "absence_dispatch": {
+    "_purpose": "「没有 / 零命中 / 判不了」分派表（缺口 GAP-20261005-32）—— 把「同一句『不是错、是没有』落在不同退码」从口头口径变成机器可读的一张表。判定器 = 门⑨ check-exit-codes（R8）。本表只登记「哪一档『没有』归哪个码 + 实现落点」，不另立语义；码值一律取自命令面主表 core/cmd/zerg/exitcodes.go。",
+    "_rule": "四档（按语义分，不按措辞分）：0 = 空/默认态（查询成功、结果就是空的）；1 = 查询跑到了但结果为「没有」（零命中 / 件不在 / 状态脏 —— 不是错）；2 = 参数值无效 / 名给错（点名对象不在真源里 ⇒ 用法错，照甲案『参数值无效 ⇒ 2』）；8 = 真源那一层读不到 / 端点没接 / 前置不在（「读不到」不许当健康）。★ 本表要治的缺陷：同一句『不是错、是没有』在 zero-hit 写 1、在 bad-name 写 2；同一族 `gap show`（账内没有 id）写 2 而 `gap verify`（账内没有 id）写 8 —— 措辞相同、码不同，调用者无法从措辞判码。",
+    "tiers": [
+      {
+        "id": "empty-default",
+        "rc": 0,
+        "semantics": "查询成功、结果为空（空 / 默认态）",
+        "sites": [
+          {
+            "site": "core/cmd/zerg/family_route.go",
+            "line": 326,
+            "must_contain": "退码 0"
+          },
+          {
+            "site": "core/cmd/zerg/plugin.go",
+            "line": 162,
+            "must_contain": "这不是错"
+          }
+        ]
+      },
+      {
+        "id": "zero-hit",
+        "rc": 1,
+        "semantics": "跑到了但结果「没有」（零命中 / 件不在 / 状态脏）",
+        "sites": [
+          {
+            "site": "core/cmd/zerg/family_code.go",
+            "line": 620,
+            "must_contain": "退码 1"
+          },
+          {
+            "site": "core/cmd/zerg/family_code.go",
+            "line": 901,
+            "must_contain": "退码 1"
+          },
+          {
+            "site": "core/cmd/zerg/family_find.go",
+            "line": 192,
+            "must_contain": "退码 1"
+          },
+          {
+            "site": "core/cmd/zerg/family_gate_find.go",
+            "line": 165,
+            "must_contain": "退码 1"
+          },
+          {
+            "site": "core/cmd/zerg/family_gap.go",
+            "line": 1443,
+            "must_contain": "退码 1"
+          },
+          {
+            "site": "core/cmd/zerg/family_repo.go",
+            "line": 381,
+            "must_contain": "退码 1"
+          }
+        ]
+      },
+      {
+        "id": "bad-name",
+        "rc": 2,
+        "semantics": "点名对象不在真源 ⇒ 用法错（甲案：参数值无效 ⇒ 2）",
+        "sites": [
+          {
+            "site": "core/cmd/zerg/family_eggs_cocoons.go",
+            "line": 1196,
+            "must_contain": "退码 2"
+          },
+          {
+            "site": "core/cmd/zerg/family_agent_ops.go",
+            "line": 164,
+            "must_contain": "退码 2"
+          },
+          {
+            "site": "core/cmd/zerg/family_archive.go",
+            "line": 246,
+            "must_contain": "用法错 2"
+          },
+          {
+            "site": "core/cmd/zerg/family_gap.go",
+            "line": 1764,
+            "must_contain": "退码 2"
+          }
+        ]
+      },
+      {
+        "id": "unreadable",
+        "rc": 8,
+        "semantics": "真源读不到 / 端点没接 / 前置不在（读不到不许当健康）",
+        "sites": [
+          {
+            "site": "core/cmd/zerg/family_archive.go",
+            "line": 464,
+            "must_contain": "退码 8"
+          },
+          {
+            "site": "core/cmd/zerg/family_task.go",
+            "line": 204,
+            "must_contain": "退码 8"
+          },
+          {
+            "site": "core/cmd/zerg/family_eggs_cocoons.go",
+            "line": 282,
+            "must_contain": "退码 8"
+          },
+          {
+            "site": "core/cmd/zerg/family_gap.go",
+            "line": 2693,
+            "must_contain": "取数不到"
+          },
+          {
+            "site": "core/cmd/zerg/family_publish.go",
+            "line": 194,
+            "must_contain": "退码 8"
+          }
+        ]
+      }
+    ]
+  }
+}

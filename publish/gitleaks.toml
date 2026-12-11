@@ -1,0 +1,106 @@
+# gitleaks 配置（公开快照根 .gitleaks.toml）
+# 目的：保留官方默认规则集，仅对"测试夹具"这类**合成假密钥**做白名单，避免误报阻断 CI/发布。
+
+[extend]
+useDefault = true
+
+# ══ 扫描面口径（2026-11-05 定 · 三个读数不可比，差别只在「扫哪些件」）══════════════════════
+#   ① 全量面  gitleaks detect --no-git --source .             53 条
+#      14.4 GB / 25.6 万件：38 条 ui/target/ 的 Rust 构建产物（pem-rfc7468 测试私钥 · 19 文件 × 2）
+#      ＋ 14 条跟踪源码 ＋ 1 条仓根 .env（唯一真凭据 —— 本文件**不豁免**它）。
+#   ② 跟踪面  git archive HEAD 解出的 2806 件 / 234 MB         14 条（无 .env、无构建产物）
+#   ③ 默认面  = 跟踪件 ＋ 非忽略的新件（下面那条命令）          14 条
+#      今天 ③ 与 ② 逐条相同：盘上多出的件不是 .env 就是构建产物，两者都已被
+#      .gitignore:42 / ui/.gitignore:1 忽略 ⇒ 默认面天然不含它们。
+#   ★ 三个数为何不同：只有 ① 会读**被忽略的**本地件（.env 的真令牌、47 GB 的 target/）
+#     ⇒ ① 不能当「仓库有没有泄露」的判据，也不能拿它跟账上的数对拍（42/18 两条都源自这一点）。
+#   ★ 默认面（唯一可复算口径）单一真源命令 —— 仓根执行：
+#       stage=$(mktemp -d); git ls-files -z -co --exclude-standard \
+#         | rsync -a --from0 --files-from=- ./ "$stage"/ 2>/dev/null; \
+#         gitleaks detect --no-git --redact -v --source "$stage" -c publish/gitleaks.toml; \
+#         rc=$?; rm -rf "$stage"; exit $rc
+#     口径 = git ls-files -co --exclude-standard（跟踪 ＋ 未忽略的新件）⇒ 构建产物与 .env
+#     **结构性**排除，不靠 allowlist；allowlist 只豁免已定性为假阳的值（下方各块）。
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+# 威胁扫描测试里用的合成密钥（用于验证 credential 分类，不是真凭据）
+[[allowlists]]
+description = "内存子系统的威胁扫描测试夹具（合成假密钥）"
+paths = [
+  'core/internal/memory/memory_test.go',
+]
+# 显式列出合成假值：路径白名单在部分 gitleaks 版本（如 8.24.3）不生效，
+# 直接对**被抽取出的 secret 本身**做正则豁免才版本无关（默认 regexTarget=secret，所以不带 `api_key = ` 前缀）。
+# 注意：正则必须能被 Go regexp 编译——不要写 `\"` 这类非法转义（实测会导致 gitleaks panic）。
+regexes = [
+  '8f3a9c2b7d1e4f6a8b2c4d6e8f0a1b3c',
+]
+
+# ── 2026-10-29 · 发布正门两处 generic-api-key 误报的逐处豁免 ────────────────────────────────
+# 两处都不是凭据（逐处定性见 2026-10-29 处置报告）:
+#   ① core/cmd/zerg/main.go · valueFlagTakesNext 的 case 标签串，`--idempotency-key=` 是**等号后无值**的旗标字面量
+#   ② core/internal/cocoon/inject_test.go · `const testSecret` 是合成夹具（`sk-live-` + 数字/小写字母严格交替 12 位 + 4 位数字，
+#      只喂给 fakeSecrets/secretVariants，从不出网；同文件注释自述「假真值」）
+#
+# ★ 为什么锚在 **secret 本身**而不是 paths：
+#   实测本机 gitleaks 8.30.1 **不认** `condition = "AND"` —— 写了 `paths` + `regexes` 仍按 **OR** 生效
+#   ⇒ 等价于「整个文件豁免」，同文件的另一枚真泄露会被吞掉（已用负控验证，见报告 §负控四反事实）。
+#   故此处只用 `regexes`（默认 regexTarget=secret），每条都**首尾锚定 + 定长 + 定字符集/定形态**：
+#   ✗ 目录级/仓库级豁免 · ✗ 整文件豁免 · ✗ 通配子串（如裸 `idempotency-key`）· ✗ 动 `--no-git` 整层开关。
+[[allowlists]]
+description = "main.go · CLI 旗标字面量 `--idempotency-key=`（等号后无值，不是键值对）"
+regexes = [
+  '^--idempotency-key=$',
+]
+
+[[allowlists]]
+description = "inject_test.go · 注入测试夹具 testSecret（合成假值：sk-live- + 数字/字母交替 12 位 + 4 位数字）"
+regexes = [
+  '^sk-live-(?:[0-9][a-z]){6}[0-9]{4}$',
+]
+
+# ── 2026-11-05 · 构建产物路径排除（全文件唯一一条路径豁免；源码路径一律不开子口）─────────────
+# 38 条 private-key 全部来自 cargo build 产出的 19 个 libpem_rfc7468-*.rmeta（每份 2 条 PEM，
+# 都是该 crate 的测试密钥常量）。默认面已把 ui/target/ 结构性排除（未跟踪 ＋ 被忽略）；
+# 本块只兜住「有人仍跑 ① 全量面」的 38 条，避免把一次构建噪声读成泄露。
+# ★ 只写构建产物目录，不写源码目录 —— 宽路径豁免会连真凭据一起吞掉。
+[[allowlists]]
+description = 'ui/target/ · Rust 构建产物（38 条 PEM = pem-rfc7468 crate 测试夹具）'
+paths = [
+  'ui/target/',
+]
+
+# ── 2026-11-05 · 源码夹具/样例/负控的逐值豁免（11 条，按 secret 首尾锚定，不用路径）─────────────
+# 每条都锚在**被抽取出的 secret 本身**：^…$ 逐字全等 ⇒ 同文件另一枚真泄露仍会被抓、
+# 值一旦变长/变短/换字符集就不再命中（= 有信号的失败）。依据同上方 8.30.1 OR 语义那条硬教训。
+# ✗ 整文件豁免 · ✗ 通配子串 · ✗ 豁免 .env · ✗ 动 --no-git 开关。
+
+[[allowlists]]
+description = 'resources_pin_test.go · 16 位递增十六进制夹具（:280）—— 只用于断言「脱敏必须遮住它」，无外部真值（16 字符 · 命中行 280）'
+regexes = [
+  '^abcdef0123456789$',
+]
+
+[[allowlists]]
+description = 'sha256("test") 的固定样例值 · summary.go:66（文档注释）＋ summary_test.go:{41,42,199}（用例表）（64 字符 · 命中行 66,41,42,199）'
+regexes = [
+  '^9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08$',
+]
+
+[[allowlists]]
+description = '12 位十六进制伪令牌夹具 · summary_test.go:{29,30,152}（含一条 X-Auth-Token: 形态入参）（12 字符 · 命中行 29,30,152）'
+regexes = [
+  '^8f3a9c2d1e4b$',
+]
+
+[[allowlists]]
+description = 'base64("ChangeMeChangeMeChangeMe") 占位串 · summary_test.go:{47,48}（32 字符 · 命中行 47,48）'
+regexes = [
+  '^Q2hhbmdlTWVDaGFuZ2VNZUNoYW5nZU1l$',
+]
+
+[[allowlists]]
+description = '负控假 PAT · mirror-acceptance.sh:174（验证「中间提交埋令牌」能否被抓 · 人工填充占位 · 从未出网）（40 字符 · 命中行 174）'
+regexes = [
+  '^ghp_AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHHIIII$',
+]

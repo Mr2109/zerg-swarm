@@ -1,0 +1,29 @@
+{
+ "schema": "wallclock-ratchet/1",
+ "chain": ["daily", "seal", "medium", "stamp"],
+ "_chain_note": "档位链（唯一真源 · 设计稿《设计-流程规则程序化-v1.0》§附录-门禁提速·核章档 一 节逐字）：日常快速档 ⊂ 核章档 ⊂ 中档 ⊂ 盖章档 —— 低档步集是高档步集的子集；核章档**不新增也不删减**任何步，只新增「章」这一层读数。链序即本数组序，检查器 `scripts/gates/seal-ledger.py --verify` 现读本字段，禁在别处再写一份。",
+ "tiers": {
+  "daily": {
+   "secs": 24.763,
+   "note": "日常档 · 本值 = **实测**（不是估值）：命令 `./bin/zerg gate bench --fast --json real_ms` · 档位 快速档（--fast）· 重复 1 趟 · 机器 ms01（Darwin 26.5.1 · 本机）· 日期 2026-09-29 · 门禁身份 aed6b937b9031545…（387480 字节 · 现算）。原始输出（逐字）：{\"schema\":\"zerg/v1\",\"kind\":\"GateBench\",\"items\":[{\"real_ms\":\"24763\"},{\"real_ms\":\"24763\"}],\"meta\":{\"count\":2,…}} ⇒ items[].real_ms=24763ms /1000 = 24.763s（多趟取最差 max）。证据件：/Users/ms01/.hermes/cache/scratch/laneB244-close2/bench-fast-real_ms.raw.json",
+   "updated": "2026-09-29T10:26:52Z"
+  },
+  "seal": {
+   "secs": null,
+   "_unmeasured": true,
+   "_not_a_wallclock": true,
+   "note": "核章档（第四档 · 局部章 + 核章 · 本节新增）· **不计墙钟**：本档**不真跑任何步**（判据 = `executed=true` 计数 == 0），只校验章链的覆盖与新鲜度 ⇒ 没有「跑门耗时」这一项，`secs` 恒为 null。目标形态 = 秒级—分钟级（设计稿 §一 逐字「先把目标定在秒级，分钟级作容差上界」· `待验（需实测）` · 本笔未实测）。判据件 = `scripts/gates/seal-ledger.py --verify`（只读 · 不写盘 · 不续期）；输出**只许三态** `未真跑（核章）` / `stale` / `gap`，**禁渲染成 PASS**（有负向守门）。★ `_not_a_wallclock=true` ⇒ 棘轮 `check-wallclock-ratchet.py` 对本档**不给结论 rc=2**（不许悄悄绿）。"
+  },
+  "medium": {
+   "secs": 158.865,
+   "note": "中档 · 本值 = **实测**（不是估值）：命令 `./bin/zerg gate bench --scope go --json real_ms` · 档位 = `--scope go`（中档窗口）· 重复 1 趟（`items[].real_ms` 两行同值 = 该趟与「中位/最差」行）· 机器 ms01（Darwin 26.5.1 · 本机 · 16 核）· 日期 2026-09-30 · 门禁身份 41c03b222f907940…（393721 字节 · 现算）。原始输出（逐字）：{\"schema\":\"zerg/v1\",\"kind\":\"GateBench\",\"items\":[{\"real_ms\":\"158865\"},{\"real_ms\":\"158865\"}],\"meta\":{\"count\":2,…}} ⇒ items[].real_ms=158865ms /1000 = 158.865s（多趟取最差 max）。★ 身份字节 393721 与 daily 那趟的 387480 不同源 —— 本趟工作树含件甲（包内测试级分片）改件 ⇒ 两档数字跨趟不可直接比。证据件：/Users/ms01/.hermes/cache/scratch/laneB260-shard2/bench-go.json（stdout 逐字）+ bench-go.err · 台账已追 old:null → new:158.865。★ 标定手法（缺口，如实记）：`--write` 通道**对「从 null 起标定」不可达** —— 未标定档先被 `unmeasured` 那支 rc=2 挡在写通道之前 ⇒ 本笔按 `--write` 的**等价形态**落（改 `secs` + append-only 台账补 `old:null → new` 一条），再用本件 `--check`（现值 == 台账最后一条 new）复核通过。",
+   "updated": "2026-09-29T18:33:00Z"
+  },
+  "stamp": {
+   "secs": 729,
+   "note": "盖章档 · 本值 = **实测**（不是估值）：口径 = **全量 + 全冷跑**；来源 = 一趟**全量真跑**的墙钟读数，进程窗口 05:17:54→05:30:03 = 12m09s = **729s**（同趟**表口径**逐行秒数和 = **716.0s** · results.tsv 156 行 · 秒列带后缀 `s`）。机器 ms01（Darwin 26.5.1 · 16 核 · 本机）· 日期 2026-09-30 · 门禁身份 1a518fcbd6fa52cc…（precommit-gates.sh 396582 字节 · 现算 sha256）+ `bin/zerg version`=`zerg 2.5.12 78a08db3 2026-09-29T20:46:03Z`。★ 全冷跑证据：该趟 `CACHED` 计数 == 0（无指纹缓存命中）。证据趟目录 = /var/tmp/zerg-gates-20260930-051805（results.tsv 156 行 · freshness.json head=b26eb408 · worktree_fp=49db1c6945c20ae0…）。★ 标定手法（缺口，如实记）：`--write` 通道对「从 null 起标定」不可达（unmeasured 分支先于写通道出口）⇒ 本笔按 `--write` 的等价形态落（改 secs + 去 _unmeasured + append-only 台账补 old:null → new 一条），再用本件 `--check`（现值 == 台账该档最新一条 new）复核通过。★ 取值口径 = **墙钟 729s**（与 daily/medium 的 `real_ms`/1000 同口径）；716.0s 是同一趟的逐行秒数和，仅作对照、不作阈值。",
+   "updated": "2026-09-29T21:33:48Z"
+  }
+ },
+ "audit": "scripts/gates/wallclock-audit.jsonl"
+}

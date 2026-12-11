@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- 投影源 (2026-09-20 批 B ⑥): 下面那个机器名旗标的值 (ms01) 不是真源.
+     真源 = 名册 ~/.zerg/contexts/default.yaml 的 nodes: 里 "ms01" 那一行 (契约 §九 M13 Z2).
+     核对者 = scripts/gates/check-nodes-roster.py: 盘上 plist 与在跑的 zerg-agentd 两处都核.
+     改机器名请先改名册, 再来改这里 (次序不许反). 注: XML 注释里不能出现连续两个连字符,
+     故本注释不照抄旗标原文. -->
+  <key>Label</key><string>com.zerg.agent-ms01</string>
+  <key>ProgramArguments</key><array>
+    <string>/Users/ms01/00Zerg/bin/zerg-agentd</string>
+    <string>--host</string><string>127.0.0.1</string>
+    <string>--port</string><string>8100</string>
+    <string>--machine</string><string>ms01</string>
+    <string>--controller</string><string>http://127.0.0.1:8580</string>
+    <string>--registry</string><string>/Users/ms01/agent/agent_models.yaml</string>
+    <string>--log-file</string><string>/Users/ms01/agent/zerg-agent.log</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>ZERG_PORT_POOL</key><string>9400-9499</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/Users/ms01/agent/zerg-agent.stdout.log</string>
+  <key>StandardErrorPath</key><string>/Users/ms01/agent/zerg-agent.stderr.log</string>
+</dict></plist>

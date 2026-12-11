@@ -1,0 +1,180 @@
+{
+  "schema": "approve-merge-fixtures/1",
+  "_what": "Q-080 设计件《设计-人签跨机合并视图-v0.1.md》§六 推荐第 10 条的落地夹具：A5（负数不许默认本机）+ A6（必填格缺一不许写这一行）。全部是**数据**（零依赖 · 无脚本 ⇒ 不进脚本清单/门覆盖扫描面）。跑法见同目录 README.md。",
+  "_exit_codes": "rc=0 能合 / 1 红（合不了 · 产出面违规）/ 2 不给结论（缺证据 · 未取数 · 用法错）",
+  "_placeholder": "@FIX@ = 本夹具目录的绝对路径（运行期替换 ⇒ 夹具可整目录拷到别处跑）",
+  "cases": [
+    {
+      "id": "A0-ok-merge",
+      "why": "正控（设计件 §三.4 正控）：来源机三枚依据各不同（path_prefix / argv / audit_cell）⇒ 三行全「能合」· rc=0",
+      "argv": [
+        "--source",
+        "node-a:@FIX@/A0-ok/sources/x3-edit_audit.jsonl",
+        "--source",
+        "@FIX@/A0-ok/sources/ticket-doc_edit.json",
+        "--source",
+        "@FIX@/A0-ok/sources/audit-cell.jsonl",
+        "--machine",
+        "ms01",
+        "--roster-nodes",
+        "ms01,node-a"
+      ],
+      "expect": {
+        "rc": 0,
+        "no_machine_literal": true,
+        "rows": [
+          {
+            "tool": "dev_edit",
+            "row_state": "能合",
+            "src_machine": "node-a",
+            "src_basis": "path_prefix",
+            "missing_cells": [
+              "sig_alg"
+            ]
+          },
+          {
+            "tool": "doc_edit",
+            "row_state": "能合",
+            "src_machine": "ms01",
+            "src_basis": "argv",
+            "missing_cells": []
+          },
+          {
+            "tool": "family_approve",
+            "row_state": "能合",
+            "src_machine": "node-a",
+            "src_basis": "audit_cell",
+            "missing_cells": [
+              "sig_alg"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "A5-neg-no-machine-cell",
+      "why": "负控（设计件 §三.4 负控①）：来源机格**全缺**（无 cell · 无前缀 · 无 --machine）⇒ row_state=缺证据 + src_machine_known=false + 这一格**省掉** + 产出面「本机」当值 0 处 ⇒ rc=2（**不是** rc=0）",
+      "argv": [
+        "--source",
+        "@FIX@/A5-neg-not-machine/sources/anon-edit_audit.jsonl",
+        "--roster-nodes",
+        "ms01,node-a"
+      ],
+      "expect": {
+        "rc": 2,
+        "no_machine_literal": true,
+        "rows": [
+          {
+            "tool": "dev_edit",
+            "row_state": "缺证据",
+            "src_machine_absent": true,
+            "src_machine_known": false,
+            "src_basis": "",
+            "missing_cells": [
+              "src_machine",
+              "sig_alg"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "A6-missing-required-cell",
+      "why": "负控（A6 原文）：造缺 `src_machine`（见上案）/ 缺偏移（本案第 1 行 = approved_at 无时区偏移）+ 缺 `key_id`（第 2 行）的夹具 ⇒ 期望 row_state=缺证据 + rc=2 + missing_cells 点名",
+      "argv": [
+        "--source",
+        "@FIX@/A6-required-cell/sources/offsetless.jsonl",
+        "--source",
+        "@FIX@/A6-required-cell/sources/no-keyid.jsonl",
+        "--machine",
+        "node-a",
+        "--roster-nodes",
+        "ms01,node-a"
+      ],
+      "expect": {
+        "rc": 2,
+        "no_machine_literal": true,
+        "rows": [
+          {
+            "tool": "dev_edit",
+            "row_state": "缺证据",
+            "src_machine": "node-a",
+            "src_basis": "argv",
+            "missing_cells": [
+              "approved_at",
+              "sig_alg"
+            ]
+          },
+          {
+            "tool": "dev_edit",
+            "row_state": "缺证据",
+            "src_machine": "ms01",
+            "src_basis": "audit_cell",
+            "missing_cells": [
+              "key_id",
+              "sig_alg"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "A7-conflict-not-arbitrated",
+      "why": "三态里的「合不了」：同 (tool,key_id) 两台机内容不一致（signed_payload_sha256 不同）⇒ 两面并列 + conflict_with 互指 + rc=1（**冲突必须由人裁 · 不选边 · 不新开编号**）",
+      "argv": [
+        "--source",
+        "@FIX@/A7-conflict/sources/ms01-audit.jsonl",
+        "--source",
+        "@FIX@/A7-conflict/sources/x3-audit.jsonl",
+        "--roster-nodes",
+        "ms01,node-a"
+      ],
+      "expect": {
+        "rc": 1,
+        "no_machine_literal": true,
+        "rows": [
+          {
+            "tool": "dev_edit",
+            "row_state": "合不了",
+            "src_machine": "ms01",
+            "src_basis": "audit_cell",
+            "conflict_with": true
+          },
+          {
+            "tool": "dev_edit",
+            "row_state": "合不了",
+            "src_machine": "node-a",
+            "src_basis": "audit_cell",
+            "conflict_with": true
+          }
+        ]
+      }
+    }
+  ],
+  "rejects": [
+    {
+      "id": "A5-reject-honest-label",
+      "path": "A5-neg-not-machine/view.bad-honest-label.json",
+      "expect_rc": 1,
+      "what": "反例 1（最毒 · 现网已有这段写法：core/internal/api/handlers.go:223 `t.Machine = \"本机\"`）：把缺的来源机格填成 `本机` ⇒ 跨机那一格**当场假绿** ⇒ 必须判红"
+    },
+    {
+      "id": "A5-reject-localhost",
+      "path": "A5-neg-not-machine/view.bad-localhost.json",
+      "expect_rc": 1,
+      "what": "反例 4：拿 `localhost` / hostname 形态当机器名 ⇒ 名册对拍必红 ⇒ 必须判红"
+    },
+    {
+      "id": "A5-reject-default-node",
+      "path": "A5-neg-not-machine/view.bad-default-node.json",
+      "expect_rc": 1,
+      "what": "反例 2（更毒）：拿名册的 `default_node: ms01` 给来源机兜底 —— 值**恰好在册**（值面看不出错）⇒ 只有依据格露馅（`default_node` 不在 §二.2 三个合法来源里）⇒ 必须判红"
+    },
+    {
+      "id": "A5-reject-hardcoded-ms01",
+      "path": "A5-neg-not-machine/view.bad-hardcoded-ms01.json",
+      "expect_rc": 1,
+      "what": "设计件 §三.4 负控②（「把实现里 src_machine 写死成 ms01 ⇒ **别机那一行必须红**」）：这一行的**回指载体**写着 `node-a:`（path_prefix），来源机格却写死成 `ms01` ⇒ 值与载体不自洽 ⇒ 必须判红。★ 明标不可判的那一半：写死**且**同时声称 `argv` 依据 ⇒ 在产出面上与合法的 argv 传参不可分（见 README「待拍」）"
+    }
+  ]
+}

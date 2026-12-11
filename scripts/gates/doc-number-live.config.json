@@ -1,0 +1,132 @@
+{
+  "_note": "门「文档数字 ⟷ 现跑读数 对拍」（缺口 GAP-20261017-01）。病：文档里的计数是手写的、没有生成器也没有对拍 ⇒『写 1517 实际 1518』只能靠人眼。本 config 是**声明表**：只登记 (形态 × 文件 glob) 的显式声明，不拿正则去猜哪个数字是计数（零误伤的第一道闸）。`_` 开头的键是笔注面，不进判据。",
+  "_classes_note": "真值一律 argv 直调、不经 shell（文档是可改文本，喂给 shell = 给文档执行权）。{gN} = 该条声明的第 N 个正则捕获组，只贡献**数据**不贡献**命令**。",
+  "_enforce_note": "全部 block 档。缺口第 1 条病就是『缺口总账写 1517 实为 1518』⇒ 那两条必须是红，不是『只报告』。改价：账/树/白名单一动，本表同批刷 —— 这是有意的。",
+  "_claims_note": "零命中的声明 = 假覆盖 ⇒ rc=2（条目在、行不在 ⇒ 先落文档再登记，不许反过来）。",
+  "id": "doc-number-live",
+  "version_source": "core/internal/version/version.go",
+  "alt_roots": ["../Zerg-docs"],
+  "hist_marks": ["当时", "该刻", "快照", "史书", "历史值", "时点读数", "旧记", "已过时"],
+  "hist_window": 6,
+  "repro_window": 4,
+  "classes": {
+    "git-commit-count": {
+      "kind": "argv",
+      "argv": ["git", "rev-list", "--count", "{g1}"]
+    },
+    "gap-total": {
+      "kind": "jsonl-lines",
+      "path": "~/.zerg/state/zerg-cli-gaps.jsonl"
+    },
+    "gap-open": {
+      "kind": "jsonl-state-set",
+      "path": "~/.zerg/state/zerg-cli-gaps.jsonl",
+      "state_field": "state",
+      "open_states": ["仍缺", "已派", "已立项", "回归"]
+    },
+    "cli-action-count": {
+      "kind": "argv-json-sum",
+      "argv": ["bin/zerg", "help", "--json", "family,actions"]
+    },
+    "cli-family-count": {
+      "kind": "argv-json-field",
+      "argv": ["bin/zerg", "help", "--json", "family,actions"],
+      "path": "meta.count"
+    },
+    "public-face-entries": {
+      "kind": "text-lines",
+      "path": "publish/whitelist.txt",
+      "skip_prefix": "#"
+    }
+  },
+  "claims": [
+    {
+      "id": "cli-tree-existing",
+      "title": "命令树动作数 / 族数（既有句）",
+      "globs": ["docs/zh/用法-命令行入门.md", "docs/en/用法-命令行入门.md"],
+      "regex": "命令树现值 (\\d+) 条动作 / (\\d+) 族",
+      "captures": [
+        {"group": 1, "class": "cli-action-count"},
+        {"group": 2, "class": "cli-family-count"}
+      ],
+      "require_repro": "zerg help --json family,actions",
+      "enforce": "block",
+      "fix": "改文档数字（真值命令见 require_repro · 逐字可复跑）"
+    },
+    {
+      "id": "live-block-cli",
+      "title": "命令树动作数 / 族数（现读读数表）",
+      "globs": ["docs/zh/用法-命令行入门.md", "docs/en/用法-命令行入门.md"],
+      "regex": "命令树 \\*\\*(\\d+)\\*\\* 条动作 / \\*\\*(\\d+)\\*\\* 族",
+      "captures": [
+        {"group": 1, "class": "cli-action-count"},
+        {"group": 2, "class": "cli-family-count"}
+      ],
+      "require_repro": "zerg help --json family,actions",
+      "enforce": "block",
+      "fix": "改文档数字（真值命令见 require_repro · 逐字可复跑）"
+    },
+    {
+      "id": "live-block-commits",
+      "title": "锚点提交笔数",
+      "globs": ["docs/zh/用法-命令行入门.md", "docs/en/用法-命令行入门.md"],
+      "regex": "截至 `([0-9a-f]{9})` 共 \\*\\*(\\d+)\\*\\* 笔提交",
+      "captures": [
+        {"group": 2, "class": "git-commit-count"}
+      ],
+      "require_repro": "git rev-list --count",
+      "enforce": "block",
+      "fix": "改文档数字；★ 要判提交笔数必须写**锚点 sha**（无锚点的 HEAD 笔数 = 自指陷阱，每提交一次必漂 ⇒ 本门不登记那种形态）"
+    },
+    {
+      "id": "live-block-gap-total",
+      "title": "缺口真源条数",
+      "globs": ["docs/zh/用法-命令行入门.md", "docs/en/用法-命令行入门.md"],
+      "regex": "真源条数 \\*\\*(\\d+)\\*\\* 条",
+      "captures": [
+        {"group": 1, "class": "gap-total"}
+      ],
+      "require_repro": "zerg-cli-gaps.jsonl",
+      "enforce": "block",
+      "fix": "改文档数字（真源 = <状态目录>/zerg-cli-gaps.jsonl 的行数）"
+    },
+    {
+      "id": "live-block-gap-open",
+      "title": "缺口未闭数",
+      "globs": ["docs/zh/用法-命令行入门.md", "docs/en/用法-命令行入门.md"],
+      "regex": "未闭 \\*\\*(\\d+)\\*\\* 条",
+      "captures": [
+        {"group": 1, "class": "gap-open"}
+      ],
+      "require_repro": "zerg-cli-gaps.jsonl",
+      "enforce": "block",
+      "fix": "改文档数字（未闭闭集 = 仍缺/已派/已立项/回归，与 check-gap-ledger-view 的 glvOpenStates 同源）"
+    },
+    {
+      "id": "live-block-public-face",
+      "title": "公开面白名单条目数",
+      "globs": ["docs/zh/用法-命令行入门.md", "docs/en/用法-命令行入门.md"],
+      "regex": "白名单条目 \\*\\*(\\d+)\\*\\* 条",
+      "captures": [
+        {"group": 1, "class": "public-face-entries"}
+      ],
+      "require_repro": "publish/whitelist.txt",
+      "enforce": "block",
+      "fix": "改文档数字（口径 = publish/whitelist.txt 的非空非 `#` 行数，与发布器 load_whitelist 同源）"
+    },
+    {
+      "id": "gap-book-header",
+      "title": "缺口总账件头（生成件 · 当期才判）",
+      "globs": ["项目文档/*/缺口总账-*.md"],
+      "regex": "真源条数 \\*\\*(\\d+)\\*\\* · 未闭 \\*\\*(\\d+)\\*\\* · 已闭",
+      "captures": [
+        {"group": 1, "class": "gap-total"},
+        {"group": 2, "class": "gap-open"}
+      ],
+      "require_repro": "zerg gap export",
+      "enforce": "block",
+      "fix": "重跑 `zerg gap export --out <账件>`（生成件不许手改）"
+    }
+  ],
+  "allowlist": []
+}

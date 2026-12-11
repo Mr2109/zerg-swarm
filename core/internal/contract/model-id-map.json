@@ -1,0 +1,57 @@
+{
+  "schema": "zerg/model-id-map/v1",
+  "note": "R2-P1 · 能力快照（/api/models/registry，模型目录 manifest）与路由表（/api/fleet/models，fleet.yaml models 键）之间的 id 规范化真源。设计稿 §十八.3 依赖次序第一块：不建这张表 ⇒ zerg ask --capability 无表可查。",
+  "rule": "只认本表的显式条目（registry_id ↔ fleet_ids）。**不许**用模糊匹配 / 前缀匹配 / 大小写折叠兜底（设计稿 R2-P1 逐字：不许用模糊匹配兜）。未知 id ⇒ 不映射（缺就缺），绝不编造对应关系。",
+  "evidence_rule": "每条配证据：registry 记录的 weights 建材文件名 == fleet.yaml 该模型候选的 file 字段 basename（两侧逐字相同才算一条）。",
+  "entries": [
+    {
+      "registry_id": "gemma-4-26b-a4b-it-ud-q4-k-m",
+      "registry_name": "Gemma-4-26B-A4B-It",
+      "fleet_ids": ["gemma-4-26B", "gemma-4-26B-review"],
+      "weights": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+      "evidence": "snapshot(registry_id) 的 weights 建材名 = gemma-4-26B-A4B-it-UD-Q4_K_M.gguf；fleet.yaml 的 gemma-4-26B（x3, ms01）与 gemma-4-26B-review（ms01）两条候选的 file basename 逐字相同 ⇒ 同一份权重。"
+    },
+    {
+      "registry_id": "ornith-1-5-35b-q4-k-m",
+      "registry_name": "Ornith-1.5-35B",
+      "fleet_ids": ["ornith-1.5-35b"],
+      "weights": "Ornith-1.5-35B-Q4_K_M.gguf",
+      "evidence": "snapshot(registry_id) 的 weights 建材名 = Ornith-1.5-35B-Q4_K_M.gguf；fleet.yaml 的 ornith-1.5-35b（ms01, x3）两条候选的 file basename 逐字相同 ⇒ 同一份权重。"
+    },
+    {
+      "registry_id": "ornith-1-5-9b-q5-k-m",
+      "registry_name": "Ornith-1.5-9B",
+      "fleet_ids": ["ornith-1.5-9b"],
+      "weights": "Ornith-1.5-9B-Q5_K_M.gguf",
+      "evidence": "2026-10-05 zerg-model probe --store 落的 record（version=sha256-97ed0e03a5fb）的 weights 建材名 = Ornith-1.5-9B-Q5_K_M.gguf；fleet.yaml 的 ornith-1.5-9b（ms01）候选的 file basename 逐字相同 ⇒ 同一份权重（mini1/mini2 同名行未探，不入本条）。"
+    },
+    {
+      "registry_id": "ornith-1-0-35b-q4-k-m",
+      "registry_name": "Ornith-1.0-35B",
+      "fleet_ids": ["ornith-1.0-35b"],
+      "weights": "ornith-1.0-35b-Q4_K_M.gguf",
+      "evidence": "2026-10-05 zerg-model probe --store 落的 record（version=sha256-e8c2bb3dd46f）的 weights 建材名 = ornith-1.0-35b-Q4_K_M.gguf；fleet.yaml 的 ornith-1.0-35b（ms01）候选的 file basename 逐字相同 ⇒ 同一份权重（x3 同名行未探，不入本条）。"
+    },
+    {
+      "registry_id": "qwen3-8-27b-q4-k-m-vcruz305",
+      "registry_name": "Qwen3.8-27B",
+      "fleet_ids": ["Qwen3.8-27B"],
+      "weights": "Qwen3.8-27B-Q4_K_M-vcruz305.gguf",
+      "evidence": "2026-10-05 zerg-model probe --store 落的 record（version=sha256-d95e89e2085b）的 weights 建材名 = Qwen3.8-27B-Q4_K_M-vcruz305.gguf；fleet.yaml 的 Qwen3.8-27B（ms01）候选的 file basename 逐字相同 ⇒ 同一份权重（x3 同名行未探，不入本条）。"
+    },
+    {
+      "registry_id": "ternary-bonsai-2-27b-ptq1-0",
+      "registry_name": "Ternary-Bonsai-2-27B",
+      "fleet_ids": ["Ternary-Bonsai-2-27B"],
+      "weights": "Ternary-Bonsai-2-27B-PTQ1_0.gguf",
+      "evidence": "2026-10-05 zerg-model probe --store 落的 record（version=sha256-175508418b42 · 路径在外部卷 BXC）的 weights 建材名 = Ternary-Bonsai-2-27B-PTQ1_0.gguf；fleet.yaml 的 Ternary-Bonsai-2-27B（ms01 · 外部卷 BXC）候选的 file basename 逐字相同 ⇒ 同一份权重。★ 该 record 的 name 字段是 GGUF 里的垃圾值 Hf（另记待修）。"
+    },
+    {
+      "registry_id": "nemotron-3-5-lightning-q4-0-ggmlorg",
+      "registry_name": "Nemotron-3.5-Lightning",
+      "fleet_ids": ["Nemotron-3.5-Lightning"],
+      "weights": "Nemotron-3.5-Lightning-Q4_0-ggmlorg.gguf",
+      "evidence": "2026-10-05 zerg-model probe --store 落的 record（version=sha256-c63f24ecada9）的 weights 建材名 = Nemotron-3.5-Lightning-Q4_0-ggmlorg.gguf；fleet.yaml 的 Nemotron-3.5-Lightning（ms01）候选的 file basename 逐字相同 ⇒ 同一份权重（x3 同名行未探，不入本条）。"
+    }
+  ]
+}

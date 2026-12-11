@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "zerg-doc-frontmatter-v1",
+  "title": "虫族文档 frontmatter（6 件套必填 + 值域封闭 + 额外字段禁入）",
+  "description": "文档体系 P1 的机器可读输入契约。规格依据：Zerg-docs/01-设计/设计-文档体系-v1.0.md（v1.2 稿 · 该件已于 2026-09-19 随开发文档分家迁出工作树，原路径 docs/01-设计/）§3.4 ①②③（§3.4 表 = 6 件套必填集与字段表；§3.4① = type 六值封闭；§3.4③ = 行式键值优先）· §5.6②（双语字段）· 附录B ⑲（status 信任层级四值）· ⑮/㉔（行式键值 / ai_assisted 披露字段）；并依 Zerg-docs/调研/调研-文档分块落地-分面与规范.md（同批分家，原路径 docs/调研/）§B1.3（推荐字段集）与 §B2（type 值域与目录映射）。三条硬规矩（§3.4 ②）：① 未申报字段 = 错（additionalProperties: false，对标 MDN front-matter-config.json）；② schema 用 JSON Schema（语言中立）；③ type 与 status 正交。校验器：scripts/gates/check-doc-meta.py（python3 3.9 · 零三方依赖 · 内置本 schema 的最小判定子集，遇到未实现的关键字一律 rc=2 不给结论）。",
+  "$comment": "本件是唯一真源：脚本体内的规则表只描述「怎么读文件、怎么报」，字段与值域的判定一律从本文件读出 —— 改值域只改这里，脚本不必改。运行期判据（JSON Schema 表达不了的）只有一条：updated_at 不得晚于今天（判据 id M7TODAY，见 scripts/gates/check-doc-meta.md）。",
+  "type": "object",
+  "required": [
+    "title",
+    "type",
+    "status",
+    "source_of_truth",
+    "owner",
+    "updated_at"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "description": "篇名。非空，≤ 60 字（中文按字符计）。取值理由：本仓标题长度 p99 = 59（§3.4④ 实测分布），60 兼容现有 99%。"
+    },
+    "type": {
+      "enum": [
+        "tutorial",
+        "how-to",
+        "reference",
+        "explanation",
+        "adr",
+        "record"
+      ],
+      "description": "读者要什么（Diátaxis 四类 + 本仓自定两类）。值域封闭（§3.4①）：tutorial/how-to/reference/explanation 逐字定义见 §3.1；adr = 架构决策记录（一项决策一篇，含日期与取代关系）；record = 变更账/承接项/评审记录（按版本或日期可查的事实）。目录只提供默认值、不作判据（§3.4① 判据②：与目录默认值不一致 ⇒ 告警不失败）。"
+    },
+    "status": {
+      "enum": [
+        "authoritative",
+        "draft",
+        "historical",
+        "speculation"
+      ],
+      "description": "算不算数（信任层级）。值域封闭四值，出处 = 附录B ⑲（「frontmatter status: authoritative|draft|historical|speculation」）+ 本批（W2）合同。⚠ 差异登记：§3.4② 字段表那一格写的是五值（多一个 reviewed）—— 两处不一致以 ⑲ 与本合同为准（四值），差异已登记在 scripts/gates/check-doc-meta.md §值域差异，待设计稿一句话后同步。"
+    },
+    "source_of_truth": {
+      "description": "真源：仓内路径 / 命令 / 外部 URL。string 或非空 list（§3.4② 表）。",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "description": "人/角色标识（Git 账号或团队名）。必填但可填缺省值（对标 GitLab stage: none / group: unassigned 形态，§B1.3）。"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "内容更新日（YYYY-MM-DD）。合法日期，且不得晚于今天（后者是运行期判据 M7TODAY —— JSON Schema 表达不了「今天」）。"
+    },
+    "reviewed_at": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "description": "复审日。与 updated_at 分离：改字 ≠ 复审。status: authoritative 时必填（下方 allOf 的第 1 条）。"
+    },
+    "ai_assisted": {
+      "enum": [
+        "human",
+        "ai",
+        "mixed"
+      ],
+      "description": "篇级披露字段（附录B ㉔）：人 / 机 / 混合。只记来源、不判内容（门禁只校值域与存在性）。"
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "description": "一句话摘要（对标 Learn description 115–145 字符；本仓取 ≤160）。"
+    },
+    "translation_of": {
+      "type": "string",
+      "minLength": 1,
+      "description": "指向源页路径（译页必填；§5.6② 双语）。"
+    },
+    "translation_status": {
+      "enum": [
+        "machine_draft",
+        "human_draft",
+        "reviewed",
+        "approved"
+      ],
+      "description": "译稿状态（§5.6②）。机翻初稿落 docs/<lang>/_drafts/、人定稿后才进正式面。"
+    },
+    "translation_reviewer": {
+      "type": "string",
+      "minLength": 1,
+      "description": "译稿审阅人（§5.6②：英文源页审阅与译页审阅不得同一人兼任 ⇒ 与 owner 分开记）。"
+    },
+    "source_lang": {
+      "enum": [
+        "zh",
+        "en"
+      ],
+      "description": "源语言（默认 zh；§5.6②）。"
+    },
+    "draft": {
+      "type": "boolean",
+      "description": "草稿标记（Docusaurus draft 形态）。draft: true 的篇即使路径在白名单内也出正式面（§8.4 / §A1.3 ②）。"
+    },
+    "unlisted": {
+      "type": "boolean",
+      "description": "不进列表但可直达（Docusaurus unlisted 形态）。"
+    },
+    "aliases": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "旧路径 / 旧 path#slug（Hugo aliases 形态）。改名留重定向的落点之一（⑬）。"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "authoritative"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reviewed_at"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "adr"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "status",
+          "updated_at"
+        ]
+      }
+    }
+  ]
+}

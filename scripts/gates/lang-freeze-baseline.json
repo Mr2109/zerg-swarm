@@ -1,0 +1,411 @@
+{
+  "schema": "zerg-lang-freeze/1",
+  "generated": "2026-10-22T18:00:00Z",
+  "entries": [
+    {
+      "path": "deploy/scripts/zerg-deploy-agent.sh",
+      "lang": "sh",
+      "bytes": 16134
+    },
+    {
+      "path": "docs/site/export-and-build.sh",
+      "lang": "sh",
+      "bytes": 13352
+    },
+    {
+      "path": "gateway/build-apps.sh",
+      "lang": "sh",
+      "bytes": 1085
+    },
+    {
+      "path": "gateway/deploy/transfer_mini_light.sh",
+      "lang": "sh",
+      "bytes": 6232
+    },
+    {
+      "path": "gateway/deploy/transfer_mini_models.sh",
+      "lang": "sh",
+      "bytes": 5668
+    },
+    {
+      "path": "gateway/deploy_mini.sh",
+      "lang": "sh",
+      "bytes": 13847
+    },
+    {
+      "path": "gateway/deploy_x3.sh",
+      "lang": "sh",
+      "bytes": 17360
+    },
+    {
+      "path": "gateway/tests/fixtures/mock_backend.py",
+      "lang": "py",
+      "bytes": 4259
+    },
+    {
+      "path": "gateway/tests/mock_controller.py",
+      "lang": "py",
+      "bytes": 5295
+    },
+    {
+      "path": "gateway/tests/test_agent.py",
+      "lang": "py",
+      "bytes": 13987
+    },
+    {
+      "path": "mcp/bench_llmlingua2.py",
+      "lang": "py",
+      "bytes": 2672
+    },
+    {
+      "path": "mcp/bench_llmlingua2_v2.py",
+      "lang": "py",
+      "bytes": 3049
+    },
+    {
+      "path": "mcp/mcp_zerg_server.py",
+      "lang": "py",
+      "bytes": 8849
+    },
+    {
+      "path": "mcp/test_autocompact.py",
+      "lang": "py",
+      "bytes": 3403
+    },
+    {
+      "path": "mcp/test_compress_models.py",
+      "lang": "py",
+      "bytes": 5202
+    },
+    {
+      "path": "mcp/test_needle_in_haystack.py",
+      "lang": "py",
+      "bytes": 5995
+    },
+    {
+      "path": "mcp/test_needle_rounds.py",
+      "lang": "py",
+      "bytes": 5465
+    },
+    {
+      "path": "mcp/test_selective_context.py",
+      "lang": "py",
+      "bytes": 2924
+    },
+    {
+      "path": "publish/install.sh",
+      "lang": "sh",
+      "bytes": 7177
+    },
+    {
+      "path": "publish/mirror-acceptance.sh",
+      "lang": "sh",
+      "bytes": 27072
+    },
+    {
+      "path": "publish/mirror-cn-init.sh",
+      "lang": "sh",
+      "bytes": 5748
+    },
+    {
+      "path": "publish/mirror-cn.sh",
+      "lang": "sh",
+      "bytes": 4613
+    },
+    {
+      "path": "publish/mirror-public-lib.py",
+      "lang": "py",
+      "bytes": 146106
+    },
+    {
+      "path": "publish/mirror-public.sh",
+      "lang": "sh",
+      "bytes": 31144
+    },
+    {
+      "path": "publish/mirror-verify-tree.py",
+      "lang": "py",
+      "bytes": 5172
+    },
+    {
+      "path": "publish/parity-compare.py",
+      "lang": "py",
+      "bytes": 17982
+    },
+    {
+      "path": "scripts/build/publish-preflight.sh",
+      "lang": "sh",
+      "bytes": 39660
+    },
+    {
+      "path": "scripts/build/publish-public.sh",
+      "lang": "sh",
+      "bytes": 113216
+    },
+    {
+      "path": "scripts/build/publish-snapshot-self-test.py",
+      "lang": "py",
+      "bytes": 9987
+    },
+    {
+      "path": "scripts/build/start-zerg-core.sh",
+      "lang": "sh",
+      "bytes": 5022
+    },
+    {
+      "path": "scripts/build/test-publish-parity.sh",
+      "lang": "sh",
+      "bytes": 19444
+    },
+    {
+      "path": "scripts/build/zerg-upgrade.sh",
+      "lang": "sh",
+      "bytes": 81553
+    },
+    {
+      "path": "scripts/calib/calib-local-model.sh",
+      "lang": "sh",
+      "bytes": 8716
+    },
+    {
+      "path": "scripts/calib/calib-task-budget.py",
+      "lang": "py",
+      "bytes": 6030
+    },
+    {
+      "path": "scripts/calib/calib-x3-model.sh",
+      "lang": "sh",
+      "bytes": 16823
+    },
+    {
+      "path": "scripts/chat-eval/run_p0.py",
+      "lang": "py",
+      "bytes": 5728
+    },
+    {
+      "path": "scripts/chat-eval/run_smoke.py",
+      "lang": "py",
+      "bytes": 4164
+    },
+    {
+      "path": "scripts/docs/inplace-window.py",
+      "lang": "py",
+      "bytes": 16236
+    },
+    {
+      "path": "scripts/evals/make-manifest.py",
+      "lang": "py",
+      "bytes": 10537
+    },
+    {
+      "path": "scripts/evals/v24_full_test.py",
+      "lang": "py",
+      "bytes": 4584
+    },
+    {
+      "path": "scripts/gates/accept-no-probe-selftest.sh",
+      "lang": "sh",
+      "bytes": 9312
+    },
+    {
+      "path": "scripts/gates/accept-no-probe.sh",
+      "lang": "sh",
+      "bytes": 10366
+    },
+    {
+      "path": "scripts/gates/all.sh",
+      "lang": "sh",
+      "bytes": 54901
+    },
+    {
+      "path": "scripts/gates/check-agentd-unit-default.sh",
+      "lang": "sh",
+      "bytes": 15470
+    },
+    {
+      "path": "scripts/gates/check-gate-bootstrap.sh",
+      "lang": "sh",
+      "bytes": 16363
+    },
+    {
+      "path": "scripts/gates/check-upgrade-local-source.sh",
+      "lang": "sh",
+      "bytes": 15123
+    },
+    {
+      "path": "scripts/gates/judge-targets.sh",
+      "lang": "sh",
+      "bytes": 22271
+    },
+    {
+      "path": "scripts/gates/mutation-smoke.sh",
+      "lang": "sh",
+      "bytes": 16568
+    },
+    {
+      "path": "scripts/gates/overlay-guard.sh",
+      "lang": "sh",
+      "bytes": 5166
+    },
+    {
+      "path": "scripts/gates/precommit-gates.sh",
+      "lang": "sh",
+      "bytes": 518911
+    },
+    {
+      "path": "scripts/gates/probe-build-all-wall-wiring.sh",
+      "lang": "sh",
+      "bytes": 10740
+    },
+    {
+      "path": "scripts/gates/real-gates.sh",
+      "lang": "sh",
+      "bytes": 47768
+    },
+    {
+      "path": "scripts/gates/redaction-probes.sh",
+      "lang": "sh",
+      "bytes": 6120
+    },
+    {
+      "path": "scripts/gates/shard-go-test.sh",
+      "lang": "sh",
+      "bytes": 41789
+    },
+    {
+      "path": "scripts/gates/two-states-gate-mutate.py",
+      "lang": "py",
+      "bytes": 35759
+    },
+    {
+      "path": "scripts/ops/core-watchdog.sh",
+      "lang": "sh",
+      "bytes": 2244
+    },
+    {
+      "path": "scripts/ops/volume-ready-exec.sh",
+      "lang": "sh",
+      "bytes": 8844
+    },
+    {
+      "path": "scripts/ops/volume-ready-exec.test.sh",
+      "lang": "sh",
+      "bytes": 6908
+    },
+    {
+      "path": "scripts/sandbox-probes/conn_jit.py",
+      "lang": "py",
+      "bytes": 1193
+    },
+    {
+      "path": "scripts/sandbox-probes/jitprobe.py",
+      "lang": "py",
+      "bytes": 1092
+    },
+    {
+      "path": "scripts/sandbox-probes/lx2-linux.py",
+      "lang": "py",
+      "bytes": 1710
+    },
+    {
+      "path": "scripts/sandbox-probes/miniprobe.py",
+      "lang": "py",
+      "bytes": 1479
+    },
+    {
+      "path": "scripts/sandbox-probes/negctl-two-states.sh",
+      "lang": "sh",
+      "bytes": 3026
+    },
+    {
+      "path": "scripts/sandbox-probes/verify-two-states.py",
+      "lang": "py",
+      "bytes": 33675
+    },
+    {
+      "path": "scripts/sandbox-probes/writeout-probe.py",
+      "lang": "py",
+      "bytes": 954
+    },
+    {
+      "path": "scripts/sandbox/test-fleet-sandbox.sh",
+      "lang": "sh",
+      "bytes": 42762
+    },
+    {
+      "path": "scripts/sandbox/test-relay-sandbox.sh",
+      "lang": "sh",
+      "bytes": 23301
+    },
+    {
+      "path": "scripts/sandbox/test-setup-sandbox.sh",
+      "lang": "sh",
+      "bytes": 38426
+    },
+    {
+      "path": "scripts/sandbox/test-update-sandbox.sh",
+      "lang": "sh",
+      "bytes": 24991
+    },
+    {
+      "path": "scripts/svc/fleet-relay.sh",
+      "lang": "sh",
+      "bytes": 14798
+    },
+    {
+      "path": "scripts/svc/setup-zerg.sh",
+      "lang": "sh",
+      "bytes": 30475
+    },
+    {
+      "path": "scripts/svc/zerg-core-daemon.sh",
+      "lang": "sh",
+      "bytes": 1079
+    },
+    {
+      "path": "scripts/svc/zerg-dbbackup.sh",
+      "lang": "sh",
+      "bytes": 2672
+    },
+    {
+      "path": "scripts/wall/two-states-wall-evidence.py",
+      "lang": "py",
+      "bytes": 10168
+    },
+    {
+      "path": "scripts/wall/wall-bridge-mutate.py",
+      "lang": "py",
+      "bytes": 8826
+    },
+    {
+      "path": "scripts/wall/wall-macos-evidence.py",
+      "lang": "py",
+      "bytes": 14360
+    },
+    {
+      "path": "scripts/wall/wall-macos-mutate.py",
+      "lang": "py",
+      "bytes": 7683
+    },
+    {
+      "path": "start-zerg-core.sh",
+      "lang": "sh",
+      "bytes": 429
+    },
+    {
+      "path": "tools/ocr/ocr_server.py",
+      "lang": "py",
+      "bytes": 7726
+    },
+    {
+      "path": "zerg-evals/backends/bfcl_eval.py",
+      "lang": "py",
+      "bytes": 4462
+    },
+    {
+      "path": "zerg-evals/backends/bfcl_scorer.py",
+      "lang": "py",
+      "bytes": 4362
+    }
+  ]
+}

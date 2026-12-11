@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zerg.core</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/ms01/00Zerg/bin/zerg-core</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>DYLD_LIBRARY_PATH</key>
+        <string>/Users/ms01/lib</string>
+    </dict>
+    <key>WorkingDirectory</key>
+    <string>/Users/ms01/00Zerg</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/tmp/zerg-core.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/zerg-core.log</string>
+</dict>
+</plist>

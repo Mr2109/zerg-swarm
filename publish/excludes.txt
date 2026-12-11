@@ -1,0 +1,848 @@
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# publish/excludes.txt —— 公开面「排除表」真源（旧压平器 `scripts/build/publish-public.sh`
+# 的排除数组）。**真源已于 2026-10-08 迁至此件**（行式；逐条与旧数组一致）。
+#
+# 语义（逐字同旧数组的判定）：一行一个**仓库根相对路径**；命中方式
+#   rel == e  或  rel.startswith(e.rstrip("/") + "/")     （目录条不带尾 `/`）
+# 语法：`#` 开头整行 = 注释；空行忽略；其余每行 = 一条排除项（无引号）。
+#   ⚠️ 每行**只写路径本身**，说明一律另起一行注释（照 `publish/private-paths.txt` 先例；
+#      带后缀文字的行永远匹配不到任何路径）。
+#
+# ★ 迁移状态（双源窗 · 只看本批「迁表步」）：
+#   · 本件 = **新真源**；本批 **✗ 不切源** ⇒ 13 件读者（Go/py 侧）仍读旧数组，切源另案。
+#   · 旧数组（`scripts/build/publish-public.sh` 里那块）**保留不动**，待 **v2.6.0**
+#     随该弃用件同批删除（次序铁律：先迁表 → 再切源 → 到期删 · GAP-20260926-223 账[3]）。
+#   · 双源窗内两份必须**逐条相等**；对拍闸 = `scripts/build/publish-public.sh
+#     --check-excludes-parity`（不等 ⇒ fail-closed rc=2；随旧数组删除同批退休）。
+#   · 唯一 Go 解析件：`core/cmd/zerg/excludes_rules.go`（读本件；照
+#     `core/cmd/zerg/private_face_rules.go` 先例，治「同一份清单被逐条镜像 6+ 遍」的同族结构病）。
+#
+# 迁入日期：2026-10-08 · 原真源：`scripts/build/publish-public.sh` 的排除数组（B8「单一真源」）。
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+tools/ocr/venv
+# ★ 2026-10-06（GAP-20260926-185 · 公开面收口小批）：原 `"tools/ocr/.venv"` 条已删 ——
+#   盘上只有 `tools/ocr/venv/`、无 `.venv/` ⇒ 这条一条也排不掉（乙侧本无对应条 · 不需同步）。
+gateway/fleet.yaml
+gateway/tasks.md
+gateway/deploy_x3.sh
+gateway/deploy_mini.sh
+gateway/build-apps.sh
+gateway/deploy
+# 2026-10-02 门57 R2-a · B9 判据⑥：门禁侧新件（判据件 + 名单数据件）不入产出树 ⇒ 两器同批。
+scripts/gates/git-needs.tsv
+# 2026-10-04 收口批 · 三枚新门件（判据/普查/取证工具）不入产出树 ⇒ 三表同批（照 2026-10-02 门57 R2-a 先例）。
+scripts/gates/overlay-guard.sh
+# 2026-10-04 wave23 尾批 · scripts/docs 一枚公共件不入产出树 ⇒ 三表同批（照 2026-10-02 门57 R2-a 先例）。
+#   ★ 2026-10-07 退役批：`check-write-face-gate.py` 已 Go 化退场（Go 半 `core/cmd/zerg/check_write_face_gate.go` 在盘）⇒ 从本数组摘除。
+scripts/docs/inplace-window.py
+# 2026-10-04（新件门接到底 · 门106 接线）：登记键唯一性判据件不入产出树 ⇒ 三表同批（照 2026-10-02 门57 R2-a 先例）。
+# 2026-10-04（**门禁面三新只读门接线** · 门107/门108/门109）：三枚只读判据件不入产出树 ⇒ 三表同批（照 2026-10-02 门57 R2-a 先例）。
+# 2026-10-05（**新门接线批 · 门110/门111 接线**）：两枚只读判据件不入产出树 ⇒ 三表同批（照 2026-10-02 门57 R2-a 先例）。
+# 发布机制自身**不入公开面**：这些脚本含私有目录名 / 规则表引用 / 门禁实现。
+# 2026-09-13 B8：此前只显式删 3 个 ⇒ 导出树仍残留 scripts/gates/check-history-secrets.py，
+# 命中私有面门禁（publish/private-paths.txt）整批中止。现改为**在此统一登记**——
+# 这里同时是镜像器的单一真源（publish/mirror-public-lib.py 的 Assets 会解析本数组），
+# 两器的排除口径由此对齐，不再靠「各自记一份清单」。
+scripts/build/publish-public.sh
+# ── 2026-10-07 退役批（甲组 4 件 · 走退场正门 `zerg script retire` ＋ `git rm`）──
+#   `scripts/gates/check-doc-meta.py` · `check-history-secrets.py` ·
+#   `check-public-tree-private.py` · `check-placeholder-residue.py` 四件已退场
+#   ⇒ 本数组删 4 条（生效排除条数 **181 → 177** · 无新增行）。
+# ── 2026-09-22（2.5.11 第 5 项 · 小口清扫）：原有 4 条**空指**逐条清掉 ──
+#   清的是：`scripts/mirror-public.sh` · `scripts/mirror-public-lib.py` · `scripts/mirror-acceptance.sh`
+#   · `scripts/mirror-verify-tree.py` —— 脚本分域（`843adce7`）时已 `git mv` 到 `publish/`
+#   （逐条现读：盘上无 `scripts/mirror-*` 任一件）⇒ 这 4 条**一条都排除不掉**（空指）。
+#   为什么清而不是留：本数组是 B8 声明的**单一真源**，空指会让读者以为 `scripts/` 下还有发布机制脚本。
+#   `publish/` 下的同名件由**结构性处置**覆盖（旧器先把整个 `publish/` 导进快照、再删掉只留 overlay
+#   拷出的那几件 —— 不由本数组驱动），镜像器侧另有 `DROP_EXACT` 的 4 条 `publish/mirror-*`
+#   （那 4 条**盘上有件、是真排除**，保留原样）。
+#   生效排除条数：清前清后**逐条相同**（盘上真存在的 136 条一件没动）。
+# 2026-09-16（批 2'.6 发布面复核）**补齐漂移**：下面三个发布机制脚本早已收进
+# publish/private-paths.txt（私有面黑名单）与镜像器自带的 DROP_EXACT，却**没有**同步到本数组
+# —— 后果实测（不是推断）：旧器真跑把这三个文件导出 ⇒ 被自己的私有面门禁抓住 ⇒ **整批自中止**
+# （「一个字节都不推」），应急后备通道形同失效，而两器一致性验收要跑 6 分钟才看得见。
+# 本数组是 B8 声明的**单一真源**（镜像器解析的就是它）⇒ 一律收这里，不再各自记一份。
+# 漂移的秒级镜子 = scripts/gates/check-publish-face-sync.py（判据①：镜像器丢、旧器不排 ⇒ 红）。
+scripts/build/publish-snapshot-self-test.py
+scripts/build/publish-preflight.sh
+# 2026-09-16（同上）：本轮新增的漂移镜子本身也是**发布机制脚本**（复用
+# scripts/gates/check-history-secrets.py 与 scripts/gates/check-public-tree-private.py 两个私有侧门禁，
+# 公开树里没有它们 ⇒ 导出去只会是一个跑不起来的文件）⇒ 与同类同规，不进公开面。
+# ── 2026-09-28（公开面同步 · `check-publish-face-sync.py` 判据①/⑥ 现读点名的 5 条）──
+#   `scripts/公开标记.tsv` 已逐字判 `public=no`；判据⑥ 现读「表说 no、链上却仍会发 5 条
+#   （4 件镜像器会进产出树）」+ 判据① 1 条（`check-writer-guard.py` 旧器侧没收 ⇒ 真跑会导出 ⇒
+#   被私有面门禁抓住而整批自中止）。处置照设计稿 §3.3 纪律 3：**收进 EXCLUDES + DROP_EXACT**
+#   （两器逐条一致）；不许放宽判据凑绿。
+# 2026-09-21（公开线豁免/排除登记 · Mr2109 批准件 dev_edit 15:41）：`scripts/公开标记.tsv:83` 逐字把本件
+# 标为 `public=no`（B 类·门禁：本表自己的判据脚本，判据与私有面定义绑死）⇒ 与上面那批发布机制脚本同规：
+# **排除**（不是豁免）。它里面还有 4 处**合成** GitHub 令牌样例（`ghp_` 前缀 · 28/34 字符，本门 must-fail
+# 负控用）⇒ 进公开面既与自己的标记表冲突、又撞全史敏感扫描（第 905/1024 笔起）⇒ 一律不进产出树。
+# ── 2026-09-21（公开线⑤ · 攒批修）：把 `scripts/公开标记.tsv` 的 `public=no` 行**逐件落成链上排除** ──
+# 依据：`Zerg-docs/项目文档/v2.5.11/设计-公开标记接过滤链-v1.0.md` §2.2 **方案 b**（链上加判据 ·
+#   P8 两处落点：① 本数组 + 镜像器 DROP_EXACT 同步登记；② 提交闸上的 `check-publish-face-sync.py`
+#   第四张清单）+ §五 步 2「逐件判：**改表** 或 **收进排除清单**」—— 本批逐件判完，全部取后者。
+# 为什么走 EXCLUDES 而不是 publish/private-paths.txt（既有教训，实测过）：黑名单命中在镜像器里 =
+#   `abort`（**整批中止**、一个字节都不推），而本批要的是「这些件**不进产出树**、其余照发」⇒
+#   必须走「不进树」这一套（EXCLUDES / DROP_EXACT）：两器同步登记、口径一致。
+# 现读（本批开工时 · `--tree /tmp/zerg-pub-final-20260921`）：表 119 数据行 · `public=no` 109 ·
+#   `public=yes` 10；两器**都发**（即会被产出树带上）的 `no` 件 = **100**（99 件在产出树里 +
+#   1 件本批新增、尚未进树）；表自身另计 ⇒ 下面 **101** 条 = 那 100 条 + `scripts/公开标记.tsv`；2026-09-21 公开线⑥ 后：表 `no` 124 · `yes` 16 ⇒ 本数组同期少 6 条（138）。
+#   （表自身：逐行写着哪些是私有面 ⇒ 判据的真源不许跟着出公开面；口径见 D 档 D3 与设计稿 §六 P1）。
+# ★ 本段与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` 必须**逐条一致**；漂移由
+#   `scripts/gates/check-publish-face-sync.py` 的**判据⑥**（表说 no、两器却都发 ⇒ 红）秒级兜住。
+# ★ 加件的纪律（设计稿 §3.3 纪律 3）：表判 `no` 的件 ⇒ 收进本数组 + DROP_EXACT；确实该发的 ⇒
+#   **改表**；**不许**放宽任何判据来凑绿。
+scripts/公开标记.tsv
+# ↑ 表自身（判据的真源）：不进公开面
+# ↑ 表自身（判据的真源）：不进公开面
+# ↑ 2026-09-21（公开线⑤ · 件 2）：上表原先**未登记**的 20 件（`scripts/exportnames/` 2 + `scripts/sandbox-probes/` 18
+#   —— 分域前的工作目录 ⇒ 不在 9 域面内 ⇒ 判据的 B2 看不见它们）已逐条登记为 `public=no`（理由见表），
+#   故同步收进本数组：登记完必须**同批**收处置，否则它们会从「未登记」变成「标 no 却照发」。
+
+scripts/exportnames/go.mod
+scripts/exportnames/main.go
+scripts/sandbox-probes/README.md
+scripts/sandbox-probes/conn_jit.py
+# ★ 2026-10-08（GAP-20261008-05 · check-retire-consistency 悬空清理）：`scripts/sandbox-probes/egg-prototype-pack.py`
+#   已登记退场（retire_ledger 2026-10-08 · 死原型零消费者 · 正式工具 = `scripts/x3/zerg-egg.py`）⇒ 盘上无此件、
+#   本条成空指（一条也排不掉）⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+scripts/sandbox-probes/evidence-gate-and-watchdog.txt
+scripts/sandbox-probes/evidence-linux-bwrap.txt
+scripts/sandbox-probes/evidence-two-states-wall.txt
+scripts/sandbox-probes/evidence-two-states.txt
+scripts/sandbox-probes/jitprobe.py
+scripts/sandbox-probes/lx2-linux.py
+scripts/sandbox-probes/miniprobe.py
+scripts/sandbox-probes/negctl-two-states.sh
+scripts/sandbox-probes/pA.sb
+scripts/sandbox-probes/pD.sb
+scripts/sandbox-probes/pE.sb
+scripts/sandbox-probes/pF.sb
+scripts/sandbox-probes/pJ.sb
+scripts/sandbox-probes/verify-two-states.py
+scripts/sandbox-probes/writeout-probe.py
+core/cmd/compressor_demo/main.go
+scripts/build/test-publish-parity.sh
+scripts/build/zerg-upgrade.sh
+scripts/calib/calib-local-model.sh
+scripts/calib/calib-task-budget.py
+scripts/calib/calib-x3-model.sh
+scripts/docs/doc-freshness.config.json
+scripts/docs/edit-assert
+scripts/docs/edit-assert-rule-template.yml
+scripts/docs/edit-assert.md
+# ★ 2026-10-09（退场批-A3-ab-campaigns-20261009 · GAP-20261001-13/20261008-05 · check-retire-consistency 悬空清理）：
+#   `scripts/evals/ab-campaigns.py` 已登记退场（retire_ledger 2026-10-09 187→188 · Go 真身 core/cmd/zerg/eval_ab_campaigns.go ·
+#   命令面 zerg eval run ab-campaigns）⇒ 盘上无此件、本条成空指（一条也排不掉）⇒ **摘行**；两器同批（旧数组 EXCLUDES ＋
+#   镜像器 DROP_EXACT 同步摘除）。生效排除条数 −1。
+# ★ 2026-10-09（退场批-A2-三件-20261009 · GAP-20261009-03/04 · check-retire-consistency 悬空清理）：
+#   `scripts/evals/{chat-harness.py,compare-wall-argv.py,replay-fidelity.sh}` 三件已登记退场（retire_ledger 2026-10-09 184→187 ·
+#   Go 真身 core/cmd/zerg/eval_{chat_harness,wall_argv,replay_fidelity}.go · 命令面 zerg eval run <名>）⇒ 盘上无此件、
+#   三条成空指（一条也排不掉）⇒ **摘行**；两器同批（旧数组 EXCLUDES ＋ 镜像器 DROP_EXACT 同步摘除）。生效排除条数 −3。
+scripts/evals/v24_full_test.py
+scripts/evals/_archive/v25_agent_tasks.py
+scripts/evals/_archive/v25_benchmark.py
+scripts/evals/_archive/v25_complex_tasks.py
+scripts/evals/_archive/v25_eval_task.py
+scripts/evals/_archive/v25_full_test.py
+scripts/evals/_archive/v25_m1_accept.py
+scripts/evals/_archive/v25_more_classes.py
+scripts/evals/_archive/v25_more_tasks.py
+scripts/evals/_archive/v25_ornith_tasks.py
+scripts/evals/_archive/v25_real10.py
+scripts/evals/_archive/v25_real10_v2.py
+scripts/evals/_archive/v25_real_tasks.py
+scripts/evals/_archive/v25_realproj.py
+scripts/evals/_archive/v25_research.py
+scripts/gates/accept-no-probe-selftest.sh
+scripts/gates/accept-no-probe.sh
+# 2026-09-22（2.5.11 人签 D 批 · 门⑭⑮⑯ 接线）：`scripts/公开标记.tsv:53-55` 新登记的三条 `public=no`
+#   逐件落成链上排除（三枚判据都绑私有面 ⇒ 不开源）；与镜像器 `DROP_EXACT` 逐条同步，漂移由
+#   scripts/gates/check-publish-face-sync.py 判据①/⑥ 秒级兜住。生效排除条数：137 → 140。
+# 2026-09-22（2.5.11 人签 E 批 · `E2` 判据件）：`公开标记.tsv:52` 新登记的一条 `public=no`（同族私有面）
+#   ⇒ 同批收进本器（两器口径一致）—— 生效排除条数：140 → 141。
+# 2026-09-23（2.5.11 人签 F 批 · 门⑱⑲⑳ 接线）：`公开标记.tsv` 新登记的三条 `public=no`（同族私有面：
+#   要读 `~/.zerg/state/` / 仓外 `Zerg-docs/` / 跑 `bin/zerg` 与 `ssh-keygen`）⇒ 同批收进本器，
+#   与镜像器 `DROP_EXACT` 逐条同步 —— 生效排除条数：141 → 144。
+#   ★ 信任根那枚**审计副本**的落点**不在这里预留**（盘上还没有该件 ⇒ 空指；落地那一步同批补两器 +
+#     标记表 + 现跑负控）。
+# 2026-09-23（2.5.11 **波④ 接线收口** · 门㉑–门㉘ 接线）：波③ 的八枚判据件**一次性**收进本数组 ——
+#   八枚**判据全都绑私有面**（读仓外 `Zerg-docs/` / 跑 `ps`+`launchctl`+`bin/zerg` / 读仓外归档区 /
+#   读 `dist/` 制品 / 跑两遍真目标 / 读本机案卷件）⇒ 与同族同规：**不进产出树**（不是整批中止）。
+#   ★ 本数组是 B8 声明的**单一真源**；本段与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**
+#     （漂移由 `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）。
+#   ★ 案卷件 `keep-marks-registry.json`（门㉘ 的真源登记表）同批收 —— 逐条理由写在 `DROP_EXACT` 同段。
+#     ★ 2026-10-06（GAP-20260926-185 · 公开面收口小批）：原同批的 `.github/workflows/public-green-profile.yml`
+#       条**已删** —— `.github/` 非白名单目录、该排除条无物可排；两器同批撤登记（乙侧 `DROP_EXACT` 同步）。
+#   生效排除条数：**144 → 154**（表 `no` 134 → 144 行 · 逐条对得上）。
+
+
+
+scripts/gates/keep-marks-registry.json
+# 2026-09-23（波A 收口 · 三处同批登记）：A2 名单件 + A4 替换规则机检件 —— 两枚判据都绑私有面
+
+# 2026-09-23（波E 收口 · 三处同批登记）：A2 判据② 的机检件 —— 判据绑私有面（读名单件
+#   `scripts/gates/ci-public-test-surface.tsv` 与 `publish/ci/ci.yml`）⇒ 与上一条同规排除。
+# 2026-09-23（波E 收口④ · 门⑱ 审计副本落地 · `P17` 红线 2「副本绝不进公开面」）：
+#   信任根审计副本（本体 + 件旁标记）⇒ **整目录**排除。★ 这里写死的那条字面串同时是
+#   门⑱ W4 的判据（两器都得显式排除它）⇒ 改这一行前先读门⑱ 的 W4/W5 两条口径。
+core/internal/contract/trustroot-audit-copy
+core/internal/contract/trustroot-audit-copy/operator.pub
+core/internal/contract/trustroot-audit-copy/README.md
+# ★ 2026-09-23（**同批自查补漏** · 波③b 三枚已提交却漏登记）：`check-public-marks.py` 的 B2「漏登记」
+#   当场报 3 处（rc=1 · 它在快速档里 ⇒ 提交闸会被自家拦下）⇒ 三枚同批登记为 `public=no`，
+#   与 `DROP_EXACT` 逐条同步（理由逐字写在那一段）。生效排除条数：**154 → 157**。
+# ── 2026-10-07 退役批（段2 · 2 件 · 走退场正门 `zerg script retire` ＋ `git rm`）──
+#   `scripts/gates/check-cli-contract.py` · `scripts/gates/check-glossary.py` 已退场
+#   ⇒ 本数组删 2 条（entries 177 → 175 · 无新增行）。
+scripts/gates/check-dangling-refs.md
+scripts/gates/check-doc-freshness.md
+scripts/gates/check-doc-meta.md
+scripts/gates/check-doc-name.md
+scripts/gates/check-gate-bootstrap.sh
+scripts/gates/check-gate-coverage.md
+# ★ 2026-10-08（退役批8-20261008 · DEV-2002 · GAP-20261007-16）：`scripts/gates/check-help-shape.py` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/check_help_shape.go` 在盘 ＋ inproc 键 `check-help-shape`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（`EXCLUDES` 与镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+
+# ★ 2026-10-08（退役续批4-20261008 · GAP-20261001-13）：`scripts/gates/check-slice.py` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/check_slice.go` 在盘 ＋ inproc 键 `check-slice`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+scripts/gates/check-version-sources.md
+scripts/gates/check-wired-scripts.md
+# ★ 2026-10-08（退役批9-20261008 · DEV-2013 · GAP-20261001-13）：`scripts/gates/check-wired-scripts.py` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/check_wired_scripts.go` 在盘 ＋ inproc 键 `check-wired-scripts`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（`EXCLUDES` 与镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+scripts/gates/cli-contract-baseline.json
+scripts/gates/dangling-refs-registry.json
+scripts/gates/doc-cmds-baseline.json
+scripts/gates/gate-coverage.config.json
+scripts/gates/mutate-scan
+scripts/gates/mutate-scan.md
+scripts/gates/precommit-gates.md
+scripts/gates/precommit-gates.sh
+scripts/gates/probe-build-all-wall-wiring.sh
+scripts/gates/redaction-probes.sh
+scripts/gates/slice-probes.json
+scripts/gates/two-states-gate-mutate.py
+scripts/gates/check-upgrade-local-source.sh
+scripts/gates/check-agentd-unit-default.sh
+scripts/gates/check-build-cocoon-optin.sh
+scripts/sandbox/test-fleet-sandbox.sh
+scripts/sandbox/test-relay-sandbox.sh
+scripts/sandbox/test-setup-sandbox.sh
+scripts/sandbox/test-update-sandbox.sh
+scripts/svc/fleet-relay.sh
+# ★ 2026-10-08（退场批7 · 九面摘行）：`scripts/svc/zerg-cron-submit.sh` 已登记退场
+#   （retire_ledger 2026-10-08 · 干净候选 · 零消费者）⇒ 盘上无此件、本条成空指 ⇒ **摘行**；
+#   两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# ★ 2026-10-08（退场批 · 九面摘行）：`scripts/svc/archive-mount.sh` 已登记退场
+#   （retire_ledger 2026-10-08 · DEV-2031 · Go 真搬 core/cmd/zerg/archive_mount.go · 命令面 `zerg archive mount`）⇒ 盘上无此件、本条成空指 ⇒ **摘行**；
+#   两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+scripts/wall/two-states-wall-evidence.py
+scripts/wall/wall-bridge-mutate.py
+scripts/wall/wall-macos-evidence.py
+scripts/wall/wall-macos-mutate.py
+# ★ 2026-10-08（退场批9-20261008 · GAP-20260926-194）：`scripts/x3/zerg-egg.py` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/zerg_egg.go` 在盘 ＋ inproc 键 `zerg-egg`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# ── 2026-09-21（公开线⑥ · Mr2109「按建议」）：下面 6 件由 `public=no` 改判 `yes` ⇒ 从本数组**拿掉** ──
+# 依据判据①「别人复现产品离得开它吗」：这 6 件**公开 CI 自己在跑**（publish/ci/ci.yml:30/62/64/73/88
+#   + publish/ci/release-agent.yml:49/171/183）—— 一重锚，公开仓 CI 的那几步就找不到件而失败 ⇒ 属公开面。
+# 拿掉的 6 条（表里那条理由已逐件写清）：scripts/gates/check-shell-unicode-vars.py · check_version.py ·
+#   check-gotoolchain.py · check-compat-manifest.py · check_docs.py · scripts/evals/make-manifest.py。
+# ★ 同批必须从 `publish/mirror-public-lib.py` 的 DROP_EXACT 拿掉同样的 6 条（表说 yes、链上仍排 ⇒
+#   判据⑥ 会红）。本数组条目数 144 → 138。
+# ── 2026-09-23（`T-03` 公开文档面收口 · **三处同批登记**）：门㉝ 公开面写作红线自检件 ──
+# 为什么排它：本件内置词表**逐条写着哪些词属私有面**（`AHZ`/`BXC`/`Zerg-docs`/缺口号/私有编写角色
+#   称谓/私有模型代号/私有卷路径 …）⇒ 让它跟着公开面走，等于把「哪些别写」的答案**连同判据一起**发出去
+#   （同 `scripts/公开标记.tsv` 的表自身那一条 · D3 口径）⇒ **不进公开面**。三处 = 本数组 +
+#   `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`（`public=no`）。
+# ★ 本数组是 B8 声明的**单一真源**；漂移由 `scripts/gates/check-publish-face-sync.py` 的判据⑥ 秒级兜住。
+# ── 2026-09-23（**同批自查补漏** · 与本数组最后那批同批）：棘轮台账 `scripts/gates/baseline-audit.jsonl` ──
+# 现读起因：`3fd46ca5`（补三条现状锚 · `--check` 由 latent rc=1 转 rc=0）同批把它登记进
+#   `scripts/公开标记.tsv:151`（`public=no`，理由逐字：「与 `baseline-ratchet.py` / `show-baseline.py`
+#   同族口径：不进公开面」），却**漏登记**本数组与 `publish/mirror-public-lib.py` 的 `DROP_EXACT`
+#   ⇒ `check-publish-face-sync.py` 判据⑥ 现读 rc=1（逐字「✗ 判据⑥ 表说 no、链上却仍会发 1 条
+#   （其中镜像器仍发 1 条 ⇒ 会进产出树）：scripts/gates/baseline-audit.jsonl」）。
+# 为什么是「不进树」而不是私有面黑名单：本件是**门内台账**（append-only · 一行一条 JSON ·
+#   记本仓三条棘轮的现状锚与每次改动）—— 判据只对**本仓**棘轮件成立、外部复现产品离得开它
+#   （与 `baseline-ratchet.py` / `preview-gate-steps.py` / `show-baseline.py` 三枚同族）⇒
+#   照同族既有处置：只进本数组 + `DROP_EXACT`（那三枚也都不在黑名单里 —— 黑名单命中在镜像器里是
+#   `abort`（整批中止），本件要的是「不进产出树、其余照发」）。
+# ★ 三处口径一致：表 `:151` 已判 `no`（本批**不改表** —— 表的判没错，错的是链上漏收处置）+
+#   本数组 + `DROP_EXACT` 逐条一致；不许放宽任何判据来凑绿。
+scripts/gates/baseline-audit.jsonl
+# ── 2026-09-24（`T-13` 公开面漂移锚落地 · **三处同批登记**）：门㉝ 同族的判据件
+#   `scripts/gates/check-public-face-anchor.py`（漂移锚：真源 `*.zh-CN.md` ↔ 派生 `*.en.md`）──
+# 为什么排它：件头把设计真源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`（任务清单 /
+#   设计稿 / 缺口总账），且逐条带私有编号（`Q-…` / `E-2` 一类）⇒ 让它跟着公开面走等于把
+#   「哪些别写」的答案**连同判据一起**发出去（同 `scripts/gates/check-public-marks.py` 与本数组里
+#   门㉝ 那一条 · D3 口径）⇒ 与同族同规：**不进产出树**（不是整批中止）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`:175` 已判 `public=no` · `a5012b8d` 登记）；收前现读 `check-publish-face-sync.py` 判据⑥
+#   rc=1（逐字「表说 no、链上却仍会发 1 条」）⇒ 本条与 `DROP_EXACT` 同批补齐后 rc=0。
+# ★ 本数组是 B8 声明的**单一真源**；漂移由 `scripts/gates/check-publish-face-sync.py` 判据⑥ 秒级兜住。
+#   生效排除条数：**168 → 169**（净增 1 条 · 无删行）。
+# ── 2026-09-24（`T-14` 公开面命令名抽取器 + 反向探针落地 · **三处同批登记**）──
+#   `scripts/gates/check-public-face-commands.py`（方向 A：树 119 条 → 页生成区逐条有格；方向 B：
+#   公开面每个 `zerg …` 串 → 树里 + 旗标在该命令用法串里）。
+# 为什么排它：件头把设计真源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`（任务清单 /
+#   设计稿），且逐条带私有编号（`T-14` / `Q-137` / `Q-131` 一类）⇒ 让它跟着公开面走等于把
+#   「哪些别写」的答案**连同判据一起**发出去（同门㉝ 与漂移锚那两条 · D3 口径）⇒ 与同族同规：
+#   **不进产出树**（不是整批中止）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+# ── 2026-09-24（`T-12` 公开面成对闸落地 · **三处同批登记**）──
+#   `scripts/gates/check-public-face-pairing.py`（成对闸：改动面里「成对件只动一侧」⇒ rc=1；
+#   `paths:` 负向 glob 圈定扫描面 + 机器人分支/笔豁免 · 形态照 nodejs `translations-pr-lint.yml`）。
+# 为什么排它：件头把设计真源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`（任务清单 /
+#   设计稿），且逐条带私有编号（`T-12` / `E-1` / `Q-128` 一类）⇒ 让它跟着公开面走等于把
+#   「哪些别写」的答案**连同判据一起**发出去（同门㉝ / 漂移锚 / 命令名抽取器那三条 · D3 口径）
+#   ⇒ 与同族同规：**不进产出树**（不是整批中止）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**170 → 171**（净增 1 条 · 无删行）。
+# ── 2026-09-24（**波4 · 序89** · 组4 `W-04` 新判据件落地 · **三处同批登记**）──
+#   `scripts/gates/check-docs-orphans-links.py`（文档**孤儿 / 本地断链**拆两格 · `tri-report` 只报不拦；
+#   门表 `docs` scope 第 11 步）。
+# 为什么排它：件头把判据来源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`（组4 清单），
+#   且逐条带私有编号（`W-04` / `W-06` / `R24`）⇒ 让它跟着公开面走等于把「哪些别写」的答案
+#   **连同判据一起**发出去（同门㉝ / 命令名抽取器 / 成对闸那三条 · D3 口径）⇒ 与同族同规：
+#   **不进产出树**（不是整批中止）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 1 条 · 无删行**（不替上一批的计数改写 ✗）。
+# ── 2026-09-24（**波5 · 序90** · 组4 `W-05` · `拍-C:49` / `拍-清:147` `R47` 照做条 · **三处同批登记**）──
+#   `scripts/gates/check-links-lychee.py`（**断链件换 `lychee --offline`** · `tri-report` 只报不拦；
+#   门表 `docs` scope 第 12 步 · 自写件 `check-docs-orphans-links.py` 同时**降为对拍件** = 不摘挂）。
+# 为什么排它：件头把判据来源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`（组4 清单），
+#   且逐条带私有编号（`W-05` / `W-31` / `R47`）⇒ 让它跟着公开面走等于把「哪些别写」的答案
+#   **连同判据一起**发出去（同门㉝ / 命令名抽取器 / 成对闸那几条 · D3 口径）⇒ 与同族同规：
+#   **不进产出树**（不是整批中止）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 1 条 · 无删行**（不替上一批的计数改写 ✗）。
+# ── 2026-09-24（**波6 · 序70** · 组3 §一 序12 / 缺口 `Q-012` · **三处同批登记**）──
+#   `scripts/gates/check-help-snapshot.py`（**帮助成文快照 ↔ 运行期逐行对拍** · **单跑档**：
+#   本笔不挂门 ⇒ 不在 `add_step` 里）。
+# 为什么排它：件头把判据来源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`，
+#   且逐条带私有编号（`Q-012` / `G-20` / `G-45`）⇒ 让它跟着公开面走等于把「哪些别写」的答案
+#   **连同判据一起**发出去（同门㉝ / 命令名抽取器 / 成对闸那几条 · D3 口径）⇒ 与同族同规：
+#   **不进产出树**（不是整批中止）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 1 条 · 无删行**（不替上一批的计数改写 ✗）。
+# ── 2026-09-24（**波8 · 序98** · 组4 §二.1 `W-14` · **三处同批登记**）──
+#   `scripts/gates/check-contract-registry.py`（**契约登记表：表 ↔ 件一致** · 门表 `gates` scope
+#   第 34 步（门㉞）· **阻断档 `tri`**）。
+# 为什么排它：件头与八条规则的出处**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`（组4 清单），
+#   且逐条带私有编号（`W-14` / `R43`）⇒ 让它跟着公开面走等于把「哪些别写」的答案**连同判据一起**
+#   发出去（同门㉝ / 命令名抽取器 / 成对闸那几条 · D3 口径）⇒ 与同族同规：**不进产出树**。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 1 条 · 无删行**（不替上一批的计数改写 ✗）。
+# ── 2026-09-24（**波9 · 序104** · 组4 §二.2 `W-21` 跨件合并（`研-影:122` `G-15` · `研-禁:131` `R-18`）· **三处同批登记**）──
+#   `scripts/gates/check-registry-vs-disk.py`（**登记表 ↔ 盘上真物对拍**：空指 / 悬空 / 文案与实际不符
+#   三格各一格 · 默认**报告档** `tri-report` 只报不拦 · `--strict` 才是阻断档 · 本笔**不挂门** ⇒
+#   不在 `add_step` 里，理由逐字写在本数组同段与本件件头）。
+# 为什么排它：件头把判据来源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`，且逐条带私有编号
+#   （`W-21` / `R-18` / `G-15`）⇒ 让它跟着公开面走等于把「哪些别写」的答案**连同判据一起**发出去
+#   （同门㉝ / 漂移锚 / 命令名抽取器 / 成对闸那几条 · D3 口径）⇒ 与同族同规：**不进产出树**。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 1 条 · 无删行**（不替上一批的计数改写 ✗）。
+# ── 2026-09-24（**波2 遗留的两器漂移 · 本笔顺手修** · 判据 = `check-publish-face-sync.py --scope release`
+#   的判据⑥）── 现读：`scripts/公开标记.tsv:180` 已把 `scripts/gates/check-unsubstituted-placeholders.py`
+#   判 `public=no`，但**本数组与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` 两处都没收** ⇒ 判据⑥
+#   报「表说 no、链上却仍会发 1 条」。照判据⑥ 给的**唯一两条处置**（「收进 `EXCLUDES` + `DROP_EXACT`，
+#   或改表；**不许**放宽判据来凑绿 ✗」）取**第一条**（该件是 `public=no` 的判据件 ⇒ 不进公开面）。
+#   ★ 本条**只补两处登记、不改任何判据**；真源（表那一行）一字未动 ✗。
+# ── 2026-09-24（**波11 · 序125** · 组4 §二.4 `W-43`（`研-禁:120` `R-07`）· **三处同批登记**）──
+#   `scripts/gates/check-git-env-hygiene.py`（**hook / 门禁脚本对外仓·合成仓的 git 调用先清环境**：
+#   清面 ⊇ `git rev-parse --local-env-vars` 全量 · 默认**报告档**只报不拦 · `--strict` 才是阻断档 ·
+#   本笔**不挂门** ⇒ 不在 `add_step` 里，理由逐字写在本数组同段与本件件头）＋同件说明书 `.md`。
+# 为什么排它：件头把判据来源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`，且逐条带私有编号
+#   （`W-43` / `R-07`）⇒ 让它跟着公开面走等于把「哪些别写」的答案**连同判据一起**发出去
+#   （同门㉝ / 漂移锚 / 命令名抽取器 / 成对闸那几条 · D3 口径）⇒ 与同族同规：**不进产出树**。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 2 条 · 无删行**（不替上一批的计数改写 ✗）。
+scripts/gates/check-git-env-hygiene.md
+# ── 2026-09-24（**波12 · 序77** · 组3 §一 序33 `Q-036` · **三处同批登记**）──
+#   `scripts/gates/check-gap-ledger-face.py`（**两套手写缺口账的表头 / 状态值域闭集 ↔ 现读对拍**：
+#   四件账的表头逐字句与状态列取值必须有闭集登记 · 值域外 ⇒ rc=1 并点名 ·
+#   **已挂门**（`gates` scope · 门㉟ · `tri` 阻断 · 在默认集 · 门表 105 → 107 ·
+#   **不进快速档** —— 要读**仓外** `Zerg-docs/` 那两件账 ⇒ 别的机器上没有那棵树时必然 rc=2
+#   （缺件不给结论）⇒ 不普遍可用 · 同门㉑/㉕ 口径）。**判据 / 退码一字未改**，改的只是
+#   「挂闸的档位」这一条（现跑 rc=0 · 未豁免命中 0 ⇒ 不借「只报告」那一档）。
+#   为什么排它：件头把判据来源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`，且逐条带私有编号
+#   （`Q-036`）⇒ 让它跟着公开面走等于把「哪些别写」的答案**连同判据一起**发出去
+#   （同门㉝ / 漂移锚 / 命令名抽取器 / 成对闸那几条 · D3 口径）⇒ 与同族同规：**不进产出树**。
+# ── 2026-09-24（**波12 · 序127** · 组4 §二.4 `W-45`（`研-禁:130` `R-17` · `研-禁:133` `R-20`）·
+#   **三处同批登记**）── `scripts/gates/check-anchor-uniqueness.py`（**内容锚唯一性自检**：
+#   锚号带类型前缀 · 每条内容锚在目标件里 `grep -F` 必须**恰好命中 1 处** · 0 命中或多命中 ⇒ 必报 ·
+#   **已挂门**（`gates` scope · 门㊱ · `tri` 阻断 · 在默认集 · 门表 105 → 107 · **不进快速档** ——
+#   目标件含仓外 `@docs/` 档 ⇒ 同门㉟ 口径）。**判据 / 退码一字未改**，改的只是「挂闸的档位」这一条。
+#   为什么排它：同上一段（判据来源与逐字引文全在仓外 `Zerg-docs/` · 私有编号 `W-45`/`R-17`/`R-20`）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 2 条 · 无删行**（不替上一批的计数改写 ✗）。
+# ── 2026-09-24（**波13 · 序82** · 组3 §一 序48 `Q-066` · **三处同批登记**）──
+#   `scripts/gates/check-pending-decisions.py`（**作业单「待拍 / 已拍」的闭集值域 + 条数**：
+#   值域 ∈ `已拍`/`已入账`/`待拍` · 条数按**条命中**并与作业单逐条对拍 · 每条依据 `grep -F` 恰好 1 处 ·
+#   「行命中」只作**对照格**；**已挂门**（`gates` scope · 门㊲ · `tri` 阻断 · 在默认集 · 门表 107 → 109 ·
+#   **不进快速档** —— 要读**仓外** `Zerg-docs/` 的作业单与登记面 ⇒ 别的机器上没有那棵树时必然 rc=2
+#   （缺件不给结论）⇒ 不普遍可用 · 同门㉑/㉕/㉟/㊱ 口径）。**判据 / 退码一字未改**，改的只是「挂闸的档位」。
+#   为什么排它：件头把判据来源与逐字引文**全指向仓外** `Zerg-docs/项目文档/v2.5.12/`，且逐条带私有编号
+#   （`Q-066`）⇒ 让它跟着公开面走等于把「哪些别写」的答案**连同判据一起**发出去
+#   （同门㉝ / 漂移锚 / 命令名抽取器 / 成对闸 那几条 · D3 口径）⇒ 与同族同规：**不进产出树**。
+# ── 2026-09-24（**波13 · 序129** · 组4 §二.4 `W-47`（`研-禁:125` `R-12` 学 · `Q-010`/`Q-076`）·
+#   **三处同批登记**）── `scripts/gates/check-verdict-record.py`（**「算不算过」的机器读落点 +
+#   稳定指纹**：判据件的结论落点不许在 `/tmp`（本件自豁免 · 打印理由）· 指纹由**内容**算出
+#   （门表 `add_step` 条 + 两件基线件的规范化 JSON · **不含行号 / 排版**）· 本跑两遍现算须逐字相同 ·
+#   可比性走**显式** `--compare`（不同 ⇒ 逐字「**仓变了，结果不可比**」）；
+#   **已挂门**（`gates` scope · 门㊳ · `tri` 阻断 · 在默认集 · 门表 107 → 109 · **不进快速档** ——
+#   要读**门表自身 + 两件命令面基线件 + 状态目录**里的结论件 ⇒ 同门㉑/㉕ 口径）。
+#   **判据 / 退码一字未改**，改的只是「挂闸的档位」。为什么排它：同上一段（判据来源与逐字引文全在
+#   仓外 `Zerg-docs/` · 私有编号 `W-47`/`R-12`/`Q-010`/`Q-076`）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 2 条 · 无删行**（不替上一批的计数改写）。
+# 2026-09-24（**波14 · 序84** · 组3 §一 序54 `Q-073`「两张账的编号没对齐」· **三处同批登记**）：
+#   `scripts/gates/check-idspace-map.py` —— **号段映射一格**：记号在同一条号线上唯一（唯一白名单 =
+#   逐字「≥2：登记行 + 入账行」）+ 跨 ≥2 条号线重名**必登记**（同号两义 ⇒ 红）+ 三列值域 +
+#   缺件/表头缺/空转 ⇒ rc=2（不给结论）；**已挂门**：`gates` scope · 门㊴ · `tri` 阻断 · 在默认集 ·
+#   门表 109 → 111 · 不进快速档。判据绑私有面：判对象 = **仓外** `Zerg-docs/项目文档/v2.5.12/`
+#   的登记件，件头逐字引文与私有编号（`Q-073`/`N-xx`/`G-xx`）全在仓外 ⇒ 与同族同规：不进产出树。
+# 2026-09-24（**波14 · 序120** · 组4 §二.3 `W-37`（`研-归:70` `C3`/`C4`/`Q-009` · `研-归:71` `C4`/`E4`/`Q-011`）·
+#   **三处同批登记**）：`scripts/gates/check-two-pass-identity.py` —— **同一判据跑两遍 · 逐字对拍**
+#   （剥掉「运行时刻」抖动登记后 `sha256` 同值；原始两值照实打印）+ 对象口径（只对只读/已封出结论 ·
+#   可变件逐条「无可比基准」+ rc=8 · 不许给绿）；**已挂门**：`gates` scope · 门㊵ · `tri` 阻断 ·
+#   在默认集 · 门表 109 → 111 · 不进快速档。判据绑私有面（同上一段：来源与逐字引文全在仓外 `Zerg-docs/` ·
+#   私有编号 `W-37`/`Q-009`/`Q-011`）。
+#   ★ 两枚（判据件面）与 `core/cmd/zerg/cli_two_pass_identity_test.go`（CLI 面 · 同判据的另一半）同批。
+# 2026-09-24（**波15 · 序136** · 组4 §二.4 `W-54`（`研-禁:139` `R-26` · 与组3 `Q-062` 同条）·
+#   **三处同批登记**）：`scripts/gates/check-private-path-forms.py` —— **过滤 / 脱敏面形态枚举 +
+#   成对负控**（E1 出处可核 · E2 枚举齐全 · E3 覆盖或登记 · E4 实例≠形态只打不红）；**已挂门**：
+#   `gates` scope · 门㊷ · `tri` 阻断 · 在默认集 · 门表 111 → 113 · 不进快速档。判据绑私有面：
+#   形态表**逐字列着私有卷名 / 私有仓路径 / 私有项目名与代号**（判据要吃 `publish/replace-rules.tsv`
+#   的脱敏对象原文）⇒ 让它跟着公开面走 = 把「哪些别写」的答案连同判据一起发出去（同门㉝ D3 口径）。
+# ── 2026-09-24（**缺口 `Q-210`** · 账 §附录四十六 · 脚本面 · ★★★ · **三处同批登记**）──
+#   `scripts/gates/check-signature-identity.py`（**签名档三格**：G1 `Identifier` ≠ `a.out` ·
+#   G2 `flags` 不含 `adhoc` · G3 `Signature` ≠ `adhoc`；被判件 = `bin/zerg` + `bin/zerg-core` ——
+#   `Q-210` 那两条「只出一件」档顺手重编 `bin/zerg` 却不重签的产物形态，就是这一门要抓的）。
+#   **已挂门**（`gates` scope · 门㊸ · `tri` 阻断 · 在默认集 · 门表 **113 → 114** · **不进快速档**
+#   —— 要 `codesign` 与盘上重编过的 `bin/` 两件 ⇒ 非 macOS / 未重编的机器上必然 rc=2 ⇒ 同门㉑/㉔ 口径）。
+#   **判据 / 退码一字未改**，改的只是「挂闸的档位」。为什么排它：同本 scope 其余判据件（门脚本本体
+#   不进产出树 —— 判据面是本仓私有面的运维判据，公开面只讲「虫族是什么」）。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`
+#   （`public=no` · 同批登记）；漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   生效排除条数：**本条净增 1 条 · 无删行**（不替上一批的计数改写）。
+# ── 2026-09-26（**公开线 · 攒批修 第 2/3 笔**：判据的 B2「漏登记」已清零的那 25 件**同批收处置**）──
+#   ★ 上一笔已给 `scripts/公开标记.tsv` 追 25 行 `public=no`（11 只门脚本 + 14 件夹具 ⇒ 判据 B2
+#     当场 rc 1→0 · 表 195→220）。但**登记完必须同批收处置**（本文件 :180 那条铁律）：
+#     判据⑥ 只看得见**已跟踪件**（`zerg gate check check-publish-face-sync` 现读的 `git ls-files`）
+#     ⇒ 这批一入库，判据⑥ 立刻报「表说 no、链上却仍会发 25 条」（25 处「表说 no、链上仍会发」✗）。
+#   ★ 为什么排它们：全部落在 `scripts/gates/` 面 —— 门脚本本体 + 判据件夹具，与上面同族同规
+#     （「门脚本本体不进产出树」：判据是本仓私有面的运维判据，公开面只讲「虫族是什么」）。
+#   ★ 粒度（照现写法）：11 只门脚本**逐件**；14 件夹具走**目录级**一条
+#     （`scripts/gates/fixtures/approve-merge` 盘上**恰好 14 件**、且就是表判 `no` 的那 14 件
+#     ⇒ **精确覆盖 · 零误伤**；同目录下无第五个别件，也没有别处引用它当公开面）。
+#   ★ 三处同批 = 本数组 + `publish/mirror-public-lib.py`（`DROP_EXACT` 11 条 + 夹具那条在
+#     `DROP_PREFIX`）+ `scripts/公开标记.tsv`（`public=no` · 上一笔）；漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   ★ 生效排除条数：**本条净增 12 条**（11 件 + 1 目录 · 覆盖 25 件）· **无删行**（不替上一批的计数改写 ✗）。
+scripts/gates/all.sh
+scripts/gates/mutation-smoke.sh
+scripts/gates/fixtures/approve-merge
+# ── 2026-09-26（**公开面收口 · 攒批 第 3 笔** · 两器同批收）：下面两条 = 「现不发、但必须显式排除」──
+#   ① `agent/zerg-agent`：误入库的 10MB 历史二进制（内嵌构建路径 · 被 .gitignore 忽略 ⇒ 现不在索引
+#      ⇒ 两器此刻都不发）。**镜像器 `DROP_EXACT` 早有本条、本数组却没有对应条** ⇒ 复核件
+#      `…/v2.5.13/复核-公开面读数-20260926.md` §②B 判为「**潜在格 1 处**」：哪天它再入库，白名单
+#      `agent/` 会发、而压平器无对应排除（镜像器有）⇒ 立刻变成真差异格。本笔补齐 ⇒ 两器真对齐。
+#   ② `scripts/dev/isolate-ro.sh`：`scripts/公开标记.tsv:223` 逐字判 `public=no`（B 类·开发工具 ·
+#      缺口 `GAP-20260926-20` P0：只读隔离「在别处试」的**临时实现**，正门应是 `zerg isolate-ro …`）
+#      ⇒ 不进产出树。★ 本件现读**未跟踪**（`git ls-files` 查无此件）⇒ 判据⑥（只看得见已跟踪件
+#      `zerg gate check check-publish-face-sync` 现读的 `git ls-files`）此刻暂无声；**一旦 `git add` 即报
+#      「表说 no、链上却仍会发 1 条」rc=1** ⇒ 本批在入库**之前**先收排除，不留出闸窗口。
+#   ★ 纪律：本数组与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+agent/zerg-agent
+# ── 2026-09-26（**公开面收口 · 今晚新落三只门/件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   三件现读**均未跟踪**（`git status --porcelain` = `??`）、亦无 `scripts/公开标记.tsv` 行 ⇒ 属
+#   「B2 漏登记面 + 一入库就触发判据⑥」的那批：本笔先补表（同批三行 `public=no`）＋两器排除。
+#   ① `scripts/gates/check-gap-ledger-view.py` —— **缺口账视图分离①**（三方对拍 + 体积/单行 +
+#      指纹写保护 · 缺口 `GAP-20260925-02`）：判据要吃**仓外** `Zerg-docs/项目文档/v2.5.13/` 的设计稿与
+#      `缺口总账-*.md`、本机 `<状态目录>/zerg-cli-gaps.jsonl`、本仓 `bin/zerg gap export` 现跑 ⇒ 绑私有面。
+#   ② `scripts/gates/check-marks-coverage-parity.py` —— **标记表域 ⟷ 门覆盖面域**对拍 + 入库前两器排除预警
+#      （缺口 `Q-176`）：判对象 = `scripts/公开标记.tsv` **本表自身** + 本数组与 `DROP_EXACT` 两器排除面
+#      ⇒ 判据与私有面定义绑死（同 `scripts/gates/check-public-marks.py` · D3 口径）。
+#   ③ `scripts/gates/real-gates.sh` —— **门面「真跑档」**（治 `all.sh` 默认档的假绿 · 缺口 `GAP-20260926-51`）：
+#      它的面**就是门禁面本体**（逐门自检 rc / 真跑 rc 两列 + 内嵌 20 只「不在真跑面」名册，逐条带
+#      `~/.zerg/state` 一类私有落点）⇒ 与 `all.sh` / `gate-report.py` 同族（门脚本本体不进产出树）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 3 条 · 无删行**。
+scripts/gates/real-gates.sh
+# ── 2026-09-26（**公开面收口 · 攒批第 4 笔 · 收 B2 剩余 2 件** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   两件现读**均未跟踪**（`git status --porcelain` = `??`）、亦无 `scripts/公开标记.tsv` 行 ⇒ 属
+#   「B2 漏登记面（缺口 `GAP-20260926-104`：三只新门收口笔实测 B2 5→2，剩这 2 件）+ 一入库即触发
+#   判据⑥」的那批：本笔先补表（同批两行 `public=no`）＋两器排除。两件**同族先例逐字比过**：
+#   已全数 `no` 的 `scripts/docs/` 6 件与 `scripts/gates/` 亲兄弟 `check-token-argv.py`（表第 205 行）。
+#   ① `scripts/docs/gen-gap-ledger.py` —— **结转账生成件的落盘面**（设计稿 v1.3 §0 第 ③ 序 · 缺口
+#      `GAP-20260926-98`）：内容 = 本仓 `bin/zerg gap export` 现跑 stdout 逐字节照落，落点名现读派生自
+#      **仓外** `Zerg-docs/`（兄弟目录 + `项目文档/*` 版本线）⇒ 判据源头与落点两处都绑私有面。
+#   ② `scripts/gates/check-password-argv.py` —— **口令三面**口径（明文不入 argv · 档权限/环境入口处置 · 正控）：
+#      病象逐字引**仓外** `Zerg-docs/项目文档/v2.5.12/缺口总账-20260923.md`，判红面点名 `gateway/deploy_x3.sh` /
+#      `gateway/deploy_mini.sh` / `gateway/deploy/transfer_mini_*.sh` **四件私有部署件**（本数组上方已排）
+#      ⇒ 与亲兄弟 `scripts/gates/check-token-argv.py` 同族同规（同样「病象引仓外缺口总账 ⇒ 不开源」）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+# ★ 2026-10-08（退役续批4-20261008 · GAP-20261001-13）：`scripts/docs/gen-gap-ledger.py` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/gen_gap_ledger.go` 在盘 ＋ inproc 键 `gen-gap-ledger`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# ── 2026-09-28（**公开面收口 · 9/28 新落两件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   两件现读**均未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv:231-232` 已逐字判
+#   `public=no`（B 类）⇒ 属「一入库即触发 check-publish-face-sync.py 判据⑥（表说 no、链上照发）」的那批：
+#   本笔**在入库之前**先收两器排除，不留出闸窗口。
+#   ① `scripts/dev/atomic-write.sh` —— 开发侧换件正门工具（原子写 + 历史留档 + 写前预校 · 缺口
+#      `GAP-20260926-94`）：真写目标件、真落留档 ⇒ 会写盘的工具不该当只读体检步跑（与
+#      `scripts/dev/isolate-ro.sh` 同族 · 判 `no`）。
+#   ② `scripts/docs/check-outrepo-dead-refs.py` —— 仓外技能库死指针只读检查（缺口 `GAP-20260926-48`
+#      · P1）：语料在**仓外**本机助手技能库 ⇒ 接进步骤表会让没有这棵树的机器每次提交恒红（与
+#      `scripts/docs/` 域同规 · 判 `no`）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+# ★ 2026-10-08（退役批7-20261008 · GAP-20260926-48 · DEV-1998）：`scripts/docs/check-outrepo-dead-refs.py` 已登记退场（retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/check_outrepo_dead_refs.go` 在盘 ＋ inproc 键 `check-outrepo-dead-refs`）⇒ 盘上无此件、本条成空指 ⇒ **摘行**；两器同批（`EXCLUDES` 与镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# ★ 2026-10-08（退场批9-20261008 · GAP-20260926-94）：`scripts/dev/writer-lock.sh` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/writer_lock.go` 在盘 ＋ inproc 键 `writer-lock`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+
+# ── 2026-09-28（**公开面收口 · 9/28 新落第四件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   本件现读**未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv:234` 已逐字判
+#   `public=no`（B 类）⇒ 属「一入库即触发 check-publish-face-sync.py 判据⑥（表说 no、链上照发）」的那批：
+#   本笔**在入库之前**先收两器排除，不留出闸窗口。
+#   ③ `scripts/gates/check-writer-guard.py` —— 写者守卫旁路探测器（缺口 `GAP-20260926-94` 施工清单
+#      第 5 件）：判据面 = 本仓 `scripts/dev/atomic-write.sh` / `scripts/dev/writer-lock.sh` 两道
+#      换件正门的**旁路面**（逐条点名 `scripts/gates/*` 私有门脚本的写法），与亲兄弟
+#      `scripts/gates/check-token-argv.py` 同族同规（同样「判据绑门禁面本体 ⇒ 不开源」· 判 `no`）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 1 条 · 无删行**。
+
+# ── 2026-09-28（**公开面收口 · 批1 第五片 · 门75 同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   本件现读**未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv:239` 已逐字判
+#   `public=no`（B 类）⇒ 属「一入库即触发 `check-publish-face-sync.py` 判据⑥（表说 no、链上照发）」的那批：
+#   本笔**在入库之前**先收两器排除，不留出闸窗口。判 `no` 的理由（判据面绑私有落点 · 与同族先例逐条比过）：
+#   ① `scripts/gates/check-gap-axis-reconcile.py` —— **缺口账两轴对账门**（批1 第五片 · 门75 · 判据五条：
+#      件面/模块面 桶和等式 + 桶名形制 + 覆盖率报告 + 件面现读存在性 + 轴间一致性）：判据**绑本机状态目录**
+#      （缺口账真源 `$ZERG_STATE_DIR` / `~/.zerg/state/zerg-cli-gaps.jsonl`）—— 与 `scripts/gates/check-gap-ledger-view.py`
+#      （本数组上方已排 · 吃同一份状态目录 · 缺口 `GAP-20260925-02`）**同族同规**；另两面也取自**本机现读**：
+#      现存 `core/cmd/zerg/family_gap.go` 的口径锚点（己 的真源）+ 仓根现跑 `git ls-files`（戊 的取数口）
+#      ⇒ 判据面绑私有落点、且「账本不在盘 / 取数面拿不到」是常态（判 `no`）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 1 条 · 无删行**。
+# ── 2026-09-29（**公开面收口 · 今晚新落同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   本件现读**已跟踪**（`git ls-files` 命中）且两侧皆缺 ⇒ 属「一跑即触发 `check-publish-face-sync.py`
+#   判据⑥（表说 no、链上却仍会发 1 条）rc=1」的那批（门57 R2-a 现读点名的就是它）：
+#   本笔先收两器排除，不留出闸窗口。`scripts/公开标记.tsv:112` 已逐字判 `public=no`（B 类·门禁判据件）。
+#   ① `scripts/gates/repo-diffstat-check.py` —— **仓 diffstat 三格判据体**（`原始 diff` / `增` / `减`
+#      三格齐 · 与正门 `zerg repo diffstat` 同一套判据 · 只读、一字不写输入件）：判据面 = 门禁判据件本体，
+#      与 `scripts/gates/` 亲兄弟同族同规（判据/退码/自检夹具这一整套是本仓私有面运维判据）⇒ 不进产出树（判 `no`）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 1 条 · 无删行**。
+# ★ 2026-10-08（GAP-20261008-05 · check-retire-consistency 悬空清理）：`scripts/gates/repo-diffstat-check.py`
+#   已登记退场（retire_ledger 2026-10-08 · 薄壳委托正门 `zerg repo diffstat` · Go 半 `family_repo_diffstat.go` 在盘）
+#   ⇒ 盘上无此件、本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# ── 2026-09-29（**提速第一批两新件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   两件现读**已跟踪**（`git ls-files` 命中 · 随 `73cb1437` 入库）且两侧皆缺 ⇒ 属
+#   「一入库即触发 `check-publish-face-sync.py` 判据⑥（表说 no、链上却仍会发）」的那批：
+#   本笔**在入库前**先收两器排除，不留出闸窗口。`scripts/公开标记.tsv:241/242` 已逐字判
+#   `public=no`（B 类·门禁判据件）。
+#   ① `scripts/gates/check-wallclock-ratchet.py` —— 墙钟棘轮判据件（提速第一批件④：三档 ·
+#      只许下降 · 现测值必须现跑）：判据绑本仓提速基准账（`wallclock-baseline.json` +
+#      append-only 台账）⇒ 与 `scripts/gates/` 亲兄弟同族同规，不进产出树（判 `no`）。
+#   ② `scripts/gates/shard-go-test.sh` —— 贵步分片并发执行器（提速第一批件③：按包分片跑
+#      `go test`/`cargo test` + 并集/交集/空片机检）：判据面 = 门禁贵步怎么切 ⇒ 本仓私有面
+#      运维判据 ⇒ 不进产出树（判 `no`）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+scripts/gates/shard-go-test.sh
+# ── 2026-09-29（**提速第二批 · 门77 墙钟棘轮接线**「同批随动 · 两器同批」· 本数组是 `EXCLUDES` 单一真源）──
+#   起因：接线后才有了真元件 —— **基线件**与 **append-only 台账**（`scripts/gates/wallclock-baseline.json` /
+#   `scripts/gates/wallclock-audit.jsonl`），`scripts/公开标记.tsv` 同批判两行 `public=no` ⇒ 本笔**在入库前**
+#   先收两器排除，不留出闸窗口（同 717–731 那批的纪律）。为什么排它：它们承载本仓提速基准账的来路
+#   （三档 secs 现值 + 每一次 `--write` 的留痕），与同族判据件 `check-wallclock-ratchet.py` 同规 ⇒ 不进产出树。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+scripts/gates/wallclock-baseline.json
+scripts/gates/wallclock-audit.jsonl
+# ── 2026-09-29（**提速第三批 · 核章档（第四档）新件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   本件现读**未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv` 同批一行 `public=no`（B 类）
+#   ⇒ 属「一入库即触发 `check-publish-face-sync.py` 判据⑥（表说 no、链上照发）」的那批：本笔**在入库前**
+#   先收两器排除，不留出闸窗口（同 717–740 那批的纪律）。为什么排它：`seal-ledger.py` 是核章档（第四档）的
+#   判据件 —— 判据绑本仓门跑产物（results.tsv + freshness.json）与章账链（提速基准账同族）⇒ 不进产出树。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 1 条 · 无删行**。
+# ── 2026-09-30（**第三批 甲④ 两新件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   两件现读**未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv` 同批两行 `public=no`
+#   （B 类·门禁判据件）⇒ 属「一入库即触发 `check-publish-face-sync.py` 判据⑥（表说 no、链上照发）」
+#   的那批：本笔**在入库前**先收两器排除，不留出闸窗口（同 717–748 那批的纪律）。
+#   ① `scripts/gates/check-newcmd-followup.py` —— 新命令随动总账（只读聚合门 · 判据 = 冻结 path 全集
+#      ⟷ 五处登记面）⇒ 与 `scripts/gates/` 亲兄弟同族同规，不进产出树（判 `no`）。
+#   ② `scripts/gates/newcmd-paths-baseline.json` —— 上件冻结的 **path 全集**基线（含私有命令树逐条
+#      path）⇒ 与 `scripts/gates/` 域同规，不进产出树（判 `no`）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+scripts/gates/newcmd-paths-baseline.json
+# ── 2026-09-30（**提速第二批 甲①②③ 三新件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   三件现读**均未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv` 同批三行 `public=no`
+#   （B 类·门禁侧工具件）⇒ 属「一入库即触发 `check-publish-face-sync.py` 判据⑥（表说 no、链上照发）」
+#   的那批：本笔**在入库前**先收两器排除，不留出闸窗口（同 717–760 那批的纪律）。
+#   ① `scripts/gates/affected-steps.py` —— 受影响步选择（提速第二批 甲① · 只报告档）：不判红绿、一字不写盘、
+#      不进产出树 ⇒ 与 `scripts/gates` 域同规（门禁侧工具不进公开面 · 判据绑本仓步骤表现读件）。
+#   ② `scripts/gates/input-fingerprint.py` —— 输入指纹缓存（甲② · 仅 daily/medium · seal/stamp 禁用）：
+#      「跳过」这件事的**留痕实现体**，与 `scripts/dev/atomic-write.sh` 一族同规（写侧/工具侧件永远不该进步骤表）。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+# ── 2026-09-30（**核章档章账换落点 · N6 修 + 两器排除同批收** · 本数组是 `EXCLUDES` 单一真源）──
+#   章账落点由 `scripts/gates/seal-ledger.jsonl` 改为 **`scripts/gates/seal/ledger.jsonl`**：
+#   原路径与判据件 `scripts/gates/seal-ledger.py` **同目录同基名、扩展名不同** ⇒ 撞命名规则 ⑥
+#   （`check-doc-name.py` 的 N6，`docs: name --scope repo` 那一步的唯一红）⇒ 挪一层子目录消解，
+#   名字语义保留。`scripts/公开标记.tsv` 同批改指新路径（`public=no` · B 类）⇒ 本笔**在入库前**
+#   先收两器排除，不留出闸窗口（同 717–775 那批的纪律）。为什么排它：append-only 章账只承载
+#   本仓门跑产物来路，与同族判据件 `seal-ledger.py` 同规 ⇒ 不进产出树。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 1 条 · 无删行**。
+scripts/gates/seal/ledger.jsonl
+# ── 2026-10-01（**提速第二批 甲① 受影响面选择器 · 第 0 刀 两新件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   两件现读**均未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv` 同批两行 `public=no`
+#   （B 类·门禁侧工具/数据件 · 第 249/250 行）⇒ 属「一入库即触发 `check-publish-face-sync.py` 判据⑥
+#   （表说 no、链上照发）」的那批：本笔**在入库前**先收两器排除，不留出闸窗口（同 761–785 那批的纪律）。
+#   ① `scripts/gates/affected-map.json` —— 受影响面选择器（甲① · 第 0 刀）的**声明真源**（schema
+#      `affected-map/1`）：件→步/面 映射表，由同族机检件 `--emit` 现读生成（真源绑本仓步骤表 +
+#      门覆盖面配置）· ✗ 手敲 ⇒ 与同族 `scripts/gates/affected-steps.py` 同规（门禁侧数据件不进公开面 ·
+#      判据①：公开 CI 不跑它）。
+#   ② `scripts/gates/check-affected-map.py` —— 上件的**双向差集机检件**（fail-closed · `--emit`/`--check`/
+#      `--self-test` 三选一）：只读常跑判据，真源绑本仓步骤表与门覆盖面配置现读件 ⇒ 与 `scripts/gates` 域同规。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+scripts/gates/affected-map.json
+# ── 2026-10-01（**M1 批A · 判据注册表族三新件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   三件现读**均未跟踪**（`git status --porcelain` = `??`）、`scripts/公开标记.tsv` 同批三行 `public=no`
+#   （B 类·门禁判据/数据件）⇒ 属「一入库即触发 `check-publish-face-sync.py` 判据⑥（表说 no、链上照发）」
+#   的那批：本笔**在入库前**先收两器排除，不留出闸窗口（同 786–799 那批的纪律）。
+#   ① `scripts/gates/judge-registry.json` —— M1 判据注册表真源（schema `judge-registry/1` · 由同族机检件
+#      `--emit` 现读生成 · ✗ 手敲）⇒ 与同族 `affected-map.json` 同规（门禁侧数据件不进公开面）。
+#   ② `scripts/gates/check-judge-registry.py` —— 上件的双向差集机检件（M1-05 · fail-closed · `--emit`/
+#      `--check`/`--self-test` 三选一）：真源绑本仓 `scripts/` 现读件 ⇒ 与 `scripts/gates` 域同规。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+scripts/gates/judge-registry.json
+scripts/gates/judge-adoption.json
+# ── 2026-10-01（**M1 批1 · 件级锁 ＋ 台账读侧 两新件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   两件现读**均未跟踪**、`scripts/公开标记.tsv` 同批两行 `public=no`（B 类·门禁判据件）⇒ 属「一入库即触发
+#   `check-publish-face-sync.py` 判据⑥（表说 no、链上照发）」的那批：本笔**在入库前**先收两器排除，不留出闸窗口。
+#   ① `scripts/gates/judge-lock.py` —— M1-09 判据件级互斥锁 ＋ 槽池取槽（只读常跑判据 · `--self-test`）
+#   ② `scripts/gates/check-judge-ledger.py` —— M1-08 读侧：判据运行台账六字段 + append-only 对拍（fail-closed）
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**；本笔**净增 2 条 · 无删行**。
+# ── 2026-10-02（**M2 主体入库随动件同批收** · 两器同批 · 本数组是 `EXCLUDES` 单一真源）──
+#   随 `d2201183` 同落 `scripts/gates/` 且表判 `public=no` 的**三件**（`scripts/公开标记.tsv` 第 251/263/264 行）
+#   此前两器均漏收 ⇒ `check-publish-face-sync.py` 判据⑥ 现读 rc=1（「表说 no、链上却仍会发 3 条」）⇒
+#   本笔补两器排除，不留出闸窗口。为什么排它们：
+#   ① `scripts/gates/judge-run-ledger.jsonl` —— M1-08 读侧判据件的**运行台账真源**（append-only · 一行 = 一次
+#      转发；六字段 `raw_rc`/`detail`/`sha256`/`head`/`judge_resolved`/`dry_run`）⇒ 与同族 append-only 台账
+#      `baseline-audit.jsonl` / `wallclock-audit.jsonl` / `seal/ledger.jsonl` 同规：本仓私有运维账不进公开面。
+#   ② `scripts/gates/gate-check-write-tools.json` —— 门禁侧**分类台账**（schema `gate-check-write-tools/1` ·
+#      `items` 逐件 file/class/level/target，由 `check-writer-guard.py` 的 G0/G1 双向差集机检）⇒ 与同族数据件
+#      `judge-registry.json` / `affected-map.json` 同规：门禁侧数据件不进公开面。
+#   ★ 纪律：与 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **逐条一致**（漂移由
+#     `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住）；本笔**净增 2 条 · 无删行**。
+scripts/gates/judge-run-ledger.jsonl
+scripts/gates/gate-check-write-tools.json
+# 2026-10-03 门⑦/门57 R2-a/B9 判据⑥/门⑳ S5 同根：取证靶 judge-targets.sh（.sh 门面）此前只在
+#   `公开标记.tsv` 判 no，两器排除表与 git-needs 名单均漏 ⇒ 镜像器仍会发它进产出树。
+#   照处置取「收进 EXCLUDES + DROP_EXACT」（**不许改判据凑绿 ✗**）。净增 1 条 · 无删行。
+scripts/gates/judge-targets.sh
+# ★ 2026-10-08（退役续批-20261008 · GAP-20260927-102）：`scripts/gates/check-selfcount.py` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/check_selfcount.go` 在盘 ＋ inproc 键 `check-selfcount`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# 2026-10-04（缺口 `GAP-20260927-197` · 门93 dev-targets 静态断言接线 · `scripts/公开标记.tsv` 判 no）——
+#   表判 no 的件逐条收进本数组（B8 单一真源）⇔ 镜像器 `DROP_EXACT` 同批。照处置取「收进 EXCLUDES +
+#   DROP_EXACT」（**不许**放宽判据凑绿 ✗）。净增 1 条 · 无删行。
+# 2026-10-04（随动批 · 门94/门95/门96 三判据件接线 · `scripts/公开标记.tsv` 判 no）——
+#   表判 no 的件逐条收进本数组（B8 单一真源）⇔ 镜像器 `DROP_EXACT` 同批。照处置取「收进 EXCLUDES +
+#   DROP_EXACT」（**不许**放宽判据凑绿 ✗）。净增 1 条 · 无删行。
+# ── 2026-10-05（GAP-20261005-31 新件门落地 · **三处同批登记**）──
+#   `scripts/gates/check-stale-frozen.py`（冻结件 stale 报告：只读 · 只报告不进退码 · 默认 rc=0；
+#   把盘上「冻结件」（judge-registry 缓存键 / affected-map 指纹 / cli-contract 计数 / help 面
+#   lines·bytes / 公开标记表 / SH_GATES 清册 / DEV_EDIT_SHA256）的冻结值 vs 现读 ＋ 刷新正门逐条印出）。
+# 为什么排它：件头把判据出处逐条指向**私有面**（缺口号 `GAP-20261005-31`），且判据件本体不进产出树
+#   （同目录 accept-no-probe* / 门110/门111 那批同规 · D3 口径）⇒ 与同族同规：**不进产出树**。
+# 三处 = 本数组 + `publish/mirror-public-lib.py` 的 `DROP_EXACT` + `scripts/公开标记.tsv`（`public=no` ·
+#   同批登记）；漂移由 `scripts/gates/check-publish-face-sync.py` 判据①/⑥ 秒级兜住。
+#   ★ 本数组是 B8 声明的**单一真源**；本段与镜像器 `DROP_EXACT` **逐条一致**。生效排除条数：**本条净增 1 条 · 无删行**。
+# ── 2026-10-05（新件 `scripts/gates/check-verify-cmd-real.py` 落件 · 三表同批登记）──
+#   `scripts/gates/check-verify-cmd-real.py`（「判据须能真判」门 · 缺口 `GAP-20260926-55` ·
+#   报告档首版 · 只读）：判据件本体不进产出树（`scripts/公开标记.tsv:314` 已逐字判 `public=no`；
+#   同族 accept-no-probe* / 门110/门111 那批同规 · D3 口径）。⇒ 本数组（B8 单一真源）与镜像器
+#   `DROP_EXACT` / `DROP_PREFIX` 逐条同步（漂移由 `check-publish-face-sync.py` 判据①/⑥ 与
+#   `check-marks-coverage-parity.py` R2 秒级兜住）。★ 净增 1 条 · 无删行。
+# ── 2026-10-07（**语言冻结门接入 · 门114 入表 · 新数据件** · 三表同批登记）──
+#   `scripts/gates/lang-freeze-baseline.json`（语言冻结门 `check-lang-freeze` 的**冻结快照** · schema
+#   `zerg-lang-freeze/1` · entries[{path,lang,bytes}] · 由同件 `--emit` 现读生成 · ✗ 手敲）—— 门禁侧
+#   数据件，本体（判据件）是 Go 件 `core/cmd/zerg/check_lang_freeze.go`（core 源码进公开树），
+#   而本快照进不了产出树（表 `scripts/公开标记.tsv` 判 `public=no`；同族 `judge-registry.json` /
+#   `affected-map.json` / `wallclock-baseline.json` 同规）。⇒ 本数组（B8 单一真源）与镜像器
+#   `DROP_EXACT` 逐条一致（漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住）。★ 净增 1 条 · 无删行。
+scripts/gates/lang-freeze-baseline.json
+# ── 2026-10-08（**防波门数据件随动** · 两器三表同批登记）──
+#   `scripts/gates/py-go-pairing-drift.ratchet.json`（防波门 `check-py-go-pairing-drift` 的差集棘轮数据件 ·
+#   判据件本体 py 已于 2026-10-07 退役批 Go 化退场；Go 半 `check_py_go_pairing_drift.go:46` `pgpdRatchetRel`
+#   仍现读消费本件 ⇒ 非孤儿）⇒ 表 `scripts/公开标记.tsv:182` 判 `public=no` ⇒ 收进本数组（B8 单一真源）
+#   与镜像器 `DROP_EXACT` 逐条一致（漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住）。★ 净增 1 条 · 无删行。
+scripts/gates/py-go-pairing-drift.ratchet.json
+# ★ 2026-10-08（退场批10-20261008 · GAP-20261008-05）：`scripts/gates/check-retire-consistency.py` 已登记退场
+#   （retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/check_retire_consistency.go` 在盘 ＋ inproc 键 `check-retire-consistency`）⇒ 盘上无此件、
+#   本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# ★ 2026-10-08（退场批8-20261008 · GAP-20260928-59）：`scripts/gates/check-genflag-surface.py`
+#   已登记退场（retire_ledger 2026-10-08 · Go 真搬 `core/cmd/zerg/check_genflag_surface.go` 在盘 ＋ inproc 键
+#   `check-genflag-surface`）⇒ 盘上无此件、本条成空指 ⇒ **摘行**；两器同批（镜像器 `DROP_EXACT` 同步摘除）。生效排除条数 −1。
+# ★ 2026-10-10（v2.5.14 出树 · Mr2109 拍板「按建议走」 · 机型族＝私有面）：两件沙箱夹具的**历史旧路径**。
+#   现役副本已迁到 `scripts/sandbox/`（本表第 229/230 行已排除），但**历史**里旧路径未被排除，
+#   而机型族按铁律**只加 BLOCK、不加替换规则**（`mirror-public-lib.py:919-921`：纯子串无词界会误伤）
+#   ⇒ 逐提交镜像会在这些旧路径上命中机型名。故按「排除该历史路径的出树」处理（✗ 不动任何物理件）。
+scripts/test-fleet-sandbox.sh
+scripts/test-relay-sandbox.sh
+# ── 2026-10-11（DEV-2467 发布审计台账首版随动 · **三处同批登记** · 本数组是 B8 单一真源）──
+#   `scripts/gates/publish-audit.jsonl` —— 发布器 `publish/mirror-public.sh` 的 append-only **审计台账**
+#   （十四格 · 一行 = 一次真推送 / 一次拒绝 / 一次注记）：只承载本仓发布面私有运维账 ⇒ 与同族
+#   append-only 台账 `baseline-audit.jsonl` / `wallclock-audit.jsonl` / `judge-run-ledger.jsonl` /
+#   `seal/ledger.jsonl` 同规：**不进公开面**（判据①：公开 CI 不跑它；表 `scripts/公开标记.tsv:124`
+#   已逐字判 `public=no`）。⇒ 收进本数组 ＋镜像器 `publish/mirror-public-lib.py` 的 `DROP_EXACT`
+#   ＋侧甲 `EXCLUDES`（`scripts/build/publish-public.sh`）同批登记；漂移由
+#   `check-publish-face-sync.py`（Go 半 `core/cmd/zerg/check_publish_face_sync.go`）判据①/⑥ 秒级兜住。
+#   ★ 净增 1 条 · 无删行。
+scripts/gates/publish-audit.jsonl
+# ── 2026-10-11（check-dryrun-semantics 说明书随动 · **三处同批登记** · 本数组是 B8 单一真源）──
+#   `scripts/gates/check-dryrun-semantics.md` —— 门⑩ 干跑语义「登记体例」一页说明书（判据真身在
+#   `core/cmd/zerg/check_dryrun_semantics.go`，本页只成文）：件头把设计真源与逐字引文全指向仓外
+#   `Zerg-docs/项目文档/v2.5.12/`（私有编号 `GAP-20261010-31`），与 `scripts/gates/` 门脚本本体同族
+#   （判据面是本仓私有面的运维判据）⇒ **不进产出树**；表 `scripts/公开标记.tsv:171` 已逐字判 `public=no`。
+#   收进本数组 ＋侧甲 `EXCLUDES`（`scripts/build/publish-public.sh`）＋镜像器 `DROP_EXACT` 同批登记；
+#   漂移由 `check-publish-face-sync.py`（Go 半 `core/cmd/zerg/check_publish_face_sync.go`）判据①/⑥ 秒级兜住。
+#   ★ 净增 1 条 · 无删行。
+scripts/gates/check-dryrun-semantics.md
+# ── 2026-10-11（DEV-2489 公开标记撤回 · **三处同批登记** · 本数组是 B8 单一真源）──
+#   `core/cmd/zerg/family_fleet_render_test.go` —— family_fleet.go（cmdFleetRender）的伴生回归牙：门public
+#   B3 现读命中私有面 28 处（Linux 家目录绝对路径一类 ＋ 内网地址 10.x 一类 ＋ 机群机型名一类），
+#   其夹具值逐字抄自真名册（真 IP／真 ssh 用户／真家目录）⇒ 触私有面；`_test.go` 不是 `go build ./...`
+#   的输入（公开快照编译不需要它）⇒ 与同族先例 `scripts/sandbox-probes/README.md`（表第 68 行）同规：
+#   **不进产出树**；表 `scripts/公开标记.tsv:174` 已逐字判 `public=no`。收进本数组 ＋侧甲 `EXCLUDES`
+#   （`scripts/build/publish-public.sh`）＋镜像器 `DROP_EXACT` 同批登记；漂移由
+#   `check-publish-face-sync.py`（Go 半 `core/cmd/zerg/check_publish_face_sync.go`）判据①/⑥ 秒级兜住。
+#   ★ 净增 1 条 · 无删行。
+core/cmd/zerg/family_fleet_render_test.go
+# ── 2026-10-15（F48 清账 · 门57/public B2「漏登记」收口 · **三处同批登记** · 本数组是 B8 单一真源）──
+#   `scripts/gates/fast-excluded.txt` —— 快档「声明位」台账（门 `check-step-switch` 的「档位反向差集」
+#   断言的显式声明面 · 一行一个步名 ＋ 理由 · 只增不删）；判据真身 = Go 件
+#   `core/cmd/zerg/check_step_switch.go`，本件只成册、由该门现读消费 ⇒ 本仓门禁私有运维面
+#   （判据①：公开 CI 不跑它 · 缺口 `GAP-20260927-21`）⇒ **不进产出树**；表 `scripts/公开标记.tsv`
+#   同批判 `public=no`，收进本数组 ＋侧甲 `EXCLUDES`（`scripts/build/publish-public.sh`）＋镜像器
+#   `DROP_EXACT`；漂移由 `check-publish-face-sync.py`（Go 半 `core/cmd/zerg/check_publish_face_sync.go`）
+#   判据①/⑥ 秒级兜住。★ 净增 1 条 · 无删行。
+scripts/gates/fast-excluded.txt
+# ── 2026-10-21（gap6face ＋ mkcp 合笔 · **三处同批登记** · 本件是 B8 单一真源）──
+#   五件 = 对话评测三件（`scripts/chat-eval/run_p0.py` · `run_smoke.py` ·
+#   `fixtures/injected-gaps.jsonl`）＋ 主控看门狗两件（`scripts/ops/core-watchdog.sh` ·
+#   `com.zerg.watchdog.plist`）。为什么不进产出树：评测面要起模型 / 注夹具，运维面要 launchd
+#   （本机可用 ≠ 普遍可用）⇒ 公开 CI 跑不了它们，也没有任何 add_step 该收它们。
+#   表 `scripts/公开标记.tsv` 第 211–215 行已逐字判 `public=no`；本条与侧甲 `EXCLUDES`
+#   （`scripts/build/publish-public.sh`）＋镜像器 `DROP_EXACT` 逐条一致；判据⑥ 现读 5 条 ⇒ 0 条。
+#   ★ 净增 5 条 · 无删行。
+scripts/chat-eval/run_p0.py
+scripts/chat-eval/run_smoke.py
+scripts/chat-eval/fixtures/injected-gaps.jsonl
+scripts/ops/core-watchdog.sh
+scripts/ops/com.zerg.watchdog.plist
+# ── 2026-10-23（volume-ready 两件落公开标记 `public=no` · **三处同批登记** · 本件是 B8 单一真源）──
+#   两件 = `scripts/ops/volume-ready-exec.sh`（卷就绪等待器 · 缺口 `GAP-20261013-16` B 案）＋ 其三条
+#   自测 `scripts/ops/volume-ready-exec.test.sh`。为什么不进产出树：① 件内**私有面字面量**
+#   （`/Volumes/AHZ` 外置卷路径出现在默认卷、示例 argv、判词三处）；② 与同目录 `core-watchdog.sh`
+#   同属「本机 launchd 运维面」（本机可用 ≠ 普遍可用，公开 CI 无从 spawn）；③ 两件都不是
+#   `go build ./...` 的输入，也没有任何 add_step 该收它们。表 `scripts/公开标记.tsv` 第 231–232 行
+#   判 `public=no`；本条与侧甲 `EXCLUDES`（`scripts/build/publish-public.sh`）＋镜像器 `DROP_EXACT`
+#   逐条**同序同数**一致（漂移由 `check-publish-face-sync.py` 判据①/⑥ 秒级兜住）。★ 净增 2 条 · 无删行。
+scripts/ops/volume-ready-exec.sh
+scripts/ops/volume-ready-exec.test.sh
+# ── 2026-10-23（门133/134 三件 · 与侧甲 `EXCLUDES` ＋ 镜像器 `DROP_EXACT` **三处同批**）──
+#   表 `scripts/公开标记.tsv` 第 33/38/39 行判 `public=no`：门133 销版必清清单白名单数据件、
+#   门134 说明书与入参清单 —— 绑本机状态目录 / 仓外文档根，公开 CI 无从复现 ⇒ 不进产出树。
+scripts/gates/bucket-zero-close.json
+scripts/gates/check-doc-number-live.md
+scripts/gates/doc-number-live.config.json
+# 2026-10-24：第 136 笔误把编译产物落进仓（59.6 MB 二进制 · 非文本 ⇒ 镜像硬门禁会整批中止）
+#   ⇒ 公开面一律丢弃（交付物走 dist/，仓里不该有编译件）。
+core/cmd/zerg/zerg
+# ── 2026-10-27（T-05 夜间全量门 ＋ T-09 确定性体检工装 · 与侧甲 `EXCLUDES` ＋ 镜像器 `DROP_EXACT` **三处同批**）──
+#   表 `scripts/公开标记.tsv` 第 247/248 行判 `public=no`：`scripts/nightly-gate.sh` 在仓外 LaunchAgent
+#   触发下委派私有侧 `precommit-gates.sh` 全量档 ＋ core/agent 两棵 module 全测（含本机闸锁路径与
+#   launchd 口径）；`scripts/checks/determinism-lint.sh` 是判据绑本仓 `core/**/*_test.go` 存量债的体检尺。
+#   ★ **件级**落条目（✗ 不写目录 `scripts/checks`）：镜像器 `DROP_EXACT` 是精确匹配（`rel in DROP_EXACT`）、
+#     门76 面⑤ 也按件名逐件比对 ⇒ 目录条目两边都排不掉子件，实测会红（本批已踩）。
+#   ★ 净增 2 条 · 无删行。
+scripts/nightly-gate.sh
+scripts/checks/determinism-lint.sh
+# ── 2026-10-29（B16 D4「树内未登记件」收口 · 件级一条）──
+#   表 `scripts/公开标记.tsv` 第 249 行判 `public=no`：`scripts/nightly-gate.README.md` 是
+#   `scripts/nightly-gate.sh`（第 248 行 · 同判 `no`）的说明书 —— 同族同档，本体不进产出树，
+#   说明书逐字写本机布局（外置卷仓根 · 家目录状态目录 · launchd plist 落点）⇒ 同样不进。
+#   ★ **件级**落条目（✗ 不写 `scripts/*.md` 通配）：`DROP_EXACT` 是精确匹配、门76 面⑤ 按件名逐件比对。
+#   ★ 本笔只动侧甲（本文件）+ 标记表；侧乙 `publish/mirror-public-lib.py` 的 `DROP_EXACT` **未**同步
+#     （不在本单授权面）⇒ 门57 R2-c 会现读漂移 1 件（只报 · 不入退码），见回执。
+#   ★ 净增 1 条 · 无删行。
+scripts/nightly-gate.README.md
+
+# ── 2026-11-06（门57 R2-a 现读点名 6 件 · **三处同批** ｜ 与侧乙 `publish/mirror-public-lib.py`
+#    的 `DROP_EXACT` / 表 `scripts/公开标记.tsv` 逐条一致）──
+#   六件皆已在本表判 `public=no`（判据件基线 / 门内台账 / 测试夹具 / 内部 eval），
+#   但侧甲此前未逐件落条目 ⇒ 两器都会把它们发进产出树（R2-a 6 件）。
+#   ★ **件级**落条目（✗ 不写目录通配）：`DROP_EXACT` 是精确匹配、门76 面⑤ 按件名逐件比对。
+#   ★ 净增 6 条 · 无删行。
+scripts/gates/py-residue-baseline.json
+scripts/gates/affected-map-baseline.json
+scripts/checks/determinism-violations.tsv
+core/cmd/zerg/egg_logs_test.go
+scripts/evals/intent_find_eval.py
+scripts/build/cmd/zerg-build-all/cocoons_test.go
+# ── 2026-11-06（门57 R2-b 入库前预警 1 件 · **三处同批** ｜ 与侧乙 `DROP_EXACT` / 表 `scripts/公开标记.tsv` 第 300 行一致）──
+#   `scripts/gates/plan-bindings.json` —— 写面 × 计划绑定棘轮数据件（schema `plan-bindings/1` · `unbound_max:0` /
+#   `bindings_min:3` ＋ `_口径`/`_取数`/`_判据`/`_上调理由` 四格读数口径）；判据本体是 Go 件
+#   `core/cmd/zerg/plan_binding.go`（`pbTableRel` 现读消费本件），本件通篇承载本仓基线数字与取数口径 ⇒
+#   门禁侧数据件不进公开面（与同族 `judge-registry.json` / `affected-map.json` / `wallclock-baseline.json` 同规）。
+#   表第 300 行已判 `public=no`，两器此前均漏收 ⇒ parity 门 R2-b 点名 1 件（件现读未跟踪 · 一 `git add`
+#   即转 R2-a 红）⇒ 入库前同批补齐，不留出闸窗口。★ **件级**落条目（✗ 目录通配）· 净增 1 条 · 无删行。
+scripts/gates/plan-bindings.json
+
+# 2026-11-23（门57 R2-a）：下面 4 件是本仓内部件（门件说明书/诊断脚本/文档刷新器），
+# 公开面一律不发；与侧乙 DROP_EXACT 同批登记（两器都必须排）。
+scripts/gates/check-gap-pool-private.md
+scripts/diag/chat-metrics.py
+scripts/gates/refresh-docs.sh
+scripts/gates/refresh-docs-selftest.sh
+core/cmd/zerg/family_fs_push.go
+core/cmd/zerg/family_fs_pull.go
+core/cmd/zerg/family_fs_gc.go
+core/cmd/zerg/family_failures.go
+core/cmd/zerg/family_route_lock.go
+core/cmd/zerg/family_task_setmodel.go
+scripts/gates/check-agent-unit.sh
+scripts/gates/check-audit-append-only.md
+scripts/gates/check-audit-append-only.py
+scripts/gates/check-audit-disk-match.md
+scripts/gates/check-audit-disk-match.py
+scripts/gates/zero-step-scripts.json
+scripts/ops-tools/failures-negctl.sh
+scripts/ops-tools/failures-zero-check.sh
+scripts/probe_first_token.py
+scripts/run_baseline.py

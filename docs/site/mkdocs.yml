@@ -1,0 +1,219 @@
+# =============================================================================
+# 虫族文档站 · MkDocs 配置（W1 站点骨架）
+# -----------------------------------------------------------------------------
+# 规格来源：Zerg-docs/01-设计/设计-文档体系-v1.0.md（v1.2 抬头）
+#   §5.2  依赖 pin 与 ADR（pin 落点见 tools/site-requirements.txt）
+#   §5.3  中文站两个必配（plugins.search.lang: zh + jieba）
+#   §5.6① slug 规则冻结（pymdownx slugify case=lower）
+#   §8.4④ 构建形态 = B「独立导出树」（本文件由脚本拷进导出树后构建）
+#   §9 P1 验收（--strict rc=0 / config.lang==["zh"] / 索引含 U+200B）
+# 依据调研：Zerg-docs/调研/调研-文档分块落地-分面与规范.md（A1/A2/A3）
+#          Zerg-docs/调研/调研-文档分块落地-检索与双语.md
+#
+# 硬口径：**只渲正式面**。本 nav 里的文件 = 正式面的唯一名单（路径白名单），
+#   过程档案（设计稿 / 调研稿 / 任务表 / 进度记录 / 靶子表 …）一条不进。
+#   映射表（含被排除的 8 篇与理由）见 docs/site/nav.md。
+#
+# ✗ 本文件不改 docs/ 下任何既有文件。
+#   + **路 R3「拆篇接线」（2026-09-18 22:2x）**：三篇超 200 行的长文拆成 7 篇新篇（`docs/skills/tool-upgrade.md` 310→5 篇 · `docs/常青/接入指南.md` 269→3 篇 ·
+#     `docs/常青/白皮书-虫族经济模型-v0.1.md` 208→2 篇），7 篇全挂进本表（分组不变、只加行）。
+#     拆分 = 按节搬移 + 索引：**标题文本、锚与 slug 一字未改**（只换 path）；nav 标题只影响导航标签。
+# 接线现状（路 B，2026-09-18）：docs/zh（中文源树 9 篇正式面）+ docs/en（英文面，**仅 1 页阅读入口**
+#   `en/README.md`，`status: draft`）都已接进 nav；`docs/en/_drafts/`（机翻初稿存放区）按 ㉒ 不进站。
+# =============================================================================
+
+site_name: 虫族文档
+site_description: 虫族（Zerg）正式面文档 —— 只讲「虫族是什么」
+# site_url 待定：§5.4 的部署目标还没拍（(a) 内网静态服务 / (b) 虫茧承载 / (c) 本地）。
+# 先给本机占位；mike 版本化（P4）与 sitemap 需要它，改这一行即可。
+site_url: http://127.0.0.1:8000/
+
+# --- 构建形态 B（独立导出树）--------------------------------------------------
+# 本文件被 docs/site/export-and-build.sh 拷进临时导出树的根，
+# 因此默认 docs_dir/site_dir 是**相对本文件**的 `docs/` 与 `site/`。
+# 想就地指定别的树，用环境变量覆盖（!ENV 是 mkdocs 原生支持）：
+#   ZERG_SITE_DOCS_DIR=/path/to/export/docs  ZERG_SITE_OUT_DIR=/path/to/out
+docs_dir: !ENV [ZERG_SITE_DOCS_DIR, docs]
+site_dir: !ENV [ZERG_SITE_OUT_DIR, site]
+
+use_directory_urls: true
+
+# --- 主题 --------------------------------------------------------------------
+theme:
+  name: material
+  language: zh          # 界面语言（注意：**不会**自动设搜索语言，见下面 plugins.search.lang）
+  features:
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: 切到深色
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: 切到浅色
+
+# --- §5.3 必配 1/2：中文搜索语言（显式写，否则静默按英文切词）-----------------
+plugins:
+  - search:
+      lang: zh
+      # -----------------------------------------------------------------------
+      # W5 占位：术语表用户词典（jieba）
+      # -----------------------------------------------------------------------
+      # 术语表主表 docs/术语表.tsv（㉓）→ 导出 docs/术语表.jieba.txt（W5 产出）。
+      # 产出后解开下面这一行即可（导出物**不得手改**，见 §5.6③ 导出规则）。
+      #
+      # 【用哪个键 · 只加注不删】本路 W1 的任务书写的是 `config.jieba_dict`；
+      # 但规格 §5.6③ 明令**不要**用它，逐字理由：mkdocs-material 官方对
+      # `jieba_dict_user` 的原话是「**augmenting** the default dictionary」，
+      # 而 `config.jieba_dict` 是 **replacing**（**替换**掉默认词典）
+      # ⇒ 用 config.jieba_dict 会把默认中文词典换掉，是**静默的召回倒退**。
+      # 故此处**按规格用 jieba_dict_user**（= 追加），并在此写明改判依据。
+      # 两者都指向同一份 W5 导出物；文件不存在时**不要**解开（jieba.load_userdict
+      # 会抛错、构建直接失败）。
+      # jieba_dict_user: ../术语表.jieba.txt
+      # jieba_dict:      ../术语表.jieba.txt   # ✗ 不用：官方语义 = replacing（替换）
+
+# --- 只渲正式面：nav 即白名单（导出脚本按本表拷文件；表外的 md 不进导出树）----
+# 规则：导出树里**不允许**存在 nav 未列出的 md ⇒ `--strict` 会为
+# 「pages exist in the docs directory, but are not included in the nav」报 WARNING。
+# 所以「只渲正式面」这条由**nav 与导出树的一致性**结构性保证（不是靠 exclude_docs）。
+nav:
+  - 首页: index.md
+  # --- 正式面（中文源树 docs/zh）· 本路接线 -------------------------------------
+  # 9 篇已就绪的正式面正文（路 A/D 产出，frontmatter 齐、`status: authoritative`）。
+  # 信息架构 = 架构 → 概念 → 模块 → 用法 → 参考（读者从「是什么」走到「怎么用/查」）。
+  # nav 标题只影响导航标签，**不动任何 md 的 H1** ⇒ 锚与 slug 不受影响。
+  # 注意：`docs/zh/README.md`（目录律）是**目录说明**，按 §0.5 P5 不进站 ⇒ 不在本表。
+  - 正式面（docs/zh · 中文源）:
+      - 架构:
+          - 架构总览: zh/架构-总览.md
+      - 概念:
+          - 虫卵与孵化: zh/概念-虫卵与孵化.md
+      - 模块:
+          - 主控: zh/模块-主控.md
+          - 任务与片: zh/模块-任务与片.md
+          - 子端: zh/模块-子端.md
+          - 网关与路由: zh/模块-网关与路由.md
+      - 用法:
+          - 安装与启动: zh/用法-安装与启动.md
+          - 对话链路: zh/用法-对话链路.md
+      - 参考:
+          - 版本与锚: zh/参考-版本与锚.md
+  - 本版总览:
+      - v2.5.10 版本索引: 项目文档/现行/INDEX.md
+      - 架构详解（虫族项目）: 项目文档/现行/00-架构-虫族项目详解-20260829.md
+  - 模块:
+      - 主控 core（zerg-core）: 项目文档/现行/01-模块-主控core-20260829.md
+      - 网关 gateway: 项目文档/现行/02-模块-网关gateway-20260829.md
+      - 插件体系 plugin: 项目文档/现行/03-模块-插件体系plugin-20260829.md
+      - 任务系统（两级调度）: 项目文档/现行/04-模块-任务系统-20260829.md
+      - 内部任务引擎（16 类）: 项目文档/现行/05-模块-内部任务引擎-20260829.md
+      - 子端 agent（zerg-agent）: 项目文档/现行/06-模块-子端agent-20260829.md
+      - UI 界面（zerg-ui · Rust egui）: 项目文档/现行/07-模块-UI界面-20260829.md
+      - 模型路由 fleet: 项目文档/现行/08-模块-模型路由fleet-20260829.md
+      - 工具链（Swift 壳已退役）: 项目文档/现行/09-模块-Swift壳工具链-20260829.md
+      - 对话 chat: 项目文档/现行/13-模块-对话chat-20260831.md
+  - 横切能力:
+      - 上下文压缩体系: 项目文档/现行/10-设计-上下文压缩体系-20260829.md
+      - 日志体系: 项目文档/现行/10-设计-日志体系-20260829.md
+      - 认证与安全体系: 项目文档/现行/10-设计-认证安全体系-20260829.md
+      - 错误码体系: 项目文档/现行/10-设计-错误码体系-20260829.md
+      - 知识库 + 技能库: 项目文档/现行/11-体系-知识库技能库-20260829.md
+      - 评测 + 部署运维: 项目文档/现行/12-体系-评测部署运维-20260829.md
+  - 使用:
+      - 使用虫族指南（人 + 模型）: 项目文档/现行/使用-虫族指南-20260902.md
+      - 模型调用接入指南（智能体版）: 常青/接入指南.md
+      - 接入指南 · 行为与排障（原四/六）: 常青/接入指南-行为与排障.md
+      - 接入指南 · 客户端配置（原五/七）: 常青/接入指南-客户端配置.md
+      - 开发标准流程: 常青/开发标准流程.md
+  - 事实台账:
+      - 变更 v2.5.10: 项目文档/现行/变更-v2.5.10.md
+      - 下一版承接项: 项目文档/现行/承接项-v2.5.10.md
+      - 文档 ↔ 代码对照台账: 项目文档/现行/文档-代码对照台账.md
+  - 战略与愿景:
+      - 战略：虫族终极愿景: 常青/战略-虫族终极愿景.md
+      - 白皮书：虫族经济模型 v0.1: 常青/白皮书-虫族经济模型-v0.1.md
+      - 白皮书 · 开放问题与路线图（原七/八）: 常青/白皮书-虫族经济模型-开放问题与路线图.md
+      - 代码优化扫描（CA 自举）: 常青/优化清单.md
+  - 方法论（skills）:
+      - 虫族项目概要: skills/zerg-overview.md
+      - 虫族项目代码优化: skills/code-quality.md
+      - 虫族工具升级（全流程）: skills/tool-upgrade.md
+      - 工具升级 · 发布闭环 checklist: skills/tool-upgrade-checklist.md
+      - 工具升级 · 验收族（原 §7/§7b · §12.3–12.5）: skills/tool-upgrade-acceptance.md
+      - 工具升级 · 坑清单（原 §8 + 实操教训）: skills/tool-upgrade-pitfalls.md
+      - 工具升级 · 硬规则（原 §12.1/12.2/12.6/12.7）: skills/tool-upgrade-rules.md
+      - 工具升级 · 自进化与日志（原 §10/§11）: skills/tool-upgrade-self-evolution.md
+  # --- 正式面（英文树 docs/en）· 本路接线 ----------------------------------------
+  # **只接 1 页**：英文树的目录律兼「英文面阅读入口」（`docs/en/README.md`，`status: draft` +
+  #   `translation_status: human_draft`，页首有显著「初稿」横幅）。它落在 `/en/`（`use_directory_urls`
+  #   + README 作目录首页 ⇒ 产物 `site/en/index.html`，本机实测 200）。
+  # ✗ **不进 nav 的**（㉒：机翻稿另立目录、不进正式面）：
+  #   `docs/en/_drafts/设计-文档体系-v1.0.md`（机翻初稿）+ `docs/en/_drafts/README.md`（草稿区规则）。
+  #   Material 一个 mkdocs.yml 只能一种 `theme.language` ⇒ 「中英并排」靠互链，不靠语言切换：中文正式面是本站，
+  #   英文面现在只有这一页入口；英文正文页签核后按同一路径规律（`en/<与 zh 同名>.md`）逐篇加行即可。
+  - English（英文面 · 初稿）:
+      - English reading entry · 英文面阅读入口: en/README.md
+
+# --- 门禁（§6.3）------------------------------------------------------------
+# 显式写死，避免默认值随版本漂移。语义（mkdocs 1.6.1）：
+#   warn ⇒ 记账；`mkdocs build --strict` 把 WARNING 升级为失败（rc=1）。
+# 本仓要的就是「跨面链硬失败」（§8.4④ 形态 B 的好处）：正式面若链到过程档案，
+# 构建**必须**红，不许静默 404（那正是 exclude_docs 形态 C 的病）。
+validation:
+  nav:
+    omitted_files: warn      # 导出树里有 md 但 nav 没列 ⇒ 红（=「只渲正式面」的自证）
+    not_found: warn          # nav 列了但文件不存在 ⇒ 红
+    absolute_links: info
+  links:
+    not_found: warn          # 断链（含跨面链）⇒ 红
+    absolute_links: info
+    unrecognized_links: warn
+    anchors: warn            # 断锚 ⇒ 红
+
+# --- Markdown 扩展 -----------------------------------------------------------
+markdown_extensions:
+  - tables
+  - footnotes
+  - attr_list
+  - def_list
+  - md_in_html
+  - admonition
+  # §5.6① slug 规则冻结的「零成本落地方式」：显式设 pymdownx 的
+  # slugify(case='lower')。实测它与仓内既有的 42 条手工锚链（GitHub 系规则）
+  # 在 27,395 个标题上只差 20 处（§5.6①）。
+  # ⚠ 与「显式锚」路线**只能二选一**（§5.5③ 实测冲突）：若 W5 决定全面改写成
+  #   显式锚（`## 标题 {: #slug }`），则必须删掉下面这一行，否则两种规则并存。
+  - toc:
+      permalink: false
+      toc_depth: 4
+      slugify: !!python/object/apply:pymdownx.slugs.slugify {kwds: {case: lower}}
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: false
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+# --- 页头状态标记（§B1.2 的 status 字段）-------------------------------------
+# 值与 §B1.2 的 status 枚举逐字一致（Material 要求标识符只含字母数字与 - _，
+# 这套值满足）。今天 39 篇正文**还没有 frontmatter**（实测采纳率 ≈0）⇒ 本块
+# 暂时不渲染任何东西；W5 回填 frontmatter 后自动生效，无需再改这里。
+extra:
+  status:
+    authoritative: 权威（当前真源）
+    reviewed: 已复审
+    draft: 草稿
+    historical: 历史档案
+    speculation: 推测（未定案）

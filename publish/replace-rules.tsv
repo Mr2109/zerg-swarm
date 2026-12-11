@@ -1,0 +1,102 @@
+# 公开快照替换规则：pattern<TAB>replacement<TAB>说明
+# pattern 默认按**字面量**匹配；以 regex: 开头则按正则（sed -E 语义）
+# 只作用于快照目录，绝不改动私有仓
+# 2026-09-13（B8）：上面 4 条「私有称谓」规则曾被同一次全仓清除**自伤**成 `Mr2109 → Mr2109`
+# 空操作（源词自己也被替换掉了）⇒ 规则空转、私有称谓若再现就直出。现已还原为真实旧词，
+# 并与 scripts/build/publish-public.sh 第 4 步的「人物称谓」门禁同口径（门禁盯的就是这两个词）。
+
+# ── 人物/身份 ──
+老叨	Mr2109	内部拍板人称谓（私有）→ GitHub 用户名
+脑（Hermes）	Mr2109	署名（私有，全角括号）→ GitHub 用户名
+脑(Hermes)	Mr2109	署名（私有）→ GitHub 用户名
+Mr2109定	Mr2109	⚠️ 这一条**必须留着、它是在生效的**：上一轮全仓清除把私有「拍板人称谓」写成了「Mr2109定」，公开面统一去掉「定」后缀 ⇒ 公开仓现有形状依赖它（删掉会让 214 个文件在下次发布时集体变样）。别把它当自伤残留清掉。
+ms01deMac-Studio.local	<host>	主机名
+
+# ── 私有绝对路径 ──
+regex:/Volumes/AHZ/00 项目/模型类/Zerg	<repo>	私有仓库路径
+regex:/Volumes/(AHZ|BXC)[^"'`)\n）（]*	<volume-path>	私有卷路径（跨空格但**不跨行**；停在引号/反引号/半角或全角括号/换行）
+/Users/ms01	~	家目录
+/Users/a1	~
+/Users/mini02	~	家目录（mini2 子端用户 · GAP-20260927-190）
+/home/g01	/home/<user>	家目录（X3 节点 g01 账户 · 2026-10-11 补：出树面此前无 replace 兜底）
+L1VzZXJzL21zMDEvLmNvbmZpZy96ZXJnL3Rva2Vu	L1VzZXJzL2Z1enowMS8uY29uZmlnL3plcmcvdG9rZW4=	base64 家目录夹具（解开 = /Users/<真名>/.config/zerg/token）；规则是**字面**替换 ⇒ 不报 re 转义错，替换值可含构造出的 base64。私有仓源头已改为合成值，本规则为历史各笔兜底。
+/Users/ms\u200b01	/Users/fuzz\u200b01	零宽空格家目录夹具（Go 源码里写作转义 \\u200b ⇒ 字面规则匹配该转义文本；替换值同形保持夹具语义）。
+／Users／ｍｓ０１	／Users／ｆｕｚｚ０１	全角家目录夹具（扫描器归一化后等同真家目录 ⇒ 逐提交镜像时归一成合成名；私有仓该件已同时改为合成名，本规则只为历史各笔兜底）
+/Users/ms​01	/Users/fuzz01	零宽空格家目录夹具（字面规则：直接匹配真·零宽空格字节形态；前身 regex: 形态的 \uXXXX 非 RE2 合法转义 ⇒ Go 侧被丢弃、与 py 侧不一致 ⇒ 2026-10-11 改字面，双引擎通用；替换值纯 ASCII）　【历史兜底·有意保留】
+
+# ── 内网地址（示例值）──
+192.168.110.83	<worker-host>	子端部署地址
+192.168.110.4	<worker-host>
+192.168.1.5	<controller-host>
+192.168.1.136	<worker-host>
+192.168.1.137	<worker-host>
+10.0.0.2	<worker-ip>	集群调用地址
+10.0.1.2	<worker-ip>
+10.0.1.3	<worker-ip>
+10.0.0.1	<controller-ip>
+
+192.168.1.138	<worker-host>
+10.0.0.3	<worker-ip>
+10.0.0.4	<worker-ip>
+# 通用兜底：其余内网段（放最后，前面具体规则优先）
+regex:192\.168\.\d{1,3}\.\d{1,3}	<worker-ip>	内网地址兜底
+regex:\b10\.0\.\d{1,3}\.\d{1,3}\b	<cluster-ip>	集群内网地址兜底
+
+# ── 私有项目名（决策 5）──
+圆桌派	示例虫茧	未随首版发布的独立应用
+茧仓	<container-repo>
+千章	<project-a>
+边境保镖	<project-b>
+
+# ── 私有模型代号（决策 4：公开模型名保留，代号换示例）──
+Qwable-v1.IQ4_XS	example-8b-quant	自有代号
+Qwable-v1	example-8b-quant	★ 裸家族名（R3 补 · 2026-09-26）：**必须排在上面全长那条（家族名 + `.IQ4_XS` 形态）之后** —— 倒了会把全长切成 `example-8b-quant.IQ4_XS`（半遮）。收的是家族名本身：`Qwable-v1.Q5_K_M` / `Qwable-v1.Q8_0` 变体键、`qwableName = \"Qwable-v1\"`、`mcp/test_needle_in_haystack.py` 的模型名。
+Muse-Glimmer-30B	example-30b
+Muse-Glimmer	example-30b	★ 裸家族名（R3 补 · 2026-09-26）：**必须排在 `Muse-Glimmer-30B` 那条之后** —— 同上（先长后短）。收注释/叙述里的裸家族名（如 `core/internal/api/review_task.go` 的家族说明）。
+K2-Horizon-MoVA-36B	example-moe-36b
+K2-Horizon	example-moe-36b	前缀形态（家族前缀）：① 顺序**不能倒** —— 全长形态那条必须在前（倒了会把 `K2-Horizon-MoVA-36B` 切成 `example-moe-36b-MoVA-36B`）；② 本条收的是**只写前缀**的用法（如 `publish/THIRD_PARTY_LICENSES.md` 的 fork 举例、以及各 `*_test.go` 里的 `K2-Horizon-*` 用例名）
+ornith-1.0-35b	example-35b
+ornith-1.5-35b	example-35b-v2
+k2-horizon	example-moe-36b	适配器**小写字面**（`k2-horizon`）：2026-09-25 补 —— 此前只登记了 `K2-Horizon` 大写家族形态，实现件里的注册名字面没被改、测试件里的输入字面被改 ⇒ 公开树 `Dispatch` 前缀匹配恒空（派生用例必红）。必须排在 `K2-Horizon` 那条**之后**（长的在前）。
+Ornith-1.5-35B	example-35b-v2	大写**全长**形态（与小写那两条对应；此前只登记小写 ⇒ 大写直出）
+Ornith-1.0-35B	example-35b	同上
+OrnithAdapter	ExampleAdapter	★ 标识符型（R3 补 · 2026-09-26）：`OrnithAdapter` / `NewOrnithAdapter` / `TestOrnithAdapter_*`。替换值必须是**合法 Go 标识符**（带连字符会让公开树编不过）。与 `Ornith-` 家族前缀那条**互不重叠**（本条第 7 个字符是 `A` 不是 `-`）⇒ 顺序无关。★ 两侧同改：实现件 `core/internal/plugin/adapters/ornith.go` 与测试件`ornith_test.go` / `ds4_test.go` / `plugin_adapters_test.go` / `adapter_start_wiring_test.go` / `core/internal/gateway/tokencap_test.go` 一并换名（否则构造器调用与编译期接口断言对不上）。
+ORNITH_TEMPLATE	EXAMPLE_TEMPLATE	★ 环境变量名（R3 补 · 2026-09-26）：`ZERG_ORNITH_TEMPLATE` → `ZERG_EXAMPLE_TEMPLATE`（大写 + 下划线 ⇒ 合法环境变量名）。**实现件与文档件同批被遮**：`agent/internal/modeladapter/ornith.go` 读它、`ornith_template_test.go` 用 `t.Setenv` 它、`agent/README.md` + `publish/docs/*` 写它 ⇒ 两侧同改才自洽（代码读 A 变量、文档写 B 变量就是自相矛盾）。
+Ornith-	example-35b-v2-	大写**家族前缀**（带连字符）：吃 `Ornith-Test` / `Ornith-Same` / `Ornith-Egg12-Test` 等测试卵名与一切派生用法。★ 必须排在两条大写全长形态**之后**（倒了会把全长切成 `example-35b-v2-1.5-35B`）。★ 与 2026-09-25 那条 `k2-horizon` **互为镜像**：K2 缺的是小写字面、Ornith 缺的是大写前缀 ⇒ 两边都表现为「实现件的注册名与测试件的输入名对不上 ⇒ 公开树 `Dispatch` 前缀匹配恒空 ⇒ 派生用例必红」（实测红：`TestHatchSpec_ChatTemplateInputChannel` · `TestHatchSpec_OnlyDeclaredWeightFiles`）。
+ornith	example-35b-v2	适配器/门控**小写字面**（`ornith`）：2026-09-25 补 —— 同上一类，公开树点名门（`ZERG_TOOL_REMINDER`）与实现件比对键错位 ⇒ 恒 false。必须排在两条 `ornith-x.y-35b` 全长形态**之后**，否则会切碎全长形态。
+gemma-4-26B-review	example-26b-review
+
+# ── 机群机型族（低端机 + 迷你子端 · 2026-10-09 · GAP-20261008-17 同族）──
+regex:(^|[^-0-9A-Za-z_\[])\bx3($|[^0-9A-Za-z_])	\1edge-node\2	机群机型名（低端机型·小写·通称）
+regex:(^|[^-0-9A-Za-z_\[\"])\bX3($|[^-0-9A-Za-z_-])	\1EDGE-NODE\2	机群机型名（低端机型·大写·通称）
+regex:(^|[^-0-9A-Za-z_\[])\bmini1($|[^-0-9A-Za-z_])	\1mini-node-1\2	机群机型名（迷你子端 1·通称）
+regex:(^|[^-0-9A-Za-z_\[])\bmini2($|[^-0-9A-Za-z_])	\1mini-node-2\2	机群机型名（迷你子端 2·通称）
+"X3"	"EDGE-NODE"	机群机型名（低端机型·大写·代码标签字面）
+"X3-INFO"	"EDGE-NODE-INFO"	机群机型名（低端机型·大写·连字符分类码字面）
+
+# ── 品牌署名 ──
+regex:Copyright \d{4} The Zerg Swarm Authors	Copyright 2026 The Zerg Swarm Authors	版权行（保持一致）
+ms01	Mr2109	裸用户名（末尾：先让 /Users/ms01、主机名等具体规则命中）
+# ── 夹具隔离（§五 第三批 → **2026-09-25 收窄**）──
+# 判据是可执行的，三处消费者读同一个真源 ——
+#   publish/mirror-public-lib.py（正式镜像器 · 载荷）· scripts/build/publish-public.sh（后备压平器 · 3b 步）
+#   · zerg gate check check-replace-rule-fixtures（⑮ 替换规则级机检 · 件面 · 原 py 已 Go 真搬 core/cmd/zerg/check_replace_rule_fixtures.go）
+# 原语义（§五 第三批）：命中 glob 的件**整段跳过全部替换规则**。原以为这样最安全，实测**引入了回归**：
+#   这批件里的家目录/内网地址本来就是靠替换规则吃掉的（见 publish/mirror-allow.txt 第 14 行对
+#   limits_test.go 的记载：「同文件另有 /Users/… 与 10.0.0.1 已被替换规则吃掉」）。整段跳过之后，
+#   规则再也碰不到它们 ⇒ 私有字面量既不被遮、又过不了发布期 BLOCK 扫描 ⇒ **全史镜像整批中止**
+#   （实测：私有提交 196578de62 · core/internal/obs/redact/fuzz_test.go · 用户家目录路径）。
+# 新语义（2026-09-25 · Mr2109 指令「改隔离」）：**撤掉整段跳过**，让规则照常作用于这批件。
+#   理由：① 私有串必须被遮是硬要求（比「夹具字节形态不变」更硬）② 夹具里真正需要保真的「混淆形态」
+#   （全角/零宽/percent/base64）会由**合成值**保留（见下条加件纪律）③ 治本仍在源头：件里不许写私有真值。
+# 撤销代价（明说，不假装无）：规则会改写这批件的字节形态 ⇒ 若某件拿**字面量或长度**当判据，
+#   公开树上的判据会随之变化。因此**公开面 CI 的夹具门（check-replace-rule-fixtures · Go 半）仍是裁判**：
+#   一旦它报红，按下面的纪律修件、不许绕过。旧记录的三条红（`LEAK: 秘密 … 以投影 …` ·
+#   `夹具失效：blob=…（len=32）` · `<worker-ip>` 撞 `\u003c`）当以本次改动后的实测为准。
+# 语法（保留，供将来需要更窄的口子时用）：`!夹具<TAB><路径 glob>`。当前**无生效条目**。
+# 加件纪律（不变）：只许加**已经拼接构造干净**的件（家目录/用户名一律像 `"/Users/" + foldUser` 这样拼出来，
+#   见 core/internal/obs/redact/probes_test.go 的夹具面注释）—— 否则件里的私有字面量既不会被
+#   规则遮掉、又过不了发布期 BLOCK 扫描（/Users/ms01 等）⇒ 发布 fail-closed 中止。
+#   这正是要的失败模式：**漏遮不许静默流出，宁可发布中止**；发现中止就把该件按上面的口径拼干净再入表。
+# 覆盖面：第三批曾收 core/internal/obs/redact/*_test.go（8 个件）—— 2026-09-25 起不再整段跳过。
+Zerg-docs	Zerg-内部文档	仓外私有文档仓名（红线门甲档 A4 禁词 · 2026-09-25 补）：此前红线门只扫 publish/docs ⇒ scripts/ 下的引用漏网（本次因新收 4 件门脚本进面而暴露）。
