@@ -16671,6 +16671,17 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "未知旗标 = 用法错（执行前判，不碰会话面）· chat recall 的 must-fail 格"
+  },
+  {
+   "argv": [
+    "repo",
+    "apply-candidate"
+   ],
+   "command": "repo apply-candidate",
+   "id": "repo/apply-candidate#缺 <id>",
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "候选落码必须点名 <候选 id>；缺 id ⇒ 退 2（D3 动作不许在没对象时进任何一步）"
   }
  ],
  "tiers": {

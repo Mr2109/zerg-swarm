@@ -56,8 +56,8 @@ const (
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
 	cmdGroupsFrozenFamilies = 74  // 2026-12-07 failures 族入树（失败事实读取面）
-	cmdGroupsFrozenGroups   = 187 // 2026-12-10 IDEA-4：+1（gap.ideaDedup 组）
-	cmdGroupsFrozenCommands = 428 // 2026-12-10 IDEA-4：+2（chat recall · gap idea dedup）；2026-12-07：+1（failures ls = 失败账本读取面） 2026-12-07：+4（route lock/unlock/locks · task set-model = 设备模型锁定面）；2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenGroups   = 188 // 2026-12-10 IDEA-4：+1（gap.ideaDedup 组）
+	cmdGroupsFrozenCommands = 429 // 2026-12-10 IDEA-4：+2（chat recall · gap idea dedup）；2026-12-07：+1（failures ls = 失败账本读取面） 2026-12-07：+4（route lock/unlock/locks · task set-model = 设备模型锁定面）；2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -219,6 +219,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "worktree.ro", Family: "worktree", Title: "工作树", Tier: "D3", Member: []string{"worktree ls", "worktree diff", "worktree merge"}},
 	{ID: "repo.obs", Family: "repo", Title: "查看与列举", Tier: "ro", Member: []string{"repo status", "repo diff", "repo wip ls", "repo log"}},
 	{ID: "repo.other", Family: "repo", Title: "脏树 · 差异 · 提交", Tier: "D2", Member: []string{"repo uncommitted", "repo diffstat", "repo commit"}},
+	{ID: "repo.apply", Family: "repo", Title: "候选落码（codeopt）", Tier: "D3", Member: []string{"repo apply-candidate"}},
 	{ID: "repo.ver", Family: "repo", Title: "校验与体检", Tier: "ro", Member: []string{"repo doctor", "repo objects"}},
 	{ID: "resource.obs", Family: "resource", Title: "查看与列举", Tier: "ro", Member: []string{"resource ls"}},
 	{ID: "resource.other", Family: "resource", Title: "资源账本", Tier: "ro", Member: []string{"resource ledger"}},

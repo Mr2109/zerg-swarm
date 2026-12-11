@@ -182,7 +182,6 @@ pub struct ZergApp {
     adapter_msg: String, // v2.5.6 适配器应用结果提示
     adapter_confirm: bool, // v2.5.6 适配器修改确认态（Mr2109 2026-08-27——点应用后确认才生效）
     split_model: f32,  // v2.5.6 模型库左右分割比例（可拖拽——持久化）
-    split_it: f32,     // v2.5.6 内部任务左右分割比例（可拖拽——持久化）
     adapter_schema: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>, // v2.5.6 当前模型适配器 schema（编辑控件渲染）
     // 触发计时
     last_ping: f64,
@@ -223,7 +222,6 @@ pub struct ZergApp {
     internal_tasks: std::sync::Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>,
     last_it_fetch: std::time::Instant,
     // APP-A06: 周期配置独立计时器（原来共用 last_it_fetch——被 30s 清单刷新归零后 60s 条件永不成立）
-    last_it_interval_fetch: std::time::Instant,
     // A07 治本（2026-09-10）：引擎状态=后端单一真相源（10s 轮询）——本地不再持有“真相”，只做乐观提示
     // 丙批 N4（2026-09-10）：前缀缓存命中率（网关 8082——30s 轮询）
     prefix_cache: api::SharedResult<serde_json::Value>,
@@ -234,11 +232,6 @@ pub struct ZergApp {
     // APP-A07: 启停结果回报——成功才刷新状态；失败红字提示且不改显示
     it_ctrl_result: api::SharedResult<()>,
     it_ctrl_target: Option<bool>, // 待生效的目标值（后端成功返回后套用）
-    it_ctrl_confirm: bool,        // 二次确认态（防误点启停内部任务引擎）
-    it_selected: Option<String>,  // v2.5.6 内部任务选中（左右布局——右侧详情+skill）
-    it_intervals: std::sync::Arc<std::sync::Mutex<Option<serde_json::Value>>>, // v2.5.6 周期配置缓存
-    it_custom_for: Option<String>, // v2.5.6 正在指定周期（任务 id）
-    it_custom_hours: String,       // v2.5.6 自定义周期输入
     // 归档列表（Mr2109 2026-08-22）
     archive: std::sync::Arc<std::sync::Mutex<Option<Vec<serde_json::Value>>>>,
     last_archive_fetch: std::time::Instant,
@@ -280,7 +273,6 @@ impl ZergApp {
             adapter_confirm: false,
             adapter_schema: std::sync::Arc::new(std::sync::Mutex::new(None)),
             split_model: load_layout_ratio("split_model", 0.32), // v2.5.6 布局持久化（Mr2109——拖动后下次默认）
-            split_it: load_layout_ratio("split_it", 0.36),
             last_ping: 0.0,
             last_tasks: 0.0,
             last_sched: 0.0,
@@ -309,7 +301,6 @@ impl ZergApp {
             detail_id: String::new(),
             internal_tasks: std::sync::Arc::new(std::sync::Mutex::new(None)),
             last_it_fetch: std::time::Instant::now(),
-            last_it_interval_fetch: std::time::Instant::now(),
             prefix_cache: Arc::new(Mutex::new(None)),
             last_pc_fetch: std::time::Instant::now(),
             engine_state: Arc::new(Mutex::new(None)),
@@ -317,11 +308,6 @@ impl ZergApp {
             it_ctrl_busy: None,
             it_ctrl_result: Arc::new(Mutex::new(None)),
             it_ctrl_target: None,
-            it_ctrl_confirm: false,
-            it_selected: None,
-            it_intervals: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            it_custom_for: None,
-            it_custom_hours: String::new(),
             archive: std::sync::Arc::new(std::sync::Mutex::new(None)),
             last_archive_fetch: std::time::Instant::now(),
         }
@@ -3189,227 +3175,11 @@ impl ZergApp {
         }
     }
 
-    fn it_ctrl_async(start: bool) -> api::SharedResult<()> {
-        let out: api::SharedResult<()> = Arc::new(Mutex::new(None));
-        let out2 = out.clone();
-        api::runtime().spawn(async move {
-            let r = if start {
-                api::start_internal_tasks_blocking().await.map(|_| ())
-            } else {
-                api::stop_internal_tasks_blocking().await.map(|_| ())
-            };
-            *lock_recover(&out2) = Some(r);
-        });
-        out
-    }
-
     /// 内部任务视图（Mr2109 2026-08-22——看到所有内部任务 + 手动执行按钮）
     fn internal_tasks_view(&mut self, ui: &mut egui::Ui) {
-        // 设计 §4.4：删重复标题块（heading + 简介 weak）。
-        // 丙批 N4（2026-09-10）：前缀缓存命中率面板（网关 8082——数据来自 /api/metrics/prefix_cache）
-        {
-            let pc = lock_recover(&self.prefix_cache).clone();
-            let mut refresh = false;
-            egui::CollapsingHeader::new(t!("it.prefix_cache", icon = icon_text("chart-line")))
-                .default_open(false)
-                .show(ui, |ui| {
-                    match &pc {
-                        Some(Ok(v)) => {
-                            let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-                            let u = |k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
-                            let ver = v
-                                .get("prompt_version")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("");
-                            let samples = v
-                                .get("window")
-                                .and_then(|w| w.get("samples"))
-                                .and_then(|x| x.as_u64())
-                                .unwrap_or(0);
-                            ui.horizontal(|ui| {
-                                ui.label(t!(
-                                    "it.hit_rate",
-                                    pct = format!("{:.1}", f("ratio") * 100.0)
-                                ));
-                                ui.weak(t!(
-                                    "it.samples",
-                                    n = samples,
-                                    hits = u("hits"),
-                                    misses = u("misses")
-                                ));
-                            });
-                            if v.get("has_baseline")
-                                .and_then(|x| x.as_bool())
-                                .unwrap_or(false)
-                            {
-                                ui.weak(t!(
-                                    "it.baseline",
-                                    pct = format!("{:.1}", f("baseline_ratio") * 100.0)
-                                ));
-                            }
-                            ui.weak(t!(
-                                "it.prompt_version",
-                                ver = if ver.is_empty() {
-                                    t!("it.no_sample").to_string()
-                                } else {
-                                    ver.to_string()
-                                }
-                            ));
-                            if let Some(alerts) = v.get("alerts").and_then(|x| x.as_array()) {
-                                if !alerts.is_empty() {
-                                    ui.colored_label(
-                                        egui::Color32::from_rgb(220, 100, 90),
-                                        t!(
-                                            "it.alerts",
-                                            icon = icon_text("warning"),
-                                            n = alerts.len()
-                                        ),
-                                    );
-                                    for al in alerts.iter().take(2) {
-                                        if let Some(msg) =
-                                            al.get("message").and_then(|x| x.as_str())
-                                        {
-                                            ui.weak(msg);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Some(Err(e)) => {
-                            ui.colored_label(
-                                egui::Color32::from_rgb(220, 100, 90),
-                                t!("it.read_failed", err = e),
-                            );
-                        }
-                        None => {
-                            ui.weak(t!("it.reading"));
-                        }
-                    }
-                    if ui.small_button(t!("action.refresh")).clicked() {
-                        refresh = true;
-                    }
-                });
-            if refresh {
-                self.last_pc_fetch = std::time::Instant::now() - std::time::Duration::from_secs(60);
-            }
-        }
-        ui.add_space(6.0);
-        ui.add_space(8.0);
-        // v2.5.6 内部任务启停按钮（Mr2109 2026-08-27）
-        // A07 治本（2026-09-10）：状态显示取自后端单一真相源——本地不再持有“真相”，只做乐观提示
-        ui.horizontal(|ui| {
-            let snap = lock_recover(&self.engine_state).clone();
-            let (known, enabled, stopped, running, reason, tick) = match &snap {
-                Some(Ok(v)) => {
-                    let s = v.get("state").unwrap_or(v);
-                    let g = |k: &str| s.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-                    (
-                        true,
-                        s.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false),
-                        s.get("stopped").and_then(|x| x.as_bool()).unwrap_or(false),
-                        s.get("running").and_then(|x| x.as_bool()).unwrap_or(false),
-                        g("reason"),
-                        g("last_tick"),
-                    )
-                }
-                _ => (false, false, false, false, String::new(), String::new()),
-            };
-            let err = match &snap {
-                Some(Err(e)) => Some(e.clone()),
-                _ => None,
-            };
-            if let Some(b) = self.it_ctrl_busy {
-                ui.colored_label(
-                    egui::Color32::from_rgb(220, 180, 60),
-                    t!(
-                        "it.switching",
-                        target = if b {
-                            t!("it.start").to_string()
-                        } else {
-                            t!("it.stop").to_string()
-                        }
-                    ),
-                );
-            } else if self.it_ctrl_confirm {
-                // APP-A07: 二次确认（防误点启停引擎）
-                ui.colored_label(
-                    egui::Color32::from_rgb(220, 180, 60),
-                    t!(
-                        "it.confirm_engine",
-                        icon = icon_text("warning"),
-                        action = if running {
-                            t!("it.stop").to_string()
-                        } else {
-                            t!("it.start").to_string()
-                        }
-                    ),
-                );
-                if ui.button(t!("action.confirm")).clicked() {
-                    let target = !running;
-                    self.it_ctrl_target = Some(target);
-                    self.it_ctrl_busy = Some(target);
-                    self.it_ctrl_result = Self::it_ctrl_async(target);
-                    self.it_ctrl_confirm = false;
-                }
-                if ui.button(t!("action.cancel_x")).clicked() {
-                    self.it_ctrl_confirm = false;
-                }
-            } else {
-                let label = if running {
-                    t!("it.stop_task", icon = icon_text("stop-circle")).to_string()
-                } else {
-                    t!("it.start_task", icon = icon_text("play")).to_string()
-                };
-                if ui.add_enabled(known, egui::Button::new(label)).clicked() {
-                    self.it_ctrl_confirm = true;
-                }
-            }
-            // 状态文案（诚实呈现：未启用 / 已停止 / 运行中 / 异常）
-            if let Some(e) = err {
-                ui.colored_label(
-                    egui::Color32::from_rgb(220, 100, 90),
-                    t!("it.state_unknown", err = e),
-                );
-            } else if !known {
-                ui.weak(t!("it.state_loading"));
-            } else if !enabled {
-                ui.colored_label(
-                    egui::Color32::GRAY,
-                    t!(
-                        "it.not_enabled",
-                        reason = if reason.is_empty() {
-                            t!("it.gate_hint").to_string()
-                        } else {
-                            reason
-                        }
-                    ),
-                );
-            } else if stopped {
-                ui.colored_label(egui::Color32::from_rgb(220, 180, 60), t!("it.stopped_hint"));
-            } else if running {
-                ui.colored_label(
-                    egui::Color32::from_rgb(120, 200, 120),
-                    t!("it.running_hint"),
-                );
-            } else {
-                ui.colored_label(
-                    egui::Color32::from_rgb(220, 100, 90),
-                    t!(
-                        "it.abnormal",
-                        reason = if reason.is_empty() {
-                            t!("it.heartbeat_stall").to_string()
-                        } else {
-                            reason
-                        }
-                    ),
-                );
-            }
-            if !tick.is_empty() && tick.len() >= 16 {
-                ui.weak(t!("it.heartbeat", tick = &tick[11..16]));
-            }
-        });
-        ui.add_space(8.0);
-        // 拉取内部任务清单（缓存——每 30 秒刷新）
+        // 2026-12-11 W3：内部任务引擎停用，本视图降级为**代码优化扫描器的只读面板**。
+        // 旧面（左右分栏/拖拽/周期下拉/启停/单条执行）已全部移除 —— 写操作没有后端了，
+        // 留着按钮只会点了报错。数据源 = GET /api/codeopt/status（七态计数）。
         if lock_recover(&self.internal_tasks).is_none()
             || self.last_it_fetch.elapsed().as_secs() > 30
         {
@@ -3419,37 +3189,10 @@ impl ZergApp {
                 let items = api::fetch_internal_tasks_blocking()
                     .await
                     .unwrap_or_default();
-                let mut st = lock_recover(&store);
-                *st = Some(items);
+                *lock_recover(&store) = Some(items);
             });
             self.last_it_fetch = now;
         }
-        // 周期配置（缓存——60 秒刷新）
-        // APP-A06: 改用独立计时器（原来共用 last_it_fetch——被上面每 30s 的清单刷新归零，
-        // 60s 条件永远不成立 → 周期下拉一直显示启动时拉的旧值）
-        if lock_recover(&self.it_intervals).is_none()
-            || self.last_it_interval_fetch.elapsed().as_secs() > 60
-        {
-            let store = self.it_intervals.clone();
-            let now = std::time::Instant::now();
-            api::runtime().spawn(async move {
-                let v = api::fetch_internal_intervals_blocking().await.ok();
-                let mut st = lock_recover(&store);
-                *st = v;
-            });
-            self.last_it_interval_fetch = now;
-        }
-        // 周期配置 map（defID → 小时）
-        let interval_map: std::collections::HashMap<String, f64> = lock_recover(&self.it_intervals)
-            .clone()
-            .and_then(|v| v.get("intervals").cloned())
-            .and_then(|v| v.as_object().cloned())
-            .map(|obj| {
-                obj.iter()
-                    .filter_map(|(k, v)| v.as_f64().map(|h| (k.clone(), h)))
-                    .collect()
-            })
-            .unwrap_or_default();
         let items = lock_recover(&self.internal_tasks)
             .clone()
             .unwrap_or_default();
@@ -3457,300 +3200,32 @@ impl ZergApp {
             ui.weak(t!("it.loading"));
             return;
         }
-        // v2.5.6 左右布局（Mr2109 2026-08-27）: 左=任务列表（可点击）——右=详情+skill
-        let sel = self.it_selected.clone();
-        let mut clicked: Option<String> = None;
-        // 左右可拖分割（Mr2109 2026-08-27——间隔可拖——比例持久化——窗口宽高变化自动跟随）
-        let total_w = ui.available_width();
-        let avail_h = ui.available_height().max(200.0);
-        let left_w = (total_w * self.split_it).clamp(220.0, total_w - 340.0);
-        let mut dragging = false;
-        ui.allocate_ui_with_layout(
-            egui::vec2(total_w, avail_h),
-            egui::Layout::left_to_right(egui::Align::TOP),
-            |ui| {
-                // 左列: 任务清单（点击选中）
-                let (lrect, _) =
-                    ui.allocate_exact_size(egui::vec2(left_w, avail_h), egui::Sense::hover());
-                let mut l_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(lrect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                egui::ScrollArea::vertical()
-                    .id_salt("it_left_list")
-                    .auto_shrink(false)
-                    .show(&mut l_ui, |ui| {
+        ui.label("代码优化扫描器（只读）");
+        ui.weak("旧内部任务引擎已停用；写操作已移除。");
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical()
+            .id_salt("codeopt_units")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                egui::Grid::new("codeopt_units_grid")
+                    .striped(true)
+                    .num_columns(2)
+                    .show(ui, |ui| {
                         for it in &items {
-                            let id = it
-                                .get("id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("?")
-                                .to_string();
                             let desc = it
                                 .get("description")
                                 .and_then(|v| v.as_str())
-                                .unwrap_or("?")
-                                .to_string();
-                            // 左列截断（Mr2109 2026-08-27——超长文字叠到右界面）
-                            let desc_short: String = if desc.chars().count() > 32 {
-                                format!("{}…", desc.chars().take(30).collect::<String>())
-                            } else {
-                                desc.clone()
-                            };
-                            ui.horizontal(|ui| {
-                                if ui.button(t!("action.run")).clicked() {
-                                    // APP-A11: 失败提示（原 let _ = 静默）
-                                    let id2 = id.clone();
-                                    let perr = self.poll_err.clone();
-                                    api::runtime().spawn(async move {
-                                        if let Err(e) = api::run_internal_task_blocking(&id2).await
-                                        {
-                                            *lock_recover(&perr) = Some(
-                                                t!("it.run_failed", id = id2, err = e).to_string(),
-                                            );
-                                        }
-                                    });
-                                }
-                                // 运行模式开关（Mr2109 2026-08-28——自动/手动——点击切换）
-                                let auto_run =
-                                    it.get("auto_run").and_then(|v| v.as_bool()).unwrap_or(true);
-                                let mode_btn = if auto_run {
-                                    t!("it.mode_auto").to_string()
-                                } else {
-                                    t!("it.mode_manual").to_string()
-                                };
-                                if ui
-                                    .selectable_label(false, mode_btn)
-                                    .on_hover_text(t!("it.mode_tip"))
-                                    .clicked()
-                                {
-                                    let id2 = id.clone();
-                                    let new_mode = !auto_run;
-                                    let perr = self.poll_err.clone();
-                                    api::runtime().spawn(async move {
-                                        // APP-A11: 失败提示（原 let _ = 静默）
-                                        if let Err(e) =
-                                            api::set_internal_mode_blocking(&id2, new_mode).await
-                                        {
-                                            *lock_recover(&perr) = Some(
-                                                t!("it.mode_failed", id = id2, err = e).to_string(),
-                                            );
-                                        }
-                                    });
-                                    // 本地立即翻转（后端刷新 30s 后同步）
-                                    if let Some(items_ref) =
-                                        lock_recover(&self.internal_tasks).as_mut()
-                                    {
-                                        for it2 in items_ref.iter_mut() {
-                                            if it2.get("id").and_then(|v| v.as_str())
-                                                == Some(id.as_str())
-                                            {
-                                                if let Some(obj) = it2.as_object_mut() {
-                                                    obj.insert(
-                                                        "auto_run".to_string(),
-                                                        serde_json::json!(new_mode),
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                // 周期下拉（Mr2109 2026-08-27——任务循环周期 1h-24h/指定——未设置默认显示默认执行周期）
-                                let cur_h = interval_map.get(&id).copied().unwrap_or(0.0);
-                                let def_h = it
-                                    .get("default_hours")
-                                    .and_then(|v| v.as_f64())
-                                    .unwrap_or(0.0);
-                                let sel_text = if cur_h > 0.0 {
-                                    if cur_h == cur_h.trunc() {
-                                        format!("⏱{}h", cur_h as i64)
-                                    } else {
-                                        t!("it.interval_hours", h = cur_h).to_string()
-                                    }
-                                } else if def_h > 0.0 {
-                                    t!("it.interval_default", h = def_h as i64).to_string()
-                                // 默认执行周期
-                                } else {
-                                    t!("it.interval").to_string()
-                                };
-                                egui::ComboBox::from_id_salt(format!("it_iv_{}", id))
-                                    .selected_text(sel_text)
-                                    .width(70.0)
-                                    .show_ui(ui, |ui| {
-                                        for opt in [0.0_f64, 1.0, 2.0, 6.0, 12.0, 24.0] {
-                                            let text = if opt == 0.0 {
-                                                t!("it.interval_none").to_string()
-                                            } else {
-                                                t!("it.hours", h = opt as i64).to_string()
-                                            };
-                                            if ui.selectable_label(cur_h == opt, text).clicked() {
-                                                let id2 = id.clone();
-                                                let perr = self.poll_err.clone();
-                                                api::runtime().spawn(async move {
-                                                    // APP-A11: 失败提示（原 let _ = 静默）
-                                                    if let Err(e) =
-                                                        api::set_internal_interval_blocking(
-                                                            &id2, opt,
-                                                        )
-                                                        .await
-                                                    {
-                                                        *lock_recover(&perr) = Some(
-                                                            t!(
-                                                                "it.set_interval_failed",
-                                                                id = id2,
-                                                                err = e
-                                                            )
-                                                            .to_string(),
-                                                        );
-                                                    }
-                                                });
-                                            }
-                                        }
-                                        // 指定周期
-                                        if self.it_custom_for.as_deref() == Some(id.as_str()) {
-                                            let mut h = self.it_custom_hours.clone();
-                                            if ui.text_edit_singleline(&mut h).changed() {
-                                                self.it_custom_hours = h.clone();
-                                            }
-                                            if ui.button(t!("action.ok")).clicked() {
-                                                if let Ok(hv) = h.trim().parse::<f64>() {
-                                                    if hv > 0.0 {
-                                                        let id2 = id.clone();
-                                                        let perr = self.poll_err.clone();
-                                                        api::runtime().spawn(async move {
-                                                            // APP-A11: 失败提示（原 let _ = 静默）
-                                                            if let Err(e) =
-                                                                api::set_internal_interval_blocking(
-                                                                    &id2, hv,
-                                                                )
-                                                                .await
-                                                            {
-                                                                *lock_recover(&perr) = Some(
-                                                                    t!(
-                                                                        "it.set_custom_failed",
-                                                                        id = id2,
-                                                                        err = e
-                                                                    )
-                                                                    .to_string(),
-                                                                );
-                                                            }
-                                                        });
-                                                    }
-                                                }
-                                                self.it_custom_for = None;
-                                                self.it_custom_hours.clear();
-                                            }
-                                        } else if ui
-                                            .selectable_label(
-                                                false,
-                                                t!(
-                                                    "it.interval_custom",
-                                                    icon = icon_text("pencil-simple")
-                                                ),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.it_custom_for = Some(id.clone());
-                                            self.it_custom_hours = format!("{}", cur_h as i64);
-                                        }
-                                    });
-                                let selected = sel.as_deref() == Some(id.as_str());
-                                if ui
-                                    .selectable_label(selected, format!("{} | {}", id, desc_short))
-                                    .clicked()
-                                {
-                                    clicked = Some(id.clone());
-                                }
-                            });
-                            ui.add_space(2.0);
+                                .unwrap_or("?");
+                            // api.rs 合成的行形如「pooled：3 件」
+                            let (k, v) = desc.split_once('：').unwrap_or((desc, ""));
+                            ui.label(k);
+                            ui.label(v);
+                            ui.end_row();
                         }
                     });
-                // 拖拽条（8px 分隔线——鼠标移到显示 ⇔ 光标——可拖）
-                let (drect, dresp) =
-                    ui.allocate_exact_size(egui::vec2(8.0, avail_h), egui::Sense::drag());
-                ui.painter()
-                    .rect_filled(drect, 0.0, ui.visuals().faint_bg_color);
-                ui.painter().vline(
-                    drect.center().x,
-                    drect.y_range(),
-                    egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
-                );
-                let _ = dresp
-                    .clone()
-                    .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-                if dresp.dragged() {
-                    let dx = ui.input(|i| i.pointer.delta().x);
-                    self.split_it = (self.split_it + dx / total_w).clamp(0.2, 0.6);
-                }
-                // APP-A12: 松手才落盘
-                if dresp.drag_stopped() {
-                    dragging = true;
-                }
-                // 右列: 选中任务详情 + skill
-                let right_w = (ui.available_width() - 8.0).max(280.0);
-                let (rrect, _) =
-                    ui.allocate_exact_size(egui::vec2(right_w, avail_h), egui::Sense::hover());
-                let mut r_ui = ui.new_child(egui::UiBuilder::new().max_rect(rrect));
-                let detail_item = items
-                    .iter()
-                    .find(|it| it.get("id").and_then(|v| v.as_str()) == sel.as_deref());
-                match detail_item {
-                    Some(it) => {
-                        let desc = it
-                            .get("description")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("?")
-                            .to_string();
-                        let template = it
-                            .get("template")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("?")
-                            .to_string();
-                        let cooldown = it
-                            .get("cooldown")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("?")
-                            .to_string();
-                        let skill = it
-                            .get("skill")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string();
-                        r_ui.heading(format!("🔧 {}", sel.as_deref().unwrap_or("?")));
-                        r_ui.add_space(4.0);
-                        r_ui.label(t!("it.notes", desc = desc));
-                        r_ui.label(t!("it.cooldown", c = cooldown));
-                        r_ui.add_space(4.0);
-                        r_ui.separator();
-                        r_ui.strong(t!("it.template"));
-                        r_ui.label(template);
-                        r_ui.add_space(8.0);
-                        r_ui.separator();
-                        r_ui.strong(t!("it.skill_content"));
-                        if skill.is_empty() {
-                            r_ui.weak(t!("it.skill_none"));
-                        } else {
-                            egui::ScrollArea::vertical()
-                                .id_salt("it_right_skill")
-                                .max_height(320.0)
-                                .show(&mut r_ui, |ui| {
-                                    ui.label(skill);
-                                });
-                        }
-                    }
-                    None => {
-                        r_ui.weak(t!("it.click_detail"));
-                    }
-                }
-            },
-        );
-        if dragging {
-            self.save_layout_ratio("split_it", self.split_it);
-        }
-        if let Some(c) = clicked {
-            self.it_selected = Some(c);
-        }
+            });
+        ui.add_space(8.0);
+        ui.weak("开启扫描：环境变量 ZERG_CODOPT=1（默认关；按空闲设备取模）。");
     }
 
     // ─── 布局持久化（Mr2109 2026-08-27——左右分割比例——拖动后下次启动默认）───

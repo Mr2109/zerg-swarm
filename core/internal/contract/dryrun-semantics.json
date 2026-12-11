@@ -2536,6 +2536,13 @@
    "语义": "dryrun.v1",
    "零副作用判据": "默认（不给 --yes）只把 merge/review 计划打到 stdout，池件 sha256 前后相同；`--dry-run` 同上；写法未变则一个字节不写",
    "备注": "IDEA-4（2026-12-10）新件：与 family_gap.go 同一套 dryrun.v1 语义，故登记为同一类而非新语义"
+},
+  {
+   "file": "core/cmd/zerg/repo_apply_candidate.go",
+   "类": "落码闭环的五步里前两步可干跑：`--dry-run` = sha 校验 + C11 覆盖闸 + 出计划，零副作用",
+   "语义": "dryrun.v1",
+   "零副作用判据": "`zerg repo apply-candidate <id> --dry-run` ⇒ 只读候选件与原件、算 sha256 与函数覆盖，把 sha_ok/coverage 打到 stdout（rc=0）；**不建 worktree、不写 patch、不跑测试、不提交、不改候选状态** ⇒ 跑前跑后 `git worktree list` 与候选件 sha256 逐字不变；缺 `--dry-run` 也缺 `--yes` ⇒ 退 2（零副作用）",
+   "备注": "2026-12-11 新件（设计稿 v0.6 §6.2）：与 `repo commit` / `fs write` 同一套 dryrun.v1，不是新语义；复核 `python3 scripts/gates/check-dryrun-semantics.py`"
   }
  ]
 }

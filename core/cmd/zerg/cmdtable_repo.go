@@ -160,5 +160,20 @@ func cmdtable_repo() []*command {
 			endpoint: "",
 			run:      cmdRepoLog,
 		},
+		// ---- 20261211（设计稿 v0.6 §6.2 · 落码闭环）：`repo apply-candidate` —— 候选落码（D3）
+		// 为什么在 repo 族：落码本质是 git 操作 + 门禁，不是"给模型下指令"；
+		// 任务链的步只有 do/check/done（都是提示词），拿它应用现成 patch 会被模型改写。
+		{
+			path:    []string{"repo", "apply-candidate"},
+			kind:    "RepoApplyCandidate",
+			summary: "**候选落码闭环**（设计稿 v0.6 §6.2 · D3）：对一枚 codeopt 候选走五步 —— ① 校验回滚点 sha256（不符 ⇒ patch_stale）② **C11 覆盖率闸**（函数级覆盖 ≤0 ⇒ 只报告不执行）③ 开临时 worktree **原样** `git apply`（不调模型）④ 跑 `go test`（红 ⇒ test_red）⑤ 全绿出提交（**不推远端**）/ 任一红回滚并记 rejected。`--dry-run` 只出计划零副作用；真跑要 `--yes`。错误码：patch_stale / coverage_zero / apply_failed / test_red / gate_red / commit_failed",
+			usage:   "zerg repo apply-candidate <候选 id> [--dry-run | --yes] [--root <仓根>] [--json <字段>]",
+			arity:   "none",
+			args:    []string{"<候选 id>（形如 CO-20261211-a3f2c1，取自 <状态目录>/codeopt/candidates/<id>.json）"},
+			fields:  []string{"id", "file", "sha_ok", "coverage", "apply_rc", "test_rc", "commit_hash"},
+			danger:  &dangerSpec{dangerD3, "候选 id", "会开临时 worktree、跑测试、在临时分支上提交（不推远端）；回滚点 sha 不符则一步不做", "设计稿 v0.6 §6.2（落码闭环 · C11 覆盖闸）", true, dangerScopeRepo},
+			run:     cmdRepoApplyCandidate,
+			opened:  true, // 真跑已能执行（cmdRepoApplyCandidate 实装）⇒ 必须与实现对齐
+		},
 	}
 }

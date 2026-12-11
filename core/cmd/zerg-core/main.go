@@ -205,6 +205,11 @@ func main() {
 
 	// GET /api/fleet/models - 模型列表
 	r.Get("/api/fleet/models", handlers.ModelsHandler)
+	// GET /api/codeopt/status - 代码优化扫描器状态（只读；UI 判「未启用」用）
+	r.Get("/api/codeopt/status", handlers.CodeoptStatusHandler)
+
+	// 代码优化扫描器（设计-内部任务-代码优化 §6.2）：ZERG_CODOPT=1 才启动，缺省关。
+	startCodeoptScanner(chatInfer, cfg.Auth.Token)
 	// v2.5.6 模型详情+启停（Mr2109 2026-08-27——UI 模型库右栏: 适配器选项 + 手动启动开关）
 	r.Get("/api/models/{name}", handlers.ModelDetailHandler)
 	r.Post("/api/models/{name}/start", handlers.ModelStartHandler)

@@ -697,133 +697,68 @@ pub async fn task_pause_blocking(id: &str, pause: bool) -> Result<(), String> {
     }
 }
 
-// fetch_internal_tasks_blocking 拉内部任务清单（Mr2109 2026-08-22）
-pub async fn fetch_internal_tasks_blocking() -> Result<Vec<serde_json::Value>, String> {
+/// codeopt_get（D7 2026-12-11）：统一容错 GET——404/失败 ⇒ None，不崩不造假
+pub async fn codeopt_get(path: &str) -> Option<serde_json::Value> {
     let client = http_client_json();
-    let url = format!("{}/api/internal-tasks", api_base());
-    let resp = client
+    let url = format!("{}{}", api_base(), path);
+    let resp = match client
         .get(&url)
         .header("X-Auth-Token", api_token())
         .send()
         .await
-        .map_err(|e| e.to_string())?;
-    // A05（2026-09-10 审计）：先判 HTTP 状态（json_body），字段缺失返回 Err——不再把 500 错误体当成"空列表"
-    let v = json_body(resp).await?;
-    v.get("items")
-        .cloned()
-        .and_then(|a| a.as_array().cloned())
-        .ok_or_else(|| t!("err.missing_items").to_string())
-}
-
-// run_internal_task_blocking 手动执行内部任务（Mr2109 2026-08-22）
-pub async fn run_internal_task_blocking(id: &str) -> Result<(), String> {
-    let client = http_client_json();
-    let url = format!("{}/api/internal-tasks/{}/run", api_base(), id);
-    let resp = client
-        .post(&url)
-        .header("X-Auth-Token", api_token())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if resp.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("HTTP {}", resp.status()))
+    {
+        Ok(r) => r,
+        Err(_) => return None,
+    };
+    if !resp.status().is_success() {
+        return None;
+    }
+    match resp.json::<serde_json::Value>().await {
+        Ok(v) => Some(v),
+        Err(_) => None,
     }
 }
 
-// stop_internal_tasks_blocking 停止内部任务（Mr2109 2026-08-27——UI 按钮）
-/// 停止内部任务（Mr2109 2026-08-27——UI 按钮）
-/// 2026-09-10 治本（APP-A07）：返回响应体（内含 state）——契约"变更即回状态"，UI 无需二次往返
-pub async fn stop_internal_tasks_blocking() -> Result<serde_json::Value, String> {
-    let client = http_client_json();
-    let url = format!("{}/api/internal-tasks/stop", api_base());
-    let resp = client
-        .post(&url)
-        .header("X-Auth-Token", api_token())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    json_body(resp).await
+// fetch_internal_tasks_blocking（2026-12-11 W3 第一步）
+// 内部任务清单面已取消：改从 codeopt 扫描器状态**合成只读行**（按状态计数）。
+// 引擎未启用时给一行提示，不返回空表（空表会让 UI 永远停在"加载中"）。
+pub async fn fetch_internal_tasks_blocking() -> Option<Vec<serde_json::Value>> {
+    let v = codeopt_get("/api/codeopt/status").await?;
+    let enabled = v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(false);
+    let mut out: Vec<serde_json::Value> = Vec::new();
+    if let Some(units) = v.get("units").and_then(|u| u.as_object()) {
+        let mut keys: Vec<&String> = units.keys().collect();
+        keys.sort();
+        for k in keys {
+            let n = units.get(k).and_then(|x| x.as_i64()).unwrap_or(0);
+            out.push(serde_json::json!({
+                "id": format!("unit-{}", k),
+                "description": format!("{}：{} 件", k, n),
+                "auto_run": enabled,
+            }));
+        }
+    }
+    if out.is_empty() {
+        out.push(serde_json::json!({
+            "id": "codeopt-off",
+            "description": if enabled { "代码优化：暂无扫描数据" } else { "代码优化：未启用（ZERG_CODOPT=1 开启）" },
+            "auto_run": false,
+        }));
+    }
+    Some(out)
 }
 
-// start_internal_tasks_blocking 启动内部任务（Mr2109 2026-08-27——UI 按钮）
-/// 启动内部任务（Mr2109 2026-08-27——UI 按钮）
-/// 2026-09-10 治本（APP-A07）：门控未放行时后端返回 403 + 原因——这里如实报错（不再假成功）
-pub async fn start_internal_tasks_blocking() -> Result<serde_json::Value, String> {
-    let client = http_client_json();
-    let url = format!("{}/api/internal-tasks/start", api_base());
-    let resp = client
-        .post(&url)
-        .header("X-Auth-Token", api_token())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    json_body(resp).await
-}
+// ── 内部任务写面收口（2026-12-11 · W3 第一步）──────────────────────────
+// 设计稿：内部任务引擎由 codeopt 扫描器接管。UI **不再打 /api/internal-tasks**。
+// 本步只断接口、不改视图；「重做只读面板」单列缺口 GAP-20261211-11。
+const IT_DISABLED: &str = "内部任务已停用：改由代码优化扫描器接管（ZERG_CODOPT=1 开启）";
 
-/// 内部任务引擎状态（2026-09-10 治本——UI 每 10s 轮询；服务端为唯一真相源）
+/// 内部任务引擎状态——改读 codeopt 扫描器状态（未启用 ⇒ Err，UI 照失败提示处理）
 pub async fn fetch_internal_state_blocking() -> Result<serde_json::Value, String> {
-    let client = http_client_json();
-    let url = format!("{}/api/internal-tasks/state", api_base());
-    let resp = client
-        .get(&url)
-        .header("X-Auth-Token", api_token())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    json_body(resp).await
-}
-
-// set_internal_interval_blocking 设置内部任务周期（Mr2109 2026-08-27——循环周期 1h-24h/指定）
-pub async fn set_internal_interval_blocking(id: &str, hours: f64) -> Result<(), String> {
-    let client = http_client_json();
-    let url = format!("{}/api/internal-tasks/{}/interval", api_base(), id);
-    let resp = client
-        .post(&url)
-        .header("X-Auth-Token", api_token())
-        .json(&serde_json::json!({"hours": hours}))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if resp.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("HTTP {}", resp.status()))
+    match codeopt_get("/api/codeopt/status").await {
+        Some(v) => Ok(v),
+        None => Err(IT_DISABLED.to_string()),
     }
-}
-
-// set_internal_mode_blocking 设置内部任务运行模式（Mr2109 2026-08-28——自动/手动开关）
-// auto_run=true=自动运行（编排触发）——false=手动运行（只手动触发）
-pub async fn set_internal_mode_blocking(id: &str, auto_run: bool) -> Result<(), String> {
-    let client = http_client_json();
-    let url = format!("{}/api/internal-tasks/{}/mode", api_base(), id);
-    let resp = client
-        .post(&url)
-        .header("X-Auth-Token", api_token())
-        .json(&serde_json::json!({"auto_run": auto_run}))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if resp.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("HTTP {}", resp.status()))
-    }
-}
-
-// fetch_internal_intervals_blocking 查询周期配置（Mr2109 2026-08-27）
-pub async fn fetch_internal_intervals_blocking() -> Result<serde_json::Value, String> {
-    let client = http_client_json();
-    let url = format!("{}/api/internal-tasks/intervals", api_base());
-    let resp = client
-        .get(&url)
-        .header("X-Auth-Token", api_token())
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    // A05（2026-09-10 审计）：先判 HTTP 状态——5xx 错误体不再被当成"成功但空数据"
-    json_body(resp).await
 }
 
 // task_terminate_blocking 终止执行中任务（右键——running→failed）
