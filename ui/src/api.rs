@@ -738,6 +738,27 @@ pub async fn fetch_internal_tasks_blocking() -> Option<Vec<serde_json::Value>> {
             }));
         }
     }
+    // ★ 面板还要两格：池容量 + 上次扫描时刻（缺口 GAP-20261211-11 · 2026-12-11 补）。
+    //   取不到就写 `—`，✗ 不许填 0（填 0 会被读成"池空"，与"没读到"是两件事）。
+    let pool_s = match v.get("pool_size").and_then(|x| x.as_i64()) {
+        Some(n) => n.to_string(),
+        None => "—".to_string(),
+    };
+    let ts_s = v
+        .get("last_scan_ts")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("—");
+    out.push(serde_json::json!({
+        "id": "codeopt-pool-size",
+        "description": format!("pool_size：{}", pool_s),
+        "auto_run": false,
+    }));
+    out.push(serde_json::json!({
+        "id": "codeopt-last-scan",
+        "description": format!("last_scan_ts：{}", ts_s),
+        "auto_run": false,
+    }));
     if out.is_empty() {
         out.push(serde_json::json!({
             "id": "codeopt-off",
