@@ -2,6 +2,27 @@ package compress
 
 import "errors"
 
+// PlanOpt —— planByTokens 的可选参数（变参扩展，不改既有签名形态）。
+type PlanOpt func(*planOpts)
+
+type planOpts struct {
+	// sticky —— 上一次已进 tail 的段 id 集合；非 nil 时这些段**视为必留**
+	// （与 Pinned 同级，但不写回 Segment.Pinned —— 那是适配器的地盘）。
+	// 段键 = Segment.ToolCallID（Segment 无 ID 字段；ToolCallID 是段内唯一标识）。
+	sticky map[string]bool
+}
+
+// WithSticky 注入粘性段 id 集合（上层按会话传；键 = Segment.ToolCallID）。
+func WithSticky(ids map[string]bool) PlanOpt { return func(o *planOpts) { o.sticky = ids } }
+
+// isSticky 判断段是否粘性必留（nil 安全）。
+func isSticky(sticky map[string]bool, id string) bool {
+	if sticky == nil {
+		return false
+	}
+	return sticky[id]
+}
+
 // planByTokens 按 token 规划压缩：head 分批交给摘要器，tail 原样保留。
 //
 // 参数：
@@ -9,6 +30,7 @@ import "errors"
 //   - budget 有效窗口 token（调用方已按有效窗口算好）；<=0 ⇒ 返回 err。
 //   - tailPct 尾部占比（调用方传 0.025）。
 //   - batchTok head 每批 token 上限（调用方传 8000）。
+//   - opts   可选参数（变参扩展，不破坏既有调用；粘性由上层按会话传 WithSticky）。
 //
 // 返回值：
 //   - batches 分批的 head 片段（交给摘要器）。
@@ -22,9 +44,15 @@ import "errors"
 //  4. head 按 batchTok 分批：累加 Tokens 超过 batchTok 就另起一批；同一 tool_call_id 的段绝不跨批。
 //  5. 单段 Tokens > batchTok 时用 splitSegmentByTokens 切；切出的分段 Tokens 置 0（防翻倍）。
 //  6. 保持 segs 原顺序；不得丢段、不得重排。
-func planByTokens(segs []Segment, budget int, tailPct float64, batchTok int) (batches [][]Segment, tail []Segment, err error) {
+func planByTokens(segs []Segment, budget int, tailPct float64, batchTok int, opts ...PlanOpt) (batches [][]Segment, tail []Segment, err error) {
 	if budget <= 0 {
 		return nil, nil, errors.New("plan: budget<=0")
+	}
+
+	// 解析可选参数（不传 opts ⇒ o.sticky==nil ⇒ 行为与改动前完全一致）。
+	var o planOpts
+	for _, opt := range opts {
+		opt(&o)
 	}
 
 	// ① 算 tailBudget：先 clamp 到 [10k, 25k]，再受 budget/2 上限约束。
@@ -48,7 +76,7 @@ func planByTokens(segs []Segment, budget int, tailPct float64, batchTok int) (ba
 	tailStart := len(segs)
 	for i := len(segs) - 1; i >= 0; i-- {
 		s := segs[i]
-		if s.Pinned {
+		if s.Pinned || isSticky(o.sticky, s.ToolCallID) {
 			acc += EstimateTokens(s.Text)
 			tailStart = i
 			continue
@@ -64,7 +92,7 @@ func planByTokens(segs []Segment, budget int, tailPct float64, batchTok int) (ba
 	//      把 tailStart 拉到最低必留段索引（保持尾部连续）。
 	if tailStart > 0 {
 		for i := tailStart - 1; i >= 0; i-- {
-			if segs[i].Pinned {
+			if segs[i].Pinned || isSticky(o.sticky, segs[i].ToolCallID) {
 				tailStart = i
 			}
 		}

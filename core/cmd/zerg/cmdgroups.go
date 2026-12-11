@@ -56,8 +56,8 @@ const (
 // 冻结计数 —— 改表必须同时改这三格（`cmdgroups_test.go` 逐格钉死；少一格 = 表与命令树脱钩）。
 const (
 	cmdGroupsFrozenFamilies = 74  // 2026-12-07 failures 族入树（失败事实读取面）
-	cmdGroupsFrozenGroups   = 186 // 2026-12-07 failures.obs 入组表
-	cmdGroupsFrozenCommands = 426 // 2026-12-07：+1（failures ls = 失败账本读取面） 2026-12-07：+4（route lock/unlock/locks · task set-model = 设备模型锁定面）；2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenGroups   = 187 // 2026-12-10 IDEA-4：+1（gap.ideaDedup 组）
+	cmdGroupsFrozenCommands = 428 // 2026-12-10 IDEA-4：+2（chat recall · gap idea dedup）；2026-12-07：+1（failures ls = 失败账本读取面） 2026-12-07：+4（route lock/unlock/locks · task set-model = 设备模型锁定面）；2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -103,7 +103,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "calib.run", Family: "calib", Title: "执行与启动", Tier: "D2", Member: []string{"calib run"}},
 	{ID: "chat.root", Family: "chat", Title: "开会话（根动作）", Tier: "ro", Member: []string{"chat"}},
 	{ID: "chat.mut", Family: "chat", Title: "会话生命周期与编辑", Tier: "D2", Member: []string{"chat new", "chat abort", "chat steer", "chat rm", "chat regenerate", "chat rename", "chat pin", "chat compact", "chat edit"}},
-	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show", "chat export", "chat turns", "chat events", "chat handoffs", "chat resumes"}},
+	{ID: "chat.obs", Family: "chat", Title: "查看与列举", Tier: "ro", Member: []string{"chat ls", "chat show", "chat export", "chat turns", "chat events", "chat handoffs", "chat resumes", "chat recall"}},
 	{ID: "chat.run", Family: "chat", Title: "执行与启动", Tier: "ro", Member: []string{"chat send", "chat ask"}},
 	{ID: "chat.ver", Family: "chat", Title: "校验与体检", Tier: "ro", Member: []string{"chat verify"}},
 	{ID: "chat.alias", Family: "chat", Title: "会话别名", Tier: "ro", Member: []string{"chat alias set", "chat alias ls", "chat alias rm"}},
@@ -165,6 +165,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "gap.bulk", Family: "gap", Title: "批量改状态", Tier: "D2", Member: []string{"gap bulk set-state"}},
 	{ID: "gap.assign", Family: "gap", Title: "派单与归属", Tier: "ro", Member: []string{"gap assign ls"}},
 	{ID: "gap.idea", Family: "gap", Title: "想法池", Tier: "D2", Member: []string{"gap idea ls", "gap idea add", "gap idea show", "gap idea promote", "gap idea discard", "gap idea stats", "gap idea sweep", "gap idea dispatch", "gap idea sync", "gap idea apply", "gap idea triage"}},
+	{ID: "gap.ideaDedup", Family: "gap", Title: "想法池去重", Tier: "D3", Member: []string{"gap idea dedup"}},
 	{ID: "gate.obs", Family: "gate", Title: "查看与列举", Tier: "D2", Member: []string{"gate ls", "gate show", "gate results", "gate red", "gate stats", "gate ps", "gate matrix", "gate caps"}},
 	{ID: "gate.run", Family: "gate", Title: "执行与启动", Tier: "ro", Member: []string{"gate run", "gate bench"}},
 	{ID: "gate.other", Family: "gate", Title: "查找 · 摘要 · 回收", Tier: "D3", Member: []string{"gate find", "gate self-test-summary", "gate reap"}},

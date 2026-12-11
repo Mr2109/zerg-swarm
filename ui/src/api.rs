@@ -1217,10 +1217,25 @@ pub fn create_chat_session_async(model: String, kind: String) -> SharedResult<Va
             .send()
             .await;
         match resp {
-            Ok(r) => match json_body(r).await {
-                Ok(v) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(v)),
-                Err(e) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(e)),
-            },
+            Ok(r) => {
+                // ★ 2026-12-09（Mr2109 报「点 pc02 的 qwen4-35b 无反应」· GAP-20260802）：
+                //   原来直接 json_body(r).await —— 非 2xx 时后端返回的是**错误 JSON**，
+                //   一样能解析成功 ⇒ 走 Ok 分支 ⇒ 界面以为切好了，人看到的却是「毫无变化」。
+                //   这里先看状态码：非 2xx 一律 Err（带状态与 body 摘要），UI 那边已有
+                //   「失败 ⇒ 回滚胶囊 + 报错」，接上即可。
+                let status = r.status();
+                if !status.is_success() {
+                    let body = r.text().await.unwrap_or_default();
+                    let brief: String = body.chars().take(200).collect();
+                    *out2.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Err(format!("HTTP {} · {}", status.as_u16(), brief)));
+                    return;
+                }
+                match json_body(r).await {
+                    Ok(v) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Ok(v)),
+                    Err(e) => *out2.lock().unwrap_or_else(|e| e.into_inner()) = Some(Err(e)),
+                }
+            }
             Err(e) => {
                 *out2.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some(Err(t!("err.request", err = e).to_string()))

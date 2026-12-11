@@ -8,6 +8,12 @@ func TestIsWriteSubcommandCall(t *testing.T) {
 		args map[string]any
 		want bool
 	}{
+		// ★ 2026-12-10：处置意见 = 状态写（实测 4 条 cid 真变 expired，却曾判 tool写=0）
+		{"zerg", map[string]any{"command": "zerg gap idea discard CAND-20261207-116 --yes"}, true},
+		{"zerg", map[string]any{"argv": []any{"gap", "idea", "promote", "CAND-x", "--symptom", "s"}}, true},
+		{"zerg", map[string]any{"command": "zerg gap add --symptom x --handmade y"}, true},
+		{"zerg", map[string]any{"command": "zerg task submit --desc x --slice-id OPT-1"}, true},
+		{"zerg", map[string]any{"command": "zerg gap idea ls --limit 5"}, false},
 		{"zerg", map[string]any{"command": "zerg fs write a.go --content x --yes"}, true},
 		{"zerg", map[string]any{"argv": []any{"zerg", "fs", "write", "a.go", "--yes"}}, true},
 		{"zerg", map[string]any{"command": "zerg dev edit --file a.go --from b.go"}, true},

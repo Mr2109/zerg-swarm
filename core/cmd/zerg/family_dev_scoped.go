@@ -108,6 +108,7 @@ func cmdDevTestScoped(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	cmd := exec.Command("go", args...)
 	cmd.Dir = abs
+	cmd.Env = append(os.Environ(), "GOTELEMETRY=off")
 	cmd.Stdout, cmd.Stderr = f, f
 	start := time.Now()
 	runErr := cmd.Run()
@@ -141,6 +142,7 @@ func cmdDevTestScoped(inv *invocation, stdout, stderr io.Writer) int {
 		if ferr == nil {
 			fcmd := exec.Command("go", fullArgs...)
 			fcmd.Dir = abs
+			fcmd.Env = append(os.Environ(), "GOTELEMETRY=off")
 			fcmd.Stdout, fcmd.Stderr = ff, ff
 			fstart := time.Now()
 			ferr2 := fcmd.Run()

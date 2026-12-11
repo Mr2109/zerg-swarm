@@ -119,11 +119,38 @@ func stepIsDocStepFor(st TaskStep) bool {
 // 取不到 git 状态时返回 true（宁可放行也不误杀——真正的拦截交给判据）。
 // 返回值第二个是**降级原因**（G17）：取不到 git 状态时仍放行（宁可放行不误杀），
 // 但必须把原因交出去让调用方记账 —— ✗ 不许静默 return true（那样仓不可读时所有步都"有产物"）。
-func stepCodeArtifactOK(st TaskStep, before map[string]string) (bool, string) {
+// dirIsDir —— 路径存在且是目录（任务树复用前的 fail-closed 检查）。
+func dirIsDir(p string) bool {
+	if strings.TrimSpace(p) == "" {
+		return false
+	}
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
+// stepRepoRootForSession —— 产物判定的仓根：**优先会话工作树**（写盘落在树里），否则回落主仓。
+//
+// ★ GAP-20261209-06（2026-12-09 实测）：对话路写盘会懒建工作树（`chat_workdir.go` ensureChatWorktree），
+// 改动全在 `~/zerg-wt/chat-…/` 里；而产物判定只看 `stepRepoRoot()`（主仓）⇒ 一律判「改码步无改动」，
+// 任务 3 次后 paused。实测证据：审计记 fs_file_written(ebd923…)，主仓 git status 为空，工作树内 sha 命中。
+func stepRepoRootForSession(sid string) string {
+	// 单测（stepRequireWorktree=false）不认会话树：测试用 repoRootForStep 注入临时仓，
+	// 若这里还去查进程级 chatWorkdirs，会读到别的用例留下的陈旧映射 ⇒ 判据飘。
+	if !stepRequireWorktree {
+		return stepRepoRoot()
+	}
+	if wt := GetChatSessionWorkdir(sid); wt != "" {
+		return wt
+	}
+	return stepRepoRoot()
+}
+
+// stepCodeArtifactOKAt —— 指定仓根的产物判定（`stepCodeArtifactOK` 的内部实现）。
+func stepCodeArtifactOKAt(st TaskStep, before map[string]string, root string) (bool, string) {
 	if stepIsDocStepFor(st) {
 		return true, ""
 	}
-	after, err := repoDirtySet(stepRepoRoot())
+	after, err := repoDirtySet(root)
 	if err != nil {
 		return true, "取不到 git 状态 ⇒ 产物判定降级放行：" + err.Error()
 	}
@@ -136,4 +163,8 @@ func stepCodeArtifactOK(st TaskStep, before map[string]string) (bool, string) {
 		}
 	}
 	return false, ""
+}
+
+func stepCodeArtifactOK(st TaskStep, before map[string]string) (bool, string) {
+	return stepCodeArtifactOKAt(st, before, stepRepoRoot())
 }

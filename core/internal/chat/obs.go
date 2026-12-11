@@ -720,7 +720,7 @@ func (t *ObsTimer) Finish(endReason string) {
 	if t.errText != "" {
 		rec.Turn.ErrText = trunca(t.errText, 300) // 截断：不撑爆观测
 	}
-	rec.Turn.Verdict = string(StallVerdictOf(rec.Turn.FirstByteMS, rec.Turn.StallMS, gate, stalledAfterMS))
+	rec.Turn.Verdict = string(StallVerdictOf(rec.Turn.Chunks, rec.Turn.FirstByteMS, rec.Turn.StallMS, gate, stalledAfterMS))
 	if t.queued > 0 {
 		rec.Turn.QueuedMS = t.queued.Milliseconds() // 乙：排队只观测，不进任何闸
 	}

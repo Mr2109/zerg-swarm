@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // 本文件是 **Budget 扫描**：同一批样本、同一引擎，只动 Budget 一维（任务单 §4.1 的
@@ -115,6 +117,11 @@ type TierRow struct {
 	M6GuardFails int     `json:"m6_rbr_guard_fails"`
 	M6Fallbacks  int     `json:"m6_rbr_fallbacks"`
 	M6Rollback   float64 `json:"m6_rbr"`
+	// M6UndoRate / M6UndoDenom —— RBR_undo 实算（S22）：分子 = 同 session 内同一 query
+	// 第 2 次及以后各算一次「补取」；分母 = 出现过至少一次 recall 的 session 数。
+	// 分母 0（本批无召回事件）⇒ 不进 N/A 判定、也不记 0，由 NA 列表兜底。
+	M6UndoRate  float64 `json:"m6_rbr_undo_rate"`
+	M6UndoDenom int     `json:"m6_rbr_undo_denom"`
 
 	M7OK    int     `json:"m7_rvs_ok"`
 	M7Total int     `json:"m7_rvs_total"`
@@ -238,11 +245,22 @@ func RunScan(ctx context.Context, samples []Sample, cfg ScanConfig) (*ScanReport
 			Reason:      "尺子样本里没有 agent 工具调用序列（RPT 的分母是 tool_calls），只在真机 chat_obs / 任务回放上量（任务单 §4 M8）",
 			Denominator: len(samples), Observed: 0,
 		},
-		{
+	}
+	// M6 RBR_undo 条件化（S22）：事件源 = <state>/chat_recall_events.jsonl。
+	// 分母 > 0 ⇒ 实算值写进各档 M6UndoRate（M6 不进 N/A）；
+	// 分母 = 0 / 文件不存在 / 解析失败 ⇒ 仍进 N/A，理由「本批无召回事件」，不除零不编 0。
+	undoNum, undoDenom := computeRBRUndo()
+	if undoDenom > 0 {
+		for i := range rep.Tiers {
+			rep.Tiers[i].M6UndoRate = rate(undoNum, undoDenom)
+			rep.Tiers[i].M6UndoDenom = undoDenom
+		}
+	} else {
+		rep.NA = append(rep.NA, MetricNA{
 			Metric: "M6 RBR_undo", Status: "N/A",
-			Reason:      "free 引擎没有人工/任务显式回滚通道，本批不存在 undo 事件；RBR 只报 guard 与 fallback 两层",
+			Reason:      "本批无召回事件（chat_recall_events.jsonl 不存在或无有效行）；不除零、不编 0",
 			Denominator: len(samples), Observed: 0,
-		},
+		})
 	}
 
 	for _, budget := range budgets {
@@ -435,6 +453,44 @@ func buildTier(budget int, r *Report) TierRow {
 	return t
 }
 
+// computeRBRUndo —— RBR_undo 实算（S22）：读 <state>/chat_recall_events.jsonl。
+// 分子 = 同 session 内同一 query 出现 ≥2 次时，第 2 次及以后各算一次「补取」；
+// 分母 = 出现过至少一次 recall 的 session 数。文件不存在 / 解析失败 / 无有效行 ⇒ (0, 0)。
+func computeRBRUndo() (num, denom int) {
+	data, err := os.ReadFile(filepath.Join(statepath.Dir(), "chat_recall_events.jsonl"))
+	if err != nil {
+		return 0, 0
+	}
+	seen := map[string]int{}               // session_id → 该 session 已见事件数
+	queries := map[string]map[string]int{} // session_id → query → 出现次数
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var ev struct {
+			SessionID string `json:"session_id"`
+			Query     string `json:"query"`
+			Kind      string `json:"kind"`
+		}
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			continue // 单行坏不影响其余行
+		}
+		if ev.Kind != "recall" {
+			continue
+		}
+		seen[ev.SessionID]++
+		if queries[ev.SessionID] == nil {
+			queries[ev.SessionID] = map[string]int{}
+		}
+		queries[ev.SessionID][ev.Query]++
+		if queries[ev.SessionID][ev.Query] >= 2 {
+			num++
+		}
+	}
+	return num, len(seen)
+}
+
 // sumAfter —— 压缩后合计的**逐段口径**（与 rows[].after 同源，见 RunRow.After 注释）。
 // 汇总处一律用它，不要用 r.M2.Total（那是拼窗口径 Σtpt）。
 func sumAfter(rows []RunRow) int {
@@ -482,7 +538,7 @@ func renderScanMarkdown(rep *ScanReport) string {
 	fmt.Fprintf(&b, "# 压缩尺子 · Budget 扫描 · %s 引擎 · %d 条 × %d 档\n\n", rep.Engine, rep.N, len(rep.Tiers))
 	fmt.Fprintf(&b, "- run_id：`%s`　生成时间：%s\n", rep.RunID, rep.GeneratedAt)
 	fmt.Fprintf(&b, "- 样本：%d 条（对照 %d 条）· needle：%d 条（W %d / R %d）· samples_sha256：`%s`\n",
-		rep.N, rep.Controls, rep.NeedleTotal, rep.NeedleWindow, rep.NeedleRecoverable, rep.SamplesSHA256[:16])
+		rep.N, rep.Controls, rep.NeedleTotal, rep.NeedleWindow, rep.NeedleRecoverable, sha16(rep.SamplesSHA256))
 	fmt.Fprintf(&b, "- 只动 Budget 一维：Engine=free · PerOutputPct=0.25 · HeadroomPct=0.70 · KeepRecent=2\n\n")
 
 	b.WriteString("## 样本分布（五类 × 中英 × 对照 × 长度 × needle 配额）\n\n")
@@ -525,6 +581,13 @@ func renderScanMarkdown(rep *ScanReport) string {
 	fmt.Fprintf(&b, "| M6 RBR | guard 失败 / fallback / 回滚率 | %s |\n",
 		cell(func(t TierRow) string {
 			return fmt.Sprintf("%d / %d / %.4f", t.M6GuardFails, t.M6Fallbacks, t.M6Rollback)
+		}))
+	fmt.Fprintf(&b, "| M6 RBR_undo | 补取率（同 session 同 query 第 2 次及以后 / 有召回的 session 数） | %s |\n",
+		cell(func(t TierRow) string {
+			if t.M6UndoDenom == 0 {
+				return "**N/A**"
+			}
+			return fmt.Sprintf("%.4f (%d/%d)", t.M6UndoRate, int(t.M6UndoRate*float64(t.M6UndoDenom)+0.5), t.M6UndoDenom)
 		}))
 	fmt.Fprintf(&b, "| M7 RVS | 卸载原件逐字节取回率（硬闸 1.000） | %s |\n",
 		cell(func(t TierRow) string { return fmt.Sprintf("%.4f (%d/%d)", t.M7Rate, t.M7OK, t.M7Total) }))
@@ -810,4 +873,16 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// sha16 —— 指纹前 16 字符；短于 16（空/半截）时原样返回，**不许切片 panic**。
+// ★ 2026-12-10 父代修：原来直接 `SamplesSHA256[:16]`，空指纹会让整份报告 panic
+//
+//	（S32 判据用最小 ScanReport 渲染时实测触发：slice bounds out of range [:16] with length 0）。
+//	报告是给人看的产物，缺字段时应当降级显示，不该炸。
+func sha16(s string) string {
+	if len(s) <= 16 {
+		return s
+	}
+	return s[:16]
 }

@@ -179,12 +179,26 @@ func itoa64(v int64) string {
 	if v == 0 {
 		return "0"
 	}
-	var buf [20]byte
+	// ★ 2026-12-09（判据件抓到的边界）：原实现只有 `for v > 0` ⇒ **负数返回空串**，
+	//   把「不可能发生」当成保证；真出现时是**静默空值**（落盘/TSV 里一列凭空消失）。
+	//   改为按无符号幅值 + 前置负号，i64 最小值的绝对值也用 `-(v+1)+1` 避开溢出。
+	neg := v < 0
+	var u uint64
+	if neg {
+		u = uint64(-(v + 1)) + 1
+	} else {
+		u = uint64(v)
+	}
+	var buf [21]byte
 	i := len(buf)
-	for v > 0 {
+	for u > 0 {
 		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
+		buf[i] = byte('0' + u%10)
+		u /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
 	}
 	return string(buf[i:])
 }

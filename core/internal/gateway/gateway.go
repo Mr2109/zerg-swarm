@@ -373,6 +373,9 @@ func NewGateway(authToken string, cfg *config.FleetConfig, st *store.Store, adap
 		prefixCache: newPrefixCachePersistent(defaultPrefixWindowN, defaultPrefixWindowDur),
 		rateWin:     &RateWindow{},
 	}
+	// ★ 2026-12-09（GAP-20261209-16）：累计 token 落盘 + 启动读回基线。
+	//   此前只在进程内存里 ⇒ 每次重编/重启面板「总 token」归零，历史不可追。
+	g.rateWin.SetTotalsPath(statepath.File("token_totals.json"))
 	// v2.5.6 适配器覆盖配置恢复（启动重放——2026-08-27 Mr2109）
 	g.loadAdapterOverrides()
 	return g
@@ -2575,6 +2578,12 @@ func extractUsageTokensFromBytes(body []byte) int {
 	//   没有这一格就**不记**（宁缺勿错：拿混合数冒充 decode 才是面板骗人的根）。
 	if usage, ok := obj["usage"].(map[string]interface{}); ok {
 		if comp, ok := usage["completion_tokens"].(float64); ok && comp > 0 {
+			// S28: reasoning_tokens counted into output side (fallback 0, no semantic change)
+			if details, ok := usage["completion_tokens_details"].(map[string]interface{}); ok {
+				if reasoning, ok := details["reasoning_tokens"].(float64); ok && reasoning > 0 {
+					return int(comp) + int(reasoning)
+				}
+			}
 			return int(comp)
 		}
 	}

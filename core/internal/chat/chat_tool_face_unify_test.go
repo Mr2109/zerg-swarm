@@ -61,7 +61,11 @@ func TestChatFaceExactlyZergAndDocSearch(t *testing.T) {
 	}
 	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName,
 		FsWriteToolName, FsPatchToolName, FsReadToolName,
+		RecallToolName,
 		DispatchToolName} // T7：4→7；★2026-11-24 Mr2109 拍板 7→8（加 chat_dispatch，脑派发子对话）
+	// ★ 2026-12-09（Mr2109 拍板 P3「召回工具常驻」）：8→9，加 recall。
+	//   口径变更不是为了让测试变绿 —— 是把「模型必须能自己搜回被压缩的原文」这条
+	//   从设计变成契约；改这里必须同时能说清为什么要加。
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("对话工具面应恰 %v，实得 %v（✗ 不许出现清单外的工具）", want, names)
 	}

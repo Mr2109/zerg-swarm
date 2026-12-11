@@ -72,6 +72,9 @@ func assessmentPrompt(task *Task) string {
 6. **改码类**任务倾向按「改码 → 编译 → 跑测」切成 3 步：第一步 do=改哪一处（check 用 zerg code find <新符号>），
    第二步 do=编译（check 用 cd core && go build ./...），第三步 do=跑相关用例（check 用 cd core && go test ./<包> -run <用例> -count=1）。
    三块各自有产物与判据 ⇒ 中间的失败不会被裹进同一格里。
+7. **改码步只许写「增量」**：do 里点名「在哪个件、哪一处，加/改什么」，✗ 禁写「用 zerg fs write 写整个文件」这类**整件覆写**指令
+   （实测 2026-12-09：这样写出让模型把一个 102 行的真件覆写成 3 行）。
+   反例：「用 zerg fs write 写 core/x.go，内容为 package api 声明加一行」；正例：「在 core/x.go 的 import 之后插入一行注释 // probe」。
 
 只输出一个 JSON 对象，不要任何解释文字、不要 markdown 代码块：
 {"kind":"simple|composite","inherit":false,"why":"一句理由","steps":[{"do":"...","check":"..."}]}`, refineMaxSteps)
@@ -178,6 +181,50 @@ func (s *MasterScheduler) assessTask(ctx context.Context, task *Task) (*StepPlan
 	return plan, nil
 }
 
+// planOrigStepFor —— 给「评估重写后的第 i 个 plan 步」找回它对应的**原步**（用于继承 output_kind）。
+//
+// ★ GAP-20261209-13（2026-12-09 实测）：原实现按**序号**取 `task.Steps[i]`，但评估经常把 4 步
+// 重写成 6 步 ⇒ 序号错位 ⇒ 只读复查步被当成改码步、判「仓库无改动 ⇒ 无产物」，任务停在那儿。
+//
+// 对齐口径（按可信度从高到低）：
+//  1. 步数相同 ⇒ 按序号（原语义，逐字不变）；
+//  2. 步数不同 ⇒ 按 **Do 文本归一**后精确相等匹配（唯一命中才算）；
+//  3. 都对不上 ⇒ 返回 nil（调用方留空 ⇒ 回落「按 do 文本判」的保守路径，✗ 猜一个）。
+func planOrigStepFor(task *Task, plan *StepPlan, i int) *TaskStep {
+	if task == nil || len(task.Steps) == 0 {
+		return nil
+	}
+	if len(task.Steps) == len(plan.Steps) {
+		if i >= 0 && i < len(task.Steps) {
+			return &task.Steps[i]
+		}
+		return nil
+	}
+	if i < 0 || i >= len(plan.Steps) {
+		return nil
+	}
+	key := normalizeStepDo(plan.Steps[i].Do)
+	if key == "" {
+		return nil
+	}
+	var hit *TaskStep
+	for j := range task.Steps {
+		if normalizeStepDo(task.Steps[j].Do) != key {
+			continue
+		}
+		if hit != nil {
+			return nil // 多处命中 ⇒ 不猜
+		}
+		hit = &task.Steps[j]
+	}
+	return hit
+}
+
+// normalizeStepDo —— 步描述归一（去空白/全半角标点差异的最小口径）。
+func normalizeStepDo(s string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(s)), "")
+}
+
 // applyPlan —— 把评估结果落到任务上（只改结构，不动 done/evidence）。
 //
 // 返回是否走步循环（simple ⇒ false）。
@@ -202,9 +249,24 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 			log.Printf("🟡 scheduler: 评估给的判据命中规则 %s ⇒ 置空按无判据：%s", id, truncateRunes(ck, 50))
 			ck = ""
 		}
+		ok := strings.TrimSpace(ps.OutputKind)
+		if ok == "" {
+			orig := planOrigStepFor(task, plan, i)
+			if orig != nil {
+				ok = strings.TrimSpace(orig.OutputKind)
+				// ★ F1X 反馈（2026-12-09）：原步只写了 kind=check/doc、没写 output_kind 时，
+				//   上一句仍取到空值 ⇒ 只读校验步会退回按 do 文本猜，又变成改码步。
+				//   这里用原步 Kind 兜一层（"do" 不进闭集，仍按文本判）。
+				if ok == "" {
+					if k := strings.ToLower(strings.TrimSpace(orig.Kind)); k == "check" || k == "doc" {
+						ok = k
+					}
+				}
+			}
+		}
 		steps = append(steps, TaskStep{
 			N: i + 1, Kind: "do", Do: ps.Do, Check: ck, Text: ps.Do,
-			OutputKind: ps.OutputKind, Doc: strings.EqualFold(ps.OutputKind, "doc"),
+			OutputKind: ok, Doc: strings.EqualFold(ok, "doc"),
 		})
 	}
 	task.Steps = steps

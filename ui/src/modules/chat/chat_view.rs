@@ -1681,7 +1681,11 @@ impl ChatView {
             }
             // ── 右侧消息区 ──
             // 用 clamped 的 sidebar_w（旧码用 self.sidebar_w，拖到 0.5 以上时主区会被多减）
-            let main_w = (avail.x - sidebar_w - 16.0).max(300.0);
+            // ★ GAP-20261209-08 二修（Mr2109 截图实证：正文右缘被切字）：原来按
+            //   `avail.x - sidebar_w - 16.0` 硬算，但**分割线本身也占宽**（且宽度随主题变），
+            //   硬编码 16 小于实际占用 ⇒ 主区右端越过窗口边界，最后 16~20px 被裁掉。
+            //   改成「**实际还剩多少**」（已扣掉侧栏与分割线），窗口再窄也右对齐贴合。
+            let main_w = ui.available_width().max(120.0);
             let (mrect, _) =
                 ui.allocate_exact_size(egui::vec2(main_w, avail.y), egui::Sense::hover());
             // 消息区间隙（Mr2109 2026-09-01 定）：左 10 / 右 20（分割线紧贴——右边多留白）
@@ -1867,11 +1871,27 @@ impl ChatView {
                         .map(|x| x.to_string())
                         .unwrap_or_else(|| t!("chat.untitled_session").to_string());
                     let is_active = active_sid.as_deref() == Some(id);
-                    let label = if title.is_empty() {
-                        t!("chat.untitled_session").to_string()
-                    } else {
+                    // ★ 2026-12-09（侧栏同名缺口）：子对话没有标题时**不再统一叫「新会话」**——
+                    //   同一时刻派 4 路，侧栏就是 4 个「新会话」，人根本分不清是哪一路。
+                    //   改用后端早就返回的 machine/model 兜底（数据已在 `s` 里，不新增接口）。
+                    let kind_for_label = s.get("kind").and_then(|k| k.as_str()).unwrap_or("sub");
+                    let alias = s.get("alias").and_then(|a| a.as_str()).unwrap_or("");
+                    let label = if !alias.is_empty() {
+                        alias.to_string()
+                    } else if !title.is_empty() {
                         // 标题由 CLI 写入，常带 `**加粗**`；列表行是纯文本 ⇒ 星号会原样露出（目验发现）
                         Self::strip_md_marks(&title)
+                    } else if kind_for_label != "main" {
+                        let m_raw = s.get("machine").and_then(|v| v.as_str()).unwrap_or("");
+                        let md_raw = s.get("model").and_then(|v| v.as_str()).unwrap_or("");
+                        match (m_raw.is_empty(), md_raw.is_empty()) {
+                            (false, false) => format!("{} · {}", m_raw, md_raw),
+                            (false, true) => m_raw.to_string(),
+                            (true, false) => md_raw.to_string(),
+                            (true, true) => t!("chat.untitled_session").to_string(),
+                        }
+                    } else {
+                        t!("chat.untitled_session").to_string()
                     };
                     // T8：按会话种类分栏 + 每行徽标（kind 缺省 sub）
                     let kind = s.get("kind").and_then(|k| k.as_str()).unwrap_or("sub");
@@ -2017,7 +2037,17 @@ impl ChatView {
                         title_text = out;
                     }
                     if !is_renaming {
-                        ui.painter().text(
+                        // ★ GAP-20261209-08：painter 用绝对坐标画，本身不受布局裁剪 —— 窗口拖窄时
+                        //   标题会压到右侧时间戳、甚至越过行右界盖住下一行。按行裁剪（右侧让出 age_w）
+                        //   ⇒ 无论多窄都不重叠，超出部分直接截断（不缩字号、不换行）。
+                        let title_clip = egui::Rect::from_min_max(
+                            egui::pos2(row_rect.left(), row_rect.top()),
+                            egui::pos2(
+                                (row_rect.right() - age_w - 2.0).max(row_rect.left() + 8.0),
+                                row_rect.bottom(),
+                            ),
+                        );
+                        ui.painter().with_clip_rect(title_clip).text(
                             egui::pos2(left, row_rect.top() + 2.0),
                             egui::Align2::LEFT_TOP,
                             title_text,
@@ -2069,7 +2099,17 @@ impl ChatView {
                         )
                         .to_string()
                     };
-                    row_resp.clone().on_hover_text(hover_text);
+                    // ★ GAP-20261209-08：会话标题可能是一整段任务描述 ⇒ 不设上限的 tooltip 会铺成
+                    //   一大块盖住下面好几行（实测截图）。限宽 320 + 截 160 字，只作定位用。
+                    let hover_short: String = if hover_text.chars().count() > 160 {
+                        hover_text.chars().take(160).collect::<String>() + "…"
+                    } else {
+                        hover_text
+                    };
+                    row_resp.clone().on_hover_ui(|ui| {
+                        ui.set_max_width(320.0);
+                        ui.label(hover_short);
+                    });
                     row_resp.context_menu(|ui| {
                         // P4-33 右键菜单：复制ID / 重命名 / 置顶 / 归档 / 删除
                         if ui

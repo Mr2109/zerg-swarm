@@ -2,6 +2,8 @@ package eval
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -109,9 +111,11 @@ func TestScan_AllTiersComplete(t *testing.T) {
 		t.Logf("%-14s 首次丢 needle 的档 = %d（0 = 四档未丢）", class, onset)
 	}
 
-	// N/A 三条必须在（M1 / M8 / M6-undo），且都带分母
-	if len(rep.NA) != 3 {
-		t.Fatalf("N/A 条目 %d 条，要求 3（M1 / M8 / M6-undo）", len(rep.NA))
+	// N/A 条目（★ 2026-12-10 父代改）：M1 / M8 **必须**在；M6 RBR_undo 是**条件项** ——
+	// 有 chat_recall_events.jsonl 就实算（不在 N/A），没有就如实退 N/A（「本批无召回事件」）。
+	// 原来写死「恰好 2 条」，等于把 M6 钉死在 N/A，与 S22 的实算设计直接冲突。
+	if len(rep.NA) < 2 || len(rep.NA) > 3 {
+		t.Fatalf("N/A 条目 %d 条，要求 2~3（M1 / M8 必在，M6 条件）", len(rep.NA))
 	}
 	seenNA := map[string]bool{}
 	for _, na := range rep.NA {
@@ -120,9 +124,19 @@ func TestScan_AllTiersComplete(t *testing.T) {
 			t.Errorf("N/A 条目不成形：%+v", na)
 		}
 	}
-	for _, want := range []string{"M1 DSR", "M8 RPT", "M6 RBR_undo"} {
+	for _, want := range []string{"M1 DSR", "M8 RPT"} {
 		if !seenNA[want] {
 			t.Errorf("N/A 里缺 %s", want)
+		}
+	}
+	// ★ 2026-12-10 父代改：M6 RBR_undo 是**条件项**，不能一刀切「不许在 N/A」。
+	//   本用例没有 chat_recall_events.jsonl ⇒ 分母 0 ⇒ 如实退 N/A（「本批无召回事件」）才对；
+	//   有事件时不在 N/A 由 TestRBRUndoFromEvents 正向覆盖。
+	if seenNA["M6 RBR_undo"] {
+		for _, na := range rep.NA {
+			if na.Metric == "M6 RBR_undo" && !strings.Contains(na.Reason, "无召回事件") {
+				t.Errorf("M6 退 N/A 的理由不对（应为『本批无召回事件』）：%s", na.Reason)
+			}
 		}
 	}
 
@@ -227,5 +241,38 @@ func TestBatch_Full50OperatingPoint(t *testing.T) {
 	}
 	if !strings.Contains(rep.M2.Note, "recall") {
 		t.Errorf("M2 口径说明缺 recall 项：%q", rep.M2.Note)
+	}
+}
+
+// ★ 2026-12-10 父代补：RBR_undo 的**实算**判据（S22 只写了实现，判据没落）。
+// 口径：同 session 内同一个 query 第 2 次及以后各算一次「补取」；分母 = 有召回事件的 session 数。
+func TestRBRUndoFromEvents(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ZERG_STATE_DIR", dir)
+	lines := []string{
+		`{"ts":1,"session_id":"s1","query":"a","hits":3,"kind":"recall"}`,
+		`{"ts":2,"session_id":"s1","query":"a","hits":2,"kind":"recall"}`, // 同 query 第 2 次 ⇒ 补取 1
+		`{"ts":3,"session_id":"s2","query":"b","hits":1,"kind":"recall"}`,
+		`{"ts":4,"session_id":"s9","query":"x","hits":0,"kind":"other"}`, // kind≠recall ⇒ 不计
+	}
+	if err := os.WriteFile(filepath.Join(dir, "chat_recall_events.jsonl"),
+		[]byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatalf("写事件文件失败：%v", err)
+	}
+
+	num, denom := computeRBRUndo()
+	if denom != 2 {
+		t.Fatalf("分母（有召回的 session 数）= %d，期望 2", denom)
+	}
+	if num != 1 {
+		t.Fatalf("分子（补取次数）= %d，期望 1", num)
+	}
+}
+
+// 无事件文件 ⇒ 必须退 (0,0)（不得除零、不得编 0 当读数）。
+func TestRBRUndoNoEvents(t *testing.T) {
+	t.Setenv("ZERG_STATE_DIR", t.TempDir())
+	if num, denom := computeRBRUndo(); num != 0 || denom != 0 {
+		t.Fatalf("无事件文件时应为 (0,0)，实得 (%d,%d)", num, denom)
 	}
 }

@@ -128,7 +128,7 @@ func cmdtable_task() []*command {
 			path:    []string{"task", "done"},
 			kind:    "TaskDone",
 			summary: "把真做完的活结成 done（D3 写面 · 三格证据 `--evidence` 必填 —— 格式逐字 `cmd=… · rc=… · reading=…`（分隔 = ` · ` · 三段缺一即拒 · `--help` 一类自述不算真跑）· `--confirm=<短主机名>` 与 `--yes` **同时到**才落账 · **本版已开放**）",
-			usage:   "zerg task done <任务 id> --evidence '<cmd=… · rc=… · reading=…>' [--expect <期望退码=0>] --confirm=<短主机名> [--dry-run | --yes] [--json <字段>]",
+			usage:   "zerg task done <任务 id> --evidence '<cmd=… · rc=… · reading=…>' [--expect <期望退码=0>] [--steps-covered <all|1,2,3>] --confirm=<短主机名> [--dry-run | --yes] [--json <字段>]",
 			arity:   "any",
 			args:    []string{"任务 id"},
 			fields:  []string{"id", "outcome", "done", "already_done", "anchor", "status"},

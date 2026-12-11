@@ -637,7 +637,7 @@ func digestBytes(b []byte) string {
 //	  即使两次恢复在时间上错开、lease 已释放，完成过的 run 也不会被再跑一遍）。
 func Resumable(exitKind string) bool {
 	switch exitKind {
-	case "", "max_rounds", "wall_clock", "round_timeout", "stream_broken", "upstream_timeout", "unknown", "unknown_exit":
+	case "", "max_rounds", "wall_clock", "round_timeout", "stream_broken", "upstream_timeout", "unknown", "unknown_exit", "token_budget":
 		// unknown / unknown_exit：提前结束但原因未标 ⇒ **没给终答**，可按可续跑处理
 		// （unknown_exit 是 GAP-20261104-02 之前的旧值，留着读旧快照）。
 		// no_progress **不在此列**：它走的是「给了收尾答案」的同一出口（与 loopguard_escalate 同档）。

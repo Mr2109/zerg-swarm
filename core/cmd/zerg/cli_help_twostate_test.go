@@ -365,8 +365,20 @@ func TestCLIHelpTwoState_BareHelpStillGlobalTree(t *testing.T) {
 
 // nearCandLines 取 stderr 里的候选行（`  zerg <路径>`）。
 func nearCandLines(errb string) []string {
+	// ★ 2026-12-10：`下一步（都能直接照抄）` 那一段是**指路**，不是候选。
+	//   它里面也以 "  zerg " 开头（如 `zerg help --find <词>`），旧助手会把指路当候选，
+	//   于是「候选只许本族」这条判据被指路行误判成跨族瞎指（实测冒 zerg help --find）。
+	//   这里遇到该小标题就置 inHint，跳出为止 —— 判据意图不变：**候选**仍只许本族。
 	var out []string
+	inHint := false
 	for _, line := range strings.Split(errb, "\n") {
+		if strings.Contains(line, "下一步（都能直接照抄）") {
+			inHint = true
+			continue
+		}
+		if inHint {
+			continue
+		}
 		if strings.HasPrefix(line, "  zerg ") {
 			out = append(out, strings.TrimSpace(line))
 		}

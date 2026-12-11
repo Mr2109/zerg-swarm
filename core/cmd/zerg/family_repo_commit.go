@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -276,6 +277,11 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		return fresRC
 	}
 
+	// ③′ 公开面页重生（从 .githooks/pre-commit:73-97 搬入 · 门⑦ R2 归零）
+	if rc := regenPublicFacePages(root, stderr); rc != exitOK {
+		return rc
+	}
+
 	// ④ **逐件暂存 + 复核暂存清单**（缺口 `GAP-20260927-79`：闸取**索引面** ⇒ 物化索引前索引必须
 	//   先**含点名件** ⇒ 调序为「先 `git add` 再物化再跑闸」；被拦下时逐件 `git reset` 把索引面复原）。
 	// ★ 与旧序（闸在暂存之前）相反的理由：旧序跑闸时索引为空 ⇒ 物化索引只能见 HEAD ⇒ 看不见本次改动。
@@ -482,6 +488,61 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, f)
 	}
 	fmt.Fprintf(stderr, "%s: 已提交 %s（%d 件 · 快速档 rc=0 · 提交信息 %s）\n", progName, head, len(staged), msgPath)
+	return exitOK
+}
+
+// regenPublicFacePages —— 从 .githooks/pre-commit:73-97 搬入（门⑦ R2 归零）。
+// 五步：① gen-cli-reference --emit ② pending→publish ③ 逐行过滤 ④ check-public-face-commands --refresh ⑤ git diff 判改动。
+// 裸仓守卫：bin/zerg 不存在时整段跳过（与 hook 原来的 if [ -x ... ] 同口径）。
+func regenPublicFacePages(root string, stderr io.Writer) int {
+	self, err := os.Executable()
+	if err != nil {
+		return exitOK
+	}
+	binZerg := filepath.Join(root, "bin", "zerg")
+	if _, err := os.Stat(binZerg); err != nil {
+		return exitOK
+	}
+
+	// ① 重生 CLI 参考页（脏树只落 dist/pending-docs/）
+	cmd1 := exec.Command(self, "gate", "check", "gen-cli-reference", "--emit")
+	cmd1.Stdout = stderr
+	cmd1.Stderr = stderr
+	_ = cmd1.Run()
+
+	// ②③ 把 pending 拷到 publish + 逐行过滤（保留权限 0644）
+	pendingDir := filepath.Join(root, "dist", "pending-docs")
+	publishDir := filepath.Join(root, "publish", "docs")
+	rePending := regexp.MustCompile(`^> pending[:：]`)
+	reVersion := regexp.MustCompile(`^zerg [0-9]+\.[0-9]+\.[0-9]+`)
+	for _, f := range []string{"CLI.zh-CN.md", "CLI.en.md"} {
+		src := filepath.Join(pendingDir, f)
+		dst := filepath.Join(publishDir, f)
+		data, err := os.ReadFile(src)
+		if err != nil {
+			continue
+		}
+		var filtered []string
+		for _, line := range strings.Split(string(data), "\n") {
+			if rePending.MatchString(line) || reVersion.MatchString(line) {
+				continue
+			}
+			filtered = append(filtered, line)
+		}
+		_ = os.WriteFile(dst, []byte(strings.Join(filtered, "\n")), 0o644)
+	}
+
+	// ④ 刷 counts 三处锚点
+	cmd4 := exec.Command(self, "gate", "check", "check-public-face-commands", "--refresh")
+	cmd4.Stdout = stderr
+	cmd4.Stderr = stderr
+	_ = cmd4.Run()
+
+	// ⑤ 若有改动 ⇒ 中止本次提交
+	if _, err := gitRun(root, "diff", "--quiet", "--", "publish/docs/CLI.zh-CN.md", "publish/docs/CLI.en.md"); err != nil {
+		fmt.Fprintf(stderr, "repo commit: 公开面页已自动重生（计数/命令表）⇒ 请重新执行 git add + git commit\n")
+		return exitFail
+	}
 	return exitOK
 }
 

@@ -52,10 +52,11 @@ func (s *ChatStore) AddMessage(m *Message) (int64, error) {
 	}
 	res, err := s.db.Exec(
 		`INSERT INTO messages(session_id, role, content, reasoning, tool_calls, tool_name, tool_call_id,
-		 model, token_count, active, compacted, image_path, timestamp, step_index, suspect)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 model, token_count, active, compacted, image_path, timestamp, step_index, suspect, bytes)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		m.SessionID, m.Role, m.Content, m.Reasoning, m.ToolCalls, m.ToolName, m.ToolCallID,
 		m.Model, m.TokenCount, boolToInt(m.Active), boolToInt(m.Compacted), m.ImagePath, m.Timestamp, m.StepIndex, m.Suspect,
+		len([]byte(m.Content)), // ★ 2026-12-09（S9）：段字节落库 —— 与 PromptSegmentObs.Bytes 同口径
 	)
 	if err != nil {
 		return 0, fmt.Errorf("chat: 写消息失败: %w", err)
@@ -193,9 +194,9 @@ func (s *ChatStore) MarkInactive(sessionID string, keepLatest int) (int, error) 
 // InsertSummary — 插入压缩摘要（compacted=1——窗口头部）
 func (s *ChatStore) InsertSummary(sessionID, summary string, timestamp float64) (int64, error) {
 	res, err := s.db.Exec(
-		`INSERT INTO messages(session_id, role, content, active, compacted, timestamp)
-		 VALUES (?, 'system', ?, 1, 1, ?)`,
-		sessionID, summary, timestamp,
+		`INSERT INTO messages(session_id, role, content, active, compacted, timestamp, bytes)
+		 VALUES (?, 'system', ?, 1, 1, ?, ?)`,
+		sessionID, summary, timestamp, len([]byte(summary)),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("chat: 写摘要失败: %w", err)
@@ -522,8 +523,8 @@ func (s *ChatStore) InsertSummaryMidFlagged(sessionID, summary string, beforeID 
 		sumRole = "user"
 	}
 	res, err := s.db.Exec(
-		"INSERT INTO messages (session_id, role, content, active, compacted, timestamp, suspect) VALUES (?, ?, ?, 1, 0, ?, ?)",
-		sessionID, sumRole, content, base-0.001, suspect)
+		"INSERT INTO messages (session_id, role, content, active, compacted, timestamp, suspect, bytes) VALUES (?, ?, ?, 1, 0, ?, ?, ?)",
+		sessionID, sumRole, content, base-0.001, suspect, len([]byte(content)))
 	if err != nil {
 		return 0, err
 	}

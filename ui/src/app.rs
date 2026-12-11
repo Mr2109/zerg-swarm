@@ -1633,6 +1633,23 @@ impl ZergApp {
                 }
             }
         }
+        // ★ GAP-20261208-02（Mr2109 实测：设备界面点 pc02 的模型「点了没反应」）：
+        //   根因是错误**只写不显示** —— 全仓 `poll_err` 只有赋值、没有任何渲染点，
+        //   于是切模型撞 503 route_pin_model_unavailable 时界面一片安静（不报错、不变化）。
+        //   这里在内容区顶部统一出一条红字提示，点 × 清除；不拦后续操作。
+        if let Some(msg) = lock_recover(&self.poll_err).clone() {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("⚠ {msg}"))
+                        .color(egui::Color32::from_rgb(255, 120, 120))
+                        .size(12.0),
+                );
+                if ui.small_button("×").clicked() {
+                    *lock_recover(&self.poll_err) = None;
+                }
+            });
+            ui.add_space(4.0);
+        }
         match eff.as_str() {
             "chat" => {
                 // v2.5.7 对话模块（Mr2109——完全借鉴 Hermes——第一板块）
@@ -1774,10 +1791,25 @@ impl ZergApp {
                             if nmach > 0 && nmach < cols {
                                 cols = nmach;
                             }
-                            let card_w = ((avail_w - gap * (cols as f32 - 1.0)) / cols as f32
-                                - 16.0)
-                                .floor()
-                                .clamp(min_card, 260.0);
+                            // ★ 2026-12-10（重叠的第二重根因）：下面原来把 card_w **向上 clamp 到
+                            //   min_card(180)**，但 cols 是按 min_card 反算的 —— 一旦可用宽再小一点，
+                            //   cols×180 + 间距 就会超过可用宽 ⇒ 卡片溢出到相邻列。先把列数降到"装得下"
+                            //   为止，再做 clamp，保证 cols×card_w + 间距 ≤ 可用宽。
+                            let mut cols_now = cols;
+                            let mut card_w = 0.0f32;
+                            while cols_now >= 1 {
+                                let w = ((avail_w - gap * (cols_now as f32 - 1.0))
+                                    / cols_now as f32
+                                    - 16.0)
+                                    .floor();
+                                card_w = w;
+                                if w >= min_card || cols_now == 1 {
+                                    break;
+                                }
+                                cols_now -= 1;
+                            }
+                            let cols = cols_now;
+                            let card_w = card_w.clamp(min_card.min(avail_w), 260.0);
                             // ★ 2026-12-08（Mr2109：超宽设备没换行、被吃掉）：这层 `horizontal_wrapped` 实测不换行，
                             //   改为**自己按列数分行**（cols 已按可用宽算好；每行 ui.horizontal）。
                             // 用**自有副本**收集：借 machines/r 会让闭包活不过 r 的生命周期（E0597 实测）
@@ -1862,6 +1894,43 @@ impl ZergApp {
                                         } else {
                                             active_reqs.to_string()
                                         };
+                                        // 2026-12-10（Mr2109 定 · 卡片紧凑化）：速率并进「在飞 N（↑x ↓y tok/s）」，
+                                        // 累计计数紧跟 🔒 之后 —— 同一份 mv 只取一次，避免两处各算。
+                                        let in_tps = mv
+                                            .get("input_tokens_per_sec")
+                                            .and_then(|n| n.as_f64())
+                                            .unwrap_or(0.0);
+                                        let out_tps = mv
+                                            .get("output_tokens_per_sec")
+                                            .and_then(|n| n.as_f64())
+                                            .unwrap_or(0.0);
+                                        let in_tot = mv
+                                            .get("input_tokens_total")
+                                            .and_then(|n| n.as_i64())
+                                            .unwrap_or(0);
+                                        let out_tot = mv
+                                            .get("output_tokens_total")
+                                            .and_then(|n| n.as_i64())
+                                            .unwrap_or(0);
+                                        // GAP-20261207-10（A+C 的 C）：引擎自报可能虚高（strata 实测 1782 tk/s），
+                                        // 按引擎 *_ms 反推的实测值并列出来 —— 不改口径，只让人看得见分歧。
+                                        let out_tps_meas = mv
+                                            .get("output_tokens_per_sec_measured")
+                                            .and_then(|n| n.as_f64())
+                                            .unwrap_or(0.0);
+                                        let tps_s: String = if mute_readings {
+                                            "—".to_string()
+                                        } else if out_tps_meas > 0.0
+                                            && (out_tps - out_tps_meas).abs() > 1.0
+                                        {
+                                            format!(
+                                                "↑{:.0} ↓{:.1}/实测 {:.1} tok/s",
+                                                in_tps, out_tps, out_tps_meas
+                                            )
+                                        } else {
+                                            // 空闲照实显示 0（2026-12-09：与「离线/过期」的「—」区分开）
+                                            format!("↑{:.0} ↓{:.1} tok/s", in_tps, out_tps)
+                                        };
                                         let gpu_pct = mv.get("gpu_pct").and_then(|n| n.as_f64());
                                         let code_sha = mv
                                             .get("code_sha")
@@ -1888,10 +1957,18 @@ impl ZergApp {
                                         };
                                         ui.group(|ui| {
                                             ui.set_width(card_w);
+                                            // ★ 2026-12-10（Mr2109 截图：设备卡片重叠）：只 `set_width` 是
+                                            //   **最小宽**，长文本（如 `Qwen38-strata-iq2xs`）会把 group 内容
+                                            //   画到自己的矩形之外 —— egui 的 group 不裁剪，于是第二张卡
+                                            //   （pc02/edge-node 那行）被前一张的长文本压住，看起来就是"叠在一起"。
+                                            //   两道约束：max_width 让内容不超宽；wrap_mode 让标签换行而不是横着挤。
+                                            ui.set_max_width(card_w);
+                                            ui.style_mut().wrap_mode =
+                                                Some(egui::TextWrapMode::Wrap);
                                             ui.vertical(|ui| {
                                                 ui.horizontal(|ui| {
                                                     ui.label(
-                                                        egui::RichText::new(format!("📊 {}", name))
+                                                        egui::RichText::new(name.to_string())
                                                             .color(color)
                                                             .strong(),
                                                     );
@@ -1919,10 +1996,20 @@ impl ZergApp {
                                                             }
                                                         });
                                                     }
+                                                    // 累计计数紧跟锁标记（2026-12-10：总 token 放 🔒 后面）
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "↑{} ↓{}",
+                                                            fmt_token_total(in_tot),
+                                                            fmt_token_total(out_tot)
+                                                        ))
+                                                        .size(11.0)
+                                                        .weak(),
+                                                    );
                                                 });
                                                 // 模型可点击更换（模型下拉 → POST /api/control/load）
                                                 let mut pick: Option<String> = None;
-                                                let pairs = models_by_host_cache()
+                                                let pairs = models_by_host_cache_refreshed()
                                                     .lock()
                                                     .ok()
                                                     .and_then(|g| g.clone())
@@ -1941,6 +2028,16 @@ impl ZergApp {
                                                         .and_then(|r| r.ok())
                                                         .unwrap_or_default();
                                                 }
+                                                // ★ 2026-12-10：候选一旦有了，就把上一轮那句「没有可选模型」
+                                                //   的红字**收回去** —— 否则误报会永久挂在界面上（用户实测：红色警告仍在）。
+                                                if !cands.is_empty() {
+                                                    let mut e = lock_recover(&self.poll_err);
+                                                    if e.as_deref().map_or(false, |s| {
+                                                        s.starts_with("切模型: 设备")
+                                                    }) {
+                                                        *e = None;
+                                                    }
+                                                }
                                                 egui::ComboBox::from_id_salt(format!(
                                                     "model_sel_{}",
                                                     name
@@ -1957,6 +2054,19 @@ impl ZergApp {
                                                         }
                                                     }
                                                 });
+
+                                                // ★ 2026-12-10（父代修，第二次）：候选为空时**内联**说明原因。
+                                                //   为什么不用 poll_err：这段是每帧执行的 UI 代码，`pick` 只在用户真从下拉里
+                                                //   选了一项时才非空 —— 原来写在 `else` 里 ⇒ 每一帧都写一遍红字，
+                                                //   于是「永远挂在那儿」且内容随缓存状态乱跳（用户实测）。
+                                                //   内联说明不碰状态、不会粘住，候选一有就自动消失。
+                                                if cands.is_empty() {
+                                                    ui.label(
+                                                        egui::RichText::new("该机无候选模型")
+                                                            .small()
+                                                            .weak(),
+                                                    );
+                                                }
                                                 if let Some(newm) = pick {
                                                     load_pending_mark(name.as_str(), &newm);
                                                     let mm = name.clone();
@@ -2035,12 +2145,26 @@ impl ZergApp {
                                                 } else {
                                                     color
                                                 };
-                                                ui.label(
-                                                    egui::RichText::new(t!(
+                                                // 2026-12-10（Mr2109 定）：速度并进这一行 ——「在飞 1（↑38 ↓12 tok/s）」
+                                                let active_line: String = if tps_s == "—" {
+                                                    t!(
                                                         "cluster.machine_active",
                                                         n = active_disp.clone()
-                                                    ))
-                                                    .color(active_color),
+                                                    )
+                                                    .to_string()
+                                                } else {
+                                                    format!(
+                                                        "{}（{}）",
+                                                        t!(
+                                                            "cluster.machine_active",
+                                                            n = active_disp.clone()
+                                                        ),
+                                                        tps_s
+                                                    )
+                                                };
+                                                ui.label(
+                                                    egui::RichText::new(active_line)
+                                                        .color(active_color),
                                                 );
                                                 ui.label(t!(
                                                     "cluster.machine_gpupct",
@@ -2071,77 +2195,6 @@ impl ZergApp {
                                                         sha = sha_short.to_string()
                                                     ));
                                                 }
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(egui::Align::Min),
-                                                    |ui| {
-                                                        // 2026-12-07：拆输入(预填)/输出(生成) —— ↑输入 ↓输出
-                                                        let in_tps = mv
-                                                            .get("input_tokens_per_sec")
-                                                            .and_then(|n| n.as_f64())
-                                                            .unwrap_or(0.0);
-                                                        let out_tps = mv
-                                                            .get("output_tokens_per_sec")
-                                                            .and_then(|n| n.as_f64())
-                                                            .unwrap_or(0.0);
-                                                        // ★ 2026-12-09（Mr2109 定「速率与累计计数都要」）：
-                                                        //   后端已加 input_tokens_total / output_tokens_total（进程启动以来单调累计）。
-                                                        let in_tot = mv
-                                                            .get("input_tokens_total")
-                                                            .and_then(|n| n.as_i64())
-                                                            .unwrap_or(0);
-                                                        let out_tot = mv
-                                                            .get("output_tokens_total")
-                                                            .and_then(|n| n.as_i64())
-                                                            .unwrap_or(0);
-                                                        // GAP-20261207-10（A+C 的 C）：引擎自报可能虚高（strata 实测 1782 tk/s），
-                                                        // 这里把「按引擎 *_ms 反推的实测值」并列出来 —— 不改口径，只让人看得见分歧。
-                                                        let out_tps_meas = mv
-                                                            .get("output_tokens_per_sec_measured")
-                                                            .and_then(|n| n.as_f64())
-                                                            .unwrap_or(0.0);
-                                                        let tps_s = if mute_readings {
-                                                            "—".to_string()
-                                                        } else if in_tps > 0.0 || out_tps > 0.0 {
-                                                            if out_tps_meas > 0.0
-                                                                && (out_tps - out_tps_meas).abs()
-                                                                    > 1.0
-                                                            {
-                                                                format!(
-                                                                "↑{:.0} ↓{:.1}/实测 {:.1} tok/s",
-                                                                in_tps, out_tps, out_tps_meas
-                                                            )
-                                                            } else {
-                                                                format!(
-                                                                    "↑{:.0} ↓{:.1} tok/s",
-                                                                    in_tps, out_tps
-                                                                )
-                                                            }
-                                                        } else {
-                                                            // ★ 2026-12-09（Mr2109 报「卡片不显示输入输出 token」）：
-                                                            //   空闲时旧版显示「—」，与「离线/快照过期」（mute_readings）**同符号**，
-                                                            //   用户无法区分「没数据」与「速率就是 0」。⇒ 空闲照实显示 0。
-                                                            format!(
-                                                                "↑{:.0} ↓{:.1} tok/s",
-                                                                in_tps, out_tps
-                                                            )
-                                                        };
-                                                        ui.label(
-                                                            egui::RichText::new(tps_s)
-                                                                .size(11.0)
-                                                                .weak(),
-                                                        );
-                                                        // 累计计数（速率格左边一列；right_to_left 布局 ⇒ 后加的显示在更左）
-                                                        ui.label(
-                                                            egui::RichText::new(format!(
-                                                                "Σ ↑{} ↓{}",
-                                                                fmt_token_total(in_tot),
-                                                                fmt_token_total(out_tot)
-                                                            ))
-                                                            .size(11.0)
-                                                            .weak(),
-                                                        );
-                                                    },
-                                                );
                                             });
                                         });
                                     }
@@ -4588,6 +4641,49 @@ fn models_by_host_cache() -> Arc<Mutex<Option<Result<Vec<(String, String)>, Stri
     static C: std::sync::OnceLock<Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>>> =
         std::sync::OnceLock::new();
     C.get_or_init(api::fleet_models_by_host_async).clone()
+}
+
+// models_by_host_cache_refreshed —— 带 TTL 的取法（★ 2026-12-09 修 GAP-20261208-02 真因）。
+//
+// 病根：上面那个 `get_or_init` **只拉一次**。首次拉取若发生在新设备上报之前（或那次直接失败），
+// 缓存就永久停在旧/空结果 —— 表现就是「点 pc02 换模型毫无反应」，且原因不可见。
+// 治法：超过 30s 就后台重拉一次，把结果写回**同一个** Arc（调用方拿到的句柄永远是最新的）。
+// 只改取数，不改任何请求行为；失败静默（下一轮 TTL 再试），不打扰用户。
+fn models_by_host_cache_refreshed() -> Arc<Mutex<Option<Result<Vec<(String, String)>, String>>>> {
+    let canonical = models_by_host_cache();
+    static LAST: std::sync::OnceLock<Mutex<std::time::Instant>> = std::sync::OnceLock::new();
+    let last = LAST.get_or_init(|| Mutex::new(std::time::Instant::now()));
+    let need_refresh = match last.lock() {
+        Ok(mut g) => {
+            if g.elapsed() >= std::time::Duration::from_secs(30) {
+                *g = std::time::Instant::now();
+                true
+            } else {
+                false
+            }
+        }
+        Err(_) => false,
+    };
+    if need_refresh {
+        let dst = canonical.clone();
+        let fresh = api::fleet_models_by_host_async();
+        // 用独立线程轮询拷回（不占 UI 线程、不引新依赖）。
+        std::thread::spawn(move || {
+            for _ in 0..200 {
+                // 最多等 10s
+                if let Ok(g) = fresh.lock() {
+                    if let Some(v) = g.clone() {
+                        if let Ok(mut d) = dst.lock() {
+                            *d = Some(v);
+                        }
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+    }
+    canonical
 }
 
 // load_pending —— 「装载中」态（2026-12-09 Mr2109：pc01 冷启慢，点完两秒没结果看着像失败）。

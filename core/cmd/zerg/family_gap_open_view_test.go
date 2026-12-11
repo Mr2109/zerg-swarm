@@ -162,7 +162,7 @@ func TestGapOpenViewFreshMatchesFullRead(t *testing.T) {
 		t.Fatalf("全读臂应 rc=0：人面 %d · json %d · err=%q", rcH0, rcJ0, errH0)
 	}
 
-	rc, out, errb := gapRun(t, "gap", "export-open")
+	rc, out, errb := gapRun(t, "gap", "export-open", "--yes")
 	if rc != 0 {
 		t.Fatalf("`gap export-open` 应 rc=0，得到 %d · out=%q err=%q", rc, out, errb)
 	}
@@ -206,7 +206,7 @@ func TestGapOpenViewFreshMatchesFullRead(t *testing.T) {
 // ② 投影过期（主账改一行）⇒ 自动回全读 ＋ 告警，读数仍与全读逐字。
 func TestGapOpenViewStaleFallsBack(t *testing.T) {
 	_, ledger := gapOpenSetup(t)
-	if rc, _, errb := gapRun(t, "gap", "export-open"); rc != 0 {
+	if rc, _, errb := gapRun(t, "gap", "export-open", "--yes"); rc != 0 {
 		t.Fatalf("落投影应 rc=0：%d %q", rc, errb)
 	}
 	recs := gapOpenReadLines(t, ledger)
@@ -266,7 +266,7 @@ func TestGapOpenViewLedgerUnreadableRC8(t *testing.T) {
 	})
 	t.Run("账坏行（投影仍在但已过期）", func(t *testing.T) {
 		_, ledger := gapOpenSetup(t)
-		if rc, _, errb := gapRun(t, "gap", "export-open"); rc != 0 {
+		if rc, _, errb := gapRun(t, "gap", "export-open", "--yes"); rc != 0 {
 			t.Fatalf("落投影应 rc=0：%d %q", rc, errb)
 		}
 		f, err := os.OpenFile(ledger, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -304,12 +304,12 @@ func TestGapOpenViewLedgerUnreadableRC8(t *testing.T) {
 // ⑤ 幂等：第二跑零写盘（盘上字节 ＋ sha256 逐字不变 · rc=0 · 明说未重写）。
 func TestGapOpenExportOpenIdempotent(t *testing.T) {
 	dir, ledger := gapOpenSetup(t)
-	if rc, out, errb := gapRun(t, "gap", "export-open"); rc != 0 {
+	if rc, out, errb := gapRun(t, "gap", "export-open", "--yes"); rc != 0 {
 		t.Fatalf("首跑应 rc=0：%d %q %q", rc, out, errb)
 	}
 	proj := filepath.Join(dir, gapOpenViewFile)
 	sha1, n1 := gapOpenSHA(t, proj)
-	rc, out, errb := gapRun(t, "gap", "export-open")
+	rc, out, errb := gapRun(t, "gap", "export-open", "--yes")
 	if rc != 0 {
 		t.Fatalf("二跑应 rc=0：%d %q", rc, errb)
 	}
@@ -323,7 +323,7 @@ func TestGapOpenExportOpenIdempotent(t *testing.T) {
 	recs := gapOpenReadLines(t, ledger)
 	recs[0]["symptom"] = "改一个字（让整件 sha 变）"
 	gapOpenWriteRecs(t, ledger, recs)
-	if rc, _, _ := gapRun(t, "gap", "export-open"); rc != 0 {
+	if rc, _, _ := gapRun(t, "gap", "export-open", "--yes"); rc != 0 {
 		t.Fatalf("源变后重跑应 rc=0")
 	}
 	if sha3, _ := gapOpenSHA(t, proj); sha3 == sha2 {
@@ -338,7 +338,7 @@ func TestGapOpenExportOpenDirtyRefuses(t *testing.T) {
 	recs[0]["impact"] = "乱写的面"
 	gapOpenWriteRecs(t, ledger, recs)
 	proj := filepath.Join(dir, gapOpenViewFile)
-	rc, out, errb := gapRun(t, "gap", "export-open")
+	rc, out, errb := gapRun(t, "gap", "export-open", "--yes")
 	if rc != 1 {
 		t.Fatalf("⑥ 脏账应 rc=1，得到 %d · out=%q err=%q", rc, out, errb)
 	}
@@ -356,7 +356,7 @@ func TestGapOpenExportOpenDirtyRefuses(t *testing.T) {
 // ⑦ 投影件被改（正文混进已闭行）⇒ 读面回落全读（不洗白）。
 func TestGapOpenViewTamperedFallsBack(t *testing.T) {
 	dir, _ := gapOpenSetup(t)
-	if rc, _, errb := gapRun(t, "gap", "export-open"); rc != 0 {
+	if rc, _, errb := gapRun(t, "gap", "export-open", "--yes"); rc != 0 {
 		t.Fatalf("落投影应 rc=0：%d %q", rc, errb)
 	}
 	proj := filepath.Join(dir, gapOpenViewFile)

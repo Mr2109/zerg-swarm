@@ -3,6 +3,7 @@ package chat
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -43,7 +44,16 @@ func TestMain(m *testing.M) {
 		if err == nil {
 			// 兜底：带环境重执行自身，确保包初始化期就能看到隔离目录
 			cmd := exec.Command(os.Args[0], os.Args[1:]...)
-			cmd.Env = append(os.Environ(), "ZERG_STATE_DIR="+d, "ZERG_TEST_STATE_ISOLATED=1")
+			// ★ 2026-12-09（GAP-20261209-20 · Mr2109 报「对话里堆满『待开工』空会话」）：
+			//   原来只隔离了 ZERG_STATE_DIR，**没隔离对话库** —— chat.db 默认在
+			//   `~/.zerg-chat/chat.db`（不在 state 目录下），于是本包测试照样往**生产库**
+			//   里建夹具会话（父会话/步会话/别的任务/普通会话），每跑一次测试 +5 条 0 消息空壳。
+			//   实测：2026-12-09 一天 40 条，全是 model=m-test 的测试产物。
+			//   ⇒ 与 state 目录同源隔离：对话库也指到临时目录。
+			cmd.Env = append(os.Environ(),
+				"ZERG_STATE_DIR="+d,
+				"ZERG_CHAT_DB_PATH="+filepath.Join(d, "chat.db"),
+				"ZERG_TEST_STATE_ISOLATED=1")
 			cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 			err := cmd.Run()
 			_ = os.RemoveAll(d)

@@ -52,6 +52,8 @@ type Session struct {
 	// Kind —— 会话种类：`main`（主对话，唯一）/ `sub`（子对话，多个）。缺省 `sub`。
 	// ★ 2026-11-23 中枢：主对话是脑的壳，只读；子对话是手。全库最多一条 main。
 	Kind string `json:"kind,omitempty"`
+	// Alias —— 会话别名（从 chat-aliases.json join 而来，非持久列）。
+	Alias string `json:"alias,omitempty"`
 }
 
 // ErrMainSessionExists —— 已有主对话时再建 main 会话的错误（fail-closed 的具名原因）。

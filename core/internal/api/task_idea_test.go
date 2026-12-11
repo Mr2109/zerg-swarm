@@ -8,12 +8,14 @@ import (
 	"testing"
 )
 
-// TestSweepTaskSuggestionsWritesPool —— 任务收口把「建议N」落进候选池，且同 fp 不重复。
+// TestSweepTaskSuggestionsWritesPool —— 任务收口把「障碍：」落进候选池，且同 fp 不重复（IDEA-0B 后口径）。
 func TestSweepTaskSuggestionsWritesPool(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ZERG_STATE_DIR", dir)
 
-	body := "收口正文\n建议1：某条命令太难用\n建议2：判词看不懂\n"
+	// ★ IDEA-0B（2026-12-10 · Mr2109 拍）：采集口只认「障碍：」—— 夹具换，验证意图不变
+	//   （两条真障碍仍要落两行、幂等仍要只落一次）。旧「建议N」不再收，见 gap_idea_0b_test.go。
+	body := "收口正文\n障碍：某条命令太难用\n障碍：判词看不懂\n"
 	sweepTaskSuggestions(&Task{ID: "task-x"}, body)
 	sweepTaskSuggestions(&Task{ID: "task-x"}, body) // 幂等：第二次不该再加行
 

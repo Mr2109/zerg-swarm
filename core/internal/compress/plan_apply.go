@@ -28,6 +28,7 @@ func ApplyPlanned(ctx context.Context, segs []Segment, pol Policy) (Result, erro
 	if pol.Summarize == nil {
 		return Result{}, fmt.Errorf("plan: 未注入摘要器，无法按规划压缩")
 	}
+	// 粘性由上层按会话传 WithSticky（本调用点不传 opts ⇒ 行为与改动前完全一致）。
 	batches, tail, err := planByTokens(segs, pol.Budget, PlanTailPct, PlanBatchTokens)
 	if err != nil {
 		// 「无可压缩段」不是故障：返回 none 让调用方走空转闸（历史逐字不变），不烧一次 infer。

@@ -132,6 +132,15 @@ CREATE TABLE IF NOT EXISTS compact_snapshots (
     tokens_avail INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_compact_snapshots_session ON compact_snapshots(session_id, at);
+
+CREATE TABLE IF NOT EXISTS segment_index (
+    session_id TEXT NOT NULL,
+    seg_id     TEXT NOT NULL,
+    bytes      INTEGER DEFAULT 0,
+    tokens     INTEGER DEFAULT 0,
+    updated_at INTEGER DEFAULT 0,
+    PRIMARY KEY(session_id, seg_id)
+);
 `
 
 // chatDSN — 对话库的 DSN：在路径上挂 `busy_timeout`（毫秒）。
@@ -343,6 +352,13 @@ func (s *ChatStore) init() error {
 	if !s.hasColumn("messages", "tool_call_id") {
 		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN tool_call_id TEXT DEFAULT ''"); err != nil {
 			return fmt.Errorf("chat: 迁移 tool_call_id 失败: %w", err)
+		}
+	}
+	// ★ 2026-12-09（S8）：messages 加 bytes —— 段字节（P4 后半截落盘）。
+	//   幂等：与 pruned_content / step_index / suspect / superseded / tool_call_id 同一手法放在版本闸之外。
+	if !s.hasColumn("messages", "bytes") {
+		if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN bytes INTEGER DEFAULT 0"); err != nil {
+			return fmt.Errorf("chat: 迁移 messages.bytes 失败: %w", err)
 		}
 	}
 	// ★ 2026-11-09（GAP-20261109-13）：sessions 加 read_only —— 只读会话。

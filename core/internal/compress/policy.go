@@ -26,6 +26,7 @@ const (
 	KindPlan           Kind = "plan"           // 计划 / 未完成 todo
 	KindMemory         Kind = "memory"         // 长期记忆 / state.md 段落
 	KindRepresentation Kind = "representation" // 结构表征（表格、索引、摘要块）
+	KindIndex          Kind = "index"          // 索引/目录段：压缩输入的**一部分**，但永不参与摘要（GAP-20261209 三层记忆 L1）
 )
 
 // Trigger —— 触发来源（审计三维修订之一）。

@@ -166,6 +166,20 @@ var cdnExemptA = []cdnRow{
 		objFlat: "LICENSE , NOTICE , SECURITY.md , CONTRIBUTING.md , THIRD_PARTY_LICENSES.md"},
 }
 
+// cdnConventionalCaps —— ①（N1 全大写词干）的**规则级豁免**（Mr2109 2026-12-09 拍板）。
+//
+// 病：README/LICENSE/CHANGELOG 这类是**行业与工具链约定名**（GitHub 首页、npm/Go 工具链、
+// Keep a Changelog 都按字面找），改名即坏约定 ⇒ 门的「可改面」恒为 0，但 N1 仍天天判红。
+// 红久了没人看，门等于失效。
+//
+// ★ 口径：**只豁免「完整等于惯用名」的文件名**，不豁免目录、不豁免 `README-old` 这类带后缀的；
+// ★ **豁免 ≠ 放行**：命中仍**计数**、仍以 **WARN** 输出 ⇒ 命名面变脏依然看得见，不会被静默掩盖。
+var cdnConventionalCaps = map[string]bool{
+	"README": true, "LICENSE": true, "CHANGELOG": true, "NOTICE": true,
+	"AUTHORS": true, "CONTRIBUTORS": true, "AGENTS": true, "CLAUDE": true,
+	"SECURITY": true, "COPYING": true, "INSTALL": true, "TODO": true,
+}
+
 var cdnExemptB = []cdnRow{
 	{id: "B01", kind: "reserved", rules: []string{"N1"},
 		paths: []string{"README.md", "AGENTS.md", "SKILL.md", "VERSION", "CHANGELOG.md"},
@@ -808,7 +822,17 @@ func cdnJudgeName(rel, kind string) []cdnHit {
 		hits = append(hits, cdnHit{rule, sev, msg, row, shape})
 	}
 	if cdnCapsStem.MatchString(stem) {
-		add("N1", fmt.Sprintf("词干 %s 全为大写拉丁字母", cdnPyRepr(stem)), nil)
+		if cdnConventionalCaps[stem] {
+			// ★ 规则级豁免（2026-12-09 拍板）：行业约定名不判红，**但仍计数**（WARN）——
+			//   豁免的是「要不要改名」，不是「这条命中有没有发生」。
+			hits = append(hits, cdnHit{
+				rule: "N1", sev: "WARN",
+				msg: fmt.Sprintf("词干 %s 全为大写拉丁字母（行业约定名 · 规则级豁免）", cdnPyRepr(stem)),
+				row: cdnExemptRowFor(rel, "N1", kind, nil, stem, base),
+			})
+		} else {
+			add("N1", fmt.Sprintf("词干 %s 全为大写拉丁字母", cdnPyRepr(stem)), nil)
+		}
 	}
 	badSet := map[rune]bool{}
 	for _, c := range base {
@@ -1170,8 +1194,15 @@ func cdnPrintReport(w io.Writer, rep *cdnReport, maxExamples int) {
 		if n == 0 {
 			continue
 		}
+		// ★ 2026-12-09（09-01 拍板落地）：等级按**实际可改面**印，不按规则声明印。
+		//   原先恒印 r.sev ⇒ N1 明明「可改面 0」（26 条全是 README/LICENSE 这类行业约定名，
+		//   已被豁免登记）却每天以 [FAIL] 出现 ⇒ 长期红 = 没人看 = 门失效。全豁免时印 [OK]。
+		sev := r.sev
+		if sev == "FAIL" && rep.perRuleLive[r.rid] == 0 {
+			sev = "OK"
+		}
 		fmt.Fprintf(w, "  %s [%s] %s —— 命中 %d（可改面 %d · 冻结区 %d）\n",
-			r.rid, r.sev, r.what, n, rep.perRuleLive[r.rid], rep.perRuleFrozen[r.rid])
+			r.rid, sev, r.what, n, rep.perRuleLive[r.rid], rep.perRuleFrozen[r.rid])
 		ex := rep.examples[r.rid]
 		for i, line := range ex {
 			if i >= maxExamples {

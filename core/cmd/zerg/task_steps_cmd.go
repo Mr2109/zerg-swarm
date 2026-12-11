@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -137,6 +138,46 @@ func countDone(steps []taskStep) int {
 //   - len(d.Steps) == 0 ⇒ nil（老任务没有步清单，维持现状放行）
 //   - 有步且全部 Done==true ⇒ nil
 //   - 有步且有任一 Done==false ⇒ 返回错误，逐条点名未完成的步号与 do
+//
+// stepsUncoveredBy —— `--steps-covered` 的解析与覆盖判定（GAP-20261209-11）。
+//
+// covered 取值：`all` 或逗号分隔的步号（`1,2,3`）。返回**未被覆盖的未 done 步号**。
+// 口径：只允许「申报覆盖」未 done 的步；少报一个就返回它（调用方据此拒），✗ 不许模糊放过。
+func stepsUncoveredBy(d taskStepsDoc, covered string) ([]int, error) {
+	c := strings.ToLower(strings.TrimSpace(covered))
+	if c == "" {
+		return nil, fmt.Errorf("--steps-covered 为空")
+	}
+	allow := map[int]bool{}
+	if c != "all" {
+		for _, part := range strings.Split(c, ",") {
+			p := strings.TrimSpace(part)
+			if p == "" {
+				continue
+			}
+			n, err := strconv.Atoi(p)
+			if err != nil || n <= 0 {
+				return nil, fmt.Errorf("--steps-covered 里有非步号：%q", p)
+			}
+			allow[n] = true
+		}
+		if len(allow) == 0 {
+			return nil, fmt.Errorf("--steps-covered 读不出任何步号")
+		}
+	}
+	var missing []int
+	for _, s := range d.Steps {
+		if s.Done {
+			continue
+		}
+		if c == "all" || allow[s.N] {
+			continue
+		}
+		missing = append(missing, s.N)
+	}
+	return missing, nil
+}
+
 func taskStepsDoneGate(d taskStepsDoc) error {
 	if len(d.Steps) == 0 {
 		return nil

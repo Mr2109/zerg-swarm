@@ -50,7 +50,7 @@ func Load(home string) Config {
 
 	f, err := os.Open(ConfigPath)
 	if err != nil {
-		return cfg
+		return applyEggRootEnv(cfg)
 	}
 	defer f.Close()
 	var eggRoots []string
@@ -79,10 +79,25 @@ func Load(home string) Config {
 	}
 	// 半份配置不生效：任一键缺失 ⇒ 整份回落（避免"只认一半"的静默半开）。
 	if len(eggRoots) == 0 || mntRoot == "" {
-		return cfg
+		return applyEggRootEnv(cfg)
 	}
 	cfg.EggRoots = eggRoots
 	cfg.MntRoot = mntRoot
 	cfg.Source = "file:" + ConfigPath
+	return applyEggRootEnv(cfg)
+}
+
+// applyEggRootEnv —— `ZERG_EGG_ROOT` 覆盖（最高优先 · 单根）。
+//
+// ★ GAP-20261208-04（2026-12-09）：家族侧 core/cmd/zerg/family_egg.go:81-84 的优先级是
+// `--root > ZERG_EGG_ROOT > ~/.zerg/eggs`，而本包此前完全不看 env ⇒ 设了 env 之后
+// 「egg 家族认一处、多根配置认另一处」，实测 egg info 报多枚「盘上缺件」、装蛋 502。
+// ★ 2026-12-09 二修：原先这段只写在「配置文件解析成功」那条出口上，**配置缺省时提前 return
+// 根本走不到**（判据件 TestLoadZergEggRootEnv 抓到的真 bug）⇒ 抽出函数，两条出口都过它。
+func applyEggRootEnv(cfg Config) Config {
+	if p := strings.TrimSpace(os.Getenv("ZERG_EGG_ROOT")); p != "" {
+		cfg.EggRoots = []string{p}
+		cfg.Source = "env:ZERG_EGG_ROOT"
+	}
 	return cfg
 }

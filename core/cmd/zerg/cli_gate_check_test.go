@@ -421,7 +421,8 @@ func TestGateCheckGoEntryTableComplete(t *testing.T) {
 	// ★ 2026-11-22（GAP-20261122-02）⇒ 207→208：新增 `check-egg-baseline`（蛋的底线 L1 判据）。
 	// ★ 2026-12-07（SD-06）⇒ 208→209：新增 `gen-chat-families`（对话面族表生成器）。
 	// ★ 2026-12-08（SD-01）⇒ 209→210：新增 `sync-derivations`（派生面一次补齐）。
-	if got := len(gateCheckGoEntry); got != 210 {
+	// ★ 2026-12-10（IDEA-4）：210→211 —— 新增 `gap idea dedup` 入口。
+	if got := len(gateCheckGoEntry); got != 211 {
 		t.Fatalf("进程内 Go 表项数要 == 210，得到 %d", got)
 	}
 	// ★ 放宽（2026-10-07 退役批）：旧不变量「表键必在名录」⇒「表键 ⇒ 名录 **或** inproc 键 二者其一」。

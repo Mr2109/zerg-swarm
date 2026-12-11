@@ -57,6 +57,9 @@ func TestMain(m *testing.M) {
 	// 用例内仍可用 t.Setenv 覆盖（结束后自动恢复到这里的值）。
 	_ = os.Setenv("ZERG_STATE_DIR", dir)
 	legacyTasksFile = filepath.Join(dir, "legacy-zerg-tasks.json") // 不存在 ⇒ 用例不会读真机 /tmp
+	// GAP-20261209-15：生产要求「没有任务级工作树就拒跑」；单测直接调 runTaskSteps、不带树
+	// ⇒ 这里置 false（只影响测试进程，运行时恒 true）。
+	stepRequireWorktree = false
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
@@ -215,6 +218,7 @@ func TestMasterScheduler_Pause(t *testing.T) {
 	isolateTasksFile(t)
 	isolateTaskRoot(t)
 	s := NewMasterScheduler("/bin/echo", 2)
+	t.Cleanup(s.Close) // GAP-20261205-05：先停常驻协程再删 TempDir
 	// 2026-09-05 修: 清全局持久化残留（其他测试/真实运行写 /tmp/zerg-tasks.json——
 	// NewMasterScheduler 恢复旧任务入队致 QueueLen 断言污染）——再清一次本测试入队的
 	defer func() {
@@ -261,6 +265,7 @@ func TestMasterScheduler_SessionID(t *testing.T) {
 	isolateTasksFile(t)
 	isolateTaskRoot(t)
 	s := NewMasterScheduler("/bin/echo", 2)
+	t.Cleanup(s.Close) // GAP-20261205-05：先停常驻协程再删 TempDir
 	task := &Task{ID: "t1", Description: "test", Priority: PriorityInternal, SessionID: "sess-1"}
 	s.runTask(task)
 	// T3a/T3e 后：runChatTask 建会话并置 running；本用例未注 ChatInfer ⇒ 走「无推理端 ⇒ failed」分支。
@@ -274,6 +279,7 @@ func TestMasterScheduler_SessionID(t *testing.T) {
 // TestChatTaskAdmissible_SlotFull — 会话槽位满：会话任务不可派发，非会话任务可派发。
 func TestChatTaskAdmissible_SlotFull(t *testing.T) {
 	s := NewMasterScheduler("/bin/echo", 2)
+	t.Cleanup(s.Close) // GAP-20261205-05：先停常驻协程再删 TempDir
 	s.chatMaxConcurrent = 1
 	s.chatInflight = 1
 
@@ -292,6 +298,7 @@ func TestChatTaskAdmissible_SlotFull(t *testing.T) {
 // TestChatTaskAdmissible_SlotFree — 会话槽位空闲：会话任务可派发。
 func TestChatTaskAdmissible_SlotFree(t *testing.T) {
 	s := NewMasterScheduler("/bin/echo", 2)
+	t.Cleanup(s.Close) // GAP-20261205-05：先停常驻协程再删 TempDir
 	s.chatInflight = 0
 
 	sessionTask := &Task{ID: "s1", SessionID: "sess-1"}
@@ -317,6 +324,7 @@ func TestMasterScheduler_PartialExit(t *testing.T) {
 		t.Fatalf("写退出脚本: %v", err)
 	}
 	s := NewMasterScheduler(script, 2)
+	t.Cleanup(s.Close) // GAP-20261205-05：先停常驻协程再删 TempDir
 
 	task := &Task{ID: "partial-1", Description: "run subset"}
 	s.runTask(task)

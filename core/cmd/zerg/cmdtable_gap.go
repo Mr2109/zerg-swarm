@@ -298,13 +298,20 @@ func cmdtable_gap() []*command {
 		//   读面接入点：`gap ls` 在 `--state` 全落在未闭集里时优先读它，**必校验整件 sha256**，
 		//   不一致 ⇒ 回全读 ＋ 告警（读数与退码都不变）。退码：0/1/2/8（2 = 借用档拒执）。
 		{
-			path:     []string{"gap", "export-open"},
-			kind:     "GapExportOpen",
-			summary:  "（**写面 · 原子写盘**）把未解决缺口（仍缺/已派/已立项/回归）导出一份快照件，让 `gap ls` 读得更快（快照由账本自动生成、账本一字不动；重复跑结果不变；整份原子替换；校验不过自动回退到全量读账）",
-			usage:    "zerg gap export-open [--json <字段>]",
-			arity:    "none",
-			args:     []string{"（无位置参数：要只看不写用 `zerg gap export --dry-run`（只打屏、不写盘、零落件））"},
-			fields:   gapExportOpenFields,
+			path: []string{"gap", "export-open"},
+			kind: "GapExportOpen",
+			// ★ 2026-12-10（Mr2109 拍 A/B 分治）：本命令**存在目的就是落快照件**，
+			//   不能像 `gap view` 那样改成默认不写 ⇒ 按门131 规矩登记进危险档 D1（只重生成快照、不碰真源）。
+			danger:  &dangerSpec{dangerD2, "状态快照件", "重生成 `state/zerg-cli-gaps.open.jsonl` 快照（真源一字不动 · 原子替换 · 校验不过自动回退全量读账 · 可逆：删该件即回原态）", "Mr2109 2026-12-10 拍：view 走默认零写盘，export-open 的**存在目的就是落快照** ⇒ 按 D2 登记（--yes 才真写）", false, dangerScopeOutRepo},
+			summary: "（**写面 · 原子写盘**）把未解决缺口（仍缺/已派/已立项/回归）导出一份快照件，让 `gap ls` 读得更快（快照由账本自动生成、账本一字不动；重复跑结果不变；整份原子替换；校验不过自动回退到全量读账）",
+			usage:   "zerg gap export-open [--dry-run | --yes] [--json <字段>]",
+			arity:   "none",
+			args:    []string{"（无位置参数：要只看不写用 `zerg gap export --dry-run`（只打屏、不写盘、零落件））"},
+			fields:  gapExportOpenFields,
+			// ★ 2026-12-10：补 opened —— 本命令**有实现**（cmdGapExportOpen）且已进危险档，
+			//   登记却是 `opened:false` ⇒ `TestDangerOpenedFace` 判「表 ↔ 实现脱钩」。
+			//   它不是"真跑自拒"的占位档，是一个能跑的写面命令 ⇒ opened 应为 true。
+			opened:   true,
 			endpoint: "",
 			run:      cmdGapExportOpen,
 		},
@@ -321,8 +328,8 @@ func cmdtable_gap() []*command {
 		{
 			path:     []string{"gap", "view"},
 			kind:     "GapView",
-			summary:  "生成缺口账三视图（只读派生件、真源一字不动）：积压（只列仍缺）/ 趋势（一版一行）/ 不做（含理由）· `--check` 重算后与盘上件逐字节比（不一致 ⇒ 1）",
-			usage:    "zerg gap view [--check] [--json <字段>]",
+			summary:  "生成缺口账三视图（默认**只打屏、零写盘**；`--out <目录>` 才落件；真源一字不动）：积压（只列仍缺）/ 趋势（一版一行）/ 不做（含理由）· `--check` 重算后与盘上件逐字节比（不一致 ⇒ 1）",
+			usage:    "zerg gap view [--check] [--out <目录>] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：三件成套生成/校验）"},
 			fields:   gapViewFields,
@@ -591,7 +598,7 @@ func cmdtable_gap() []*command {
 			path:     []string{"gap", "idea", "add"},
 			kind:     "GapIdeaAdd",
 			summary:  "记想法：随手记一条（写面 · `--dry-run` 恒 0 · 缺 `--yes` ⇒ 2）：落一行到 `<状态目录>/zerg-cli-gap-candidates.jsonl`（`cid`/`source`/`raw`/`created_at`/`ttl_days`（缺省 7 · `--ttl-days <N>` 可改）/`status=pending`/`fp`/`want`/`why`/`anchor`/`seen`）· 账一字不动（`gap add` 仍是唯一入账）· 同 source 同 fp ⇒ 幂等 0 · 顺带七日归档（超各自 `ttl_days` 的搬入 `…archive-<日期>.jsonl`）· `--source` 缺省 `human`，取值表外 ⇒ 2 并点名",
-			usage:    "zerg gap idea add --symptom <一句> [--want <要什么>] [--why <为什么>] [--anchor <件:行>] [--ttl-days <N>] [--source <guard|gate|egg|human>] [--unit <件路径>] [--gate-step <步>] [--log-path <件>] [--rc <N>] [--dry-run | --yes] [--json <字段>]",
+			usage:    "zerg gap idea add --symptom <一句> [--want <要什么>] [--why <为什么>] [--anchor <件:行>] [--anchor-rev <rev>] [--kind <缺陷|安全|优化|疑点>] [--observed <现象·同 --symptom>] [--expected <期望>] [--tags <逗号分隔>] [--expect-fail <命令>] [--expect-pass <命令>] [--check] [--ttl-days <N>] [--source <guard|gate|egg|human>] [--unit <件路径>] [--gate-step <步>] [--log-path <件>] [--rc <N>] [--dry-run | --yes] [--json <字段>]",
 			arity:    "none",
 			args:     []string{"（无位置参数：全部走旗标）"},
 			fields:   gapIdeaFields,
@@ -698,6 +705,21 @@ func cmdtable_gap() []*command {
 			opened:   true,
 			endpoint: "",
 			run:      cmdGapIdeaPromote,
+		},
+		// ★ IDEA-4（2026-12-10 · Mr2109 拍「去重落地」）：离线去重。
+		//   默认 dry-run（只打屏、零写盘）；`--confirm=<本机名> --yes` 才写，且**只改状态不改行数**
+		//   （被并行 `status=merged` + `merged_into`，原行保留 ⇒ 可逆：改回 pending 即撤销）。
+		{
+			path:     []string{"gap", "idea", "dedup"},
+			kind:     "GapIdeaDedup",
+			summary:  "去重（写面 · 默认 dry-run 恒 0 · `--confirm=<本机名> --yes` 才写）：全池两两比 —— Jaccard ≥ 0.70 且（锚相同或都为空）⇒ **merge**；0.50–0.70 ⇒ **review**（只列不并）；锚不同且都非空 ⇒ **一律不并**（不同落点 = 不同事实）。合并只改被并行的 `status=merged` + `merged_into=<代表 cid>`（代表件取 cid 最小 · **原行不删** · 可逆），并落 `<状态目录>/gap-dedup-map.jsonl` 审计件；真源与 fp 一字不动",
+			usage:    "zerg gap idea dedup [--dry-run | --confirm=<本机名> --yes] [--json <字段>]",
+			arity:    "none",
+			args:     []string{"（无位置参数：全池两两比 · 每 200 行一块）"},
+			danger:   &dangerSpec{dangerD3, "本机名", "把被并行 `status` 置 `merged` 并写 `merged_into`（**行不删** · 可逆：改回 `pending` 即撤销）+ 落 `gap-dedup-map.jsonl`；真源一字不动", "IDEA-4 · 实施清单-意见池-20261210.md §4", true, dangerScopeOutRepo},
+			opened:   true,
+			endpoint: "",
+			run:      cmdGapIdeaDedup,
 		},
 		{
 			path:     []string{"gap", "idea", "discard"},

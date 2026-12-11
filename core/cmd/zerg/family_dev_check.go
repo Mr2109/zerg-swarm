@@ -1155,10 +1155,29 @@ func devRunGoArgs(mode, pkg, runPattern string) []string {
 	return append(args, pkg)
 }
 
+// devRunQuietTelemetry —— ★ 2026-12-10（门131 破承诺 · BLK3）：`dev test` 声明「默认档零写盘」，
+// 但裸跑实测写了 15669 件，全是 `$HOME/Library/Application Support/go/telemetry/**` 的
+// go 工具链遥测计数文件 —— 不是被测代码写的，是**子进程 go 自己写的**。
+// 治法是压住子进程的遥测落点（不是放宽盘点声明去迁就）：
+//
+//	GOTELEMETRY=off        关掉遥测数据收集/上报
+//	GOTELEMETRYDIR=<临时>  即便有计数也落在临时目录，不碰 $HOME
+func devRunQuietTelemetry(env []string) []string {
+	dir := filepath.Join(os.TempDir(), "zerg-go-telemetry")
+	out := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "GOTELEMETRY=") || strings.HasPrefix(kv, "GOTELEMETRYDIR=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GOTELEMETRY=off", "GOTELEMETRYDIR="+dir)
+}
+
 // devRunEnv —— 子进程环境：TMPDIR 指向不可用目录时回落到系统临时根，
 // 否则 `go` 在 `creating work dir` 一步失败、被误读成「代码编不过」（实测）。
 func devRunEnv() ([]string, string) {
-	env := os.Environ()
+	env := devRunQuietTelemetry(os.Environ())
 	td := os.Getenv("TMPDIR")
 	if td != "" {
 		if st, err := os.Stat(td); err == nil && st.IsDir() {

@@ -42,7 +42,13 @@ const (
 )
 
 var (
-	// chatSuggestLineRe —— 主形态：`建议1：…` / `建议1: …` / `建议 1：…`（全角数字 １-９ 也收）。
+	// ★ IDEA-0B（2026-12-10 · Mr2109 拍「记意见只能是缺陷和优化」）：
+	//   **采集只认「障碍：」**。为什么不是「建议N」：那是宪法强填的格式（每轮必给 3 条），
+	//   产出的 87% 是"建议增加日志/建议补测试"这类没有落点的套话 —— 池里 1355 条绝大多数是它。
+	//   上游已断源（宪法改「遇到障碍才记」+ PromptRev），这里是**下游兜底**：
+	//   即便有旧提示词的会话再吐「建议N」，也不再进主池，只落旁路件计数（可审计、可回滚）。
+	chatObstacleLineRe = regexp.MustCompile(`^障碍[ \t　]*[：:][ \t　]*(.+)$`)
+	// chatSuggestLineRe —— **旁路识别用**（不再进主池）：`建议1：…` / `建议 1：…`（全角数字 １-９ 也收）。
 	chatSuggestLineRe = regexp.MustCompile(`^建议[ \t　]*[1-9１-９][ \t　]*[：:、.．][ \t　]*(.+)$`)
 	// chatSuggestOrdBulletRe —— 列表形态：行首序号 + `建议`：`1. 建议1：…` / `2、建议：…`。
 	chatSuggestOrdBulletRe = regexp.MustCompile(`^[1-9１-９][ \t　]*[.．、)][ \t　]*建议[ \t　]*([1-9１-９][ \t　]*)?[：:、.．][ \t　]*(.+)$`)
@@ -81,7 +87,7 @@ func chatSuggestTrimLine(line string) string {
 //
 // 只认**行首**形态：正文中间的「…建议1：…」（叙述里的引用）不算一条 —— 宁可漏收也不误收，
 // 误收会直接污染分诊队列（设计稿 §4「误并会静默吃掉一条真建议」的同一取舍）。
-func chatSuggestParse(content string) (items []chatSuggestItem, bad []string) {
+func chatSuggestParse(content string) (items []chatSuggestItem, bad []string, bypass []string) {
 	body := strings.ReplaceAll(content, "\r\n", "\n")
 	for _, raw := range strings.Split(body, "\n") {
 		t := chatSuggestTrimLine(raw)
@@ -89,10 +95,14 @@ func chatSuggestParse(content string) (items []chatSuggestItem, bad []string) {
 			continue
 		}
 		want := ""
-		if m := chatSuggestLineRe.FindStringSubmatch(t); m != nil {
-			want = m[1]
+		if m := chatObstacleLineRe.FindStringSubmatch(t); m != nil {
+			want = m[1] // ★ 主形态（IDEA-0B）：`障碍：<现象>…`
+		} else if m := chatSuggestLineRe.FindStringSubmatch(t); m != nil {
+			bypass = append(bypass, t) // ★ 建议N ⇒ 旁路（不进主池）
+			continue
 		} else if m := chatSuggestOrdBulletRe.FindStringSubmatch(t); m != nil {
-			want = m[2]
+			bypass = append(bypass, t)
+			continue
 		} else if chatSuggestLookRe.MatchString(t) || chatSuggestLookOrdRe.MatchString(t) {
 			bad = append(bad, t)
 			continue
@@ -108,7 +118,7 @@ func chatSuggestParse(content string) (items []chatSuggestItem, bad []string) {
 		// v0.7：现象取自尾段前那句；无尾段 ⇒ sym == want（老格式 FP 逐字不变）。
 		items = append(items, chatSuggestItem{Raw: t, Want: sym, FP: gapSuggestionFP(sym, ""), Anchor: anc, Impact: imp, Repro: rep})
 	}
-	return items, bad
+	return items, bad, bypass
 }
 
 // chatSuggestImpactClosed —— 影响面六值闭集（与 `gapImpactClosed` 同源 `family_gap.go:171`）。
@@ -269,6 +279,36 @@ func chatSuggestErrAppend(sid, msgID, reason string) {
 	_, _ = f.WriteString(string(b) + "\n")
 }
 
+// chatSuggestBypassAppend —— 「建议N」旁路件：`<状态目录>/chat-suggest-bypass-<YYYY-MM-DD>.jsonl`。
+//
+// 为什么"隔离"而不是"丢弃"（Mr2109「面对缺失默认补齐保留」）：
+// 断源之后若发现某类真意见被误伤，旁路件是唯一可回捞的凭据；
+// 同时它天然给出一个日计数 —— 上游提示词是否真断了，看这个件是否还在长。
+func chatSuggestBypassAppend(sid, msgID string, lines []string) error {
+	dir := filepath.Dir(gapPoolPath())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, "chat-suggest-bypass-"+gapNow()[:10]+".jsonl")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	ts := gapNow()
+	for _, l := range lines {
+		rec := map[string]string{"sid": sid, "msg_id": msgID, "at": ts, "raw": l}
+		b, err := json.Marshal(rec)
+		if err != nil {
+			continue
+		}
+		if _, err := f.Write(append(b, '\n')); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // chatSuggestSweep —— 壳侧采集的唯一入口（**无返回值 · 无 panic 面**）：解析 ⇒ 入池；任一步失败 ⇒ 错误件一行。
 //
 // 何时不算失败（静默跳过，不记错误件）：正文空 / 没有 message_id（＝服务端没回落库 id，无从挂 origin）。
@@ -278,7 +318,13 @@ func chatSuggestSweep(sid, msgID, content string) {
 	if sid == "" || msgID == "" || strings.TrimSpace(content) == "" {
 		return
 	}
-	items, bad := chatSuggestParse(content)
+	items, bad, bypass := chatSuggestParse(content)
+	if len(bypass) > 0 {
+		// ★ IDEA-0B：旁路隔离件（**不进主池**）—— 按日一件，追加写；只计数不判定。
+		if err := chatSuggestBypassAppend(sid, msgID, bypass); err != nil {
+			chatSuggestErrAppend(sid, msgID, "旁路件写不进："+err.Error())
+		}
+	}
 	if len(bad) > 0 {
 		chatSuggestErrAppend(sid, msgID,
 			fmt.Sprintf("有 %d 行像建议但解析不了（首例：%s）", len(bad), firstLine(bad[0])))

@@ -2529,6 +2529,13 @@
    "语义": "dryrun.v1",
    "零副作用判据": "无执行面：`--dry-run` 只作 `gapJudgeArgvKind` 判词的**夹具串**，本件只断言「树里没有」与「落在写面」两档判词",
    "备注": "2026-12-08 新增（判词分档判据）"
+  },
+  {
+   "file": "core/cmd/zerg/family_gap_dedup.go",
+   "类": "命令面三态（`gap idea dedup`：默认 **dry-run（只打屏）**；`--confirm=<本机名> --yes` 才写被并行 status/merged_into；`--dry-run` 与 `--yes` 同给 ⇒ 共享判定 `dryRunYesConflict`）",
+   "语义": "dryrun.v1",
+   "零副作用判据": "默认（不给 --yes）只把 merge/review 计划打到 stdout，池件 sha256 前后相同；`--dry-run` 同上；写法未变则一个字节不写",
+   "备注": "IDEA-4（2026-12-10）新件：与 family_gap.go 同一套 dryrun.v1 语义，故登记为同一类而非新语义"
   }
  ]
 }

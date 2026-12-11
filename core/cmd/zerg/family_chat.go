@@ -3856,6 +3856,14 @@ func chatCreateSession(inv *invocation, stderr io.Writer, pinMachine string) (st
 // chatNewSessionCall —— 建会话的**唯一**实现（`label` 只影响人面那一行 · 请求体与校验一处不分叉）。
 func chatNewSessionCall(inv *invocation, stderr io.Writer, label, pinMachine string) (string, int) {
 	body := map[string]any{"source": chatSourceCLI}
+	// ★ GAP-20261209-09（2026-12-09 实测）：派单别名写进标题 ——
+	//   原来请求体只有 source/model/machine，后端标题空 ⇒ 侧栏全显示「新会话<机器>」，
+	//   四路并开分不清哪条对应哪片。
+	if raw := strings.TrimSpace(inv.flagVal("--as")); raw != "" {
+		if name, ok := chatAliasClean(raw); ok {
+			body["title"] = name
+		}
+	}
 	if v := strings.TrimSpace(inv.modelWant); v != "" {
 		body["model"] = v
 	}

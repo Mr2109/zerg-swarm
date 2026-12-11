@@ -59,7 +59,7 @@ func (p *PrunerFree) Compress(ctx context.Context, segs []Segment, pol Policy) (
 			return nil, "", err
 		}
 		s := &out[i]
-		if s.Pinned || s.Kind != KindObservation || s.Tokens <= perOutLimit || s.Tokens <= 0 {
+		if s.Pinned || s.Kind == KindIndex || s.Kind != KindObservation || s.Tokens <= perOutLimit || s.Tokens <= 0 {
 			continue
 		}
 		if unload(s) {
@@ -82,7 +82,7 @@ func (p *PrunerFree) Compress(ctx context.Context, segs []Segment, pol Policy) (
 		}
 		idx := -1
 		for i := 0; i < protectedFrom; i++ {
-			if stalled[i] || out[i].Pinned || out[i].Kind != KindObservation || out[i].Tokens <= 0 {
+			if stalled[i] || out[i].Pinned || out[i].Kind == KindIndex || out[i].Kind != KindObservation || out[i].Tokens <= 0 {
 				continue
 			}
 			if idx < 0 || out[i].Tokens > out[idx].Tokens {
@@ -108,7 +108,7 @@ func (p *PrunerFree) Compress(ctx context.Context, segs []Segment, pol Policy) (
 	seen := map[string]bool{}
 	dedup := out[:0]
 	for _, s := range out {
-		if !s.Pinned && s.Text != "" {
+		if !s.Pinned && s.Kind != KindIndex && s.Text != "" {
 			h := Hash(s.Text)
 			if seen[h] {
 				mechanism = "prune"

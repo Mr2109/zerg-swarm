@@ -35,6 +35,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"sort"
@@ -914,23 +915,24 @@ func chsecRunParallel(revs []string, repo string, jobs int, lits []chsecLit, reg
 // ── 参数解析（argparse 面复刻）────────────────────────────────────────────────────────────
 
 type chsecArgs struct {
-	repo          string
-	rng           string
-	jsonOut       string
-	maxHits       int
-	jobs          int
-	shardSpec     string
-	shardOut      string
-	shardTotal    int
-	shardTotalSet bool
-	shardFirst    string
-	shardFirstSet bool
-	selftest      bool
-	help          bool
+	repo            string
+	rng             string
+	jsonOut         string
+	allowJSONInRepo bool // --allow-in-repo：确需把 JSON 报告落进仓内（默认拒）
+	maxHits         int
+	jobs            int
+	shardSpec       string
+	shardOut        string
+	shardTotal      int
+	shardTotalSet   bool
+	shardFirst      string
+	shardFirstSet   bool
+	selftest        bool
+	help            bool
 }
 
 const chsecUsage = "usage: " + chsecProg + " [-h] [--repo REPO] [--range RNG]\n" +
-	"                                [--json JSON_OUT] [--max-hits MAX_HITS]\n" +
+	"                                [--json JSON_OUT] [--max-hits MAX_HITS] [--allow-in-repo]\n" +
 	"                                [--jobs JOBS] [--self-test]\n"
 
 const chsecHelpBody = chsecUsage + "\n" +
@@ -1031,6 +1033,8 @@ func (a *chsecArgs) setOpt(canon, val string) error {
 		a.rng = val
 	case "--json":
 		a.jsonOut = val
+	case "--allow-in-repo":
+		a.allowJSONInRepo = true
 	case "--max-hits":
 		n, err := strconv.Atoi(val)
 		if err != nil {
@@ -1323,6 +1327,13 @@ func checkHistorySecretsGateMain(stdout, stderr io.Writer, argv []string) (rc in
 	}
 
 	if a.jsonOut != "" {
+		// 治本（GAP：`--json entries` 把 185MB 报告写进仓根、随提交入库）：默认拒落仓内。
+		if !a.allowJSONInRepo {
+			if err := chsecGuardJSONInRepo(root, a.jsonOut); err != nil {
+				fmt.Fprintf(stderr, "✗ %v ⇒ 判不了(2)\n", err)
+				return 2
+			}
+		}
 		if hits == nil {
 			hits = []chsecHit{}
 		}
@@ -1486,6 +1497,28 @@ var (
 )
 
 type chsecFixtureFile struct{ rel, body string }
+
+// chsecGuardJSONInRepo —— JSON 报告不许落进仓内（相对路径按仓根解析，不信 CWD）。
+// 为什么要它：`--json entries` 在仓根产出一份 185MB（666 万行）报告，被 v2.5.14 那次
+// 提交顺手带进历史 ⇒ `code find` 永远跳过它、仓体积被撑大。确需落仓内必须显式
+// `--allow-in-repo`（命令面可见）。
+func chsecGuardJSONInRepo(root, out string) error {
+	if root == "" {
+		return nil
+	}
+	abs := out
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(root, out)
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil {
+		return nil
+	}
+	if rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))) {
+		return fmt.Errorf("JSON 报告落点 %q 在仓内（仓根 %s）—— 大报告会随提交入库；改到仓外（如 /tmp/…），确需落仓内再加 --allow-in-repo", out, root)
+	}
+	return nil
+}
 
 func chsecWriteFile(path, text string) error {
 	dir := chsecPyDirname(path)

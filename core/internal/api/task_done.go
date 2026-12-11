@@ -172,11 +172,27 @@ func (s *MasterScheduler) MarkTaskDone(taskID string, ev *DoneEvidence) (string,
 	}
 	if t, ok := s.history[taskID]; ok {
 		st := t.Status
-		s.mu.Unlock()
 		if st == StatusDone {
+			s.mu.Unlock()
 			return "already_done", nil
 		}
-		return "", fmt.Errorf("task %s 已在历史里，状态 %s（不是 done）", taskID, st)
+		// ★ 2026-12-09（Mr2109 按推荐拍板）：**history 里的 paused 允许结为 done**。
+		//   病灶：任务一被暂停即迁入 history，之后活真干完、缺口也销了，却因不在 queue 里
+		//   永远 done 不了 ⇒ 账与事实两张皮（实测 17 条「缺口转任务」里 10 条已解却结不了账）。
+		//   分寸：只放宽 paused。**cancelled 仍不放** —— 撤下是另一条语义，done 不能当洗白；
+		//   证据闸照旧（三格证据 + 步覆盖申报，走 ParseDoneEvidence 与调用方）。
+		if st == StatusPaused {
+			t.applyStatus(StatusDone, time.Now())
+			t.DoneEvidence = ev
+			if err := saveTasksForCancel(s.queue, s.running, s.history, s.waiting); err != nil {
+				s.mu.Unlock()
+				return "", fmt.Errorf("任务 %s 结为 done 落盘失败（本次未提交）: %w", taskID, err)
+			}
+			s.mu.Unlock()
+			return "done", nil
+		}
+		s.mu.Unlock()
+		return "", fmt.Errorf("task %s 已在历史里，状态 %s（不是 done；cancelled 属撤下语义，不许用 done 洗白）", taskID, st)
 	}
 	s.mu.Unlock()
 	return "", fmt.Errorf("task %s not found", taskID)

@@ -424,9 +424,14 @@ type MasterScheduler struct {
 	fleetCfgSource func() *config.FleetConfig // 设备模型锁（v0.5）：任务执行机 = 注册表 ∩ 名册 ∩ 锁；nil ⇒ 静态表
 	taskDirForCall string                     // v2.5.6: 当前 zerg 流程任务目录（write_file 工具写文件用）
 	pingMu         sync.Mutex                 // v2.5.6 故障自愈: 模型探活缓存锁
-	pingCache      map[string]pingResult      // v2.5.6 模型探活结果缓存（10s——排队任务不重复 ping）
-	store          StoreReader                // v2.5.6 ping 三级漏斗: 快照读取（第1级——快照优先——0ms）
-	started        bool                       // 2026-09-13 并发修复: 是否已显式 Start（构造期不执行任务——防重复启动后台循环）
+	// GAP-20261205-05：常驻协程此前**没有停止口**，测试 t.Cleanup 先恢复全局 tasksFile，
+	// 协程仍按旧路径写盘 ⇒ TempDir 非空 ⇒ os.RemoveAll 失败 ⇒ 随机红。
+	stopCh    chan struct{}         // Close() 关闭 ⇒ 两个 ticker 循环退出
+	closeOnce sync.Once             // Close 幂等
+	bgWg      sync.WaitGroup        // 常驻协程 join（Close 里等）
+	pingCache map[string]pingResult // v2.5.6 模型探活结果缓存（10s——排队任务不重复 ping）
+	store     StoreReader           // v2.5.6 ping 三级漏斗: 快照读取（第1级——快照优先——0ms）
+	started   bool                  // 2026-09-13 并发修复: 是否已显式 Start（构造期不执行任务——防重复启动后台循环）
 	// ============ P1 优先权（queue-class / queue-aging / queue-device-affinity）============
 	picker   *prioqueue.Picker // class 三档 + 老化 30s + 保留位 4 的决策器（判据全在 prioqueue 包）
 	sticky   prioqueue.Sticky  // 茧 id → 设备（设备粘性；单设备时为空表，零开销）
@@ -496,6 +501,7 @@ func NewMasterScheduler(agentCmd string, maxConcurrent int, store ...StoreReader
 		// ★ 判据账必须装配，否则 ZERG_JUDGE=on 时闸块整段被跳过（nil ⇒ 不阻断），
 		// 灰度就会「看着开着、实际一条判决都不写」—— 实测 2026-11-20 首轮灰度即此。
 		JudgeLedger: newJudgeLedger(""),
+		stopCh:      make(chan struct{}),
 	}
 	if len(store) > 0 {
 		s.store = store[0]
@@ -654,11 +660,18 @@ func (s *MasterScheduler) Start() {
 	s.dispatchLocked()
 	// ★ 2026-11-16：运行期守护 —— 任务 goroutine 无声死掉时槽位不释放（实测卡 2.5 小时、队列不动）。
 	// 每 60s 扫一遍 running：心跳超过 6 分钟没更新的 ⇒ 判定已死，按 waiting_retry 收回重派。
+	s.bgWg.Add(1)
 	go func() {
+		defer s.bgWg.Done()
 		tk := time.NewTicker(60 * time.Second)
 		defer tk.Stop()
 		tick := 0
-		for range tk.C {
+		for {
+			select {
+			case <-s.stopCh:
+				return
+			case <-tk.C:
+			}
 			s.reclaimStaleRunning()
 			// 每 5 分钟对账一次（盘面↔账面）——兜住任何未知路径的丢件。
 			tick++
@@ -680,14 +693,33 @@ func (s *MasterScheduler) Start() {
 	s.startRecoveryLoop()
 }
 
+// Close 停掉常驻协程并等在途循环退出（治本 GAP-20261205-05）。
+// 调用方：测试 t.Cleanup（`t.Cleanup(s.Close)`）—— 有了它，清理先停协程再删目录，
+// 才不会出现"协程拿旧路径继续写盘 ⇒ TempDir 非空"的随机红。
+// 幂等：重复调用不 panic（closeOnce），也不重复等。
+func (s *MasterScheduler) Close() {
+	if s == nil || s.stopCh == nil {
+		return
+	}
+	s.closeOnce.Do(func() { close(s.stopCh) })
+	s.bgWg.Wait()
+}
+
 // startRecoveryLoop 启动恢复调度器（v2.5.6 故障自愈——Mr2109 2026-08-28）
 // 周期性扫描 waiting 任务——双条件判定（熔断冷却过 + 机器 healthy）——满足回队列重派
 // 先例: main.go 本机心跳 goroutine（30s ticker）——同模式
 func (s *MasterScheduler) startRecoveryLoop() {
+	s.bgWg.Add(1)
 	go func() {
+		defer s.bgWg.Done()
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			select {
+			case <-s.stopCh:
+				return
+			case <-ticker.C:
+			}
 			// v2.5.10 接线: 链路 sweep 复用本循环（30s 与判定窗口同量级）—— ✗ 不新造 ticker。
 			// 只判链路: Sweep 不返回任务、sweepBridge 也不碰任何任务态（离线 ≠ failed）。
 			s.sweepBridge()
@@ -1011,7 +1043,8 @@ func (s *MasterScheduler) dispatchLocked() {
 		}
 	}
 	for _, task := range pending {
-		go s.runTask(task)
+		s.bgWg.Add(1)
+		go func() { defer s.bgWg.Done(); s.runTask(task) }()
 	}
 }
 
@@ -2510,7 +2543,8 @@ func (s *MasterScheduler) CancelTask(taskID, reason, note string) (outcome strin
 		s.mu.Unlock()
 		// ⑥ 解锁后真拉起（慢 IO 在锁外）
 		for _, next := range pending {
-			go s.runTask(next)
+			s.bgWg.Add(1)
+			go func() { defer s.bgWg.Done(); s.runTask(next) }()
 		}
 		log.Printf("🚫 scheduler: task %s cancelled (reason=%s)\n", taskID, reason)
 		return CancelOutcomeCancelled, nil

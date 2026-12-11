@@ -44,7 +44,14 @@ func wireChatStore() *ChatStore {
 	wireMu.Lock()
 	defer wireMu.Unlock()
 	if wireStore != nil {
-		return wireStore
+		// ★ 2026-12-10：缓存里的库可能**已被关**——`chat_abatch_test.go` 为验证 v4 迁移会主动
+		//   `st.Close()` 再重开；旧实现把关闭后的句柄一直返回给后续用例 ⇒ 全包随机红
+		//   （实测 `TestRecallToolFiltersBySession` 报 `sql: database is closed`）。
+		//   这里探一次活性：活着就复用，死了就重开（生产路径不会走到"关了就丢"的情形）。
+		if err := wireStore.db.Ping(); err == nil {
+			return wireStore
+		}
+		wireStore = nil
 	}
 	s, err := OpenChatStore()
 	if err != nil {

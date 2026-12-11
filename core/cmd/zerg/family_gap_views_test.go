@@ -86,7 +86,7 @@ func gapViewsRead(t *testing.T, dir, name string) string {
 // ① 三件成套 + 正文不截断 + 竖线转义。
 func TestGapViewThreeArtifacts(t *testing.T) {
 	dir, _ := gapViewsEnv(t, gapViewsFixture())
-	rc, out, errb := gapRun(t, "gap", "view")
+	rc, out, errb := gapRun(t, "gap", "view", "--out", dir)
 	if rc != 0 {
 		t.Fatalf("`gap view` 应 rc=0，得到 %d · out=%q err=%q", rc, out, errb)
 	}
@@ -157,7 +157,7 @@ func TestGapViewThreeArtifacts(t *testing.T) {
 // ③ `--check` 逐字节：一致 0 / 改字节 1 / 缺件 1 / 重算回 0。
 func TestGapViewCheckByteExact(t *testing.T) {
 	dir, _ := gapViewsEnv(t, gapViewsFixture())
-	if rc, out, errb := gapRun(t, "gap", "view"); rc != 0 {
+	if rc, out, errb := gapRun(t, "gap", "view", "--out", dir); rc != 0 {
 		t.Fatalf("先落盘应 rc=0：%d %q %q", rc, out, errb)
 	}
 	rc, out, errb := gapRun(t, "gap", "view", "--check")
@@ -191,7 +191,7 @@ func TestGapViewCheckByteExact(t *testing.T) {
 		t.Fatalf("缺件应 1 且报缺件，得到 %d · out=%q", rc, out)
 	}
 	// 重算 ⇒ 回 0
-	if rc, out, errb := gapRun(t, "gap", "view"); rc != 0 {
+	if rc, out, errb := gapRun(t, "gap", "view", "--out", dir); rc != 0 {
 		t.Fatalf("重算应 rc=0：%d %q %q", rc, out, errb)
 	}
 	if rc, out, _ := gapRun(t, "gap", "view", "--check"); rc != 0 {
@@ -202,7 +202,7 @@ func TestGapViewCheckByteExact(t *testing.T) {
 // ④ 幂等：第二次生成零重写（sha 不变 · 状态 unchanged）；`--json` 一条视图一记录。
 func TestGapViewIdempotent(t *testing.T) {
 	dir, _ := gapViewsEnv(t, gapViewsFixture())
-	if rc, _, errb := gapRun(t, "gap", "view"); rc != 0 {
+	if rc, _, errb := gapRun(t, "gap", "view", "--out", dir); rc != 0 {
 		t.Fatalf("首跑应 0：%q", errb)
 	}
 	sha := func(p string) string {
@@ -214,7 +214,7 @@ func TestGapViewIdempotent(t *testing.T) {
 		return hex.EncodeToString(s[:])
 	}
 	before := sha(filepath.Join(dir, "缺口-积压.md"))
-	rc, out, errb := gapRun(t, "gap", "view")
+	rc, out, errb := gapRun(t, "gap", "view", "--out", dir)
 	if rc != 0 || strings.Count(out, "未重写") != 3 {
 		t.Fatalf("二跑应 3 件全部幂等命中，得到 %d · out=%q err=%q", rc, out, errb)
 	}
@@ -248,7 +248,7 @@ func TestGapViewRefusals(t *testing.T) {
 			gapViewsRec("GAP-20260101-001", "仍缺", "P1", "2026-10-01T00:00:00+08:00", nil),
 			gapViewsRec("GAP-20260101-002", "已归档", "P1", "2026-10-02T00:00:00+08:00", nil),
 		})
-		rc, out, errb := gapRun(t, "gap", "view")
+		rc, out, errb := gapRun(t, "gap", "view", "--out", dir)
 		if rc != 1 || !strings.Contains(errb, "越界") {
 			t.Fatalf("脏账应 1 且点名越界，得到 %d · out=%q err=%q", rc, out, errb)
 		}
@@ -261,7 +261,7 @@ func TestGapViewRefusals(t *testing.T) {
 	t.Run("账不在盘上 rc=8", func(t *testing.T) {
 		dir, _, _ := gapEnv(t)
 		t.Setenv("ZERG_GAP_LEDGER_BORROW", "")
-		rc, out, _ := gapRun(t, "gap", "view")
+		rc, out, _ := gapRun(t, "gap", "view", "--out", dir)
 		if rc != 8 {
 			t.Fatalf("账不在应 8，得到 %d · out=%q", rc, out)
 		}
@@ -278,7 +278,7 @@ func TestGapViewRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("ZERG_GAP_LEDGER_BORROW", borrowed)
-		rc, out, errb := gapRun(t, "gap", "view")
+		rc, out, errb := gapRun(t, "gap", "view", "--out", dir)
 		if rc != 2 || !strings.Contains(errb, "只读借用档") {
 			t.Fatalf("借用档应 2 且自报，得到 %d · out=%q err=%q", rc, out, errb)
 		}
@@ -360,5 +360,23 @@ func TestGapViewJSONFieldsRequired(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "缺口-积压.md")); err == nil {
 		t.Fatalf("用法错时不许落件")
+	}
+}
+
+// TestGapViewDefaultWritesNothing —— ★ 2026-12-10（Mr2109 拍 A · 门131 破承诺 A）：
+// 裸跑 `gap view` **一个字节都不许落**（视图命令不是写面）；只有显式 `--write` 才落件。
+func TestGapViewDefaultWritesNothing(t *testing.T) {
+	dir, _ := gapViewsEnv(t, gapViewsFixture())
+	rc, out, errb := gapRun(t, "gap", "view")
+	if rc != 0 {
+		t.Fatalf("裸跑 `gap view` 应 rc=0（只报计划），得到 %d · out=%q err=%q", rc, out, errb)
+	}
+	for _, name := range []string{"缺口-积压.md", "缺口-趋势.tsv", "决定-不做.md"} {
+		if b, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+			t.Fatalf("裸跑不许落件，却写了 %s（%d B）", name, len(b))
+		}
+	}
+	if !strings.Contains(out, "待写") {
+		t.Fatalf("裸跑应报「待写」计划，实际输出：%q", out)
 	}
 }

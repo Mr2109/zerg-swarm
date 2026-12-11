@@ -90,6 +90,7 @@ func TestLease_ConcurrentRecoverExactlyOnce(t *testing.T) {
 				errs[i] = err
 				return
 			}
+			defer cp.Close()
 			up, err := cp.Load(runID)
 			if err != nil {
 				errs[i] = err
@@ -161,6 +162,7 @@ func TestLease_ConcurrentRecoverExactlyOnce(t *testing.T) {
 	}
 	// ── 赢家确实"接着跑"（不是从零重来）：终局状态里轨迹 = 种子 1 条 + 新 1 条 ──
 	after, _ := NewCheckpointStore(cpDir, DurabilitySync)
+	defer after.Close()
 	final, err := after.Load(runID)
 	if err != nil {
 		t.Fatalf("赢家终局快照应可读：%v", err)
@@ -176,6 +178,7 @@ func TestLease_ConcurrentRecoverExactlyOnce(t *testing.T) {
 	// ── 反例 A：**时间错开**的顺序重放（lease 早已释放）⇒ 仍不得再执行一次 ──
 	// 第二道闸：完成过的 run（已给终答）不再恢复 —— 这是"效果恰好一次"在非并发形状下的那一半。
 	cp3, _ := NewCheckpointStore(cpDir, DurabilitySync)
+	defer cp3.Close()
 	up3, err := cp3.Load(runID)
 	if err != nil {
 		t.Fatalf("Load：%v", err)

@@ -94,6 +94,7 @@ func cmdChatEvents(inv *invocation, stdout, stderr io.Writer) int {
 			if v := cell(turn["rc"]); v != "" {
 				row["rc"] = v
 			}
+			// 优先级：duration_ms 优先，total_ms 兜底（取到即停）。
 			for _, key := range []string{"duration_ms", "total_ms"} {
 				if v := cell(turn[key]); v != "" {
 					row["duration_ms"] = v

@@ -19,6 +19,10 @@ func pushTaskForTest(s *MasterScheduler, t *Task) {
 
 // 槽位满时必须放回队列，不许丢件。
 func TestDispatchKeepsTaskWhenChatSlotFull(t *testing.T) {
+	isolateTasksFile(t) // 真状态文件不许进用例（GAP：队列实得 2 条＝真机残留）
+
+	isolateTaskRoot(t)
+
 	s := NewMasterScheduler("echo", 4)
 	// 会话槽位占满（默认上限 2）：两条带 session 的件已在外。
 	s.chatInflight = 2
@@ -44,6 +48,10 @@ func TestDispatchKeepsTaskWhenChatSlotFull(t *testing.T) {
 
 // 队列里混进 cancelled 件时：弹出后必须进 history（入账），不许消失。
 func TestDispatchRecordsCancelledTaskToHistory(t *testing.T) {
+	isolateTasksFile(t) // 真状态文件不许进用例（GAP：队列实得 2 条＝真机残留）
+
+	isolateTaskRoot(t)
+
 	s := NewMasterScheduler("echo", 4)
 	task := &Task{ID: "task-cancelled", Description: "已取消", Priority: 900}
 	task.applyStatus(StatusQueued, time.Now())
@@ -62,6 +70,10 @@ func TestDispatchRecordsCancelledTaskToHistory(t *testing.T) {
 
 // 正常派发：件要么在 running，要么在队列，总数守恒。
 func TestDispatchConservationNormal(t *testing.T) {
+	isolateTasksFile(t) // 真状态文件不许进用例（GAP：队列实得 2 条＝真机残留）
+
+	isolateTaskRoot(t)
+
 	s := NewMasterScheduler("echo", 2)
 	for i := 0; i < 5; i++ {
 		tk := &Task{ID: "task-cons-" + string(rune('a'+i)), Description: "普通任务", Priority: TaskPriority(10 - i)}

@@ -27,7 +27,7 @@ func (g Guard) Check(before, after []Segment) error {
 		bySource[s.Source][Hash(s.Text)]++
 	}
 	for _, s := range before {
-		if !s.Pinned {
+		if !s.Pinned && s.Kind != KindIndex {
 			continue
 		}
 		if bySource[s.Source][Hash(s.Text)] == 0 {

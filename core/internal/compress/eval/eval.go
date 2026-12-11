@@ -41,11 +41,14 @@ const (
 // 为什么要镜像而不直接用 compress.Segment：后者无 json tag（审计件用大驼峰字段名是
 // 刻意为之，见任务单 §7 风险 4），而样本文件是**构造口径真源**，要给人读。
 type Segment struct {
-	Kind    compress.Kind `json:"kind"`
-	Pinned  bool          `json:"pinned"`
-	Text    string        `json:"text"`
-	RawPtr  string        `json:"raw_ptr,omitempty"`
-	Anchors []string      `json:"anchors,omitempty"`
+	Kind       compress.Kind `json:"kind"`
+	Pinned     bool          `json:"pinned"`
+	Text       string        `json:"text"`
+	RawPtr     string        `json:"raw_ptr,omitempty"`
+	Anchors    []string      `json:"anchors,omitempty"`
+	ToolCallID string        `json:"tool_call_id,omitempty"`
+	Tokens     int           `json:"tokens,omitempty"`
+	Source     string        `json:"source,omitempty"`
 }
 
 // Needle —— 一条必留信息（逐字子串，任务单 规5）。

@@ -92,6 +92,10 @@ func executeChatToolInner(name string, args map[string]any, workDir string) Chat
 	case "session_search":
 		// 检索历史对话（search/read/browse + 恢复指针——给指针不给全文）
 		return res(SessionSearchToolExec(args))
+	case RecallToolName:
+		// ★ 2026-12-09（P3 召回常驻）：压缩后原文可按关键词搜回。
+		//   与 session_search 同一实现，只是常驻可见（模型不用先 tool_search 发现）。
+		return res(RecallToolExec(args))
 	// ── 文件增强 ──
 	case "diff_files":
 		return res(diffFiles(args, workDir))

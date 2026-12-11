@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -58,6 +59,14 @@ func dropMsgsAt(msgs []map[string]any, idx []int) []map[string]any {
 	return out
 }
 
+// tokenBudgetHit —— 总 token 预算判定（limit<=0 ⇒ 恒 false = 不限；0=无上限是 2026-11-04 拍的既有口径）。
+func tokenBudgetHit(limit, used int) bool {
+	if limit <= 0 {
+		return false
+	}
+	return used >= limit
+}
+
 func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[string]any, d Deps) *Result {
 	res := &Result{}
 	// 交付判别用：本程写成功累计（defer 里要用，必须早于 defer 声明）
@@ -98,7 +107,17 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// ★ 交付判别（多视角合判）：内核退出原因 × 写盘行为 × 无据断言 —— 单看一路会两边都错：
 		//   natural 像成功、early_exit 只是怀疑、无据 2 条能被说成措辞问题。三路同指才判未交付。
 		requireRepo := d.RequireRepoDelivery || claimsAssertRepoDelivery(res.Content, repoRoot)
-		vd := DeliveryVerdictOfViews(res.ExitKind, totalWritesOK, repoWritesOK, countUnsupportedClaims(res.Content), requireRepo)
+		unsupClaims := countUnsupportedClaims(res.Content)
+		vd := DeliveryVerdictOfViews(res.ExitKind, totalWritesOK, repoWritesOK, unsupClaims, requireRepo)
+		// ★ 2026-12-10（设计稿 v0.4 · D3）：任务类型声明分档。
+		//   只读任务（expect=read）以「自然收尾 + 零写入 + 无无据断言」交付；✗ 声明不能用来逃写盘判据
+		//   （真写过盘的仍按原判 —— 此处的 totalWritesOK/repoWritesOK==0 就是那道闸）。
+		if strings.EqualFold(strings.TrimSpace(effectiveExpect(d)), ExpectRead) &&
+			totalWritesOK == 0 && repoWritesOK == 0 &&
+			res.ExitKind == "natural" && unsupClaims == 0 && vd.Verdict != "delivered" {
+			vd.Verdict, vd.Reason = "delivered", "ok_read_only"
+			vd.HitViews = append(vd.HitViews, "expect")
+		}
 		res.DeliveryVerdict, res.DeliveryReason, res.DeliveryLine = vd.Verdict, vd.Reason, vd.Line()
 		// T1：**只记最终失败**（undelivered）。partial 不记 —— 它包含「只读任务天然零写盘」
 		// 这类**不是失败**的情形，入账会灌水（口径见设计稿 §3.1 / OTel「已处理的不记为错」）。
@@ -459,14 +478,22 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	// 实测（chat_20261017_152630_13f8d2）：工具方向全对、exit_kind=natural，正文却是「下一步打算」。
 	// forcedOnce 是「已经补过一轮」的事实位 —— 补过之后**一律照旧收尾**，绝不在收尾处造死循环。
 	forcedOnce := false
-	// ★ 2026-12-09：残片（只有闭标签）只回一次格式反馈，防死循环。
-	orphanToolNudged := false
+	// ★ 2026-12-10（设计稿 v0.4 · D5/A6）：残片纠正从「只回一次」提到 **3 次**。
+	//   实测：残片被纠一次后模型仍吐残片 ⇒ 直接走到「无工具调用」⇒ 判零进展收尾（R2C 跑 17 分钟零落件）。
+	//   仍然有上限（3 次），✗ 不放成死循环；3 次不过 ⇒ 交给既有 bad_format 通道如实报出原文片段。
+	orphanToolNudges := 0
+	const orphanToolNudgeLimit = 3
 	// ★ 2026-12-09（实测 S138X 在 pc01 仍死）：坏格式连击「输出相同」时**先纠一次**再判死。
 	badFormatEscalated := false
 	// GAP-20261105-01（P0）：两个新事实位 ——
 	//   toolsNudged：本程已经给过「必须调工具」那一发（只给一次，防死循环）；
 	//   gateFired  ：收尾闸真响过 ⇒ 交付正文才带内核统计后缀（正常交付不带）。
 	toolsNudged := false
+	// ★ 2026-12-10（GAP-20261210-18 治本）：本程**真执行过的工具调用数**。
+	//   原来算证据用 `len(res.Traces)`，而 Traces 会从 d.Resume.State.Traces 继承历史 ⇒
+	//   首轮就可能 len>0 ⇒ `ev.ZeroTools()` 为假 ⇒ 「必须调工具」补救被跳过 ⇒ 直接 forced_answer，
+	//   模型一次工具都没机会调就交卷（实测 rc=9 空手）。这里单独计数，不掺历史。
+	toolCallsRun := 0
 	gateFired := false
 	// emptyShellNudged —— 空壳兜底提示「同一会话只注入一次」（✗ 不每轮都加）。
 	emptyShellNudged := false
@@ -474,6 +501,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	writesOK := 0
 	// ★ 建议-08：本程输出 token 累计 + 起始时刻（收尾统计用；上游不给 token 就恒 0）
 	tokensOut := 0
+	totalTokens := 0 // 累计 token（总预算闸用）
 	tokSeen := false // 上游整程有没有回过 usage（没回 ⇒ 输出 token 记「未知」而不是 0）
 	// C-2（2026-10-29）：**被闸下的稿**不再寄存在这里等尾巴补回（旧 planFallback）。
 	// 现在草稿一直留在 res.Content 里，下面两个事实位只记「它成没成稿 / 是不是被截断」。
@@ -507,8 +535,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 
 	lastRoundSeen := startRound - 1
 	// ★ GAP-20261104-02：这几个只**记录证据**，不参与任何控制流 ⇒ 写它们不改变循环行为。
-	var lastInferErr error // 最近一次推理错误（收尾时用来判「上游超时」）
-	lastIdleRounds := 0    // 进度门最近一次观察到的连续空转轮数（用来判「无进展」）
+	var lastInferErr error      // 最近一次推理错误（收尾时用来判「上游超时」）
+	lastIdleRounds := 0         // 进度门最近一次观察到的连续空转轮数（用来判「无进展」）
+	textIdle := &textIdleGate{} // ★ GAP-20261209-12：正文空转计数（无工具、长文、轮间高度相似）
 	// 终止器最后一句反馈（"继续/补一轮"时给的话）——收尾兜底判不出具体终局时作证据带上，
 	// 否则「被判不出」这件事永远看不出是谁把它留在了循环里。
 	var lastTermMsg string
@@ -540,7 +569,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		//   放到回合级会把正常的重复调用误杀（实测撞过 TestInferNeverReceivesNilDelta/守卫升级收尾轮）。
 		executedIDs := map[string]struct{}{}
 		roundCallKeys := make([]string, 0, 4) // 本轮用过的「同工具+同参数」键（喂无进展判据）
-		obsRound = round                      // T1.3：本层真实轮次（会话级结论用它当 Rounds，不猜）
+		// ★ 2026-12-10（设计稿 v0.4 · D2/A3）：本轮每个工具的**结果指纹**（同轮同序，与 roundCallKeys 并行）。
+		//   证「拿到新内容」= 进展；只读勘察因此不再被判空转。
+		roundFingerprints := make([]string, 0, 4)
+		obsRound = round // T1.3：本层真实轮次（会话级结论用它当 Rounds，不猜）
 		// ★ 时间预算闸：先把**上一轮**的实际耗时喂给估计器（本轮起点之前）。
 		// 放在轮首而不是轮末 —— 轮末有多处 break（墙钟/压缩/闸自己），漏一处就少一个样本。
 		if !prevRoundStart.IsZero() && bs != nil {
@@ -652,6 +684,18 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 			if out := int(result.TotalTokens) - result.PromptTokens; out > 0 {
 				tokensOut += out
+			}
+			// 总 token 预算闸：本轮用量累加（TotalTokens=0 时用 PromptTokens 估）
+			roundTok := int(result.TotalTokens)
+			if roundTok == 0 {
+				roundTok = result.PromptTokens
+			}
+			totalTokens += roundTok
+			if tokenBudgetHit(cfg.MaxTotalTokens, totalTokens) {
+				res.ExitKind = "token_budget"
+				emit("loop_hint", mustJSON(map[string]any{"kind": "token_budget", "used": totalTokens, "limit": cfg.MaxTotalTokens}))
+				cancel() // ★ 先放掉本轮 ctx 再跳出：直接 break 会漏掉 cancel ⇒ go vet「possible context leak」
+				break
 			}
 		}
 		roundCtxErr := roundCtx.Err() // ★ 必须在 cancel() 之前取证：只有它 == DeadlineExceeded 才是「本层轮超时」
@@ -784,7 +828,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// ── GAP-20261109-12：finish_reason=length 且零正文 ⇒ 补一发「不许推理，只交结论」──
 		// 只补一次；补到就当场交付（否则交给后面既有的收尾路径照旧报 no_conclusion）。
 		// 条件里限定「本轮无工具调用」：截断在工具往返途中时不能把工具面掐掉（那会丢已完成的工作）。
-		if IsTruncatedFinish(result.Finish) && !hasMeaningfulText(result.Content) &&
+		if IsTruncatedFinish(result.Finish) && meaningfulLen(result.Content) < truncRetryMinText &&
 			len(result.ToolCalls) == 0 && truncRetries < maxTruncRetries {
 			truncRetries++
 			retryMsgs := append(append([]map[string]any(nil), msgs...), noReasoningHintMsg())
@@ -833,9 +877,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		//   两个修复器（repairBareXMLToolCalls / repairUnclosedToolCall）都以前置开标签为条件 ⇒
 		//   它既不被修复、也不被当成调用 ⇒ 一路走到「无工具调用」⇒ 连续两轮同输出即判无进展死掉。
 		//   这里先认出来，回一轮**格式反馈**（不计空转、不算交付，只回一次）。
-		if len(result.ToolCalls) == 0 && len(d.Tools) > 0 && HasOrphanToolCloseTag(result.Content) && !orphanToolNudged {
-			orphanToolNudged = true
-			emit("loop_hint", mustJSON(map[string]any{"kind": "orphan_tool_close", "round": round}))
+		if len(result.ToolCalls) == 0 && len(d.Tools) > 0 && HasOrphanToolCloseTag(result.Content) && orphanToolNudges < orphanToolNudgeLimit {
+			orphanToolNudges++
+			emit("loop_hint", mustJSON(map[string]any{"kind": "orphan_tool_close", "round": round, "nudge": orphanToolNudges, "limit": orphanToolNudgeLimit}))
 			msgs = append(msgs, orphanToolCloseMsg())
 			continue
 		}
@@ -934,7 +978,23 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				// 判据换成**本发自己的正文**（result.Content）：res.Content 在补轮空产出时
 				// 仍是上一步留下的草稿 —— 旧版拿它判「有没有结论」，于是把草稿当成终答记 natural。
 				if strings.TrimSpace(result.Content) == "" {
-					// GAP-20261017-15（P0）：补轮之后**仍然零正文** ⇒ 不得记 natural。
+					// ★ 2026-12-10（设计稿 v0.4 · D4）：被闸按停、这一发空产出，但**本程已有半成品**
+					//   ⇒ 按 draft 交付，✗ 不许判 no_conclusion 把几十轮工具成果全丢掉
+					//   （实测 G01：48 轮 / 46 次工具调用，最后一轮被 600s 闸砍断 ⇒ 判无结论 ⇒ 全废）。
+					if draftPending && strings.TrimSpace(res.Content) != "" {
+						res.ExitKind = "draft_not_final"
+						res.Content = DraftDeliveryNotice + res.Content
+						emit("loop_hint", mustJSON(map[string]any{"kind": "draft_delivered", "why": "半成品交付（被闸按停）"}))
+						return res
+					}
+					// ★ 2026-12-10（GAP-20261210-19）：正文空但有工具成果 ⇒ 交付工具摘要，不判 no_conclusion。
+					if len(res.Traces) > 0 {
+						res.ExitKind = "draft_not_final"
+						res.Content = toolCallSummary(res.Traces)
+						emit("loop_hint", mustJSON(map[string]any{"kind": "tool_evidence_delivered", "why": "正文空但有工具成果（被闸按停）"}))
+						return res
+					}
+					// GAP-20261017-15（P0）：补轮之后**仍然零正文**且无半成品 ⇒ 不得记 natural。
 					// natural 的语义是「已交付终答」；这里交付的是被闸下的草稿（带 draft_not_final 标，
 					// 见 truncation.go）或什么都没有（那就照旧空产出原样返回、只改 ExitKind 报白）。
 					res.ExitKind = "no_conclusion"
@@ -955,7 +1015,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				// ★ GAP-20261105-01：**先看本程证据**。一次工具都没执行过 ⇒ 不许喊「不要再调工具」
 				//   （喊了模型手里零事实，只能交白卷再把白卷解释成「系统不让我干」）。
 				//   只改这一格：已有证据时下面的闸逐字照旧。
-				ev := runEvidence(round, startRound, len(res.Traces), writesOK, tokensOut, int(time.Since(loopStart).Seconds()), tokSeen)
+				ev := runEvidence(round, startRound, toolCallsRun, writesOK, tokensOut, int(time.Since(loopStart).Seconds()), tokSeen)
 				// 只在**真的给了工具**时才要工具（工具面为空 ⇒ 要工具就是死路，退回原闸）。
 				if ev.ZeroTools() && !toolsNudged && len(d.Tools) > 0 {
 					toolsNudged = true
@@ -964,6 +1024,12 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					msgs = append(msgs, toolsRequiredMsg(ev))
 					continue
 				}
+				// ★ 2026-12-10（GAP-20261210-18 取证）：走到这里说明"本轮零工具 + 想交答案"却没走上面的
+				//   tools_required 补救。把**判定依据**打出来，下一跑就能看出是三选一里哪一条：
+				//   ① toolsNudged 已为真（本程已经补过一发）② 工具面为空（len(d.Tools)==0）③ 别的。
+				emit("loop_hint", mustJSON(map[string]any{"kind": "forced_answer_precheck", "why": why,
+					"tools_nudged": toolsNudged, "tools_offered": len(d.Tools), "tool_calls_run": toolCallsRun,
+					"traces": len(res.Traces)}))
 				forcedOnce = true
 				gateFired = true
 				// C-2（2026-10-29）：草稿**留在 res.Content**（旧版抹成 "" 寄存在 planFallback 里等尾巴补，
@@ -1104,7 +1170,10 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					content = fmt.Sprintf("工具执行失败: %s（%s）", e, truncateStr(content, 500))
 				}
 			}
+			toolCallsRun++
 			res.Traces = append(res.Traces, Trace{Round: round, CallID: tc.ID, Name: tc.Name, Args: argsJSON, Result: content, Error: errStr(execErr), Duration: dur})
+			// ★ D2/A3：结果指纹在**执行完之后**取（content 此时已就绪）
+			roundFingerprints = append(roundFingerprints, ResultFingerprint(tc.Name, argsJSON, content))
 			// ★ 2026-11-25（B1 治本）：事件面补 rc / exit_code / error 三个结构化字段。
 			// 为什么必须补：S1「连续出错」此前只能靠「同名同参数」猜 —— 工具失败与成功在事件里长得一样，
 			// 判进去就是编证据（违反"无证据不落库"）。同参数 + 同错误 = 确定卡死；同参数不同结果 = 可能在试探。
@@ -1274,8 +1343,14 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		// ★ 无进展判据（2026-11-04 Mr2109 拍）：轮次已不设上限 ⇒ 判断标准是「还在不在推进」。
 		//   本轮没有新事实（工具调用全是此前出现过的同工具同参数）且没写成功 ⇒ 记一轮空转；
 		//   连续 NoProgressRoundLimit 轮 ⇒ 收尾（带明确理由），而不是空转到天亮。
-		stalled, idleRounds := pg.ObserveRound(roundCallKeys, writeOK)
+		stalled, idleRounds := pg.ObserveRound(roundCallKeys, roundFingerprints, writeOK)
 		lastIdleRounds = idleRounds // 只留证据；判定仍由下一句 stalled 决定（判据本身一字未改）
+		// ★ GAP-20261209-12：正文空转（无工具+无写盘+长文+轮间高度相似）也判停滞 ——
+		//   上面那条闸对「纯文本轮」天然不响（keys 空 ⇒ idle 不增），这道补上那一格。
+		if textIdle.Observe(result.Content, len(result.ToolCalls), writeOK) {
+			stalled = true
+			emit("loop_hint", mustJSON(map[string]any{"kind": "text_idle", "streak": textIdle.streak}))
+		}
 		if stalled {
 			emit("loop_hint", mustJSON(map[string]any{"kind": "no_progress", "idle_rounds": idleRounds}))
 			msgs = append(msgs, map[string]any{"role": "user", "content": NoProgressHint})
@@ -1606,8 +1681,25 @@ func loopExitUnknown(ev exitEvidence) (kind, reason string) {
 //
 // 顺序即优先级：越靠前越具体、越能解释「为什么提前结束」。
 // 纪律：任何一支都不得默认成 max_rounds —— max_rounds 只在**轮次确实用尽**时成立。
+// exitKinder —— 「错误自带终局名」的最小接口（quota.HitError 实现它）。
+type exitKinder interface{ ExitKind() string }
+
+func exitKindOf(err error) string {
+	var k exitKinder
+	if errors.As(err, &k) {
+		if v := strings.TrimSpace(k.ExitKind()); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func resolveExitKind(ev exitEvidence) (kind, reason string) {
 	switch {
+	case ev.lastErr != nil && exitKindOf(ev.lastErr) != "":
+		// ★ 2026-12-09：错误自己知道终局（如额度撞线 quota_exceeded）⇒ 认它，
+		//   不再往下猜。用**接口嗅探**而非具体类型，避免 loopcore 反向依赖业务包。
+		return exitKindOf(ev.lastErr), "闸门拦下：" + ev.lastErr.Error()
 	case ev.lastErr != nil && isUpstreamTimeoutErr(ev.lastErr):
 		// 上游模型调用超时（含网关 504 / Client.Timeout）⇒ 既不是墙钟，也不是轮次。
 		return "upstream_timeout", "上游推理超时：" + ev.lastErr.Error()
@@ -1686,6 +1778,9 @@ func toolEventPayload(name, argsJSON, content string, execErr error) map[string]
 //
 // 为什么是 40K：实测一路 33 轮 × 9.5K ≈ 313K；40K ≈ 4~5 条满额回执，够做完一个小任务。
 const (
+	// truncRetryMinText —— 截断后正文短于此（字符数）就仍算「没交东西」⇒ 补一发收尾。
+	truncRetryMinText = 200
+
 	turnToolBudgetChars   = 40000
 	turnToolHardClipChars = 1500
 	turnBudgetNudgeMsg    = "（整轮工具回执预算已用尽：后续回执只给片段。**现在必须收口** —— 用已有证据给最终结论，≤15 行；读不到的就写「未取证」，✗ 不要再采集。）"
@@ -1700,4 +1795,13 @@ func clipByTurnBudget(s string, used int) string {
 	}
 	return fmt.Sprintf("【⚠ 整轮工具回执已用 %d / %d 字符：本次只给前 %d 字符】\n%s\n…（其余略）",
 		used, turnToolBudgetChars, len(head), string(head))
+}
+
+// effectiveExpect —— 任务类型声明取值：Deps 显式给优先；否则读环境变量 `ZERG_EXPECT`
+// （本轮先用环境变量接线，最小可验证；后续由任务书字段直接注入）。
+func effectiveExpect(d Deps) string {
+	if v := strings.TrimSpace(d.Expect); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("ZERG_EXPECT"))
 }

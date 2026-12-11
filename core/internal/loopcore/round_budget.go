@@ -128,6 +128,16 @@ func withoutTransientHints(msgs []map[string]any) []map[string]any {
 // 用内容哈希会把"稳定可复现的读"误判成进展，反而放过真正的原地打转。
 const NoProgressRoundLimit = 6
 
+// WriteThenIdleLimit —— ★ GAP-20261210-24（2026-12-10 父代实做）：
+// **本程写过盘之后**，连续只读轮到这个数就判停滞（默认 2），而不是沿用 6。
+//
+// 病（实测）：DA2 件 14:08:21 落盘 7276B，进程 14:17 仍在第 13 轮，总 1738s/19 轮 ⇒
+// 写完件后空转约 10 分钟。前两路修它的人都因此超时（CUT24 rc=11 ×2、CUT24C rc=11）。
+// 根因：D2 之后「新结果指纹 = 进展」⇒ 已交付的旅程只要还在读不同文件，idle 就永远清零，
+// 轮级/族级闸都触发不了 ⇒ 只能等 max rounds / 墙钟。
+// 治法：**已交付后，只有"再次写盘"才算进展**；只读轮一律计空转，2 轮即停滞 ⇒ 走 draft 收口。
+const WriteThenIdleLimit = 2
+
 // NoProgressFamilyRoundLimit —— **第二触发条件**（T5 · 2026-12-07）：
 // 「同一工具族、连续 N 轮、一次都没写成功」也判空转。
 //
@@ -229,13 +239,22 @@ const NoProgressHint = "（【系统提示 · 无进展】最近若干轮里，�
 // progressGate — 跨轮的空转计数（每程一个，随 Run 生命周期）。
 type progressGate struct {
 	seen map[string]struct{}
-	idle int
+	// ★ 2026-12-10（设计稿 v0.4 · D2）：已见过的**结果指纹**。
+	//   病：族级空转只在写盘时清零 ⇒ 只读勘察（每轮换参数、每轮拿到新读数）被判零进展
+	//   （R2B 实测 20 次不同参数仍判 no_progress）。治法：拿到**新内容**就算进展。
+	seenFP map[string]struct{}
+	idle   int
 	// T5：族级计数 —— 连续「同一工具族 + 零写入」的轮数（第二触发条件）。
 	lastFamily string
 	familyIdle int
+	// ★ GAP-20261210-24：本程是否已成功写过盘（交付已发生）。
+	//   一旦为真，判据换成"只读写盘才算进展"，见 WriteThenIdleLimit。
+	wroteOnce bool
 }
 
-func newProgressGate() *progressGate { return &progressGate{seen: map[string]struct{}{}} }
+func newProgressGate() *progressGate {
+	return &progressGate{seen: map[string]struct{}{}, seenFP: map[string]struct{}{}}
+}
 
 // toolFamilyOf — 从 callKey（`工具名|参数JSON`）取工具族：取 `_` 之前的前缀（fs_read → fs）。
 // 无下划线的工具名整名即族（如 `zerg` / `todo`）。
@@ -328,19 +347,38 @@ func toolFamilyOf(callKey string) string {
 }
 
 // ObserveRound — 吃本轮的工具键与写成功次数，回（是否已达停滞上限, 当前连续空转轮数）。
-func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
+func (p *progressGate) ObserveRound(keys []string, fps []string, writeOK int) (bool, int) {
+	// ★ 2026-12-10（设计稿 v0.4 · P7 灰度开关，评审2 建议3）：默认用「结果指纹」判进展；
+	//   设 `ZERG_PROGRESS_MODE=callkey` 即回退到旧口径（只看参数键），用于灰度对照与回滚 ——
+	//   回滚不需要改代码、只需改环境变量。
+	if progressModeCallKey() {
+		fps = nil
+	}
 	if writeOK > 0 {
+		p.wroteOnce = true // ★ GAP-24：交付已发生
 		p.idle = 0
 		p.lastFamily = "" // T5：写盘是进展，族级计数一并清零
 		p.familyIdle = 0
 		for _, k := range keys {
 			p.seen[k] = struct{}{}
 		}
+		for _, fp := range fps {
+			if fp != "" {
+				p.seenFP[fp] = struct{}{}
+			}
+		}
 		return false, 0
 	}
 	// 纯思考轮（本轮零工具调用 ⇒ keys 为空）：不记空转，保留 idle，给模型规划空间（轮次预算兜底防无限思考）。
 	if len(keys) == 0 {
 		return false, p.idle
+	}
+	// ★ GAP-20261210-24：**已交付后，只读不再算进展** —— 只有再次写盘才清零（上面 writeOK 分支）。
+	//   不这么判的话，已写完件的旅程只要继续读不同文件，idle 就永远 0（D2 的副作用），
+	//   只能空转到 max rounds（实测 19 轮 / 1738s）。
+	if p.wroteOnce {
+		p.idle++
+		return p.idle >= WriteThenIdleLimit, p.idle
 	}
 	fresh := false
 	for _, k := range keys {
@@ -349,7 +387,18 @@ func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
 			fresh = true
 		}
 	}
-	if fresh {
+	// ★ D2：**新指纹 = 新信息 = 进展**。只读勘察每轮换参数、每轮拿到新读数，就不该判空转。
+	freshFP := false
+	for _, fp := range fps {
+		if fp == "" {
+			continue
+		}
+		if _, ok := p.seenFP[fp]; !ok {
+			p.seenFP[fp] = struct{}{}
+			freshFP = true
+		}
+	}
+	if fresh || freshFP {
 		p.idle = 0
 	} else {
 		p.idle++
@@ -357,7 +406,11 @@ func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
 	// T5 第二触发条件：**只在"本轮出现了新键"时**计族级空转。
 	// 为什么：精确重复（老键老参数）由上面的轮级 idle 负责（阈值 6），族级只管
 	// 「每轮都在换参数、但同属一族」这种把 idle 永远清零的形态 —— 两档各管一段，不互相抢。
-	if !fresh {
+	if freshFP {
+		// 本轮真拿到了新内容 ⇒ 族级空转清零（D2 的核心：读到了新东西不是空转）
+		p.lastFamily = ""
+		p.familyIdle = 0
+	} else if !fresh {
 		p.lastFamily = ""
 		p.familyIdle = 0
 	} else {
@@ -390,4 +443,84 @@ func (p *progressGate) ObserveRound(keys []string, writeOK int) (bool, int) {
 	}
 	stalled := p.idle >= NoProgressRoundLimit || p.familyIdle >= NoProgressFamilyRoundLimit
 	return stalled, p.idle
+}
+
+// ── 正文空转闸（GAP-20261209-12，2026-12-09）─────────────────────────────────
+//
+// 病：`ObserveRound` 的键是「工具名+参数原文」，**纯思考轮（keys 空）不计空转**（注释写「给模型规划
+// 空间」）。于是模型整轮只吐长正文、一次工具都不调时，idle 永不累加 ⇒ 族级闸也触发不了 ⇒
+// 一路空转到墙钟（实测有 lane 跑到 64 轮 / 127 次调用 / 零交付）。
+//
+// 治：给「无工具、无写盘、正文≥200 字、且与上一轮高度相似（字符 2-gram Jaccard ≥0.8）」
+// 记一轮正文空转；连续 textIdleRepeatLimit 轮 ⇒ 判停滞。判据只认**相似**，不认篇幅 ——
+// 正常写长文时每轮内容都在变（Jaccard 低），不会被误伤。
+
+const (
+	textIdleMinRunes    = 200 // 正文短于此不参判（短句多是礼节性措辞，不是空转）
+	textIdleRepeatLimit = 4   // 连续 4 轮高度相似 ⇒ 判停滞
+	textIdleJaccard     = 0.8 // 相似阈值（1.0 = 完全相同）
+)
+
+// textIdleGate —— 正文空转计数器（每程一份，非并发安全，调用方单线程持用）。
+type textIdleGate struct {
+	prev   map[string]bool
+	streak int
+}
+
+// bodyBigrams —— 正文的字符 2-gram 集（去空白；中文按字切，英文也能用）。
+func bodyBigrams(s string) map[string]bool {
+	r := []rune(strings.Join(strings.Fields(s), ""))
+	out := make(map[string]bool, len(r))
+	for i := 0; i+1 < len(r); i++ {
+		out[string(r[i:i+2])] = true
+	}
+	return out
+}
+
+// jaccard —— 两个集合的交并比（都空 ⇒ 0，避免「两个空集算完全相似」）。
+func jaccardSet(a, b map[string]bool) float64 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	inter := 0
+	for k := range a {
+		if b[k] {
+			inter++
+		}
+	}
+	union := len(a) + len(b) - inter
+	if union == 0 {
+		return 0
+	}
+	return float64(inter) / float64(union)
+}
+
+// Observe —— 吃本轮（正文、工具调用数、写成功数），判是否「正文空转到上限」。
+// 有工具或有写盘 ⇒ 清零（模型在推进，不算空转）。
+func (g *textIdleGate) Observe(body string, toolCalls, writeOK int) bool {
+	if g == nil {
+		return false
+	}
+	if toolCalls > 0 || writeOK > 0 {
+		g.prev, g.streak = nil, 0
+		return false
+	}
+	if len([]rune(strings.TrimSpace(body))) < textIdleMinRunes {
+		g.prev, g.streak = nil, 0
+		return false
+	}
+	cur := bodyBigrams(body)
+	if g.prev != nil && jaccardSet(g.prev, cur) >= textIdleJaccard {
+		g.streak++
+	} else {
+		g.streak = 1
+	}
+	g.prev = cur
+	return g.streak >= textIdleRepeatLimit
+}
+
+// progressModeCallKey —— 灰度开关：`ZERG_PROGRESS_MODE=callkey` ⇒ 退回旧口径（只用参数键）。
+// 默认（未设或其它值）⇒ 用结果指纹（新口径）。
+func progressModeCallKey() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv("ZERG_PROGRESS_MODE")), "callkey")
 }

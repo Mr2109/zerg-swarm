@@ -1374,6 +1374,13 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, sc codeShowSco
 	}
 	if !windowGiven {
 		fmt.Fprintf(stderr, "%s: %s 整件读（共 %d 行）\n", progName, nrel, total)
+		// ★ GAP-20261210-26（2026-12-10）：大件整件读 ⇒ **多给一句定位建议**（走 stderr）。
+		//   为什么走 stderr：本仓口径「stdout = 正文，元信息走 stderr」，写进 stdout 会污染管道与 `--json` 面。
+		//   为什么要有它：模型读大件时不会自己想到 `code context`，提示词纪律靠不住 ⇒ 让程序说。
+		if total > codeShowHintLines {
+			fmt.Fprintf(stderr, "%s: 提示：本件 %d 行（> %d）。定位优先用 `%s code context <符号>`（只回相关段），确有需要再整件读。\n",
+				progName, total, codeShowHintLines, progName)
+		}
 	} else {
 		fmt.Fprintf(stderr, "%s: %s 第 %d-%d 行（共 %d 行 · 窗口 --offset %d --limit %d）\n",
 			progName, nrel, start, end, total, off, limit)
@@ -1659,6 +1666,10 @@ const codeShowFileRowCap = 2000
 // codeShowCellWidth —— 一行文本格的**字**上限（`codeTextCell` 不给 `--full` 时截到它 · 缺口 `GAP-20260927-09`）。
 // 单一真源：截断处（`codeTextCell`）与「裁了几行」（`codeShowClippedLines`）读同一枚 ⇒ 判据不会各说各话。
 const codeShowCellWidth = 200
+
+// codeShowHintLines —— 经验值（GAP-20261210-26）：超过它，整件读一次就吃掉半轮上下文。
+// 命中时 `code show` 额外在 stderr 给一句「定位优先用 code context」——提示词纪律靠不住，让程序说。
+const codeShowHintLines = 400
 
 // codeTextCell —— `code find` / `code show` 的行文本格（缺口 `GAP-20260927-09` · 2026-09-27）。
 //

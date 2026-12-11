@@ -225,7 +225,7 @@ func (e *SummaryEngine) Compress(ctx context.Context, segs []Segment, pol Policy
 		s := pruned[i]
 		// ★ 必留恒不过模型（设计稿 §5.1 硬规则）：即使 Policy.KeepPinned=false 也不放行，
 		// 否则必留闸必然整次作废，等于白白烧一次调用。
-		if s.Pinned || i >= protectedFrom || s.Text == "" {
+		if s.Pinned || s.Kind == KindIndex || i >= protectedFrom || s.Text == "" {
 			if err := flush(); err != nil {
 				return nil, "", err
 			}

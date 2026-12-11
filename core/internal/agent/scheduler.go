@@ -831,19 +831,23 @@ func (s *Scheduler) MaxWorkers() int {
 // recordRetryExhausted / recordDeadLetter —— Q5（2026-12-07）：把「重试耗尽」与「落死信」
 // 落成失败事实（此前这两格只有设计稿有，代码零产生点）。写失败只日志、不阻断调度。
 func recordRetryExhausted(issuePath string, retries, limit int, basis string) {
-	_ = failures.Record(failures.Facts{
+	if err := failures.Record(failures.Facts{
 		Subject:  filepath.Base(issuePath),
 		Kind:     "retry_exhausted",
 		Basis:    basis,
 		Evidence: fmt.Sprintf("retries %d >= limit %d", retries, limit),
-	})
+	}); err != nil {
+		log.Printf("recordRetryExhausted: %v", err)
+	}
 }
 
 func recordDeadLetter(issuePath, basis string) {
-	_ = failures.Record(failures.Facts{
+	if err := failures.Record(failures.Facts{
 		Subject:  filepath.Base(issuePath),
 		Kind:     "dead_letter",
 		Basis:    basis,
 		Evidence: "marked dead（需人工处置：修前提后重派或销单）",
-	})
+	}); err != nil {
+		log.Printf("recordDeadLetter: %v", err)
+	}
 }

@@ -46,7 +46,16 @@ func isWriteSubcommandCall(name string, args map[string]any) bool {
 		}
 	}
 	c := " " + b.String()
+	// ★ 2026-12-10（实测根因）：扫描路的动作是 **处置意见**（`gap idea discard/promote`），
+	//   它们真改池状态、真落盘（实测 4 条 cid 从 pending 变 expired），但不在白名单 ⇒
+	//   计 `tool写=0` ⇒ 判 `partial(no_write)` ⇒ rc=9（四路扫描 56s 全空手，其实活干了）。
+	//   这里补三类**状态写**：处置意见、立缺口。仍不认 fs read / fs run / task 之类。
 	return strings.Contains(c, " fs write ") ||
 		strings.Contains(c, " dev edit ") ||
-		strings.Contains(c, " dev rollback ")
+		strings.Contains(c, " dev rollback ") ||
+		strings.Contains(c, " gap idea discard ") ||
+		strings.Contains(c, " gap idea promote ") ||
+		strings.Contains(c, " gap add ") ||
+		// ★ 2026-12-10：优化项走任务队列 ⇒ `task submit` 也是真落盘（任务库新增一条）
+		strings.Contains(c, " task submit ")
 }

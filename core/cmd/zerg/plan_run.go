@@ -38,6 +38,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -50,6 +51,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -62,6 +64,16 @@ const planRunUsage = "zerg plan run <件> --sig <批件> [--dry-run]"
 // ★ 属**底层壳件自有码空间**：命令面真源退码表 = `core/cmd/zerg/exitcodes.go` 的 `exitcodeTable`（只收 3–63 自留区；`127` 不占号、不入表）。
 // ⇒ 本件按同族先例写成具名常量，✗ 写裸数字（门⑪ T3）；先例 = `deploy_launch.go`/`dplRCSSHAbsent` · `pack_release.go`/`prExitSpawnFail`。
 const planRunExitShellUnavailable = 127
+
+// planRunExitTimeout —— 本步执行超时（`cmd` 或 `check_cmd` 跑过墙钟上限）的专属退码。
+// 为什么不复用 127：127 的语义是「起不动」；超时是「跑了但没跑完」，两者要能分开读。
+// 124 沿用 coreutils `timeout` 的惯例；它不在任何 expect_rc 闭集里 ⇒ 步必判不符、当场停。
+const planRunExitTimeout = 124
+
+// planRunDefaultStepTimeout —— 单步默认墙钟（0=不限；调用方可显式覆盖）。
+// 缺口（2026-12-09 实测）：`plan_run` 原来用 `exec.Command` 裸跑，`check_cmd` 一旦卡住
+// （等 stdin / 死循环 / 网络挂死）⇒ **整条计划永远不返回**，任务侧只能靠 1800s 墙钟兜底。
+const planRunDefaultStepTimeout = 300 * time.Second
 
 // planRunExecFunc —— 「跑一条 shell 命令、交回退码」的全部契约（单测换掉它 ⇒ 不打真命令）。
 type planRunExecFunc func(cmd string, stdout, stderr io.Writer) int
@@ -321,12 +333,36 @@ func planRunStepID(s planRunStep, n int) string {
 // planRunExecShell —— 默认执行器：`/bin/sh -c <cmd>`，子进程的 stdout/stderr 直通调用方。
 // 起不动（找不到 sh）⇒ `planRunExitShellUnavailable`(127)（不进 expect_rc 闭集 ⇒ 第 ⑤ 门当场判不符，✗ 落成「成功」）。
 func planRunExecShell(cmd string, stdout, stderr io.Writer) int {
-	c := exec.Command("/bin/sh", "-c", cmd)
+	return planRunExecShellTimeout(cmd, 0, stdout, stderr)
+}
+
+// planRunExecShellTimeout —— 同上，带单步墙钟（timeout<=0 ⇒ planRunDefaultStepTimeout）。
+// 超时 ⇒ 杀进程组写一行说明、返 planRunExitTimeout(124)；这条退码不在 expect_rc 闭集 ⇒ 步当场判不符。
+func planRunExecShellTimeout(cmd string, timeout time.Duration, stdout, stderr io.Writer) int {
+	if timeout <= 0 {
+		timeout = planRunDefaultStepTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd)
 	c.Stdout = stdout
 	c.Stderr = stderr
+	// ★ 超时只杀 /bin/sh 不够：`sh -c` 的子进程（go test / sleep）会成孤儿继续跑。
+	//   Setpgid + 杀整个进程组 ⇒ 「一步卡死」真能收干净。
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error {
+		if c.Process == nil {
+			return nil
+		}
+		return syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	}
 	err := c.Run()
 	if err == nil {
 		return exitOK
+	}
+	if ctx.Err() == context.DeadlineExceeded {
+		fmt.Fprintf(stderr, "（超时 %s：%s）\n", timeout, truncateDisplay(cmd, 60))
+		return planRunExitTimeout
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

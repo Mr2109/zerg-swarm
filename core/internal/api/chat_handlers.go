@@ -115,7 +115,7 @@ const chatWorkflowConstitution = `# 工作流宪法（硬规则 · 每单照做�
 - 一单一事：一次只跑 ≤2 条命令；确实更多就明说「需拆单」，✗ 自行扩范围。
 - 证据必须真跑：贴 cmd、rc 与一行 reading（读到的原文）；找不到就明说找不到，✗ 编造 件:行。
 - 组合玩法（负控造坏件 / 改一行 / 跨仓读 / 双机交叉 / 销案三格）先看 ~/.zerg/state/patterns.md：「zerg code show ~/.zerg/state/patterns.md」——命令树只说有哪些命令，不说怎么组合。
-- **每轮收尾必给 3 条「参与者建议」**，逐行「建议1」「建议2」「建议3」，每条 ≤40 字。无前提：既可能来自自己做了什么，也可能来自系统给了什么（提示太长、判据看不懂、命令难用、返回格式别扭都算）。无可说就写「无」——但这节不能省。
+- **遇到障碍才记，一条就够；没遇到就不写，0 条是常态**。形式：「障碍：<现象>〔证据=<命令或件:行>｜面=<六面之一，不确定留空>〕」；没有证据的不要写，猜的锚不要写。凑数式的「建议1/2/3」一律不要。
 # 写面（你能写 · 两种身份两条门，别拿错门）
 - **优先用结构化工具**：能结构化传参就用 fs_write / fs_patch / fs_read（参数是 JSON 字段）；命令行串只在没有对应工具时用——多层转义是空转之源。
 - 你此刻是**对话（父进程）**：zerg fs write <件> --content-file <件> --yes —— ✗ 不加 --by（角色闸只放行虫族对话这个父进程；加了 --by 反而退码 2）。
@@ -365,6 +365,20 @@ func (h *ChatHandlers) ResolveSession(w http.ResponseWriter, r *http.Request) {
 	writeChatJSON(w, http.StatusOK, map[string]any{"session_id": ref})
 }
 
+// readChatAliases — 读 chat-aliases.json（只读 join · 无锁：文件走 tmp+rename 原子替换，读者永远看到完整一份）。
+func readChatAliases() map[string]string {
+	path := statepath.File("chat-aliases.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil
+	}
+	return m
+}
+
 // ListSessions — 会话列表
 func (h *ChatHandlers) ListSessions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -383,6 +397,14 @@ func (h *ChatHandlers) ListSessions(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeChatError(w, http.StatusInternalServerError, err)
 		return
+	}
+	// Join aliases from chat-aliases.json (name→session_id → reverse to session_id→name)
+	if aliases := readChatAliases(); len(aliases) > 0 {
+		for i := range sessions {
+			if name, ok := aliases[sessions[i].ID]; ok {
+				sessions[i].Alias = name
+			}
+		}
 	}
 	writeChatJSON(w, http.StatusOK, map[string]any{"sessions": sessions, "limit": limit, "offset": offset, "returned": len(sessions)})
 }
@@ -2259,7 +2281,14 @@ func (h *ChatHandlers) Search(w http.ResponseWriter, r *http.Request) {
 		writeChatJSON(w, http.StatusOK, map[string]any{"results": []any{}})
 		return
 	}
-	results, err := h.store.SearchMessages(q, 50)
+	session := r.URL.Query().Get("session")
+	var results []*chat.SearchResult
+	var err error
+	if session != "" {
+		results, err = h.store.SearchMessagesIn(q, 50, session)
+	} else {
+		results, err = h.store.SearchMessages(q, 50)
+	}
 	if err != nil {
 		writeChatError(w, http.StatusInternalServerError, err)
 		return

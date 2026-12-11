@@ -31,6 +31,27 @@ func SetChatSessionWorkdir(sessionID, dir string) {
 	chatWorkdirs.Store(sessionID, dir)
 }
 
+// RegisterChatWorkdir —— 外部（任务路）把会话的工作目录**预先钉到指定树**。
+//
+// ★ GAP-20261209-10（2026-12-09 实测）：任务级单树 —— 每步新会话必须复用任务那一棵，
+// 否则第 2 步看不见第 1 步的改动，多步任务永远拼不起来。
+// 只接受**已存在的目录**（fail-closed：钉到不存在的路径 ⇒ 写盘会飘回默认树）。
+func RegisterChatWorkdir(sessionID, dir string) error {
+	if strings.TrimSpace(sessionID) == "" {
+		return fmt.Errorf("RegisterChatWorkdir: 会话 id 为空")
+	}
+	d := strings.TrimSpace(dir)
+	if d == "" {
+		return fmt.Errorf("RegisterChatWorkdir: 目录为空（%s）", sessionID)
+	}
+	st, err := os.Stat(d)
+	if err != nil || !st.IsDir() {
+		return fmt.Errorf("RegisterChatWorkdir: 目录不存在或不是目录：%s", d)
+	}
+	chatWorkdirs.Store(sessionID, d)
+	return nil
+}
+
 // GetChatSessionWorkdir —— 取该会话的工作目录；未登记返回空串（调用方回落默认）。
 func GetChatSessionWorkdir(sessionID string) string {
 	if sessionID == "" {
@@ -88,7 +109,7 @@ func ensureChatWorktreeOrErr(sid string) (string, error) {
 		why = "建树失败（看服务端日志 `❌ 对话 … 懒建树失败`）或工作树已达上限"
 	}
 	return "", fmt.Errorf("rc=2 拒写[worktree_required]：本会话没有独立工作树 ⇒ **拒绝写盘**（%s）。"+
-		"下一步：① 设 ZERG_REPO=<仓根> 后重启主控；② 或显式设 ZERG_WORKTREE_OPTIONAL=1 放弃隔离（会直写主树，✗ 并发时会互相覆盖）", why)
+		"下一步：① 设 ZERG_REPO=<仓根> 后重启主控；② 或显式设 ZERG_WORKTREE_OPTIONAL=1 放弃隔离（会直写主树，✗ 并发时会互相覆盖）；③ 或走 zerg fs write（无需工作树）", why)
 }
 
 func ensureChatWorktree(sid string) string {

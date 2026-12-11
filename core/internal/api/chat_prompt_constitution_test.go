@@ -46,8 +46,9 @@ func TestChatSystemPromptInjectsWorkflowConstitution(t *testing.T) {
 		"--dry-run", "--yes",
 		"一单一事", "≤2 条命令", "需拆单",
 		"rc", "reading", "找不到就明说找不到", "编造",
-		"3 条「参与者建议」", "建议1", "建议2", "建议3", "≤40 字",
-		"无前提", "无可说就写「无」",
+		// ★ 2026-12-10（Mr2109 拍板）：原「每轮必给 3 条参与者建议」是套话总开关（池子 87% 是「建议N」），
+		//   宪法改为「遇到障碍才记、0 条是常态」。断言随之换夹具，验证意图不变（要件一个不少）。
+		"遇到障碍才记", "一条就够", "0 条是常态", "障碍：", "证据=", "凑数",
 		"zerg code show", "zerg code find", "--limit",
 	} {
 		if !strings.Contains(chatWorkflowConstitution, kw) {

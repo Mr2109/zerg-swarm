@@ -52,6 +52,7 @@ var chatToolRegistry = []ChatToolMeta{
 	{Name: FsWriteToolName, Category: "文件与代码", Keywords: []string{"写文件", "fs_write", "整件写", "结构化写"}, L0: true},
 	{Name: FsPatchToolName, Category: "文件与代码", Keywords: []string{"改文件", "fs_patch", "定点替换", "结构化改"}, L0: true},
 	{Name: FsReadToolName, Category: "文件与代码", Keywords: []string{"读文件", "fs_read", "看文件", "查看原文"}, L0: true},
+	{Name: "recall", Category: "记忆", Keywords: []string{"召回", "recall", "搜回", "原文"}, L0: true},
 
 	// ═══ L1 deferred——首批实装 ═══
 	// 记忆体系（乙批 2026-09-10）——非常驻：tool_search 发现后调用（省每轮 schema 成本）

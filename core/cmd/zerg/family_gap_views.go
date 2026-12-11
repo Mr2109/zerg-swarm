@@ -433,6 +433,12 @@ func cmdGapView(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	check := inv.hasFlag("--check")
+	// ★ 2026-12-10（Mr2109 拍 A · 门131 破承诺 A）：`gap view` 是**看**的命令，默认**零写盘**。
+	//   原来裸跑就重写三份报表件（实测 mtime 每次跳）⇒ 门131 判「零授权写盘」。
+	//   口径：默认只打屏＋报「将写」；要真落件得显式给 `--out <目录>`
+	//   （复用**已注册**的 `--out`，不动解析器/旗标注册表 ⇒ 不碰门73 的对拍面）。
+	outDir := strings.TrimSpace(inv.flagVal("--out"))
+	writeOK := outDir != ""
 	// ★ 机器面（`--json`）：stdout **只许**是那一个 JSON 包封 —— 人面逐行一律不印
 	//   （与本族 `gap ls --json` 同一条：包封前多一行「账内 N 条」就会把解析打成碎片）。
 	human := !inv.jsonGiven
@@ -474,11 +480,20 @@ func cmdGapView(inv *invocation, stdout, stderr io.Writer) int {
 			status = "unchanged"
 			say("  未重写 %s（幂等命中：盘上字节已一致）%d 行 / %d B · sha256 %s\n",
 				a.Name, a.Rows, len(a.Body), a.SHA)
+		case !writeOK:
+			// 默认档：只报计划，一个字节都不落（这就是门131 要的「只读旗标真生效」）。
+			status = "planned"
+			say("  待写   %s  %d 行 / %d B · sha256 %s（默认不落盘；加 --out <目录> 才写）\n",
+				a.Name, a.Rows, len(a.Body), a.SHA)
 		default:
-			if werr := gapViewsWriteAtomic(a.Path, a.Body); werr != nil {
+			dst := a.Path
+			if outDir != "" {
+				dst = filepath.Join(outDir, a.Name)
+			}
+			if werr := gapViewsWriteAtomic(dst, a.Body); werr != nil {
 				inv.setErr("failed", "write_failed", werr.Error())
 				fmt.Fprintf(stderr, "%s: 视图写不进 %s：%v（退码 1 —— 派生件不落，真源不受影响）\n",
-					progName, a.Path, werr)
+					progName, dst, werr)
 				return exitFail
 			}
 			status = "written"

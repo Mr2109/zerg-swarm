@@ -281,7 +281,9 @@ func TestChatToolsParamHasZergAndDocSearch(t *testing.T) {
 	names := toolNameListOf(BuildToolsParam())
 	want := []string{ZergCmdToolName, "doc_search", WriteFileToolName, PatchFileToolName,
 		FsWriteToolName, FsPatchToolName, FsReadToolName,
-		DispatchToolName} // T7 扩到 7 件；2026-11-24 脑派发落地 ⇒ 第 8 件 chat_dispatch（契约变更已拍板）
+		RecallToolName,
+		DispatchToolName} // T7 扩到 7 件；2026-11-24 脑派发落地 ⇒ 第 8 件 chat_dispatch
+	// ★ 2026-12-09：第 9 件 recall（Mr2109 拍板 P3 · 召回常驻）
 	if len(names) != len(want) {
 		t.Fatalf("对话工具面应恰 %d 条 %v，实得 %d 条：%v（✗ 不许出现清单外的工具）", len(want), want, len(names), names)
 	}

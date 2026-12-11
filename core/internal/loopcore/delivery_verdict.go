@@ -34,6 +34,42 @@ type DeliveryVerdict struct {
 //  3. natural + 没写过盘 + 无无据断言 ⇒ partial（可能本就是只读任务：不判死，但要标）
 //  4. 写过盘 + 有无据断言 ⇒ partial（交了，但有话没证据）
 //  5. 写过盘 + 无无据断言 ⇒ delivered
+//
+// ★ 2026-12-10（Mr2109 开工 · 设计稿 v0.4 · D3）：任务类型声明。
+//
+//	read  = 只读任务（勘察/调研/诊断）：以"结论完整 + 有据"交付，不看写盘；
+//	write = 写盘任务（缺省，保守）；
+//	""    = 未声明 ⇒ 按 write 判（旧行为，不动）。
+const (
+	ExpectRead  = "read"
+	ExpectWrite = "write"
+)
+
+// DeliveryVerdictOfExpect —— D3 的唯一入口：在 DeliveryVerdictOf 之上加"任务类型"一档。
+//
+// **刻意不改 DeliveryVerdictOf 的签名**：评审2 实测签名变更会破 3 个既有用例
+// （`delivery_verdict_test.go:7/18`、`delivery_verdict_edge_test.go:18`），其中
+// `TestDeliveryVerdictReadOnlyTaskNotKilled` 的期望会直接翻转 —— 那是「只读任务不判死」的守门用例，
+// 不该为了让新档落地就改它。所以：老函数一字不动，新档只在这里加分。
+//
+// 规则（严格）：
+//  1. expect=read ∧ 未写过盘 ∧ natural ∧ 无据断言=0 ⇒ delivered / ok_read_only
+//  2. expect=read 但**真写过盘** ⇒ 交回原判（声明 read 不能用来逃写盘判据）
+//  3. expect=read 但非自然结束 或 有无据断言 ⇒ 原判（不因声明放水）
+//  4. 其它（含未声明）⇒ 原判
+func DeliveryVerdictOfExpect(exitKind string, wroteEver bool, writeOK, unsupportedClaims int, expect string) DeliveryVerdict {
+	v := DeliveryVerdictOf(exitKind, wroteEver, writeOK, unsupportedClaims)
+	if !strings.EqualFold(strings.TrimSpace(expect), ExpectRead) || wroteEver {
+		return v
+	}
+	if exitKind == "natural" && unsupportedClaims == 0 {
+		v.Verdict, v.Reason = "delivered", "ok_read_only"
+		v.HitViews = append(v.HitViews, "expect")
+		v.Detail += " · expect=read（只读任务：以结论完整交付，不看写盘）"
+	}
+	return v
+}
+
 func DeliveryVerdictOf(exitKind string, wroteEver bool, writeOK, unsupportedClaims int) DeliveryVerdict {
 	v := DeliveryVerdict{HitViews: []string{"kernel"}}
 	var b strings.Builder

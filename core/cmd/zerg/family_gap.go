@@ -786,6 +786,11 @@ var gapExportOpenFields = []string{"path", "written", "source_rows", "source_byt
 // 幂等：源整件 sha ＋ 正文都与上一跑逐字相同 ⇒ **零写盘**（rc=0 · 明说「未重写」）。
 // 退码：0 落盘/幂等命中 · 1 账内越界（不落）或写不进 · 2 借用档拒执 · 8 真源读不到。
 func cmdGapExportOpen(inv *invocation, stdout, stderr io.Writer) int {
+	// ★ 2026-12-10（Mr2109 拍 · 门131 破承诺）：本命令裸跑即重生成快照件 ⇒ 已在命令表登记危险档 D2，
+	//   这里必须**真读** `--yes`／`--dry-run`（走全仓统一的 writeGuardYes），否则就是"登记了档却没闸"。
+	if rc := writeGuardYes(inv, stderr); rc != exitOK {
+		return rc
+	}
 	if _, armed, _ := gapBorrowResolve(); armed {
 		inv.setErr("usage", "borrow_read_only", "只读借用档 ⇒ 不落投影")
 		fmt.Fprintf(stderr, "%s: 只读借用档（`%s`）⇒ 不落投影：借源旁一个件都不造；要落请撤掉旋钮\n", progName, gapBorrowEnv)
@@ -6318,6 +6323,10 @@ type gapCandidate struct {
 	ClaimedImpact string `json:"claimed_impact,omitempty"`
 	ClaimedRepro  string `json:"claimed_repro,omitempty"`
 	ClaimedBy     string `json:"claimed_by,omitempty"`
+	// ---- IDEA-3a（2026-12-10 · Mr2109 拍 3a/3b 分治）：`admit` 独立格 ----
+	//   ★ **不进 `status`**（status 是十几个门在读的闭集）；★ 老行不回填（读出来空 = 从未判过）。
+	//   值域 `needs-info`/`cannot-repro`（见 gap_idea_l2.go）；空 = 够格或未判。
+	Admit string `json:"admit,omitempty"`
 }
 
 // gapCloseEvidence —— 池行的关闭证据：`{cmd,rc,sha16}`（现跑命令回执，✗ 不收自述）。
@@ -6758,6 +6767,26 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	symptom := strings.TrimSpace(inv.flagVal("--symptom"))
+	// ★ IDEA-1（2026-12-10）：`--observed` 是 `--symptom` 的**别名**（同一格：观察到的现象）。
+	//   两者同给且值不同 ⇒ 用法错 2 —— 否则「以为改了一个、其实另一个生效」，是最难查的一类错。
+	//   同值 ⇒ 视为同一次（不因写法重复而拒）。
+	if observed := strings.TrimSpace(inv.flagVal("--observed")); observed != "" {
+		if symptom != "" && symptom != observed {
+			inv.setErr("usage", "alias_conflict", "--symptom 与 --observed 同给且值不同")
+			fmt.Fprintf(stderr, "%s: `--symptom` 与 `--observed` 是同一格（现象）的两个名字 —— 同给且值不同 ⇒ 拒收\n", progName)
+			fmt.Fprintf(stderr, "  要么只给一个；要么两处写同一句。本族口径 = 用法错 2\n")
+			return exitUsage
+		}
+		symptom = observed
+	}
+	// ★ IDEA-1：其余五枚本片**只登记名字、不接校验**（L1/L2 闸在 IDEA-2/3 片做）。
+	_tags := strings.TrimSpace(inv.flagVal("--tags"))
+	kind := strings.TrimSpace(inv.flagVal("--kind"))
+	expected := strings.TrimSpace(inv.flagVal("--expected"))
+	_anchorRev := strings.TrimSpace(inv.flagVal("--anchor-rev"))
+	_expectFail := strings.TrimSpace(inv.flagVal("--expect-fail"))
+	_expectPass := strings.TrimSpace(inv.flagVal("--expect-pass"))
+	_, _, _, _ = _tags, _anchorRev, _expectFail, _expectPass
 	source := strings.TrimSpace(inv.flagVal("--source"))
 	unit := strings.TrimSpace(inv.flagVal("--unit"))
 	// ★ 缺口 `GAP-20260928-178`（本枚 · 门来源三格）：读三枚值旗标（`main.go` 已登记 · R1）。
@@ -6853,13 +6882,54 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 		TTLDays: ttlDays, Status: "pending",
 		GateStep: gateStep, LogPath: logPath, RC: rcVal,
 		Want: want, Why: why, Anchor: anchor, Seen: &seenOne}
+	// ★ IDEA-3a：L2 语义标注 —— **只标不拒**（拒执是 L1 的事）。
+	//   fp 一字不动（3b 才动），所以标注与去重互不影响。
+	//   ★ 只有**显式给了 `--kind`** 才标注：老调用方（扫描链、门判红、T65 那些用例）都不带 kind，
+	//     给它们加一格就是改既有行为（判据 `TestGapIdeaAddTTLDaysDefault7` 逐字节比行，当场抓红）。
+	//     这条与"缺 kind 不硬拒"是同一个道理的两面：**不拦、也不许顺手改**。
+	if strings.TrimSpace(kind) != "" {
+		if admit, _ := gapIdeaL2Admit(gapIdeaL2In{Kind: kind, Expected: expected, ExpectFail: _expectFail}); admit != "" {
+			cand.Admit = admit
+		}
+	}
 	// ★ T59：给了 `--want` ⇒ 走建议指纹（`norm(want)+anchor` 进 fp）；**没给 ⇒ 原算法逐字节照旧**（✗ 改旧行为）。
 	if want != "" {
 		cand.FP = gapSuggestionFP(want, anchor)
 	} else {
 		cand.FP = sha256Of([]byte(source + "\x00" + raw))[:12]
 	}
+	// ★ IDEA-2（2026-12-10）：**L1 结构闸** —— 纯函数判，拒执时 rc=2 且 stdout 恒 0 字节
+	//   （写面口径：计划件/示例一律走 stderr，别让调用方以为"有输出=成功"）。
+	//   `missing_kind` 不拒：既有调用方（扫描链、门判红入池）都不带 --kind，硬拒会把它们一并打死。
+	l1code, l1msg := gapIdeaL1Check(gapIdeaL1In{Kind: kind, Symptom: symptom, Expected: expected, Anchor: anchor})
+	if l1code != "ok" && l1code != "missing_kind" {
+		inv.setErr("usage", l1code, l1msg)
+		fmt.Fprintf(stderr, "%s: %s（code=%s · 本族口径 = 用法错 2 · 池面一个字节不写）\n", progName, l1msg, l1code)
+		fmt.Fprintf(stderr, "  code=%s\n", l1code)
+		fmt.Fprintf(stderr, "照抄就过：%s\n", gapIdeaL1Example())
+		return exitUsage
+	}
 	poolPath := gapPoolPath()
+	// ★ IDEA-1：`--check` = **只念不写** —— 回显将要落的那一行，池件一个字节不动
+	//   （判据：跑前跑后 `shasum -a 256` 必须相同）。与 `--dry-run` 的区别：`--dry-run` 走原计划件口径，
+	//   `--check` 只回答「这句话会落成什么」，供上层做准入预判。
+	if inv.hasFlag("--check") {
+		// ★ IDEA-2：`--json` 时**末行**给单行 JSON（供上层做准入预判；上半的 check: 两行不动，保老调用方）。
+		if inv.jsonGiven {
+			okFlag := "false"
+			if l1code == "ok" {
+				okFlag = "true"
+			}
+			fmt.Fprintf(stdout, "check: source=%s · status=pending · ttl_days=%d · fp=%s\n", cand.Source, cand.TTLDays, cand.FP)
+			fmt.Fprintf(stdout, "check: 池件=%s（本模式零写盘 · 真源不碰）\n", poolPath)
+			fmt.Fprintf(stdout, "{\"ok\":%s,\"code\":\"%s\",\"admit\":\"%s\",\"preserved\":true,\"pool_sha256\":\"%s\"}\n",
+				okFlag, l1code, cand.Admit, gapPoolSHA256Text(poolPath))
+			return exitOK
+		}
+		fmt.Fprintf(stdout, "check: source=%s · status=pending · ttl_days=%d · fp=%s\n", cand.Source, cand.TTLDays, cand.FP)
+		fmt.Fprintf(stdout, "check: 池件=%s（本模式零写盘 · 真源不碰）\n", poolPath)
+		return exitOK
+	}
 
 	// ★ 门98（`check-dryrun-yes-conflict-coverage`）调用点粒度：`--dry-run` 与 `--yes` 同给 ⇒ 共享判定
 	//   必须在任何盘面动作**之前**跑（同给时先早退/先写 ⇒ `--yes` 被静默吞或 `--dry-run` 被无视）。
@@ -7015,6 +7085,10 @@ func cmdGapIdeaAdd(inv *invocation, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	inv.changed = boolPtr(true)
+	// ★ IDEA-3b：影子列 —— 只记账、不参与任何判定（fp2 写独立旁路件 gap-fp2-shadow.jsonl，
+	//   池行一个字节不动 · 去重/幂等仍只读老 fp）。best-effort：写不进只忽略。
+	//   ★ 落点取 stateDirOf()（与池件同目录），别用 gapPoolPath() 的父目录 —— 二者在测试夹具里可分离。
+	_ = gapFP2ShadowAppend(stateDirOf(), cand.CID, kind, symptom, cand.FP)
 	after := before - nArch + 1
 	if inv.jsonGiven {
 		return selectJSON(stdout, stderr, inv, inv.path, inv.fields, map[string]string{
@@ -9268,6 +9342,14 @@ func cmdGapReceiptApply(inv *invocation, stdout, stderr io.Writer) int {
 		inv.setErr("usage", "missing_required", "缺 --evidence")
 		fmt.Fprintf(stderr, "%s: `gap receipt apply` 缺必填旗标：--evidence（**改态必留一句证据** —— 与 `gap set-state` 同一条纪律）\n", progName)
 		return exitUsage
+	}
+	if inv.dryRun {
+		fmt.Fprintf(stdout, "计划件（回执闭案落账 · --dry-run · 零副作用）\n")
+		fmt.Fprintf(stdout, "  真源     : %s（未读）\n", gapLedgerPath())
+		fmt.Fprintf(stdout, "  回执件   : %s\n", path)
+		fmt.Fprintf(stdout, "  证据     : %s\n", evidence)
+		fmt.Fprintf(stdout, "  未执行   : --dry-run ⇒ 只出计划 · 零写盘\n")
+		return exitOK
 	}
 	// 缺 `--yes`（fail-closed 2 · 计划件走 stderr · 判在读盘之前）
 	if !inv.yes {

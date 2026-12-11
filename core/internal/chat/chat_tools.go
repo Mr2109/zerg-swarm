@@ -324,6 +324,8 @@ func HermesToolDefs() []ChatToolDef {
 		//   L0 常驻：写文件是核心能力——要用时才发现，模型就会回到拼命令串那条老路。
 		ChatFsWriteToolDefs()[0], ChatFsWriteToolDefs()[1],
 		ChatFsWriteToolDefs()[2], ChatFsWriteToolDefs()[3], ChatFsWriteToolDefs()[4],
+		// ★ S8: recall — 注册表已标 L0（chat_tool_registry.go:55），提示词定义表此前缺它。
+		recallToolDef(),
 	}
 }
 

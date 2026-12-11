@@ -214,6 +214,20 @@ func childTreeAlive(pid int) bool {
 
 // run 是唯一入口的实现面：解析旗标 → 查命令树 → 执行 → 把码原样返回。
 // 拆出 run 是为了让契约测试能用 `package main_test`（黑盒）驱动，不必起进程。
+// recStderr —— 透传 stderr 同时留一份首部内容，仅供「拒执是否已给下一步」判定用。
+// 只留前 64KB（够放判词，不会因超长输出吃内存）。
+type recStderr struct {
+	w   io.Writer
+	buf strings.Builder
+}
+
+func (r *recStderr) Write(p []byte) (int, error) {
+	if r.buf.Len() < 64<<10 {
+		r.buf.Write(p)
+	}
+	return r.w.Write(p)
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	sweepStateTmpOnStartup() // 启动面回收状态目录超龄 `.tmp-*`（缺口 GAP-20261102-05 · 失败不阻断）
 	// ── §十二 `P-103` 定案（批 E · T-60）：命令面**一律不接受 `sudo`** ───────────────────
@@ -246,6 +260,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if len(inv.unknown) > 0 {
 			fmt.Fprintf(stderr, "%s: 未知旗标 %q\n", progName, inv.unknown[0])
 			fmt.Fprintf(stderr, "See '%s --help'。\n", progName)
+			// ★ GAP-20261208-06：拒执要带「提名」段——给出能**直接照抄**的下一步，
+			//   而不是只丢一句「看帮助」。旗标名拼错是最高频的拒执来源。
+			fmt.Fprintf(stderr, "下一步（都能直接照抄）：\n")
+			fmt.Fprintf(stderr, "  %s --help                  # 全部命令与族\n", progName)
+			fmt.Fprintf(stderr, "  %s help --find <词>        # 按词查旗标（例：%s help --find machine）\n", progName, progName)
 			return exitUsage
 		}
 		return cmdHelp(inv, stdout, stderr)
@@ -806,6 +825,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return rc
 		}
 	}
+	// ★ GAP-20261208-06（2026-12-09）：拒执提名**统一兜底**。
+	//   病：全仓一百多处 `return exitUsage` 只丢一句错误，不给「能直接照抄的下一步」；
+	//   逐处补不现实（family_task.go 一族就 118 处）。这里在**唯一出口**兜一层：
+	//   把 stderr 记一份，命令若以 2 退出且自己没印过「下一步」，统一补三条照抄命令。
+	recOut := &recStderr{w: stderr}
 	var rc int
 	if inv.hasFlag(wallclockFlag) {
 		d, werr := parseWallclock(inv.flagVal(wallclockFlag))
@@ -820,12 +844,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		//   墙钟必须**晚到**一段，否则同一时刻恒由墙钟胜出 ⇒ 后端的 124 永远见不到（见 wallclockDeadline）。
 		d = wallclockDeadline(cmd, d)
 		wallclockJournalReset()
-		rc = wallclockGuard(d, func() int { return cmd.run(inv, cw, stderr) }, stderr)
+		rc = wallclockGuard(d, func() int { return cmd.run(inv, cw, recOut) }, recOut)
 		if rc == exitTimeout && inv.err == nil {
 			inv.err = wallclockTimeoutError(d)
 		}
 	} else {
-		rc = cmd.run(inv, cw, stderr)
+		rc = cmd.run(inv, cw, recOut)
+	}
+	if rc == exitUsage && recOut != nil && !strings.Contains(recOut.buf.String(), "下一步") {
+		fmt.Fprintf(stderr, "下一步（都能直接照抄）：\n")
+		if len(cmd.path) > 0 {
+			fmt.Fprintf(stderr, "  %s %s --help            # 看本动作全部旗标\n", progName, strings.Join(cmd.path, " "))
+			if cmd.danger != nil {
+				fmt.Fprintf(stderr, "  %s %s --dry-run         # 只出计划件、零副作用\n", progName, strings.Join(cmd.path, " "))
+			}
+		}
+		fmt.Fprintf(stderr, "  %s help --find <词>      # 按词查旗标（例：%s help --find machine）\n", progName, progName)
 	}
 	// `--json <字段>` 的失败路径：把**机器可读**的 `error` 块挂进包封（§九 M7）——
 	// 只在命令自己没往 stdout 写结果时补（写了结果就不改它，避免两个面打架）。
@@ -2442,6 +2476,9 @@ func valueFlagName(a string) string {
 		// ★ 本枚（T12）：「--profile」—— 覆盖件路径（`atlas dead --stage cover` 消费它）
 		"--stage", "--profile", "--base", "--cmd",
 		"--dir", "--dst", "--expect", "--emit-fix-plan",
+		// ★ GAP-20261209-11：`--steps-covered` —— `task done` 的「对话路完成」申报口
+		//   （步闸免除必须显式申报，且须覆盖全部未 done 步）。
+		"--steps-covered",
 		// ★ 本枚（缺口账 `GAP-20260927-249`）：`--solved-kind` —— `gap set-state` 的**销案分栏**
 		//   （`实现` / `销案` / `前提不成立` / `部分` · 第四值由缺口 `GAP-20260927-244` 方案乙加）。
 		//   与上面各排同一口径：值照收，语义在 `cmdGapSetState` / `cmdGapLs` 里判（★ 本排是名字表
@@ -2777,6 +2814,13 @@ func valueFlagName(a string) string {
 		"--verdict", "--retry-after",
 		// ★ T65（2026-11-06）：`gap idea add` 的 `--ttl-days <N>`（缺省 7 保旧行为；设计稿 §5 建议行用 30）。
 		"--ttl-days",
+		// ★ IDEA-1（2026-12-10 · Mr2109 拍「意见池准入」）：`gap idea add` 的名字面扩容 ——
+		//   `--tags`（逗号分隔）· `--observed`（`--symptom` 的别名）· `--expected`（期望）·
+		//   `--anchor-rev`（锚定版本，避开 `--rev` 与 gate 子进程 argv 冲突）·
+		//   `--expect-fail` / `--expect-pass`（判据命令，缺陷类必给 expect-fail）。
+		//   名字表是唯一真源 ⇒ 不登记即「未知旗标 2」= 新旗标等于不可用（同族先例逐字同病）。
+		"--tags", "--observed", "--expected", "--anchor-rev", "--expect-fail", "--expect-pass",
+		"--kind", // ★ IDEA-2（2026-12-10）：意见四类闭集（缺陷|安全|优化|疑点）—— L1 结构闸的必判格之一。
 		"--want-argv", "--prio", "--repro-cmd", "--verify-cmd", "--text", "--retract",
 		// ★ GAP-20260928-95（本枚）：`--void` —— `dev proposal --retract/--void <提案 id>` 作废档的**别名**
 		//   （与 `--retract` 同表同口径；名字表是本仓「唯一真源」⇒ 不登记就一律退 2「未知旗标」= 该别名等于不可用）。

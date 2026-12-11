@@ -75,3 +75,7 @@ func AppendDraftKeptNote(content string) string {
 	}
 	return content + "\n\n" + DraftKeptNote()
 }
+
+// DraftDeliveryNotice —— ★ 2026-12-10（设计稿 v0.4 · D4）：半成品交付时**正文首行**的统一标注。
+// 消费端（父代理 / UI / 回执）据此区分「终答」与「被中断的半成品」，✗ 不得归档为终答。
+const DraftDeliveryNotice = "（不完整 · draft_not_final：本轮被中断，以下是已产出的半成品，不是结论）\n\n"

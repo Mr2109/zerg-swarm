@@ -7,6 +7,10 @@
 package gateway
 
 import (
+	"encoding/json"
+	"log"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -40,6 +44,11 @@ type RateWindow struct {
 	//   这里另记**进程启动以来的单调累计**（token 数，不含耗时），与速率窗口互不影响。
 	totIn  map[string]int64
 	totOut map[string]int64
+	// ★ 2026-12-09（GAP-20261209-16 · Mr2109 报「UI 重编重启后总 token 归零」）：
+	//   累计计数原本只在进程内存里 ⇒ 主控/网关一重启就归零，历史不可追。
+	//   这里落一份 JSON（每 5s 至多写一次 · tmp+rename 原子替换），启动时读回来当基线。
+	totPath   string
+	totLastAt int64
 }
 
 // Add —— 旧口径：只记输出（tokens>0、gen>0、host 非空才记）。
@@ -94,6 +103,89 @@ func (w *RateWindow) AddSplit(host string, inTokens int, inGen time.Duration, ou
 	}
 	if outTokens > 0 {
 		w.totOut[host] += int64(outTokens)
+	}
+	// 落盘节流：至多 5s 一次（AddSplit 是热路径，不能每次都写盘）
+	if w.totPath != "" && now-w.totLastAt >= 5 {
+		w.totLastAt = now
+		w.saveTotalsLocked()
+	}
+}
+
+// SetTotalsPath —— 指定累计计数的持久化件（空 = 不持久化，测试默认）。
+// 调用方应在第一次 AddSplit 之前调用（网关构造时）。
+func (w *RateWindow) SetTotalsPath(p string) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.totPath = p
+	w.loadTotalsLocked()
+}
+
+// loadTotalsLocked —— 从盘上读回基线（坏件/缺件 ⇒ 从零开始，只告警不阻断）。
+func (w *RateWindow) loadTotalsLocked() {
+	if w.totPath == "" {
+		return
+	}
+	b, err := os.ReadFile(w.totPath)
+	if err != nil {
+		return // 首次启动没有这个文件是正常态
+	}
+	var v struct {
+		In  map[string]int64 `json:"in"`
+		Out map[string]int64 `json:"out"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		log.Printf("⚠️ rate_window: 累计计数件损坏，按零起算（%s）: %v", w.totPath, err)
+		return
+	}
+	if w.totIn == nil {
+		w.totIn, w.totOut = map[string]int64{}, map[string]int64{}
+	}
+	// 基线并进当前值（当前值可能已有点 —— 相加不覆盖，冷启动时当前值为零）
+	for k, n := range v.In {
+		w.totIn[k] += n
+	}
+	for k, n := range v.Out {
+		w.totOut[k] += n
+	}
+	// ★ 可观测：启动时把「载入了多少台、多少 token」打出来 ——
+	//   否则「重启后总数没归零」只能靠猜（GAP-20261209-16 的复盘要求）。
+	var sumIn, sumOut int64
+	for _, n := range v.In {
+		sumIn += n
+	}
+	for _, n := range v.Out {
+		sumOut += n
+	}
+	log.Printf("✅ rate_window: 累计计数基线已载入 %d 台（in=%d · out=%d）← %s",
+		len(v.In), sumIn, sumOut, w.totPath)
+}
+
+// saveTotalsLocked —— 原子落盘（.tmp + rename）。失败只告警：计数丢一次不阻断推理。
+func (w *RateWindow) saveTotalsLocked() {
+	if w.totPath == "" {
+		return
+	}
+	b, err := json.Marshal(struct {
+		In  map[string]int64 `json:"in"`
+		Out map[string]int64 `json:"out"`
+		At  int64            `json:"at"`
+	}{w.totIn, w.totOut, time.Now().Unix()})
+	if err != nil {
+		return
+	}
+	tmp := w.totPath + ".tmp"
+	if err := os.MkdirAll(filepath.Dir(w.totPath), 0o755); err != nil {
+		return
+	}
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		log.Printf("⚠️ rate_window: 累计计数落盘失败: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, w.totPath); err != nil {
+		log.Printf("⚠️ rate_window: 累计计数替换失败: %v", err)
 	}
 }
 

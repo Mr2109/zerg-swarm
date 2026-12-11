@@ -15,6 +15,10 @@ func TestChatExitToTaskStatus(t *testing.T) {
 		wantErr     bool
 	}{
 		{"natural_delivered", "natural", true, false, "done", false},
+		// ★ 2026-12-09 补：自然收口但**没交付**不许当 done（只回了话没落盘 ⇒ 续跑再来）。
+		{"natural_undelivered", "natural", false, false, "waiting_retry", false},
+		// partial run（子集全绿、步没走完）⇒ 待续，也不是失败。
+		{"partial", "partial", false, false, "waiting_retry", false},
 		{"timeout", "timeout", false, false, "waiting_retry", false},
 		{"no_progress", "no_progress", false, false, "waiting_retry", false},
 		// R1（Mr2109 2026-11-16）：格式坏不再判终态 failed，改为 retry（可续跑）。

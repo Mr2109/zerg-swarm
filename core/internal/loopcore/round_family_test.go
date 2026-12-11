@@ -18,7 +18,7 @@ func TestProgressGateFamilyIdleTriggers(t *testing.T) {
 		`fs_read|{"path":"round_budget.go","query":"keys"}`,
 	}
 	for i, key := range rounds {
-		stalled, _ := p.ObserveRound([]string{key}, 0)
+		stalled, _ := p.ObserveRound([]string{key}, nil, 0)
 		// ✗ 不用常量作期望值 —— 那是自指测试（常量被改坏期望跟着坏，负控永远不红）。
 		wantStalled := i+1 >= 4
 		if stalled != wantStalled {
@@ -28,7 +28,7 @@ func TestProgressGateFamilyIdleTriggers(t *testing.T) {
 	}
 
 	// 写成功一次 ⇒ 两个计数都清零（写盘是进展）。
-	if stalled, _ := p.ObserveRound([]string{`fs_write|{"path":"c.go"}`}, 1); stalled {
+	if stalled, _ := p.ObserveRound([]string{`fs_write|{"path":"c.go"}`}, nil, 1); stalled {
 		t.Fatalf("写入成功后不该判停滞")
 	}
 	if p.familyIdle != 0 {
@@ -39,11 +39,11 @@ func TestProgressGateFamilyIdleTriggers(t *testing.T) {
 	p2 := newProgressGate()
 	for i := 0; i < 3; i++ {
 		key := `fs_read|{"path":"a.go","offset":` + string(rune('1'+i)) + `}`
-		if s, _ := p2.ObserveRound([]string{key}, 0); s {
+		if s, _ := p2.ObserveRound([]string{key}, nil, 0); s {
 			t.Fatalf("第 %d 轮不该停滞", i+1)
 		}
 	}
-	if s, _ := p2.ObserveRound([]string{`fs_read|{"path":"b.go"}`}, 0); s {
+	if s, _ := p2.ObserveRound([]string{`fs_read|{"path":"b.go"}`}, nil, 0); s {
 		t.Fatalf("换目标后不该立即判停滞（族计数应重开）")
 	}
 }
@@ -53,7 +53,7 @@ func TestProgressGateFamilyIdleIgnoresDifferentTargets(t *testing.T) {
 	p := newProgressGate()
 	for i := 0; i < 8; i++ {
 		key := `read|{"path":"f` + string(rune('0'+i)) + `.txt"}`
-		if stalled, _ := p.ObserveRound([]string{key}, 0); stalled {
+		if stalled, _ := p.ObserveRound([]string{key}, nil, 0); stalled {
 			t.Fatalf("第 %d 轮读了新文件却判空转（误杀正当探索）", i+1)
 		}
 	}
@@ -64,7 +64,7 @@ func TestProgressGateFamilyIdleNeedsTarget(t *testing.T) {
 	p := newProgressGate()
 	for i := 0; i < 6; i++ {
 		key := `noText|{"q":"` + string(rune('a'+i)) + `"}`
-		if stalled, _ := p.ObserveRound([]string{key}, 0); stalled {
+		if stalled, _ := p.ObserveRound([]string{key}, nil, 0); stalled {
 			t.Fatalf("无目标参数时不该按族级判停滞（第 %d 轮）", i+1)
 		}
 	}

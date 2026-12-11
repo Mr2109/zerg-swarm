@@ -27,6 +27,10 @@ import (
 // compactMinMsgs — 与改前一致的触发门槛：消息数超过这个数才考虑压缩。
 const compactMinMsgs = 30
 
+// appendIndexEnabled —— S14：压缩成功后把被压缩段折成索引段加回窗口。
+// 首个版本默认开；出问题改 false 即回到旧行为（无需改调用点）。
+const appendIndexEnabled = true
+
 // compactSingleMsgChars — 单条工具回执正文长度阈值（字）。
 //
 // 为什么必须有：前两条判据（条数 / token 用量）都看「总量」，单条回执很长而总用量不高时
@@ -781,17 +785,18 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 	}
 	// 结果面（含空转）：before/after/ratio/机制 + 本次配对闸丢掉几条，一条不猜。
 	// idle=true 表示「读数没动、历史原样返回」——会话侧据此区分「压了 0」与「压了但丢东西」。
-	emitResult := func(res compress.Result, idle bool, dropped int) {
+	emitResult := func(res compress.Result, idle bool, dropped int, preFilterDropped int) {
 		if d.Events == nil {
 			return
 		}
 		payload := map[string]any{
-			"before":    res.Before,
-			"after":     res.After,
-			"ratio":     res.Ratio,
-			"fallback":  res.Fallback,
-			"mechanism": res.Mechanism,
-			"dropped":   dropped,
+			"before":             res.Before,
+			"after":              res.After,
+			"ratio":              res.Ratio,
+			"fallback":           res.Fallback,
+			"mechanism":          res.Mechanism,
+			"dropped":            dropped,
+			"pre_filter_dropped": preFilterDropped,
 			// ★ 2026-11-07：三个决策输入 + 结论原因，别再让「没压」成为不可解释的事实。
 			"reason":    res.Reason,
 			"trigger":   string(res.Trigger),
@@ -871,13 +876,18 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 		}
 		log.Printf("♻️ 压缩空转 ⇒ 历史不变（before=%d after=%d mechanism=%s fallback=%v reason=%s）",
 			res.Before, res.After, res.Mechanism, res.Fallback, reason)
-		emitResult(res, true, 0)
+		emitResult(res, true, 0, 0)
 		return msgs, false
 	}
 	// ★ 2026-11-25：真压成功 ⇒ 通知会话侧落一条 compact-log 边界快照。
 	// 放在这里（而不是 emitResult 里）：emitResult 在 d.Events==nil 时提前 return，回调会被吞掉。
 	if d.OnCompactDone != nil && res.Before > res.After {
 		d.OnCompactDone(res.Before, res.After, res.Mechanism)
+	}
+	if appendIndexEnabled {
+		// ★ 2026-12-09 父代修：只折「被压掉的」段 —— 传全量 segs 会把没压的任务书
+		// 也折进目录 ⇒ 原文回到窗口，等于没压（TestCompact10StepTaskSurvivesCompaction 断言②抓到）。
+		res.Segments = compress.AppendIndexSegmentDropped(res.Segments, segs)
 	}
 	out := append(segmentsToMsgs(res.Segments), rest...)
 	// 配对闸是「修平」不是「清空」：丢掉的必须看得见（丢几条就报几条）。
@@ -888,7 +898,6 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 		log.Printf("⚠️ 配对丢弃 %d 条", dropped)
 	}
 	out = append(out, tail...)
-
 	// ★ W7（压缩·09）：压缩后按约束登记表逐条校验 —— 必须保留的约束一条都不许丢。
 	//   缺任何一条 ⇒ 本次压缩作废（msgs 原样返回），绝不把"丢了约束"的历史发出去。
 	if d.MustSurvive != nil {
@@ -918,7 +927,7 @@ func compactMessagesViaCompressMode(ctx context.Context, cfg Config, model strin
 	}
 	// #12：压缩结果逐条落观测面（会话侧据此判「这次压了多少、是摘要还是纯剪枝、有没有回落」）。
 	// 只报真实读数，不猜：res 的五个字段全部来自 compress.Apply 的返回。
-	emitResult(res, false, dropped)
+	emitResult(res, false, dropped, 0)
 	return out, true
 }
 

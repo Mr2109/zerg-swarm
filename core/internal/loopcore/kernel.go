@@ -61,8 +61,9 @@ type EventSink func(event, payload string)
 
 // Config — 循环配置
 type Config struct {
-	MaxRounds int           // 最大轮数（对话 10）
-	WallClock time.Duration // 总墙钟（对话 600s——0=不限）
+	MaxRounds      int           // 最大轮数（对话 10）
+	WallClock      time.Duration // 总墙钟（对话 600s——0=不限）
+	MaxTotalTokens int           // 累计 token 上限（0=不限）
 	// BudgetFloor —— 时间预算闸的安全底：剩余墙钟 < 本轮预估 + 此值 ⇒ 不开新轮、转收尾。
 	// 零值 = 闸不启用（安全侧默认：新增调用方不传就不会被闸介入）。
 	// 上限须 < RoundTimeoutFor(model)，否则「留给最后一轮的时间」比一整轮还长（逻辑错）。
@@ -130,7 +131,14 @@ type Deps struct {
 	// OnCompactDone —— 压缩成功后回调（可 nil）。2026-11-25：让会话侧能落一行 compact-log 快照。
 	// 病态：loopcore 压缩路径成功但从不写 compact_snapshots ⇒ `chat compact-log` 恒 0 行，
 	// 用"有没有边界"判断压没压过 = 不可信（真机实测压成功仍 0 行）。
+	// Expect —— ★ 2026-12-10（设计稿 v0.4 · D3）：任务类型声明（"read" / "write" / ""）。
+	//   只读任务以「结论完整 + 有据」交付，不看写盘；缺省空串 ⇒ 按 write 判（旧行为）。
+	//   取值来源：任务书的 expect 字段；本轮先由环境变量 `ZERG_EXPECT` 接线（最小可验证路径）。
+	Expect        string
 	OnCompactDone func(before, after int, mechanism string)
+	// ★ 2026-12-10（父代）：BLK 片曾把签名加 `indexGenerated bool` 但**没人传、没人用** ⇒
+	//   主构建直接红（compress_wire.go:885 与 chat_handlers 三处回调都是 3 参）。
+	//   先回退保绿；打通「是否有索引段」要同时改这三处 + 在 compress_wire 算 res 侧，另立片。
 	// OnCompactStart —— 压缩真正开始前回调（可 nil）。GAP-20261125-02：压缩是一次性
 	// apply，期间不发轮内事件 ⇒ 心跳停摆，调用侧据此把租约标记为「压缩中」，
 	// 让 `zerg chat turns` 把它和真卡死区分开。压缩收尾（compact_result）后调用方清回。

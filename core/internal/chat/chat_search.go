@@ -68,6 +68,74 @@ func (s *ChatStore) SearchMessagesArchived(query string, limit int, includeArchi
 	return out, nil
 }
 
+// SearchMessagesIn — 与 SearchMessages 同口径，但在 SQL 里按会话过滤。
+// 会话过滤必须在服务端做：服务端硬顶 50 条，先全局再本地过滤会在会话多时恒 0（实测）。
+func (s *ChatStore) SearchMessagesIn(query string, limit int, sessionID string) ([]*SearchResult, error) {
+	if strings.TrimSpace(query) == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	flat := strings.Join(strings.Fields(query), "")
+	if hasCJK(flat) && len([]rune(flat)) < 3 {
+		return s.searchLikeIn(query, limit, sessionID)
+	}
+	q := fmt.Sprintf(`"%s"`, strings.ReplaceAll(strings.TrimSpace(query), `"`, `""`))
+	rows, err := s.db.Query(
+		`SELECT m.session_id, m.id, m.role, m.content,
+		        COALESCE(se.title, ''), m.timestamp
+		 FROM messages_fts f
+		 JOIN messages m ON m.id = f.rowid
+		 JOIN sessions se ON se.id = m.session_id
+		 WHERE messages_fts MATCH ? AND m.session_id = ?
+		 ORDER BY m.timestamp DESC LIMIT ?`,
+		q, sessionID, limit,
+	)
+	if err != nil {
+		return s.searchLikeIn(query, limit, sessionID)
+	}
+	defer rows.Close()
+	var out []*SearchResult
+	for rows.Next() {
+		var r SearchResult
+		if err := rows.Scan(&r.SessionID, &r.MessageID, &r.Role, &r.Content, &r.SessionTitle, &r.Timestamp); err != nil {
+			return nil, fmt.Errorf("chat: 搜索扫描失败: %w", err)
+		}
+		out = append(out, &r)
+	}
+	if len(out) == 0 && hasCJK(query) {
+		return s.searchLikeIn(query, limit, sessionID)
+	}
+	return out, nil
+}
+
+// searchLikeIn — LIKE 降级（按会话过滤）
+func (s *ChatStore) searchLikeIn(query string, limit int, sessionID string) ([]*SearchResult, error) {
+	like := "%" + query + "%"
+	rows, err := s.db.Query(
+		`SELECT m.session_id, m.id, m.role, m.content,
+		        COALESCE(se.title, ''), m.timestamp
+		 FROM messages m JOIN sessions se ON se.id = m.session_id
+		 WHERE m.content LIKE ? AND m.session_id = ?
+		 ORDER BY m.timestamp DESC LIMIT ?`,
+		like, sessionID, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("chat: 搜索降级失败: %w", err)
+	}
+	defer rows.Close()
+	var out []*SearchResult
+	for rows.Next() {
+		var r SearchResult
+		if err := rows.Scan(&r.SessionID, &r.MessageID, &r.Role, &r.Content, &r.SessionTitle, &r.Timestamp); err != nil {
+			return nil, fmt.Errorf("chat: 搜索扫描失败: %w", err)
+		}
+		out = append(out, &r)
+	}
+	return out, nil
+}
+
 // hasCJK — 是否含 CJK 汉字（T4 查询侧分流用）
 func hasCJK(s string) bool {
 	for _, r := range s {

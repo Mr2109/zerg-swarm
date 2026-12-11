@@ -136,10 +136,14 @@ func t61ErrLines(t *testing.T, state string) []map[string]any {
 	return rows
 }
 
-const t61Body = `先看现状，再给三条建议：
-建议1：把建议入池改成显式调用
-建议2: 壳侧解析兜底也要留着
-建议 3：池行加 origin 回指
+// ★ 2026-12-10（IDEA-0B · Mr2109 拍「记意见只能是缺陷和优化」）：
+//
+//	采集口从「建议N」换成「障碍：」——**夹具换、验证意图不变**（三条真障碍仍要落三行、origin 仍要回指）。
+//	旧的「建议N」不再进主池，只落旁路件（另有用例 TestIdea0B_SuggestionGoesToBypass 锁死这一点）。
+const t61Body = `先看现状，还有三处障碍：
+障碍：把建议入池改成显式调用
+障碍: 壳侧解析兜底也要留着
+障碍 ：池行加 origin 回指
 以上。`
 
 // TestChatSuggestSweepWritesThreeRows —— ① 真跑一轮 ⇒ 池 +3 行，`origin` 指向这一轮的消息。
@@ -167,7 +171,7 @@ func TestChatSuggestSweepWritesThreeRows(t *testing.T) {
 		if r["want"] != wants[i] {
 			t.Fatalf("第 %d 行 want = %q（want %q）", i+1, r["want"], wants[i])
 		}
-		if raw, _ := r["raw"].(string); !strings.Contains(raw, "建议") {
+		if raw, _ := r["raw"].(string); !strings.Contains(raw, "障碍") {
 			t.Fatalf("第 %d 行 raw 不是原句：%q", i+1, raw)
 		}
 		if fp, _ := r["fp"].(string); len(fp) != 16 {
@@ -214,7 +218,7 @@ func TestChatSuggestSweepUnparsableKeepsTurn(t *testing.T) {
 
 // TestChatSuggestSweepMergesTrustedWithExplicitAdd —— ③ 显式 add 已落一行 ⇒ 壳侧同句只置 `trusted=true`，不新增行。
 func TestChatSuggestSweepMergesTrustedWithExplicitAdd(t *testing.T) {
-	state, _ := t61Env(t, "建议1：把建议入池改成显式调用")
+	state, _ := t61Env(t, "障碍：把建议入池改成显式调用")
 	if rc, _, errb := t61Run(t, "gap", "idea", "add", "--source", "egg",
 		"--symptom", "蛋显式记的那一条", "--want", "把建议入池改成显式调用", "--yes"); rc != 0 {
 		t.Fatalf("显式 add rc=%d（want 0）· stderr=%s", rc, errb)

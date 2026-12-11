@@ -33,6 +33,11 @@ func chatExitToTaskStatus(exitKind string, delivered bool, interrupted bool) (st
 		return "waiting_retry", nil
 	case containsKind(exitKind, "bad_format", "badformat"):
 		return "retry", nil
+	case containsKind(exitKind, "quota_exceeded"):
+		// ★ 2026-12-09（设计 v0.2 §5 · 评审 C3）：额度撞线**不当终态失败**——
+		//   窗口会重置（日/周/月），批处理该等下一窗再跑 ⇒ waiting_retry。
+		//   交互式任务的「立刻告诉人」由 CLI 打印撞线日志承担，不靠把任务打死。
+		return "waiting_retry", nil
 	default:
 		return "", fmt.Errorf("chatExitToTaskStatus: 未知 exitKind %q（不允许默认 done）", exitKind)
 	}

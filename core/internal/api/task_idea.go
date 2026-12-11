@@ -38,7 +38,11 @@ func sweepTaskSuggestions(task *Task, content string) {
 	var raws []string
 	for _, line := range strings.Split(content, "\n") {
 		l := strings.TrimSpace(line)
-		if !strings.HasPrefix(l, "建议") {
+		// ★ IDEA-0B（2026-12-10 · Mr2109 拍「记意见只能是缺陷和优化」）：
+		//   任务收口这条采集路与 CLI 侧 `chatSuggestSweep` 同口径 —— **只认「障碍：」**。
+		//   旧「建议N」是宪法强填格式（每轮必给 3 条）的产物，实测 87% 是无落点套话；
+		//   主池 1355 条里绝大多数来自它。上游已断源，这里作下游兜底：不收、不写池。
+		if !strings.HasPrefix(l, "障碍") {
 			continue
 		}
 		if len([]rune(l)) < 4 {

@@ -98,7 +98,9 @@ func cmdFlowReview(inv *invocation, stdout, stderr io.Writer) int {
 	if machine == "" {
 		return flowReviewErr(stderr, "缺 --host：审查钉在哪台机（✗ 隐式换机）")
 	}
-	if flowHasRawFlag(inv, "--dry-run") {
+	// ★ 2026-12-10（门131 破承诺 · BLK2）：改读**规范字段** `inv.dryRun`（原来走 raw 旗标扫描，
+	//   行为虽正确但门131 的判据只认 `inv.dryRun` ⇒ 被误判成「旗标是摆设」）。行为一字不变。
+	if inv.dryRun {
 		fmt.Fprintln(stdout, "（干跑）将会：现算喂料件 → 起只读会话（"+model+"@"+machine+"）→ 落审查件 "+planReviewPath(planID, rev)+"；零副作用、未起模型调用")
 		return exitOK
 	}

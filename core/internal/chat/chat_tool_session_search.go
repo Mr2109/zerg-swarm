@@ -51,7 +51,7 @@ func SessionSearchExecute(args map[string]any, store *ChatStore) (string, error)
 
 	switch {
 	case query != "":
-		return ssSearch(store, query, limit, includeArchived)
+		return ssSearchIn(store, query, sessionID, limit, includeArchived)
 	case sessionID != "":
 		return ssRead(store, sessionID, aroundID, limit)
 	default:
@@ -63,11 +63,30 @@ func SessionSearchExecute(args map[string]any, store *ChatStore) (string, error)
 
 // ssSearch — FTS5 检索跨会话命中，逐条附恢复指针
 func ssSearch(store *ChatStore, query string, limit int, includeArchived bool) (string, error) {
+	return ssSearchIn(store, query, "", limit, includeArchived)
+}
+
+// ssSearchIn —— 同 ssSearch，但可**限定单个会话**（sessionID 非空时走 SearchMessagesIn）。
+//
+// ★ 2026-12-09（父代修 · S23 指出的真缺口）：原来 query 分支**完全忽略 session_id**，
+//
+//	`session_search(query=…, session_id=…)` 和 `recall(query=…, session_id=…)` 都退化成
+//	全局搜 ⇒ 服务端硬顶 50 条挤不下目标会话时**恒 0 命中**（实测：recall 一条会话内搜
+//	明明存在的词，返回 0）。会话过滤必须在 SQL 里做，不能靠事后过滤。
+func ssSearchIn(store *ChatStore, query, sessionID string, limit int, includeArchived bool) (string, error) {
 	maxHits := ssSearchMaxHits
 	if limit > 0 {
 		maxHits = limit
 	}
-	hits, err := store.SearchMessagesArchived(query, maxHits, includeArchived)
+	var (
+		hits []*SearchResult
+		err  error
+	)
+	if strings.TrimSpace(sessionID) != "" {
+		hits, err = store.SearchMessagesIn(query, maxHits, strings.TrimSpace(sessionID))
+	} else {
+		hits, err = store.SearchMessagesArchived(query, maxHits, includeArchived)
+	}
 	if err != nil {
 		return "", fmt.Errorf("session_search 检索失败: %w", err)
 	}

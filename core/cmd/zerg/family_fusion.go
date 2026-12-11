@@ -1100,6 +1100,16 @@ func cmdApply(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	passed = append(passed, ip.Layers[3]) // L4_human
 
+	// ★ 2026-12-10（门131 破承诺 · BLK1）：`--dry-run` 必须**真读** `inv.dryRun`。
+	//   口径：干跑 = 四层校验全过之后**只报计划、零执行**，退 0（"看"的那一档）；
+	//   不带 --dry-run 仍按原档拒执（写面未开放 ⇒ 2）。
+	//   原来是旗标**一个字都没读** ⇒ 摆设（门131 实测点名）。
+	if inv.dryRun {
+		fmt.Fprintf(stdout, "%s: 干跑 ✓ 四层全过（%v）· plan_id=%s · action=%s · target=%s ⇒ 不执行（--dry-run）\n",
+			progName, passed, d.PlanID, d.Action, d.Target.Name)
+		return exitOK
+	}
+
 	// 四层全过 —— 但**写面本版未开放**（§6.2 零写操作），照 `cmdGuarded` 同一档：不给结论。
 	inv.setErr("usage", "not_opened",
 		fmt.Sprintf("`apply %s` 四层全过 ✓，但写面在**本版未开放**（§6.2 零写操作）⇒ 不给结论", d.Target.Name))

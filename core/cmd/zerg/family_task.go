@@ -1877,6 +1877,8 @@ type taskDoneEvidence struct {
 	Anchor     string           `json:"anchor"`
 	Before     *taskDoneReading `json:"before"`
 	After      taskDoneReading  `json:"after"`
+	// ★ GAP-20261209-11：`--steps-covered` 的申报值（空 = 走的常规步闸 ⇒ 不下发这一格）。
+	StepsCovered string `json:"steps_covered,omitempty"`
 }
 
 // fingerprint —— 证据指纹（§2.5「cmd+rc+reading 的 sha256」）。
@@ -2373,27 +2375,52 @@ func cmdTaskDone(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "（只认统一状态目录的账：ZERG_STATE_DIR → ~/.zerg/state/zerg-tasks.json）\n")
 		return exitBlocked
 	}
+	stepsCovered := ""
 	task, where, idx := taskDoneFind(doc, id)
 	// ★ 全步 done 才许 task done（§17.2 第三片）：读任务件后、写证据前拒未完成的步
+	//
+	// ★ GAP-20261209-11（2026-12-09）：**对话路完成**的活没有步账 —— 它的步从没被调度器跑过，
+	//   永远到不了 done，于是「真做完了」也只能降级 cancel，队列里留一坨假欠账。
+	//   口子：`--steps-covered <all|n,m,...>` 显式申报「哪些步已由人/对话路覆盖」，
+	//   申报值必须**覆盖全部未 done 步**（少报一个照样拒），并在 done 证据里留痕。
 	if task != nil {
 		if raw, mErr := json.Marshal(task); mErr == nil {
 			if sd, pErr := taskStepsParse(raw); pErr == nil {
 				if dgErr := taskStepsDoneGate(sd); dgErr != nil {
-					inv.setErr("usage", "steps_not_all_done", dgErr.Error())
-					fmt.Fprintf(stderr, "%s: %s（盘上账一字节未改）\n", progName, dgErr)
-					return exitUsage
+					covered := strings.TrimSpace(inv.flagVal("--steps-covered"))
+					if covered == "" {
+						inv.setErr("usage", "steps_not_all_done", dgErr.Error())
+						fmt.Fprintf(stderr, "%s: %s（盘上账一字节未改）\n", progName, dgErr)
+						fmt.Fprintf(stderr, "  若这些步是**对话路**做完的（从未被调度器跑过）⇒ 显式申报：`--steps-covered all`（或 `--steps-covered 1,2,3`）\n")
+						return exitUsage
+					}
+					missing, cErr := stepsUncoveredBy(sd, covered)
+					if cErr != nil {
+						inv.setErr("usage", "bad_steps_covered", cErr.Error())
+						fmt.Fprintf(stderr, "%s: `--steps-covered` 读不出来：%v\n", progName, cErr)
+						return exitUsage
+					}
+					if len(missing) > 0 {
+						inv.setErr("usage", "steps_not_all_done", "申报未覆盖全部未 done 步")
+						fmt.Fprintf(stderr, "%s: `--steps-covered=%s` 没覆盖第 %v 步（少报一步也拒 · 盘上账一字节未改）\n", progName, covered, missing)
+						return exitUsage
+					}
+					// 显式申报成立：不再拒，但必须让人看见「这是申报、不是调度器跑出来的」
+					fmt.Fprintf(stderr, "🟡 %s: 步闸按 `--steps-covered=%s` 免除 —— 这些步由对话路完成，非调度器执行（已记入 done 证据）\n", progName, covered)
+					stepsCovered = covered
 				}
 			}
 		}
 	}
 	status := taskDoneStr(task, "status")
 	ev := taskDoneEvidence{
-		Kind:       taskDoneKindManual,
-		At:         time.Now().UTC().Format(time.RFC3339),
-		Machine:    host,
-		ExpectedRC: expect,
-		Before:     nil, // 本版不接 --before-read（名字表在 main.go · 本单禁动）⇒ 恒 null（§2.4 允许）
-		After:      taskDoneReading{Cmd: cmd, RC: gotRC, Reading: reading},
+		Kind:         taskDoneKindManual,
+		At:           time.Now().UTC().Format(time.RFC3339),
+		Machine:      host,
+		ExpectedRC:   expect,
+		Before:       nil, // 本版不接 --before-read（名字表在 main.go · 本单禁动）⇒ 恒 null（§2.4 允许）
+		After:        taskDoneReading{Cmd: cmd, RC: gotRC, Reading: reading},
+		StepsCovered: stepsCovered,
 	}
 	var anchor, anchorWhy string
 	if task != nil {
