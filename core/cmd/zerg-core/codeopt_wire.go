@@ -332,7 +332,10 @@ func startCodeoptScanner(infer *chat.ChatInfer, authToken string) {
 			log.Printf("[codeopt] 本轮用机 %s · 模型 %s", machine, model)
 
 			// 单次调用硬超时：没有它一次慢推理会把扫描器永久占在 scanning 态。
-			cctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+			// ★ 2026-12-11 实测：3m 与冷启等待上限（`routeAutoLoadWait` = 10m）**不匹配** ——
+			//   撞上冷启时模型还在加载就被判 upstream_timeout，扫描器永远 failed。
+			//   ⇒ 与冷启上限对齐取 10m（有硬超时兜底，不会永久占用）。
+			cctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 			defer cancel()
 			// 钉机：网关按 X-Zerg-Machine 把本次请求钉到该子端。
 			cctx = chat.WithMachine(cctx, machine)
