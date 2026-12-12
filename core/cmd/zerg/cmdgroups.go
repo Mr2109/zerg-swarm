@@ -57,7 +57,7 @@ const (
 const (
 	cmdGroupsFrozenFamilies = 73  // 2026-12-12 itask 族摘除（设计稿 L13 ②③）；上次 74 = 2026-12-07 failures 族入树
 	cmdGroupsFrozenGroups   = 182 // 2026-12-12 itask 6 组摘除（L13 ②③）；上次 188 = 2026-12-10 IDEA-4 +1
-	cmdGroupsFrozenCommands = 420 // 2026-12-12 itask 9 条摘除（-9）；上次 429 = 2026-12-10 IDEA-4 +2（chat recall · gap idea dedup）；2026-12-07：+1（failures ls = 失败账本读取面） 2026-12-07：+4（route lock/unlock/locks · task set-model = 设备模型锁定面）；2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
+	cmdGroupsFrozenCommands = 422 // 2026-12-12 `cocoon tree`/`cocoon graph` 入 cocoon.obs（+2）；上次 429 = 2026-12-10 IDEA-4 +2（chat recall · gap idea dedup）；2026-12-07：+1（failures ls = 失败账本读取面） 2026-12-07：+4（route lock/unlock/locks · task set-model = 设备模型锁定面）；2026-11-29 code context 入组表（code.obs）// 2026-11-26 search files/content 入树 // ★ 2026-11-24 chat turns 入树（对话轮次只读快照）· 2026-11-23 chat default 入树（对话默认模型运行时可改）· 2026-11-22 egg describe 入树（技能书=一等概念） // 2026-11-22：+3（egg mount/unmount/mounts · v3 EROFS 直挂面）· 2026-11-21：+3（task review · task tree gc · task tree ls）· 2026-11-19：+5（task run · task step check · sched once · gap submit · gap open-tasks）；L24=T14：+4（memory ls / show / add / rm）；2026-11-09：+1（fs inspect · GAP-20261109-08）；+1（flow append · flow T5）；+1（flow run · flow T6d）
 )
 
 // cmdGroup —— 一条功能组。
@@ -110,7 +110,7 @@ var cmdGroupTable = []cmdGroup{
 	{ID: "chat.modelarch", Family: "chat", Title: "会话模型与归档", Tier: "D2", Member: []string{"chat model", "chat default", "chat archive"}},
 	{ID: "chat.compactfind", Family: "chat", Title: "检索与上下文压缩", Tier: "ro", Member: []string{"chat search", "chat compact-log", "chat compact-reset"}},
 	{ID: "ci.other", Family: "ci", Title: "CI 全绿读数", Tier: "ro", Member: []string{"ci green"}},
-	{ID: "cocoon.obs", Family: "cocoon", Title: "查看与列举", Tier: "ro", Member: []string{"cocoon ls", "cocoon status", "cocoon info"}},
+	{ID: "cocoon.obs", Family: "cocoon", Title: "查看与列举", Tier: "ro", Member: []string{"cocoon ls", "cocoon status", "cocoon info", "cocoon tree", "cocoon graph"}},
 	{ID: "cocoon.other", Family: "cocoon", Title: "开关 · 绑定 · 详查", Tier: "D3", Member: []string{"cocoon open", "cocoon close", "cocoon inspect", "cocoon bind", "cocoon broker"}},
 	{ID: "cocoon.run", Family: "cocoon", Title: "执行与启动", Tier: "D3", Member: []string{"cocoon exec", "cocoon pack", "cocoon xfer"}},
 	{ID: "cocoon.log", Family: "cocoon", Title: "日志与观测", Tier: "ro", Member: []string{"cocoon logs"}},

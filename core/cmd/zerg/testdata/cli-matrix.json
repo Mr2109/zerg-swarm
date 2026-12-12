@@ -16377,6 +16377,56 @@
    "want_rc": 2,
    "want_stdout_bytes": 0,
    "why": "候选落码必须点名 <候选 id>；缺 id ⇒ 退 2（D3 动作不许在没对象时进任何一步）"
+  },
+  {
+   "id": "cocoon/tree#未知旗标",
+   "command": "cocoon tree",
+   "argv": [
+    "cocoon",
+    "tree",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "cocoon/tree#不认的契约主号",
+   "command": "cocoon tree",
+   "argv": [
+    "cocoon",
+    "tree",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
+  },
+  {
+   "id": "cocoon/graph#未知旗标",
+   "command": "cocoon graph",
+   "argv": [
+    "cocoon",
+    "graph",
+    "--nosuchflag-zz"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "未知旗标 = 用法错（§4.1 K14 四件套）· 执行前判，不碰任何目标"
+  },
+  {
+   "id": "cocoon/graph#不认的契约主号",
+   "command": "cocoon graph",
+   "argv": [
+    "cocoon",
+    "graph",
+    "--schema",
+    "zerg/v9"
+   ],
+   "want_rc": 2,
+   "want_stdout_bytes": 0,
+   "why": "消费侧拒绝不认的 schema 主号（§十二 P-026）· 执行前判"
   }
  ],
  "tiers": {

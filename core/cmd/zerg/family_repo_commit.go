@@ -17,6 +17,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -431,6 +432,16 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 已发钩子通行证（单次 · 600s）⇒ 钩子不再重复跑快速档\n", progName)
 	}
 
+	// ★ 2026-12-12（G1 审阅：门82 结构性永绿）：`core.hooksPath` 断链时 `.githooks/pre-commit` **根本不跑**
+	//   ⇒ 门82 永远观测不到自己的红态，而 `git commit` 会静默绕过**全部**钩子门。
+	//   治法：把判据前移到本命令（这里才观测得到），提交之前先确认钩子确实挂上。
+	if hp, _ := gitRun(root, "config", "--get", "core.hooksPath"); strings.TrimSpace(hp) != ".githooks" {
+		inv.setErr("blocked", "hooks_path_unset", "core.hooksPath 未挂 .githooks（提交会绕过钩子门）")
+		fmt.Fprintf(stderr, "%s: **钩子未挂载**（core.hooksPath=%q ≠ %q）⇒ 拒提交；先 `git config core.hooksPath .githooks`\n",
+			progName, strings.TrimSpace(hp), ".githooks")
+		return exitFail
+	}
+
 	// ⑥ 提交（信息走临时件 ⇒ 不经过 shell 转义；**不加 `--no-verify`**）
 	msgPath := filepath.Join(logDir, "commit-message.txt")
 	if err := os.WriteFile(msgPath, []byte(msg), 0o600); err != nil {
@@ -495,6 +506,18 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 // 五步：① gen-cli-reference --emit ② pending→publish ③ 逐行过滤 ④ check-public-face-commands --refresh ⑤ git diff 判改动。
 // 裸仓守卫：bin/zerg 不存在时整段跳过（与 hook 原来的 if [ -x ... ] 同口径）。
 func regenPublicFacePages(root string, stderr io.Writer) int {
+	// ★ 判据（GAP-20261211-02 治本）：**比"重生前 vs 重生后"，不比 HEAD**。
+	//   旧实现用 `git diff --quiet` 判「重生有没有改页」—— 但用户本来就可能改了这两页
+	//   （例如本批新增命令的行），差值永不为空 ⇒ 每轮必中止 ⇒ `--file`/`--only`/`git add-A`
+	//   三条路互相打死。正确的问法是「这次重生**自己**有没有动过页」。
+	pages := []string{"publish/docs/CLI.zh-CN.md", "publish/docs/CLI.en.md"}
+	before := make([][]byte, len(pages))
+	for i, p := range pages {
+		if b, err := os.ReadFile(filepath.Join(root, p)); err == nil {
+			before[i] = b
+		}
+	}
+
 	self, err := os.Executable()
 	if err != nil {
 		return exitOK
@@ -538,8 +561,16 @@ func regenPublicFacePages(root string, stderr io.Writer) int {
 	cmd4.Stderr = stderr
 	_ = cmd4.Run()
 
-	// ⑤ 若有改动 ⇒ 中止本次提交
-	if _, err := gitRun(root, "diff", "--quiet", "--", "publish/docs/CLI.zh-CN.md", "publish/docs/CLI.en.md"); err != nil {
+	// ⑤ 若**本次重生自己**改过页 ⇒ 中止（让调用方先提交页）；与 HEAD 的差不算。
+	changed := false
+	for i, p := range pages {
+		now, err := os.ReadFile(filepath.Join(root, p))
+		if err != nil || !bytes.Equal(before[i], now) {
+			changed = true
+			break
+		}
+	}
+	if changed {
 		fmt.Fprintf(stderr, "repo commit: 公开面页已自动重生（计数/命令表）⇒ 请重新执行 git add + git commit\n")
 		return exitFail
 	}
@@ -1281,10 +1312,21 @@ func printMatTreePlan(root string, stdout io.Writer) {
 // 修法：给闸子进程**同时**钉 `ZERG_REPO=<物化树>`（先剔继承值，免外部带毒/免重复键）。这样裸 `zerg`
 // 与脚本侧 `REPO_ROOT` 落到**同一棵树** = 本次要提交的索引面。`matRoot` 为空（无物化面）⇒ 只剔继承值，
 // 让 CLI 走自己的推导（= 调用方所在树），仍不采信外部继承的仓根旋钮。
-func gateEnv(matRoot string) []string {
+// ★ 2026-12-12（③ shard 假红 · 治本）：物化树里 `git diff` 不可信（无 `.git` 或链到真仓但索引面不同）
+// ⇒ 物化面下再钉两条旋钮：
+//
+//	`ZERG_SHARD_GIT_ROOT=<真仓根>` —— `shard-go-test.sh` 取改动集用它（否则改动集恒空 ⇒ 「空转 rc=0」假绿）；
+//	`ZERG_MATERIALIZED_TREE=1`     —— 「bin 比源码旧」这类 mtime 判据在物化树里自动放行。
+//
+// `realRoot` 用变参保持既有调用点（与 `cfpgGoodGo` 面判据的调用形状）不变形。
+func gateEnv(matRoot string, realRoot ...string) []string {
 	env := stripEnvName(os.Environ(), "ZERG_REPO")
 	if matRoot != "" {
 		env = append(env, "ZERG_GATE_REPO_ROOT="+matRoot, "ZERG_REPO="+matRoot)
+		env = append(env, "ZERG_MATERIALIZED_TREE=1")
+		if len(realRoot) > 0 && realRoot[0] != "" {
+			env = append(env, "ZERG_SHARD_GIT_ROOT="+realRoot[0])
+		}
 	}
 	return pinGateStateDir(stripGitIndexFace(env))
 }
@@ -1403,7 +1445,7 @@ func runFastGate(root, matRoot, logDir string, fast bool, stderr io.Writer) (int
 	runningChild = cmd
 	defer func() { runningChild = nil }()
 	cmd.Dir = root
-	cmd.Env = gateEnv(matRoot)
+	cmd.Env = gateEnv(matRoot, root)
 	cmd.Stdout, cmd.Stderr = stderr, stderr
 	if err := cmd.Run(); err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
@@ -2732,7 +2774,7 @@ func runFastGateCapture(root, matRoot, logDir string, fast bool) (int, string, e
 	runningChild = cmd
 	defer func() { runningChild = nil }()
 	cmd.Dir = root
-	cmd.Env = gateEnv(matRoot)
+	cmd.Env = gateEnv(matRoot, root)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {

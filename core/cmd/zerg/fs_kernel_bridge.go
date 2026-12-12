@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	zwrite "github.com/Mr2109/zerg-swarm/core/internal/write"
@@ -25,7 +26,19 @@ import (
 
 // fsWriteKernel 用内核完成一次落件；成功返回 exitOK（回执由调用方打印），失败返回对应退码。
 func fsWriteKernel(inv *invocation, stderr io.Writer, abs string, after []byte, by string) int {
-	p, err := zwrite.BuildPlan(zwrite.Op{Kind: zwrite.OpWrite, Path: abs, Content: after}, repoRoot())
+	// ★ 2026-12-12（B5 · 拍板）：**会话临时目录**作额外写根 —— 对话要落中间件/草稿时不再被判
+	//   `gate_outside_root`（此前只许仓根与 ~/.zerg/state，lane 连临时件都没法落）。
+	//   口径：只对 `$TMPDIR/zerg-chat/<会话>/` 生效（按会话隔离，✗ 不共用 /tmp 顶层）；
+	//   其余路径一律仍按仓根判 —— 不因"有工作树"就放宽仓外写。
+	root := repoRoot()
+	if sid := strings.TrimSpace(os.Getenv("ZERG_CHAT_SESSION")); sid != "" {
+		sessTmp := filepath.Join(os.TempDir(), "zerg-chat", sid)
+		if rel, rerr := filepath.Rel(sessTmp, abs); rerr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			root = sessTmp
+			_ = os.MkdirAll(filepath.Dir(abs), 0o700)
+		}
+	}
+	p, err := zwrite.BuildPlan(zwrite.Op{Kind: zwrite.OpWrite, Path: abs, Content: after}, root)
 	if err != nil {
 		return fsKernelErr(stderr, err)
 	}

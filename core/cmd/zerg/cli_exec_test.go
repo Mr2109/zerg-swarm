@@ -165,7 +165,15 @@ func zergSourceNewerThan(binPath string) (bool, string) {
 	//
 	// ★ 这里用字面量而非 `matRootPrefix`：本文件是 `package zerg_test`（外部测试包），
 	//   而那个常量在 `package main` ⇒ 不可见（实测 undefined 编译失败）。
-	if abs, aerr := filepath.Abs(binPath); aerr == nil && strings.Contains(abs, ".zerg-gate-idx-") {
+	// ★ 2026-12-12（shard 假红 · 治本）：物化树有**两个**来源 —— 提交钩子 `.zerg-precommit-idx.*`
+	//   （`.githooks/pre-commit:96-115`）与稳定索引 `.zerg-gate-idx-stable`（`family_repo_commit.go`）。
+	//   两者都**不保 mtime**，而这里只放行了后者 ⇒ 前者里恒判「bin 比源码旧」，
+	//   实测 TestRepoStatus/TestPortLs/TestNetProbe 共 8 例假红（真因不是缺 `.git`）。
+	//   同口径：两个前缀都放行 ＋ 环境变量逃生（物化器显式置 `ZERG_MATERIALIZED_TREE=1`）。
+	if abs, aerr := filepath.Abs(binPath); aerr == nil &&
+		(os.Getenv("ZERG_MATERIALIZED_TREE") == "1" ||
+			strings.Contains(abs, ".zerg-gate-idx-") ||
+			strings.Contains(abs, ".zerg-precommit-idx.")) {
 		return false, ""
 	}
 	bi, err := os.Stat(binPath)

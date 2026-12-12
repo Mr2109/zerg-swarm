@@ -94,13 +94,16 @@ type dxxProbe struct {
 	Dirty     int
 	DirtyRead bool
 	AgentdSha string
-	Units     []dxxUnit
-	Ports     map[int]bool
-	Models    []string
-	Eggs      []string
-	EggRun    []string
-	Disks     []dxxDisk
-	Complete  bool // 收到 `@@END` ⇒ 探针跑完了（半截读数一律按「读不到」办）
+	// AgentdVersion —— agentd `/version` 端点的原样 JSON（2026-12-12 新增）。
+	// 读序第一优先：它由**制品自己**自报，比「读目标机上的 VERSION 文件」更接近真相。
+	AgentdVersion string
+	Units         []dxxUnit
+	Ports         map[int]bool
+	Models        []string
+	Eggs          []string
+	EggRun        []string
+	Disks         []dxxDisk
+	Complete      bool // 收到 `@@END` ⇒ 探针跑完了（半截读数一律按「读不到」办）
 }
 
 // dxxRemoteScript —— 远端探针脚本（经 stdin 交给 `sh -s`；✗ 不拼进 argv）。
@@ -112,12 +115,14 @@ type dxxProbe struct {
 const dxxRemoteScript = `set +e
 R=%s
 U="%s"
+AP="%s"
 echo "@@VER"
 [ -r "$R/VERSION" ] && echo "VERSION $(cat "$R/VERSION" 2>/dev/null)"
 [ -s "$R/bin/build-info.json" ] && echo "BUILDINFO $(tr -d '\n' < "$R/bin/build-info.json" 2>/dev/null)"
 echo "HEAD $(git -C "$R" rev-parse --short=12 HEAD 2>/dev/null)"
 echo "DIRTY $(GIT_OPTIONAL_LOCKS=0 git -C "$R" --no-optional-locks status --porcelain -z 2>/dev/null | tr -cd '\0' | wc -c | tr -d ' ')"
 echo "AGENTD_SHA $(sha256sum "$R/bin/zerg-agentd" 2>/dev/null | cut -c1-12)"
+echo "AGENTD_VER $(curl -sf -m 2 http://127.0.0.1:$AP/version 2>/dev/null || curl -sf -m 2 http://127.0.0.1:8100/version 2>/dev/null || curl -sf -m 2 http://127.0.0.1:8101/version 2>/dev/null)"
 echo "@@UNITS"
 for u in $U; do
   st=$(systemctl is-active "$u" 2>/dev/null)
@@ -377,7 +382,7 @@ func dxxProbeRun(machine, root string, a agentAddr, units []string, stderr io.Wr
 	} else {
 		cmd = armChildGroup(exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", tr.Target, "sh -s"))
 	}
-	cmd.Stdin = strings.NewReader(fmt.Sprintf(dxxRemoteScript, agentRestartShQuote(root), strings.Join(units, " "), dxxPortProbeShell(a.OS)))
+	cmd.Stdin = strings.NewReader(fmt.Sprintf(dxxRemoteScript, agentRestartShQuote(root), strings.Join(units, " "), strconv.Itoa(a.Port), dxxPortProbeShell(a.OS)))
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	runningChild = cmd
@@ -444,6 +449,8 @@ func dxxParseProbe(raw string) *dxxProbe {
 				}
 			case "AGENTD_SHA":
 				p.AgentdSha = v
+			case "AGENTD_VER":
+				p.AgentdVersion = v
 			}
 		case "UNITS":
 			f := strings.Fields(line)
@@ -678,6 +685,12 @@ func cmdDoctorNode(inv *invocation, stdout, stderr io.Writer) int {
 	verParts := []string{}
 	bi := dxxParseBuildInfo(p.BuildInfo)
 	switch {
+	case p.AgentdVersion != "" && strings.Contains(p.AgentdVersion, "\"zerg/v1\""):
+		// ① 制品自报（2026-12-12 新增）：agentd `/version` 端点 —— 比读目标机上的文件更接近真相，
+		//    且换件后**当场可证**「几台是不是同一个件」。
+		//    ★ 必须带 `"schema":"zerg/v1"` 才认：旧 agentd 对该路径回 `404 page not found`，
+		//      不判 schema 就会把 404 文本当成「端点有、只是没版本」（实测 pc01/edge-node 正是这种）。
+		verParts = append(verParts, dxxVersionFromEndpoint(p.AgentdVersion))
 	case p.Version != "":
 		verParts = append(verParts, "VERSION "+p.Version)
 	case bi.Version != "":
@@ -848,6 +861,39 @@ type dxxBuildInfo struct {
 
 // dxxParseBuildInfo —— 解析 `bin/build-info.json`（现读实测四键：version/commit/build_time/builder_host）。
 // 解析不了 ⇒ 空结构（调用方按「未接」办 · ✗ 拿半截串冒充版本号）。
+// dxxVersionFromEndpoint —— 把 agentd `/version` 的 JSON 摘成一行读数（2026-12-12）。
+// 只做字符串取键（不引 encoding/json）：探针回包里这一行是原样 JSON，坏了就照实打印。
+func dxxVersionFromEndpoint(js string) string {
+	get := func(k string) string {
+		key := "\"" + k + "\":\""
+		i := strings.Index(js, key)
+		if i < 0 {
+			return ""
+		}
+		rest := js[i+len(key):]
+		j := strings.Index(rest, "\"")
+		if j < 0 {
+			return ""
+		}
+		return rest[:j]
+	}
+	ver := get("version")
+	if ver == "" {
+		ver = "（端点未给版本）"
+	}
+	one := "agentd 自报 " + ver
+	if c := get("commit"); c != "" {
+		one += " · commit " + c
+	}
+	if t := get("build_time"); t != "" {
+		one += " · 构建于 " + t
+	}
+	if h := get("host"); h != "" {
+		one += " · host " + h
+	}
+	return one + "（`GET /version`）"
+}
+
 func dxxParseBuildInfo(raw string) dxxBuildInfo {
 	if strings.TrimSpace(raw) == "" {
 		return dxxBuildInfo{}

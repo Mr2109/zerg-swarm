@@ -34,9 +34,17 @@ var (
 )
 
 // annotateUnbackedClaims —— 回答里报数字却没有任何执行凭据 ⇒ 末尾追加一行未取证标记。
-func annotateUnbackedClaims(answer string) string {
+//
+// ★ 2026-12-12（拍板：凭据从**系统侧**取证，不让模型自报）：`hadTools=true` 表示本轮**真执行过工具**
+//
+//	（`chatTurn.Tools` 非空）⇒ 回执已在服务端 tool_response 里，正文没转抄凭据**不等于**编造。
+//	此前只认"正文里出现 x-<8hex>" ⇒ 老实跑完工具但没抄凭据的回合被误判成「未取证」，退码 9 错杀。
+func annotateUnbackedClaims(answer string, hadTools bool) string {
 	if strings.TrimSpace(answer) == "" {
 		return answer
+	}
+	if hadTools {
+		return answer // 系统侧已有回执（tool_response），✗ 不因正文没抄凭据就疑其编造
 	}
 	if execIDPattern.MatchString(answer) {
 		return answer // 带了至少一枚凭据 ⇒ 按已取证处理（细粒度比对留给服务端）

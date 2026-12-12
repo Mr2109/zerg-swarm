@@ -1631,6 +1631,12 @@
       ]
     },
     {
+      "value": "cocoon_unreadable",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_tree.go:88"
+      ]
+    },
+    {
       "value": "command_not_absolute",
       "sites": [
         "core/cmd/zerg/family_cocoon_exec.go:66"
@@ -2973,6 +2979,12 @@
       "value": "helper_missing",
       "sites": [
         "core/cmd/zerg/approval_key.go:439"
+      ]
+    },
+    {
+      "value": "hooks_path_unset",
+      "sites": [
+        "core/cmd/zerg/family_repo_commit.go:439"
       ]
     },
     {

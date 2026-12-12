@@ -1,8 +1,8 @@
 {
   "schema": "zerg/cmd-groups/1",
-  "families": 74,
-  "groups": 186,
-  "commands": 426,
+  "families": 73,
+  "groups": 182,
+  "commands": 422,
   "table": [
     {
       "id": "agent.obs",
@@ -341,7 +341,8 @@
         "chat turns",
         "chat events",
         "chat handoffs",
-        "chat resumes"
+        "chat resumes",
+        "chat recall"
       ]
     },
     {
@@ -413,7 +414,9 @@
       "members": [
         "cocoon ls",
         "cocoon status",
-        "cocoon info"
+        "cocoon info",
+        "cocoon tree",
+        "cocoon graph"
       ]
     },
     {
@@ -992,6 +995,15 @@
       ]
     },
     {
+      "id": "gap.ideaDedup",
+      "family": "gap",
+      "title": "想法池去重",
+      "tier": "D3",
+      "members": [
+        "gap idea dedup"
+      ]
+    },
+    {
       "id": "gate.obs",
       "family": "gate",
       "title": "查看与列举",
@@ -1130,63 +1142,6 @@
       "tier": "ro",
       "members": [
         "isolate-ro"
-      ]
-    },
-    {
-      "id": "itask.obs",
-      "family": "itask",
-      "title": "查看与列举",
-      "tier": "ro",
-      "members": [
-        "itask ls"
-      ]
-    },
-    {
-      "id": "itask.other",
-      "family": "itask",
-      "title": "状态 · 模式 · 间隔",
-      "tier": "ro",
-      "members": [
-        "itask state",
-        "itask mode",
-        "itask interval"
-      ]
-    },
-    {
-      "id": "itask.interval",
-      "family": "itask",
-      "title": "定时间隔",
-      "tier": "D2",
-      "members": [
-        "itask interval set"
-      ]
-    },
-    {
-      "id": "itask.mode",
-      "family": "itask",
-      "title": "定时模式",
-      "tier": "D2",
-      "members": [
-        "itask mode set"
-      ]
-    },
-    {
-      "id": "itask.run",
-      "family": "itask",
-      "title": "执行与启动",
-      "tier": "D2",
-      "members": [
-        "itask start",
-        "itask run"
-      ]
-    },
-    {
-      "id": "itask.mut",
-      "family": "itask",
-      "title": "变更与维护",
-      "tier": "D2",
-      "members": [
-        "itask stop"
       ]
     },
     {
@@ -1499,6 +1454,15 @@
         "repo uncommitted",
         "repo diffstat",
         "repo commit"
+      ]
+    },
+    {
+      "id": "repo.apply",
+      "family": "repo",
+      "title": "候选落码（codeopt）",
+      "tier": "D3",
+      "members": [
+        "repo apply-candidate"
       ]
     },
     {

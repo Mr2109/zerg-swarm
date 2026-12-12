@@ -52,6 +52,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const cdnlProg = "check-doc-number-live"
@@ -559,6 +560,9 @@ func (r *cdnlRun) evalFile(c *cdnlClaim, re *regexp.Regexp, path string) (int, e
 			case r.allowHit(rel, c.ID):
 				h.Verdict = cdnlAllowlt
 				h.Detail = "白名单（reason+date 齐备）"
+			case r.snapshotDated(rel) && !forceLive:
+				h.Verdict = cdnlHist
+				h.Detail = "文件名带日期且早于今天（`*-YYYYMMDD.md` ⇒ 快照件 · 史实不改）"
 			case r.histMarked(lines, i) && !forceLive:
 				h.Verdict = cdnlHist
 				h.Detail = "史书标记（当时/该刻/快照/史书/历史值/时点读数）⇒ 不判现读"
@@ -667,6 +671,31 @@ func (r *cdnlRun) allowHit(rel, claim string) bool {
 		}
 	}
 	return false
+}
+
+// snapshotDated —— H4：文件名以 `-YYYYMMDD` 结尾且该日期**早于今天** ⇒ 快照件，免判。
+//
+// 为什么加这条：`缺口总账-YYYYMMDD.md` 这类件是**生成件 + 史实**，当期那份会被 H1/白名单判，
+// 但同目录里旧日期的几份永远对不上现读（数字本来就该停在当天）。过去只能靠人手加「快照」两字，
+// 漏一个就红一片；按文件名日期判是**可自动、不可伪造**的判据（日期在文件名里，改日期=改文件名）。
+func (r *cdnlRun) snapshotDated(rel string) bool {
+	base := strings.TrimSuffix(filepath.Base(rel), filepath.Ext(rel))
+	if len(base) < 9 || base[len(base)-9] != '-' {
+		return false
+	}
+	tail := base[len(base)-8:]
+	for _, ch := range tail {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	day, err := time.ParseInLocation("20060102", tail, time.Local)
+	if err != nil {
+		return false
+	}
+	now := time.Now().In(time.Local)
+	y, m, d := now.Date()
+	return day.Before(time.Date(y, m, d, 0, 0, 0, 0, time.Local))
 }
 
 func (r *cdnlRun) histMarked(lines []string, idx int) bool {

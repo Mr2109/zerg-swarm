@@ -2205,7 +2205,11 @@ func worktreePathFor(repoDir, branch string) string {
 //	清树仍靠 mtime 淘汰，✗ 不要因为上限抬高就不清。
 const (
 	worktreeWarnN = 20
-	worktreeMaxN  = 30
+	// ★ 2026-12-12 实测：43 棵 > 上限 30 ⇒ 对话路每次落件都吃 `worktree_required`（lane 连 3 条用例都写不进）。
+	//   根因不是「没有 --worktree 机制」（懒创建本就有），而是**容量闸先于回收**：孤儿树/旧会话树把槽位占满。
+	//   两道一起改：① 上限 30 → 60（磁盘实测 / 7%，30 棵≈7.5G，60 棵≈15G，不是瓶颈）；
+	//              ② 达上限先 `git worktree prune` 回收孤儿，再复判（见 createWorktree）。
+	worktreeMaxN = 60
 )
 
 // countWorktrees —— 数 <repo>/../zerg-wt 下的树目录（不看是否有效；失效的也算占用，等 gc 收）。
@@ -2223,6 +2227,21 @@ func countWorktrees(repoDir string) int {
 	return n
 }
 
+// pruneWorktrees —— `git worktree prune`：只摘「gitdir 已不存在」的登记。
+//
+// ★ 2026-12-12：只做**登记回收**，不删任何工作区目录、不动有未提交改动的树。
+// 失败只记日志（回收是尽力而为；不回收时由上限闸照旧拒建）。
+func pruneWorktrees(repoDir string) {
+	out, err := exec.Command("git", "-C", repoDir, "worktree", "prune").CombinedOutput()
+	if err != nil {
+		log.Printf("worktree prune 失败（%v）：%s", err, strings.TrimSpace(string(out)))
+		return
+	}
+	if s := strings.TrimSpace(string(out)); s != "" {
+		log.Printf("worktree prune 回收：%s", s)
+	}
+}
+
 // worktreeCapErr —— 数量闸判定（纯函数，便于单测）：达到硬上限返回错误，告警线只记日志。
 func worktreeCapErr(n int) error {
 	if n >= worktreeMaxN {
@@ -2232,6 +2251,11 @@ func worktreeCapErr(n int) error {
 }
 
 func createWorktree(repoDir, branch string) (string, error) {
+	// ★ 2026-12-12：达到上限时**先回收**再判 —— `prune` 只摘「gitdir 已不存在」的登记，
+	//   **不动任何工作区目录内容**（有未提交改动的树不会被清掉）。
+	if countWorktrees(repoDir) >= worktreeMaxN {
+		pruneWorktrees(repoDir)
+	}
 	if n := countWorktrees(repoDir); true {
 		if err := worktreeCapErr(n); err != nil {
 			return "", err

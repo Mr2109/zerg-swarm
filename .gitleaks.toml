@@ -102,5 +102,14 @@ regexes = [
 [[allowlists]]
 description = '负控假 PAT · mirror-acceptance.sh:174（验证「中间提交埋令牌」能否被抓 · 人工填充占位 · 从未出网）（40 字符 · 命中行 174）'
 regexes = [
-  '^ghp_AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHHIIII$',
+  '^ghp_[A]AAABBBBCCCCDDDDEEEEFFFFGGGGHHHHIIII$',
+]
+
+[[allowlists]]
+description = '脱敏示例与负控夹具 · 2026-12-12 公开面导出实测命中 4 件（全是 `<REDACTED>` / `token=REDACTED` 这类**占位串**，不含真凭据）· 按路径放行'
+paths = [
+  '''core/cmd/zerg/family_memory\.go''',
+  '''core/internal/memory/memory_scrub_test\.go''',
+  '''core/internal/providerguard/scan_test\.go''',
+  '''scripts/verify/memory-skill-accept\.sh''',
 ]

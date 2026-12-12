@@ -3834,7 +3834,8 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 		// ★ 正文即结果：stdout **只有**成稿（进度/落点一律 stderr · §5.5 ②）。
 		out := row["content"]
 		// ★ GAP-20261018-25 第二半：报了数字却没带执行凭据 ⇒ 尾注未取证（只标不拦）。
-		out = annotateUnbackedClaims(out)
+		//   ★ 2026-12-12：本轮真跑过工具（turn.Tools 非空）⇒ 系统侧已有回执，不再疑其编造。
+		out = annotateUnbackedClaims(out, len(turn.Tools) > 0)
 		fmt.Fprint(stdout, out)
 		if !strings.HasSuffix(out, "\n") {
 			fmt.Fprintln(stdout)

@@ -16,6 +16,8 @@ func TestZergCommandReadOnlyGate(t *testing.T) {
 		"zerg web fetch https://example.com",
 		"zerg web engines --categories",
 		"zerg code show core/internal/agent/exec.go",
+		// ★ 2026-12-12（实测：这一形态曾被拒）：行号后缀不许让只读判据失效。
+		"zerg code show core/internal/agent/exec.go:1619",
 		"zerg code find agentReadOnlyTools",
 		"zerg task show task-1",
 		"zerg task ls --limit 5",
@@ -49,6 +51,9 @@ func TestZergCommandReadOnlyGate(t *testing.T) {
 		// 同族但**非只读**的仍然拒：门禁里只有 check 是纯读。
 		"zerg gate seal --yes",
 		"zerg gap close GAP-1 --yes",
+		// ★ 2026-12-12（只读档落盘洞）：读动作 + `--out` ⇒ 能写盘 ⇒ 必须拒。
+		"zerg code show core/internal/agent/exec.go --out /tmp/y",
+		"zerg code show core/internal/agent/exec.go --json-out=/tmp/y",
 	}
 	for _, c := range deny {
 		if zergCommandIsReadOnly(c) {

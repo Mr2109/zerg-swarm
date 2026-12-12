@@ -104,6 +104,8 @@ var posArityDecl = map[string]int{
 	"cocoon open":    1,
 	// 2 = `status <id>` 与 `status verify <id>`（替身完整性复核 · 位置词，不是新旗标）。
 	"cocoon status": 2,
+	"cocoon tree":   1, // 2026-12-12：`[<茧 id>]` 可选（0 或 1）· 只读视图
+	"cocoon graph":  1, // 同上
 	// —— code ——
 	"code blame":         1,
 	"code callers":       1,

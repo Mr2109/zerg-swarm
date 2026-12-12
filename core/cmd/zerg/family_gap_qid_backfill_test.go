@@ -56,7 +56,7 @@ const qidBFRowB = `{"id":"GAP-20261001-2","fp":"fpB","symptom":"乙症状","hand
 func TestGapBackfillQidCheckWritesNothing(t *testing.T) {
 	ledger := gapQIDTestSeed(t, qidBFRowA, qidBFRowB)
 	before := qidBFBytes(t, ledger)
-	mp := qidBFMap(t, "Q-1\tGAP-20261001-1\tZerg-内部文档/缺口总账.md#甲")
+	mp := qidBFMap(t, "Q-1\tGAP-20261001-1\tdocs/zh/参考-命令行.md#甲")
 
 	rc, out, errs := gapQIDTestRun(t, "gap", "backfill-qid", "--source", mp, "--check")
 	if rc != exitOK {
@@ -79,7 +79,7 @@ func TestGapBackfillQidCheckWritesNothing(t *testing.T) {
 // ② 幂等：第一发真写；第二发 changed=0、账 sha 同值、审计不再增行。
 func TestGapBackfillQidIdempotentSecondRun(t *testing.T) {
 	ledger := gapQIDTestSeed(t, qidBFRowA, qidBFRowB)
-	mp := qidBFMap(t, "Q-1\tGAP-20261001-1\tZerg-内部文档/缺口总账.md#甲")
+	mp := qidBFMap(t, "Q-1\tGAP-20261001-1\tdocs/zh/参考-命令行.md#甲")
 
 	rc, out, errs := gapQIDTestRun(t, "gap", "backfill-qid", "--source", mp, "--yes")
 	if rc != exitOK {
@@ -158,13 +158,13 @@ func TestGapBackfillQidGuardBlocksNewGapWithoutQID(t *testing.T) {
 // ⑤ 字段面逐行对拍：写后那一行 = 原行**只**多出 `,"qid":"Q-1","qid_source":"…"`（其余逐字节不变）。
 func TestGapBackfillQidOnlyAddsTwoKeys(t *testing.T) {
 	ledger := gapQIDTestSeed(t, qidBFRowA)
-	mp := qidBFMap(t, "Q-1\tGAP-20261001-1\tZerg-内部文档/缺口总账.md#甲")
+	mp := qidBFMap(t, "Q-1\tGAP-20261001-1\tdocs/zh/参考-命令行.md#甲")
 
 	rc, out, errs := gapQIDTestRun(t, "gap", "backfill-qid", "--source", mp, "--yes")
 	if rc != exitOK {
 		t.Fatalf("真写要退 0，得到 rc=%d\nstdout=%s\nstderr=%s", rc, out, errs)
 	}
-	want := strings.TrimSuffix(qidBFRowA, "}") + `,"qid":"Q-1","qid_source":"Zerg-内部文档/缺口总账.md#甲"}` + "\n"
+	want := strings.TrimSuffix(qidBFRowA, "}") + `,"qid":"Q-1","qid_source":"docs/zh/参考-命令行.md#甲"}` + "\n"
 	if got := qidBFBytes(t, ledger); got != want {
 		t.Fatalf("字段面对拍不过：\n want=%q\n got =%q", want, got)
 	}

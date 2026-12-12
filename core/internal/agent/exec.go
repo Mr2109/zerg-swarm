@@ -1616,6 +1616,15 @@ var zergValueFlags = map[string]bool{
 	"--batch": true, "--root": true, "--out": true,
 }
 
+// zergReadOnlyDenyFlags —— 只读会话里**一律拒**的旗标（2026-12-12 实测洞）。
+//
+// `--out` 原先只登记在 `zergValueFlags`（判动词前缀时跳过它的值）⇒ `zerg code show x --out /tmp/y`
+// 会被判成只读并**真的落盘**：只读档绕过了写面 Gate。
+// `--json-out` 同理；`--yes` 是所有写面动作的确认旗标，只读档不该出现。
+var zergReadOnlyDenyFlags = map[string]bool{
+	"--out": true, "--json-out": true, "--yes": true,
+}
+
 // zergCommandIsReadOnly —— 该 zerg 命令串是否**只读**：动词前缀命中闭集 + 不含 shell 元字符。
 //
 // 元字符一律拒：只读会话里允许 `web search x`，绝不允许 `web search x; rm -rf …`。
@@ -1630,6 +1639,12 @@ func zergCommandIsReadOnly(cmd string) bool {
 		}
 	}
 	f := strings.Fields(c)
+	// ★ 2026-12-12（只读档落盘洞）：`--out` / `--json-out` / `--yes` 一律拒 —— 它们能把只读动作变成写盘动作。
+	for _, t := range f {
+		if zergReadOnlyDenyFlags[t] || strings.HasPrefix(t, "--out=") || strings.HasPrefix(t, "--json-out=") {
+			return false
+		}
+	}
 	// ★ J8（2026-11-23）：路径穿越一律拒 —— `code show ../../etc/passwd` 之类
 	//   在只读档里仍是「读」，但它越出白名单根；含 `..` 的 token 直接判非只读。
 	for _, t := range f {
@@ -1735,7 +1750,22 @@ func (ec *ExecContext) ExecuteTool(ctx context.Context, toolName string, args ma
 		// ★ GAP-20261123-02/03：zerg 工具能写也能读（`web search` / `code show` / `task show` …），
 		//   一刀拒会把只读档变成「连联网检索都进不去」。改为**子命令级白名单**：命中放行，其余照拒。
 		if toolName == "zerg" {
-			if cmd, ok := args["command"].(string); ok && zergCommandIsReadOnly(cmd) {
+			// ★ 2026-12-12（实测：只读会话里 `zerg code show <件>:<行>` 被拒，白名单明明有 code show）：
+			//   工具 schema 支持 **argv 形态**（`chat_tool_zergcmd.go:491`），而本闸只读 `args["command"]`
+			//   ⇒ argv 形态恒 ok=false ⇒ 一律报「子命令被拒」。**两种传法必须同一判据**（否则 argv 就是绕过口）。
+			cmd, _ := args["command"].(string)
+			if strings.TrimSpace(cmd) == "" {
+				if av, isArr := args["argv"].([]any); isArr {
+					var toks []string
+					for _, x := range av {
+						if s, isStr := x.(string); isStr {
+							toks = append(toks, s)
+						}
+					}
+					cmd = strings.Join(toks, " ")
+				}
+			}
+			if zergCommandIsReadOnly(cmd) {
 				// ★ GAP-20261123-04 附带：只读会话里 `web fetch` 必须限长。
 				//   实测一篇 203 KB 网页（正文 3.8 万字）一次就把上下文吃穿，随后模型想落盘又被只读档拒 ⇒ 直接 compression_exhausted。
 				//   只读档不许写文件，所以不能靠 `--out`；统一在闸里补 `--max-bytes`。
