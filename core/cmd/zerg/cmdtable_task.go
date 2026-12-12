@@ -45,6 +45,17 @@ func cmdtable_task() []*command {
 			run:      cmdTaskShow,
 		},
 		{
+			path:     []string{"task", "audit"},
+			kind:     "TaskAudit",
+			summary:  "五格验收一条**跑过的**任务（状态 / 轨迹 / 产物 / 改动 / 判据）—— 只读，判断值不值得接",
+			usage:    "zerg task audit <任务 id> [--json <字段>]",
+			arity:    "any",
+			args:     []string{"任务 id"},
+			fields:   []string{"id", "status", "machine", "model", "trace_events", "stale_s", "report_bytes", "diff_files", "anchors", "verdict"},
+			endpoint: "本机账 <状态目录>/zerg-tasks.json（只读）",
+			run:      cmdTaskAudit,
+		},
+		{
 			path:     []string{"task", "workspace"},
 			kind:     "TaskWorkspace",
 			summary:  "给这条任务一个独立工作目录（`<状态目录>/tasks/<id>/` · 已存在则直接打印 · 幂等 · GAP-20261110-01）",

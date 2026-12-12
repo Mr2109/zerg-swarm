@@ -187,6 +187,7 @@ var posArityDecl = map[string]int{
 	"task git":       1,
 	"task logs":      1,
 	"task show":      1,
+	"task audit":     1,
 	"task workspace": 1,
 	// —— repo ——
 	"repo objects": 1,
