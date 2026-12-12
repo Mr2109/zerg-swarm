@@ -2969,6 +2969,20 @@ func (h *ChatHandlers) RunTurnCore(ctx context.Context, sessionID, model, prompt
 			}
 			return taskKernelToolExec(ctx, name, targs)
 		},
+		// ★ 2026-12-12（P0 · GAP-20261212-06）：任务面**接上**事件口 —— 此前这里没有 Events，
+		//   loopcore 的 `emit("tool", …)` 只在 `d.Events != nil` 时转发 ⇒ 任务跑起来后
+		//   工具动作**当场蒸发**，界面与 `task show` 只能看到终态。
+		//   现在落成 trace（append-only · 旁路，写失败不改业务退码），供 `zerg task trace` 与界面读。
+		Events: func(event, payload string) {
+			switch event {
+			case "tool_start", "tool":
+				ev := TaskTraceFromPayload(sessionID, event, payload)
+				// ★ 2026-12-12 实测：执行期会话 id 与任务的 SessionID **不是同一个**（任务会开子会话）
+				//   ⇒ trace 必须按任务 id 落，否则 `task activity` 永远读不到。taskID 经 ctx 传下来。
+				ev.TaskID = TaskIDFromCtx(ctx)
+				AppendTaskTrace(ev)
+			}
+		},
 	})
 
 	delivered := kres.DeliveryVerdict == "delivered"

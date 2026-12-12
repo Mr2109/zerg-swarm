@@ -475,6 +475,8 @@ func main() {
 	// v2.5.5 虫族UI: 任务详情（点击任务看全部数据——含跟踪）
 	r.Get("/api/tasks/{id}", handlers.TaskDetailHandler)
 	r.Get("/api/tasks/{id}/conversations", handlers.TaskConversationsHandler) // UI 对话树（父 + 各步）
+	r.Get("/api/tasks/{id}/activity", handlers.TaskActivityHandler)           // P0 · 此刻在改哪个文件（GAP-20261212-06）
+	r.Get("/api/tree", handlers.TreeHandler)                                  // P0 · 文件树（tracked 全树 / lazy 单层；替代整树 Walk）
 	// v2.5.5 任务操作（右键功能——2026-08-21 Mr2109）: 重跑/置顶置底/上移下移/删除
 	r.Post("/api/tasks/{id}/retry", handlers.TaskRetryHandler)
 	r.Post("/api/tasks/{id}/review", handlers.TaskReviewHandler) // 缺口 建议池：人工裁定出口

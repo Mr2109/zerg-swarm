@@ -4869,7 +4869,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 				kind, delivered = "partial", false
 			}
 		} else {
-			kind, delivered, content, firstRoundWrote, rerr = run(ctx, task.SessionID, task.Model, prompt)
+			kind, delivered, content, firstRoundWrote, rerr = run(WithTaskID(ctx, task.ID), task.SessionID, task.Model, prompt)
 			// ★ 阶梯第④档：评估判 simple，却零产出（超时/部分）⇒ 说明"一次能交付"判错，
 			//   下一轮评估强制给复合步，而不是继续用同一句话重跑。
 			if strings.TrimSpace(content) == "" && task.Structure == "simple" &&

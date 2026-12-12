@@ -426,10 +426,16 @@ func (h *Handlers) ListTasksHandler(w http.ResponseWriter, r *http.Request) {
 	tasks = out
 	// ★ 缺口 `GAP-20260926-18` 第一步：补状态真源三格（只读 · 不碰写路径）
 	annotateTaskStateTruth(tasks)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	resp := map[string]interface{}{
 		"tasks": tasks,
 		"count": len(tasks),
-	})
+	}
+	// ★ 2026-12-12（P0 · B4 · GAP-20261212-06）：`?activity=1` 追加「此刻在哪个文件」。
+	//   只对 running 任务现读 trace（其余不读，省 IO）；读失败落字段，不拖垮列表。
+	if r.URL.Query().Get("activity") == "1" {
+		resp["activity"] = CollectTaskActivity(tasks)
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // TaskDetailHandler 任务详情（v2.5.5 虫族UI: 点击任务看全部数据——含跟踪）

@@ -1103,6 +1103,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 				})
 				content = fmt.Sprintf("【系统】工具 %s 本对话已隐藏（连续 3 次执行失败）。请换其他工具或 tool_search 搜索替代。", tc.Name)
 			default:
+				// ★ 2026-12-12（P0）：执行**前**发一条 `tool_start` —— 只有执行后的 `tool` 事件时，
+				//   界面永远显示「上一笔」而不是「此刻在动哪个文件」；两条成对，各取所需。
+				emit("tool_start", mustJSON(toolEventPayload(tc.Name, argsJSON, "", nil)))
 				content, dur, execErr = d.Exec(ctx, tc.Name, tc.Args)
 				// ★ 2026-11-29（设计稿 v0.3 §8 步 3 · 清单透传）：大只读回执换成骨架清单。
 				//   位置很讲究：**必须在记账（toolCharsUsed）之前** —— 换完更短，记账也少，
