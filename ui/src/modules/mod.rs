@@ -13,6 +13,7 @@ pub mod filebrowse;
 pub mod gap_pools; // 意见池/缺口账（只读页 · 2026-11-21）
 pub mod model_registry; // 模型登记库页（GET /api/models/registry——列表+卡片+空态）
 pub mod upgrade; // L2 自动升级页（2026-09-11）
+pub mod workbench; // 任务工作台（文件面+只读代码面+动作面 · 只读）
 pub mod zerg_module; // 文件/目录浏览器**组件库**（阶段 1——2026-09-13 设计「文件浏览器虫茧」§4.1）
                      // 注意：本目录是内建**组件**（供多处吊装），不是顶栏箱；顶栏只多一只薄壳箱 file-browser
 pub mod icons; // P3 图标统一封装（iconflow——14 包 34 TTF——MIT）
@@ -235,6 +236,18 @@ pub fn build_registry() -> ModuleRegistry {
         version: env!("CARGO_PKG_VERSION"),
         parent: Some("main-online"),
         order: 50,
+        is_group: false,
+    });
+    // 任务工作台（2026-12-12 · 设计稿 v2）：文件面 + 只读代码面 + 动作面
+    reg.register(ModuleManifest {
+        id: "workbench",
+        name_key: "mod.workbench.name",
+        icon: icon_text("scroll"),
+        desc_key: "mod.workbench.desc",
+        is_core: false,
+        version: env!("CARGO_PKG_VERSION"),
+        parent: Some("main-online"),
+        order: 20,
         is_group: false,
     });
     // ↑ L2 自动升级页（2026-09-11）——2026-09-13 起并入「主控在线」父页

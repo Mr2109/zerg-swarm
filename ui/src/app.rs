@@ -2249,6 +2249,10 @@ impl ZergApp {
                     ui.weak(t!("common.loading"));
                 }
             }
+            "workbench" => {
+                // 任务工作台（2026-12-12 · 只读）：左=全仓文件 · 中=只读代码 · 右=动作流
+                crate::modules::workbench::ui(ui);
+            }
             "logs" => {
                 // 设计 §4.4：删重复标题块。
                 if let Some(lines) = lock_recover(&self.logs).clone() {
