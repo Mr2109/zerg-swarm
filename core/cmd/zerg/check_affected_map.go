@@ -134,6 +134,42 @@ import (
 	"unicode/utf8"
 )
 
+// afmFacesFile —— `scripts/gates/affected-faces.json` 的现读结果（G 输入）。
+type afmFacesFile struct {
+	order []string
+	faces map[string][]string
+}
+
+// afmLoadFacesJSON —— 读非 Go 顶层目录的受影响面声明；件不在 ⇒ (零值, false)（不报错：本表可选）。
+func afmLoadFacesJSON(root string) (afmFacesFile, bool) {
+	var out afmFacesFile
+	b, err := os.ReadFile(filepath.Join(root, "scripts", "gates", "affected-faces.json"))
+	if err != nil {
+		return out, false
+	}
+	var doc struct {
+		Faces map[string]struct {
+			Steps []string `json:"steps"`
+		} `json:"faces"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return out, false
+	}
+	out.faces = map[string][]string{}
+	for k, v := range doc.Faces {
+		ss := make([]string, 0, len(v.Steps))
+		for _, x := range v.Steps {
+			if t := strings.TrimSpace(x); t != "" {
+				ss = append(ss, t)
+			}
+		}
+		out.faces[k] = ss
+		out.order = append(out.order, k)
+	}
+	sort.Strings(out.order)
+	return out, len(out.order) > 0
+}
+
 func afmSHA256(b []byte) []byte {
 	h := sha256.Sum256(b)
 	return h[:]
@@ -2623,6 +2659,38 @@ func afmBuildMapErr(root string) (afmJV, error) {
 			steps:    ownSteps,
 			evidence: ev,
 		})
+	}
+
+	// ── G 输入（2026-12-12 · E1 条件执行的覆盖面）：非 Go 顶层目录的受影响面声明。
+	//    affected-map 原先只按「步表工作目录 = 模块面」生成 ⇒ docs / publish / scripts / ui 这类
+	//    **被读不被打包**的目录天然没有模块面 ⇒ explain 回 undeclared ⇒ 条件执行只能 fail-closed 全跑
+	//    （实测 docs/zh/用法-命令行入门.md ⇒ rc=1 · rows=[]）。
+	//    本输入把「这类改动该跑哪几步」收进**一张声明表**（scripts/gates/affected-faces.json），
+	//    生成器现读、一处维护；✗ 不把面→步映射散进判据代码。
+	//    步名必须在步表里真实存在：不存在的**不落条目**，但要在 evidence 里点名（✗ 静默丢面）。
+	if ff, okf := afmLoadFacesJSON(root); okf {
+		for _, face := range ff.order {
+			have, missing := []string{}, []string{}
+			for _, want := range ff.faces[face] {
+				found := false
+				for _, st := range steps {
+					if st.name == want {
+						found = true
+						break
+					}
+				}
+				if found {
+					have = append(have, want)
+				} else {
+					missing = append(missing, want)
+				}
+			}
+			ev := fmt.Sprintf("affected-faces.json 声明 = ${REPO_ROOT}/%s/（%d 步）", face, len(have))
+			if len(missing) > 0 {
+				ev += fmt.Sprintf(" ／ ⚠ 步表里找不到 %d 条：%s", len(missing), strings.Join(missing, "、"))
+			}
+			put(afmEntry{pattern: face + "/**", kind: "prefix", face: face, steps: afmUnionSorted(have, nil), evidence: ev})
+		}
 	}
 
 	repoSteps := []afmStep{}
