@@ -1555,6 +1555,7 @@ type invocation struct {
 	modelWant          string
 	priority           string
 	sliceID            string
+	gapID              string // 缺口 id（P3 · --gap）：任务↔缺口账的结构化关联
 	session            string
 	dependsOn          []string
 	scopePaths         []string
@@ -2442,7 +2443,7 @@ func valueFlagTakesNext(a string) bool {
 // valueFlagName 认「动作面旗标」的名字（**唯一真源**：解析与 `--k=v` 分派都读它）。
 func valueFlagName(a string) string {
 	switch a {
-	case "--desc", "--label", "--model", "--priority", "--slice-id", "--session", "--depends-on", "--acceptance", "--to", "--set",
+	case "--desc", "--label", "--model", "--priority", "--slice-id", "--session", "--depends-on", "--acceptance", "--gap", "--to", "--set",
 		// 2026-11-21：`work run` 的两枚测速旗标（原来只能手动补：go test 不加 -count 会吃缓存、不加 -timeout 默认 10m 会误杀）
 		// ★ 同日改名：`--count <n>` → `--repeat <n>`（门73 面丙：`code find --count` 是布尔、`work run --count <n>` 取值
 		//   ⇒ 同一旗标两形态冲突；`--count` 让给布尔那枚，取值这枚改名后语义也更准）
@@ -2967,6 +2968,8 @@ func (inv *invocation) setValueFlag(name, val string) {
 		inv.priority = val
 	case "--slice-id":
 		inv.sliceID = val
+	case "--gap":
+		inv.gapID = val
 	case "--session":
 		// chat 家族靠 inv.kv["--session"] 判「给过没有」（hasFlag/flagVal）⇒ 必须一并落 kv，
 		// 否则 `chat send --session X` 会误报 missing_session（2026-11-16 回归修复）。

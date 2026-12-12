@@ -119,7 +119,7 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 	// 账上原生三格（`slice_id` 字符串 · `acceptance` 数组 · `done_evidence` 对象）：`--json` 面**直出**
 	// 账上原值（`["a","b"]` 而不是 `"a, b"`）；账上**没有**该键 ⇒ 键在、值 **null** ＋ stderr 一行缺值
 	// 告警（`GAP-20261029-06` 老口径：键集不随数据行变 · ✗ 编一个空串冒充「账上是空的」）。
-	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "updated_at", "description", "submitter", "submitter_ref", "slice_id", "acceptance", "done_evidence", "kind"}
+	fields := []string{"id", "status", "model", "machine", "priority", "created_at", "updated_at", "description", "submitter", "submitter_ref", "slice_id", "acceptance", "done_evidence", "kind", "gap_id"}
 	// 表头面单列一格 `submitter_text`（旧件写「未迁移」）—— 与 `--json` 的 null 语义分开，互不冒充。
 	// 原生三格 **不进**表头：判据是长句数组、证据是嵌套对象，摊进一行表会毁掉可读性（要全值走 `--json`）。
 	display := []string{"id", "status", "model", "machine", "priority", "created_at", "updated_at", "description", "submitter_text", "submitter_ref", "kind_text"}

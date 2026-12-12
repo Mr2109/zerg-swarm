@@ -253,6 +253,10 @@ func taskSubmitBody(inv *invocation) (string, error) {
 	if inv.sliceID != "" {
 		body["slice_id"] = inv.sliceID
 	}
+	// 缺口关联（P3 · 2026-12-12）：`--gap GAP-…` ⇒ 体字段 gap_id（结构化落账，不靠提交信息文本）。
+	if g := strings.TrimSpace(inv.gapID); g != "" {
+		body["gap_id"] = g
+	}
 	// 任务性质（GAP-20261107-02）：`--kind` ⇒ 体字段 `kind`。只收闭集五值（实现/核查/负控/文档/废弃），
 	// 缺省不下发（由 DB 落「实现」）；给了但不在闭集 ⇒ 点名退 2（✗ 不静默吞、✗ 不另抄五值）。
 	if k := strings.TrimSpace(inv.flagVal("--kind")); k != "" {

@@ -1674,7 +1674,7 @@ var frpFlagField = map[string]string{
 	"--resume": "resume", "--declared": "declared", "--verified": "verified",
 	"--last": "last", "--list": "list", "--all": "all", "--fast": "fast", "--full": "full",
 	"--to": "to", "--reset": "reset", "--gate": "stageGate",
-	"--model": "modelWant", "--slice-id": "sliceID", "--depends-on": "dependsOn",
+	"--model": "modelWant", "--slice-id": "sliceID", "--depends-on": "dependsOn", "--gap": "gapID",
 	"--acceptance": "acceptanceDeclared", "--desc": "desc", "--priority": "priority",
 	"--accept": "acceptWant", "--node": "nodes", "--context": "contextWant",
 	"--schema": "schemaWant", "--wait": "wait", "--no-wait": "noWait", "--follow": "follow",

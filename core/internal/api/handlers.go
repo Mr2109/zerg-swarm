@@ -199,6 +199,8 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// ★ CLI 侧 `--kind` 从 GAP-20261107-02 起就在发这个键；此前本结构没有该字段，
 		//   JSON 解码直接丢掉 ⇒ 库里 kind 恒空、人面恒印「未标」（实测 2026-11-08）。
 		Kind string `json:"kind"`
+		// GapID —— 缺口 id（P3 治本 · 2026-12-12）：CLI `--gap` 发这个键；收下即落任务账。
+		GapID string `json:"gap_id,omitempty"`
 		// InitialStatus —— 建单时的初始状态（可空）。只收 "paused"：用于「判据待补 / 需人先看一眼」
 		// 这类**明知跑不了**的任务——建成就挂着、不排队、不空转（2026-11-21：78 条无判据任务
 		// 被派出去后必然失败再重试，队列空转就是这个来源）。其它值一律拒收，避免绕过队列语义。
@@ -332,7 +334,8 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Priority:        priority,
 		Type:            taskType,
 		Status:          startStatus,
-		Kind:            taskKind, // GAP-20261107-02：任务性质（缺省「实现」，老任务才为空）
+		GapID:           strings.TrimSpace(req.GapID), // P3：缺口 id（空 ⇒ 无关联，界面明写「无关联」）
+		Kind:            taskKind,                     // GAP-20261107-02：任务性质（缺省「实现」，老任务才为空）
 		Model:           taskModel,
 		Workdir:         req.Workdir,
 		Flow:            req.Flow, // v2.5.6: "zerg"=程序定量驱动新流程

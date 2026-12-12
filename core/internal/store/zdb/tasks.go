@@ -143,6 +143,9 @@ type Task struct {
 	//   实现 / 核查 / 负控 / 文档 / 废弃 —— 闭集 TaskKinds；
 	//   空串 = 0005 之前落库的旧行（列 NULL，未回溯）；写入面缺省落 '实现'。
 	Kind string
+	// GapID —— 缺口 id（P3 · 0006 迁移新增列）：任务与缺口账的结构化关联。
+	//   空串 = 没关联（新行常态）或 0006 之前的旧行（列 NULL）——两者都**不猜**。
+	GapID string
 }
 
 // TaskSubmitters —— 提交来源的**闭集**（缺口 GAP-20261029-17）。空串故意不在内：
@@ -212,11 +215,11 @@ func (d *DB) InsertTask(t Task) error {
 	}
 	_, err := d.db.Exec(`INSERT INTO tasks(
         id, slice_id, depends_on, parent_task_id, session_id, model, caller, state, descr, ctx_hash, created_at, updated_at,
-        submitter, submitter_ref, kind
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        submitter, submitter_ref, kind, gap_id
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		t.ID, t.SliceID, nullStr(t.DependsOn), nullStr(t.ParentTaskID), nullStr(t.SessionID),
 		nullStr(t.Model), nullStr(t.Caller), t.State, nullStr(t.Descr), nullStr(t.CtxHash), ts, ts,
-		nullStr(t.Submitter), nullStr(t.SubmitterRef), t.Kind)
+		nullStr(t.Submitter), nullStr(t.SubmitterRef), t.Kind, nullStr(t.GapID))
 
 	if err != nil {
 		return fmt.Errorf("zdb: 插任务失败: %w", err)

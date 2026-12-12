@@ -198,7 +198,10 @@ type Task struct {
 	// 术语（设计-任务模块骨架 v1.0 §0.2）: 任务(mission_id) → 片/单子(slice_id) → 步。
 	// 片 = 单子（同一实体）；本组字段**只在声明了片字段的任务上**生效——全 omitempty
 	// ⇒ 现有任务序列化形态逐字节不变（零回归）。校验/环检测/悬空依赖见 slice_schema.go。
-	SliceID    string    `json:"slice_id,omitempty"`   // 片真源 id（空 ⇒ 挂板校验拒绝）
+	SliceID string `json:"slice_id,omitempty"` // 片真源 id（空 ⇒ 挂板校验拒绝）
+	// GapID —— 缺口 id（GAP-…）。★ 2026-12-12（P3 治本）：任务与缺口账的**结构化**关联，
+	//   不靠提交信息里顺手写一句（实测最近 200 提交只有 10% 提到缺口 id ⇒ 文本关联画不出图）。
+	GapID      string    `json:"gap_id,omitempty"`
 	DependsOn  []string  `json:"depends_on,omitempty"` // 该片依赖的其它片 id（有环 / 悬空 ⇒ 拒绝入队）
 	Owner      string    `json:"owner,omitempty"`      // 片归属者（本轮不参与判定——只随片记录）
 	Acceptance *[]string `json:"acceptance,omitempty"` // 验收判据（**必须显式声明**: nil=没写（拒）；&[]=显式空（允许））
