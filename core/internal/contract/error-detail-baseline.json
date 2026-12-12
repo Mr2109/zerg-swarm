@@ -559,9 +559,6 @@
         "core/cmd/zerg/family_agent_workers.go:461",
         "core/cmd/zerg/family_dev_check.go:942",
         "core/cmd/zerg/family_dev_check.go:950",
-        "core/cmd/zerg/family_itask.go:234",
-        "core/cmd/zerg/family_itask.go:239",
-        "core/cmd/zerg/family_itask.go:377",
         "core/cmd/zerg/family_repo_diff.go:60",
         "core/cmd/zerg/family_repo_log.go:51",
         "core/cmd/zerg/family_repo_uncommitted.go:215",
@@ -605,14 +602,6 @@
       "sites": [
         "core/cmd/zerg/family_memory.go:262",
         "core/cmd/zerg/family_memory.go:466"
-      ]
-    },
-    {
-      "value": "bad_itask_payload",
-      "sites": [
-        "core/cmd/zerg/family_itask.go:171",
-        "core/cmd/zerg/family_itask.go:317",
-        "core/cmd/zerg/family_itask.go:440"
       ]
     },
     {
@@ -2076,9 +2065,6 @@
         "core/cmd/zerg/family_agent.go:1030",
         "core/cmd/zerg/family_config.go:804",
         "core/cmd/zerg/family_h.go:453",
-        "core/cmd/zerg/family_itask.go:150",
-        "core/cmd/zerg/family_itask.go:299",
-        "core/cmd/zerg/family_itask.go:419",
         "core/cmd/zerg/family_model_core.go:383",
         "core/cmd/zerg/family_model_core.go:475",
         "core/cmd/zerg/family_task.go:1125",
@@ -2297,12 +2283,6 @@
       "value": "empty_target_ledger",
       "sites": [
         "core/cmd/zerg/family_fusion.go:807"
-      ]
-    },
-    {
-      "value": "empty_targets",
-      "sites": [
-        "core/cmd/zerg/family_itask.go:283"
       ]
     },
     {
@@ -3678,7 +3658,6 @@
         "core/cmd/zerg/family_agent_workers.go:323",
         "core/cmd/zerg/family_agent_workers.go:468",
         "core/cmd/zerg/family_gap.go:9966",
-        "core/cmd/zerg/family_itask.go:227",
         "core/cmd/zerg/family_receipt.go:112",
         "core/cmd/zerg/family_route_lock.go:30",
         "core/cmd/zerg/family_route_lock.go:64",
@@ -3954,8 +3933,6 @@
         "core/cmd/zerg/family_eggs_cocoons.go:999",
         "core/cmd/zerg/family_fusion.go:829",
         "core/cmd/zerg/family_impact.go:115",
-        "core/cmd/zerg/family_itask.go:220",
-        "core/cmd/zerg/family_itask.go:368",
         "core/cmd/zerg/family_model_core.go:305",
         "core/cmd/zerg/family_model_core.go:36",
         "core/cmd/zerg/family_model_pull.go:72",
@@ -7098,8 +7075,6 @@
     {
       "value": "unexpected_payload",
       "sites": [
-        "core/cmd/zerg/family_itask.go:186",
-        "core/cmd/zerg/family_itask.go:85",
         "core/cmd/zerg/family_task_setmodel.go:84",
         "core/cmd/zerg/guard.go:1049",
         "core/cmd/zerg/guard.go:782",
@@ -7666,9 +7641,6 @@
         "core/cmd/zerg/family_agent.go:1041",
         "core/cmd/zerg/family_config.go:810",
         "core/cmd/zerg/family_h.go:459",
-        "core/cmd/zerg/family_itask.go:161",
-        "core/cmd/zerg/family_itask.go:310",
-        "core/cmd/zerg/family_itask.go:430",
         "core/cmd/zerg/family_model_core.go:320",
         "core/cmd/zerg/family_model_core.go:389",
         "core/cmd/zerg/family_task.go:1265",
@@ -7733,9 +7705,6 @@
         "core/cmd/zerg/family_agent_ops.go:1202",
         "core/cmd/zerg/family_agent_ops.go:246",
         "core/cmd/zerg/family_agent_ops.go:366",
-        "core/cmd/zerg/family_itask.go:155",
-        "core/cmd/zerg/family_itask.go:304",
-        "core/cmd/zerg/family_itask.go:424",
         "core/cmd/zerg/family_task.go:1130",
         "core/cmd/zerg/family_task.go:1259",
         "core/cmd/zerg/family_task.go:609",

@@ -260,3 +260,48 @@ func isValidWorktreeDir(dir string) bool {
 	st, err := os.Stat(filepath.Join(dir, ".git"))
 	return err == nil && st != nil
 }
+
+// ── GAP-20261211-13 / -10（2026-12-12 · 治本）─────────────────────────────
+// 隔离闸的**边界**：它防的是「多路并行各写主树同一批仓内文件 ⇒ 互相覆盖」。
+// 仓外交付件（`~/.zerg/state/design/*.md`、日志、临时件）多路各写各的，
+// 不存在覆盖风险；旧实现无差别拒写 ⇒ 四路 lane 的交付件全丢（实测 Z04 rc=9、
+// `fs_write` 两次 rc=2 worktree_required）。
+// ⇒ 先在**目标路径**上判：目标在仓外且是绝对路径 ⇒ 不建树、直接写。
+//   ✗ 相对路径一律按"仓内"算（保守：相对路径的落点取决于 CWD，不可靠）。
+
+// toolTargetPaths 取写类工具的目标路径（patch_file / fs write / write 常用键）。
+func toolTargetPaths(targs map[string]any) []string {
+	var out []string
+	for _, k := range []string{"path", "file", "file_path", "target", "dest"} {
+		if v, ok := targs[k].(string); ok && strings.TrimSpace(v) != "" {
+			out = append(out, strings.TrimSpace(v))
+		}
+	}
+	return out
+}
+
+// targetOutsideRepo 判「全部目标都在仓外」。无目标 / 有相对路径 / 取不到仓根 ⇒ false（按仓内算）。
+func targetOutsideRepo(targs map[string]any) bool {
+	paths := toolTargetPaths(targs)
+	if len(paths) == 0 {
+		return false
+	}
+	repo := worktreeRepoRoot()
+	if repo == "" {
+		return false
+	}
+	repo = filepath.Clean(repo)
+	for _, p := range paths {
+		if !filepath.IsAbs(p) {
+			return false
+		}
+		rel, err := filepath.Rel(repo, filepath.Clean(p))
+		if err != nil {
+			return false
+		}
+		if rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false // 有一个落在仓内 ⇒ 仍要建树
+		}
+	}
+	return true
+}

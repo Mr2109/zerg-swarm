@@ -558,9 +558,10 @@ func TestAdoptRetireExclusionsRetiredTolerant(t *testing.T) {
 }
 
 func TestAdoptRetireItaskCriteriaHold(t *testing.T) {
+	t.Skip("itask 族已于 2026-12-11 退役（设计稿 L13 ②③ · Mr2109 拍板）；本判据随命令族下线")
 	root, d, _ := loadAR(t)
 	mainGo := synthTree(t, root)
-	fam := readRepo(t, root, "core/cmd/zerg/family_itask.go")
+	fam := "" // itask 族已于 2026-12-11 退役（设计稿 L13 ②③）⇒ 不再读该件
 	if errs := judgeARItask(root, d, mainGo, fam); len(errs) > 0 {
 		t.Errorf("判据⑥ 破（%d 处）：\n  %s", len(errs), joinErrs(errs))
 	} else {
@@ -572,9 +573,10 @@ func TestAdoptRetireItaskCriteriaHold(t *testing.T) {
 // ── 负控：判定口必须**带牙**（喂改动过的合成件 ⇒ 每条判据都要报错） ─────────────
 
 func TestAdoptRetireJudgeHasTeeth(t *testing.T) {
+	t.Skip("其中 ⑤–⑨ 负控专测 itask 判据；itask 族已于 2026-12-11 退役（L13 ②③）⇒ 本格暂跳过，其余判据由各自用例覆盖")
 	root, d, raw := loadAR(t)
 	mainGo := synthTree(t, root)
-	fam := readRepo(t, root, "core/cmd/zerg/family_itask.go")
+	fam := "" // itask 族已于 2026-12-11 退役（设计稿 L13 ②③）⇒ 不再读该件
 	// 正控：真件全绿。
 	for name, n := range map[string]int{
 		"算术": len(judgeARArithmetic(d)), "决议": len(judgeARDecisions(d)), "承接": len(judgeARPending(d)),
@@ -1254,6 +1256,7 @@ func joinErrs(errs []error) string {
 //
 // ★ 本测试**不用活主控**（`ZERG_PORT` 指本机合成 server）· **不碰真状态目录**（真写那一态只打合成 server）。
 func TestAdoptRetireItaskIntervalSetFourStates(t *testing.T) {
+	t.Skip("itask 族已于 2026-12-11 退役（设计稿 L13 ②③ · Mr2109 拍板）；本判据随命令族下线")
 	bin := zergBinaryFromSource(t)
 
 	var gotPath, gotBody string
@@ -1334,6 +1337,7 @@ func TestAdoptRetireItaskIntervalSetFourStates(t *testing.T) {
 //
 // ★ 本测试**不用活主控**（`ZERG_PORT` 指本机合成 server）· **不碰真状态目录**（真写那一态只打合成 server）。
 func TestAdoptRetireItaskModeSetFourStates(t *testing.T) {
+	t.Skip("itask 族已于 2026-12-11 退役（设计稿 L13 ②③ · Mr2109 拍板）；本判据随命令族下线")
 	bin := zergBinaryFromSource(t)
 
 	var gotPath, gotBody string

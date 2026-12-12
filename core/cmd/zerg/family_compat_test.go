@@ -150,7 +150,7 @@ func TestCompatCommandRegistered(t *testing.T) {
 func TestCompatNormalPath(t *testing.T) {
 	state, receipts := t.TempDir(), t.TempDir()
 	legacy := `{"stopped":true,"since":"2026-01-02T03:04:05Z"}`
-	engine := filepath.Join(state, "internal_engine.json")
+	engine := filepath.Join(state, "update_check.json")
 	compatWrite(t, engine, legacy)
 
 	// ① 体检：待迁移 ⇒ 8（源件 2 ⇒ 命令面 `blocked`；`error.detail` 分家）。
@@ -158,7 +158,7 @@ func TestCompatNormalPath(t *testing.T) {
 	if rc != exitBlocked {
 		t.Fatalf("`compat check`（有旧版）rc=%d（要 %d = blocked）\nstdout:\n%s\nstderr:\n%s", rc, exitBlocked, out, errb)
 	}
-	for _, want := range []string{"状态目录: " + state, "回执目录: " + receipts, "internal_engine", "结论：存在待迁移文件"} {
+	for _, want := range []string{"状态目录: " + state, "回执目录: " + receipts, "update_check", "结论：存在待迁移文件"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("`compat check` 人面缺 %q：\n%s", want, out)
 		}
@@ -228,7 +228,7 @@ func TestCompatNormalPath(t *testing.T) {
 	if rc != exitOK {
 		t.Fatalf("`compat list` rc=%d（要 0）\nstderr:\n%s", rc, errb)
 	}
-	for _, want := range []string{"状态目录: " + state, "名称", "最低读", "信封", "internal_engine", "明确不登记："} {
+	for _, want := range []string{"状态目录: " + state, "名称", "最低读", "信封", "update_check", "明确不登记："} {
 		if !strings.Contains(out, want) {
 			t.Errorf("`compat list` 人面缺 %q：\n%s", want, out)
 		}
@@ -239,7 +239,7 @@ func TestCompatNormalPath(t *testing.T) {
 	if rc != exitOK {
 		t.Fatalf("`compat manifest` rc=%d（要 0）\nstderr:\n%s", rc, errb)
 	}
-	for _, want := range []string{`"entries"`, `"internal_engine"`, `"excluded"`} {
+	for _, want := range []string{`"entries"`, `"update_check"`, `"excluded"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("`compat manifest` 输出缺 %q（应是清单原文）", want)
 		}
@@ -312,7 +312,7 @@ func TestCompatUsageFace(t *testing.T) {
 	}
 
 	// 目录注入必须**真生效**：合成目录里的旧版被迁，且只动那一件。
-	engine := filepath.Join(state, "internal_engine.json")
+	engine := filepath.Join(state, "update_check.json")
 	compatWrite(t, engine, `{"stopped":true}`)
 	other := filepath.Join(state, "ui", "prefs.json")
 	compatWrite(t, other, `{"schema":1,"theme":"dark"}`) // 已是当前 schema ⇒ 迁移**不该**碰它
@@ -331,7 +331,7 @@ func TestCompatUsageFace(t *testing.T) {
 // ④ 只读面：四个动作里只有 migrate（非 dry-run）能改盘。
 func TestCompatReadOnly(t *testing.T) {
 	state, receipts := t.TempDir(), t.TempDir()
-	compatWrite(t, filepath.Join(state, "internal_engine.json"), `{"stopped":true}`)
+	compatWrite(t, filepath.Join(state, "update_check.json"), `{"stopped":true}`)
 	compatWrite(t, filepath.Join(state, "ui", "prefs.json"), `{"theme":"dark"}`)
 	compatWrite(t, filepath.Join(receipts, "r1.json"), `{"schema":1,"ok":true}`)
 

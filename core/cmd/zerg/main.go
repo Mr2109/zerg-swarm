@@ -1083,7 +1083,6 @@ func init() {
 	commands = append(commands, cmdtable_cocoon()...)
 	// P2 · 模型通道：`zerg ai chat`（茧内唯一模型面；紧跟 cocoon 族 —— 它服务的对象就是茧）
 	commands = append(commands, cmdtable_ai()...)
-	commands = append(commands, cmdtable_itask()...)
 	commands = append(commands, cmdtable_build()...)
 	commands = append(commands, cmdtable_sched()...)
 	commands = append(commands, cmdtable_dev()...)

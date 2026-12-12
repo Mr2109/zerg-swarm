@@ -1812,6 +1812,13 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 		fmt.Fprintf(stderr, "口径（设计稿 §2.3「**不学** `jj` 的 warning」）：点名的件一件都没命中 ⇒ 那一定是我敲错了\n")
 		return exitUsage
 	}
+	// ★ GAP-20261211-02 补（2026-12-12 实测四次）：已暂存的删除态不在"工作树脏面"里 ⇒
+	//   onlyMatchPaths 判它"未匹配"、后面又被算成"他人暂存"，提交里少了被删件（删族这类提交落不了地）。
+	//   ★ 并入**必须在零匹配拒执之后**：先判"点名件一件都没命中 ⇒ 我敲错了"（退 2 · stdout 0 字节），
+	//   判过之后再把真索引里的 D 态并进来（--only 语义不变，其余他人暂存照样不动）。
+	for _, d := range stagedDeletionPaths(root) {
+		matched = append(matched, d)
+	}
 	// ⑤ 撞车：别人正在写这个仓（**点名件全部命中之后**才判被占 —— 理由见上）
 	if _, err := os.Stat(filepath.Join(root, ".git", "index.lock")); err == nil {
 		inv.setErr("conflict", "repo_busy", "另一个 git 进程正在写这个仓")
@@ -1828,7 +1835,9 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 		return exitBlocked
 	}
 	preStaged := entryNames(preEntries)
-	excluded := setMinusNamed(preStaged, paths) // ★ 目录名按前缀展开（`--only <目录>` 的病根那一处）
+	// ★ GAP-20261211-02 补（2026-12-12）：这里必须对 **matched**（含并入的已暂存删除态）取差，
+	//   而不是原始 paths —— 否则被删件既不在 paths 里、又被算成"他人暂存"，提交里永远少它。
+	excluded := setMinusNamed(preStaged, matched) // ★ 目录名按前缀展开（`--only <目录>` 的病根那一处）
 	// ②′ 新件（未跟踪）：`git commit --only -- <未跟踪件>` 会 `did not match any file(s) known to git`
 	// ⇒ 先做**意图登记**（`git add -N`：只把路径记进索引、不写内容、不动别人的暂存 —— 这是 git 的硬要求，
 	// 不是「暂存」）。现读实测：不带这一步，新件一提交就 `rc=1`（`pathspec did not match`）。
@@ -1913,7 +1922,15 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 	// ④ **先暂存点名件**（缺口 `GAP-20260927-79`：闸取**索引面** ⇒ 物化索引前索引须含点名件）。
 	//   ★ 旧序对未跟踪新件**只**做 `git add -N` 意图登记 ⇒ 索引里没有内容 ⇒ 物化索引看不见改动；
 	//     调序为「先 `git add` 再物化再跑闸」；被拦下时逐件 `git reset` 复原（别人的暂存一枚不动）。
-	if _, err := gitRun(root, append([]string{"add", "--"}, matched...)...); err != nil {
+	// 已暂存的删除态**不能**再进 git add（git 会报 `pathspec did not match any files`，
+	// 而它本来就已经在索引里了）⇒ 只对"盘上还在的件"做暂存；删除态由后面的 commit pathspec 带上。
+	addPaths := make([]string, 0, len(matched))
+	for _, m := range matched {
+		if _, stErr := os.Stat(filepath.Join(root, m)); stErr == nil {
+			addPaths = append(addPaths, m)
+		}
+	}
+	if _, err := gitRun(root, append([]string{"add", "-A", "--"}, addPaths...)...); err != nil {
 		inv.setErr("failed", "git_add_failed", err.Error())
 		fmt.Fprintf(stderr, "%s: `git add` 失败（暂存点名件）：%v ⇒ 不提交\n", progName, err)
 		return exitFail
@@ -1969,6 +1986,18 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 			if _, e := gitRunIndex(root, tmpIdx, append([]string{"add", "--"}, matched...)...); e != nil {
 				inv.setErr("failed", "tmp_index_failed", e.Error())
 				fmt.Fprintf(stderr, "%s: 临时索引加不进本笔件：%v ⇒ 不提交\n", progName, e)
+				return exitFail
+			}
+		}
+		// ★ GAP-20261111-02 补（2026-12-12 实测三次）：`--only` 的临时索引只装「本笔点名件」，
+		//   **不含真索引里已暂存的删除态** ⇒ 物化树里被删的件仍在（HEAD 版）、而引用它的守卫已删
+		//   ⇒ `core: darwin build` 恒报 `undefined: cmdItaskStartGuarded` ⇒ 带删除的提交永远过不了闸。
+		//   修：把真索引的**删除态**同样搬进临时索引（只认 D，不搬别人的新增/改动 —— 口径不扩大）。
+		if dels := stagedDeletionPaths(root); len(dels) > 0 {
+			args := append([]string{"update-index", "--force-remove", "--"}, dels...)
+			if _, e := gitRunIndex(root, tmpIdx, args...); e != nil {
+				inv.setErr("failed", "tmp_index_failed", e.Error())
+				fmt.Fprintf(stderr, "%s: 临时索引搬不进已暂存的删除态：%v ⇒ 不提交\n", progName, e)
 				return exitFail
 			}
 		}
@@ -2755,6 +2784,11 @@ func ensureBinaryForGate(root, matRoot string) error {
 
 // 路径走 argv 数组直传（`fork/exec`、**不经 `sh -c`**）⇒ 空格 / 中文 / `$` / 引号天然不被解释。
 func runGitCommitOnly(root, msgPath string, paths []string, stdout, stderr io.Writer) int {
+	// ★ GAP-20261211-02 补（2026-12-12 实测）：`--only` 的 pathspec 只含"点名改件"，
+	//   **不含真索引里已暂存的删除态** ⇒ git 把删除算成"他人暂存"、提交里少了被删件，
+	//   而门禁已按含删除的树判过 ⇒ 树与提交不一致（删族这类提交永远落不了地）。
+	//   修：把已暂存的删除一并放进本笔 pathspec（只认 D，不碰别人的新增/改动）。
+	paths = append(paths, stagedDeletionPaths(root)...)
 	args := append([]string{"-C", root, "commit", "--only", "-F", msgPath, "--"}, paths...)
 	// ★ 同上：`-c core.quotepath=false` 补在 `args`（首项 `-C`）**之前** ⇒ 仍在子命令之前。
 	cmd := exec.Command("git", append([]string{"-c", "core.quotepath=false"}, args...)...)
@@ -2957,4 +2991,20 @@ func writeCommitReceipt(title, head, mode string, files []string, by string, std
 		return
 	}
 	fmt.Fprintf(stderr, "%s: 已落一页回执 %s（轮级账 ⟷ 件级账 · 门⑬ R5b 覆盖自证）\n", progName, path)
+}
+
+// stagedDeletionPaths —— 真索引里**已暂存**的删除态路径（`git diff --cached --diff-filter=D`）。
+// ★ 只认 D：`--only` 的口径是「只提点名件」，这里只补「被删掉的那一侧」，不搬别人的新增/改动。
+func stagedDeletionPaths(root string) []string {
+	out, err := gitRun(root, "-c", "core.quotepath=false", "diff", "--cached", "--name-only", "--diff-filter=D")
+	if err != nil {
+		return nil
+	}
+	var paths []string
+	for _, ln := range splitLines(out) {
+		if p := strings.TrimSpace(ln); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }

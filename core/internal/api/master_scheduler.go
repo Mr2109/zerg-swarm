@@ -1824,6 +1824,9 @@ func (s *MasterScheduler) runTask(task *Task) {
 	// v2.5.5 阶段2改: 执行完成不 merge——复查通过才 merge（复查任务 handleReviewDoneLocked 里做）
 	// 但: 确定性验证不过/执行失败的任务——worktree 直接清理（不 merge——防脏分支堆积）
 	if worktreeDir != "" && (task.Status == "failed" || task.FailReason != "") {
+		// ★ GAP-20261211-01（2026-12-11）：强清前**先归档**树内全部改动（含未跟踪交付件）。
+		//   原先这里直接 `remove --force` ⇒ 失败 lane 的交付件随树一起消失（codeopt-wave1/ 空目录就是这么来的）。
+		archiveWorktreeBeforeRemoval(worktreeDir, task.ID)
 		// 失败任务——worktree 强清（无复查——不 merge）
 		_ = exec.Command("git", "-c", "core.quotepath=false", "worktree", "remove", "--force", worktreeDir).Run()
 		_ = exec.Command("git", "-c", "core.quotepath=false", "branch", "-D", "task-"+sanitizeID(task.ID)).Run()
@@ -1831,6 +1834,39 @@ func (s *MasterScheduler) runTask(task *Task) {
 	}
 	// 完成后继续派发（队列里还有任务）
 	s.dispatchLocked()
+}
+
+// archiveWorktreeBeforeRemoval —— 失败任务强清前，把树内**全部改动（含未跟踪件）**落成补丁留档。
+// 缺口 GAP-20261211-01：没有这一步，`git worktree remove --force` 会把 lane 干出来的交付件一起删掉。
+// 归档位置：`<状态目录>/lane-archive/<taskID>/<时刻>.patch`（配 README 写重放命令）。
+func archiveWorktreeBeforeRemoval(worktreeDir, taskID string) {
+	if worktreeDir == "" {
+		return
+	}
+	if _, err := os.Stat(worktreeDir); err != nil {
+		return
+	}
+	dir := filepath.Join(os.Getenv("HOME"), ".zerg", "state", "lane-archive", sanitizeID(taskID))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("⚠️ scheduler: 归档目录建不出来（%v）—— 交付件仍会随树删掉", err)
+		return
+	}
+	ts := time.Now().Format("20060102-150405")
+	// 未跟踪件也要进补丁 ⇒ 先 add -A（只动该树自己的索引，不碰主树）
+	_ = exec.Command("git", "-c", "core.quotepath=false", "-C", worktreeDir, "add", "-A").Run()
+	out, err := exec.Command("git", "-c", "core.quotepath=false", "-C", worktreeDir, "diff", "--cached", "--binary").Output()
+	if err != nil || len(out) == 0 {
+		return
+	}
+	patch := filepath.Join(dir, ts+".patch")
+	if err := os.WriteFile(patch, out, 0o644); err != nil {
+		log.Printf("⚠️ scheduler: 归档补丁写不出来（%v）", err)
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, "README.md"), []byte(fmt.Sprintf(
+		"# lane 交付件归档 · %s\n\n失败任务 `%s` 的 worktree 已被强清；本目录保留强清前的全量改动（含未跟踪件）。\n\n## 重放\n\n```bash\ncd <主仓根>\ngit apply --binary %s\n```\n",
+		ts, taskID, ts+".patch")), 0o644)
+	log.Printf("📦 scheduler: task %s 失败前已归档交付件 %s（%d B）", taskID, patch, len(out))
 }
 
 // updateIssueStatus 更新任务单文件状态（v2.5.5 P1-3: 总调度器完成/失败时同步任务单）

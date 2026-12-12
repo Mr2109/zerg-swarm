@@ -720,13 +720,6 @@
    "备注": "拆件补登记：门⑩ 按「出现 --dry-run 字样的件」判 R1 未登记，本件命中只因 usage 串里写了旗标名"
   },
   {
-   "file": "core/cmd/zerg/cmdtable_itask.go",
-   "类": "命令表声明件 · itask 族（自 main.go 拆出 · GAP-20261011-03）",
-   "语义": "dryrun.v1",
-   "零副作用判据": "本件只有命令表字面量（path/kind/summary/usage/fields/run 指针），零可执行逻辑；`--dry-run`、`--yes` 等只作为 usage 串出现，不读不写不执行；真语义站点仍在同族 family_*.go",
-   "备注": "拆件补登记：门⑩ 按「出现 --dry-run 字样的件」判 R1 未登记，本件命中只因 usage 串里写了旗标名"
-  },
-  {
    "file": "core/cmd/zerg/cmdtable_memory.go",
    "类": "登记/声明面（命令表帮助文本）",
    "语义": "dryrun.v1",
@@ -1550,12 +1543,6 @@
    "语义": "dryrun.v1",
    "零副作用判据": "测试夹具只构造 argv 与期望值、调纯函数判据；不写盘 / 不改状态 / 不 exec 真命令。",
    "备注": "上件伴生测试（2026-10-04 新件）。"
-  },
-  {
-   "file": "core/cmd/zerg/family_itask.go",
-   "类": "命令面三态（`itask stop --dry-run` 的计划件 · 与 guard.go / family_sched.go 同一套语义 · 同族先例 `sched pause`）",
-   "语义": "dryrun.v1",
-   "零副作用判据": "`bin/zerg itask stop --dry-run` ⇒ 退码 0 · stdout 只有计划件 + stderr 一行「（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）」· **不发任何 HTTP 请求**（真跑才 POST `/api/internal-tasks/stop`）· 不落盘；现跑对拍：跑前后 `zerg itask state` 的 `stopped` 逐字不变（`--dry-run` 与 `--yes` 同给 ⇒ 退 2、亦零动作）。"
   },
   {
    "file": "core/cmd/zerg/family_lsface.go",

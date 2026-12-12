@@ -523,7 +523,11 @@ func zergCmdVerdict(cmd string) string {
 		if len(argv) > 0 {
 			got = argv[0]
 		}
-		return zergCmdRefusalHead + fmt.Sprintf("（首词必须逐字 %q——实得 %q）", ZergCmdWord, got)
+		// ★ 2026-12-11（GAP-20261211-08）：只拒不给路 ⇒ 模型接着去猜 `zerg dev build` 这种不存在的命令。
+		//   拒执尾必须附**可执行的正门**（编译/静态检查/测试各一条），与派单协议-v1.md 的工具段同源。
+		return zergCmdRefusalHead + fmt.Sprintf("（首词必须逐字 %q——实得 %q）\n"+
+			"  正门（照抄）：编译 `zerg work run --build --pkg <包>` · 静态检查 `zerg work run --vet --pkg <包>` · 跑测试 `zerg work run --test --pkg <包>` —— 别用 go build/go test 直连（首词不是 zerg）",
+			ZergCmdWord, got)
 	}
 	if bad, hint := zergCmdBannedOnRaw(s); bad != "" {
 		// ★ 2026-11-23：实测最常踩的是「用 shell 拼文件正文」——`zerg fs write … --content '含反引号/多行'`

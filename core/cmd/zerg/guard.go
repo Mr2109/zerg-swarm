@@ -805,63 +805,6 @@ func cmdModelStopGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	return modelActGuarded(inv, stdout, stderr, modelActStop)
 }
 
-// ── itask 引擎启停与手动执行（D2 · 复用本族既有 `itaskPost`）──────────────────────────────
-
-// cmdItaskStartGuarded —— `zerg itask start` 的唯一执行门（D2 · 确认档齐 ⇒ 真转发
-// 主控 `POST /api/internal-tasks/start`）。
-func cmdItaskStartGuarded(inv *invocation, stdout, stderr io.Writer) int {
-	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
-		return rc
-	}
-	if inv.dryRun {
-		fmt.Fprintln(stdout, schedPlanHeader)
-		fmt.Fprintf(stdout, "  动作     : %s itask start\n", progName)
-		fmt.Fprintf(stdout, "  危险档   : %s（有影响但可逆 —— 再 `itask stop` 即回原态；要 --yes）\n", dangerD2)
-		fmt.Fprintf(stdout, "  请求     : POST %s/api/internal-tasks/start\n", newClient().base)
-		fmt.Fprintf(stdout, "  它会动   : 让内部任务引擎开始按周期跑（会自动占机器与模型槽）—— 反动作 = `%s itask stop`\n", progName)
-		fmt.Fprintf(stdout, "  授权判据 : 真跑要 `--yes`（%s 档）—— 干跑与真跑**同一张表**：缺它 ⇒ 退码 2（不执行）\n", dangerD2)
-		fmt.Fprintf(stdout, "  来源     : §7.1 P8 · §5.1 POST /api/internal-tasks/start · 开工单 T-49 · 同族写面先例 `itask stop`（D2）\n")
-		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）")
-		return exitOK
-	}
-	// 群级开关：无点名目标 ⇒ 确认档只判 `--yes`（与 `core reload` 同口径）。
-	if rc := guardedControlConfirmGate(inv, stderr, ""); rc != exitOK {
-		return rc
-	}
-	return itaskPost(inv, stdout, stderr, "/api/internal-tasks/start", "启动内部任务")
-}
-
-// cmdItaskRunGuarded —— `zerg itask run <任务 id>` 的唯一执行门（D2 · 确认档齐 ⇒ 真转发
-// 主控 `POST /api/internal-tasks/{id}/run`）。
-func cmdItaskRunGuarded(inv *invocation, stdout, stderr io.Writer) int {
-	if rc := dryRunYesConflict(inv, stderr); rc != exitOK {
-		return rc
-	}
-	if len(inv.args) < 1 || strings.TrimSpace(inv.args[0]) == "" {
-		inv.setErr("usage", "missing_target", "缺任务 id")
-		fmt.Fprintf(stderr, "%s: `itask run` 要一个任务 id（先 `%s itask ls`）⇒ 退码 2\n", progName, progName)
-		return exitUsage
-	}
-	id := strings.TrimSpace(inv.args[0])
-	path := "/api/internal-tasks/" + url.PathEscape(id) + "/run"
-	if inv.dryRun {
-		fmt.Fprintln(stdout, schedPlanHeader)
-		fmt.Fprintf(stdout, "  动作     : %s itask run\n", progName)
-		fmt.Fprintf(stdout, "  危险档   : %s（有影响但可逆 —— 跑到的不改周期；要 --yes）\n", dangerD2)
-		fmt.Fprintf(stdout, "  目标     : %s\n", id)
-		fmt.Fprintf(stdout, "  请求     : POST %s%s\n", newClient().base, path)
-		fmt.Fprintf(stdout, "  它会动   : 立刻跑一次该内部任务（绕过它的冷却 · 会占机器）\n")
-		fmt.Fprintf(stdout, "  授权判据 : 真跑要 `--yes`（%s 档）—— 干跑与真跑**同一张表**：缺它 ⇒ 退码 2（不执行）\n", dangerD2)
-		fmt.Fprintf(stdout, "  来源     : §7.1 P8 · §5.1 POST /api/internal-tasks/{id}/run · 开工单 T-49 · 同族写面先例 `itask stop`（D2）\n")
-		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用 —— 未执行、未改任何状态）")
-		return exitOK
-	}
-	if rc := guardedControlConfirmGate(inv, stderr, id); rc != exitOK {
-		return rc
-	}
-	return itaskPost(inv, stdout, stderr, path, "运行内部任务")
-}
-
 // ── task move（D2 · 转发主控 `POST /api/tasks/{id}/move?action=…`）────────────────────────
 
 // taskMoveActions —— `--to` 的闭集（4 值 · **逐字**对齐主控 `TaskMoveHandler` 的 `action=top|bottom|up|down`）。

@@ -3935,6 +3935,9 @@ func gapAddUsageConfirm(inv *invocation, stderr io.Writer, in gapAddInput, sympt
 		inv.setErr("usage", "live_read_cmd", why)
 		fmt.Fprintf(stderr, "%s: `--verify-cmd` 是现拿现读：%s\n", progName, why)
 		fmt.Fprintf(stderr, "  换一条**有鉴别力**的判据：`zerg code find <真符号>`（修没修真会翻 rc）/ `<命令> --json <新字段>`（修前「未知字段」rc=2、修后 rc=0）⇒ 拒收 2（缺口 `GAP-20261021-07`）\n")
+		// ★ 2026-12-11（GAP-20261211-13）：原先只指"换判据"，**不提 `--verify-absent`** ——
+		//   而「记一条命令不存在」这类缺口恰恰该走反判据，用户会在这儿连撞四次（父代实撞）。
+		fmt.Fprintf(stderr, "  若这条缺口记的是**某命令不存在**：改用 `--verify-absent --verify-cmd \"zerg <族> <动作>\"`（判据反过来 —— 解析不到才算合法入账）\n")
 		return gapRecord{}, exitUsage
 	}
 	_, jWhy, jKind := gapJudgeArgvKind(verifyCmd)

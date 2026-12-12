@@ -1132,7 +1132,7 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		}
 		// ★ 片7：对话路懒创建 —— 首次要**写盘**才建树（只读会话、只读工具一律不建）。
 		// 无树就写 = 直接改主干；今晚两路并行全靠人工配平改件，根因就在这。
-		if !ec.ReadOnly && isChatWriteTool(name) && GetChatSessionWorkdir(id) == "" {
+		if !ec.ReadOnly && isChatWriteTool(name) && GetChatSessionWorkdir(id) == "" && !targetOutsideRepo(targs) {
 			wt, werr := ensureChatWorktreeOrErr(id)
 			if werr != nil {
 				return "", "", werr // ★ fail-closed：建不出树就拒写，✗ 不许回落主树（2026-11-25 事故）
@@ -1919,7 +1919,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		CWD:     loopcore.RepoRoot(), // 产出引用的文件解析根（`文件:行` 腿，见 claims_numbers.go）
 		Exec: func(ctx context.Context, name string, targs map[string]any) (string, string, error) {
 			// ★ 片7：写盘前按其会话补工作树（这条流式闭包原来也不建树）
-			if isChatWriteTool(name) && !ec.ReadOnly && GetChatSessionWorkdir(id) == "" {
+			if isChatWriteTool(name) && !ec.ReadOnly && GetChatSessionWorkdir(id) == "" && !targetOutsideRepo(targs) {
 				wt, werr := ensureChatWorktreeOrErr(id)
 				if werr != nil {
 					return "", "", werr // ★ fail-closed：建不出树就拒写，✗ 不许回落主树（2026-11-25 事故）

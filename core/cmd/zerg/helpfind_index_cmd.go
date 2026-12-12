@@ -79,7 +79,6 @@ var hfIndexFamDesc = map[string]string{
 	"help":       "看帮助与用法、导出命令树 markdown",
 	"impact":     "看改一处会牵动谁（波纹卡片）",
 	"isolate-ro": "建只读隔离副本在别处试，逐件 sha256 验没碰真仓",
-	"itask":      "管内部定时任务：看有哪些、多久跑一次、自动开关、手动立刻跑一次、起停引擎",
 	"ls-face":    "件名统一出口，给逐字节真文件名",
 	"mcp":        "起虫族控制面 MCP server（stdio，8 个工具）",
 	"memory":     "管长期记忆：列条目、看原文、追加一条、按 id 删掉（写入 D2 · 缺 --yes 只干跑）",

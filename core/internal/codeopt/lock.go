@@ -19,7 +19,13 @@ type Lock struct {
 	dir         string
 }
 
-const heartbeatTimeout = 180 * time.Second
+// 死锁接管窗口：进程被硬杀（kill -9）时锁文件留在盘上，别的进程要等这么久才许接管。
+//
+// ★ 2026-12-11（GAP-20261211-12 ③ · W02 核查）：180s → 60s。正常退出已由 scan.go:93
+//
+//	`defer lock.Release()` 主动删锁，本常量只影响「被硬杀」这一种情形；180s 让扫描器
+//	被一次 kill 卡死三分钟（每 tick 静默 skip），与心跳周期 60s 同量级更合理。
+const heartbeatTimeout = 60 * time.Second
 
 // AcquireLock attempts to acquire the lock in dir.
 // Returns (lock, true, nil) on success.

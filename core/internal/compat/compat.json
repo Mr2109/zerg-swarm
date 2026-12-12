@@ -15,22 +15,6 @@
  },
  "entries": [
   {
-   "name": "internal_engine",
-   "file": "internal_engine.json",
-   "dir": "state",
-   "owner": "go",
-   "kind": "file",
-   "envelope": "inband",
-   "schema_field": "schema",
-   "current_schema": 1,
-   "min_readable": 0,
-   "migrate_func": "AddSchemaField",
-   "stamps_schema": "layer",
-   "anchor_file": "core/internal/api/internal_engine.go",
-   "anchor": "func engineStatePath()",
-   "note": "内部任务引擎的用户意图（stopped/since）——重启恢复靠它，丢了就等于用户按的「停止」被升级抹掉。已接线：读走 compat.Read（旧版无 schema ⇒ 一次性迁移），写走 compat.Write（写时带 schema）。"
-  },
-  {
    "name": "ui_state",
    "file": "ui/ui_state.json",
    "dir": "state",
@@ -375,6 +359,10 @@
   {
    "file": "token_totals.json",
    "reason": "网关 token 累计计数件（单调累加）：可重建、读不到按 0 起算，跨版本只增字段不迁移 ⇒ 无 schema 语义。"
+  },
+  {
+   "file": "codeopt",
+   "reason": "codeopt 扫描器的运行态目录（lock.json 短暂持有 / progress.jsonl 追加 / candidates/*.json 候选件），不是配置或协议信封：候选件自带 schema 字段、进度件是 append-only、锁件每轮重写且无需跨版本读取 ⇒ 目录级版本化不适用。引用处 core/cmd/zerg/repo_apply_candidate.go（GAP-20261211-15 落码闭环）。"
   }
  ]
 }
