@@ -246,10 +246,18 @@ func cocoonTreeCollect(id string) ([]*cocoon.Meta, []*cocoon.Spec, error) {
 
 	metas := make([]*cocoon.Meta, 0, len(ids))
 	specs := make([]*cocoon.Spec, 0, len(ids))
+	skipped := 0
 	for _, cid := range ids {
 		cdir := cocoonMetaDir(cid)
 		m, err := cocoonReadMeta(cocoon.MetaPath(cdir))
 		if err != nil {
+			// ★ 2026-12-12（实测）：把**源目录**（如 `cocoons/demo-app`，无 meta）当成茧 id ⇒
+			//   整棵树报错退出，一条真茧都看不到。口径同 `cocoon ls`：无 meta 的目录不是茧
+			//   （源目录/孤儿/坏账）⇒ **跳过并计数**，✗ 不打断整棵树；显式点名某 id 时仍按错报。
+			if id == "" {
+				skipped++
+				continue
+			}
 			return nil, nil, fmt.Errorf("茧 %s 的 meta 读不到：%w", cid, err)
 		}
 		var sp *cocoon.Spec
@@ -260,6 +268,10 @@ func cocoonTreeCollect(id string) ([]*cocoon.Meta, []*cocoon.Spec, error) {
 		}
 		metas = append(metas, m)
 		specs = append(specs, sp)
+	}
+	if skipped > 0 {
+		// 留痕：跳过的目录必须报出来（✗ 静默），与 `cocoon ls` 的口径一致。
+		fmt.Fprintf(os.Stderr, "zerg: 跳过 %d 个无 meta 的目录（源目录/孤儿/坏账，不是茧）\n", skipped)
 	}
 	return metas, specs, nil
 }
