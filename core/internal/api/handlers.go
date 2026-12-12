@@ -323,6 +323,12 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	//
 	// 为什么不再留空：空 model 到执行侧只能靠猜，而猜错的表现是"任务回答与预期模型不符"，比报错难查。
 	taskModel := strings.TrimSpace(req.Model)
+	if taskModel != "" {
+		// ★ 2026-12-12（Mr2109 定：**任务队列不再指定模型**，用哪台设备就自动调那台默认模型）
+		// 带了 --model 也忽略 —— 否则模型随任务走，又把「哪台能接」钉死。
+		slog.Info("任务带了 --model ⇒ 忽略（模型随设备，不随任务）", "ignored", taskModel)
+		taskModel = ""
+	}
 	if taskModel == "" {
 		// ★ 2026-12-12（Mr2109 定：lane 队列**按设备派发**，不按模型派发）——
 		// 这里**不**再塞「对话默认模型」：模型一旦钉死，只有驻留它的机器能接，

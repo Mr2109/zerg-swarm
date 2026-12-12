@@ -261,7 +261,9 @@ func stepKeyBegin(root, key string, now time.Time) (take bool, state string, err
 		if now.Sub(at) < stepKeyLease {
 			return false, st, nil
 		}
-		if err := stepKeyWrite(root, key, StepKeyPending); err != nil {
+		// ★ 2026-12-13（GAP-07）：接管时**保留原计时起点**（✗ 用 stepKeyWrite 刷新 At）——
+		//   否则每轮都把键龄清零，"无进展超预算"永远判不出来（实测：30–35s 一轮，45s 预算永不触发）。
+		if err := stepKeyWriteAt(root, key, StepKeyPending, at); err != nil {
 			return false, st, err
 		}
 		return true, StepKeyPending, nil
@@ -276,6 +278,19 @@ func stepKeyBegin(root, key string, now time.Time) (take bool, state string, err
 // stepKeyFinish —— 步成功收口：pending ⇒ done。
 func stepKeyFinish(root, key string) error {
 	return stepKeyWrite(root, key, StepKeyDone)
+}
+
+// stepKeyWriteAt —— 落键但**保留给定计时起点**（接管 pending 时用；滞留判定靠 At 累计）。
+func stepKeyWriteAt(root, key, state string, at time.Time) error {
+	p := stepKeyPath(root, key)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(stepKeyRecord{State: state, At: at.UTC()})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, raw, 0o644)
 }
 
 // acceptGate —— 逐条真跑任务声明的验收判据（acceptance）。

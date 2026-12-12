@@ -35,6 +35,21 @@ func stepArtifactPath(taskID string, n int) string {
 	return filepath.Join(taskWorkRoot(), taskID, fmt.Sprintf("step-%d.md", n))
 }
 
+// stepStallBudget —— 步「无进展」预算：同一幂等键 pending 超过它就判滞留（GAP-07）。
+// 6 分钟：单步正常 1–3 分钟；超过两倍仍无结账 ⇒ 模型已跑偏（实测反复 patch_file rc=1）。
+const stepStallBudget = 6 * time.Minute
+
+// stepStallBudgetNow —— 实际预算：默认 6 分钟；`ZERG_STEP_STALL_S=<秒>` 可覆盖（**测试用**，
+// 生产别设；设了也只在进程启动时读一次）。
+func stepStallBudgetNow() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("ZERG_STEP_STALL_S")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return stepStallBudget
+}
+
 // stepKeyRoot —— 幂等键目录（每任务一处）。
 func stepKeyRoot(taskID string) string {
 	return filepath.Join(taskWorkRoot(), taskID)
@@ -169,6 +184,23 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			continue
 		}
 		key := fmt.Sprintf("%s#%d", task.ID, st.N)
+		// ★ 2026-12-13（GAP-07 治本·最终落点）：**判滞留必须在 stepKeyBegin 之前**。
+		//   原因（实测两轮未触发后才查到）：`stepKeyBegin` 对「pending 且已过期」会**允许接管并
+		//   重写 At**，于是键龄永远回到 0 ⇒ 后面再判键龄永不成立，任务就无限重派。
+		//   口径：滞留 = pending 且键龄超预算 ⇒ 降级结账（Done+Degraded+stall 证据），✗ 不算完成。
+		if pst, pat, perr := stepKeyState(stepKeyRoot(task.ID), key); perr == nil &&
+			pst == StepKeyPending && !pat.IsZero() && time.Since(pat) > stepStallBudgetNow() {
+			age := time.Since(pat)
+			st.Done = true
+			st.Degraded = true
+			st.FailKind = "stall"
+			st.Evidence = fmt.Sprintf("cmd=%s · rc=-1 · 步无进展 %s（模型未结账）⇒ 降级结账",
+				strings.TrimSpace(st.Check), age.Round(time.Second))
+			_ = stepKeyFinish(stepKeyRoot(task.ID), key)
+			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无进展 %s ⇒ 降级结账", st.N, age.Round(time.Second)))
+			log.Printf("⏰ scheduler: task %s 第 %d 步无进展 %s ⇒ 降级结账（GAP-07）", task.ID, st.N, age.Round(time.Second))
+			continue
+		}
 		take, kstate, kerr := stepKeyBegin(stepKeyRoot(task.ID), key, time.Now())
 		if kerr != nil {
 			log.Printf("⚠️ scheduler: task %s 第 %d 步幂等键读失败：%v", task.ID, st.N, kerr)
@@ -182,8 +214,28 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			// ★ 2026-11-18 修：pending 不是「已完成」，是「上一次开始过、未必做完」。
 			// 原实现把 !take 一律当 done ⇒ 失败步在重试时被静默跳过（实测 23:45:48 两条假跳过）。
 			// 调度器对同一任务只有一个 goroutine，不存在并发持有者 ⇒ 直接接管（续租）。
+			// ★ 2026-12-13（GAP-07 治本）：pending 且**键龄超预算** ⇒ 判滞留，降级结账并写证据。
+			//   实测事故：模型跑偏（反复 patch_file rc=1、不调 step done）⇒ 步永不结账
+			//   ⇒ 无证据 ⇒ 报告拒渲染 ⇒ partial 重派 ⇒ **无限循环**（八验连跑 2 次卡在同一处）。
+			//   口径：滞留不是"已完成"，按 degraded 结账让任务往前走，账上写明"无进展"。
+			if _, at, serr := stepKeyState(stepKeyRoot(task.ID), key); serr == nil && !at.IsZero() {
+				if age := time.Since(at); age > stepStallBudgetNow() {
+					st.Done = true
+					st.Degraded = true
+					st.FailKind = "stall"
+					st.Evidence = fmt.Sprintf("cmd=%s · rc=-1 · 步无进展 %s（模型未结账）⇒ 降级结账",
+						strings.TrimSpace(st.Check), age.Round(time.Second))
+					_ = stepKeyFinish(stepKeyRoot(task.ID), key)
+					log.Printf("⏰ scheduler: task %s 第 %d 步无进展 %s（键龄 %s）⇒ 降级结账（GAP-07）",
+						task.ID, st.N, age.Round(time.Second), age.Round(time.Second))
+					task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无进展 %s ⇒ 降级结账", st.N, age.Round(time.Second)))
+					continue
+				}
+			}
 			log.Printf("🔑 scheduler: task %s 第 %d 步幂等键=pending ⇒ 接管续跑（不算完成）", task.ID, st.N)
-			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
+			// ★ 2026-12-13 实测：这里原来会**重写 pending**，于是键的 mtime 每轮都被刷新，
+			//   滞留判据（键龄 > 预算）永远不成立 —— 无限重派照旧。接管时**不刷新**：
+			//   mtime 保持首次开始时刻，作为「无进展」计时起点。
 		}
 
 		// 每步新会话（D2/§3.2：同 session 跨步必爆上下文）
@@ -424,11 +476,13 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			}
 			log.Printf("✅ scheduler: task %s 第 %d 步通过（rc=0 · sha=%s）", task.ID, st.N, sha[:8])
 		}
-		// ★ P0-8：每步真通过就落一行跑账本（只追加）。失败/降级不落 ok=true，
-		//   只留痕，重派时仍按「没做完」处理。
-		if st.Done && !st.Degraded && !ledgerDone[st.N] {
+		// ★ 2026-12-13（F-1 报告靠账渲染）：每步结束**立刻写证据**（rc + 命令 + 输出首行）。
+		//   实测：done=true 但 evidence=null ⇒ 报告渲染判「锚点 0<3」拒渲染，压根出不了报告。
+		st.Evidence = fmt.Sprintf("cmd=%s · rc=%d · %s", strings.TrimSpace(st.Check), rc, truncateRunes(strings.TrimSpace(out), 80))
+		// ★ 账本两态都记：通过 ok=true；失败/降级 ok=false（✗ 只记成功 —— 失败任务更需要事实）。
+		if !ledgerDone[st.N] {
 			if err := appendTaskRunStep(task.ID, taskRunRow{
-				Step: st.N, OK: true, SHA: st.ArtifactSHA,
+				Step: st.N, OK: st.Done && !st.Degraded, SHA: st.ArtifactSHA,
 			}); err != nil {
 				log.Printf("⚠️ scheduler: task %s 第 %d 步跑账本落盘失败：%v", task.ID, st.N, err)
 			} else {

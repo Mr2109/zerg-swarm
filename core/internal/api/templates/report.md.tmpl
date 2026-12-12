@@ -1,0 +1,39 @@
+# {{.TaskID}} · 交付报告
+
+{{- if .NoEvidence}}
+> ⚠️ **无证据交付** —— 可核对锚点只有 {{.AnchorN}} 个（要求 ≥3）。本报告由账渲染，但证据不足，**不算交付**，只供接手查看。
+{{- end}}
+
+- 目标：{{.Goal}}
+- 终态：{{.Status}} · 设备 {{.Machine}} · 模型 {{.Model}}
+- 本轮标记：{{.Nonce}}
+
+## 结论
+
+{{.Conclusion}}
+
+## 证据（由账渲染，非模型自述）
+
+| 步 | 做什么 | 判据命令 | rc | 产物 |
+|---|---|---|---|---|
+{{- range .Rows}}
+| {{.Step}} | {{.Do}} | `{{.Check}}` | {{if lt .RC 0}}—{{else}}{{.RC}}{{end}} | {{.Artifact}} |
+{{- end}}
+
+{{- if .DiffStat}}
+```
+{{.DiffStat}}
+```
+{{- end}}
+
+## 锚点
+
+{{- range .Anchors}}
+- `{{.}}`
+{{- end}}
+
+## 未做项
+
+{{- range .NotDone}}
+- {{.}}
+{{- end}}

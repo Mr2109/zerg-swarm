@@ -300,6 +300,14 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		// （TaskStep{kind,text,done}）；无冒号 ⇒ kind=do、整串作文本。
 		steps := make([]map[string]any, 0, len(inv.steps))
 		for _, raw := range inv.steps {
+			// ★ 2026-12-13（Mr2109 拍板）：**每步自带判据** —— `--step "do: 跑状态 |check=zerg core status"`。
+			//   原因（实测）：`check:` 是**独立一步**，于是前一个 do 步永远「无判据 ⇒ 降级」，
+			//   而任务收口要求每步有 rc ⇒ 报告渲染拿不到事实（report.md 永远拒渲染）。
+			inlineCheck := ""
+			if i := strings.Index(raw, "|check="); i >= 0 {
+				inlineCheck = strings.TrimSpace(raw[i+len("|check="):])
+				raw = strings.TrimSpace(raw[:i])
+			}
 			kind, text, outKind := "do", raw, ""
 			if k, v, ok := strings.Cut(raw, ":"); ok {
 				k = strings.TrimSpace(k)
@@ -327,6 +335,9 @@ func taskSubmitBody(inv *invocation) (string, error) {
 				steps = append(steps, m)
 			} else {
 				m := map[string]any{"kind": kind, "text": text, "do": text}
+				if inlineCheck != "" {
+					m["check"] = inlineCheck // 每步自带判据（do + check 同步落一格）
+				}
 				if outKind != "" {
 					m["output_kind"] = outKind
 				}

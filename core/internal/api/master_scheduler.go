@@ -4817,7 +4817,26 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 	}()
 	// 双机并行：**占用感知**挑机（空闲优先，全忙取最闲）；★ 短时租约内沿用（只决定推理端点）
-	pick := s.pickChatMachineForModel(task.ID, task.Model) // ★ 热机优先（谁驻留发给谁）
+	// ★ 2026-12-13（修顺序）：**先按设备选机，再定模型**。
+	//   旧写法先 `pickChatMachineForModel(task.Model)` —— 空 model 时机器池退化成静态双机表
+	//   `[Mr2109 edge-node]` ⇒ pc01/pc02 永远拿不到活（实测 23:53 四路全挤在 Mr2109/edge-node，两台 GPU 100%、
+	//   另外两台 0%）。现在：空 model ⇒ 先挑空闲设备（pickIdleDeviceLocked）并直接用它。
+	var pick string
+	if strings.TrimSpace(task.Model) == "" {
+		if m, mdl, ok := s.pickIdleDeviceLocked(task.ID); ok {
+			pick = m
+			task.Model = mdl
+			log.Printf("🧭 scheduler: task %s 按设备派发 %s（该机默认模型 %s）", task.ID, m, mdl)
+		}
+	}
+	if pick == "" {
+		pick = s.pickChatMachineForModel(task.ID, task.Model)
+	}
+	// 已选机后再对齐一次模型（防配置里默认模型变了而没重编）
+	if dm := deviceDefaultModel(pick); dm != "" && !strings.EqualFold(dm, strings.TrimSpace(task.Model)) {
+		log.Printf("🧭 scheduler: task %s 模型随设备 ⇒ %s（%s 的默认模型）", task.ID, dm, pick)
+		task.Model = dm
+	}
 	if pick != "" && task.Machine != pick {
 		task.Machine = pick // 记账用（随下一次 saveTasksLocked 持久化）
 	}
@@ -4977,6 +4996,8 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		// ★ 2026-11-19：步驱动开时，先跑「只读评估回合」——普通/复合、几步，由对话判定。
 		useSteps := stepDrivenEnabled() && len(task.Steps) > 0 && !stepsShellLike(task.Steps)
 		// 已有结构判定（本次或上次评估过）⇒ 不重复付一次评估回合
+		// 评估前快照：评估判 simple 时 applyPlan 会清空 task.Steps（见下方兜回）。
+		origSteps := append([]TaskStep(nil), task.Steps...)
 		if stepDrivenEnabled() && strings.TrimSpace(task.Structure) == "" {
 			if plan, perr := s.assessTask(ctx, task); perr != nil {
 				log.Printf("⚠️ scheduler: task %s 评估回合失败：%v ⇒ 按现有步执行", task.ID, perr)
@@ -4987,6 +5008,21 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 					task.Notes = append(task.Notes, "评估："+plan.Kind+"（"+truncateRunes(plan.Why, 60)+"）")
 				}
 			}
+		}
+		// ★ 2026-12-13（P-6 只有复合任务 + F-1 报告靠账渲染）：任务**自带步**时，评估回合
+		//   不许把它降级成 simple —— 降级后既没有步账（runs 空 ⇒ 报告渲染无事实可依），
+		//   也让"一步步做"的核心失效。评估只许细分/改写步，不许退回单轮。
+		if hadSteps && len(task.Steps) > 0 && !useSteps {
+			log.Printf("🧭 scheduler: task %s 评估判 simple，但任务自带 %d 步 ⇒ 仍按步执行（只有复合任务）", task.ID, len(task.Steps))
+			useSteps = true
+		}
+		// ★ 2026-12-13 实测：评估判 simple 时 `applyPlan` **会清空 task.Steps**（inherit=false），
+		//   于是"任务自带步"被吃掉 —— 账上 steps 明明有，跑到执行却为零。
+		//   这里用评估前的快照兜回：自带步的任务不许被判成单轮。
+		if hadSteps && len(task.Steps) == 0 && len(origSteps) > 0 {
+			task.Steps = origSteps
+			useSteps = true
+			log.Printf("🧭 scheduler: task %s 评估清空了自带 %d 步 ⇒ 已按快照恢复（只有复合任务）", task.ID, len(origSteps))
 		}
 		if useSteps {
 			kind, delivered, content, firstRoundWrote, rerr = s.runTaskSteps(ctx, task, run)
@@ -5033,17 +5069,50 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			skipDeliver = true
 			content = ""
 		}
-		// 治本：交付物由**系统**落盘（不指望模型记得调写盘工具）。
-		// 有正文 ⇒ 写 report.md；写成功即视为已交付（delivered 由文件事实决定，不由模型行为决定）。
+		// ★ 2026-12-13（F-1 · S1.3）：报告由**系统渲染**，模型正文只落 model-note.md。
+		//   渲染拒绝（缺 nonce / 锚点<3 / 未做项空）⇒ 不产 report.md，delivered 保持 false
+		//   —— 「我已落盘 3381 字节」这类回执从此不可能被当成交付。
+		tdir := filepath.Join(taskWorkRoot(), task.ID)
+		_ = os.MkdirAll(tdir, 0o755)
+		modelNote := ""
 		if strings.TrimSpace(content) != "" {
-			rp := filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName)
-			_ = os.MkdirAll(filepath.Dir(rp), 0o755)
-			if werr := os.WriteFile(rp, []byte(content), 0o644); werr != nil {
-				log.Printf("⚠️ scheduler: task %s 报告落盘失败: %v", task.ID, werr)
-			} else {
-				delivered = true
-				log.Printf("📄 scheduler: task %s 系统代落盘报告 %s（%d 字节）", task.ID, rp, len(content))
+			modelNote = content
+			np := filepath.Join(tdir, "model-note.md")
+			if werr := os.WriteFile(np, []byte(content), 0o644); werr != nil {
+				log.Printf("⚠️ scheduler: task %s model-note 落盘失败: %v", task.ID, werr)
 			}
+		}
+		rin := buildReportInput(task, modelNote, "")
+		// ★ 2026-12-13 实测：收口代码在**放锁后**跑，手里的 task 可能已不含步清单（Steps 空）
+		//   ⇒ 渲染器判「零步账」直接拒绝。这里按 id 回查一次账，补回步清单。
+		if len(rin.Rows) == 0 && len(task.Steps) == 0 {
+			// ★ 这里**已持 s.mu**（5054 行重新加锁）⇒ 只许直接读 map/切片，✗ 再调会重复 Lock 死锁
+			//   （2026-12-13 实测：调 taskStepsByID 触发「死锁：同一 goroutine 重复 Lock」panic）。
+			for _, qt := range s.queue {
+				if qt != nil && qt.ID == task.ID && len(qt.Steps) > 0 {
+					task.Steps = append([]TaskStep(nil), qt.Steps...)
+					rin = buildReportInput(task, modelNote, "")
+					log.Printf("🧾 scheduler: task %s 收口补回步清单 %d 步（用于报告渲染）", task.ID, len(task.Steps))
+					break
+				}
+			}
+		}
+		// 模型可能直接用写盘工具写了 report.md（否则不能自证）⇒ 先挪走，✗ 不许它冒充渲染产物。
+		if _, err := os.Stat(filepath.Join(tdir, chatTaskReportName)); err == nil {
+			_ = os.Rename(filepath.Join(tdir, chatTaskReportName), filepath.Join(tdir, "model-report.md"))
+			log.Printf("🔀 scheduler: task %s 模型自写的 report.md 已挪到 model-report.md（✗ 不算交付）", task.ID)
+		}
+		body, noEv, rerr := RenderReportLenient(rin)
+		if rerr != nil {
+			log.Printf("❌ scheduler: task %s 报告渲染拒绝：%v ⇒ 不算交付（report.md 不落盘）", task.ID, rerr)
+		} else if werr := os.WriteFile(filepath.Join(tdir, chatTaskReportName), body, 0o644); werr != nil {
+			log.Printf("⚠️ scheduler: task %s report.md 落盘失败: %v", task.ID, werr)
+		} else if noEv {
+			// ★ A 案（Mr2109 拍板）：降级/失败任务**能看报告**，但账上不认交付。
+			log.Printf("⚠️ scheduler: task %s 已渲染「无证据报告」（锚点<3）⇒ 可看，但**不算交付**", task.ID)
+		} else {
+			delivered = true
+			log.Printf("📄 scheduler: task %s 系统渲染报告 %s（%d 字节 · 锚点由账产出）", task.ID, chatTaskReportName, len(body))
 		}
 		st, merr := chatExitToTaskStatus(kind, delivered, false)
 		if merr != nil {
@@ -5051,6 +5120,16 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 		if skipDeliver {
 			st = StatusRetry // 规则被绕过：不判 done，也不判 failed —— 退回队列重派
+		}
+		// ★ 2026-12-13（实测瑕疵）：渲染那一刻终态还没算出来 ⇒ 报告里写的是 running。
+		//   状态定了之后**回填**一次（同源渲染，只换 Status），✗ 让报告写错终态。
+		if rin.Status != st {
+			rin.Status = st
+			if body2, _, rerr2 := RenderReportLenient(rin); rerr2 == nil {
+				if werr := os.WriteFile(filepath.Join(tdir, chatTaskReportName), body2, 0o644); werr == nil {
+					log.Printf("🧾 scheduler: task %s 报告终态回填 ⇒ %s", task.ID, st)
+				}
+			}
 		}
 		s.settleChatStatusLocked(task, st)
 		settled = true
