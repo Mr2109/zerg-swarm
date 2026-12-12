@@ -1238,6 +1238,8 @@ func cmdCocoonOpen(inv *invocation, stdout, stderr io.Writer) int {
 		return listCmd(inv, stdout, stderr, cocoonLsDisplay, []map[string]string{row})
 	}
 	fmt.Fprintf(stdout, "茧 id      : %s\n", m2.ID)
+	// ★ 审计（append-only）：open 成功即留一行 —— 事后能查「谁在什么时候起了哪枚茧、到哪个相位」。
+	cocoonAuditAppend(stderr, "open", m2.ID, "", string(m2.Phase), "cocoon open")
 	fmt.Fprintf(stdout, "契约       : %s（name=%s · image=%s · digest=%s · arch=%s）\n",
 		specPath, spec.Cocoon.Name, spec.Cocoon.Image, cocoonOrDash(spec.Cocoon.Digest), cocoonOrDash(spec.Cocoon.Arch))
 	fmt.Fprintf(stdout, "契约锁     : sha256 %s…（inspect 与本目录后续 open 都按它判漂移 · 全文在 meta.json 的 spec_sha）\n",
@@ -1561,6 +1563,42 @@ func cocoonPortsClosed(specDir string) (checked bool, notes []string, err error)
 // ★ 本版后端只有 `fake`：实例句柄按 `{ID: <茧 id>}` 反查（假后端进程内单例 + 跨进程按
 // `ErrInstanceNotFound` 当「已经不在了」）。真后端必须另存后端签发的 handle（`Instance` 只能原样
 // 传回、✗ 不许自己拼）—— 那是接 nsjail 时的一条待落地面，本件不冒充。
+// cocoonAuditAppend —— 茧生命周期审计（append-only JSONL · 设计稿第 3 步 · 2026-12-12）。
+//
+// 用途：`open` / `close` 之后**事后能查发生了什么**（谁 / 何时 / 从什么态到什么态 / 为何）。
+// 落点：`<状态目录>/cocoon-audit.jsonl`（`statepath.Dir()` 是唯一真源，认 ZERG_STATE_DIR）。
+// 只追加不改写：单行 JSON < PIPE_BUF ⇒ O_APPEND 下并发追加不会撕行。
+// 写审计失败**不改业务退码**（只报一行 stderr）——审计是旁路，不许反过来挡生命周期。
+func cocoonAuditAppend(stderr io.Writer, event, id, from, to, why string) {
+	rec := map[string]string{
+		"ts":        time.Now().UTC().Format(time.RFC3339),
+		"cocoon_id": id,
+		"event":     event,
+		"from":      from,
+		"to":        to,
+		"why":       why,
+		"actor":     strings.TrimSpace(os.Getenv("ZERG_CHAT_SESSION")),
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	p := filepath.Join(statepath.Dir(), "cocoon-audit.jsonl")
+	if mkErr := os.MkdirAll(filepath.Dir(p), 0o755); mkErr != nil {
+		fmt.Fprintf(stderr, "%s: 审计目录建不了（%v）\n", progName, mkErr)
+		return
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: 审计件开不了（%v）\n", progName, err)
+		return
+	}
+	defer f.Close()
+	if _, werr := f.Write(append(b, '\n')); werr != nil {
+		fmt.Fprintf(stderr, "%s: 审计行写不进去（%v）\n", progName, werr)
+	}
+}
+
 func cmdCocoonClose(inv *invocation, stdout, stderr io.Writer) int {
 	if len(inv.args) != 1 {
 		inv.setErr("usage", "close_needs_id", "`cocoon close` 要且只要一个茧 id")
@@ -1796,6 +1834,7 @@ func cmdCocoonClose(inv *invocation, stdout, stderr io.Writer) int {
 			return listCmd(inv, stdout, stderr, cocoonLsDisplay, []map[string]string{row})
 		}
 		fmt.Fprintf(stdout, "茧 %s 已停（phase=%s）—— 留盘：%s\n", id, gone.Phase, cdir)
+		cocoonAuditAppend(stderr, "close", id, string(m.Phase), string(gone.Phase), "cocoon close（留盘）")
 		fmt.Fprintf(stdout, "要连产物一起删：%s cocoon close %s --purge --confirm=%s\n", progName, id, id)
 		return exitOK
 	}
@@ -1870,6 +1909,7 @@ func cmdCocoonClose(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "茧 %s 已停并删净（phase=%s · 删 %d 文件 / %d 目录 · 身份锚定=%t）\n",
 		id, cocoon.PhaseGone, rep.Files, rep.Dirs, rep.Verified)
 	fmt.Fprintf(stdout, "墓碑     : %s（删后唯一的凭据；对账/reconcile 靠它）\n", row["tombstone"])
+	cocoonAuditAppend(stderr, "close", id, string(m.Phase), string(cocoon.PhaseGone), "cocoon close --purge")
 	if rep.Degraded != "" {
 		fmt.Fprintf(stderr, "%s: ⚠ 删除降级：%s\n", progName, rep.Degraded)
 	}
