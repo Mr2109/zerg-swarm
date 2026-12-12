@@ -31,6 +31,14 @@ func TestZergCommandReadOnlyGate(t *testing.T) {
 		"zerg gap show GAP-20261126-09",
 		"zerg chat turns",
 		"zerg chat resumes",
+		// ★ 2026-12-12（B2）：lane 在独立工作树里要能读 git 面，而对话工具面无 bash ⇒ repo 族。
+		"zerg repo status",
+		"zerg repo log --oneline=false --max-lines 5",
+		"zerg repo diff --stat",
+		"zerg repo diff --file core/cmd/zerg/family_chat.go",
+		"zerg repo doctor",
+		"zerg repo objects",
+		"zerg repo uncommitted",
 	}
 	for _, c := range allow {
 		if !zergCommandIsReadOnly(c) {
@@ -54,6 +62,10 @@ func TestZergCommandReadOnlyGate(t *testing.T) {
 		// ★ 2026-12-12（只读档落盘洞）：读动作 + `--out` ⇒ 能写盘 ⇒ 必须拒。
 		"zerg code show core/internal/agent/exec.go --out /tmp/y",
 		"zerg code show core/internal/agent/exec.go --json-out=/tmp/y",
+		// ★ 2026-12-12（B2）：同族的**写面**动作必须继续拒。
+		"zerg repo commit --message x --only a.go",
+		"zerg repo restore abc123 --yes",
+		"zerg repo status --out /tmp/y",
 	}
 	for _, c := range deny {
 		if zergCommandIsReadOnly(c) {

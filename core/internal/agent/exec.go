@@ -1592,6 +1592,13 @@ var agentReadOnlyZergVerbs = [][]string{
 	{"fs", "read"}, {"fs", "inspect"},
 	{"search", "files"}, {"search", "content"},
 	{"status"}, {"version"}, {"help"},
+	// ★ 2026-12-12（B2 · 对话 lane 已跑在独立工作树里）：lane 最常问的三个问题是
+	//   「我这棵树脏了什么」「这行是哪次改的」「改前改后差什么」，而对话工具面**没有 bash**
+	//   （实测回执：「宿主 bash/read/write 等已撤下，工具面只剩 zerg」）⇒ 只能靠 repo 族。
+	//   以下七条全是纯读（零写盘、零起常驻进程）；`repo commit` / `repo restore` 等继续拒。
+	{"repo", "status"}, {"repo", "log"}, {"repo", "diff"}, {"repo", "diffstat"},
+	{"repo", "doctor"}, {"repo", "objects"}, {"repo", "uncommitted"},
+	// ✗ 不放 `repo wip ls`：动词前缀只取两级（`repo wip`），而该子族将来若加写动作会被一起放过。
 }
 
 // agentReadOnlyZergVerbsText —— 报话用的可读形式。
@@ -1780,6 +1787,18 @@ func (ec *ExecContext) ExecuteTool(ctx context.Context, toolName string, args ma
 				return ToolCallResult{Error: fmt.Sprintf(
 					"只读会话：zerg 子命令被拒（只放只读子命令：%s —— 要写请另开一个会话）",
 					agentReadOnlyZergVerbsText())}
+			}
+		} else if toolName == "bash" {
+			// ★ 2026-12-12（B2 · 对话 lane 已跑在独立工作树里）：`bash` 一刀拒会让 lane
+			//   连 `git status`「我这棵树脏了什么」都问不了 ⇒ 只放 **git 只读子命令**，
+			//   判据见 git_readonly_gate.go（含 `; | & > < $` 反引号一律拒）。
+			cmd, _ := args["command"].(string)
+			if gitReadOnlyCommand(cmd) {
+				ec.obsSetTool("bash:ro")
+			} else {
+				ec.obsDeny("read_only")
+				return ToolCallResult{Error: fmt.Sprintf(
+					"只读会话：bash 只放 git 只读子命令（status/log/diff/show/blame/rev-parse/ls-files/branch --show-current/worktree list/stash list/tag/remote -v），且不许出现 ; | & > < $ 反引号；本次被拒：%q —— 要写请另开一个会话", cmd)}
 			}
 		} else {
 			ec.obsDeny("read_only")
