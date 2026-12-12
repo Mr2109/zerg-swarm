@@ -7,6 +7,7 @@ package api
 // 本用例钉死两条：① 描述是固定可读文案（含任务 id），不含报告首行；② 状态是 paused，不是 queued。
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,5 +79,64 @@ func TestReconcileSkipsResetBackupDirs(t *testing.T) {
 		if strings.Contains(tk.ID, ".reset-") || strings.HasSuffix(tk.ID, ".orphan") {
 			t.Fatalf("留档/孤儿目录被造出任务：%s", tk.ID)
 		}
+	}
+}
+
+// TestReconcileAdoptsAccountRecordInsteadOfPlaceholder —— GAP-20261212-09 的判据。
+//
+// 病：对账器只看**内存**三表判「账上有没有」；重启早期内存未载入完 ⇒ 对盘上目录造占位
+// （`slice_id=recovered` 且无 gap_id/步账），把真记录**覆盖**掉。
+// 实测 task-1797079763188365000 的 `gap_id=GAP-20261212-06` 就是这样丢的。
+// 现在：收回前先查持久化账，账上有就沿用原记录（字段一个不丢），只把状态压成 paused。
+func TestReconcileAdoptsAccountRecordInsteadOfPlaceholder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	acct := filepath.Join(home, "zerg-tasks.json")
+	old := tasksFile
+	tasksFile = acct
+	defer func() { tasksFile = old }()
+
+	s := newTestScheduler(t)
+	id := "task-recon-gap"
+	if err := os.MkdirAll(filepath.Join(taskWorkRoot(), id), 0o755); err != nil {
+		t.Fatalf("建任务目录失败: %v", err)
+	}
+
+	rec := &Task{
+		ID:          id,
+		Description: "真任务：改 core/internal/api/x.go",
+		SliceID:     "slice-real",
+		GapID:       "GAP-20261212-06",
+		Steps:       []TaskStep{{Kind: "do", Text: "do"}},
+	}
+	b, _ := json.Marshal(persistedTasks{Queue: []*Task{rec}})
+	if err := os.WriteFile(acct, b, 0o644); err != nil {
+		t.Fatalf("写账失败: %v", err)
+	}
+
+	if n := s.reconcileTaskDirsLocked(); n != 1 {
+		t.Fatalf("应收回 1 条，实得 %d", n)
+	}
+	var got *Task
+	for _, tk := range s.queue {
+		if tk.ID == id {
+			got = tk
+		}
+	}
+	if got == nil {
+		t.Fatal("收回件必须进队列")
+	}
+	if got.SliceID == "recovered" {
+		t.Fatal("账上有原记录时**不许**造占位覆盖它（这就是丢 gap_id 的那条路）")
+	}
+	if got.GapID != "GAP-20261212-06" {
+		t.Fatalf("gap_id 必须原样保留，实得 %q", got.GapID)
+	}
+	if strings.Contains(got.Description, "对账收回") {
+		t.Fatalf("不许把真描述换成收回文案，实得 %q", got.Description)
+	}
+	if got.Status != StatusPaused {
+		t.Fatalf("收回件仍应 paused（不自动派发），实得 %q", got.Status)
 	}
 }

@@ -15,6 +15,7 @@ package api
 
 import (
 	"container/heap"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -61,6 +62,18 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 		//   跑完又生成新目录 ⇒ 越收越多。
 		//   现在：描述固定为可读的「盘上有目录、账上无记录」，点名条数；状态置 **paused**
 		//   （留着但不自动派发），由人 `task resume` 或 `task cancel` 二选一收口。
+		// ★ 2026-12-12（GAP-20261212-09 真因）：**先查账再收回** —— 账上若有这一行，
+		//   直接沿用原记录；以前这里无条件造占位（`SliceID:"recovered"`、无 `gap_id`/步账），
+		//   一旦账里其实有这条（内存未载入/保存竞态），就把真记录**覆盖**掉：
+		//   实测 task-1797079763188365000 的 `gap_id=GAP-20261212-06` 就是这样丢的。
+		if t := taskFromAccount(id); t != nil {
+			t.applyStatus(StatusPaused, time.Now()) // 仍然不自动派发，只等人工核
+			known[id] = true
+			heap.Push(&s.queue, t)
+			recovered++
+			log.Printf("🩹 scheduler: 盘上任务 %s 不在内存账 ⇒ 已按**账上原记录**收回为 paused（gap_id/slice_id/步账原样保留）", id)
+			continue
+		}
 		desc := fmt.Sprintf("（对账收回）盘上有任务目录 %s、账上无记录 —— 请核完 resume 或 cancel", id)
 		task := &Task{
 			ID:          id,
@@ -82,4 +95,34 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 		log.Printf("🩹 scheduler: 盘上任务 %s 不在账上 ⇒ 已收回为 paused（不自动派发 · 请 resume 或 cancel）", id)
 	}
 	return recovered
+}
+
+// taskFromAccount —— 从持久化任务账（zerg-tasks.json）按 id 取**原记录**（读不到 ⇒ nil）。
+//
+// 为什么单独一个口：对账收回要判「账上到底有没有这一行」。拿内存三表判是不够的 ——
+// 重启早期内存可能还没载入完，造占位就会把真记录覆盖（GAP-20261212-09 实测）。
+func taskFromAccount(id string) *Task {
+	buf, err := os.ReadFile(tasksReadPath())
+	if err != nil {
+		return nil
+	}
+	var data persistedTasks
+	if err := json.Unmarshal(buf, &data); err != nil {
+		return nil
+	}
+	if t, ok := data.History[id]; ok && t != nil {
+		return t
+	}
+	for _, t := range data.Queue {
+		if t != nil && t.ID == id {
+			return t
+		}
+	}
+	if t, ok := data.Running[id]; ok && t != nil {
+		return t
+	}
+	if t, ok := data.Waiting[id]; ok && t != nil {
+		return t
+	}
+	return nil
 }
