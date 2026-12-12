@@ -885,6 +885,19 @@ func dxxVersionFromEndpoint(js string) string {
 	if c := get("commit"); c != "" {
 		one += " · commit " + c
 	}
+	// ★ 2026-12-12（GAP-20261212-05）：出处自校验 —— `/version` 现回 `provenance`（ok/mismatch/unknown），
+	//   判据是「二进制 mtime ⟷ build-info 的 build_time」。mismatch = 旧件配了新 build-info，
+	//   此时上面那行 commit **不可信**，必须在人面写出来（✗ 让用户以为三台真同版）。
+	if p := get("provenance"); p != "" {
+		switch p {
+		case "ok":
+			one += " · 出处 ok"
+		case "mismatch":
+			one += " · ⚠ 出处不匹配（二进制比 build-info 旧 ⇒ 上面 commit 不可信）"
+		default:
+			one += " · 出处 " + p
+		}
+	}
 	if t := get("build_time"); t != "" {
 		one += " · 构建于 " + t
 	}

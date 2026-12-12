@@ -62,6 +62,14 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 			out["build_info"] = "bin/build-info.json"
 		}
 	}
+	// ★ 2026-12-12（GAP-20261212-05）：**出处自校验** ——
+	//   `commit` 来自 build-info.json（一个可单独拷贝的文件），而二进制可能是更早一次构建的
+	//   ⇒ 会出现「旧件 + 新 build-info」的自报组合（实测 pc02 曾如此）。判据只比两个**本机现读**的
+	//   事实：二进制的 mtime ⟷ build-info 的 build_time。
+	//     · binary_mtime ≥ build_time ⇒ `ok`（先构建后写入 build-info 或同批）
+	//     · binary_mtime < build_time ⇒ `mismatch`（件比它自报的构建时刻还旧 ⇒ 自报 commit 不可信）
+	//     · 任一读不到 ⇒ `unknown`（✗ 不猜成 ok）
+	out["provenance"] = provenanceVerdict(out["binary_mtime"], out["build_time"])
 	// 兜底：读不到就是 unknown —— 明确表达「这台上没有版本证据」，绝不静默成某个版本号。
 	if _, ok := out["version"]; !ok {
 		out["version"] = "unknown"
@@ -70,6 +78,27 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 		out["commit"] = "unknown"
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// provenanceVerdict —— 子端自报的出处是否可信（GAP-20261212-05）。
+//
+// 只比两个本机现读事实：二进制 mtime（os.Stat 现读）⟷ build-info 的 build_time（件里写的）。
+// 口径：ok / mismatch / unknown 三态 —— 读不到就 unknown，✗ 不折成 ok。
+func provenanceVerdict(binaryMtime, buildTime interface{}) string {
+	bm, ok1 := binaryMtime.(string)
+	bt, ok2 := buildTime.(string)
+	if !ok1 || !ok2 || bm == "" || bt == "" {
+		return "unknown"
+	}
+	tm, err1 := time.Parse(time.RFC3339, bm)
+	tb, err2 := time.Parse(time.RFC3339, bt)
+	if err1 != nil || err2 != nil {
+		return "unknown"
+	}
+	if tm.Before(tb) {
+		return "mismatch"
+	}
+	return "ok"
 }
 
 // readFirstLine —— 取件首行（缺件/读不出 ⇒ 空串）。
