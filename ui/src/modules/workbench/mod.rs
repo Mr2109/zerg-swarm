@@ -24,6 +24,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// 轮询周期：activity 1s（只在有 running 时真拉）；tree 60s（几乎不变）。
 const ACT_POLL: Duration = Duration::from_secs(1);
 const TREE_POLL: Duration = Duration::from_secs(60);
+/// 缺口账几乎不变，30s 足够。
+const GAP_POLL: Duration = Duration::from_secs(30);
 
 /// 左树一次最多画多少行（3.8k 全画会掉帧；用过滤框缩窄）。
 const TREE_RENDER_CAP: usize = 800;
@@ -73,6 +75,10 @@ struct WbState {
     expanded: std::collections::HashSet<String>,
     /// 选中项变化后要不要把列表滚到它（✗ 每次重绘都滚：会抢用户的手动滚动）
     scroll_pending: bool,
+    /// 缺口账（`/api/gaps?state=仍缺`，30s）
+    gaps: Arc<Mutex<Option<Value>>>,
+    gaps_err: Arc<Mutex<Option<String>>>,
+    last_gaps: Option<Instant>,
     /// 目录树缓存：(指纹, 根节点)。指纹 = 条数+首尾路径 ⇒ 列表变了才重建（✗ 每帧重建 3793 条）。
     tree_cache: Option<((usize, String, String), std::sync::Arc<TreeNode>)>,
 }
@@ -104,6 +110,25 @@ impl WbState {
             api::runtime().spawn(async move {
                 if let Ok(v) = api::sync_get_public("/api/tasks?activity=1").await {
                     *lock(&slot) = Some(v);
+                }
+            });
+        }
+        // 缺口账（P3 · 30s）
+        let due = self
+            .last_gaps
+            .map(|t| t.elapsed() >= GAP_POLL)
+            .unwrap_or(true);
+        if due {
+            self.last_gaps = Some(Instant::now());
+            let slot = self.gaps.clone();
+            let errs = self.gaps_err.clone();
+            api::runtime().spawn(async move {
+                match api::sync_get_public("/api/gaps?limit=200").await {
+                    Ok(v) => {
+                        *lock(&errs) = None;
+                        *lock(&slot) = Some(v);
+                    }
+                    Err(e) => *lock(&errs) = Some(e),
                 }
             });
         }
@@ -185,6 +210,11 @@ impl WbState {
         self.runbar(ui, &acts);
         ui.separator();
 
+        // 底栏：缺口（P3）—— 先切底部，否则会被左右栏挤掉
+        egui::Panel::bottom("wb_gaps")
+            .resizable(true)
+            .default_size(150.0)
+            .show(ui, |ui| self.gaps_ui(ui, &acts));
         // egui 0.36：统一 `Panel::left/right`（`.show(ui, ..)`；旧 `SidePanel` 已不存在）
         egui::Panel::left("wb_tree")
             .resizable(true)
@@ -535,6 +565,104 @@ impl WbState {
                             egui::Label::new(egui::RichText::new(line).monospace().size(12.5))
                                 .wrap_mode(egui::TextWrapMode::Extend),
                         );
+                    });
+                }
+            });
+    }
+
+    /// 底：缺口面（P3）—— 未闭缺口按 prio 排，能连到任务的直接点名。
+    fn gaps_ui(&mut self, ui: &mut egui::Ui, _acts: &[(String, Value)]) {
+        // gap_id → (task 短 id, status)：用活动面里带的整表任务连（`/api/tasks?activity=1` 含 tasks[]）
+        let mut linked: std::collections::HashMap<String, (String, String)> =
+            std::collections::HashMap::new();
+        {
+            let g = lock(&self.activity);
+            if let Some(v) = g.as_ref() {
+                if let Some(arr) = v.get("tasks").and_then(|x| x.as_array()) {
+                    for t in arr {
+                        let gid = t.get("gap_id").and_then(|x| x.as_str()).unwrap_or("");
+                        if gid.is_empty() {
+                            continue;
+                        }
+                        let tid = t.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                        let short: String = {
+                            let n = tid.chars().count();
+                            tid.chars().skip(n.saturating_sub(6)).collect()
+                        };
+                        let st = t.get("status").and_then(|x| x.as_str()).unwrap_or("?");
+                        linked.insert(gid.to_string(), (short, st.to_string()));
+                    }
+                }
+            }
+        }
+
+        if let Some(e) = lock(&self.gaps_err).clone() {
+            ui.colored_label(
+                egui::Color32::from_rgb(220, 90, 90),
+                format!("缺口账读不了：{e}"),
+            );
+            return;
+        }
+        let g = lock(&self.gaps);
+        let Some(v) = g.as_ref() else {
+            ui.weak("正在读缺口账…");
+            return;
+        };
+        let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+        ui.horizontal(|ui| {
+            ui.strong("缺口");
+            ui.weak(format!("· 未闭 {total} 条（按 prio · 点条目复制 id）"));
+        });
+        ui.separator();
+        let items = v
+            .get("items")
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for it in items {
+                    let id = it.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                    let prio = it.get("prio").and_then(|x| x.as_str()).unwrap_or("—");
+                    let sym = it.get("symptom").and_then(|x| x.as_str()).unwrap_or("");
+                    let brief: String = if sym.chars().count() > 62 {
+                        sym.chars().take(62).collect::<String>() + "…"
+                    } else {
+                        sym.to_string()
+                    };
+                    let prio_color = match prio {
+                        "P0" => egui::Color32::from_rgb(230, 120, 120),
+                        "P1" => egui::Color32::from_rgb(230, 180, 110),
+                        _ => egui::Color32::from_rgb(170, 170, 180),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(prio)
+                                .monospace()
+                                .size(11.5)
+                                .color(prio_color),
+                        );
+                        let resp = ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(format!("{id}  {brief}"))
+                                    .monospace()
+                                    .size(11.5),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Truncate)
+                            .sense(egui::Sense::click()),
+                        );
+                        if resp.clicked() {
+                            ui.ctx().copy_text(id.to_string());
+                        }
+                        match linked.get(id) {
+                            Some((short, st)) => {
+                                ui.weak(format!("→ 任务 …{short} · {st}"));
+                            }
+                            None => {
+                                ui.weak("→ 无关联任务");
+                            }
+                        }
                     });
                 }
             });
