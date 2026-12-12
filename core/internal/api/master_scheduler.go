@@ -4319,7 +4319,17 @@ func (s *MasterScheduler) reclaimStaleRunning() {
 		if hb == nil {
 			hb = t.ClaimedAt
 		}
-		if hb == nil || now.Sub(*hb) < 6*time.Minute {
+		// ★ 2026-12-12（GAP-20261212-07）：**心跳活着但工具停摆**也算死。
+		//   实测 3 条 running 的 trace 静默 13~25 分钟、心跳照跳（重派/步心跳在刷）⇒ 只判心跳永远抓不到。
+		//   判据：trace 文件 mtime 距今 > ZERG_TASK_STALL_S（默认 900s）。
+		//   处置：落 **paused**（不 waiting_retry —— 静默重派只会再造一轮僵尸），等人 resume。
+		if hb != nil && now.Sub(*hb) < 6*time.Minute {
+			if stale, ok := taskTraceStaleFor(t, now); ok && stale > taskStallTTL() {
+				log.Printf("🧹 scheduler: task %s 心跳在跳但**工具静默 %d 秒**（trace 停在 %s）⇒ 判 stall，落 paused 等人核",
+					id, int(stale.Seconds()), now.Add(-stale).Format("15:04:05"))
+				s.settleChatStatusLocked(t, "paused")
+				reclaimed++
+			}
 			continue
 		}
 		log.Printf("🧹 scheduler: task %s 心跳停在 %s（超 6 分钟）⇒ 判定已死，收回重派", id, hb.Format("15:04:05"))
@@ -4988,4 +4998,29 @@ func (s *MasterScheduler) machineLeaseOf(taskID string) string {
 		return ""
 	}
 	return l.Machine
+}
+
+// taskStallTTL —— 工具活动静默多久算 stall（默认 15 分钟；`ZERG_TASK_STALL_S` 可调，测试与快验用）。
+func taskStallTTL() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("ZERG_TASK_STALL_S")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return 15 * time.Minute
+}
+
+// taskTraceStaleFor —— 该任务的 trace 静默了多久（`ok=false` = 没有 trace 文件 ⇒ 判不了，✗ 当 stall）。
+//
+// 口径：只认「有 trace 且 mtime 旧」⇒ 工具确实停了；没有 trace 的任务（老任务/纯文本任务）不在此判，
+// 交给心跳那条老判据，避免把「从没跑过工具」误杀。
+func taskTraceStaleFor(t *Task, now time.Time) (time.Duration, bool) {
+	if t == nil || strings.TrimSpace(t.ID) == "" {
+		return 0, false
+	}
+	st, err := os.Stat(TaskTracePath(t.ID))
+	if err != nil {
+		return 0, false
+	}
+	return now.Sub(st.ModTime()), true
 }
