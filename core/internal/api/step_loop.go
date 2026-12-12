@@ -99,6 +99,10 @@ var stepRequireWorktree = true
 func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func(context.Context, string, string, string) (string, bool, string, bool, error)) (string, bool, string, bool, error) {
 	// ★ 2026-12-09：任务身份进 ctx —— 额度闸包在 Infer 层，只有 ctx 能把它带下去。
 	ctx = WithQuotaCallInfo(ctx, task.ID, task.Machine, task.SessionID)
+	// ★ 2026-12-12：**任务身份也进 ctx** —— 轨迹按任务 id 落（`task-trace/<task>.jsonl`）。
+	//   不加这条，多步任务的每步会话会把轨迹写到 `chat_<会话>.jsonl` ⇒ `task activity` 永远 0 事件
+	//   （实测 lane A2 第 2 步已 rc=0 通过，activity 却显示 trace 0）。
+	ctx = WithTaskID(ctx, task.ID)
 	// run 是可选回调（与 chatRunner 同源）：nil ⇒ 别硬调，直接当失败返回（保住 nil 语义）。
 	if run == nil {
 		return "failed", false, "", false, fmt.Errorf("runTaskSteps: 执行体为 nil（调度器未装配 chatRunner）")

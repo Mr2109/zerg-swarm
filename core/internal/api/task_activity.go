@@ -14,7 +14,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -35,9 +34,9 @@ type TaskActivity struct {
 // activityForTask —— 现读一条任务的活动（只读；任何读失败落成字段，✗ 让整个列表 500）。
 func activityForTask(t *Task) TaskActivity {
 	act := TaskActivity{TaskID: t.ID, Status: string(t.Status), SessionID: t.SessionID, Recent: []TaskTraceEvent{}, StaleS: -1}
-	if strings.TrimSpace(t.SessionID) == "" {
-		return act
-	}
+	// ★ 2026-12-12 实测：轨迹按**任务 id** 落，读也不需要会话 id。
+	//   早退在 `session_id` 为空的任务上会直接返回 trace 0（多步任务的会话是每步新建的，
+	//   任务记录里 session_id 常为空）⇒ 文件里明明 18 行，接口报 0。删掉这道早退。
 	evs, err := ReadTaskTrace(t.ID)
 	if err != nil {
 		act.TraceError = err.Error()
