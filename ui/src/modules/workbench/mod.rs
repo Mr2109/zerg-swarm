@@ -28,6 +28,28 @@ const TREE_POLL: Duration = Duration::from_secs(60);
 /// 左树一次最多画多少行（3.8k 全画会掉帧；用过滤框缩窄）。
 const TREE_RENDER_CAP: usize = 800;
 
+/// 树节点：目录（BTreeMap 保字典序）+ 本层文件。由平铺的 git 列表**现搭**，只在列表变化时重建。
+#[derive(Default)]
+struct TreeNode {
+    dirs: std::collections::BTreeMap<String, TreeNode>,
+    files: Vec<(String, bool, String)>, // 完整路径 · tracked · status
+}
+
+impl TreeNode {
+    fn insert(&mut self, path: &str, tracked: bool, status: &str) {
+        let mut cur = self;
+        let parts: Vec<&str> = path.split('/').collect();
+        for (i, seg) in parts.iter().enumerate() {
+            if i + 1 == parts.len() {
+                cur.files
+                    .push((path.to_string(), tracked, status.to_string()));
+                return;
+            }
+            cur = cur.dirs.entry((*seg).to_string()).or_default();
+        }
+    }
+}
+
 #[derive(Default)]
 struct WbState {
     /// 文件树条目：(相对路径, 是否 git 跟踪, 状态码 M/A/??)
@@ -49,6 +71,10 @@ struct WbState {
     filter: String,
     /// 展开的目录集合（路径前缀 ⇒ 展开）
     expanded: std::collections::HashSet<String>,
+    /// 选中项变化后要不要把列表滚到它（✗ 每次重绘都滚：会抢用户的手动滚动）
+    scroll_pending: bool,
+    /// 目录树缓存：(指纹, 根节点)。指纹 = 条数+首尾路径 ⇒ 列表变了才重建（✗ 每帧重建 3793 条）。
+    tree_cache: Option<((usize, String, String), std::sync::Arc<TreeNode>)>,
 }
 
 static WB: Mutex<Option<WbState>> = Mutex::new(None);
@@ -187,16 +213,21 @@ impl WbState {
         out
     }
 
-    /// 顶条：在跑什么、最后动了哪个文件。
+    /// 顶条：在跑什么、最后动了哪个文件。**每条任务一行**（挤成一行会被截断 —— 实测踩过）。
     fn runbar(&mut self, ui: &mut egui::Ui, acts: &[(String, Value)]) {
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             ui.strong("工作台");
             ui.weak("· 只读视图（写操作走 CLI）");
-            ui.separator();
             if acts.is_empty() {
-                ui.weak("当前没有在跑的任务");
-                return;
+                ui.weak("· 当前没有在跑的任务");
+            } else {
+                ui.weak(format!("· {} 条在跑", acts.len()));
             }
+        });
+        if acts.is_empty() {
+            return;
+        }
+        {
             for (id, a) in acts {
                 let last = a.get("last");
                 let tool = last
@@ -211,33 +242,43 @@ impl WbState {
                 let short = id
                     .rsplit('-')
                     .next()
-                    .map(|s| s.to_string())
+                    .map(|s| {
+                        let n = s.chars().count();
+                        s.chars().skip(n.saturating_sub(6)).collect::<String>()
+                    })
                     .unwrap_or_default();
-                let dot = if stale >= 0 && stale < 60 {
-                    "●"
+                // 三态灯（✗ 两态）：● 60s 内动过 · ◐ 5 分钟内 · ○ 更久/读不到
+                let (dot, dot_color) = if stale >= 0 && stale < 60 {
+                    ("●", egui::Color32::from_rgb(120, 220, 140))
+                } else if stale >= 0 && stale < 300 {
+                    ("◐", egui::Color32::from_rgb(230, 200, 110))
                 } else {
-                    "○"
+                    ("○", egui::Color32::from_rgb(170, 110, 110))
                 };
-                ui.label(format!("{dot} 任务 …{short} · {tool}"));
-                if !path.is_empty() {
-                    let name = path.rsplit('/').next().unwrap_or(path);
-                    if ui.link(name).clicked() {
-                        // 点一下就跳到该文件（工作台自己不写任何东西）
-                        self.sel = path
-                            .strip_prefix("~/00Zerg/")
-                            .unwrap_or(path)
-                            .to_string();
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(dot).color(dot_color));
+                    ui.monospace(format!("…{short}"));
+                    ui.weak(tool);
+                    if !path.is_empty() {
+                        let name = path.rsplit('/').next().unwrap_or(path);
+                        if ui.link(name).clicked() {
+                            // 点一下就跳到该文件（工作台自己不写任何东西）
+                            self.sel = path
+                                .strip_prefix("~/00Zerg/")
+                                .unwrap_or(path)
+                                .to_string();
+                            self.scroll_pending = true;
+                        }
                     }
-                }
-                if stale >= 0 {
-                    ui.weak(format!("静默 {stale}s"));
-                }
-                ui.separator();
+                    if stale >= 0 {
+                        ui.weak(format!("静默 {stale}s"));
+                    }
+                });
             }
-        });
+        }
     }
 
-    /// 左：文件面。
+    /// 左：文件面（按目录折叠）。
     fn tree_ui(&mut self, ui: &mut egui::Ui, acts: &[(String, Value)]) {
         ui.horizontal(|ui| {
             ui.label("文件");
@@ -251,18 +292,12 @@ impl WbState {
                 .and_then(|l| l.get("path"))
                 .and_then(|x| x.as_str())
             {
-                if let Some(rel) = p.strip_prefix("~/00Zerg/") {
-                    hot.push(rel.to_string());
-                } else {
-                    hot.push(p.to_string());
-                }
+                hot.push(strip_repo(p));
             }
             if let Some(rec) = a.get("recent").and_then(|x| x.as_array()) {
                 for r in rec {
                     if let Some(p) = r.get("path").and_then(|x| x.as_str()) {
-                        if let Some(rel) = p.strip_prefix("~/00Zerg/") {
-                            hot.push(rel.to_string());
-                        }
+                        hot.push(strip_repo(p));
                     }
                 }
             }
@@ -274,45 +309,188 @@ impl WbState {
             ui.weak("正在拉文件树…");
             return;
         };
+        let entries = entries.clone();
+        drop(g);
+
+        // 选中项变化 ⇒ 把它的祖先目录自动展开（否则跳过来也看不见它）
+        if self.scroll_pending && !self.sel.is_empty() {
+            let mut acc = String::new();
+            let parts: Vec<&str> = self.sel.split('/').collect();
+            for seg in &parts[..parts.len().saturating_sub(1)] {
+                acc = if acc.is_empty() {
+                    (*seg).to_string()
+                } else {
+                    format!("{acc}/{seg}")
+                };
+                self.expanded.insert(acc.clone());
+            }
+        }
+
         let needle = self.filter.to_lowercase();
-        let mut shown = 0usize;
         let mut total = 0usize;
-        egui::ScrollArea::vertical()
+
+        if !needle.is_empty() {
+            // 过滤时走平铺（要高亮"包含该串"的整条路径，折叠反而碍事）
+            let mut shown = 0usize;
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (p, tracked, status) in entries.iter() {
+                        if !p.to_lowercase().contains(&needle) {
+                            continue;
+                        }
+                        total += 1;
+                        if shown >= TREE_RENDER_CAP {
+                            continue;
+                        }
+                        shown += 1;
+                        self.draw_file_row(ui, p, *tracked, status, &hot, 0, true);
+                    }
+                });
+            ui.separator();
+            ui.weak(format!("匹配 {total} 件 · 显示 {shown}"));
+            return;
+        }
+
+        // 指纹：条数 + 首尾路径（列表变了才重建树）
+        let key = (
+            entries.len(),
+            entries.first().map(|e| e.0.clone()).unwrap_or_default(),
+            entries.last().map(|e| e.0.clone()).unwrap_or_default(),
+        );
+        let need = match &self.tree_cache {
+            Some((k, _)) => *k != key,
+            None => true,
+        };
+        if need {
+            let mut root = TreeNode::default();
+            for (p, tracked, status) in entries.iter() {
+                root.insert(p, *tracked, status);
+            }
+            self.tree_cache = Some((key, std::sync::Arc::new(root)));
+        }
+        let root = self.tree_cache.as_ref().unwrap().1.clone();
+
+        egui::ScrollArea::both()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for (p, tracked, status) in entries {
-                    if !needle.is_empty() && !p.to_lowercase().contains(&needle) {
-                        continue;
-                    }
-                    total += 1;
-                    if shown >= TREE_RENDER_CAP {
-                        continue;
-                    }
-                    shown += 1;
-                    let is_hot = hot.iter().any(|h| h == p);
-                    let mut label = String::new();
-                    if is_hot {
-                        label.push_str("● ");
-                    }
-                    label.push_str(p);
-                    let mut rt = egui::RichText::new(label).monospace().size(12.0);
-                    if is_hot {
-                        rt = rt.color(egui::Color32::from_rgb(120, 220, 160));
-                    } else if !*tracked {
-                        rt = rt.color(egui::Color32::from_rgb(200, 180, 90));
-                    } else if !status.is_empty() {
-                        rt = rt.color(egui::Color32::from_rgb(230, 170, 90));
-                    }
-                    if ui.selectable_label(self.sel == *p, rt).clicked() {
-                        self.sel = p.clone();
-                    }
-                }
+                self.render_node(ui, &root, "", 0, &hot, &mut total);
             });
         ui.separator();
         ui.weak(format!(
-            "显示 {shown} / 匹配 {total} 件（共 {} 件已跟踪）",
+            "共 {} 件 · 显示 {total} 行（点目录折叠/展开）",
             entries.len()
         ));
+    }
+
+    /// 递归画一层目录 + 本层文件。
+    fn render_node(
+        &mut self,
+        ui: &mut egui::Ui,
+        node: &TreeNode,
+        prefix: &str,
+        depth: usize,
+        hot: &[String],
+        drawn: &mut usize,
+    ) {
+        for (name, child) in node.dirs.iter() {
+            let path = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let open = self.expanded.contains(&path);
+            let arrow = if open { "▾" } else { "▸" };
+            let mut rt = egui::RichText::new(format!("{}{arrow} {name}/", "  ".repeat(depth)))
+                .monospace()
+                .size(12.0);
+            // 子树里有正在被动的件 ⇒ 目录也标绿
+            if hot.iter().any(|h| h.starts_with(&format!("{path}/"))) {
+                rt = rt.color(egui::Color32::from_rgb(120, 220, 160));
+            }
+            let resp = ui.add(
+                egui::Label::new(rt)
+                    .wrap_mode(egui::TextWrapMode::Extend)
+                    .sense(egui::Sense::click()),
+            );
+            if resp.clicked() {
+                if open {
+                    self.expanded.remove(&path);
+                } else {
+                    self.expanded.insert(path.clone());
+                }
+            }
+            if self.scroll_pending && self.sel.starts_with(&format!("{path}/")) {
+                resp.scroll_to_me(Some(egui::Align::Center));
+                self.scroll_pending = false;
+            }
+            *drawn += 1;
+            if open && *drawn < TREE_RENDER_CAP {
+                self.render_node(ui, child, &path, depth + 1, hot, drawn);
+            }
+        }
+        for (p, tracked, status) in node.files.iter() {
+            if *drawn >= TREE_RENDER_CAP {
+                return;
+            }
+            self.draw_file_row(ui, p, *tracked, status, hot, depth, false);
+            *drawn += 1;
+        }
+    }
+
+    /// 画一行文件（树内与过滤面共用）。
+    fn draw_file_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &str,
+        tracked: bool,
+        status: &str,
+        hot: &[String],
+        depth: usize,
+        flat: bool,
+    ) {
+        let is_hot = hot.iter().any(|h| h == p);
+        let name = if flat {
+            p
+        } else {
+            p.rsplit('/').next().unwrap_or(p)
+        };
+        let mut label = if is_hot {
+            format!("● {name}")
+        } else {
+            format!("{}{name}", "  ".repeat(depth))
+        };
+        if !status.is_empty() {
+            label.push_str(&format!("  [{status}]"));
+        }
+        let mut rt = egui::RichText::new(label).monospace().size(12.0);
+        if is_hot {
+            rt = rt.color(egui::Color32::from_rgb(120, 220, 160));
+        } else if !tracked {
+            rt = rt.color(egui::Color32::from_rgb(200, 180, 90));
+        } else if !status.is_empty() {
+            rt = rt.color(egui::Color32::from_rgb(230, 170, 90));
+        }
+        let resp = ui.add(
+            egui::Label::new(rt)
+                .wrap_mode(egui::TextWrapMode::Extend)
+                .sense(egui::Sense::click()),
+        );
+        if self.sel == p {
+            ui.painter().rect_filled(
+                resp.rect.expand2(egui::vec2(2.0, 1.0)),
+                2.0,
+                egui::Color32::from_rgb(45, 55, 70),
+            );
+        }
+        if resp.clicked() {
+            self.sel = p.to_string();
+            self.scroll_pending = false;
+        }
+        if self.scroll_pending && self.sel == p {
+            resp.scroll_to_me(Some(egui::Align::Center));
+            self.scroll_pending = false;
+        }
     }
 
     /// 中：只读代码查看器（行号 + 定宽滚动）。
@@ -353,7 +531,10 @@ impl WbState {
                                     .color(egui::Color32::from_rgb(120, 120, 130)),
                             ),
                         );
-                        ui.label(egui::RichText::new(line).monospace().size(12.5));
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(line).monospace().size(12.5))
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
                     });
                 }
             });
@@ -380,7 +561,7 @@ impl WbState {
                     ui.label(egui::RichText::new(format!("任务 …{short}")).strong());
                     if let Some(rec) = a.get("recent").and_then(|x| x.as_array()) {
                         for r in rec.iter().rev() {
-                            let at = r.get("at").and_then(|x| x.as_str()).unwrap_or("");
+                            let at = local_hms(r.get("at").and_then(|x| x.as_str()).unwrap_or(""));
                             let ev = r.get("event").and_then(|x| x.as_str()).unwrap_or("");
                             let tool = r.get("tool").and_then(|x| x.as_str()).unwrap_or("");
                             let path = r.get("path").and_then(|x| x.as_str()).unwrap_or("");
@@ -426,4 +607,22 @@ fn url_escape(s: &str) -> String {
         }
     }
     out
+}
+
+/// strip_repo —— 仓内相对路径（仓外路径原样返回，树里不会命中）。
+fn strip_repo(p: &str) -> String {
+    p.strip_prefix("~/00Zerg/")
+        .unwrap_or(p)
+        .to_string()
+}
+
+/// local_hms —— RFC3339（UTC）⇒ 本机钟点 `HH:MM:SS`（✗ 直接打 Z 串：人看不懂「比我们慢 8 小时」）。
+fn local_hms(rfc3339: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(rfc3339) {
+        Ok(d) => d
+            .with_timezone(&chrono::Local)
+            .format("%H:%M:%S")
+            .to_string(),
+        Err(_) => rfc3339.to_string(),
+    }
 }
