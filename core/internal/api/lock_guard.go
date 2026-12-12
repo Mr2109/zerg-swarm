@@ -49,3 +49,23 @@ func machinesForModel(cfg *config.FleetConfig, model string) []string {
 	}
 	return out
 }
+
+// modelsOnHost —— 某台机器上名册里登记过的模型（调用方排序 · 可解释偏好面）。
+//
+// 用途：**按设备派发**（2026-12-12 Mr2109 定）—— 先挑空闲设备，再用它驻留的模型；
+// 老路径是「先定模型再找机器」⇒ 模型只在一台时，另一台被派到就 503、设备空转。
+func modelsOnHost(cfg *config.FleetConfig, host string) []string {
+	if cfg == nil || strings.TrimSpace(host) == "" {
+		return nil
+	}
+	var out []string
+	for model, entries := range cfg.Models {
+		for _, c := range entries {
+			if strings.TrimSpace(c.Host) == host {
+				out = append(out, model)
+				break
+			}
+		}
+	}
+	return out
+}

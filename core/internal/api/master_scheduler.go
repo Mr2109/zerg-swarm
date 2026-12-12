@@ -4118,6 +4118,112 @@ func (s *MasterScheduler) machineWarm(machine, model string) bool {
 	return strings.EqualFold(strings.TrimSpace(snap.Model), strings.TrimSpace(model))
 }
 
+// deviceDefaultModel —— 每台设备的默认模型（`<状态目录>/device-default-model.json`）。
+//
+// 2026-12-12（Mr2109 定：「每台设备可设置默认模型」）：派单先按设备挑，再用这台设备
+// **自己声明的默认模型**；未声明的设备才退到「名册里登记的模型」。
+// 件不存在/坏 ⇒ 返回空串（调用方走原路，✗ 不猜）。
+func deviceDefaultModel(machine string) string {
+	if machine == "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".zerg", "state", "device-default-model.json"))
+	if err != nil {
+		return ""
+	}
+	var m map[string]string
+	if json.Unmarshal(b, &m) != nil {
+		return ""
+	}
+	return strings.TrimSpace(m[machine])
+}
+
+// pickIdleDeviceLocked —— **按设备派发**：先挑一台空闲设备，再用它驻留的模型。
+//
+// 返回值 ok=false ⇒ 调用方回落默认模型（不改既有语义，纯增量）。
+func (s *MasterScheduler) pickIdleDeviceLocked(taskID string) (machine, model string, ok bool) {
+	s.machineMu.Lock()
+	defer s.machineMu.Unlock()
+	if s.fleetCfgSource == nil {
+		return "", "", false
+	}
+	cfg := s.fleetCfgSource()
+	if cfg == nil {
+		return "", "", false
+	}
+	now := time.Now()
+	busy := map[string]int{}
+	for id, rt := range s.running {
+		if id == taskID || rt.Machine == "" {
+			continue
+		}
+		busy[rt.Machine]++
+	}
+	if s.chatTaskMachineOf == nil {
+		s.chatTaskMachineOf = map[string]machineLease{}
+	}
+	// ★ 候选集 = **名册里的全部设备**（不是静态双机表 `chatTaskMachines`）。
+	//   实测（2026-12-12 23:05）：静态表只有 [Mr2109 edge-node] ⇒ pc01/pc02 永远不在「按设备派发」
+	//   的视野里，pc01 空转 40 分钟与此直接相关。名册拿不到才退回静态表。
+	machines := make([]string, 0, len(cfg.Fleet))
+	for h := range cfg.Fleet {
+		machines = append(machines, h)
+	}
+	if len(machines) == 0 {
+		machines = append(machines, chatTaskMachines...)
+	}
+	sort.Strings(machines)
+	for _, m := range machines {
+		if busy[m] > 0 {
+			continue
+		}
+		// ★ 每台设备**可设默认模型**（2026-12-12 Mr2109 定）：设了就用它，
+		//   没设才退到「名册里该机登记的模型」。
+		// ★ 设备设了默认模型 ⇒ **直接按设备派**（2026-12-12 Mr2109 定）。
+		//   不再要求「快照里现载模型 == 该模型」：实测 store 快照的 Model 常为空
+		//   （同一时刻 /api/fleet/status 却有值），拿它当门槛会永远不命中。
+		//   设备默认模型就是「这台机器该服务的模型」，由人指定、写在
+		//   `<状态目录>/device-default-model.json`。
+		if want := deviceDefaultModel(m); want != "" {
+			s.chatTaskMachineOf[taskID] = machineLease{Machine: m, ExpireAt: now.Add(chatMachineLeaseTTL)}
+			log.Printf("🔥 scheduler: task %s 钉 %s（按设备派发：空闲 + 该机默认模型 %s）", taskID, m, want)
+			return m, want, true
+		}
+		models := modelsOnHost(cfg, m)
+		sort.Strings(models)
+		var snapModel string
+		if snap := s.store.MachineSnapshot(m); snap != nil {
+			if !snap.Healthy {
+				continue
+			}
+			snapModel = strings.TrimSpace(snap.Model)
+		}
+		// 嵌入模型机不接任务（实测 mini-node-1 现载 qwen3-embedding-4b）
+		if snapModel == "" || strings.Contains(strings.ToLower(snapModel), "embedding") {
+			continue
+		}
+		hit := false
+		for _, mdl := range models {
+			if !s.machineWarm(m, mdl) {
+				continue
+			}
+			s.chatTaskMachineOf[taskID] = machineLease{Machine: m, ExpireAt: now.Add(chatMachineLeaseTTL)}
+			log.Printf("🔥 scheduler: task %s 钉 %s（按设备派发：空闲 + 驻留 %s）", taskID, m, mdl)
+			return m, mdl, true
+		}
+		if !hit {
+			log.Printf("🧭 按设备派发：%s 空闲但未命中（现载 %q · 名册 %v）", m, snapModel, models)
+		}
+	}
+	// 兜底也要可解释：哪台空、各自现载什么、名册里登记什么 —— 一行写清，✗ 不静默回落。
+	log.Printf("🧭 按设备派发未命中：候选=%v 占用=%v", machines, busy)
+	return "", "", false
+}
+
 // pickChatMachineForModel —— 带「热机优先」的挑机：① 驻留了该模型且空闲 ② 任意空闲
 // ③ 驻留但忙（仍要派人）④ 最闲。租约未过期则沿用（一次运行不换机）。
 func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
@@ -4772,8 +4878,16 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 	// ★ 2026-11-16：老任务没有 model ⇒ 网关回落配置默认 qwable-v1.q5_k_m（路由表里不存在）
 	// ⇒ 每次 502 秒失败。空 model 一律补默认模型，并在日志点名。
 	if strings.TrimSpace(task.Model) == "" {
-		task.Model = defaultChatTaskModel
-		log.Printf("🔧 scheduler: task %s 空 model ⇒ 用默认 %s", task.ID, defaultChatTaskModel)
+		// ★ 2026-12-12（Mr2109 定：lane 队列**按设备派发**，不按模型派发）——
+		// 老路径「先定模型再找机器」导致：模型只在一台驻留时，派到别的设备就 503、
+		// 那台设备空转（实测 pc01 空转 40 分钟）。改成先挑空闲设备，用它驻留的模型。
+		if m, mdl, ok := s.pickIdleDeviceLocked(task.ID); ok {
+			task.Model = mdl
+			log.Printf("🧭 scheduler: task %s 空 model ⇒ 按设备派发 %s（驻留 %s）", task.ID, m, mdl)
+		} else {
+			task.Model = defaultChatTaskModel
+			log.Printf("🔧 scheduler: task %s 空 model ⇒ 用默认 %s", task.ID, defaultChatTaskModel)
+		}
 	}
 	task.applyStatus(StatusRunning, time.Now())
 	// ★ 复合任务兜底（Mr2109 2026-11-16 定：所有任务一律复合任务体）：

@@ -324,9 +324,12 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	// 为什么不再留空：空 model 到执行侧只能靠猜，而猜错的表现是"任务回答与预期模型不符"，比报错难查。
 	taskModel := strings.TrimSpace(req.Model)
 	if taskModel == "" {
-		m, src := defaultChatModelResolved()
-		taskModel = m
-		slog.Info("任务未指定模型 ⇒ 跟随对话默认", "model", m, "source", src)
+		// ★ 2026-12-12（Mr2109 定：lane 队列**按设备派发**，不按模型派发）——
+		// 这里**不**再塞「对话默认模型」：模型一旦钉死，只有驻留它的机器能接，
+		// 其余设备空转、被派到就是 503（实测 pc01 空转 40 分钟、三路 lane 全军覆没）。
+		// 留空 ⇒ 派发时 `pickIdleDeviceLocked` 先挑空闲设备，用它驻留的模型；
+		// 也不会再「靠猜」——选中哪台、用哪个模型，派发日志逐字写出。
+		slog.Info("任务未指定模型 ⇒ 留空，派发时按设备选（不塞对话默认）")
 	}
 	task := &Task{
 		ID:              id,
