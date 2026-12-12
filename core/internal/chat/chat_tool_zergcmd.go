@@ -872,6 +872,12 @@ func zergCmdStdin(args map[string]any, workDir string) ([]byte, string) {
 func zergCmdCwd(args map[string]any, workDir string) (string, string) {
 	p := strings.TrimSpace(strArg(args, "cwd"))
 	if p == "" {
+		// ★ 2026-12-12（三路实测 · lane A/B/D 全卡在这）：模型不给 cwd 时**默认就用工作区**。
+		//   留空 ⇒ 子进程继承主控的 cwd（`~/00Zerg`）⇒ 立刻被「cwd 路径不在工作区」
+		//   闸拒执：任务树明明建好了（~/zerg-wt/task-…），却一步都跑不动，trace 事件恒 0。
+		if strings.TrimSpace(workDir) != "" {
+			return workDir, ""
+		}
 		return "", ""
 	}
 	full, err := resolvePath(p, workDir)
