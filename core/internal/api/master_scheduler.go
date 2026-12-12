@@ -2581,10 +2581,13 @@ func (s *MasterScheduler) CancelTask(taskID, reason, note string) (outcome strin
 		if t.ID != taskID {
 			continue
 		}
-		if t.Status != StatusQueued && t.Status != StatusPaused {
+		// ★ 2026-12-12（GAP-20261212-04）：`retry`（失败待续）与 `waiting_retry`（等环境）是**两个**
+		//   不同状态；原先只放 waiting_retry ⇒ 落 retry 的件既不能 cancel 也不能 pause（两个 400）。
+		//   retry 同样是「停着等重派」，撤销它=退场，与 queued/paused 同语义（cancelled ≠ 完成）。
+		if t.Status != StatusQueued && t.Status != StatusPaused && t.Status != StatusRetry {
 			st := t.Status
 			s.mu.Unlock()
-			return "", fmt.Errorf("task %s status %s cannot be cancelled (cancellable statuses: queued, paused, waiting_retry)", taskID, st)
+			return "", fmt.Errorf("task %s status %s cannot be cancelled (cancellable statuses: queued, paused, retry, waiting_retry)", taskID, st)
 		}
 		// ② 改态
 		t.applyStatus(StatusCancelled, time.Now())
@@ -2646,7 +2649,7 @@ func (s *MasterScheduler) CancelTask(taskID, reason, note string) (outcome strin
 		return "", fmt.Errorf("task %s not found", taskID)
 	}
 	switch t.Status {
-	case StatusQueued, StatusPaused, StatusWaitingRetry:
+	case StatusQueued, StatusPaused, StatusWaitingRetry, StatusRetry:
 		// 2026-10-22 GAP-20261022-01/02 —— 「可恢复态却落在 history」的孤儿件。
 		//
 		// 制造者: tasks_persist.go::parkUnrecovered（属可恢复集却落在非对应分区 ⇒ 保守留 history、
@@ -3304,7 +3307,9 @@ func (s *MasterScheduler) PauseTask(taskID string, pause bool) error {
 	defer s.mu.Unlock()
 	for _, t := range s.queue {
 		if t.ID == taskID {
-			if pause && t.Status == "queued" {
+			// ★ 2026-12-12（GAP-20261212-04）：`retry`（失败待续）也可暂停 —— 它与 queued 一样
+			//   停着等重派，原先只认 queued ⇒ 落 retry 的件暂停回「status retry cannot be paused」。
+			if pause && (t.Status == "queued" || t.Status == "retry") {
 				t.Status = "paused"
 				log.Printf("⏸️ scheduler: task %s paused", taskID)
 				return nil
@@ -3318,6 +3323,12 @@ func (s *MasterScheduler) PauseTask(taskID string, pause bool) error {
 			}
 			return fmt.Errorf("task %s status %s cannot be %s", taskID, t.Status, map[bool]string{true: "paused", false: "resumed"}[pause])
 		}
+	}
+	// ★ 2026-12-12（GAP-20261212-04 附带）：件不在队列时给能指路的拒词 ——
+	//   history 里的 retry/waiting_retry 孤儿件「暂停」没有意义（它本来就不排队），
+	//   用户真正想要的是「撤掉它」，而那条正门是 cancel（现支持 retry）。
+	if t, ok := s.history[taskID]; ok {
+		return fmt.Errorf("task %s 不在队列（history · status=%s）⇒ 暂停/恢复无对象；要退场请用 `zerg task cancel %s --reason obsolete --confirm=%s --yes`", taskID, t.Status, taskID, taskID)
 	}
 	return fmt.Errorf("task %s is not in the queue", taskID)
 }

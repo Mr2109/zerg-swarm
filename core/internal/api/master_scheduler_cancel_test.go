@@ -212,6 +212,58 @@ func TestTaskExitCancelRunningRejected(t *testing.T) {
 	}
 }
 
+// TestTaskExitCancelRetry — GAP-20261212-04 契约（2026-12-12）:
+// `retry`（失败待续）与 `waiting_retry`（等环境）是**两个**状态。原先 cancel 只放 queued/paused、
+// pause 只放 queued ⇒ 落 retry 的件两条命令都回 400（「status retry cannot be cancelled / cannot be paused」），
+// 用户从命令面关不掉它。现口径：retry 与 queued/paused 同语义（停着等重派）⇒ cancel 就地结案、pause 可停。
+func TestTaskExitCancelRetry(t *testing.T) {
+	s := newTaskExitTestScheduler(t, 1)
+	r := &Task{ID: "cancel-retry", Status: StatusRetry, Priority: PriorityExternal}
+	s.mu.Lock()
+	heap.Push(&s.queue, r)
+	s.mu.Unlock()
+
+	outcome, err := s.CancelTask("cancel-retry", "obsolete", "重派前撤掉")
+	if err != nil {
+		t.Fatalf("retry 必须可撤（修前回「task … status retry cannot be cancelled (cancellable statuses: queued, paused, waiting_retry)」）: err=%v", err)
+	}
+	if outcome != CancelOutcomeCancelled {
+		t.Errorf("outcome 应为 %q，实际 %q", CancelOutcomeCancelled, outcome)
+	}
+	s.mu.Lock()
+	_, inQueue := taskExitQueueIndex(s.queue, "cancel-retry")
+	h := s.history["cancel-retry"]
+	s.mu.Unlock()
+	if inQueue {
+		t.Errorf("撤销后必须从 queue 摘出（只改态不摘容器 ⇒ 并发满 ⇒ 队列卡死）")
+	}
+	if h == nil || h.Status != StatusCancelled {
+		t.Errorf("应落 history 且 status=cancelled，实际 %+v", h)
+	}
+}
+
+// TestTaskExitPauseRetry —— 同一缺口的 pause 面：retry 件必须能暂停（修前只认 queued）。
+func TestTaskExitPauseRetry(t *testing.T) {
+	s := newTaskExitTestScheduler(t, 1)
+	r := &Task{ID: "pause-retry", Status: StatusRetry, Priority: PriorityExternal}
+	s.mu.Lock()
+	heap.Push(&s.queue, r)
+	s.mu.Unlock()
+
+	if err := s.PauseTask("pause-retry", true); err != nil {
+		t.Fatalf("retry 必须可暂停（修前回「task pause-retry status retry cannot be paused」）: err=%v", err)
+	}
+	s.mu.Lock()
+	st := r.Status
+	s.mu.Unlock()
+	if st != StatusPaused {
+		t.Errorf("暂停后 status 应为 %q，实际 %q", StatusPaused, st)
+	}
+	if err := s.PauseTask("pause-retry", false); err != nil {
+		t.Fatalf("恢复（paused→queued）必须成功: err=%v", err)
+	}
+}
+
 // TestTaskExitCancelWaitingRetry — GAP-20261022-02 契约（2026-10-22 改口径）:
 // waiting_retry 原先 cancel / terminate **两个门都不收** ⇒ 用户从命令面关不掉它，只能等
 // 30 分钟超时降级 failed 或手改状态文件。新口径: waiting_retry 是停着的（未派发、不占并发槽），
