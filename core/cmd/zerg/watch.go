@@ -162,7 +162,73 @@ func cmdTaskShow(inv *invocation, stdout, stderr io.Writer) int {
 		}
 		return selectJSONRaw(stdout, stderr, inv, inv.path, inv.fields, row, raws)
 	}
-	return listCmd(inv, stdout, stderr, display, []map[string]string{row})
+	rc := listCmd(inv, stdout, stderr, display, []map[string]string{row})
+	// ★ 2026-12-12（P1 · GAP-20261212-06）：人面追加「轨迹」一段 —— 任务跑到哪一步、最后在动
+	//   哪个文件。走 `/api/tasks/{id}/activity`（trace 真源的服务端投影）。
+	//   口径：只补充、✗ 改退码；无轨迹 ⇒ 明写「无轨迹记录」，✗ 编。
+	if rc == exitOK && !inv.jsonGiven {
+		printTaskTraceTail(inv, c, match, stdout)
+	}
+	return rc
+}
+
+// printTaskTraceTail —— `task show` 的人面尾段（只读 · 永不改退码）。
+func printTaskTraceTail(inv *invocation, c *client, taskID string, stdout io.Writer) {
+	var act jsonObj
+	if rc := fetchInv(inv, c, "/api/tasks/"+taskID+"/activity", &act, io.Discard); rc != exitOK {
+		return
+	}
+	item := asObj(act["item"])
+	if item == nil {
+		return
+	}
+	n := 0
+	if v, ok := item["trace_events"].(float64); ok {
+		n = int(v)
+	}
+	if n == 0 {
+		if msg := cell(item["trace_error"]); msg != "" {
+			fmt.Fprintf(stdout, "轨迹      : 读不了（%s）\n", msg)
+			return
+		}
+		fmt.Fprintf(stdout, "轨迹      : 无轨迹记录（本任务没跑过工具，或早于 trace 落地）\n")
+		return
+	}
+	last := asObj(item["last"])
+	if last != nil {
+		fmt.Fprintf(stdout, "轨迹      : 最后 %s · %s%s（%s）\n",
+			cell(last["at"]), cell(last["tool"]), tracePathSuffix(cell(last["path"])), traceOKText(last))
+	}
+	if st, ok := item["stale_s"].(float64); ok && st >= 0 {
+		fmt.Fprintf(stdout, "轨迹静默  : %d 秒（无新事件）\n", int(st))
+	}
+	recent := asList(item["recent"])
+	for _, r := range recent {
+		o := asObj(r)
+		if o == nil {
+			continue
+		}
+		fmt.Fprintf(stdout, "  %s  %-10s %s%s\n", cell(o["at"]), cell(o["event"]), cell(o["tool"]), tracePathSuffix(cell(o["path"])))
+	}
+}
+
+// tracePathSuffix —— 有 path 才拼，✗ 打一个空括号。
+func tracePathSuffix(p string) string {
+	if p == "" {
+		return ""
+	}
+	return "  " + p
+}
+
+// traceOKText —— rc 取得到才写判别，取不到写「（无回执）」。
+func traceOKText(o jsonObj) string {
+	if v, ok := o["rc"].(float64); ok {
+		if v == 0 {
+			return " rc=0"
+		}
+		return fmt.Sprintf(" rc=%d", int(v))
+	}
+	return "（未执行完）"
 }
 
 // rawJSONCells —— 把账上若干格的原生形态（数组/对象/数字/布尔）编成 JSON 片段，供 `--json` 直出。
