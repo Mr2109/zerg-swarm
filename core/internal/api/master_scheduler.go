@@ -5205,6 +5205,14 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			delivered = true
 			log.Printf("📄 scheduler: task %s 系统渲染报告 %s（%d 字节 · 锚点由账产出）", task.ID, chatTaskReportName, len(body))
 		}
+		// ★ 2026-12-13（实测：交付了还在队列里转圈）：步全过 + 期望件齐 + 自然收尾 ⇒ 就是交付了。
+		//   锚点<3 只影响**报告上的标注**，不该把状态拉回 waiting_retry —— 那会把已完成的活重新派出去，
+		//   实测三条真交付（handoff-gen/selftest/gap-pc02）就这样被反复重派，队列永远清不空。
+		if !delivered && noEv && kind == "natural" && stepsAllPassed(task) && len(missingDeliverables(task)) == 0 {
+			delivered = true
+			task.Notes = append(task.Notes, "报告锚点<3（仅在报告上标注），但步全过且期望件齐 ⇒ 按交付结账")
+			log.Printf("✅ scheduler: task %s 步全过 + 期望件齐 ⇒ 按交付结账（锚点<3 仅标注，不重派）", task.ID)
+		}
 		st, merr := chatExitToTaskStatus(kind, delivered, false)
 		if merr != nil {
 			st = "failed"

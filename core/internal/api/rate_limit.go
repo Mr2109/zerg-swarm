@@ -22,7 +22,7 @@ import (
 const (
 	rateSteadyPerHour = 6 // 稳态：每小时
 	rateHardPerHour   = 8 // 上限：每小时（可突破稳态，但不超过它）
-	ratePerHalfHour   = 4 // 任意 30 分钟内最多 4 单
+	ratePerHalfHour   = 8 // 任意 30 分钟内最多 8 单（2026-12-13：4 太紧，测系统时 6 单连派就自我卡死）
 )
 
 var (

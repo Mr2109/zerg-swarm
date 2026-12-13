@@ -88,6 +88,13 @@ func repoDirtySet(root string) (map[string]string, error) {
 // stepIsDocStep 文档步：交付物是 md/报告，不是代码改动。
 func stepIsDocStep(do string) bool {
 	d := strings.ToLower(do)
+	// ★ 2026-12-13：**只读步**不该被要求有仓库改动（实测 H1-2 第 1 步「读 stepPrompt 现状」
+	//   被判改码步 ⇒ 无改动 ⇒ 无产物 ⇒ 整单废掉）。以「读/查看/取证/检查/现状」开头的步按文档步。
+	for _, pfx := range []string{"读", "查看", "取证", "检查", "核对", "调研"} {
+		if strings.HasPrefix(strings.TrimSpace(d), pfx) {
+			return true
+		}
+	}
 	for _, k := range []string{"报告", "文档", "调研", "说明", "readme", ".md", "核对", "验收", "审查"} {
 		if strings.Contains(d, k) {
 			return true
@@ -210,6 +217,19 @@ func grepQWithoutFile(c string) bool {
 		return true
 	}
 	return false
+}
+
+// stepsAllPassed —— 所有步都结账且无失败（降级步不算过）。收尾交付判据用。
+func stepsAllPassed(task *Task) bool {
+	if task == nil || len(task.Steps) == 0 {
+		return false
+	}
+	for _, st := range task.Steps {
+		if !st.Done || st.Degraded || strings.TrimSpace(st.FailKind) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // missingDeliverables —— 期望交付件里**缺失或没有任何提交**的（空壳判定）。

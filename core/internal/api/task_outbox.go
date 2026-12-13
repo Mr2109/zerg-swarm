@@ -116,6 +116,14 @@ func writeOutboxEntry(task *Task, finalState string, delivered, noEvidence bool,
 	if task == nil || strings.TrimSpace(task.ID) == "" || strings.TrimSpace(finalState) == "" {
 		return
 	}
+	// ★ 2026-12-13（实测：一条任务发 3 条消息）：只有**真终态**才写收口回执。
+	//   waiting_retry / stall 是过程态（已有一条"停滞提示"覆盖），发它们等于把"当时还没好"的
+	//   旧结论也推给人 —— 实测 10 条回执里 6 条是过程态。
+	switch strings.ToLower(strings.TrimSpace(finalState)) {
+	case "done", "failed", "cancelled", "terminated", "stall":
+	default:
+		return
+	}
 	dir := outboxDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
