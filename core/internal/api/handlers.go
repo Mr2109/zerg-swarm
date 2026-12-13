@@ -201,6 +201,9 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Kind string `json:"kind"`
 		// GapID —— 缺口 id（P3 治本 · 2026-12-12）：CLI `--gap` 发这个键；收下即落任务账。
 		GapID string `json:"gap_id,omitempty"`
+		// ExpectedFiles —— 期望交付件（2026-12-13）：CLI `--deliver` 发这个键。
+		//   不收就 400（DisallowUnknownFields），实测 CLI 已发、服务端没认 ⇒ 提交被拒。
+		ExpectedFiles []string `json:"expected_files,omitempty"`
 		// InitialStatus —— 建单时的初始状态（可空）。只收 "paused"：用于「判据待补 / 需人先看一眼」
 		// 这类**明知跑不了**的任务——建成就挂着、不排队、不空转（2026-11-21：78 条无判据任务
 		// 被派出去后必然失败再重试，队列空转就是这个来源）。其它值一律拒收，避免绕过队列语义。
@@ -344,6 +347,7 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		Type:            taskType,
 		Status:          startStatus,
 		GapID:           strings.TrimSpace(req.GapID), // P3：缺口 id（空 ⇒ 无关联，界面明写「无关联」）
+		ExpectedFiles:   req.ExpectedFiles,            // ★ 期望交付件（收口核对：缺件 ⇒ 不算交付）
 		Kind:            taskKind,                     // GAP-20261107-02：任务性质（缺省「实现」，老任务才为空）
 		Model:           taskModel,
 		Workdir:         req.Workdir,
