@@ -560,6 +560,8 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	//   后者的指纹每次不同，dup 判据抓不到，实测把取证步拖成无限。口径：
 	//   连续 N 轮零写盘 ⇒ 判"只读不收口"收工（让任务带证据收口，别耗机时）。
 	noWriteRounds := 0
+	softNudged := false
+	firstWriteRound := 0
 	for round := startRound; round <= lastRound; round++ {
 		lastRoundSeen = round
 		// ★ 2026-12-08（Mr2109 拍板 · 优雅停 · 检查点① 轮边界）：
@@ -1394,6 +1396,19 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			noWriteRounds++
 		} else {
 			noWriteRounds = 0
+			// ★ 首写轮次埋点（2026-12-14）：判断「软引导」有没有把"第一次动手"提前。
+			//   判据：中位数从 >20 降到 <8 才算有效（一周数据）。
+			if firstWriteRound == 0 {
+				firstWriteRound = round
+				emit("first_write", mustJSON(map[string]any{"round": round, "calls": toolCallsRun}))
+			}
+		}
+		// ★ 软引导（先逼它出落点再落盘）—— 每任务只注入一次，位置在硬闸之前
+		if writeOK == 0 && noWriteRounds >= 6 && toolCallsRun >= 12 && !softNudged {
+			softNudged = true
+			emit("read_only_nudge", mustJSON(map[string]any{"rounds": noWriteRounds, "calls": toolCallsRun}))
+			msgs = append(msgs, map[string]any{"role": "user", "content": ReadOnlyNudge})
+			log.Printf("💡 loopcore: 只读 %d 轮 / %d 次调用、零写盘 ⇒ 注入落盘引导", noWriteRounds, toolCallsRun)
 		}
 		if noWriteRounds >= 12 && toolCallsRun >= 24 {
 			log.Printf("🛑 loopcore: 只读不收口 —— 连续 %d 轮零写盘（工具调用 %d 次）⇒ 收工", noWriteRounds, toolCallsRun)
