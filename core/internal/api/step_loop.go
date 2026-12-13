@@ -360,6 +360,16 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			log.Printf("⚠️ scheduler: task %s 第 %d 步产物哈希失败：%v", task.ID, st.N, aerr)
 		}
 
+		// ★ 2026-12-13：**末步无判据 ⇒ 继承任务级验收判据**（收口步该干的就是验收）。
+		//   实测真任务 6 第 4 步「跑测试验证 TestProbeTTLFromEnv 通过」判据为空 ⇒
+		//   改码步无仓库改动 ⇒ 判无产物 ⇒ 任务永远卡在这一步（重派 2 次都死在同一处）。
+		if strings.TrimSpace(st.Check) == "" && i == len(task.Steps)-1 {
+			if c := lastAcceptanceCheck(task); c != "" {
+				st.Check = c
+				task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无判据 ⇒ 继承任务验收判据", st.N))
+				log.Printf("🧷 scheduler: task %s 第 %d 步无判据 ⇒ 继承验收判据：%s", task.ID, st.N, truncateRunes(c, 60))
+			}
+		}
 		// ★ 恒真判据（git diff 裸用等）一律当「无判据」——它永远返回 0，测不出没做。
 		if strings.TrimSpace(st.Check) != "" && stepCheckVacuous(st.Check) {
 			task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步判据恒真（列举类无断言）⇒ 按无判据处理")

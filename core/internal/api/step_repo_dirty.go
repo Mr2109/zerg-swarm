@@ -145,6 +145,19 @@ func stepRepoRootForSession(sid string) string {
 	return stepRepoRoot()
 }
 
+// lastAcceptanceCheck —— 任务的验收判据里最后一条非空（末步继承用）。
+func lastAcceptanceCheck(task *Task) string {
+	if task == nil || task.Acceptance == nil {
+		return ""
+	}
+	for i := len(*task.Acceptance) - 1; i >= 0; i-- {
+		if c := strings.TrimSpace((*task.Acceptance)[i]); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
 // repoHead —— 取仓当前 HEAD sha（取不到返回空串，不报错）。
 func repoHead(root string) string {
 	if strings.TrimSpace(root) == "" {
