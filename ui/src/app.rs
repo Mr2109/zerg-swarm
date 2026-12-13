@@ -147,6 +147,8 @@ pub struct ZergApp {
     locale: String,
     // 数据（异步——自己管理）
     tasks: Arc<Mutex<Option<Vec<TaskInfo>>>>,
+    /// 合并三档（与迭代地图同一份数据：/api/tasks/merge-status）
+    merge: Arc<Mutex<Option<serde_json::Value>>>,
     // Q4：调度器状态（按模型排队数 + 最老等待）
     sched: Arc<Mutex<Option<api::SchedState>>>,
     // 任务已加载（区分"拉取中"vs"暂无任务"）
@@ -186,6 +188,7 @@ pub struct ZergApp {
     // 触发计时
     last_ping: f64,
     last_tasks: f64,
+    last_merge: f64,
     last_sched: f64,
     last_git: f64,
     last_logs: f64,
@@ -248,6 +251,7 @@ impl ZergApp {
             hud_hidden: false,
             locale: crate::detect_locale(), // 决策②：prefs → 系统语言 → en
             tasks: Arc::new(Mutex::new(None)),
+            merge: Arc::new(Mutex::new(None)),
             sched: Arc::new(Mutex::new(None)),
             tasks_loaded: false,
             online_result: Arc::new(Mutex::new(None)),
@@ -275,6 +279,7 @@ impl ZergApp {
             split_model: load_layout_ratio("split_model", 0.32), // v2.5.6 布局持久化（Mr2109——拖动后下次默认）
             last_ping: 0.0,
             last_tasks: 0.0,
+            last_merge: 0.0,
             last_sched: 0.0,
             last_git: 0.0,
             last_logs: 0.0,
@@ -385,6 +390,16 @@ impl ZergApp {
                         *lock_recover(&perr) = None;
                     }
                     Err(e) => *lock_recover(&perr) = Some(t!("task.list_err", err = e).to_string()),
+                }
+            });
+        }
+        // 合并三档（30s）：任务页「完成」行按档上色，与迭代地图共用一份只读面
+        if self.online && now - self.last_merge > 30.0 {
+            self.last_merge = now;
+            let store = self.merge.clone();
+            api::runtime().spawn(async move {
+                if let Ok(v) = api::sync_get_public("/api/tasks/merge-status").await {
+                    *lock_recover(&store) = Some(v);
                 }
             });
         }
@@ -916,6 +931,28 @@ impl ZergApp {
         let id = t.id.as_deref().unwrap_or("?");
         let desc = t.description.as_deref().unwrap_or("?");
         let status = t.status.as_deref().unwrap_or("?");
+        // 合并三档（只对「完成」且非人工撤单的件）：与迭代地图同一口径、同一数据源
+        let mut tier: Option<(String, egui::Color32)> = None;
+        if status == "done" && !t.terminated.unwrap_or(false) {
+            let g = lock_recover(&self.merge);
+            if let Some((st, fl)) = merge_state_of(&g, id) {
+                let (txt, col) = match st.as_str() {
+                    "merged" => ("已合并", egui::Color32::from_rgb(80, 200, 120)),
+                    "pending" => ("待合并", egui::Color32::from_rgb(230, 180, 80)),
+                    "not_required" => ("不需合并", egui::Color32::from_rgb(140, 160, 190)),
+                    _ => ("", egui::Color32::GRAY),
+                };
+                if !txt.is_empty() {
+                    let mut s = format!("·{txt}");
+                    match fl.as_str() {
+                        "conflict" => s.push_str("·冲突"),
+                        "superseded" => s.push_str("·作废"),
+                        _ => {}
+                    }
+                    tier = Some((s, col));
+                }
+            }
+        }
         // 状态 → 图标+颜色（单一真源 task_status_visual；✗ 别再各处各写一份 match）
         // ★ 2026-12-14（Mr2109）：人工撤单 ≠ 跑失败 —— 后端已发 `terminated`，
         //   这里必须吃它，否则 21 条撤单件在任务页仍显示「失败」（用户已误判一次）。
@@ -958,13 +995,16 @@ impl ZergApp {
             }
         };
         // 失败行红色显示（Mr2109——失败醒目）
-        let final_color = if terminated {
+        let mut final_color = if terminated {
             color
         } else if status == "failed" {
             egui::Color32::from_rgb(255, 80, 80) // 亮红——失败醒目
         } else {
             color
         };
+        if let Some((_, c)) = &tier {
+            final_color = *c;
+        }
         // ★ 2026-11-23（Mr2109）：正在跑的任务，**最先**要看到「推理在这台机器上」，所以贴在行首。
         let machine_tag = if status == "running" {
             t.machine
@@ -976,8 +1016,14 @@ impl ZergApp {
             String::new()
         };
         let text = format!(
-            "{} {}{} | {} | {} | {}",
-            status_icon, machine_tag, sid_display, desc_short, dur, ok
+            "{} {}{} | {} | {} | {}{}",
+            status_icon,
+            machine_tag,
+            sid_display,
+            desc_short,
+            dur,
+            ok,
+            tier.as_ref().map(|(s, _)| s.as_str()).unwrap_or_default()
         );
         let selected = self
             .selected_task
@@ -3480,6 +3526,39 @@ fn task_status_visual(status: &str) -> (&'static str, egui::Color32) {
         "cancelled" => ("🚫", egui::Color32::from_rgb(140, 140, 140)),
         _ => ("•", egui::Color32::GRAY),
     }
+}
+
+/// 合并三档查询（与迭代地图同一份只读面）：任务 id 末 6 位匹配。
+/// 返回 (state, flag)：merged / pending / not_required；flag: conflict / superseded / none。
+fn merge_state_of(v: &Option<serde_json::Value>, id: &str) -> Option<(String, String)> {
+    let v = v.as_ref()?;
+    if !v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let tail: String = id
+        .chars()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    for it in v.get("items")?.as_array()? {
+        let tid = it.get("task").and_then(|x| x.as_str()).unwrap_or("");
+        if tid.ends_with(&tail) {
+            return Some((
+                it.get("state")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                it.get("flag")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("none")
+                    .to_string(),
+            ));
+        }
+    }
+    None
 }
 
 fn short_id(id: &str) -> &str {
