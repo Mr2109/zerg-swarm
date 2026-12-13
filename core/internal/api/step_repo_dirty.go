@@ -194,6 +194,11 @@ func grepQWithoutFile(c string) bool {
 		if f != "grep" && !strings.HasSuffix(f, "/grep") {
 			continue
 		}
+		// ★ 2026-12-13：管道喂入（`git diff x | grep -q '^+'`）有确定输入源，能真判，
+		//   不算"无文件参数"。原实现把这类也判恒真，实测把一条真断言误杀（单测抓到）。
+		if i > 0 && fields[i-1] == "|" {
+			continue
+		}
 		j := i + 1
 		hasQ := false
 		for j < len(fields) && strings.HasPrefix(fields[j], "-") {

@@ -411,7 +411,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 				task.WorktreePath = wt
 			}
 		}
-		if sha == "" && strings.TrimSpace(st.Check) != "" && codeOK {
+		// ★ 2026-12-13（实测：三条取证任务第 1/2 步「找配置并取证」被判「改码步无改动 ⇒ 无产物」，
+		//   整单废掉）：**中间步只认判据，产物在收口核对**。理由：取证/调查步本来就不改仓库，
+		//   而"有没有真交付"由收口的 --deliver 核对（件在盘且非空）兜底，不需要每步都产出文件。
+		//   末步仍要求产物，除非任务声明了期望件（由收口统一判）。
+		midStep := st.N < len(task.Steps) || len(task.ExpectedFiles) > 0
+		if sha == "" && strings.TrimSpace(st.Check) != "" && (codeOK || midStep) {
 			rc, out, cerr := runStepCheckIn(task.WorktreePath, st.Check, stepCheckTimeout)
 			if cerr == nil && rc == 0 {
 				st.Done = true
