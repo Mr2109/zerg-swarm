@@ -3643,6 +3643,10 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 		// 实测：两条任务转人工后 `task retry`/`task resume` 全拒（一个只认 failed/retry，
 		// 一个只在 queue 里找）⇒ 任务困在 history，没有口子能救。
 		if t.ID == taskID && (t.Status == "failed" || t.Status == "retry" || t.Status == "paused" || t.Status == "waiting_retry") {
+			// ★ 2026-12-14（实测）：加了「已终止件不许回队」三道闸之后，人工撤单的件
+			//   在 UI 右键"重跑"会**毫无反应**（applyStatus/pushQueueLocked 双闸拦死）。
+			//   显式重跑是用户改主意 ⇒ 在这里清掉终止标记，语义才闭环。
+			t.UserTerminated = false
 			t.applyStatus(StatusQueued, time.Now())
 			t.RetryCount = 0
 			t.FailReason = ""
