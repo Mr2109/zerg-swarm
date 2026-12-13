@@ -1126,6 +1126,15 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 			break
 		}
 		popped++
+		// ★ 2026-12-13（实测：terminate 报成功，任务却仍留在 queued 并被再次派发）：
+		//   派发前的最后一道闸 —— 账上已标 UserTerminated 的件，**无论它怎么回到队列都不再派**，
+		//   直接入 history 留痕。terminate 里的「摘队」是尽力而为，这里是兜底。
+		if task.UserTerminated {
+			s.history[task.ID] = task
+			removed++
+			log.Printf("🧹 scheduler: task %s 已终止（UserTerminated）⇒ 从队列摘除，不再派发", task.ID)
+			continue
+		}
 		if task.Status == StatusCancelled {
 			// ★ 2026-11-16：取消件**必须入账**（history），不许弹出即丢 ——
 			// 原来这里裸 continue，件从队列消失且 history 无记录 = 无痕丢件。
