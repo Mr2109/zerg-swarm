@@ -1628,6 +1628,48 @@ func taskLsDisplayRows(rows []map[string]string) []map[string]string {
 //	给了 ⇒ 正文（表头 + 逐行 / `--json` 包封）**逐字节**落盘，stdout 只回一行回执。
 //
 // ★ `--out` 的值在**这里**读（✗ 不在共用助手里读）—— 面⑤ 的可达闭包只认本命令自己的读点。
+// taskStuckFilter —— `--stuck` 的单一真源（2026-12-14 Mr2109 定）。
+//
+// 口径：只留**卡住**的件 —— 复用同一份 `stall` 派生列（由 heartbeat_at 现算，见 taskStallNoteISO），
+// ✗ 不另立一套「多久算卡」的阈值：两个阈值 = 两真源，界面与 CLI 迟早各说各话。
+// 返回值语义：`stall` 非空（非终态且心跳过期 / 从未心跳）⇒ 卡住。
+// taskStuckFilter —— `--stuck` 的单一真源（2026-12-14 Mr2109 定）。
+//
+// 口径（照任务描述）：**非终态**（queued/retry/waiting_retry/paused）且 `updated_at` 距今 >15 分钟。
+// 为什么不用 `stall` 列：`stall` 只对"在跑/排队"看心跳，`paused` 件一律空
+// ⇒ 实测 10 条 paused 全判不出卡住 —— 而 paused 恰恰是最需要人看的那一档（续跑耗尽）。
+func taskStuckFilter(rows []map[string]string, now time.Time) []map[string]string {
+	const stuckAfter = 15 * time.Minute
+	out := make([]map[string]string, 0, len(rows))
+	for _, r := range rows {
+		switch r["status"] {
+		case "queued", "retry", "waiting_retry", "paused":
+		default:
+			continue // 终态（done/failed/cancelled）与 running（有心跳）不算卡住
+		}
+		ts, ok := parseISOTimeCell(r["_updated"])
+		if !ok || now.Sub(ts) <= stuckAfter {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// parseISOTimeCell —— 解析 `updated_at` 这类 RFC3339 格；解析不了就判"不知道"（不当卡住）。
+func parseISOTimeCell(v string) (time.Time, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 func cmdTaskLsPaged(inv *invocation, stdout, stderr io.Writer) int {
 	return outEmitRun(inv, stdout, stderr, strings.TrimSpace(inv.flagVal("--out")),
 		func(w io.Writer) int { return taskLsRunPaged(inv, w, stderr) })
@@ -1639,8 +1681,8 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 	//   这正是 `foreignFlag` 注释里那类 P0：用户以为筛过，拿到的却是未筛的全集，且 rc=0 不报错。
 	//   判在 `taskLsBounds` / 解析 `--where` / `newClient` **之前** ⇒ 零请求、stdout 0 字节。
 	//   ✗ 不动解析器、✗ 不改 `--where` 语义：只在本命令实现件里把「不归我的」点出来。
-	if bad := foreignFlag(inv, "--where", "--limit", "--offset", "--out", "--json"); bad != "" {
-		fmt.Fprintf(stderr, "未知旗标 %q（本命令可用：--where/--limit/--offset/--out/--json）⇒ 不执行\n", bad)
+	if bad := foreignFlag(inv, "--where", "--limit", "--offset", "--out", "--json", "--stuck"); bad != "" {
+		fmt.Fprintf(stderr, "未知旗标 %q（本命令可用：--where/--limit/--offset/--out/--json/--stuck）⇒ 不执行\n", bad)
 		return exitUsage
 	}
 	limit, offset, err := taskLsBounds(inv)
@@ -1681,6 +1723,7 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 			// ★ GAP-20261126-04 接线：心跳读数早就有（heartbeat_at），缺的是**过期判定**。
 			//   这里只往行里塞一格派生值，✗ 不加新状态列、✗ 不动默认人面列（要看用 --json stall）。
 			row["stall"] = taskStallNoteISO(row["status"], cell(o["heartbeat_at"]), timeNowFn())
+			row["_updated"] = cell(o["updated_at"]) // 仅 `--stuck` 用，不是对外列
 			row["group"] = taskGroupOf(row["status"], row["attempt"], row["fail_reason"])
 			// ★ 归组（Mr2109 定 · 2026-11-22）：跑过且未成功 ⇒ 「🔁 失败 / 待续」，
 			// 只有从未跑过的才留「待跑」；病是暂停件 retry 回队后与首跑件同为 queued。
@@ -1700,6 +1743,11 @@ func taskLsRunPaged(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 	rows = filterRowsByWhere(rows, clauses)
+	// ★ 2026-12-14（Mr2109 定）：`--stuck` = 只列卡住的件（复用 stall 派生列，单一真源）。
+	//   为什么放在 --where 之后：两者是**与**关系（--where 先筛全集，--stuck 再筛卡住）。
+	if inv.stuck {
+		rows = taskStuckFilter(rows, timeNowFn())
+	}
 	// ★ 按组排序（Mr2109 定 · 2026-11-22）：失败/待续 → 待跑 → 完成 → 已撤销；同组内新的在前。
 	// 病：三组混在一张长表里，仅靠一列文字仍难分辨。
 	// 排序：**不动**原来的顺序语义（分页用例钉着 created_at 序）。

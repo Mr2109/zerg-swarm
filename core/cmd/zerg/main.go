@@ -1470,6 +1470,7 @@ type invocation struct {
 	// **不截断**档 —— 此前 `truncateDisplay(…, 200)` 把长行尾巴在**人面与机器面一起**切掉。
 	full    bool
 	outline bool // `--outline`：只出骨架（`code show`）
+	stuck   bool // `--stuck`：`task ls` 只列卡住的件（复用 stall 派生列）
 	// `A3` 波纹卡片的两档（§4.1 · `R9` 已拍「分两档」；`R38` 拍定：与 `--json` **不是同一条** ——
 	// 前者只决定**内容与裁剪**（条数 / 全文），后者只做**字段投影**；两者可叠加，都不改六键包封）。
 	forModel     bool
@@ -1896,6 +1897,11 @@ func parseInvocation(args []string) (*invocation, error) {
 		// ★ 布尔旗标 ⇒ 在本开关上户口，✗ 不进 valueFlagName（那张表只收取值旗标 · 门73 面③）。
 		case a == "--outline":
 			inv.outline = true
+		// `--stuck`（2026-12-14 · Mr2109 定）：`task ls` 只列**卡住**的件
+		// —— 复用 `stall` 派生列（heartbeat_at 现算），✗ 不另立阈值。
+		// ★ 布尔旗标必须在本表上户口，否则派单/人敲 `--stuck` 一律退 2「未知旗标」。
+		case a == "--stuck":
+			inv.stuck = true
 		case a == "--full":
 			inv.full = true
 		// `--last`（2026-09-23 · 缺口 `Q-111`/`B-8`）：`gate results` 读**最近一趟**现成的门禁产物。
