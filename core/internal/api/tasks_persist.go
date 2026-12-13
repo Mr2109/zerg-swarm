@@ -217,6 +217,11 @@ func saveTasksLockedAt(path string, queue TaskQueue, running map[string]*Task, h
 	}
 	for _, t := range data.History {
 		normalizeTaskTime(t, now)
+		// ★ 2026-12-13（实测：终止后 settle 把 queued/paused 写回 history ⇒ 列表里"已终止"件永远显示排队/暂停）：
+		//   历史里也只许是 failed —— 与 applyStatus 闸同一口径，落盘时再纠一次。
+		if t.UserTerminated && t.Status != StatusFailed {
+			t.Status = StatusFailed
+		}
 	}
 	buf, err := json.Marshal(data)
 	if err != nil {
