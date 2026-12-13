@@ -1193,8 +1193,52 @@ impl ZergApp {
     fn task_detail(&mut self, ui: &mut egui::Ui) {
         ui.heading(t!("task.detail"));
         ui.add_space(4.0);
-        if let Some(t) = &self.selected_task {
+        // 先克隆选中件：下面要调 `self.task_op`（可变借用），不能同时持 `&self.selected_task`
+        let sel = self.selected_task.clone();
+        if let Some(t) = &sel {
             ui.label(format!("ID: {}", t.id.as_deref().unwrap_or("?")));
+            // ★ 2026-12-14（Mr2109 实测：点开「人工审」的件，详情里看不到要拍什么、也点不动）：
+            //   manual_review 件在详情**顶部**直出「问题正文 + 两个动作」，不让人去猜。
+            if t.status.as_deref() == Some("manual_review") {
+                ui.add_space(4.0);
+                egui::Frame::group(ui.style())
+                    .fill(egui::Color32::from_rgb(44, 38, 30))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("✋ 需要你拍板")
+                                .strong()
+                                .color(egui::Color32::from_rgb(240, 190, 90)),
+                        );
+                        ui.add_space(3.0);
+                        let body = t.description.as_deref().unwrap_or("(无描述)");
+                        ui.add(
+                            egui::Label::new(body)
+                                .wrap_mode(egui::TextWrapMode::Wrap)
+                                .selectable(true),
+                        );
+                        ui.add_space(6.0);
+                        let id_acc = t.id.clone().unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            if ui.button("✅ 接受（→ done）").clicked() {
+                                let id = id_acc.clone();
+                                self.task_op(
+                                    async move { api::task_review_blocking(&id, true, "").await },
+                                    "task review accept",
+                                );
+                            }
+                            if ui.button("🚫 驳回（归档，不做）").clicked() {
+                                let id = id_acc.clone();
+                                self.task_op(
+                                    async move {
+                                        api::task_review_blocking(&id, false, "ui-reject").await
+                                    },
+                                    "task review reject",
+                                );
+                            }
+                        });
+                    });
+                ui.add_space(6.0);
+            }
             // ★ 2026-11-23（Mr2109）：「正在推理的机器」放到**最上面**，一眼可见。
             if let Some(detail) = lock_recover(&self.task_detail).clone() {
                 let live = detail

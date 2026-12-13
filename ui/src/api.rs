@@ -572,7 +572,37 @@ pub async fn task_retry_blocking(id: &str) -> Result<(), String> {
     }
 }
 
-// task_move_blocking 重排任务（右键——top/bottom/up/down）
+fn urlencode_note(s: &str) -> String {
+    urlencode(s)
+}
+
+// task_review_blocking —— 人工裁定（manual_review 的唯一出口）。
+// 为什么要有：`manual_review` 在 UI 上原来是"死状态" —— 详情里只有描述，没有动作按钮，
+// 人看不到要拍什么、也点不动（2026-12-14 Mr2109 实测）。
+pub async fn task_review_blocking(id: &str, accept: bool, note: &str) -> Result<(), String> {
+    let client = http_client_json();
+    let decision = if accept { "accept" } else { "reject" };
+    let url = format!(
+        "{}/api/tasks/{}/review?decision={}&note={}",
+        api_base(),
+        id,
+        decision,
+        urlencode_note(note)
+    );
+    let resp = client
+        .post(&url)
+        .header("X-Auth-Token", api_token())
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", resp.status()))
+    }
+}
+
+// task_move_blocking 重排任务（右键——top/bottom/up/down）// task_move_blocking 重排任务（右键——top/bottom/up/down）
 pub async fn task_move_blocking(id: &str, action: &str) -> Result<(), String> {
     let client = http_client_json();
     let url = format!("{}/api/tasks/{}/move?action={}", api_base(), id, action);
