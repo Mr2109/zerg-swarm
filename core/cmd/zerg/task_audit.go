@@ -242,6 +242,11 @@ func cmdTaskAudit(inv *invocation, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// ── 增量判据：report.md 须含系统渲染标记（32-hex）——缺失或非32-hex ⇒ 待核。
+	if reportText != "" && !reReportMark.MatchString(reportText) {
+		reasons = append(reasons, "待核：报告非系统渲染")
+	}
+
 	verdict := "可接（产物 + 轨迹齐）"
 	if len(reasons) > 0 {
 		verdict = "待核：" + strings.Join(reasons, "；")
@@ -282,6 +287,7 @@ var (
 	reAnchorFileLine = regexp.MustCompile(`[\w./-]+\.(?:go|md|rs|py|sh|json|ya?ml|ts|tsx|sql|txt):\d+`)
 	reAnchorRC       = regexp.MustCompile(`rc=\s*-?\d+`)
 	reAnchorSHA      = regexp.MustCompile(`sha256=[0-9a-fA-F]{8,}`)
+	reReportMark     = regexp.MustCompile(`- 本轮标记：[0-9a-fA-F]{32}`)
 )
 
 // countAnchors —— 数一份正文里有多少可核对锚点（✗ 判语义，只数可复核的形状）。
