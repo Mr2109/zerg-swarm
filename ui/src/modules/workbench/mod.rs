@@ -323,6 +323,7 @@ impl WbState {
         let dim = egui::Color32::from_rgb(150, 150, 150);
         ui.columns(3, |cols| {
             // ① 缺口
+            cols[0].set_max_width(cols[0].available_width());
             cols[0].strong("缺口");
             if let Some(arr) = v.get("gaps").and_then(|x| x.as_array()) {
                 egui::ScrollArea::vertical()
@@ -363,6 +364,7 @@ impl WbState {
                     });
             }
             // ② 任务
+            cols[1].set_max_width(cols[1].available_width());
             cols[1].strong("任务");
             if let Some(arr) = v.get("tasks").and_then(|x| x.as_array()) {
                 egui::ScrollArea::vertical()
@@ -409,6 +411,7 @@ impl WbState {
                     });
             }
             // ③ 提交
+            cols[2].set_max_width(cols[2].available_width());
             cols[2].strong("提交");
             if let Some(arr) = v.get("commits").and_then(|x| x.as_array()) {
                 egui::ScrollArea::vertical()

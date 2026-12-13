@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -112,6 +113,11 @@ func (h *Handlers) WorkbenchMapHandler(w http.ResponseWriter, r *http.Request) {
 	for i := range tasks {
 		t := &tasks[i]
 		t.Commits = byTask[t.ID]
+		// ★ 实测（2026-12-13）：任务在**自己的树**里每步提交，主仓 log 里看不到 ⇒ 一律判「零提交」
+		//   （地图上 52479000/30423000 就是假红）。有结账步却没匹配到提交时，去任务树里查。
+		if len(t.Commits) == 0 && t.Done > 0 {
+			t.Commits = commitsInWorktree(t.ID, 3)
+		}
 		if why := mapTaskStuck(t, now); why != "" {
 			t.Stuck = why
 			out.Stuck = append(out.Stuck, "任务 "+shortID(t.ID)+"："+why)
@@ -315,6 +321,26 @@ func loadMapTasks() []MapTask {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	if len(out) > 60 {
 		out = out[:60]
+	}
+	return out
+}
+
+// commitsInWorktree —— 任务树里最近 n 条提交（任务每步自己提交，主仓 log 看不到）。
+func commitsInWorktree(taskID string, n int) []string {
+	wt := filepath.Join(os.Getenv("HOME"), "zerg-wt", "task-"+taskID)
+	if st, err := os.Stat(wt); err != nil || !st.IsDir() {
+		return nil
+	}
+	cmd := exec.Command("git", "-C", wt, "log", "-n", mapItoa(n), "--pretty=format:%h")
+	outb, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(string(outb)), "\n") {
+		if s := strings.TrimSpace(line); s != "" {
+			out = append(out, s)
+		}
 	}
 	return out
 }
