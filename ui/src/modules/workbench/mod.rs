@@ -26,6 +26,8 @@ const ACT_POLL: Duration = Duration::from_secs(1);
 const TREE_POLL: Duration = Duration::from_secs(60);
 /// 缺口账几乎不变，30s 足够。
 const GAP_POLL: Duration = Duration::from_secs(30);
+/// S4 · 迭代地图轮询（30s ⇒ 10s：地图关心“卡没卡”，10s 够用又不吵）
+const MAP_POLL: Duration = Duration::from_secs(10);
 
 /// 左树一次最多画多少行（3.8k 全画会掉帧；用过滤框缩窄）。
 const TREE_RENDER_CAP: usize = 800;
@@ -81,6 +83,25 @@ struct WbState {
     last_gaps: Option<Instant>,
     /// 目录树缓存：(指纹, 根节点)。指纹 = 条数+首尾路径 ⇒ 列表变了才重建（✗ 每帧重建 3793 条）。
     tree_cache: Option<((usize, String, String), std::sync::Arc<TreeNode>)>,
+
+    /// S4 · 迭代地图：开关 + 数据（缺口 → 任务 → 提交，一眼看哪条线卡住）
+    map_on: bool,
+    map: Arc<Mutex<Option<Value>>>,
+    map_err: Arc<Mutex<Option<String>>>,
+    last_map: Option<Instant>,
+}
+
+/// 按字符截断（✗ 按字节：中文会被切坏）。
+fn trunc(s: &str, n: usize) -> String {
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i >= n {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 static WB: Mutex<Option<WbState>> = Mutex::new(None);
@@ -131,6 +152,27 @@ impl WbState {
                     Err(e) => *lock(&errs) = Some(e),
                 }
             });
+        }
+        // S4 · 迭代地图（只在开着时拉；10s 一次）
+        if self.map_on {
+            let due = self
+                .last_map
+                .map(|t| t.elapsed() >= MAP_POLL)
+                .unwrap_or(true);
+            if due {
+                self.last_map = Some(Instant::now());
+                let slot = self.map.clone();
+                let errs = self.map_err.clone();
+                api::runtime().spawn(async move {
+                    match api::sync_get_public("/api/workbench/map?commits=20").await {
+                        Ok(v) => {
+                            *lock(&errs) = None;
+                            *lock(&slot) = Some(v);
+                        }
+                        Err(e) => *lock(&errs) = Some(e),
+                    }
+                });
+            }
         }
         // 文件树
         let due = self
@@ -209,6 +251,10 @@ impl WbState {
         let acts = self.running_activities();
         self.runbar(ui, &acts);
         ui.separator();
+        if self.map_on {
+            self.map_ui(ui);
+            return;
+        }
 
         // 底栏：缺口（P3）—— 先切底部，否则会被左右栏挤掉
         egui::Panel::bottom("wb_gaps")
@@ -225,6 +271,179 @@ impl WbState {
             .default_size(300.0)
             .show(ui, |ui| self.actions_ui(ui, &acts));
         egui::CentralPanel::default().show(ui, |ui| self.code_ui(ui));
+    }
+
+    /// S4 · 全局迭代地图：缺口 → 任务 → 提交，三列一张图，卡住的标红。
+    fn map_ui(&mut self, ui: &mut egui::Ui) {
+        let err = lock(&self.map_err).clone();
+        let snap = lock(&self.map).clone();
+        if let Some(e) = err {
+            ui.colored_label(
+                egui::Color32::from_rgb(220, 120, 120),
+                format!("地图加载失败：{e}"),
+            );
+        }
+        let Some(v) = snap else {
+            ui.weak("正在读地图…");
+            return;
+        };
+        let counts = v.get("counts");
+        let num = |k: &str| {
+            counts
+                .and_then(|c| c.get(k))
+                .and_then(|x| x.as_i64())
+                .unwrap_or(-1)
+        };
+        ui.horizontal(|ui| {
+            ui.strong(format!(
+                "缺口 {} · 任务 {}（在飞 {}）· 提交 {}",
+                num("gaps_open"),
+                num("tasks_total"),
+                num("tasks_live"),
+                num("commits")
+            ));
+            let stuck = num("stuck");
+            if stuck > 0 {
+                ui.colored_label(
+                    egui::Color32::from_rgb(230, 140, 90),
+                    format!("· 卡住 {stuck} 条"),
+                );
+            } else if stuck == 0 {
+                ui.weak("· 没有卡住的线");
+            }
+        });
+        // 卡住清单（一眼看结论，不必逐列找红字）
+        if let Some(arr) = v.get("stuck").and_then(|x| x.as_array()) {
+            for s in arr.iter().filter_map(|x| x.as_str()).take(6) {
+                ui.colored_label(egui::Color32::from_rgb(230, 140, 90), format!("⚠ {s}"));
+            }
+        }
+        ui.separator();
+        let red = egui::Color32::from_rgb(220, 120, 120);
+        let dim = egui::Color32::from_rgb(150, 150, 150);
+        ui.columns(3, |cols| {
+            // ① 缺口
+            cols[0].strong("缺口");
+            if let Some(arr) = v.get("gaps").and_then(|x| x.as_array()) {
+                egui::ScrollArea::vertical()
+                    .id_salt("map_gaps_scroll")
+                    .show(&mut cols[0], |ui| {
+                        for g in arr {
+                            let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("?");
+                            let state = g.get("state").and_then(|x| x.as_str()).unwrap_or("");
+                            let prio = g.get("prio").and_then(|x| x.as_str()).unwrap_or("");
+                            let ntasks = g
+                                .get("tasks")
+                                .and_then(|x| x.as_array())
+                                .map(|a| a.len())
+                                .unwrap_or(0);
+                            ui.horizontal(|ui| {
+                                if prio.starts_with('P') && prio != "P3" {
+                                    ui.colored_label(red, prio);
+                                } else {
+                                    ui.weak(prio);
+                                }
+                                ui.monospace(id);
+                                ui.weak(format!("→ {ntasks} 任务"));
+                            });
+                            let sym = g.get("symptom").and_then(|x| x.as_str()).unwrap_or("");
+                            if !sym.is_empty() {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(trunc(sym, 40)).color(dim),
+                                    )
+                                    .wrap_mode(egui::TextWrapMode::Extend),
+                                );
+                            }
+                            if let Some(w) = g.get("stuck").and_then(|x| x.as_str()) {
+                                ui.colored_label(red, format!("⚠ {w}"));
+                            }
+                            ui.separator();
+                        }
+                    });
+            }
+            // ② 任务
+            cols[1].strong("任务");
+            if let Some(arr) = v.get("tasks").and_then(|x| x.as_array()) {
+                egui::ScrollArea::vertical()
+                    .id_salt("map_tasks_scroll")
+                    .show(&mut cols[1], |ui| {
+                        for t in arr {
+                            let id = t.get("id").and_then(|x| x.as_str()).unwrap_or("?");
+                            let short = id
+                                .rsplit('-')
+                                .next()
+                                .map(|s| {
+                                    let n = s.chars().count();
+                                    s.chars().skip(n.saturating_sub(6)).collect::<String>()
+                                })
+                                .unwrap_or_default();
+                            let status = t.get("status").and_then(|x| x.as_str()).unwrap_or("");
+                            let done = t.get("done").and_then(|x| x.as_i64()).unwrap_or(0);
+                            let steps = t.get("steps").and_then(|x| x.as_i64()).unwrap_or(0);
+                            let nc = t
+                                .get("commits")
+                                .and_then(|x| x.as_array())
+                                .map(|a| a.len())
+                                .unwrap_or(0);
+                            ui.horizontal(|ui| {
+                                ui.monospace(format!("…{short}"));
+                                let live = !matches!(
+                                    status,
+                                    "done" | "failed" | "cancelled" | "terminated"
+                                );
+                                if live {
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(120, 220, 140),
+                                        status,
+                                    );
+                                } else {
+                                    ui.weak(status);
+                                }
+                                ui.weak(format!("{done}/{steps} 步 · {nc} 提交"));
+                            });
+                            if let Some(w) = t.get("stuck").and_then(|x| x.as_str()) {
+                                ui.colored_label(red, format!("⚠ {w}"));
+                            }
+                        }
+                    });
+            }
+            // ③ 提交
+            cols[2].strong("提交");
+            if let Some(arr) = v.get("commits").and_then(|x| x.as_array()) {
+                egui::ScrollArea::vertical()
+                    .id_salt("map_commits_scroll")
+                    .show(&mut cols[2], |ui| {
+                        for c in arr {
+                            let sha = c.get("sha").and_then(|x| x.as_str()).unwrap_or("?");
+                            let subject = c.get("subject").and_then(|x| x.as_str()).unwrap_or("");
+                            let files = c.get("files").and_then(|x| x.as_i64()).unwrap_or(0);
+                            let ntask = c
+                                .get("tasks")
+                                .and_then(|x| x.as_array())
+                                .map(|a| a.len())
+                                .unwrap_or(0);
+                            ui.horizontal(|ui| {
+                                ui.monospace(&sha[..sha.len().min(7)]);
+                                ui.weak(format!("{files} 件"));
+                                if ntask > 0 {
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(120, 200, 220),
+                                        "↔任务",
+                                    );
+                                }
+                            });
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(trunc(subject, 48)).color(dim),
+                                )
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                            );
+                            ui.separator();
+                        }
+                    });
+            }
+        });
     }
 
     /// 取 activity 里「正在跑」的那几条（`tasks[].status == running`）。
@@ -248,6 +467,18 @@ impl WbState {
         ui.horizontal(|ui| {
             ui.strong("工作台");
             ui.weak("· 只读视图（写操作走 CLI）");
+            // S4：工作台 ⇄ 迭代地图（同一页签内切换，✗ 不新增一级页签）
+            let label = if self.map_on {
+                "← 回工作台"
+            } else {
+                "迭代地图 →"
+            };
+            if ui.button(label).clicked() {
+                self.map_on = !self.map_on;
+                if self.map_on {
+                    self.last_map = None; // 立刻拉一次，别等 10s
+                }
+            }
             if acts.is_empty() {
                 ui.weak("· 当前没有在跑的任务");
             } else {
