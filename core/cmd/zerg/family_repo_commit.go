@@ -279,8 +279,23 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 	}
 
 	// ③′ 公开面页重生（从 .githooks/pre-commit:73-97 搬入 · 门⑦ R2 归零）
-	if rc := regenPublicFacePages(root, stderr); rc != exitOK {
-		return rc
+	// ★ 2026-12-13（治本：实测「重生循环」——门每次重生页并要求 re-add，带上又因清单不一致被拒，
+	//   纯文档提交永久卡死）：重生**自己动过**的页由**本笔一并提交**，不再中止、不再要求用户重来。
+	if regenPages := regenPublicFacePages(root, stderr); len(regenPages) > 0 {
+		for _, p := range regenPages {
+			dup := false
+			for _, f := range files {
+				if f == p {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				files = append(files, p)
+			}
+		}
+		fmt.Fprintf(stderr, "%s: 公开面页已自动重生并**并入本笔提交**：%s（%d 件）\n",
+			progName, strings.Join(regenPages, " · "), len(regenPages))
 	}
 
 	// ④ **逐件暂存 + 复核暂存清单**（缺口 `GAP-20260927-79`：闸取**索引面** ⇒ 物化索引前索引必须
@@ -505,7 +520,7 @@ func cmdRepoCommit(inv *invocation, stdout, stderr io.Writer) int {
 // regenPublicFacePages —— 从 .githooks/pre-commit:73-97 搬入（门⑦ R2 归零）。
 // 五步：① gen-cli-reference --emit ② pending→publish ③ 逐行过滤 ④ check-public-face-commands --refresh ⑤ git diff 判改动。
 // 裸仓守卫：bin/zerg 不存在时整段跳过（与 hook 原来的 if [ -x ... ] 同口径）。
-func regenPublicFacePages(root string, stderr io.Writer) int {
+func regenPublicFacePages(root string, stderr io.Writer) []string {
 	// ★ 判据（GAP-20261211-02 治本）：**比"重生前 vs 重生后"，不比 HEAD**。
 	//   旧实现用 `git diff --quiet` 判「重生有没有改页」—— 但用户本来就可能改了这两页
 	//   （例如本批新增命令的行），差值永不为空 ⇒ 每轮必中止 ⇒ `--file`/`--only`/`git add-A`
@@ -520,11 +535,11 @@ func regenPublicFacePages(root string, stderr io.Writer) int {
 
 	self, err := os.Executable()
 	if err != nil {
-		return exitOK
+		return nil
 	}
 	binZerg := filepath.Join(root, "bin", "zerg")
 	if _, err := os.Stat(binZerg); err != nil {
-		return exitOK
+		return nil
 	}
 
 	// ① 重生 CLI 参考页（脏树只落 dist/pending-docs/）
@@ -561,20 +576,15 @@ func regenPublicFacePages(root string, stderr io.Writer) int {
 	cmd4.Stderr = stderr
 	_ = cmd4.Run()
 
-	// ⑤ 若**本次重生自己**改过页 ⇒ 中止（让调用方先提交页）；与 HEAD 的差不算。
-	changed := false
+	// ⑤ 返回**本次重生自己动过**的页（与 HEAD 的差不算）⇒ 由调用方并入本笔提交。
+	var changed []string
 	for i, p := range pages {
 		now, err := os.ReadFile(filepath.Join(root, p))
 		if err != nil || !bytes.Equal(before[i], now) {
-			changed = true
-			break
+			changed = append(changed, p)
 		}
 	}
-	if changed {
-		fmt.Fprintf(stderr, "repo commit: 公开面页已自动重生（计数/命令表）⇒ 请重新执行 git add + git commit\n")
-		return exitFail
-	}
-	return exitOK
+	return changed
 }
 
 // commitMessageTemplate —— 提交信息的**模板**（机器可回读的固定形态；自由散文不进这个面）。

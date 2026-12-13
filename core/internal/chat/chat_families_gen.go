@@ -5,7 +5,7 @@ package chat
 var zergCmdFamiliesGen = []zergCmdFamily{
 	{"gap", 43},
 	{"chat", 30},
-	{"task", 29},
+	{"task", 30},
 	{"egg", 27},
 	{"gate", 23},
 	{"agent", 22},
