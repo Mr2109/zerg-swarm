@@ -102,6 +102,11 @@ func taskPrefetchUntil(sliceID string, steps []TaskStep, acceptance []string, de
 	var b strings.Builder
 	b.WriteString("\n\n## 相关位置（系统预检索 · 取自任务自带字段）\n")
 	b.WriteString("取片段：`zerg code show <件>:<起>-<止>`　取工作面：`zerg code context --symbol <名>`\n")
+	// ★ 2026-12-14（Mr2109 拍板 · 双保险第一道）：**大文件先看索引**。
+	//   实测三条会话 126 次 code 调用里 `--outline` 0 次 ⇒ 模型不知道有索引面，
+	//   只能一次一个符号地刨（单件被查 12 次、29.7 分钟）。这里把索引写成**纪律条款**，
+	//   与 `code show` 自己的 stderr 提示（第二道）配套：一处教「该用」，一处教「怎么用」。
+	b.WriteString("★ 大文件（>400 行）**先看索引**：`zerg code show <件> --outline`（符号+签名+行号，一行一条），再按行段取；✗ 不要对 >2000 行的件整件读（会被硬顶，只看到前 2000 行）。\n")
 	for _, h := range hits {
 		sym := enclosingSymbol(h.file, h.line)
 		if sym != "" {
