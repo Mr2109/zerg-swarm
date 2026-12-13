@@ -207,6 +207,8 @@ func main() {
 	r.Get("/api/fleet/models", handlers.ModelsHandler)
 	// GET /api/codeopt/status - 代码优化扫描器状态（只读；UI 判「未启用」用）
 	r.Get("/api/codeopt/status", handlers.CodeoptStatusHandler)
+	// 合并三档只读面（2026-12-13）：UI 按档上色用；件不存在 ⇒ enabled=false 仍 200
+	r.Get("/api/tasks/merge-status", handlers.MergeStatusHandler)
 
 	// 代码优化扫描器（设计-内部任务-代码优化 §6.2）：ZERG_CODOPT=1 才启动，缺省关。
 	startCodeoptScanner(chatInfer, cfg.Auth.Token)
