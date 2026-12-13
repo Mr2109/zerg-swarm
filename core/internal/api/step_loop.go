@@ -58,8 +58,17 @@ func stepKeyRoot(taskID string) string {
 // stepPrompt —— 单步回合的提示词（只给锚点：目标 / 判据 / 上一步产物路径 / 教训）。
 func stepPrompt(task *Task, idx int) string {
 	st := task.Steps[idx]
-	last := idx
+	var head strings.Builder
+	// ★ 2026-12-13（H1-2 · Mr2109 拍板的设计稿 §三）：**交接单注入到提示最前**。
+	//   理由：前位最稳（调研 10.2 · 前缀位置实测最准）；本步 do 仍是最后一句。
+	//   三层降级：全量 ≤600 字 / 精简 ≤300 字 / 指针（只给权威件路径+命令，必须命名）。
+	if hb := handoffTextForStep(task, idx); hb != "" {
+		head.WriteString("【交接单 · 上一步交给你的既成事实 —— **以它为准，不许重猜**】\n")
+		head.WriteString(hb)
+		head.WriteString("\n\n")
+	}
 	var prev string
+	last := idx
 	if last > 0 {
 		prev = stepArtifactPath(task.ID, task.Steps[last-1].N)
 	}
@@ -112,7 +121,51 @@ func stepPrompt(task *Task, idx int) string {
 		fmt.Fprintf(&b, "这是任务 %s 的最后一步：另需汇总全部 step-*.md 写成 %s。\n",
 			task.ID, filepath.Join(taskWorkRoot(), task.ID, chatTaskReportName))
 	}
-	return b.String()
+	// ★ 2026-12-13（H1-2）：**本步要做的事放在最后一句** —— 调研（§10.2 第 3 条）实测
+	//   前位放背景、末位放指令最稳；do 被夹在中间时模型容易只回应背景。
+	fmt.Fprintf(&b, "\n现在开始：%s\n", strings.TrimPrefix(st.Label(), "do:"))
+	return head.String() + b.String()
+}
+
+// handoffTextForStep —— 取**上一步**落的交接单（handoff-<i>.md），三层降级后返回给提示用。
+//
+//	全量 ≤600 字；超了就截到 300 字（精简层）并指回权威件；文件不存在 ⇒ 只给指针（权威件路径）。
+func handoffTextForStep(task *Task, idx int) string {
+	if task == nil || idx <= 0 || idx > len(task.Steps) {
+		return ""
+	}
+	dir := filepath.Join(taskWorkRoot(), task.ID)
+	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("handoff-%d.md", idx)))
+	art := stepArtifactPath(task.ID, task.Steps[idx-1].N)
+	if err != nil || strings.TrimSpace(string(b)) == "" {
+		if art == "" {
+			return ""
+		}
+		// 指针层：交接单缺失时至少把权威件点出来（✗ 让模型自己去翻全树）
+		return fmt.Sprintf("（交接单缺失 ⇒ 指针层）上一步权威产物：%s（先读它，再动手）\n", art)
+	}
+	body := strings.TrimSpace(string(b))
+	if r := []rune(body); len(r) > 600 {
+		body = string(r[:300]) + "\n…（精简层：全文见 " + art + "）"
+	}
+	return body
+}
+
+// ensureHandoffForStep —— 幂等落盘：本步（1-based i）开跑前把**上一步**的交接单写出来。
+func ensureHandoffForStep(task *Task, i int) {
+	if task == nil || i <= 1 {
+		return
+	}
+	dir := filepath.Join(taskWorkRoot(), task.ID)
+	if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("handoff-%d.md", i))); err == nil {
+		return // 已存在，不重写（append-only 语义：旧单不改）
+	}
+	p, err := WriteHandoffBrief(task, task.Steps[i-2].N)
+	if err != nil {
+		log.Printf("⚠️ scheduler: task %s 第 %d 步交接单落盘失败：%v", task.ID, i-1, err)
+		return
+	}
+	log.Printf("📮 scheduler: task %s 第 %d 步交接单 → %s", task.ID, i-1, p)
 }
 
 // stepRequireWorktree —— 生产 true：没有任务级工作树就拒跑（GAP-20261209-15）。
@@ -330,6 +383,11 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			headBefore = repoHead(stepRepoRootForSession(sid))
 		}
 		stepStart := time.Now()
+		// ★ 2026-12-13（H1-2）：本步开跑前，确保**上一步**的交接单已落盘（幂等：有就不重写）。
+		//   这样注入端一定拿得到；写失败只记日志，不阻断本步。
+		if i > 0 {
+			ensureHandoffForStep(task, i)
+		}
 		kind, delivered, content, fw, rerr := run(ctx, sid, task.Model, stepPrompt(task, i))
 		close(hbStop)
 		// ★ GAP-20261209-10：步末把树里的改动提交一次 —— 不提交则下一步的「两态快照」看不出前一步的账，
