@@ -145,7 +145,51 @@ func stepRepoRootForSession(sid string) string {
 	return stepRepoRoot()
 }
 
-// stepCodeArtifactOKAt —— 指定仓根的产物判定（`stepCodeArtifactOK` 的内部实现）。
+// repoHead —— 取仓当前 HEAD sha（取不到返回空串，不报错）。
+func repoHead(root string) string {
+	if strings.TrimSpace(root) == "" {
+		return ""
+	}
+	cmd := exec.Command("git", "-C", root, "rev-parse", "HEAD")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// stepCodeArtifactOKHead —— 改码步是否真有产物，**含「已提交」这一态**。
+//
+// ★ 2026-12-13 实测事故（真任务 6/7 双双判「无产物」而工作树里明明有 +22/−1、+10/−4 的提交）：
+//
+//	step_loop 在步末**自己**调 CommitTaskWorktree 提交一次（GAP-20261209-10 那处），
+//	而产物判定用的是「步开始前 vs 步结束后」的**脏文件集**对比 —— 提交完工作树又干净了，
+//	两个快照相同 ⇒ 一律判「仓库无改动 ⇒ 无产物」⇒ 真干过的改码步全部被判死。
+//	治本：把 HEAD 也纳入两态 —— HEAD 变了（有提交）就算产物。
+func stepCodeArtifactOKHead(st TaskStep, before map[string]string, headBefore, root string) (bool, string) {
+	if stepIsDocStepFor(st) {
+		return true, ""
+	}
+	if strings.TrimSpace(headBefore) != "" {
+		if after := repoHead(root); after != "" && after != headBefore {
+			return true, ""
+		}
+	}
+	after, err := repoDirtySet(root)
+	if err != nil {
+		return true, "取不到 git 状态 ⇒ 产物判定降级放行：" + err.Error()
+	}
+	if len(after) == 0 {
+		return false, ""
+	}
+	for p, s := range after {
+		if old, ok := before[p]; !ok || old != s {
+			return true, ""
+		}
+	}
+	return false, ""
+}
+
 func stepCodeArtifactOKAt(st TaskStep, before map[string]string, root string) (bool, string) {
 	if stepIsDocStepFor(st) {
 		return true, ""

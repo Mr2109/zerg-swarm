@@ -297,9 +297,13 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		// ★ G16（2026-11-20 Mr2109 拍板）：改码步的产物 = 仓库里真有改动（两态快照）。
 		// 动手前先记下仓内改动集，动手后再取一次比对 —— 模型写段正文不算交付。
 		var beforeDirty map[string]string
+		var headBefore string
 		// ★ GAP-20261209-06：快照取在**会话工作树**（写盘落点），没有树才回落主仓。
 		if !stepIsDocStepFor(*st) {
 			beforeDirty, _ = repoDirtySet(stepRepoRootForSession(sid))
+			// ★ 2026-12-13：连 HEAD 一起记 —— 步末系统自己会提交一次，脏集又变干净，
+			//   只看脏集必然误判「无产物」（真任务 6/7 就是这么被判死的）。
+			headBefore = repoHead(stepRepoRootForSession(sid))
 		}
 		stepStart := time.Now()
 		kind, delivered, content, fw, rerr := run(ctx, sid, task.Model, stepPrompt(task, i))
@@ -336,7 +340,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		// 于是 10 条任务全部"没产物 ⇒ 停步"，而模型正文其实已经写好了。
 		// 这不是模型不做，是系统没给它一个能落盘的通道 —— 系统代落盘，内容仍归模型。
 		// 改码步是否有真产物（仓库两态对比）；文档步恒真。
-		codeOK, codeWhy := stepCodeArtifactOKAt(*st, beforeDirty, stepRepoRootForSession(sid))
+		codeOK, codeWhy := stepCodeArtifactOKHead(*st, beforeDirty, headBefore, stepRepoRootForSession(sid))
 		if codeWhy != "" {
 			// ★ G17：降级放行必须留痕（否则仓不可读时所有步都"有产物"，谁也查不出）
 			log.Printf("🟡 scheduler: task %s 第 %d 步 %s", task.ID, st.N, codeWhy)
