@@ -42,18 +42,24 @@ func ratePruneLocked(now time.Time) {
 	}
 }
 
-// rateAllow —— 现在能不能再派一单（只判，不记账）。
-func rateAllow(now time.Time) (bool, string) {
+// rateStats —— 当前窗口计数（自持锁；调用方无需持锁）。
+func rateStats(now time.Time) (c1h, c30 int) {
 	rateMu.Lock()
 	defer rateMu.Unlock()
 	ratePruneLocked(now)
-	c1h := len(rateStarts)
-	c30 := 0
+	c1h = len(rateStarts)
+	c30 = 0
 	for _, t := range rateStarts {
 		if now.Sub(t) <= 30*time.Minute {
 			c30++
 		}
 	}
+	return c1h, c30
+}
+
+// rateAllow —— 现在能不能再派一单（只判，不记账）。
+func rateAllow(now time.Time) (bool, string) {
+	c1h, c30 := rateStats(now)
 	switch {
 	case c30 >= ratePerHalfHour:
 		// 30 分钟闸是**硬闸**：与稳态无关（"4/轮×30min" 比 6/h 更紧，先咬它）

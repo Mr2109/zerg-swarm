@@ -14,6 +14,7 @@ package api
 // 「刚崩/在换载」这种分钟级状态，又不会让刚恢复的机器饿太久。
 
 import (
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -58,7 +59,7 @@ func probeStationReady(machine string, host string, port int, wantModel string) 
 	}
 	key := machine + "|" + strings.TrimSpace(host) + "|" + strings.TrimSpace(wantModel)
 	probeMu.Lock()
-	if e, ok := probeCache[key]; ok && time.Since(e.at) < probeTTL {
+	if e, ok := probeCache[key]; ok && time.Since(e.at) < probeTTLFromEnv() {
 		probeMu.Unlock()
 		return e.ok, e.why
 	}
@@ -109,4 +110,24 @@ func derefStr(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+// probeTTLFromEnv —— 从环境变量 ZERG_PROBE_TTL_S 读取探活缓存 TTL（秒），
+// 读不到或非法则回退 15s。
+func probeTTLFromEnv() time.Duration {
+	v := os.Getenv("ZERG_PROBE_TTL_S")
+	if v == "" {
+		return probeTTL
+	}
+	var secs int64
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return probeTTL
+		}
+		secs = secs*10 + int64(c-'0')
+	}
+	if secs <= 0 {
+		return probeTTL
+	}
+	return time.Duration(secs) * time.Second
 }
