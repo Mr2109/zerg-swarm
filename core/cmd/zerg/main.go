@@ -1564,6 +1564,7 @@ type invocation struct {
 	// steps —— 复合任务步清单（`--step` 可重复 · 形如 do:/check:/done: 前缀，语义在命令里判）
 	steps         []string
 	stepsDeclared bool
+	stepChecks    []string // ★ G-B：`--step-check <步号>:<命令>`（可重复）
 	moveTo        string
 	to            string
 	setPairs      []string // `--set k=v`（可重复；`model opts set` 用）
@@ -2444,6 +2445,7 @@ func valueFlagTakesNext(a string) bool {
 func valueFlagName(a string) string {
 	switch a {
 	case "--desc", "--label", "--model", "--priority", "--slice-id", "--session", "--depends-on", "--acceptance", "--gap", "--to", "--set",
+		"--step-check", // ★ G-B（2026-12-13）：`task submit --step-check '<步号>:<命令>'`
 		// 2026-11-21：`work run` 的两枚测速旗标（原来只能手动补：go test 不加 -count 会吃缓存、不加 -timeout 默认 10m 会误杀）
 		// ★ 同日改名：`--count <n>` → `--repeat <n>`（门73 面丙：`code find --count` 是布尔、`work run --count <n>` 取值
 		//   ⇒ 同一旗标两形态冲突；`--count` 让给布尔那枚，取值这枚改名后语义也更准）
@@ -2997,6 +2999,12 @@ func (inv *invocation) setValueFlag(name, val string) {
 			inv.kv = map[string][]string{}
 		}
 		inv.kv["--step"] = append(inv.kv["--step"], val)
+	case "--step-check":
+		// ★ G-B（Mr2109 2026-12-13 拍板）：给某一步挂判据命令，格式 `<步号>:<命令>`（可重复）。
+		//   为什么还要它：行内 `|check=` 能用，但命令里带 `|`（管道）时会被当成后缀切错 ⇒ 需要显式旗标。
+		if val != "" {
+			inv.stepChecks = append(inv.stepChecks, val)
+		}
 	case "--to":
 		inv.to = val
 	case "--set":

@@ -344,6 +344,20 @@ func taskSubmitBody(inv *invocation) (string, error) {
 				steps = append(steps, m)
 			}
 		}
+		// ★ G-B（2026-12-13）：`--step-check <步号>:<命令>` —— 给指定步挂判据。
+		//   步号 1-based，按 `--step` 出现顺序；与行内 `|check=` 等价，但命令里带 `|` 时更安全。
+		for _, sc := range inv.stepChecks {
+			i := strings.Index(sc, ":")
+			if i <= 0 {
+				return "", fmt.Errorf("--step-check 需要 `<步号>:<命令>`（例：--step-check '2:go test ./...'），收到 %q", sc)
+			}
+			n, nerr := strconv.Atoi(strings.TrimSpace(sc[:i]))
+			cmd := strings.TrimSpace(sc[i+1:])
+			if nerr != nil || n < 1 || n > len(steps) || cmd == "" {
+				return "", fmt.Errorf("--step-check 步号越界或命令为空：%q（本任务共 %d 步）", sc, len(steps))
+			}
+			steps[n-1]["check"] = cmd
+		}
 		// ★ 病1 治本（2026-12-13）：**第一条读步**判据里引用的件必须真实存在。
 		//   实测 474000：我在任务描述里把文件写成 core/internal/api/rate_window.go（真实在 gateway/），
 		//   模型照着造出两处实现 ⇒ 结构性坏件。提交面就拦住（退码 2），✗ 派出去再发现。

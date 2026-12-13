@@ -1676,7 +1676,8 @@ var frpFlagField = map[string]string{
 	"--to": "to", "--reset": "reset", "--gate": "stageGate",
 	"--model": "modelWant", "--slice-id": "sliceID", "--depends-on": "dependsOn", "--gap": "gapID",
 	"--acceptance": "acceptanceDeclared", "--desc": "desc", "--priority": "priority",
-	"--accept": "acceptWant", "--node": "nodes", "--context": "contextWant",
+	"--step-check": "stepChecks", // ★ G-B（2026-12-13）
+	"--accept":     "acceptWant", "--node": "nodes", "--context": "contextWant",
 	"--schema": "schemaWant", "--wait": "wait", "--no-wait": "noWait", "--follow": "follow",
 	"--quick": "quick", "--self-test": "selfTest", "--direct": "direct", "--ttl": "ttl",
 	"--reload": "reload", "--force": "force", "--idempotency-key": "idemKey",
