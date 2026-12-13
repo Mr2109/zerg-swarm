@@ -287,6 +287,9 @@ pub struct TaskInfo {
     pub task_type: Option<String>,
     pub priority: Option<i64>,
     pub status: Option<String>,
+    /// 展示派生字段（后端 ListTasks 按 user_terminated 归正）：true ⇒ 人工撤单，不是跑失败
+    #[serde(default)]
+    pub terminated: Option<bool>,
     pub model: Option<String>,
     pub machine: Option<String>,
     #[serde(rename = "ref_task_id")]

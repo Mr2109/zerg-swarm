@@ -917,7 +917,14 @@ impl ZergApp {
         let desc = t.description.as_deref().unwrap_or("?");
         let status = t.status.as_deref().unwrap_or("?");
         // 状态 → 图标+颜色（单一真源 task_status_visual；✗ 别再各处各写一份 match）
-        let (status_icon, color) = task_status_visual(status);
+        // ★ 2026-12-14（Mr2109）：人工撤单 ≠ 跑失败 —— 后端已发 `terminated`，
+        //   这里必须吃它，否则 21 条撤单件在任务页仍显示「失败」（用户已误判一次）。
+        let terminated = t.terminated.unwrap_or(false);
+        let (status_icon, color) = if terminated {
+            ("🚫", egui::Color32::from_rgb(150, 150, 150))
+        } else {
+            task_status_visual(status)
+        };
         // 短 ID（末 6 位）
         let sid = short_id(id);
         // 复查任务标识（ref_task_id 非空 = 复查任务——前缀 🔍）
@@ -940,14 +947,20 @@ impl ZergApp {
         // 总执行时间（created_at → completed_at）
         let dur = task_duration(t.created_at.as_deref(), t.completed_at.as_deref());
         // 是否成功（done=成功 failed=失败 running=… queued=待——用中文——字体兼容）
-        let ok = match status {
-            "done" => t!("task.ok_success").to_string(),
-            "failed" => t!("task.ok_failed").to_string(),
-            "running" => "…".to_string(),
-            _ => t!("task.ok_pending").to_string(),
+        let ok = if terminated {
+            "已终止".to_string()
+        } else {
+            match status {
+                "done" => t!("task.ok_success").to_string(),
+                "failed" => t!("task.ok_failed").to_string(),
+                "running" => "…".to_string(),
+                _ => t!("task.ok_pending").to_string(),
+            }
         };
         // 失败行红色显示（Mr2109——失败醒目）
-        let final_color = if status == "failed" {
+        let final_color = if terminated {
+            color
+        } else if status == "failed" {
             egui::Color32::from_rgb(255, 80, 80) // 亮红——失败醒目
         } else {
             color
