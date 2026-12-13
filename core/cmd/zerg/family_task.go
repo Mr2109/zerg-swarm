@@ -328,13 +328,13 @@ func taskSubmitBody(inv *invocation) (string, error) {
 			}
 			// ★ 2026-11-18：kind=check 的文本落到 check 字段（判据），否则步循环永远「无判据 ⇒ 降级」。
 			if kind == "check" {
-				m := map[string]any{"kind": kind, "text": text, "do": text, "check": text}
+				m := map[string]any{"kind": kind, "text": text, "do": text, "check": text, "explicit": true}
 				if outKind != "" {
 					m["output_kind"] = outKind
 				}
 				steps = append(steps, m)
 			} else {
-				m := map[string]any{"kind": kind, "text": text, "do": text}
+				m := map[string]any{"kind": kind, "text": text, "do": text, "explicit": true}
 				if inlineCheck != "" {
 					m["check"] = inlineCheck // 每步自带判据（do + check 同步落一格）
 				}

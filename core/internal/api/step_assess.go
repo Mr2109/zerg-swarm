@@ -225,6 +225,16 @@ func normalizeStepDo(s string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(s)), "")
 }
 
+// stepsExplicit —— 这批步里有没有人显式写的（`explicit=true`）。
+func stepsExplicit(steps []TaskStep) bool {
+	for _, s := range steps {
+		if s.Explicit {
+			return true
+		}
+	}
+	return false
+}
+
 // applyPlan —— 把评估结果落到任务上（只改结构，不动 done/evidence）。
 //
 // 返回是否走步循环（simple ⇒ false）。
@@ -237,6 +247,15 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 		// 普通任务：清掉兜底步，走单回合
 		task.Steps = nil
 		return false
+	}
+	// ★ 2026-12-13（实测事故）：提交面显式给了步（`explicit=true`，含 `|check=` / `--step-check`）时，
+	//   评估**不许静默改写** —— 真任务 6/7 的判据就是这么丢的（我给的 grep 被换成模型自拟的
+	//   `zerg code find …` + 4 步重规划）。口径：**人给的步优先**，评估只决定 kind。
+	if stepsExplicit(task.Steps) {
+		log.Printf("🔒 scheduler: task %s 保留提交面给的 %d 步（判据不覆盖；评估提了 %d 步：%s）",
+			task.ID, len(task.Steps), len(plan.Steps), truncateRunes(plan.Why, 40))
+		task.Notes = append(task.Notes, fmt.Sprintf("步与判据按提交面保留（评估提了 %d 步，不覆盖）", len(plan.Steps)))
+		return true
 	}
 	if plan.Inherit && len(task.Steps) > 0 && !stepsShellLike(task.Steps) {
 		return true // 沿用现有步

@@ -268,17 +268,20 @@ type TaskStep struct {
 	// 而服务端原先是 kind/text/done —— 两边字段名不同，CLI 写的 n/do/check 在服务端解码时
 	// 被当未知字段丢掉、再编码成空 kind/text，于是 `task steps` 显示三步空壳、`task step done --n 1`
 	// 报「步号 N=1 不存在」。现在服务端认 n/do/check，并保留 kind/text 兼容老件。
-	N           int        `json:"n"`                      // 步号（1 起；老件缺省 0 ⇒ 读入时归一化补号）
-	Kind        string     `json:"kind,omitempty"`         // 步类型前缀（do/check/done）
-	Do          string     `json:"do,omitempty"`           // 这一步做什么
-	Check       string     `json:"check,omitempty"`        // 怎么验（命令原样）
-	Text        string     `json:"text,omitempty"`         // 兼容老件：老 steps 只有 text
-	Done        bool       `json:"done"`                   // 是否已完成
-	Evidence    string     `json:"evidence,omitempty"`     // 结账证据三格
-	Degraded    bool       `json:"degraded,omitempty"`     // 本步是否降级（partial）
-	FailCount   int        `json:"fail_count,omitempty"`   // 累计失败次数（FailKind=exec && !Fatal）
-	FailKind    string     `json:"fail_kind,omitempty"`    // 失败分类（exec/manual_review/schedule）
-	Fatal       bool       `json:"fatal,omitempty"`        // 致命失败 => 直接 manual_review
+	N         int    `json:"n"`                    // 步号（1 起；老件缺省 0 ⇒ 读入时归一化补号）
+	Kind      string `json:"kind,omitempty"`       // 步类型前缀（do/check/done）
+	Do        string `json:"do,omitempty"`         // 这一步做什么
+	Check     string `json:"check,omitempty"`      // 怎么验（命令原样）
+	Text      string `json:"text,omitempty"`       // 兼容老件：老 steps 只有 text
+	Done      bool   `json:"done"`                 // 是否已完成
+	Evidence  string `json:"evidence,omitempty"`   // 结账证据三格
+	Degraded  bool   `json:"degraded,omitempty"`   // 本步是否降级（partial）
+	FailCount int    `json:"fail_count,omitempty"` // 累计失败次数（FailKind=exec && !Fatal）
+	FailKind  string `json:"fail_kind,omitempty"`  // 失败分类（exec/manual_review/schedule）
+	Fatal     bool   `json:"fatal,omitempty"`      // 致命失败 => 直接 manual_review
+	// ★ 2026-12-13：标明「这步是人写的」—— 评估（applyPlan）不许覆盖它。
+	//   默认壳步是系统生成的，仍允许重写；人给的步/判据必须原样保留。
+	Explicit    bool       `json:"explicit,omitempty"`
 	HeartbeatAt *time.Time `json:"heartbeat_at,omitempty"` // 步内心跳（最后成功时刻）
 	SideEffect  bool       `json:"side_effect,omitempty"`  // 副作用步（幂等，不可重跑）
 	// Partial —— 上次撞墙时已产出的正文（★ 2026-11-19 Mr2109 定：接着已完成内容续跑）
