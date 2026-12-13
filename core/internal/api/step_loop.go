@@ -122,6 +122,8 @@ func stepPrompt(task *Task, idx int) string {
 	if sh := sliceHandoffText(task); sh != "" {
 		head.WriteString("【片间交接 · 依赖片已交付的事实 —— **先读它，别重造**】\n")
 		head.WriteString(sh)
+		// 可观测：注入了就留一行账（否则"注入没注入"只能靠模型自述，验不了）。
+		log.Printf("🧩 scheduler: task %s 注入片间交接（%d 字 · 依赖 %v）", task.ID, len([]rune(sh)), task.DependsOn)
 		head.WriteString("\n\n")
 	}
 	if hb := handoffTextForStep(task, idx); hb != "" {
