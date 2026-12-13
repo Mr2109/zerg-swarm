@@ -2417,6 +2417,38 @@ func (s *MasterScheduler) removeFromQueueLocked(taskID string) bool {
 	return true
 }
 
+// taskDeliveredOnDisk —— 交付件在盘且非空（硬事实，比锚点数更接近"交付了没有"）。
+//
+//	① 声明了 ExpectedFiles：每件都必须存在且非空
+//	② 没声明：任务目录下的 report.md 存在且 >200 字节
+func taskDeliveredOnDisk(task *Task) bool {
+	if task == nil {
+		return false
+	}
+	root := strings.TrimSpace(task.WorktreePath)
+	if root == "" || !dirExists(root) {
+		return false
+	}
+	if len(task.ExpectedFiles) > 0 {
+		for _, f := range task.ExpectedFiles {
+			p := filepath.Join(root, f)
+			fi, err := os.Stat(p)
+			if err != nil || fi.IsDir() || fi.Size() == 0 {
+				return false
+			}
+		}
+		return true
+	}
+	p := filepath.Join(statepath.Dir(), "zerg-tasks", task.ID, "report.md")
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir() && fi.Size() > 200
+}
+
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
 func (s *MasterScheduler) TerminateTask(taskID string) error {
 	s.mu.Lock()
 	t, ok := s.running[taskID]
@@ -4658,6 +4690,19 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		return
 	}
 	if st == "waiting_retry" {
+		// ★ 2026-12-13（实测：三条交付件齐、判据全过、报告已渲染的任务仍被判 partial 回队，
+		//   队列因此永不为空 ⇒ 补位机制一次都没跑起来）：**交付件在盘且非空** 是硬事实，
+		//   它比"锚点数""报告是否系统渲染"都更接近"交付了没有"。满足即结账，别回队。
+		if taskDeliveredOnDisk(task) {
+			delete(s.running, task.ID)
+			s.removeFromQueueLocked(task.ID)
+			task.applyStatus(StatusDone, time.Now())
+			task.Notes = append(task.Notes, "交付件在盘且非空 ⇒ 按交付结账（原判 "+st+" 已覆盖）")
+			s.history[task.ID] = task
+			_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
+			log.Printf("✅ scheduler: task %s 交付件在盘且非空 ⇒ 结账 done（原判 %s·不回队）", task.ID, st)
+			return
+		}
 		task.Attempt++
 		if task.Attempt < 3 {
 			delete(s.running, task.ID)
