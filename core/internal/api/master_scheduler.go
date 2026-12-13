@@ -4085,6 +4085,12 @@ func (t *Task) IsTerminal() bool {
 // ★ 病根: runTask / finishTask 原先在「成功/失败分支**之前**」无条件写 CompletedAt ⇒
 // 失败回队（queued）与挂起（waiting_retry）也带着完成时间落盘（存量 87 件 queued 带 completed_at）。
 func (t *Task) applyStatus(status string, now time.Time) {
+	// ★ 2026-12-13（实测：摘队/派发/回队三处都堵了，仍有**第四条路**把状态写回 queued/paused）：
+	//   `applyStatus` 是改态的**唯一出口**，就在这里拦 —— 已终止件只许停在 failed，
+	//   任何其它状态一律忽略（不是报错：调用方可能是正常 settle，不该因此失败）。
+	if t.UserTerminated && status != StatusFailed {
+		return
+	}
 	t.Status = status
 	// GAP-20261201-01：改态唯一入口统一刷新「末次修改时间」镜像 DB SetState（events.go:86 每次改态刷 updated_at）。
 	//   与 CreatedAt/CompletedAt 同模式，且不引入新计数/熔断（原不变式文档已锁死，不踩）。
