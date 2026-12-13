@@ -157,15 +157,27 @@ func ensureHandoffForStep(task *Task, i int) {
 		return
 	}
 	dir := filepath.Join(taskWorkRoot(), task.ID)
-	if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("handoff-%d.md", i))); err == nil {
-		return // 已存在，不重写（append-only 语义：旧单不改）
+	prev := task.Steps[i-2].N
+	// 文件名按**步号**对齐（handoff-<步号>.md）—— 注入端也按步号读，两边必须同一套编号。
+	// （原来走 WriteHandoffBrief 的顺序编号，会和注入端的步号对不上，且重复调用会多写一份。）
+	path := filepath.Join(dir, fmt.Sprintf("handoff-%d.md", prev))
+	if _, err := os.Stat(path); err == nil {
+		return // 已存在 ⇒ 不重写（append-only）
 	}
-	p, err := WriteHandoffBrief(task, task.Steps[i-2].N)
-	if err != nil {
-		log.Printf("⚠️ scheduler: task %s 第 %d 步交接单落盘失败：%v", task.ID, i-1, err)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("⚠️ scheduler: task %s 建任务目录失败：%v", task.ID, err)
 		return
 	}
-	log.Printf("📮 scheduler: task %s 第 %d 步交接单 → %s", task.ID, i-1, p)
+	body, rerr := RenderHandoffBrief(task, prev)
+	if rerr != nil || strings.TrimSpace(body) == "" {
+		log.Printf("⚠️ scheduler: task %s 第 %d 步交接单渲染失败：%v", task.ID, prev, rerr)
+		return
+	}
+	if werr := os.WriteFile(path, []byte(body), 0o644); werr != nil {
+		log.Printf("⚠️ scheduler: task %s 交接单落盘失败：%v", task.ID, werr)
+		return
+	}
+	log.Printf("📮 scheduler: task %s 第 %d 步交接单 → %s", task.ID, prev, path)
 }
 
 // stepRequireWorktree —— 生产 true：没有任务级工作树就拒跑（GAP-20261209-15）。

@@ -63,6 +63,45 @@ func TestStepPromptHandoffFirst(t *testing.T) {
 	}
 }
 
+// 落盘：第 i 步开跑前，必须把第 i-1 步的交接单写出来（幂等，不覆盖已有）。
+func TestEnsureHandoffForStepWrites(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("ZERG_TASK_ROOT", tmp)
+
+	task := &Task{
+		ID: "task-handoff-write",
+		Steps: []TaskStep{
+			{N: 1, Do: "新建 A"},
+			{N: 2, Do: "补用例"},
+		},
+	}
+	dir := filepath.Join(tmp, task.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ensureHandoffForStep(task, 2)
+	if _, err := os.Stat(filepath.Join(dir, "handoff-1.md")); err != nil {
+		t.Fatalf("第 2 步开跑前应落 handoff-1.md：%v", err)
+	}
+
+	// 幂等：再跑一次不能多出 handoff-2.md，也不能改已有内容
+	before, _ := os.ReadFile(filepath.Join(dir, "handoff-1.md"))
+	ensureHandoffForStep(task, 2)
+	after, _ := os.ReadFile(filepath.Join(dir, "handoff-1.md"))
+	if string(before) != string(after) {
+		t.Fatal("已有交接单不应被重写（append-only）")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "handoff-2.md")); err == nil {
+		t.Fatal("不该凭空多出 handoff-2.md")
+	}
+
+	// 注入端能取到
+	if got := handoffTextForStep(task, 1); !strings.Contains(got, "H1") && !strings.Contains(got, "任务") {
+		t.Fatalf("注入端应能取到交接单正文，实得：%q", got)
+	}
+}
+
 // 精简层：交接单超 600 字 ⇒ 截到 300 字并指回权威件（防止一步把上下文吃光）。
 func TestHandoffTextDegrade(t *testing.T) {
 	tmp := t.TempDir()
