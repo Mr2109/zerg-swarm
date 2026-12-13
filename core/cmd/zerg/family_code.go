@@ -1378,8 +1378,11 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, sc codeShowSco
 		//   为什么走 stderr：本仓口径「stdout = 正文，元信息走 stderr」，写进 stdout 会污染管道与 `--json` 面。
 		//   为什么要有它：模型读大件时不会自己想到 `code context`，提示词纪律靠不住 ⇒ 让程序说。
 		if total > codeShowHintLines {
-			fmt.Fprintf(stderr, "%s: 提示：本件 %d 行（> %d）。定位优先用 `%s code context <符号>`（只回相关段），确有需要再整件读。\n",
-				progName, total, codeShowHintLines, progName)
+			// ★ 2026-12-14（Mr2109 点出：大文件该先看索引）：原来只提 `code context`（单符号），
+			//   实测三条会话 126 次 code 调用里 `--outline` **0 次** —— 模型根本不知道有索引面，
+			//   于是靠一次次 `find`/`show --symbol` 小步刨（单件被查 12 次）。索引必须是**第一建议**。
+			fmt.Fprintf(stderr, "%s: 提示：本件 %d 行（> %d）。先看索引：`%s code show <件> --outline`（符号+签名+行号，本件一行一条），再按行段 `%s code show <件>:<起>-<止>` 取；单符号也可 `%s code context <符号>`。\n",
+				progName, total, codeShowHintLines, progName, progName, progName)
 		}
 	} else {
 		fmt.Fprintf(stderr, "%s: %s 第 %d-%d 行（共 %d 行 · 窗口 --offset %d --limit %d）\n",
