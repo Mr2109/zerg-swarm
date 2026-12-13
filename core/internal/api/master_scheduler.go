@@ -4071,9 +4071,19 @@ func (s *MasterScheduler) DeleteTask(taskID string) error {
 	//   按目录把件"收回"，删除等于没删（一次 rm 13 条，重启回来 4 条 running）。
 	//   真删 = 落墓碑 + 删目录；墓碑让对账器**不再收回**（即使目录因权限没删掉）。
 	appendTaskTombstone(taskID)
-	if dir := taskDirForTask(ht); dir != "" {
+	// 目录名以**对账器的口径**为准（`taskWorkRoot()/<id>`）；`taskDirForTask` 会过 sanitizeID，
+	// 实测 `task-…` 被改写后路径不存在 ⇒ RemoveAll 静默成功但目录还在（2026-12-14 二次实测）。
+	for _, dir := range []string{filepath.Join(taskWorkRoot(), taskID), taskDirForTask(ht)} {
+		if dir == "" {
+			continue
+		}
+		if _, err := os.Stat(dir); err != nil {
+			continue
+		}
 		if err := os.RemoveAll(dir); err != nil {
 			log.Printf("⚠️ scheduler: 删除任务目录失败 %s: %v（已落墓碑，不会再被收回）", dir, err)
+		} else {
+			log.Printf("🗑️ scheduler: 已删除任务目录 %s", dir)
 		}
 	}
 	// ★ 2026-12-07（05-05 同类 · 25-06 根因）：这里原用包级 `saveTasksLocked`，
