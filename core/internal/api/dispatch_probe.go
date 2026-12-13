@@ -41,7 +41,10 @@ const (
 // 空串也算通过：老版本子端不报这个字段，不能因为「没这个字段」就把机器全判死。
 func stationServing(state string) bool {
 	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "", "ready", "loaded", "running", "serving":
+	case "", "ready", "loaded", "running", "serving",
+		// ★ 2026-12-13 实测：edge-node/pc02 在"预热待命"时报 `idle_armed` —— 能接活，
+		//   原来不在白名单 ⇒ 好机被误挡（派发日志：`edge-node 跳过 —— backend_state=idle_armed`）。
+		"idle_armed", "idle":
 		return true
 	}
 	return false

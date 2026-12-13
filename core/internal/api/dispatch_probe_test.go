@@ -81,7 +81,7 @@ func TestProbeStationReady(t *testing.T) {
 
 // stationServing 白名单：空串与 ready 类算能服务，其它一律不算。
 func TestStationServing(t *testing.T) {
-	for _, s := range []string{"", "ready", "READY", "loaded", "running", "serving"} {
+	for _, s := range []string{"", "ready", "READY", "loaded", "running", "serving", "idle_armed", "idle"} {
 		if !stationServing(s) {
 			t.Errorf("stationServing(%q) 应为 true", s)
 		}
