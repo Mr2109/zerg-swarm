@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	stallNotifyAfter   = 15 * time.Minute // 非终态停留多久算停滞
-	stallNotifyRetries = 3                // 或：重派次数达到多少
+	stallNotifyAfter       = 15 * time.Minute // 非终态停留多久算停滞
+	stallNotifyRetries     = 3                // 或：重派次数达到多少
+	stallNotifyRecentOnly  = 12 * time.Hour   // 只盯最近 12 小时建的任务（老账不刷屏）
+	stallNotifyMaxPerSweep = 3                // 单次扫描最多发几条（防一次刷屏）
 )
 
 // shouldStallNotify —— 纯判据（单测钉住）：这个任务此刻该不该发停滞提示。
@@ -63,6 +65,11 @@ func (s *MasterScheduler) emitStallNoticesOnce(now time.Time) int {
 		if t == nil || strings.TrimSpace(t.ID) == "" {
 			continue
 		}
+		// ★ 只盯最近建的任务：老账（几天前的 paused/queued）不参与，否则一次扫出几十条刷屏
+		//   （实测 2026-12-13：首次上线时 33 条，全是历史遗留）。
+		if !t.CreatedAt.IsZero() && now.Sub(t.CreatedAt) > stallNotifyRecentOnly {
+			continue
+		}
 		base := t.UpdatedAt
 		if base.IsZero() {
 			base = t.CreatedAt
@@ -82,6 +89,9 @@ func (s *MasterScheduler) emitStallNoticesOnce(now time.Time) int {
 			[]string{fmt.Sprintf("停滞 %s（%s）· 重派 %d 次", age.Round(time.Minute), t.Status, t.RetryCount)},
 			"")
 		sent++
+		if sent >= stallNotifyMaxPerSweep {
+			break // 防一次刷屏：剩下的下一轮再发
+		}
 	}
 	return sent
 }
