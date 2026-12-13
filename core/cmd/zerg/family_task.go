@@ -1474,7 +1474,7 @@ func cmdTaskResetGuarded(inv *invocation, stdout, stderr io.Writer) int {
 // taskLsFields —— `task ls` 的取数投影列（与 `cmdtable_task.go` 的 `fields` 逐字同序）。
 // GAP-20261029-17：末两格 = 提交来源（human/chat/agent/unknown ＋ 会话/代理 id）。
 // 末格 `has_acceptance` = 布尔投影（该任务验收非空）；✗ 不拖 `acceptance` 数组全文 —— 列表面不该长成一页。
-var taskLsFields = []string{"id", "status", "group", "attempt", "fail_reason", "issue_status", "artifact_present", "status_conflict",
+var taskLsFields = []string{"id", "status", "terminated", "group", "attempt", "fail_reason", "issue_status", "artifact_present", "status_conflict",
 	"conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id",
 	"submitter", "submitter_ref", "has_acceptance", "kind",
 	// ★ 2026-11-26（GAP-20261126-04）：派生列 —— 由 heartbeat_at 现算「是否卡死」，

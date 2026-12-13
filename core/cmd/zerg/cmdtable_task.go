@@ -15,7 +15,7 @@ func cmdtable_task() []*command {
 			summary: "列任务队列（来源 /api/tasks）· `--out <件>` 把正文字节落盘（回执 = 路径 + 字节数 + sha256 前 16 · 长清单不受单次回包窗口限制）",
 			usage:   "zerg task ls [--json <字段>] [--where <k=v>]… [--limit N] [--offset N] [--out <件>]",
 			args:    []string{"`--out <件>`：正文（表头 + 逐行 / `--json` 包封）**逐字节**落盘，stdout 只回一行回执 `已写入 <件> · N 字节 · sha256 <前16>`；落点须在允许根内（仓根 / 状态目录 / `ZERG_FS_WRITE_EXTRA_ROOTS`），否则 rc=2 点名；不给 ⇒ 与原来逐字节相同"},
-			fields: []string{"id", "status", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id", "submitter", "submitter_ref", "has_acceptance",
+			fields: []string{"id", "status", "terminated", "issue_status", "artifact_present", "status_conflict", "conflict_reason", "model", "machine", "priority", "created_at", "description", "slice_id", "submitter", "submitter_ref", "has_acceptance",
 				// 2026-11-26（GAP-20261126-04）：派生列 —— 由 heartbeat_at 现算「是否卡死」
 				"stall"},
 			endpoint: "GET /api/tasks",
