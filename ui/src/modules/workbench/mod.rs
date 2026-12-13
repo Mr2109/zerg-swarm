@@ -89,6 +89,10 @@ struct WbState {
     map: Arc<Mutex<Option<Value>>>,
     map_err: Arc<Mutex<Option<String>>>,
     last_map: Option<Instant>,
+
+    /// M-5 · 合并三档（已合并/待合并/不需合并）：UI 按档上色
+    merge: Arc<Mutex<Option<Value>>>,
+    last_merge: Option<Instant>,
 }
 
 /// 按字符截断（✗ 按字节：中文会被切坏）。
@@ -130,6 +134,20 @@ impl WbState {
             let slot = self.activity.clone();
             api::runtime().spawn(async move {
                 if let Ok(v) = api::sync_get_public("/api/tasks?activity=1").await {
+                    *lock(&slot) = Some(v);
+                }
+            });
+        }
+        // 合并三档（M-5 · 30s）：档位只读面，件不存在 ⇒ enabled=false 仍 200
+        let due = self
+            .last_merge
+            .map(|t| t.elapsed() >= Duration::from_secs(30))
+            .unwrap_or(true);
+        if due {
+            self.last_merge = Some(Instant::now());
+            let slot = self.merge.clone();
+            api::runtime().spawn(async move {
+                if let Ok(v) = api::sync_get_public("/api/tasks/merge-status").await {
                     *lock(&slot) = Some(v);
                 }
             });
@@ -363,6 +381,34 @@ impl WbState {
             // ② 任务
             cols[1].set_max_width(cols[1].available_width());
             cols[1].strong("任务");
+            // M-5 · 合并三档：把 merge-status 的 items 按任务短号索引（`…xxxxxx`），用于按档上色
+            let merge_map: std::collections::HashMap<String, (String, String)> = {
+                let g = lock(&self.merge);
+                let mut m = std::collections::HashMap::new();
+                if let Some(mv) = g.as_ref() {
+                    if mv.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false) {
+                        if let Some(items) = mv.get("items").and_then(|x| x.as_array()) {
+                            for it in items {
+                                let tid = it.get("task").and_then(|x| x.as_str()).unwrap_or("");
+                                let st = it.get("state").and_then(|x| x.as_str()).unwrap_or("");
+                                let fl = it.get("flag").and_then(|x| x.as_str()).unwrap_or("none");
+                                if !tid.is_empty() && !st.is_empty() {
+                                    let tail: String = tid
+                                        .chars()
+                                        .rev()
+                                        .take(6)
+                                        .collect::<Vec<_>>()
+                                        .into_iter()
+                                        .rev()
+                                        .collect();
+                                    m.insert(tail, (st.to_string(), fl.to_string()));
+                                }
+                            }
+                        }
+                    }
+                }
+                m
+            };
             if let Some(arr) = v.get("tasks").and_then(|x| x.as_array()) {
                 egui::ScrollArea::vertical()
                     .id_salt("map_tasks_scroll")
@@ -398,6 +444,36 @@ impl WbState {
                                     );
                                 } else {
                                     ui.weak(status);
+                                }
+                                // M-5 三档颜色：已合并=绿 · 待合并=琥珀 · 不需合并=灰蓝；conflict 红、superseded 灰
+                                if let Some((mst, mfl)) = merge_map.get(&short) {
+                                    let (txt, col) = match mst.as_str() {
+                                        "merged" => {
+                                            ("已合并", egui::Color32::from_rgb(80, 200, 120))
+                                        }
+                                        "pending" => {
+                                            ("待合并", egui::Color32::from_rgb(230, 180, 80))
+                                        }
+                                        "not_required" => {
+                                            ("不需合并", egui::Color32::from_rgb(140, 160, 190))
+                                        }
+                                        _ => ("", egui::Color32::GRAY),
+                                    };
+                                    if !txt.is_empty() {
+                                        ui.colored_label(col, txt);
+                                    }
+                                    match mfl.as_str() {
+                                        "conflict" => {
+                                            ui.colored_label(
+                                                egui::Color32::from_rgb(230, 100, 100),
+                                                "冲突",
+                                            );
+                                        }
+                                        "superseded" => {
+                                            ui.weak("已作废");
+                                        }
+                                        _ => {}
+                                    }
                                 }
                                 ui.weak(format!("{done}/{steps} 步 · {nc} 提交"));
                             });
