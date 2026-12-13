@@ -338,7 +338,7 @@ impl WbState {
                                 .and_then(|x| x.as_array())
                                 .map(|a| a.len())
                                 .unwrap_or(0);
-                            ui.horizontal(|ui| {
+                            let row = ui.horizontal(|ui| {
                                 if prio.starts_with('P') && prio != "P3" {
                                     ui.colored_label(red, prio);
                                 } else {
@@ -347,14 +347,11 @@ impl WbState {
                                 ui.monospace(id);
                                 ui.weak(format!("→ {ntasks} 任务"));
                             });
+                            // ★ 症状太容易压到隔壁列（实测两轮都没修干净）⇒ 干脆不进版面，只做悬停提示：
+                            //   这一列的一行必须**定宽可读**：`P1 GAP-xxx → N 任务`。
                             let sym = g.get("symptom").and_then(|x| x.as_str()).unwrap_or("");
                             if !sym.is_empty() {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(trunc(sym, 40)).color(dim),
-                                    )
-                                    .wrap_mode(egui::TextWrapMode::Extend),
-                                );
+                                row.response.on_hover_text(trunc(sym, 140));
                             }
                             if let Some(w) = g.get("stuck").and_then(|x| x.as_str()) {
                                 ui.colored_label(red, format!("⚠ {w}"));
@@ -426,7 +423,7 @@ impl WbState {
                                 .and_then(|x| x.as_array())
                                 .map(|a| a.len())
                                 .unwrap_or(0);
-                            ui.horizontal(|ui| {
+                            let c1 = ui.horizontal(|ui| {
                                 ui.monospace(&sha[..sha.len().min(7)]);
                                 ui.weak(format!("{files} 件"));
                                 if ntask > 0 {
@@ -436,12 +433,10 @@ impl WbState {
                                     );
                                 }
                             });
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(trunc(subject, 48)).color(dim),
-                                )
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                            );
+                            // 标题太长会压列 ⇒ 只做悬停（与缺口列同一条口径）
+                            if !subject.is_empty() {
+                                c1.response.on_hover_text(trunc(subject, 160));
+                            }
                             ui.separator();
                         }
                     });
