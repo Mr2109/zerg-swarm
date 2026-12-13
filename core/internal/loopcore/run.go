@@ -22,6 +22,10 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/toolobs"
 )
 
+// spinDupLimit —— 同一条调用重复到第 N 次即判「空转」收工（2026-12-13 实测：真任务 5/8
+// 各空转 100+ 次工具调用、40 分钟，验收判据其实早已通过）。只掐重复，不砍轮次预算。
+const spinDupLimit = 5
+
 // Run — 运行工具循环（唯一实现——Deps.Infer 内部决定流式与否，内核只透传 delta 回调）
 // appendReasoning — 多轮思考累积（2026-09-10 修复"思考内容不全"）
 // 根因: 每轮 res.Reasoning = result.Reasoning 覆盖 → 多轮工具调用只留最后一轮思考。
@@ -1137,6 +1141,18 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			// 重复调用提示（2026-09-17 实测：模型反复读同一文件/同一段代码 ⇒ 轮数被「找东西」吃光）
 			// 只做提示、不改结果内容；第 2 次起提示，避免噪声。
 			if n := seenCalls[callKey]; n > 1 && execErr == nil {
+				// ★ 2026-12-13（实测空转 · 真任务5/8）：第 5 次同一条调用 ⇒ **判空转收工**。
+				//   实测：outbox-fileline 的验收判据早已通过，模型仍调了 100+ 次 zerg 工具、空转 40 分钟。
+				//   为什么不是砍轮次：Mr2109 定过「任务执行器不限轮」—— 有用功可以长跑；
+				//   但**同一条调用重复 + 零信息增益**不是有用功。只掐这一种，不动长跑能力。
+				if n >= spinDupLimit {
+					log.Printf("🛑 loopcore: 空转判据命中 —— 同一条调用第 %d 次（%s）⇒ 收工", n, tc.Name)
+					emit("spin_stop", mustJSON(map[string]any{"kind": "dup", "n": n, "tool": tc.Name}))
+					obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
+					res.ExitKind = "spin"
+					res.Err = fmt.Sprintf("空转：同一条调用第 %d 次（%s）⇒ 判无进展收工", n, tc.Name)
+					return res
+				}
 				// ★ 2026-11-26（Mr2109 采纳报告建议3 · 降级为不阻断）：旧文案只喊「换一种做法」，
 				//   把一次正当的复现（再跑一遍同一判据确认）也说成错。改为**带上结果指纹**：
 				//   模型可直接采信/直接判定「结果没变」，不必再换路子重跑。

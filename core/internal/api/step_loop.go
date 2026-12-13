@@ -82,6 +82,12 @@ func stepPrompt(task *Task, idx int) string {
 	//   `ProbeStationReady(3 参)` 写 ⇒ 编译失败。"读到了什么"必须随步传递，✗ 让模型重新猜。
 	if last > 0 {
 		if ev := strings.TrimSpace(task.Steps[last-1].Evidence); ev != "" {
+			// ★ 2026-12-13（第三条）：**失败先说话** —— 上一步判据没过时，先把失败首行顶到最前，
+			//   再给真实输出。实测真任务8（report-legend）：go test 的失败原因一直躺在证据里，
+			//   模型没抓到，反复重跑；失败必须先可见。
+			if pf := task.Steps[last-1].FailKind; pf != "" {
+				fmt.Fprintf(&b, "⚠️ **上一步判据未过（%s）** —— 先按下面的真实输出修它，再往下走：\n", pf)
+			}
 			fmt.Fprintf(&b, "上一步判据真实输出（**以它为准：签名/路径/rc 都照抄，不许猜**）：\n%s\n", truncateRunes(ev, 1200))
 		}
 	}
@@ -181,6 +187,24 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 
 	for i := startIdx; i < len(task.Steps); i++ {
 		st := &task.Steps[i]
+		// ★ 2026-12-13（验收早收工）：进下一步之前先跑一次**任务验收判据**。
+		//   实测真任务5：验收判据（TestSummaryListsFileLineAnchors）在步 3 就已通过，
+		//   系统却继续跑步 4/5，空转 100+ 次工具调用 40 分钟。判据过了就是做完了。
+		//   代价：验收一般 1–2 条（test -f / go test -run），秒级；一条任务最多多跑几步的次数。
+		if i > startIdx && acceptanceSatisfied(task) {
+			for j := i; j < len(task.Steps); j++ {
+				s := &task.Steps[j]
+				if s.Done {
+					continue
+				}
+				s.Done = true
+				s.Evidence = "任务验收判据已满足 ⇒ 提前收口（不再空跑后续步）"
+			}
+			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步前验收判据已全过 ⇒ 其余步标结账（早收工）", st.N))
+			log.Printf("🏁 scheduler: task %s 第 %d 步前验收判据已全过 ⇒ 提前收口（剩 %d 步标结账）",
+				task.ID, st.N, len(task.Steps)-i)
+			break
+		}
 		if st.Done && !st.Degraded {
 			continue
 		}

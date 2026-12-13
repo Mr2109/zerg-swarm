@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
@@ -143,6 +144,37 @@ func stepRepoRootForSession(sid string) string {
 		return wt
 	}
 	return stepRepoRoot()
+}
+
+// acceptanceSatisfied —— 任务验收判据是否**全部**已满足（早收工判据）。
+//
+// ★ 2026-12-13 实测（真任务5 outbox-fileline）：验收判据在步 3 就过了，系统仍继续跑步 4/5，
+// 空转 100+ 次工具调用 40 分钟。判据过了就是做完了 —— 末几步该直接结账。
+// 口径：没有验收判据 ⇒ false（不猜）；任一条取不到结果/非 0 ⇒ false（宁可多跑，不放空）。
+func acceptanceSatisfied(task *Task) bool {
+	if task == nil || task.Acceptance == nil {
+		return false
+	}
+	cmds := make([]string, 0, len(*task.Acceptance))
+	for _, c := range *task.Acceptance {
+		if strings.TrimSpace(c) != "" {
+			cmds = append(cmds, c)
+		}
+	}
+	if len(cmds) == 0 {
+		return false
+	}
+	root := task.WorktreePath
+	if strings.TrimSpace(root) == "" {
+		root = stepRepoRoot() // 没有任务树 ⇒ 回落主仓（与产物判定同一口径）
+	}
+	for _, c := range cmds {
+		rc, _, err := runStepCheckIn(root, c, 90*time.Second)
+		if err != nil || rc != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // lastAcceptanceCheck —— 任务的验收判据里最后一条非空（末步继承用）。
