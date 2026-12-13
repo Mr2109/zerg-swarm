@@ -18,6 +18,10 @@ import (
 const rateBucketSec = 10
 const rateBucketCount = 30
 
+// minRateSamples —— 实测速率的最小样本**条数**（GAP-20261212-12）。
+// 为什么是条数不是桶数：桶宽 10s，60s 窗口最多 7 个桶 ⇒ 数桶永远达不到 30，实测速率会彻底不出数。
+const minRateSamples = 30
+
 type rateBucket struct {
 	Start  int64 // 桶起点（Unix 秒，对齐到 10s）
 	Tokens int   // 输出（decode）token
@@ -28,8 +32,9 @@ type rateBucket struct {
 	// ★ 2026-12-08（GAP-20261207-10 · A+C 的 C）：**实测侧**（用引擎报的 *_ms 反推）。
 	// 为什么要它：口径仍是「引擎自报 per_second 优先」（有用例钉住），但引擎自报可能虚高
 	// （strata 实测 1782 tk/s）⇒ 面板必须能同时看到「引擎说的」与「按 ms 算的」，否则无从判断谁在撒谎。
-	MeasTokens int
-	MeasNanos  int64
+	MeasTokens  int
+	MeasNanos   int64
+	MeasSamples int // 实测侧样本**条数**（不是桶数）—— GAP-12 门槛按它判
 }
 
 type hostRate struct {
@@ -229,6 +234,7 @@ func (w *RateWindow) AddMeasuredOut(host string, tokens int, gen time.Duration) 
 	}
 	b.MeasTokens += tokens
 	b.MeasNanos += gen.Nanoseconds()
+	b.MeasSamples++ // ★ GAP-12：按**样本条数**计数（1b 原实现数"桶数"，60s 窗口最多 7 桶 ⇒ 永远达不到 30，实测速率会彻底不出数）
 }
 
 // SampleMeasuredOut —— 实测侧输出速率（近 window），无样本 ⇒ ok=false。
@@ -248,12 +254,20 @@ func (w *RateWindow) SampleMeasuredOut(host string, window time.Duration) (rate 
 	}
 	var tok int
 	var ns int64
+	var samples int
 	for _, b := range h.buckets {
 		if b.Start == 0 || b.Start+rateBucketSec <= cutoff {
 			continue
 		}
 		tok += b.MeasTokens
 		ns += b.MeasNanos
+		samples += b.MeasSamples
+	}
+	// ★ GAP-20261212-12（2026-12-13）：样本数门槛 —— 短生成时 Σtok/Σns 会被一两条样本放大，
+	//   面板上冒出与自报并排的偏高数字（实测 68.3 vs 67.3）。不足 minRateSamples 条 ⇒ 不出数，
+	//   让调用方显示「—」（✗ 用不可靠的比例冒充实测）。
+	if samples < minRateSamples {
+		return 0, false
 	}
 	if tok > 0 && ns > 0 {
 		return float64(tok) / (float64(ns) / 1e9), true

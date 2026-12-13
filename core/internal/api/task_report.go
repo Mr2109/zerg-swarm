@@ -34,6 +34,9 @@ type ReportRow struct {
 	RC       int    // 真退码
 	SHA      string // 产物 sha256（可空）
 	Artifact string // 产物路径（可空）
+	// ★ F-5（2026-12-13）：步声明「不适用」时必须**带原因**（`na:<原因>`），
+	//   渲染成「—（na：原因）」且**不计锚点**。✗ 允许静默空着 —— 空着等于给人猜。
+	NA string
 }
 
 // ReportInput —— 渲染输入。除 Conclusion / NotDone 外，全部由系统填。
@@ -75,6 +78,9 @@ func reportAnchors(in ReportInput) []string {
 	var out []string
 	out = append(out, in.Anchors...)
 	for _, r := range in.Rows {
+		if r.NA != "" {
+			continue // ★ F-5：声明不适用（na）的步不出 rc 锚点（✗ 拿"没跑"冒充"通过"）
+		}
 		if r.Check != "" && r.RC >= 0 {
 			out = append(out, fmt.Sprintf("rc=%d", r.RC))
 		}
@@ -132,6 +138,11 @@ func renderReport(in ReportInput, allowNoEvidence bool) ([]byte, bool, error) {
 
 	rows := make([]ReportRow, 0, len(in.Rows))
 	for _, r := range in.Rows {
+		if r.NA != "" {
+			// ★ F-5：不适用必须**看得见原因**，不许渲染成空判据。
+			r.Check = "na：" + strings.TrimSpace(r.NA)
+			r.RC = -1
+		}
 		if r.Artifact == "" {
 			r.Artifact = "—"
 		}

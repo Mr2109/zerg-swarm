@@ -56,6 +56,15 @@ func buildReportInput(task *Task, modelNote, diffStat string) ReportInput {
 		if !st.Done && rc < 0 {
 			rc = -1 // 没结账就别说 rc；✗ 用 0 冒充成功
 		}
+		// ★ F-5：步声明「不适用」= check 写 `na:<原因>` ⇒ 记 NA，不出 rc 锚点。
+		naReason, check := "", strings.TrimSpace(st.Check)
+		if strings.HasPrefix(strings.ToLower(check), "na:") {
+			naReason = strings.TrimSpace(check[len("na:"):])
+			if naReason == "" {
+				naReason = "未写原因"
+			}
+			check, rc = "", -1
+		}
 		do := st.Label()
 		if strings.TrimSpace(do) == "" {
 			do = "（未写做什么）"
@@ -63,10 +72,11 @@ func buildReportInput(task *Task, modelNote, diffStat string) ReportInput {
 		in.Rows = append(in.Rows, ReportRow{
 			Step:     st.N,
 			Do:       do,
-			Check:    st.Check,
+			Check:    check,
 			RC:       rc,
 			SHA:      st.ArtifactSHA,
 			Artifact: "",
+			NA:       naReason,
 		})
 		if !st.Done {
 			in.NotDone = append(in.NotDone, formatNotDone(st))

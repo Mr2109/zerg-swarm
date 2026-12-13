@@ -112,6 +112,7 @@ func fetchStationStatus(host string, port int, name string) *store.FleetSnapshot
 		Machine:        machine,
 		Models:         p.Models,
 		Healthy:        p.Healthy,
+		BackendState:   p.BackendState, // ★ 2026-12-13（GAP-10）：不搬它 ⇒ 上层只看到 healthy，看不到"在加载/崩了"
 		ActiveRequests: p.ActiveRequests,
 		MemAvailableGb: p.MemAvailableGb,
 	}

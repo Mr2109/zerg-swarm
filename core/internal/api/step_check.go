@@ -108,6 +108,19 @@ func runStepCheck(cmd string, timeout time.Duration) (int, string, error) {
 	return runStepCheckIn("", cmd, timeout)
 }
 
+// noTestsRan —— `go test ... -run <名>` 一个测试都没跑（go 会打 "no tests to run"）⇒ 判据恒真。
+//
+// GAP-20261213-01（2026-12-13 实测）：这种命令 **rc=0**，于是任务一行没改、测试文件根本不存在，
+// 也能"验收通过"（三单全是这样，工作树 0 改动）。判据链在这里堵死：
+// 凡是 go test + -run 却零测试 ⇒ 按**不通过**（rc=1）处理，并把原因写进输出（会进步证据）。
+func noTestsRan(cmd, out string) bool {
+	if !strings.Contains(cmd, "go test") || !strings.Contains(cmd, "-run") {
+		return false
+	}
+	s := strings.ToLower(out)
+	return strings.Contains(s, "no tests to run")
+}
+
 // runStepCheckIn —— 同上，但可指定工作目录（一任务一树时传 task.WorktreePath）。
 // dir 为空 ⇒ 沿用当前进程 cwd（旧行为不变）。
 func runStepCheckIn(dir, cmd string, timeout time.Duration) (int, string, error) {
@@ -142,6 +155,10 @@ func runStepCheckIn(dir, cmd string, timeout time.Duration) (int, string, error)
 			} else {
 				return -1, sb.String(), err
 			}
+		}
+		if noTestsRan(cmd, sb.String()) {
+			return 1, stepCheckClip(sb.String() + "\n⇒ 判据无效：`go test -run` 一个测试都没跑（no tests to run）" +
+				"—— 测试名写错或测试不存在，不算通过（GAP-20261213-01）"), nil
 		}
 		return rc, stepCheckClip(sb.String()), nil
 	case <-time.After(timeout):

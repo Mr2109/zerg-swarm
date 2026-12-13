@@ -226,6 +226,10 @@ func cmdTaskAudit(inv *invocation, stdout, stderr io.Writer) int {
 	if anchors < 3 {
 		reasons = append(reasons, fmt.Sprintf("可核对锚点 %d<3（件:行 / rc= / sha256 数不出来）", anchors))
 	}
+	// ── 增量判据：有锚点但无 件:行 形式 ⇒ 裁决追加「无法按行核对」—— 只报警不阻断。
+	if anchors > 0 && len(reAnchorFileLine.FindAllString(reportText, -1)) == 0 {
+		reasons = append(reasons, "无法按行核对")
+	}
 	if len(stepFiles) > 0 && reportText != "" {
 		rs := lineSet(reportText)
 		for _, sf := range stepFiles {

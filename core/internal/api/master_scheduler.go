@@ -1177,6 +1177,14 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		if task.SessionID != "" {
 			s.chatInflight++
 		}
+		// ★ F-2（2026-12-13）：派发速率闸 —— 6/h 稳态 · 8/h 上限 · 4/30min。
+		//   超了就把件**原样放回队列**（不丢、不改序），本轮不再挑它。
+		if okRate, whyRate := rateAllow(now); !okRate {
+			log.Printf("🚦 scheduler: task %s 本轮不派 —— %s", task.ID, whyRate)
+			deferred = append(deferred, task)
+			pushedBack++
+			continue
+		}
 		task.Status = StatusRunning
 		// R7 GAP-20260929-26 ①: 领取面 —— 派发即盖「谁/何时取走 + 心跳起算」。
 		claimAt := now
@@ -1184,6 +1192,7 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		task.ClaimedBy = "local"
 		task.HeartbeatAt = &claimAt
 		s.running[task.ID] = task
+		rateNote(now) // ★ F-2：记本次派发（速率窗口）
 		log.Printf("🔄 scheduler: dispatching task %s (%s)", task.ID, task.Description)
 		pending = append(pending, task)
 	}
@@ -4181,6 +4190,19 @@ func (s *MasterScheduler) pickIdleDeviceLocked(taskID string) (machine, model st
 		if busy[m] > 0 {
 			continue
 		}
+		// ★ 2026-12-13（GAP-20261212-10）：心跳 healthy ≠ 引擎能接活（实测 B2 派到 pc01 后
+		//   立刻被 503 打掉）。派单前做一次**新鲜**探活（2s 超时 · 15s 缓存）；不通过 ⇒ 跳过并点名。
+		if node, okNode := cfg.Fleet[m]; okNode {
+			if okProbe, why := probeStationReady(m, node.Host, node.Port, deviceDefaultModel(m)); !okProbe {
+				log.Printf("🧭 按设备派发：%s 跳过 —— %s", m, why)
+				continue
+			}
+		}
+		// ★ F-4（2026-12-13）：熔断期内的设备不接新活（探活看不出"一接活就 503"）。
+		if okB, whyB := breakerAllow(m); !okB {
+			log.Printf("🧭 按设备派发：%s 跳过 —— %s", m, whyB)
+			continue
+		}
 		// ★ 每台设备**可设默认模型**（2026-12-12 Mr2109 定）：设了就用它，
 		//   没设才退到「名册里该机登记的模型」。
 		// ★ 设备设了默认模型 ⇒ **直接按设备派**（2026-12-12 Mr2109 定）。
@@ -5060,6 +5082,13 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			if strings.TrimSpace(kind) == "" {
 				kind = "round_timeout"
 			}
+			// ★ F-4（2026-12-13）：设备熔断记账 —— 只有「设备的锅」（5xx/连不上/超时）才计数。
+			if opened, why := breakerFail(task.Machine, rerr.Error()); opened {
+				log.Printf("🔌 scheduler: 设备 %s **熔断**（连续 %d 次设备侧失败 · 最近 %s）⇒ 摘除 %s，期间不再派单",
+					task.Machine, breakerThreshold, why, breakerCooldown)
+			}
+		} else {
+			breakerOK(task.Machine) // 成功一次清零（不惩罚偶发抖动）
 		}
 		// C4a-2：首轮就写盘、且任务没有 steps（等于没先拆解）⇒ 本轮作废，按待续退回队列重派。
 		// 判据只用事实（firstRoundWrote 来自内核第 1 轮写类成功；steps 来自任务件），不猜语气。
@@ -5131,6 +5160,10 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 				}
 			}
 		}
+		// ★ F-19（2026-12-13）：收口即写一条消息件 —— Hermes 侧扫 `outbox/` 投递到虫族微信。
+		//   幂等键 = task_id+终态（F-20 前半）；失败/降级也发（降级报告 delivered=false 会照实标）。
+		writeOutboxEntry(task, st, delivered, noEv, reportAnchors(rin), rin.NotDone,
+			filepath.Join(tdir, chatTaskReportName))
 		s.settleChatStatusLocked(task, st)
 		settled = true
 		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
