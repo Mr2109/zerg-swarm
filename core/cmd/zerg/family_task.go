@@ -344,6 +344,19 @@ func taskSubmitBody(inv *invocation) (string, error) {
 				steps = append(steps, m)
 			}
 		}
+		// ★ 病1 治本（2026-12-13）：**第一条读步**判据里引用的件必须真实存在。
+		//   实测 474000：我在任务描述里把文件写成 core/internal/api/rate_window.go（真实在 gateway/），
+		//   模型照着造出两处实现 ⇒ 结构性坏件。提交面就拦住（退码 2），✗ 派出去再发现。
+		//   只查"第一条读步"：新建的文件本来就不存在，允许写在后续步。
+		if len(steps) > 0 {
+			if c, ok := steps[0]["check"].(string); ok && strings.TrimSpace(c) != "" {
+				for _, p := range repoPathsIn(c) {
+					if _, serr := os.Stat(p); serr != nil {
+						return "", fmt.Errorf("第一条读步的判据引用了**不存在的件** %q —— 先核实真实路径（新建件请写在后续步的判据里）", p)
+					}
+				}
+			}
+		}
 		body["steps"] = steps
 	}
 	// 单卵时限（GAP-20260926-201 全通路）：`--timeout` ⇒ 体字段 `egg_max_s`（**秒**）。

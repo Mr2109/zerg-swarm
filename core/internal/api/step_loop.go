@@ -77,6 +77,14 @@ func stepPrompt(task *Task, idx int) string {
 	if prev != "" {
 		fmt.Fprintf(&b, "上一步产物：%s（要引用就自己读，不要猜）\n", prev)
 	}
+	// ★ 2026-12-13（病3 治本）：把**上一步判据的真实输出**喂进本步。
+	//   实测 572000：第 1 步 grep 到了真签名 `probeStationReady(...)`，下一步仍按猜的
+	//   `ProbeStationReady(3 参)` 写 ⇒ 编译失败。"读到了什么"必须随步传递，✗ 让模型重新猜。
+	if last > 0 {
+		if ev := strings.TrimSpace(task.Steps[last-1].Evidence); ev != "" {
+			fmt.Fprintf(&b, "上一步判据真实输出（**以它为准：签名/路径/rc 都照抄，不许猜**）：\n%s\n", truncateRunes(ev, 1200))
+		}
+	}
 	if strings.TrimSpace(st.Partial) != "" {
 		b.WriteString("\n上次这一步已经做到这里（**接着做，不要重头**）：\n")
 		b.WriteString(truncateRunes(st.Partial, 3000))
@@ -441,10 +449,9 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			st.FailKind = "exec"
 			st.FailCount++
 			stopAt, stopReason = st.N, "判据不可执行："+cerr.Error()
-		case rc == 2 || rc == 8 || rc == 12:
+		case rc == 8 || rc == 12:
 			// ★ 2026-11-19：判据「不可用」不等于「步骤没做」——
-			// rc=2 拒执（正则/管道被工具拦）、rc=8 不给结论（如 task diff 缺 workdir）、
-			// rc=12 打不到主控（重启窗口/鉴权）——三者都是判据侧环境问题。
+			// rc=8 不给结论（如 task diff 缺 workdir）、rc=12 打不到主控（重启窗口/鉴权）——判据侧环境问题。
 			// 这类按 degraded 处理：产物有了就认，但账上标明"判据弱"，不冒充真通过。
 			st.Done = true
 			st.Degraded = true
@@ -452,6 +459,17 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			log.Printf("🟡 scheduler: task %s 第 %d 步判据不可用（rc=%d）⇒ 降级结算（不踢数）：%s",
 				task.ID, st.N, rc, truncateRunes(out, 60))
 			_ = stepKeyFinish(stepKeyRoot(task.ID), key)
+		case rc == 2:
+			// ★ 2026-12-13（病2 治本）：rc=2 原来被并进"判据不可用 ⇒ 降级"，于是
+			//   `grep 不存在的文件`（返回 2）被系统当成环境问题放过 ⇒ **真红被吞**（474000 就是这么过的）。
+			//   真「拒执」走的是 rc=-1 + 拒执错误（上面 cerr 分支），不是 2。
+			//   所以：2 = 命令自身报错 ⇒ 判红，并把输出首行写进证据。
+			st.FailKind = "exec"
+			st.FailCount++
+			stopAt, stopReason = st.N, fmt.Sprintf("判据命令返回 2（命令自身报错）：%s", truncateRunes(out, 80))
+			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步判据 rc=2（命令自身报错）：%s", st.N, truncateRunes(out, 300)))
+			log.Printf("❌ scheduler: task %s 第 %d 步判据 rc=2（命令自身报错）⇒ 停：%s",
+				task.ID, st.N, truncateRunes(out, 80))
 		case rc != 0:
 			st.FailKind = "exec"
 			st.FailCount++
@@ -523,6 +541,18 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 	}
 	if n := len(task.Steps); n > 0 && task.Steps[n-1].Degraded {
 		task.TailDegraded = true
+	}
+	// ★ 2026-12-13（病4 治本）：全步过之后，在**任务树**里跑一次 `go build ./...`。
+	//   实测 474000：在 internal/gateway 下写了 package api 的测试文件，各步判据"通过"，
+	//   整树根本编不过 ⇒ 结构性坏件。口径：编不过不许当交付（partial，交人工/重派）。
+	if wt := strings.TrimSpace(task.WorktreePath); wt != "" {
+		if rc, out, err := runStepCheckIn(filepath.Join(wt, "core"), "go build ./...", 240*time.Second); err != nil || rc != 0 {
+			task.Notes = append(task.Notes, "整树 go build 失败："+truncateRunes(out, 300))
+			log.Printf("❌ scheduler: task %s 全步过但**整树 go build 失败**（rc=%d）⇒ 判 partial：%s",
+				task.ID, rc, truncateRunes(out, 120))
+			sweepTaskSuggestions(task, lastContent)
+			return "partial", false, lastContent, firstWrote, nil
+		}
 	}
 	sweepTaskSuggestions(task, lastContent)
 	return "natural", true, lastContent, firstWrote, nil
