@@ -124,6 +124,13 @@ func stepPrompt(task *Task, idx int) string {
 		head.WriteString(sh)
 		// 可观测：注入了就留一行账（否则"注入没注入"只能靠模型自述，验不了）。
 		log.Printf("🧩 scheduler: task %s 注入片间交接（%d 字 · 依赖 %v）", task.ID, len([]rune(sh)), task.DependsOn)
+		// ★ 契约卡（治本 §15.2 第三层）：依赖片导出签名有变 ⇒ 附上差异，下游不必按旧签名猜。
+		if cc := contractCardText(task); cc != "" {
+			head.WriteString("签名变化（**照这里的新签名写，旧签名已作废**）：\n")
+			head.WriteString(cc)
+			head.WriteString("\n")
+			log.Printf("📐 scheduler: task %s 附契约卡（%d 字）", task.ID, len([]rune(cc)))
+		}
 		head.WriteString("\n\n")
 	}
 	if hb := handoffTextForStep(task, idx); hb != "" {
@@ -571,7 +578,16 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 				st.Degraded = false
 				st.ArtifactSHA = ""
 				st.Partial = ""
-				task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步无产物但判据通过（验证型步）")
+				// ★ 2026-12-13（治本第二步）：判据过但模型没落件 ⇒ **系统按 trace 代写证据**。
+				//   取证步的价值就是"真读到了什么"，这在 trace 里；逼模型再抄一遍只会卡死
+				//   （实测意见转化单：168 次只读、0 写盘）。代写只列真跑过的命令与 rc，✗ 不编。
+				if ap, asha := writeSystemStepArtifact(task, st.N, st.Check, rc); ap != "" {
+					st.ArtifactSHA = asha
+					task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步无产物但判据通过 ⇒ 系统代写证据 "+ap)
+					log.Printf("🧾 scheduler: task %s 第 %d 步系统代写证据 → %s", task.ID, st.N, ap)
+				} else {
+					task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步无产物但判据通过（验证型步）")
+				}
 				log.Printf("✅ scheduler: task %s 第 %d 步无产物但判据过 ⇒ 按判据结算", task.ID, st.N)
 				if err := stepKeyFinish(stepKeyRoot(task.ID), key); err != nil {
 					log.Printf("⚠️ scheduler: task %s 第 %d 步键落 done 失败：%v", task.ID, st.N, err)

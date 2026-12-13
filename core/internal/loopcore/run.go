@@ -555,6 +555,11 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	//   就是两次不同调用。实测一条路因此跑了 85 轮零写盘、撞预算 0 次（墙没了，也没门）。
 	//   这里按**文件路径**另行计数（见 file_spin.go），同一文件第 3 次起提示一次。
 	fileReads := map[string]int{}
+	// ★ 2026-12-13（实测：意见转化任务 168 次只读、0 次写盘、22 分钟不收口）：
+	//   空转不只"同一条调用重复"这一种 —— 还有"**换着参数只读，一次都不写**"。
+	//   后者的指纹每次不同，dup 判据抓不到，实测把取证步拖成无限。口径：
+	//   连续 N 轮零写盘 ⇒ 判"只读不收口"收工（让任务带证据收口，别耗机时）。
+	noWriteRounds := 0
 	for round := startRound; round <= lastRound; round++ {
 		lastRoundSeen = round
 		// ★ 2026-12-08（Mr2109 拍板 · 优雅停 · 检查点① 轮边界）：
@@ -1385,6 +1390,18 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 		}
 		// T1.3 观测：本轮工具全部执行完 ⇒ 上报轮级行为信号（本轮几次调用 + 其中几次写成功）。
 		// 这是**每轮**都要落的一条：它让"跑到第几轮了、到目前为都没写过东西"在观测面直接可读。
+		if writeOK == 0 {
+			noWriteRounds++
+		} else {
+			noWriteRounds = 0
+		}
+		if noWriteRounds >= 12 && toolCallsRun >= 24 {
+			log.Printf("🛑 loopcore: 只读不收口 —— 连续 %d 轮零写盘（工具调用 %d 次）⇒ 收工", noWriteRounds, toolCallsRun)
+			emit("spin_stop", mustJSON(map[string]any{"kind": "no_write", "rounds": noWriteRounds, "calls": toolCallsRun}))
+			res.ExitKind = "spin"
+			res.Err = fmt.Sprintf("空转：连续 %d 轮零写盘（%d 次调用）⇒ 判只读不收口，收工", noWriteRounds, toolCallsRun)
+			return res
+		}
 		obsBehaviorRound(d.Session, round, len(result.ToolCalls), writeOK)
 		// T5.5：**一步收尾**（本轮推理 + 本轮全部工具执行都完成了）⇒ 落这一份快照。
 		// 位置是语义的一部分：只在这一步的边界上落，绝不在步内落（半个状态不可执行也不可解释）。
