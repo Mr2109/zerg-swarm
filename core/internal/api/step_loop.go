@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // stepHeartbeatEvery —— 步内心跳间隔。必须 < StepWallClock/3（终稿 §4.2：600s ⇒ ≤200s）。
@@ -49,9 +50,30 @@ var coreBootAt = time.Now()
 const restartGrace = 90 * time.Second
 
 // stallAge —— 无进展时长（重启前的时长不算本进程的账）。
+// taskHasRecentActivity —— 该任务最近 window 内有没有新事件（task-trace 文件 mtime 为准）。
+// ★ 2026-12-13（Mr2109：设备故障两条路）：无进展分两种 —— 模型跑偏（有活动但不结账）与
+//
+//	设备不可达（根本没活动）。后者不该降级结账，应挂起等设备（模式 A/B 的共同起点）。
+func taskHasRecentActivity(taskID string, window time.Duration) bool {
+	p := filepath.Join(statepath.Dir(), "task-trace", taskID+".jsonl")
+	fi, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	return time.Since(fi.ModTime()) < window
+}
+
 // stallExceeded —— 是否该判"无进展"：①过了重启宽限 ②且（扣掉重启前时长后）超预算。
 func stallExceeded(pat time.Time) bool {
 	return time.Since(coreBootAt) > restartGrace && stallAge(pat) > stepStallBudgetNow()
+}
+
+// stallExceededForTask —— 带任务上下文的版本（认 resume 宽限）。
+func stallExceededForTask(task *Task, pat time.Time) bool {
+	if time.Since(coreBootAt) <= restartGrace {
+		return false
+	}
+	return stallAgeForTask(task, pat) > stepStallBudgetNow()
 }
 
 func stallAge(pat time.Time) time.Duration {
@@ -60,6 +82,17 @@ func stallAge(pat time.Time) time.Duration {
 		start = coreBootAt
 	}
 	return time.Since(start)
+}
+
+// stallAgeForTask —— 再加一条：人工 resume 的时刻之后才算无进展（暂停期间不算账）。
+func stallAgeForTask(task *Task, pat time.Time) time.Duration {
+	age := stallAge(pat)
+	if task != nil && task.ResumedAt != nil {
+		if since := time.Since(*task.ResumedAt); since < age {
+			return since
+		}
+	}
+	return age
 }
 
 // stepStallBudgetNow —— 实际预算：默认 6 分钟；`ZERG_STEP_STALL_S=<秒>` 可覆盖（**测试用**，
@@ -85,6 +118,12 @@ func stepPrompt(task *Task, idx int) string {
 	// ★ 2026-12-13（H1-2 · Mr2109 拍板的设计稿 §三）：**交接单注入到提示最前**。
 	//   理由：前位最稳（调研 10.2 · 前缀位置实测最准）；本步 do 仍是最后一句。
 	//   三层降级：全量 ≤600 字 / 精简 ≤300 字 / 指针（只给权威件路径+命令，必须命名）。
+	// ★ 片间：依赖片交接（Mr2109 指出的另一半注入链路）—— 放在最前，先给"上一片给了什么"。
+	if sh := sliceHandoffText(task); sh != "" {
+		head.WriteString("【片间交接 · 依赖片已交付的事实 —— **先读它，别重造**】\n")
+		head.WriteString(sh)
+		head.WriteString("\n\n")
+	}
 	if hb := handoffTextForStep(task, idx); hb != "" {
 		head.WriteString("【交接单 · 上一步交给你的既成事实 —— **以它为准，不许重猜**】\n")
 		head.WriteString(hb)
@@ -311,8 +350,20 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		//   重写 At**，于是键龄永远回到 0 ⇒ 后面再判键龄永不成立，任务就无限重派。
 		//   口径：滞留 = pending 且键龄超预算 ⇒ 降级结账（Done+Degraded+stall 证据），✗ 不算完成。
 		if pst, pat, perr := stepKeyState(stepKeyRoot(task.ID), key); perr == nil &&
-			pst == StepKeyPending && !pat.IsZero() && stallExceeded(pat) {
+			pst == StepKeyPending && !pat.IsZero() && stallExceededForTask(task, pat) {
 			age := stallAge(pat)
+			// ★ 模式 A/B 起点：超预算且**90 秒内没有任何新活动** ⇒ 判设备不可达，
+			//   挂起等待（保留步键/Partial/交接单），✗ 不降级结账 —— 降级会把"设备掉线"记成"任务做完"。
+			if !taskHasRecentActivity(task.ID, 90*time.Second) {
+				ws := time.Now()
+				task.WaitingSince = &ws
+				task.DeviceDownSince = &ws // 模式 A 专用计时：等 10 分钟不通 ⇒ 换机
+				task.applyStatus(StatusRetry, ws)
+				task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无进展 %s 且 90s 无新活动 ⇒ 判设备不可达：挂起等待（不降级）", st.N, age.Round(time.Second)))
+				log.Printf("🛑 scheduler: task %s 第 %d 步无进展 %s 且 90s 无活动 ⇒ 判设备不可达：挂起等待（不降级·可续跑）", task.ID, st.N, age.Round(time.Second))
+				stopAt, stopReason = st.N, "设备不可达（无活动）⇒ 挂起等待"
+				break
+			}
 			st.Done = true
 			st.Degraded = true
 			st.FailKind = "stall"
@@ -341,7 +392,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			//   ⇒ 无证据 ⇒ 报告拒渲染 ⇒ partial 重派 ⇒ **无限循环**（八验连跑 2 次卡在同一处）。
 			//   口径：滞留不是"已完成"，按 degraded 结账让任务往前走，账上写明"无进展"。
 			if _, at, serr := stepKeyState(stepKeyRoot(task.ID), key); serr == nil && !at.IsZero() {
-				if age := stallAge(at); stallExceeded(at) {
+				if age := stallAgeForTask(task, at); stallExceededForTask(task, at) {
 					st.Done = true
 					st.Degraded = true
 					st.FailKind = "stall"

@@ -29,3 +29,22 @@ func TestRestartGraceNotStall(t *testing.T) {
 		t.Fatal("重启后确实无进展超预算，应判滞留")
 	}
 }
+
+// 模式 B：人工 resume 之后重新计时 —— 暂停期间的时间不算无进展。
+func TestResumeGrace(t *testing.T) {
+	old := coreBootAt
+	defer func() { coreBootAt = old }()
+	coreBootAt = time.Now().Add(-time.Hour) // 不受重启宽限影响
+
+	pat := time.Now().Add(-30 * time.Minute) // 键 30 分钟前就是 pending
+	task := &Task{ID: "task-resume-grace"}
+	if !stallExceededForTask(task, pat) {
+		t.Fatal("没有 resume 记录时应按原键龄判滞留")
+	}
+
+	just := time.Now().Add(-30 * time.Second)
+	task.ResumedAt = &just
+	if stallExceededForTask(task, pat) {
+		t.Fatal("刚 resume 30 秒，不该判无进展（宽限应按 resume 起算）")
+	}
+}

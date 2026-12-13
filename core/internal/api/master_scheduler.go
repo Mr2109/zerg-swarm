@@ -229,6 +229,11 @@ type Task struct {
 	// ★ 不许拿 CompletedAt 顶替: 修后 CompletedAt 只在终态写、回队/挂起即清零，
 	//   拿它计时就会「一清零 ⇒ 立刻判超 30 分钟 ⇒ 整批弃件」。旧件无本字段 ⇒ 回退读 CompletedAt（见 sinceWaiting）。
 	WaitingSince *time.Time `json:"waiting_since,omitempty"`
+	// DeviceDownSince —— 判「设备不可达 ⇒ 挂起等待」的时刻（模式 A：等 10 分钟，不通就换机）。
+	//   与 WaitingSince 分开：WaitingSince 是退避起点，这个是"等设备"的专用计时。
+	DeviceDownSince *time.Time `json:"device_down_since,omitempty"`
+	// ResumedAt —— 人工恢复（resume）时刻。暂停/挂起期间的时间**不算无进展**（模式 B 的宽限）。
+	ResumedAt *time.Time `json:"resumed_at,omitempty"`
 	// ============ P1 优先权（queue-class / queue-device-affinity）============
 	// Class —— 交互档（interactive / cocoon / batch）。空 = cocoon（Q-F：默认 batch 会让老茧
 	// 被当成"变慢了"的 bug，中间档才可理解）。★ 运行时**不可自升**：只有 `cocoon open` 能定档
@@ -1333,6 +1338,17 @@ func (s *MasterScheduler) prioPickLocked(now time.Time) (*Task, string) {
 		skipped := 0
 		for _, idx := range keep {
 			t := s.queue[idx]
+			// ★ 2026-12-13（模式 A）：设备不可达的件**等满 10 分钟**才换机，期间不派；
+			//   原来是 1 分钟就重派 ⇒ 设备还没回来就换机，白丢同模型上下文。
+			if t.DeviceDownSince != nil {
+				if time.Since(*t.DeviceDownSince) < 10*time.Minute {
+					skipped++
+					continue
+				}
+				t.DeviceDownSince = nil
+				t.WaitingSince = nil
+				log.Printf("🔁 scheduler: task %s 设备等待满 10 分钟仍未回 ⇒ 换机重派（保留步键/Partial/交接单）", t.ID)
+			}
 			if t.Status == StatusRetry && t.WaitingSince != nil {
 				d := time.Minute // attempt=1 ⇒ 1 分钟
 				if t.Attempt == 2 {
@@ -3462,7 +3478,9 @@ func (s *MasterScheduler) PauseTask(taskID string, pause bool) error {
 			}
 			if !pause && t.Status == "paused" {
 				t.Status = "queued"
-				log.Printf("▶️ scheduler: task %s resumed", taskID)
+				now := time.Now()
+				t.ResumedAt = &now // 续跑宽限：暂停期间不算无进展
+				log.Printf("▶️ scheduler: task %s resumed（续跑宽限已置）", taskID)
 				// 2026-09-09: 恢复即派发(同 RetryTask 修复——防恢复后空等)
 				s.dispatchLocked()
 				return nil
@@ -3474,6 +3492,21 @@ func (s *MasterScheduler) PauseTask(taskID string, pause bool) error {
 	//   history 里的 retry/waiting_retry 孤儿件「暂停」没有意义（它本来就不排队），
 	//   用户真正想要的是「撤掉它」，而那条正门是 cancel（现支持 retry）。
 	if t, ok := s.history[taskID]; ok {
+		// ★ 模式 B（2026-12-13 Mr2109）：失败/挂起转人工的件**必须能再启用并接得上**。
+		//   原来这里只劝 cancel ⇒ 人工审完没法继续。口径：paused/retry/waiting_retry 的 history 件
+		//   恢复 = 放回队列（步键/Partial/交接单都在，续跑自动跳过已完成步）。
+		if !pause && (t.Status == "paused" || t.Status == "retry" || t.Status == "waiting_retry") {
+			delete(s.history, taskID)
+			now := time.Now()
+			t.ResumedAt = &now
+			t.DeviceDownSince = nil
+			t.WaitingSince = nil
+			t.applyStatus(StatusQueued, now)
+			s.pushQueueLocked(t)
+			log.Printf("▶️ scheduler: task %s 从 history(%s) 恢复入队（续跑：已完成步由步键跳过）", taskID, t.Status)
+			s.dispatchLocked()
+			return nil
+		}
 		return fmt.Errorf("task %s 不在队列（history · status=%s）⇒ 暂停/恢复无对象；要退场请用 `zerg task cancel %s --reason obsolete --confirm=%s --yes`", taskID, t.Status, taskID, taskID)
 	}
 	return fmt.Errorf("task %s is not in the queue", taskID)
