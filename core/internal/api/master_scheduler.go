@@ -676,6 +676,10 @@ func (s *MasterScheduler) Start() {
 			case <-tk.C:
 			}
 			s.reclaimStaleRunning()
+			// ★ 停滞提示（2026-12-13）：非终态卡超时/重派≥3 ⇒ 发一条（每条只发一次）。
+			if n := s.emitStallNoticesOnce(time.Now()); n > 0 {
+				log.Printf("📮 scheduler: 任务停滞提示 %d 条（已入 outbox）", n)
+			}
 			// 每 5 分钟对账一次（盘面↔账面）——兜住任何未知路径的丢件。
 			tick++
 			if tick%5 == 0 {
