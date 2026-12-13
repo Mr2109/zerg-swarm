@@ -428,6 +428,11 @@ func (h *Handlers) ListTasksHandler(w http.ResponseWriter, r *http.Request) {
 	machineOf := h.modelMachineMap()
 	for _, t := range tasks {
 		cp := *t
+		// ★ 2026-12-13（实测：已终止件的 Status 在内存里仍是 queued/paused ⇒ 列表撒谎）：
+		//   展示层统一按 UserTerminated 归正 —— 只改副本，不回写数据（数据层另有六处闸）。
+		if cp.UserTerminated && cp.Status != StatusFailed {
+			cp.Status = StatusFailed
+		}
 		if live := h.Scheduler.InferMachineOf(t.ID); live != "" {
 			cp.Machine = live
 		} else if cp.Machine == "" {
