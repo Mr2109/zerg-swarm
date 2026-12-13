@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	rateSteadyPerHour = 6 // 稳态：每小时
-	rateHardPerHour   = 8 // 上限：每小时（可突破稳态，但不超过它）
-	ratePerHalfHour   = 8 // 任意 30 分钟内最多 8 单（2026-12-13：4 太紧，测系统时 6 单连派就自我卡死）
+	rateSteadyPerHour = 12 // 稳态：每小时（2026-12-13：4 台设备 + 体检 4 路要连续派，6/h 把队列卡死 —— 实测近 1 小时 8 单就全停）
+	rateHardPerHour   = 20 // 上限：每小时（真闸是 WIP=maxConcurrent；这里只防瞬时风暴）
+	ratePerHalfHour   = 12 // 任意 30 分钟内最多 12 单（2026-12-13：8 也太紧，体检 4 路一轮就顶满）
 )
 
 var (
