@@ -39,6 +39,29 @@ func stepArtifactPath(taskID string, n int) string {
 // 6 分钟：单步正常 1–3 分钟；超过两倍仍无结账 ⇒ 模型已跑偏（实测反复 patch_file rc=1）。
 const stepStallBudget = 6 * time.Minute
 
+// coreBootAt —— 主控进程启动时刻（G1 重启宽限用）。
+// ★ 2026-12-13 实测：重启后，重启前已跑 11 分钟的任务**立刻**被判「无进展 ⇒ 降级结账」，
+//
+//	等于重启自己把任务判死。口径：**重启不是无进展** —— 无进展起点取 max(键龄起点, bootAt)。
+var coreBootAt = time.Now()
+
+// restartGrace —— 重启宽限：启动后这段时间内一律不判无进展（等执行侧重新接上）。
+const restartGrace = 90 * time.Second
+
+// stallAge —— 无进展时长（重启前的时长不算本进程的账）。
+// stallExceeded —— 是否该判"无进展"：①过了重启宽限 ②且（扣掉重启前时长后）超预算。
+func stallExceeded(pat time.Time) bool {
+	return time.Since(coreBootAt) > restartGrace && stallAge(pat) > stepStallBudgetNow()
+}
+
+func stallAge(pat time.Time) time.Duration {
+	start := pat
+	if coreBootAt.After(start) {
+		start = coreBootAt
+	}
+	return time.Since(start)
+}
+
 // stepStallBudgetNow —— 实际预算：默认 6 分钟；`ZERG_STEP_STALL_S=<秒>` 可覆盖（**测试用**，
 // 生产别设；设了也只在进程启动时读一次）。
 func stepStallBudgetNow() time.Duration {
@@ -288,8 +311,8 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		//   重写 At**，于是键龄永远回到 0 ⇒ 后面再判键龄永不成立，任务就无限重派。
 		//   口径：滞留 = pending 且键龄超预算 ⇒ 降级结账（Done+Degraded+stall 证据），✗ 不算完成。
 		if pst, pat, perr := stepKeyState(stepKeyRoot(task.ID), key); perr == nil &&
-			pst == StepKeyPending && !pat.IsZero() && time.Since(pat) > stepStallBudgetNow() {
-			age := time.Since(pat)
+			pst == StepKeyPending && !pat.IsZero() && stallExceeded(pat) {
+			age := stallAge(pat)
 			st.Done = true
 			st.Degraded = true
 			st.FailKind = "stall"
@@ -318,7 +341,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			//   ⇒ 无证据 ⇒ 报告拒渲染 ⇒ partial 重派 ⇒ **无限循环**（八验连跑 2 次卡在同一处）。
 			//   口径：滞留不是"已完成"，按 degraded 结账让任务往前走，账上写明"无进展"。
 			if _, at, serr := stepKeyState(stepKeyRoot(task.ID), key); serr == nil && !at.IsZero() {
-				if age := time.Since(at); age > stepStallBudgetNow() {
+				if age := stallAge(at); stallExceeded(at) {
 					st.Done = true
 					st.Degraded = true
 					st.FailKind = "stall"
