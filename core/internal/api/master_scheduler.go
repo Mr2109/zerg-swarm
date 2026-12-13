@@ -2733,6 +2733,50 @@ func (s *MasterScheduler) dropCopiesLocked(taskID string) {
 	s.queue = kept
 }
 
+// spawnImplFromDecisionLocked —— 「人工拍板通过」⇒ 派生实现任务（调用方必须持 s.mu）。
+//
+// 病（2026-12-14 实测）：`decide-*` 件被 `task review --accept` 后只是状态变 done，
+// **没有人去做**，用户的原话是「我点接受后 就 done 了，再然后了？没动作了？」。
+// 治法：接受即派生 `impl-<cid>` 任务（同 `idea-collect` 对 holds 的那条路，判据一致）。
+func (s *MasterScheduler) spawnImplFromDecisionLocked(d *Task, now time.Time) {
+	if d == nil || !strings.HasPrefix(d.SliceID, "decide-") {
+		return
+	}
+	cid := strings.TrimPrefix(d.SliceID, "decide-")
+	cid = strings.TrimSuffix(cid, "b") // `…-194b` 这类补件号
+	implSlice := "impl-" + cid
+	for _, x := range s.queue {
+		if x != nil && x.SliceID == implSlice {
+			return
+		}
+	}
+	for _, x := range s.history {
+		if x != nil && x.SliceID == implSlice {
+			return
+		}
+	}
+	id := fmt.Sprintf("task-%d", time.Now().UnixNano())
+	desc := fmt.Sprintf("落实意见 %s（人工已拍板「接受」）：按报告《idea-%s.md》的落点**直接实施改动**，"+
+		"不要重做调研。实施完写 reports/impl-%s.md（改了什么 / 怎么验的 / 遗留什么）。", cid, cid, cid)
+	t := &Task{
+		ID:          id,
+		Description: desc,
+		SliceID:     implSlice,
+		Status:      StatusQueued,
+		Priority:    PriorityExternal,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		Steps: []TaskStep{
+			{N: 1, Kind: "do", Do: "按报告实施改动", Check: "cd core && go build ./...", Explicit: true},
+			{N: 2, Kind: "do", Do: "写实施记录 reports/impl-" + cid + ".md", Check: "test -s reports/impl-" + cid + ".md", Explicit: true},
+		},
+	}
+	s.pushQueueLocked(t)
+	_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
+	log.Printf("🧩 scheduler: 拍板接受 %s ⇒ 派生实现任务 %s（slice=%s）", d.ID, id, implSlice)
+	s.dispatchLocked()
+}
+
 func (s *MasterScheduler) ReviewTask(taskID, decision, note string) (string, error) {
 	decision = strings.TrimSpace(strings.ToLower(decision))
 	if decision != "accept" && decision != "reject" {
@@ -2766,6 +2810,9 @@ func (s *MasterScheduler) ReviewTask(taskID, decision, note string) (string, err
 	if decision == "accept" {
 		t.applyStatus(StatusDone, now)
 		t.CompletedAt = now
+		// ★ 2026-12-14（Mr2109：「点了接受就 done 了，然后呢？」）：拍板通过只是**决定**，
+		//   活还得有人干 ⇒ 立刻派生一条实现任务（幂等：slice=`impl-<cid>` 已存在就不重复建）。
+		s.spawnImplFromDecisionLocked(t, now)
 		reading := "人工裁定：通过"
 		if strings.TrimSpace(note) != "" {
 			reading += " · " + strings.TrimSpace(note)
