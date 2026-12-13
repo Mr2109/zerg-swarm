@@ -37,6 +37,9 @@ type MapTask struct {
 	Done    int      `json:"done"`
 	Commits []string `json:"commits,omitempty"`
 	Stuck   string   `json:"stuck,omitempty"` // 非空 = 卡住原因
+	// GapID —— 提交面 `--gap` 显式关联（✗ 不按 slice 子串猜 —— 实测全 0 关联）
+	GapID     string    `json:"gap_id,omitempty"`
+	CreatedAt time.Time `json:"-"`
 	// UpdatedAt 只用于判「停多久」与排序，不走 JSON（时间格式由 At 一类的字段负责）
 	UpdatedAt time.Time `json:"-"`
 }
@@ -125,14 +128,22 @@ func (h *Handlers) WorkbenchMapHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	haveTask := map[string]bool{}
+	byGap := map[string]bool{}
+	for _, g := range gaps {
+		byGap[strings.ToUpper(strings.TrimSpace(g.ID))] = true
+	}
 	for _, t := range tasks {
+		// ★ 2026-12-13：关联只认**显式 gap_id**（提交面 `--gap`）。原来按 slice 子串匹配，
+		//   实测全 0 —— 任务 slice 是 `audit-nonce` 这种，从不含缺口号 ⇒ 那一列纯装饰。
+		if t.GapID == "" {
+			continue
+		}
 		for gi := range gaps {
-			if gaps[gi].ID != "" && strings.Contains(t.Slice, gaps[gi].ID) {
+			if strings.EqualFold(gaps[gi].ID, t.GapID) {
 				gaps[gi].Tasks = append(gaps[gi].Tasks, t.ID)
 				haveTask[gaps[gi].ID] = true
 			}
 		}
-		// 描述里点名也算（历史任务没有 slice 关联）
 	}
 	for gi := range gaps {
 		if gaps[gi].State != "仍缺" {
@@ -161,6 +172,11 @@ func mapTaskStuck(t *MapTask, now time.Time) string {
 	if mapTerminal[strings.ToLower(t.Status)] {
 		return ""
 	}
+	// ★ 2026-12-13：只盯最近 12 小时建的任务 —— 老账里的 paused 不是"卡住"，
+	//   而是历史遗留；混进来会把「卡住 29 条」这种噪音当结论（和停滞提示同一口径）。
+	if !t.CreatedAt.IsZero() && now.Sub(t.CreatedAt) > 12*time.Hour {
+		return ""
+	}
 	if strings.EqualFold(t.Status, "running") {
 		return "" // running 由步滞留判据管，不在这里重复报
 	}
@@ -184,10 +200,13 @@ func countState(g []MapGap, want string) int {
 	return n
 }
 
+// countLiveTasks —— 在飞 = 正在动（running/queued/retry/waiting_retry）。
+// ★ 2026-12-13：原来把 paused 也算进来 ⇒ 界面显示「在飞 21」而实际 0 条在跑，字眼骗人。
 func countLiveTasks(ts []MapTask) int {
 	n := 0
 	for _, t := range ts {
-		if !mapTerminal[strings.ToLower(t.Status)] {
+		switch strings.ToLower(t.Status) {
+		case "running", "queued", "retry", "waiting_retry":
 			n++
 		}
 	}
@@ -300,6 +319,12 @@ func loadMapTasks() []MapTask {
 		t.Slice, _ = m["slice_id"].(string)
 		t.Status, _ = m["status"].(string)
 		t.Machine, _ = m["machine"].(string)
+		t.GapID, _ = m["gap_id"].(string)
+		if cr, _ := m["created_at"].(string); cr != "" {
+			if ts, err := time.Parse(time.RFC3339, cr); err == nil {
+				t.CreatedAt = ts
+			}
+		}
 		if st, ok := m["steps"].([]any); ok {
 			t.Steps = len(st)
 			for _, s := range st {
