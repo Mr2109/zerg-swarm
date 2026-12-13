@@ -1084,11 +1084,14 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 	if dispatchDecideProbe != nil {
 		dispatchDecideProbe()
 	}
-	// ★ 2026-12-09（Mr2109 拍 N=3）：孤岛到上限 ⇒ 本轮**一件都不派**。
-	//   只停派、不清孤岛：清孤岛要人判（可能是长任务而非真孤岛）。
+	// ★ 2026-12-13（实测致命）：孤岛上限原来 `return nil` —— **整轮一件都不派**。
+	//   于是队列里剩余件一旦变老（>600s），系统就永久停止派发：**任何积压都变成死锁**
+	//   （实测 13:53 重启后 5 件排队 25 分钟零派发，真实任务全卡住）。
+	//   改成**只告警 + 限流**：真正的闸是 F-2 速率闸（6/h · 8/h · 4/30min），孤岛上限退回"提示"。
+	//   清孤岛仍要人判（可能是长任务而非真孤岛），所以只提示不自动清。
 	if n := s.islandCountLocked(time.Now()); n >= IslandLimit {
-		log.Printf("🛑 scheduler: 孤岛已达上限 %d/%d ⇒ 本轮停止派新活（排队最久 > %ds；清孤岛需人工）", n, IslandLimit, islandWaitWarnSec)
-		return nil
+		log.Printf("🛑 scheduler: 孤岛已达上限 %d/%d（排队最久 > %ds）⇒ 本轮照派，但仅按速率闸限流（清孤岛需人工）",
+			n, IslandLimit, islandWaitWarnSec)
 	}
 	var pending []*Task
 	// ★ 守恒账（2026-11-16）：弹出数必须 = 派发数 + 放回数 + 入账移除数。
