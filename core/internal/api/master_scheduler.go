@@ -3115,6 +3115,13 @@ func (s *MasterScheduler) pushQueueLocked(t *Task) {
 	if t == nil {
 		return
 	}
+	// ★ 2026-12-13（实测：兜底闸从队列摘掉后，另一条路又把它推回来 ⇒ 仍是 queued）：
+	//   回队是**唯一入口**，就在这里拦住已终止件 —— 摘队/回队/派发三处都堵上才算真终止。
+	if t.UserTerminated {
+		s.history[t.ID] = t
+		log.Printf("🧹 scheduler: task %s 已终止（UserTerminated）⇒ 拒绝回队", t.ID)
+		return
+	}
 	if len(s.queue) > 0 {
 		kept := make([]*Task, 0, len(s.queue))
 		for _, x := range s.queue {
