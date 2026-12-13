@@ -533,7 +533,9 @@ func zergCmdVerdict(cmd string) string {
 		// ★ 2026-11-23：实测最常踩的是「用 shell 拼文件正文」——`zerg fs write … --content '含反引号/多行'`
 		//   一律被这道闸拒（模型随后判定「写不出产物」→ 任务 paused）。拒执要给**可执行的下一步**：
 		//   写文件改用结构化工具（内容原样传参，不过 shell）。
-		return zergCmdRefusalHead + fmt.Sprintf("（命中禁用字符 %q——不许管道/重定向/串联/命令替换/多行%s）⇒ 写文件请改用 `fs_write` / `fs_patch` 工具（内容原样传参、不过 shell）", bad, hint)
+		// ★ 2026-12-14：原文案指向 `fs_write` / `fs_patch` **工具名，工具面里根本没有** ⇒ 模型照不着，
+		//   判定「写不出产物」后任务 paused（ls-stuck 现场）。改成当前工具面里**可照抄**的虫族命令。
+		return zergCmdRefusalHead + fmt.Sprintf("（命中禁用字符 %q——不许管道/重定向/串联/命令替换/多行%s）⇒ 写文件：`zerg fs write <件> --content \"<全文>\" --yes`（正文走参数直传、不过 shell，**可含换行**；超长用 `--content-file <仓外件>` 或 `--content-stdin`）", bad, hint)
 	}
 	return ""
 }
@@ -1201,6 +1203,71 @@ func zergCmdPayloadSpan(s string) (int, int, bool) {
 	return 0, 0, false
 }
 
+// zergCmdSegVerdict —— 单段禁用判定（`$(`/反引号/换行/`zergCmdBannedSeqs`）。抽出为包级，
+// 供「正文载荷」分支与原有全串分支共用，避免两份口径漂移。
+func zergCmdSegVerdict(seg string) string {
+	for _, bad := range zergCmdAlwaysBanned {
+		if strings.Contains(seg, bad) {
+			return bad
+		}
+	}
+	if strings.ContainsAny(seg, "\n\r") {
+		return "\\n"
+	}
+	for _, bad := range zergCmdBannedSeqs {
+		if strings.Contains(seg, bad) {
+			return bad
+		}
+	}
+	return ""
+}
+
+// zergCmdContentSpan —— `fs write --content` 的正文载荷区间（2026-12-14 实测事故）。
+//
+// 病灶：`ls-stuck` 任务三次续跑、21 次调用 **0 次写盘**，唯一一次写尝试被「含换行/`|` 拒执」
+// 打回 —— 而步 3 判据正是 `test -f <测试件>`。多行测试件因此**没有任何合法写入口**。
+// 正文是 argv 直传（`exec.CommandContext` 不经 shell）⇒ 换行、`|`、`;` 在正文里没有注入语义，
+// 按「补丁载荷」同例豁免；`$(` 与反引号仍**恒禁**（命令替换在别处仍是真风险）。
+func zergCmdContentSpan(s string) (int, int, bool) {
+	if !strings.Contains(s, "fs write") {
+		return 0, 0, false
+	}
+	flag := " --content"
+	i := strings.Index(s, flag)
+	if i < 0 {
+		return 0, 0, false
+	}
+	j := i + len(flag)
+	if j < len(s) && s[j] != '=' && s[j] != ' ' && s[j] != '\t' {
+		return 0, 0, false
+	}
+	if j < len(s) && s[j] == '=' {
+		j++
+	} else {
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+			j++
+		}
+	}
+	if j >= len(s) {
+		return 0, 0, false
+	}
+	start := j
+	var quote byte
+	if c := s[j]; c == '\'' || c == '"' {
+		quote, start = c, j+1
+		j++
+	}
+	for ; j < len(s); j++ {
+		if quote != 0 {
+			if s[j] == quote {
+				return start, j, true
+			}
+			continue
+		}
+	}
+	return start, len(s), true
+}
+
 // zergCmdBannedOnRaw —— 在**原始命令串**上判禁用字符，只豁免「合法补丁载荷」那一段。
 //
 //	① `$(` / 反引号 / 字面换行 ⇒ **任何位置恒禁**（载荷里也一样）；
@@ -1209,22 +1276,22 @@ func zergCmdPayloadSpan(s string) (int, int, bool) {
 //
 // 返回（命中的字符 · 人面补一句为什么没豁免）。
 func zergCmdBannedOnRaw(s string) (string, string) {
-	segVerdict := func(seg string) string {
-		for _, bad := range zergCmdAlwaysBanned {
-			if strings.Contains(seg, bad) {
-				return bad
+	// ★ `fs write --content` 正文：先按载荷豁免（换行/`|`/`;` 在正文里没有注入语义）
+	if cs, ce, ok := zergCmdContentSpan(s); ok {
+		if bad := zergCmdSegVerdict(s[:cs]); bad != "" {
+			return bad, ""
+		}
+		for _, always := range zergCmdAlwaysBanned {
+			if strings.Contains(s[cs:ce], always) {
+				return always, "（`--content` 正文里 `$(` / 反引号仍恒禁）"
 			}
 		}
-		if strings.ContainsAny(seg, "\n\r") {
-			return "\\n"
+		if bad := zergCmdSegVerdict(s[ce:]); bad != "" {
+			return bad, ""
 		}
-		for _, bad := range zergCmdBannedSeqs {
-			if strings.Contains(seg, bad) {
-				return bad
-			}
-		}
-		return ""
+		return "", ""
 	}
+	segVerdict := zergCmdSegVerdict
 	start, end, has := zergCmdPayloadSpan(s)
 	if !has {
 		return segVerdict(s), ""
