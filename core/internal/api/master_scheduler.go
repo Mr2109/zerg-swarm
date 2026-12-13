@@ -4826,7 +4826,9 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		// ★ 2026-12-13（实测：三条交付件齐、判据全过、报告已渲染的任务仍被判 partial 回队，
 		//   队列因此永不为空 ⇒ 补位机制一次都没跑起来）：**交付件在盘且非空** 是硬事实，
 		//   它比"锚点数""报告是否系统渲染"都更接近"交付了没有"。满足即结账，别回队。
-		if taskDeliveredOnDisk(task) {
+		if taskDeliveredOnDisk(task) && !task.UserTerminated {
+			// ★ 2026-12-13（实测：terminate 后执行体仍跑完，收口把 failed 覆盖成 done）：
+			//   用户已显式终止的件**不许**再被"交付件在盘"翻案。
 			delete(s.running, task.ID)
 			s.removeFromQueueLocked(task.ID)
 			task.applyStatus(StatusDone, time.Now())

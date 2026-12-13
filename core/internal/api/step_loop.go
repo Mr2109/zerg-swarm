@@ -353,6 +353,13 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			log.Printf("⏭️ scheduler: task %s 第 %d 步是空壳（Do/Check 皆空）⇒ 跳过", task.ID, st.N)
 			continue
 		}
+		// ★ 2026-12-13（实测：terminate 只改账，执行体继续跑完后续步）：每步开跑前看一眼
+		//   "用户是否已终止" —— 已终止就**立刻停**，✗ 继续做后续步（那会把账上的 terminated 覆盖掉）。
+		if task.UserTerminated {
+			log.Printf("🛑 scheduler: task %s 已被用户终止 ⇒ 停在第 %d 步（不做后续步）", task.ID, st.N)
+			stopAt, stopReason = st.N, "用户已终止"
+			break
+		}
 		key := fmt.Sprintf("%s#%d", task.ID, st.N)
 		// ★ 2026-12-13（GAP-07 治本·最终落点）：**判滞留必须在 stepKeyBegin 之前**。
 		//   原因（实测两轮未触发后才查到）：`stepKeyBegin` 对「pending 且已过期」会**允许接管并
