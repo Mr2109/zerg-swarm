@@ -2384,12 +2384,54 @@ func (s *MasterScheduler) PauseRunning(exceptID string) {
 //
 //	会多出一个代码面七态、持久化四分区、UI 27 处按态分支都不认的态（恢复/复活面直接踩空）。
 //	设计 §O-23① 已把此处另立一笔账（不混进本笔）。故此处保持 failed 不动。
+//
+// findInQueueLocked —— 在排队/等待里按 id 找任务（找不到返回 nil）。调用方持锁。
+func (s *MasterScheduler) findInQueueLocked(taskID string) *Task {
+	for _, t := range s.queue {
+		if t != nil && t.ID == taskID {
+			return t
+		}
+	}
+	if t, ok := s.waiting[taskID]; ok {
+		return t
+	}
+	return nil
+}
+
+// removeFromQueueLocked —— 从优先队列里摘掉指定 id（有则重建堆）。返回是否摘到。
+func (s *MasterScheduler) removeFromQueueLocked(taskID string) bool {
+	out := make(TaskQueue, 0, len(s.queue))
+	found := false
+	for _, t := range s.queue {
+		if t != nil && t.ID == taskID {
+			found = true
+			continue
+		}
+		out = append(out, t)
+	}
+	if !found {
+		return false
+	}
+	s.queue = out
+	heap.Init(&s.queue)
+	return true
+}
+
 func (s *MasterScheduler) TerminateTask(taskID string) error {
 	s.mu.Lock()
 	t, ok := s.running[taskID]
+	// ★ GAP-20261213-02（2026-12-13 实测 T9）：原来只认 running ⇒
+	//   ①排队/等待里的同 id 件撤不掉（报 "not running"）；
+	//   ②即使撤掉 running 那份，**队列里的副本照样被派发**（terminate 报成功、4 秒后又在跑）。
+	//   口径：terminate 必须同批落终态 —— 把 running / queue / waiting 三处的同 id 全部摘掉。
 	if !ok {
-		s.mu.Unlock()
-		return fmt.Errorf("task %s is not running (only running tasks can be stopped)", taskID)
+		// 不在 running：找排队/等待中的那份
+		queued := s.findInQueueLocked(taskID)
+		if queued == nil {
+			s.mu.Unlock()
+			return fmt.Errorf("task %s 不在运行/排队中（可能已是终态）", taskID)
+		}
+		t = queued
 	}
 	t.applyStatus(StatusFailed, time.Now())
 	t.FailReason = "用户手动终止（右键）"
@@ -2397,6 +2439,14 @@ func (s *MasterScheduler) TerminateTask(taskID string) error {
 	// v2.5.6 修复（2026-08-28 实证）: 终止后必须删除 running + 派发下一个——
 	// 之前只标 failed 不删 running → 调度器认为并发满 → 排队任务永不派发（任务队列卡死）
 	delete(s.running, taskID)
+	// ★ GAP-20261213-02：队列与等待里的副本一并摘掉（否则会重新派发）
+	if s.removeFromQueueLocked(taskID) {
+		log.Printf("🧹 scheduler: task %s 已从排队中摘除（terminate 同批落终态）", taskID)
+	}
+	if _, ok := s.waiting[taskID]; ok {
+		delete(s.waiting, taskID)
+		log.Printf("🧹 scheduler: task %s 已从等待中摘除", taskID)
+	}
 	s.history[taskID] = t
 	if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
 		log.Printf("⚠️ 任务落盘失败: %v\n", err)
