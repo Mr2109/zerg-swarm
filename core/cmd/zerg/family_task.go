@@ -371,6 +371,9 @@ func taskSubmitBody(inv *invocation) (string, error) {
 				}
 			}
 		}
+		if len(inv.deliveries) > 0 {
+			body["expected_files"] = inv.deliveries // ★ 期望交付件（收口时系统核对）
+		}
 		body["steps"] = steps
 	}
 	// 单卵时限（GAP-20260926-201 全通路）：`--timeout` ⇒ 体字段 `egg_max_s`（**秒**）。

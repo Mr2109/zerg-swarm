@@ -201,10 +201,12 @@ type Task struct {
 	SliceID string `json:"slice_id,omitempty"` // 片真源 id（空 ⇒ 挂板校验拒绝）
 	// GapID —— 缺口 id（GAP-…）。★ 2026-12-12（P3 治本）：任务与缺口账的**结构化**关联，
 	//   不靠提交信息里顺手写一句（实测最近 200 提交只有 10% 提到缺口 id ⇒ 文本关联画不出图）。
-	GapID      string    `json:"gap_id,omitempty"`
-	DependsOn  []string  `json:"depends_on,omitempty"` // 该片依赖的其它片 id（有环 / 悬空 ⇒ 拒绝入队）
-	Owner      string    `json:"owner,omitempty"`      // 片归属者（本轮不参与判定——只随片记录）
-	Acceptance *[]string `json:"acceptance,omitempty"` // 验收判据（**必须显式声明**: nil=没写（拒）；&[]=显式空（允许））
+	GapID string `json:"gap_id,omitempty"`
+	// ExpectedFiles —— 提交面 `--deliver` 声明的期望交付件（收口核对：光加一行声明不算干活）
+	ExpectedFiles []string  `json:"expected_files,omitempty"`
+	DependsOn     []string  `json:"depends_on,omitempty"` // 该片依赖的其它片 id（有环 / 悬空 ⇒ 拒绝入队）
+	Owner         string    `json:"owner,omitempty"`      // 片归属者（本轮不参与判定——只随片记录）
+	Acceptance    *[]string `json:"acceptance,omitempty"` // 验收判据（**必须显式声明**: nil=没写（拒）；&[]=显式空（允许））
 	// ---- B 项 B5（2026-09-18）: 黑板三字段 —— Lead / 分工方案 / 等确认闸（出处与命名口径见 slice_schema.go 头部）----
 	Lead         *string       `json:"lead,omitempty"`          // Lead（负责的模型）: 声明了就必须非空白（空白 ⇒ 拒）
 	Members      []SliceMember `json:"members,omitempty"`       // 分工方案: 每个成员干什么（非空 ⇒ 必须过「等确认闸」）

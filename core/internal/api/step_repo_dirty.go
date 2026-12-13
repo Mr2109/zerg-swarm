@@ -177,6 +177,76 @@ func acceptanceSatisfied(task *Task) bool {
 	return true
 }
 
+// grepQWithoutFile —— `grep -q <模式>` 是否**没有给任何文件参数**（⇒ 恒真风险）。
+//
+// 只认显式文件参数：`grep -q foo a.go` ⇒ 有文件（false）；`grep -q foo` / `x | grep -q foo` ⇒ true。
+// 保守：解析不出就当"有文件"（false），宁可少拦也不误伤正当判据。
+func grepQWithoutFile(c string) bool {
+	fields := strings.Fields(c)
+	for i, f := range fields {
+		if f != "grep" && !strings.HasSuffix(f, "/grep") {
+			continue
+		}
+		j := i + 1
+		hasQ := false
+		for j < len(fields) && strings.HasPrefix(fields[j], "-") {
+			if strings.Contains(fields[j], "q") {
+				hasQ = true
+			}
+			j++
+		}
+		if !hasQ || j >= len(fields) {
+			return false
+		}
+		// fields[j] = 模式；其后若没有任何非旗标、非重定向的 token ⇒ 没给文件
+		for _, r := range fields[j+1:] {
+			if r == "|" || strings.HasPrefix(r, ">") || strings.HasPrefix(r, "2>") || strings.HasPrefix(r, "<") {
+				break
+			}
+			if !strings.HasPrefix(r, "-") {
+				return false // 有文件/目标参数
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// missingDeliverables —— 期望交付件里**缺失或没有任何提交**的（空壳判定）。
+//
+// ★ 2026-12-13 实测（T9/T10）：模型只加一行字段声明/删一行重复代码就收工，
+//
+//	而 `grep -q <词>` 类判据照样过。⇒ 任务声明 `--deliver <件>` 后，件必须有真实提交，
+//	否则不算交付（partial）。没有声明 ⇒ 不适用（返回 nil，不猜）。
+func missingDeliverables(task *Task) []string {
+	if task == nil || len(task.ExpectedFiles) == 0 {
+		return nil
+	}
+	root := task.WorktreePath
+	if strings.TrimSpace(root) == "" {
+		root = stepRepoRoot()
+	}
+	if strings.TrimSpace(root) == "" {
+		return nil // 连仓根都取不到 ⇒ 不判（交给判据面）
+	}
+	var miss []string
+	for _, f := range task.ExpectedFiles {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
+			miss = append(miss, f+"（件不存在）")
+			continue
+		}
+		out, err := exec.Command("git", "-C", root, "log", "-1", "--format=%h", "--", f).Output()
+		if err != nil || strings.TrimSpace(string(out)) == "" {
+			miss = append(miss, f+"（无提交）")
+		}
+	}
+	return miss
+}
+
 // lastAcceptanceCheck —— 任务的验收判据里最后一条非空（末步继承用）。
 func lastAcceptanceCheck(task *Task) string {
 	if task == nil || task.Acceptance == nil {

@@ -580,6 +580,14 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 	if n := len(task.Steps); n > 0 && task.Steps[n-1].Degraded {
 		task.TailDegraded = true
 	}
+	// ★ 2026-12-13（实测 T9/T10 空壳交付）：收口前核对**期望交付件** —— 声明的件必须真实存在且有提交。
+	//   实测：T10 只往匿名 struct 加了一个从不赋值的字段、T9 只删了一行重复代码，判据照样过。
+	if miss := missingDeliverables(task); len(miss) > 0 {
+		task.Notes = append(task.Notes, "期望交付件缺失："+strings.Join(miss, "；"))
+		log.Printf("🚫 scheduler: task %s 期望交付件缺失 ⇒ 不算交付：%s", task.ID, strings.Join(miss, "；"))
+		sweepTaskSuggestions(task, lastContent)
+		return "partial", false, lastContent, firstWrote, nil
+	}
 	// ★ 2026-12-13（病4 治本）：全步过之后，在**任务树**里跑一次 `go build ./...`。
 	//   实测 474000：在 internal/gateway 下写了 package api 的测试文件，各步判据"通过"，
 	//   整树根本编不过 ⇒ 结构性坏件。口径：编不过不许当交付（partial，交人工/重派）。

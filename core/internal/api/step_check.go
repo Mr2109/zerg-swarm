@@ -57,6 +57,14 @@ func stepCheckVacuous(cmd string) bool {
 	if c == "" {
 		return true
 	}
+	// ★ 2026-12-13（实测事故 · T10 audit-rendered）：`grep -q report_rendered file.go` 被"加了字段声明"
+	//   就满足了 —— 存在性判定挡不住空壳改动。更狠的是 `grep -q stuck family_task.go`：文件里本来就有
+	//   `stall`/`stuck` 字样 ⇒ **天然恒真**。
+	//   口径：`grep -q <模式>` **不带任何文件参数**（在全树/管道里搜）⇒ 一律按"无判据"处理。
+	//   带文件的 grep 仍算断言（能定位到件，可人工核）。
+	if grepQWithoutFile(c) {
+		return true
+	}
 	// 有断言就不算恒真
 	for _, assert := range []string{"grep -q", "grep -c", "test -n", "test -z", "test -s", "test -f",
 		"[ ", "-eq", "-ne", "-gt", "-lt", "$(", "wc -l", "cmp "} {

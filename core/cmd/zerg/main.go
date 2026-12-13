@@ -1565,6 +1565,7 @@ type invocation struct {
 	steps         []string
 	stepsDeclared bool
 	stepChecks    []string // ★ G-B：`--step-check <步号>:<命令>`（可重复）
+	deliveries    []string // ★ 期望交付件（`--deliver <件>`，可重复）
 	moveTo        string
 	to            string
 	setPairs      []string // `--set k=v`（可重复；`model opts set` 用）
@@ -2445,7 +2446,7 @@ func valueFlagTakesNext(a string) bool {
 func valueFlagName(a string) string {
 	switch a {
 	case "--desc", "--label", "--model", "--priority", "--slice-id", "--session", "--depends-on", "--acceptance", "--gap", "--to", "--set",
-		"--step-check", // ★ G-B（2026-12-13）：`task submit --step-check '<步号>:<命令>'`
+		"--step-check", "--deliver", // ★ G-B `--step-check`；T9/T10 空壳交付后加 `--deliver <件>`
 		// 2026-11-21：`work run` 的两枚测速旗标（原来只能手动补：go test 不加 -count 会吃缓存、不加 -timeout 默认 10m 会误杀）
 		// ★ 同日改名：`--count <n>` → `--repeat <n>`（门73 面丙：`code find --count` 是布尔、`work run --count <n>` 取值
 		//   ⇒ 同一旗标两形态冲突；`--count` 让给布尔那枚，取值这枚改名后语义也更准）
@@ -3004,6 +3005,12 @@ func (inv *invocation) setValueFlag(name, val string) {
 		//   为什么还要它：行内 `|check=` 能用，但命令里带 `|`（管道）时会被当成后缀切错 ⇒ 需要显式旗标。
 		if val != "" {
 			inv.stepChecks = append(inv.stepChecks, val)
+		}
+	case "--deliver":
+		// ★ 2026-12-13（实测 T9/T10 空壳交付）：声明**期望交付件**（可重复）。
+		//   步末/收口由系统核对：件不在 `git diff` 里 ⇒ 不算交付（光加一行声明不算干活）。
+		if val != "" {
+			inv.deliveries = append(inv.deliveries, val)
 		}
 	case "--to":
 		inv.to = val
