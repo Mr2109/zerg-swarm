@@ -146,6 +146,10 @@ type Task struct {
 	Notes []string `json:"notes,omitempty"`
 	// UserTerminated —— 用户显式终止（✗ 别归队：那不是主控重启掐断，是人不让跑了）
 	UserTerminated bool `json:"user_terminated,omitempty"`
+	// Terminated —— **展示派生字段**（✗ 不落盘、✗ 不参与判决）：user_terminated 的显示名。
+	//   2026-12-13 Mr2109 定：统计必须把「已终止」与「跑失败」分桶，
+	//   否则 21 条人工撤单会被读成"系统不稳"。
+	Terminated bool `json:"terminated,omitempty"`
 	// ScopePaths —— 允许改哪些路径（任务可改范围声明）。
 	// nil = 没写（与「给了空数组」是两件事）；[]string 解码天然分两态：
 	// 键缺省 ⇒ nil，`"scope_paths":[]` ⇒ 非空切片 ⇒ 读数面不合并。

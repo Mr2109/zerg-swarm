@@ -433,6 +433,12 @@ func (h *Handlers) ListTasksHandler(w http.ResponseWriter, r *http.Request) {
 		if cp.UserTerminated && cp.Status != StatusFailed {
 			cp.Status = StatusFailed
 		}
+		// 派生桶位：让客户端把「已终止」与「跑失败」分开统计（✗ 混算）
+		cp.Terminated = cp.UserTerminated
+		// 数据瑕疵只标注、不编造：历史终止件没写理由 ⇒ 明说"历史缺失"
+		if cp.UserTerminated && strings.TrimSpace(cp.FailReason) == "" {
+			cp.FailReason = "历史缺失（终止时未填理由）"
+		}
 		if live := h.Scheduler.InferMachineOf(t.ID); live != "" {
 			cp.Machine = live
 		} else if cp.Machine == "" {
