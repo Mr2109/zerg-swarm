@@ -2436,6 +2436,15 @@ func taskDeliveredOnDisk(task *Task) bool {
 			if err != nil || fi.IsDir() || fi.Size() == 0 {
 				return false
 			}
+			// ★ 2026-12-13（实测漏洞：handoff-inject 只加了测试文件，step_loop.go 一行没改，
+			//   却被判"交付件在盘 ⇒ done"）：件在盘还不够，**必须有本任务自己的提交动过它**。
+			//   基线用与主干的 merge-base，避免把别人的提交算进来。
+			base := gitMergeBase(root)
+			if base != "" {
+				if !gitFileTouchedSince(root, base, f) {
+					return false
+				}
+			}
 		}
 		return true
 	}
@@ -2444,9 +2453,40 @@ func taskDeliveredOnDisk(task *Task) bool {
 	return err == nil && !fi.IsDir() && fi.Size() > 200
 }
 
+// anyDegradedStep —— 有没有降级步（无进展结账 · Evidence 带 rc=-1 或 Degraded 标记）。
+func anyDegradedStep(task *Task) bool {
+	if task == nil {
+		return false
+	}
+	for _, st := range task.Steps {
+		if st.Degraded || strings.Contains(st.Evidence, "rc=-1") {
+			return true
+		}
+	}
+	return false
+}
+
 func dirExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.IsDir()
+}
+
+// gitMergeBase —— 取该树与主干的 merge-base（拿不到返回空串；调用方据此跳过提交核对）。
+func gitMergeBase(root string) string {
+	out, err := exec.Command("git", "-C", root, "merge-base", "HEAD", "main").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// gitFileTouchedSince —— base..HEAD 之间有没有提交动过该件（只看这件自己的历史）。
+func gitFileTouchedSince(root, base, file string) bool {
+	out, err := exec.Command("git", "-C", root, "log", "--oneline", base+"..HEAD", "--", file).Output()
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(out)) != ""
 }
 
 func (s *MasterScheduler) TerminateTask(taskID string) error {
@@ -5257,6 +5297,13 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			delivered = true
 			task.Notes = append(task.Notes, "报告锚点<3（仅在报告上标注），但步全过且期望件齐 ⇒ 按交付结账")
 			log.Printf("✅ scheduler: task %s 步全过 + 期望件齐 ⇒ 按交付结账（锚点<3 仅标注，不重派）", task.ID)
+		}
+		// ★ 2026-12-13（实测：handoff-inject 只加了测试文件、功能没写、用例 FAIL，却因"降级结账"
+		//   被算成交付）：**有降级步（无进展 rc=-1）就一律不算交付** —— 判据根本没跑过。
+		if anyDegradedStep(task) {
+			delivered = false
+			task.Notes = append(task.Notes, "含降级步（无进展结账）⇒ 不算交付")
+			log.Printf("🚫 scheduler: task %s 含降级步 ⇒ 不算交付（只留报告可看）", task.ID)
 		}
 		st, merr := chatExitToTaskStatus(kind, delivered, false)
 		if merr != nil {
