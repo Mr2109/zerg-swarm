@@ -67,6 +67,22 @@ func renderReportSummary(taskID, finalState, machine, model string, delivered, n
 	fmt.Fprintf(&b, "· 机器/模型：%s / %s\n", orDash(machine), orDash(model))
 	fmt.Fprintf(&b, "· 锚点：%d（件:行 %d）\n", len(anchors), fl)
 	fmt.Fprintf(&b, "· 未做项：%s\n", nd)
+	if fl > 0 {
+		var fileLine []string
+		for _, a := range anchors {
+			if outboxFileLinePat.MatchString(a) {
+				fileLine = append(fileLine, a)
+			}
+		}
+		take := fileLine
+		if len(take) > 3 {
+			take = take[:3]
+		}
+		fmt.Fprintf(&b, "· 件:行明细：%s\n", strings.Join(take, "；"))
+		if fl > 3 {
+			fmt.Fprintf(&b, "· …(共%d个)\n", fl)
+		}
+	}
 	return b.String()
 }
 
