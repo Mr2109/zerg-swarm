@@ -441,6 +441,12 @@ func (s *MasterScheduler) loadPersistedHistory() {
 		if t == nil {
 			continue // T-07: 降级不 panic
 		}
+		// ★ 2026-12-13（实测：终止后重启，件从持久化队列里被还原成 queued）：
+		//   已终止件在还原时直接落 failed 并不再入队 —— 否则每次重启都把死件拉活。
+		if t.UserTerminated {
+			t.Status = "failed"
+			continue
+		}
 		if t.Status == "queued" || t.Status == "paused" {
 			t.Status = "queued"
 			// 2026-10-21 修: 原先此处「重启时间作为新创建（避免时长异常）」把 CreatedAt **覆写**成本次重启时刻

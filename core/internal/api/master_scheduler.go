@@ -3553,6 +3553,12 @@ func (s *MasterScheduler) PauseTask(taskID string, pause bool) error {
 				return nil
 			}
 			if !pause && t.Status == "paused" {
+				// ★ 已终止件不许被 resume 拉回队列（与 applyStatus 闸同一口径）
+				if t.UserTerminated {
+					t.Status = "failed"
+					log.Printf("🧹 scheduler: task %s 已终止 ⇒ 拒绝 resume", taskID)
+					return nil
+				}
 				t.Status = "queued"
 				now := time.Now()
 				t.ResumedAt = &now // 续跑宽限：暂停期间不算无进展
