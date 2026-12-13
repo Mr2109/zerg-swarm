@@ -2458,6 +2458,25 @@ func (s *MasterScheduler) removeFromQueueLocked(taskID string) bool {
 //
 //	① 声明了 ExpectedFiles：每件都必须存在且非空
 //	② 没声明：任务目录下的 report.md 存在且 >200 字节
+//
+// stepsAllTerminal —— 每一步都得有结局（done 或显式 degraded）。
+//
+// 病（2026-12-14 实测 impl-b5efb3bd）：步2 判据 `test -s reports/impl-…md` **失败**（done=false），
+// 任务却因"交付件在盘"被结账 done —— 而那一格查的是状态目录里的 report.md，不是判据要的产物。
+// 结果：done + 工作树零改动 + 无实施记录 = **假完成**（比不干更糟：它还占了账）。
+// 口径：任一步既没 done 也没 degraded ⇒ 一律不许结账 done。
+func stepsAllTerminal(steps []TaskStep) bool {
+	if len(steps) == 0 {
+		return true
+	}
+	for _, st := range steps {
+		if !st.Done && !st.Degraded {
+			return false
+		}
+	}
+	return true
+}
+
 func taskDeliveredOnDisk(task *Task) bool {
 	if task == nil {
 		return false
@@ -4909,7 +4928,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		// ★ 2026-12-13（实测：三条交付件齐、判据全过、报告已渲染的任务仍被判 partial 回队，
 		//   队列因此永不为空 ⇒ 补位机制一次都没跑起来）：**交付件在盘且非空** 是硬事实，
 		//   它比"锚点数""报告是否系统渲染"都更接近"交付了没有"。满足即结账，别回队。
-		if taskDeliveredOnDisk(task) && !task.UserTerminated {
+		if taskDeliveredOnDisk(task) && !task.UserTerminated && stepsAllTerminal(task.Steps) {
 			// ★ 2026-12-13（实测：terminate 后执行体仍跑完，收口把 failed 覆盖成 done）：
 			//   用户已显式终止的件**不许**再被"交付件在盘"翻案。
 			delete(s.running, task.ID)
