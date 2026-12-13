@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -79,10 +80,23 @@ func RenderHandoffBrief(task *Task, stepN int) (string, error) {
 // h1ChangeFace —— H1 改动面：读任务目录 work/diff.txt（git diff --stat 落盘件）。
 // 缺件/读失败 ⇒ 显式「无 diff 读数」，✗ 不冒充。
 func h1ChangeFace(task *Task) string {
+	// ★ 2026-12-13（vivo 实测）：原来只读 <任务目录>/work/diff.txt —— 那个件从来没人写，
+	//   于是每份交接单的「改动面」都是「无 diff 读数」，等于 H1 白给。改为**现算**：
+	//   任务工作树 merge-base(HEAD, main)..HEAD 的 --stat（只算本任务自己的提交）。
+	if wt := strings.TrimSpace(task.WorktreePath); wt != "" && dirExists(wt) {
+		base := gitMergeBase(wt)
+		if base != "" {
+			out, err := exec.Command("git", "-C", wt, "diff", "--stat", base+"..HEAD").Output()
+			if err == nil && strings.TrimSpace(string(out)) != "" {
+				return strings.TrimSpace(string(out))
+			}
+		}
+	}
+	// 兜底：老路径（有就读）
 	p := filepath.Join(taskWorkRoot(), task.ID, "work", "diff.txt")
 	raw, err := os.ReadFile(p)
 	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
-		return "无 diff 读数（任务目录 work/diff.txt 缺或空）"
+		return "无 diff 读数（本任务工作树无自己的提交，且 work/diff.txt 缺或空）"
 	}
 	return strings.TrimSpace(string(raw))
 }
