@@ -19,8 +19,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // reconcileTaskDirsLocked 对账并收回丢件（调用方须持 s.mu）。返回收回条数。
@@ -40,6 +43,10 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 	for id := range s.history {
 		known[id] = true
 	}
+	// ★ 2026-12-14（实测「假删」）：`task rm` 只摘账不删目录 ⇒ 每次启动/周期对账把件收回
+	//   （一次 rm 13 条，重启回来 4 条 running）。墓碑 = 删除时落的一行 id；
+	//   对账见到墓碑**一律不收**（目录可能因权限没删掉，但账绝不会复活）。
+	tombs := loadTaskTombstones()
 	recovered := 0
 	for _, e := range ents {
 		if !e.IsDir() || !strings.HasPrefix(e.Name(), "task-") {
@@ -55,6 +62,9 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 		id := e.Name()
 		if known[id] {
 			continue
+		}
+		if tombs[id] {
+			continue // 已人工删除 ⇒ 不收回
 		}
 		// ★ 2026-11-21（缺口「对账收回造垃圾任务」）：**不再拿报告首行当描述**。
 		//   实测 74 条垃圾任务，描述形如「（对账收回 · 原报告首行）已收口。」—— 首行往往是
@@ -125,4 +135,36 @@ func taskFromAccount(id string) *Task {
 		return t
 	}
 	return nil
+}
+
+// taskTombstonePath —— 已删除任务的墓碑账（一行一个 task id）。
+//
+// 为什么要它（2026-12-14）：对账器以「盘上有目录」为真源，而 `task rm` 当时只摘账本，
+// 于是删掉的件在下次启动时被「收回」成 paused/running —— 删除等于没删。
+// 墓碑是**删除意图**的持久记录；目录删没删掉都不影响它不再复活。
+func taskTombstonePath() string {
+	return filepath.Join(statepath.Dir(), "zerg-task-tombstones.txt")
+}
+
+func loadTaskTombstones() map[string]bool {
+	out := map[string]bool{}
+	raw, err := os.ReadFile(taskTombstonePath())
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			out[line] = true
+		}
+	}
+	return out
+}
+
+func appendTaskTombstone(id string) {
+	f, err := os.OpenFile(taskTombstonePath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString(id + "\n")
 }

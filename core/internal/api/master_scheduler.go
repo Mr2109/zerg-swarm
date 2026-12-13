@@ -4067,6 +4067,15 @@ func (s *MasterScheduler) DeleteTask(taskID string) error {
 		return fmt.Errorf("归档失败（未删除）：%w", err)
 	}
 	delete(s.history, taskID)
+	// ★ 2026-12-14（实测假删）：账删了、盘上 `<state>/zerg-tasks/<id>/` 还在 ⇒ 启动/周期对账
+	//   按目录把件"收回"，删除等于没删（一次 rm 13 条，重启回来 4 条 running）。
+	//   真删 = 落墓碑 + 删目录；墓碑让对账器**不再收回**（即使目录因权限没删掉）。
+	appendTaskTombstone(taskID)
+	if dir := taskDirForTask(ht); dir != "" {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("⚠️ scheduler: 删除任务目录失败 %s: %v（已落墓碑，不会再被收回）", dir, err)
+		}
+	}
 	// ★ 2026-12-07（05-05 同类 · 25-06 根因）：这里原用包级 `saveTasksLocked`，
 	//   它每次现读包级 `tasksFile` —— 测试夹具一改全局，删除任务的落盘就会写到**别处**
 	//   （-shuffle 下随机红）。改为实例构造期快照的 `s.persistPath`，与后台 goroutine 同口径。
