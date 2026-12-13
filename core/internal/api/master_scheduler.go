@@ -1194,6 +1194,14 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		if task.SessionID != "" {
 			s.chatInflight++
 		}
+		// ★ 件锁闸（治本 §15.2）：要碰的件被别的在跑任务占着 ⇒ 本轮不派，原样放回队列。
+		//   不判失败、不降级 —— 只是**排队**，等持有者收口（日志写明等哪一件、谁持有）。
+		if holder, f := s.fileLockConflictLocked(task); f != "" {
+			log.Printf("🔒 scheduler: task %s 本轮不派 —— 等件锁 %s（持有者 %s）", task.ID, f, holder)
+			deferred = append(deferred, task)
+			pushedBack++
+			continue
+		}
 		// ★ F-2（2026-12-13）：派发速率闸 —— 6/h 稳态 · 8/h 上限 · 4/30min。
 		//   超了就把件**原样放回队列**（不丢、不改序），本轮不再挑它。
 		if okRate, whyRate := rateAllow(now); !okRate {
@@ -2480,6 +2488,58 @@ func anyDegradedStep(task *Task) bool {
 		}
 	}
 	return false
+}
+
+// ── 件锁（治本 §15.2：件即资源，锁即依赖）───────────────────────────────
+//
+// ★ 2026-12-13 Mr2109 拍板：同件同时只许一个任务改。
+//   取代「人写 --depends-on」—— 改同一件必然要拿锁，不存在"忘写"这回事。
+//   只锁**已存在**的件：新增件（两个任务各自新建不同文件）不算冲突。
+//   锁表**每轮从 s.running 现算**，不做 acquire/release 记账 ⇒ 没有"忘记释放"的漏洞。
+
+// taskScopeFilesAt —— 该任务要触碰的件（相对仓根），只保留**已存在**的那些。
+func taskScopeFilesAt(root string, t *Task) []string {
+	if t == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range append(append([]string{}, t.ExpectedFiles...), t.ScopePaths...) {
+		f = strings.TrimSpace(f)
+		if f == "" || seen[f] || strings.ContainsAny(f, "*?[") {
+			continue
+		}
+		seen[f] = true
+		if _, err := os.Stat(filepath.Join(root, f)); err != nil {
+			continue // 新增件 ⇒ 不占锁
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// fileLockConflictLocked —— 本任务要碰的件里，有没有被**别的在跑任务**占着。返回(持有者, 件)。
+func (s *MasterScheduler) fileLockConflictLocked(task *Task) (string, string) {
+	root := statepath.WorkspaceRoot()
+	mine := taskScopeFilesAt(root, task)
+	if len(mine) == 0 {
+		return "", ""
+	}
+	for id, other := range s.running {
+		if id == task.ID || other == nil {
+			continue
+		}
+		theirs := map[string]bool{}
+		for _, f := range taskScopeFilesAt(root, other) {
+			theirs[f] = true
+		}
+		for _, f := range mine {
+			if theirs[f] {
+				return id, f
+			}
+		}
+	}
+	return "", ""
 }
 
 func dirExists(p string) bool {
