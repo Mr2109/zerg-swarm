@@ -131,11 +131,12 @@ func stepPrompt(task *Task, idx int) string {
 //
 //	全量 ≤600 字；超了就截到 300 字（精简层）并指回权威件；文件不存在 ⇒ 只给指针（权威件路径）。
 func handoffTextForStep(task *Task, idx int) string {
-	if task == nil || idx <= 0 || idx > len(task.Steps) {
+	// idx 是**0-based 步下标**（与 runTaskSteps 的循环变量一致）：第 2 步 idx=1 ⇒ 读上一步 handoff-<步号>.md。
+	if task == nil || idx < 1 || idx >= len(task.Steps) {
 		return ""
 	}
 	dir := filepath.Join(taskWorkRoot(), task.ID)
-	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("handoff-%d.md", idx)))
+	b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("handoff-%d.md", task.Steps[idx-1].N)))
 	art := stepArtifactPath(task.ID, task.Steps[idx-1].N)
 	if err != nil || strings.TrimSpace(string(b)) == "" {
 		if art == "" {
@@ -153,11 +154,12 @@ func handoffTextForStep(task *Task, idx int) string {
 
 // ensureHandoffForStep —— 幂等落盘：本步（1-based i）开跑前把**上一步**的交接单写出来。
 func ensureHandoffForStep(task *Task, i int) {
-	if task == nil || i <= 1 {
+	// i 也是 0-based 步下标：i>=1 时先给第 i-1 步（步号 steps[i-1].N）落交接单。
+	if task == nil || i < 1 || i >= len(task.Steps) {
 		return
 	}
 	dir := filepath.Join(taskWorkRoot(), task.ID)
-	prev := task.Steps[i-2].N
+	prev := task.Steps[i-1].N
 	// 文件名按**步号**对齐（handoff-<步号>.md）—— 注入端也按步号读，两边必须同一套编号。
 	// （原来走 WriteHandoffBrief 的顺序编号，会和注入端的步号对不上，且重复调用会多写一份。）
 	path := filepath.Join(dir, fmt.Sprintf("handoff-%d.md", prev))

@@ -80,14 +80,14 @@ func TestEnsureHandoffForStepWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ensureHandoffForStep(task, 2)
+	ensureHandoffForStep(task, 1)
 	if _, err := os.Stat(filepath.Join(dir, "handoff-1.md")); err != nil {
 		t.Fatalf("第 2 步开跑前应落 handoff-1.md：%v", err)
 	}
 
 	// 幂等：再跑一次不能多出 handoff-2.md，也不能改已有内容
 	before, _ := os.ReadFile(filepath.Join(dir, "handoff-1.md"))
-	ensureHandoffForStep(task, 2)
+	ensureHandoffForStep(task, 1)
 	after, _ := os.ReadFile(filepath.Join(dir, "handoff-1.md"))
 	if string(before) != string(after) {
 		t.Fatal("已有交接单不应被重写（append-only）")
