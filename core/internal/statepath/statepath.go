@@ -54,7 +54,15 @@ func dirRaw() string {
 }
 
 // File — 状态目录下的文件绝对路径
-func File(name string) string { return filepath.Join(Dir(), name) }
+func File(name string) string {
+	p := filepath.Join(Dir(), name)
+	if dir := filepath.Dir(p); dir != Dir() {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return p
+		}
+	}
+	return p
+}
 
 // MigrateIfNeeded — 旧 /tmp 文件 → 状态目录（一次性；目标已存在则跳过；失败仅告警不阻断）
 func MigrateIfNeeded(legacyPath, name string) string {
