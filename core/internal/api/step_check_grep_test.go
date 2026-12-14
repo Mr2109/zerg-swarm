@@ -29,3 +29,19 @@ func TestStepCheckVacuousGrepVariants(t *testing.T) {
 		}
 	}
 }
+
+// TestStepCheckAllowedGrep —— 判据白名单必须收 grep（带件的断言是常态写法）。
+// 实测事故（2026-12-14）：`grep -Eq '^verdict: …' reports/x.md` 被判"不在白名单"⇒ rc=-1
+// ⇒ 步永不收口，两条任务各空转 80/110 次。
+func TestStepCheckAllowedGrep(t *testing.T) {
+	ok, why := stepCheckAllowed("grep -Eq '^verdict: (holds|rejected|needs_decision)$' reports/a.md")
+	if !ok {
+		t.Fatalf("grep 判据应被放行，实际被拒：%s", why)
+	}
+	if ok, _ := stepCheckAllowed("curl http://example.com"); ok {
+		t.Fatal("curl 不该在白名单里")
+	}
+	if ok, _ := stepCheckAllowed(""); ok {
+		t.Fatal("空判据不该放行")
+	}
+}

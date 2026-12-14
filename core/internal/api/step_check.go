@@ -34,7 +34,14 @@ var ErrStepCheckBudget = errors.New("step check 超时（归 budget，不计失�
 // 为什么这么窄：这条命令是**模型写进任务件**的文本，会被系统真执行。
 // 只放「本仓自己的 CLI + 构建/测试/查看」四类只读或半只读入口。
 // `cd ` 是为了 `cd core && go build ./...` 这种跨目录判据（2026-11-19 实测需要）。
-var stepCheckAllow = []string{"zerg ", "go ", "git ", "stat ", "test ", "cd "}
+// stepCheckAllow —— 判据命令白名单（**前缀**匹配）。
+//
+// ★ 2026-12-14（实测 idea-…-58 / idea-…-30 空转 80–110 次）：判据写成
+//
+//	`grep -Eq '^verdict: (holds|rejected|needs_decision)$' reports/xxx.md`
+//	—— "grep" 不在白名单里 ⇒ 命令被拒（rc=-1）⇒ 步永不收口、模型反复重试到轮次打光。
+//	判据本质就是"对产物做断言"，grep/rg/find 是这类断言最常用的写法，必须收。
+var stepCheckAllow = []string{"zerg ", "go ", "git ", "stat ", "test ", "cd ", "grep ", "rg ", "find ", "diff ", "cmp ", "wc "}
 
 // stepCheckVacuous —— 判据「恒真」（跑了必返回 0，永远测不出没做）⇒ 不算判据。
 //
