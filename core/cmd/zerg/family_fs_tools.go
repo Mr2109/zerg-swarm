@@ -1280,6 +1280,15 @@ func cmdFSWrite(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "用法：%s fs write <件> [--content <文本> | --content-stdin | --replace <补丁件> [--at <件:行>]] [--append] [--by <谁>] [--allow-sibling-repo <名>] [--dry-run | --yes]\n", progName)
 		return exitUsage
 	}
+	// ★ 2026-12-14（实测 idea-…-58：模型把报告写进 `<state>/zerg-tasks/<id>/`，
+	//   而步判据查的是工作树 `reports/…` ⇒ 步2 永远 False、任务空转）
+	//   口径：任务产物只许落**工作树**；系统状态目录是系统自己的进度面，任务不许往里写。
+	if p := strings.TrimSpace(inv.args[0]); fsTargetIsStateTaskDir(p) {
+		inv.setErr("usage", "path_system_dir", "产物不许写系统状态目录")
+		fmt.Fprintf(stderr, "%s: ★ 拒执 —— 产物必须写**工作树**（如 `reports/<名>.md` 的相对路径），"+
+			"不许写 `~/.zerg/state/zerg-tasks/<id>/`（那是系统进度面，步判据查不到）⇒ 退码 2\n", progName)
+		return exitUsage
+	}
 	contentGiven := inv.hasFlag("--content")
 	stdinGiven := inv.hasFlag("--content-stdin")
 	// ★ 2026-11-04：`--content-file <仓外件>` = 第三种「整件写」来源（对话面给不了 stdin、--content 只能单行）
@@ -2234,4 +2243,23 @@ func fsInspectVolume(abs string, st os.FileInfo, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "total_bytes=%d\n", int64(s.Blocks)*int64(s.Bsize))
 	fmt.Fprintf(stdout, "free_bytes=%d\n", int64(s.Bfree)*int64(s.Bsize))
 	return exitOK
+}
+
+// fsTargetIsStateTaskDir —— 目标是不是「系统任务进度目录」`<state>/zerg-tasks/<id>/…`。
+//
+// 为什么单独一道（2026-12-14 实测 idea-…-58）：任务把报告写进这里，而步判据查的是
+// 工作树里的 `reports/…` ⇒ 判据永远不成立、任务空转到轮次打光。
+// 系统自己的进度件由 Go 内部写，不经 `fs write`，所以这条不会误伤。
+func fsTargetIsStateTaskDir(p string) bool {
+	s := strings.TrimSpace(p)
+	if s == "" {
+		return false
+	}
+	if s == "~" || strings.HasPrefix(s, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			s = filepath.Join(home, strings.TrimPrefix(strings.TrimPrefix(s, "~"), "/"))
+		}
+	}
+	c := filepath.Clean(filepath.FromSlash(s))
+	return strings.Contains(c, string(filepath.Separator)+"state"+string(filepath.Separator)+"zerg-tasks"+string(filepath.Separator))
 }
