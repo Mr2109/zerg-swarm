@@ -336,6 +336,9 @@ const (
 	// gapBorrowReal —— 值 `real` = 借用**缺省真源**（`~/.zerg/state/zerg-cli-gaps.jsonl`）：
 	// `ZERG_STATE_DIR` 仍指着沙箱（写面/审计/锁都落沙箱那条口径不变），只有**读**走真源。
 	gapBorrowReal = "real"
+	// gapBorrowControlledEnv —— 受控跨区借用档：跨区源可双向读写（受审计闸管辖），
+	// 不再把孤岛当常态。与只读借用互斥（受控档存在时忽略只读档的写面拒执）。
+	gapBorrowControlledEnv = "ZERG_GAP_LEDGER_BORROW_CONTROLLED"
 )
 
 // gapBorrowResolve —— 只读借用档的**唯一取值口**（四态）：
@@ -372,6 +375,20 @@ func gapBorrowResolve() (string, bool, error) {
 // 值认不出来时不许当成「没开档」静默放行 —— 那会把写打到真源上。
 func gapBorrowArmed() bool { _, armed, _ := gapBorrowResolve(); return armed }
 
+// gapBorrowControlledArmed —— 受控跨区借用档是否在册（写面放行用）。
+// 受控档存在时写面不再被只读借用拒执（受审计闸管辖，可双向读写）。
+// 取值口径同 gapBorrowResolve：未设 / 空串 ⇒ 未开档；绝对路径 ⇒ 在册。
+func gapBorrowControlledArmed() bool {
+	v := strings.TrimSpace(os.Getenv(gapBorrowControlledEnv))
+	if v == "" {
+		return false
+	}
+	if v == gapBorrowReal {
+		return true
+	}
+	return filepath.IsAbs(v)
+}
+
 // gapBorrowNote —— 借用档在册时的一行自报（stderr · **零改 stdout 字节**）。
 // 口径与 `approve` 族「状态目录必须被印出来」（`GAP-20260927-199`）同一条：旋钮改了什么
 // 必须看得见，✗ 不许静默换真源。
@@ -407,6 +424,9 @@ func gapBorrowUsageRefusal(inv *invocation, stderr io.Writer) int {
 // 兜底（防呆⑤：写面在物理上够不到借来的真源，哪怕日后有人新开一条写路）。
 func gapBorrowWriteRefusal(inv *invocation, stderr io.Writer, cmd string) int {
 	if !gapBorrowArmed() {
+		return exitOK
+	}
+	if gapBorrowControlledArmed() {
 		return exitOK
 	}
 	src, _, err := gapBorrowResolve()
