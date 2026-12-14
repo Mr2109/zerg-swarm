@@ -1217,14 +1217,9 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 			pushedBack++
 			continue
 		}
-		// ★ F-2（2026-12-13）：派发速率闸 —— 6/h 稳态 · 8/h 上限 · 4/30min。
-		//   超了就把件**原样放回队列**（不丢、不改序），本轮不再挑它。
-		if okRate, whyRate := rateAllow(now); !okRate {
-			log.Printf("🚦 scheduler: task %s 本轮不派 —— %s", task.ID, whyRate)
-			deferred = append(deferred, task)
-			pushedBack++
-			continue
-		}
+		// ★ 2026-12-14（Mr2109 拍）：**拆掉 F-2 派发速率闸**。现在按**设备**派单（空闲设备用它
+		//   自己驻留的模型），不再有「一单换一次模型 ⇒ 反复冷启」的顾虑 ⇒ 速率闸完全无用，
+		//   且今天两次把 4 路并发位空着不派（重试也吃额度）。派发约束只留：并发位（maxConcurrent）+ 件锁。
 		task.Status = StatusRunning
 		// R7 GAP-20260929-26 ①: 领取面 —— 派发即盖「谁/何时取走 + 心跳起算」。
 		claimAt := now
@@ -1232,7 +1227,6 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 		task.ClaimedBy = "local"
 		task.HeartbeatAt = &claimAt
 		s.running[task.ID] = task
-		rateNote(now) // ★ F-2：记本次派发（速率窗口）
 		log.Printf("🔄 scheduler: dispatching task %s (%s)", task.ID, task.Description)
 		pending = append(pending, task)
 	}
