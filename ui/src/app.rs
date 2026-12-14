@@ -131,6 +131,29 @@ fn fmt_token_total(n: i64) -> String {
     }
 }
 
+/// fleet_lock_view —— 设备卡「模型锁」标记的**纯读数**（CAND-20261206-194：UI 侧此前只有内联取值，
+/// 无任何单测覆盖；抽成函数即可用 mock 快照直接判据）。
+///
+/// 返回 `(locked_model, locked_until, is_locked)`：
+/// - `locked_model`：后端 `/api/status` 快照里 `locked_model` 字符串；缺键 / 类型不对 / null ⇒ 空串。
+/// - `locked_until`：锁到期时刻（ISO 串）；缺 ⇒ 空串（后端 omitempty ⇒ 无锁时整键不出现）。
+/// - `is_locked`：`!locked_model.is_empty()` —— 与旧内联判据逐字等价（空串即未锁），
+///   故 🔒/🔓 图标与点击翻转 `new_locked = !is_locked` 的行为不变。
+fn fleet_lock_view(mv: &serde_json::Value) -> (String, String, bool) {
+    let locked_model = mv
+        .get("locked_model")
+        .and_then(|n| n.as_str())
+        .unwrap_or("")
+        .to_string();
+    let locked_until = mv
+        .get("locked_until")
+        .and_then(|n| n.as_str())
+        .unwrap_or("")
+        .to_string();
+    let is_locked = !locked_model.is_empty();
+    (locked_model, locked_until, is_locked)
+}
+
 fn resource_field(item: &serde_json::Value, key: &str) -> String {
     match item.get(key).and_then(|v| v.as_str()) {
         Some(s) if !s.trim().is_empty() => s.to_string(),
@@ -2228,10 +2251,8 @@ impl ZergApp {
                                                             .color(color)
                                                             .strong(),
                                                     );
-                                                    let locked_model = mv
-                                                        .get("locked_model")
-                                                        .and_then(|n| n.as_str())
-                                                        .unwrap_or("");
+                                                    let (locked_model, _locked_until, is_locked) =
+                                                        fleet_lock_view(mv);
                                                     let is_locked = !locked_model.is_empty();
                                                     let lock_icon =
                                                         if is_locked { "🔓" } else { "🔒" };
@@ -4510,6 +4531,68 @@ fn fmt_wait(secs: i64) -> String {
         format!("{}m", secs / 60)
     } else {
         format!("{}h", secs / 3600)
+    }
+}
+
+#[cfg(test)]
+mod fleet_lock_view_tests {
+    //! CAND-20261206-194：设备卡「模型锁」读数的 UI 侧单测（mock 快照，不打网络）。
+    //!
+    //! 背景：后端 `locked_model` 早有投影单测（core/internal/api/fleet_lock_test.go
+    //! TestFleetLockProjection），但 UI 侧把取值内联在卡片闭包里 ⇒ 无测可依。
+    //! 抽出 `fleet_lock_view` 后用 mock 快照直接判据。
+    //!
+    //! 四条判据：① 有锁 ⇒ 原样透出模型名且 is_locked；② 无锁（整键不出现，
+    //! 后端 omitempty 口径）⇒ 空串且未锁；③ 空串同缺；④ 类型不对（null/数字）⇒ 不 panic、当未锁。
+
+    use super::fleet_lock_view;
+    use serde_json::json;
+
+    /// ① 有锁：mock 一条带 locked_model/locked_until 的快照 ⇒ 两值如实透出。
+    #[test]
+    fn locked_snapshot_projects_model_and_until() {
+        let mv = json!({
+            "machine": "Mr2109",
+            "locked_model": "qwen4-35b",
+            "locked_until": "2026-12-15T00:00:00+08:00"
+        });
+        let (model, until, is_locked) = fleet_lock_view(&mv);
+        assert_eq!(model, "qwen4-35b");
+        assert_eq!(until, "2026-12-15T00:00:00+08:00");
+        assert!(is_locked, "有 locked_model 就是已锁");
+    }
+
+    /// ② 无锁：后端 `omitempty` ⇒ 无锁时整键不出现（缺 ≠ 空串，但结果都是未锁）。
+    #[test]
+    fn missing_keys_mean_unlocked() {
+        let mv = json!({"machine": "Mr2109", "load": 0.12});
+        let (model, until, is_locked) = fleet_lock_view(&mv);
+        assert_eq!(model, "");
+        assert_eq!(until, "");
+        assert!(!is_locked);
+    }
+
+    /// ③ 空串同缺（负控：把判据改成「键存在即锁」⇒ 本条必红）。
+    #[test]
+    fn empty_string_counts_as_unlocked() {
+        let mv = json!({"machine": "Mr2109", "locked_model": "", "locked_until": ""});
+        let (model, _until, is_locked) = fleet_lock_view(&mv);
+        assert_eq!(model, "");
+        assert!(!is_locked, "空串不许被当已锁");
+    }
+
+    /// ④ 类型不对：null / 数字都不许 panic，一律按未锁处理（UI 不许因脏数据崩）。
+    #[test]
+    fn wrong_types_are_tolerated() {
+        for mv in [
+            json!({"locked_model": null}),
+            json!({"locked_model": 42}),
+            json!({"locked_model": {}}),
+        ] {
+            let (model, _until, is_locked) = fleet_lock_view(&mv);
+            assert_eq!(model, "");
+            assert!(!is_locked);
+        }
     }
 }
 
