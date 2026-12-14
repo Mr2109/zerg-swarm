@@ -254,6 +254,12 @@ func cocoonTreeCollect(id string) ([]*cocoon.Meta, []*cocoon.Spec, error) {
 			// ★ 2026-12-12（实测）：把**源目录**（如 `cocoons/demo-app`，无 meta）当成茧 id ⇒
 			//   整棵树报错退出，一条真茧都看不到。口径同 `cocoon ls`：无 meta 的目录不是茧
 			//   （源目录/孤儿/坏账）⇒ **跳过并计数**，✗ 不打断整棵树；显式点名某 id 时仍按错报。
+			// 回退优先：meta 读不到时先尝试读墓碑（cocoon rm 删目录后 meta 没了但墓碑在）。
+			if tm, terr := cocoon.ReadTombstone(cocoonRoot(), cid); terr == nil {
+				metas = append(metas, tm)
+				specs = append(specs, nil)
+				continue
+			}
 			if id == "" {
 				skipped++
 				continue
