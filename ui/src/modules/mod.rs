@@ -239,6 +239,7 @@ pub fn build_registry() -> ModuleRegistry {
         is_group: false,
     });
     // 任务工作台（2026-12-12 · 设计稿 v2）：文件面 + 只读代码面 + 动作面
+    // ★ 2026-12-14（Mr2109 定）：从「主控在线」父页移到「任务」父组 —— 工作台是干活的面，不是在线状态面。
     reg.register(ModuleManifest {
         id: "workbench",
         name_key: "mod.workbench.name",
@@ -246,8 +247,8 @@ pub fn build_registry() -> ModuleRegistry {
         desc_key: "mod.workbench.desc",
         is_core: false,
         version: env!("CARGO_PKG_VERSION"),
-        parent: Some("main-online"),
-        order: 20,
+        parent: Some("tasks-group"),
+        order: 40,
         is_group: false,
     });
     // ↑ L2 自动升级页（2026-09-11）——2026-09-13 起并入「主控在线」父页

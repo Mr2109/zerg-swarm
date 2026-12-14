@@ -611,9 +611,43 @@ impl ZergApp {
                         .collect();
                     // APP-A03（2026-09-10 审计）: 后端会产出 waiting_retry（环境故障挂起，机器恢复自动重派）
                     // 原实现三个分组都不含它 → 任务在界面凭空消失、右键不可达。补专门分组。
+                    // Mr2109 2026-12-14 定：「跑完但还没合并」的件不进完成，先进人工审；
+                    // 意见转化件（idea-*）在派生代码任务前同样不进完成。
+                    // 先把「待合并」算成一个 id 集合（守卫用完即放，避免与后面的可变借用打架）
+                    let merge_pending_ids: std::collections::HashSet<String> = {
+                        let mg = lock_recover(&self.merge);
+                        list.iter()
+                            .filter(|t| {
+                                let id = t.id.as_deref().unwrap_or("");
+                                matches!(merge_state_of(&mg, id), Some((st, _)) if st == "pending")
+                            })
+                            .filter_map(|t| t.id.clone())
+                            .collect()
+                    };
+                    let needs_merge = |t: &crate::api::TaskInfo| -> bool {
+                        t.id.as_deref()
+                            .map(|id| merge_pending_ids.contains(id))
+                            .unwrap_or(false)
+                    };
+                    let impl_exists = |cid: &str| -> bool {
+                        let want = format!("impl-{cid}");
+                        list.iter()
+                            .any(|x| x.slice_id.as_deref() == Some(want.as_str()))
+                    };
+                    let idea_waiting_code = |t: &crate::api::TaskInfo| -> bool {
+                        let sl = t.slice_id.as_deref().unwrap_or("");
+                        match sl.strip_prefix("idea-") {
+                            Some(cid) => !impl_exists(cid),
+                            None => false,
+                        }
+                    };
                     let done: Vec<_> = list
                         .iter()
-                        .filter(|t| t.status.as_deref() == Some("done"))
+                        .filter(|t| {
+                            t.status.as_deref() == Some("done")
+                                && !needs_merge(t)
+                                && !idea_waiting_code(t)
+                        })
                         .collect();
                     // Mr2109: 失败任务单独成组（不再混入完成组）。
                     // ★ 2026-11-16 R1 起失败态是 `retry`（可续跑），`failed` 只留存量 ⇒ 两态都归这组。
@@ -621,10 +655,17 @@ impl ZergApp {
                         .iter()
                         .filter(|t| matches!(t.status.as_deref(), Some("retry") | Some("failed")))
                         .collect();
-                    // Mr2109: 人工审查任务单独成组
+                    // Mr2109: 人工审查单独成组 —— 含三类：
+                    //   ① 后端判 manual_review（须人拍板）
+                    //   ② done 但「待合并」（未进主树 ⇒ 不算完成）
+                    //   ③ done 的意见转化件，还没派生代码任务
                     let manual_review: Vec<_> = list
                         .iter()
-                        .filter(|t| t.status.as_deref() == Some("manual_review"))
+                        .filter(|t| {
+                            let s = t.status.as_deref().unwrap_or("");
+                            s == "manual_review"
+                                || (s == "done" && (needs_merge(t) || idea_waiting_code(t)))
+                        })
                         .collect();
                     // Mr2109: 取消任务单独成组
                     let cancelled: Vec<_> = list
@@ -1199,6 +1240,36 @@ impl ZergApp {
             ui.label(format!("ID: {}", t.id.as_deref().unwrap_or("?")));
             // ★ 2026-12-14（Mr2109 实测：点开「人工审」的件，详情里看不到要拍什么、也点不动）：
             //   manual_review 件在详情**顶部**直出「问题正文 + 两个动作」，不让人去猜。
+            // ★ 2026-12-14（Mr2109 定）：跑完但**还没并进主树**的件不算完成 ⇒ 停在人工审。
+            //   详情里直说原因和出路，别让人以为「done 了就没事了」。
+            let pending_merge = {
+                let g = lock_recover(&self.merge);
+                let id = t.id.as_deref().unwrap_or("");
+                matches!(merge_state_of(&g, id), Some((st, _)) if st == "pending")
+            };
+            if pending_merge && t.status.as_deref() == Some("done") {
+                ui.add_space(4.0);
+                egui::Frame::group(ui.style())
+                    .fill(egui::Color32::from_rgb(36, 40, 48))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("⏳ 待合并（未进主树 ⇒ 不算完成）")
+                                .strong()
+                                .color(egui::Color32::from_rgb(230, 180, 80)),
+                        );
+                        ui.add_space(3.0);
+                        ui.label(
+                            "这件的改动还在它的工作树里，没有并进主树。\
+                             并进主树（收件）之后才会进入「完成」组。",
+                        );
+                        ui.add_space(4.0);
+                        let id = t.id.as_deref().unwrap_or("");
+                        ui.weak(format!(
+                            "zerg task diff {id}   # 看改动\nzerg task logs {id}  # 看这次跑的日志"
+                        ));
+                    });
+                ui.add_space(4.0);
+            }
             if t.status.as_deref() == Some("manual_review") {
                 ui.add_space(4.0);
                 egui::Frame::group(ui.style())
