@@ -561,6 +561,9 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 	//   连续 N 轮零写盘 ⇒ 判"只读不收口"收工（让任务带证据收口，别耗机时）。
 	noWriteRounds := 0
 	softNudged := false
+	// hardNudged：硬闸先"强制收口一次"（GAP-20261214-03），再给宽限 —— 只读任务天然零写盘，
+	// 不能拿写盘次数当"有没有干活"的唯一判据，否则正当的只读调研会被半路掐死。
+	hardNudged := false
 	firstWriteRound := 0
 	for round := startRound; round <= lastRound; round++ {
 		lastRoundSeen = round
@@ -1410,7 +1413,18 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			msgs = append(msgs, map[string]any{"role": "user", "content": ReadOnlyNudge})
 			log.Printf("💡 loopcore: 只读 %d 轮 / %d 次调用、零写盘 ⇒ 注入落盘引导", noWriteRounds, toolCallsRun)
 		}
-		if noWriteRounds >= 12 && toolCallsRun >= 24 {
+		if noWriteRounds >= 12 && toolCallsRun >= 24 && !hardNudged {
+			// ★ 2026-12-14（GAP-20261214-03 实测）：硬闸直接杀会**误杀正当的只读任务**。
+			//   codeA 按"只读"要求读源码到第 18 轮被判死，产出全丢 —— 读型任务天然不写盘，
+			//   写盘次数不是"有没有干活"的可靠判据。
+			//   改成两段：先**强制收口一次**（要求它现在就用已读到的证据给结论），
+			//   再给宽限；仍不产出才判死。这样长只读调研不会被半路掐断。
+			hardNudged = true
+			emit("read_only_hard_nudge", mustJSON(map[string]any{"rounds": noWriteRounds, "calls": toolCallsRun}))
+			msgs = append(msgs, map[string]any{"role": "user", "content": ReadOnlyForceClose})
+			log.Printf("🛑 loopcore: 只读 %d 轮 / %d 次调用 ⇒ 注入**强制收口**（不再直接判死）", noWriteRounds, toolCallsRun)
+		}
+		if noWriteRounds >= 16 && toolCallsRun >= 32 && hardNudged {
 			log.Printf("🛑 loopcore: 只读不收口 —— 连续 %d 轮零写盘（工具调用 %d 次）⇒ 收工", noWriteRounds, toolCallsRun)
 			emit("spin_stop", mustJSON(map[string]any{"kind": "no_write", "rounds": noWriteRounds, "calls": toolCallsRun}))
 			res.ExitKind = "spin"

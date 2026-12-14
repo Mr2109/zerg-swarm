@@ -251,6 +251,16 @@ func (g *Gateway) routeToPinned(model, machine, source, missingMode string, requ
 			ev, why = evResident, fmt.Sprintf("子端 /eggs 实测 state=%s（心跳账尚未刷新）", st)
 		}
 	}
+	// ★ 按设备派（Mr2109 2026-12-14 定 · GAP-20261214-02）：
+	//   pin 到某台、但该机**没有请求的那枚模型**，而它**驻留着别的模型** ⇒ 就用那台现挂的。
+	//   规矩是"设备是什么模型，就用什么模型做"，不是让调用方反查设备挂什么模型。
+	//   以前这里直接 fail-closed，于是 `zerg chat ask --machine pc01` 恒 503
+	//   （对话默认模型 qwen4-35b，而 pc01 驻留 qwen38-strata）。
+	//   探不到任何驻留 ⇒ 维持下面原来的 fail-closed，语义一字节不变。
+	if alt, ok := g.residentModelOn(machine, canon); ok && alt != canon {
+		log.Printf("🎯 route_pin: model=%s pin=%s 上没这枚、但驻留着 %s ⇒ 按设备派，改跑 %s", canon, machine, alt, alt)
+		return g.routeToPinned(alt, machine, source, "", required)
+	}
 	warmHost, warmWhy := g.warmCandidateFor(canon, machine)
 	switch ev {
 	case evAbsent:

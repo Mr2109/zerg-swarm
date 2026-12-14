@@ -852,6 +852,19 @@ func (g *Gateway) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 	// 2.8 必需能力 required 已在 2.7 求解（待修补 #38 ①：前移到复合模型分支之前，
 	// 否则复合分支在求解前就 return，带图请求整条绕过门槛）。此处直接用于按**目标引擎**的路由硬门槛。
+	// ★ 按设备派（Mr2109 2026-12-14 定）：**指定了机器，就以该机驻留的模型为准**。
+	//   实况（GAP-20261214-02）：对话默认模型 qwen4-35b，pc01 驻留 qwen38-strata ⇒
+	//   `zerg chat ask --machine pc01` 以前直接 503「显式指定机器…无可用引擎」。
+	//   规矩是"设备是什么模型就用什么模型做"，不该让调用方反查设备挂什么模型。
+	//   探不到任何驻留 ⇒ 不改（fail-closed，保持原行为）。
+	if mh := machineHeaderOf(r); mh != "" {
+		if alt, ok := g.residentModelOn(mh, model); ok && alt != model {
+			log.Printf("🎯 按设备派：machine=%s 驻留 %s ⇒ 本次模型 %s → %s", mh, alt, model, alt)
+			model = alt
+			forwardBody = adapter.JsonSetField(forwardBody, "model", alt)
+		}
+	}
+
 	route, err := g.pickRouteForRequestMode(model, machineHeaderOf(r), pinMissingOf(r), sessionID, prompt, required...)
 	if err != nil {
 		log.Printf("route selection failed: %v", err)
