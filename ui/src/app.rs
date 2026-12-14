@@ -619,7 +619,14 @@ impl ZergApp {
                         list.iter()
                             .filter(|t| {
                                 let id = t.id.as_deref().unwrap_or("");
-                                matches!(merge_state_of(&mg, id), Some((st, _)) if st == "pending")
+                                // ★ 2026-12-14（Mr2109 问：待合并但有作废的还要人工审吗）——
+                                //   `superseded` = 该件已被后续提交取代、内容已进主树 ⇒ **不需要再合并**
+                                //   ⇒ 不进人工审（回到完成组，按「待合并·作废」显示）；
+                                //   只有「真待合并」（pending 且非 superseded）和「冲突」才要人。
+                                match merge_state_of(&mg, id) {
+                                    Some((st, fl)) => st == "pending" && fl != "superseded",
+                                    None => false,
+                                }
                             })
                             .filter_map(|t| t.id.clone())
                             .collect()
@@ -1245,7 +1252,11 @@ impl ZergApp {
             let pending_merge = {
                 let g = lock_recover(&self.merge);
                 let id = t.id.as_deref().unwrap_or("");
-                matches!(merge_state_of(&g, id), Some((st, _)) if st == "pending")
+                match merge_state_of(&g, id) {
+                    // 作废（superseded）不算待合并 ⇒ 详情里不应当成"未进主树"
+                    Some((st, fl)) => st == "pending" && fl != "superseded",
+                    None => false,
+                }
             };
             if pending_merge && t.status.as_deref() == Some("done") {
                 ui.add_space(4.0);
