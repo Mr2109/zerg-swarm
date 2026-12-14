@@ -43,13 +43,14 @@ var cocoonGraphFields = []string{"nodes", "edges", "counts", "head"}
 
 // cocoonTreeNode —— 树的一个节点（= 茧内的一个服务）。
 type cocoonTreeNode struct {
-	ID     string      `json:"id"`
-	Kind   string      `json:"kind"` // service | cocoon
-	Health string      `json:"health"`
-	PID    int         `json:"pid,omitempty"`
-	Ports  map[int]int `json:"ports,omitempty"`
-	Deps   []string    `json:"deps,omitempty"`
-	Why    string      `json:"why,omitempty"`
+	ID        string         `json:"id"`
+	Version   string         `json:"version,omitempty"` // 茧版本（来自 Meta.Version，✗ 不是 Schema）
+	Kind      string         `json:"kind"`              // service | cocoon
+	Health    string         `json:"health"`
+	PID       int            `json:"pid,omitempty"`
+	Ports     map[int]int    `json:"ports,omitempty"`
+	Deps      []string       `json:"deps,omitempty"`
+	Why       string         `json:"why,omitempty"`
 }
 
 // cocoonTreeEdge —— 依赖边（from 依赖 to）。
@@ -292,7 +293,7 @@ func cocoonTreeBuild(metas []*cocoon.Meta, specs []*cocoon.Spec) ([]cocoonTreeNo
 		if sp == nil {
 			warns = append(warns, m.ID+"：契约读不到（spec_dir 空或 toml 读不了），只报茧级状态")
 			nodes = append(nodes, cocoonTreeNode{
-				ID: m.ID, Kind: "cocoon", PID: m.PID, Ports: m.Ports,
+				ID: m.ID, Version: m.Version, Kind: "cocoon", PID: m.PID, Ports: m.Ports,
 				Health: cocoonTreeCocoonHealth(m), Why: "无契约 ⇒ 判不了服务面",
 			})
 			continue
@@ -322,7 +323,7 @@ func cocoonTreeBuild(metas []*cocoon.Meta, specs []*cocoon.Spec) ([]cocoonTreeNo
 				}
 			}
 			nodes = append(nodes, cocoonTreeNode{
-				ID: name, Kind: "service", Health: h, PID: m.PID,
+				ID: name, Version: m.Version, Kind: "service", Health: h, PID: m.PID,
 				Ports: m.Ports, Deps: svc.DependsOn, Why: why,
 			})
 			for _, dep := range svc.DependsOn {

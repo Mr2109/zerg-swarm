@@ -168,6 +168,11 @@ type Meta struct {
 
 	// ID — 茧 ID（全局唯一，也是目录名/寻址键）。
 	ID string `json:"id"`
+	// Version — 茧版本（语义化版本号，如 "v1.2.3"）。空 = 未设置。
+	//
+	// ★ 与 Schema 不同：Schema 是 meta 信封格式版本（v0/v1），Version 是茧本身的业务版本。
+	//   tree 视图的节点 Version 字段应填此值，✗ 不许误填 m.Schema。
+	Version string `json:"version,omitempty"`
 	// Schema — 这份记录的信封版本（`MetaSchema`）。空 = schema 格发明之前的老 meta（v0）。
 	//
 	// ★ 读侧纪律见 `validateLocked`：认不得的值 ⇒ `ErrSchemaUnsupported` 拒执；

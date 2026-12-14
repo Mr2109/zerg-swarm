@@ -90,6 +90,41 @@ func TestCocoonTreePropagate(t *testing.T) {
 	}
 }
 
+// ⑥ 版本透传：Meta.Version 必须原样出现在 tree 节点的 version 字段（✗ 不是 Schema）。
+func TestCocoonTreeVersionFromMeta(t *testing.T) {
+	m := &cocoon.Meta{ID: "c-ver", Version: "v1.2.3"}
+	sp := &cocoon.Spec{Services: []cocoon.ServiceSpec{{Name: "svc"}}, Order: []string{"svc"}}
+	nodes, _, _ := cocoonTreeBuild([]*cocoon.Meta{m}, []*cocoon.Spec{sp})
+	if len(nodes) == 0 {
+		t.Fatal("应有节点")
+	}
+	// service 节点
+	found := false
+	for _, n := range nodes {
+		if n.Kind == "service" && n.ID == "svc" {
+			found = true
+			if n.Version != "v1.2.3" {
+				t.Fatalf("service 节点 version 应为 v1.2.3，得 %q", n.Version)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("未找到 service 节点 svc")
+	}
+}
+
+// ⑦ 无契约茧节点：Version 同样来自 m.Version。
+func TestCocoonTreeVersionNoSpec(t *testing.T) {
+	m := &cocoon.Meta{ID: "c-nospec", Version: "v9.9.9"}
+	nodes, _, _ := cocoonTreeBuild([]*cocoon.Meta{m}, []*cocoon.Spec{nil})
+	if len(nodes) != 1 {
+		t.Fatalf("应恰 1 个 cocoon 节点，得 %d", len(nodes))
+	}
+	if nodes[0].Version != "v9.9.9" {
+		t.Fatalf("cocoon 节点 version 应为 v9.9.9，得 %q", nodes[0].Version)
+	}
+}
+
 // ⑤ 探不到（茧 meta 坏）⇒ rc=8，而不是把判不了报成健康。
 func TestCocoonTreeUnreadable(t *testing.T) {
 	root := t.TempDir()
