@@ -65,6 +65,15 @@ func stepCheckVacuous(cmd string) bool {
 	if grepQWithoutFile(c) {
 		return true
 	}
+	// ★ 2026-12-14（实测 idea-…-58 / idea-…-30 空转 80–110 次）：判据写成
+	//   `grep -Eq '^verdict: (holds|rejected|needs_decision)$' reports/xxx.md`
+	//   —— 它**不在**下面那张断言白名单里（白名单只认 `grep -q` / `grep -c`），
+	//   于是被判「无判据」⇒ 步永不收口 ⇒ 模型反复重试到轮次打光。
+	//   口径：只要 grep 指向**具体件**（不是全树裸搜，上面那条已挡），就是可核断言，
+	//   不论 -q / -E / -F / -n / -c 哪种写法。
+	if strings.Contains(c, "grep ") {
+		return false
+	}
 	// 有断言就不算恒真
 	for _, assert := range []string{"grep -q", "grep -c", "test -n", "test -z", "test -s", "test -f",
 		"[ ", "-eq", "-ne", "-gt", "-lt", "$(", "wc -l", "cmp "} {
