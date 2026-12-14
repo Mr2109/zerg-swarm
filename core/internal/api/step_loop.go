@@ -169,6 +169,14 @@ func stepPrompt(task *Task, idx int) string {
 		head.WriteString(hb)
 		head.WriteString("\n\n")
 	}
+	// ★ 2026-12-14（Mr2109 拍 · 治本）：每步自动注入「落点速查」—— 关键词 / 件:行 声明 /
+	//   批量读口令（实测 066000 第 1 步 33 次调用里 22 次是一个个 code find/show）。
+	if qr := quickRefText(task, idx); qr != "" {
+		head.WriteString("【落点速查 · 系统自动生成（只当线索，以现盘为准）】\n")
+		head.WriteString(qr)
+		head.WriteString("\n")
+		log.Printf("🔎 scheduler: task %s 第 %d 步注入落点速查（%d 字）", task.ID, st.N, len([]rune(qr)))
+	}
 	var prev string
 	last := idx
 	if last > 0 {
