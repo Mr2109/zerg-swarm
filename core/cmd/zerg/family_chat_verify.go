@@ -72,16 +72,26 @@ func cmdChatVerify(inv *invocation, stdout, stderr io.Writer) int {
 		return rc
 	}
 	msgs := asList(resp["messages"])
+	// ★ 2026-12-14（Mr2109 拍 · 治本）：**验签锚点从「模型正文」移到「内核的账」**。
+	//   账 = role=tool 的工具消息（内核写的，自带 [EXEC]+[SIG]）；
+	//   助手正文里的 [EXEC] 只是**引用**：exec_id 在账上才算数，不在账上就是伪造/抄错。
+	ledger := map[string]string{} // exec_id -> 账上回执的验签态（ok/bad/unsigned）
 	var blocks []chat.ExecReceipt
 	for _, it := range msgs {
 		o := asObj(it)
 		if o == nil {
 			continue
 		}
-		// 回执可能出现的位置：`role=tool` 的工具消息（ZERG_LOOP_PERSIST=1 时落库），
-		// 以及**助手正文里转抄的那一份**（实测本机 DB：`[EXEC …` 全在 assistant 消息里 ——
-		// 模型把回执抄进回答）。两处都要验：被编造的恰恰是「回答里那一段」。
-		blocks = append(blocks, chat.ExtractExecReceipts(cell(o["content"]), cell(o["id"]), cell(o["role"]))...)
+		if cell(o["role"]) != "tool" {
+			continue
+		}
+		for _, r := range chat.ExtractExecReceipts(cell(o["content"]), cell(o["id"]), "tool") {
+			st, _ := chat.VerifyExecReceipt(r, key)
+			if _, seen := ledger[r.ExecID]; !seen || st == chat.ExecReceiptOK {
+				ledger[r.ExecID] = st
+			}
+			blocks = append(blocks, r)
+		}
 	}
 	total := len(blocks)
 	if len(blocks) > limit {
@@ -105,9 +115,42 @@ func cmdChatVerify(inv *invocation, stdout, stderr io.Writer) int {
 			"rc":         firstNonEmpty(r.RCPrefix, r.SigRC),
 			"signed_at":  r.SigSignedAt,
 			"message_id": r.MessageID,
-			"role":       r.Role,
+			"role":       "tool",
 			"detail":     detail,
 		})
+	}
+	// 助手正文里的引用：按 exec_id 查账（不看它抄的文本）。
+	for _, it := range msgs {
+		o := asObj(it)
+		if o == nil || cell(o["role"]) != "assistant" {
+			continue
+		}
+		for _, r := range chat.ExtractExecReceipts(cell(o["content"]), cell(o["id"]), "assistant") {
+			st, ok := ledger[r.ExecID]
+			state, detail := chat.ExecReceiptOK, "引用：exec_id 在账上（账验签="+st+"）"
+			if !ok {
+				state, detail = chat.ExecReceiptBad, "引用的 exec_id 不在内核账上（伪造/抄错）"
+			} else if st != chat.ExecReceiptOK {
+				state, detail = st, "账上回执验签="+st
+			}
+			switch state {
+			case chat.ExecReceiptOK:
+				nOK++
+			case chat.ExecReceiptBad:
+				nBad++
+			default:
+				nUnsigned++
+			}
+			rows = append(rows, map[string]string{
+				"state":      state,
+				"exec_id":    r.ExecID,
+				"rc":         firstNonEmpty(r.RCPrefix, r.SigRC),
+				"signed_at":  r.SigSignedAt,
+				"message_id": r.MessageID,
+				"role":       "assistant",
+				"detail":     detail,
+			})
+		}
 	}
 	// 判词（机器面看退码，人面看这一行）。
 	verdict := "ok"

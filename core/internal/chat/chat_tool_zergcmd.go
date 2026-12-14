@@ -986,7 +986,7 @@ func ChatZergCommand(args map[string]any, workDir string) (string, error) {
 	fmt.Fprintf(&b, "rc=%d\n", rc)
 	// ★ GAP-20261018-25：凭据行放在 rc 之后 —— 输出**必须以 rc=N 开头**是既有契约
 	// （TestChatZergToolRunsVersion 逐字断言），凭据只做增量、不抢首位。
-	fmt.Fprintf(&b, "[EXEC %s] 以上结果的凭据；引用 rc / sha256 / 字节数 / hunk 时请原样带上它，没带即视为未取证（下一行 [SIG] 是内核的签名，引用时也一并原样带上 —— 缺了它，验签面只能判 unsigned）\n", execID)
+	fmt.Fprintf(&b, "[EXEC %s] 凭据编号（引用 rc / sha256 时带上本号；验签见 `zerg chat verify`）\n", execID)
 	// ★ GAP-20261030-03：签名行紧随凭据行（**只增一行**，上面的格式一个字节不动）。
 	// 签不出来（密钥目录写不了等）⇒ **不出签名行**并由调用面记一行日志：该回执在验签面
 	// 就是 `unsigned`（显式可辨），✗ 绝不拿空密钥/假 sig 凑一个「看起来签了」的样子。
