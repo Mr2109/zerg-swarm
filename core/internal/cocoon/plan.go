@@ -6,7 +6,7 @@ import (
 )
 
 // App 表示一个应用及其依赖关系
-type App struct {
+type PlanApp struct {
 	Name         string   `json:"name"`
 	Version      string   `json:"version"`
 	Dependencies []string `json:"dependencies"`
@@ -14,7 +14,7 @@ type App struct {
 
 // UpgradeStep 表示升级计划中的一个步骤
 type UpgradeStep struct {
-	App         App      `json:"app"`
+	App         PlanApp  `json:"app"`
 	Checkpoints []string `json:"checkpoints"`
 }
 
@@ -25,9 +25,9 @@ type UpgradePlan struct {
 
 // BuildUpgradePlan 根据应用列表构建拓扑排序的升级计划
 // 返回按依赖顺序排列的升级步骤（先被依赖者）
-func BuildUpgradePlan(apps []App) (*UpgradePlan, error) {
+func BuildUpgradePlan(apps []PlanApp) (*UpgradePlan, error) {
 	// 构建应用映射
-	appMap := make(map[string]*App)
+	appMap := make(map[string]*PlanApp)
 	for i := range apps {
 		appMap[apps[i].Name] = &apps[i]
 	}
@@ -121,4 +121,3 @@ func ValidatePlan(plan *UpgradePlan) error {
 
 	return nil
 }
-

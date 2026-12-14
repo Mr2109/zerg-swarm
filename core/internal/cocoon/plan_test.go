@@ -6,7 +6,7 @@ import (
 
 // TestBuildUpgradePlanOrder 验证 A→B 依赖（B 依赖 A）时输出顺序 A 在 B 前
 func TestBuildUpgradePlanOrder(t *testing.T) {
-	apps := []App{
+	apps := []PlanApp{
 		{Name: "B", Version: "2.0", Dependencies: []string{"A"}},
 		{Name: "A", Version: "1.0", Dependencies: []string{}},
 	}
@@ -31,7 +31,7 @@ func TestBuildUpgradePlanOrder(t *testing.T) {
 
 // TestBuildUpgradePlanCheckpoints 验证每步都带健康检查点
 func TestBuildUpgradePlanCheckpoints(t *testing.T) {
-	apps := []App{
+	apps := []PlanApp{
 		{Name: "A", Version: "1.0"},
 		{Name: "B", Version: "2.0", Dependencies: []string{"A"}},
 		{Name: "C", Version: "3.0", Dependencies: []string{"B"}},
@@ -51,7 +51,7 @@ func TestBuildUpgradePlanCheckpoints(t *testing.T) {
 
 // TestBuildUpgradePlanCycle 验证有环依赖时报错
 func TestBuildUpgradePlanCycle(t *testing.T) {
-	apps := []App{
+	apps := []PlanApp{
 		{Name: "A", Version: "1.0", Dependencies: []string{"B"}},
 		{Name: "B", Version: "2.0", Dependencies: []string{"A"}},
 	}
@@ -77,11 +77,10 @@ func TestValidatePlan(t *testing.T) {
 	// 正常计划应通过
 	plan := &UpgradePlan{
 		Steps: []UpgradeStep{
-			{App: App{Name: "A"}, Checkpoints: []string{"check"}},
+			{App: PlanApp{Name: "A"}, Checkpoints: []string{"check"}},
 		},
 	}
 	if err := ValidatePlan(plan); err != nil {
 		t.Errorf("期望正常计划通过，实际报错：%v", err)
 	}
 }
-

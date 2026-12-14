@@ -10,10 +10,10 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
 )
 
-// cmdCocoonUpgradePlan 实现 cocoon upgrade-plan <app> 命令
+// cmdCocoonUpgradePlan 实现 cocoon plan <app> 命令
 func cmdCocoonUpgradePlan(inv *invocation, stdout, stderr io.Writer) int {
 	if len(inv.args) != 1 {
-		fmt.Fprintf(stderr, "%s: 用法: zerg cocoon upgrade-plan <app_id>\n", progName)
+		fmt.Fprintf(stderr, "%s: 用法: zerg cocoon plan <app_id>\n", progName)
 		return exitUsage
 	}
 
@@ -35,14 +35,14 @@ func cmdCocoonUpgradePlan(inv *invocation, stdout, stderr io.Writer) int {
 		return exitFail
 	}
 
-	var app cocoon.App
+	var app cocoon.PlanApp
 	if err := json.Unmarshal(data, &app); err != nil {
 		fmt.Fprintf(stderr, "%s: 解析应用配置失败：%v\n", progName, err)
 		return exitFail
 	}
 
 	// 构建升级计划
-	apps := []cocoon.App{app}
+	apps := []cocoon.PlanApp{app}
 	plan, err := cocoon.BuildUpgradePlan(apps)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: 构建升级计划失败：%v\n", progName, err)
@@ -65,4 +65,3 @@ func cmdCocoonUpgradePlan(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stdout, string(output))
 	return exitOK
 }
-

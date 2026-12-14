@@ -16501,6 +16501,17 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "app verify 必须给一个 app_id ⇒ 用法错退 2（执行前判）"
+    },
+    {
+      "id": "cocoon/plan#缺应用 id",
+      "command": "cocoon plan",
+      "argv": [
+        "cocoon",
+        "plan"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "cocoon plan 需 <app_id> ⇒ 用法错退 2（执行前判）"
     }
   ],
   "tiers": {
