@@ -149,6 +149,10 @@ pub struct ZergApp {
     tasks: Arc<Mutex<Option<Vec<TaskInfo>>>>,
     /// 合并三档（与迭代地图同一份数据：/api/tasks/merge-status）
     merge: Arc<Mutex<Option<serde_json::Value>>>,
+    /// 报告预览（人工审里"待拍板"件的 md 全文）——Mr2109 2026-12-14 定：点得开、看得到
+    report_text: Arc<Mutex<Option<String>>>,
+    report_path: Arc<Mutex<Option<String>>>,
+    report_open: bool,
     // Q4：调度器状态（按模型排队数 + 最老等待）
     sched: Arc<Mutex<Option<api::SchedState>>>,
     // 任务已加载（区分"拉取中"vs"暂无任务"）
@@ -252,6 +256,10 @@ impl ZergApp {
             locale: crate::detect_locale(), // 决策②：prefs → 系统语言 → en
             tasks: Arc::new(Mutex::new(None)),
             merge: Arc::new(Mutex::new(None)),
+            // ★ 2026-12-14（Mr2109 定）：人工审/待拍板件要点得开报告全文
+            report_text: Arc::new(Mutex::new(None)),
+            report_path: Arc::new(Mutex::new(None)),
+            report_open: false,
             sched: Arc::new(Mutex::new(None)),
             tasks_loaded: false,
             online_result: Arc::new(Mutex::new(None)),
@@ -956,6 +964,48 @@ impl ZergApp {
 
     /// APP-A11（2026-09-10 审计）: 任务操作统一收口——结果不再静默丢弃。
     /// 失败写提示条（poll_err，界面红字）；无论成败都刷新列表，刷新失败保留旧值（APP-A04）。
+    /// 打开某份 md 报告（拉全文进 report_text，供浮动窗显示）。
+    /// 为什么由 UI 自己拉：报告在工作树/仓内，走 `/api/docs?root=repo&path=` 只读面最省事，
+    /// 不用新开接口，也不会绕开允许根。
+    fn open_report(&mut self, path: String) {
+        *lock_recover(&self.report_path) = Some(path.clone());
+        *lock_recover(&self.report_text) = Some("加载中…".to_string());
+        self.report_open = true;
+        let store = self.report_text.clone();
+        let esc: String = path
+            .chars()
+            .map(|c| match c {
+                c if c.is_ascii_alphanumeric() || "-_./".contains(c) => c.to_string(),
+                ' ' => "%20".to_string(),
+                c => {
+                    let mut b = [0u8; 4];
+                    c.encode_utf8(&mut b)
+                        .bytes()
+                        .map(|x| format!("%{:02X}", x))
+                        .collect::<String>()
+                }
+            })
+            .collect();
+        api::runtime().spawn(async move {
+            let p = format!("/api/docs?root=repo&path={}", esc);
+            match api::sync_get_public(&p).await {
+                Ok(v) => {
+                    let s = v
+                        .get("content")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    *lock_recover(&store) = Some(if s.trim().is_empty() {
+                        "（这份报告是空的）".to_string()
+                    } else {
+                        s
+                    });
+                }
+                Err(e) => *lock_recover(&store) = Some(format!("读取失败：{e}")),
+            }
+        });
+    }
+
     fn task_op<F>(&self, fut: F, what: &str)
     where
         F: std::future::Future<Output = Result<(), String>> + Send + 'static,
@@ -1240,6 +1290,30 @@ impl ZergApp {
     /// 任务详情（右栏——含时间线）
     fn task_detail(&mut self, ui: &mut egui::Ui) {
         ui.heading(t!("task.detail"));
+        // ★ 报告浮动窗（点「查看报告」后出现；独立窗，不挤详情布局）
+        if self.report_open {
+            let mut open = true;
+            let path = lock_recover(&self.report_path).clone().unwrap_or_default();
+            let text = lock_recover(&self.report_text)
+                .clone()
+                .unwrap_or_else(|| "加载中…".to_string());
+            egui::Window::new(format!("报告 · {path}"))
+                .open(&mut open)
+                .default_size([760.0, 600.0])
+                .resizable(true)
+                .show(ui.ctx(), |ui| {
+                    egui::ScrollArea::both().show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&text).monospace())
+                                .wrap_mode(egui::TextWrapMode::Wrap)
+                                .selectable(true),
+                        );
+                    });
+                });
+            if !open {
+                self.report_open = false;
+            }
+        }
         ui.add_space(4.0);
         // 先克隆选中件：下面要调 `self.task_op`（可变借用），不能同时持 `&self.selected_task`
         let sel = self.selected_task.clone();
@@ -1247,6 +1321,14 @@ impl ZergApp {
             ui.label(format!("ID: {}", t.id.as_deref().unwrap_or("?")));
             // ★ 2026-12-14（Mr2109 实测：点开「人工审」的件，详情里看不到要拍什么、也点不动）：
             //   manual_review 件在详情**顶部**直出「问题正文 + 两个动作」，不让人去猜。
+            // ★ 2026-12-14（Mr2109 定）：人工审里「待拍板」的件都带一份 md 报告，
+            //   详情里要能直接点开看全文（没有它，人只能看路径干瞪眼）。
+            if let Some(rp) = extract_md_path(t.description.as_deref().unwrap_or("")) {
+                ui.add_space(4.0);
+                if ui.button(format!("📄 查看报告：{rp}")).clicked() {
+                    self.open_report(rp);
+                }
+            }
             // ★ 2026-12-14（Mr2109 定）：跑完但**还没并进主树**的件不算完成 ⇒ 停在人工审。
             //   详情里直说原因和出路，别让人以为「done 了就没事了」。
             let pending_merge = {
@@ -4443,4 +4525,23 @@ mod token_total_unit_tests {
         assert_eq!(fmt_token_total(100_000_000), "1.00亿");
         assert_eq!(fmt_token_total(123_456_789), "1.23亿");
     }
+}
+
+/// extract_md_path —— 从任务描述里挑出第一份 md 报告路径（人工审件点开时要能看全文）。
+///
+/// 描述里的路径形态实测有：`reports/idea-xxx.md`、`…/reports/xxx.md`、``reports/xxx.md``（带反引号），
+/// 这里按空白与中文标点切词，再去掉包裹字符，只认 `.md` 结尾且带路径分隔符（或 reports 前缀）的。
+fn extract_md_path(desc: &str) -> Option<String> {
+    for raw in
+        desc.split(|c: char| c.is_whitespace() || "（）()「」『』，。；：、\"'`<>【】".contains(c))
+    {
+        let t: String = raw
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+            .collect();
+        if t.ends_with(".md") && (t.contains('/') || t.starts_with("reports")) {
+            return Some(t.trim_start_matches("./").to_string());
+        }
+    }
+    None
 }
