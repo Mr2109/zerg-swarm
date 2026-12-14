@@ -2831,8 +2831,14 @@ func (s *MasterScheduler) ReviewTask(taskID, decision, note string) (string, err
 	if t == nil {
 		return "", fmt.Errorf("task %s not found", taskID)
 	}
-	if t.Status != StatusManualReview && t.Status != StatusPaused {
-		return "", fmt.Errorf("任务现态 %q 不是人工审（只收 manual_review / paused）", t.Status)
+	// ★ 2026-12-14（Mr2109 定：未合并/未派生代码的 done 件也停在人工审）：
+	//   UI 已把这类件放进「人工审」，后端若仍只收 manual_review/paused，人一点就报
+	//   「任务现态 done 不是人工审」—— 规则和出口必须同源，这里放开 done（限 idea-/decide-）。
+	reviewable := t.Status == StatusManualReview || t.Status == StatusPaused ||
+		(t.Status == StatusDone &&
+			(strings.HasPrefix(t.SliceID, "idea-") || strings.HasPrefix(t.SliceID, "decide-")))
+	if !reviewable {
+		return "", fmt.Errorf("任务现态 %q 不是人工审（只收 manual_review / paused / idea·decide 的 done）", t.Status)
 	}
 
 	now := time.Now()
