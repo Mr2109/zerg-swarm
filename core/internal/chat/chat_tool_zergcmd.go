@@ -392,7 +392,7 @@ const zergCmdDescHead = "跑一条虫族命令（虫族 CLI；doc_search 只查�
 	"【硬约束】command 的首词必须逐字 zerg（如 \"zerg version\"、\"zerg gap ls\"、" +
 	"\"zerg code show core/internal/chat/chat_tools.go:69\"）；不许管道/重定向/串联/命令替换" +
 	"（; | & < > $( 反引号 与多行 一律 rc=2 拒执）；宿主工具 bash/read/write/edit/glob/grep/ls 与" +
-	"web_search/web_fetch/skill_load/zerg_overview 都已撤下（联网走 \"zerg web search <查询>\" / \"zerg web fetch <url>\"——本对话有搜网能力，这是唯一正门；退 8 = 搜不了，不是「网上没有」）——" +
+	"web_search/web_fetch/skill_load/zerg_overview 都已撤下（联网走 \"zerg web search <查询>\" / \"zerg web fetch <url>\"——本对话有搜网能力，这是唯一正门；退 8 = 搜不了，不是「网上没有」；网络诊断走 zerg net probe（代理 / 连通性——退 8 时先跑它））——" +
 	"**但「读文件、改仓库内的件」照样做得到**：读走 zerg code show，改走 zerg dev edit（见下条）。" +
 	"【要看技能】先 \"zerg skill ls\"（清单）再 \"zerg skill show <名>\"（正文）——技能只走这两条。" +
 	// ★ GAP-20261101-08：文本与命令分离（结构化参数直传）。不给这一段 ⇒ 模型只会继续拼
