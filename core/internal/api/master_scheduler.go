@@ -653,7 +653,9 @@ func (s *MasterScheduler) Start() {
 			n++
 		}
 		log.Printf("🧹 scheduler: start — 回收幽灵 running %d 条（上个实例遗留）", n)
-		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
+		if err := saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting); err != nil {
+			log.Printf("⚠️ scheduler: start — 回收幽灵 running 后持久化失败: %v", err)
+		}
 	}
 	go s.mu.watch("sched.mu")
 	// 启动即对账：盘上有任务目录、账上却没有 ⇒ 收回队列（Mr2109：任务不能消失）。
