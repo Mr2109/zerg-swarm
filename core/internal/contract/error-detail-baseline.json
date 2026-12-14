@@ -8,11 +8,11 @@
     "non_literal_read": "非字面量取空白规整化后的表达式文本"
   },
   "counts": {
-    "literals": 1055,
-    "literal_sites": 2275,
+    "literals": 1056,
+    "literal_sites": 2276,
     "non_literals": 21,
     "non_literal_sites": 110,
-    "sites_total": 2385
+    "sites_total": 2386
   },
   "literals": [
     {
@@ -7387,6 +7387,12 @@
       "value": "window_with_line_target",
       "sites": [
         "core/cmd/zerg/family_code.go:1156"
+      ]
+    },
+    {
+      "value": "work_cmd_nonzero",
+      "sites": [
+        "core/cmd/zerg/family_dev_check.go:966"
       ]
     },
     {

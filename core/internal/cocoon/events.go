@@ -43,32 +43,32 @@ const (
 type AppEventKind string
 
 const (
-	EventDeployRequested      AppEventKind = "deploy_requested"
-	EventApproved             AppEventKind = "approved"
-	EventStarted              AppEventKind = "started"
-	EventProbed               AppEventKind = "probed"
-	EventSwapped              AppEventKind = "swapped"
-	EventDrained              AppEventKind = "drained"
-	EventStopped              AppEventKind = "stopped"
-	EventFailed               AppEventKind = "failed"
-	EventRolledBack           AppEventKind = "rolled_back"
-	EventRollbackIncomplete   AppEventKind = "rollback_incomplete"
-	EventRetired              AppEventKind = "retired"
-	EventDeployStartedLegacy  AppEventKind = "deploy_started" // §五 状态机第 1 步用名，兼容收
+	EventDeployRequested     AppEventKind = "deploy_requested"
+	EventApproved            AppEventKind = "approved"
+	EventStarted             AppEventKind = "started"
+	EventProbed              AppEventKind = "probed"
+	EventSwapped             AppEventKind = "swapped"
+	EventDrained             AppEventKind = "drained"
+	EventStopped             AppEventKind = "stopped"
+	EventFailed              AppEventKind = "failed"
+	EventRolledBack          AppEventKind = "rolled_back"
+	EventRollbackIncomplete  AppEventKind = "rollback_incomplete"
+	EventRetired             AppEventKind = "retired"
+	EventDeployStartedLegacy AppEventKind = "deploy_started" // §五 状态机第 1 步用名，兼容收
 )
 
 var appEventKinds = map[AppEventKind]bool{
-	EventDeployRequested:    true,
-	EventApproved:           true,
-	EventStarted:            true,
-	EventProbed:             true,
-	EventSwapped:            true,
-	EventDrained:            true,
-	EventStopped:            true,
-	EventFailed:             true,
-	EventRolledBack:         true,
-	EventRollbackIncomplete: true,
-	EventRetired:            true,
+	EventDeployRequested:     true,
+	EventApproved:            true,
+	EventStarted:             true,
+	EventProbed:              true,
+	EventSwapped:             true,
+	EventDrained:             true,
+	EventStopped:             true,
+	EventFailed:              true,
+	EventRolledBack:          true,
+	EventRollbackIncomplete:  true,
+	EventRetired:             true,
 	EventDeployStartedLegacy: true,
 }
 
@@ -197,10 +197,10 @@ func chainHead(path string) (string, int64, error) {
 	defer f.Close()
 
 	var (
-		lastSHA  = EventsEmptyPrevSHA
-		lastSeq  int64
-		lineNo   int
-		any      bool
+		lastSHA = EventsEmptyPrevSHA
+		lastSeq int64
+		lineNo  int
+		any     bool
 	)
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024) // 单行上限 8MB（payload 可能大）
@@ -406,12 +406,12 @@ func RebuildCache(path string) (*AppCache, error) {
 
 // AppCache — 派生缓存（可从 events 重建；丢了不算数据丢失）。
 type AppCache struct {
-	Total     int                       // 事件总数
-	Kinds     map[AppEventKind]int      // 各 kind 计数
-	ByKind    map[AppEventKind]AppEvent // 各 kind 最后一次出现
-	Current   *AppEvent                 // 当前部署线（最后一条非回滚事件；回滚后为 nil）
-	LastKind  AppEventKind              // 链尾 kind
-	LastSeq   int64                     // 链尾 seq
+	Total    int                       // 事件总数
+	Kinds    map[AppEventKind]int      // 各 kind 计数
+	ByKind   map[AppEventKind]AppEvent // 各 kind 最后一次出现
+	Current  *AppEvent                 // 当前部署线（最后一条非回滚事件；回滚后为 nil）
+	LastKind AppEventKind              // 链尾 kind
+	LastSeq  int64                     // 链尾 seq
 }
 
 // shortSHA — 报话用：取 sha 前 12 位（够定位、不刷屏）。
@@ -427,4 +427,3 @@ var (
 	_ = strings.TrimSpace
 	_ = io.Discard
 )
-

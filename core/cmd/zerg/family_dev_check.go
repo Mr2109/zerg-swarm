@@ -929,6 +929,58 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 	if lastNegCtlErr != "" {
 		fmt.Fprintf(stderr, "负控：%s\n", lastNegCtlErr)
 	}
+	// ★ 2026-12-14（Mr2109 拍 · S1 治本 A）：`zerg work run --cmd "<shell>"`。
+	//   背景：任务判据**首词必须是 `zerg`** ⇒ `go test`/`grep` 之类命令原来写不进去；
+	//   而工具面又恒禁 `; | & < > $()` ⇒ 模型只能拿 zerg 旗标硬凑、反复 rc=2。
+	//   这一档：整条 shell 交 /bin/sh -c，工作目录固定**仓根**（模型常写 `cd core && go test ./...`）。
+	//   退出码：0 = 成功；非 0 = 原样返回；超时 124（与 timeout(1) 同义）。
+	if cmdStr := strings.TrimSpace(inv.flagVal("--cmd")); cmdStr != "" {
+		timeout := 10 * time.Minute
+		if v := strings.TrimSpace(inv.flagVal("--test-timeout")); v != "" {
+			if d, err := time.ParseDuration(v); err == nil && d > 0 {
+				timeout = d
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		c := exec.CommandContext(ctx, "/bin/sh", "-c", cmdStr)
+		c.Dir = root
+		c.Env = os.Environ()
+		out, err := c.CombinedOutput()
+		rc := 0
+		if err != nil {
+			rc = 1
+			if ee, ok := err.(*exec.ExitError); ok {
+				rc = ee.ExitCode()
+			}
+			if ctx.Err() == context.DeadlineExceeded {
+				rc = 124
+			}
+		}
+		fmt.Fprintf(stdout, "%s", string(out))
+		if len(out) > 0 && out[len(out)-1] != '\n' {
+			fmt.Fprintln(stdout)
+		}
+		fmt.Fprintf(stdout, "[work run --cmd] rc=%d\n", rc)
+		if rc != 0 {
+			inv.setErr("failed", "work_cmd_nonzero", fmt.Sprintf("--cmd 退 %d", rc))
+		}
+		return rc
+	}
+	// ★ 2026-12-14（实测 · tasks rc=2 刷屏的根）：`--pkg cmd/zerg` 这种**裸相对路径**会被 go 当成
+	//   import path 去找 ⇒ 报 `package cmd/zerg is not in std` ⇒ 判据永远不过、任务空转。
+	//   实测：`--pkg cmd/zerg` 构建失败；`--pkg ./cmd/zerg` 通过（6 用例绿）。
+	//   口径：裸相对路径（或 core/ 前缀）且 <core>/<pkg> 是目录 ⇒ 自动归一成 `./…`（宽容，不误伤全名）。
+	switch {
+	case strings.HasPrefix(pkg, "core/"):
+		if st, err := os.Stat(filepath.Join(coreDir, strings.TrimPrefix(pkg, "core/"))); err == nil && st.IsDir() {
+			pkg = "./" + strings.TrimPrefix(pkg, "core/")
+		}
+	case pkg != "" && !strings.HasPrefix(pkg, "./") && !strings.HasPrefix(pkg, "/") && !strings.HasPrefix(pkg, "github.com/"):
+		if st, err := os.Stat(filepath.Join(coreDir, pkg)); err == nil && st.IsDir() {
+			pkg = "./" + pkg
+		}
+	}
 	env, tmpNote := devRunEnv()
 	if tmpNote != "" {
 		fmt.Fprintf(stderr, "%s: %s\n", progName, tmpNote)

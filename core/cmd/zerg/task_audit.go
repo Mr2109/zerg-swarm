@@ -186,6 +186,19 @@ func cmdTaskAudit(inv *invocation, stdout, stderr io.Writer) int {
 				}
 			}
 			diffFiles = len(names)
+			// ★ 2026-12-14（Mr2109 实测）：模型已把改动 **commit 在工作树分支上**
+			//   （`zerg(task-…) 第N步`）；只数 `git status` 会把它判成「工作树干净 0 件」
+			//   ⇒ 真交付被当成没做（差一次被退回）。改动 = 未提交 diff ＋ 分支相对 main 的提交。
+			if diffFiles == 0 {
+				if out2, e2 := exec.Command("git", "-C", wt, "diff", "--name-only", "main...HEAD").Output(); e2 == nil {
+					for _, ln := range strings.Split(string(out2), "\n") {
+						if s := strings.TrimSpace(ln); s != "" {
+							names = append(names, "分支提交:"+s)
+						}
+					}
+					diffFiles = len(names)
+				}
+			}
 			if diffFiles == 0 {
 				diffLine = "工作树干净（0 件）"
 			} else {

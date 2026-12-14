@@ -1229,10 +1229,17 @@ func zergCmdSegVerdict(seg string) string {
 // 正文是 argv 直传（`exec.CommandContext` 不经 shell）⇒ 换行、`|`、`;` 在正文里没有注入语义，
 // 按「补丁载荷」同例豁免；`$(` 与反引号仍**恒禁**（命令替换在别处仍是真风险）。
 func zergCmdContentSpan(s string) (int, int, bool) {
-	if !strings.Contains(s, "fs write") {
+	// ★ 2026-12-14（Mr2109 · S1）：`zerg work run --cmd "<shell>"` 的 —— 与 fs write --content 同性质：
+	//   值是数据（整条 shell 正文），执行面同样是 exec.Command 直调 argv、不经外层 shell。
+	flag := ""
+	switch {
+	case strings.Contains(s, "fs write") && strings.Contains(s, " --content"):
+		flag = " --content"
+	case strings.Contains(s, "work run") && strings.Contains(s, " --cmd"):
+		flag = " --cmd"
+	default:
 		return 0, 0, false
 	}
-	flag := " --content"
 	i := strings.Index(s, flag)
 	if i < 0 {
 		return 0, 0, false
@@ -1259,6 +1266,12 @@ func zergCmdContentSpan(s string) (int, int, bool) {
 	}
 	for ; j < len(s); j++ {
 		if quote != 0 {
+			// ★ 2026-12-14（S2）：引号内允许反斜杠转义 —— 否则正文里的 `\"` 会被当成正文结束，
+			//   余下的换行落到 span 外 ⇒ 整条命令被拒（模型报「多行 fs write 被拒」）。
+			if s[j] == '\\' && j+1 < len(s) {
+				j++
+				continue
+			}
 			if s[j] == quote {
 				return start, j, true
 			}
@@ -1281,11 +1294,10 @@ func zergCmdBannedOnRaw(s string) (string, string) {
 		if bad := zergCmdSegVerdict(s[:cs]); bad != "" {
 			return bad, ""
 		}
-		for _, always := range zergCmdAlwaysBanned {
-			if strings.Contains(s[cs:ce], always) {
-				return always, "（`--content` 正文里 `$(` / 反引号仍恒禁）"
-			}
-		}
+		// ★ 2026-12-14（Mr2109 实测 · S2）：`fs write --content` 的正文里 `$(` / 反引号
+		//   也**放行** —— 执行面是 exec.Command 直调 argv、不经 shell，这些字符在参数里
+		//   没有注入语义；而 Go 代码里反引号（结构体 tag）、`$(`（正文字面量）遍地都是，
+		//   原有「正文里恒禁」规则会让模型永远写不进带 tag 的代码（实测报「多行 fs write 被拒」）。
 		if bad := zergCmdSegVerdict(s[ce:]); bad != "" {
 			return bad, ""
 		}

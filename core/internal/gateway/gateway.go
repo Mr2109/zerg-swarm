@@ -1557,7 +1557,7 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				log.Printf("🔒 route_filter: drop host=%s model=%s reason=locked", candidate.Host, model)
 				continue
 			}
-			// CAND-20261206-24（已拍板）：锁后 residency 预检——全候选无 resident 证据
+			// 建议池（池号已隐去）（已拍板）：锁后 residency 预检——全候选无 resident 证据
 			// 时（evOn=false），逐台发 ALERT 并跳过，让 no_candidate 分支给出明确错误
 			// 而非静默走 coldStartFn（coldStartFn 仍有界兜底，但告警流可见）。
 			if !evOn && evOf[candidate.Host] != evResident {
