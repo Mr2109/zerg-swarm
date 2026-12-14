@@ -105,3 +105,28 @@ func CommitTaskWorktree(dir, msg string) (bool, error) {
 	}
 	return true, nil
 }
+
+// ResetTaskWorktree —— 完全重跑时把任务工作树归零到 main（旧提交 / 未跟踪产物一并清掉）。
+//
+// ★ 2026-12-14（Mr2109 实测 066000）：reset 只清任务账不清树 ⇒ 旧提交/旧文件还在，
+//
+//	模型看到"已经做完、测试也过"就不再动手 ⇒ 改码步判「无仓库改动 ⇒ 无产物」⇒ 3 次后 paused。
+//	口径：reset = 完全重跑 ⇒ 树也回到 main 干净态（✗ 删目录；保留树供复用）。
+func ResetTaskWorktree(dir string) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	for _, args := range [][]string{
+		{"reset", "--hard", "main"},
+		{"clean", "-fd"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}

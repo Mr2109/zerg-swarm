@@ -3818,6 +3818,13 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	task.applyStatus(StatusQueued, time.Now())
 	s.pushQueueLocked(task)
 	// ④ 工作目录改名备份（不删）
+	if wt := strings.TrimSpace(task.WorktreePath); wt != "" {
+		if werr := ResetTaskWorktree(wt); werr != nil {
+			log.Printf("⚠️ scheduler: task %s 重置任务树失败：%v", taskID, werr)
+		} else {
+			log.Printf("🧹 scheduler: task %s 任务树已归零到 main（完全重跑）", taskID)
+		}
+	}
 	if dir := filepath.Join(taskWorkRoot(), taskID); dir != "" {
 		if _, err := os.Stat(dir); err == nil {
 			bak := dir + ".reset-" + time.Now().Format("20060102-150405")
