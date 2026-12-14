@@ -374,11 +374,20 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		if len(inv.deliveries) > 0 {
 			body["expected_files"] = inv.deliveries // ★ 期望交付件（收口时系统核对）
 		}
-		// ★ 2026-12-14（S-⑦ 治本）：`--step-check` 的判据命令在**提交面**校验首词白名单。
-		//   实测 GAP-20261208-02 的判据是自然语言「复现命令不再出现 · 判据通过 · 缺口销案」⇒ 空转 3 轮 rc=-1。
-		//   ✗ 不校验 `--step` 里 check: 的文本（那一路有老测试用中文占位「合成」；且执行面 runStepCheckIn 仍会拒）。
+		// ★ 2026-12-14（S-⑦ 治本 · 缺口② 同修）：**两条来源同一白名单**——
+		//   `--step-check` 旗标 与 `--step "check:…"` / `|check=` 写进 steps 的判据文本都要校验。
+		//   实测 GAP-20261208-02 判据写在 --step 文本里绕过提交面、跑到才拒 ⇒ 空转 3 轮 rc=-1。
+		//   老夹具的占位（"check: 合成"）同步改成可机检命令，不改就拒 ⇒ 提交面早知道。
 		{
 			allow := []string{"zerg ", "go ", "git ", "stat ", "test ", "cd ", "grep ", "rg ", "find ", "diff ", "cmp "}
+			allowed := func(t string) bool {
+				for _, p := range allow {
+					if strings.HasPrefix(t, p) {
+						return true
+					}
+				}
+				return false
+			}
 			for _, sc := range inv.stepChecks {
 				i := strings.Index(sc, ":")
 				if i <= 0 {
@@ -388,15 +397,18 @@ func taskSubmitBody(inv *invocation) (string, error) {
 				if t == "" {
 					continue
 				}
-				ok := false
-				for _, p := range allow {
-					if strings.HasPrefix(t, p) {
-						ok = true
-						break
-					}
-				}
-				if !ok {
+				if !allowed(t) {
 					return "", fmt.Errorf("判据命令被拒：首词不在白名单（只收 zerg/go/git/stat/test/cd/grep/rg/find/diff/cmp 开头）——收到 %q", t)
+				}
+			}
+			for i, st := range steps {
+				c, _ := st["check"].(string)
+				c = strings.TrimSpace(c)
+				if c == "" {
+					continue
+				}
+				if !allowed(c) {
+					return "", fmt.Errorf("第 %d 步判据命令被拒：首词不在白名单（只收 zerg/go/git/stat/test/cd/grep/rg/find/diff/cmp 开头）——收到 %q", i+1, c)
 				}
 			}
 		}

@@ -747,6 +747,8 @@ func (s *MasterScheduler) startRecoveryLoop() {
 			// 只判链路: Sweep 不返回任务、sweepBridge 也不碰任何任务态（离线 ≠ failed）。
 			s.sweepBridge()
 			s.recoverWaitingLocked()
+			// ★ 缺口③（2026-12-14）：paused 的「设备不可达挂起」件在设备真可达时自动回队。
+			s.healPausedDeviceDownLocked()
 			// R7 GAP-20260929-26 ③: 死信回收 —— 先给存活进程刷心跳，再收「进程已丢 + 心跳超时」的件。
 			s.heartbeatSweep()
 			s.ReclaimDeadLetters()

@@ -485,7 +485,7 @@ func runCapture(argv ...string) (int, string, string) {
 // 本文件测的是 slice/acceptance 透传契约，与 steps 无关 ⇒ 统一补上三步，保持原用例意图。
 func withTaskSteps(argv ...string) []string {
 	return append(append([]string{}, argv...),
-		"--step", "do: 合成", "--step", "check: 合成", "--step", "done: 合成")
+		"--step", "do: 合成", "--step", "check: test 1 -eq 1", "--step", "done: 合成")
 }
 
 func TestCLIContractSubmitSliceCodesPassthrough(t *testing.T) {

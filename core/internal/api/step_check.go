@@ -346,10 +346,30 @@ func stepKeyWriteAt(root, key, state string, at time.Time) error {
 // ★ 落点 GAP-20261201-02：任务件声明的 acceptance 过去只在 ZERG_JUDGE 灰度时跑，
 //
 //	默认 off ⇒ 验收判据从不执行 ⇒ 假完成照样 done。现在**无条件**执行。
+//
+// taskTreeDir —— 任务工作树目录（存在才返回；否则 "" ⇒ 退回旧行为=进程 cwd）。
+func taskTreeDir(task *Task) string {
+	if task == nil {
+		return ""
+	}
+	d := strings.TrimSpace(task.WorktreePath)
+	if d == "" {
+		return ""
+	}
+	if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return d
+}
+
 func acceptGate(task *Task) (bool, string) {
 	if task == nil || task.Acceptance == nil || len(*task.Acceptance) == 0 {
 		return true, "无验收判据"
 	}
+	// ★ 2026-12-14（Mr2109 实测 · 缺口①）：验收判据过去跑在进程 cwd（=主树）⇒ 任务树里的产物
+	//   主树看不到 ⇒ 验收恒 rc=1（idea-270 三次白跑：报告在 worktree 有、主树没有）。
+	//   口径：一任务一树 ⇒ 判据在**任务自己的树**里跑（runStepCheckIn 早支持 dir，只是没传）。
+	dir := taskTreeDir(task)
 	checked := 0
 	for _, raw := range *task.Acceptance {
 		ck := strings.TrimSpace(raw)
@@ -360,7 +380,7 @@ func acceptGate(task *Task) (bool, string) {
 		if why != "" {
 			return false, fmt.Sprintf("判据不可机检（%s）：%s", why, truncateRunes(ck, 50))
 		}
-		rc, out, err := runStepCheck(cmd, 60*time.Second)
+		rc, out, err := runStepCheckIn(dir, cmd, 60*time.Second)
 		checked++
 		if err != nil || rc != 0 {
 			return false, fmt.Sprintf("判据未过 rc=%d（%s）%s", rc, truncateRunes(cmd, 60), truncateRunes(strings.TrimSpace(out), 80))

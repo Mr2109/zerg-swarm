@@ -91,7 +91,7 @@ func TestTaskSubmitDependsOnExists(t *testing.T) {
 
 	rc, _, stderr := runCapture("task", "submit",
 		"--desc", "依赖存在 ⇒ 照常发单", "--slice-id", "S3", "--depends-on", "S1",
-		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: 合成", "--step", "done: 合成")
+		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: test 1 -eq 1", "--step", "done: 合成")
 	if rc != 0 {
 		t.Fatalf("① 依赖存在应当照常发单（rc=0），实得 rc=%d\nstderr:\n%s", rc, stderr)
 	}
@@ -115,7 +115,7 @@ func TestTaskSubmitDependsOnDangling(t *testing.T) {
 	rc, _, stderr := runCapture("task", "submit",
 		"--desc", "悬空依赖 ⇒ 不落账", "--slice-id", "S3",
 		"--depends-on", "S1", "--depends-on", "NOPE-ZZ",
-		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: 合成", "--step", "done: 合成")
+		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: test 1 -eq 1", "--step", "done: 合成")
 	if rc != 2 {
 		t.Fatalf("② 悬空依赖应退 2，实得 rc=%d\nstderr:\n%s", rc, stderr)
 	}
@@ -140,7 +140,7 @@ func TestTaskSubmitDependsOnBoardUnreadable(t *testing.T) {
 
 	rc, _, stderr := runCapture("task", "submit",
 		"--desc", "片表读不到", "--slice-id", "S3", "--depends-on", "S1",
-		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: 合成", "--step", "done: 合成")
+		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: test 1 -eq 1", "--step", "done: 合成")
 	if rc != 8 {
 		t.Fatalf("③ 片表读不到应退 8（不默认为空），实得 rc=%d\nstderr:\n%s", rc, stderr)
 	}
@@ -158,7 +158,7 @@ func TestTaskSubmitNoDependsOnSkipsBoard(t *testing.T) {
 
 	rc, _, stderr := runCapture("task", "submit",
 		"--desc", "不声明依赖 ⇒ 不读片表", "--slice-id", "S3",
-		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: 合成", "--step", "done: 合成")
+		"--acceptance", "true", "--yes", "--step", "do: 合成", "--step", "check: test 1 -eq 1", "--step", "done: 合成")
 	if rc != 0 {
 		t.Fatalf("④ 无 --depends-on 应照常发单（rc=0），实得 rc=%d\nstderr:\n%s", rc, stderr)
 	}
