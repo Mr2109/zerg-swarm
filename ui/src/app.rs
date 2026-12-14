@@ -131,7 +131,7 @@ fn fmt_token_total(n: i64) -> String {
     }
 }
 
-/// fleet_lock_view —— 设备卡「模型锁」标记的**纯读数**（CAND-20261206-194：UI 侧此前只有内联取值，
+/// fleet_lock_view —— 设备卡「模型锁」标记的**纯读数**（（池号已隐去）：UI 侧此前只有内联取值，
 /// 无任何单测覆盖；抽成函数即可用 mock 快照直接判据）。
 ///
 /// 返回 `(locked_model, locked_until, is_locked)`：
@@ -4536,7 +4536,7 @@ fn fmt_wait(secs: i64) -> String {
 
 #[cfg(test)]
 mod fleet_lock_view_tests {
-    //! CAND-20261206-194：设备卡「模型锁」读数的 UI 侧单测（mock 快照，不打网络）。
+    //! （池号已隐去）：设备卡「模型锁」读数的 UI 侧单测（mock 快照，不打网络）。
     //!
     //! 背景：后端 `locked_model` 早有投影单测（core/internal/api/fleet_lock_test.go
     //! TestFleetLockProjection），但 UI 侧把取值内联在卡片闭包里 ⇒ 无测可依。
