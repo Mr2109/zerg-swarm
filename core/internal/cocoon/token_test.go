@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -103,34 +104,38 @@ func TestTokenFilePath(t *testing.T) {
 // TestVerifyTokenHashOnly — 确认盘上只存 hash，VerifyToken 对 hash 匹配。
 func TestVerifyTokenHashOnly(t *testing.T) {
 	root := t.TempDir()
-	token, err := IssueToken(root, "app3", "v1", []string{"read"})
+	token, err := IssueToken(root, "app1", "v1", []string{"read"})
 	if err != nil {
 		t.Fatalf("IssueToken: %v", err)
 	}
 
-	// 用不同 appID 验证 → 越权（token hash 在 app1 下，不在 app3 下）。
-	err = VerifyToken(root, token, "app3", "v1", "read")
-	if err == nil {
-		t.Fatal("不同 app 应越权")
+	// 用不同 appID 验证 → 越权（token 属于 app1，不属于 app3）。
+	if err := VerifyToken(root, token, "app3", "v1", "read"); !errors.Is(err, ErrTokenForbidden) {
+		t.Fatalf("不同 app 应越权（ErrTokenForbidden），实得 %v", err)
 	}
 
-	// 正确 app 验证 → 通过（strings.Contains 验证路径存在）。
-	err = VerifyToken(root, token, "app3", "v1", "read")
-	// 这个应该失败因为 token 是 app3 签的...等等 IssueToken 的 app3 路径
-	// 重新测试：先给 app3 签一个 token
-	token3, err := IssueToken(root, "app3", "v1", []string{"read"})
-	if err != nil {
-		t.Fatalf("IssueToken app3: %v", err)
-	}
-	err = VerifyToken(root, token3, "app3", "v1", "read")
-	if err != nil {
+	// 正确 app + version + action → 通过。
+	if err := VerifyToken(root, token, "app1", "v1", "read"); err != nil {
 		t.Fatalf("正确校验应通过，got: %v", err)
 	}
 
-	// 确认文件存在（用 strings.Contains）。
-	path := TokenFilePath(root, "app3")
+	// 版本不符 → 越权。
+	if err := VerifyToken(root, token, "app1", "v2", "read"); !errors.Is(err, ErrTokenForbidden) {
+		t.Fatalf("版本不符应越权，实得 %v", err)
+	}
+
+	// scope 不足 → 越权。
+	if err := VerifyToken(root, token, "app1", "v1", "write"); !errors.Is(err, ErrTokenForbidden) {
+		t.Fatalf("scope 不足应越权，实得 %v", err)
+	}
+
+	// 确认文件存在（路径含 tokens.json），且盘上不含明文 token。
+	path := TokenFilePath(root, "app1")
 	if !strings.Contains(path, "tokens.json") {
 		t.Fatal("path 不含 tokens.json")
 	}
+	raw, _ := os.ReadFile(path)
+	if strings.Contains(string(raw), token) {
+		t.Fatal("tokens.json 不许存明文 token")
+	}
 }
-

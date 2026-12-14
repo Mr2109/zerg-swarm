@@ -282,7 +282,23 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		}
 		body["scope_paths"] = paths
 	}
+	if len(inv.apps) > 0 {
+		body["apps"] = inv.apps // ★ 4-2 交付归属应用 id
+	}
 	if inv.acceptanceDeclared {
+		// ★ 2026-12-15（GAP-20261215-04）：验收判据在**提交面**就校验「可机检」——
+		//   只收单条命令（zerg/go/git/stat/test/cd/grep/rg/find/diff/cmp 开头）或「<路径> 存在/不存在」。
+		//   人话多句（分号 / 「无错」「单测绿」「已接线」这类描述词）⇒ 退 2，别等收口才炸。
+		for _, a := range inv.acceptance {
+			t := strings.TrimSpace(a)
+			if t == "" {
+				continue
+			}
+			if strings.ContainsAny(t, "；;，,") || strings.Contains(t, "无错") || strings.Contains(t, "已接线") ||
+				strings.Contains(t, "通过") || strings.Contains(t, "单测绿") || strings.Contains(t, "绿") {
+				return "", fmt.Errorf("验收判据 %q 像自然语言（多句/描述词）—— 要写成单条可机检命令（zerg/go/git/stat/test/cd/grep/rg/find/diff/cmp 开头）或 `<路径> 存在`", t)
+			}
+		}
 		body["acceptance"] = inv.acceptance // 显式空数组也发（与「没写」是两件事）
 	}
 	// ★ GAP-20261201-02（2026-12-01 修）：字段名曾发 "session_id"，而服务端
@@ -373,6 +389,30 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		}
 		if len(inv.deliveries) > 0 {
 			body["expected_files"] = inv.deliveries // ★ 期望交付件（收口时系统核对）
+		} else {
+			// ★ 2026-12-15（GAP-20261215-04 · ②）：没显式 --deliver ⇒ 从判据里点到的路径自动推期望交付件
+			//   （否则收口「交付件在盘」只看 report.md>200 字节，缺 CLI/注册/单测都看不见）。
+			var derived []string
+			seen := map[string]bool{}
+			addPaths := func(cmd string) {
+				for _, p := range repoPathsIn(cmd) {
+					if !seen[p] {
+						seen[p] = true
+						derived = append(derived, p)
+					}
+				}
+			}
+			for _, st := range steps {
+				if c, ok := st["check"].(string); ok {
+					addPaths(c)
+				}
+			}
+			for _, a := range inv.acceptance {
+				addPaths(a)
+			}
+			if len(derived) > 0 {
+				body["expected_files"] = derived
+			}
 		}
 		// ★ 2026-12-14（S-⑦ 治本 · 缺口② 同修）：**两条来源同一白名单**——
 		//   `--step-check` 旗标 与 `--step "check:…"` / `|check=` 写进 steps 的判据文本都要校验。

@@ -270,6 +270,8 @@ type Task struct {
 	// ⇒ 整件放回队列不认领（靠判定不靠优先级碰运气）。空 = 无前置，零回归。
 	// ★ omitempty：老件无此格，落盘后 JSON 不冒一列（读数面口径一致）。
 	PredecessorIDs []string  `json:"predecessor_ids,omitempty"`
+	Deliverable    []string  `json:"deliverable,omitempty"` // ★ 4-2 交付物
+	Apps           []string  `json:"apps,omitempty"`        // ★ 4-2 交付归属应用 id
 	cmd            *exec.Cmd // 运行中的 CA 进程（打断发信号用——非导出）
 }
 
@@ -4981,7 +4983,14 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		// ★ 2026-12-13（实测：三条交付件齐、判据全过、报告已渲染的任务仍被判 partial 回队，
 		//   队列因此永不为空 ⇒ 补位机制一次都没跑起来）：**交付件在盘且非空** 是硬事实，
 		//   它比"锚点数""报告是否系统渲染"都更接近"交付了没有"。满足即结账，别回队。
-		if taskDeliveredOnDisk(task) && !task.UserTerminated && stepsAllTerminal(task.Steps) {
+		// ★ 2026-12-15（系统缺口）：补 **acceptance 闸** —— 声明了验收判据的件，acceptGate 不过
+		//   一律不许「交付件在盘」翻成 done（实测 apps-request-v2：判据是自然语言、单测根本没写、
+		//   request.go 也没有，却被翻成 done）。
+		accOK := true
+		if task.Acceptance != nil && len(*task.Acceptance) > 0 {
+			accOK, _ = acceptGate(task)
+		}
+		if taskDeliveredOnDisk(task) && !task.UserTerminated && stepsAllTerminal(task.Steps) && accOK {
 			// ★ 2026-12-13（实测：terminate 后执行体仍跑完，收口把 failed 覆盖成 done）：
 			//   用户已显式终止的件**不许**再被"交付件在盘"翻案。
 			delete(s.running, task.ID)

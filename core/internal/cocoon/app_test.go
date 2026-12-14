@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -37,12 +38,12 @@ func TestAppIDValidTable(t *testing.T) {
 func TestAppSaveLoadRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	in := &App{
-		AppID:   "zerg-swarm",
-		Title:   "虫族主控",
-		Repo:    "github.com/Mr2109/zerg-swarm",
-		Branch:  "main",
-		Current: AppVersion{Commit: "abc1234", Version: "2.5.9"},
-		InUseBy: []Entry{{CocoonID: "cocoon-1", Commit: "abc1234", Version: "2.5.9"}},
+		AppID:        "zerg-swarm",
+		Title:        "虫族主控",
+		Repo:         "github.com/Mr2109/zerg-swarm",
+		Branch:       "main",
+		Current:      AppVersion{Commit: "abc1234", Version: "2.5.9"},
+		InUseBy:      []Entry{{CocoonID: "cocoon-1", Commit: "abc1234", Version: "2.5.9"}},
 		KeepVersions: 3,
 	}
 	if err := SaveApp(root, in); err != nil {
@@ -60,7 +61,7 @@ func TestAppSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadApp: %v", err)
 	}
-	if *got != *in {
+	if !reflect.DeepEqual(*got, *in) {
 		t.Errorf("回读不等：\n got %+v\nwant %+v", *got, *in)
 	}
 }
@@ -127,4 +128,3 @@ func TestListAppsEmptyRoot(t *testing.T) {
 		t.Errorf("空根应回 0 项，实得 %d", len(apps))
 	}
 }
-

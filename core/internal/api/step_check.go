@@ -399,6 +399,13 @@ func acceptGate(task *Task) (bool, string) {
 // deny-by-default 白名单（只收命令）。不归一就一律「不可机检」拒收，等于变相把 acceptance 作废。
 func normalizeAcceptance(ck string) (string, string) {
 	t := strings.TrimSpace(ck)
+	// ★ 2026-12-15（系统缺口）：验收判据写成「人话多句」（例：`go build ./... 无错；Deliverable 单测真实通过；task submit --app 已接线`）
+	//   以前只按首词 `go ` 进白名单 ⇒ 整句当 shell 命令真跑（rc=1 垃圾命令），再被「交付件在盘」翻成 done。
+	//   口径：分号/描述词 ⇒ 判「像自然语言、非单条可机检命令」⇒ 不可机检（fail-closed）。
+	if strings.ContainsAny(t, "；;") || strings.Contains(t, "无错") || strings.Contains(t, "已接线") ||
+		strings.Contains(t, "真实通过") || strings.Contains(t, "单测绿") || strings.Contains(t, "真实用例通过") {
+		return "", "像自然语言（多句/描述词），应写成单条可机检命令"
+	}
 	// 白命令可直接跑（不进 shell 拼接注入，原样透传）。
 	for _, p := range stepCheckAllow {
 		if strings.HasPrefix(t, p) {

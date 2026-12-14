@@ -83,8 +83,16 @@ func VerifyToken(root, token, appID, version, action string) error {
 	hash := hex.EncodeToString(h[:])
 
 	path := TokenFilePath(root, appID)
+	// ★ 2026-12-15（助手修）：app 目录不存在 / 没有 tokens.json 属于「token 不存在」⇒
+	//   统一 ErrTokenForbidden（原来 withLock 在缺目录时抛「meta 不存在」类错，越权判不对）。
+	if _, statErr := os.Stat(filepath.Dir(path)); statErr != nil {
+		return ErrTokenForbidden
+	}
 	tokens, err := loadTokens(path)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			return ErrTokenForbidden
+		}
 		return err
 	}
 
@@ -154,4 +162,3 @@ func saveTokensLocked(path string, tokens []hashEntry) error {
 	tmp.Close()
 	return os.Rename(tmp.Name(), path)
 }
-

@@ -83,7 +83,10 @@ func quickRefText(task *Task, idx int) string {
 	if root == "" {
 		return ""
 	}
-	key := root + "|" + strings.Join(kws, ",")
+	// ★ 2026-12-15（GAP-20261215-01）：任务涉及 cmd/zerg 命令面时，附「同族真实范例」
+	//   （参数尾巴解析 / 注册行 / 报错写法），防模型臆造 inv.flagJSON 这类不存在的 API。
+	cliHint := strings.Contains(text, "cmdtable") || strings.Contains(text, "cmd/zerg")
+	key := root + "|" + strings.Join(kws, ",") + fmt.Sprintf("|cli=%v", cliHint)
 	quickRefCacheMu.Lock()
 	if v, ok := quickRefCache[key]; ok {
 		quickRefCacheMu.Unlock()
@@ -93,6 +96,9 @@ func quickRefText(task *Task, idx int) string {
 
 	t0 := time.Now()
 	hits, files := scanQuickRef(root, kws)
+	if cliHint {
+		hits = append(hits, cliExampleHits(root)...)
+	}
 	var b strings.Builder
 	if len(hits) == 0 {
 		b.WriteString("（速查：未在仓内找到 " + strings.Join(kws, " / ") + " 的落点 ⇒ 用 zerg code find 再找）\n")
@@ -108,6 +114,10 @@ func quickRefText(task *Task, idx int) string {
 			files, len(hits), strings.Join(kws, " "), time.Since(t0).Milliseconds())
 	}
 	b.WriteString("要读全文就一次点名多件/多段：`zerg code show <件>:<起>-<止> <件2>:<起>-<止>`（✗ 一件一件 find）\n")
+	if cliHint {
+		// ★ 2026-12-15（③ 注册判据模板 · GAP-20261214 系列）：写 CLI 必须注册进 cmdtable，并在判据里点注册面。
+		b.WriteString("改命令面 ⇒ 必须①注册进 core/cmd/zerg/cmdtable_cocoon.go（path/kind/summary/usage/args/arity/fields/endpoint/run）；②step-check 带一条注册面判据（例：`grep -q '\"<动作>\"' core/cmd/zerg/cmdtable_cocoon.go`）；③go build ./... 必跑，不是只跑单测\n")
+	}
 	out := b.String()
 	quickRefCacheMu.Lock()
 	if len(quickRefCache) > 256 {
@@ -189,4 +199,41 @@ func scanQuickRef(root string, kws []string) ([]string, int) {
 		})
 	}
 	return hits, len(filesHit)
+}
+
+// cliExampleHits —— 从现盘真实代码里摘「同族范例」行（cmd/zerg 命令面惯例，防臆造 API）。
+func cliExampleHits(root string) []string {
+	type probe struct{ rel, needle, label string }
+	probes := []probe{
+		{"core/cmd/zerg/family_cocoon_tree.go", "inv.orig", "参数尾巴（--json/参数都从 inv.orig 尾巴解析；*invocation 没有 flagJSON 字段）"},
+		{"core/cmd/zerg/cmdtable_cocoon.go", `path:     []string{"cocoon"`, "注册样例（cmdtable 条目）"},
+		{"core/cmd/zerg/family_cocoon_tree.go", "inv.setErr(", "错误上报（exitBlocked=8 要给 inv.setErr）"},
+	}
+	var out []string
+	for _, p := range probes {
+		ln, line, ok := quickRefFindLine(filepath.Join(root, p.rel), p.needle)
+		if !ok {
+			continue
+		}
+		line = strings.TrimSpace(line)
+		if len(line) > 120 {
+			line = line[:120] + "…"
+		}
+		out = append(out, fmt.Sprintf("  范例（%s）: %s:%d  %s", p.label, p.rel, ln, line))
+	}
+	return out
+}
+
+// quickRefFindLine —— 找文件里第一条含 needle 的行（1-based）。
+func quickRefFindLine(path, needle string) (int, string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, "", false
+	}
+	for i, l := range strings.Split(string(data), "\n") {
+		if strings.Contains(l, needle) {
+			return i + 1, l, true
+		}
+	}
+	return 0, "", false
 }

@@ -35,13 +35,13 @@ type Entry struct {
 
 // App — 一个虫茧应用的登记件（真源 <cocoonRoot>/apps/<app_id>/app.json）。
 type App struct {
-	AppID        string       `json:"app_id"`
-	Title        string       `json:"title"`
-	Repo         string       `json:"repo"`
-	Branch       string       `json:"branch"`
-	Current      AppVersion   `json:"current"`
-	InUseBy      []Entry      `json:"in_use_by"`
-	KeepVersions int          `json:"keep_versions"`
+	AppID        string     `json:"app_id"`
+	Title        string     `json:"title"`
+	Repo         string     `json:"repo"`
+	Branch       string     `json:"branch"`
+	Current      AppVersion `json:"current"`
+	InUseBy      []Entry    `json:"in_use_by"`
+	KeepVersions int        `json:"keep_versions"`
 }
 
 // ── app_id 校验 ──────────────────────────────────────────────────────────
@@ -136,4 +136,3 @@ func ListApps(root string) ([]*App, error) {
 	}
 	return apps, nil
 }
-

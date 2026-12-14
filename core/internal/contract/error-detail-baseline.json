@@ -1631,6 +1631,36 @@
       ]
     },
     {
+      "value": "cocoon_onboard_save",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_onboard.go:77"
+      ]
+    },
+    {
+      "value": "cocoon_onboard_spec",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_onboard.go:47"
+      ]
+    },
+    {
+      "value": "cocoon_token_forbidden",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_token.go:117"
+      ]
+    },
+    {
+      "value": "cocoon_token_issue",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_token.go:64"
+      ]
+    },
+    {
+      "value": "cocoon_token_verify",
+      "sites": [
+        "core/cmd/zerg/family_cocoon_token.go:121"
+      ]
+    },
+    {
       "value": "cocoon_unreadable",
       "sites": [
         "core/cmd/zerg/family_cocoon_tree.go:89"

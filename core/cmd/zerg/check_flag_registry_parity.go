@@ -1678,6 +1678,7 @@ var frpFlagField = map[string]string{
 	"--acceptance": "acceptanceDeclared", "--desc": "desc", "--priority": "priority",
 	"--step-check": "stepChecks", // ★ G-B（2026-12-13）
 	"--deliver":    "deliveries", // ★ 期望交付件
+	"--app":        "apps",       // ★ 4-2 交付归属应用
 	"--accept":     "acceptWant", "--node": "nodes", "--context": "contextWant",
 	"--schema": "schemaWant", "--wait": "wait", "--no-wait": "noWait", "--follow": "follow",
 	"--quick": "quick", "--self-test": "selfTest", "--direct": "direct", "--ttl": "ttl",
