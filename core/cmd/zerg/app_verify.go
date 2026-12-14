@@ -1,43 +1,51 @@
 // app_verify.go — `zerg cocoon app verify <id>`：读 apps/<id>/events.jsonl 校验哈希链。
 //
-// 任务 task-1797253184041336000 判据③：
-//   - 读 <state>/cocoons/apps/<app_id>/events.jsonl；
-//   - 调 cocoon.VerifyEvents 校验链；
-//   - 不一致退 8（ErrEventsCorrupt）；一致退 0。
+// 判据：调 cocoon.VerifyEvents 校验链；不一致（ErrEventsCorrupt）退 8；一致退 0。
 package main
 
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 
-	"zerg/core/internal/cocoon"
+	"github.com/Mr2109/zerg-swarm/core/internal/cocoon"
 )
 
-// cmdCocoonAppVerify — 校验一个应用的事件流哈希链。
-func cmdCocoonAppVerify(args []string) error {
-	if len(args) < 1 {
-		return fmt.Errorf("用法: zerg cocoon app verify <app_id>")
+// cmdCocoonAppVerify — 校验一个应用的事件流哈希链（只读）。
+func cmdCocoonAppVerify(inv *invocation, stdout, stderr io.Writer) int {
+	if len(inv.args) != 1 {
+		fmt.Fprintf(stderr, "%s: 用法: zerg cocoon app verify <app_id>（退码 %d）\n", progName, exitUsage)
+		return exitUsage
 	}
-	appID := args[0]
-
-	// 解析事件流路径：走 cocoon 包的状态根约定。
-	// TODO: 这里用占位符，实际应由 cocoon 包提供 AppEventsPath(appID) 或类似接口。
-	// 暂时拼路径：<state>/cocoons/apps/<appID>/events.jsonl
-	stateRoot := cocoonStateRoot()
-	appDir := filepath.Join(stateRoot, "apps", appID)
-	eventsPath := cocoon.EventsPath(appDir)
-
-	// 校验链。
+	appID := inv.args[0]
+	if !cocoonValidID(appID) {
+		fmt.Fprintf(stderr, "%s: 应用 id 不合法：%q（退码 %d）\n", progName, appID, exitUsage)
+		return exitUsage
+	}
+	eventsPath := cocoon.EventsPath(filepath.Join(cocoonRoot(), "apps", appID))
+	if _, err := os.Stat(eventsPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(stdout, "应用 %q：还没有事件流（%s）\n", appID, eventsPath)
+			return exitOK
+		}
+		inv.setErr("failed", "cocoon_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 读不了事件流 %s：%v ⇒ 退码 %d\n", progName, eventsPath, err, exitFail)
+		return exitFail
+	}
 	n, err := cocoon.VerifyEvents(eventsPath)
 	if err != nil {
 		if errors.Is(err, cocoon.ErrEventsCorrupt) {
-			return fmt.Errorf("应用 %q 事件流校验失败：%v", appID, err)
+			inv.setErr("blocked", "cocoon_unreadable", err.Error())
+			fmt.Fprintf(stderr, "%s: 应用 %q 事件流校验失败（哈希链断或被篡改）：%v ⇒ 退码 %d\n",
+				progName, appID, err, exitBlocked)
+			return exitBlocked
 		}
-		return err
+		inv.setErr("failed", "cocoon_unreadable", err.Error())
+		fmt.Fprintf(stderr, "%s: 校验事件流失败：%v ⇒ 退码 %d\n", progName, err, exitFail)
+		return exitFail
 	}
-
-	fmt.Printf("应用 %q：事件流校验通过（%d 条）\n", appID, n)
-	return nil
+	fmt.Fprintf(stdout, "应用 %q：事件流校验通过（%d 条）\n", appID, n)
+	return exitOK
 }
-

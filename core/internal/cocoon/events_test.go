@@ -1,9 +1,10 @@
 // events_test.go — AppendEvent / VerifyEvents / RebuildCache 单测。
 //
 // 覆盖任务 task-1797253184041336000 判据：
-//  ① 追加两条后 VerifyEvents 通过；
-//  ② 改其中一条 ⇒ VerifyEvents 报断链（err 非空、errors.Is ErrEventsCorrupt）；
-//  ③ RebuildCache 能从事件重建 current。
+//
+//	① 追加两条后 VerifyEvents 通过；
+//	② 改其中一条 ⇒ VerifyEvents 报断链（err 非空、errors.Is ErrEventsCorrupt）；
+//	③ RebuildCache 能从事件重建 current。
 package cocoon
 
 import (
@@ -186,4 +187,3 @@ func TestVerifyEventsEmptyFile(t *testing.T) {
 		t.Errorf("空文件应返回 0 条，实为 %d", n)
 	}
 }
-

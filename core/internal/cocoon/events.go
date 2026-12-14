@@ -87,6 +87,10 @@ type AppEvent struct {
 	Actor        string          `json:"actor,omitempty"`
 	Payload      json.RawMessage `json:"payload,omitempty"`
 	PrevSHA      string          `json:"prev_sha"`
+	// ★ 2026-12-14（Mr2109 实测）：本条自己的链哈希（= EventSHA256 去掉 prev_sha/sha 后的 sha256）。
+	//   原来只存 prev_sha（挂接关系）⇒ 篡改**最后一行**时后面没有行来对不上，VerifyEvents 查不出。
+	//   落盘时写入；读端发现 sha 与重算值不符 ⇒ ErrEventsCorrupt。旧事件没有该字段 ⇒ 不能自证（不报错）。
+	SHA string `json:"sha,omitempty"`
 }
 
 // 事件面错误口径（与 meta.go 的 ErrNotFound / ErrInvalidMeta 分家，各管各的面）。
@@ -117,6 +121,7 @@ func EventSHA256(e *AppEvent) (string, error) {
 	}
 	cp := *e
 	cp.PrevSHA = ""
+	cp.SHA = ""
 	b, err := marshalEventCanonical(&cp)
 	if err != nil {
 		return "", err
@@ -166,6 +171,13 @@ func AppendEvent(path string, e *AppEvent) (*AppEvent, error) {
 		}
 		// 调用方若手填了 seq 且与链不符，以链为准（append-only 的 seq 是派生量，不许乱填）。
 		ne.Seq = nextSeq
+
+		// 本条自己的链哈希（落盘 sha 字段；读端靠它发现「最后一行被改」）。
+		h, herr := EventSHA256(&ne)
+		if herr != nil {
+			return fmt.Errorf("%w: 事件哈希算失败: %v", ErrEventsCorrupt, herr)
+		}
+		ne.SHA = h
 
 		line, err := marshalEventCanonical(&ne)
 		if err != nil {
@@ -239,6 +251,10 @@ func chainHead(path string) (string, int64, error) {
 		h, err := EventSHA256(&ev)
 		if err != nil {
 			return "", 0, err
+		}
+		if ev.SHA != "" && ev.SHA != h {
+			return "", 0, fmt.Errorf("%w: 第 %d 行 sha 对不上（记 %s，算得 %s）—— 该行被改过",
+				ErrEventsCorrupt, lineNo, shortSHA(ev.SHA), shortSHA(h))
 		}
 		lastSHA = h
 		lastSeq = ev.Seq
@@ -322,6 +338,10 @@ func LoadEvents(path string) ([]AppEvent, error) {
 		h, err := EventSHA256(&ev)
 		if err != nil {
 			return nil, err
+		}
+		if ev.SHA != "" && ev.SHA != h {
+			return nil, fmt.Errorf("%w: 第 %d 行 sha 对不上（记 %s，算得 %s）—— 该行被改过",
+				ErrEventsCorrupt, lineNo, shortSHA(ev.SHA), shortSHA(h))
 		}
 		lastSHA = h
 		lastSeq = ev.Seq

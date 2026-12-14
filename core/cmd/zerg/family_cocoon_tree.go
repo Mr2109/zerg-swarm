@@ -43,14 +43,14 @@ var cocoonGraphFields = []string{"nodes", "edges", "counts", "head"}
 
 // cocoonTreeNode —— 树的一个节点（= 茧内的一个服务）。
 type cocoonTreeNode struct {
-	ID        string         `json:"id"`
-	Version   string         `json:"version,omitempty"` // 茧版本（来自 Meta.Version，✗ 不是 Schema）
-	Kind      string         `json:"kind"`              // service | cocoon
-	Health    string         `json:"health"`
-	PID       int            `json:"pid,omitempty"`
-	Ports     map[int]int    `json:"ports,omitempty"`
-	Deps      []string       `json:"deps,omitempty"`
-	Why       string         `json:"why,omitempty"`
+	ID      string      `json:"id"`
+	Version string      `json:"version,omitempty"` // 茧版本（来自 Meta.Version，✗ 不是 Schema）
+	Kind    string      `json:"kind"`              // service | cocoon
+	Health  string      `json:"health"`
+	PID     int         `json:"pid,omitempty"`
+	Ports   map[int]int `json:"ports,omitempty"`
+	Deps    []string    `json:"deps,omitempty"`
+	Why     string      `json:"why,omitempty"`
 }
 
 // cocoonTreeEdge —— 依赖边（from 依赖 to）。

@@ -9,7 +9,7 @@ var zergCmdFamiliesGen = []zergCmdFamily{
 	{"egg", 27},
 	{"gate", 23},
 	{"agent", 22},
-	{"cocoon", 15},
+	{"cocoon", 16},
 	{"model", 14},
 	{"code", 12},
 	{"core", 11},
