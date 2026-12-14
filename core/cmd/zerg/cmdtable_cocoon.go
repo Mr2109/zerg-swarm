@@ -22,6 +22,17 @@ func cmdtable_cocoon() []*command {
 			run:      cmdCocoonLs,
 		},
 		{
+			path:     []string{"cocoon", "app", "verify"},
+			kind:     "CocoonAppVerify",
+			summary:  "校验一个应用的事件流哈希链（读 apps/<id>/events.jsonl · VerifyEvents · 不一致退 8）",
+			usage:    "zerg cocoon app verify <app_id>",
+			args:     []string{"应用 id（照 `cocoon ls` 的 id 那一格）"},
+			arity:    "exact",
+			fields:   nil,
+			endpoint: "本机状态根 <ZERG_COCOON_ROOT|cocoons>/apps/<id>/events.jsonl",
+			run:      cmdCocoonAppVerify,
+		},
+		{
 			path:     []string{"cocoon", "open"},
 			kind:     "CocoonOpen",
 			summary:  "起茧：按 `cocoon.toml` 起一个茧、开沙盒（分配 id → 写 meta → Provision → 起服务 → 回写 pid/ports；后端由 `ZERG_COCOON_BACKEND` 选：fake / nsjail / auto）",
