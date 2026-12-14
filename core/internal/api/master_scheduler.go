@@ -2758,10 +2758,21 @@ func (s *MasterScheduler) dropCopiesLocked(taskID string) {
 // **没有人去做**，用户的原话是「我点接受后 就 done 了，再然后了？没动作了？」。
 // 治法：接受即派生 `impl-<cid>` 任务（同 `idea-collect` 对 holds 的那条路，判据一致）。
 func (s *MasterScheduler) spawnImplFromDecisionLocked(d *Task, now time.Time) {
-	if d == nil || !strings.HasPrefix(d.SliceID, "decide-") {
+	if d == nil {
 		return
 	}
-	cid := strings.TrimPrefix(d.SliceID, "decide-")
+	// 两类入口都算「拍板通过」：
+	//   decide-<cid>  = 昨天的待拍件（人拍板）
+	//   idea-<cid>    = 意见转化报告（Mr2109 2026-12-14 定：只要报告要动代码，接受即派生代码任务）
+	var cid string
+	switch {
+	case strings.HasPrefix(d.SliceID, "decide-"):
+		cid = strings.TrimPrefix(d.SliceID, "decide-")
+	case strings.HasPrefix(d.SliceID, "idea-"):
+		cid = strings.TrimPrefix(d.SliceID, "idea-")
+	default:
+		return
+	}
 	cid = strings.TrimSuffix(cid, "b") // `…-194b` 这类补件号
 	implSlice := "impl-" + cid
 	for _, x := range s.queue {
