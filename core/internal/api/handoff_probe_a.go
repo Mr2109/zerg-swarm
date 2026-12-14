@@ -5,4 +5,3 @@ package api
 func HandoffProbeA() int {
 	return 42
 }
-

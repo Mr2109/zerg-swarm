@@ -375,7 +375,10 @@ func loadMapCommits(n int) []MapCommit {
 	if root == "" {
 		return nil
 	}
-	cmd := exec.Command("git", "-C", root, "log", "-n", mapItoa(n), "--pretty=format:%H\x1f%ct\x1f%s", "--name-only")
+	// ★ 2026-12-14（Mr2109 实测：迭代地图里 10 笔合并提交全是「0 件 ↔任务」）：
+	//   合并提交默认 `git log --name-only` **不列任何文件**（三路合并无单一父可 diff）⇒ 件数恒 0。
+	//   加 `--diff-merges=first-parent`：合并提交按"与第一父的差异"列件，件数才是真实的改动面。
+	cmd := exec.Command("git", "-C", root, "log", "-n", mapItoa(n), "--diff-merges=first-parent", "--pretty=format:%H\x1f%ct\x1f%s", "--name-only")
 	outb, err := cmd.Output()
 	if err != nil {
 		return nil

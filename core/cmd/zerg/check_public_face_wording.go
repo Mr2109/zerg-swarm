@@ -473,6 +473,13 @@ type cpfwWLItem struct {
 }
 
 var cpfwWhitelist = []cpfwWLItem{
+	// ★ 2026-12-14（并合带进来的门脚本自证夹具把全仓提交卡死）：本件**就是检查器本体**，
+	//   规则/用例里必须逐字写出被检词（Mr2109、Mr2109、本机名…），否则规则没法被测。
+	//   与 `check_glossary` 的"自证夹具"同种：**扫描器扫自己 ⇒ 按路径 + 逐条子串登记**，不放宽规则。
+	{"A6b", []string{"core/cmd/zerg/check_public_face_wording.go"},
+		"老叨",
+		[]string{"老叨", "脑（Hermes）", "脑\\(Hermes\\)", "ms01deMac-Studio.local"},
+		"自证夹具：本件是公开面检查器本体，规则与用例正文逐字点名被检词（同 check_glossary 的自证夹具口径）"},
 	{"A2", []string{"publish/docs/*"},
 		"ZERG_KB_PATH=\"/Volumes/My Disk/knowledge\\.db\"",
 		[]string{"ZERG_KB_PATH=\"/Volumes/My Disk/knowledge.db\""},
