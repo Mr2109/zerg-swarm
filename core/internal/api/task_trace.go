@@ -39,6 +39,9 @@ type TaskTraceEvent struct {
 	RC        *int   `json:"rc,omitempty"`   // 工具回执的 rc（取不到就不写）
 	OK        *bool  `json:"ok,omitempty"`   // 成败（rc==0 ⇒ true）
 	Note      string `json:"note,omitempty"` // ≤200 字判定语（✗ 不抄正文）
+	// ★ 2026-12-14（实测 idea-…-58/-30 空转 80–110 次、trace 里只有 tool 名，事后无法复盘）：
+	//   记命令头（≤200 字）。没有它，"调了 80 次 zerg" 就只是一个数字，谁也看不出在重复哪一条。
+	Cmd       string `json:"cmd,omitempty"`
 	DurationM int    `json:"duration_ms,omitempty"`
 }
 
@@ -139,6 +142,28 @@ func TaskTraceFromPayload(sessionID, event, payload string) TaskTraceEvent {
 			break
 		}
 	}
+	// ★ 2026-12-14：命令头也记一行（≤200）。取不到就不写，✗ 不编。
+	for _, k := range []string{"command", "cmd", "argv", "args", "line", "script"} {
+		switch v := argsMap[k].(type) {
+		case string:
+			if s := strings.TrimSpace(v); s != "" {
+				ev.Cmd = traceHead(s, 200)
+			}
+		case []any:
+			var parts []string
+			for _, x := range v {
+				if sv, ok := x.(string); ok {
+					parts = append(parts, sv)
+				}
+			}
+			if len(parts) > 0 {
+				ev.Cmd = traceHead(strings.Join(parts, " "), 200)
+			}
+		}
+		if ev.Cmd != "" {
+			break
+		}
+	}
 	// ★ 2026-12-12 实测：`tool_start` 是「将要执行」，此时给 rc/ok 是**编数**（payload 里 rc 缺省 0
 	//   会被读成「已经成功了」）⇒ 只有执行后的 `tool` 事件才取 rc/ok。
 	if event != "tool_start" {
@@ -177,4 +202,14 @@ func ReadTaskTrace(sessionID string) ([]TaskTraceEvent, error) {
 		out = append(out, ev)
 	}
 	return out, nil
+}
+
+// traceHead —— 截断到 n 个 rune（按字符不按字节，CJK 不会被切烂）。
+func traceHead(s string, n int) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }
