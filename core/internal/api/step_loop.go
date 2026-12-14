@@ -192,6 +192,17 @@ func stepPrompt(task *Task, idx int) string {
 		if !strings.Contains(st.Check, "|") {
 			fmt.Fprintf(&b, "自测命令（可直接跑）：%s\n", st.Check)
 		}
+		// ★ 2026-12-15（GAP-20261215-07）：判据用 `-run <Name>` / `--run <Name>` ⇒ 明说测试函数名必须含 <Name>
+		//   （实测 approval-gate-v2：判据 `-run Approval`，模型起的测试名不含 Approval ⇒ 0 个用例 ⇒ 假绿退 1）
+		for _, fl := range []string{"--run", "-run"} {
+			if i := strings.Index(st.Check, fl); i >= 0 {
+				rest := strings.TrimLeft(strings.TrimSpace(st.Check[i+len(fl):]), "= ")
+				if fs := strings.Fields(rest); len(fs) > 0 {
+					fmt.Fprintf(&b, "⚠️ 本步判据用了 %s %s ⇒ 你写的测试函数名**必须含 %q**（判据按名过滤；不含就 0 个用例 ⇒ 判假绿退 1）\n", fl, fs[0], fs[0])
+				}
+				break
+			}
+		}
 	}
 	if prev != "" {
 		fmt.Fprintf(&b, "上一步产物：%s（要引用就自己读，不要猜）\n", prev)
@@ -417,6 +428,18 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 				task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无进展 %s 且 90s 无新活动 ⇒ 判设备不可达：挂起等待（不降级）", st.N, age.Round(time.Second)))
 				log.Printf("🛑 scheduler: task %s 第 %d 步无进展 %s 且 90s 无活动 ⇒ 判设备不可达：挂起等待（不降级·可续跑）", task.ID, st.N, age.Round(time.Second))
 				stopAt, stopReason = st.N, "设备不可达（无活动）⇒ 挂起等待"
+				break
+			}
+			if !taskHasRecentActivity(task.ID, 90*time.Second) && age < 10*time.Minute {
+				// ★ 2026-12-15（GAP-20261215-06）：设备可达 + 短时（<10m）无活动 ≠ 模型死了。
+				//   实测：4 条 paused 都是「6m 无进展 ⇒ 立刻降级结账 ⇒ 不算交付 ⇒ attempt++ ⇒ paused」。
+				//   改：先挂起等待（保留步键/Partial/交接单，可续跑）；10 分钟仍无进展才降级结账。
+				ws := time.Now()
+				task.WaitingSince = &ws
+				task.applyStatus(StatusRetry, ws)
+				task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无进展 %s 且 90s 无新活动（设备 %s 可达）⇒ 先挂起等待（不立刻降级结账）", st.N, age.Round(time.Second), task.Machine))
+				log.Printf("⏳ scheduler: task %s 第 %d 步无进展 %s（设备 %s 可达但短时无活动）⇒ 挂起等待（GAP-20261215-06）", task.ID, st.N, age.Round(time.Second), task.Machine)
+				stopAt, stopReason = st.N, "可达但短时无活动 ⇒ 挂起等待"
 				break
 			}
 			if !taskHasRecentActivity(task.ID, 90*time.Second) {

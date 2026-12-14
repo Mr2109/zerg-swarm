@@ -140,7 +140,7 @@ func ToolFormatForMachine(machine string) string {
 // 只改 chat_handlers.go 里的提示文本而不升本常量 ⇒ 老会话继续复用已冻结的旧提示 ——「改了等于没改」。
 // 改提示正文（尤其 chatWorkflowConstitution）必须同时改这里。
 // 2026-11-26：基础正文补「精读纪律」三条（先精取 / 计数只用精取面 / 截断摘要可判规模）。
-const PromptRev = "rev-20261210-obstacle-only" // 2026-12-10：宪法改「遇到障碍才记、0 条是常态」（原「每轮必给3条」= 套话总开关）
+const PromptRev = "rev-20261215-gap-idea-gate" // 2026-12-10：宪法改「遇到障碍才记、0 条是常态」（原「每轮必给3条」= 套话总开关）
 
 // chatPromptVersion — 系统提示**装配**版本（不是正文）：
 // 记忆块围栏/系统注、分段拼装顺序这类改动不落在正文常量上，却同样改变模型看到的东西。
