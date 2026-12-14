@@ -2457,18 +2457,24 @@ func (s *MasterScheduler) removeFromQueueLocked(taskID string) bool {
 //	① 声明了 ExpectedFiles：每件都必须存在且非空
 //	② 没声明：任务目录下的 report.md 存在且 >200 字节
 //
-// stepsAllTerminal —— 每一步都得有结局（done 或显式 degraded）。
+// stepsAllTerminal —— 每一步都得有结局（只认 done；degraded 不算）。
 //
 // 病（2026-12-14 实测 impl-b5efb3bd）：步2 判据 `test -s reports/impl-…md` **失败**（done=false），
 // 任务却因"交付件在盘"被结账 done —— 而那一格查的是状态目录里的 report.md，不是判据要的产物。
 // 结果：done + 工作树零改动 + 无实施记录 = **假完成**（比不干更糟：它还占了账）。
 // 口径：任一步既没 done 也没 degraded ⇒ 一律不许结账 done。
+//
+// ★ 2026-12-14 二次修正（Mr2109 判 336000 cocoon-upgrade-plan）：上一条把 Degraded 也当终态
+//
+//	⇒ 步「无进展 ⇒ 降级结账」被判 all terminal ⇒ 4978 的「交付件在盘 ⇒ done」把 waiting_retry
+//	翻成 done，与「含降级步（无进展结账）⇒ 不算交付」自相矛盾。实测 336000 只交了 plan.go、
+//	缺 plan_test.go 与 CLI，却收 done。口径收紧：**降级步不算终态，含降级步一律不得 done**。
 func stepsAllTerminal(steps []TaskStep) bool {
 	if len(steps) == 0 {
 		return true
 	}
 	for _, st := range steps {
-		if !st.Done && !st.Degraded {
+		if !st.Done || st.Degraded {
 			return false
 		}
 	}
