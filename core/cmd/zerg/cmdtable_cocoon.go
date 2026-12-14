@@ -254,8 +254,17 @@ func cmdtable_cocoon() []*command {
 			arity:       "any",
 			args:        []string{"源 .egg 件", "目标 .egg 件（旗标逐字来自真搬体 · 原样透传）"},
 			endpoint:    "",
-			passthrough: true,
-			run:         cmdCocoonEgg,
+		},
+		{
+			path:     []string{"cocoon", "upgrade-plan"},
+			kind:     "CocoonUpgradePlan",
+			summary:  "生成升级计划：按依赖拓扑序列出应用升级步骤（每步带健康检查点 · 环依赖报错 · 读 apps/<id>/app.json）",
+			usage:    "zerg cocoon upgrade-plan <app_id>",
+			args:     []string{"应用 id（照 `cocoon ls` 的 id 那一格）"},
+			arity:    "exact",
+			fields:   nil,
+			endpoint: "本机状态根 <ZERG_COCOON_ROOT|cocoons>/apps/<id>/app.json",
+			run:      cmdCocoonUpgradePlan,
 		},
 	}
 }
