@@ -1557,6 +1557,15 @@ func (g *Gateway) pickRoute(model string, sessionID string, prompt string, requi
 				log.Printf("🔒 route_filter: drop host=%s model=%s reason=locked", candidate.Host, model)
 				continue
 			}
+			// CAND-20261206-24（已拍板）：锁后 residency 预检——全候选无 resident 证据
+			// 时（evOn=false），逐台发 ALERT 并跳过，让 no_candidate 分支给出明确错误
+			// 而非静默走 coldStartFn（coldStartFn 仍有界兜底，但告警流可见）。
+			if !evOn && evOf[candidate.Host] != evResident {
+				noteRouteAlert("residency_precheck", model, candidate.Host, "passed_lock_not_resident")
+				log.Printf("🚨 [ALERT] residency_precheck: drop host=%s model=%s reason=not_resident_all_cold", candidate.Host, model)
+				skippedNoModel = append(skippedNoModel, candidate.Host+"(not_resident)")
+				continue
+			}
 			// 熔断（T7）：连续失败 >= 阈值 的机器跳过（降权/摘除）
 			if g.isTripped(candidate.Host) {
 				log.Printf("⛔ machine %s is circuit-broken, skipping candidate", candidate.Host)
