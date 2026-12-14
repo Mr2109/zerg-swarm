@@ -3806,6 +3806,12 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	task.StopStep = 0
 	task.FailReason = ""
 	task.SessionID = ""
+	// ★ 2026-12-14（助手实测）：**重置必须清掉 UserTerminated / 等待计时 / 会话账** ——
+	//   原来不清 ⇒ terminate 后 reset 的件一派发就撞「执行体已被用户终止（不归队）」⇒ 秒败。
+	task.UserTerminated = false
+	task.WaitingSince = nil
+	task.DeviceDownSince = nil
+	task.StepSessions = nil
 	task.Notes = append(task.Notes, "已重置（完全重跑）")
 	delete(s.history, taskID)
 	delete(s.waiting, taskID)
