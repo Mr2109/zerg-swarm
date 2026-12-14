@@ -68,6 +68,8 @@ func lockTableAt(path string) (*modellock.Table, bool) {
 }
 
 // lockAllowsAt —— host 是否允许接 model。未锁/无锁表/坏件 ⇒ true。
+// 注意：这是**纯锁判定**（只查锁表），不校验 host 对 model 是否驻留（resident）。
+// residency 校验在调用侧（gateway.go 候选循环）做——本函数签名不变。
 func lockAllowsAt(path, model, host string) bool {
 	t, bad := lockTableAt(path)
 	if bad || t == nil {
