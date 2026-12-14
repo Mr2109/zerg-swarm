@@ -364,6 +364,13 @@ func cocoonTreeService(sp *cocoon.Spec, name string) (cocoon.ServiceSpec, bool) 
 // cocoonTreeServiceHealth —— 单服务基线态：无 Readiness ⇒ unknown（判不了，✗ 不报 healthy）。
 func cocoonTreeServiceHealth(m *cocoon.Meta, svc cocoon.ServiceSpec, cocoonAlive bool) string {
 	if !cocoonAlive {
+		// ★ 2026-12-14（Mr2109 定 · 设计 v0.7 §6 / O20）：
+		//   **没有 pid 不等于挂了** —— fake 等后端本来就不供进程（status 里 alive=false 并注"本后端不供进程"）。
+		//   以前这里一律 dead ⇒ 实测示例虫茧两服务明明没事却全标 ✗（判据面在编结论）。
+		//   口径：拿不到 pid ⇒ unknown（判不了）；有 pid 但进程没了 ⇒ dead（真挂）。
+		if m.PID <= 0 {
+			return treeUnknown
+		}
 		return treeDead
 	}
 	if svc.Readiness == nil || svc.Readiness.Port <= 0 {
