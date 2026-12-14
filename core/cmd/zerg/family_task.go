@@ -374,6 +374,32 @@ func taskSubmitBody(inv *invocation) (string, error) {
 		if len(inv.deliveries) > 0 {
 			body["expected_files"] = inv.deliveries // ★ 期望交付件（收口时系统核对）
 		}
+		// ★ 2026-12-14（S-⑦ 治本）：`--step-check` 的判据命令在**提交面**校验首词白名单。
+		//   实测 GAP-20261208-02 的判据是自然语言「复现命令不再出现 · 判据通过 · 缺口销案」⇒ 空转 3 轮 rc=-1。
+		//   ✗ 不校验 `--step` 里 check: 的文本（那一路有老测试用中文占位「合成」；且执行面 runStepCheckIn 仍会拒）。
+		{
+			allow := []string{"zerg ", "go ", "git ", "stat ", "test ", "cd ", "grep ", "rg ", "find ", "diff ", "cmp "}
+			for _, sc := range inv.stepChecks {
+				i := strings.Index(sc, ":")
+				if i <= 0 {
+					continue
+				}
+				t := strings.TrimSpace(sc[i+1:])
+				if t == "" {
+					continue
+				}
+				ok := false
+				for _, p := range allow {
+					if strings.HasPrefix(t, p) {
+						ok = true
+						break
+					}
+				}
+				if !ok {
+					return "", fmt.Errorf("判据命令被拒：首词不在白名单（只收 zerg/go/git/stat/test/cd/grep/rg/find/diff/cmp 开头）——收到 %q", t)
+				}
+			}
+		}
 		body["steps"] = steps
 	}
 	// 单卵时限（GAP-20260926-201 全通路）：`--timeout` ⇒ 体字段 `egg_max_s`（**秒**）。

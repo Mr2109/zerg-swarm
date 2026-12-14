@@ -63,6 +63,37 @@ func taskHasRecentActivity(taskID string, window time.Duration) bool {
 	return time.Since(fi.ModTime()) < window
 }
 
+// machineReachableNow —— 设备此刻**真**可达吗（名册 host:port 的 /status 拉得到 ⇒ 在线）。
+//
+// ★ 2026-12-14（Mr2109 实测 · S-⑥）：原来「90s 无新活动 + 步超预算」直接判「设备不可达 ⇒
+//
+//	挂起等待」—— 但 edge-node/Mr2109 当时都在线，只是模型慢/卡没输出。静默 ≠ 掉线 ⇒ 好机被误挂起，
+//	备注还写「设备不可达」误导人。口径：先真探一次设备；可达 ⇒ 不算设备不可达（走模型未结账
+//	的降级路）；探不到/判不了（无名册项、无 host）⇒ 保守维持旧行为（返回 true 当可达？不——
+//	判不了时按「不可达」处理会回到误挂起；按「可达」处理会误降级。这里返回 true 表示
+//	「设备没坏」，由调用方决定：不可达才挂起）。
+func (s *MasterScheduler) machineReachableNow(machine string) bool {
+	if strings.TrimSpace(machine) == "" {
+		return true // 没记设备名 ⇒ 不能断言设备坏；不误挂起
+	}
+	if s.fleetCfgSource == nil {
+		return true
+	}
+	cfg := s.fleetCfgSource()
+	if cfg == nil {
+		return true
+	}
+	node, ok := cfg.Fleet[machine]
+	if !ok || strings.TrimSpace(node.Host) == "" {
+		return true
+	}
+	port := node.Port
+	if port == 0 {
+		port = 8100
+	}
+	return fetchStationStatus(strings.TrimSpace(node.Host), port, machine) != nil
+}
+
 // stallExceeded —— 是否该判"无进展"：①过了重启宽限 ②且（扣掉重启前时长后）超预算。
 func stallExceeded(pat time.Time) bool {
 	return time.Since(coreBootAt) > restartGrace && stallAge(pat) > stepStallBudgetNow()
@@ -370,7 +401,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			age := stallAge(pat)
 			// ★ 模式 A/B 起点：超预算且**90 秒内没有任何新活动** ⇒ 判设备不可达，
 			//   挂起等待（保留步键/Partial/交接单），✗ 不降级结账 —— 降级会把"设备掉线"记成"任务做完"。
-			if !taskHasRecentActivity(task.ID, 90*time.Second) {
+			if !taskHasRecentActivity(task.ID, 90*time.Second) && !s.machineReachableNow(task.Machine) {
 				ws := time.Now()
 				task.WaitingSince = &ws
 				task.DeviceDownSince = &ws // 模式 A 专用计时：等 10 分钟不通 ⇒ 换机
@@ -379,6 +410,11 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 				log.Printf("🛑 scheduler: task %s 第 %d 步无进展 %s 且 90s 无活动 ⇒ 判设备不可达：挂起等待（不降级·可续跑）", task.ID, st.N, age.Round(time.Second))
 				stopAt, stopReason = st.N, "设备不可达（无活动）⇒ 挂起等待"
 				break
+			}
+			if !taskHasRecentActivity(task.ID, 90*time.Second) {
+				// ★ 2026-12-14（S-⑥）：设备探得到 ⇒ 不是掉线，是模型未结账 ⇒ 走降级结账（不误挂起）。
+				task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无进展 %s 且 90s 无新活动，但设备 %s 可达 ⇒ 判模型未结账（不判设备不可达）→ 降级结账", st.N, age.Round(time.Second), task.Machine))
+				log.Printf("⏰ scheduler: task %s 第 %d 步 90s 无活动，但设备 %s 可达 ⇒ 判模型未结账（降级结账，不挂起）", task.ID, st.N, task.Machine)
 			}
 			st.Done = true
 			st.Degraded = true
