@@ -576,6 +576,50 @@ func (h *Handlers) docsParameterized(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rel := r.URL.Query().Get("path")
+	// ★ 2026-12-14（Mr2109：人工审件要能点开报告全文）：`?task=<id>&path=<rel>` 从**该任务的工作树**读。
+	//   为什么要它：报告在合进主树之前只存在于任务工作树里，按 `root=repo` 读必然 NOT_FOUND
+	//   （实测：某份 reports/idea-….md 主树没有、工作树有）。
+	if tid := strings.TrimSpace(r.URL.Query().Get("task")); tid != "" {
+		if rel == "" {
+			writeErrorCode(w, http.StatusBadRequest, "INVALID_PATH", "task 模式必须给 path")
+			return
+		}
+		wt, ok := taskWorktreeFor(tid)
+		if !ok {
+			// 待拍板件本身常常没有工作树（它只是"决定"，干活的是 idea-* 任务）
+			// ⇒ 退一步：按相对路径在所有工作树里找第一份命中的（只读，边界仍在 reports/ 之类相对路径内）。
+			if hit := findFileInAnyWorktree(rel); hit != "" {
+				wt, ok = filepath.Dir(strings.TrimSuffix(hit, filepath.FromSlash(rel))), true
+			}
+		}
+		if !ok {
+			writeErrorCode(w, http.StatusNotFound, "NOT_FOUND", "任务工作树不存在: "+tid)
+			return
+		}
+		abs := filepath.Join(wt, filepath.FromSlash(rel))
+		// 逃逸防护：解析后必须仍在工作树内（`..` 一律拒）
+		if !strings.HasPrefix(filepath.Clean(abs)+string(filepath.Separator), filepath.Clean(wt)+string(filepath.Separator)) {
+			writeErrorCode(w, http.StatusBadRequest, "INVALID_PATH", "路径越出任务工作树: "+rel)
+			return
+		}
+		fi, err := os.Stat(abs)
+		if err != nil || fi.IsDir() {
+			writeErrorCode(w, http.StatusNotFound, "NOT_FOUND", "工作树里没有这个件: "+rel)
+			return
+		}
+		content, err := os.ReadFile(abs)
+		if err != nil {
+			writeErrorCode(w, http.StatusInternalServerError, "READ_FAILED", "读取失败: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"path":    rel,
+			"content": string(content),
+			"size":    len(content),
+			"root":    "task",
+		})
+		return
+	}
 	if rel == "" {
 		files, dirs := listFileRoot(root)
 		writeJSON(w, http.StatusOK, map[string]interface{}{"files": files, "dirs": dirs})
@@ -639,4 +683,59 @@ func errorMessage(code, rootID, rel string) string {
 	default:
 		return code
 	}
+}
+
+// taskWorktreeFor —— 取某任务的工作树根（只读 state/zerg-tasks.json）。
+//
+// 为什么要它：报告在合进主树前只在任务工作树里（实测 reports/*.md 主树 NOT_FOUND、工作树有），
+// 人工审要看全文就必须按任务去读，而不是按仓根去读。
+func taskWorktreeFor(id string) (string, bool) {
+	raw, err := os.ReadFile(statepath.File("zerg-tasks.json"))
+	if err != nil {
+		return "", false
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil {
+		return "", false
+	}
+	for _, sec := range []string{"running", "queue", "waiting", "history"} {
+		b, ok := doc[sec]
+		if !ok {
+			continue
+		}
+		var m map[string]json.RawMessage
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		if t, ok := m[id]; ok {
+			var ts struct {
+				WorktreePath string `json:"worktree_path"`
+			}
+			if json.Unmarshal(t, &ts) == nil && strings.TrimSpace(ts.WorktreePath) != "" {
+				return ts.WorktreePath, true
+			}
+		}
+	}
+	return "", false
+}
+
+// findFileInAnyWorktree —— 在 ~/zerg-wt/* 下按相对路径找第一份存在的件（只读兜底）。
+//
+// 为什么要它：人工审里的"待拍板"件（decide-*）本身没有工作树，报告在对应的 idea-* 任务树里；
+// 按 task 去读会 404（实测 438000 点开即「非法路径/不存在」）。这里只按**相对路径**找，不放宽越界。
+func findFileInAnyWorktree(rel string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(rel) == "" {
+		return ""
+	}
+	if strings.Contains(rel, "..") {
+		return ""
+	}
+	hits, _ := filepath.Glob(filepath.Join(home, "zerg-wt", "*", filepath.FromSlash(rel)))
+	for _, h := range hits {
+		if fi, err := os.Stat(h); err == nil && !fi.IsDir() {
+			return h
+		}
+	}
+	return ""
 }

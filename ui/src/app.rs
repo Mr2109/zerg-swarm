@@ -967,7 +967,10 @@ impl ZergApp {
     /// 打开某份 md 报告（拉全文进 report_text，供浮动窗显示）。
     /// 为什么由 UI 自己拉：报告在工作树/仓内，走 `/api/docs?root=repo&path=` 只读面最省事，
     /// 不用新开接口，也不会绕开允许根。
-    fn open_report(&mut self, path: String) {
+    fn open_report(&mut self, task_id: String, path: String) {
+        // ★ 描述里的路径实测是**绝对工作树路径**（如 /Users/…/zerg-wt/task-task-…/reports/x.md）
+        //   直接给接口会撞「非法路径」⇒ 统一折成仓内相对（取 reports/ 之后那段）。
+        let path = normalize_report_rel(&path);
         *lock_recover(&self.report_path) = Some(path.clone());
         *lock_recover(&self.report_text) = Some("加载中…".to_string());
         self.report_open = true;
@@ -987,7 +990,7 @@ impl ZergApp {
             })
             .collect();
         api::runtime().spawn(async move {
-            let p = format!("/api/docs?root=repo&path={}", esc);
+            let p = format!("/api/docs?root=repo&task={}&path={}", task_id, esc);
             match api::sync_get_public(&p).await {
                 Ok(v) => {
                     let s = v
@@ -1326,7 +1329,7 @@ impl ZergApp {
             if let Some(rp) = extract_md_path(t.description.as_deref().unwrap_or("")) {
                 ui.add_space(4.0);
                 if ui.button(format!("📄 查看报告：{rp}")).clicked() {
-                    self.open_report(rp);
+                    self.open_report(t.id.clone().unwrap_or_default(), rp);
                 }
             }
             // ★ 2026-12-14（Mr2109 定）：跑完但**还没并进主树**的件不算完成 ⇒ 停在人工审。
@@ -4544,4 +4547,19 @@ fn extract_md_path(desc: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// normalize_report_rel —— 把描述里的报告路径折成「仓内相对」。
+///
+/// 实测形态：`~/zerg-wt/task-task-1797…/reports/idea-….md`（绝对工作树路径）、
+/// `reports/idea-….md`（相对）。接口只认相对 ⇒ 统一从 `reports/` 起截。
+fn normalize_report_rel(p: &str) -> String {
+    let t = p.trim().trim_matches('`').trim_matches('"');
+    if let Some(i) = t.find("/reports/") {
+        return t[i + 1..].to_string();
+    }
+    if let Some(i) = t.find("reports/") {
+        return t[i..].to_string();
+    }
+    t.trim_start_matches('/').to_string()
 }
