@@ -402,13 +402,12 @@ func taskSubmitBody(inv *invocation) (string, error) {
 					}
 				}
 			}
-			for _, st := range steps {
-				if c, ok := st["check"].(string); ok {
-					addPaths(c)
-				}
-			}
+			// ★ 2026-12-15（GAP-20261215-08 细修）：只从 acceptance 里写明「<路径> 存在」的判据推期望件，
+			//   不再从各步 check 里顺带提到的源码路径推（那会把既有源码件误当必须交付）。
 			for _, a := range inv.acceptance {
-				addPaths(a)
+				if t := strings.TrimSpace(a); strings.HasSuffix(t, "存在") {
+					addPaths(t)
+				}
 			}
 			if len(derived) > 0 {
 				body["expected_files"] = derived

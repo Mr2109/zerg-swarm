@@ -2326,7 +2326,28 @@ func createWorktree(repoDir, branch string) (string, error) {
 		}
 	}
 	wtDir := worktreePathFor(repoDir, branch)
+	// ★ 2026-12-15（GAP-20261215-05）：起树基线钉在当前 main；分支已存在且它的 merge-base ≠ 当前 main
+	//   （旧基线 / 建在已 revert 的坏合并上）⇒ 改名备份后按当前 main 重建（不手删分支）。
+	base := ""
+	if b, berr := exec.Command("git", "-C", repoDir, "rev-parse", "--verify", "refs/heads/main").Output(); berr == nil {
+		base = strings.TrimSpace(string(b))
+	}
+	if base != "" {
+		if tip, terr := exec.Command("git", "-C", repoDir, "rev-parse", "--verify", "refs/heads/"+branch).Output(); terr == nil {
+			mb, merr := exec.Command("git", "-C", repoDir, "merge-base", "refs/heads/main", "refs/heads/"+branch).Output()
+			if merr == nil && strings.TrimSpace(string(mb)) != base {
+				bak := fmt.Sprintf("%s-stale-%d", branch, time.Now().Unix())
+				if bo, berr2 := exec.Command("git", "-C", repoDir, "branch", "-m", branch, bak).CombinedOutput(); berr2 != nil {
+					return "", fmt.Errorf("旧基线分支改名失败: %v\n%s", berr2, tail(string(bo), 200))
+				}
+				log.Printf("⚠️ scheduler: 分支 %s 基线旧（merge-base≠main tip=%s）⇒ 已改名备份 %s，按当前 main 重建", branch, strings.TrimSpace(string(tip))[:8], bak)
+			}
+		}
+	}
 	cmd := exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "add", wtDir, "-b", branch)
+	if base != "" {
+		cmd = exec.Command("git", "-C", repoDir, "-c", "core.quotepath=false", "worktree", "add", wtDir, "-b", branch, base)
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("worktree add failed: %v\n%s", err, tail(string(out), 300))
 	}
