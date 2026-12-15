@@ -1,6 +1,9 @@
 package chat
 
 import (
+	"encoding/json"
+	"strings"
+
 	"github.com/Mr2109/zerg-swarm/core/internal/agent"
 )
 
@@ -31,7 +34,17 @@ func mergeToolCallDelta(acc []agent.ToolCall, tc chatToolCall, parse func(string
 		cur.Name = tc.Function.Name
 	}
 	if tc.Function.Arguments != "" {
-		cur.RawArgs = tc.Function.Arguments
+		frag := tc.Function.Arguments
+		// ★ 2026-12-15：两种上游形态 ——
+		//   ① 增量分片（OpenAI/DeepSeek 标准流式：arguments 逐片拼，如 "{\"command\":" + "\"zerg code find…\"}"）
+		//   ② 完整 JSON 重发（新版 llama-server：每片都是完整 JSON）
+		//   ⇒ 已有累积、新片是完整 JSON 时才覆盖；否则拼接（旧实现只覆盖 ⇒ DeepSeek 只剩最后一片 ⇒ args 丢）。
+		if cur.RawArgs != "" && strings.HasPrefix(strings.TrimSpace(frag), "{") &&
+			json.Valid([]byte(frag)) && json.Valid([]byte(cur.RawArgs)) {
+			cur.RawArgs = frag
+		} else {
+			cur.RawArgs += frag
+		}
 		cur.Args = parse(cur.RawArgs)
 	}
 	return acc
