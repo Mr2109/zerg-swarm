@@ -172,11 +172,13 @@ func chatFsRead(args map[string]any, root string) ChatToolResult {
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(root, abs)
 	}
-	rel, err := filepath.Rel(root, filepath.Clean(abs))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return ChatToolResult{Error: fmt.Sprintf(
-			"rc=2 拒读[path_outside_root]：%q 落到仓根之外（根=%s）；下一步：改用仓根相对路径（✗ 别用 .. 越根）", raw, root)}
+	// ★ 2026-12-15 Mr2109 定：只读会话要能读仓外件（「既然只读 怕什么？」）——
+	//   仓外绝对路径不再拒读；只有相对路径仍按仓根解析。写工具仍受允许根约束。
+	rel := filepath.Clean(abs)
+	if r0, rerr0 := filepath.Rel(root, filepath.Clean(abs)); rerr0 == nil && !strings.HasPrefix(r0, "..") {
+		rel = r0
 	}
+	_ = rel
 	data, rerr := os.ReadFile(abs)
 	if rerr != nil {
 		return ChatToolResult{Error: fmt.Sprintf(
