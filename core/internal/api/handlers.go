@@ -250,6 +250,23 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// 兜底三步不再自带恒真判据；这里没有 acceptance 可继承 ⇒ 判据留空，由产物判定兜住。
 		req.Steps = defaultStepsFor(&Task{ID: req.ID, Description: req.Description})
 	}
+	// ★ 2026-12-15 治本 #2（提交面判据预检）：acceptance / 步 check 里的 `go test ./X`
+	//   若模块根下找不到 X ⇒ 入队前就 400 并给改写建议（防 go.mod not found 跑到验收才炸）。
+	{
+		var accForCheck []string
+		if req.Acceptance != nil {
+			accForCheck = append(accForCheck, *req.Acceptance...)
+		}
+		for _, st := range req.Steps {
+			if st.Check != "" {
+				accForCheck = append(accForCheck, st.Check)
+			}
+		}
+		if msg := AcceptancePrecheck(req.Workdir, accForCheck); msg != "" {
+			writeErrorCode(w, http.StatusBadRequest, "ACCEPTANCE_PRECHECK", msg)
+			return
+		}
+	}
 	// 任务性质（GAP-20261107-02）：缺省落「实现」；给了就必须在闭集内（✗ 不静默纠正拼写、
 	// ✗ 不把非法值降级成空——空只代表 0005 之前的老行）。
 	taskKind := strings.TrimSpace(req.Kind)
@@ -1329,6 +1346,37 @@ func (h *Handlers) TaskStepMutateHandler(w http.ResponseWriter, r *http.Request)
 		"ok": true, "task_id": taskID, "action": action,
 		"n": st.N, "do": st.Do, "check": st.Check,
 	})
+}
+
+// TaskAcceptanceHandler POST /api/tasks/{id}/acceptance?index=N&cmd=...
+// —— 改任务的一条验收判据（★ 2026-12-15 治本 #3；走控制面，带预检）。
+func (h *Handlers) TaskAcceptanceHandler(w http.ResponseWriter, r *http.Request) {
+	taskID := chi.URLParam(r, "id")
+	rawIdx := strings.TrimSpace(r.URL.Query().Get("index"))
+	if rawIdx == "" {
+		writeErrorCode(w, http.StatusBadRequest, "MISSING_INDEX", "缺少 index 参数（0 起；=现有条数为追加）")
+		return
+	}
+	idx, err := strconv.Atoi(rawIdx)
+	if err != nil || idx < 0 {
+		writeErrorCode(w, http.StatusBadRequest, "BAD_INDEX", "index 要非负整数："+rawIdx)
+		return
+	}
+	cmd := r.URL.Query().Get("cmd")
+	if strings.TrimSpace(cmd) == "" {
+		writeErrorCode(w, http.StatusBadRequest, "MISSING_CMD", "缺少 cmd 参数")
+		return
+	}
+	if h.Scheduler == nil {
+		writeErrorCode(w, http.StatusServiceUnavailable, "SCHEDULER_NOT_STARTED", "总调度器未启动")
+		return
+	}
+	got, err := h.Scheduler.SetTaskAcceptance(taskID, idx, cmd)
+	if err != nil {
+		writeErrorCode(w, http.StatusBadRequest, "TASK_ACCEPTANCE_FAILED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "index": idx, "cmd": got})
 }
 
 // TaskResetHandler POST /api/tasks/{id}/reset[?keep_structure=1] —— 完全重新跑（初始化后回队）。

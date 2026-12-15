@@ -7600,6 +7600,24 @@
       "sites": [
         "core/cmd/zerg/family_dev_check.go:1093"
       ]
+    },
+    {
+      "value": "acceptance_not_machine_readable",
+      "sites": [
+        "core/cmd/zerg/task_acceptance_cmd.go"
+      ]
+    },
+    {
+      "value": "core_unreachable",
+      "sites": [
+        "core/cmd/zerg/task_acceptance_cmd.go"
+      ]
+    },
+    {
+      "value": "missing_cmd",
+      "sites": [
+        "core/cmd/zerg/task_acceptance_cmd.go"
+      ]
     }
   ],
   "non_literals": [

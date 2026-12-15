@@ -16512,6 +16512,19 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "cocoon plan 需 <app_id> ⇒ 用法错退 2（执行前判）"
+    },
+    {
+      "argv": [
+        "task",
+        "acceptance",
+        "set",
+        "--nosuchflag-zz"
+      ],
+      "command": "task acceptance set",
+      "id": "task/acceptance/set#未知旗标",
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "执行前判（2026-12-15 新增命令同批补 must-fail）：未知旗标 ⇒ 2 · stdout 0 字节。"
     }
   ],
   "tiers": {

@@ -4066,6 +4066,60 @@ func (s *MasterScheduler) MoveTask(taskID, action string) error {
 // （实测 7 步被判据齐全的任务，被覆盖回 5 步且判据全空）。真相在主控内存，写就必须经过它。
 //
 // 语义：edit 改 do ⇒ 该步 done/evidence 清空（目标变了，旧证据不再对应）；三者都 +structure_rev。
+// SetTaskAcceptance —— 改任务的一条验收判据（★ 2026-12-15 治本 #3）。
+// index 越界/判据预检不过 ⇒ 拒。走控制面（主控内存是真相），写完落盘。
+func (s *MasterScheduler) SetTaskAcceptance(taskID string, index int, cmd string) (string, error) {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return "", fmt.Errorf("判据命令不能为空")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var task *Task
+	if t, ok := s.running[taskID]; ok {
+		task = t
+	}
+	if task == nil {
+		for _, t := range s.queue {
+			if t.ID == taskID {
+				task = t
+				break
+			}
+		}
+	}
+	if task == nil {
+		if t, ok := s.waiting[taskID]; ok {
+			task = t
+		}
+	}
+	if task == nil {
+		if t, ok := s.history[taskID]; ok {
+			task = t
+		}
+	}
+	if task == nil {
+		return "", fmt.Errorf("账里没有任务 %s", taskID)
+	}
+	if msg := AcceptancePrecheck(task.Workdir, []string{cmd}); msg != "" {
+		return "", fmt.Errorf("%s", msg)
+	}
+	old := []string{}
+	if task.Acceptance != nil {
+		old = append(old, *task.Acceptance...)
+	}
+	if index < 0 || index > len(old) {
+		return "", fmt.Errorf("index %d 越界（共 %d 条；写 index=%d 为追加）", index, len(old), len(old))
+	}
+	if index == len(old) {
+		old = append(old, cmd)
+	} else {
+		old[index] = cmd
+	}
+	task.Acceptance = &old
+	_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
+	return cmd, nil
+}
+
 func (s *MasterScheduler) MutateTaskStep(taskID, action string, n int, do, check, evidence string) (*TaskStep, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

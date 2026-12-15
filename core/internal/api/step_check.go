@@ -147,6 +147,42 @@ func noTestsRan(cmd, out string) bool {
 
 // runStepCheckIn —— 同上，但可指定工作目录（一任务一树时传 task.WorktreePath）。
 // dir 为空 ⇒ 沿用当前进程 cwd（旧行为不变）。
+// goCheckDir —— 判据执行目录归一（★ 2026-12-15 治本）。
+//
+//	· 命令不是 `go …` 开头（含 `cd core && go test …` 这种复合句）⇒ 原样 dir
+//	· dir 本身有 go.mod ⇒ dir
+//	· dir 无 go.mod，但直接子目录里恰好一个含 go.mod（本仓 core/）⇒ 用它
+//	· 多个/没有 ⇒ 原样返回（让 go 自己报错，不猜）
+func goCheckDir(dir, cmd string) string {
+	c := strings.TrimSpace(cmd)
+	if dir == "" || !strings.HasPrefix(c, "go ") {
+		return dir
+	}
+	if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+		return dir
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return dir
+	}
+	found := ""
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), "go.mod")); err == nil {
+			if found != "" {
+				return dir // 多个模块 ⇒ 不猜
+			}
+			found = filepath.Join(dir, e.Name())
+		}
+	}
+	if found == "" {
+		return dir
+	}
+	return found
+}
+
 func runStepCheckIn(dir, cmd string, timeout time.Duration) (int, string, error) {
 	if ok, why := stepCheckAllowed(cmd); !ok {
 		return -1, "", fmt.Errorf("判据命令被拒：%s", why)
@@ -156,7 +192,11 @@ func runStepCheckIn(dir, cmd string, timeout time.Duration) (int, string, error)
 	}
 	c := exec.Command("/bin/sh", "-lc", cmd)
 	if dir != "" {
-		c.Dir = dir // ★ 片1b 最后一格：判据要在任务自己的树里跑，而不是仓根
+		// ★ 片1b 最后一格：判据要在任务自己的树里跑，而不是仓根。
+		// ★ 2026-12-15 治本（Mr2109 定）：裸 `go …` 命令而 dir 无 go.mod ⇒ 自动落到唯一的
+		//   go.mod 子目录（本仓 core/）。否则任务树的 `go test ./internal/cocoon` 必报
+		//   go.mod not found ⇒ 任务永久 paused（approval-gate-v3 实测）。
+		c.Dir = goCheckDir(dir, cmd)
 	}
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // 独立进程组 ⇒ 超时可整组杀
 	var sb strings.Builder

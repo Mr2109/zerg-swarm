@@ -2537,6 +2537,13 @@
       "语义": "dryrun.v1",
       "零副作用判据": "--dry-run 只打印将登记的 app 路径与字段，不调 SaveApp、不写盘（零副作用）",
       "备注": "2026-12-15 新命令 cocoon onboard"
+    },
+    {
+      "file": "core/cmd/zerg/task_acceptance_cmd.go",
+      "类": "实现站点（命令面 `task acceptance set` 的旗标解析与拒执分支）",
+      "语义": "dryrun.v1",
+      "零副作用判据": "本件只做入参校验与拒执，不发请求、不写盘；真语义站点在主控 task acceptance handler。",
+      "备注": "登记依据 = 门⑩ R1 未登记件（2026-12-15）"
     }
   ]
 }
