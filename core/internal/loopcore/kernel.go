@@ -134,7 +134,10 @@ type Deps struct {
 	// Expect —— ★ 2026-12-10（设计稿 v0.4 · D3）：任务类型声明（"read" / "write" / ""）。
 	//   只读任务以「结论完整 + 有据」交付，不看写盘；缺省空串 ⇒ 按 write 判（旧行为）。
 	//   取值来源：任务书的 expect 字段；本轮先由环境变量 `ZERG_EXPECT` 接线（最小可验证路径）。
-	Expect        string
+	Expect string
+	// ReadOnly —— 只读会话（执行面只放读取面）：不适用「写盘」作进展判据
+	//   （★ 2026-12-15 Mr2109：只读会话「16 轮/32 调用 零写盘」空转闸必杀正当调研 ⇒ 只读豁免）。
+	ReadOnly      bool
 	OnCompactDone func(before, after int, mechanism string)
 	// ★ 2026-12-10（父代）：BLK 片曾把签名加 `indexGenerated bool` 但**没人传、没人用** ⇒
 	//   主构建直接红（compress_wire.go:885 与 chat_handlers 三处回调都是 3 参）。

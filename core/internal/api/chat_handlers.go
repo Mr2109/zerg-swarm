@@ -1213,7 +1213,7 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 		// ★ 2026-11-07：目标窗口（可用窗口）与触发线分开传 —— compress.Policy.Budget 要的是
 		//   「压完要塞进多大的窗口」（与发送面 chatBudgetFor 同一算式），不是「何时该压」。
 		CompactWindow: compactRo.Avail,
-	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, PersistVerdictNotice: true, PersistMsg: func(rec loopcore.PersistRecord) error {
+	}, se.Model, sysPrompt, msgs, loopcore.Deps{Infer: inferAdapter, ReadOnly: ec.ReadOnly, PersistVerdictNotice: true, PersistMsg: func(rec loopcore.PersistRecord) error {
 		// ★ 压缩·12 方案 B：逐步落库 —— 带步骤号 + **真实时间戳**（0 会让新行排到会话最前）；
 		//   Content 原样入库（存储面存原文）；错误**原样上抛**给内核（重试一次，再失败整轮报错）。
 		_, err := h.store.AddMessage(messageFromPersist(id, rec, se.Model))
@@ -1888,6 +1888,8 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		CompactWindow: compactRo.Avail,
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
+		// ★ 2026-12-15：只读会话（ec.ReadOnly）⇒ loopcore 豁免「零写盘空转」闸（写不了盘，判据不成立）
+		ReadOnly: ec.ReadOnly,
 		// ★ 2026-12-15 Mr2109 定：外部网络模型（provider）走标准 OpenAI tools。
 		//   对话模式对本地模型 tools 恒空（走提示面工具 + 文本解析 parseTextToolCalls）；
 		//   但 DeepSeek 等 provider 在无 API tools 时吐原生 DSML 文本标记，解析器不认

@@ -1414,13 +1414,13 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			}
 		}
 		// ★ 软引导（先逼它出落点再落盘）—— 每任务只注入一次，位置在硬闸之前
-		if writeOK == 0 && noWriteRounds >= 6 && toolCallsRun >= 12 && !softNudged {
+		if !d.ReadOnly && writeOK == 0 && noWriteRounds >= 6 && toolCallsRun >= 12 && !softNudged {
 			softNudged = true
 			emit("read_only_nudge", mustJSON(map[string]any{"rounds": noWriteRounds, "calls": toolCallsRun}))
 			msgs = append(msgs, map[string]any{"role": "user", "content": ReadOnlyNudge})
 			log.Printf("💡 loopcore: 只读 %d 轮 / %d 次调用、零写盘 ⇒ 注入落盘引导", noWriteRounds, toolCallsRun)
 		}
-		if noWriteRounds >= 12 && toolCallsRun >= 24 && !hardNudged {
+		if !d.ReadOnly && noWriteRounds >= 12 && toolCallsRun >= 24 && !hardNudged {
 			// ★ 2026-12-14（GAP-20261214-03 实测）：硬闸直接杀会**误杀正当的只读任务**。
 			//   codeA 按"只读"要求读源码到第 18 轮被判死，产出全丢 —— 读型任务天然不写盘，
 			//   写盘次数不是"有没有干活"的可靠判据。
@@ -1431,7 +1431,7 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 			msgs = append(msgs, map[string]any{"role": "user", "content": ReadOnlyForceClose})
 			log.Printf("🛑 loopcore: 只读 %d 轮 / %d 次调用 ⇒ 注入**强制收口**（不再直接判死）", noWriteRounds, toolCallsRun)
 		}
-		if noWriteRounds >= 16 && toolCallsRun >= 32 && hardNudged {
+		if !d.ReadOnly && noWriteRounds >= 16 && toolCallsRun >= 32 && hardNudged {
 			log.Printf("🛑 loopcore: 只读不收口 —— 连续 %d 轮零写盘（工具调用 %d 次）⇒ 收工", noWriteRounds, toolCallsRun)
 			emit("spin_stop", mustJSON(map[string]any{"kind": "no_write", "rounds": noWriteRounds, "calls": toolCallsRun}))
 			res.ExitKind = "spin"
