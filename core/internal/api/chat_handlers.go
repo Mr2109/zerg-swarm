@@ -1884,6 +1884,16 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		CompactWindow: compactRo.Avail,
 	}, se.Model, sysPrompt, msgs, loopcore.Deps{
 		Infer: inferAdapter,
+		// ★ 2026-12-15 Mr2109 定：外部网络模型（provider）走标准 OpenAI tools。
+		//   对话模式对本地模型 tools 恒空（走提示面工具 + 文本解析 parseTextToolCalls）；
+		//   但 DeepSeek 等 provider 在无 API tools 时吐原生 DSML 文本标记，解析器不认
+		//   ⇒ 0 次工具调用。⇒ provider id 命中时把 chat.BuildToolsParam() 当 Tools 传下去。
+		Tools: func() []map[string]any {
+			if chat.IsProviderModel(se.Model) {
+				return chat.BuildToolsParam()
+			}
+			return nil
+		}(),
 		// 第四路「声明触发」（GAP-20261203-01）：本轮调用方显式要求仓内落件 ⇒ 零落件就是未交付。
 		RequireRepoDelivery: req.RequireRepoDelivery,
 		PersistMsg: func(rec loopcore.PersistRecord) error {
