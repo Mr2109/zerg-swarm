@@ -248,6 +248,17 @@ func stepPrompt(task *Task, idx int) string {
 		b.WriteString(truncateRunes(st.Partial, 3000))
 		b.WriteString("\n\n")
 	}
+	// ★ 2026-12-15 治本 A（片7/片4 教训）：本步自己上次失败的真实输出必须喂回本步重试。
+	//   原来只喂「上一步」的 Evidence（见上），本步上一轮 red 在哪新会话完全看不到
+	//   ⇒ 片7 package main/zerg 编译错原样重试 8 次。失败先说话。
+	if !st.Done && strings.TrimSpace(st.Evidence) != "" {
+		if st.FailKind != "" {
+			fmt.Fprintf(&b, "⚠️ **本步上次判据未过（%s，第 %d 次）** —— 先照下面的真实输出修它，别重头：\n", st.FailKind, st.FailCount)
+		} else {
+			b.WriteString("⚠️ 本步上次未过 —— 先照下面的真实输出修它：\n")
+		}
+		fmt.Fprintf(&b, "%s\n\n", truncateRunes(st.Evidence, 1200))
+	}
 	if len(task.Notes) > 0 {
 		b.WriteString("任务级教训：\n")
 		for _, n := range task.Notes {
@@ -258,6 +269,10 @@ func stepPrompt(task *Task, idx int) string {
 	fmt.Fprintf(&b, "产物写 %s（说明/结论写在正文里，系统会代落盘）。\n", stepArtifactPath(task.ID, st.N))
 	b.WriteString("硬要求：**真的动手** —— 该改的文件必须用写盘工具真改掉（先定位再改），改完自己跑一次判据；" +
 		"只产出说明文字 = 本步判失败，系统不会替你写代码，也不会代你改仓。\n")
+	// ★ 2026-12-15 治本 B（片7 教训）：仓库约定必须注入 —— 模型在 core/cmd/zerg（package main）里
+	//   新建了 package zerg 的文件 ⇒ setup failed；同目录既有文件看一眼就知道。改完自 compile 再收工。
+	b.WriteString("仓库约定：改码前先读你要改/新建文件所在目录里已有 .go 文件的 package 行（例如 core/cmd/zerg 是 package main，新建文件必须同包）；" +
+		"改完自己跑 cd core && go build ./... 确认通过再收工。\n")
 	if st.N < len(task.Steps) && idx+1 < len(task.Steps) {
 		fmt.Fprintf(&b, "这不是任务 %s 的最后一步：✗ 不要写 report.md。\n", task.ID)
 	} else {
