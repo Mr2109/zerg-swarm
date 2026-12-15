@@ -48,6 +48,7 @@ func cmdtable_code() []*command {
 				"④ 长行    zerg code show README.md --full                   # 整件不裁（缺省一行 ≤ 200 字、行尾换 `…`）—— 被裁时命令面点名行号并给这一条（续读）",
 				"⑤ 落盘    zerg code show README.md --full --out /tmp/readme.tsv  # 正文逐字节进件（stdout 只回「已写入 … · N 字节 · sha256 …」）——回包被 4000 字节首尾窗挖中段时，落盘再分段读",
 				"★ ①/② 自带行号 ⇒ 再给 --offset/--limit 一律退 2：报错会按你给的那枚目标现算等价的 ②／③ 形态（照抄即可）",
+				"★ <件> 一律写**仓根相对完整路径**（带目录，如 core/internal/api/chat_turn_lease.go；只给文件名找不到 ⇒ 退码 1）——不确定路径先 `zerg code find <名>` 定位",
 			},
 			fields: []string{"path", "line", "text", "target"},
 			// ★ 本枚：行窗口四字段走**可选字段层**（`optFields`，与 `code find` 的 `count` 同一体例）

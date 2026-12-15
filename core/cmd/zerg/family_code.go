@@ -1314,7 +1314,7 @@ func codeShowWholeFile(inv *invocation, stdout, stderr io.Writer, sc codeShowSco
 	st, serr := os.Stat(abs)
 	if serr != nil {
 		inv.setErr("failed", "file_absent", "件不在")
-		fmt.Fprintf(stderr, "%s: 件不在：%s —— **这不是错，是「没有」**（退码 1）\n", progName, label)
+		fmt.Fprintf(stderr, "%s: 件不在：%s —— **这不是错，是「没有」**（退码 1）；件要按**仓根相对路径写全**（带目录，如 core/internal/api/chat_turn_lease.go），只给文件名找不到 ⇒ 先用 `zerg code find <名>` 定位\n", progName, label)
 		return exitFail
 	}
 	if st.IsDir() {
