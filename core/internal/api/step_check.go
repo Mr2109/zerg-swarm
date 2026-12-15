@@ -165,22 +165,41 @@ func goCheckDir(dir, cmd string) string {
 	if err != nil {
 		return dir
 	}
-	found := ""
+	var mods []string
 	for _, e := range ents {
 		if !e.IsDir() {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(dir, e.Name(), "go.mod")); err == nil {
-			if found != "" {
-				return dir // 多个模块 ⇒ 不猜
-			}
-			found = filepath.Join(dir, e.Name())
+			mods = append(mods, filepath.Join(dir, e.Name()))
 		}
 	}
-	if found == "" {
+	if len(mods) == 0 {
 		return dir
 	}
-	return found
+	if len(mods) == 1 {
+		return mods[0]
+	}
+	// 多模块（本仓 core/ agent/ shared/ 各一枚 go.mod）：按命令里的 ./包路径 归属挑模块根。
+	// 例：`go test ./internal/cocoon` ⇒ 只有 core/ 下有 internal/cocoon。
+	for _, f := range strings.Fields(c)[1:] {
+		if !strings.HasPrefix(f, "./") && f != "." {
+			continue
+		}
+		clean := strings.TrimSuffix(f, "/...")
+		for _, m := range mods {
+			if _, err := os.Stat(filepath.Join(m, clean)); err == nil {
+				return m
+			}
+		}
+	}
+	// 兜底：本仓约定主模块是 core/
+	for _, m := range mods {
+		if filepath.Base(m) == "core" {
+			return m
+		}
+	}
+	return dir // 认不出 ⇒ 不猜（让 go 自己报错）
 }
 
 func runStepCheckIn(dir, cmd string, timeout time.Duration) (int, string, error) {
