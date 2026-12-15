@@ -138,6 +138,10 @@ fn pump() {
 fn status_zh(s: &str) -> Cow<'static, str> {
     match s {
         "pending" => Cow::Borrowed("待处理"),
+        "converted" => Cow::Borrowed("已转报告"),
+        "merged" => Cow::Borrowed("已合并"),
+        "expired" => Cow::Borrowed("已过期"),
+        "promoted" | "accepted" => Cow::Borrowed("已接纳"),
         "queued" => Cow::Borrowed("排队中"),
         "in-progress" | "in_progress" | "running" => Cow::Borrowed("进行中"),
         "done" => Cow::Borrowed("已完成"),
