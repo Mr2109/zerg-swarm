@@ -260,7 +260,11 @@ type Task struct {
 	StopStep        int      `json:"stop_step,omitempty"`        // 未全 done 时停在第 N 步（=0 未停）
 	StepSessions    []string `json:"step_sessions,omitempty"`    // 每步执行会话 ID（非进程派发）
 	MachineOverride string   `json:"machine_override,omitempty"` // 换机逃生（同机 2 次 schedule 失败）
-	TailDegraded    bool     `json:"tail_degraded,omitempty"`    // 末步 degraded（UI 显式标「未真完成」）
+	// ReportNoEvidence —— 本次收口渲染出「无证据报告（锚点<3）」⇒ 账上不算交付。
+	// ★ 2026-12-15 治本·第4条（片8 事故）：渲染说「不算交付」→ waiting_retry；
+	//   0.1 秒后 5153「交付件在盘且非空 ⇒ 结账 done」又把它翻成 done（自相矛盾）。
+	ReportNoEvidence bool `json:"report_no_evidence,omitempty"`
+	TailDegraded     bool `json:"tail_degraded,omitempty"` // 末步 degraded（UI 显式标「未真完成」）
 	// Structure —— 评估回合的判定（★ 2026-11-19 Mr2109 定：普通/复合由对话决定）
 	Structure string `json:"structure,omitempty"` // simple | composite
 	// ForceComposite —— 评估判 simple 但连续零产出 ⇒ 下一轮评估强制给复合步（★ 阶梯第④档）
@@ -5144,7 +5148,7 @@ func (s *MasterScheduler) settleChatStatusLocked(task *Task, st string) {
 		if task.Acceptance != nil && len(*task.Acceptance) > 0 {
 			accOK, _ = acceptGate(task)
 		}
-		if taskDeliveredOnDisk(task) && !task.UserTerminated && stepsAllTerminal(task.Steps) && accOK {
+		if taskDeliveredOnDisk(task) && !task.UserTerminated && !task.ReportNoEvidence && stepsAllTerminal(task.Steps) && accOK {
 			// ★ 2026-12-13（实测：terminate 后执行体仍跑完，收口把 failed 覆盖成 done）：
 			//   用户已显式终止的件**不许**再被"交付件在盘"翻案。
 			delete(s.running, task.ID)
@@ -5698,15 +5702,17 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			log.Printf("⚠️ scheduler: task %s report.md 落盘失败: %v", task.ID, werr)
 		} else if noEv {
 			// ★ A 案（Mr2109 拍板）：降级/失败任务**能看报告**，但账上不认交付。
+			task.ReportNoEvidence = true // 治本·第4条：无证据 ⇒ 后面「交付件在盘」不许翻案成 done
 			log.Printf("⚠️ scheduler: task %s 已渲染「无证据报告」（锚点<3）⇒ 可看，但**不算交付**", task.ID)
 		} else {
 			delivered = true
+			task.ReportNoEvidence = false
 			log.Printf("📄 scheduler: task %s 系统渲染报告 %s（%d 字节 · 锚点由账产出）", task.ID, chatTaskReportName, len(body))
 		}
 		// ★ 2026-12-13（实测：交付了还在队列里转圈）：步全过 + 期望件齐 + 自然收尾 ⇒ 就是交付了。
 		//   锚点<3 只影响**报告上的标注**，不该把状态拉回 waiting_retry —— 那会把已完成的活重新派出去，
 		//   实测三条真交付（handoff-gen/selftest/gap-pc02）就这样被反复重派，队列永远清不空。
-		if !delivered && noEv && kind == "natural" && stepsAllPassed(task) && len(missingDeliverables(task)) == 0 {
+		if !delivered && noEv && kind == "natural" && stepsAllPassed(task) && len(missingDeliverables(task)) == 0 && !acceptanceWeak(task) {
 			delivered = true
 			task.Notes = append(task.Notes, "报告锚点<3（仅在报告上标注），但步全过且期望件齐 ⇒ 按交付结账")
 			log.Printf("✅ scheduler: task %s 步全过 + 期望件齐 ⇒ 按交付结账（锚点<3 仅标注，不重派）", task.ID)

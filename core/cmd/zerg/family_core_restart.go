@@ -45,6 +45,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -557,6 +558,39 @@ func cmdCoreRestart(inv *invocation, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: 在飞读数取不到（只读接口没起/超时）⇒ 无法判断是否有对话在跑，按放行处理\n", progName)
 	}
 
+	// ③b 任务在飞排空（★ 2026-12-15 治本·第5条 · 片8 被重启打断×3 的教训）：
+	//    在跑任务（scheduler running）重启会被掐断 ⇒ 归队重派（步会话/进度全丢）。
+	//    口径：先等（默认 120s，ZERG_RESTART_TASK_DRAIN_S 可调），等到 0 才继续；等不到 ⇒ 拒执。
+	//    --dry-run 只报数不等待（看计划件不该被挂住）。
+	if n, ok := activeTaskRuns(); ok {
+		if n > 0 {
+			lim := coreRestartTaskDrainWait()
+			if inv.dryRun {
+				fmt.Fprintf(stderr, "%s: 有 %d 条任务在跑（真跑会先排空等待最多 %s，等不到则拒执）\n", progName, n, lim)
+			} else {
+				fmt.Fprintf(stderr, "%s: 有 %d 条任务在跑 ⇒ 排空等待（最多 %s）…\n", progName, n, lim)
+				deadline := time.Now().Add(lim)
+				for n > 0 && time.Now().Before(deadline) {
+					time.Sleep(5 * time.Second)
+					m, ok2 := activeTaskRuns()
+					if !ok2 {
+						break // 读数没了 ⇒ 按放行（与对话在飞同一口径）
+					}
+					n = m
+				}
+				if n > 0 {
+					msg := fmt.Sprintf("有 %d 条任务在跑 ⇒ 拒绝重启（重启会掐断在跑步；等任务收口后再试）", n)
+					inv.setErr("blocked", "task_in_flight", msg)
+					fmt.Fprintf(stderr, "%s: %s\n", progName, msg)
+					fmt.Fprintf(stderr, "  · 等它们跑完再试；先看计划件：%s core restart --dry-run\n", progName)
+					return exitBlocked
+				}
+			}
+		}
+	} else {
+		fmt.Fprintf(stderr, "%s: 任务在飞读数取不到（只读接口没起/超时）⇒ 按放行处理\n", progName)
+	}
+
 	// ④ `--dry-run`：计划件 · 零副作用 —— 三态里**唯一会返回 0** 的那一态（§九 M3 C4）。
 	if inv.dryRun {
 		coreRestartPlan(inv, stdout)
@@ -677,6 +711,51 @@ func orX(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// activeTaskRuns 读主控只读接口 GET /api/tasks，数 status=="running" 的任务数。
+// ok=false 表示读不到（接口没起/超时/非 200/解码失败）—— 调用方不许当 0。
+// ★ 2026-12-15 治本·第5条：重启排空用（在跑任务重启会被掐断→归队重派，片8 被掐 3 次）。
+func activeTaskRuns() (int, bool) {
+	req, err := http.NewRequest("GET", "http://127.0.0.1:8580/api/tasks", nil)
+	if err != nil {
+		return 0, false
+	}
+	c := &http.Client{Timeout: 5 * time.Second}
+	req.Header.Set("X-Auth-Token", resolveToken())
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, false
+	}
+	var body struct {
+		Tasks []struct {
+			Status string `json:"status"`
+		} `json:"tasks"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return 0, false
+	}
+	n := 0
+	for _, t := range body.Tasks {
+		if t.Status == "running" {
+			n++
+		}
+	}
+	return n, true
+}
+
+// coreRestartTaskDrainWait —— 任务排空等待上限（默认 120s；ZERG_RESTART_TASK_DRAIN_S 可覆盖，0=不等只拒）。
+func coreRestartTaskDrainWait() time.Duration {
+	if s := strings.TrimSpace(os.Getenv("ZERG_RESTART_TASK_DRAIN_S")); s != "" {
+		if v, err := strconv.Atoi(s); err == nil && v >= 0 {
+			return time.Duration(v) * time.Second
+		}
+	}
+	return 120 * time.Second
 }
 
 // activeChatTurns 读主控只读接口 GET /api/internal/chat/active-turns。
