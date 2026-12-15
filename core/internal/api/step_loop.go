@@ -53,6 +53,28 @@ const stepHeartbeatEvery = 90 * time.Second
 // stepCheckTimeout —— 单步判据命令的超时（超时归 budget，不计失败踢数）。
 const stepCheckTimeout = 600 * time.Second
 
+// stepIsVerifyOnly —— 「只验证不改码」的步（do 文本只要求跑测试/gofmt/go build/回报读数）。
+// ★ 2026-12-16 治本 A（片7 教训）：explicit 步 kind 全默认 do ⇒ 末步「跑测试确认全绿、gofmt、go build，并回报读数」
+//
+//	被当改码步，仓库无改动 ⇒ 无产物 ⇒ 永远过不了。判据非空且 do 是纯验证口径 ⇒ 按验证型步结算（判据 rc 说了算）。
+func stepIsVerifyOnly(st TaskStep) bool {
+	d := strings.ToLower(strings.TrimSpace(st.Label()))
+	if d == "" || strings.TrimSpace(st.Check) == "" {
+		return false
+	}
+	for _, w := range []string{"改码", "修改", "新增", "新建", "实现", "加上", "写入", "重构", "修复", "改动"} {
+		if strings.Contains(d, w) {
+			return false
+		}
+	}
+	for _, w := range []string{"跑测试", "测试确认", "gofmt", "go build", "跑一遍", "全绿", "回报读数", "验证"} {
+		if strings.Contains(d, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // acceptanceWeak —— 验收判据全是「存在性」弱判据（test -d/-f/-s/-e）⇒ 不可当「提前收口」依据。
 // ★ 2026-12-15 治本（片8 教训）：acceptance = ["test -d scripts/auto","test -f scripts/auto/idea-collect-cron.sh"]
 //
@@ -521,7 +543,10 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			st.FailKind = "stall"
 			st.Evidence = fmt.Sprintf("cmd=%s · rc=-1 · 步无进展 %s（模型未结账）⇒ 降级结账",
 				strings.TrimSpace(st.Check), age.Round(time.Second))
-			_ = stepKeyFinish(stepKeyRoot(task.ID), key)
+			// ★ 2026-12-16 治本 B（片7 教训）：降级结账 ≠ 完成 ⇒ 不许把步键写 done（否则之后永远
+			//   「幂等键=done 跳过重跑」+ 降级污点 ⇒「含降级步不算交付」死循环）。删键落回首跑口径，
+			//   下次派发该步会重新执行（成功时 default 分支会清 Degraded）。
+			_ = os.Remove(stepKeyPath(stepKeyRoot(task.ID), key))
 			task.Notes = append(task.Notes, fmt.Sprintf("第 %d 步无进展 %s ⇒ 降级结账", st.N, age.Round(time.Second)))
 			log.Printf("⏰ scheduler: task %s 第 %d 步无进展 %s ⇒ 降级结账（GAP-07）", task.ID, st.N, age.Round(time.Second))
 			continue
@@ -714,7 +739,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		//   而"有没有真交付"由收口的 --deliver 核对（件在盘且非空）兜底，不需要每步都产出文件。
 		//   末步仍要求产物，除非任务声明了期望件（由收口统一判）。
 		midStep := st.N < len(task.Steps) || len(task.ExpectedFiles) > 0
-		if sha == "" && strings.TrimSpace(st.Check) != "" && (codeOK || midStep) {
+		if sha == "" && strings.TrimSpace(st.Check) != "" && (codeOK || midStep || stepIsVerifyOnly(*st)) {
 			rc, out, cerr := runStepCheckIn(task.WorktreePath, st.Check, stepCheckTimeout)
 			if cerr == nil && rc == 0 {
 				st.Done = true
@@ -741,7 +766,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			_ = cerr
 		}
 		if sha == "" {
-			if !codeOK && !stepIsDocStepFor(*st) {
+			if !codeOK && !stepIsDocStepFor(*st) && !stepIsVerifyOnly(*st) {
 				task.Notes = append(task.Notes, "第 "+strconv.Itoa(st.N)+" 步是改码步但仓库无改动 ⇒ 无产物")
 				log.Printf("🚫 scheduler: task %s 第 %d 步改码步仓库无改动 ⇒ 判无产物", task.ID, st.N)
 			}

@@ -252,6 +252,38 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 	//   评估**不许静默改写** —— 真任务 6/7 的判据就是这么丢的（我给的 grep 被换成模型自拟的
 	//   `zerg code find …` + 4 步重规划）。口径：**人给的步优先**，评估只决定 kind。
 	if stepsExplicit(task.Steps) {
+		// ★ 2026-12-16 治本 C（片7/片2/片4 教训）：评估建议切更多步、而提交面各步判据完全相同
+		//   （典型的「实现步 + 跑测试步共用一条 -run」）⇒ 采纳评估的步清单（切细），否则
+		//   「接线+测试+编译」挤一格 ⇒ 本地模型 stall 降级 / 校验步被当改码步判无产物。
+		//   评估没给判据的步 ⇒ 沿用提交面那条判据（防评估把人的判据换掉，旧事故）。
+		if plan.Kind == "composite" && len(plan.Steps) > len(task.Steps) && len(task.Steps) > 0 {
+			c0 := strings.TrimSpace(task.Steps[0].Check)
+			same := c0 != ""
+			for _, s := range task.Steps[1:] {
+				if strings.TrimSpace(s.Check) != c0 {
+					same = false
+					break
+				}
+			}
+			if same {
+				old := len(task.Steps)
+				steps := make([]TaskStep, 0, len(plan.Steps))
+				for i, ps := range plan.Steps {
+					ck := strings.TrimSpace(ps.Check)
+					if id, bad := JudgePatternViolation(ck); bad && (id == "vacuous-list" || id == "bad-target-tmp" || id == "test-not-run") {
+						ck = ""
+					}
+					if ck == "" {
+						ck = c0
+					}
+					steps = append(steps, TaskStep{N: i + 1, Kind: "do", Do: ps.Do, Check: ck, Text: ps.Do})
+				}
+				task.Steps = steps
+				task.Notes = append(task.Notes, fmt.Sprintf("评估建议切细（%d 步）且提交面各步判据相同 ⇒ 采纳评估步清单", len(steps)))
+				log.Printf("🧩 scheduler: task %s 采纳评估步清单（%d→%d 步）", task.ID, old, len(steps))
+				return true
+			}
+		}
 		log.Printf("🔒 scheduler: task %s 保留提交面给的 %d 步（判据不覆盖；评估提了 %d 步：%s）",
 			task.ID, len(task.Steps), len(plan.Steps), truncateRunes(plan.Why, 400))
 		// ★ 2026-12-15（片8 教训）：评估说「提交步的 check(go build) 验不到 scripts」——这意见
