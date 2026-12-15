@@ -25,7 +25,7 @@ func (s *ChatStore) ListTaskConversations(taskID string) ([]TaskConversationRow,
 		SELECT id, COALESCE(step_n, 0), COALESCE(title, ''), COALESCE(source, 'desktop'),
 		       COALESCE(machine, ''), COALESCE(message_count, 0), created_at
 		FROM sessions
-		WHERE parent_task_id = ?
+		WHERE parent_task_id = ? AND COALESCE(archived, 0) = 0
 		ORDER BY step_n ASC, created_at ASC`, taskID)
 	if err != nil {
 		return nil, err
