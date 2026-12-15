@@ -31,6 +31,13 @@ type UpgradeOptions struct {
 	Version      string
 	Actor        string
 	DeploymentID string
+	// 批准闸（3b）：true ⇒ 执行前 CheckUpgradeApproval（无 approved 即拒）。
+	RequireApproval bool
+	// 回滚（3c）：Probe 检查新实例（nil=跳过）；Rollback 反向 flip（nil=视为成功）；
+	//   Unrecovered 回滚后未恢复项（env/数据）。
+	Probe       func() error
+	Rollback    func(reason error, ps *PreState) error
+	Unrecovered []string
 }
 
 // ── Precheck ──────────────────────────────────────────────────────────
@@ -84,6 +91,13 @@ func RunUpgrade(opts UpgradeOptions) error {
 		return fmt.Errorf("upgrade: precheck 失败: %v", errs[0])
 	}
 
+	// 批准闸（3b）：RequireApproval ⇒ 无 approved 事件即拒（fail-closed）。
+	if opts.RequireApproval {
+		if err := CheckUpgradeApproval(opts.AppDir, opts.Commit, ""); err != nil {
+			return err
+		}
+	}
+
 	// ★ 2026-12-14（助手实测）：**不要**在外层再套 withLock(evPath) —— AppendEvent 自己每次
 	//   都 withLock(evPath)（非重入 flock）⇒ 外层持锁再调 AppendEvent 会自锁死（实测 600s 超时）。
 	//   锁粒度交给 AppendEvent（每次追加一把），这里顺序跑 6 步即可。
@@ -100,6 +114,22 @@ func RunUpgrade(opts UpgradeOptions) error {
 			failedEv := &AppEvent{Kind: EventFailed, Commit: opts.Commit, Version: opts.Version, Actor: opts.Actor, DeploymentID: opts.DeploymentID}
 			_, _ = AppendEvent(evPath, failedEv)
 			return fmt.Errorf("upgrade step %q: %w", step, err)
+		}
+		// 3c：plan 步写 pre_state（回滚用）。
+		if step == StepPlan {
+			ps := &PreState{RunID: opts.DeploymentID, State: "running"}
+			if ps.RunID == "" {
+				ps.RunID = fmt.Sprintf("run-%d", time.Now().UnixNano())
+			}
+			if werr := WritePreState(opts.AppDir, ps); werr != nil {
+				return fmt.Errorf("upgrade step %q: 写 pre_state 失败: %w", step, werr)
+			}
+		}
+		// 3c：probe 失败 ⇒ 自动回滚（反向 flip + 证据）。
+		if step == StepProbe && opts.Probe != nil {
+			if perr := opts.Probe(); perr != nil {
+				return runUpgradeRollback(evPath, opts, perr)
+			}
 		}
 	}
 
