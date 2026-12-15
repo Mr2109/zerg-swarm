@@ -76,6 +76,26 @@ func clampProviderMaxTokens(body []byte, limit int) []byte {
 	return b
 }
 
+// normalizeProviderStreamBody —— 非流式请求去掉 stream_options（上游要求它只能与 stream=true 同现）。
+func normalizeProviderStreamBody(body []byte) []byte {
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err != nil {
+		return body
+	}
+	if s, _ := m["stream"].(bool); s {
+		return body
+	}
+	if _, ok := m["stream_options"]; !ok {
+		return body
+	}
+	delete(m, "stream_options")
+	b, err := json.Marshal(m)
+	if err != nil {
+		return body
+	}
+	return b
+}
+
 // tryProviderRoute 网络模型直连（设计稿 §6 S1 的最小闭环）：
 // model 命中 providers[].id ⇒ 直连上游 OpenAI 兼容端点，响应按客户端协议转换后透传。
 // 返回 true 表示本请求已由 provider 链路处理（含错误），调用方必须 return。
@@ -101,6 +121,10 @@ func (g *Gateway) tryProviderRoute(w http.ResponseWriter, r *http.Request, adp a
 	if pc.MaxOutput > 0 {
 		body = clampProviderMaxTokens(body, pc.MaxOutput)
 	}
+	// ★ 2026-12-15：上游（DeepSeek）要求 stream_options 只能与 stream=true 同现；
+	//   虫族 chat 带 tools 时发 stream=false 但 body 仍带 stream_options ⇒ 400。
+	//   非流式请求把 stream_options 去掉。
+	body = normalizeProviderStreamBody(body)
 	// 调试（2026-12-15）：看请求体里到底有没有 tools / stream
 	if dbg := map[string]any{}; json.Unmarshal(body, &dbg) == nil {
 		toolsN := 0
