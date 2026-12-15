@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -24,6 +25,27 @@ import (
 	"github.com/Mr2109/zerg-swarm/core/internal/chat"
 	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
+
+// rollbackFailedStepWorktree —— 步判据未过时把任务树回滚到本步开始前（headBefore）。
+// ★ 2026-12-15 治本（片2 Tier redeclared 事故）：步末系统先 CommitTaskWorktree，再跑判据；
+//
+//	判据红了提交却留在树里 ⇒ 下次重试换新会话在旧提交上又插一遍同一组字段 ⇒ 重复声明。
+//	口径：一步失败 = 这步的改动全部撤销（保留 baseline），重试从同一起点开始。
+func rollbackFailedStepWorktree(wt, headBefore, taskID string, step int) {
+	if strings.TrimSpace(wt) == "" || strings.TrimSpace(headBefore) == "" {
+		return
+	}
+	out, err := exec.Command("git", "-C", wt, "reset", "--hard", headBefore).CombinedOutput()
+	if err != nil {
+		log.Printf("⚠️ scheduler: task %s 第 %d 步回滚任务树失败：%v（%s）", taskID, step, err, strings.TrimSpace(string(out)))
+		return
+	}
+	short := headBefore
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	log.Printf("↩️ scheduler: task %s 第 %d 步未过 ⇒ 任务树已回滚到本步基线 %s（撤销本次失败改动，防重试叠加）", taskID, step, short)
+}
 
 // stepHeartbeatEvery —— 步内心跳间隔。必须 < StepWallClock/3（终稿 §4.2：600s ⇒ ≤200s）。
 const stepHeartbeatEvery = 90 * time.Second
@@ -705,6 +727,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			}
 			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
 			log.Printf("❌ scheduler: task %s 第 %d 步没产物 ⇒ 停在本步（kind=%q）", task.ID, st.N, kind)
+			rollbackFailedStepWorktree(task.WorktreePath, headBefore, task.ID, st.N)
 			break
 		}
 
@@ -789,6 +812,9 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			}
 		}
 		if stopAt != 0 {
+			if stopAt == st.N {
+				rollbackFailedStepWorktree(task.WorktreePath, headBefore, task.ID, st.N)
+			}
 			break
 		}
 	}
