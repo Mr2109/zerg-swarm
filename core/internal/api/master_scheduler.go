@@ -3859,6 +3859,14 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	// ★ 2026-12-15（实测：reset 后任务一边在 QUE 排队、一边 RUN 里还留着旧副本占槽 ⇒ 4/4 永不派发）
 	//   reset 也要摘 running 副本；旧 goroutine 回写时因状态不匹配不再算数。
 	delete(s.running, taskID)
+	// ★ 2026-12-15：reset 同时归档该任务的旧步骤会话（否则 UI 仍列着旧的「第 1 步」会话，看着不像重置过）
+	if s.chatStore != nil {
+		if n, aerr := s.chatStore.ArchiveSessionsByTask(taskID); aerr != nil {
+			log.Printf("⚠️ scheduler: task %s reset 归档旧会话失败：%v", taskID, aerr)
+		} else if n > 0 {
+			log.Printf("🧹 scheduler: task %s reset 归档旧步骤会话 %d 条", taskID, n)
+		}
+	}
 	task.applyStatus(StatusQueued, time.Now())
 	s.pushQueueLocked(task)
 	// ④ 工作目录改名备份（不删）
