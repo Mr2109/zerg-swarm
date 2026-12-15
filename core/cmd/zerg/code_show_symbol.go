@@ -150,7 +150,7 @@ func codeShowSymbolRun(inv *invocation, stdout, stderr io.Writer) int {
 	decs, err := codeSymIndex(path)
 	if err != nil {
 		inv.setErr("failed", "symbol_parse_failed", err.Error())
-		fmt.Fprintf(stderr, "%s: 解析失败（不是可解析的 Go 件？）：%v ⇒ 退码 1\n", progName, err)
+		fmt.Fprintf(stderr, "%s: 解析失败（不是可解析的 Go 件？）：%v ⇒ 退码 1；件要按**仓根相对完整路径写全**（带目录，如 core/internal/api/chat_turn_lease.go），只给文件名找不到 ⇒ 先用 `zerg code find <名>` 定位\n", progName, err)
 		return exitFail
 	}
 	var hits []codeSymDecl
