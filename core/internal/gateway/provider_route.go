@@ -101,6 +101,14 @@ func (g *Gateway) tryProviderRoute(w http.ResponseWriter, r *http.Request, adp a
 	if pc.MaxOutput > 0 {
 		body = clampProviderMaxTokens(body, pc.MaxOutput)
 	}
+	// 调试（2026-12-15）：看请求体里到底有没有 tools / stream
+	if dbg := map[string]any{}; json.Unmarshal(body, &dbg) == nil {
+		toolsN := 0
+		if t, ok := dbg["tools"].([]any); ok {
+			toolsN = len(t)
+		}
+		log.Printf("🌐 provider req: keys=%d stream=%v tools=%d", len(dbg), dbg["stream"], toolsN)
+	}
 	key, err := config.ResolveKeyRef(pc.KeyRef)
 	if err != nil {
 		log.Printf("❌ provider %s: key_ref 解析失败: %v", pc.ID, err)
