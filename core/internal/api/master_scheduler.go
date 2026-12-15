@@ -3854,6 +3854,27 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 				task.Class = snap.Class
 				task.CocoonID = snap.CocoonID
 				task.Flow = snap.Flow
+				// ★ 2026-12-15：老任务 acceptance 若是「人话」（不可机检），归零时用步判据命令替代
+				//   （否则新验收闸永远判「判据不可机检」⇒ 任务永不得 done；实测 rollback-v2）。
+				accOK := false
+				if task.Acceptance != nil {
+					for _, a := range *task.Acceptance {
+						if _, why := normalizeAcceptance(a); why == "" {
+							accOK = true
+							break
+						}
+					}
+				}
+				if !accOK {
+					for i := range task.Steps {
+						if c := strings.TrimSpace(task.Steps[i].Check); c != "" {
+							one := []string{c}
+							task.Acceptance = &one
+							log.Printf("♻️ scheduler: task %s acceptance 是自然语言 ⇒ 归零时改用步判据命令 %q", taskID, c)
+							break
+						}
+					}
+				}
 				restored = true
 				log.Printf("♻️ scheduler: task %s 从提交快照恢复（归零）", taskID)
 			}
