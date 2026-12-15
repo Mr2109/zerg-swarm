@@ -5587,7 +5587,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 			} else {
 				useSteps = applyPlan(task, plan)
 				if plan.Why != "" {
-					task.Notes = append(task.Notes, "评估："+plan.Kind+"（"+truncateRunes(plan.Why, 60)+"）")
+					task.Notes = append(task.Notes, "评估："+plan.Kind+"（"+truncateRunes(plan.Why, 400)+"）")
 				}
 			}
 		}

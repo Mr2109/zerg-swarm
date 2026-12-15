@@ -253,8 +253,13 @@ func applyPlan(task *Task, plan *StepPlan) bool {
 	//   `zerg code find …` + 4 步重规划）。口径：**人给的步优先**，评估只决定 kind。
 	if stepsExplicit(task.Steps) {
 		log.Printf("🔒 scheduler: task %s 保留提交面给的 %d 步（判据不覆盖；评估提了 %d 步：%s）",
-			task.ID, len(task.Steps), len(plan.Steps), truncateRunes(plan.Why, 40))
+			task.ID, len(task.Steps), len(plan.Steps), truncateRunes(plan.Why, 400))
+		// ★ 2026-12-15（片8 教训）：评估说「提交步的 check(go build) 验不到 scripts」——这意见
+		//   原来被截成 60 字丢了。保留提交步但要把评估的告警全文写进 notes（步提示会注入 notes）。
 		task.Notes = append(task.Notes, fmt.Sprintf("步与判据按提交面保留（评估提了 %d 步，不覆盖）", len(plan.Steps)))
+		if w := strings.TrimSpace(plan.Why); w != "" {
+			task.Notes = append(task.Notes, "评估意见（保留提交步，仅供参考）："+truncateRunes(w, 400))
+		}
 		return true
 	}
 	if plan.Inherit && len(task.Steps) > 0 && !stepsShellLike(task.Steps) {

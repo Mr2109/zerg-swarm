@@ -53,6 +53,30 @@ const stepHeartbeatEvery = 90 * time.Second
 // stepCheckTimeout —— 单步判据命令的超时（超时归 budget，不计失败踢数）。
 const stepCheckTimeout = 600 * time.Second
 
+// acceptanceWeak —— 验收判据全是「存在性」弱判据（test -d/-f/-s/-e）⇒ 不可当「提前收口」依据。
+// ★ 2026-12-15 治本（片8 教训）：acceptance = ["test -d scripts/auto","test -f scripts/auto/idea-collect-cron.sh"]
+//
+//	两条全过就早收，缺 3 个传递件照样 done。弱判据只配当底，不配跳过后续步/验收。
+func acceptanceWeak(task *Task) bool {
+	if task == nil || task.Acceptance == nil || len(*task.Acceptance) == 0 {
+		return true
+	}
+	for _, a := range *task.Acceptance {
+		t := strings.TrimSpace(a)
+		weak := false
+		for _, p := range []string{"test -f ", "test -d ", "test -s ", "test -e "} {
+			if strings.HasPrefix(t, p) {
+				weak = true
+				break
+			}
+		}
+		if !weak {
+			return false
+		}
+	}
+	return true
+}
+
 // stepArtifactPath —— 第 n 步的产物路径（D10：每步独立，末步才写 report.md）。
 func stepArtifactPath(taskID string, n int) string {
 	return filepath.Join(taskWorkRoot(), taskID, fmt.Sprintf("step-%d.md", n))
@@ -422,7 +446,9 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		//   实测真任务5：验收判据（TestSummaryListsFileLineAnchors）在步 3 就已通过，
 		//   系统却继续跑步 4/5，空转 100+ 次工具调用 40 分钟。判据过了就是做完了。
 		//   代价：验收一般 1–2 条（test -f / go test -run），秒级；一条任务最多多跑几步的次数。
-		if i > startIdx && acceptanceSatisfied(task) {
+		// ★ 2026-12-15（片8 教训）：验收判据全是「存在性」弱判据（test -d/-f/-s）时**不许早收**
+		//   —— slice8 两条 acceptance 全过就跳过第 2 步，11+3 个脚本缺 3 个传递件照样 done。
+		if i > startIdx && acceptanceSatisfied(task) && !acceptanceWeak(task) {
 			for j := i; j < len(task.Steps); j++ {
 				s := &task.Steps[j]
 				if s.Done {
