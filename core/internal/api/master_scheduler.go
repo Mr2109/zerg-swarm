@@ -3835,61 +3835,18 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 		task.Steps[i].FailCount = 0
 		task.Steps[i].FailKind = ""
 	}
-	// ② 结构判定清空（除非要求保留）⇒ 评估回合会重判
-	restored := false
-	if !keepStructure {
-		// ★ 归零：有提交快照 ⇒ 回到「刚提交那一刻」（原始 steps/判据，notes 清空），不再被评估重写
-		if len(task.SubmitSnapshot) > 0 {
-			var snap Task
-			if jerr := json.Unmarshal(task.SubmitSnapshot, &snap); jerr == nil {
-				task.Steps = snap.Steps
-				task.Structure = snap.Structure
-				task.StructureRev = snap.StructureRev
-				task.Acceptance = snap.Acceptance
-				task.Description = snap.Description
-				task.Priority = snap.Priority
-				task.Type = snap.Type
-				task.Kind = snap.Kind
-				task.Model = snap.Model
-				task.Workdir = snap.Workdir
-				task.ExpectedFiles = snap.ExpectedFiles
-				task.ScopePaths = snap.ScopePaths
-				task.EggMaxS = snap.EggMaxS
-				task.Class = snap.Class
-				task.CocoonID = snap.CocoonID
-				task.Flow = snap.Flow
-				// ★ 2026-12-15：老任务 acceptance 若是「人话」（不可机检），归零时用步判据命令替代
-				//   （否则新验收闸永远判「判据不可机检」⇒ 任务永不得 done；实测 rollback-v2）。
-				accOK := false
-				if task.Acceptance != nil {
-					for _, a := range *task.Acceptance {
-						if _, why := normalizeAcceptance(a); why == "" {
-							accOK = true
-							break
-						}
-					}
-				}
-				if !accOK {
-					for i := range task.Steps {
-						if c := strings.TrimSpace(task.Steps[i].Check); c != "" {
-							one := []string{c}
-							task.Acceptance = &one
-							log.Printf("♻️ scheduler: task %s acceptance 是自然语言 ⇒ 归零时改用步判据命令 %q", taskID, c)
-							break
-						}
-					}
-				}
-				restored = true
-				log.Printf("♻️ scheduler: task %s 从提交快照恢复（归零）", taskID)
-			}
-		}
-		if !restored {
-			task.Steps = nil
-			task.Structure = ""
-		}
-	}
-	if !restored {
-		task.StructureRev++
+	// ② ★ 2026-12-16 治本①（Mr2109 定 · 规格与进度分离）：reset 只清**进度**，
+	//   不再从 SubmitSnapshot 恢复「刚提交那一刻」的 steps/acceptance/description
+	//   —— 今晚实测：reset 会把后来 step edit / acceptance set 敲的硬规格、硬判据全部抹回
+	//   原始泛泛步骤/弱验收（片2/4/7/8 每 reset 一次就要重敲一遍）。现行口径：
+	//   · 规格（Steps/Acceptance/Description/Structure/Model…）= 当前版本，reset 不动；
+	//   · 进度（Done/Evidence/Partial/Degraded/ArtifactSHA/FailCount/FailKind/Attempt/
+	//     RetryCount/StopStep/Session/StepSessions/步键）= 清（见上循环与下段）。
+	//   要回到提交快照请走显式命令（不是 reset）。
+	task.StructureRev++
+	// 步键（幂等键）清掉：进度清零后重跑该步不得被旧键 done/pending 挡住（B 同源）。
+	if sr := stepKeyRoot(taskID); sr != "" {
+		_ = os.RemoveAll(filepath.Join(sr, ".stepkeys"))
 	}
 	// ③ 任务级计数与会话
 	task.Attempt = 0
@@ -3911,11 +3868,9 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 			_ = os.Chtimes(tp, nowT, nowT)
 		}
 	}
-	if restored {
-		task.Notes = nil // 归零：notes 清空（回到刚提交那一刻）
-	} else {
-		task.Notes = append(task.Notes, "已重置（完全重跑）")
-	}
+	// ★ 2026-12-16 治本①：reset 不再清 notes（评估告警/硬规格历史属规格面信息，清掉又要重敲）。
+	task.Notes = append(task.Notes, "已重置（进度清零；规格保留当前版本）")
+	log.Printf("♻️ scheduler: task %s reset（规格保留 · 进度清）", taskID)
 	delete(s.history, taskID)
 	delete(s.waiting, taskID)
 	// ★ 2026-12-15（实测：reset 后任务一边在 QUE 排队、一边 RUN 里还留着旧副本占槽 ⇒ 4/4 永不派发）

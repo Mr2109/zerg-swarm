@@ -24,6 +24,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Mr2109/zerg-swarm/core/internal/statepath"
 )
 
 // ErrStepCheckBudget —— 判据命令自身超时（不是模型失败 ⇒ 调用方必须归 FailKind=budget，不计踢数）。
@@ -418,10 +420,57 @@ func taskTreeDir(task *Task) string {
 	return d
 }
 
+// taskOracleDir —— 任务契约测试件（oracle · 系统写、模型不许改）存放处：<状态>/oracles/<taskID>/。
+// ★ 2026-12-16 治本②（Mr2109 定 · 先红契约验收）：验收者≠被验者。
+//
+//	模型自写的同名测试（stub 也能绿）不作数；机器判据由系统预写的契约测试承担。
+func taskOracleDir(taskID string) string {
+	return filepath.Join(statepath.Dir(), "oracles", taskID)
+}
+
+// injectTaskOracles —— 把 <状态>/oracles/<taskID>/ 下的契约测试件覆盖进任务树。
+// 每次进步循环前与每次验收前调用 ⇒ 模型即使改过/删过 oracle 测试也会被原样盖回。
+// 返回覆盖件数（0 = 该任务没有 oracle，no-op）。
+func injectTaskOracles(task *Task) int {
+	if task == nil {
+		return 0
+	}
+	dir := taskTreeDir(task)
+	if dir == "" {
+		return 0
+	}
+	root := taskOracleDir(task.ID)
+	if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+		return 0
+	}
+	n := 0
+	_ = filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info == nil || info.IsDir() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return nil
+		}
+		dst := filepath.Join(dir, rel)
+		if werr := os.MkdirAll(filepath.Dir(dst), 0o755); werr != nil {
+			return nil
+		}
+		if b, rerr := os.ReadFile(p); rerr == nil {
+			if os.WriteFile(dst, b, 0o644) == nil {
+				n++
+			}
+		}
+		return nil
+	})
+	return n
+}
+
 func acceptGate(task *Task) (bool, string) {
 	if task == nil || task.Acceptance == nil || len(*task.Acceptance) == 0 {
 		return true, "无验收判据"
 	}
+	_ = injectTaskOracles(task) // ★ 治本②：验收前把契约测试件原样盖回（模型改测试不放行）
 	// ★ 2026-12-14（Mr2109 实测 · 缺口①）：验收判据过去跑在进程 cwd（=主树）⇒ 任务树里的产物
 	//   主树看不到 ⇒ 验收恒 rc=1（idea-270 三次白跑：报告在 worktree 有、主树没有）。
 	//   口径：一任务一树 ⇒ 判据在**任务自己的树**里跑（runStepCheckIn 早支持 dir，只是没传）。

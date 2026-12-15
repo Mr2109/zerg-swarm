@@ -462,6 +462,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		return "failed", false, "", false, fmt.Errorf("%s", msg)
 	}
 
+	// ★ 2026-12-16 治本②（先红契约验收 · 独立 oracle）：把系统预写的契约测试件盖进任务树
+	//   （模型开工就看到红的契约；每次验收前还会再盖一遍 ⇒ 改测试无效）。
+	if n := injectTaskOracles(task); n > 0 {
+		log.Printf("🧪 scheduler: task %s 已注入 %d 个契约测试件（oracle · 先红后绿）", task.ID, n)
+	}
+
 	for i := startIdx; i < len(task.Steps); i++ {
 		st := &task.Steps[i]
 		// ★ 2026-12-13（验收早收工）：进下一步之前先跑一次**任务验收判据**。
