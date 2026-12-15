@@ -12,11 +12,59 @@ package api
 
 import (
 	"log"
+	"strconv"
+	"strings"
 	"time"
 )
 
+// healPausedSameCauseLocked —— GAP-20261215-09：非设备原因的 paused（判据不过/步未完成/降级结账）
+// 没人管。同因 ≥3 条 ⇒ 逐条在 notes 里记一条告警（幂等），并打日志，不再「躺着没人理」。
+func (s *MasterScheduler) healPausedSameCauseLocked() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	counts := map[string][]*Task{}
+	for _, t := range s.history {
+		if t == nil || t.Status != StatusPaused || t.DeviceDownSince != nil {
+			continue
+		}
+		key := "unknown"
+		if n := len(t.Notes); n > 0 {
+			key = strings.TrimSpace(t.Notes[n-1])
+			if r := []rune(key); len(r) > 24 {
+				key = string(r[:24])
+			}
+		}
+		counts[key] = append(counts[key], t)
+	}
+	changed := false
+	for k, ts := range counts {
+		if len(ts) < 3 {
+			continue
+		}
+		alert := "⚠️ 同因 paused ×" + strconv.Itoa(len(ts)) + "：" + k
+		for _, t := range ts {
+			has := false
+			for _, x := range t.Notes {
+				if x == alert {
+					has = true
+					break
+				}
+			}
+			if !has {
+				t.Notes = append(t.Notes, alert)
+				changed = true
+			}
+		}
+		log.Printf("⚠️ scheduler: paused 同因告警 ×%d：%s", len(ts), k)
+	}
+	if changed {
+		_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
+	}
+}
+
 // healPausedDeviceDownLocked —— 自己加锁（探测在锁外做，别把网络调用塞进锁里）。
 func (s *MasterScheduler) healPausedDeviceDownLocked() {
+	s.healPausedSameCauseLocked() // GAP-20261215-09：非设备原因 paused 的同因告警
 	type cand struct{ id, machine string }
 	s.mu.Lock()
 	var cands []cand
