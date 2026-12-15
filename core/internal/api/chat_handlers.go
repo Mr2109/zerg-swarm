@@ -1082,6 +1082,9 @@ func (h *ChatHandlers) SendMessageTool(w http.ResponseWriter, r *http.Request) {
 			sysP = res.System
 		}
 		ir, ierr := h.infer.Infer(chat.WithMachine(chat.WithSessionID(ctx, id), se.Machine), model, sysP, m) // 非流式——Hermes 模式不带 tools 字段
+		if ir != nil {
+			log.Printf("🧪 SendMessageTool infer: toolCalls=%d content=%d finish=%s", len(ir.ToolCalls), len(ir.Content), ir.Finish)
+		}
 		if ierr != nil {
 			return nil, ierr
 		}
@@ -1831,6 +1834,7 @@ func (h *ChatHandlers) SendMessage(w http.ResponseWriter, r *http.Request) {
 		wrapped := wrapObsDelta(timer, onDelta)
 		ir, ierr := h.infer.InferStream(chat.WithPinMissing(chat.WithMachine(chat.WithSessionID(ctx, id), pinMachine), onMissing), model, sysForRound, m, wrapped, toolsForRound)
 		if ir != nil {
+			log.Printf("🧪 SendMessage infer: tools=%d toolCalls=%d content=%d finish=%s", len(toolsForRound), len(ir.ToolCalls), len(ir.Content), ir.Finish)
 			// T1.4 批量几何：把上游响应里的 cache_n/prompt_n/cached_tokens/system_fingerprint…
 			// 写进本轮观测（拿不到 ⇒ ir.Geometry 为 nil ⇒ 字段缺席，不写 0）。
 			timer.SetGeometry(ir.Geometry)
