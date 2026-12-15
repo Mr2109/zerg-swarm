@@ -2810,6 +2810,10 @@ func historyMsg(m *chat.Message) map[string]any {
 	out["content"] = chat.DegradeSummaryIfSuspect(m.Suspect, clean)
 	if rc != "" {
 		out["reasoning_content"] = rc
+	} else if _, hasTC := out["tool_calls"]; hasTC {
+		// ★ 2026-12-15（Hermes 同款 must-echo 兜底）：DeepSeek 思考模式要求每个
+		//   assistant(tool_calls) 轮带非空 reasoning_content，缺了 400 ⇒ 缺失补 " "（不编内容）。
+		out["reasoning_content"] = " "
 	}
 	return out
 }

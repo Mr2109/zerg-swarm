@@ -1267,8 +1267,15 @@ func Run(ctx context.Context, cfg Config, model, sysPrompt string, msgs []map[st
 					"arguments": argsJSON,
 				},
 			}
+			assistantMsg := map[string]any{"role": "assistant", "content": assistantContent, "tool_calls": []any{toolCallEntry}}
+			// ★ 2026-12-15（DeepSeek 思考模式实测）：API 要求把上一轮 assistant 的
+			//   reasoning_content 原样回传；缺了会 400「The `reasoning_content` in the
+			//   thinking mode must be passed back to the API」。非空才带（本地模型不受影响）。
+			if result != nil && result.Reasoning != "" {
+				assistantMsg["reasoning_content"] = result.Reasoning
+			}
 			msgs = append(msgs,
-				map[string]any{"role": "assistant", "content": assistantContent, "tool_calls": []any{toolCallEntry}},
+				assistantMsg,
 				map[string]any{"role": "tool", "tool_call_id": tc.ID, "content": toolResultContent},
 			)
 			// 预算用尽 ⇒ 只催一次收口（不进 reqMsgs 之外的历史改动，后续照原样跑）
