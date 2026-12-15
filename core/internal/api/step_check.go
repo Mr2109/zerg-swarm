@@ -94,14 +94,11 @@ func stepCheckVacuous(cmd string) bool {
 			return true
 		}
 	}
-	// 【G14】go test -run <名> 而不断言用例真跑过 ⇒ 恒真。
-	// 实测：用例不存在时 `go test -run X` 输出 ok [no tests to run] 且 rc=0 ⇒ 空过判 done。
-	// 必须有 -v 且把 PASS 行筛出来（grep -q -- '--- PASS' / grep -c）。
-	if strings.Contains(c, "go test") && strings.Contains(c, "-run") {
-		if !strings.Contains(c, "-v") || !strings.Contains(c, "grep") {
-			return true
-		}
-	}
+	// ★ 2026-12-15 治本（Mr2109 定）：删除旧 G14 静态误判（原：`go test -run X` 不带 -v+grep
+	//   ⇒ 判「恒真/无判据」）。它把合法单测判据（cd core && go test ./internal/cocoon -run
+	//   'Approval' -count=1）打成 degraded 步（cocoon-test-approval/rollback 两条 paused 的根因）。
+	//   零用例假绿已由运行时 runStepCheckIn 的 noTestsRan() 单点兜住（输出 "no tests to run" ⇒ rc=1），
+	//   静态面不再重复判一套（两套判据必打架）。
 	if strings.HasPrefix(c, "zerg ") && (strings.Contains(c, " show") ||
 		strings.Contains(c, " ls") || strings.Contains(c, " steps") || strings.Contains(c, " status") ||
 		strings.Contains(c, " task diff") || strings.Contains(c, " task ls") ||

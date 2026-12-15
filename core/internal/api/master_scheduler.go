@@ -5713,10 +5713,24 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 		// ★ 2026-12-13（实测：handoff-inject 只加了测试文件、功能没写、用例 FAIL，却因"降级结账"
 		//   被算成交付）：**有降级步（无进展 rc=-1）就一律不算交付** —— 判据根本没跑过。
+		// ★ 2026-12-15 治本③（Mr2109 定）：含降级步但**任务验收判据已全过** ⇒ 按验收结账（收 done），
+		//   不再因早先的降级步反复重派→paused（cocoon-test-approval/rollback 的 paused 闭环）。
+		//   验收不过的仍 fail-closed 不算交付。
 		if anyDegradedStep(task) {
-			delivered = false
-			task.Notes = append(task.Notes, "含降级步（无进展结账）⇒ 不算交付")
-			log.Printf("🚫 scheduler: task %s 含降级步 ⇒ 不算交付（只留报告可看）", task.ID)
+			acceptOK := false
+			if task.Acceptance != nil && len(*task.Acceptance) > 0 {
+				if ok, _ := acceptGate(task); ok {
+					acceptOK = true
+				}
+			}
+			if !acceptOK {
+				delivered = false
+				task.Notes = append(task.Notes, "含降级步（无进展结账）⇒ 不算交付")
+				log.Printf("🚫 scheduler: task %s 含降级步 ⇒ 不算交付（只留报告可看）", task.ID)
+			} else {
+				task.Notes = append(task.Notes, "含降级步，但验收判据已全过 ⇒ 按验收结账")
+				log.Printf("✅ scheduler: task %s 含降级步但验收全过 ⇒ 收 done", task.ID)
+			}
 		}
 		st, merr := chatExitToTaskStatus(kind, delivered, false)
 		if merr != nil {
