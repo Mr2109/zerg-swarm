@@ -27,12 +27,20 @@ func (s *MasterScheduler) healPausedSameCauseLocked() {
 		if t == nil || t.Status != StatusPaused || t.DeviceDownSince != nil {
 			continue
 		}
-		key := "unknown"
-		if n := len(t.Notes); n > 0 {
-			key = strings.TrimSpace(t.Notes[n-1])
-			if r := []rune(key); len(r) > 24 {
-				key = string(r[:24])
+		key := ""
+		for i := len(t.Notes) - 1; i >= 0; i-- {
+			s := strings.TrimSpace(t.Notes[i])
+			if s == "" || strings.HasPrefix(s, "⚠️ 同因 paused") {
+				continue // 跳过告警行本身（否则原因被告警文本污染、越叠越长）
 			}
+			key = s
+			break
+		}
+		if key == "" {
+			key = "unknown"
+		}
+		if r := []rune(key); len(r) > 24 {
+			key = string(r[:24])
 		}
 		counts[key] = append(counts[key], t)
 	}
@@ -43,17 +51,22 @@ func (s *MasterScheduler) healPausedSameCauseLocked() {
 		}
 		alert := "⚠️ 同因 paused ×" + strconv.Itoa(len(ts)) + "：" + k
 		for _, t := range ts {
-			has := false
-			for _, x := range t.Notes {
-				if x == alert {
-					has = true
+			idx := -1
+			for i, x := range t.Notes {
+				if strings.HasPrefix(x, "⚠️ 同因 paused") {
+					idx = i
 					break
 				}
 			}
-			if !has {
-				t.Notes = append(t.Notes, alert)
-				changed = true
+			if idx >= 0 {
+				if t.Notes[idx] != alert {
+					t.Notes[idx] = alert
+					changed = true
+				}
+				continue
 			}
+			t.Notes = append(t.Notes, alert)
+			changed = true
 		}
 		log.Printf("⚠️ scheduler: paused 同因告警 ×%d：%s", len(ts), k)
 	}

@@ -3845,6 +3845,14 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	task.WaitingSince = nil
 	task.DeviceDownSince = nil
 	task.StepSessions = nil
+	// ★ 2026-12-15（实测 rollback-v2 / approval-gate-v3）：reset 后重派，心跳在跳但 trace 文件还是
+	//   旧的（停在上次跑）⇒ 工具静默 5916s ⇒ 立刻被判 stall 落 paused。reset 把 trace 时刻追到现在。
+	if tp := TaskTracePath(task.ID); tp != "" {
+		nowT := time.Now()
+		if _, serr := os.Stat(tp); serr == nil {
+			_ = os.Chtimes(tp, nowT, nowT)
+		}
+	}
 	task.Notes = append(task.Notes, "已重置（完全重跑）")
 	delete(s.history, taskID)
 	delete(s.waiting, taskID)
