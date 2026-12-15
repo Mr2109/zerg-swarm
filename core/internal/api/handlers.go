@@ -425,6 +425,7 @@ func (h *Handlers) ListTasksHandler(w http.ResponseWriter, r *http.Request) {
 	//            ② 否则只在 Machine 为空时用声明表推一台（不覆盖已有读数）。
 	//   ★ 一律写进**副本**，不改调度器持有的真任务对象（以前这里是就地改，等于把展示值写成了数据）。
 	out := make([]*Task, 0, len(tasks))
+	reviewGroups := computeReviewGroups(tasks, readMergePendingIDs())
 	machineOf := h.modelMachineMap()
 	for _, t := range tasks {
 		cp := *t
@@ -435,6 +436,8 @@ func (h *Handlers) ListTasksHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		// 派生桶位：让客户端把「已终止」与「跑失败」分开统计（✗ 混算）
 		cp.Terminated = cp.UserTerminated
+		// ★ 2026-12-15：人工审分组（后端唯一口径；UI 只按此字段渲染／计数）
+		cp.ReviewGroup = reviewGroups[cp.ID]
 		// 数据瑕疵只标注、不编造：历史终止件没写理由 ⇒ 明说"历史缺失"
 		if cp.UserTerminated && strings.TrimSpace(cp.FailReason) == "" {
 			cp.FailReason = "历史缺失（终止时未填理由）"

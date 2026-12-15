@@ -675,7 +675,20 @@ impl ZergApp {
                     let idea_waiting_code = |t: &crate::api::TaskInfo| -> bool {
                         let sl = t.slice_id.as_deref().unwrap_or("");
                         match sl.strip_prefix("idea-") {
-                            Some(cid) => !impl_exists(cid),
+                            // ★ 2026-12-14（Mr2109 问：成功、不需要合并的怎么进了人工审）：
+                            //   已被驳回的 idea-* 永远不会有 impl ⇒ 以前恒真 ⇒ 永久卡在人工审。
+                            //   口径：对应决定件 decide-<cid> 已 cancelled（= 驳回）⇒ 不再等派生 → 回完成组。
+                            Some(cid) => {
+                                if impl_exists(cid) {
+                                    return false;
+                                }
+                                let dec = format!("decide-{cid}");
+                                let rejected = list.iter().any(|x| {
+                                    x.slice_id.as_deref() == Some(dec.as_str())
+                                        && x.status.as_deref() == Some("cancelled")
+                                });
+                                !rejected
+                            }
                             None => false,
                         }
                     };
@@ -683,8 +696,10 @@ impl ZergApp {
                         .iter()
                         .filter(|t| {
                             t.status.as_deref() == Some("done")
-                                && !needs_merge(t)
-                                && !idea_waiting_code(t)
+                                && t.review_group
+                                    .as_deref()
+                                    .map(|s| s.is_empty())
+                                    .unwrap_or(true)
                         })
                         .collect();
                     // Mr2109: 失败任务单独成组（不再混入完成组）。
@@ -700,9 +715,10 @@ impl ZergApp {
                     let manual_review: Vec<_> = list
                         .iter()
                         .filter(|t| {
-                            let s = t.status.as_deref().unwrap_or("");
-                            s == "manual_review"
-                                || (s == "done" && (needs_merge(t) || idea_waiting_code(t)))
+                            t.review_group
+                                .as_deref()
+                                .map(|s| !s.is_empty())
+                                .unwrap_or(false)
                         })
                         .collect();
                     // Mr2109: 取消任务单独成组

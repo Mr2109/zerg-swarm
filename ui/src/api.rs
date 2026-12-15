@@ -301,6 +301,9 @@ pub struct TaskInfo {
     /// ⑧ 队列按片分组要用（服务端字段名 slice_id；老件可能没有 ⇒ Option）
     #[serde(rename = "slice_id", default)]
     pub slice_id: Option<String>,
+    /// ★ 2026-12-15：后端算好的人工审分组（唯一口径）；UI 只按这个渲染/计数
+    #[serde(rename = "review_group", default)]
+    pub review_group: Option<String>,
     /// F2（2026-12-01）：任务步（后端 `json:"steps"` · omitempty ⇒ 老件没有 = None）。
     /// 分母只能来自这里 —— 后端 `TaskStep.Done` 是人/代码写的，模型改不了（调研结论②）。
     #[serde(default)]
