@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -46,6 +47,35 @@ func providerStatusFor(f Failure, fallback int) int {
 	return http.StatusBadGateway
 }
 
+// clampProviderMaxTokens —— 把客户端请求体里的 max_tokens / max_completion_tokens 钳到 limit 以内。
+// 非法 JSON / 无这两个键 ⇒ 原样返回（不破坏上游体）。
+func clampProviderMaxTokens(body []byte, limit int) []byte {
+	if limit <= 0 {
+		return body
+	}
+	var m map[string]any
+	if err := json.Unmarshal(body, &m); err != nil {
+		return body
+	}
+	changed := false
+	for _, k := range []string{"max_tokens", "max_completion_tokens"} {
+		if v, ok := m[k]; ok {
+			if f, ok := v.(float64); ok && f > float64(limit) {
+				m[k] = limit
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return body
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return body
+	}
+	return b
+}
+
 // tryProviderRoute 网络模型直连（设计稿 §6 S1 的最小闭环）：
 // model 命中 providers[].id ⇒ 直连上游 OpenAI 兼容端点，响应按客户端协议转换后透传。
 // 返回 true 表示本请求已由 provider 链路处理（含错误），调用方必须 return。
@@ -66,6 +96,11 @@ func (g *Gateway) tryProviderRoute(w http.ResponseWriter, r *http.Request, adp a
 
 	// 上游模型名以登记为准：客户端只负责写 provider.id。
 	body = adapter.JsonSetField(body, "model", pc.Model)
+	// ★ 2026-12-15：上游对 max_tokens 有硬范围（如 deepseek-flash [1,393216]）——
+	//   客户端（虫族 chat，按远超此数的预算）发来的超限值会被 400 拒 ⇒ 按 provider 登记 max_output 钳位。
+	if pc.MaxOutput > 0 {
+		body = clampProviderMaxTokens(body, pc.MaxOutput)
+	}
 	key, err := config.ResolveKeyRef(pc.KeyRef)
 	if err != nil {
 		log.Printf("❌ provider %s: key_ref 解析失败: %v", pc.ID, err)
