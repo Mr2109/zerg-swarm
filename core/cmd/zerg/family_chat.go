@@ -3810,6 +3810,8 @@ func cmdChatAsk(inv *invocation, stdout, stderr io.Writer) (rc int) {
 		fmt.Fprintf(stderr, "%s: 本轮**未交付**（delivery_verdict=%s）⇒ 退码 %d；✗ 别把正文当成完成\n",
 			progName, turn.DeliveryVerdict, exitUndelivered)
 	}
+	// ★ 2026-12-15 Mr2109 定：chat ask 结束默认回执（ask-receipts.jsonl + outbox + stderr 一行）
+	writeAskReceipt(name, sid, chatExitForDelivery(undelivered, rc), turn.DeliveryVerdict, undelivered, len(turn.reportContent()), stderr)
 	row := map[string]string{
 		"alias":            name,
 		"session_id":       sid,
