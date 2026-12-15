@@ -339,7 +339,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 	// ★ P0-8 断点续跑：起点 = 「任务账说 done」∪「跑账本说 ok」。
 	//   任务账会被 reset/落盘滞后抹掉，跑账本（<状态>/runs/<id>.jsonl）是旁证 ⇒ 取并集。
 	// ★ 2026-12-08（Q2′）：只认**本轮之后**的账行 —— 同 id 重提不得被上一轮的账判成已跑。
-	ledgerDone := taskRunDoneStepsSince(task.ID, task.CreatedAt)
+	ledgerDone := taskRunDoneStepsSinceFP(task.ID, task.CreatedAt, task.Steps)
 	if len(ledgerDone) > 0 {
 		log.Printf("📒 scheduler: task %s %s", task.ID, taskRunLedgerLine(task.ID))
 	}
@@ -781,7 +781,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		// ★ 账本两态都记：通过 ok=true；失败/降级 ok=false（✗ 只记成功 —— 失败任务更需要事实）。
 		if !ledgerDone[st.N] {
 			if err := appendTaskRunStep(task.ID, taskRunRow{
-				Step: st.N, OK: st.Done && !st.Degraded, SHA: st.ArtifactSHA,
+				Step: st.N, OK: st.Done && !st.Degraded, SHA: st.ArtifactSHA, FP: StepFingerprint(*st),
 			}); err != nil {
 				log.Printf("⚠️ scheduler: task %s 第 %d 步跑账本落盘失败：%v", task.ID, st.N, err)
 			} else {

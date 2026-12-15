@@ -16,6 +16,8 @@ package api
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -34,6 +36,51 @@ type taskRunRow struct {
 	Artifact string `json:"artifact,omitempty"`
 	SHA      string `json:"sha,omitempty"`
 	Note     string `json:"note,omitempty"`
+	// FP —— 步骤内容指纹（do+check 的 sha256 前 16 位）。★ 2026-12-15 治本①：
+	//   step edit / reopen 改了步文本 ⇒ 指纹变 ⇒ 旧跑账本行作废（否则「跑账本有⇒跳过重跑」
+	//   会把重做吞掉，实测片1 reopen+step edit 后第 1 步永远跳过）。无 FP 的旧行一律不作数。
+	FP string `json:"fp,omitempty"`
+}
+
+// StepFingerprint —— 步骤内容指纹（do + check）。
+func StepFingerprint(st TaskStep) string {
+	sum := sha256.Sum256([]byte(st.Do + "\n" + st.Check))
+	return hex.EncodeToString(sum[:8])
+}
+
+// taskRunDoneStepsSinceFP —— 同 taskRunDoneStepsSince，但只认「FP 与该步当前内容指纹相同」的行
+// （★ 2026-12-15 治本①：步文本改了 ⇒ 旧账作废；无 fp 的老行不作数）。
+func taskRunDoneStepsSinceFP(taskID string, since time.Time, steps []TaskStep) map[int]bool {
+	out := map[int]bool{}
+	if taskID == "" {
+		return out
+	}
+	fpOf := map[int]string{}
+	for _, st := range steps {
+		fpOf[st.N] = StepFingerprint(st)
+	}
+	f, err := os.Open(taskRunLedgerPath(taskID))
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		var row taskRunRow
+		if err := json.Unmarshal(sc.Bytes(), &row); err != nil {
+			continue
+		}
+		if !since.IsZero() && row.TS != "" {
+			if ts, err := time.Parse(time.RFC3339, row.TS); err == nil && ts.Before(since) {
+				continue
+			}
+		}
+		if row.OK && row.Step > 0 && row.FP != "" && row.FP == fpOf[row.Step] {
+			out[row.Step] = true
+		}
+	}
+	return out
 }
 
 // taskRunLedgerMu —— 同一进程内串行追加（跨进程由 O_APPEND 保证行不撕裂）。
