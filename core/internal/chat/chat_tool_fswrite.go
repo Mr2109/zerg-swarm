@@ -120,7 +120,8 @@ func ChatFsWriteToolDefs() []ChatToolDef {
 			Name: FsWriteToolName,
 			Desc: "读/写/改仓内文件的**结构化三件**之一（T7 别名：与 write_file 同一实现、同一道 Gate）。" +
 				"什么时候用：模型能结构化传参时优先用它 —— 参数是 JSON 字段，不必拼命令行串，也就不会踩引号/转义。" +
-				"仓外件（如 ~/.zerg/state）需走 `zerg fs write` 命令（本工具守同一套根，越根一律拒）。",
+			"仓外件（如 ~/.zerg/state）需走 `zerg fs write` 命令（本工具守同一套根，越根一律拒）。" +
+				"仓内件在无工作树时也会报 worktree_required——此时走 `zerg fs write` CLI。",
 			Props: map[string]any{
 				"path":    map[string]any{"type": "string", "description": "件路径：仓根相对或允许根内绝对路径；越根一律拒"},
 				"content": map[string]any{"type": "string", "description": "整件新内容（原文直传 · 逐字落盘）"},
