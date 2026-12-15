@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Mr2109/zerg-swarm/core/internal/config"
@@ -169,6 +171,14 @@ func (g *Gateway) tryProviderRoute(w http.ResponseWriter, r *http.Request, adp a
 	}
 
 	log.Printf("🌐 provider call: id=%s model=%s status=%d elapsed_ms=%d", pc.ID, pc.Model, resp.StatusCode, elapsed)
+	// 调试：非流式响应原文前 300 字（查 tool_calls 有没有被解析）
+	if !strings.Contains(resp.Header.Get("Content-Type"), "event-stream") {
+		if raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 256<<10)); rerr == nil {
+			_ = resp.Body.Close()
+			resp.Body = io.NopCloser(bytes.NewReader(raw))
+			log.Printf("🌐 provider resp: %.300s", string(raw))
+		}
+	}
 	// 响应透传交给客户端适配器：chat 走 SSE/JSON 原样透传，claude 走 chat→Anthropic 状态机。
 	adp.TransformResponse(w, resp, r, body)
 	return true
