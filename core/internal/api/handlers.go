@@ -367,6 +367,10 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// B 项③ 片（单子）: 片字段落进任务（未声明片字段 ⇒ 全是零值，等价于没这一行）
 	req.SliceInput.ApplyTo(task)
+	// ★ 2026-12-15（归零）：提交那一刻留快照 —— reset(keepStructure=false) 按它恢复提交态
+	if snapB, jErr := json.Marshal(task); jErr == nil {
+		task.SubmitSnapshot = snapB
+	}
 	if req.SliceInput.Declared() {
 		// 声明了片字段 ⇒ **挂板校验**后入队（缺 slice_id / 缺 acceptance 声明 / depends_on 环 / 悬空依赖
 		// ⇒ 400 + 机器可判错误码，**拒绝入队**）。校验与入队共用 SubmitSlice 这一个判定点。

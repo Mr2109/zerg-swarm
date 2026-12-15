@@ -157,6 +157,10 @@ type Task struct {
 	// 键缺省 ⇒ nil，`"scope_paths":[]` ⇒ 非空切片 ⇒ 读数面不合并。
 	ScopePaths []string `json:"scope_paths"`
 
+	// ★ 2026-12-15 Mr2109 定：归零（reset keepStructure=false）要「回到刚提交那一刻」。
+	//   submit 时把这整条任务 JSON 存成快照；归零时按它恢复提交态（原始 steps/判据/notes 空/无 attempt）。
+	SubmitSnapshot json.RawMessage `json:"submit_snapshot,omitempty"`
+
 	// ============ 正交标记面（2026-10-03 GAP-20261003-04 刀1 · T-06 · 设计 §O-9/§11.1）============
 	// 「态」与「结案标记」两层: 四条同生同灭——非空即已结案 · 清空即重开 · 覆盖式（非 write-once）。
 	// 对 done/failed/cancelled 打标【不动 status】；对 queued/paused 先由 CancelTask 改态为 cancelled 再打标。
@@ -3828,11 +3832,40 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 		task.Steps[i].FailKind = ""
 	}
 	// ② 结构判定清空（除非要求保留）⇒ 评估回合会重判
+	restored := false
 	if !keepStructure {
-		task.Steps = nil
-		task.Structure = ""
+		// ★ 归零：有提交快照 ⇒ 回到「刚提交那一刻」（原始 steps/判据，notes 清空），不再被评估重写
+		if len(task.SubmitSnapshot) > 0 {
+			var snap Task
+			if jerr := json.Unmarshal(task.SubmitSnapshot, &snap); jerr == nil {
+				task.Steps = snap.Steps
+				task.Structure = snap.Structure
+				task.StructureRev = snap.StructureRev
+				task.Acceptance = snap.Acceptance
+				task.Description = snap.Description
+				task.Priority = snap.Priority
+				task.Type = snap.Type
+				task.Kind = snap.Kind
+				task.Model = snap.Model
+				task.Workdir = snap.Workdir
+				task.ExpectedFiles = snap.ExpectedFiles
+				task.ScopePaths = snap.ScopePaths
+				task.EggMaxS = snap.EggMaxS
+				task.Class = snap.Class
+				task.CocoonID = snap.CocoonID
+				task.Flow = snap.Flow
+				restored = true
+				log.Printf("♻️ scheduler: task %s 从提交快照恢复（归零）", taskID)
+			}
+		}
+		if !restored {
+			task.Steps = nil
+			task.Structure = ""
+		}
 	}
-	task.StructureRev++
+	if !restored {
+		task.StructureRev++
+	}
 	// ③ 任务级计数与会话
 	task.Attempt = 0
 	task.RetryCount = 0
@@ -3853,7 +3886,11 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 			_ = os.Chtimes(tp, nowT, nowT)
 		}
 	}
-	task.Notes = append(task.Notes, "已重置（完全重跑）")
+	if restored {
+		task.Notes = nil // 归零：notes 清空（回到刚提交那一刻）
+	} else {
+		task.Notes = append(task.Notes, "已重置（完全重跑）")
+	}
 	delete(s.history, taskID)
 	delete(s.waiting, taskID)
 	// ★ 2026-12-15（实测：reset 后任务一边在 QUE 排队、一边 RUN 里还留着旧副本占槽 ⇒ 4/4 永不派发）
