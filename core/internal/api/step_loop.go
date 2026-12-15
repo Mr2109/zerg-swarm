@@ -205,6 +205,12 @@ func stepPrompt(task *Task, idx int) string {
 		prev = stepArtifactPath(task.ID, task.Steps[last-1].N)
 	}
 	var b strings.Builder
+	// ★ 2026-12-15 治本 B+（片4/片7 教训）：任务描述 = 片规格（细节全在这里），必须随步提示给到模型。
+	//   原来 stepPrompt 只给 ID/步标签/判据，Description 只被拿去抽 5 个关键词扫仓（quickref）
+	//   ⇒ 模型从没看过片规格，只能靠猜（片2 tag 全错、片7 package 写错）。
+	if d := strings.TrimSpace(task.Description); d != "" {
+		fmt.Fprintf(&b, "任务总说明（片规格 · 必读）：\n%s\n\n", truncateRunes(d, 2400))
+	}
 	// ★ 2026-11-23（GAP-20261120-01）：措辞里必须带**任务 ID** —— 原来只写「第 N/M 步」，
 	//   任何会话读到都以为是自己的任务（实测：改码会话把「第 3/3 步收口」当自己的活、去读别人的 step-2.md）。
 	//   ✗ 不改注入内容本身（步目标/判据/上一步产物照旧），只在归属上点名。
