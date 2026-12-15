@@ -95,6 +95,7 @@ func (g *Gateway) tryProviderRoute(w http.ResponseWriter, r *http.Request, adp a
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		f := Classify(pc.Vendor, resp.StatusCode, "", "", string(raw), r.Context().Err(), false, true)
 		log.Printf("🌐 provider call: id=%s model=%s status=%d elapsed_ms=%d class=%s", pc.ID, pc.Model, resp.StatusCode, elapsed, f.Class)
+		log.Printf("🌐 provider err body: %.400s", string(raw))
 		adp.TransformError(w, providerStatusFor(f, resp.StatusCode), string(f.Class),
 			fmt.Sprintf("provider %s 返回 %d（%s）", pc.ID, resp.StatusCode, f.Class))
 		return true
