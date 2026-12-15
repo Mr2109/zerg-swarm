@@ -305,6 +305,13 @@ func ParseFleetConfig(data []byte) (*FleetConfig, error) {
 		}
 	}
 
+	// 解析 providers（外部网络模型 · gateway/provider_route.go 按 id 精确匹配）
+	if providersNode, ok := findMapValue(topMapping, "providers"); ok {
+		if err := providersNode.Decode(&cfg.Providers); err != nil {
+			return nil, fmt.Errorf("解析 providers 失败: %w", err)
+		}
+	}
+
 	// 解析 models：自定义处理单 dict 和多候选数组两种格式
 	modelsNode, ok := findMapValue(topMapping, "models")
 	if ok {
