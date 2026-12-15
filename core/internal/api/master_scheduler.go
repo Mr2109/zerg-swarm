@@ -3856,6 +3856,9 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	task.Notes = append(task.Notes, "已重置（完全重跑）")
 	delete(s.history, taskID)
 	delete(s.waiting, taskID)
+	// ★ 2026-12-15（实测：reset 后任务一边在 QUE 排队、一边 RUN 里还留着旧副本占槽 ⇒ 4/4 永不派发）
+	//   reset 也要摘 running 副本；旧 goroutine 回写时因状态不匹配不再算数。
+	delete(s.running, taskID)
 	task.applyStatus(StatusQueued, time.Now())
 	s.pushQueueLocked(task)
 	// ④ 工作目录改名备份（不删）
