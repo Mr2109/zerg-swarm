@@ -30,6 +30,17 @@ type ApprovalPayload struct {
 	ChangeSetSHA   string `json:"change_set_sha"`
 }
 
+// ParseApprovalPayload — 解 approved 事件的 payload（CLI 读回执用）。
+func ParseApprovalPayload(payload []byte, out *ApprovalPayload) error {
+	if out == nil {
+		return fmt.Errorf("approval: out 为 nil")
+	}
+	if len(payload) == 0 {
+		return fmt.Errorf("approval: payload 为空")
+	}
+	return json.Unmarshal(payload, out)
+}
+
 // ApproveUpgrade — 对最近一条 deploy_requested 写下 approved 事件（批准人≠发起人）。
 func ApproveUpgrade(appDir, approvedBy string) (*AppEvent, error) {
 	evs, err := LoadEvents(EventsPath(appDir))
