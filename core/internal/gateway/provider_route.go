@@ -79,18 +79,29 @@ func clampProviderMaxTokens(body []byte, limit int) []byte {
 }
 
 // normalizeProviderStreamBody —— 非流式请求去掉 stream_options（上游要求它只能与 stream=true 同现）。
+// ★ 2026-12-15：虫族对话会话（SendMessage→InferStream）本就按 SSE 解析响应；实测带 tools 时
+//
+//	请求体却是 stream=false ⇒ 上游回非流式 JSON ⇒ SSE 解析得空结果（toolCalls=0）。
+//	⇒ 带 tools 的请求强制 stream=true + stream_options.include_usage。
 func normalizeProviderStreamBody(body []byte) []byte {
 	var m map[string]any
 	if err := json.Unmarshal(body, &m); err != nil {
 		return body
 	}
-	if s, _ := m["stream"].(bool); s {
+	changed := false
+	if s, _ := m["stream"].(bool); !s {
+		if _, hasTools := m["tools"]; hasTools {
+			m["stream"] = true
+			m["stream_options"] = map[string]any{"include_usage": true}
+			changed = true
+		} else if _, ok := m["stream_options"]; ok {
+			delete(m, "stream_options")
+			changed = true
+		}
+	}
+	if !changed {
 		return body
 	}
-	if _, ok := m["stream_options"]; !ok {
-		return body
-	}
-	delete(m, "stream_options")
 	b, err := json.Marshal(m)
 	if err != nil {
 		return body
