@@ -16,7 +16,6 @@ package api
 import (
 	"container/heap"
 	"encoding/json"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -84,25 +83,16 @@ func (s *MasterScheduler) reconcileTaskDirsLocked() int {
 			log.Printf("🩹 scheduler: 盘上任务 %s 不在内存账 ⇒ 已按**账上原记录**收回为 paused（gap_id/slice_id/步账原样保留）", id)
 			continue
 		}
-		desc := fmt.Sprintf("（对账收回）盘上有任务目录 %s、账上无记录 —— 请核完 resume 或 cancel", id)
-		task := &Task{
-			ID:          id,
-			Description: desc,
-			Priority:    1,
-			SliceID:     "recovered",
-			Steps: []TaskStep{
-				{Kind: "do", Text: "完成：从盘上目录恢复的任务（原记录丢失，先核实它是否已完成）"},
-				{Kind: "check", Text: "验证：确认无重复工作，必要时取消"},
-				{Kind: "done", Text: "收口：报告 文件:行 + 读数"},
-			},
+		// ★ 2026-12-15 Mr2109 定：「以后不再出现 系统对账 这种弹出的任务」。
+		//   盘上有目录、账上无记录（且账里也无原记录可沿用）⇒ 不再造「（对账收回）」占位任务；
+		//   只把目录改名为 <id>.orphan 留档（不删内容），log 一行；.orphan 会被跳过，不再重复处理。
+		orphan := filepath.Join(root, e.Name()+".orphan")
+		if rerr := os.Rename(filepath.Join(root, e.Name()), orphan); rerr != nil {
+			log.Printf("⚠️ scheduler: 盘上任务 %s 账上无记录，改名为 .orphan 失败：%v", id, rerr)
+			continue
 		}
-		task.CreatedAt = time.Now()
-		// paused 而不是 queued：这些件的「活」本来就是人核，自动派发只会再造一轮垃圾。
-		task.applyStatus(StatusPaused, time.Now())
+		log.Printf("🧹 scheduler: 盘上任务 %s 账上无记录 ⇒ 目录改名 %s 留档（不造对账任务）", id, filepath.Base(orphan))
 		known[id] = true
-		heap.Push(&s.queue, task)
-		recovered++
-		log.Printf("🩹 scheduler: 盘上任务 %s 不在账上 ⇒ 已收回为 paused（不自动派发 · 请 resume 或 cancel）", id)
 	}
 	return recovered
 }

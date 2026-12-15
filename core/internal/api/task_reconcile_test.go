@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-func TestReconcileRecoveredIsPausedNotQueued(t *testing.T) {
+func TestReconcileOrphanDirArchivedNotTask(t *testing.T) {
 	// taskWorkRoot() 走 os.UserHomeDir()（老口径）⇒ 用 HOME 切到临时目录才隔离
 	t.Setenv("HOME", t.TempDir())
 	s := newTestScheduler(t)
@@ -25,34 +25,30 @@ func TestReconcileRecoveredIsPausedNotQueued(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("建任务目录失败: %v", err)
 	}
-	// 报告首行故意写成「已收口。」——旧实现会把它抄进描述
-	if err := os.WriteFile(filepath.Join(dir, chatTaskReportName),
+	if err := os.WriteFile(filepath.Join(dir, "report.md"),
 		[]byte("已收口。\n\n正文很长……\n"), 0o644); err != nil {
 		t.Fatalf("写报告失败: %v", err)
 	}
 
+	// ★ 2026-12-15 Mr2109 定：不再造「（对账收回）」任务；孤儿目录改名 .orphan 留档。
 	n := s.reconcileTaskDirsLocked()
-	if n != 1 {
-		t.Fatalf("应收回 1 条，实得 %d", n)
+	if n != 0 {
+		t.Fatalf("不应再收回为任务，实得 %d", n)
 	}
-
-	var got *Task
 	for _, tk := range s.queue {
-		if tk.ID == id {
-			got = tk
+		if tk.ID == id || tk.SliceID == "recovered" {
+			t.Fatalf("不许再造对账收回任务：%s / %s", tk.ID, tk.SliceID)
 		}
 	}
-	if got == nil {
-		t.Fatal("收回件必须留在盘上账里（不许静默丢）")
+	if _, err := os.Stat(dir + ".orphan"); err != nil {
+		t.Fatalf("目录应改名 .orphan 留档: %v", err)
 	}
-	if got.Status != StatusPaused {
-		t.Fatalf("收回件应为 paused（不自动派发），实得 %q", got.Status)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("原目录应已改名（不是复制）: %v", err)
 	}
-	if !strings.Contains(got.Description, "对账收回") || !strings.Contains(got.Description, id) {
-		t.Fatalf("描述应点名「对账收回」+ 任务 id，实得 %q", got.Description)
-	}
-	if strings.Contains(got.Description, "已收口。") {
-		t.Fatalf("描述**不许**再抄报告首行（就是这条造出 74 条垃圾），实得 %q", got.Description)
+	// 再扫一遍：.orphan 跳过，幂等
+	if n2 := s.reconcileTaskDirsLocked(); n2 != 0 {
+		t.Fatalf(".orphan 应被跳过，实得 %d", n2)
 	}
 	_ = time.Now
 }
