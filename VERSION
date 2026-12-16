@@ -1,0 +1,3 @@
+# 虫族 Zerg 版本号
+# 重大架构改动升大版本，功能/修复升小版本
+# 本文件已非真源：真源见 core/internal/version/version.go 与 ui/Cargo.toml

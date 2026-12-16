@@ -1,0 +1,380 @@
+{
+ "schema": 1,
+ "note": "跨版本状态文件兼容清单（B7 / G10：源码式升级后，旧版客户端写出的状态文件会被新版读到，反之亦然）。单一真源：Go 侧 core/internal/compat 用 go:embed 读本文件并在进程启动时注册迁移；CI 门禁 scripts/gates/check-compat-manifest.py 读同一份做「清单↔代码」双向一致性检查。约定：migrate_func=N ⇒ Go 侧必须存在 func migrate<N>（见 core/internal/compat/migrations.go）；anchor_file + anchor 是「该文件真有读写实现」的可 grep 证据。",
+ "dirs": {
+  "state": {
+   "resolver": "statepath.Dir",
+   "env": "ZERG_STATE_DIR",
+   "default": "~/.zerg/state"
+  },
+  "receipts": {
+   "resolver": "compat.ReceiptsDir",
+   "env": "ZERG_RECEIPTS_DIR",
+   "default": "~/.zerg/update_receipts"
+  }
+ },
+ "entries": [
+  {
+   "name": "ui_state",
+   "file": "ui/ui_state.json",
+   "dir": "state",
+   "owner": "ui",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "none",
+   "anchor_file": "ui/src/modules/zerg_module.rs",
+   "anchor": "struct NavState",
+   "note": "导航选中（父箱+记忆子箱）。载体系结构体解析（NavState 带 #[serde(default)]，未知键被忽略）⇒ 顶层加 schema 字段对两侧都无害。UI 本批未改写入路径（保持旧形态写出，读侧一律容忍）。"
+  },
+  {
+   "name": "ui_prefs",
+   "file": "ui/prefs.json",
+   "dir": "state",
+   "owner": "ui",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "none",
+   "anchor_file": "ui/src/api.rs",
+   "anchor": "pub fn read_prefs() -> Option<String>",
+   "note": "界面偏好（locale/preview_renderer/ai_model/auth_token…）。读侧按 serde_json::Value 取字段 ⇒ 顶层多一个 schema 键无影响。旧落点 ~/.zerg-ui-prefs.json 的读时回退由 ui/src/api.rs::read_prefs 负责（不属于本清单——它在 state 目录之外）。"
+  },
+  {
+   "name": "ui_layout",
+   "file": "ui/ui_layout.json",
+   "dir": "state",
+   "owner": "ui",
+   "kind": "file",
+   "envelope": "sidecar",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "KeepPayload",
+   "stamps_schema": "sidecar",
+   "anchor_file": "ui/src/app.rs",
+   "anchor": "fn load_layout_ratio(",
+   "note": "分割比例，形状是 HashMap<String,f32> —— 读侧把**每个键都当比例**。信封内塞 schema 会被当成一条比例为 1.0 的条目（并被写回），故版本号走旁路 ui_layout.json.schema.json，载荷逐字节不动。"
+  },
+  {
+   "name": "ui_modules",
+   "file": "ui/modules.json",
+   "dir": "state",
+   "owner": "ui",
+   "kind": "file",
+   "envelope": "sidecar",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "KeepPayload",
+   "stamps_schema": "sidecar",
+   "anchor_file": "ui/src/modules/zerg_module.rs",
+   "anchor": "pub fn load(&mut self)",
+   "note": "哪些箱被卸下，形状是 BTreeMap<String,bool>（只记禁用项）。信封内塞 \"schema\":1 会让 serde 对**整份**解析失败（整数不是 bool）⇒ 用户全部「卸下」选择丢失。这正是「加 schema 字段」这条通用做法会静默吃掉用户状态的例子，故必须走旁路。"
+  },
+  {
+   "name": "ui_external_modules",
+   "file": "ui/external-modules.json",
+   "dir": "state",
+   "owner": "ui",
+   "kind": "file",
+   "envelope": "sidecar",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "KeepPayload",
+   "stamps_schema": "sidecar",
+   "anchor_file": "ui/src/modules/zerg_module.rs",
+   "anchor": "pub fn load_external(&mut self)",
+   "note": "外部生态箱声明（JSON 数组，元素是模块结构体）。顶层不是对象 ⇒ 无法携带 schema 键，版本号走旁路。"
+  },
+  {
+   "name": "tool_uses",
+   "file": "tool_uses.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "sidecar",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "KeepPayload",
+   "stamps_schema": "sidecar",
+   "anchor_file": "core/internal/agent/tool_uses.go",
+   "anchor": "func RecordToolUse(name string)",
+   "note": "工具调用计数，形状是 map<string,int>，且是 flock 读-改-写（持锁 FD 内原地截断重写）。读侧**逐键当工具名**枚举（UI 拉 /api/resources/tools 时会把 schema 显示成一门工具）⇒ 版本号走旁路。"
+  },
+  {
+   "name": "update_check",
+   "file": "update_check.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "none",
+   "anchor_file": "core/internal/selfupdate/check.go",
+   "anchor": "func CachePath(stateDir string) string",
+   "note": "升级检查的 6 小时缓存（ts/version/local_sha/status/behind/ahead）。读侧是结构体解析、字段缺失即零值 ⇒ 两个方向都容忍。本批**不改 core/internal/selfupdate 行为面**（缓存窗口/不确定结论不落盘等语义一字不动），故 stamps_schema=none：迁移只在层里补一次标注，之后 selfupdate 重写会退回无 schema 形态——幂等且无害（读侧容忍缺失）。"
+  },
+  {
+   "name": "compact_cooldown",
+   "file": "compact_cooldown.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "none",
+   "anchor_file": "core/internal/chat/chat_compact_v2.go",
+   "anchor": "func loadCompactCooldownLocked()",
+   "note": "压缩冷却状态，形状 {sessions:{…}}（结构体信封）。读侧结构体解析 ⇒ 顶层 schema 字段无害。衰减极快（分钟级），跨版本风险低但登记在此以免「漏一个」。"
+  },
+  {
+   "name": "prefix_cache",
+   "file": "prefix_cache.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "version",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "native",
+   "anchor_file": "core/internal/gateway/prefix_cache.go",
+   "anchor": "persistedPrefixCacheVersion = 1",
+   "note": "前缀命中率跨重启快照。**原生就带版本字段**（json 键名是 version，不是 schema）——清单的 schema_field 如实写 version；写侧由 gateway 自己盖（stamps_schema=native），读侧不校验版本、字段缺失即零值 ⇒ 双向容忍。"
+  },
+  {
+   "name": "update_receipts",
+   "file": "*.json",
+   "dir": "receipts",
+   "owner": "go",
+   "kind": "glob",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 1,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "native",
+   "anchor_file": "core/internal/selfupdate/receipt.go",
+   "anchor": "func WriteLaunchReceipt(receiptsDir string, r LaunchReceipt) (string, error)",
+   "note": "升级交接/权威回执集合（每笔一份 + latest.json / latest-fleet.json）。zerg-upgrade.sh 内核写权威回执时**已带 schema:1**（B0 起的既有形态），故 min_readable=1：无 schema 的回执不存在，出现即视为旧版遗留并按 0 处理。集合类：迁移逐文件进行（kind=glob）。"
+  },
+  {
+   "name": "tasks_persist",
+   "file": "zerg-tasks.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "none",
+   "anchor_file": "core/internal/api/tasks_persist.go",
+   "anchor": "const tasksStateFileName = \"zerg-tasks.json\"",
+   "note": "任务持久化（主控的任务集合）。**登记在册 · 现状不盖章**（stamps_schema=none：写入路径今天不带 schema 字段）—— 登记的意义是把「它跨版本会被读到」这件事写进清单、拿掉 R4 的盲区；盖章与迁移接线属后续批次（与 stamping 面同批做）。迁移入口 AddSchemaField 已存在（旧版无 schema ⇒ 一次性补字段语义）。路径真源：ZERG_STATE_DIR → ~/.zerg/state/zerg-tasks.json（旧 /tmp 路径只读一次、不写回）。"
+  },
+  {
+   "name": "resource_trust",
+   "file": "zerg-resources.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "none",
+   "anchor_file": "core/internal/api/resource_trust.go",
+   "anchor": "resTrustStateFileName",
+   "note": "资源信任计数（每台机器/模型的采样与信任标记）。**登记在册 · 现状不盖章**（同 tasks_persist 口径：先消盲区、再谈盖章）。路径真源：ZERG_STATE_DIR → ~/.zerg/state/zerg-resources.json；首次迁移兼容读旧 /tmp/zerg-resources.json 一次（不丢计数）。"
+  },
+  {
+   "name": "constraint_registry",
+   "file": "constraint_registry.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 0,
+   "migrate_func": "AddSchemaField",
+   "stamps_schema": "none",
+   "anchor_file": "core/internal/chat/constraints.go",
+   "anchor": "func constraintRegistryFile()",
+   "note": "对话面约束登记表（进程内缓存 + 落盘）。**登记在册 · 现状不盖章**——登记把「它会跨版本被读」写进清单；盖章/迁移接线属后续批次。"
+  },
+  {
+   "name": "egg_residency",
+   "file": "egg-residency.json",
+   "dir": "state",
+   "owner": "go",
+   "kind": "file",
+   "envelope": "inband",
+   "schema_field": "schema",
+   "current_schema": 1,
+   "min_readable": 1,
+   "stamps_schema": "layer",
+   "anchor_file": "agent/internal/backend/residency_ledger.go",
+   "anchor": "func residencyLedgerPath()",
+   "note": "卵驻留账本：每枚真观察到进程在活的卵记一条（egg/model·pid·port·unit·state·loaded_at·last_seen·port_live）；进程没了记 vanished 并追一行事件件。读端只认 schema 主号，别的版本当读不到（不猜）。",
+   "migrate_func": "KeepPayload"
+  }
+ ],
+ "excluded": [
+  {
+   "file": "compact_journal.jsonl",
+   "reason": "append-only JSONL 召回指针日志（每行一条记录）。无对象信封、不该被整体重写（重写会打断追加语义）⇒ 版本化不适用；追加式本身即跨版本：旧行新版照读，新版多写行不影响旧版解析。"
+  },
+  {
+   "file": "tool_events/*.jsonl",
+   "reason": "CA 工具事件流水（append-only，每行一条 JSON）。与 compact_journal.jsonl 同理：只追加、不整体解析，天然跨版本。"
+  },
+  {
+   "file": "llama-local.lock",
+   "reason": "本地模型单槽互斥的文件锁（0 字节）——不是状态，不携带数据。"
+  },
+  {
+   "file": "chat_obs.jsonl",
+   "reason": "对话观测事件流（append-only，每行一条 JSON）。无对象信封、不该被整体重写（重写会打断追加语义）⇒ 版本化不适用；追加式本身即跨版本：旧行新版照读，新版多写行不影响旧版解析（与 compact_journal.jsonl 同一口径）。"
+  },
+  {
+   "file": "slice-mount-events.jsonl",
+   "reason": "切片挂载事件流（append-only）。唯一写入函数 Emit、唯一落点本文件 ⇒ 同 compact_journal.jsonl：只追加、不整体解析，天然跨版本。"
+  },
+  {
+   "file": "loopcore/checkpoints",
+   "reason": "**目录**（不是单个状态对象）：按轮落盘的检查点，按需清理；消费侧逐件读、不整体解析 ⇒ 目录级版本化不适用（单件内部自带格式版本，由 loopcore 自己管）。"
+  },
+  {
+   "file": "loopcore/leases",
+   "reason": "**目录**：租约件带 TTL，过期即失效、不跨版本续用 ⇒ 版本化不适用（跨版本读一份过期租约没有意义）。"
+  },
+  {
+   "file": "zerg-chat-images",
+   "reason": "**目录**：对话图片资产（二进制文件 + 索引），不是状态对象 ⇒ 版本化不适用（资产不做 schema 承诺）。"
+  },
+  {
+   "file": "issues",
+   "reason": "挂单目录（<workDir>/docs/issues）。**主仓已按分家纪律退役该目录**（AGENTS.md:42），本清单不为一个已退役的目录承诺兼容；「跑一次挂单路径会把它造回主仓」这件事属 §二十一 已红第 14 条（承载任务 T-36），不在本清单的口径内。"
+  },
+  {
+   "file": "rollback-keep",
+   "reason": "**目录**（不是单个状态对象）：`--rollback` 路径形退点的**看管复本**（`core/cmd/zerg/family_dev.go:keepRollbackSnapshot` 把前态件逐字节复本落成 `<提案号>-<基名>`，缺口 GAP-20260928-126）。它装的是**件的复本集合**、不是带信封的状态对象 ⇒ 无 schema 可迁、目录级版本化不适用（与 `loopcore/checkpoints` 同口径）；目录里单件是任意格式的整件复本、逐件读不整体解析。它本身正是「跨版本仍要读得到」的持久位（scratch 清理不再冲掉退点依据），故只登记不盖章。"
+  },
+  {
+   "file": "ctx-unload",
+   "reason": "内容寻址的证据卸载目录（<sha16>.txt · 一件一文件，无信封、无索引）。写入只增不改：同内容同文件、不同内容新文件；压缩/摘要只读它取回原文。旧版不认这些文件也不影响任何解析 ⇒ 版本化不适用（与 compact_journal.jsonl 同档）。"
+  },
+  {
+   "file": "rc.jsonl",
+   "reason": "验收面逐段退出码的**追加式日志**（每行一条 {段, rc, 时刻}，O_APPEND 只写不改）。无对象信封、不该被整体重写（重写会打断追加语义）⇒ 版本化不适用；旧行新版照读，新版多写行不影响旧版解析（与 compact_journal.jsonl 同档）。"
+  },
+  {
+   "file": "compress-audit.jsonl",
+   "reason": "压缩审计事件**追加式日志**（每次真卸载一行，O_APPEND 只增不改，字段来自 compress.Event）。无对象信封、整体重写会破坏追加语义 ⇒ 版本化不适用；旧行新版照读。"
+  },
+  {
+   "file": "commit_audit.jsonl",
+   "reason": "提交审计账的**追加式日志**（每笔提交一行：event/mode/gate_rc/gate_stage/gate_stage_note/commit…；O_APPEND 只增不改）。落点 = `<状态目录>/commit_audit.jsonl`（`core/cmd/zerg/family_repo_commit.go` 的 `commitAuditPath`）。无对象信封、整体重写会打断追加语义 ⇒ 版本化不适用；旧行新版照读，新版多写行不影响旧版解析（与 `compress-audit.jsonl` 同档）。"
+  },
+  {
+   "file": "chat-progress.json",
+   "reason": "对话进度注入的**只读**来源（E4 进度注入）——本仓只读不写；由上游进程写入，内容为条目数组，无对象信封 ⇒ 版本化不适用"
+  },
+  {
+   "file": "commit-perf.jsonl",
+   "reason": "提交性能台账的**追加式日志**（每笔提交一行：ts/sha/各段秒数；`core/cmd/zerg/commit_perf.go` 落 `<状态目录>/commit-perf.jsonl`，O_APPEND 只增不改）。无对象信封、整体重写会打断追加语义 ⇒ 版本化不适用；旧行新版照读（与 `commit_audit.jsonl` 同档）。"
+  },
+  {
+   "file": "readonly",
+   "reason": "**目录**：`commit_perf_test.go` 为造「台账写不下去」而建的 0o555 只读夹具目录（测完 cleanup 改回 755）。不是状态对象、不携带数据 ⇒ 版本化不适用。"
+  },
+  {
+   "file": "plan-ledger.jsonl",
+   "reason": "计划账**追加式日志**（O_APPEND 只增不改），无对象信封 ⇒ 版本化不适用（与 commit_audit.jsonl 同档）"
+  },
+  {
+   "file": "edit_audit.jsonl",
+   "reason": "写面审计账（每次 fs write / dev edit 落一行，O_APPEND 只增不改）。P95 会话自动换血只**读**它取「本会话改过哪些件:行」，不写不改 ⇒ 无对象信封、版本化不适用（与 commit_audit.jsonl 同档）。"
+  },
+  {
+   "file": "chat_rotate_audit.jsonl",
+   "reason": "对话会话自动换血的**追加式审计账**（每次换血一行：at/event/from_session_id/to_session_id/result/reason/msgs/bytes/limit_msgs/limit_bytes；O_APPEND 只增不改，`core/internal/chat/chat_rotate.go` 的 openRotateAudit）。无对象信封、整体重写会打断追加语义 ⇒ 版本化不适用；旧行新版照读（与 commit_audit.jsonl / compress-audit.jsonl 同档）。"
+  },
+  {
+   "file": "skills-usage.json",
+   "reason": "技能使用台账（T8/L19：use/view/patch 三计数 + state + pinned）—— **运行态活数据、可重建**：丢了只影响「冷热/老化」判断，不影响任何用户意图或已发布件；读侧以「缺文件 ⇒ 空账、坏 JSON ⇒ 报错不写盘」容忍，`version` 只是格式标记而**不是迁移锚**（旧版直接空账起，没有需要搬的旧形态）⇒ 版本化不适用。落点 statepath.File（ZERG_STATE_DIR 可覆盖），与 tool_uses.json 同取舍。"
+  },
+  {
+   "file": "zerg-cli-gap-candidates.jsonl",
+   "reason": "执行者建议池（候选，非正式账）：append-only JSONL，只追加不整体重写；内容是一条条待议建议（cid/status），没有对象信封与版本升级语义 ⇒ 版本化不适用，旧行新版照读、新版多写行不影响旧版解析。"
+  },
+  {
+   "file": "pending_decisions.jsonl",
+   "reason": "append-only JSONL 待签账台账（每行一条 PendingDecision）。追加式本身即跨版本：旧行新版照读；无对象信封、不该整体重写 ⇒ 版本化不适用。"
+  },
+  {
+   "file": "chat-aliases.json",
+   "reason": "对话别名表（JSON 映射）。2026-11-26 起 chat_checkpoint.go 只借用它的**父目录**作旁路落点（<state>/chat-checkpoints/），不读、不解析、不改它的内容 ⇒ 与它的 schema 无耦合。"
+  },
+  {
+   "file": "egg-mounts.json",
+   "reason": "运行时卵挂载台账（每次 mount 现写、重启即失效，元素为 {pid,mounted_at}）。无对象信封 ⇒ 版本化不适用；不属于跨版本要读的状态。2026-12-08 登记（family_egg_mount.go 改走 statepath.File 后被 R4 扫描到）。"
+  },
+  {
+   "file": "chat_recall_events.jsonl",
+   "reason": "append-only 事件流落件（召回事件逐条追加）。无对象信封、整体重写会打断追加语义 ⇒ 版本化不适用；旧行新版照读。"
+  },
+  {
+   "file": "gap-fp2-shadow.jsonl",
+   "reason": "**影子列**旁路件（IDEA-3b 3a/3b 分治）：只追加写入 `fp2` 供新旧指纹比对，不参与任何判定；无用可直接删，删后按新写入重建 ⇒ 不设 schema。"
+  },
+  {
+   "file": "quota.db",
+   "reason": "配额运行态 SQLite（窗口计数/用量累计）：可由现跑重建，跨版本无迁移语义（读不到就当 0 重算）⇒ 版本化不适用。"
+  },
+  {
+   "file": "quota.yaml",
+   "reason": "配额**配置**件（人写、非程序产出）：schema 由命令面校验（`zerg quota set` 拒非法值），不是状态迁移对象 ⇒ 不登记版本。"
+  },
+  {
+   "file": "token_totals.json",
+   "reason": "网关 token 累计计数件（单调累加）：可重建、读不到按 0 起算，跨版本只增字段不迁移 ⇒ 无 schema 语义。"
+  },
+  {
+   "file": "codeopt",
+   "reason": "codeopt 扫描器的运行态目录（lock.json 短暂持有 / progress.jsonl 追加 / candidates/*.json 候选件），不是配置或协议信封：候选件自带 schema 字段、进度件是 append-only、锁件每轮重写且无需跨版本读取 ⇒ 目录级版本化不适用。引用处 core/cmd/zerg/repo_apply_candidate.go（GAP-20261211-15 落码闭环）。"
+  },
+  {
+   "file": "zerg-cli-gaps.jsonl",
+   "reason": "缺口总账 JSONL（append-only 记录流水）；无对象信封、不整体重写 ⇒ 版本化不适用"
+  },
+  {
+   "file": "ask-receipts.jsonl",
+   "reason": "聊天 ask 回执 JSONL（append-only 流水）；无对象信封、不整体重写 ⇒ 版本化不适用"
+  },
+  {
+   "file": "outbox",
+   "reason": "聊天 ask 发件箱（追加式目录/文件）；内容为消息投递流水，不整体解析 ⇒ 版本化不适用"
+  }
+ ]
+}

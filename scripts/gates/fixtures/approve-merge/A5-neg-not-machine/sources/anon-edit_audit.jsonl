@@ -1,0 +1,1 @@
+{"at": "2026-09-23T03:06:09+08:00", "event": "approve_signed", "tool": "dev_edit", "approver": "Mr2109", "approval_path": "approvals/dev_edit.json", "signed_payload_sha256": "3333333333333333333333333333333333333333333333333333333333333333", "signed_payload_bytes": 214, "signed_not_in_person": false, "strength": "normal", "key_id": "8b69ad95939df5cf"}

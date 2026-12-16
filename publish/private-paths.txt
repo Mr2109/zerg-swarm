@@ -1,0 +1,105 @@
+# 公开树「私有面」黑名单 —— 这些路径**永远不得**出现在公开仓（Mr2109 2026-09-13：
+# 「虫族项目文档，不能进仓库，那是私有的东西」）。
+#
+# 由 scripts/gates/check-public-tree-private.py / scripts/gates/check-history-secrets.py /
+# scripts/gates/check-hardcoded-private-paths.py 读取；publish-public.sh 与
+# publish/mirror-public.sh 都在**推送前**跑它（命中即中止，一个字节都不推）。
+#
+# 2026-09-13（B8）修正：本文件开头原本漏了两个 `#` ⇒ 第 2 行变成**幽灵条目**，
+# 恰好精确命中 scripts/gates/check-history-secrets.py，把旧压平发布器的导出树整批拦下；
+# 第 3 行带后缀文字、永远匹配不到任何路径（所以 check-hardcoded-private-paths.py 实际没被拦）。
+# 现已补齐注释，并把「发布机制自身」写成下面一份**显式**清单（只增不减）。
+#
+# 语法：一行一个仓库根相对路径；目录以 / 结尾表示「该目录及其下全部」；
+#       # 开头为注释；空行忽略；! 开头 = 显式豁免（优先级最高）。
+#
+# ⚠️ 允许出现在公开仓的 docs 内容**不在这里**：它们来自 publish/docs/**（手工维护的对外文档，
+#    经 overlay 落到公开树的 docs/*.md 与 docs/design/*）。也就是说：
+#    「私有树里的 docs」一律不出去；「公开树里的 docs」全部来自 publish/。
+
+# ── 虫族项目文档（私有的东西，Mr2109原话）──
+docs/项目文档/
+# ★ 2026-09-19「项目文档」二次分家：上面这行（`docs/项目文档/`，含 17 套快照）**已整目录分家至
+#   `Zerg-docs/项目文档/`**（同级、工作树之外）⇒ 私有树里今天也已零命中。**本行保留作保险**
+#   （同上一条六项的先例：搬回 / 软包 / 副本 / 从归档解包，仍一律不许导出）。
+# ★ 2026-09-19 开发文档分家：下面这六项（01-设计 / 02-调研 / 03-评审 / issues / thunderbolt / 调研）
+#   **已整目录分家至 `Zerg-docs/`**（工作树之外的同级目录，只本机、不开源）⇒ 今天在私有树里也零命中。
+#   **六行全保留作保险**（照本文件里 `docs/虫族文档/` 那行的先例）：分家只是搬走了人读面，
+#   日后若又冒出来（搬回 / 软包 / 副本 / 从归档解包），仍一律不许导出。
+docs/01-设计/
+docs/02-调研/
+docs/03-评审/
+docs/常青/
+docs/issues/
+docs/thunderbolt/
+docs/index-nav.md
+docs/skills/
+
+# ── 2026-09-19 · 公开面铁律补齐：设计 / 调研 / 帮助开发的一律不入公开树 ──
+# Mr2109 原话：「所有 设计 调研 帮助开发的 都不能开源；开源的文档系统，就是最新版的详细
+# （正式面）」⇒ 公开面**只允许**正式面（docs/zh + docs/en，且只讲最新版）；本块按「类」补齐。
+# ⚠️ 写法约束（本文件的历史事故）：每行**只写路径本身**，说明一律另起一行注释——
+#    带后缀文字的行永远匹配不到任何路径（见本文件开头 B8 修正记录）。
+# docs/调研/ —— 调研与过程档案（含 raw/ 与 multi-agent-源码/），104 篇 7.2M：
+#   此前只在白名单/镜像器侧侥幸挡住，黑名单里是缺口 ⇒ 两器口径一变即直出。
+#   ★ 2026-09-19 开发文档分家：已分家至 `Zerg-docs/调研/`（**行保留作保险**，见上面那一组说明）。
+#   ★ 其中第三方源树 `multi-agent-源码/`（445 件 6.2M）**已于 2026-09-19 删除（不再存在）**：
+#     先 `cp -a` 到 `Zerg-docs/调研/multi-agent-源码/`，同日按用户令从主仓移除 ⇒ 主仓盘上已无此目录。
+#     命中对象虽已不在，**本行仍保留作保险**（照 `docs/虫族文档/` 退役先例）—— 它日后若又冒出来仍不许导出。
+docs/调研/
+# docs/虫族文档/ —— 文档站镜像（1651 篇 20M）：过程档案，非正式面。★ **已于 2026-09-19 退役**（源目录已从 docs/ 移除；备份 = ~/zerg-backup/docs-虫族文档-mirror-20260919.tar.gz + 解包副本 retired-docs-虫族文档-20260919/，逐文件 sha256 与原目录一致）。**本行保留作保险**：它日后若又冒出来（如从备份解包回 docs/），仍不许导出。
+docs/虫族文档/
+# docs/site/ —— 文档站机器件（mkdocs.yml / nav.md / 导出脚本）：服务于私有全量文档站 ⇒ 开发辅助。
+docs/site/
+# docs/README.md —— 私有 docs 主树入口；公开面的根 README.md 由 publish/docs/README.md 映射而来。
+docs/README.md
+# docs/术语表* —— 术语表主表 + 四处导出（owner Mr2109；内容是内部命名基准，含 AGENTS.md /
+#   私有称谓 / 本机名口径）⇒ 属「帮助开发」，正式面不含术语表。
+docs/术语表.tsv
+docs/术语表.md
+docs/术语表-说明.md
+docs/术语表.forbid.txt
+docs/术语表.jieba.txt
+
+# ── 其它明确私有 ──
+AGENTS.md
+.env
+gateway/fleet.yaml
+bin/
+
+# ── 无豁免（Mr2109 2026-09-13 追加：私有树里的 docs 一篇都不出去）──
+
+# ── 发布机制自身（不该出现在公开面：门禁脚本与规则表会暴露私有目录名/替换规则）──
+scripts/build/publish-preflight.sh
+# 2026-10-08 摘除（现读坐实 · ✗ 非缩小检查面）：原 4 行 `scripts/mirror-public.sh` /
+#   `mirror-public-lib.py` / `mirror-acceptance.sh` / `mirror-verify-tree.py` 是脚本分域
+#   （`843adce7` 已 `git mv` 进 `publish/`）后的**空指**（逐条现读：`scripts/mirror-*` 盘上已无件
+#   ⇒ 命中 0）。★ 本批曾把它们**改指**成 `publish/mirror-*` 现读真身，**已撤**：这 4 件排除归属在
+#   镜像器 `publish/mirror-public-lib.py` 的 `DROP_EXACT`（`:129-132`「盘上有件、是真排除」）⇒
+#   真跑链名 = **DROP_EXACT**；再列进本**私有面硬门禁**清单会让命令面
+#   `zerg publish set`（核心件 `family_publish_set.go:411-415`：(甲) 私有面优先判）改口报
+#   「私有面硬门禁」⇒ 门70 `check-publish-layer-names` 的 DROP_EXACT 探针失锚判红。
+#   照 DROP_EXACT 表对同批已移件的先例（空指逐条清掉、✗ 不重指）⇒ 本批同法摘除这 4 条空指。
+# scripts/gates/check-public-marks.py —— 同上（`scripts/公开标记.tsv:72` 自己把它标为 `public=no`：
+#   B 类·门禁·本表自己的判据脚本），2026-09-21 公开线登记。★ 本行**只增不减**（同本块先例）。
+# 2026-10-08 摘除（代拍 C1）：scripts/gates/check-hardcoded-private-paths.py · scripts/gates/check-public-tree-hazards.py · scripts/gates/check-public-marks.py 三件已随退场批（2026-10-08 批2/批3）退役（不在盘 ∧ 已入 core/internal/contract/adopt-retire.json 台账）⇒ 上面各该行随件退场而摘 ·✗ 非缩小检查面。
+scripts/build/publish-public.sh
+publish/private-paths.txt
+publish/whitelist.txt
+publish/replace-rules.tsv
+# publish/README-private.md —— 本黑名单的口径说明（正文点名列了私有目录名）⇒ 与上面三件同规，不入公开面。
+publish/README-private.md
+
+# ── 历史遗留构建产物/垃圾（B1 复核：镜像侧丢弃，公开树门禁同款收口）──
+agent/bin/
+core/zerg-agent
+
+# ── 2026-11-06 · T62 建议闭环（设计稿 §6.2）：建议库 / 设计稿 / 回填报告 ──
+# 现状：三件都在**仓外**（`~/.zerg/state/`）。下面登记「现址」（仓根相对匹配下恒不命中 ⇒
+# 作用是**把归属写进唯一清册**：谁要搬进仓，先看这几行）。
+# ★ 搬回仓内时最可能的落点是 `docs/01-设计/` —— 那一节目录规则已在册，真搬即整批中止、一个字节都不推；
+#   此处**不另单列**同落点的文件行：被上层目录规则整片覆盖的规则零鉴别力，会打穿本门自检的
+#   ③/④ 成对判据（抽掉它仍 rc=1 ⇒ 「有它没它一个样」）。
+# （仓外·仅登记去向，仓相对匹配下恒不命中）~/.zerg/state/zerg-cli-gap-candidates.jsonl
+# （仓外·仅登记去向，仓相对匹配下恒不命中）~/.zerg/state/建议回填报告-20261106.md
+# （仓外·仅登记去向，仓相对匹配下恒不命中）~/.zerg/state/建议闭环-设计-20261106.md

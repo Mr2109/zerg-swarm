@@ -1,0 +1,2 @@
+{"file":"core/internal/api/master_scheduler.go","symbol":"Label","lines":"306-311","finding":"ok","note":"Label() 是 TaskStep 的只读访问器：优先返回 s.Do（去空白后非空时），否则回落 s.Text（兼容老件）。逻辑清晰无副作用，无问题。"}
+

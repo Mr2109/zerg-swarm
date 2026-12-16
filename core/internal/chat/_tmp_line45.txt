@@ -1,0 +1,52 @@
+line	text
+20	// 旧通道不动：`zerg fs write` / `zerg dev edit` / argv 直传全在，本件只加门不拆门。
+21	package chat
+22	
+23	import (
+24	\t"errors"
+25	\t"fmt"
+26	\t"os"
+27	\t"path/filepath"
+28	\t"strconv"
+29	\t"strings"
+30	
+31	\t"github.com/Mr2109/zerg-swarm/core/internal/statepath"
+32	\tzwrite "github.com/Mr2109/zerg-swarm/core/internal/write"
+33	)
+34	
+35	const (
+36	\t// WriteFileToolName —— 整件写（新建或整件替换）。
+37	\tWriteFileToolName = "write_file"
+38	\t// PatchFileToolName —— 改一处（old 须恰命中 1 次；at 定点行）。
+39	\tPatchFileToolName = "patch_file"
+40	\t// FsWriteToolName / FsPatchToolName / FsReadToolName —— T7 要的 fs_* 命名（2026-11-11）。
+41	\t// ★ 只**加别名**、不改旧名：旧名已在工具提示、判据与调用方里用着，改名会牵一片；
+42	\t//   新名落进同一份清单 ⇒ 注册/执行/提示三处自动跟上（ChatFsWriteTool 内部分叉，调用方零改动）。
+43	\tFsWriteToolName = "fs_write"
+44	\tFsPatchToolName = "fs_patch"
+45	\tFsReadToolName  = "fs_read"
+46	)
+47	
+48	// ChatFsWriteToolNames —— 结构化写工具名（注册 / 执行 / 提示 / 测试共用这一处清单）。
+49	var ChatFsWriteToolNames = []string{
+50	\tWriteFileToolName, PatchFileToolName,
+51	\tFsWriteToolName, FsPatchToolName, FsReadToolName,
+52	}
+53	
+54	// ChatFsWriteToolDefs —— 两门的工具定义（ChatFaceToolDefs 从这里取，✗ 别在别处再抄字段）。
+55	//
+56	// 描述写法沿用对话面既有纪律：第一句说「什么时候用」，括号里给**关键判据**，
+57	// 最后点名「下一步错了该走哪门」——小模型先看描述再决策，描述含糊它就去猜参数。
+58	func ChatFsWriteToolDefs() []ChatToolDef {
+59	\treturn []ChatToolDef{
+60	\t\t{
+61	\t\t\tName: WriteFileToolName,
+62	\t\t\tDesc: "写文件（整件）：参数 path + content 原文直传，新件直接建、旧件整件替换。" +
+63	\t\t\t\t"要改一两处**别**用它（用 patch_file，省 token 也不碰别的行）。" +
+64	\t\t\t\t"content 是件里该有的**全部字节**（含缩进/分号/反引号/换行，照常写，✗ 不要再套一层引号或 JSON 字符串）。" +
+65	\t\t\t\t"可选 expect_sha256：写前摘要，与盘上现读不等 ⇒ 一个字节都不写（并发乐观锁）。" +
+66	\t\t\t\t"回执给 字节数 / 写前写后 sha / 审计落点；rc≠0 按判词改参数，别原样重试。",
+67	\t\t\tProps: map[string]any{
+68	\t\t\t\t"path": map[string]any{
+69	\t\t\t\t\t"type":        "string",
+70	\t\t\t\t\t"description": "件路径：仓根相对（如 core/internal/chat/x.go）或允许根内绝对路径；~ 会展开",

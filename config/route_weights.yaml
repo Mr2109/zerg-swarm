@@ -1,0 +1,16 @@
+# 选路权重 —— 改这个文件 + 重启主控即生效，不必改 Go 代码
+# 缺省值与 2026-12-02 的硬编码完全一致 ⇒ 不改任何字段 = 零回归
+weights:
+  resident: 8           # 模型驻留这台（+8）
+  healthy: 1            # 快照健康（+1）
+  idle: 1               # 空闲 ActiveRequests==0（+1）
+  low_load: 1           # 负载 < 0.5（+1）
+  rr_bonus: 2           # 轮询微倾向（打破平局）
+  prefix: 1             # 前缀命中 cache-aware（原样加分，不放大）
+  full_load: -8         # 满负载（>=parallel）
+  single_slot_busy: -5  # 单槽机器忙
+
+ledger:
+  no_fit: -6            # 账本：资源不适配
+  loading: -3           # 账本：正在加载
+  cold: -2              # 账本：冷启

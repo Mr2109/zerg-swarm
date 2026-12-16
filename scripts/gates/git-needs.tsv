@@ -1,0 +1,29 @@
+# git-needs.tsv — 「需 git 的门」名单（自举门 R5 判据的**纯数据件** · `GAP-20260927-105`/`-111`）。
+# 口径：**判定人写、扫描只查「漏登记」**（不判判定对不对 —— 这是「不误报」的钥匙）。
+# 列：件（scripts/gates 下基名）\t判定\t依据\t失败落点
+# 判定闭集：
+#   need-git      —— 绿依赖被判树的 git 状态（无 git ⇒ 必须**拒绝给结论 rc=2**，不是 rc=1）
+#   has-fallback  —— 自带回退，无 git 也能给结论（不是洞）
+#   git-tooling   —— git 只用于读数 / 审计（不当判据）
+# R5b 只扫 `scripts/gates/*.sh`（.py 面 62/113 件待逐条过一遍 ⇒ 首版**挂账**，见回执未达成清单）。
+check-i18n-drift.sh	need-git	绿依赖 commit 级判据（git log/diff/cat-file）；无 git 仓 ⇒ :89-90 已拒绝给结论（rc=2）⇒ 已合规	已合规（fail-closed）
+shard-go-test.sh	need-git	绿依赖仓根（git rev-parse --show-toplevel / 上溯 .git）；取不到 ⇒ :177 拒绝给结论（rc=2）⇒ 已合规	已合规（fail-closed）
+precommit-gates.sh	need-git	按需三组判据读 git diff/ls-files；无 git ⇒ gates_face_changed 判不了 ⇒ 照跑（:859）⇒ 自带回退	自带回退
+real-gates.sh	git-tooling	本件收集面不调 git（各 `.py` 门自判）；git 只出现在名单/注释	不适用
+redaction-probes.sh	git-tooling	:98 仅印 `git -C ROOT rev-parse --short HEAD` 作读数，不当判据	不适用
+check-gate-bootstrap.sh	need-git	R5 读 `git rev-parse --git-dir` 判树形态（无 .git / git 坏 ⇒ 两串不同理由 · 均 rc=2 fail-closed）；本名单自身由它判漏登记 ⇒ 必须登记自己	rc=2（fail-closed）
+judge-targets.sh	need-git	取证靶：取件一律 `git show`（:108/:193）+ `rev-parse --verify`（:124/:242），黄线红线都在 git 读面（设计稿 §8-5 「✗ 不依赖工作树干净态」）	**待补 fail-closed**：无 git 时**不**拒绝给结论（`git_ro` 裸调 :84 · `rev-parse … || printf ''`）⇒ 与同表其余 need-git 件不一致
+# ── 2026-10-04（`.py` 面首发 · 随动批）─────────────────────────────────────────────
+#   R5b 现只扫 `scripts/gates/*.sh`（`.py` 面余量仍挂账 —— 见本件抬头）。下列 3 枚为
+#   2026-10-02 建名单之后**新落 / 新改且真调 git** 的判据件，按同规先行登记。
+check-artifact-source-parity.py	need-git	面A 提交面取本仓 `git rev-parse HEAD`（:193）；HEAD 取不到 / 非 git 仓 ⇒ :195 拒绝给结论（rc=2）⇒ 已合规	fail-closed（rc=2）
+# ── 2026-10-04（门⑦ R5b 补漏 · `all.sh`）────────────────────────────────────────────
+#   R5b 现读点名「`all.sh` 调 git 却未登记」⇒ 按同规登记（它是增量口径的**取数面**，缺 git 时**自带回退全量**）。
+all.sh	has-fallback	增量口径取 `git diff --name-only`（已跟踪改动）/`--cached`/`ls-files --others`（:332-334，输出只用于「哪些判据件变动过」）；缺 git（:327 `command -v git` 失败）或非 git 仓（:329 `rev-parse --git-dir` 失败）⇒ `INCR=0` **回退全量**（:320 注释「over-run 永远安全 · under-run 才漏判」）⇒ 自带回退	自带回退（缺 git ⇒ 回退全量）
+# ── 2026-10-04（门⑦ R5b 补漏 · probe-build-all-wall-wiring.sh）────────────────────────
+#   R5b 现读点名该件「调 git 却未登记」。现读全件仅一处 git token（:126 `-not -path '*/.git/*'`，
+#   残留件后缀普查里的路径排除）⇒ 不读 git 状态、不当判据，按同规以 `git-tooling` 登记。
+probe-build-all-wall-wiring.sh	git-tooling	:126 只在 `find … -not -path '*/.git/*'` 排掉 .git 目录（残留件后缀普查 · 只报不判）· 其余无 git 调用	不适用
+check-build-cocoon-optin.sh	need-git	:41 用 git rev-parse 定仓根；取不到 ROOT 为空 ⇒ 后续判据落空（须按 need-git 口径 fail-closed）	需补 rc=2 拒绝给结论
+refresh-docs.sh	need-git	:51 git status --porcelain 判脏；:109-113 git add/commit 落稿 ⇒ 无 git 仓跑不动	需补 rc=2 拒绝给结论
+check-agent-unit.sh	no-need-git	运行时**不调** git（唯一出现是 :6 注释里的 `git status --porcelain` 说明）；R5b 按词扫描误报 ⇒ 登记为「不需要」	不适用（无需 git，无回退面）

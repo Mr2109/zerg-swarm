@@ -1,0 +1,22 @@
+{
+ "_口径": "零步脚本件的**正门登记**：这里登记的件由 `--emit` 自动补一条 steps:[] 的合法条目（zero_step=true + why）。★ 只许写“为什么它不该挂门”的一句话理由；空理由 ⇒ 仍算未声明（✗ 用它把真该上门的脚本抹掉）。见 GAP-20261126-03。",
+ "scripts": {
+  "scripts/build/start-zerg-core.sh": "本机运维：手工起主控（一次性），无门步会调用它",
+  "scripts/build/test-publish-parity.sh": "发布面人工核验脚本，手工跑",
+  "scripts/calib/calib-local-model.sh": "标定：本机模型档位人工标定，不进门禁",
+  "scripts/calib/calib-task-budget.py": "标定：任务预算人工标定，不进门禁",
+  "scripts/calib/calib-x3-model.sh": "标定：x3 机型人工标定，不进门禁",
+  "scripts/evals/v24_full_test.py": "评测：v2.4 全量评测脚本，人工按需跑",
+  "scripts/gates/accept-no-probe-selftest.sh": "门件自测：人工触发的一次性自证脚本",
+  "scripts/gates/probe-build-all-wall-wiring.sh": "门件探测：人工排查接线用，非门步",
+  "scripts/gates/refresh-docs-selftest.sh": "门件自测：文档刷新脚本的自证，人工跑",
+  "scripts/gates/refresh-docs.sh": "文档刷新：人工在收口时跑（pre-commit 走 Go 侧实现）",
+  "scripts/sandbox/test-fleet-sandbox.sh": "沙箱验证：人工在沙箱机上跑",
+  "scripts/sandbox/test-setup-sandbox.sh": "沙箱验证：人工在沙箱机上跑",
+  "scripts/sandbox/test-update-sandbox.sh": "沙箱验证：人工在沙箱机上跑",
+  "scripts/svc/zerg-core-daemon.sh": "服务运维：手工起停主控守护，无门步",
+  "scripts/wall/two-states-wall-evidence.py": "墙证据：人工取证脚本（两态对照）",
+  "scripts/wall/wall-macos-evidence.py": "墙证据：人工取证脚本（macOS）",
+  "scripts/wall/wall-macos-mutate.py": "墙证据：人工反例探针（macOS）"
+ }
+}

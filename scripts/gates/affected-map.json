@@ -1,0 +1,5193 @@
+{
+ "schema": "affects/2",
+ "_口径": "声明表（件→步/面 映射真源）· 由 `zerg gate check check-affected-map --emit` **现读生成**（A 步表 ＋ B gate-coverage.config.json ＋ C newcmd-paths-baseline.json ＋ D 步命令里的 gate id → gate_inproc_table.go → 实现件〔closure:1〕＋ E 步命令**可执行位**执行脚本 → 该脚本**可执行位**一跳引用〔closure_exec:1〕＋ F 步命令原文现抽 outputs/runtime/env ＋ 每步 key〔GAP-20261101-10〕）· ✗ 手敲。未声明件按已拍「默认每轮都跑」处置（本表 files 未覆盖者即未声明）。",
+ "source_head": "90fee3346438da5f",
+ "input_fingerprint": "4c9ebf39535bb0903f9a56b55002427fbb329fdd35e851a4b23109d36ccb2b71",
+ "_fingerprint_note": "入键 = 步表文本 ＋ 每个按名点到脚本件的 sha256 ＋ gate-coverage.config.json ＋ newcmd-paths-baseline.json ＋ go.mod `replace` 反向边表（被替换目录 ⇐ 消费者目录 · 只取语义不取原文 · C-1：边直接决定面型条目的步集，边变了指纹必须跟着变）＋ closure:1 推导边集（步 ⇐ gate id → 入口 ⇒ 实现件 · 只取语义不取原文 · inproc 表改指 / 函数改名 ⇒ 边变 ⇒ 指纹必变）＋ closure_exec:1 推导边集（步 ⇐ 脚本 A ⇒ A 可执行位执行的件 B · 只取语义不取原文 · 含被否账）＋ env 面（步命令里的 `$VAR`/`${VAR}` 引用与 `FOO=bar` 前缀 · 仓根白名单与位置参数/自引用除外 · 其余一律入键）（内容相对 · ✗ 不含 git HEAD ⇒ 无冻结点自指 · 只有被管辖输入变才过期）。取不到 ⇒ 下游 affected-steps 报「不给结论」rc=2。",
+ "faces": {
+  "agent": [
+   "agent: go test -race ./... -count=1",
+   "agent: go test ./... -count=1",
+   "agent: linux  build ./...",
+   "gofmt -l agent"
+  ],
+  "core": [
+   "core: TMPDIR=/tmp go test internal/{statepath,subtask,api,agent} -count=1（Linux 临时根档）",
+   "core: go test -race ./... -count=1",
+   "core: go test ./... -count=1",
+   "core: linux  build ./...",
+   "core: 客户端工具名漏名即红机检（清单 ⟷ rules.yaml 双向 · 阻断）",
+   "gofmt -l core"
+  ],
+  "repo": [
+   "agent: backend 单包判据（check-agent-unit.sh · 真跑 go test）",
+   "check-shell-unicode-vars.py --check",
+   "core: 受影响包 go test（本批改到的包 · 零改动空转）",
+   "devdocs: freshness D1 --scope devdocs（引用存在性 · 阻断）",
+   "devdocs: glossary --scope devdocs（术语 · 只报告）",
+   "devdocs: meta --scope devdocs（文件头 · 阻断）",
+   "devdocs: name --scope devdocs（命名 · 只报告）",
+   "docs: freshness D1 引用路径存在",
+   "docs: freshness D2 引用 文件:行 有效（只报告）",
+   "docs: freshness D3 断链断锚",
+   "docs: glossary 术语表 zh+en（只报告）",
+   "docs: i18n-drift 双语漂移（阻断）",
+   "docs: meta --scope formal --missing=fail",
+   "docs: name --scope repo",
+   "docs: 孤儿 / 本地断链 两格（只报告）",
+   "docs: 帮助成文快照 ↔ 运行期逐行对拍（只报告）",
+   "docs: 悬空引用 docs/… 指向不存在（只报告）",
+   "docs: 未代入占位符 = 0（产物句面 · 两值 · 阻断）",
+   "docs: 本地断链（lychee --offline 壳 · 对拍自写件）（只报告）",
+   "docs: 生成区一致（gen-cli-reference.py --check · 阻断）",
+   "edit-assert --self-test（16 条成对负控）",
+   "go: 四模块 build（darwin×2 + 本机×2 · 合并步）",
+   "go: 四模块 go vet（合并步）",
+   "isolate-ro.sh --self-test（17 条成对负控）",
+   "mcp/gateway/publish/tools + 顶层入口 脚本语法（ast.parse / bash -n）",
+   "mutate-scan --self-test（26 条成对负控）",
+   "public: 公开树自洽检查（③+⑦ 合并 · 只报告）",
+   "public: 公开面标记表 + public=yes 私有面扫描（阻断）",
+   "public: 真实出树面 ⨯ 私有面模式表（白名单∘excludes∘映射丢弃 · 只报告）",
+   "release: B1 工作树无并行半成品（core/agent/ui/wall）（只报告）",
+   "release: B10 公开面全历史敏感审计（只报告）",
+   "release: B11 占位符截断残留 = 0（只报告）",
+   "release: B12 产物树私有面 = 0（只报告）",
+   "release: B13 私有源树写死私有绝对路径 = 0（阻断）",
+   "release: B13b 建议池私有面（池号/池私有路径）= 0（阻断）",
+   "release: B14 发布前总闸（八闸成编 · 缺件也拦）（只报告）",
+   "release: B16 产出树 ⨯ 标记表（只报告）",
+   "release: B17 公开快照自测（照 publish/ci 的 run: 步骤原样跑）（只报告）",
+   "release: B4 标签名与版本真源匹配（阻断）",
+   "release: B5 制品打包形状（pack-release --verify）（只报告）",
+   "release: B6 逐件 sha256 与清单相符（只报告）",
+   "release: B7a arm64 四件逐件验签（P4 即刻拦）（阻断）",
+   "release: B7b 跨架构三件签名（P4 先报告）（只报告）",
+   "release: B8 子端机群版本一致（名册混版即红）（只报告）",
+   "release: B9 发布面同步（两器排除口径一致）（阻断）",
+   "release: D4 生成式参考 drift（只报告）",
+   "release: R9 脱敏探针集读数（只报告 · 跳 fuzz）（只报告）",
+   "scripts/*.py + scripts/*/*.py 语法（ast.parse）",
+   "scripts/*.sh + scripts/*/*.sh 语法（bash -n）",
+   "scripts/*（无后缀 + 首行 #!）按 shebang 语法",
+   "slice: 切片合同探针集 + 混淆矩阵门槛（只报告）",
+   "tools: 工具版本三处一致（台账/文档抬头/履历）",
+   "仓 diffstat 三格：原始 diff / 增 / 减（只报告）",
+   "仓外死指针只读检查（只报告）",
+   "体检·repro（check-inspection-run-match · 只报告）",
+   "体检·卡闸（check-inspection-card · 只报告）",
+   "体检·覆盖账（check-inspection-coverage · 只报告）",
+   "双构建工程门禁（tag/构建/vet/导出面/GOFLAGS）",
+   "审计面①：盘上现读 ⟷ 审计末行 after 逐件对拍（只报告 · 基线 29 只许下调）",
+   "审计面②：审计只追加自证（行数单调 + 前缀链 · 只报告）",
+   "挂点输出表：逐挂点(挂点×档位×输出面)成表（只报告）",
+   "接线 A 子判据：门脚本有没有被闸调用（只读快档 · 零引用普查跳过 · 只报告）",
+   "本机单元名：agent 单元名缺省须从机名推导（阻断）",
+   "本机步取源：升级器本机步必须显式注入 REMOTE/REF（阻断）",
+   "茧可选档：仓外虫茧默认关（缺仓出声 · 显式档 fail-closed · 自举档可同步记录 · 阻断）",
+   "门100 写面声明↔实现两面判：旗标必须声明＋无闸显式白名单（只报告）",
+   "门101 缺口「仍缺⟷落点件在盘」漂移（只报告）",
+   "门102 写点授权元门：裸写点须有交代（只报告）",
+   "门103 同件双条件执行位静态门（只报告）",
+   "门104 仓内符号链接农场：家目录浅层指向本仓的链接（只报告）",
+   "门105 重编脚本自净化：三旋钮 unset + 仓外 TMPDIR + 次序 + fail-closed（只报告）",
+   "门106 登记键唯一性：登记件同列同键只许一次（只报告）",
+   "门107 主仓 .md 件级门：根面 ∪ docs 面逐件登记（只报告）",
+   "门108 宽松出口档统一登记面：default=warn/report 与 --strict-* 逐条登记（只报告）",
+   "门109 环境旋钮登记面：门禁/递交流程 ZERG_* 消费面逐条登记（只报告）",
+   "门110 名册 size_bytes 锚 ⟷ 盘上现读（只报告）",
+   "门111 机群可加载判据：必备字段齐/引用在册/引擎一致（只报告）",
+   "门112 冻结面 stale 报告：冻结值 ⟷ 现读 ＋ 刷新正门（只报告）",
+   "门113 py⟷Go 双实现两态对拍（只报告）",
+   "门114 语言冻结门：新代码只用 Go（棘轮 · 只拦新增 py/sh · 只报告）",
+   "门115 退件↔登记/排除面一致性：九面覆盖机检＋已退在盘逐件点名（只报告 · 现跑 rc=1：在盘 2 件点名）",
+   "门116 术语表导出物一致：gen-glossary-exports --check（只报告 · 现跑 rc=0）",
+   "门117 生成/导出器 旗标面：默认动作写盘／认旗标仍写盘／未知旗标 rc=0 且写盘（只报告 · 现跑 rc=0）",
+   "门118 提交闸索引面/面自陈：两出口物化索引 + 禁 git archive（只报告 · 现跑 rc=0）",
+   "门119 定格读数：四消费判据版本目录现读（zerg_overview / help export / doc meta fill / doc_search · 只报告 · 现跑 rc=1）",
+   "门120 危险档↔执行门对账：danger 非空且未开放者 run 必须走 cmdGuarded（只报告 · 现跑 rc=0）",
+   "门122 CLI 归属门：存量闭集 py/sh 是否接 inproc 标准路由（只报告 · 现跑 rc=1）",
+   "门123 shell 执行位扫描：真执行位/字面量/外部可控 三分类计数（只报告 · 现跑 rc=0）",
+   "门124 换件纪律句：正向句在 ∧ 反转句不在（只报告 · 现跑 rc=0）",
+   "门125 开发文档根单一真源：判据件默认根版号 ⟷ 版号真源（只报告）",
+   "门126 件行引用语义普查：锚点符号 ⟷ 被引行（只报告）",
+   "门127 手搓形态↔正门替身：三形态同一套危险规则喂料对照（只报告）",
+   "门128 结构化计数判据点：四属性逐处点名 ＋ 权威读数（只报告）",
+   "门129 能力闸快照来源面：路由表 id → 快照 id 必经桥映射（阻断）",
+   "门130 两侧同名模型 mem_gb 对拍：主控 fleet.yaml ⟷ 本机子端注册表（只报告 · 现跑 rc=0）",
+   "门131 写盘点：声明面↔实践面（263 探针 · 阻断）",
+   "门132 虫族对话 P0 静态契约（11 条 · 不起模型 · 内嵌元测试）",
+   "门133 缺口账桶内未闭归零：销版清单逐桶 0 未闭（点名到 id · 白名单带理由+到期日 · 阻断）",
+   "门134 文档数字：文档自报的计数 ⟷ 现跑读数 对拍（只报告 · 缺取数命令串 ⇒ 不给结论）",
+   "门135 脚本登记正门：scripts/ 每件须在 公开标记.tsv 有行（未登记即拦 · 阻断）",
+   "门136 压缩尺子硬闸：AllSamples 50 条 MRR_win/MRR_rec = 1.0000 且锚点零丢（阻断）",
+   "门137 死码巡检：atlas dead 分级 · 基线棘轮（只报告 · 缺中间件即 BLOCKED）",
+   "门139 Go 日志审计：按文件/行数统计（只报告）",
+   "门140 evals 稳定性统计自证：合成夹具（只报告）",
+   "门141 大件入库：已跟踪件超阈值即红（阻断）",
+   "门51 公开面成对：改动件必须成对同批（阻断）",
+   "门52 令牌 argv：命令面不许出现令牌实参/展开（阻断）",
+   "门53 口令 argv：明文/环境变量入口与档权限处置（阻断）",
+   "门54 隔离形态：禁符号链接回真仓农场（阻断）",
+   "门55 引用读面：who-references 可用性冒烟（阻断）",
+   "门56 门禁编排读面：gate-report 自检三档可用（阻断）",
+   "门57 标记表域⟷覆盖面域：逐域对齐 + 两器排除预警（阻断）",
+   "门58 字段面对拍：逐名相等（现读 ≥ 棘轮 29）+ 可打靶 ≥ 92（阻断）",
+   "门59 文档章节编号：给件现判（阻断）",
+   "门60 人签合并面：字段/序对拍（只报告 · 验签待拍）",
+   "门61 契约版本差：报告档读数（只报告）",
+   "门62 curl 超时口径：真调用必须带 -m（只报告）",
+   "门63 结转账视图：三方对拍 + 体积纪律（只报告）",
+   "门64 结转账生成件一致：gen-gap-ledger --check（阻断）",
+   "门66 变异烟测：声明袋变异 ⇒ 目标测试必红（只报告）",
+   "门67 件行引用行号上限（只报告）",
+   "门68 件名统一出口：调用点判据（阻断）",
+   "门69 help 面形状：族级段闭集 + 条数/行数常量 + 末行重建 + 闸A 逐字覆盖/闸B 无重复 + 字节降观察值（阻断）",
+   "门70 publish 层名对拍：CLI 层名闭集 ⟷ 真源层名口径（阻断）",
+   "门71 写者守卫旁路：整件覆盖写仓内件是否绕开换件正门/写者锁（阻断）",
+   "门72 变异残态：突变点表逐点判原形/畸形（残态即红 · 阻断）",
+   "门73 旗标两处登记面：用法串 ⟷ valueFlagName 名字表 双向对拍（阻断）",
+   "门74 制品↔源码两代分离：制品自报代码/建构时刻 ⟷ 现读源码（分离即红 · 阻断）",
+   "门75 缺口账两轴对账：件面/模块面 桶和 == 账内 仍缺 总数（不等即红 · 阻断）",
+   "门76 新件登记完整性（只报告）",
+   "门77 墙钟棘轮：日常档只许下降（基线件 ⟷ append-only 台账对账 · 阻断）",
+   "门79 判据注册表：注册表 ⇄ 盘上件 双向差集（缺一即红 · 阻断）",
+   "门80 判据转发壳体检：平台底线两档 + 库类不特殊化（阻断）",
+   "门81 棘轮四条件：现值⟷台账事后对账（阻断）",
+   "门82 hooksPath 挂载链：配置→解析路径→件→执行位（毫秒件 · 阻断）",
+   "门83 记录面不得充作证据：R1/R2/R3 三闭环（只报告 · 元门起步）",
+   "门84 受影响面声明表（件面＋步面）：双向差集机检（阻断）",
+   "门85 判据运行台账：读侧对拍（阻断）",
+   "门86 受影响面反证体检：成对扰动式自检（阻断）",
+   "门87 步名↔档位↔严格旗标：表级一致性静态判据（阻断）",
+   "门88 缺口态↔证物：四态只读门（R1 新增判红 / R3 矛盾 / R5 新增违例 · 只报告 · 存量先报）",
+   "门89 绕闸形态登记册：面内每处绕闸须对上五件套（只报告 · 存量 0 处未登记 · 已一次性入册 · 只许减）",
+   "门90 空集守卫元门：扫面型件须带域计数下限断言（只报告 · 缺 14 ≤基线 14）",
+   "门91 同件自算数字自证：selfcount 标注 ⟷ 现算（只报告 · 现跑 BLOCKED 待治）",
+   "门92 委派自述对账：改动面 ↦ 自述面（成对自检 · 阻断）",
+   "门93 dev-targets 静态断言：ids ⟷ families 展平 集合与序（阻断）",
+   "门94 公开标记表时点对拍：理由列「未跟踪」↔ git ls-files 现读（只报告 · 存量 15 行未收敛）",
+   "门95 MkdirTemp 回收：同件内 RemoveAll 三档（只报告 · T3 4 处未收敛）",
+   "门96 步数常量扫描：FAST_STEPS 数组 ⟷ 规范计数（只报告 · 规范计数 0 处待补）",
+   "门97 部分趟总验收门：A/B/C/D 13 条成对正负控自检（只报告 · M0 起步）",
+   "门98 干跑同给覆盖反查：应产者 ∖ 真产者 对账（只报告 · 存量未收敛）",
+   "门99 关自检旋钮元门：提交链上未登记的关自检型旋钮（只报告）",
+   "门·契约描述↔真源对拍：truth_shape 点名键集 ⊇ 真源键集（漏列即红 · 8=读不到 · 只报告）",
+   "门① 覆盖：构建清单目录 + 脚本接线（阻断）",
+   "门② 版本源：四处同版（阻断）",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+   "门④ 名册真源：三处旧来源与 ~/.zerg/contexts/ 逐项核对（阻断）",
+   "门⑤ 命令面 error.kind 闭集 + 命名纪律（阻断）",
+   "门⑥ 茧壁：层级闭集 + space 空集 + argv 零命令面（阻断）",
+   "门⑦ 门禁自举：最小入口 + hook 零命令面 + 两遍一致 + -h 按标记切（阻断）",
+   "门⑧ 服务声明树：现值（ps/launchctl）vs 声明差集（阻断）",
+   "门⑨ 退码表：一张表 + 主表内数字唯一 + 回滚成功一个说法（阻断）",
+   "门⑩ 干跑：dry-run 一套语义（站点逐件登记 + 零副作用判据）（阻断）",
+   "门⑪ 命令面契约：must-fail 矩阵 + 退码表唯一 + 包封形状（阻断）",
+   "门⑫ 文档-命令一致性：docs 阻断 + devdocs 棘轮（M12·D3）",
+   "门⑬ AI 直改纪律：回执五格 + 命令面留痕（H1）",
+   "门⑭ 人签档位面：六列/八行/九键 + 词汇面 + M-20（阻断）",
+   "门⑮ 人签三面冻结：帮助导出面/九键/矩阵 must-fail + 台账回指（阻断）",
+   "门⑯ 人签时刻面：件/审计/提交三处序（同机判红 · 跨机不判）（阻断）",
+   "门⑰ 人签补签面：件八格不动 + 明标落审计侧 + 抹掉即判红（阻断）",
+   "门⑱ 信任根对拍：运行真源↔审计副本逐字一致 + L-7 仍成立（阻断）",
+   "门⑲ CI 永不人签：无 TTY 两条 rc=2/0 字节 + 无器件不挂死 + 口径在位（阻断）",
+   "门⑳ 档位闭集：registry 四格对拍 + sig_alg 保持 0 + 旗标名未占（阻断）",
+   "门㉑ 仓外仓只读汇总：两仓 HEAD+脏件数 + 写旗标一律拒（阻断）",
+   "门㉒ 幽灵/声明差：两侧逐条 + 与 zerg doctor 同源同值（阻断）",
+   "门㉓ 零副作用证明：只读/已封件带基准 + 可变件不假装（8⇒不给结论）（阻断）",
+   "门㉔ 清单新鲜度分档：开发机只告警（公开制品档由门㉗ 判）（阻断）",
+   "门㉕ 清单新鲜度两判据：source_sha 与 commit 分列不合并（阻断）",
+   "门㉖ 输出契约：TTY/非 TTY 两态 --json 逐字相同（阻断）",
+   "门㉗ 公开 CI 归绿：分档两态 + 三条缺项照原样登记（阻断）",
+   "门㉘ 案卷 keep 列：只增不减 + 锚唯一 + 理由必填（只报告 · 不接闸）",
+   "门㉙ 替换规则级机检：命中会进公开面的 *_test.go（只报告 · 存量未收敛）",
+   "门㉚ CI 逐包点名一致性：名单件 ↔ ci.yml 两向差集皆空（阻断）",
+   "门㉛ 归档挂载档：未挂必须明确失败（不许静默返回空）+ 挂了读到空/错件可分辨（阻断）",
+   "门㉜ 删前波纹门（`R28` 分档版）：改=只记 / 符号级删=必拦 / 整件搬出=只报 + 保险三条升必拦（阻断）",
+   "门㉝ 公开面写作红线自检：甲档逐词 0 + 乙/丙档白名单式豁免逐条打印理由（阻断）",
+   "门㉞ 契约登记表：表 ↔ 件一致（八字段/号唯一/truth 在盘/gate 面可判/自称的门就是本件）（阻断）",
+   "门㉟ 两套账面闭集：表头逐字句 + 状态值域（值域外逐条点名）（阻断）",
+   "门㊱ 内容锚唯一性：每条锚 grep -F 恰好 1 处（0 命中 / 多命中必报）（阻断）",
+   "门㊲ 作业单「待拍 / 已拍」闭集值域 + 条数（值域外 / 条不对拍逐条点名）（阻断）",
+   "门㊳ 「算不算过」落点 + 稳定指纹（判据件结论不许散在 /tmp · 指纹由内容算出）（阻断）",
+   "门㊴ 号段映射一格：记号同线唯一 + 跨线重名必登记（同号两义 ⇒ 红）（阻断）",
+   "门㊵ 同一判据跑两遍 · 逐字对拍（可变件只报「无可比基准」+ rc=8）（阻断）",
+   "门㊶ 抓取/解析纪律：`grep` 破折号模式必须 `-e`/`--` + 禁贪婪剥标签（阻断）",
+   "门㊷ 过滤/脱敏面形态枚举：`~`/`$HOME`/绝对 全枚举 + 出处可核（阻断）",
+   "门㊸ 签名档三格：`Identifier` ≠ `a.out` · `flags` 不含 `adhoc`（阻断）",
+   "门㊺ 兼容清单：清单 ↔ 代码双向一致（阻断）",
+   "门㊻ 登记表 ↔ 盘上真物：空指/悬空/文案不符（只报告 · 存量 5 处未收敛）",
+   "门㊼ git 调用清环境：hook/门禁脚本清面 ⊇ 全量（只报告 · 存量 8 站点未收敛）",
+   "门㊽ Go 工具链 pin 单一真源：core/agent 一致（阻断）",
+   "门㊾ 文档双语对：配对/标题/链接/源声明（阻断）",
+   "门㊿ 公开面漂移锚：锚未变而正文变 = 红（只报告 · 依赖发布面 diff 面）",
+   "门件登记面：scripts/gates 门件 ⟷ 公开标记.tsv 对拍（只报告）"
+  ],
+  "scripts/exportnames": [
+   "gofmt -l scripts/exportnames"
+  ],
+  "shared": [
+   "gofmt -l shared",
+   "shared: go test ./... -count=1"
+  ],
+  "ui": [
+   "ui: cargo clippy -- -D warnings",
+   "ui: cargo fmt --check",
+   "ui: cargo test"
+  ],
+  "wall": [
+   "cargo clippy -- -D warnings",
+   "cargo fmt --check",
+   "cargo test"
+  ]
+ },
+ "files": [
+  {
+   "pattern": "agent/**",
+   "kind": "prefix",
+   "face": "agent",
+   "steps": [
+    {
+     "key": "5197c325c06ef4b5",
+     "step": "agent: go test -race ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-agent-race"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "d76b80e1cf66854a",
+     "step": "agent: go test ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-agent"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "9443d54828313842",
+     "step": "agent: linux  build ./...",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go build"
+     ],
+     "env": [
+      "GOARCH=amd64",
+      "GOOS=linux"
+     ]
+    },
+    {
+     "key": "d92f6f774ec87a62",
+     "step": "gofmt -l agent",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "gofmt"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步表工作目录 = ${REPO_ROOT}/agent（4 步）"
+  },
+  {
+   "pattern": "core/**",
+   "kind": "prefix",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a90ae9ce54458b74",
+     "step": "core: TMPDIR=/tmp go test internal/{statepath,subtask,api,agent} -count=1（Linux 临时根档）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go test"
+     ],
+     "env": [
+      "TMPDIR=/tmp"
+     ]
+    },
+    {
+     "key": "dc3e8aa0209a11e1",
+     "step": "core: go test -race ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-core-race"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "76ef3fddb5a7c03a",
+     "step": "core: go test ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-core"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "02df1437be456d1c",
+     "step": "core: linux  build ./...",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go build"
+     ],
+     "env": [
+      "GOARCH=amd64",
+      "GOOS=linux"
+     ]
+    },
+    {
+     "key": "42fe2a14fb2c733f",
+     "step": "core: 客户端工具名漏名即红机检（清单 ⟷ rules.yaml 双向 · 阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go test"
+     ],
+     "env": []
+    },
+    {
+     "key": "9f4ea2c39a91bc1e",
+     "step": "gofmt -l core",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "gofmt"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步表工作目录 = ${REPO_ROOT}/core（6 步）"
+  },
+  {
+   "pattern": "core/cmd/zerg/**",
+   "kind": "prefix",
+   "face": "core/cmd/zerg",
+   "steps": [
+    {
+     "key": "c99fe044f88ad492",
+     "step": "门69 help 面形状：族级段闭集 + 条数/行数常量 + 末行重建 + 闸A 逐字覆盖/闸B 无重复 + 字节降观察值（阻断）",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-help-artifacts/help-all.txt",
+      "/tmp/zerg-help-artifacts/help-config.txt",
+      "/tmp/zerg-help-artifacts/help-dangerous.txt",
+      "/tmp/zerg-help-artifacts/help.txt"
+     ],
+     "runtime": [
+      "zerg gate check",
+      "zerg help",
+      "zerg help config",
+      "zerg help dangerous"
+     ],
+     "env": []
+    },
+    {
+     "key": "0bae6fe1333f6d1e",
+     "step": "门⑤ 命令面 error.kind 闭集 + 命名纪律（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "d9e66343477b109e",
+     "step": "门⑥ 茧壁：层级闭集 + space 空集 + argv 零命令面（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "d08bf442f9bf4037",
+     "step": "门⑨ 退码表：一张表 + 主表内数字唯一 + 回滚成功一个说法（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "ce8b31513a35e397",
+     "step": "门⑩ 干跑：dry-run 一套语义（站点逐件登记 + 零副作用判据）（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "affected-faces.json 声明 = ${REPO_ROOT}/core/cmd/zerg/（5 步）"
+  },
+  {
+   "pattern": "core/cmd/zerg/atlas_dead.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "40ed5d03fe0dfcc5",
+     "step": "门137 死码巡检：atlas dead 分级 · 基线棘轮（只报告 · 缺中间件即 BLOCKED）",
+     "via": "closure_cli:1",
+     "via_rule": "closure_cli:1 · 步命令执行位 `zerg atlas dead` ⇒ `core/cmd/zerg/cmdtable_atlas.go` 的 `run: cmdAtlasDead` ⇒ `core/cmd/zerg/atlas_dead.go` 里 `func cmdAtlasDead(` 唯一命中（唯一件才收 · 抽不到即 rc=2，✗ 猜一个顶账）",
+     "outputs": [],
+     "runtime": [
+      "zerg atlas dead"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_cli:1 机械推导（1 步 · 步命令执行位 `zerg <子命令> <动作>` → cmdtable_*.go 的 path→run → 本件 `func <run>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/audit_go_logs.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "8086340994224758",
+     "step": "门139 Go 日志审计：按文件/行数统计（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check audit_go_logs` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `audit_go_logs` → 入口 auditGoLogsGateMain ⇒ 本件 `func auditGoLogsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/baseline_ratchet.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "dcac1fc6e953814d",
+     "step": "门81 棘轮四条件：现值⟷台账事后对账（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check baseline-ratchet` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `baseline-ratchet` → 入口 baselineRatchetGateMain ⇒ 本件 `func baselineRatchetGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_affected_map.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a2f3fbc454a900cf",
+     "step": "门84 受影响面声明表（件面＋步面）：双向差集机检（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-affected-map` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-affected-map` → 入口 checkAffectedMapGateMain ⇒ 本件 `func checkAffectedMapGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_affected_reprove.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "6e71fcd81fae8ba1",
+     "step": "门86 受影响面反证体检：成对扰动式自检（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-affected-reprove` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-affected-reprove` → 入口 checkAffectedReproveGateMain ⇒ 本件 `func checkAffectedReproveGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_agentd_unit_default.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "e9b1cf6fdcd17202",
+     "step": "本机单元名：agent 单元名缺省须从机名推导（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-agentd-unit-default` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-agentd-unit-default` → 入口 checkAgentdUnitDefaultGateMain ⇒ 本件 `func checkAgentdUnitDefaultGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_ai_direct_edits.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d20eca3f30c2b55e",
+     "step": "门⑬ AI 直改纪律：回执五格 + 命令面留痕（H1）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-ai-direct-edits` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-ai-direct-edits` → 入口 aidirecteditsGateMain ⇒ 本件 `func aidirecteditsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_anchor_uniqueness.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "aae4942347d11f4f",
+     "step": "门㊱ 内容锚唯一性：每条锚 grep -F 恰好 1 处（0 命中 / 多命中必报）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-anchor-uniqueness` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-anchor-uniqueness` → 入口 anchorUniquenessGateMain ⇒ 本件 `func anchorUniquenessGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_approve_backfill.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "30e03df0a5dd478b",
+     "step": "门⑰ 人签补签面：件八格不动 + 明标落审计侧 + 抹掉即判红（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-approve-backfill` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-approve-backfill` → 入口 checkApproveBackfillGateMain ⇒ 本件 `func checkApproveBackfillGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_approve_ci.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5009b9671e14a16f",
+     "step": "门⑲ CI 永不人签：无 TTY 两条 rc=2/0 字节 + 无器件不挂死 + 口径在位（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-approve-ci` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-approve-ci` → 入口 checkApproveCIGateMain ⇒ 本件 `func checkApproveCIGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_approve_closedset.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "f986ee23c8806b02",
+     "step": "门⑳ 档位闭集：registry 四格对拍 + sig_alg 保持 0 + 旗标名未占（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-approve-closedset` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-approve-closedset` → 入口 checkApproveClosedsetGateMain ⇒ 本件 `func checkApproveClosedsetGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_approve_freeze.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "1bfe71670ecbc3c0",
+     "step": "门⑮ 人签三面冻结：帮助导出面/九键/矩阵 must-fail + 台账回指（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-approve-freeze` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-approve-freeze` → 入口 checkApproveFreezeGateMain ⇒ 本件 `func checkApproveFreezeGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_approve_merge.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "2cfdb0f16636ff72",
+     "step": "门60 人签合并面：字段/序对拍（只报告 · 验签待拍）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-approve-merge` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-approve-merge` → 入口 checkApproveMergeGateMain ⇒ 本件 `func checkApproveMergeGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_approve_tier.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "9bd09cb22a5fd28a",
+     "step": "门⑭ 人签档位面：六列/八行/九键 + 词汇面 + M-20（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-approve-tier` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-approve-tier` → 入口 checkApproveTierGateMain ⇒ 本件 `func checkApproveTierGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_approve_time.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "f898c3195f1ab31c",
+     "step": "门⑯ 人签时刻面：件/审计/提交三处序（同机判红 · 跨机不判）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-approve-time` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-approve-time` → 入口 checkApproveTimeGateMain ⇒ 本件 `func checkApproveTimeGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_archive_mount.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "c11ad0e24192a82d",
+     "step": "门㉛ 归档挂载档：未挂必须明确失败（不许静默返回空）+ 挂了读到空/错件可分辨（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-archive-mount` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-archive-mount` → 入口 checkArchiveMountGateMain ⇒ 本件 `func checkArchiveMountGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_artifact_source_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3a5f38a1b198d46f",
+     "step": "门74 制品↔源码两代分离：制品自报代码/建构时刻 ⟷ 现读源码（分离即红 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-artifact-source-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-artifact-source-parity` → 入口 checkArtifactSourceParityGateMain ⇒ 本件 `func checkArtifactSourceParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_build_selfclean.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ed686a29526c4e46",
+     "step": "门105 重编脚本自净化：三旋钮 unset + 仓外 TMPDIR + 次序 + fail-closed（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-build-selfclean` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-build-selfclean` → 入口 buildSelfcleanGateMain ⇒ 本件 `func buildSelfcleanGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_build_tags.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "b918cb5154214a6e",
+     "step": "双构建工程门禁（tag/构建/vet/导出面/GOFLAGS）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-build-tags` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-build-tags` → 入口 checkBuildTagsGateMain ⇒ 本件 `func checkBuildTagsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_bypass_idioms.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "79c32a028723fb79",
+     "step": "门89 绕闸形态登记册：面内每处绕闸须对上五件套（只报告 · 存量 0 处未登记 · 已一次性入册 · 只许减）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-bypass-idioms` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-bypass-idioms` → 入口 checkBypassIdiomsGateMain ⇒ 本件 `func checkBypassIdiomsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_capability_bridge.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d26fe6c8f0baaf50",
+     "step": "门129 能力闸快照来源面：路由表 id → 快照 id 必经桥映射（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-capability-bridge` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-capability-bridge` → 入口 capabilityBridgeGateMain ⇒ 本件 `func capabilityBridgeGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_ci_package_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "10a06b55c87cacb1",
+     "step": "门㉚ CI 逐包点名一致性：名单件 ↔ ci.yml 两向差集皆空（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-ci-package-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-ci-package-parity` → 入口 ciPackageParityGateMain ⇒ 本件 `func ciPackageParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_cli_contract.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "eef8e0ce45adc9be",
+     "step": "门⑪ 命令面契约：must-fail 矩阵 + 退码表唯一 + 包封形状（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-cli-contract` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-cli-contract` → 入口 cliContractGateMain ⇒ 本件 `func cliContractGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_cli_ownership.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "4ce4891ebce1114a",
+     "step": "门122 CLI 归属门：存量闭集 py/sh 是否接 inproc 标准路由（只报告 · 现跑 rc=1）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-cli-ownership` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-cli-ownership` → 入口 checkCliOwnershipGateMain ⇒ 本件 `func checkCliOwnershipGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_compat_manifest.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "c5494882c868a239",
+     "step": "门㊺ 兼容清单：清单 ↔ 代码双向一致（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-compat-manifest` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-compat-manifest` → 入口 compatManifestGateMain ⇒ 本件 `func compatManifestGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_compress_ruler.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "04f8fe0d63baa2fa",
+     "step": "门136 压缩尺子硬闸：AllSamples 50 条 MRR_win/MRR_rec = 1.0000 且锚点零丢（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-compress-ruler` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-compress-ruler` → 入口 checkCompressRulerGateMain ⇒ 本件 `func checkCompressRulerGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_contract_describes_truth.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "f3b319fa2ac74d78",
+     "step": "门·契约描述↔真源对拍：truth_shape 点名键集 ⊇ 真源键集（漏列即红 · 8=读不到 · 只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-contract-describes-truth` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-contract-describes-truth` → 入口 checkContractDescribesTruthGateMain ⇒ 本件 `func checkContractDescribesTruthGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_contract_registry.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "fee61a8730bebbb5",
+     "step": "门㉞ 契约登记表：表 ↔ 件一致（八字段/号唯一/truth 在盘/gate 面可判/自称的门就是本件）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-contract-registry` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-contract-registry` → 入口 contractRegistryGateMain ⇒ 本件 `func contractRegistryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_contract_version_diff.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "f3b5887462e7f46a",
+     "step": "门61 契约版本差：报告档读数（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-contract-version-diff` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-contract-version-diff` → 入口 cvdMain ⇒ 本件 `func cvdMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_curl_timeout.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "e7c7e86a8ed02dcb",
+     "step": "门62 curl 超时口径：真调用必须带 -m（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-curl-timeout` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-curl-timeout` → 入口 checkCurlTimeoutGateMain ⇒ 本件 `func checkCurlTimeoutGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_danger_guard_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "f1c7fbc4c725f2b5",
+     "step": "门120 危险档↔执行门对账：danger 非空且未开放者 run 必须走 cmdGuarded（只报告 · 现跑 rc=0）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-danger-guard-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-danger-guard-parity` → 入口 dangerGuardParityMain ⇒ 本件 `func dangerGuardParityMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_delegation_selfreport.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "08ecfee1e770c787",
+     "step": "门92 委派自述对账：改动面 ↦ 自述面（成对自检 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-delegation-selfreport` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-delegation-selfreport` → 入口 checkDelegationSelfreportGateMain ⇒ 本件 `func checkDelegationSelfreportGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_dev_targets.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "aefa11d2e11eb383",
+     "step": "门93 dev-targets 静态断言：ids ⟷ families 展平 集合与序（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-dev-targets` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-dev-targets` → 入口 checkDevTargetsGateMain ⇒ 本件 `func checkDevTargetsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_devdocs_root_single_source.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "00b2bd41eea11c76",
+     "step": "门125 开发文档根单一真源：判据件默认根版号 ⟷ 版号真源（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-devdocs-root-single-source` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-devdocs-root-single-source` → 入口 checkDevdocsRootSingleSourceGateMain ⇒ 本件 `func checkDevdocsRootSingleSourceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_doc_consumers.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "89527645aa2cf6fc",
+     "step": "门119 定格读数：四消费判据版本目录现读（zerg_overview / help export / doc meta fill / doc_search · 只报告 · 现跑 rc=1）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-consumers` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-consumers` → 入口 checkDocConsumersGateMain ⇒ 本件 `func checkDocConsumersGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_doc_freshness.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "83373989c25ede3e",
+     "step": "devdocs: freshness D1 --scope devdocs（引用存在性 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-freshness` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-freshness` → 入口 checkDocFreshnessGateMain ⇒ 本件 `func checkDocFreshnessGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "53b4e2570d8a1646",
+     "step": "docs: freshness D3 断链断锚",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-freshness` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-freshness` → 入口 checkDocFreshnessGateMain ⇒ 本件 `func checkDocFreshnessGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "9ad3a17a97ec1001",
+     "step": "release: D4 生成式参考 drift（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-freshness` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-freshness` → 入口 checkDocFreshnessGateMain ⇒ 本件 `func checkDocFreshnessGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（3 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_doc_meta.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "e345aad6294247c7",
+     "step": "devdocs: meta --scope devdocs（文件头 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-meta` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-meta` → 入口 checkDocMetaGateMain ⇒ 本件 `func checkDocMetaGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "b75c23defce14555",
+     "step": "docs: meta --scope formal --missing=fail",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-meta` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-meta` → 入口 checkDocMetaGateMain ⇒ 本件 `func checkDocMetaGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（2 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_doc_name.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "c7c7908f7f138721",
+     "step": "devdocs: name --scope devdocs（命名 · 只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-name` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-name` → 入口 checkDocNameGateMain ⇒ 本件 `func checkDocNameGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "5b9faa456e8bcd1b",
+     "step": "docs: name --scope repo",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-name` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-name` → 入口 checkDocNameGateMain ⇒ 本件 `func checkDocNameGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（2 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_doc_number_live.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "451dce464cbfa499",
+     "step": "门134 文档数字：文档自报的计数 ⟷ 现跑读数 对拍（只报告 · 缺取数命令串 ⇒ 不给结论）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-doc-number-live` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-doc-number-live` → 入口 checkDocNumberLiveGateMain ⇒ 本件 `func checkDocNumberLiveGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_docs_orphans_links.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "20441f1501f8f47f",
+     "step": "docs: 孤儿 / 本地断链 两格（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-docs-orphans-links` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-docs-orphans-links` → 入口 checkDocsOrphansLinksGateMain ⇒ 本件 `func checkDocsOrphansLinksGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_dryrun_yes_conflict_coverage.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "fd5a2547c99ccb9d",
+     "step": "门98 干跑同给覆盖反查：应产者 ∖ 真产者 对账（只报告 · 存量未收敛）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-dryrun-yes-conflict-coverage` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-dryrun-yes-conflict-coverage` → 入口 checkDryrunYesConflictCoverageGateMain ⇒ 本件 `func checkDryrunYesConflictCoverageGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_empty_domain_guards.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a0bf8f6064ed7105",
+     "step": "门90 空集守卫元门：扫面型件须带域计数下限断言（只报告 · 缺 14 ≤基线 14）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-empty-domain-guards` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-empty-domain-guards` → 入口 checkEmptyDomainGuardsGateMain ⇒ 本件 `func checkEmptyDomainGuardsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_env_knobs.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "abc529d917583620",
+     "step": "门109 环境旋钮登记面：门禁/递交流程 ZERG_* 消费面逐条登记（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-env-knobs` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-env-knobs` → 入口 checkEnvKnobsGateMain ⇒ 本件 `func checkEnvKnobsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_exec_two_condition.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "452ffb30bb99160f",
+     "step": "门103 同件双条件执行位静态门（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-exec-two-condition` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-exec-two-condition` → 入口 checkExecTwoConditionGateMain ⇒ 本件 `func checkExecTwoConditionGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_face_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "947b19070118b529",
+     "step": "门118 提交闸索引面/面自陈：两出口物化索引 + 禁 git archive（只报告 · 现跑 rc=0）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-face-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-face-parity` → 入口 checkFaceParityGateMain ⇒ 本件 `func checkFaceParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_fields_face_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3e6a3b10acf254df",
+     "step": "门58 字段面对拍：逐名相等（现读 ≥ 棘轮 29）+ 可打靶 ≥ 92（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-fields-face-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-fields-face-parity` → 入口 checkFieldsFaceParityGateMain ⇒ 本件 `func checkFieldsFaceParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_flag_registry_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "61c35785afc5208c",
+     "step": "门73 旗标两处登记面：用法串 ⟷ valueFlagName 名字表 双向对拍（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-flag-registry-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-flag-registry-parity` → 入口 flagRegistryParityGateMain ⇒ 本件 `func flagRegistryParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_fleet_loadable.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "fc3e6989daa1ec0c",
+     "step": "门111 机群可加载判据：必备字段齐/引用在册/引擎一致（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-fleet-loadable` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-fleet-loadable` → 入口 checkFleetLoadableGateMain ⇒ 本件 `func checkFleetLoadableGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gap_axis_reconcile.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ac7760d0ab45b9cf",
+     "step": "门75 缺口账两轴对账：件面/模块面 桶和 == 账内 仍缺 总数（不等即红 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gap-axis-reconcile` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gap-axis-reconcile` → 入口 checkGapAxisReconcileGateMain ⇒ 本件 `func checkGapAxisReconcileGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gap_bucket_zero.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "979065d9ee980998",
+     "step": "门133 缺口账桶内未闭归零：销版清单逐桶 0 未闭（点名到 id · 白名单带理由+到期日 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gap-bucket-zero` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gap-bucket-zero` → 入口 checkGapBucketZeroGateMain ⇒ 本件 `func checkGapBucketZeroGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gap_closure_drift.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3294eedee99c77f7",
+     "step": "门101 缺口「仍缺⟷落点件在盘」漂移（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gap-closure-drift` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gap-closure-drift` → 入口 checkGapClosureDriftGateMain ⇒ 本件 `func checkGapClosureDriftGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gap_ledger_face.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "de85bef889c09ffb",
+     "step": "门㉟ 两套账面闭集：表头逐字句 + 状态值域（值域外逐条点名）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gap-ledger-face` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gap-ledger-face` → 入口 checkGapLedgerFaceGateMain ⇒ 本件 `func checkGapLedgerFaceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gap_ledger_view.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "22072b3638b07d0e",
+     "step": "门63 结转账视图：三方对拍 + 体积纪律（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gap-ledger-view` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gap-ledger-view` → 入口 gapLedgerViewGateMain ⇒ 本件 `func gapLedgerViewGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gap_pool_private.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "1eff8e4d422bb6a9",
+     "step": "release: B13b 建议池私有面（池号/池私有路径）= 0（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gap-pool-private` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gap-pool-private` → 入口 gapPoolPrivateGateMain ⇒ 本件 `func gapPoolPrivateGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gap_state_vs_artifact.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "833c77f51ca0641c",
+     "step": "门88 缺口态↔证物：四态只读门（R1 新增判红 / R3 矛盾 / R5 新增违例 · 只报告 · 存量先报）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gap-state-vs-artifact` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gap-state-vs-artifact` → 入口 checkGapStateVsArtifactGateMain ⇒ 本件 `func checkGapStateVsArtifactGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gate_coverage.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "87f8dec935c4e3ec",
+     "step": "门① 覆盖：构建清单目录 + 脚本接线（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gate-coverage` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gate-coverage` → 入口 checkGateCoverageGateMain ⇒ 本件 `func checkGateCoverageGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gate_point_output.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "007c28a54c79c9c5",
+     "step": "挂点输出表：逐挂点(挂点×档位×输出面)成表（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gate-point-output` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gate-point-output` → 入口 checkGatePointOutputGateMain ⇒ 本件 `func checkGatePointOutputGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gate_script_registered.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "246f7ebb7b18462f",
+     "step": "门件登记面：scripts/gates 门件 ⟷ 公开标记.tsv 对拍（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gate-script-registered` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gate-script-registered` → 入口 checkGateScriptRegisteredGateMain ⇒ 本件 `func checkGateScriptRegisteredGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_genflag_surface.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d9a026b551b75e02",
+     "step": "门117 生成/导出器 旗标面：默认动作写盘／认旗标仍写盘／未知旗标 rc=0 且写盘（只报告 · 现跑 rc=0）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-genflag-surface` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-genflag-surface` → 入口 checkGenflagSurfaceGateMain ⇒ 本件 `func checkGenflagSurfaceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_ghost_decl_diff.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a8e122d562033414",
+     "step": "门㉒ 幽灵/声明差：两侧逐条 + 与 zerg doctor 同源同值（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-ghost-decl-diff` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-ghost-decl-diff` → 入口 checkGhostDeclDiffGateMain ⇒ 本件 `func checkGhostDeclDiffGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_git_env_hygiene.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "2cecaa7f882d447c",
+     "step": "门㊼ git 调用清环境：hook/门禁脚本清面 ⊇ 全量（只报告 · 存量 8 站点未收敛）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-git-env-hygiene` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-git-env-hygiene` → 入口 gitEnvHygieneGateMain ⇒ 本件 `func gitEnvHygieneGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_git_path_outlet.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a2c94947a9bfaa18",
+     "step": "门68 件名统一出口：调用点判据（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-git-path-outlet` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-git-path-outlet` → 入口 gitPathOutletGateMain ⇒ 本件 `func gitPathOutletGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_glossary.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "05e7b06cf90ea904",
+     "step": "devdocs: glossary --scope devdocs（术语 · 只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-glossary` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-glossary` → 入口 checkGlossaryGateMain ⇒ 本件 `func checkGlossaryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "db2c97b81a172c39",
+     "step": "docs: glossary 术语表 zh+en（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-glossary` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-glossary` → 入口 checkGlossaryGateMain ⇒ 本件 `func checkGlossaryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（2 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_gotoolchain.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "965a322f6cd1a4f7",
+     "step": "门㊽ Go 工具链 pin 单一真源：core/agent 一致（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-gotoolchain` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-gotoolchain` → 入口 gotoolchainGateMain ⇒ 本件 `func gotoolchainGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_guard_forms.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "99dd3566f73219e0",
+     "step": "门127 手搓形态↔正门替身：三形态同一套危险规则喂料对照（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-guard-forms` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-guard-forms` → 入口 checkGuardFormsGateMain ⇒ 本件 `func checkGuardFormsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_hardcoded_private_paths.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "4fa32eb0320ab2ee",
+     "step": "release: B13 私有源树写死私有绝对路径 = 0（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-hardcoded-private-paths` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-hardcoded-private-paths` → 入口 hardcodedPrivatePathsGateMain ⇒ 本件 `func hardcodedPrivatePathsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_help_snapshot.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "b70063b96b1dc67d",
+     "step": "docs: 帮助成文快照 ↔ 运行期逐行对拍（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-help-snapshot` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-help-snapshot` → 入口 checkHelpSnapshotGateMain ⇒ 本件 `func checkHelpSnapshotGateMain(` 唯一命中",
+     "outputs": [
+      "/tmp/zerg-help-artifacts",
+      "/tmp/zerg-help-artifacts/help-export-dry-run.txt",
+      "/tmp/zerg-help-artifacts/help-export-json-commands.txt"
+     ],
+     "runtime": [
+      "zerg gate check",
+      "zerg help export"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_history_secrets.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "37629189a855cf0b",
+     "step": "release: B10 公开面全历史敏感审计（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-history-secrets` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-history-secrets` → 入口 checkHistorySecretsGateMain ⇒ 本件 `func checkHistorySecretsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_i18n_drift.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d9290849c99f39e5",
+     "step": "docs: i18n-drift 双语漂移（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-i18n-drift` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-i18n-drift` → 入口 checkI18nDriftGateMain ⇒ 本件 `func checkI18nDriftGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_idspace_map.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "1026997e98226081",
+     "step": "门㊴ 号段映射一格：记号同线唯一 + 跨线重名必登记（同号两义 ⇒ 红）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-idspace-map` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-idspace-map` → 入口 checkIdspaceMapGateMain ⇒ 本件 `func checkIdspaceMapGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_judge_ledger.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "1870308f0cec6559",
+     "step": "门85 判据运行台账：读侧对拍（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-judge-ledger` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-judge-ledger` → 入口 judgeLedgerGateMain ⇒ 本件 `func judgeLedgerGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_judge_registry.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "bcbcf1af7be52f2c",
+     "step": "门79 判据注册表：注册表 ⇄ 盘上件 双向差集（缺一即红 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-judge-registry` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-judge-registry` → 入口 checkJudgeRegistryGateMain ⇒ 本件 `func checkJudgeRegistryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_keep_marks.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "e276cca08cd0d9fd",
+     "step": "门㉘ 案卷 keep 列：只增不减 + 锚唯一 + 理由必填（只报告 · 不接闸）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-keep-marks` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-keep-marks` → 入口 keepMarksGateMain ⇒ 本件 `func keepMarksGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_lang_freeze.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "8e36b591cfff958c",
+     "step": "门114 语言冻结门：新代码只用 Go（棘轮 · 只拦新增 py/sh · 只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-lang-freeze` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-lang-freeze` → 入口 checkLangFreezeGateMain ⇒ 本件 `func checkLangFreezeGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_lineref_census.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "c1c31be3d90c040e",
+     "step": "门126 件行引用语义普查：锚点符号 ⟷ 被引行（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-lineref-census` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-lineref-census` → 入口 checkLinerefCensusGateMain ⇒ 本件 `func checkLinerefCensusGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_links_lychee.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ee199db6be89e8e5",
+     "step": "docs: 本地断链（lychee --offline 壳 · 对拍自写件）（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-links-lychee` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-links-lychee` → 入口 checkLinksLycheeGateMain ⇒ 本件 `func checkLinksLycheeGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_loose_exit_registry.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "95fc6ebf28330870",
+     "step": "门108 宽松出口档统一登记面：default=warn/report 与 --strict-* 逐条登记（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-loose-exit-registry` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-loose-exit-registry` → 入口 checkLooseExitRegistryGateMain ⇒ 本件 `func checkLooseExitRegistryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_mainrepo_md.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "f97b84b18c863e81",
+     "step": "门107 主仓 .md 件级门：根面 ∪ docs 面逐件登记（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-mainrepo-md` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-mainrepo-md` → 入口 checkMainrepoMdGateMain ⇒ 本件 `func checkMainrepoMdGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_manifest_freshness_profile.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "cdaf7145f8654f32",
+     "step": "门㉔ 清单新鲜度分档：开发机只告警（公开制品档由门㉗ 判）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-manifest-freshness-profile` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-manifest-freshness-profile` → 入口 checkManifestFreshnessProfileGateMain ⇒ 本件 `func checkManifestFreshnessProfileGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "f"
+     ]
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_manifest_freshness_two_criteria.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "11ab3c2d56e48785",
+     "step": "门㉕ 清单新鲜度两判据：source_sha 与 commit 分列不合并（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-manifest-freshness-two-criteria` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-manifest-freshness-two-criteria` → 入口 checkManifestFreshnessTwoCriteriaGateMain ⇒ 本件 `func checkManifestFreshnessTwoCriteriaGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_marks_coverage_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "38123227cd9a062d",
+     "step": "门57 标记表域⟷覆盖面域：逐域对齐 + 两器排除预警（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-marks-coverage-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-marks-coverage-parity` → 入口 checkMarksCoverageParityGateMain ⇒ 本件 `func checkMarksCoverageParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_mem_gb_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "abb0e42027e72b8f",
+     "step": "门130 两侧同名模型 mem_gb 对拍：主控 fleet.yaml ⟷ 本机子端注册表（只报告 · 现跑 rc=0）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-mem-gb-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-mem-gb-parity` → 入口 checkMemGBParityGateMain ⇒ 本件 `func checkMemGBParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_mkdir_temp_cleanup.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "142c252d3a97187c",
+     "step": "门95 MkdirTemp 回收：同件内 RemoveAll 三档（只报告 · T3 4 处未收敛）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-mkdir-temp-cleanup` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-mkdir-temp-cleanup` → 入口 checkMkdirTempCleanupGateMain ⇒ 本件 `func checkMkdirTempCleanupGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_model_size_anchor.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "377877e01373b462",
+     "step": "门110 名册 size_bytes 锚 ⟷ 盘上现读（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-model-size-anchor` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-model-size-anchor` → 入口 checkModelSizeAnchorGateMain ⇒ 本件 `func checkModelSizeAnchorGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_multirepo_summary.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "53570969bd5a3d20",
+     "step": "门㉑ 仓外仓只读汇总：两仓 HEAD+脏件数 + 写旗标一律拒（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-multirepo-summary` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-multirepo-summary` → 入口 checkMultirepoSummaryGateMain ⇒ 本件 `func checkMultirepoSummaryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_mutation_residue.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "2443e8616f1a1d6e",
+     "step": "门72 变异残态：突变点表逐点判原形/畸形（残态即红 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-mutation-residue` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-mutation-residue` → 入口 mutationResidueGateMain ⇒ 本件 `func mutationResidueGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_newfile_registry.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "4f05786fceefb147",
+     "step": "门76 新件登记完整性（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-newfile-registry` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-newfile-registry` → 入口 checkNewfileRegistryGateMain ⇒ 本件 `func checkNewfileRegistryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_no_symlink_farm.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "6c379d52ce6a7a6e",
+     "step": "门54 隔离形态：禁符号链接回真仓农场（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-no-symlink-farm` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-no-symlink-farm` → 入口 checkNoSymlinkFarmGateMain ⇒ 本件 `func checkNoSymlinkFarmGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_nodes_roster.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ebb53b6d8590e921",
+     "step": "门④ 名册真源：三处旧来源与 ~/.zerg/contexts/ 逐项核对（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-nodes-roster` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-nodes-roster` → 入口 checkNodesRosterGateMain ⇒ 本件 `func checkNodesRosterGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_outrepo_dead_refs.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3f9f4b1e67e12960",
+     "step": "仓外死指针只读检查（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-outrepo-dead-refs` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-outrepo-dead-refs` → 入口 checkOutrepoDeadRefsGateMain ⇒ 本件 `func checkOutrepoDeadRefsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_parser_discipline.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "eac6cb5d4e328556",
+     "step": "门㊶ 抓取/解析纪律：`grep` 破折号模式必须 `-e`/`--` + 禁贪婪剥标签（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-parser-discipline` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-parser-discipline` → 入口 parserDisciplineGateMain ⇒ 本件 `func parserDisciplineGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_partial_run_acceptance.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "0523292ba928607e",
+     "step": "门97 部分趟总验收门：A/B/C/D 13 条成对正负控自检（只报告 · M0 起步）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-partial-run-acceptance` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-partial-run-acceptance` → 入口 checkPartialRunAcceptanceGateMain ⇒ 本件 `func checkPartialRunAcceptanceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_password_argv.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "270428e4db0d45e2",
+     "step": "门53 口令 argv：明文/环境变量入口与档权限处置（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-password-argv` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-password-argv` → 入口 checkPasswordArgvGateMain ⇒ 本件 `func checkPasswordArgvGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_pending_decisions.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "95c09e46509bf20d",
+     "step": "门㊲ 作业单「待拍 / 已拍」闭集值域 + 条数（值域外 / 条不对拍逐条点名）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-pending-decisions` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-pending-decisions` → 入口 checkPendingDecisionsGateMain ⇒ 本件 `func checkPendingDecisionsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_placeholder_residue.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "74299441b617503c",
+     "step": "release: B11 占位符截断残留 = 0（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-placeholder-residue` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-placeholder-residue` → 入口 checkPlaceholderResidueGateMain ⇒ 本件 `func checkPlaceholderResidueGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "REL_D"
+     ]
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_private_path_forms.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "992c03a38f7264a0",
+     "step": "门㊷ 过滤/脱敏面形态枚举：`~`/`$HOME`/绝对 全枚举 + 出处可核（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-private-path-forms` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-private-path-forms` → 入口 privatePathFormsGateMain ⇒ 本件 `func privatePathFormsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_public_ci_green.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3428272bbfc7e958",
+     "step": "门㉗ 公开 CI 归绿：分档两态 + 三条缺项照原样登记（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-public-ci-green` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-public-ci-green` → 入口 cicgGateMain ⇒ 本件 `func cicgGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_public_marks.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "8b4dbc03fb7a6054",
+     "step": "public: 公开面标记表 + public=yes 私有面扫描（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-public-marks` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-public-marks` → 入口 checkPublicMarksGateMain ⇒ 本件 `func checkPublicMarksGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_public_marks_deep.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3a823f1124d4188c",
+     "step": "public: 真实出树面 ⨯ 私有面模式表（白名单∘excludes∘映射丢弃 · 只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-public-marks-deep` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-public-marks-deep` → 入口 checkPublicMarksDeepGateMain ⇒ 本件 `func checkPublicMarksDeepGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_public_marks_tracked_parity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "13c51d36de21d00b",
+     "step": "门94 公开标记表时点对拍：理由列「未跟踪」↔ git ls-files 现读（只报告 · 存量 15 行未收敛）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-public-marks-tracked-parity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-public-marks-tracked-parity` → 入口 checkPublicMarksTrackedParityGateMain ⇒ 本件 `func checkPublicMarksTrackedParityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_public_tree_selfcheck.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a12735a11b4b2121",
+     "step": "public: 公开树自洽检查（③+⑦ 合并 · 只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-public-tree-selfcheck` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-public-tree-selfcheck` → 入口 checkPublicTreeSelfcheckGateMain ⇒ 本件 `func checkPublicTreeSelfcheckGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_publish_face_sync.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3e313069cef9e489",
+     "step": "release: B9 发布面同步（两器排除口径一致）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-publish-face-sync` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-publish-face-sync` → 入口 checkPublishFaceSyncGateMain ⇒ 本件 `func checkPublishFaceSyncGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_publish_layer_names.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a35baf329f6855e8",
+     "step": "门70 publish 层名对拍：CLI 层名闭集 ⟷ 真源层名口径（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-publish-layer-names` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-publish-layer-names` → 入口 checkPublishLayerNamesGateMain ⇒ 本件 `func checkPublishLayerNamesGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_py_go_pairing_drift.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5083b4b160617cc1",
+     "step": "门113 py⟷Go 双实现两态对拍（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-py-go-pairing-drift` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-py-go-pairing-drift` → 入口 pgpdGateMain ⇒ 本件 `func pgpdGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_record_not_evidence.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "548aed823dbaad4a",
+     "step": "门83 记录面不得充作证据：R1/R2/R3 三闭环（只报告 · 元门起步）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-record-not-evidence` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-record-not-evidence` → 入口 checkRecordNotEvidenceGateMain ⇒ 本件 `func checkRecordNotEvidenceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_registry_key_unique.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "c182d03586af1f2c",
+     "step": "门106 登记键唯一性：登记件同列同键只许一次（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-registry-key-unique` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-registry-key-unique` → 入口 checkRegistryKeyUniqueGateMain ⇒ 本件 `func checkRegistryKeyUniqueGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_registry_vs_disk.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "38df38e0b43a84b9",
+     "step": "门㊻ 登记表 ↔ 盘上真物：空指/悬空/文案不符（只报告 · 存量 5 处未收敛）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-registry-vs-disk` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-registry-vs-disk` → 入口 registryVsDiskGateMain ⇒ 本件 `func registryVsDiskGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_repo_symlink_farm.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "bade16f15433964e",
+     "step": "门104 仓内符号链接农场：家目录浅层指向本仓的链接（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-repo-symlink-farm` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-repo-symlink-farm` → 入口 checkRepoSymlinkFarmGateMain ⇒ 本件 `func checkRepoSymlinkFarmGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_retire_consistency.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "6b15c5a6f46004c8",
+     "step": "门115 退件↔登记/排除面一致性：九面覆盖机检＋已退在盘逐件点名（只报告 · 现跑 rc=1：在盘 2 件点名）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-retire-consistency` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-retire-consistency` → 入口 checkRetireConsistencyGateMain ⇒ 本件 `func checkRetireConsistencyGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_selfcount.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "83a43c087b50df5b",
+     "step": "门91 同件自算数字自证：selfcount 标注 ⟷ 现算（只报告 · 现跑 BLOCKED 待治）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-selfcount` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-selfcount` → 入口 checkSelfcountGateMain ⇒ 本件 `func checkSelfcountGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_selftest_knobs.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3ba8b4281c818b1f",
+     "step": "门99 关自检旋钮元门：提交链上未登记的关自检型旋钮（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-selftest-knobs` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-selftest-knobs` → 入口 checkSelftestKnobsGateMain ⇒ 本件 `func checkSelftestKnobsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_service_declaration.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "b2c3c88020934f4c",
+     "step": "门⑧ 服务声明树：现值（ps/launchctl）vs 声明差集（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-service-declaration` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-service-declaration` → 入口 checkServiceDeclarationGateMain ⇒ 本件 `func checkServiceDeclarationGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_shell_true_scan.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "2297e7c92de6647e",
+     "step": "门123 shell 执行位扫描：真执行位/字面量/外部可控 三分类计数（只报告 · 现跑 rc=0）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-shell-true-scan` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-shell-true-scan` → 入口 checkShellTrueScanGateMain ⇒ 本件 `func checkShellTrueScanGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_shell_unicode_vars.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "106d41948ffcd6a6",
+     "step": "check-shell-unicode-vars.py --check",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-shell-unicode-vars` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-shell-unicode-vars` → 入口 checkShellUnicodeVarsGateMain ⇒ 本件 `func checkShellUnicodeVarsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "f",
+      "files"
+     ]
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_signature_identity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "6fe2d49a7faf2437",
+     "step": "门㊸ 签名档三格：`Identifier` ≠ `a.out` · `flags` 不含 `adhoc`（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-signature-identity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-signature-identity` → 入口 checkSignatureIdentityGateMain ⇒ 本件 `func checkSignatureIdentityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_slice.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "214f66080042f79e",
+     "step": "slice: 切片合同探针集 + 混淆矩阵门槛（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-slice` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-slice` → 入口 checkSliceGateMain ⇒ 本件 `func checkSliceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_stale_frozen.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "8108deccf72f8cf3",
+     "step": "门112 冻结面 stale 报告：冻结值 ⟷ 现读 ＋ 刷新正门（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-stale-frozen` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-stale-frozen` → 入口 csfGateMain ⇒ 本件 `func csfGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_step_switch.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d12515eaa7734e91",
+     "step": "门87 步名↔档位↔严格旗标：表级一致性静态判据（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-step-switch` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-step-switch` → 入口 stepSwitchGateMain ⇒ 本件 `func stepSwitchGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_stepcount_drift.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "91125f6dc3fe584d",
+     "step": "门96 步数常量扫描：FAST_STEPS 数组 ⟷ 规范计数（只报告 · 规范计数 0 处待补）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-stepcount-drift` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-stepcount-drift` → 入口 stepcountDriftGateMain ⇒ 本件 `func stepcountDriftGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_structured_count_assert.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5ba389508366b16f",
+     "step": "门128 结构化计数判据点：四属性逐处点名 ＋ 权威读数（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-structured-count-assert` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-structured-count-assert` → 入口 checkStructuredCountAssertGateMain ⇒ 本件 `func checkStructuredCountAssertGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_swap_agent_discipline.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "c12a71554d9c9346",
+     "step": "门124 换件纪律句：正向句在 ∧ 反转句不在（只报告 · 现跑 rc=0）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-swap-agent-discipline` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-swap-agent-discipline` → 入口 checkSwapAgentDisciplineGateMain ⇒ 本件 `func checkSwapAgentDisciplineGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_symbol_delete_ripple.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d9365b5c85367de0",
+     "step": "门㉜ 删前波纹门（`R28` 分档版）：改=只记 / 符号级删=必拦 / 整件搬出=只报 + 保险三条升必拦（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-symbol-delete-ripple` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-symbol-delete-ripple` → 入口 symbolDeleteRippleGateMain ⇒ 本件 `func symbolDeleteRippleGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_token_argv.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a104310825191f1a",
+     "step": "门52 令牌 argv：命令面不许出现令牌实参/展开（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-token-argv` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-token-argv` → 入口 checkTokenArgvGateMain ⇒ 本件 `func checkTokenArgvGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_tool_version_sync.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5712b13003cde7c9",
+     "step": "tools: 工具版本三处一致（台账/文档抬头/履历）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-tool-version-sync` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-tool-version-sync` → 入口 checkToolVersionSyncGateMain ⇒ 本件 `func checkToolVersionSyncGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_trustroot_witness.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "09e5d3cdc733b6ee",
+     "step": "门⑱ 信任根对拍：运行真源↔审计副本逐字一致 + L-7 仍成立（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-trustroot-witness` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-trustroot-witness` → 入口 checkTrustrootWitnessGateMain ⇒ 本件 `func checkTrustrootWitnessGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_tty_output_contract.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "25e05fcc926520fc",
+     "step": "门㉖ 输出契约：TTY/非 TTY 两态 --json 逐字相同（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-tty-output-contract` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-tty-output-contract` → 入口 checkTtyOutputContractGateMain ⇒ 本件 `func checkTtyOutputContractGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_two_pass_identity.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "8c10baef216ff8dc",
+     "step": "门㊵ 同一判据跑两遍 · 逐字对拍（可变件只报「无可比基准」+ rc=8）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-two-pass-identity` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-two-pass-identity` → 入口 checkTwoPassIdentityGateMain ⇒ 本件 `func checkTwoPassIdentityGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "rc"
+     ]
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_unsubstituted_placeholders.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "a4ec04943256c17b",
+     "step": "docs: 未代入占位符 = 0（产物句面 · 两值 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-unsubstituted-placeholders` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-unsubstituted-placeholders` → 入口 unsubstitutedPlaceholdersGateMain ⇒ 本件 `func unsubstitutedPlaceholdersGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_upgrade_local_source.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "e639421ec01764e7",
+     "step": "本机步取源：升级器本机步必须显式注入 REMOTE/REF（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-upgrade-local-source` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-upgrade-local-source` → 入口 checkUpgradeLocalSourceGateMain ⇒ 本件 `func checkUpgradeLocalSourceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_verdict_record.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ee04a7040ef9e607",
+     "step": "门㊳ 「算不算过」落点 + 稳定指纹（判据件结论不许散在 /tmp · 指纹由内容算出）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-verdict-record` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-verdict-record` → 入口 checkVerdictRecordGateMain ⇒ 本件 `func checkVerdictRecordGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_version.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ca1f710a23148cc3",
+     "step": "release: B4 标签名与版本真源匹配（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check_version` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check_version` → 入口 versionGateMain ⇒ 本件 `func versionGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "GITHUB_REF_NAME",
+      "V"
+     ]
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_version_sources.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "fc956e05235f2c00",
+     "step": "门② 版本源：四处同版（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-version-sources` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-version-sources` → 入口 checkVersionSourcesGateMain ⇒ 本件 `func checkVersionSourcesGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_wallclock_ratchet.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "bfa68a6ae5210f8f",
+     "step": "门77 墙钟棘轮：日常档只许下降（基线件 ⟷ append-only 台账对账 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-wallclock-ratchet` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-wallclock-ratchet` → 入口 checkWallclockRatchetMain ⇒ 本件 `func checkWallclockRatchetMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_wired_scripts.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "92de711804e6cc60",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-wired-scripts` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-wired-scripts` → 入口 checkWiredScriptsGateMain ⇒ 本件 `func checkWiredScriptsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_write_authz.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "c4148419422271d8",
+     "step": "门102 写点授权元门：裸写点须有交代（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-write-authz` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-write-authz` → 入口 writeAuthzGateMain ⇒ 本件 `func writeAuthzGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_write_face_gate.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "adcba21dc23a7c1b",
+     "step": "门100 写面声明↔实现两面判：旗标必须声明＋无闸显式白名单（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-write-face-gate` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-write-face-gate` → 入口 checkWriteFaceGateGateMain ⇒ 本件 `func checkWriteFaceGateGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_write_inventory.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5b9c81964891628b",
+     "step": "门131 写盘点：声明面↔实践面（263 探针 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-write-inventory` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-write-inventory` → 入口 checkWriteInventoryGateMain ⇒ 本件 `func checkWriteInventoryGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_writer_guard.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "0d6c5b4922b62e75",
+     "step": "门71 写者守卫旁路：整件覆盖写仓内件是否绕开换件正门/写者锁（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-writer-guard` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-writer-guard` → 入口 checkWriterGuardGateMain ⇒ 本件 `func checkWriterGuardGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/check_zero_side_effect.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "3d6e77aa7f16d834",
+     "step": "门㉓ 零副作用证明：只读/已封件带基准 + 可变件不假装（8⇒不给结论）（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check check-zero-side-effect` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `check-zero-side-effect` → 入口 checkZeroSideEffectGateMain ⇒ 本件 `func checkZeroSideEffectGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "rc"
+     ]
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/eval_stability_stats.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5023bd123a123742",
+     "step": "门140 evals 稳定性统计自证：合成夹具（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check stability-stats` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `stability-stats` → 入口 evalStabilityStatsGateMain ⇒ 本件 `func evalStabilityStatsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/family_repo_diffstat.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "48db1b09f288a830",
+     "step": "仓 diffstat 三格：原始 diff / 增 / 减（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check repo-diffstat-check` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `repo-diffstat-check` → 入口 repoDiffstatGateMain ⇒ 本件 `func repoDiffstatGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/gate_check_health.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "adef8830ccc6636c",
+     "step": "门80 判据转发壳体检：平台底线两档 + 库类不特殊化（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check gate-check-health` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `gate-check-health` → 入口 gateCheckHealthMain ⇒ 本件 `func gateCheckHealthMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/gate_report.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d43a1ed64c2827b2",
+     "step": "门56 门禁编排读面：gate-report 自检三档可用（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check gate-report` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `gate-report` → 入口 gateReportMain ⇒ 本件 `func gateReportMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/gen_cli_reference.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "92967b4375a60313",
+     "step": "docs: 生成区一致（gen-cli-reference.py --check · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check gen-cli-reference` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `gen-cli-reference` → 入口 genCliReferenceGateMain ⇒ 本件 `func genCliReferenceGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/gen_gap_ledger.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "061d50d737ce008f",
+     "step": "门64 结转账生成件一致：gen-gap-ledger --check（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check gen-gap-ledger` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `gen-gap-ledger` → 入口 genGapLedgerGateMain ⇒ 本件 `func genGapLedgerGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/gen_glossary_exports.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "acda363e1d1ec79d",
+     "step": "门116 术语表导出物一致：gen-glossary-exports --check（只报告 · 现跑 rc=0）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check gen-glossary-exports` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `gen-glossary-exports` → 入口 genGlossaryExportsGateMain ⇒ 本件 `func genGlossaryExportsGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/isolate_ro.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "6ec0334b75164669",
+     "step": "isolate-ro.sh --self-test（17 条成对负控）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check isolate-ro` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `isolate-ro` → 入口 isolateRoGateMain ⇒ 本件 `func isolateRoGateMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/main.go",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "命令树 path 全集真源（newcmd-paths-baseline.json count=412）⇒ 0 门步读它"
+  },
+  {
+   "pattern": "core/cmd/zerg/pack_release.go",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "405bd3e2b1fa22a6",
+     "step": "release: B5 制品打包形状（pack-release --verify）（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令 `zerg gate check pack-release` ⇒ core/cmd/zerg/gate_inproc_table.go 的 `pack-release` → 入口 packReleaseMain ⇒ 本件 `func packReleaseMain(` 唯一命中",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "REL_D"
+     ]
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "core/cmd/zerg/testdata/cli-matrix.json",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "命令树 path 全集真源（newcmd-paths-baseline.json count=412）⇒ 0 门步读它"
+  },
+  {
+   "pattern": "docs/**",
+   "kind": "prefix",
+   "face": "docs",
+   "steps": [
+    {
+     "key": "c339d79eb7c1121e",
+     "step": "docs: freshness D1 引用路径存在",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "300968625abc06c6",
+     "step": "docs: freshness D2 引用 文件:行 有效（只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "9285e96bccec0de7",
+     "step": "docs: 悬空引用 docs/… 指向不存在（只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "53180ec9355e9c27",
+     "step": "门51 公开面成对：改动件必须成对同批（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "8ae7cb2a6bd93ee9",
+     "step": "门59 文档章节编号：给件现判（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "838cbbcc270bea0c",
+     "step": "门67 件行引用行号上限（只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "60fb73c4fe05ddad",
+     "step": "门⑫ 文档-命令一致性：docs 阻断 + devdocs 棘轮（M12·D3）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "ZERG_DEVDOCS_ROOT=${ZERG_DEVDOCS_ROOT:-}"
+     ]
+    },
+    {
+     "key": "11c5ecd8cad69c65",
+     "step": "门㊾ 文档双语对：配对/标题/链接/源声明（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "affected-faces.json 声明 = ${REPO_ROOT}/docs/（8 步）"
+  },
+  {
+   "pattern": "publish/**",
+   "kind": "prefix",
+   "face": "publish",
+   "steps": [
+    {
+     "key": "d3571290e697e9e5",
+     "step": "门51 公开面成对：改动件必须成对同批（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "78f81a64f695f03c",
+     "step": "门㉙ 替换规则级机检：命中会进公开面的 *_test.go（只报告 · 存量未收敛）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "0719aa13e498f941",
+     "step": "门㉝ 公开面写作红线自检：甲档逐词 0 + 乙/丙档白名单式豁免逐条打印理由（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "a7bf13383385cde5",
+     "step": "门㊾ 文档双语对：配对/标题/链接/源声明（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "5aa1c50f4769780c",
+     "step": "门㊿ 公开面漂移锚：锚未变而正文变 = 红（只报告 · 依赖发布面 diff 面）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "affected-faces.json 声明 = ${REPO_ROOT}/publish/（5 步）"
+  },
+  {
+   "pattern": "scripts/**",
+   "kind": "prefix",
+   "face": "scripts",
+   "steps": [
+    {
+     "key": "56ca1824040f76b5",
+     "step": "mcp/gateway/publish/tools + 顶层入口 脚本语法（ast.parse / bash -n）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [],
+     "env": []
+    },
+    {
+     "key": "cbace0be3fae6de1",
+     "step": "scripts/*.py + scripts/*/*.py 语法（ast.parse）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [],
+     "env": [
+      "PY_SYNTAX_CMD"
+     ]
+    },
+    {
+     "key": "24740bdb61cd561b",
+     "step": "scripts/*.sh + scripts/*/*.sh 语法（bash -n）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "bash -n"
+     ],
+     "env": [
+      "f",
+      "n"
+     ]
+    },
+    {
+     "key": "4a4bc4297c5717bc",
+     "step": "scripts/*（无后缀 + 首行 #!）按 shebang 语法",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [],
+     "env": []
+    },
+    {
+     "key": "5bbab72d25fb9add",
+     "step": "接线 A 子判据：门脚本有没有被闸调用（只读快档 · 零引用普查跳过 · 只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "509faacf0bad91f9",
+     "step": "门135 脚本登记正门：scripts/ 每件须在 公开标记.tsv 有行（未登记即拦 · 阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "affected-faces.json 声明 = ${REPO_ROOT}/scripts/（6 步）"
+  },
+  {
+   "pattern": "scripts/build/publish-preflight.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "9cb6fbe86dda95f2",
+     "step": "门84 受影响面声明表（件面＋步面）：双向差集机检（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_affected_map.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "aaa7202532ed6c7f",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（2 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/build/publish-public.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "36d520c8ec9ee7c8",
+     "step": "release: B10 公开面全历史敏感审计（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_history_secrets.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "53c26cdda984bb71",
+     "step": "门115 退件↔登记/排除面一致性：九面覆盖机检＋已退在盘逐件点名（只报告 · 现跑 rc=1：在盘 2 件点名）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_retire_consistency.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "2949c211a2784d67",
+     "step": "门⑱ 信任根对拍：运行真源↔审计副本逐字一致 + L-7 仍成立（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_trustroot_witness.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "43dbc2757cd878bd",
+     "step": "门㊻ 登记表 ↔ 盘上真物：空指/悬空/文案不符（只报告 · 存量 5 处未收敛）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_registry_vs_disk.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（4 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/build/publish-snapshot-self-test.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "a9c0d94d3044a8f2",
+     "step": "门84 受影响面声明表（件面＋步面）：双向差集机检（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_affected_map.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/build/zerg-upgrade.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "c7e4aaa5c6eb51fa",
+     "step": "本机步取源：升级器本机步必须显式注入 REMOTE/REF（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_upgrade_local_source.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "3ae42ce9a7286fa0",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（2 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/chat-eval/run_p0.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "c94f7937f09bd7a1",
+     "step": "门132 虫族对话 P0 静态契约（11 条 · 不起模型 · 内嵌元测试）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "python3 scripts/chat-eval/run_p0.py"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步）"
+  },
+  {
+   "pattern": "scripts/chat-eval/run_smoke.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "44c82c8a7e2caa77",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据） ／ closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/checks/determinism-lint.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "133b34955e6145f4",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据） ／ closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/docs/edit-assert",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "65f3424a837b096f",
+     "step": "edit-assert --self-test（16 条成对负控）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check edit-assert` ⇒ `edit-assert` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/docs/edit-assert` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/docs/inplace-window.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/evals/intent_find_eval.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/evals/make-manifest.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "98de0a3e2c2dbda0",
+     "step": "release: B5 制品打包形状（pack-release --verify）（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/pack_release.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": [
+      "REL_D"
+     ]
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/exportnames/**",
+   "kind": "prefix",
+   "face": "scripts/exportnames",
+   "steps": [
+    {
+     "key": "c82630d64518a6c8",
+     "step": "gofmt -l scripts/exportnames",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "gofmt"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步表工作目录 = ${REPO_ROOT}/scripts/exportnames（1 步）"
+  },
+  {
+   "pattern": "scripts/gates/accept-no-probe.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "a00f316c5e9ccf48",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/gates/check-agent-unit.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "29183305d86b63e4",
+     "step": "agent: backend 单包判据（check-agent-unit.sh · 真跑 go test）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "bash scripts/gates/check-agent-unit.sh"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步）"
+  },
+  {
+   "pattern": "scripts/gates/check-agentd-unit-default.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "d5475e7a459a808e",
+     "step": "本机单元名：agent 单元名缺省须从机名推导（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_agentd_unit_default.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/gates/check-audit-append-only.py",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ccaf4274d193fe0f",
+     "step": "审计面②：审计只追加自证（行数单调 + 前缀链 · 只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check check-audit-append-only` ⇒ `check-audit-append-only` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/gates/check-audit-append-only.py` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/gates/check-audit-disk-match.py",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "780a90baf581ff62",
+     "step": "审计面①：盘上现读 ⟷ 审计末行 after 逐件对拍（只报告 · 基线 29 只许下调）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check check-audit-disk-match` ⇒ `check-audit-disk-match` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/gates/check-audit-disk-match.py` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/gates/check-build-cocoon-optin.sh",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5b32875235bc489d",
+     "step": "茧可选档：仓外虫茧默认关（缺仓出声 · 显式档 fail-closed · 自举档可同步记录 · 阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check check-build-cocoon-optin` ⇒ `check-build-cocoon-optin` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/gates/check-build-cocoon-optin.sh` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/gates/check-gate-bootstrap.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "ecfa97b7f8ee0d50",
+     "step": "门⑦ 门禁自举：最小入口 + hook 零命令面 + 两遍一致 + -h 按标记切（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "bash scripts/gates/check-gate-bootstrap.sh"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步）"
+  },
+  {
+   "pattern": "scripts/gates/check-inspection-card.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "a3abe519fef8dcfb",
+     "step": "体检·卡闸（check-inspection-card · 只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "python3 scripts/gates/check-inspection-card.py"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步）"
+  },
+  {
+   "pattern": "scripts/gates/check-inspection-coverage.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "da79c3aa0baa9249",
+     "step": "体检·覆盖账（check-inspection-coverage · 只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "python3 scripts/gates/check-inspection-coverage.py"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步）"
+  },
+  {
+   "pattern": "scripts/gates/check-inspection-run-match.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "5a0b5e64acae6ed3",
+     "step": "体检·repro（check-inspection-run-match · 只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "python3 scripts/gates/check-inspection-run-match.py"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步）"
+  },
+  {
+   "pattern": "scripts/gates/check-upgrade-local-source.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "9d9f85dad630b078",
+     "step": "本机步取源：升级器本机步必须显式注入 REMOTE/REF（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_upgrade_local_source.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/gates/cli-contract-baseline.json",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "命令树 path 全集真源（newcmd-paths-baseline.json count=412）⇒ 0 门步读它"
+  },
+  {
+   "pattern": "scripts/gates/gate-coverage.config.json",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "门① 覆盖面配置真源"
+  },
+  {
+   "pattern": "scripts/gates/judge-targets.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/gates/mutate-scan",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "ffb6c1bd0667616e",
+     "step": "mutate-scan --self-test（26 条成对负控）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check mutate-scan` ⇒ `mutate-scan` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/gates/mutate-scan` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/gates/mutation-smoke.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "9041c430308065fd",
+     "step": "门66 变异烟测：声明袋变异 ⇒ 目标测试必红（只报告）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "bash scripts/gates/mutation-smoke.sh"
+     ],
+     "env": []
+    },
+    {
+     "key": "e02c4f355b0f8dc6",
+     "step": "门72 变异残态：突变点表逐点判原形/畸形（残态即红 · 阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_mutation_residue.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步） ／ closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/gates/newcmd-paths-baseline.json",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "命令面随动冻结基线件（门78 读它）"
+  },
+  {
+   "pattern": "scripts/gates/overlay-guard.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/gates/precommit-gates.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "b22c3f4af8de7a3b",
+     "step": "devdocs: name --scope devdocs（命名 · 只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_doc_name.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "302c21695d460485",
+     "step": "docs: name --scope repo",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_doc_name.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "114c17cf79fba102",
+     "step": "仓外死指针只读检查（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_outrepo_dead_refs.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "8e97c4e3dde2a228",
+     "step": "门112 冻结面 stale 报告：冻结值 ⟷ 现读 ＋ 刷新正门（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_stale_frozen.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "74d4ef0f5385d8df",
+     "step": "门128 结构化计数判据点：四属性逐处点名 ＋ 权威读数（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_structured_count_assert.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "71e0483643f3a1f0",
+     "step": "门133 缺口账桶内未闭归零：销版清单逐桶 0 未闭（点名到 id · 白名单带理由+到期日 · 阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_gap_bucket_zero.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "3c53d8a312abdbd8",
+     "step": "门55 引用读面：who-references 可用性冒烟（阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "bd84522732fd76b8",
+     "step": "门76 新件登记完整性（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_newfile_registry.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "a775908325064055",
+     "step": "门87 步名↔档位↔严格旗标：表级一致性静态判据（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_step_switch.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "ff6b077a85572a28",
+     "step": "门91 同件自算数字自证：selfcount 标注 ⟷ 现算（只报告 · 现跑 BLOCKED 待治）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_selfcount.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "e342d2dd882b074c",
+     "step": "门96 步数常量扫描：FAST_STEPS 数组 ⟷ 规范计数（只报告 · 规范计数 0 处待补）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_stepcount_drift.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "2cd308311adeb58d",
+     "step": "门99 关自检旋钮元门：提交链上未登记的关自检型旋钮（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_selftest_knobs.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "612670d61e669193",
+     "step": "门① 覆盖：构建清单目录 + 脚本接线（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_gate_coverage.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "9f51f82003be7622",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "2aea1289e35f102c",
+     "step": "门⑦ 门禁自举：最小入口 + hook 零命令面 + 两遍一致 + -h 按标记切（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 scripts/gates/check-gate-bootstrap.sh ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "bash scripts/gates/check-gate-bootstrap.sh"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步命令按名点到（1 步） ／ closure_exec:1 机械推导（14 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/gates/real-gates.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "f6089d28bda105c1",
+     "step": "门115 退件↔登记/排除面一致性：九面覆盖机检＋已退在盘逐件点名（只报告 · 现跑 rc=1：在盘 2 件点名）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_retire_consistency.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "e7ce4554aab1fa51",
+     "step": "门76 新件登记完整性（只报告）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_newfile_registry.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "5d1dc0efa5fcc44d",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（3 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/gates/redaction-probes.sh",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "5995439215429823",
+     "step": "release: R9 脱敏探针集读数（只报告 · 跳 fuzz）（只报告）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check redaction-probes` ⇒ `redaction-probes` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/gates/redaction-probes.sh` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/gates/shard-go-test.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "990ab142feb96fe0",
+     "step": "core: 受影响包 go test（本批改到的包 · 零改动空转）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check shard-go-test` ⇒ `shard-go-test` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/gates/shard-go-test.sh` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据） ／ closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/gates/two-states-gate-mutate.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "c46621956932b160",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/hygiene/check-tracked-large-file.py",
+   "kind": "literal",
+   "face": "core",
+   "steps": [
+    {
+     "key": "d7d1a5d3e3811b2c",
+     "step": "门141 大件入库：已跟踪件超阈值即红（阻断）",
+     "via": "closure:1",
+     "via_rule": "closure:1 · 步命令执行位是 `zerg gate check check-tracked-large-file` ⇒ `check-tracked-large-file` 不在 core/cmd/zerg/gate_inproc_table.go ⇒ M1 脚本档判据件 `scripts/hygiene/check-tracked-large-file.py` 就是这个门的实现件",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure:1 机械推导（1 步 · 步命令 `zerg gate check <id>` → gate_inproc_table.go 的 id→入口 → 本件 `func <入口>(` 唯一命中）"
+  },
+  {
+   "pattern": "scripts/nightly-gate.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "da212966085d8b51",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据） ／ closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/ops/core-watchdog.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "30dc51548797ab89",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据） ／ closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/ops/volume-ready-exec.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/ops/volume-ready-exec.test.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "ddd74d2d56b803e3",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据） ／ closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/probe_first_token.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/run_baseline.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/sandbox/test-relay-sandbox.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "4423e49cb3b8b78d",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/svc/fleet-relay.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "72c0e27403188956",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/svc/setup-zerg.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "52fa734c4a1ec29c",
+     "step": "本机单元名：agent 单元名缺省须从机名推导（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_agentd_unit_default.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "scripts/svc/zerg-dbbackup.sh",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [],
+   "evidence": "gate-coverage.config.json whitelist.scripts 登记面（门① 覆盖面判据）"
+  },
+  {
+   "pattern": "scripts/wall/wall-bridge-mutate.py",
+   "kind": "literal",
+   "face": "repo",
+   "steps": [
+    {
+     "key": "ccf8d04c4a6a44c0",
+     "step": "门③ 接线：scripts 门脚本有没有被闸调用（阻断）",
+     "via": "closure_exec",
+     "via_rule": "closure_exec:1 · 步命令**可执行位**执行 core/cmd/zerg/check_wired_scripts.go ⇒ 该脚本**可执行位**执行本件（只一跳 · 只继承执行它的步 · ✗ 全图闭包）",
+     "outputs": [],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "closure_exec:1 机械推导（1 步 · 步命令可执行位 ⇒ 脚本可执行位引用 · 只一跳 · 只继承该步）"
+  },
+  {
+   "pattern": "shared/**",
+   "kind": "prefix",
+   "face": "shared",
+   "steps": [
+    {
+     "key": "4b7f34293dc684d8",
+     "step": "agent: go test -race ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-agent-race"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "8347fd2562bcb385",
+     "step": "agent: go test ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-agent"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "f844cba36ff1d5bb",
+     "step": "agent: linux  build ./...",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go build"
+     ],
+     "env": [
+      "GOARCH=amd64",
+      "GOOS=linux"
+     ]
+    },
+    {
+     "key": "f9a2a12ea20bbce7",
+     "step": "core: TMPDIR=/tmp go test internal/{statepath,subtask,api,agent} -count=1（Linux 临时根档）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go test"
+     ],
+     "env": [
+      "TMPDIR=/tmp"
+     ]
+    },
+    {
+     "key": "aa072e6af3b1ae15",
+     "step": "core: go test -race ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-core-race"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "d29d0b9d19c8c95c",
+     "step": "core: go test ./... -count=1",
+     "via": "direct",
+     "outputs": [
+      "/tmp/zerg-shard-core"
+     ],
+     "runtime": [
+      "zerg gate check"
+     ],
+     "env": []
+    },
+    {
+     "key": "ecf866752a0e8028",
+     "step": "core: linux  build ./...",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go build"
+     ],
+     "env": [
+      "GOARCH=amd64",
+      "GOOS=linux"
+     ]
+    },
+    {
+     "key": "c481db92eca64c5c",
+     "step": "core: 客户端工具名漏名即红机检（清单 ⟷ rules.yaml 双向 · 阻断）",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go test"
+     ],
+     "env": []
+    },
+    {
+     "key": "2a9e8a8a24f8295e",
+     "step": "gofmt -l agent",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "gofmt"
+     ],
+     "env": []
+    },
+    {
+     "key": "a20fe39b89b2cd37",
+     "step": "gofmt -l core",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "gofmt"
+     ],
+     "env": []
+    },
+    {
+     "key": "c394fc503ceaf077",
+     "step": "gofmt -l shared",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "gofmt"
+     ],
+     "env": []
+    },
+    {
+     "key": "4fd3907db5b36afe",
+     "step": "shared: go test ./... -count=1",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "go test"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步表工作目录 = ${REPO_ROOT}/shared（2 步） ／ ＋ go.mod replace 反向闭包：消费者 agent core（2 步）⇒ 本面 2 步 ＋ 闭包 10 步 = 12 步"
+  },
+  {
+   "pattern": "ui/**",
+   "kind": "prefix",
+   "face": "ui",
+   "steps": [
+    {
+     "key": "a17b56fccdc25733",
+     "step": "cargo fmt --check",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "cargo fmt"
+     ],
+     "env": []
+    },
+    {
+     "key": "7297c11c10f96ecd",
+     "step": "ui: cargo clippy -- -D warnings",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "cargo clippy"
+     ],
+     "env": []
+    },
+    {
+     "key": "6e3da3cdd8a9e10c",
+     "step": "ui: cargo fmt --check",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "cargo fmt"
+     ],
+     "env": []
+    },
+    {
+     "key": "0652e18a92a51d05",
+     "step": "ui: cargo test",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "cargo test"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步表工作目录 = ${REPO_ROOT}/ui（3 步） ／ affected-faces.json 声明 = ${REPO_ROOT}/ui/（2 步）"
+  },
+  {
+   "pattern": "wall/**",
+   "kind": "prefix",
+   "face": "wall",
+   "steps": [
+    {
+     "key": "96a56416b1f8d1e3",
+     "step": "cargo clippy -- -D warnings",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "cargo clippy"
+     ],
+     "env": []
+    },
+    {
+     "key": "c67683fd77f2c022",
+     "step": "cargo fmt --check",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "cargo fmt"
+     ],
+     "env": []
+    },
+    {
+     "key": "8d408693a75ce39b",
+     "step": "cargo test",
+     "via": "direct",
+     "outputs": [],
+     "runtime": [
+      "cargo test"
+     ],
+     "env": []
+    }
+   ],
+   "evidence": "步表工作目录 = ${REPO_ROOT}/wall（3 步）"
+  },
+  {
+   "pattern": "scripts/build/start-zerg-core.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "本机运维：手工起主控（一次性），无门步会调用它",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/build/test-publish-parity.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "发布面人工核验脚本，手工跑",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/calib/calib-local-model.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "标定：本机模型档位人工标定，不进门禁",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/calib/calib-x3-model.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "标定：x3 机型人工标定，不进门禁",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/calib/calib-task-budget.py",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "标定：任务预算人工标定，不进门禁",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/evals/v24_full_test.py",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "评测：v2.4 全量评测脚本，人工按需跑",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/gates/accept-no-probe-selftest.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "门件自测：人工触发的一次性自证脚本",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/gates/probe-build-all-wall-wiring.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "门件探测：人工排查接线用，非门步",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/gates/refresh-docs-selftest.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "门件自测：文档刷新脚本的自证，人工跑",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/gates/refresh-docs.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "文档刷新：人工在收口时跑（pre-commit 走 Go 侧实现）",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/sandbox/test-fleet-sandbox.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "沙箱验证：人工在沙箱机上跑",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/sandbox/test-setup-sandbox.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "沙箱验证：人工在沙箱机上跑",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/sandbox/test-update-sandbox.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "沙箱验证：人工在沙箱机上跑",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/svc/zerg-core-daemon.sh",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "服务运维：手工起停主控守护，无门步",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/wall/two-states-wall-evidence.py",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "墙证据：人工取证脚本（两态对照）",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/wall/wall-macos-evidence.py",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "墙证据：人工取证脚本（macOS）",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  },
+  {
+   "pattern": "scripts/wall/wall-macos-mutate.py",
+   "kind": "literal",
+   "face": "scripts-zero-step",
+   "steps": [],
+   "zero_step": true,
+   "why_not_on_gate": "墙证据：人工反例探针（macOS）",
+   "evidence": "零步件：无门步引用 · 理由见零步登记表"
+  }
+ ],
+ "_closure_edges": {
+  "note": "无入边步的机械推导边（`via=closure:1` / `via=closure_cli:1`），两条机械路径：① 步命令**执行位**是 `zerg gate check <id>` ⇒ core/cmd/zerg/gate_inproc_table.go 的 id→入口函数 ⇒ core/cmd/zerg/*.go 里 `func <入口>(` **唯一**命中者 = 该步实现件；①′（GAP-20261101-11）步命令执行位是 `zerg <子命令> <动作>`（非 gate 族）⇒ `core/cmd/zerg/cmdtable_*.go` 里 `path:` 恰为此二词的那条 ⇒ 同条目的 `run:` 函数 ⇒ `func <run>(` **唯一**命中者 = 实现件（`via=closure_cli:1` · 抽不到即 emit rc=2，✗ 猜）；② id 不在 inproc 表 ⇒ 按 `zerg gate check <id>` 同一把尺解析 `scripts/` 下的判据件（`.py`/`.sh` ＋ 无后缀活门 · 唯一才收）⇒ 该件就是实现件。执行位 = 分号/`||`/`$(…)`/环境变量前缀之后（✗ 引号里的字面量不算）。唯一才收；0 命中（命令不是这条形）与多命中 / 同名多件（判不了）⇒ **不猜**、该步保持无入边，逐条列在 ambiguous。",
+  "count": 161,
+  "closure_1": 160,
+  "closure_cli_1": 1,
+  "steps_total": 222,
+  "steps_with_edge": 210,
+  "steps_declared_inline": 16,
+  "steps_uncovered": 0,
+  "steps_uncovered_sample": [],
+  "inproc_table": "core/cmd/zerg/gate_inproc_table.go",
+  "ambiguous": []
+ },
+ "_unmapped_steps": {
+  "note": "GAP-20261101-11：原「无条目步」15 条的**逐个去向**（A 真抽件 / B 显式 inline）。A 类 = 闭包真抽到唯一实现件（`impl` 指向件 · `evidence` 写清推导链 · 件上面那条 files[].steps 边是它的映射）；B 类 = 确实没有唯一实现件（纯内联命令链）⇒ `inline: true` ＋ 理由非空。★ 两类都是**可反驳的断言**：A 抽不到件 ⇒ emit rc=2；B 一旦被现读反驳（命令执行位点到脚本 / 有 gate id / CLI 子命令能解析出唯一件）⇒ emit rc=2。✗ inline 不是免检章（扣 U4 的是声明，不是沉默）。",
+  "count": 17,
+  "count_a": 1,
+  "count_b": 16,
+  "steps": [
+   {
+    "step": "门137 死码巡检：atlas dead 分级 · 基线棘轮（只报告 · 缺中间件即 BLOCKED）",
+    "kind": "A",
+    "impl": "core/cmd/zerg/atlas_dead.go",
+    "evidence": "closure_cli:1 · 步命令执行位 `zerg atlas dead` ⇒ `core/cmd/zerg/cmdtable_atlas.go` 的 `run: cmdAtlasDead` ⇒ `core/cmd/zerg/atlas_dead.go` 里 `func cmdAtlasDead(` 唯一命中（唯一件才收 · 抽不到即 rc=2，✗ 猜一个顶账）"
+   },
+   {
+    "step": "mcp/gateway/publish/tools + 顶层入口 脚本语法（ast.parse / bash -n）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `$(ext_syntax_cmd .)`：precommit-gates.sh 里该函数生成的『遍历 .py/.sh/无后缀 逐个 ast.parse / bash -n』内联循环；执行体就是这段循环，被检查的件由 glob 运行时决定 ⇒ 没有『改它会漏跑本步』的那一件。"
+   },
+   {
+    "step": "scripts/*.py + scripts/*/*.py 语法（ast.parse）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `${PY_SYNTAX_CMD}`：内联 `python3 - <<'PYEOF'` heredoc 里 ast.parse 全树 .py（含排除表）；执行体是 heredoc，被检查件是 glob 展开 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "scripts/*.sh + scripts/*/*.sh 语法（bash -n）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是字面 `for f in scripts/*.sh scripts/*/*.sh; do bash -n \"$f\"; done` 内联循环：判据全在命令里，\"$f\" 由 glob 运行时决定 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "scripts/*（无后缀 + 首行 #!）按 shebang 语法",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `$(nosuffix_syntax_cmd scripts)` 生成的内联循环（无后缀 + 首行 `#!` ⇒ 按 shebang 调 bash / python3 -m py_compile）：生成串的源是整张步表里的函数，不是该步专属实现件 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "release: B1 工作树无并行半成品（core/agent/ui/wall）（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `git status --porcelain core/ agent/ ui/ wall/ | awk …` 的纯内联判定（只报告）：无可执行位脚本、无 gate id、无 zerg 子命令实现件 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "release: B6 逐件 sha256 与清单相符（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `( cd \"${REL_D}\" && shasum -a 256 -c checksums.txt )` 的内联校验：目标目录/清单由制品目录运行时给出，校验逻辑就在命令里 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "release: B7a arm64 四件逐件验签（P4 即刻拦）（阻断）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `for f in …; do codesign --verify …; done` 内联循环（P4 即刻拦）：被验件由 glob/变量运行时决定，判据是 codesign 调用本身 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "release: B7b 跨架构三件签名（P4 先报告）（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "同 B7a 的内联 `for … codesign --verify` 循环，只是跨架构三件 + 先报告档：件由 glob/变量运行时决定 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "release: B8 子端机群版本一致（名册混版即红）（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `${B8_ROSTER_CMD}`：变量间接（`zerg doctor --json | python3 -c …` 内联 heredoc 比名册版本），判据在 heredoc 里、被比对象由运行时机群名册给出 ⇒ 无唯一实现件。"
+   },
+   {
+    "step": "release: B12 产物树私有面 = 0（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `${B12_CMD}` 变量间接，该变量在 precommit-gates.sh 里按『公开树在否』分两支（在 ⇒ `zerg gate check check-public-tree-private \"${PUB_T}\"`；缺树 ⇒ echo + exit 2）：emit 时定不到唯一一支 ⇒ 无唯一实现件（委托件在此点名：check-public-tree-private）。"
+   },
+   {
+    "step": "release: B14 发布前总闸（八闸成编 · 缺件也拦）（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `${B14_CMD}` 变量间接（有公开树 ⇒ `bash scripts/build/publish-preflight.sh \"${PUB_T}\"`；缺树 ⇒ exit 2）：委托件只在一条分支上跑到，命令本身是两分支内联逻辑 ⇒ 无唯一实现件（委托件在此点名：scripts/build/publish-preflight.sh）。"
+   },
+   {
+    "step": "release: B16 产出树 ⨯ 标记表（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `${B16_CMD}` 变量间接（有公开树 ⇒ `zerg gate check check-public-marks --tree`；缺树 ⇒ exit 2）：运行时分支决定跑不跑，命令格本身是变量 ⇒ 无唯一实现件（委托件在此点名：check-public-marks）。"
+   },
+   {
+    "step": "release: B17 公开快照自测（照 publish/ci 的 run: 步骤原样跑）（只报告）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `${B17_CMD}` 变量间接（有公开树 ⇒ `python3 scripts/build/publish-snapshot-self-test.py`；缺树 ⇒ exit 2）：委托件只在一条分支上跑到，命令格本身是变量 ⇒ 无唯一实现件（委托件在此点名：scripts/build/publish-snapshot-self-test.py）。"
+   },
+   {
+    "step": "门82 hooksPath 挂载链：配置→解析路径→件→执行位（毫秒件 · 阻断）",
+    "kind": "B",
+    "inline": true,
+    "reason": "命令格是 `hp=$(git config --local core.hooksPath …)` → `test -f` → `test -x` → `git ls-files -s` 位检查的**内联链**：判据全在命令里，`.githooks/pre-commit` 是被检查对象（不是实现件：它变了本步自然要重跑，而那由件名本身牵动）⇒ 无唯一实现件。"
+   },
+   {
+    "step": "go: 四模块 build（darwin×2 + 本机×2 · 合并步）",
+    "kind": "B",
+    "inline": true,
+    "reason": "precommit-gates.sh 内联合并调用 go build（四模块）——无单一实现件（纯命令链）"
+   },
+   {
+    "step": "go: 四模块 go vet（合并步）",
+    "kind": "B",
+    "inline": true,
+    "reason": "precommit-gates.sh 内联合并调用 go vet（四模块）——无单一实现件（纯命令链）"
+   }
+  ],
+  "skipped_missing": []
+ },
+ "_closure_exec": {
+  "note": "脚本 ⇒ 脚本**一跳**引用边（`via=closure_exec`），**源与目标都只认可执行位**：步命令在命令位置执行脚本 A（`bash A` / `python3 A` / `env bash A` / 命令替换 `$(bash A)`；`zerg gate check who-references A` 这类**查询参数**不算）⇒ A 在命令位置执行件 B ⇒ B 变更要带**该步**。只做**一跳**（✗ 全图闭包）；只继承执行 A 的那几个 step（✗ 并全族 face）。变量只解析仓根白名单（root/REPO_ROOT/…）与同文本字面量赋值，`${t}` 一类临时目录不解析（自检夹具）。A/B 不存在 ⇒ 静默忽略；A 读不出 ⇒ 该步记 unexpanded、其余步照常。旧宽口径点到但被可执行位否掉的每条都进 rejected（可审计 · ✗ 静默删）。",
+  "count": 41,
+  "files": 21,
+  "sources": 7,
+  "edges": [
+   "devdocs: name --scope devdocs（命名 · 只报告） ⇐ core/cmd/zerg/check_doc_name.go ⇒ scripts/gates/precommit-gates.sh",
+   "docs: name --scope repo ⇐ core/cmd/zerg/check_doc_name.go ⇒ scripts/gates/precommit-gates.sh",
+   "release: B10 公开面全历史敏感审计（只报告） ⇐ core/cmd/zerg/check_history_secrets.go ⇒ scripts/build/publish-public.sh",
+   "release: B5 制品打包形状（pack-release --verify）（只报告） ⇐ core/cmd/zerg/pack_release.go ⇒ scripts/evals/make-manifest.py",
+   "仓外死指针只读检查（只报告） ⇐ core/cmd/zerg/check_outrepo_dead_refs.go ⇒ scripts/gates/precommit-gates.sh",
+   "本机单元名：agent 单元名缺省须从机名推导（阻断） ⇐ core/cmd/zerg/check_agentd_unit_default.go ⇒ scripts/gates/check-agentd-unit-default.sh",
+   "本机单元名：agent 单元名缺省须从机名推导（阻断） ⇐ core/cmd/zerg/check_agentd_unit_default.go ⇒ scripts/svc/setup-zerg.sh",
+   "本机步取源：升级器本机步必须显式注入 REMOTE/REF（阻断） ⇐ core/cmd/zerg/check_upgrade_local_source.go ⇒ scripts/build/zerg-upgrade.sh",
+   "本机步取源：升级器本机步必须显式注入 REMOTE/REF（阻断） ⇐ core/cmd/zerg/check_upgrade_local_source.go ⇒ scripts/gates/check-upgrade-local-source.sh",
+   "门112 冻结面 stale 报告：冻结值 ⟷ 现读 ＋ 刷新正门（只报告） ⇐ core/cmd/zerg/check_stale_frozen.go ⇒ scripts/gates/precommit-gates.sh",
+   "门115 退件↔登记/排除面一致性：九面覆盖机检＋已退在盘逐件点名（只报告 · 现跑 rc=1：在盘 2 件点名） ⇐ core/cmd/zerg/check_retire_consistency.go ⇒ scripts/build/publish-public.sh",
+   "门115 退件↔登记/排除面一致性：九面覆盖机检＋已退在盘逐件点名（只报告 · 现跑 rc=1：在盘 2 件点名） ⇐ core/cmd/zerg/check_retire_consistency.go ⇒ scripts/gates/real-gates.sh",
+   "门128 结构化计数判据点：四属性逐处点名 ＋ 权威读数（只报告） ⇐ core/cmd/zerg/check_structured_count_assert.go ⇒ scripts/gates/precommit-gates.sh",
+   "门133 缺口账桶内未闭归零：销版清单逐桶 0 未闭（点名到 id · 白名单带理由+到期日 · 阻断） ⇐ core/cmd/zerg/check_gap_bucket_zero.go ⇒ scripts/gates/precommit-gates.sh",
+   "门72 变异残态：突变点表逐点判原形/畸形（残态即红 · 阻断） ⇐ core/cmd/zerg/check_mutation_residue.go ⇒ scripts/gates/mutation-smoke.sh",
+   "门76 新件登记完整性（只报告） ⇐ core/cmd/zerg/check_newfile_registry.go ⇒ scripts/gates/precommit-gates.sh",
+   "门76 新件登记完整性（只报告） ⇐ core/cmd/zerg/check_newfile_registry.go ⇒ scripts/gates/real-gates.sh",
+   "门84 受影响面声明表（件面＋步面）：双向差集机检（阻断） ⇐ core/cmd/zerg/check_affected_map.go ⇒ scripts/build/publish-preflight.sh",
+   "门84 受影响面声明表（件面＋步面）：双向差集机检（阻断） ⇐ core/cmd/zerg/check_affected_map.go ⇒ scripts/build/publish-snapshot-self-test.py",
+   "门87 步名↔档位↔严格旗标：表级一致性静态判据（阻断） ⇐ core/cmd/zerg/check_step_switch.go ⇒ scripts/gates/precommit-gates.sh",
+   "门91 同件自算数字自证：selfcount 标注 ⟷ 现算（只报告 · 现跑 BLOCKED 待治） ⇐ core/cmd/zerg/check_selfcount.go ⇒ scripts/gates/precommit-gates.sh",
+   "门96 步数常量扫描：FAST_STEPS 数组 ⟷ 规范计数（只报告 · 规范计数 0 处待补） ⇐ core/cmd/zerg/check_stepcount_drift.go ⇒ scripts/gates/precommit-gates.sh",
+   "门99 关自检旋钮元门：提交链上未登记的关自检型旋钮（只报告） ⇐ core/cmd/zerg/check_selftest_knobs.go ⇒ scripts/gates/precommit-gates.sh",
+   "门① 覆盖：构建清单目录 + 脚本接线（阻断） ⇐ core/cmd/zerg/check_gate_coverage.go ⇒ scripts/gates/precommit-gates.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/build/publish-preflight.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/build/zerg-upgrade.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/chat-eval/run_smoke.py",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/checks/determinism-lint.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/gates/accept-no-probe.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/gates/precommit-gates.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/gates/real-gates.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/gates/two-states-gate-mutate.py",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/nightly-gate.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/ops/core-watchdog.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/ops/volume-ready-exec.test.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/sandbox/test-relay-sandbox.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/svc/fleet-relay.sh",
+   "门③ 接线：scripts 门脚本有没有被闸调用（阻断） ⇐ core/cmd/zerg/check_wired_scripts.go ⇒ scripts/wall/wall-bridge-mutate.py",
+   "门⑦ 门禁自举：最小入口 + hook 零命令面 + 两遍一致 + -h 按标记切（阻断） ⇐ scripts/gates/check-gate-bootstrap.sh ⇒ scripts/gates/precommit-gates.sh",
+   "门⑱ 信任根对拍：运行真源↔审计副本逐字一致 + L-7 仍成立（阻断） ⇐ core/cmd/zerg/check_trustroot_witness.go ⇒ scripts/build/publish-public.sh",
+   "门㊻ 登记表 ↔ 盘上真物：空指/悬空/文案不符（只报告 · 存量 5 处未收敛） ⇐ core/cmd/zerg/check_registry_vs_disk.go ⇒ scripts/build/publish-public.sh"
+  ],
+  "rejected": [
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/build/publish-preflight.sh · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/build/publish-public.sh · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/build/publish-snapshot-self-test.py · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/chat-eval/run_p0.py · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/gates/check-agent-unit.sh · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/gates/check-gate-bootstrap.sh · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/gates/check-inspection-card.py · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/gates/check-inspection-coverage.py · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/gates/check-inspection-run-match.py · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）",
+   "门55 引用读面：who-references 可用性冒烟（阻断） ⇐ scripts/gates/precommit-gates.sh ⇒ scripts/gates/mutation-smoke.sh · 源非可执行位（A 只是参数/数据串里的名字，并未被执行）"
+  ],
+  "unexpanded": []
+ },
+ "_step_io": {
+  "note": "步的三面**只从 `add_step` 命令原文现读**抽出（GAP-20261101-10）· 本块是**汇总读数**（可审计），✗ 不是回填源。outputs 认 `>`/`>>`/`--outdir`/`--out-dir`/`--out`/`--output`/`-o`（含 `=` 形），`/dev/null`、`/dev/std{out,err}`、`/dev/zero`、`&1`/`&2`/`-` **不算产物**；仓根锚定的目标落仓内相对形，仓外绝对路径原样保留；目标是变量 / `-o` 后没词 ⇒ 抽不到（不猜）。runtime 认 go/cargo/zerg/bash-family/python3/node 一类执行体（同一步多体 ⇒ 多值）。空数组 = 事实，✗ 不充数。",
+  "steps_total": 222,
+  "outputs_nonempty": 6,
+  "outputs_no_write_form": 212,
+  "outputs_write_unparsed": 0,
+  "outputs_devnull_only": 4,
+  "runtime_nonempty": 213,
+  "runtime_unrecognized": 9,
+  "env_nonempty_steps": 25,
+  "env_keys": [
+   "B12_CMD",
+   "B14_CMD",
+   "B16_CMD",
+   "B17_CMD",
+   "B8_ROSTER_CMD",
+   "GITHUB_REF_NAME",
+   "GOARCH",
+   "GOOS",
+   "PY_SYNTAX_CMD",
+   "REL_D",
+   "TMPDIR",
+   "V",
+   "ZERG_DEVDOCS_ROOT",
+   "f",
+   "files",
+   "gp",
+   "hp",
+   "m",
+   "n",
+   "o",
+   "ok",
+   "rc"
+  ],
+  "_计数口径": "outputs_no_write_form + outputs_write_unparsed + outputs_devnull_only + outputs_nonempty == steps_total（四类互斥且穷尽 ⇒ 「没写」与「写了但抽不到」不会混为一谈）。env 面**已入 input_fingerprint**。"
+ },
+ "undeclared": {
+  "note": "脚本候选集（gate-coverage.config.json scan.script_globs 现读展开）里**零命名**者 ⇒ 未声明面；按已拍第 3 条默认每轮都跑。✗ 不得读作已声明。",
+  "count": 21,
+  "sample_first20": [
+   "scripts/build/sync-publish-excludes.py",
+   "scripts/gates/all.sh",
+   "scripts/auto/gap-autotask.py",
+   "scripts/auto/idea-collect-cron.sh",
+   "scripts/auto/idle-fill-cron.sh",
+   "scripts/auto/inspect-daily-cron.sh",
+   "scripts/auto/inspect-daily.py",
+   "scripts/auto/inspect.py",
+   "scripts/auto/inspection-collect-cron.sh",
+   "scripts/auto/inspection-fill-cron.sh",
+   "scripts/auto/interface-cron.sh",
+   "scripts/auto/merge-state-cron.sh",
+   "scripts/auto/merge-state.sh",
+   "scripts/auto/nudge-stats.py",
+   "scripts/auto/outbox-print.sh",
+   "scripts/auto/receive-scan-cron.sh",
+   "scripts/hygiene/check-tracked-large-file-说明.md",
+   "scripts/hygiene/tracked-large-allow.tsv",
+   "scripts/ops-tools/failures-negctl.sh",
+   "scripts/ops-tools/failures-zero-check.sh"
+  ]
+ },
+ "dropped_ghosts": [
+  "scripts/build/zerg-build-all"
+ ],
+ "_dropped_ghosts_note": "现读来源点到、但盘上查无的件（✗ 不当声明 ⇒ 不冒「表里有件盘上无」）。"
+}

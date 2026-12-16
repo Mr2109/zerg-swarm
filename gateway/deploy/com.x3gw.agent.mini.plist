@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- local-network-auth: macOS 本地网络隐私不豁免 launchd *agent*（TN3179）；
+         授权面 = 域(daemon/root 豁免) 或 系统级网段白名单（sudo defaults write com.apple.network.local-network
+         Allowed{Ethernet,WiFi}LocalNetworkAddresses），后者须重启生效。见 GAP-20260925-23。 -->
+    <key>Label</key>
+    <string>com.x3gw.agent</string>
+    <key>ProgramArguments</key>
+    <array>
+        <!-- 拨号地址（主控地址）= **可覆盖变量**（GAP-20260927-03 · 照 scripts/build/zerg-swap-agent.sh
+             的 ZERG_SWAP_* `${VAR:-默认}` 体例）：默认值 = 名册可推导的主控地址（core），
+             换地址用环境变量 ZERG_AGENT_CONTROLLER 覆盖本件、不改本件。
+             ★ 现读校验：「拨号地址由名册可推导」由 scripts/gates/check-nodes-roster.py 判据 H 逐字核
+             （host 必须 ∈ {回环 ∪ 名册 nodes 的 host}，端口必须 == 名册 core 端口）。 -->
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>exec /usr/bin/python3 /Users/a1/agent/agent.py --controller "${ZERG_AGENT_CONTROLLER:-http://127.0.0.1:8580}" --registry /Users/a1/agent/agent_models.yaml --log-dir /Users/a1/agent --host 0.0.0.0 --machine mini1</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/a1/agent/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/a1/agent/launchd.err.log</string>
+</dict>
+</plist>

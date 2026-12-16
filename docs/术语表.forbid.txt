@@ -1,0 +1,12 @@
+脑(Hermes)	术语统一：只有「主控」（docs/术语表.tsv）
+脑（Hermes）	术语统一：只有「主控」（docs/术语表.tsv）
+从端	术语统一：只有「子端」（docs/术语表.tsv）
+虫巢	术语统一：只有「虫茧」（docs/术语表.tsv）
+集装箱	术语统一：只有「虫茧」（docs/术语表.tsv）
+pod	术语统一：只有「虫茧」（docs/术语表.tsv）
+container	术语统一：只有「虫茧」（docs/术语表.tsv）
+cocoon-wall	术语统一：只有「茧壁」（docs/术语表.tsv）
+沙箱	术语统一：只有「虫卵」（docs/术语表.tsv）
+容器	术语统一：只有「虫卵」（docs/术语表.tsv）
+工作包	术语统一：只有「单子」（docs/术语表.tsv）
+jieba_dict	术语统一：只有「用户词典」（docs/术语表.tsv）

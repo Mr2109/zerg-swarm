@@ -1,0 +1,76 @@
+zh	en	id	do_not_translate	forbid_zh	forbid_en	owner	note
+虫族	Zerg	Zerg	Zerg			Mr2109	全系统名；代码标识符 zerg / zerg-swarm
+虫群	swarm	swarm	swarm			Mr2109	AGENTS.md:5「虫群 = 模型群」；模块 zerg-swarm
+主控	core	core	core	脑(Hermes)|脑（Hermes）		Mr2109	禁私有称谓（core/cmd/zerg/check_zh_en.go:141-143）
+子端	agent	zerg-agent	zerg-agent	从端		Mr2109	code-quality.md:100；包与二进制 zerg-agent；禁称「客户端」（那是另一个词条）
+客户端	client	client	client			Mr2109	API 调用方（Codex/Claude Code/curl）；与「子端」不是同一物
+虫茧	cocoon	cocoon	cocoon	虫巢|集装箱	pod|container	Mr2109	只此一译；CocoonMeta / Cocoon::render
+茧壁	enclosure	wall	wall		cocoon-wall	Mr2109	2026-10-08 Mr2109 拍：英文正译 enclosure（wall 是代码标识 · cocoon-wall 禁用写法）
+虫卵	egg	egg_id	egg	沙箱|容器	container	Mr2109	术语定名（设计-子端沙箱化 卷首）；端点 /eggs、字段 eggs[]
+卵	egg	egg	egg			Mr2109	= 虫卵 的简写，正文允许使用
+孵化	hatch	hatch	hatch			Mr2109	事件类型 "hatch"（agent/internal/monitor/vitals.go:102）
+孵化器	hatcher	agent/internal/hatch				Mr2109	代码包 agent/internal/hatch；散文层 hatcher 为拟译待拍
+收卵						Mr2109	动作词已定名（设计-子端沙箱化 卷首）；英文待拍 ⇒ 不得进译稿
+在孵卵						Mr2109	同一时刻至多一枚；英文待拍 ⇒ 不得进译稿
+虫须			体征器			Mr2109	旧称「体征器」已作废；英文待拍 ⇒ 不得进译稿
+卵清单	egg inventory					Mr2109	集群级「卵 × 设备」矩阵；拟译待拍
+空窗收走阈值						Mr2109	每枚卵自带（默认 600s）；英文待拍 ⇒ 不得进译稿
+环境需求	environment requirements					Mr2109	卵声明第七项（EnvReq）；拟译待拍
+实测档案	egg profile	EggProfile				Mr2109	agent/internal/monitor/egg_profile.go
+标定铁律	calibration iron rule					Mr2109	容量/预算/阈值必须实测得出；拟译待拍
+默认空铁律	empty-by-default rule					Mr2109	设计-子端沙箱化 §1.1；拟译待拍
+任务	task	task_id	task_id			Mr2109	三层之首；task_id 是 slice_id 的登记别名
+片	slice	slice_id	slice_id			Mr2109	合同级（L1）；slice_id 为真源
+单子	slice	slice_id	slice_id	工作包		Mr2109	= 片（同一实体）；不得另造英文名
+步	step	StepIndex				Mr2109	恢复后从 StepIndex+1 继续
+切片者	slicer	slicer				Mr2109	本地模型、只读产片、不执行；拟译待拍
+切片合同	slice contract					Mr2109	docs/01-设计/切片合同-模板.md；拟译待拍
+执行者	executor					Mr2109	责任前缀 POST_*；拟译待拍
+父代理	parent agent					Mr2109	拟译待拍
+子代理	subagent	subagent				Mr2109	代码 subagent
+小队制						Mr2109	英文待拍 ⇒ 不得进译稿
+承接项						Mr2109	承接项 ≠ 承诺；英文待拍（设计稿 §5.6③ 同款示例）
+自排遗漏						Mr2109	英文待拍 ⇒ 不得进译稿
+回执	receipt	update_receipts	update_receipts			Mr2109	目录 ~/.zerg/update_receipts/
+回执门	receipt gate	receipt_gap	receipt_gap			Mr2109	观测面记录 receipt_gap
+门禁	gate					Mr2109	一步一个退出码；禁尾部软检查
+退码	exit code	rc	rc			Mr2109	rc 三档：0 干净 / 1 命中 / 2 异常
+假红	false positive	KNOWN_FP	KNOWN_FP			Mr2109	core/cmd/zerg/check_zh_en.go:184
+自检	self-test	--selftest	--selftest			Mr2109	必须断言用例条数，防静默截断
+禁用词	forbidden term	FORBID	FORBID			Mr2109	core/cmd/zerg/check_zh_en.go:138-144
+拍板	sign-off					Mr2109	Mr2109 拍定动作；拟译待拍
+落盘	write to disk					Mr2109	产物写进盘，与「只打印到 stdout」相对；拟译待拍
+真源	source of truth	source_of_truth	source_of_truth			Mr2109	frontmatter 必填字段（⑥）
+改码	code modification					Mr2109	拟译待拍
+变异	mutation	mutate-scan	mutate-scan			Mr2109	scripts/gates/mutate-scan
+变异体	mutant					Mr2109	拟译待拍
+文档体系	documentation system	docs	docs			Mr2109	目录 docs/；本主表所在体系
+正式面	public face					Mr2109	路径白名单给资格；拟译待拍
+过程档案	process archive					Mr2109	保持中文、不译、不进站点
+术语表	glossary	术语表.tsv	术语表.tsv			Mr2109	唯一真源 docs/术语表.tsv
+双语	bilingual	languages	languages			Mr2109	配置 languages: [zh, en]，不得硬编码
+显式锚	explicit anchor	{: #slug }	{: #slug }			Mr2109	attr_list；Material 默认把中文标题渲成 _N
+锚冻结	anchor freeze					Mr2109	译页写同一显式锚 ⇒ path#slug 逐字相同
+锚名	slug	slug	slug			Mr2109	冻结规范八条（设计稿 §5.6①）；禁 uuid 当锚名
+元数据头	frontmatter	frontmatter	frontmatter			Mr2109	6 件套必填；未申报字段 = 错
+译页	translated page					Mr2109	拟译待拍
+机翻初稿	machine draft	_drafts	_drafts			Mr2109	落 docs/<lang>/_drafts/，不进正式面
+翻译状态	translation status	translation_status	translation_status			Mr2109	machine_draft | human_draft | reviewed | approved
+漂移	drift					Mr2109	三件套：存在性 / commit 级过期 / 源文注释
+存在性对照	existence check					Mr2109	docs/zh/<path> 与 docs/en/<path> 两侧都要在
+源文注释	source comment					Mr2109	段落级 HTML 注释保留源文；不新增语法
+零改动清单	zero-change list					Mr2109	代码标识符集合相等；Q12 预判据②
+术语表命中率	glossary hit rate					Mr2109	Q12 预判据①；阈值 ≥ 0.9（本仓标定，待实测复核）
+离线检索	offline retrieval	doc_search	doc_search			Mr2109	core/internal/chat/chat_tool_docsearch.go
+切词	tokenization	jieba	jieba			Mr2109	jieba 0.42.1；仓内 24 术语默认切错 13 个
+用户词典	user dictionary	jieba_dict_user	jieba_dict_user		jieba_dict	Mr2109	Material 只认 jieba_dict_user（augmenting）；jieba_dict = replacing ✗
+倒排索引	inverted index					Mr2109	术语被切碎 ⇒ 同一概念分裂成低频词
+召回	recall	recall@10	recall@10			Mr2109	基线：标题族 ≥ 0.85 / 术语族 ≥ 0.90
+块	chunk					Mr2109	词法索引 901 B/块
+锚表	anchor table	docindex.json	docindex.json			Mr2109	docs/docindex.json（旁路与站内共用一张）
+站内搜索	built-in search	plugins.search	plugins.search			Mr2109	Material search plugin；产物 52.8MB
+旁路检索	side-channel retrieval					Mr2109	仓内脚本 + 本地卵；≈10s 级建索引
+本机	ms01	ms01	ms01			Mr2109	2026-09-16 本机角色退役：一律写 ms01；禁旧角色名 local（泛词会误伤英文形容词 ⇒ 真判据是 core/cmd/zerg/check_zh_en.go 的 ROLE_PAT：host: local / Machine: "local"）
+子端机器	x3	x3	x3			Mr2109	机器名不译；Mini / X3 同规
+验收判据	acceptance criterion					Mr2109	拟译待拍
+停手条件	stop condition					Mr2109	拟译待拍

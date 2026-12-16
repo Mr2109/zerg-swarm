@@ -1,0 +1,3 @@
+{"file":"core/internal/api/master_scheduler.go","symbol":"TaskStep.normalize","lines":"314-333","finding":"verified","note":"normalize(n) sets N (if ≤0), Do (from Text if empty), Kind (position-based: 1=do, 2=check, 3=done, default=do); no side effects beyond receiver mutation","ts":"2026-12-13T15:40:29Z","exec_id":"x-8c4e1a47"}
+{"file":"core/internal/api/master_scheduler.go","symbol":"normalizeTaskSteps","lines":"382-386","finding":"verified","note":"wrapper iterates t.Steps calling normalize(i+1); trivially correct","ts":"2026-12-13T15:40:20Z","exec_id":"x-49d2e0d7"}
+

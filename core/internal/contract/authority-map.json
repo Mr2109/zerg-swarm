@@ -1,0 +1,278 @@
+{
+  "schema": "zerg/authority-map/v1",
+  "id": "authority-map.v1",
+  "_出处": "缺口 `Q-021`（§附录十五 A 表 · 波① `T2`/`T3` 同域）—— `任务清单-缺口收口-20260923.md` §`T3` 逐字：把 `--dry-run`/`--confirm`/`--yes` 与 `allow`/`block`/`require_approval` 的对应**写死成表**（不引外部表；两侧**各自闭集**）。",
+  "_一句话": "命令面的三态（干跑 / 确认 / 写旗标）与控制层的三态（放行 / 阻断 / 要人点名）**一一对应写死**——两侧各自闭集，表里出现集合外的值即判红；**干跑与真跑用同一张授权判据**（干跑只决定「这次不执行」，不改变判据）。",
+  "_两档不变量": "**干跑与真跑授权判据 identical**：同一命令、同一组旗标，干跑档打印的「真跑要什么」必须与真跑档的判据**逐字同**（缺 `--yes` 的两档都点名 `--yes`；缺 `--confirm` 的两档都点名 `--confirm`）。干跑**不放宽**任何一格。",
+  "命令面闭集": [
+    {
+      "值": "--dry-run",
+      "档": "干跑",
+      "语义": "只出计划件（零副作用：不落盘、不请求、不杀不停）；**真跑的授权判据一并给**——干跑不是「免检」"
+    },
+    {
+      "值": "--confirm=<目标>",
+      "档": "确认",
+      "语义": "人**点名**目标（值必须与目标**逐字相同**才算点名过它）；D3 档与 `--yes` 同时到才放行"
+    },
+    {
+      "值": "--yes",
+      "档": "写旗标",
+      "语义": "执行许可（D2 起必须给；D3 还要叠加逐字对上的 `--confirm`）"
+    }
+  ],
+  "控制层闭集": [
+    {
+      "值": "allow",
+      "语义": "放行：本次要执行的动作被授权（干跑档的口径 = 本次不执行，故放行；真跑的判据照报）"
+    },
+    {
+      "值": "block",
+      "语义": "阻断：值对不上 / 确认对没凑齐且给了错的 ⇒ 不执行，判用法错（退码 2）"
+    },
+    {
+      "值": "require_approval",
+      "语义": "要人点名：缺 `--confirm` 或缺 `--yes` ⇒ 停在「等一次显式许可」（退码 2 · fail-closed）"
+    }
+  ],
+  "映射": [
+    {
+      "命令面": [],
+      "控制层": "require_approval",
+      "判据": "一个写旗标都没给：要执行 ⇒ 等一次显式许可（缺 `--yes` ⇒ 用法错 2 · **不打主控**）"
+    },
+    {
+      "命令面": [
+        "--dry-run"
+      ],
+      "控制层": "allow",
+      "判据": "干跑：本次不执行 ⇒ 放行；**真跑判据照报**（同一命令加写旗标的判决要一并给，见 `_两档不变量`）"
+    },
+    {
+      "命令面": [
+        "--confirm=<目标>"
+      ],
+      "控制层": "require_approval",
+      "判据": "只点名了目标（D3 档还缺 `--yes`）⇒ 要一次显式许可"
+    },
+    {
+      "命令面": [
+        "--yes"
+      ],
+      "控制层": "allow",
+      "判据": "D2 写旗标到齐 ⇒ 放行（D3 档还要 `--confirm` 值逐字对上）"
+    },
+    {
+      "命令面": [
+        "--confirm=<目标>",
+        "--yes"
+      ],
+      "控制层": "allow",
+      "判据": "D3 确认对到齐 ⇒ 放行"
+    },
+    {
+      "命令面": [
+        "--confirm=<别的值>"
+      ],
+      "控制层": "block",
+      "判据": "`--confirm` 的值与目标**不逐字相同** ⇒ 阻断（判用法错 2 · **执行前判**：不读口令、不碰目标）"
+    },
+    {
+      "命令面": [
+        "--dry-run",
+        "--yes"
+      ],
+      "控制层": "block",
+      "判据": "干跑与写旗标**同给 = 两道确认档自相矛盾** ⇒ 阻断（判用法错 2 · detail=`dry_run_yes_conflict` · **执行前判**：不读口令、不碰目标）；实现侧唯一共享判定 `dryRunYesConflict`（`core/cmd/zerg/guard.go` · 逐命令在自己的唯一写盘点之前调用 · `GAP-20260927-376`）——本格原写 `allow`，与已收紧的实现相悖（45 条命令现跑 rc 2），本批按现实现改 `block`"
+    },
+    {
+      "命令面": [
+        "--dry-run",
+        "--confirm=<目标>"
+      ],
+      "控制层": "allow",
+      "判据": "干跑 + 点名目标：本次不执行 ⇒ 放行。★（GAP-20260927-354）实测 `--dry-run` 判在确认档**之前**（core restart / task pause / sched pause / itask interval set / agent workers set 现跑 `--dry-run --confirm=<别的值>` 一律 rc=0）⇒ **本行不得用作「`--confirm` 校验存在」的证据**；判值校验一律走不带干跑、不带 `--yes` 的 `--confirm=<别的值>` 那一格（rc=2 · 零写）"
+    },
+    {
+      "命令面": [
+        "--dry-run",
+        "--confirm=<目标>",
+        "--yes"
+      ],
+      "控制层": "block",
+      "判据": "`--dry-run` 与 `--yes` 同给即自相矛盾（`--confirm` 齐不齐同判）⇒ 阻断（判用法错 2 · detail=`dry_run_yes_conflict` · 执行前判）；与上一条同为「两档不许同给」的两条子集格 —— 本格原写 `allow`，按现实现改 `block`"
+    }
+  ],
+  "同判据例": [
+    {
+      "命令": "model opts set（`Q-102` 唯一模型面写口）",
+      "干跑": [
+        "model",
+        "opts",
+        "set",
+        "__MODEL__",
+        "--set",
+        "temperature=0.8",
+        "--dry-run"
+      ],
+      "真跑": [
+        "model",
+        "opts",
+        "set",
+        "__MODEL__",
+        "--set",
+        "temperature=0.8"
+      ],
+      "要同的词": "--yes",
+      "真跑退码": 2
+    },
+    {
+      "命令": "config reload（`Q-100` 热加载）",
+      "干跑": [
+        "config",
+        "reload",
+        "--path",
+        "__FLEET__",
+        "--dry-run"
+      ],
+      "真跑": [
+        "config",
+        "reload",
+        "--path",
+        "__FLEET__"
+      ],
+      "要同的词": "--yes",
+      "真跑退码": 2
+    },
+    {
+      "命令": "model add（`Q-099` 写名册）",
+      "干跑": [
+        "model",
+        "add",
+        "--path",
+        "__FLEET__",
+        "--host",
+        "ms01",
+        "--model",
+        "m-x",
+        "--file",
+        "/models/m-x.gguf",
+        "--dry-run"
+      ],
+      "真跑": [
+        "model",
+        "add",
+        "--path",
+        "__FLEET__",
+        "--host",
+        "ms01",
+        "--model",
+        "m-x",
+        "--file",
+        "/models/m-x.gguf",
+        "--confirm",
+        "m-x"
+      ],
+      "要同的词": "--yes",
+      "真跑退码": 2
+    }
+  ],
+  "授权类闭集": [
+    {
+      "值": "D2",
+      "语义": "有影响但可逆：`--yes` 即可（`catalog()` 里登记 `dangerSpec{D2}`）"
+    },
+    {
+      "值": "D3",
+      "语义": "不可逆：`--confirm=<目标>` 与 `--yes` 同时到才执行（`catalog()` 里登记 `dangerSpec{D3}`）"
+    },
+    {
+      "值": "无闸",
+      "语义": "**无闸**：既无 danger 档、`usage` 也无写旗标（`--yes`/`--confirm`/`--out`）⇒ 属「未声明/未白名单」；进白名单须给 `理由`＋`出处`，`理由` 里逐字写「无闸」"
+    }
+  ],
+  "写面登记": [
+    {
+      "命令": "agent reload",
+      "授权类": "D2",
+      "理由": "D2 —— `agent reload` 真打 `POST http://<host>:<port>/infer/reload`（改子端在跑引擎态 · 必带 `X-Auth-Token`）；`catalog()` 已挂 `dangerSpec{D2}`（`opened`）+ `usage` 声明 `--yes [--dry-run]`；默认档 fail-closed：缺 `--yes` ⇒ 退 2（`guard.go` 的 `writeGuardYes`）· `--dry-run` 只出计划件（2026-10-14 拍：补实现，令波1 声明的三态成真）",
+      "出处": "GAP-20260927-90 · 门100 现读（2026-10-14 补实现随动）"
+    },
+    {
+      "命令": "approve keygen",
+      "授权类": "D3",
+      "理由": "D3 —— `approve keygen` 真写操作员密钥对（私钥口令加密落盘 · 公钥给消费者验签）；**换钥路**归档并 `os.Remove` 旧钥（旧件全废 · 不可逆）；`catalog()` 已挂 `dangerSpec{D3}`（`opened`）+ `usage` 声明 `--yes [--dry-run]`；默认档 fail-closed：缺 `--yes` ⇒ 退 2（`guard.go` 的 `writeGuardYes`）· 换钥路还要 `--confirm=<旧 key_id>` · `--dry-run` 只出计划件（2026-10-14 拍：补实现）",
+      "出处": "GAP-20260927-90 · 门100 现读（2026-10-14 补实现随动）"
+    },
+    {
+      "命令": "dev edit",
+      "授权类": "无闸",
+      "理由": "无闸 —— 门100 现读「已登记 danger 但 usage 未声明对应旗标」：`catalog()` 有 danger 档，而 `usage` 无 `--yes`/`--confirm` ⇒ 声明面无闸（未声明）",
+      "出处": "GAP-20260927-90 · 门100 现读"
+    },
+    {
+      "命令": "dev verify",
+      "授权类": "D2",
+      "理由": "D2 —— `dev verify` 真写 `dist/candidates/<id>/evidence.json`（判据物 · 仓内工作树）；`catalog()` 已挂 `dangerSpec{D2}`（`opened`）+ `usage` 声明 `[--dry-run | --yes]`；默认档 fail-closed（缺 `--yes` 退 2）（GAP-20260927-140 ① · Mr2109 2026-10-08 拍）",
+      "出处": "GAP-20260927-140 ① · 门100 现读"
+    }
+,
+    {
+      "命令": "dev proposal",
+      "授权类": "D2",
+      "理由": "D2 —— `dev proposal new` 会写提案件（`family_dev.go` 的 `cmdDevProposalNew`：`os.MkdirAll` + `os.OpenFile`）；`catalog()` 已挂 `dangerSpec{D2}`（`opened`）+ `usage` 声明 `[--dry-run | --yes]`；默认档 fail-closed（GAP-20260927-140 ① · Mr2109 2026-10-08 拍）",
+      "出处": "GAP-20260927-140 ① · 门100 现读 · 写点 family_dev.go"
+    },
+    {
+      "命令": "dev receipt",
+      "授权类": "D2",
+      "理由": "D2 —— `dev receipt new` 会写回执件（`family_receipt.go` 的 `cmdReceiptNew`：`os.MkdirAll` + `os.WriteFile`）；`catalog()` 已挂 `dangerSpec{D2}`（`opened`）+ `usage` 声明 `[--dry-run | --yes]`；默认档 fail-closed（GAP-20260927-140 ① · Mr2109 2026-10-08 拍）",
+      "出处": "GAP-20260927-140 ① · 门100 现读 · 写点 family_receipt.go"
+    },
+    {
+      "命令": "isolate-ro",
+      "授权类": "无闸",
+      "理由": "无闸 —— `isolate-ro new` 的写面已**真搬进 Go 真身**（`isolate_ro.go` 的 `isolateRoGateMain`；`family_isolate_ro.go` 只做入口转发，✗ 不再 exec `scripts/dev/isolate-ro.sh`），落盘点全在**副本目录**（`os.MkdirAll`/`os.OpenFile`/`os.WriteFile`，✗ 不碰真仓），而 `catalog()` 无 danger 档、`usage` 无写旗标 ⇒ 声明面无闸（未声明）",
+      "出处": "GAP-20260927-90 · 门100 现读 · 写面 Go 真身 isolate_ro.go（isolateRoGateMain · 写只落副本目录）"
+    },
+    {
+      "命令": "gate run",
+      "授权类": "无闸",
+      "理由": "无闸 —— `gate run` 经 `exec.Command(bash precommit-gates.sh)` 转出写面（`gate.go:255`，会写趟目录/台账），而 `catalog()` 无 danger 档、`usage` 无写旗标 ⇒ 声明面无闸（未声明）",
+      "出处": "GAP-20260927-90 · 门100 现读 · 写面 exec 转出 gate.go:255"
+    },
+    {
+      "命令": "gate bench",
+      "授权类": "无闸",
+      "理由": "无闸 —— `gate bench` 建临时日志目录并 `exec.Command(bash <门脚本>)`（`family_gate_bench.go`：`os.MkdirTemp`(:108) / `os.Create`(:123) / `exec`(:129)；临时日志 defer 自回收），而 `catalog()` 无 danger 档、`usage` 无写旗标 ⇒ 声明面无闸（未声明）",
+      "出处": "GAP-20260927-90 · 门100 现读 · 写面 family_gate_bench.go:123/:129"
+    }
+    ,{
+      "命令": "swap core",
+      "授权类": "D3",
+      "理由": "D3 —— `swap core` 的换件写面已**真搬进本件**（`family_swap_core.go`；✗ 不再 exec `scripts/build/zerg-swap-core.sh`；★ 2026-10-09 该壳件已登记退场 `DEV-2055`/`GAP-20261008-16`，行为由 Go 真身承载）：落盘点 = 备份件 `bin/_history/…bak-<ts>`（`cp -p`）＋ 构建产件 `bin/zerg-core`（`bash scripts/build/build-all.sh --only-core` **薄壳**）＋ 运行日志 `$LOG`（`appendLog`）；codesign/launchctl/curl/python3 皆**薄壳**；`catalog()` 已挂 `dangerSpec{D3}`（`opened`）+ `usage` 声明 `[--dry-run | --yes]`；**写盘档**（裸跑 / `--swap` / `--dry-run` / `--yes`）走本层 fail-closed 授权门（`guard.go` 的 `writeGuardDryRun` / `writeGuardYes`）；只读档（`--help` / `--self-test-rollback`）原样透传、不进门（GAP-20260927-140 ① · Mr2109 2026-10-08 拍「默认档要 fail-closed」）",
+      "出处": "GAP-20260927-140 ① · 门100 现读 · 写面真身 family_swap_core.go（备份 cp -p · 产件 build-all.sh · 日志 appendLog）"
+    }
+    ,{
+      "命令": "swap agent",
+      "授权类": "D3",
+      "理由": "D3 —— `swap agent` 的行为已**真搬进本件**（`swap_agent.go`；✗ 不再 exec `scripts/build/zerg-swap-agent.sh`；★ 2026-10-09 该壳件已登记退场 `DEV-2055`/`GAP-20261008-16`，行为由 Go 真身承载）：现读**只报告档**（裸跑 / `--check`）零写——六闸只做 git/codesign/curl/python3（皆**薄壳**），唯一落盘 = 运行日志 `$LOG`（`appendLog`）；`--swap` 真换件档未开放（rc=2 零副作用）；`catalog()` 已挂 `dangerSpec{D3}`（`opened`）+ `usage` 声明 `[--dry-run | --yes]`；**写盘档**（裸跑 / `--swap` / `--dry-run` / `--yes`）走本层 fail-closed 授权门（`guard.go` 的 `writeGuardDryRun` / `writeGuardYes`）；只读档（`--check` / `--self-test` / `--machine` / `--label`）原样透传、不进门（GAP-20260927-140 ① · Mr2109 2026-10-08 拍「默认档要 fail-closed」）",
+      "出处": "GAP-20260927-140 ① · 门100 现读 · 写面真身 swap_agent.go（只报告档 · 唯一落盘 = 日志 appendLog）"
+    }
+    ,{
+      "命令": "swap ui",
+      "授权类": "D3",
+      "理由": "D3 —— `swap ui` 的行为已**真搬进本件**（`swap_ui.go`；✗ 不再 exec `scripts/build/zerg-swap-ui.sh`；★ 2026-10-09 该壳件已登记退场 `DEV-2055`/`GAP-20261008-16`，行为由 Go 真身承载）：现读**只报告档**（裸跑 / `--check`）零写——六闸只做 git/codesign/pgrep/lsof/python3（皆**薄壳**），唯一落盘 = 运行日志 `$LOG`（`appendLog`）；`--swap` 真换件档未开放（rc=2 零副作用）；`catalog()` 已挂 `dangerSpec{D3}`（`opened`）+ `usage` 声明 `[--dry-run | --yes]`；**写盘档**（裸跑 / `--swap` / `--dry-run` / `--yes`）走本层 fail-closed 授权门（`guard.go` 的 `writeGuardDryRun` / `writeGuardYes`）；只读档（`--check`）原样透传、不进门（GAP-20260927-140 ① · Mr2109 2026-10-08 拍「默认档要 fail-closed」）",
+      "出处": "GAP-20260927-140 ① · 门100 现读 · 写面真身 swap_ui.go（只报告档 · 唯一落盘 = 日志 appendLog）"
+    }
+    ,{
+      "命令": "deploy launch",
+      "授权类": "D3",
+      "理由": "D3 —— `deploy launch` 真落**意图件**（`deploy_launch.go` 的 `dplWriteIntent`：`os.MkdirAll` + `os.OpenFile` · 落点 `~/.zerg/deploy_launch/`）＋ `ssh` 到节点跑发布器（`dplSSH`）⇒ 是写面；`catalog()` 已挂 `dangerSpec{D3}`（`opened`）+ `usage` 声明 `[--dry-run | --yes]`；**写盘档**（裸跑 / `--dry-run` / `--yes`）走本层 fail-closed 授权门（`guard.go` 的 `writeGuardYes` —— 本命令**有自己的 `--dry-run` 支**，照 `dev proposal new` 同型，✗ 不用 `writeGuardDryRun`）（GAP-20260927-140 ① · 门100 写面登记 · 2026-10-08 真搬后成写面）",
+      "出处": "GAP-20260927-140 ① · 门100 现读 · 写面 deploy_launch.go（意图件落盘 dplWriteIntent）"
+    }
+  ],
+  "写面登记_说明": "本表照「无对应」一格体例：**写面登记** = 每一处会写盘的命令面点名自己的**授权类**；授权类取 `授权类闭集`（`D2`/`D3`/`无闸`）。**无闸**一档 = 该写面没有闸（既无 danger 档、`usage` 也无写旗标）⇒ 必须显式进白名单、`理由` 里逐字写「无闸」（✗ 不许把「未声明/未白名单」写成「已授权」= 洗白）。本批只登记门100 现读「未声明/未白名单」的 4 条；已登记 danger 且 `usage` 已声明旗标的写面由 `catalog()` 的 `dangerSpec` 登记、本表不重复列。",
+  "无对应_说明": "`无对应` 一格**显式写出**（不是漏项）：命令面八个旗标子集（∅ / `--dry-run` / `--confirm` / `--yes` / `--confirm+--yes` / `--dry-run+--yes` / `--dry-run+--confirm` / `--dry-run+--confirm+--yes`）**逐条都有对应** ⇒ 本表 `无对应` 为空表；哪天真出现「该格没有对应」的格子，写进 `无对应` 并在 `理由` 里逐字带上「无对应」（判据见 `cli_authority_map_test.go` 的 `TestAuthorityMapGridCompleteness`）。",
+  "无对应": []
+}

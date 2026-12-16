@@ -1,0 +1,9 @@
+{
+  "_口径": "写面 × 计划绑定 棘轮（只许变好）：unbound_max 只许下调、bindings_min 只许上调；反向调整＝放宽，一律不做 —— `--check` 现读盘面比对、`--emit` 按现读收紧（口径同 affected-map 棘轮：上限取 min、下限取 max）。绑定 ≠ 帮助文本里提一句：只认写面自己（或其包内辅助件）把 PlanID 落进审计行。★ 接线状态（现读）：入口 planBindingGateMain（core/cmd/zerg/plan_binding.go）已在 gate_inproc_table.go 挂键 `check-plan-bindings` ⇒ 正门 `zerg gate check check-plan-bindings (--check | --emit)` 可跑；`cd core && go test ./cmd/zerg -run TestPlanBinding` 是夹具面（假仓四态 ＋ 两条负控）。",
+  "schema": "plan-bindings/1",
+  "unbound_max": 0,
+  "bindings_min": 3,
+  "_取数": "2026-11-06 现读（L1-T5b 把 dev rollback 的审计行接上 plan_id 之后）：写面调用点 3 处（core/cmd/zerg/cmdtable_fs.go「fs write」→ cmdFSWrite · cmdtable_dev.go「dev edit」→ cmdDevEdit ·「dev rollback」→ cmdDevRollback）；落 PlanID 审计行的 3 处 —— cmdFSWrite（fsWriteAuditLine{PlanID: planTraceID(inv)}）· cmdDevEdit（editAuditLine{PlanID: planTraceID(inv)}）· cmdDevRollback（devRollbackAuditLine{PlanID: planTraceID(inv)} · `plan_id,omitempty` ⇒ 没绑计划时键不出现、老记录形状不变）。三处同一条取值口径：`--plan` 旗标优先、缺则 $ZERG_PLAN_ID。故 unbound_max=0、bindings_min=3 = 已绑 3/3（100%）· 未绑 0。（更正记一笔：首版读数器按空行 func 切正文，把结构体标签 plan_id 卷进了 devEditNote 的函数体，误读 3/3 并 emit 成 0/3；改花括号精确切后现读 2/3 —— 这一次的 3/3 是**真绑**：rollback 行自己落了 PlanID，`--check` 现读可复核。）",
+  "_判据": "P1 未绑写面数 > unbound_max ⇒ 红（写面没接绑定，或既有绑定被拆）；P2 已绑写面数 < bindings_min ⇒ 红（有处绑定失效）。绑定判定：该面 `run:` 指向的处理器正文（按花括号精确切 · 去 // 与 /* */ 注释 · 跳字符串）里出现 PlanID 落审计行的形态，或沿包内顶层函数调用闭包（深度 ≤ 3）走到这样的正文 ⇒ 已绑；只在注释 / 帮助文本里提一句 ⇒ 仍算未绑。fail-closed ⇒ rc=2：表读不到 / 解析失败 / 缺 unbound_max 或 bindings_min（缺键 ≠ 0）/ 某面调用点现读不是恰 1 处 / 处理器正文找不着 —— 一律判不了，不拿半份读数冒充全量。",
+  "_上调理由": "首次上线取现读实测（已绑 2 / 未绑 1），此后只朝「更好」方向动：dev rollback 把 PlanID 落进回滚行后跑一次 `--emit` ⇒ unbound_max 1 → 0、bindings_min 2 → 3（本版已落）。新增写面时 P1 当场变红（先绑再接）。✗ 不靠删调用点 / 只改注释来「变好」—— 调用点不全直接 rc=2；也 ✗ 因为读数变差就自动放宽（那等于把关拆掉，现读变差正是下一次 check 该红的地方；真要改基线须人改此表并在本格写明理由）。"
+}

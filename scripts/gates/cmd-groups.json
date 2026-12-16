@@ -1,0 +1,1886 @@
+{
+  "schema": "zerg/cmd-groups/1",
+  "families": 73,
+  "groups": 182,
+  "commands": 422,
+  "table": [
+    {
+      "id": "agent.obs",
+      "family": "agent",
+      "title": "查看 · 列举 · 日志",
+      "tier": "ro",
+      "members": [
+        "agent ls",
+        "agent show",
+        "agent models",
+        "agent logs",
+        "agent engines",
+        "agent slots"
+      ]
+    },
+    {
+      "id": "agent.probe",
+      "family": "agent",
+      "title": "连通性探测",
+      "tier": "ro",
+      "members": [
+        "agent ping",
+        "agent probe"
+      ]
+    },
+    {
+      "id": "agent.mut",
+      "family": "agent",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "agent forget",
+        "agent reload",
+        "agent restart",
+        "agent unload",
+        "agent load"
+      ]
+    },
+    {
+      "id": "agent.run",
+      "family": "agent",
+      "title": "执行与启动",
+      "tier": "D3",
+      "members": [
+        "agent deploy",
+        "agent run",
+        "agent bench",
+        "agent bootstrap"
+      ]
+    },
+    {
+      "id": "agent.other",
+      "family": "agent",
+      "title": "名册与回收",
+      "tier": "D3",
+      "members": [
+        "agent registry",
+        "agent reap"
+      ]
+    },
+    {
+      "id": "agent.workers",
+      "family": "agent",
+      "title": "子端并发",
+      "tier": "D2",
+      "members": [
+        "agent workers set",
+        "agent workers show"
+      ]
+    },
+    {
+      "id": "agent.scheduler",
+      "family": "agent",
+      "title": "子端调度",
+      "tier": "D2",
+      "members": [
+        "agent scheduler set"
+      ]
+    },
+    {
+      "id": "ai.other",
+      "family": "ai",
+      "title": "问茧内 AI 通道",
+      "tier": "ro",
+      "members": [
+        "ai chat"
+      ]
+    },
+    {
+      "id": "api.obs",
+      "family": "api",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "api ls"
+      ]
+    },
+    {
+      "id": "api.other",
+      "family": "api",
+      "title": "接口描述面",
+      "tier": "ro",
+      "members": [
+        "api openapi"
+      ]
+    },
+    {
+      "id": "api.log",
+      "family": "api",
+      "title": "日志与观测",
+      "tier": "ro",
+      "members": [
+        "api help"
+      ]
+    },
+    {
+      "id": "api.run",
+      "family": "api",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "api serve"
+      ]
+    },
+    {
+      "id": "apply.root",
+      "family": "apply",
+      "title": "执行意图件",
+      "tier": "D3",
+      "members": [
+        "apply"
+      ]
+    },
+    {
+      "id": "approve.obs",
+      "family": "approve",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "approve ls",
+        "approve show"
+      ]
+    },
+    {
+      "id": "approve.mut",
+      "family": "approve",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "approve new",
+        "approve rotate",
+        "approve signoff",
+        "approve waiver"
+      ]
+    },
+    {
+      "id": "approve.other",
+      "family": "approve",
+      "title": "操作员密钥",
+      "tier": "D3",
+      "members": [
+        "approve keygen"
+      ]
+    },
+    {
+      "id": "approve.plan",
+      "family": "approve",
+      "title": "意图件签 · 验",
+      "tier": "D2",
+      "members": [
+        "approve plan",
+        "approve verify-plan"
+      ]
+    },
+    {
+      "id": "signer.other",
+      "family": "signer",
+      "title": "审批签名者密钥",
+      "tier": "D3",
+      "members": [
+        "signer keygen",
+        "signer show-signer",
+        "signer sign"
+      ]
+    },
+    {
+      "id": "archive.other",
+      "family": "archive",
+      "title": "归档件与挂载",
+      "tier": "D2",
+      "members": [
+        "archive hash",
+        "archive manifest",
+        "archive mount"
+      ]
+    },
+    {
+      "id": "archive.ver",
+      "family": "archive",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "archive verify"
+      ]
+    },
+    {
+      "id": "ask.root",
+      "family": "ask",
+      "title": "单次推理",
+      "tier": "ro",
+      "members": [
+        "ask"
+      ]
+    },
+    {
+      "id": "atlas.other",
+      "family": "atlas",
+      "title": "图谱与死码",
+      "tier": "ro",
+      "members": [
+        "atlas map",
+        "atlas dead"
+      ]
+    },
+    {
+      "id": "atlas.obs",
+      "family": "atlas",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "atlas show"
+      ]
+    },
+    {
+      "id": "audit.other",
+      "family": "audit",
+      "title": "覆盖与硬编码地址",
+      "tier": "ro",
+      "members": [
+        "audit cover",
+        "audit hardcoded-addr"
+      ]
+    },
+    {
+      "id": "build.obs",
+      "family": "build",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "build ls",
+        "build show"
+      ]
+    },
+    {
+      "id": "build.ver",
+      "family": "build",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "build doctor"
+      ]
+    },
+    {
+      "id": "build.other",
+      "family": "build",
+      "title": "全量构建与茧壁",
+      "tier": "D3",
+      "members": [
+        "build all",
+        "build wall"
+      ]
+    },
+    {
+      "id": "build.mut",
+      "family": "build",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "build release"
+      ]
+    },
+    {
+      "id": "calib.obs",
+      "family": "calib",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "calib ls",
+        "calib show"
+      ]
+    },
+    {
+      "id": "calib.run",
+      "family": "calib",
+      "title": "执行与启动",
+      "tier": "D2",
+      "members": [
+        "calib run"
+      ]
+    },
+    {
+      "id": "chat.root",
+      "family": "chat",
+      "title": "开会话（根动作）",
+      "tier": "ro",
+      "members": [
+        "chat"
+      ]
+    },
+    {
+      "id": "chat.mut",
+      "family": "chat",
+      "title": "会话生命周期与编辑",
+      "tier": "D2",
+      "members": [
+        "chat new",
+        "chat abort",
+        "chat steer",
+        "chat rm",
+        "chat regenerate",
+        "chat rename",
+        "chat pin",
+        "chat compact",
+        "chat edit"
+      ]
+    },
+    {
+      "id": "chat.obs",
+      "family": "chat",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "chat ls",
+        "chat show",
+        "chat export",
+        "chat turns",
+        "chat events",
+        "chat handoffs",
+        "chat resumes",
+        "chat recall"
+      ]
+    },
+    {
+      "id": "chat.run",
+      "family": "chat",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "chat send",
+        "chat ask"
+      ]
+    },
+    {
+      "id": "chat.ver",
+      "family": "chat",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "chat verify"
+      ]
+    },
+    {
+      "id": "chat.alias",
+      "family": "chat",
+      "title": "会话别名",
+      "tier": "ro",
+      "members": [
+        "chat alias set",
+        "chat alias ls",
+        "chat alias rm"
+      ]
+    },
+    {
+      "id": "chat.modelarch",
+      "family": "chat",
+      "title": "会话模型与归档",
+      "tier": "D2",
+      "members": [
+        "chat model",
+        "chat default",
+        "chat archive"
+      ]
+    },
+    {
+      "id": "chat.compactfind",
+      "family": "chat",
+      "title": "检索与上下文压缩",
+      "tier": "ro",
+      "members": [
+        "chat search",
+        "chat compact-log",
+        "chat compact-reset"
+      ]
+    },
+    {
+      "id": "ci.other",
+      "family": "ci",
+      "title": "CI 全绿读数",
+      "tier": "ro",
+      "members": [
+        "ci green"
+      ]
+    },
+    {
+      "id": "cocoon.obs",
+      "family": "cocoon",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "cocoon ls",
+        "cocoon status",
+        "cocoon info",
+        "cocoon tree",
+        "cocoon graph"
+      ]
+    },
+    {
+      "id": "cocoon.other",
+      "family": "cocoon",
+      "title": "开关 · 绑定 · 详查",
+      "tier": "D3",
+      "members": [
+        "cocoon open",
+        "cocoon close",
+        "cocoon inspect",
+        "cocoon bind",
+        "cocoon broker"
+      ]
+    },
+    {
+      "id": "cocoon.run",
+      "family": "cocoon",
+      "title": "执行与启动",
+      "tier": "D3",
+      "members": [
+        "cocoon exec",
+        "cocoon pack",
+        "cocoon xfer"
+      ]
+    },
+    {
+      "id": "cocoon.log",
+      "family": "cocoon",
+      "title": "日志与观测",
+      "tier": "ro",
+      "members": [
+        "cocoon logs"
+      ]
+    },
+    {
+      "id": "cocoon.ver",
+      "family": "cocoon",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "cocoon verify"
+      ]
+    },
+    {
+      "id": "code.other",
+      "family": "code",
+      "title": "找码与读数复核",
+      "tier": "ro",
+      "members": [
+        "code find",
+        "code callers",
+        "code denom-recount",
+        "code git-two-way",
+        "code audit-readings",
+        "code const-dup",
+        "code py",
+        "code json"
+      ]
+    },
+    {
+      "id": "code.obs",
+      "family": "code",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "code show",
+        "code blame",
+        "code context"
+      ]
+    },
+    {
+      "id": "code.ver",
+      "family": "code",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "code diff"
+      ]
+    },
+    {
+      "id": "compat.obs",
+      "family": "compat",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "compat list"
+      ]
+    },
+    {
+      "id": "compat.ver",
+      "family": "compat",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "compat check"
+      ]
+    },
+    {
+      "id": "compat.other",
+      "family": "compat",
+      "title": "迁移与清单",
+      "tier": "ro",
+      "members": [
+        "compat migrate",
+        "compat manifest"
+      ]
+    },
+    {
+      "id": "config.mut",
+      "family": "config",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "config reload"
+      ]
+    },
+    {
+      "id": "context.obs",
+      "family": "context",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "context ls",
+        "context show"
+      ]
+    },
+    {
+      "id": "context.log",
+      "family": "context",
+      "title": "日志与观测",
+      "tier": "ro",
+      "members": [
+        "context stats"
+      ]
+    },
+    {
+      "id": "context.other",
+      "family": "context",
+      "title": "端口设置",
+      "tier": "D2",
+      "members": [
+        "context set-port"
+      ]
+    },
+    {
+      "id": "core.obs",
+      "family": "core",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "core status",
+        "core ps"
+      ]
+    },
+    {
+      "id": "core.log",
+      "family": "core",
+      "title": "日志与观测",
+      "tier": "ro",
+      "members": [
+        "core logs"
+      ]
+    },
+    {
+      "id": "core.other",
+      "family": "core",
+      "title": "守护 · 数据库 · 自更新",
+      "tier": "D3",
+      "members": [
+        "core daemon",
+        "core db",
+        "core update"
+      ]
+    },
+    {
+      "id": "core.mut",
+      "family": "core",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "core load",
+        "core restart",
+        "core stop",
+        "core reload"
+      ]
+    },
+    {
+      "id": "core.run",
+      "family": "core",
+      "title": "执行与启动",
+      "tier": "D3",
+      "members": [
+        "core start"
+      ]
+    },
+    {
+      "id": "deploy.other",
+      "family": "deploy",
+      "title": "发布到机群",
+      "tier": "D3",
+      "members": [
+        "deploy launch"
+      ]
+    },
+    {
+      "id": "dev.mut",
+      "family": "dev",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "dev release",
+        "dev rollback",
+        "dev edit",
+        "dev reclaim"
+      ]
+    },
+    {
+      "id": "dev.other",
+      "family": "dev",
+      "title": "提案与候选构建",
+      "tier": "D2",
+      "members": [
+        "dev proposal",
+        "dev build"
+      ]
+    },
+    {
+      "id": "dev.ver",
+      "family": "dev",
+      "title": "校验与体检",
+      "tier": "D2",
+      "members": [
+        "dev check",
+        "dev test",
+        "dev verify",
+        "dev receipt"
+      ]
+    },
+    {
+      "id": "doc.other",
+      "family": "doc",
+      "title": "索引与文档件",
+      "tier": "D2",
+      "members": [
+        "doc meta",
+        "doc consumers",
+        "doc kb-sync",
+        "doc gen-tools-md",
+        "doc index-gen"
+      ]
+    },
+    {
+      "id": "doc.site",
+      "family": "doc",
+      "title": "文档站构建",
+      "tier": "ro",
+      "members": [
+        "doc site build"
+      ]
+    },
+    {
+      "id": "doctor.root",
+      "family": "doctor",
+      "title": "本机体检",
+      "tier": "ro",
+      "members": [
+        "doctor"
+      ]
+    },
+    {
+      "id": "doctor.other",
+      "family": "doctor",
+      "title": "节点与守护体检",
+      "tier": "ro",
+      "members": [
+        "doctor node",
+        "doctor daemons"
+      ]
+    },
+    {
+      "id": "egg.obs",
+      "family": "egg",
+      "title": "查看 · 列举 · 日志",
+      "tier": "ro",
+      "members": [
+        "egg ls",
+        "egg show",
+        "egg logs",
+        "egg mount",
+        "egg mounts",
+        "egg unmount",
+        "egg info",
+        "egg describe",
+        "egg repo-export",
+        "egg repo-import"
+      ]
+    },
+    {
+      "id": "egg.run",
+      "family": "egg",
+      "title": "执行与启动",
+      "tier": "D2",
+      "members": [
+        "egg land",
+        "egg hatch",
+        "egg run",
+        "egg pack",
+        "egg xfer",
+        "egg expand",
+        "egg repo-gc"
+      ]
+    },
+    {
+      "id": "egg.ver",
+      "family": "egg",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "egg doctor",
+        "egg verify"
+      ]
+    },
+    {
+      "id": "egg.mut",
+      "family": "egg",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "egg stop",
+        "egg gc",
+        "egg release",
+        "egg engine-swap",
+        "egg sign",
+        "egg pin",
+        "egg unpin"
+      ]
+    },
+    {
+      "id": "egg.other",
+      "family": "egg",
+      "title": "名册刷新",
+      "tier": "D2",
+      "members": [
+        "egg refresh-roster"
+      ]
+    },
+    {
+      "id": "eval.obs",
+      "family": "eval",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "eval ls",
+        "eval show"
+      ]
+    },
+    {
+      "id": "eval.run",
+      "family": "eval",
+      "title": "执行与启动",
+      "tier": "D2",
+      "members": [
+        "eval run"
+      ]
+    },
+    {
+      "id": "eval.other",
+      "family": "eval",
+      "title": "全量评测",
+      "tier": "ro",
+      "members": [
+        "eval run-all"
+      ]
+    },
+    {
+      "id": "find.root",
+      "family": "find",
+      "title": "按名字找文件",
+      "tier": "ro",
+      "members": [
+        "find"
+      ]
+    },
+    {
+      "id": "fleet.log",
+      "family": "fleet",
+      "title": "日志与观测",
+      "tier": "ro",
+      "members": [
+        "fleet logs"
+      ]
+    },
+    {
+      "id": "fleet.other",
+      "family": "fleet",
+      "title": "拓扑与投影",
+      "tier": "D2",
+      "members": [
+        "fleet render",
+        "fleet topology"
+      ]
+    },
+    {
+      "id": "fs.other",
+      "family": "fs",
+      "title": "读写与未纳管件",
+      "tier": "D2",
+      "members": [
+        "fs unprotected",
+        "fs read",
+        "fs write"
+      ]
+    },
+    {
+      "id": "fs.ver",
+      "family": "fs",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "fs receipt",
+        "fs inspect"
+      ]
+    },
+    {
+      "id": "search.all",
+      "family": "search",
+      "title": "全设备搜索（按名 / 按内容）",
+      "tier": "ro",
+      "members": [
+        "search files",
+        "search content"
+      ]
+    },
+    {
+      "id": "fs.run",
+      "family": "fs",
+      "title": "执行与启动",
+      "tier": "D3",
+      "members": [
+        "fs run"
+      ]
+    },
+    {
+      "id": "fs.xfer",
+      "family": "fs",
+      "title": "跨机回传（分块 · 续传 · 白名单）",
+      "tier": "D2",
+      "members": [
+        "fs push",
+        "fs pull",
+        "fs xfer gc"
+      ]
+    },
+    {
+      "id": "failures.obs",
+      "family": "failures",
+      "title": "查看",
+      "tier": "ro",
+      "members": [
+        "failures ls"
+      ]
+    },
+    {
+      "id": "gap.obs",
+      "family": "gap",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "gap ls",
+        "gap status",
+        "gap show",
+        "gap hints",
+        "gap view",
+        "gap open-tasks"
+      ]
+    },
+    {
+      "id": "gap.other",
+      "family": "gap",
+      "title": "录入 · 改档 · 导出 · 回填",
+      "tier": "D2",
+      "members": [
+        "gap plan",
+        "gap export-open",
+        "gap set-state",
+        "gap set-unit",
+        "gap set-want",
+        "gap note",
+        "gap backfill-unit",
+        "gap backfill-qid"
+      ]
+    },
+    {
+      "id": "gap.receipt",
+      "family": "gap",
+      "title": "回执三件",
+      "tier": "D2",
+      "members": [
+        "gap receipt check",
+        "gap receipt new",
+        "gap receipt apply"
+      ]
+    },
+    {
+      "id": "gap.mut",
+      "family": "gap",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "gap add",
+        "gap export",
+        "gap assign",
+        "gap project",
+        "gap unproject",
+        "gap submit"
+      ]
+    },
+    {
+      "id": "gap.ver",
+      "family": "gap",
+      "title": "校验与体检",
+      "tier": "D2",
+      "members": [
+        "gap verify",
+        "gap verify-one",
+        "gap regress",
+        "gap reread",
+        "gap diff"
+      ]
+    },
+    {
+      "id": "gap.judge",
+      "family": "gap",
+      "title": "判据指定",
+      "tier": "D2",
+      "members": [
+        "gap judge set"
+      ]
+    },
+    {
+      "id": "gap.bulk",
+      "family": "gap",
+      "title": "批量改状态",
+      "tier": "D2",
+      "members": [
+        "gap bulk set-state"
+      ]
+    },
+    {
+      "id": "gap.assign",
+      "family": "gap",
+      "title": "派单与归属",
+      "tier": "ro",
+      "members": [
+        "gap assign ls"
+      ]
+    },
+    {
+      "id": "gap.idea",
+      "family": "gap",
+      "title": "想法池",
+      "tier": "D2",
+      "members": [
+        "gap idea ls",
+        "gap idea add",
+        "gap idea show",
+        "gap idea promote",
+        "gap idea discard",
+        "gap idea stats",
+        "gap idea sweep",
+        "gap idea dispatch",
+        "gap idea sync",
+        "gap idea apply",
+        "gap idea triage"
+      ]
+    },
+    {
+      "id": "gap.ideaDedup",
+      "family": "gap",
+      "title": "想法池去重",
+      "tier": "D3",
+      "members": [
+        "gap idea dedup"
+      ]
+    },
+    {
+      "id": "gate.obs",
+      "family": "gate",
+      "title": "查看与列举",
+      "tier": "D2",
+      "members": [
+        "gate ls",
+        "gate show",
+        "gate results",
+        "gate red",
+        "gate stats",
+        "gate ps",
+        "gate matrix",
+        "gate caps"
+      ]
+    },
+    {
+      "id": "gate.run",
+      "family": "gate",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "gate run",
+        "gate bench"
+      ]
+    },
+    {
+      "id": "gate.other",
+      "family": "gate",
+      "title": "查找 · 摘要 · 回收",
+      "tier": "D3",
+      "members": [
+        "gate find",
+        "gate self-test-summary",
+        "gate reap"
+      ]
+    },
+    {
+      "id": "gate.baseline",
+      "family": "gate",
+      "title": "基线",
+      "tier": "ro",
+      "members": [
+        "gate baseline show"
+      ]
+    },
+    {
+      "id": "gate.ver",
+      "family": "gate",
+      "title": "校验与体检",
+      "tier": "D3",
+      "members": [
+        "gate self-test",
+        "gate check",
+        "gate four-states",
+        "gate progress",
+        "gate wait",
+        "gate explain"
+      ]
+    },
+    {
+      "id": "gate.selfreport",
+      "family": "gate",
+      "title": "自报差异",
+      "tier": "ro",
+      "members": [
+        "gate selfreport diff"
+      ]
+    },
+    {
+      "id": "gate.mut",
+      "family": "gate",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "gate refresh"
+      ]
+    },
+    {
+      "id": "gate.seal",
+      "family": "gate",
+      "title": "签封校验",
+      "tier": "ro",
+      "members": [
+        "gate seal verify"
+      ]
+    },
+    {
+      "id": "gateway.obs",
+      "family": "gateway",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "gateway models"
+      ]
+    },
+    {
+      "id": "gateway.other",
+      "family": "gateway",
+      "title": "断路开关",
+      "tier": "D2",
+      "members": [
+        "gateway breakers"
+      ]
+    },
+    {
+      "id": "help.root",
+      "family": "help",
+      "title": "看帮助",
+      "tier": "ro",
+      "members": [
+        "help"
+      ]
+    },
+    {
+      "id": "help.mut",
+      "family": "help",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "help export"
+      ]
+    },
+    {
+      "id": "impact.root",
+      "family": "impact",
+      "title": "波纹卡片",
+      "tier": "D2",
+      "members": [
+        "impact"
+      ]
+    },
+    {
+      "id": "isolate-ro.root",
+      "family": "isolate-ro",
+      "title": "只读隔离副本",
+      "tier": "ro",
+      "members": [
+        "isolate-ro"
+      ]
+    },
+    {
+      "id": "job.run",
+      "family": "job",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "job start"
+      ]
+    },
+    {
+      "id": "job.obs",
+      "family": "job",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "job status"
+      ]
+    },
+    {
+      "id": "job.other",
+      "family": "job",
+      "title": "取结果",
+      "tier": "ro",
+      "members": [
+        "job result"
+      ]
+    },
+    {
+      "id": "ls-face.root",
+      "family": "ls-face",
+      "title": "件名真文件名",
+      "tier": "ro",
+      "members": [
+        "ls-face"
+      ]
+    },
+    {
+      "id": "mcp.run",
+      "family": "mcp",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "mcp serve"
+      ]
+    },
+    {
+      "id": "metrics.root",
+      "family": "metrics",
+      "title": "读数归一排序",
+      "tier": "ro",
+      "members": [
+        "metrics"
+      ]
+    },
+    {
+      "id": "memory.obs",
+      "family": "memory",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "memory ls",
+        "memory show"
+      ]
+    },
+    {
+      "id": "memory.mut",
+      "family": "memory",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "memory add",
+        "memory rm"
+      ]
+    },
+    {
+      "id": "model.obs",
+      "family": "model",
+      "title": "查看与列举",
+      "tier": "D2",
+      "members": [
+        "model ls",
+        "model show",
+        "model opts"
+      ]
+    },
+    {
+      "id": "model.ver",
+      "family": "model",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "model verify"
+      ]
+    },
+    {
+      "id": "model.record",
+      "family": "model",
+      "title": "模型记录",
+      "tier": "ro",
+      "members": [
+        "model record verify",
+        "model record probe",
+        "model record ls"
+      ]
+    },
+    {
+      "id": "model.other",
+      "family": "model",
+      "title": "推拉模型文件",
+      "tier": "D2",
+      "members": [
+        "model put",
+        "model pull"
+      ]
+    },
+    {
+      "id": "model.mut",
+      "family": "model",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "model stop",
+        "model add",
+        "model rm",
+        "model set"
+      ]
+    },
+    {
+      "id": "model.run",
+      "family": "model",
+      "title": "执行与启动",
+      "tier": "D2",
+      "members": [
+        "model start"
+      ]
+    },
+    {
+      "id": "net.probe",
+      "family": "net",
+      "title": "连通性探测",
+      "tier": "ro",
+      "members": [
+        "net probe"
+      ]
+    },
+    {
+      "id": "patch.other",
+      "family": "patch",
+      "title": "造补丁件",
+      "tier": "D2",
+      "members": [
+        "patch build"
+      ]
+    },
+    {
+      "id": "plan.root",
+      "family": "plan",
+      "title": "算计划意图件",
+      "tier": "D2",
+      "members": [
+        "plan"
+      ]
+    },
+    {
+      "id": "plan.ver",
+      "family": "plan",
+      "title": "意图件校验",
+      "tier": "ro",
+      "members": [
+        "plan check"
+      ]
+    },
+    {
+      "id": "plan.run",
+      "family": "plan",
+      "title": "执行已批计划",
+      "tier": "D2",
+      "members": [
+        "plan run"
+      ]
+    },
+    {
+      "id": "flow.mut",
+      "family": "flow",
+      "title": "计划链追加 · 现审 · 整链执行",
+      "tier": "D2",
+      "members": [
+        "flow append",
+        "flow review",
+        "flow review-input",
+        "flow run"
+      ]
+    },
+    {
+      "id": "plugin.obs",
+      "family": "plugin",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "plugin ls"
+      ]
+    },
+    {
+      "id": "port.obs",
+      "family": "port",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "port ls"
+      ]
+    },
+    {
+      "id": "propose.obs",
+      "family": "propose",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "propose ls"
+      ]
+    },
+    {
+      "id": "publish.tree",
+      "family": "publish",
+      "title": "镜像树查询",
+      "tier": "ro",
+      "members": [
+        "publish tree has"
+      ]
+    },
+    {
+      "id": "publish.mut",
+      "family": "publish",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "publish set",
+        "publish accept"
+      ]
+    },
+    {
+      "id": "publish.other",
+      "family": "publish",
+      "title": "待办 · 预检 · 镜像 · 自检",
+      "tier": "D3",
+      "members": [
+        "publish pending",
+        "publish preflight",
+        "publish mirror",
+        "publish snapshot-self-test"
+      ]
+    },
+    {
+      "id": "publish.run",
+      "family": "publish",
+      "title": "执行与启动",
+      "tier": "D3",
+      "members": [
+        "publish run"
+      ]
+    },
+    {
+      "id": "publish.ver",
+      "family": "publish",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "publish verify"
+      ]
+    },
+    {
+      "id": "registry.mut",
+      "family": "registry",
+      "title": "变更与维护",
+      "tier": "ro",
+      "members": [
+        "registry sync"
+      ]
+    },
+    {
+      "id": "worktree.ro",
+      "family": "worktree",
+      "title": "工作树",
+      "tier": "D3",
+      "members": [
+        "worktree ls",
+        "worktree diff",
+        "worktree merge"
+      ]
+    },
+    {
+      "id": "repo.obs",
+      "family": "repo",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "repo status",
+        "repo diff",
+        "repo wip ls",
+        "repo log"
+      ]
+    },
+    {
+      "id": "repo.other",
+      "family": "repo",
+      "title": "脏树 · 差异 · 提交",
+      "tier": "D2",
+      "members": [
+        "repo uncommitted",
+        "repo diffstat",
+        "repo commit"
+      ]
+    },
+    {
+      "id": "repo.apply",
+      "family": "repo",
+      "title": "候选落码（codeopt）",
+      "tier": "D3",
+      "members": [
+        "repo apply-candidate"
+      ]
+    },
+    {
+      "id": "repo.ver",
+      "family": "repo",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "repo doctor",
+        "repo objects"
+      ]
+    },
+    {
+      "id": "resource.obs",
+      "family": "resource",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "resource ls"
+      ]
+    },
+    {
+      "id": "resource.other",
+      "family": "resource",
+      "title": "资源账本",
+      "tier": "ro",
+      "members": [
+        "resource ledger"
+      ]
+    },
+    {
+      "id": "resource.mut",
+      "family": "resource",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "resource pin",
+        "resource unpin"
+      ]
+    },
+    {
+      "id": "review.root",
+      "family": "review",
+      "title": "脑确认复查",
+      "tier": "ro",
+      "members": [
+        "review"
+      ]
+    },
+    {
+      "id": "root.root",
+      "family": "root",
+      "title": "印仓根",
+      "tier": "ro",
+      "members": [
+        "root"
+      ]
+    },
+    {
+      "id": "route.mut",
+      "family": "route",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "route lock",
+        "route pin",
+        "route unpin",
+        "route unlock"
+      ]
+    },
+    {
+      "id": "route.obs",
+      "family": "route",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "route locks",
+        "route ls"
+      ]
+    },
+    {
+      "id": "sandbox.probe",
+      "family": "sandbox",
+      "title": "连通性探测",
+      "tier": "ro",
+      "members": [
+        "sandbox probe"
+      ]
+    },
+    {
+      "id": "sandbox.ver",
+      "family": "sandbox",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "sandbox verify",
+        "sandbox test"
+      ]
+    },
+    {
+      "id": "sandbox.other",
+      "family": "sandbox",
+      "title": "负例控制",
+      "tier": "ro",
+      "members": [
+        "sandbox negctl"
+      ]
+    },
+    {
+      "id": "sched.obs",
+      "family": "sched",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "sched show"
+      ]
+    },
+    {
+      "id": "sched.mut",
+      "family": "sched",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "sched pause",
+        "sched resume",
+        "sched set",
+        "sched once"
+      ]
+    },
+    {
+      "id": "sched.run",
+      "family": "sched",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "sched run"
+      ]
+    },
+    {
+      "id": "script.obs",
+      "family": "script",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "script ls"
+      ]
+    },
+    {
+      "id": "script.inventory",
+      "family": "script",
+      "title": "脚本清单核对",
+      "tier": "D2",
+      "members": [
+        "script inventory sync",
+        "script inventory verify"
+      ]
+    },
+    {
+      "id": "script.mut",
+      "family": "script",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "script retire"
+      ]
+    },
+    {
+      "id": "skill.obs",
+      "family": "skill",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "skill ls",
+        "skill show"
+      ]
+    },
+    {
+      "id": "skill.mut",
+      "family": "skill",
+      "title": "变更与维护",
+      "tier": "D2",
+      "members": [
+        "skill new",
+        "skill edit",
+        "skill rm",
+        "skill save",
+        "skill pin",
+        "skill archive",
+        "skill restore"
+      ]
+    },
+    {
+      "id": "swap.other",
+      "family": "swap",
+      "title": "换件（主控/子端/界面）",
+      "tier": "D3",
+      "members": [
+        "swap core",
+        "swap agent",
+        "swap ui"
+      ]
+    },
+    {
+      "id": "task.obs",
+      "family": "task",
+      "title": "查看与列举",
+      "tier": "D2",
+      "members": [
+        "task ls",
+        "task steps",
+        "task next",
+        "task show",
+        "task tree ls"
+      ]
+    },
+    {
+      "id": "task.run",
+      "family": "task",
+      "title": "执行与启动",
+      "tier": "D2",
+      "members": [
+        "task submit"
+      ]
+    },
+    {
+      "id": "task.mut",
+      "family": "task",
+      "title": "变更与维护",
+      "tier": "D3",
+      "members": [
+        "task cancel",
+        "task done",
+        "task move",
+        "task terminate",
+        "task rm",
+        "task pause",
+        "task resume",
+        "task retry",
+        "task step add",
+        "task step done",
+        "task step check",
+        "task step edit",
+        "task run",
+        "task reset",
+        "task review",
+        "task tree gc",
+        "task priority",
+        "task set-model"
+      ]
+    },
+    {
+      "id": "task.ver",
+      "family": "task",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "task diff"
+      ]
+    },
+    {
+      "id": "task.other",
+      "family": "task",
+      "title": "git 面",
+      "tier": "ro",
+      "members": [
+        "task git"
+      ]
+    },
+    {
+      "id": "task.log",
+      "family": "task",
+      "title": "日志与观测",
+      "tier": "ro",
+      "members": [
+        "task logs"
+      ]
+    },
+    {
+      "id": "trace.root",
+      "family": "trace",
+      "title": "看 CA 追踪",
+      "tier": "ro",
+      "members": [
+        "trace"
+      ]
+    },
+    {
+      "id": "ui.other",
+      "family": "ui",
+      "title": "i18n 与中文字面量",
+      "tier": "ro",
+      "members": [
+        "ui i18n",
+        "ui i18n-audit"
+      ]
+    },
+    {
+      "id": "ui.run",
+      "family": "ui",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "ui start"
+      ]
+    },
+    {
+      "id": "update.root",
+      "family": "update",
+      "title": "源码自更新",
+      "tier": "D3",
+      "members": [
+        "update"
+      ]
+    },
+    {
+      "id": "version.root",
+      "family": "version",
+      "title": "版本身份",
+      "tier": "ro",
+      "members": [
+        "version"
+      ]
+    },
+    {
+      "id": "wall.other",
+      "family": "wall",
+      "title": "两态回执与变异",
+      "tier": "D2",
+      "members": [
+        "wall evidence",
+        "wall mutate"
+      ]
+    },
+    {
+      "id": "watch.root",
+      "family": "watch",
+      "title": "订阅事件流",
+      "tier": "ro",
+      "members": [
+        "watch"
+      ]
+    },
+    {
+      "id": "web.other",
+      "family": "web",
+      "title": "搜网与抓正文",
+      "tier": "ro",
+      "members": [
+        "web search",
+        "web fetch"
+      ]
+    },
+    {
+      "id": "web.obs",
+      "family": "web",
+      "title": "查看与列举",
+      "tier": "ro",
+      "members": [
+        "web engines"
+      ]
+    },
+    {
+      "id": "work.other",
+      "family": "work",
+      "title": "读件与回退",
+      "tier": "ro",
+      "members": [
+        "work read",
+        "work revert"
+      ]
+    },
+    {
+      "id": "work.run",
+      "family": "work",
+      "title": "执行与启动",
+      "tier": "ro",
+      "members": [
+        "work run"
+      ]
+    },
+    {
+      "id": "work.ver",
+      "family": "work",
+      "title": "校验与体检",
+      "tier": "ro",
+      "members": [
+        "work diff"
+      ]
+    },
+    {
+      "id": "work.tmp",
+      "family": "work",
+      "title": "临时件",
+      "tier": "D3",
+      "members": [
+        "work tmp list",
+        "work tmp clean"
+      ]
+    },
+    {
+      "id": "ledger.core",
+      "family": "ledger",
+      "title": "待签账（人签面）",
+      "tier": "ro",
+      "members": [
+        "ledger add",
+        "ledger list"
+      ]
+    },
+    {
+      "id": "task.lifecycle",
+      "family": "task",
+      "title": "任务改判与工作区",
+      "tier": "D2",
+      "members": [
+        "task reopen",
+        "task workspace"
+      ]
+    }
+  ]
+}

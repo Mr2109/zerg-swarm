@@ -1,0 +1,22 @@
+{
+  "schema": "zerg-write-audit-baseline/1",
+  "note": "漏审计件的**棘轮基线**（GAP-20261205-07）。口径：仓内改动件 − edit_audit 记录 − 本表 = 红。本表只许下调：新增漏审计件必须走 `zerg dev edit` / `fs write` 正门，不许扩表。",
+  "files": [
+    "core/cmd/zerg/check_write_audit.go",
+    "core/cmd/zerg/cmdtable_chat.go",
+    "core/cmd/zerg/family_chat.go",
+    "core/cmd/zerg/family_task.go",
+    "core/cmd/zerg/main.go",
+    "core/cmd/zerg/plan_run_timeout_test.go",
+    "core/cmd/zerg/task_steps_cmd.go",
+    "core/internal/api/chat_workdir.go",
+    "core/internal/api/step_artifact_session_test.go",
+    "core/internal/api/step_assess_align_test.go",
+    "core/internal/api/step_repo_dirty.go",
+    "core/internal/contract/error-detail-baseline.json",
+    "core/internal/eggrounds/eggrounds.go",
+    "core/internal/loopcore/round_budget.go",
+    "core/internal/loopcore/text_idle_gate_test.go",
+    "scripts/gates/judge-run-ledger.jsonl"
+  ]
+}

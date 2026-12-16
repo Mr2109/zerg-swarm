@@ -1,0 +1,55 @@
+# 两器产出一致性 —— 「已知且合理差异」显式契约（B8）
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# 被比的两器：
+#   旧 = scripts/build/publish-public.sh（压平快照，已标弃用，Q5 一个版本后删）
+#   新 = publish/mirror-public.sh（逐提交镜像，正式发布通道）
+#
+# 格式：<路径 glob（fnmatch 大小写敏感）> <TAB> <kind> <TAB> <理由>
+#   kind ∈ only_old | only_new | content | mode | any
+#   · 每行**必须**写理由；`any` 只给「路径级差异」用，且被护栏限制（单行最多解释 20 条）。
+#   · 契约是**例外清单，不是许可证**：publish/parity-compare.py 会拒绝 `*` 这类通配放行，
+#     验收 scripts/build/test-publish-parity.sh 会跑「空契约」反例，证明本清单是**承重**的。
+#   · 断言口径：**差异集合 ⊆ 本清单**。对不上的差异逐条打印并 exit 1（不自动放行）。
+# ══════════════════════════════════════════════════════════════════════════════════════════
+
+# ── 规则 1/1：镜像器的增量状态文件 ────────────────────────────────────────────────────────
+# 逐提交镜像必须记住「上次镜像到哪一笔私有提交」才能做增量（下次只处理 .mirror-state 之后的新提交），
+# 该状态随每笔镜像提交落进镜像树 ⇒ 只可能出现在**镜像侧**。压平快照是「每次全量重导 + 压成一个提交」，
+# 没有增量概念，故结构上不可能有它。内容确定性、无时间戳、不含任何私有内容。
+.mirror-state	only_new	镜像器增量状态（last-mirrored 私有 sha / 父镜像 sha / 已镜像笔数）；压平快照无「增量」概念 ⇒ 结构上只存在于镜像侧
+
+# ── 规则 1/2：镜像器的 `publish/ci/*` 覆盖映射（2026-10-11 现读补录 · GAP-20260926-22 修门批）────────
+# 现读真身：镜像器把 `publish/ci/<名>` **一律**映射到 `.github/workflows/<名>`
+#   （publish/mirror-public-lib.py:623 的通配规则），而旧压平器只**硬编码** cp 两件 ——
+#   `ci.yml` / `release-agent.yml`（scripts/build/publish-public.sh:933-935）⇒
+#   `publish/ci/required-checks.json`（2026-09-24 落件）只被镜像器那条通配规则带进公开树 ⇒ 只在镜像侧。
+# 为什么是「已知且合理差异」而非真漂移：公开 CI（.github/workflows/ci.yml）**不消费**它 —— 该声明件的
+#   消费者是**私有件** `publish/ci/required-checks.json`（core/cmd/zerg/family_ci.go:71）⇒ 公开树里这份
+#   副本无可观测下游后果。★ 本批只修**对拍件本体**（边界内），不动 publish-public.sh 的导出逻辑（修器另案）。
+.github/workflows/required-checks.json	only_new	镜像器 `publish/ci/*` 通配映射（mirror-public-lib.py:623）独有；旧器只硬编码 cp ci.yml/release-agent.yml（publish-public.sh:933-935）⇒ 只在镜像侧；公开 CI 不消费它（消费者 = 私有件 publish/ci/required-checks.json · family_ci.go:71）⇒ 无可观测后果的已知机制差异
+
+# ══════════════════════════════════════════════════════════════════════════════════════════
+# 过滤口径对账（两器读**同一份**真源，本条不是例外而是对账记录；由 comparator --repo 复核）
+# ──────────────────────────────────────────────────────────────────────────────────────────
+# 白名单：同一份 publish/whitelist.txt（两器都解析它）。
+# 排除项：同一份 scripts/build/publish-public.sh 的 `EXCLUDES=( … )` 数组 —— 镜像器
+#         （publish/mirror-public-lib.py 的 Assets）**解析旧器脚本里的这个数组**，所以口径天然一致。
+#   · 2026-09-13（B8）之前并非如此：旧器只显式 rm 掉 3 个发布机制脚本 ⇒ 导出树残留
+#     scripts/gates/check-history-secrets.py，命中 publish/private-paths.txt 的私有面门禁而整批中止；
+#     镜像器另有自带 DROP_EXACT，比旧器更严。B8 把 8 条发布机制脚本统一收进 EXCLUDES（单一真源）
+#     ⇒ 「发布机制自身是否入公开面」这条差异**已被消除**，不再列为契约项。
+# 私有面：同一份 publish/private-paths.txt + 同一个 scripts/gates/check-public-tree-private.py。
+# 
+# 已知的「机制差异」（当前**无可观测后果**，故不写成规则 —— 写成规则等于给空例外发许可）：
+#   · 旧器把导出树落盘后用 `git add -A` 生成压平提交 ⇒ 快照自带的 .gitignore 有可能会吞路径；
+#     镜像器用 `git update-index --cacheinfo` 直写索引 ⇒ 不吞。
+#     2026-09-13 实测（B8）：旧器磁盘导出 702 个文件、入库 702 个、`git check-ignore` 零命中
+#     ⇒ **当前两者结果相同**。若哪天旧器吞掉一个镜像器不丢的路径，路径集合会立刻不等、
+#     本验收会红（这正是我们要的：不许静默漂移）。
+#   · 链形状（不在树层面，comparator 看不到，故仅登记）：旧器产出 **1 个压平提交**；
+#     镜像器产出 **逐提交历史（400 笔）**，每笔带 trailer `GitOrigin-RevId` 回指私有提交 ⇒
+#     「逐提交保真 vs 只保末态」是两器的**结构性**差别，树内容不受影响。
+#     这也是「压平快照会顺手掩盖历史泄露、逐提交镜像不会」的由来（见 scripts/gates/check-history-secrets.py 头注释）。
+#   · 提交身份：旧器单提交用 The Zerg Swarm Authors；镜像器把**每一笔**的原作者/提交者都映射成同一身份。
+#     同样不在树层面。
+# ══════════════════════════════════════════════════════════════════════════════════════════

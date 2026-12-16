@@ -1,0 +1,38 @@
+# 服务声明清单（虫族本机服务的**声明树** · 机器可读）
+#
+# 口径（§十五.3 对象清册 · §二十一 已红第 3 条 · 开工单 T-25）：
+#   本件是「**现值 vs 声明**」差集判定的**声明侧唯一真源**。判定器 = `scripts/gates/check-service-declaration.py`
+#   （门⑧，进 `gates` scope）。判据两条（开工单 T-25 原样）：
+#     ① `ps -eo pid,ppid,etime,command | grep -E "zerg-core|cocoon"` 里那些行，**要么在声明面可查、
+#        要么进 `reap` 候选** —— 本件两种都落：`kind=launchd` 的行可查；`kind=ghost` 的行即 reap 候选。
+#     ② `launchctl list | grep -i zerg` 的行数与**声明件数**一致 —— 声明件数就是本件 `kind=launchd` 的行数。
+#
+# 三列口径（防误读）：
+#   · `声明件` 用 `~/…` 形态，**不写死私有绝对路径**（本机物件换机器仍可判）。
+#   · `进程特征` 用**仓根相对**形态（如 `bin/zerg-core`）—— 它出现在 ps 命令行里即算「这台就是那条声明」；
+#     用相对形态是因为绝对路径随仓库位置变（本仓就在 /Volumes 下，换一处就全红）。
+#   · `kind=ghost` 的行**不是**「已声明」——它是「现值有 · 声明无」的**已登记幽灵**：
+#     它进 `reap` 候选清单，但**不进自动候选、也不许自动停它**（停 = 不可逆动作 ⇒ 待 Mr2109 拍）。
+#     每条 ghost **必须写处置**（含 `reap` 或 `待` 字样），否则门⑧ 判红（登记了却不处置 = 换个地方藏）。
+#
+# ★ 层限（GAP-20260927-168 · 2026-10-04 补 layer 列）：本件是「**本机层**（`layer=host`）」的声明树 ——
+#   读本机 `launchctl`/`ps`；**远端单元**（如 X3 上的 `x3-agent.service`，其单元真源在
+#   `deploy/polkit/…` 与 `gateway/deploy_x3.sh`）属**另一层**，不在本件、各层自记。每行的 `layer`
+#   列标明该行属哪一层 ⇒ 门⑧ 只判 `layer=host` 的行，非本层行只计数、不由本门判（防「本机声明树
+#   一致」被读成「全机群服务声明一致」）。
+#
+# 列：kind	name	声明件	程序	进程特征	归属	处置	layer
+kind	name	声明件	程序	进程特征	归属	处置	layer
+launchd	com.zerg.watchdog	~/Library/LaunchAgents/com.zerg.watchdog.plist	/bin/bash /Volumes/AHZ/00 项目/模型类/Zerg/scripts/ops/core-watchdog.sh	scripts/ops/core-watchdog.sh	主控看门狗（launchd 定时 · StartInterval）	常驻	host
+launchd	com.zerg.core	~/Library/LaunchAgents/com.zerg.core.plist	/bin/bash scripts/svc/zerg-core-daemon.sh	bin/zerg-core	主控	-	host
+launchd	com.zerg.agent-ms01	~/Library/LaunchAgents/com.zerg.agent-ms01.plist	bin/zerg-agentd --host 127.0.0.1 --port 8100 --machine ms01	bin/zerg-agentd	子端	-	host
+launchd	com.zerg.ui	~/Library/LaunchAgents/com.zerg.ui.plist	bin/zerg-ui	bin/zerg-ui	桌面端 UI（Hermes 桌面 app · launchd 常驻服务 · `RunAtLoad`+`KeepAlive` ⇒ 开机自启）	-	host
+ghost	cocoon-docs-service	-	bin/cocoon-docs-service -port 8610	bin/cocoon-docs-service	文档茧自带服务（独立仓 zerg-cocoon/文档/service；不属主控/子端）	进 reap 候选（**不是**自动候选）· 停它=不可逆 ⇒ 待 Mr2109 拍	host
+# ★ 人签拍板（2026-09-28 · laneBG · 依 GAP-20260927-50 注文「两条都该补登记、不该停」+ GAP-20260927-100 的 L1 精确标签集合改法）
+#   两条反向隧道 = 有意保留的通路 + 遗漏登记 ⇒ 登 kind=launchd（plist 在盘、作业在跑、RunAtLoad+KeepAlive）；
+#   进程特征列**不写** bin/zerg-*（真身是 /usr/bin/ssh，对 R4 的 PROC_HINTS 不可见），写 ps 命令行里唯一可分辨的对端标识。
+launchd	com.zerg.tunnel.mini1	~/Library/LaunchAgents/com.zerg.tunnel.mini1.plist	/usr/bin/ssh -4 -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -N -R 18580:10.0.1.1:8580 a1@10.0.1.3	a1@10.0.1.3	主控（ms01 侧发起的反向隧道 · 通子端 mini1 · 子端只连 127.0.0.1:18580）	-	host
+launchd	com.zerg.tunnel.mini2	~/Library/LaunchAgents/com.zerg.tunnel.mini2.plist	/usr/bin/ssh -4 -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -N -R 18580:10.0.1.1:8580 mini02@10.0.1.2	mini02@10.0.1.2	主控（ms01 侧发起的反向隧道 · 通子端 mini2 · 子端只连 127.0.0.1:18580）	-	host
+launchd	com.zerg.searxng	~/Library/LaunchAgents/com.zerg.searxng.plist	/Users/ms01/zerg-searxng/src/.venv/bin/python -m searx.webapp	searx.webapp	主控（web_search 外置依赖 · 本机 ms01 · 8888）	-	host
+launchd	com.zerg.dbbackup	~/Library/LaunchAgents/com.zerg.dbbackup.plist	/bin/bash scripts/svc/zerg-dbbackup.sh	zerg-dbbackup	主控（库备份调度 · `StartCalendarInterval` 03:30 本地 · 脚本只转发命令面 `zerg core db backup` · **只读**开源库）	-	host
+

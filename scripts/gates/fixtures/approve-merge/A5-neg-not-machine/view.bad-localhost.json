@@ -1,0 +1,39 @@
+{
+ "schema": "approve-merge/v1",
+ "kind": "ApproveMergeView",
+ "headers": [
+  "本视图是第三本，不是真源、不是信任根（第三本口径）",
+  "未改两处（多处）原文件一个字节",
+  "两机钟不是一本钟 ⇒ 涉及时刻一律 跨机·不判"
+ ],
+ "strength_note": "来源机列是**载体级**证据（审计行 / 路径前缀 / 显式传参 —— 三者皆可改），**不是**不可伪造级：机器名不在待签 5 格里 ⇒ 从签名推不出来源机",
+ "view_id": "approve-merge/v1",
+ "sources": [
+  {
+   "source": "?/dev_edit 快照",
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "rows": 1
+  }
+ ],
+ "generated_at": "2026-09-26T12:00:00+08:00",
+ "generated_at_note": "本机钟 · **不当新鲜度保证**（设计件 §二.1 件级字段 3）",
+ "rows": [
+  {
+   "src_machine": "localhost",
+   "src_machine_known": true,
+   "src_basis": "argv",
+   "src_path": "ms01:快照:1",
+   "tool": "dev_edit",
+   "approver": "Mr2109",
+   "approved_at": "2026-09-23T03:06:09+08:00",
+   "key_id": "8b69ad95939df5cf",
+   "sig_alg": "ed25519",
+   "sig_state": "未验·本机无此钥",
+   "clock_basis": "跨机·不判",
+   "row_state": "能合",
+   "missing_cells": [],
+   "conflict_with": [],
+   "notes": []
+  }
+ ]
+}

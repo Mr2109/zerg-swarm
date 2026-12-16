@@ -1,0 +1,45 @@
+// /etc/polkit-1/rules.d/50-zerg-x3-agent-restart.rules
+//
+// 虫族（Zerg）无人值守特权通道 —— **只授一格**：
+//     「用户 g01 对 x3-agent.service 的 restart」
+//
+// 设计真源：Zerg-docs/01-设计/设计-无人值守特权通道.md
+//   （Mr2109 2026-09-15 拍定：先甲（本条规则）后乙（子端搬用户级 systemd，单独立稿））
+//
+// 唯一真相 = 仓内 deploy/polkit/50-zerg-x3-agent-restart.rules
+//   安装：sudo install -m 0644 <本文件> /etc/polkit-1/rules.d/ && sudo systemctl reload polkit.service
+//   回滚：sudo rm -f /etc/polkit-1/rules.d/50-zerg-x3-agent-restart.rules && sudo systemctl reload polkit.service
+//
+// 绝不写（都有历史教训，见调研材料）：
+//   * 按 action.id 放行 manage-units
+//       ⇒ 事实上的 root：任何 unit、任何 verb 都放行。
+//   * 任何 `*_KEEP`（如 AUTH_ADMIN_KEEP / YES 的 keep 形态）
+//       ⇒ 约 5 分钟窗口内，g01 对**任意 unit、任意 verb** 的检查直接 YES（polkit.8 原文）。
+//   * 兜底写 `polkit.Result.NO`
+//       ⇒ 把 g01 在整个 manage-units 上变成「明确拒绝」，连**本人在终端前用密码重启别的服务**
+//         也会被砍掉（今天是弹认证、能过）。代价不成比例 ⇒ 只加一格 YES，别格语义原样保留。
+//   * 顺手开 org.freedesktop.systemd1.manage-unit-files
+//       ⇒ 它**没有** unit/verb detail，只能全开或全关（systemd issue #38992）；
+//         一开就等于允许 g01 enable 自己写的单元。
+//
+// 两条落地前提（每次发布都要检；设计稿 §4.4 的 P1/P2）：
+//   P1 `/etc/systemd/system/x3-agent.service` 及其 `.d/*.conf`、`ExecStart=` 指向的文件
+//      必须 **root 拥有、g01 不可写**（否则「允许重启」被放大成「让服务以新内容运行」）。
+//   P2 该 unit 必须**始终**以 g01 身份运行；一旦改成 root，
+//      本条规则立刻等价于「root 级代码执行」，必须重新评审。
+polkit.addRule(function(action, subject) {
+    if (action.id != "org.freedesktop.systemd1.manage-units") {
+        return polkit.Result.NOT_HANDLED;   // 不是本文件管的 action
+    }
+    if (subject.user != "g01") {
+        return polkit.Result.NOT_HANDLED;   // 不是本通道的主体
+    }
+    var u = action.lookup("unit");
+    var v = action.lookup("verb");
+    if (u == "x3-agent.service" && v == "restart") {
+        polkit.log("zerg-unsupervised: allow user=" + subject.user + " unit=" + u + " verb=" + v);
+        return polkit.Result.YES;           // 唯一放行格
+    }
+    // 其它 unit / 其它 verb：交回后续规则（含发行版默认），本文件不改它们的语义。
+    return polkit.Result.NOT_HANDLED;
+});

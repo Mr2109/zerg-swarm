@@ -1,0 +1,456 @@
+core/internal/chat/chat_store.go:29	func (s *ChatStore) GetToolRuntime(sessionID string) *ToolRuntime {
+core/internal/chat/chat_store.go:30		if v, ok := s.rtMap.Load(sessionID); ok {
+core/internal/chat/chat_store.go:31			return v.(*ToolRuntime)
+core/internal/chat/chat_store.go:32		}
+core/internal/chat/chat_store.go:33		lockI, _ := s.rtLocks.LoadOrStore(sessionID, &sync.Mutex{})
+core/internal/chat/chat_store.go:34		lock := lockI.(*sync.Mutex)
+core/internal/chat/chat_store.go:35		lock.Lock()
+core/internal/chat/chat_store.go:36		defer lock.Unlock()
+core/internal/chat/chat_store.go:37		if v, ok := s.rtMap.Load(sessionID); ok {
+core/internal/chat/chat_store.go:38			return v.(*ToolRuntime)
+core/internal/chat/chat_store.go:39		}
+core/internal/chat/chat_store.go:40		rt := NewToolRuntime()
+core/internal/chat/chat_store.go:41		s.rtMap.Store(sessionID, rt)
+core/internal/chat/chat_store.go:42		return rt
+core/internal/chat/chat_store.go:43	}
+core/internal/chat/chat_store.go:44	
+core/internal/chat/chat_store.go:45	// schemaVersion — 当前 schema 版本（升级迁移用）
+core/internal/chat/chat_store.go:46	// v1: 初始（C1）
+core/internal/chat/chat_store.go:47	// v2: D3 多模态——messages 加 image_path 列（图片消息存储）
+core/internal/chat/chat_store.go:48	// v3: P4-32 对话 ID 系统升级——sessions 加 source/parent_session_id + messages 加 parent_message_id（分支 DAG 预留）+ 索引
+core/internal/chat/chat_store.go:49	// v4: 中文检索修复（Mr2109拍板方案 A 2026-09-10）——messages_fts 重建为 trigram 分词器
+core/internal/chat/chat_store.go:50	//
+core/internal/chat/chat_store.go:51	//	（unicode61 把连续 CJK 当一个 token——实测 MATCH '工具' 零命中；trigram 支持 ≥3 字 MATCH，<3 字由查询侧走 LIKE）
+core/internal/chat/chat_store.go:52	//
+core/internal/chat/chat_store.go:53	// v6: 丙批 §4.1——sessions 加 system_prompt/prompt_hash/prompt_model（系统提示会话内冻结）
+core/internal/chat/chat_store.go:54	// v5: 甲批 T3（2026-09-10 Mr2109拍板）——两阶段清理：sessions 加 purge_after 列（软删→宽限→级联硬删）
+core/internal/chat/chat_store.go:55	const schemaVersion = 6
+core/internal/chat/chat_store.go:56	
+core/internal/chat/chat_store.go:57	// schemaSQL — 建表语句（借鉴 Hermes 精简）
+core/internal/chat/chat_store.go:58	const schemaSQL = `
+core/internal/chat/chat_store.go:59	CREATE TABLE IF NOT EXISTS schema_version (
+core/internal/chat/chat_store.go:60	    version INTEGER NOT NULL
+core/internal/chat/chat_store.go:61	);
+core/internal/chat/chat_store.go:62	
+core/internal/chat/chat_store.go:63	CREATE TABLE IF NOT EXISTS sessions (
+core/internal/chat/chat_store.go:64	    id TEXT PRIMARY KEY,
+core/internal/chat/chat_store.go:65	    title TEXT DEFAULT '',
+core/internal/chat/chat_store.go:66	    model TEXT DEFAULT 'ornith-1.5-35b',
+core/internal/chat/chat_store.go:67	    created_at REAL NOT NULL,
+core/internal/chat/chat_store.go:68	    last_activity_at REAL NOT NULL,
+core/internal/chat/chat_store.go:69	    message_count INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:70	    input_tokens INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:71	    output_tokens INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:72	    reasoning_tokens INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:73	    pinned INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:74	    archived INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:75	    parent_task_id TEXT,
+core/internal/chat/chat_store.go:76	    source TEXT NOT NULL DEFAULT 'desktop',
+core/internal/chat/chat_store.go:77	    parent_session_id TEXT,
+core/internal/chat/chat_store.go:78	    purge_after REAL,
+core/internal/chat/chat_store.go:79	    system_prompt TEXT,
+core/internal/chat/chat_store.go:80	    prompt_hash TEXT,
+core/internal/chat/chat_store.go:81	    prompt_model TEXT,
+core/internal/chat/chat_store.go:82	    -- read_only —— GAP-20261109-13：只读会话（执行侧只放读取面工具）
+core/internal/chat/chat_store.go:83	    read_only INTEGER NOT NULL DEFAULT 0,
+core/internal/chat/chat_store.go:84	    -- step_n —— 任务执行的**第几步**会话（0 = 父会话/非任务会话）；对话树按它排序
+core/internal/chat/chat_store.go:85	    step_n INTEGER NOT NULL DEFAULT 0,
+core/internal/chat/chat_store.go:86	    -- kind —— 会话种类（sub = 子会话/任务步；默认 sub = 普通对话）
+core/internal/chat/chat_store.go:87	    kind TEXT NOT NULL DEFAULT 'sub'
+core/internal/chat/chat_store.go:88	);
+core/internal/chat/chat_store.go:89	CREATE INDEX IF NOT EXISTS idx_sessions_activity ON sessions(last_activity_at DESC);
+core/internal/chat/chat_store.go:90	-- 注: idx_sessions_source/parent 在 init() 迁移后创建（旧表无新列时 CREATE INDEX 会失败——P4-32 实测坑）
+core/internal/chat/chat_store.go:91	
+core/internal/chat/chat_store.go:92	CREATE TABLE IF NOT EXISTS messages (
+core/internal/chat/chat_store.go:93	    id INTEGER PRIMARY KEY AUTOINCREMENT,
+core/internal/chat/chat_store.go:94	    session_id TEXT NOT NULL REFERENCES sessions(id),
+core/internal/chat/chat_store.go:95	    role TEXT NOT NULL,
+core/internal/chat/chat_store.go:96	    content TEXT,
+core/internal/chat/chat_store.go:97	    pruned_content TEXT,
+core/internal/chat/chat_store.go:98	    reasoning TEXT,
+core/internal/chat/chat_store.go:99	    tool_calls TEXT,
+core/internal/chat/chat_store.go:100	    tool_name TEXT,
+core/internal/chat/chat_store.go:101	    -- tool_call_id —— 2026-11-07：tool 消息 ↔ assistant 调用的配对 id（与 tool_calls 内的 id 同值）
+core/internal/chat/chat_store.go:102	    tool_call_id TEXT DEFAULT '',
+core/internal/chat/chat_store.go:103	    model TEXT,
+core/internal/chat/chat_store.go:104	    token_count INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:105	    active INTEGER DEFAULT 1,
+core/internal/chat/chat_store.go:106	    compacted INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:107	    image_path TEXT,
+core/internal/chat/chat_store.go:108	    parent_message_id INTEGER,
+core/internal/chat/chat_store.go:109	    -- step_index —— 压缩·12 方案 B：loop **逐条落库**的步骤号（1 起、一条消息一步；0 = 非逐步落库）
+core/internal/chat/chat_store.go:110	    step_index INTEGER DEFAULT 0,
+core/internal/chat/chat_store.go:111	    timestamp REAL NOT NULL
+core/internal/chat/chat_store.go:112	);
+core/internal/chat/chat_store.go:113	CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, timestamp);
+core/internal/chat/chat_store.go:114	
+core/internal/chat/chat_store.go:115	CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, tokenize='trigram');
+core/internal/chat/chat_store.go:116	
+core/internal/chat/chat_store.go:117	-- compact_snapshots —— 压缩**边界快照**（只增不改的审计面 · 见 chat_compact_snapshot.go）。
+core/internal/chat/chat_store.go:118	-- 语义：一行 = 一次**真压成功**（MaybeCompact 走完并通过压缩后约束自检）；pre_failed/预压/回滚不落行。
+core/internal/chat/chat_store.go:119	-- 与 messages/sessions **零耦合**：不引用外键、不 UPDATE 既有表 ⇒ 删会话也不会连带改这一行（审计留痕）。
+core/internal/chat/chat_store.go:120	CREATE TABLE IF NOT EXISTS compact_snapshots (
+core/internal/chat/chat_store.go:121	    id INTEGER PRIMARY KEY AUTOINCREMENT,
+core/internal/chat/chat_store.go:122	    session_id TEXT NOT NULL,
+core/internal/chat/chat_store.go:123	    at REAL NOT NULL,
+core/internal/chat/chat_store.go:124	    trigger_reason TEXT NOT NULL DEFAULT '',
+core/internal/chat/chat_store.go:125	    pre_fingerprint TEXT NOT NULL,
+core/internal/chat/chat_store.go:126	    pre_message_count INTEGER NOT NULL DEFAULT 0,
+core/internal/chat/chat_store.go:127	    dropped_ids TEXT NOT NULL DEFAULT '',
+core/internal/chat/chat_store.go:128	    dropped_count INTEGER NOT NULL DEFAULT 0,
+core/internal/chat/chat_store.go:129	    kept_tail_from_id INTEGER NOT NULL DEFAULT 0,
+core/internal/chat/chat_store.go:130	    summary_row_id INTEGER NOT NULL DEFAULT 0,
+core/internal/chat/chat_store.go:131	    tokens_used INTEGER NOT NULL DEFAULT 0,
+core/internal/chat/chat_store.go:132	    tokens_avail INTEGER NOT NULL DEFAULT 0
+core/internal/chat/chat_store.go:133	);
+core/internal/chat/chat_store.go:134	CREATE INDEX IF NOT EXISTS idx_compact_snapshots_session ON compact_snapshots(session_id, at);
+core/internal/chat/chat_store.go:135	`
+core/internal/chat/chat_store.go:136	
+core/internal/chat/chat_store.go:137	// chatDSN — 对话库的 DSN：在路径上挂 `busy_timeout`（毫秒）。
+core/internal/chat/chat_store.go:138	//
+core/internal/chat/chat_store.go:139	// ★ 为什么必须有它（2026-10-17 · 多任务并行的根因）：`database/sql` 的连接池里 **PRAGMA 是按连接生效**的
+core/internal/chat/chat_store.go:140	// （`db.Exec("PRAGMA …")` 只改了恰好借到的那一条连接），而 WAL 只允许**一个写者**在同一时刻持锁。
+core/internal/chat/chat_store.go:141	// 没有 busy_timeout 时第二个写者**立刻**拿到 `SQLITE_BUSY` ⇒ 两条任务线同时 `chat ask` 必有一条
+core/internal/chat/chat_store.go:142	// 500 `database is locked (5)`（实测复现 3/3：并发建会话 / 并发写消息各撞一次）。
+core/internal/chat/chat_store.go:143	// 挂上 DSN 参数后每条连接都自带等待窗口（5s）⇒ 并发写者排队而不是报错。
+core/internal/chat/chat_store.go:144	func chatDSN(path string) string {
+core/internal/chat/chat_store.go:145		if strings.Contains(path, "?") {
+core/internal/chat/chat_store.go:146			return path
+core/internal/chat/chat_store.go:147		}
+core/internal/chat/chat_store.go:148		return path + "?_pragma=busy_timeout(5000)"
+core/internal/chat/chat_store.go:149	}
+core/internal/chat/chat_store.go:150	
+core/internal/chat/chat_store.go:151	// OpenChatStore — 打开/初始化对话数据库
+core/internal/chat/chat_store.go:152	// 2026-09-10 甲批 T1（Mr2109拍板）：默认落 ~/.zerg-chat/chat.db（持久，与项目路径无关；ZERG_CHAT_DB_PATH 可覆盖）。
+core/internal/chat/chat_store.go:153	// 旧路径 /tmp/zerg-chat/chat.db 会被一次性迁移（VACUUM INTO 一致性快照 + integrity_check + 行数比对）；
+core/internal/chat/chat_store.go:154	// 迁移失败则继续用旧路径（不阻断启动，旧库不删）。
+core/internal/chat/chat_store.go:155	func OpenChatStore() (*ChatStore, error) {
+core/internal/chat/chat_store.go:156		path := ResolveChatDBPath()
+core/internal/chat/chat_store.go:157		dir := filepath.Dir(path)
+core/internal/chat/chat_store.go:158		if err := os.MkdirAll(dir, 0o755); err != nil {
+core/internal/chat/chat_store.go:159			return nil, fmt.Errorf("chat: 创建目录失败: %w", err)
+core/internal/chat/chat_store.go:160		}
+core/internal/chat/chat_store.go:161		db, err := sql.Open("sqlite", chatDSN(path))
+core/internal/chat/chat_store.go:162		if err != nil {
+core/internal/chat/chat_store.go:163			return nil, fmt.Errorf("chat: 打开数据库失败: %w", err)
+core/internal/chat/chat_store.go:164		}
+core/internal/chat/chat_store.go:165		// WAL 模式（崩溃恢复 + 读写并发）
+core/internal/chat/chat_store.go:166		if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+core/internal/chat/chat_store.go:167			return nil, fmt.Errorf("chat: 设置 WAL 失败: %w", err)
+core/internal/chat/chat_store.go:168		}
+core/internal/chat/chat_store.go:169		s := &ChatStore{db: db}
+core/internal/chat/chat_store.go:170		if err := s.init(); err != nil {
+core/internal/chat/chat_store.go:171			db.Close()
+core/internal/chat/chat_store.go:172			return nil, err
+core/internal/chat/chat_store.go:173		}
+core/internal/chat/chat_store.go:174		// ★ 2026-11-07（记忆与技能批次 · T4）：打开库时自检检索索引漂移。
+core/internal/chat/chat_store.go:175		//   实测：messages_fts 8094 行 vs messages 8105 行 ⇒ 11 条消息搜不到（≥3 字查询走 MATCH 会漏）。
+core/internal/chat/chat_store.go:176		//   根因是写入侧 FTS 插入的错误被吞；此处做一次性兜底回填（异步，不阻塞启动；drift=0 时零写）。
+core/internal/chat/chat_store.go:177		//   ★ 测试进程跳过：`go test` 的二进制名以 `.test` 结尾 ⇒ 不起 goroutine，免得与并行用例抢同一批库
+core/internal/chat/chat_store.go:178		//     （实测：4 个包并行时 TestCompactSnapshot* 会偶发 SQLITE_BUSY；跳过后再跑稳定）。
+core/internal/chat/chat_store.go:179		if !strings.HasSuffix(os.Args[0], ".test") {
+core/internal/chat/chat_store.go:180			go func(st *ChatStore) {
+core/internal/chat/chat_store.go:181				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+core/internal/chat/chat_store.go:182				defer cancel()
+core/internal/chat/chat_store.go:183				if err := st.EnsureSearchIndex(ctx); err != nil {
+core/internal/chat/chat_store.go:184					log.Printf("⚠ 检索索引自检失败: %v", err)
+core/internal/chat/chat_store.go:185				}
+core/internal/chat/chat_store.go:186			}(s)
+core/internal/chat/chat_store.go:187		}
+core/internal/chat/chat_store.go:188		return s, nil
+core/internal/chat/chat_store.go:189	}
+core/internal/chat/chat_store.go:190	
+core/internal/chat/chat_store.go:191	// init — 建表 + schema 版本检查
+core/internal/chat/chat_store.go:192	func (s *ChatStore) init() error {
+core/internal/chat/chat_store.go:193		if _, err := s.db.Exec(schemaSQL); err != nil {
+core/internal/chat/chat_store.go:194			return fmt.Errorf("chat: 建表失败: %w", err)
+core/internal/chat/chat_store.go:195		}
+core/internal/chat/chat_store.go:196		// schema 版本
+core/internal/chat/chat_store.go:197		var v int
+core/internal/chat/chat_store.go:198		err := s.db.QueryRow("SELECT version FROM schema_version LIMIT 1").Scan(&v)
+core/internal/chat/chat_store.go:199		if err == sql.ErrNoRows {
+core/internal/chat/chat_store.go:200			_, err = s.db.Exec("INSERT INTO schema_version(version) VALUES (?)", schemaVersion)
+core/internal/chat/chat_store.go:201			if err != nil {
+core/internal/chat/chat_store.go:202				return fmt.Errorf("chat: 写 schema 版本失败: %w", err)
+core/internal/chat/chat_store.go:203			}
+core/internal/chat/chat_store.go:204		} else if err != nil {
+core/internal/chat/chat_store.go:205			return fmt.Errorf("chat: 读 schema 版本失败: %w", err)
+core/internal/chat/chat_store.go:206		} else if v != schemaVersion {
+core/internal/chat/chat_store.go:207			// 版本不匹配——逐级迁移
+core/internal/chat/chat_store.go:208			if v < 2 {
+core/internal/chat/chat_store.go:209				// v1→v2: messages 加 image_path 列（D3 多模态）
+core/internal/chat/chat_store.go:210				if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN image_path TEXT"); err != nil {
+core/internal/chat/chat_store.go:211					return fmt.Errorf("chat: 迁移 v2 失败: %w", err)
+core/internal/chat/chat_store.go:212				}
+core/internal/chat/chat_store.go:213			}
+core/internal/chat/chat_store.go:214			if v < 3 {
+core/internal/chat/chat_store.go:215				// v2→v3: P4-32 对话 ID 系统升级——sessions source/parent_session_id + messages parent_message_id + 索引
+core/internal/chat/chat_store.go:216				if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'desktop'"); err != nil {
+core/internal/chat/chat_store.go:217					return fmt.Errorf("chat: 迁移 v3 source 失败: %w", err)
+core/internal/chat/chat_store.go:218				}
+core/internal/chat/chat_store.go:219				if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT"); err != nil {
+core/internal/chat/chat_store.go:220					return fmt.Errorf("chat: 迁移 v3 parent_session_id 失败: %w", err)
+core/internal/chat/chat_store.go:221				}
+core/internal/chat/chat_store.go:222				if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN parent_message_id INTEGER"); err != nil {
+core/internal/chat/chat_store.go:223					return fmt.Errorf("chat: 迁移 v3 parent_message_id 失败: %w", err)
+core/internal/chat/chat_store.go:224				}
+core/internal/chat/chat_store.go:225				// ★ 2026-11-09（GAP-20261109-13）：sessions 加 read_only —— 只读会话。
+core/internal/chat/chat_store.go:226				//   语义：**执行侧**按这一位只放读取面工具（ExecContext.ReadOnly）；✗ 只靠提示词。
+core/internal/chat/chat_store.go:227				//   幂等：与 superseded / tool_call_id 同一手法放在版本闸之外（version 仍是 v6）。
+core/internal/chat/chat_store.go:228				if !s.hasColumn("sessions", "read_only") {
+core/internal/chat/chat_store.go:229					if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0"); err != nil {
+core/internal/chat/chat_store.go:230						return fmt.Errorf("chat: 迁移 read_only 失败: %w", err)
+core/internal/chat/chat_store.go:231					}
+core/internal/chat/chat_store.go:232				}
+core/internal/chat/chat_store.go:233				if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {
+core/internal/chat/chat_store.go:234					return fmt.Errorf("chat: 迁移 v3 source 索引失败: %w", err)
+core/internal/chat/chat_store.go:235				}
+core/internal/chat/chat_store.go:236				if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id)"); err != nil {
+core/internal/chat/chat_store.go:237					return fmt.Errorf("chat: 迁移 v3 parent 索引失败: %w", err)
+core/internal/chat/chat_store.go:238				}
+core/internal/chat/chat_store.go:239			}
+core/internal/chat/chat_store.go:240			if v < 4 {
+core/internal/chat/chat_store.go:241				// v3→v4: 中文检索修复——旧库 messages_fts 是 unicode61 → 重建为 trigram（含全量重建 + 行数校验）
+core/internal/chat/chat_store.go:242				if err := s.migrateFTSv4(); err != nil {
+core/internal/chat/chat_store.go:243					return fmt.Errorf("chat: 迁移 v4（中文检索）失败: %w", err)
+core/internal/chat/chat_store.go:244				}
+core/internal/chat/chat_store.go:245			}
+core/internal/chat/chat_store.go:246			if v < 6 {
+core/internal/chat/chat_store.go:247				// v5→v6（丙批 §4.1）：系统提示会话内冻结——sessions 加 system_prompt/prompt_hash/prompt_model
+core/internal/chat/chat_store.go:248				for _, col := range []string{"system_prompt", "prompt_hash", "prompt_model"} {
+core/internal/chat/chat_store.go:249					if !s.hasColumn("sessions", col) {
+core/internal/chat/chat_store.go:250						if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN " + col + " TEXT"); err != nil {
+core/internal/chat/chat_store.go:251							return fmt.Errorf("chat: 迁移 v6 %s 失败: %w", col, err)
+core/internal/chat/chat_store.go:252						}
+core/internal/chat/chat_store.go:253					}
+core/internal/chat/chat_store.go:254				}
+core/internal/chat/chat_store.go:255			}
+core/internal/chat/chat_store.go:256			if v < 5 {
+core/internal/chat/chat_store.go:257				// v4→v5: 两阶段清理——sessions 加 purge_after（软删宽限到期时间；NULL=不在清理队列）
+core/internal/chat/chat_store.go:258				if !s.hasColumn("sessions", "purge_after") {
+core/internal/chat/chat_store.go:259					if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN purge_after REAL"); err != nil {
+core/internal/chat/chat_store.go:260						return fmt.Errorf("chat: 迁移 v5 purge_after 失败: %w", err)
+core/internal/chat/chat_store.go:261					}
+core/internal/chat/chat_store.go:262				}
+core/internal/chat/chat_store.go:263			}
+core/internal/chat/chat_store.go:264			_, err = s.db.Exec("UPDATE schema_version SET version = ?", schemaVersion)
+core/internal/chat/chat_store.go:265			if err != nil {
+core/internal/chat/chat_store.go:266				return fmt.Errorf("chat: 更新 schema 版本失败: %w", err)
+core/internal/chat/chat_store.go:267			}
+core/internal/chat/chat_store.go:268		}
+core/internal/chat/chat_store.go:269		// 新列索引（迁移后创建——旧表先 ALTER 加列再建索引——P4-32）
+core/internal/chat/chat_store.go:270		// ★ 2026-10-31：会话钉机 —— sessions 加 machine（空 = 不钉）。幂等：已加过就跳过。
+core/internal/chat/chat_store.go:271		//   放在版本闸之外：老库 version 已等于 schemaVersion，那股分支不会进来。
+core/internal/chat/chat_store.go:272		if !s.hasColumn("sessions", "machine") {
+core/internal/chat/chat_store.go:273			if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN machine TEXT DEFAULT ''"); err != nil {
+core/internal/chat/chat_store.go:274				return fmt.Errorf("chat: 迁移 machine 失败: %w", err)
+core/internal/chat/chat_store.go:275			}
+core/internal/chat/chat_store.go:276		}
+core/internal/chat/chat_store.go:277		// ★ 2026-11-25（GAP-20261124-04 治本）：sessions 加 last_prompt_tokens —— 本轮 prompt 用量。
+core/internal/chat/chat_store.go:278		//   覆盖写（TouchSession 里 `last_prompt_tokens = ?`），与会话级终身累计的 input_tokens 区分。
+core/internal/chat/chat_store.go:279		//   幂等：放版本闸之外（version 仍是 v6）；老库照样加列。
+core/internal/chat/chat_store.go:280		//   回填口径：迁移后存量行值为 0（表示「未知」⇒ loopcore 走估算），✗ 不猜历史值。
+core/internal/chat/chat_store.go:281		if !s.hasColumn("sessions", "last_prompt_tokens") {
+core/internal/chat/chat_store.go:282			if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN last_prompt_tokens INTEGER DEFAULT 0"); err != nil {
+core/internal/chat/chat_store.go:283				return fmt.Errorf("chat: 迁移 last_prompt_tokens 失败: %w", err)
+core/internal/chat/chat_store.go:284			}
+core/internal/chat/chat_store.go:285		}
+core/internal/chat/chat_store.go:286		if !s.hasColumn("messages", "pruned_content") {
+core/internal/chat/chat_store.go:287			if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN pruned_content TEXT"); err != nil {
+core/internal/chat/chat_store.go:288				return fmt.Errorf("chat: 迁移 pruned_content 失败: %w", err)
+core/internal/chat/chat_store.go:289			}
+core/internal/chat/chat_store.go:290		}
+core/internal/chat/chat_store.go:291		// ★ 2026-11-23（task-1795069760561803000 · UI 对话树）：sessions 加 step_n。
+core/internal/chat/chat_store.go:292		//   一个任务 = 一条父会话 + 每步一条子会话；step_n 记「第几步」，树按它排。
+core/internal/chat/chat_store.go:293		//   ★ 必须在**版本闸之外**：老库 version 已等于 schemaVersion，闸内分支根本不进
+core/internal/chat/chat_store.go:294		//   （第一版写在 v<3 里，实测新库直接报 `no such column: step_n`）。
+core/internal/chat/chat_store.go:295		if !s.hasColumn("sessions", "step_n") {
+core/internal/chat/chat_store.go:296			if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN step_n INTEGER NOT NULL DEFAULT 0"); err != nil {
+core/internal/chat/chat_store.go:297				return fmt.Errorf("chat: 迁移 step_n 失败: %w", err)
+core/internal/chat/chat_store.go:298			}
+core/internal/chat/chat_store.go:299		}
+core/internal/chat/chat_store.go:300		// ★ 2026-11-23（T1 数据面地基）：sessions 加 kind —— 会话种类（sub = 子会话/任务步）。
+core/internal/chat/chat_store.go:301		//   放版本闸之外：老库 version 已等于 schemaVersion，闸内分支不进来；按列存在性判、幂等。
+core/internal/chat/chat_store.go:302		if !s.hasColumn("sessions", "kind") {
+core/internal/chat/chat_store.go:303			if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'sub'"); err != nil {
+core/internal/chat/chat_store.go:304				return fmt.Errorf("chat: 迁移 kind 失败: %w", err)
+core/internal/chat/chat_store.go:305			}
+core/internal/chat/chat_store.go:306		}
+core/internal/chat/chat_store.go:307		// ★ 2026-11-05（压缩·12 方案 B）：messages 加 step_index —— loop 逐步落库的步骤号。
+core/internal/chat/chat_store.go:308		//   语义：一次 loop 运行内 1 起、单调递增（一条消息一步）；0 = 非逐步落库（老行 / 整轮批量收尾行）。
+core/internal/chat/chat_store.go:309		//   幂等：与 pruned_content 同一手法放在版本闸之外（version 仍是 v6 ⇒ 老库照样加列）。
+core/internal/chat/chat_store.go:310		if !s.hasColumn("messages", "step_index") {
+core/internal/chat/chat_store.go:311			if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN step_index INTEGER DEFAULT 0"); err != nil {
+core/internal/chat/chat_store.go:312				return fmt.Errorf("chat: 迁移 step_index 失败: %w", err)
+core/internal/chat/chat_store.go:313			}
+core/internal/chat/chat_store.go:314		}
+core/internal/chat/chat_store.go:315		// ★ 2026-11-05（压缩·01）：messages 加 suspect —— 坏格式轮标记（值 "bad_tool_round"，空 = 正常）。
+core/internal/chat/chat_store.go:316		//   语义与 pruned_content 同一档：**只标不删**，content 永远保原文（库是证据面）。
+core/internal/chat/chat_store.go:317		//   幂等：与 pruned_content / step_index 同一手法放在版本闸之外（version 仍是 v6 ⇒ 老库照样加列）。
+core/internal/chat/chat_store.go:318		if !s.hasColumn("messages", "suspect") {
+core/internal/chat/chat_store.go:319			if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN suspect TEXT DEFAULT ''"); err != nil {
+core/internal/chat/chat_store.go:320				return fmt.Errorf("chat: 迁移 suspect 失败: %w", err)
+core/internal/chat/chat_store.go:321			}
+core/internal/chat/chat_store.go:322			// 存量回填：**只在本列刚建的那一次**扫一遍（老库升级即标齐，此后不再扫表）。
+core/internal/chat/chat_store.go:323			// 判据直接用 IsBadToolRound —— 不在这里另写一个 SQL LIKE 版：两套口径必然漂移，而 LIKE 版会把
+core/internal/chat/chat_store.go:324			// 「正文里引用 <tool_call>」的正常回答也标上（实测 560 / 886 两条）。
+core/internal/chat/chat_store.go:325			if err := s.backfillBadToolRounds(); err != nil {
+core/internal/chat/chat_store.go:326				return fmt.Errorf("chat: 回填 suspect 失败: %w", err)
+core/internal/chat/chat_store.go:327			}
+core/internal/chat/chat_store.go:328		}
+core/internal/chat/chat_store.go:329		// ★ 2026-11-05（压缩·06 摘要替换制）：messages 加 superseded —— 旧摘要已被新摘要取代的标记。
+core/internal/chat/chat_store.go:330		//   语义：**只标不删**（行与 content 一个字节都不动；库是证据面，session_search 仍可取回）。
+core/internal/chat/chat_store.go:331		//   与 active=0 / compacted=1 同批写；发送面只认最新一份摘要（GetActiveMessages 的
+core/internal/chat/chat_store.go:332		//   newestSummaryOnly 兜底），本列用于审计 / 回放 / 统计「被替换过几次」。
+core/internal/chat/chat_store.go:333		//   幂等：与 pruned_content / step_index / suspect 同一手法放在版本闸之外（version 仍是 v6）。
+core/internal/chat/chat_store.go:334		if !s.hasColumn("messages", "superseded") {
+core/internal/chat/chat_store.go:335			if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN superseded INTEGER DEFAULT 0"); err != nil {
+core/internal/chat/chat_store.go:336				return fmt.Errorf("chat: 迁移 superseded 失败: %w", err)
+core/internal/chat/chat_store.go:337			}
+core/internal/chat/chat_store.go:338		}
+core/internal/chat/chat_store.go:339		// ★ 2026-11-07（GAP-20261107-12）：messages 加 tool_call_id —— tool 消息的配对 id。
+core/internal/chat/chat_store.go:340		//   落库适配层过去把 loopcore 的 Meta["tool_call_id"] 整袋丢了（tool_calls / tool_name 同样丢），
+core/internal/chat/chat_store.go:341		//   实测 chat_20261107_174744_a1340f：27 条 assistant 逐步行 tool_calls 全空、27 条 tool 行 tool_name 全空。
+core/internal/chat/chat_store.go:342		//   幂等：与 pruned_content / step_index / suspect / superseded 同一手法放在版本闸之外。
+core/internal/chat/chat_store.go:343		if !s.hasColumn("messages", "tool_call_id") {
+core/internal/chat/chat_store.go:344			if _, err := s.db.Exec("ALTER TABLE messages ADD COLUMN tool_call_id TEXT DEFAULT ''"); err != nil {
+core/internal/chat/chat_store.go:345				return fmt.Errorf("chat: 迁移 tool_call_id 失败: %w", err)
+core/internal/chat/chat_store.go:346			}
+core/internal/chat/chat_store.go:347		}
+core/internal/chat/chat_store.go:348		// ★ 2026-11-09（GAP-20261109-13）：sessions 加 read_only —— 只读会话。
+core/internal/chat/chat_store.go:349		//   语义：**执行侧**按这一位只放读取面工具（ExecContext.ReadOnly）；✗ 只靠提示词。
+core/internal/chat/chat_store.go:350		//   幂等：与 superseded / tool_call_id 同一手法放在版本闸之外（version 仍是 v6）。
+core/internal/chat/chat_store.go:351		if !s.hasColumn("sessions", "read_only") {
+core/internal/chat/chat_store.go:352			if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0"); err != nil {
+core/internal/chat/chat_store.go:353				return fmt.Errorf("chat: 迁移 read_only 失败: %w", err)
+core/internal/chat/chat_store.go:354			}
+core/internal/chat/chat_store.go:355		}
+core/internal/chat/chat_store.go:356		if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(source)"); err != nil {
+core/internal/chat/chat_store.go:357			return fmt.Errorf("chat: 建 source 索引失败: %w", err)
+core/internal/chat/chat_store.go:358		}
+core/internal/chat/chat_store.go:359		if _, err := s.db.Exec("CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id)"); err != nil {
+core/internal/chat/chat_store.go:360			return fmt.Errorf("chat: 建 parent 索引失败: %w", err)
+core/internal/chat/chat_store.go:361		}
+core/internal/chat/chat_store.go:362		// ★ 2026-11-05（压缩·03 铁规）：装「拒写原文」硬闸 —— messages.content 是原文；任何
+core/internal/chat/chat_store.go:363		//   UPDATE 原文（非 user 行 / 摘要行）在库层面被拒执，报 `❌ 拒绝回写原文`。
+core/internal/chat/chat_store.go:364		//   CREATE TRIGGER IF NOT EXISTS ⇒ 幂等、只加不删、不动列结构；软闸见 content_write_guard.go。
+core/internal/chat/chat_store.go:365		if _, err := s.db.Exec(guardTriggerSQL); err != nil {
+core/internal/chat/chat_store.go:366			return fmt.Errorf("chat: 装拒写原文守卫失败: %w", err)
+core/internal/chat/chat_store.go:367		}
+core/internal/chat/chat_store.go:368		return nil
+core/internal/chat/chat_store.go:369	}
+core/internal/chat/chat_store.go:370	
+core/internal/chat/chat_store.go:371	// hasColumn — 列是否存在（迁移防重复加列）
+core/internal/chat/chat_store.go:372	func (s *ChatStore) hasColumn(table, col string) bool {
+core/internal/chat/chat_store.go:373		rows, err := s.db.Query("PRAGMA table_info(" + table + ")")
+core/internal/chat/chat_store.go:374		if err != nil {
+core/internal/chat/chat_store.go:375			return false
+core/internal/chat/chat_store.go:376		}
+core/internal/chat/chat_store.go:377		defer rows.Close()
+core/internal/chat/chat_store.go:378		for rows.Next() {
+core/internal/chat/chat_store.go:379			var cid int
+core/internal/chat/chat_store.go:380			var name, ctype string
+core/internal/chat/chat_store.go:381			var notnull, pk int
+core/internal/chat/chat_store.go:382			var dflt any
+core/internal/chat/chat_store.go:383			if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+core/internal/chat/chat_store.go:384				return false
+core/internal/chat/chat_store.go:385			}
+core/internal/chat/chat_store.go:386			if name == col {
+core/internal/chat/chat_store.go:387				return true
+core/internal/chat/chat_store.go:388			}
+core/internal/chat/chat_store.go:389		}
+core/internal/chat/chat_store.go:390		return false
+core/internal/chat/chat_store.go:391	}
+core/internal/chat/chat_store.go:392	
+core/internal/chat/chat_store.go:393	// Close — 关闭数据库
+core/internal/chat/chat_store.go:394	func (s *ChatStore) Close() error {
+core/internal/chat/chat_store.go:395		return s.db.Close()
+core/internal/chat/chat_store.go:396	}
+core/internal/chat/chat_store.go:397	
+core/internal/chat/chat_store.go:398	// now — 当前时间戳（秒）
+core/internal/chat/chat_store.go:399	func now() float64 {
+core/internal/chat/chat_store.go:400		return float64(time.Now().UnixMilli()) / 1000.0
+core/internal/chat/chat_store.go:401	}
+core/internal/chat/chat_store.go:402	
+core/internal/chat/chat_store.go:403	// backfillBadToolRounds — 存量坏格式轮一次性打标（迁移建列时调用）。只写 suspect 一格，content 一字不动。
+core/internal/chat/chat_store.go:404	// 日志口径与运行期一致：会话 · 该会话第几条 assistant · 原因。
+core/internal/chat/chat_store.go:405	func (s *ChatStore) backfillBadToolRounds() error {
+core/internal/chat/chat_store.go:406		rows, err := s.db.Query(
+core/internal/chat/chat_store.go:407			`SELECT id, session_id, content, COALESCE(tool_calls, '') FROM messages
+core/internal/chat/chat_store.go:408			 WHERE role = 'assistant' AND COALESCE(suspect, '') = '' ORDER BY id`)
+core/internal/chat/chat_store.go:409		if err != nil {
+core/internal/chat/chat_store.go:410			return err
+core/internal/chat/chat_store.go:411		}
+core/internal/chat/chat_store.go:412		type hit struct {
+core/internal/chat/chat_store.go:413			id        int64
+core/internal/chat/chat_store.go:414			sessionID string
+core/internal/chat/chat_store.go:415			why       string
+core/internal/chat/chat_store.go:416		}
+core/internal/chat/chat_store.go:417		var hits []hit
+core/internal/chat/chat_store.go:418		for rows.Next() {
+core/internal/chat/chat_store.go:419			var id int64
+core/internal/chat/chat_store.go:420			var sid, content, tc string
+core/internal/chat/chat_store.go:421			if err := rows.Scan(&id, &sid, &content, &tc); err != nil {
+core/internal/chat/chat_store.go:422				rows.Close()
+core/internal/chat/chat_store.go:423				return err
+core/internal/chat/chat_store.go:424			}
+core/internal/chat/chat_store.go:425			if bad, why := IsBadToolRound(content, tc); bad {
+core/internal/chat/chat_store.go:426				hits = append(hits, hit{id: id, sessionID: sid, why: why})
+core/internal/chat/chat_store.go:427			}
+core/internal/chat/chat_store.go:428		}
+core/internal/chat/chat_store.go:429		rows.Close()
+core/internal/chat/chat_store.go:430		if err := rows.Err(); err != nil {
+core/internal/chat/chat_store.go:431			return err
+core/internal/chat/chat_store.go:432		}
+core/internal/chat/chat_store.go:433		for _, h := range hits {
+core/internal/chat/chat_store.go:434			if _, err := s.db.Exec(`UPDATE messages SET suspect = ? WHERE id = ?`, SuspectBadToolRound, h.id); err != nil {
+core/internal/chat/chat_store.go:435				return err
+core/internal/chat/chat_store.go:436			}
+core/internal/chat/chat_store.go:437			log.Printf("🧹 坏格式轮已清理 %s · 第 %d 轮 · 因 %s", h.sessionID, s.assistantOrdinal(h.sessionID, h.id), h.why)
+core/internal/chat/chat_store.go:438		}
+core/internal/chat/chat_store.go:439		return nil
+core/internal/chat/chat_store.go:440	}
+core/internal/chat/chat_store.go:441	
+core/internal/chat/chat_store.go:442	// SetSessionReadOnly —— 置/清「只读会话」位（GAP-20261109-13）。
+core/internal/chat/chat_store.go:443	//
+core/internal/chat/chat_store.go:444	// 语义：执行侧读这一位决定放不放写面工具（ExecContext.ReadOnly）。
+core/internal/chat/chat_store.go:445	// 会话不存在 ⇒ 报错（✗ 静默建一条 0 行影响的假成功）。
+core/internal/chat/chat_store.go:446	func (s *ChatStore) SetSessionReadOnly(sessionID string, on bool) error {
+core/internal/chat/chat_store.go:447		v := 0
+core/internal/chat/chat_store.go:448		if on {
+core/internal/chat/chat_store.go:449			v = 1
+core/internal/chat/chat_store.go:450		}
+core/internal/chat/chat_store.go:451		res, err := s.db.Exec("UPDATE sessions SET read_only = ? WHERE id = ?", v, sessionID)
+core/internal/chat/chat_store.go:452		if err != nil {
+core/internal/chat/chat_store.go:453			return fmt.Errorf("chat: 置只读位失败: %w", err)
+core/internal/chat/chat_store.go:454		}
+core/internal/chat/chat_store.go:455		if n, _ := res.RowsAffected(); n == 0 {
+core/internal/chat/chat_store.go:456			return fmt.Errorf("chat: 会话 %s 不存在 ⇒ 无法置只读位", sessionID)
+core/internal/chat/chat_store.go:457		}
+core/internal/chat/chat_store.go:458		return nil
+core/internal/chat/chat_store.go:459	}
+core/internal/chat/chat_store.go:460	
+core/internal/chat/chat_store.go:461	// SessionReadOnly —— 读「只读会话」位；读不到（会话不存在 / 列缺）= false（fail-open 于读取，
+core/internal/chat/chat_store.go:462	// fail-closed 于执行：执行侧拿到 false 就是正常会话，只读闸靠**显式置位**才生效）。
+core/internal/chat/chat_store.go:463	func (s *ChatStore) SessionReadOnly(sessionID string) bool {
+core/internal/chat/chat_store.go:464		var v int
+core/internal/chat/chat_store.go:465		if err := s.db.QueryRow("SELECT read_only FROM sessions WHERE id = ?", sessionID).Scan(&v); err != nil {
+core/internal/chat/chat_store.go:466			return false
+core/internal/chat/chat_store.go:467		}
+core/internal/chat/chat_store.go:468		return v != 0
+core/internal/chat/chat_store.go:469	}
+core/internal/chat/chat_store.go:470	
+core/internal/chat/chat_store.go:471	// CountChildSessions —— 某主对话下已派出多少条子对话（派发上限用）。
+core/internal/chat/chat_store.go:472	// 只数 kind='sub' 且 parent_session_id = parentID 的行。
+core/internal/chat/chat_store.go:473	func (s *ChatStore) CountChildSessions(parentID string) (int, error) {
+core/internal/chat/chat_store.go:474		var n int
+core/internal/chat/chat_store.go:475		err := s.db.QueryRow(
+core/internal/chat/chat_store.go:476			"SELECT COUNT(*) FROM sessions WHERE kind = 'sub' AND parent_session_id = ?",
+core/internal/chat/chat_store.go:477			parentID,
+core/internal/chat/chat_store.go:478		).Scan(&n)
+core/internal/chat/chat_store.go:479		return n, err
+core/internal/chat/chat_store.go:480	}
+core/internal/chat/chat_store.go:481	
+core/internal/chat/chat_store.go:482	// ListChildSessions —— 某主对话下已派出的子对话（按建时升序）。
+core/internal/chat/chat_store.go:483	// 判据用：验证 parent_session_id 真的落对了（树才不会断）。只取判据需要的几列。
+core/internal/chat/chat_store.go:484	func (s *ChatStore) ListChildSessions(parentID string) ([]*Session, error) {

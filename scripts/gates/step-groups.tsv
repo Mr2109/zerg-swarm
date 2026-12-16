@@ -1,0 +1,27 @@
+# 步分组单一真源（2026-11-27 · 门禁减步）	组名<TAB>成员步名
+# 装置（group_members_of）与门87（check-step-switch 丙面）同读本件。
+构建·格式	gofmt -l core
+构建·格式	gofmt -l agent
+构建·格式	gofmt -l shared
+构建·格式	gofmt -l scripts/exportnames
+构建·格式	cargo fmt --check
+构建·格式	ui: cargo fmt --check
+构建·编译	go: 四模块 build（darwin×2 + 本机×2 · 合并步）
+构建·编译	go: 四模块 go vet（合并步）
+构建·脚本语法	scripts/*.sh + scripts/*/*.sh 语法（bash -n）
+构建·脚本语法	scripts/*.py + scripts/*/*.py 语法（ast.parse）
+构建·脚本语法	scripts/*（无后缀 + 首行 #!）按 shebang 语法
+构建·脚本语法	check-shell-unicode-vars.py --check
+构建·脚本语法	mcp/gateway/publish/tools + 顶层入口 脚本语法（ast.parse / bash -n）
+命令面·四门	门69 help 面形状：族级段闭集 + 条数/行数常量 + 末行重建 + 闸A 逐字覆盖/闸B 无重复 + 字节降观察值（阻断）
+命令面·四门	门70 publish 层名对拍：CLI 层名闭集 ⟷ 真源层名口径（阻断）
+命令面·四门	门73 旗标两处登记面：用法串 ⟷ valueFlagName 名字表 双向对拍（阻断）
+命令面·四门	门78 新命令随动总账：新增 path 逐面齐缺（dryrun/矩阵/基线/标记表/两器排除 · 阻断）
+文档面·四步	docs: name --scope repo
+文档面·四步	docs: freshness D1 引用路径存在
+文档面·四步	docs: glossary 术语表 zh+en（只报告）
+文档面·四步	docs: 悬空引用 docs/… 指向不存在（只报告）
+人签·四门	门⑭ 人签档位面：六列/八行/九键 + 词汇面 + M-20（阻断）
+人签·四门	门⑮ 人签三面冻结：帮助导出面/九键/矩阵 must-fail + 台账回指（阻断）
+人签·四门	门⑯ 人签时刻面：件/审计/提交三处序（同机判红 · 跨机不判）（阻断）
+人签·四门	门⑰ 人签补签面：件八格不动 + 明标落审计侧 + 抹掉即判红（阻断）

@@ -1,0 +1,25 @@
+{
+  "_note": "探针目录与探针定义。每条探针绑一个 gate 名 + 一个缺陷 id（GAP-…），不绑具体数字，防退回。schema 参考 scripts/gates/slice-probes.json。",
+  "_thresholds": "探针条数门槛由 ~/.zerg/egg-profiles/task-budget-calib.yaml 的 probe_* 键给出；档案无这些键 ⇒ 用检查器登记默认。",
+  "schema_version": "1.0",
+  "probes": [
+    {
+      "name": "check-judge-registry-登记",
+      "gate": "check-judge-registry",
+      "class": "正例",
+      "expect": "green",
+      "defect_id": "GAP-20261107-judge-registry-登记",
+      "why": "gate-registry 登记面齐全（check-judge-registry 为首条挂链探针）：改动落盘后 registry 须同步，绿。",
+      "cmd": "./run.sh --compare 改前仓 改后仓 check-judge-registry"
+    },
+    {
+      "name": "check-judge-registry-漏登",
+      "gate": "check-judge-registry",
+      "class": "负例",
+      "expect": "red",
+      "defect_id": "GAP-20261107-judge-registry-漏登",
+      "why": "改码未同步登记面 ⇒ check-judge-registry 红，探针须捕获退回。"
+    }
+  ]
+}
+

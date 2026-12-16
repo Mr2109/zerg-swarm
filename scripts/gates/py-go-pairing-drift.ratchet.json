@@ -1,0 +1,41 @@
+{
+  "schema": "zerg/py-go-pairing-drift/v1",
+  "_口径": "只许下降：本集是「已声明可分叉」的键；现读差集必须 ⊆ 本集。新增键 ⇒ --strict 判红。",
+  "probe_argv": [
+    "--self-test"
+  ],
+  "known": [
+    "check-approve-closedset",
+    "check-build-tags",
+    "check-contract-version-diff",
+    "check-dangling-refs",
+    "check-doc-freshness",
+    "check-doc-name",
+    "check-docs-orphans-links",
+    "check-fields-face-parity",
+    "check-flag-registry-parity",
+    "check-gate-coverage",
+    "check-help-shape",
+    "check-help-snapshot",
+    "check-history-secrets",
+    "check-lineref-limit",
+    "check-marks-coverage-parity",
+    "check-multirepo-summary",
+    "check-newfile-registry",
+    "check-private-path-forms",
+    "check-public-face-commands",
+    "check-public-tree-hazards",
+    "check-public-tree-private",
+    "check-publish-face-sync",
+    "check-service-declaration",
+    "check-signature-identity",
+    "check-slice",
+    "check-token-argv",
+    "check-tty-output-contract",
+    "check-unsubstituted-placeholders",
+    "check-zero-side-effect",
+    "judge-lock",
+    "seal-ledger",
+    "two-states-gate-mutate"
+  ]
+}

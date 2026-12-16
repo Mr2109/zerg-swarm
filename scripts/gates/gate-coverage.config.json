@@ -1,0 +1,156 @@
+{
+  "_comment": "check-gate-coverage.py 的入参清单（扫描面 / 硬排除 / 白名单 / 基线棘轮）。规格：Zerg-docs/项目文档/v2.5.10/债务台账-20260918.md §0（哪些域在所有门之外）与 §7 建议门①（★ 2026-09-19 二次分家批5：该件现位置 = 同级 `Zerg-docs/项目文档/…`，仓内不再有）。★ 改这个文件 = 改判据 ⇒ 必须同时改 scripts/gates/check-gate-coverage.md 的「口径」节。★ 只许改 baseline 那一个数字往下调（永不上调）。",
+  "schema": "gate-coverage/1",
+  "baseline": 55,
+  "_baseline_note": "2026-09-18 首测（本门新建当天 · 22:4x）：scripts/*.sh 32 + scripts/*.py 53 + 无后缀 2 = 87 条候选，其中「闸文件里查无此名」= 74 条，白名单豁免 0 ⇒ 棘轮命中数 = 74 = 本行 baseline ⇒ 首跑 rc=0（但仍打印「剩余 74 条」，不许悄悄绿）。★ 与《债务台账-20260918》§0/§6 的 71/82 口径差 +3：台账现跑时点（22:2x）之后，同一时点有并发会话新建了 scripts/gates/check-gate-coverage.py（本门自身）· scripts/gates/check-version-sources.py（门②）· scripts/gates/check-wired-scripts.py（门③）三条脚本。★ 第二波（2026-09-18 22:5x）把三只新门挂进 precommit-gates.sh 的 `gates` scope 步骤表（`tri`/`tri`/`tri-report`）：这 3 条由 ③ 落到 ①；**另有 2 条也离开 ③**——`scripts/build/start-zerg-core.sh` 与 `scripts/build/start-zerg-ui.sh` 只因新增的「四棵外围目录 + 顶层入口脚本语法」步**点到了它们的同名兄弟**（顶层 `./start-zerg-core.sh` / `./start-zerg-ui.sh`）而被判「被提到」（② 弱挂载档 · 同一口径下的 basename 命中，**不是真接线**）。⇒ 复测 ③ = **74 − 3 − 2 = 69**，tier ② 8 → 10，三档之和仍 = 87 候选 ✓ ⇒ 按下调号令把 baseline 由 74 改成 **69**（只改这一个数字）。★ **只许下调、永不上调**：上调 = 放宽口径 ⇒ 必须走拍板。★ 2026-10-02 现读现算（GAP-20260927-118 · 复核 -123）：③ 档现测命中 = 56（候选 190 · ①111 ②15 ③64 · ③ 档白名单 8）⇒ 本行由 68 下调成 56（**只改这一个数字**）；★ 2026-10-03 再经 `baseline-ratchet.py --write` 下调成 55（台账 `baseline-audit.jsonl` seq 8 · 56→55）。★ **现值只认 `baseline` 那一个字段**（本段历史值仅供追溯）；末次现值句由门① 自检 ㉓（`baseline_note_drift`）与 `baseline` 对拍，二者不漂。",
+  "scan": {
+    "build_manifests": [
+      "go.mod",
+      "Cargo.toml"
+    ],
+    "script_globs": [
+      "scripts/*.sh",
+      "scripts/*.py",
+      "scripts/build/*.sh",
+      "scripts/build/*.py",
+      "scripts/calib/*.sh",
+      "scripts/calib/*.py",
+      "scripts/chat-eval/*.py",
+      "scripts/checks/*.sh",
+      "scripts/checks/*.py",
+      "scripts/dev/*.sh",
+      "scripts/dev/*.py",
+      "scripts/docs/*.sh",
+      "scripts/docs/*.py",
+      "scripts/evals/*.sh",
+      "scripts/evals/*.py",
+      "scripts/gates/*.sh",
+      "scripts/gates/*.py",
+      "scripts/ops/*.sh",
+      "scripts/sandbox/*.sh",
+      "scripts/sandbox/*.py",
+      "scripts/svc/*.sh",
+      "scripts/svc/*.py",
+      "scripts/wall/*.sh",
+      "scripts/wall/*.py",
+      "scripts/x3/*.sh",
+      "scripts/x3/*.py",
+      "scripts/auto/*",
+      "scripts/hygiene/*",
+      "scripts/ops-tools/*"
+    ],
+    "nosuffix_dir": "scripts"
+  },
+  "_scan_note": "build_manifests = 断言 A 的「这是棵构建树」判据；script_globs + nosuffix_dir = 断言 B 的候选集（无后缀件要「有执行位或有 shebang」才算脚本）。★ 2026-09-26 复核（本笔**只加这段字** · 未动 script_globs / baseline / exclude / whitelist ⇒ 候选集与退码零变化 · 仓外脚本对拍）。★ 2026-10-10 现读复核（`GAP-20260927-05` 治本批 · 本笔**只更新下方现值句** · 未动 script_globs / baseline / exclude / whitelist）：现读 29 条 glob 中 **10 条实测 0 件**，逐条定性 = **预留位（不是死配置）**：① 顶层半边 `scripts/*.py` —— 2026-09-20 提交 `843adce7`「100 件脚本 git mv 进 scripts/<域>/ 9 个域」后顶层已清空；★ **2026-10-27 现读更正（只改读数与定性，未动 script_globs）**：顶层另一边的 `scripts/*.sh` **已不再空** —— 本批新建的 `scripts/nightly-gate.sh`（夜间全量门 · T-05）就落在顶层（1 件）⇒ 它退出空集，空桶 −1（不是删了预留位，是有一条真落件了）；★ 同批再 +1：新域 `scripts/checks`（T-09 体检工装 `determinism-lint.sh` 落此域）按「每域一对」补入 `scripts/checks/*.sh`（1 件 ⇒ 非空）＋ `scripts/checks/*.py`（0 件 ⇒ 空桶）⇒ 两笔相抵，空桶仍为 11 条；两侧同属**本门内建默认**（`DEFAULT_SCRIPT_GLOBS`），且 precommit-gates.sh 的 pub 语法步同样保留顶层半边 ⇒ 删它 = 将来新建的顶层入口脚本**静默掉出候选面**（正是本门亲笔警告的「覆盖变窄却不报红」）；② 9 条半空/整空域对 `scripts/dev/*.sh` · `scripts/dev/*.py` · `scripts/docs/*.sh` · `scripts/evals/*.sh` · `scripts/sandbox/*.py` · `scripts/svc/*.py` · `scripts/wall/*.sh` · `scripts/x3/*.sh` · `scripts/x3/*.py` —— 「每域一对 `scripts/<域>/*.sh` + `*.py`」是本仓明文口径（check-marks-coverage-parity 头部，现读 12 域 —— 本批 +2：`chat-eval` 只落 `*.py`、`ops` 只落 `*.sh`），这 9 条各只落了一半或整域未落（dev 整域空 · x3 整域空 · 其余单边空）⇒ 删任一半边 = 与该口径打架。⇒ 处置：**11 条全保留**（空指数「有理由不变」）；若某域长期不补另一半，应在改口径时同批收回。★ 现值句「现读 N 条 glob」「M 条实测 0 件」由门①（check-gate-coverage）自检与本门**机侧实测双向对拍**（`GAP-20260927-05`：分家 ⇒ rc=1 且点名两侧读数 · 取不到侧 ⇒ rc=2）；改候选集（增删 glob 或增删域内文件）⇒ **同批更新本现值句**，否则门① 红。★ 依据 = `ls scripts/<域>/` 现读 + 仓外逐条计数脚本（`glob` 计数）。",
+  "exclude": {
+    "path_components": [
+      ".git",
+      "vendor",
+      "node_modules",
+      "target",
+      "__pycache__",
+      ".history",
+      ".obsidian",
+      "dist",
+      "bin",
+      "data",
+      "zerg-wt",
+      ".zerg",
+      "venv",
+      ".cargo",
+      ".venv",
+      "htmlcov"
+    ],
+    "prefixes": [
+      "tools/ocr/venv"
+    ]
+  },
+  "_exclude_note": "第一档硬排除（结构级：不是「放过」，是压根不进候选集）。口径逐字对齐 check-doc-name/meta/freshness 的 EXCL/PRE 名单 + 债务台账 §0 第 9 行的 13 个硬排除名。★ 这里多出来的 `.cargo`/`.venv`/`htmlcov` 是构建/虚拟环境目录，与既有三只门同源。",
+  "whitelist": {
+    "build_dirs": [
+      {
+        "path": "docs/调研/子报告-内建调试版-20260917/redaction-probe",
+        "reason": "调研子报告内的一次性复现夹具：一个独立的 Go module（main.go/redact.go/verify.go/fuzz_test.go + 它自己的 report.md），供内建调试版调研时复现 redact 探针用；它不属于本仓构建面，任何 add_step 都不该把它编进产物。★ 不是「为了首跑绿」——本条在报告里计入「② 白名单豁免（第二档）」逐条可见，且带日期；若日后它变成活目录，请删掉本条让它真红。",
+        "date": "2026-09-18"
+      }
+    ],
+    "scripts": [
+      {
+        "path": "scripts/gates/shard-go-test.sh",
+        "reason": "B 类·贵步分片并发执行器（提速第一批件③ · 全量提速）：按包分片并发跑 `go test`/`cargo test` + 「包集并集==全集 且 两两交集空、空片必红」机检；需 `--module`/`--outdir` 显式参数才跑（`--verify-only` 还要 `--manifest`）⇒ **裸跑无默认可跑档** ⇒ 按第二档白名单登记（带 reason+date 即本档豁免，不是洗白）。★ 2026-09-29 更正（本笔只补说明 · 不动 path/date/条数 ⇒ 候选集与退码零变化）：本条旧理由里「它是 `precommit-gates.sh` go test 步将**将来**的调用体 / 接线属提速第二批 / 转①档条件=第二批改名后同批转」一段**已陈腐** —— 本件**今已真接线**：`precommit-gates.sh` 的 `go` scope 四步（core/agent 各 `go test` 与 `go test -race`）命令串**现即点名本件**（`bash <仓根>/scripts/gates/shard-go-test.sh --module . --shards 4 --race <0|1> --count 1 --timeout 25m（core race1 为 45m）--outdir <片目录>`），由本件的 `add_step` 按显式参数调用 ⇒ 与「裸跑恒红」不矛盾（步骤表已喂全参数）。本条保留仅为**留档**（同 `scripts/docs/check-outrepo-dead-refs.py` 条目先例：接线落地后仍留档，不再主张旧自述）。",
+        "date": "2026-09-29"
+      },
+      {
+        "path": "scripts/gates/judge-targets.sh",
+        "reason": "旧件对拍靶（judge-targets · 设计稿 §2.2/§6）阶段 1：**取证工具**，不是构建/发布面 —— 从 git 取判据件的历史版本、把那时的 CLI 构建/前置到**仓外**靶库（缺省 /var/tmp/zerg-judge-targets 或 ZERG_TARGET_ROOT），专供缺口账销案取「改前/改后」两态读数。它 ✗ 不产出任何发布物、✗ 不进 bin/dist、✗ 不参与 add_step 产物面；`run` 无条件把 ZERG_STATE_DIR 隔离到靶自有临时目录（不碰真状态）。★ 不是「为了首跑绿」：本条在报告里计入白名单豁免逐条可见，带日期。",
+        "date": "2026-10-03"
+      },
+      {
+        "path": "scripts/gates/overlay-guard.sh",
+        "reason": "`go build -overlay` 两态对拍的**取证工具**（缺口 GAP-20260929-35 · **非判据件**）：`--check` 断言 overlay JSON 顶层有 `Replace`（缺 ⇒ go 静默丢弃、叠加为空）；`--build`/`--ref` 真编两枚二进制比 sha（相同 ⇒ 叠加没生效）。★ 按第二档白名单登记的理由 = ① **无自检网格**（无 `--self-test`）；② `--build` 要 `go` 且**真编**（产物落仓外）⇒ 本机可用 ≠ 普遍可用 —— 挂 `add_step` 会在没有 go / 未重编的机器上恒 `rc=2`（门禁反向危害）。它只供缺口账销案取两态读数（同 `scripts/gates/judge-targets.sh` 先例：取证工具不进产物面/步骤表）。只读仓外、**不写仓内任何件**。",
+        "date": "2026-10-04"
+      },
+      {
+        "path": "scripts/docs/inplace-window.py",
+        "reason": "门禁侧「原地改写窗口」公共件（缺口 GAP-20260927-112 · 库 arm/restore/verify_outside + CLI arm/restore/status/sweep）：供变异员/墙桥按其口径装信号处理与内存前像；前像落**状态目录**、**不写仓内件**，且本件自述「不许自称门」（否则被 check-wired-scripts 断言 A 抓去挂闸）⇒ 不是「可入步骤表」的件 ⇒ 走第二档白名单（同 scripts/dev/atomic-write.sh 先例）。",
+        "date": "2026-10-04"
+      },
+      {
+        "path": "scripts/svc/zerg-dbbackup.sh",
+        "reason": "A 类·launchd 托管的**调度包装**（T4① · 被 `~/Library/LaunchAgents/com.zerg.dbbackup.plist` 的 `ProgramArguments` 调用 · 只转发命令面 `zerg core db backup`，**不实现**备份逻辑）⇒ ① **不是「可入步骤表」的件**：它要真被 `add_step` 调用 = **每次提交都真跑一次库备份**（门禁反向危害：跑门者会写 `~/.zerg/backup/` 并动 GFS 轮转）；② 它的真调度面在**仓外**（家目录 plist，本机可用 ≠ 普遍可用）；③ 它是**服务包装**（同 `scripts/svc/zerg-core-daemon.sh` 一类：plist 调用、不进产物面）。⇒ 按第二档白名单登记（带 reason+date 即本档豁免，不是洗白）。★ 2026-10-14（门① 现读点名「④ 新件未挂门 1 条」⇒ 同批登记）。",
+        "date": "2026-10-14"
+      },
+      {
+        "path": "scripts/chat-eval/run_smoke.py",
+        "reason": "B 类·对话评测 smoke（起模型 · 每夜跑 · 5 条行为判据）：要真模型 ＋ 真网络才跑得动 ⇒ **永远不该进步骤表**（挂 add_step ＝ 每次提交起一次模型，门禁反向危害）。★ 2026-10-21 本批把它纳进候选面（`scripts/chat-eval/*.py` 两条 glob 与判据57 R1-b 同批）⇒ 不登记就会作为 ③ 档存量债顶高棘轮命中数（只许下调、永不上调）⇒ 按第二档白名单登记（带 reason+date 即本档豁免，不是洗白）。",
+        "date": "2026-10-21"
+      },
+      {
+        "path": "scripts/ops/core-watchdog.sh",
+        "reason": "B 类·运维（launchd 托管）：主控冻死探测与自愈，由**仓外** `~/Library/LaunchAgents/com.zerg.watchdog.plist` 每 30s 调用（同 `scripts/svc/zerg-dbbackup.sh` 一类服务包装）⇒ ① 真调度面在仓外（本机可用 ≠ 普遍可用）；② 挂 add_step ＝ 每次提交真探测、真 kickstart（门禁反向危害）。★ 2026-10-21 本批把它纳进候选面（`scripts/ops/*.sh` 与判据57 R1-b 同批）⇒ 不登记即顶高 ③ 档棘轮 ⇒ 按第二档白名单登记（带 reason+date）。",
+        "date": "2026-10-21"
+      },
+      {
+        "path": "scripts/ops/volume-ready-exec.sh",
+        "date": "2026-10-23",
+        "reason": "A 类·本机卷就绪等待器（缺口 `GAP-20261013-16` B 案）：语义是**阻塞等待真实外置卷事件**（`/Users/ms01/00Zerg` 挂载表 ＋ 哨兵可读双检，就绪后同 PID `exec` 真件）——挂 `add_step` 会让门禁在「卷未挂」的机器上挂满超时窗口（判据自己挂住）；件内含本机卷字面量与 launchd 编排，公开 CI 无从复现。正确性由伴生自测 `volume-ready-exec.test.sh`（18 条断言，临时目录模拟卷）与 `--dry-run` 计划面钉住 ⇒ 按第二档白名单登记。"
+      },
+      {
+        "path": "scripts/ops/volume-ready-exec.test.sh",
+        "date": "2026-10-23",
+        "reason": "上一行的伴生自测件（18 条断言）：它是**测试**不是**判据**，`add_step` 收的是「门禁判据」⇒ 语义错位；且同样依赖 `$TMPDIR` 仿真卷与 `/sbin/mount` 探脉，不宜进提交链。按第二档白名单登记。"
+      },
+      {
+        "path": "scripts/nightly-gate.sh",
+        "date": "2026-10-27",
+        "reason": "A 类·夜间全量门调度件（T-05 · 每夜 06:00 由**仓外** LaunchAgent 触发 · 时刻以 plist 为准）：三步 = 全量 `precommit-gates.sh` ＋ core / agent 两棵 module 各一遍 `go test ./... -count=1`；产物全落仓外 `~/.zerg/state/nightly`（日志、`steps.tsv`、`last-result.txt`），**不往工作树写任何件**。⇒ ① 挂 `add_step` ＝ **每次提交都真跑一遍全量门 + 两棵 module 全测**（小时级 ⇒ 门禁反向危害：跑门者要等到天荒地老）；② 它跑前要**探同一把门实例锁** `${ZERG_GATE_LOCK_DIR:-$TMPDIR}/zerg-gate-instance/gate-run.lock` —— 被父门在**锁内**调用就是**自锁**：等满 `ZERG_NIGHTLY_WAIT_MAX`（默认 1800s）后门步记 rc=75 ⇒ 恒红/每次提交挂满半小时（结构上不可能成为同步门步）；③ 真调度面在**仓外**（家目录 plist，本机可用 ≠ 普遍可用），且要求 PATH 里有 `go`（launchd 的 PATH 很短）。⇒ 按第二档白名单登记（带 reason+date 即本档豁免，不是洗白）。★ 2026-10-27（门① 现读点名「④ 新件未挂门 1 条」⇒ 同批登记）。★ 2026-10-27 同批（门③ 白名单）：门③ `check-wired-scripts` 按「命令位引用」判死件，本件真调度方在仓外 LaunchAgent ⇒ 引用面 refs=0 ⇒ 已同批在 Go 源 `core/cmd/zerg/check_wired_scripts.go` 的 `cwsWhitelist` 登记（该表在 Go 源，非本 config）；现读门③ `--strict-report` = A 0 · B 未登记 0 · C 0 · 配置错 0（rc=0），**不再点名本件**。本 config 的这条只管门① / 门76 面。"
+      },
+      {
+        "path": "scripts/checks/determinism-lint.sh",
+        "date": "2026-10-27",
+        "reason": "B 类·确定性体检工装（T-09 · 静态盘点尺）：扫 `core/**/*_test.go` 的**裸墙钟**（`time.Now(` / `time.Sleep(` · 剥注释与字符串 · `determinism-lint:allow` 记 WAIVED），只读不写、零子进程 ⇒ **不是构建/发布面，也不该进步骤表**（它是「动手改测试前的盘点尺」，跑它一次只产一份读数，不构成提交闸判据）。⇒ ① 挂 `add_step` ＝ 每次提交都全树扫一遍 core 测试并打印存量债，判据无红/绿档（尺子不是门）⇒ 语义错位；② 判据绑**本仓** `core/**/*_test.go` 的存量债与基线件，公开树里没有这些测试件的私有口径 ⇒ 实跑无意义；③ 件本身未入库（未跟踪），真接线走 T-09 主轴另案。⇒ 按第二档白名单登记（带 reason+date 即本档豁免，不是洗白）。★ 2026-10-27（门76 面③ 现读点名「不在 add_step 也不在 whitelist.scripts」⇒ 同批登记）。"
+      },
+      {
+        "path": "scripts/evals/intent_find_eval.py",
+        "reason": "命令发现评测（只读）：需现编 core/zerg 与本地会话样本才能跑，不作为每次提交的门步骤；结果落 state，可复跑",
+        "date": "2026-11-05"
+      },
+      {
+        "path": "scripts/build/zerg-build-all",
+        "date": "2026-11-06",
+        "reason": "B 类·本机 go build 落点（4.2MB Mach-O 可执行件）：源码在同域 cmd/zerg-build-all/main.go（已登记 public=yes），产物随工具链/机器/时刻而变 ⇒ 既不挂 add_step、也不入公开面；件本身是否留在盘上另由人拍。"
+      },
+      {
+        "path": "scripts/probe_first_token.py",
+        "date": "2026-11-23",
+        "reason": "B 类·中枢 T9 判据探针：需本机 llama-server 在跑才能出读数（判据=中位首包<2000ms），不可能每次提交都跑；只在本机排障用，不进步骤表。"
+      },
+      {
+        "path": "scripts/run_baseline.py",
+        "date": "2026-11-23",
+        "reason": "B 类·中枢 T10.3 基线读数跑器：60+ 轮真推理、依赖本机模型与主控在线，按需跑；不进步骤表。"
+      }
+    ]
+  },
+  "_whitelist_note": "第二档白名单：每条必须给 reason + date（缺任一 ⇒ rc=2，不是红 —— 写不清理由的豁免就是洗白）。口径 = 只有「永远不该进步骤表」的件才配进来（本机可用不等于普遍可用：如会写盘的工具、判据绑仓外个人语料的只读检查），理由 + 日期逐条写在条目里，在报告里进「② 白名单豁免（第二档）」逐条可见；存量债一律走第三档基线棘轮（逐批接线后下调 baseline），不许用白名单把真漏项洗干净。★ 去向：本档各栏（build_dirs / scripts …）现有哪些件、盘上是否还有该件（悬空白名单），一律以本门现跑报告为准 —— 本注只写口径与去向，不写时点读数（时点读数放进本门文档 check-gate-coverage.md 的读数节）。★ 历史：原 docs/虫族文档/调研/…/redaction-probe（主树镜像副本）条目随镜像退役已删除（盘上查无此件 = 悬空白名单漂移）；镜像若从备份重建，请把该条加回。"
+}

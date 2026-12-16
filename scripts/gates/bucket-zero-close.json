@@ -1,0 +1,25 @@
+{
+  "schema": "gap-bucket-zero/1",
+  "_comment": "门133（`zerg gate check check-gap-bucket-zero`）的清单件：谁必须在销版前把桶内 `仍缺` 清到 0。★ 改本件 = 改判据 ⇒ 必须同批在人面留出处（缺口 id 或版次）。★ targets 只收「真的要求某一版销干净」的桶：把桶无脑塞进来 = 拿存量把闸天天打红 = 把闸废掉（本仓假绿史的反面）。★ 清单外的桶本门照打读数但不入退码（只报告面）。",
+  "_whitelist_note": "白名单 = 「永远做不到 0」的唯一出口。每条必须齐 (axis, bucket, id 或 \"*\", reason, until) 五项：id = 单个 GAP-id（一条账永远闭不了）；\"*\" = 整桶豁免（桶级，允许但不鼓励，输出会单列）。until 是日期 YYYY-MM-DD，**那天过完才算超**；过期 ⇒ rc=1 点名到期日，✗ 不许静默续命。条目若指向非目标桶 / 已闭的 id / 已 0 的整桶 ⇒ 判「空转」rc=1（一张只增不减的白名单就是第二只假绿的口子）。",
+  "_whitelist_example": {
+    "axis": "module",
+    "bucket": "core/cmd/zerg",
+    "id": "GAP-20261011-03",
+    "reason": "（示例形制 · 本件不生效）单件拆族要跨两版落，本条随拆件批一起销",
+    "until": "2026-12-31"
+  },
+  "targets": [
+    {
+      "axis": "module",
+      "bucket": "core/cmd/zerg",
+      "why": "命令树族落点：门73/门75/门79 的判定面全在这个模块，销版前该模块不许留未闭（本桶唯一存量债 = main.go 单件承载命令树，见本门点名的 id）"
+    },
+    {
+      "axis": "unit",
+      "bucket": "core/cmd/zerg/main.go",
+      "why": "同上按件面再判一次：单件巨石是该桶唯一的债，销它 = 该桶归零（两轴同判 ⇒ 换 unit 写法也逃不掉）"
+    }
+  ],
+  "whitelist": []
+}

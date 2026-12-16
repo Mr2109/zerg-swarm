@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.zerg.searxng</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/ms01/zerg-searxng/src/.venv/bin/python</string>
+        <string>-m</string>
+        <string>searx.webapp</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>SEARXNG_SETTINGS_PATH</key>
+        <string>/Users/ms01/zerg-searxng/src/searx/settings.yml</string>
+    </dict>
+    <key>WorkingDirectory</key>
+    <string>/Users/ms01/zerg-searxng/src</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>/tmp/zerg-searxng.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/zerg-searxng.log</string>
+</dict>
+</plist>

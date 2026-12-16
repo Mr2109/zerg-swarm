@@ -1,0 +1,39 @@
+# 公开快照导出白名单（仓库根相对路径）
+# 目录以 / 结尾 = 递归；# 开头为注释；空行忽略
+# 由 scripts/build/publish-public.sh 读取（rsync --files-from）
+
+# ── 代码（四件套）──
+core/
+agent/
+ui/
+# app/  ← ★ 空指：盘上无此目录（2026-09-21 现读）⇒ 本条永远选不中任何件 —— 故注释掉而不删（原文与位置保留；设计稿 §5 顺带一笔第 ③ 处）
+gateway/
+mcp/
+scripts/
+tools/
+wall/
+
+# ── 用户入口（设计稿 Q7：根脚本=前台看日志；scripts/ 下同名=launchd 托管服务）──
+start-zerg-core.sh
+# ★ 2026-10-08（退役批9-20261008 · DEV-2016）：`start-zerg-ui.sh` 已登记退场（Go 真搬 core/cmd/zerg/ui_start.go）⇒ 导出面本条成空指 ⇒ 摘行。
+
+# ── 工程与约定 ──
+.gitignore
+.env.example
+
+
+# ── 发布专属（映射到快照对应位置，见脚本 MAPPINGS）──
+publish/
+
+# ── 明确排除（即使在上面的目录里也不导出）──
+# 说明：这些在脚本 EXCLUDES 中以模式表达 —— ★ **该句为旧口径 · 现读已不成立**（EXCLUDES 现读清一色字面路径、glob 条目 0 条；真正管事的是同名字面条目与脚本尾部的清扫段）。**本节只解释 EXCLUDES 的口径**（不是「本节之后的行都排除」）
+#   编辑器/补丁残片（点 orig ／ rej 后缀的散件）—— 旧口径·已不成立：EXCLUDES 里没有这类模式条目；真处置点是同脚本尾部的清扫段逐件删除
+#   tools/ocr/venv  tools/ocr 的虚拟环境（可再生）
+#   gateway/fleet.yaml（改为 fleet.example.yaml）
+#   gateway/tasks.md、gateway/deploy_x3.sh、gateway/deploy_mini.sh、gateway/deploy/*（含内网地址/部署痕迹）
+#   ui/locales 之外的构建产物目录（gitignore 已覆盖）—— 旧口径·已不成立：说明块原称由排除清单以模式表达，而现读无此模式条；★ **本节到此为止** —— 紧接下一行的 `shared/` 是**白名单项**（不是排除项），它落在这个注释块之后只是**排版历史**，它下面三行的注释就是「为什么必须留着它」
+shared/
+# v2.5.9 多模型接入：shared/resources 共享模块（agent 与 core 共用裁决逻辑；core/go.mod 与
+#   agent/go.mod 都以 `replace ... => ../shared` 指向它）⇒ `shared/` **必须留在白名单**：删掉它
+#   会让公开仓的 replace 断裂、CI 编不过（2026-09-13 CI 抓到过一次，见提交 3375621）✓
+# ★ `序56`（2026-09-26 Mr2109 拍板）=「只挑明、不挪行」：上面 `:35` 的 `shared/` 落在「明确排除」注释块之后是**排版历史**，它不是排除项 —— 该位置**有意**且**不动**（挪行 ✗ 重排 ✗）。为何这个位置合理：全部消费点（解析侧单一真源 `scripts/gates/check-history-secrets.py:71` `load_whitelist`，及四处调用 `check-publish-face-sync.py:121` · `check-public-tree-private.py:155` · `check-registry-vs-disk.py:216` · `publish/mirror-public-lib.py:765` ＋ `publish/parity-compare.py:246`；导出侧 `scripts/build/publish-public.sh:89-91` 内联 python 挑件 ＋ `:108` `rsync --files-from`）**一律只收「非空、非 `#`」的行 —— 与行序无关** ⇒ 排在注释块之前或之后，导出面逐字相同；真正的排除口径由 `publish-public.sh:111` 起的 `EXCLUDES=(…)` 表达，**不由本件行序表达** ✓。隐患（照实 · 暂不动）：自上而下读本件的人仍可能把「排版位置」读成「排除口径」—— 本行就是为消掉这层误读而写；挪行 = 动发布白名单排版、牵动 `publish/` 面而收益为零 ⇒ 拍板**不挪** ✗。

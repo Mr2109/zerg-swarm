@@ -1,0 +1,1052 @@
+{
+  "schema": "judge-registry/1",
+  "generated_by": "zerg gate check check-judge-registry --emit",
+  "roster_dir": "scripts",
+  "extensions": [
+    ".py",
+    ".sh"
+  ],
+  "min_tool_version": {
+    "bash": "3.2",
+    "python": "3.9"
+  },
+  "invocation": {
+    "argv": "passthrough",
+    "expected_rc": "passthrough",
+    "note": "入口参数与期望退码由转发壳逐字透传（`zerg gate check <判据名> [其余逐字给子件]`）；0/1/2 三码透传，件自身崩/超时 ⇒ 壳 8 · judge_broken/timeout。"
+  },
+  "count": 103,
+  "dupes": [],
+  "entries": [
+    {
+      "id": "accept-no-probe",
+      "name": "accept-no-probe",
+      "path": "scripts/gates/accept-no-probe.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "e4b28b19dc0f585e7ef2652e1b48698fa6a250837c61ff2c7b5d93cd6b41bc08",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "e4b28b19dc0f585e7ef2652e1b48698fa6a250837c61ff2c7b5d93cd6b41bc08|bash/3.2.57"
+    },
+    {
+      "id": "accept-no-probe-selftest",
+      "name": "accept-no-probe-selftest",
+      "path": "scripts/gates/accept-no-probe-selftest.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "3874104d0dd6f111229d49f0c26f4e4d8986617b7d57b9406ad7e39bb98f50e4",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "3874104d0dd6f111229d49f0c26f4e4d8986617b7d57b9406ad7e39bb98f50e4|bash/3.2.57"
+    },
+    {
+      "id": "all",
+      "name": "all",
+      "path": "scripts/gates/all.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "b2ffc994647c1da819640a9c79e98de59a02e8313c32f036042427edd433c2cc",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "b2ffc994647c1da819640a9c79e98de59a02e8313c32f036042427edd433c2cc|bash/3.2.57"
+    },
+    {
+      "id": "calib-local-model",
+      "name": "calib-local-model",
+      "path": "scripts/calib/calib-local-model.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "871f37a1857963fb92260ddbbe03bc8b7f128029d68e5ca1d80893d8a0735247",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "871f37a1857963fb92260ddbbe03bc8b7f128029d68e5ca1d80893d8a0735247|bash/3.2.57"
+    },
+    {
+      "id": "calib-task-budget",
+      "name": "calib-task-budget",
+      "path": "scripts/calib/calib-task-budget.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "3850454e8b5b116aa6b354704e5793d3505c4f085aa230f9769acd8fc47e8840",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "3850454e8b5b116aa6b354704e5793d3505c4f085aa230f9769acd8fc47e8840|python3/3.9.6"
+    },
+    {
+      "id": "calib-x3-model",
+      "name": "calib-x3-model",
+      "path": "scripts/calib/calib-x3-model.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "1af5d16654a0a79ea9feee035876eed6db94015b71aa6f1b902482283a9dbcbd",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "1af5d16654a0a79ea9feee035876eed6db94015b71aa6f1b902482283a9dbcbd|bash/3.2.57"
+    },
+    {
+      "id": "chat-metrics",
+      "name": "chat-metrics",
+      "path": "scripts/diag/chat-metrics.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "bf61b084092211d84b00f942e20eafd7f9d518661e4b5beeaed22c2bc13c144d",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "bf61b084092211d84b00f942e20eafd7f9d518661e4b5beeaed22c2bc13c144d|python3/3.9.6"
+    },
+    {
+      "id": "check-agent-unit",
+      "name": "check-agent-unit",
+      "path": "scripts/gates/check-agent-unit.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "6a85cebbcfe607645cd60348153d036d5cc2bfd6678bce65818079fdea9e69f3",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "6a85cebbcfe607645cd60348153d036d5cc2bfd6678bce65818079fdea9e69f3|bash/3.2.57"
+    },
+    {
+      "id": "check-agentd-unit-default",
+      "name": "check-agentd-unit-default",
+      "path": "scripts/gates/check-agentd-unit-default.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "46a332b1f63e60df8ee82a5a2112239002e68948f6e6a79091820b83e35b040e",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "46a332b1f63e60df8ee82a5a2112239002e68948f6e6a79091820b83e35b040e|bash/3.2.57"
+    },
+    {
+      "id": "check-audit-append-only",
+      "name": "check-audit-append-only",
+      "path": "scripts/gates/check-audit-append-only.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "415b4ac3422c1fba9af719cc22556126e82c8edbc6e8d177a39c56a90814cb09",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "415b4ac3422c1fba9af719cc22556126e82c8edbc6e8d177a39c56a90814cb09|python3/3.9.6"
+    },
+    {
+      "id": "check-audit-disk-match",
+      "name": "check-audit-disk-match",
+      "path": "scripts/gates/check-audit-disk-match.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "fa693dca4b5db003bbb457c76727a76e421a11a54b0763af79cd59f55e30a06a",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "fa693dca4b5db003bbb457c76727a76e421a11a54b0763af79cd59f55e30a06a|python3/3.9.6"
+    },
+    {
+      "id": "check-build-cocoon-optin",
+      "name": "check-build-cocoon-optin",
+      "path": "scripts/gates/check-build-cocoon-optin.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "1cc76bca27cb59a2818d253fbb79955dbe960cf90887d41ce283640e28132c9c",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "1cc76bca27cb59a2818d253fbb79955dbe960cf90887d41ce283640e28132c9c|bash/3.2.57"
+    },
+    {
+      "id": "check-gate-bootstrap",
+      "name": "check-gate-bootstrap",
+      "path": "scripts/gates/check-gate-bootstrap.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "c8d0dae75e8c95b14ce56ef9e23ba3b947de9a2afef1cbdbf7d42c4975291c58",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "c8d0dae75e8c95b14ce56ef9e23ba3b947de9a2afef1cbdbf7d42c4975291c58|bash/3.2.57"
+    },
+    {
+      "id": "check-inspection-card",
+      "name": "check-inspection-card",
+      "path": "scripts/gates/check-inspection-card.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "83e92ceff9511900432575f58f75785ceebd4837ecc170340ca45d328c21f577",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "83e92ceff9511900432575f58f75785ceebd4837ecc170340ca45d328c21f577|python3/3.9.6"
+    },
+    {
+      "id": "check-inspection-coverage",
+      "name": "check-inspection-coverage",
+      "path": "scripts/gates/check-inspection-coverage.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "58de23d354a9ee5149a1b7dfc98ad57b5e01bf05461b68c3bf5782ac5527600b",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "58de23d354a9ee5149a1b7dfc98ad57b5e01bf05461b68c3bf5782ac5527600b|python3/3.9.6"
+    },
+    {
+      "id": "check-inspection-run-match",
+      "name": "check-inspection-run-match",
+      "path": "scripts/gates/check-inspection-run-match.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "02e8e51460c7b20013a1b748939bb63d2c0d31379892e724288bcef89e3963f9",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "02e8e51460c7b20013a1b748939bb63d2c0d31379892e724288bcef89e3963f9|python3/3.9.6"
+    },
+    {
+      "id": "check-tracked-large-file",
+      "name": "check-tracked-large-file",
+      "path": "scripts/hygiene/check-tracked-large-file.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "2f98287c34af99d1c48c27de5ceaeb2a010e0f96cb8ef7f6c998a647614d9ae6",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "2f98287c34af99d1c48c27de5ceaeb2a010e0f96cb8ef7f6c998a647614d9ae6|python3/3.9.6"
+    },
+    {
+      "id": "check-upgrade-local-source",
+      "name": "check-upgrade-local-source",
+      "path": "scripts/gates/check-upgrade-local-source.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "c8ab08039a97ab2a3e516898aa09653fa6ace06df0590ed379df781c7202c453",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "c8ab08039a97ab2a3e516898aa09653fa6ace06df0590ed379df781c7202c453|bash/3.2.57"
+    },
+    {
+      "id": "conn_jit",
+      "name": "conn_jit",
+      "path": "scripts/sandbox-probes/conn_jit.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "0669c7c7838c041fe8424e565922ee285071a586a0e05c4c6b97b15e90bdb71f",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "0669c7c7838c041fe8424e565922ee285071a586a0e05c4c6b97b15e90bdb71f|python3/3.9.6"
+    },
+    {
+      "id": "core-watchdog",
+      "name": "core-watchdog",
+      "path": "scripts/ops/core-watchdog.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "6845828cf135337b3fd14d0ed3ec8edb04abb708f8671ab0502d3bd930cefed9",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "6845828cf135337b3fd14d0ed3ec8edb04abb708f8671ab0502d3bd930cefed9|bash/3.2.57"
+    },
+    {
+      "id": "determinism-lint",
+      "name": "determinism-lint",
+      "path": "scripts/checks/determinism-lint.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "a8fcd6353a318d8dd06e751e7b77de8438e003e86624c4ab3185278fd77ef2d2",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "a8fcd6353a318d8dd06e751e7b77de8438e003e86624c4ab3185278fd77ef2d2|bash/3.2.57"
+    },
+    {
+      "id": "edit-assert",
+      "name": "edit-assert",
+      "path": "scripts/docs/edit-assert",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "aa416ff9b627961e756930c73e538ee472dcb74c1feb28277b39fde89c125a25",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "aa416ff9b627961e756930c73e538ee472dcb74c1feb28277b39fde89c125a25|python3/3.9.6"
+    },
+    {
+      "id": "failures-negctl",
+      "name": "failures-negctl",
+      "path": "scripts/ops-tools/failures-negctl.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "8ca8206876bb8b7e35d25dbd2cad871ffdebdfdb3f91790e3c69da88f6314d9d",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "8ca8206876bb8b7e35d25dbd2cad871ffdebdfdb3f91790e3c69da88f6314d9d|bash/3.2.57"
+    },
+    {
+      "id": "failures-zero-check",
+      "name": "failures-zero-check",
+      "path": "scripts/ops-tools/failures-zero-check.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "06f3a0166e8bb7a89f7af639dd0ae150320e039e2b2cd7d8518ce1d6ab61ba51",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "06f3a0166e8bb7a89f7af639dd0ae150320e039e2b2cd7d8518ce1d6ab61ba51|bash/3.2.57"
+    },
+    {
+      "id": "fleet-relay",
+      "name": "fleet-relay",
+      "path": "scripts/svc/fleet-relay.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "82da38619c4848dead9ca14fc45a2edfb172506c844f3a5e48c69774a5be3d47",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "82da38619c4848dead9ca14fc45a2edfb172506c844f3a5e48c69774a5be3d47|bash/3.2.57"
+    },
+    {
+      "id": "gap-autotask",
+      "name": "gap-autotask",
+      "path": "scripts/auto/gap-autotask.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "89f15d69c4c63ad284002c9aad7d9eca224b1b2f9f818cfd8496e7cf185c02e1",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "89f15d69c4c63ad284002c9aad7d9eca224b1b2f9f818cfd8496e7cf185c02e1|python3/3.9.6"
+    },
+    {
+      "id": "idea-collect-cron",
+      "name": "idea-collect-cron",
+      "path": "scripts/auto/idea-collect-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "99a503d9dedf201e66ba6ae6a584f9bef4eb10fed7e7151a1708196e698e053c",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "99a503d9dedf201e66ba6ae6a584f9bef4eb10fed7e7151a1708196e698e053c|bash/3.2.57"
+    },
+    {
+      "id": "idle-fill-cron",
+      "name": "idle-fill-cron",
+      "path": "scripts/auto/idle-fill-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "721c9f660dbb14f05afba3931a42f06c586ede666df2e1f92884932c280526a5",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "721c9f660dbb14f05afba3931a42f06c586ede666df2e1f92884932c280526a5|bash/3.2.57"
+    },
+    {
+      "id": "inplace-window",
+      "name": "inplace-window",
+      "path": "scripts/docs/inplace-window.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "3406c1dc5e274a596f59dcc35c21e3a515bdcb9fc88038407ec5d57d88914bd6",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "3406c1dc5e274a596f59dcc35c21e3a515bdcb9fc88038407ec5d57d88914bd6|python3/3.9.6"
+    },
+    {
+      "id": "inspect",
+      "name": "inspect",
+      "path": "scripts/auto/inspect.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "14e3044705d214dafe65619f36c7624a5fd6426b532f2326f3d5277a6fbcff1e",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "14e3044705d214dafe65619f36c7624a5fd6426b532f2326f3d5277a6fbcff1e|python3/3.9.6"
+    },
+    {
+      "id": "inspect-daily",
+      "name": "inspect-daily",
+      "path": "scripts/auto/inspect-daily.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "517ccfec56376ec8b67522e6d91f757c8f83853de8ab5f81d7ee827145a3c530",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "517ccfec56376ec8b67522e6d91f757c8f83853de8ab5f81d7ee827145a3c530|python3/3.9.6"
+    },
+    {
+      "id": "inspect-daily-cron",
+      "name": "inspect-daily-cron",
+      "path": "scripts/auto/inspect-daily-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "9e29586127decf8736ef10a8f9681006cd7af28fbb8ec6af1b6c420e63ead77c",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "9e29586127decf8736ef10a8f9681006cd7af28fbb8ec6af1b6c420e63ead77c|bash/3.2.57"
+    },
+    {
+      "id": "inspection-collect-cron",
+      "name": "inspection-collect-cron",
+      "path": "scripts/auto/inspection-collect-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "6c3f0e3c5686bb0077570590cf1c36ae7d0b6a17d0f15b3e2a3a0a037d72c373",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "6c3f0e3c5686bb0077570590cf1c36ae7d0b6a17d0f15b3e2a3a0a037d72c373|bash/3.2.57"
+    },
+    {
+      "id": "inspection-fill-cron",
+      "name": "inspection-fill-cron",
+      "path": "scripts/auto/inspection-fill-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "b7986935fd7fcc3d5b98c4483f2c20c030e252ae7249e948b8f4ed3ca8ce0c81",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "b7986935fd7fcc3d5b98c4483f2c20c030e252ae7249e948b8f4ed3ca8ce0c81|bash/3.2.57"
+    },
+    {
+      "id": "intent_find_eval",
+      "name": "intent_find_eval",
+      "path": "scripts/evals/intent_find_eval.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "6e1546b494d47570795d4e4c0fb1f26936da0bd2ee72e70911eb727bd0c6acb3",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "6e1546b494d47570795d4e4c0fb1f26936da0bd2ee72e70911eb727bd0c6acb3|python3/3.9.6"
+    },
+    {
+      "id": "interface-cron",
+      "name": "interface-cron",
+      "path": "scripts/auto/interface-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "6676e650f8b469cc7408c1398942f7c09c340d1dd2f465e4b0fc5eb846652aaf",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "6676e650f8b469cc7408c1398942f7c09c340d1dd2f465e4b0fc5eb846652aaf|bash/3.2.57"
+    },
+    {
+      "id": "jitprobe",
+      "name": "jitprobe",
+      "path": "scripts/sandbox-probes/jitprobe.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "0a335de15a213fa85359ac09fce8430fa0a3094d927a2bf2429921dc05c1205b",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "0a335de15a213fa85359ac09fce8430fa0a3094d927a2bf2429921dc05c1205b|python3/3.9.6"
+    },
+    {
+      "id": "judge-targets",
+      "name": "judge-targets",
+      "path": "scripts/gates/judge-targets.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "d65cdca85a456483fc1b3a7af7a9c1b9bb178e3c32968c860a09647a2af5719c",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "d65cdca85a456483fc1b3a7af7a9c1b9bb178e3c32968c860a09647a2af5719c|bash/3.2.57"
+    },
+    {
+      "id": "lx2-linux",
+      "name": "lx2-linux",
+      "path": "scripts/sandbox-probes/lx2-linux.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "d7566516ec638f23a81f0a529a70cc7a9354fca778895be13b7c77ef8df354a1",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "d7566516ec638f23a81f0a529a70cc7a9354fca778895be13b7c77ef8df354a1|python3/3.9.6"
+    },
+    {
+      "id": "make-manifest",
+      "name": "make-manifest",
+      "path": "scripts/evals/make-manifest.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "2c4c97ca631b91f5702b82744a9751bc7d98efe29f5a71c05eb06241fe4b429d",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "2c4c97ca631b91f5702b82744a9751bc7d98efe29f5a71c05eb06241fe4b429d|python3/3.9.6"
+    },
+    {
+      "id": "memory-skill-accept",
+      "name": "memory-skill-accept",
+      "path": "scripts/verify/memory-skill-accept.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "a684d61cff8b4fb9dc51b6530aba2b533d7a374daa625515a73fe591f5401408",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "a684d61cff8b4fb9dc51b6530aba2b533d7a374daa625515a73fe591f5401408|bash/3.2.57"
+    },
+    {
+      "id": "merge-state",
+      "name": "merge-state",
+      "path": "scripts/auto/merge-state.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "40b882627c8f8ad6c9a280ca870b270c1e2e407a664bed860d03bf65a61febcc",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "40b882627c8f8ad6c9a280ca870b270c1e2e407a664bed860d03bf65a61febcc|bash/3.2.57"
+    },
+    {
+      "id": "merge-state-cron",
+      "name": "merge-state-cron",
+      "path": "scripts/auto/merge-state-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "9fa0f574dff856fa507f292ad83c02ab7b967c1a2f8e6ed0779a24dd0d85597d",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "9fa0f574dff856fa507f292ad83c02ab7b967c1a2f8e6ed0779a24dd0d85597d|bash/3.2.57"
+    },
+    {
+      "id": "miniprobe",
+      "name": "miniprobe",
+      "path": "scripts/sandbox-probes/miniprobe.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "1d3ded90f390449e845fec2e65a5ec387c8e073df4032e2a79dab7f8fb1a52f3",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "1d3ded90f390449e845fec2e65a5ec387c8e073df4032e2a79dab7f8fb1a52f3|python3/3.9.6"
+    },
+    {
+      "id": "mutate-scan",
+      "name": "mutate-scan",
+      "path": "scripts/gates/mutate-scan",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "23540c7d72bb318a9f743b379a831132c41cf440319801c0b0865d88a1ec9385",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "23540c7d72bb318a9f743b379a831132c41cf440319801c0b0865d88a1ec9385|python3/3.9.6"
+    },
+    {
+      "id": "mutation-smoke",
+      "name": "mutation-smoke",
+      "path": "scripts/gates/mutation-smoke.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "57c5497ef2e080e98e0474f39406bbd93368f12cafc2184bd2d096e6da634944",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "57c5497ef2e080e98e0474f39406bbd93368f12cafc2184bd2d096e6da634944|bash/3.2.57"
+    },
+    {
+      "id": "negctl-two-states",
+      "name": "negctl-two-states",
+      "path": "scripts/sandbox-probes/negctl-two-states.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "b57022b780b8aa0adf441a37d06c9fbd838cdbb4e8e9201e242aca71f027f379",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "b57022b780b8aa0adf441a37d06c9fbd838cdbb4e8e9201e242aca71f027f379|bash/3.2.57"
+    },
+    {
+      "id": "nightly-gate",
+      "name": "nightly-gate",
+      "path": "scripts/nightly-gate.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "52c33ee9f1d2035f889478e32171fdd68a0856da2e3947952a0edfb6c10113ca",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "52c33ee9f1d2035f889478e32171fdd68a0856da2e3947952a0edfb6c10113ca|bash/3.2.57"
+    },
+    {
+      "id": "nudge-stats",
+      "name": "nudge-stats",
+      "path": "scripts/auto/nudge-stats.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "18b75145cc6b5298ce0ef58eb94b69f752e028f2904486e6553acaeb1a2bee68",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "18b75145cc6b5298ce0ef58eb94b69f752e028f2904486e6553acaeb1a2bee68|python3/3.9.6"
+    },
+    {
+      "id": "outbox-print",
+      "name": "outbox-print",
+      "path": "scripts/auto/outbox-print.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "f2f800392ae98c5dc2edf97097217378e808e031d863ccb47106eacfb80f7be5",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "f2f800392ae98c5dc2edf97097217378e808e031d863ccb47106eacfb80f7be5|bash/3.2.57"
+    },
+    {
+      "id": "overlay-guard",
+      "name": "overlay-guard",
+      "path": "scripts/gates/overlay-guard.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "11e1d004699b40675d81ac2fe5535b112a580b4d9a368f83bdb452563fd7edfb",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "11e1d004699b40675d81ac2fe5535b112a580b4d9a368f83bdb452563fd7edfb|bash/3.2.57"
+    },
+    {
+      "id": "precommit-gates",
+      "name": "precommit-gates",
+      "path": "scripts/gates/precommit-gates.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "4920151e6e4eecd690cfa99f8e4f4657d13427df9c88764d2f65cb600de0fa7e",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "4920151e6e4eecd690cfa99f8e4f4657d13427df9c88764d2f65cb600de0fa7e|bash/3.2.57"
+    },
+    {
+      "id": "probe-build-all-wall-wiring",
+      "name": "probe-build-all-wall-wiring",
+      "path": "scripts/gates/probe-build-all-wall-wiring.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "b7df9e7dbe15abcecb8cfcf9b4c7a8300584ef702d0137267a20277abf8ac815",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "b7df9e7dbe15abcecb8cfcf9b4c7a8300584ef702d0137267a20277abf8ac815|bash/3.2.57"
+    },
+    {
+      "id": "probe_first_token",
+      "name": "probe_first_token",
+      "path": "scripts/probe_first_token.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "b602a32c64a8cb1c3a78c182fcde04026cb0d141324a2396d5eeddbaea2579f8",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "b602a32c64a8cb1c3a78c182fcde04026cb0d141324a2396d5eeddbaea2579f8|python3/3.9.6"
+    },
+    {
+      "id": "publish-preflight",
+      "name": "publish-preflight",
+      "path": "scripts/build/publish-preflight.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "69dea55b718e83d282a178eba4b3cbe6c255b0932cf13b85f01d8777d0008612",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "69dea55b718e83d282a178eba4b3cbe6c255b0932cf13b85f01d8777d0008612|bash/3.2.57"
+    },
+    {
+      "id": "publish-public",
+      "name": "publish-public",
+      "path": "scripts/build/publish-public.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "36b4f8b12794ac6e3fdfc15302d2e7957fb3bf1ebe4b34f4557e462c5ee94ce7",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "36b4f8b12794ac6e3fdfc15302d2e7957fb3bf1ebe4b34f4557e462c5ee94ce7|bash/3.2.57"
+    },
+    {
+      "id": "publish-snapshot-self-test",
+      "name": "publish-snapshot-self-test",
+      "path": "scripts/build/publish-snapshot-self-test.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "c86b6245a5e41f467282bdbeb95f9c4fc8a4288d3192f0f84bf6a0cbd326cf76",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "c86b6245a5e41f467282bdbeb95f9c4fc8a4288d3192f0f84bf6a0cbd326cf76|python3/3.9.6"
+    },
+    {
+      "id": "real-gates",
+      "name": "real-gates",
+      "path": "scripts/gates/real-gates.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "dd6ed6fe0c26ef4998b5b73192b9e919033476b361460cd7618630ea291ca89f",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "dd6ed6fe0c26ef4998b5b73192b9e919033476b361460cd7618630ea291ca89f|bash/3.2.57"
+    },
+    {
+      "id": "receive-scan-cron",
+      "name": "receive-scan-cron",
+      "path": "scripts/auto/receive-scan-cron.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "f804d480f7af7e935872c94c84be97f1ae03cd535bdad4f06ae22095369580d9",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "f804d480f7af7e935872c94c84be97f1ae03cd535bdad4f06ae22095369580d9|bash/3.2.57"
+    },
+    {
+      "id": "redaction-probes",
+      "name": "redaction-probes",
+      "path": "scripts/gates/redaction-probes.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "0022c4f99ee0453e8fd16f524156c3d0da37c14c9f50cfb35a431c09938e24cb",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "0022c4f99ee0453e8fd16f524156c3d0da37c14c9f50cfb35a431c09938e24cb|bash/3.2.57"
+    },
+    {
+      "id": "refresh-docs",
+      "name": "refresh-docs",
+      "path": "scripts/gates/refresh-docs.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "264f07798e690813f740d0993987fac5616a30a8ce8a76e3b89005d7e4af08b0",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "264f07798e690813f740d0993987fac5616a30a8ce8a76e3b89005d7e4af08b0|bash/3.2.57"
+    },
+    {
+      "id": "refresh-docs-selftest",
+      "name": "refresh-docs-selftest",
+      "path": "scripts/gates/refresh-docs-selftest.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "ca37331541ba7dea3af148d7a93e2b669b25b257192747a1045f831a9af7090d",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "ca37331541ba7dea3af148d7a93e2b669b25b257192747a1045f831a9af7090d|bash/3.2.57"
+    },
+    {
+      "id": "run_baseline",
+      "name": "run_baseline",
+      "path": "scripts/run_baseline.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "8d3a9f69f83899126a5ae7e54cd8e87c3abe15a18cb8207bc52e66eaef102b0b",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "8d3a9f69f83899126a5ae7e54cd8e87c3abe15a18cb8207bc52e66eaef102b0b|python3/3.9.6"
+    },
+    {
+      "id": "run_p0",
+      "name": "run_p0",
+      "path": "scripts/chat-eval/run_p0.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "11cbdd8769e0bdd12e1808f5256adb7bb6cf0d8593f336568ba0149ebe3fe43d",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "11cbdd8769e0bdd12e1808f5256adb7bb6cf0d8593f336568ba0149ebe3fe43d|python3/3.9.6"
+    },
+    {
+      "id": "run_smoke",
+      "name": "run_smoke",
+      "path": "scripts/chat-eval/run_smoke.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "e1602af815af8ee5c6249e5a7c143345aef72f2db9e7a6c1771b6140ea7a6861",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "e1602af815af8ee5c6249e5a7c143345aef72f2db9e7a6c1771b6140ea7a6861|python3/3.9.6"
+    },
+    {
+      "id": "setup-zerg",
+      "name": "setup-zerg",
+      "path": "scripts/svc/setup-zerg.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "2048f9d81e94f856acccb4042623b232ce07619cb4ccd176680ea946cde995b2",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "2048f9d81e94f856acccb4042623b232ce07619cb4ccd176680ea946cde995b2|bash/3.2.57"
+    },
+    {
+      "id": "shard-go-test",
+      "name": "shard-go-test",
+      "path": "scripts/gates/shard-go-test.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "cf45ed7d60b2349e9c4154dd85223d2a9513a477364a5c958b77c5791491aee5",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "cf45ed7d60b2349e9c4154dd85223d2a9513a477364a5c958b77c5791491aee5|bash/3.2.57"
+    },
+    {
+      "id": "start-zerg-core",
+      "name": "start-zerg-core",
+      "path": "scripts/build/start-zerg-core.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "5ed7fff0ed0f8575ce14d9f271d4ffda0d73a711925cd58d079112bd8f8b8b5e",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "5ed7fff0ed0f8575ce14d9f271d4ffda0d73a711925cd58d079112bd8f8b8b5e|bash/3.2.57"
+    },
+    {
+      "id": "sync-publish-excludes",
+      "name": "sync-publish-excludes",
+      "path": "scripts/build/sync-publish-excludes.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "03f7bbe461c1febf231b9e7c37fcce44f6b9669475eaf1f1a870e1fce2a83246",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "03f7bbe461c1febf231b9e7c37fcce44f6b9669475eaf1f1a870e1fce2a83246|python3/3.9.6"
+    },
+    {
+      "id": "test-fleet-sandbox",
+      "name": "test-fleet-sandbox",
+      "path": "scripts/sandbox/test-fleet-sandbox.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "9262a1c3e368ae16ed41ba8adacb96aec552e4a5e1a3a613bf2fcef61f26e257",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "9262a1c3e368ae16ed41ba8adacb96aec552e4a5e1a3a613bf2fcef61f26e257|bash/3.2.57"
+    },
+    {
+      "id": "test-publish-parity",
+      "name": "test-publish-parity",
+      "path": "scripts/build/test-publish-parity.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "e44abd9dc29b40fc410c3bbebbc4e88d8ff43b34ef721c4f71155a0457965851",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "e44abd9dc29b40fc410c3bbebbc4e88d8ff43b34ef721c4f71155a0457965851|bash/3.2.57"
+    },
+    {
+      "id": "test-relay-sandbox",
+      "name": "test-relay-sandbox",
+      "path": "scripts/sandbox/test-relay-sandbox.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "564a69d9518f7163165339b1c0f8e7266b2dddf4e3c747b677c478d79d1ba873",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "564a69d9518f7163165339b1c0f8e7266b2dddf4e3c747b677c478d79d1ba873|bash/3.2.57"
+    },
+    {
+      "id": "test-setup-sandbox",
+      "name": "test-setup-sandbox",
+      "path": "scripts/sandbox/test-setup-sandbox.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "bd0215f326ace63b209a3f7dfc8e967ba2a7461c10d8a7792320bc92e9270a42",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "bd0215f326ace63b209a3f7dfc8e967ba2a7461c10d8a7792320bc92e9270a42|bash/3.2.57"
+    },
+    {
+      "id": "test-update-sandbox",
+      "name": "test-update-sandbox",
+      "path": "scripts/sandbox/test-update-sandbox.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "d8861d99e0f3e542d645e8b991b55c61fa9d297701c1faf44326069cea2bf31f",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "d8861d99e0f3e542d645e8b991b55c61fa9d297701c1faf44326069cea2bf31f|bash/3.2.57"
+    },
+    {
+      "id": "two-states-gate-mutate",
+      "name": "two-states-gate-mutate",
+      "path": "scripts/gates/two-states-gate-mutate.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "ae378c7928843669b1c9a2a6122e61edee93a918d5e9edd35d598c64e75d7c77",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "ae378c7928843669b1c9a2a6122e61edee93a918d5e9edd35d598c64e75d7c77|python3/3.9.6"
+    },
+    {
+      "id": "two-states-wall-evidence",
+      "name": "two-states-wall-evidence",
+      "path": "scripts/wall/two-states-wall-evidence.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "eff94e01ef599be9ae1d50be640a806ec5a8cd4d38ccb9a55d78591e0938f13c",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "eff94e01ef599be9ae1d50be640a806ec5a8cd4d38ccb9a55d78591e0938f13c|python3/3.9.6"
+    },
+    {
+      "id": "v24_full_test",
+      "name": "v24_full_test",
+      "path": "scripts/evals/v24_full_test.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "53ff1a54f6ea3a5c4fda79ec0e868a322cd601bd53c7e5cc8bcabc315c85058d",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "53ff1a54f6ea3a5c4fda79ec0e868a322cd601bd53c7e5cc8bcabc315c85058d|python3/3.9.6"
+    },
+    {
+      "id": "v25_agent_tasks",
+      "name": "v25_agent_tasks",
+      "path": "scripts/evals/_archive/v25_agent_tasks.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "dcefb1a15c7d52ff5d66bfce19737bfdd6503c6838d8f2bf197110af2dbcd973",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "dcefb1a15c7d52ff5d66bfce19737bfdd6503c6838d8f2bf197110af2dbcd973|python3/3.9.6"
+    },
+    {
+      "id": "v25_benchmark",
+      "name": "v25_benchmark",
+      "path": "scripts/evals/_archive/v25_benchmark.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "70d5d25a46cc6fc4988ff464dadd16dd61729621ee2f951809067919615062dd",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "70d5d25a46cc6fc4988ff464dadd16dd61729621ee2f951809067919615062dd|python3/3.9.6"
+    },
+    {
+      "id": "v25_complex_tasks",
+      "name": "v25_complex_tasks",
+      "path": "scripts/evals/_archive/v25_complex_tasks.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "1b37248ae2768640b7165e31c120f16474c0613e25e8f2690ebe6e397de9850b",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "1b37248ae2768640b7165e31c120f16474c0613e25e8f2690ebe6e397de9850b|python3/3.9.6"
+    },
+    {
+      "id": "v25_eval_task",
+      "name": "v25_eval_task",
+      "path": "scripts/evals/_archive/v25_eval_task.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "529dff0efdd447a57195f6ba610a22d8d49750613e86a7f7bffb8c75a44a3ef3",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "529dff0efdd447a57195f6ba610a22d8d49750613e86a7f7bffb8c75a44a3ef3|python3/3.9.6"
+    },
+    {
+      "id": "v25_full_test",
+      "name": "v25_full_test",
+      "path": "scripts/evals/_archive/v25_full_test.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "8fc94bf87808733572c7e3f32dae76b182c560c95fb4bd0c61b57be738d27a9f",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "8fc94bf87808733572c7e3f32dae76b182c560c95fb4bd0c61b57be738d27a9f|python3/3.9.6"
+    },
+    {
+      "id": "v25_m1_accept",
+      "name": "v25_m1_accept",
+      "path": "scripts/evals/_archive/v25_m1_accept.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "979f6ccf6055c39c42b6041560c160b105c3659088661efc0318111c4da12634",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "979f6ccf6055c39c42b6041560c160b105c3659088661efc0318111c4da12634|python3/3.9.6"
+    },
+    {
+      "id": "v25_more_classes",
+      "name": "v25_more_classes",
+      "path": "scripts/evals/_archive/v25_more_classes.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "d3d460a538def2519adb42df5df6467980577d66f982cc865bc72e75a56eb7b6",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "d3d460a538def2519adb42df5df6467980577d66f982cc865bc72e75a56eb7b6|python3/3.9.6"
+    },
+    {
+      "id": "v25_more_tasks",
+      "name": "v25_more_tasks",
+      "path": "scripts/evals/_archive/v25_more_tasks.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "432ef0bebb823fc9fd2a272d8ec36d0bc0bcf8f340c1fdaa4eb24a158f576389",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "432ef0bebb823fc9fd2a272d8ec36d0bc0bcf8f340c1fdaa4eb24a158f576389|python3/3.9.6"
+    },
+    {
+      "id": "v25_ornith_tasks",
+      "name": "v25_ornith_tasks",
+      "path": "scripts/evals/_archive/v25_ornith_tasks.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "e0276f6c47e277c3dba0c8b969319ec7f847be6a08e90ac122da0d90d960d2c1",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "e0276f6c47e277c3dba0c8b969319ec7f847be6a08e90ac122da0d90d960d2c1|python3/3.9.6"
+    },
+    {
+      "id": "v25_real10",
+      "name": "v25_real10",
+      "path": "scripts/evals/_archive/v25_real10.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "a7aff0f416576d2a1bb05e34584186225847e6fbb295597001c4ee62d3a847fe",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "a7aff0f416576d2a1bb05e34584186225847e6fbb295597001c4ee62d3a847fe|python3/3.9.6"
+    },
+    {
+      "id": "v25_real10_v2",
+      "name": "v25_real10_v2",
+      "path": "scripts/evals/_archive/v25_real10_v2.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "bdd6ac3b1ffad041cf57e594875ffbaaba7bdbd112c8364f61998ecac2a03cd4",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "bdd6ac3b1ffad041cf57e594875ffbaaba7bdbd112c8364f61998ecac2a03cd4|python3/3.9.6"
+    },
+    {
+      "id": "v25_real_tasks",
+      "name": "v25_real_tasks",
+      "path": "scripts/evals/_archive/v25_real_tasks.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "ee24807352698e0f5dd3ccfebb897eafc7e4884fffbdb735d3d67704e333f7b5",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "ee24807352698e0f5dd3ccfebb897eafc7e4884fffbdb735d3d67704e333f7b5|python3/3.9.6"
+    },
+    {
+      "id": "v25_realproj",
+      "name": "v25_realproj",
+      "path": "scripts/evals/_archive/v25_realproj.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "cfdc1ccce5fb3f3e685246e8c8f6a4f58f45197314dfe364eed21b1061fa35b2",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "cfdc1ccce5fb3f3e685246e8c8f6a4f58f45197314dfe364eed21b1061fa35b2|python3/3.9.6"
+    },
+    {
+      "id": "v25_research",
+      "name": "v25_research",
+      "path": "scripts/evals/_archive/v25_research.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "d083795c71e908ee242965420ae8ac078ef8d324a07e8332bd5947cbb3582a54",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "d083795c71e908ee242965420ae8ac078ef8d324a07e8332bd5947cbb3582a54|python3/3.9.6"
+    },
+    {
+      "id": "verify-two-states",
+      "name": "verify-two-states",
+      "path": "scripts/sandbox-probes/verify-two-states.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "8e739a4eb7e683491a8dbab918ffc79a96694f4f8dc44ff7d71051a4b6059f4d",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "8e739a4eb7e683491a8dbab918ffc79a96694f4f8dc44ff7d71051a4b6059f4d|python3/3.9.6"
+    },
+    {
+      "id": "volume-ready-exec",
+      "name": "volume-ready-exec",
+      "path": "scripts/ops/volume-ready-exec.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "89337bfb1fb53c773751c2f68cc1bb7c6b0bcc83fe93761845a7fdcc6bef061d",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "89337bfb1fb53c773751c2f68cc1bb7c6b0bcc83fe93761845a7fdcc6bef061d|bash/3.2.57"
+    },
+    {
+      "id": "volume-ready-exec.test",
+      "name": "volume-ready-exec.test",
+      "path": "scripts/ops/volume-ready-exec.test.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "19799699e5289457153f279244fb18331e312aaddb5624b6cf0c68c098f2edda",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "19799699e5289457153f279244fb18331e312aaddb5624b6cf0c68c098f2edda|bash/3.2.57"
+    },
+    {
+      "id": "wall-bridge-mutate",
+      "name": "wall-bridge-mutate",
+      "path": "scripts/wall/wall-bridge-mutate.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "004a93d42124fe23f05523fee7909c2f4ac574f6636225808497ee6775c566e1",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "004a93d42124fe23f05523fee7909c2f4ac574f6636225808497ee6775c566e1|python3/3.9.6"
+    },
+    {
+      "id": "wall-macos-evidence",
+      "name": "wall-macos-evidence",
+      "path": "scripts/wall/wall-macos-evidence.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "d1bb26fc13b9b4d66a543f8ff24153a4fe93c23f0fac590b1935bf4a26ea9e58",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "d1bb26fc13b9b4d66a543f8ff24153a4fe93c23f0fac590b1935bf4a26ea9e58|python3/3.9.6"
+    },
+    {
+      "id": "wall-macos-mutate",
+      "name": "wall-macos-mutate",
+      "path": "scripts/wall/wall-macos-mutate.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "ba7fc9fd31fbd86843cf0768d69eb291b0bca1939c6c7cb0746be20e1e6a524f",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "ba7fc9fd31fbd86843cf0768d69eb291b0bca1939c6c7cb0746be20e1e6a524f|python3/3.9.6"
+    },
+    {
+      "id": "with-gate-lock",
+      "name": "with-gate-lock",
+      "path": "scripts/ops-tools/with-gate-lock.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "aa18c93505fee133b6767400f5b8e1cfbe7bdae598ddf6b88f07bdbfa4ec91b7",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "aa18c93505fee133b6767400f5b8e1cfbe7bdae598ddf6b88f07bdbfa4ec91b7|bash/3.2.57"
+    },
+    {
+      "id": "writeout-probe",
+      "name": "writeout-probe",
+      "path": "scripts/sandbox-probes/writeout-probe.py",
+      "cwd": ".",
+      "interp": "python3",
+      "sha256": "4cbf47a85d9542e4ac1a8af761e345cc67e1c3c7734a6db0d09d8c0194ff274b",
+      "tool_version": "python3/3.9.6",
+      "cache_key": "4cbf47a85d9542e4ac1a8af761e345cc67e1c3c7734a6db0d09d8c0194ff274b|python3/3.9.6"
+    },
+    {
+      "id": "zerg-core-daemon",
+      "name": "zerg-core-daemon",
+      "path": "scripts/svc/zerg-core-daemon.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "27e252abc7e8143b50a008349512dc5355e6843336b8868ee0dc80efdad39536",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "27e252abc7e8143b50a008349512dc5355e6843336b8868ee0dc80efdad39536|bash/3.2.57"
+    },
+    {
+      "id": "zerg-dbbackup",
+      "name": "zerg-dbbackup",
+      "path": "scripts/svc/zerg-dbbackup.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "6654c89b30dd32b0a417fc5f06f58924fcbbc0d717bddd6069c9bb97eb02872d",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "6654c89b30dd32b0a417fc5f06f58924fcbbc0d717bddd6069c9bb97eb02872d|bash/3.2.57"
+    },
+    {
+      "id": "zerg-hello",
+      "name": "zerg-hello",
+      "path": "scripts/plugins/zerg-hello",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "33c13d3d732f56ba529b764de0e66f1f7d0c6d8590aaf9cceb1a5164886023fd",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "33c13d3d732f56ba529b764de0e66f1f7d0c6d8590aaf9cceb1a5164886023fd|bash/3.2.57"
+    },
+    {
+      "id": "zerg-upgrade",
+      "name": "zerg-upgrade",
+      "path": "scripts/build/zerg-upgrade.sh",
+      "cwd": ".",
+      "interp": "bash",
+      "sha256": "9186787272b0f0e6d10e7e7941eba7ec6b86f678a8ed464a8ffa13ea278ed193",
+      "tool_version": "bash/3.2.57",
+      "cache_key": "9186787272b0f0e6d10e7e7941eba7ec6b86f678a8ed464a8ffa13ea278ed193|bash/3.2.57"
+    }
+  ]
+}

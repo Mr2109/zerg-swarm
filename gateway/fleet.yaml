@@ -1,0 +1,209 @@
+# fleet.yaml — 主控 FleetController 路由表（protocol.md §9，三件套共用）
+auth:
+  # 共享令牌不再写在此处（2026-09-11 A 批：库内零明文）
+  # 令牌解析顺序（运行时真源）：环境变量 ZERG_AUTH_TOKEN → ZERG_API_TOKEN → ZERG_TOKEN → ~/.zerg/token 600 档。
+  # ⚠ 2026-09-26 起 env 入口已标**弃用**：部署/装载两件推荐 --token-file <600档> / --token-stdin（令牌不进 argv）；
+  #   环境变量仅作既有部署的兼容回落，新部署不要再以它为主入口（见仓库 .env.example）。
+  token: ""
+# ═══ 机群升级与更新检查（B5，2026-09-13；私有｜主控 `zerg-upgrade.sh --fleet` 读）═══
+# 口径：**每台机器各自跑源码式更新**——本机走本机 `zerg update`；远程机 ssh 上去让它
+# 自己 fetch→本机构建→交它本地的六阶段内核。主控只编排 + 核对版本矩阵，不再推预编译制品。
+# nodes 每项字段：name（必须）· ssh（ssh 目标）· root（该机上的检出路径）· prefix（该机安装前缀）·
+# api（该机本地主控 API，可选）· receipts（该机回执目录，默认 $HOME/.zerg/update_receipts）·
+# components（默认 core,agentd——core 让该机将来能自更新，agentd 是它真正在跑的守护进程）·
+# role（默认 node）· relay（该机本地**裸仓**路径——主控镜像中继的目标；缺省 = root 的父目录下 zerg-relay.git）。
+# 值里**不要用空格**（名册按空白分隔）。
+# 节点取源（B5.1，2026-09-13 拍板）：节点到不了 github ⇒ 主控做**镜像中继**——
+#   bash scripts/svc/fleet-relay.sh --from <镜像仓>     # 把镜像 main 推到各节点裸仓（幂等 + 逐台回读验证）
+#   然后 --fleet 的节点步会显式注入 ZERG_UPDATE_REMOTE=<该机裸仓>（该机裸仓存在才注入；见设计稿 §二十）
+# 也可用环境变量 ZERG_FLEET_NODES 覆盖（同格式，空格分隔多个 name=ssh,key=val…）。
+# ⚠️ 两处前提：① 该机得先有检出（git clone --depth 1 公开仓）+ Go >= core/go.mod 的 go 指令；
+#    ② 该机上的 systemd 启停要特权——ssh 用户需能 `sudo -n systemctl restart <unit>`
+#    （或直接用 root@）。缺哪条 preflight/内核就**如实报**（pending-manual / 重启失败并回滚）。
+updates:
+  # 【投影源 · 2026-09-20 批 B ⑥】本段的 `nodes:` **不是真源** —— 真源 = `~/.zerg/contexts/default.yaml`
+  #   的 `nodes:`（契约《契约-命令面-v1.0-20260920.md》§九 M13 `Z2`）。本段是它的**投影**：
+  #   每台的 name/ssh/root/prefix/api/components 必须与名册同名节点**逐字相同**，由
+  #   `scripts/gates/check-nodes-roster.py` 逐项核对（不符 ⇒ 该门 rc=1）。改机器请先改名册。
+  check: true
+  nodes:
+    - { name: mini2, ssh: mini02@10.0.1.2, root: /Users/mini02/zerg, prefix: /Users/mini02/zerg/bin, api: "", components: "core,agentd" }
+    - { name: ms01, ssh: -, root: "/Users/ms01/00Zerg", prefix: "/Users/ms01/00Zerg/bin", api: "http://127.0.0.1:8580", components: "core,agentd" }
+    - { name: x3, ssh: g01@192.168.1.9, root: /home/g01/zerg, prefix: /home/g01/zerg/bin, api: "http://127.0.0.1:8580", components: agentd }
+    - { name: pc01, ssh: pc01@192.168.1.14, root: /home/pc01/agent, prefix: /home/pc01/agent, api: "", components: agentd }
+    - { name: pc02, ssh: pc02@192.168.1.19, root: /home/pc02/agent, prefix: /home/pc02/agent, api: "", components: agentd }
+    - { name: mini1, ssh: a1@192.168.1.18, root: /Users/a1/agent, prefix: /usr/local/bin, api: "", components: agentd }
+  #   ★ 2026-11-29（GAP-20261129-04）：pc01 的 agentd 装在 /home/pc01/agent/（systemd ExecStart 逐字），
+  #     `/home/pc01/zerg` 是个**文件**（旧 CLI 二进制，66 MB）不是目录 ⇒ 旧 prefix 拼出的
+  #     `/home/pc01/zerg/bin/zerg-agentd.new` 永远写不进去（bash 报「不是目录」）。
+  #     contexts/default.yaml 的 nodes.pc01 必须同改（check-nodes-roster 逐项对拍）。
+models:
+  # ═══ mem_gb 字段口径规约（2026-10-14 · A3 路①；GAP-20261014-68 起**口径已机读**）═══
+  # 口径**真源 = 每条候选的 `mem_gb_scope` 字段**（本段 = 主控 `gateway/fleet.yaml` ⇒ 恒 `usage`）：
+  #   `usage`     = **实测峰值 + 余量**（本模型的实际内存**占用/需求声明**口径）—— 本段本义；
+  #   `gate-val`  = **闸门拍值·故意报大·fail-closed**（子端同名模型登记册 `agent_models.yaml` 的本义：
+  #                 子端内存闸判据 `available < mem_gb × MEM_HEADROOM` 即拒装；闸门只读实测档案，不读 `mem_gb`）。
+  # ⚠ 两侧同名不同义：**不可互当真源**；对拍须**按 `mem_gb_scope` 分别比**（口径不同 ⇒ 该对拍豁免），
+  #   ✗ 直接比两侧 `mem_gb` 数值。判据 = `core/cmd/zerg/check_fleet_loadable.go` 判据 F（`mem_gb` 有则
+  #   口径必有 · 值 ∈ 闭集 `usage|gate-val` · 本侧不是子端口径）；子端同名常量在 `agent/internal/registry`。
+  # ═══ Ternary-Bonsai（三值 2-bit · prism-ml · fork 专用：主线不支持 type 142/143）═══
+  # 落地 2026-09-23：件已对 HF 官方 LFS sha256 逐字核过；ms01 实跑 decode 31.8 t/s（27B）
+  # 2026-09-25：**老一代 `Ternary-Bonsai-1.7B` 按 Mr2109 令注销**（旧条目原文 + 件 sha256 留存见 Zerg-docs v2.5.13 变更账；件已从盘上删除）
+  Ternary-Bonsai-2-27B:
+    - { host: ms01, backend: llama-server, file: /Volumes/BXC/zerg-models/Ternary-Bonsai-2-27B/Ternary-Bonsai-2-27B-PTQ1_0.gguf, mem_gb: 6, mem_gb_scope: usage, size_bytes: 5946648928, ctx_window: 262144, template: builtin, architecture: qwen3, thinking: true, tool_support: true, modality: text, verified: true, engine_impl_required: true, added: "2026-09-23", description: "Ternary-Bonsai-2-27B 三值 1.72bpw 5.95GB——基座 Qwen3.8-27B——262K ctx+视觉塔——llama.cpp 厂商 fork(PrismML-Eng)专用·主线未支持(issue#29058·PR#29077 closed)——run-bonsai.sh wrapper", cmd: ["/Users/ms01/agent/run-bonsai.sh", "-m", "{file}", "--mmproj", "/Volumes/BXC/zerg-models/Ternary-Bonsai-2-27B/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf", "-c", "262144", "-ngl", "99", "--jinja", "-np", "1"] }
+    - { host: mini2, backend: llama-server, file: "/Users/mini02/zerg-models/Ternary-Bonsai-2-27B/Ternary-Bonsai-2-27B-PTQ1_0.gguf", mem_gb: 6, mem_gb_scope: usage, ctx_window: 32768, engine_impl_required: true, added: "2026-09-25", cmd: ["/Users/mini02/agent/run-bonsai.sh", "-m", "{file}", "--mmproj", "/Users/mini02/zerg-models/Ternary-Bonsai-2-27B/Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf", "-c", "32768", "-ngl", "99", "--jinja", "-np", "1"] }
+  # ═══ GLM-4.7-Flash（智谱 30B MoE，工具调用强）═══
+  GLM-4.7-Flash:
+    - { host: x3, backend: llama-server, file: /data/models/misc/GLM-4.7-Flash-Q4_K_M.gguf, mem_gb: 18, mem_gb_scope: usage, ctx_window: 262144 }
+  # ═══ qwen2.5-3b（小模型 · 2026-11-22 起走 v3 单文件蛋）═══
+  qwen2.5-3b:
+    - { host: x3, backend: llama-server, file: /data/models/qwen/qwen2.5-3b-instruct-q4_k_m.gguf, mem_gb: 4, mem_gb_scope: usage, ctx_window: 262144 }
+  # ═══ ornith-1.0-35b（脑/聚合器——35B 思考模型——本机+X3）═══
+  ornith-1.0-35b:
+    - { host: ms01, backend: llama-server, file: /Users/ms01/models/ornith-1.0-35b-Q4_K_M.gguf, mem_gb: 22, mem_gb_scope: usage, size_bytes: 21166757760, ctx_window: 262144, template: builtin, architecture: ornith, thinking: true, tool_support: true, modality: text, verified: true, description: "脑/聚合器——35B 思考模型", installed: false }
+    - { host: x3, backend: llama-server, file: /data/models/misc/ornith-1.0-35b-Q4_K_M.gguf, mem_gb: 22, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: ornith, thinking: true, tool_support: true, modality: text, verified: true, description: "脑/聚合器——X3候选" }
+  # ═══ ornith-1.5-35b（新版——35B-A3B MoE——X3+本机——2026-09-08 本机入列）═══
+  ornith-1.5-35b:
+    - { host: ms01, backend: llama-server, file: /Users/ms01/models/Ornith-1.5-35B-Q4_K_M.gguf, mem_gb: 21, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen35moe-vlm, thinking: true, tool_support: true, modality: multimodal, verified: true, mmproj: /Users/ms01/models/mmproj-Ornith-1.5-35B-BF16.gguf, moe: "256e8a", added: "2026-09-08", description: "Ornith-1.5——本机候选——从 X3 拖回(2026-09-08)——X3 宕机时保底" }
+    - { host: x3, backend: llama-server, file: /data/models/ornith/Ornith-1.5-35B-Q4_K_M.gguf, mem_gb: 21, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen35moe-vlm, thinking: true, tool_support: true, modality: multimodal, verified: true, mmproj: /data/models/ornith/mmproj-Ornith-1.5-35B-BF16.gguf, moe: "256e8a", added: "2026-08-20", description: "Ornith-1.5——35B-A3B MoE（35.9B总/3B激活——256专家8路由+1共享——30linear_attn+10full_attn 40层）——Qwen3.5-MoE家族VLM——原生262144上下文——<think>思考默认开——工具调用XML式(<tool_call>)——多模态(图/视频→文)——中文好——X3实测31tok/s——注意:自称Claude身份污染+思考占满content空(适配器max_tokens/thinking已控)" }
+    - { host: pc01, backend: rustingstrata, file: /home/pc01/mnt/ornith-egg/models/model.gguf, mem_gb: 18, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen35moe, thinking: true, tool_support: true, modality: text, verified: true, moe: "256e8a", added: "2026-11-27", description: "Ornith-1.5-35B-A3B——蛋 v3 自包含（21G · 引擎+模型+专家profile）——RustingStrata 1.3.7——★256K + KV q8 + 单槽 MTP 实测 decode 92.8 t/s（90.4-95.1）——★血泪教训：--parallel 2 与 --mtp 不能共存！引擎静默降级成无 MTP 且 agentd 反复 exit 1 崩溃；256K 时 KV 只够 1 槽，改 --parallel 1 零损失还启用 MTP——分配：每卡 KV 1360 MB + 专家槽 4621/3931 MB，驻留 4701/10496（44.8%）——每 token 专家流量 581.2 MB，有效带宽 44.8 GB/s——模型 mmap 进页缓存不硬占内存——calibrate 结论默认值已最优" }
+    - { host: pc02, backend: llama-server, file: /mnt/raid0/models/Ornith-1.5-35B-Q4_K_M.gguf, mem_gb: 21, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen35moe-vlm, thinking: true, tool_support: true, modality: multimodal, verified: true, mmproj: /mnt/raid0/models/mmproj-Ornith-1.5-35B-BF16.gguf, moe: "256e8a", added: "2026-12-03", description: "Ornith-1.5——PC02（双 Radeon VII · 32GB · ROCm 6.2 · llama.cpp HIP）——实测 decode 55.6 t/s（65536 ctx · -ngl 99 · -fa on）——★ 32GB 显存可跑更大模型；ROCm 6.2 需 hip.h FP8 门槛改 6.3 才编得过" }
+  # ═══ inkling-2-mini-sq10（Thinking Machines Lab 26.4B-A3.4B · Strata 原生 .strata · 蛋 v3 自包含）═══
+  # 2026-11-27 落地：PC01 双 RTX 2060 SUPER 8GB，蛋内权重+引擎+tokenizer 全自包含（宿主原目录藏起仍能跑）
+  # HTTP 层 = strata 的 serve.server（配置化驱动引擎，非 strata launch —— 虫族直管进程）
+  # 实测：decode 27.7 t/s @ 256K（4K 时 28.8，只慢 4%）· 冷启 16s · 显存 6398+6061 MiB · 蛋 11.24 GiB
+  # ★ 关键参数：--gpus 1,0 --layer-split 24,0（auto 在双 8GB 卡上必 OOM）--kv-offload on（256K 必需）--draft off
+  # ★ 上下文边界实测：不开 kv-offload 上限 122880；开了可到 262144（KV 8GB 进内存，专家 1280+1792 全留显存）
+  inkling-2-mini-sq10:
+    - { host: pc01, backend: strata-inkling, file: /home/pc01/mnt/inkling-egg/models/model.gguf, mem_gb: 22, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: inkling2_loop, thinking: true, tool_support: true, modality: multimodal, verified: true, added: "2026-11-27", description: "Inkling-2-Mini SQ-10——26.4B总/3.4B激活（looped transformer 24层×2visits·128专家选8）——Strata 原生 .strata 格式——蛋 v3 自包含 11.24 GiB（权重9.75G+Vision0.59G+引擎83M+库822M+tokenizer四件套）——★上下文 262144 已实测跑通（27.7 tok/s，KV offload 8GB）——支持图片理解——★ --layer-split 24,0 必须显式（auto 必 OOM）——★ --kv-offload on 上 256K 必需（不开上限 120K）——--draft off（DSpark 实测 1.00x 无收益且拖累布局）" }
+  # ═══ qwen3.8-flash-next-125b-a6b-ud-q2_k_xl（Qwen 125B-A6B · RustingStrata · 蛋 v3 自包含）═══
+  # 2026-11-27 落地：先做成 Strata 版（23.4 t/s，加载 6 分钟，被 --kv-resident 注入拖累）
+  # 后改 RustingStrata（支持 qwen4exp 架构），速度快 5 t/s、加载快 36 倍、少一层 Python
+  qwen3.8-flash-next-125b-a6b-ud-q2_k_xl:
+    - { host: pc01, backend: rustingstrata, file: /home/pc01/mnt/qwen38-rs-egg/models/Qwen3.8-Flash-Next-UD-Q2_K_XL-00001-of-00004.gguf, mem_gb: 75, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen4exp, thinking: true, tool_support: true, modality: text, verified: true, moe: "512e10", added: "2026-11-27", description: "Qwen3.8-Flash-Next-125B-A6B——蛋 v3 自包含（79.6G · 引擎+GGUF四片+SKILL）——★实测中位数 27.8 t/s（第3-9轮均值 28.0）· 加载 48 秒——★绝不传 --mtp：本模型无 MTP 头（GGUF 无 nextn_predict_layers），传了仍分 draft buffer → 蛋内 erofs 路径直接 CUDA OOM——★--chunk 256 是关键：prefill buffer 1425→183 MB，专家槽 +76%，速度 +29%（22.5→29.0）——★--spec-type ngram-map-k 占 168 MB/卡但实测 +5.7%（26.4→27.9），净收益为正——分配：每卡 weights 4096/4544 MB · KV 1632 MB · prefill 183 MB · 专家槽 2942/2519 MB · 驻留 3066/24576（12.5%）——结构 48 层 × 512 专家 = 24576，每 token 每层 top-10，单专家平均 1.75 MB——75 GB 权重走 mmap，内存只占 1 GB——★前 2-3 轮是专家缓存填充期（首发 6 t/s），至少测 8 轮取后 5 轮" }
+  # ═══ Qwable-v1.IQ4_XS（MoA参考2——Qwen3.5-MoE 35B）═══
+  Qwable-v1.IQ4_XS:
+    - { host: x3, backend: llama-server, file: /data/models/misc/Qwable-v1.IQ4_XS.gguf, mem_gb: 20, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen35moe, moe: "256e8a", modality: text, verified: true, description: "MoA参考2——X3" }
+  # ═══ gemma-4-26B（MoA参考1——Google Gemma4 26B A4B MoE）═══
+  gemma-4-26B:
+    - { host: x3, backend: llama-server, file: /data/models/gemma/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf, mem_gb: 17, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: gemma4, moe: "128e8a", modality: text, verified: true, description: "MoA参考1——X3" }
+    - { host: ms01, backend: llama-server, file: /Users/ms01/models/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf, mem_gb: 17, mem_gb_scope: usage, size_bytes: 16947539744, ctx_window: 262144, template: builtin, architecture: gemma4, moe: "128e8a", modality: text, verified: true, description: "MoA参考1——本机候选——复查专用驻留(Mr210909-05拍板)" }
+    - { host: ms01, backend: llama-server, file: /Users/ms01/models/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf, mem_gb: 17, mem_gb_scope: usage, size_bytes: 16947539744, ctx_window: 262144, template: builtin, architecture: gemma4, moe: "128e8a", modality: text, verified: true, description: "复查专用——本机驻留——与执行设备物理隔离" }
+  # ═══ gemma-4-12B（mini1 + mini2 两台主力——本波已 sha256 与镜像声明逐字对拍 ✓）═══
+  gemma-4-12B:
+    - { host: mini2, backend: llama-server, file: "/Users/mini02/models/gemma-4-12B-it-Q4_K_M.gguf", mem_gb: 8, mem_gb_scope: usage, ctx_window: 131072, architecture: gemma4, verified: true, added: "2026-09-25" }
+  # ═══ Qwen3.6-35B-A3B ═══
+  Qwen3.6-35B-A3B:
+    - { host: x3, backend: llama-server, file: /data/models/qwen/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf, mem_gb: 23, mem_gb_scope: usage, ctx_window: 262144 }
+  # ═══ X3 重型（ds4-server / ROCm）═══
+  deepseek-v4-flash:   { host: x3, backend: ds4-server, file: /data/models/DeepSeek-V4-Flash-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix-0731.gguf, mem_gb: 86, mem_gb_scope: usage, ctx_window: 262144, max_tokens: 262144 }
+
+  # 2026-09-14 新增（权重已 sha256 校验；视觉需适配器支持 --vision，后续批次）
+  # mem_gb=34 = 实测峰值 28.6GiB + 余量（占用/需求口径·非闸门拍值；子端同名模型 = 86 闸门拍值）
+  DeepSeek-V4-Flash-Vision-Exp: { host: x3, backend: ds4-server, file: /data/models/DeepSeek-V4-Flash-Vision-Exp-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8.gguf, mem_gb: 34, mem_gb_scope: usage, ctx_window: 262144, note: "1M 需独占机器；实测峰值 28.6GiB" }
+  GLM-5.3-Flash: { host: x3, backend: ds4-server, file: /data/models/glm53/GLM-5.3-Flash-Q2.gguf, mem_gb: 34, mem_gb_scope: usage, ctx_window: 262144, note: "1M 需独占机器；实测峰值 32.97GiB；引擎别名 glm-5.2" }
+  # ═══ Muse-Glimmer-30B（Meta 开源 agentic）═══
+  Muse-Glimmer-30B:    { host: x3, backend: llama-server, file: /data/models/misc/Glimmer/Muse-Glimmer-30B-UD-Q4_K_XL.gguf, mem_gb: 18, mem_gb_scope: usage, ctx_window: 262144 }
+  # ═══ Nemotron-3.5-Lightning（NVIDIA——30B-A3B LatentMoE——1M上下文——英文强速度极快）═══
+  Nemotron-3.5-Lightning:
+    - { host: ms01, backend: llama-server, file: /Users/ms01/models/Nemotron-3.5-Lightning-Q4_0-ggmlorg.gguf, mem_gb: 24, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: nemotron_h_moe, modality: text, verified: false, description: "Nemotron 3.5 Lightning——本机候选——官方版Q4_0", installed: false }
+    - { host: x3, backend: llama-server, file: /data/models/misc/Nemotron-3.5-Lightning-Q4_0-ggmlorg.gguf, mem_gb: 24, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: nemotron_h_moe, modality: text, verified: false, description: "Nemotron 3.5 Lightning——英文高速输出——官方版Q4_0" }
+  # ═══ Qwen3.8-27B（Qwen——27B稠密——Gated DeltaNet——1M上下文——中文好——vcruz305无MTP版）═══
+  Nanbeige4.3-33B:
+    - { host: ms01, backend: llama-server, file: /Users/ms01/.zerg/eggs/Nanbeige4.3-33B/model.gguf, mem_gb: 33, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: llama, thinking: true, tool_support: true, modality: text, verified: false, description: "Nanbeige4.3-33B dense Q4_K_M——蛋驱动——本机实测 21 t/s / 32.4 GB RSS / 32K 上下文", installed: false }
+  Qwen3.8-27B:
+    - { host: ms01, backend: llama-server, file: /Users/ms01/models/Qwen3.8-27B-Q4_K_M-vcruz305.gguf, mem_gb: 18, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen35, thinking: true, tool_support: true, modality: multimodal, verified: false, description: "Qwen3.8-27B——本机候选——无MTP版" }
+    - { host: x3, backend: llama-server, file: /data/models/qwen/Qwen3.8-27B-Q4_K_M-vcruz305.gguf, mem_gb: 18, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen35, thinking: true, tool_support: true, modality: multimodal, verified: false, description: "Qwen3.8-27B——中文通用——多模态——vcruz305无MTP版" }
+  Qwen3.8-Flash-Next:
+    - { host: x3, backend: llama-server, file: /data/models/qwen/Qwen3.8-Flash-Next/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf, mem_gb: 105, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen4exp, thinking: true, tool_support: true, modality: text, verified: false, added: "2026-08-30", description: "Qwen3.8-Flash-Next——125B MoE(6B激活) qwen4架构(GDN+QSA+PLE)——X3 Q4 111GB——21.7t/s——内存紧跑32K上下文" }
+  Qwen3.8-Flash-Next-IQ4_XS:
+    - { host: x3, backend: llama-server, file: /data/models/qwen/Qwen3.8-Flash-Next/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf, mem_gb: 88, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen4exp, thinking: true, tool_support: true, modality: text, verified: false, added: "2026-08-30", description: "Qwen3.8-Flash-Next IQ4_XS——93.7GB——内存更宽可跑更大上下文" }
+  Qwen3.8-Flash-Next-Q3_K_XL:
+    - { host: x3, backend: llama-server, file: /data/models/qwen/Qwen3.8-Flash-Next/UD-Q3_K_XL/Qwen3.8-Flash-Next-UD-Q3_K_XL-00001-of-00003.gguf, mem_gb: 85, mem_gb_scope: usage, ctx_window: 262144, template: builtin, architecture: qwen4exp, thinking: false, tool_support: true, modality: text, verified: false, added: "2026-08-30", description: "Qwen3.8-Flash-Next Q3_K_XL——89.9GB——内存最宽" }
+  # ═══ K2-Horizon-MoVA-36B（IFM/MBZUAI——36B-A4B MoVA注意力——X3——2026-09-09 接入）═══
+  # ⚠ P1（2026-09-15）：本条的**引擎实现/变体**现在由 cmd: 承载（此前只写在 description 里，
+  #   没有任何字段承载它 ⇒ 集群里第二台设备要孵 K2 时会**静默退回主线引擎**）。
+  #   依据：设计-子端沙箱化-20260914 §1.2（引擎实现/变体是卵的必需字段）/ §4.7（卵清单必须带上它、
+  #   集群级统一）/ 附录 C·C1（"静默退回主线引擎"隐患）/ 附录 C·C4（x3-agent.service 确实注入了
+  #   LD_LIBRARY_PATH=…/build-hip-flash/bin，fork 与主线 ABI 不同 ⇒ 必须清掉才起得来）/ 附录 A.2、A.4。
+  #   run-k2.sh 的语义 = `exec env -u LD_LIBRARY_PATH <IFM fork 的 llama-server> …`：
+  #   清掉主线库路径、走 fork 自己的库，再带参数起服务。
+  # ⚠ 待 X3 核实：路径与参数**照录设计稿附录 A.4**（引 X3 本机 agent_models.yaml L245–272 的真机形态；
+  #   那份 yaml 不在本仓，本仓读不到 ⇒ 清单落地（P7）前须在 X3 上逐项复核，尤其 run-k2.sh 的绝对路径）。
+  #   记录里写 `-fa true`，此处取 `-fa on`（附录 A.4 已注明二者同义，与本仓适配器一致）。
+  # ⚠ 校验：core/internal/config/validator.go 的 V016——需要非主线实现的卵缺 cmd: 即 Fatal（拒孵）。
+  K2-Horizon-MoVA-36B:
+    - host: x3
+      backend: llama-server
+      file: /data/models/k2/k2horizon-q4_k_m.gguf
+      mem_gb: 23
+      mem_gb_scope: usage
+      ctx_window: 262144
+      template: builtin
+      architecture: k2-horizon
+      thinking: true
+      tool_support: false
+      modality: text
+      verified_state: reported
+      verified_where: "x3"
+      added: "2026-09-09"
+      description: "K2-Horizon MoVA-36B——A4B激活 MoVA注意力新架构——X3自报37.9t/s（源 k2horizon.go·未复算）——llama.cpp IFM fork专用(主线未支持issue#28361)——run-k2.sh wrapper清LD_LIBRARY_PATH防ABI崩——reasoning走reasoning_content"
+      cmd: ["/home/g01/agent/run-k2.sh", "-m", "{file}", "-c", "262144", "-ngl", "999", "-ctk", "q8_0", "-ctv", "q8_0", "-fa", "on", "--cache-prompt", "--cache-idle-slots", "-np", "1", "-cb", "--jinja", "--reasoning-preserve", "--host", "127.0.0.1", "--port", "{port}"]
+  flint-int4-egg:
+    - { host: ms01, backend: cmd-only, mem_gb: 23, mem_gb_scope: gate-val, ctx_window: 262144, modality: text, egg: "Flint-mlx-rec.egg", note: "蛋自包含：MLX 权重 22.6 GB + rec 0.1.1 运行时 1.0 GB；cmd 见子端名册（served_model: flint · ctx 262144）" }
+  ornith-1.5-9b:
+    - { host: mini2, backend: llama-server, file: "/Users/mini02/zerg-models/Ornith-1.5-9B/Ornith-1.5-9B-Q5_K_M.gguf", mem_gb: 10, mem_gb_scope: usage, ctx_window: 65536, added: "2026-09-25", mmproj: "/Users/mini02/zerg-models/Ornith-1.5-9B/mmproj-Ornith-1.5-9B-BF16.gguf" }
+    - { host: ms01, backend: llama-server, file: "/Users/ms01/models/Ornith-1.5-9B/Ornith-1.5-9B-Q5_K_M.gguf", mem_gb: 11, mem_gb_scope: usage, ctx_window: 262144, added: "2026-09-25", mmproj: "/Users/ms01/models/Ornith-1.5-9B/mmproj-Ornith-1.5-9B-BF16.gguf" }
+    - { host: pc01, backend: llama-server, file: "/data/models/Ornith-1.5-9B-Q5_K_M.gguf", mem_gb: 8, mem_gb_scope: usage, ctx_window: 262144, added: "2026-11-26", note: "Ubuntu 22.04 + 2× RTX2060S(8G)；llama.cpp CUDA(Turing 75) 自编；纯文字，无 mmproj" }
+  Nemotron-3.5-Super-VL-120B-A12B:
+    - { host: x3, backend: llama-server, file: "/data/models/nemotron/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B/Q4_0/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf", mem_gb: 72, size_bytes: 71803752384, ctx_window: 262144, added: "2026-10-17", mmproj: "/data/models/nemotron/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B/Q4_0/mmproj-NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16.gguf" }
+  # ═══ 音频蛋（2026-12-02 首枚：TTS+STT 双面 · cmd-only · 自包含 Python 运行时）═══
+  # 端点：/v1/audio/speech（TTS）+ /v1/audio/transcriptions（STT）+ /v1/chat/completions（闸门探针桩）
+  audio-voice:
+    - { host: mini1, backend: cmd-only, mem_gb: 4, mem_gb_scope: usage, modality: audio, egg: "audio-voice.egg", verified: true, added: "2026-12-02", note: "TTS(Qwen3-TTS 0.6B MLX)+STT(SenseVoice-Small int8) 双面蛋；cmd 见子端名册；自包含 Python 3.11 运行时 2.9G" }
+  # ═══ embedding 蛋（2026-12-02 补登：DeepTutor 知识库检索依赖）═══
+  qwen3-embedding-4b:
+    - { host: mini1, backend: llama-server, mem_gb: 4, mem_gb_scope: usage, modality: embedding, egg: "qwen3-embedding-4b.egg", verified: true, added: "2026-12-02", note: "2560 维 embedding；DeepTutor 检索依赖；与 audio-voice 单槽互斥（按需切换）" }
+  # ═══ qwen4-35b（Qwen4-35B-A3B · 双机一名：x3 = 官方 strata 蛋 · pc02 = llama.cpp 512K 蛋）═══
+  # 2026-12-05 统一命名（Mr2109 定）：调用方一律写 `qwen4-35b`，由主控按机器路由。
+  #   负载特征不同，按需选机：x3 预填 348-397 t/s（快），pc02 预填 151 t/s 但权重 Q4 全精度档。
+  qwen4-35b:
+    - { host: x3, backend: llama-server, mem_gb: 40, tok_per_sec: 43.1, ctx_window: 262144, added: "2026-12-05", egg: "qwen4-x3-llamacpp-v3b.egg", egg_mode: mount, cmd: ["/engine/linux-amd64-rocm/bin/llama-server", "--port", "{port}"], note: "2026-12-06 换引擎（Mr2109 拍）：自编 llama.cpp HIP/gfx1151 db7654f + ROCm 7.1 + rocblas 5.1.0 内核，蛋 v3b 自包含；实测 decode 43.1 t/s、预填 947 t/s（原 Strata q4-lite：decode 40.7、预填 348–397 —— q4-lite 无 hipBLASLt 通路，同机 llama.cpp 预填快 2.4 倍）" }
+    - { host: pc02, backend: llama-server, mem_gb: 34, tok_per_sec: 37.3, mem_gb_scope: gate-val, ctx_window: 262144, template: builtin, thinking: true, tool_support: true, modality: text, egg: "qwen4-512k-v3j.egg", egg_mode: mount, cmd: ["/engine/linux-amd64-rocm/bin/llama-server", "--port", "{port}"], added: "2026-12-05", note: "pc02 双 Radeon VII · UD-Q4_K_XL · -cmoe 专家全内存 + --moe-cache-mib 16384 热点进显存 + q8 KV + -ub 256；蛋内 decode 37.3 t/s、冷预填 151 t/s（宿主直跑 41.7/41.7）；蛋 payload sha d2649…→ 现行 v3j ea198e0c" }
+    - { host: ms01, backend: llama-server, mem_gb: 30, tok_per_sec: 71.2, mem_gb_scope: gate-val, ctx_window: 262144, modality: multimodal, mmproj: /Users/ms01/models/qwen4/mmproj-BF16.gguf, added: "2026-12-05", note: "ms01 M4 Max 64G · Metal · 同权重裸件（~/models/qwen4）· 512K · KV q8_0 · 实测 decode 71.2 t/s、预填 951 t/s · brew llama.cpp 1.1.1；注意与 ornith-1.5-35b（21G）同时驻留会吃紧，二选一" }
+    - { host: pc01, backend: llama-server, mem_gb: 42, tok_per_sec: 32.0, mem_gb_scope: gate-val, ctx_window: 262144, modality: text, added: "2026-12-05", egg: "qwen4-pc01-v3b.egg", egg_mode: mount, cmd: ["/engine/linux-amd64/bin/llama-server", "--port", "{port}"], note: "pc01 2×RTX2060S 8G(sm_75) · 蛋内自编 llama.cpp CUDA12.4(db7654f) · 512K + KV q4_0 + -cmoe 热点缓存 5120MiB（6144/7168 报 compute buffer 不足）· decode 32.0 t/s、预填 142 t/s · Strata 路线因 sm_75 的 gdn_chunk 缺陷不可用（上游 #7917/#8062）" }
+
+  qwen38-strata-iq2xs:
+    - { host: pc01, backend: llama-server, file: "/data/models/qwen/Qwen3.8-IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf", mem_gb: 16, ctx_window: 262144, added: "2026-12-04", cmd: ["/engine/linux-amd64/bin/strata", "--port", "{port}"] }
+    - { host: x3, backend: llama-server, file: "/data/models/qwen/Qwen3.8-IQ2_XS/Qwen3.8-Flash-Next-GSQ-RCO-IQ2_XS-00001-of-00002.gguf", mem_gb: 70, ctx_window: 262144, added: "2026-12-04", egg: "qwen38-strata-v3k.egg", egg_mode: mount, cmd: ["/engine/linux-amd64-rocm/bin/strata", "--port", "{port}"], note: "同模型双机：X3 51.6 t/s、pc01 46.5 t/s（均 256K · 蛋内）；必须带 egg: 否则主控不认它是蛋、卸载后不会自动拉起（实测 00:45 冷启失败退到 pc01）" }
+
+  # （pc02 那条 2026-12-05 已并入上方同名 `qwen4-35b` 键）
+
+# ═══ 客户端别名（Hermes 等客户端用 provider 名当 model 发，映射到标准模型名）═══
+aliases:
+fleet:
+  # 【投影源 · 2026-09-20 批 B ⑥】本段**不是真源** —— 真源 = `~/.zerg/contexts/default.yaml` 的
+  #   `nodes:`（契约 §九 M13 `Z2`）。每台的 host/port/os 必须与名册同名节点**逐字相同**，
+  #   键集也必须一致（两向），由 `scripts/gates/check-nodes-roster.py` 逐项核对。改机器请先改名册。
+  # X3 网线直连（10.0.0.2，0.4ms 低延迟）
+  mini2: { host: 10.0.1.2, port: 8100, os: macos, kind: mini }
+  mini1: { host: 192.168.1.18, port: 8101, os: macos, kind: mini }
+  ms01: { host: 127.0.0.1, port: 8100, os: macos, kind: work }
+  x3: { host: 192.168.1.9, port: 8100, os: ubuntu, kind: ai }
+  pc01: { host: 192.168.1.14, port: 8100, os: ubuntu, kind: ai }
+  pc02: { host: 192.168.1.19, port: 8100, os: ubuntu, kind: ai }
+  # 2026-09-16 批 5（茧壁）：本机（ms01）作为**普通子端**入列 —— 与 x3/mini1/mini2 同形，
+  # 不再走主控内置的 local 角色（那个角色 = localback，退役在批 5 的"破"段）。
+  # 机器名刻意用 ms01 而不是 local，避免与内置角色撞名（先立后破）。
+
+# ═══ 外部网络模型（provider · Mr2109 2026-12-15：deepseek flash）═══
+# id 即客户端 model 名（provider_route.go:17 精确匹配 id）；key_ref 只存引用，密钥文件须 600。
+providers:
+  - id: deepseek-flash
+    kind: openai-compatible
+    vendor: deepseek
+    base_url: https://api.deepseek.com/v1
+    model: deepseek-flash
+    key_ref: file:/Users/ms01/.zerg/secrets/deepseek.key
+    ctx_max: 1048576
+    max_output: 393216

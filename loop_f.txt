@@ -1,0 +1,79 @@
+line	text
+1	// chat_agent_loop.go — v2.5.7 P4-38 AgentLoop v3（引导式防循环——本地小模型特化）
+2	// 核心（Mr2109定调）: 重复不是失败就停——是引导模型换招式/换工具继续解决问题
+3	// 参考: Hermes issue #481 Tool-Call Loop Guard（SHA-256 指纹 + 滑动窗口 + 先警告后升级）
+4	//       26 本地模型测试（压力下放弃工具是主失败模式）——上下文轻量 + 系统提示强化
+5	
+6	package chat
+7	
+8	// 2026-09-05: LoopGuard 抽公共包 internal/loopguard（CA/对话共用同一防循环内核）——
+9	// 本文件保留类型别名转发（兼容现有调用点）+ CompactToolResults（chat 特有）
+10	
+11	import (
+12	\t"fmt"
+13	
+14	\t"github.com/Mr2109/zerg-swarm/core/internal/loopguard"
+15	)
+16	
+17	// LoopGuard/LoopConfig — 公共包别名（渐进迁移——现有调用点不改）
+18	type LoopGuard = loopguard.Guard
+19	
+20	// LoopConfig — 守卫配置别名
+21	type LoopConfig = loopguard.Config
+22	
+23	// DefaultLoopConfig — 默认配置
+24	func DefaultLoopConfig() LoopConfig {
+25	\treturn LoopConfig{}
+26	}
+27	
+28	// NewLoopGuard — 创建守卫（转发公共包）
+29	func NewLoopGuard(cfg LoopConfig) *LoopGuard {
+30	\treturn loopguard.New(cfg)
+31	}
+32	
+33	// CompactToolResults — P4-38 T5: 上下文轻量化（loop 中旧工具结果压缩）
+34	// 本地小模型上下文金贵——超过 N 轮的旧工具结果 → 一行摘要（防上下文膨胀放弃工具）
+35	// P4-50 改进: keepRecent 按"工具结果条数"计（非消息条数）——最近 N 个工具结果保留完整——
+36	// 防关键结果（port_services 全量清单）被压成摘要 → 模型反复核验（"被省略"感知——B 场景 151s 根因之一）
+37	// 返回: 压缩后的消息切片（新切片——不修改原）
+38	func CompactToolResults(msgs []map[string]any, keepRecent int) []map[string]any {
+39	\tif keepRecent <= 0 {
+40	\t\tkeepRecent = 3
+41	\t}
+42	\t// 统计 tool 消息总数
+43	\ttoolCount := 0
+44	\tfor _, m := range msgs {
+45	\t\tif role, _ := m["role"].(string); role == "tool" {
+46	\t\t\ttoolCount++
+47	\t\t}
+48	\t}
+49	\tif toolCount <= keepRecent || len(msgs) <= 8 {
+50	\t\treturn msgs
+51	\t}
+52	\tout := make([]map[string]any, 0, len(msgs))
+53	\tfor _, m := range msgs {
+54	\t\trole, _ := m["role"].(string)
+55	\t\tif role == "tool" {
+56	\t\t\t// 剩余 tool 数 < keepRecent → 最近的关键结果——保留完整
+57	\t\t\tif toolCount <= keepRecent {
+58	\t\t\t\tout = append(out, m)
+59	\t\t\t\ttoolCount--
+60	\t\t\t\tcontinue
+61	\t\t\t}
+62	\t\t\ttoolCount--
+63	\t\t\tcontent, _ := m["content"].(string)
+64	\t\t\tif len([]rune(content)) > 100 {
+65	\t\t\t\t// 旧工具结果 → 一行摘要（保留 call_id 关联——模型知道可重调工具拿全量）
+66	\t\t\t\tshort := string([]rune(content)[:80]) + "…"
+67	\t\t\t\tout = append(out, map[string]any{
+68	\t\t\t\t\t"role":         "tool",
+69	\t\t\t\t\t"tool_call_id": m["tool_call_id"],
+70	\t\t\t\t\t"content":      fmt.Sprintf("[工具结果已压缩——如需完整结果请重新调用该工具] %s", short),
+71	\t\t\t\t})
+72	\t\t\t\tcontinue
+73	\t\t\t}
+74	\t\t}
+75	\t\tout = append(out, m)
+76	\t}
+77	\treturn out
+78	}

@@ -1,0 +1,154 @@
+# 模型文件不进 git（7.5GB，用 git-lfs 或本地存储）
+compress_models/
+core/.zerg/
+core/internal/agent/test_deadcode/
+.hermes/
+.zerg/
+bin/zerg-core
+agent/bin/
+app/dist/
+# 2026-09-20 修：data/ 整目录忽略会让新克隆缺目录（代码有 232 处引用它 ✗）
+# 改成 data/* + 白名单占位（gitignore 规则：父目录被排除时无法再包含其下文件 ⇒ 必须用 data/*）
+data/*
+!data/README.md
+core/internal/agent/设计-*.md
+# 2026-11-29：`go build ./cmd/zerg-core` 若在本目录执行会产出这份 33 MB 的 Mach-O，
+# 已被误留在工作树一天（git status 里显示成未跟踪件）。与 bin/zerg-core 同理，属产物。
+core/zerg-core
+core/zerg-scheduler
+cmd/zerg-scheduler/zerg-scheduler
+core/zerg-api
+core/zerg-api
+core/zerg-api
+core/zerg-review
+zerg-wt/
+bin/zerg-core.old
+
+# 构建产物不入库(2026-09-08 政策)
+bin/
+# 在包目录里直接 `go build ./cmd/zerg` 会在这里落一个 59 MB 的二进制；
+# 长期以 `??` 挂在 git status 上、每次提交都要人工排除（2026-10-26 P0-3）。
+/core/cmd/zerg/zerg
+
+# patch 残片不入库（2026-09-11 一致性审计：tools.go.orig/.rej 曾长期被跟踪）
+*.orig
+*.rej
+
+# 子项目根下的编译产物（与 agent/bin 同类）
+/core/zerg-agent
+/agent/zerg-agent
+
+# 数据库文件不入库（2026-09-11：footage.db 空占位符曾入库；运行时自建）
+*.db
+
+# 本地环境变量（含令牌——绝不入库；2026-09-11 A 批）
+.env
+.env.local
+
+# 编辑器/工具临时备份（形如 file.go.5526163495813777197）——不入库
+*.[0-9][0-9][0-9][0-9][0-9][0-9][0-9]*
+
+# Python 编译缓存 / 原生产物（不入库）
+__pycache__/
+*.pyc
+*.pyo
+*.o
+*.a
+*.so
+*.dylib
+*.class
+
+# 发布制品（scripts/build/build-all.sh --dist：二进制 + checksums.txt）——入库会让公开快照带编译产物
+/dist/
+
+# 安装方式印记（B3 `zerg update`：代码树旁的 .install_method = git/fleet/unknown）
+# 是"这台机器怎么装的"的运行时属性，不该入库（照抄 Hermes 的 /.install_method）
+/.install_method
+# macOS 目录元数据（登记层忽略，不改物理文件）
+.DS_Store
+**/.DS_Store
+
+# 配置备份（登记层忽略；gateway/ 属私有面，不给 .bak 留缝）
+gateway/*.bak-*
+*.bak-2026*
+
+# 运行期产物（2026-09-20「目录归真」登记层）：顶层只允许四类东西（模块/生命周期/元文件/点目录）
+/internal-task-report.md
+/task-internal-*/
+/core/zerg
+
+# ★ 2026-09-27 追加（Mr2109 批准）：点目录与无名残渣曾靠上面「顶层四类」注释合法绕过
+#   ⇒ .stage/ 是试验落地目录（含机器专属 plist）、ID 是 0 字节重定向残渣，两者皆点名忽略
+/.stage/
+/ID
+scripts/gates/_history/
+
+# ★ 2026-10-03 追加（GAP-20260927-223 ② · 候件）：private/ = 「仓内但不入库」的真实业务件落点。
+#   动机：这类件此前落在 .hermes/desktop-attachments/（靠 .hermes/ 顺带被忽略）——没有**点名**的落点，
+#   换台机器/换目录就会漏成「未跟踪 + 未忽略」；且忽略 ≠ 有备份，须配单独备份策略（见 GAP 正文「护数据」）。
+#   登记层忽略；不改任何物理件。如改判为「迁出仓外」，删本行即可（零随动）。
+/private/
+
+# ★ 2026-10-04 追加（门新鲜度 · D12 治法②）：seal 模块运行期落点（`last-green.json`）——
+#   `core/cmd/zerg/gate_freshness.go` 的 `lastGreenRel` 落 `scripts/gates/seal/.runtime/last-green.json`，
+#   它是「记着指纹的件」；未 ignore ⇒ 每跑一趟门就脏一个未跟踪件（固定点未治）。
+#   → 登记层忽略该子目录；与同族运行期落点 `scripts/gates/_history/`（上方）同规。
+scripts/gates/seal/.runtime/
+# ★ 2026-10-14 追加（v2.5.15 波2 · 存储地基 · 设计稿《设计-虫族数据库-20261013》§三.6 **已拍**）：
+#   `zerg.db` 是**运行态**（高频 / 多写者 / 多列查 ⇒ 入库；真源不是 git）⇒ 登记层忽略仓内落点
+#   `<仓>/.runtime/zerg.db`（同目录另有 `-wal` / `-shm`，一并忽略）。
+#   备份落**另一卷**（内盘）`~/.zerg/backup/` —— 同卷掉盘 = 库与备份一起没。
+/.runtime/
+
+# ★ 2026-10-29 追加（D3 窄乙 T3 · 台账按月轮转）：
+#   轮转**存档**形态（judge-run-ledger-<YYYYMM>.jsonl / .gz）是运行台账的历史分卷：
+#   单件可达数十 MB、每月新增 ⇒ **不入 git**（**当前件**仍入库，供 append-only 对拍）。
+scripts/gates/judge-run-ledger-*.jsonl
+scripts/gates/judge-run-ledger-*.jsonl.gz
+# 2026-11-19 step-3 净树：门跑产物 ledger 副产物（非源码非制品）只登记不删物理件
+
+# Go 测试二进制（`go test -c` 在包目录落 core/zerg.test，83 MB）
+# 2026-11-05 登记层忽略：编译产物不入库；只改 .gitignore，不删任何物理件
+*.test
+
+# 本机构建产物与门跑临时目录（不入仓 · 2026-11-06）
+scripts/build/zerg-build-all
+zerg-zero-hit-*/
+
+# ★ 2026-11-07 追加（记忆与技能批次 · T10 技能归档）：.archive/ 是**运行态**归档根
+#   （`core/internal/agent/skill_archive.go` 把已归档技能挪到这里，只移不删）。
+#   登记层忽略即可；不删任何物理件。
+core/internal/agent/skills/.archive/
+
+# ★ 2026-11-09 追加（只登记，不动物理件）：仓根三处运行/构建残留
+#   target/        Rust/其他构建产物（实测 2.9G）
+#   task_ls.json   `task ls` 抓取快照
+#   补丁/           临时补丁件目录
+#   ⇒ 只让 git status 干净；目录与文件本身原样留着，清理与否另行拍板。
+/target/
+/task_ls.json
+/补丁/
+
+# ★ 2026-11-09 追加（同上 · 只登记不动物理件）：仓根 `task ls` 转储残留
+#   .task-list.tsv / .task_queue.txt —— 2026-11-07 两次 `task ls --out` 落到仓根的 87KB 快照
+#   （内容即当时的队列全量）。未跟踪 ⇒ 会让制品身份恒带 `+dirty`（门74 变形），登记后 status 干净。
+#   ✗ 不删：要不要清、何时清另行拍板；内容仍在盘上可随时取用。
+/.task-list.tsv
+/.task_queue.txt
+
+# ★ 2026-11-16 净树：tmp 碎片 + core/_tmp_queued*.tsv + gate run ledger 副产物
+#   会话/派单/门跑产物（非源码、非制品）只登记进 gitignore ⇒ git status 干净
+#   物理件原样留在盘上，清不清另行拍板，不删。
+/tmp/
+core/_tmp_queued.tsv
+core/_tmp_queued_list.tsv
+scripts/gates/judge-run-ledger.jsonl
+# 工作树内自描述元数据（不落库：它描述的是本地树状态）
+.zerg-tree.json
+
+# 门禁运行台账：每跑一门就追加一行（append-only 运行态）⇒ 不许进版本库，否则 pre-commit 必然死循环（GAP-20261126-01）
+scripts/gates/judge-run-ledger.jsonl
+
+# 2026-12-11：大件/编译产物不入库（门 check-tracked-large-file）
+entries
+agent/zerg-agentd

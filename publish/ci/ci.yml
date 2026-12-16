@@ -1,0 +1,293 @@
+# ⚠️ 供应链：本文件里每一条 `uses:` **必须钉到全长 commit SHA**（禁浮动 tag —— `@v4`/`@stable` 级
+#    可被上游改写，公开树一被人动过就不可逆）。SHA 来源 = GitHub 官方 API `git/ref`（annotated tag
+#    再解一层 `git/tags`）取到的 **commit sha**；行尾注释保留原 tag 名，便于人读与升级。
+#    改这条规矩前先读 `Zerg-docs/项目文档/v2.5.10/设计-发布闸-v1.0.md` §四。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# ★ 公开树物料化快照：本工作流**就在**公开树里跑 ⇒ 显式声明「以此树为仓根」。
+# 不声明时 `zerg` 按 `isMaterializedPublicTree_r42`（快照识别）判「这不是真仓根」⇒ 门禁直通
+# 取不到仓根 ⇒ 6 个 job 全 rc=2/8（公开仓 CI 恒红）。声明后仅在**本工作流**内放行，
+# 私有面默认行为一字不改（防呆保留）。旋钮真身：core/cmd/zerg/root.go。
+env:
+  ZERG_PUBLIC_TREE_ROOT: "1"
+
+jobs:
+  core:
+    name: 主控 + 子端（Go）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
+        with:
+          # G6：工具链钉住的单一真源 = core/go.mod 的 go 指令（见 scripts/gates/check-gotoolchain.py）
+          go-version-file: core/go.mod
+          cache-dependency-path: |
+            core/go.sum
+            agent/go.sum
+      - name: 构建命令面 CLI（Go 判据入口 · 公开面判据件走 Go 半）
+        # 公开面判据件须能退 py ⇒ 判据转发壳 `zerg gate check <键>` 走 Go 半（core 源码现编；判据与 py 逐字节同）。
+        working-directory: core
+        run: mkdir -p ../bin && go build -o ../bin/zerg ./cmd/zerg
+      - name: 配置 git 身份（zerg-git 相关测试要 git commit）
+        run: |
+          git config --global user.email "ci@example.invalid"
+          git config --global user.name "Zerg CI"
+      - name: shell 静态检查（$VAR 后紧跟非 ASCII → unbound variable · Go 半优先）
+        run: |
+          # 判据件只走 Go 半（`zerg gate check <键>`）；py 半已退役 ⇒ ✗ **无 py 回退半**；Go 半缺位 ⇒ 拒通过（不给结论）。
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg gate check check-shell-unicode-vars --check scripts/*.sh *.sh || rc=$?
+          else
+            echo "❌ 判据件 check-shell-unicode-vars Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"
+      - name: core 构建 + 测试（公开面测试面名单 · 逐包点名）
+        working-directory: core
+        run: |
+          go build ./...
+          # ── 公开面测试面白/黑名单（设计-CI适配-v1.1 §十三 M1 · 波A `A2`）────────────────
+          # 名单件：`scripts/gates/ci-public-test-surface.tsv`（**私有面**：名单外 5 个包逐条写了
+          # 「为什么在公开树里无意义」+ 账 + 回名单条件；不随公开面发布）。
+          # 口径：§二「依赖本机状态的一律不搬」× §四「Go 全量当宽网」自相矛盾 ⇒ 逐包定名单：
+          #   · 名单内 32 个包 —— 公开面里成立的纯源码判据，公开面快照现跑 rc=0；
+          #   · 名单外 5 个包（`cmd/zerg` · `internal/compressor` · `internal/gateway` ·
+          #     `internal/obs/redact` · `internal/selfupdate`）—— 要私有面件 / 本机模型制品 /
+          #     被替换规则打穿夹具 ⇒ **不进 CI**（留在 CI 只会一直红，红了没人知道该看哪一条）；
+          #   · 没有测试件的包不进列表（`go test` 无事可做），编译面由上面的 `go build ./...` 接住。
+          # **不许退回 `go test ./...`**：全量 = 把「只在本机成立的判据」当成公开面的尺。
+          # 增删包 ⇒ 同批改这个名字列（名单件与本列表**逐字一致**，现核命令见名单件头部）。
+          # ★ 2026-10-20：`./internal/cocoon/` 进名单（名单内 32 → 33）—— 该包**只 import 标准库**
+          #   （不引本仓任何包），无状态目录 / 端口 / 制品依赖；本机现跑 `go test ./internal/cocoon/ -count=1`
+          #   **rc=0**（14.961s）。跨挂载 / SUID / root 三面在平台不成立时由测试自身 `t.Skip` 跳过。
+          go test \
+            ./cmd/zerg-model/ \
+            ./internal/agent/ \
+            ./internal/agentstate/ \
+            ./internal/api/ \
+            ./internal/audit/ \
+            ./internal/behaviorobs/ \
+            ./internal/chat/ \
+            ./internal/cocoon/ \
+            ./internal/compat/ \
+            ./internal/config/ \
+            ./internal/control/ \
+            ./internal/ffp/ \
+            ./internal/gateway/adapter/ \
+            ./internal/gateway/orchestrator/ \
+            ./internal/hermes/ \
+            ./internal/infergeom/ \
+            ./internal/loopcore/ \
+            ./internal/loopguard/ \
+            ./internal/memory/ \
+            ./internal/modelreg/ \
+            ./internal/obs/sampling/ \
+            ./internal/plugin/ \
+            ./internal/plugin/adapters/ \
+            ./internal/plugin/runtime/ \
+            ./internal/policy/ \
+            ./internal/replay/ \
+            ./internal/resources/ \
+            ./internal/sliceobs/ \
+            ./internal/statepath/ \
+            ./internal/store/ \
+            ./internal/subtask/ \
+            ./internal/testutil/ \
+            ./internal/tracectx/ \
+            -count=1
+      - name: agent 构建 + 测试（公开面测试面名单 · 逐包点名）
+        working-directory: agent
+        run: |
+          go build ./...
+          # ── 同上（名单件：`scripts/gates/ci-public-test-surface.tsv`）─────────────────────
+          # agent 侧**名单外 0 个包**：公开面快照现跑 13 包 = ok 10 · FAIL 0 · 无测试件 3（整模块 rc=0 ✓）。
+          go test \
+            ./internal/backend/ \
+            ./internal/eggpkg/ \
+            ./internal/enclosure/ \
+            ./internal/hatch/ \
+            ./internal/heartbeat/ \
+            ./internal/modeladapter/ \
+            ./internal/monitor/ \
+            ./internal/registry/ \
+            ./internal/server/ \
+            ./internal/startup/ \
+            -count=1
+
+  ui:
+    name: 桌面 UI（Rust）
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87  # stable
+        # ★ 钉成 SHA 后**必须显式给 toolchain**：该 action 的 `toolchain` 输入默认就是 `stable`
+        #   （`@stable` 这个 ref 并不参与取值，见其 action.yml），所以显式写出才不依赖「默认值恰好没变」。
+        with:
+          toolchain: stable
+      - name: cargo test
+        working-directory: ui
+        run: cargo test -p zerg-ui
+
+  version:
+    name: 版本号一致性（UI ↔ Go 单一来源）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: 构建命令面 CLI（Go 判据入口 · 公开面判据件走 Go 半）
+        working-directory: core
+        run: mkdir -p ../bin && go build -o ../bin/zerg ./cmd/zerg
+      - name: 检查（版本号一致性 · Go 半优先）
+        run: |
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg gate check check_version || rc=$?
+          else
+            echo "❌ 判据件 check_version Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"
+      - name: Go 工具链钉住一致性（G6：core/agent 两模块同值 · Go 半优先）
+        run: |
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg gate check check-gotoolchain || rc=$?
+          else
+            echo "❌ 判据件 check-gotoolchain Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"
+
+  compat:
+    name: 跨版本状态兼容清单门禁（B7 / G10）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: 构建命令面 CLI（Go 判据入口 · 公开面判据件走 Go 半）
+        working-directory: core
+        run: mkdir -p ../bin && go build -o ../bin/zerg ./cmd/zerg
+      - name: 清单 ↔ 代码双向一致（R1–R6 · Go 半优先）
+        # 只读源码与 core/internal/compat/compat.json；**不碰真机状态目录**（CI 里跑 ~/.zerg/** 是禁忌）。
+        run: |
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg gate check check-compat-manifest --selftest && ./bin/zerg gate check check-compat-manifest || rc=$?
+          else
+            echo "❌ 判据件 check-compat-manifest Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"
+      - name: 兼容层单测（迁移幂等 / 不覆盖 / 高版本不猜 / 旁路信封）
+        working-directory: core
+        run: go test ./internal/compat/ ./internal/api/ -run 'Compat|Manifest|Migration|Migrate|Schema|Sidecar|Engine|VerifyGuard|Dirs|Path' -count=1
+
+  docs:
+    name: 文档双语门禁（配对/标题/链接）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: 构建命令面 CLI（Go 判据入口 · 公开面判据件走 Go 半）
+        working-directory: core
+        run: mkdir -p ../bin && go build -o ../bin/zerg ./cmd/zerg
+      - name: 检查（文档双语 · Go 半优先）
+        run: |
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg gate check check_docs || rc=$?
+          else
+            echo "❌ 判据件 check_docs Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"
+
+  i18n:
+    name: i18n 门禁（键对称/引用完整/占位符/中文基线）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: 构建命令面 CLI（Go 判据入口 · 公开面判据件走 Go 半）
+        working-directory: core
+        run: mkdir -p ../bin && go build -o ../bin/zerg ./cmd/zerg
+      - name: 检查（i18n · Go 半优先）
+        run: |
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg ui i18n || rc=$?
+          else
+            echo "❌ 判据件 check-i18n Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"
+
+  secrets:
+    name: 密钥扫描
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2
+        # 版本必须与本地/仓库工具一致：8.24.3 会对 memory_test.go 的**合成夹具**误报
+        # generic-api-key（同配置 8.30.1 = 0 命中）。版本漂移 = 门禁结论不可复现。
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: "8.30.1"
+
+  manifest-freshness:
+    name: 公开制品面 · 清单新鲜度（两判据分列 + 分档行为）
+    # ★ 2026-09-24（v2.5.12 · 波14 序135 · 组4 §二.4 `W-53`（`研-禁:136` `R-23`/`R-24`））：
+    #   本 job **只跑判据面**（两条判据各自成句 + 分档行为的两态），**不带制品** ⇒ 公开制品档那一档
+    #   由发布链把关（`publish/ci/release-agent.yml` 的「公开制品档（阻断）」步：`source_sha` 不等于
+    #   发布提交 ⇒ rc=1 ⇒ **不发布**）。这里不写「无制品也算绿」的旁路 —— 判据面本身就是有牙的
+    #   （两条判据分列 · 合并成一句即红）。
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # v5
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: 构建命令面 CLI（Go 判据入口 · 公开面判据件走 Go 半）
+        working-directory: core
+        run: mkdir -p ../bin && go build -o ../bin/zerg ./cmd/zerg
+      - name: 两条判据各自成句（R-24 · 合并成一句即红 · Go 半优先）
+        run: |
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg gate check check-manifest-freshness-two-criteria || rc=$?
+          else
+            echo "❌ 判据件 check-manifest-freshness-two-criteria Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"
+      - name: 公开制品档分档行为（R-23 · 公开档有命中必须 rc=1；合成样张，不碰真制品 · Go 半优先）
+        run: |
+          rc=0
+          if [ -x ./bin/zerg ]; then
+            ./bin/zerg gate check check-public-ci-green || rc=$?
+          else
+            echo "❌ 判据件 check-public-ci-green Go 半缺位（py 半已退役）⇒ 拒通过（不给结论）" >&2
+            exit 1
+          fi
+          exit "$rc"

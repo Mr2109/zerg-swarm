@@ -1,0 +1,7 @@
+{"gate":"check-dangling-refs","root":"/Users/ms01/00Zerg","mode":"real","raw_rc":0,"detail":"ok","sha256":"unavailable","head":"90fee3346438da5f6c043c9e654fd86697fadfea","judge_resolved":true,"dry_run":false}
+{"gate":"baseline-ratchet","root":"/Users/ms01/00Zerg","mode":"real","raw_rc":0,"detail":"ok","sha256":"unavailable","head":"90fee3346438da5f6c043c9e654fd86697fadfea","judge_resolved":true,"dry_run":false}
+{"gate":"gen-cli-reference","root":"/Users/ms01/00Zerg","mode":"real","raw_rc":0,"detail":"ok","sha256":"unavailable","head":"90fee3346438da5f6c043c9e654fd86697fadfea","judge_resolved":true,"dry_run":false}
+{"gate":"gen-cli-reference","root":"/Users/ms01/00Zerg","mode":"real","raw_rc":0,"detail":"ok","sha256":"unavailable","head":"90fee3346438da5f6c043c9e654fd86697fadfea","judge_resolved":true,"dry_run":false}
+{"gate":"gen-cli-reference","root":"/Users/ms01/00Zerg","mode":"real","raw_rc":2,"detail":"judge_rc","sha256":"unavailable","head":"90fee3346438da5f6c043c9e654fd86697fadfea","judge_resolved":true,"dry_run":false}
+{"gate":"check-compat-manifest","root":"/Users/ms01/00Zerg","mode":"real","raw_rc":1,"detail":"judge_rc","sha256":"unavailable","head":"90fee3346438da5f6c043c9e654fd86697fadfea","judge_resolved":true,"dry_run":false}
+{"gate":"check-compat-manifest","root":"/Users/ms01/00Zerg","mode":"real","raw_rc":0,"detail":"ok","sha256":"unavailable","head":"90fee3346438da5f6c043c9e654fd86697fadfea","judge_resolved":true,"dry_run":false}

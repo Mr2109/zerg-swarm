@@ -1,0 +1,31 @@
+usage: check-newfile-registry.py [-h] [--repo REPO] [--baseline BASELINE]
+                                 [--dump-baseline DUMP_BASELINE]
+                                 [--inventory INVENTORY] [--new-file NEW_FILE]
+                                 [--strict] [--check-missing] [--paths PATHS]
+                                 [--outdir OUTDIR] [--json SECTIONS] [--yes]
+                                 [--self-test] [--sync]
+
+门76 新件登记完整性：件级 × 六张登记表 ＋ .sh 门面清册（只报告 · 起手不接闸）
+
+optional arguments:
+  -h, --help            show this help message and exit
+  --repo REPO           被查仓根（默认本仓）
+  --baseline BASELINE   冻结基线（仓外生成件 · --dump-baseline 生成）
+  --dump-baseline DUMP_BASELINE
+                        把现读件集写成基线（仓外路径）后退出；**默认干跑不写**，带 `--yes` 才真落
+  --inventory INVENTORY
+                        面④ 仓外台账 tsv（不给 ⇒ 面④ 判不了 · 需人签）
+  --new-file NEW_FILE   直接指分母（可重复 · 两态取证用）
+  --strict              阻断档：R1–R5 任一 > 0 ⇒ rc=1（默认报告档 rc=0）
+  --check-missing       查缺档（只读）：三合并式（tracked改动 ∥ untracked ∥
+                        ignored）**任一非空即红** · 隔离 HEAD 工作树（退出必清）· 退码 0/1/2
+  --paths PATHS         查缺档判据路径（逗号分隔 · 默认 scripts）
+  --outdir OUTDIR       查缺档报告落点：**生成前先清空该目录**（防旧件残留看着一致）· 只跟 `--check-missing`
+                        连用
+  --json SECTIONS       机器面 JSON（逗号分隔断面：faces = 登记面逐面状态（六张登记表 ＋ ⑨.sh门面清册）；self
+                        = 自指那一段） · 给了就只出 JSON（人面向 stdout 让位）
+  --yes                 写面确认：只有 `--dump-baseline` 会写件，且**默认干跑不写**；带 `--yes`
+                        才真落（本件比「默认真写」的写器更保守）
+  --self-test           只跑合成夹具自检（不扫真仓）
+  --sync                补齐档（B1-4）：默认干跑；只写纯派生面（面① 占位行）；面③⑤⑧ 只报「该跑哪条正门」；显式
+                        `--yes` 才真写且 write-temp+fsync+rename

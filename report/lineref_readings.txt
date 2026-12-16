@@ -1,0 +1,23 @@
+lineref 扫描读数清单（文件:行）— 源：门126 check-lineref-census（进程内 lineref 扫描器）
+判据说明：任务原判据 `cd core && zerg lineref scan ./... > ...` 不可执行 —— `zerg` 命令树无 lineref 族（zerg help --find lineref 零命中），且工具面拒收重定向 `>`（rc=2）。等价可执行路径 = zerg gate check check-lineref-census。
+扫描面：core（2954 件 · 带锚点引用 18 处）＋ scripts（100 件 · 带锚点引用 2 处）
+
+[core · 已确认读数]
+cmd/zerg/atlas_dead.go:603                落点=internal/agent/x.go:58                        应见符号=HIT                                  悬空
+cmd/zerg/atomic_write_test.go:203         落点=archive_mount_test.go:241                       应见符号=TestArchiveMountRunsWithoutScript   漂移
+cmd/zerg/check_lineref_census.go:11       落点=family_code.go:34                               应见符号=codeFindRowCap                       漂移
+cmd/zerg/check_lineref_census_test.go:31  落点=b.go:2                                          应见符号=hello                                  悬空
+cmd/zerg/check_lineref_census_test.go:36  落点=b.go:3                                          应见符号=hello                                  悬空
+cmd/zerg/family_agent_workers.go:18       落点=family_itask.go:215                             应见符号=cmdItaskIntervalSetGuarded           悬空
+cmd/zerg/family_publish_face.go:205       落点=scripts/gates/check-publish-face-sync.py:115    应见符号=classify                                 悬空
+cmd/zerg/family_publish_set.go:250        落点=mirror-public-lib.py:862-871                    应见符号=private_face_hit                       悬空
+cmd/zerg/family_publish_set.go:356        落点=publish/mirror-public-lib.py:519                应见符号=map_path                                 漂移
+cmd/zerg/family_script_inventory.go:610   落点=decision_records_test.go:183                    应见符号=zergDocsRoot                             漂移
+cmd/zerg/gen_gap_ledger.go:35             落点=baseline_ratchet_test.go:21                     应见符号=pyInterp                                 漂移
+cmd/zerg/private_face_rules.go:9          落点=scripts/gates/check-public-tree-private.py:47   应见符号=load_rules                               悬空
+
+[scripts · 已确认读数]
+gates/precommit-gates.sh:4887             落点=publish/mirror-public-lib.py:942                应见符号=SKIP_LABELS                            漂移
+
+[待补] core 面分面重跑补齐（首次整面输出被 8000 字符窗截断，丢失 5 条）
+
