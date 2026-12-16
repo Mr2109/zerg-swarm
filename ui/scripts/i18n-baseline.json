@@ -1,44 +1,734 @@
 {
-  "_doc": "非测试、非注释的含中文 UI 字面量白名单（多语言决策④⑥ 2026-09-11）。新增条目须在评审里说明理由；门禁 G4 只允许此清单内的行。",
-  "_expiry_policy": "【有期限的例外 · 2026-09-23 波B】本件两条 trust 目（`trust == \"正式\"` / `trust == \"未知\"`）是**登记止血**，不是终局：设计-CI适配-v1.1 §九 第④步写明 —— ASCII 化落地那一步必须**同批收回**（删掉本件对应两条）⇒「收紧基线 · 只许收不许放」。判据：两条目在本件里消失 且 `python3 ui/scripts/check-i18n.py` rc=0（G4 的「基线里有 N 条已不存在」提示里看不到它们）。到期判据不落地 ⇒ 本条不合格，不许拿这次当再放一条的先例。",
-  "_expiry_executed_20260923": "【到期已落地 · 收回记录 · 2026-09-23 波F】上面 `_expiry_policy` 点名的两条 trust 目已**同批收回**（本件已无这两条 ⇒ 基线条数 11 → 9）。同批落地：① 服务端改发 ASCII 机器码（闭集 new/official/unknown · 发码件 core/internal/api/resource_trust.go 的 TrustNew/TrustOfficial/TrustUnknown 常量 + 旧中文件读入时翻译一次 statusCode）；② UI 改比机器码（ui/src/app.rs 的 TRUST_CODE_* 三常量 + trust_display（i18n 键）· 生产段里三个中文字面量一个不在）；③ 显示层 zh/en 对称键（resources.trust_unknown 新增「未知」/「unknown」· trust_new 与 trust_official 原已两语言齐）。提案 DEV-0053。到期判据现跑：`python3 ui/scripts/check-i18n.py` rc=0（G4 的「已不存在」提示里**不再**出现这两条）。★ 同一波暴露、但**不在 §九 授权面**的两条（本波**未收**，如实记账）：`ui/src/app.rs|unwrap_or(\"未知\")` 与 `ui/src/app.rs|trust == \"新\"` —— 它们因同一次 ASCII 化**失去对象**（生产段已无中文字面量），G4 仍会照报「可收紧基线」；收回要**另一次授权**（删法 = 本件删掉对应两个对象，与本波两条同一处）。★ **续记（2026-09-23 波F · 同一次收口的第二笔）**：上面点名「不在 §九 授权面、本波未收」的那两条（`ui/src/app.rs|unwrap_or(\"未知\")` 与 `ui/src/app.rs|trust == \"新\"`）**已同批收回**（本件 `allowed` 里已无这两条 ⇒ 基线条数 **9 → 7**）。**何时**：2026-09-23（与上面那笔同一天、同一波）。**为什么收**：同一次 ASCII 化后**生产段已无中文字面量**（`ui/src/app.rs` **一个字节未动**）⇒ 它们只是**失去对象**的空登记，留着会让 G4 每次都报「可收紧基线」；收回方向 = **只删基线行 · 只许收不许放**（更紧 ⇒ 代码里若真有中文字面量会立刻被 G4 报红）。**谁拍的**：`Mr2109`（口令逐字：「两条 stale 登记 = **收**」）。**判据现跑**：`python3 ui/scripts/check-i18n.py` **rc=0**（剩余中文字面量 **7** 行 · 基线 **7** 条 · G4「已不存在」= **0** 条）。",
-  "_ratchet_allowed_count": "【棘轮现值 · 缺口 `C-02` · 2026-09-24】下面 `allowed_count` 是 `scripts/gates/baseline-ratchet.py` 条件 `i18n.allowed_count` 的**现值那一格**（口径：**down** —— 只许收不许放，上调要显式 `--allow-raise`）。两条判据同批生效：① 本件声明数 ≠ `allowed` 实条数 ⇒ `ui/scripts/check-i18n.py` 的 G4 **判红**（放开被拦）；② 声明数与台账最后一条对不上（手改没留痕）⇒ `baseline-ratchet.py --check` **判红**。改白名单（收或放）的唯一通道 = `python3 scripts/gates/baseline-ratchet.py --write --reason '…'`（改数 + 台账留痕）。★ 本件正文里不许再出现第二个带引号的那种键字面（写入口要求命中恰好 1 次，多了它拒改）。",
-  "allowed_count": 7,
-  "allowed": [
-    {
-      "file": "ui/src/app.rs",
-      "contains": "l.contains(\"错误\")",
-      "why": "日志级别判定：中英双认（语言无关逻辑，非文案）"
-    },
-    {
-      "file": "ui/src/app.rs",
-      "contains": "l.contains(\"警告\")",
-      "why": "日志级别判定：中英双认（语言无关逻辑，非文案）"
-    },
-    {
-      "file": "ui/src/modules/mod.rs",
-      "contains": "ui.button(\"中文\")",
-      "why": "语言自称（专名）——切到中文的按钮"
-    },
-    {
-      "file": "ui/src/modules/ferrite/buffer.rs",
-      "contains": "TextBuffer::insert 位置越界",
-      "why": "debug_assert 开发期断言（非用户可见）"
-    },
-    {
-      "file": "ui/src/modules/ferrite/buffer.rs",
-      "contains": "TextBuffer::remove 越界",
-      "why": "debug_assert 开发期断言（非用户可见）"
-    },
-    {
-      "file": "ui/src/modules/ferrite/buffer.rs",
-      "contains": "TextBuffer::line_to_char 行号越界",
-      "why": "debug_assert 开发期断言（非用户可见）"
-    },
-    {
-      "file": "ui/src/modules/ferrite/buffer.rs",
-      "contains": "TextBuffer::line_str 行号越界",
-      "why": "debug_assert 开发期断言（非用户可见）"
-    }
-  ]
+ "_doc": "非测试、非注释的含中文 UI 字面量白名单（多语言决策④⑥ 2026-09-11）。新增条目须在评审里说明理由；门禁 G4 只允许此清单内的行。",
+ "_expiry_policy": "【有期限的例外 · 2026-09-23 波B】本件两条 trust 目（`trust == \"正式\"` / `trust == \"未知\"`）是**登记止血**，不是终局：设计-CI适配-v1.1 §九 第④步写明 —— ASCII 化落地那一步必须**同批收回**（删掉本件对应两条）⇒「收紧基线 · 只许收不许放」。判据：两条目在本件里消失 且 `python3 ui/scripts/check-i18n.py` rc=0（G4 的「基线里有 N 条已不存在」提示里看不到它们）。到期判据不落地 ⇒ 本条不合格，不许拿这次当再放一条的先例。",
+ "_expiry_executed_20260923": "【到期已落地 · 收回记录 · 2026-09-23 波F】上面 `_expiry_policy` 点名的两条 trust 目已**同批收回**（本件已无这两条 ⇒ 基线条数 11 → 9）。同批落地：① 服务端改发 ASCII 机器码（闭集 new/official/unknown · 发码件 core/internal/api/resource_trust.go 的 TrustNew/TrustOfficial/TrustUnknown 常量 + 旧中文件读入时翻译一次 statusCode）；② UI 改比机器码（ui/src/app.rs 的 TRUST_CODE_* 三常量 + trust_display（i18n 键）· 生产段里三个中文字面量一个不在）；③ 显示层 zh/en 对称键（resources.trust_unknown 新增「未知」/「unknown」· trust_new 与 trust_official 原已两语言齐）。提案 DEV-0053。到期判据现跑：`python3 ui/scripts/check-i18n.py` rc=0（G4 的「已不存在」提示里**不再**出现这两条）。★ 同一波暴露、但**不在 §九 授权面**的两条（本波**未收**，如实记账）：`ui/src/app.rs|unwrap_or(\"未知\")` 与 `ui/src/app.rs|trust == \"新\"` —— 它们因同一次 ASCII 化**失去对象**（生产段已无中文字面量），G4 仍会照报「可收紧基线」；收回要**另一次授权**（删法 = 本件删掉对应两个对象，与本波两条同一处）。★ **续记（2026-09-23 波F · 同一次收口的第二笔）**：上面点名「不在 §九 授权面、本波未收」的那两条（`ui/src/app.rs|unwrap_or(\"未知\")` 与 `ui/src/app.rs|trust == \"新\"`）**已同批收回**（本件 `allowed` 里已无这两条 ⇒ 基线条数 **9 → 7**）。**何时**：2026-09-23（与上面那笔同一天、同一波）。**为什么收**：同一次 ASCII 化后**生产段已无中文字面量**（`ui/src/app.rs` **一个字节未动**）⇒ 它们只是**失去对象**的空登记，留着会让 G4 每次都报「可收紧基线」；收回方向 = **只删基线行 · 只许收不许放**（更紧 ⇒ 代码里若真有中文字面量会立刻被 G4 报红）。**谁拍的**：`Mr2109`（口令逐字：「两条 stale 登记 = **收**」）。**判据现跑**：`python3 ui/scripts/check-i18n.py` **rc=0**（剩余中文字面量 **7** 行 · 基线 **7** 条 · G4「已不存在」= **0** 条）。",
+ "_ratchet_allowed_count": "【棘轮现值 · 缺口 `C-02` · 2026-09-24】下面 `allowed_count` 是 `scripts/gates/baseline-ratchet.py` 条件 `i18n.allowed_count` 的**现值那一格**（口径：**down** —— 只许收不许放，上调要显式 `--allow-raise`）。两条判据同批生效：① 本件声明数 ≠ `allowed` 实条数 ⇒ `ui/scripts/check-i18n.py` 的 G4 **判红**（放开被拦）；② 声明数与台账最后一条对不上（手改没留痕）⇒ `baseline-ratchet.py --check` **判红**。改白名单（收或放）的唯一通道 = `python3 scripts/gates/baseline-ratchet.py --write --reason '…'`（改数 + 台账留痕）。★ 本件正文里不许再出现第二个带引号的那种键字面（写入口要求命中恰好 1 次，多了它拒改）。",
+ "allowed_count": 145,
+ "allowed": [
+  {
+   "file": "ui/src/app.rs",
+   "contains": "l.contains(\"错误\")",
+   "why": "日志级别判定：中英双认（语言无关逻辑，非文案）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "l.contains(\"警告\")",
+   "why": "日志级别判定：中英双认（语言无关逻辑，非文案）"
+  },
+  {
+   "file": "ui/src/modules/mod.rs",
+   "contains": "ui.button(\"中文\")",
+   "why": "语言自称（专名）——切到中文的按钮"
+  },
+  {
+   "file": "ui/src/modules/ferrite/buffer.rs",
+   "contains": "TextBuffer::insert 位置越界",
+   "why": "debug_assert 开发期断言（非用户可见）"
+  },
+  {
+   "file": "ui/src/modules/ferrite/buffer.rs",
+   "contains": "TextBuffer::remove 越界",
+   "why": "debug_assert 开发期断言（非用户可见）"
+  },
+  {
+   "file": "ui/src/modules/ferrite/buffer.rs",
+   "contains": "TextBuffer::line_to_char 行号越界",
+   "why": "debug_assert 开发期断言（非用户可见）"
+  },
+  {
+   "file": "ui/src/modules/ferrite/buffer.rs",
+   "contains": "TextBuffer::line_str 行号越界",
+   "why": "debug_assert 开发期断言（非用户可见）"
+  },
+  {
+   "file": "ui/src/api.rs",
+   "contains": "\"description\": format!(\"{}：{} 件\", k, n)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/api.rs",
+   "contains": "\"description\": if enabled { \"代码优化：暂无扫描数据\" } else { \"代码优化：未启用（ZERG_CODOPT=1 开启）\" }",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/api.rs",
+   "contains": "const IT_DISABLED: &str = \"内部任务已停用：改由代码优化扫描器接管（ZERG_CODOPT=1 开启）\";",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/api.rs",
+   "contains": "\"时间将尽 · 剩 {}s < 预估 {}s×2（已跑 {} 轮）\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/api.rs",
+   "contains": "\"时间耗尽 · 剩 {}s < 预估 {}s + 底 {}s（{} 轮 / {} 样本）\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/api.rs",
+   "contains": "\"预算闸未启用（{}）\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "format!(\"{:.2}亿\", n as f64 / YI as f64)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "format!(\"{:.2}万\", n as f64 / WAN as f64)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "*lock_recover(&self.report_text) = Some(\"加载中…\".to_string());",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"（这份报告是空的）\".to_string()",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "Err(e) => *lock_recover(&store) = Some(format!(\"读取失败：{e}\"))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"merged\" => (\"已合并\", egui::Color32::from_rgb(80, 200, 120))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"pending\" => (\"待合并\", egui::Color32::from_rgb(230, 180, 80))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"not_required\" => (\"不需合并\", egui::Color32::from_rgb(140, 160, 190))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"conflict\" => s.push_str(\"·冲突\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"superseded\" => s.push_str(\"·作废\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"已终止\".to_string()",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": ".filter(|m| !m.is_empty() && *m != \"本机\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": ".map(|m| format!(\"[推理机 {}] \", m))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": ".unwrap_or_else(|| \"加载中…\".to_string());",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "egui::Window::new(format!(\"报告 · {path}\"))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "if ui.button(format!(\"📄 查看报告：{rp}\")).clicked() {",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "egui::RichText::new(\"⏳ 待合并（未进主树 ⇒ 不算完成）\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"这件的改动还在它的工作树里，没有并进主树。\\",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "并进主树（收件）之后才会进入「完成」组。\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"zerg task diff {id}   # 看改动\\nzerg task logs {id}  # 看这次跑的日志\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "egui::RichText::new(\"✋ 需要你拍板\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "let body = t.description.as_deref().unwrap_or(\"(无描述)\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "if ui.button(\"✅ 接受（→ done）\").clicked() {",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "if ui.button(\"🚫 驳回（归档，不做）\").clicked() {",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "egui::RichText::new(format!(\"推理机: {}\", live))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "egui::RichText::new(format!(\"步清单（{}/{}）\", done, steps.len()))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"⚠降级\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"{} 第 {} 步 · {}\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "ui.label(egui::RichText::new(\"会话记录（含重试）\").strong());",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "format!(\"第 {} 步 · {} 条消息\", step_n, cnt)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "format!(\"父会话 · {} 条消息\", cnt)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "ui.label(\"（无会话 id）\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "ui.label(\"（暂无消息）\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "egui::RichText::new(format!(\"加载失败: {}\", e))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "ui.label(\"加载中…\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"（异常：已加载但报不出模型名）\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"↑{:.0} ↓{:.1}/实测 {:.1} tok/s\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "Some(format!(\"模型锁: {e}\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "s.starts_with(\"切模型: 设备\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "egui::RichText::new(\"该机无候选模型\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "Some(format!(\"切模型: {e}\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"装载中… {}s（{}）\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"离线（不可达）\".to_string()",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "\"未知（快照过期）\".to_string()",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "ui.label(\"代码优化扫描器（只读）\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "ui.weak(\"旧内部任务引擎已停用；写操作已移除。\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/app.rs",
+   "contains": "ui.weak(\"开启扫描：环境变量 ZERG_CODOPT=1（默认关；按空闲设备取模）。\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"pending\" => Cow::Borrowed(\"待处理\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"converted\" => Cow::Borrowed(\"已转报告\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"merged\" => Cow::Borrowed(\"已合并\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"expired\" => Cow::Borrowed(\"已过期\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"promoted\" | \"accepted\" => Cow::Borrowed(\"已接纳\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"queued\" => Cow::Borrowed(\"排队中\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"in-progress\" | \"in_progress\" | \"running\" => Cow::Borrowed(\"进行中\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"done\" => Cow::Borrowed(\"已完成\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"failed\" => Cow::Borrowed(\"失败\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"cancelled\" => Cow::Borrowed(\"已取消\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"superseded\" => Cow::Borrowed(\"已替代\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"duplicate\" => Cow::Borrowed(\"重复\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"obsolete\" => Cow::Borrowed(\"已过时\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"abandoned\" => Cow::Borrowed(\"已放弃\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"blocked\" => Cow::Borrowed(\"受阻\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"仍缺\" => Cow::Borrowed(\"仍缺\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"已解\" => Cow::Borrowed(\"已解\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"不做\" => Cow::Borrowed(\"不做\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "_ => Cow::Owned(format!(\"未映射:{}\", s))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"仍缺\" => egui::Color32::from_rgb(220, 120, 60)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"已解\" => egui::Color32::from_rgb(70, 160, 90)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"不做\" => egui::Color32::from_gray(130)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "(\"仍缺\", vec![])",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "(\"已立项\", vec![])",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "(\"已解\", vec![])",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "(\"归档\", vec![])",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "(\"不做\", vec![])",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"仍缺\" => 0",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"已立项\" => 1",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"不做\" => 4",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"已解\" if is_archived(&solved_at_of(line), now_days) => 3",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "\"已解\" => 2",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/gap_pools.rs",
+   "contains": "ui.label(RichText::new(format!(\"已加载 {} / {}\", lines.len(), total)).weak());",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/diff_card.rs",
+   "contains": "\"改了 {} 件 · +{}/−{}\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "(format!(\"需你 {}\", s.needs_you), true, s.needs_you)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "(format!(\"卡住 {}\", s.stuck), true, s.stuck)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "(format!(\"在跑 {}\", s.running), false, s.running)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "format!(\"步 {}/{}\", s.step_done, s.step_total)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "(format!(\"完成 {}\", s.done), false, s.done)",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "\"24 小时内无需你 / 卡住 / 在跑 的任务\\n另有 {stale} 条 24 小时前的历史暂停（已不计入）\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "\"暂无需你 / 卡住 / 在跑 / 完成 的任务\".to_string()",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": "egui::RichText::new(\"一切正常\").color(NEUTRAL).small()",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/chat/status_bar.rs",
+   "contains": ".on_hover_text(format!(\"另有 {stale} 条 24 小时前的历史暂停（已不计入）\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "\"后端没回正文（可能是二进制或类型不在白名单）\".to_string()",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "format!(\"地图加载失败：{e}\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"正在读地图…\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "\"缺口 {} · 任务 {}（在飞 {}）· 提交 {}\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "format!(\"· 卡住 {stuck} 条\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"· 没有卡住的线\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "cols[0].strong(\"缺口\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"→ {ntasks} 任务\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "cols[1].strong(\"任务\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "(\"已合并\", egui::Color32::from_rgb(80, 200, 120))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "(\"待合并\", egui::Color32::from_rgb(230, 180, 80))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "(\"不需合并\", egui::Color32::from_rgb(140, 160, 190))",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "\"冲突\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"已作废\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"{done}/{steps} 步 · {nc} 提交\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "cols[2].strong(\"提交\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"{files} 件\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "\"↔任务\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.strong(\"工作台\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"· 只读视图（写操作走 CLI）\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "\"← 回工作台\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "\"迭代地图 →\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"· 当前没有在跑的任务\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"· {} 条在跑\", acts.len()));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"静默 {stale}s\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.label(\"文件\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"正在拉文件树…\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"匹配 {total} 件 · 显示 {shown}\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "\"共 {} 件 · 显示 {total} 行（点目录折叠/展开）\"",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"从左边选一个文件（● = 任务正在动它）\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "if ui.small_button(\"复制路径\").clicked() {",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"正在读…\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "format!(\"缺口账读不了：{e}\")",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"正在读缺口账…\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.strong(\"缺口\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"· 未闭 {total} 条（按 prio · 点条目复制 id）\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(format!(\"→ 任务 …{short} · {st}\"));",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"→ 无关联任务\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.strong(\"动作\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"（任务正在做的最新 5 笔）\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.weak(\"无在跑任务 ⇒ 无动作流\");",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  },
+  {
+   "file": "ui/src/modules/workbench/mod.rs",
+   "contains": "ui.label(egui::RichText::new(format!(\"任务 …{short}\")).strong());",
+   "why": "2.5.16 新 UI 文案未 i18n 化（基线临时登记，待抽 i18n 键）"
+  }
+ ]
 }

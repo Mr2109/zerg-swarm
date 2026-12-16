@@ -99,7 +99,7 @@ func TestCurrentSchemaCoversMinReadable(t *testing.T) {
 // 任务书点名的六个文件必须在清单里（漏一个就等于「升级即丢配置」没被覆盖）。
 func TestRequiredFilesRegistered(t *testing.T) {
 	want := map[string]bool{
-		"internal_engine": false, "update_check": false, "ui_state": false,
+		"update_check": false, "ui_state": false,
 		"ui_prefs": false, "ui_layout": false, "update_receipts": false,
 	}
 	for _, e := range Entries() {
@@ -127,11 +127,11 @@ func TestUnregisteredEntryRefused(t *testing.T) {
 // 旧版（无 schema）⇒ 迁移成功；载荷一个字段不丢；备份存在；二次读幂等（不再动盘、不再备份）。
 func TestLegacyMigratesOnceAndIsIdempotent(t *testing.T) {
 	cfg, cap, state := fixture(t)
-	path := filepath.Join(state, "internal_engine.json")
+	path := filepath.Join(state, "update_check.json")
 	legacy := `{"stopped":true,"since":"2026-01-02T03:04:05Z"}`
 	mustWrite(t, path, legacy)
 
-	data, out, err := Read("internal_engine", cfg)
+	data, out, err := Read("update_check", cfg)
 	if err != nil {
 		t.Fatalf("迁移旧版应成功，实际 err=%v", err)
 	}
@@ -159,7 +159,7 @@ func TestLegacyMigratesOnceAndIsIdempotent(t *testing.T) {
 
 	// 二跑：幂等 —— 结论 current、磁盘逐字节不变、不再新增备份
 	first := readFileT(t, path)
-	data2, out2, err := Read("internal_engine", cfg)
+	data2, out2, err := Read("update_check", cfg)
 	if err != nil || out2 != OutcomeCurrent {
 		t.Fatalf("二跑应幂等（current），实际 out=%s err=%v", out2, err)
 	}
@@ -180,11 +180,11 @@ func TestLegacyMigratesOnceAndIsIdempotent(t *testing.T) {
 // 已是当前 schema ⇒ 绝不覆盖：不改一个字节、不产生备份、不写日志。
 func TestCurrentSchemaIsNeverRewritten(t *testing.T) {
 	cfg, cap, state := fixture(t)
-	path := filepath.Join(state, "internal_engine.json")
+	path := filepath.Join(state, "update_check.json")
 	cur := "{\"schema\": 1, \"stopped\": false, \"since\": \"2026-05-05T00:00:00Z\"}\n"
 	mustWrite(t, path, cur)
 
-	_, out, err := Read("internal_engine", cfg)
+	_, out, err := Read("update_check", cfg)
 	if err != nil || out != OutcomeCurrent {
 		t.Fatalf("应为 current，实际 out=%s err=%v", out, err)
 	}
@@ -202,12 +202,12 @@ func TestCurrentSchemaIsNeverRewritten(t *testing.T) {
 // 已有的同名备份绝不覆盖（迁移可重入，更早那份备份是最珍贵的）。
 func TestExistingBackupIsNeverOverwritten(t *testing.T) {
 	cfg, _, state := fixture(t)
-	path := filepath.Join(state, "internal_engine.json")
+	path := filepath.Join(state, "update_check.json")
 	mustWrite(t, path, `{"stopped":true}`)
 	bak := path + ".bak-20260913T120000"
 	mustWrite(t, bak, `{"earlier":"backup"}`) // 更早的一份备份
 
-	if _, out, err := Read("internal_engine", cfg); err != nil || out != OutcomeMigrated {
+	if _, out, err := Read("update_check", cfg); err != nil || out != OutcomeMigrated {
 		t.Fatalf("迁移应成功，实际 out=%s err=%v", out, err)
 	}
 	if readFileT(t, bak) != `{"earlier":"backup"}` {
@@ -223,11 +223,11 @@ func TestExistingBackupIsNeverOverwritten(t *testing.T) {
 // 高版本 schema ⇒ 只读降级：不迁移、不回写、不备份，且明确告警；写路径拒绝。
 func TestFutureSchemaIsReadOnlyAndWriteRefused(t *testing.T) {
 	cfg, cap, state := fixture(t)
-	path := filepath.Join(state, "internal_engine.json")
+	path := filepath.Join(state, "update_check.json")
 	future := `{"schema": 99, "stopped": true, "future_only_field": {"x": 1}}`
 	mustWrite(t, path, future)
 
-	data, out, err := Read("internal_engine", cfg)
+	data, out, err := Read("update_check", cfg)
 	if err != nil {
 		t.Fatalf("高版本应「只读降级」而非报错，实际 err=%v", err)
 	}
@@ -248,7 +248,7 @@ func TestFutureSchemaIsReadOnlyAndWriteRefused(t *testing.T) {
 	}
 
 	// 写路径：拒绝覆盖更高版本的状态
-	_, werr := WriteRaw("internal_engine", []byte(`{"stopped":false}`), cfg)
+	_, werr := WriteRaw("update_check", []byte(`{"stopped":false}`), cfg)
 	if !errors.Is(werr, ErrSchemaTooNew) {
 		t.Fatalf("写高版本状态应被拒绝（ErrSchemaTooNew），实际 %v", werr)
 	}
@@ -331,11 +331,11 @@ func TestSidecarIsRequiredForBoolMapShape(t *testing.T) {
 
 func TestCorruptFileKeepsOriginalAndTracesLog(t *testing.T) {
 	cfg, cap, state := fixture(t)
-	path := filepath.Join(state, "internal_engine.json")
+	path := filepath.Join(state, "update_check.json")
 	broken := `{"stopped": tru`
 	mustWrite(t, path, broken)
 
-	data, out, err := Read("internal_engine", cfg)
+	data, out, err := Read("update_check", cfg)
 	if out != OutcomeCorrupt || !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("坏文件应为 corrupt+ErrCorrupt，实际 out=%s err=%v", out, err)
 	}
@@ -352,9 +352,9 @@ func TestCorruptFileKeepsOriginalAndTracesLog(t *testing.T) {
 
 // 回读校验必须能抓住「迁移把顶层键弄丢了」这类错误（承重守卫的变异验证）。
 func TestVerifyGuardCatchesLostTopLevelKey(t *testing.T) {
-	e := entryT(t, "internal_engine")
+	e := entryT(t, "update_check")
 	dir := t.TempDir()
-	path := filepath.Join(dir, "internal_engine.json")
+	path := filepath.Join(dir, "update_check.json")
 	mustWrite(t, path, `{"schema":1,"a":1}`) // 迁移后：只剩 a
 	before := []byte(`{"a":1,"b":2,"c":3}`)  // 迁移前：a/b/c 三个键
 
@@ -374,11 +374,11 @@ func TestVerifyGuardCatchesLostTopLevelKey(t *testing.T) {
 
 func TestWriteStampsSchemaAndRoundTrips(t *testing.T) {
 	cfg, _, state := fixture(t)
-	path, err := Write("internal_engine", map[string]any{"stopped": true, "since": "2026-07-07T00:00:00Z"}, cfg)
+	path, err := Write("update_check", map[string]any{"stopped": true, "since": "2026-07-07T00:00:00Z"}, cfg)
 	if err != nil {
 		t.Fatalf("写失败: %v", err)
 	}
-	if path != filepath.Join(state, "internal_engine.json") {
+	if path != filepath.Join(state, "update_check.json") {
 		t.Errorf("写路径不符: %s", path)
 	}
 	body := readFileT(t, path)
@@ -392,7 +392,7 @@ func TestWriteStampsSchemaAndRoundTrips(t *testing.T) {
 	if strings.Count(body, `"schema"`) != 1 {
 		t.Errorf("schema 键应恰好出现一次，实际:\n%s", body)
 	}
-	data, out, err := Read("internal_engine", cfg)
+	data, out, err := Read("update_check", cfg)
 	if err != nil || out != OutcomeCurrent {
 		t.Fatalf("写完应 current，实际 out=%s err=%v", out, err)
 	}
@@ -404,7 +404,7 @@ func TestWriteStampsSchemaAndRoundTrips(t *testing.T) {
 		t.Errorf("载荷往返必须无损，实际 %v", got)
 	}
 	// 确定性：两次写同一载荷 ⇒ 逐字节相同（幂等/内容寻址依赖它）
-	_, _ = Write("internal_engine", map[string]any{"stopped": true, "since": "2026-07-07T00:00:00Z"}, cfg)
+	_, _ = Write("update_check", map[string]any{"stopped": true, "since": "2026-07-07T00:00:00Z"}, cfg)
 	if readFileT(t, path) != body {
 		t.Errorf("同一载荷两次写必须逐字节相同")
 	}
@@ -458,10 +458,10 @@ func TestGlobCollectionMigratesEachFile(t *testing.T) {
 
 // 空目录必须报错——空串经 filepath.Join 会落到当前工作目录（测试/工具误写仓库的经典形态）。
 func TestEmptyDirsRefused(t *testing.T) {
-	if _, _, err := Read("internal_engine", Config{Logf: func(string, ...any) {}}); err == nil {
+	if _, _, err := Read("update_check", Config{Logf: func(string, ...any) {}}); err == nil {
 		t.Fatal("未注入状态目录时必须报错")
 	}
-	if _, err := WriteRaw("internal_engine", []byte(`{"a":1}`), Config{Logf: func(string, ...any) {}}); err == nil {
+	if _, err := WriteRaw("update_check", []byte(`{"a":1}`), Config{Logf: func(string, ...any) {}}); err == nil {
 		t.Fatal("未注入状态目录时写也必须报错")
 	}
 }
@@ -490,7 +490,7 @@ func TestPathResolution(t *testing.T) {
 	if p := entryT(t, "update_receipts").Path(d); p != filepath.Join("/r", "*.json") {
 		t.Errorf("回执 glob 路径不符: %s", p)
 	}
-	if p := entryT(t, "internal_engine").SidecarPath("/s/internal_engine.json"); p != "/s/internal_engine.json.schema.json" {
+	if p := entryT(t, "update_check").SidecarPath("/s/update_check.json"); p != "/s/update_check.json.schema.json" {
 		t.Errorf("旁路版本文件路径不符: %s", p)
 	}
 }
