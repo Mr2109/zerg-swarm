@@ -106,6 +106,31 @@ func CommitTaskWorktree(dir, msg string) (bool, error) {
 	return true, nil
 }
 
+// RollbackTaskWorktree —— 把任务工作树回滚到指定提交（治本⑥ 续跑：只回滚失败步，保留已完成步成果）。
+// sha 为空 ⇒ 用 main（与完全重跑同口径）。清未跟踪文件，防失败步的半成品污染重试。
+func RollbackTaskWorktree(dir, sha string) error {
+	if strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	target := strings.TrimSpace(sha)
+	if target == "" {
+		target = "main"
+	}
+	for _, args := range [][]string{
+		{"reset", "--hard", target},
+		{"clean", "-fd"},
+	} {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
 // ResetTaskWorktree —— 完全重跑时把任务工作树归零到 main（旧提交 / 未跟踪产物一并清掉）。
 //
 // ★ 2026-12-14（Mr2109 实测 066000）：reset 只清任务账不清树 ⇒ 旧提交/旧文件还在，

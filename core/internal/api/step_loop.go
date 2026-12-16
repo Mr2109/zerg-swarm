@@ -652,6 +652,8 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			// ★ 2026-12-13：连 HEAD 一起记 —— 步末系统自己会提交一次，脏集又变干净，
 			//   只看脏集必然误判「无产物」（真任务 6/7 就是这么被判死的）。
 			headBefore = repoHead(stepRepoRootForSession(sid))
+			// ★ 治本⑥：记本步步级基线（失败回滚/续跑用）
+			st.BaseSHA = headBefore
 		}
 		stepStart := time.Now()
 		// ★ 2026-12-13（H1-2）：本步开跑前，确保**上一步**的交接单已落盘（幂等：有就不重写）。
@@ -668,6 +670,10 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 				log.Printf("⚠️ scheduler: task %s 第 %d 步提交失败：%v", task.ID, st.N, cerr)
 			} else if submitted {
 				log.Printf("📌 scheduler: task %s 第 %d 步已提交到任务树", task.ID, st.N)
+			}
+			// ★ 治本⑥：记本步提交后的 HEAD（续跑把树回滚到最后一个已完成步的 CommitSHA）
+			if h := repoHead(wt); h != "" {
+				st.CommitSHA = h
 			}
 		}
 		now := time.Now()
@@ -806,6 +812,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 			_ = stepKeyWrite(stepKeyRoot(task.ID), key, StepKeyPending)
 			log.Printf("❌ scheduler: task %s 第 %d 步没产物 ⇒ 停在本步（kind=%q）", task.ID, st.N, kind)
 			rollbackFailedStepWorktree(task.WorktreePath, headBefore, task.ID, st.N)
+			st.CommitSHA = ""
 			break
 		}
 
@@ -892,6 +899,7 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		if stopAt != 0 {
 			if stopAt == st.N {
 				rollbackFailedStepWorktree(task.WorktreePath, headBefore, task.ID, st.N)
+				st.CommitSHA = ""
 			}
 			break
 		}

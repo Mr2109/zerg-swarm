@@ -191,8 +191,8 @@ func cmdtable_task() []*command {
 		{
 			path:     []string{"task", "reset"},
 			kind:     "TaskReset",
-			summary:  "完全重新跑：清步进度/证据/结构判定、换新会话、工作目录改名备份，再回队（D3）",
-			usage:    "zerg task reset <任务 id> [--keep-structure] [--dry-run | --confirm=<任务 id> --yes] [--json <字段>]",
+			summary:  "完全重新跑：清步进度/证据/结构判定、换新会话、工作目录改名备份，再回队；--keep-progress 则保留已完成步、只从第一个未完成步续跑（工作树对齐最后完成步提交）（D3）",
+			usage:    "zerg task reset <任务 id> [--keep-structure] [--keep-progress] [--dry-run | --confirm=<任务 id> --yes] [--json <字段>]",
 			arity:    "any",
 			args:     []string{"任务 id"},
 			fields:   []string{"ok", "task_id", "status", "keep_structure"},

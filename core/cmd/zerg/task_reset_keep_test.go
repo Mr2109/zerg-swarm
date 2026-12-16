@@ -27,3 +27,21 @@ func TestTaskResetKeepStructureFlag(t *testing.T) {
 		t.Fatalf("未给旗标时值应为空，实得 %q", got)
 	}
 }
+
+// TestTaskResetKeepProgressFlag —— 治本⑥：`task reset --keep-progress` 必须被解析器认（布尔写 kv）。
+func TestTaskResetKeepProgressFlag(t *testing.T) {
+	inv, err := parseInvocation([]string{"task", "reset", "task-123", "--keep-progress", "--dry-run"})
+	if err != nil {
+		t.Fatalf("`task reset --keep-progress` 应被接受，实得错误：%v", err)
+	}
+	if got := inv.flagVal("--keep-progress"); got == "" {
+		t.Fatal("--keep-progress 解析通过但值读不到 ⇒ 续跑档不可达")
+	}
+	inv2, err := parseInvocation([]string{"task", "reset", "task-123", "--dry-run"})
+	if err != nil {
+		t.Fatalf("parseInvocation: %v", err)
+	}
+	if got := inv2.flagVal("--keep-progress"); got != "" {
+		t.Fatalf("未给旗标时值应为空，实得 %q", got)
+	}
+}

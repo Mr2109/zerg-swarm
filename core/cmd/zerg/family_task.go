@@ -1506,12 +1506,14 @@ func cmdTaskResetGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	}
 	id := strings.TrimSpace(inv.args[0])
 	keep := strings.TrimSpace(inv.flagVal("--keep-structure")) != ""
+	keepProg := strings.TrimSpace(inv.flagVal("--keep-progress")) != ""
 	if inv.dryRun {
 		fmt.Fprintln(stdout, schedPlanHeader)
 		fmt.Fprintf(stdout, "  动作     : %s task reset\n", progName)
 		fmt.Fprintf(stdout, "  危险档   : %s（不可逆：步进度/证据清空、工作目录改名备份；要 --confirm=<任务id> --yes）\n", dangerD3)
 		fmt.Fprintf(stdout, "  目标     : %s\n", id)
 		fmt.Fprintf(stdout, "  保留结构 : %v（false ⇒ 连步清单一起清，评估回合重判）\n", keep)
+		fmt.Fprintf(stdout, "  保留进度 : %v（true ⇒ 已完成步保留、只从第一个未完成步续跑；工作树对齐最后完成步）\n", keepProg)
 		fmt.Fprintln(stderr, "（--dry-run：只出计划件 · 零副作用）")
 		return exitOK
 	}
@@ -1531,11 +1533,22 @@ func cmdTaskResetGuarded(inv *invocation, stdout, stderr io.Writer) int {
 	if keep {
 		path += "?keep_structure=1"
 	}
+	if keepProg {
+		if strings.Contains(path, "?") {
+			path += "&keep_progress=1"
+		} else {
+			path += "?keep_progress=1"
+		}
+	}
 	status, body, err := postJSON(newClient(), path, "")
 	if err != nil || status >= 400 {
 		inv.setErr("usage", orDash(errorCodeOf(body)), "控制面拒了 reset")
 		fmt.Fprintf(stderr, "%s: reset 失败（http=%d）：%s\n", progName, status, strings.TrimSpace(body))
 		return exitFail
+	}
+	if keepProg {
+		fmt.Fprintf(stdout, "♻️ %s 已保留进度回队（保留前几已完成步，从第一个未完成步续跑；工作树对齐最后完成步）\n", id)
+		return exitOK
 	}
 	fmt.Fprintf(stdout, "🆕 %s 已完全重置并回队（保留结构=%v）—— 下次派发按全新任务跑\n", id, keep)
 	return exitOK

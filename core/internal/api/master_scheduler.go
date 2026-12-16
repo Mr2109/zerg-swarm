@@ -312,6 +312,10 @@ type TaskStep struct {
 	// Depth —— 细分层级（0=原始步，1=子步，2=孙步；上限 refineMaxDepth）
 	Depth       int    `json:"depth,omitempty"`
 	ArtifactSHA string `json:"artifact_sha,omitempty"` // 本步产物哈希（D3 基线）
+	// ★ 2026-12-16 治本⑥：步级工作树锚点 —— BaseSHA = 本步起点 HEAD（失败回滚基线），
+	//   CommitSHA = 本步提交后的 HEAD（成功步成果；续跑时把树回滚到最后一个已完成步的 CommitSHA）。
+	BaseSHA   string `json:"base_sha,omitempty"`
+	CommitSHA string `json:"commit_sha,omitempty"`
 	// Doc 本步交付物是文档/md（不看 git diff）；由 StepPlan.output_kind 继承而来。
 	Doc bool `json:"doc,omitempty"`
 	// OutputKind 原样保存任务书/评估回合给的性质：code / doc。空 = 未声明，按 do 文本兜底。
@@ -3797,7 +3801,7 @@ func (s *MasterScheduler) RetryTask(taskID string) error {
 //	  工作目录改名备份（不删，可复盘；也避免旧产物让新判据误通过）。
 //
 // keepStructure=true 时只清进度、不重拆（步清单本身是对的，只是要重做）。
-func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
+func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool, keepProgress bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var task *Task
@@ -3824,6 +3828,10 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	}
 	if task == nil {
 		return fmt.Errorf("账里没有任务 %s", taskID)
+	}
+	// ★ 治本⑥（Mr2109 2026-12-16 定）：保留进度续跑 —— 只从第一个未完成步续，不推倒重来。
+	if keepProgress {
+		return s.resumeTaskKeepProgressLocked(task)
 	}
 	// ① 步进度全清
 	for i := range task.Steps {
@@ -3904,6 +3912,93 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool) error {
 	}
 	_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
 	log.Printf("🆕 scheduler: task %s 已完全重置（keepStructure=%v）⇒ 回队", taskID, keepStructure)
+	s.dispatchLocked()
+	return nil
+}
+
+// resumeTaskKeepProgressLocked —— 治本⑥：保留进度续跑（caller 持 s.mu）。
+//
+//	· 保留前 K 个已完成步（Done && !Degraded）的 Done/证据/ArtifactSHA/CommitSHA/步键；
+//	· 第 K+1 步起清进度并删掉对应步键（改过 do/check 的步 FP 指纹已作废旧账，会自动重跑）；
+//	· 任务工作树不归零：HEAD 对齐到最后完成步的 CommitSHA（K=0 ⇒ main），清未跟踪件；
+//	· 不归档已完成步的会话、不改名工作目录。
+//
+// keepProgressDoneCount —— 续跑时保留的前缀步数：首个「未完成或降级」步之前有几步。
+func keepProgressDoneCount(task *Task) int {
+	if task == nil {
+		return 0
+	}
+	k := 0
+	for i := range task.Steps {
+		if task.Steps[i].Done && !task.Steps[i].Degraded {
+			k++
+			continue
+		}
+		break
+	}
+	return k
+}
+
+func (s *MasterScheduler) resumeTaskKeepProgressLocked(task *Task) error {
+	taskID := task.ID
+	k := keepProgressDoneCount(task)
+	if sr := stepKeyRoot(taskID); sr != "" {
+		for i := k; i < len(task.Steps); i++ {
+			key := fmt.Sprintf("%s#%d", taskID, task.Steps[i].N)
+			_ = os.Remove(stepKeyPath(sr, key))
+		}
+	}
+	for i := k; i < len(task.Steps); i++ {
+		task.Steps[i].Done = false
+		task.Steps[i].Evidence = ""
+		task.Steps[i].Partial = ""
+		task.Steps[i].Degraded = false
+		task.Steps[i].ArtifactSHA = ""
+		task.Steps[i].FailCount = 0
+		task.Steps[i].FailKind = ""
+		task.Steps[i].CommitSHA = ""
+	}
+	task.StructureRev++
+	task.Attempt = 0
+	task.RetryCount = 0
+	task.StopStep = 0
+	task.FailReason = ""
+	task.SessionID = ""
+	task.UserTerminated = false
+	task.WaitingSince = nil
+	task.DeviceDownSince = nil
+	task.StepSessions = nil
+	if tp := TaskTracePath(task.ID); tp != "" {
+		nowT := time.Now()
+		if _, serr := os.Stat(tp); serr == nil {
+			_ = os.Chtimes(tp, nowT, nowT)
+		}
+	}
+	base := ""
+	if k > 0 {
+		base = strings.TrimSpace(task.Steps[k-1].CommitSHA)
+	}
+	if wt := strings.TrimSpace(task.WorktreePath); wt != "" {
+		if werr := RollbackTaskWorktree(wt, base); werr != nil {
+			log.Printf("⚠️ scheduler: task %s 续跑回滚任务树失败：%v", taskID, werr)
+		} else {
+			show := base
+			if show == "" {
+				show = "main"
+			} else if len(show) > 12 {
+				show = show[:12]
+			}
+			log.Printf("♻️ scheduler: task %s 续跑：保留 1..%d 步 · 任务树对齐 %s（从第 %d 步起）", taskID, k, show, k+1)
+		}
+	}
+	task.Notes = append(task.Notes, fmt.Sprintf("已续跑（保留前 %d 步；从第 %d 步起；工作树对齐到最后完成步）", k, k+1))
+	delete(s.history, taskID)
+	delete(s.waiting, taskID)
+	delete(s.running, taskID)
+	task.applyStatus(StatusQueued, time.Now())
+	s.pushQueueLocked(task)
+	_ = saveTasksLockedAt(s.persistPath, s.queue, s.running, s.history, s.waiting)
+	log.Printf("♻️ scheduler: task %s 已保留进度回队（保留 %d 步）", taskID, k)
 	s.dispatchLocked()
 	return nil
 }

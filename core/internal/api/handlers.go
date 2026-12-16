@@ -1387,11 +1387,12 @@ func (h *Handlers) TaskResetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keep := r.URL.Query().Get("keep_structure") == "1"
-	if err := h.Scheduler.ResetTask(taskID, keep); err != nil {
+	keepProg := r.URL.Query().Get("keep_progress") == "1"
+	if err := h.Scheduler.ResetTask(taskID, keep, keepProg); err != nil {
 		writeErrorCode(w, http.StatusBadRequest, "TASK_RESET_FAILED", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "status": "queued", "keep_structure": keep})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "task_id": taskID, "status": "queued", "keep_structure": keep, "keep_progress": keepProg})
 }
 
 // TaskPauseHandler 暂停/继续任务（右键功能——2026-08-21 Mr2109）

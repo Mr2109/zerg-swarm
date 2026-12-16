@@ -1832,6 +1832,9 @@ func parseInvocation(args []string) (*invocation, error) {
 		// 布尔 ⇒ 与 `--purge`/`--stats` 同一条路写进 kv；✗ 不进 valueFlagName（门73 判据丙）。
 		case a == "--keep-structure":
 			inv.kvSet(a, "true")
+		// `--keep-progress`（治本⑥ · 2026-12-16）：`task reset` 的**保留进度续跑**档（布尔 ⇒ 同路写 kv）。
+		case a == "--keep-progress":
+			inv.kvSet(a, "true")
 		// `task tree gc --purge-branch`（布尔）—— 清孤儿树时连分支一起删
 		case a == "--purge-branch":
 			inv.kvSet(a, "true")
