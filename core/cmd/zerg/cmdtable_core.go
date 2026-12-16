@@ -19,6 +19,16 @@ func cmdtable_core() []*command {
 			run:      cmdCoreStatus,
 		},
 		{
+			path:    []string{"core", "auto"},
+			kind:    "CoreAuto",
+			summary: "主控自动行为：ls/status 读 auto-behaviors.jsonl 账本；run <id> --yes 触发 POST /api/core/auto/run",
+			usage:   "zerg core auto ls|status|run <id> [--yes] [--dry-run] [--json <字段>]",
+			arity:   "any",
+			args:    []string{"动作（ls|status|run）"},
+			fields:  []string{"id", "ok", "result", "at"},
+			run:     cmdCoreAuto,
+		},
+		{
 			path:     []string{"core", "logs"},
 			kind:     "CoreLogs",
 			summary:  "主控日志（读 `/api/core/logs` · 只读面，handler 读到什么报什么）",

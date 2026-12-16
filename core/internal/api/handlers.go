@@ -231,7 +231,7 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// Steps 占位：另一路在加 Task.Steps，先声明本键（让严格解码不吃 steps —— 透传待合）。
 		Steps     []TaskStep `json:"steps,omitempty"`
 		SessionID string     `json:"session_id,omitempty"`
-		Tier        string     `json:"tier,omitempty"`
+		Tier      string     `json:"tier,omitempty"`
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()

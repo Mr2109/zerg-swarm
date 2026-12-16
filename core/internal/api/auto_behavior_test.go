@@ -197,4 +197,3 @@ func TestScriptSHA256(t *testing.T) {
 		t.Error("自定义 Run 未被调用")
 	}
 }
-

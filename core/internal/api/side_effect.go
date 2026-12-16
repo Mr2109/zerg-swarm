@@ -15,4 +15,3 @@ func SideEffectFromKind(kind string) (bool, error) {
 		return false, fmt.Errorf("side_effect: unknown kind %q (closed set: do, check, done)", kind)
 	}
 }
-

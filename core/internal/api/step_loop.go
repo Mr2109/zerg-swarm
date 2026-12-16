@@ -470,6 +470,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 
 	for i := startIdx; i < len(task.Steps); i++ {
 		st := &task.Steps[i]
+		// ★ 片4（让路）：步顶安全点 —— 读 task.YieldRequested（YieldRequested==true）⇒ 只结账回队列（不动 attempt/降级/已完成步）
+		if yieldAtStepTop(task) {
+			reason := yieldSettleTask(task, st.N, "step-top")
+			log.Printf("🟡 scheduler: task %s 第 %d 步让路结账（%s）⇒ 回候选队列，保留已完成步", task.ID, st.N, reason)
+			return "yield", false, "", false, nil
+		}
 		// ★ 2026-12-13（验收早收工）：进下一步之前先跑一次**任务验收判据**。
 		//   实测真任务5：验收判据（TestSummaryListsFileLineAnchors）在步 3 就已通过，
 		//   系统却继续跑步 4/5，空转 100+ 次工具调用 40 分钟。判据过了就是做完了。
@@ -663,6 +669,12 @@ func (s *MasterScheduler) runTaskSteps(ctx context.Context, task *Task, run func
 		}
 		kind, delivered, content, fw, rerr := run(ctx, sid, task.Model, stepPrompt(task, i))
 		close(hbStop)
+		// ★ 片4（让路）：轮次边界安全点（本步 run 返回后、结账前）—— 让路请求优先结账回队列
+		if yieldAtRoundBoundary(task) {
+			reason := yieldSettleTask(task, st.N, "round-boundary")
+			log.Printf("🟡 scheduler: task %s 第 %d 步轮次边界让路（%s）⇒ 回候选队列", task.ID, st.N, reason)
+			return "yield", false, "", fw, nil
+		}
 		// ★ GAP-20261209-10：步末把树里的改动提交一次 —— 不提交则下一步的「两态快照」看不出前一步的账，
 		//   收尾合流也没有可读的提交面。空改动不产生空提交（CommitTaskWorktree 返回 false）。
 		if wt := strings.TrimSpace(task.WorktreePath); wt != "" {

@@ -739,6 +739,7 @@ func (s *MasterScheduler) Start() {
 		log.Printf("▶️ scheduler: start — resuming %d restored queued task(s)", restored)
 	}
 	s.startRecoveryLoop()
+	s.startAutoLoop()
 }
 
 // Close 停掉常驻协程并等在途循环退出（治本 GAP-20261205-05）。
@@ -1127,6 +1128,10 @@ func (s *MasterScheduler) dispatchDecideLocked() []*Task {
 	if dispatchDecideProbe != nil {
 		dispatchDecideProbe()
 	}
+	// ★ 片3 接线：刷新排队任务 aging（每满 10 分钟升一档 · 封顶 P1）
+	s.refreshAgingLocked(time.Now())
+	// ★ 片3 接线：分级让路 —— 按策略表给在跑任务置 YieldRequested
+	s.applyPreemptPolicyLocked()
 	// ★ 2026-12-13（实测致命）：孤岛上限原来 `return nil` —— **整轮一件都不派**。
 	//   于是队列里剩余件一旦变老（>600s），系统就永久停止派发：**任何积压都变成死锁**
 	//   （实测 13:53 重启后 5 件排队 25 分钟零派发，真实任务全卡住）。

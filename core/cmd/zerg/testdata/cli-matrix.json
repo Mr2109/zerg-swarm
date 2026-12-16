@@ -16525,6 +16525,17 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "执行前判（2026-12-15 新增命令同批补 must-fail）：未知旗标 ⇒ 2 · stdout 0 字节。"
+    },
+    {
+      "id": "core/auto#缺动作",
+      "command": "core auto",
+      "argv": [
+        "core",
+        "auto"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "缺动作 ⇒ 用法错（退码 2，不触端点）"
     }
   ],
   "tiers": {

@@ -1338,12 +1338,12 @@ var chsBaseline = chsBaselineSet{
 	//   裸 `help` 535→537 行 / 158582→159132 字节。两个数由现跑
 	//   `zerg gate check check-help-shape --emit-baseline --bin ./bin/zerg` 取数**照抄**（禁手写）。
 	//   危险档面（180/68031·168 条）与 `help config`（21/1748）一分未变（本命令零危险档、零配置项）。
-	"help --all": {HasLines: true, Lines: 733, HasBytes: true, Bytes: 412007, HasLast: true, Last: "  worktree"}, // 2026-12-15：task acceptance set 入树 ⇒ `--emit-baseline` 现跑照抄
+	"help --all": {HasLines: true, Lines: 735, HasBytes: true, Bytes: 412683, HasLast: true, Last: "  worktree"}, // 2026-12-16：core auto 入树-baseline` 现跑照抄
 	// ★ 2026-11-06 T46（`--find` 首屏可见）：裸 `help` 在「族级面」那行后多一行「按说法找命令：`zerg help --find <词>`…」
 	//   ⇒ 497 → 498 行 / 143421 → 143743 字节（末行不变 = 凭据那行）；两个数由现跑
 	//   `zerg gate check check-help-shape --emit-baseline --bin <新制品>` 取数**照抄**（禁手写）。
 	//   `help --all` / `help dangerous` / `help config` 三面**一分未变**（本单只动裸 `help` 与 `help --index`）。
-	"help":           {HasLines: true, Lines: 553, HasBytes: true, Bytes: 165343, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},                                                                               // 2026-12-15：同上（+4 命令）
+	"help":           {HasLines: true, Lines: 555, HasBytes: true, Bytes: 165893, HasLast: true, Last: "      非交互用 `--token-stdin`；详见 `zerg help credentials`）。"},                                                                               // 2026-12-15：同上（+4 命令）
 	"help dangerous": {HasLines: true, Lines: 182, HasBytes: true, Bytes: 68070, HasRows: true, Rows: 170, HasTail: true, Tail: "上表 170 条：**已开放 158 条**（确认档齐就真执行 —— 逐条见上行标记）；**未开放 12 条**（真跑一律**拒执**、退码 2 = 不给结论，只有 `--dry-run` 出计划件 = 退码 0）。"}, // 2026-12-15：task acceptance set 入危险档（+1 条）⇒ --emit-baseline 照抄
 	"help config":    {HasLines: true, Lines: 21, HasBytes: true, Bytes: 1748},
 }

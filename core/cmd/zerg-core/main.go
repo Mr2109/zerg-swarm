@@ -235,6 +235,8 @@ func main() {
 
 	// POST /api/config/reload - 热加载配置（B11：加模型不用重启）
 	r.Post("/api/config/reload", handlers.ReloadConfigHandler)
+	// POST /api/core/auto/run - 手动跑一个自动行为（片7 · 人验收用）
+	r.Post("/api/core/auto/run", api.CoreAutoRunHandler)
 
 	// 正式端口 8580（API）+ 8082（网关）——已从测试端口 8680/8682 切换
 	port := statepath.CorePort()

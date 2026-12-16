@@ -2544,6 +2544,27 @@
       "语义": "dryrun.v1",
       "零副作用判据": "本件只做入参校验与拒执，不发请求、不写盘；真语义站点在主控 task acceptance handler。",
       "备注": "登记依据 = 门⑩ R1 未登记件（2026-12-15）"
+    },
+    {
+      "file": "core/cmd/zerg/family_core_auto.go",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "--dry-run 只打印将 POST 的 id、不调端点（零网络、零记账）",
+      "备注": "run <id> 非 dry-run 且 --yes 才 POST /api/core/auto/run"
+    },
+    {
+      "file": "scripts/auto/gap-autotask.py",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "--dry-run：只打印将提交的缺口任务，不发请求/不落盘",
+      "备注": "片8 迁入脚本自带 dry-run 分支（只读/打印）"
+    },
+    {
+      "file": "scripts/auto/nudge-stats.py",
+      "类": "语义站点",
+      "语义": "dryrun.v1",
+      "零副作用判据": "--dry-run：只打印统计结果，不推送/不写状态",
+      "备注": "片8 迁入脚本自带 dry-run 分支（只读/打印）"
     }
   ]
 }
