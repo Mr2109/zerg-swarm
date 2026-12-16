@@ -2655,7 +2655,7 @@ func gitFileTouchedSince(root, base, file string) bool {
 func (s *MasterScheduler) TerminateTask(taskID string) error {
 	s.mu.Lock()
 	t, ok := s.running[taskID]
-	// ★ GAP-20261213-02（2026-12-13 实测 T9）：原来只认 running ⇒
+	// ★ 缺口（号待立案）（2026-12-13 实测 T9）：原来只认 running ⇒
 	//   ①排队/等待里的同 id 件撤不掉（报 "not running"）；
 	//   ②即使撤掉 running 那份，**队列里的副本照样被派发**（terminate 报成功、4 秒后又在跑）。
 	//   口径：terminate 必须同批落终态 —— 把 running / queue / waiting 三处的同 id 全部摘掉。
@@ -2674,7 +2674,7 @@ func (s *MasterScheduler) TerminateTask(taskID string) error {
 	// v2.5.6 修复（2026-08-28 实证）: 终止后必须删除 running + 派发下一个——
 	// 之前只标 failed 不删 running → 调度器认为并发满 → 排队任务永不派发（任务队列卡死）
 	delete(s.running, taskID)
-	// ★ GAP-20261213-02：队列与等待里的副本一并摘掉（否则会重新派发）
+	// ★ 缺口（号待立案）：队列与等待里的副本一并摘掉（否则会重新派发）
 	if s.removeFromQueueLocked(taskID) {
 		log.Printf("🧹 scheduler: task %s 已从排队中摘除（terminate 同批落终态）", taskID)
 	}

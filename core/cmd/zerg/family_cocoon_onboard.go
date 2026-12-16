@@ -71,7 +71,7 @@ func cmdCocoonOnboard(inv *invocation, stdout, stderr io.Writer) int {
 		Branch:       "",
 		KeepVersions: 3,
 	}
-	if dryRun {
+	if dryRun || inv.dryRun {
 		fmt.Fprintf(stdout, "（dry-run）将登记 app: %s <<< %s（title=%q keep_versions=3）\n", appID, cocoon.AppPath(root, appID), name)
 		return exitOK
 	}

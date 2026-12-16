@@ -16536,6 +16536,17 @@
       "want_rc": 2,
       "want_stdout_bytes": 0,
       "why": "缺动作 ⇒ 用法错（退码 2，不触端点）"
+    },
+    {
+      "id": "task/audit#缺任务id",
+      "command": "task audit",
+      "argv": [
+        "task",
+        "audit"
+      ],
+      "want_rc": 2,
+      "want_stdout_bytes": 0,
+      "why": "一个位置参数缺 ⇒ 用法错 2（判在读任务库之前：不碰状态库、不写字节）"
     }
   ],
   "tiers": {

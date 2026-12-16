@@ -14,7 +14,7 @@ func TestGrepQWithoutFile(t *testing.T) {
 		want bool
 	}{
 		{"grep -q report_rendered", true},                  // 没文件 ⇒ 恒真
-		{"zerg code find x | grep -q probeTTL", true},      // 管道后面没文件
+		{"zerg code find x | grep -q probeTTL", false},     // 管道喂入有确定输入源 ⇒ 能真判（2026-12-13）
 		{"grep -q probeTTL core/internal/api/x.go", false}, // 有文件 ⇒ 正当断言
 		{"grep -rq 'stuck' core/cmd/zerg/family_task.go", false},
 		{"grep -q 'func main' main.go", false},

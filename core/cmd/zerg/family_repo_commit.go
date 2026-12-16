@@ -2041,7 +2041,7 @@ func repoCommitOnly(inv *invocation, stdout, stderr io.Writer, paths []string, m
 				return exitFail
 			}
 		}
-		// ★ GAP-20261111-02 补（2026-12-12 实测三次）：`--only` 的临时索引只装「本笔点名件」，
+		// ★ 缺口（号待立案） 补（2026-12-12 实测三次）：`--only` 的临时索引只装「本笔点名件」，
 		//   **不含真索引里已暂存的删除态** ⇒ 物化树里被删的件仍在（HEAD 版）、而引用它的守卫已删
 		//   ⇒ `core: darwin build` 恒报 `undefined: cmdItaskStartGuarded` ⇒ 带删除的提交永远过不了闸。
 		//   修：把真索引的**删除态**同样搬进临时索引（只认 D，不搬别人的新增/改动 —— 口径不扩大）。

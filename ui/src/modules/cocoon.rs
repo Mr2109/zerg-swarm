@@ -47,6 +47,10 @@ pub struct CocoonMeta {
     pub icon: &'static str,
     /// **茧自己的版本**（来茧 crate 的 `CARGO_PKG_VERSION`——与宿主版本解耦）
     pub version: &'static str,
+    /// 最近一次构建的 commit 短哈希（7 位）
+    pub commit: &'static str,
+    /// commit 日期（MM-DD）
+    pub commit_date: &'static str,
     /// 形态（UI 茧 / 服务型茧）
     pub kind: CocoonKind,
     /// 茧的**独立 git 仓**地址（未装载时的「安装指引」指向它——设计 §4.3）
@@ -58,6 +62,16 @@ pub struct CocoonMeta {
     /// 本构建是否已装载（编译期 feature / 运行期安装态）
     /// false ⇒ 平台卡片照常显示 + 标「未装载」+ 给安装指引（绝不静默失败——设计 §4.3）
     pub loaded: bool,
+}
+
+impl CocoonMeta {
+    /// 版本铭牌显示串：`v{version} ({commit} · {date})`；version 空 ⇒ `unknown`
+    pub fn version_display(&self) -> String {
+        if self.version.is_empty() {
+            return "unknown".to_string();
+        }
+        format!("v{} ({} · {})", self.version, self.commit, self.commit_date)
+    }
 }
 
 /// 借用宿主 md 编辑器（`CocoonCtx::markdown_editor`）的返回——**窄三态**。
@@ -282,6 +296,8 @@ pub const ROUNDTABLE: CocoonMeta = CocoonMeta {
     desc_key: "cocoon.roundtable.desc",
     icon: "📖",
     version: "1.0.2",
+    commit: "3c0dff0",
+    commit_date: "12-14",
     kind: CocoonKind::Ui,
     repo: "https://github.com/Mr2109/zerg-cocoon-roundtable",
     needs_service: false,
@@ -308,6 +324,8 @@ pub const DOCS: CocoonMeta = CocoonMeta {
     desc_key: "cocoon.docs.desc",
     icon: "📚",
     version: "0.1.0",
+    commit: "a1b2c3d",
+    commit_date: "12-14",
     kind: CocoonKind::Service,
     repo: "https://github.com/Mr2109/zerg-cocoon-docs",
     needs_service: true,
@@ -504,6 +522,8 @@ mod tests {
         desc_key: "",
         icon: "🧪",
         version: "0.0.1",
+        commit: "",
+        commit_date: "",
         kind: CocoonKind::Ui,
         repo: "https://example.invalid/fake",
         needs_service: false,

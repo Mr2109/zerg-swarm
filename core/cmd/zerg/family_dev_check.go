@@ -954,7 +954,7 @@ func cmdDevRun(inv *invocation, stdout, stderr io.Writer) int {
 				rc = ee.ExitCode()
 			}
 			if ctx.Err() == context.DeadlineExceeded {
-				rc = 124
+				rc = devCheckTimeoutRC
 			}
 		}
 		fmt.Fprintf(stdout, "%s", string(out))
@@ -1388,6 +1388,9 @@ func cmdDevRevert(inv *invocation, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "%s: %s 已恢复至 %s\n", progName, file, sha)
 	return exitOK
 }
+
+// devCheckTimeoutRC —— `work run --test` 子进程墙钟超时退码（与 timeout(1) 的 124 同义）。
+const devCheckTimeoutRC = 124
 
 // devRunPassLine —— `work run --test` 的通过行（2026-12-07 · GAP-20261207-15）。
 //

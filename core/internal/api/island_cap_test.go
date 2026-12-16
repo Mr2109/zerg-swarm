@@ -28,9 +28,11 @@ func islandSched(t *testing.T, n int, wait time.Duration) *MasterScheduler {
 }
 
 func TestDispatchBlockedWhenIslandsReachLimit(t *testing.T) {
+	// ★ 2026-12-13：孤岛上限制改为**只告警 + 限流**（原 return nil 把任何积压变成死锁）
+	//   ⇒ 达上限仍要派单（不再一件都不派）。
 	s := islandSched(t, IslandLimit, (islandWaitWarnSec+60)*time.Second)
-	if got := s.dispatchDecideLocked(); len(got) != 0 {
-		t.Fatalf("孤岛达上限 %d 时必须一件都不派，实得 %d 件", IslandLimit, len(got))
+	if got := s.dispatchDecideLocked(); len(got) == 0 {
+		t.Fatalf("孤岛达上限 %d 时改为只告警限流，仍应派单，实得 0 件", IslandLimit)
 	}
 }
 

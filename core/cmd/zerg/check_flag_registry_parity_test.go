@@ -867,7 +867,11 @@ func TestFlagRegistryParitySelfTestZeroFailure(t *testing.T) {
 }
 
 func TestZZDumpGoldens(t *testing.T) {
-	out, err := os.Create("~/.hermes/cache/scratch/frp73/goldens.txt")
+	const outPath = "~/.hermes/cache/scratch/frp73/goldens.txt"
+	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := os.Create(outPath)
 	if err != nil {
 		t.Fatal(err)
 	}

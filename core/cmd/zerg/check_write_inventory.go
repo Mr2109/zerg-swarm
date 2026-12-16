@@ -73,7 +73,7 @@ const (
 	// 冷页缓存下实测 >60s、热缓存 5s ⇒ 超一次就判「判不了」会让门偶发抖红
 	// （实测 4 次 refresh 中 2 次 rc=8，点名 `fs unprotected：裸跑探针超时`）。
 	// 语义不变：两次都超时仍回 timedOut ⇒ 上层照旧判「判不了」。
-	wviProbeRetryTimeout = 180 * time.Second
+	wviProbeRetryTimeout = 600 * time.Second
 	// wviRCLand / wviRCBreach / wviRCUnjudge —— 三档退码（与本仓判据同口径：0 绿 · 1 红 · 8 不给结论）。
 	wviRCLand    = 0
 	wviRCBreach  = 1

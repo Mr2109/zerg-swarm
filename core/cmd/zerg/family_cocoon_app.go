@@ -19,10 +19,10 @@ var cocoonAppFields = []string{"app_id", "title", "repo", "branch", "current", "
 
 // cocoonAppTail —— 命令名之后的尾巴参数。
 func cocoonAppTail(inv *invocation) []string {
-	if len(inv.path) < len(inv.orig) {
+	if len(inv.path) <= len(inv.orig) {
 		return inv.orig[len(inv.path):]
 	}
-	return inv.orig
+	return nil
 }
 
 // cocoonAppParse —— 解析尾巴：返回位置参数、--json 选中的字段集合、rc（非 0 即退）。

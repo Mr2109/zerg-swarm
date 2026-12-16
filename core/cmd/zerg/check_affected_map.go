@@ -2275,6 +2275,10 @@ var afmStepDecls = []afmStepDecl{
 		why: "命令格是 `${B17_CMD}` 变量间接（有公开树 ⇒ `python3 scripts/build/publish-snapshot-self-test.py`；缺树 ⇒ exit 2）：委托件只在一条分支上跑到，命令格本身是变量 ⇒ 无唯一实现件（委托件在此点名：scripts/build/publish-snapshot-self-test.py）。"},
 	{step: "门82 hooksPath 挂载链：配置→解析路径→件→执行位（毫秒件 · 阻断）", kind: 'B',
 		why: "命令格是 `hp=$(git config --local core.hooksPath …)` → `test -f` → `test -x` → `git ls-files -s` 位检查的**内联链**：判据全在命令里，`.githooks/pre-commit` 是被检查对象（不是实现件：它变了本步自然要重跑，而那由件名本身牵动）⇒ 无唯一实现件。"},
+	{step: "go: 四模块 build（darwin×2 + 本机×2 · 合并步）", kind: 'B',
+		why: "precommit-gates.sh 内联合并调用 go build（四模块）——无单一实现件（纯命令链）"},
+	{step: "go: 四模块 go vet（合并步）", kind: 'B',
+		why: "precommit-gates.sh 内联合并调用 go vet（四模块）——无单一实现件（纯命令链）"},
 }
 
 var (

@@ -26,6 +26,8 @@ func cmdtable_core() []*command {
 			arity:   "any",
 			args:    []string{"动作（ls|status|run）"},
 			fields:  []string{"id", "ok", "result", "at"},
+			danger:  &dangerSpec{dangerD3, "主控自动行为", "触发自动行为执行（run --yes）", "§三 C 族", false, dangerScopeRemote},
+			opened:  true,
 			run:     cmdCoreAuto,
 		},
 		{

@@ -37,14 +37,16 @@ func TestStepCheckVacuous(t *testing.T) {
 // 实测事故：判官层 J1 的判据写成 `go test -run TestJudgeLedger -count=1`，
 // 而 judge_ledger.go 根本不存在 ⇒ go test 输出 ok [no tests to run] 且 rc=0 ⇒ 三条任务全判 done。
 func TestStepCheckVacuousGoTestNoRun(t *testing.T) {
-	vacuous := []string{
+	// ★ 2026-12-13（bfdfe5cfc）：go test -run 不再做静态恒真误判 ——
+	//   零用例假绿由运行时 noTestsRan() 单点兜住（输出 "no tests to run" ⇒ rc=1）。
+	notVacuous := []string{
 		"cd core && go test ./internal/api -run TestJudgeLedger -count=1",
 		"cd core && go test ./internal/api -run TestJudgeLedger -count=1 -v",
 		"go test ./pkg -run 'TestFoo'",
 	}
-	for _, c := range vacuous {
-		if !stepCheckVacuous(c) {
-			t.Errorf("用例不存在也 rc=0，应判恒真：%q", c)
+	for _, c := range notVacuous {
+		if stepCheckVacuous(c) {
+			t.Errorf("go test -run 已改运行时 noTestsRan 判，不该静态判恒真：%q", c)
 		}
 	}
 	strict := []string{

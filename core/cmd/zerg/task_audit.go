@@ -33,11 +33,8 @@ type taskAuditTrace struct {
 
 func cmdTaskAudit(inv *invocation, stdout, stderr io.Writer) int {
 	id := ""
-	for _, a := range inv.args {
-		if a != "" && !strings.HasPrefix(a, "-") {
-			id = a
-			break
-		}
+	if len(inv.args) > 0 {
+		id = inv.args[0]
 	}
 	if id == "" {
 		inv.setErr("usage", "missing_task_id", "缺少任务 id")

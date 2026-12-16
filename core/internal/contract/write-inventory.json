@@ -416,7 +416,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "只读面：读 env 与令牌占位符件（只读 `os.ReadFile`）＋ 往端点 dial，结果只走 stdout/stderr ⇒ 默认档零写盘（`--batch <件>` 也只读入；裸跑无输入即用法错 rc=2，先于端点判定）。实现面 `family_ai.go` / `cocoon/ai_client.go` 零写盘调用；沙箱探针文件级零变化",
+   "reason": "只读面：读 env 与令牌占位符件（只读 `os.ReadFile`）＋ 往端点 dial，结果只走 stdout/stderr ⇒ 默认档零写盘（`--batch \u003c件\u003e` 也只读入；裸跑无输入即用法错 rc=2，先于端点判定）。实现面 `family_ai.go` / `cocoon/ai_client.go` 零写盘调用；沙箱探针文件级零变化",
    "waiver": ""
   },
   {
@@ -913,7 +913,7 @@
    "readonly_flag": "",
    "probe": "live",
    "reason": "",
-   "waiver": "chatAliasLock 取共享锁：os.MkdirAll(状态目录) + OpenFile(<state>/chat-aliases.json.lock, O_CREATE) ⇒ 只读命令建锁件"
+   "waiver": "chatAliasLock 取共享锁：os.MkdirAll(状态目录) + OpenFile(\u003cstate\u003e/chat-aliases.json.lock, O_CREATE) ⇒ 只读命令建锁件"
   },
   {
    "path": "chat alias rm",
@@ -1282,6 +1282,71 @@
    "waiver": ""
   },
   {
+   "path": "cocoon app ls",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
+   "path": "cocoon app show",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
+   "path": "cocoon app token issue",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
+   "path": "cocoon app token verify",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
+   "path": "cocoon app verify",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
    "path": "cocoon bind",
    "danger": "",
    "opened": false,
@@ -1291,7 +1356,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "带 <茧 id> <卵名> 真跑写本机状态根 <id>/meta.json 的 egg 一格；裸跑（本表口径）缺参 ⇒ 退 2、零写盘",
+   "reason": "带 \u003c茧 id\u003e \u003c卵名\u003e 真跑写本机状态根 \u003cid\u003e/meta.json 的 egg 一格；裸跑（本表口径）缺参 ⇒ 退 2、零写盘",
    "waiver": ""
   },
   {
@@ -1317,7 +1382,7 @@
    "gated_by": [],
    "readonly_flag": "--dry-run",
    "probe": "live",
-   "reason": "带 <茧 id> 真跑写 meta（stopping→gone）；`--purge` 先留墓碑再删整棵树（缺 `--confirm=<id>` ⇒ 退 2、零删除）；裸跑缺参 ⇒ 退 2、零写盘",
+   "reason": "带 \u003c茧 id\u003e 真跑写 meta（stopping→gone）；`--purge` 先留墓碑再删整棵树（缺 `--confirm=\u003cid\u003e` ⇒ 退 2、零删除）；裸跑缺参 ⇒ 退 2、零写盘",
    "waiver": ""
   },
   {
@@ -1333,6 +1398,19 @@
    "readonly_flag": "",
    "probe": "exempt",
    "reason": "危险档（茧内任意命令）⇒ 缺 --yes 拒执；即便 --yes 也只**在茧内**执行，不写宿主文件（宿主的写面仍归各后端自己的 Provision/Destroy）",
+   "waiver": ""
+  },
+  {
+   "path": "cocoon graph",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
    "waiver": ""
   },
   {
@@ -1371,7 +1449,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "只读面：读 <状态根>/<id>/logs/*.log，零写盘、不动进程（`--follow` 也只在内存里跟 offset）",
+   "reason": "只读面：读 \u003c状态根\u003e/\u003cid\u003e/logs/*.log，零写盘、不动进程（`--follow` 也只在内存里跟 offset）",
    "waiver": ""
   },
   {
@@ -1383,6 +1461,19 @@
    "write_kind": "",
    "gated_by": [],
    "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
+   "path": "cocoon onboard",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "--dry-run",
    "probe": "live",
    "reason": "",
    "waiver": ""
@@ -1414,6 +1505,19 @@
    "waiver": ""
   },
   {
+   "path": "cocoon plan",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
    "path": "cocoon status",
    "danger": "",
    "opened": false,
@@ -1423,7 +1527,20 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "只读：读 meta ＋ kill(pid,0) ＋ 127.0.0.1:<宿主端口> dial（零写盘、不动进程）",
+   "reason": "只读：读 meta ＋ kill(pid,0) ＋ 127.0.0.1:\u003c宿主端口\u003e dial（零写盘、不动进程）",
+   "waiver": ""
+  },
+  {
+   "path": "cocoon tree",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
    "waiver": ""
   },
   {
@@ -1657,7 +1774,7 @@
    "gated_by": [],
    "readonly_flag": "--dry-run",
    "probe": "exempt",
-   "reason": "裸跑会真改状态文件（先备份 `<file>.bak-<ts>` 再原地重写）⇒ 沙箱空状态目录代表不了默认档（迁移面 0 件）；零副作用面由 `--dry-run` 与判据件 `TestCompatNormalPath` 兜住",
+   "reason": "裸跑会真改状态文件（先备份 `\u003cfile\u003e.bak-\u003cts\u003e` 再原地重写）⇒ 沙箱空状态目录代表不了默认档（迁移面 0 件）；零副作用面由 `--dry-run` 与判据件 `TestCompatNormalPath` 兜住",
    "waiver": ""
   },
   {
@@ -1721,6 +1838,19 @@
    "write_kind": "",
    "gated_by": [],
    "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
+   "path": "core auto",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "--dry-run",
    "probe": "live",
    "reason": "",
    "waiver": ""
@@ -2003,7 +2133,7 @@
    "gated_by": [],
    "readonly_flag": "--dry-run",
    "probe": "live",
-   "reason": "★ 2026-12-10：全量裸跑 >1m 撞探针上限 ⇒ 判不了（不当绿）。零写盘已由 GOTELEMETRYDIR 隔离 + devRunQuietTelemetry 保证；探针时长上限属门侧策略。",
+   "reason": "★ 2026-12-10：全量裸跑 \u003e1m 撞探针上限 ⇒ 判不了（不当绿）。零写盘已由 GOTELEMETRYDIR 隔离 + devRunQuietTelemetry 保证；探针时长上限属门侧策略。",
    "waiver": ""
   },
   {
@@ -2894,14 +3024,16 @@
   {
    "path": "gap export-open",
    "danger": "D2",
-   "opened": false,
+   "opened": true,
    "default_writes": true,
    "writes_where": [
     "state/zerg-cli-gaps.open.jsonl"
    ],
    "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "",
+   "gated_by": [
+    "--yes"
+   ],
+   "readonly_flag": "--dry-run",
    "probe": "live",
    "reason": "★ 2026-12-10（Mr2109 拍 B）：本命令存在目的就是落快照件 ⇒ 命令表登记危险档 D2，实现面真接 writeGuardYes（缺 --yes/给 --dry-run ⇒ 拒执）。改动件 cmdtable_gap.go + family_gap.go。",
    "waiver": ""
@@ -2943,6 +3075,19 @@
    "readonly_flag": "--dry-run",
    "probe": "exempt",
    "reason": "新增命令：默认档写不写盘**未探**（沙箱代表不了默认档 ⇒ 先按豁免登记，等一次人工现读补 reason 与 default_writes）",
+   "waiver": ""
+  },
+  {
+   "path": "gap idea dedup",
+   "danger": "D3",
+   "opened": true,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "--dry-run",
+   "probe": "live",
+   "reason": "",
    "waiver": ""
   },
   {
@@ -3334,7 +3479,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "★ 2026-12-10（Mr2109 拍 A）：默认档**改成零写盘**（只打屏报「待写」）；要落件得显式 `--out <目录>`。改动件 core/cmd/zerg/family_gap_views.go（writeOK 由 --out 决定）。判据：TestGapViewDefaultWritesNothing（裸跑三件都不许存在）。",
+   "reason": "★ 2026-12-10（Mr2109 拍 A）：默认档**改成零写盘**（只打屏报「待写」）；要落件得显式 `--out \u003c目录\u003e`。改动件 core/cmd/zerg/family_gap_views.go（writeOK 由 --out 决定）。判据：TestGapViewDefaultWritesNothing（裸跑三件都不许存在）。",
    "waiver": ""
   },
   {
@@ -3570,7 +3715,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "exempt",
-   "reason": "裸跑 = 跑全部判据自检（实测 >25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘",
+   "reason": "裸跑 = 跑全部判据自检（实测 \u003e25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘",
    "waiver": ""
   },
   {
@@ -3583,7 +3728,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "exempt",
-   "reason": "裸跑 = 跑全部判据自检（实测 >25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘",
+   "reason": "裸跑 = 跑全部判据自检（实测 \u003e25s，超探针窗 25s）⇒ 沙箱探针跑不完、无法代表默认档；本命令只读判据件、不写盘",
    "waiver": ""
   },
   {
@@ -3716,123 +3861,6 @@
    "readonly_flag": "",
    "probe": "live",
    "reason": "",
-   "waiver": ""
-  },
-  {
-   "path": "itask interval",
-   "danger": "",
-   "opened": false,
-   "default_writes": false,
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "",
-   "probe": "live",
-   "reason": "",
-   "waiver": ""
-  },
-  {
-   "path": "itask interval set",
-   "danger": "D2",
-   "opened": true,
-   "default_writes": "unprobed",
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "--dry-run",
-   "probe": "live",
-   "reason": "",
-   "waiver": ""
-  },
-  {
-   "path": "itask ls",
-   "danger": "",
-   "opened": false,
-   "default_writes": false,
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "",
-   "probe": "live",
-   "reason": "",
-   "waiver": ""
-  },
-  {
-   "path": "itask mode",
-   "danger": "",
-   "opened": false,
-   "default_writes": false,
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "",
-   "probe": "live",
-   "reason": "",
-   "waiver": ""
-  },
-  {
-   "path": "itask mode set",
-   "danger": "D2",
-   "opened": true,
-   "default_writes": "unprobed",
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "--dry-run",
-   "probe": "live",
-   "reason": "",
-   "waiver": ""
-  },
-  {
-   "path": "itask run",
-   "danger": "D2",
-   "opened": true,
-   "default_writes": "unprobed",
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "--dry-run",
-   "probe": "exempt",
-   "reason": "新增命令：默认档写不写盘**未探**（沙箱代表不了默认档 ⇒ 先按豁免登记，等一次人工现读补 reason 与 default_writes）",
-   "waiver": ""
-  },
-  {
-   "path": "itask start",
-   "danger": "D2",
-   "opened": true,
-   "default_writes": "unprobed",
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "--dry-run",
-   "probe": "exempt",
-   "reason": "裸跑会做真活（重编/提交/启停/发网/跑门）⇒ 沙箱探针不可代表默认档",
-   "waiver": ""
-  },
-  {
-   "path": "itask state",
-   "danger": "",
-   "opened": false,
-   "default_writes": false,
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "",
-   "probe": "live",
-   "reason": "",
-   "waiver": ""
-  },
-  {
-   "path": "itask stop",
-   "danger": "D2",
-   "opened": true,
-   "default_writes": "unprobed",
-   "writes_where": [],
-   "write_kind": "",
-   "gated_by": [],
-   "readonly_flag": "--dry-run",
-   "probe": "exempt",
-   "reason": "裸跑会做真活（重编/提交/启停/发网/跑门）⇒ 沙箱探针不可代表默认档",
    "waiver": ""
   },
   {
@@ -4083,7 +4111,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "默认档只打印：带目标不给 `--out` ⇒ rc0 零写盘（实测）；`--out` 原子写记录件 ＋ 兄弟 `<版>.trace.json`/`<版>.capabilities.json`，`--store` 进模型目录 `manifests/`（同内容不重写 · 不合标准拒入 · 写前过 `modelreg.Verify`）；裸跑缺目标 ⇒ 退 2、零写盘",
+   "reason": "默认档只打印：带目标不给 `--out` ⇒ rc0 零写盘（实测）；`--out` 原子写记录件 ＋ 兄弟 `\u003c版\u003e.trace.json`/`\u003c版\u003e.capabilities.json`，`--store` 进模型目录 `manifests/`（同内容不重写 · 不合标准拒入 · 写前过 `modelreg.Verify`）；裸跑缺目标 ⇒ 退 2、零写盘",
    "waiver": ""
   },
   {
@@ -4418,6 +4446,19 @@
    "waiver": ""
   },
   {
+   "path": "repo apply-candidate",
+   "danger": "D3",
+   "opened": true,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "--dry-run",
+   "probe": "exempt",
+   "reason": "新增命令：默认档写不写盘**未探**（沙箱代表不了默认档 ⇒ 先按豁免登记，等一次人工现读补 reason 与 default_writes）",
+   "waiver": ""
+  },
+  {
    "path": "repo commit",
    "danger": "D2",
    "opened": true,
@@ -4596,7 +4637,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "`list` 只读（实测 rc0 零写盘）；`<issue-id> approve` 真 merge 回 main 并置 issue done · `reject` 丢分支并置 retry —— 目标是命令行给的 `<workdir>`/`--repo`（本机、无远端效应）；裸跑缺位置参数 ⇒ 退 2、零写盘",
+   "reason": "`list` 只读（实测 rc0 零写盘）；`\u003cissue-id\u003e approve` 真 merge 回 main 并置 issue done · `reject` 丢分支并置 retry —— 目标是命令行给的 `\u003cworkdir\u003e`/`--repo`（本机、无远端效应）；裸跑缺位置参数 ⇒ 退 2、零写盘",
    "waiver": ""
   },
   {
@@ -5024,7 +5065,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "裸跑把 `.archive/<名>/` 挪回技能根（可逆 · 不设 `--yes`）—— 写点未探，按「未探」登记",
+   "reason": "裸跑把 `.archive/\u003c名\u003e/` 挪回技能根（可逆 · 不设 `--yes`）—— 写点未探，按「未探」登记",
    "waiver": ""
   },
   {
@@ -5113,6 +5154,32 @@
    "readonly_flag": "--dry-run",
    "probe": "exempt",
    "reason": "D3 档（真跑拒执/整机面）",
+   "waiver": ""
+  },
+  {
+   "path": "task acceptance set",
+   "danger": "D3",
+   "opened": true,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
+   "waiver": ""
+  },
+  {
+   "path": "task audit",
+   "danger": "",
+   "opened": false,
+   "default_writes": "unprobed",
+   "writes_where": [],
+   "write_kind": "",
+   "gated_by": [],
+   "readonly_flag": "",
+   "probe": "live",
+   "reason": "",
    "waiver": ""
   },
   {
@@ -5502,7 +5569,7 @@
    "gated_by": [],
    "readonly_flag": "",
    "probe": "live",
-   "reason": "只读：`os.Open`/`os.Stat` 读 `events.jsonl`（`sysmetrics.jsonl` 有则联动）并打印，实测给真 logdir 跑全活 rc0 零写盘；裸跑缺 `<logdir>` ⇒ 退 2、零写盘",
+   "reason": "只读：`os.Open`/`os.Stat` 读 `events.jsonl`（`sysmetrics.jsonl` 有则联动）并打印，实测给真 logdir 跑全活 rc0 零写盘；裸跑缺 `\u003clogdir\u003e` ⇒ 退 2、零写盘",
    "waiver": ""
   },
   {

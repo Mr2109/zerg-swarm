@@ -57,6 +57,11 @@ func fakeGateRepo(t *testing.T, gateRC string) string {
 	//   （没设就是真 `os.TempDir()`）⇒ 夹具**必须**把它指到仓外临时根，否则本套用例会往真临时根落
 	//   `zerg-repo-commit-*`（且新加的清理面会在测试期间去扇真临时根）。同一旋钮也是 `osTempRoot()` 的注入缝。
 	t.Setenv("ZERG_TMP_ROOT", t.TempDir())
+	// 2026-12-16：repo commit 正门要求 core.hooksPath=.githooks（防绕过钩子）；夹具补上钩子链
+	if err := os.MkdirAll(filepath.Join(root, ".githooks"), 0o755); err == nil {
+		_ = os.WriteFile(filepath.Join(root, ".githooks", "pre-commit"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	}
+	_ = exec.Command("git", "-C", root, "config", "core.hooksPath", ".githooks").Run()
 	return root
 }
 

@@ -338,7 +338,7 @@ impl WbState {
         }
         ui.separator();
         let red = egui::Color32::from_rgb(220, 120, 120);
-        let dim = egui::Color32::from_rgb(150, 150, 150);
+        let _dim = egui::Color32::from_rgb(150, 150, 150);
         ui.columns(3, |cols| {
             // ① 缺口
             cols[0].set_max_width(cols[0].available_width());
@@ -349,7 +349,7 @@ impl WbState {
                     .show(&mut cols[0], |ui| {
                         for g in arr {
                             let id = g.get("id").and_then(|x| x.as_str()).unwrap_or("?");
-                            let state = g.get("state").and_then(|x| x.as_str()).unwrap_or("");
+                            let _state = g.get("state").and_then(|x| x.as_str()).unwrap_or("");
                             let prio = g.get("prio").and_then(|x| x.as_str()).unwrap_or("");
                             let ntasks = g
                                 .get("tasks")
@@ -583,9 +583,9 @@ impl WbState {
                     })
                     .unwrap_or_default();
                 // 三态灯（✗ 两态）：● 60s 内动过 · ◐ 5 分钟内 · ○ 更久/读不到
-                let (dot, dot_color) = if stale >= 0 && stale < 60 {
+                let (dot, dot_color) = if (0..60).contains(&stale) {
                     ("●", egui::Color32::from_rgb(120, 220, 140))
-                } else if stale >= 0 && stale < 300 {
+                } else if (0..300).contains(&stale) {
                     ("◐", egui::Color32::from_rgb(230, 200, 110))
                 } else {
                     ("○", egui::Color32::from_rgb(170, 110, 110))
@@ -599,7 +599,10 @@ impl WbState {
                         if ui.link(name).clicked() {
                             // 点一下就跳到该文件（工作台自己不写任何东西）
                             self.sel = path
-                                .strip_prefix("~/00Zerg/")
+                                .strip_prefix(&format!(
+                                    "{}/00Zerg/",
+                                    std::env::var("HOME").unwrap_or_default()
+                                ))
                                 .unwrap_or(path)
                                 .to_string();
                             self.scroll_pending = true;
@@ -1044,9 +1047,12 @@ fn url_escape(s: &str) -> String {
 
 /// strip_repo —— 仓内相对路径（仓外路径原样返回，树里不会命中）。
 fn strip_repo(p: &str) -> String {
-    p.strip_prefix("~/00Zerg/")
-        .unwrap_or(p)
-        .to_string()
+    p.strip_prefix(&format!(
+        "{}/00Zerg/",
+        std::env::var("HOME").unwrap_or_default()
+    ))
+    .unwrap_or(p)
+    .to_string()
 }
 
 /// local_hms —— RFC3339（UTC）⇒ 本机钟点 `HH:MM:SS`（✗ 直接打 Z 串：人看不懂「比我们慢 8 小时」）。

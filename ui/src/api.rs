@@ -749,10 +749,7 @@ pub async fn codeopt_get(path: &str) -> Option<serde_json::Value> {
     if !resp.status().is_success() {
         return None;
     }
-    match resp.json::<serde_json::Value>().await {
-        Ok(v) => Some(v),
-        Err(_) => None,
-    }
+    resp.json::<serde_json::Value>().await.ok()
 }
 
 // fetch_internal_tasks_blocking（2026-12-11 W3 第一步）
@@ -1463,7 +1460,7 @@ pub fn chat_send_stream_async(
                                             Some("loop_hint") => {
                                                 // ★ GAP-20261128-02：以前整个静默吞 ⇒ 六字段丢失。
                                                 // 造串逻辑抽在 budget_hint_from（纯函数，单测钉着）。
-                                                if let Some(h) = budget_hint_from(&v) {
+                                                if let Some(h) = budget_hint_from(v) {
                                                     st.budget_hint = Some(h);
                                                 }
                                             }

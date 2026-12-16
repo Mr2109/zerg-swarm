@@ -662,7 +662,7 @@ impl ZergApp {
                             .filter_map(|t| t.id.clone())
                             .collect()
                     };
-                    let needs_merge = |t: &crate::api::TaskInfo| -> bool {
+                    let _needs_merge = |t: &crate::api::TaskInfo| -> bool {
                         t.id.as_deref()
                             .map(|id| merge_pending_ids.contains(id))
                             .unwrap_or(false)
@@ -672,7 +672,7 @@ impl ZergApp {
                         list.iter()
                             .any(|x| x.slice_id.as_deref() == Some(want.as_str()))
                     };
-                    let idea_waiting_code = |t: &crate::api::TaskInfo| -> bool {
+                    let _idea_waiting_code = |t: &crate::api::TaskInfo| -> bool {
                         let sl = t.slice_id.as_deref().unwrap_or("");
                         match sl.strip_prefix("idea-") {
                             // ★ 2026-12-14（Mr2109 问：成功、不需要合并的怎么进了人工审）：
@@ -2171,7 +2171,7 @@ impl ZergApp {
                                         let model_raw =
                                             mv.get("model").and_then(|n| n.as_str()).unwrap_or("");
                                         let model = if model_raw.trim().is_empty() {
-                                            if bs_raw == BSTATE_IDLE || bs_raw == "" {
+                                            if bs_raw == BSTATE_IDLE || bs_raw.is_empty() {
                                                 "—" // 没加载模型，正常态；用破折号而不是「空闲」免得与状态栏重复
                                             } else {
                                                 "（异常：已加载但报不出模型名）"
@@ -2307,7 +2307,7 @@ impl ZergApp {
                                                             .color(color)
                                                             .strong(),
                                                     );
-                                                    let (locked_model, _locked_until, is_locked) =
+                                                    let (locked_model, _locked_until, _is_locked) =
                                                         fleet_lock_view(mv);
                                                     let is_locked = !locked_model.is_empty();
                                                     let lock_icon =
@@ -2365,7 +2365,7 @@ impl ZergApp {
                                                 //   的红字**收回去** —— 否则误报会永久挂在界面上（用户实测：红色警告仍在）。
                                                 if !cands.is_empty() {
                                                     let mut e = lock_recover(&self.poll_err);
-                                                    if e.as_deref().map_or(false, |s| {
+                                                    if e.as_deref().is_some_and(|s| {
                                                         s.starts_with("切模型: 设备")
                                                     }) {
                                                         *e = None;

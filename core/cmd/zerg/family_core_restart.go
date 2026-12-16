@@ -755,7 +755,8 @@ func coreRestartTaskDrainWait() time.Duration {
 			return time.Duration(v) * time.Second
 		}
 	}
-	return 120 * time.Second
+	const coreRestartDrainDefaultSecs = 120
+	return time.Duration(coreRestartDrainDefaultSecs) * time.Second
 }
 
 // activeChatTurns 读主控只读接口 GET /api/internal/chat/active-turns。

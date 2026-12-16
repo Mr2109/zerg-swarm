@@ -363,8 +363,8 @@ func TestAFMStepDeclsMatchRealStepTable(t *testing.T) {
 	for _, st := range steps {
 		byName[st.name] = st
 	}
-	if len(afmStepDecls) != 15 {
-		t.Fatalf("声明 %d 条，GAP-20261101-11 是 15 条（多/少都要说清去向）", len(afmStepDecls))
+	if len(afmStepDecls) != 17 {
+		t.Fatalf("声明 %d 条，GAP-20261101-11 是 15 条 + 2026-12-16 新增 2 条四模块 build/vet 内联声明 = 17 条", len(afmStepDecls))
 	}
 	for _, d := range afmStepDecls {
 		if _, hit := byName[d.step]; !hit {
@@ -398,8 +398,8 @@ func TestAFMStepDeclsMatchRealStepTable(t *testing.T) {
 			t.Errorf("B 类缺理由：%q", d.step)
 		}
 	}
-	if aN != 1 || bN != 14 {
-		t.Fatalf("A/B = %d/%d，期望 1/14（门137 有唯一件 · 其余 14 步纯内联）", aN, bN)
+	if aN != 1 || bN != 16 {
+		t.Fatalf("A/B = %d/%d，期望 1/16（门137 有唯一件 · 其余 16 步纯内联：原 14 + 2026-12-16 四模块 build/vet）", aN, bN)
 	}
 }
 

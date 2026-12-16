@@ -363,6 +363,18 @@
   {
    "file": "codeopt",
    "reason": "codeopt 扫描器的运行态目录（lock.json 短暂持有 / progress.jsonl 追加 / candidates/*.json 候选件），不是配置或协议信封：候选件自带 schema 字段、进度件是 append-only、锁件每轮重写且无需跨版本读取 ⇒ 目录级版本化不适用。引用处 core/cmd/zerg/repo_apply_candidate.go（GAP-20261211-15 落码闭环）。"
+  },
+  {
+   "file": "zerg-cli-gaps.jsonl",
+   "reason": "缺口总账 JSONL（append-only 记录流水）；无对象信封、不整体重写 ⇒ 版本化不适用"
+  },
+  {
+   "file": "ask-receipts.jsonl",
+   "reason": "聊天 ask 回执 JSONL（append-only 流水）；无对象信封、不整体重写 ⇒ 版本化不适用"
+  },
+  {
+   "file": "outbox",
+   "reason": "聊天 ask 发件箱（追加式目录/文件）；内容为消息投递流水，不整体解析 ⇒ 版本化不适用"
   }
  ]
 }

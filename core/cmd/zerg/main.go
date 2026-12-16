@@ -1142,6 +1142,11 @@ func resolve(pos []string) (*command, []string) {
 	//   「形态 `zerg <对象> <动作> [参数] [旗标]` · **深度 ≤ 3 层**」⇒ 3 段命令**根本派发不到**
 	//   （现读全树 0 条 3 段命令 ⇒ 这条缺口此前没人撞到）。本处**只加一段更长的前缀试探**：
 	//   既有 1/2 段命令的解析结果**一字未动**（3 段没命中时照旧落到下面两支）。
+	if len(pos) >= 4 {
+		if c := find(pos[:4]); c != nil {
+			return c, pos[4:]
+		}
+	}
 	if len(pos) >= 3 {
 		if c := find(pos[:3]); c != nil {
 			return c, pos[3:]

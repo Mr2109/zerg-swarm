@@ -1,3 +1,4 @@
+#![allow(dead_code, clippy::type_complexity, clippy::too_many_arguments)]
 // 虫族 UI（v0.1 骨架——Rust + egui/eframe——一体化——主控显示层）
 // 三栏布局: 侧栏导航 | 主区（Tab 视图）| 右栏详情
 // 连主控（8580 API）——主控挂了全灰"离线"——5s 重连

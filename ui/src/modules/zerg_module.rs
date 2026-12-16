@@ -531,8 +531,8 @@ mod tests {
         let reg = crate::modules::build_registry();
         assert_eq!(
             ids(&reg.children_of("tasks-group")),
-            // 2026-11-21：+gap-pools（意见池/缺口账只读页，挂任务组第三位）
-            vec!["tasks", "internal-tasks", "gap-pools"]
+            // 2026-11-21：+gap-pools；2026-12-16：+workbench（工作台页）
+            vec!["tasks", "internal-tasks", "gap-pools", "workbench"]
         );
         assert_eq!(
             ids(&reg.children_of("models-group")),
