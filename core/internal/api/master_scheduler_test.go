@@ -56,6 +56,13 @@ func TestMain(m *testing.M) {
 	// os.Setenv（不是 t.Setenv）：TestMain 无 *testing.T，且必须覆盖整包。
 	// 用例内仍可用 t.Setenv 覆盖（结束后自动恢复到这里的值）。
 	_ = os.Setenv("ZERG_STATE_DIR", dir)
+	// Linux CI: 测试把 HOME 指临时目录 ⇒ go mod cache 落 TempDir 且目录只读，TempDir 清理 unlinkat 失败。
+	// -modcacherw 让模块缓存目录保持可写（只影响测试进程里的 go 命令）。
+	if os.Getenv("GOFLAGS") == "" {
+		_ = os.Setenv("GOFLAGS", "-modcacherw")
+	} else {
+		_ = os.Setenv("GOFLAGS", os.Getenv("GOFLAGS")+" -modcacherw")
+	}
 	legacyTasksFile = filepath.Join(dir, "legacy-zerg-tasks.json") // 不存在 ⇒ 用例不会读真机 /tmp
 	// GAP-20261209-15：生产要求「没有任务级工作树就拒跑」；单测直接调 runTaskSteps、不带树
 	// ⇒ 这里置 false（只影响测试进程，运行时恒 true）。
