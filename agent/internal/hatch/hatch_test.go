@@ -204,6 +204,7 @@ func TestSpec_ValidateWeightFilesFailClosed(t *testing.T) {
 
 // bwrap 配方：node-a 实测三坑必须体现（usrmerge 符号链接 / 设备显式绑定 / 权重的挂法）。
 func TestBuildBwrapArgv_RecipeFromX3Findings(t *testing.T) {
+	skipIfHostDevicesFiltered(t)
 	s := goodSpec()
 	argv, err := BuildBwrapArgv(s)
 	if err != nil {

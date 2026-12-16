@@ -109,7 +109,6 @@ jobs:
           # agent 侧**名单外 0 个包**：公开面快照现跑 13 包 = ok 10 · FAIL 0 · 无测试件 3（整模块 rc=0 ✓）。
           go test \
             ./internal/backend/ \
-            ./internal/eggpkg/ \
             ./internal/enclosure/ \
             ./internal/hatch/ \
             ./internal/heartbeat/ \

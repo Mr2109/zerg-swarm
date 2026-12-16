@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -153,7 +154,22 @@ true
 --cache-reuse
 256`
 
+// skipIfHostDevicesFiltered：Linux 宿主缺配方的设备节点时，BuildBwrapArgv 会按 runtimeDevices
+// 过滤掉缺失的 --dev-bind（见 hatch.go），此时「固定配方 argv」基线断言不适用（CI 无 GPU 宿主会全缺）。
+func skipIfHostDevicesFiltered(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		return
+	}
+	for _, p := range defaultDevices() {
+		if _, err := os.Stat(p); err != nil {
+			t.Skipf("Linux 宿主缺 %s（runtimeDevices 会按实机过滤，固定配方基线在无 GPU 宿主不适用）", p)
+		}
+	}
+}
+
 func TestBuildBwrapArgv_LiveX3BaselineUnchanged(t *testing.T) {
+	skipIfHostDevicesFiltered(t)
 	argv, err := BuildBwrapArgv(liveX3Spec())
 	if err != nil {
 		t.Fatalf("BuildBwrapArgv: %v", err)
@@ -171,6 +187,7 @@ func TestBuildBwrapArgv_LiveX3BaselineUnchanged(t *testing.T) {
 
 // TestBuildBwrapArgv_EggRootMounts 从蛋孵化：三个/四个落点整体换源，usrmerge 的 /lib /lib64 退场。
 func TestBuildBwrapArgv_EggRootMounts(t *testing.T) {
+	skipIfHostDevicesFiltered(t)
 	s := goodSpec()
 	const (
 		eggRoot   = "/var/lib/zerg/eggs/example-moe-36b"
