@@ -533,6 +533,17 @@ func (h *Handlers) TaskDetailHandler(w http.ResponseWriter, r *http.Request) {
 		"submitter":     task.Submitter,
 		"submitter_ref": task.SubmitterRef,
 	}
+	// ★ 2026-12-16：详情补步清单真源 = task.Steps（与 /api/tasks、workbench、状态栏同源）。
+	//   原来详情只有 conversations.steps（每步会话、重试会重复 step_n）⇒ UI 详情步数看着不一致。
+	detail["steps"] = task.Steps
+	stepsDone := 0
+	for _, st := range task.Steps {
+		if st.Done && !st.Degraded {
+			stepsDone++
+		}
+	}
+	detail["steps_done"] = stepsDone
+	detail["steps_total"] = len(task.Steps)
 	// v2.5.6 详情补设备（Mr2109 2026-08-27）；★ 2026-11-23 起「活的推理机」优先
 	{
 		live := ""

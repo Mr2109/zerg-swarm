@@ -1464,6 +1464,46 @@ impl ZergApp {
                 t!("task.desc"),
                 t.description.as_deref().unwrap_or("?")
             ));
+            // ★ 2026-12-16：步清单真源 = detail.steps（与 /api/tasks、workbench、状态栏同源）。
+            //   会话记录（conversations.steps）是每步会话，重试会重复 step_n ⇒ 不算步数。
+            if let Some(detail) = lock_recover(&self.task_detail).clone() {
+                if let Some(steps) = detail.get("steps").and_then(|s| s.as_array()) {
+                    if !steps.is_empty() {
+                        let done = steps
+                            .iter()
+                            .filter(|s| {
+                                s.get("done").and_then(|x| x.as_bool()).unwrap_or(false)
+                                    && !s.get("degraded").and_then(|x| x.as_bool()).unwrap_or(false)
+                            })
+                            .count();
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(format!("步清单（{}/{}）", done, steps.len()))
+                                .strong(),
+                        );
+                        for s in steps {
+                            let n = s.get("n").and_then(|x| x.as_i64()).unwrap_or(0);
+                            let d = s.get("do").and_then(|x| x.as_str()).unwrap_or("");
+                            let dn = s.get("done").and_then(|x| x.as_bool()).unwrap_or(false);
+                            let dg = s.get("degraded").and_then(|x| x.as_bool()).unwrap_or(false);
+                            let mark = if dn && !dg {
+                                "✓"
+                            } else if dg {
+                                "⚠降级"
+                            } else {
+                                "…"
+                            };
+                            let short: String = d.chars().take(60).collect();
+                            ui.weak(format!(
+                                "{} 第 {} 步 · {}",
+                                mark,
+                                n,
+                                short.replace('\n', " ")
+                            ));
+                        }
+                    }
+                }
+            }
             // ★ 2026-11-23（UI 对话树 · task-1795069760561803000）：
             //   父会话 + 各步会话，默认只显示一行标题（折叠），点开才懒加载该会话的消息。
             if let Some(detail) = lock_recover(&self.task_detail).clone() {
@@ -1483,7 +1523,7 @@ impl ZergApp {
                     .collect();
                     if !rows.is_empty() {
                         ui.add_space(4.0);
-                        ui.label(egui::RichText::new("对话树").strong());
+                        ui.label(egui::RichText::new("会话记录（含重试）").strong());
                         for row in rows {
                             let sid = row
                                 .get("session_id")
