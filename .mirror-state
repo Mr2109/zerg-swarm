@@ -1,16 +1,16 @@
 {
   "generator": "publish/mirror-public.sh",
-  "last_mirrored_private_sha": "28d3bcf524e0371bbf9de01fb0b35e29e71d603b",
-  "mirror_parent_sha": "2407a4e58913fe16b60dd32eefcd3e2536c91dc3",
-  "mirrored_commits": 2735,
+  "last_mirrored_private_sha": "e2d98461f2c3a6c88bb4859bb99a7ed2ccf149de",
+  "mirror_parent_sha": "2a200ad4a241ebfcd7425badc96629e98bb3cd21",
+  "mirrored_commits": 2736,
   "note": "本仓为私有权威仓的过滤镜像：每笔提交与私有提交一一对应（trailer GitOrigin-RevId）。本文件记录镜像到哪一笔私有提交，不含任何私有内容；内容确定性、无时间戳。",
-  "replace_rules_fingerprint": "47336ffc8d6ef2fdd3b8c9b1f9a399618eac0ba1f77c9cd3774c15eb85db8614",
+  "replace_rules_fingerprint": "4aa004c772c738ce25674a3ff521b5dcd88a6506c916f53b83c740a946f1cbde",
   "replace_rules_fingerprint_assets": {
-    "publish/excludes.txt": "2e2e2d2d1f1ee444000bf8b4ed9020031b214ea50c94a644f2225f305cc3ce7c",
+    "publish/excludes.txt": "d8ae4f4f80419dacf89f617b17065386ef5e06daa34fcd4da5c2ae9426b96646",
     "publish/private-paths.txt": "6ff80dc63e11d673dbfe4a61355695fe1de69b3866f7498df5962c548f150ed0",
     "publish/replace-rules.tsv": "bc4b56171e65620e61da95ceeb69022adbca58026d82e23824edeabc632ae07a",
     "publish/whitelist.txt": "18f6c8ec6fd8666aee577ed8262c3b9a4efba5bbc881116ef3cc365433db9f4a",
-    "scripts/公开标记.tsv": "1befb9026b9987d13ae95a05a124bb15fa8156b91c70648333d7ab712d4ca7d9"
+    "scripts/公开标记.tsv": "f19187764c4c24cd00f2a1ebfc8ba63a20656cc230010c42badd8db0b3d8024a"
   },
   "replace_rules_fingerprint_scope": "publish/replace-rules.tsv · publish/whitelist.txt · publish/private-paths.txt · publish/excludes.txt · scripts/公开标记.tsv",
   "schema": 1
