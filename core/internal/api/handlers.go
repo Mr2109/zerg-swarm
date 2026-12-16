@@ -231,6 +231,7 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 		// Steps 占位：另一路在加 Task.Steps，先声明本键（让严格解码不吃 steps —— 透传待合）。
 		Steps     []TaskStep `json:"steps,omitempty"`
 		SessionID string     `json:"session_id,omitempty"`
+		Tier        string     `json:"tier,omitempty"`
 	}
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -240,6 +241,11 @@ func (h *Handlers) SubmitTaskHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Description == "" {
 		writeErrorCode(w, http.StatusBadRequest, "MISSING_DESCRIPTION", "description 不能为空")
+		return
+	}
+	// 外部请求 tier=P0 ⇒ 400（不静默降级）——内部任务由调度器自行决定 P0。
+	if req.Type == "external" && req.Tier == "P0" {
+		writeErrorCode(w, http.StatusBadRequest, "TIER_P0_FORBIDDEN", "外部请求不允许 tier=P0（由内部调度器决定）")
 		return
 	}
 	// 复合任务体（Mr2109 2026-11-16 定）：一律带 steps[]。

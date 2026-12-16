@@ -28,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -194,16 +195,22 @@ type Task struct {
 	Workdir      string `json:"workdir"`               // 工作区
 	// EggMaxS 单卵时限（秒 · GAP-20260926-201 全通路）：CLI `--timeout` ⇒ `/api/tasks` 体 ⇒
 	// 落进任务（主控**透传** · ✗ 不丢）。空 = 未设（回落子端 env `ZERG_EGG_MAX_S`）。
-	EggMaxS     string    `json:"egg_max_s,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`          // GAP-20261201-01：末次修改时间（= 末次 state 状态变更，镜像 DB updated_at）
-	CompletedAt time.Time `json:"completed_at"`        // v2.5.5 虫族UI: 完成时间（耗时计算）
-	Checkpoint  string    `json:"checkpoint"`          // 检查点（打断恢复用——.zerg/logs/<ID>/checkpoint.json）
-	IssuePath   string    `json:"issue_path"`          // v2.5.5 P1-3: 任务单路径（idle_detector 建的任务区 *.md——落点见 statepath.IssuesDir()；完成时更新状态）
-	Flow        string    `json:"flow,omitempty"`      // v2.5.6: 执行流程（"zerg"=程序定量驱动新流程——空=旧 CA 流程）
-	Machine     string    `json:"machine,omitempty"`   // v2.5.6: 执行设备（模型所在机器——handlers 按 modelMachineMap 推算——UI 详情显示）
-	SkillKey    string    `json:"skill_key,omitempty"` // v2.5.6: skill 归属 key（内部任务=def.ID——独属 skill；空=外部任务按类型共享）
-	ExtraEnv    []string  `json:"extra_env,omitempty"` // S6: 任务级 env 透传（rework 续作——ZERG_TASK_DIR/ZERG_REVIEW_NOTE）
+	EggMaxS       string    `json:"egg_max_s,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`          // GAP-20261201-01：末次修改时间（= 末次 state 状态变更，镜像 DB updated_at）
+	CompletedAt   time.Time `json:"completed_at"`        // v2.5.5 虫族UI: 完成时间（耗时计算）
+	Checkpoint    string    `json:"checkpoint"`          // 检查点（打断恢复用——.zerg/logs/<ID>/checkpoint.json）
+	IssuePath     string    `json:"issue_path"`          // v2.5.5 P1-3: 任务单路径（idle_detector 建的任务区 *.md——落点见 statepath.IssuesDir()；完成时更新状态）
+	Flow          string    `json:"flow,omitempty"`      // v2.5.6: 执行流程（"zerg"=程序定量驱动新流程——空=旧 CA 流程）
+	Machine       string    `json:"machine,omitempty"`   // v2.5.6: 执行设备（模型所在机器——handlers 按 modelMachineMap 推算——UI 详情显示）
+	SkillKey      string    `json:"skill_key,omitempty"` // v2.5.6: skill 归属 key（内部任务=def.ID——独属 skill；空=外部任务按类型共享）
+	ExtraEnv      []string  `json:"extra_env,omitempty"` // S6: 任务级 env 透传（rework 续作——ZERG_TASK_DIR/ZERG_REVIEW_NOTE）
+	Tier          string    `json:"tier,omitempty"`
+	PreemptReason string    `json:"preempt_reason,omitempty"`
+	AgingBumps    int       `json:"aging_bumps,omitempty"`
+	PreemptCount  int       `json:"preempt_count,omitempty"`
+	// ★ 2026-12-16 按设计稿 v1.7 §54 归位：让路信号在 Task 上（原来错挂 MasterScheduler·oracle 用）
+	YieldRequested *atomic.Bool `json:"-"`
 	// ============ B 项③ 片（单子）最小 schema（2026-09-18）============
 	// 术语（设计-任务模块骨架 v1.0 §0.2）: 任务(mission_id) → 片/单子(slice_id) → 步。
 	// 片 = 单子（同一实体）；本组字段**只在声明了片字段的任务上**生效——全 omitempty
