@@ -5374,7 +5374,23 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		pick = s.pickChatMachineForModel(task.ID, task.Model)
 	}
 	// 已选机后再对齐一次模型（防配置里默认模型变了而没重编）
-	if dm := deviceDefaultModel(pick); dm != "" && !strings.EqualFold(dm, strings.TrimSpace(task.Model)) {
+	// ★ 2026-12-16：网络模型（provider id，如 deepseek-flash）不随设备 —— 跳过这一覆盖
+	//   （provider 模型走网关直连 api.deepseek.com，本机没它的蛋；覆盖成设备默认=把它变成本地模型）。
+	provModel := false
+	if s.fleetCfgSource != nil {
+		if cfg := s.fleetCfgSource(); cfg != nil {
+			m := strings.TrimSpace(task.Model)
+			for _, pc := range cfg.Providers {
+				if strings.EqualFold(strings.TrimSpace(pc.ID), m) && m != "" {
+					provModel = true
+					break
+				}
+			}
+		}
+	}
+	if provModel {
+		log.Printf("🌐 scheduler: task %s 网络模型（provider）%s ⇒ 不随设备覆盖，保持原模型", task.ID, task.Model)
+	} else if dm := deviceDefaultModel(pick); dm != "" && !strings.EqualFold(dm, strings.TrimSpace(task.Model)) {
 		log.Printf("🧭 scheduler: task %s 模型随设备 ⇒ %s（%s 的默认模型）", task.ID, dm, pick)
 		task.Model = dm
 	}
