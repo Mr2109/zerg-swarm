@@ -3858,6 +3858,14 @@ func (s *MasterScheduler) ResetTask(taskID string, keepStructure bool, keepProgr
 	if sr := stepKeyRoot(taskID); sr != "" {
 		_ = os.RemoveAll(filepath.Join(sr, ".stepkeys"))
 	}
+	// ★ 2026-12-16 治本（片3 实测：reset 后重派报「第 1 步任务账没记但跑账本有 ⇒ 跳过」，
+	//   可工作树早已归零到 main、0 提交 ⇒ 假跳过导致后续步判据缺测试 rc=1）。
+	//   reset 把旧跑账本改名归档（审计只追加，不删）⇒ 新一轮只认新账。
+	if rp := taskRunLedgerPath(taskID); rp != "" {
+		if _, rerr := os.Stat(rp); rerr == nil {
+			_ = os.Rename(rp, rp+".reset-"+time.Now().Format("20060102-150405"))
+		}
+	}
 	// ③ 任务级计数与会话
 	task.Attempt = 0
 	task.RetryCount = 0
@@ -5989,5 +5997,15 @@ func taskTraceStaleFor(t *Task, now time.Time) (time.Duration, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return now.Sub(st.ModTime()), true
+	// ★ 2026-12-16 治本（片3 实测：排队等件锁 43 分钟后 14:22:12 派发，14:22:44 被
+	//   「工具静默 2614s · trace 停在 13:39:10」误判 stall 落 paused）：
+	//   排队/重启/续跑之前的静默不算本轮账 —— 基线取 max(trace mtime, ClaimedAt/本轮派发时刻)。
+	base := st.ModTime()
+	if t.ClaimedAt != nil && t.ClaimedAt.After(base) {
+		base = *t.ClaimedAt
+	}
+	if base.After(now) {
+		base = now
+	}
+	return now.Sub(base), true
 }
