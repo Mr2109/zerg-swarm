@@ -5738,9 +5738,16 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		s.mu.Lock()
 		locked = true
 		// ★ 主控正在退出（ctx 被 cancel）⇒ 本轮不是任务的错，标记归队（见 settleChatStatusLocked）。
+		// ★ 2026-12-16 治本：31 分钟任务轮次超时（ctx DeadlineExceeded）不是「主控退出」——
+		//   原来一律当 shutdown 归队 ⇒ 不记 attempt、立刻重派新会话 ⇒ 无限 31m 循环（片3/片7 实测 30min 打转）。
 		if ctx.Err() != nil {
 			if task.UserTerminated {
 				log.Printf("🛑 scheduler: task %s 执行体已被用户终止（不归队）", task.ID)
+			} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				if strings.TrimSpace(kind) == "" {
+					kind = "round_timeout"
+				}
+				log.Printf("⏰ scheduler: task %s 本轮任务时限 31m 到点 ⇒ round_timeout（不算主控退出）", task.ID)
 			} else {
 				task.InterruptedByShutdown = true
 				log.Printf("♻️ scheduler: task %s 因主控退出被掐断 ⇒ 本轮归队", task.ID)
