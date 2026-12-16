@@ -20,7 +20,7 @@ import (
 //	③ 不看 RowsAffected  ⇒ 会话不存在必须 404（不是 200 {"ok":true}）
 
 const (
-	updateModelSeed   = "gemma-4-12B"    // 会话初始模型（必须在路由表里）
+	updateModelSeed   = "gemma-4-26B"    // 会话初始模型（必须在路由表里）
 	updateModelTarget = "example-35b-v2" // 合法切换目标（必须在路由表里）
 )
 

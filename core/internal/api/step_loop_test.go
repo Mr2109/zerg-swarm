@@ -129,7 +129,7 @@ func TestRunTaskStepsCheckFails(t *testing.T) {
 func TestRunTaskStepsNoCheckDegrades(t *testing.T) {
 	s := stepLoopFixture(t)
 	task := &Task{ID: "task-test-degraded", Description: "无判据", Steps: []TaskStep{
-		{N: 1, Kind: "do", Do: "第一步"},
+		{N: 1, Kind: "do", Do: "第一步", Doc: true},
 	}}
 	kind, _, _, _, _ := s.runTaskSteps(context.Background(), task, fakeRun("有产物"))
 	if kind != "natural" || !task.Steps[0].Done || !task.Steps[0].Degraded {
@@ -166,7 +166,7 @@ func TestRunTaskStepsRetryRerunsFailedStep(t *testing.T) {
 	s := stepLoopFixture(t)
 	// 判据故意不过（同上去测重跑语义）
 	task := &Task{ID: "task-test-retry-rerun", Description: "重试重跑", Steps: []TaskStep{
-		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 2"},
+		{N: 1, Kind: "do", Do: "第一步", Check: "test 1 -eq 2", Doc: true},
 	}}
 
 	// 第一次：不写产物 ⇒ 失败停步（同时把幂等键写回 pending）
