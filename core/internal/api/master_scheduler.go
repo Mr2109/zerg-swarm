@@ -4881,6 +4881,13 @@ func (s *MasterScheduler) pickIdleDeviceLocked(taskID string) (machine, model st
 // pickChatMachineForModel —— 带「热机优先」的挑机：① 驻留了该模型且空闲 ② 任意空闲
 // ③ 驻留但忙（仍要派人）④ 最闲。租约未过期则沿用（一次运行不换机）。
 func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
+	return s.pickChatMachineForModelPref(taskID, model, "")
+}
+
+// pickChatMachineForModelPref —— 同上 + soft-pin（Mr2109 2026-12-16 拍「粘性优先，不可用或忙才换机并记日志」）。
+// pref = 任务上次用的机（持久在 task.Machine）；若它仍在候选集、已驻留该模型且空闲 ⇒ 优先沿用（保该机 KV 缓存）；
+// 否则走原挑机逻辑并记一条「换机」日志。租约内沿用仍最优先（一次运行期间绝不换机）。
+func (s *MasterScheduler) pickChatMachineForModelPref(taskID, model, pref string) string {
 	s.machineMu.Lock()
 	defer s.machineMu.Unlock()
 	if s.chatTaskMachineOf == nil {
@@ -4922,10 +4929,36 @@ func (s *MasterScheduler) pickChatMachineForModel(taskID, model string) string {
 		}
 		busy[rt.Machine]++
 	}
+	switchWhy := ""
+	if strings.TrimSpace(pref) != "" {
+		inCand := false
+		for _, m := range machines {
+			if m == pref {
+				inCand = true
+				break
+			}
+		}
+		switch {
+		case !inCand:
+			switchWhy = "上次机不在本轮候选（无此模型/已剔除）"
+		case busy[pref] > 0:
+			switchWhy = fmt.Sprintf("上次机忙（占用 %d）", busy[pref])
+		case !s.machineWarm(pref, model):
+			switchWhy = "上次机未驻留 " + model
+		default:
+			s.chatTaskMachineOf[taskID] = machineLease{Machine: pref, ExpireAt: now.Add(chatMachineLeaseTTL)}
+			log.Printf("📌 scheduler: task %s soft-pin 沿用上次机 %s（已驻留 %s 且空闲 ⇒ 保 KV 缓存）", taskID, pref, model)
+			return pref
+		}
+		log.Printf("🔄 scheduler: task %s soft-pin 换机 %s→…（%s）", taskID, pref, switchWhy)
+	}
 	take := func(m, why string) string {
 		s.chatTaskMachineOf[taskID] = machineLease{Machine: m, ExpireAt: now.Add(chatMachineLeaseTTL)}
 		if why != "" {
 			log.Printf("🔥 scheduler: task %s 钉 %s（%s）", taskID, m, why)
+		}
+		if pref != "" && m != pref {
+			log.Printf("🔄 scheduler: task %s 换机 %s→%s（%s）", taskID, pref, m, switchWhy)
 		}
 		return m
 	}
@@ -5506,7 +5539,7 @@ func (s *MasterScheduler) runChatTask(task *Task) {
 		}
 	}
 	if pick == "" {
-		pick = s.pickChatMachineForModel(task.ID, task.Model)
+		pick = s.pickChatMachineForModelPref(task.ID, task.Model, task.Machine)
 	}
 	// 已选机后再对齐一次模型（防配置里默认模型变了而没重编）
 	// ★ 2026-12-16：网络模型（provider id，如 deepseek-flash）不随设备 —— 跳过这一覆盖

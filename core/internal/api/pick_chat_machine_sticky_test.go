@@ -46,6 +46,38 @@ func TestPickChatMachineSticky(t *testing.T) {
 	}
 }
 
+// 判据：soft-pin（2026-12-16 拍）：上次机仍驻留且空闲 ⇒ 优先沿用（保 KV 缓存）；
+// 上次机忙/未驻留 ⇒ 换机（不阻塞调度）。
+func TestPickChatMachineSoftPinPrefersPrevious(t *testing.T) {
+	old := chatTaskMachines
+	chatTaskMachines = []string{"edge-node", "Mr2109"}
+	defer func() { chatTaskMachines = old }()
+
+	warm := &fakeStore{m: map[string]*FleetSnapshotLite{
+		"edge-node":   {Healthy: true, Model: "m1"},
+		"Mr2109": {Healthy: true, Model: "m1"},
+	}}
+	// 两台都热且闲：按字母序本会取 Mr2109，但 soft-pin 应沿用 edge-node
+	s := &MasterScheduler{store: warm}
+	if got := s.pickChatMachineForModelPref("t-soft", "m1", "edge-node"); got != "edge-node" {
+		t.Fatalf("soft-pin 应沿用上次机 edge-node，得到 %s", got)
+	}
+	// 上次机被占 ⇒ 换机到 Mr2109
+	s2 := &MasterScheduler{store: warm}
+	s2.chatTaskMachineOf = map[string]machineLease{"other": {Machine: "edge-node", ExpireAt: time.Now().Add(time.Minute)}}
+	if got := s2.pickChatMachineForModelPref("t-soft2", "m1", "edge-node"); got != "Mr2109" {
+		t.Fatalf("上次机忙时应换 Mr2109，得到 %s", got)
+	}
+	// 上次机未驻留该模型 ⇒ 换机到 Mr2109
+	s3 := &MasterScheduler{store: &fakeStore{m: map[string]*FleetSnapshotLite{
+		"edge-node":   {Healthy: true, Model: "other"},
+		"Mr2109": {Healthy: true, Model: "m1"},
+	}}}
+	if got := s3.pickChatMachineForModelPref("t-soft3", "m1", "edge-node"); got != "Mr2109" {
+		t.Fatalf("上次机未驻留时应换 Mr2109，得到 %s", got)
+	}
+}
+
 // 判据：非终态收口 ⇒ 续租到满额（「这一轮还在跑」），不会因为一次 paused 就丢机。
 func TestRenewChatMachineLease(t *testing.T) {
 	s := &MasterScheduler{}
