@@ -93,7 +93,7 @@ jobs:
           # 运行时再加载 ONNX 动态库）。CGO_ENABLED=0 时它的构建约束会排除全部文件 →
           # `build constraints exclude all Go files` 直接构建失败（2026-09-11 CI 实测）。
           # darwin 用 1（与本机验证过的构建一致）；linux 用 0（实测可编，静态、免工具链）。
-          - { goos: darwin, goarch: arm64, cgo: '1', runner: macos-14 }
+          - { goos: darwin, goarch: arm64, cgo: '1', runner: macos-15 }
           - { goos: linux,  goarch: amd64, cgo: '0', runner: ubuntu-24.04 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -136,7 +136,7 @@ jobs:
   ui:
     name: UI darwin-arm64
     needs: gate
-    runs-on: macos-14          # arm64 runner（与本地 Mr2109 同为 Apple Silicon）
+    runs-on: macos-15          # arm64 runner（与本地 Mr2109 同为 Apple Silicon）
     permissions:
       contents: read
     steps:
