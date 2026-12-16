@@ -663,6 +663,8 @@ func (s *MasterScheduler) Start() {
 		n := 0
 		for id, t := range s.running {
 			delete(s.running, id)
+			// ★ 治本⑥补充：硬中断回收时先把「第一个未完成步」的半成品按 BaseSHA 回滚（防脏树污染续跑）
+			rollbackInterruptedStep(t)
 			t.applyStatus(StatusQueued, time.Now())
 			t.Attempt = 0
 			s.pushQueueLocked(t)
@@ -3937,6 +3939,44 @@ func keepProgressDoneCount(task *Task) int {
 		break
 	}
 	return k
+}
+
+// rollbackInterruptedStep —— 启动回收期（硬中断/崩溃/断电/kill -9 后 Start() 清幽灵 running）：
+// 把「第一个未完成步」的未提交半成品按该步 BaseSHA 回滚（治本⑥补充 · Mr2109 2026-12-16 定）。
+//
+//	· 已完成且未降级的步跳过；只处理第一个未完成（Done=false）或降级（Degraded）的步；
+//	· BaseSHA 为空（老任务/没跑过该步）⇒ 直接跳过（绝不回落 main，以免抹掉已完成步成果）；
+//	· 回滚后清该步 CommitSHA，并写日志 + notes（不动 Done/证据/步键）。
+func rollbackInterruptedStep(task *Task) {
+	if task == nil {
+		return
+	}
+	wt := strings.TrimSpace(task.WorktreePath)
+	if wt == "" {
+		return
+	}
+	for i := range task.Steps {
+		st := &task.Steps[i]
+		if st.Done && !st.Degraded {
+			continue
+		}
+		base := strings.TrimSpace(st.BaseSHA)
+		if base == "" {
+			return
+		}
+		if err := RollbackTaskWorktree(wt, base); err != nil {
+			log.Printf("⚠️ scheduler: task %s 启动回收：回滚第 %d 步半成品失败：%v", task.ID, st.N, err)
+			return
+		}
+		st.CommitSHA = ""
+		show := base
+		if len(show) > 12 {
+			show = show[:12]
+		}
+		log.Printf("↩️ scheduler: task %s 启动回收：按 BaseSHA %s 回滚第 %d 步半成品（硬中断续跑防污染）", task.ID, show, st.N)
+		task.Notes = append(task.Notes, fmt.Sprintf("启动回收：已按 BaseSHA 回滚第 %d 步未提交半成品", st.N))
+		return
+	}
 }
 
 func (s *MasterScheduler) resumeTaskKeepProgressLocked(task *Task) error {
