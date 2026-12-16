@@ -3,8 +3,10 @@ package api
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,6 +64,15 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv("GOFLAGS", "-modcacherw")
 	} else {
 		_ = os.Setenv("GOFLAGS", os.Getenv("GOFLAGS")+" -modcacherw")
+	}
+	// 用例把 HOME 指到 t.TempDir()；若 GOMODCACHE/GOCACHE 跟着 HOME 走，每个用例步末 `go build ./...`
+	// 都要重新拉/编一遍（CI 每条约 50s ⇒ 整包 10m 超时）。这里把两个缓存钉死在进程启动时的共享绝对路径。
+	for _, key := range []string{"GOMODCACHE", "GOCACHE"} {
+		if out, err := exec.Command("go", "env", key).Output(); err == nil {
+			if v := strings.TrimSpace(string(out)); v != "" {
+				_ = os.Setenv(key, v)
+			}
+		}
 	}
 	legacyTasksFile = filepath.Join(dir, "legacy-zerg-tasks.json") // 不存在 ⇒ 用例不会读真机 /tmp
 	// GAP-20261209-15：生产要求「没有任务级工作树就拒跑」；单测直接调 runTaskSteps、不带树
